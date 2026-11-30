@@ -16,8 +16,9 @@ import (
 )
 
 type batchAddAgentMCPServersRequest struct {
-	Names   []string `json:"names"`
-	Enabled *bool    `json:"enabled,omitempty"`
+	Names            []string `json:"names"`
+	KnowledgeBaseIDs []int64  `json:"knowledge_base_ids,omitempty"`
+	Enabled          *bool    `json:"enabled,omitempty"`
 }
 
 type batchDeleteAgentMCPServersRequest struct {
@@ -49,6 +50,19 @@ func (h *Handler) handleAgentMCPServersByID(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	w.Header().Set("ETag", strconv.Quote(current.ResourceVersion))
+	if r.URL.Query().Get("summary") == "true" {
+		var names []string
+		kind := r.URL.Query().Get("kind")
+		for name, config := range current.Spec.MCPServers {
+			_, knowledge := knowledgebase.ManagedMetadataFromServer(map[string]any(config))
+			if kind == "" || (kind == "knowledge") == knowledge {
+				names = append(names, name)
+			}
+		}
+		writeJSON(w, http.StatusOK, mcpServerSummary(names, func(name string) bool { return current.Spec.MCPServers[name]["enabled"] != false }))
+		return
+	}
+
 	if query != nil {
 		kind := r.URL.Query().Get("kind")
 		if kind != "" && kind != "mcp" && kind != "knowledge" {
@@ -116,14 +130,27 @@ func (h *Handler) handleBatchAddAgentMCPServers(w http.ResponseWriter, r *http.R
 			break
 		}
 	}
-	if !hasName {
-		http.Error(w, "names is required", http.StatusBadRequest)
+	if !hasName && len(req.KnowledgeBaseIDs) == 0 {
+		http.Error(w, "names or knowledge_base_ids is required", http.StatusBadRequest)
 		return
 	}
 	servers, err := h.mcp.ListServers(r.Context())
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
+	}
+	for _, id := range req.KnowledgeBaseIDs {
+		if id < 1 {
+			http.Error(w, "invalid knowledge base ID", http.StatusBadRequest)
+			return
+		}
+		item, err := resolveKnowledgeBaseMCPConfig(r.Context(), id, servers)
+		if err != nil {
+			writeKnowledgeBaseError(w, err)
+			return
+		}
+		servers[item.Name] = item.Config
+		req.Names = append(req.Names, item.Name)
 	}
 	agents := h.agentEngine.Agents()
 	current, err := agents.Get(r.Context(), id, agentengine.AgentGetOptions{AdoptMCPServers: true})
@@ -168,7 +195,7 @@ func (h *Handler) handleBatchAddAgentMCPServers(w http.ResponseWriter, r *http.R
 	}
 	h.publishUpdatedAgentUser(serviceAgentFromEngine(updated))
 	view := agent.MCPServersView{AgentID: updated.ID, RuntimeKind: updated.Status.RuntimeKind, Servers: serviceMCPServers(updated.Spec.MCPServers)}
-	writeJSON(w, http.StatusOK, view)
+	writeJSON(w, http.StatusOK, safeMCPViewForRequest(r, view))
 }
 
 func agentMCPServerConfig(name string, config map[string]any) (agentengine.MCPServerConfig, error) {
@@ -229,7 +256,7 @@ func (h *Handler) handleBatchDeleteAgentMCPServers(w http.ResponseWriter, r *htt
 	}
 	h.publishUpdatedAgentUser(serviceAgentFromEngine(updated))
 	view := agent.MCPServersView{AgentID: updated.ID, RuntimeKind: updated.Status.RuntimeKind, Servers: serviceMCPServers(updated.Spec.MCPServers)}
-	writeJSON(w, http.StatusOK, view)
+	writeJSON(w, http.StatusOK, safeMCPViewForRequest(r, view))
 }
 
 func writeAgentMCPServersMutationError(w http.ResponseWriter, err error) {

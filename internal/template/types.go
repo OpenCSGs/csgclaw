@@ -73,26 +73,27 @@ type WorkspaceRef struct {
 }
 
 type PublishSpec struct {
-	ReplaceRemote  bool
-	RemotePath     string
-	UID            string
-	Revision       int
-	SourceAgentID  string
-	CommitMessage  string
-	Author         *VersionAuthor
-	Registry       string
-	IncludeMemory  bool
-	ID             string
-	Avatar         string
-	DisplayName    string
-	Name           string
-	Description    string
-	RuntimeKind    string
-	Version        string
-	Image          string
-	RuntimeOptions map[string]any
-	ModelConfig    *apitypes.TemplateModelConfig
-	WorkspaceRef   WorkspaceRef
-	MCPServers     map[string]any
-	UpdatedAt      time.Time
+	RequireExactName bool
+	ReplaceRemote    bool
+	RemotePath       string
+	UID              string
+	Revision         int
+	SourceAgentID    string
+	CommitMessage    string
+	Author           *VersionAuthor
+	Registry         string
+	IncludeMemory    bool
+	ID               string
+	Avatar           string
+	DisplayName      string
+	Name             string
+	Description      string
+	RuntimeKind      string
+	Version          string
+	Image            string
+	RuntimeOptions   map[string]any
+	ModelConfig      *apitypes.TemplateModelConfig
+	WorkspaceRef     WorkspaceRef
+	MCPServers       map[string]any
+	UpdatedAt        time.Time
 }

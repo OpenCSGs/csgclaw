@@ -89,6 +89,7 @@ export type ConversationPaneProps = {
   authStatuses: CLIProxyAuthStatusMap;
   channelToolsRef: RefObject<HTMLDivElement | null>;
   composerError: string;
+  managerDirect?: boolean;
   conversation: IMConversation;
   conversationMembers: IMUser[];
   currentUserID?: string;

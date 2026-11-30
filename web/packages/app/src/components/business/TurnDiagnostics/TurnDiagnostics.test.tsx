@@ -70,29 +70,75 @@ it("shows the Gateway Trace ID for an LLM request", async () => {
   expect(screen.getByText(traceID)).toBeVisible();
 });
 it.each(["zh", "en"] as const)(
-  "keeps the error disclosure label accurate when expanded and collapsed in %s",
+  "downloads a failed turn's diagnostic ZIP without opening a dialog in %s",
   async (locale) => {
     const t = createTranslator(locale);
-    vi.mocked(fetchDiagnostics).mockResolvedValue({ items: [record], next_cursor: "", total: 1, agents: [] });
-    vi.mocked(fetchDiagnostic).mockResolvedValue(record);
+    vi.mocked(fetchDiagnostics).mockResolvedValue({
+      items: [{ ...record, id: "other", turn_id: "turn-b" }, record],
+      next_cursor: "",
+      total: 2,
+      agents: [],
+    });
+    const blob = new Blob(["ZIP"], { type: "application/zip" });
+    const filename = "csgclaw-turn-turn-a-diagnostics.zip";
+    vi.mocked(fetchDiagnosticArchive).mockResolvedValue({ blob, filename, turnId: record.turn_id, complete: true });
+    Object.defineProperty(URL, "createObjectURL", { configurable: true, value: vi.fn(() => "blob:diagnostic") });
+    Object.defineProperty(URL, "revokeObjectURL", { configurable: true, value: vi.fn() });
+    let downloadedFilename = "";
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      downloadedFilename = this.download;
+    });
     const user = userEvent.setup();
-    const { container } = render(
+    const view = render(
       <DiagnosticMessageAction
-        metadata={{ diagnostics: { room_id: "r", source_id: "s" }, csgclaw: { runtime_error: true } }}
+        metadata={{
+          diagnostics: { room_id: "r", source_id: "s", turn_id: "turn-a" },
+          csgclaw: { runtime_error: true },
+        }}
         t={t}
       />,
     );
-    const disclosure = screen.getByText(t("diagExpandError"), { selector: "summary" });
-    expect(container.querySelector("details")).not.toHaveAttribute("open");
-    await user.click(disclosure);
-    expect(container.querySelector("details")).toHaveAttribute("open");
-    expect(await screen.findByText(record.error.message)).toBeInTheDocument();
-    expect(disclosure).toHaveTextContent(locale === "zh" ? "错误详情" : "Error details");
-    await user.click(disclosure);
-    expect(container.querySelector("details")).not.toHaveAttribute("open");
-    expect(screen.queryByText(record.error.message)).not.toBeInTheDocument();
+    try {
+      const action = screen.getByRole("button", { name: t("diagExport") });
+      if (locale === "zh") expect(action.parentElement).toHaveTextContent("如需排查，请导出诊断发给开发者。");
+      await user.click(action);
+      await waitFor(() => expect(click).toHaveBeenCalledExactlyOnceWith());
+      expect(downloadedFilename).toBe(filename);
+      expect(fetchDiagnostics).toHaveBeenCalledWith(
+        "r",
+        { source_id: "s", turn_id: "turn-a" },
+        expect.any(AbortSignal),
+      );
+      expect(fetchDiagnosticArchive).toHaveBeenCalledWith("r", record.id, expect.any(AbortSignal));
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    } finally {
+      click.mockRestore();
+      view.unmount();
+    }
   },
 );
+
+it("leaves direct export retryable when the matching turn is unavailable", async () => {
+  vi.mocked(fetchDiagnostics).mockResolvedValue({
+    items: [{ ...record, turn_id: "other-turn" }],
+    next_cursor: "",
+    total: 1,
+    agents: [],
+  });
+  const t = createTranslator("zh");
+  const user = userEvent.setup();
+  render(
+    <DiagnosticMessageAction
+      metadata={{ diagnostics: { room_id: "r", source_id: "s", turn_id: "turn-a" }, csgclaw: { runtime_error: true } }}
+      t={t}
+    />,
+  );
+  const link = screen.getByRole("button", { name: t("diagExport") });
+  await user.click(link);
+  expect(await screen.findByRole("alert")).toHaveTextContent(t("diagExportFailed"));
+  expect(link).toBeEnabled();
+  expect(fetchDiagnosticArchive).not.toHaveBeenCalled();
+});
 describe("turn diagnostic viewer", () => {
   it("shows human-readable boundaries, missing LLM timing and failure details", async () => {
     vi.mocked(fetchDiagnostics).mockResolvedValue({

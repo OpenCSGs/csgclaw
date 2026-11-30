@@ -1,5 +1,5 @@
 import { clearTestComposerDrafts } from "../helpers/composerDrafts";
-import { startTaskDraftKey } from "@/shared/storage/composerDrafts";
+import { getComposerDraft, saveComposerDraft, startTaskDraftKey } from "@/shared/storage/composerDrafts";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createQueryWrapper } from "../helpers/queryClient";
@@ -270,6 +270,100 @@ describe("StartTaskPage task preparation", () => {
 
     await user.click(screen.getByRole("button", { name: "开始任务" }));
     await waitFor(() => expect(sendMessageRequest).toHaveBeenCalledWith(expect.objectContaining({ content })));
+  });
+
+  it("keeps existing text when the start-panel creation template is switched", async () => {
+    const { create } = setup("/new", "test-model", { locale: "zh" });
+    const user = userEvent.setup();
+    const editor = screen.getByRole<HTMLTextAreaElement>("textbox", { name: /描述任务/ });
+    fireEvent.change(editor, { target: { value: "保留这条备注" } });
+
+    await user.click(screen.getByRole("button", { name: /这件事交给谁/ }));
+    await user.click(screen.getByRole("button", { name: "新建团队" }));
+    expect(editor.value).toContain("团队要达成的目标");
+
+    await user.click(screen.getByRole("button", { name: /这件事交给谁/ }));
+    await user.click(screen.getByRole("button", { name: "新建智能体" }));
+    expect(editor.value).toContain("/创建智能体\n");
+    expect(editor.value).toContain("补充：保留这条备注");
+    expect(editor.value).not.toContain("团队要达成的目标");
+    await waitFor(() => expect(editor).toHaveFocus());
+    expect(editor.selectionStart).toBe("/创建智能体\n".length);
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it.each(["新建智能体", "新建团队"])("keeps both targets' draft assets when selecting %s", async (action) => {
+    const workerKey = startTaskDraftKey("user-admin", "agent:u-worker");
+    const managerKey = startTaskDraftKey("user-admin", "agent:u-manager");
+    const attachment = (name: string) => ({
+      id: name,
+      kind: "file" as const,
+      name,
+      mediaType: "text/plain",
+      sizeBytes: 1,
+      file: new File(["a"], name, { type: "text/plain" }),
+    });
+    const workerResources = [{ source: "mcp", id: "worker-search", name: "Worker Search", type: "connector" }];
+    const managerResources = [{ source: "mcp", id: "manager-search", name: "Manager Search", type: "connector" }];
+    const reference = {
+      source: "workspace",
+      agent_id: "u-manager",
+      path: "notes.md",
+      name: "notes.md",
+      label: "notes.md",
+    };
+    const workerDraft = { text: "Worker instruction", resources: workerResources, mentions: [] };
+    const managerDraft = {
+      text: "Use @notes.md",
+      resources: managerResources,
+      mentions: [{ start: 4, end: 13, reference }],
+    };
+    const workerFiles = [attachment("worker.txt")];
+    const managerFiles = [attachment("manager.txt")];
+    saveComposerDraft(workerKey, workerDraft, workerFiles);
+    saveComposerDraft(managerKey, managerDraft, managerFiles);
+    setup("/new?agent=u-worker", "test-model", { locale: "zh" });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /这件事交给谁/ }));
+    await user.click(screen.getByRole("button", { name: action }));
+
+    expect(getComposerDraft(workerKey)).toEqual({ content: workerDraft, attachments: workerFiles });
+    const saved = getComposerDraft(managerKey);
+    const editor = screen.getByRole<HTMLTextAreaElement>("textbox", { name: /描述任务/ });
+    expect(editor.value).toContain("Worker instruction\n\nUse @notes.md");
+    const start = editor.value.lastIndexOf("@notes.md");
+    expect(saved).toEqual({
+      content: { text: editor.value, resources: managerResources, mentions: [{ start, end: start + 9, reference }] },
+      attachments: managerFiles,
+    });
+
+    await user.click(screen.getByRole("button", { name: /这件事交给谁/ }));
+    await user.click(screen.getByRole("button", { name: /^Worker/ }));
+    expect(editor).toHaveValue(workerDraft.text);
+  });
+
+  it("imports the same source instructions only once when switching creation templates", async () => {
+    setup("/new?agent=u-worker", "test-model", { locale: "zh" });
+    const user = userEvent.setup();
+    const editor = screen.getByRole<HTMLTextAreaElement>("textbox", { name: /描述任务/ });
+    const choose = async (name: string | RegExp) => {
+      await user.click(screen.getByRole("button", { name: /这件事交给谁/ }));
+      await user.click(screen.getByRole("button", { name }));
+    };
+    const instruction = "Worker instructions\n\nInclude usage metrics";
+    fireEvent.change(editor, { target: { value: instruction } });
+    await choose("新建团队");
+    await choose(/^Worker/);
+    await choose("新建智能体");
+    expect(editor.value).toContain("/创建智能体\n");
+    expect(editor.value.split(instruction)).toHaveLength(2);
+
+    await choose(/^Worker/);
+    const revised = "Worker instructions\n\nInclude latency metrics";
+    fireEvent.change(editor, { target: { value: revised } });
+    await choose("新建团队");
+    expect(editor.value).toContain(instruction);
+    expect(editor.value).toContain(revised);
   });
 
   it.each(["/Create Agent", "/Create Room"])("removes the %s shortcut in one Backspace", (command) => {

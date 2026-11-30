@@ -20,6 +20,8 @@ func (h *Handler) registerCoreRoutes(router chi.Router) {
 	router.Route("/api/v1", func(r chi.Router) {
 		r.Get("/version", h.getVersion)
 		r.Post("/description-access", h.getDescriptionAccess)
+		r.Get("/relay/favorites", h.handleCloudFavorites)
+		r.Put("/relay/favorites", h.handleCloudFavorites)
 		r.Get("/relay/agents", h.handleRelayCatalog)
 		r.Get("/relay/agents/{id}/template", h.handleRelayAgentTemplate)
 		r.Get("/relay/agents/{id}/profile", h.handleCloudProfile)

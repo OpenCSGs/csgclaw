@@ -55,7 +55,8 @@ export function handleSlashPickerNavigation({
   }
   if (event.key === "Enter" && !event.shiftKey && candidates.length > 0) {
     event.preventDefault();
-    onApply((candidates[activeIndex] ?? candidates[0])?.name ?? "");
+    const candidate = candidates[activeIndex] ?? candidates[0];
+    if (!candidate.disabled) onApply(candidate.name);
     return true;
   }
   if (event.key === "Escape") {

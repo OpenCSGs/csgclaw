@@ -1,8 +1,12 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Button } from "@/components/ui";
 import type { TranslateFn } from "@/models/conversations";
-import type { ModelRequestStatus } from "@/models/turnProgress";
-import { writeTextToClipboard } from "@/shared/lib/clipboard";
+import {
+  latestModelRetries,
+  turnProgressFailed,
+  type ModelRequestStatus,
+  type ModelRetry,
+  type TurnProgress,
+} from "@/models/turnProgress";
 import styles from "./TurnProgress.module.css";
 
 const causes: Record<string, string> = {
@@ -20,94 +24,104 @@ const sources: Record<string, string> = {
   model: "modelRequestSourceModel",
 };
 
-export function ModelRequestFeedback({
+const rateLimitSources: Record<string, string> = {
+  gateway: "modelRequestRateLimitGateway",
+  upstream: "modelRequestRateLimitUpstream",
+  unknown: "modelRequestRateLimitUnknown",
+};
+
+function requestReason(status: Pick<ModelRequestStatus, "category" | "source" | "http_status">, t: TranslateFn) {
+  const rateLimit = status.category === "rate_limit" ? rateLimitSources[status.source] : undefined;
+  const reason = rateLimit
+    ? t(rateLimit)
+    : `${t(sources[status.source] ?? "modelRequestSourceGateway")} · ${t(
+        causes[status.category] ?? "modelRequestServerError",
+      )}`;
+  return status.http_status ? `${reason} (${status.http_status})` : reason;
+}
+
+export function ModelRetryHistory({
+  retries,
+  current,
+  t,
+}: {
+  retries?: ModelRetry[];
+  current?: ModelRequestStatus;
+  t: TranslateFn;
+}) {
+  const groups = latestModelRetries(retries ?? []);
+  const matched = current ? groups.findIndex((retry) => retry.request_id === current.request_id) : -1;
+  const last = groups.at(-1);
+  const currentIndex =
+    current && matched < 0 && last && !last.request_id && last.attempt === current.attempt
+      ? groups.length - 1
+      : matched;
+  if (!groups.length && !current) return null;
+  return (
+    <section className={styles.modelRetryHistory} aria-label={t("modelRequestRetryHistory")}>
+      <ol>
+        {groups.map((retry, index) => (
+          <li key={retry.request_id ?? index}>
+            {current && index === currentIndex ? (
+              <ModelRetryStatus status={current} t={t} />
+            ) : (
+              <>
+                {requestReason(retry, t)} ·{" "}
+                {t("modelRequestRetryRecorded", { attempt: retry.attempt, total: retry.max_attempts })}
+              </>
+            )}
+          </li>
+        ))}
+        {current && currentIndex < 0 ? (
+          <li key={current.request_id}>
+            <ModelRetryStatus status={current} t={t} />
+          </li>
+        ) : null}
+      </ol>
+    </section>
+  );
+}
+
+export function ModelRetryStatus({
   status,
-  active,
   controls,
   t,
 }: {
   status: ModelRequestStatus;
-  active: boolean;
   controls?: ReactNode;
   t: TranslateFn;
 }) {
-  const retrying = active && status.state === "retrying";
   const retryAt = Date.parse(status.retry_at ?? "");
   const [now, setNow] = useState(Date.now);
-  const [copied, setCopied] = useState("");
   useEffect(() => {
-    if (!retrying || !Number.isFinite(retryAt)) return;
+    if (!Number.isFinite(retryAt)) return;
     const timer = window.setInterval(() => setNow(Date.now()), 250);
     return () => window.clearInterval(timer);
-  }, [retrying, retryAt]);
+  }, [retryAt]);
   const seconds = Number.isFinite(retryAt) ? Math.max(0, Math.ceil((retryAt - Math.max(now, Date.now())) / 1000)) : 0;
-  const requestID = status.gateway_request_id || status.request_id;
-  const source = t(sources[status.source] ?? "modelRequestSourceGateway");
-  const cause = t(causes[status.category] ?? "modelRequestServerError");
-  const guidanceKey = status.code === "request_too_large" ? "modelRequestTooLargeNext" : `errors.${status.code ?? ""}`;
-  const guidance = t(guidanceKey);
-  const rejectedGuidance = guidance === guidanceKey ? "modelRequestRejectedNext" : guidanceKey;
-  const outcome =
-    status.state === "stopped"
-      ? t("modelRequestStopped")
-      : status.state === "recovered"
-        ? t("modelRequestRecovered")
-        : t("modelRequestFailed");
   return (
-    <div className={styles.modelRequest}>
-      <div className={styles.modelRequestSummary}>
-        <div role="status">
-          <p className={!active && status.state === "failed" ? styles.modelRequestFailed : undefined}>
-            {retrying ? "" : `${outcome} · `}
-            {source} · {cause}
-            {status.http_status ? ` (${status.http_status})` : ""}
-          </p>
-          {retrying ? (
-            <p className={styles.modelRequestRetry}>
-              {t(seconds ? "modelRequestRetryWaiting" : "modelRequestRetrying", {
-                attempt: status.attempt ?? "?",
-                total: status.max_attempts ?? "?",
-                seconds,
-              })}
-            </p>
-          ) : null}
-        </div>
-        {active ? controls : null}
-      </div>
-      <p className={styles.modelRequestID}>
-        {t("modelRequestID")} <code>{requestID}</code>{" "}
-        <Button
-          size="sm"
-          variant="linkGray"
-          onClick={async () => {
-            if (await writeTextToClipboard(requestID)) setCopied(requestID);
-          }}
-        >
-          {t(copied === requestID ? "modelRequestCopied" : "modelRequestCopy")}
-        </Button>
-      </p>
-      {status.details ? (
-        <details>
-          <summary>{t("modelRequestDetails")}</summary>
-          {status.gateway_request_id && status.gateway_request_id !== status.request_id ? (
-            <p>
-              {t("modelRequestClientID")} <code>{status.request_id}</code>
-            </p>
-          ) : null}
-          <pre>{status.details}</pre>
-        </details>
-      ) : null}
-      {!active && status.state !== "recovered" ? (
-        <p>
-          {t(
-            status.state === "stopped"
-              ? "modelRequestContinue"
-              : status.category === "rejected"
-                ? rejectedGuidance
-                : "modelRequestFailedNext",
-          )}
-        </p>
-      ) : null}
+    <div className={styles.modelRetryStatus}>
+      <span role="status">
+        {requestReason(status, t)} ·{" "}
+        {t(seconds ? "modelRequestRetryWaiting" : "modelRequestRetrying", {
+          attempt: status.attempt ?? "?",
+          total: status.max_attempts ?? "?",
+          seconds,
+        })}
+      </span>
+      {controls}
     </div>
+  );
+}
+
+export function TurnFailure({ progress, t }: { progress: TurnProgress; t: TranslateFn }) {
+  if (!turnProgressFailed(progress)) return null;
+  const status = progress.model_request;
+  return (
+    <p className={styles.modelRequestFailed} role="status">
+      {status?.state === "failed"
+        ? `${t("modelRequestFailed")} · ${requestReason(status, t)}`
+        : progress.error || t("progressStatus_failed")}
+    </p>
   );
 }

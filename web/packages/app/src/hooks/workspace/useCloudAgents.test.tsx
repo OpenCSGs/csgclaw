@@ -2,12 +2,14 @@ import { emptyAuthStatus } from "@/models/auth";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { fetchRelayCatalog } from "@/api/relay";
+import { fetchCloudFavorites, updateCloudFavorite } from "@/api/cloudFavorites";
 import { CLOUD_AGENTS_STORAGE_KEY } from "@/shared/storage/keys";
 import { RELAY_PUBLICATIONS_CHANGED_EVENT } from "@/shared/constants/relay";
 import type { CloudAgent } from "@/models/cloudAgents";
 import { useCloudAgents } from "./useCloudAgents";
 import { createQueryWrapper } from "../../../tests/helpers/queryClient";
 
+vi.mock("@/api/cloudFavorites", () => ({ fetchCloudFavorites: vi.fn(), updateCloudFavorite: vi.fn() }));
 vi.mock("@/api/relay", () => ({ fetchRelayCatalog: vi.fn() }));
 const agent: CloudAgent = {
   id: "agt_0123456789abcdef01234567",
@@ -29,6 +31,8 @@ beforeEach(() => {
   localStorage.clear();
   vi.resetAllMocks();
   vi.mocked(fetchRelayCatalog).mockResolvedValue([agent]);
+  vi.mocked(fetchCloudFavorites).mockResolvedValue([]);
+  vi.mocked(updateCloudFavorite).mockResolvedValue([]);
 });
 it("does not request a catalog until a consumer needs cloud agents", async () => {
   const { result, rerender } = renderHook(({ enabled }) => useCloudAgents(undefined, enabled), {
@@ -117,13 +121,15 @@ it("synchronizes membership across mounted consumers without losing other additi
   expect(fetchRelayCatalog).toHaveBeenCalledTimes(1);
   act(() => window.dispatchEvent(new Event(RELAY_PUBLICATIONS_CHANGED_EVENT)));
   await waitFor(() => expect(fetchRelayCatalog).toHaveBeenCalledTimes(2));
-  act(() => {
-    first.result.current.add(agent.id);
-    second.result.current.add(other.id);
+  await act(async () => {
+    await first.result.current.add(agent.id);
+    await second.result.current.add(other.id);
   });
   expect(first.result.current.agents).toHaveLength(2);
   expect(second.result.current.agents).toHaveLength(2);
-  act(() => first.result.current.remove(agent.id));
+  await act(async () => {
+    await first.result.current.remove(agent.id);
+  });
   expect(second.result.current.agents).toEqual([other]);
   expect(second.result.current.catalog).toHaveLength(2);
 });
@@ -162,4 +168,17 @@ it("clears the previous account's private catalog while loading the next account
   rerender({ user: "other" });
   expect(result.current.catalog).toEqual([]);
   await waitFor(() => expect(result.current.catalog).toEqual([agent]));
+});
+
+it("uses server membership changes over older browser selections", async () => {
+  localStorage.setItem(CLOUD_AGENTS_STORAGE_KEY, JSON.stringify([agent]));
+  vi.mocked(fetchCloudFavorites).mockResolvedValue([
+    { agent_id: agent.id, connection_id: agent.connectionID, added: false },
+  ]);
+  const { result } = renderHook(() => useCloudAgents({ ...emptyAuthStatus(), authenticated: true, user_id: "alice" }), {
+    wrapper: queries.wrapper,
+  });
+  await waitFor(() => expect(result.current.catalog).toEqual([agent]));
+  expect(result.current.addedIDs).toEqual([]);
+  expect(updateCloudFavorite).not.toHaveBeenCalled();
 });

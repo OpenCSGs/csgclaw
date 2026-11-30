@@ -38,6 +38,8 @@ func modelRequestFailure(ctx context.Context, response *http.Response, body []by
 			status.Category = "rejected"
 		}
 		switch {
+		case status.Category == "rate_limit" && exchange.openCSG:
+			status.Source = openCSGRateLimitSource(status.Code)
 		case strings.HasPrefix(status.Code, "upstream_") || status.Code == "required_upstream_unavailable":
 			status.Source = "upstream"
 		case strings.HasPrefix(status.Code, "model_") && status.Code != "model_cooldown", status.Code == "unsupported_model", status.Code == "unsupported_feature", status.Code == "context_length_exceeded":
@@ -57,6 +59,21 @@ func modelRequestFailure(ctx context.Context, response *http.Response, body []by
 	}
 	status.Details = modelprovider.FriendlyUpstreamErrorMessage(messageStatus, status.Code)
 	return status
+}
+
+func openCSGRateLimitSource(code string) string {
+	switch code {
+	case "capacity_exceeded", "queue_full", "user_rate_limit_exceeded", "user_g_rate_limit_exceeded", "token_plan_quota_exceeded":
+		return "gateway"
+	case "throttling", "throttling.ratequota", "throttling.allocationquota", "throttling.burstrate", "throttling.data_inspection",
+		"limit_requests", "limit_burst_rate":
+		return "upstream"
+	}
+	if strings.HasPrefix(code, "upstream_") {
+		return "upstream"
+	}
+	// The gateway can forward a provider's generic rate-limit error verbatim.
+	return "unknown"
 }
 
 func reportModelRequestFailure(ctx context.Context, status diagnostics.ModelRequestStatus) {

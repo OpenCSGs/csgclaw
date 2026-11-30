@@ -39,7 +39,7 @@ it("loads on demand, appends batches, searches the server, and refreshes enabled
   expect(fetchAgentSkillBatch).toHaveBeenLastCalledWith(
     "agent",
     "",
-    { search: "gtr", enabled: true, exclude: ["new", "创建智能体", "创建房间"] },
+    { search: "gtr", enabled: true, exclude: ["new", "创建智能体", "创建智能体团队", "创建房间"] },
     expect.any(AbortSignal),
   );
 });

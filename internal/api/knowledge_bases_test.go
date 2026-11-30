@@ -54,6 +54,46 @@ func TestWriteKnowledgeBaseErrorReturnsStableForbiddenCode(t *testing.T) {
 	assertAPIErrorCode(t, recorder, http.StatusForbidden, "knowledge_base_access_forbidden")
 }
 
+func TestKnowledgeBaseMCPConfigDistinguishesUnavailableSourceFromUpstreamFailure(t *testing.T) {
+	for _, tt := range []struct {
+		name, body, code     string
+		upstream, wantStatus int
+	}{
+		{
+			name:       "missing MCP endpoint",
+			body:       `{"data":{"id":42,"name":"Handbook","content_id":"content-42","type":"llmwiki","metadata":{"resource_state":{"readiness":"ready","mcp_status":"ready"}}}}`,
+			upstream:   http.StatusOK,
+			wantStatus: http.StatusConflict,
+			code:       "knowledge_base_unavailable",
+		},
+		{
+			name:       "upstream failure",
+			upstream:   http.StatusServiceUnavailable,
+			wantStatus: http.StatusBadGateway,
+			code:       "knowledge_base_service_unavailable",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tt.upstream)
+				_, _ = io.WriteString(w, tt.body)
+			}))
+			t.Cleanup(server.Close)
+			originalLoader := loadKnowledgeBaseConnection
+			t.Cleanup(func() { loadKnowledgeBaseConnection = originalLoader })
+			loadKnowledgeBaseConnection = func(context.Context) (knowledgeBaseConnection, error) {
+				return knowledgeBaseConnection{CSGHubBaseURL: server.URL, CSGHubAccessToken: "test-token"}, nil
+			}
+			request := httptest.NewRequest(http.MethodGet, "/api/v1/knowledge-bases/remote/42/mcp-config", nil)
+			request.SetPathValue("id", "42")
+			recorder := httptest.NewRecorder()
+			(&Handler{}).handleRemoteKnowledgeBaseMCPConfig(recorder, request)
+			assertAPIErrorCode(t, recorder, tt.wantStatus, tt.code)
+		})
+	}
+}
+
 func TestKnowledgeBaseConfigCanRefreshAnExistingConnection(t *testing.T) {
 	originalLoader, originalTransport := loadKnowledgeBaseConnection, http.DefaultTransport
 	t.Cleanup(func() { loadKnowledgeBaseConnection, http.DefaultTransport = originalLoader, originalTransport })

@@ -117,6 +117,9 @@ func (h *Handler) agentPlatformRoom(agentID, roomID string) bool {
 func (h *Handler) authorizeAgentPlatformRoute(r *http.Request, agentID string) bool {
 	p := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/"), "/")
 	parts := strings.Split(p, "/")
+	if h.agentPlatformManager(agentID) && h.authorizeManagerManagement(r, agentID, parts) {
+		return true
+	}
 	if parts[0] == "scheduled-tasks" {
 		return h.authorizeAgentScheduledTaskRoute(r, agentID, parts)
 	}

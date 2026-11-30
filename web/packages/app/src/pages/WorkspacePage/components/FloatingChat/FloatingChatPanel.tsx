@@ -40,6 +40,7 @@ export function FloatingChatPanel({ agentName, chatProps, headerAccessory, onPic
     authStatuses,
     channelToolsRef,
     composerError,
+    managerDirect,
     onRetrySaveDraft,
     onDismissDraftSaveError,
     conversation,
@@ -313,6 +314,7 @@ export function FloatingChatPanel({ agentName, chatProps, headerAccessory, onPic
         composerDisabled={composerDisabled}
         composerDisabledReason={composerDisabledReason}
         composerError={composerError}
+        managerDirect={managerDirect}
         onRetrySaveDraft={onRetrySaveDraft}
         onDismissDraftSaveError={onDismissDraftSaveError}
         draftSegments={draftSegments}

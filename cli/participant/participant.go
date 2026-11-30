@@ -107,9 +107,12 @@ func (c cmd) runCreate(ctx context.Context, run *command.Context, args []string,
 	agentID := fs.String("agent-id", "", "agent id for bind reuse, or optional id for bind create")
 	role := fs.String("role", "", "agent role for bind create")
 	runtimeKind := fs.String("runtime", "", "agent runtime kind for bind create")
+	instructions := fs.String("instructions", "", "initial agent instructions")
+	skills := fs.String("skills", "", "comma-separated installed skill names")
 	image := fs.String("image", "", "agent image for bind create")
 	fromTemplate := fs.String("from-template", "", "template ID from template list for bind create (remote IDs use namespace/name)")
 	modelID := fs.String("model-id", "", "agent model id for bind create")
+	modelProviderID := fs.String("provider-id", "", "agent model provider id for bind create")
 	var envValues envFlag
 	fs.Var(&envValues, "env", "agent image environment variable as KEY=VALUE (repeatable)")
 	if err := fs.Parse(args); err != nil {
@@ -153,6 +156,8 @@ func (c cmd) runCreate(ctx context.Context, run *command.Context, args []string,
 			ID:           *agentID,
 			Name:         *name,
 			Description:  *description,
+			Instructions: *instructions,
+			Skills:       command.ParseCSV(*skills),
 			Role:         *role,
 			RuntimeKind:  *runtimeKind,
 			Image:        *image,
@@ -161,6 +166,7 @@ func (c cmd) runCreate(ctx context.Context, run *command.Context, args []string,
 		if strings.TrimSpace(*modelID) != "" {
 			spec.AgentProfile.ModelID = *modelID
 		}
+		spec.AgentProfile.ModelProviderID = strings.TrimSpace(*modelProviderID)
 		if len(envMap) > 0 {
 			spec.AgentProfile.Env = envMap
 		}

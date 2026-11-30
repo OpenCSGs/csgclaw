@@ -17,6 +17,7 @@ export type SlashSkillOption = {
 
 export type SlashPickerCandidate = {
   description?: string;
+  disabled?: boolean;
   name: string;
   type: SlashPickerCandidateType;
 };
@@ -25,6 +26,11 @@ const suggestedActionCommands: readonly SlashPickerCandidate[] = [
   {
     description: "建议创建智能体，不会自动执行",
     name: "创建智能体",
+    type: "command",
+  },
+  {
+    description: "建议创建智能体团队，不会自动执行",
+    name: "创建智能体团队",
     type: "command",
   },
   {
@@ -120,6 +126,7 @@ export function renderSlashCommandPreviewText(content: unknown): string {
 
 export function slashCommandLabel(name: string, t: (key: string) => string): string {
   if (name === "创建智能体") return t("slashCreateAgent");
+  if (name === "创建智能体团队") return t("slashCreateAgentTeam");
   if (name === "创建房间") return t("slashCreateRoom");
   return name;
 }
@@ -130,35 +137,48 @@ export function slashCommandDisplayDescription(
   t: (key: string) => string,
 ) {
   if (name === "创建智能体") return t("slashCreateAgentDescription");
+  if (name === "创建智能体团队") return t("slashCreateAgentTeamDescription");
   if (name === "创建房间") return t("slashCreateRoomDescription");
   return description;
 }
 
 export function matchComposerCommand(text: string) {
-  return /^(\s*)(\/(?:创建智能体|创建房间|Create Agent|Create Room|new))(?=\s|$)/u.exec(text);
+  /* 长的放前面：`/创建智能体团队` 必须整体命中，不能只吃成 `/创建智能体` */
+  return /^(\s*)(\/(?:创建智能体团队|创建智能体|创建房间|Create Agent Team|Create Agent|Create Room|new))(?=\s|$)/u.exec(
+    text,
+  );
 }
 
 export function canonicalizeComposerCommand(text: string): string {
   const match = matchComposerCommand(text);
   const alias = match?.[2];
-  if (!match || (alias !== "/Create Agent" && alias !== "/Create Room")) return text;
-  const command = alias === "/Create Agent" ? "/创建智能体" : "/创建房间";
+  if (!match || !alias || !/^\/Create /.test(alias)) return text;
+  const command =
+    alias === "/Create Agent Team" ? "/创建智能体团队" : alias === "/Create Agent" ? "/创建智能体" : "/创建房间";
   return match[1] + command + text.slice(match[0].length);
 }
 
-export function composerActionSuggestions(content: string): SlashPickerCandidate[] {
+export function composerActionSuggestions(content: string, canManage = true): SlashPickerCandidate[] {
   const normalized = String(content || "").trim();
   if (!normalized || normalized.startsWith("/")) {
     return [];
   }
   const result: SlashPickerCandidate[] = [];
-  if (/(创建|新建).{0,12}(智能体|agent)|\b(create|build)\s+(?:(?:a|an|new)\s+)*agent\b/iu.test(normalized)) {
+  /* 团队要在智能体前面判：`创建智能体团队` 也匹配「创建…智能体」那条 */
+  if (/(创建|新建|组建).{0,12}(智能体)?团队|\b(create|build)\s+(?:(?:a|an|new)\s+)*agent\s+team\b/iu.test(normalized)) {
+    result.push(suggestedActionCommands[1]);
+  } else if (/(创建|新建).{0,12}(智能体|agent)|\b(create|build)\s+(?:(?:a|an|new)\s+)*agent\b/iu.test(normalized)) {
     result.push(suggestedActionCommands[0]);
   }
   if (/(创建|新建).{0,12}(房间|room)|\bcreate\s+(?:(?:a|new)\s+)*room\b/iu.test(normalized)) {
-    result.push(suggestedActionCommands[1]);
+    result.push(suggestedActionCommands[2]);
   }
-  return result;
+  return canManage ? result : result.map((command) => ({ ...command, disabled: true }));
+}
+
+export function isManagementSlashCommand(text: string): boolean {
+  const match = matchComposerCommand(text);
+  return Boolean(match && match[2] !== "/new");
 }
 
 export function isNewConversationSlashCommand(content: unknown): boolean {

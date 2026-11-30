@@ -21,8 +21,7 @@ import {
 import type { DocumentPreviewRequest } from "@/components/business/DocumentPreviewPanel";
 import { ChatSidePanel, useChatTools } from "@/components/business/ChatSidePanel";
 import { type CitationSelection } from "@/components/business/MessageContent";
-import { AgentView, type AgentDetailPaneHandle } from "@/components/business/AgentDetails";
-import { DialogCloseButton, DialogContent, DialogRoot, DialogTitle } from "@/components/ui";
+import { AgentDetailSidePanel } from "@/components/business/AgentDetails";
 import { normalizeAuthProviderName } from "@/models/agents";
 import { hasPendingCloudTask } from "@/models/cloudTasks";
 import {
@@ -32,7 +31,6 @@ import {
   RoomTypes,
   userDisplayName,
 } from "@/models/conversations";
-import type { AgentDetailSidePanelProps } from "@/hooks/workspace/types";
 import { RoomTaskDialog, RoomTaskReference } from "../RoomTaskDialog";
 import { RoomTaskPanel } from "../RoomTaskPanel";
 import { RoomMembersPanel } from "@/components/business/RoomMembersPanel";
@@ -47,94 +45,6 @@ import {
   conversationActivityEntries,
   conversationWorkingParticipantsWithActivity,
 } from "@/components/business/ConversationActivityPanel/conversationActivity";
-
-function hasBlockingAgentDetailChangesAfterMetadataCommit(
-  props: Pick<AgentDetailSidePanelProps, "draft" | "hasUnsavedChanges" | "hasUnsavedDescription" | "savedDraft">,
-  committedFields: ReturnType<AgentDetailPaneHandle["commitActiveMetadataEdit"]>,
-): boolean {
-  if (props.hasUnsavedDescription) return true;
-  if (!props.hasUnsavedChanges) {
-    return false;
-  }
-  if (!committedFields.length || !props.draft || !props.savedDraft) {
-    return true;
-  }
-  const normalizedDraft = { ...props.draft };
-  committedFields.forEach((field) => {
-    normalizedDraft[field] = props.savedDraft?.[field] ?? "";
-  });
-  return JSON.stringify(normalizedDraft) !== JSON.stringify(props.savedDraft);
-}
-
-function AgentDetailSidePanel({ onClose, onOpenDM, onNewTask, ...props }: AgentDetailSidePanelProps) {
-  const [dialogPortalContainer, setDialogPortalContainer] = useState<HTMLDivElement | null>(null);
-  const detailPaneRef = useRef<AgentDetailPaneHandle | null>(null);
-  const initialFocusRef = useRef<HTMLButtonElement | null>(null);
-  const requestClose = useCallback(
-    (restoreFocus = true) => {
-      const committedFields = detailPaneRef.current?.commitActiveMetadataEdit() ?? [];
-      const skipUnsavedCheck = !hasBlockingAgentDetailChangesAfterMetadataCommit(props, committedFields);
-      return onClose(restoreFocus, { skipUnsavedCheck });
-    },
-    [onClose, props],
-  );
-  const handleOpenDM = useCallback(
-    async (...args: Parameters<typeof onOpenDM>) => {
-      if (requestClose(false) === false) {
-        return;
-      }
-      await onOpenDM(...args);
-    },
-    [onOpenDM, requestClose],
-  );
-
-  return (
-    <DialogRoot open onOpenChange={(open) => (!open ? requestClose() : undefined)}>
-      <DialogContent
-        ref={setDialogPortalContainer}
-        aria-describedby={undefined}
-        aria-modal="true"
-        className="agent-detail-side-panel"
-        onOpenAutoFocus={(event) => {
-          event.preventDefault();
-          initialFocusRef.current?.focus({ preventScroll: true });
-        }}
-        onEscapeKeyDown={(event) => {
-          const canceledFields = detailPaneRef.current?.cancelActiveMetadataEdit() ?? [];
-          if (canceledFields.length) {
-            event.preventDefault();
-          }
-        }}
-        overlayClassName="agent-detail-drawer-backdrop"
-      >
-        <div className="agent-detail-side-panel-bar">
-          <DialogCloseButton
-            ref={initialFocusRef}
-            className="icon-button agent-detail-side-panel-close"
-            label={props.t("close")}
-            title=""
-          />
-          <DialogTitle className="agent-detail-side-panel-title">{props.t("agentDetailPanel")}</DialogTitle>
-        </div>
-        <div className="agent-detail-side-panel-body">
-          <AgentView
-            ref={detailPaneRef}
-            {...props}
-            dialogPortalContainer={dialogPortalContainer}
-            onOpenDM={handleOpenDM}
-            onNewTask={
-              onNewTask
-                ? (item) => {
-                    if (requestClose(false) !== false) onNewTask(item);
-                  }
-                : undefined
-            }
-          />
-        </div>
-      </DialogContent>
-    </DialogRoot>
-  );
-}
 
 type RoomTaskSlots = { taskPanel?: ReactNode; taskDialog?: ReactNode; taskFooter?: (message: IMMessage) => ReactNode };
 export function ConversationPane(props: ConversationPaneProps) {
@@ -298,6 +208,7 @@ function ConversationPaneContent({
   onRemoveAttachment,
   onClearDraft,
   composerError,
+  managerDirect,
   onRetrySaveDraft,
   onDismissDraftSaveError,
   messageActionBusy,
@@ -707,6 +618,7 @@ function ConversationPaneContent({
         composerDisabled={composerDisabled}
         composerDisabledReason={compacting ? t("contextCompacting") : composerDisabledReason}
         composerError={composerError}
+        managerDirect={managerDirect}
         onRetrySaveDraft={onRetrySaveDraft}
         onDismissDraftSaveError={onDismissDraftSaveError}
         draftSegments={draftSegments}

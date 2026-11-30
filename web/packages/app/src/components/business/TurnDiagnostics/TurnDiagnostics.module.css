@@ -392,22 +392,27 @@
   }
 }
 
-.inlineError {
-  font-size: 12px;
-  max-width: 620px;
-  padding: 8px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
+.failureGuide {
+  margin: var(--space-1) 0 0;
+  color: var(--muted);
+  font: var(--text-xs-normal);
 }
-.inlineError summary {
+
+.failureLink {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
   cursor: pointer;
-  color: var(--danger);
 }
-.inlineError pre {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  max-height: 240px;
-  overflow: auto;
+.failureLink:focus-visible {
+  outline: 1px solid currentColor;
+  outline-offset: 2px;
+}
+.failureLink:disabled {
+  cursor: wait;
 }
 
 .filter {

@@ -2,8 +2,11 @@ package room
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"flag"
 	"fmt"
+	"net/url"
 	"strings"
 
 	"csgclaw/cli/command"
@@ -84,6 +87,12 @@ func (c cmd) runCreate(ctx context.Context, run *command.Context, args []string,
 	memberIDs := fs.String("member-ids", "", "comma-separated member participant ids")
 	locale := fs.String("locale", "", "room locale")
 	roomTypeValue := fs.String("type", "", "CSGClaw collaboration mode: on_demand (moderated, default) or autonomous (roundtable)")
+	agentID := fs.String("agent", "", "local agent ID for a private task conversation")
+	teamID := fs.String("team", "", "team ID for a hosted collaboration space")
+	cloudID := fs.String("cloud-agent", "", "cloud agent ID for a private task conversation")
+	connectionID := fs.String("connection-id", "", "cloud connection ID from cloud list")
+	input := fs.String("input", "", "optional first user message (CSGClaw only)")
+	requestID := fs.String("request-id", "", "stable idempotency key for a retried room creation")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -94,6 +103,10 @@ func (c cmd) runCreate(ctx context.Context, run *command.Context, args []string,
 	channelValue := strings.ToLower(strings.TrimSpace(*channelName))
 	if channelValue == "" {
 		channelValue = "csgclaw"
+	}
+	hasInput := strings.TrimSpace(*input) != ""
+	if hasInput && channelValue != "csgclaw" {
+		return fmt.Errorf("--input is only supported for CSGClaw rooms")
 	}
 	roomType := apitypes.RoomType(strings.TrimSpace(*roomTypeValue))
 	if roomType != "" && roomType != apitypes.RoomTypeOnDemand && roomType != apitypes.RoomTypeAutonomous {
@@ -108,21 +121,85 @@ func (c cmd) runCreate(ctx context.Context, run *command.Context, args []string,
 	if (roomType == apitypes.RoomTypeOnDemand || roomType == apitypes.RoomTypeAutonomous) && channelValue != "csgclaw" {
 		return fmt.Errorf("collaboration rooms currently support csgclaw only")
 	}
-	// Room is the shared conversation model. This entry creates group spaces;
-	// IsDirect, rather than the number of members, distinguishes private chats.
-	room, err := run.APIClient(globals).CreateRoomByChannel(ctx, channelValue, apitypes.CreateRoomRequest{
-		IsDirect:    false,
-		Type:        roomType,
-		Title:       *title,
-		Description: *description,
-		CreatorID:   *creatorID,
-		MemberIDs:   command.ParseCSV(*memberIDs),
-		Locale:      *locale,
-	})
+	targets := 0
+	for _, target := range []string{*agentID, *teamID, *cloudID} {
+		if target != "" {
+			targets++
+		}
+	}
+	if targets > 1 || (targets > 0 && (channelValue != "csgclaw" || *memberIDs != "")) {
+		return fmt.Errorf("use one CSGClaw target (--agent, --team or --cloud-agent) without --member-ids")
+	}
+	if (*cloudID == "") != (*connectionID == "") {
+		return fmt.Errorf("--cloud-agent and --connection-id must be used together")
+	}
+	client := run.APIClient(globals)
+	req := apitypes.CreateRoomRequest{
+		Type: roomType, Title: *title, Description: *description, CreatorID: *creatorID,
+		MemberIDs: command.ParseCSV(*memberIDs), Locale: *locale, ClientRequestID: *requestID,
+	}
+	if *agentID != "" {
+		local, err := client.GetAgent(ctx, *agentID)
+		if err != nil {
+			return err
+		}
+		req.IsDirect, req.TaskSession, req.Type = true, true, apitypes.RoomTypeFree
+		userID := local.UserID
+		if userID == "" {
+			userID = local.ID
+		}
+		req.MemberIDs = []string{userID}
+		if req.Title == "" {
+			req.Title = local.Name
+		}
+	}
+	if *cloudID != "" {
+		if req.Title == "" {
+			req.Title = *cloudID
+		}
+		req.CloudAgent = &apitypes.CloudAgentReference{AgentID: *cloudID, ConnectionID: *connectionID}
+		req.IsDirect, req.TaskSession, req.Type = true, true, apitypes.RoomTypeFree
+	}
+	if *teamID != "" {
+		var team apitypes.Team
+		if err := client.GetJSON(ctx, "/api/v1/teams/"+url.PathEscape(*teamID), &team); err != nil {
+			return err
+		}
+		req.SourceTeamID, req.TaskSession = team.ID, true
+		if req.Title == "" {
+			req.Title = team.Title
+		}
+		for _, id := range append([]string{team.LeadAgentID}, team.MemberAgentIDs...) {
+			item, err := client.GetAgent(ctx, id)
+			if err != nil {
+				return err
+			}
+			userID := item.UserID
+			if userID == "" {
+				userID = item.ID
+			}
+			req.MemberIDs = append(req.MemberIDs, userID)
+		}
+	}
+	if hasInput && req.ClientRequestID == "" {
+		var random [16]byte
+		if _, err := rand.Read(random[:]); err != nil {
+			return err
+		}
+		req.ClientRequestID = hex.EncodeToString(random[:])
+	}
+	created, err := client.CreateRoomByChannel(ctx, channelValue, req)
 	if err != nil {
 		return err
 	}
-	return command.RenderRooms(globals.Output, run.Stdout, []apitypes.Room{room})
+	if hasInput {
+		if _, err := client.SendMessageByChannel(ctx, channelValue, apitypes.CreateMessageRequest{
+			RoomID: created.ID, SenderID: created.CreatedBy, Content: *input, ClientMessageID: created.ClientRequestID + ":first",
+		}); err != nil {
+			return fmt.Errorf("room %s was created; first message failed (retry with --request-id %s): %w", created.ID, req.ClientRequestID, err)
+		}
+	}
+	return command.RenderRooms(globals.Output, run.Stdout, []apitypes.Room{created})
 }
 
 func (c cmd) runDelete(ctx context.Context, run *command.Context, args []string, globals command.GlobalOptions) error {

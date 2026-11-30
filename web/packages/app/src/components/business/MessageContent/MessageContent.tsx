@@ -1,7 +1,7 @@
 import messageContentStyles from "./MessageContent.module.css";
 import { ResourceTag } from "@/components/business/ResourceTag";
 import { messageResources, resourceKey } from "@/models/conversationResources";
-import { ModelRequestFeedback, StandaloneToolStep, TurnProgress } from "@/components/business/TurnProgress";
+import { ModelRetryStatus, StandaloneToolStep, TurnFailure, TurnProgress } from "@/components/business/TurnProgress";
 import { createTranslator } from "@/shared/i18n";
 import { parseTurnProgress, progressActive } from "@/models/turnProgress";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -55,14 +55,10 @@ export const MessageContent = memo(function MessageContent(props: MessageContent
   const resources = messageResources(props.message?.metadata);
   return (
     <>
-      {progress?.model_request && t ? (
-        <ModelRequestFeedback
-          status={progress.model_request}
-          active={progressActive(progress)}
-          controls={props.progressControls?.header}
-          t={t}
-        />
+      {progress && t && progressActive(progress) && progress.model_request?.state === "retrying" ? (
+        <ModelRetryStatus status={progress.model_request} controls={props.progressControls?.header} t={t} />
       ) : null}
+      {progress && t ? <TurnFailure progress={progress} t={t} /> : null}
       {resources.length ? (
         <div className="flex flex-wrap gap-2" aria-label={t?.("composerAddResources")}>
           {resources.map((resource) => (

@@ -124,6 +124,8 @@ func LiteSpec() CommandSpec {
 		Name:  "csgclaw-cli",
 		Flags: liteGlobalFlags(),
 		Children: []CommandSpec{
+			agentSpec(),
+			cloudSpec(),
 			appSpec(),
 			participantSpec("participant"),
 			participantSpec("pt"),
@@ -146,7 +148,7 @@ func (cmd) Name() string {
 
 func appSpec() CommandSpec {
 	root := CommandSpec{Name: "app", Summary: "List and manage an Agent's Apps."}
-	for _, name := range []string{"catalog", "list", "get", "add", "update", "probe", "connect", "disconnect", "remove"} {
+	for _, name := range []string{"catalog", "list", "get", "add", "update", "probe", "connect", "disconnect", "remove", "bind", "enable", "disable"} {
 		child := CommandSpec{Name: name, Flags: []FlagSpec{{Name: "agent", TakesValue: true}, {Name: "id", TakesValue: true}}}
 		if name == "add" || name == "update" || name == "probe" {
 			child.Flags = append(child.Flags, FlagSpec{Name: "file", TakesValue: true})
@@ -257,6 +259,37 @@ func liteGlobalFlags() []FlagSpec {
 	}
 }
 
+func managementFlags(names ...string) []FlagSpec {
+	flags := make([]FlagSpec, 0, len(names))
+	for _, name := range names {
+		flags = append(flags, FlagSpec{Name: name, TakesValue: true})
+	}
+	return flags
+}
+
+func cloudSpec() CommandSpec {
+	root := CommandSpec{Name: "cloud", Summary: "Discover and manage cloud agents"}
+	for _, action := range []string{"list", "get", "add", "remove", "clone"} {
+		flags := managementFlags("id", "connection-id")
+		if action == "list" {
+			flags = managementFlags("scope")
+		}
+		if action == "clone" {
+			flags = append(flags, managementFlags("name")...)
+		}
+		root.Children = append(root.Children, CommandSpec{Name: action, Flags: flags})
+	}
+	return root
+}
+
+func agentResourceSpec(group string) CommandSpec {
+	root := CommandSpec{Name: group, Summary: "Manage agent " + group}
+	for _, action := range []string{"list", "available", "add", "remove", "enable", "disable"} {
+		root.Children = append(root.Children, CommandSpec{Name: action, Flags: managementFlags("id", "name", "search")})
+	}
+	return root
+}
+
 func agentSpec() CommandSpec {
 	return CommandSpec{
 		Name:    "agent",
@@ -282,6 +315,15 @@ func agentSpec() CommandSpec {
 					{Name: "profile", TakesValue: true},
 				},
 			},
+			{Name: "get", Summary: "Show an agent", Flags: managementFlags("id")},
+			{Name: "update", Summary: "Update an agent", Flags: managementFlags("id", "name", "description", "runtime", "instructions", "model-id", "provider-id", "env-json")},
+			{Name: "archive", Summary: "Archive an agent"},
+			{Name: "restore", Summary: "Restore an agent"},
+			{Name: "archive-impact", Summary: "Show what archiving affects", Flags: managementFlags("id")},
+			{Name: "instructions", Children: []CommandSpec{{Name: "get", Flags: managementFlags("id")}, {Name: "set", Flags: managementFlags("id", "text")}}},
+			agentResourceSpec("skill"),
+			agentResourceSpec("mcp"),
+			agentResourceSpec("knowledge"),
 			{Name: "start", Summary: "Start an agent"},
 			{Name: "stop", Summary: "Stop an agent"},
 			{
@@ -309,12 +351,17 @@ func templateSpec() CommandSpec {
 		Name:    "template",
 		Summary: "Discover agent templates.",
 		Children: []CommandSpec{
-			{Name: "list", Summary: "List templates"},
+			{Name: "list", Summary: "List templates", Flags: append(managementFlags("scope"), FlagSpec{Name: "official-and-owned"})},
+			{Name: "save", Flags: managementFlags("agent", "name", "display-name", "description", "message")},
+			{Name: "delete", Flags: append(managementFlags("id", "confirm", "confirmation-id", "confirmation-locale"), FlagSpec{Name: "request-confirmation"})},
 			{Name: "get", Summary: "Show a template"},
 			{
 				Name:    "publish",
-				Summary: "Publish an existing agent as a template",
+				Summary: "Publish an existing agent or local template",
 				Flags: []FlagSpec{
+					{Name: "template", TakesValue: true},
+					{Name: "display-name", TakesValue: true},
+					{Name: "message", TakesValue: true},
 					{Name: "agent", TakesValue: true},
 					{Name: "registry", TakesValue: true},
 					{Name: "name", TakesValue: true},
@@ -338,6 +385,8 @@ func skillSpec() CommandSpec {
 			},
 			{Name: "get", Summary: "Show one ClawHub skill", Flags: []FlagSpec{{Name: "version", TakesValue: true}, {Name: "registry", TakesValue: true}}},
 			{Name: "versions", Summary: "List published skill versions", Flags: []FlagSpec{{Name: "limit", TakesValue: true}, {Name: "registry", TakesValue: true}}},
+			{Name: "upload", Flags: managementFlags("file")},
+			{Name: "install-global", Flags: managementFlags("remote-path", "ref")},
 			{Name: "import", Summary: "Import a skill directory into this worker", Flags: []FlagSpec{{Name: "force"}, {Name: "source-url", TakesValue: true}, {Name: "confirmation", TakesValue: true}}},
 			{
 				Name:    "install",
@@ -428,6 +477,9 @@ func participantSpec(name string) CommandSpec {
 					FlagSpec{Name: "image", TakesValue: true},
 					FlagSpec{Name: "from-template", TakesValue: true},
 					FlagSpec{Name: "model-id", TakesValue: true},
+					FlagSpec{Name: "provider-id", TakesValue: true},
+					FlagSpec{Name: "instructions", TakesValue: true},
+					FlagSpec{Name: "skills", TakesValue: true},
 					FlagSpec{Name: "env", TakesValue: true},
 				),
 			},
@@ -483,6 +535,12 @@ func roomSpec() CommandSpec {
 				Flags: append(channelFlags(),
 					FlagSpec{Name: "title", TakesValue: true},
 					FlagSpec{Name: "description", TakesValue: true},
+					FlagSpec{Name: "agent", TakesValue: true},
+					FlagSpec{Name: "team", TakesValue: true},
+					FlagSpec{Name: "cloud-agent", TakesValue: true},
+					FlagSpec{Name: "connection-id", TakesValue: true},
+					FlagSpec{Name: "input", TakesValue: true},
+					FlagSpec{Name: "request-id", TakesValue: true},
 					FlagSpec{Name: "creator-id", TakesValue: true},
 					FlagSpec{Name: "member-ids", TakesValue: true},
 					FlagSpec{Name: "locale", TakesValue: true},
@@ -548,12 +606,16 @@ func teamSpec() CommandSpec {
 		Summary: "Manage agent teams.",
 		Children: []CommandSpec{
 			{Name: "list", Summary: "List teams"},
+			{Name: "get", Flags: managementFlags("id")},
+			{Name: "update", Flags: managementFlags("id", "title", "description", "guide", "lead-agent-id", "member-agent-ids")},
+			{Name: "delete", Flags: append(managementFlags("id", "confirm", "confirmation-id", "confirmation-locale"), FlagSpec{Name: "request-confirmation"})},
 			{
 				Name:    "create",
 				Summary: "Create a team",
 				Flags: []FlagSpec{
 					{Name: "channel", TakesValue: true, Values: []string{"csgclaw"}},
-					{Name: "room-id", TakesValue: true},
+					{Name: "description", TakesValue: true},
+					{Name: "guide", TakesValue: true},
 					{Name: "title", TakesValue: true},
 					{Name: "lead-agent-id", TakesValue: true},
 					{Name: "lead-participant-id", TakesValue: true},

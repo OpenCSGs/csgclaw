@@ -103,13 +103,14 @@ export function SlashPicker({
             }}
             aria-posinset={visibleIndex + start + 1}
             aria-setsize={continuation?.hasMore ? -1 : candidates.length}
-            title={[name, description].filter(Boolean).join(" · ")}
+            disabled={candidate.disabled}
+            title={[name, candidate.disabled ? t("slashManagerOnly") : description].filter(Boolean).join(" · ")}
             role="option"
             aria-selected={visibleIndex + start === activeIndex}
             className={`${mentionPickerStyles["mention-option"]} ${slashPickerStyles["slash-option"]} ${candidate.type === "command" ? "command-option" : "skill-slash-option"} ${visibleIndex + start === activeIndex ? "active" : ""}`}
             onMouseDown={(event) => {
               event.preventDefault();
-              onSelect(candidate.name);
+              if (!candidate.disabled) onSelect(candidate.name);
             }}
           >
             <span className={slashPickerStyles["slash-option-mark"]} aria-hidden="true">
@@ -120,8 +121,11 @@ export function SlashPicker({
               )}
             </span>
             <div className={slashPickerStyles["slash-option-copy"]}>
-              <span className={`message-author ${messageLayoutStyles["message-author"]}`}>{name}</span>
-              {description ? (
+              <span className={`message-author ${messageLayoutStyles["message-author"]}`}>
+                {name}
+                {candidate.disabled ? ` (${t("slashManagerOnly")})` : ""}
+              </span>
+              {description && !candidate.disabled ? (
                 <span className={slashPickerStyles["slash-option-description"]}>{description}</span>
               ) : null}
             </div>

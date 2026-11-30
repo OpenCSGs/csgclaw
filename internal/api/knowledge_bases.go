@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -21,7 +22,7 @@ const (
 
 var (
 	errKnowledgeBaseSignInRequired = errors.New("OpenCSG sign-in is required to browse knowledge bases")
-	errKnowledgeBaseUnavailable    = errors.New("knowledge base is not available")
+	errKnowledgeBaseUnavailable    = errors.New("cannot configure knowledge base")
 )
 
 type knowledgeBaseConnection = knowledgebase.Connection
@@ -145,33 +146,39 @@ func (h *Handler) handleRemoteKnowledgeBaseMCPConfig(w http.ResponseWriter, r *h
 		http.NotFound(w, r)
 		return
 	}
-	connection, err := loadKnowledgeBaseConnection(r.Context())
+	var servers map[string]any
+	if h.mcp != nil {
+		servers, err = h.mcp.ListServers(r.Context())
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+	}
+	item, err := resolveKnowledgeBaseMCPConfig(r.Context(), id, servers)
 	if err != nil {
 		writeKnowledgeBaseError(w, err)
 		return
 	}
-	item, err := (knowledgebase.Client{BaseURL: connection.CSGHubBaseURL, Token: connection.CSGHubAccessToken}).Get(r.Context(), id)
+	writeJSON(w, http.StatusOK, item)
+}
+
+func resolveKnowledgeBaseMCPConfig(ctx context.Context, id int64, servers map[string]any) (knowledgeBaseMCPConfigResponse, error) {
+	connection, err := loadKnowledgeBaseConnection(ctx)
 	if err != nil {
-		writeKnowledgeBaseError(w, err)
-		return
+		return knowledgeBaseMCPConfigResponse{}, err
+	}
+	item, err := (knowledgebase.Client{BaseURL: connection.CSGHubBaseURL, Token: connection.CSGHubAccessToken}).Get(ctx, id)
+	if err != nil {
+		return knowledgeBaseMCPConfigResponse{}, err
 	}
 	name, config, err := knowledgebase.ServerConfig(item, connection.CSGHubAccessToken)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusConflict)
-		return
+		return knowledgeBaseMCPConfigResponse{}, fmt.Errorf("%w: %v", errKnowledgeBaseUnavailable, err)
 	}
-	if h.mcp != nil {
-		servers, listErr := h.mcp.ListServers(r.Context())
-		if listErr != nil {
-			http.Error(w, listErr.Error(), http.StatusBadGateway)
-			return
-		}
-		if existing := knowledgebase.FindConfiguredServer(servers, item.ContentID); existing != "" {
-			// Reading a configuration also supports refreshing an existing connection.
-			name = existing
-		}
+	if existing := knowledgebase.FindConfiguredServer(servers, item.ContentID); existing != "" {
+		name = existing
 	}
-	writeJSON(w, http.StatusOK, knowledgeBaseMCPConfigResponse{Name: name, Config: config})
+	return knowledgeBaseMCPConfigResponse{Name: name, Config: config}, nil
 }
 
 func (h *Handler) handleKnowledgeBaseMCPProxy(w http.ResponseWriter, r *http.Request) {

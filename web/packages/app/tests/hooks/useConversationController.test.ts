@@ -170,6 +170,7 @@ describe("useConversationController slash skill helpers", () => {
       }).candidates,
     ).toEqual([
       { description: "建议创建智能体，不会自动执行", name: "创建智能体", type: "command" },
+      { description: "建议创建智能体团队，不会自动执行", name: "创建智能体团队", type: "command" },
       { description: "建议创建房间，不会自动执行", name: "创建房间", type: "command" },
       { description: "Create useful skills", name: "skill-creator", type: "skill" },
     ]);
@@ -189,9 +190,21 @@ describe("useConversationController slash skill helpers", () => {
       }).candidates,
     ).toEqual([
       { description: "建议创建智能体，不会自动执行", name: "创建智能体", type: "command" },
+      { description: "建议创建智能体团队，不会自动执行", name: "创建智能体团队", type: "command" },
       { description: "建议创建房间，不会自动执行", name: "创建房间", type: "command" },
       { description: undefined, name: "skill-creator", type: "skill" },
     ]);
+  });
+
+  it("shows all three management commands disabled outside the Manager DM", () => {
+    const { candidates } = buildSlashPickerState({
+      draftText: "/",
+      enabled: true,
+      canManage: false,
+      skillOptions: [{ name: "review" }],
+    });
+    expect(candidates.slice(0, 3).every((candidate) => candidate.disabled)).toBe(true);
+    expect(candidates[3].disabled).toBeUndefined();
   });
 
   it("selects identically named skills by their relative directories", () => {

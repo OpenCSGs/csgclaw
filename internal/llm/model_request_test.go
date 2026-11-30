@@ -21,6 +21,32 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
+func TestRateLimitFeedbackUsesEvidenceFromTheErrorCode(t *testing.T) {
+	for _, test := range []struct {
+		code, source string
+		openCSG      bool
+	}{
+		{"capacity_exceeded", "gateway", true},
+		{"queue_full", "gateway", true},
+		{"user_g_rate_limit_exceeded", "gateway", true},
+		{"token_plan_quota_exceeded", "gateway", true},
+		{"upstream_rate_limit_exceeded", "upstream", true},
+		{"Throttling.RateQuota", "upstream", true},
+		{"Throttling.AllocationQuota", "upstream", true},
+		{"rate_limit_exceeded", "unknown", true},
+		{"", "unknown", true},
+		{"rate_limit_exceeded", "upstream", false},
+	} {
+		ctx := context.WithValue(t.Context(), modelExchangeKey{}, &modelExchange{id: "fixture", openCSG: test.openCSG})
+		resp := &http.Response{StatusCode: http.StatusTooManyRequests}
+		status := modelRequestFailure(ctx, resp, []byte(`{"error":{"type":"rate_limit_error","code":"`+test.code+`"}}`), nil)
+		if status.Category != "rate_limit" || status.Source != test.source {
+			t.Errorf("code %q, OpenCSG=%t: got %s/%s, want %s/rate_limit", test.code, test.openCSG,
+				status.Source, status.Category, test.source)
+		}
+	}
+}
+
 func TestGatewayRequestFeedback(t *testing.T) {
 	const traceparent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
 	for _, scenario := range []struct {

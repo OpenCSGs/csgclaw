@@ -37,6 +37,8 @@ const t: TranslateFn = (key, params) => {
     stopSending: "Stop sending",
     undo: "Undo",
     slashCreateAgent: "创建智能体",
+    slashCreateAgentTeam: "创建智能体团队",
+    slashManagerOnly: "Manager chat only",
     suggestedActions: "Suggested actions",
     suggestedActionsOnly: "Suggestions only; nothing runs automatically",
     composerTip: "Enter to send · Shift + Enter for a new line",
@@ -362,6 +364,7 @@ describe("ConversationComposer attachments", () => {
     const user = userEvent.setup();
     const onApplySlashCandidate = vi.fn();
     renderComposer({
+      managerDirect: true,
       draftText: "帮我创建一个 dev 智能体",
       onApplySlashCandidate,
     });
@@ -370,5 +373,15 @@ describe("ConversationComposer attachments", () => {
     expect(screen.getByText("Suggestions only; nothing runs automatically")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "/创建智能体" }));
     expect(onApplySlashCandidate).toHaveBeenCalledWith("创建智能体");
+  });
+  it("shows an unavailable team command outside a Manager direct conversation", async () => {
+    const user = userEvent.setup();
+    const onApplySlashCandidate = vi.fn();
+    renderComposer({ draftText: "帮我组建一个智能体团队", onApplySlashCandidate });
+
+    const action = screen.getByRole("button", { name: /创建智能体团队.*Manager chat only/u });
+    expect(action).toBeDisabled();
+    await user.click(action);
+    expect(onApplySlashCandidate).not.toHaveBeenCalled();
   });
 });

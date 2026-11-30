@@ -108,6 +108,14 @@ func (p *progressState) observeModelRequest(status diagnostics.ModelRequestStatu
 		return
 	}
 	p.snapshot.ModelRequest = &status
+	if status.State == "retrying" && status.RetryAt != nil && !status.At.IsZero() {
+		p.snapshot.ModelRetries = append(p.snapshot.ModelRetries, activity.ModelRetry{
+			RequestID: status.RequestID,
+			Category:  status.Category, Source: status.Source, HTTPStatus: status.HTTPStatus,
+			Attempt: status.Attempt, MaxAttempts: status.MaxAttempts,
+			WaitMS: max(0, status.RetryAt.Sub(status.At).Milliseconds()),
+		})
+	}
 	ctx, cancel := context.WithTimeout(diagnostics.WithRecord(context.Background(), p.diagnostic), 5*time.Second)
 	defer cancel()
 	if err := p.flush(ctx, p.pendingPersist, nil); err != nil {

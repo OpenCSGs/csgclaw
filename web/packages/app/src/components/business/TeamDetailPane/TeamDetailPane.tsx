@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 import { AgentAvatarContent, RoomAvatar } from "@/components/business";
 import { Edit3, ListChecks, MessageSquarePlus, Trash2, UserPlus, Users } from "lucide-react";
 import { TaskSubtaskIndicator } from "@/components/business";
-import { AgentProfileHeader } from "@/components/business/AgentDetails";
+import { AgentDetailSidePanel, AgentProfileHeader } from "@/components/business/AgentDetails";
 import {
   StatusBadge,
   StatusDot,
@@ -41,6 +41,8 @@ import { classNames } from "@/shared/lib/classNames";
 import styles from "./TeamDetailPane.module.css";
 import { TeamGuideEditor } from "./TeamGuideEditor";
 
+import type { AgentDetailSidePanelProps } from "@/hooks/workspace/types";
+
 type UsersLookup = UsersById | Record<string, IMUser | undefined>;
 
 export type TeamDetailPaneProps = {
@@ -50,7 +52,8 @@ export type TeamDetailPaneProps = {
   onManageMembers?: (team: WorkspaceTeam) => void;
   onUpdateGuide?: (team: WorkspaceTeam, guide: string) => Promise<boolean>;
   onUpdateDescription?: (team: WorkspaceTeam, description: string) => Promise<boolean>;
-  onSelectAgent?: (agent: AgentLike) => void;
+  agentDetailPanelProps?: AgentDetailSidePanelProps | null;
+  onOpenAgentDetail?: (agent: AgentLike, trigger: HTMLElement) => void;
   onSelectTask?: (taskID: string) => void;
   teamActionBusy?: boolean;
   teamActionError?: string;
@@ -77,7 +80,8 @@ export function TeamDetailPane({
   onManageMembers = () => {},
   onUpdateDescription,
   onUpdateGuide,
-  onSelectAgent = () => {},
+  agentDetailPanelProps,
+  onOpenAgentDetail,
   onSelectTask = () => {},
 }: TeamDetailPaneProps) {
   const [activeTab, setActiveTab] = useState<ActiveTeamTab>("members");
@@ -139,6 +143,7 @@ export function TeamDetailPane({
 
   return (
     <EntityPane className={classNames("team-detail-pane", styles.teamDetailPane)}>
+      {agentDetailPanelProps ? <AgentDetailSidePanel {...agentDetailPanelProps} /> : null}
       <AgentProfileHeader
         containerClassName={styles.contentWidth}
         actionsLabel={t("teamPanelManage")}
@@ -373,12 +378,12 @@ export function TeamDetailPane({
                   {members.length ? (
                     members.map((member) => {
                       const memberAgent = member.agent;
-                      return memberAgent ? (
+                      return memberAgent && onOpenAgentDetail ? (
                         <button
                           key={member.id}
                           type="button"
                           className={classNames(styles.listRow, styles.teamMemberRow)}
-                          onClick={() => onSelectAgent(memberAgent)}
+                          onClick={(event) => onOpenAgentDetail(memberAgent, event.currentTarget)}
                         >
                           <MemberRowContent member={member} t={t} />
                         </button>

@@ -90,17 +90,18 @@ func copyWorkspaceTreeFSWithFilter(srcFS fs.FS, root, dstRoot, label string, ski
 			}
 			return nil
 		}
-		if skip != nil && skip(path, d) {
-			if d.IsDir() {
-				return fs.SkipDir
-			}
-			return nil
-		}
 		rel, err := workspaceFSRelativePath(root, path)
 		if err != nil {
 			return err
 		}
 		rel = filepath.FromSlash(rel)
+		// Check the staged name because computing rel trims whitespace from the source path.
+		if strings.EqualFold(filepath.Base(rel), ".git") || (skip != nil && skip(path, d)) {
+			if d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
 		if err := validateWorkspaceRelativePath(rel); err != nil {
 			return err
 		}

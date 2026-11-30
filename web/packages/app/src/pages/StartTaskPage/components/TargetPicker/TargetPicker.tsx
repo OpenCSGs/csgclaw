@@ -35,8 +35,7 @@ export type TargetPickerProps = {
   t: TranslateFn;
   onChange: (next: Target) => void;
 
-  onCreateAgent: () => void;
-  onCreateTeam: () => void;
+  onCreateWithManager: (kind: "agent" | "team") => boolean;
 };
 
 export function TargetPicker({
@@ -49,14 +48,14 @@ export function TargetPicker({
   locked = false,
   t,
   onChange,
-  onCreateAgent,
-  onCreateTeam,
+  onCreateWithManager,
 }: TargetPickerProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [pinnedExpanded, setPinnedExpanded] = useState(true);
   const pins = usePinnedEntities(currentUserID);
   const searchRef = useRef<HTMLInputElement | null>(null);
+  const focusComposerOnClose = useRef(false);
 
   const managerAgent = useMemo(() => agents.find((item) => isManagerAgentItem(item)) ?? agents[0] ?? null, [agents]);
 
@@ -101,6 +100,11 @@ export function TargetPicker({
   function close() {
     setOpen(false);
     setQuery("");
+  }
+
+  function createWithManager(kind: "agent" | "team") {
+    focusComposerOnClose.current = onCreateWithManager(kind);
+    close();
   }
 
   function pick(next: Target) {
@@ -267,6 +271,10 @@ export function TargetPicker({
         align="start"
         className={styles.popover}
         side="bottom"
+        onCloseAutoFocus={(event) => {
+          if (focusComposerOnClose.current) event.preventDefault();
+          focusComposerOnClose.current = false;
+        }}
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           searchRef.current?.focus();
@@ -367,10 +375,7 @@ export function TargetPicker({
             variant="tertiaryColor"
             size="sm"
             className={styles.footerButton}
-            onClick={() => {
-              close();
-              onCreateAgent();
-            }}
+            onClick={() => createWithManager("agent")}
           >
             <Plus aria-hidden="true" size={15} strokeWidth={1.9} />
             <span>{t("iaTargetCreateAgent")}</span>
@@ -379,10 +384,7 @@ export function TargetPicker({
             variant="tertiaryColor"
             size="sm"
             className={styles.footerButton}
-            onClick={() => {
-              close();
-              onCreateTeam();
-            }}
+            onClick={() => createWithManager("team")}
           >
             <Plus aria-hidden="true" size={15} strokeWidth={1.9} />
             <span>{t("iaTargetCreateTeam")}</span>

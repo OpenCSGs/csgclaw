@@ -21,6 +21,12 @@ func (h *Handler) handleListTeams(w http.ResponseWriter, r *http.Request) {
 	}
 	teams := svc.ListTeams()
 	if agentID := appRequestAgentID(r); agentID != "" {
+		if h.agentPlatformManager(agentID) {
+			if _, direct := h.activeManagerDirectWork(agentID); direct {
+				writeJSON(w, http.StatusOK, apiTeamsWithPresenter(teams, h.newTeamIdentityPresenter()))
+				return
+			}
+		}
 		visible := teams[:0]
 		for _, meta := range teams {
 			if _, err := h.appTaskTeam(agentID, meta.ID, false); err == nil {

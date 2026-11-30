@@ -46,6 +46,9 @@ func (h *Handler) handleSkillUpload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	if appRequestAgentID(r) != "" {
+		r.Body = http.MaxBytesReader(w, r.Body, 33<<20)
+	}
 	file, header, err := r.FormFile("file")
 	if err != nil {
 		http.Error(w, "skill zip file is required", http.StatusBadRequest)

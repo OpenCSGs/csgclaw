@@ -1,5 +1,9 @@
 import {
   composerActionSuggestions,
+  isManagementSlashCommand,
+  matchComposerCommand,
+  normalizeSlashShorthandForPayload,
+  suggestedSlashCommandNames,
   isNewConversationSlashCommand,
   parseSlashCommand,
   renderSlashCommandPreviewText,
@@ -27,6 +31,24 @@ describe("slash command parser", () => {
     expect(isNewConversationSlashCommand('<slash-command name="new" arg="conversation"></slash-command>')).toBe(true);
     expect(isNewConversationSlashCommand('<slash-command name="use-skill" arg="new"></slash-command>')).toBe(false);
     expect(isNewConversationSlashCommand("/new")).toBe(false);
+  });
+
+  it("matches the team's full command and normalizes its English alias", () => {
+    expect(suggestedSlashCommandNames).toEqual(["创建智能体", "创建智能体团队", "创建房间"]);
+    expect(matchComposerCommand("/创建智能体团队\n目标")?.[2]).toBe("/创建智能体团队");
+    expect(normalizeSlashShorthandForPayload("/Create Agent Team\nGoal")).toBe("/创建智能体团队\nGoal");
+    expect(isManagementSlashCommand("/Create Room List")).toBe(true);
+    expect(isManagementSlashCommand("/Create Rooms")).toBe(false);
+    expect(isManagementSlashCommand("/new")).toBe(false);
+  });
+
+  it("suggests the team command with a disabled state outside a Manager conversation", () => {
+    expect(composerActionSuggestions("帮我组建一个智能体团队", false)).toEqual([
+      expect.objectContaining({ name: "创建智能体团队", type: "command", disabled: true }),
+    ]);
+    expect(composerActionSuggestions("帮我创建一个智能体团队")).toEqual([
+      expect.objectContaining({ name: "创建智能体团队", type: "command" }),
+    ]);
   });
 
   it("suggests creation commands without executing natural-language actions", () => {

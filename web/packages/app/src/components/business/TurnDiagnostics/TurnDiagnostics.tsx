@@ -25,7 +25,6 @@ import {
   Tooltip,
 } from "@/components/ui";
 import {
-  fetchDiagnostic,
   fetchDiagnostics,
   fetchDiagnosticBundle,
   fetchDiagnosticArchive,
@@ -45,10 +44,11 @@ import {
   diagnosticPhases,
   diagnosticReference,
   diagnosticFinal,
+  selectDiagnostic,
 } from "@/models/diagnostics";
 import type { TranslateFn } from "@/models/conversations";
 import type { AgentLike } from "@/models/agents";
-import { parseTurnProgress } from "@/models/turnProgress";
+import { parseTurnProgress, turnProgressFailed } from "@/models/turnProgress";
 import { writeTextToClipboard } from "@/shared/lib/clipboard";
 import styles from "./TurnDiagnostics.module.css";
 
@@ -92,6 +92,8 @@ export function DiagnosticMessageAction({
   if (!ref) return null;
   const actionLabel = t(turn ? "diagExecutionAction" : "diagResponseAction");
   const meta = metadata?.csgclaw as Record<string, unknown> | null | undefined;
+  const progress = parseTurnProgress({ metadata });
+  const failed = progress ? turnProgressFailed(progress) : Boolean(meta?.runtime_error);
   return (
     <>
       {iconOnly ? (
@@ -106,8 +108,8 @@ export function DiagnosticMessageAction({
         >
           <ExecutionDiagnosticIcon />
         </button>
-      ) : meta?.runtime_error && !parseTurnProgress({ metadata })?.model_request ? (
-        <InlineDiagnosticError room={ref.room} source={ref.source} turn={ref.turn} t={t} onOpen={() => setOpen(true)} />
+      ) : failed ? (
+        <DiagnosticExportLink key={JSON.stringify(ref)} {...ref} t={t} />
       ) : null}
       {open ? (
         <TurnDiagnostics
@@ -122,72 +124,64 @@ export function DiagnosticMessageAction({
     </>
   );
 }
-function InlineDiagnosticError({
-  room,
-  source,
-  turn,
-  t,
-  onOpen,
-}: {
-  room: string;
-  source: string;
-  turn?: string;
-  t: TranslateFn;
-  onOpen: () => void;
-}) {
-  const [expanded, setExpanded] = useState(false);
-  return (
-    <details className={styles.inlineError} onToggle={(event) => setExpanded(event.currentTarget.open)}>
-      <summary>{t("diagExpandError")}</summary>
-      {expanded ? <InlineDiagnosticErrorContent room={room} source={source} turn={turn} t={t} onOpen={onOpen} /> : null}
-    </details>
-  );
+
+function saveDiagnosticArchive({ blob, filename }: { blob: Blob; filename: string }) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-function InlineDiagnosticErrorContent({
+
+function DiagnosticExportLink({
   room,
   source,
   turn,
   t,
-  onOpen,
-}: {
-  room: string;
-  source: string;
-  turn?: string;
-  t: TranslateFn;
-  onOpen: () => void;
-}) {
-  const [record, setRecord] = useState<TurnDiagnostic | null>(null);
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
+}: NonNullable<ReturnType<typeof diagnosticReference>> & { t: TranslateFn }) {
+  const [state, setState] = useState<"idle" | "exporting" | "failed">("idle");
+  const request = useRef<AbortController | null>(null);
+  useEffect(() => () => request.current?.abort(), []);
+
+  const download = async () => {
+    if (request.current) return;
     const controller = new AbortController();
-    void fetchDiagnostics(room, { source_id: source, turn_id: turn || "" }, controller.signal)
-      .then(async (page) => {
-        const item = turn ? page.items.find((item) => item.turn_id === turn) : page.items[0];
-        if (!item) throw new Error("missing");
-        return fetchDiagnostic(room, item.id, controller.signal);
-      })
-      .then((item) => {
-        if (!controller.signal.aborted) setRecord(item);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setFailed(true);
-      });
-    return () => controller.abort();
-  }, [room, source, turn]);
+    const { signal } = controller;
+    request.current = controller;
+    setState("exporting");
+    try {
+      const list = await fetchDiagnostics(room, { source_id: source, turn_id: turn || "" }, signal);
+      if (signal.aborted) return;
+      const id = selectDiagnostic(list.items, "", turn, list.source?.primary_agent_id, source);
+      if (!id) throw new Error("No matching diagnostic record");
+      const archive = await fetchDiagnosticArchive(room, id, signal);
+      if (signal.aborted) return;
+      saveDiagnosticArchive(archive);
+      setState("idle");
+    } catch {
+      if (!signal.aborted) setState("failed");
+    } finally {
+      request.current = null;
+    }
+  };
+
   return (
-    <div>
-      {record?.error ? (
-        <>
-          <strong>{record.error.code}</strong>
-          <pre>{record.error.message}</pre>
-        </>
-      ) : (
-        <p>{t(failed ? "diagEmpty" : "agentLogsLoading")}</p>
-      )}
-      <Button size="sm" variant="tertiaryGray" onClick={onOpen}>
-        {t("diagThisTurn")}
-      </Button>
-    </div>
+    <p className={styles.failureGuide}>
+      {t("diagFailureGuideStart")}
+      <button
+        className={styles.failureLink}
+        type="button"
+        disabled={state === "exporting"}
+        aria-busy={state === "exporting"}
+        onClick={() => void download()}
+      >
+        {t("diagExport")}
+      </button>
+      {t("diagFailureGuideEnd")}
+      {state === "exporting" ? <span role="status"> {t("diagCollecting")}</span> : null}
+      {state === "failed" ? <span role="alert"> {t("diagExportFailed")}</span> : null}
+    </p>
   );
 }
 
@@ -311,12 +305,7 @@ export function TurnDiagnostics({
         const archive = await fetchDiagnosticArchive(room, detail.id, controller.signal);
         if (controller.signal.aborted) return;
         setBundleIncomplete(!archive.complete);
-        const url = URL.createObjectURL(archive.blob);
-        const link = document.createElement("a");
-        link.href = url;
-        link.download = archive.filename;
-        link.click();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        saveDiagnosticArchive(archive);
         return;
       }
       const bundle = await fetchDiagnosticBundle(room, detail.id, controller.signal);

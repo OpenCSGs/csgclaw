@@ -89,6 +89,9 @@ func (s *LocalStore) SaveAgent(ctx context.Context, spec PublishSpec) (Template,
 			return Template{}, err
 		}
 		if state.SourceAgentID == spec.SourceAgentID {
+			if spec.RequireExactName && strings.TrimSpace(spec.Name) != item.Name {
+				return Template{}, fmt.Errorf("%w: this agent already saves to %q; use that name to save another version", ErrTemplateAlreadyExists, item.Name)
+			}
 			spec.ID = item.ID
 			spec.Name = item.Name
 			break
