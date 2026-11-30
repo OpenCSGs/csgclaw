@@ -261,7 +261,7 @@ export function AgentOverviewPage() {
                 (item): Row => ({
                   kind: "agent",
                   id: item.id || "",
-                  name: item.name || "",
+                  name: item.display_name || item.name || "",
                   content: (
                     <button
                       type="button"
@@ -274,7 +274,7 @@ export function AgentOverviewPage() {
                       </span>
                       <span className={styles.identity}>
                         <span className={styles.rowName}>
-                          <strong>{item.name}</strong>
+                          <strong>{item.display_name || item.name}</strong>
                           <span
                             className={styles.agentStatus}
                             data-available={isAgentAvailable(item)}
@@ -283,7 +283,7 @@ export function AgentOverviewPage() {
                             title={agentAvailabilityStatusLabel(item, t)}
                           />
                         </span>
-                        <small>{agentRoleLabel(item, t)}</small>
+                        <small>{item.display_name ? t("managerRoleBadge") : agentRoleLabel(item, t)}</small>
                       </span>
                     </button>
                   ),

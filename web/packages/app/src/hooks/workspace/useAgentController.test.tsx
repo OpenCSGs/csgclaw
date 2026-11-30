@@ -1469,6 +1469,32 @@ describe("useAgentController", () => {
     expect(updateAgentRequest).toHaveBeenLastCalledWith("u-manager", { description: "Updated description" });
   });
 
+  it("clears the dirty draft when trimming yields the saved Manager display name", async () => {
+    const manager: AgentLike = { ...oldAgent, id: "agent-manager", display_name: "Atlas" };
+    vi.mocked(fetchAgent).mockResolvedValue(manager);
+    const { result } = renderHook(
+      () =>
+        useAgentControllerHarness({
+          agents: [manager],
+          activePane: { type: WorkspacePaneTypes.agent, id: "agent-manager" },
+        }).controller,
+      { wrapper: createWrapper() },
+    );
+    await waitFor(() => expect(result.current.agentViewProps.savedDraft?.display_name).toBe("Atlas"));
+    act(() => {
+      const draft = result.current.agentViewProps.draft!;
+      result.current.agentViewProps.onDraftChange?.({ ...draft, display_name: " Atlas " });
+    });
+    expect(result.current.agentViewProps.hasUnsavedChanges).toBe(true);
+
+    await act(async () => {
+      expect(await result.current.agentViewProps.onMetadataSave?.({ display_name: " Atlas " })).toBe(true);
+    });
+    expect(updateAgentRequest).not.toHaveBeenCalled();
+    expect(result.current.agentViewProps.draft?.display_name).toBe("Atlas");
+    expect(result.current.agentViewProps.hasUnsavedChanges).toBe(false);
+  });
+
   it("requests introduction generation through the Agent without an OpenCSG login precheck", async () => {
     const agentProfile: AgentProfileLike = { ...profile, provider: "csghub", model_provider_id: "opencsg" };
     const agent: AgentLike = { ...oldAgent, runtime_kind: "dsh", agent_profile: agentProfile };

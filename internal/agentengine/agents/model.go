@@ -28,6 +28,7 @@ type Agent struct {
 	NamedBy          string                   `json:"named_by,omitempty"`
 	ID               string                   `json:"id"`
 	Name             string                   `json:"name"`
+	DisplayName      string                   `json:"display_name,omitempty"`
 	Description      string                   `json:"description,omitempty"`
 	Instructions     string                   `json:"instructions,omitempty"`
 	RuntimeID        string                   `json:"runtime_id,omitempty"`
@@ -135,6 +136,7 @@ func (a *Agent) UnmarshalJSON(data []byte) error {
 		NamedBy          string                   `json:"named_by,omitempty"`
 		ID               string                   `json:"id"`
 		Name             string                   `json:"name"`
+		DisplayName      string                   `json:"display_name,omitempty"`
 		Description      string                   `json:"description,omitempty"`
 		Instructions     string                   `json:"instructions,omitempty"`
 		RuntimeID        string                   `json:"runtime_id,omitempty"`
@@ -169,6 +171,7 @@ func (a *Agent) UnmarshalJSON(data []byte) error {
 		CreatedBy: decoded.CreatedBy, NamedBy: decoded.NamedBy,
 		ID:               decoded.ID,
 		Name:             decoded.Name,
+		DisplayName:      decoded.DisplayName,
 		Description:      decoded.Description,
 		Instructions:     decoded.Instructions,
 		RuntimeID:        decoded.RuntimeID,
@@ -486,6 +489,7 @@ type UpdateRequest struct {
 	ModelConfigPatch          *ModelConfigPatch       `json:"model_config_patch,omitempty"`
 	SkillStates               *map[string]skill.State `json:"-"`
 	Name                      *string                 `json:"name,omitempty"`
+	DisplayName               *string                 `json:"display_name,omitempty"`
 	Description               *string                 `json:"description,omitempty"`
 	Instructions              *string                 `json:"instructions,omitempty"`
 	Image                     *string                 `json:"image,omitempty"`
@@ -514,6 +518,7 @@ func (r *UpdateRequest) UnmarshalJSON(data []byte) error {
 	type updateRequestJSON struct {
 		ModelConfigPatch *ModelConfigPatch  `json:"model_config_patch,omitempty"`
 		Name             *string            `json:"name,omitempty"`
+		DisplayName      *string            `json:"display_name,omitempty"`
 		Description      *string            `json:"description,omitempty"`
 		Instructions     *string            `json:"instructions,omitempty"`
 		Image            *string            `json:"image,omitempty"`
@@ -536,6 +541,7 @@ func (r *UpdateRequest) UnmarshalJSON(data []byte) error {
 	out := UpdateRequest{
 		ModelConfigPatch: decoded.ModelConfigPatch,
 		Name:             decoded.Name,
+		DisplayName:      decoded.DisplayName,
 		Description:      decoded.Description,
 		Instructions:     decoded.Instructions,
 		Image:            decoded.Image,

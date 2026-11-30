@@ -799,6 +799,7 @@ func (s *Controller) persistManagerAgent(ctx context.Context, manager Agent, run
 	s.mu.Lock()
 	existing, exists := s.agents[ManagerUserID]
 	if exists {
+		manager.DisplayName = existing.DisplayName
 		if manager.RuntimeOptions == nil {
 			manager.RuntimeOptions = utils.CloneAnyMap(existing.RuntimeOptions)
 		}

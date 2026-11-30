@@ -153,8 +153,8 @@ export function CreateTeamModal({
                             itemID ? onTeamMemberIDsChange((current) => toggleSelection(current, itemID)) : undefined
                           }
                         />
-                        <span>{item.name || itemID}</span>
-                        <small>{item.role || "-"}</small>
+                        <span>{item.display_name || item.name || itemID}</span>
+                        <small>{item.role === "manager" ? t("managerRoleBadge") : item.role || "-"}</small>
                       </label>
                     );
                   })}

@@ -330,7 +330,7 @@ export function WorkspaceConversationRow({
   const directAvatarFallback = directAgent
     ? avatarFallbackText(displayUser?.avatar || directAgent.avatar, directAgent.name, directAgent.id)
     : avatarFallbackText(displayUser?.avatar, displayUser?.name, displayUser?.id);
-  const title = isDirect && displayUser ? displayUser.name : conversation.title;
+  const title = isDirect && displayUser ? displayUser.display_name || displayUser.name : conversation.title;
   const roomAvatarMembers = resolveRoomAvatarMembers(conversation, usersById, currentUserID);
   const questionCount = conversationPendingQuestionCount(conversation);
   const preview = isDirect

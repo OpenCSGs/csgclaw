@@ -78,6 +78,7 @@ type persistedAgent struct {
 	SkillStates        map[string]skill.State     `json:"skill_states,omitempty"`
 	ID                 string                     `json:"id"`
 	Name               string                     `json:"name"`
+	DisplayName        string                     `json:"display_name,omitempty"`
 	Description        string                     `json:"description,omitempty"`
 	Instructions       string                     `json:"instructions,omitempty"`
 	RuntimeID          string                     `json:"runtime_id,omitempty"`
@@ -134,6 +135,9 @@ func (a persistedAgent) MarshalJSON() ([]byte, error) {
 	}
 	if a.SourceTemplateRef != "" {
 		out["source_template_ref"] = a.SourceTemplateRef
+	}
+	if a.DisplayName != "" {
+		out["display_name"] = a.DisplayName
 	}
 	if strings.TrimSpace(a.Description) != "" {
 		out["description"] = a.Description
@@ -261,6 +265,7 @@ func newPersistedAgent(a Agent) persistedAgent {
 		CreatedBy: a.CreatedBy, NamedBy: a.NamedBy, SourceTemplateRef: a.SourceTemplateRef,
 		ID:                 a.ID,
 		Name:               a.Name,
+		DisplayName:        a.DisplayName,
 		Description:        a.Description,
 		Instructions:       a.Instructions,
 		Image:              a.Image,
@@ -337,6 +342,7 @@ func (a persistedAgent) toAgent() Agent {
 		CreatedBy: a.CreatedBy, NamedBy: a.NamedBy, SourceTemplateRef: a.SourceTemplateRef,
 		ID:                a.ID,
 		Name:              a.Name,
+		DisplayName:       a.DisplayName,
 		Description:       a.Description,
 		Instructions:      a.Instructions,
 		RuntimeID:         runtimeID,

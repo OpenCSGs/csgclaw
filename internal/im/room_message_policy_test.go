@@ -19,6 +19,12 @@ func TestRoomMessageDispatchAndMentionAliases(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		managerMention := `<at user_id="user-manager">小管家</at> Please reply`
+		managerMsg, err := s.CreateMessage(CreateMessageRequest{RoomID: room.ID, SenderID: "admin", Content: managerMention})
+		if err != nil || managerMsg.Content != managerMention || len(managerMsg.Mentions) != 1 || managerMsg.Mentions[0].ID != ManagerUserID {
+			t.Fatalf("display name mention did not route to Manager: %+v, %v", managerMsg, err)
+		}
+
 		for _, alias := range []string{"pt-dev", "user-dev", "agent-dev", "u-dev"} {
 			content := `<at user_id="` + alias + `">Developer</at> Please reply`
 			_, err := s.CreateMessage(CreateMessageRequest{RoomID: room.ID, SenderID: "manager", MentionID: alias, Content: content})

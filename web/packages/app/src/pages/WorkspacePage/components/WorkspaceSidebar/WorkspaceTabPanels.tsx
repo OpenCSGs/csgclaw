@@ -1124,7 +1124,7 @@ export function WorkspaceTabPanels({
                 const displayUser = isDirectConversation(group.conversation)
                   ? resolveConversationUser(group.conversation, currentUserID, usersById)
                   : null;
-                const groupTitle = displayUser?.name || group.conversation.title || "";
+                const groupTitle = displayUser?.display_name || displayUser?.name || group.conversation.title || "";
                 return (
                   <WorkspaceGroup
                     key={group.conversation.id}

@@ -1,3 +1,4 @@
+import { CANONICAL_MANAGER_AGENT_ID } from "@/shared/constants/agents";
 import { usePersistedComposerDraft } from "@/hooks/usePersistedComposerDraft";
 import {
   composerDraftKey,
@@ -76,6 +77,7 @@ import {
   getComposerMentionState,
   getComposerSlashQueryAtSelection,
   insertComposerLineBreak,
+  indexComposerMentionNames,
   isComposerKeyboardEventComposing,
   parseComposerSegments,
   placeCaretAtEnd,
@@ -570,10 +572,18 @@ export function useConversationController({
   );
   const composerError = composerErrorsByConversationId[activeConversationId] ?? attachmentWarning;
 
-  const usersById = useMemo(
-    () => buildUsersById(withCloudAgentAvatars(data?.users, rooms, cloudAvatarMetadata ?? cloudCatalog)),
-    [data?.users, rooms, cloudAvatarMetadata, cloudCatalog],
-  );
+  const managerDisplayName = agents.find((agent) => agent.id === CANONICAL_MANAGER_AGENT_ID)?.display_name;
+  const displayUsers = useMemo(() => {
+    const users = withCloudAgentAvatars(data?.users, rooms, cloudAvatarMetadata ?? cloudCatalog);
+    return managerDisplayName
+      ? users.map((user) =>
+          localIdentitiesMatch(user.id, CANONICAL_MANAGER_AGENT_ID)
+            ? { ...user, display_name: managerDisplayName }
+            : user,
+        )
+      : users;
+  }, [data?.users, rooms, cloudAvatarMetadata, cloudCatalog, managerDisplayName]);
+  const usersById = useMemo(() => buildUsersById(displayUsers), [displayUsers]);
 
   useEffect(() => {
     const observed = observedRuntimeAuthMessageIDsRef.current ?? new Set<string>();
@@ -809,7 +819,7 @@ export function useConversationController({
         .map((id) => resolveUserByLocalIdentity(id, usersById))
         .filter((user): user is IMUser => Boolean(user))
     : [];
-  const inviteCandidates = roomInviteCandidates(activeConversation, data?.users, agents);
+  const inviteCandidates = roomInviteCandidates(activeConversation, displayUsers, agents);
   const inviteActionLabel = t("memberManagement");
 
   const mentionCandidates = useMemo(() => {
@@ -818,7 +828,9 @@ export function useConversationController({
     }
     const allowed = conversationMemberParticipantIDs(activeConversation);
     return getMentionCandidates(
-      data.users.filter((user) => !user.agent_state && allowed.has(participantIDForLocalIdentity(user.id))),
+      data.users
+        .filter((user) => !user.agent_state && allowed.has(participantIDForLocalIdentity(user.id)))
+        .map((user) => resolveUserByLocalIdentity(user.id, usersById) ?? user),
       composerMentionState.query,
     ).map((user) => ({
       ...user,
@@ -828,30 +840,14 @@ export function useConversationController({
     }));
   }, [data, activeConversation, composerMentionState, agents, usersById]);
   const mentionableUsersByName = useMemo(() => {
-    const result = new Map<string, IMUser>();
-    const duplicateNames = new Set<string>();
-    if (!data || activeConversation?.cloud_agent) {
-      return result;
-    }
+    if (!data || activeConversation?.cloud_agent) return new Map();
     const allowed = conversationMemberParticipantIDs(activeConversation);
-    data.users
-      .filter((user) => !user.agent_state && allowed.has(participantIDForLocalIdentity(user.id)))
-      .forEach((user) => {
-        const name = String(user.name ?? "")
-          .trim()
-          .toLowerCase();
-        if (!name || duplicateNames.has(name)) {
-          return;
-        }
-        if (result.has(name)) {
-          result.delete(name);
-          duplicateNames.add(name);
-          return;
-        }
-        result.set(name, user);
-      });
-    return result;
-  }, [data, activeConversation]);
+    return indexComposerMentionNames(
+      data.users
+        .filter((user) => !user.agent_state && allowed.has(participantIDForLocalIdentity(user.id)))
+        .map((user) => resolveUserByLocalIdentity(user.id, usersById) ?? user),
+    );
+  }, [data, activeConversation, usersById]);
 
   const draftSegments = useMemo(() => normalizeComposerSegmentsForDisplay(roomDraft.content), [roomDraft.content]);
   const draftText = useMemo(() => segmentsToPlainText(draftSegments), [draftSegments]);
@@ -2047,7 +2043,7 @@ export function useConversationController({
               candidates: [
                 ...new Set([
                   ...inviteCandidates,
-                  ...roomExternalMessageCandidates(activeConversation, data.users, agents),
+                  ...roomExternalMessageCandidates(activeConversation, displayUsers, agents),
                 ]),
               ],
               members: activeConversationMembers,

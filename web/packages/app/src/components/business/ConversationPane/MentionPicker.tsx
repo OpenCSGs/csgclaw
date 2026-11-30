@@ -65,7 +65,7 @@ export function MentionPicker({
   return (
     <div className={`mention-picker ${mentionPickerStyles["mention-picker"]} ${className}`.trim()} role="listbox">
       {users.map((user, index) => {
-        const mentionLabel = user.name || user.id;
+        const mentionLabel = user.display_name || user.name || user.id;
         const file = user.fileReference;
         const directory = file?.label.endsWith("/");
         const Icon = directory ? Folder : File;
@@ -104,7 +104,7 @@ export function MentionPicker({
                 description={
                   directory && groupPeopleAndFiles
                     ? t("chatDirectoryCompletionHint")
-                    : `${file?.label ?? user.id}${showRole && !file ? ` · ${localizeRole(user.role || "", t)}` : ""}`
+                    : `${file?.label ?? user.id}${(showRole || (user.role === "manager" && user.display_name)) && !file ? ` · ${user.role === "manager" && user.display_name ? t("managerRoleBadge") : localizeRole(user.role || "", t)}` : ""}`
                 }
               />
             </button>

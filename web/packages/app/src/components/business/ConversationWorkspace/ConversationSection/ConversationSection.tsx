@@ -77,7 +77,7 @@ export function ConversationSection({
               <div className={`conversation-main ${styles["conversation-main"]}`}>
                 <div className={`conversation-head ${styles["conversation-head"]}`}>
                   <div className={`conversation-name ${styles["conversation-name"]} truncate`}>
-                    {conversation.title}
+                    {displayUser?.display_name || conversation.title}
                   </div>
                   {questionCount > 0 ? (
                     <span

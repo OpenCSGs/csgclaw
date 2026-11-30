@@ -163,7 +163,9 @@ export function AgentRow({
       </div>
       <div className={`agent-row-main ${agentListStyles["agent-row-main"]}`}>
         <div className={`agent-row-top ${agentListStyles["agent-row-top"]}`}>
-          <span className={`agent-name ${agentListStyles["agent-name"]} truncate`}>{item.name}</span>
+          <span className={`agent-name ${agentListStyles["agent-name"]} truncate`}>
+            {item.display_name || item.name}
+          </span>
           <span className={`agent-row-statuses ${agentListStyles["agent-row-statuses"]}`}>
             <span className={`agent-status ${agentListStyles["agent-status"]} ${running ? "running" : ""}`}>
               {statusLabel}
@@ -179,6 +181,11 @@ export function AgentRow({
           {formatProviderLabel(provider)} · {agentModelID(item)}
         </div>
         <div className={`agent-badges ${agentListStyles["agent-badges"]}`}>
+          {isManager ? (
+            <StatusBadge kind="compact" tone="neutral">
+              {t("managerRoleBadge")}
+            </StatusBadge>
+          ) : null}
           <StatusBadge
             kind="compact"
             tone={incomplete ? "warning" : "positive"}
