@@ -117,6 +117,46 @@ describe("CreateTeamModal", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
+  it("confirms a member-only change and recognizes the original selection after reverting", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    function Harness() {
+      const [members, setMembers] = useState(["manager"]);
+      return (
+        <CreateTeamModal
+          candidates={[
+            { id: "manager", name: "Manager", role: "manager" },
+            { id: "worker", name: "Worker", role: "worker" },
+          ]}
+          lockedTeamMemberIDs={["manager"]}
+          t={t}
+          teamTitle=""
+          teamDescription=""
+          teamMemberIDs={members}
+          onTeamMemberIDsChange={setMembers}
+          onTeamTitleChange={vi.fn()}
+          onTeamDescriptionChange={vi.fn()}
+          submitError=""
+          teamActionBusy={false}
+          onClose={onClose}
+          onCreate={vi.fn()}
+        />
+      );
+    }
+
+    render(<Harness />);
+    await user.click(screen.getByRole("checkbox", { name: /Worker/ }));
+    await user.click(screen.getByRole("button", { name: "close" }));
+    expect(screen.getByRole("alertdialog")).toHaveAccessibleDescription("teamCreationExitDescription");
+    expect(onClose).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "creationExitContinue" }));
+    expect(screen.getByRole("checkbox", { name: /Worker/ })).toBeChecked();
+    await user.click(screen.getByRole("checkbox", { name: /Worker/ }));
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
   it("keeps locked team members selected when toggling all members", () => {
     function Harness() {
       const [teamMemberIDs, setTeamMemberIDs] = useState(["agent-manager"]);

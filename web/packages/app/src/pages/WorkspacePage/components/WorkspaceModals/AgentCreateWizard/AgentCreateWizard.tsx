@@ -33,6 +33,8 @@ type Props = {
   authenticated: boolean;
   onRequireAuth: () => boolean;
   onClose: () => void;
+  onCloseAutoFocus?: (event: Event) => void;
+  onResourcesDirtyChange?: (dirty: boolean) => void;
   onSave: (resources: AgentCreationResources) => void | Promise<void>;
   t: TranslateFn;
 };
@@ -50,6 +52,8 @@ export function AgentCreateWizard({
   authenticated,
   onRequireAuth,
   onClose,
+  onCloseAutoFocus,
+  onResourcesDirtyChange,
   onSave,
   t,
 }: Props) {
@@ -92,6 +96,7 @@ export function AgentCreateWizard({
       <DialogContent
         className={`${styles.dialog} profile-modal agent-modal`}
         ref={handleContentRef}
+        onCloseAutoFocus={onCloseAutoFocus}
         onEscapeKeyDown={(event) => {
           if (contentRef.current?.querySelector('[role="dialog"][aria-modal="true"]')) event.preventDefault();
         }}
@@ -155,7 +160,10 @@ export function AgentCreateWizard({
                   step={step}
                   queries={resourceQueries}
                   value={resources}
-                  onChange={setResources}
+                  onChange={(next) => {
+                    setResources(next);
+                    onResourcesDirtyChange?.(Object.values(next).some((items) => items.length > 0));
+                  }}
                   authenticated={authenticated}
                   onRequireAuth={onRequireAuth}
                   t={t}

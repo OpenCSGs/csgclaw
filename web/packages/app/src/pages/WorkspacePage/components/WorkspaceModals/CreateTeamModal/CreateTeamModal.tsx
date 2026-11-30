@@ -14,7 +14,9 @@ import {
   TextInput,
   TextArea,
 } from "@/components/ui";
-import { useId, useRef } from "react";
+import { useId, useRef, useState } from "react";
+import { CreationExitDialog } from "../CreationExitDialog";
+import { useCreationExit } from "../useCreationExit";
 import styles from "./CreateTeamModal.module.css";
 import { toggleSelection } from "@/shared/lib/collections";
 import type { AgentLike } from "@/models/agents";
@@ -57,6 +59,18 @@ export function CreateTeamModal({
   const membersLabelId = useId();
   const nameInputRef = useRef<HTMLInputElement>(null);
   const editing = mode === "edit";
+  const [initial] = useState(() => ({
+    title: teamTitle.trim(),
+    description: teamDescription.trim(),
+    members: new Set(teamMemberIDs),
+  }));
+  const membersChanged =
+    teamMemberIDs.length !== initial.members.size || teamMemberIDs.some((id) => !initial.members.has(id));
+  const dirty =
+    !editing &&
+    (teamTitle.trim() !== initial.title || teamDescription.trim() !== initial.description || membersChanged);
+  const creationExit = useCreationExit(dirty, teamActionBusy);
+  const close = () => creationExit.requestExit(onClose);
   const candidateIDs = candidates.map((item) => item.id).filter((id): id is string => Boolean(id));
   const selectableCandidateIDs = candidateIDs.filter((id) => !lockedTeamMemberIDs.includes(id));
   const isMemberSelected = (id: string) => lockedTeamMemberIDs.includes(id) || teamMemberIDs.includes(id);
@@ -67,12 +81,13 @@ export function CreateTeamModal({
     <DialogRoot
       open
       onOpenChange={(open) => {
-        if (!open && !teamActionBusy) onClose();
+        if (!open) close();
       }}
     >
       <DialogContent
         aria-modal="true"
         className={styles.dialog}
+        onCloseAutoFocus={creationExit.restoreOpener}
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           nameInputRef.current?.focus();
@@ -169,7 +184,7 @@ export function CreateTeamModal({
         </DialogBody>
 
         <DialogFooter className={styles.footer}>
-          <Button variant="secondaryGray" size="md" onClick={onClose} disabled={teamActionBusy}>
+          <Button variant="secondaryGray" size="md" onClick={close} disabled={teamActionBusy}>
             {t("cancel")}
           </Button>
           <Button
@@ -184,6 +199,7 @@ export function CreateTeamModal({
           </Button>
         </DialogFooter>
       </DialogContent>
+      <CreationExitDialog kind="team" t={t} {...creationExit.confirmation} />
     </DialogRoot>
   );
 }

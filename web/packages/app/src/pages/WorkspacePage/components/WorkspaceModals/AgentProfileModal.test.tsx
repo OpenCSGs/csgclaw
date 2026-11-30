@@ -159,6 +159,62 @@ describe("AgentProfileModal", () => {
     expect(screen.getByRole("dialog", { name: "createAgentTitle" })).toBeInTheDocument();
   });
 
+  it("preserves the active wizard step and form fields until discard is confirmed", async () => {
+    const user = userEvent.setup();
+    function Harness() {
+      const [draft, setDraft] = useState<AgentDraft | null>(null);
+      return (
+        <>
+          <button onClick={() => setDraft(agentToDraft(worker))}>Open creation wizard</button>
+          {draft && (
+            <AgentProfileModal
+              t={t}
+              locale="en"
+              agentModalMode="create"
+              creationWizard
+              agentCreateBotKind="worker"
+              agentDraft={draft}
+              onAgentDraftChange={setDraft}
+              onAgentModelsReset={vi.fn()}
+              onAgentCreateBotKindChange={vi.fn()}
+              onClose={() => setDraft(null)}
+              onSave={vi.fn()}
+            />
+          )}
+        </>
+      );
+    }
+    render(<Harness />, { wrapper: createQueryWrapper().wrapper });
+    const opener = screen.getByRole("button", { name: "Open creation wizard" });
+    await user.click(opener);
+    const name = screen.getByRole("textbox", { name: "Name" });
+    await user.type(name, " edited");
+    await user.click(screen.getByRole("button", { name: "Instructions" }));
+    const instructions = screen.getByRole("textbox", { name: "Instructions" });
+    await user.type(instructions, "Review the changes");
+    await user.keyboard("{Escape}");
+
+    const confirmation = screen.getByRole("alertdialog", { name: "creationExitTitle" });
+    const continueCreating = within(confirmation).getByRole("button", { name: "creationExitContinue" });
+    await waitFor(() => expect(continueCreating).toHaveFocus());
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(instructions).toHaveFocus());
+    expect(instructions).toHaveValue("Review the changes");
+    expect(screen.getByRole("button", { name: "Instructions" })).toHaveAttribute("aria-current", "step");
+
+    await user.click(screen.getByRole("button", { name: "cancel" }));
+    await user.click(screen.getByRole("button", { name: "creationExitDiscard" }));
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await waitFor(() => expect(opener).toHaveFocus());
+
+    await user.click(opener);
+    expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue(worker.name);
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
   it("defaults to the custom form without creation mode tabs", () => {
     render(
       <AgentProfileModal
