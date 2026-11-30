@@ -31,7 +31,13 @@ func (r marketplaceAgentRecords) Agent(id string) (agents.Agent, bool) {
 	return agent, ok
 }
 
-func TestInstalledMarketplaceSSEToolRunsThroughAgentMCPProxy(t *testing.T) {
+func TestInstalledMarketplaceMCPRunsThroughAgentProxy(t *testing.T) {
+	for _, protocol := range []string{"sse", "streamable-http"} {
+		t.Run(protocol, func(t *testing.T) { testInstalledMarketplaceMCP(t, protocol) })
+	}
+}
+
+func testInstalledMarketplaceMCP(t *testing.T, protocol string) {
 	t.Setenv("HOME", t.TempDir())
 	const agentID = "agent-weather"
 	const otherAgentID = "agent-other"
@@ -52,6 +58,9 @@ func TestInstalledMarketplaceSSEToolRunsThroughAgentMCPProxy(t *testing.T) {
 			if err := json.Unmarshal(request.Params.Arguments, &args); err != nil {
 				return nil, err
 			}
+			if protocol == "streamable-http" {
+				return &mcpsdk.CallToolResult{Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: args.City + " is sunny"}}}, nil
+			}
 			pending.Store(request.Session, args.City)
 			return &mcpsdk.CallToolResult{
 				InputRequests: mcpsdk.InputRequestMap{"confirm": &mcpsdk.ElicitParams{Message: "Confirm city"}},
@@ -65,14 +74,29 @@ func TestInstalledMarketplaceSSEToolRunsThroughAgentMCPProxy(t *testing.T) {
 		}
 		return &mcpsdk.CallToolResult{Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: city.(string) + " is sunny"}}}, nil
 	})
-	sse := mcpsdk.NewSSEHandler(func(*http.Request) *mcpsdk.Server { return upstreamServer }, nil)
+	const resourceURI = "weather://reference"
+	upstreamServer.AddResource(&mcpsdk.Resource{Name: "Reference", URI: resourceURI},
+		func(context.Context, *mcpsdk.ReadResourceRequest) (*mcpsdk.ReadResourceResult, error) {
+			return &mcpsdk.ReadResourceResult{Contents: []*mcpsdk.ResourceContents{{URI: resourceURI, Text: "Weather reference"}}}, nil
+		})
+	upstreamServer.AddPrompt(&mcpsdk.Prompt{Name: "forecast"},
+		func(context.Context, *mcpsdk.GetPromptRequest) (*mcpsdk.GetPromptResult, error) {
+			return &mcpsdk.GetPromptResult{Messages: []*mcpsdk.PromptMessage{
+				{Role: "user", Content: &mcpsdk.TextContent{Text: "Give a forecast"}},
+			}}, nil
+		})
+	getServer := func(*http.Request) *mcpsdk.Server { return upstreamServer }
+	var upstreamHandler http.Handler = mcpsdk.NewSSEHandler(getServer, nil)
+	if protocol == "streamable-http" {
+		upstreamHandler = mcpsdk.NewStreamableHTTPHandler(getServer, &mcpsdk.StreamableHTTPOptions{JSONResponse: true})
+	}
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		header := r.Header.Get("Authorization")
 		if (header != "Bearer "+originalToken && header != "Bearer "+refreshedToken) || r.Header.Get("X-Catalog") != "retained" {
 			http.Error(w, "missing marketplace credentials or headers", http.StatusForbidden)
 			return
 		}
-		sse.ServeHTTP(w, r)
+		upstreamHandler.ServeHTTP(w, r)
 	}))
 	defer upstream.Close()
 	upstreamURL, err := url.Parse(upstream.URL)
@@ -86,7 +110,7 @@ func TestInstalledMarketplaceSSEToolRunsThroughAgentMCPProxy(t *testing.T) {
 		if req.URL.Host != "tools.public.opencsg.com" {
 			return defaultTransport.RoundTrip(req)
 		}
-		if req.Header.Get("Authorization") != "Bearer "+expectedToken.Load().(string) {
+		if req.Method != http.MethodDelete && req.Header.Get("Authorization") != "" && req.Header.Get("Authorization") != "Bearer "+expectedToken.Load().(string) {
 			t.Error("upstream request did not use the current login token")
 		}
 		copy := req.Clone(req.Context())
@@ -106,8 +130,8 @@ func TestInstalledMarketplaceSSEToolRunsThroughAgentMCPProxy(t *testing.T) {
 	}
 	svc := mcp.NewService()
 	id, err := svc.InstallRemoteServer(t.Context(), mcp.RemoteServer{
-		ID: "builtin:weather", Name: "weather", URL: endpoint, Protocol: "sse", Builtin: true,
-		Headers: map[string]string{"Authorization": "catalog-token", "X-Catalog": "retained"},
+		ID: "builtin:weather", Name: "weather", URL: endpoint, Protocol: protocol, Builtin: true,
+		Headers: map[string]string{"X-Catalog": "retained"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -187,11 +211,28 @@ func TestInstalledMarketplaceSSEToolRunsThroughAgentMCPProxy(t *testing.T) {
 				if err != nil || len(tools.Tools) != 1 || tools.Tools[0].Name != "weather" {
 					t.Fatalf("discover weather tool: %v", err)
 				}
-				request := &mcpsdk.CallToolParams{Name: "weather", Arguments: map[string]any{"city": "Shanghai"}}
-				first, err := session.CallTool(t.Context(), request)
-				if err != nil || !first.NeedsInput() || first.RequestState != "weather-state" {
-					t.Fatalf("request city confirmation: %v", err)
+				caps := session.InitializeResult().Capabilities
+				if caps.Tools == nil || caps.Resources == nil || caps.Prompts == nil {
+					t.Fatal("proxy did not advertise upstream tools, resources, and prompts")
 				}
+				resources, err := session.ListResources(t.Context(), nil)
+				if err != nil || len(resources.Resources) != 1 || resources.Resources[0].URI != resourceURI {
+					t.Fatalf("list upstream resources: %v", err)
+				}
+				resource, err := session.ReadResource(t.Context(), &mcpsdk.ReadResourceParams{URI: resourceURI})
+				if err != nil || len(resource.Contents) != 1 || resource.Contents[0].Text != "Weather reference" {
+					t.Fatalf("read upstream resource: %v", err)
+				}
+				prompts, err := session.ListPrompts(t.Context(), nil)
+				if err != nil || len(prompts.Prompts) != 1 || prompts.Prompts[0].Name != "forecast" {
+					t.Fatalf("list upstream prompts: %v", err)
+				}
+				prompt, err := session.GetPrompt(t.Context(), &mcpsdk.GetPromptParams{Name: "forecast"})
+				if err != nil || len(prompt.Messages) != 1 || prompt.Messages[0].Content.(*mcpsdk.TextContent).Text != "Give a forecast" {
+					t.Fatalf("get upstream prompt: %v", err)
+				}
+				request := &mcpsdk.CallToolParams{Name: "weather", Arguments: map[string]any{"city": "Shanghai"}}
+
 				wrongBinding := httptest.NewRequest(http.MethodDelete, mcp.MarketplaceRuntimeProxyURL("", otherAgentID, id), nil)
 				wrongBinding.Header.Set("Authorization", "Bearer "+mcp.MarketplaceRuntimeProxyToken(otherAgentID, id))
 				wrongBinding.Header.Set("Mcp-Session-Id", session.ID())
@@ -200,10 +241,16 @@ func TestInstalledMarketplaceSSEToolRunsThroughAgentMCPProxy(t *testing.T) {
 				if rejected.Code != http.StatusForbidden {
 					t.Fatalf("another Agent accessing the MCP session returned %d", rejected.Code)
 				}
-				result, err := session.CallTool(t.Context(), &mcpsdk.CallToolParams{
-					Name: "weather", RequestState: first.RequestState,
-					InputResponses: mcpsdk.InputResponseMap{"confirm": &mcpsdk.ElicitResult{Action: "accept"}},
-				})
+				result, err := session.CallTool(t.Context(), request)
+				if protocol == "sse" {
+					if err != nil || !result.NeedsInput() || result.RequestState != "weather-state" {
+						t.Fatalf("request city confirmation: %v", err)
+					}
+					result, err = session.CallTool(t.Context(), &mcpsdk.CallToolParams{
+						Name: "weather", RequestState: result.RequestState,
+						InputResponses: mcpsdk.InputResponseMap{"confirm": &mcpsdk.ElicitResult{Action: "accept"}},
+					})
+				}
 				if err != nil || result.IsError || len(result.Content) != 1 {
 					t.Fatalf("call weather tool: %v", err)
 				}

@@ -2,6 +2,9 @@ package api
 
 import (
 	"net/http"
+	"strings"
+
+	"csgclaw/internal/mcp"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -150,7 +153,7 @@ func (h *Handler) registerCoreRoutes(router chi.Router) {
 		r.Get("/knowledge-bases/remote/{id}/mcp-config", h.handleRemoteKnowledgeBaseMCPConfig)
 		r.Handle("/knowledge-bases/{content_id}/mcp", http.HandlerFunc(h.handleKnowledgeBaseMCPProxy))
 		r.Handle("/opencsg-mcp-gateway/mcp", http.HandlerFunc(h.handleOpenCSGMCPGatewayProxy))
-		r.Handle("/opencsg-marketplace-mcp/{agent_id}/{name}", h.marketplaceMCPProxy())
+		r.Handle(strings.TrimPrefix(mcp.MarketplaceRuntimeProxyPath, "/api/v1")+"{agent_id}/{name}", h.marketplaceMCPProxy())
 		r.Post("/mcp-servers", h.handleMCPServers)
 		r.Post("/mcp-servers:probe", h.probeMCPServer)
 		r.Get("/mcp-servers/{name}/source", h.handleMCPServerSourceByName)

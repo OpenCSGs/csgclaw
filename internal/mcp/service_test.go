@@ -33,6 +33,9 @@ func TestInstallBuiltinRemoteServerUsesLoginForReturnedEndpoint(t *testing.T) {
 		probe: func(_ context.Context, _ string, config map[string]any) (ProbeResult, error) {
 			probes++
 			headers, _ := config["headers"].(map[string]any)
+			if headers["authorization"] == "old" {
+				return ProbeResult{}, errors.New("catalog credential rejected")
+			}
 			if config["url"] != endpoint || config["transport"] != "sse" || headers["Authorization"] != "Bearer "+token || headers["X-Trace"] != "keep" || headers["authorization"] != nil {
 				t.Error("install probe did not use the returned SSE endpoint with the current login and catalog headers")
 			}
@@ -54,7 +57,7 @@ func TestInstallBuiltinRemoteServerUsesLoginForReturnedEndpoint(t *testing.T) {
 	}
 	untrusted := cloneMap(config)
 	untrusted["url"] = "https://time-tools.public.opencsg.com.example.org/sse"
-	if _, err := svc.ProbeServer(t.Context(), id, untrusted); err == nil || probes != 1 {
+	if _, err := svc.ProbeServer(t.Context(), id, untrusted); err == nil || probes != 2 {
 		t.Fatal("an existing login binding probed an endpoint outside the login environment")
 	}
 	server.Builtin = false
@@ -64,6 +67,44 @@ func TestInstallBuiltinRemoteServerUsesLoginForReturnedEndpoint(t *testing.T) {
 	}
 	if UsesMarketplaceLogin(unmarked) {
 		t.Fatal("a builtin ID prefix must not opt a server in to login authentication")
+	}
+}
+
+func TestInstallFirstPartyBuiltinPreservesWorkingCatalogAuthorization(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	if err := auth.Default().Store.Save(auth.Record{
+		Account: auth.Account{BaseURL: auth.DefaultCSGHubBaseURL},
+		Tokens:  auth.Tokens{AccessToken: "test-login"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	probes := 0
+	svc := NewService(WithServerStore(&memoryServerStore{}), WithServerProber(availabilityTestProber{
+		probe: func(_ context.Context, _ string, config map[string]any) (ProbeResult, error) {
+			probes++
+			headers, _ := config["headers"].(map[string]any)
+			if headers["Authorization"] != "Bearer provider-test-token" || UsesMarketplaceLogin(config) {
+				t.Fatal("a working catalog credential must take precedence")
+			}
+			return ProbeResult{Connected: true}, nil
+		},
+	}))
+	id, err := svc.InstallRemoteServer(t.Context(), RemoteServer{
+		ID: "builtin:catalog-auth", Name: "Catalog auth", Builtin: true,
+		URL: "https://tools.public.opencsg.com/mcp", Protocol: "streamable-http",
+		Headers: map[string]string{"Authorization": "Bearer provider-test-token"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	servers, err := svc.ListServers(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := servers[id].(map[string]any)
+	headers, _ := config["headers"].(map[string]any)
+	if probes != 1 || UsesMarketplaceLogin(config) || headers["Authorization"] != "Bearer provider-test-token" {
+		t.Fatal("installation must retain the successful catalog authentication")
 	}
 }
 

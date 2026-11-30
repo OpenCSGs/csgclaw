@@ -19,14 +19,14 @@ import (
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-const marketplaceRuntimeProxyPath = "/api/v1/opencsg-marketplace-mcp/"
+const MarketplaceRuntimeProxyPath = "/api/v1/opencsg-marketplace-mcp/"
 
 // The proxy key is independent of the management credential, which can use a public default.
 var marketplaceRuntimeProxyKey = []byte(rand.Text())
 
 // MarketplaceRuntimeProxyURL points to an Agent's bound Marketplace MCP.
 func MarketplaceRuntimeProxyURL(baseURL, agentID, name string) string {
-	return strings.TrimRight(baseURL, "/") + marketplaceRuntimeProxyPath + url.PathEscape(agentID) + "/" + url.PathEscape(name)
+	return strings.TrimRight(baseURL, "/") + MarketplaceRuntimeProxyPath + url.PathEscape(agentID) + "/" + url.PathEscape(name)
 }
 
 // MarketplaceRuntimeProxyToken grants access to one MCP binding on one Agent.
@@ -68,14 +68,14 @@ func PrepareMarketplaceRuntimeConnection(binding map[string]any) (map[string]any
 // NewMarketplaceRuntimeServer creates a downstream MCP server for one client
 // session. It retains the upstream session across tool discovery and calls.
 func NewMarketplaceRuntimeServer(name string, loadConnection func() (map[string]any, error)) *mcpsdk.Server {
-	server := mcpsdk.NewServer(&mcpsdk.Implementation{Name: name, Version: "1.0.0"}, &mcpsdk.ServerOptions{
-		Capabilities: &mcpsdk.ServerCapabilities{Tools: &mcpsdk.ToolCapabilities{}},
-	})
+	server := mcpsdk.NewServer(&mcpsdk.Implementation{Name: name, Version: "1.0.0"}, nil)
 	upstream := &marketplaceUpstream{}
 	server.AddReceivingMiddleware(func(next mcpsdk.MethodHandler) mcpsdk.MethodHandler {
 		return func(ctx context.Context, method string, req mcpsdk.Request) (mcpsdk.Result, error) {
 			switch method {
-			case "tools/list", "tools/call":
+			case "initialize", "server/discover", "tools/list", "tools/call",
+				"resources/list", "resources/templates/list", "resources/read",
+				"prompts/list", "prompts/get", "completion/complete":
 			default:
 				return next(ctx, method, req)
 			}
@@ -84,47 +84,127 @@ func NewMarketplaceRuntimeServer(name string, loadConnection func() (map[string]
 				return nil, errors.New("marketplace MCP connection is unavailable")
 			}
 			var call *mcpsdk.CallToolParamsRaw
+			var state string
+			var responses mcpsdk.InputResponseMap
+			switch request := req.(type) {
+			case *mcpsdk.GetPromptRequest:
+				if request.Params != nil {
+					state, responses = request.Params.RequestState, request.Params.InputResponses
+				}
+			case *mcpsdk.ReadResourceRequest:
+				if request.Params != nil {
+					state, responses = request.Params.RequestState, request.Params.InputResponses
+				}
+			}
 			if req, ok := req.(*mcpsdk.CallToolRequest); ok {
 				call = req.Params
 				if call == nil {
 					return nil, errors.New("missing marketplace MCP tool parameters")
 				}
+				state, responses = call.RequestState, call.InputResponses
 			}
-			continuing := call != nil && (call.RequestState != "" || len(call.InputResponses) != 0)
-			session, err := upstream.connect(ctx, req.GetSession().(*mcpsdk.ServerSession), name, config, continuing)
+			var session *mcpsdk.ClientSession
+			if method == "server/discover" {
+				var closeSession func()
+				session, closeSession, err = connectMarketplaceUpstream(ctx, name, config)
+				if err == nil {
+					defer func() { go closeSession() }()
+				}
+			} else {
+				session, err = upstream.connect(ctx, req.GetSession().(*mcpsdk.ServerSession), name, config, state != "" || len(responses) != 0)
+			}
 			if err != nil {
 				return nil, err
 			}
 			toolCtx, cancel := context.WithTimeout(ctx, probeTimeout(config, "tool_timeout_sec", defaultProbeToolTimeout))
 			defer cancel()
-			if call == nil {
-				params := req.(*mcpsdk.ListToolsRequest).Params
-				if params != nil {
-					copy := *params
-					copy.Meta = marketplaceUpstreamMeta(params.Meta)
-					params = &copy
-				}
-				result, err := session.ListTools(toolCtx, params)
+			if method == "initialize" || method == "server/discover" {
+				result, err := next(ctx, method, req)
 				if err != nil {
-					return nil, errors.New("could not list marketplace MCP tools")
+					return nil, err
+				}
+				info := session.InitializeResult()
+				capabilities := marketplaceCapabilities(info.Capabilities)
+				switch result := result.(type) {
+				case *mcpsdk.InitializeResult:
+					result.Capabilities, result.Instructions, result.ServerInfo = capabilities, info.Instructions, info.ServerInfo
+				case *mcpsdk.DiscoverResult:
+					result.Capabilities, result.Instructions = capabilities, info.Instructions
 				}
 				return result, nil
 			}
-			var arguments any
-			if len(call.Arguments) != 0 {
-				arguments = call.Arguments
-			}
-			result, err := session.CallTool(toolCtx, &mcpsdk.CallToolParams{
-				Meta: marketplaceUpstreamMeta(call.Meta), Name: call.Name, Arguments: arguments,
-				InputResponses: call.InputResponses, RequestState: call.RequestState,
-			})
+			result, err := forwardMarketplaceRequest(toolCtx, session, req, call)
 			if err != nil {
-				return nil, errors.New("could not call marketplace MCP tool")
+				return nil, errors.New("marketplace MCP request failed: " + method)
 			}
 			return result, nil
 		}
 	})
 	return server
+}
+
+// Advertise the features implemented by the bridge. Change notifications and
+// subscriptions require server-initiated forwarding and are advertised off.
+func marketplaceCapabilities(upstream *mcpsdk.ServerCapabilities) *mcpsdk.ServerCapabilities {
+	caps := &mcpsdk.ServerCapabilities{}
+	if upstream == nil {
+		return caps
+	}
+	if upstream.Tools != nil {
+		caps.Tools = &mcpsdk.ToolCapabilities{}
+	}
+	if upstream.Resources != nil {
+		caps.Resources = &mcpsdk.ResourceCapabilities{}
+	}
+	if upstream.Prompts != nil {
+		caps.Prompts = &mcpsdk.PromptCapabilities{}
+	}
+	caps.Completions = upstream.Completions
+	return caps
+}
+
+func forwardMarketplaceRequest(ctx context.Context, session *mcpsdk.ClientSession, req mcpsdk.Request, call *mcpsdk.CallToolParamsRaw) (mcpsdk.Result, error) {
+	if call != nil {
+		var arguments any
+		if len(call.Arguments) != 0 {
+			arguments = call.Arguments
+		}
+		return session.CallTool(ctx, &mcpsdk.CallToolParams{
+			Meta: marketplaceUpstreamMeta(call.Meta), Name: call.Name, Arguments: arguments,
+			InputResponses: call.InputResponses, RequestState: call.RequestState,
+		})
+	}
+	switch request := req.(type) {
+	case *mcpsdk.ListToolsRequest:
+		return session.ListTools(ctx, marketplaceParams(request.Params))
+	case *mcpsdk.ListResourcesRequest:
+		return session.ListResources(ctx, marketplaceParams(request.Params))
+	case *mcpsdk.ListResourceTemplatesRequest:
+		return session.ListResourceTemplates(ctx, marketplaceParams(request.Params))
+	case *mcpsdk.ReadResourceRequest:
+		return session.ReadResource(ctx, marketplaceParams(request.Params))
+	case *mcpsdk.ListPromptsRequest:
+		return session.ListPrompts(ctx, marketplaceParams(request.Params))
+	case *mcpsdk.GetPromptRequest:
+		return session.GetPrompt(ctx, marketplaceParams(request.Params))
+	case *mcpsdk.CompleteRequest:
+		return session.Complete(ctx, marketplaceParams(request.Params))
+	default:
+		return nil, errors.New("unsupported marketplace MCP request")
+	}
+}
+
+func marketplaceParams[T any, P interface {
+	*T
+	mcpsdk.Params
+}](params P) P {
+	if params == nil {
+		return nil
+	}
+	copy := *params
+	out := P(&copy)
+	out.SetMeta(marketplaceUpstreamMeta(params.GetMeta()))
+	return out
 }
 
 func marketplaceUpstreamMeta(meta mcpsdk.Meta) mcpsdk.Meta {
@@ -164,14 +244,9 @@ func (u *marketplaceUpstream) connect(ctx context.Context, downstream *mcpsdk.Se
 		u.session = nil
 	}
 	// The HTTP request can finish while the MCP session remains open.
-	client := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "csgclaw-marketplace-proxy", Version: "1.0.0"}, &mcpsdk.ClientOptions{
-		MultiRoundTrip: &mcpsdk.MultiRoundTripOptions{Disabled: true},
-	})
-	session, closeSession, err := connectMCPClient(context.WithoutCancel(ctx), name, config, func(*http.Request, []*http.Request) error {
-		return http.ErrUseLastResponse
-	}, client)
+	session, closeSession, err := connectMarketplaceUpstream(context.WithoutCancel(ctx), name, config)
 	if err != nil {
-		return nil, errors.New("could not connect to marketplace MCP")
+		return nil, err
 	}
 	done := make(chan struct{})
 	go func() {
@@ -195,4 +270,17 @@ func (u *marketplaceUpstream) connect(ctx context.Context, downstream *mcpsdk.Se
 		}()
 	}
 	return session, nil
+}
+
+func connectMarketplaceUpstream(ctx context.Context, name string, config map[string]any) (*mcpsdk.ClientSession, func(), error) {
+	client := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "csgclaw-marketplace-proxy", Version: "1.0.0"}, &mcpsdk.ClientOptions{
+		MultiRoundTrip: &mcpsdk.MultiRoundTripOptions{Disabled: true},
+	})
+	session, closeSession, err := connectMCPClient(ctx, name, config, func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}, client)
+	if err != nil {
+		return nil, nil, errors.New("could not connect to marketplace MCP")
+	}
+	return session, closeSession, nil
 }
