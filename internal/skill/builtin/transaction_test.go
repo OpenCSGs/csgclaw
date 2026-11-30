@@ -105,7 +105,7 @@ func TestInterruptedActivationRecovery(t *testing.T) {
 				t.Fatalf("journal not cleaned: %v", err)
 			}
 			items, err := local.List(root)
-			if err != nil || len(items) != 10 {
+			if err != nil || len(items) != len(Names()) {
 				t.Fatalf("staging leaked into catalog: count=%d err=%v", len(items), err)
 			}
 		})
@@ -266,7 +266,7 @@ func TestSyncIsolatesFailuresAndRetries(t *testing.T) {
 		t.Fatal(err)
 	}
 	items, err := local.List(root)
-	if err != nil || len(items) != 10 {
+	if err != nil || len(items) != len(Names()) {
 		t.Fatalf("retry incomplete: count=%d err=%v", len(items), err)
 	}
 }

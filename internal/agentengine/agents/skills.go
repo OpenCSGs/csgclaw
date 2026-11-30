@@ -389,7 +389,7 @@ func defaultSystemSkillNames() ([]string, error) {
 func (s *Controller) syncManagerBundledSkills() {
 	root, err := s.agentSkillsRoot(ManagerUserID, RuntimeKindCodex)
 	if err == nil {
-		err = skillbuiltin.SyncManager(root)
+		err = skillbuiltin.Sync(root)
 	}
 	if err != nil {
 		slog.Warn("bundled manager skills unavailable; continuing runtime setup", "error", err)

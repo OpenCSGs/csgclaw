@@ -6,8 +6,8 @@ After changing files run `python3 internal/skill/builtin/scripts/manifest.py`.
 `TestSyncCatalog` verifies every manifest hash.
 
 On server startup, skills are released into the configured CSGClaw data directory's
-`skills/` catalog (normally `~/.csgclaw/skills`). Manager bootstrap also installs
-these skills in its workspace, except for the opt-in `huashu-design` skill.
+`skills/` catalog (normally `~/.csgclaw/skills`). Manager bootstrap also ensures
+these skills exist in its workspace, including before runtime setup completes.
 Workers add them explicitly through Profile → Skills → Local, using existing APIs.
 No script is executed and no dependencies are installed during release.
 

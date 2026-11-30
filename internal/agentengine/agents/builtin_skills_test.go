@@ -34,31 +34,10 @@ func TestManagerInstallsBundledSkillsWithoutRuntime(t *testing.T) {
 	localRoot, _ := local.SkillsRoot()
 	for _, name := range builtin.Names() {
 		for _, root := range []string{managerRoot, localRoot} {
-			if root == managerRoot && name == "huashu-design" {
-				if _, err := os.Stat(filepath.Join(root, name)); !os.IsNotExist(err) {
-					t.Fatalf("unexpected manager default %s: %v", name, err)
-				}
-				continue
-			}
 			if _, err := os.Stat(filepath.Join(root, name, "SKILL.md")); err != nil {
 				t.Fatal(err)
 			}
 		}
-	}
-	// A catalog skill can be added explicitly and removed across manager bootstraps.
-	if err := svc.BatchAddSkills(ManagerUserID, []string{"huashu-design"}); err != nil {
-		t.Fatal(err)
-	}
-	svc.syncManagerBundledSkills()
-	if _, err := os.Stat(filepath.Join(managerRoot, "huashu-design", "SKILL.md")); err != nil {
-		t.Fatal(err)
-	}
-	if err := svc.DeleteSkill(ManagerUserID, "huashu-design"); err != nil {
-		t.Fatal(err)
-	}
-	svc.syncManagerBundledSkills()
-	if _, err := os.Stat(filepath.Join(managerRoot, "huashu-design")); !os.IsNotExist(err) {
-		t.Fatalf("removed manager skill restored: %v", err)
 	}
 	// Workers receive only the existing default system skills until manually added.
 	item := Agent{ID: "builtin-worker", Name: "worker", Role: RoleWorker, RuntimeKind: RuntimeKindCodex}
@@ -208,12 +187,6 @@ func TestManagerRecreationPreservesUserOwnedBuiltinName(t *testing.T) {
 				}
 				if !failCreate {
 					for _, name := range builtin.Names() {
-						if name == "huashu-design" {
-							if _, exists := records[name]; exists {
-								t.Fatalf("unexpected manager default %s", name)
-							}
-							continue
-						}
 						if name != "pdf" && records[name].Source != skillinstall.SourceBuiltin {
 							t.Fatalf("missing default %s", name)
 						}
