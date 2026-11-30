@@ -572,8 +572,7 @@ export function TasksView({
       ...(changedToOnce || result.startsAt !== (editingScheduledTask.starts_at ?? "")
         ? { starts_at: result.startsAt || null }
         : {}),
-      ...(changedToOnce ||
-      (editScheduledDraft.recurrence !== "once" && result.expiresAt !== editingScheduledTask.expires_at)
+      ...(changedToOnce || result.expiresAt !== (editingScheduledTask.expires_at ?? "")
         ? { expires_at: result.expiresAt || null }
         : {}),
     });

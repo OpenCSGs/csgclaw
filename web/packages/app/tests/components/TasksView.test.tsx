@@ -727,6 +727,44 @@ describe("TasksView", () => {
     expect(onEditScheduledTask.mock.calls[0][1]).not.toHaveProperty("expires_at");
   });
 
+  it("lets an existing one-time task extend or clear its cutoff", async () => {
+    const onEditScheduledTask = vi.fn();
+    const item = scheduledTask({
+      recurrence: "once",
+      next_run_at: new Date(2027, 0, 3, 16).toISOString(),
+      expires_at: new Date(2027, 0, 3, 17).toISOString(),
+    });
+    render(
+      <TasksView
+        agents={[agent()]}
+        scheduledTasks={[item]}
+        selectedScheduledTaskID={item.id}
+        editingScheduledTaskID={item.id}
+        onEditScheduledTask={onEditScheduledTask}
+        t={t}
+      />,
+    );
+    await selectScheduleTime("Date", 18, 30);
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(screen.getByText(t("scheduledTaskEffectiveRangeNoRun"))).toBeInTheDocument();
+    expect(onEditScheduledTask).not.toHaveBeenCalled();
+
+    await selectScheduleTime(t("scheduledTaskEffectiveLabel"), 19, 0);
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(onEditScheduledTask).toHaveBeenLastCalledWith(
+      item.id,
+      expect.objectContaining({
+        next_run_at: new Date(2027, 0, 3, 18, 30).toISOString(),
+        expires_at: new Date(2027, 0, 3, 19).toISOString(),
+      }),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: t("scheduledTaskEffectiveLabel") }));
+    fireEvent.click(screen.getByRole("button", { name: t("scheduledTaskEffectiveForever") }));
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(onEditScheduledTask).toHaveBeenLastCalledWith(item.id, expect.objectContaining({ expires_at: null }));
+  });
+
   it("keeps a task disabled when clearing the start date leaves the next run unchanged", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     try {

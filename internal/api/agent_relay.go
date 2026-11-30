@@ -17,6 +17,7 @@ import (
 	agent "csgclaw/internal/agentengine/agents"
 	"csgclaw/internal/apiclient"
 	"csgclaw/internal/config"
+	"csgclaw/internal/participant"
 	"csgclaw/internal/relay"
 )
 
@@ -32,7 +33,11 @@ func (h *Handler) EnableRelay(ctx context.Context) error {
 	h.relayContext, h.relayCancel = context.WithCancel(ctx)
 	h.relayManager, err = relay.NewManager(h.relayContext, root, apiclient.New(h.internalBaseURL, h.serverAccessToken, nil), relay.WithCommunity(relay.HubCommunity{Credentials: relay.LoadSiteCredentials}, relay.LoadSiteCredentials))
 	if err == nil {
-		if _, id, _ := startupTemplatePublication(); id != "" {
+		if _, id, participantID := startupTemplatePublication(); id != "" {
+			if binding, ok := h.participant.Get(participant.ChannelCSGClaw, participantID); ok &&
+				binding.Type == participant.TypeAgent && binding.AgentID != "" {
+				id = binding.AgentID
+			}
 			h.queueStartupTemplatePublication(id)
 		}
 		if h.im != nil {
@@ -228,7 +233,8 @@ func startupTemplatePublication() (templateID, agentID, participantID string) {
 	// Match sandbox-runtime's persisted worker IDs, including built-in prefixes.
 	name := templateID[strings.LastIndex(templateID, "/")+1:]
 	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(templateID)))
-	return templateID, agent.CanonicalID(name + "-" + digest[:7]), "pt-" + templateID[strings.LastIndex(templateID, separator)+1:]
+	participantID = participant.CanonicalID("pt-" + templateID[strings.LastIndex(templateID, separator)+1:])
+	return templateID, agent.CanonicalID(name + "-" + digest[:7]), participantID
 }
 
 func (h *Handler) queueStartupTemplatePublication(id string) {

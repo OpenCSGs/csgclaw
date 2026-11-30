@@ -2,12 +2,15 @@ package modelprovider
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -135,4 +138,35 @@ func TestCatalogUsageLookupReturnsBeforeRefresh(t *testing.T) {
 	if got := cache.lookupCached(ctx, "account", false, fetch); got == nil || got.Kind != "balance" {
 		t.Fatalf("cached lookup = %+v, want balance", got)
 	}
+}
+
+func TestLiteCacheDropsExpiredBalanceOnSameEndpoint(t *testing.T) {
+	var balance atomic.Int32
+	balance.Store(250)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprintf(w, `{"balance":%d}`, balance.Load())
+	}))
+	defer server.Close()
+	var cache AccountUsageCache
+	assertBalance := func(want float64) {
+		t.Helper()
+		got := cache.LookupCSGHubLite(t.Context(), server.URL, true)
+		if got == nil || got.Remaining == nil || *got.Remaining != want {
+			t.Fatalf("Lite balance = %+v, want %v", got, want)
+		}
+	}
+	assertBalance(2.50)
+	balance.Store(700)
+	key := sha256.Sum256([]byte("csghub-lite\x00" + server.URL))
+	cache.mu.Lock()
+	expires := cache.entries[key].expires
+	cache.entries[key].expires = time.Now().Add(-time.Second)
+	cache.mu.Unlock()
+	if remaining := time.Until(expires); remaining <= 0 || remaining > liteUsageTTL {
+		t.Fatalf("unexpected Lite cache duration %v", remaining)
+	}
+	if got := cache.LookupCSGHubLite(t.Context(), server.URL, false); got != nil {
+		t.Fatal("Lite returned the expired account balance during refresh")
+	}
+	assertBalance(7)
 }

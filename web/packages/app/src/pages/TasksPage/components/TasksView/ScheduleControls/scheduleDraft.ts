@@ -65,7 +65,13 @@ export function scheduleDetailFromDraft(draft: ScheduledTaskFormDraft): Schedule
 export function scheduleDraftBounds(draft: ScheduledTaskFormDraft, previous?: WorkspaceScheduledTask) {
   const original = previous ? draftScheduleFromTask(previous) : undefined;
   if (draft.recurrence === "once") {
-    return { startsAt: "", expiresAt: previous?.recurrence === "once" ? (previous.expires_at ?? "") : "" };
+    const expiresAt =
+      previous?.recurrence !== "once" || !draft.onceExpiresAt
+        ? ""
+        : draft.onceExpiresAt === original?.onceExpiresAt
+          ? (previous.expires_at ?? "")
+          : (parseLocalDateTime(draft.onceExpiresAt)?.toISOString() ?? "");
+    return { startsAt: "", expiresAt };
   }
   return {
     startsAt:
@@ -178,6 +184,8 @@ export function draftScheduleFromTask(task: WorkspaceScheduledTask): ScheduledTa
     title: task.title,
     recurrence: task.recurrence,
     onceAt: task.next_run_at ? localDateTimeInputFromISO(task.next_run_at) : "",
+    onceExpiresAt:
+      task.recurrence === "once" && task.expires_at ? localDateTimeInputFromISO(task.expires_at) : undefined,
     time: schedule.clock || (nextRun ? clockText(nextRun.getUTCHours(), nextRun.getUTCMinutes()) : "09:00"),
     timeZone,
     weekdays: schedule.weekdays.length ? schedule.weekdays : nextRun ? [nextRun.getUTCDay()] : [],

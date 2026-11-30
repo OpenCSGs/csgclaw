@@ -44,7 +44,7 @@ export function ScheduleControls({ draft, errors, t, onChange }: ScheduleControl
 
   const momentMode = draft.recurrence === "once" ? "datetime" : draft.recurrence === "yearly" ? "yearly" : "time";
 
-  const showEffectiveRange = draft.recurrence !== "once";
+  const showEffectiveRange = draft.recurrence !== "once" || draft.onceExpiresAt !== undefined;
 
   return (
     <div className={styles.schedule}>
@@ -104,13 +104,27 @@ export function ScheduleControls({ draft, errors, t, onChange }: ScheduleControl
             onChange={onChange}
           />
         )}
-        {showEffectiveRange ? (
+        {draft.recurrence !== "once" ? (
           <EffectiveRangeControl
             start={draft.startsDate}
             end={draft.expiresDate}
             invalid={Boolean(errors.effectiveRange)}
             t={t}
             onChange={onChange}
+          />
+        ) : draft.onceExpiresAt !== undefined ? (
+          <MomentControl
+            mode="datetime"
+            onceAt={draft.onceExpiresAt}
+            clock=""
+            month={0}
+            day={0}
+            label={t("scheduledTaskEffectiveLabel")}
+            emptyLabel={t("scheduledTaskEffectiveForever")}
+            invalid={Boolean(errors.effectiveRange)}
+            t={t}
+            onChange={({ onceAt }) => onChange({ onceExpiresAt: onceAt })}
+            onClear={() => onChange({ onceExpiresAt: "" })}
           />
         ) : null}
       </div>

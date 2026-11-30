@@ -24,6 +24,8 @@ type AccountUsage struct {
 	UpdatedAt string   `json:"updated_at,omitempty"`
 }
 
+const liteUsageTTL = 10 * time.Second
+
 type usageEntry struct {
 	done    chan struct{}
 	usage   *AccountUsage
@@ -52,7 +54,7 @@ func (c *AccountUsageCache) LookupOpenCSG(ctx context.Context, site, userUUID, t
 }
 
 func (c *AccountUsageCache) LookupCSGHubLite(ctx context.Context, baseURL string, wait bool) *AccountUsage {
-	return c.lookupCached(ctx, "csghub-lite\x00"+baseURL, wait, func() *AccountUsage {
+	return c.lookupUsage(ctx, "csghub-lite\x00"+baseURL, wait, liteUsageTTL, func() *AccountUsage {
 		return LookupCSGHubLiteBalance(context.Background(), baseURL)
 	})
 }
@@ -85,6 +87,11 @@ func (c *AccountUsageCache) lookup(ctx context.Context, preset, endpoint, key st
 }
 
 func (c *AccountUsageCache) lookupCached(ctx context.Context, identity string, wait bool, fetch func() *AccountUsage) *AccountUsage {
+	return c.lookupUsage(ctx, identity, wait, 0, fetch)
+}
+
+// A short TTL opts out of returning stale values while the account refreshes.
+func (c *AccountUsageCache) lookupUsage(ctx context.Context, identity string, wait bool, shortTTL time.Duration, fetch func() *AccountUsage) *AccountUsage {
 	cacheKey := sha256.Sum256([]byte(identity))
 	c.mu.Lock()
 	now := time.Now()
@@ -96,7 +103,7 @@ func (c *AccountUsageCache) lookupCached(ctx context.Context, identity string, w
 	entry := c.entries[cacheKey]
 	if entry == nil || (!entry.expires.IsZero() && !now.Before(entry.expires)) {
 		next := &usageEntry{done: make(chan struct{})}
-		if entry != nil && !wait {
+		if entry != nil && !wait && shortTTL == 0 {
 			next.usage = entry.usage
 		}
 		if c.entries == nil {
@@ -105,7 +112,7 @@ func (c *AccountUsageCache) lookupCached(ctx context.Context, identity string, w
 		c.entries[cacheKey] = next
 		entry = next
 		// A canceled request should not cancel the shared refresh.
-		go c.refresh(entry, fetch)
+		go c.refresh(entry, shortTTL, fetch)
 	}
 	usage := entry.usage
 	c.mu.Unlock()
@@ -120,11 +127,14 @@ func (c *AccountUsageCache) lookupCached(ctx context.Context, identity string, w
 	}
 }
 
-func (c *AccountUsageCache) refresh(entry *usageEntry, fetch func() *AccountUsage) {
+func (c *AccountUsageCache) refresh(entry *usageEntry, shortTTL time.Duration, fetch func() *AccountUsage) {
 	usage := fetch()
 	ttl := 5 * time.Minute
 	if usage == nil {
 		ttl = time.Minute
+	}
+	if shortTTL > 0 {
+		ttl = shortTTL
 	}
 	c.mu.Lock()
 	entry.usage = usage

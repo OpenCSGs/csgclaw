@@ -21,12 +21,28 @@ type MomentControlProps = {
   month: number;
   day: number;
   invalid?: boolean;
+  label?: string;
+  emptyLabel?: string;
+  onClear?: () => void;
   t: TranslateFn;
 
   onChange: (patch: { onceAt?: string; time?: string; month?: number; day?: number }) => void;
 };
 
-export function MomentControl({ mode, onceAt, clock, timeZone, month, day, invalid, t, onChange }: MomentControlProps) {
+export function MomentControl({
+  mode,
+  onceAt,
+  clock,
+  timeZone,
+  month,
+  day,
+  invalid,
+  label,
+  emptyLabel,
+  onClear,
+  t,
+  onChange,
+}: MomentControlProps) {
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const [open, setOpen] = useState(false);
   const parsedClock = parseClock(mode === "datetime" ? onceAt.slice(11) : clock) ?? { hour: 9, minute: 0 };
@@ -67,7 +83,7 @@ export function MomentControl({ mode, onceAt, clock, timeZone, month, day, inval
 
   const displayedValue =
     triggerValue && timeZone && mode !== "datetime" ? `${triggerValue} (${timeZone})` : triggerValue;
-  const triggerLabel = mode === "time" ? t("scheduledTaskTimeLabel") : t("scheduledTaskDateLabel");
+  const triggerLabel = label ?? (mode === "time" ? t("scheduledTaskTimeLabel") : t("scheduledTaskDateLabel"));
 
   const calendarValue =
     mode === "datetime" ? draftDate : mode === "yearly" ? `2000-${pad2(draftMonth)}-${pad2(draftDay)}` : "";
@@ -95,7 +111,7 @@ export function MomentControl({ mode, onceAt, clock, timeZone, month, day, inval
         >
           <span className={styles.triggerLabel}>{triggerLabel}</span>
           <span className={styles.triggerValue} data-empty={triggerValue ? undefined : "true"}>
-            {displayedValue || displayDate("") || "—"}
+            {displayedValue || emptyLabel || "—"}
           </span>
           {mode === "time" ? (
             <ChevronDown size={15} aria-hidden="true" className={styles.triggerChevron} />
@@ -156,6 +172,18 @@ export function MomentControl({ mode, onceAt, clock, timeZone, month, day, inval
                 ? `${t("scheduledTaskYearDay", { month: draftMonth, day: draftDay })} ${pad2(draftHour)}:${pad2(draftMinute)}`
                 : `${pad2(draftHour)}:${pad2(draftMinute)}`}
           </span>
+          {onClear && onceAt ? (
+            <Button
+              variant="secondaryGray"
+              size="sm"
+              onClick={() => {
+                onClear();
+                setOpen(false);
+              }}
+            >
+              {t("scheduledTaskEffectiveForever")}
+            </Button>
+          ) : null}
           <Button variant="primary" size="sm" onClick={confirm}>
             {t("confirm")}
           </Button>

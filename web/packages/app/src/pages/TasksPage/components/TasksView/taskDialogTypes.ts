@@ -19,6 +19,7 @@ export type ScheduledTaskFormDraft = {
   title: string;
   recurrence: ScheduledTaskRecurrence;
   onceAt: string;
+  onceExpiresAt?: string;
   time: string;
   timeZone?: string;
   weekdays: number[];

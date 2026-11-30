@@ -112,3 +112,26 @@ func TestStructuredRunChoosesEarlierRepeatedClock(t *testing.T) {
 		t.Fatalf("following run = %v, %v; want %v", got, ok, following)
 	}
 }
+
+func TestChangingToOnceKeepsOmittedCutoffAndSupportsClear(t *testing.T) {
+	now := time.Now()
+	first, expires := now.Add(time.Hour), now.Add(2*time.Hour)
+	svc := newTestService(t, now)
+	task, err := svc.Create(CreateInput{
+		Title: "Report", AgentID: "u-worker", Prompt: "Generate report",
+		Recurrence: RecurrenceDaily, FirstRunAt: first, ExpiresAt: &expires, Enabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	once := RecurrenceOnce
+	got, err := svc.Update(UpdateInput{ID: task.ID, Recurrence: &once})
+	if err != nil || got.ExpiresAt == nil || !got.ExpiresAt.Equal(expires) {
+		t.Fatalf("update with omitted cutoff = %+v, %v", got, err)
+	}
+	var clear *time.Time
+	got, err = svc.Update(UpdateInput{ID: task.ID, ExpiresAt: &clear})
+	if err != nil || got.ExpiresAt != nil {
+		t.Fatalf("update with null cutoff = %+v, %v", got, err)
+	}
+}

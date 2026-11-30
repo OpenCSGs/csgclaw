@@ -91,23 +91,28 @@ func TestStartupTemplatePublication(t *testing.T) {
 
 func TestStartupTemplateParticipantBindingQueuesPublication(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	t.Setenv("TEMPLATE_ID", "builtin.codex-worker")
+	t.Setenv("TEMPLATE_ID", "local.Ipek")
 	t.Setenv("CSGCLAW_AGENT_AUTO_PUBLISH", "false")
 	t.Setenv("CSGCLAW_NAME", "")
 	t.Setenv("OPENCSG_SANDBOX_TYPE", "")
-	const target = "agent-legacy-codex-worker"
+	const target = "agent-legacy-ipek"
 	local := httptest.NewServer(http.NotFoundHandler())
 	defer local.Close()
 	h, imSvc, _, _ := newAgentSessionTestHandler(t, []agent.Agent{
-		sessionCodexAgent(target, "codex-worker"),
+		sessionCodexAgent(target, "ipek"),
 	}, &fakeSessionEngine{}, "")
 	hubSvc, err := hub.NewService(config.HubConfig{}, hub.DefaultStoreFactory)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := hubSvc.Publish(t.Context(), hub.PublishSpec{
+		Registry: "local", ID: "Ipek", Name: "Ipek", RuntimeKind: "codex",
+	}); err != nil {
+		t.Fatal(err)
+	}
 	h.SetHubService(hubSvc)
 	h.SetParticipantService(participant.NewService(participant.NewMemoryStore([]apitypes.Participant{
-		{ID: "pt-codex-worker", Name: "codex-worker", Type: participant.TypeAgent, Channel: participant.ChannelCSGClaw, AgentID: target},
+		{ID: "pt-ipek", Name: "ipek", Type: participant.TypeAgent, Channel: participant.ChannelCSGClaw, AgentID: target},
 	}),
 		participant.WithAgentEngine(agentengine.New(h.svc.(*agent.Controller))), participant.WithIMService(imSvc)))
 	h.internalBaseURL = local.URL
@@ -118,9 +123,9 @@ func TestStartupTemplateParticipantBindingQueuesPublication(t *testing.T) {
 	t.Setenv("CSGCLAW_AGENT_AUTO_PUBLISH", "true")
 
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/channels/csgclaw/participants", strings.NewReader(`{
-		"type":"agent","id":"pt-codex-worker","name":"codex-worker",
-		"agent_binding":{"mode":"create","agent_id":"agent-builtin.codex-worker-9194ed4",
-			"agent":{"from_template":"builtin.codex-worker"}}
+		"type":"agent","id":"pt-Ipek","name":"ipek",
+		"agent_binding":{"mode":"create","agent_id":"agent-derived-ipek",
+			"agent":{"from_template":"local.Ipek"}}
 	}`))
 	req.Header.Set("Authorization", "Bearer test-server-token")
 	rec := httptest.NewRecorder()
@@ -134,6 +139,32 @@ func TestStartupTemplateParticipantBindingQueuesPublication(t *testing.T) {
 	}
 	if !h.relayManager.Status(t.Context(), target).Publishing {
 		t.Fatal("template worker publication was not queued")
+	}
+}
+
+func TestEnableRelayQueuesSavedStartupBinding(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("TEMPLATE_ID", "local.Ipek")
+	t.Setenv("CSGCLAW_AGENT_AUTO_PUBLISH", "true")
+	t.Setenv("CSGCLAW_NAME", "")
+	t.Setenv("OPENCSG_SANDBOX_TYPE", "")
+	const target = "agent-historical"
+	local := httptest.NewServer(http.NotFoundHandler())
+	defer local.Close()
+	_, derived, _ := startupTemplatePublication()
+	h, _, _, _ := newAgentSessionTestHandler(t, []agent.Agent{
+		sessionCodexAgent(target, "Ipek"), sessionCodexAgent(derived, "Other worker"),
+	}, &fakeSessionEngine{}, "")
+	h.SetParticipantService(participant.NewService(participant.NewMemoryStore([]apitypes.Participant{
+		{ID: "pt-ipek", Name: "Ipek", Type: participant.TypeAgent, Channel: participant.ChannelCSGClaw, AgentID: target},
+	})))
+	h.internalBaseURL = local.URL
+	if err := h.EnableRelay(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	defer h.CloseRelay()
+	if !h.relayManager.Status(t.Context(), target).Publishing || h.relayManager.Status(t.Context(), derived).Publishing {
+		t.Fatal("Relay did not queue only the saved worker at startup")
 	}
 }
 
