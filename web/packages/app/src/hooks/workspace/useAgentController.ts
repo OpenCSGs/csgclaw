@@ -1721,6 +1721,10 @@ export function useAgentController({
       const displayName = patch.display_name.trim();
       if (displayName !== String(agentPageSavedDraft?.display_name ?? "")) {
         payload.display_name = displayName;
+      } else if (agentPageDraft.display_name !== displayName) {
+        setAgentPageDraft((current) =>
+          current?.agent_id === agentID ? { ...current, display_name: displayName } : current,
+        );
       }
     }
     if (patch.description !== undefined) {

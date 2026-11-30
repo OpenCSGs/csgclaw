@@ -102,14 +102,20 @@ export function useTaskPromptMentions({
   }
 
   function pasteText(editor: HTMLTextAreaElement, text: string) {
-    const names = new Map(
-      members.flatMap((member) => (member.name ? [[member.name.toLowerCase(), member] as const] : [])),
-    );
+    const names = new Map<string, { id: string; name: string } | null>();
+    for (const member of members) {
+      for (const name of [member.name, member.display_name]) {
+        if (!name) continue;
+        const key = name.toLowerCase();
+        const existing = names.get(key);
+        names.set(key, existing === undefined || existing?.id === member.id ? { id: member.id, name } : null);
+      }
+    }
     const start = editor.selectionStart;
     const end = editor.selectionEnd;
     let pasted = "";
     const inserted: TaskPromptMention[] = [];
-    for (const segment of splitTextSegmentByMentions(text.replace(/\r\n?/gu, "\n"), names)) {
+    for (const segment of splitTextSegmentByMentions(text.replace(/\r\n?/gu, "\n"), names, { matchFullNames: true })) {
       if (segment.type === "mention") {
         const mentionStart = start + pasted.length;
         pasted += `@${segment.userName}`;

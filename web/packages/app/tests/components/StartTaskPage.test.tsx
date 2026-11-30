@@ -517,6 +517,21 @@ describe("new task member mentions", () => {
     );
   });
 
+  it.each([
+    ["Atlas", "@atlas review", '<at user_id="manager">Atlas</at> review'],
+    ["Team Lead [EU]", "@Team Lead [EU] review", '<at user_id="manager">Team Lead [EU]</at> review'],
+    ["Worker", "@Worker review", "@Worker review"],
+    ["Manager", "@Manager review", '<at user_id="manager">Manager</at> review'],
+    ["Atlas", "@Manager review", '<at user_id="manager">Manager</at> review'],
+  ])("handles pasted mentions with Manager display name %s and text %s", async (managerDisplayName, paste, content) => {
+    const user = userEvent.setup();
+    setup("/new?team=team-1", "test-model", { managerDisplayName });
+    await user.click(screen.getByRole("textbox", { name: "taskEntryPrompt" }));
+    await user.paste(paste);
+    await user.click(screen.getByRole("button", { name: "taskEntryStart" }));
+    await waitFor(() => expect(sendMessageRequest).toHaveBeenCalledWith(expect.objectContaining({ content })));
+  });
+
   it("browses a workspace directory with Tab and references a child file", async () => {
     vi.mocked(fetchWorkspaceDirectory).mockImplementation(async (_agent, path) => ({
       entries:

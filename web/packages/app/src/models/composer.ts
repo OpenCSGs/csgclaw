@@ -485,13 +485,22 @@ export function serializeComposerSegments(segments: readonly ComposerSegment[] |
 
 export function splitTextSegmentByMentions(
   text: unknown,
-  mentionableUsersByName: Map<string, ComposerMentionUser> | null | undefined,
+  mentionableUsersByName: ReadonlyMap<string, ComposerMentionUser | null> | null | undefined,
+  options?: { matchFullNames?: boolean },
 ): ComposerSegment[] {
   const content = String(text ?? "");
   if (!content || !mentionableUsersByName || mentionableUsersByName.size === 0) {
     return content ? [{ type: "text", text: content }] : [];
   }
-  const mentionPattern = /(^|[^\p{L}\p{M}\p{N}._-])@([\p{L}\p{M}\p{N}._-]+)/gu;
+  const fullNames = options?.matchFullNames
+    ? [...mentionableUsersByName.keys()]
+        .sort((a, b) => b.length - a.length)
+        .map((name) => name.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"))
+        .join("|")
+    : "";
+  const mentionPattern = fullNames
+    ? new RegExp(`(^|[^\\p{L}\\p{M}\\p{N}._-])@(${fullNames})(?![\\p{L}\\p{M}\\p{N}._-])`, "giu")
+    : /(^|[^\p{L}\p{M}\p{N}._-])@([\p{L}\p{M}\p{N}._-]+)/gu;
   const segments: ComposerSegment[] = [];
   let lastIndex = 0;
   let match: RegExpExecArray | null;
