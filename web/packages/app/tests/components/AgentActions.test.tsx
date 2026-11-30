@@ -40,6 +40,8 @@ const labels: Record<string, string> = {
   profileRemoveResource: "Remove from this agent",
   editDescription: "Edit description",
   editAgentName: "Edit name",
+  editManagerDisplayName: "Edit display name",
+  managerRoleBadge: "Manager",
   agentRecreate: "Recreate",
   agentStart: "Start",
   agentStop: "Stop",
@@ -625,7 +627,7 @@ describe("agent action visibility", () => {
     expect(screen.getByRole("listbox")).toHaveAttribute("data-side", "bottom");
   });
 
-  it("renders the builtin manager name as fixed text in edit mode", () => {
+  it("offers a display-name edit and keeps the Manager role visible", () => {
     const manager = {
       ...worker,
       id: "agent-manager",
@@ -676,7 +678,8 @@ describe("agent action visibility", () => {
       />,
     );
 
-    expect(screen.getByRole("heading", { name: "manager" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Edit display name" })).toHaveTextContent("manager");
+    expect(screen.getByText("Manager")).toBeVisible();
     expect(screen.queryByRole("button", { name: "Edit name" })).not.toBeInTheDocument();
     expect(screen.queryByRole("textbox", { name: "Name" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Edit description" })).toBeInTheDocument();

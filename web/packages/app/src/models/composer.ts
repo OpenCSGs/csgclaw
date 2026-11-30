@@ -25,6 +25,7 @@ export type ComposerSegment =
     };
 
 export type ComposerMentionUser = {
+  display_name?: string;
   id: string;
   name?: string | null;
 };
@@ -72,7 +73,7 @@ export function createMentionTokenElement(user: ComposerMentionUser): HTMLSpanEl
   const token = document.createElement("span");
   token.className = "composer-mention-token";
   token.dataset.userId = user.id;
-  token.dataset.userName = user.name || user.id;
+  token.dataset.userName = user.display_name || user.name || user.id;
   token.contentEditable = "false";
   token.textContent = `@${token.dataset.userName}`;
   return token;
@@ -552,7 +553,7 @@ export function getMentionCandidates(
   return validUsers
     .filter((user) => {
       const name = String(user.name ?? "").toLowerCase();
-      return name.includes(normalizedQuery);
+      return name.includes(normalizedQuery) || Boolean(user.display_name?.toLowerCase().includes(normalizedQuery));
     })
     .slice(0, limit);
 }

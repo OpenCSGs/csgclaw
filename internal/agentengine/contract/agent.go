@@ -107,6 +107,7 @@ type Agent struct {
 // with the rest of the desired state.
 type AgentSpec struct {
 	Name         string                     `json:"name"`
+	DisplayName  string                     `json:"display_name,omitempty"`
 	Description  string                     `json:"description,omitempty"`
 	Instructions string                     `json:"instructions,omitempty"`
 	Role         AgentRole                  `json:"role"`

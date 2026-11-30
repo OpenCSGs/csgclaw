@@ -154,7 +154,7 @@ export function useTaskPromptMentions({
       mention,
       member.fileReference
         ? { reference: member.fileReference }
-        : { userId: member.id, userName: member.name || member.id },
+        : { userId: member.id, userName: member.display_name || member.name || member.id },
     );
   }
 

@@ -50,7 +50,7 @@ import {
 
 function hasBlockingAgentDetailChangesAfterMetadataCommit(
   props: Pick<AgentDetailSidePanelProps, "draft" | "hasUnsavedChanges" | "hasUnsavedDescription" | "savedDraft">,
-  committedFields: Array<"description" | "name">,
+  committedFields: ReturnType<AgentDetailPaneHandle["commitActiveMetadataEdit"]>,
 ): boolean {
   if (props.hasUnsavedDescription) return true;
   if (!props.hasUnsavedChanges) {

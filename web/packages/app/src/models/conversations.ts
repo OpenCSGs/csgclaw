@@ -44,6 +44,7 @@ export type IMParticipantLike = {
 };
 
 export type IMUser = {
+  display_name?: string;
   agent_id?: string | null;
   agent_state?: "archived" | "deleted" | "";
   deleted_at?: string | null;
@@ -690,7 +691,7 @@ export function userDisplayName(userID: string | null | undefined, usersById: Us
   if (!user) {
     return userID;
   }
-  const name = user.name || userID;
+  const name = user.display_name || user.name || userID;
   return user.role === "cloud" ? name.replace(/-cloud-[0-9a-f]{8}$/, "") : name;
 }
 

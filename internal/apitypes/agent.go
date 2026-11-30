@@ -78,6 +78,7 @@ type Agent struct {
 	ArchivedBy       string         `json:"archived_by,omitempty"`
 	ID               string         `json:"id"`
 	Name             string         `json:"name"`
+	DisplayName      string         `json:"display_name,omitempty"`
 	Description      string         `json:"description,omitempty"`
 	Instructions     string         `json:"instructions,omitempty"`
 	MemorySupported  bool           `json:"memory_supported,omitempty"`

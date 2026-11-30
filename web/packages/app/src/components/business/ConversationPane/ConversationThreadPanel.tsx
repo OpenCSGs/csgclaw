@@ -724,7 +724,7 @@ function ThreadMessage({
   const fallback = messageAgent
     ? resolveAgentAvatarFallback(messageAgent, usersById)
     : avatarFallbackText(avatar, user?.name, user?.id);
-  const name = user?.name || fallbackName;
+  const name = user?.display_name || user?.name || fallbackName;
   const timestampParts = formatMessageTimestampParts(message.created_at, locale, t);
   const isVideoGeneration = Boolean(message.metadata?.video_generation);
 

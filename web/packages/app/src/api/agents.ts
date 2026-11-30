@@ -133,6 +133,7 @@ export type AgentMCPServersView = {
 };
 
 export type AgentUpdatePayload = {
+  display_name?: string;
   agent_profile?: JSONRecord;
   description?: string;
   field_mask?: string[];

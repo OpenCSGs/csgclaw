@@ -236,6 +236,7 @@ type agentResponse struct {
 	ArchivedBy           string                             `json:"archived_by,omitempty"`
 	ID                   string                             `json:"id"`
 	Name                 string                             `json:"name"`
+	DisplayName          string                             `json:"display_name,omitempty"`
 	Description          string                             `json:"description,omitempty"`
 	Instructions         string                             `json:"instructions,omitempty"`
 	Runtime              apitypes.AgentRuntime              `json:"runtime,omitempty"`
@@ -278,6 +279,7 @@ func (r *agentResponse) UnmarshalJSON(data []byte) error {
 		ArchivedBy:       apiAgent.ArchivedBy,
 		ID:               apiAgent.ID,
 		Name:             apiAgent.Name,
+		DisplayName:      apiAgent.DisplayName,
 		Description:      apiAgent.Description,
 		Instructions:     apiAgent.Instructions,
 		MemorySupported:  apiAgent.MemorySupported,
@@ -3929,6 +3931,7 @@ func presentAgent(item agent.Agent) agentResponse {
 		ArchivedBy:   item.ArchivedBy,
 		ID:           item.ID,
 		Name:         item.Name,
+		DisplayName:  item.DisplayName,
 		Description:  item.Description,
 		Instructions: item.Instructions,
 		Runtime: apitypes.AgentRuntime{

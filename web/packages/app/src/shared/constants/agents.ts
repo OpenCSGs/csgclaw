@@ -1,3 +1,4 @@
+export const CANONICAL_MANAGER_AGENT_ID = "agent-manager";
 export const MANAGER_AGENT_ID = "u-manager";
 export const MANAGER_PARTICIPANT_ID = "manager";
 export const MANAGER_AGENT_NAME = "manager";

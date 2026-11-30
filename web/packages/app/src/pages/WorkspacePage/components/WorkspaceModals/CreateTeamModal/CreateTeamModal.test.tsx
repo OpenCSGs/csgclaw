@@ -123,7 +123,7 @@ describe("CreateTeamModal", () => {
       return (
         <CreateTeamModal
           candidates={[
-            { id: "agent-manager", name: "Manager", role: "manager" },
+            { id: "agent-manager", name: "manager", display_name: "Atlas", role: "manager" },
             { id: "agent-worker", name: "Worker", role: "worker" },
           ]}
           lockedTeamMemberIDs={["agent-manager"]}
@@ -145,6 +145,7 @@ describe("CreateTeamModal", () => {
     render(<Harness />);
     const [allMembers, manager, worker] = screen.getAllByRole("checkbox");
 
+    expect(manager).toHaveAccessibleName(/Atlas/);
     expect(manager).toBeChecked();
     expect(manager).toBeDisabled();
     expect(worker).not.toBeChecked();

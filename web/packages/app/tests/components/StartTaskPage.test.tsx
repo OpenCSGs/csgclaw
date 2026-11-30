@@ -55,6 +55,7 @@ function setup(
     authenticated?: boolean;
     configuration?: { model_provider_id?: string; model_id?: string; workspace_dir?: string };
     managerDirectory?: string;
+    managerDisplayName?: string;
     locale?: LocaleCode;
     workerName?: string;
     delayAgents?: boolean;
@@ -84,6 +85,7 @@ function setup(
         {
           id: "u-manager",
           name: "Manager",
+          display_name: options.managerDisplayName,
           role: "manager",
           user_id: "manager",
           model_config: { model_id: model },
@@ -479,6 +481,27 @@ describe("new task member mentions", () => {
       .mockReset()
       .mockResolvedValue({} as never),
   );
+
+  it("shows the Manager display name in the target picker and submits participant mentions by ID", async () => {
+    const user = userEvent.setup();
+    setup("/new?team=team-1", "test-model", { managerDisplayName: "Atlas" });
+    await user.click(screen.getByRole("button", { name: /iaTargetLabel/ }));
+    await user.type(screen.getByRole("textbox", { name: "iaTargetSearch" }), "Atlas");
+    expect(screen.getByText("Atlas", { exact: true })).toBeVisible();
+    await user.keyboard("{Escape}");
+
+    const editor = screen.getByRole("textbox", { name: "taskEntryPrompt" });
+    await user.type(editor, "@Atl");
+    await user.keyboard("{Enter}");
+    expect(editor).toHaveValue("@Atlas ");
+    await user.type(editor, "review");
+    await user.keyboard("{Enter}");
+    await waitFor(() =>
+      expect(sendMessageRequest).toHaveBeenCalledWith(
+        expect.objectContaining({ content: '<at user_id="manager">Atlas</at> review' }),
+      ),
+    );
+  });
 
   it("preserves a pasted participant mention as a structured reference", async () => {
     setup("/new?agent=u-worker");

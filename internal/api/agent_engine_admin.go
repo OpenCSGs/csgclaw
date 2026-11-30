@@ -53,6 +53,10 @@ func engineUpdateRequest(request agent.UpdateRequest, resourceVersion string) ag
 		result.Spec.Name = *request.Name
 		add("name")
 	}
+	if request.DisplayName != nil {
+		result.Spec.DisplayName = *request.DisplayName
+		add("display_name")
+	}
 	if request.Description != nil {
 		result.Spec.Description = *request.Description
 		add("description")
@@ -111,6 +115,7 @@ func agentUpdateIncludes(request agentengine.AgentUpdateRequest, field string) b
 func engineReplaceRequest(request agent.CreateRequest, current agentengine.Agent) agentengine.AgentUpdateRequest {
 	result := agentengine.AgentUpdateRequest{Spec: engineSpecFromCreate(request.Spec), ResourceVersion: current.ResourceVersion}
 	result.Spec.Role = current.Spec.Role
+	result.Spec.DisplayName = current.Spec.DisplayName
 	for _, field := range request.FieldMask {
 		switch strings.ToLower(strings.TrimSpace(field)) {
 		case "id":
@@ -164,6 +169,7 @@ func serviceAgentFromEngine(item agentengine.Agent) agent.Agent {
 		ID:         item.ID,
 		CreatedBy:  item.CreatedBy, NamedBy: item.NamedBy,
 		Name:             item.Spec.Name,
+		DisplayName:      item.Spec.DisplayName,
 		Description:      item.Spec.Description,
 		Instructions:     item.Spec.Instructions,
 		RuntimeID:        item.Status.RuntimeID,

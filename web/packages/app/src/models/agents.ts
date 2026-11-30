@@ -132,6 +132,7 @@ export type AgentRuntimeAvailabilityLike = {
 };
 
 export type AgentLike = AgentProfileLike & {
+  display_name?: string | null;
   archived_at?: string | null;
   archived_by?: string | null;
   skipped_resources?: Array<{ type?: "mcp" | "knowledge_base" | string; name?: string }> | null;
@@ -406,6 +407,7 @@ export function agentProfileConfig(item: AgentLike | null | undefined): AgentPro
 }
 
 export type AgentDraft = {
+  display_name?: string;
   agent_id?: string;
   api_key: string;
   api_key_preview: string;
@@ -1471,6 +1473,7 @@ export function agentToDraft(agent: AgentDraftSource | null | undefined): AgentD
   return {
     agent_id: agent?.id || "",
     name: agent?.name || "",
+    ...(isManagerAgent(agent) ? { display_name: agent?.display_name || "" } : {}),
     role: agent?.role || WORKER_AGENT_ROLE,
     bot_type: botType,
     description: agent?.description || profile.description || "",

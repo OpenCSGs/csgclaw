@@ -298,6 +298,8 @@ func mergeAgentUpdate(current contract.AgentSpec, request contract.AgentUpdateRe
 		switch strings.ToLower(strings.TrimSpace(rawField)) {
 		case "name":
 			next.Name = request.Spec.Name
+		case "display_name":
+			next.DisplayName = request.Spec.DisplayName
 		case "description":
 			next.Description = request.Spec.Description
 		case "instructions":
@@ -343,23 +345,23 @@ func mergeAgentUpdate(current contract.AgentSpec, request contract.AgentUpdateRe
 }
 
 type agentSpecChange struct {
-	name, description, instructions, image bool
-	runtimeSelection, runtimeOptions       bool
-	modelSelector, modelConfig             bool
-	skills, skillStates, mcpServers        bool
-	memory                                 bool
-	runtimeCredentials, runtimeInitShell   bool
-	desiredState                           bool
+	name, displayName, description, instructions, image bool
+	runtimeSelection, runtimeOptions                    bool
+	modelSelector, modelConfig                          bool
+	skills, skillStates, mcpServers                     bool
+	memory                                              bool
+	runtimeCredentials, runtimeInitShell                bool
+	desiredState                                        bool
 }
 
 func (c agentSpecChange) any() bool {
-	return c.name || c.description || c.instructions || c.image ||
+	return c.name || c.displayName || c.description || c.instructions || c.image ||
 		c.runtimeSelection || c.runtimeOptions || c.modelSelector || c.modelConfig || c.skills || c.skillStates ||
 		c.mcpServers || c.memory || c.runtimeCredentials || c.runtimeInitShell || c.desiredState
 }
 
 func (c agentSpecChange) serviceUpdate() bool {
-	return c.name || c.description || c.instructions || c.image ||
+	return c.name || c.displayName || c.description || c.instructions || c.image ||
 		c.runtimeOptions || c.modelSelector || c.modelConfig || c.skillStates || c.mcpServers ||
 		c.runtimeCredentials || c.runtimeInitShell
 }
@@ -371,6 +373,7 @@ func diffAgentSpec(previous, desired contract.AgentSpec) agentSpecChange {
 	desiredModelConfig.Selector = ""
 	return agentSpecChange{
 		name:               previous.Name != desired.Name,
+		displayName:        previous.DisplayName != desired.DisplayName,
 		description:        previous.Description != desired.Description,
 		image:              previous.Runtime.Image != desired.Runtime.Image,
 		runtimeSelection:   previous.Runtime.Adapter != desired.Runtime.Adapter || previous.Runtime.Sandboxed != desired.Runtime.Sandboxed,
@@ -907,6 +910,11 @@ func updateAgentRequestForChanges(spec contract.AgentSpec, change agentSpecChang
 		request.Name = &value
 		addField("name")
 	}
+	if change.displayName {
+		value := spec.DisplayName
+		request.DisplayName = &value
+		addField("display_name")
+	}
 	if change.description {
 		value := strings.TrimSpace(spec.Description)
 		request.Description = &value
@@ -1109,6 +1117,7 @@ func (f *Controller) specFromService(selected Agent, skills []string, includeSec
 	}
 	spec := contract.AgentSpec{
 		Name:         selected.Name,
+		DisplayName:  selected.DisplayName,
 		Description:  selected.Description,
 		Instructions: selected.Instructions,
 		Role:         role,

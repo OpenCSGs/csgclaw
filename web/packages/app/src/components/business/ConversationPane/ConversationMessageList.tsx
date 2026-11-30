@@ -246,7 +246,8 @@ const MessageListContent = memo(function MessageListContent({
           if (!user) {
             return null;
           }
-          const authorName = user.role === "cloud" ? userDisplayName(message.sender_id, usersById) : user.name;
+          const authorName =
+            user.display_name || (user.role === "cloud" ? userDisplayName(message.sender_id, usersById) : user.name);
           const own = localIdentitiesMatch(message.sender_id, currentUserID);
           const collapsible = own || collaboration;
           const isAdmin = user?.role === "admin";
