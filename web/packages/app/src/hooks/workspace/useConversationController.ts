@@ -73,6 +73,7 @@ import {
   getComposerMentionState,
   getComposerSlashQueryAtSelection,
   insertComposerLineBreak,
+  indexComposerMentionNames,
   isComposerKeyboardEventComposing,
   parseComposerSegments,
   placeCaretAtEnd,
@@ -830,30 +831,14 @@ export function useConversationController({
     }));
   }, [data, activeConversation, composerMentionState, agents, usersById]);
   const mentionableUsersByName = useMemo(() => {
-    const result = new Map<string, IMUser>();
-    const duplicateNames = new Set<string>();
-    if (!data || activeConversation?.cloud_agent) {
-      return result;
-    }
+    if (!data || activeConversation?.cloud_agent) return new Map();
     const allowed = conversationMemberParticipantIDs(activeConversation);
-    data.users
-      .filter((user) => !user.agent_state && allowed.has(participantIDForLocalIdentity(user.id)))
-      .forEach((user) => {
-        const name = String(user.name ?? "")
-          .trim()
-          .toLowerCase();
-        if (!name || duplicateNames.has(name)) {
-          return;
-        }
-        if (result.has(name)) {
-          result.delete(name);
-          duplicateNames.add(name);
-          return;
-        }
-        result.set(name, user);
-      });
-    return result;
-  }, [data, activeConversation]);
+    return indexComposerMentionNames(
+      data.users
+        .filter((user) => !user.agent_state && allowed.has(participantIDForLocalIdentity(user.id)))
+        .map((user) => resolveUserByLocalIdentity(user.id, usersById) ?? user),
+    );
+  }, [data, activeConversation, usersById]);
 
   const draftSegments = useMemo(() => normalizeComposerSegmentsForDisplay(roomDraft.content), [roomDraft.content]);
   const draftText = useMemo(() => segmentsToPlainText(draftSegments), [draftSegments]);

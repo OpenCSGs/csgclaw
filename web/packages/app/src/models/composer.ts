@@ -483,23 +483,40 @@ export function serializeComposerSegments(segments: readonly ComposerSegment[] |
     .join("");
 }
 
+export function indexComposerMentionNames(users: readonly ComposerMentionUser[]): Map<string, ComposerMentionUser> {
+  const names = new Map<string, ComposerMentionUser>();
+  for (const user of users) {
+    if (!user.id) continue;
+    for (const name of [user.name?.trim(), user.display_name?.trim()]) {
+      if (!name) continue;
+      const key = name.toLowerCase();
+      const existing = names.get(key);
+      // Keep the spelling of ambiguous names so a shorter alias cannot match their prefix.
+      names.set(key, { name, id: !existing || existing.id === user.id ? user.id : "" });
+    }
+  }
+  return names;
+}
+
 export function splitTextSegmentByMentions(
   text: unknown,
-  mentionableUsersByName: ReadonlyMap<string, ComposerMentionUser | null> | null | undefined,
-  options?: { matchFullNames?: boolean },
+  mentionableUsersByName: ReadonlyMap<string, ComposerMentionUser> | null | undefined,
 ): ComposerSegment[] {
   const content = String(text ?? "");
   if (!content || !mentionableUsersByName || mentionableUsersByName.size === 0) {
     return content ? [{ type: "text", text: content }] : [];
   }
-  const fullNames = options?.matchFullNames
-    ? [...mentionableUsersByName.keys()]
-        .sort((a, b) => b.length - a.length)
-        .map((name) => name.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"))
-        .join("|")
-    : "";
+  const fullNames = [...mentionableUsersByName.values()]
+    .map((user) => user.name ?? "")
+    .filter((name) => name && !/^[\p{L}\p{M}\p{N}._-]+$/u.test(name))
+    .sort((a, b) => b.length - a.length)
+    .map((name) => name.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"))
+    .join("|");
   const mentionPattern = fullNames
-    ? new RegExp(`(^|[^\\p{L}\\p{M}\\p{N}._-])@(${fullNames})(?![\\p{L}\\p{M}\\p{N}._-])`, "giu")
+    ? new RegExp(
+        `(^|[^\\p{L}\\p{M}\\p{N}._-])@((?:${fullNames})(?![\\p{L}\\p{M}\\p{N}._-])|[\\p{L}\\p{M}\\p{N}._-]+)`,
+        "giu",
+      )
     : /(^|[^\p{L}\p{M}\p{N}._-])@([\p{L}\p{M}\p{N}._-]+)/gu;
   const segments: ComposerSegment[] = [];
   let lastIndex = 0;
@@ -508,7 +525,7 @@ export function splitTextSegmentByMentions(
     const prefix = match[1] ?? "";
     const name = match[2] ?? "";
     const user = mentionableUsersByName.get(name.toLowerCase());
-    if (!user) {
+    if (!user?.id) {
       continue;
     }
     const mentionStart = match.index + prefix.length;

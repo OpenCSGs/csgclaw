@@ -519,6 +519,7 @@ describe("new task member mentions", () => {
 
   it.each([
     ["Atlas", "@atlas review", '<at user_id="manager">Atlas</at> review'],
+    ["İpek", "@İpek review", '<at user_id="manager">İpek</at> review'],
     ["Team Lead [EU]", "@Team Lead [EU] review", '<at user_id="manager">Team Lead [EU]</at> review'],
     ["Worker", "@Worker review", "@Worker review"],
     ["Manager", "@Manager review", '<at user_id="manager">Manager</at> review'],
@@ -530,6 +531,19 @@ describe("new task member mentions", () => {
     await user.paste(paste);
     await user.click(screen.getByRole("button", { name: "taskEntryStart" }));
     await waitFor(() => expect(sendMessageRequest).toHaveBeenCalledWith(expect.objectContaining({ content })));
+  });
+
+  it("preserves the exact Unicode spelling of a pasted canonical name", async () => {
+    const user = userEvent.setup();
+    setup("/new?team=team-1", "test-model", { workerName: "İpek" });
+    await user.click(screen.getByRole("textbox", { name: "taskEntryPrompt" }));
+    await user.paste("@İpek review");
+    await user.click(screen.getByRole("button", { name: "taskEntryStart" }));
+    await waitFor(() =>
+      expect(sendMessageRequest).toHaveBeenCalledWith(
+        expect.objectContaining({ content: '<at user_id="worker">İpek</at> review' }),
+      ),
+    );
   });
 
   it("browses a workspace directory with Tab and references a child file", async () => {

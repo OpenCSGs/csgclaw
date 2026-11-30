@@ -4,7 +4,7 @@ import type { MentionPickerUser } from "@/components/business/ConversationPane";
 import { useQuery } from "@tanstack/react-query";
 import { fetchWorkspaceDirectory } from "@/api/chatFiles";
 import { fileReferenceKey, type ComposerFileReference } from "@/models/fileReferences";
-import { getMentionCandidates, splitTextSegmentByMentions } from "@/models/composer";
+import { getMentionCandidates, indexComposerMentionNames, splitTextSegmentByMentions } from "@/models/composer";
 import {
   serializeTaskPromptMentions,
   taskPromptFileReferences,
@@ -102,20 +102,12 @@ export function useTaskPromptMentions({
   }
 
   function pasteText(editor: HTMLTextAreaElement, text: string) {
-    const names = new Map<string, { id: string; name: string } | null>();
-    for (const member of members) {
-      for (const name of [member.name, member.display_name]) {
-        if (!name) continue;
-        const key = name.toLowerCase();
-        const existing = names.get(key);
-        names.set(key, existing === undefined || existing?.id === member.id ? { id: member.id, name } : null);
-      }
-    }
+    const names = indexComposerMentionNames(members);
     const start = editor.selectionStart;
     const end = editor.selectionEnd;
     let pasted = "";
     const inserted: TaskPromptMention[] = [];
-    for (const segment of splitTextSegmentByMentions(text.replace(/\r\n?/gu, "\n"), names, { matchFullNames: true })) {
+    for (const segment of splitTextSegmentByMentions(text.replace(/\r\n?/gu, "\n"), names)) {
       if (segment.type === "mention") {
         const mentionStart = start + pasted.length;
         pasted += `@${segment.userName}`;

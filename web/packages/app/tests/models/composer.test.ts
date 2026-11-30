@@ -5,6 +5,7 @@ import {
   getComposerSlashState,
   getCollapsedSelectionTextOffset,
   getMentionCandidates,
+  indexComposerMentionNames,
   createSlashTokenElement,
   insertComposerLineBreak,
   insertPlainTextAtSelection,
@@ -169,6 +170,24 @@ describe("composer model helpers", () => {
     expect(normalizeTextMentions([{ type: "text", text: "Hi @alice" }], users)).toEqual([
       { type: "text", text: "Hi " },
       { type: "mention", userId: "u-1", userName: "Alice" },
+    ]);
+  });
+
+  it("resolves unique aliases and leaves ambiguous names as text in pasted messages", () => {
+    const text = "@Atlas @Worker @İpek @Team Lead";
+    const users = indexComposerMentionNames([
+      { id: "manager", name: "Manager", display_name: "Atlas" },
+      { id: "worker", name: "Worker" },
+      { id: "other", name: "Other", display_name: "worker" },
+      { id: "designer", name: "İpek", display_name: "Team Lead" },
+    ]);
+
+    expect(normalizeTextMentions([{ type: "text", text }], users)).toEqual([
+      { type: "mention", userId: "manager", userName: "Atlas" },
+      { type: "text", text: " @Worker " },
+      { type: "mention", userId: "designer", userName: "İpek" },
+      { type: "text", text: " " },
+      { type: "mention", userId: "designer", userName: "Team Lead" },
     ]);
   });
 
