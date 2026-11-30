@@ -331,6 +331,47 @@ func TestRemotePublicationRecoversMissingGitIgnore(t *testing.T) {
 	}
 }
 
+func TestRemotePublicationOmitsGitMetadataFromLocalSnapshot(t *testing.T) {
+	spec := versionSpec(t, "Reviewer")
+	skillFiles := map[string]string{
+		"skills/.git/config":             "repository metadata",
+		"skills/reviewer/.GiT/HEAD":      "nested repository metadata",
+		"skills/writer/.git":             "gitdir: /local/worktree",
+		"skills/reviewer/SKILL.md":       "# Review",
+		"skills/reviewer/.gitattributes": "*.txt text",
+		"skills/writer/.gitignore":       "*.tmp",
+		"skills/reviewer/.github/info":   "skill reference",
+	}
+	for name, content := range skillFiles {
+		target := filepath.Join(spec.WorkspaceRef.Path, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(target, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files, err := buildRemoteTemplateFiles(spec, remotePublishMaxFileBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name := range files {
+		for _, part := range strings.Split(name, "/") {
+			if strings.EqualFold(part, ".git") {
+				t.Errorf("Git metadata was included in the publication: %s", name)
+			}
+		}
+	}
+	for _, retained := range []string{"skills/reviewer/SKILL.md", "skills/reviewer/.gitattributes", "skills/writer/.gitignore", "skills/reviewer/.github/info", localManifestFileName} {
+		if _, ok := files[retained]; !ok {
+			t.Errorf("publication omitted %s", retained)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(spec.WorkspaceRef.Path, "skills", ".git", "config")); err != nil {
+		t.Fatalf("publication changed the local snapshot: %v", err)
+	}
+}
+
 func TestRemotePublicationAllowsCombinedSizeAbovePerFileLimit(t *testing.T) {
 	spec := versionSpec(t, "Reviewer")
 	files, err := buildRemoteTemplateFiles(spec, remotePublishMaxFileBytes)

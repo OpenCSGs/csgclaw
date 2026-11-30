@@ -90,7 +90,8 @@ func copyWorkspaceTreeFSWithFilter(srcFS fs.FS, root, dstRoot, label string, ski
 			}
 			return nil
 		}
-		if skip != nil && skip(path, d) {
+		// A template is a portable file snapshot. Git metadata is local to its repository.
+		if strings.EqualFold(d.Name(), ".git") || (skip != nil && skip(path, d)) {
 			if d.IsDir() {
 				return fs.SkipDir
 			}
