@@ -1,3 +1,4 @@
+import { replaceEqualDeep } from "@tanstack/react-query";
 import { useCallback, useEffect, useState } from "react";
 import { fetchBrowserSessions, type BrowserSession } from "@/api/browser";
 
@@ -15,9 +16,20 @@ export function useRoomBrowsers(roomID: string) {
       try {
         const data = await fetchBrowserSessions(roomID, controller.signal);
         if (!Array.isArray(data)) throw new Error("Invalid browser inventory");
-        if (!controller.signal.aborted) setSnapshot({ roomID, data });
+        if (!controller.signal.aborted) {
+          setSnapshot((current) => {
+            if (current.roomID !== roomID) return { roomID, data };
+            const nextData = replaceEqualDeep(current.data, data);
+            return !current.error && nextData === current.data ? current : { roomID, data: nextData };
+          });
+        }
       } catch {
-        if (!controller.signal.aborted) setSnapshot((current) => ({ ...current, roomID, error: true }));
+        if (!controller.signal.aborted) {
+          setSnapshot((current) => {
+            if (current.roomID !== roomID) return { roomID, error: true };
+            return current.error ? current : { ...current, error: true };
+          });
+        }
       } finally {
         if (!controller.signal.aborted) timer = setTimeout(() => void poll(), 2000);
       }

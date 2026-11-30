@@ -1,3 +1,4 @@
+import { replaceEqualDeep } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import {
   agentMemoryChangedEvent,
@@ -39,11 +40,12 @@ export function useConversationMemory(agentID: string, roomID: string) {
     let inFlight = false;
     const apply = (marks: AgentMemoryMarks) => {
       if (disposed) return;
-      setSnapshot((current) =>
-        current?.agentID === agentID && marks.available && (current.marks.revision ?? 0) > (marks.revision ?? 0)
-          ? current
-          : { agentID, marks },
-      );
+      setSnapshot((current) => {
+        if (current?.agentID !== agentID) return { agentID, marks };
+        if (marks.available && (current.marks.revision ?? 0) > (marks.revision ?? 0)) return current;
+        const nextMarks = replaceEqualDeep(current.marks, marks);
+        return nextMarks === current.marks ? current : { agentID, marks: nextMarks };
+      });
     };
     const refresh = async () => {
       if (disposed || inFlight || document.hidden) return;
