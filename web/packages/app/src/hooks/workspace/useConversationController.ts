@@ -11,7 +11,11 @@ import { withCloudAgentAvatars } from "@/models/cloudAgents";
 import { useConversationMessageSync } from "./useConversationMessageSync";
 import { useQueryClient } from "@tanstack/react-query";
 import { workspaceQueryKeys } from "./workspaceQueries";
-import { normalizeSlashShorthandForPayload } from "@/models/slashCommands";
+import {
+  canonicalizeComposerCommand,
+  isManagementSlashCommand,
+  normalizeSlashShorthandForPayload,
+} from "@/models/slashCommands";
 export { normalizeSlashShorthandForPayload, slashSkillCommandText } from "@/models/slashCommands";
 import {
   resourcesMatchAgent,
@@ -704,6 +708,11 @@ export function useConversationController({
         : null,
     [activeConversationAgents, agents, selectedConversation, usersById],
   );
+  const managerDirect =
+    !cloudTask &&
+    isDirectConversation(activeConversation) &&
+    activeConversationAgents.length === 1 &&
+    activeConversationAgents[0].role === "manager";
   const recipientAgentsForSegments = useCallback(
     (segments: readonly ComposerSegment[]) =>
       outgoingMessageRecipientAgents({
@@ -864,13 +873,11 @@ export function useConversationController({
       : !cloudTask && isDirectConversation(activeConversation) && ["codex", "dsh"].includes(agentRuntimeKind(logAgent))
         ? activeConversationAgentId
         : "";
-  const slashPickerEnabled = Boolean(
-    !cloudTask && (hasActiveConversationAgent || logAgent?.id) && !slashPickerDismissed,
-  );
+  const slashPickerEnabled = Boolean(activeConversationId && !slashPickerDismissed);
   const mainSkills = useInfiniteAgentSkills(
     activeConversationAgentId,
     composerSlashQuery,
-    slashPickerEnabled,
+    slashPickerEnabled && !cloudTask,
     Boolean(resourceAgentID),
   );
   const skillOptions = mainSkills.items;
@@ -880,11 +887,12 @@ export function useConversationController({
       buildSlashPickerState({
         draftText,
         enabled: slashPickerEnabled,
+        canManage: managerDirect,
         query: composerSlashQuery,
         skillOptions,
         t,
       }),
-    [composerSlashQuery, draftText, slashPickerEnabled, skillOptions, t],
+    [composerSlashQuery, draftText, managerDirect, slashPickerEnabled, skillOptions, t],
   );
   const slashPickerQuery = slashPickerState.query;
   const slashPickerActive = slashPickerState.active;
@@ -922,6 +930,7 @@ export function useConversationController({
       buildSlashPickerState({
         draftText: activeThreadDraft,
         enabled: threadSlashPickerEnabled,
+        canManage: false,
         query: threadSlashQuery,
         skillOptions: threadSkills.items,
         disabled: threadSlashPickerDismissed,
@@ -1193,6 +1202,10 @@ export function useConversationController({
   }, [activeConversationId, showInvite]);
 
   async function sendMessage(confirmed = false): Promise<void> {
+    if (!managerDirect && isManagementSlashCommand(draftText)) {
+      setComposerError(t("slashManagerOnly"));
+      return;
+    }
     if (cloudDisabledReason) return;
     const eligibilityError = cloudTask
       ? ""
@@ -1231,7 +1244,7 @@ export function useConversationController({
       cloudTask && !draftSegments.some((segment) => segment.type === "resource")
         ? { content: draftText.trim(), resource_refs: [] }
         : resourceAgentID || draftSegments.some((segment) => segment.type === "resource")
-          ? resourceMessageInput(draftSegments, serializedDraft)
+          ? resourceMessageInput(draftSegments, canonicalizeComposerCommand(serializedDraft))
           : { content: normalizeSlashShorthandForPayload(serializedDraft), resource_refs: [] };
     if (cloudTask) {
       if (!content && !attachments.length && !canSendResources(content, resource_refs, attachments.length)) return;
@@ -1435,6 +1448,7 @@ export function useConversationController({
       return t("sendNetworkError");
     }
     const code = apiErrorCode(error);
+    if (code === "manager_direct_required") return t("slashManagerOnly");
     if (cloudTask && (code === "cloud_resources_unavailable" || code === "resource_service_unavailable")) {
       return t("cloudResourceSendFailed");
     }
@@ -1449,6 +1463,10 @@ export function useConversationController({
   }
 
   async function sendThreadReply(): Promise<void> {
+    if (isManagementSlashCommand(activeThreadDraft)) {
+      setThreadError(t("slashManagerOnly"));
+      return;
+    }
     const eligibilityError =
       recipientConfigurationError(activeThreadDraftSegments) || recipientAuthenticationError(activeThreadDraftSegments);
     if (eligibilityError) {
@@ -1703,16 +1721,21 @@ export function useConversationController({
 
   function applySlashCandidate(name: string | null | undefined, editor?: HTMLElement | null) {
     const skillName = String(name || "").trim();
-    if (!skillName || !activeConversationId) {
+    if (!skillName || !activeConversationId || (!managerDirect && suggestedSlashCommandNames.includes(skillName))) {
       return;
     }
-    const nextSegments: ComposerSegment[] =
-      resourceAgentID && ![...builtinSlashCommandNames, ...suggestedSlashCommandNames].includes(skillName)
+    const managementCommand = suggestedSlashCommandNames.includes(skillName);
+    const commandSegments = slashCommandInputSegments(slashCommandLabel(skillName, t));
+    const fromNaturalLanguage =
+      managementCommand && Boolean(draftText.trim()) && !draftText.trimStart().startsWith("/");
+    const nextSegments: ComposerSegment[] = fromNaturalLanguage
+      ? [commandSegments[0], { type: "text", text: "\n" }, ...draftSegments]
+      : resourceAgentID && !builtinSlashCommandNames.includes(skillName) && !managementCommand
         ? [
             resourceSegment({ source: "skill", id: skillName, name: skillName, type: "skill" }, resourceAgentID),
             { type: "text", text: " " },
           ]
-        : slashCommandInputSegments(slashCommandLabel(skillName, t));
+        : commandSegments;
     applySlashSuggestionToComposer(editor ?? editorRef.current, nextSegments, (committedSegments) =>
       updateRoomDraft(roomDraftKey, (current) => ({ ...current, content: committedSegments })),
     );
@@ -1722,7 +1745,7 @@ export function useConversationController({
 
   function applyThreadSlashCandidate(name: string | null | undefined, editor?: HTMLElement | null) {
     const skillName = String(name || "").trim();
-    if (!skillName || !activeThreadDraftKey) {
+    if (!skillName || !activeThreadDraftKey || suggestedSlashCommandNames.includes(skillName)) {
       return;
     }
     const nextSegments: ComposerSegment[] =
@@ -2140,6 +2163,7 @@ export function useConversationController({
       onRetrySend: () => sendMessage(),
       onStopSend: stopSending,
       composerError: (draftSegments.length ? cloudDisabledReason : "") || composerError,
+      managerDirect,
       onRetrySaveDraft: retrySaveRoomDraft,
       onDismissDraftSaveError: dismissRoomDraftSaveError,
       messageActionBusy,
@@ -2192,6 +2216,7 @@ type SlashPickerStateInput = {
   draftText: string;
   disabled?: boolean;
   enabled: boolean;
+  canManage?: boolean;
   query?: string | null;
   skillOptions: SlashSkillOption[];
   t?: (key: string) => string;
@@ -2228,7 +2253,12 @@ export function buildSlashPickerState(input: SlashPickerStateInput): SlashPicker
             fuzzySkillMatch(name, query ?? "") ||
             (input.t && fuzzySkillMatch(slashCommandLabel(name, input.t), query ?? "")),
         )
-        .map((name) => ({ description: slashCommandDescription(name), name, type: "command" as const })),
+        .map((name) => ({
+          description: slashCommandDescription(name),
+          ...(input.canManage === false ? { disabled: true } : {}),
+          name,
+          type: "command" as const,
+        })),
       ...input.skillOptions
         .map((skill) => ({ ...skill, name: skill.id ?? skill.name }))
         .filter(
@@ -2248,6 +2278,9 @@ function slashCommandDescription(name: string): string {
   }
   if (name === "创建智能体") {
     return "建议创建智能体，不会自动执行";
+  }
+  if (name === "创建智能体团队") {
+    return "建议创建智能体团队，不会自动执行";
   }
   if (name === "创建房间") {
     return "建议创建房间，不会自动执行";

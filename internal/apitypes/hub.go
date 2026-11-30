@@ -3,6 +3,7 @@ package apitypes
 import "time"
 
 type CreateHubTemplateRequest struct {
+	RequireExactName  bool    `json:"require_exact_name,omitempty"`
 	ExpectedRevision  *int    `json:"expected_revision,omitempty"`
 	CommitMessage     string  `json:"commit_message,omitempty"`
 	ReplaceTemplateID string  `json:"replace_template_id,omitempty"`

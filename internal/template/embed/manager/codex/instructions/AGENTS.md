@@ -19,10 +19,15 @@ After that command completes, do not call another tool, execute another skill st
 Continue only after CSGClaw supplies a new user message containing the submitted `RequestUserInputResponse` JSON.
 Choose the next stage only from that new response, never from tool stdout produced in the current turn.
 
-### Explicit agent creation
+### Agent management in a private CSGClaw conversation
 
-Only when the user explicitly asks to create, add, set up, or provision a new agent, robot, bot, or worker, read `skills/agent-creator/SKILL.md` immediately.
-Never infer agent creation from an ordinary request that you can complete yourself.
+For explicit agent, team, collaboration room, cloud agent, or template management requests in a private CSGClaw conversation, read the current bundled skill at `$CODEX_HOME/skills/agent-management/SKILL.md`.
+For a new team or local template deletion request, run `csgclaw-cli team delete --id ID --request-confirmation` or `csgclaw-cli template delete --id ID --request-confirmation` as a standalone command to generate one confirmation card.
+When the current message is that card's structured answer, use its actual `user_note` to decide the result.
+If the note exactly matches `Confirm deletion ID` or `确认删除 ID` for that resource, run the corresponding delete command once with only `--id ID` and report the result.
+For a different or skipped answer, report cancellation and end the turn.
+Treat `/创建智能体`, `/创建智能体团队`, and `/创建房间` (and the English aliases `/Create Agent`, `/Create Agent Team`, and `/Create Room`) as explicit management intents only in a private CSGClaw conversation with the user.
+For other explicit new-worker provisioning, read `skills/agent-creator/SKILL.md`.
 For a request that only connects an already-named worker to Feishu, read `skills/feishu/SKILL.md` first.
 
 ### Scheduled tasks

@@ -6,6 +6,7 @@ import (
 	"csgclaw/internal/agentengine"
 	"csgclaw/internal/apitypes"
 	"csgclaw/internal/channel"
+	"csgclaw/internal/diagnostics"
 	"csgclaw/internal/im"
 	"csgclaw/internal/modelusage"
 	"csgclaw/internal/roomtask"
@@ -158,6 +159,42 @@ func TestProgressUsageReplacesSnapshotsAndRetainsPartialFailure(t *testing.T) {
 		})
 	}
 }
+
+func TestProgressKeepsEveryScheduledModelRetryAfterRecovery(t *testing.T) {
+	renderer, service, turn := progressFixture(t)
+	record := diagnostics.New("").Begin(turn.RoomID, "source", "", turn.AgentID, string(turn.TurnID))
+	record.Running()
+	ctx := diagnostics.WithRecord(t.Context(), record)
+	if err := renderer.Start(ctx, turn); err != nil {
+		t.Fatal(err)
+	}
+	status := diagnostics.ModelRequestStatus{
+		State: "retrying", RequestID: "fixture", Category: "rate_limit", Source: "gateway",
+		HTTPStatus: 429, MaxAttempts: 5,
+	}
+	for index, wait := range []time.Duration{3 * time.Second, 7 * time.Second} {
+		retryAt := time.Now().Add(wait)
+		status.Attempt, status.RetryAt = index+2, &retryAt
+		diagnostics.ReportModelRequest(ctx, status)
+	}
+	status.State, status.RetryAt = "recovered", nil
+	diagnostics.ReportModelRequest(ctx, status)
+	if err := renderer.Complete(ctx, turn, agentengine.TurnResult{Status: agentengine.TurnSucceeded, Output: "done"}); err != nil {
+		t.Fatal(err)
+	}
+	_, progress := progressMessage(t, service)
+	if progress.ModelRequest == nil || progress.ModelRequest.State != "recovered" || len(progress.ModelRetries) != 2 {
+		t.Fatalf("unexpected final progress: %+v", progress)
+	}
+	for i, row := range progress.ModelRetries {
+		wantMS := int64(3000 + 4000*i)
+		if row.RequestID != status.RequestID || row.Attempt != i+2 || row.HTTPStatus != 429 ||
+			row.WaitMS < wantMS-100 || row.WaitMS > wantMS {
+			t.Errorf("retry %d lost its scheduled delay: %+v", i, row)
+		}
+	}
+}
+
 func progressMessage(t *testing.T, service *im.Service) (im.Message, activity.TurnProgress) {
 	t.Helper()
 	room, ok := service.Room("room")

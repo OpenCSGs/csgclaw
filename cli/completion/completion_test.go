@@ -16,8 +16,8 @@ func TestCompleteFullTopLevel(t *testing.T) {
 func TestCompleteLiteTopLevel(t *testing.T) {
 	got := Complete(LiteSpec(), "csgclaw-cli", []string{"csgclaw-cli", ""})
 
-	assertContainsAll(t, got, "participant", "pt", "room", "member", "message", "task", "completion", "--endpoint", "-V")
-	assertContainsNone(t, got, "bot", "channel", "serve", "agent", "model", "user", "_serve", "__complete")
+	assertContainsAll(t, got, "agent", "cloud", "participant", "pt", "room", "member", "message", "task", "completion", "--endpoint", "-V")
+	assertContainsNone(t, got, "bot", "channel", "serve", "model", "user", "_serve", "__complete")
 }
 
 func TestCompleteAppCommandsAndPrivateInputFlags(t *testing.T) {

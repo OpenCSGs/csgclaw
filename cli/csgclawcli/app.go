@@ -9,7 +9,9 @@ import (
 	"os"
 	"strings"
 
+	agentcmd "csgclaw/cli/agent"
 	appscmd "csgclaw/cli/apps"
+	cloudcmd "csgclaw/cli/cloud"
 	"csgclaw/cli/command"
 	completioncmd "csgclaw/cli/completion"
 	"csgclaw/cli/member"
@@ -71,6 +73,8 @@ func (a *App) AddCommand(commands ...command.Command) {
 
 func (a *App) registerDefaultCommands() {
 	a.AddCommand(
+		agentcmd.NewCmd(),
+		cloudcmd.NewCmd(),
 		appscmd.NewCmd(),
 		participantcmd.NewCmd(),
 		participantcmd.NewAliasCmd("pt"),

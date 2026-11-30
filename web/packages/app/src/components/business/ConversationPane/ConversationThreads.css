@@ -173,119 +173,6 @@
   z-index: 3;
 }
 
-.csg-dialog-overlay.agent-detail-drawer-backdrop {
-  z-index: var(--z-page-overlay);
-  background: color-mix(in srgb, var(--gray-900) 24%, transparent);
-  will-change: opacity;
-}
-
-.csg-dialog-overlay.agent-detail-drawer-backdrop[data-state="open"] {
-  animation: agent-detail-backdrop-in 180ms ease-out both;
-}
-
-.csg-dialog-overlay.agent-detail-drawer-backdrop[data-state="closed"] {
-  animation: agent-detail-backdrop-out 140ms ease-in both;
-}
-
-.csg-dialog-content.agent-detail-side-panel {
-  position: fixed;
-  z-index: calc(var(--z-page-overlay) + 1);
-  inset: calc(12px + var(--app-overlay-top-inset, 0px)) 12px 12px auto;
-  width: min(1120px, calc(100vw - 32px));
-  max-height: none;
-  min-width: 0;
-  min-height: 0;
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
-  overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-2xl);
-  background: var(--surface);
-  box-shadow:
-    -24px 0 64px color-mix(in srgb, var(--gray-900) 20%, transparent),
-    var(--shadow);
-  outline: none;
-  transform: none;
-  contain: layout paint;
-  backface-visibility: hidden;
-  will-change: transform, opacity;
-}
-
-.csg-dialog-content.agent-detail-side-panel[data-state="open"] {
-  animation: agent-detail-drawer-in 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.csg-dialog-content.agent-detail-side-panel[data-state="closed"] {
-  animation: agent-detail-drawer-out 160ms cubic-bezier(0.4, 0, 1, 1) both;
-}
-
-.agent-detail-side-panel-bar {
-  min-width: 0;
-  min-height: 56px;
-  padding: 8px 16px;
-  border-bottom: 1px solid var(--line);
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 10px;
-  align-items: center;
-  background: color-mix(in srgb, var(--surface) 94%, var(--panel-strong) 6%);
-}
-
-:root:has([data-desktop-platform]) .agent-detail-side-panel-close {
-  width: 40px;
-  min-width: 40px;
-  height: 40px;
-  min-height: 40px;
-  -webkit-app-region: no-drag;
-}
-
-.agent-detail-side-panel-title {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--text);
-  font-size: 14px;
-  font-weight: 700;
-  line-height: 20px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.agent-detail-side-panel-body {
-  container: agent-detail-drawer / inline-size;
-  min-width: 0;
-  min-height: 0;
-  overflow: hidden;
-}
-
-.agent-detail-side-panel .agent-detail-pane {
-  --agent-detail-content-width: min(100%, 1120px);
-
-  width: 100%;
-  height: 100%;
-  padding: var(--space-6) var(--space-8) 28px;
-  border: 0;
-  border-radius: 0;
-  box-shadow: none;
-}
-
-@container agent-detail-drawer (max-width: 1040px) {
-  .agent-detail-side-panel .agent-detail-pane .profile-runtime-grid,
-  .agent-detail-side-panel .agent-detail-pane .profile-grid-compact,
-  .agent-detail-side-panel .agent-detail-pane .profile-api-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-@container agent-detail-drawer (max-width: 680px) {
-  .agent-detail-side-panel .agent-detail-pane .profile-runtime-grid,
-  .agent-detail-side-panel .agent-detail-pane .profile-grid-compact,
-  .agent-detail-side-panel .agent-detail-pane .profile-api-grid,
-  .agent-detail-side-panel .agent-detail-pane .profile-advanced-grid,
-  .agent-detail-side-panel .agent-detail-pane .agent-workspace-panels {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
 .thread-section-title {
   color: var(--muted);
   font-size: 12px;
@@ -540,18 +427,6 @@ button.thread-message-avatar:focus-visible {
   .conversation-citation-panel-resize-handle {
     display: none;
   }
-
-  .csg-dialog-content.agent-detail-side-panel {
-    inset: var(--app-overlay-top-inset, 0px) 0 0;
-    width: 100%;
-    border-width: 0;
-    border-radius: 0;
-  }
-
-  .agent-detail-side-panel .agent-detail-pane {
-    padding-right: 12px;
-    padding-left: 12px;
-  }
 }
 
 /* Keep task references in the shared action strip and reserve enough room so
@@ -581,32 +456,6 @@ button.thread-message-avatar:focus-visible {
 .message-row:hover .message-hover-actions.has-leading > .message-action-button,
 .message-row:focus-within .message-hover-actions.has-leading > .message-action-button {
   opacity: 1;
-}
-
-@keyframes agent-detail-backdrop-in {
-  from {
-    opacity: 0;
-  }
-}
-
-@keyframes agent-detail-backdrop-out {
-  to {
-    opacity: 0;
-  }
-}
-
-@keyframes agent-detail-drawer-in {
-  from {
-    opacity: 0.72;
-    transform: translate3d(32px, 0, 0);
-  }
-}
-
-@keyframes agent-detail-drawer-out {
-  to {
-    opacity: 0;
-    transform: translate3d(24px, 0, 0);
-  }
 }
 
 @media (hover: none) {

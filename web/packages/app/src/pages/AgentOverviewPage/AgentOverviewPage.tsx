@@ -492,7 +492,7 @@ export function AgentOverviewPage() {
           addedIDs={plaza.addedIDs}
           t={t}
           onAdd={(id) => {
-            plaza.add(id);
+            void plaza.add(id);
           }}
           onOpen={(id) =>
             navigate({ pathname: pathForPane({ type: WorkspacePaneTypes.agent }), search: cloudAgentSearch(id) })
@@ -688,8 +688,8 @@ export function AgentOverviewPage() {
                   />
                 )}
                 onNewTask={() => navigate(pathForNewCloudTask(selectedCloudAgent.id))}
-                onRemove={() => {
-                  if (plaza.remove(selectedCloudAgent.id))
+                onRemove={async () => {
+                  if (await plaza.remove(selectedCloudAgent.id))
                     navigate({ pathname: pathForPane({ type: WorkspacePaneTypes.agent }), search: "" });
                 }}
               />

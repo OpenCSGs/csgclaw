@@ -24,12 +24,12 @@ func (cmd) Summary() string   { return "List and manage an Agent's Apps." }
 
 func (c cmd) Run(ctx context.Context, run *command.Context, args []string, globals command.GlobalOptions) error {
 	if len(args) == 0 || command.IsHelpArg(args[0]) {
-		run.UsageCommandGroup(c, run.Program+" app <subcommand> [flags]", []string{"catalog                 List built-in App definitions", "list --global          List global App resources", "add --global --file FILE", "add --agent ID --file FILE  Bind a resource_id", "list --agent ID         List an Agent's Apps", "get --agent ID --id ID  Show one installation", "add --agent ID --file FILE", "update --agent ID --id ID --file FILE", "probe --agent ID --file FILE", "connect --agent ID --id ID", "disconnect --agent ID --id ID", "remove --agent ID --id ID"})
+		run.UsageCommandGroup(c, run.Program+" app <subcommand> [flags]", []string{"catalog                 List built-in App definitions", "bind --agent ID --id ID  Bind an existing global App resource", "enable/disable --agent ID --id ID  Update an Agent binding", "list --global          List global App resources", "add --global --file FILE", "add --agent ID --file FILE  Bind a resource_id", "list --agent ID         List an Agent's Apps", "get --agent ID --id ID  Show one installation", "add --agent ID --file FILE", "update --agent ID --id ID --file FILE", "probe --agent ID --file FILE", "connect --agent ID --id ID", "disconnect --agent ID --id ID", "remove --agent ID --id ID"})
 		return flag.ErrHelp
 	}
 	action := args[0]
 	switch action {
-	case "catalog", "list", "get", "add", "update", "probe", "connect", "disconnect", "remove":
+	case "catalog", "list", "get", "add", "update", "probe", "connect", "disconnect", "remove", "bind", "enable", "disable":
 	default:
 		return fmt.Errorf("unknown app subcommand")
 	}
@@ -53,19 +53,22 @@ func (c cmd) Run(ctx context.Context, run *command.Context, args []string, globa
 	if action != "catalog" && !*global && *agentID == "" {
 		return fmt.Errorf("app %s requires --agent", action)
 	}
-	if action == "get" || action == "update" || action == "connect" || action == "disconnect" || action == "remove" {
+	if action == "get" || action == "update" || action == "connect" || action == "disconnect" || action == "remove" || action == "bind" || action == "enable" || action == "disable" {
 		if *installationID == "" {
 			return fmt.Errorf("app %s requires --id", action)
 		}
 	}
-	if caller != "" && action != "catalog" && action != "list" && action != "get" {
+	if caller != "" && (action == "add" || action == "update" || action == "probe" || action == "connect" || action == "disconnect") {
 		return fmt.Errorf("Change App settings in the UI: %s", settingsURL(globals.Endpoint, *agentID, *installationID))
 	}
 	if file != nil && strings.TrimSpace(*file) == "" {
 		return fmt.Errorf("app %s requires --file (use - for standard input)", action)
 	}
-	if *global && caller != "" {
+	if *global && caller != "" && action != "list" && action != "get" {
 		return fmt.Errorf("Global App resources are managed in the UI")
+	}
+	if *global && (action == "bind" || action == "enable" || action == "disable") {
+		return fmt.Errorf("choose an agent, rather than --global")
 	}
 	if *global && (action == "connect" || action == "disconnect") {
 		return fmt.Errorf("Connect an Agent binding; use update --global to enable or disable a resource")
@@ -115,6 +118,10 @@ func (c cmd) Run(ctx context.Context, run *command.Context, args []string, globa
 			}
 		}
 		err = client.DoJSON(ctx, method, path, input, &result)
+	case "bind":
+		err = client.DoJSON(ctx, http.MethodPost, collection, map[string]any{"resource_id": *installationID, "connect": true}, &result)
+	case "enable", "disable":
+		err = client.DoJSON(ctx, http.MethodPatch, instance, map[string]bool{"enabled": action == "enable"}, &result)
 	case "connect", "disconnect":
 		err = client.DoJSON(ctx, http.MethodPost, instance+"/"+action, map[string]any{}, &result)
 	case "remove":

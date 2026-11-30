@@ -475,7 +475,15 @@ func (s *CreateAgentSpec) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// ModelConfigPatch updates selected model fields without replacing secrets or other settings.
+type ModelConfigPatch struct {
+	ModelID    *string            `json:"model_id,omitempty"`
+	ProviderID *string            `json:"provider_id,omitempty"`
+	Env        map[string]*string `json:"env,omitempty"`
+}
+
 type UpdateRequest struct {
+	ModelConfigPatch          *ModelConfigPatch       `json:"model_config_patch,omitempty"`
 	SkillStates               *map[string]skill.State `json:"-"`
 	Name                      *string                 `json:"name,omitempty"`
 	Description               *string                 `json:"description,omitempty"`
@@ -504,38 +512,40 @@ func (r *UpdateRequest) UnmarshalJSON(data []byte) error {
 		Options        map[string]any `json:"options,omitempty"`
 	}
 	type updateRequestJSON struct {
-		Name           *string            `json:"name,omitempty"`
-		Description    *string            `json:"description,omitempty"`
-		Instructions   *string            `json:"instructions,omitempty"`
-		Image          *string            `json:"image,omitempty"`
-		Avatar         *string            `json:"-"`
-		RuntimeKind    string             `json:"runtime_kind,omitempty"`
-		RuntimeName    string             `json:"runtime_name,omitempty"`
-		SandboxEnabled *bool              `json:"sandbox_enabled,omitempty"`
-		ModelConfig    json.RawMessage    `json:"model_config,omitempty"`
-		Profile        json.RawMessage    `json:"profile,omitempty"`
-		Runtime        *runtimeUpdateJSON `json:"runtime,omitempty"`
-		RuntimeOptions *map[string]any    `json:"runtime_options,omitempty"`
-		MCPServers     *map[string]any    `json:"mcpServers,omitempty"`
-		AgentProfile   *AgentProfile      `json:"agent_profile,omitempty"`
-		FieldMask      []string           `json:"field_mask,omitempty"`
+		ModelConfigPatch *ModelConfigPatch  `json:"model_config_patch,omitempty"`
+		Name             *string            `json:"name,omitempty"`
+		Description      *string            `json:"description,omitempty"`
+		Instructions     *string            `json:"instructions,omitempty"`
+		Image            *string            `json:"image,omitempty"`
+		Avatar           *string            `json:"-"`
+		RuntimeKind      string             `json:"runtime_kind,omitempty"`
+		RuntimeName      string             `json:"runtime_name,omitempty"`
+		SandboxEnabled   *bool              `json:"sandbox_enabled,omitempty"`
+		ModelConfig      json.RawMessage    `json:"model_config,omitempty"`
+		Profile          json.RawMessage    `json:"profile,omitempty"`
+		Runtime          *runtimeUpdateJSON `json:"runtime,omitempty"`
+		RuntimeOptions   *map[string]any    `json:"runtime_options,omitempty"`
+		MCPServers       *map[string]any    `json:"mcpServers,omitempty"`
+		AgentProfile     *AgentProfile      `json:"agent_profile,omitempty"`
+		FieldMask        []string           `json:"field_mask,omitempty"`
 	}
 	var decoded updateRequestJSON
 	if err := json.Unmarshal(data, &decoded); err != nil {
 		return err
 	}
 	out := UpdateRequest{
-		Name:           decoded.Name,
-		Description:    decoded.Description,
-		Instructions:   decoded.Instructions,
-		Image:          decoded.Image,
-		RuntimeKind:    strings.TrimSpace(decoded.RuntimeKind),
-		RuntimeName:    strings.TrimSpace(decoded.RuntimeName),
-		SandboxEnabled: decoded.SandboxEnabled,
-		RuntimeOptions: decoded.RuntimeOptions,
-		MCPServers:     decoded.MCPServers,
-		AgentProfile:   decoded.AgentProfile,
-		FieldMask:      append([]string(nil), decoded.FieldMask...),
+		ModelConfigPatch: decoded.ModelConfigPatch,
+		Name:             decoded.Name,
+		Description:      decoded.Description,
+		Instructions:     decoded.Instructions,
+		Image:            decoded.Image,
+		RuntimeKind:      strings.TrimSpace(decoded.RuntimeKind),
+		RuntimeName:      strings.TrimSpace(decoded.RuntimeName),
+		SandboxEnabled:   decoded.SandboxEnabled,
+		RuntimeOptions:   decoded.RuntimeOptions,
+		MCPServers:       decoded.MCPServers,
+		AgentProfile:     decoded.AgentProfile,
+		FieldMask:        append([]string(nil), decoded.FieldMask...),
 	}
 	var rawFields map[string]json.RawMessage
 	if err := json.Unmarshal(data, &rawFields); err == nil {

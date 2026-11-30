@@ -18,6 +18,19 @@ const team: WorkspaceTeam = {
 };
 
 describe("TeamDetailPane", () => {
+  it("opens a member profile from its avatar or name using the member row as the focus anchor", async () => {
+    const user = userEvent.setup();
+    const agent = { id: "u-manager", name: "Manager profile", role: "manager" };
+    const onOpenAgentDetail = vi.fn();
+    render(<TeamDetailPane team={team} agents={[agent]} t={t} onOpenAgentDetail={onOpenAgentDetail} />);
+
+    const row = screen.getByRole("button", { name: /Manager profile/ });
+    await user.click(within(row).getByText("Manager profile"));
+    expect(onOpenAgentDetail).toHaveBeenCalledWith(agent, row);
+    await user.click(row.firstElementChild!);
+    expect(onOpenAgentDetail).toHaveBeenLastCalledWith(agent, row);
+  });
+
   it.each(["zh", "en"] as const)("inserts a localized team guide outline without saving it (%s)", async (locale) => {
     const user = userEvent.setup();
     const translate = createTranslator(locale);

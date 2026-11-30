@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"csgclaw/internal/activity"
 	"csgclaw/internal/apitypes"
 	"csgclaw/internal/participant"
 	appversion "csgclaw/internal/version"
@@ -93,6 +94,8 @@ func TestExecuteExposesOnlyLiteCommands(t *testing.T) {
 	for _, want := range []string{
 		"Available Commands:",
 		"participant     Manage channel participants.",
+		"agent           Manage agents.",
+		"cloud           Discover, add, remove or clone cloud agents.",
 		"pt              Manage channel participants.",
 		"template        Discover agent templates.",
 		"room            Manage conversations and collaboration spaces",
@@ -107,7 +110,7 @@ func TestExecuteExposesOnlyLiteCommands(t *testing.T) {
 			t.Fatalf("usage = %q, want substring %q", got, want)
 		}
 	}
-	for _, notWant := range []string{"  agent", "  serve", "  onboard", "  user", "\n  bot ", "\n  channel "} {
+	for _, notWant := range []string{"  serve", "  onboard", "  user", "\n  bot ", "\n  channel "} {
 		if strings.Contains(got, notWant) {
 			t.Fatalf("usage = %q, should not include %q", got, notWant)
 		}
@@ -168,12 +171,12 @@ func TestExecuteHiddenCompleteUsesLiteCommandSet(t *testing.T) {
 		t.Fatalf("Execute() error = %v", err)
 	}
 	got := stdout.String()
-	for _, want := range []string{"participant\n", "pt\n", "template\n", "room\n", "member\n", "message\n", "task\n", "team\n", "completion\n"} {
+	for _, want := range []string{"agent\n", "cloud\n", "participant\n", "pt\n", "template\n", "room\n", "member\n", "message\n", "task\n", "team\n", "completion\n"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("stdout = %q, want substring %q", got, want)
 		}
 	}
-	for _, notWant := range []string{"agent\n", "serve\n", "onboard\n", "user\n", "bot\n", "channel\n", "__complete\n"} {
+	for _, notWant := range []string{"serve\n", "onboard\n", "user\n", "bot\n", "channel\n", "__complete\n"} {
 		if strings.Contains(got, notWant) {
 			t.Fatalf("stdout = %q, should not include %q", got, notWant)
 		}
@@ -181,7 +184,7 @@ func TestExecuteHiddenCompleteUsesLiteCommandSet(t *testing.T) {
 }
 
 func TestExecuteRejectsUnavailableCommands(t *testing.T) {
-	for _, command := range []string{"agent", "serve", "onboard", "user", "bot", "channel"} {
+	for _, command := range []string{"serve", "onboard", "user", "bot", "channel"} {
 		t.Run(command, func(t *testing.T) {
 			app := &App{
 				stdout: &bytes.Buffer{},
@@ -1324,5 +1327,136 @@ func jsonResponse(status int, body string) *http.Response {
 		Status:     http.StatusText(status),
 		Header:     make(http.Header),
 		Body:       io.NopCloser(strings.NewReader(body)),
+	}
+}
+
+func TestAgentUpdateSendsOnlyRequestedFields(t *testing.T) {
+	calls := 0
+	app := &App{stdout: &bytes.Buffer{}, stderr: &bytes.Buffer{}, httpClient: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		calls++
+		if req.Method != http.MethodPatch || req.URL.Path != "/api/v1/agents/agent-dev" {
+			t.Fatalf("unexpected request: %s %s", req.Method, req.URL.Path)
+		}
+		var body struct {
+			Name             string `json:"name"`
+			ModelConfigPatch struct {
+				ModelID *string            `json:"model_id"`
+				Env     map[string]*string `json:"env"`
+			} `json:"model_config_patch"`
+		}
+		if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		removed, found := body.ModelConfigPatch.Env["OLD"]
+		added := body.ModelConfigPatch.Env["NEW"]
+		if body.Name != "Dev" || body.ModelConfigPatch.ModelID != nil || !found || removed != nil || added == nil || *added != "sample" {
+			t.Fatalf("patch lost requested fields: %+v", body)
+		}
+		return jsonResponse(http.StatusOK, `{"id":"agent-dev","name":"Dev"}`), nil
+	})}
+	if err := app.Execute(context.Background(), []string{"agent", "update", "--id", "agent-dev", "--name", "Dev", "--env-json", `{"NEW":"sample","OLD":null}`}); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 {
+		t.Fatalf("expected 1 request, got %d", calls)
+	}
+}
+
+func TestAgentSkillDisableUsesCurrentResourceVersion(t *testing.T) {
+	calls := 0
+	app := &App{stdout: &bytes.Buffer{}, stderr: &bytes.Buffer{}, httpClient: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		calls++
+		switch calls {
+		case 1:
+			if req.Method != http.MethodGet || req.URL.Path != "/api/v1/agents/agent-dev/skill-summaries" {
+				t.Fatalf("unexpected version lookup: %s %s", req.Method, req.URL)
+			}
+			response := jsonResponse(http.StatusOK, "[]")
+			response.Header.Set("ETag", `"revision-1"`)
+			return response, nil
+		case 2:
+			if req.Method != http.MethodPut || req.URL.Path != "/api/v1/agents/agent-dev/skills/review/enabled" {
+				t.Fatalf("unexpected enablement request: %s %s", req.Method, req.URL)
+			}
+			var body struct {
+				Enabled *bool  `json:"enabled"`
+				Version string `json:"resource_version"`
+			}
+			if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+				t.Fatal(err)
+			}
+			if body.Enabled == nil || *body.Enabled || body.Version != "revision-1" {
+				t.Fatalf("invalid enablement request: %+v", body)
+			}
+			return jsonResponse(http.StatusOK, `{"enabled":false}`), nil
+		default:
+			t.Fatal("unexpected extra request")
+			return nil, nil
+		}
+	})}
+	if err := app.Execute(context.Background(), []string{"agent", "skill", "disable", "--id", "agent-dev", "--name", "review"}); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 2 {
+		t.Fatalf("got %d requests, want 2", calls)
+	}
+}
+
+func TestAgentInstructionsSetPatchesPlainText(t *testing.T) {
+	calls := 0
+	app := &App{stdout: &bytes.Buffer{}, stderr: &bytes.Buffer{}, httpClient: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		calls++
+		if calls == 1 {
+			if req.Method != http.MethodPatch || req.URL.Path != "/api/v1/agents/agent-dev" {
+				t.Fatalf("unexpected instructions update: %s %s", req.Method, req.URL)
+			}
+			var patch map[string]string
+			if err := json.NewDecoder(req.Body).Decode(&patch); err != nil || patch["instructions"] != "Summarize the test report." {
+				t.Fatalf("instructions update = %+v, error = %v", patch, err)
+			}
+			return jsonResponse(http.StatusOK, "{}"), nil
+		}
+		if calls != 2 || req.Method != http.MethodGet || req.URL.Path != "/api/v1/agents/agent-dev/instructions" {
+			t.Fatalf("unexpected instructions lookup: %s %s", req.Method, req.URL)
+		}
+		return jsonResponse(http.StatusOK, `{"instructions":"Summarize the test report."}`), nil
+	})}
+	if err := app.Execute(context.Background(), []string{"agent", "instructions", "set", "--id", "agent-dev", "--text", "Summarize the test report."}); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 2 {
+		t.Fatalf("got %d requests, want 2", calls)
+	}
+}
+
+func TestDeletionRequestPrintsTypedConfirmationWithoutMutation(t *testing.T) {
+	t.Setenv("CSGCLAW_CALLER_AGENT_ID", "agent-manager")
+	for _, test := range []struct{ command, id, path, resource string }{
+		{"team", "team-3", "/api/v1/teams/team-3", `{"id":"team-3","title":"QA team"}`},
+		{"template", "local.qa", "/api/v1/hub/templates/local.qa", `{"id":"local.qa","name":"QA template"}`},
+	} {
+		t.Run(test.command, func(t *testing.T) {
+			var stdout bytes.Buffer
+			app := &App{stdout: &stdout, stderr: &bytes.Buffer{}, httpClient: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if req.Method != http.MethodGet || req.URL.Path != test.path {
+					t.Fatalf("unexpected request: %s %s", req.Method, req.URL.Path)
+				}
+				return jsonResponse(http.StatusOK, test.resource), nil
+			})}
+			args := []string{test.command, "delete", "--id", test.id, "--request-confirmation", "--confirmation-locale", "zh"}
+			if err := app.Execute(context.Background(), args); err != nil {
+				t.Fatal(err)
+			}
+			record, ok := strings.CutPrefix(strings.TrimSpace(stdout.String()), "::csgclaw-output::request_user_input ")
+			var input activity.RequestUserInputArgs
+			if err := json.Unmarshal([]byte(record), &input); !ok || err != nil || len(input.Questions) != 1 {
+				t.Fatalf("invalid confirmation record: %q (%v)", stdout.String(), err)
+			}
+			q := input.Questions[0]
+			if q.ID != "delete-"+test.command+":"+test.id || !q.IsOther || q.IsSecret ||
+				len(q.Options) != 0 || !strings.Contains(q.Question, "确认删除 "+test.id) {
+				t.Fatalf("incorrect question: %+v", q)
+			}
+		})
 	}
 }

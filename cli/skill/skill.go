@@ -45,6 +45,8 @@ func (c cmd) Run(ctx context.Context, run *command.Context, args []string, globa
 		return c.runVersions(ctx, run, args[1:], globals)
 	case "install":
 		return c.runInstall(ctx, run, args[1:], globals)
+	case "upload", "install-global":
+		return c.runGlobal(ctx, run, args[0], args[1:], globals)
 	case "import":
 		return c.runImport(run, args[1:], globals)
 	default:
@@ -60,6 +62,8 @@ func (c cmd) usage(run *command.Context) {
 		"versions <slug>    List published versions (--registry, --limit)",
 		"install <slug>     Install into local workspace/skills (--registry, --version)",
 		"import <directory> Import a local skill into this worker (--force to replace)",
+		"upload --file ZIP  Import a skill archive into the shared library",
+		"install-global --remote-path OWNER/SKILL  Install a Hub skill into the shared library",
 	})
 }
 

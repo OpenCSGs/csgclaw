@@ -270,6 +270,26 @@ describe("StartTaskPage task preparation", () => {
     await waitFor(() => expect(sendMessageRequest).toHaveBeenCalledWith(expect.objectContaining({ content })));
   });
 
+  it("keeps existing text when the start-panel creation template is switched", async () => {
+    const { create } = setup("/new", "test-model", { locale: "zh" });
+    const user = userEvent.setup();
+    const editor = screen.getByRole<HTMLTextAreaElement>("textbox", { name: /描述任务/ });
+    fireEvent.change(editor, { target: { value: "保留这条备注" } });
+
+    await user.click(screen.getByRole("button", { name: /这件事交给谁/ }));
+    await user.click(screen.getByRole("button", { name: "新建团队" }));
+    expect(editor.value).toContain("团队要达成的目标");
+
+    await user.click(screen.getByRole("button", { name: /这件事交给谁/ }));
+    await user.click(screen.getByRole("button", { name: "新建智能体" }));
+    expect(editor.value).toContain("/创建智能体\n");
+    expect(editor.value).toContain("补充：保留这条备注");
+    expect(editor.value).not.toContain("团队要达成的目标");
+    await waitFor(() => expect(editor).toHaveFocus());
+    expect(editor.selectionStart).toBe("/创建智能体\n".length);
+    expect(create).not.toHaveBeenCalled();
+  });
+
   it.each(["/Create Agent", "/Create Room"])("removes the %s shortcut in one Backspace", (command) => {
     setup();
     const prompt = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "taskEntryPrompt" });

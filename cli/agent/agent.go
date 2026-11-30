@@ -46,6 +46,8 @@ func (c cmd) Run(ctx context.Context, run *command.Context, args []string, globa
 		return c.runList(ctx, run, args[1:], globals)
 	case "create":
 		return c.runCreate(ctx, run, args[1:], globals)
+	case "get", "update", "archive-impact", "instructions", "skill", "mcp", "knowledge":
+		return c.runManagement(ctx, run, args[0], args[1:], globals)
 	case "start":
 		return c.runStart(ctx, run, args[1:], globals)
 	case "stop":
@@ -66,6 +68,13 @@ func (c cmd) usage(run *command.Context) {
 	run.UsageCommandGroup(c, run.Program+" agent <subcommand> [flags]", []string{
 		"list               List agents",
 		"create             Create an agent",
+		"get --id ID        Show an agent",
+		"update --id ID     Edit metadata, runtime, model, environment or instructions",
+		"archive-impact --id ID  Show the effects of archiving",
+		"instructions       Read or update effective instructions",
+		"skill              List, add, enable or remove Agent skills",
+		"mcp                List, add, enable or remove tool connectors",
+		"knowledge          List, add, enable or remove knowledge bases",
 		"start <id>         Start an agent",
 		"stop <id>          Stop an agent",
 		"archive <id>       Disable and hide an agent, keeping its data",

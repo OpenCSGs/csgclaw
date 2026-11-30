@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -20,11 +21,14 @@ type HTTPClient interface {
 	Do(req *http.Request) (*http.Response, error)
 }
 
+const DeletionConfirmationHeader = "X-CSGClaw-Deletion-Confirmation"
+
 type Client struct {
-	callerAgentID string
-	endpoint      string
-	token         string
-	client        HTTPClient
+	deletionConfirmation string
+	callerAgentID        string
+	endpoint             string
+	token                string
+	client               HTTPClient
 }
 
 // WithCallerAgentID identifies runtime CLI calls for active-room routing. This
@@ -32,6 +36,12 @@ type Client struct {
 func (c *Client) WithCallerAgentID(id string) *Client {
 	c.callerAgentID = strings.TrimSpace(id)
 	return c
+}
+
+func (c *Client) WithDeletionConfirmation(id string) *Client {
+	copy := *c
+	copy.deletionConfirmation = strings.TrimSpace(id)
+	return &copy
 }
 
 func DefaultAPIBaseURL() string {
@@ -604,6 +614,23 @@ func (c *Client) DoNoContent(ctx context.Context, method, path string) error {
 }
 
 func (c *Client) DoJSON(ctx context.Context, method, path string, body any, out any) error {
+	return c.doJSON(ctx, method, path, body, out, nil)
+}
+
+// GetResourceVersion reads the current version required by conditional resource updates.
+func (c *Client) GetResourceVersion(ctx context.Context, path string) (string, error) {
+	var headers http.Header
+	if err := c.doJSON(ctx, http.MethodGet, path, nil, nil, &headers); err != nil {
+		return "", err
+	}
+	version, err := strconv.Unquote(headers.Get("ETag"))
+	if err != nil || strings.TrimSpace(version) == "" {
+		return "", fmt.Errorf("agent resource version is unavailable")
+	}
+	return version, nil
+}
+
+func (c *Client) doJSON(ctx context.Context, method, path string, body any, out any, headers *http.Header) error {
 	var reader io.Reader
 	if body != nil {
 		var buf bytes.Buffer
@@ -627,10 +654,41 @@ func (c *Client) DoJSON(ctx context.Context, method, path string, body any, out 
 	if c.callerAgentID != "" {
 		req.Header.Set("X-CSGClaw-Caller-Agent", c.callerAgentID)
 	}
-	return c.doJSONRequest(req, out)
+	if c.deletionConfirmation != "" {
+		req.Header.Set(DeletionConfirmationHeader, c.deletionConfirmation)
+	}
+	return c.doJSONRequest(req, out, headers)
 }
 
-func (c *Client) doJSONRequest(req *http.Request, out any) error {
+// PostFile uploads one file through an API that accepts a multipart form.
+func (c *Client) PostFile(ctx context.Context, path, filename string, data []byte, out any) error {
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	part, err := form.CreateFormFile("file", filename)
+	if err != nil {
+		return err
+	}
+	if _, err = part.Write(data); err != nil {
+		return err
+	}
+	if err = form.Close(); err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint+path, &body)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", form.FormDataContentType())
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
+	if c.callerAgentID != "" {
+		req.Header.Set("X-CSGClaw-Caller-Agent", c.callerAgentID)
+	}
+	return c.doJSONRequest(req, out, nil)
+}
+
+func (c *Client) doJSONRequest(req *http.Request, out any, headers *http.Header) error {
 	resp, err := c.client.Do(req)
 	if err != nil {
 		return err
@@ -639,6 +697,9 @@ func (c *Client) doJSONRequest(req *http.Request, out any) error {
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return ExtractAPIError(resp)
+	}
+	if headers != nil {
+		*headers = resp.Header
 	}
 	if out == nil {
 		return nil

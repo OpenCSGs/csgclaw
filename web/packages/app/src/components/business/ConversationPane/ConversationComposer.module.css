@@ -151,3 +151,8 @@
 [data-compact="all"] .composer-send-state {
   max-width: 60px;
 }
+
+.composer-action-suggestion:disabled {
+  color: var(--muted);
+  cursor: not-allowed;
+}

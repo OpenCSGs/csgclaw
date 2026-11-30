@@ -1,5 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { fetchCloudFavorites, updateCloudFavorite } from "@/api/cloudFavorites";
 import type { RelayCatalogTarget } from "@/api/relay";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { AuthStatus } from "@/models/auth";
 import { useCloudAgentCatalog } from "./useCloudAgentCatalog";
 import { parseCloudAgents, sameCloudAgentReference, type CloudAgent } from "@/models/cloudAgents";
@@ -9,6 +11,19 @@ const MEMBERSHIP_CHANGED_EVENT = "csgclaw-cloud-membership-changed";
 
 export function useCloudAgents(auth?: AuthStatus, enabled = true, target?: RelayCatalogTarget, metadataOnly = false) {
   const query = useCloudAgentCatalog(auth, enabled, target, metadataOnly);
+  const client = useQueryClient();
+  const account = auth?.user_uuid || auth?.user_id;
+  const favoritesKey = useMemo(
+    () => ["cloud-agent-favorites", auth?.base_url, account, auth?.logged_in_at],
+    [auth?.base_url, account, auth?.logged_in_at],
+  );
+  const shared = Boolean(auth?.authenticated && account);
+  const favorites = useQuery({
+    queryKey: favoritesKey,
+    queryFn: fetchCloudFavorites,
+    enabled: enabled && shared && !target,
+    refetchInterval: 5000,
+  });
   const [savedAgents, setSavedAgents] = useState<CloudAgent[]>(() => {
     try {
       return parseCloudAgents(localStorage.getItem(CLOUD_AGENTS_STORAGE_KEY));
@@ -43,6 +58,30 @@ export function useCloudAgents(auth?: AuthStatus, enabled = true, target?: Relay
       window.removeEventListener("storage", onStorage);
     };
   }, []);
+  // Import selections from older clients once. An explicit server-side removal
+  // takes precedence over an old browser selection.
+  const attemptedImports = useRef(new Set<string>());
+  const currentCatalog = query.data;
+  useEffect(() => {
+    if (!enabled || !shared || target || !favorites.data || !currentCatalog) return;
+    for (const saved of savedAgents) {
+      if (!currentCatalog.some((agent) => sameCloudAgentReference(agent, saved))) continue;
+      const reference = { agent_id: saved.id, connection_id: saved.connectionID };
+      const key = JSON.stringify([favoritesKey, reference]);
+      if (
+        attemptedImports.current.has(key) ||
+        favorites.data.some(
+          (item) => item.agent_id === reference.agent_id && item.connection_id === reference.connection_id,
+        )
+      )
+        continue;
+      attemptedImports.current.add(key);
+      void updateCloudFavorite({ ...reference, added: true, legacy: true }).then(
+        () => client.invalidateQueries({ queryKey: favoritesKey }),
+        () => attemptedImports.current.delete(key),
+      );
+    }
+  }, [client, currentCatalog, enabled, favorites.data, favoritesKey, savedAgents, shared, target]);
   function save(update: (agents: CloudAgent[]) => CloudAgent[]) {
     try {
       const agents = update(parseCloudAgents(localStorage.getItem(CLOUD_AGENTS_STORAGE_KEY)));
@@ -56,25 +95,41 @@ export function useCloudAgents(auth?: AuthStatus, enabled = true, target?: Relay
       return false;
     }
   }
+  function isAdded(agent: CloudAgent) {
+    const item = favorites.data?.find(
+      (entry) => entry.agent_id === agent.id && entry.connection_id === agent.connectionID,
+    );
+    return item?.added ?? savedAgents.some((saved) => sameCloudAgentReference(saved, agent));
+  }
+  async function update(id: string, added: boolean) {
+    const agent = catalog.find((item) => item.id === id);
+    if (!agent) return false;
+    if (!shared) {
+      return save((saved) => [
+        ...saved.filter((item) => !sameCloudAgentReference(item, agent)),
+        ...(added ? [agent] : []),
+      ]);
+    }
+    try {
+      await updateCloudFavorite({ agent_id: agent.id, connection_id: agent.connectionID, added });
+      save((saved) => [...saved.filter((item) => !sameCloudAgentReference(item, agent)), ...(added ? [agent] : [])]);
+      await client.invalidateQueries({ queryKey: favoritesKey });
+      setStorageError(false);
+      return true;
+    } catch {
+      setStorageError(true);
+      return false;
+    }
+  }
   return {
     catalog,
     loading: query.isPending,
     error: query.error,
     refresh: () => void query.refetch({ cancelRefetch: false }),
-    addedIDs: catalog
-      .filter((agent) => savedAgents.some((saved) => sameCloudAgentReference(saved, agent)))
-      .map((agent) => agent.id),
-    // Community membership is authoritative; cached metadata cannot resurrect an
-    // unpublished agent or expose a different site's/account's saved selection.
-    agents: catalog.filter((agent) => savedAgents.some((saved) => sameCloudAgentReference(agent, saved))),
+    addedIDs: catalog.filter(isAdded).map((agent) => agent.id),
+    agents: catalog.filter(isAdded),
     storageError,
-    add: (id: string) => {
-      const agent = catalog.find((item) => item.id === id);
-      return agent ? save((saved) => [...saved.filter((item) => !sameCloudAgentReference(item, agent)), agent]) : false;
-    },
-    remove: (id: string) => {
-      const agent = catalog.find((item) => item.id === id);
-      return agent ? save((saved) => saved.filter((item) => !sameCloudAgentReference(item, agent))) : false;
-    },
+    add: (id: string) => update(id, true),
+    remove: (id: string) => update(id, false),
   };
 }

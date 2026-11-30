@@ -60,6 +60,7 @@ export type ConversationComposerProps = ComposerResourceProps & {
   composerDisabled: boolean;
   composerDisabledReason?: string;
   composerError: string;
+  managerDirect?: boolean;
   draftSegments: ComposerSegment[];
   draftText: string;
   attachmentDrafts?: ComposerAttachmentDraft[];
@@ -116,6 +117,7 @@ export const ConversationComposer = memo(function ConversationComposer({
   composerDisabled,
   composerDisabledReason = "",
   composerError,
+  managerDirect = false,
   onRetrySaveDraft,
   onDismissDraftSaveError,
   draftSegments,
@@ -208,7 +210,10 @@ export const ConversationComposer = memo(function ConversationComposer({
       ? t("conversationWorkingStopSending")
       : sendLabel;
   const placeholder = t(textOnly ? "cloudChatPlaceholder" : "inputPlaceholder");
-  const actionSuggestions = useMemo(() => composerActionSuggestions(draftText), [draftText]);
+  const actionSuggestions = useMemo(
+    () => composerActionSuggestions(draftText, managerDirect),
+    [draftText, managerDirect],
+  );
 
   function handleFiles(files: File[]) {
     if (interactionDisabled || !onAddAttachments || files.length === 0) {
@@ -354,7 +359,7 @@ export const ConversationComposer = memo(function ConversationComposer({
             }}
           />
         </div>
-        {!textOnly && !resourcePicker.active && actionSuggestions.length > 0 ? (
+        {!resourcePicker.active && actionSuggestions.length > 0 ? (
           <div className={conversationComposerStyles["composer-action-suggestions"]} aria-label={t("suggestedActions")}>
             <span>{t("suggestedActions")}</span>
             {actionSuggestions.map((suggestion) => (
@@ -362,10 +367,12 @@ export const ConversationComposer = memo(function ConversationComposer({
                 key={suggestion.name}
                 type="button"
                 className={conversationComposerStyles["composer-action-suggestion"]}
+                disabled={suggestion.disabled}
                 title={slashCommandDisplayDescription(suggestion.name, suggestion.description, t)}
                 onClick={() => onApplySlashCandidate(suggestion.name)}
               >
                 /{slashCommandLabel(suggestion.name, t)}
+                {suggestion.disabled ? ` (${t("slashManagerOnly")})` : ""}
               </button>
             ))}
             <small>{t("suggestedActionsOnly")}</small>

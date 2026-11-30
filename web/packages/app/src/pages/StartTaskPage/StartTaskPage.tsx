@@ -91,6 +91,7 @@ import {
   builtinSlashCommandNames,
   composerActionSuggestions,
   matchComposerCommand,
+  isManagementSlashCommand,
   normalizeSlashShorthandForPayload,
   suggestedSlashCommandNames,
   slashCommandLabel,
@@ -240,6 +241,7 @@ function StartTaskForm({
   const consent = useCloudSendConsent(selected);
   const selectedCloud = cloud.agents.find((agent) => selected === `cloud:${agent.id}`);
   const selectedAgent = agents.find((agent) => selected === `agent:${agent.id}`);
+  const managerDirect = Boolean(manager && selectedAgent?.id === manager.id);
   const selectedTeam = teams.find((team) => selected === `team:${team.id}`);
   const autonomous = !selectedAgent && !selectedCloud && collaborationMode === RoomTypes.autonomous;
   const cloudTarget = selected.startsWith("cloud:");
@@ -351,18 +353,24 @@ function StartTaskForm({
     disabled: busy || resourcePicker.active,
   });
   const slashAgentID = cloudTarget ? "" : (selectedAgent || manager)?.id || "";
-  const slashEnabled = Boolean(slashAgentID && !busy && !resourcePicker.active);
-  const skills = useInfiniteAgentSkills(slashAgentID, slashQuery, slashEnabled, Boolean(resourceAgentID));
+  const slashEnabled = !busy && !resourcePicker.active;
+  const skills = useInfiniteAgentSkills(
+    slashAgentID,
+    slashQuery,
+    Boolean(slashAgentID && slashEnabled),
+    Boolean(resourceAgentID),
+  );
   const slashState = useMemo(
     () =>
       buildSlashPickerState({
         draftText: draft,
         enabled: slashEnabled,
+        canManage: managerDirect,
         query: slashQuery,
         skillOptions: skills.items,
         t: sidebar?.t,
       }),
-    [draft, sidebar?.t, slashEnabled, slashQuery, skills.items],
+    [draft, managerDirect, sidebar?.t, slashEnabled, slashQuery, skills.items],
   );
   useSlashSelection(slashState.candidates, slashIndex, setSlashIndex, JSON.stringify([slashAgentID, slashQuery]));
   if (!controller.ready || !sidebar || !controller.taskEntry) return null;
@@ -404,7 +412,7 @@ function StartTaskForm({
         )
       : { content: normalizeSlashShorthandForPayload(content), resource_refs: [] };
   }
-  const actionSuggestions = cloudTarget || resourcePicker.active ? [] : composerActionSuggestions(draft);
+  const actionSuggestions = resourcePicker.active ? [] : composerActionSuggestions(draft, managerDirect);
   const composerHelpId = `${panelID}-composer-help`;
   const draftInput = messageInput(draft);
   const draftFileCount = promptMentions.fileReferences(draft).length;
@@ -432,7 +440,7 @@ function StartTaskForm({
 
   function applySlashCandidate(name: string) {
     const editor = editorRef.current;
-    if (!editor || !name) return;
+    if (!editor || !name || (!managerDirect && suggestedSlashCommandNames.includes(name))) return;
     const start = editor.value.length - editor.value.trimStart().length;
     const command = matchComposerCommand(editor.value);
     const end =
@@ -458,9 +466,78 @@ function StartTaskForm({
     editor.focus();
   }
 
+  function startCreationWithManager(kind: "agent" | "team") {
+    if (!manager?.id) {
+      setError(t("taskEntryManagerMissing"));
+      return false;
+    }
+    const managerTarget = `agent:${manager.id}`;
+    const command = kind === "team" ? "创建智能体团队" : "创建智能体";
+    const commandLine = `/${slashCommandLabel(command, t)}\n`;
+    const templates = { agent: t("slashCreateAgentPromptTemplate"), team: t("slashCreateTeamPromptTemplate") };
+    const template = templates[kind];
+    const supplementPrefix = t("slashCreationSupplement", { text: "" });
+    const userText = (value: string) => {
+      const text = value.trim();
+      if (!isManagementSlashCommand(text)) return text;
+      const body = text.slice(matchComposerCommand(text)?.[0].length).trim();
+      for (const starter of Object.values(templates)) {
+        if (body === starter) return "";
+        const prefix = `${starter}\n\n${supplementPrefix}`;
+        if (body.startsWith(prefix)) return body.slice(prefix.length);
+      }
+      return body;
+    };
+    const typed = userText(draft);
+    const managerDraftKey = startTaskDraftKey(
+      userID,
+      managerTarget,
+      "",
+      String(agentRuntimeOptions(manager).local_workspace_dir || ""),
+    );
+    if (!managerDirect) {
+      targetRevision.current++;
+      requestID.current = createUUID();
+      promptMentions.reset();
+      resetFilePanel(false, true);
+      setRemoved(null);
+      setAttachmentWarning("");
+      setUploadFailed(false);
+      setTarget({ target: managerTarget, revision: targetRevision.current });
+      setConfiguration({});
+      rememberSelection(managerTarget, {});
+      saveComposerDraft(draftKey, null, []);
+    }
+    const destination = managerDirect ? draftKey : managerDraftKey;
+    updateStartDraft(destination, (current) => {
+      const previous = managerDirect ? "" : userText(current.content.text);
+      const supplement = [typed, previous].filter(Boolean).join("\n\n");
+      const body = supplement ? `${template}\n\n${t("slashCreationSupplement", { text: supplement })}` : template;
+      return {
+        content: {
+          text: commandLine + body,
+          resources: managerDirect ? current.content.resources : [],
+          mentions: [],
+        },
+        attachments: managerDirect ? current.attachments : [],
+      };
+    });
+    inlineSkillShortcut.current = "";
+    setSlashQuery(null);
+    setError("");
+    requestAnimationFrame(() => {
+      const editor = editorRef.current;
+      if (!editor) return;
+      editor.focus();
+      editor.setSelectionRange(commandLine.length, commandLine.length);
+      editor.scrollTop = 0;
+    });
+    return true;
+  }
+
   function insertSuggestedCommand(name: string) {
     const editor = editorRef.current;
-    if (!editor) return;
+    if (!editor || !managerDirect) return;
     editor.setRangeText(`${slashCommandInputText(slashCommandLabel(name, t)).trimEnd()}\n`, 0, 0, "preserve");
     promptMentions.change(editor);
     setSlashQuery(null);
@@ -531,6 +608,10 @@ function StartTaskForm({
   }
 
   async function start(empty = false, prompt = draft, confirmed = false, submittedDraft = getComposerDraft(draftKey)) {
+    if (!empty && !managerDirect && isManagementSlashCommand(prompt)) {
+      setError(t("slashManagerOnly"));
+      return;
+    }
     const input = messageInput(prompt);
     const fileReferences = selectedCloud ? [] : promptMentions.fileReferences(prompt);
     if (
@@ -734,8 +815,7 @@ function StartTaskForm({
               }}
               locked={busy || Boolean(created.current)}
               t={t}
-              onCreateAgent={() => void sidebar.onCreateCustomAgent()}
-              onCreateTeam={() => void sidebar.onOpenCreateTeam()}
+              onCreateWithManager={startCreationWithManager}
             />
             {!selectedCloud && (modelMissing || !agents.length) ? (
               <div className={styles.setup} role="status">
@@ -1001,10 +1081,11 @@ function StartTaskForm({
                         size="sm"
                         variant="secondaryColor"
                         className={styles.suggestionButton}
-                        disabled={busy}
+                        disabled={busy || suggestion.disabled}
                         onClick={() => insertSuggestedCommand(suggestion.name)}
                       >
                         / {slashCommandLabel(suggestion.name, t)}
+                        {suggestion.disabled ? ` (${t("slashManagerOnly")})` : ""}
                       </Button>
                     ))}
                     <span>{t("taskEntryInsertSuggestedCommand")}</span>

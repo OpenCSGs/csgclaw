@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"net/http"
+	"net/url"
 	"os"
+	"strings"
 
 	"csgclaw/cli/command"
 	"csgclaw/internal/apitypes"
@@ -41,6 +44,8 @@ func (c cmd) Run(ctx context.Context, run *command.Context, args []string, globa
 		return c.runList(ctx, run, args[1:], globals)
 	case "create":
 		return c.runCreate(ctx, run, args[1:], globals)
+	case "get", "update", "delete":
+		return c.runManage(ctx, run, args[0], args[1:], globals)
 	case "task":
 		return c.runTask(ctx, run, args[1:], globals)
 	case "approval":
@@ -55,6 +60,9 @@ func (c cmd) usage(run *command.Context) {
 	run.UsageCommandGroup(c, run.Program+" team <subcommand> [flags]", []string{
 		"list                        List teams",
 		"create                      Create a reusable agent team",
+		"get --id ID                 Show a team",
+		"update --id ID              Update team details or membership",
+		"delete --id ID              Delete a team after confirmation",
 		"task list                   List tasks for a team",
 		"task create-batch           Create tasks from JSON or direct flags",
 		"task plan                   Plan child tasks for a parent task",
@@ -85,6 +93,8 @@ func (c cmd) runList(ctx context.Context, run *command.Context, args []string, g
 func (c cmd) runCreate(ctx context.Context, run *command.Context, args []string, globals command.GlobalOptions) error {
 	fs := run.NewFlagSet("team create", run.Program+" team create [flags]", "Create a reusable agent team.")
 	title := fs.String("title", "", "team title")
+	description := fs.String("description", "", "team description")
+	guide := fs.String("guide", "", "team collaboration guide")
 	leadAgentID := fs.String("lead-agent-id", "", "lead agent id")
 	memberAgentIDs := fs.String("member-agent-ids", "", "comma-separated worker agent ids")
 	if err := fs.Parse(args); err != nil {
@@ -97,9 +107,11 @@ func (c cmd) runCreate(ctx context.Context, run *command.Context, args []string,
 		return fmt.Errorf("lead_agent_id is required")
 	}
 	req := apitypes.CreateTeamRequest{
-		Title:          *title,
-		LeadAgentID:    *leadAgentID,
-		MemberAgentIDs: command.ParseCSV(*memberAgentIDs),
+		Title:              *title,
+		Description:        *description,
+		CollaborationGuide: *guide,
+		LeadAgentID:        *leadAgentID,
+		MemberAgentIDs:     command.ParseCSV(*memberAgentIDs),
 	}
 	item, err := run.APIClient(globals).CreateTeam(ctx, req)
 	if err != nil {
@@ -467,4 +479,70 @@ func (g commandGroup) Name() string    { return g.name }
 func (g commandGroup) Summary() string { return g.summary }
 func (g commandGroup) Run(context.Context, *command.Context, []string, command.GlobalOptions) error {
 	return flag.ErrHelp
+}
+
+func (c cmd) runManage(ctx context.Context, run *command.Context, action string, args []string, globals command.GlobalOptions) error {
+	fs := run.NewFlagSet("team "+action, run.Program+" team "+action+" --id ID [flags]", "Manage a team.")
+	id := fs.String("id", "", "team ID")
+	var confirmation command.DeletionConfirmation
+	if action == "delete" {
+		confirmation = command.AddDeletionConfirmation(fs)
+	}
+	changes := make(map[string]any)
+	if action == "update" {
+		for _, field := range []struct{ flag, key, description string }{
+			{"title", "title", "new team title"},
+			{"description", "description", "new team description"},
+			{"guide", "collaboration_guide", "new team collaboration guide"},
+			{"lead-agent-id", "lead_agent_id", "new lead Agent ID"},
+		} {
+			fs.Func(field.flag, field.description, func(value string) error { changes[field.key] = value; return nil })
+		}
+		fs.Func("member-agent-ids", "replace membership with these comma-separated Agent IDs; an empty value clears it", func(value string) error {
+			ids := command.ParseCSV(value)
+			if ids == nil {
+				ids = []string{}
+			}
+			changes["member_agent_ids"] = ids
+			return nil
+		})
+	}
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	*id = strings.TrimSpace(*id)
+	if *id == "" || fs.NArg() != 0 {
+		return fmt.Errorf("team %s requires --id", action)
+	}
+	path := "/api/v1/teams/" + url.PathEscape(*id)
+	client := run.APIClient(globals)
+	switch action {
+	case "get":
+		var result json.RawMessage
+		if err := client.GetJSON(ctx, path, &result); err != nil {
+			return err
+		}
+		return command.WriteJSON(run.Stdout, result)
+	case "update":
+		if len(changes) == 0 {
+			return fmt.Errorf("specify at least one team field to update")
+		}
+		var result apitypes.Team
+		if err := client.DoJSON(ctx, http.MethodPatch, path, changes, &result); err != nil {
+			return err
+		}
+		return command.RenderTeams(globals.Output, run.Stdout, []apitypes.Team{result})
+	default:
+		if confirmation.Requested() {
+			var result apitypes.Team
+			if err := client.GetJSON(ctx, path, &result); err != nil {
+				return err
+			}
+			return confirmation.Request(run.Stdout, "team", *id, result.Title)
+		}
+		if err := confirmation.Delete(ctx, client, path, *id); err != nil {
+			return err
+		}
+		return command.RenderAction(globals.Output, run.Stdout, command.ActionResult{Command: "team", Action: "delete", Status: "deleted", ID: *id, Message: "Team deleted."})
+	}
 }

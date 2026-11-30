@@ -2,10 +2,12 @@ package api
 
 import (
 	"context"
+	agent "csgclaw/internal/agentengine/agents"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
 
 	"csgclaw/internal/knowledgebase"
@@ -27,6 +29,17 @@ func (h *Handler) handleMCPServers(w http.ResponseWriter, r *http.Request) {
 		servers, probesPending, err := h.mcp.ListAvailableServersWithStatus(r.Context())
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		if r.URL.Query().Get("summary") == "true" {
+			names := make([]string, 0, len(servers))
+			for name := range servers {
+				names = append(names, name)
+			}
+			writeJSON(w, http.StatusOK, mcpServerSummary(names, func(name string) bool {
+				config, _ := servers[name].(map[string]any)
+				return config["enabled"] != false
+			}))
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{mcp.ServersKey: servers, "probes_pending": probesPending})
@@ -145,4 +158,25 @@ func writeMCPServerError(w http.ResponseWriter, err error) {
 		status = http.StatusNotFound
 	}
 	http.Error(w, err.Error(), status)
+}
+
+type mcpSummary struct {
+	Name    string `json:"name"`
+	Enabled bool   `json:"enabled"`
+}
+
+func mcpServerSummary(names []string, enabled func(string) bool) []mcpSummary {
+	sort.Strings(names)
+	result := make([]mcpSummary, 0, len(names))
+	for _, name := range names {
+		result = append(result, mcpSummary{Name: name, Enabled: enabled(name)})
+	}
+	return result
+}
+
+func safeMCPViewForRequest(r *http.Request, view agent.MCPServersView) agent.MCPServersView {
+	if appRequestAgentID(r) != "" {
+		view.Servers = sanitizeMCPServersResponse(view.Servers)
+	}
+	return view
 }

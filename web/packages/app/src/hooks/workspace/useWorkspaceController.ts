@@ -134,15 +134,24 @@ export function useWorkspaceController(): WorkspaceController {
   const activePaneRef = useRef(activePane);
   activePaneRef.current = activePane;
   const rooms = useMemo(() => displayData?.rooms ?? [], [displayData]);
-  const [conversationProfileDetailAgentID, setConversationProfileDetailAgentID] = useState("");
+  const [profileDetail, setProfileDetail] = useState<{ agentID: string; teamID?: string } | null>(null);
+  const teamDrawerOnCurrentPage =
+    !profileDetail?.teamID || (activePane.type === WorkspacePaneTypes.team && profileDetail.teamID === activePane.id);
+  const conversationProfileDetailAgentID = teamDrawerOnCurrentPage ? profileDetail?.agentID || "" : "";
   const conversationProfileDetailTriggerRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (!teamDrawerOnCurrentPage) {
+      conversationProfileDetailTriggerRef.current = null;
+      setProfileDetail(null);
+    }
+  }, [teamDrawerOnCurrentPage]);
   const handleAgentDeleted = useCallback((item: AgentLike) => {
-    setConversationProfileDetailAgentID((current) => {
-      if (current !== item.id) {
+    setProfileDetail((current) => {
+      if (current?.agentID !== item.id) {
         return current;
       }
       conversationProfileDetailTriggerRef.current = null;
-      return "";
+      return null;
     });
   }, []);
   const loadingError = bootstrapQuery.isError ? t("loadingFailed") : "";
@@ -321,7 +330,7 @@ export function useWorkspaceController(): WorkspaceController {
       }
       const trigger = conversationProfileDetailTriggerRef.current;
       conversationProfileDetailTriggerRef.current = null;
-      setConversationProfileDetailAgentID("");
+      setProfileDetail(null);
       if (restoreFocus && trigger) {
         window.setTimeout(() => {
           if (trigger.isConnected) {
@@ -476,7 +485,8 @@ export function useWorkspaceController(): WorkspaceController {
       closeThreadPanel();
       conversationProfileDetailTriggerRef.current =
         trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
-      setConversationProfileDetailAgentID(agentID);
+      const pane = activePaneRef.current;
+      setProfileDetail({ agentID, teamID: pane.type === WorkspacePaneTypes.team ? pane.id : undefined });
       return true;
     },
     [closeConversationAgentDetail, closeThreadPanel, conversationProfileDetailAgentID],
@@ -1143,7 +1153,8 @@ export function useWorkspaceController(): WorkspaceController {
       onUpdateDescription: agent.updateTeamDescription,
       onUpdateGuide: agent.updateTeamGuide,
       onDeleteTeam: agent.deleteTeam,
-      onSelectAgent: selectAgent,
+      agentDetailPanelProps: agentViews.detailPanelProps,
+      onOpenAgentDetail: openConversationAgentDetailFromAvatar,
       onSelectTask: selectTasks,
     },
     profilePreviewProps: profilePreview.profilePreviewProps,

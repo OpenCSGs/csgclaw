@@ -45,7 +45,7 @@ func (c *Client) UploadSessionFile(ctx context.Context, path, name, mediaType st
 	var out struct {
 		Attachments []apitypes.MessageAttachment `json:"attachments"`
 	}
-	err = c.doJSONRequest(req, &out)
+	err = c.doJSONRequest(req, &out, nil)
 	return out.Attachments, err
 }
 

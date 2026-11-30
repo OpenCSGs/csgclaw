@@ -95,3 +95,8 @@
 :root[data-theme="dark"] .slash-picker .slash-option:global(.active) {
   background: rgba(255, 255, 255, 0.08);
 }
+
+.slash-picker .slash-option:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}

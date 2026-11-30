@@ -21,6 +21,29 @@ func versionSpec(t *testing.T, name string) PublishSpec {
 	return PublishSpec{Name: name, RuntimeKind: "codex", SourceAgentID: "agent-a", WorkspaceRef: WorkspaceRef{Kind: WorkspaceKindDir, Path: root}}
 }
 
+func TestSaveAgentRequiresExplicitNameToMatchAssociation(t *testing.T) {
+	ctx := context.Background()
+	store := NewLocalStore(t.TempDir())
+	spec := versionSpec(t, "ReviewBot")
+	spec.RequireExactName = true
+	first, err := store.SaveAgent(ctx, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec.Name = "DifferentBot"
+	if _, err := store.SaveAgent(ctx, spec); !errors.Is(err, ErrTemplateAlreadyExists) {
+		t.Fatalf("save with different name: %v", err)
+	}
+	current, err := store.Get(ctx, first.ID)
+	if err != nil || current.Revision != first.Revision {
+		t.Fatalf("template changed after rejected save: %+v, %v", current, err)
+	}
+	spec.Name = first.Name
+	if next, err := store.SaveAgent(ctx, spec); err != nil || next.Revision != first.Revision+1 {
+		t.Fatalf("save under the existing name: %+v, %v", next, err)
+	}
+}
+
 func TestSaveAgentVersionsPersistWithoutLimit(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()

@@ -20,7 +20,7 @@ import type { ProgressGroup, ProgressTool, TurnProgress as Progress } from "@/mo
 import { videoProgressTiming } from "@/models/videoGeneration";
 import type { IMMessage, TranslateFn } from "@/models/conversations";
 import styles from "./TurnProgress.module.css";
-import { ModelRequestFeedback } from "./ModelRequestFeedback";
+import { ModelRetryHistory, ModelRetryStatus, TurnFailure } from "./ModelRequestFeedback";
 
 type ActionIconProps = {
   "aria-hidden"?: boolean | "true" | "false";
@@ -199,7 +199,10 @@ export const TurnProgress = memo(function TurnProgress({
   );
   const toolCount = toolStatuses.length;
   const failedCount = toolStatuses.filter(failedProgressTool).length;
-  const hasProcess = groups.length > 0 || active || videoTiming !== null || progress.status !== "succeeded";
+  const currentRetry = active && progress.model_request?.state === "retrying" ? progress.model_request : undefined;
+  const hasRetryHistory = Boolean(progress.model_retries?.length || currentRetry);
+  const hasProcess =
+    groups.length > 0 || hasRetryHistory || active || videoTiming !== null || progress.status !== "succeeded";
   const [online, setOnline] = useState(() => typeof navigator === "undefined" || navigator.onLine);
   const running = progress.status === "running" && online && connected;
   const statusLabel =
@@ -264,6 +267,7 @@ export const TurnProgress = memo(function TurnProgress({
           </div>
           {open ? (
             <div id={id} className={styles.body} role="region" aria-label={t("progressDetails")}>
+              <ModelRetryHistory retries={progress.model_retries} current={currentRetry} t={t} />
               {groups.map((group, index) => (
                 <Group
                   key={group.id}
@@ -274,17 +278,15 @@ export const TurnProgress = memo(function TurnProgress({
                   streaming={progress.status === "running" && !answer && index === groups.length - 1}
                 />
               ))}
-              {!groups.length && !answer ? <p className={styles.waiting}>{t("progressStarting")}</p> : null}
+              {!groups.length && !answer && !hasRetryHistory ? (
+                <p className={styles.waiting}>{t("progressStarting")}</p>
+              ) : null}
             </div>
           ) : null}
         </>
       ) : null}
-      {progress.model_request ? <ModelRequestFeedback status={progress.model_request} active={active} t={t} /> : null}
-      {progress.error && (!progress.model_request || progress.model_request.state === "recovered") ? (
-        <p className={styles.error} role="status">
-          {progress.error}
-        </p>
-      ) : null}
+      {!open && currentRetry ? <ModelRetryStatus status={currentRetry} t={t} /> : null}
+      <TurnFailure progress={progress} t={t} />
       {answer ? <div className={styles.answer}>{answer}</div> : null}
       {active ? controls : null}
     </section>

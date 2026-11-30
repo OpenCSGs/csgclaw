@@ -19,6 +19,10 @@ import { cloudAgentFixture } from "../helpers/cloudAgentFixture";
 import { paneFromLocation } from "@/models/routing";
 import { createQueryWrapper } from "../helpers/queryClient";
 
+vi.mock("@/api/cloudFavorites", () => ({
+  fetchCloudFavorites: vi.fn().mockResolvedValue([]),
+  updateCloudFavorite: vi.fn().mockResolvedValue([]),
+}));
 vi.mock("@/api/relay", () => ({
   fetchRelayCatalog: vi.fn(),
   fetchCloudAgentTemplate: vi.fn(),

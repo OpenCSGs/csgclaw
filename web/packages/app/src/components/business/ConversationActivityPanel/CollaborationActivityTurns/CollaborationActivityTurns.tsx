@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowDownWideNarrow, ArrowLeft, ArrowUpWideNarrow, ChevronRight, RefreshCw } from "lucide-react";
 import { Button, IconButton, Select, TextInput } from "@/components/ui";
 import { MessageContent } from "@/components/business/MessageContent";
+import { ModelRetryHistory } from "@/components/business/TurnProgress";
 import type { CitationSelectHandler } from "@/components/business/MessageContent/types";
 import {
   collaborationTurnExcerpt,
@@ -16,7 +17,7 @@ import {
   type TranslateFn,
   type UsersById,
 } from "@/models/conversations";
-import { progressDuration } from "@/models/turnProgress";
+import { progressActive, progressDuration } from "@/models/turnProgress";
 import { isAutonomousCoordinationTool } from "@/models/agentActivity";
 import { ActivityHistoryContinuation, ActivityPagination, type EarlierActivity } from "../ActivityPagination";
 import { useActivityPage } from "../useActivityPage";
@@ -268,6 +269,17 @@ export function CollaborationActivityTurns({
               <p>{selected.turn.sourceID || "—"}</p>
             )}
           </details>
+          <ModelRetryHistory
+            retries={selected.turn.progress?.model_retries}
+            current={
+              selected.turn.progress &&
+              progressActive(selected.turn.progress) &&
+              selected.turn.progress.model_request?.state === "retrying"
+                ? selected.turn.progress.model_request
+                : undefined
+            }
+            t={t}
+          />
           <div className={styles.recordHeading}>
             <strong>{t("collaborationTurnSequence")}</strong>
             <Button size="sm" variant="linkGray" onClick={() => setExpandAll(!expandAll)}>

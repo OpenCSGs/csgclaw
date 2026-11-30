@@ -260,8 +260,16 @@ describe("useConversationController skill loading", () => {
     const user = userEvent.setup();
     vi.mocked(fetchConversationResourceBatch).mockResolvedValue(batch([]));
 
+    const managerFixture: SkillHarnessFixture = {
+      ...floatingFixture,
+      agent: { ...floatingFixture.agent, role: "manager" },
+      users: floatingFixture.users.map((user) =>
+        user.id === floatingFixture.agent.id ? { ...user, role: "manager" } : user,
+      ),
+    };
+
     function Harness() {
-      const controller = useConversationControllerHarness(floatingFixture);
+      const controller = useConversationControllerHarness(managerFixture);
       return (
         <FloatingChat
           avatarFallback="FS"

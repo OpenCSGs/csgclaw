@@ -44,6 +44,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	goruntime "runtime"
@@ -1180,7 +1181,51 @@ func (h *Handler) handleAgentByID(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "agent not found", http.StatusNotFound)
 			return
 		}
+		if req.RuntimeSelectionRequested {
+			name := req.RuntimeName
+			if name == "" && req.RuntimeKind == "" {
+				name = current.Spec.Runtime.Adapter
+			}
+			sandboxed := current.Spec.Runtime.Sandboxed
+			if req.SandboxEnabled != nil {
+				sandboxed = *req.SandboxEnabled
+			}
+			cfg, err := agentruntime.RuntimeConfigFromSelection(req.RuntimeKind, name, sandboxed)
+			if err != nil {
+				writeAPIError(w, err, http.StatusBadRequest)
+				return
+			}
+			req.RuntimeName, req.SandboxEnabled = cfg.Name, &cfg.Sandboxed
+		}
 		update := engineUpdateRequest(req, current.ResourceVersion)
+		if patch := req.ModelConfigPatch; patch != nil {
+			if agentUpdateIncludes(update, "model") || req.Profile != nil {
+				writeCodedAPIError(w, http.StatusBadRequest, "agent_model_patch_conflict", "model_config_patch cannot be combined with a full model configuration")
+				return
+			}
+			model := current.Spec.Model
+			if patch.ProviderID != nil {
+				model.ProviderID = *patch.ProviderID
+			}
+			if patch.ModelID != nil {
+				model.ModelID = *patch.ModelID
+			}
+			if len(patch.Env) > 0 {
+				model.Env = maps.Clone(model.Env)
+				if model.Env == nil {
+					model.Env = make(map[string]string)
+				}
+				for key, value := range patch.Env {
+					if value == nil {
+						delete(model.Env, key)
+					} else {
+						model.Env[key] = *value
+					}
+				}
+			}
+			update.Spec.Model = model
+			update.FieldMask = append(update.FieldMask, "model")
+		}
 		update.ActorID = h.agentMutationActor(r)
 		billingModel := current.Spec.Model
 		if agentUpdateIncludes(update, "model") {
@@ -1942,6 +1987,7 @@ func (h *Handler) handleHubTemplates(w http.ResponseWriter, r *http.Request) {
 			if err == nil {
 				spec.Registry = req.Registry
 				spec.SourceAgentID = req.AgentID
+				spec.RequireExactName = req.RequireExactName
 				spec.CommitMessage = req.CommitMessage
 				spec.Author, err = templateVersionAuthor(r)
 				if err != nil {
@@ -3164,6 +3210,19 @@ func (h *Handler) handleCreateMessage(w http.ResponseWriter, r *http.Request) {
 	}
 	serviceReq.DiagnosticStart = receivedAt
 	serviceReq = h.resolveCSGClawParticipantMessageRequest(serviceReq)
+	if managementSlash(serviceReq.Content) {
+		if h.im == nil {
+			writeCodedAPIError(w, http.StatusServiceUnavailable, "manager_direct_required", "This command is available only in a direct chat with Manager")
+			return
+		}
+		room, found := h.im.Room(serviceReq.RoomID)
+		sender := h.im.ResolveUserID(serviceReq.SenderID)
+		if !found || serviceReq.RelatesTo != nil || serviceReq.MentionID != "" || !h.managerDirectRoom(room, sender) {
+			writeCodedAPIError(w, http.StatusForbidden, "manager_direct_required", "This command is available only in a direct chat with Manager")
+			return
+		}
+	}
+
 	if userID := h.memoryUser(r); userID != "" && h.im != nil &&
 		h.im.MemoryPrivateRoom(serviceReq.RoomID, userID, "") {
 		sender := h.im.ResolveUserID(serviceReq.SenderID)
@@ -3174,7 +3233,7 @@ func (h *Handler) handleCreateMessage(w http.ResponseWriter, r *http.Request) {
 			serviceReq.MemoryUserID = userID
 		}
 	}
-	if caller := strings.TrimSpace(r.Header.Get("X-CSGClaw-Caller-Agent")); caller != "" {
+	if caller := strings.TrimSpace(r.Header.Get("X-CSGClaw-Caller-Agent")); caller != "" && r.Context().Value(managerInitialMessageKey{}) != true {
 		if !h.participantBridgeTargetForRoomMember(serviceReq.SenderID).matches(caller) {
 			http.Error(w, "message sender must match runtime caller", http.StatusForbidden)
 			return
@@ -3299,6 +3358,9 @@ func (h *Handler) handleCreateRoom(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if req.CreatorID == "" && h.im != nil {
+		req.CreatorID = h.im.CurrentUserID()
+	}
 	req.CreatorID = h.resolveCSGClawParticipantUserID(req.CreatorID)
 	req.MemberIDs = h.resolveCSGClawParticipantUserIDs(req.MemberIDs)
 	if apitypes.NormalizeRoomType(req.Type) == apitypes.RoomTypeOnDemand {

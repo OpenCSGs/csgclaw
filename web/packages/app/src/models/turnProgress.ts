@@ -32,7 +32,38 @@ export type TurnProgress = {
   items: ProgressItem[];
   error?: string;
   model_request?: ModelRequestStatus;
+  model_retries?: ModelRetry[];
 };
+export type ModelRetry = {
+  request_id?: string;
+  category: string;
+  source: string;
+  http_status?: number;
+  attempt: number;
+  max_attempts: number;
+  wait_ms: number;
+};
+
+export function latestModelRetries(retries: readonly ModelRetry[]): ModelRetry[] {
+  const groups: ModelRetry[] = [];
+  const byRequest = new Map<string, number>();
+  for (const retry of retries) {
+    // Older snapshots only identify a new group when the attempt number resets.
+    const last = groups.at(-1);
+    const index = retry.request_id
+      ? byRequest.get(retry.request_id)
+      : last && !last.request_id && retry.attempt > last.attempt
+        ? groups.length - 1
+        : undefined;
+    if (index !== undefined) {
+      groups[index] = retry;
+    } else {
+      if (retry.request_id) byRequest.set(retry.request_id, groups.length);
+      groups.push(retry);
+    }
+  }
+  return groups;
+}
 export type ModelRequestStatus = {
   state: "retrying" | "failed" | "recovered" | "stopped";
   category: string;
@@ -86,6 +117,10 @@ export function newerProgressMessage<T>(previous: T, incoming: T): T {
 }
 export function progressActive(progress: TurnProgress): boolean {
   return progress.status === "running" || progress.status === "waiting";
+}
+
+export function turnProgressFailed(progress: TurnProgress): boolean {
+  return progress.status === "failed" || (progress.status === "interrupted" && Boolean(progress.error));
 }
 export function progressDuration(progress: TurnProgress, now: number): string {
   const start = Date.parse(progress.started_at);

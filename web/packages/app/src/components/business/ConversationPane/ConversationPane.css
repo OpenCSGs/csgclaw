@@ -983,15 +983,6 @@ button.composer-working-item:active {
   height: 18px;
 }
 
-.agent-detail-side-panel-close {
-  width: 36px;
-  min-width: 36px;
-  height: 36px;
-  min-height: 36px;
-  padding: 0;
-  border-radius: 8px;
-}
-
 .messages,
 :root[data-theme="light"] .messages {
   padding: 26px 28px 24px;

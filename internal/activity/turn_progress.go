@@ -20,8 +20,20 @@ type TurnProgress struct {
 	Items         []ProgressItem                  `json:"items"`
 	Error         string                          `json:"error,omitempty"`
 	ModelRequest  *diagnostics.ModelRequestStatus `json:"model_request,omitempty"`
+	ModelRetries  []ModelRetry                    `json:"model_retries,omitempty"`
 	// ErrorCode is passed to the presentation store; its public form lives in message metadata.
 	ErrorCode string `json:"-"`
+}
+
+// ModelRetry records a scheduled retry's planned wait for the turn disclosure.
+type ModelRetry struct {
+	RequestID   string `json:"request_id,omitempty"`
+	Category    string `json:"category"`
+	Source      string `json:"source"`
+	HTTPStatus  int    `json:"http_status,omitempty"`
+	Attempt     int    `json:"attempt"`
+	MaxAttempts int    `json:"max_attempts"`
+	WaitMS      int64  `json:"wait_ms"`
 }
 
 type ProgressItem struct {
