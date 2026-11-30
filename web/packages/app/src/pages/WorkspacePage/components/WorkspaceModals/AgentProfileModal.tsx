@@ -35,6 +35,7 @@ import {
   agentDraftMissingRequiredEnv,
   agentTemplateDisplayName,
   composeLegacyRuntimeKind,
+  draftRuntimeOptionsForSave,
   formatRuntimeKindLabel,
   isNotificationBotDraftContext,
   normalizeRuntimeName,
@@ -147,8 +148,10 @@ export function AgentProfileModal({
       setOriginalFields((current) => {
         const original = new Map(current);
         for (const key of Object.keys(next) as (keyof AgentDraft)[]) {
-          if (!original.has(key) && !sameDraftField(key, agentDraft[key], next[key])) {
-            original.set(key, agentDraft[key]);
+          if (original.has(key)) continue;
+          const originalValue = creationDraftFieldValue(agentDraft, key);
+          if (!sameDraftField(key, originalValue, creationDraftFieldValue(next, key))) {
+            original.set(key, originalValue);
           }
         }
         return original;
@@ -161,7 +164,9 @@ export function AgentProfileModal({
     agentModalMode === "create" &&
     (mcpServersInvalid ||
       resourcesDirty ||
-      Array.from(originalFields).some(([key, value]) => !sameDraftField(key, value, agentDraft[key])));
+      Array.from(originalFields).some(
+        ([key, value]) => !sameDraftField(key, value, creationDraftFieldValue(agentDraft, key)),
+      ));
   const creationExit = useCreationExit(dirty, agentBusy);
   const close = () => creationExit.requestExit(onClose);
   const browseTemplates = onBrowseTemplates ? () => creationExit.requestExit(onBrowseTemplates) : undefined;
@@ -559,6 +564,7 @@ export function AgentProfileModal({
           onRequireAuth={onRequireOpenCSGAuth}
           onClose={close}
           onCloseAutoFocus={creationExit.restoreOpener}
+          onFocusCapture={creationExit.rememberEditingFocus}
           onResourcesDirtyChange={setResourcesDirty}
           onSave={onSave}
           t={t}
@@ -585,6 +591,7 @@ export function AgentProfileModal({
           }
         }}
         onCloseAutoFocus={creationExit.restoreOpener}
+        onFocusCapture={creationExit.rememberEditingFocus}
         onEscapeKeyDown={(event) => {
           if (agentBusy || contentRef.current?.querySelector('[role="dialog"][aria-modal="true"]'))
             event.preventDefault();
@@ -627,6 +634,12 @@ export function AgentProfileModal({
       {confirmation}
     </DialogRoot>
   );
+}
+
+function creationDraftFieldValue(draft: AgentDraft, key: keyof AgentDraft) {
+  return key === "runtime_options"
+    ? draftRuntimeOptionsForSave({ runtime_options: draft.runtime_options })
+    : draft[key];
 }
 
 function sameDraftField(

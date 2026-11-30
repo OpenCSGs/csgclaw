@@ -146,10 +146,14 @@ describe("CreateTeamModal", () => {
 
     render(<Harness />);
     await user.click(screen.getByRole("checkbox", { name: /Worker/ }));
-    await user.click(screen.getByRole("button", { name: "close" }));
+    const description = screen.getByRole("textbox", { name: "teamDescriptionLabel" });
+    await user.click(description);
+    description.blur();
+    await user.click(document.querySelector(".csg-dialog-overlay")!);
     expect(screen.getByRole("alertdialog")).toHaveAccessibleDescription("teamCreationExitDescription");
     expect(onClose).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "creationExitContinue" }));
+    await waitFor(() => expect(description).toHaveFocus());
     expect(screen.getByRole("checkbox", { name: /Worker/ })).toBeChecked();
     await user.click(screen.getByRole("checkbox", { name: /Worker/ }));
     await user.keyboard("{Escape}");

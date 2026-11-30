@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useRef, useState, type FocusEvent } from "react";
 
 export function useCreationExit(dirty: boolean, busy: boolean) {
   const [opener] = useState(() => (document.activeElement instanceof HTMLElement ? document.activeElement : null));
@@ -12,12 +12,22 @@ export function useCreationExit(dirty: boolean, busy: boolean) {
       return;
     }
 
-    editingFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setPendingExit(() => exit);
   }
 
   return {
     requestExit,
+    rememberEditingFocus: (event: FocusEvent<HTMLDivElement>) => {
+      const { currentTarget, target } = event;
+      if (
+        target instanceof HTMLElement &&
+        target !== currentTarget &&
+        currentTarget.contains(target) &&
+        target.closest('[role="dialog"]') === currentTarget
+      ) {
+        editingFocus.current = target;
+      }
+    },
     restoreOpener: (event: Event) => {
       event.preventDefault();
       if (opener?.isConnected) opener.focus();
@@ -34,7 +44,6 @@ export function useCreationExit(dirty: boolean, busy: boolean) {
       onCloseAutoFocus: (event: Event) => {
         event.preventDefault();
         if (editingFocus.current?.isConnected) editingFocus.current.focus();
-        editingFocus.current = null;
       },
     },
   };

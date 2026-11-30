@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type ReactNode } from "react";
+import { useCallback, useRef, useState, type FocusEventHandler, type ReactNode } from "react";
 import { Check } from "lucide-react";
 import {
   Button,
@@ -34,6 +34,7 @@ type Props = {
   onRequireAuth: () => boolean;
   onClose: () => void;
   onCloseAutoFocus?: (event: Event) => void;
+  onFocusCapture?: FocusEventHandler<HTMLDivElement>;
   onResourcesDirtyChange?: (dirty: boolean) => void;
   onSave: (resources: AgentCreationResources) => void | Promise<void>;
   t: TranslateFn;
@@ -53,6 +54,7 @@ export function AgentCreateWizard({
   onRequireAuth,
   onClose,
   onCloseAutoFocus,
+  onFocusCapture,
   onResourcesDirtyChange,
   onSave,
   t,
@@ -97,6 +99,7 @@ export function AgentCreateWizard({
         className={`${styles.dialog} profile-modal agent-modal`}
         ref={handleContentRef}
         onCloseAutoFocus={onCloseAutoFocus}
+        onFocusCapture={onFocusCapture}
         onEscapeKeyDown={(event) => {
           if (contentRef.current?.querySelector('[role="dialog"][aria-modal="true"]')) event.preventDefault();
         }}

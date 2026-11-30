@@ -88,6 +88,7 @@ export function CreateTeamModal({
         aria-modal="true"
         className={styles.dialog}
         onCloseAutoFocus={creationExit.restoreOpener}
+        onFocusCapture={creationExit.rememberEditingFocus}
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           nameInputRef.current?.focus();
