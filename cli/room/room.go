@@ -91,7 +91,7 @@ func (c cmd) runCreate(ctx context.Context, run *command.Context, args []string,
 	teamID := fs.String("team", "", "team ID for a hosted collaboration space")
 	cloudID := fs.String("cloud-agent", "", "cloud agent ID for a private task conversation")
 	connectionID := fs.String("connection-id", "", "cloud connection ID from cloud list")
-	input := fs.String("input", "", "optional first user message")
+	input := fs.String("input", "", "optional first user message (CSGClaw only)")
 	requestID := fs.String("request-id", "", "stable idempotency key for a retried room creation")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -103,6 +103,10 @@ func (c cmd) runCreate(ctx context.Context, run *command.Context, args []string,
 	channelValue := strings.ToLower(strings.TrimSpace(*channelName))
 	if channelValue == "" {
 		channelValue = "csgclaw"
+	}
+	hasInput := strings.TrimSpace(*input) != ""
+	if hasInput && channelValue != "csgclaw" {
+		return fmt.Errorf("--input is only supported for CSGClaw rooms")
 	}
 	roomType := apitypes.RoomType(strings.TrimSpace(*roomTypeValue))
 	if roomType != "" && roomType != apitypes.RoomTypeOnDemand && roomType != apitypes.RoomTypeAutonomous {
@@ -177,7 +181,7 @@ func (c cmd) runCreate(ctx context.Context, run *command.Context, args []string,
 			req.MemberIDs = append(req.MemberIDs, userID)
 		}
 	}
-	if strings.TrimSpace(*input) != "" && req.ClientRequestID == "" {
+	if hasInput && req.ClientRequestID == "" {
 		var random [16]byte
 		if _, err := rand.Read(random[:]); err != nil {
 			return err
@@ -188,7 +192,7 @@ func (c cmd) runCreate(ctx context.Context, run *command.Context, args []string,
 	if err != nil {
 		return err
 	}
-	if strings.TrimSpace(*input) != "" {
+	if hasInput {
 		if _, err := client.SendMessageByChannel(ctx, channelValue, apitypes.CreateMessageRequest{
 			RoomID: created.ID, SenderID: created.CreatedBy, Content: *input, ClientMessageID: created.ClientRequestID + ":first",
 		}); err != nil {

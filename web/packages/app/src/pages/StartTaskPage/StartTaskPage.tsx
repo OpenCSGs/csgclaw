@@ -488,7 +488,7 @@ function StartTaskForm({
       }
       return body;
     };
-    const typed = userText(draft);
+    const typed = managerDirect ? "" : userText(draft);
     const managerDraftKey = startTaskDraftKey(
       userID,
       managerTarget,
@@ -506,20 +506,25 @@ function StartTaskForm({
       setTarget({ target: managerTarget, revision: targetRevision.current });
       setConfiguration({});
       rememberSelection(managerTarget, {});
-      saveComposerDraft(draftKey, null, []);
     }
     const destination = managerDirect ? draftKey : managerDraftKey;
     updateStartDraft(destination, (current) => {
-      const previous = managerDirect ? "" : userText(current.content.text);
+      const previous = userText(current.content.text);
       const supplement = [typed, previous].filter(Boolean).join("\n\n");
       const body = supplement ? `${template}\n\n${t("slashCreationSupplement", { text: supplement })}` : template;
+      const text = commandLine + body;
+      // The existing Manager text is the suffix of both drafts, after trimming trailing whitespace.
+      const previousEnd = current.content.text.trimEnd().length;
+      const shift = text.length - previousEnd;
       return {
+        ...current,
         content: {
-          text: commandLine + body,
-          resources: managerDirect ? current.content.resources : [],
-          mentions: [],
+          ...current.content,
+          text,
+          mentions: current.content.mentions
+            .filter((mention) => mention.start >= previousEnd - previous.length && mention.end <= previousEnd)
+            .map((mention) => ({ ...mention, start: mention.start + shift, end: mention.end + shift })),
         },
-        attachments: managerDirect ? current.attachments : [],
       };
     });
     inlineSkillShortcut.current = "";

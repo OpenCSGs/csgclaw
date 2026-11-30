@@ -1130,6 +1130,24 @@ func TestExecuteRoomCreateUsesChannelRoute(t *testing.T) {
 	assertTableHasRow(t, stdout.String(), "oc_alpha", "alpha", "false", "1", "0")
 }
 
+func TestExecuteRoomCreateRejectsFeishuInputBeforeCreatingRoom(t *testing.T) {
+	app := &App{
+		stdout: &bytes.Buffer{},
+		stderr: &bytes.Buffer{},
+		httpClient: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			t.Fatalf("unexpected request: %s %s", req.Method, req.URL.Path)
+			return nil, nil
+		}),
+	}
+
+	err := app.Execute(context.Background(), []string{
+		"--endpoint", "http://example.test", "room", "create", "--channel", "feishu", "--title", "alpha", "--input", "hello",
+	})
+	if err == nil || !strings.Contains(err.Error(), "--input is only supported for CSGClaw rooms") {
+		t.Fatalf("Execute() error = %v, want CSGClaw-only input error", err)
+	}
+}
+
 func TestExecuteRoomListRendersDirectColumn(t *testing.T) {
 	var stdout bytes.Buffer
 	app := &App{
