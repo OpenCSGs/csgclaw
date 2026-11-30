@@ -42,6 +42,9 @@ func validateSchedule(item *Task) error {
 		if detail == nil || detail.IntervalMinutes < 1 || detail.IntervalMinutes > maxIntervalMinutes {
 			return fmt.Errorf("invalid schedule interval_minutes")
 		}
+		if _, err := scheduleLocation(detail); err != nil {
+			return fmt.Errorf("invalid schedule time_zone")
+		}
 		return nil
 	case RecurrenceWeekly, RecurrenceBiweekly:
 		if (detail == nil && item.Recurrence == RecurrenceBiweekly) || (detail != nil && !validDays(detail.Weekdays, 0, 6)) {

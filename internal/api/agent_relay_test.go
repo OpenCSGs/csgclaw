@@ -98,9 +98,9 @@ func TestStartupTemplateParticipantBindingQueuesPublication(t *testing.T) {
 	const target = "agent-legacy-ipek"
 	local := httptest.NewServer(http.NotFoundHandler())
 	defer local.Close()
-	h, imSvc, _, _ := newAgentSessionTestHandler(t, []agent.Agent{
-		sessionCodexAgent(target, "ipek"),
-	}, &fakeSessionEngine{}, "")
+	worker := sessionCodexAgent(target, "ipek")
+	worker.SourceTemplateRef = "local.Ipek"
+	h, imSvc, _, _ := newAgentSessionTestHandler(t, []agent.Agent{worker}, &fakeSessionEngine{}, "")
 	hubSvc, err := hub.NewService(config.HubConfig{}, hub.DefaultStoreFactory)
 	if err != nil {
 		t.Fatal(err)
@@ -142,29 +142,37 @@ func TestStartupTemplateParticipantBindingQueuesPublication(t *testing.T) {
 	}
 }
 
-func TestEnableRelayQueuesSavedStartupBinding(t *testing.T) {
+func TestEnableRelayValidatesSavedStartupBindingTemplate(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("TEMPLATE_ID", "local.Ipek")
 	t.Setenv("CSGCLAW_AGENT_AUTO_PUBLISH", "true")
 	t.Setenv("CSGCLAW_NAME", "")
 	t.Setenv("OPENCSG_SANDBOX_TYPE", "")
 	const target = "agent-historical"
-	local := httptest.NewServer(http.NotFoundHandler())
-	defer local.Close()
 	_, derived, _ := startupTemplatePublication()
-	h, _, _, _ := newAgentSessionTestHandler(t, []agent.Agent{
-		sessionCodexAgent(target, "Ipek"), sessionCodexAgent(derived, "Other worker"),
-	}, &fakeSessionEngine{}, "")
-	h.SetParticipantService(participant.NewService(participant.NewMemoryStore([]apitypes.Participant{
-		{ID: "pt-ipek", Name: "Ipek", Type: participant.TypeAgent, Channel: participant.ChannelCSGClaw, AgentID: target},
-	})))
-	h.internalBaseURL = local.URL
-	if err := h.EnableRelay(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	defer h.CloseRelay()
-	if !h.relayManager.Status(t.Context(), target).Publishing || h.relayManager.Status(t.Context(), derived).Publishing {
-		t.Fatal("Relay did not queue only the saved worker at startup")
+	for _, source := range []string{"local.Ipek", "other.Ipek", ""} {
+		t.Run(source, func(t *testing.T) {
+			local := httptest.NewServer(http.NotFoundHandler())
+			defer local.Close()
+			worker := sessionCodexAgent(target, "Ipek")
+			worker.SourceTemplateRef = source
+			h, _, _, _ := newAgentSessionTestHandler(t, []agent.Agent{
+				worker, sessionCodexAgent(derived, "Other worker"),
+			}, &fakeSessionEngine{}, "")
+			h.SetParticipantService(participant.NewService(participant.NewMemoryStore([]apitypes.Participant{
+				{ID: "pt-ipek", Name: "Ipek", Type: participant.TypeAgent, Channel: participant.ChannelCSGClaw, AgentID: target},
+			})))
+			h.internalBaseURL = local.URL
+			if err := h.EnableRelay(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			defer h.CloseRelay()
+			matches := source == "local.Ipek"
+			if h.relayManager.Status(t.Context(), target).Publishing != matches ||
+				h.relayManager.Status(t.Context(), derived).Publishing == matches {
+				t.Fatal("Relay queued the wrong worker for the saved template source")
+			}
+		})
 	}
 }
 

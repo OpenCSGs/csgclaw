@@ -27,9 +27,10 @@ type AccountUsage struct {
 const liteUsageTTL = 10 * time.Second
 
 type usageEntry struct {
-	done    chan struct{}
-	usage   *AccountUsage
-	expires time.Time
+	waitForRefresh bool
+	done           chan struct{}
+	usage          *AccountUsage
+	expires        time.Time
 }
 
 // AccountUsageCache coalesces requests for the same account and caches failures too.
@@ -90,7 +91,7 @@ func (c *AccountUsageCache) lookupCached(ctx context.Context, identity string, w
 	return c.lookupUsage(ctx, identity, wait, 0, fetch)
 }
 
-// A short TTL opts out of returning stale values while the account refreshes.
+// Short-lived entries wait for a replacement of an expired balance without serving it.
 func (c *AccountUsageCache) lookupUsage(ctx context.Context, identity string, wait bool, shortTTL time.Duration, fetch func() *AccountUsage) *AccountUsage {
 	cacheKey := sha256.Sum256([]byte(identity))
 	c.mu.Lock()
@@ -102,7 +103,10 @@ func (c *AccountUsageCache) lookupUsage(ctx context.Context, identity string, wa
 	}
 	entry := c.entries[cacheKey]
 	if entry == nil || (!entry.expires.IsZero() && !now.Before(entry.expires)) {
-		next := &usageEntry{done: make(chan struct{})}
+		next := &usageEntry{
+			done:           make(chan struct{}),
+			waitForRefresh: shortTTL > 0 && entry != nil && entry.usage != nil,
+		}
 		if entry != nil && !wait && shortTTL == 0 {
 			next.usage = entry.usage
 		}
@@ -116,7 +120,7 @@ func (c *AccountUsageCache) lookupUsage(ctx context.Context, identity string, wa
 	}
 	usage := entry.usage
 	c.mu.Unlock()
-	if !wait {
+	if !wait && !entry.waitForRefresh {
 		return usage
 	}
 	select {

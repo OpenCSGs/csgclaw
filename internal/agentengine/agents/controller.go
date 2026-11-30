@@ -1038,6 +1038,7 @@ func (s *Controller) resolveTemplateCreateSpecWithService(
 		return CreateAgentSpec{}, nil, err
 	}
 
+	spec.sourceTemplateRef = templateRef
 	cleanup := templateWorkspaceCleanup(item.Source.Kind, workspace)
 	spec = applyTemplateDefaults(spec, item)
 	spec = applyTemplateEnvDefaults(spec, item)
@@ -2261,7 +2262,7 @@ func (s *Controller) CreateWorker(ctx context.Context, spec CreateAgentSpec) (Ag
 }
 
 func (s *Controller) createWorker(ctx context.Context, spec CreateAgentSpec, replacing bool) (_ Agent, err error) {
-	if shouldResolveTemplateCreateSpec(spec) && !isResolvedWorkspacePath(spec.FromTemplate) {
+	if spec.sourceTemplateRef == "" && shouldResolveTemplateCreateSpec(spec) && !isResolvedWorkspacePath(spec.FromTemplate) {
 		var cleanup func()
 		var err error
 		spec, cleanup, err = s.resolveTemplateCreateSpec(ctx, spec)
@@ -2382,7 +2383,7 @@ func (s *Controller) createWorker(ctx context.Context, spec CreateAgentSpec, rep
 		if err := s.removeAgentRuntime(ctx, existing, true); err != nil {
 			return Agent{}, err
 		}
-		if err := s.persistStartingWorker(ctx, id, name, description, instructions, image, avatar, runtimeKind, runtimeName, sandboxed, resolvedProfile, spec.RuntimeOptions, spec.MCPServers, spec.RuntimeCredentials, spec.RuntimeInitShell, true); err != nil {
+		if err := s.persistStartingWorker(ctx, id, name, description, instructions, image, avatar, runtimeKind, runtimeName, sandboxed, resolvedProfile, spec.RuntimeOptions, spec.MCPServers, spec.RuntimeCredentials, spec.RuntimeInitShell, spec.sourceTemplateRef, true); err != nil {
 			return Agent{}, err
 		}
 		defer func() {
@@ -2414,7 +2415,7 @@ func (s *Controller) createWorker(ctx context.Context, spec CreateAgentSpec, rep
 	}
 
 	if !sandboxed && !replacing {
-		if err := s.persistStartingWorker(ctx, id, name, description, instructions, image, avatar, runtimeKind, runtimeName, sandboxed, resolvedProfile, spec.RuntimeOptions, spec.MCPServers, spec.RuntimeCredentials, spec.RuntimeInitShell, false); err != nil {
+		if err := s.persistStartingWorker(ctx, id, name, description, instructions, image, avatar, runtimeKind, runtimeName, sandboxed, resolvedProfile, spec.RuntimeOptions, spec.MCPServers, spec.RuntimeCredentials, spec.RuntimeInitShell, spec.sourceTemplateRef, false); err != nil {
 			return Agent{}, err
 		}
 		defer func() {
@@ -2458,10 +2459,10 @@ func (s *Controller) createWorker(ctx context.Context, spec CreateAgentSpec, rep
 		CreatedAt: time.Now().UTC(),
 	}
 
-	return s.persistCreatedWorker(ctx, id, name, description, instructions, image, avatar, runtimeKind, runtimeName, sandboxed, resolvedProfile, spec.RuntimeOptions, spec.MCPServers, spec.RuntimeCredentials, spec.RuntimeInitShell, info)
+	return s.persistCreatedWorker(ctx, id, name, description, instructions, image, avatar, runtimeKind, runtimeName, sandboxed, resolvedProfile, spec.RuntimeOptions, spec.MCPServers, spec.RuntimeCredentials, spec.RuntimeInitShell, spec.sourceTemplateRef, info)
 }
 
-func (s *Controller) persistStartingWorker(ctx context.Context, id, name, description, instructions, image, avatar, runtimeKind, runtimeName string, sandboxEnabled bool, profile AgentProfile, runtimeOptions map[string]any, mcpServers map[string]any, runtimeCredentials map[string]string, runtimeInitShell string, replacing bool) error {
+func (s *Controller) persistStartingWorker(ctx context.Context, id, name, description, instructions, image, avatar, runtimeKind, runtimeName string, sandboxEnabled bool, profile AgentProfile, runtimeOptions map[string]any, mcpServers map[string]any, runtimeCredentials map[string]string, runtimeInitShell, sourceTemplateRef string, replacing bool) error {
 	s.mu.Lock()
 
 	previous, previousKey, exists := s.agentByIDLocked(id)
@@ -2478,6 +2479,7 @@ func (s *Controller) persistStartingWorker(ctx context.Context, id, name, descri
 		State:     agentruntime.StateCreated,
 		CreatedAt: time.Now().UTC(),
 	})
+	worker.SourceTemplateRef = sourceTemplateRef
 	worker.CreatedBy, worker.NamedBy = identityActor(ctx), identityActor(ctx)
 	if exists {
 		worker.CreatedBy, worker.NamedBy = previous.CreatedBy, previous.NamedBy
@@ -2521,7 +2523,7 @@ func (s *Controller) removeStartingWorker(ctx context.Context, id string) error 
 	return err
 }
 
-func (s *Controller) persistCreatedWorker(ctx context.Context, id, name, description, instructions, image, avatar, runtimeKind, runtimeName string, sandboxEnabled bool, profile AgentProfile, createRuntimeExt map[string]any, mcpServers map[string]any, runtimeCredentials map[string]string, runtimeInitShell string, info agentruntime.Info) (Agent, error) {
+func (s *Controller) persistCreatedWorker(ctx context.Context, id, name, description, instructions, image, avatar, runtimeKind, runtimeName string, sandboxEnabled bool, profile AgentProfile, createRuntimeExt map[string]any, mcpServers map[string]any, runtimeCredentials map[string]string, runtimeInitShell, sourceTemplateRef string, info agentruntime.Info) (Agent, error) {
 	s.mu.Lock()
 
 	previous, _, exists := s.agentByIDLocked(id)
@@ -2535,6 +2537,7 @@ func (s *Controller) persistCreatedWorker(ctx context.Context, id, name, descrip
 	}
 
 	worker := newWorkerAgent(id, name, description, instructions, image, avatar, runtimeKind, runtimeName, sandboxEnabled, profile, createRuntimeExt, mcpServers, runtimeCredentials, runtimeInitShell, info)
+	worker.SourceTemplateRef = sourceTemplateRef
 	worker.CreatedBy, worker.NamedBy = identityActor(ctx), identityActor(ctx)
 	if exists {
 		worker.CreatedBy, worker.NamedBy = previous.CreatedBy, previous.NamedBy

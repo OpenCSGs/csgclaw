@@ -11,6 +11,7 @@ import {
   splitIntervalMinutes,
   SCHEDULED_TASK_INTERVAL_UNIT_MINUTES,
   type WorkspaceScheduledTask,
+  usableScheduleTimeZone,
 } from "@/models/scheduledTasks";
 import type { ScheduledTaskFormDraft, ScheduledTaskFormFieldErrors } from "../taskDialogTypes";
 import { clockText, localDateTimeInput, parseLocalDateTime } from "./calendarUtils";
@@ -50,6 +51,7 @@ export function scheduleDetailFromDraft(draft: ScheduledTaskFormDraft): Schedule
     ...(draft.recurrence === "interval"
       ? {
           interval_minutes: draft.intervalValue * SCHEDULED_TASK_INTERVAL_UNIT_MINUTES[draft.intervalUnit],
+          ...(draft.timeZone ? { time_zone: draft.timeZone } : {}),
         }
       : {
           clock: draft.time,
@@ -89,16 +91,22 @@ export function nextRunISOFromDraft(
   draft: ScheduledTaskFormDraft,
   now = new Date(),
   startsAt = scheduleDraftBounds(draft).startsAt,
-  biweeklyAnchor?: Date,
+  previous?: WorkspaceScheduledTask,
 ): string {
+  const schedule = scheduleDetailFromDraft(draft);
+  const anchor = previous?.next_run_at ? new Date(previous.next_run_at) : undefined;
   return (
     computeNextRunAt({
       recurrence: draft.recurrence,
-      schedule: scheduleDetailFromDraft(draft),
+      schedule,
       onceAt: draft.onceAt,
       clock: draft.time,
       startsAt: startsAt ? new Date(startsAt) : null,
-      biweeklyAnchor,
+      biweeklyAnchor: previous?.recurrence === "biweekly" ? anchor : undefined,
+      intervalAnchor:
+        previous?.recurrence === "interval" && previous.schedule?.interval_minutes === schedule.interval_minutes
+          ? anchor
+          : undefined,
       now,
     })?.toISOString() ?? ""
   );
@@ -173,7 +181,7 @@ export function validateScheduleDraft(draft: ScheduledTaskFormDraft, t: Translat
 
 export function draftScheduleFromTask(task: WorkspaceScheduledTask): ScheduledTaskFormDraft {
   const schedule = task.schedule ?? emptyScheduleDetail();
-  const timeZone = schedule.time_zone;
+  const timeZone = usableScheduleTimeZone(schedule.time_zone);
   const nextRunAt = new Date(task.next_run_at);
   const nextRun = Number.isNaN(nextRunAt.getTime()) ? null : new Date(scheduledTaskWallTime(nextRunAt, timeZone));
   const interval = splitIntervalMinutes(schedule.interval_minutes);

@@ -494,10 +494,8 @@ export function TasksView({
       errors.prompt = t("scheduledTaskPromptRequired");
     }
     const { startsAt, expiresAt } = scheduleDraftBounds(draft, previous);
-    const phase =
-      previous?.recurrence === "biweekly" && previous.next_run_at ? new Date(previous.next_run_at) : undefined;
     const nextRunAt =
-      !scheduleChanged && previous ? previous.next_run_at : nextRunISOFromDraft(draft, new Date(), startsAt, phase);
+      !scheduleChanged && previous ? previous.next_run_at : nextRunISOFromDraft(draft, new Date(), startsAt, previous);
     if (startsAt && expiresAt && Date.parse(startsAt) > Date.parse(expiresAt)) {
       errors.effectiveRange = t("scheduledTaskEffectiveRangeError");
     } else if (

@@ -202,6 +202,12 @@ func (s *Service) Update(input UpdateInput) (Task, error) {
 	}
 	if input.ScheduleDetail != nil {
 		item.ScheduleDetail = cloneScheduleDetail(input.ScheduleDetail)
+	} else if item.Recurrence == RecurrenceInterval && item.ScheduleDetail != nil {
+		// Legacy interval schedules could be saved with an invalid time zone.
+		if _, err := scheduleLocation(item.ScheduleDetail); err != nil {
+			item.ScheduleDetail = cloneScheduleDetail(item.ScheduleDetail)
+			item.ScheduleDetail.TimeZone = ""
+		}
 	}
 	if input.StartsAt != nil {
 		item.StartsAt = cloneTime(*input.StartsAt)

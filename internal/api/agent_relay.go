@@ -33,12 +33,13 @@ func (h *Handler) EnableRelay(ctx context.Context) error {
 	h.relayContext, h.relayCancel = context.WithCancel(ctx)
 	h.relayManager, err = relay.NewManager(h.relayContext, root, apiclient.New(h.internalBaseURL, h.serverAccessToken, nil), relay.WithCommunity(relay.HubCommunity{Credentials: relay.LoadSiteCredentials}, relay.LoadSiteCredentials))
 	if err == nil {
-		if _, id, participantID := startupTemplatePublication(); id != "" {
+		if templateID, derivedID, participantID := startupTemplatePublication(); derivedID != "" {
+			id := derivedID
 			if binding, ok := h.participant.Get(participant.ChannelCSGClaw, participantID); ok &&
-				binding.Type == participant.TypeAgent && binding.AgentID != "" {
+				binding.Type == participant.TypeAgent && h.isStartupTemplateWorker(binding.AgentID, templateID, derivedID) {
 				id = binding.AgentID
 			}
-			h.queueStartupTemplatePublication(id)
+			h.queueStartupTemplatePublication(id, templateID, derivedID)
 		}
 		if h.im != nil {
 			for _, room := range h.im.Bootstrap().Rooms {
@@ -237,9 +238,14 @@ func startupTemplatePublication() (templateID, agentID, participantID string) {
 	return templateID, agent.CanonicalID(name + "-" + digest[:7]), participantID
 }
 
-func (h *Handler) queueStartupTemplatePublication(id string) {
+func (h *Handler) isStartupTemplateWorker(id, templateID, derivedID string) bool {
 	a, ok := h.svc.Agent(id)
-	if !ok || a.Role != agent.RoleWorker {
+	return ok && a.Role == agent.RoleWorker && a.ArchivedAt == nil &&
+		(a.SourceTemplateRef == templateID || (a.SourceTemplateRef == "" && id == derivedID))
+}
+
+func (h *Handler) queueStartupTemplatePublication(id, templateID, derivedID string) {
+	if !h.isStartupTemplateWorker(id, templateID, derivedID) {
 		return
 	}
 	if err := h.queueAgentPublication(id, true); err != nil {

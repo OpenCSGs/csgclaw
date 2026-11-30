@@ -165,8 +165,8 @@ func TestLiteCacheDropsExpiredBalanceOnSameEndpoint(t *testing.T) {
 	if remaining := time.Until(expires); remaining <= 0 || remaining > liteUsageTTL {
 		t.Fatalf("unexpected Lite cache duration %v", remaining)
 	}
-	if got := cache.LookupCSGHubLite(t.Context(), server.URL, false); got != nil {
-		t.Fatal("Lite returned the expired account balance during refresh")
+	if got := cache.LookupCSGHubLite(t.Context(), server.URL, false); got == nil || got.Remaining == nil || *got.Remaining != 7 {
+		t.Fatalf("Lite did not return the refreshed balance on expiration: %+v", got)
 	}
 	assertBalance(7)
 }

@@ -135,3 +135,31 @@ func TestChangingToOnceKeepsOmittedCutoffAndSupportsClear(t *testing.T) {
 		t.Fatalf("update with null cutoff = %+v, %v", got, err)
 	}
 }
+
+func TestIntervalTimeZoneValidationAndLegacyEdit(t *testing.T) {
+	now := time.Now()
+	svc := newTestService(t, now)
+	input := CreateInput{
+		Title: "Report", AgentID: "u-worker", Prompt: "Generate report",
+		Recurrence: RecurrenceInterval, FirstRunAt: now.Add(time.Hour), Enabled: true,
+		ScheduleDetail: &ScheduleDetail{IntervalMinutes: 60, TimeZone: "Unknown/Zone"},
+	}
+	if _, err := svc.Create(input); err == nil {
+		t.Fatal("accepted a new interval task with an invalid time zone")
+	}
+	input.ScheduleDetail.TimeZone = "UTC"
+	task, err := svc.Create(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	detail := &ScheduleDetail{IntervalMinutes: 60, TimeZone: "Unknown/Zone"}
+	if _, err := svc.Update(UpdateInput{ID: task.ID, ScheduleDetail: detail}); err == nil {
+		t.Fatal("accepted an explicitly invalid time zone on update")
+	}
+	svc.state.Tasks[0].ScheduleDetail = detail
+	title := "Updated legacy task"
+	got, err := svc.Update(UpdateInput{ID: task.ID, Title: &title})
+	if err != nil || got.ScheduleDetail == nil || got.ScheduleDetail.TimeZone != "" {
+		t.Fatalf("legacy update = %+v, %v", got, err)
+	}
+}

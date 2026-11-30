@@ -131,10 +131,10 @@ func (h *Handler) handleParticipants(w http.ResponseWriter, r *http.Request) {
 				writeAgentSessionError(w, 502, "relay_publish_failed", "participant created; automatic publication could not be queued: "+err.Error(), nil)
 				return
 			}
-		} else if templateID, _, participantID := startupTemplatePublication(); participantID != "" &&
+		} else if templateID, derivedID, participantID := startupTemplatePublication(); participantID != "" &&
 			created.ID == participantID && req.ReconcilesBinding() &&
 			req.AgentBinding.Agent != nil && req.AgentBinding.Agent.FromTemplate == templateID {
-			h.queueStartupTemplatePublication(created.AgentID)
+			h.queueStartupTemplatePublication(created.AgentID, templateID, derivedID)
 		}
 		writeJSON(w, status, presented)
 	default:

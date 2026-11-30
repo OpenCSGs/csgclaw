@@ -95,9 +95,38 @@ describe("schedule rules", () => {
     })!;
     const edited = { ...draftScheduleFromTask(task), startsDate: "2026-12-09" };
     const { startsAt } = scheduleDraftBounds(edited, task);
-    expect(nextRunISOFromDraft(edited, new Date("2026-12-08T10:00:00Z"), startsAt, new Date(task.next_run_at))).toBe(
+    expect(nextRunISOFromDraft(edited, new Date("2026-12-08T10:00:00Z"), startsAt, task)).toBe(
       "2026-12-21T09:00:00.000Z",
     );
+  });
+
+  it("preserves an hourly interval phase when moving the effective start", () => {
+    const task = normalizeScheduledTask({
+      id: "schedule-1",
+      recurrence: "interval",
+      next_run_at: "2026-12-08T13:30:00Z",
+      schedule_detail: { interval_minutes: 60, time_zone: "UTC" },
+    })!;
+    const draft = { ...draftScheduleFromTask(task), startsDate: "2026-12-09" };
+    const { startsAt } = scheduleDraftBounds(draft, task);
+    const now = new Date("2026-12-08T12:42:00Z");
+    expect(nextRunISOFromDraft(draft, now, startsAt, task)).toBe("2026-12-09T00:30:00.000Z");
+    expect(nextRunISOFromDraft({ ...draft, intervalValue: 2 }, now, startsAt, task)).toBe(startsAt);
+  });
+
+  it("opens an interval task with a legacy invalid time zone", () => {
+    const task = normalizeScheduledTask({
+      id: "schedule-1",
+      recurrence: "interval",
+      next_run_at: "2026-12-08T13:30:00Z",
+      starts_at: "2026-12-08T00:00:00Z",
+      schedule_detail: { interval_minutes: 60, time_zone: "Unknown/Zone" },
+    })!;
+    expect(task.schedule?.time_zone).toBeUndefined();
+    expect(draftScheduleFromTask(task).startsDate).toMatch(/^2026-12-0[78]$/);
+    expect(() =>
+      draftScheduleFromTask({ ...task, schedule: { ...task.schedule!, time_zone: "Unknown/Zone" } }),
+    ).not.toThrow();
   });
 
   it("finds the next leap day across a non-leap century", () => {

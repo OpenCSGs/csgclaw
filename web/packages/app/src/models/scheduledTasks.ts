@@ -245,6 +245,7 @@ export function computeNextRunAt(input: {
   now?: Date;
   startsAt?: Date | null;
   biweeklyAnchor?: Date;
+  intervalAnchor?: Date;
 }): Date | null {
   const now = input.now ?? new Date();
   if (input.recurrence === "once") {
@@ -255,7 +256,13 @@ export function computeNextRunAt(input: {
   if (input.recurrence === "interval") {
     const minutes = input.schedule.interval_minutes;
     if (!Number.isInteger(minutes) || minutes < 1 || minutes > MAX_SCHEDULED_TASK_INTERVAL_MINUTES) return null;
-    return new Date(Math.max(startsAt, now.getTime() + minutes * 60_000));
+    const step = minutes * 60_000;
+    const anchor = input.intervalAnchor?.getTime();
+    if (anchor !== undefined && Number.isFinite(anchor)) {
+      const firstPossible = Math.max(startsAt, now.getTime() + 1);
+      return new Date(anchor + Math.max(0, Math.ceil((firstPossible - anchor) / step)) * step);
+    }
+    return new Date(Math.max(startsAt, now.getTime() + step));
   }
   const { hour, minute } = parseClock(input.clock ?? "");
   if (hour === null || minute === null) return null;
@@ -300,9 +307,20 @@ function mondayOfWeek(wall: Date): number {
   return Date.UTC(wall.getUTCFullYear(), wall.getUTCMonth(), wall.getUTCDate() - ((wall.getUTCDay() + 6) % 7));
 }
 
+export function usableScheduleTimeZone(timeZone?: string): string | undefined {
+  if (!timeZone || timeZone === "Local") return timeZone;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone });
+    return timeZone;
+  } catch (error) {
+    if (error instanceof RangeError) return undefined;
+    throw error;
+  }
+}
+
 function scheduleDateTimeFormatter(timeZone?: string): Intl.DateTimeFormat {
   return new Intl.DateTimeFormat("en-US", {
-    timeZone: timeZone === "Local" ? undefined : timeZone,
+    timeZone: timeZone === "Local" ? undefined : usableScheduleTimeZone(timeZone),
     calendar: "iso8601",
     numberingSystem: "latn",
     year: "numeric",
@@ -356,12 +374,13 @@ export function normalizeScheduleDetail(value: unknown): ScheduledTaskScheduleDe
   const monthDays = numberList(item.month_days ?? item.monthDays, 1, 31);
   const month = numberValue(item.month, 1, 12);
   const day = numberValue(item.day, 1, 31);
+  const timeZone = usableScheduleTimeZone(text(item.time_zone));
   return {
     interval_minutes:
       numberValue(item.interval_minutes ?? item.intervalMinutes, 1, MAX_SCHEDULED_TASK_INTERVAL_MINUTES) ||
       empty.interval_minutes,
     ...(text(item.clock) ? { clock: text(item.clock) } : {}),
-    ...(text(item.time_zone) ? { time_zone: text(item.time_zone) } : {}),
+    ...(timeZone ? { time_zone: timeZone } : {}),
     weekdays,
     month_days: monthDays,
     month: month ?? 0,

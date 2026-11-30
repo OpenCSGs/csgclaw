@@ -1103,7 +1103,15 @@ func newAgentSessionTestHandler(
 	t.Helper()
 	root := t.TempDir()
 	agentPath := filepath.Join(root, "agents.json")
-	data, err := json.Marshal(map[string]any{"agents": agents})
+	type persistedFixture struct {
+		agent.Agent
+		SourceTemplateRef string `json:"source_template_ref,omitempty"`
+	}
+	records := make([]persistedFixture, 0, len(agents))
+	for _, worker := range agents {
+		records = append(records, persistedFixture{Agent: worker, SourceTemplateRef: worker.SourceTemplateRef})
+	}
+	data, err := json.Marshal(map[string]any{"agents": records})
 	if err != nil {
 		t.Fatal(err)
 	}
