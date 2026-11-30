@@ -18,7 +18,7 @@ func TestSyncCatalog(t *testing.T) {
 	}
 	t.Logf("first release: %v", time.Since(start))
 	items, err := local.List(root)
-	if err != nil || len(items) != 10 {
+	if err != nil || len(items) != len(Names()) {
 		t.Fatalf("catalog count=%d err=%v", len(items), err)
 	}
 	records, err := installstate.Read(root)
