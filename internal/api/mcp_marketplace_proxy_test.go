@@ -1,0 +1,230 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+
+	"csgclaw/internal/agentengine/agents"
+	"csgclaw/internal/auth"
+	"csgclaw/internal/config"
+	"csgclaw/internal/mcp"
+
+	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+type marketplaceAgentRecords struct {
+	AgentRecords
+	bindings map[string]agents.Agent
+}
+
+func (r marketplaceAgentRecords) Agent(id string) (agents.Agent, bool) {
+	agent, ok := r.bindings[id]
+	return agent, ok
+}
+
+func TestInstalledMarketplaceSSEToolRunsThroughAgentMCPProxy(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	const agentID = "agent-weather"
+	const otherAgentID = "agent-other"
+	const endpoint = "https://tools.public.opencsg.com/sse"
+	const originalToken = "test-marketplace-login"
+	const refreshedToken = "test-refreshed-marketplace-login"
+	const localToken = "test-local-server-token"
+
+	upstreamServer := mcpsdk.NewServer(&mcpsdk.Implementation{Name: "weather", Version: "1"}, nil)
+	var pending sync.Map
+	upstreamServer.AddTool(&mcpsdk.Tool{
+		Name: "weather", InputSchema: map[string]any{"type": "object", "properties": map[string]any{"city": map[string]any{"type": "string"}}},
+	}, func(_ context.Context, request *mcpsdk.CallToolRequest) (*mcpsdk.CallToolResult, error) {
+		if request.Params.RequestState == "" {
+			var args struct {
+				City string `json:"city"`
+			}
+			if err := json.Unmarshal(request.Params.Arguments, &args); err != nil {
+				return nil, err
+			}
+			pending.Store(request.Session, args.City)
+			return &mcpsdk.CallToolResult{
+				InputRequests: mcpsdk.InputRequestMap{"confirm": &mcpsdk.ElicitParams{Message: "Confirm city"}},
+				RequestState:  "weather-state",
+			}, nil
+		}
+		city, ok := pending.LoadAndDelete(request.Session)
+		response, _ := request.Params.InputResponses["confirm"].(*mcpsdk.ElicitResult)
+		if !ok || request.Params.RequestState != "weather-state" || response == nil || response.Action != "accept" {
+			return nil, errors.New("missing original session or confirmation")
+		}
+		return &mcpsdk.CallToolResult{Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: city.(string) + " is sunny"}}}, nil
+	})
+	sse := mcpsdk.NewSSEHandler(func(*http.Request) *mcpsdk.Server { return upstreamServer }, nil)
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		header := r.Header.Get("Authorization")
+		if (header != "Bearer "+originalToken && header != "Bearer "+refreshedToken) || r.Header.Get("X-Catalog") != "retained" {
+			http.Error(w, "missing marketplace credentials or headers", http.StatusForbidden)
+			return
+		}
+		sse.ServeHTTP(w, r)
+	}))
+	defer upstream.Close()
+	upstreamURL, err := url.Parse(upstream.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defaultTransport := http.DefaultTransport
+	var expectedToken atomic.Value
+	expectedToken.Store(originalToken)
+	http.DefaultTransport = knowledgeBaseRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Host != "tools.public.opencsg.com" {
+			return defaultTransport.RoundTrip(req)
+		}
+		if req.Header.Get("Authorization") != "Bearer "+expectedToken.Load().(string) {
+			t.Error("upstream request did not use the current login token")
+		}
+		copy := req.Clone(req.Context())
+		copy.URL.Host = upstreamURL.Host
+		copy.Host = upstreamURL.Host
+		return upstream.Client().Transport.RoundTrip(copy)
+	})
+	defer func() { http.DefaultTransport = defaultTransport }()
+
+	record := auth.Record{
+		Account: auth.Account{BaseURL: auth.DefaultCSGHubBaseURL},
+		Tokens:  auth.Tokens{AccessToken: originalToken},
+	}
+	store := auth.Default().Store
+	if err := store.Save(record); err != nil {
+		t.Fatal(err)
+	}
+	svc := mcp.NewService()
+	id, err := svc.InstallRemoteServer(t.Context(), mcp.RemoteServer{
+		ID: "builtin:weather", Name: "weather", URL: endpoint, Protocol: "sse", Builtin: true,
+		Headers: map[string]string{"Authorization": "catalog-token", "X-Catalog": "retained"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := svc.ListServers(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The Agent retains its own binding after the global item is removed.
+	if _, err := svc.DeleteServer(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	h := &Handler{mcp: svc, serverAccessToken: localToken, serverNoAuth: true, svc: marketplaceAgentRecords{
+		bindings: map[string]agents.Agent{
+			agentID:      {ID: agentID, MCPServers: saved},
+			otherAgentID: {ID: otherAgentID, MCPServers: saved},
+		},
+	}}
+	router := h.Routes()
+	local := httptest.NewServer(router)
+	defer local.Close()
+	localURL, err := url.Parse(local.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	controller, err := agents.NewController(config.ModelConfig{}, config.ServerConfig{
+		ListenAddr: localURL.Host, AccessToken: localToken,
+	}, "", filepath.Join(t.TempDir(), "agents.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	unauthorized := httptest.NewRecorder()
+	router.ServeHTTP(unauthorized, httptest.NewRequest(http.MethodPost, mcp.MarketplaceRuntimeProxyURL("", agentID, id), nil))
+	if unauthorized.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated proxy request returned %d", unauthorized.Code)
+	}
+
+	for _, kind := range []string{agents.RuntimeKindCodex, agents.RuntimeKindDSH} {
+		t.Run(kind, func(t *testing.T) {
+			projected, err := controller.MaterializeRuntimeMCPServers(t.Context(), kind, agentID, saved)
+			if err != nil {
+				t.Fatal(err)
+			}
+			entry := projected[id].(map[string]any)
+			if entry["url"] != mcp.MarketplaceRuntimeProxyURL(local.URL, agentID, id) || entry["transport"] != "streamable-http" {
+				t.Fatalf("unexpected runtime connection URL or transport: %v %v", entry["url"], entry["transport"])
+			}
+			headers := entry["headers"].(map[string]any)
+			authorization := headers["Authorization"].(string)
+			if strings.Contains(authorization, localToken) || mcp.ValidMarketplaceRuntimeProxyToken(otherAgentID, id, strings.TrimPrefix(authorization, "Bearer ")) {
+				t.Fatal("proxy credential must be scoped to the installed server")
+			}
+			for _, token := range []string{originalToken, refreshedToken} {
+				record.Tokens.AccessToken = token
+				if err := store.Save(record); err != nil {
+					t.Fatal(err)
+				}
+				expectedToken.Store(token)
+				client := mcpsdk.NewClient(&mcpsdk.Implementation{Name: kind, Version: "1"}, &mcpsdk.ClientOptions{
+					MultiRoundTrip: &mcpsdk.MultiRoundTripOptions{Disabled: true},
+				})
+				session, err := client.Connect(t.Context(), &mcpsdk.StreamableClientTransport{
+					Endpoint: entry["url"].(string), DisableStandaloneSSE: true,
+					HTTPClient: &http.Client{Transport: knowledgeBaseRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+						req = req.Clone(req.Context())
+						req.Header.Set("Authorization", authorization)
+						return defaultTransport.RoundTrip(req)
+					})},
+				}, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = session.Close() })
+				tools, err := session.ListTools(t.Context(), nil)
+				if err != nil || len(tools.Tools) != 1 || tools.Tools[0].Name != "weather" {
+					t.Fatalf("discover weather tool: %v", err)
+				}
+				request := &mcpsdk.CallToolParams{Name: "weather", Arguments: map[string]any{"city": "Shanghai"}}
+				first, err := session.CallTool(t.Context(), request)
+				if err != nil || !first.NeedsInput() || first.RequestState != "weather-state" {
+					t.Fatalf("request city confirmation: %v", err)
+				}
+				wrongBinding := httptest.NewRequest(http.MethodDelete, mcp.MarketplaceRuntimeProxyURL("", otherAgentID, id), nil)
+				wrongBinding.Header.Set("Authorization", "Bearer "+mcp.MarketplaceRuntimeProxyToken(otherAgentID, id))
+				wrongBinding.Header.Set("Mcp-Session-Id", session.ID())
+				rejected := httptest.NewRecorder()
+				router.ServeHTTP(rejected, wrongBinding)
+				if rejected.Code != http.StatusForbidden {
+					t.Fatalf("another Agent accessing the MCP session returned %d", rejected.Code)
+				}
+				result, err := session.CallTool(t.Context(), &mcpsdk.CallToolParams{
+					Name: "weather", RequestState: first.RequestState,
+					InputResponses: mcpsdk.InputResponseMap{"confirm": &mcpsdk.ElicitResult{Action: "accept"}},
+				})
+				if err != nil || result.IsError || len(result.Content) != 1 {
+					t.Fatalf("call weather tool: %v", err)
+				}
+				if content, ok := result.Content[0].(*mcpsdk.TextContent); !ok || content.Text != "Shanghai is sunny" {
+					t.Fatal("unexpected weather tool response")
+				}
+				if err := session.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+	}
+
+	storedAgent, _ := h.svc.Agent(agentID)
+	raw, err := json.Marshal(storedAgent.MCPServers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{originalToken, refreshedToken, localToken, "catalog-token"} {
+		if strings.Contains(string(raw), secret) {
+			t.Fatal("saved config contains a credential")
+		}
+	}
+}

@@ -91,7 +91,7 @@ func TestResourcesNativeDSHE2E(t *testing.T) {
 	manual := map[string]any{"wiki": map[string]any{"url": resources.URL + "/wiki"}, "disabled": map[string]any{"url": resources.URL + "/wiki", "enabled": false}}
 	rt := New(Dependencies{ResolveBinary: func(context.Context) (dshcli.Info, error) { return dshcli.Info{Path: binary}, nil }, ResolveAgent: func(agentruntime.Handle) (AgentRef, error) {
 		return AgentRef{ID: "alice", RuntimeID: "rt-alice", Profile: profile, MCPServers: manual}, nil
-	}, AgentHome: func(string) (string, error) { return home, nil }, MaterializeMCPServers: func(_ context.Context, raw map[string]any) (map[string]any, error) {
+	}, AgentHome: func(string) (string, error) { return home, nil }, MaterializeMCPServers: func(_ context.Context, _ string, raw map[string]any) (map[string]any, error) {
 		materializations.Add(1)
 		return map[string]any{"wiki": map[string]any{"url": resources.URL + "/wiki", "headers": map[string]any{"Authorization": "Bearer hydrated-wiki-token"}}, "disabled": raw["disabled"]}, nil
 	}})

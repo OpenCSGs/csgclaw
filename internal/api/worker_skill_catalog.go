@@ -30,7 +30,7 @@ func loggedInSkillSite() (skillSite, error) {
 	if !ok || !status.Authenticated {
 		return skillSite{}, remote.ErrAgenticHubSignInRequired
 	}
-	env := openCSGEnvironmentFromStatus(status)
+	env := auth.EnvironmentFromStatus(status)
 	base := strings.TrimRight(status.BaseURL, "/")
 	if base == "" {
 		base = env.CSGHubBaseURL

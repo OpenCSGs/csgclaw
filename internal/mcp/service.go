@@ -95,7 +95,11 @@ func (s *Service) CreateServer(ctx context.Context, name string, config map[stri
 // InstallRemoteServer retains the local identity and display name on reinstall.
 // Marketplace identity, when available, survives upstream and local renames.
 func (s *Service) InstallRemoteServer(ctx context.Context, server RemoteServer) (string, error) {
-	name, config, err := normalizeServerInput(server.Name, server.Config())
+	installConfig, err := server.installConfig()
+	if err != nil {
+		return "", fmt.Errorf("%w: %v", ErrRemoteServerInstallFailed, err)
+	}
+	name, config, err := normalizeServerInput(server.Name, installConfig)
 	if err != nil {
 		return "", err
 	}

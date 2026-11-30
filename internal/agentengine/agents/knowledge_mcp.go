@@ -2,15 +2,17 @@ package agents
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"csgclaw/internal/knowledgebase"
+	"csgclaw/internal/mcp"
 	"csgclaw/internal/mcpschema"
 	"csgclaw/internal/opencsgmcp"
 	"csgclaw/internal/utils"
 )
 
-func (s *Controller) materializeRuntimeMCPServers(ctx context.Context, runtimeKind string, servers map[string]any) (map[string]any, error) {
+func (s *Controller) materializeRuntimeMCPServers(ctx context.Context, runtimeKind, agentID string, servers map[string]any) (map[string]any, error) {
 	if servers == nil {
 		return cloneMCPServers(servers), nil
 	}
@@ -29,6 +31,23 @@ func (s *Controller) materializeRuntimeMCPServers(ctx context.Context, runtimeKi
 	)
 	if err != nil {
 		return nil, err
+	}
+	proxyURL := s.mcpProxyBaseURL(runtimeKind)
+	for name, raw := range prepared {
+		entry, ok := raw.(map[string]any)
+		if !ok || !mcp.UsesMarketplaceLogin(entry) {
+			continue
+		}
+		if proxyURL == "" {
+			return nil, fmt.Errorf("materialize marketplace MCP %q: CSGClaw proxy URL is unavailable", name)
+		}
+		entry["url"] = mcp.MarketplaceRuntimeProxyURL(proxyURL, agentID, name)
+		entry["transport"] = "streamable-http"
+		entry["headers"] = map[string]any{"Authorization": "Bearer " + mcp.MarketplaceRuntimeProxyToken(agentID, name)}
+		delete(entry, "bearer_token_env_var")
+		delete(entry, "env_http_headers")
+		delete(entry, "http_headers")
+		delete(entry, mcp.ManagedMetaKey)
 	}
 	for name, raw := range servers {
 		if entry, ok := raw.(map[string]any); ok && !mcpschema.ServerEnabled(entry) {
@@ -74,6 +93,6 @@ func (s *Controller) mcpProxyBaseURL(runtimeKind string) string {
 // runtime-only connections. Runtime adapters use this when rebuilding a live
 // session from the persisted Agent, whose MCP configuration intentionally does
 // not contain credentials.
-func (s *Controller) MaterializeRuntimeMCPServers(ctx context.Context, runtimeKind string, servers map[string]any) (map[string]any, error) {
-	return s.materializeRuntimeMCPServers(ctx, runtimeKind, servers)
+func (s *Controller) MaterializeRuntimeMCPServers(ctx context.Context, runtimeKind, agentID string, servers map[string]any) (map[string]any, error) {
+	return s.materializeRuntimeMCPServers(ctx, runtimeKind, agentID, servers)
 }

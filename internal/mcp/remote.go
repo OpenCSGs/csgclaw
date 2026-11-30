@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"csgclaw/internal/auth"
 	"csgclaw/internal/mcpschema"
 	"csgclaw/internal/opencsgmcp"
 )
@@ -92,18 +93,7 @@ func (s RemoteServer) Config() map[string]any {
 		meta["type"] = opencsgmcp.GatewayMCPType
 		meta["auth_type"] = opencsgmcp.CSGHubAuthType
 		config["transport"] = "streamable-http"
-	} else if s.Builtin {
-		meta := config[ManagedMetaKey].(map[string]any)[ManagedMetaNamespace].(map[string]any)
-		meta["auth_type"] = opencsgmcp.CSGHubAuthType
-	}
-	if s.OpenCSGGateway || s.Builtin {
-		if headers, ok := config["headers"].(map[string]any); ok {
-			for name := range headers {
-				if strings.EqualFold(name, "Authorization") {
-					delete(headers, name)
-				}
-			}
-		}
+		removeProbeAuthorization(config)
 	}
 	if description := strings.TrimSpace(s.Description); description != "" {
 		config["description"] = description
@@ -114,7 +104,25 @@ func (s RemoteServer) Config() map[string]any {
 	return config
 }
 
-func usesMarketplaceLogin(config map[string]any) bool {
+func (s RemoteServer) installConfig() (map[string]any, error) {
+	config := s.Config()
+	if !s.Builtin || s.OpenCSGGateway {
+		return config, nil
+	}
+	record, _, err := loadMarketplaceLogin()
+	if err != nil {
+		return nil, err
+	}
+	if validateMarketplaceLoginEndpoint(s.URL, auth.EnvironmentFromStatus(record.Status()).OpenCSGBaseURL) == nil {
+		meta := config[ManagedMetaKey].(map[string]any)[ManagedMetaNamespace].(map[string]any)
+		meta["auth_type"] = opencsgmcp.CSGHubAuthType
+		removeProbeAuthorization(config)
+	}
+	return config, nil
+}
+
+// UsesMarketplaceLogin reports whether a remote MCP uses the current OpenCSG login.
+func UsesMarketplaceLogin(config map[string]any) bool {
 	meta, _ := config[ManagedMetaKey].(map[string]any)
 	entry, _ := meta[ManagedMetaNamespace].(map[string]any)
 	return entry["type"] == RemoteHubMCPType && entry["auth_type"] == opencsgmcp.CSGHubAuthType && IsRemoteHubServer(config)

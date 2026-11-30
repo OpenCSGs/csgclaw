@@ -2622,7 +2622,7 @@ func TestRuntimeCreateMaterializesPersistedMCPServersForSession(t *testing.T) {
 				}},
 			}, nil
 		},
-		MaterializeMCPServers: func(_ context.Context, servers map[string]any) (map[string]any, error) {
+		MaterializeMCPServers: func(_ context.Context, _ string, servers map[string]any) (map[string]any, error) {
 			return map[string]any{"file-parser": map[string]any{
 				"url":     "http://127.0.0.1:18080/api/v1/opencsg-mcp-gateway/mcp",
 				"headers": map[string]any{"Authorization": "Bearer internal-test-token"},

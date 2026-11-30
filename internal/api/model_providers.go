@@ -105,7 +105,7 @@ func (h *Handler) addModelProviderUsage(ctx context.Context, summary *agent.Mode
 		}
 		site := status.BaseURL
 		if site == "" {
-			site = openCSGEnvironmentFromStatus(status).CSGHubBaseURL
+			site = auth.EnvironmentFromStatus(status).CSGHubBaseURL
 		}
 		usage = h.modelProviderUsage.LookupOpenCSG(ctx, site, status.UserUUID, record.Tokens.AccessToken, wait)
 	case agent.ModelProviderIDCSGHubLite:

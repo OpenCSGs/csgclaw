@@ -49,15 +49,20 @@ func TestInstallBuiltinRemoteServerUsesLoginForReturnedEndpoint(t *testing.T) {
 	}
 	config := servers[id].(map[string]any)
 	headers, _ := config["headers"].(map[string]any)
-	if !usesMarketplaceLogin(config) || headers["Authorization"] != nil || headers["authorization"] != nil {
+	if !UsesMarketplaceLogin(config) || headers["Authorization"] != nil || headers["authorization"] != nil {
 		t.Fatal("installed config must retain the authentication reference without a login or catalog authorization header")
 	}
-	server.URL = "https://time-tools.public.opencsg.com.example.org/sse"
-	if _, err := svc.InstallRemoteServer(t.Context(), server); !errors.Is(err, ErrRemoteServerInstallFailed) || probes != 1 {
-		t.Fatal("install probed an endpoint outside the login environment")
+	untrusted := cloneMap(config)
+	untrusted["url"] = "https://time-tools.public.opencsg.com.example.org/sse"
+	if _, err := svc.ProbeServer(t.Context(), id, untrusted); err == nil || probes != 1 {
+		t.Fatal("an existing login binding probed an endpoint outside the login environment")
 	}
 	server.Builtin = false
-	if usesMarketplaceLogin(server.Config()) {
+	unmarked, err := server.installConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if UsesMarketplaceLogin(unmarked) {
 		t.Fatal("a builtin ID prefix must not opt a server in to login authentication")
 	}
 }

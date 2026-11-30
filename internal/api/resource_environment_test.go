@@ -146,7 +146,7 @@ func TestOpenCSGEnvironmentFromStatusRecoversLegacyLoginSite(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			env := openCSGEnvironmentFromStatus(test.status)
+			env := auth.EnvironmentFromStatus(test.status)
 			if env.OpenCSGBaseURL != test.wantSite || env.CSGHubBaseURL != test.wantHubAPI {
 				t.Fatalf("environment = %+v, want site %q and Hub API %q", env, test.wantSite, test.wantHubAPI)
 			}

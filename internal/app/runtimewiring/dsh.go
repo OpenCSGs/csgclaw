@@ -23,8 +23,8 @@ func WithDSHRuntime() agent.ControllerOption {
 			ResolveBinary: func(ctx context.Context) (dshcli.Info, error) {
 				return (dshcli.Provider{}).Resolve(ctx)
 			},
-			MaterializeMCPServers: func(ctx context.Context, servers map[string]any) (map[string]any, error) {
-				return s.MaterializeRuntimeMCPServers(ctx, agent.RuntimeKindDSH, servers)
+			MaterializeMCPServers: func(ctx context.Context, agentID string, servers map[string]any) (map[string]any, error) {
+				return s.MaterializeRuntimeMCPServers(ctx, agent.RuntimeKindDSH, agentID, servers)
 			},
 			ResolveAgent: func(h agentruntime.Handle) (runtimedsh.AgentRef, error) {
 				got, err := host.ResolveAgent(h)

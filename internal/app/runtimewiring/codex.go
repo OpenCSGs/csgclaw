@@ -40,8 +40,8 @@ func WithCodexRuntime() agent.ControllerOption {
 			ResolveRoomProfile:  s.TaskRuntimeProfile,
 			DisableNativeMemory: true,
 			BinaryProvider:      codexcli.Provider{},
-			MaterializeMCPServers: func(ctx context.Context, servers map[string]any) (map[string]any, error) {
-				return s.MaterializeRuntimeMCPServers(ctx, agent.RuntimeKindCodex, servers)
+			MaterializeMCPServers: func(ctx context.Context, agentID string, servers map[string]any) (map[string]any, error) {
+				return s.MaterializeRuntimeMCPServers(ctx, agent.RuntimeKindCodex, agentID, servers)
 			},
 			ResolveAgent: func(h agentruntime.Handle) (runtimecodex.AgentRef, error) {
 				got, err := host.ResolveAgent(h)

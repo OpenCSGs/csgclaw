@@ -75,24 +75,14 @@ func (s *Service) ProbeServer(ctx context.Context, name string, config map[strin
 		config["url"] = baseURL + opencsgmcp.GatewayPath
 		config["transport"] = "streamable-http"
 		accessToken = connection.CSGHubAccessToken
-	} else if usesMarketplaceLogin(config) {
+	} else if UsesMarketplaceLogin(config) {
 		accessToken, err = marketplaceLoginToken(stringField(config, "url"))
 		if err != nil {
 			return ProbeResult{}, err
 		}
 	}
 	if accessToken != "" {
-		headers, _ := config["headers"].(map[string]any)
-		if headers == nil {
-			headers = map[string]any{}
-		}
-		for key := range headers {
-			if strings.EqualFold(strings.TrimSpace(key), "Authorization") {
-				delete(headers, key)
-			}
-		}
-		headers["Authorization"] = "Bearer " + accessToken
-		config["headers"] = headers
+		setProbeBearerToken(config, accessToken)
 	}
 	result, err := s.serverProber().Probe(ctx, name, config)
 	if err != nil && accessToken != "" && strings.Contains(err.Error(), accessToken) {
@@ -101,29 +91,63 @@ func (s *Service) ProbeServer(ctx context.Context, name string, config map[strin
 	return result, err
 }
 
-func marketplaceLoginToken(endpoint string) (string, error) {
+func removeProbeAuthorization(config map[string]any) map[string]any {
+	headers, _ := config["headers"].(map[string]any)
+	for key := range headers {
+		if strings.EqualFold(strings.TrimSpace(key), "Authorization") {
+			delete(headers, key)
+		}
+	}
+	return headers
+}
+
+func setProbeBearerToken(config map[string]any, accessToken string) {
+	headers := removeProbeAuthorization(config)
+	if headers == nil {
+		headers = map[string]any{}
+	}
+	headers["Authorization"] = "Bearer " + accessToken
+	config["headers"] = headers
+}
+
+func loadMarketplaceLogin() (auth.Record, bool, error) {
 	record, found, err := auth.Default().Store.Load()
 	if err != nil {
-		return "", fmt.Errorf("read OpenCSG authentication: %w", err)
+		return auth.Record{}, false, fmt.Errorf("read OpenCSG authentication: %w", err)
+	}
+	return record, found, nil
+}
+
+func marketplaceLoginToken(endpoint string) (string, error) {
+	record, found, err := loadMarketplaceLogin()
+	if err != nil {
+		return "", err
 	}
 	status := record.Status()
 	if !found || !status.Authenticated {
 		return "", knowledgebase.ErrAuthenticationRequired
 	}
+	if err := validateMarketplaceLoginEndpoint(endpoint, auth.EnvironmentFromStatus(status).OpenCSGBaseURL); err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(record.Tokens.AccessToken), nil
+}
+
+func validateMarketplaceLoginEndpoint(endpoint, siteURL string) error {
 	target, err := url.Parse(endpoint)
 	if err != nil || target.Scheme != "https" || target.User != nil || (target.Port() != "" && target.Port() != "443") {
-		return "", errors.New("OpenCSG marketplace login requires an HTTPS endpoint")
+		return errors.New("OpenCSG marketplace login requires an HTTPS endpoint")
 	}
-	environment, err := url.Parse(status.OpenCSGBaseURL)
+	environment, err := url.Parse(siteURL)
 	if err != nil || environment.Scheme != "https" || environment.Hostname() == "" || environment.User != nil || (environment.Port() != "" && environment.Port() != "443") {
-		return "", errors.New("OpenCSG login environment is unavailable")
+		return errors.New("OpenCSG login environment is unavailable")
 	}
 	host := strings.ToLower(target.Hostname())
 	base := strings.ToLower(environment.Hostname())
 	if host != base && !strings.HasSuffix(host, ".public."+base) {
-		return "", errors.New("MCP endpoint does not match the current OpenCSG login environment")
+		return errors.New("MCP endpoint does not match the current OpenCSG login environment")
 	}
-	return strings.TrimSpace(record.Tokens.AccessToken), nil
+	return nil
 }
 
 func (s *Service) serverProber() ServerProber {
@@ -138,7 +162,7 @@ type defaultServerProber struct{}
 func (defaultServerProber) Probe(ctx context.Context, name string, config map[string]any) (ProbeResult, error) {
 	startedAt := time.Now()
 	var checkRedirect func(*http.Request, []*http.Request) error
-	if opencsgmcp.IsGatewayServer(config) || usesMarketplaceLogin(config) {
+	if opencsgmcp.IsGatewayServer(config) || UsesMarketplaceLogin(config) {
 		checkRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	}
 	transport, err := probeTransportWithRedirectPolicy(config, checkRedirect)
@@ -314,6 +338,7 @@ func probeHTTPClient(config map[string]any, endpoint string, checkRedirect func(
 		headers:       headers,
 		allowedScheme: strings.ToLower(parsed.Scheme),
 		allowedHost:   strings.ToLower(parsed.Host),
+		lockOrigin:    UsesMarketplaceLogin(config),
 	}}
 }
 
@@ -322,12 +347,17 @@ type probeHeaderTransport struct {
 	headers       http.Header
 	allowedScheme string
 	allowedHost   string
+	lockOrigin    bool
 }
 
 func (t probeHeaderTransport) RoundTrip(request *http.Request) (*http.Response, error) {
 	cloned := request.Clone(request.Context())
 	cloned.Header = request.Header.Clone()
-	if strings.EqualFold(request.URL.Scheme, t.allowedScheme) && strings.EqualFold(request.URL.Host, t.allowedHost) {
+	sameOrigin := strings.EqualFold(request.URL.Scheme, t.allowedScheme) && strings.EqualFold(request.URL.Host, t.allowedHost)
+	if t.lockOrigin && !sameOrigin {
+		return nil, errors.New("marketplace MCP requests must stay on the configured origin")
+	}
+	if sameOrigin {
 		for name, values := range t.headers {
 			if reservedProbeHeader(name) {
 				continue
@@ -337,6 +367,11 @@ func (t probeHeaderTransport) RoundTrip(request *http.Request) (*http.Response, 
 				cloned.Header.Add(name, value)
 			}
 		}
+	}
+	if t.lockOrigin && request.Method == http.MethodDelete {
+		ctx, cancel := context.WithTimeout(request.Context(), defaultProbeStartupTimeout)
+		defer cancel()
+		return t.base.RoundTrip(cloned.WithContext(ctx))
 	}
 	return t.base.RoundTrip(cloned)
 }
