@@ -22,12 +22,32 @@
   min-width: 0;
   overflow-x: hidden;
   overflow-y: auto;
-  padding-inline: var(--task-conversation-inline-padding, 0px);
+  scrollbar-gutter: var(--task-conversation-list-scrollbar-gutter, auto);
+  padding-inline: var(--task-conversation-list-inline-padding, var(--task-conversation-inline-padding, 0px));
   flex: 1;
 }
 .list::-webkit-scrollbar {
   width: var(--task-conversation-scrollbar-width, 6px);
 }
+
+.compact .list:not([data-scrollbar-active="true"])::-webkit-scrollbar-thumb {
+  background: var(--task-conversation-scrollbar-thumb, transparent);
+}
+
+.collapsed .list:focus-within {
+  --task-conversation-scrollbar-thumb: color-mix(in srgb, var(--muted) 55%, transparent);
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  .compact .list:not([data-scrollbar-active="true"]) {
+    scrollbar-color: var(--task-conversation-scrollbar-thumb, transparent) transparent;
+  }
+
+  .collapsed .list:focus-within {
+    --task-conversation-scrollbar-thumb: var(--muted);
+  }
+}
+
 .row {
   position: relative;
   display: flex;
@@ -159,12 +179,13 @@
 }
 .compact .open {
   min-height: 42px;
-  padding: 8px 10px 8px 12px;
+  padding-block: 8px;
+  padding-inline: 12px var(--task-conversation-row-inline-end, 10px);
   gap: 8px;
 }
 .compact .avatar {
   order: 5;
-  width: 26px;
+  width: var(--task-conversation-trailing-width, 26px);
   height: 26px;
 }
 .compact .avatar img {
@@ -192,8 +213,11 @@
   gap: 2px;
 }
 .compact .actions {
+  --action-inline-end: calc(
+    var(--task-conversation-row-inline-end, 10px) + var(--task-conversation-trailing-width, 26px) + 2px
+  );
   position: absolute;
-  right: 38px;
+  right: var(--action-inline-end);
   opacity: 0;
   pointer-events: none;
 }
@@ -269,6 +293,11 @@
   align-items: center;
   gap: 6px;
   margin-inline: var(--task-conversation-inline-padding, 0px);
+  margin-inline-end: var(--task-conversation-search-inline-end, var(--task-conversation-inline-padding, 0px));
+}
+.searchBar:has(.filterTrigger) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--task-conversation-trailing-width, auto);
 }
 .root .searchBar .search {
   min-width: 0;
@@ -280,6 +309,7 @@
 }
 .filterTrigger {
   flex-shrink: 0;
+  justify-self: center;
   position: relative;
 }
 
@@ -504,10 +534,6 @@
   justify-content: center;
 }
 
-.collapsed .list {
-  scrollbar-width: thin;
-}
-
 .collapsed .open {
   justify-content: center;
   padding: 0;
@@ -576,7 +602,7 @@
   right: 6px;
 }
 .compact .row:has(.workingDot) .actions {
-  right: 52px;
+  right: calc(var(--action-inline-end) + 14px);
 }
 .compact .noAvatar:has(.workingDot) .actions {
   right: 20px;
@@ -633,30 +659,8 @@
   flex-direction: column;
   align-items: center;
   gap: calc(var(--rail-pitch, 52px) - 32px);
-  padding: 10px 0 12px 4px;
-  scrollbar-gutter: stable;
-}
-.collapsed .list::-webkit-scrollbar {
-  width: 4px;
-}
-.collapsed .list::-webkit-scrollbar-track,
-.collapsed .list::-webkit-scrollbar-thumb {
-  background: transparent;
-}
-.collapsed .list.pointerOver::-webkit-scrollbar-thumb,
-.collapsed .list:focus-within::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--muted) 55%, transparent);
-  border-radius: 4px;
-}
-@supports not selector(::-webkit-scrollbar) {
-  .collapsed .list {
-    scrollbar-width: thin;
-    scrollbar-color: transparent transparent;
-  }
-  .collapsed .list.pointerOver,
-  .collapsed .list:focus-within {
-    scrollbar-color: var(--muted) transparent;
-  }
+  padding: 10px 0 12px;
+  scrollbar-gutter: stable both-edges;
 }
 .collapsed .row {
   min-height: 32px;
@@ -679,6 +683,15 @@
 .collapsed .active .open {
   border-color: var(--primary);
   background: var(--primary-soft);
+}
+@media (hover: hover) {
+  .collapsed .row:not(.active) .open:hover {
+    border-color: var(--muted);
+  }
+
+  .collapsed .open:hover .avatar {
+    filter: brightness(1.12);
+  }
 }
 .collapsed .open:focus-visible {
   outline: 2px solid var(--primary);

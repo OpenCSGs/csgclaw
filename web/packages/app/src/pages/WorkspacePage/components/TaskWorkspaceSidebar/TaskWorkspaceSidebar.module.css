@@ -1,4 +1,8 @@
 .sidebar {
+  --task-sidebar-inline-padding: 16px;
+  --task-sidebar-trailing-inset: 24px;
+  --task-sidebar-trailing-width: 32px;
+
   position: absolute;
   inset: 0 auto 0 0;
   z-index: 3;
@@ -14,7 +18,7 @@
 
 .sidebar header {
   min-height: 64px;
-  padding: 16px 16px 16px 24px;
+  padding: 16px var(--task-sidebar-trailing-inset) 16px 24px;
   display: flex;
   flex-shrink: 0;
   justify-content: space-between;
@@ -34,9 +38,9 @@
   display: grid;
   place-items: center;
   flex-shrink: 0;
-  width: 32px;
+  width: var(--task-sidebar-trailing-width);
   height: 32px;
-  padding: 6px;
+  padding: 4px;
   border: 0;
   border-radius: var(--radius-md);
   background: transparent;
@@ -48,6 +52,14 @@
   background: var(--panel-soft);
 }
 
+.toggleIcon {
+  color: #2f384c;
+}
+
+:global(:root[data-theme="dark"]) .toggleIcon {
+  color: inherit;
+}
+
 .headerControl:focus-visible,
 .sidebar nav button:focus-visible {
   outline: none;
@@ -57,7 +69,7 @@
 .sidebar nav {
   display: grid;
   flex-shrink: 0;
-  padding: 0 16px 20px;
+  padding: 0 var(--task-sidebar-inline-padding) 20px;
   gap: 2px;
 }
 
@@ -67,7 +79,8 @@
   gap: 10px;
   width: 100%;
   min-height: 42px;
-  padding: 8px 12px;
+  padding-block: 8px;
+  padding-inline: 12px calc(var(--task-sidebar-trailing-inset) - var(--task-sidebar-inline-padding));
   border: 0;
   border-radius: var(--radius-md);
   background: transparent;
@@ -92,11 +105,19 @@
   background: transparent;
 }
 
+.badgeSlot {
+  display: grid;
+  flex: 0 0 var(--task-sidebar-trailing-width);
+  min-width: 0;
+  grid-template-columns: max-content;
+  justify-content: center;
+  margin-inline-start: auto;
+}
+
 .badge {
   display: inline-grid;
   place-items: center;
   min-width: 24px;
-  margin-left: auto;
   padding: 0 7px;
   border: 1px solid var(--line);
   border-radius: 999px;
@@ -105,7 +126,7 @@
 }
 
 .history {
-  --task-conversation-inline-padding: 16px;
+  --task-conversation-inline-padding: var(--task-sidebar-inline-padding);
   --task-conversation-scrollbar-width: 4px;
   min-height: 0;
   display: flex;
@@ -116,11 +137,37 @@
   padding: 10px 0 0;
 }
 
+@media (hover: hover) {
+  .sidebar:hover .history {
+    --task-conversation-scrollbar-thumb: color-mix(in srgb, var(--muted) 55%, transparent);
+  }
+}
+
+.sidebar:not(.collapsed) .history {
+  --task-conversation-list-inline-padding: 10px;
+  --task-conversation-trailing-width: var(--task-sidebar-trailing-width);
+  --task-conversation-search-inline-end: var(--task-sidebar-trailing-inset);
+  --task-conversation-list-scrollbar-gutter: stable;
+  --task-conversation-row-inline-end: calc(
+    var(--task-sidebar-trailing-inset) - var(--task-conversation-list-inline-padding) -
+      var(--task-conversation-scrollbar-width)
+  );
+}
+
 .sidebar footer {
+  --task-sidebar-footer-padding: 8px;
+
   flex-shrink: 0;
   margin-top: auto;
-  padding: 8px;
+  padding: var(--task-sidebar-footer-padding);
   border-top: 1px solid var(--line);
+}
+
+.sidebar:not(.collapsed) footer {
+  --workspace-user-trigger-padding-inline: calc(24px - var(--task-sidebar-footer-padding))
+    calc(var(--task-sidebar-trailing-inset) - var(--task-sidebar-footer-padding));
+  --workspace-user-trigger-gap: 6px;
+  --workspace-user-trigger-trailing-width: var(--task-sidebar-trailing-width);
 }
 
 .collapsed {
@@ -140,10 +187,11 @@
 .collapsed .headerControl {
   width: 44px;
   height: 44px;
+  padding: 6px;
 }
 
 .logoMark,
-.expandIcon {
+.toggleIcon {
   grid-area: 1 / 1;
 }
 
@@ -153,7 +201,7 @@
   justify-content: center;
 }
 
-.expandIcon {
+.collapsed .toggleIcon {
   opacity: 0;
 }
 
@@ -162,8 +210,8 @@
   opacity: 0;
 }
 
-.headerControl:hover .expandIcon,
-.headerControl:focus-visible .expandIcon {
+.collapsed .headerControl:hover .toggleIcon,
+.collapsed .headerControl:focus-visible .toggleIcon {
   opacity: 1;
 }
 
