@@ -12,6 +12,9 @@ import (
 	"strings"
 	"time"
 
+	"csgclaw/internal/knowledgebase"
+	"csgclaw/internal/opencsgmcp"
+
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -58,7 +61,36 @@ func (s *Service) ProbeServer(ctx context.Context, name string, config map[strin
 	if err != nil {
 		return ProbeResult{}, fmt.Errorf("%w: %v", ErrInvalidServerConfig, err)
 	}
-	return s.serverProber().Probe(ctx, name, config)
+	var accessToken string
+	if opencsgmcp.IsGatewayServer(config) {
+		connection, err := knowledgebase.LoadConnection(ctx)
+		if err != nil {
+			return ProbeResult{}, err
+		}
+		baseURL := strings.TrimRight(strings.TrimSpace(connection.AIGatewayBaseURL), "/")
+		if baseURL == "" {
+			return ProbeResult{}, errors.New("OpenCSG MCP Gateway URL is unavailable")
+		}
+		config["url"] = baseURL + opencsgmcp.GatewayPath
+		config["transport"] = "streamable-http"
+		headers, _ := config["headers"].(map[string]any)
+		if headers == nil {
+			headers = map[string]any{}
+		}
+		for key := range headers {
+			if strings.EqualFold(strings.TrimSpace(key), "Authorization") {
+				delete(headers, key)
+			}
+		}
+		accessToken = connection.CSGHubAccessToken
+		headers["Authorization"] = "Bearer " + accessToken
+		config["headers"] = headers
+	}
+	result, err := s.serverProber().Probe(ctx, name, config)
+	if err != nil && accessToken != "" && strings.Contains(err.Error(), accessToken) {
+		err = errors.New(strings.ReplaceAll(err.Error(), accessToken, "[redacted]"))
+	}
+	return result, err
 }
 
 func (s *Service) serverProber() ServerProber {
@@ -72,7 +104,11 @@ type defaultServerProber struct{}
 
 func (defaultServerProber) Probe(ctx context.Context, name string, config map[string]any) (ProbeResult, error) {
 	startedAt := time.Now()
-	transport, err := probeTransport(config)
+	var checkRedirect func(*http.Request, []*http.Request) error
+	if opencsgmcp.IsGatewayServer(config) {
+		checkRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	}
+	transport, err := probeTransportWithRedirectPolicy(config, checkRedirect)
 	if err != nil {
 		return ProbeResult{}, err
 	}
@@ -169,10 +205,6 @@ func listProbeTools(ctx context.Context, session *mcpsdk.ClientSession) ([]Probe
 	}
 	sort.SliceStable(tools, func(i, j int) bool { return tools[i].Name < tools[j].Name })
 	return tools, truncated, nil
-}
-
-func probeTransport(config map[string]any) (mcpsdk.Transport, error) {
-	return probeTransportWithRedirectPolicy(config, nil)
 }
 
 func probeTransportWithRedirectPolicy(config map[string]any, checkRedirect func(*http.Request, []*http.Request) error) (mcpsdk.Transport, error) {

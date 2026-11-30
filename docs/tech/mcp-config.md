@@ -73,6 +73,8 @@ Managed Gateway rules:
 - `transport` is materialized as `streamable-http` at runtime.
 - Omit `file_bindings` when no local file transfer is required; tools are then called directly through the standard MCP Gateway path.
 
+Marketplace installs that point to the current OpenCSG MCP Gateway use this managed authentication automatically. Installation probes use the current login on the server, and Agent connections use the local Gateway proxy. The installation keeps the marketplace identity and does not store the user access token.
+
 ## `file_bindings`
 
 For an MCP that follows the standard OpenCSG file argument convention, list only the tool names:

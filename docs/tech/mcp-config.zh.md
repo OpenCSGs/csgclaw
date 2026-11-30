@@ -72,6 +72,8 @@
 - `transport` 在运行时统一设置为 `streamable-http`。
 - 不需要处理本地文件时可以省略 `file_bindings`，此时模型通过标准 MCP Gateway 直接调用工具。
 
+MCP 市场中指向当前 OpenCSG MCP Gateway 的条目会自动使用托管鉴权。安装探测由服务端使用当前登录凭据，Agent 连接通过本地 Gateway 代理。安装记录保留市场来源，不保存用户 access token。
+
 ## `file_bindings`
 
 遵循 OpenCSG 标准文件参数约定的 MCP 只需要列出工具名：

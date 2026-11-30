@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"csgclaw/internal/mcpschema"
+	"csgclaw/internal/opencsgmcp"
 )
 
 const (
@@ -51,14 +52,15 @@ type RemoteServerListOptions struct {
 
 // RemoteServer is an installable MCP server from the configured OpenCSG Hub.
 type RemoteServer struct {
-	Recommended bool
-	HubURL      string
-	Description string
-	Headers     map[string]string
-	ID          string
-	Name        string
-	Protocol    string
-	URL         string
+	Recommended    bool
+	OpenCSGGateway bool
+	HubURL         string
+	Description    string
+	Headers        map[string]string
+	ID             string
+	Name           string
+	Protocol       string
+	URL            string
 }
 
 // Config returns the CSGClaw MCP configuration for a fully resolved remote
@@ -83,6 +85,19 @@ func (s RemoteServer) Config() map[string]any {
 	}
 	if headers := remoteServerHeaders(s.Headers); len(headers) > 0 {
 		config["headers"] = headers
+	}
+	if s.OpenCSGGateway {
+		meta := config[ManagedMetaKey].(map[string]any)[ManagedMetaNamespace].(map[string]any)
+		meta["type"] = opencsgmcp.GatewayMCPType
+		meta["auth_type"] = opencsgmcp.CSGHubAuthType
+		config["transport"] = "streamable-http"
+		if headers, ok := config["headers"].(map[string]any); ok {
+			for name := range headers {
+				if strings.EqualFold(name, "Authorization") {
+					delete(headers, name)
+				}
+			}
+		}
 	}
 	if description := strings.TrimSpace(s.Description); description != "" {
 		config["description"] = description
@@ -121,7 +136,8 @@ func RemoteHubServerMetadata(config any) (resourceID, name string, ok bool) {
 	name, _ = raw["name"].(string)
 	resourceID = strings.TrimSpace(resourceID)
 	name = strings.TrimSpace(name)
-	return resourceID, name, strings.TrimSpace(typeName) == RemoteHubMCPType && resourceID != ""
+	return resourceID, name, resourceID != "" && (strings.TrimSpace(typeName) == RemoteHubMCPType ||
+		(opencsgmcp.IsGatewayServer(entry) && marketplaceSource(entry) != nil))
 }
 
 // RemoteServerPage is one page of OpenCSG Hub MCP servers.

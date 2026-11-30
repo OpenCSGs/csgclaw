@@ -14,6 +14,9 @@ import (
 
 	"csgclaw/internal/auth"
 	"csgclaw/internal/mcp"
+	"csgclaw/internal/opencsgmcp"
+
+	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 type remoteMCPTestProber struct {
@@ -307,5 +310,73 @@ func TestHandleInstallRemoteMCPServerHardDeadlineRejectsLateProbe(t *testing.T) 
 	}
 	if len(servers) != 0 {
 		t.Fatalf("late probe persisted MCP servers after timeout: %#v", servers)
+	}
+}
+
+func TestInstallRemoteMCPGatewayUsesCurrentLoginWithoutPersistingToken(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CSGHUB_USER_TOKEN", "runner-token")
+	t.Setenv("CSGHUB_ACCESS_TOKEN", "")
+	const loginToken = "test-current-login-token"
+	server := mcpsdk.NewServer(&mcpsdk.Implementation{Name: "file-parser", Version: "1"}, nil)
+	gateway := mcpsdk.NewStreamableHTTPHandler(func(*http.Request) *mcpsdk.Server { return server },
+		&mcpsdk.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/agent/mcp-servers/builtin:file-parser":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": "builtin:file-parser", "name": "file-parser", "protocol": "streamable-http",
+				"url":     "http://" + r.Host + "/v1/gateway/mcp",
+				"headers": map[string]string{"authorization": "catalog-credential"},
+			})
+		case "/v1/gateway/mcp":
+			if r.Header.Get("Authorization") != "Bearer "+loginToken {
+				t.Error("gateway did not receive the current login credential")
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			gateway.ServeHTTP(w, r)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer remote.Close()
+
+	store := auth.Default().Store
+	if err := store.Save(auth.Record{Account: auth.Account{BaseURL: remote.URL}, Tokens: auth.Tokens{AccessToken: loginToken}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveCSGHubProviderCredentials(auth.CSGHubProviderCredentials{
+		AIGatewayBaseURL: remote.URL + "/v1", AIGatewayBuiltinAPIKey: "test-api-key",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(configPath, []byte("[server]\nlisten_addr = \"127.0.0.1:18080\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	handler := &Handler{mcp: mcp.NewService()}
+	handler.SetConfigPath(configPath)
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/mcp-servers/remote/builtin:file-parser/install", nil)
+	recorder := httptest.NewRecorder()
+	handler.Routes().ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("install returned %d: %s", recorder.Code, recorder.Body)
+	}
+	servers, err := handler.mcp.ListServers(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := servers["file-parser"]
+	if !opencsgmcp.IsGatewayServer(entry) || !mcp.IsRemoteHubServer(entry) {
+		t.Fatal("installed entry did not retain Gateway authentication and marketplace identity")
+	}
+	raw, err := json.Marshal(entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), loginToken) || strings.Contains(string(raw), "catalog-credential") ||
+		strings.Contains(recorder.Body.String(), loginToken) {
+		t.Fatal("installation exposed a Gateway credential")
 	}
 }
