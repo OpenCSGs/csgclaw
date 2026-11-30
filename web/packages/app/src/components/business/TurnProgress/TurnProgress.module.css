@@ -179,17 +179,22 @@
   border-left: 2px solid transparent;
 }
 
+.reasoningBox,
+.toolDetails {
+  margin: var(--space-2) 0 8px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel-strong);
+}
+
 .reasoningBox {
   box-sizing: border-box;
   max-block-size: min(16rem, 40vh);
   overflow: auto;
-  margin: 8px 0 0;
-  padding: var(--space-3) var(--space-4);
-  border-radius: var(--radius-md);
-  background: var(--panel-soft);
-  font-size: 13px;
-  line-height: 1.75;
-  color: color-mix(in srgb, var(--muted) 55%, var(--text));
+  overflow-wrap: anywhere;
+  font: 12px/1.65 var(--font-mono, ui-monospace, monospace);
+  color: var(--text);
 }
 
 .reasoningBox::-webkit-scrollbar {
@@ -215,9 +220,9 @@
   outline-offset: 2px;
 }
 
-.reasoningBox :global(.message-content) {
-  font-size: inherit;
-  line-height: inherit;
+.reasoningBox :global(.message-content),
+:global(:root[data-theme] .message-row .message-bubble) .reasoningBox .reasoningChunk :global(.message-content p) {
+  font: inherit;
   color: inherit;
 }
 
@@ -237,18 +242,7 @@
 }
 
 .tool {
-  position: relative;
   min-width: 0;
-}
-
-.tool:has(> .toolDetails)::before {
-  content: "";
-  position: absolute;
-  inset-block: 29px 0;
-  inset-inline-start: 11px;
-  width: 1px;
-  background: var(--line);
-  pointer-events: none;
 }
 
 .shell button.toolToggle {
@@ -315,12 +309,6 @@
 
 .toolDetails {
   position: relative;
-  margin: var(--space-2) 0 8px;
-  margin-inline-start: var(--space-8);
-  padding: 12px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--panel-strong);
 }
 
 .detailSection + .detailSection {
