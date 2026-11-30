@@ -137,8 +137,10 @@
   padding: 10px 0 0;
 }
 
-.sidebar:hover .history {
-  --task-conversation-scrollbar-thumb: color-mix(in srgb, var(--muted) 55%, transparent);
+@media (hover: hover) {
+  .sidebar:hover .history {
+    --task-conversation-scrollbar-thumb: color-mix(in srgb, var(--muted) 55%, transparent);
+  }
 }
 
 .sidebar:not(.collapsed) .history {

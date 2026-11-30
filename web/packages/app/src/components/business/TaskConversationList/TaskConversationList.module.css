@@ -30,15 +30,21 @@
   width: var(--task-conversation-scrollbar-width, 6px);
 }
 
-@media (hover: hover) {
-  .compact .list::-webkit-scrollbar-thumb {
-    background: var(--task-conversation-scrollbar-thumb, transparent);
+.compact .list:not([data-scrollbar-active="true"])::-webkit-scrollbar-thumb {
+  background: var(--task-conversation-scrollbar-thumb, transparent);
+}
+
+.collapsed .list:focus-within {
+  --task-conversation-scrollbar-thumb: color-mix(in srgb, var(--muted) 55%, transparent);
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  .compact .list:not([data-scrollbar-active="true"]) {
+    scrollbar-color: var(--task-conversation-scrollbar-thumb, transparent) transparent;
   }
 
-  @supports not selector(::-webkit-scrollbar) {
-    .compact .list {
-      scrollbar-color: var(--task-conversation-scrollbar-thumb, transparent) transparent;
-    }
+  .collapsed .list:focus-within {
+    --task-conversation-scrollbar-thumb: var(--muted);
   }
 }
 
