@@ -165,8 +165,66 @@ func TestLiteCacheDropsExpiredBalanceOnSameEndpoint(t *testing.T) {
 	if remaining := time.Until(expires); remaining <= 0 || remaining > liteUsageTTL {
 		t.Fatalf("unexpected Lite cache duration %v", remaining)
 	}
-	if got := cache.LookupCSGHubLite(t.Context(), server.URL, false); got == nil || got.Remaining == nil || *got.Remaining != 7 {
-		t.Fatalf("Lite did not return the refreshed balance on expiration: %+v", got)
+	if got := cache.LookupCSGHubLite(t.Context(), server.URL, false); got != nil {
+		t.Fatalf("Lite returned an expired balance: %+v", got)
 	}
 	assertBalance(7)
+}
+
+func TestLiteRefreshStartsEarlyAndDoesNotBlockCatalog(t *testing.T) {
+	var cache AccountUsageCache
+	started := make(chan struct{})
+	release := make(chan struct{})
+	finish := sync.OnceFunc(func() { close(release) })
+	defer finish()
+	old, updated := &AccountUsage{Kind: "balance", UpdatedAt: "old"}, &AccountUsage{Kind: "balance", UpdatedAt: "new"}
+	var calls atomic.Int32
+	fetch := func() *AccountUsage {
+		if calls.Add(1) == 1 {
+			return old
+		}
+		close(started)
+		<-release
+		return updated
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	const identity = "test-lite-prefetch"
+	const ttl = liteUsageRefreshLead + 20*time.Millisecond
+	if got := cache.lookupUsage(ctx, identity, true, ttl, fetch); got != old {
+		t.Fatalf("initial balance = %+v", got)
+	}
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("background refresh did not start before expiration")
+	}
+	if got := cache.lookupUsage(ctx, identity, false, ttl, fetch); got != old {
+		t.Fatalf("catalog dropped a fresh balance during background refresh: %+v", got)
+	}
+	cache.mu.Lock()
+	entry := cache.entries[sha256.Sum256([]byte(identity))]
+	entry.previousExpires = time.Now().Add(-time.Second)
+	cache.mu.Unlock()
+
+	result := make(chan *AccountUsage, 1)
+	go func() { result <- cache.lookupUsage(ctx, identity, false, ttl, fetch) }()
+	select {
+	case got := <-result:
+		if got != nil {
+			t.Fatalf("catalog returned the expired balance: %+v", got)
+		}
+	case <-ctx.Done():
+		t.Fatal("catalog waited for the stalled refresh")
+	}
+	finish()
+	// Reading the in-flight result explicitly waits for the shared request.
+	select {
+	case <-entry.done:
+		if entry.usage != updated || calls.Load() != 2 {
+			t.Fatalf("balance = %+v after %d calls", entry.usage, calls.Load())
+		}
+	case <-ctx.Done():
+		t.Fatal("background refresh did not complete")
+	}
 }

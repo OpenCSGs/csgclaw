@@ -24,13 +24,17 @@ type AccountUsage struct {
 	UpdatedAt string   `json:"updated_at,omitempty"`
 }
 
-const liteUsageTTL = 10 * time.Second
+const (
+	liteUsageTTL         = 10 * time.Second
+	liteUsageRefreshLead = 2 * time.Second
+)
 
 type usageEntry struct {
-	waitForRefresh bool
-	done           chan struct{}
-	usage          *AccountUsage
-	expires        time.Time
+	refreshScheduled bool
+	previousExpires  time.Time
+	done             chan struct{}
+	usage            *AccountUsage
+	expires          time.Time
 }
 
 // AccountUsageCache coalesces requests for the same account and caches failures too.
@@ -91,7 +95,6 @@ func (c *AccountUsageCache) lookupCached(ctx context.Context, identity string, w
 	return c.lookupUsage(ctx, identity, wait, 0, fetch)
 }
 
-// Short-lived entries wait for a replacement of an expired balance without serving it.
 func (c *AccountUsageCache) lookupUsage(ctx context.Context, identity string, wait bool, shortTTL time.Duration, fetch func() *AccountUsage) *AccountUsage {
 	cacheKey := sha256.Sum256([]byte(identity))
 	c.mu.Lock()
@@ -103,10 +106,7 @@ func (c *AccountUsageCache) lookupUsage(ctx context.Context, identity string, wa
 	}
 	entry := c.entries[cacheKey]
 	if entry == nil || (!entry.expires.IsZero() && !now.Before(entry.expires)) {
-		next := &usageEntry{
-			done:           make(chan struct{}),
-			waitForRefresh: shortTTL > 0 && entry != nil && entry.usage != nil,
-		}
+		next := &usageEntry{done: make(chan struct{})}
 		if entry != nil && !wait && shortTTL == 0 {
 			next.usage = entry.usage
 		}
@@ -116,11 +116,16 @@ func (c *AccountUsageCache) lookupUsage(ctx context.Context, identity string, wa
 		c.entries[cacheKey] = next
 		entry = next
 		// A canceled request should not cancel the shared refresh.
-		go c.refresh(entry, shortTTL, fetch)
+		go c.refresh(cacheKey, entry, shortTTL, true, fetch)
+	} else if shortTTL > 0 && !entry.expires.IsZero() {
+		c.scheduleUsageRefresh(cacheKey, entry, shortTTL, fetch)
 	}
 	usage := entry.usage
+	if !entry.previousExpires.IsZero() && entry.expires.IsZero() && !now.Before(entry.previousExpires) {
+		usage = nil
+	}
 	c.mu.Unlock()
-	if !wait && !entry.waitForRefresh {
+	if !wait {
 		return usage
 	}
 	select {
@@ -131,7 +136,7 @@ func (c *AccountUsageCache) lookupUsage(ctx context.Context, identity string, wa
 	}
 }
 
-func (c *AccountUsageCache) refresh(entry *usageEntry, shortTTL time.Duration, fetch func() *AccountUsage) {
+func (c *AccountUsageCache) refresh(key [32]byte, entry *usageEntry, shortTTL time.Duration, scheduleNext bool, fetch func() *AccountUsage) {
 	usage := fetch()
 	ttl := 5 * time.Minute
 	if usage == nil {
@@ -148,8 +153,35 @@ func (c *AccountUsageCache) refresh(entry *usageEntry, shortTTL time.Duration, f
 			entry.expires = reset
 		}
 	}
+	if shortTTL > 0 && scheduleNext {
+		c.scheduleUsageRefresh(key, entry, shortTTL, fetch)
+	}
 	close(entry.done)
 	c.mu.Unlock()
+}
+
+// Schedule at most one refresh per observed entry so an unused console is
+// never polled indefinitely. The old balance keeps its original expiration.
+func (c *AccountUsageCache) scheduleUsageRefresh(key [32]byte, entry *usageEntry, ttl time.Duration, fetch func() *AccountUsage) {
+	if entry.refreshScheduled || entry.usage == nil {
+		return
+	}
+	entry.refreshScheduled = true
+	time.AfterFunc(time.Until(entry.expires)-liteUsageRefreshLead, func() {
+		c.mu.Lock()
+		if c.entries[key] != entry {
+			c.mu.Unlock()
+			return
+		}
+		next := &usageEntry{
+			done:            make(chan struct{}),
+			usage:           entry.usage,
+			previousExpires: entry.expires,
+		}
+		c.entries[key] = next
+		c.mu.Unlock()
+		c.refresh(key, next, ttl, false, fetch)
+	})
 }
 
 var accountUsageClient = &http.Client{
