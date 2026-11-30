@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -21,7 +22,7 @@ const (
 
 var (
 	errKnowledgeBaseSignInRequired = errors.New("OpenCSG sign-in is required to browse knowledge bases")
-	errKnowledgeBaseUnavailable    = errors.New("knowledge base is not available")
+	errKnowledgeBaseUnavailable    = errors.New("cannot configure knowledge base")
 )
 
 type knowledgeBaseConnection = knowledgebase.Connection
@@ -172,7 +173,7 @@ func resolveKnowledgeBaseMCPConfig(ctx context.Context, id int64, servers map[st
 	}
 	name, config, err := knowledgebase.ServerConfig(item, connection.CSGHubAccessToken)
 	if err != nil {
-		return knowledgeBaseMCPConfigResponse{}, err
+		return knowledgeBaseMCPConfigResponse{}, fmt.Errorf("%w: %v", errKnowledgeBaseUnavailable, err)
 	}
 	if existing := knowledgebase.FindConfiguredServer(servers, item.ContentID); existing != "" {
 		name = existing

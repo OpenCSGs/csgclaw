@@ -340,6 +340,30 @@ describe("StartTaskPage task preparation", () => {
     expect(editor).toHaveValue(workerDraft.text);
   });
 
+  it("imports the same source instructions only once when switching creation templates", async () => {
+    setup("/new?agent=u-worker", "test-model", { locale: "zh" });
+    const user = userEvent.setup();
+    const editor = screen.getByRole<HTMLTextAreaElement>("textbox", { name: /描述任务/ });
+    const choose = async (name: string | RegExp) => {
+      await user.click(screen.getByRole("button", { name: /这件事交给谁/ }));
+      await user.click(screen.getByRole("button", { name }));
+    };
+    const instruction = "Worker instructions\n\nInclude usage metrics";
+    fireEvent.change(editor, { target: { value: instruction } });
+    await choose("新建团队");
+    await choose(/^Worker/);
+    await choose("新建智能体");
+    expect(editor.value).toContain("/创建智能体\n");
+    expect(editor.value.split(instruction)).toHaveLength(2);
+
+    await choose(/^Worker/);
+    const revised = "Worker instructions\n\nInclude latency metrics";
+    fireEvent.change(editor, { target: { value: revised } });
+    await choose("新建团队");
+    expect(editor.value).toContain(instruction);
+    expect(editor.value).toContain(revised);
+  });
+
   it.each(["/Create Agent", "/Create Room"])("removes the %s shortcut in one Backspace", (command) => {
     setup();
     const prompt = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "taskEntryPrompt" });

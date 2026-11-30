@@ -510,7 +510,8 @@ function StartTaskForm({
     const destination = managerDirect ? draftKey : managerDraftKey;
     updateStartDraft(destination, (current) => {
       const previous = userText(current.content.text);
-      const supplement = [typed, previous].filter(Boolean).join("\n\n");
+      const alreadyIncluded = typed && `\n\n${previous}\n\n`.includes(`\n\n${typed}\n\n`);
+      const supplement = [alreadyIncluded ? "" : typed, previous].filter(Boolean).join("\n\n");
       const body = supplement ? `${template}\n\n${t("slashCreationSupplement", { text: supplement })}` : template;
       const text = commandLine + body;
       // The existing Manager text is the suffix of both drafts, after trimming trailing whitespace.
