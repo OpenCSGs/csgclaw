@@ -47,6 +47,16 @@ func SyncLocal() error {
 // Sync installs missing skills and updates untouched bundled copies. Matching
 // manifest hashes skip all bundle reads; user-owned or edited copies are preserved.
 func Sync(root string) error {
+	return syncSkills(root, Names())
+}
+
+// SyncManager installs the bundled skills selected for the manager workspace.
+func SyncManager(root string) error {
+	names := slices.DeleteFunc(Names(), func(name string) bool { return name == "huashu-design" })
+	return syncSkills(root, names)
+}
+
+func syncSkills(root string, names []string) error {
 	var hashes map[string]string
 	data, err := bundled.ReadFile("manifest.json")
 	if err != nil {
@@ -56,7 +66,7 @@ func Sync(root string) error {
 		return err
 	}
 	var failures []error
-	for _, name := range Names() {
+	for _, name := range names {
 		if err := syncSkill(root, name, hashes[name]); err != nil {
 			failures = append(failures, fmt.Errorf("sync bundled skill %s: %w", name, err))
 		}

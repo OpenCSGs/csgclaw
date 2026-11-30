@@ -481,7 +481,7 @@ func (s *Controller) ensureCodexManager(ctx context.Context, forceRecreate bool)
 		if err != nil {
 			return Agent{}, err
 		}
-		if err := skillbuiltin.Sync(root); err != nil {
+		if err := skillbuiltin.SyncManager(root); err != nil {
 			slog.Warn("bundled manager skills unavailable; continuing bootstrap", "error", err)
 		}
 	}
