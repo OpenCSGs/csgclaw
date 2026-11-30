@@ -335,7 +335,9 @@ func TestRemotePublicationOmitsGitMetadataFromLocalSnapshot(t *testing.T) {
 	spec := versionSpec(t, "Reviewer")
 	skillFiles := map[string]string{
 		"skills/.git/config":             "repository metadata",
+		"skills/extra/.git ":             "gitdir: /local/extra",
 		"skills/reviewer/.GiT/HEAD":      "nested repository metadata",
+		"skills/release/.GiT /HEAD":      "nested repository metadata",
 		"skills/writer/.git":             "gitdir: /local/worktree",
 		"skills/reviewer/SKILL.md":       "# Review",
 		"skills/reviewer/.gitattributes": "*.txt text",
@@ -357,7 +359,7 @@ func TestRemotePublicationOmitsGitMetadataFromLocalSnapshot(t *testing.T) {
 	}
 	for name := range files {
 		for _, part := range strings.Split(name, "/") {
-			if strings.EqualFold(part, ".git") {
+			if strings.EqualFold(strings.TrimSpace(part), ".git") {
 				t.Errorf("Git metadata was included in the publication: %s", name)
 			}
 		}
