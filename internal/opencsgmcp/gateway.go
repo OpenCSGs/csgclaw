@@ -16,6 +16,7 @@ const (
 	GatewayMCPType         = "opencsg_mcp_gateway"
 	CSGHubAuthType         = "csghub_access_token"
 	RuntimeFileBindingsKey = "_csgclaw_file_bindings"
+	GatewayPath            = "/gateway/mcp"
 	DefaultMaxFileBytes    = int64(10 << 20)
 )
 

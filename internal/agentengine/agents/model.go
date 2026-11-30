@@ -61,6 +61,9 @@ type Agent struct {
 	// extension semantics.
 	RuntimeExtensions map[string]json.RawMessage `json:"-"`
 
+	// SourceTemplateRef records the full template reference used to create the worker.
+	SourceTemplateRef string `json:"-"`
+
 	runtimeCredentials runtimeCredentials
 	runtimeInitShell   string
 }
@@ -270,6 +273,8 @@ type CreateAgentSpec struct {
 	RuntimeCredentials   map[string]string             `json:"-"`
 	RuntimeInitShell     string                        `json:"-"`
 	AgentProfile         AgentProfile                  `json:"agent_profile,omitempty"`
+
+	sourceTemplateRef string
 }
 
 func (s CreateAgentSpec) RuntimeConfig() agentruntime.RuntimeConfig {

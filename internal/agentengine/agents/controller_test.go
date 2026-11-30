@@ -6475,6 +6475,9 @@ func TestCreateWorkerFromTemplateAppliesDefaultsAndOverlaysWorkspace(t *testing.
 	if err != nil {
 		t.Fatalf("Create() error = %v", err)
 	}
+	if got.SourceTemplateRef != "local.frontend-worker" {
+		t.Fatalf("worker template source = %q", got.SourceTemplateRef)
+	}
 	if got.Description != "frontend worker" {
 		t.Fatalf("Description = %q, want %q", got.Description, "frontend worker")
 	}
@@ -9103,5 +9106,20 @@ func TestCreateHostWorkerFromInstructionsOnlyTemplate(t *testing.T) {
 	}
 	if _, ok := provision.MCPServers["docs"]; !ok {
 		t.Fatal("template MCP configuration lost")
+	}
+}
+
+func TestWorkerTemplateSourceSurvivesPersistence(t *testing.T) {
+	const ref = "registry/worker"
+	data, err := json.Marshal(newPersistedAgent(Agent{ID: "agent-worker", Role: RoleWorker, SourceTemplateRef: ref}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var record persistedAgent
+	if err := json.Unmarshal(data, &record); err != nil {
+		t.Fatal(err)
+	}
+	if got := record.toAgent().SourceTemplateRef; got != ref {
+		t.Fatalf("persisted worker source = %q, want %q", got, ref)
 	}
 }

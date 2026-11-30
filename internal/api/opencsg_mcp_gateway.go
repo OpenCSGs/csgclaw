@@ -4,6 +4,8 @@ import (
 	"io"
 	"net/http"
 	"strings"
+
+	"csgclaw/internal/opencsgmcp"
 )
 
 var openCSGMCPGatewayHTTPClient = &http.Client{
@@ -34,7 +36,7 @@ func (h *Handler) handleOpenCSGMCPGatewayProxy(w http.ResponseWriter, r *http.Re
 		http.Error(w, "AIGateway base URL is not configured", http.StatusBadGateway)
 		return
 	}
-	upstream, err := http.NewRequestWithContext(r.Context(), r.Method, baseURL+"/gateway/mcp", r.Body)
+	upstream, err := http.NewRequestWithContext(r.Context(), r.Method, baseURL+opencsgmcp.GatewayPath, r.Body)
 	if err != nil {
 		http.Error(w, "create OpenCSG MCP Gateway request", http.StatusBadGateway)
 		return

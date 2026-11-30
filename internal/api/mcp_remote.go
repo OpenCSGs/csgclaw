@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"csgclaw/internal/mcp"
+	"csgclaw/internal/opencsgmcp"
 )
 
 const (
@@ -128,6 +129,9 @@ func (h *Handler) handleInstallRemoteMCPServer(w http.ResponseWriter, r *http.Re
 			result <- remoteMCPServerInstallResult{err: err, errStage: "detail"}
 			return
 		}
+		connection, _ := loadKnowledgeBaseConnection(installCtx)
+		gatewayBase := strings.TrimRight(strings.TrimSpace(connection.AIGatewayBaseURL), "/")
+		server.OpenCSGGateway = gatewayBase != "" && strings.TrimRight(server.URL, "/") == gatewayBase+opencsgmcp.GatewayPath
 		name, err := h.mcp.InstallRemoteServer(installCtx, server)
 		result <- remoteMCPServerInstallResult{name: name, err: err, errStage: "install"}
 	}()

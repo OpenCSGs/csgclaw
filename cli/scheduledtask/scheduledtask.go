@@ -2,6 +2,7 @@ package scheduledtask
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"net/http"
@@ -60,7 +61,8 @@ func (c cmd) Run(ctx context.Context, run *command.Context, args []string, globa
 	title := fs.String("title", "", "task title")
 	agentID := fs.String("agent-id", "", "agent id; use agent-manager for Manager")
 	prompt := fs.String("prompt", "", "instructions executed at the scheduled time")
-	recurrence := fs.String("recurrence", "once", "once, daily, weekly, or monthly")
+	recurrence := fs.String("recurrence", "once", "once, interval, daily, weekly, biweekly, monthly, or yearly")
+	detail := fs.String("schedule-detail", "", "complete recurrence details as a JSON object (replaces existing details)")
 	firstRun := fs.String("first-run-at", "", "first/next run in RFC3339 with an explicit UTC offset")
 	expires := fs.String("expires-at", "", "optional expiration in RFC3339; pass an empty value on update to clear it")
 	enabled := fs.Bool("enabled", true, "enable the schedule")
@@ -77,6 +79,13 @@ func (c cmd) Run(ctx context.Context, run *command.Context, args []string, globa
 		if action == "create" || visited[key] {
 			payload[strings.ReplaceAll(key, "-", "_")] = strings.TrimSpace(value)
 		}
+	}
+	if visited["schedule-detail"] {
+		var schedule *apitypes.ScheduledTaskScheduleDetail
+		if err := json.Unmarshal([]byte(*detail), &schedule); err != nil || schedule == nil {
+			return fmt.Errorf("schedule-detail must be a valid JSON object")
+		}
+		payload["schedule_detail"] = schedule
 	}
 	if action == "create" || visited["enabled"] {
 		payload["enabled"] = *enabled

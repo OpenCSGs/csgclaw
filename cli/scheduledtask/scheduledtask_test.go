@@ -48,6 +48,10 @@ func TestUpdateSendsOnlySpecifiedFields(t *testing.T) {
 		args []string
 		want map[string]any
 	}{
+		{"update structured clock", []string{"--schedule-detail", `{"clock":"10:00","time_zone":"Asia/Shanghai"}`, "--first-run-at", "2026-11-02T10:00:00+08:00"}, map[string]any{
+			"schedule_detail": map[string]any{"clock": "10:00", "time_zone": "Asia/Shanghai"},
+			"next_run_at":     "2026-11-02T10:00:00+08:00",
+		}},
 		{"omitted expiration", []string{"--enabled=false"}, map[string]any{"enabled": false}},
 		{"clear expiration", []string{"--expires-at", ""}, map[string]any{"expires_at": nil}},
 		{"clear expiration with equals", []string{"--expires-at="}, map[string]any{"expires_at": nil}},
