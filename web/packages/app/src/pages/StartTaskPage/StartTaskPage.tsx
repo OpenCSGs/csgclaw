@@ -807,23 +807,27 @@ function StartTaskForm({
                   />
                 ) : null}
                 <div className={styles.draft} hidden={resourcePicker.active}>
-                  {resources.map((resource) => (
-                    <ResourceTag
-                      key={resourceKey(resource)}
-                      resource={resource}
-                      removal={{
-                        label: t("remove"),
-                        disabled: busy,
-                        onRemove: () =>
-                          setResources((current) =>
-                            current.filter((item) => resourceKey(item) !== resourceKey(resource)),
-                          ),
-                      }}
-                    />
-                  ))}
                   <TaskPromptEditor
                     ref={editorRef}
                     autoFocus
+                    leading={
+                      resources.length
+                        ? resources.map((resource) => (
+                            <ResourceTag
+                              key={resourceKey(resource)}
+                              resource={resource}
+                              removal={{
+                                label: t("remove"),
+                                disabled: busy,
+                                onRemove: () =>
+                                  setResources((current) =>
+                                    current.filter((item) => resourceKey(item) !== resourceKey(resource)),
+                                  ),
+                              }}
+                            />
+                          ))
+                        : null
+                    }
                     mentionRanges={promptMentions.mentionRanges}
                     aria-label={t(autonomous ? "inputPlaceholder" : "taskEntryPrompt")}
                     aria-describedby={composerHelpId}

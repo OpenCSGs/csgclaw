@@ -118,6 +118,7 @@ export type ConversationPaneProps = {
   messageActionFeedback: MessageActionFeedback;
   messageListRef: RefObject<HTMLElement | null>;
   hasNewMessages?: boolean;
+  isAwayFromBottom?: boolean;
   memberActionBusyID?: string;
   memberActionError?: string;
   onApplyMention: (user: MentionPickerUser) => void;

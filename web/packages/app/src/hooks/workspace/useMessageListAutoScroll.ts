@@ -18,6 +18,7 @@ export type UseMessageListAutoScrollArgs = {
 export type MessageListAutoScrollController = {
   follow: (behavior?: MessageListScrollBehavior) => void;
   hasNewMessages: boolean;
+  isAwayFromBottom: boolean;
   preserveAnchor: (anchor?: HTMLElement | null) => void;
 };
 
@@ -74,6 +75,7 @@ export function useMessageListAutoScroll({
   visibleMessagesKey,
 }: UseMessageListAutoScrollArgs): MessageListAutoScrollController {
   const [hasNewMessages, setHasNewMessages] = useState(false);
+  const [isAwayFromBottom, setIsAwayFromBottom] = useState(false);
   const hasPendingNewReplyRef = useRef(false);
   const shouldAutoScrollRef = useRef(true);
   const previousConversationRef = useRef(conversationId);
@@ -115,6 +117,7 @@ export function useMessageListAutoScroll({
     }
     const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
     shouldAutoScrollRef.current = distanceFromBottom <= MESSAGE_LIST_BOTTOM_THRESHOLD;
+    setIsAwayFromBottom(!shouldAutoScrollRef.current);
     if (shouldAutoScrollRef.current) {
       hasPendingNewReplyRef.current = false;
       setHasNewMessages(false);
@@ -267,6 +270,8 @@ export function useMessageListAutoScroll({
       const resizeObserver = new ResizeObserver(() => {
         if (shouldAutoScrollRef.current && !preservingAnchorRef.current) {
           scrollToBottomAfterLayout();
+        } else if (!preservingAnchorRef.current) {
+          scheduleAutoScrollStateUpdate();
         }
       });
       const observeMessageListContent = () => {
@@ -330,6 +335,7 @@ export function useMessageListAutoScroll({
     previousMessagesKeyRef.current = visibleMessagesKey;
 
     if (conversationChanged) {
+      setIsAwayFromBottom(false);
       hasPendingNewReplyRef.current = false;
       setHasNewMessages(false);
       return;
@@ -365,5 +371,5 @@ export function useMessageListAutoScroll({
     scrollToBottomAfterLayout("auto");
   }, [active, conversationId, messageListRef, scrollToBottomAfterLayout, visibleMessagesKey]);
 
-  return { follow, hasNewMessages, preserveAnchor };
+  return { follow, hasNewMessages, isAwayFromBottom: active && isAwayFromBottom, preserveAnchor };
 }

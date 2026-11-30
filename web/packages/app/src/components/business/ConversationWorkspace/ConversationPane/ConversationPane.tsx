@@ -241,6 +241,7 @@ function ConversationPaneContent({
   channelToolsRef,
   messageListRef,
   hasNewMessages,
+  isAwayFromBottom,
   onFollowLatest,
   editorRef,
   onPreviewUser,
@@ -678,6 +679,7 @@ function ConversationPaneContent({
         messageActionFeedback={messageActionFeedback}
         messageListRef={messageListRef}
         hasNewMessages={hasNewMessages}
+        isAwayFromBottom={isAwayFromBottom}
         onFollowLatest={onFollowLatest}
         t={t}
         theme={theme}
