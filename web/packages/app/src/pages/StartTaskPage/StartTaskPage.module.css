@@ -188,6 +188,9 @@
 .promptLeading > * {
   pointer-events: auto;
 }
+.promptText {
+  position: relative;
+}
 .page .composer .input {
   display: block;
   width: 100%;

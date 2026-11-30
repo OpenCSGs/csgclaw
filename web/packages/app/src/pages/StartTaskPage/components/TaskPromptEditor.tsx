@@ -74,29 +74,31 @@ export function TaskPromptEditor({ ref, value, leading, mentionRanges, ...props 
           </div>
         </div>
       )}
-      {highlighted && (
-        <div aria-hidden="true" ref={mirror} className={`${styles.input} ${styles.promptMirror}`}>
-          {ranges.map(({ start, end, className }, index) => (
-            <Fragment key={start}>
-              {value.slice(ranges[index - 1]?.end ?? 0, start)}
-              <span className={className}>{value.slice(start, end)}</span>
-            </Fragment>
-          ))}
-          {value.slice(ranges.at(-1)?.end)}
-          {"\u200b"}
-        </div>
-      )}
-      <TextArea
-        {...props}
-        ref={ref}
-        value={value}
-        className={styles.input}
-        onScroll={(event) => {
-          const { scrollTop } = event.currentTarget;
-          if (mirror.current) mirror.current.scrollTop = scrollTop;
-          if (indent && prefix.current) prefix.current.style.translate = `0 -${scrollTop}px`;
-        }}
-      />
+      <div className={styles.promptText}>
+        {highlighted && (
+          <div aria-hidden="true" ref={mirror} className={`${styles.input} ${styles.promptMirror}`}>
+            {ranges.map(({ start, end, className }, index) => (
+              <Fragment key={start}>
+                {value.slice(ranges[index - 1]?.end ?? 0, start)}
+                <span className={className}>{value.slice(start, end)}</span>
+              </Fragment>
+            ))}
+            {value.slice(ranges.at(-1)?.end)}
+            {"\u200b"}
+          </div>
+        )}
+        <TextArea
+          {...props}
+          ref={ref}
+          value={value}
+          className={styles.input}
+          onScroll={(event) => {
+            const { scrollTop } = event.currentTarget;
+            if (mirror.current) mirror.current.scrollTop = scrollTop;
+            if (indent && prefix.current) prefix.current.style.translate = `0 -${scrollTop}px`;
+          }}
+        />
+      </div>
     </div>
   );
 }
