@@ -31,6 +31,21 @@ function messageListProps(): ConversationMessageListProps {
 }
 
 describe("ConversationMessageList render isolation", () => {
+  it("offers a back-to-bottom action while reading older messages and prioritizes the new message notice", () => {
+    const props = messageListProps();
+    const onFollowLatest = vi.fn();
+    const { rerender } = render(<ConversationMessageList {...props} onFollowLatest={onFollowLatest} />);
+    expect(screen.queryByRole("button", { name: "backToBottom" })).not.toBeInTheDocument();
+
+    rerender(<ConversationMessageList {...props} isAwayFromBottom onFollowLatest={onFollowLatest} />);
+    fireEvent.click(screen.getByRole("button", { name: "backToBottom" }));
+    expect(onFollowLatest).toHaveBeenCalledOnce();
+
+    rerender(<ConversationMessageList {...props} isAwayFromBottom hasNewMessages onFollowLatest={onFollowLatest} />);
+    expect(screen.queryByRole("button", { name: "backToBottom" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "newMessages · progressLatest" })).toBeInTheDocument();
+  });
+
   it("keeps the video card after the confirmation when the agent reply moves", () => {
     const props = messageListProps();
     props.usersById.set("local", { id: "local", name: "Local user" });

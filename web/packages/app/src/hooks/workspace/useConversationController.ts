@@ -2064,6 +2064,7 @@ export function useConversationController({
       channelToolsRef,
       messageListRef,
       hasNewMessages: messageListAutoScroll.hasNewMessages,
+      isAwayFromBottom: messageListAutoScroll.isAwayFromBottom,
       onFollowLatest: () => messageListAutoScroll.follow(),
       editorRef,
       onDeleteRoom: deleteRoom,

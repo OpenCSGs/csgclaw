@@ -160,6 +160,34 @@
   flex: 1;
   min-width: 120px;
 }
+.promptLeading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  width: max-content;
+  max-width: 100%;
+  margin-block-end: 6px;
+  padding-inline-end: 6px;
+}
+.promptEditor[data-inline-leading] .promptLeadingViewport {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  overflow: clip;
+  overflow-clip-margin: 2px;
+  pointer-events: none;
+}
+.promptEditor[data-inline-leading] .promptLeading {
+  min-block-size: var(--text-lg-line-height);
+  margin-block-end: 0;
+}
+.promptEditor[data-inline-leading] .promptLeading > :global(.resource-tag) {
+  padding-block: 1px;
+}
+.promptLeading > * {
+  pointer-events: auto;
+}
 .page .composer .input {
   display: block;
   width: 100%;
@@ -173,7 +201,8 @@
   color: var(--text);
   font: inherit;
   font-size: 15.5px;
-  line-height: 25px;
+  line-height: var(--text-lg-line-height);
+  text-indent: var(--prompt-first-line-indent, 0px);
   resize: none;
   white-space: pre-wrap;
   overflow-wrap: break-word;

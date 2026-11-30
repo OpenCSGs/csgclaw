@@ -1,3 +1,4 @@
+import { ArrowDown } from "lucide-react";
 import { messageCompaction } from "@/models/contextCompaction";
 import { ContextCompactionCard } from "@/components/business/ContextCompactionCard";
 import { Button } from "@/components/ui";
@@ -68,6 +69,7 @@ export type ConversationMessageListProps = {
   headerSlot?: ReactNode;
   footerSlot?: ReactNode;
   hasNewMessages?: boolean;
+  isAwayFromBottom?: boolean;
   renderTurnControls?: (message: IMMessage) => ProgressControlSlots | null;
   renderMessageFooter?: (message: IMMessage) => ReactNode;
   locale: LocaleCode;
@@ -115,6 +117,7 @@ const MessageListContent = memo(function MessageListContent({
   headerSlot,
   footerSlot,
   hasNewMessages,
+  isAwayFromBottom,
   renderMessageFooter,
   renderTurnControls,
   locale,
@@ -416,13 +419,14 @@ const MessageListContent = memo(function MessageListContent({
         })}
         {footerSlot}
       </section>
-      {hasNewMessages ? (
+      {onFollowLatest && (hasNewMessages || isAwayFromBottom) ? (
         <button
           type="button"
           className={conversationMessageListStyles["message-list-new-messages"]}
           onClick={onFollowLatest}
         >
-          {t("newMessages")} · {t("progressLatest")}
+          <ArrowDown size={16} aria-hidden="true" />
+          {hasNewMessages ? `${t("newMessages")} · ${t("progressLatest")}` : t("backToBottom")}
         </button>
       ) : null}
       <MessageTimeline key={conversation.id} items={timelineItems} scrollRef={messageListRef} t={t} />

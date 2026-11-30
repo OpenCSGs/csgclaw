@@ -18,7 +18,7 @@ function Harness({
 }) {
   const ref = useRef<HTMLElement>(null);
   const [expanded, setExpanded] = useState(false);
-  const { follow, hasNewMessages } = useMessageListAutoScroll({
+  const { follow, hasNewMessages, isAwayFromBottom } = useMessageListAutoScroll({
     active,
     conversationId: "room",
     deferNewMessageNotice: true,
@@ -37,6 +37,7 @@ function Harness({
       </div>
       <button onClick={() => follow()}>Follow</button>
       {hasNewMessages ? <span>New messages</span> : null}
+      {isAwayFromBottom ? <span>Away from bottom</span> : null}
       <button type="button" data-preserve-scroll={inspecting ? "true" : undefined}>
         Statistics
       </button>
@@ -64,6 +65,24 @@ function atBottom() {
   return chat;
 }
 describe("transcript scrolling while inspecting statistics", () => {
+  it("tracks scrolling away from and back to the bottom without a new message", async () => {
+    render(<Harness inspecting={false} revision={1} />);
+    const chat = atBottom();
+    expect(screen.queryByText("Away from bottom")).not.toBeInTheDocument();
+
+    fireEvent.wheel(chat, { deltaY: -100 });
+    chat.scrollTop = 200;
+    fireEvent.scroll(chat);
+    await screen.findByText("Away from bottom");
+    expect(screen.queryByText("New messages")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Follow" }));
+    expect(chat.scrollTop).toBeGreaterThanOrEqual(600);
+    chat.scrollTop = 600;
+    fireEvent.scroll(chat);
+    await waitFor(() => expect(screen.queryByText("Away from bottom")).not.toBeInTheDocument());
+  });
+
   it("shows the new reply notice only after the reply finishes", async () => {
     const view = render(
       <Harness active={false} inspecting={false} latestMessageIsReply waitingForReply revision={1} />,
