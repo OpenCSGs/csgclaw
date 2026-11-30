@@ -455,11 +455,6 @@ export function TaskConversationList({
       ) : null}
       <div
         className={styles.list}
-        onPointerOver={(event) => event.currentTarget.classList.add(styles.pointerOver)}
-        onPointerOut={(event) => {
-          if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget))
-            event.currentTarget.classList.remove(styles.pointerOver);
-        }}
         onScroll={(event) => {
           const node = event.currentTarget;
           if (

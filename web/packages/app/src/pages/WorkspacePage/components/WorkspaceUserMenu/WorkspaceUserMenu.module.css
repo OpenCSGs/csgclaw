@@ -5,15 +5,16 @@
 .trigger {
   width: 100%;
   min-height: 44px;
-  padding: 6px 8px;
+  padding-block: 6px;
+  padding-inline: var(--workspace-user-trigger-padding-inline, 8px);
   border: 0;
   border-radius: var(--radius-md);
   background: transparent;
   color: var(--text);
   display: grid;
-  grid-template-columns: 28px minmax(0, 1fr) 16px;
+  grid-template-columns: 28px minmax(0, 1fr) var(--workspace-user-trigger-trailing-width, 16px);
   align-items: center;
-  gap: 8px;
+  gap: var(--workspace-user-trigger-gap, 8px);
   cursor: pointer;
   font: inherit;
   text-align: left;
@@ -86,6 +87,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  justify-self: center;
 }
 
 .caret svg {
