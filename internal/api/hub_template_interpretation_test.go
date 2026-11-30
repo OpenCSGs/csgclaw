@@ -69,7 +69,7 @@ func (p interpretationProfiles) ResolvedAgentProfile(id string) (agent.AgentProf
 
 func TestInterpretHubTemplateUsesManagerOnlyForOfficialTemplates(t *testing.T) {
 	var calls atomic.Int32
-	var unavailable atomic.Bool
+	var upstreamStatus atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
 		var request struct {
@@ -94,8 +94,8 @@ func TestInterpretHubTemplateUsesManagerOnlyForOfficialTemplates(t *testing.T) {
 			t.Errorf("unexpected model request: %+v", request)
 		}
 		w.Header().Set("Content-Type", "application/json")
-		if unavailable.Load() {
-			w.WriteHeader(http.StatusServiceUnavailable)
+		if status := int(upstreamStatus.Load()); status != 0 {
+			w.WriteHeader(status)
 			_, _ = w.Write([]byte(`{"error":{"code":"model_unavailable","message":"Model unavailable"}}`))
 			return
 		}
@@ -129,8 +129,12 @@ func TestInterpretHubTemplateUsesManagerOnlyForOfficialTemplates(t *testing.T) {
 		{"agentichub~s~reviewer", http.StatusOK},
 		{"agentichub~s~legacy-reviewer", http.StatusOK},
 		{"agentichub~s~reviewer", http.StatusServiceUnavailable},
+		{"agentichub~s~reviewer", http.StatusGatewayTimeout},
 	} {
-		unavailable.Store(tc.status == http.StatusServiceUnavailable)
+		upstreamStatus.Store(0)
+		if tc.status >= 500 {
+			upstreamStatus.Store(int32(tc.status))
+		}
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/hub/templates/"+tc.id+"/description:interpret", strings.NewReader(`{"locale":"zh"}`))
 		req.Header.Set("Authorization", "Bearer test-server-token")
@@ -139,8 +143,11 @@ func TestInterpretHubTemplateUsesManagerOnlyForOfficialTemplates(t *testing.T) {
 		if rec.Code != tc.status {
 			t.Fatalf("%s: status = %d, want %d: %s", tc.id, rec.Code, tc.status, rec.Body.String())
 		}
-		if unavailable.Load() && !strings.Contains(rec.Body.String(), "template_interpretation_model_unavailable") {
+		if tc.status == http.StatusServiceUnavailable && !strings.Contains(rec.Body.String(), "template_interpretation_model_unavailable") {
 			t.Fatalf("missing model unavailable error: %s", rec.Body.String())
+		}
+		if tc.status == http.StatusGatewayTimeout && !strings.Contains(rec.Body.String(), "template_interpretation_timeout") {
+			t.Fatalf("missing timeout error: %s", rec.Body.String())
 		}
 		if tc.status == http.StatusOK {
 			var result descriptionResponse
@@ -149,7 +156,7 @@ func TestInterpretHubTemplateUsesManagerOnlyForOfficialTemplates(t *testing.T) {
 			}
 		}
 	}
-	if calls.Load() != 3 {
-		t.Fatalf("manager calls = %d, want 3", calls.Load())
+	if calls.Load() != 4 {
+		t.Fatalf("manager calls = %d, want 4", calls.Load())
 	}
 }

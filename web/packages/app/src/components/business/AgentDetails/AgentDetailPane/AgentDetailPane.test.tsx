@@ -185,13 +185,11 @@ it("discards a generated introduction on Cancel", async () => {
   await user.click(screen.getByText(t("agentIntroductionPreview")));
   expect(screen.getByRole("listitem")).toHaveTextContent("资料整理");
   expect(screen.getByText("资料整理").tagName).toBe("STRONG");
-  const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
-  const cancel = screen.getByRole("button", { name: t("cancel") });
-  await user.click(cancel);
+  await user.click(screen.getByRole("button", { name: t("cancel") }));
+  await user.click(screen.getByRole("button", { name: t("agentIntroductionKeepEditing") }));
   expect(screen.getByRole("textbox", { name: t("agentDescription") })).toHaveValue(markdown);
-  await user.click(cancel);
-  expect(confirm).toHaveBeenCalledTimes(2);
-  confirm.mockRestore();
+  await user.click(screen.getByRole("button", { name: t("cancel") }));
+  await user.click(screen.getByRole("button", { name: t("agentIntroductionDiscard") }));
   expect(screen.getByText("Saved description")).toBeVisible();
   expect(onMetadataSave).not.toHaveBeenCalled();
 });
@@ -211,9 +209,8 @@ it("keeps generation errors inside the introduction card", async () => {
   await screen.findByDisplayValue("Draft");
   expect(screen.queryByText(t("agentDescriptionGenerationFailed"))).not.toBeInTheDocument();
   expect(onDescriptionDirtyChange).toHaveBeenLastCalledWith(agent.id, true);
-  const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(true);
   await user.click(screen.getByRole("button", { name: t("cancel") }));
-  confirm.mockRestore();
+  await user.click(screen.getByRole("button", { name: t("agentIntroductionDiscard") }));
   expect(onDescriptionDirtyChange).toHaveBeenLastCalledWith(agent.id, false);
 });
 
@@ -454,11 +451,6 @@ describe("AgentDetailPane metadata editing", () => {
     const onMetadataSave = vi.fn();
     const onOuterKeyDown = vi.fn();
     const detailPaneRef = createRef<AgentDetailPaneHandle>();
-    const confirm = vi
-      .spyOn(window, "confirm")
-      .mockReturnValueOnce(false)
-      .mockReturnValueOnce(false)
-      .mockReturnValueOnce(true);
     render(
       <div onKeyDown={onOuterKeyDown}>
         <Harness onMetadataSave={onMetadataSave} detailPaneRef={detailPaneRef} />
@@ -471,14 +463,17 @@ describe("AgentDetailPane metadata editing", () => {
     await user.type(textarea, "Draft description");
     onOuterKeyDown.mockClear();
     await user.keyboard("{Escape}");
+    const keepEditing = screen.getByRole("button", { name: "agentIntroductionKeepEditing" });
+    expect(screen.getByRole("alertdialog")).toBeVisible();
+    expect(keepEditing).toHaveFocus();
+    await user.click(keepEditing);
+    await waitFor(() => expect(textarea).toHaveFocus());
     expect(textarea).toHaveValue("Draft description");
     act(() => {
       expect(detailPaneRef.current?.cancelActiveMetadataEdit()).toEqual(["description"]);
     });
-    expect(textarea).toHaveValue("Draft description");
-    await user.keyboard("{Escape}");
-    expect(confirm).toHaveBeenCalledTimes(3);
-    confirm.mockRestore();
+    await user.click(screen.getByRole("button", { name: "agentIntroductionDiscard" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "editDescription" })).toHaveFocus());
 
     expect(screen.getByText("Saved description")).toBeVisible();
     expect(onOuterKeyDown).not.toHaveBeenCalled();

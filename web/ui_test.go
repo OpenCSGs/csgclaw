@@ -3,6 +3,7 @@ package webui
 import (
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"regexp"
 	"strings"
@@ -65,7 +66,6 @@ func TestHandlerServesIndexForSPARoutes(t *testing.T) {
 	for _, route := range []string{
 		"/",
 		"/computer",
-		"/agents/u-manager",
 		"/teams/team-1",
 		"/rooms/room-1",
 		"/channels/room-1",
@@ -80,6 +80,30 @@ func TestHandlerServesIndexForSPARoutes(t *testing.T) {
 			}
 			if !strings.Contains(rec.Body.String(), `<div id="root"></div>`) {
 				t.Fatalf("body does not look like index.html: %q", rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestProfileLinksRedirectToHashRoutes(t *testing.T) {
+	assets := os.DirFS("packages/app/public")
+	handler := spaHandler{fsys: assets, files: http.FileServer(http.FS(assets))}
+	for _, tc := range []struct{ path, want string }{
+		{"/agents/agent-manager?tab=profile", "/deployment/#/agents/agent-manager?tab=profile"},
+		{"/agent/agent-worker/", "/deployment/#/agent/agent-worker"},
+		{"/templates/agentichub%2Freviewer", "/deployment/#/templates/agentichub%2Freviewer"},
+		{"/templates/local.Reviewer", "/deployment/#/templates/local.Reviewer"},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			http.StripPrefix("/deployment", handler).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/deployment"+tc.path, nil))
+			if rec.Code != http.StatusTemporaryRedirect {
+				t.Fatalf("status = %d, want %d", rec.Code, http.StatusTemporaryRedirect)
+			}
+			base, _ := url.Parse("http://localhost/deployment" + tc.path)
+			target, err := base.Parse(rec.Header().Get("Location"))
+			if err != nil || target.String() != "http://localhost"+tc.want {
+				t.Fatalf("redirect to %v, %v; want %s", target, err, tc.want)
 			}
 		})
 	}

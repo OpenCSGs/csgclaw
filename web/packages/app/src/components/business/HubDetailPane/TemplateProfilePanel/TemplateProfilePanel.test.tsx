@@ -21,6 +21,7 @@ it.each([
     <TemplateProfilePanel selectedTemplate={{ ...template, ...source }} templateUsername="alice" t={t} locale="zh" />,
   );
   const card = within(screen.getByRole("region", { name: "templateIntroduction" }));
+  expect(card.getByText("templateInterpretationOfficialOnly")).toBeVisible();
   expect(card.getByText("原说明").tagName).toBe("STRONG");
   expect(card.queryByRole("button")).not.toBeInTheDocument();
   expect(card.queryByRole("textbox")).not.toBeInTheDocument();
@@ -43,9 +44,14 @@ it("shows an official template interpretation in its introduction card", async (
   expect(interpretHubTemplate).toHaveBeenCalledWith("agentichub/Reviewer", "zh", expect.any(AbortSignal));
 });
 
-it("explains when the Manager model is unavailable and allows retry", async () => {
+it.each([
+  ["template_interpretation_model_unavailable", "templateInterpretationModelUnavailable"],
+  ["template_interpretation_timeout", "templateInterpretationTimeout"],
+])("offers retry and a Manager profile link for %s", async (code, message) => {
   const user = userEvent.setup();
-  vi.mocked(interpretHubTemplate).mockRejectedValueOnce({ code: "template_interpretation_model_unavailable" });
+  vi.mocked(interpretHubTemplate)
+    .mockRejectedValueOnce({ code })
+    .mockResolvedValueOnce({ description: "Interpretation after retry" });
   render(
     <TemplateProfilePanel
       selectedTemplate={{ ...template, id: "agentichub/Reviewer", source: { kind: "remote" } }}
@@ -56,9 +62,14 @@ it("explains when the Manager model is unavailable and allows retry", async () =
   const card = within(screen.getByRole("region", { name: "templateIntroduction" }));
   const interpret = card.getByRole("button", { name: "templateInterpret" });
   await user.click(interpret);
-  expect(await card.findByRole("alert")).toHaveTextContent("templateInterpretationModelUnavailable");
+  expect(await card.findByRole("alert")).toHaveTextContent(message);
   expect(card.getByText("原说明")).toBeVisible();
-  expect(interpret).toBeEnabled();
+  expect(card.getByRole("link", { name: "templateInterpretationOpenManager" })).toHaveAttribute(
+    "href",
+    "#/agents/agent-manager",
+  );
+  await user.click(card.getByRole("button", { name: "templateInterpretationRetry" }));
+  expect(await card.findByText("Interpretation after retry")).toBeVisible();
 });
 
 it("keeps the official template readable when AI access is unavailable", () => {

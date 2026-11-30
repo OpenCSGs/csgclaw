@@ -1,5 +1,4 @@
 import { CANONICAL_MANAGER_AGENT_ID } from "@/shared/constants/agents";
-import { confirmWithFocusRecovery } from "@/shared/platform/confirm";
 import { useDescriptionAccess } from "@/hooks/useDescriptionAccess";
 import { IntroductionCard, IntroductionMarkdown } from "@/components/business/IntroductionCard";
 import { TemplatePublishProgress } from "@/components/business/TemplatePublishProgress";
@@ -390,6 +389,7 @@ export const AgentDetailPane = forwardRef<AgentDetailPaneHandle, AgentDetailPane
   const [generatingDescription, setGeneratingDescription] = useState(false);
   const [descriptionErrorAgentID, setDescriptionErrorAgentID] = useState("");
   const descriptionAgentID = String(item.id ?? "");
+  const [confirmDiscardDescription, setConfirmDiscardDescription] = useState(false);
   const [descriptionEdit, setDescriptionEdit] = useState<{ agentID: string; text: string } | null>(null);
   const isEditingDescription = descriptionEdit !== null && descriptionEdit.agentID === descriptionAgentID;
   const descriptionDirty = isEditingDescription && descriptionEdit.text !== (draft?.description ?? "");
@@ -401,6 +401,7 @@ export const AgentDetailPane = forwardRef<AgentDetailPaneHandle, AgentDetailPane
   useEffect(() => {
     setDescriptionEdit(null);
     setDescriptionErrorAgentID("");
+    setConfirmDiscardDescription(false);
   }, [descriptionAgentID]);
   const [isEditingName, setIsEditingName] = useState(false);
   const [activeProfileTab, setActiveProfileTab] = useState<AgentProfileTabID>(DEFAULT_AGENT_PROFILE_TAB_ID);
@@ -451,6 +452,9 @@ export const AgentDetailPane = forwardRef<AgentDetailPaneHandle, AgentDetailPane
   const isPublishingToCommunity = publishTarget === "official" && publishBusy;
   const [isProfileScrolling, setIsProfileScrolling] = useState(false);
   const descriptionInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const descriptionEditButtonRef = useRef<HTMLButtonElement>(null);
+  const continueDescriptionButtonRef = useRef<HTMLButtonElement>(null);
+  const restoreDescriptionEditFocus = useRef(false);
   const nameInputRef = useRef<HTMLInputElement | null>(null);
   const skipMetadataAutosaveRef = useRef<Partial<Record<keyof AgentMetadataSavePatch, boolean>>>({});
   const profileScrollTimerRef = useRef<number | null>(null);
@@ -550,10 +554,18 @@ export const AgentDetailPane = forwardRef<AgentDetailPaneHandle, AgentDetailPane
     updateDraft({ [nameField]: savedDraft?.[nameField] ?? item[nameField] ?? "" });
     setIsEditingName(false);
   }, [item, nameField, savedDraft, updateDraft]);
-  const cancelDescriptionEdit = useCallback(() => {
-    if (saving || (descriptionDirty && !confirmWithFocusRecovery(t("agentUnsavedChangesWarning")))) return;
+  const closeDescriptionEdit = useCallback(() => {
+    restoreDescriptionEditFocus.current = true;
     setDescriptionEdit(null);
-  }, [descriptionDirty, saving, t]);
+  }, []);
+  const cancelDescriptionEdit = useCallback(() => {
+    if (saving) return;
+    if (descriptionDirty) {
+      setConfirmDiscardDescription(true);
+    } else {
+      closeDescriptionEdit();
+    }
+  }, [closeDescriptionEdit, descriptionDirty, saving]);
   useImperativeHandle(
     ref,
     () => ({
@@ -723,10 +735,12 @@ export const AgentDetailPane = forwardRef<AgentDetailPaneHandle, AgentDetailPane
   }, [isEditingName]);
 
   useEffect(() => {
-    if (!isEditingDescription) {
-      return;
+    if (isEditingDescription) {
+      descriptionInputRef.current?.focus();
+    } else if (restoreDescriptionEditFocus.current) {
+      restoreDescriptionEditFocus.current = false;
+      descriptionEditButtonRef.current?.focus();
     }
-    descriptionInputRef.current?.focus();
   }, [isEditingDescription]);
 
   useEffect(() => {
@@ -1187,6 +1201,7 @@ export const AgentDetailPane = forwardRef<AgentDetailPaneHandle, AgentDetailPane
                         <Button
                           variant="tertiaryGray"
                           size="sm"
+                          ref={descriptionEditButtonRef}
                           aria-label={t("editDescription")}
                           disabled={saving || generatingDescription}
                           onClick={() =>
@@ -1235,7 +1250,7 @@ export const AgentDetailPane = forwardRef<AgentDetailPaneHandle, AgentDetailPane
                         />
                       </Field>
                       {descriptionEdit.text.trim() ? (
-                        <details className={agentDetailPaneStyles.introductionPreview}>
+                        <details className={agentDetailPaneStyles.introductionPreview} data-agent-introduction-preview>
                           <summary>{t("agentIntroductionPreview")}</summary>
                           <IntroductionMarkdown text={descriptionEdit.text} />
                         </details>
@@ -1421,6 +1436,45 @@ export const AgentDetailPane = forwardRef<AgentDetailPaneHandle, AgentDetailPane
           }}
         />
       ) : null}
+      <DialogRoot open={confirmDiscardDescription && isEditingDescription} onOpenChange={setConfirmDiscardDescription}>
+        <DialogContent
+          role="alertdialog"
+          portalContainer={dialogPortalContainer}
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            continueDescriptionButtonRef.current?.focus();
+          }}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            (descriptionInputRef.current ?? descriptionEditButtonRef.current)?.focus();
+          }}
+        >
+          <DialogHeader>
+            <div>
+              <DialogTitle>{t("agentIntroductionDiscardTitle")}</DialogTitle>
+              <DialogDescription>{t("agentIntroductionDiscardMessage")}</DialogDescription>
+            </div>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              ref={continueDescriptionButtonRef}
+              variant="secondaryGray"
+              onClick={() => setConfirmDiscardDescription(false)}
+            >
+              {t("agentIntroductionKeepEditing")}
+            </Button>
+            <Button
+              variant="danger"
+              onClick={() => {
+                setConfirmDiscardDescription(false);
+                closeDescriptionEdit();
+              }}
+            >
+              {t("agentIntroductionDiscard")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </DialogRoot>
       <DialogRoot open={recreateTarget !== null} onOpenChange={(open) => !open && setRecreateTarget(null)}>
         <DialogContent portalContainer={dialogPortalContainer}>
           <DialogHeader>
