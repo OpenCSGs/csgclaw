@@ -25,6 +25,7 @@ export type ComposerSegment =
     };
 
 export type ComposerMentionUser = {
+  display_name?: string;
   id: string;
   name?: string | null;
 };
@@ -72,7 +73,7 @@ export function createMentionTokenElement(user: ComposerMentionUser): HTMLSpanEl
   const token = document.createElement("span");
   token.className = "composer-mention-token";
   token.dataset.userId = user.id;
-  token.dataset.userName = user.name || user.id;
+  token.dataset.userName = user.display_name || user.name || user.id;
   token.contentEditable = "false";
   token.textContent = `@${token.dataset.userName}`;
   return token;
@@ -482,15 +483,41 @@ export function serializeComposerSegments(segments: readonly ComposerSegment[] |
     .join("");
 }
 
+export function indexComposerMentionNames(users: readonly ComposerMentionUser[]): Map<string, ComposerMentionUser> {
+  const names = new Map<string, ComposerMentionUser>();
+  for (const user of users) {
+    if (!user.id) continue;
+    for (const name of [user.name?.trim(), user.display_name?.trim()]) {
+      if (!name) continue;
+      const key = name.toLowerCase();
+      const existing = names.get(key);
+      // Keep the spelling of ambiguous names so a shorter alias cannot match their prefix.
+      names.set(key, { name, id: !existing || existing.id === user.id ? user.id : "" });
+    }
+  }
+  return names;
+}
+
 export function splitTextSegmentByMentions(
   text: unknown,
-  mentionableUsersByName: Map<string, ComposerMentionUser> | null | undefined,
+  mentionableUsersByName: ReadonlyMap<string, ComposerMentionUser> | null | undefined,
 ): ComposerSegment[] {
   const content = String(text ?? "");
   if (!content || !mentionableUsersByName || mentionableUsersByName.size === 0) {
     return content ? [{ type: "text", text: content }] : [];
   }
-  const mentionPattern = /(^|[^\p{L}\p{M}\p{N}._-])@([\p{L}\p{M}\p{N}._-]+)/gu;
+  const fullNames = [...mentionableUsersByName.values()]
+    .map((user) => user.name ?? "")
+    .filter((name) => name && !/^[\p{L}\p{M}\p{N}._-]+$/u.test(name))
+    .sort((a, b) => b.length - a.length)
+    .map((name) => name.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"))
+    .join("|");
+  const mentionPattern = fullNames
+    ? new RegExp(
+        `(^|[^\\p{L}\\p{M}\\p{N}._-])@((?:${fullNames})(?![\\p{L}\\p{M}\\p{N}._-])|[\\p{L}\\p{M}\\p{N}._-]+)`,
+        "giu",
+      )
+    : /(^|[^\p{L}\p{M}\p{N}._-])@([\p{L}\p{M}\p{N}._-]+)/gu;
   const segments: ComposerSegment[] = [];
   let lastIndex = 0;
   let match: RegExpExecArray | null;
@@ -498,7 +525,7 @@ export function splitTextSegmentByMentions(
     const prefix = match[1] ?? "";
     const name = match[2] ?? "";
     const user = mentionableUsersByName.get(name.toLowerCase());
-    if (!user) {
+    if (!user?.id) {
       continue;
     }
     const mentionStart = match.index + prefix.length;
@@ -552,7 +579,7 @@ export function getMentionCandidates(
   return validUsers
     .filter((user) => {
       const name = String(user.name ?? "").toLowerCase();
-      return name.includes(normalizedQuery);
+      return name.includes(normalizedQuery) || Boolean(user.display_name?.toLowerCase().includes(normalizedQuery));
     })
     .slice(0, limit);
 }

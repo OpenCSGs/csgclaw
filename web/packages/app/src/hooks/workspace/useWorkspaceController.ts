@@ -653,7 +653,13 @@ export function useWorkspaceController(): WorkspaceController {
         null)
       : null;
   const floatingChatTitle =
-    floatingChatUser?.name || floatingChatAgent?.name || agent.managerAgent?.name || MANAGER_AGENT_NAME;
+    floatingChatUser?.display_name ||
+    floatingChatUser?.name ||
+    floatingChatAgent?.display_name ||
+    floatingChatAgent?.name ||
+    agent.managerAgent?.display_name ||
+    agent.managerAgent?.name ||
+    MANAGER_AGENT_NAME;
   const floatingChatAvatar = floatingChatUser?.avatar || floatingChatAgent?.avatar || null;
   const floatingChatAvatarFallback = floatingChatAgent
     ? resolveAgentAvatarFallback(floatingChatAgent, conversation.usersById)

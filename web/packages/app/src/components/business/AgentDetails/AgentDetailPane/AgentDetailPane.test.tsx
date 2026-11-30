@@ -151,6 +151,29 @@ it("opens generated text for editing and saves it only when Save is clicked", as
   expect(onMetadataSave).toHaveBeenLastCalledWith({ description: "Generated introduction edited" });
 });
 
+it("edits and clears the Manager display name without submitting its agent name", async () => {
+  const user = userEvent.setup();
+  const onMetadataSave = vi.fn();
+  render(
+    <Harness
+      item={{ ...agent, id: "agent-manager", name: "manager", role: "manager" }}
+      onMetadataSave={onMetadataSave}
+    />,
+  );
+
+  await user.click(screen.getByRole("button", { name: "editManagerDisplayName" }));
+  const input = screen.getByRole("textbox", { name: "managerDisplayName" });
+  expect(input).toHaveValue("");
+  await user.type(input, "Atlas{Enter}");
+  expect(onMetadataSave).toHaveBeenLastCalledWith({ display_name: "Atlas" });
+  expect(screen.getByText("managerRoleBadge")).toBeVisible();
+
+  await user.click(screen.getByRole("button", { name: "editManagerDisplayName" }));
+  await user.clear(screen.getByRole("textbox", { name: "managerDisplayName" }));
+  await user.keyboard("{Enter}");
+  expect(onMetadataSave).toHaveBeenLastCalledWith({ display_name: "" });
+});
+
 it("discards a generated introduction on Cancel", async () => {
   const user = userEvent.setup();
   const onMetadataSave = vi.fn();

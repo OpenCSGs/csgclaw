@@ -1716,6 +1716,51 @@ func TestHandleAgentProfileResolvesAgentName(t *testing.T) {
 	})
 }
 
+func TestHandleManagerDisplayName(t *testing.T) {
+	svc, statePath := mustNewSeededServiceWithPathAndOptions(t, []agent.Agent{
+		{ID: agent.ManagerUserID, Name: agent.ManagerName, Role: agent.RoleManager, RuntimeKind: agent.RuntimeKindCodex},
+		{ID: "u-alice", Name: "alice", Role: agent.RoleWorker, RuntimeKind: agent.RuntimeKindCodex},
+	}, agent.WithRuntime(fakeCompatRuntime{kind: agent.RuntimeKindCodex}))
+	srv := &Handler{svc: svc, agentEngine: agentengine.New(svc), workspace: svc.Workspace(), agentModels: svc.Models(), agentRuntime: svc}
+
+	patch := func(id, body string, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		srv.Routes().ServeHTTP(rec, httptest.NewRequest(http.MethodPatch, "/api/v1/agents/"+id, strings.NewReader(body)))
+		if rec.Code != status {
+			t.Fatalf("patch %s status = %d, want %d; body=%s", id, rec.Code, status, rec.Body.String())
+		}
+		return rec
+	}
+	original, ok := svc.Agent(agent.ManagerUserID)
+	if !ok {
+		t.Fatal("manager missing")
+	}
+	patch("agent-alice", `{"display_name":"助手"}`, http.StatusBadRequest)
+	patch(agent.ManagerUserID, `{"display_name":"<助手>"}`, http.StatusBadRequest)
+	rec := patch(agent.ManagerUserID, `{"display_name":"  小管家  "}`, http.StatusOK)
+	var got agentResponse
+	if err := json.NewDecoder(rec.Body).Decode(&got); err != nil {
+		t.Fatal(err)
+	}
+	if got.DisplayName != "小管家" || got.Name != agent.ManagerName || got.Role != agent.RoleManager {
+		t.Fatalf("unexpected Manager response: id=%q name=%q display_name=%q role=%q", got.ID, got.Name, got.DisplayName, got.Role)
+	}
+	reloaded, err := agent.NewController(config.ModelConfig{}, config.ServerConfig{}, "manager-image:test", statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, ok := reloaded.Agent(agent.ManagerUserID)
+	if !ok || saved.DisplayName != "小管家" || saved.RuntimeID != original.RuntimeID || saved.BoxID != original.BoxID {
+		t.Fatalf("Manager display name or runtime identity was not preserved: found=%v name=%q", ok, saved.DisplayName)
+	}
+	patch(agent.ManagerUserID, `{"display_name":""}`, http.StatusOK)
+	cleared, ok := svc.Agent(agent.ManagerUserID)
+	if !ok || cleared.DisplayName != "" || cleared.Name != agent.ManagerName {
+		t.Fatalf("Manager was not reset to the default label: found=%v name=%q display_name=%q", ok, cleared.Name, cleared.DisplayName)
+	}
+}
+
 func TestHandleAgentsPatchUpdatesMetadataAndProfile(t *testing.T) {
 	svc := mustNewSeededServiceWithOptions(t, []agent.Agent{
 		{

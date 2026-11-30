@@ -4,7 +4,7 @@ import type { MentionPickerUser } from "@/components/business/ConversationPane";
 import { useQuery } from "@tanstack/react-query";
 import { fetchWorkspaceDirectory } from "@/api/chatFiles";
 import { fileReferenceKey, type ComposerFileReference } from "@/models/fileReferences";
-import { getMentionCandidates, splitTextSegmentByMentions } from "@/models/composer";
+import { getMentionCandidates, indexComposerMentionNames, splitTextSegmentByMentions } from "@/models/composer";
 import {
   serializeTaskPromptMentions,
   taskPromptFileReferences,
@@ -102,9 +102,7 @@ export function useTaskPromptMentions({
   }
 
   function pasteText(editor: HTMLTextAreaElement, text: string) {
-    const names = new Map(
-      members.flatMap((member) => (member.name ? [[member.name.toLowerCase(), member] as const] : [])),
-    );
+    const names = indexComposerMentionNames(members);
     const start = editor.selectionStart;
     const end = editor.selectionEnd;
     let pasted = "";
@@ -154,7 +152,7 @@ export function useTaskPromptMentions({
       mention,
       member.fileReference
         ? { reference: member.fileReference }
-        : { userId: member.id, userName: member.name || member.id },
+        : { userId: member.id, userName: member.display_name || member.name || member.id },
     );
   }
 

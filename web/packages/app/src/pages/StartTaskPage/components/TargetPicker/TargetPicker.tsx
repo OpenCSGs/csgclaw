@@ -66,9 +66,16 @@ export function TargetPicker({
   const selectedTeam = value.kind === "team" && !isSolo ? (teams.find((item) => item.id === value.id) ?? null) : null;
 
   const fallbackAgent = agents[0] ?? null;
+  const soloName = t("iaStartRoomSolo", { name: managerAgent?.display_name || t("managerRoleBadge") });
   const triggerName = isSolo
-    ? t("iaStartRoomSolo")
-    : selectedCloud?.name || selectedAgent?.name || selectedTeam?.title || fallbackAgent?.name || "";
+    ? soloName
+    : selectedCloud?.name ||
+      selectedAgent?.display_name ||
+      selectedAgent?.name ||
+      selectedTeam?.title ||
+      fallbackAgent?.display_name ||
+      fallbackAgent?.name ||
+      "";
 
   const needle = query.trim().toLocaleLowerCase();
   const visibleAgents = useMemo(() => {
@@ -76,9 +83,7 @@ export function TargetPicker({
       return agents;
     }
     return agents.filter((item) =>
-      String(item.name ?? "")
-        .toLocaleLowerCase()
-        .includes(needle),
+      [item.display_name, item.name].some((name) => name?.toLocaleLowerCase().includes(needle)),
     );
   }, [agents, needle]);
   const visibleCloud = cloudAgents.filter((item) => !needle || item.name.toLocaleLowerCase().includes(needle));
@@ -109,11 +114,12 @@ export function TargetPicker({
       const id = item.id || "";
       if (!id) return [];
       const active = value.kind === "agent" && value.id === id;
+      const name = item.display_name || item.name || id;
       return [
         {
           kind: "agent",
           id,
-          name: item.name || id,
+          name,
           content: (
             <button
               type="button"
@@ -123,10 +129,10 @@ export function TargetPicker({
             >
               {active ? <Check aria-hidden="true" className={styles.rowCheck} size={15} strokeWidth={2.4} /> : null}
               <span className={classNames("iaAvatarFrame", styles.rowIcon)} aria-hidden="true">
-                <AgentAvatarContent avatar={item.avatar} fallback={String(item.name || id).slice(0, 1)} />
+                <AgentAvatarContent avatar={item.avatar} fallback={name.slice(0, 1)} />
               </span>
               <span className={styles.rowText}>
-                <span className={styles.rowName}>{item.name || id}</span>
+                <span className={styles.rowName}>{name}</span>
               </span>
               {}
               <span className={styles.rowBadge}>{agentRoleLabel(item, t)}</span>
@@ -328,7 +334,7 @@ export function TargetPicker({
                                 />
                               </span>
                               <span className={styles.rowText}>
-                                <span className={styles.rowName}>{t("iaStartRoomSolo")}</span>
+                                <span className={styles.rowName}>{soloName}</span>
                               </span>
                             </button>
                           </li>,

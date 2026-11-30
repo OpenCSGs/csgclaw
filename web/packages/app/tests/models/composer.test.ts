@@ -5,6 +5,7 @@ import {
   getComposerSlashState,
   getCollapsedSelectionTextOffset,
   getMentionCandidates,
+  indexComposerMentionNames,
   createSlashTokenElement,
   insertComposerLineBreak,
   insertPlainTextAtSelection,
@@ -172,6 +173,24 @@ describe("composer model helpers", () => {
     ]);
   });
 
+  it("resolves unique aliases and leaves ambiguous names as text in pasted messages", () => {
+    const text = "@Atlas @Worker @İpek @Team Lead";
+    const users = indexComposerMentionNames([
+      { id: "manager", name: "Manager", display_name: "Atlas" },
+      { id: "worker", name: "Worker" },
+      { id: "other", name: "Other", display_name: "worker" },
+      { id: "designer", name: "İpek", display_name: "Team Lead" },
+    ]);
+
+    expect(normalizeTextMentions([{ type: "text", text }], users)).toEqual([
+      { type: "mention", userId: "manager", userName: "Atlas" },
+      { type: "text", text: " @Worker " },
+      { type: "mention", userId: "designer", userName: "İpek" },
+      { type: "text", text: " " },
+      { type: "mention", userId: "designer", userName: "Team Lead" },
+    ]);
+  });
+
   it("keeps all room mention candidates visible for an empty mention query", () => {
     const users = [
       { id: "u-admin", name: "Admin" },
@@ -184,6 +203,28 @@ describe("composer model helpers", () => {
 
     expect(getMentionCandidates(users, "")).toEqual(users);
     expect(getMentionCandidates(users, "s")).toEqual([users[5]]);
+  });
+
+  it("finds Manager by either name and serializes the selected display name with the same user ID", () => {
+    const manager = { id: "user-manager", name: "manager", display_name: "小管家" };
+    const users = [manager, { id: "user-worker", name: "worker" }];
+    const root = createComposerRoot();
+    const text = document.createTextNode("@小管");
+    root.append(text);
+    const range = document.createRange();
+    range.setStart(text, text.length);
+    range.collapse(true);
+    window.getSelection()?.removeAllRanges();
+    window.getSelection()?.addRange(range);
+
+    const state = getComposerMentionState(root);
+    const [candidate] = getMentionCandidates(users, state?.query);
+    expect(candidate).toBe(manager);
+    expect(getMentionCandidates(users, "manager")).toEqual([manager]);
+    expect(replaceMentionQueryWithToken(root, state!, candidate)).toBe(true);
+    expect(serializeComposerSegments(parseComposerSegments(root)).trim()).toBe(
+      '<at user_id="user-manager">小管家</at>',
+    );
   });
 
   it("updates draft maps only when normalized segments change", () => {

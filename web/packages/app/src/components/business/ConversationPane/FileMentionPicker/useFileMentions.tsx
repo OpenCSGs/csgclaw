@@ -234,7 +234,7 @@ export function useFileMentions({
       {candidates.map((candidate, i) => {
         const person = candidate.kind === "person";
         const label = person
-          ? (candidate.user.name ?? candidate.user.id)
+          ? candidate.user.display_name || candidate.user.name || candidate.user.id
           : candidate.kind === "directory"
             ? candidate.path + "/"
             : candidate.reference.label;
@@ -276,7 +276,9 @@ export function useFileMentions({
                 label={label}
                 description={
                   person
-                    ? candidate.user.id
+                    ? candidate.user.role === "manager" && candidate.user.display_name
+                      ? `${candidate.user.id} · ${t("managerRoleBadge")}`
+                      : candidate.user.id
                     : candidate.kind === "file"
                       ? candidate.sourceLabel
                       : t("chatDirectoryCompletionHint")

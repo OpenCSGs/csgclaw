@@ -272,6 +272,20 @@ func (s *Controller) applyUpdate(ctx context.Context, id string, req UpdateReque
 		}
 		current.Name = name
 	}
+	if updateRequested("display_name", req.DisplayName != nil) {
+		if req.DisplayName == nil || current.ID != ManagerUserID {
+			s.mu.Unlock()
+			return Agent{}, fmt.Errorf("display_name can only be set for the default Manager")
+		}
+		name := strings.TrimSpace(*req.DisplayName)
+		if name != "" {
+			if err := identity.ValidateMentionName(name); err != nil {
+				s.mu.Unlock()
+				return Agent{}, err
+			}
+		}
+		current.DisplayName = name
+	}
 	if updateRequested("description", req.Description != nil) {
 		if req.Description == nil {
 			s.mu.Unlock()

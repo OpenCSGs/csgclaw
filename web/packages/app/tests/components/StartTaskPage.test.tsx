@@ -55,6 +55,7 @@ function setup(
     authenticated?: boolean;
     configuration?: { model_provider_id?: string; model_id?: string; workspace_dir?: string };
     managerDirectory?: string;
+    managerDisplayName?: string;
     locale?: LocaleCode;
     workerName?: string;
     delayAgents?: boolean;
@@ -84,6 +85,7 @@ function setup(
         {
           id: "u-manager",
           name: "Manager",
+          display_name: options.managerDisplayName,
           role: "manager",
           user_id: "manager",
           model_config: { model_id: model },
@@ -480,6 +482,27 @@ describe("new task member mentions", () => {
       .mockResolvedValue({} as never),
   );
 
+  it("shows the Manager display name in the target picker and submits participant mentions by ID", async () => {
+    const user = userEvent.setup();
+    setup("/new?team=team-1", "test-model", { managerDisplayName: "Atlas" });
+    await user.click(screen.getByRole("button", { name: /iaTargetLabel/ }));
+    await user.type(screen.getByRole("textbox", { name: "iaTargetSearch" }), "Atlas");
+    expect(screen.getByText("Atlas", { exact: true })).toBeVisible();
+    await user.keyboard("{Escape}");
+
+    const editor = screen.getByRole("textbox", { name: "taskEntryPrompt" });
+    await user.type(editor, "@Atl");
+    await user.keyboard("{Enter}");
+    expect(editor).toHaveValue("@Atlas ");
+    await user.type(editor, "review");
+    await user.keyboard("{Enter}");
+    await waitFor(() =>
+      expect(sendMessageRequest).toHaveBeenCalledWith(
+        expect.objectContaining({ content: '<at user_id="manager">Atlas</at> review' }),
+      ),
+    );
+  });
+
   it("preserves a pasted participant mention as a structured reference", async () => {
     setup("/new?agent=u-worker");
     const user = userEvent.setup();
@@ -490,6 +513,35 @@ describe("new task member mentions", () => {
     await waitFor(() =>
       expect(sendMessageRequest).toHaveBeenCalledWith(
         expect.objectContaining({ content: 'Review\n<at user_id="worker">Worker</at> please' }),
+      ),
+    );
+  });
+
+  it.each([
+    ["Atlas", "@atlas review", '<at user_id="manager">Atlas</at> review'],
+    ["İpek", "@İpek review", '<at user_id="manager">İpek</at> review'],
+    ["Team Lead [EU]", "@Team Lead [EU] review", '<at user_id="manager">Team Lead [EU]</at> review'],
+    ["Worker", "@Worker review", "@Worker review"],
+    ["Manager", "@Manager review", '<at user_id="manager">Manager</at> review'],
+    ["Atlas", "@Manager review", '<at user_id="manager">Manager</at> review'],
+  ])("handles pasted mentions with Manager display name %s and text %s", async (managerDisplayName, paste, content) => {
+    const user = userEvent.setup();
+    setup("/new?team=team-1", "test-model", { managerDisplayName });
+    await user.click(screen.getByRole("textbox", { name: "taskEntryPrompt" }));
+    await user.paste(paste);
+    await user.click(screen.getByRole("button", { name: "taskEntryStart" }));
+    await waitFor(() => expect(sendMessageRequest).toHaveBeenCalledWith(expect.objectContaining({ content })));
+  });
+
+  it("preserves the exact Unicode spelling of a pasted canonical name", async () => {
+    const user = userEvent.setup();
+    setup("/new?team=team-1", "test-model", { workerName: "İpek" });
+    await user.click(screen.getByRole("textbox", { name: "taskEntryPrompt" }));
+    await user.paste("@İpek review");
+    await user.click(screen.getByRole("button", { name: "taskEntryStart" }));
+    await waitFor(() =>
+      expect(sendMessageRequest).toHaveBeenCalledWith(
+        expect.objectContaining({ content: '<at user_id="worker">İpek</at> review' }),
       ),
     );
   });

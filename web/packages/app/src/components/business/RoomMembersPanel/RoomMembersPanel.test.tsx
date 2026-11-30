@@ -24,6 +24,26 @@ function props(overrides: Partial<RoomMembersPanelProps> = {}): RoomMembersPanel
 }
 
 describe("RoomMembersPanel", () => {
+  it("displays member and invitee display names while removing by the original user ID", async () => {
+    const user = userEvent.setup();
+    const onRemoveMember = vi.fn();
+    render(
+      <RoomMembersPanel
+        {...props({
+          members: [{ id: "user-manager", name: "manager", display_name: "小管家" }],
+          candidates: [{ ...worker, display_name: "Reviewer" }],
+          onRemoveMember,
+        })}
+      />,
+    );
+
+    expect(screen.getByText("小管家")).toBeVisible();
+    expect(screen.getByText("user-manager")).toBeVisible();
+    expect(screen.getByRole("checkbox", { name: "Reviewer" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "removeMember 小管家" }));
+    expect(onRemoveMember).toHaveBeenCalledWith("user-manager");
+  });
+
   it("selects regular candidates without adding external sources to the invitation", async () => {
     const user = userEvent.setup();
     function Harness() {

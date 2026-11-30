@@ -128,7 +128,7 @@ export function RoomMembersPanel({
           <button
             type="button"
             className={styles.avatarButton}
-            aria-label={`${t("profilePreview")} ${user.name || user.id}`}
+            aria-label={`${t("profilePreview")} ${memberDisplayName(user)}`}
             onClick={(event) => onPreviewUser(user, event.currentTarget)}
           >
             <MemberAvatar user={user} />
@@ -144,8 +144,8 @@ export function RoomMembersPanel({
             iconOnly
             size="sm"
             variant="tertiaryGray"
-            aria-label={`${t("removeMember")} ${user.name || user.id}`}
-            title={`${t("removeMember")} ${user.name || user.id}`}
+            aria-label={`${t("removeMember")} ${memberDisplayName(user)}`}
+            title={`${t("removeMember")} ${memberDisplayName(user)}`}
             disabled={busy}
             loading={memberActionBusyID === user.id}
             loadingLabel={t("removing")}
@@ -164,7 +164,7 @@ export function RoomMembersPanel({
         <Checkbox
           checked={inviteUserIDs.includes(user.id)}
           disabled={busy}
-          aria-label={user.name || user.id}
+          aria-label={memberDisplayName(user)}
           onCheckedChange={() => onInviteUserIDsChange((current) => toggleSelection(current, user.id))}
         />
         <MemberAvatar user={user} />
@@ -247,13 +247,13 @@ export function RoomMembersPanel({
                     <BellRing size={17} aria-hidden="true" />
                   </span>
                   <span className={styles.memberCopy}>
-                    <strong>{user.name || user.id}</strong>
+                    <strong>{memberDisplayName(user)}</strong>
                     <small>{status}</small>
                   </span>
                   <Switch
                     checked={connected}
                     disabled={busy}
-                    aria-label={`${user.name || user.id} · ${status}`}
+                    aria-label={`${memberDisplayName(user)} · ${status}`}
                     onCheckedChange={(next) => void onExternalMembershipChange(user.id, next)}
                   />
                 </div>
@@ -293,10 +293,17 @@ export function RoomMembersPanel({
   );
 }
 
+function memberDisplayName(user: IMUser): string {
+  return user.display_name || user.name || user.id;
+}
+
 function MemberAvatar({ user }: { user: IMUser }) {
   return (
     <span className={styles.avatar}>
-      <AgentAvatarContent avatar={user.avatar} fallback={avatarFallbackText(user.avatar, user.name, user.id)} />
+      <AgentAvatarContent
+        avatar={user.avatar}
+        fallback={avatarFallbackText(user.avatar, memberDisplayName(user), user.id)}
+      />
     </span>
   );
 }
@@ -304,7 +311,7 @@ function MemberAvatar({ user }: { user: IMUser }) {
 function MemberCopy({ user }: { user: IMUser }) {
   return (
     <span className={styles.memberCopy}>
-      <strong>{user.name || user.id}</strong>
+      <strong>{memberDisplayName(user)}</strong>
       <small>{user.id}</small>
     </span>
   );

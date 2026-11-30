@@ -1,3 +1,4 @@
+import { CANONICAL_MANAGER_AGENT_ID } from "@/shared/constants/agents";
 import { confirmWithFocusRecovery } from "@/shared/platform/confirm";
 import { useDescriptionAccess } from "@/hooks/useDescriptionAccess";
 import { IntroductionCard, IntroductionMarkdown } from "@/components/business/IntroductionCard";
@@ -155,7 +156,7 @@ import { AgentAppsPanel, useAgentApps } from "@/components/business/Apps";
 
 type VoidOrPromise = void | Promise<void>;
 type AgentActionHandler = (item: AgentLike) => VoidOrPromise;
-type AgentMetadataSavePatch = Pick<Partial<AgentDraft>, "description" | "name">;
+type AgentMetadataSavePatch = Pick<Partial<AgentDraft>, "description" | "name" | "display_name">;
 type AgentNoticeTone = "info" | "warning" | "success";
 
 type AgentProfileTabID = "profile" | "channels" | "instructions" | "memory" | "skills" | "apps" | "mcp" | "knowledge";
@@ -454,7 +455,11 @@ export const AgentDetailPane = forwardRef<AgentDetailPaneHandle, AgentDetailPane
   const skipMetadataAutosaveRef = useRef<Partial<Record<keyof AgentMetadataSavePatch, boolean>>>({});
   const profileScrollTimerRef = useRef<number | null>(null);
   const isManager = isManagerAgent(item);
-  const canEditAgentName = Boolean(draft && !isManager);
+  const nameField = isManager ? "display_name" : "name";
+  const nameDraftValue = draft?.[nameField] ?? "";
+  const agentTitle = isManager ? nameDraftValue.trim() || item.name : draft?.name;
+  const nameLabel = t(isManager ? "managerDisplayName" : "agentName");
+  const canEditAgentName = Boolean(draft && (!isManager || item.id === CANONICAL_MANAGER_AGENT_ID));
   const running = isAgentAvailable(item);
   const lifecycleRunning = isAgentLifecycleRunning(item);
   const gatewayDegraded = isAgentGatewayDegraded(item);
@@ -541,10 +546,10 @@ export const AgentDetailPane = forwardRef<AgentDetailPaneHandle, AgentDetailPane
     [onMetadataSave, saving],
   );
   const cancelNameEdit = useCallback(() => {
-    skipMetadataAutosaveRef.current = { ...skipMetadataAutosaveRef.current, name: true };
-    updateDraft({ name: savedDraft?.name ?? item.name ?? "" });
+    skipMetadataAutosaveRef.current = { ...skipMetadataAutosaveRef.current, [nameField]: true };
+    updateDraft({ [nameField]: savedDraft?.[nameField] ?? item[nameField] ?? "" });
     setIsEditingName(false);
-  }, [item.name, savedDraft?.name, updateDraft]);
+  }, [item, nameField, savedDraft, updateDraft]);
   const cancelDescriptionEdit = useCallback(() => {
     if (saving || (descriptionDirty && !confirmWithFocusRecovery(t("agentUnsavedChangesWarning")))) return;
     setDescriptionEdit(null);
@@ -556,7 +561,7 @@ export const AgentDetailPane = forwardRef<AgentDetailPaneHandle, AgentDetailPane
         const canceledFields: (keyof AgentMetadataSavePatch)[] = [];
         if (isEditingName) {
           cancelNameEdit();
-          canceledFields.push("name");
+          canceledFields.push(nameField);
         }
         if (isEditingDescription) {
           cancelDescriptionEdit();
@@ -568,14 +573,22 @@ export const AgentDetailPane = forwardRef<AgentDetailPaneHandle, AgentDetailPane
         const committedFields: (keyof AgentMetadataSavePatch)[] = [];
         if (isEditingName) {
           setIsEditingName(false);
-          if (saveMetadataField("name", nameInputRef.current?.value ?? draft?.name ?? "")) {
-            committedFields.push("name");
+          if (saveMetadataField(nameField, nameInputRef.current?.value ?? nameDraftValue)) {
+            committedFields.push(nameField);
           }
         }
         return committedFields;
       },
     }),
-    [cancelDescriptionEdit, cancelNameEdit, draft?.name, isEditingDescription, isEditingName, saveMetadataField],
+    [
+      cancelDescriptionEdit,
+      cancelNameEdit,
+      isEditingDescription,
+      isEditingName,
+      nameDraftValue,
+      nameField,
+      saveMetadataField,
+    ],
   );
   const runtimeOptionSchemas = runtimeOptionSchemasForAgent(draft?.runtime_kind || runtimeKind, item);
   const fallbackProviderID = String(draft?.model_provider_id || "").trim();
@@ -836,19 +849,20 @@ export const AgentDetailPane = forwardRef<AgentDetailPaneHandle, AgentDetailPane
               {draft ? (
                 canEditAgentName && isEditingName ? (
                   <label className="agent-title-edit-field">
-                    <span className="sr-only">{t("agentName")}</span>
+                    <span className="sr-only">{nameLabel}</span>
                     <TextInput
                       ref={nameInputRef}
                       className="agent-title-input"
-                      value={draft.name}
-                      required
-                      aria-required="true"
+                      value={nameDraftValue}
+                      required={!isManager}
+                      aria-required={!isManager}
                       onBlur={(event) => {
                         setIsEditingName(false);
-                        saveMetadataField("name", event.currentTarget.value);
+                        saveMetadataField(nameField, event.currentTarget.value);
                       }}
-                      onInput={(event) => updateDraft({ name: event.currentTarget.value })}
+                      onInput={(event) => updateDraft({ [nameField]: event.currentTarget.value })}
                       onKeyDown={(event) => {
+                        if (event.nativeEvent.isComposing) return;
                         if (event.key === "Escape") {
                           event.preventDefault();
                           event.stopPropagation();
@@ -860,18 +874,18 @@ export const AgentDetailPane = forwardRef<AgentDetailPaneHandle, AgentDetailPane
                           event.currentTarget.blur();
                         }
                       }}
-                      placeholder={t("agentName")}
+                      placeholder={isManager ? item.name || undefined : nameLabel}
                     />
                   </label>
                 ) : canEditAgentName ? (
                   <button
                     type="button"
-                    className={`agent-title-display ${draft.name ? "" : "is-empty"}`.trim()}
-                    aria-label={t("editAgentName")}
-                    title={draft.name || t("agentName")}
+                    className={`agent-title-display ${agentTitle ? "" : "is-empty"}`.trim()}
+                    aria-label={t(isManager ? "editManagerDisplayName" : "editAgentName")}
+                    title={agentTitle || nameLabel}
                     onClick={() => setIsEditingName(true)}
                   >
-                    <span className="agent-title-display-copy">{draft.name || t("agentName")}</span>
+                    <span className="agent-title-display-copy">{agentTitle || nameLabel}</span>
                     <span className="agent-title-display-icon" aria-hidden="true">
                       <Edit3 size={16} strokeWidth={1.8} />
                     </span>
@@ -880,8 +894,9 @@ export const AgentDetailPane = forwardRef<AgentDetailPaneHandle, AgentDetailPane
                   <h1 title={draft.name || item.name || t("agentName")}>{draft.name || item.name || t("agentName")}</h1>
                 )
               ) : (
-                <h1 title={item.name || undefined}>{item.name}</h1>
+                <h1 title={item.display_name || item.name || undefined}>{item.display_name || item.name}</h1>
               )}
+              {isManager ? <StatusBadge tone="neutral">{t("managerRoleBadge")}</StatusBadge> : null}
               <span className={`agent-status-dot ${running ? "online" : ""}`} aria-hidden="true"></span>
               <StatusBadge tone={running ? "positive" : "neutral"} className={`${running ? "online" : ""}`}>
                 {statusLabel}

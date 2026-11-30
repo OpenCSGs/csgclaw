@@ -323,6 +323,7 @@ function StartTaskForm({
         (agent): MentionPickerUser => ({
           id: resolveAgentChannelUserID(agent) || agent.id || "",
           name: agent.name || agent.user_name || agent.id,
+          display_name: agent.display_name || undefined,
           avatar: agent.avatar,
           role: agent.role,
         }),
@@ -701,7 +702,11 @@ function StartTaskForm({
         <div className={styles.inner}>
           <header className={styles.head}>
             <h1>{t("iaStartTitle")}</h1>
-            <p>{t(selectedAgent || selectedCloud ? "iaStartSubtitleDirect" : modeHint)}</p>
+            <p>
+              {selectedAgent || selectedCloud
+                ? t("iaStartSubtitleDirect", { name: manager?.display_name || t("managerRoleBadge") })
+                : t(modeHint)}
+            </p>
           </header>
           <div className={styles.pane}>
             <TargetPicker

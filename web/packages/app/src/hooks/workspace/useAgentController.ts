@@ -60,6 +60,7 @@ import {
   BOT_TYPE_NORMAL,
   BOT_TYPE_NOTIFICATION,
   DEFAULT_RUNTIME_KIND,
+  CANONICAL_MANAGER_AGENT_ID,
   MANAGER_AGENT_ID,
   MANAGER_AGENT_ROLE,
   WORKER_AGENT_ROLE,
@@ -1691,7 +1692,9 @@ export function useAgentController({
     );
   }
 
-  async function saveAgentPageMetadata(patch: Pick<Partial<AgentDraft>, "description" | "name">): Promise<boolean> {
+  async function saveAgentPageMetadata(
+    patch: Pick<Partial<AgentDraft>, "description" | "name" | "display_name">,
+  ): Promise<boolean> {
     const agentID = String(selectedAgentForPage?.id ?? "").trim();
     if (!agentID || !agentPageDraft || agentPageBusy) {
       return false;
@@ -1714,6 +1717,16 @@ export function useAgentController({
         payload.name = name;
       }
     }
+    if (patch.display_name !== undefined && agentID === CANONICAL_MANAGER_AGENT_ID) {
+      const displayName = patch.display_name.trim();
+      if (displayName !== String(agentPageSavedDraft?.display_name ?? "")) {
+        payload.display_name = displayName;
+      } else if (agentPageDraft.display_name !== displayName) {
+        setAgentPageDraft((current) =>
+          current?.agent_id === agentID ? { ...current, display_name: displayName } : current,
+        );
+      }
+    }
     if (patch.description !== undefined) {
       const description = String(patch.description ?? "");
       if (description !== String(agentPageSavedDraft?.description ?? "")) {
@@ -1727,7 +1740,12 @@ export function useAgentController({
     setAgentPageSaveError("");
     try {
       const saved = await updateAgentRequest(agentID, payload);
-      setAgentsData((current) => mergeAgentIntoList(current, saved));
+      setAgentsData((current) =>
+        mergeAgentIntoList(
+          current,
+          payload.display_name === undefined ? saved : { ...saved, display_name: saved.display_name ?? "" },
+        ),
+      );
       setAgentPageDraft((current) => {
         if (!current || String(current.agent_id ?? "").trim() !== agentID) {
           return current;
@@ -1735,6 +1753,7 @@ export function useAgentController({
         return {
           ...current,
           ...(payload.name !== undefined ? { name: saved.name || "" } : {}),
+          ...(payload.display_name !== undefined ? { display_name: saved.display_name || "" } : {}),
           ...(payload.description !== undefined ? { description: saved.description || "" } : {}),
         };
       });
@@ -1745,6 +1764,7 @@ export function useAgentController({
         return {
           ...current,
           ...(payload.name !== undefined ? { name: saved.name || "" } : {}),
+          ...(payload.display_name !== undefined ? { display_name: saved.display_name || "" } : {}),
           ...(payload.description !== undefined ? { description: saved.description || "" } : {}),
         };
       });

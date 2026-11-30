@@ -44,6 +44,7 @@ import {
   insertPlainTextAtSelection,
   isComposerKeyboardEventComposing,
   normalizeComposerSegmentsForDisplay,
+  indexComposerMentionNames,
   normalizeTextMentions,
   parseComposerSegments,
   placeCaretAtEnd,
@@ -217,25 +218,7 @@ export function ConversationThreadPanel({
       (showToolCalls || !isToolCallMessage(message)) &&
       !hideQuestionTranscript(message),
   );
-  const mentionableUsersByName = useMemo(() => {
-    const result = new Map<string, (typeof mentionableUsers)[number]>();
-    const duplicateNames = new Set<string>();
-    mentionableUsers.forEach((user) => {
-      const name = String(user.name || "")
-        .trim()
-        .toLowerCase();
-      if (!name || duplicateNames.has(name)) {
-        return;
-      }
-      if (result.has(name)) {
-        result.delete(name);
-        duplicateNames.add(name);
-        return;
-      }
-      result.set(name, user);
-    });
-    return result;
-  }, [mentionableUsers]);
+  const mentionableUsersByName = useMemo(() => indexComposerMentionNames(mentionableUsers), [mentionableUsers]);
   const displayDraftSegments = useMemo(() => normalizeComposerSegmentsForDisplay(draftSegments || []), [draftSegments]);
   const threadMentionCandidates = useMemo(() => {
     if (!mentionState) {
@@ -724,7 +707,7 @@ function ThreadMessage({
   const fallback = messageAgent
     ? resolveAgentAvatarFallback(messageAgent, usersById)
     : avatarFallbackText(avatar, user?.name, user?.id);
-  const name = user?.name || fallbackName;
+  const name = user?.display_name || user?.name || fallbackName;
   const timestampParts = formatMessageTimestampParts(message.created_at, locale, t);
   const isVideoGeneration = Boolean(message.metadata?.video_generation);
 
