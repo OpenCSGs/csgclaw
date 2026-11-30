@@ -95,7 +95,7 @@ func TestStartupTemplateParticipantBindingQueuesPublication(t *testing.T) {
 	t.Setenv("CSGCLAW_AGENT_AUTO_PUBLISH", "false")
 	t.Setenv("CSGCLAW_NAME", "")
 	t.Setenv("OPENCSG_SANDBOX_TYPE", "")
-	const target = "agent-builtin.codex-worker-9194ed4"
+	const target = "agent-legacy-codex-worker"
 	local := httptest.NewServer(http.NotFoundHandler())
 	defer local.Close()
 	h, imSvc, _, _ := newAgentSessionTestHandler(t, []agent.Agent{
@@ -106,7 +106,9 @@ func TestStartupTemplateParticipantBindingQueuesPublication(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.SetHubService(hubSvc)
-	h.SetParticipantService(participant.NewService(participant.NewMemoryStore(nil),
+	h.SetParticipantService(participant.NewService(participant.NewMemoryStore([]apitypes.Participant{
+		{ID: "pt-codex-worker", Name: "codex-worker", Type: participant.TypeAgent, Channel: participant.ChannelCSGClaw, AgentID: target},
+	}),
 		participant.WithAgentEngine(agentengine.New(h.svc.(*agent.Controller))), participant.WithIMService(imSvc)))
 	h.internalBaseURL = local.URL
 	if err := h.EnableRelay(t.Context()); err != nil {
@@ -123,8 +125,12 @@ func TestStartupTemplateParticipantBindingQueuesPublication(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer test-server-token")
 	rec := httptest.NewRecorder()
 	h.Routes().ServeHTTP(rec, req)
-	if rec.Code != http.StatusCreated {
-		t.Fatalf("create participant: %d %s", rec.Code, rec.Body)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("reconcile participant: %d %s", rec.Code, rec.Body)
+	}
+	var binding apitypes.Participant
+	if err := json.Unmarshal(rec.Body.Bytes(), &binding); err != nil || binding.AgentID != target {
+		t.Fatalf("response did not resolve the saved worker: %s", rec.Body)
 	}
 	if !h.relayManager.Status(t.Context(), target).Publishing {
 		t.Fatal("template worker publication was not queued")

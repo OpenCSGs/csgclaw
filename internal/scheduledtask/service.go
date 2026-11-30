@@ -209,7 +209,7 @@ func (s *Service) Update(input UpdateInput) (Task, error) {
 	if input.ExpiresAt != nil {
 		item.ExpiresAt = cloneTime(*input.ExpiresAt)
 	}
-	if item.Recurrence == RecurrenceOnce && s.state.Tasks[idx].Recurrence != RecurrenceOnce {
+	if input.ExpiresAt == nil && item.Recurrence == RecurrenceOnce && s.state.Tasks[idx].Recurrence != RecurrenceOnce {
 		item.ExpiresAt = nil
 	}
 	if input.Enabled != nil {

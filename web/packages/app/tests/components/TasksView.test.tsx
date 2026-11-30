@@ -695,7 +695,7 @@ describe("TasksView", () => {
     const item = scheduledTask({
       enabled: false,
       next_run_at: "",
-      expires_at: "",
+      expires_at: "2099-01-01T00:00:00Z",
       recurrence: "once",
     });
 
@@ -719,25 +719,25 @@ describe("TasksView", () => {
         expect.objectContaining({
           recurrence: "once",
           next_run_at: expect.any(String),
-          starts_at: null,
-          expires_at: null,
           enabled: true,
         }),
       ),
     );
+    expect(onEditScheduledTask.mock.calls[0][1]).not.toHaveProperty("starts_at");
+    expect(onEditScheduledTask.mock.calls[0][1]).not.toHaveProperty("expires_at");
   });
 
   it("keeps a task disabled when clearing the start date leaves the next run unchanged", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     try {
-      vi.setSystemTime(new Date("2026-11-27T10:00:00Z"));
+      vi.setSystemTime(new Date("2026-11-27T12:42:00Z"));
       const onEditScheduledTask = vi.fn();
       const item = scheduledTask({
         enabled: false,
-        recurrence: "daily",
+        recurrence: "interval",
         starts_at: "2026-11-26T00:00:00Z",
         expires_at: "",
-        next_run_at: "2026-11-28T09:00:00+00:00",
+        next_run_at: "2026-11-27T13:30:00Z",
         schedule: {
           clock: "09:00",
           time_zone: "UTC",
@@ -763,11 +763,9 @@ describe("TasksView", () => {
       fireEvent.click(screen.getByRole("option", { name: t("scheduledTaskEffectiveForever") }));
       fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
 
-      expect(onEditScheduledTask).toHaveBeenCalledWith(
-        item.id,
-        expect.objectContaining({ starts_at: null, next_run_at: "2026-11-28T09:00:00.000Z" }),
-      );
+      expect(onEditScheduledTask).toHaveBeenCalledWith(item.id, expect.objectContaining({ starts_at: null }));
       expect(onEditScheduledTask.mock.calls[0][1]).not.toHaveProperty("enabled");
+      expect(onEditScheduledTask.mock.calls[0][1]).not.toHaveProperty("next_run_at");
     } finally {
       vi.useRealTimers();
     }

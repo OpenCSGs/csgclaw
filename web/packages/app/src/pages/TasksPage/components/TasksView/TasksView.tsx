@@ -544,7 +544,7 @@ export function TasksView({
     }
     const scheduleChanged = scheduleDraftChanged(editScheduledDraft, editingScheduledTask);
     const result = validateScheduledTaskDraft(editScheduledDraft, editingScheduledTask, scheduleChanged);
-    const changedToOnce = scheduleChanged && editScheduledDraft.recurrence === "once";
+    const changedToOnce = editingScheduledTask.recurrence !== "once" && editScheduledDraft.recurrence === "once";
     const shouldReactivate =
       scheduleChanged &&
       !editingScheduledTask.enabled &&

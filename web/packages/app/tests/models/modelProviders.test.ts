@@ -397,7 +397,9 @@ it("carries optional balance and quota data from the catalog into provider selec
       { id: "invalid", status: "connected", balance: { remaining: "5oops" } },
     ],
   });
-  const byID = new Map(modelProviderSelectOptionsFromCatalog(catalog).map((provider) => [provider.id, provider.balance]));
+  const byID = new Map(
+    modelProviderSelectOptionsFromCatalog(catalog).map((provider) => [provider.id, provider.balance]),
+  );
   expect(byID.get("cash")).toMatchObject({ kind: "balance", remaining: 0, currency: "CNY" });
   expect(byID.get("plan")).toMatchObject({ kind: "quota", remaining: 20, expires_at: "2026-12-01T08:00:00Z" });
   expect(byID.get("partial")).toMatchObject({ kind: "quota", remaining: 5, unit: "tokens" });

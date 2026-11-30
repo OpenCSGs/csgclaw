@@ -65,7 +65,7 @@ func TestStructuredSchedulesAdvanceAfterRestart(t *testing.T) {
 	}
 }
 
-func TestChangingToOnceClearsValidity(t *testing.T) {
+func TestChangingToOncePreservesExplicitCutoff(t *testing.T) {
 	now := time.Now()
 	starts, first, expires := now.Add(time.Hour), now.Add(2*time.Hour), now.Add(3*time.Hour)
 	svc := newTestService(t, now)
@@ -78,13 +78,37 @@ func TestChangingToOnceClearsValidity(t *testing.T) {
 		t.Fatal(err)
 	}
 	once := RecurrenceOnce
-	next := now.Add(4 * time.Hour)
+	expires = expires.Add(time.Hour)
+	next := first
 	expiresPtr := &expires
 	got, err := svc.Update(UpdateInput{ID: task.ID, Recurrence: &once, NextRunAt: &next, ExpiresAt: &expiresPtr})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.ScheduleDetail != nil || got.StartsAt != nil || got.ExpiresAt != nil {
-		t.Fatalf("once retained recurring fields: %+v", got)
+	if got.ScheduleDetail != nil || got.StartsAt != nil || got.ExpiresAt == nil || !got.ExpiresAt.Equal(expires) {
+		t.Fatalf("once must clear recurring fields and preserve explicit cutoff: %+v", got)
+	}
+	restarted, err := NewService(svc.store, nil, WithNowFunc(func() time.Time { return expires.Add(time.Minute) }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runs := restarted.TriggerDue(t.Context()); len(runs) != 0 {
+		t.Fatalf("triggered after explicit cutoff: %+v", runs)
+	}
+}
+
+func TestStructuredRunChoosesEarlierRepeatedClock(t *testing.T) {
+	item := Task{
+		Recurrence:     RecurrenceWeekly,
+		ScheduleDetail: &ScheduleDetail{Clock: "02:30", TimeZone: "Europe/Berlin", Weekdays: []int{0}},
+		NextRunAt:      time.Date(2027, 10, 24, 0, 30, 0, 0, time.UTC),
+	}
+	want := time.Date(2027, 10, 31, 0, 30, 0, 0, time.UTC)
+	if got, ok := nextRunAt(item, item.NextRunAt); !ok || !got.Equal(want) {
+		t.Fatalf("next run = %v, %v; want %v", got, ok, want)
+	}
+	following := time.Date(2027, 11, 7, 1, 30, 0, 0, time.UTC)
+	if got, ok := nextRunAt(item, want); !ok || !got.Equal(following) {
+		t.Fatalf("following run = %v, %v; want %v", got, ok, following)
 	}
 }

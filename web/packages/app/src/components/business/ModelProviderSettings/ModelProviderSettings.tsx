@@ -528,7 +528,9 @@ export function ModelProviderSettings({ embedded = false }: { embedded?: boolean
                   />
                   <span className={modelProviderSettingsStyles["model-provider-provider-copy"]}>
                     <span className={modelProviderSettingsStyles["model-provider-provider-title"]}>
-                      <span className={modelProviderSettingsStyles["model-provider-provider-name"]}>{item.display_name || item.id}</span>
+                      <span className={modelProviderSettingsStyles["model-provider-provider-name"]}>
+                        {item.display_name || item.id}
+                      </span>
                       <ModelProviderBalanceBadge balance={item.balance} t={t} compact />
                     </span>
                     <span className={modelProviderSettingsStyles["model-provider-provider-description"]}>

@@ -1,11 +1,13 @@
 package modelprovider
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -99,5 +101,38 @@ func TestCSGHubLiteAccountBalance(t *testing.T) {
 	usage := LookupCSGHubLiteBalance(t.Context(), server.URL+"/v1")
 	if usage == nil || *usage.Remaining != 2.5 || usage.Currency != "CNY" {
 		t.Fatalf("unexpected Lite usage: %+v", usage)
+	}
+}
+
+func TestCatalogUsageLookupReturnsBeforeRefresh(t *testing.T) {
+	var cache AccountUsageCache
+	started := make(chan struct{})
+	release := make(chan struct{})
+	finish := sync.OnceFunc(func() { close(release) })
+	defer finish()
+	fetch := func() *AccountUsage {
+		close(started)
+		<-release
+		return &AccountUsage{Kind: "balance"}
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if got := cache.lookupCached(ctx, "account", false, fetch); got != nil {
+		t.Fatalf("first lookup = %+v, want empty cache", got)
+	}
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("background refresh did not start")
+	}
+	if got := cache.lookupCached(ctx, "account", false, fetch); got != nil {
+		t.Fatalf("lookup during refresh = %+v, want empty cache", got)
+	}
+	finish()
+	if got := cache.lookupCached(ctx, "account", true, fetch); got == nil || got.Kind != "balance" {
+		t.Fatalf("completed refresh = %+v, want balance", got)
+	}
+	if got := cache.lookupCached(ctx, "account", false, fetch); got == nil || got.Kind != "balance" {
+		t.Fatalf("cached lookup = %+v, want balance", got)
 	}
 }

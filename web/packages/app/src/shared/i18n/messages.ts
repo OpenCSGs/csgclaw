@@ -6501,7 +6501,8 @@ export const messages = {
     sending: "Sending",
     sendingWithProgress: "Sending {progress}%",
     retrySend: "Retry send",
-    composerDraftSaveFailed: "Your draft hasn’t been saved. If you close this notice and leave, the draft will be lost.",
+    composerDraftSaveFailed:
+      "Your draft hasn’t been saved. If you close this notice and leave, the draft will be lost.",
     composerDraftRetrySave: "Retry saving",
     stopSending: "Stop sending",
     sendStopped: "Sending stopped. You can retry.",

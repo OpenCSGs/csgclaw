@@ -60,7 +60,7 @@ func (q *accountQuotas) HandleUsage(_ context.Context, record proxyusage.Record)
 }
 
 // AccountQuota reads usage for the configured OAuth credential.
-func (s *Service) AccountQuota(ctx context.Context, provider string) *modelprovider.AccountUsage {
+func (s *Service) AccountQuota(ctx context.Context, provider string, wait bool) *modelprovider.AccountUsage {
 	provider, _, err := normalizeAuthProvider(provider)
 	if err != nil {
 		return nil
@@ -85,7 +85,7 @@ func (s *Service) AccountQuota(ctx context.Context, provider string) *modelprovi
 	}
 	token := stringFromMap(record.Metadata, "access_token")
 	accountID := stringFromMap(record.Metadata, "account_id")
-	queried := s.codexQuota.LookupCodex(ctx, token, accountID, configuredProxyURL())
+	queried := s.codexQuota.LookupCodex(ctx, token, accountID, configuredProxyURL(), wait)
 	if queried != nil && (observed == nil || queried.UpdatedAt >= observed.UpdatedAt) {
 		return queried
 	}

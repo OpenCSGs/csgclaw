@@ -36,19 +36,25 @@ type AccountUsageCache struct {
 	entries map[[32]byte]*usageEntry
 }
 
-func (c *AccountUsageCache) Lookup(ctx context.Context, preset, baseURL, key string) *AccountUsage {
-	return c.lookup(ctx, preset, accountUsageEndpoint(preset, baseURL), key)
+func (c *AccountUsageCache) Lookup(ctx context.Context, preset, baseURL, key string, wait bool) *AccountUsage {
+	return c.lookup(ctx, preset, accountUsageEndpoint(preset, baseURL), key, wait)
 }
 
 // LookupOpenCSG uses the signed-in site's accounting API and user access token.
-func (c *AccountUsageCache) LookupOpenCSG(ctx context.Context, site, userUUID, token string) *AccountUsage {
+func (c *AccountUsageCache) LookupOpenCSG(ctx context.Context, site, userUUID, token string, wait bool) *AccountUsage {
 	base, err := url.Parse(site)
 	if err != nil || base.Scheme != "https" || base.Hostname() == "" || base.User != nil ||
 		base.RawQuery != "" || base.Fragment != "" || userUUID == "" || strings.ContainsAny(userUUID, "/\\") || userUUID == "." || userUUID == ".." {
 		return nil
 	}
 	endpoint := base.JoinPath("api/v1/accounting/credit", url.PathEscape(userUUID), "balance")
-	return c.lookup(ctx, "opencsg", endpoint.String(), token)
+	return c.lookup(ctx, "opencsg", endpoint.String(), token, wait)
+}
+
+func (c *AccountUsageCache) LookupCSGHubLite(ctx context.Context, baseURL string, wait bool) *AccountUsage {
+	return c.lookupCached(ctx, "csghub-lite\x00"+baseURL, wait, func() *AccountUsage {
+		return LookupCSGHubLiteBalance(context.Background(), baseURL)
+	})
 }
 
 // LookupCSGHubLiteBalance reads the community account from the local console API.
@@ -69,42 +75,43 @@ func LookupCSGHubLiteBalance(ctx context.Context, baseURL string) *AccountUsage 
 	return nil
 }
 
-func (c *AccountUsageCache) lookup(ctx context.Context, preset, endpoint, key string) *AccountUsage {
+func (c *AccountUsageCache) lookup(ctx context.Context, preset, endpoint, key string, wait bool) *AccountUsage {
 	if endpoint == "" || key == "" {
 		return nil
 	}
-	return c.lookupCached(ctx, endpoint+"\x00"+key, func() *AccountUsage {
+	return c.lookupCached(ctx, endpoint+"\x00"+key, wait, func() *AccountUsage {
 		return fetchAccountUsage(context.Background(), accountUsageClient, preset, endpoint, key)
 	})
 }
 
-func (c *AccountUsageCache) lookupCached(ctx context.Context, identity string, fetch func() *AccountUsage) *AccountUsage {
+func (c *AccountUsageCache) lookupCached(ctx context.Context, identity string, wait bool, fetch func() *AccountUsage) *AccountUsage {
 	cacheKey := sha256.Sum256([]byte(identity))
 	c.mu.Lock()
 	now := time.Now()
 	for id, entry := range c.entries {
-		if !entry.expires.IsZero() && !now.Before(entry.expires) {
+		if !entry.expires.IsZero() && now.Sub(entry.expires) > 5*time.Minute {
 			delete(c.entries, id)
 		}
 	}
-	if entry := c.entries[cacheKey]; entry != nil {
-		c.mu.Unlock()
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-entry.done:
-			return entry.usage
+	entry := c.entries[cacheKey]
+	if entry == nil || (!entry.expires.IsZero() && !now.Before(entry.expires)) {
+		next := &usageEntry{done: make(chan struct{})}
+		if entry != nil && !wait {
+			next.usage = entry.usage
 		}
+		if c.entries == nil {
+			c.entries = make(map[[32]byte]*usageEntry)
+		}
+		c.entries[cacheKey] = next
+		entry = next
+		// A canceled request should not cancel the shared refresh.
+		go c.refresh(entry, fetch)
 	}
-	if c.entries == nil {
-		c.entries = make(map[[32]byte]*usageEntry)
-	}
-	entry := &usageEntry{done: make(chan struct{})}
-	c.entries[cacheKey] = entry
+	usage := entry.usage
 	c.mu.Unlock()
-
-	// A canceled list request should not cancel the shared refresh.
-	go c.refresh(entry, fetch)
+	if !wait {
+		return usage
+	}
 	select {
 	case <-ctx.Done():
 		return nil

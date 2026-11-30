@@ -64,7 +64,9 @@ export function scheduleDetailFromDraft(draft: ScheduledTaskFormDraft): Schedule
 
 export function scheduleDraftBounds(draft: ScheduledTaskFormDraft, previous?: WorkspaceScheduledTask) {
   const original = previous ? draftScheduleFromTask(previous) : undefined;
-  if (draft.recurrence === "once") return { startsAt: "", expiresAt: "" };
+  if (draft.recurrence === "once") {
+    return { startsAt: "", expiresAt: previous?.recurrence === "once" ? (previous.expires_at ?? "") : "" };
+  }
   return {
     startsAt:
       original && draft.startsDate === original.startsDate
@@ -98,12 +100,18 @@ export function nextRunISOFromDraft(
 
 export function scheduleDraftChanged(draft: ScheduledTaskFormDraft, task: WorkspaceScheduledTask): boolean {
   const previous = draftScheduleFromTask(task);
+  if (draft.recurrence !== previous.recurrence) return true;
+  if (draft.recurrence === "once") return draft.onceAt !== previous.onceAt;
+  if (JSON.stringify(scheduleDetailFromDraft(draft)) !== JSON.stringify(scheduleDetailFromDraft(previous))) {
+    return true;
+  }
+  if (draft.startsDate === previous.startsDate) return false;
+  const { startsAt, expiresAt } = scheduleDraftBounds(draft, task);
+  const nextRun = Date.parse(task.next_run_at);
   return (
-    draft.recurrence !== previous.recurrence ||
-    (draft.recurrence === "once"
-      ? draft.onceAt !== previous.onceAt
-      : draft.startsDate !== previous.startsDate ||
-        JSON.stringify(scheduleDetailFromDraft(draft)) !== JSON.stringify(scheduleDetailFromDraft(previous)))
+    !Number.isFinite(nextRun) ||
+    Boolean(startsAt && nextRun < Date.parse(startsAt)) ||
+    Boolean(expiresAt && nextRun > Date.parse(expiresAt))
   );
 }
 

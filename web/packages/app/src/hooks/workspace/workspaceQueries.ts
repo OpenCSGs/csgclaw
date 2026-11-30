@@ -268,6 +268,8 @@ export function useWorkspaceModelProvidersQuery(): UseQueryResult<ModelProviderC
   return useQuery<ModelProviderCatalog>({
     queryKey: workspaceQueryKeys.modelProviders(),
     queryFn: ({ signal }) => fetchModelProviders(signal),
+    // The catalog returns immediately while the server refreshes account usage.
+    refetchInterval: 10_000,
   });
 }
 

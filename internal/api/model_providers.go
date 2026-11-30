@@ -84,14 +84,14 @@ func (h *Handler) listModelProviders(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		lookups.Go(func() {
-			h.addModelProviderUsage(r.Context(), summary, provider)
+			h.addModelProviderUsage(r.Context(), summary, provider, false)
 		})
 	}
 	lookups.Wait()
 	writeJSON(w, http.StatusOK, catalog)
 }
 
-func (h *Handler) addModelProviderUsage(ctx context.Context, summary *agent.ModelProviderSummary, provider config.ProviderConfig) {
+func (h *Handler) addModelProviderUsage(ctx context.Context, summary *agent.ModelProviderSummary, provider config.ProviderConfig, wait bool) {
 	var usage *modelprovider.AccountUsage
 	switch summary.ID {
 	case agent.ModelProviderIDOpenCSG:
@@ -107,16 +107,16 @@ func (h *Handler) addModelProviderUsage(ctx context.Context, summary *agent.Mode
 		if site == "" {
 			site = openCSGEnvironmentFromStatus(status).CSGHubBaseURL
 		}
-		usage = h.modelProviderUsage.LookupOpenCSG(ctx, site, status.UserUUID, record.Tokens.AccessToken)
+		usage = h.modelProviderUsage.LookupOpenCSG(ctx, site, status.UserUUID, record.Tokens.AccessToken, wait)
 	case agent.ModelProviderIDCSGHubLite:
-		usage = modelprovider.LookupCSGHubLiteBalance(ctx, summary.BaseURL)
+		usage = h.modelProviderUsage.LookupCSGHubLite(ctx, summary.BaseURL, wait)
 	case agent.ModelProviderIDCodex, agent.ModelProviderIDClaude:
-		usage = cliproxy.Default().AccountQuota(ctx, summary.ID)
+		usage = cliproxy.Default().AccountQuota(ctx, summary.ID, wait)
 	default:
 		if summary.Status != agent.ModelProviderStatusConnected {
 			return
 		}
-		usage = h.modelProviderUsage.Lookup(ctx, summary.Preset, provider.BaseURL, provider.APIKey)
+		usage = h.modelProviderUsage.Lookup(ctx, summary.Preset, provider.BaseURL, provider.APIKey, wait)
 	}
 	if usage == nil {
 		return
@@ -352,7 +352,7 @@ func (h *Handler) checkModelProvider(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if response.Provider != nil {
-			h.addModelProviderUsage(r.Context(), response.Provider, existing)
+			h.addModelProviderUsage(r.Context(), response.Provider, existing, true)
 		}
 	}
 	writeJSON(w, http.StatusOK, response)

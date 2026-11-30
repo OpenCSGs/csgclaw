@@ -32,7 +32,7 @@ func (h *Handler) EnableRelay(ctx context.Context) error {
 	h.relayContext, h.relayCancel = context.WithCancel(ctx)
 	h.relayManager, err = relay.NewManager(h.relayContext, root, apiclient.New(h.internalBaseURL, h.serverAccessToken, nil), relay.WithCommunity(relay.HubCommunity{Credentials: relay.LoadSiteCredentials}, relay.LoadSiteCredentials))
 	if err == nil {
-		if _, id := startupTemplatePublication(); id != "" {
+		if _, id, _ := startupTemplatePublication(); id != "" {
 			h.queueStartupTemplatePublication(id)
 		}
 		if h.im != nil {
@@ -212,23 +212,23 @@ func (h *Handler) handleRelayAgentTemplate(w http.ResponseWriter, r *http.Reques
 	writeJSON(w, http.StatusOK, map[string]any{"data": profile})
 }
 
-func startupTemplatePublication() (templateID, agentID string) {
+func startupTemplatePublication() (templateID, agentID, participantID string) {
 	templateID = os.Getenv("TEMPLATE_ID")
 	if os.Getenv("CSGCLAW_AGENT_AUTO_PUBLISH") != "true" ||
 		strings.Contains(templateID, "\\") || strings.IndexFunc(templateID, unicode.IsSpace) >= 0 {
-		return "", ""
+		return "", "", ""
 	}
 	separator := "/"
 	if !strings.Contains(templateID, separator) {
 		separator = "."
 	}
 	if templateID[strings.LastIndex(templateID, separator)+1:] == "" {
-		return "", ""
+		return "", "", ""
 	}
 	// Match sandbox-runtime's persisted worker IDs, including built-in prefixes.
 	name := templateID[strings.LastIndex(templateID, "/")+1:]
 	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(templateID)))
-	return templateID, agent.CanonicalID(name + "-" + digest[:7])
+	return templateID, agent.CanonicalID(name + "-" + digest[:7]), "pt-" + templateID[strings.LastIndex(templateID, separator)+1:]
 }
 
 func (h *Handler) queueStartupTemplatePublication(id string) {

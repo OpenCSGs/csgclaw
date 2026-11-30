@@ -24,9 +24,6 @@ func validateSchedule(item *Task) error {
 	if item.Recurrence == RecurrenceOnce {
 		item.StartsAt = nil
 		item.ScheduleDetail = nil
-		if detail != nil {
-			item.ExpiresAt = nil
-		}
 	}
 	if item.StartsAt != nil && item.ExpiresAt != nil && item.StartsAt.After(*item.ExpiresAt) {
 		return fmt.Errorf("starts_at must not be after expires_at")
@@ -137,7 +134,7 @@ func nextStructuredRun(item Task, from time.Time) (time.Time, bool) {
 	for offset := 0; offset <= 8*366; offset++ {
 		year, month, day := date.Date()
 		if matchesDate(item, date) && (item.Recurrence != RecurrenceBiweekly || sameBiweeklyPhase(anchor, date)) {
-			candidate := time.Date(year, month, day, hour, minute, second, 0, location)
+			candidate := earlierWallTime(time.Date(year, month, day, hour, minute, second, 0, location))
 			if candidate.Hour() == hour && candidate.Minute() == minute && candidate.After(from) && started(item, candidate) {
 				return candidate, true
 			}
@@ -145,6 +142,20 @@ func nextStructuredRun(item Task, from time.Time) (time.Time, bool) {
 		date = date.AddDate(0, 0, 1)
 	}
 	return time.Time{}, false
+}
+
+// Choose the first instant when a backward transition repeats a local clock.
+func earlierWallTime(at time.Time) time.Time {
+	start, _ := at.ZoneBounds()
+	if start.IsZero() {
+		return at
+	}
+	_, offset := at.Zone()
+	_, previousOffset := start.Add(-time.Second).Zone()
+	if overlap := time.Duration(previousOffset-offset) * time.Second; overlap > 0 && at.Sub(start) < overlap {
+		return at.Add(-overlap)
+	}
+	return at
 }
 
 func matchesDate(item Task, date time.Time) bool {

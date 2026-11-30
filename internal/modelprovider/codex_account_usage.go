@@ -13,11 +13,11 @@ import (
 const codexAccountUsageURL = "https://chatgpt.com/backend-api/wham/usage"
 
 // LookupCodex reads the same ChatGPT account usage used by the Codex client.
-func (c *AccountUsageCache) LookupCodex(ctx context.Context, token, accountID, proxyURL string) *AccountUsage {
+func (c *AccountUsageCache) LookupCodex(ctx context.Context, token, accountID, proxyURL string, wait bool) *AccountUsage {
 	if token == "" {
 		return nil
 	}
-	return c.lookupCached(ctx, codexAccountUsageURL+"\x00"+accountID+"\x00"+token, func() *AccountUsage {
+	return c.lookupCached(ctx, codexAccountUsageURL+"\x00"+accountID+"\x00"+token, wait, func() *AccountUsage {
 		client := *accountUsageClient
 		if proxy, err := url.Parse(proxyURL); err == nil && proxy.Host != "" {
 			transport := &http.Transport{Proxy: http.ProxyURL(proxy)}
