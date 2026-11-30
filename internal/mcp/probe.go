@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"csgclaw/internal/auth"
 	"csgclaw/internal/knowledgebase"
 	"csgclaw/internal/opencsgmcp"
 
@@ -73,6 +74,14 @@ func (s *Service) ProbeServer(ctx context.Context, name string, config map[strin
 		}
 		config["url"] = baseURL + opencsgmcp.GatewayPath
 		config["transport"] = "streamable-http"
+		accessToken = connection.CSGHubAccessToken
+	} else if usesMarketplaceLogin(config) {
+		accessToken, err = marketplaceLoginToken(stringField(config, "url"))
+		if err != nil {
+			return ProbeResult{}, err
+		}
+	}
+	if accessToken != "" {
 		headers, _ := config["headers"].(map[string]any)
 		if headers == nil {
 			headers = map[string]any{}
@@ -82,7 +91,6 @@ func (s *Service) ProbeServer(ctx context.Context, name string, config map[strin
 				delete(headers, key)
 			}
 		}
-		accessToken = connection.CSGHubAccessToken
 		headers["Authorization"] = "Bearer " + accessToken
 		config["headers"] = headers
 	}
@@ -91,6 +99,31 @@ func (s *Service) ProbeServer(ctx context.Context, name string, config map[strin
 		err = errors.New(strings.ReplaceAll(err.Error(), accessToken, "[redacted]"))
 	}
 	return result, err
+}
+
+func marketplaceLoginToken(endpoint string) (string, error) {
+	record, found, err := auth.Default().Store.Load()
+	if err != nil {
+		return "", fmt.Errorf("read OpenCSG authentication: %w", err)
+	}
+	status := record.Status()
+	if !found || !status.Authenticated {
+		return "", knowledgebase.ErrAuthenticationRequired
+	}
+	target, err := url.Parse(endpoint)
+	if err != nil || target.Scheme != "https" || target.User != nil || (target.Port() != "" && target.Port() != "443") {
+		return "", errors.New("OpenCSG marketplace login requires an HTTPS endpoint")
+	}
+	environment, err := url.Parse(status.OpenCSGBaseURL)
+	if err != nil || environment.Scheme != "https" || environment.Hostname() == "" || environment.User != nil || (environment.Port() != "" && environment.Port() != "443") {
+		return "", errors.New("OpenCSG login environment is unavailable")
+	}
+	host := strings.ToLower(target.Hostname())
+	base := strings.ToLower(environment.Hostname())
+	if host != base && !strings.HasSuffix(host, ".public."+base) {
+		return "", errors.New("MCP endpoint does not match the current OpenCSG login environment")
+	}
+	return strings.TrimSpace(record.Tokens.AccessToken), nil
 }
 
 func (s *Service) serverProber() ServerProber {
@@ -105,7 +138,7 @@ type defaultServerProber struct{}
 func (defaultServerProber) Probe(ctx context.Context, name string, config map[string]any) (ProbeResult, error) {
 	startedAt := time.Now()
 	var checkRedirect func(*http.Request, []*http.Request) error
-	if opencsgmcp.IsGatewayServer(config) {
+	if opencsgmcp.IsGatewayServer(config) || usesMarketplaceLogin(config) {
 		checkRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	}
 	transport, err := probeTransportWithRedirectPolicy(config, checkRedirect)

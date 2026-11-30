@@ -8,10 +8,59 @@ import (
 	"testing"
 	"time"
 
+	"csgclaw/internal/auth"
 	"csgclaw/internal/knowledgebase"
 	"csgclaw/internal/localstore"
 	"csgclaw/internal/mcpschema"
 )
+
+func TestInstallBuiltinRemoteServerUsesLoginForReturnedEndpoint(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	const token = "current-login-test-token"
+	if err := auth.Default().Store.Save(auth.Record{
+		Account: auth.Account{OpenCSGBaseURL: "https://opencsg.com", BaseURL: "https://hub.opencsg.com"},
+		Tokens:  auth.Tokens{AccessToken: token},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	const endpoint = "https://time-tools.public.opencsg.com/sse"
+	server, err := decodeRemoteServerDetail([]byte(`{"data":{"id":"builtin:11","built_in":true,"name":"Time tools","protocol":"sse","url":"` + endpoint + `","headers":{"authorization":"old","X-Trace":"keep"}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	probes := 0
+	svc := NewService(WithServerStore(&memoryServerStore{}), WithServerProber(availabilityTestProber{
+		probe: func(_ context.Context, _ string, config map[string]any) (ProbeResult, error) {
+			probes++
+			headers, _ := config["headers"].(map[string]any)
+			if config["url"] != endpoint || config["transport"] != "sse" || headers["Authorization"] != "Bearer "+token || headers["X-Trace"] != "keep" || headers["authorization"] != nil {
+				t.Error("install probe did not use the returned SSE endpoint with the current login and catalog headers")
+			}
+			return ProbeResult{Connected: true}, nil
+		},
+	}))
+	id, err := svc.InstallRemoteServer(t.Context(), server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	servers, err := svc.ListServers(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := servers[id].(map[string]any)
+	headers, _ := config["headers"].(map[string]any)
+	if !usesMarketplaceLogin(config) || headers["Authorization"] != nil || headers["authorization"] != nil {
+		t.Fatal("installed config must retain the authentication reference without a login or catalog authorization header")
+	}
+	server.URL = "https://time-tools.public.opencsg.com.example.org/sse"
+	if _, err := svc.InstallRemoteServer(t.Context(), server); !errors.Is(err, ErrRemoteServerInstallFailed) || probes != 1 {
+		t.Fatal("install probed an endpoint outside the login environment")
+	}
+	server.Builtin = false
+	if usesMarketplaceLogin(server.Config()) {
+		t.Fatal("a builtin ID prefix must not opt a server in to login authentication")
+	}
+}
 
 func successfulInstallTestProber() ServerProber {
 	return availabilityTestProber{probe: func(context.Context, string, map[string]any) (ProbeResult, error) {
