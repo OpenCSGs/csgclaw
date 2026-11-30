@@ -159,7 +159,9 @@ export function AgentProfileModal({
 
   const dirty =
     agentModalMode === "create" &&
-    (resourcesDirty || Array.from(originalFields).some(([key, value]) => !sameDraftField(key, value, agentDraft[key])));
+    (mcpServersInvalid ||
+      resourcesDirty ||
+      Array.from(originalFields).some(([key, value]) => !sameDraftField(key, value, agentDraft[key])));
   const creationExit = useCreationExit(dirty, agentBusy);
   const close = () => creationExit.requestExit(onClose);
   const browseTemplates = onBrowseTemplates ? () => creationExit.requestExit(onBrowseTemplates) : undefined;

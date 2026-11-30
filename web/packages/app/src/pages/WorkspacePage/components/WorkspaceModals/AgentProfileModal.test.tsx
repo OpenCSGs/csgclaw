@@ -827,6 +827,56 @@ describe("AgentProfileModal", () => {
     expect(onInstallRuntime).toHaveBeenCalledWith("dsh");
   });
 
+  it.each(["Cancel", "Escape", "Browse agent templates"])(
+    "protects uncommitted MCP JSON when leaving via %s",
+    async (exitMethod) => {
+      const user = userEvent.setup();
+      const onClose = vi.fn();
+      const onBrowseTemplates = vi.fn();
+      const onAgentDraftChange = vi.fn();
+      render(
+        <AgentProfileModal
+          t={t}
+          locale="en"
+          agentModalMode="create"
+          agentCreateBotKind="worker"
+          agentDraft={agentToDraft({ ...worker, model_provider_id: "api" })}
+          onAgentDraftChange={onAgentDraftChange}
+          onAgentModelsReset={vi.fn()}
+          onAgentCreateBotKindChange={vi.fn()}
+          onBrowseTemplates={onBrowseTemplates}
+          onClose={onClose}
+          onSave={vi.fn()}
+        />,
+      );
+      const editor = screen.getByRole("textbox", { name: "MCP Servers" });
+      const requestExit = async () => {
+        if (exitMethod === "Escape") {
+          await user.keyboard("{Escape}");
+        } else {
+          const label = exitMethod === "Cancel" ? "cancel" : exitMethod;
+          await user.click(screen.getByRole("button", { name: label }));
+        }
+      };
+      const partialJSON = '{"server":';
+      await user.type(editor, partialJSON.replace("{", "{{"));
+      expect(screen.getByText("Enter a valid JSON object.")).toBeInTheDocument();
+      expect(onAgentDraftChange).not.toHaveBeenCalled();
+
+      await requestExit();
+      expect(screen.getByRole("alertdialog", { name: "creationExitTitle" })).toBeInTheDocument();
+      expect(onClose).not.toHaveBeenCalled();
+      expect(onBrowseTemplates).not.toHaveBeenCalled();
+      await user.click(screen.getByRole("button", { name: "creationExitContinue" }));
+      expect(editor).toHaveValue(partialJSON);
+      expect(screen.getByText("Enter a valid JSON object.")).toBeInTheDocument();
+
+      await requestExit();
+      await user.click(screen.getByRole("button", { name: "creationExitDiscard" }));
+      expect(exitMethod === "Browse agent templates" ? onBrowseTemplates : onClose).toHaveBeenCalledOnce();
+    },
+  );
+
   it("edits MCP servers for supported agent drafts", async () => {
     const user = userEvent.setup();
     const onAgentDraftChange = vi.fn();
