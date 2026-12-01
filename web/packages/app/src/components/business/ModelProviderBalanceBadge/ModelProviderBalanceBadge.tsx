@@ -15,7 +15,13 @@ function documentLocale(): LocaleCode {
 }
 
 export function modelProviderQuotaGroupDescription(balance: ModelProviderBalance | undefined, t: TranslateFn): string {
-  return balance?.kind === "quota" ? modelProviderBalanceTimingLines(balance, t, documentLocale()).join(" · ") : "";
+  if (balance?.kind !== "quota") return "";
+
+  const locale = documentLocale();
+  const badgeText = modelProviderBalanceBadgeText(balance, t, locale);
+  return modelProviderBalanceTimingLines(balance, t, locale)
+    .filter((line) => line !== badgeText)
+    .join(" · ");
 }
 
 type ModelProviderBalanceBadgeProps = {
