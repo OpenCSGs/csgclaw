@@ -1165,17 +1165,19 @@ function StartTaskForm({
                             requestID.current = createUUID();
                           }}
                         >
-                          <SelectTrigger
-                            size="sm"
-                            className={styles.modeTrigger}
-                            aria-label={t("collaborationMode")}
-                            aria-describedby={collaborationModeID}
-                          >
-                            <span className={styles.modeLabel}>
-                              <ModeIcon size={15} aria-hidden="true" />
-                              <span id={collaborationModeID}>{t(modeTitle)}</span>
-                            </span>
-                          </SelectTrigger>
+                          <Tooltip content={t(modeTitle)} contentProps={{ side: "top" }}>
+                            <SelectTrigger
+                              size="sm"
+                              className={styles.modeTrigger}
+                              aria-label={t("collaborationMode")}
+                              aria-describedby={collaborationModeID}
+                            >
+                              <span className={styles.modeLabel}>
+                                <ModeIcon size={15} aria-hidden="true" />
+                                <span id={collaborationModeID}>{t(modeTitle)}</span>
+                              </span>
+                            </SelectTrigger>
+                          </Tooltip>
                           <SelectContent side="top" align="end" collisionPadding={12} className={styles.modeMenu}>
                             {Object.entries(collaborationModes).map(([value, { title, hint, icon: Icon }]) => {
                               const hintID = `${collaborationModeID}-${value}`;

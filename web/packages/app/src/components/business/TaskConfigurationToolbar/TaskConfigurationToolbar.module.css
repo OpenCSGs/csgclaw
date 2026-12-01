@@ -391,14 +391,6 @@
   padding: var(--space-1);
   border-top: 1px solid var(--line);
 }
-@media (max-width: 600px) {
-  .modelTrigger,
-  .directoryTrigger,
-  .lockedDirectory {
-    max-width: 160px;
-  }
-}
-
 [data-compact] .directoryTrigger,
 [data-compact] .modelTrigger,
 [data-compact] .trigger,

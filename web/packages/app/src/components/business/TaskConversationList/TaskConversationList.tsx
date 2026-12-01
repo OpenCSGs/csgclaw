@@ -1,9 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import {
   Archive,
   ChevronDown,
-  Filter,
   Folder,
   Funnel,
   ListFilter,
@@ -202,8 +201,16 @@ export function TaskConversationList({
   const filtering = filterCount > 0;
   const expandFilterLabel = filtering
     ? t(filterCount === 1 ? "iaSessionExpandWithFilter" : "iaSessionExpandWithFilters", { count: filterCount })
-    : t("iaSessionExpandSearchResults");
+    : t("iaSessionFilters");
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const railActionRef = useRef<"search" | "filter" | null>(null);
+  useEffect(() => {
+    if (collapsed) return;
+    const action = railActionRef.current;
+    railActionRef.current = null;
+    if (action === "search") searchInputRef.current?.focus();
+    if (action === "filter") setFilterOpen(true);
+  }, [collapsed]);
   const [query, setQuery] = useState(search);
   function setSearch(value: string) {
     if (filters && onFiltersChange) onFiltersChange({ ...filters, search: value });
@@ -231,6 +238,47 @@ export function TaskConversationList({
   );
   const deletingID = dialog?.kind === "delete" && entry.busyID === dialog.room.id ? dialog.room.id : "";
   const rooms = uniqueTaskConversations(list.data?.pages ?? []).filter((room) => room.id !== deletingID);
+  const listRef = useRef<HTMLDivElement>(null);
+  const pageFocusRef = useRef<{
+    trigger: HTMLButtonElement;
+    data: typeof list.data;
+    roomIDs: Set<string>;
+  } | null>(null);
+
+  useLayoutEffect(() => {
+    const pending = pageFocusRef.current;
+    if (!pending) return;
+    if (!collapsed || list.isFetchNextPageError || list.data?.pages[0] !== pending.data?.pages[0]) {
+      pageFocusRef.current = null;
+      return;
+    }
+    if (list.isFetchingNextPage || list.data === pending.data) return;
+    pageFocusRef.current = null;
+
+    const { trigger } = pending;
+    const { activeElement, body } = trigger.ownerDocument;
+    // On the last page, removing the trigger can leave focus on the document body.
+    if (activeElement !== trigger && (trigger.isConnected || activeElement !== body)) return;
+    const firstNewRoom = rooms.find((room) => !pending.roomIDs.has(room.id));
+    if (!firstNewRoom) return;
+    const buttons = listRef.current?.querySelectorAll<HTMLButtonElement>("[data-history-room-id]");
+    Array.from(buttons ?? [])
+      .find((button) => button.dataset.historyRoomId === firstNewRoom.id)
+      ?.focus();
+  });
+
+  function loadMore(event: MouseEvent<HTMLButtonElement>) {
+    if (list.isFetchingNextPage) return;
+    // Keyboard and assistive technology activations have no click count.
+    if (collapsed && event.detail === 0) {
+      pageFocusRef.current = {
+        trigger: event.currentTarget,
+        data: list.data,
+        roomIDs: new Set(rooms.map((room) => room.id)),
+      };
+    }
+    void list.fetchNextPage({ cancelRefetch: false });
+  }
   const cloudCatalog = useCloudAgentAvatarMetadata(authStatus);
   const filterGroups = useQuery({
     queryKey: ["task-conversations", archived, query, "filters"],
@@ -322,19 +370,31 @@ export function TaskConversationList({
       )}
     </div>
   );
+  function expandTo(action: "search" | "filter") {
+    railActionRef.current = action;
+    onExpand?.();
+  }
+  const railSearchLabel = t(search ? "iaSessionExpandSearchResults" : "taskEntrySearchHistory");
   return (
     <div
       className={`${styles.root} ${compact ? styles.compact : ""} ${archived ? styles.archived : ""} ${collapsed ? styles.collapsed : ""}`}
     >
-      {collapsed && (filtering || search) ? (
+      {collapsed && onExpand ? (
         <div className={styles.railControls}>
-          <Tooltip content={expandFilterLabel} contentProps={{ side: "right" }}>
-            <button type="button" aria-label={expandFilterLabel} onClick={onExpand}>
-              <span className={styles.railFilter}>
-                <Filter size={13} aria-hidden="true" />
-              </span>
+          <Tooltip content={railSearchLabel} contentProps={{ side: "right" }}>
+            <button type="button" aria-label={railSearchLabel} onClick={() => expandTo("search")}>
+              <Search size={16} aria-hidden="true" />
             </button>
           </Tooltip>
+          {filters && onFiltersChange ? (
+            <Tooltip content={expandFilterLabel} contentProps={{ side: "right" }}>
+              <button type="button" aria-label={expandFilterLabel} onClick={() => expandTo("filter")}>
+                <span className={styles.railFilter} data-active={filtering || undefined}>
+                  <Funnel size={14} aria-hidden="true" />
+                </span>
+              </button>
+            </Tooltip>
+          ) : null}
         </div>
       ) : null}
       <div hidden={collapsed} className={styles.searchBar}>
@@ -349,7 +409,7 @@ export function TaskConversationList({
                   iconOnly
                   size="sm"
                   className={styles.filterTrigger}
-                  data-active={filtering || (collapsed && Boolean(search))}
+                  data-active={filtering}
                   aria-label={t("iaSessionFilters")}
                 >
                   <Funnel size={16} aria-hidden="true" />
@@ -455,6 +515,7 @@ export function TaskConversationList({
       ) : null}
       <div
         className={styles.list}
+        ref={listRef}
         onScroll={(event) => {
           const node = event.currentTarget;
           if (
@@ -462,7 +523,7 @@ export function TaskConversationList({
             list.hasNextPage &&
             !list.isFetchingNextPage
           )
-            void list.fetchNextPage();
+            void list.fetchNextPage({ cancelRefetch: false });
         }}
       >
         {rooms.map((room) => {
@@ -496,6 +557,7 @@ export function TaskConversationList({
                 <button
                   type="button"
                   className={styles.open}
+                  data-history-room-id={room.id}
                   aria-current={activeID === room.id ? "page" : undefined}
                   aria-label={collapsed ? room.title || t("taskEntryUntitled") : undefined}
                   onClick={() => onSelect(room.id, searchMatch)}
@@ -690,16 +752,20 @@ export function TaskConversationList({
             {t(archived ? "archivedEmpty" : filtering ? "iaSessionNoFilterMatches" : "taskEntryNoHistory")}
           </p>
         ) : null}
-        {list.hasNextPage && !collapsed ? (
-          <Button
-            variant="tertiaryGray"
-            size="sm"
-            disabled={list.isFetchingNextPage}
-            aria-label={t("taskEntryLoadMore")}
-            onClick={() => void list.fetchNextPage()}
-          >
-            {collapsed ? <ChevronDown size={16} aria-hidden="true" /> : t("taskEntryLoadMore")}
-          </Button>
+        {list.hasNextPage ? (
+          <Tooltip content={collapsed ? t("taskEntryLoadMore") : null} contentProps={{ side: "right" }}>
+            <Button
+              variant="tertiaryGray"
+              size="sm"
+              iconOnly={collapsed}
+              disabled={!collapsed && list.isFetchingNextPage}
+              aria-disabled={collapsed && list.isFetchingNextPage ? true : undefined}
+              aria-label={t("taskEntryLoadMore")}
+              onClick={loadMore}
+            >
+              {collapsed ? <ChevronDown size={16} aria-hidden="true" /> : t("taskEntryLoadMore")}
+            </Button>
+          </Tooltip>
         ) : null}
       </div>
       <DialogRoot

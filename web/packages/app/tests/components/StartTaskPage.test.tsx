@@ -516,8 +516,12 @@ describe("StartTaskPage task preparation", () => {
     const user = userEvent.setup();
     const selector = screen.getByRole("combobox", { name: "collaborationMode" });
     expect(selector).toHaveAccessibleDescription("onDemandCollaboration");
+    fireEvent.focus(selector);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("onDemandCollaboration");
     if (mode === "autonomous") {
-      await user.click(selector);
+      selector.focus();
+      await user.keyboard("{Enter}");
+      expect(selector).toHaveAttribute("aria-expanded", "true");
       const onDemand = screen.getByRole("option", { name: "onDemandCollaboration" });
       const autonomous = screen.getByRole("option", { name: "autonomousCollaboration collaborationExperimental" });
       expect(onDemand).toHaveAccessibleDescription("onDemandCollaborationHint");
@@ -888,7 +892,7 @@ it("hides the empty-draft placeholder while a resource is attached and restores 
   await user.click(await screen.findByTitle("skill:review"));
   expect(editor).toHaveAttribute("placeholder", "");
   await waitFor(() => expect(editor).toHaveFocus());
-  await user.click(screen.getByRole("button", { name: "remove /Review" }));
+  await user.click(screen.getByRole("button", { name: "remove /review" }));
   expect(editor).toHaveAttribute("placeholder", "iaStartComposerPlaceholder");
 });
 

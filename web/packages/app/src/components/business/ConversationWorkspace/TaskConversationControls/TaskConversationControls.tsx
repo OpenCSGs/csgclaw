@@ -5,7 +5,7 @@ import { hasPendingCloudTask } from "@/models/cloudTasks";
 import type { TaskConfiguration } from "@/models/taskConfiguration";
 import { useOptionalWorkspaceControllerContext } from "@/hooks/workspace";
 import { SquarePen } from "lucide-react";
-import { Button } from "@/components/ui";
+import { Button, Tooltip } from "@/components/ui";
 import type { ConversationWorkingParticipant } from "@/components/business/ConversationPane";
 import { resolveAgentChannelUserID, type AgentLike } from "@/models/agents";
 import { isEventMessage, isToolCallMessage, type IMConversation, type TranslateFn } from "@/models/conversations";
@@ -42,37 +42,32 @@ export function TaskConversationControls({
   return (
     <div className={styles.controls}>
       {!conversation.cloud_agent ? (
-        <TaskConfigurationToolbar
-          key={conversation.id}
-          t={t}
-          agent={agent}
-          showModel={Boolean(agent && conversation.is_direct)}
-          showDirectory={Boolean(
-            conversation.is_direct ||
-            (["on_demand", "autonomous"].includes(conversation.type || "") &&
-              conversation.configuration?.workspace_dir),
-          )}
-          configuration={conversation.configuration}
-          directoryLocked
-          disabled={
-            conversationCompacting(conversation) ||
-            entry?.isWorking(conversation.id) ||
-            entry?.busyID === conversation.id
-          }
-          onChange={entry ? (value) => entry.patch(conversation.id, { configuration: value }) : undefined}
-        />
-      ) : null}
-      {conversation.cloud_agent && hasChatMessages ? (
-        <NewCloudTaskButton
-          agentID={conversation.cloud_agent.agent_id}
-          disabled={cloudPending || cloudSendDisabled}
-          t={t}
-        />
-      ) : null}
-      {conversation.type === "autonomous" && conversation.autonomous_state?.paused ? (
-        <span role="status" className="text-sm text-[var(--muted)]">
-          {t("autonomousPaused")}
-        </span>
+        <div className={styles.configuration}>
+          <TaskConfigurationToolbar
+            key={conversation.id}
+            t={t}
+            agent={agent}
+            showModel={Boolean(agent && conversation.is_direct)}
+            showDirectory={Boolean(
+              conversation.is_direct ||
+              (["on_demand", "autonomous"].includes(conversation.type || "") &&
+                conversation.configuration?.workspace_dir),
+            )}
+            configuration={conversation.configuration}
+            directoryLocked
+            disabled={
+              conversationCompacting(conversation) ||
+              entry?.isWorking(conversation.id) ||
+              entry?.busyID === conversation.id
+            }
+            onChange={entry ? (value) => entry.patch(conversation.id, { configuration: value }) : undefined}
+          />
+          {conversation.type === "autonomous" && conversation.autonomous_state?.paused ? (
+            <span role="status" className="shrink-0 whitespace-nowrap text-sm text-[var(--muted)]">
+              {t("autonomousPaused")}
+            </span>
+          ) : null}
+        </div>
       ) : null}
       <ConversationContextUsage
         key={`usage:${conversation.id}`}
@@ -83,19 +78,20 @@ export function TaskConversationControls({
         agents={agents}
         t={t}
       />
+      {conversation.cloud_agent && hasChatMessages ? (
+        <NewCloudTaskButton
+          agentID={conversation.cloud_agent.agent_id}
+          disabled={cloudPending || cloudSendDisabled}
+          t={t}
+        />
+      ) : null}
       {onNewTask && !conversation.cloud_agent && conversation.type !== "autonomous" && hasChatMessages ? (
-        <Button
-          variant="tertiaryGray"
-          size="sm"
-          aria-label={t("taskEntryNew")}
-          title={t("taskEntryNew")}
+        <NewTaskButton
+          label={t("taskEntryNew")}
           onClick={() =>
             conversation.is_direct ? onNewTask(agent?.id || undefined, conversation.configuration) : onNewTask()
           }
-        >
-          <SquarePen size={16} aria-hidden="true" />
-          <span className={styles.label}>{t("taskEntryNew")}</span>
-        </Button>
+        />
       ) : null}
     </div>
   );
@@ -104,16 +100,28 @@ export function TaskConversationControls({
 function NewCloudTaskButton({ agentID, disabled, t }: { agentID: string; disabled: boolean; t: TranslateFn }) {
   const navigate = useNavigate();
   return (
-    <Button
-      aria-label={t("taskEntryNew")}
-      title={t("taskEntryNew")}
-      variant="tertiaryGray"
-      size="sm"
+    <NewTaskButton
+      label={t("taskEntryNew")}
       disabled={disabled}
       onClick={() => navigate(pathForNewCloudTask(agentID))}
-    >
-      <SquarePen size={16} aria-hidden="true" />
-      <span className={styles.label}>{t("taskEntryNew")}</span>
-    </Button>
+    />
+  );
+}
+
+function NewTaskButton({ label, disabled, onClick }: { label: string; disabled?: boolean; onClick: () => void }) {
+  return (
+    <Tooltip content={label} contentProps={{ side: "top" }}>
+      <Button
+        aria-label={label}
+        className={styles.newTask}
+        variant="tertiaryGray"
+        size="sm"
+        disabled={disabled}
+        onClick={onClick}
+      >
+        <SquarePen size={16} aria-hidden="true" />
+        <span className={styles.label}>{label}</span>
+      </Button>
+    </Tooltip>
   );
 }

@@ -15,7 +15,7 @@ const agent = { id: "agent-dev", user_id: "u-dev", name: "Developer", runtime_ki
 const t = (key: string) => key;
 
 describe("task conversation controls", () => {
-  it("shows new task after a chat message arrives and carries the agent and configuration", () => {
+  it("shows the new task icon and focus hint after context, and carries the agent and configuration", async () => {
     const onNewTask = vi.fn();
     const props = { agents: [agent], participants: [], t, onNewTask };
     const { rerender } = render(<TaskConversationControls {...props} conversation={conversation} />);
@@ -30,7 +30,10 @@ describe("task conversation controls", () => {
     const newTask = screen.getByRole("button", { name: "taskEntryNew" });
     const context = screen.getByRole("button", { name: "contextCompactContext" });
     expect(context.compareDocumentPosition(newTask) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "taskEntryNew" }));
+    expect(newTask.querySelector("svg")).toHaveClass("lucide-square-pen");
+    fireEvent.focus(newTask);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("taskEntryNew");
+    fireEvent.click(newTask);
     expect(onNewTask).toHaveBeenCalledExactlyOnceWith(agent.id, conversation.configuration);
 
     rerender(<TaskConversationControls {...props} conversation={{ ...conversation, id: "task-2" }} />);
