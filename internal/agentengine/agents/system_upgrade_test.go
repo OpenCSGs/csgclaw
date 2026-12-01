@@ -66,7 +66,7 @@ func TestNormalStartupUpgradesOnlyStockSystemCopies(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, file := range []string{"SKILL.md", "scripts/install-skills-sh.mjs"} {
+			for _, file := range []string{"SKILL.md", "scripts/install-skills-sh.mjs", "scripts/run-download.mjs", "scripts/unix-download.mjs"} {
 				want, err := fs.ReadFile(source.FS, path.Join(source.RootPath, file))
 				if err != nil {
 					t.Fatal(err)

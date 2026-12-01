@@ -153,7 +153,17 @@ export function isExecutionToolKind(kind?: string): boolean {
 export function progressToolAction(tool: ProgressTool): string {
   return tool.actions[0] || (tool.command || isExecutionToolKind(tool.name) ? "execute" : "tool");
 }
-export function toolRowSummary(tool: ProgressTool): string {
+export function batchQuerySummary(input: unknown, t?: TranslateFn): string {
+  const fields = record(input);
+  const queries = (record(fields?.arguments) ?? fields)?.queries;
+  if (!Array.isArray(queries) || !queries.length || !queries.every((q) => typeof q === "string" && q.trim())) return "";
+  const first = queries[0].replace(/\s+/g, " ").trim();
+  const query = first.length > 140 ? first.slice(0, 139) + "…" : first;
+  if (queries.length === 1) return query;
+  return t ? t("progressBatchQueries", { query, count: queries.length }) : "";
+}
+
+export function toolRowSummary(tool: ProgressTool, t?: TranslateFn): string {
   const action = progressToolAction(tool);
   if (action === "execute") return "";
 
@@ -161,6 +171,8 @@ export function toolRowSummary(tool: ProgressTool): string {
   if (!target && tool.input) {
     try {
       const raw = record(JSON.parse(tool.input));
+      const batch = batchQuerySummary(raw, t);
+      if (batch) return batch;
       for (const fields of [record(raw?.action), record(raw?.arguments), raw]) {
         const value = [fields?.query, fields?.q, fields?.url, fields?.path, fields?.file].find(
           (item) => typeof item === "string" && item.trim(),

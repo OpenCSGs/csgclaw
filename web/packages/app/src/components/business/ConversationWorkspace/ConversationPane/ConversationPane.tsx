@@ -283,8 +283,8 @@ function ConversationPaneContent({
     );
   }, [showWorkingActivity, activityAgents, autonomous, conversation.members, conversation.messages, usersById]);
   const workingParticipantsWithActivity = useMemo(
-    () => conversationWorkingParticipantsWithActivity(workingParticipants, activityAgents, activityEntries),
-    [activityAgents, activityEntries, workingParticipants],
+    () => conversationWorkingParticipantsWithActivity(workingParticipants, activityAgents, activityEntries, t),
+    [activityAgents, activityEntries, workingParticipants, t],
   );
   const cloudAgentUserID = conversation.cloud_agent?.user_id;
   const pendingCloudReply =

@@ -35,11 +35,23 @@ func TestWorkerCatalogAcceptance(t *testing.T) {
 	h.registerAppPlatformTools(item.ID)
 	client := taskMCPClient(t, h, item.ID)
 	t.Setenv("CSGCLAW_DISABLE_PUBLIC_SKILLS", "true")
+	for _, invalid := range []map[string]any{
+		{"query": "demo"},
+		{"query": "demo", "queries": []string{"demo"}},
+		{"queries": "demo"},
+		{"queries": []string{}},
+		{"queries": []any{123}},
+	} {
+		denyTaskTool(t, client, "skill_search", invalid)
+	}
 	search := func(query string) catalog.Result {
 		t.Helper()
-		var out catalog.Result
-		callTaskTool(t, client, "skill_search", map[string]any{"query": query}, &out)
-		return out
+		var out catalog.BatchResult
+		callTaskTool(t, client, "skill_search", map[string]any{"queries": []string{query}}, &out)
+		if len(out.Results) != 1 || out.Results[0].Query != query {
+			t.Fatalf("unexpected results: %+v", out)
+		}
+		return out.Results[0]
 	}
 	inspect := func(name string) agent.WorkerSkillStatus {
 		t.Helper()
@@ -135,6 +147,9 @@ func TestWorkerCatalogAcceptance(t *testing.T) {
 	if len(found.Candidates) != 1 || found.Sources["site"] != "ok" || found.Sources["skills_sh"] != "" {
 		t.Fatalf("intranet only: %+v", found)
 	}
+	if got := inspect("unique-catalog-probe"); got.Installed || got.Enabled {
+		t.Fatalf("recommendation lookup changed the worker: %+v", got)
+	}
 	c := found.Candidates[0]
 	exact := search(repo)
 	if len(exact.Candidates) != 1 || exact.Candidates[0].Key != repo || exact.Candidates[0].Source != "site" || exact.Sources["skills_sh"] != "" {
@@ -211,9 +226,17 @@ func TestWorkerCatalogAcceptance(t *testing.T) {
 	if err := installstate.Update(root, name, &origin, nil); err != nil {
 		t.Fatal(err)
 	}
-	var globalOnly catalog.Result
-	callTaskTool(t, client, "skill_search", map[string]any{"query": name, "source": "global"}, &globalOnly)
-	choice := globalOnly.Candidates[0]
+	var globalOnly catalog.BatchResult
+	callTaskTool(t, client, "skill_search", map[string]any{"queries": []string{name, swap}, "source": "global"}, &globalOnly)
+	if len(globalOnly.Results) != 2 || globalOnly.Results[0].Query != name || globalOnly.Results[1].Query != swap {
+		t.Fatalf("batch: %+v", globalOnly)
+	}
+	for _, result := range globalOnly.Results {
+		if len(result.Candidates) == 0 || result.Candidates[0].Key != result.Query {
+			t.Fatalf("global query result: %+v", result)
+		}
+	}
+	choice := globalOnly.Results[0].Candidates[0]
 	collision := map[string]any{"source": "global", "key": name, "selection": choice.Selection, "replace": true}
 	response, err := client.CallTool(t.Context(), &mcp.CallToolParams{Name: "skill_install_from_catalog", Arguments: collision})
 	if err != nil {

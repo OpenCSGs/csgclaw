@@ -1,4 +1,9 @@
-import { expandProgressMessage, isExecutionToolKind, newerProgressMessage } from "@/models/turnProgress";
+import {
+  batchQuerySummary,
+  expandProgressMessage,
+  isExecutionToolKind,
+  newerProgressMessage,
+} from "@/models/turnProgress";
 import {
   agentActivityMessageToolMergeKey,
   agentActivityToolMergeKeys,
@@ -23,6 +28,7 @@ import {
   type IMConversation,
   type IMMessage,
   type UsersById,
+  type TranslateFn,
 } from "@/models/conversations";
 import { AgentActivityKinds, AgentActivityMsgTypes } from "@/shared/constants/messages";
 
@@ -248,7 +254,7 @@ export function conversationActivityDensitySegments(
   });
 }
 
-export function conversationActivityEntrySummary(entry: ConversationActivityEntry): string {
+export function conversationActivityEntrySummary(entry: ConversationActivityEntry, t?: TranslateFn): string {
   const runtimeErrorDetail = messageRuntimeErrorDetail(entry.message);
   if (runtimeErrorDetail) {
     return runtimeErrorDetail;
@@ -263,6 +269,9 @@ export function conversationActivityEntrySummary(entry: ConversationActivityEntr
     const command = toolCommandText(tool);
     const fields = ["query", "q", "url", "path", "file"];
     const summary = firstNonEmpty(
+      tool.progress_summary !== tool.title ? tool.progress_summary : "",
+      batchQuerySummary(decodeSummary(tool.input_summary), t),
+      batchQuerySummary(decodeSummary(tool.input), t),
       tool.progress_summary,
       summaryValue(tool.input_summary, ...fields),
       summaryValue(tool.input, ...fields),
@@ -283,6 +292,7 @@ export function conversationWorkingParticipantsWithActivity(
   participants: readonly ConversationWorkingParticipant[],
   agents: readonly ConversationActivityAgent[],
   entries: readonly ConversationActivityEntry[],
+  t?: TranslateFn,
 ): ConversationWorkingParticipant[] {
   return participants
     .map((participant, originalIndex) => {
@@ -345,7 +355,7 @@ export function conversationWorkingParticipantsWithActivity(
           activity: {
             action: conversationWorkingActionForEntry(entry),
             entryID: entry.id,
-            summary: compactWorkingSummary(conversationActivityEntrySummary(entry)),
+            summary: compactWorkingSummary(conversationActivityEntrySummary(entry, t)),
             toolName: entry.tone === "tool" && !isExecutionToolKind(entry.eventType) ? entry.eventType : undefined,
             updatedAt: entry.updatedAt || entry.createdAt,
           },

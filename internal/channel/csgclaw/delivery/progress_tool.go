@@ -36,8 +36,9 @@ func progressToolDetails(tool agentengine.ToolActivity, previous *activity.Progr
 		value.Output = tool.OutputSummary
 	}
 	payload, _ := tool.Payload.(map[string]any)
-	if collaboration {
-		value.DetailsVersion = 1
+	rawInput, _ := payload["rawInput"].(map[string]any)
+	if collaboration || value.Name == "skill_search" || value.Name == "mcp__csgclaw__skill_search" ||
+		payload["tool"] == "skill_search" || rawInput["tool"] == "skill_search" {
 		// Runtime adapters already redact this payload. Preserve known argument
 		// and result fields instead of the 240-character presentation summaries.
 		for _, key := range []string{"arguments", "rawInput"} {
@@ -45,6 +46,9 @@ func progressToolDetails(tool agentengine.ToolActivity, previous *activity.Progr
 				value.Input = progressDetailJSON(input)
 			}
 		}
+	}
+	if collaboration {
+		value.DetailsVersion = 1
 		for _, key := range []string{"result", "rawOutput", "contentItems", "content"} {
 			if output, ok := payload[key]; ok && output != nil {
 				value.Output = progressDetailJSON(output)

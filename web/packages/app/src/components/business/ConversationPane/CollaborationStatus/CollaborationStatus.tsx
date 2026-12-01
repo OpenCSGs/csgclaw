@@ -114,7 +114,7 @@ function Member({
   const fallback = agent
     ? resolveAgentAvatarFallback(agent, usersById)
     : avatarFallbackText(avatar, name, work.senderID);
-  const summary = collaborationWorkSummary(work);
+  const summary = collaborationWorkSummary(work, t);
   const label = t(active && !connected ? "progressStatus_reconnecting" : summary.label);
   const completedTools =
     progress?.items.filter(

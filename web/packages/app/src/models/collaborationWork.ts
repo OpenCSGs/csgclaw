@@ -1,7 +1,13 @@
 import type { ConversationWorkingParticipant } from "@/components/business/ConversationPane/types";
-import { isEventMessage, isToolCallMessage, localIdentitiesMatch, type IMMessage } from "./conversations";
+import {
+  isEventMessage,
+  isToolCallMessage,
+  localIdentitiesMatch,
+  type IMMessage,
+  type TranslateFn,
+} from "./conversations";
 import { isAutonomousCoordinationNotice, isAutonomousCoordinationTool } from "./agentActivity";
-import { parseTurnProgress, progressActive, terminalTool, type TurnProgress } from "./turnProgress";
+import { batchQuerySummary, parseTurnProgress, progressActive, terminalTool, type TurnProgress } from "./turnProgress";
 import { workingParticipantForTurnMessage } from "./turnWorkingParticipant";
 
 export type CollaborationWork = {
@@ -71,7 +77,7 @@ export function collaborationWork(
   ];
 }
 
-export function collaborationWorkSummary(work: CollaborationWork): { label: string; detail: string } {
+export function collaborationWorkSummary(work: CollaborationWork, t?: TranslateFn): { label: string; detail: string } {
   const { progress, participant } = work;
   if (participant?.stopError) return { label: "collaborationWorkStopFailed", detail: participant.stopError };
   if (participant?.stopping || participant?.stopSending) return { label: "conversationWorkingStopping", detail: "" };
@@ -100,7 +106,7 @@ export function collaborationWorkSummary(work: CollaborationWork): { label: stri
     };
     return {
       label: labels[action || ""] || "conversationWorkingUsingTool",
-      detail: toolSubject(tool.input) || commentary || tool.name,
+      detail: toolSubject(tool.input, t) || commentary || tool.name,
     };
   }
   if (progress?.private_output && !items.length && !commentary)
@@ -121,12 +127,14 @@ export function collaborationWorkSummary(work: CollaborationWork): { label: stri
 
 // Only display structured subjects. Never dump shell scripts, tool output or
 // private reasoning into the compact status surface.
-function toolSubject(input?: string): string {
+function toolSubject(input?: string, t?: TranslateFn): string {
   if (!input) return "";
   try {
     const value: unknown = JSON.parse(input);
     if (!value || typeof value !== "object" || Array.isArray(value)) return "";
     const fields = value as Record<string, unknown>;
+    const batch = batchQuerySummary(fields, t);
+    if (batch) return batch;
     for (const key of ["query", "pattern", "url", "file_path", "path"]) {
       const subject = fields[key];
       if (typeof subject === "string" && subject.trim()) return subject.replace(/\s+/g, " ").trim().slice(0, 180);
