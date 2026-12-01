@@ -34,7 +34,7 @@
   background: var(--task-conversation-scrollbar-thumb, transparent);
 }
 
-.collapsed .list:focus-within {
+.collapsed .list:is(:hover, :focus-within) {
   --task-conversation-scrollbar-thumb: color-mix(in srgb, var(--muted) 55%, transparent);
 }
 
@@ -43,7 +43,7 @@
     scrollbar-color: var(--task-conversation-scrollbar-thumb, transparent) transparent;
   }
 
-  .collapsed .list:focus-within {
+  .collapsed .list:is(:hover, :focus-within) {
     --task-conversation-scrollbar-thumb: var(--muted);
   }
 }
@@ -92,7 +92,7 @@
   place-items: center;
   flex-shrink: 0;
 }
-.avatar img {
+.avatar > img {
   width: 26px;
   height: 26px;
   border-radius: 50%;
@@ -188,7 +188,7 @@
   width: var(--task-conversation-trailing-width, 26px);
   height: 26px;
 }
-.compact .avatar img {
+.compact .avatar > img {
   width: 26px;
   height: 26px;
 }
@@ -526,33 +526,6 @@
   }
 }
 
-.collapsed {
-  --task-conversation-inline-padding: 4px;
-}
-
-.collapsed .searchBar {
-  justify-content: center;
-}
-
-.collapsed .open {
-  justify-content: center;
-  padding: 0;
-}
-
-.collapsed .avatar,
-.collapsed .avatar img {
-  width: 28px;
-  height: 28px;
-}
-
-.collapsed .actions,
-.collapsed .timestamp,
-.collapsed .text,
-.collapsed .pinnedIndicator,
-.collapsed .workingDot {
-  display: none;
-}
-
 .collapsed .empty,
 .collapsed .list > p {
   overflow-wrap: anywhere;
@@ -626,6 +599,7 @@
   display: none;
 }
 .collapsed {
+  --rail-history-hit-size: 32px;
   gap: 0;
 }
 .railControls {
@@ -658,27 +632,30 @@
   flex: 1 1 0%;
   flex-direction: column;
   align-items: center;
-  gap: calc(var(--rail-pitch, 52px) - 32px);
+  gap: calc(var(--rail-pitch, 52px) - var(--rail-history-hit-size));
   padding: 10px 0 12px;
   scrollbar-gutter: stable both-edges;
 }
 .collapsed .row {
-  min-height: 32px;
   flex: 0 0 auto;
-  width: 32px;
-  height: 32px;
+  width: var(--rail-history-hit-size);
+  height: var(--rail-history-hit-size);
   margin: 0;
   border-radius: 50%;
 }
 .collapsed .open {
-  min-height: 32px;
   flex: 0 0 auto;
-  width: 32px;
-  height: 32px;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  justify-content: center;
   padding: 2px;
   border: 1px solid transparent;
   border-radius: 50%;
   gap: 0;
+}
+.collapsed .avatar {
+  width: 26px;
 }
 .collapsed .active .open {
   border-color: var(--primary);
@@ -706,10 +683,6 @@
 }
 .collapsed .list > button {
   flex-shrink: 0;
-  width: 40px;
-  min-width: 0;
-  padding-inline: 2px;
-  white-space: normal;
 }
 .collapsed .list > p {
   font: var(--text-xs-normal);
@@ -722,6 +695,9 @@
   place-items: center;
   width: 26px;
   height: 26px;
+}
+
+.railFilter[data-active] {
   border: 1px solid var(--primary);
   border-radius: var(--radius-full);
   background: var(--control-selected-background);

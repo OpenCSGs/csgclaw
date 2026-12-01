@@ -3,7 +3,6 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Archive,
   ChevronDown,
-  Filter,
   Folder,
   Funnel,
   ListFilter,
@@ -202,8 +201,16 @@ export function TaskConversationList({
   const filtering = filterCount > 0;
   const expandFilterLabel = filtering
     ? t(filterCount === 1 ? "iaSessionExpandWithFilter" : "iaSessionExpandWithFilters", { count: filterCount })
-    : t("iaSessionExpandSearchResults");
+    : t("iaSessionFilters");
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const railActionRef = useRef<"search" | "filter" | null>(null);
+  useEffect(() => {
+    if (collapsed) return;
+    const action = railActionRef.current;
+    railActionRef.current = null;
+    if (action === "search") searchInputRef.current?.focus();
+    if (action === "filter") setFilterOpen(true);
+  }, [collapsed]);
   const [query, setQuery] = useState(search);
   function setSearch(value: string) {
     if (filters && onFiltersChange) onFiltersChange({ ...filters, search: value });
@@ -322,19 +329,31 @@ export function TaskConversationList({
       )}
     </div>
   );
+  function expandTo(action: "search" | "filter") {
+    railActionRef.current = action;
+    onExpand?.();
+  }
+  const railSearchLabel = t(search ? "iaSessionExpandSearchResults" : "taskEntrySearchHistory");
   return (
     <div
       className={`${styles.root} ${compact ? styles.compact : ""} ${archived ? styles.archived : ""} ${collapsed ? styles.collapsed : ""}`}
     >
-      {collapsed && (filtering || search) ? (
+      {collapsed && onExpand ? (
         <div className={styles.railControls}>
-          <Tooltip content={expandFilterLabel} contentProps={{ side: "right" }}>
-            <button type="button" aria-label={expandFilterLabel} onClick={onExpand}>
-              <span className={styles.railFilter}>
-                <Filter size={13} aria-hidden="true" />
-              </span>
+          <Tooltip content={railSearchLabel} contentProps={{ side: "right" }}>
+            <button type="button" aria-label={railSearchLabel} onClick={() => expandTo("search")}>
+              <Search size={16} aria-hidden="true" />
             </button>
           </Tooltip>
+          {filters && onFiltersChange ? (
+            <Tooltip content={expandFilterLabel} contentProps={{ side: "right" }}>
+              <button type="button" aria-label={expandFilterLabel} onClick={() => expandTo("filter")}>
+                <span className={styles.railFilter} data-active={filtering || undefined}>
+                  <Funnel size={14} aria-hidden="true" />
+                </span>
+              </button>
+            </Tooltip>
+          ) : null}
         </div>
       ) : null}
       <div hidden={collapsed} className={styles.searchBar}>
@@ -349,7 +368,7 @@ export function TaskConversationList({
                   iconOnly
                   size="sm"
                   className={styles.filterTrigger}
-                  data-active={filtering || (collapsed && Boolean(search))}
+                  data-active={filtering}
                   aria-label={t("iaSessionFilters")}
                 >
                   <Funnel size={16} aria-hidden="true" />
@@ -690,16 +709,19 @@ export function TaskConversationList({
             {t(archived ? "archivedEmpty" : filtering ? "iaSessionNoFilterMatches" : "taskEntryNoHistory")}
           </p>
         ) : null}
-        {list.hasNextPage && !collapsed ? (
-          <Button
-            variant="tertiaryGray"
-            size="sm"
-            disabled={list.isFetchingNextPage}
-            aria-label={t("taskEntryLoadMore")}
-            onClick={() => void list.fetchNextPage()}
-          >
-            {collapsed ? <ChevronDown size={16} aria-hidden="true" /> : t("taskEntryLoadMore")}
-          </Button>
+        {list.hasNextPage ? (
+          <Tooltip content={collapsed ? t("taskEntryLoadMore") : null} contentProps={{ side: "right" }}>
+            <Button
+              variant="tertiaryGray"
+              size="sm"
+              iconOnly={collapsed}
+              disabled={list.isFetchingNextPage}
+              aria-label={t("taskEntryLoadMore")}
+              onClick={() => void list.fetchNextPage()}
+            >
+              {collapsed ? <ChevronDown size={16} aria-hidden="true" /> : t("taskEntryLoadMore")}
+            </Button>
+          </Tooltip>
         ) : null}
       </div>
       <DialogRoot

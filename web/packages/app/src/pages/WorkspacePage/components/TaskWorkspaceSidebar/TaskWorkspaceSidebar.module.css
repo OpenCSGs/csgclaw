@@ -173,7 +173,7 @@
 .collapsed {
   --rail-control-size: 44px;
   --rail-gap: 8px;
-  --rail-pitch: 52px;
+  --rail-pitch: calc(var(--rail-control-size) + var(--rail-gap));
   width: var(--workspace-primary-sidebar-collapsed-width);
   overflow-y: auto;
 }
@@ -185,8 +185,8 @@
 }
 
 .collapsed .headerControl {
-  width: 44px;
-  height: 44px;
+  width: var(--rail-control-size);
+  height: var(--rail-control-size);
   padding: 6px;
 }
 
@@ -222,8 +222,8 @@
 }
 
 .collapsed nav button {
-  width: 44px;
-  height: 44px;
+  width: var(--rail-control-size);
+  height: var(--rail-control-size);
   justify-content: center;
   padding: 0;
   gap: 0;

@@ -489,10 +489,11 @@ describe("TaskConversationList archive management", () => {
     render(<Harness />, { wrapper: createQueryWrapper().wrapper });
     await screen.findByText("Second project");
     await user.click(screen.getByRole("button", { name: "Toggle sidebar" }));
-    expect(screen.queryByRole("button", { name: "taskEntrySearchHistory" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "iaSessionFilters" })).toBeVisible();
     expect(screen.queryByRole("textbox", { name: "taskEntrySearchHistory" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "iaSessionExpandWithFilter" })).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Toggle sidebar" }));
+    await user.click(screen.getByRole("button", { name: "taskEntrySearchHistory" }));
+    expect(screen.getByRole("textbox", { name: "taskEntrySearchHistory" })).toHaveFocus();
     await user.click(screen.getByRole("button", { name: "iaSessionFilters" }));
     await user.click(await screen.findByRole("button", { name: /first 1/ }));
     await user.keyboard("{Escape}");
@@ -501,12 +502,40 @@ describe("TaskConversationList archive management", () => {
     await user.click(screen.getByRole("button", { name: "Toggle sidebar" }));
     expect(screen.getByRole("button", { name: "First project" })).toHaveAttribute("aria-current", "page");
     expect(screen.queryByRole("button", { name: "Second project" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "taskEntrySearchHistory" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "taskEntrySearchHistory" })).toBeVisible();
     await user.click(screen.getByRole("button", { name: "iaSessionExpandWithFilter" }));
     expect(screen.getByText("First project")).toBeVisible();
     expect(screen.queryByText("Second project")).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "iaSessionFilters" }));
-    expect(screen.getByRole("button", { name: /first 1/ })).toHaveAttribute("aria-pressed", "true");
+    expect(await screen.findByRole("button", { name: /first 1/ })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("lets a keyboard user load the next history page from the collapsed rail", async () => {
+    const user = userEvent.setup();
+    vi.mocked(fetchTaskConversations).mockImplementation(async (_query, _archived, offset) => ({
+      rooms: offset === 0 ? [room] : [{ ...room, id: "r2", title: "Follow-up" }],
+      total: 2,
+      has_more: offset === 0,
+    }));
+    const onSelect = vi.fn();
+    render(
+      <TaskConversationList
+        collapsed
+        compact
+        entry={{ isWorking: () => false, busyID: "" } as unknown as TaskEntryController}
+        currentUserID="user-admin"
+        usersById={new Map()}
+        t={createTranslator("en")}
+        onSelect={onSelect}
+      />,
+      { wrapper: createQueryWrapper().wrapper },
+    );
+    await screen.findByRole("button", { name: "Review" });
+    await user.tab();
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Load more" })).toHaveFocus();
+    await user.keyboard("{Enter}");
+    await user.click(await screen.findByRole("button", { name: "Follow-up" }));
+    expect(onSelect).toHaveBeenCalledWith("r2", undefined);
   });
   it("offers pin and archive shortcuts without navigating the conversation", async () => {
     const user = userEvent.setup();

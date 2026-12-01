@@ -25,11 +25,25 @@
 .controls > * {
   flex-shrink: 0;
 }
+.configuration {
+  display: flex;
+  flex: 1 0 auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.newTask {
+  margin-inline-start: auto;
+}
 [data-compact="all"] .label {
   display: none;
 }
 [data-compact="all"] .controls {
   flex: 1 1 auto;
+  gap: 4px;
+}
+[data-compact="all"] .configuration {
+  flex-shrink: 1;
   gap: 4px;
   overflow-x: auto;
   scrollbar-width: none;

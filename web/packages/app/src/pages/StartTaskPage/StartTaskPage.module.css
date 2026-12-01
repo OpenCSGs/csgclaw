@@ -477,7 +477,7 @@ button.modeTrigger[data-csg-control]:disabled {
   gap: 2px;
 }
 
-[data-compact] .modeLabel,
+[data-compact] .modeLabel > span,
 [data-compact] .modeTrigger :global(.csg-select-chevron) {
   display: none;
 }
