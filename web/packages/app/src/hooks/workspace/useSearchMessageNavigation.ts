@@ -9,10 +9,12 @@ export function useSearchMessageNavigation({
   roomID,
   messageListRef,
   openThread,
+  locate: locateHistory,
 }: {
   active: boolean;
   roomID: string;
   messageListRef: RefObject<HTMLElement | null>;
+  locate?: (id: string, signal?: AbortSignal) => Promise<void>;
   openThread: (rootID: string) => Promise<void>;
 }) {
   const [target, setTarget] = useState<SearchTarget | null>(null);
@@ -25,14 +27,14 @@ export function useSearchMessageNavigation({
 
   useEffect(() => {
     if (!target || !active || target.roomID !== roomID) return;
-    let cancelled = false;
+    const controller = new AbortController();
     let frame = 0;
     const isReply = isThreadReply(target.message);
 
     const locate = () => {
       const deadline = performance.now() + 10000;
       const attempt = () => {
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
         const scroll = isReply ? document.querySelector<HTMLElement>(".thread-panel-body") : messageListRef.current;
         const message = scroll
           ? Array.from(scroll.querySelectorAll<HTMLElement>("[data-message-id]")).find(
@@ -57,13 +59,15 @@ export function useSearchMessageNavigation({
     };
 
     const rootID = isReply ? target.message.relates_to?.event_id : undefined;
-    if (rootID) void openThreadRef.current(rootID).finally(() => !cancelled && locate());
+    if (rootID) void openThreadRef.current(rootID).finally(() => !controller.signal.aborted && locate());
+    else if (target.message.id && locateHistory)
+      void locateHistory(target.message.id, controller.signal).then(() => !controller.signal.aborted && locate());
     else locate();
     return () => {
-      cancelled = true;
+      controller.abort();
       cancelAnimationFrame(frame);
     };
-  }, [active, roomID, messageListRef, target]);
+  }, [active, roomID, messageListRef, target, locateHistory]);
 
   return navigateToSearchMatch;
 }

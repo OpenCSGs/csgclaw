@@ -101,10 +101,11 @@ func (p *Provisioner) publishMessageCreated(roomID, senderID string, message Mes
 	messageCopy := message
 	senderCopy := sender
 	p.bus.Publish(Event{
-		Type:    EventTypeMessageCreated,
-		RoomID:  roomID,
-		Message: &messageCopy,
-		Sender:  &senderCopy,
+		Type:             EventTypeMessageCreated,
+		MessageOperation: MessageAppend,
+		RoomID:           roomID,
+		Message:          &messageCopy,
+		Sender:           &senderCopy,
 	})
 }
 

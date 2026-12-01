@@ -352,14 +352,9 @@ export function useWorkspaceController(): WorkspaceController {
     [agent.managerAgent, displayData?.current_user_id, rooms],
   );
   const cloudTarget = rooms.find((room) => room.id === (activePane.id || activeConversationId))?.cloud_agent;
-  const cloud = useCloudAgents(
-    auth.status,
-    activePane.type === WorkspacePaneTypes.conversation &&
-      location.pathname !== "/" &&
-      location.pathname !== "/new" &&
-      Boolean(cloudTarget),
-    cloudTarget,
-  );
+  const roomPaneVisible =
+    activePane.type === WorkspacePaneTypes.conversation && location.pathname !== "/" && location.pathname !== "/new";
+  const cloud = useCloudAgents(auth.status, roomPaneVisible && Boolean(cloudTarget), cloudTarget);
   const cloudAvatarMetadata = useCloudAgentAvatarMetadata(auth.status);
   const conversation = useConversationController({
     activeConversationId,
@@ -369,7 +364,7 @@ export function useWorkspaceController(): WorkspaceController {
     addedCloudAgentIDs: cloud.addedIDs,
     autoSelectFallbackConversation: location.pathname !== "/" && location.pathname !== "/new",
     workspaceDialogOpen,
-    messageListActive: location.pathname !== "/" && location.pathname !== "/new",
+    messageListActive: roomPaneVisible,
     agents,
     authBusyProvider: agent.cliproxyAuthBusy,
     authStatuses: agent.cliproxyAuthStatuses,
@@ -455,6 +450,10 @@ export function useWorkspaceController(): WorkspaceController {
     workingParticipantsForRoom: participantWork.workingParticipantsForRoom,
     workspaceDialogOpen,
     messageListActive: floatingChatOpen,
+    sharedHistory:
+      floatingChatOpen && conversation.selectedConversation?.id === floatingChatConversationID && roomPaneVisible
+        ? conversation.history
+        : undefined,
     navigatePane: ignoreFloatingChatNavigation,
     onMessageAction: agent.handleMessageAction,
     onProviderLogin: agent.loginCLIProxyProvider,

@@ -35,7 +35,7 @@ const subscribeIMEventsMock = vi.fn();
 const apiMocks = vi.hoisted(() => ({
   deleteRoomRequest: vi.fn(),
   fetchThreadRequest: vi.fn(),
-  fetchMessagesRequest: vi.fn(),
+  fetchTranscriptPage: vi.fn(),
   inviteRoomUsersRequest: vi.fn(),
   removeRoomUserRequest: vi.fn(),
   sendMessageRequest: vi.fn(),
@@ -51,7 +51,7 @@ vi.mock("@/api/im", async () => {
     ...actual,
     deleteRoomRequest: apiMocks.deleteRoomRequest,
     fetchThreadRequest: apiMocks.fetchThreadRequest,
-    fetchMessagesRequest: apiMocks.fetchMessagesRequest,
+    fetchTranscriptPage: apiMocks.fetchTranscriptPage,
     inviteRoomUsersRequest: apiMocks.inviteRoomUsersRequest,
     removeRoomUserRequest: apiMocks.removeRoomUserRequest,
     sendMessageRequest: apiMocks.sendMessageRequest,
@@ -402,14 +402,16 @@ describe("useConversationController", () => {
     };
     let data = dataWithMessages([original]);
     const snapshot = deferred<IMMessage[]>();
-    apiMocks.fetchMessagesRequest.mockReturnValueOnce(snapshot.promise);
+    apiMocks.fetchTranscriptPage.mockReturnValueOnce(
+      snapshot.promise.then((messages) => ({ messages, has_more: false, etag: "" })),
+    );
     const { result } = renderConversationController({
       data,
       setBootstrapData: (updater) => {
         data = typeof updater === "function" ? (updater as (current: IMData) => IMData)(data) : data;
       },
     });
-    expect(apiMocks.fetchMessagesRequest).toHaveBeenCalledWith(directConversation.id);
+    expect(apiMocks.fetchTranscriptPage).toHaveBeenCalledWith(directConversation.id, "", "", expect.any(AbortSignal));
     const event = { type: "room.attachment_deleted", room_id: directConversation.id, attachment_id: "file" };
     act(() => {
       data = applyIMEvent(data, event);
@@ -427,7 +429,9 @@ describe("useConversationController", () => {
       const root = successfulMessage("Question");
       let data = dataWithMessages([root]);
       const snapshot = deferred<IMMessage[]>();
-      apiMocks.fetchMessagesRequest.mockReturnValueOnce(snapshot.promise);
+      apiMocks.fetchTranscriptPage.mockReturnValueOnce(
+        snapshot.promise.then((messages) => ({ messages, has_more: false, etag: "" })),
+      );
       const { result } = renderConversationController({
         data,
         setBootstrapData: (updater) => {
@@ -456,7 +460,9 @@ describe("useConversationController", () => {
     let data = dataWithMessages([root, removed]);
     data.rooms[0].members = ["u-admin", "u-demo", "u-other"];
     const snapshot = deferred<IMMessage[]>();
-    apiMocks.fetchMessagesRequest.mockReturnValueOnce(snapshot.promise);
+    apiMocks.fetchTranscriptPage.mockReturnValueOnce(
+      snapshot.promise.then((messages) => ({ messages, has_more: false, etag: "" })),
+    );
     const { result } = renderConversationController({
       data,
       setBootstrapData: (updater) => {
@@ -481,7 +487,7 @@ describe("useConversationController", () => {
     subscribeIMEventsMock.mockReturnValue(() => {});
     apiMocks.deleteRoomRequest.mockReset();
     apiMocks.fetchThreadRequest.mockReset();
-    apiMocks.fetchMessagesRequest.mockReset().mockRejectedValue(new Error("No snapshot configured"));
+    apiMocks.fetchTranscriptPage.mockReset().mockRejectedValue(new Error("No snapshot configured"));
     apiMocks.inviteRoomUsersRequest.mockReset();
     apiMocks.removeRoomUserRequest.mockReset();
     apiMocks.sendMessageRequest.mockReset();

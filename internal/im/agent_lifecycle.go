@@ -160,7 +160,7 @@ func (s *Service) RecordAgentLifecycle(id, key, transition string) error {
 		return err
 	}
 	for roomID, message := range added {
-		s.publishMessageCreatedLocked(roomID, message.SenderID, s.presentMessageLocked(*s.rooms[roomID], message, ""))
+		s.publishMessageCreatedLocked(roomID, message.SenderID, s.presentMessageLocked(*s.rooms[roomID], message, ""), MessageAppend)
 	}
 	return nil
 }
@@ -296,7 +296,7 @@ func (s *Service) RetireAgentUser(id string, agentIDs ...string) error {
 		return err
 	}
 	for roomID, message := range added {
-		s.publishMessageCreatedLocked(roomID, message.SenderID, s.presentMessageLocked(*s.rooms[roomID], message, ""))
+		s.publishMessageCreatedLocked(roomID, message.SenderID, s.presentMessageLocked(*s.rooms[roomID], message, ""), MessageAppend)
 	}
 	bus := s.bus
 	s.mu.Unlock()

@@ -62,7 +62,8 @@ function messageScrollKey(message: IMMessage, index: number): string {
 }
 
 export function messageListScrollKey(messages: readonly IMMessage[]): string {
-  return messages.map((message, index) => messageScrollKey(message, index)).join("\u0002");
+  const last = messages.at(-1);
+  return last ? messageScrollKey(last, messages.length - 1) : "";
 }
 
 export function useMessageListAutoScroll({

@@ -1,5 +1,5 @@
 import { act, renderHook } from "@testing-library/react";
-import { deleteRoomRequest, fetchMessagesRequest } from "@/api/im";
+import { deleteRoomRequest, probeConversation } from "@/api/im";
 import { fetchTaskConversations } from "@/api/taskConversations";
 import { useTaskConversationPages } from "@/hooks/workspace/useTaskConversationPages";
 import { useTaskEntry } from "@/hooks/workspace/useTaskEntry";
@@ -7,7 +7,7 @@ import { taskConversationPreview } from "@/models/taskConversations";
 import type { IMConversation } from "@/models/conversations";
 import { createQueryWrapper } from "../helpers/queryClient";
 
-vi.mock("@/api/im", () => ({ deleteRoomRequest: vi.fn(), fetchMessagesRequest: vi.fn() }));
+vi.mock("@/api/im", () => ({ deleteRoomRequest: vi.fn(), probeConversation: vi.fn() }));
 vi.mock("@/api/taskConversations", () => ({ fetchTaskConversations: vi.fn() }));
 
 it("finishes a slow history refresh while collaboration progress keeps arriving", async () => {
@@ -189,9 +189,9 @@ it.each([
   },
 ])("reconciles deletion when $outcome", async ({ deleteError, probe, removed }) => {
   vi.mocked(deleteRoomRequest).mockRejectedValueOnce(deleteError);
-  const messages = vi.mocked(fetchMessagesRequest).mockReset();
+  const messages = vi.mocked(probeConversation).mockReset();
   if (probe === "missing") messages.mockRejectedValueOnce({ status: 404, code: "room_not_found" });
-  if (probe === "present") messages.mockResolvedValueOnce([]);
+  if (probe === "present") messages.mockResolvedValueOnce({ messages: [], has_more: false });
   if (probe === "unavailable") messages.mockRejectedValueOnce(new TypeError("Still offline"));
 
   const onDelete = vi.fn();

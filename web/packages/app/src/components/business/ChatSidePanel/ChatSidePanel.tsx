@@ -35,6 +35,7 @@ import {
   type ChatSideTab,
 } from "@/models/chatSidePanel";
 import { parseCitationDocument } from "@/models/citations";
+import { fetchMessagePageRequest } from "@/api/im";
 import { usesCollaborationTranscript } from "@/models/collaborationTranscript";
 import type { AttachmentPreviewItem } from "@/models/attachments";
 import type { AgentLike } from "@/models/agents";
@@ -606,17 +607,11 @@ export function ChatSidePanel({
             ) : tab.kind === "thread" ? (
               (threadPanel ?? <div className={chatSidePanelStyles["chat-side-status"]}>{t("loading")}</div>)
             ) : (
-              <CitationSources
-                variant="embedded"
-                activeID={tab.activeID}
-                cited={
-                  tab.cited ??
-                  [
-                    ...parseCitationDocument(
-                      conversation?.messages.find((message) => message.id === tab.messageID)?.content ?? "",
-                    ).sources.values(),
-                  ].map((source) => ({ ...source, number: Number(source.id) }))
-                }
+              <SourcesTab
+                tab={tab}
+                roomID={roomID}
+                active={tab.id === state.activeID && visible}
+                content={conversation?.messages.find((m) => m.id === tab.messageID)?.content}
                 t={t}
                 onActiveChange={(id) => (id ? replaceTab({ ...tab, activeID: id }) : close(tab))}
               />
@@ -625,6 +620,61 @@ export function ChatSidePanel({
         ))}
       </div>
     </aside>
+  );
+}
+
+function citationSourcesFromText(content: string | undefined) {
+  return Array.from(parseCitationDocument(content ?? "").sources.values(), (source) => ({
+    ...source,
+    number: Number(source.id),
+  }));
+}
+
+function SourcesTab({
+  tab,
+  roomID,
+  active,
+  content,
+  t,
+  onActiveChange,
+}: {
+  tab: Extract<ChatSideTab, { kind: "sources" }>;
+  roomID: string;
+  active: boolean;
+  content?: string;
+  t: TranslateFn;
+  onActiveChange: (id: string | null) => void;
+}) {
+  const local = useMemo(() => tab.cited ?? citationSourcesFromText(content), [tab.cited, content]);
+  const needsSource = !local.some((source) => source.id === tab.activeID);
+  const query = useQuery({
+    queryKey: ["room-citation", roomID, tab.messageID],
+    enabled: active && needsSource && Boolean(tab.messageID),
+    queryFn: async ({ signal }) => {
+      const page = await fetchMessagePageRequest(roomID, { limit: 1, refreshIDs: [tab.messageID], signal });
+      const message = [...page.messages, ...(page.refreshed ?? [])].find((m) => m.id === tab.messageID);
+      return citationSourcesFromText(message?.content);
+    },
+  });
+  const cited = needsSource ? query.data : local;
+  if (!cited?.some((source) => source.id === tab.activeID)) {
+    return (
+      <div role="status" className={chatSidePanelStyles["chat-side-status"]}>
+        {query.isError ? (
+          <>
+            <span>{t("sendNetworkError")}</span>
+            <Button size="sm" onClick={() => void query.refetch()}>
+              {t("retry")}
+            </Button>
+          </>
+        ) : (
+          t(query.isLoading ? "loading" : "citationSourceUnavailable")
+        )}
+      </div>
+    );
+  }
+  return (
+    <CitationSources variant="embedded" activeID={tab.activeID} cited={cited} t={t} onActiveChange={onActiveChange} />
   );
 }
 

@@ -1,3 +1,4 @@
+import type { MessageOutlineEntry } from "@/models/conversations";
 import { ArrowDown } from "lucide-react";
 import { messageCompaction } from "@/models/contextCompaction";
 import { ContextCompactionCard } from "@/components/business/ContextCompactionCard";
@@ -18,7 +19,7 @@ import { isAutonomousCoordinationNotice } from "@/models/agentActivity";
 import { DiagnosticMessageAction } from "@/components/business/TurnDiagnostics";
 import { isImageAttachment } from "@/models/attachments";
 import { ImageGenerationStatus } from "./ImageGenerationStatus";
-import { Fragment, memo, useMemo, useState } from "react";
+import { Fragment, memo, useMemo, useRef, useState } from "react";
 import type { ReactNode, RefObject } from "react";
 import { AgentAvatarContent } from "@/components/business/AgentAvatar";
 import { MessageContent, MessagePreviewText } from "@/components/business/MessageContent";
@@ -57,7 +58,12 @@ import { ConversationMessageActions } from "./ConversationMessageActions";
 import { shouldShowMessageDateDivider } from "./messageTimeUtils";
 import type { VoidOrPromise } from "./types";
 import { VideoGenerationCard } from "./VideoGenerationCard";
-import { MessageTimeline, buildMessageTimelineItems, resolveMessageAgent } from "./MessageTimeline";
+import {
+  MessageTimeline,
+  buildMessageTimelineItems,
+  mergeTimelineOutline,
+  resolveMessageAgent,
+} from "./MessageTimeline";
 import timelineStyles from "./MessageTimeline/MessageTimeline.module.css";
 import { collaborationTranscript, usesCollaborationTranscript } from "@/models/collaborationTranscript";
 
@@ -80,6 +86,11 @@ export type ConversationMessageListProps = {
   onMessageAction: (action: MessageAction, message?: MessageLike | null) => VoidOrPromise;
   onOpenThread: (message: IMMessage) => VoidOrPromise;
   onFollowLatest?: () => void;
+  onLoadOlder?: () => void;
+  messageOutline?: MessageOutlineEntry[];
+  onLocateMessage?: (id: string, signal: AbortSignal) => Promise<void>;
+  onRetryHistory?: () => void;
+  historyError?: boolean;
   onPreviewUser: (user: IMUser, anchor: HTMLElement) => void;
   onPreviewAttachment?: (request: DocumentPreviewRequest) => void;
   onCitationSelect?: CitationSelectHandler;
@@ -132,10 +143,16 @@ const MessageListContent = memo(function MessageListContent({
   onMessageAction,
   onOpenThread,
   onFollowLatest,
+  onLoadOlder,
+  messageOutline,
+  onLocateMessage,
+  onRetryHistory,
+  historyError,
   onPreviewUser,
   onPreviewAttachment,
   onCitationSelect,
 }: ConversationMessageListProps) {
+  const lastScrollTop = useRef(0);
   const memory = useConversationMemory(
     conversationMemoryAgent(conversation, agents, currentUserID, usersById),
     conversation.id,
@@ -161,21 +178,39 @@ const MessageListContent = memo(function MessageListContent({
   );
   const videosByTurn = useMemo(() => indexVideoMessagesByTurn(displayMessages), [displayMessages]);
 
-  const timelineItems = useMemo(
-    () =>
-      buildMessageTimelineItems(
-        displayMessages.filter((message) => !hiddenTranscripts.has(message)),
-        agents,
-        usersById,
-        t("attachment"),
-      ),
-    [displayMessages, hiddenTranscripts, agents, usersById, t],
-  );
+  const timelineItems = useMemo(() => {
+    const attachment = t("attachment");
+    const local = buildMessageTimelineItems(
+      displayMessages.filter((m) => !hiddenTranscripts.has(m)),
+      agents,
+      usersById,
+      attachment,
+    );
+    return mergeTimelineOutline(local, messageOutline, conversation.messages, agents, usersById, attachment);
+  }, [displayMessages, hiddenTranscripts, agents, usersById, messageOutline, conversation.messages, t]);
 
   return (
     <div className={`conversation-message-area ${timelineStyles.area}`}>
-      <section ref={messageListRef} className={`messages ${messageLayoutStyles["messages"]}`}>
+      <section
+        ref={messageListRef}
+        className={`messages ${messageLayoutStyles["messages"]}`}
+        onScroll={(event) => {
+          const top = event.currentTarget.scrollTop;
+          if (top < lastScrollTop.current && top <= 48 && !historyError) onLoadOlder?.();
+          lastScrollTop.current = top;
+        }}
+      >
         {headerSlot}
+        {historyError ? (
+          <Button variant="secondaryGray" size="sm" onClick={onRetryHistory}>
+            {t("retry")}
+          </Button>
+        ) : null}
+        {onLoadOlder ? (
+          <Button variant="secondaryGray" size="sm" onClick={onLoadOlder}>
+            {t("loadOlderMessages")}
+          </Button>
+        ) : null}
         {memory.available && !memory.enabled ? (
           <div className={memoryStyles.enable}>
             <Button
@@ -430,7 +465,13 @@ const MessageListContent = memo(function MessageListContent({
           {hasNewMessages ? `${t("newMessages")} · ${t("progressLatest")}` : t("backToBottom")}
         </button>
       ) : null}
-      <MessageTimeline key={conversation.id} items={timelineItems} scrollRef={messageListRef} t={t} />
+      <MessageTimeline
+        key={conversation.id}
+        items={timelineItems}
+        onLocateMessage={onLocateMessage}
+        scrollRef={messageListRef}
+        t={t}
+      />
     </div>
   );
 });

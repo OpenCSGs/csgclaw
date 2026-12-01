@@ -1,6 +1,8 @@
 package api
 
 import (
+	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -34,6 +36,25 @@ func (h *Handler) writeMessagePage(w http.ResponseWriter, r *http.Request, chann
 	})
 	if err != nil {
 		writeIMError(w, err)
+		return
+	}
+	if query.Get("validate") == "true" {
+		// Hash only this requested page. Includes changes to existing messages, thread
+		// summaries and attachment removals, even for updates loaded from disk.
+		body, err := json.Marshal(page)
+		if err != nil {
+			writeAPIError(w, err, http.StatusInternalServerError)
+			return
+		}
+		tag := fmt.Sprintf(`"%x"`, sha256.Sum256(body))
+		w.Header().Set("ETag", tag)
+		w.Header().Set("Cache-Control", "private, no-store")
+		if r.Header.Get("If-None-Match") == tag {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(body)
 		return
 	}
 	writeJSON(w, http.StatusOK, page)

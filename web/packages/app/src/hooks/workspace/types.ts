@@ -215,6 +215,7 @@ export type ProfilePreviewController = {
 };
 
 export type UseConversationControllerArgs = {
+  sharedHistory?: ReturnType<typeof import("./useConversationMessageSync").useConversationMessageSync>;
   modelProviders?: ModelProviderCatalog | null;
   cloudCatalog?: readonly CloudAgent[] | null;
   cloudAvatarMetadata?: readonly CloudAgentAvatarMetadata[];

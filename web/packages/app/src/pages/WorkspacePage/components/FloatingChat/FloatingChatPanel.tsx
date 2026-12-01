@@ -72,6 +72,11 @@ export function FloatingChatPanel({ agentName, chatProps, headerAccessory, onPic
     messageListRef,
     hasNewMessages,
     onFollowLatest,
+    onLoadOlder,
+    messageOutline,
+    onLocateMessage,
+    onRetryHistory,
+    historyError,
     onApplyMention,
     onApplySlashCandidate = (_name) => {},
     onApplyThreadSlashCandidate = (_name) => {},
@@ -294,6 +299,11 @@ export function FloatingChatPanel({ agentName, chatProps, headerAccessory, onPic
         messageListRef={messageListRef}
         hasNewMessages={hasNewMessages}
         onFollowLatest={onFollowLatest}
+        onLoadOlder={onLoadOlder}
+        messageOutline={messageOutline}
+        onLocateMessage={onLocateMessage}
+        onRetryHistory={onRetryHistory}
+        historyError={historyError}
         t={t}
         theme={theme}
         usersById={usersById}
@@ -429,7 +439,7 @@ function FloatingChatMessageArea({
   t,
   ...messageListProps
 }: FloatingChatMessageAreaProps) {
-  if (messageListProps.conversation.messages.length === 0) {
+  if (messageListProps.conversation.messages.length === 0 && !messageListProps.historyError) {
     return (
       <section ref={messageListRef} className={`messages ${messageLayoutStyles["messages"]}`}>
         <FloatingChatPromptSuggestions agentName={agentName} t={t} onPickPrompt={onPickPrompt} />

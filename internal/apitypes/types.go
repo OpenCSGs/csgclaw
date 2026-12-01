@@ -332,8 +332,10 @@ type Room struct {
 	NotifyAllAgents    bool               `json:"notify_all_agents"`
 	Members            []string           `json:"members"`
 	MemberNames        []string           `json:"member_names,omitempty"`
-	Messages           []Message          `json:"messages"`
-	Threads            []ThreadState      `json:"threads,omitempty"`
+	// SidebarMessages holds older thread roots and open questions in workspace summaries only.
+	SidebarMessages []Message     `json:"sidebar_messages,omitempty"`
+	Messages        []Message     `json:"messages"`
+	Threads         []ThreadState `json:"threads,omitempty"`
 }
 
 type CreateRoomTaskRequest struct {

@@ -464,6 +464,7 @@ export function useConversationController({
   theme,
   messageActionBusy,
   messageActionFeedback,
+  sharedHistory,
   messageListActive = true,
   workspaceDialogOpen = false,
   stopWorkingTurn,
@@ -539,6 +540,7 @@ export function useConversationController({
 
   const composerJustEndedCompositionRef = useRef(false);
   const messageListRef = useRef<HTMLElement | null>(null);
+  const preserveHistoryAnchor = useRef<() => void>(() => {});
   const memberMenuRef = useRef<HTMLDivElement | null>(null);
   const channelToolsRef = useRef<HTMLDivElement | null>(null);
   const activeThreadSelectionRef = useRef<ThreadSelection | null>(null);
@@ -665,11 +667,22 @@ export function useConversationController({
   const activeChannel =
     selectedConversation && !isDirectConversation(selectedConversation) ? selectedConversation : null;
   const selectedConversationID = selectedConversation?.id ?? "";
-  const invalidateMessageSync = useConversationMessageSync(
-    messageListActive && !workspaceDialogOpen ? selectedConversationID : "",
+  const ownedHistory = useConversationMessageSync(
+    !sharedHistory && messageListActive && !workspaceDialogOpen ? selectedConversationID : "",
     setBootstrapData,
     selectedConversation,
+    () => preserveHistoryAnchor.current(),
   );
+  const { invalidate: invalidateOwnedHistory, refresh: refreshOwnedHistory, recordDelivery } = ownedHistory;
+  const history = sharedHistory ?? ownedHistory;
+  const {
+    invalidate: invalidateMessageSync,
+    retry: retryHistory,
+    loadOlder,
+    hasOlder,
+    failed: historyError,
+    locate,
+  } = history;
   const selectedMessageCount = selectedConversation?.messages?.length ?? 0;
   const authoritativeWorkingParticipants = useMemo(
     () => workingParticipantsForRoom(selectedConversationID),
@@ -970,7 +983,10 @@ export function useConversationController({
 
   const handleRealtimeEvent = useCallback(
     (payload: IMServerEvent) => {
-      if (payload.type === "user.deleted") invalidateMessageSync();
+      if (payload.type === "message.created" && payload.room_id && payload.message)
+        recordDelivery(payload.room_id, payload.message, payload.message_operation === "move");
+      if (payload.type === "connection.open") void refreshOwnedHistory();
+      if (payload.type === "user.deleted") invalidateOwnedHistory();
       if (
         payload.type === "room.messages_cleared" ||
         payload.type === "room.attachment_deleted" ||
@@ -978,7 +994,7 @@ export function useConversationController({
         payload.type === "thread.updated"
       ) {
         const roomID = payload.room_id || payload.room?.id || payload.thread?.room_id;
-        if (roomID) invalidateMessageSync(roomID);
+        if (roomID) invalidateOwnedHistory(roomID, payload.type === "room.messages_cleared");
       }
       const selection = activeThreadSelectionRef.current;
       if (!selection) {
@@ -1016,7 +1032,7 @@ export function useConversationController({
         }
       }
     },
-    [invalidateMessageSync],
+    [invalidateOwnedHistory, refreshOwnedHistory, recordDelivery],
   );
 
   useEffect(() => {
@@ -1167,6 +1183,16 @@ export function useConversationController({
     waitingForReply: workingParticipants.length > 0,
     visibleMessagesKey: visibleMessageScrollKey,
   });
+
+  preserveHistoryAnchor.current = () => {
+    const list = messageListRef.current;
+    if (!list) return;
+    const top = list.getBoundingClientRect().top;
+    const anchor = Array.from(list.querySelectorAll<HTMLElement>("[data-message-id]")).find(
+      (row) => row.getBoundingClientRect().bottom > top,
+    );
+    messageListAutoScroll.preserveAnchor(anchor);
+  };
 
   useEffect(() => {
     const editor = editorRef.current;
@@ -1356,7 +1382,11 @@ export function useConversationController({
     }
 
     const conversation = data?.rooms.find((item) => item.id === conversationID);
-    const root = isThreadReply(message) ? (conversation?.messages.find((item) => item.id === rootID) ?? null) : message;
+    const root = isThreadReply(message)
+      ? (conversation?.messages.find((item) => item.id === rootID) ??
+        conversation?.sidebar_messages?.find((item) => item.id === rootID) ??
+        null)
+      : message;
     if (!root?.id) {
       return;
     }
@@ -1425,6 +1455,7 @@ export function useConversationController({
   const navigateToSearchMatch = useSearchMessageNavigation({
     active: messageListActive && activePane.type === WorkspacePaneTypes.conversation && Boolean(activeConversation),
     roomID: activeConversationId,
+    locate,
     messageListRef,
     openThread: restoreThread,
   });
@@ -1692,7 +1723,7 @@ export function useConversationController({
       return;
     }
 
-    invalidateMessageSync(roomID);
+    invalidateMessageSync(roomID, true);
     setBootstrapData((current) => upsertConversationInData(current, clearedRoom));
     setThreadDraftsByKey((current) => clearThreadDraftsForConversation(current, roomID));
     setThreadAttachmentDraftsByKey((current) => clearAttachmentDraftsForConversation(current, roomID));
@@ -2019,6 +2050,7 @@ export function useConversationController({
     closeConversationTools,
     directMessages,
     handleRealtimeEvent,
+    history,
     openThreadInConversation,
     navigateToSearchMatch: (roomID: string, message: IMMessage) => {
       if (isToolCallMessage(message)) setShowToolCalls(true);
@@ -2085,6 +2117,11 @@ export function useConversationController({
       hasNewMessages: messageListAutoScroll.hasNewMessages,
       isAwayFromBottom: messageListAutoScroll.isAwayFromBottom,
       onFollowLatest: () => messageListAutoScroll.follow(),
+      historyError,
+      onRetryHistory: retryHistory,
+      messageOutline: history.outline,
+      onLocateMessage: locate,
+      onLoadOlder: hasOlder ? () => loadOlder(sharedHistory ? preserveHistoryAnchor.current : undefined) : undefined,
       editorRef,
       onDeleteRoom: deleteRoom,
       onClearRoomMessages: clearRoomMessages,

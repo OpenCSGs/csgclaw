@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  appendMessageToData,
   indexVideoMessagesByTurn,
+  type IMData,
   mergeRoomMetadataUpdateInData,
   roomType,
   type IMMessage,
@@ -44,4 +46,38 @@ describe("autonomous room metadata", () => {
     expect(next.rooms[0].autonomous_state).toEqual(state);
     expect(roomType({})).toBe("free");
   });
+});
+
+it("bounds inactive-room live traffic while preserving an older pending-question badge", () => {
+  let data: IMData = { users: [], rooms: [{ id: "r", members: [], messages: [], historyLoaded: false }] };
+  const update = (message: IMMessage) => {
+    data = appendMessageToData(data, "r", message);
+  };
+  const question = (status: string): IMMessage => ({
+    id: "question",
+    created_at: "2026-01-01T00:00:00Z",
+    content: "Question",
+    metadata: {
+      csgclaw: {
+        agent_activity: {
+          type: "com.opencsg.csgclaw.agent.activity",
+          content: { msgtype: "com.opencsg.csgclaw.agent.question", question: { status } },
+        },
+      },
+    },
+  });
+  update(question("pending"));
+  for (let i = 0; i < 150; i++) {
+    update({
+      id: String(i),
+      created_at: new Date(Date.UTC(2026, 1, 1, 0, 0, i)).toISOString(),
+      content: "x".repeat(4096),
+    });
+  }
+  expect(data.rooms[0].messages.map((m) => m.id)).toEqual(["149"]);
+  expect(data.rooms[0].messages[0].content).toHaveLength(200);
+  expect(data.rooms[0].sidebar_messages?.map((m) => m.id)).toEqual(["question"]);
+  update(question("answered"));
+  expect(data.rooms[0].sidebar_messages).toEqual([]);
+  expect(data.rooms[0].messages[0].id).toBe("149");
 });

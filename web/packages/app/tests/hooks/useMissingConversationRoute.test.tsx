@@ -1,23 +1,23 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { fetchMessagesRequest } from "@/api/im";
+import { probeConversation } from "@/api/im";
 import { fetchWorkspaceBootstrapData } from "@/hooks/workspace/workspaceQueries";
 import type { IMData } from "@/models/conversations";
 import { useMissingConversationRoute } from "@/hooks/workspace/useMissingConversationRoute";
 
-vi.mock("@/api/im", () => ({ fetchMessagesRequest: vi.fn() }));
+vi.mock("@/api/im", () => ({ probeConversation: vi.fn() }));
 
 vi.mock("@/hooks/workspace/workspaceQueries", () => ({ fetchWorkspaceBootstrapData: vi.fn() }));
 
 const roomMissing = { status: 404, code: "room_not_found" };
 
 beforeEach(() => {
-  vi.mocked(fetchMessagesRequest).mockReset();
+  vi.mocked(probeConversation).mockReset();
   vi.mocked(fetchWorkspaceBootstrapData).mockReset();
 });
 
 it("keeps the route on a network error and rechecks on an explicit retry", async () => {
   const fetchMessages = vi
-    .mocked(fetchMessagesRequest)
+    .mocked(probeConversation)
     .mockRejectedValueOnce(new TypeError("offline"))
     .mockRejectedValueOnce(roomMissing);
   const onMissing = vi.fn();
@@ -34,7 +34,7 @@ it("keeps the route on a network error and rechecks on an explicit retry", async
 
 it("ignores a late missing-room result after switching routes", async () => {
   let rejectProbe!: (error: unknown) => void;
-  vi.mocked(fetchMessagesRequest).mockImplementationOnce(
+  vi.mocked(probeConversation).mockImplementationOnce(
     () =>
       new Promise((_, reject) => {
         rejectProbe = reject;
@@ -55,7 +55,7 @@ const recoveredRoom = { id: "valid", title: "New chat", members: ["user"], messa
 const recoveredBootstrap: IMData = { rooms: [recoveredRoom], users: [], current_user_id: "user" };
 
 it("recovers the room metadata after a successful transcript probe", async () => {
-  vi.mocked(fetchMessagesRequest).mockResolvedValueOnce([]);
+  vi.mocked(probeConversation).mockResolvedValueOnce({ messages: [], has_more: false });
   vi.mocked(fetchWorkspaceBootstrapData).mockResolvedValueOnce(recoveredBootstrap);
   const onMissing = vi.fn();
   const onFound = vi.fn();
@@ -66,7 +66,7 @@ it("recovers the room metadata after a successful transcript probe", async () =>
 });
 
 it("discards recovered room data when the route changes during bootstrap refresh", async () => {
-  vi.mocked(fetchMessagesRequest).mockResolvedValueOnce([]);
+  vi.mocked(probeConversation).mockResolvedValueOnce({ messages: [], has_more: false });
   let completeBootstrap!: (value: IMData) => void;
   const fetchBootstrap = vi.mocked(fetchWorkspaceBootstrapData).mockImplementationOnce(
     () =>
@@ -88,7 +88,7 @@ it("discards recovered room data when the route changes during bootstrap refresh
 });
 
 it("does not restart recovery on unrelated renders or overlapping retries", async () => {
-  const fetchMessages = vi.mocked(fetchMessagesRequest).mockResolvedValue([]);
+  const fetchMessages = vi.mocked(probeConversation).mockResolvedValue({ messages: [], has_more: false });
   let completeBootstrap!: (value: IMData) => void;
   const bootstrap = new Promise<IMData>((resolve) => {
     completeBootstrap = resolve;
@@ -115,7 +115,7 @@ it("does not restart recovery on unrelated renders or overlapping retries", asyn
 it("retries once if the connection reopens during an unsuccessful probe", async () => {
   let rejectProbe!: (error: unknown) => void;
   const fetchMessages = vi
-    .mocked(fetchMessagesRequest)
+    .mocked(probeConversation)
     .mockImplementationOnce(
       () =>
         new Promise((_, reject) => {
@@ -142,7 +142,7 @@ describe("automatic recovery retry", () => {
   afterEach(() => vi.useRealTimers());
 
   it("recovers from a temporary bootstrap failure without a reconnect", async () => {
-    const fetchMessages = vi.mocked(fetchMessagesRequest).mockResolvedValue([]);
+    const fetchMessages = vi.mocked(probeConversation).mockResolvedValue({ messages: [], has_more: false });
     const fetchBootstrap = vi
       .mocked(fetchWorkspaceBootstrapData)
       .mockRejectedValueOnce({ status: 503 })
@@ -162,7 +162,7 @@ describe("automatic recovery retry", () => {
   });
 
   it("stops automatic retries after a second temporary failure", async () => {
-    const fetchMessages = vi.mocked(fetchMessagesRequest).mockRejectedValue({ status: 504 });
+    const fetchMessages = vi.mocked(probeConversation).mockRejectedValue({ status: 504 });
     const onMissing = vi.fn();
     const onFound = vi.fn();
     renderHook(() => useMissingConversationRoute("valid", onMissing, onFound));
@@ -174,7 +174,7 @@ describe("automatic recovery retry", () => {
   });
 
   it("cancels the retry when the current route changes", async () => {
-    const fetchMessages = vi.mocked(fetchMessagesRequest).mockRejectedValue(new TypeError("offline"));
+    const fetchMessages = vi.mocked(probeConversation).mockRejectedValue(new TypeError("offline"));
     const onMissing = vi.fn();
     const onFound = vi.fn();
     const { rerender } = renderHook<void, { roomID?: string }>(
