@@ -7,11 +7,17 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
 
+	"csgclaw/internal/agentengine/agents"
+	"csgclaw/internal/config"
+	"csgclaw/internal/mcp"
 	"csgclaw/internal/opencsgmcp"
+
+	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func TestDocumentBootstrapCSPHashMatchesSource(t *testing.T) {
@@ -348,6 +354,71 @@ func TestDesktopSandboxAuthenticatesScopedAgentsWithoutRelaxingOrigin(t *testing
 			handler.ServeHTTP(rec, req)
 			if rec.Code != test.status || (calls > before) != test.downstream {
 				t.Fatalf("status=%d reached downstream=%v", rec.Code, calls > before)
+			}
+		})
+	}
+}
+
+func TestDesktopSandboxAcceptsProjectedMarketplaceMCPBindings(t *testing.T) {
+	const agentID = "agent-weather"
+	const name = "weather"
+	listener := httptest.NewUnstartedServer(nil)
+	baseURL := "http://" + listener.Listener.Addr().String()
+	upstream := mcpsdk.NewServer(&mcpsdk.Implementation{Name: name, Version: "1"}, nil)
+	proxy := mcpsdk.NewStreamableHTTPHandler(func(*http.Request) *mcpsdk.Server { return upstream }, nil)
+	handler, err := desktopSandboxSecurityHandler(proxy, listener.Listener.Addr(), DesktopOptions{
+		ServerAccessHosts: []string{listener.Listener.Addr().String()},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener.Config.Handler = handler
+	listener.Start()
+	defer listener.Close()
+
+	controller, err := agents.NewController(config.ModelConfig{}, config.ServerConfig{
+		ListenAddr: listener.Listener.Addr().String(),
+	}, "", filepath.Join(t.TempDir(), "agents.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bindings := map[string]any{name: map[string]any{
+		"url": "https://weather.public.opencsg.com/mcp",
+		mcp.ManagedMetaKey: map[string]any{mcp.ManagedMetaNamespace: map[string]any{
+			"type": mcp.RemoteHubMCPType, "auth_type": opencsgmcp.CSGHubAuthType, "resource_id": "builtin:weather",
+		}},
+	}}
+	for _, kind := range []string{agents.RuntimeKindCodex, agents.RuntimeKindDSH} {
+		t.Run(kind, func(t *testing.T) {
+			projected, err := controller.MaterializeRuntimeMCPServers(t.Context(), kind, agentID, bindings)
+			if err != nil {
+				t.Fatal(err)
+			}
+			entry := projected[name].(map[string]any)
+			token := entry["headers"].(map[string]any)["Authorization"].(string)
+			if entry["url"] != mcp.MarketplaceRuntimeProxyURL(baseURL, agentID, name) {
+				t.Fatal("runtime MCP binding did not target the desktop listener")
+			}
+			const initialize = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"runtime-test","version":"1"}}}`
+			for target, want := range map[string]int{
+				entry["url"].(string): http.StatusOK,
+				mcp.MarketplaceRuntimeProxyURL(baseURL, "another-agent", name): http.StatusUnauthorized,
+			} {
+				request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, target, strings.NewReader(initialize))
+				if err != nil {
+					t.Fatal(err)
+				}
+				request.Header.Set("Accept", "application/json, text/event-stream")
+				request.Header.Set("Content-Type", "application/json")
+				request.Header.Set("Authorization", token)
+				response, err := listener.Client().Do(request)
+				if err != nil {
+					t.Fatal(err)
+				}
+				response.Body.Close()
+				if response.StatusCode != want {
+					t.Fatalf("desktop initialize returned %d, want %d", response.StatusCode, want)
+				}
 			}
 		})
 	}

@@ -168,7 +168,7 @@ type Dependencies struct {
 	ResolveRoomProfile    func(string, string, taskconfig.Config) (agentruntime.Profile, error)
 	BinaryProvider        BinaryProvider
 	ResolveAgent          func(h agentruntime.Handle) (AgentRef, error)
-	MaterializeMCPServers func(context.Context, map[string]any) (map[string]any, error)
+	MaterializeMCPServers func(context.Context, string, map[string]any) (map[string]any, error)
 	AgentHome             func(agentID string) (string, error)
 	Manager               Manager
 	EventSink             SessionEventSink
@@ -190,7 +190,7 @@ func (r *Runtime) runtimeMCPServers(ctx context.Context, agentID string, servers
 	if r.deps.MaterializeMCPServers == nil {
 		return servers, nil
 	}
-	materialized, err := r.deps.MaterializeMCPServers(ctx, servers)
+	materialized, err := r.deps.MaterializeMCPServers(ctx, agentID, servers)
 	if err != nil {
 		return nil, err
 	}

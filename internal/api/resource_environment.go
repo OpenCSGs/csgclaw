@@ -26,33 +26,7 @@ func (h *Handler) currentOpenCSGEnvironment(r *http.Request) auth.Environment {
 		}
 		return env
 	}
-	env = openCSGEnvironmentFromStatus(status)
-	return env
-}
-
-func openCSGEnvironmentFromStatus(status auth.Status) auth.Environment {
-	env := auth.DefaultEnvironment()
-	if !status.Authenticated {
-		return env
-	}
-	if openCSGBaseURL := strings.TrimRight(strings.TrimSpace(status.OpenCSGBaseURL), "/"); openCSGBaseURL != "" {
-		env = auth.EnvironmentForOpenCSGBaseURL(openCSGBaseURL)
-	} else if csgHubBaseURL := strings.TrimRight(strings.TrimSpace(status.BaseURL), "/"); csgHubBaseURL != "" {
-		// Login records created before OpenCSGBaseURL was persisted only contain
-		// the Hub API URL. Recover the matching public site for known environments.
-		switch csgHubBaseURL {
-		case auth.DefaultCSGHubBaseURL:
-			env = auth.DefaultEnvironment()
-		case auth.StageCSGHubBaseURL:
-			env = auth.EnvironmentForOpenCSGBaseURL(auth.StageOpenCSGBaseURL)
-		default:
-			env = auth.EnvironmentForOpenCSGBaseURL(csgHubBaseURL)
-			env.CSGHubBaseURL = csgHubBaseURL
-		}
-	}
-	if baseURL := strings.TrimRight(strings.TrimSpace(status.AIGatewayBaseURL), "/"); baseURL != "" {
-		env.AIGatewayBaseURL = baseURL
-	}
+	env = auth.EnvironmentFromStatus(status)
 	return env
 }
 
@@ -125,7 +99,7 @@ func (h *Handler) hubServiceForRequest(r *http.Request) (*hub.Service, error) {
 
 func hubRegistryMatchesAuthenticatedEnvironment(registry config.HubRegistryConfig, status auth.Status) bool {
 	registryURL := strings.TrimRight(strings.TrimSpace(registry.URL), "/")
-	hubURL := strings.TrimRight(strings.TrimSpace(openCSGEnvironmentFromStatus(status).CSGHubBaseURL), "/")
+	hubURL := strings.TrimRight(strings.TrimSpace(auth.EnvironmentFromStatus(status).CSGHubBaseURL), "/")
 	return registryURL != "" && hubURL != "" && strings.EqualFold(registryURL, hubURL)
 }
 

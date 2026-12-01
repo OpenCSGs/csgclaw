@@ -2631,7 +2631,7 @@ func (s *Controller) provisionRuntimeRequest(ctx context.Context, rt agentruntim
 	if rt == nil {
 		return fmt.Errorf("runtime is required")
 	}
-	servers, err := s.materializeRuntimeMCPServers(ctx, runtimeKind, req.MCPServers)
+	servers, err := s.materializeRuntimeMCPServers(ctx, runtimeKind, req.AgentID, req.MCPServers)
 	if err != nil {
 		return err
 	}

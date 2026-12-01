@@ -186,7 +186,7 @@ func TestHandleInstallRemoteMCPServerResolvesDetailsServerSide(t *testing.T) {
 		if got, want := r.Header.Get("Authorization"), "Bearer hub-token"; got != want {
 			t.Fatalf("Authorization = %q, want %q", got, want)
 		}
-		_, _ = fmt.Fprint(w, `{"data":{"id":"builtin:calendar","name":"calendar-mcp","description":"Calendar tools","protocol":"sse","url":"https://mcp.example.test/calendar/sse","headers":{"Authorization":"test-secret"}}}`)
+		_, _ = fmt.Fprint(w, `{"data":{"id":"builtin:calendar","built_in":true,"name":"calendar-mcp","description":"Calendar tools","protocol":"sse","url":"https://mcp.example.test/calendar/sse","headers":{"Authorization":"test-secret"}}}`)
 	}))
 	t.Cleanup(remote.Close)
 	t.Setenv("CSGHUB_API_BASE_URL", remote.URL)
@@ -239,7 +239,7 @@ enabled = true
 		t.Fatalf("stored.description = %#v, want %q", got, want)
 	}
 	headers, ok := stored["headers"].(map[string]any)
-	if !ok || headers["Authorization"] != "test-secret" {
+	if !ok || headers["Authorization"] != "test-secret" || mcp.UsesMarketplaceLogin(stored) {
 		t.Fatalf("stored.headers = %#v, want server-side header", stored["headers"])
 	}
 }

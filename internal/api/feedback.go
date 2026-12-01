@@ -69,7 +69,7 @@ func (h *Handler) handleFeedbackStatus(w http.ResponseWriter, r *http.Request) {
 	store, err := feedbackAttempts()
 	if err == nil {
 		var attempt feedback.Attempt
-		attempt, err = store.Status(openCSGEnvironmentFromStatus(status).OpenCSGBaseURL, feedbackAccountKey(status), input.RequestID)
+		attempt, err = store.Status(auth.EnvironmentFromStatus(status).OpenCSGBaseURL, feedbackAccountKey(status), input.RequestID)
 		if err == nil {
 			writeJSON(w, http.StatusOK, attempt)
 			return
@@ -85,7 +85,7 @@ func (h *Handler) handleFeedback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	status := record.Status()
-	environment := openCSGEnvironmentFromStatus(status)
+	environment := auth.EnvironmentFromStatus(status)
 	client := feedback.Client{BaseURL: environment.CSGHubBaseURL, Token: record.Tokens.AccessToken}
 	r.Body = http.MaxBytesReader(w, r.Body, feedback.MaxRequestBytes)
 	if parseErr := r.ParseMultipartForm(2 << 20); parseErr != nil {

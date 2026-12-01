@@ -80,7 +80,7 @@ func TestAgentMCPReloadChangesURLAndRetriesBeforePrompt(t *testing.T) {
 	manager.sessions["rt-alice"] = live
 	r := New(Dependencies{Manager: manager, ResolveAgent: func(agentruntime.Handle) (AgentRef, error) {
 		return AgentRef{ID: "agent-alice", Name: "alice", Profile: profile, MCPServers: map[string]any{"parser": map[string]any{"url": "https://managed.example/mcp"}}}, nil
-	}, MaterializeMCPServers: func(context.Context, map[string]any) (map[string]any, error) {
+	}, MaterializeMCPServers: func(context.Context, string, map[string]any) (map[string]any, error) {
 		return map[string]any{"parser": map[string]any{"url": "http://127.0.0.1:18080/api/v1/opencsg-mcp-gateway/mcp", "headers": map[string]any{"Authorization": "Bearer bridge-root"}, opencsgmcp.RuntimeFileBindingsKey: map[string]any{"read": map[string]any{"encoding": "base64"}}}}, nil
 	}})
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)

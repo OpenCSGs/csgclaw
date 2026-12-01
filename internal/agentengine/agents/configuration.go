@@ -834,7 +834,7 @@ func (s *Controller) validateMCPServers(ctx context.Context, runtimeKind string,
 	if !ok {
 		return fmt.Errorf("mcpServers is not supported for runtime_kind %q", runtimeKind)
 	}
-	servers, err := s.materializeRuntimeMCPServers(ctx, runtimeKind, current.Servers)
+	servers, err := s.materializeRuntimeMCPServers(ctx, runtimeKind, "", current.Servers)
 	if err != nil {
 		return err
 	}
@@ -908,11 +908,11 @@ func (s *Controller) reconcileMCPServers(ctx context.Context, previous, current 
 			entry["enabled"] = false
 		}
 	}
-	previousServers, err := s.materializeRuntimeMCPServers(ctx, runtimeKind, previousConfig)
+	previousServers, err := s.materializeRuntimeMCPServers(ctx, runtimeKind, current.ID, previousConfig)
 	if err != nil {
 		return err
 	}
-	currentServers, err := s.materializeRuntimeMCPServers(ctx, runtimeKind, current.MCPServers)
+	currentServers, err := s.materializeRuntimeMCPServers(ctx, runtimeKind, current.ID, current.MCPServers)
 	if err != nil {
 		return err
 	}

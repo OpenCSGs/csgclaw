@@ -69,7 +69,7 @@ type Dependencies struct {
 	ResolveRoomProfile    func(string, string, taskconfig.Config) (agentruntime.Profile, error)
 	ResolveBinary         BinaryResolver
 	ResolveAgent          func(agentruntime.Handle) (AgentRef, error)
-	MaterializeMCPServers func(context.Context, map[string]any) (map[string]any, error)
+	MaterializeMCPServers func(context.Context, string, map[string]any) (map[string]any, error)
 	AgentHome             func(string) (string, error)
 }
 

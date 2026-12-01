@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"csgclaw/internal/auth"
 	"csgclaw/internal/mcpschema"
 	"csgclaw/internal/opencsgmcp"
 )
@@ -52,6 +53,7 @@ type RemoteServerListOptions struct {
 
 // RemoteServer is an installable MCP server from the configured OpenCSG Hub.
 type RemoteServer struct {
+	Builtin        bool
 	Recommended    bool
 	OpenCSGGateway bool
 	HubURL         string
@@ -91,13 +93,7 @@ func (s RemoteServer) Config() map[string]any {
 		meta["type"] = opencsgmcp.GatewayMCPType
 		meta["auth_type"] = opencsgmcp.CSGHubAuthType
 		config["transport"] = "streamable-http"
-		if headers, ok := config["headers"].(map[string]any); ok {
-			for name := range headers {
-				if strings.EqualFold(name, "Authorization") {
-					delete(headers, name)
-				}
-			}
-		}
+		removeProbeAuthorization(config)
 	}
 	if description := strings.TrimSpace(s.Description); description != "" {
 		config["description"] = description
@@ -106,6 +102,30 @@ func (s RemoteServer) Config() map[string]any {
 		config[ManagedMetaKey].(map[string]any)[mcpschema.MarketplaceMetaKey] = map[string]any{"server_id": s.ID, "hub_url": s.HubURL}
 	}
 	return config
+}
+
+func (s RemoteServer) installConfig() (map[string]any, error) {
+	config := s.Config()
+	if !s.Builtin || s.OpenCSGGateway {
+		return config, nil
+	}
+	record, _, err := loadMarketplaceLogin()
+	if err != nil {
+		return nil, err
+	}
+	if validateMarketplaceLoginEndpoint(s.URL, auth.EnvironmentFromStatus(record.Status()).OpenCSGBaseURL) == nil {
+		meta := config[ManagedMetaKey].(map[string]any)[ManagedMetaNamespace].(map[string]any)
+		meta["auth_type"] = opencsgmcp.CSGHubAuthType
+		removeProbeAuthorization(config)
+	}
+	return config, nil
+}
+
+// UsesMarketplaceLogin reports whether a remote MCP uses the current OpenCSG login.
+func UsesMarketplaceLogin(config map[string]any) bool {
+	meta, _ := config[ManagedMetaKey].(map[string]any)
+	entry, _ := meta[ManagedMetaNamespace].(map[string]any)
+	return entry["type"] == RemoteHubMCPType && entry["auth_type"] == opencsgmcp.CSGHubAuthType && IsRemoteHubServer(config)
 }
 
 // IsRemoteHubServer reports whether a persisted MCP entry came from the
@@ -359,6 +379,8 @@ func decodeRemoteServerDetail(body []byte) (RemoteServer, error) {
 }
 
 type remoteServerRecord struct {
+	Builtin     bool              `json:"builtin"`
+	BuiltIn     bool              `json:"built_in"`
 	Recommended bool              `json:"recommended"`
 	Description string            `json:"description"`
 	Headers     map[string]string `json:"headers"`
@@ -375,6 +397,7 @@ func (r remoteServerRecord) remoteServerSummary() (RemoteServer, bool) {
 		return RemoteServer{}, false
 	}
 	return RemoteServer{
+		Builtin:     r.Builtin || r.BuiltIn,
 		Description: strings.TrimSpace(r.Description),
 		Recommended: r.Recommended,
 		ID:          id,

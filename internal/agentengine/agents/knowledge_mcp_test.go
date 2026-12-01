@@ -37,7 +37,7 @@ func TestOpenCSGGatewayMCPUsesLoopbackForHostCodexRuntime(t *testing.T) {
 		},
 	}}
 
-	got, err := svc.materializeRuntimeMCPServers(context.Background(), RuntimeKindCodex, servers)
+	got, err := svc.materializeRuntimeMCPServers(context.Background(), RuntimeKindCodex, "agent-test", servers)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +119,7 @@ func TestManagedKnowledgeBaseMCPPublishAndRuntimeMaterialization(t *testing.T) {
 
 	server := config.ServerConfig{ListenAddr: "127.0.0.1:18080", AccessToken: "internal-token"}
 	svc := &Controller{Repository: Repository{agents: map[string]Agent{}}, server: server}
-	runtimeServers, err := svc.materializeRuntimeMCPServers(context.Background(), RuntimeKindCodex, map[string]any{"handbook": localConfig})
+	runtimeServers, err := svc.materializeRuntimeMCPServers(context.Background(), RuntimeKindCodex, "agent-test", map[string]any{"handbook": localConfig})
 	if err != nil {
 		t.Fatalf("materializeRuntimeMCPServers() error = %v", err)
 	}
@@ -285,7 +285,7 @@ func TestDisabledManagedMCPDoesNotResolveSourceOrMutateSpec(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got, err := svc.materializeRuntimeMCPServers(context.Background(), RuntimeKindCodex, map[string]any{"search": entry})
+			got, err := svc.materializeRuntimeMCPServers(context.Background(), RuntimeKindCodex, "agent-test", map[string]any{"search": entry})
 			if err != nil {
 				t.Fatal(err)
 			}

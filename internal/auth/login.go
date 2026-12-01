@@ -78,6 +78,33 @@ func EnvironmentForOpenCSGBaseURL(openCSGBaseURL string) Environment {
 	}
 }
 
+// EnvironmentFromStatus resolves the login environment, including legacy login records.
+func EnvironmentFromStatus(status Status) Environment {
+	env := DefaultEnvironment()
+	if !status.Authenticated {
+		return env
+	}
+	if openCSGBaseURL := strings.TrimRight(strings.TrimSpace(status.OpenCSGBaseURL), "/"); openCSGBaseURL != "" {
+		env = EnvironmentForOpenCSGBaseURL(openCSGBaseURL)
+	} else if csgHubBaseURL := strings.TrimRight(strings.TrimSpace(status.BaseURL), "/"); csgHubBaseURL != "" {
+		// Login records created before OpenCSGBaseURL was persisted only contain
+		// the Hub API URL. Recover the matching public site for known environments.
+		switch csgHubBaseURL {
+		case DefaultCSGHubBaseURL:
+			env = DefaultEnvironment()
+		case StageCSGHubBaseURL:
+			env = EnvironmentForOpenCSGBaseURL(StageOpenCSGBaseURL)
+		default:
+			env = EnvironmentForOpenCSGBaseURL(csgHubBaseURL)
+			env.CSGHubBaseURL = csgHubBaseURL
+		}
+	}
+	if baseURL := strings.TrimRight(strings.TrimSpace(status.AIGatewayBaseURL), "/"); baseURL != "" {
+		env.AIGatewayBaseURL = baseURL
+	}
+	return env
+}
+
 var defaultService = &Service{}
 
 func Default() *Service {

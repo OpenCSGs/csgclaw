@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strings"
 
+	"csgclaw/internal/mcp"
 	"csgclaw/internal/opencsgmcp"
 )
 
@@ -107,7 +108,7 @@ func desktopSandboxSecurityHandler(next http.Handler, listenerAddr net.Addr, opt
 		if !serverAuthorized && opts.ValidateAgentAccessToken != nil && strings.HasPrefix(got, "Bearer ") {
 			agentAuthorized = opts.ValidateAgentAccessToken(strings.TrimPrefix(got, "Bearer "))
 		}
-		if !serverAuthorized && !bridgeAuthorized && !agentAuthorized {
+		if !serverAuthorized && !bridgeAuthorized && !agentAuthorized && !desktopMarketplaceAuthorized(r, got) {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="csgclaw-desktop"`)
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
@@ -131,6 +132,23 @@ func desktopFileBridgeAuthorized(r *http.Request, authorization, serverAccessTok
 	}
 	token := strings.TrimSpace(strings.TrimPrefix(authorization, "Bearer "))
 	return opencsgmcp.ValidFileBridgeToken(token, serverAccessToken, agentID, serverName)
+}
+
+func desktopMarketplaceAuthorized(r *http.Request, authorization string) bool {
+	switch r.Method {
+	case http.MethodGet, http.MethodPost, http.MethodDelete:
+	default:
+		return false
+	}
+	token, bearer := strings.CutPrefix(authorization, "Bearer ")
+	binding, route := strings.CutPrefix(r.URL.EscapedPath(), mcp.MarketplaceRuntimeProxyPath)
+	agentPath, namePath, scoped := strings.Cut(binding, "/")
+	if !bearer || !route || !scoped || strings.Contains(namePath, "/") {
+		return false
+	}
+	agentID, agentErr := url.PathUnescape(agentPath)
+	name, nameErr := url.PathUnescape(namePath)
+	return agentErr == nil && nameErr == nil && mcp.ValidMarketplaceRuntimeProxyToken(agentID, name, token)
 }
 
 func normalizeDesktopServerAccessHosts(hosts []string, expectedPort string) (map[string]struct{}, error) {
