@@ -1,4 +1,6 @@
 import { useId } from "react";
+import { Select } from "@/components/ui";
+import { classNames } from "@/shared/lib/classNames";
 import type { TranslateFn } from "@/models/conversations";
 import {
   MAX_SCHEDULED_TASK_INTERVAL_MINUTES,
@@ -48,7 +50,13 @@ export function ScheduleControls({ draft, errors, t, onChange }: ScheduleControl
 
   return (
     <div className={styles.schedule}>
-      <div className={`${styles.scheduleRow} ${showEffectiveRange ? "" : styles.scheduleRowCompact}`}>
+      <div
+        className={classNames(
+          styles.scheduleRow,
+          !showEffectiveRange && styles.scheduleRowCompact,
+          draft.recurrence === "interval" && styles.scheduleRowInterval,
+        )}
+      >
         <RecurrencePicker
           value={draft.recurrence}
           summary={draftScheduleSummary(draft, t)}
@@ -78,18 +86,18 @@ export function ScheduleControls({ draft, errors, t, onChange }: ScheduleControl
                 onChange({ intervalValue: Number(event.currentTarget.value) });
               }}
             />
-            <select
-              className={styles.intervalUnit}
-              aria-label={t("scheduledTaskIntervalUnitLabel")}
-              value={draft.intervalUnit}
-              onChange={(event) => onChange({ intervalUnit: event.currentTarget.value as ScheduledTaskIntervalUnit })}
-            >
-              {INTERVAL_UNITS.map((unit) => (
-                <option key={unit} value={unit}>
-                  {unitLabel(unit, t)}
-                </option>
-              ))}
-            </select>
+            <div className={styles.intervalUnit}>
+              <Select
+                size="sm"
+                triggerProps={{ "aria-label": t("scheduledTaskIntervalUnitLabel") }}
+                options={INTERVAL_UNITS.map((unit) => ({ value: unit, label: unitLabel(unit, t) }))}
+                value={draft.intervalUnit}
+                onValueChange={(value) => {
+                  const unit = INTERVAL_UNITS.find((item) => item === value);
+                  if (unit) onChange({ intervalUnit: unit });
+                }}
+              />
+            </div>
           </div>
         ) : (
           <MomentControl

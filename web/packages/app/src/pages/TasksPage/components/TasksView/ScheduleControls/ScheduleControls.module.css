@@ -15,6 +15,10 @@
   grid-template-columns: minmax(0, 1.08fr) minmax(0, 1.2fr);
 }
 
+.scheduleRowInterval {
+  grid-template-columns: minmax(0, 1fr) minmax(240px, 1.2fr) minmax(0, 1fr);
+}
+
 .scheduleError {
   margin: 0;
   color: var(--error-600, var(--error));
@@ -114,7 +118,8 @@
 }
 
 .intervalInput {
-  width: calc(7ch + 24px);
+  flex: 1 1 0;
+  width: 0;
   min-width: 0;
   padding: 2px 4px;
   border: 0;
@@ -124,20 +129,10 @@
   font: inherit;
   font-weight: 600;
   text-align: center;
-  outline: none;
 }
 
 .intervalUnit {
-  flex: 1 1 auto;
-  min-width: 0;
-  padding: 2px 4px;
-  border: 0;
-  background: transparent;
-  color: var(--text);
-  font: inherit;
-  font-weight: 500;
-  cursor: pointer;
-  outline: none;
+  flex: 0 0 108px;
 }
 
 .pickerPopover {
@@ -452,19 +447,9 @@
   min-width: 224px;
 }
 
-.expiryHint {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0;
-  padding: 8px 10px 4px;
-  color: var(--muted);
-  font-size: 11px;
-  line-height: 16px;
-}
-
 @media (max-width: 720px) {
-  .scheduleRow {
+  .scheduleRow,
+  .scheduleRowInterval {
     grid-template-columns: minmax(0, 1fr);
   }
 }
