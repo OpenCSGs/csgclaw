@@ -34,18 +34,30 @@ func (r marketplaceAgentRecords) Agent(id string) (agents.Agent, bool) {
 
 func TestInstalledMarketplaceMCPRunsThroughAgentProxy(t *testing.T) {
 	for _, protocol := range []string{"sse", "streamable-http"} {
-		t.Run(protocol, func(t *testing.T) { testInstalledMarketplaceMCP(t, protocol, false, false) })
+		t.Run(protocol, func(t *testing.T) { testInstalledMarketplaceMCP(t, protocol, false, false, false) })
 	}
 	t.Run("streamable-http-modern", func(t *testing.T) {
-		testInstalledMarketplaceMCP(t, "streamable-http", false, true)
+		testInstalledMarketplaceMCP(t, "streamable-http", false, true, false)
 	})
 }
 
 func TestMarketplaceMCPDoesNotWaitForNotificationHeaders(t *testing.T) {
-	testInstalledMarketplaceMCP(t, "streamable-http", true, false)
+	testInstalledMarketplaceMCP(t, "streamable-http", true, false, false)
 }
 
-func testInstalledMarketplaceMCP(t *testing.T, protocol string, blockNotifications, stateless bool) {
+func TestMarketplaceMCPRefreshesAfterInitialNotificationFailure(t *testing.T) {
+	for _, stateless := range []bool{false, true} {
+		name := "legacy-get"
+		if stateless {
+			name = "modern-subscription"
+		}
+		t.Run(name, func(t *testing.T) {
+			testInstalledMarketplaceMCP(t, "streamable-http", false, stateless, true)
+		})
+	}
+}
+
+func testInstalledMarketplaceMCP(t *testing.T, protocol string, blockNotifications, stateless, failInitialNotification bool) {
 	t.Setenv("HOME", t.TempDir())
 	const agentID = "agent-weather"
 	const otherAgentID = "agent-other"
@@ -133,6 +145,8 @@ func testInstalledMarketplaceMCP(t *testing.T, protocol string, blockNotificatio
 	defaultTransport := http.DefaultTransport
 	upstreamListening := make(chan context.CancelFunc, 8)
 	var blockReconnect atomic.Bool
+	var rejectFirstNotification atomic.Bool
+	rejectFirstNotification.Store(failInitialNotification)
 	reconnectStarted := make(chan struct{})
 	releaseReconnect := make(chan struct{})
 	var expectedToken atomic.Value
@@ -147,6 +161,14 @@ func testInstalledMarketplaceMCP(t *testing.T, protocol string, blockNotificatio
 		copy := req.Clone(req.Context())
 		var cancelRequest context.CancelFunc
 		if protocol == "streamable-http" && (req.Method == http.MethodGet || req.Header.Get("Mcp-Method") == "subscriptions/listen") {
+			if rejectFirstNotification.Swap(false) {
+				blockReconnect.Store(true)
+				return &http.Response{
+					StatusCode: http.StatusServiceUnavailable,
+					Header:     make(http.Header),
+					Body:       http.NoBody,
+				}, nil
+			}
 			if blockReconnect.Swap(false) {
 				close(reconnectStarted)
 				select {
@@ -291,7 +313,32 @@ func testInstalledMarketplaceMCP(t *testing.T, protocol string, blockNotificatio
 				if caps.Tools == nil || caps.Resources == nil || caps.Prompts == nil {
 					t.Fatal("proxy did not advertise upstream tools, resources, and prompts")
 				}
-				if checkNotifications {
+				if checkNotifications && failInitialNotification {
+					ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+					defer cancel()
+					select {
+					case <-reconnectStarted:
+					case <-ctx.Done():
+						t.Fatal("upstream did not retry the initial notification failure")
+					}
+					dropToolChanges.Store(true)
+					upstreamServer.AddTool(&mcpsdk.Tool{Name: "wind", InputSchema: map[string]any{"type": "object"}},
+						func(context.Context, *mcpsdk.CallToolRequest) (*mcpsdk.CallToolResult, error) {
+							return &mcpsdk.CallToolResult{}, nil
+						})
+					defer upstreamServer.RemoveTools("wind")
+					close(releaseReconnect)
+					select {
+					case <-notifications:
+					case <-ctx.Done():
+						t.Fatal("client was not notified to refresh once the first stream opened")
+					}
+					updated, err := session.ListTools(ctx, nil)
+					if err != nil || len(updated.Tools) != 2 || updated.Tools[1].Name != "wind" {
+						t.Fatalf("refreshed tools/list did not contain the startup change: %v", err)
+					}
+					upstreamServer.RemoveTools("wind")
+				} else if checkNotifications {
 					if !caps.Tools.ListChanged {
 						t.Fatal("proxy did not advertise tool list changes")
 					}

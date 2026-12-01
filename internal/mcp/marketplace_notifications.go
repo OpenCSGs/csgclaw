@@ -14,7 +14,7 @@ import (
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-func listenMarketplaceToolChanges(ctx context.Context, config map[string]any, session *mcpsdk.ClientSession, changed func()) {
+func listenMarketplaceToolChanges(ctx context.Context, config map[string]any, session *mcpsdk.ClientSession, toolsListed func() bool, changed func()) {
 	endpoint := stringField(config, "url")
 	version := session.InitializeResult().ProtocolVersion
 	method := http.MethodGet
@@ -59,8 +59,9 @@ func listenMarketplaceToolChanges(ctx context.Context, config map[string]any, se
 	backoff := initialBackoff
 	connectedBefore := false
 	onConnected := func() {
-		if connectedBefore {
-			// A replacement stream may not replay changes missed in the gap.
+		if connectedBefore || toolsListed() {
+			// The client may have listed tools before the first stream was ready.
+			// Replacement streams may also miss changes during a gap.
 			changed()
 		}
 		connectedBefore = true

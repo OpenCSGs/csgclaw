@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"csgclaw/internal/mcpschema"
 
@@ -114,7 +115,7 @@ func NewMarketplaceRuntimeServer(name string, loadConnection func() (map[string]
 			var session *mcpsdk.ClientSession
 			if method == "server/discover" {
 				var closeSession func()
-				session, closeSession, err = connectMarketplaceUpstream(ctx, name, config, nil)
+				session, closeSession, err = connectMarketplaceUpstream(ctx, name, config, nil, nil)
 				if err == nil {
 					defer func() { go closeSession() }()
 				}
@@ -140,6 +141,9 @@ func NewMarketplaceRuntimeServer(name string, loadConnection func() (map[string]
 					result.Capabilities, result.Instructions = capabilities, info.Instructions
 				}
 				return result, nil
+			}
+			if method == "tools/list" {
+				upstream.toolsListed.Store(true)
 			}
 			result, err := forwardMarketplaceRequest(toolCtx, session, req, call)
 			if err != nil {
@@ -231,6 +235,7 @@ type marketplaceUpstream struct {
 	close          func()
 	watchingClose  bool
 	onToolsChanged func()
+	toolsListed    atomic.Bool
 }
 
 func (u *marketplaceUpstream) connect(ctx context.Context, downstream *mcpsdk.ServerSession, name string, config map[string]any, continuing bool) (*mcpsdk.ClientSession, error) {
@@ -252,7 +257,7 @@ func (u *marketplaceUpstream) connect(ctx context.Context, downstream *mcpsdk.Se
 		u.session = nil
 	}
 	// The HTTP request can finish while the MCP session remains open.
-	session, closeSession, err := connectMarketplaceUpstream(context.WithoutCancel(ctx), name, config, u.onToolsChanged)
+	session, closeSession, err := connectMarketplaceUpstream(context.WithoutCancel(ctx), name, config, u.onToolsChanged, u.toolsListed.Load)
 	if err != nil {
 		return nil, err
 	}
@@ -281,7 +286,7 @@ func (u *marketplaceUpstream) connect(ctx context.Context, downstream *mcpsdk.Se
 	return session, nil
 }
 
-func connectMarketplaceUpstream(ctx context.Context, name string, config map[string]any, onToolsChanged func()) (*mcpsdk.ClientSession, func(), error) {
+func connectMarketplaceUpstream(ctx context.Context, name string, config map[string]any, onToolsChanged func(), toolsListed func() bool) (*mcpsdk.ClientSession, func(), error) {
 	streamable := remoteServerTransport(stringField(config, "transport")) == "streamable-http"
 	options := &mcpsdk.ClientOptions{MultiRoundTrip: &mcpsdk.MultiRoundTripOptions{Disabled: true}}
 	if !streamable && onToolsChanged != nil {
@@ -312,7 +317,7 @@ func connectMarketplaceUpstream(ctx context.Context, name string, config map[str
 	if onToolsChanged != nil && streamable &&
 		info.Capabilities != nil && info.Capabilities.Tools != nil && info.Capabilities.Tools.ListChanged {
 		listenCtx, cancel := context.WithCancel(ctx)
-		go listenMarketplaceToolChanges(listenCtx, config, session, onToolsChanged)
+		go listenMarketplaceToolChanges(listenCtx, config, session, toolsListed, onToolsChanged)
 		return session, func() {
 			cancel()
 			closeSession()
