@@ -1,33 +1,40 @@
 import {
   Button,
+  DialogCloseButton,
   DialogContent,
   DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogRoot,
   DialogTitle,
+  DialogBody,
+  InlineError,
 } from "@/components/ui";
 import type { TranslateFn } from "@/models/conversations";
 import { useRef } from "react";
 
 type CreationExitDialogProps = {
-  kind: "agent" | "team";
   open: boolean;
+  needsCredentials?: boolean;
+  failedAction?: "save" | "discard";
   onContinue: () => void;
   onDiscard: () => void;
+  onSave: () => void;
   onCloseAutoFocus: (event: Event) => void;
   t: TranslateFn;
 };
 
 export function CreationExitDialog({
-  kind,
   open,
+  needsCredentials,
+  failedAction,
   onContinue,
   onDiscard,
+  onSave,
   onCloseAutoFocus,
   t,
 }: CreationExitDialogProps) {
-  const continueRef = useRef<HTMLButtonElement>(null);
+  const saveRef = useRef<HTMLButtonElement>(null);
 
   return (
     <DialogRoot open={open} onOpenChange={(next) => !next && onContinue()}>
@@ -36,7 +43,7 @@ export function CreationExitDialog({
         onInteractOutside={(event) => event.preventDefault()}
         onOpenAutoFocus={(event) => {
           event.preventDefault();
-          continueRef.current?.focus();
+          saveRef.current?.focus();
         }}
         onCloseAutoFocus={onCloseAutoFocus}
       >
@@ -44,16 +51,25 @@ export function CreationExitDialog({
           <div>
             <DialogTitle>{t("creationExitTitle")}</DialogTitle>
             <DialogDescription size="md">
-              {t(kind === "agent" ? "agentCreationExitDescription" : "teamCreationExitDescription")}
+              {t("creationExitDescription")}
+              {needsCredentials ? ` ${t("creationDraftCredentialsOmitted")}` : null}
             </DialogDescription>
           </div>
+          <DialogCloseButton label={t("creationExitContinue")} />
         </DialogHeader>
+        {failedAction ? (
+          <DialogBody>
+            <InlineError role="alert">
+              {t(failedAction === "save" ? "creationDraftSaveFailed" : "creationDraftDiscardFailed")}
+            </InlineError>
+          </DialogBody>
+        ) : null}
         <DialogFooter>
-          <Button variant="secondaryGray" onClick={onDiscard}>
+          <Button variant="outlineDanger" onClick={onDiscard}>
             {t("creationExitDiscard")}
           </Button>
-          <Button ref={continueRef} variant="primary" onClick={onContinue}>
-            {t("creationExitContinue")}
+          <Button ref={saveRef} variant="primary" onClick={onSave}>
+            {t("creationExitSave")}
           </Button>
         </DialogFooter>
       </DialogContent>

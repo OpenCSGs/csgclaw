@@ -1,18 +1,37 @@
 import { useRef, useState, type FocusEvent } from "react";
 
-export function useCreationExit(dirty: boolean, busy: boolean) {
+export type CreationDraftExit = {
+  content: () => { filled: boolean; needsCredentials?: boolean };
+  save: () => boolean;
+  discard: () => boolean;
+};
+
+type PendingExit = {
+  exit: () => void;
+  needsCredentials?: boolean;
+  failedAction?: "save" | "discard";
+};
+
+export function useCreationExit(busy: boolean, draft?: CreationDraftExit, hasUncommittedInput = false) {
   const [opener] = useState(() => (document.activeElement instanceof HTMLElement ? document.activeElement : null));
-  const [pendingExit, setPendingExit] = useState<(() => void) | null>(null);
+  const [pendingExit, setPendingExit] = useState<PendingExit | null>(null);
   const editingFocus = useRef<HTMLElement | null>(null);
 
   function requestExit(exit: () => void) {
     if (busy || pendingExit) return;
-    if (!dirty) {
-      exit();
+    const content = draft?.content();
+    if (!hasUncommittedInput && !content?.filled) {
+      if (!draft || draft.discard()) exit();
+      else setPendingExit({ exit, failedAction: "discard" });
       return;
     }
+    setPendingExit({ exit, needsCredentials: content?.needsCredentials });
+  }
 
-    setPendingExit(() => exit);
+  function leave() {
+    editingFocus.current = null;
+    setPendingExit(null);
+    pendingExit?.exit();
   }
 
   return {
@@ -34,12 +53,24 @@ export function useCreationExit(dirty: boolean, busy: boolean) {
     },
     confirmation: {
       open: pendingExit !== null,
+      needsCredentials: pendingExit?.needsCredentials,
+      failedAction: pendingExit?.failedAction,
       onContinue: () => setPendingExit(null),
       onDiscard: () => {
-        if (busy) return;
-        editingFocus.current = null;
-        setPendingExit(null);
-        pendingExit?.();
+        if (busy || !pendingExit) return;
+        if (draft && !draft.discard()) {
+          setPendingExit({ ...pendingExit, failedAction: "discard" });
+          return;
+        }
+        leave();
+      },
+      onSave: () => {
+        if (busy || !pendingExit) return;
+        if (hasUncommittedInput || !draft?.save()) {
+          setPendingExit({ ...pendingExit, failedAction: "save" });
+          return;
+        }
+        leave();
       },
       onCloseAutoFocus: (event: Event) => {
         event.preventDefault();

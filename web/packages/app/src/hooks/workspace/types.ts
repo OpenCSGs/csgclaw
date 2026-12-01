@@ -259,6 +259,7 @@ export type UseConversationControllerArgs = {
 };
 
 export type UseAgentControllerArgs = {
+  activePathname: string;
   workingParticipantsForRoom?: ParticipantWorkStatus["workingParticipantsForRoom"];
   activeConversationId: string;
   activePane: WorkspacePane;
