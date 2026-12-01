@@ -685,6 +685,10 @@
 .collapsed .list > button {
   flex-shrink: 0;
 }
+.collapsed .list > button[aria-disabled="true"] {
+  cursor: default;
+  opacity: 0.55;
+}
 .collapsed .list > p {
   font: var(--text-xs-normal);
   overflow-wrap: anywhere;

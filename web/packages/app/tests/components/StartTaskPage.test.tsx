@@ -519,7 +519,9 @@ describe("StartTaskPage task preparation", () => {
     fireEvent.focus(selector);
     expect(await screen.findByRole("tooltip")).toHaveTextContent("onDemandCollaboration");
     if (mode === "autonomous") {
-      await user.click(selector);
+      selector.focus();
+      await user.keyboard("{Enter}");
+      expect(selector).toHaveAttribute("aria-expanded", "true");
       const onDemand = screen.getByRole("option", { name: "onDemandCollaboration" });
       const autonomous = screen.getByRole("option", { name: "autonomousCollaboration collaborationExperimental" });
       expect(onDemand).toHaveAccessibleDescription("onDemandCollaborationHint");

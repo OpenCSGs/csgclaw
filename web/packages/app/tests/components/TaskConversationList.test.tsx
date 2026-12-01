@@ -511,11 +511,25 @@ describe("TaskConversationList archive management", () => {
 
   it("lets a keyboard user load the next history page from the collapsed rail", async () => {
     const user = userEvent.setup();
-    vi.mocked(fetchTaskConversations).mockImplementation(async (_query, _archived, offset) => ({
-      rooms: offset === 0 ? [room] : [{ ...room, id: "r2", title: "Follow-up" }],
-      total: 2,
-      has_more: offset === 0,
-    }));
+    let finishSecondPage!: () => void;
+    const secondPage = new Promise<void>((resolve) => {
+      finishSecondPage = resolve;
+    });
+    const pages = new Map([
+      [0, [room]],
+      [
+        1,
+        [
+          { ...room, id: "r2", title: "Follow-up" },
+          { ...room, id: "r3", title: "Another task" },
+        ],
+      ],
+      [3, [{ ...room, id: "r4", title: "Last task" }]],
+    ]);
+    vi.mocked(fetchTaskConversations).mockImplementation(async (_query, _archived, offset) => {
+      if (offset === 1) await secondPage;
+      return { rooms: pages.get(offset ?? 0) ?? [], total: 4, has_more: (offset ?? 0) < 3 };
+    });
     const onSelect = vi.fn();
     render(
       <TaskConversationList
@@ -532,10 +546,21 @@ describe("TaskConversationList archive management", () => {
     await screen.findByRole("button", { name: "Review" });
     await user.tab();
     await user.tab();
-    expect(screen.getByRole("button", { name: "Load more" })).toHaveFocus();
+    const loadMore = screen.getByRole("button", { name: "Load more" });
+    expect(loadMore).toHaveFocus();
     await user.keyboard("{Enter}");
-    await user.click(await screen.findByRole("button", { name: "Follow-up" }));
-    expect(onSelect).toHaveBeenCalledWith("r2", undefined);
+    expect(loadMore).toHaveFocus();
+    expect(loadMore).toHaveAttribute("aria-disabled", "true");
+    finishSecondPage();
+    expect(await screen.findByRole("button", { name: "Follow-up" })).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Another task" })).toHaveFocus();
+    await user.tab();
+    expect(loadMore).toHaveFocus();
+    await user.keyboard(" ");
+    expect(await screen.findByRole("button", { name: "Last task" })).toHaveFocus();
+    expect(screen.queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
+    expect(onSelect).not.toHaveBeenCalled();
   });
   it("offers pin and archive shortcuts without navigating the conversation", async () => {
     const user = userEvent.setup();

@@ -286,7 +286,7 @@ button.modeTrigger[data-csg-control] {
   box-shadow: none;
   font: var(--text-xs-medium);
 }
-button.modeTrigger[data-csg-control]:is(:hover, [data-state="open"]):not(:disabled) {
+button.modeTrigger[data-csg-control]:is(:hover, [aria-expanded="true"]):not(:disabled) {
   background: var(--panel-soft);
   color: var(--text);
 }
