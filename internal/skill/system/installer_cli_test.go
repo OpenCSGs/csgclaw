@@ -54,6 +54,9 @@ func TestInstallerDownloaderOnPath(t *testing.T) {
 			}
 			cmd := exec.Command(node, args...)
 			output, err := cmd.CombinedOutput()
+			if tc.name == "download failed" && cmd.ProcessState.ExitCode() != 42 {
+				t.Fatalf("installer did not preserve exit code 42: %v: %s", err, output)
+			}
 			if (err == nil) != tc.success {
 				t.Fatalf("installer: %v: %s", err, output)
 			}
@@ -62,5 +65,39 @@ func TestInstallerDownloaderOnPath(t *testing.T) {
 				t.Fatalf("calls = %q, want %q (%v)", b, tc.want, err)
 			}
 		})
+	}
+}
+
+func TestInstallerTimeoutStopsDownloadTree(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is required to run the embedded installer")
+	}
+	dir := t.TempDir()
+	// Each descendant inherits the tool output pipe. A surviving process keeps
+	// CombinedOutput waiting and prints "survived" after the deadline.
+	const fixture = `
+const { spawn } = require('node:child_process');
+const depth = Number(process.argv[2]);
+if (depth > 0) {
+  spawn(process.execPath, [__filename, String(depth - 1)], { stdio: 'inherit' });
+} else {
+  console.log('download progress');
+  setTimeout(() => console.log('survived'), 5000);
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "download.cjs"), []byte(fixture), 0600); err != nil {
+		t.Fatal(err)
+	}
+	const driver = `
+import { runDownload } from './embed/skill-installer/scripts/run-download.mjs';
+await runDownload(process.execPath, ['download.cjs', '2'], process.argv[1], 1500);
+`
+	cmd := exec.CommandContext(t.Context(), node, "--input-type=module", "-e", driver, dir)
+	output, err := cmd.CombinedOutput()
+	result := string(output)
+	if err == nil || !strings.Contains(result, "download progress") ||
+		!strings.Contains(result, "Download timed out") || strings.Contains(result, "survived") {
+		t.Fatalf("installer timeout: %v: %s", err, output)
 	}
 }
