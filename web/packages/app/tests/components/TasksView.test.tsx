@@ -528,6 +528,28 @@ describe("TasksView", () => {
     expect(screen.getByLabelText("Description")).toHaveValue("CD");
   });
 
+  it("selects an interval unit from the scheduled task form with the keyboard", async () => {
+    const user = userEvent.setup();
+    render(<TasksView showCreateScheduledTaskModal agents={[agent()]} t={t} />);
+
+    await user.click(screen.getByRole("button", { name: t("scheduledTaskRecurrenceLabel") }));
+    await user.click(screen.getByRole("option", { name: t("scheduledTaskRecurrenceInterval") }));
+
+    const unit = screen.getByRole("combobox", { name: t("scheduledTaskIntervalUnitLabel") });
+    unit.focus();
+    await user.keyboard("{ArrowDown}");
+    const options = within(screen.getByRole("listbox")).getAllByRole("option");
+    expect(options.map((option) => option.textContent)).toEqual([
+      t("scheduledTaskIntervalMinute"),
+      t("scheduledTaskIntervalHour"),
+      t("scheduledTaskIntervalDay"),
+    ]);
+    await user.keyboard("{Home}{Enter}");
+
+    expect(unit).toHaveTextContent(t("scheduledTaskIntervalMinute"));
+    expect(unit).toHaveFocus();
+  });
+
   it("offers seven schedule types and clears a selected effective period when switched to once", async () => {
     const user = userEvent.setup();
     render(<TasksView showCreateScheduledTaskModal agents={[agent()]} t={t} />);
@@ -538,10 +560,8 @@ describe("TasksView", () => {
     expect(within(screen.getByRole("listbox", { name: "Schedule" })).getAllByRole("option")).toHaveLength(7);
     await user.click(screen.getByRole("option", { name: "Daily" }));
     const effective = createTranslator("en")("scheduledTaskEffectiveLabel");
-    const range = createTranslator("en")("scheduledTaskEffectiveRange");
     const forever = createTranslator("en")("scheduledTaskEffectiveForever");
     await user.click(screen.getByRole("button", { name: effective }));
-    await user.click(screen.getByRole("option", { name: range }));
     const dates = screen.getAllByRole("gridcell");
     await user.click(dates[12]);
     await user.click(dates[15]);

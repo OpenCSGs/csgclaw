@@ -19,7 +19,6 @@ type EffectiveRangeControlProps = {
 export function EffectiveRangeControl({ start, end, invalid, t, onChange }: EffectiveRangeControlProps) {
   const rangeComplete = Boolean(end);
   const [open, setOpen] = useState(false);
-  const [rangeMode, setRangeMode] = useState(rangeComplete);
 
   const [pendingStart, setPendingStart] = useState(start);
   const [pendingEnd, setPendingEnd] = useState(end);
@@ -54,7 +53,6 @@ export function EffectiveRangeControl({ start, end, invalid, t, onChange }: Effe
       open={open}
       onOpenChange={(nextOpen) => {
         setOpen(nextOpen);
-        setRangeMode(rangeComplete);
         setPendingStart(start);
         setPendingEnd(end);
       }}
@@ -75,6 +73,7 @@ export function EffectiveRangeControl({ start, end, invalid, t, onChange }: Effe
         </button>
       </PopoverTrigger>
       <PopoverContent
+        side="top"
         align="end"
         className={styles.expiryPopover}
         sideOffset={6}
@@ -88,7 +87,6 @@ export function EffectiveRangeControl({ start, end, invalid, t, onChange }: Effe
             className={styles.flyoutOption}
             data-selected={!rangeComplete ? "true" : undefined}
             onClick={() => {
-              setRangeMode(false);
               setPendingStart("");
               setPendingEnd("");
               onChange({ startsDate: "", expiresDate: "" });
@@ -105,7 +103,6 @@ export function EffectiveRangeControl({ start, end, invalid, t, onChange }: Effe
             className={styles.flyoutOption}
             data-selected={rangeComplete ? "true" : undefined}
             onClick={() => {
-              setRangeMode(true);
               setPendingStart("");
               setPendingEnd("");
             }}
@@ -114,18 +111,11 @@ export function EffectiveRangeControl({ start, end, invalid, t, onChange }: Effe
             {rangeComplete ? <Check size={14} aria-hidden="true" /> : null}
           </button>
         </div>
-        {rangeMode ? (
-          <div className={styles.expiryCalendar}>
-            <p className={styles.flyoutHint}>{t("scheduledTaskEffectiveRangeHint")}</p>
-            <CalendarMonth value={pendingStart} rangeEnd={pendingEnd} t={t} onSelect={pick} />
-          </div>
-        ) : (
-          <p className={styles.expiryHint}>
-            <CalendarRange size={13} aria-hidden="true" />
-            {t("scheduledTaskEffectiveForeverHint")}
-          </p>
-        )}
-        {rangeMode && pendingStart && !pendingEnd ? (
+        <div>
+          <p className={styles.flyoutHint}>{t("scheduledTaskEffectiveRangeHint")}</p>
+          <CalendarMonth value={pendingStart} rangeEnd={pendingEnd} t={t} onSelect={pick} />
+        </div>
+        {pendingStart && !pendingEnd ? (
           <p className={styles.expiryPending}>
             <ChevronDown size={12} aria-hidden="true" />
             {t("scheduledTaskEffectivePickEnd", { date: displayDate(pendingStart) })}
