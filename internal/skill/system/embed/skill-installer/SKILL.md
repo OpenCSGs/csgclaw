@@ -21,6 +21,8 @@ Use the request, worker context and existing search results to decide which fact
 
 ## 2. Install files in this worker
 
+When resuming an interrupted install, retrying, or installing manually, use the action for the selected source below to install into the target worker’s skills directory (`$CODEX_HOME/skills` for Codex or `$DSH_HOME/skills` for DSH), then call `skill_ensure_enabled` once installation succeeds.
+
 | Selected source | Installation action |
 |---|---|
 | Global library | Call `skill_install_from_catalog` with the returned `source:"global"`, `key` and exact `selection` token. If the source changed, search again and review the new candidate; never retry by name alone. |
