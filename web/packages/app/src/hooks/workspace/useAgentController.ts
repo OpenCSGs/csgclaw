@@ -147,11 +147,15 @@ import {
   agentCreationDraft,
   applyAgentCreationDraft,
   creationDraftKey,
+  discardCreationDraft,
   emptyAgentCreationResources,
   parseAgentCreationDraft,
   parseTeamCreationDraft,
   readCreationDraft,
-  storeCreationDraft,
+  saveCreationDraft,
+  teamCreationDraft,
+  type CreationDraftSaveResult,
+  type CreationDraftSession,
 } from "./creationDrafts";
 
 const SANDBOX_RUNTIME_REFRESH_INTERVAL_MS = 3000;
@@ -478,7 +482,7 @@ export function useAgentController({
   const [agentCreateMode, setAgentCreateMode] = useState<AgentCreateMode>("custom");
   const [editingAgent, setEditingAgent] = useState<AgentLike | null>(null);
   const [agentDraft, setAgentDraft] = useState<AgentDraft | null>(null);
-  const agentCreationRef = useRef<{ key: string; baseline: AgentDraft; stored: string | null } | null>(null);
+  const agentCreationRef = useRef<(CreationDraftSession & { baseline: AgentDraft }) | null>(null);
   const [creationResources, setCreationResources] = useState(emptyAgentCreationResources);
   const [agentModalBootstrapConfig, setAgentModalBootstrapConfig] = useState<RuntimeBootstrapConfig | null>(null);
   const [agentBusy, setAgentBusy] = useState(false);
@@ -541,7 +545,7 @@ export function useAgentController({
   const [createTeamTitle, setCreateTeamTitle] = useState("");
   const [createTeamDescription, setCreateTeamDescription] = useState("");
   const [createTeamMemberIDs, setCreateTeamMemberIDs] = useState<string[]>([]);
-  const teamCreationRef = useRef<{ key: string; defaultMemberID: string; stored: string | null } | null>(null);
+  const teamCreationRef = useRef<(CreationDraftSession & { defaultMemberID: string }) | null>(null);
   const claimAgentAction = useCallback((agentID: string, busyKey: string, visible = true): boolean => {
     const normalizedAgentID = String(agentID || "").trim();
     const normalizedBusyKey = String(busyKey || "").trim();
@@ -1155,8 +1159,10 @@ export function useAgentController({
 
   const leaveCreationForNavigation = useEffectEvent(() => {
     if ((agentCreationRef.current && agentBusy) || (teamCreationRef.current && teamActionBusy)) return false;
-    if (!saveAgentCreationDraft() || !saveTeamCreationDraft()) {
-      const message = t("creationDraftSaveFailed");
+    const agentSave = saveAgentCreationDraft();
+    const saved = agentSave === true ? saveTeamCreationDraft() : agentSave;
+    if (saved !== true) {
+      const message = t(saved);
       if (agentCreationRef.current) setAgentError(message);
       if (teamCreationRef.current) setTeamActionError(message);
       return false;
@@ -1491,25 +1497,25 @@ export function useAgentController({
     return { draft, needsCredentials };
   }
 
-  function saveAgentCreationDraft(): boolean {
+  function saveAgentCreationDraft(): CreationDraftSaveResult {
     const session = agentCreationRef.current;
     if (!session || !agentDraft) return true;
-    return storeCreationDraft(session, agentCreationDraft(agentDraft, session.baseline, creationResources));
+    return saveCreationDraft(session, agentCreationDraft(agentDraft, session.baseline, creationResources));
   }
 
   function startAgentCreation(key: string, baseline: AgentDraft) {
     const stored = readCreationDraft(key);
     const { fields, resources } = parseAgentCreationDraft(stored);
     setCreationResources(resources);
-    agentCreationRef.current = { key, baseline, stored };
     const draft = applyAgentCreationDraft(baseline, fields);
+    agentCreationRef.current = { key, baseline, stored, savedContent: agentCreationDraft(draft, baseline, resources) };
     setAgentDraft(draft);
-    return { draft, fields };
+    return { draft, fields, resources };
   }
 
   function discardAgentCreationDraft(): boolean {
     const session = agentCreationRef.current;
-    return !session || storeCreationDraft(session, null);
+    return !session || discardCreationDraft(session);
   }
 
   function clearAgentCreationDraft(): void {
@@ -1582,10 +1588,11 @@ export function useAgentController({
       managerAgent?.image || "",
     );
     setAgentModalBootstrapConfig(bootstrapConfig);
-    const { draft: restoredInitialDraft, fields: restoredFields } = startAgentCreation(
-      creationDraftKey(data?.current_user_id, "agent", selectedTemplate?.id || ""),
-      initialDraft,
-    );
+    const {
+      draft: restoredInitialDraft,
+      fields: restoredFields,
+      resources: restoredResources,
+    } = startAgentCreation(creationDraftKey(data?.current_user_id, "agent", selectedTemplate?.id || ""), initialDraft);
     setAgentInitializing(true);
     // Template forms depend on refreshed runtime and model configuration. Open
     // them only after hydration so the provisional layout never becomes visible.
@@ -1623,8 +1630,12 @@ export function useAgentController({
         effectiveBootstrapConfig,
         managerAgent?.image || "",
       );
-      if (agentCreationRef.current) agentCreationRef.current.baseline = readyDraft;
       const restoredReadyDraft = applyAgentCreationDraft(readyDraft, restoredFields);
+      const session = agentCreationRef.current;
+      if (session) {
+        session.baseline = readyDraft;
+        session.savedContent = agentCreationDraft(restoredReadyDraft, readyDraft, restoredResources);
+      }
       setAgentDraft((current) => {
         if (!current || agentModalRequestRef.current !== requestID) return current;
         const next = { ...current };
@@ -1677,14 +1688,22 @@ export function useAgentController({
     const key = creationDraftKey(data?.current_user_id, "team");
     const stored = readCreationDraft(key);
     const draft = parseTeamCreationDraft(stored);
-    teamCreationRef.current = { key, defaultMemberID: managerTeamMemberID, stored };
-    setEditingTeam(null);
-    setCreateTeamTitle(draft?.title ?? "");
-    setCreateTeamDescription(draft?.description ?? "");
-    const memberIDs = (draft?.memberIDs ?? [])
+    const title = draft?.title ?? "";
+    const description = draft?.description ?? "";
+    const availableMembers = (draft?.memberIDs ?? [])
       .map((id) => matchingTeamCandidateID(id, createTeamCandidateIDs))
       .filter((id) => !agentsLoaded || createTeamCandidateIDs.includes(id));
-    setCreateTeamMemberIDs([...new Set([managerTeamMemberID, ...memberIDs].filter(Boolean))]);
+    const memberIDs = [...new Set([managerTeamMemberID, ...availableMembers].filter(Boolean))];
+    teamCreationRef.current = {
+      key,
+      stored,
+      defaultMemberID: managerTeamMemberID,
+      savedContent: teamCreationDraft(title, description, memberIDs, managerTeamMemberID),
+    };
+    setEditingTeam(null);
+    setCreateTeamTitle(title);
+    setCreateTeamDescription(description);
+    setCreateTeamMemberIDs(memberIDs);
     setTeamActionError("");
     setShowCreateTeamModal(true);
   }
@@ -1692,20 +1711,17 @@ export function useAgentController({
   function teamCreationDraftContent() {
     const session = teamCreationRef.current;
     if (!session) return null;
-    const changedMembers = createTeamMemberIDs.some((id) => id !== session.defaultMemberID);
-    return createTeamTitle.trim() || createTeamDescription.trim() || changedMembers
-      ? { title: createTeamTitle, description: createTeamDescription, memberIDs: createTeamMemberIDs }
-      : null;
+    return teamCreationDraft(createTeamTitle, createTeamDescription, createTeamMemberIDs, session.defaultMemberID);
   }
 
-  function saveTeamCreationDraft(): boolean {
+  function saveTeamCreationDraft(): CreationDraftSaveResult {
     const session = teamCreationRef.current;
-    return !session || storeCreationDraft(session, teamCreationDraftContent());
+    return session ? saveCreationDraft(session, teamCreationDraftContent()) : true;
   }
 
   function discardTeamCreationDraft(): boolean {
     const session = teamCreationRef.current;
-    return !session || storeCreationDraft(session, null);
+    return !session || discardCreationDraft(session);
   }
 
   function closeCreateTeamModal(): void {

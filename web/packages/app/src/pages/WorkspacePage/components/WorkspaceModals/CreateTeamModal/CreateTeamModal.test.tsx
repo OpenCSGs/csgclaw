@@ -120,7 +120,7 @@ describe("CreateTeamModal", () => {
   it("asks before saving selected members and skips confirmation for default members", async () => {
     const user = userEvent.setup();
     const onClose = vi.fn();
-    const saveDraft = vi.fn(() => true);
+    const saveDraft = vi.fn(() => true as const);
     const discardDraft = vi.fn(() => true);
     function Harness() {
       const [members, setMembers] = useState(["manager"]);

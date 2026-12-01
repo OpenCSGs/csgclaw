@@ -165,6 +165,17 @@ export function applyAgentCreationDraft(initial: AgentDraft, fields: Partial<Age
   };
 }
 
+export function teamCreationDraft(
+  title: string,
+  description: string,
+  memberIDs: string[],
+  defaultMemberID: string,
+): TeamCreationDraft | null {
+  return title.trim() || description.trim() || memberIDs.some((id) => id !== defaultMemberID)
+    ? { title, description, memberIDs }
+    : null;
+}
+
 export function parseTeamCreationDraft(raw: string | null): TeamCreationDraft | null {
   const { title, description, memberIDs } = record(parseDraft(raw));
   return typeof title === "string" && typeof description === "string" && Array.isArray(memberIDs)
@@ -198,23 +209,48 @@ export function readCreationDraft(key: string): string | null {
   }
 }
 
-export function storeCreationDraft(
-  session: { key: string; stored: string | null },
-  draft: AgentCreationDraft | TeamCreationDraft | null,
-): boolean {
-  const { key, stored } = session;
-  if (!draft && stored === null) return true;
-  if (!key) return false;
+type CreationDraft = AgentCreationDraft | TeamCreationDraft;
+
+export type CreationDraftSession = {
+  key: string;
+  stored: string | null;
+  savedContent: CreationDraft | null;
+};
+
+export type CreationDraftSaveResult = true | "creationDraftSaveFailed" | "creationDraftConflict";
+
+function serializeCreationDraft(draft: CreationDraft | null): string | null {
+  return draft ? JSON.stringify(draft) : null;
+}
+
+export function saveCreationDraft(session: CreationDraftSession, draft: CreationDraft | null): CreationDraftSaveResult {
+  const serialized = serializeCreationDraft(draft);
+  if (serialized === serializeCreationDraft(session.savedContent)) return true;
+  if (!session.key) return "creationDraftSaveFailed";
   try {
-    if (draft) {
-      const serialized = JSON.stringify(draft);
-      window.localStorage.setItem(key, serialized);
-      session.stored = serialized;
-    } else {
-      // Remove only the saved draft that this form opened or wrote.
-      if (window.localStorage.getItem(key) === stored) window.localStorage.removeItem(key);
-      session.stored = null;
+    const current = window.localStorage.getItem(session.key);
+    if (current !== serialized) {
+      if (current !== session.stored) return "creationDraftConflict";
+      if (serialized === null) window.localStorage.removeItem(session.key);
+      else window.localStorage.setItem(session.key, serialized);
     }
+    session.stored = serialized;
+    session.savedContent = draft;
+    return true;
+  } catch {
+    return "creationDraftSaveFailed";
+  }
+}
+
+export function discardCreationDraft(session: CreationDraftSession): boolean {
+  if (session.stored === null) return true;
+  try {
+    // Remove only the saved draft that this form opened or wrote.
+    if (window.localStorage.getItem(session.key) === session.stored) {
+      window.localStorage.removeItem(session.key);
+    }
+    session.stored = null;
+    session.savedContent = null;
     return true;
   } catch {
     return false;

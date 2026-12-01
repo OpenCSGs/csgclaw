@@ -1,15 +1,16 @@
+import type { CreationDraftSaveResult } from "@/hooks/workspace/creationDrafts";
 import { useRef, useState, type FocusEvent } from "react";
 
 export type CreationDraftExit = {
   content: () => { filled: boolean; needsCredentials?: boolean };
-  save: () => boolean;
+  save: () => CreationDraftSaveResult;
   discard: () => boolean;
 };
 
 type PendingExit = {
   exit: () => void;
   needsCredentials?: boolean;
-  failedAction?: "save" | "discard";
+  error?: Exclude<CreationDraftSaveResult, true> | "creationDraftDiscardFailed";
 };
 
 export function useCreationExit(busy: boolean, draft?: CreationDraftExit, hasUncommittedInput = false) {
@@ -22,7 +23,7 @@ export function useCreationExit(busy: boolean, draft?: CreationDraftExit, hasUnc
     const content = draft?.content();
     if (!hasUncommittedInput && !content?.filled) {
       if (!draft || draft.discard()) exit();
-      else setPendingExit({ exit, failedAction: "discard" });
+      else setPendingExit({ exit, error: "creationDraftDiscardFailed" });
       return;
     }
     setPendingExit({ exit, needsCredentials: content?.needsCredentials });
@@ -54,20 +55,21 @@ export function useCreationExit(busy: boolean, draft?: CreationDraftExit, hasUnc
     confirmation: {
       open: pendingExit !== null,
       needsCredentials: pendingExit?.needsCredentials,
-      failedAction: pendingExit?.failedAction,
+      error: pendingExit?.error,
       onContinue: () => setPendingExit(null),
       onDiscard: () => {
         if (busy || !pendingExit) return;
         if (draft && !draft.discard()) {
-          setPendingExit({ ...pendingExit, failedAction: "discard" });
+          setPendingExit({ ...pendingExit, error: "creationDraftDiscardFailed" });
           return;
         }
         leave();
       },
       onSave: () => {
         if (busy || !pendingExit) return;
-        if (hasUncommittedInput || !draft?.save()) {
-          setPendingExit({ ...pendingExit, failedAction: "save" });
+        const saved = hasUncommittedInput ? "creationDraftSaveFailed" : (draft?.save() ?? "creationDraftSaveFailed");
+        if (saved !== true) {
+          setPendingExit({ ...pendingExit, error: saved });
           return;
         }
         leave();

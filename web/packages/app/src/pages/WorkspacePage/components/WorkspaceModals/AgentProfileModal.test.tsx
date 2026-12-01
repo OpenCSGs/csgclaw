@@ -161,7 +161,7 @@ describe("AgentProfileModal", () => {
 
   it("preserves the active wizard step and focus when saving the draft fails", async () => {
     const user = userEvent.setup();
-    const saveDraft = vi.fn(() => false);
+    const saveDraft = vi.fn(() => "creationDraftSaveFailed" as const);
     const discardDraft = vi.fn(() => true);
     function Harness() {
       const [draft, setDraft] = useState<AgentDraft | null>(null);

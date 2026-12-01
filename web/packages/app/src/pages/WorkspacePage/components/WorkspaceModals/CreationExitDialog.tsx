@@ -10,13 +10,14 @@ import {
   DialogBody,
   InlineError,
 } from "@/components/ui";
+import type { CreationDraftSaveResult } from "@/hooks/workspace/creationDrafts";
 import type { TranslateFn } from "@/models/conversations";
 import { useRef } from "react";
 
 type CreationExitDialogProps = {
   open: boolean;
   needsCredentials?: boolean;
-  failedAction?: "save" | "discard";
+  error?: Exclude<CreationDraftSaveResult, true> | "creationDraftDiscardFailed";
   onContinue: () => void;
   onDiscard: () => void;
   onSave: () => void;
@@ -27,7 +28,7 @@ type CreationExitDialogProps = {
 export function CreationExitDialog({
   open,
   needsCredentials,
-  failedAction,
+  error,
   onContinue,
   onDiscard,
   onSave,
@@ -57,11 +58,9 @@ export function CreationExitDialog({
           </div>
           <DialogCloseButton label={t("creationExitContinue")} />
         </DialogHeader>
-        {failedAction ? (
+        {error ? (
           <DialogBody>
-            <InlineError role="alert">
-              {t(failedAction === "save" ? "creationDraftSaveFailed" : "creationDraftDiscardFailed")}
-            </InlineError>
+            <InlineError role="alert">{t(error)}</InlineError>
           </DialogBody>
         ) : null}
         <DialogFooter>
