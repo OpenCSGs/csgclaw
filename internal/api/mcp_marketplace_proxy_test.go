@@ -121,7 +121,7 @@ func testInstalledMarketplaceMCP(t *testing.T, protocol string, blockNotificatio
 		t.Fatal(err)
 	}
 	defaultTransport := http.DefaultTransport
-	upstreamListening := make(chan struct{}, 8)
+	upstreamListening := make(chan context.CancelFunc, 8)
 	var expectedToken atomic.Value
 	expectedToken.Store(originalToken)
 	http.DefaultTransport = knowledgeBaseRoundTripFunc(func(req *http.Request) (*http.Response, error) {
@@ -132,13 +132,19 @@ func testInstalledMarketplaceMCP(t *testing.T, protocol string, blockNotificatio
 			t.Error("upstream request did not use the current login token")
 		}
 		copy := req.Clone(req.Context())
+		var cancelRequest context.CancelFunc
+		if protocol == "streamable-http" && (req.Method == http.MethodGet || req.Header.Get("Mcp-Method") == "subscriptions/listen") {
+			var requestCtx context.Context
+			requestCtx, cancelRequest = context.WithCancel(req.Context())
+			copy = copy.WithContext(requestCtx)
+		}
 		copy.URL.Host = upstreamURL.Host
 		copy.Host = upstreamURL.Host
 		response, err := upstream.Client().Transport.RoundTrip(copy)
-		if protocol == "streamable-http" && err == nil && response.StatusCode == http.StatusOK &&
+		if cancelRequest != nil && err == nil && response.StatusCode == http.StatusOK &&
 			strings.HasPrefix(response.Header.Get("Content-Type"), "text/event-stream") {
 			select {
-			case upstreamListening <- struct{}{}:
+			case upstreamListening <- cancelRequest:
 			default:
 			}
 		}
@@ -270,12 +276,16 @@ func testInstalledMarketplaceMCP(t *testing.T, protocol string, blockNotificatio
 					}
 					ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 					defer cancel()
-					for _, listening := range []<-chan struct{}{upstreamListening, downstreamListening} {
-						select {
-						case <-listening:
-						case <-ctx.Done():
-							t.Fatal("MCP notification stream did not open")
-						}
+					var disconnect context.CancelFunc
+					select {
+					case disconnect = <-upstreamListening:
+					case <-ctx.Done():
+						t.Fatal("upstream notification stream did not open")
+					}
+					select {
+					case <-downstreamListening:
+					case <-ctx.Done():
+						t.Fatal("downstream notification stream did not open")
 					}
 					upstreamServer.AddTool(&mcpsdk.Tool{Name: "wind", InputSchema: map[string]any{"type": "object"}},
 						func(context.Context, *mcpsdk.CallToolRequest) (*mcpsdk.CallToolResult, error) {
@@ -291,7 +301,25 @@ func testInstalledMarketplaceMCP(t *testing.T, protocol string, blockNotificatio
 					if err != nil || len(updated.Tools) != 2 || updated.Tools[1].Name != "wind" {
 						t.Fatalf("updated tools/list did not contain the added tool: %v", err)
 					}
+					disconnect()
+					if _, err := session.ListTools(ctx, nil); err != nil {
+						t.Fatalf("command session failed after notification stream disconnected: %v", err)
+					}
+					select {
+					case <-upstreamListening:
+					case <-ctx.Done():
+						t.Fatal("upstream notification stream did not reconnect")
+					}
 					upstreamServer.RemoveTools("wind")
+					select {
+					case <-notifications:
+					case <-ctx.Done():
+						t.Fatal("second tool-change notification was lost after reconnect")
+					}
+					updated, err = session.ListTools(ctx, nil)
+					if err != nil || len(updated.Tools) != 1 || updated.Tools[0].Name != "weather" {
+						t.Fatalf("updated tools/list did not reflect the removed tool: %v", err)
+					}
 				}
 				resources, err := session.ListResources(t.Context(), nil)
 				if err != nil || len(resources.Resources) != 1 || resources.Resources[0].URI != resourceURI {

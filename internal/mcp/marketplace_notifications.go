@@ -15,9 +15,6 @@ import (
 )
 
 func listenMarketplaceToolChanges(ctx context.Context, config map[string]any, session *mcpsdk.ClientSession, changed func()) {
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-
 	endpoint := stringField(config, "url")
 	version := session.InitializeResult().ProtocolVersion
 	method := http.MethodGet
@@ -57,16 +54,52 @@ func listenMarketplaceToolChanges(ctx context.Context, config map[string]any, se
 	}
 
 	client := probeHTTPClient(config, endpoint, func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse })
-	timer := time.AfterFunc(probeTimeout(config, "startup_timeout_sec", defaultProbeStartupTimeout), cancel)
+	const initialBackoff = 100 * time.Millisecond
+	const maxBackoff = 30 * time.Second
+	backoff := initialBackoff
+	for ctx.Err() == nil {
+		started := time.Now()
+		if !readMarketplaceToolChanges(client, request, probeTimeout(config, "startup_timeout_sec", defaultProbeStartupTimeout), changed) {
+			return
+		}
+		if time.Since(started) >= maxBackoff {
+			backoff = initialBackoff
+		}
+		timer := time.NewTimer(backoff)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+		backoff = min(2*backoff, maxBackoff)
+	}
+}
+
+func readMarketplaceToolChanges(client *http.Client, template *http.Request, headerTimeout time.Duration, changed func()) bool {
+	ctx, cancel := context.WithCancel(template.Context())
+	defer cancel()
+	request := template.Clone(ctx)
+	if template.GetBody != nil {
+		body, err := template.GetBody()
+		if err != nil {
+			return false
+		}
+		request.Body = body
+	}
+	timer := time.AfterFunc(headerTimeout, cancel)
 	response, err := client.Do(request)
 	timer.Stop()
 	if err != nil {
-		return
+		return true
 	}
 	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return response.StatusCode >= 500 || response.StatusCode == http.StatusRequestTimeout || response.StatusCode == http.StatusTooManyRequests
+	}
 	mediaType, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type"))
-	if response.StatusCode != http.StatusOK || mediaType != "text/event-stream" {
-		return
+	if mediaType != "text/event-stream" {
+		return false
 	}
 
 	scanner := bufio.NewScanner(response.Body)
@@ -89,10 +122,11 @@ func listenMarketplaceToolChanges(ctx context.Context, config map[string]any, se
 		}
 		if value, ok := strings.CutPrefix(line, "data:"); ok {
 			if data.Len()+len(value)+1 > maxEventSize {
-				return
+				return true
 			}
 			data.WriteString(strings.TrimPrefix(value, " "))
 			data.WriteByte('\n')
 		}
 	}
+	return true
 }

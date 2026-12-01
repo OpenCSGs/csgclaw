@@ -260,6 +260,7 @@ func (u *marketplaceUpstream) connect(ctx context.Context, downstream *mcpsdk.Se
 	go func() {
 		_ = session.Wait()
 		close(done)
+		closeSession()
 	}()
 	u.config = config
 	u.session = session
