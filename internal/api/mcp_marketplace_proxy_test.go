@@ -34,11 +34,18 @@ func (r marketplaceAgentRecords) Agent(id string) (agents.Agent, bool) {
 
 func TestInstalledMarketplaceMCPRunsThroughAgentProxy(t *testing.T) {
 	for _, protocol := range []string{"sse", "streamable-http"} {
-		t.Run(protocol, func(t *testing.T) { testInstalledMarketplaceMCP(t, protocol) })
+		t.Run(protocol, func(t *testing.T) { testInstalledMarketplaceMCP(t, protocol, false, false) })
 	}
+	t.Run("streamable-http-modern", func(t *testing.T) {
+		testInstalledMarketplaceMCP(t, "streamable-http", false, true)
+	})
 }
 
-func testInstalledMarketplaceMCP(t *testing.T, protocol string) {
+func TestMarketplaceMCPDoesNotWaitForNotificationHeaders(t *testing.T) {
+	testInstalledMarketplaceMCP(t, "streamable-http", true, false)
+}
+
+func testInstalledMarketplaceMCP(t *testing.T, protocol string, blockNotifications, stateless bool) {
 	t.Setenv("HOME", t.TempDir())
 	const agentID = "agent-weather"
 	const otherAgentID = "agent-other"
@@ -89,12 +96,21 @@ func testInstalledMarketplaceMCP(t *testing.T, protocol string) {
 	getServer := func(*http.Request) *mcpsdk.Server { return upstreamServer }
 	var upstreamHandler http.Handler = mcpsdk.NewSSEHandler(getServer, nil)
 	if protocol == "streamable-http" {
-		upstreamHandler = mcpsdk.NewStreamableHTTPHandler(getServer, &mcpsdk.StreamableHTTPOptions{JSONResponse: true})
+		upstreamHandler = mcpsdk.NewStreamableHTTPHandler(getServer, &mcpsdk.StreamableHTTPOptions{JSONResponse: true, Stateless: stateless})
 	}
+	getStarted := make(chan struct{}, 8)
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		header := r.Header.Get("Authorization")
 		if (header != "Bearer "+originalToken && header != "Bearer "+refreshedToken) || r.Header.Get("X-Catalog") != "retained" {
 			http.Error(w, "missing marketplace credentials or headers", http.StatusForbidden)
+			return
+		}
+		if blockNotifications && r.Method == http.MethodGet {
+			select {
+			case getStarted <- struct{}{}:
+			default:
+			}
+			<-r.Context().Done()
 			return
 		}
 		upstreamHandler.ServeHTTP(w, r)
@@ -119,7 +135,8 @@ func testInstalledMarketplaceMCP(t *testing.T, protocol string) {
 		copy.URL.Host = upstreamURL.Host
 		copy.Host = upstreamURL.Host
 		response, err := upstream.Client().Transport.RoundTrip(copy)
-		if protocol == "streamable-http" && req.Method == http.MethodGet && err == nil && response.StatusCode == http.StatusOK {
+		if protocol == "streamable-http" && err == nil && response.StatusCode == http.StatusOK &&
+			strings.HasPrefix(response.Header.Get("Content-Type"), "text/event-stream") {
 			select {
 			case upstreamListening <- struct{}{}:
 			default:
@@ -148,6 +165,10 @@ func testInstalledMarketplaceMCP(t *testing.T, protocol string) {
 	saved, err := svc.ListServers(t.Context())
 	if err != nil {
 		t.Fatal(err)
+	}
+
+	if blockNotifications {
+		saved[id].(map[string]any)["startup_timeout_sec"] = 1
 	}
 
 	// The Agent retains its own binding after the global item is removed.
@@ -201,7 +222,7 @@ func testInstalledMarketplaceMCP(t *testing.T, protocol string) {
 					t.Fatal(err)
 				}
 				expectedToken.Store(token)
-				checkNotifications := protocol == "streamable-http" && kind == agents.RuntimeKindCodex && token == originalToken
+				checkNotifications := !blockNotifications && protocol == "streamable-http" && kind == agents.RuntimeKindCodex && token == originalToken
 				notifications := make(chan struct{}, 1)
 				downstreamListening := make(chan struct{}, 1)
 				clientOptions := &mcpsdk.ClientOptions{MultiRoundTrip: &mcpsdk.MultiRoundTripOptions{Disabled: true}}
@@ -214,7 +235,9 @@ func testInstalledMarketplaceMCP(t *testing.T, protocol string) {
 					}
 				}
 				client := mcpsdk.NewClient(&mcpsdk.Implementation{Name: kind, Version: "1"}, clientOptions)
-				session, err := client.Connect(t.Context(), &mcpsdk.StreamableClientTransport{
+				connectCtx, cancelConnect := context.WithTimeout(t.Context(), 3*time.Second)
+				defer cancelConnect()
+				session, err := client.Connect(connectCtx, &mcpsdk.StreamableClientTransport{
 					Endpoint: entry["url"].(string), DisableStandaloneSSE: !checkNotifications,
 					HTTPClient: &http.Client{Transport: knowledgeBaseRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 						req = req.Clone(req.Context())
@@ -311,6 +334,13 @@ func testInstalledMarketplaceMCP(t *testing.T, protocol string) {
 				}
 				if content, ok := result.Content[0].(*mcpsdk.TextContent); !ok || content.Text != "Shanghai is sunny" {
 					t.Fatal("unexpected weather tool response")
+				}
+				if blockNotifications {
+					select {
+					case <-getStarted:
+					case <-connectCtx.Done():
+						t.Fatal("the independent upstream listener did not attempt to open")
+					}
 				}
 				if err := session.Close(); err != nil {
 					t.Fatal(err)

@@ -70,7 +70,7 @@ func PrepareMarketplaceRuntimeConnection(binding map[string]any) (map[string]any
 func NewMarketplaceRuntimeServer(name string, loadConnection func() (map[string]any, error)) *mcpsdk.Server {
 	server := mcpsdk.NewServer(&mcpsdk.Implementation{Name: name, Version: "1.0.0"}, nil)
 	upstream := &marketplaceUpstream{
-		onToolsChanged: func(context.Context, *mcpsdk.ToolListChangedRequest) {
+		onToolsChanged: func() {
 			// The SDK emits list-change notifications through catalog mutations.
 			// This marker never appears in tools/list, which is forwarded upstream.
 			const marker = "csgclaw_marketplace_list_change"
@@ -230,7 +230,7 @@ type marketplaceUpstream struct {
 	done           <-chan struct{}
 	close          func()
 	watchingClose  bool
-	onToolsChanged func(context.Context, *mcpsdk.ToolListChangedRequest)
+	onToolsChanged func()
 }
 
 func (u *marketplaceUpstream) connect(ctx context.Context, downstream *mcpsdk.ServerSession, name string, config map[string]any, continuing bool) (*mcpsdk.ClientSession, error) {
@@ -280,16 +280,42 @@ func (u *marketplaceUpstream) connect(ctx context.Context, downstream *mcpsdk.Se
 	return session, nil
 }
 
-func connectMarketplaceUpstream(ctx context.Context, name string, config map[string]any, onToolsChanged func(context.Context, *mcpsdk.ToolListChangedRequest)) (*mcpsdk.ClientSession, func(), error) {
-	client := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "csgclaw-marketplace-proxy", Version: "1.0.0"}, &mcpsdk.ClientOptions{
-		MultiRoundTrip:         &mcpsdk.MultiRoundTripOptions{Disabled: true},
-		ToolListChangedHandler: onToolsChanged,
-	})
+func connectMarketplaceUpstream(ctx context.Context, name string, config map[string]any, onToolsChanged func()) (*mcpsdk.ClientSession, func(), error) {
+	streamable := remoteServerTransport(stringField(config, "transport")) == "streamable-http"
+	options := &mcpsdk.ClientOptions{MultiRoundTrip: &mcpsdk.MultiRoundTripOptions{Disabled: true}}
+	if !streamable && onToolsChanged != nil {
+		options.ToolListChangedHandler = func(context.Context, *mcpsdk.ToolListChangedRequest) {
+			onToolsChanged()
+		}
+	}
+	client := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "csgclaw-marketplace-proxy", Version: "1.0.0"}, options)
+	if streamable && onToolsChanged != nil {
+		client.AddSendingMiddleware(func(next mcpsdk.MethodHandler) mcpsdk.MethodHandler {
+			return func(ctx context.Context, method string, req mcpsdk.Request) (mcpsdk.Result, error) {
+				result, err := next(ctx, method, req)
+				if tools, ok := result.(*mcpsdk.ListToolsResult); ok && tools != nil {
+					// The separate notification stream cannot invalidate this SDK cache.
+					tools.TTLMs = 0
+				}
+				return result, err
+			}
+		})
+	}
 	session, closeSession, err := connectMCPClient(ctx, name, config, func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
-	}, client, onToolsChanged != nil)
+	}, client)
 	if err != nil {
 		return nil, nil, errors.New("could not connect to marketplace MCP")
+	}
+	info := session.InitializeResult()
+	if onToolsChanged != nil && streamable &&
+		info.Capabilities != nil && info.Capabilities.Tools != nil && info.Capabilities.Tools.ListChanged {
+		listenCtx, cancel := context.WithCancel(ctx)
+		go listenMarketplaceToolChanges(listenCtx, config, session, onToolsChanged)
+		return session, func() {
+			cancel()
+			closeSession()
+		}, nil
 	}
 	return session, closeSession, nil
 }

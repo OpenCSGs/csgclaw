@@ -68,16 +68,13 @@ func CallAdvertisedToolWithoutRedirects(ctx context.Context, serverName string, 
 
 func connectToolSession(ctx context.Context, serverName string, config map[string]any, checkRedirect func(*http.Request, []*http.Request) error) (*mcpsdk.ClientSession, func(), error) {
 	client := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "csgclaw-host-tool", Version: "1.0.0"}, &mcpsdk.ClientOptions{Capabilities: &mcpsdk.ClientCapabilities{}})
-	return connectMCPClient(ctx, serverName, config, checkRedirect, client, false)
+	return connectMCPClient(ctx, serverName, config, checkRedirect, client)
 }
 
-func connectMCPClient(ctx context.Context, serverName string, config map[string]any, checkRedirect func(*http.Request, []*http.Request) error, client *mcpsdk.Client, listenForNotifications bool) (*mcpsdk.ClientSession, func(), error) {
+func connectMCPClient(ctx context.Context, serverName string, config map[string]any, checkRedirect func(*http.Request, []*http.Request) error, client *mcpsdk.Client) (*mcpsdk.ClientSession, func(), error) {
 	transport, err := probeTransportWithRedirectPolicy(config, checkRedirect)
 	if err != nil {
 		return nil, nil, err
-	}
-	if streamable, ok := transport.(*mcpsdk.StreamableClientTransport); ok && listenForNotifications {
-		streamable.DisableStandaloneSSE = false
 	}
 	connectCtx, cancelConnect := context.WithCancelCause(ctx)
 	connectTimer := time.AfterFunc(probeTimeout(config, "startup_timeout_sec", defaultProbeStartupTimeout), func() {
