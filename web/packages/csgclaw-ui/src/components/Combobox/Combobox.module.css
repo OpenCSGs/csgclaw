@@ -49,7 +49,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 4px;
+  gap: var(--csgclaw-ui-space-1);
   padding: var(--csgclaw-ui-space-2) var(--csgclaw-ui-space-3) var(--csgclaw-ui-space-1)
     calc(var(--csgclaw-ui-space-3) + 20px);
   color: var(--csgclaw-ui-muted);
@@ -60,6 +60,14 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.csg-combobox-group-description {
+  padding-inline: var(--csgclaw-ui-space-3);
+  padding-bottom: var(--csgclaw-ui-space-1);
+  color: var(--csgclaw-ui-muted);
+  font: var(--csgclaw-ui-text-xs-medium);
+  font-weight: var(--csgclaw-ui-font-weight-normal);
+  overflow-wrap: anywhere;
 }
 .csg-combobox-footer {
   flex: 0 0 auto;

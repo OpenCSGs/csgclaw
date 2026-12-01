@@ -3,11 +3,26 @@ import type { LocaleCode, TranslateFn } from "@/models/conversations";
 import {
   modelProviderBalanceBadgeText,
   modelProviderBalanceDetailLines,
+  modelProviderBalanceTimingLines,
   modelProviderBalanceTone,
   type ModelProviderBalance,
 } from "@/models/modelProviderBalance";
 import { classNames } from "@/shared/lib/classNames";
 import styles from "./ModelProviderBalanceBadge.module.css";
+
+function documentLocale(): LocaleCode {
+  return typeof document === "undefined" ? "zh" : document.documentElement.lang;
+}
+
+export function modelProviderQuotaGroupDescription(balance: ModelProviderBalance | undefined, t: TranslateFn): string {
+  if (balance?.kind !== "quota") return "";
+
+  const locale = documentLocale();
+  const badgeText = modelProviderBalanceBadgeText(balance, t, locale);
+  return modelProviderBalanceTimingLines(balance, t, locale)
+    .filter((line) => line !== badgeText)
+    .join(" · ");
+}
 
 type ModelProviderBalanceBadgeProps = {
   balance?: ModelProviderBalance;
@@ -20,7 +35,7 @@ type ModelProviderBalanceBadgeProps = {
 export function ModelProviderBalanceBadge({
   balance,
   compact = false,
-  locale = typeof document === "undefined" ? "zh" : document.documentElement.lang,
+  locale = documentLocale(),
   t,
   className,
 }: ModelProviderBalanceBadgeProps) {
@@ -38,7 +53,7 @@ export function ModelProviderBalanceBadge({
       data-compact={compact ? "true" : undefined}
       title={lines.join("\n")}
     >
-      {compact ? null : <Wallet size={12} aria-hidden="true" />}
+      {compact ? null : <Wallet aria-hidden="true" />}
       <span className={styles.value}>{text}</span>
     </span>
   );

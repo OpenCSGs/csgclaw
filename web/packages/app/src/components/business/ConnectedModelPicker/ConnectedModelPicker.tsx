@@ -1,7 +1,10 @@
 import type { ComboboxOption } from "csgclaw-ui";
 import { useId, useRef, useState } from "react";
 import { Button, Combobox } from "@/components/ui";
-import { ModelProviderBalanceBadge } from "@/components/business/ModelProviderBalanceBadge";
+import {
+  ModelProviderBalanceBadge,
+  modelProviderQuotaGroupDescription,
+} from "@/components/business/ModelProviderBalanceBadge";
 import { ModelOptionLabel } from "@/components/business/ProfileControls";
 import { errorMessage } from "@/api/client";
 import { checkModelProvider } from "@/api/modelProviders";
@@ -88,6 +91,7 @@ export function ConnectedModelPicker({
       group,
       separateAccounts: connections.length > 1 && connections.some((connection) => connection.balance),
       provider,
+      groupDescription: modelProviderQuotaGroupDescription(provider.balance, t),
       models: modelIDsForPicker(
         provider.id,
         provider.models.filter(
@@ -96,7 +100,7 @@ export function ConnectedModelPicker({
       ),
     })),
   );
-  const options: ComboboxOption[] = directories.flatMap(({ group, provider, models, separateAccounts }) =>
+  const options: ComboboxOption[] = directories.flatMap(({ group, provider, models, separateAccounts, groupDescription }) =>
     models.map((model) => {
       const recommended = isRecommendedOpenCSGModel(provider.id, model);
       return {
@@ -104,6 +108,7 @@ export function ConnectedModelPicker({
         group: separateAccounts ? detail(provider) : group,
         groupKey: separateAccounts ? provider.id : undefined,
         groupMeta: <ModelProviderBalanceBadge balance={provider.balance} t={t} compact />,
+        groupDescription,
         textValue: `${model} ${detail(provider)} ${group} ${isOpenCSGAutoModel(provider.id, model) ? t("modelProviderAutoName") : ""}`,
         description: isOpenCSGAutoModel(provider.id, model) ? t("modelProviderAutoDescription") : undefined,
         label: (
