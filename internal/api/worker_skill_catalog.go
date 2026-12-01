@@ -157,7 +157,9 @@ func siteSkillCandidates(ctx context.Context, query string) ([]catalog.Candidate
 }
 
 func (h *Handler) registerSkillSearch(id string) {
-	h.addAppPlatformTool(id, "skill_search", "For an install request call with the user's name or namespace/name and NO source unless the user explicitly named one. In order: this worker's installed files (including disabled), global library, signed-in OpenCSG, then skills.sh. An installed candidate is ready for skill_ensure_enabled; do not download it. A bare owner/repo does not identify GitHub.", platformTextFields("query", "source"), []string{"query"}, true, func(ctx context.Context, _ *mcp.CallToolRequest, args map[string]any) (any, error) {
+	fields := platformTextFields("source")
+	fields["queries"] = map[string]any{"type": "array", "minItems": 1, "maxItems": catalog.MaxQueries, "items": map[string]any{"type": "string", "minLength": 1}}
+	h.addAppPlatformTool(id, "skill_search", "Search 1–10 independent queries in one call (up to 5 concurrently). Read results in input order. For installs include the user's name or namespace/name in queries and omit source unless the user named one. In order: this worker's installed files (including disabled), global library, signed-in OpenCSG, then skills.sh. An installed candidate is ready for skill_ensure_enabled; do not download it. A bare owner/repo does not identify GitHub.", fields, []string{"queries"}, true, func(ctx context.Context, _ *mcp.CallToolRequest, args map[string]any) (any, error) {
 		source := platformText(args, "source")
 		lookups := catalog.Lookups{Global: func(ctx context.Context, q string) ([]catalog.Candidate, error) {
 			return globalSkillCandidates(ctx, q, source)
@@ -181,7 +183,12 @@ func (h *Handler) registerSkillSearch(id string) {
 				return catalog.FindInstalled(ctx, layout.SkillsRoot, q, func(r installstate.Record) bool { return matchesLibraryOrigin(source, site.web, &r) })
 			}
 		}
-		return catalog.Search(ctx, platformText(args, "query"), source, lookups)
+		items := args["queries"].([]any)
+		queries := make([]string, len(items))
+		for i, item := range items {
+			queries[i] = item.(string)
+		}
+		return catalog.Search(ctx, queries, source, lookups)
 	})
 }
 

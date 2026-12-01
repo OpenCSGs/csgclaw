@@ -46,7 +46,13 @@ func TestInstallerDownloaderOnPath(t *testing.T) {
 			t.Setenv("CSGCLAW_CALLER_AGENT_ID", "agent-test")
 			t.Setenv("CODEX_HOME", dir)
 			t.Setenv("CSGCLAW_DISABLE_PUBLIC_SKILLS", "")
-			cmd := exec.Command(node, "embed/skill-installer/scripts/install-skills-sh.mjs", "org/repo", "--skill", "demo")
+			args := []string{"embed/skill-installer/scripts/install-skills-sh.mjs"}
+			if tc.name == "installed" {
+				args = append(args, "https://skills.sh/org/repo/demo")
+			} else {
+				args = append(args, "org/repo", "--skill", "demo")
+			}
+			cmd := exec.Command(node, args...)
 			output, err := cmd.CombinedOutput()
 			if (err == nil) != tc.success {
 				t.Fatalf("installer: %v: %s", err, output)

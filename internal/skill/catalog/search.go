@@ -5,19 +5,23 @@ package catalog
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sort"
 	"strings"
 	"time"
 
 	"csgclaw/internal/skill/remote"
+	"golang.org/x/sync/errgroup"
 )
 
 const (
-	Installed = "installed"
-	Global    = "global"
-	Site      = "site"
-	Public    = "skills_sh"
-	Limit     = 12
+	Installed            = "installed"
+	Global               = "global"
+	Site                 = "site"
+	Public               = "skills_sh"
+	Limit                = 12
+	MaxQueries           = 10
+	maxConcurrentQueries = 5
 )
 
 var ErrDisabled = errors.New("public skill discovery is disabled")
@@ -36,7 +40,12 @@ type Candidate struct {
 	Selection   string `json:"selection,omitempty"`
 }
 
+type BatchResult struct {
+	Results []Result `json:"results"`
+}
+
 type Result struct {
+	Query      string            `json:"query"`
 	Candidates []Candidate       `json:"candidates"`
 	Sources    map[string]string `json:"sources"`
 }
@@ -45,17 +54,44 @@ type Lookup func(context.Context, string) ([]Candidate, error)
 
 type Lookups struct{ Installed, Global, Site, Public Lookup }
 
-// Search stops at the first hit. An unavailable higher-priority catalog
-// isn't a confirmed miss: don't send the query to a less preferred source.
-func Search(ctx context.Context, query, source string, lookups Lookups) (Result, error) {
-	out := Result{Candidates: []Candidate{}, Sources: map[string]string{}}
-	query = strings.TrimSpace(query)
-	if query == "" || len(query) > 512 {
-		return out, errors.New("a search query of 1–512 bytes is required")
+// Search returns one result per input, in request order.
+func Search(ctx context.Context, queries []string, source string, lookups Lookups) (BatchResult, error) {
+	if len(queries) == 0 || len(queries) > MaxQueries {
+		return BatchResult{}, fmt.Errorf("expected 1 to %d queries", MaxQueries)
 	}
 	if source != "" && source != Installed && source != Global && source != Site && source != Public {
-		return out, errors.New("unknown skill source")
+		return BatchResult{}, errors.New("unknown skill source")
 	}
+	for i, query := range queries {
+		if size := len(strings.TrimSpace(query)); size == 0 || size > 512 {
+			return BatchResult{}, fmt.Errorf("queries[%d] must contain 1–512 bytes after trimming", i)
+		}
+	}
+	out := BatchResult{Results: make([]Result, len(queries))}
+	var group errgroup.Group
+	group.SetLimit(maxConcurrentQueries)
+	for i, query := range queries {
+		if ctx.Err() != nil {
+			break
+		}
+		group.Go(func() error {
+			result, err := searchOne(ctx, strings.TrimSpace(query), source, lookups)
+			out.Results[i] = result
+			return err
+		})
+	}
+	if err := group.Wait(); err != nil {
+		return BatchResult{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return BatchResult{}, err
+	}
+	return out, nil
+}
+
+// Stop at the first match or unavailable source for this query.
+func searchOne(ctx context.Context, query, source string, lookups Lookups) (Result, error) {
+	out := Result{Query: query, Candidates: []Candidate{}, Sources: map[string]string{}}
 	for _, step := range []struct {
 		key string
 		fn  Lookup
