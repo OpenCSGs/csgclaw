@@ -54,6 +54,7 @@ import { useOpenCSGAuthGuard, type OpenCSGAuthGuard } from "@/hooks/workspace/us
 import { emptyAuthStatus } from "@/models/auth";
 import { createTeamRequest, deleteTeamRequest, fetchTeams, updateTeamRequest } from "@/api/tasks";
 import { useAgentController } from "./useAgentController";
+import { creationDraftKey } from "./creationDrafts";
 import type { UseAgentControllerArgs } from "@/hooks/workspace/types";
 import { WorkspacePaneTypes } from "@/models/routing";
 import type { WorkspacePane } from "@/models/routing";
@@ -301,6 +302,7 @@ function useAgentControllerHarness(
 
   const controller = useAgentController({
     activeConversationId: "",
+    activePathname: "/agents",
     activePane: options.activePane ?? { type: WorkspacePaneTypes.agent, id: "u-manager" },
     agents,
     agentsLoaded: true,
@@ -1958,6 +1960,202 @@ describe("useAgentController", () => {
         name: "测试工程师",
       }),
     );
+  });
+
+  it("restores agent form fields and selected resources while keeping secrets out of the draft", async () => {
+    const userID = "agent-draft-user";
+    const key = creationDraftKey(userID, "agent");
+    const { result } = renderHook(
+      () => useAgentControllerHarness({ data: { current_user_id: userID, users: [], rooms: [] } }).controller,
+      { wrapper: createWrapper() },
+    );
+    try {
+      await act(async () => result.current.openCreateAgentModal());
+      const form = result.current.agentProfileModalProps!;
+      act(() => {
+        form.onAgentDraftChange({
+          ...form.agentDraft,
+          name: "Release assistant",
+          instructions: "Review each change.",
+          image_generation: { provider_id: "media", model_id: "image-model" },
+          video_generation: { provider_id: "media", model_id: "video-model" },
+          api_key: "test-api-key",
+          headersText: '{"Authorization":"test-authorization"}',
+          envRows: [{ key: "SERVICE_TOKEN", value: "test-env-token" }],
+          runtime_options: { local_workspace_dir: "/example/workspace", token: "test-runtime-token" },
+        });
+        form.onCreationResourcesChange({ skills: ["release-notes"], connectors: [], apps: [], knowledgeBases: [] });
+      });
+      act(() => {
+        expect(result.current.agentProfileModalProps?.draftExit?.content()).toEqual({
+          filled: true,
+          needsCredentials: true,
+        });
+        expect(result.current.agentProfileModalProps?.draftExit?.save()).toBe(true);
+        result.current.agentProfileModalProps?.onClose();
+      });
+      expect(localStorage.getItem(key)).not.toMatch(/test-(api|auth|env|runtime)/);
+
+      await act(async () => result.current.openCreateAgentModal());
+      expect(result.current.agentProfileModalProps?.agentDraft).toMatchObject({
+        name: "Release assistant",
+        instructions: "Review each change.",
+        image_generation: { provider_id: "media", model_id: "image-model" },
+        video_generation: { provider_id: "media", model_id: "video-model" },
+        envRows: [{ key: "SERVICE_TOKEN", value: "" }],
+        runtime_options: { local_workspace_dir: "/example/workspace" },
+      });
+      expect(result.current.agentProfileModalProps?.creationResources.skills).toEqual(["release-notes"]);
+
+      vi.mocked(createBotRequest).mockRejectedValueOnce(new Error("Creation failed"));
+      await act(async () => result.current.agentProfileModalProps?.onSave());
+      expect(result.current.agentProfileModalProps?.agentDraft.name).toBe("Release assistant");
+      expect(localStorage.getItem(key)).not.toBeNull();
+
+      await act(async () => result.current.agentProfileModalProps?.onSave());
+      expect(localStorage.getItem(key)).toBeNull();
+      expect(result.current.agentProfileModalProps).toBeNull();
+    } finally {
+      localStorage.removeItem(key);
+    }
+  });
+
+  it("clears the restored draft for the form being discarded", async () => {
+    const userID = "discard-draft-user";
+    const agentKey = creationDraftKey(userID, "agent");
+    const teamKey = creationDraftKey(userID, "team");
+    localStorage.setItem(agentKey, JSON.stringify({ fields: { name: "Saved agent" } }));
+    localStorage.setItem(teamKey, JSON.stringify({ title: "Saved team", description: "", memberIDs: [] }));
+    const { result } = renderHook(
+      () => useAgentControllerHarness({ data: { current_user_id: userID, users: [], rooms: [] } }).controller,
+      { wrapper: createWrapper() },
+    );
+
+    try {
+      await act(async () => result.current.openCreateAgentModal());
+      expect(result.current.agentProfileModalProps?.agentDraft.name).toBe("Saved agent");
+      act(() => {
+        expect(result.current.agentProfileModalProps?.draftExit?.discard()).toBe(true);
+        result.current.agentProfileModalProps?.onClose();
+      });
+      expect(localStorage.getItem(agentKey)).toBeNull();
+      expect(localStorage.getItem(teamKey)).not.toBeNull();
+      await act(async () => result.current.openCreateAgentModal());
+      expect(result.current.agentProfileModalProps?.agentDraft.name).toBe("");
+
+      act(() => result.current.openCreateTeamModal());
+      expect(result.current.createTeamModalProps?.teamTitle).toBe("Saved team");
+      act(() => {
+        expect(result.current.createTeamModalProps?.draftExit?.discard()).toBe(true);
+        result.current.createTeamModalProps?.onClose();
+      });
+      expect(localStorage.getItem(teamKey)).toBeNull();
+      act(() => result.current.openCreateTeamModal());
+      expect(result.current.createTeamModalProps?.teamTitle).toBe("");
+    } finally {
+      localStorage.removeItem(agentKey);
+      localStorage.removeItem(teamKey);
+    }
+  });
+
+  it("warns before unloading a conflicting creation draft and keeps the local edits", async () => {
+    const userID = "unload-draft-user";
+    const key = creationDraftKey(userID, "team");
+    const stored = JSON.stringify({ title: "Original", description: "", memberIDs: ["u-manager"] });
+    localStorage.setItem(key, stored);
+    const { result } = renderHook(
+      () => useAgentControllerHarness({ data: { current_user_id: userID, users: [], rooms: [] } }).controller,
+      { wrapper: createWrapper() },
+    );
+    const beforeUnload = () => {
+      const event = new Event("beforeunload", { cancelable: true });
+      act(() => {
+        window.dispatchEvent(event);
+      });
+      return event.defaultPrevented;
+    };
+
+    try {
+      act(() => result.current.openCreateTeamModal());
+      const newer = JSON.stringify({ title: "Newer", description: "", memberIDs: ["u-manager"] });
+      localStorage.setItem(key, newer);
+      expect(beforeUnload()).toBe(false);
+
+      act(() => result.current.createTeamModalProps?.onTeamTitleChange("Local edits"));
+      expect(beforeUnload()).toBe(true);
+      expect(result.current.createTeamModalProps?.submitError).toBe("creationDraftConflict");
+      expect(result.current.createTeamModalProps?.teamTitle).toBe("Local edits");
+      expect(localStorage.getItem(key)).toBe(newer);
+    } finally {
+      localStorage.removeItem(key);
+    }
+  });
+
+  it("attempts the draft write before unloading so a quota failure warns while the form is open", () => {
+    const userID = "quota-unload-user";
+    const key = creationDraftKey(userID, "team");
+    const { result } = renderHook(
+      () => useAgentControllerHarness({ data: { current_user_id: userID, users: [], rooms: [] } }).controller,
+      { wrapper: createWrapper() },
+    );
+    act(() => result.current.openCreateTeamModal());
+    act(() => result.current.createTeamModalProps?.onTeamTitleChange("Local edits"));
+    const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => {
+      throw new DOMException("Storage quota exhausted", "QuotaExceededError");
+    });
+
+    try {
+      const attemptUnload = () => {
+        const event = new Event("beforeunload", { cancelable: true });
+        act(() => {
+          window.dispatchEvent(event);
+        });
+        return event.defaultPrevented;
+      };
+
+      expect(attemptUnload()).toBe(true);
+      expect(result.current.createTeamModalProps?.submitError).toBe("creationDraftSaveFailed");
+      expect(result.current.createTeamModalProps?.teamTitle).toBe("Local edits");
+      expect(localStorage.getItem(key)).toBeNull();
+
+      expect(attemptUnload()).toBe(false);
+      expect(JSON.parse(localStorage.getItem(key) ?? "null")).toMatchObject({ title: "Local edits" });
+      act(() => {
+        window.dispatchEvent(new Event("pagehide"));
+      });
+      expect(setItem.mock.calls.filter(([storedKey]) => storedKey === key)).toHaveLength(2);
+    } finally {
+      setItem.mockRestore();
+      localStorage.removeItem(key);
+    }
+  });
+
+  it("does not save a draft when opening an agent form only hydrates its defaults", async () => {
+    const userID = "agent-defaults-user";
+    const key = creationDraftKey(userID, "agent");
+    const { result } = renderHook(
+      () => useAgentControllerHarness({ data: { current_user_id: userID, users: [], rooms: [] } }).controller,
+      { wrapper: createWrapper() },
+    );
+    try {
+      await act(async () => result.current.openCreateAgentModal());
+      const modal = result.current.agentProfileModalProps!;
+      act(() => {
+        modal.onAgentDraftChange({
+          ...modal.agentDraft,
+          name: "  ",
+          runtime_options: { local_workspace_dir: "" },
+        });
+      });
+      expect(result.current.agentProfileModalProps?.draftExit?.content()).toEqual({
+        filled: false,
+        needsCredentials: false,
+      });
+      expect(result.current.agentProfileModalProps?.draftExit?.save()).toBe(true);
+      expect(localStorage.getItem(key)).toBeNull();
+    } finally {
+      localStorage.removeItem(key);
+    }
   });
 
   it("refreshes bootstrap config in the worker create modal", async () => {

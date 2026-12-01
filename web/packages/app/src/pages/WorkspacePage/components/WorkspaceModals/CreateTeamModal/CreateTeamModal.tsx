@@ -14,9 +14,9 @@ import {
   TextInput,
   TextArea,
 } from "@/components/ui";
-import { useId, useRef, useState } from "react";
+import { useId, useRef } from "react";
 import { CreationExitDialog } from "../CreationExitDialog";
-import { useCreationExit } from "../useCreationExit";
+import { useCreationExit, type CreationDraftExit } from "../useCreationExit";
 import styles from "./CreateTeamModal.module.css";
 import { toggleSelection } from "@/shared/lib/collections";
 import type { AgentLike } from "@/models/agents";
@@ -37,6 +37,7 @@ type CreateTeamModalProps = {
   submitError: string;
   teamActionBusy: boolean;
   onClose: () => void;
+  draftExit?: CreationDraftExit;
   onCreate: () => Promise<void>;
 };
 
@@ -54,22 +55,13 @@ export function CreateTeamModal({
   submitError,
   teamActionBusy,
   onClose,
+  draftExit,
   onCreate,
 }: CreateTeamModalProps) {
   const membersLabelId = useId();
   const nameInputRef = useRef<HTMLInputElement>(null);
   const editing = mode === "edit";
-  const [initial] = useState(() => ({
-    title: teamTitle.trim(),
-    description: teamDescription.trim(),
-    members: new Set(teamMemberIDs),
-  }));
-  const membersChanged =
-    teamMemberIDs.length !== initial.members.size || teamMemberIDs.some((id) => !initial.members.has(id));
-  const dirty =
-    !editing &&
-    (teamTitle.trim() !== initial.title || teamDescription.trim() !== initial.description || membersChanged);
-  const creationExit = useCreationExit(dirty, teamActionBusy);
+  const creationExit = useCreationExit(teamActionBusy, draftExit);
   const close = () => creationExit.requestExit(onClose);
   const candidateIDs = candidates.map((item) => item.id).filter((id): id is string => Boolean(id));
   const selectableCandidateIDs = candidateIDs.filter((id) => !lockedTeamMemberIDs.includes(id));
@@ -200,7 +192,7 @@ export function CreateTeamModal({
           </Button>
         </DialogFooter>
       </DialogContent>
-      <CreationExitDialog kind="team" t={t} {...creationExit.confirmation} />
+      <CreationExitDialog t={t} {...creationExit.confirmation} />
     </DialogRoot>
   );
 }

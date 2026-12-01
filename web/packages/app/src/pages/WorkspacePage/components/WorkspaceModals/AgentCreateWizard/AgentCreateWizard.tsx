@@ -35,7 +35,8 @@ type Props = {
   onClose: () => void;
   onCloseAutoFocus?: (event: Event) => void;
   onFocusCapture?: FocusEventHandler<HTMLDivElement>;
-  onResourcesDirtyChange?: (dirty: boolean) => void;
+  creationResources?: AgentCreationResources;
+  onResourcesChange?: (resources: AgentCreationResources) => void;
   onSave: (resources: AgentCreationResources) => void | Promise<void>;
   t: TranslateFn;
 };
@@ -55,7 +56,8 @@ export function AgentCreateWizard({
   onClose,
   onCloseAutoFocus,
   onFocusCapture,
-  onResourcesDirtyChange,
+  creationResources,
+  onResourcesChange,
   onSave,
   t,
 }: Props) {
@@ -74,12 +76,13 @@ export function AgentCreateWizard({
     if (panelRef.current) panelRef.current.scrollTop = 0;
   };
   const resourceQueries = useAgentCreationResourceQueries(authenticated);
-  const [resources, setResources] = useState<AgentCreationResources>({
+  const [localResources, setLocalResources] = useState<AgentCreationResources>({
     skills: [],
     connectors: [],
     apps: [],
     knowledgeBases: [],
   });
+  const resources = creationResources ?? localResources;
   const steps = [
     { label: t("agentProfileTab"), count: 0 },
     { label: t("agentInstructions"), count: instructions.trim() ? 1 : 0 },
@@ -164,8 +167,8 @@ export function AgentCreateWizard({
                   queries={resourceQueries}
                   value={resources}
                   onChange={(next) => {
-                    setResources(next);
-                    onResourcesDirtyChange?.(Object.values(next).some((items) => items.length > 0));
+                    if (onResourcesChange) onResourcesChange(next);
+                    else setLocalResources(next);
                   }}
                   authenticated={authenticated}
                   onRequireAuth={onRequireAuth}

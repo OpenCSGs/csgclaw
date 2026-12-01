@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRelayPublication } from "./useRelayPublication";
 import { useAgentResourceLists } from "./useAgentResourceLists";
@@ -143,6 +143,20 @@ import type { IMConversation, IMUser } from "@/models/conversations";
 import type { UseAgentControllerArgs } from "./types";
 import { useProfileModelOptions } from "./useProfileModelOptions";
 import { useGlobalNotice } from "@/components/ui";
+import {
+  agentCreationDraft,
+  applyAgentCreationDraft,
+  creationDraftKey,
+  discardCreationDraft,
+  emptyAgentCreationResources,
+  parseAgentCreationDraft,
+  parseTeamCreationDraft,
+  readCreationDraft,
+  saveCreationDraft,
+  teamCreationDraft,
+  type CreationDraftSaveResult,
+  type CreationDraftSession,
+} from "./creationDrafts";
 
 const SANDBOX_RUNTIME_REFRESH_INTERVAL_MS = 3000;
 
@@ -405,6 +419,7 @@ export function agentSelectionAfterDelete(
 export function useAgentController({
   activeConversationId,
   activePane,
+  activePathname,
   agents,
   agentsLoaded,
   agentsQuery,
@@ -467,6 +482,8 @@ export function useAgentController({
   const [agentCreateMode, setAgentCreateMode] = useState<AgentCreateMode>("custom");
   const [editingAgent, setEditingAgent] = useState<AgentLike | null>(null);
   const [agentDraft, setAgentDraft] = useState<AgentDraft | null>(null);
+  const agentCreationRef = useRef<(CreationDraftSession & { baseline: AgentDraft }) | null>(null);
+  const [creationResources, setCreationResources] = useState(emptyAgentCreationResources);
   const [agentModalBootstrapConfig, setAgentModalBootstrapConfig] = useState<RuntimeBootstrapConfig | null>(null);
   const [agentBusy, setAgentBusy] = useState(false);
   const [agentError, setAgentError] = useState("");
@@ -515,7 +532,7 @@ export function useAgentController({
   const agentPageNoticeTimersRef = useRef<Record<string, number>>({});
   const agentPageDraftLoadSeqRef = useRef(0);
   const agentPageDraftRequestRef = useRef(0);
-  const agentPageNavigationConfirmedRef = useRef(false);
+  const handledBlockedNavigationRef = useRef(false);
   const [feishuPendingRegistrations, setFeishuPendingRegistrations] = useState<
     Record<string, FeishuPendingRegistration>
   >(() => loadFeishuPendingRegistrations());
@@ -528,6 +545,7 @@ export function useAgentController({
   const [createTeamTitle, setCreateTeamTitle] = useState("");
   const [createTeamDescription, setCreateTeamDescription] = useState("");
   const [createTeamMemberIDs, setCreateTeamMemberIDs] = useState<string[]>([]);
+  const teamCreationRef = useRef<(CreationDraftSession & { defaultMemberID: string }) | null>(null);
   const claimAgentAction = useCallback((agentID: string, busyKey: string, visible = true): boolean => {
     const normalizedAgentID = String(agentID || "").trim();
     const normalizedBusyKey = String(busyKey || "").trim();
@@ -571,11 +589,15 @@ export function useAgentController({
   const agentPageHasUnsavedChanges = Boolean(
     agentPageDraft && agentPageSavedDraft && JSON.stringify(agentPageDraft) !== JSON.stringify(agentPageSavedDraft),
   );
-  const agentPageNavigationBlocker = useBlocker(
-    ({ currentLocation, nextLocation }) =>
-      (agentPageHasUnsavedChanges || Boolean(dirtyDescriptionAgentID)) &&
-      currentLocation.pathname !== nextLocation.pathname,
-  );
+  const workspaceNavigationBlocker = useBlocker(({ currentLocation, nextLocation }) => {
+    const pathnameChanged = currentLocation.pathname !== nextLocation.pathname;
+    if (pathnameChanged && (agentPageHasUnsavedChanges || dirtyDescriptionAgentID)) return true;
+    if (!agentCreationRef.current && !teamCreationRef.current) return false;
+    if (pathnameChanged) return true;
+    const currentSearch = new URLSearchParams(currentLocation.search);
+    const nextSearch = new URLSearchParams(nextLocation.search);
+    return ["tab", "template"].some((key) => currentSearch.get(key) !== nextSearch.get(key));
+  });
   const managerCodexRuntimeUnavailable = bootstrapConfig?.manager_runtime?.installed === false;
   const managerAgentRuntimeUnavailable = isAgentRuntimeUnavailable(managerProfile);
   const managerRuntimeUnavailable = managerCodexRuntimeUnavailable || managerAgentRuntimeUnavailable;
@@ -1135,36 +1157,88 @@ export function useAgentController({
     }
   }, [agents, agentsLoaded, activePane, selectComputer]);
 
+  const leaveCreationForNavigation = useEffectEvent(() => {
+    if ((agentCreationRef.current && agentBusy) || (teamCreationRef.current && teamActionBusy)) return false;
+    const agentSave = saveAgentCreationDraft();
+    const saved = agentSave === true ? saveTeamCreationDraft() : agentSave;
+    if (saved !== true) {
+      const message = t(saved);
+      if (agentCreationRef.current) setAgentError(message);
+      if (teamCreationRef.current) setTeamActionError(message);
+      return false;
+    }
+    if (agentCreationRef.current) closeAgentModal();
+    if (teamCreationRef.current) closeCreateTeamModal();
+    return true;
+  });
+
   useEffect(() => {
-    if (agentPageNavigationBlocker.state !== "blocked") {
-      agentPageNavigationConfirmedRef.current = false;
+    if (workspaceNavigationBlocker.state !== "blocked") {
+      handledBlockedNavigationRef.current = false;
       return;
     }
-    if (agentPageNavigationConfirmedRef.current) {
+    if (handledBlockedNavigationRef.current) {
       return;
     }
-    agentPageNavigationConfirmedRef.current = true;
-    if (confirmWithFocusRecovery(t("agentUnsavedChangesWarning"))) {
+    handledBlockedNavigationRef.current = true;
+    const leavingAgentPage =
+      (agentPageHasUnsavedChanges || Boolean(dirtyDescriptionAgentID)) &&
+      workspaceNavigationBlocker.location?.pathname !== activePathname;
+    if (
+      (leavingAgentPage && !confirmWithFocusRecovery(t("agentUnsavedChangesWarning"))) ||
+      !leaveCreationForNavigation()
+    ) {
+      workspaceNavigationBlocker.reset();
+      return;
+    }
+    if (leavingAgentPage) {
       setAgentPageDraft(agentPageSavedDraft);
       setDirtyDescriptionAgentID("");
       setAgentPageSaveError("");
-      agentPageNavigationBlocker.proceed();
-    } else {
-      agentPageNavigationBlocker.reset();
     }
-  }, [agentPageNavigationBlocker, agentPageSavedDraft, t]);
+    workspaceNavigationBlocker.proceed();
+  }, [
+    workspaceNavigationBlocker,
+    agentPageHasUnsavedChanges,
+    agentPageSavedDraft,
+    dirtyDescriptionAgentID,
+    activePathname,
+    t,
+  ]);
+
+  const saveCreationOnPageHide = useEffectEvent(() => {
+    if (!agentBusy) saveAgentCreationDraft();
+    if (!teamActionBusy) saveTeamCreationDraft();
+  });
 
   useEffect(() => {
-    if (!agentPageHasUnsavedChanges && !dirtyDescriptionAgentID) {
-      return undefined;
-    }
+    const onPageHide = () => saveCreationOnPageHide();
+    window.addEventListener("pagehide", onPageHide);
+    return () => window.removeEventListener("pagehide", onPageHide);
+  }, []);
+
+  const saveCreationDraftsBeforeUnload = useEffectEvent(() => {
+    const agentSave = agentBusy ? true : saveAgentCreationDraft();
+    const teamSave = teamActionBusy ? true : saveTeamCreationDraft();
+    if (agentSave !== true) setAgentError(t(agentSave));
+    if (teamSave !== true) setTeamActionError(t(teamSave));
+    return agentSave === true && teamSave === true;
+  });
+
+  const creationFormOpen = (showAgentModal && agentModalMode === "create") || (showCreateTeamModal && !editingTeam);
+  const agentPageNeedsUnloadWarning = agentPageHasUnsavedChanges || Boolean(dirtyDescriptionAgentID);
+
+  useEffect(() => {
+    if (!creationFormOpen && !agentPageNeedsUnloadWarning) return;
     function handleBeforeUnload(event: BeforeUnloadEvent) {
+      const creationDraftsSaved = !creationFormOpen || saveCreationDraftsBeforeUnload();
+      if (creationDraftsSaved && !agentPageNeedsUnloadWarning) return;
       event.preventDefault();
       event.returnValue = "";
     }
     window.addEventListener("beforeunload", handleBeforeUnload);
     return () => window.removeEventListener("beforeunload", handleBeforeUnload);
-  }, [agentPageHasUnsavedChanges, dirtyDescriptionAgentID]);
+  }, [creationFormOpen, agentPageNeedsUnloadWarning]);
 
   useEffect(() => {
     setAgentSkillAddError("");
@@ -1414,7 +1488,54 @@ export function useAgentController({
     await queryClient.invalidateQueries({ queryKey: workspaceQueryKeys.agentSkills(id) });
   }
 
+  function agentCreationDraftContent() {
+    const session = agentCreationRef.current;
+    if (!session || !agentDraft) return { draft: null, needsCredentials: false };
+    const { baseline } = session;
+    const draft = agentCreationDraft(agentDraft, baseline, creationResources);
+    const baselineEnv = new Map(baseline.envRows.map(({ key, value }) => [key, value]));
+    const needsCredentials =
+      Boolean(agentDraft.api_key && agentDraft.api_key !== baseline.api_key) ||
+      Boolean(
+        agentDraft.notifier_remote_token && agentDraft.notifier_remote_token !== baseline.notifier_remote_token,
+      ) ||
+      Boolean(
+        agentDraft.notifier_webhook_token && agentDraft.notifier_webhook_token !== baseline.notifier_webhook_token,
+      ) ||
+      (agentDraft.notifier_remote_url !== baseline.notifier_remote_url &&
+        /[@?#]/.test(agentDraft.notifier_remote_url ?? "")) ||
+      agentDraft.envRows.some(({ key, value }) => Boolean(value && value !== baselineEnv.get(key)));
+    return { draft, needsCredentials };
+  }
+
+  function saveAgentCreationDraft(): CreationDraftSaveResult {
+    const session = agentCreationRef.current;
+    if (!session || !agentDraft) return true;
+    return saveCreationDraft(session, agentCreationDraft(agentDraft, session.baseline, creationResources));
+  }
+
+  function startAgentCreation(key: string, baseline: AgentDraft) {
+    const stored = readCreationDraft(key);
+    const { fields, resources } = parseAgentCreationDraft(stored);
+    setCreationResources(resources);
+    const draft = applyAgentCreationDraft(baseline, fields);
+    agentCreationRef.current = { key, baseline, stored, savedContent: agentCreationDraft(draft, baseline, resources) };
+    setAgentDraft(draft);
+    return { draft, fields, resources };
+  }
+
+  function discardAgentCreationDraft(): boolean {
+    const session = agentCreationRef.current;
+    return !session || discardCreationDraft(session);
+  }
+
+  function clearAgentCreationDraft(): void {
+    discardAgentCreationDraft();
+    agentCreationRef.current = null;
+  }
+
   function closeAgentModal(): void {
+    agentCreationRef.current = null;
     agentModalRequestRef.current += 1;
     setAgentInitializing(false);
     setShowAgentModal(false);
@@ -1440,7 +1561,7 @@ export function useAgentController({
         bot_type: BOT_TYPE_NOTIFICATION,
       }),
     );
-    setAgentDraft(draft);
+    startAgentCreation(creationDraftKey(data?.current_user_id, "notification"), draft);
     setShowAgentModal(true);
   }
 
@@ -1478,7 +1599,11 @@ export function useAgentController({
       managerAgent?.image || "",
     );
     setAgentModalBootstrapConfig(bootstrapConfig);
-    setAgentDraft(initialDraft);
+    const {
+      draft: restoredInitialDraft,
+      fields: restoredFields,
+      resources: restoredResources,
+    } = startAgentCreation(creationDraftKey(data?.current_user_id, "agent", selectedTemplate?.id || ""), initialDraft);
     setAgentInitializing(true);
     // Template forms depend on refreshed runtime and model configuration. Open
     // them only after hydration so the provisional layout never becomes visible.
@@ -1516,12 +1641,20 @@ export function useAgentController({
         effectiveBootstrapConfig,
         managerAgent?.image || "",
       );
+      const restoredReadyDraft = applyAgentCreationDraft(readyDraft, restoredFields);
+      const session = agentCreationRef.current;
+      if (session) {
+        session.baseline = readyDraft;
+        session.savedContent = agentCreationDraft(restoredReadyDraft, readyDraft, restoredResources);
+      }
       setAgentDraft((current) => {
         if (!current || agentModalRequestRef.current !== requestID) return current;
         const next = { ...current };
         // Hydrate only untouched fields while the user fills the already-open form.
-        for (const key of Object.keys(readyDraft) as (keyof AgentDraft)[]) {
-          if (Object.is(current[key], initialDraft[key])) Object.assign(next, { [key]: readyDraft[key] });
+        for (const key of Object.keys(restoredReadyDraft) as (keyof AgentDraft)[]) {
+          if (Object.is(current[key], restoredInitialDraft[key])) {
+            Object.assign(next, { [key]: restoredReadyDraft[key] });
+          }
         }
         return next;
       });
@@ -1563,15 +1696,47 @@ export function useAgentController({
   }
 
   function openCreateTeamModal(): void {
+    const key = creationDraftKey(data?.current_user_id, "team");
+    const stored = readCreationDraft(key);
+    const draft = parseTeamCreationDraft(stored);
+    const title = draft?.title ?? "";
+    const description = draft?.description ?? "";
+    const availableMembers = (draft?.memberIDs ?? [])
+      .map((id) => matchingTeamCandidateID(id, createTeamCandidateIDs))
+      .filter((id) => !agentsLoaded || createTeamCandidateIDs.includes(id));
+    const memberIDs = [...new Set([managerTeamMemberID, ...availableMembers].filter(Boolean))];
+    teamCreationRef.current = {
+      key,
+      stored,
+      defaultMemberID: managerTeamMemberID,
+      savedContent: teamCreationDraft(title, description, memberIDs, managerTeamMemberID),
+    };
     setEditingTeam(null);
-    setCreateTeamTitle("");
-    setCreateTeamDescription("");
-    setCreateTeamMemberIDs(managerTeamMemberID ? [managerTeamMemberID] : []);
+    setCreateTeamTitle(title);
+    setCreateTeamDescription(description);
+    setCreateTeamMemberIDs(memberIDs);
     setTeamActionError("");
     setShowCreateTeamModal(true);
   }
 
+  function teamCreationDraftContent() {
+    const session = teamCreationRef.current;
+    if (!session) return null;
+    return teamCreationDraft(createTeamTitle, createTeamDescription, createTeamMemberIDs, session.defaultMemberID);
+  }
+
+  function saveTeamCreationDraft(): CreationDraftSaveResult {
+    const session = teamCreationRef.current;
+    return session ? saveCreationDraft(session, teamCreationDraftContent()) : true;
+  }
+
+  function discardTeamCreationDraft(): boolean {
+    const session = teamCreationRef.current;
+    return !session || discardCreationDraft(session);
+  }
+
   function closeCreateTeamModal(): void {
+    teamCreationRef.current = null;
     setShowCreateTeamModal(false);
     setEditingTeam(null);
     setTeamActionError("");
@@ -1581,6 +1746,7 @@ export function useAgentController({
     if (!item?.id) {
       return;
     }
+    teamCreationRef.current = null;
     setEditingTeam(item);
     setCreateTeamTitle(displayTeam(item));
     setCreateTeamDescription(item.description || "");
@@ -1590,6 +1756,7 @@ export function useAgentController({
   }
 
   async function openEditAgentModal(item: AgentLike): Promise<void> {
+    agentCreationRef.current = null;
     agentModalRequestRef.current += 1;
     setAgentInitializing(false);
     setAgentModalMode("edit");
@@ -2121,6 +2288,7 @@ export function useAgentController({
         const saved = await (isCreate
           ? createNotificationBotRequest(payload)
           : patchNotificationBotRequest(editingAgentID, payload));
+        if (isCreate) clearAgentCreationDraft();
         const avatarOwner = saved?.user_id || saved?.participants?.length ? saved : editingAgent || saved;
         await saveLinkedAgentUserAvatar(avatarOwner, agentDraft.avatar);
         await refreshAgents();
@@ -2213,6 +2381,7 @@ export function useAgentController({
             ...(payload.runtime_options !== undefined ? { runtime_options: payload.runtime_options } : {}),
             ...(payload.mcpServers !== undefined ? { mcpServers: payload.mcpServers } : {}),
           });
+      if (isCreate) clearAgentCreationDraft();
       let finalSaved = saved;
       const creationWarnings: string[] = [];
       if (isCreate && resources && saved.id) {
@@ -2698,8 +2867,9 @@ export function useAgentController({
       description: createTeamDescription.trim(),
       lead_agent_id: MANAGER_AGENT_ID,
       member_agent_ids: createTeamMemberIDs,
-    });
+    }).catch(() => undefined);
     if (created) {
+      discardTeamCreationDraft();
       closeCreateTeamModal();
       navigatePane({ type: WorkspacePaneTypes.team, id: created.id }, rooms);
     }
@@ -3164,6 +3334,19 @@ export function useAgentController({
             agentCreateMode,
             agentInitializing,
             creationWizard: true,
+            creationResources,
+            onCreationResourcesChange: setCreationResources,
+            draftExit:
+              agentModalMode === "create"
+                ? {
+                    content: () => {
+                      const { draft, needsCredentials } = agentCreationDraftContent();
+                      return { filled: Boolean(draft) || needsCredentials, needsCredentials };
+                    },
+                    save: saveAgentCreationDraft,
+                    discard: discardAgentCreationDraft,
+                  }
+                : undefined,
             openCSGAuthenticated,
             onAgentCreateBotKindChange: setAgentCreateBotKind,
             editingAgent,
@@ -3215,6 +3398,13 @@ export function useAgentController({
           submitError: teamActionError,
           teamActionBusy,
           onClose: closeCreateTeamModal,
+          draftExit: editingTeam
+            ? undefined
+            : {
+                content: () => ({ filled: Boolean(teamCreationDraftContent()) }),
+                save: saveTeamCreationDraft,
+                discard: discardTeamCreationDraft,
+              },
           onCreate: editingTeam ? saveTeamMembers : createTeam,
         }
       : null,

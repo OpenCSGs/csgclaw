@@ -280,6 +280,7 @@ export function useWorkspaceController(): WorkspaceController {
   const agent = useAgentController({
     workingParticipantsForRoom: participantWork.workingParticipantsForRoom,
     redirectToIncompleteManagerProfile: false,
+    activePathname: location.pathname,
     activeConversationId,
     activePane,
     agents,

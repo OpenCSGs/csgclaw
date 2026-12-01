@@ -159,8 +159,10 @@ describe("AgentProfileModal", () => {
     expect(screen.getByRole("dialog", { name: "createAgentTitle" })).toBeInTheDocument();
   });
 
-  it("preserves the active wizard step and form fields until discard is confirmed", async () => {
+  it("preserves the active wizard step and focus when saving the draft fails", async () => {
     const user = userEvent.setup();
+    const saveDraft = vi.fn(() => "creationDraftSaveFailed" as const);
+    const discardDraft = vi.fn(() => true);
     function Harness() {
       const [draft, setDraft] = useState<AgentDraft | null>(null);
       return (
@@ -178,6 +180,11 @@ describe("AgentProfileModal", () => {
               onAgentModelsReset={vi.fn()}
               onAgentCreateBotKindChange={vi.fn()}
               onClose={() => setDraft(null)}
+              draftExit={{
+                content: () => ({ filled: Boolean(draft.instructions) }),
+                save: saveDraft,
+                discard: discardDraft,
+              }}
               onSave={vi.fn()}
             />
           )}
@@ -195,8 +202,12 @@ describe("AgentProfileModal", () => {
     await user.keyboard("{Escape}");
 
     const confirmation = screen.getByRole("alertdialog", { name: "creationExitTitle" });
-    const continueCreating = within(confirmation).getByRole("button", { name: "creationExitContinue" });
-    await waitFor(() => expect(continueCreating).toHaveFocus());
+    const save = within(confirmation).getByRole("button", { name: "creationExitSave" });
+    await waitFor(() => expect(save).toHaveFocus());
+    expect(saveDraft).not.toHaveBeenCalled();
+    await user.click(save);
+    expect(within(confirmation).getByRole("alert")).toHaveTextContent("creationDraftSaveFailed");
+    expect(saveDraft).toHaveBeenCalledOnce();
     await user.keyboard("{Escape}");
     await waitFor(() => expect(instructions).toHaveFocus());
     expect(instructions).toHaveValue("Review the changes");
@@ -208,7 +219,16 @@ describe("AgentProfileModal", () => {
     await waitFor(() => expect(instructions).toHaveFocus());
 
     await user.click(screen.getByRole("button", { name: "cancel" }));
-    await user.click(screen.getByRole("button", { name: "creationExitDiscard" }));
+    const discard = screen.getByRole("button", { name: "creationExitDiscard" });
+    expect(discard.className).toContain("btn-outline-danger");
+    discardDraft.mockReturnValueOnce(false);
+    await user.click(discard);
+    expect(screen.getByRole("alert")).toHaveTextContent("creationDraftDiscardFailed");
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+
+    await user.click(discard);
+    expect(discardDraft).toHaveBeenCalledTimes(2);
+    expect(saveDraft).toHaveBeenCalledOnce();
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     await waitFor(() => expect(opener).toHaveFocus());
@@ -1236,51 +1256,6 @@ describe("AgentProfileModal", () => {
     expect(screen.getByRole("option", { name: /MiniMax-M2.5/ })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: /Qwen3-235B/ })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: /gpt-5-high/ })).toBeInTheDocument();
-  });
-
-  it("only prompts for a workspace directory that differs from the saved default", async () => {
-    const user = userEvent.setup();
-    const onClose = vi.fn();
-    function Harness() {
-      const [draft, setDraft] = useState<AgentDraft | null>(agentToDraft(worker));
-      return draft ? (
-        <AgentProfileModal
-          t={t}
-          locale="en"
-          agentModalMode="create"
-          agentCreateBotKind="worker"
-          agentDraft={draft}
-          bootstrapConfig={{
-            runtime_option_schemas: {
-              codex: [
-                { key: "local_workspace_dir", path: "local_workspace_dir", label: "Workspace", type: "directory" },
-              ],
-            },
-          }}
-          onAgentDraftChange={setDraft}
-          onAgentModelsReset={vi.fn()}
-          onAgentCreateBotKindChange={vi.fn()}
-          onClose={onClose}
-          onSave={vi.fn()}
-        />
-      ) : null;
-    }
-    render(<Harness />);
-    const directory = screen.getByPlaceholderText("/path/to/workspace");
-    const cancel = screen.getByRole("button", { name: "cancel" });
-    await user.click(screen.getByRole("button", { name: "Clear" }));
-    await user.click(cancel);
-    expect(onClose).toHaveBeenCalledOnce();
-    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
-
-    await user.type(directory, "/tmp/workspace");
-    await user.click(cancel);
-    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "creationExitContinue" }));
-    await user.clear(directory);
-    await user.click(cancel);
-    expect(onClose).toHaveBeenCalledTimes(2);
-    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
 
   it("allows choosing a directory runtime option path", async () => {

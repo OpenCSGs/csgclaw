@@ -117,9 +117,11 @@ describe("CreateTeamModal", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
-  it("confirms a member-only change and recognizes the original selection after reverting", async () => {
+  it("asks before saving selected members and skips confirmation for default members", async () => {
     const user = userEvent.setup();
     const onClose = vi.fn();
+    const saveDraft = vi.fn(() => true as const);
+    const discardDraft = vi.fn(() => true);
     function Harness() {
       const [members, setMembers] = useState(["manager"]);
       return (
@@ -139,6 +141,7 @@ describe("CreateTeamModal", () => {
           submitError=""
           teamActionBusy={false}
           onClose={onClose}
+          draftExit={{ content: () => ({ filled: members.length > 1 }), save: saveDraft, discard: discardDraft }}
           onCreate={vi.fn()}
         />
       );
@@ -150,7 +153,8 @@ describe("CreateTeamModal", () => {
     await user.click(description);
     description.blur();
     await user.click(document.querySelector(".csg-dialog-overlay")!);
-    expect(screen.getByRole("alertdialog")).toHaveAccessibleDescription("teamCreationExitDescription");
+    expect(screen.getByRole("alertdialog")).toHaveAccessibleDescription("creationExitDescription");
+    expect(saveDraft).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "creationExitContinue" }));
     await waitFor(() => expect(description).toHaveFocus());
@@ -159,6 +163,14 @@ describe("CreateTeamModal", () => {
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     expect(onClose).toHaveBeenCalledOnce();
+    expect(saveDraft).not.toHaveBeenCalled();
+    expect(discardDraft).toHaveBeenCalledOnce();
+
+    await user.click(screen.getByRole("checkbox", { name: /Worker/ }));
+    await user.click(screen.getByRole("button", { name: "cancel" }));
+    await user.click(screen.getByRole("button", { name: "creationExitSave" }));
+    expect(saveDraft).toHaveBeenCalledOnce();
+    expect(onClose).toHaveBeenCalledTimes(2);
   });
 
   it("keeps locked team members selected when toggling all members", () => {
