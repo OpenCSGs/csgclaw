@@ -1,6 +1,7 @@
 import { lazy, Suspense } from "react";
 import type { ComponentType, ReactElement } from "react";
 import { createHashRouter, RouterProvider, Navigate, useLocation } from "react-router-dom";
+import { DesktopStartupReady } from "@/bootstrap/DesktopStartupReady";
 import { settingsDialogSearch } from "@/models/workspaceDialogs";
 import type { RouteObject } from "react-router-dom";
 import { WorkspacePage } from "@/pages/WorkspacePage/WorkspacePage";
@@ -53,6 +54,7 @@ function routeElement(Page: ComponentType): ReactElement {
   return (
     <Suspense fallback={null}>
       <Page />
+      <DesktopStartupReady />
     </Suspense>
   );
 }

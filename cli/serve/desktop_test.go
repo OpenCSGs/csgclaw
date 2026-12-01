@@ -1,9 +1,14 @@
 package serve
 
 import (
+	"bufio"
+	"context"
 	"net"
 	"reflect"
+	"strings"
 	"testing"
+
+	"csgclaw/internal/desktop"
 )
 
 func TestListenDesktopEndpointsSeparatesRendererAndSandboxBindings(t *testing.T) {
@@ -71,5 +76,25 @@ func TestDesktopServerAccessHostsRejectsUnrelatedRuntimeURLs(t *testing.T) {
 				t.Fatalf("desktopServerAccessHosts(%q) = %q, want empty", runtimeBaseURL, got)
 			}
 		})
+	}
+}
+
+func TestDesktopRendererReadyDoesNotStopControlChannel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ready := make(chan struct{})
+	input := strings.Join([]string{
+		`{"type":"` + desktop.MessageTypeRendererReady + `"}`,
+		`{"type":"` + desktop.MessageTypeRendererReady + `"}`,
+		`{"type":"` + desktop.MessageTypeShutdown + `"}`,
+	}, "\n")
+	monitorDesktopControlChannel(ctx, cancel, bufio.NewReader(strings.NewReader(input)), ready)
+	select {
+	case <-ready:
+	default:
+		t.Fatal("renderer readiness was not signaled")
+	}
+	if ctx.Err() != context.Canceled {
+		t.Fatal("shutdown control was ignored after renderer readiness")
 	}
 }

@@ -27,6 +27,7 @@ const DesktopIPC = {
   openOAuth: "csgclaw:desktop:open-oauth",
   restoreFocusAfterDialog: "csgclaw:desktop:restore-focus-after-dialog",
   restartSidecar: "csgclaw:desktop:restart-sidecar",
+  notifyRendererReady: "csgclaw:desktop:notify-renderer-ready",
   showWindow: "csgclaw:desktop:show-window",
   showTurnNotification: "csgclaw:desktop:show-turn-notification",
   turnNotificationClick: "csgclaw:desktop:turn-notification-click",
@@ -66,6 +67,7 @@ const bridge: DesktopBridge = Object.freeze({
   installDownloadedUpdate: () =>
     ipcRenderer.invoke(DesktopIPC.installDownloadedUpdate),
   restartSidecar: () => ipcRenderer.invoke(DesktopIPC.restartSidecar),
+  notifyRendererReady: () => ipcRenderer.invoke(DesktopIPC.notifyRendererReady),
   showWindow: () => ipcRenderer.invoke(DesktopIPC.showWindow),
   showTurnNotification: (input: DesktopTurnNotification) =>
     ipcRenderer.invoke(DesktopIPC.showTurnNotification, input),

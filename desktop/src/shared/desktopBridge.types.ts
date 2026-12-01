@@ -17,6 +17,7 @@ export const DesktopIPC = {
   openOAuth: "csgclaw:desktop:open-oauth",
   restoreFocusAfterDialog: "csgclaw:desktop:restore-focus-after-dialog",
   restartSidecar: "csgclaw:desktop:restart-sidecar",
+  notifyRendererReady: "csgclaw:desktop:notify-renderer-ready",
   showWindow: "csgclaw:desktop:show-window",
   showTurnNotification: "csgclaw:desktop:show-turn-notification",
   turnNotificationClick: "csgclaw:desktop:turn-notification-click",
@@ -89,6 +90,7 @@ export type DesktopBridge = {
   checkForUpdates(): Promise<DesktopUpdateStatus>;
   installDownloadedUpdate(): Promise<void>;
   restartSidecar(): Promise<void>;
+  notifyRendererReady(): Promise<void>;
   showWindow(): Promise<void>;
   showTurnNotification(input: DesktopTurnNotification): Promise<void>;
   onTurnNotificationClick(listener: (roomID: string) => void): () => void;

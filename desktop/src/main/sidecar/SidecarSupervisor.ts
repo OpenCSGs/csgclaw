@@ -116,6 +116,7 @@ export class SidecarSupervisor extends EventEmitter {
       protocol_version: DESKTOP_PROTOCOL_VERSION,
       instance_id: instanceID,
       session_token: sessionToken,
+      wait_for_renderer: true,
     };
     child.stdin.write(`${JSON.stringify(bootstrap)}\n`);
 
@@ -187,6 +188,12 @@ export class SidecarSupervisor extends EventEmitter {
         }
       });
     });
+  }
+
+  notifyRendererReady(): void {
+    if (this.stateValue === "ready" && this.child?.stdin.writable) {
+      this.child.stdin.write(`${JSON.stringify({ type: DesktopMessageType.rendererReady })}\n`);
+    }
   }
 
   async stop(reason = "app-quit"): Promise<void> {

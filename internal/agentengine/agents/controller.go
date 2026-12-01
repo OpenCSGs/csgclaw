@@ -208,6 +208,7 @@ type Controller struct {
 	lifecycle                     *lifecycle.Coordinator
 	startupProfileDetectOff       bool
 	deferManagerRuntimeStart      bool
+	deferBundledSkills            bool
 	connectorCapabilityKey        []byte
 	agentResourceCleanup          func(context.Context, string) error
 	memoryCleanup                 func(string) error
@@ -335,6 +336,14 @@ func WithDeferredManagerRuntimeStart() ControllerOption {
 			return fmt.Errorf("agent service is required")
 		}
 		s.deferManagerRuntimeStart = true
+		return nil
+	}
+}
+
+// WithDeferredBundledSkills leaves installation to the serving Controller.
+func WithDeferredBundledSkills() ControllerOption {
+	return func(s *Controller) error {
+		s.deferBundledSkills = true
 		return nil
 	}
 }
@@ -471,19 +480,23 @@ func validateCodexManagerRuntimeOverride(runtimeOverride string) error {
 }
 
 func (s *Controller) ensureCodexManager(ctx context.Context, forceRecreate bool) (_ Agent, err error) {
-	if err := skillbuiltin.SyncLocal(); err != nil {
-		slog.Warn("bundled skill catalog unavailable; continuing manager bootstrap", "error", err)
+	if !s.deferBundledSkills {
+		if err := skillbuiltin.SyncLocalContext(ctx); err != nil && ctx.Err() == nil {
+			slog.Warn("bundled skill catalog unavailable; continuing manager bootstrap", "error", err)
+		}
+		// Bootstrap can run before a Codex runtime adapter has been registered.
+		if _, runtimeErr := s.registry.Get(RuntimeKindCodex); runtimeErr == nil && ctx.Err() == nil {
+			root, err := s.agentSkillsRoot(ManagerUserID, RuntimeKindCodex)
+			if err != nil {
+				return Agent{}, err
+			}
+			if err := skillbuiltin.SyncContext(ctx, root); err != nil && ctx.Err() == nil {
+				slog.Warn("bundled manager skills unavailable; continuing bootstrap", "error", err)
+			}
+		}
 	}
-	// Bootstrap can run before a Codex runtime adapter has been registered.
-	// The local catalog is ready already; release workspace copies once available.
-	if _, runtimeErr := s.registry.Get(RuntimeKindCodex); runtimeErr == nil {
-		root, err := s.agentSkillsRoot(ManagerUserID, RuntimeKindCodex)
-		if err != nil {
-			return Agent{}, err
-		}
-		if err := skillbuiltin.Sync(root); err != nil {
-			slog.Warn("bundled manager skills unavailable; continuing bootstrap", "error", err)
-		}
+	if err := ctx.Err(); err != nil {
+		return Agent{}, err
 	}
 	managerDisplayName, managerDescription, managerInstructions, managerAvatar, managerCreatedAt := s.managerMetadata()
 	managerMCPServers := s.managerMCPServers()

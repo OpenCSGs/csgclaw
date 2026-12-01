@@ -16,6 +16,7 @@ import (
 	appbootstrap "csgclaw/internal/app"
 	"csgclaw/internal/config"
 	"csgclaw/internal/desktop"
+	internalonboard "csgclaw/internal/onboard"
 	"csgclaw/internal/server"
 )
 
@@ -68,7 +69,11 @@ func (desktopServeCmd) Run(parent context.Context, run *command.Context, args []
 
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
-	go monitorDesktopControlChannel(ctx, cancel, reader)
+	var rendererReady chan struct{}
+	if bootstrap.WaitForRenderer {
+		rendererReady = make(chan struct{})
+	}
+	go monitorDesktopControlChannel(ctx, cancel, reader, rendererReady)
 
 	configPath := strings.TrimSpace(*configPathFlag)
 	if configPath == "" {
@@ -79,7 +84,9 @@ func (desktopServeCmd) Run(parent context.Context, run *command.Context, args []
 	}
 	// Bootstrap only local state before the renderer can connect. The serving
 	// manager still detects providers after the listeners are ready.
-	if err := ensureServeBootstrapState(ctx, configPath, true); err != nil {
+	if err := ensureServeBootstrapState(ctx, internalonboard.EnsureStateOptions{
+		ConfigPath: configPath, NoAuthDetect: true, DeferBundledSkills: true,
+	}); err != nil {
 		return err
 	}
 	cfg, err := loadConfig(configPath)
@@ -108,6 +115,7 @@ func (desktopServeCmd) Run(parent context.Context, run *command.Context, args []
 
 	return serveForegroundWithConfigPath(ctx, run, cfg, configPath, "", serveOptions{
 		Quiet:           true,
+		RendererReady:   rendererReady,
 		Distribution:    "electron",
 		Listener:        rendererListener,
 		SandboxListener: sandboxListener,
@@ -180,7 +188,7 @@ func readDesktopBootstrap(reader *bufio.Reader) (desktop.BootstrapMessage, error
 	return message, nil
 }
 
-func monitorDesktopControlChannel(ctx context.Context, cancel context.CancelFunc, reader *bufio.Reader) {
+func monitorDesktopControlChannel(ctx context.Context, cancel context.CancelFunc, reader *bufio.Reader, rendererReady chan struct{}) {
 	scanner := bufio.NewScanner(reader)
 	scanner.Buffer(make([]byte, 1024), maxDesktopControlMessageBytes)
 	for scanner.Scan() {
@@ -188,9 +196,15 @@ func monitorDesktopControlChannel(ctx context.Context, cancel context.CancelFunc
 		if err := json.Unmarshal(scanner.Bytes(), &message); err != nil {
 			continue
 		}
-		if message.Type == desktop.MessageTypeShutdown {
+		switch message.Type {
+		case desktop.MessageTypeShutdown:
 			cancel()
 			return
+		case desktop.MessageTypeRendererReady:
+			if rendererReady != nil {
+				close(rendererReady)
+				rendererReady = nil
+			}
 		}
 	}
 

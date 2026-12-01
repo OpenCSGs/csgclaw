@@ -54,6 +54,7 @@ export type DesktopBridge = {
   checkForUpdates(): Promise<DesktopUpdateStatus>;
   installDownloadedUpdate(): Promise<void>;
   restartSidecar(): Promise<void>;
+  notifyRendererReady?(): Promise<void>;
   showWindow(): Promise<void>;
   showTurnNotification(input: DesktopTurnNotification): Promise<void>;
   onTurnNotificationClick(listener: (roomID: string) => void): () => void;

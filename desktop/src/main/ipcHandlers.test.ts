@@ -10,6 +10,7 @@ function createHarness(response = 0) {
   const handlers = new Map<string, (...args: unknown[]) => unknown>();
   const opened: string[] = [];
   const locales: string[] = [];
+  let rendererReadyCalls = 0;
   const confirmations: unknown[] = [];
   const origin = "http://127.0.0.1:18080";
   const frame = { url: origin + "/" };
@@ -62,6 +63,7 @@ function createHarness(response = 0) {
     () => {},
     () => {},
     (locale) => locales.push(locale),
+    () => { rendererReadyCalls++; },
   );
   const event = { sender: contents, senderFrame: frame };
   const invokeChannel = async (
@@ -71,7 +73,7 @@ function createHarness(response = 0) {
   ) => handlers.get(channel)!(sender, input);
   const invoke = async (input: unknown, sender: unknown = event) =>
     invokeChannel(DesktopIPC.openOAuth, input, sender);
-  return { invoke, invokeChannel, opened, confirmations, locales };
+  return { invoke, invokeChannel, opened, confirmations, locales, rendererReadyCalls: () => rendererReadyCalls };
 }
 
 test("locale IPC accepts supported locales only from the trusted main frame", async () => {
@@ -173,4 +175,14 @@ test("connector OAuth retains its HTTPS requirement and GitHub host validation",
     url: "https://github.com/login/oauth/authorize",
   });
   assert.deepEqual(opened, ["https://github.com/login/oauth/authorize"]);
+});
+
+
+test("renderer readiness is accepted only from the trusted main frame", async () => {
+  const { invokeChannel, rendererReadyCalls } = createHarness();
+
+  await assert.rejects(invokeChannel(DesktopIPC.notifyRendererReady, undefined, {}), /sender was rejected/);
+  assert.equal(rendererReadyCalls(), 0);
+  await invokeChannel(DesktopIPC.notifyRendererReady);
+  assert.equal(rendererReadyCalls(), 1);
 });

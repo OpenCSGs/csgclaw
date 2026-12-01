@@ -41,6 +41,7 @@ export class AppLifecycle {
   private quitting = false;
   private recoveryActive = false;
   private rendererOrigin = "";
+  private rendererReady = false;
   private restartActive: Promise<void> | null = null;
   private shutdownComplete = false;
   private supervisor: SidecarSupervisor | null = null;
@@ -97,6 +98,13 @@ export class AppLifecycle {
       (theme) => this.setThemeSource(theme),
       (locale) => {
         this.locale = locale;
+      },
+      () => {
+        if (!this.rendererReady) {
+          this.rendererReady = true;
+          logDesktopInfo("renderer-ready");
+          this.supervisor?.notifyRendererReady();
+        }
       },
     );
 
@@ -170,6 +178,7 @@ export class AppLifecycle {
       return;
     }
     logDesktopError("sidecar-recovery-started", error);
+    this.rendererReady = false;
     this.recoveryActive = true;
     this.windowManager.destroy();
     try {
@@ -216,6 +225,7 @@ export class AppLifecycle {
       return;
     }
     logDesktopError("renderer-recovery-started", error);
+    this.rendererReady = false;
     this.recoveryActive = true;
     this.windowManager.destroy();
     try {
@@ -288,6 +298,9 @@ export class AppLifecycle {
   private setConnection(baseURL: string, sessionToken: string): void {
     this.rendererOrigin = new URL(baseURL).origin;
     this.windowManager?.setConnection(baseURL, sessionToken);
+    if (this.rendererReady) {
+      this.supervisor?.notifyRendererReady();
+    }
   }
 
   private createTray(): void {

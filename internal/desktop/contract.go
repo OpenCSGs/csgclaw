@@ -12,9 +12,10 @@ import (
 const (
 	ProtocolVersion = 1
 
-	MessageTypeBootstrap = "csgclaw.desktop.bootstrap"
-	MessageTypeReady     = "csgclaw.desktop.ready"
-	MessageTypeShutdown  = "csgclaw.desktop.shutdown"
+	MessageTypeBootstrap     = "csgclaw.desktop.bootstrap"
+	MessageTypeReady         = "csgclaw.desktop.ready"
+	MessageTypeShutdown      = "csgclaw.desktop.shutdown"
+	MessageTypeRendererReady = "csgclaw.desktop.renderer-ready"
 )
 
 type BootstrapMessage struct {
@@ -22,6 +23,7 @@ type BootstrapMessage struct {
 	ProtocolVersion int    `json:"protocol_version"`
 	InstanceID      string `json:"instance_id"`
 	SessionToken    string `json:"session_token"`
+	WaitForRenderer bool   `json:"wait_for_renderer,omitempty"`
 }
 
 func (m BootstrapMessage) Validate() error {

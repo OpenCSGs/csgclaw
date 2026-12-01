@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
+import { finished } from "node:stream/promises";
 import { setImmediate } from "node:timers/promises";
 import test, { type TestContext } from "node:test";
 import { runInNewContext } from "node:vm";
@@ -13,7 +14,16 @@ function harness(t: TestContext) {
   const root = fs.mkdtempSync(
     path.join(os.tmpdir(), "csgclaw-sidecar-startup-"),
   );
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const logs: fs.WriteStream[] = [];
+  t.after(async () => {
+    await Promise.all(
+      logs.map((log) => {
+        if (!log.writableEnded) log.end();
+        return finished(log, { cleanup: true });
+      }),
+    );
+    fs.rmSync(root, { recursive: true, force: true });
+  });
   const child = Object.assign(new EventEmitter(), {
     pid: 12345,
     stdin: new PassThrough(),
@@ -26,6 +36,14 @@ function harness(t: TestContext) {
   });
   const stubs: Record<string, unknown> = {
     "node:child_process": { spawn: () => child },
+    "node:fs": {
+      ...fs,
+      createWriteStream: (...args: Parameters<typeof fs.createWriteStream>) => {
+        const log = fs.createWriteStream(...args);
+        logs.push(log);
+        return log;
+      },
+    },
     electron: {
       app: { getPath: () => root, getVersion: () => "dev", isPackaged: false },
     },
@@ -55,6 +73,7 @@ function harness(t: TestContext) {
   return {
     supervisor,
     child,
+    sentMessages: () => bootstrap.trim().split("\n").map((line) => JSON.parse(line)),
     ready() {
       const sent = JSON.parse(bootstrap.trim());
       child.stdout.write(
@@ -114,4 +133,20 @@ test("still bounds a backend that never reports ready", async (t) => {
     /did not become ready within 300 seconds/,
   );
   h.child.emit("exit", 1, null);
+});
+
+
+test("the startup handshake opts in and sends renderer readiness after backend readiness", async (t) => {
+  const h = harness(t);
+  const connected = h.supervisor.start();
+  await setImmediate();
+  h.supervisor.notifyRendererReady();
+  assert.equal(h.sentMessages().length, 1);
+  assert.equal(h.sentMessages()[0].wait_for_renderer, true);
+
+  h.ready();
+  await connected;
+  h.supervisor.notifyRendererReady();
+  assert.deepEqual(h.sentMessages()[1], { type: "csgclaw.desktop.renderer-ready" });
+  h.child.emit("exit", 0, null);
 });
