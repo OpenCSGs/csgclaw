@@ -45,20 +45,22 @@ it("does not recreate a draft that another tab discarded", () => {
   expect(localStorage.getItem(key)).toBeNull();
 });
 
-it("checks whether a changed draft can be saved without writing or advancing its snapshot", () => {
+it("keeps the save snapshot available for retry after a quota failure", () => {
   const original = draft("Original");
   const stored = JSON.stringify(original);
   localStorage.setItem(key, stored);
   const session = { key, stored, savedContent: original };
+  const localEdits = draft("Local edits");
+  const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => {
+    throw new DOMException("Storage quota exhausted", "QuotaExceededError");
+  });
 
-  expect(saveCreationDraft(session, draft("Local edits"), { checkOnly: true })).toBe(true);
+  expect(saveCreationDraft(session, localEdits)).toBe("creationDraftSaveFailed");
   expect(localStorage.getItem(key)).toBe(stored);
   expect(session).toEqual({ key, stored, savedContent: original });
 
-  const newer = JSON.stringify(draft("Newer"));
-  localStorage.setItem(key, newer);
-  expect(saveCreationDraft(session, original, { checkOnly: true })).toBe(true);
-  expect(saveCreationDraft(session, draft("Local edits"), { checkOnly: true })).toBe("creationDraftConflict");
-  expect(localStorage.getItem(key)).toBe(newer);
-  expect(session).toEqual({ key, stored, savedContent: original });
+  expect(saveCreationDraft(session, localEdits)).toBe(true);
+  expect(localStorage.getItem(key)).toBe(JSON.stringify(localEdits));
+  expect(saveCreationDraft(session, localEdits)).toBe(true);
+  expect(setItem).toHaveBeenCalledTimes(2);
 });

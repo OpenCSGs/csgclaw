@@ -154,7 +154,6 @@ import {
   readCreationDraft,
   saveCreationDraft,
   teamCreationDraft,
-  type CreationDraftSaveOptions,
   type CreationDraftSaveResult,
   type CreationDraftSession,
 } from "./creationDrafts";
@@ -1218,9 +1217,9 @@ export function useAgentController({
     return () => window.removeEventListener("pagehide", onPageHide);
   }, []);
 
-  const checkCreationDraftsBeforeUnload = useEffectEvent(() => {
-    const agentSave = agentBusy ? true : saveAgentCreationDraft({ checkOnly: true });
-    const teamSave = teamActionBusy ? true : saveTeamCreationDraft({ checkOnly: true });
+  const saveCreationDraftsBeforeUnload = useEffectEvent(() => {
+    const agentSave = agentBusy ? true : saveAgentCreationDraft();
+    const teamSave = teamActionBusy ? true : saveTeamCreationDraft();
     if (agentSave !== true) setAgentError(t(agentSave));
     if (teamSave !== true) setTeamActionError(t(teamSave));
     return agentSave === true && teamSave === true;
@@ -1232,8 +1231,8 @@ export function useAgentController({
   useEffect(() => {
     if (!creationFormOpen && !agentPageNeedsUnloadWarning) return;
     function handleBeforeUnload(event: BeforeUnloadEvent) {
-      const creationDraftsCanSave = !creationFormOpen || checkCreationDraftsBeforeUnload();
-      if (creationDraftsCanSave && !agentPageNeedsUnloadWarning) return;
+      const creationDraftsSaved = !creationFormOpen || saveCreationDraftsBeforeUnload();
+      if (creationDraftsSaved && !agentPageNeedsUnloadWarning) return;
       event.preventDefault();
       event.returnValue = "";
     }
@@ -1509,10 +1508,10 @@ export function useAgentController({
     return { draft, needsCredentials };
   }
 
-  function saveAgentCreationDraft(options?: CreationDraftSaveOptions): CreationDraftSaveResult {
+  function saveAgentCreationDraft(): CreationDraftSaveResult {
     const session = agentCreationRef.current;
     if (!session || !agentDraft) return true;
-    return saveCreationDraft(session, agentCreationDraft(agentDraft, session.baseline, creationResources), options);
+    return saveCreationDraft(session, agentCreationDraft(agentDraft, session.baseline, creationResources));
   }
 
   function startAgentCreation(key: string, baseline: AgentDraft) {
@@ -1726,9 +1725,9 @@ export function useAgentController({
     return teamCreationDraft(createTeamTitle, createTeamDescription, createTeamMemberIDs, session.defaultMemberID);
   }
 
-  function saveTeamCreationDraft(options?: CreationDraftSaveOptions): CreationDraftSaveResult {
+  function saveTeamCreationDraft(): CreationDraftSaveResult {
     const session = teamCreationRef.current;
-    return session ? saveCreationDraft(session, teamCreationDraftContent(), options) : true;
+    return session ? saveCreationDraft(session, teamCreationDraftContent()) : true;
   }
 
   function discardTeamCreationDraft(): boolean {

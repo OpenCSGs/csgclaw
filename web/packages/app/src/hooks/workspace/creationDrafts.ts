@@ -218,24 +218,18 @@ export type CreationDraftSession = {
 };
 
 export type CreationDraftSaveResult = true | "creationDraftSaveFailed" | "creationDraftConflict";
-export type CreationDraftSaveOptions = { checkOnly?: boolean };
 
 function serializeCreationDraft(draft: CreationDraft | null): string | null {
   return draft ? JSON.stringify(draft) : null;
 }
 
-export function saveCreationDraft(
-  session: CreationDraftSession,
-  draft: CreationDraft | null,
-  { checkOnly = false }: CreationDraftSaveOptions = {},
-): CreationDraftSaveResult {
+export function saveCreationDraft(session: CreationDraftSession, draft: CreationDraft | null): CreationDraftSaveResult {
   const serialized = serializeCreationDraft(draft);
   if (serialized === serializeCreationDraft(session.savedContent)) return true;
   if (!session.key) return "creationDraftSaveFailed";
   try {
     const current = window.localStorage.getItem(session.key);
     if (current !== serialized && current !== session.stored) return "creationDraftConflict";
-    if (checkOnly) return true;
     if (current !== serialized) {
       if (serialized === null) window.localStorage.removeItem(session.key);
       else window.localStorage.setItem(session.key, serialized);

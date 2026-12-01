@@ -2091,6 +2091,45 @@ describe("useAgentController", () => {
     }
   });
 
+  it("attempts the draft write before unloading so a quota failure warns while the form is open", () => {
+    const userID = "quota-unload-user";
+    const key = creationDraftKey(userID, "team");
+    const { result } = renderHook(
+      () => useAgentControllerHarness({ data: { current_user_id: userID, users: [], rooms: [] } }).controller,
+      { wrapper: createWrapper() },
+    );
+    act(() => result.current.openCreateTeamModal());
+    act(() => result.current.createTeamModalProps?.onTeamTitleChange("Local edits"));
+    const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => {
+      throw new DOMException("Storage quota exhausted", "QuotaExceededError");
+    });
+
+    try {
+      const attemptUnload = () => {
+        const event = new Event("beforeunload", { cancelable: true });
+        act(() => {
+          window.dispatchEvent(event);
+        });
+        return event.defaultPrevented;
+      };
+
+      expect(attemptUnload()).toBe(true);
+      expect(result.current.createTeamModalProps?.submitError).toBe("creationDraftSaveFailed");
+      expect(result.current.createTeamModalProps?.teamTitle).toBe("Local edits");
+      expect(localStorage.getItem(key)).toBeNull();
+
+      expect(attemptUnload()).toBe(false);
+      expect(JSON.parse(localStorage.getItem(key) ?? "null")).toMatchObject({ title: "Local edits" });
+      act(() => {
+        window.dispatchEvent(new Event("pagehide"));
+      });
+      expect(setItem.mock.calls.filter(([storedKey]) => storedKey === key)).toHaveLength(2);
+    } finally {
+      setItem.mockRestore();
+      localStorage.removeItem(key);
+    }
+  });
+
   it("does not save a draft when opening an agent form only hydrates its defaults", async () => {
     const userID = "agent-defaults-user";
     const key = creationDraftKey(userID, "agent");
