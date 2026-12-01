@@ -61,6 +61,14 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.csg-combobox-group-description {
+  padding-inline: var(--csgclaw-ui-space-3);
+  padding-bottom: var(--csgclaw-ui-space-1);
+  color: var(--csgclaw-ui-muted);
+  font: var(--csgclaw-ui-text-xs-medium);
+  font-weight: var(--csgclaw-ui-font-weight-normal);
+  overflow-wrap: anywhere;
+}
 .csg-combobox-footer {
   flex: 0 0 auto;
   min-width: 0;

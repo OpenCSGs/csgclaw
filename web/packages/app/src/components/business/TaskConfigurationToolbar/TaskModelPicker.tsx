@@ -1,7 +1,10 @@
 import { useState } from "react";
 import { Cpu, Settings2 } from "lucide-react";
 import { Button, Combobox } from "@/components/ui";
-import { ModelProviderBalanceBadge } from "@/components/business/ModelProviderBalanceBadge";
+import {
+  ModelProviderBalanceBadge,
+  modelProviderQuotaGroupDescription,
+} from "@/components/business/ModelProviderBalanceBadge";
 import { ModelOptionLabel } from "@/components/business/ProfileControls";
 import { useOptionalWorkspaceControllerContext } from "@/hooks/workspace";
 import {
@@ -47,6 +50,7 @@ export function TaskModelPicker({
     .filter((provider) => !provider.disabled)
     .map((provider) => ({
       provider,
+      groupDescription: modelProviderQuotaGroupDescription(provider.balance, t),
       models: modelIDsForPicker(
         provider.id,
         provider.models.filter(
@@ -93,7 +97,7 @@ export function TaskModelPicker({
             />
           ),
         },
-        ...directories.flatMap(({ provider, models }) =>
+        ...directories.flatMap(({ provider, models, groupDescription }) =>
           models.map((model) => {
             const recommended = isRecommendedOpenCSGModel(provider.id, model);
             return {
@@ -101,6 +105,7 @@ export function TaskModelPicker({
               group: provider.displayName,
               groupKey: provider.id,
               groupMeta: <ModelProviderBalanceBadge balance={provider.balance} t={t} compact />,
+              groupDescription,
               textValue: `${model} ${provider.displayName}`,
               label: (
                 <ModelOptionLabel

@@ -3,11 +3,20 @@ import type { LocaleCode, TranslateFn } from "@/models/conversations";
 import {
   modelProviderBalanceBadgeText,
   modelProviderBalanceDetailLines,
+  modelProviderBalanceTimingLines,
   modelProviderBalanceTone,
   type ModelProviderBalance,
 } from "@/models/modelProviderBalance";
 import { classNames } from "@/shared/lib/classNames";
 import styles from "./ModelProviderBalanceBadge.module.css";
+
+function documentLocale(): LocaleCode {
+  return typeof document === "undefined" ? "zh" : document.documentElement.lang;
+}
+
+export function modelProviderQuotaGroupDescription(balance: ModelProviderBalance | undefined, t: TranslateFn): string {
+  return balance?.kind === "quota" ? modelProviderBalanceTimingLines(balance, t, documentLocale()).join(" · ") : "";
+}
 
 type ModelProviderBalanceBadgeProps = {
   balance?: ModelProviderBalance;
@@ -20,7 +29,7 @@ type ModelProviderBalanceBadgeProps = {
 export function ModelProviderBalanceBadge({
   balance,
   compact = false,
-  locale = typeof document === "undefined" ? "zh" : document.documentElement.lang,
+  locale = documentLocale(),
   t,
   className,
 }: ModelProviderBalanceBadgeProps) {

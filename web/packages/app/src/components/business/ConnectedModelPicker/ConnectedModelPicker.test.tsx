@@ -1,8 +1,69 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { TaskModelPicker } from "@/components/business/TaskConfigurationToolbar/TaskModelPicker";
+import type { ModelProviderSelectOption } from "@/models/modelProviders";
 import { createTranslator } from "@/shared/i18n";
 import { ConnectedModelPicker } from "./ConnectedModelPicker";
 const t = createTranslator("en");
+
+it.each(["task toolbar", "connected models"] as const)(
+  "shows quota timing before a keyboard selection in %s",
+  async (surface) => {
+    const user = userEvent.setup();
+    const quotaProvider: ModelProviderSelectOption = {
+      id: "quota-provider",
+      value: "quota-provider",
+      displayName: "Quota provider",
+      avatar: "",
+      models: ["first-model", "second-model"],
+      balance: {
+        kind: "quota",
+        remaining: 6,
+        total: 10,
+        expires_at: "2026-12-21T08:00:00Z",
+        updated_at: "2026-12-01T08:00:00Z",
+      },
+    };
+    const onChoose = vi.fn().mockResolvedValue(undefined);
+    const props = {
+      providers: [quotaProvider],
+      providerID: quotaProvider.id,
+      modelID: "first-model",
+      onChoose,
+      t,
+    };
+    render(
+      surface === "task toolbar" ? (
+        <TaskModelPicker
+          {...props}
+          agentModelID="first-model"
+          agentProviderID={quotaProvider.id}
+          followDefault={false}
+          disabled={false}
+          onFollowDefault={vi.fn().mockResolvedValue(undefined)}
+        />
+      ) : (
+        <ConnectedModelPicker {...props} />
+      ),
+    );
+
+    const trigger = screen.getByRole("combobox", { name: "Model" });
+    trigger.focus();
+    await user.keyboard("{Enter}");
+    const search = screen.getByRole("combobox", { name: "Search models" });
+    expect(search).toHaveFocus();
+    await user.type(search, "second-model");
+    const group = screen.getByRole("group", { name: "Quota provider" });
+    const timing = screen.getByText(/Expires .* · Updated /);
+    expect(timing).toBeVisible();
+    expect(group).toHaveAccessibleDescription(timing.textContent);
+    expect(screen.getByRole("option", { name: /second-model/ })).toBeVisible();
+    await user.keyboard("{Escape}");
+    expect(search).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+    expect(onChoose).not.toHaveBeenCalled();
+  },
+);
 
 it("pins the three recommended Flash models and keeps the current OpenCSG model selectable", async () => {
   const user = userEvent.setup();

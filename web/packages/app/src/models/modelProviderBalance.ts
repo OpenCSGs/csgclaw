@@ -147,6 +147,17 @@ export function modelProviderBalanceDetailLines(
           : t("modelProviderBalanceRemainingValue", { value: remaining }),
       );
     }
+  }
+  return lines.concat(modelProviderBalanceTimingLines(balance, t, locale));
+}
+
+export function modelProviderBalanceTimingLines(
+  balance: ModelProviderBalance,
+  t: TranslateFn,
+  locale: LocaleCode,
+): string[] {
+  const lines: string[] = [];
+  if (balance.kind === "quota") {
     if (balance.reset_at) {
       lines.push(t("modelProviderBalanceResets", { time: formatBalanceTime(balance.reset_at, locale) }));
     }

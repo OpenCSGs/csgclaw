@@ -42,6 +42,7 @@ export type ComboboxOption = {
   group?: string;
   groupKey?: string;
   groupMeta?: ReactNode;
+  groupDescription?: string;
   alwaysVisible?: boolean;
 };
 
@@ -446,12 +447,25 @@ export function Combobox({
                 key={`${group.key ?? "ungrouped"}-${groupIndex}`}
                 role={group.name ? "group" : "presentation"}
                 aria-label={group.name}
+                aria-describedby={
+                  group.name && group.items[0]?.option.groupDescription
+                    ? `${listId}-group-${groupIndex}-description`
+                    : undefined
+                }
                 className={styles["csg-combobox-group"]}
               >
                 {group.name ? (
                   <div className={styles["csg-combobox-group-title"]}>
                     <span className={styles["csg-combobox-group-name"]} aria-hidden="true">{group.name}</span>
                     {group.items[0]?.option.groupMeta}
+                  </div>
+                ) : null}
+                {group.name && group.items[0]?.option.groupDescription ? (
+                  <div
+                    id={`${listId}-group-${groupIndex}-description`}
+                    className={styles["csg-combobox-group-description"]}
+                  >
+                    {group.items[0].option.groupDescription}
                   </div>
                 ) : null}
                 {group.items.map(({ option, index }) => (
