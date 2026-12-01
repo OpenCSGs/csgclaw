@@ -5,10 +5,12 @@ import { Sparkles } from "lucide-react";
 import { apiErrorCode } from "@/api/client";
 import { interpretHubTemplate } from "@/api/hub";
 import { IntroductionCard, IntroductionMarkdown } from "@/components/business/IntroductionCard";
-import { Button, Field, InlineError, TextInput } from "@/components/ui";
+import { Button, Field, InlineError, LinkButton, TextInput } from "@/components/ui";
 import { formatRuntimeKindLabel } from "@/models/agents";
 import type { LocaleCode, TranslateFn } from "@/models/conversations";
 import { formatHubDateTime, type HubTemplate } from "@/models/hubWorkspace";
+import { pathForPane, WorkspacePaneTypes } from "@/models/routing";
+import { CANONICAL_MANAGER_AGENT_ID } from "@/shared/constants/agents";
 import { isOfficialTemplate, templateSourceLabelKey } from "@/models/templateGroups";
 import { classNames } from "@/shared/lib/classNames";
 import styles from "../HubDetailPane.module.css";
@@ -152,20 +154,32 @@ function TemplateIntroduction({ template, locale, t }: { template: HubTemplate; 
     }
   }
 
+  const modelUnavailable = errorCode === "template_interpretation_model_unavailable";
+  const modelTimedOut = errorCode === "template_interpretation_timeout";
+  const hint = !official
+    ? t("templateInterpretationOfficialOnly")
+    : descriptionAccess.status === "denied"
+      ? t("descriptionAccessUnavailable")
+      : undefined;
+
   return (
     <IntroductionCard
       title={t("templateIntroduction")}
-      hint={official && descriptionAccess.status === "denied" ? t("descriptionAccessUnavailable") : undefined}
+      hint={hint}
       actions={
         official && descriptionAccess.status === "allowed" ? (
           <Button variant="secondaryGray" size="sm" disabled={pending || !template.id} onClick={interpret}>
             <Sparkles size={14} aria-hidden="true" />
-            {t(pending ? "templateInterpreting" : "templateInterpret")}
+            {t(pending ? "templateInterpreting" : errorCode ? "templateInterpretationRetry" : "templateInterpret")}
           </Button>
         ) : undefined
       }
     >
-      <IntroductionMarkdown text={template.description} empty={t("agentIntroductionEmpty")} />
+      <IntroductionMarkdown
+        text={template.description}
+        empty={t("agentIntroductionEmpty")}
+        toggleLabels={{ expand: t("introductionExpand"), collapse: t("introductionCollapse") }}
+      />
       {descriptionAccess.status === "error" ? (
         <InlineError role="alert">
           {t("descriptionAccessCheckFailed")}{" "}
@@ -175,15 +189,26 @@ function TemplateIntroduction({ template, locale, t }: { template: HubTemplate; 
         </InlineError>
       ) : null}
       {errorCode ? (
-        <InlineError role="alert">
-          {t(
-            errorCode === "template_interpretation_model_unavailable"
-              ? "templateInterpretationModelUnavailable"
-              : errorCode === "template_interpretation_timeout"
-                ? "templateInterpretationTimeout"
-                : "templateInterpretationFailed",
-          )}
-        </InlineError>
+        <div>
+          <InlineError role="alert">
+            {t(
+              modelUnavailable
+                ? "templateInterpretationModelUnavailable"
+                : modelTimedOut
+                  ? "templateInterpretationTimeout"
+                  : "templateInterpretationFailed",
+            )}
+          </InlineError>
+          {modelUnavailable || modelTimedOut ? (
+            <LinkButton
+              size="sm"
+              variant="tertiaryGray"
+              href={`#${pathForPane({ type: WorkspacePaneTypes.agent, id: CANONICAL_MANAGER_AGENT_ID })}`}
+            >
+              {t("templateInterpretationOpenManager")}
+            </LinkButton>
+          ) : null}
+        </div>
       ) : null}
       {interpretation ? (
         <div className={templateResourceStyles["hub-template-interpretation"]} role="status">

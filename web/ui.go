@@ -67,12 +67,41 @@ func (h spaHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if location, ok := profileHashLocation(r); ok {
+		w.Header().Set("Location", location)
+		w.Header().Set("Cache-Control", "no-cache")
+		w.WriteHeader(http.StatusTemporaryRedirect)
+		return
+	}
+
 	if path.Ext(name) != "" {
 		http.NotFound(w, r)
 		return
 	}
 
 	serveIndex(w, r, h.fsys)
+}
+
+// Convert path-style profile links to the hash router while keeping the deployment prefix.
+func profileHashLocation(r *http.Request) (string, bool) {
+	escapedPath := r.URL.EscapedPath()
+	route := strings.Trim(escapedPath, "/")
+	section, id, ok := strings.Cut(route, "/")
+	if !ok || id == "" || strings.Contains(id, "/") {
+		return "", false
+	}
+	switch section {
+	case "agents", "agent", "templates":
+	default:
+		return "", false
+	}
+
+	depth := strings.Count(strings.TrimPrefix(escapedPath, "/"), "/")
+	location := strings.Repeat("../", depth) + "#/" + route
+	if r.URL.RawQuery != "" {
+		location += "?" + r.URL.RawQuery
+	}
+	return location, true
 }
 
 func fileExists(fsys fs.FS, name string) bool {

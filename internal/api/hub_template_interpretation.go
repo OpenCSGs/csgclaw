@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	agent "csgclaw/internal/agentengine/agents"
@@ -46,7 +47,7 @@ func (h *Handler) interpretHubTemplate(w http.ResponseWriter, r *http.Request) {
 	id := hubTemplateIDPathValue(r)
 	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
 	defer cancel()
-	sourceCtx, cancelSource := context.WithTimeout(ctx, 60*time.Second)
+	sourceCtx, cancelSource := context.WithTimeout(ctx, 25*time.Second)
 	defer cancelSource()
 	item, err := hubSvc.Get(sourceCtx, id)
 	if err != nil {
@@ -63,29 +64,43 @@ func (h *Handler) interpretHubTemplate(w http.ResponseWriter, r *http.Request) {
 		"name":        limitDescriptionSource(strings.TrimSpace(item.DisplayName+" "+item.Name), 300),
 		"description": limitDescriptionSource(item.Description, 2000),
 	}
-	// Official templates need not ship instructions, skills, or connectors.
-	if file, err := hubSvc.ReadWorkspaceFile(sourceCtx, id, "instructions/AGENTS.md"); err == nil && !file.Binary {
-		source["instructions"] = limitDescriptionSource(file.Content, 6000)
-	}
-	skillCtx, cancelSkills := context.WithTimeout(sourceCtx, 25*time.Second)
-	names := hubSvc.WorkspaceSkillNames(skillCtx, id)
-	cancelSkills()
-	source["skills"] = limitDescriptionSource(strings.Join(names, ", "), 1500)
-	if file, err := hubSvc.ReadWorkspaceFile(sourceCtx, id, "mcps/mcp.json"); err == nil && !file.Binary && !file.Truncated {
-		source["enabled_mcp_servers"] = limitDescriptionSource(strings.Join(hub.EnabledTemplateMCPServerNames([]byte(file.Content)), ", "), 1500)
-	}
+	// Optional remote reads share a short budget so slow enrichment cannot starve generation.
+	enrichmentCtx, cancelEnrichment := context.WithTimeout(sourceCtx, 8*time.Second)
+	defer cancelEnrichment()
+	var instructions, connectors string
+	var skillNames []string
+	var reads sync.WaitGroup
+	reads.Go(func() {
+		if file, err := hubSvc.ReadWorkspaceFile(enrichmentCtx, id, "instructions/AGENTS.md"); err == nil && !file.Binary {
+			instructions = file.Content
+		}
+	})
+	reads.Go(func() {
+		skillNames = hubSvc.WorkspaceSkillNames(enrichmentCtx, id)
+	})
+	reads.Go(func() {
+		if file, err := hubSvc.ReadWorkspaceFile(enrichmentCtx, id, "mcps/mcp.json"); err == nil && !file.Binary && !file.Truncated {
+			connectors = strings.Join(hub.EnabledTemplateMCPServerNames([]byte(file.Content)), ", ")
+		}
+	})
+	reads.Wait()
+	cancelEnrichment()
+	source["instructions"] = limitDescriptionSource(instructions, 6000)
+	source["skills"] = limitDescriptionSource(strings.Join(skillNames, ", "), 1500)
+	source["enabled_mcp_servers"] = limitDescriptionSource(connectors, 1500)
 	input, err := json.Marshal(source)
 	if err != nil {
 		http.Error(w, "template could not be read", http.StatusInternalServerError)
 		return
 	}
-	modelCtx, cancelModel := context.WithTimeout(ctx, 25*time.Second)
+	modelCtx, cancelModel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancelModel()
 	description, err := h.llm.CompleteDescription(modelCtx, agent.ManagerUserID, templateInterpretationPrompt, input)
 	if err != nil {
 		var upstream *llm.HTTPError
 		switch {
-		case errors.Is(modelCtx.Err(), context.DeadlineExceeded):
+		case errors.Is(modelCtx.Err(), context.DeadlineExceeded),
+			errors.As(err, &upstream) && upstream.Status == http.StatusGatewayTimeout:
 			writeCodedAPIError(w, http.StatusGatewayTimeout, "template_interpretation_timeout", "The Manager model did not respond in time")
 		case errors.As(err, &upstream) && (upstream.Code == "model_unavailable" || upstream.Status == http.StatusServiceUnavailable):
 			writeCodedAPIError(w, http.StatusServiceUnavailable, "template_interpretation_model_unavailable", "The Manager model is temporarily unavailable")
