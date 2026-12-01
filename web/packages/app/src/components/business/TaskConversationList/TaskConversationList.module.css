@@ -640,6 +640,7 @@
   flex: 0 0 auto;
   width: var(--rail-history-hit-size);
   height: var(--rail-history-hit-size);
+  min-height: 0;
   margin: 0;
   border-radius: 50%;
 }
