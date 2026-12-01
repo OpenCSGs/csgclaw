@@ -2058,6 +2058,39 @@ describe("useAgentController", () => {
     }
   });
 
+  it("warns before unloading a conflicting creation draft and keeps the local edits", async () => {
+    const userID = "unload-draft-user";
+    const key = creationDraftKey(userID, "team");
+    const stored = JSON.stringify({ title: "Original", description: "", memberIDs: ["u-manager"] });
+    localStorage.setItem(key, stored);
+    const { result } = renderHook(
+      () => useAgentControllerHarness({ data: { current_user_id: userID, users: [], rooms: [] } }).controller,
+      { wrapper: createWrapper() },
+    );
+    const beforeUnload = () => {
+      const event = new Event("beforeunload", { cancelable: true });
+      act(() => {
+        window.dispatchEvent(event);
+      });
+      return event.defaultPrevented;
+    };
+
+    try {
+      act(() => result.current.openCreateTeamModal());
+      const newer = JSON.stringify({ title: "Newer", description: "", memberIDs: ["u-manager"] });
+      localStorage.setItem(key, newer);
+      expect(beforeUnload()).toBe(false);
+
+      act(() => result.current.createTeamModalProps?.onTeamTitleChange("Local edits"));
+      expect(beforeUnload()).toBe(true);
+      expect(result.current.createTeamModalProps?.submitError).toBe("creationDraftConflict");
+      expect(result.current.createTeamModalProps?.teamTitle).toBe("Local edits");
+      expect(localStorage.getItem(key)).toBe(newer);
+    } finally {
+      localStorage.removeItem(key);
+    }
+  });
+
   it("does not save a draft when opening an agent form only hydrates its defaults", async () => {
     const userID = "agent-defaults-user";
     const key = creationDraftKey(userID, "agent");
