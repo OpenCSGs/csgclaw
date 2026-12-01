@@ -877,16 +877,8 @@ func startServerWithConfigPath(ctx context.Context, run *command.Context, cfg co
 				}()
 			}
 			go func() {
-				if serveOpts.RendererReady != nil {
-					select {
-					case <-serveOpts.RendererReady:
-					case <-ctx.Done():
-						return
-					}
-					if ctx.Err() != nil {
-						return
-					}
-					slog.Info("desktop renderer ready; starting background manager setup")
+				if serveOpts.RendererReady != nil && !waitForDesktopRenderer(ctx, serveOpts.RendererReady) {
+					return
 				}
 				var err error
 				if agentManagerSvc != nil {

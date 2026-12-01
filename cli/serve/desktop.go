@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/url"
 	"strings"
@@ -24,6 +25,8 @@ const (
 	maxDesktopControlMessageBytes = 64 * 1024
 	desktopParentEOFGracePeriod   = 1500 * time.Millisecond
 	desktopRendererListenAddr     = "127.0.0.1:" + config.DefaultHTTPPort
+	// Allow a slow first render to complete before background setup competes for CPU and disk.
+	desktopRendererReadyTimeout = 2 * time.Minute
 )
 
 func (desktopServeCmd) Name() string {
@@ -186,6 +189,29 @@ func readDesktopBootstrap(reader *bufio.Reader) (desktop.BootstrapMessage, error
 		return desktop.BootstrapMessage{}, err
 	}
 	return message, nil
+}
+
+func waitForDesktopRenderer(ctx context.Context, ready <-chan struct{}) bool {
+	timer := time.NewTimer(desktopRendererReadyTimeout)
+	defer timer.Stop()
+
+	timedOut := false
+	select {
+	case <-ctx.Done():
+		return false
+	case <-ready:
+	case <-timer.C:
+		timedOut = true
+	}
+	if ctx.Err() != nil {
+		return false
+	}
+	if timedOut {
+		slog.Warn("desktop renderer did not report ready; starting background manager setup", "timeout", desktopRendererReadyTimeout)
+	} else {
+		slog.Info("desktop renderer ready; starting background manager setup")
+	}
+	return true
 }
 
 func monitorDesktopControlChannel(ctx context.Context, cancel context.CancelFunc, reader *bufio.Reader, rendererReady chan struct{}) {

@@ -7,6 +7,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"csgclaw/internal/desktop"
 )
@@ -97,4 +99,43 @@ func TestDesktopRendererReadyDoesNotStopControlChannel(t *testing.T) {
 	if ctx.Err() != context.Canceled {
 		t.Fatal("shutdown control was ignored after renderer readiness")
 	}
+}
+
+func TestWaitForDesktopRendererFallsBackAtDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ready := make(chan struct{})
+		result := make(chan bool, 1)
+		go func() {
+			result <- waitForDesktopRenderer(t.Context(), ready)
+		}()
+
+		time.Sleep(desktopRendererReadyTimeout - time.Second)
+		synctest.Wait()
+		select {
+		case <-result:
+			t.Fatal("background setup was released before the deadline")
+		default:
+		}
+
+		time.Sleep(time.Second)
+		if !<-result {
+			t.Fatal("background setup should start when the renderer deadline expires")
+		}
+	})
+}
+
+func TestWaitForDesktopRendererStopsOnShutdown(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		result := make(chan bool, 1)
+		go func() {
+			result <- waitForDesktopRenderer(ctx, make(chan struct{}))
+		}()
+		synctest.Wait()
+		cancel()
+		if <-result {
+			t.Fatal("background setup must not start after shutdown")
+		}
+	})
 }
