@@ -1,3 +1,4 @@
+import type { MessageOutlineEntry } from "@/models/conversations";
 import type { CloudSendConfirmation } from "@/components/business/CloudPrivacyDialog";
 import type { ResourceSnapshot } from "@/models/conversationResources";
 import type { TaskConfiguration } from "@/models/taskConfiguration";
@@ -140,6 +141,11 @@ export type ConversationPaneProps = {
   onMessageAction: (action: MessageAction, message?: MessageLike | null) => VoidOrPromise;
   onPreserveMessageAnchor?: (anchor?: HTMLElement | null) => void;
   onFollowLatest?: () => void;
+  onLoadOlder?: () => void;
+  messageOutline?: MessageOutlineEntry[];
+  onLocateMessage?: (id: string, signal: AbortSignal) => Promise<void>;
+  onRetryHistory?: () => void;
+  historyError?: boolean;
   onOpenAgentDetail?: (agent: AgentLike, anchor: HTMLElement) => VoidOrPromise;
   onRestoreThread?: (rootID: string) => VoidOrPromise;
   onOpenThread: (message: IMMessage) => VoidOrPromise;

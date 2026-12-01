@@ -1379,6 +1379,15 @@ func (s *Service) CurrentUserID() string {
 }
 
 func (s *Service) Bootstrap() Bootstrap {
+	return s.bootstrap(false)
+}
+
+// WorkspaceBootstrap returns room navigation data. The active transcript is paged separately.
+func (s *Service) WorkspaceBootstrap() Bootstrap {
+	return s.bootstrap(true)
+}
+
+func (s *Service) bootstrap(summary bool) Bootstrap {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
@@ -1393,7 +1402,11 @@ func (s *Service) Bootstrap() Bootstrap {
 		if s.hiddenAgentRoomLocked(*room) {
 			continue
 		}
-		rooms = append(rooms, s.presentRoomLocked(*room, ""))
+		if summary {
+			rooms = append(rooms, s.workspaceRoomLocked(*room))
+		} else {
+			rooms = append(rooms, s.presentRoomLocked(*room, ""))
+		}
 	}
 	slices.SortFunc(rooms, func(a, b Room) int {
 		return latestRoomMessageAt(b).Compare(latestRoomMessageAt(a))
@@ -3450,6 +3463,11 @@ func (s *Service) threadSummaryLocked(room Room, rootMessageID string) (ThreadSu
 		msg.Thread = nil
 		latest = &msg
 	}
+	return s.summarizeThreadLocked(room, state, replies, latest), true
+}
+
+func (s *Service) summarizeThreadLocked(room Room, state ThreadState, replies []Message, latest *Message) ThreadSummary {
+	rootMessageID := state.RootMessageID
 	return ThreadSummary{
 		RootID:                  rootMessageID,
 		ReplyCount:              len(replies),
@@ -3457,7 +3475,7 @@ func (s *Service) threadSummaryLocked(room Room, rootMessageID string) (ThreadSu
 		Participants:            s.threadParticipantsLocked(room, rootMessageID, replies),
 		CurrentUserParticipated: s.threadUserParticipatedLocked(room, rootMessageID, replies, s.currentUserID),
 		Context:                 state.Summary,
-	}, true
+	}
 }
 
 func (s *Service) threadRepliesLocked(room Room, rootMessageID string) []Message {

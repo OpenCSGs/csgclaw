@@ -2298,6 +2298,10 @@ func (h *Handler) handleIMBootstrap(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	if r.URL.Query().Get("view") == "summary" {
+		writeJSON(w, http.StatusOK, h.presentBootstrap(h.im.WorkspaceBootstrap()))
+		return
+	}
 	writeJSON(w, http.StatusOK, h.presentBootstrap(h.im.Bootstrap()))
 }
 
@@ -2354,6 +2358,15 @@ func (h *Handler) handleMessages(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
+		if r.URL.Query().Get("view") == "outline" {
+			outline, err := channel.MessageOutline(roomID)
+			if err != nil {
+				writeIMError(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, outline)
+			return
+		}
 		if r.URL.Query().Has("limit") {
 			h.writeMessagePage(w, r, channel, roomID)
 			return

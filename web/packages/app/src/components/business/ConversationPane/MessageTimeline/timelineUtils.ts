@@ -7,6 +7,7 @@ import {
   resolveAgentForUser,
   resolveUserByLocalIdentity,
   type IMMessage,
+  type MessageOutlineEntry,
   type IMUser,
   type UsersById,
 } from "@/models/conversations";
@@ -26,6 +27,14 @@ export function resolveMessageAgent(agents: readonly AgentLike[], user: IMUser, 
   return resolveAgentForUser(agents, user, alternateUser ? [alternateUser] : []);
 }
 
+function isTimelineAgent(agents: readonly AgentLike[], user: IMUser, senderID: string | null | undefined) {
+  return Boolean(
+    resolveMessageAgent(agents, user, senderID) ||
+    ["agent", "manager", "worker"].includes(user.role || "") ||
+    user.participants?.some((participant) => participant.type === "agent" || participant.agent_id),
+  );
+}
+
 export function buildMessageTimelineItems(
   messages: readonly IMMessage[],
   agents: readonly AgentLike[],
@@ -38,12 +47,7 @@ export function buildMessageTimelineItems(
     if (isEventMessage(message) || emptyCompletedProgress(message)) continue;
     const user = resolveUserByLocalIdentity(message.sender_id, usersById);
     if (!user) continue;
-    const fromAgent = Boolean(
-      resolveMessageAgent(agents, user, message.sender_id) ||
-      ["agent", "manager", "worker"].includes(user.role || "") ||
-      user.participants?.some((participant) => participant.type === "agent" || participant.agent_id),
-    );
-    if (fromAgent) {
+    if (isTimelineAgent(agents, user, message.sender_id)) {
       if (current && !current.preview && !parseTurnProgress(message) && !parseAgentActivity(message)) {
         current.preview = timelineExcerpt(message.content).slice(0, 320);
       }
@@ -61,6 +65,34 @@ export function buildMessageTimelineItems(
     if (current) items.push(current);
   }
   return items;
+}
+
+// Mounted rows retain their exact formatting and visibility. Older turns only need the
+// directory excerpt until navigation requests their transcript page.
+export function mergeTimelineOutline(
+  local: MessageTimelineItem[],
+  outline: readonly MessageOutlineEntry[] | undefined,
+  mounted: readonly IMMessage[],
+  agents: readonly AgentLike[],
+  usersById: UsersById,
+  attachmentLabel: string,
+): MessageTimelineItem[] {
+  if (!outline?.length) return local;
+  const mountedIDs = new Set(mounted.map((m) => m.id));
+  const history: MessageTimelineItem[] = [];
+  for (const entry of outline) {
+    if (mountedIDs.has(entry.id)) continue;
+    const user = resolveUserByLocalIdentity(entry.sender_id, usersById);
+    if (!user || isTimelineAgent(agents, user, entry.sender_id)) continue;
+    history.push({
+      id: entry.id,
+      label: timelineExcerpt(entry.label).slice(0, 160) || entry.attachment || attachmentLabel,
+      author: user.name || user.id,
+      createdAt: entry.created_at,
+      preview: timelineExcerpt(entry.preview ?? "").slice(0, 320),
+    });
+  }
+  return [...history, ...local];
 }
 
 function timelineExcerpt(content: string): string {

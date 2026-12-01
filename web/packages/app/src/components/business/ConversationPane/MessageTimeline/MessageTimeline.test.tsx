@@ -16,7 +16,10 @@ const scrollTo = vi.fn();
 let resizeContent = () => {};
 const positions = [100, 400, 1200];
 
-function Harness() {
+function Harness({
+  start = 0,
+  locate,
+}: { start?: number; locate?: (id: string, signal: AbortSignal) => Promise<void> } = {}) {
   const scrollRef = useRef<HTMLElement>(null);
   return (
     <>
@@ -33,21 +36,24 @@ function Harness() {
         }}
         data-testid="messages"
       >
-        {items.map((item, index) => (
-          <div
-            key={item.id}
-            data-message-id={item.id}
-            ref={(node) => {
-              if (node)
-                node.getBoundingClientRect = () =>
-                  new DOMRect(0, 40 + positions[index] - (scrollRef.current?.scrollTop || 0), 600, 90);
-            }}
-          >
-            {item.label}
-          </div>
-        ))}
+        {items.map(
+          (item, index) =>
+            index >= start && (
+              <div
+                key={item.id}
+                data-message-id={item.id}
+                ref={(node) => {
+                  if (node)
+                    node.getBoundingClientRect = () =>
+                      new DOMRect(0, 40 + positions[index] - (scrollRef.current?.scrollTop || 0), 600, 90);
+                }}
+              >
+                {item.label}
+              </div>
+            ),
+        )}
       </section>
-      <MessageTimeline items={items} scrollRef={scrollRef} t={createTranslator("en")} />
+      <MessageTimeline items={items} scrollRef={scrollRef} onLocateMessage={locate} t={createTranslator("en")} />
     </>
   );
 }
@@ -59,6 +65,21 @@ afterEach(() => {
 });
 
 describe("message directory interactions", () => {
+  it("navigates by full-room index when older marks have no DOM nodes yet", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: true }));
+    const locate = vi.fn().mockResolvedValue(undefined);
+    const view = render(<Harness start={2} locate={locate} />);
+    const rail = screen.getByRole("slider");
+    await act(() => new Promise((resolve) => setTimeout(resolve, 40)));
+    expect(rail).toHaveAttribute("aria-valuemax", "3");
+    fireEvent.keyDown(rail, { key: "Home" });
+    expect(locate).toHaveBeenCalledWith(items[0].id, expect.any(AbortSignal));
+    expect(scrollTo).not.toHaveBeenCalled();
+    view.rerender(<Harness locate={locate} />);
+    await waitFor(() => expect(scrollTo).toHaveBeenCalledWith({ top: 68, behavior: "auto" }));
+    expect(rail).toHaveAttribute("aria-valuenow", "1");
+  });
+
   it("previews one turn on hover without moving the conversation and closes on leave", async () => {
     render(<Harness />);
     const rail = screen.getByRole("slider");

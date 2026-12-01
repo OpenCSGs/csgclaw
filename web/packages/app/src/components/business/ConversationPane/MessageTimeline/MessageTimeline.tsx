@@ -12,12 +12,13 @@ import styles from "./MessageTimeline.module.css";
 
 type MessageTimelineProps = {
   items: readonly MessageTimelineItem[];
+  onLocateMessage?: (id: string, signal: AbortSignal) => Promise<void>;
   scrollRef: RefObject<HTMLElement | null>;
   t: TranslateFn;
 };
 
-export function MessageTimeline({ items, scrollRef, t }: MessageTimelineProps) {
-  const { readingIndex, navigate, jumpToLatest } = useMessageTimeline(items, scrollRef);
+export function MessageTimeline({ items, scrollRef, onLocateMessage, t }: MessageTimelineProps) {
+  const { readingIndex, navigate, jumpToLatest } = useMessageTimeline(items, scrollRef, onLocateMessage);
   const [open, setOpen] = useState(false);
   const [previewIndex, setPreviewIndex] = useState<number | null>(null);
   const [dragging, setDragging] = useState(false);

@@ -1,2 +1,2 @@
 export { MessageTimeline } from "./MessageTimeline";
-export { buildMessageTimelineItems, resolveMessageAgent } from "./timelineUtils";
+export { buildMessageTimelineItems, mergeTimelineOutline, resolveMessageAgent } from "./timelineUtils";

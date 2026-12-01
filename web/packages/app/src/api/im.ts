@@ -4,6 +4,7 @@ import { trackDiagnosticSubmission } from "@/shared/diagnostics/renderTiming";
 import { apiErrorFromText, del, get, post, resolveRequestPath, type ApiError } from "@/api/client";
 import type {
   IMConversation,
+  MessageOutlineEntry,
   IMMessage,
   IMUser,
   MessageRelation,
@@ -167,6 +168,12 @@ export function fetchMessagesRequest(roomID: string, options: FetchMessagesOptio
   return get(`api/v1/messages?${params.toString()}`);
 }
 
+// Existence check for deep links while workspace metadata is being refreshed.
+export function probeConversation(roomID: string): Promise<MessagePage> {
+  const params = new URLSearchParams({ room_id: roomID, limit: "1" });
+  return get(`api/v1/messages?${params}`);
+}
+
 type MessagePage = {
   messages: IMMessage[];
   refreshed?: IMMessage[];
@@ -174,6 +181,22 @@ type MessagePage = {
   has_more: boolean;
   cursor_missing?: boolean;
 };
+
+export function fetchMessageOutline(roomID: string, signal: AbortSignal): Promise<MessageOutlineEntry[]> {
+  return get(`api/v1/messages?${new URLSearchParams({ room_id: roomID, view: "outline" })}`, { signal });
+}
+
+export async function fetchTranscriptPage(roomID: string, before: string, etag: string, signal: AbortSignal) {
+  const params = new URLSearchParams({ room_id: roomID, limit: "50", validate: "true" });
+  if (before) params.set("before", before);
+  const response = await fetch(resolveRequestPath(`api/v1/messages?${params}`), {
+    signal,
+    headers: etag ? { "If-None-Match": etag } : {},
+  });
+  if (response.status === 304) return null;
+  if (!response.ok) throw apiErrorFromText(response.status, await response.text());
+  return { ...((await response.json()) as MessagePage), etag: response.headers.get("ETag") || "" };
+}
 
 export function fetchMessagePageRequest(
   roomID: string,

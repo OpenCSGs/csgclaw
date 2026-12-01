@@ -1,3 +1,4 @@
+import { replaceEqualDeep } from "@tanstack/react-query";
 import { newerCompactionMessage } from "./contextCompaction";
 import {
   isNotificationBotAgent,
@@ -12,6 +13,7 @@ import { normalizeContextUsage, latestContextUsage, type ContextUsage } from "@/
 import { flattenMentionText } from "@/components/business/MessageContent/mentions";
 import {
   isToolDeliveryMessage,
+  isAutonomousCoordinationNotice,
   activityDeliveryKind,
   parseAgentActivity,
   parseLegacyToolActivityCommand,
@@ -21,7 +23,7 @@ import {
 import { renderSlashCommandPreviewText } from "@/models/slashCommands";
 import type { WorkspaceTeam } from "@/models/tasks";
 import type { MessageAttachment } from "@/models/attachments";
-import { AgentActivityMsgTypes } from "@/shared/constants/messages";
+import { AgentActivityMsgTypes, CSGCLAW_AGENT_ACTIVITY_TYPE } from "@/shared/constants/messages";
 import { createTranslator } from "@/shared/i18n";
 
 export type LocaleCode = "zh" | "en" | string;
@@ -156,6 +158,15 @@ function videoGenerationParentMessageID(message: IMMessage): string {
   return "";
 }
 
+export type MessageOutlineEntry = {
+  id: string;
+  sender_id: string;
+  created_at: string;
+  label: string;
+  attachment?: string;
+  preview?: string;
+};
+
 export type IMConversation = {
   context_usage_epoch?: number;
   context_usage?: Record<string, ContextUsage>;
@@ -179,6 +190,8 @@ export type IMConversation = {
   locale?: string | null;
   members: string[];
   messages: IMMessage[];
+  sidebar_messages?: IMMessage[];
+  historyLoaded?: boolean;
   search_match?: IMMessage | null;
   notify_all_agents?: boolean | null;
   autonomous_state?: { source_id: string; receipts?: string[]; paused?: boolean } | null;
@@ -572,10 +585,12 @@ export function threadHasReplies(summary: ThreadSummary | null | undefined): boo
 }
 
 export function conversationThreadViews(conversation: IMConversation | null | undefined): ThreadView[] {
-  if (!conversation?.messages?.length) {
-    return [];
+  if (!conversation) return [];
+  const byID = new Map(conversation.sidebar_messages?.map((m) => [m.id, m]));
+  for (const message of conversation.messages) {
+    if (message.thread) byID.set(message.id, message);
   }
-  return conversation.messages
+  return Array.from(byID.values())
     .filter((message) => threadHasReplies(message.thread))
     .map((message) => ({
       room_id: conversation.id,
@@ -1254,7 +1269,7 @@ export function mergeConversationMessageSnapshot(
     const attachments =
       baseline && previous && previous.attachments !== before?.attachments ? previous.attachments : message.attachments;
     if (thread !== merged.thread || attachments !== merged.attachments) merged = { ...merged, thread, attachments };
-    messages.push(previous && JSON.stringify(previous) === JSON.stringify(merged) ? previous : merged);
+    messages.push(previous ? replaceEqualDeep(previous, merged) : merged);
   }
   // A missing baseline message was removed on the server. Retain only local
   // additions made during the request (or all unseen messages without a baseline).
@@ -1293,6 +1308,67 @@ function mergeMessageIntoTimeline(messages: readonly IMMessage[], message: IMMes
   return messages.map((item, index) => (index === existingIndex ? merged : item));
 }
 
+// Workspace navigation needs the latest public preview, thread roots and unanswered questions.
+function workspacePreview(message: IMMessage): IMMessage {
+  const { id, sender_id, created_at, event, kind, client_message_id } = message;
+  const preview: IMMessage = {
+    id,
+    sender_id,
+    created_at,
+    event,
+    kind,
+    client_message_id,
+    content: message.content.slice(0, 200),
+  };
+  const delivery_kind = activityDeliveryKind(message);
+  const activity = parseAgentActivity(message);
+  const question = activity?.content.question;
+  const pending = activity?.content.msgtype === AgentActivityMsgTypes.question && question?.status === "pending";
+  if (pending || delivery_kind) {
+    preview.metadata = {
+      csgclaw: {
+        delivery_kind,
+        ...(pending && {
+          agent_activity: {
+            type: CSGCLAW_AGENT_ACTIVITY_TYPE,
+            content: { msgtype: AgentActivityMsgTypes.question, question: { id: question.id, status: "pending" } },
+          },
+        }),
+      },
+    };
+  }
+  if (message.thread) {
+    const latest = message.thread.latest_reply;
+    preview.thread = { ...message.thread, latest_reply: latest && workspacePreview(latest) };
+  }
+  return preview;
+}
+
+export function summarizeConversation(room: IMConversation): IMConversation {
+  const sidebar = new Map(room.sidebar_messages?.map((m) => [m.id, m]));
+  for (const m of room.messages) {
+    const root = m.thread ?? sidebar.get(m.id)?.thread;
+    if (root || parseAgentActivity(m)?.content.question?.status === "pending") {
+      sidebar.set(m.id, workspacePreview({ ...m, thread: root }));
+    } else {
+      sidebar.delete(m.id);
+    }
+  }
+  // An edit to an old message can arrive after today's preview, with its original timestamp.
+  let last: IMMessage | undefined;
+  let lastPublic: IMMessage | undefined;
+  const newer = (m: IMMessage, old?: IMMessage) =>
+    !old?.created_at || !m.created_at || Date.parse(m.created_at) >= Date.parse(old.created_at);
+  for (const m of room.messages) {
+    if (newer(m, last)) last = m;
+    if ((room.type !== RoomTypes.autonomous || !isAutonomousCoordinationNotice(m)) && newer(m, lastPublic))
+      lastPublic = m;
+  }
+  const messages = lastPublic && lastPublic !== last ? [workspacePreview(lastPublic)] : [];
+  if (last) messages.push(workspacePreview(last));
+  return { ...room, messages, threads: [], sidebar_messages: [...sidebar.values()], historyLoaded: false };
+}
+
 export function appendMessageToData<T extends IMData | null | undefined>(
   current: T,
   conversationID: string | null | undefined,
@@ -1309,7 +1385,8 @@ export function appendMessageToData<T extends IMData | null | undefined>(
     if (room.id !== conversationID) {
       return room;
     }
-    return { ...room, messages: mergeMessageIntoTimeline(room.messages, message) };
+    const updated = { ...room, messages: mergeMessageIntoTimeline(room.messages, message) };
+    return room.historyLoaded === false ? summarizeConversation(updated) : updated;
   });
   return { ...current, rooms: sortConversations(rooms) };
 }
@@ -1331,8 +1408,15 @@ export function applyThreadToData<T extends IMData | null | undefined>(
     const messages = room.messages.map((message) =>
       message.id === rootID ? { ...message, thread: thread.summary } : message,
     );
-    const threads = upsertThreadState(room.threads ?? [], thread);
-    return { ...room, messages, threads };
+    const threads = room.historyLoaded === false ? [] : upsertThreadState(room.threads ?? [], thread);
+    if (room.historyLoaded === undefined) return { ...room, messages, threads };
+    const root = thread.root ?? room.sidebar_messages?.find((m) => m.id === rootID);
+    const sidebar = root && workspacePreview({ ...root, thread: thread.summary });
+    const sidebar_messages = sidebar
+      ? [...(room.sidebar_messages ?? []).filter((m) => m.id !== rootID), sidebar]
+      : room.sidebar_messages;
+    const updated = { ...room, messages, threads, sidebar_messages };
+    return room.historyLoaded === false ? summarizeConversation(updated) : updated;
   });
   return { ...current, rooms: sortConversations(rooms) };
 }
@@ -1387,6 +1471,18 @@ export function upsertConversationInData<T extends IMData | null | undefined>(
   const existing = Boolean(previous);
   let normalized = normalizeRoom(conversation);
   normalized = normalizeRoom({ ...normalized, ...mergeRoomContextUsage(previous, normalized) });
+  if (
+    normalized.historyLoaded === undefined &&
+    (previous?.historyLoaded !== undefined || current.rooms.some((r) => r.historyLoaded !== undefined))
+  ) {
+    const summary = summarizeConversation(normalized);
+    if (previous?.historyLoaded) {
+      const retained = new Set([...previous.messages, ...summary.messages].map((m) => m.id));
+      normalized = { ...summary, historyLoaded: true, messages: normalized.messages.filter((m) => retained.has(m.id)) };
+    } else {
+      normalized = summary;
+    }
+  }
   const rooms = existing
     ? current.rooms.map((item) => (item.id === conversation.id ? normalized : item))
     : [normalized, ...current.rooms];
@@ -1469,6 +1565,7 @@ export function removeUserFromData<T extends IMData | null | undefined>(
       return {
         ...room,
         members,
+        ...(room.sidebar_messages && { sidebar_messages: room.sidebar_messages.filter((m) => m.sender_id !== userID) }),
         messages,
       };
     })

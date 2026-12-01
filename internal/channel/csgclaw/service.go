@@ -64,6 +64,10 @@ func (s *Service) ListMessagesWithOptions(roomID string, opts im.ListMessagesOpt
 	return s.im.ListMessagesWithOptions(roomID, opts)
 }
 
+func (s *Service) MessageOutline(roomID string) ([]im.MessageOutlineEntry, error) {
+	return s.im.MessageOutline(roomID)
+}
+
 func (s *Service) ListMessagePage(roomID string, opts im.MessagePageOptions) (im.MessagePage, error) {
 	return s.im.ListMessagePage(roomID, opts)
 }

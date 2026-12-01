@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
+import { queryOptions, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { UseQueryResult } from "@tanstack/react-query";
 import { fetchAgentProfileModels, fetchAgentWorkspace, fetchAgentWorkspaceFile, fetchAgents } from "@/api/agents";
 import type { AgentProfileModelRequest } from "@/api/agents";
@@ -165,7 +165,8 @@ export const workspaceQueryKeys = {
 };
 
 export async function fetchWorkspaceBootstrapData(): Promise<IMData> {
-  return normalizeIMData(await fetchBootstrap()) as IMData;
+  const data = normalizeIMData(await fetchBootstrap()) as IMData;
+  return { ...data, rooms: data.rooms.map((room) => ({ ...room, historyLoaded: false })) };
 }
 
 export async function fetchWorkspaceBootstrapConfig(): Promise<RuntimeBootstrapConfig> {
@@ -232,11 +233,27 @@ export async function fetchWorkspaceAgentProfileModels(
   });
 }
 
-export function useWorkspaceBootstrapQuery(): UseQueryResult<IMData> {
-  return useQuery<IMData>({
+export function workspaceBootstrapQueryOptions() {
+  return queryOptions({
     queryKey: workspaceQueryKeys.bootstrap(),
-    queryFn: fetchWorkspaceBootstrapData,
+    queryFn: async ({ client }) => {
+      const next = await fetchWorkspaceBootstrapData();
+      const cached = client.getQueryData<IMData>(workspaceQueryKeys.bootstrap());
+      if (!cached || cached.current_user_id !== next.current_user_id) return next;
+      const rooms = new Map(cached.rooms.map((room) => [room.id, room]));
+      return {
+        ...next,
+        rooms: next.rooms.map((room) => {
+          const old = rooms.get(room.id);
+          return old?.historyLoaded ? { ...room, historyLoaded: true, messages: old.messages } : room;
+        }),
+      };
+    },
   });
+}
+
+export function useWorkspaceBootstrapQuery(): UseQueryResult<IMData> {
+  return useQuery(workspaceBootstrapQueryOptions());
 }
 
 export function useWorkspaceBootstrapConfigQuery(): UseQueryResult<RuntimeBootstrapConfig> {

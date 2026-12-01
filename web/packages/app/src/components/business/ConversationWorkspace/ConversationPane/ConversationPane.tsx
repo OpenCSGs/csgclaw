@@ -153,6 +153,11 @@ function ConversationPaneContent({
   hasNewMessages,
   isAwayFromBottom,
   onFollowLatest,
+  onLoadOlder,
+  messageOutline,
+  onLocateMessage,
+  onRetryHistory,
+  historyError,
   editorRef,
   onPreviewUser,
   onDeleteRoom,
@@ -592,6 +597,11 @@ function ConversationPaneContent({
         hasNewMessages={hasNewMessages}
         isAwayFromBottom={isAwayFromBottom}
         onFollowLatest={onFollowLatest}
+        onLoadOlder={onLoadOlder}
+        messageOutline={messageOutline}
+        onLocateMessage={onLocateMessage}
+        onRetryHistory={onRetryHistory}
+        historyError={historyError}
         t={t}
         theme={theme}
         usersById={usersById}

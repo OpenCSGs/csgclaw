@@ -12,7 +12,7 @@ export type VersionResponse = {
 };
 
 export function fetchBootstrap(): Promise<IMData> {
-  return get("api/v1/bootstrap");
+  return get("api/v1/bootstrap?view=summary");
 }
 
 export function fetchBootstrapConfig(): Promise<RuntimeBootstrapConfig> {

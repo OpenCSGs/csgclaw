@@ -1,10 +1,11 @@
 import { act, renderHook } from "@testing-library/react";
 import { useCallback, useState } from "react";
-import { fetchMessagesRequest } from "@/api/im";
+import { fetchMessageOutline, fetchTranscriptPage } from "@/api/im";
 import type { IMData, IMMessage } from "@/models/conversations";
 import { useConversationMessageSync } from "./useConversationMessageSync";
 
-vi.mock("@/api/im", () => ({ fetchMessagesRequest: vi.fn() }));
+vi.mock("@/api/im", () => ({ fetchMessageOutline: vi.fn().mockResolvedValue([]), fetchTranscriptPage: vi.fn() }));
+const fetchMessages = vi.fn<() => Promise<IMMessage[]>>();
 const message = (id: string): IMMessage => ({ id, sender_id: "agent", content: id });
 function setup() {
   return renderHook(
@@ -14,36 +15,43 @@ function setup() {
         rooms: ["one", "two"].map((id) => ({ id, members: [], messages: [] })),
       });
       const update = useCallback((value: Parameters<typeof setData>[0]) => setData(value), []);
-      const invalidate = useConversationMessageSync(
+      const sync = useConversationMessageSync(
         roomID,
         update,
         data?.rooms.find((room) => room.id === roomID),
       );
-      return { data, setData, invalidate };
+      return { data, setData, ...sync };
     },
     { initialProps: { roomID: "one" } },
   );
 }
 beforeEach(() => {
   vi.useFakeTimers();
-  vi.mocked(fetchMessagesRequest).mockReset();
+  fetchMessages.mockReset().mockResolvedValue([]);
+  vi.mocked(fetchTranscriptPage)
+    .mockReset()
+    .mockImplementation(async () => ({
+      messages: await fetchMessages(),
+      has_more: false,
+      etag: '"test"',
+    }));
 });
 afterEach(() => vi.useRealTimers());
 
 it("recovers the first prompt and later replies without SSE, preserving messages received during a fetch", async () => {
-  vi.mocked(fetchMessagesRequest).mockResolvedValueOnce([message("prompt")]);
+  fetchMessages.mockResolvedValueOnce([message("prompt")]);
   const { result, unmount } = setup();
   await act(async () => {});
   expect(result.current.data?.rooms[0].messages.map((item) => item.id)).toEqual(["prompt"]);
   let finish!: (messages: IMMessage[]) => void;
-  vi.mocked(fetchMessagesRequest).mockImplementationOnce(
+  fetchMessages.mockImplementationOnce(
     () =>
       new Promise((resolve) => {
         finish = resolve;
       }),
   );
   await act(async () => {
-    await vi.advanceTimersByTimeAsync(2000);
+    await vi.advanceTimersByTimeAsync(30000);
   });
   act(() =>
     result.current.setData(
@@ -64,27 +72,27 @@ it("recovers the first prompt and later replies without SSE, preserving messages
   await act(async () => {
     await vi.advanceTimersByTimeAsync(4000);
   });
-  expect(fetchMessagesRequest).toHaveBeenCalledTimes(2);
+  expect(fetchMessages).toHaveBeenCalledTimes(2);
 });
 
 it("ignores a late response after switching rooms and retries after a transient error", async () => {
   let resolve!: (messages: IMMessage[]) => void;
-  vi.mocked(fetchMessagesRequest).mockImplementationOnce(
+  fetchMessages.mockImplementationOnce(
     () =>
       new Promise((done) => {
         resolve = done;
       }),
   );
   const { result, rerender } = setup();
-  vi.mocked(fetchMessagesRequest).mockRejectedValueOnce(new Error("offline"));
+  fetchMessages.mockRejectedValueOnce(new Error("offline"));
   rerender({ roomID: "two" });
   await act(async () => {
     resolve([message("old")]);
   });
   expect(result.current.data?.rooms[0].messages).toEqual([]);
-  vi.mocked(fetchMessagesRequest).mockResolvedValueOnce([message("recovered")]);
+  fetchMessages.mockResolvedValueOnce([message("recovered")]);
   await act(async () => {
-    await vi.advanceTimersByTimeAsync(2000);
+    await vi.advanceTimersByTimeAsync(30000);
   });
   expect(result.current.data?.rooms[1].messages[0].id).toBe("recovered");
 });
@@ -105,26 +113,26 @@ it("advances a single reply from running to completed without letting stale snap
       },
     },
   });
-  vi.mocked(fetchMessagesRequest).mockResolvedValueOnce([progress(1, "running")]);
+  fetchMessages.mockResolvedValueOnce([progress(1, "running")]);
   const { result } = setup();
   await act(async () => {});
   expect(result.current.data?.rooms[0].messages[0].content).toBe("");
-  vi.mocked(fetchMessagesRequest).mockResolvedValueOnce([progress(3, "completed")]);
+  fetchMessages.mockResolvedValueOnce([progress(3, "completed")]);
   await act(async () => {
-    await vi.advanceTimersByTimeAsync(2000);
+    await vi.advanceTimersByTimeAsync(30000);
   });
   expect(result.current.data?.rooms[0].messages).toHaveLength(1);
   expect(result.current.data?.rooms[0].messages[0].content).toBe("Full reply");
-  vi.mocked(fetchMessagesRequest).mockResolvedValueOnce([progress(2, "running")]);
+  fetchMessages.mockResolvedValueOnce([progress(2, "running")]);
   await act(async () => {
-    await vi.advanceTimersByTimeAsync(2000);
+    await vi.advanceTimersByTimeAsync(30000);
   });
   expect(result.current.data?.rooms[0].messages[0].content).toBe("Full reply");
 });
 
 it("discards a snapshot from before a clear and continues syncing new replies", async () => {
   let finish!: (messages: IMMessage[]) => void;
-  vi.mocked(fetchMessagesRequest).mockImplementationOnce(
+  fetchMessages.mockImplementationOnce(
     () =>
       new Promise((resolve) => {
         finish = resolve;
@@ -139,15 +147,15 @@ it("discards a snapshot from before a clear and continues syncing new replies", 
     finish([message("deleted")]);
   });
   expect(result.current.data?.rooms[0].messages).toEqual([]);
-  vi.mocked(fetchMessagesRequest).mockResolvedValueOnce([message("new")]);
+  fetchMessages.mockResolvedValueOnce([message("new")]);
   await act(async () => {
-    await vi.advanceTimersByTimeAsync(2000);
+    await vi.advanceTimersByTimeAsync(30000);
   });
   expect(result.current.data?.rooms[0].messages.map((item) => item.id)).toEqual(["new"]);
 });
 
 it("restores server order when an older message was missed by SSE", async () => {
-  vi.mocked(fetchMessagesRequest).mockResolvedValueOnce([]);
+  fetchMessages.mockResolvedValueOnce([]);
   const { result } = setup();
   await act(async () => {});
   act(() =>
@@ -159,27 +167,27 @@ it("restores server order when an older message was missed by SSE", async () => 
         },
     ),
   );
-  vi.mocked(fetchMessagesRequest).mockResolvedValueOnce([message("older"), message("newer")]);
+  fetchMessages.mockResolvedValueOnce([message("older"), message("newer")]);
   await act(async () => {
-    await vi.advanceTimersByTimeAsync(2000);
+    await vi.advanceTimersByTimeAsync(30000);
   });
   expect(result.current.data?.rooms[0].messages.map((item) => item.id)).toEqual(["older", "newer"]);
 });
 
 it("retains a live thread update but accepts a lower count on the following poll", async () => {
   const root = { ...message("root"), thread: { root_id: "root", reply_count: 1 } };
-  vi.mocked(fetchMessagesRequest).mockResolvedValueOnce([root]);
+  fetchMessages.mockResolvedValueOnce([root]);
   const { result } = setup();
   await act(async () => {});
   let finish!: (messages: IMMessage[]) => void;
-  vi.mocked(fetchMessagesRequest).mockImplementationOnce(
+  fetchMessages.mockImplementationOnce(
     () =>
       new Promise((resolve) => {
         finish = resolve;
       }),
   );
   await act(async () => {
-    await vi.advanceTimersByTimeAsync(2000);
+    await vi.advanceTimersByTimeAsync(30000);
   });
   act(() =>
     result.current.setData(
@@ -198,16 +206,16 @@ it("retains a live thread update but accepts a lower count on the following poll
     finish([root]);
   });
   expect(result.current.data?.rooms[0].messages[0].thread?.reply_count).toBe(2);
-  vi.mocked(fetchMessagesRequest).mockResolvedValueOnce([root]);
+  fetchMessages.mockResolvedValueOnce([root]);
   await act(async () => {
-    await vi.advanceTimersByTimeAsync(2000);
+    await vi.advanceTimersByTimeAsync(30000);
   });
   expect(result.current.data?.rooms[0].messages[0].thread?.reply_count).toBe(1);
 });
 
 it("globally invalidates old snapshots on participant deletion and resumes with authoritative state", async () => {
   let finish!: (messages: IMMessage[]) => void;
-  vi.mocked(fetchMessagesRequest).mockImplementationOnce(
+  fetchMessages.mockImplementationOnce(
     () =>
       new Promise((resolve) => {
         finish = resolve;
@@ -219,25 +227,86 @@ it("globally invalidates old snapshots on participant deletion and resumes with 
     finish([message("deleted-user-message")]);
   });
   expect(result.current.data?.rooms[0].messages).toEqual([]);
-  vi.mocked(fetchMessagesRequest).mockResolvedValueOnce([message("remaining-user-message")]);
+  fetchMessages.mockResolvedValueOnce([message("remaining-user-message")]);
   await act(async () => {
-    await vi.advanceTimersByTimeAsync(2000);
+    await vi.advanceTimersByTimeAsync(30000);
   });
   expect(result.current.data?.rooms[0].messages.map((item) => item.id)).toEqual(["remaining-user-message"]);
 });
 
 it("converges to an empty transcript after missing a room clear event", async () => {
-  vi.mocked(fetchMessagesRequest).mockResolvedValueOnce([message("old")]);
+  fetchMessages.mockResolvedValueOnce([message("old")]);
   const { result } = setup();
   await act(async () => {});
   expect(result.current.data?.rooms[0].messages).toHaveLength(1);
-  vi.mocked(fetchMessagesRequest).mockResolvedValue([]);
+  fetchMessages.mockResolvedValue([]);
   await act(async () => {
-    await vi.advanceTimersByTimeAsync(2000);
+    await vi.advanceTimersByTimeAsync(30000);
   });
   expect(result.current.data?.rooms[0].messages).toEqual([]);
   await act(async () => {
-    await vi.advanceTimersByTimeAsync(2000);
+    await vi.advanceTimersByTimeAsync(30000);
   });
   expect(result.current.data?.rooms[0].messages).toEqual([]);
+});
+
+it("checks only mounted pages, sends their validators and waits while hidden", async () => {
+  const api = vi.mocked(fetchTranscriptPage);
+  const sameTime = (id: string) => ({ ...message(id), created_at: "2026-11-30T09:00:00Z" });
+  api.mockResolvedValueOnce({ messages: [sameTime("recent")], etag: '"new"', has_more: true });
+  const { result } = setup();
+  await act(async () => {});
+  expect(result.current.hasOlder).toBe(true);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(10000);
+  });
+  expect(api).toHaveBeenCalledTimes(1);
+  api.mockResolvedValueOnce({ messages: [sameTime("old")], etag: '"old"', has_more: false });
+  await act(async () => {
+    await result.current.loadOlder();
+  });
+  expect(result.current.data?.rooms[0].messages.map((m) => m.id)).toEqual(["old", "recent"]);
+  const original = result.current.data;
+  api.mockResolvedValue(null);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(30000);
+  });
+  expect(api).toHaveBeenCalledTimes(3);
+  expect(api.mock.calls.at(-1)?.slice(0, 3)).toEqual(["one", "", '"new"']);
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  try {
+    document.dispatchEvent(new Event("visibilitychange"));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60000);
+    });
+    expect(api).toHaveBeenCalledTimes(3);
+    hidden.mockReturnValue(false);
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(api.mock.calls.slice(3).map((args) => args.slice(0, 3))).toEqual([
+      ["one", "", '"new"'],
+      ["one", "recent", '"old"'],
+    ]);
+    expect(result.current.data).toBe(original);
+  } finally {
+    hidden.mockRestore();
+  }
+});
+
+it("loads the full-room outline without fetching older bodies or repeating the outline on an idle check", async () => {
+  const entries = [{ id: "earliest", sender_id: "human", created_at: "2026-01-01", label: "Old prompt" }];
+  const api = vi.mocked(fetchTranscriptPage);
+  vi.mocked(fetchMessageOutline).mockClear().mockResolvedValue(entries);
+  api.mockResolvedValueOnce({ messages: [message("tail")], has_more: true, etag: '"tail"' }).mockResolvedValue(null);
+  const { result } = setup();
+  await act(async () => {});
+  expect(result.current.outline).toEqual(entries);
+  expect(result.current.data?.rooms[0].messages.map((m) => m.id)).toEqual(["tail"]);
+  await act(() => vi.advanceTimersByTimeAsync(30000));
+  expect(fetchMessageOutline).toHaveBeenCalledTimes(1);
+  expect(api.mock.calls.map((args) => args[1])).toEqual(["", ""]);
+  act(() => result.current.invalidate("one", true));
+  expect(result.current.outline).toBeUndefined();
+  expect(result.current.hasOlder).toBe(false);
 });

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, useRef } from "react";
 import { useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { apiErrorCode } from "@/api/client";
-import { createRoomRequest, deleteRoomRequest, fetchMessagesRequest } from "@/api/im";
+import { createRoomRequest, deleteRoomRequest, probeConversation } from "@/api/im";
 import type { CreateRoomPayload } from "@/api/im";
 import {
   updateConversationMetadata,
@@ -102,7 +102,7 @@ export function useTaskEntry({ currentUserID, rooms, onUpdate, onMessage, onDele
           const status = error && typeof error === "object" && "status" in error ? error.status : undefined;
           const ambiguousGatewayResponse = status === 502 || status === 503 || status === 504;
           if (!(error instanceof TypeError) && !ambiguousGatewayResponse) throw error;
-          const roomMissing = await fetchMessagesRequest(id).then(
+          const roomMissing = await probeConversation(id).then(
             () => false,
             (cause: unknown) => apiErrorCode(cause) === "room_not_found",
           );

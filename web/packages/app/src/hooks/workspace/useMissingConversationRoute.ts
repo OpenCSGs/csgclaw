@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef } from "react";
 import { apiErrorCode } from "@/api/client";
-import { fetchMessagesRequest } from "@/api/im";
+import { probeConversation } from "@/api/im";
 import type { IMConversation } from "@/models/conversations";
 import { fetchWorkspaceBootstrapData } from "./workspaceQueries";
 
@@ -28,7 +28,7 @@ export function useMissingConversationRoute(
     async function reconcile(id: string) {
       // The transcript endpoint distinguishes a missing room from a stale cache.
       try {
-        await fetchMessagesRequest(id);
+        await probeConversation(id);
       } catch (error) {
         if (apiErrorCode(error) !== "room_not_found") throw error;
         if (current) {

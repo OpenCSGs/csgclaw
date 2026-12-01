@@ -219,11 +219,23 @@ export function pendingQuestionCount(messages: readonly IMMessage[]): number {
   return pendingQuestionActivities(messages).length;
 }
 
-export function conversationPendingQuestionCount(conversation: { messages: readonly IMMessage[] }): number {
-  const latestThreadReplies = conversation.messages.flatMap((message) =>
+export function conversationPendingQuestionCount(conversation: {
+  messages: readonly IMMessage[];
+  sidebar_messages?: IMMessage[];
+}): number {
+  if (!conversation.sidebar_messages?.length) {
+    const replies = conversation.messages.flatMap((m) => (m.thread?.latest_reply ? [m.thread.latest_reply] : []));
+    return pendingQuestionCount([...conversation.messages, ...replies]);
+  }
+  const messages = new Map(conversation.sidebar_messages?.map((m) => [m.id, m]));
+  for (const message of conversation.messages) {
+    const sidebar = messages.get(message.id);
+    messages.set(message.id, sidebar?.thread && !message.thread ? { ...message, thread: sidebar.thread } : message);
+  }
+  const latestThreadReplies = [...messages.values()].flatMap((message) =>
     message.thread?.latest_reply ? [message.thread.latest_reply] : [],
   );
-  return pendingQuestionCount([...conversation.messages, ...latestThreadReplies]);
+  return pendingQuestionCount([...messages.values(), ...latestThreadReplies]);
 }
 
 export function threadPendingQuestionCount(thread: {
