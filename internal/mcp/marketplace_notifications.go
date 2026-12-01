@@ -57,9 +57,17 @@ func listenMarketplaceToolChanges(ctx context.Context, config map[string]any, se
 	const initialBackoff = 100 * time.Millisecond
 	const maxBackoff = 30 * time.Second
 	backoff := initialBackoff
+	connectedBefore := false
+	onConnected := func() {
+		if connectedBefore {
+			// A replacement stream may not replay changes missed in the gap.
+			changed()
+		}
+		connectedBefore = true
+	}
 	for ctx.Err() == nil {
 		started := time.Now()
-		if !readMarketplaceToolChanges(client, request, probeTimeout(config, "startup_timeout_sec", defaultProbeStartupTimeout), changed) {
+		if !readMarketplaceToolChanges(client, request, probeTimeout(config, "startup_timeout_sec", defaultProbeStartupTimeout), onConnected, changed) {
 			return
 		}
 		if time.Since(started) >= maxBackoff {
@@ -76,7 +84,7 @@ func listenMarketplaceToolChanges(ctx context.Context, config map[string]any, se
 	}
 }
 
-func readMarketplaceToolChanges(client *http.Client, template *http.Request, headerTimeout time.Duration, changed func()) bool {
+func readMarketplaceToolChanges(client *http.Client, template *http.Request, headerTimeout time.Duration, connected, changed func()) bool {
 	ctx, cancel := context.WithCancel(template.Context())
 	defer cancel()
 	request := template.Clone(ctx)
@@ -102,6 +110,12 @@ func readMarketplaceToolChanges(client *http.Client, template *http.Request, hea
 		return false
 	}
 
+	// Legacy GET is ready with the response headers. A subscription POST
+	// confirms readiness explicitly before it sends change notifications.
+	ready := request.Method == http.MethodGet
+	if ready {
+		connected()
+	}
 	scanner := bufio.NewScanner(response.Body)
 	const maxEventSize = 1 << 20
 	scanner.Buffer(make([]byte, 4096), maxEventSize)
@@ -113,9 +127,16 @@ func readMarketplaceToolChanges(client *http.Client, template *http.Request, hea
 				Method string          `json:"method"`
 				ID     json.RawMessage `json:"id"`
 			}
-			if data.Len() != 0 && json.Unmarshal([]byte(data.String()), &message) == nil &&
-				message.Method == "notifications/tools/list_changed" && len(message.ID) == 0 {
-				changed()
+			if data.Len() != 0 && json.Unmarshal([]byte(data.String()), &message) == nil && len(message.ID) == 0 {
+				switch message.Method {
+				case "notifications/subscriptions/acknowledged":
+					if !ready {
+						ready = true
+						connected()
+					}
+				case "notifications/tools/list_changed":
+					changed()
+				}
 			}
 			data.Reset()
 			continue

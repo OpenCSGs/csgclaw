@@ -55,6 +55,15 @@ func testInstalledMarketplaceMCP(t *testing.T, protocol string, blockNotificatio
 	const localToken = "test-local-server-token"
 
 	upstreamServer := mcpsdk.NewServer(&mcpsdk.Implementation{Name: "weather", Version: "1"}, nil)
+	var dropToolChanges atomic.Bool
+	upstreamServer.AddSendingMiddleware(func(next mcpsdk.MethodHandler) mcpsdk.MethodHandler {
+		return func(ctx context.Context, method string, req mcpsdk.Request) (mcpsdk.Result, error) {
+			if method == "notifications/tools/list_changed" && dropToolChanges.Load() {
+				return nil, nil
+			}
+			return next(ctx, method, req)
+		}
+	})
 	var pending sync.Map
 	upstreamServer.AddTool(&mcpsdk.Tool{
 		Name: "weather", InputSchema: map[string]any{"type": "object", "properties": map[string]any{"city": map[string]any{"type": "string"}}},
@@ -116,12 +125,16 @@ func testInstalledMarketplaceMCP(t *testing.T, protocol string, blockNotificatio
 		upstreamHandler.ServeHTTP(w, r)
 	}))
 	defer upstream.Close()
+	defer upstream.CloseClientConnections()
 	upstreamURL, err := url.Parse(upstream.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defaultTransport := http.DefaultTransport
 	upstreamListening := make(chan context.CancelFunc, 8)
+	var blockReconnect atomic.Bool
+	reconnectStarted := make(chan struct{})
+	releaseReconnect := make(chan struct{})
 	var expectedToken atomic.Value
 	expectedToken.Store(originalToken)
 	http.DefaultTransport = knowledgeBaseRoundTripFunc(func(req *http.Request) (*http.Response, error) {
@@ -134,6 +147,14 @@ func testInstalledMarketplaceMCP(t *testing.T, protocol string, blockNotificatio
 		copy := req.Clone(req.Context())
 		var cancelRequest context.CancelFunc
 		if protocol == "streamable-http" && (req.Method == http.MethodGet || req.Header.Get("Mcp-Method") == "subscriptions/listen") {
+			if blockReconnect.Swap(false) {
+				close(reconnectStarted)
+				select {
+				case <-releaseReconnect:
+				case <-req.Context().Done():
+					return nil, req.Context().Err()
+				}
+			}
 			var requestCtx context.Context
 			requestCtx, cancelRequest = context.WithCancel(req.Context())
 			copy = copy.WithContext(requestCtx)
@@ -301,20 +322,29 @@ func testInstalledMarketplaceMCP(t *testing.T, protocol string, blockNotificatio
 					if err != nil || len(updated.Tools) != 2 || updated.Tools[1].Name != "wind" {
 						t.Fatalf("updated tools/list did not contain the added tool: %v", err)
 					}
+					blockReconnect.Store(true)
 					disconnect()
 					if _, err := session.ListTools(ctx, nil); err != nil {
 						t.Fatalf("command session failed after notification stream disconnected: %v", err)
 					}
 					select {
+					case <-reconnectStarted:
+					case <-ctx.Done():
+						t.Fatal("upstream notification stream did not attempt to reconnect")
+					}
+					// Simulate an upstream that cannot replay the missed event.
+					dropToolChanges.Store(true)
+					upstreamServer.RemoveTools("wind")
+					close(releaseReconnect)
+					select {
 					case <-upstreamListening:
 					case <-ctx.Done():
 						t.Fatal("upstream notification stream did not reconnect")
 					}
-					upstreamServer.RemoveTools("wind")
 					select {
 					case <-notifications:
 					case <-ctx.Done():
-						t.Fatal("second tool-change notification was lost after reconnect")
+						t.Fatal("client was not notified to refresh after the gap")
 					}
 					updated, err = session.ListTools(ctx, nil)
 					if err != nil || len(updated.Tools) != 1 || updated.Tools[0].Name != "weather" {
