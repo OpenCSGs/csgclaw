@@ -200,7 +200,7 @@ func (c serveCmd) Run(ctx context.Context, run *command.Context, args []string, 
 	if err := migrateLocalStore(ctx, globals.Config); err != nil {
 		return err
 	}
-	if err := ensureServeBootstrapState(ctx, globals.Config, *noAuthDetect); err != nil {
+	if err := ensureServeBootstrapState(ctx, internalonboard.EnsureStateOptions{ConfigPath: globals.Config, NoAuthDetect: *noAuthDetect}); err != nil {
 		return err
 	}
 
@@ -403,6 +403,7 @@ type serveOptions struct {
 	SandboxListener net.Listener
 	Desktop         *server.DesktopOptions
 	OnListening     func()
+	RendererReady   <-chan struct{}
 }
 
 // prepareRuntimeListener resolves callback ports before services capture the
@@ -564,8 +565,8 @@ func applyNoAuthDetectEnv(disabled bool) func() {
 	}
 }
 
-func ensureServeBootstrapState(ctx context.Context, configPath string, noAuthDetect bool) error {
-	state, err := DetectBootstrapState(internalonboard.DetectStateOptions{ConfigPath: configPath})
+func ensureServeBootstrapState(ctx context.Context, opts internalonboard.EnsureStateOptions) error {
+	state, err := DetectBootstrapState(internalonboard.DetectStateOptions{ConfigPath: opts.ConfigPath})
 	if err != nil {
 		return err
 	}
@@ -574,10 +575,7 @@ func ensureServeBootstrapState(ctx context.Context, configPath string, noAuthDet
 	}
 
 	slog.Info("bootstrap state incomplete; auto-initializing local state", "config_path", state.ConfigPath)
-	_, err = EnsureBootstrapState(ctx, internalonboard.EnsureStateOptions{
-		ConfigPath:   configPath,
-		NoAuthDetect: noAuthDetect,
-	})
+	_, err = EnsureBootstrapState(ctx, opts)
 	return err
 }
 
@@ -879,12 +877,19 @@ func startServerWithConfigPath(ctx context.Context, run *command.Context, cfg co
 				}()
 			}
 			go func() {
+				if serveOpts.RendererReady != nil && !waitForDesktopRenderer(ctx, serveOpts.RendererReady) {
+					return
+				}
+				var err error
 				if agentManagerSvc != nil {
-					if err := agentManagerSvc.Start(ctx); err != nil {
-						slog.Warn("bootstrap manager failed to start", "error", err)
-					}
-				} else if err := ensureBootstrapManager(ctx, svc); err != nil {
+					err = agentManagerSvc.Start(ctx)
+				} else {
+					err = ensureBootstrapManager(ctx, svc)
+				}
+				if err != nil && ctx.Err() == nil {
 					slog.Warn("bootstrap manager failed to start", "error", err)
+				} else if err == nil && serveOpts.RendererReady != nil {
+					slog.Info("desktop background manager setup finished")
 				}
 			}()
 			go func() {

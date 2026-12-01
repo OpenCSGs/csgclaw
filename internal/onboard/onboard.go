@@ -25,8 +25,9 @@ var (
 )
 
 type EnsureStateOptions struct {
-	ConfigPath   string
-	NoAuthDetect bool
+	ConfigPath         string
+	NoAuthDetect       bool
+	DeferBundledSkills bool
 }
 
 type EnsureStateResult struct {
@@ -46,6 +47,9 @@ func EnsureState(ctx context.Context, opts EnsureStateOptions) (EnsureStateResul
 	}
 	if opts.NoAuthDetect {
 		ctx = context.WithValue(ctx, noAuthDetectContextKey{}, true)
+	}
+	if opts.DeferBundledSkills {
+		ctx = context.WithValue(ctx, deferBundledSkillsContextKey{}, true)
 	}
 	if err := ensureBootstrapState(ctx, cfg); err != nil {
 		return EnsureStateResult{}, err
@@ -147,6 +151,9 @@ func createManagerParticipant(ctx context.Context, agentsPath, imStatePath strin
 		agent.WithDeferredManagerRuntimeStart(),
 	}
 
+	if deferSkills, _ := ctx.Value(deferBundledSkillsContextKey{}).(bool); deferSkills {
+		opts = append(opts, agent.WithDeferredBundledSkills())
+	}
 	if noAuthDetectFromContext(ctx) {
 		opts = append(opts, agent.WithStartupProfileDetectionDisabled())
 	}
@@ -189,6 +196,7 @@ func createManagerParticipant(ctx context.Context, agentsPath, imStatePath strin
 }
 
 type noAuthDetectContextKey struct{}
+type deferBundledSkillsContextKey struct{}
 
 func noAuthDetectFromContext(ctx context.Context) bool {
 	value, _ := ctx.Value(noAuthDetectContextKey{}).(bool)

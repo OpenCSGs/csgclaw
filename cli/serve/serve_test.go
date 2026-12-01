@@ -864,6 +864,7 @@ func TestServeForegroundPassesContextToServer(t *testing.T) {
 
 	called := false
 	managerReturned := make(chan struct{})
+	rendererReady := make(chan struct{})
 	startCalled := make(chan struct{})
 	releaseStart := make(chan struct{})
 	startReturned := make(chan struct{})
@@ -946,7 +947,7 @@ func TestServeForegroundPassesContextToServer(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		done <- serveForeground(ctx, run, cfg, "table")
+		done <- serveForegroundWithConfigPath(ctx, run, cfg, "", "table", serveOptions{RendererReady: rendererReady})
 	}()
 
 	select {
@@ -971,6 +972,12 @@ func TestServeForegroundPassesContextToServer(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("StartConfiguredAgents did not return after release")
 	}
+	select {
+	case <-managerReturned:
+		t.Fatal("manager started before the desktop renderer was ready")
+	case <-time.After(20 * time.Millisecond):
+	}
+	close(rendererReady)
 	select {
 	case <-managerReturned:
 	case <-time.After(time.Second):

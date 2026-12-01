@@ -2,11 +2,13 @@ package agents
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"testing"
 
 	"csgclaw/internal/config"
 	agentruntime "csgclaw/internal/runtime"
+	skilllocal "csgclaw/internal/skill/local"
 )
 
 func TestBootstrapDefersConfiguredManagerUntilServing(t *testing.T) {
@@ -31,7 +33,7 @@ func TestBootstrapDefersConfiguredManagerUntilServing(t *testing.T) {
 		},
 	}
 	bootstrap, err := NewController(testModelConfig(), config.ServerConfig{}, "manager:test", statePath,
-		WithRuntime(rt), WithDeferredManagerRuntimeStart())
+		WithRuntime(rt), WithDeferredManagerRuntimeStart(), WithDeferredBundledSkills())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,6 +44,13 @@ func TestBootstrapDefersConfiguredManagerUntilServing(t *testing.T) {
 	}
 	if starts != 0 || !manager.ProfileComplete || manager.DesiredState != DesiredStateRunning || manager.BoxID != "" {
 		t.Fatalf("unexpected bootstrap state: starts=%d complete=%v desired=%s handle=%s", starts, manager.ProfileComplete, manager.DesiredState, manager.BoxID)
+	}
+	skillsRoot, err := skilllocal.SkillsRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(skillsRoot, "pdf", "SKILL.md")); !os.IsNotExist(err) {
+		t.Fatalf("initial desktop bootstrap installed bundled skills: %v", err)
 	}
 	if err := bootstrap.Close(); err != nil {
 		t.Fatal(err)
@@ -55,6 +64,15 @@ func TestBootstrapDefersConfiguredManagerUntilServing(t *testing.T) {
 	manager, err = service.EnsureManager(context.Background(), false)
 	if err != nil {
 		t.Fatal(err)
+	}
+	managerSkills, err := service.agentSkillsRoot(ManagerUserID, RuntimeKindCodex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, root := range []string{skillsRoot, managerSkills} {
+		if _, err := os.Stat(filepath.Join(root, "pdf", "SKILL.md")); err != nil {
+			t.Fatalf("serving Manager did not install bundled skills under %s: %v", root, err)
+		}
 	}
 	if starts != 1 || manager.Status != string(agentruntime.StateRunning) || manager.AgentProfile.ModelID != testModelConfig().ModelID {
 		t.Fatalf("Manager not started after serving: starts=%d status=%s model=%s", starts, manager.Status, manager.AgentProfile.ModelID)

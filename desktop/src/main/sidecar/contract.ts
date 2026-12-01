@@ -4,6 +4,7 @@ export const DesktopMessageType = {
   bootstrap: "csgclaw.desktop.bootstrap",
   ready: "csgclaw.desktop.ready",
   shutdown: "csgclaw.desktop.shutdown",
+  rendererReady: "csgclaw.desktop.renderer-ready",
 } as const;
 
 export type DesktopBootstrapMessage = {
@@ -11,6 +12,7 @@ export type DesktopBootstrapMessage = {
   protocol_version: typeof DESKTOP_PROTOCOL_VERSION;
   instance_id: string;
   session_token: string;
+  wait_for_renderer: boolean;
 };
 
 export type DesktopReadyMessage = {

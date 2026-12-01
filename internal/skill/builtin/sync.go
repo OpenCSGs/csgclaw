@@ -37,16 +37,24 @@ func Names() []string {
 }
 
 func SyncLocal() error {
+	return SyncLocalContext(context.Background())
+}
+
+func SyncLocalContext(ctx context.Context) error {
 	root, err := local.SkillsRoot()
 	if err != nil {
 		return err
 	}
-	return Sync(root)
+	return SyncContext(ctx, root)
 }
 
 // Sync installs missing skills and updates untouched bundled copies. Matching
 // manifest hashes skip all bundle reads; user-owned or edited copies are preserved.
 func Sync(root string) error {
+	return SyncContext(context.Background(), root)
+}
+
+func SyncContext(ctx context.Context, root string) error {
 	var hashes map[string]string
 	data, err := bundled.ReadFile("manifest.json")
 	if err != nil {
@@ -57,19 +65,22 @@ func Sync(root string) error {
 	}
 	var failures []error
 	for _, name := range Names() {
-		if err := syncSkill(root, name, hashes[name]); err != nil {
+		if err := ctx.Err(); err != nil {
+			return errors.Join(append(failures, err)...)
+		}
+		if err := syncSkill(ctx, root, name, hashes[name]); err != nil {
 			failures = append(failures, fmt.Errorf("sync bundled skill %s: %w", name, err))
 		}
 	}
 	return errors.Join(failures...)
 }
 
-func syncSkill(root, name, hash string) error {
+func syncSkill(ctx context.Context, root, name, hash string) error {
 	source, err := fs.Sub(bundled, "embed/"+name)
 	if err != nil {
 		return err
 	}
-	return syncBundle(context.Background(), root, name, hash, source, nil)
+	return syncBundle(ctx, root, name, hash, source, nil)
 }
 
 // When legacy is supplied, perform an upgrade only (never seed an absent
@@ -137,6 +148,9 @@ func syncBundle(ctx context.Context, root, name, hash string, source fs.FS, lega
 		err = fs.WalkDir(source, ".", func(path string, entry fs.DirEntry, walkErr error) error {
 			if walkErr != nil {
 				return walkErr
+			}
+			if err := ctx.Err(); err != nil {
+				return err
 			}
 			target := filepath.Join(stage, filepath.FromSlash(path))
 			if entry.IsDir() {

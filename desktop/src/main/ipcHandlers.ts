@@ -35,6 +35,7 @@ export function registerIPCHandlers(
   showWindow: () => void,
   setThemeSource: (theme: DesktopThemeSource) => void,
   setLocale: (locale: "zh" | "en") => void,
+  notifyRendererReady: () => void,
 ): () => void {
   const notifications = new TurnNotifications((roomID) => {
     showWindow();
@@ -95,6 +96,10 @@ export function registerIPCHandlers(
     assertSender(event);
     await restartSidecar();
   });
+  ipcMain.handle(DesktopIPC.notifyRendererReady, (event) => {
+    assertSender(event);
+    notifyRendererReady();
+  });
   ipcMain.handle(DesktopIPC.showWindow, (event) => {
     assertSender(event);
     showWindow();
@@ -129,6 +134,7 @@ export function registerIPCHandlers(
     ipcMain.removeHandler(DesktopIPC.checkForUpdates);
     ipcMain.removeHandler(DesktopIPC.installDownloadedUpdate);
     ipcMain.removeHandler(DesktopIPC.restartSidecar);
+    ipcMain.removeHandler(DesktopIPC.notifyRendererReady);
     ipcMain.removeHandler(DesktopIPC.showWindow);
     ipcMain.removeHandler(DesktopIPC.setThemeSource);
     ipcMain.removeHandler(DesktopIPC.setLocale);
