@@ -338,7 +338,7 @@ func probeHTTPClient(config map[string]any, endpoint string, checkRedirect func(
 		headers:       headers,
 		allowedScheme: strings.ToLower(parsed.Scheme),
 		allowedHost:   strings.ToLower(parsed.Host),
-		lockOrigin:    UsesMarketplaceLogin(config),
+		lockOrigin:    UsesMarketplaceLogin(config) || NeedsMarketplaceRuntimeProxy(config),
 	}}
 }
 

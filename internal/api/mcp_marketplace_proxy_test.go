@@ -32,6 +32,85 @@ func (r marketplaceAgentRecords) Agent(id string) (agents.Agent, bool) {
 	return agent, ok
 }
 
+func TestAnonymousMarketplaceSSEBindingRunsThroughAgentProxy(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	upstream := mcpsdk.NewServer(&mcpsdk.Implementation{Name: "weather", Version: "1"}, nil)
+	upstream.AddTool(&mcpsdk.Tool{Name: "weather", InputSchema: map[string]any{"type": "object"}},
+		func(context.Context, *mcpsdk.CallToolRequest) (*mcpsdk.CallToolResult, error) {
+			return &mcpsdk.CallToolResult{Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: "sunny"}}}, nil
+		})
+	sse := mcpsdk.NewSSEHandler(func(*http.Request) *mcpsdk.Server { return upstream }, nil)
+	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" {
+			t.Error("anonymous SSE upstream received an authorization header")
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		sse.ServeHTTP(w, r)
+	}))
+	defer source.Close()
+	const agentID, id = "agent-weather", "mcp_559df321df2a83eb9c307554433673c3"
+	binding := map[string]any{
+		"url": source.URL, "transport": "sse", "enabled": true,
+		"_meta": map[string]any{"com.opencsg/mcp": map[string]any{
+			"type": "agentichub_mcp", "resource_id": "weather", "name": "weather",
+		}},
+	}
+	bindings := map[string]any{id: binding}
+	h := &Handler{serverNoAuth: true, svc: marketplaceAgentRecords{
+		bindings: map[string]agents.Agent{agentID: {ID: agentID, MCPServers: bindings}},
+	}}
+	local := httptest.NewServer(h.Routes())
+	defer local.Close()
+	controller, err := agents.NewController(config.ModelConfig{}, config.ServerConfig{
+		ListenAddr: strings.TrimPrefix(local.URL, "http://"),
+	}, "", filepath.Join(t.TempDir(), "agents.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []string{agents.RuntimeKindCodex, agents.RuntimeKindDSH} {
+		t.Run(kind, func(t *testing.T) {
+			projected, err := controller.MaterializeRuntimeMCPServers(t.Context(), kind, agentID, bindings)
+			if err != nil {
+				t.Fatal(err)
+			}
+			entry := projected[id].(map[string]any)
+			if entry["transport"] != "streamable-http" || entry["url"] != mcp.MarketplaceRuntimeProxyURL(local.URL, agentID, id) {
+				t.Fatal("SSE binding was not projected through the runtime proxy")
+			}
+			client := mcpsdk.NewClient(&mcpsdk.Implementation{Name: kind, Version: "1"}, nil)
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			session, err := client.Connect(ctx, &mcpsdk.StreamableClientTransport{
+				Endpoint: entry["url"].(string), DisableStandaloneSSE: true,
+				HTTPClient: &http.Client{Transport: knowledgeBaseRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+					r = r.Clone(r.Context())
+					r.Header.Set("Authorization", entry["headers"].(map[string]any)["Authorization"].(string))
+					return http.DefaultTransport.RoundTrip(r)
+				})},
+			}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer session.Close()
+			tools, err := session.ListTools(ctx, nil)
+			if err != nil || len(tools.Tools) != 1 || tools.Tools[0].Name != "weather" {
+				t.Fatalf("ListTools() = %v, %v", tools, err)
+			}
+			result, err := session.CallTool(ctx, &mcpsdk.CallToolParams{Name: "weather", Arguments: map[string]any{}})
+			if err != nil || result.IsError || len(result.Content) != 1 {
+				t.Fatalf("CallTool() = %v, %v", result, err)
+			}
+			if content, ok := result.Content[0].(*mcpsdk.TextContent); !ok || content.Text != "sunny" {
+				t.Fatalf("unexpected tool result: %v", result.Content)
+			}
+		})
+	}
+	if binding["transport"] != "sse" || binding["url"] != source.URL {
+		t.Fatal("runtime projection modified the stored binding")
+	}
+}
+
 func TestInstalledMarketplaceMCPRunsThroughAgentProxy(t *testing.T) {
 	for _, protocol := range []string{"sse", "streamable-http"} {
 		t.Run(protocol, func(t *testing.T) { testInstalledMarketplaceMCP(t, protocol, false, false, false) })

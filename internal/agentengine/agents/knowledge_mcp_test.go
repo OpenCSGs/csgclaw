@@ -12,6 +12,7 @@ import (
 
 	"csgclaw/internal/config"
 	"csgclaw/internal/knowledgebase"
+	"csgclaw/internal/mcp"
 	"csgclaw/internal/mcpschema"
 	"csgclaw/internal/opencsgmcp"
 	agentruntime "csgclaw/internal/runtime"
@@ -189,6 +190,45 @@ func TestTemplateCreateSpecRefreshesManagedKnowledgeBaseWithoutPersistingRunnerT
 	}
 	if _, managed := knowledgebase.ManagedMetadataFromServer(entry); !managed {
 		t.Fatalf("resolved config lost managed _meta: %#v", entry)
+	}
+}
+
+func TestTemplateCreateSpecPreservesAnonymousMarketplaceSSE(t *testing.T) {
+	const id = "mcp_559df321df2a83eb9c307554433673c3"
+	const endpoint = "https://marketplace.example.test/sse"
+	hubSvc := mustNewLocalTemplateHubServiceWithMCP(t, "sse-worker", hub.Template{
+		ID: "sse-worker", Name: "sse-worker", Role: hub.TemplateRoleWorker, RuntimeKind: RuntimeNameCodex,
+	}, map[string]any{id: map[string]any{
+		"url": endpoint, "transport": "sse", "enabled": true,
+		"_meta": map[string]any{"com.opencsg/mcp": map[string]any{
+			"type": "agentichub_mcp", "resource_id": "weather", "name": "weather",
+		}},
+	}})
+	svc, err := NewController(testModelConfig(), config.ServerConfig{ListenAddr: "127.0.0.1:18080"}, "", "", WithHubService(hubSvc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved, cleanup, err := svc.resolveTemplateCreateSpec(t.Context(), CreateAgentSpec{
+		Name: "alice", FromTemplate: "local.sse-worker",
+	})
+	if cleanup != nil {
+		defer cleanup()
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding, ok := resolved.MCPServers[id].(map[string]any)
+	if !ok || binding["url"] != endpoint || binding["transport"] != "sse" {
+		t.Fatalf("template did not preserve the SSE binding: %v", binding)
+	}
+	projected, err := svc.MaterializeRuntimeMCPServers(t.Context(), RuntimeKindCodex, "agent-alice", resolved.MCPServers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry, ok := projected[id].(map[string]any)
+	if !ok || entry["transport"] != "streamable-http" ||
+		entry["url"] != mcp.MarketplaceRuntimeProxyURL("http://127.0.0.1:18080", "agent-alice", id) {
+		t.Fatalf("template binding was not projected through the runtime proxy: %v", entry)
 	}
 }
 
