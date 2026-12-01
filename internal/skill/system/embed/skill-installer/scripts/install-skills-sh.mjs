@@ -1,14 +1,14 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, delimiter, join } from 'node:path';
+import { basename, delimiter, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { runDownload } from './run-download.mjs';
 
-async function download(repo, name, cwd) {
+function download(repo, name, cwd) {
   const args = ['add', repo, '--skill', name, '--agent', 'codex', '--copy', '-y'];
-  const dirs = (process.env.PATH || '').split(delimiter).filter(Boolean);
   if (process.platform === 'win32') {
+    const dirs = (process.env.PATH || '').split(delimiter).filter(Boolean);
     // npm shims are batch files. Run their JS entrypoint with argv, not cmd.exe.
     for (const dir of dirs) {
       const exe = join(dir, 'skills.exe');
@@ -22,11 +22,9 @@ async function download(repo, name, cwd) {
     if (!npx) throw new Error('Neither skills nor the npm npx entrypoint was found on PATH');
     return runDownload(process.execPath, [npx, '--yes', 'skills@1.9.0', ...args], cwd);
   }
-  try {
-    return await runDownload('skills', args, cwd);
-  } catch (error) {
-    // A present CLI with a missing interpreter, or a failed add, is not a miss.
-    if (error.code !== 'ENOENT' || dirs.some(dir => existsSync(join(dir, 'skills')))) throw error;
+  const dirs = (process.env.PATH ?? '/usr/bin:/bin').split(delimiter);
+  if (dirs.some(dir => existsSync(resolve(cwd, dir, 'skills')))) {
+    return runDownload('skills', args, cwd);
   }
   return runDownload('npx', ['--yes', 'skills@1.9.0', ...args], cwd);
 }

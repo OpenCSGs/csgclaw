@@ -1,10 +1,14 @@
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, fork, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { join } from 'node:path';
 
 export async function runDownload(command, args, cwd, timeoutMs = 120_000) {
   const windows = process.platform === 'win32';
-  const child = spawn(command, args, { cwd, stdio: 'inherit', detached: !windows });
+  const child = windows
+    ? spawn(command, args, { cwd, stdio: 'inherit' })
+    : fork(new URL('./unix-download.mjs', import.meta.url), [command, ...args], {
+        cwd, detached: true, execArgv: [], stdio: ['inherit', 'inherit', 'inherit', 'ipc'],
+      });
   const exited = once(child, 'exit');
   let stopReason;
 
@@ -16,7 +20,7 @@ export async function runDownload(command, args, cwd, timeoutMs = 120_000) {
         const taskkill = join(process.env.SystemRoot, 'System32', 'taskkill.exe');
         execFileSync(taskkill, ['/PID', String(child.pid), '/T', '/F'], { stdio: 'pipe' });
       } else {
-        // The downloader leads its own process group, including npm and Git children.
+        // The supervisor and all download commands share this group.
         process.kill(-child.pid, 'SIGKILL');
       }
     } catch (error) {

@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -964,6 +965,38 @@ func TestAutonomousFinalReplyReturnsToConversation(t *testing.T) {
 			}
 			if delivered != want {
 				t.Fatalf("final reply appears %d times in the peer inbox, want %d", delivered, want)
+			}
+		})
+	}
+}
+
+func TestDirectSkillSearchPreservesBatchArguments(t *testing.T) {
+	queries := []string{"产品需求文档", "用户研究", "市场分析", "客户访谈", strings.Repeat("竞品分析", 32)}
+	args := map[string]any{"queries": queries, "ack_token": "fixture-secret"}
+	for _, tc := range []struct {
+		name    string
+		title   string
+		payload map[string]any
+	}{
+		{"codex", "skill_search", map[string]any{"tool": "skill_search", "arguments": args}},
+		{"dsh", "Search", map[string]any{"rawInput": map[string]any{"tool": "skill_search", "server": "csgclaw", "arguments": args}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			details := progressTool(agentengine.ToolActivity{
+				Title: tc.title, Payload: tc.payload, InputSummary: `{"queries":["truncated`,
+			}, nil)
+			var input struct {
+				Queries   []string
+				Arguments struct{ Queries []string }
+			}
+			if err := json.Unmarshal([]byte(details.Input), &input); err != nil {
+				t.Fatal(err)
+			}
+			if input.Queries == nil {
+				input.Queries = input.Arguments.Queries
+			}
+			if !slices.Equal(input.Queries, queries) || strings.Contains(details.Input, "fixture-secret") {
+				t.Fatalf("unexpected batch details: %s", details.Input)
 			}
 		})
 	}

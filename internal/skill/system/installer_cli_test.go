@@ -1,12 +1,16 @@
 package system
 
 import (
+	"bufio"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+
+	"csgclaw/internal/processgroup"
 )
 
 func TestInstallerDownloaderOnPath(t *testing.T) {
@@ -68,7 +72,7 @@ func TestInstallerDownloaderOnPath(t *testing.T) {
 	}
 }
 
-func TestInstallerTimeoutStopsDownloadTree(t *testing.T) {
+func TestInstallerStopsDownloadTree(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node is required to run the embedded installer")
@@ -91,13 +95,39 @@ if (depth > 0) {
 	}
 	const driver = `
 import { runDownload } from './embed/skill-installer/scripts/run-download.mjs';
-await runDownload(process.execPath, ['download.cjs', '2'], process.argv[1], 1500);
+await runDownload(process.execPath, ['download.cjs', '2'], process.argv[1], Number(process.argv[2]));
 `
-	cmd := exec.CommandContext(t.Context(), node, "--input-type=module", "-e", driver, dir)
-	output, err := cmd.CombinedOutput()
-	result := string(output)
-	if err == nil || !strings.Contains(result, "download progress") ||
-		!strings.Contains(result, "Download timed out") || strings.Contains(result, "survived") {
-		t.Fatalf("installer timeout: %v: %s", err, output)
-	}
+	t.Run("timeout", func(t *testing.T) {
+		cmd := exec.CommandContext(t.Context(), node, "--input-type=module", "-e", driver, dir, "1500")
+		output, err := cmd.CombinedOutput()
+		result := string(output)
+		if err == nil || !strings.Contains(result, "download progress") ||
+			!strings.Contains(result, "Download timed out") || strings.Contains(result, "survived") {
+			t.Fatalf("installer timeout: %v: %s", err, output)
+		}
+	})
+	t.Run("forced worker stop", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("Unix worker process group")
+		}
+		cmd := exec.CommandContext(t.Context(), node, "--input-type=module", "-e", driver, dir, "120000")
+		stdout, err := cmd.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := processgroup.Start(cmd); err != nil {
+			t.Fatal(err)
+		}
+		defer cmd.Wait()
+		reader := bufio.NewReader(stdout)
+		if line, err := reader.ReadString('\n'); err != nil || strings.TrimSpace(line) != "download progress" {
+			t.Fatalf("download did not start: %q (%v)", line, err)
+		}
+		if err := processgroup.Stop(cmd.Process.Pid, true); err != nil {
+			t.Fatal(err)
+		}
+		if output, err := io.ReadAll(reader); err != nil || len(output) != 0 {
+			t.Fatalf("download continued after forced stop: %q (%v)", output, err)
+		}
+	})
 }

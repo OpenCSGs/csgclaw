@@ -46,15 +46,16 @@ function toolMessage(id: string, createdAt: string, tool: Record<string, unknown
 
 describe("conversation activity model", () => {
   it("shows a batch summary and preserves all terms in the expanded input", () => {
+    const queries = ["PRD", "用户研究", "市场分析", "客户访谈", "竞品分析".repeat(32)];
     const message = toolMessage("batch", "2026-07-16T10:00:00Z", {
       kind: "tool",
       title: "skill_search",
-      input: { queries: ["PRD", "UX"] },
+      input: { queries },
     });
     const [entry] = conversationActivityEntries([message], conversationActivityAgents(room, agents), room.members);
-    expect(conversationActivityEntrySummary(entry!, createTranslator("zh"))).toBe("PRD 等 2 组搜索");
+    expect(conversationActivityEntrySummary(entry!, createTranslator("zh"))).toBe("PRD 等 5 组搜索");
     expect(conversationActivityEntryDetails(entry!, true).find((detail) => detail.kind === "input")?.value).toContain(
-      "UX",
+      queries[4],
     );
   });
 

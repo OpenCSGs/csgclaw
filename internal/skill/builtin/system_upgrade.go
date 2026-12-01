@@ -27,6 +27,7 @@ var systemUpgradeFrom = map[string][]string{
 		"fa59eb5bed37dfe720c8a122ba36fc4636eb5883806ea2d3d7f591e60d3bcd7f", // da582dd0
 		"29e0785cef3b1d8dc96dd38123200acda646aea36563fbe29c472a633d201d00", // c36428f8
 		"cce3f85f904fa905c312eaa301981f911f9d7b1a6015cb15df00c58bd80dbc07", // 0d64fb09
+		"4e7fb28229c93654b00d861d484ab52bcde79ea4ed0fe0b90e4c768685fc613a", // 072224fd
 	},
 	"skill-creator": {
 		"e9f695889c52cbef3f18fd6d02ed815cbe3e41adf98e0b38e8a435b411472308", // 14e284e4

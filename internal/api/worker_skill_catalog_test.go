@@ -147,6 +147,9 @@ func TestWorkerCatalogAcceptance(t *testing.T) {
 	if len(found.Candidates) != 1 || found.Sources["site"] != "ok" || found.Sources["skills_sh"] != "" {
 		t.Fatalf("intranet only: %+v", found)
 	}
+	if got := inspect("unique-catalog-probe"); got.Installed || got.Enabled {
+		t.Fatalf("recommendation lookup changed the worker: %+v", got)
+	}
 	c := found.Candidates[0]
 	exact := search(repo)
 	if len(exact.Candidates) != 1 || exact.Candidates[0].Key != repo || exact.Candidates[0].Source != "site" || exact.Sources["skills_sh"] != "" {
