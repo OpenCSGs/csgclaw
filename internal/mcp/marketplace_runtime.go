@@ -46,23 +46,41 @@ func ValidMarketplaceRuntimeProxyToken(agentID, name, token string) bool {
 	return expected != "" && hmac.Equal([]byte(token), []byte(expected))
 }
 
-// PrepareMarketplaceRuntimeConnection resolves the current login for an Agent
-// binding without modifying its persisted data.
+// NeedsMarketplaceRuntimeProxy reports which enabled bindings use the local
+// Streamable HTTP proxy for login or legacy SSE transport.
+func NeedsMarketplaceRuntimeProxy(binding map[string]any) bool {
+	if !mcpschema.ServerEnabled(binding) {
+		return false
+	}
+	if UsesMarketplaceLogin(binding) {
+		return true
+	}
+	meta, _ := binding[ManagedMetaKey].(map[string]any)
+	entry, _ := meta[ManagedMetaNamespace].(map[string]any)
+	return entry["type"] == RemoteHubMCPType && stringField(entry, "auth_type") == "" &&
+		IsRemoteHubServer(binding) && remoteServerTransport(stringField(binding, "transport")) == "sse" &&
+		stringField(binding, "command") == "" && validateProbeEndpoint(stringField(binding, "url")) == nil
+}
+
+// PrepareMarketplaceRuntimeConnection prepares the upstream connection without
+// modifying the persisted Agent binding.
 func PrepareMarketplaceRuntimeConnection(binding map[string]any) (map[string]any, error) {
-	if !UsesMarketplaceLogin(binding) || !mcpschema.ServerEnabled(binding) {
+	if !NeedsMarketplaceRuntimeProxy(binding) {
 		return nil, ErrServerNotFound
 	}
 	transport := remoteServerTransport(stringField(binding, "transport"))
 	if transport == "" || stringField(binding, "command") != "" {
 		return nil, ErrInvalidServerConfig
 	}
-	token, err := marketplaceLoginToken(stringField(binding, "url"))
-	if err != nil {
-		return nil, err
-	}
 	config := cloneMap(binding)
 	config["transport"] = transport
-	setProbeBearerToken(config, token)
+	if UsesMarketplaceLogin(binding) {
+		token, err := marketplaceLoginToken(stringField(binding, "url"))
+		if err != nil {
+			return nil, err
+		}
+		setProbeBearerToken(config, token)
+	}
 	return config, nil
 }
 

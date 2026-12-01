@@ -35,7 +35,7 @@ func (s *Controller) materializeRuntimeMCPServers(ctx context.Context, runtimeKi
 	proxyURL := s.mcpProxyBaseURL(runtimeKind)
 	for name, raw := range prepared {
 		entry, ok := raw.(map[string]any)
-		if !ok || !mcp.UsesMarketplaceLogin(entry) {
+		if !ok || !mcp.NeedsMarketplaceRuntimeProxy(entry) {
 			continue
 		}
 		if proxyURL == "" {
