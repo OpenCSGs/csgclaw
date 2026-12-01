@@ -1,3 +1,4 @@
+import { createTranslator } from "@/shared/i18n";
 import { describe, expect, it } from "vitest";
 import { collaborationTranscript } from "@/models/collaborationTranscript";
 import { collaborationWork, collaborationWorkSummary } from "@/models/collaborationWork";
@@ -42,6 +43,12 @@ describe("collaboration work status", () => {
     };
     const running = collaborationWork("room", [message("running", [tool])], [lease])[0];
     expect(collaborationWorkSummary(running)).toEqual({ label: "conversationWorkingSearching", detail: "AI news" });
+    const batch = {
+      ...tool,
+      tool: { ...tool.tool, name: "skill_search", input: '{"arguments":{"queries":["AI news","AI research"]}}' },
+    };
+    const [searching] = collaborationWork("room", [message("running", [batch])], [lease]);
+    expect(collaborationWorkSummary(searching, createTranslator("en")).detail).toBe("AI news (2 searches)");
     const finished = { ...tool, tool: { ...tool.tool, status: "completed" } };
     const processing = collaborationWork("room", [message("running", [finished])], [lease])[0];
     expect(collaborationWorkSummary(processing).label).toBe("collaborationWorkReviewing");
@@ -98,7 +105,7 @@ describe("collaboration work status", () => {
 
     expect(collaborationTranscript([failure]).messages).toHaveLength(state === "failed" ? 1 : 0);
     const work = collaborationWork("room", [failure], []);
-    expect(work.map(collaborationWorkSummary)).toEqual(
+    expect(work.map((item) => collaborationWorkSummary(item))).toEqual(
       state === "recovered" ? [{ label: "progressStatus_failed", detail: "Tool execution failed" }] : [],
     );
   });

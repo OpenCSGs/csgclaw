@@ -861,7 +861,7 @@ function ActivityRow({
   const details = conversationActivityEntryDetails(entry, includeToolInput);
   const hasDetail = details.length > 0;
   const tool = entry.activity?.content.tool;
-  const summary = conversationActivityEntrySummary(entry);
+  const summary = conversationActivityEntrySummary(entry, t);
   const isCommand = Boolean(entry.command) || isExecutionToolKind(tool?.kind) || isExecutionToolKind(tool?.title);
   const actionKey = `progressAction_${isCommand ? "execute" : tool?.kind || "tool"}`;
   const action = t(actionKey);

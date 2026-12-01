@@ -47,7 +47,7 @@ function install() {
   if (positionals.length !== 1 || repo.split('/').length !== 2 ||
       !repo.split('/').every(part => pattern.test(part)) || !name || !pattern.test(name) ||
       (page && page[3] !== name)) {
-    throw new Error('Pass one selected candidate URL from skill_search results: install-skills-sh.mjs https://skills.sh/owner/repo/skill (or owner/repo --skill name).');
+    throw new Error('Usage: install-skills-sh.mjs <skills.sh-page-URL | owner/repo --skill name> [--force] [--confirmation <token>]');
   }
   if (!process.env.CSGCLAW_CALLER_AGENT_ID || !(process.env.CODEX_HOME || process.env.DSH_HOME)) {
     throw new Error('Run this installer inside the target CSGClaw worker.');

@@ -32,6 +32,15 @@ describe("turn progress projection", () => {
     expect(toolRowSummary(web)).toBe("https://example.test");
     expect(toolRowSummary({ ...mcp, input: '{"arguments":' })).toBe("smart_search");
   });
+  it("summarizes direct and MCP-wrapped query batches in the active language", () => {
+    const search = tool("skill_search", "tool").tool!;
+    const queries = ["PRD", "竞品分析", "UX", "user stories"];
+    const input = JSON.stringify({ arguments: { queries }, server: "csgclaw", tool: "skill_search" });
+    expect(toolRowSummary({ ...search, input }, createTranslator("zh"))).toBe("PRD 等 4 组搜索");
+    expect(toolRowSummary({ ...search, input }, createTranslator("en"))).toBe("PRD (4 searches)");
+    expect(toolRowSummary({ ...search, input: '{"queries":["  PRD  "]}' }, createTranslator("zh"))).toBe("PRD");
+    expect(toolRowSummary({ ...search, input: '{"queries":[12]}' }, createTranslator("en"))).toBe("skill_search");
+  });
   it("keeps commands in the details even when a historical snapshot used them as a summary", () => {
     const read = tool("shell", "read").tool!;
     expect(toolRowSummary({ ...read, command: "cat README.md", summary: "cat README.md" })).toBe("");
