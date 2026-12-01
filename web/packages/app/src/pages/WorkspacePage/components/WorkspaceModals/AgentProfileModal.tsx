@@ -35,6 +35,7 @@ import {
   agentDraftMissingRequiredEnv,
   agentTemplateDisplayName,
   composeLegacyRuntimeKind,
+  draftRuntimeOptionsForSave,
   formatRuntimeKindLabel,
   isNotificationBotDraftContext,
   normalizeRuntimeName,
@@ -57,6 +58,8 @@ import type { LocaleCode } from "@/models/conversations";
 import type { HubTemplate } from "@/models/hubWorkspace";
 import type { AgentCreationResources } from "@/models/agentCreation";
 import { AgentCreateWizard } from "./AgentCreateWizard";
+import { CreationExitDialog } from "./CreationExitDialog";
+import { useCreationExit } from "./useCreationExit";
 import styles from "./AgentProfileModal.module.css";
 
 type AgentModalMode = "create" | "edit";
@@ -113,7 +116,7 @@ export function AgentProfileModal({
   editingAgent,
   agentDraft,
   onBrowseTemplates,
-  onAgentDraftChange,
+  onAgentDraftChange: applyAgentDraftChange,
   hubTemplates = [],
   bootstrapConfig = null,
   agentModelOptions = [],
@@ -136,7 +139,37 @@ export function AgentProfileModal({
   onSave,
 }: AgentProfileModalProps) {
   const [mcpServersInvalid, setMCPServersInvalid] = useState(false);
-  const [opener] = useState(() => (document.activeElement instanceof HTMLElement ? document.activeElement : null));
+  const [originalFields, setOriginalFields] = useState(() => new Map<keyof AgentDraft, AgentDraft[keyof AgentDraft]>());
+  const [resourcesDirty, setResourcesDirty] = useState(false);
+
+  function onAgentDraftChange(next: AgentDraft) {
+    if (agentModalMode === "create") {
+      // Capture only user-edited fields so hydrated defaults do not mark the form dirty.
+      setOriginalFields((current) => {
+        const original = new Map(current);
+        for (const key of Object.keys(next) as (keyof AgentDraft)[]) {
+          if (original.has(key)) continue;
+          const originalValue = creationDraftFieldValue(agentDraft, key);
+          if (!sameDraftField(key, originalValue, creationDraftFieldValue(next, key))) {
+            original.set(key, originalValue);
+          }
+        }
+        return original;
+      });
+    }
+    applyAgentDraftChange(next);
+  }
+
+  const dirty =
+    agentModalMode === "create" &&
+    (mcpServersInvalid ||
+      resourcesDirty ||
+      Array.from(originalFields).some(
+        ([key, value]) => !sameDraftField(key, value, creationDraftFieldValue(agentDraft, key)),
+      ));
+  const creationExit = useCreationExit(dirty, agentBusy);
+  const close = () => creationExit.requestExit(onClose);
+  const browseTemplates = onBrowseTemplates ? () => creationExit.requestExit(onBrowseTemplates) : undefined;
   const contentRef = useRef<HTMLDivElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
   const createBotKind = agentModalMode === "create" ? agentCreateBotKind : undefined;
@@ -177,12 +210,12 @@ export function AgentProfileModal({
     if (String(agentDraft.model_provider_id || "").trim() || !selectedProviderID) {
       return;
     }
-    onAgentDraftChange({
+    applyAgentDraftChange({
       ...agentDraft,
       provider: providerNameForProviderID(selectedProviderID),
       model_provider_id: selectedProviderID,
     });
-  }, [agentDraft, onAgentDraftChange, selectedProviderID]);
+  }, [agentDraft, applyAgentDraftChange, selectedProviderID]);
   const selectedProvider = providerOptions.find((option) => option.id === selectedProviderID) ?? null;
   const selectedProviderModels = modelIDsForProviderSelection(selectedProviderID, selectedProvider?.models ?? []);
   const selectedModelValue = agentDraft.model_id || "";
@@ -317,10 +350,10 @@ export function AgentProfileModal({
                 />
               </Field>
             </div>
-            {isCustomCreate && onBrowseTemplates ? (
+            {isCustomCreate && browseTemplates ? (
               <div className={styles.browseTemplates}>
                 <span>{t("iaCreateAgentBrowseTemplatesHint")}</span>
-                <Button variant="secondaryGray" size="sm" onClick={onBrowseTemplates} disabled={agentBusy}>
+                <Button variant="secondaryGray" size="sm" onClick={browseTemplates} disabled={agentBusy}>
                   {t("iaCreateAgentBrowseTemplates")}
                 </Button>
               </div>
@@ -353,8 +386,8 @@ export function AgentProfileModal({
                     <strong>{selectedTemplateName}</strong>
                     <small>{selectedWorkerTemplate?.description}</small>
                   </span>
-                  {onBrowseTemplates ? (
-                    <Button variant="secondaryGray" size="sm" onClick={onBrowseTemplates} disabled={agentBusy}>
+                  {browseTemplates ? (
+                    <Button variant="secondaryGray" size="sm" onClick={browseTemplates} disabled={agentBusy}>
                       {t("iaCreateAgentSwitchTemplate")}
                     </Button>
                   ) : null}
@@ -514,30 +547,37 @@ export function AgentProfileModal({
       ) : null}
     </div>
   );
+  const confirmation = <CreationExitDialog kind="agent" t={t} {...creationExit.confirmation} />;
   if (useWizard)
     return (
-      <AgentCreateWizard
-        profile={editor}
-        instructions={agentDraft.instructions || ""}
-        onInstructionsChange={(instructions) => onAgentDraftChange({ ...agentDraft, instructions })}
-        valid={!saveDisabled}
-        busy={agentBusy}
-        error={agentError}
-        billingURL={agentBillingURL}
-        progress={agentProgress}
-        authenticated={openCSGAuthenticated}
-        onRequireAuth={onRequireOpenCSGAuth}
-        onClose={onClose}
-        onSave={onSave}
-        t={t}
-      />
+      <>
+        <AgentCreateWizard
+          profile={editor}
+          instructions={agentDraft.instructions || ""}
+          onInstructionsChange={(instructions) => onAgentDraftChange({ ...agentDraft, instructions })}
+          valid={!saveDisabled}
+          busy={agentBusy}
+          error={agentError}
+          billingURL={agentBillingURL}
+          progress={agentProgress}
+          authenticated={openCSGAuthenticated}
+          onRequireAuth={onRequireOpenCSGAuth}
+          onClose={close}
+          onCloseAutoFocus={creationExit.restoreOpener}
+          onFocusCapture={creationExit.rememberEditingFocus}
+          onResourcesDirtyChange={setResourcesDirty}
+          onSave={onSave}
+          t={t}
+        />
+        {confirmation}
+      </>
     );
 
   return (
     <DialogRoot
       open
       onOpenChange={(open) => {
-        if (!open && !agentBusy) onClose();
+        if (!open) close();
       }}
     >
       <DialogContent
@@ -550,10 +590,8 @@ export function AgentProfileModal({
             nameRef.current.focus();
           }
         }}
-        onCloseAutoFocus={(event) => {
-          event.preventDefault();
-          if (opener?.isConnected && !opener.matches(":disabled")) opener.focus();
-        }}
+        onCloseAutoFocus={creationExit.restoreOpener}
+        onFocusCapture={creationExit.rememberEditingFocus}
         onEscapeKeyDown={(event) => {
           if (agentBusy || contentRef.current?.querySelector('[role="dialog"][aria-modal="true"]'))
             event.preventDefault();
@@ -585,7 +623,7 @@ export function AgentProfileModal({
           <AgentCreateProgress progress={agentProgress} t={t} />
         </DialogBody>
         <DialogFooter>
-          <Button variant="secondaryGray" size="md" disabled={agentBusy} onClick={onClose}>
+          <Button variant="secondaryGray" size="md" disabled={agentBusy} onClick={close}>
             {t("cancel")}
           </Button>
           <Button variant="primary" size="md" disabled={saveDisabled} loading={agentBusy} onClick={() => void onSave()}>
@@ -593,6 +631,29 @@ export function AgentProfileModal({
           </Button>
         </DialogFooter>
       </DialogContent>
+      {confirmation}
     </DialogRoot>
   );
+}
+
+function creationDraftFieldValue(draft: AgentDraft, key: keyof AgentDraft) {
+  return key === "runtime_options"
+    ? draftRuntimeOptionsForSave({ runtime_options: draft.runtime_options })
+    : draft[key];
+}
+
+function sameDraftField(
+  key: keyof AgentDraft,
+  original: AgentDraft[keyof AgentDraft],
+  current: AgentDraft[keyof AgentDraft],
+) {
+  if (Object.is(original, current)) return true;
+  if (key === "name" || key === "description" || key === "instructions") {
+    return (original ?? "") === (current ?? "");
+  }
+  if (key === "envRows" && Array.isArray(original) && Array.isArray(current)) {
+    const filledRows = (rows: AgentDraft["envRows"]) => rows.filter((row) => row.key.trim() || row.value);
+    return JSON.stringify(filledRows(original)) === JSON.stringify(filledRows(current));
+  }
+  return JSON.stringify(original) === JSON.stringify(current);
 }
