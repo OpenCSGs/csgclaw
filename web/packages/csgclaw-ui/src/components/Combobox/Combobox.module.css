@@ -49,7 +49,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 4px;
+  gap: var(--csgclaw-ui-space-1);
   padding: var(--csgclaw-ui-space-2) var(--csgclaw-ui-space-3) var(--csgclaw-ui-space-1)
     calc(var(--csgclaw-ui-space-3) + 20px);
   color: var(--csgclaw-ui-muted);

@@ -1,24 +1,23 @@
 .badge {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   flex: 0 1 auto;
   min-width: min-content;
   max-width: 100%;
-  padding: 1px 7px;
+  padding: var(--space-0-5) var(--space-2);
   border-radius: var(--radius-full);
   background: var(--panel-soft);
   color: var(--muted);
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 16px;
+  font: var(--text-xs-semibold);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
 .badge svg {
   flex-shrink: 0;
-  opacity: 0.8;
+  width: var(--space-3);
+  height: var(--space-3);
 }
 
 .value {
@@ -27,17 +26,16 @@
 }
 
 .badge[data-tone="warning"] {
-  background: color-mix(in srgb, var(--warning-300) 14%, transparent);
+  background: var(--notice-warning-background);
   color: var(--warning-text);
 }
 
 .badge[data-tone="danger"] {
-  background: color-mix(in srgb, var(--error-500) 12%, transparent);
+  background: var(--danger-hover-background);
   color: var(--danger-text);
 }
 
 .badge[data-compact="true"] {
-  padding: 0 5px;
-  font-size: 10.5px;
-  line-height: 15px;
+  padding-inline: var(--space-1);
+  padding-block: 0;
 }

@@ -531,7 +531,12 @@ export function ModelProviderSettings({ embedded = false }: { embedded?: boolean
                       <span className={modelProviderSettingsStyles["model-provider-provider-name"]}>
                         {item.display_name || item.id}
                       </span>
-                      <ModelProviderBalanceBadge balance={item.balance} t={t} compact />
+                      <ModelProviderBalanceBadge
+                        balance={item.balance}
+                        t={t}
+                        compact
+                        className={modelProviderSettingsStyles["model-provider-card-balance"]}
+                      />
                     </span>
                     <span className={modelProviderSettingsStyles["model-provider-provider-description"]}>
                       {itemMetaParts.join(" · ") || item.kind || item.base_url || t("resourcesModelProvidersSection")}

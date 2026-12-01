@@ -38,7 +38,7 @@ export function ModelProviderBalanceBadge({
       data-compact={compact ? "true" : undefined}
       title={lines.join("\n")}
     >
-      {compact ? null : <Wallet size={12} aria-hidden="true" />}
+      {compact ? null : <Wallet aria-hidden="true" />}
       <span className={styles.value}>{text}</span>
     </span>
   );
