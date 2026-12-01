@@ -175,7 +175,11 @@ function TemplateIntroduction({ template, locale, t }: { template: HubTemplate; 
         ) : undefined
       }
     >
-      <IntroductionMarkdown text={template.description} empty={t("agentIntroductionEmpty")} />
+      <IntroductionMarkdown
+        text={template.description}
+        empty={t("agentIntroductionEmpty")}
+        toggleLabels={{ expand: t("introductionExpand"), collapse: t("introductionCollapse") }}
+      />
       {descriptionAccess.status === "error" ? (
         <InlineError role="alert">
           {t("descriptionAccessCheckFailed")}{" "}

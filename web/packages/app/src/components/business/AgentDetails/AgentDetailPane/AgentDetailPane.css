@@ -909,7 +909,7 @@
 }
 
 .agent-detail-pane .field input,
-.agent-detail-pane .field textarea,
+.agent-detail-pane .field textarea:where(:not([data-agent-introduction-editor])),
 .agent-detail-pane .csg-select-trigger {
   min-height: 42px;
   border-radius: var(--radius-lg);

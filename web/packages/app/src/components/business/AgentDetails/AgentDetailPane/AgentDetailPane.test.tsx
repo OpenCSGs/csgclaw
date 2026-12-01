@@ -182,9 +182,15 @@ it("discards a generated introduction on Cancel", async () => {
 
   await user.click(screen.getByRole("button", { name: t("agentDescriptionGenerate") }));
   expect(await screen.findByRole("textbox", { name: t("agentDescription") })).toHaveValue(markdown);
-  await user.click(screen.getByText(t("agentIntroductionPreview")));
+  const preview = screen.getByRole("button", { name: t("agentIntroductionPreview"), expanded: false });
+  preview.focus();
+  await user.keyboard("{Enter}");
+  expect(preview).toHaveAttribute("aria-expanded", "true");
   expect(screen.getByRole("listitem")).toHaveTextContent("资料整理");
   expect(screen.getByText("资料整理").tagName).toBe("STRONG");
+  await user.click(preview);
+  expect(preview).toHaveAttribute("aria-expanded", "false");
+  expect(screen.queryByRole("listitem")).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: t("cancel") }));
   await user.click(screen.getByRole("button", { name: t("agentIntroductionKeepEditing") }));
   expect(screen.getByRole("textbox", { name: t("agentDescription") })).toHaveValue(markdown);
@@ -200,10 +206,16 @@ it("keeps generation errors inside the introduction card", async () => {
   const onGenerateDescription = vi
     .fn()
     .mockRejectedValueOnce(new Error("generation failed"))
+    .mockRejectedValueOnce(new Error("generation failed again"))
     .mockResolvedValueOnce("Draft");
   render(<Harness onGenerateDescription={onGenerateDescription} onDescriptionDirtyChange={onDescriptionDirtyChange} />);
+  const card = within(screen.getByRole("region", { name: t("agentIntroduction") }));
   await user.click(screen.getByRole("button", { name: t("agentDescriptionGenerate") }));
-  expect(await screen.findByText(t("agentDescriptionGenerationFailed"))).toBeVisible();
+  expect(await card.findByRole("alert")).toHaveTextContent(t("agentDescriptionGenerationFailed"));
+  await user.click(card.getByRole("button", { name: t("close") }));
+  expect(card.queryByRole("alert")).not.toBeInTheDocument();
+  await user.click(card.getByRole("button", { name: t("agentDescriptionGenerate") }));
+  expect(await card.findByRole("alert")).toHaveTextContent(t("agentDescriptionGenerationFailed"));
   expect(onDescriptionDirtyChange).not.toHaveBeenCalled();
   await user.click(screen.getByRole("button", { name: t("agentDescriptionGenerate") }));
   await screen.findByDisplayValue("Draft");

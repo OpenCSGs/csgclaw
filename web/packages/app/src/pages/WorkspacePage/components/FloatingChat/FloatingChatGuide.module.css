@@ -227,6 +227,6 @@
   }
 }
 
-:global(body:has([data-agent-introduction-preview][open])) .root {
+:global(body:has([data-agent-introduction-preview][aria-expanded="true"])) .root {
   display: none;
 }

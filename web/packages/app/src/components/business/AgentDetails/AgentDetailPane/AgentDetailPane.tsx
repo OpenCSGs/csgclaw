@@ -24,6 +24,9 @@ import {
   BookOpen,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  CircleAlert,
   CircleDashed,
   Copy,
   Edit3,
@@ -1182,10 +1185,11 @@ export const AgentDetailPane = forwardRef<AgentDetailPaneHandle, AgentDetailPane
                       ) : null}
                       {isEditingDescription ? (
                         <>
-                          <Button variant="tertiaryGray" size="sm" disabled={saving} onClick={cancelDescriptionEdit}>
+                          <Button variant="secondaryGray" size="sm" disabled={saving} onClick={cancelDescriptionEdit}>
                             {t("cancel")}
                           </Button>
                           <Button
+                            variant="primary"
                             size="sm"
                             disabled={saving || !onMetadataSave}
                             onClick={async () => {
@@ -1224,15 +1228,22 @@ export const AgentDetailPane = forwardRef<AgentDetailPaneHandle, AgentDetailPane
                     </InlineError>
                   ) : null}
                   {descriptionErrorAgentID && descriptionErrorAgentID === descriptionAgentID ? (
-                    <InlineError role="alert">{t("agentDescriptionGenerationFailed")}</InlineError>
+                    <DismissibleInlineError
+                      className={agentDetailPaneStyles.introductionError}
+                      closeLabel={t("close")}
+                      onDismiss={() => setDescriptionErrorAgentID("")}
+                    >
+                      <CircleAlert size={16} aria-hidden="true" />
+                      <span role="alert">{t("agentDescriptionGenerationFailed")}</span>
+                    </DismissibleInlineError>
                   ) : null}
                   {isEditingDescription ? (
                     <>
-                      <Field className={"entity-description-field"}>
+                      <Field className={agentDetailPaneStyles.introductionField}>
                         <TextArea
                           aria-label={t("agentDescription")}
                           ref={descriptionInputRef}
-                          className="compact-textarea"
+                          data-agent-introduction-editor
                           value={descriptionEdit.text}
                           disabled={saving}
                           onChange={(event) =>
@@ -1250,14 +1261,16 @@ export const AgentDetailPane = forwardRef<AgentDetailPaneHandle, AgentDetailPane
                         />
                       </Field>
                       {descriptionEdit.text.trim() ? (
-                        <details className={agentDetailPaneStyles.introductionPreview} data-agent-introduction-preview>
-                          <summary>{t("agentIntroductionPreview")}</summary>
-                          <IntroductionMarkdown text={descriptionEdit.text} />
-                        </details>
+                        <AgentIntroductionPreview label={t("agentIntroductionPreview")} text={descriptionEdit.text} />
                       ) : null}
                     </>
                   ) : (
-                    <IntroductionMarkdown text={draft.description} empty={t("agentIntroductionEmpty")} />
+                    <IntroductionMarkdown
+                      key={descriptionAgentID}
+                      text={draft.description}
+                      empty={t("agentIntroductionEmpty")}
+                      toggleLabels={{ expand: t("introductionExpand"), collapse: t("introductionCollapse") }}
+                    />
                   )}
                 </IntroductionCard>
                 <AgentRuntimePanel
@@ -1829,6 +1842,31 @@ export const AgentDetailPane = forwardRef<AgentDetailPaneHandle, AgentDetailPane
     </EntityPane>
   );
 });
+
+function AgentIntroductionPreview({ label, text }: { label: string; text: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const contentID = useId();
+  const Icon = expanded ? ChevronUp : ChevronDown;
+
+  return (
+    <div>
+      <Button
+        variant="tertiaryGray"
+        size="sm"
+        aria-expanded={expanded}
+        aria-controls={contentID}
+        data-agent-introduction-preview
+        onClick={() => setExpanded(!expanded)}
+      >
+        <span>{label}</span>
+        <Icon size={14} aria-hidden="true" />
+      </Button>
+      <div id={contentID} hidden={!expanded} className={agentDetailPaneStyles.introductionPreviewContent}>
+        <IntroductionMarkdown text={text} />
+      </div>
+    </div>
+  );
+}
 
 type AgentRuntimePanelProps = {
   draft: AgentDraft;

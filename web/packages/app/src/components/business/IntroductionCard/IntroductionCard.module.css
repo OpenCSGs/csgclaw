@@ -1,5 +1,11 @@
 .introduction {
+  --csgclaw-ui-inline-error-margin-top: 0;
+  --csgclaw-ui-inline-error-border: color-mix(in srgb, var(--danger-text) 32%, var(--line));
+  --csgclaw-ui-inline-error-background: var(--danger-hover-background);
+  --csgclaw-ui-inline-error-color: var(--danger-text);
+
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-2);
   padding: var(--space-4);
   border: 1px solid color-mix(in srgb, var(--primary) 35%, var(--line));
@@ -34,8 +40,8 @@
 .introductionIcon {
   display: grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
+  inline-size: var(--space-6);
+  block-size: var(--space-6);
   border-radius: 50%;
   background: color-mix(in srgb, var(--primary) 14%, transparent);
   color: var(--primary);
@@ -54,6 +60,104 @@
 
 .introductionCopy {
   color: var(--text);
+  min-inline-size: 0;
+  max-inline-size: 70ch;
+  font-size: var(--text-sm-size);
+  line-height: var(--text-sm-line-height);
+}
+
+.markdownViewport[data-limit-height] {
+  max-block-size: 6lh;
+}
+
+.markdownViewport[data-collapsed] {
+  overflow: hidden;
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 1lh), transparent);
+}
+
+.markdownViewport[data-collapsed] a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.markdown {
+  display: flow-root;
+  color: color-mix(in srgb, var(--text) 75%, var(--muted));
+  font-weight: var(--font-weight-normal);
+}
+
+.markdown > * {
+  margin-block: 0;
+}
+
+.markdown > * + * {
+  margin-block-start: var(--space-3);
+}
+
+.markdown :where(ul, ol) {
+  padding-inline-start: 1.4em;
+}
+
+.markdown ul {
+  list-style-type: disc;
+}
+
+.markdown ol {
+  list-style-type: decimal;
+}
+
+.markdown li + li {
+  margin-block-start: var(--space-1);
+}
+
+.markdown :where(h1, h2, h3, h4, h5, h6) {
+  color: var(--text);
+}
+
+.markdown :where(h1, h2, h3, h4, h5, h6, strong) {
+  font-weight: var(--font-weight-semibold);
+}
+
+.markdown h1 {
+  font-size: var(--text-lg-size);
+  line-height: var(--text-lg-line-height);
+}
+
+.markdown h2 {
   font-size: var(--text-md-size);
-  line-height: 1.6;
+  line-height: var(--text-md-line-height);
+}
+
+.markdown a {
+  color: var(--accent-text);
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
+.markdown :where(pre, table) {
+  display: block;
+  max-inline-size: 100%;
+  overflow-x: auto;
+}
+
+.markdown :where(pre, blockquote) {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+
+.markdown :where(th, td) {
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--line);
+  text-align: start;
+}
+
+.markdown hr {
+  border: 0;
+  border-block-start: 1px solid var(--line);
+}
+
+.markdownToggle {
+  margin-block-start: var(--space-1);
 }
