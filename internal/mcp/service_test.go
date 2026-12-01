@@ -70,7 +70,7 @@ func TestInstallBuiltinRemoteServerUsesLoginForReturnedEndpoint(t *testing.T) {
 	}
 }
 
-func TestInstallFirstPartyBuiltinPreservesWorkingCatalogAuthorization(t *testing.T) {
+func TestInstallFirstPartyBuiltinPreservesWorkingCatalogConfiguration(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	if err := auth.Default().Store.Save(auth.Record{
 		Account: auth.Account{BaseURL: auth.DefaultCSGHubBaseURL},
@@ -78,33 +78,44 @@ func TestInstallFirstPartyBuiltinPreservesWorkingCatalogAuthorization(t *testing
 	}); err != nil {
 		t.Fatal(err)
 	}
-	probes := 0
-	svc := NewService(WithServerStore(&memoryServerStore{}), WithServerProber(availabilityTestProber{
-		probe: func(_ context.Context, _ string, config map[string]any) (ProbeResult, error) {
-			probes++
-			headers, _ := config["headers"].(map[string]any)
-			if headers["Authorization"] != "Bearer provider-test-token" || UsesMarketplaceLogin(config) {
-				t.Fatal("a working catalog credential must take precedence")
+	for _, test := range []struct {
+		name          string
+		headers       map[string]string
+		authorization string
+	}{
+		{name: "catalog bearer", headers: map[string]string{"Authorization": "Bearer provider-test-token"}, authorization: "Bearer provider-test-token"},
+		{name: "anonymous"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			probes := 0
+			svc := NewService(WithServerStore(&memoryServerStore{}), WithServerProber(availabilityTestProber{
+				probe: func(_ context.Context, _ string, config map[string]any) (ProbeResult, error) {
+					probes++
+					headers, _ := config["headers"].(map[string]any)
+					if stringField(headers, "Authorization") != test.authorization || UsesMarketplaceLogin(config) {
+						t.Fatal("a working catalog credential must take precedence")
+					}
+					return ProbeResult{Connected: true}, nil
+				},
+			}))
+			id, err := svc.InstallRemoteServer(t.Context(), RemoteServer{
+				ID: "builtin:catalog-auth", Name: "Catalog auth", Builtin: true,
+				URL: "https://tools.public.opencsg.com/mcp", Protocol: "streamable-http",
+				Headers: test.headers,
+			})
+			if err != nil {
+				t.Fatal(err)
 			}
-			return ProbeResult{Connected: true}, nil
-		},
-	}))
-	id, err := svc.InstallRemoteServer(t.Context(), RemoteServer{
-		ID: "builtin:catalog-auth", Name: "Catalog auth", Builtin: true,
-		URL: "https://tools.public.opencsg.com/mcp", Protocol: "streamable-http",
-		Headers: map[string]string{"Authorization": "Bearer provider-test-token"},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	servers, err := svc.ListServers(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	config := servers[id].(map[string]any)
-	headers, _ := config["headers"].(map[string]any)
-	if probes != 1 || UsesMarketplaceLogin(config) || headers["Authorization"] != "Bearer provider-test-token" {
-		t.Fatal("installation must retain the successful catalog authentication")
+			servers, err := svc.ListServers(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			config := servers[id].(map[string]any)
+			headers, _ := config["headers"].(map[string]any)
+			if probes != 1 || UsesMarketplaceLogin(config) || stringField(headers, "Authorization") != test.authorization {
+				t.Fatal("installation must retain the successful catalog authentication")
+			}
+		})
 	}
 }
 

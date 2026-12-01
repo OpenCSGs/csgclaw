@@ -111,9 +111,9 @@ func (s *Service) InstallRemoteServer(ctx context.Context, server RemoteServer) 
 	probeCtx, cancelProbe := context.WithTimeout(ctx, remoteInstallProbeTimeout)
 	defer cancelProbe()
 	var result ProbeResult
-	if UsesMarketplaceLogin(config) && len(server.Headers) != 0 {
+	if UsesMarketplaceLogin(config) {
 		// A first-party origin makes login safe to try, but the catalog can
-		// provide credentials that the endpoint already accepts.
+		// provide working credentials or describe an anonymous endpoint.
 		_, catalogConfig, normalizeErr := normalizeServerInput(server.Name, server.Config())
 		if normalizeErr != nil {
 			return "", normalizeErr

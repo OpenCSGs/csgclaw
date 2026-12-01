@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"csgclaw/internal/agentengine/agents"
 	"csgclaw/internal/auth"
@@ -104,6 +105,7 @@ func testInstalledMarketplaceMCP(t *testing.T, protocol string) {
 		t.Fatal(err)
 	}
 	defaultTransport := http.DefaultTransport
+	upstreamListening := make(chan struct{}, 8)
 	var expectedToken atomic.Value
 	expectedToken.Store(originalToken)
 	http.DefaultTransport = knowledgeBaseRoundTripFunc(func(req *http.Request) (*http.Response, error) {
@@ -116,7 +118,14 @@ func testInstalledMarketplaceMCP(t *testing.T, protocol string) {
 		copy := req.Clone(req.Context())
 		copy.URL.Host = upstreamURL.Host
 		copy.Host = upstreamURL.Host
-		return upstream.Client().Transport.RoundTrip(copy)
+		response, err := upstream.Client().Transport.RoundTrip(copy)
+		if protocol == "streamable-http" && req.Method == http.MethodGet && err == nil && response.StatusCode == http.StatusOK {
+			select {
+			case upstreamListening <- struct{}{}:
+			default:
+			}
+		}
+		return response, err
 	})
 	defer func() { http.DefaultTransport = defaultTransport }()
 
@@ -192,15 +201,32 @@ func testInstalledMarketplaceMCP(t *testing.T, protocol string) {
 					t.Fatal(err)
 				}
 				expectedToken.Store(token)
-				client := mcpsdk.NewClient(&mcpsdk.Implementation{Name: kind, Version: "1"}, &mcpsdk.ClientOptions{
-					MultiRoundTrip: &mcpsdk.MultiRoundTripOptions{Disabled: true},
-				})
+				checkNotifications := protocol == "streamable-http" && kind == agents.RuntimeKindCodex && token == originalToken
+				notifications := make(chan struct{}, 1)
+				downstreamListening := make(chan struct{}, 1)
+				clientOptions := &mcpsdk.ClientOptions{MultiRoundTrip: &mcpsdk.MultiRoundTripOptions{Disabled: true}}
+				if checkNotifications {
+					clientOptions.ToolListChangedHandler = func(context.Context, *mcpsdk.ToolListChangedRequest) {
+						select {
+						case notifications <- struct{}{}:
+						default:
+						}
+					}
+				}
+				client := mcpsdk.NewClient(&mcpsdk.Implementation{Name: kind, Version: "1"}, clientOptions)
 				session, err := client.Connect(t.Context(), &mcpsdk.StreamableClientTransport{
-					Endpoint: entry["url"].(string), DisableStandaloneSSE: true,
+					Endpoint: entry["url"].(string), DisableStandaloneSSE: !checkNotifications,
 					HTTPClient: &http.Client{Transport: knowledgeBaseRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 						req = req.Clone(req.Context())
 						req.Header.Set("Authorization", authorization)
-						return defaultTransport.RoundTrip(req)
+						response, err := defaultTransport.RoundTrip(req)
+						if checkNotifications && req.Method == http.MethodGet && err == nil && response.StatusCode == http.StatusOK {
+							select {
+							case downstreamListening <- struct{}{}:
+							default:
+							}
+						}
+						return response, err
 					})},
 				}, nil)
 				if err != nil {
@@ -214,6 +240,35 @@ func testInstalledMarketplaceMCP(t *testing.T, protocol string) {
 				caps := session.InitializeResult().Capabilities
 				if caps.Tools == nil || caps.Resources == nil || caps.Prompts == nil {
 					t.Fatal("proxy did not advertise upstream tools, resources, and prompts")
+				}
+				if checkNotifications {
+					if !caps.Tools.ListChanged {
+						t.Fatal("proxy did not advertise tool list changes")
+					}
+					ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+					defer cancel()
+					for _, listening := range []<-chan struct{}{upstreamListening, downstreamListening} {
+						select {
+						case <-listening:
+						case <-ctx.Done():
+							t.Fatal("MCP notification stream did not open")
+						}
+					}
+					upstreamServer.AddTool(&mcpsdk.Tool{Name: "wind", InputSchema: map[string]any{"type": "object"}},
+						func(context.Context, *mcpsdk.CallToolRequest) (*mcpsdk.CallToolResult, error) {
+							return &mcpsdk.CallToolResult{}, nil
+						})
+					defer upstreamServer.RemoveTools("wind")
+					select {
+					case <-notifications:
+					case <-ctx.Done():
+						t.Fatal("client did not receive upstream tools/list_changed")
+					}
+					updated, err := session.ListTools(ctx, nil)
+					if err != nil || len(updated.Tools) != 2 || updated.Tools[1].Name != "wind" {
+						t.Fatalf("updated tools/list did not contain the added tool: %v", err)
+					}
+					upstreamServer.RemoveTools("wind")
 				}
 				resources, err := session.ListResources(t.Context(), nil)
 				if err != nil || len(resources.Resources) != 1 || resources.Resources[0].URI != resourceURI {
