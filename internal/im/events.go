@@ -32,19 +32,29 @@ const (
 	EventTypeUpgradeStatusChanged     = "upgrade.status_changed"
 )
 
+// MessageOperation describes the server position of a message.created delivery.
+type MessageOperation string
+
+const (
+	MessageAppend MessageOperation = "append"
+	MessageUpdate MessageOperation = "update"
+	MessageMove   MessageOperation = "move"
+)
+
 type Event struct {
-	Type         string                  `json:"type"`
-	AttachmentID string                  `json:"attachment_id,omitempty"`
-	RoomID       string                  `json:"room_id,omitempty"`
-	TeamID       string                  `json:"team_id,omitempty"`
-	Room         *Room                   `json:"room,omitempty"`
-	User         *User                   `json:"user,omitempty"`
-	Message      *Message                `json:"message,omitempty"`
-	Participant  *apitypes.Participant   `json:"participant,omitempty"`
-	Team         *apitypes.Team          `json:"team,omitempty"`
-	Thread       *ThreadView             `json:"thread,omitempty"`
-	Sender       *User                   `json:"sender,omitempty"`
-	Upgrade      *apitypes.UpgradeStatus `json:"upgrade,omitempty"`
+	MessageOperation MessageOperation        `json:"message_operation,omitempty"`
+	Type             string                  `json:"type"`
+	AttachmentID     string                  `json:"attachment_id,omitempty"`
+	RoomID           string                  `json:"room_id,omitempty"`
+	TeamID           string                  `json:"team_id,omitempty"`
+	Room             *Room                   `json:"room,omitempty"`
+	User             *User                   `json:"user,omitempty"`
+	Message          *Message                `json:"message,omitempty"`
+	Participant      *apitypes.Participant   `json:"participant,omitempty"`
+	Team             *apitypes.Team          `json:"team,omitempty"`
+	Thread           *ThreadView             `json:"thread,omitempty"`
+	Sender           *User                   `json:"sender,omitempty"`
+	Upgrade          *apitypes.UpgradeStatus `json:"upgrade,omitempty"`
 }
 
 type Bus struct {

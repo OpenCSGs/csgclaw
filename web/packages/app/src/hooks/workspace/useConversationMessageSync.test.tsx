@@ -1,7 +1,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { useCallback, useState } from "react";
 import { fetchMessageOutline, fetchTranscriptPage } from "@/api/im";
-import type { IMData, IMMessage } from "@/models/conversations";
+import { applyIMEvent, type IMData, type IMMessage } from "@/models/conversations";
 import { useConversationMessageSync } from "./useConversationMessageSync";
 
 vi.mock("@/api/im", () => ({ fetchMessageOutline: vi.fn().mockResolvedValue([]), fetchTranscriptPage: vi.fn() }));
@@ -309,4 +309,138 @@ it("loads the full-room outline without fetching older bodies or repeating the o
   act(() => result.current.invalidate("one", true));
   expect(result.current.outline).toBeUndefined();
   expect(result.current.hasOlder).toBe(false);
+});
+
+// Model the server's exclusive cursor, chronological order and conditional response.
+async function openPagedRoom(count: number) {
+  const row = (i: number) => ({ ...message(String(i)), created_at: new Date(1_700_000_000_000 + i).toISOString() });
+  const rows = Array.from({ length: count }, (_, i) => row(i + 1));
+  const requests: { before: string; returned: number }[] = [];
+  vi.mocked(fetchTranscriptPage).mockImplementation(async (_room, before, etag) => {
+    const end = before ? rows.findIndex((m) => m.id === before) : rows.length;
+    if (end < 0) return { messages: [], cursor_missing: true, has_more: false, etag: "" };
+    const start = Math.max(0, end - 50);
+    const messages = rows.slice(start, end);
+    const tag = JSON.stringify(messages);
+    requests.push({ before, returned: etag === tag ? 0 : messages.length });
+    return etag === tag ? null : { messages, etag: tag, has_more: start > 0 };
+  });
+  const { result } = setup();
+  await act(async () => {});
+  const push = (m: IMMessage, operation?: "update" | "move") =>
+    act(() => {
+      result.current.recordDelivery("one", m, operation === "move");
+      result.current.setData((d) =>
+        applyIMEvent(d, { type: "message.created", room_id: "one", message: m, message_operation: operation }),
+      );
+    });
+  return { rows, row, requests, push, result, ids: () => result.current.data!.rooms[0].messages.map((m) => m.id) };
+}
+
+it("keeps the first visible message when a new delivery shifts the latest page", async () => {
+  const h = await openPagedRoom(110);
+  h.rows.push(h.row(111));
+  h.push(h.row(111));
+  await act(() => vi.advanceTimersByTimeAsync(30000));
+  expect(h.ids()).toEqual(h.rows.slice(60).map((m) => m.id));
+});
+
+it("checks one page on a new delivery after loading ten, then revalidates the original historical cursors", async () => {
+  const h = await openPagedRoom(601);
+  for (let i = 1; i < 10; i++)
+    await act(async () => {
+      await h.result.current.loadOlder();
+    });
+  const before = h.ids();
+  expect(before).toHaveLength(500);
+  h.requests.length = 0;
+  h.rows.push(h.row(602));
+  h.push(h.row(602));
+  await act(() => vi.advanceTimersByTimeAsync(30000));
+  expect(h.requests).toEqual([{ before: "", returned: 50 }]);
+  expect(h.ids()).toEqual([...before, "602"]);
+  h.requests.length = 0;
+  await act(async () => {
+    await h.result.current.refresh();
+  });
+  expect(h.requests).toContainEqual({ before: "552", returned: 0 });
+  expect(h.ids()).toEqual([...before, "602"]);
+});
+
+it("bridges missed head pages until the old and new windows meet", async () => {
+  const h = await openPagedRoom(110);
+  for (let i = 111; i <= 231; i++) h.rows.push(h.row(i));
+  await act(() => vi.advanceTimersByTimeAsync(30000));
+  expect(h.ids()).toEqual(h.rows.slice(60).map((m) => m.id));
+  expect(h.requests.slice(1).map((r) => r.before)).toEqual(["", "182", "132"]);
+});
+
+it("places a previously unseen edit at its server position and keeps explicit moves at the end", async () => {
+  const h = await openPagedRoom(100);
+  h.rows[9] = { ...h.rows[9], content: "edited" };
+  h.push(h.rows[9], "update");
+  expect(h.ids()).not.toContain("10");
+  await act(async () => {
+    await h.result.current.loadOlder();
+  });
+  expect(h.ids()).toEqual(h.rows.map((m) => m.id));
+  expect(h.result.current.data!.rooms[0].messages[9].content).toBe("edited");
+  h.push(h.rows[9], "move");
+  expect(h.ids().at(-1)).toBe("10");
+});
+
+it("keeps an in-flight edit when an older page arrives with stale content", async () => {
+  const h = await openPagedRoom(100);
+  const stale = h.rows.slice(0, 50);
+  let release!: () => void;
+  vi.mocked(fetchTranscriptPage).mockImplementationOnce(async () => {
+    await new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return { has_more: false, messages: stale, etag: "older" };
+  });
+  const load = h.result.current.loadOlder();
+  await act(async () => {});
+  h.push({ ...h.row(10), content: "edited during fetch" }, "update");
+  expect(h.ids()).not.toContain("10");
+  release();
+  await act(async () => {
+    await load;
+  });
+  expect(h.ids()).toEqual(h.rows.map((m) => m.id));
+  expect(h.result.current.data!.rooms[0].messages[9].content).toBe("edited during fetch");
+});
+
+it("revalidates missed edits on the original historical cursor after reconnect", async () => {
+  const h = await openPagedRoom(180);
+  await act(async () => {
+    await h.result.current.loadOlder();
+  });
+  h.rows.push(h.row(181));
+  await act(() => vi.advanceTimersByTimeAsync(30000));
+  h.rows[87] = { ...h.rows[87], content: "changed while disconnected" };
+  await act(async () => {
+    await h.result.current.refresh();
+  });
+  expect(h.ids()).toEqual(h.rows.slice(80).map((m) => m.id));
+  expect(h.result.current.data!.rooms[0].messages.find((m) => m.id === "88")?.content).toBe(
+    "changed while disconnected",
+  );
+});
+
+it("recovers to the next visible ID when the oldest cursor was deleted", async () => {
+  const h = await openPagedRoom(230);
+  await act(async () => {
+    await h.result.current.loadOlder();
+  });
+  expect(h.ids()[0]).toBe("131");
+  h.rows.splice(130, 1);
+  await act(async () => {
+    await h.result.current.loadOlder();
+  });
+  expect(h.ids()).toEqual(h.rows.filter((m) => Number(m.id) >= 132).map((m) => m.id));
+  await act(async () => {
+    await h.result.current.loadOlder();
+  });
+  expect(h.ids()[0]).toBe("81");
 });

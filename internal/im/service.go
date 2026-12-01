@@ -2416,7 +2416,9 @@ func (s *Service) DeliverMessageContext(ctx context.Context, req DeliverMessageR
 		previous := room.Messages[replaceIndex]
 		message.RoomSequence = previous.RoomSequence
 		assignAutonomousSequence(room, &message)
+		operationKind := MessageUpdate
 		if req.RefreshCreatedAt {
+			operationKind = MessageMove
 			room.Messages = append(room.Messages[:replaceIndex], room.Messages[replaceIndex+1:]...)
 			room.Messages = append(room.Messages, message)
 		} else {
@@ -2429,7 +2431,7 @@ func (s *Service) DeliverMessageContext(ctx context.Context, req DeliverMessageR
 		}
 		presented := s.presentMessageLocked(*room, message, "")
 		finishPublish := operation.Measure("im.publish")
-		s.publishMessageCreatedLocked(roomID, senderID, presented)
+		s.publishMessageCreatedLocked(roomID, senderID, presented, operationKind)
 		finishPublish()
 		return presented, nil
 	}
@@ -2440,7 +2442,7 @@ func (s *Service) DeliverMessageContext(ctx context.Context, req DeliverMessageR
 	}
 	presented := s.presentMessageLocked(*room, message, "")
 	finishPublish := operation.Measure("im.publish")
-	s.publishMessageCreatedLocked(roomID, senderID, presented)
+	s.publishMessageCreatedLocked(roomID, senderID, presented, MessageAppend)
 	finishPublish()
 	return presented, nil
 }
@@ -2493,7 +2495,7 @@ func (s *Service) UpdateDeliveredMessageMetadataContext(ctx context.Context, roo
 			return Message{}, saveErr
 		}
 		presented := s.presentMessageLocked(*room, room.Messages[i], "")
-		s.publishMessageCreatedLocked(roomID, senderID, presented)
+		s.publishMessageCreatedLocked(roomID, senderID, presented, MessageUpdate)
 		return presented, nil
 	}
 	return Message{}, fmt.Errorf("message not found")
@@ -2557,7 +2559,7 @@ func (s *Service) DeliverEvent(req DeliverEventRequest) (Message, error) {
 				return Message{}, err
 			}
 			presented := s.presentMessageLocked(*room, message, "")
-			s.publishMessageCreatedLocked(roomID, senderID, presented)
+			s.publishMessageCreatedLocked(roomID, senderID, presented, MessageUpdate)
 			return presented, nil
 		}
 	}
@@ -2567,11 +2569,11 @@ func (s *Service) DeliverEvent(req DeliverEventRequest) (Message, error) {
 		return Message{}, err
 	}
 	presented := s.presentMessageLocked(*room, message, "")
-	s.publishMessageCreatedLocked(roomID, senderID, presented)
+	s.publishMessageCreatedLocked(roomID, senderID, presented, MessageAppend)
 	return presented, nil
 }
 
-func (s *Service) publishMessageCreatedLocked(roomID, senderID string, message Message) {
+func (s *Service) publishMessageCreatedLocked(roomID, senderID string, message Message, operation MessageOperation) {
 	if s.bus == nil {
 		return
 	}
@@ -2582,10 +2584,11 @@ func (s *Service) publishMessageCreatedLocked(roomID, senderID string, message M
 	messageCopy := message
 	senderCopy := sender
 	s.bus.Publish(Event{
-		Type:    EventTypeMessageCreated,
-		RoomID:  roomID,
-		Message: &messageCopy,
-		Sender:  &senderCopy,
+		Type:             EventTypeMessageCreated,
+		MessageOperation: operation,
+		RoomID:           roomID,
+		Message:          &messageCopy,
+		Sender:           &senderCopy,
 	})
 }
 

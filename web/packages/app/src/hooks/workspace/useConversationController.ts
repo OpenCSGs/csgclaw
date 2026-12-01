@@ -673,7 +673,7 @@ export function useConversationController({
     selectedConversation,
     () => preserveHistoryAnchor.current(),
   );
-  const { invalidate: invalidateOwnedHistory, refresh: refreshOwnedHistory } = ownedHistory;
+  const { invalidate: invalidateOwnedHistory, refresh: refreshOwnedHistory, recordDelivery } = ownedHistory;
   const history = sharedHistory ?? ownedHistory;
   const {
     invalidate: invalidateMessageSync,
@@ -983,6 +983,8 @@ export function useConversationController({
 
   const handleRealtimeEvent = useCallback(
     (payload: IMServerEvent) => {
+      if (payload.type === "message.created" && payload.room_id && payload.message)
+        recordDelivery(payload.room_id, payload.message, payload.message_operation === "move");
       if (payload.type === "connection.open") void refreshOwnedHistory();
       if (payload.type === "user.deleted") invalidateOwnedHistory();
       if (
@@ -1030,7 +1032,7 @@ export function useConversationController({
         }
       }
     },
-    [invalidateOwnedHistory, refreshOwnedHistory],
+    [invalidateOwnedHistory, refreshOwnedHistory, recordDelivery],
   );
 
   useEffect(() => {

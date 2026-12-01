@@ -75,7 +75,7 @@ func (s *Service) StartContextCompaction(roomID string, op modelcap.CompactionOp
 		room.Messages = room.Messages[:len(room.Messages)-1]
 		return op, false, err
 	}
-	s.publishMessageCreatedLocked(roomID, s.currentUserID, message)
+	s.publishMessageCreatedLocked(roomID, s.currentUserID, message, MessageAppend)
 	return op, true, nil
 }
 func (s *Service) UpdateContextCompaction(roomID string, op modelcap.CompactionOperation) error {
@@ -102,7 +102,7 @@ func (s *Service) UpdateContextCompaction(roomID string, op modelcap.CompactionO
 				room.Messages[i] = m
 				return err
 			}
-			s.publishMessageCreatedLocked(roomID, m.SenderID, room.Messages[i])
+			s.publishMessageCreatedLocked(roomID, m.SenderID, room.Messages[i], MessageUpdate)
 			return nil
 		}
 	}
@@ -152,7 +152,7 @@ func (s *Service) reconcileCompactionUsageLocked(room *Room, user string, usage 
 				room.Messages[i] = m
 				return err
 			}
-			s.publishMessageCreatedLocked(room.ID, m.SenderID, room.Messages[i])
+			s.publishMessageCreatedLocked(room.ID, m.SenderID, room.Messages[i], MessageUpdate)
 		}
 	}
 	return nil

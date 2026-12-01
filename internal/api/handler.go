@@ -171,19 +171,20 @@ type imBootstrapResponse struct {
 }
 
 type imEventResponse struct {
-	AttachmentID string                          `json:"attachment_id,omitempty"`
-	Type         string                          `json:"type"`
-	RoomID       string                          `json:"room_id,omitempty"`
-	TeamID       string                          `json:"team_id,omitempty"`
-	Room         *im.Room                        `json:"room,omitempty"`
-	User         *im.User                        `json:"user,omitempty"`
-	Message      *im.Message                     `json:"message,omitempty"`
-	Participant  *apitypes.Participant           `json:"participant,omitempty"`
-	Team         *apitypes.Team                  `json:"team,omitempty"`
-	Thread       *im.ThreadView                  `json:"thread,omitempty"`
-	Sender       *im.User                        `json:"sender,omitempty"`
-	Upgrade      *apitypes.UpgradeStatus         `json:"upgrade,omitempty"`
-	Work         *apitypes.ParticipantWorkUpdate `json:"work,omitempty"`
+	MessageOperation im.MessageOperation             `json:"message_operation,omitempty"`
+	AttachmentID     string                          `json:"attachment_id,omitempty"`
+	Type             string                          `json:"type"`
+	RoomID           string                          `json:"room_id,omitempty"`
+	TeamID           string                          `json:"team_id,omitempty"`
+	Room             *im.Room                        `json:"room,omitempty"`
+	User             *im.User                        `json:"user,omitempty"`
+	Message          *im.Message                     `json:"message,omitempty"`
+	Participant      *apitypes.Participant           `json:"participant,omitempty"`
+	Team             *apitypes.Team                  `json:"team,omitempty"`
+	Thread           *im.ThreadView                  `json:"thread,omitempty"`
+	Sender           *im.User                        `json:"sender,omitempty"`
+	Upgrade          *apitypes.UpgradeStatus         `json:"upgrade,omitempty"`
+	Work             *apitypes.ParticipantWorkUpdate `json:"work,omitempty"`
 }
 
 type bootstrapConfigResponse struct {
@@ -4150,18 +4151,19 @@ func profileDetectionResultsFromAgent(items []agent.ProfileDetectionResult) []ap
 
 func presentEvent(evt im.Event) imEventResponse {
 	return imEventResponse{
-		AttachmentID: evt.AttachmentID,
-		Type:         evt.Type,
-		RoomID:       evt.RoomID,
-		TeamID:       evt.TeamID,
-		Room:         evt.Room,
-		User:         evt.User,
-		Message:      evt.Message,
-		Participant:  evt.Participant,
-		Team:         evt.Team,
-		Thread:       evt.Thread,
-		Sender:       evt.Sender,
-		Upgrade:      evt.Upgrade,
+		AttachmentID:     evt.AttachmentID,
+		MessageOperation: evt.MessageOperation,
+		Type:             evt.Type,
+		RoomID:           evt.RoomID,
+		TeamID:           evt.TeamID,
+		Room:             evt.Room,
+		User:             evt.User,
+		Message:          evt.Message,
+		Participant:      evt.Participant,
+		Team:             evt.Team,
+		Thread:           evt.Thread,
+		Sender:           evt.Sender,
+		Upgrade:          evt.Upgrade,
 	}
 }
 

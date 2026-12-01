@@ -3,15 +3,19 @@ import { fetchMessageOutline, fetchTranscriptPage } from "@/api/im";
 import {
   summarizeConversation,
   mergeConversationMessageSnapshot,
+  newerConversationMessage,
+  type IMMessage,
   type IMConversation,
   type IMData,
   type MessageOutlineEntry,
 } from "@/models/conversations";
+import { emptyTranscriptWindow, readTranscriptWindow } from "./transcriptWindow";
 import type { WorkspaceQuerySetter } from "./types";
+type LiveDelivery = { message: IMMessage; moved: boolean };
 
-type Page = NonNullable<Awaited<ReturnType<typeof fetchTranscriptPage>>>;
 type WindowActions = {
   invalidate: (id?: string, cleared?: boolean) => void;
+  recordDelivery: (room: string, message: IMMessage, moved: boolean) => void;
   refresh: () => Promise<void>;
   older: (preserve?: () => void) => Promise<boolean>;
   retry: () => Promise<void>;
@@ -48,12 +52,12 @@ export function useConversationMessageSync(
     const update: typeof setData = (value) => setter.current(value);
     const controller = new AbortController();
     const { signal } = controller;
-    let pages: Page[] = [];
-    let oldestRequested: string | undefined;
+    let transcript = emptyTranscriptWindow();
+    let inFlightDeliveries: Map<string, LiveDelivery> | undefined;
     let generation = 0;
     let validateAll = false;
     let lastHistoryCheck = 0;
-    let outlineBoundary: string | undefined;
+    let outlineLoaded = false;
     let preserveOtherPane: (() => void) | undefined;
     let failedOlder = false;
     let loadingOlder: Promise<boolean> | undefined;
@@ -61,110 +65,77 @@ export function useConversationMessageSync(
     let retryAfterFlight = false;
     let timer: ReturnType<typeof setTimeout>;
 
-    function publish(next: Page[], baseline: IMConversation["messages"] | undefined, version: number, older: boolean) {
-      const snapshot = older
-        ? next[next.length - 1].messages
-        : next
-            .slice()
-            .reverse()
-            .flatMap((p) => p.messages);
-      update((data) => {
-        if (signal.aborted || version !== generation) return data;
-        if (older && data) {
-          // A historical page cannot remove or rewind messages already delivered over SSE.
-          return {
-            ...data,
-            rooms: data.rooms.map((room) => {
-              if (room.id !== roomID) return room;
-              const loaded = new Set(room.messages.map((m) => m.id));
-              return { ...room, messages: [...snapshot.filter((m) => !loaded.has(m.id)), ...room.messages] };
-            }),
-          };
-        }
-        const merged = mergeConversationMessageSnapshot(data, roomID, snapshot, baseline);
-        if (!merged || merged.rooms.find((r) => r.id === roomID)?.historyLoaded) return merged;
-        return { ...merged, rooms: merged.rooms.map((r) => (r.id === roomID ? { ...r, historyLoaded: true } : r)) };
-      });
-    }
-
     async function read(older: boolean, checkHistory: boolean) {
       const baseline = current.current?.id === roomID ? current.current.messages : undefined;
       const version = generation;
-      const next = older ? pages.slice() : [];
-      // Page boundaries can move while new events arrive. Validate each cursor
-      // against its own cached representation, never against its ordinal position.
-      const cached = new Map<string, Page>();
-      let cursor = "";
-      for (const page of pages) {
-        cached.set(cursor, page);
-        cursor = page.messages[0]?.id ?? "";
+      const recover = !older && (checkHistory || validateAll || Date.now() - lastHistoryCheck >= historyCheckInterval);
+      const deliveries = new Map<string, LiveDelivery>();
+      inFlightDeliveries = deliveries;
+      const result = await readTranscriptWindow(transcript, older, recover, async (before, etag) => {
+        const page = await fetchTranscriptPage(roomID, before, etag, signal);
+        if (signal.aborted || document.hidden || version !== generation)
+          throw new DOMException("Cancelled", "AbortError");
+        return page;
+      });
+      if (signal.aborted || version !== generation || document.hidden) return;
+      if (!result) {
+        // Restart from the latest page and recover to the previously displayed floor.
+        const head = transcript.pages.get("");
+        transcript = {
+          ...transcript,
+          ids: older ? transcript.ids.slice(1) : transcript.ids,
+          pages: head ? new Map([["", head]]) : new Map(),
+        };
+        retryAfterFlight = true;
+        return;
       }
-      let before = older ? cursor : "";
-      const count = older ? 1 : Math.max(pages.length, 1);
-      const floor = older ? undefined : oldestRequested;
-      const force = validateAll && !older;
-      for (let i = 0; ; i++) {
-        const prior = cached.get(before);
-        const page = (await fetchTranscriptPage(roomID, before, prior?.etag ?? "", signal)) ?? prior;
-        if (signal.aborted || document.hidden || version !== generation) return;
-        if (!page) throw new Error("Missing cached message page");
-        if (page.cursor_missing) {
-          // A room clear or deletion invalidated the exclusive cursor.
-          pages = [];
-          oldestRequested = undefined;
-          retryAfterFlight = true;
-          return;
+      const { window: next, messages, changed } = result;
+      if (changed || validateAll) {
+        if (older) {
+          onPrepend.current?.();
+          preserveOtherPane?.();
         }
-        // When the tail is unchanged, ordinary idle checks do not walk old pages.
-        if (
-          i === 0 &&
-          !older &&
-          page === prior &&
-          !force &&
-          !checkHistory &&
-          (outlineBoundary !== undefined || !pages.at(-1)?.has_more) &&
-          Date.now() - lastHistoryCheck < historyCheckInterval
-        ) {
-          setFailed(false);
-          return;
-        }
-        next.push(page);
-        if (!page.has_more || !page.messages[0]?.id) break;
-        const first = page.messages[0];
-        const stillAboveFloor = floor && first.created_at && Date.parse(first.created_at) > Date.parse(floor);
-        if (i + 1 >= count && !stillAboveFloor) break;
-        if (!first.id || first.id === before) throw new Error("Message cursor did not advance");
-        before = first.id;
+        const received = new Map(messages.map((m) => [m.id, m]));
+        update((data) => {
+          if (signal.aborted || version !== generation || !data) return data;
+          const room = data.rooms.find((r) => r.id === roomID);
+          if (!room) return data;
+          const local = new Map(room.messages.map((m) => [m.id, m]));
+          const ordered = next.ids.flatMap((id) => {
+            const row = received.get(id) ?? local.get(id);
+            if (!row) return [];
+            const live = deliveries.get(id);
+            if (live?.moved) return [];
+            return [live ? newerConversationMessage(row, live.message) : row];
+          });
+          // Append concurrent deliveries in the order already established by SSE,
+          // including an explicit move interleaved with a brand-new message.
+          if (deliveries.size) {
+            const placed = new Set(ordered.map((m) => m.id));
+            for (const m of room.messages) {
+              if (m.id && deliveries.has(m.id) && !placed.has(m.id)) ordered.push(m);
+            }
+          }
+          // A historical read has no authority over live messages beyond its page.
+          const merged = mergeConversationMessageSnapshot(data, roomID, ordered, older ? undefined : baseline);
+          if (!merged || merged.rooms.find((r) => r.id === roomID)?.historyLoaded) return merged;
+          return { ...merged, rooms: merged.rooms.map((r) => (r.id === roomID ? { ...r, historyLoaded: true } : r)) };
+        });
       }
-      if (older) {
-        oldestRequested = next.at(-1)?.messages[0]?.created_at;
-        onPrepend.current?.();
-        preserveOtherPane?.();
-      }
-      if (force || next.length !== pages.length || next.some((page, i) => page !== pages[i]))
-        publish(next, baseline, version, older);
-      const boundary = next[0]?.messages[0]?.id;
-      const needOutline =
-        !older &&
-        next.at(-1)?.has_more &&
-        (outlineBoundary !== boundary ||
-          checkHistory ||
-          force ||
-          Date.now() - lastHistoryCheck >= historyCheckInterval);
-      if (!older) {
+      transcript = next;
+      setHasOlder(next.hasOlder);
+      if (recover) {
         validateAll = false;
         lastHistoryCheck = Date.now();
       }
-      pages = next;
-      setHasOlder(Boolean(pages.at(-1)?.has_more));
-      if (!pages.at(-1)?.has_more) {
-        outlineBoundary = undefined;
+      if (!next.hasOlder) {
+        outlineLoaded = false;
         setOutline(undefined);
-      } else if (needOutline) {
-        outlineBoundary = undefined;
+      } else if (!older && (!outlineLoaded || recover)) {
+        outlineLoaded = false;
         const entries = await fetchMessageOutline(roomID, signal);
         if (signal.aborted || version !== generation) return;
-        outlineBoundary = boundary;
+        outlineLoaded = true;
         setOutline({ roomID, entries });
       }
       failedOlder = false;
@@ -176,14 +147,15 @@ export function useConversationMessageSync(
       if (flight) return flight;
       clearTimeout(timer);
       flight = read(older, checkHistory)
-        .catch(() => {
-          if (!signal.aborted) {
+        .catch((error) => {
+          if (!signal.aborted && error?.name !== "AbortError") {
             failedOlder = older;
             setFailed(true);
           }
         })
         .finally(() => {
           flight = undefined;
+          inFlightDeliveries = undefined;
           if (signal.aborted) return;
           if (retryAfterFlight) {
             retryAfterFlight = false;
@@ -197,10 +169,10 @@ export function useConversationMessageSync(
 
     async function loadOlder() {
       if (flight) await flight;
-      if (signal.aborted || document.hidden || !pages.at(-1)?.has_more) return false;
-      const tail = pages.at(-1);
+      if (signal.aborted || document.hidden || !transcript.hasOlder) return false;
+      const first = transcript.ids[0];
       await run(true);
-      return pages.at(-1) !== tail;
+      return transcript.ids[0] !== first;
     }
 
     function recover() {
@@ -216,14 +188,22 @@ export function useConversationMessageSync(
         if (id && roomID !== id) return;
         generation++;
         if (cleared) {
-          pages = [];
-          oldestRequested = undefined;
-          outlineBoundary = undefined;
+          transcript = emptyTranscriptWindow();
+          outlineLoaded = false;
           setOutline(undefined);
           setHasOlder(false);
         }
         // The event is already visible. Reconcile even an unchanged cached page on the next read.
         validateAll = true;
+      },
+      recordDelivery(room, message, moved) {
+        if (room === roomID && message.id && inFlightDeliveries) {
+          const previous = inFlightDeliveries.get(message.id);
+          inFlightDeliveries.set(message.id, {
+            message: previous ? newerConversationMessage(previous.message, message) : message,
+            moved: moved || Boolean(previous?.moved),
+          });
+        }
       },
       refresh: () => {
         if (flight) retryAfterFlight = true;
@@ -241,12 +221,8 @@ export function useConversationMessageSync(
         return loadingOlder;
       },
       async locate(id, searchSignal) {
-        if (!pages.length) await run();
-        while (
-          !signal.aborted &&
-          !searchSignal?.aborted &&
-          !pages.some((page) => page.messages.some((m) => m.id === id))
-        ) {
+        if (!transcript.pages.size) await run();
+        while (!signal.aborted && !searchSignal?.aborted && !transcript.ids.includes(id)) {
           if (!(await loadOlder())) break;
         }
       },
@@ -280,6 +256,10 @@ export function useConversationMessageSync(
   }, [roomID]);
 
   const invalidate = useCallback((id?: string, cleared?: boolean) => actions.current?.invalidate(id, cleared), []);
+  const recordDelivery = useCallback(
+    (room: string, m: IMMessage, moved: boolean) => actions.current?.recordDelivery(room, m, moved),
+    [],
+  );
   const refresh = useCallback(() => actions.current?.refresh(), []);
   const loadOlder = useCallback((preserve?: () => void) => actions.current?.older(preserve), []);
   const retry = useCallback(() => actions.current?.retry(), []);
@@ -290,6 +270,7 @@ export function useConversationMessageSync(
     hasOlder,
     failed,
     invalidate,
+    recordDelivery,
     refresh,
     retry,
     loadOlder,

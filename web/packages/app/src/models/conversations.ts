@@ -259,6 +259,7 @@ export type ParticipantWorkUpdate = {
 };
 
 export type IMServerEvent = {
+  message_operation?: "append" | "update" | "move";
   sender?: IMUser | null;
   attachment_id?: string;
   message?: IMMessage | null;
@@ -1147,6 +1148,7 @@ export function applyIMEvent<T extends IMData | null | undefined>(
       event.sender ? upsertUserInData(current, event.sender) : current,
       event.room_id,
       event.message,
+      event.message_operation,
     );
   }
   if ((event.type === "thread.created" || event.type === "thread.updated") && event.thread) {
@@ -1261,6 +1263,10 @@ export function mergeConversationMessageSnapshot(
     if (isThreadReply(message) || (message.id && seen.has(message.id))) continue;
     if (message.id) seen.add(message.id);
     const previous = message.id ? existing.get(message.id) : undefined;
+    if (previous === message) {
+      messages.push(message);
+      continue;
+    }
     let merged = previous ? newerConversationMessage(previous, message) : message;
     // Progress revisions do not version thread summaries or attachments. Accept
     // the server values unless that field changed locally while fetching.
@@ -1292,9 +1298,21 @@ export function mergeConversationMessageSnapshot(
   };
 }
 
-function mergeMessageIntoTimeline(messages: readonly IMMessage[], message: IMMessage): IMMessage[] {
+function mergeMessageIntoTimeline(
+  messages: IMMessage[],
+  message: IMMessage,
+  operation?: IMServerEvent["message_operation"],
+  paged = false,
+): IMMessage[] {
   const existingIndex = messages.findIndex((item) => item.id === message.id);
   if (existingIndex < 0) {
+    // Older servers omit the operation. An earlier timestamp can rule out a new tail.
+    if (
+      paged &&
+      (operation === "update" ||
+        (!operation && Date.parse(message.created_at ?? "") < Date.parse(messages[0]?.created_at ?? "")))
+    )
+      return messages;
     return [...messages, message];
   }
 
@@ -1302,7 +1320,10 @@ function mergeMessageIntoTimeline(messages: readonly IMMessage[], message: IMMes
   const merged = newerConversationMessage(existing, message);
   const previousTime = Date.parse(existing.created_at || "");
   const nextTime = Date.parse(merged.created_at || "");
-  if (Number.isFinite(previousTime) && Number.isFinite(nextTime) && nextTime > previousTime) {
+  if (
+    operation === "move" ||
+    (!operation && Number.isFinite(previousTime) && Number.isFinite(nextTime) && nextTime > previousTime)
+  ) {
     return [...messages.filter((_, index) => index !== existingIndex), merged];
   }
   return messages.map((item, index) => (index === existingIndex ? merged : item));
@@ -1373,6 +1394,7 @@ export function appendMessageToData<T extends IMData | null | undefined>(
   current: T,
   conversationID: string | null | undefined,
   message: IMMessage | null | undefined,
+  operation?: IMServerEvent["message_operation"],
 ): T | IMData {
   if (!current || !conversationID || !message) {
     return current;
@@ -1385,9 +1407,12 @@ export function appendMessageToData<T extends IMData | null | undefined>(
     if (room.id !== conversationID) {
       return room;
     }
-    const updated = { ...room, messages: mergeMessageIntoTimeline(room.messages, message) };
+    const messages = mergeMessageIntoTimeline(room.messages, message, operation, room.historyLoaded === true);
+    if (messages === room.messages) return room;
+    const updated = { ...room, messages };
     return room.historyLoaded === false ? summarizeConversation(updated) : updated;
   });
+  if (rooms.every((room, i) => room === current.rooms[i])) return current;
   return { ...current, rooms: sortConversations(rooms) };
 }
 

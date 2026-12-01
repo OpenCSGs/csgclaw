@@ -5,6 +5,9 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { useFileMentions } from "@/components/business/ConversationPane/FileMentionPicker/useFileMentions";
 import { ChatSidePanel, useChatTools } from "@/components/business/ChatSidePanel";
+import { fetchMessagePageRequest } from "@/api/im";
+import { chatSidePanelKey } from "@/components/business/ChatSidePanel/useChatSidePanel";
+import { initialChatSideState, openChatSideTab, serializeChatSideState } from "@/models/chatSidePanel";
 import { createTranslator } from "@/shared/i18n";
 import { parseComposerSegments } from "@/models/composer";
 import {
@@ -17,6 +20,11 @@ import {
 import type { IMConversation } from "@/models/conversations";
 import { createQueryWrapper } from "../helpers/queryClient";
 import { fetchBrowserSessions, closeBrowserSession } from "@/api/browser";
+
+vi.mock("@/api/im", async (original) => ({
+  ...(await original<typeof import("@/api/im")>()),
+  fetchMessagePageRequest: vi.fn(),
+}));
 
 vi.mock("@/api/browser", async (original) => ({
   ...(await original<typeof import("@/api/browser")>()),
@@ -685,3 +693,31 @@ it("requests navigation space when keyboard resizing reaches the conversation mi
     measure.mockRestore();
   }
 });
+
+it.each(["refreshed", "messages", "missing"] as const)(
+  "restores a historical citation by ID (%s)",
+  async (location) => {
+    const room = { ...conversation, id: "historical-source-" + location };
+    const snippet = "Historical citation fixture.";
+    const source = { id: "old", sender_id: "alice", content: 'Reference ([document][1])\n[1]: "' + snippet + '"' };
+    vi.mocked(fetchMessagePageRequest)
+      .mockReset()
+      .mockResolvedValue({
+        messages: location === "messages" ? [source] : [],
+        refreshed: location === "refreshed" ? [source] : [],
+        has_more: true,
+      });
+    const tab = { kind: "sources" as const, id: "source", activeID: "1", messageID: "old" };
+    localStorage.setItem(
+      chatSidePanelKey("admin", room.id),
+      serializeChatSideState(openChatSideTab(initialChatSideState(), tab)),
+    );
+    render(<Harness room={room} />, { wrapper: createQueryWrapper().wrapper });
+    expect(await screen.findByText(location === "missing" ? t("citationSourceUnavailable") : snippet)).toBeVisible();
+    expect(fetchMessagePageRequest).toHaveBeenCalledExactlyOnceWith(room.id, {
+      limit: 1,
+      refreshIDs: ["old"],
+      signal: expect.any(AbortSignal),
+    });
+  },
+);
