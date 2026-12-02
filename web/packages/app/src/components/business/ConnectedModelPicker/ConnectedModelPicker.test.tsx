@@ -157,15 +157,13 @@ it("puts recommended models first, then the Auto tiers, and keeps the current Op
   expect(trigger).toHaveTextContent("legacy-model");
   await user.click(trigger);
   const options = screen.getAllByRole("option");
-  expect(options).toHaveLength(7);
+  expect(options).toHaveLength(8);
   expect(options[3]).toHaveTextContent("Auto · Economy");
   expect(options[4]).toHaveTextContent("Auto · Balanced");
   expect(options[5]).toHaveTextContent("Auto · Quality");
+  expect(options[6]).toHaveTextContent("Use connection routing settings");
   expect(options[4]).not.toHaveTextContent(/Recommended|balances cost/);
-  expect(options[4].querySelector("[title]")).toHaveAttribute(
-    "title",
-    "The default tier balances cost and capability.",
-  );
+  expect(options[4].querySelector("[title]")).toHaveAttribute("title", "Balances cost and capability.");
   expect(options[0]).toHaveTextContent(/qwen3\.8-flash\s*\(Recommended\)/);
   expect(options[1]).toHaveTextContent(/deepseek-v4\.1-flash-1017\s*\(Recommended\)/);
   expect(options[2]).toHaveTextContent(/glm-5\.3-flash\s*\(Recommended\)/);
@@ -174,7 +172,7 @@ it("puts recommended models first, then the Auto tiers, and keeps the current Op
   expect(onChoose).toHaveBeenCalledWith("opencsg", "auto:balanced");
 });
 
-it("lets a custom OpenCSG gateway user explicitly select Balanced from a legacy Auto selection", async () => {
+it("keeps connection routing selectable after switching a custom OpenCSG gateway to Balanced", async () => {
   const user = userEvent.setup();
   const onChoose = vi.fn();
   const provider = {
@@ -185,13 +183,27 @@ it("lets a custom OpenCSG gateway user explicitly select Balanced from a legacy 
     models: ["auto", "auto:balanced"],
     openCSGGateway: true,
   };
-  render(<ConnectedModelPicker providers={[provider]} providerID="staging" modelID="auto" onChoose={onChoose} t={t} />);
+  const picker = (modelID: string) => (
+    <ConnectedModelPicker providers={[provider]} providerID="staging" modelID={modelID} onChoose={onChoose} t={t} />
+  );
+  const { rerender } = render(picker("auto"));
   expect(onChoose).not.toHaveBeenCalled();
-  await user.click(screen.getByRole("combobox", { name: "Model" }));
-  const option = screen.getByRole("option", { name: /Auto · Balanced/ });
-  expect(option).toHaveAttribute("aria-selected", "true");
-  await user.click(option);
+  const trigger = screen.getByRole("combobox", { name: "Model" });
+  expect(trigger).toHaveTextContent("Use connection routing settings");
+  await user.click(trigger);
+  expect(screen.getByRole("option", { name: /Use connection routing settings/ })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  const balanced = screen.getByRole("option", { name: /Auto · Balanced/ });
+  expect(balanced).toHaveAttribute("aria-selected", "false");
+  await user.click(balanced);
   expect(onChoose).toHaveBeenCalledWith("staging", "auto:balanced");
+  rerender(picker("auto:balanced"));
+  expect(trigger).toHaveTextContent("Auto · Balanced");
+  await user.click(trigger);
+  await user.click(screen.getByRole("option", { name: /Use connection routing settings/ }));
+  expect(onChoose).toHaveBeenLastCalledWith("staging", "auto");
 });
 const providers = [
   {

@@ -7,7 +7,6 @@ import {
   modelIDsForPicker,
   modelPickerHint,
   modelPickerLabel,
-  modelPickerValue,
 } from "@/models/modelProviders";
 
 export type ModelPickerProps = {
@@ -47,7 +46,7 @@ export function ModelPicker({
   );
   return (
     <Combobox
-      value={modelPickerValue({ id: providerID, models: uniqueModels }, value)}
+      value={value}
       placeholder={placeholder}
       selectedLabel={value ? modelLabel(value, false) : undefined}
       disabled={disabled}

@@ -501,10 +501,11 @@ describe("ModelProviderPage", () => {
     );
     const list = screen.getByRole("list", { name: "Models" });
     const rows = within(list).getAllByRole("listitem");
-    expect(rows).toHaveLength(8);
+    expect(rows).toHaveLength(9);
     for (const [index, tier] of ["Economy", "Balanced", "Quality"].entries()) {
       expect(within(rows[index + 3]).getByText(`modelProviderAutoName · modelProviderAutoTier${tier}`)).toBeVisible();
     }
+    expect(within(rows[6]).getByText("modelProviderAutoConnection")).toBeVisible();
     for (const [index, id] of recommended.entries()) {
       expect(within(rows[index]).getByText(id, { exact: true })).toBeVisible();
       expect(within(rows[index]).getByText("(Recommended)", { exact: true })).toBeVisible();

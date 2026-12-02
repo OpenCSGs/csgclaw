@@ -12,7 +12,6 @@ import {
   modelIDsForPicker,
   modelPickerHint,
   modelPickerLabel,
-  modelPickerValue,
   type ModelProviderSelectOption,
 } from "@/models/modelProviders";
 import type { TranslateFn } from "@/models/conversations";
@@ -68,7 +67,7 @@ export function TaskModelPicker({
         setOpen(next);
         setError("");
       }}
-      value={followDefault ? "" : encode(providerID, modelPickerValue(current, modelID))}
+      value={followDefault ? "" : encode(providerID, modelID)}
       selectedLabel={
         <ModelOptionLabel
           avatar={current?.avatar}

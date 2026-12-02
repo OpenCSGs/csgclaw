@@ -19,12 +19,11 @@ export const MODEL_PROVIDER_IDS = {
 } as const;
 
 export const OPENCSG_AUTO_MODEL_ID = "auto";
-const openCSGBalancedModelID = "auto:balanced";
 const openCSGAutoTiers = {
   "auto:economy": "Economy",
-  [openCSGBalancedModelID]: "Balanced",
-  [OPENCSG_AUTO_MODEL_ID]: "Balanced",
+  "auto:balanced": "Balanced",
   "auto:quality": "Quality",
+  [OPENCSG_AUTO_MODEL_ID]: "Connection",
 } as const;
 const openCSGAutoModelIDs = Object.keys(openCSGAutoTiers) as (keyof typeof openCSGAutoTiers)[];
 
@@ -154,27 +153,13 @@ function openCSGAutoTier(providerID: string, modelID: string, openCSGGateway = f
 
 export function modelPickerLabel(t: TranslateFn, providerID: string, modelID: string, openCSGGateway?: boolean) {
   const tier = openCSGAutoTier(providerID, modelID, openCSGGateway);
+  if (tier === "Connection") return t("modelProviderAutoConnection");
   return tier ? `${t("modelProviderAutoName")} · ${t(`modelProviderAutoTier${tier}`)}` : modelID;
 }
 
 export function modelPickerHint(t: TranslateFn, providerID: string, modelID: string, openCSGGateway?: boolean) {
   const tier = openCSGAutoTier(providerID, modelID, openCSGGateway);
   return tier ? t(`modelProviderAutoHint${tier}`) : undefined;
-}
-
-export function modelPickerValue(
-  provider: { id: string; models: readonly string[]; openCSGGateway?: boolean } | undefined,
-  model: string,
-): string {
-  if (
-    model === OPENCSG_AUTO_MODEL_ID &&
-    provider &&
-    openCSGAutoTier(provider.id, model, provider.openCSGGateway) &&
-    provider.models.includes(openCSGBalancedModelID)
-  ) {
-    return openCSGBalancedModelID;
-  }
-  return model;
 }
 
 const openCSGRecommendedModels = ["qwen3.8-flash", "deepseek-v4.1-flash-1017", "glm-5.3-flash"];
@@ -189,15 +174,12 @@ export function isRecommendedOpenCSGModel(providerID: string, modelID: string): 
 export function modelIDsForPicker(providerID: string, models: readonly string[], openCSGGateway = false): string[] {
   const official = normalizeModelProviderID(providerID) === MODEL_PROVIDER_IDS.OpenCSG;
   if (!official && !openCSGGateway) return [...models];
-  const choices = models.includes(openCSGBalancedModelID)
-    ? models.filter((model) => model !== OPENCSG_AUTO_MODEL_ID)
-    : models;
-  const auto = openCSGAutoModelIDs.flatMap((id) => choices.filter((model) => model.toLowerCase() === id));
+  const auto = openCSGAutoModelIDs.flatMap((id) => models.filter((model) => model.toLowerCase() === id));
   const recommended = official
     ? openCSGRecommendedModels.flatMap((id) => models.filter((model) => model.toLowerCase() === id))
     : [];
   const pinned = [...recommended, ...auto];
-  return [...pinned, ...choices.filter((model) => !pinned.includes(model))];
+  return [...pinned, ...models.filter((model) => !pinned.includes(model))];
 }
 
 export function modelIDsForProviderSelection(
@@ -207,8 +189,7 @@ export function modelIDsForProviderSelection(
 ): string[] {
   const models = [...modelIDs];
   const autoIndex = models.findIndex(
-    (modelID) =>
-      modelID.toLowerCase() === OPENCSG_AUTO_MODEL_ID && openCSGAutoTier(providerID, modelID, openCSGGateway),
+    (modelID) => openCSGAutoTier(providerID, modelID, openCSGGateway) === "Connection",
   );
   if (autoIndex <= 0) {
     return models;

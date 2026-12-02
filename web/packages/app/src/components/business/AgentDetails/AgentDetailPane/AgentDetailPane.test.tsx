@@ -1349,7 +1349,7 @@ it("hides failed CLI providers even when stale models remain", async () => {
   expect(screen.getByRole("option", { name: /Available API/ })).not.toHaveAttribute("aria-disabled", "true");
 });
 
-it("selects OpenCSG Balanced by default and keeps the legacy auto selector", async () => {
+it("defaults to OpenCSG connection routing and offers explicit Balanced", async () => {
   const user = userEvent.setup();
   render(
     <Harness
@@ -1373,12 +1373,13 @@ it("selects OpenCSG Balanced by default and keeps the legacy auto selector", asy
   await user.click(screen.getByRole("option", { name: /OpenCSG/ }));
 
   const modelSelect = screen.getByRole("combobox", { name: "profileModel" });
-  expect(modelSelect).toHaveTextContent("modelProviderAutoName · modelProviderAutoTierBalanced");
+  expect(modelSelect).toHaveTextContent("modelProviderAutoConnection");
 
   await user.click(modelSelect);
   const autoOption = screen.getByRole("option", { name: /modelProviderAutoTierBalanced/ });
-  expect(autoOption).toHaveAttribute("aria-selected", "true");
+  expect(autoOption).toHaveAttribute("aria-selected", "false");
   expect(autoOption.querySelector("[title]")).toHaveAttribute("title", "modelProviderAutoHintBalanced");
+  expect(screen.getByRole("option", { name: /modelProviderAutoConnection/ })).toHaveAttribute("aria-selected", "true");
   expect(screen.queryByRole("option", { name: "profileSelectModel" })).not.toBeInTheDocument();
 });
 
