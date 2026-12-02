@@ -152,12 +152,22 @@ export function rescanDiscoveredSkills(): Promise<SkillSummary[]> {
   return request<SkillSummary[]>(`${SKILLS_PATH}/discovery/rescan`, { method: "POST" });
 }
 
-export function fetchSkillUpdates(): Promise<{ items: SkillUpdateInfo[]; checkedAt: string }> {
-  return get(`${SKILLS_PATH}/updates`);
+type SkillUpdatePayload = Omit<SkillUpdateInfo, "targets"> & {
+  targets?: SkillUpdateInfo["targets"] | null;
+};
+
+function normalizeSkillUpdate({ targets, ...info }: SkillUpdatePayload): SkillUpdateInfo {
+  return { ...info, targets: targets ?? [] };
 }
 
-export function previewSkillUpdate(name: string): Promise<SkillUpdateInfo> {
-  return get(`${SKILLS_PATH}/${encodeURIComponent(name)}/update-check?preview=true`);
+export async function fetchSkillUpdates(): Promise<{ items: SkillUpdateInfo[]; checkedAt: string }> {
+  const result = await get<{ items: SkillUpdatePayload[]; checkedAt: string }>(`${SKILLS_PATH}/updates`);
+  return { ...result, items: result.items.map(normalizeSkillUpdate) };
+}
+
+export async function previewSkillUpdate(name: string): Promise<SkillUpdateInfo> {
+  const result = await get<SkillUpdatePayload>(`${SKILLS_PATH}/${encodeURIComponent(name)}/update-check?preview=true`);
+  return normalizeSkillUpdate(result);
 }
 
 export async function applySkillUpdates(

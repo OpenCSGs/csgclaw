@@ -31,7 +31,6 @@ export function SkillsSection() {
   const updates = updatesQuery.data?.items ?? [];
   const available = updates.filter((item) => item.available);
   const checkFailed = updatesQuery.isError || updates.some((item) => item.error);
-  const branchCheckIncomplete = updates.some((item) => item.branchHistoryUnknown);
 
   const skillsQuery = useWorkspaceSkillsQuery({ refetchInterval: 30000 });
   const skills = useMemo(() => skillsQuery.data ?? hub?.skills ?? [], [skillsQuery.data, hub?.skills]);
@@ -124,10 +123,8 @@ export function SkillsSection() {
             }
             updateNotice={
               <>
-                {checked && !updatesQuery.isFetching && !checkFailed && (branchCheckIncomplete || !available.length) ? (
-                  <span role="status">
-                    {t(branchCheckIncomplete ? "skillUpdatesBranchCheckIncomplete" : "skillUpdatesUpToDate")}
-                  </span>
+                {checked && !updatesQuery.isFetching && !available.length && !checkFailed ? (
+                  <span role="status">{t("skillUpdatesUpToDate")}</span>
                 ) : null}
                 {checkFailed ? <InlineError role="alert">{t("skillUpdatesCheckFailed")}</InlineError> : null}
               </>

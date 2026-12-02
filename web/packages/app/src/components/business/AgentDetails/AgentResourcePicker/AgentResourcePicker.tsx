@@ -97,7 +97,7 @@ export function AgentResourcePicker({
     setSelected((current) => (checked ? [...current, name] : current.filter((item) => item !== name)));
   }
   function skillActionLabel(skill: SkillSummary) {
-    return t(picker.skillAction(skill) === "replace" ? "iaSkillsUpdate" : "resourcesSkillRemoteInstallAction");
+    return t(picker.skillAction(skill) === "replace" ? "skillUpdatesReview" : "resourcesSkillRemoteInstallAction");
   }
   const remoteRows =
     kind === "skill"

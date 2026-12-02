@@ -18,7 +18,7 @@ import { useWorkspaceControllerContext } from "@/hooks/workspace";
 import { writeTextToClipboard } from "@/shared/lib/clipboard";
 import { SkillSourceDetails } from "./SkillSourceDetails";
 import { skillDirectory, skillLibraryVersion, skillVersionLabel } from "@/models/skillLibrary";
-import { isReadonlySkill } from "@/models/skillhub";
+import { isReadonlySkill, SKILL_SOURCE_MARKET } from "@/models/skillhub";
 import { SkillDetailFiles } from "@/components/business/SkillDetailFiles";
 import styles from "./SkillDetailDialog.module.css";
 import resourceSettingsStyles from "./ResourceSettings.module.css";
@@ -132,24 +132,22 @@ export function SkillDetailDialog({
                 </div>
               </DialogHeader>
               <DialogBody className={styles.body}>
-                {variant === "installed" && update?.commit && onRequestUpdate ? (
+                {variant === "installed" &&
+                (skill.source === SKILL_SOURCE_MARKET || skill.install?.source === SKILL_SOURCE_MARKET) ? (
+                  <p className={styles.origin}>{t("skillUpdatesPublishHint")}</p>
+                ) : null}
+                {variant === "installed" && update && update.targets.length > 0 && onRequestUpdate ? (
                   <section className={styles.updateNotice} aria-label={t("skillUpdatesAvailable")}>
                     <div className="flex flex-wrap items-center gap-3">
-                      {update.branch ? (
-                        <span>{t("skillUpdatesBranch", { branch: update.branch })}</span>
-                      ) : (
-                        <VersionLine current={update.localVersion} latest={update.latestVersion} t={t} />
-                      )}
+                      <VersionLine current={update.localVersion} latest={update.latestVersion} t={t} />
                       <Button variant="primary" size="sm" onClick={() => onRequestUpdate(skill.name)}>
                         {t(update.available ? "iaSkillsUpdate" : "skillUpdatesReview")}
                       </Button>
                     </div>
-                    {update.latestVersion ? (
-                      <details>
-                        <summary>{t("skillUpdatesReleaseNotes")}</summary>
-                        <p className={styles.updateNotes}>{update.changelog || t("skillUpdatesNoNotes")}</p>
-                      </details>
-                    ) : null}
+                    <details>
+                      <summary>{t("skillUpdatesReleaseNotes")}</summary>
+                      <p className={styles.updateNotes}>{update.changelog || t("skillUpdatesNoNotes")}</p>
+                    </details>
                   </section>
                 ) : null}
                 {variant === "installed" && skill.discovery ? (
@@ -196,7 +194,7 @@ export function SkillDetailDialog({
                       ) : (
                         <Plus size={15} strokeWidth={2.2} aria-hidden="true" />
                       )}
-                      {market.installed ? t("iaSkillsUpdate") : t("resourcesSkillRemoteInstallAction")}
+                      {market.installed ? t("skillUpdatesReview") : t("resourcesSkillRemoteInstallAction")}
                     </Button>
                   ) : null}
                 </DialogFooter>

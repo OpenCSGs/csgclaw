@@ -106,7 +106,7 @@ export function SkillMarketPane({
                   disabled={Boolean(hub?.remoteInstallBusy)}
                   onClick={() => onInstall(item, installed)}
                 >
-                  {installed ? t("iaSkillsUpdate") : t("resourcesSkillRemoteInstallAction")}
+                  {installed ? t("skillUpdatesReview") : t("resourcesSkillRemoteInstallAction")}
                 </Button>
               </div>
             );
@@ -161,13 +161,13 @@ export function SkillMarketPane({
               onOpen={() => onOpenSkill(item)}
               actions={
                 installed ? (
-                  <Tooltip content={t("iaSkillsUpdate")}>
+                  <Tooltip content={t("skillUpdatesReview")}>
                     <span>
                       <Button
                         iconOnly
                         size="sm"
                         variant="secondaryGray"
-                        aria-label={t("iaSkillsUpdate")}
+                        aria-label={t("skillUpdatesReview")}
                         disabled={Boolean(hub?.remoteInstallBusy)}
                         onClick={() => onInstall(item, true)}
                       >

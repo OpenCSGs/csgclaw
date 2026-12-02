@@ -133,7 +133,7 @@ func (h *Handler) handleSkillUpdates(w http.ResponseWriter, r *http.Request) {
 			for i := range jobs {
 				info, err := h.checkSkillUpdate(r, conn, names[i], false)
 				if err != nil {
-					info = updates.Info{Name: names[i], Error: "skill_update_check_failed"}
+					info = updates.Info{Name: names[i], Error: "skill_update_check_failed", Targets: []updates.Target{}}
 				}
 				items[i] = info
 			}
@@ -160,7 +160,7 @@ func (h *Handler) handleSkillUpdatesApply(w http.ResponseWriter, r *http.Request
 	}
 	seen := map[string]bool{}
 	for _, item := range req.Items {
-		if item.Name == "" || seen[item.Name] || item.State == "" || item.Commit == "" || (item.Strategy != "update" && item.Strategy != "keep-local") {
+		if item.Name == "" || seen[item.Name] || item.State == "" || item.Commit == "" || item.Version == "" || (item.Strategy != "update" && item.Strategy != "keep-local") {
 			http.Error(w, "invalid skill update decision", http.StatusBadRequest)
 			return
 		}
