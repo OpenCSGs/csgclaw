@@ -228,3 +228,66 @@ func TestLiteRefreshStartsEarlyAndDoesNotBlockCatalog(t *testing.T) {
 		t.Fatal("background refresh did not complete")
 	}
 }
+
+func TestFetchOpenCSGUsage(t *testing.T) {
+	periodEnd := time.Now().Add(time.Hour).Truncate(time.Second).UTC()
+	active := fmt.Sprintf(`{"data":[{"latest_plan_version":{"plan_name":"Pro"},"latest_period":{"end_at":%d,"models_usage":[{"quota_tokens":100,"used_tokens":40},{"quota_request_count":20,"used_request_count":21}]}}]}`, periodEnd.Unix())
+	for _, tc := range []struct {
+		name      string
+		status    int
+		payload   string
+		kind      string
+		remaining float64
+	}{
+		{"active exhausted plan", http.StatusOK, active, "quota", 0},
+		{"empty list", http.StatusOK, `{"data":[]}`, "balance", 1.23},
+		{"omitted list", http.StatusOK, `{"msg":"OK"}`, "balance", 1.23},
+		{"null list", http.StatusOK, `{"data":null}`, "balance", 1.23},
+		{"not found", http.StatusNotFound, "", "balance", 1.23},
+		{"active without usage", http.StatusOK, `{"data":[{}]}`, "", 0},
+		{"invalid response", http.StatusOK, `{"data":{}}`, "", 0},
+		{"service error", http.StatusInternalServerError, "", "", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var balanceCalls atomic.Int32
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				if req.Header.Get("Authorization") != "Bearer test-token" {
+					t.Error("missing accounting bearer token")
+				}
+				switch req.URL.Path {
+				case "/plan":
+					w.WriteHeader(tc.status)
+					fmt.Fprint(w, tc.payload)
+				case "/balance":
+					balanceCalls.Add(1)
+					fmt.Fprint(w, `{"data":{"balance":123}}`)
+				default:
+					t.Errorf("unexpected endpoint %s", req.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer server.Close()
+
+			usage := fetchOpenCSGUsage(context.Background(), server.Client(), server.URL+"/plan", server.URL+"/balance", "test-token")
+			wantCalls := int32(0)
+			if tc.kind == "balance" {
+				wantCalls = 1
+			}
+			if calls := balanceCalls.Load(); calls != wantCalls {
+				t.Errorf("account balance calls = %d, want %d", calls, wantCalls)
+			}
+			if tc.kind == "" {
+				if usage != nil {
+					t.Fatalf("expected unavailable usage, got %+v", usage)
+				}
+				return
+			}
+			if usage == nil || usage.Kind != tc.kind || usage.Remaining == nil || *usage.Remaining != tc.remaining {
+				t.Fatalf("unexpected usage: %+v", usage)
+			}
+			if tc.kind == "quota" && (usage.Total == nil || *usage.Total != 20 || usage.Plan != "Pro" || usage.ResetAt != periodEnd.Format(time.RFC3339)) {
+				t.Fatalf("unexpected plan details: %+v", usage)
+			}
+		})
+	}
+}
