@@ -39,6 +39,25 @@ function t(key: string): string {
 }
 
 describe("ProfilePreviewPopover", () => {
+  it("shows the manager's updated display name in the avatar preview", () => {
+    const props = {
+      previewRef: createRef<HTMLElement>(),
+      agent: { id: "agent-manager", name: "manager", role: "manager" },
+      user: { id: "user-manager", name: "manager" },
+      anchorRect: { top: 20, right: 80, bottom: 60, left: 40 },
+      t,
+      onClose: vi.fn(),
+      onOpenAgent: vi.fn(),
+      onOpenDM: vi.fn(),
+    };
+    const view = render(<ProfilePreviewPopover {...props} />);
+    expect(screen.getByText("manager", { exact: true })).toBeVisible();
+
+    view.rerender(<ProfilePreviewPopover {...props} agent={{ ...props.agent, display_name: "测试经理" }} />);
+    expect(screen.getByText("测试经理")).toBeVisible();
+    expect(screen.queryByText("manager", { exact: true })).not.toBeInTheDocument();
+  });
+
   it("shows a cloud user's actual offline status and localized role", () => {
     render(
       <ProfilePreviewPopover
