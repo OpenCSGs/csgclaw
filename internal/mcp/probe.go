@@ -119,6 +119,21 @@ func loadMarketplaceLogin() (auth.Record, bool, error) {
 }
 
 func marketplaceLoginToken(endpoint string) (string, error) {
+	for _, name := range []string{"CSGHUB_ACCESS_TOKEN", "CSGHUB_USER_TOKEN"} {
+		token := strings.TrimSpace(os.Getenv(name))
+		if token == "" {
+			continue
+		}
+		baseURL := strings.TrimSpace(os.Getenv("CSGHUB_API_BASE_URL"))
+		if baseURL == "" {
+			baseURL = auth.DefaultOpenCSGBaseURL
+		}
+		if err := validateMarketplaceLoginEndpoint(endpoint, baseURL); err != nil {
+			return "", err
+		}
+		return token, nil
+	}
+
 	record, found, err := loadMarketplaceLogin()
 	if err != nil {
 		return "", err
