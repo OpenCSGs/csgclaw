@@ -78,6 +78,10 @@ func (h *Handler) handleAuthCallback(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	if state := r.URL.Query().Get(scionLoginStateParam); state != "" {
+		h.handleScionLoginCallback(w, r, state)
+		return
+	}
 	advertiseBaseURL := h.authAdvertiseBaseURL()
 	redirectURL, err := appAuthCallback(r, advertiseBaseURL)
 	if err != nil {

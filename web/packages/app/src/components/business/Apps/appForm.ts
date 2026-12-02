@@ -14,11 +14,13 @@ export type AppForm = {
 export function appName(appID: string, t: TranslateFn, fallback?: string): string {
   if (appID === "feishu") return t("appFeishuName");
   if (appID === "llm-wiki") return t("appWikiName");
+  if (appID === "scion") return "Scion";
   if (appID === "gitlab") return "GitLab";
   return fallback || appID;
 }
 
 export function appDescription(app: AppDefinition, t: TranslateFn): string {
+  if (app.app_id === "scion") return t("scionCLIDescription");
   const key = { gitlab: "appGitLabDescription", feishu: "appFeishuDescription", "llm-wiki": "appWikiDescription" }[
     app.app_id
   ];

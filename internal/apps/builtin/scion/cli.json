@@ -1,0 +1,62 @@
+{
+  "install": {
+    "version": "0.1.31",
+    "executable": "scn",
+    "version_args": [
+      "--version"
+    ],
+    "releases": {
+      "linux-amd64": {
+        "url": "https://opencsg-public-resource.oss-cn-beijing.aliyuncs.com/scion/versions/v0.1.31/scn-v0.1.31-x86_64-unknown-linux-gnu.tar.gz",
+        "sha256": "dcee92f568e9cea7d08c51d94209ec68ebcddb07b964739c604c731235fc8442"
+      },
+      "linux-arm64": {
+        "url": "https://opencsg-public-resource.oss-cn-beijing.aliyuncs.com/scion/versions/v0.1.31/scn-v0.1.31-aarch64-unknown-linux-gnu.tar.gz",
+        "sha256": "5dfe570591eb8d4452f083905f357e148d109d2a3b0ba297d90d1fa5919fb114"
+      },
+      "darwin-arm64": {
+        "url": "https://opencsg-public-resource.oss-cn-beijing.aliyuncs.com/scion/versions/v0.1.31/scn-v0.1.31-aarch64-apple-darwin.tar.gz",
+        "sha256": "5ed8968373793ce3fbbbfbc4acfe2abdfd1a3c34977f6e0365ded134bf3d9362"
+      },
+      "darwin-amd64": {
+        "url": "https://opencsg-public-resource.oss-cn-beijing.aliyuncs.com/scion/versions/v0.1.31/scn-v0.1.31-x86_64-apple-darwin.tar.gz",
+        "sha256": "0239c1e7ec05029146d921633c37f0830b159963a0bbe0b32031efe0c67eeb03"
+      },
+      "windows-amd64": {
+        "url": "https://opencsg-public-resource.oss-cn-beijing.aliyuncs.com/scion/versions/v0.1.31/scn-v0.1.31-x86_64-pc-windows-msvc.tar.gz",
+        "sha256": "58405ba5b2800213a4c3cd40c5e26111fcd9a64a1cf26258f18b69b673f1408d"
+      }
+    }
+  },
+  "environment": {
+    "SCION_CREDENTIALS_FILE": "${CONFIG_DIR}/credentials.json",
+    "SCION_TOKEN": "",
+    "SCION_ENDPOINT": "https://scion.opencsg.com"
+  },
+  "exclude_environment": [
+    "SCION_*"
+  ],
+  "status": [
+    "--json",
+    "whoami",
+    "https://scion.opencsg.com"
+  ],
+  "status_match_json": [
+    {
+      "/schema": "scion.cli.whoami/v1"
+    }
+  ],
+  "status_unavailable_json": [
+    {
+      "/subject": "anonymous"
+    }
+  ],
+  "status_fields": [
+    "/subject"
+  ],
+  "un_auth": [
+    "--json",
+    "logout",
+    "https://scion.opencsg.com"
+  ]
+}

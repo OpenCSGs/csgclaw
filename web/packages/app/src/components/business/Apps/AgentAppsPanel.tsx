@@ -73,6 +73,7 @@ export function AgentAppsPanel({
   );
   const feishu = controller.items.find((app) => app.kind === "cli" && app.app_id === "feishu");
   const selected = controller.items.find((app) => app.installation_id === selectedID);
+  const scionAccount = controller.resources.find((app) => app.app_id === "scion" && app.kind === "cli");
   const selectedError = selected ? appConnectionError(selected, t) : "";
   const selectedResource = selected?.resource_id
     ? controller.resources.find((resource) => resource.installation_id === selected.resource_id)
@@ -252,6 +253,14 @@ export function AgentAppsPanel({
                 {selected.resource_enabled === false ? (
                   <p className={styles.hint}>{t("appGlobalDisabledHint")}</p>
                 ) : null}
+                {selected.scion_repository ? (
+                  <p>
+                    {t("scionCLIRepository")} · {selected.scion_repository}
+                  </p>
+                ) : null}
+                {selected.scion_expires_at ? (
+                  <p>{t("scionAgentExpiry", { date: new Date(selected.scion_expires_at).toLocaleString() })}</p>
+                ) : null}
                 {selectedError ? <p className={styles.cardError}>{selectedError}</p> : null}
                 {selected.disconnected ? <p className={styles.hint}>{t("appDisconnectedHint")}</p> : null}
                 {selected.kind === "cli" ? (
@@ -283,9 +292,27 @@ export function AgentAppsPanel({
                   size="md"
                   variant="primary"
                   className={styles.manageResourceLink}
-                  onClick={() => manageResources(selected.resource_id)}
+                  disabled={!!controller.busyID || selected.status === "applying"}
+                  onClick={() => {
+                    if (selected.scion_repository && scionAccount?.authorized) {
+                      void run(() => controller.bind(scionAccount.installation_id, selected.scion_repository));
+                    } else if (selected.scion_repository && scionAccount) {
+                      manageResources(scionAccount.installation_id);
+                    } else if (selected.app_id === "scion" && scionAccount) {
+                      setAdding(true);
+                      onSelect(undefined);
+                    } else {
+                      manageResources(selected.resource_id);
+                    }
+                  }}
                 >
-                  {t("appManageResource")}
+                  {t(
+                    selected.scion_repository && scionAccount?.authorized
+                      ? "scionAgentRenewRepository"
+                      : selected.app_id === "scion" && scionAccount
+                        ? "scionCLIRenew"
+                        : "appManageResource",
+                  )}
                   <ArrowUpRight size={14} />
                 </Button>
                 {selected.kind !== "cli" ? (
@@ -308,7 +335,7 @@ export function AgentAppsPanel({
                   </>
                 ) : null}
               </div>
-              {selected.kind !== "cli" ? (
+              {selected.kind !== "cli" || selected.app_id === "scion" ? (
                 <Button
                   size="md"
                   variant="danger"
@@ -355,6 +382,28 @@ export function AgentAppsPanel({
           ) : null}
           <ResourcePickerList>
             {available.map((resource) => {
+              if (resource.app_id === "scion" && resource.kind === "cli") {
+                return (
+                  <ResourcePickerRow key={resource.installation_id}>
+                    <span className={styles.catalogIcon}>
+                      <AppIcon appID="scion" />
+                    </span>
+                    <ResourcePickerCopy name={resource.name} description={t("scionAgentAccountHint")} />
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      disabled={!cliSupported || !!controller.busyID}
+                      onClick={() =>
+                        resource.authorized
+                          ? void bindResource(resource.installation_id)
+                          : manageResources(resource.installation_id)
+                      }
+                    >
+                      {t(resource.authorized ? "scionAgentEnableAccount" : "scionCLIConnect")}
+                    </Button>
+                  </ResourcePickerRow>
+                );
+              }
               const bound = controller.items.some((item) => item.resource_id === resource.installation_id);
               return (
                 <ResourcePickerRow key={resource.installation_id}>

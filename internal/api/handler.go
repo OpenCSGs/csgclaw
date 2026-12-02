@@ -94,6 +94,9 @@ type Handler struct {
 	connectors                 *connectors.Service
 	apps                       *apps.Service
 	appPlatformMu              sync.Mutex
+	scionLoginMu               sync.Mutex
+	scionLogins                map[string]scionLoginAttempt
+	scionCredentialMu          sync.Mutex
 	gitLabConnectorMu          sync.Mutex
 	appPlatformAgents          map[string]string
 	agentRuntimes              *runtimecatalog.Service

@@ -25,9 +25,13 @@ type CLIOptions struct {
 }
 
 type CLIRequest struct {
-	OperationID string `json:"operation_id"`
-	Revision    uint64 `json:"resource_revision"`
-	Action      string `json:"-"`
+	ScionAccountSubject string    `json:"-"`
+	ScionExpiresAt      time.Time `json:"-"`
+	ScionRepository     string    `json:"-"`
+	OperationID         string    `json:"operation_id"`
+	Revision            uint64    `json:"resource_revision"`
+	Action              string    `json:"-"`
+	Token               string    `json:"-"`
 }
 
 type CLIOperation struct {
@@ -46,6 +50,7 @@ type CLIOperation struct {
 }
 
 type cliOperation struct {
+	ScionRepository string `json:"scion_repository,omitempty"`
 	CLIOperation
 	CommandsStarted bool                              `json:"commands_started,omitempty"`
 	Process         connectorcli.ProcessRef           `json:"process,omitempty"`

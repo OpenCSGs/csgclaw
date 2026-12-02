@@ -219,6 +219,27 @@ export function GlobalAppsPanel({
             <span className={styles.status}>{t("appStatusNeedsConfiguration")}</span>
           </button>
         ) : null}
+        {loaded &&
+          availableDefinitions
+            .filter((item) => item.kind === "cli" && item.app_id !== "feishu")
+            .filter((item) => matches(item.name, appDescription(item, t)))
+            .map((item) => (
+              <button
+                key={item.app_id}
+                type="button"
+                className={`${styles.connectorCard} ${styles.connectorOpen}`}
+                onClick={() => setAdding(item)}
+              >
+                <span className={styles.connectorIcon}>
+                  <AppIcon appID={item.app_id} />
+                </span>
+                <span className={styles.connectorCopy}>
+                  <span className={styles.connectorTitle}>{item.name}</span>
+                  <span className={styles.connectorDescription}>{appDescription(item, t)}</span>
+                </span>
+                <span className={styles.status}>{t("appStatusNeedsConfiguration")}</span>
+              </button>
+            ))}
         {filteredItems.map((app) => {
           const cardDescription = description(app);
           return (

@@ -236,13 +236,17 @@ func (h *Handler) handleAgentConnectors(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		for i := range items {
-			items[i] = h.connectorResourceView(items[i])
+			items[i] = h.withScionAccountStatus(h.connectorResourceView(items[i]))
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"items": items})
 		return
 	}
 	var req apps.BindRequest
 	if !decodeConnectorRequest(w, r, &req) {
+		return
+	}
+	if resource, err := h.apps.Get(r.Context(), "", req.ResourceID); err == nil && resource.AppID == "scion" && resource.Kind == apps.KindCLI && !h.apps.IsScionBindingResource(req.ResourceID) {
+		h.bindScionAccount(w, r, agentID, req.ResourceID, "")
 		return
 	}
 	var item apps.Installation
@@ -490,6 +494,10 @@ func (h *Handler) handleConnectorResources(w http.ResponseWriter, r *http.Reques
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	id := pathValue(r, "resource_id")
+	if id != "" && h.apps.IsScionBindingResource(id) {
+		writeConnectorError(w, apps.ErrNotFound)
+		return
+	}
 	var result any
 	var err error
 	status := http.StatusOK
@@ -499,11 +507,12 @@ func (h *Handler) handleConnectorResources(w http.ResponseWriter, r *http.Reques
 			var items []apps.Installation
 			items, err = h.apps.ListResources(r.Context())
 			for i := range items {
-				items[i] = h.connectorResourceView(items[i])
+				items[i] = h.withScionAccountStatus(h.connectorResourceView(items[i]))
 			}
 			result = map[string]any{"items": items}
 		} else {
-			result, err = h.apps.CheckResource(r.Context(), id, false)
+			item, checkErr := h.apps.CheckResource(r.Context(), id, false)
+			result, err = h.withScionAccountStatus(item), checkErr
 		}
 	case http.MethodPost:
 		var req apps.CreateRequest
@@ -662,7 +671,7 @@ func (h *Handler) connectorResourceView(item apps.Installation) apps.Installatio
 		item.RuntimeStatus = h.connectorRuntimeStatus(item.AgentID, item.ResourceID)
 	}
 	for i, binding := range item.Bindings {
-		if item.Kind == apps.KindCLI {
+		if item.Kind == apps.KindCLI && item.AppID != "scion" {
 			item.Bindings[i].RuntimeStatus = h.connectorRuntimeStatus(binding.AgentID, item.InstallationID)
 		}
 		if a, ok := h.svc.Agent(binding.AgentID); ok {

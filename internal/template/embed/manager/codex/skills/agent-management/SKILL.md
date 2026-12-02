@@ -28,6 +28,7 @@ Report actual IDs and any separate step that failed.
 - Use skill-creator to prepare a new skill, then upload its ZIP with `skill upload --file ZIP`.
 - Bind, enable, disable, or remove a skill with `agent skill <add|enable|disable|remove> --id ID --name SKILL`.
 - List existing application resources with `app list --global` and bind it using `app bind --agent ID --id INSTALLATION_ID`, where INSTALLATION_ID is the global entry's `installation_id`.
+- Scion `app bind` uses the connected account's Scion permissions. Apply account access only to Agents authorized to use it. For an explicitly repository-limited grant, add `--repository REPOSITORY_URL`. Verify the binding has finished applying before dispatch. If authorization has expired, ask the user to reconnect Scion in settings.
 - Use `app list --agent ID` and `app <enable|disable|remove> --agent ID --id BINDING_ID` for Agent bindings.
 - Use `agent mcp available` and `agent mcp <list|add|enable|disable|remove>` to manage tool connectors already available in CSGClaw.
 - Use `agent knowledge available` to discover knowledge bases and `agent knowledge add --id ID --name BASE_ID` to bind a base.

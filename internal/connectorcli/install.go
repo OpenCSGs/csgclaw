@@ -51,10 +51,8 @@ func (i Installer) Install(ctx context.Context, progress func(string)) (Package,
 	}
 	report("checking_environment")
 	name := i.Spec.Executable
-	suffix := ".tar.gz"
 	if runtime.GOOS == "windows" {
 		name += ".exe"
-		suffix = ".zip"
 	}
 	target := filepath.Join(i.Root, i.Spec.Version)
 	pkg := Package{Executable: filepath.Join(target, "bin", name), SkillsDir: filepath.Join(target, "skills"), Version: i.Spec.Version, SkillsVersion: i.Spec.Skills.Version, VersionArgs: i.Spec.VersionArgs}
@@ -80,7 +78,7 @@ func (i Installer) Install(ctx context.Context, progress func(string)) (Package,
 		return Package{}, err
 	}
 	if !imported {
-		if err := i.downloadPackage(ctx, staged, release, suffix, report); err != nil {
+		if err := i.downloadPackage(ctx, staged, release, report); err != nil {
 			return Package{}, err
 		}
 	}
@@ -110,13 +108,13 @@ func (i Installer) Install(ctx context.Context, progress func(string)) (Package,
 	return pkg, nil
 }
 
-func (i Installer) downloadPackage(ctx context.Context, staged Package, release Archive, suffix string, report func(string)) error {
+func (i Installer) downloadPackage(ctx context.Context, staged Package, release Archive, report func(string)) error {
 	report("downloading_cli")
 	data, err := i.download(ctx, release.URL, release.SHA256, 128<<20)
 	if err != nil {
 		return err
 	}
-	binary, err := extractBinary(data, filepath.Base(staged.Executable), suffix)
+	binary, err := extractBinary(data, filepath.Base(staged.Executable))
 	if err != nil {
 		return err
 	}
@@ -217,8 +215,8 @@ func (i Installer) download(ctx context.Context, url, want string, limit int64) 
 	return data, nil
 }
 
-func extractBinary(data []byte, name, suffix string) ([]byte, error) {
-	if suffix == ".zip" {
+func extractBinary(data []byte, name string) ([]byte, error) {
+	if bytes.HasPrefix(data, []byte("PK\x03\x04")) {
 		archive, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 		if err != nil {
 			return nil, err

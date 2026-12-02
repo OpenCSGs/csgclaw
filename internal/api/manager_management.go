@@ -216,6 +216,11 @@ func (h *Handler) authorizeManagerManagement(r *http.Request, managerID string, 
 				return method == http.MethodPatch && ok && len(payload) == 1 && (payload["enabled"] == true || payload["enabled"] == false)
 			}
 		}
+		if len(parts) == 5 && parts[2] == "connectors" && parts[3] == "scion" && parts[4] == "repository" {
+			payload, ok := platformRequestBody(r)
+			return method == http.MethodPost && ok && len(payload) == 2 &&
+				platformText(payload, "resource_id") != "" && platformText(payload, "repository") != ""
+		}
 		return len(parts) == 5 && parts[4] == "enabled" && (parts[2] == "skills" || parts[2] == "mcp-servers") && method == http.MethodPut
 	case "teams":
 		if len(parts) == 1 {
