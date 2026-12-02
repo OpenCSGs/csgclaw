@@ -84,29 +84,50 @@
 }
 
 .scheduledTaskStatus {
+  --schedule-status-neutral: var(--gray-700);
+  --schedule-status-active: var(--blue-700);
+  --schedule-status-color: var(--schedule-status-neutral);
+  display: inline-flex;
   flex: 0 0 auto;
-  margin-left: auto;
-  padding: 0 6px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--field);
-  color: var(--muted);
-  font-size: 10.5px;
+  width: fit-content;
+  align-items: center;
+  justify-content: center;
+  min-height: 20px;
+  padding: 1px 6px;
+  border: 1px solid color-mix(in srgb, var(--schedule-status-color) 28%, var(--line));
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--schedule-status-color) 10%, var(--surface));
+  color: var(--schedule-status-color);
+  font-size: 11px;
   font-weight: 500;
-  line-height: 16px;
+  line-height: 14px;
+  vertical-align: middle;
   white-space: nowrap;
 }
 
-.scheduledTaskStatus[data-status="enabled"] {
-  border-color: color-mix(in srgb, var(--success-text) 40%, var(--line));
-  background: var(--success-background);
-  color: var(--success-text);
+.scheduledTaskRowHeading > .scheduledTaskStatus {
+  margin-left: auto;
 }
 
-.scheduledTaskStatus[data-status="running"] {
-  border-color: color-mix(in srgb, var(--warning) 40%, var(--line));
-  background: color-mix(in srgb, var(--warning) 14%, transparent);
-  color: var(--warning);
+:global(:root[data-theme="dark"]) .scheduledTaskStatus {
+  --schedule-status-neutral: var(--gray-300);
+  --schedule-status-active: var(--blue-300);
+}
+
+.scheduledTaskStatus:is([data-status="running"], [data-status="in_progress"], [data-status="triggered"]) {
+  --schedule-status-color: var(--schedule-status-active);
+}
+
+.scheduledTaskStatus:is([data-status="enabled"], [data-status="completed"], [data-status="done"]) {
+  --schedule-status-color: var(--success-text);
+}
+
+.scheduledTaskStatus:is([data-status="in_review"], [data-status="blocked"]) {
+  --schedule-status-color: var(--warning-text);
+}
+
+.scheduledTaskStatus[data-status="failed"] {
+  --schedule-status-color: var(--danger-text);
 }
 
 .scheduledTaskDetail {
@@ -190,9 +211,29 @@
   margin-top: 18px;
 }
 
-.scheduledTaskRuns h3 {
+.scheduledTaskRuns > h3 {
   margin: 0 0 10px;
   font-size: 14px;
+}
+
+.scheduledTaskResult,
+.scheduledTaskResultError {
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.scheduledTaskResult {
+  overflow-x: auto;
+}
+
+.scheduledTaskResult img {
+  max-width: 100%;
+  height: auto;
+}
+
+.scheduledTaskResultError {
+  margin: 0;
+  white-space: pre-wrap;
 }
 
 .scheduledTaskRunList {
@@ -211,10 +252,6 @@
   border-bottom: 1px solid var(--line);
   color: var(--muted);
   font-size: 13px;
-}
-
-.scheduledTaskRunRow strong {
-  color: var(--text);
 }
 
 .scheduledTaskRunRow button {

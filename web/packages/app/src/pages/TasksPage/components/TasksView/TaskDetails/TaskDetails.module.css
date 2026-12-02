@@ -680,7 +680,7 @@
   box-shadow: 0 1px 1px rgb(16 24 40 / 0.03);
 }
 
-.taskDetailTag span {
+.taskDetailTag > span {
   flex: 0 0 auto;
   color: var(--muted);
   font-size: 12px;

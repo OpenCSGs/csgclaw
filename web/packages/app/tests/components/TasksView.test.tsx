@@ -1003,7 +1003,8 @@ describe("TasksView", () => {
       created_by: "scheduler",
       status: "completed",
       room_id: "room-latest",
-      result: "Build passed",
+      result:
+        "### Build passed\n\n- **Tests**\n- [Report](https://example.com/report)\n\n| Check | Status |\n| --- | --- |\n| Build | Passed |",
     });
     const olderTask = task({
       ...generatedTask,
@@ -1030,7 +1031,12 @@ describe("TasksView", () => {
 
     expect(screen.queryByRole("dialog", { name: "Generated task detail" })).not.toBeInTheDocument();
     expect(screen.queryByText("Generated report")).not.toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Latest run result" }).parentElement).toHaveTextContent("Build passed");
+    const latestResult = within(screen.getByRole("heading", { name: "Latest run result" }).parentElement!);
+    expect(latestResult.getByRole("heading", { name: "Build passed", level: 3 })).toBeInTheDocument();
+    expect(latestResult.getByRole("list")).toHaveTextContent("Tests");
+    expect(latestResult.getByText("Tests").tagName).toBe("STRONG");
+    expect(latestResult.getByRole("link", { name: "Report" })).toHaveAttribute("href", "https://example.com/report");
+    expect(latestResult.getByRole("table")).toHaveTextContent("Passed");
 
     fireEvent.click(screen.getAllByRole("button", { name: "View details" })[0]);
     expect(screen.queryByRole("dialog", { name: "Generated report" })).not.toBeInTheDocument();

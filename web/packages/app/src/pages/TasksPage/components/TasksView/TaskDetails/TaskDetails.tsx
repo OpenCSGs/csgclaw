@@ -21,6 +21,7 @@ import {
   displayTaskClaimedAgent,
   displayTaskRoomTitle,
   formatTaskUpdatedAt,
+  normalizeTaskStatus,
   taskExecutionRoomID,
   taskStatusLabel,
 } from "@/models/tasks";
@@ -34,6 +35,8 @@ import {
 } from "@/models/taskBoard";
 import { classNames } from "@/shared/lib/classNames";
 import { writeTextToClipboard } from "@/shared/lib/clipboard";
+import { ScheduledRunStatusBadge } from "../ScheduledRunStatusBadge";
+import scheduledTasksStyles from "../ScheduledTasks.module.css";
 import taskDetailsStyles from "./TaskDetails.module.css";
 
 function RoomTaskSummary({ task, t }: { task: WorkspaceTask; t: TranslateFn }) {
@@ -75,11 +78,21 @@ type GeneratedTaskDetailDialogProps = GeneratedTaskDetailBodyProps & {
   onOpenConversation?: () => void;
   onCloseAutoFocus?: (event: Event) => void;
   runID?: string;
+  runStatus?: string;
   runError?: string;
   conversationUnavailable?: string;
   onClose?: () => void;
   open: boolean;
 };
+
+function ScheduledExecutionStatusBadge({ status, t }: { status: WorkspaceTask["status"]; t: TranslateFn }) {
+  const normalized = normalizeTaskStatus(status);
+  return (
+    <span className={scheduledTasksStyles.scheduledTaskStatus} data-status={normalized}>
+      {taskStatusLabel(normalized, t)}
+    </span>
+  );
+}
 
 function GeneratedTaskDetailBody({
   t,
@@ -103,7 +116,17 @@ function GeneratedTaskDetailBody({
     [childTasks, detailEvents, isParentDetail, locale, t, task],
   );
   const metaTags = useMemo(
-    () => (task ? taskMetaTags(task, childTasks.length, t, locale, agentNames) : []),
+    () =>
+      task
+        ? taskMetaTags(
+            task,
+            childTasks.length,
+            t,
+            locale,
+            agentNames,
+            <ScheduledExecutionStatusBadge status={task.status} t={t} />,
+          )
+        : [],
     [agentNames, childTasks.length, locale, t, task],
   );
   return (
@@ -114,7 +137,7 @@ function GeneratedTaskDetailBody({
             <header className={taskDetailsStyles.generatedTaskSummary}>
               <div className={taskDetailsStyles.generatedTaskTitleRow}>
                 <strong>{task.title}</strong>
-                <TaskStatusPill status={task.status} t={t} showFullLabel />
+                <ScheduledExecutionStatusBadge status={task.status} t={t} />
               </div>
               <p>{task.id}</p>
             </header>
@@ -169,6 +192,7 @@ export function GeneratedTaskDetailDialog({
   onOpenConversation,
   onCloseAutoFocus,
   runID,
+  runStatus,
   runError,
   conversationUnavailable,
   t,
@@ -181,7 +205,10 @@ export function GeneratedTaskDetailDialog({
       <DialogContent className={taskDetailsStyles.generatedTaskDialog} scrollBody onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
           <div>
-            <DialogTitle>{t("generatedTaskDetailTitle")}</DialogTitle>
+            <div className={taskDetailsStyles.taskDetailDialogTitleRow}>
+              <DialogTitle>{t("generatedTaskDetailTitle")}</DialogTitle>
+              {runStatus !== undefined && <ScheduledRunStatusBadge status={runStatus} t={t} />}
+            </div>
             <DialogDescription>{detailID}</DialogDescription>
             {detailID ? <RunIDCopy key={detailID} id={detailID} t={t} /> : null}
           </div>
@@ -673,6 +700,7 @@ function taskMetaTags(
   t: TranslateFn,
   locale: string,
   agentNames: ReadonlyMap<string, string>,
+  statusValue: ReactNode = taskStatusLabel(task.status, t),
 ): TaskMetaTagItem[] {
   const tags: TaskMetaTagItem[] = [];
   const addTag = (key: string, label: string, value: ReactNode) => {
@@ -683,7 +711,7 @@ function taskMetaTags(
   };
 
   addTag("kind", t("taskKindLabel"), task.parent_id ? t("taskKindChild") : t("taskKindParent"));
-  addTag("status", t("taskStatusLabel"), taskStatusLabel(task.status, t));
+  addTag("status", t("taskStatusLabel"), statusValue);
 
   if (childCount !== undefined) {
     addTag("children", t("taskChildrenLabel"), String(childCount));

@@ -16,6 +16,8 @@ import {
   DialogTitle,
 } from "@/components/ui";
 import { AgentAvatarContent } from "@/components/business/AgentAvatar";
+import { renderMarkdown } from "@/components/business/MessageContent/markdown";
+import "@/components/business/MessageContent/MessageContent.css";
 import { ScheduledTaskStart } from "../ScheduledTaskStart";
 import type { CreateWorkspaceTaskPayload } from "@/api/tasks";
 import type { CreateScheduledTaskPayload, UpdateScheduledTaskPayload } from "@/api/scheduledTasks";
@@ -31,6 +33,7 @@ import { displayTeam, formatTaskUpdatedAt, rootTaskForTask, taskChildren, taskEx
 import type { WorkspaceTask, WorkspaceTeam, WorkspaceTeamEvent } from "@/models/tasks";
 import { agentNameLookup, displayAgentByID } from "@/models/taskBoard";
 import { classNames } from "@/shared/lib/classNames";
+import { ScheduledRunStatusBadge } from "./ScheduledRunStatusBadge";
 import { ScheduledTaskCreateDialog } from "./ScheduledTaskCreateDialog";
 import { compactRange } from "./ScheduleControls/calendarUtils";
 import { ScheduledTaskFormFields } from "./ScheduledTaskFormFields";
@@ -53,7 +56,6 @@ import {
 import styles from "./TasksView.module.css";
 import taskFormStyles from "./TaskForm.module.css";
 import scheduledTasksStyles from "./ScheduledTasks.module.css";
-import taskDetailsStyles from "./TaskDetails/TaskDetails.module.css";
 import { GeneratedTaskDetailDialog, TaskDetailDialog } from "./TaskDetails";
 
 const EMPTY_AGENTS: AgentLike[] = [];
@@ -370,7 +372,9 @@ export function TasksView({
   const [deletingScheduledTask, setDeletingScheduledTask] = useState<WorkspaceScheduledTask | null>(null);
   const latestRunTaskID = scheduledTaskRuns[0]?.task_id;
   const latestRunTask = latestRunTaskID ? tasks.find((item) => item.id === latestRunTaskID) : undefined;
-  const latestRunOutcome = latestRunTask?.result || latestRunTask?.error;
+  const latestRunResult = latestRunTask?.assignment_type === "agent" ? latestRunTask.result : "";
+  const latestRunError = latestRunTask?.assignment_type === "agent" ? latestRunTask.error : "";
+  const latestRunHTML = useMemo(() => (latestRunResult ? renderMarkdown(latestRunResult) : ""), [latestRunResult]);
   const [selectedRunID, setSelectedRunID] = useState("");
   const runDetailTrigger = useRef<HTMLButtonElement | null>(null);
   const selectedRun = scheduledTaskRuns.find((run) => run.id === selectedRunID);
@@ -840,15 +844,17 @@ export function TasksView({
                           ) : null}
                         </dl>
                         <div className={scheduledTasksStyles.scheduledTaskPrompt}>{selectedScheduledTask.prompt}</div>
-                        {latestRunTask?.assignment_type === "agent" && latestRunOutcome ? (
-                          <section
-                            className={classNames(
-                              scheduledTasksStyles.scheduledTaskRuns,
-                              taskDetailsStyles.generatedTaskDescription,
-                            )}
-                          >
+                        {latestRunResult || latestRunError ? (
+                          <section className={scheduledTasksStyles.scheduledTaskRuns}>
                             <h3>{t("scheduledTaskLatestResult")}</h3>
-                            <p>{latestRunOutcome}</p>
+                            {latestRunResult ? (
+                              <div
+                                className={classNames("message-content", scheduledTasksStyles.scheduledTaskResult)}
+                                dangerouslySetInnerHTML={{ __html: latestRunHTML }}
+                              />
+                            ) : (
+                              <p className={scheduledTasksStyles.scheduledTaskResultError}>{latestRunError}</p>
+                            )}
                           </section>
                         ) : null}
                         <div className={scheduledTasksStyles.scheduledTaskRuns}>
@@ -862,11 +868,7 @@ export function TasksView({
                                 return (
                                   <div key={run.id} className={scheduledTasksStyles.scheduledTaskRunRow}>
                                     <span>{formatTaskUpdatedAt(run.triggered_at)}</span>
-                                    <strong>
-                                      {run.status === "failed"
-                                        ? t("scheduledTaskRunFailedStatus")
-                                        : t("scheduledTaskRunTriggeredStatus")}
-                                    </strong>
+                                    <ScheduledRunStatusBadge status={run.status} t={t} />
                                     <span className={scheduledTasksStyles.scheduledTaskRunActions}>
                                       <button
                                         type="button"
@@ -937,6 +939,7 @@ export function TasksView({
         open={Boolean(selectedRun)}
         runError={selectedRun?.error && scheduledTaskRunErrorLabel(selectedRun.error, t)}
         runID={selectedRun?.id}
+        runStatus={selectedRun?.status}
         conversationUnavailable={
           selectedRun?.error || (selectedRunRoomID && !selectedRunConversationUnavailable)
             ? undefined
