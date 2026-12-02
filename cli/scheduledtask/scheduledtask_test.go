@@ -38,7 +38,7 @@ func TestCreateManagerScheduleUsesRealAPI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if calls != 1 || !strings.Contains(output.String(), "scheduled-task-1") {
+	if calls != 1 || !strings.Contains(output.String(), "#/scheduled-tasks?task=scheduled-task-1") {
 		t.Fatalf("calls=%d output=%s", calls, output.String())
 	}
 }
@@ -52,6 +52,8 @@ func TestUpdateSendsOnlySpecifiedFields(t *testing.T) {
 			"schedule_detail": map[string]any{"clock": "10:00", "time_zone": "Asia/Shanghai"},
 			"next_run_at":     "2026-11-02T10:00:00+08:00",
 		}},
+		{"set validity start", []string{"--starts-at", "2026-11-01T00:00:00+08:00"}, map[string]any{"starts_at": "2026-11-01T00:00:00+08:00"}},
+		{"clear validity bounds", []string{"--starts-at=", "--expires-at="}, map[string]any{"starts_at": nil, "expires_at": nil}},
 		{"omitted expiration", []string{"--enabled=false"}, map[string]any{"enabled": false}},
 		{"clear expiration", []string{"--expires-at", ""}, map[string]any{"expires_at": nil}},
 		{"clear expiration with equals", []string{"--expires-at="}, map[string]any{"expires_at": nil}},
@@ -88,6 +90,7 @@ func TestInvalidInputDoesNotCallAPI(t *testing.T) {
 		{"create", "--title", "x", "--agent-id", "u-manager", "--prompt", "x", "--first-run-at", "2026-11-02T10:00"},
 		{"create", "--title", "x", "--first-run-at", "2026-11-02T10:00:00Z"},
 		{"update"}, {"update", "--id", "scheduled-task-1"},
+		{"update", "--id", "scheduled-task-1", "--starts-at", "invalid"},
 		{"update", "--id", "scheduled-task-1", "--expires-at", "invalid"},
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {

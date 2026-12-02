@@ -25,6 +25,7 @@ type ScheduledTaskCreateDialogProps = {
   onChange: Dispatch<SetStateAction<ScheduledTaskFormDraft>>;
   onClearError: (field: keyof ScheduledTaskFormFieldErrors) => void;
   onClose?: () => void;
+  onCloseAutoFocus?: (event: Event) => void;
   onSubmit: () => void | Promise<void>;
   open: boolean;
   scheduledAgentOptions: readonly SelectOption[];
@@ -42,11 +43,12 @@ export function ScheduledTaskCreateDialog({
   onChange,
   onClearError,
   onClose,
+  onCloseAutoFocus,
   onSubmit,
 }: ScheduledTaskCreateDialogProps) {
   return (
     <DialogRoot open={open} onOpenChange={(nextOpen) => (!nextOpen ? onClose?.() : null)}>
-      <DialogContent className={taskFormStyles.taskCreateDialog}>
+      <DialogContent className={taskFormStyles.taskCreateDialog} onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
           <div>
             <DialogTitle>{t("scheduledTaskCreateTitle")}</DialogTitle>

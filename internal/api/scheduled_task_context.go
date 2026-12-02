@@ -2,6 +2,7 @@ package api
 
 import (
 	"csgclaw/internal/agentengine"
+	"csgclaw/internal/scheduledtask"
 	"net/http"
 	"time"
 )
@@ -27,5 +28,8 @@ func (h *Handler) handleScheduledTaskContext(w http.ResponseWriter, r *http.Requ
 		}
 	}
 	now := time.Now()
-	writeJSON(w, http.StatusOK, map[string]any{"now": now, "recurrences": []string{"once", "daily", "weekly", "monthly"}, "agents": agents})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"now": now, "time_zone": serverScheduleTimeZone(),
+		"recurrences": scheduledtask.SupportedRecurrences(), "agents": agents,
+	})
 }

@@ -159,7 +159,7 @@ func apiScheduledTask(item scheduledtask.Task, presenter teamIdentityPresenter) 
 		AgentName:      presenter.displayAgentName(item.AgentID),
 		Prompt:         item.Prompt,
 		Recurrence:     item.Recurrence,
-		ScheduleDetail: item.ScheduleDetail,
+		ScheduleDetail: apiScheduleDetail(item.ScheduleDetail, serverScheduleTimeZone()),
 		StartsAt:       item.StartsAt,
 		Enabled:        item.Enabled,
 		NextRunAt:      item.NextRunAt,

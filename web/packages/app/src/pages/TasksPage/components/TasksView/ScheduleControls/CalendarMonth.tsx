@@ -1,8 +1,9 @@
 import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { KeyboardEvent } from "react";
 import type { TranslateFn } from "@/models/conversations";
 import { SCHEDULED_TASK_WEEKDAY_ORDER } from "@/models/scheduledTasks";
-import { monthCells, monthLabel, parseISODate, shiftMonthView, weekdayShort } from "./calendarUtils";
+import { localDateISO, monthCells, monthLabel, parseISODate, shiftMonthView, weekdayShort } from "./calendarUtils";
 import type { MonthView } from "./calendarUtils";
 import styles from "./ScheduleControls.module.css";
 
@@ -33,7 +34,54 @@ export function CalendarMonth({ value, rangeEnd, onSelect, t }: CalendarMonthPro
     }
   }, [value]);
 
+  const [focusedDate, setFocusedDate] = useState("");
+  const gridRef = useRef<HTMLDivElement>(null);
+  const pendingFocus = useRef<{ date: string; monthChanged: boolean } | null>(null);
   const cells = monthCells(view);
+  const today = localDateISO(new Date());
+  const tabStop =
+    [focusedDate, value, today].map((iso) => cells.find((cell) => cell.iso === iso && cell.inMonth)).find(Boolean)
+      ?.iso ?? cells.find((cell) => cell.inMonth)?.iso;
+
+  useLayoutEffect(() => {
+    if (!pendingFocus.current) return;
+    const { date, monthChanged } = pendingFocus.current;
+    pendingFocus.current = null;
+    const focusCell = () => gridRef.current?.querySelector<HTMLButtonElement>(`[aria-label="${date}"]`)?.focus();
+    if (!monthChanged) {
+      focusCell();
+      return;
+    }
+    // A month change removes the focused cell. Wait for the enclosing dialog's
+    // focus scope to handle that removal before focusing the new cell.
+    const frame = requestAnimationFrame(focusCell);
+    return () => cancelAnimationFrame(frame);
+  }, [focusedDate, view]);
+
+  function moveFocus(event: KeyboardEvent<HTMLButtonElement>, iso: string, weekday: number) {
+    const column = (weekday + 6) % 7;
+    const offset = {
+      ArrowLeft: -1,
+      ArrowRight: 1,
+      ArrowUp: -7,
+      ArrowDown: 7,
+      Home: -column,
+      End: 6 - column,
+    }[event.key];
+    if (offset === undefined) return;
+    event.preventDefault();
+    if (offset === 0) return;
+    const date = parseISODate(iso);
+    if (!date) return;
+    const next = new Date(date.year, date.month - 1, date.day + offset);
+    const nextISO = localDateISO(next);
+    const monthChanged = view.month !== next.getMonth() || view.year !== next.getFullYear();
+    pendingFocus.current = { date: nextISO, monthChanged };
+    setFocusedDate(nextISO);
+    if (monthChanged) {
+      setView({ year: next.getFullYear(), month: next.getMonth() });
+    }
+  }
 
   return (
     <div className={styles.calendar}>
@@ -77,29 +125,37 @@ export function CalendarMonth({ value, rangeEnd, onSelect, t }: CalendarMonthPro
           <span key={weekday}>{weekdayShort(weekday, t)}</span>
         ))}
       </div>
-      <div className={styles.calendarGrid} role="grid">
-        {cells.map((cell) => {
-          const isStart = cell.iso === value;
-          const isEnd = Boolean(rangeEnd) && cell.iso === rangeEnd;
-          const inRange = Boolean(rangeEnd) && cell.iso > value && cell.iso < rangeEnd!;
-          return (
-            <button
-              key={cell.iso}
-              type="button"
-              role="gridcell"
-              className={styles.calendarDay}
-              data-outside={cell.inMonth ? undefined : "true"}
-              data-weekend={cell.weekday === 0 || cell.weekday === 6 ? "true" : undefined}
-              data-selected={isStart || isEnd ? "true" : undefined}
-              data-in-range={inRange ? "true" : undefined}
-              aria-pressed={isStart || isEnd}
-              aria-label={cell.iso}
-              onClick={() => onSelect(cell.iso)}
-            >
-              {cell.day}
-            </button>
-          );
-        })}
+      <div className={styles.calendarGrid} role="grid" aria-label={monthLabel(view)} ref={gridRef}>
+        {Array.from({ length: cells.length / 7 }, (_, week) => (
+          <div className={styles.calendarWeek} role="row" key={cells[week * 7].iso}>
+            {cells.slice(week * 7, (week + 1) * 7).map((cell) => {
+              const isStart = cell.iso === value;
+              const isEnd = Boolean(rangeEnd) && cell.iso === rangeEnd;
+              const inRange = Boolean(rangeEnd) && cell.iso > value && cell.iso < rangeEnd!;
+              return (
+                <button
+                  key={cell.iso}
+                  type="button"
+                  role="gridcell"
+                  className={styles.calendarDay}
+                  data-outside={cell.inMonth ? undefined : "true"}
+                  data-weekend={cell.weekday === 0 || cell.weekday === 6 ? "true" : undefined}
+                  data-selected={isStart || isEnd ? "true" : undefined}
+                  data-in-range={inRange ? "true" : undefined}
+                  aria-selected={isStart || isEnd || inRange}
+                  aria-current={cell.iso === today ? "date" : undefined}
+                  aria-label={cell.iso}
+                  tabIndex={cell.iso === tabStop ? 0 : -1}
+                  onFocus={() => setFocusedDate(cell.iso)}
+                  onKeyDown={(event) => moveFocus(event, cell.iso, cell.weekday)}
+                  onClick={() => onSelect(cell.iso)}
+                >
+                  {cell.day}
+                </button>
+              );
+            })}
+          </div>
+        ))}
       </div>
     </div>
   );

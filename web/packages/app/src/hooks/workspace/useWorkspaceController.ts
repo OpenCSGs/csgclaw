@@ -552,6 +552,14 @@ export function useWorkspaceController(): WorkspaceController {
     t,
     onSelectConversation: selectConversation,
     onSelectTask: selectTasks,
+    scheduledTaskLinkID:
+      activePane.taskBoardView === "scheduled" ? (new URLSearchParams(location.search).get("task") ?? "") : "",
+    onSelectScheduledTaskLink: (id) => {
+      const search = new URLSearchParams(location.search);
+      if (id) search.set("task", id);
+      else search.delete("task");
+      navigate({ pathname: location.pathname, search: search.toString() });
+    },
     onSelectTaskBoardView: (view) => navigatePane({ type: WorkspacePaneTypes.task, taskBoardView: view }, rooms),
   });
   const selectedTeamID = activePane.type === WorkspacePaneTypes.team ? String(activePane.id || "") : "";

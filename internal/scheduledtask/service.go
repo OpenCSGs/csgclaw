@@ -7,6 +7,7 @@ import (
 	"csgclaw/internal/taskcore"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -556,11 +557,15 @@ func (s *Service) DisableAgent(id string) error {
 	return nil
 }
 
-func validRecurrence(value string) bool {
-	switch strings.TrimSpace(value) {
-	case "", RecurrenceOnce, RecurrenceInterval, RecurrenceDaily, RecurrenceWeekly, RecurrenceBiweekly, RecurrenceMonthly, RecurrenceYearly:
-		return true
-	default:
-		return false
+// SupportedRecurrences returns the plan types offered to scheduling clients.
+func SupportedRecurrences() []string {
+	return []string{
+		RecurrenceInterval, RecurrenceOnce, RecurrenceDaily, RecurrenceWeekly,
+		RecurrenceBiweekly, RecurrenceMonthly, RecurrenceYearly,
 	}
+}
+
+func validRecurrence(value string) bool {
+	value = strings.TrimSpace(value)
+	return value == "" || slices.Contains(SupportedRecurrences(), value)
 }

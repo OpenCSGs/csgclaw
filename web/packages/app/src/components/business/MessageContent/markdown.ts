@@ -84,6 +84,11 @@ export function renderMarkdownWithCitations(
   });
   if (mentions?.length) decorateResolvedMentionText(template.content, mentions);
   template.content.querySelectorAll("a[href]").forEach((link) => {
+    // A scheduling receipt stays inside the current workspace.
+    if (/^#\/scheduled-tasks\?task=[\w%-]+$/.test(link.getAttribute("href") ?? "")) {
+      link.setAttribute("target", "_self");
+      return;
+    }
     link.setAttribute("target", "_blank");
     link.setAttribute("rel", "noopener noreferrer");
   });

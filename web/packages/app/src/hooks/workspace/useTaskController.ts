@@ -40,6 +40,8 @@ export type TaskBoardView = "tasks" | "scheduled";
 type UseTaskControllerArgs = {
   activePane: { type?: string; id?: string; taskBoardView?: TaskBoardView };
   onSelectTaskBoardView: (view: TaskBoardView) => void;
+  scheduledTaskLinkID?: string;
+  onSelectScheduledTaskLink?: (id: string) => void;
   agents: AgentLike[];
   rooms?: readonly Pick<IMConversation, "id">[];
   t: TranslateFn;
@@ -54,6 +56,8 @@ export function useTaskController({
   t,
   onSelectConversation,
   onSelectTask,
+  scheduledTaskLinkID = "",
+  onSelectScheduledTaskLink,
   onSelectTaskBoardView: setTaskBoardView,
 }: UseTaskControllerArgs) {
   const queryClient = useQueryClient();
@@ -77,6 +81,7 @@ export function useTaskController({
   const [taskActionError, setTaskActionError] = useState("");
   const [parentDetailTaskID, setParentDetailTaskID] = useState("");
   const lastTaskTabRevalidateAttemptAt = useRef(0);
+  const scheduledTaskCreateTrigger = useRef<HTMLElement | null>(null);
   const scheduledTaskViewActive = activePane.type === WorkspacePaneTypes.task && taskBoardView === "scheduled";
   const tasksQuery = useQuery({
     queryKey: TASKS_QUERY_KEY,
@@ -96,7 +101,10 @@ export function useTaskController({
 
   const tasks = useMemo(() => tasksQuery.data ?? [], [tasksQuery.data]);
   const scheduledTasks = useMemo(() => scheduledTasksQuery.data ?? [], [scheduledTasksQuery.data]);
-  const visibleScheduledTaskID = selectedScheduledTaskID || scheduledTasks[0]?.id || "";
+  const preferredScheduledTaskID = scheduledTaskLinkID || selectedScheduledTaskID;
+  const visibleScheduledTaskID =
+    scheduledTasks.find((item) => item.id === preferredScheduledTaskID)?.id ??
+    (scheduledTaskLinkID ? "" : (scheduledTasks[0]?.id ?? ""));
   const scheduledTaskRunsCacheKey = useMemo(() => scheduledTaskRunsMetadataCacheKey(scheduledTasks), [scheduledTasks]);
   const scheduledTaskRunsQuery = useQuery({
     queryKey: scheduledTaskRunsQueryKey(visibleScheduledTaskID),
@@ -184,14 +192,15 @@ export function useTaskController({
       ? (await Promise.all(nextScheduledTasks.map((item) => fetchScheduledTaskRuns(item.id)))).flat()
       : [];
     queryClient.setQueryData<WorkspaceScheduledTaskRun[]>(scheduledTaskRunsAllQueryKey(nextRunsCacheKey), nextRuns);
-    const nextVisibleScheduledTaskID = selectedScheduledTaskID || nextScheduledTasks[0]?.id || "";
+    const nextVisibleScheduledTaskID =
+      scheduledTaskLinkID || selectedScheduledTaskID || nextScheduledTasks[0]?.id || "";
     if (nextVisibleScheduledTaskID) {
       queryClient.setQueryData<WorkspaceScheduledTaskRun[]>(
         scheduledTaskRunsQueryKey(nextVisibleScheduledTaskID),
         nextRuns.filter((run) => run.scheduled_task_id === nextVisibleScheduledTaskID),
       );
     }
-  }, [queryClient, refetchScheduledTasks, scheduledTasks, selectedScheduledTaskID]);
+  }, [queryClient, refetchScheduledTasks, scheduledTaskLinkID, scheduledTasks, selectedScheduledTaskID]);
 
   useEffect(() => {
     if (scheduledTaskViewActive) {
@@ -199,7 +208,7 @@ export function useTaskController({
       // Revalidate on entry without waiting for the next poll or cancelling an in-flight fetch.
       void refetchScheduledTasks({ cancelRefetch: false });
     }
-  }, [refetchScheduledTasks, scheduledTaskViewActive]);
+  }, [refetchScheduledTasks, scheduledTaskLinkID, scheduledTaskViewActive]);
 
   useEffect(() => {
     if (activePane.type !== WorkspacePaneTypes.task || tasksFetching) {
@@ -389,6 +398,7 @@ export function useTaskController({
     try {
       await deleteScheduledTask(taskID);
       setSelectedScheduledTaskID("");
+      if (scheduledTaskLinkID === taskID) onSelectScheduledTaskLink?.("");
       await scheduledTasksQuery.refetch();
       await queryClient.removeQueries({ queryKey: scheduledTaskRunsQueryKey(taskID) });
     } catch (err) {
@@ -577,7 +587,8 @@ export function useTaskController({
       scheduledTasks,
       scheduledTaskRuns: visibleScheduledTaskRuns,
       allScheduledTaskRuns,
-      selectedScheduledTaskID,
+      selectedScheduledTaskID: scheduledTaskLinkID || selectedScheduledTaskID,
+      scheduledTaskLinkID,
       activeView: taskBoardView,
       selectedTask,
       selectedTaskID,
@@ -613,6 +624,9 @@ export function useTaskController({
         setShowCreateTaskModal(true);
       },
       onOpenCreateScheduledTaskModal: () => {
+        const trigger = document.activeElement;
+        scheduledTaskCreateTrigger.current =
+          trigger instanceof HTMLElement && trigger !== document.body ? trigger : null;
         setCreateScheduledTaskError("");
         setShowCreateTaskModal(false);
         setShowCreateScheduledTaskModal(true);
@@ -631,7 +645,16 @@ export function useTaskController({
       onStartTask: startTask,
       onRunScheduledTask: runScheduledTask,
       onToggleScheduledTask: toggleScheduledTask,
-      onSelectScheduledTask: setSelectedScheduledTaskID,
+      onSelectScheduledTask: (id: string) => {
+        setSelectedScheduledTaskID(id);
+        if (scheduledTaskLinkID && scheduledTaskLinkID !== id) onSelectScheduledTaskLink?.(id);
+      },
+      onRestoreScheduledTaskCreateFocus: () => {
+        const trigger = scheduledTaskCreateTrigger.current;
+        scheduledTaskCreateTrigger.current = null;
+        if (trigger?.isConnected) trigger.focus();
+        return Boolean(trigger && document.activeElement === trigger);
+      },
       onRefresh: () => {
         void tasksQuery.refetch();
         void refreshScheduledTaskState();

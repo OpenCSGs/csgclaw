@@ -31,8 +31,11 @@ import { displayTeam, formatTaskUpdatedAt, rootTaskForTask, taskChildren, taskEx
 import type { WorkspaceTask, WorkspaceTeam, WorkspaceTeamEvent } from "@/models/tasks";
 import { agentNameLookup, displayAgentByID } from "@/models/taskBoard";
 import { classNames } from "@/shared/lib/classNames";
+import { ScheduledRunStatusBadge } from "./ScheduledRunStatusBadge";
 import { ScheduledTaskCreateDialog } from "./ScheduledTaskCreateDialog";
+import { compactRange } from "./ScheduleControls/calendarUtils";
 import { ScheduledTaskFormFields } from "./ScheduledTaskFormFields";
+import { ScheduledTaskResult } from "./ScheduledTaskResult";
 import {
   draftScheduleFromTask,
   nextRunISOFromDraft,
@@ -52,7 +55,6 @@ import {
 import styles from "./TasksView.module.css";
 import taskFormStyles from "./TaskForm.module.css";
 import scheduledTasksStyles from "./ScheduledTasks.module.css";
-import taskDetailsStyles from "./TaskDetails/TaskDetails.module.css";
 import { GeneratedTaskDetailDialog, TaskDetailDialog } from "./TaskDetails";
 
 const EMPTY_AGENTS: AgentLike[] = [];
@@ -221,6 +223,7 @@ export type TasksViewProps = {
   onOpenConversation?: (roomID: string) => VoidOrPromise;
   onOpenCreateTaskModal?: () => VoidOrPromise;
   onOpenCreateScheduledTaskModal?: () => VoidOrPromise;
+  onRestoreScheduledTaskCreateFocus?: () => boolean;
   onOpenEditScheduledTaskModal?: (taskID: string) => void;
   onPlanTask?: (taskID: string) => VoidOrPromise;
   onRefresh?: () => VoidOrPromise;
@@ -236,6 +239,7 @@ export type TasksViewProps = {
   rooms?: readonly Pick<IMConversation, "id">[];
   selectedTask?: WorkspaceTask | null;
   selectedScheduledTaskID?: string;
+  scheduledTaskLinkID?: string;
   showCreateTaskModal?: boolean;
   showCreateScheduledTaskModal?: boolean;
   editingScheduledTaskID?: string;
@@ -286,6 +290,7 @@ export function TasksView({
   scheduledTaskRuns = [],
   allScheduledTaskRuns = scheduledTaskRuns,
   selectedScheduledTaskID = "",
+  scheduledTaskLinkID = "",
   scheduledTaskActionID = "",
   scheduledTaskActionError = "",
   selectedTask = null,
@@ -301,6 +306,7 @@ export function TasksView({
   onDeleteScheduledTask,
   onEditScheduledTask,
   onOpenCreateScheduledTaskModal,
+  onRestoreScheduledTaskCreateFocus,
   onRefresh = () => {},
   onRunScheduledTask = () => {},
   onSelectScheduledTask = () => {},
@@ -309,6 +315,7 @@ export function TasksView({
   onOpenEditScheduledTaskModal,
   onOpenConversation = () => {},
 }: TasksViewProps) {
+  const scheduledTaskHeading = useRef<HTMLHeadingElement>(null);
   const [showScheduledStart, setShowScheduledStart] = useState(false);
   const [scheduledTextFocus, setScheduledTextFocus] = useState(0);
   useEffect(() => {
@@ -318,9 +325,15 @@ export function TasksView({
   const scheduledAgentOptions = useMemo(() => scheduledTaskAgentOptions(agents), [agents]);
   const agentNames = useMemo(() => agentNameLookup(agents), [agents]);
   const selectedScheduledTask = useMemo(
-    () => scheduledTasks.find((item) => item.id === selectedScheduledTaskID) ?? scheduledTasks[0] ?? null,
-    [scheduledTasks, selectedScheduledTaskID],
+    () =>
+      scheduledTasks.find((item) => item.id === selectedScheduledTaskID) ??
+      (scheduledTaskLinkID ? null : (scheduledTasks[0] ?? null)),
+    [scheduledTaskLinkID, scheduledTasks, selectedScheduledTaskID],
   );
+  const effectiveSchedule =
+    selectedScheduledTask && selectedScheduledTask.recurrence !== "once"
+      ? draftScheduleFromTask(selectedScheduledTask)
+      : null;
   const editingScheduledTask = useMemo(
     () => scheduledTasks.find((item) => item.id === editingScheduledTaskID) ?? null,
     [editingScheduledTaskID, scheduledTasks],
@@ -358,7 +371,8 @@ export function TasksView({
   const [deletingScheduledTask, setDeletingScheduledTask] = useState<WorkspaceScheduledTask | null>(null);
   const latestRunTaskID = scheduledTaskRuns[0]?.task_id;
   const latestRunTask = latestRunTaskID ? tasks.find((item) => item.id === latestRunTaskID) : undefined;
-  const latestRunOutcome = latestRunTask?.result || latestRunTask?.error;
+  const latestRunResult = latestRunTask?.assignment_type === "agent" ? latestRunTask.result : "";
+  const latestRunError = latestRunTask?.assignment_type === "agent" ? latestRunTask.error : "";
   const [selectedRunID, setSelectedRunID] = useState("");
   const runDetailTrigger = useRef<HTMLButtonElement | null>(null);
   const selectedRun = scheduledTaskRuns.find((run) => run.id === selectedRunID);
@@ -388,6 +402,8 @@ export function TasksView({
   const selectedRunRoomID = runConversationRoomIDs.get(selectedRunID);
   const [conversationOpenError, setConversationOpenError] = useState("");
   const availableRoomIDs = useMemo(() => (rooms ? new Set(rooms.map((room) => room.id)) : null), [rooms]);
+  const selectedRunConversationUnavailable =
+    selectedRunRoomID && availableRoomIDs && !availableRoomIDs.has(selectedRunRoomID);
 
   useEffect(() => {
     setConversationOpenError("");
@@ -646,7 +662,9 @@ export function TasksView({
           <div className={styles.tasksBoardPanel}>
             <div className={classNames(styles.headerRow, styles.justifyEnd, styles.tasksBoardHead)}>
               <div className={styles.tasksBoardHeading}>
-                <h1>{t("scheduledTasksTab")}</h1>
+                <h1 ref={scheduledTaskHeading} tabIndex={-1}>
+                  {t("scheduledTasksTab")}
+                </h1>
               </div>
               <TaskActionStrip
                 t={t}
@@ -809,68 +827,92 @@ export function TasksView({
                                 : "-"}
                             </dd>
                           </div>
+                          {effectiveSchedule ? (
+                            <div className={scheduledTasksStyles.scheduledTaskValidity}>
+                              <dt>{t("scheduledTaskEffectiveLabel")}</dt>
+                              <dd>
+                                {compactRange(
+                                  effectiveSchedule.startsDate,
+                                  effectiveSchedule.expiresDate,
+                                  t("scheduledTaskEffectiveForever"),
+                                  t("scheduledTaskEffectiveFrom"),
+                                )}
+                              </dd>
+                            </div>
+                          ) : null}
                         </dl>
                         <div className={scheduledTasksStyles.scheduledTaskPrompt}>{selectedScheduledTask.prompt}</div>
-                        {latestRunTask?.assignment_type === "agent" && latestRunOutcome ? (
-                          <section
-                            className={classNames(
-                              scheduledTasksStyles.scheduledTaskRuns,
-                              taskDetailsStyles.generatedTaskDescription,
-                            )}
-                          >
+                        {latestRunResult || latestRunError ? (
+                          <section className={scheduledTasksStyles.scheduledTaskRuns}>
                             <h3>{t("scheduledTaskLatestResult")}</h3>
-                            <p>{latestRunOutcome}</p>
+                            {latestRunResult ? (
+                              <ScheduledTaskResult key={latestRunTaskID} result={latestRunResult} t={t} />
+                            ) : (
+                              <p className={scheduledTasksStyles.scheduledTaskResultError}>{latestRunError}</p>
+                            )}
                           </section>
                         ) : null}
                         <div className={scheduledTasksStyles.scheduledTaskRuns}>
                           <h3>{t("scheduledTaskRunsTitle")}</h3>
                           {scheduledTaskRuns.length ? (
                             <div className={scheduledTasksStyles.scheduledTaskRunList}>
-                              {scheduledTaskRuns.map((run) => (
-                                <div key={run.id} className={scheduledTasksStyles.scheduledTaskRunRow}>
-                                  <span>{formatTaskUpdatedAt(run.triggered_at)}</span>
-                                  <strong>
-                                    {run.status === "failed"
-                                      ? t("scheduledTaskRunFailedStatus")
-                                      : t("scheduledTaskRunTriggeredStatus")}
-                                  </strong>
-                                  <span className={scheduledTasksStyles.scheduledTaskRunActions}>
-                                    <button
-                                      type="button"
-                                      aria-haspopup="dialog"
-                                      data-active={selectedRunID === run.id ? true : undefined}
-                                      onClick={(event) => {
-                                        runDetailTrigger.current = event.currentTarget;
-                                        setSelectedRunID(run.id);
-                                        setConversationOpenError("");
-                                      }}
-                                    >
-                                      {run.task_id || t("scheduledTaskRunDetails")}
-                                    </button>
-                                    {runConversationRoomIDs.get(run.id) ? (
+                              {scheduledTaskRuns.map((run) => {
+                                const roomID = runConversationRoomIDs.get(run.id);
+                                const conversationUnavailable =
+                                  roomID && availableRoomIDs && !availableRoomIDs.has(roomID);
+                                return (
+                                  <div key={run.id} className={scheduledTasksStyles.scheduledTaskRunRow}>
+                                    <span>{formatTaskUpdatedAt(run.triggered_at)}</span>
+                                    <ScheduledRunStatusBadge status={run.status} t={t} />
+                                    <span className={scheduledTasksStyles.scheduledTaskRunActions}>
                                       <button
                                         type="button"
-                                        className={scheduledTasksStyles.scheduledTaskRunHistory}
-                                        title={t("taskOpenConversation")}
-                                        onClick={() => openTaskConversation(runConversationRoomIDs.get(run.id) ?? "")}
+                                        aria-haspopup="dialog"
+                                        data-active={selectedRunID === run.id ? true : undefined}
+                                        onClick={(event) => {
+                                          runDetailTrigger.current = event.currentTarget;
+                                          setSelectedRunID(run.id);
+                                          setConversationOpenError("");
+                                        }}
                                       >
-                                        {t("taskOpenConversationShort")}
+                                        {t("scheduledTaskRunDetails")}
                                       </button>
-                                    ) : null}
-                                    {run.error ? (
-                                      <Tooltip content={run.error}>
-                                        <small>{scheduledTaskRunErrorLabel(run.error, t)}</small>
-                                      </Tooltip>
-                                    ) : null}
-                                  </span>
-                                </div>
-                              ))}
+                                      {roomID && !conversationUnavailable ? (
+                                        <button
+                                          type="button"
+                                          className={scheduledTasksStyles.scheduledTaskRunHistory}
+                                          onClick={() => openTaskConversation(roomID)}
+                                        >
+                                          {t("scheduledTaskViewConversation")}
+                                        </button>
+                                      ) : !run.error ? (
+                                        <span>
+                                          {t(
+                                            conversationUnavailable
+                                              ? "scheduledTaskRunConversationUnavailable"
+                                              : "scheduledTaskNoRunConversation",
+                                          )}
+                                        </span>
+                                      ) : null}
+                                      {run.error ? (
+                                        <Tooltip content={run.error}>
+                                          <small>{scheduledTaskRunErrorLabel(run.error, t)}</small>
+                                        </Tooltip>
+                                      ) : null}
+                                    </span>
+                                  </div>
+                                );
+                              })}
                             </div>
                           ) : (
                             <div className={styles.taskBoardEmpty}>{t("scheduledTaskRunsEmpty")}</div>
                           )}
                         </div>
                       </>
+                    ) : scheduledTaskLinkID && !selectedScheduledTask && !showScheduledStart ? (
+                      <div className={styles.taskBoardEmpty}>
+                        {loading ? t("loading") : t("scheduledTaskLinkMissing")}
+                      </div>
                     ) : (
                       <ScheduledTaskStart
                         agents={agents}
@@ -892,6 +934,16 @@ export function TasksView({
         open={Boolean(selectedRun)}
         runError={selectedRun?.error && scheduledTaskRunErrorLabel(selectedRun.error, t)}
         runID={selectedRun?.id}
+        runStatus={selectedRun?.status}
+        conversationUnavailable={
+          selectedRun?.error || (selectedRunRoomID && !selectedRunConversationUnavailable)
+            ? undefined
+            : t(
+                selectedRunConversationUnavailable
+                  ? "scheduledTaskRunConversationUnavailable"
+                  : "scheduledTaskNoRunConversation",
+              )
+        }
         onCloseAutoFocus={(event) => {
           if (!runDetailTrigger.current?.isConnected) return;
           event.preventDefault();
@@ -903,7 +955,7 @@ export function TasksView({
         taskEvents={taskEvents}
         t={t}
         onOpenConversation={
-          selectedRunRoomID
+          selectedRunRoomID && !selectedRunConversationUnavailable
             ? () => {
                 setSelectedRunID("");
                 openTaskConversation(selectedRunRoomID);
@@ -949,6 +1001,14 @@ export function TasksView({
         onChange={setScheduledDraft}
         onClearError={clearScheduledFieldError}
         onClose={onCloseCreateScheduledTaskModal}
+        onCloseAutoFocus={(event) => {
+          if (onRestoreScheduledTaskCreateFocus?.()) {
+            event.preventDefault();
+          } else if (scheduledTaskHeading.current) {
+            event.preventDefault();
+            scheduledTaskHeading.current.focus();
+          }
+        }}
         onSubmit={submitCreateScheduledTask}
       />
       <DialogRoot
