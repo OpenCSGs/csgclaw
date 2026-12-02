@@ -22,6 +22,10 @@ import (
 
 type connectorRuntime struct{ h *Handler }
 
+func supportsCLIConnectors(a agent.Agent) bool {
+	return !a.SandboxEnabled && (a.RuntimeKind == agent.RuntimeKindCodex || a.RuntimeKind == agent.RuntimeKindDSH)
+}
+
 func (b connectorRuntime) State(_ context.Context, id, kind string) (bool, error) {
 	if b.h.svc == nil {
 		return false, fmt.Errorf("Agent service is unavailable")
@@ -30,7 +34,7 @@ func (b connectorRuntime) State(_ context.Context, id, kind string) (bool, error
 	if !ok {
 		return false, apps.ErrNotFound
 	}
-	if kind == apps.KindCLI && (a.SandboxEnabled || (a.RuntimeKind != agent.RuntimeKindCodex && a.RuntimeKind != agent.RuntimeKindDSH)) {
+	if kind == apps.KindCLI && !supportsCLIConnectors(a) {
 		return false, fmt.Errorf("CLI connectors require a Codex or DSH host runtime")
 	}
 	return a.Status == "running", nil

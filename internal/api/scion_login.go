@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"csgclaw/internal/agentengine"
 	"csgclaw/internal/apps"
 	"csgclaw/internal/auth"
 	"google.golang.org/grpc"
@@ -189,6 +190,10 @@ func (h *Handler) handleScionLoginCallback(w http.ResponseWriter, r *http.Reques
 	if err := h.apps.SaveScionAccountCredential(pending.resourceID, &credential); err != nil {
 		_ = revokeScionAccount(ctx, conn, credential)
 		failure("CSGClaw could not save the Scion authorization. Try again.")
+		return
+	}
+	if err := h.enableScionAccountBindings(ctx, pending.resourceID, credential); err != nil {
+		writeOAuthCompletePage(w, "Scion account connected", "Some agents could not be enabled automatically. Return to CSGClaw to check their connector status.")
 		return
 	}
 	if pending.returnURL != "" && h.runtimeDistribution != "electron" {
@@ -427,35 +432,73 @@ func (h *Handler) bindScionAccount(w http.ResponseWriter, r *http.Request, agent
 			return
 		}
 	}
-	var nonce [16]byte
-	if _, err := rand.Read(nonce[:]); err != nil {
-		writeCodedAPIError(w, http.StatusServiceUnavailable, "scion_login_unavailable", "Scion sign-in is unavailable")
-		return
-	}
-	var item apps.Installation
-	var err error
-	authorize := func(ctx context.Context) error {
-		if _, exists := h.svc.Agent(agentID); !exists {
-			return apps.ErrNotFound
-		}
-		var err error
-		if h.scionAccountFor(resourceID).Token != session.Token {
-			return apps.ErrChanged
-		}
-		item, err = h.apps.AuthorizeScionBinding(ctx, agentID, resourceID, repository, token, hex.EncodeToString(nonce[:]), scoped)
-		return err
-	}
-	if h.agentRuntime != nil {
-		err = h.agentRuntime.WithAgentLifecycle(ctx, agentID, authorize)
-	} else {
-		err = authorize(ctx)
-	}
+	item, err := h.authorizeScionAgent(ctx, agentID, resourceID, repository, token, scoped)
 	if err != nil {
 		writeConnectorError(w, err)
 		return
 	}
 	keepScoped = true
 	writeJSON(w, http.StatusAccepted, h.connectorResourceView(item))
+}
+
+func (h *Handler) enableScionAccountBindings(ctx context.Context, resourceID string, credential apps.ScionAccountCredential) error {
+	if h.agentEngine == nil {
+		return apps.ErrNotFound
+	}
+	agents, err := h.agentEngine.Agents().List(ctx, agentengine.AgentListOptions{})
+	if err != nil {
+		return err
+	}
+	var failures []error
+	for _, agent := range agents {
+		record, exists := h.svc.Agent(agent.ID)
+		if !exists || !supportsCLIConnectors(record) {
+			continue
+		}
+		bindings, err := h.apps.List(ctx, agent.ID)
+		if err != nil {
+			failures = append(failures, err)
+			continue
+		}
+		repositoryScoped := false
+		for _, binding := range bindings {
+			if binding.AppID == "scion" && binding.Kind == apps.KindCLI && binding.ScionRepository != "" {
+				repositoryScoped = true
+				break
+			}
+		}
+		if repositoryScoped {
+			continue
+		}
+		if _, err := h.authorizeScionAgent(ctx, agent.ID, resourceID, "", credential.Token, apps.ScionAccountCredential{}); err != nil {
+			failures = append(failures, err)
+		}
+	}
+	return errors.Join(failures...)
+}
+
+// The caller holds scionCredentialMu while creating or replacing bindings.
+func (h *Handler) authorizeScionAgent(ctx context.Context, agentID, resourceID, repository, token string, scoped apps.ScionAccountCredential) (apps.Installation, error) {
+	var nonce [16]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return apps.Installation{}, err
+	}
+	var item apps.Installation
+	authorize := func(ctx context.Context) error {
+		agent, exists := h.svc.Agent(agentID)
+		if !exists || agent.ArchivedAt != nil {
+			return apps.ErrNotFound
+		}
+		var err error
+		item, err = h.apps.AuthorizeScionBinding(ctx, agentID, resourceID, repository, token, hex.EncodeToString(nonce[:]), scoped)
+		return err
+	}
+	if h.agentRuntime != nil {
+		err := h.agentRuntime.WithAgentLifecycle(ctx, agentID, authorize)
+		return item, err
+	}
+	err := authorize(ctx)
+	return item, err
 }
 
 func (h *Handler) handleScionLogout(w http.ResponseWriter, r *http.Request) {

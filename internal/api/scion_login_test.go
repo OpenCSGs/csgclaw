@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 
 	"csgclaw/internal/apps"
 	"csgclaw/internal/auth"
+	"csgclaw/internal/connectorcli"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/encoding/protowire"
@@ -230,5 +232,37 @@ func TestRevokeScionAccountUsesStoredTokenID(t *testing.T) {
 	}}
 	if err := revokeScionAccount(t.Context(), conn, apps.ScionAccountCredential{Token: issuedToken, ID: "fixture-id", Subject: "alice"}); err != nil || !revoked {
 		t.Fatalf("revocation result: %v", err)
+	}
+}
+
+func TestScionLoginAutomaticallyBindsAccountWithoutReplacingRepositoryScope(t *testing.T) {
+	h, alice, bob, _, _ := newAppPlatformAuthFixture(t)
+	ctx := t.Context()
+	service, err := apps.NewService(filepath.Join(t.TempDir(), "scion.json"), apps.Options{
+		Runtime: connectorRuntime{h: h},
+		CLI: &apps.CLIOptions{Install: func(context.Context, string, func(string)) (connectorcli.Package, error) {
+			return connectorcli.Package{}, errors.New("fixture skips CLI installation")
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = service.Close() })
+	resource, err := service.Create(ctx, "", apps.CreateRequest{AppID: "scion", Kind: apps.KindCLI})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.AuthorizeScionBinding(ctx, bob.ID, resource.InstallationID, "bob/repo", "scn_pat_fixture", "repository", apps.ScionAccountCredential{ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	fixture := &Handler{apps: service, svc: h.svc, agentEngine: h.agentEngine, agentRuntime: h.agentRuntime}
+	if err := fixture.enableScionAccountBindings(ctx, resource.InstallationID, apps.ScionAccountCredential{Token: "scn_pat_account"}); err != nil {
+		t.Fatal(err)
+	}
+	for id, repository := range map[string]string{alice.ID: "", bob.ID: "bob/repo"} {
+		items, err := service.List(ctx, id)
+		if err != nil || len(items) != 1 || items[0].AppID != "scion" || !items[0].Enabled || items[0].ScionRepository != repository {
+			t.Fatalf("Agent %s: bindings=%+v, error=%v", id, items, err)
+		}
 	}
 }
