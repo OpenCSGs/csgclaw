@@ -21,6 +21,7 @@ type ServiceConnection struct {
 	Headers                           map[string]string
 	Models                            []string
 	ImageModels                       []string
+	OpenCSGGateway                    bool
 }
 
 type ServiceDirectory struct {
@@ -203,6 +204,10 @@ func CheckService(ctx context.Context, c ServiceConnection, verify bool) (Servic
 		return manual, verifyArkConversationEndpoints(ctx, client, c, endpoints.Models)
 	}
 	directoryConnection := catalogConnection(c)
+	var hasAutoProfile bool
+	if c.OpenCSGGateway {
+		directoryConnection.Headers, hasAutoProfile = openCSGCatalogHeaders(c.Headers)
+	}
 	request, err := directoryConnection.Request(ctx, http.MethodGet, "/models", nil)
 	if err != nil {
 		return ServiceDirectory{}, &ConnectionError{400, "invalid_endpoint", "Invalid model service URL."}
@@ -262,7 +267,7 @@ func CheckService(ctx context.Context, c ServiceConnection, verify bool) (Servic
 				return out, &ConnectionError{502, "invalid_response", "Model pagination did not advance."}
 			}
 		}
-		directory, err := openAIModelDirectoryFromResponse(complete, c.BaseURL, false)
+		directory, err := openAIModelDirectoryFromResponse(complete, c.BaseURL, c.OpenCSGGateway)
 		if err != nil {
 			return out, &ConnectionError{502, "invalid_response", "The model service returned no usable models."}
 		}
@@ -342,6 +347,9 @@ func CheckService(ctx context.Context, c ServiceConnection, verify bool) (Servic
 	}
 
 	preferred := append([]string(nil), c.Models...)
+	if hasAutoProfile {
+		preferred = append([]string{OpenCSGAutoModel}, preferred...)
+	}
 	if c.Protocol == modelpreset.Responses && IsZhipuResponsesURL(c.BaseURL) && slices.Contains(out.Models, "glm-5.3") {
 		preferred = append([]string{"glm-5.3"}, preferred...)
 	}
@@ -362,6 +370,9 @@ func CheckService(ctx context.Context, c ServiceConnection, verify bool) (Servic
 	}
 	candidates := make([]string, 0, len(out.Models))
 	for _, model := range append(preferred, out.Models...) {
+		if c.OpenCSGGateway && OpenCSGAutoProfileForModel(model) != "" {
+			continue
+		}
 		supported, declared := protocolSupport[model]
 		if (!declared || supported) && slices.Contains(out.Models, model) && !slices.Contains(candidates, model) {
 			candidates = append(candidates, model)

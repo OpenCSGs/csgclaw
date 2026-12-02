@@ -10,6 +10,8 @@ import {
   modelProviderAvatarPath,
   isRecommendedOpenCSGModel,
   modelIDsForPicker,
+  modelPickerHint,
+  modelPickerLabel,
   type ModelProviderCatalog,
 } from "@/models/modelProviders";
 import styles from "./DefaultModelSettings.module.css";
@@ -88,24 +90,28 @@ export function DefaultModelSettings({ catalog, t }: { catalog: ModelProviderCat
                     provider.models.filter(
                       (model) => !provider.imageModels?.includes(model) && !provider.videoModels?.includes(model),
                     ),
+                    provider.openCSGGateway,
                   )
                 : (provider[kind === "image" ? "imageModels" : "videoModels"] ?? []);
-            return models.map((model) => ({
-              value: encode(provider.id, model),
-              label: (
-                <ModelOptionLabel
-                  avatar={modelProviderAvatarPath(provider)}
-                  model={model}
-                  qualifier={
-                    kind === "agent" && isRecommendedOpenCSGModel(provider.id, model)
-                      ? t("modelRecommended")
-                      : undefined
-                  }
-                  provider={provider.display_name}
-                />
-              ),
-              textValue: `${provider.display_name} / ${model}`,
-            }));
+            return models.map((model) => {
+              const isAgent = kind === "agent";
+              const label = isAgent ? modelPickerLabel(t, provider.id, model, provider.openCSGGateway) : model;
+              return {
+                value: encode(provider.id, model),
+                label: (
+                  <ModelOptionLabel
+                    avatar={modelProviderAvatarPath(provider)}
+                    model={label}
+                    title={isAgent ? modelPickerHint(t, provider.id, model, provider.openCSGGateway) : undefined}
+                    qualifier={
+                      isAgent && isRecommendedOpenCSGModel(provider.id, model) ? t("modelRecommended") : undefined
+                    }
+                    provider={provider.display_name}
+                  />
+                ),
+                textValue: `${provider.display_name} / ${label}`,
+              };
+            });
           });
         return (
           <Field

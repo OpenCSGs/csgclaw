@@ -1349,13 +1349,18 @@ it("hides failed CLI providers even when stale models remain", async () => {
   expect(screen.getByRole("option", { name: /Available API/ })).not.toHaveAttribute("aria-disabled", "true");
 });
 
-it("recommends and selects the OpenCSG auto model while preserving its model ID", async () => {
+it("defaults to OpenCSG connection routing and offers explicit Balanced", async () => {
   const user = userEvent.setup();
   render(
     <Harness
       modelProviders={normalizeModelProviderCatalog({
         providers: [
-          { id: "opencsg", display_name: "OpenCSG", status: "connected", models: ["qwen3", "auto"] },
+          {
+            id: "opencsg",
+            display_name: "OpenCSG",
+            status: "connected",
+            models: ["qwen3", "auto", "auto:economy", "auto:balanced", "auto:quality"],
+          },
           { id: "csghub-lite", display_name: "CSGHub Lite", status: "connected", models: ["gpt-4.1-mini"] },
         ],
       })}
@@ -1368,13 +1373,13 @@ it("recommends and selects the OpenCSG auto model while preserving its model ID"
   await user.click(screen.getByRole("option", { name: /OpenCSG/ }));
 
   const modelSelect = screen.getByRole("combobox", { name: "profileModel" });
-  expect(modelSelect).toHaveTextContent("modelProviderAutoName");
-  expect(modelSelect).not.toHaveTextContent("modelProviderAutoBadge");
+  expect(modelSelect).toHaveTextContent("modelProviderAutoConnection");
 
   await user.click(modelSelect);
-  const autoOption = screen.getByRole("option", { name: /modelProviderAutoName/ });
-  expect(autoOption).toHaveTextContent("modelProviderAutoBadge");
-  expect(autoOption).toHaveTextContent("modelProviderAutoDescription");
+  const autoOption = screen.getByRole("option", { name: /modelProviderAutoTierBalanced/ });
+  expect(autoOption).toHaveAttribute("aria-selected", "false");
+  expect(autoOption.querySelector("[title]")).toHaveAttribute("title", "modelProviderAutoHintBalanced");
+  expect(screen.getByRole("option", { name: /modelProviderAutoConnection/ })).toHaveAttribute("aria-selected", "true");
   expect(screen.queryByRole("option", { name: "profileSelectModel" })).not.toBeInTheDocument();
 });
 

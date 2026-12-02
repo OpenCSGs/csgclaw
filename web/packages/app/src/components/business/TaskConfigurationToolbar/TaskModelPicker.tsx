@@ -8,9 +8,10 @@ import {
 import { ModelOptionLabel } from "@/components/business/ProfileControls";
 import { useOptionalWorkspaceControllerContext } from "@/hooks/workspace";
 import {
-  isOpenCSGAutoModel,
   isRecommendedOpenCSGModel,
   modelIDsForPicker,
+  modelPickerHint,
+  modelPickerLabel,
   type ModelProviderSelectOption,
 } from "@/models/modelProviders";
 import type { TranslateFn } from "@/models/conversations";
@@ -43,8 +44,8 @@ export function TaskModelPicker({
   const [open, setOpen] = useState(false);
   const [error, setError] = useState("");
   const current = providers.find((provider) => provider.id === providerID);
-  const label = (id: string, model: string) => (isOpenCSGAutoModel(id, model) ? t("modelProviderAutoName") : model);
-  const selectedModelLabel = label(providerID, modelID) || t("iaModelUnset");
+  const agentProvider = providers.find((provider) => provider.id === agentProviderID);
+  const selectedModelLabel = modelPickerLabel(t, providerID, modelID, current?.openCSGGateway) || t("iaModelUnset");
   const encode = (id: string, model: string) => JSON.stringify([id, model]);
   const directories = providers
     .filter((provider) => !provider.disabled)
@@ -56,6 +57,7 @@ export function TaskModelPicker({
         provider.models.filter(
           (model) => !provider.imageModels?.includes(model) && !provider.videoModels?.includes(model),
         ),
+        provider.openCSGGateway,
       ),
     }));
   return (
@@ -91,26 +93,31 @@ export function TaskModelPicker({
           textValue: t("iaModelFollowAgent"),
           label: (
             <ModelOptionLabel
-              avatar={providers.find((provider) => provider.id === agentProviderID)?.avatar}
+              avatar={agentProvider?.avatar}
               model={t("iaModelFollowAgent")}
-              provider={agentModelID || t("iaModelFollowAgentHint")}
+              provider={
+                modelPickerLabel(t, agentProviderID, agentModelID, agentProvider?.openCSGGateway) ||
+                t("iaModelFollowAgentHint")
+              }
             />
           ),
         },
         ...directories.flatMap(({ provider, models, groupDescription }) =>
           models.map((model) => {
             const recommended = isRecommendedOpenCSGModel(provider.id, model);
+            const label = modelPickerLabel(t, provider.id, model, provider.openCSGGateway);
             return {
               value: encode(provider.id, model),
               group: provider.displayName,
               groupKey: provider.id,
               groupMeta: <ModelProviderBalanceBadge balance={provider.balance} t={t} compact />,
               groupDescription,
-              textValue: `${model} ${provider.displayName}`,
+              textValue: `${label} ${model} ${provider.displayName}`,
               label: (
                 <ModelOptionLabel
                   avatar={provider.avatar}
-                  model={label(provider.id, model)}
+                  model={label}
+                  title={modelPickerHint(t, provider.id, model, provider.openCSGGateway)}
                   qualifier={recommended ? t("modelRecommended") : undefined}
                 />
               ),
