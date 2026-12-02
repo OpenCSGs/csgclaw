@@ -1,0 +1,4 @@
+interface:
+  display_name: "Scion"
+  short_description: "Scn workflows, issue claims and review delivery"
+  default_prompt: "Use $scion to manage this Scion task, preserve claim ownership, and deliver a tested change for review."

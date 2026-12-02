@@ -1,0 +1,234 @@
+package api
+
+import (
+	"context"
+	"encoding/base64"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"csgclaw/internal/apps"
+	"csgclaw/internal/auth"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/protobuf/encoding/protowire"
+)
+
+type scionRPCFake struct {
+	grpc.ClientConnInterface
+	invoke func(context.Context, string, []byte) []byte
+}
+
+func (c scionRPCFake) Invoke(ctx context.Context, method string, input, output any, _ ...grpc.CallOption) error {
+	*output.(*[]byte) = c.invoke(ctx, method, *input.(*[]byte))
+	return nil
+}
+
+func TestIssueScionCredentialUsesBoundIdentityAndRepository(t *testing.T) {
+	const repo = "user/alice/demo"
+	for _, subject := range []string{"alice", "other"} {
+		t.Run(subject, func(t *testing.T) {
+			issued := false
+			conn := scionRPCFake{invoke: func(ctx context.Context, method string, input []byte) []byte {
+				switch method {
+				case "/scion.v1.AuthService/ExchangeToken":
+					if scionProtoField(input, 1) != "fixture-subject-token" {
+						t.Fatal("missing exchange input")
+					}
+					fields := scionProtoString(scionProtoString(nil, 1, "fixture-access"), 3, subject)
+					return protowire.AppendVarint(protowire.AppendTag(fields, 2, protowire.VarintType), uint64(time.Now().Add(time.Hour).UnixMilli()))
+				case "/scion.v1.AuthService/CheckAccess":
+					if scionProtoField(input, 1) != repo || scionProtoNumber(input, 2) != 1 {
+						t.Fatal("wrong repository access check")
+					}
+					return []byte{8, 1}
+				case "/scion.v1.AdminService/CreateToken":
+					issued = true
+					md, _ := metadata.FromOutgoingContext(ctx)
+					bearer := md.Get("authorization")
+					scope := []byte(scionProtoField(input, 6))
+					if len(bearer) != 1 || bearer[0] != "Bearer fixture-access" ||
+						scionProtoField(scope, 1) != repo || scionProtoField(scope, 2) != "land" {
+						t.Fatal("wrong Scion scope or bearer")
+					}
+					return scionProtoString(nil, 1, "scn_pat_fixture")
+				default:
+					t.Fatalf("unexpected Scion RPC: %s", method)
+					return nil
+				}
+			}}
+			access, _, err := exchangeScionAccount(t.Context(), conn, "fixture-subject-token", "alice")
+			var got apps.ScionAccountCredential
+			if err == nil {
+				got, err = issueScionCredential(t.Context(), conn, access, repo)
+			}
+			if subject == "alice" {
+				if !issued || err != nil || got.Token != "scn_pat_fixture" {
+					t.Fatal("expected a scoped credential")
+				}
+			} else if issued || err == nil || got.Token != "" {
+				t.Fatal("account mismatch must stop before credential issuance")
+			}
+		})
+	}
+}
+
+func TestScionRepositoryRejectsForeignOriginsAndGlobs(t *testing.T) {
+	if got := scionRepository(scionOrigin + "/user/alice/demo"); got != "user/alice/demo" {
+		t.Fatalf("repository = %q", got)
+	}
+	for _, invalid := range []string{
+		"http://scion.opencsg.com/alice/demo",
+		"https://scion.opencsg.com:444/alice/demo",
+		"https://scion.opencsg.com.example/alice/demo",
+		scionOrigin + "/alice/*",
+		scionOrigin + "/alice/demo?scope=admin",
+	} {
+		if scionRepository(invalid) != "" {
+			t.Errorf("accepted invalid repository %s", invalid)
+		}
+	}
+}
+
+func TestScionLoginStartsProductionAuthorizationWhileSignedInToQA(t *testing.T) {
+	s, err := apps.NewService("", apps.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	resource, err := s.Create(t.Context(), "", apps.CreateRequest{AppID: "scion", Kind: apps.KindCLI})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	t.Cleanup(stubAuthStatus(func(*http.Request) (auth.Status, error) {
+		return auth.Status{Authenticated: true, OpenCSGBaseURL: "https://qa.opencsg.com", LoggedInAt: &now}, nil
+	}))
+	t.Cleanup(stubAuthLogin(func(_ *http.Request, input authLoginRequest) (auth.LoginResponse, error) {
+		if input.OpenCSGBaseURL != auth.DefaultOpenCSGBaseURL || !strings.Contains(input.CallbackURL, "scion_state=") {
+			t.Fatalf("wrong Scion sign-in configuration: %+v", input)
+		}
+		return auth.LoginResponse{LoginURL: "https://opencsg.com/sso/login"}, nil
+	}))
+	h := &Handler{apps: s}
+	req := httptest.NewRequest(http.MethodPost, "http://localhost:18080/", strings.NewReader("{}"))
+	req.SetPathValue("resource_id", resource.InstallationID)
+	rec := httptest.NewRecorder()
+	h.handleScionLogin(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "https://opencsg.com/sso/login") {
+		t.Fatalf("response status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if err := s.SaveScionAccountCredential(resource.InstallationID, &apps.ScionAccountCredential{Token: "fixture", ID: "id", Subject: "alice"}); err != nil {
+		t.Fatal(err)
+	}
+	if !h.withScionAccountStatus(resource).Authorized {
+		t.Fatal("QA workspace login must not invalidate distinct Scion authorization")
+	}
+}
+
+func TestScionOpenCSGSubjectRejectsOtherCredentialTypes(t *testing.T) {
+	jwt := func(payload string) string {
+		return "e30." + base64.RawURLEncoding.EncodeToString([]byte(payload)) + ".fixture"
+	}
+	if got := scionOpenCSGSubject(jwt(`{"iss":"OpenCSG","current_user":"alice"}`)); got != "alice" {
+		t.Fatalf("Scion subject = %q", got)
+	}
+	for _, token := range []string{"scn_pat_fixture", jwt(`{"iss":"Other","current_user":"alice"}`), jwt(`{"iss":"OpenCSG"}`)} {
+		if scionOpenCSGSubject(token) != "" {
+			t.Fatal("accepted credential without an OpenCSG subject")
+		}
+	}
+}
+
+func TestScionAccountViewIgnoresLegacySharedCLIState(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "apps.json")
+	first, err := apps.NewService(path, apps.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = first.Close() })
+	item, err := first.Create(t.Context(), "", apps.CreateRequest{AppID: "scion", Kind: apps.KindCLI})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := first.SaveScionAccountCredential(item.InstallationID, &apps.ScionAccountCredential{Token: "fixture", ID: "id", Subject: "alice"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := apps.NewService(path, apps.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = reopened.Close() })
+	h := &Handler{apps: reopened}
+	legacy := apps.Installation{
+		InstallationID: item.InstallationID, AppID: "scion", Kind: apps.KindCLI, Disconnected: true,
+		Operation:     &apps.CLIOperation{Action: "disconnect", Status: "completed"},
+		LastErrorCode: "legacy-cli-error", CheckedAt: time.Now(),
+		Bindings: []apps.BindingSummary{{AgentID: "manager", Status: "needs_configuration"}},
+	}
+	got := h.withScionAccountStatus(legacy)
+	if !got.Authorized || got.Disconnected || got.Status != "connected" || got.Operation != nil ||
+		got.LastErrorCode != "" || !got.CheckedAt.IsZero() || len(got.Bindings) != 1 {
+		t.Fatalf("incorrect Scion account status: %+v", got)
+	}
+
+	if err := reopened.SaveScionAccountCredential(item.InstallationID, nil); err != nil {
+		t.Fatal(err)
+	}
+	got = h.withScionAccountStatus(legacy)
+	if got.Authorized || !got.Disconnected || got.Status != "needs_configuration" {
+		t.Fatalf("cleared authorization still appeared connected: %+v", got)
+	}
+}
+
+func TestIssueScionAccountCredentialDoesNotSelectARepository(t *testing.T) {
+	conn := scionRPCFake{invoke: func(ctx context.Context, method string, input []byte) []byte {
+		if method != "/scion.v1.AdminService/CreateToken" || scionProtoField(input, 6) != "" ||
+			scionProtoNumber(input, 4) != 0 {
+			t.Fatalf("unexpected account credential request: %s", method)
+		}
+		md, _ := metadata.FromOutgoingContext(ctx)
+		if got := md.Get("authorization"); len(got) != 1 || got[0] != "Bearer fixture-access" {
+			t.Fatal("missing validated Scion account bearer")
+		}
+		return scionProtoString(scionProtoString(nil, 1, "scn_pat_fixture"), 2, string(scionProtoString(nil, 1, "fixture-id")))
+	}}
+	credential, err := issueScionCredential(t.Context(), conn, "fixture-access", "")
+	if err != nil || (credential.Token != "scn_pat_fixture" || credential.ID != "fixture-id") {
+		t.Fatalf("could not issue account credential: %v", err)
+	}
+}
+
+func TestRevokeScionAccountUsesStoredTokenID(t *testing.T) {
+	const issuedToken = "scn_pat_fixture"
+	revoked := false
+	conn := scionRPCFake{invoke: func(ctx context.Context, method string, input []byte) []byte {
+		switch method {
+		case "/scion.v1.AuthService/ExchangeToken":
+			if scionProtoField(input, 1) != issuedToken {
+				t.Fatal("wrong credential used to authorize revocation")
+			}
+			reply := scionProtoString(scionProtoString(nil, 1, "fixture-access"), 3, "alice")
+			return protowire.AppendVarint(protowire.AppendTag(reply, 2, protowire.VarintType), uint64(time.Now().Add(time.Hour).UnixMilli()))
+		case "/scion.v1.AdminService/RevokeToken":
+			md, _ := metadata.FromOutgoingContext(ctx)
+			if scionProtoField(input, 1) != "fixture-id" || strings.Join(md.Get("authorization"), "") != "Bearer fixture-access" {
+				t.Fatal("wrong token ID or bearer for revocation")
+			}
+			revoked = true
+			return []byte{8, 1}
+		default:
+			t.Fatalf("unexpected Scion RPC: %s", method)
+			return nil
+		}
+	}}
+	if err := revokeScionAccount(t.Context(), conn, apps.ScionAccountCredential{Token: issuedToken, ID: "fixture-id", Subject: "alice"}); err != nil || !revoked {
+		t.Fatalf("revocation result: %v", err)
+	}
+}

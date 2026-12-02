@@ -31,7 +31,7 @@ func (s *Service) ensureCLI(_ context.Context, appID string) (Installation, erro
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, e := range s.entries {
-		if e.record.AgentID == "" && e.record.Kind == KindCLI && e.record.AppID == appID {
+		if e.record.ScionAgent == "" && e.record.AgentID == "" && e.record.Kind == KindCLI && e.record.AppID == appID {
 			return s.viewLocked(e), nil
 		}
 	}
@@ -185,7 +185,7 @@ func (s *Service) StartCLI(_ context.Context, id string, in CLIRequest) (CLIOper
 	if err != nil {
 		return CLIOperation{}, err
 	}
-	if e.record.CLI == nil {
+	if e.record.CLI == nil || (e.record.AppID == scionAppID && e.record.ScionAgent == "") {
 		return CLIOperation{}, ErrInvalid
 	}
 	state := e.record.CLI
@@ -214,7 +214,7 @@ func (s *Service) StartCLI(_ context.Context, id string, in CLIRequest) (CLIOper
 		return CLIOperation{}, ErrConflict
 	}
 	if activeCLI(state.Operation) {
-		if state.Operation.Action == in.Action {
+		if state.Operation.Action == in.Action && state.Operation.ScionRepository == in.ScionRepository {
 			return state.Operation.CLIOperation, nil
 		}
 		if in.Action != "disconnect" {
@@ -231,17 +231,25 @@ func (s *Service) StartCLI(_ context.Context, id string, in CLIRequest) (CLIOper
 			return CLIOperation{}, err
 		}
 		e.record = next
-		if s.cliCancel != nil && s.cliCancelSession == state.Operation.SessionID {
-			s.cliCancel()
+		if cancel := s.cliCancel[state.Operation.SessionID]; cancel != nil {
+			cancel()
 		}
 		s.scheduleConnectorWork()
 		return next.CLI.Queued.CLIOperation, nil
+	}
+	if e.record.AppID == scionAppID && (in.Action == "connect" || in.Action == "login") {
+		in.Token = strings.TrimSpace(in.Token)
+		if !strings.HasPrefix(in.Token, "scn_pat_") || len(in.Token) <= len("scn_pat_") || len(in.Token) > 1024 || strings.ContainsAny(in.Token, " \t\r\n\x00") {
+			return CLIOperation{}, &connectorcli.OperationError{Code: "scion_token_required"}
+		}
+	} else if in.Token != "" {
+		return CLIOperation{}, ErrInvalid
 	}
 	session, err := newInstallationID()
 	if err != nil {
 		return CLIOperation{}, err
 	}
-	op := &cliOperation{CLIOperation: CLIOperation{ID: in.OperationID, SessionID: session, ResourceID: id, Revision: in.Revision, Action: in.Action, Stage: "pending", Status: "pending", UpdatedAt: time.Now().UTC()}, Workers: map[string]bool{}}
+	op := &cliOperation{CLIOperation: CLIOperation{ID: in.OperationID, SessionID: session, ResourceID: id, Revision: in.Revision, Action: in.Action, Stage: "pending", Status: "pending", UpdatedAt: time.Now().UTC()}, Workers: map[string]bool{}, ScionRepository: in.ScionRepository}
 	next := copyJSON(e.record)
 	// Failed tasks retain original running intent until a subsequent operation succeeds.
 	if old := next.CLI.Operation; old != nil && !old.Settled {
@@ -258,6 +266,12 @@ func (s *Service) StartCLI(_ context.Context, id string, in CLIRequest) (CLIOper
 		return CLIOperation{}, err
 	}
 	e.record = next
+	if in.Token != "" {
+		if s.cliTokens == nil {
+			s.cliTokens = make(map[string]string)
+		}
+		s.cliTokens[session] = in.Token
+	}
 	if in.Action == "connect" && s.cliMigration != nil && s.cliMigration.ResourceID == id && s.cliMigration.Status != "completed" {
 		migration := copyJSON(s.cliMigration)
 		migration.Status = "pending"
@@ -312,8 +326,8 @@ func (s *Service) CancelCLI(_ context.Context, id, session string) (CLIOperation
 		return CLIOperation{}, err
 	}
 	e.record = next
-	if s.cliCancel != nil && s.cliCancelSession == op.SessionID {
-		s.cliCancel()
+	if cancel := s.cliCancel[op.SessionID]; cancel != nil {
+		cancel()
 	}
 	s.scheduleConnectorWork()
 	return next.CLI.Operation.CLIOperation, nil
@@ -365,35 +379,41 @@ func (s *Service) CLIProjection(agentID, resourceID string) (*CLIProjection, uin
 	return nil, 0, nil
 }
 func (s *Service) scheduleConnectorWork() {
-	select {
-	case s.cliWake <- struct{}{}:
-	default:
+	for _, wake := range []chan struct{}{s.cliWake, s.scionWake} {
+		select {
+		case wake <- struct{}{}:
+		default:
+		}
 	}
 }
-func (s *Service) runConnectorWork() {
+func (s *Service) runConnectorWork(scion bool, wake <-chan struct{}, drain <-chan chan struct{}) {
 	defer s.cliWG.Done()
-	ticker := time.NewTicker(30 * time.Second)
-	defer ticker.Stop()
+	var cleanup <-chan time.Time
+	if !scion {
+		ticker := time.NewTicker(30 * time.Second)
+		defer ticker.Stop()
+		cleanup = ticker.C
+	}
 	for {
 		var done chan struct{}
 		select {
-		case done = <-s.cliDrain:
+		case done = <-drain:
 		case <-s.ctx.Done():
 			return
-		case <-s.cliWake:
-		case <-ticker.C:
+		case <-wake:
+		case <-cleanup:
 			s.cliWorkMu.Lock()
 			_ = s.cleanupMigration(s.ctx)
 			s.cliWorkMu.Unlock()
 			continue
 		}
 		for {
-			s.processConnectorWork()
+			s.processConnectorWork(scion)
 			if done == nil {
 				break
 			}
 			select {
-			case <-s.cliWake:
+			case <-wake:
 				continue
 			default:
 				close(done)
@@ -403,12 +423,18 @@ func (s *Service) runConnectorWork() {
 	}
 }
 
-func (s *Service) processConnectorWork() {
-	s.cliWorkMu.Lock()
+func (s *Service) processConnectorWork(scion bool) {
+	// A browser authorization can keep the Feishu worker occupied for minutes.
+	workMu := &s.cliWorkMu
+	if scion {
+		workMu = &s.scionWorkMu
+	}
+	workMu.Lock()
+	defer workMu.Unlock()
 	s.mu.Lock()
 	var queued []string
 	for id, e := range s.entries {
-		if e.record.CLI != nil && e.record.CLI.Queued != nil {
+		if (e.record.AppID == scionAppID) == scion && e.record.CLI != nil && e.record.CLI.Queued != nil {
 			queued = append(queued, id)
 		}
 	}
@@ -416,12 +442,15 @@ func (s *Service) processConnectorWork() {
 	for _, id := range queued {
 		s.promoteQueuedCLI(id)
 	}
-	if m := s.migrationSnapshot(); m != nil && (m.Status == "pending" || m.Status == "running") && !s.migrationDisconnectRequested() {
+	if m := s.migrationSnapshot(); !scion && m != nil && (m.Status == "pending" || m.Status == "running") && !s.migrationDisconnectRequested() {
 		_ = s.executeMigration(s.ctx)
 	}
 	s.mu.Lock()
 	var operations, bindings []string
 	for id, e := range s.entries {
+		if (e.record.AppID == scionAppID) != scion {
+			continue
+		}
 		if e.record.CLI != nil && activeCLI(e.record.CLI.Operation) {
 			operations = append(operations, id)
 		}
@@ -440,7 +469,6 @@ func (s *Service) processConnectorWork() {
 			_ = s.applyBinding(s.ctx, id)
 		}
 	}
-	s.cliWorkMu.Unlock()
 }
 
 func (s *Service) editCLI(id string, fn func(*record) error) error {
@@ -510,10 +538,18 @@ func (s *Service) executeCLI(id string) {
 	if err != nil {
 		return
 	}
-	ctx, cancel := context.WithCancel(s.ctx)
+	parent := s.ctx
+	if r.AppID == scionAppID {
+		var stop context.CancelFunc
+		parent, stop = context.WithTimeout(parent, 2*time.Minute)
+		defer stop()
+	}
+	ctx, cancel := context.WithCancel(parent)
+	session := r.CLI.Operation.SessionID
 	s.mu.Lock()
-	s.cliCancel = cancel
-	s.cliCancelSession = r.CLI.Operation.SessionID
+	s.cliCancel[session] = cancel
+	token := s.cliTokens[session]
+	delete(s.cliTokens, session)
 	if s.entries[id].record.CLI.Operation.Cancelled {
 		cancel()
 	}
@@ -521,17 +557,16 @@ func (s *Service) executeCLI(id string) {
 	defer func() {
 		cancel()
 		s.mu.Lock()
-		s.cliCancel = nil
-		s.cliCancelSession = ""
+		delete(s.cliCancel, session)
 		s.mu.Unlock()
 	}()
-	err = s.performCLI(ctx, id)
+	err = s.performCLI(ctx, id, token)
 	if s.ctx.Err() != nil {
 		return
 	} // Saved stage and process identity are recovered on startup.
 	if err != nil {
 		latest, _ := s.cliSnapshot(id)
-		cancelled := ctx.Err() != nil
+		cancelled := errors.Is(ctx.Err(), context.Canceled)
 		settled := false
 		migration := s.migrationSnapshot()
 		migrationReady := migration == nil || migration.ResourceID != id || migration.Status == "completed"
@@ -557,6 +592,9 @@ func (s *Service) executeCLI(id string) {
 			op.Status = "failed"
 			op.FailureStage = op.Stage
 			op.ErrorCode = "cli_operation_failed"
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				op.ErrorCode = "cli_operation_timeout"
+			}
 			var commandErr *connectorcli.OperationError
 			if errors.As(err, &commandErr) {
 				op.ErrorCode = commandErr.Code
@@ -602,7 +640,7 @@ func (s *Service) executeCLI(id string) {
 		return nil
 	})
 }
-func (s *Service) performCLI(ctx context.Context, id string) error {
+func (s *Service) performCLI(ctx context.Context, id, token string) error {
 	r, err := s.cliSnapshot(id)
 	if err != nil {
 		return err
@@ -646,8 +684,15 @@ func (s *Service) performCLI(ctx context.Context, id string) error {
 	if op.Committed {
 		return s.finishCLIWorkers(ctx, id)
 	}
+	if r.AppID == scionAppID && r.CLI.Executable == "" && token == "" && (op.Action == "connect" || op.Action == "login") {
+		return &connectorcli.OperationError{Code: "scion_token_required"}
+	}
 	if op.Action != "disconnect" {
-		pkg, err := s.installCLI(ctx, filepath.Join(s.dataRoot, id, "package"), r.Package.CLI.Install, func(stage string) {
+		packageRoot := filepath.Join(s.dataRoot, id, "package")
+		if r.ScionAgent != "" {
+			packageRoot = filepath.Join(s.dataRoot, "scion-package")
+		}
+		pkg, err := s.installCLI(ctx, packageRoot, r.Package.CLI.Install, func(stage string) {
 			_ = s.editCLI(id, func(r *record) error { r.CLI.Operation.Stage = stage; return nil })
 		})
 		if err != nil {
@@ -683,7 +728,7 @@ func (s *Service) performCLI(ctx context.Context, id string) error {
 	if err = s.editCLI(id, func(r *record) error { r.CLI.Operation.CommandsStarted = true; return nil }); err != nil {
 		return err
 	}
-	ready, status, err := s.authorizeCLI(ctx, id, r)
+	ready, status, err := s.authorizeCLI(ctx, id, r, token)
 	if err != nil {
 		return err
 	}
@@ -697,6 +742,9 @@ func (s *Service) performCLI(ctx context.Context, id string) error {
 		r.AuthStatus = status
 		r.RequestedScopes = r.Package.CLI.RequestedScopes
 		r.CLI.Ready = ready
+		if ready && r.ScionAgent != "" && op.Action == "login" {
+			r.ScionRepository = op.ScionRepository
+		}
 		r.CheckedAt = time.Now().UTC()
 		r.Disconnected = op.Action == "disconnect"
 		if r.Disconnected {
@@ -832,6 +880,7 @@ func (s *Service) cliViewLocked(e *entry) Installation {
 	}
 	r := resource.record
 	item.AuthStatus = copyJSON(r.AuthStatus)
+	item.ScionRepository = r.ScionRepository
 	item.Authorized = cliReady(r) && !r.Disconnected
 	item.Revision = r.Revision
 	if r.CLI != nil && r.CLI.Operation != nil {
@@ -839,6 +888,17 @@ func (s *Service) cliViewLocked(e *entry) Installation {
 		item.Operation = &op
 	}
 	if item.AgentID != "" {
+		if r.ScionAgent != "" {
+			if activeCLI(r.CLI.Operation) {
+				item.Status = "applying"
+				return item
+			}
+			if r.LastErrorCode != "" && item.LastErrorCode == "" {
+				item.LastErrorCode, item.LastError = r.LastErrorCode, r.LastError
+				item.Status = "error"
+				return item
+			}
+		}
 		if e.record.CLIApply != nil && e.record.CLIApply.Pending {
 			item.Status = "applying"
 			if item.LastErrorCode != "" {
@@ -870,7 +930,9 @@ func (s *Service) cliViewLocked(e *entry) Installation {
 	}
 	item.Bindings = []BindingSummary{}
 	for _, bound := range s.entries {
-		if bound.record.ResourceID == item.InstallationID {
+		boundResource := s.entries[bound.record.ResourceID]
+		scionBinding := item.AppID == scionAppID && r.ScionAgent == "" && boundResource != nil && boundResource.record.ScionAgent != ""
+		if bound.record.ResourceID == item.InstallationID || scionBinding {
 			b := s.cliViewLocked(bound)
 			item.Bindings = append(item.Bindings, BindingSummary{InstallationID: b.InstallationID, AgentID: b.AgentID, Enabled: b.Enabled, Status: b.Status})
 		}

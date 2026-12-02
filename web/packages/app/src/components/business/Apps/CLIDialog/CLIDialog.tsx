@@ -4,6 +4,8 @@ import { CircleAlert, Info, LoaderCircle } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import {
   createAppResource,
+  beginScionLogin,
+  disconnectScionAccount,
   type AppDefinition,
   fetchAppResource,
   startCLIOperation,
@@ -26,7 +28,9 @@ import {
 } from "@/components/ui";
 import type { TranslateFn } from "@/models/conversations";
 import { localizeAPIError } from "@/shared/i18n";
+import { prepareOAuthNavigation } from "@/shared/platform/externalNavigation";
 import { errorMessage } from "@/api/client";
+import { appDescription } from "../appForm";
 import { appStatus, appConnectionError, appAuthorizationSummary, cliIdentityAuthorized } from "../appStatus";
 import styles from "../AgentAppsPanel.module.css";
 import stepPending from "./assets/step-pending.svg";
@@ -43,6 +47,7 @@ type Props = {
 
 export function CLIDialog({ definition, existing, t, onClose, onChanged }: Props) {
   const feishu = definition.app_id === "feishu";
+  const scion = definition.app_id === "scion";
   const [resource, setResource] = useState(existing);
   const [busy, setBusy] = useState(false);
   const [cancellingSession, setCancellingSession] = useState<string | null>(null);
@@ -114,6 +119,22 @@ export function CLIDialog({ definition, existing, t, onClose, onChanged }: Props
           connect: false,
         }));
       setResource(current);
+      if (scion && (action === "connect" || action === "login")) {
+        const target = new URL(window.location.href);
+        target.hash = `/connectors/${encodeURIComponent(current.installation_id)}`;
+        const { login_url } = await beginScionLogin(current.installation_id, target.href);
+        if (!login_url || !(await prepareOAuthNavigation("opencsg-auth").open(login_url))) {
+          throw new Error(t("csghubLoginFailed"));
+        }
+        await onChanged();
+        return;
+      }
+      if (scion && action === "disconnect") {
+        await disconnectScionAccount(current.installation_id);
+        setResource(await fetchAppResource(current.installation_id));
+        await onChanged();
+        return;
+      }
       if (retry.current?.action !== action || retry.current.revision !== current.revision) {
         retry.current = {
           action,
@@ -157,19 +178,19 @@ export function CLIDialog({ definition, existing, t, onClose, onChanged }: Props
   const activeIdentity =
     operation?.stage === "app_authorization" ? "bot" : operation?.stage === "user_authorization" ? "user" : undefined;
   const stages: Record<string, string> = {
-    authorization: "cliAuthorization",
+    authorization: scion ? "scionCLIVerifyingToken" : "cliAuthorization",
     checking_authorization: "cliCheckingAuthorization",
-    pending: "feishuCLIPreparing",
-    checking_environment: "feishuCLIPreparing",
-    downloading_cli: "feishuCLIInstalling",
-    downloading_skills: "feishuCLIInstalling",
-    installing_skills: "feishuCLIInstalling",
-    verifying: "feishuCLIInstalling",
-    verifying_installation: "feishuCLIInstalling",
+    pending: feishu ? "feishuCLIPreparing" : "cliPreparing",
+    checking_environment: feishu ? "feishuCLIPreparing" : "cliPreparing",
+    downloading_cli: feishu ? "feishuCLIInstalling" : "cliInstalling",
+    downloading_skills: feishu ? "feishuCLIInstalling" : "cliInstalling",
+    installing_skills: feishu ? "feishuCLIInstalling" : "cliInstalling",
+    verifying: feishu ? "feishuCLIInstalling" : "cliInstalling",
+    verifying_installation: feishu ? "feishuCLIInstalling" : "cliInstalling",
     app_authorization: "feishuCLIAppAuthorization",
     user_authorization: "feishuCLIUserAuthorization",
-    applying: "feishuCLIApplying",
-    completed: "feishuCLICompleted",
+    applying: feishu ? "feishuCLIApplying" : "cliApplying",
+    completed: feishu ? "feishuCLICompleted" : "cliApplying",
     stopping_workers: "cliStoppingWorkers",
     revoking_authorization: "cliRevokingAuthorization",
     removing_configuration: "cliRemovingConfiguration",
@@ -187,7 +208,9 @@ export function CLIDialog({ definition, existing, t, onClose, onChanged }: Props
         <DialogHeader>
           <div>
             <DialogTitle>{definition.name}</DialogTitle>
-            <DialogDescription>{feishu ? t("feishuCLIIntro") : definition.description}</DialogDescription>
+            <DialogDescription>
+              {feishu ? t("feishuCLIIntro") : scion ? appDescription(definition, t) : definition.description}
+            </DialogDescription>
           </div>
           <DialogCloseButton label={t("close")} variant="tertiaryGray" size="sm" iconOnly />
         </DialogHeader>
@@ -212,7 +235,7 @@ export function CLIDialog({ definition, existing, t, onClose, onChanged }: Props
                 )}
                 <span>
                   {active
-                    ? t(stages[operation?.stage ?? ""] ?? "feishuCLIPreparing")
+                    ? t(stages[operation?.stage ?? ""] ?? (feishu ? "feishuCLIPreparing" : "cliPreparing"))
                     : cleanupPending
                       ? t("cliCleanupRequired")
                       : resource
@@ -225,6 +248,7 @@ export function CLIDialog({ definition, existing, t, onClose, onChanged }: Props
           {cleanupPending && !active && operation?.failure_stage && stages[operation.failure_stage] ? (
             <p className={styles.hint}>{t("cliCleanupFailedStage", { stage: t(stages[operation.failure_stage]) })}</p>
           ) : null}
+          {scion && !active ? <p className={styles.hint}>{t("scionCLILoginHint")}</p> : null}
           {feishu && !cleanupPending ? (
             <section className={styles.authorizationSteps} aria-label={t("feishuCLIAuthorizationSteps")}>
               <div className={styles.authorizationStepsHeader}>
@@ -401,7 +425,7 @@ export function CLIDialog({ definition, existing, t, onClose, onChanged }: Props
                   disabled={actionPending}
                   onClick={() => void run("connect")}
                 >
-                  {t(feishu ? "feishuCLIConnect" : "appConnect")}
+                  {t(feishu ? "feishuCLIConnect" : scion ? "scionCLIConnect" : "appConnect")}
                 </Button>
               ) : null}
             </>

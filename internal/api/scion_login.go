@@ -1,0 +1,439 @@
+package api
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/tls"
+	"encoding/hex"
+	"errors"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
+	"time"
+
+	"csgclaw/internal/apps"
+	"csgclaw/internal/auth"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/encoding/protowire"
+)
+
+const scionOrigin = "https://scion.opencsg.com"
+const scionRepositoryCredentialTTL = 8 * time.Hour
+const scionLoginStateParam = "scion_state"
+
+var scionRepoPath = regexp.MustCompile(`^(?:user/)?[A-Za-z0-9_][A-Za-z0-9_.-]*/[A-Za-z0-9_][A-Za-z0-9_.-]*$`)
+
+type scionLoginAttempt struct {
+	resourceID, returnURL string
+	expires               time.Time
+}
+
+func (h *Handler) scionAccountFor(resourceID string) apps.ScionAccountCredential {
+	if h.apps == nil {
+		return apps.ScionAccountCredential{}
+	}
+	credential, _ := h.apps.ScionAccountCredential(resourceID)
+	return credential
+}
+
+func (h *Handler) withScionAccountStatus(item apps.Installation) apps.Installation {
+	if item.AppID == "scion" && item.Kind == apps.KindCLI && item.AgentID == "" {
+		// The global row may still carry state from the old shared CLI
+		// installation. Only the independent account session owns this view.
+		item.Authorized = h.scionAccountFor(item.InstallationID).Token != ""
+		item.Disconnected = !item.Authorized
+		item.Operation = nil
+		item.AuthStatus = nil
+		item.LastErrorCode, item.LastError, item.LastErrorHTTPStatus = "", "", 0
+		item.CheckedAt = time.Time{}
+		item.Status = "needs_configuration"
+		if item.Authorized {
+			item.Status = "connected"
+		}
+	}
+	return item
+}
+
+func newScionClient() (*grpc.ClientConn, error) {
+	return grpc.NewClient("dns:///scion.opencsg.com:443", grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS12})))
+}
+
+func scionRepository(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Scheme != "https" || u.Host != "scion.opencsg.com" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return ""
+	}
+	repo := strings.Trim(u.Path, "/")
+	if !scionRepoPath.MatchString(repo) {
+		return ""
+	}
+	return repo
+}
+
+func (h *Handler) handleScionLogin(w http.ResponseWriter, r *http.Request) {
+	setNoStoreHeaders(w)
+	if h.apps == nil {
+		writeCodedAPIError(w, http.StatusServiceUnavailable, "apps_unavailable", "App service is unavailable")
+		return
+	}
+	var input struct {
+		ReturnURL string `json:"return_url"`
+	}
+	if !decodeConnectorRequest(w, r, &input) {
+		return
+	}
+	resource, err := h.apps.Get(r.Context(), "", pathValue(r, "resource_id"))
+	if err != nil || resource.AppID != "scion" || resource.Kind != apps.KindCLI || h.apps.IsScionBindingResource(resource.InstallationID) {
+		writeConnectorError(w, apps.ErrNotFound)
+		return
+	}
+	base := h.authAdvertiseBaseURL()
+	callbackURL := authAdvertisedCallbackURL(base)
+	if isLocalReturnURL(input.ReturnURL) || callbackURL == "" {
+		if local := authLocalCallbackURL(r); local != "" {
+			callbackURL = local
+		}
+	}
+	callback, err := url.Parse(callbackURL)
+	if err != nil || callback.Host == "" {
+		writeCodedAPIError(w, http.StatusBadRequest, "scion_login_unavailable", "Scion sign-in is unavailable")
+		return
+	}
+	var nonce [32]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		writeCodedAPIError(w, http.StatusServiceUnavailable, "scion_login_unavailable", "Scion sign-in is unavailable")
+		return
+	}
+	state := hex.EncodeToString(nonce[:])
+	query := callback.Query()
+	query.Set(scionLoginStateParam, state)
+	callback.RawQuery = query.Encode()
+	result, err := appAuthLogin(r, authLoginRequest{CallbackURL: callback.String(), AdvertiseBaseURL: base, OpenCSGBaseURL: auth.DefaultOpenCSGBaseURL})
+	if err != nil {
+		writeCodedAPIError(w, http.StatusBadGateway, "scion_login_unavailable", "Scion sign-in is unavailable")
+		return
+	}
+
+	now := time.Now()
+	h.scionLoginMu.Lock()
+	if h.scionLogins == nil {
+		h.scionLogins = make(map[string]scionLoginAttempt)
+	}
+	for key, pending := range h.scionLogins {
+		if pending.resourceID == resource.InstallationID || !now.Before(pending.expires) {
+			delete(h.scionLogins, key)
+		}
+	}
+	h.scionLogins[state] = scionLoginAttempt{resourceID: resource.InstallationID, returnURL: auth.CallbackReturnURL(url.Values{"return_url": {input.ReturnURL}}, base), expires: now.Add(5 * time.Minute)}
+	h.scionLoginMu.Unlock()
+	writeJSON(w, http.StatusOK, result)
+}
+
+func (h *Handler) handleScionLoginCallback(w http.ResponseWriter, r *http.Request, state string) {
+	setNoStoreHeaders(w)
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	h.scionCredentialMu.Lock()
+	defer h.scionCredentialMu.Unlock()
+	h.scionLoginMu.Lock()
+	pending, ok := h.scionLogins[state]
+	delete(h.scionLogins, state)
+	h.scionLoginMu.Unlock()
+	failure := func(message string) {
+		writeOAuthCompletePage(w, "Scion connection failed", message)
+	}
+	if !ok || !time.Now().Before(pending.expires) || h.apps == nil {
+		failure("This authorization has expired. Return to CSGClaw and try again.")
+		return
+	}
+	token := r.URL.Query().Get("jwt_token")
+	if token == "" {
+		token = r.URL.Query().Get("jwt")
+	}
+	if token == "" {
+		token = bearerToken(r.Header.Get("Authorization"))
+	}
+	subject := scionOpenCSGSubject(token)
+	if subject == "" {
+		failure("Sign in with an opencsg.com account to connect Scion.")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	conn, err := newScionClient()
+	if err != nil {
+		failure("Scion authorization is unavailable.")
+		return
+	}
+	defer conn.Close()
+	access, _, err := exchangeScionAccount(ctx, conn, token, subject)
+	if err != nil {
+		failure("Scion could not authorize this account. Check your Scion access and try again.")
+		return
+	}
+	credential, err := issueScionCredential(ctx, conn, access, "")
+	if err != nil {
+		failure("Scion could not issue account access. Check your account permissions and try again.")
+		return
+	}
+	credential.Subject = subject
+	previous := h.scionAccountFor(pending.resourceID)
+	if err := revokeScionAccount(ctx, conn, previous); err != nil {
+		_ = revokeScionAccount(ctx, conn, credential)
+		failure("CSGClaw could not revoke the previous Scion authorization. Try again.")
+		return
+	}
+	if err := h.apps.SaveScionAccountCredential(pending.resourceID, &credential); err != nil {
+		_ = revokeScionAccount(ctx, conn, credential)
+		failure("CSGClaw could not save the Scion authorization. Try again.")
+		return
+	}
+	if pending.returnURL != "" && h.runtimeDistribution != "electron" {
+		http.Redirect(w, r, pending.returnURL, http.StatusFound)
+		return
+	}
+	writeOAuthCompletePage(w, "Scion authorization complete", "Return to CSGClaw to check the connection status.")
+}
+
+// Scion validates the signature and issuer during exchange. The local claim
+// only constrains the credential type and the expected exchange subject.
+func scionOpenCSGSubject(token string) string {
+	claims, err := auth.JWTClaims(token)
+	if err != nil {
+		return ""
+	}
+	issuer, _ := claims["iss"].(string)
+	if issuer != "OpenCSG" {
+		return ""
+	}
+	subject, _ := claims["current_user"].(string)
+	return strings.TrimSpace(subject)
+}
+
+// These RPCs use the Scion v1 protobuf contracts. The client transmits the
+// exchange credential only to the fixed production Scion gRPC endpoint.
+func scionRPC(ctx context.Context, conn grpc.ClientConnInterface, method string, request []byte) ([]byte, error) {
+	var response []byte
+	err := conn.Invoke(ctx, method, &request, &response, grpc.ForceCodec(scionProtoCodec{}), grpc.MaxCallRecvMsgSize(64<<10))
+	return response, err
+}
+
+func exchangeScionAccount(ctx context.Context, conn grpc.ClientConnInterface, jwt, userID string) (string, time.Time, error) {
+	exchange, err := scionRPC(ctx, conn, "/scion.v1.AuthService/ExchangeToken", scionProtoString(nil, 1, jwt))
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	access, subject := scionProtoField(exchange, 1), scionProtoField(exchange, 3)
+	expires := time.UnixMilli(int64(scionProtoNumber(exchange, 2)))
+	if access == "" || subject != userID || !expires.After(time.Now()) {
+		return "", time.Time{}, errors.New("Scion authorization subject or expiry is invalid")
+	}
+	return access, expires, nil
+}
+
+func issueScionCredential(ctx context.Context, conn grpc.ClientConnInterface, access, repository string) (apps.ScionAccountCredential, error) {
+	ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+access)
+	create := scionProtoString(nil, 3, "CSGClaw")
+	create = scionProtoString(create, 5, "pat")
+	if repository != "" {
+		create = protowire.AppendVarint(protowire.AppendTag(create, 4, protowire.VarintType), uint64(scionRepositoryCredentialTTL/time.Second))
+		check := scionProtoString(nil, 1, repository)
+		check = protowire.AppendVarint(protowire.AppendTag(check, 2, protowire.VarintType), 1) // ACTION_READ
+		allowed, err := scionRPC(ctx, conn, "/scion.v1.AuthService/CheckAccess", check)
+		if err != nil || scionProtoNumber(allowed, 1) != 1 {
+			return apps.ScionAccountCredential{}, errors.New("Scion repository access is unavailable")
+		}
+		scope := scionProtoString(nil, 1, repository)
+		scope = scionProtoString(scope, 2, "land")
+		create = protowire.AppendBytes(protowire.AppendTag(create, 6, protowire.BytesType), scope)
+	}
+	reply, err := scionRPC(ctx, conn, "/scion.v1.AdminService/CreateToken", create)
+	if err != nil {
+		return apps.ScionAccountCredential{}, err
+	}
+	token := scionProtoField(reply, 1)
+	if !strings.HasPrefix(token, "scn_pat_") {
+		return apps.ScionAccountCredential{}, errors.New("Scion did not issue a CLI credential")
+	}
+	info := []byte(scionProtoField(reply, 2))
+	id := scionProtoField(info, 1)
+	if repository == "" && (id == "" || scionProtoNumber(info, 7) != 0) {
+		return apps.ScionAccountCredential{}, errors.New("Scion did not issue a revocable, non-expiring account credential")
+	}
+	return apps.ScionAccountCredential{Token: token, ID: id}, nil
+}
+
+func revokeScionAccount(ctx context.Context, conn grpc.ClientConnInterface, credential apps.ScionAccountCredential) error {
+	if credential.Token == "" {
+		return nil
+	}
+	access, _, err := exchangeScionAccount(ctx, conn, credential.Token, credential.Subject)
+	if status.Code(err) == codes.Unauthenticated {
+		// This credential is already unusable for further exchanges.
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_, err = scionRPC(metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+access), conn,
+		"/scion.v1.AdminService/RevokeToken", scionProtoString(nil, 1, credential.ID))
+	return err
+}
+
+func scionProtoString(data []byte, field protowire.Number, value string) []byte {
+	return protowire.AppendString(protowire.AppendTag(data, field, protowire.BytesType), value)
+}
+
+func scionProtoField(data []byte, field protowire.Number) string {
+	for len(data) > 0 {
+		number, kind, n := protowire.ConsumeField(data)
+		if n < 0 {
+			return ""
+		}
+		if number == field && kind == protowire.BytesType {
+			tagLen := protowire.SizeTag(number)
+			result, _ := protowire.ConsumeString(data[tagLen:n])
+			return result
+		}
+		data = data[n:]
+	}
+	return ""
+}
+
+func scionProtoNumber(data []byte, field protowire.Number) uint64 {
+	for len(data) > 0 {
+		number, kind, n := protowire.ConsumeField(data)
+		if n < 0 {
+			break
+		}
+		if number == field && kind == protowire.VarintType {
+			value, _ := protowire.ConsumeVarint(data[protowire.SizeTag(number):n])
+			return value
+		}
+		data = data[n:]
+	}
+	return 0
+}
+
+type scionProtoCodec struct{}
+
+func (scionProtoCodec) Name() string                      { return "proto" }
+func (scionProtoCodec) Marshal(value any) ([]byte, error) { return *value.(*[]byte), nil }
+func (scionProtoCodec) Unmarshal(data []byte, value any) error {
+	*value.(*[]byte) = append([]byte(nil), data...)
+	return nil
+}
+
+func (h *Handler) handleScionRepositoryBinding(w http.ResponseWriter, r *http.Request) {
+	setNoStoreHeaders(w)
+	agentID, ok := h.requireConnectorAgent(w, r)
+	if !ok {
+		return
+	}
+	var input struct {
+		ResourceID string `json:"resource_id"`
+		Repository string `json:"repository"`
+	}
+	if !decodeConnectorRequest(w, r, &input) {
+		return
+	}
+	repository := scionRepository(input.Repository)
+	if repository == "" {
+		writeCodedAPIError(w, http.StatusBadRequest, "scion_invalid_repository", "Enter a Scion repository URL")
+		return
+	}
+	h.bindScionAccount(w, r, agentID, input.ResourceID, repository)
+}
+
+func (h *Handler) bindScionAccount(w http.ResponseWriter, r *http.Request, agentID, resourceID, repository string) {
+	session := h.scionAccountFor(resourceID)
+	if session.Token == "" {
+		writeCodedAPIError(w, http.StatusUnauthorized, "scion_account_required", "Connect your Scion account first")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	token := session.Token
+	if repository != "" {
+		conn, err := newScionClient()
+		if err != nil {
+			writeCodedAPIError(w, http.StatusBadGateway, "scion_login_unavailable", "Scion sign-in is unavailable")
+			return
+		}
+		defer conn.Close()
+		access, _, err := exchangeScionAccount(ctx, conn, token, session.Subject)
+		if err == nil {
+			var scoped apps.ScionAccountCredential
+			scoped, err = issueScionCredential(ctx, conn, access, repository)
+			token = scoped.Token
+		}
+		if err != nil {
+			writeCodedAPIError(w, http.StatusBadGateway, "scion_repository_authorization_failed", "Scion could not authorize this repository")
+			return
+		}
+	}
+	var nonce [16]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		writeCodedAPIError(w, http.StatusServiceUnavailable, "scion_login_unavailable", "Scion sign-in is unavailable")
+		return
+	}
+	var item apps.Installation
+	var err error
+	authorize := func(ctx context.Context) error {
+		if _, exists := h.svc.Agent(agentID); !exists {
+			return apps.ErrNotFound
+		}
+		var err error
+		if h.scionAccountFor(resourceID).Token != session.Token {
+			return apps.ErrChanged
+		}
+		item, err = h.apps.AuthorizeScionBinding(ctx, agentID, resourceID, repository, token, hex.EncodeToString(nonce[:]))
+		return err
+	}
+	if h.agentRuntime != nil {
+		err = h.agentRuntime.WithAgentLifecycle(ctx, agentID, authorize)
+	} else {
+		err = authorize(ctx)
+	}
+	if err != nil {
+		writeConnectorError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, h.connectorResourceView(item))
+}
+
+func (h *Handler) handleScionLogout(w http.ResponseWriter, r *http.Request) {
+	setNoStoreHeaders(w)
+	id := pathValue(r, "resource_id")
+	h.scionCredentialMu.Lock()
+	defer h.scionCredentialMu.Unlock()
+	h.scionLoginMu.Lock()
+	for state, attempt := range h.scionLogins {
+		if attempt.resourceID == id {
+			delete(h.scionLogins, state)
+		}
+	}
+	h.scionLoginMu.Unlock()
+	current := h.scionAccountFor(id)
+	if current.Token != "" {
+		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+		defer cancel()
+		conn, err := newScionClient()
+		if err == nil {
+			defer conn.Close()
+			err = revokeScionAccount(ctx, conn, current)
+		}
+		if err == nil {
+			err = h.apps.SaveScionAccountCredential(id, nil)
+		}
+		if err != nil {
+			writeCodedAPIError(w, http.StatusBadGateway, "scion_revoke_failed", "Scion authorization could not be revoked. Try again.")
+			return
+		}
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

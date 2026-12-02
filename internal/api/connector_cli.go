@@ -5,6 +5,7 @@ import (
 	"csgclaw/internal/participant"
 	agentruntime "csgclaw/internal/runtime"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"csgclaw/internal/agentengine"
 	agent "csgclaw/internal/agentengine/agents"
 	"csgclaw/internal/apps"
+	"csgclaw/internal/connectorcli"
 	cliprojection "csgclaw/internal/runtimeextension/connectorcli"
 	projection "csgclaw/internal/runtimeextension/larkcli"
 	skill "csgclaw/internal/skill/state"
@@ -109,6 +111,10 @@ func (h *Handler) handleConnectorCLI(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	id := pathValue(r, "resource_id")
+	if h.apps.IsScionBindingResource(id) {
+		writeConnectorError(w, apps.ErrNotFound)
+		return
+	}
 	session := pathValue(r, "session_id")
 	if session != "" {
 		var result apps.CLIOperation
@@ -132,6 +138,11 @@ func (h *Handler) handleConnectorCLI(w http.ResponseWriter, r *http.Request) {
 	req.Action = pathValue(r, "cli_action")
 	result, err := h.apps.StartCLI(r.Context(), id, req)
 	if err != nil {
+		var operationErr *connectorcli.OperationError
+		if errors.As(err, &operationErr) {
+			writeCodedAPIError(w, http.StatusBadRequest, operationErr.Code, "Invalid CLI authorization input")
+			return
+		}
 		writeConnectorError(w, err)
 		return
 	}

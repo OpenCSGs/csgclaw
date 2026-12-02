@@ -111,6 +111,7 @@ type Credentials struct {
 func (Credentials) String() string { return "[redacted]" }
 
 type Installation struct {
+	ScionRepository string               `json:"scion_repository,omitempty"`
 	Authorized      bool                 `json:"authorized,omitempty"`
 	RuntimeStatus   string               `json:"runtime_status,omitempty"`
 	Migration       *CLIMigrationStatus  `json:"migration,omitempty"`

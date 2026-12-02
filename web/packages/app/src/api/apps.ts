@@ -44,6 +44,7 @@ export type AppCredentials = {
 
 export type AppTool = { name: string; title?: string; description?: string; inputSchema?: Record<string, unknown> };
 export type AppInstallation = {
+  scion_repository?: string;
   runtime_status?: string;
   checked_at?: string;
   kind?: "mcp" | "cli";
@@ -239,6 +240,14 @@ export function startCLIOperation(
     resource_revision: resource.revision,
   });
 }
+export function beginScionLogin(resourceID: string, returnURL: string): Promise<{ login_url: string }> {
+  return post(`/api/v1/connectors/resources/${encodeURIComponent(resourceID)}/scion/login`, { return_url: returnURL });
+}
+
+export function disconnectScionAccount(resourceID: string) {
+  return del(`/api/v1/connectors/resources/${encodeURIComponent(resourceID)}/scion/login`);
+}
+
 export function cancelCLIOperation(resourceID: string, sessionID: string): Promise<CLIOperation> {
   return del(
     `/api/v1/connectors/resources/${encodeURIComponent(resourceID)}/cli/sessions/${encodeURIComponent(sessionID)}`,

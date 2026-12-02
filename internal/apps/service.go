@@ -21,11 +21,13 @@ const installationsSection = "app_installations"
 
 type record struct {
 	Installation
-	CLI              *cliRecord    `json:"cli_state,omitempty"`
-	CLIApply         *cliBinding   `json:"cli_apply,omitempty"`
-	Package          pluginPackage `json:"package"`
-	Credentials      Credentials   `json:"credentials"`
-	ConnectRequested bool          `json:"connect_requested"`
+	ScionAccount     *ScionAccountCredential `json:"scion_account,omitempty"`
+	ScionAgent       string                  `json:"scion_agent,omitempty"`
+	CLI              *cliRecord              `json:"cli_state,omitempty"`
+	CLIApply         *cliBinding             `json:"cli_apply,omitempty"`
+	Package          pluginPackage           `json:"package"`
+	Credentials      Credentials             `json:"credentials"`
+	ConnectRequested bool                    `json:"connect_requested"`
 }
 
 type entry struct {
@@ -51,8 +53,11 @@ type Service struct {
 	credentialGeneration uint64
 	cliMigration         *cliMigration
 	cliWorkMu            sync.Mutex
-	cliCancel            context.CancelFunc
-	cliCancelSession     string
+	cliCancel            map[string]context.CancelFunc
+	scionWake            chan struct{}
+	scionDrain           chan chan struct{}
+	scionWorkMu          sync.Mutex
+	cliTokens            map[string]string // Pending authorization input, indexed by session and never persisted.
 	healthWake           chan struct{}
 	cliWake              chan struct{}
 	cliDrain             chan chan struct{}
@@ -92,7 +97,7 @@ func NewService(statePath string, options Options) (*Service, error) {
 		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &Service{path: statePath, options: options, packages: packages, healthWake: make(chan struct{}, 1), cliWake: make(chan struct{}, 1), cliDrain: make(chan chan struct{}), entries: map[string]*entry{}, gateways: map[string]*gateway{}, ctx: ctx, cancel: cancel}
+	s := &Service{path: statePath, options: options, packages: packages, healthWake: make(chan struct{}, 1), cliWake: make(chan struct{}, 1), cliDrain: make(chan chan struct{}), scionWake: make(chan struct{}, 1), scionDrain: make(chan chan struct{}), cliCancel: make(map[string]context.CancelFunc), entries: map[string]*entry{}, gateways: map[string]*gateway{}, ctx: ctx, cancel: cancel}
 	if statePath != "" {
 		s.dataRoot, err = filepath.Abs(filepath.Join(filepath.Dir(statePath), "apps"))
 	} else {
@@ -119,9 +124,10 @@ func NewService(statePath string, options Options) (*Service, error) {
 		return nil, err
 	}
 	s.cliMigration = migrations["v1"]
-	s.cliWG.Add(2)
+	s.cliWG.Add(3)
 	go s.runResourceHealth()
-	go s.runConnectorWork()
+	go s.runConnectorWork(false, s.cliWake, s.cliDrain)
+	go s.runConnectorWork(true, s.scionWake, s.scionDrain)
 	return s, nil
 }
 
@@ -201,7 +207,7 @@ func (s *Service) List(_ context.Context, agentID string) ([]Installation, error
 	defer s.mu.Unlock()
 	items := []Installation{}
 	for _, e := range s.entries {
-		if e.record.AgentID == agentID {
+		if e.record.AgentID == agentID && e.record.ScionAgent == "" {
 			items = append(items, s.viewLocked(e))
 		}
 	}
@@ -737,25 +743,27 @@ func (s *Service) RestoreAll(ctx context.Context) error {
 			errs = append(errs, err)
 		}
 	}
-	done := make(chan struct{})
-	select {
-	case s.cliDrain <- done:
-	case <-ctx.Done():
-		return errors.Join(append(errs, ctx.Err())...)
-	case <-s.ctx.Done():
-		return errors.Join(append(errs, s.ctx.Err())...)
-	}
-	select {
-	case <-done:
-		for agentID := range agents {
-			if err := s.CheckCLIReady(agentID); err != nil {
-				errs = append(errs, fmt.Errorf("restore connectors for %s: %w", agentID, err))
-			}
+	for _, drain := range []chan chan struct{}{s.scionDrain, s.cliDrain} {
+		done := make(chan struct{})
+		select {
+		case drain <- done:
+		case <-ctx.Done():
+			return errors.Join(append(errs, ctx.Err())...)
+		case <-s.ctx.Done():
+			return errors.Join(append(errs, s.ctx.Err())...)
 		}
-	case <-ctx.Done():
-		errs = append(errs, ctx.Err())
-	case <-s.ctx.Done():
-		errs = append(errs, s.ctx.Err())
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return errors.Join(append(errs, ctx.Err())...)
+		case <-s.ctx.Done():
+			return errors.Join(append(errs, s.ctx.Err())...)
+		}
+	}
+	for agentID := range agents {
+		if err := s.CheckCLIReady(agentID); err != nil {
+			errs = append(errs, fmt.Errorf("restore connectors for %s: %w", agentID, err))
+		}
 	}
 	return errors.Join(errs...)
 }

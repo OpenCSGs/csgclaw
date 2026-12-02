@@ -1,0 +1,25 @@
+{
+  "name": "scion",
+  "version": "0.1.0",
+  "description": "Scion source control and community Skill",
+  "author": {
+    "name": "OpenCSG"
+  },
+  "keywords": [
+    "scion"
+  ],
+  "kind": "cli",
+  "cli": "./cli.json",
+  "skills": "./skills",
+  "interface": {
+    "displayName": "Scion",
+    "shortDescription": "Access your authorized Scion repositories",
+    "developerName": "OpenCSG",
+    "category": "Developer Tools",
+    "brandColor": "#2563EB",
+    "capabilities": [
+      "Read",
+      "Write"
+    ]
+  }
+}

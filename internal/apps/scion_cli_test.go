@@ -1,0 +1,163 @@
+package apps
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"csgclaw/internal/connectorcli"
+	skill "csgclaw/internal/skill/state"
+)
+
+type scionRuntimeStub struct{ cliRuntimeStub }
+
+func (*scionRuntimeStub) PlanSkills(_ string, bundle, version string, previous []skill.ManagedSkill, enabled bool) (skill.SkillPlan, error) {
+	plan := skill.SkillPlan{Before: previous, Bundle: bundle}
+	if !enabled {
+		return plan, nil
+	}
+	digest, err := skill.DirectoryDigest(filepath.Join(bundle, "scion"))
+	plan.After = []skill.ManagedSkill{{Name: "scion", Version: version, Digest: digest, Managed: true}}
+	return plan, err
+}
+
+func TestScionCLIConnectAndProjectSkill(t *testing.T) {
+	ctx := t.Context()
+	const token = "scn_pat_fixture"
+	statePath := filepath.Join(t.TempDir(), "state.json")
+	rt := &scionRuntimeStub{cliRuntimeStub{running: map[string]bool{}, configured: map[string]*CLIProjection{}}}
+	loggedIn := map[string]bool{}
+	feishuStarted := make(chan struct{})
+	var feishuID string
+	s, err := NewService(statePath, Options{Runtime: rt, CLI: &CLIOptions{
+		Install: func(ctx context.Context, root string, _ func(string)) (connectorcli.Package, error) {
+			if filepath.Base(filepath.Dir(root)) == feishuID {
+				close(feishuStarted)
+				<-ctx.Done()
+				return connectorcli.Package{}, ctx.Err()
+			}
+			return connectorcli.Package{Executable: filepath.Join(root, "scn"), Version: "0.1.31"}, nil
+		},
+		Run: func(_ context.Context, client connectorcli.Client, input io.Reader, args ...string) ([]byte, error) {
+			if client.Env["SCION_CREDENTIALS_FILE"] != filepath.Join(client.ConfigDir, "credentials.json") || client.Env["SCION_TOKEN"] != "" {
+				return nil, errors.New("unexpected Scion environment")
+			}
+			switch args[1] {
+			case "login":
+				if !slices.Equal(args, []string{"--json", "login", "https://scion.opencsg.com", "--with-token"}) || input == nil {
+					return nil, errors.New("unexpected Scion login command")
+				}
+				data, err := io.ReadAll(input)
+				if err != nil || string(data) != token+"\n" {
+					return nil, errors.New("missing token on stdin")
+				}
+				loggedIn[client.ConfigDir] = true
+			case "whoami":
+				subject := "anonymous"
+				if loggedIn[client.ConfigDir] {
+					subject = "community-user"
+				}
+				return []byte(`{"schema":"scion.cli.whoami/v1","subject":"` + subject + `"}`), nil
+			case "logout":
+				delete(loggedIn, client.ConfigDir)
+			default:
+				return nil, errors.New("unexpected Scion command")
+			}
+			return nil, nil
+		},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	feishu, err := s.EnsureFeishuCLI(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	feishuID = feishu.InstallationID
+	feishuOperation := startCLITest(t, s, feishuID, "connect", "connect-feishu")
+	select {
+	case <-feishuStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Feishu operation did not reach its blocking stage")
+	}
+	resource, err := s.ensureCLI(ctx, "scion")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Bind(ctx, "worker", BindRequest{ResourceID: resource.InstallationID}); err == nil {
+		t.Fatal("global Scion resource was granted without choosing a repository")
+	}
+	binding, err := s.AuthorizeScionBinding(ctx, "worker", resource.InstallationID, "alice/first", token, "scion-first")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := s.AuthorizeScionBinding(ctx, "another-worker", resource.InstallationID, "alice/second", token, "scion-second")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := waitCLIBinding(t, s, binding.InstallationID, "worker")
+	if got.Status != "connected" || got.ScionRepository != "alice/first" || len(got.Skills) != 1 || got.Skills[0].Name != "scion" {
+		t.Fatalf("binding: %+v", got)
+	}
+	other = waitCLIBinding(t, s, other.InstallationID, "another-worker")
+	if other.Status != "connected" || other.ScionRepository != "alice/second" {
+		t.Fatalf("second binding: %+v", other)
+	}
+	projection, _, err := s.CLIProjection("worker", binding.ResourceID)
+	if err != nil || projection == nil || !strings.HasSuffix(projection.Executable, "scn") {
+		t.Fatalf("Scion runtime projection: %+v, %v", projection, err)
+	}
+	second, _, err := s.CLIProjection("another-worker", other.ResourceID)
+	if err != nil || second == nil || second.ConfigDir == projection.ConfigDir {
+		t.Fatal("different agents must have isolated credentials")
+	}
+	items, err := s.List(ctx, "")
+	if err != nil || len(items) != 2 {
+		t.Fatal("only Feishu and the global Scion account should be listed")
+	}
+	updated, err := s.AuthorizeScionBinding(ctx, "worker", resource.InstallationID, "alice/third", token, "scion-third")
+	if err != nil || updated.InstallationID != binding.InstallationID {
+		t.Fatalf("expected the original binding to be updated: %v", err)
+	}
+	if got := waitCLIBinding(t, s, binding.InstallationID, "worker"); got.ScionRepository != "alice/third" {
+		t.Fatalf("updated binding: %+v", got)
+	}
+	if got := waitCLIBinding(t, s, other.InstallationID, "another-worker"); got.ScionRepository != "alice/second" {
+		t.Fatalf("other binding changed: %+v", got)
+	}
+	if _, err := s.AuthorizeScionBinding(ctx, "worker", resource.InstallationID, "", token, "scion-account"); err != nil {
+		t.Fatal(err)
+	}
+	got = waitCLIBinding(t, s, binding.InstallationID, "worker")
+	if !got.Authorized || got.ScionRepository != "" {
+		t.Fatalf("expected account access with no repository selection: %+v", got)
+	}
+	state, err := os.ReadFile(statePath)
+	if err != nil || bytes.Contains(state, []byte(token)) {
+		t.Fatal("could not verify token exclusion from connector state")
+	}
+	if got := waitCLIOperation(t, s, binding.ResourceID, startCLITest(t, s, binding.ResourceID, "disconnect", "disconnect-scion")); got.Status != "completed" {
+		t.Fatalf("disconnect operation: %+v", got)
+	}
+	if _, err := s.CancelCLI(ctx, feishuID, feishuOperation.SessionID); err != nil {
+		t.Fatal(err)
+	}
+	if got := waitCLIOperation(t, s, feishuID, feishuOperation); got.Status != "cancelled" {
+		t.Fatalf("Feishu operation: %+v", got)
+	}
+	got = waitCLIBinding(t, s, binding.InstallationID, "worker")
+	if !waitCLIBinding(t, s, other.InstallationID, "another-worker").Authorized {
+		t.Fatal("disconnecting one agent changed another agent")
+	}
+	if got.Authorized || len(got.Skills) != 0 {
+		t.Fatalf("disconnected binding: %+v", got)
+	}
+}

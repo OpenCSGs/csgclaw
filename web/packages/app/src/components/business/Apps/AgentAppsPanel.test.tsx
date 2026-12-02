@@ -127,6 +127,37 @@ function mockServer(
 }
 
 describe("Agent Apps", () => {
+  it("enables account access for the selected Agent without a repository", async () => {
+    const fetch = mockServer(
+      [],
+      [
+        {
+          ...installation,
+          app_id: "scion",
+          kind: "cli",
+          name: "Scion",
+          agent_id: "",
+          installation_id: "scion-account",
+          authorized: true,
+        },
+      ],
+    );
+    const user = userEvent.setup();
+    render(<Harness />);
+    await user.click(screen.getByRole("button", { name: "Enable app connector" }));
+    const authorize = await screen.findByRole("button", { name: "Enable account access" });
+    expect(screen.queryByLabelText("Scion repository URL")).not.toBeInTheDocument();
+    await user.click(authorize);
+    await waitFor(() =>
+      expect(fetch).toHaveBeenCalledWith(
+        "api/v1/agents/agent-1/connectors",
+        expect.objectContaining({
+          body: JSON.stringify({ resource_id: "scion-account", connect: true }),
+        }),
+      ),
+    );
+  });
+
   it("opens Feishu settings when its card is activated", async () => {
     mockServer([feishuInstallation]);
     const user = userEvent.setup();
