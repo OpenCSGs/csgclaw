@@ -23,7 +23,7 @@ import type { AppInstallation } from "@/api/apps";
 import type { TranslateFn } from "@/models/conversations";
 import { settingsDialogSearch } from "@/models/workspaceDialogs";
 import { ConnectorBoxesIcon, ConnectorGitLabIcon } from "@/components/business/Icons";
-import { appName, appDescription } from "./appForm";
+import { appName, appDescription, connectorDisplayName } from "./appForm";
 import { appStatus, appConnectionError } from "./appStatus";
 import { AppToolList } from "./AppToolList";
 import type { AgentAppsController } from "./useAgentApps";
@@ -195,7 +195,7 @@ export function AgentAppsPanel({
           .map((app) => (
             <ResourceListCard
               key={app.installation_id}
-              title={app.name}
+              title={connectorDisplayName(app)}
               description={connectorDescription(app)}
               icon={<AppIcon appID={app.app_id} />}
               onOpen={() => onSelect(app.installation_id)}
@@ -203,10 +203,10 @@ export function AgentAppsPanel({
                 <>
                   <ResourceStatus status={resourceStatus(app)}>{appStatus(app, t)}</ResourceStatus>
                   <Switch
-                    aria-label={app.name}
+                    aria-label={connectorDisplayName(app)}
                     checked={app.enabled}
                     disabled={Boolean(controller.busyID) || (!app.enabled && app.resource_enabled === false)}
-                    onCheckedChange={(enabled) => void toggleConnector(app, enabled, app.name)}
+                    onCheckedChange={(enabled) => void toggleConnector(app, enabled, connectorDisplayName(app))}
                   />
                 </>
               }
@@ -224,16 +224,16 @@ export function AgentAppsPanel({
         <DialogContent portalContainer={portalContainer} className={styles.settingsDialog}>
           <DialogHeader>
             <div>
-              <DialogTitle>{selected?.name}</DialogTitle>
+              <DialogTitle>{selected ? connectorDisplayName(selected) : undefined}</DialogTitle>
               <DialogDescription>{selected ? appName(selected.app_id, t) : ""}</DialogDescription>
             </div>
             <div className="flex shrink-0 items-center gap-4">
               <Switch
-                aria-label={selected?.name || t("appEnable")}
+                aria-label={selected ? connectorDisplayName(selected) : t("appEnable")}
                 checked={Boolean(selected?.enabled)}
                 disabled={Boolean(controller.busyID) || (!selected?.enabled && selected?.resource_enabled === false)}
                 onCheckedChange={(enabled) =>
-                  selected ? void toggleConnector(selected, enabled, selected.name) : undefined
+                  selected ? void toggleConnector(selected, enabled, connectorDisplayName(selected)) : undefined
                 }
               />
               <DialogCloseButton label={t("close")} size="sm" variant="tertiaryGray" iconOnly />
@@ -388,7 +388,10 @@ export function AgentAppsPanel({
                     <span className={styles.catalogIcon}>
                       <AppIcon appID="scion" />
                     </span>
-                    <ResourcePickerCopy name={resource.name} description={t("scionAgentAccountHint")} />
+                    <ResourcePickerCopy
+                      name={connectorDisplayName(resource)}
+                      description={t("scionAgentAccountHint")}
+                    />
                     <Button
                       size="sm"
                       variant="primary"
@@ -411,7 +414,7 @@ export function AgentAppsPanel({
                     <AppIcon appID={resource.app_id} />
                   </span>
                   <ResourcePickerCopy
-                    name={resource.name}
+                    name={connectorDisplayName(resource)}
                     description={bound ? t("profileResourceEnabled") : appStatus(resource, t)}
                   />
                   <Button
@@ -581,6 +584,7 @@ export function AppManagedMCPRows({
 export function AppIcon({ appID }: { appID: string }) {
   if (appID === "gitlab") return <ConnectorGitLabIcon size={30} className={styles.gitlabIcon} aria-hidden="true" />;
   if (appID === "feishu") return <img className="rounded-sm" src="icons/feishu.png" width={28} height={28} alt="" />;
+  if (appID === "scion") return <img src="icons/csgscion.svg" width={28} height={26} alt="" />;
   if (appID === "github") return <img src="icons/github.svg" width={28} height={28} alt="" />;
   if (appID === "llm-wiki") return <BookOpen size={22} aria-hidden="true" />;
   return <ConnectorBoxesIcon size={22} aria-hidden="true" />;

@@ -11,10 +11,16 @@ export type AppForm = {
   env: AppValueRow[];
 };
 
+const scionName = "CSGScion";
+
+export function connectorDisplayName(app: Pick<AppDefinition, "app_id" | "name">): string {
+  return app.app_id === "scion" && app.name === "Scion" ? scionName : app.name;
+}
+
 export function appName(appID: string, t: TranslateFn, fallback?: string): string {
   if (appID === "feishu") return t("appFeishuName");
   if (appID === "llm-wiki") return t("appWikiName");
-  if (appID === "scion") return "Scion";
+  if (appID === "scion") return scionName;
   if (appID === "gitlab") return "GitLab";
   return fallback || appID;
 }

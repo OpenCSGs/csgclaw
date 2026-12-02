@@ -33,11 +33,11 @@ scn -C app status
 
 ## Repository MCP
 
-MCP is an alternative for server-side reads, edits, issues and reviews without a checkout. Use it only if the client has a connected Scion tool surface; otherwise use `scn`. Discover the live tool schema rather than inventing arguments.
+MCP is an alternative for server-side reads, edits, issues and reviews without a checkout. Use it only if the client has a connected CSGScion tool surface; otherwise use `scn`. Discover the live tool schema rather than inventing arguments.
 
 - Account endpoint: `https://HOST/mcp` (`repo_list`, `repo_create`, organization operations).
 - Repository endpoint: `https://HOST/mcp/ORG/REPO` (code, issues, reviews and CI).
-- Authentication is the caller's Scion credential or the client's supported OAuth flow. Tool calls keep the caller's permissions and branch protections.
+- Authentication is the caller's CSGScion credential or the client's supported OAuth flow. Tool calls keep the caller's permissions and branch protections.
 - Claim equivalents: `issue_claim`, `issue_claim_next`, `issue_claim_heartbeat`, `issue_claim_submit`, `issue_claim_resume`, `issue_claim_release`, `issue_claim_complete`, `issue_claim_release_submission`.
 - Code equivalents: `read_file`, `list_dir`, `grep`, `log`, `diff`, `commit`, `edit_file`, `land`, `review_create`, `review_push`, `review_get`. Check defaults: `edit_file` can land immediately; explicitly select a task branch and publication behavior before mutations.
 - Local builds, working-copy operations, and `scn ci run --attest` remain CLI operations. MCP `ci_run` submits remote CI; it does not run local jobs or create local attestations.

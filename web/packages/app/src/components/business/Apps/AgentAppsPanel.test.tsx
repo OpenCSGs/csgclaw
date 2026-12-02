@@ -149,7 +149,7 @@ describe("Agent Apps", () => {
     render(<Harness />);
     await user.click(screen.getByRole("button", { name: "Enable app connector" }));
     const authorize = await screen.findByRole("button", { name: "Enable account access" });
-    expect(screen.queryByLabelText("Scion repository URL")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("CSGScion repository URL")).not.toBeInTheDocument();
     await user.click(authorize);
     await waitFor(() =>
       expect(fetch).toHaveBeenCalledWith(
@@ -178,7 +178,7 @@ describe("Agent Apps", () => {
     const user = userEvent.setup();
     render(<Harness />);
 
-    await user.click(await screen.findByRole("button", { name: /Scion/ }));
+    await user.click(await screen.findByRole("button", { name: /CSGScion/ }));
     expect(screen.getByText(/Access expires/)).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Renew repository access" }));
     await waitFor(() =>

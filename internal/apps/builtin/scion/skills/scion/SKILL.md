@@ -1,15 +1,15 @@
 ---
 name: scion
-description: Use Scion source control through scn or repository MCP, including issue triage, ready queues, Epic dependencies, lease-based issue claims, progress checkpoints, code reviews and CI. Use for repositories hosted on Scion and requests about scn; distinguish native Scion working copies from Git clones.
+description: Use CSGScion source control through scn or repository MCP, including issue triage, ready queues, Epic dependencies, lease-based issue claims, progress checkpoints, code reviews and CI. Use for repositories hosted on CSGScion and requests about scn; distinguish native CSGScion working copies from Git clones.
 ---
 
-# Scion community workflow
+# CSGScion community workflow
 
-Help developers and agents turn Scion issues into verifiable changes. Follow the user's scope and the target repository's instructions. A request to inspect an issue does not authorize claiming, editing or submitting it. Reuse existing authorization; creating a review and merging it are separate actions.
+Help developers and agents turn CSGScion issues into verifiable changes. Follow the user's scope and the target repository's instructions. A request to inspect an issue does not authorize claiming, editing or submitting it. Reuse existing authorization; creating a review and merging it are separate actions.
 
 ## Establish context
 
-- Read the target project's `AGENTS.md` and build/test instructions. Detect `.scion/` or `.git/` at the checkout root, including ancestor directories. Native Scion working copies use `scn`; Git clones use Git for working-copy operations. Never initialize Git in `.scion/`, delete `.scion/`, or assume a staging area.
+- Read the target project's `AGENTS.md` and build/test instructions. Detect `.scion/` or `.git/` at the checkout root, including ancestor directories. Native CSGScion working copies use `scn`; Git clones use Git for working-copy operations. Never initialize Git in `.scion/`, delete `.scion/`, or assume a staging area.
 - Run `scn --version` and relevant `--help`. Examples were verified with **scn 0.1.30**; check installed help before using newer or missing options. If absent, use the project's installation method or [setup](references/setup.md). Do not upgrade or change global configuration just to inspect a repository.
 - In a native checkout, inspect `scn status`, `scn diff` and `scn branch ls` before changing state. Outside a checkout, use an explicit repository URL: `scn --repo https://scion.example.com/org/app --json issue ready`. Confirm the repository and target branch instead of assuming `main`.
 - Use `--json` for automation: check exit status, `schema`, and documented fields. Error JSON has `error`, `reason`, `retryable` and `exit_code`. Recognize schema-defined empty results (claim-next omits `claimed` when empty in 0.1.30); never interpret a failed request or malformed response as an empty queue.
