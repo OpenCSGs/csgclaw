@@ -173,7 +173,6 @@ export function LongMessageCollapse({ expanded, html, onExpandedChange, t }: Lon
           aria-controls={contentId}
           aria-expanded={isExpanded}
           data-scroll-anchor-toggle
-          className="long-message-toggle"
           onClick={toggleExpanded}
         >
           <ToggleIcon className="long-message-toggle-icon" aria-hidden="true" />
