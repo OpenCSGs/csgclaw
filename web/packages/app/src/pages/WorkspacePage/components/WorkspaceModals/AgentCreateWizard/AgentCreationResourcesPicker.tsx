@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { Button, Checkbox, TextInput, Tooltip } from "@/components/ui";
-import { AppIcon, appStatus } from "@/components/business/Apps";
+import { AppIcon, appStatus, connectorDisplayName } from "@/components/business/Apps";
 import { mcpManagedKnowledgeBaseSource, mcpServerDisplayName, mcpServersFromCatalogResponse } from "@/models/mcp";
 import { mergeRemoteKnowledgeBasePages } from "@/models/knowledgeBases";
 import type { AgentCreationResources } from "@/models/agentCreation";
@@ -70,7 +70,7 @@ export function AgentCreationResourcesPicker({
               query: apps,
               items: (apps.data ?? []).map((item) => ({
                 key: item.installation_id,
-                name: item.name,
+                name: connectorDisplayName(item),
                 description: `${t("appManagedMCP")} · ${appStatus(item, t)}`,
                 appID: item.app_id,
                 disabled: item.resource_enabled === false || item.status !== "connected",

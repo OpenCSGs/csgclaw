@@ -544,9 +544,9 @@ it("starts OpenCSG authorization without choosing a repository", async () => {
 
   const connect = screen.getByRole("button", { name: "Connect with OpenCSG" });
   expect(connect).toBeEnabled();
-  expect(screen.queryByLabelText("Scion personal access token")).not.toBeInTheDocument();
+  expect(screen.queryByLabelText("CSGScion personal access token")).not.toBeInTheDocument();
   const user = userEvent.setup();
-  expect(screen.queryByLabelText("Scion repository URL")).not.toBeInTheDocument();
+  expect(screen.queryByLabelText("CSGScion repository URL")).not.toBeInTheDocument();
   await user.click(connect);
   await waitFor(() => {
     expect(beginScionLogin).toHaveBeenCalledWith(configured.installation_id, expect.stringContaining("#/connectors/"));

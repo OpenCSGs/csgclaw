@@ -27,7 +27,7 @@ Plain renewals never record progress. Progress format: `[stage] summary | verifi
 The target repository's policy decides required design/review/test gates. A safe checkpoint sequence for implementation is:
 
 1. Implement and run narrow checks. If a tracked design is required, publish its `[plan]` checkpoint before implementation; otherwise a progress-only plan can describe scope and tests.
-2. `scn commit -m 'Fix cache invalidation'` on the task branch. Scion snapshots the working copy with no staging step: inspect the entire diff first.
+2. `scn commit -m 'Fix cache invalidation'` on the task branch. CSGScion snapshots the working copy with no staging step: inspect the entire diff first.
 3. When configured, run **narrow** `scn ci run --attest JOB` after commit and before land. Do not run broad jobs ahead of the checkpoint gate.
 4. `scn land` publishes to the current **task branch**. It is different from merging a review into its target.
 5. Record the server-visible checkpoint immediately, then inspect `scn --json issue show "$ISSUE"` to confirm it appears in `progress`:

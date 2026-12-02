@@ -30,7 +30,7 @@ import type { TranslateFn } from "@/models/conversations";
 import { localizeAPIError } from "@/shared/i18n";
 import { prepareOAuthNavigation } from "@/shared/platform/externalNavigation";
 import { errorMessage } from "@/api/client";
-import { appDescription } from "../appForm";
+import { appDescription, connectorDisplayName } from "../appForm";
 import { appStatus, appConnectionError, appAuthorizationSummary, cliIdentityAuthorized } from "../appStatus";
 import styles from "../AgentAppsPanel.module.css";
 import stepPending from "./assets/step-pending.svg";
@@ -113,7 +113,7 @@ export function CLIDialog({ definition, existing, t, onClose, onChanged }: Props
         (await createAppResource({
           app_id: definition.app_id,
           kind: "cli",
-          name: definition.name,
+          name: connectorDisplayName(definition),
           config: {},
           credentials: {},
           connect: false,
@@ -207,7 +207,7 @@ export function CLIDialog({ definition, existing, t, onClose, onChanged }: Props
       <DialogContent className={styles.settingsDialog}>
         <DialogHeader>
           <div>
-            <DialogTitle>{definition.name}</DialogTitle>
+            <DialogTitle>{connectorDisplayName(definition)}</DialogTitle>
             <DialogDescription>
               {feishu ? t("feishuCLIIntro") : scion ? appDescription(definition, t) : definition.description}
             </DialogDescription>
