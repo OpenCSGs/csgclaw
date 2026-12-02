@@ -54,7 +54,7 @@ func TestIssueScionCredentialUsesBoundIdentityAndRepository(t *testing.T) {
 						scionProtoField(scope, 1) != repo || scionProtoField(scope, 2) != "land" {
 						t.Fatal("wrong Scion scope or bearer")
 					}
-					return scionProtoString(nil, 1, "scn_pat_fixture")
+					return scionProtoString(scionProtoString(nil, 1, "scn_pat_fixture"), 2, string(scionProtoString(nil, 1, "scoped-id")))
 				default:
 					t.Fatalf("unexpected Scion RPC: %s", method)
 					return nil
@@ -66,7 +66,7 @@ func TestIssueScionCredentialUsesBoundIdentityAndRepository(t *testing.T) {
 				got, err = issueScionCredential(t.Context(), conn, access, repo)
 			}
 			if subject == "alice" {
-				if !issued || err != nil || got.Token != "scn_pat_fixture" {
+				if !issued || err != nil || got.Token != "scn_pat_fixture" || got.ID != "scoped-id" || !got.ExpiresAt.After(time.Now()) {
 					t.Fatal("expected a scoped credential")
 				}
 			} else if issued || err == nil || got.Token != "" {

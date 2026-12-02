@@ -89,6 +89,14 @@ func TestManagerDirectManagementAndDeletionConfirmation(t *testing.T) {
 	work.active[0].RoomID, work.active[0].RequestID = direct.ID, "direct-message"
 	request(workerToken, http.MethodPost, "/api/v1/teams", payload, 403)
 	agentPath := "/api/v1/agents/" + alice.ID
+	repoPath := agentPath + "/connectors/scion/repository"
+	repoPayload := map[string]string{"resource_id": "scion", "repository": "https://scion.opencsg.com/alice/repo"}
+	if data := request(profile.APIKey, http.MethodPost, repoPath, repoPayload, http.StatusUnauthorized); !strings.Contains(string(data), "scion_account_required") {
+		t.Fatal(string(data))
+	}
+	request(workerToken, http.MethodPost, repoPath, repoPayload, http.StatusForbidden)
+	request(profile.APIKey, http.MethodPost, repoPath+"/extra", repoPayload, http.StatusForbidden)
+
 	var worker apitypes.Agent
 	patch := map[string]any{
 		"runtime_kind":       "codex",

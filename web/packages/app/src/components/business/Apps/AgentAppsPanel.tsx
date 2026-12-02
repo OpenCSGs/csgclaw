@@ -258,6 +258,9 @@ export function AgentAppsPanel({
                     {t("scionCLIRepository")} · {selected.scion_repository}
                   </p>
                 ) : null}
+                {selected.scion_expires_at ? (
+                  <p>{t("scionAgentExpiry", { date: new Date(selected.scion_expires_at).toLocaleString() })}</p>
+                ) : null}
                 {selectedError ? <p className={styles.cardError}>{selectedError}</p> : null}
                 {selected.disconnected ? <p className={styles.hint}>{t("appDisconnectedHint")}</p> : null}
                 {selected.kind === "cli" ? (
@@ -289,8 +292,13 @@ export function AgentAppsPanel({
                   size="md"
                   variant="primary"
                   className={styles.manageResourceLink}
+                  disabled={!!controller.busyID || selected.status === "applying"}
                   onClick={() => {
-                    if (selected.app_id === "scion" && scionAccount) {
+                    if (selected.scion_repository && scionAccount?.authorized) {
+                      void run(() => controller.bind(scionAccount.installation_id, selected.scion_repository));
+                    } else if (selected.scion_repository && scionAccount) {
+                      manageResources(scionAccount.installation_id);
+                    } else if (selected.app_id === "scion" && scionAccount) {
                       setAdding(true);
                       onSelect(undefined);
                     } else {
@@ -298,7 +306,13 @@ export function AgentAppsPanel({
                     }
                   }}
                 >
-                  {t(selected.app_id === "scion" && scionAccount ? "scionCLIRenew" : "appManageResource")}
+                  {t(
+                    selected.scion_repository && scionAccount?.authorized
+                      ? "scionAgentRenewRepository"
+                      : selected.app_id === "scion" && scionAccount
+                        ? "scionCLIRenew"
+                        : "appManageResource",
+                  )}
                   <ArrowUpRight size={14} />
                 </Button>
                 {selected.kind !== "cli" ? (
@@ -321,7 +335,7 @@ export function AgentAppsPanel({
                   </>
                 ) : null}
               </div>
-              {selected.kind !== "cli" ? (
+              {selected.kind !== "cli" || selected.app_id === "scion" ? (
                 <Button
                   size="md"
                   variant="danger"

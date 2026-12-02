@@ -14,7 +14,7 @@ import (
 
 const scionAppID = "scion"
 
-func cliReady(r record) bool { return r.CLI != nil && r.CLI.Ready }
+func cliReady(r record) bool { return r.CLI != nil && r.CLI.Ready && !scionExpired(r) }
 func cliPayload(agentID string, r record) *CLIProjection {
 	p := &CLIProjection{Payload: projection.Payload{AgentID: agentID, ResourceID: r.InstallationID, ConnectorID: r.AppID, ConfigDir: r.CLI.ConfigDir, Executable: r.CLI.Executable}, Status: r.AuthStatus}
 	p.Environment = r.Package.CLI.Env(r.CLI.ConfigDir)

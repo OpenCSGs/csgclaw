@@ -207,6 +207,9 @@ func (s *Service) applyBinding(ctx context.Context, id string) (result error) {
 	}
 	next := copyJSON(e.record)
 	if next.CLIApply.Remove && !configured {
+		if err := s.removeScionResourceLocked(next.ResourceID); err != nil {
+			return err
+		}
 		if err := s.persistLocked(id, nil); err != nil {
 			return err
 		}

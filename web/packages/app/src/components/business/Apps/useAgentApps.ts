@@ -109,7 +109,8 @@ export function useAgentApps(agentID: string, active: boolean) {
         const resource = await ensureFeishuResource();
         return bindAgentApp(agentID, resource.installation_id);
       }),
-    bind: (resourceID: string) => mutate(resourceID, () => bindAgentApp(agentID, resourceID)),
+    bind: (resourceID: string, repository?: string) =>
+      mutate(resourceID, () => bindAgentApp(agentID, resourceID, repository)),
     update: (id: string, payload: Pick<AppUpdateRequest, "enabled">) =>
       mutate(id, () => updateAgentApp(agentID, id, payload)),
     connect: (id: string) => mutate(id, () => connectAgentApp(agentID, id)),

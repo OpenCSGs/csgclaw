@@ -25,11 +25,12 @@ type CLIOptions struct {
 }
 
 type CLIRequest struct {
-	ScionRepository string `json:"-"`
-	OperationID     string `json:"operation_id"`
-	Revision        uint64 `json:"resource_revision"`
-	Action          string `json:"-"`
-	Token           string `json:"-"`
+	ScionExpiresAt  time.Time `json:"-"`
+	ScionRepository string    `json:"-"`
+	OperationID     string    `json:"operation_id"`
+	Revision        uint64    `json:"resource_revision"`
+	Action          string    `json:"-"`
+	Token           string    `json:"-"`
 }
 
 type CLIOperation struct {

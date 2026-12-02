@@ -21,13 +21,14 @@ const installationsSection = "app_installations"
 
 type record struct {
 	Installation
-	ScionAccount     *ScionAccountCredential `json:"scion_account,omitempty"`
-	ScionAgent       string                  `json:"scion_agent,omitempty"`
-	CLI              *cliRecord              `json:"cli_state,omitempty"`
-	CLIApply         *cliBinding             `json:"cli_apply,omitempty"`
-	Package          pluginPackage           `json:"package"`
-	Credentials      Credentials             `json:"credentials"`
-	ConnectRequested bool                    `json:"connect_requested"`
+	ScionAccount       *ScionAccountCredential `json:"scion_account,omitempty"`
+	ScionCredentialIDs []string                `json:"scion_credential_ids,omitempty"`
+	ScionAgent         string                  `json:"scion_agent,omitempty"`
+	CLI                *cliRecord              `json:"cli_state,omitempty"`
+	CLIApply           *cliBinding             `json:"cli_apply,omitempty"`
+	Package            pluginPackage           `json:"package"`
+	Credentials        Credentials             `json:"credentials"`
+	ConnectRequested   bool                    `json:"connect_requested"`
 }
 
 type entry struct {
@@ -628,6 +629,10 @@ func (s *Service) removeBinding(agentID, id string) error {
 		s.mu.Unlock()
 		return err
 	}
+	if err := s.removeScionResourceLocked(e.record.ResourceID); err != nil {
+		s.mu.Unlock()
+		return err
+	}
 	old := e.connection
 	revision := s.detachLocked(e)
 	delete(s.entries, id)
@@ -645,6 +650,14 @@ func (s *Service) DeleteAgent(ctx context.Context, agentID string) error {
 		}
 	}
 	s.mu.Lock()
+	for id, e := range s.entries {
+		if e.record.ScionAgent == agentID {
+			if err := s.removeScionResourceLocked(id); err != nil {
+				s.mu.Unlock()
+				return err
+			}
+		}
+	}
 	if s.cliMigration != nil && s.cliMigration.Workers[agentID] != nil {
 		migration := copyJSON(s.cliMigration)
 		delete(migration.Workers, agentID)

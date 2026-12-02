@@ -261,6 +261,14 @@ func (s *Service) StartCLI(_ context.Context, id string, in CLIRequest) (CLIOper
 		next.CLI.Recovery = copyJSON(old)
 	}
 	next.CLI.Operation = op
+	if next.ScionAgent != "" && in.Action == "login" {
+		next.ScionRepository = in.ScionRepository
+		next.ScionExpiresAt = nil
+		if !in.ScionExpiresAt.IsZero() {
+			next.ScionExpiresAt = &in.ScionExpiresAt
+		}
+		next.CLI.Ready = false
+	}
 	next.LastError, next.LastErrorCode, next.LastErrorHTTPStatus = "", "", 0
 	if err = s.persistLocked(id, &next); err != nil {
 		return CLIOperation{}, err
@@ -389,7 +397,7 @@ func (s *Service) scheduleConnectorWork() {
 func (s *Service) runConnectorWork(scion bool, wake <-chan struct{}, drain <-chan chan struct{}) {
 	defer s.cliWG.Done()
 	var cleanup <-chan time.Time
-	if !scion {
+	{
 		ticker := time.NewTicker(30 * time.Second)
 		defer ticker.Stop()
 		cleanup = ticker.C
@@ -402,6 +410,9 @@ func (s *Service) runConnectorWork(scion bool, wake <-chan struct{}, drain <-cha
 			return
 		case <-wake:
 		case <-cleanup:
+			if scion {
+				break
+			}
 			s.cliWorkMu.Lock()
 			_ = s.cleanupMigration(s.ctx)
 			s.cliWorkMu.Unlock()
@@ -447,6 +458,13 @@ func (s *Service) processConnectorWork(scion bool) {
 	}
 	s.mu.Lock()
 	var operations, bindings []string
+	if scion {
+		for _, e := range s.entries {
+			if e.record.ScionAgent != "" && e.record.CLI.Ready && scionExpired(e.record) {
+				_ = s.invalidateScionLocked(e)
+			}
+		}
+	}
 	for id, e := range s.entries {
 		if (e.record.AppID == scionAppID) != scion {
 			continue
@@ -547,6 +565,11 @@ func (s *Service) executeCLI(id string) {
 	ctx, cancel := context.WithCancel(parent)
 	session := r.CLI.Operation.SessionID
 	s.mu.Lock()
+	if s.entries[id] == nil {
+		s.mu.Unlock()
+		cancel()
+		return
+	}
 	s.cliCancel[session] = cancel
 	token := s.cliTokens[session]
 	delete(s.cliTokens, session)
@@ -558,7 +581,11 @@ func (s *Service) executeCLI(id string) {
 		cancel()
 		s.mu.Lock()
 		delete(s.cliCancel, session)
+		removed := s.entries[id] == nil
 		s.mu.Unlock()
+		if removed && r.ScionAgent != "" {
+			_ = s.removeInstallationData(id)
+		}
 	}()
 	err = s.performCLI(ctx, id, token)
 	if s.ctx.Err() != nil {
@@ -881,6 +908,9 @@ func (s *Service) cliViewLocked(e *entry) Installation {
 	r := resource.record
 	item.AuthStatus = copyJSON(r.AuthStatus)
 	item.ScionRepository = r.ScionRepository
+	if expires := scionExpiry(r); !expires.IsZero() {
+		item.ScionExpiresAt = &expires
+	}
 	item.Authorized = cliReady(r) && !r.Disconnected
 	item.Revision = r.Revision
 	if r.CLI != nil && r.CLI.Operation != nil {

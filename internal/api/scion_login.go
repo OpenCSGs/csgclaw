@@ -23,7 +23,6 @@ import (
 )
 
 const scionOrigin = "https://scion.opencsg.com"
-const scionRepositoryCredentialTTL = 8 * time.Hour
 const scionLoginStateParam = "scion_state"
 
 var scionRepoPath = regexp.MustCompile(`^(?:user/)?[A-Za-z0-9_][A-Za-z0-9_.-]*/[A-Za-z0-9_][A-Za-z0-9_.-]*$`)
@@ -182,7 +181,7 @@ func (h *Handler) handleScionLoginCallback(w http.ResponseWriter, r *http.Reques
 	}
 	credential.Subject = subject
 	previous := h.scionAccountFor(pending.resourceID)
-	if err := revokeScionAccount(ctx, conn, previous); err != nil {
+	if err := h.disconnectScionCredentials(ctx, conn, pending.resourceID, previous); err != nil {
 		_ = revokeScionAccount(ctx, conn, credential)
 		failure("CSGClaw could not revoke the previous Scion authorization. Try again.")
 		return
@@ -240,7 +239,7 @@ func issueScionCredential(ctx context.Context, conn grpc.ClientConnInterface, ac
 	create := scionProtoString(nil, 3, "CSGClaw")
 	create = scionProtoString(create, 5, "pat")
 	if repository != "" {
-		create = protowire.AppendVarint(protowire.AppendTag(create, 4, protowire.VarintType), uint64(scionRepositoryCredentialTTL/time.Second))
+		create = protowire.AppendVarint(protowire.AppendTag(create, 4, protowire.VarintType), uint64(apps.ScionRepositoryCredentialTTL/time.Second))
 		check := scionProtoString(nil, 1, repository)
 		check = protowire.AppendVarint(protowire.AppendTag(check, 2, protowire.VarintType), 1) // ACTION_READ
 		allowed, err := scionRPC(ctx, conn, "/scion.v1.AuthService/CheckAccess", check)
@@ -251,6 +250,7 @@ func issueScionCredential(ctx context.Context, conn grpc.ClientConnInterface, ac
 		scope = scionProtoString(scope, 2, "land")
 		create = protowire.AppendBytes(protowire.AppendTag(create, 6, protowire.BytesType), scope)
 	}
+	requestedAt := time.Now().UTC()
 	reply, err := scionRPC(ctx, conn, "/scion.v1.AdminService/CreateToken", create)
 	if err != nil {
 		return apps.ScionAccountCredential{}, err
@@ -264,7 +264,42 @@ func issueScionCredential(ctx context.Context, conn grpc.ClientConnInterface, ac
 	if repository == "" && (id == "" || scionProtoNumber(info, 7) != 0) {
 		return apps.ScionAccountCredential{}, errors.New("Scion did not issue a revocable, non-expiring account credential")
 	}
-	return apps.ScionAccountCredential{Token: token, ID: id}, nil
+	credential := apps.ScionAccountCredential{Token: token, ID: id}
+	if repository != "" {
+		if id == "" {
+			return apps.ScionAccountCredential{}, errors.New("Scion did not issue a revocable repository credential")
+		}
+		credential.ExpiresAt = requestedAt.Add(apps.ScionRepositoryCredentialTTL)
+	}
+	return credential, nil
+}
+
+func (h *Handler) disconnectScionCredentials(ctx context.Context, conn grpc.ClientConnInterface, resourceID string, credential apps.ScionAccountCredential) error {
+	ids := h.apps.ScionBindingCredentialIDs(resourceID)
+	if credential.Token != "" && len(ids) > 0 {
+		access, _, err := exchangeScionAccount(ctx, conn, credential.Token, credential.Subject)
+		if err != nil {
+			return err
+		}
+		if err := revokeScionTokens(ctx, conn, access, ids); err != nil {
+			return err
+		}
+	}
+	if err := h.apps.InvalidateScionBindings(); err != nil {
+		return err
+	}
+	return revokeScionAccount(ctx, conn, credential)
+}
+
+func revokeScionTokens(ctx context.Context, conn grpc.ClientConnInterface, access string, ids []string) error {
+	ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+access)
+	for _, id := range ids {
+		_, err := scionRPC(ctx, conn, "/scion.v1.AdminService/RevokeToken", scionProtoString(nil, 1, id))
+		if err != nil && status.Code(err) != codes.NotFound {
+			return err
+		}
+	}
+	return nil
 }
 
 func revokeScionAccount(ctx context.Context, conn grpc.ClientConnInterface, credential apps.ScionAccountCredential) error {
@@ -350,6 +385,8 @@ func (h *Handler) handleScionRepositoryBinding(w http.ResponseWriter, r *http.Re
 }
 
 func (h *Handler) bindScionAccount(w http.ResponseWriter, r *http.Request, agentID, resourceID, repository string) {
+	h.scionCredentialMu.Lock()
+	defer h.scionCredentialMu.Unlock()
 	session := h.scionAccountFor(resourceID)
 	if session.Token == "" {
 		writeCodedAPIError(w, http.StatusUnauthorized, "scion_account_required", "Connect your Scion account first")
@@ -358,6 +395,8 @@ func (h *Handler) bindScionAccount(w http.ResponseWriter, r *http.Request, agent
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
 	token := session.Token
+	var scoped apps.ScionAccountCredential
+	var keepScoped bool
 	if repository != "" {
 		conn, err := newScionClient()
 		if err != nil {
@@ -367,12 +406,24 @@ func (h *Handler) bindScionAccount(w http.ResponseWriter, r *http.Request, agent
 		defer conn.Close()
 		access, _, err := exchangeScionAccount(ctx, conn, token, session.Subject)
 		if err == nil {
-			var scoped apps.ScionAccountCredential
 			scoped, err = issueScionCredential(ctx, conn, access, repository)
 			token = scoped.Token
+			defer func() {
+				if !keepScoped && scoped.ID != "" {
+					cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+					defer cancel()
+					_ = revokeScionTokens(cleanup, conn, access, []string{scoped.ID})
+				}
+			}()
 		}
 		if err != nil {
 			writeCodedAPIError(w, http.StatusBadGateway, "scion_repository_authorization_failed", "Scion could not authorize this repository")
+			return
+		}
+	}
+	if scoped.ID != "" {
+		if err := h.apps.RememberScionBindingCredential(resourceID, scoped.ID); err != nil {
+			writeConnectorError(w, err)
 			return
 		}
 	}
@@ -391,7 +442,7 @@ func (h *Handler) bindScionAccount(w http.ResponseWriter, r *http.Request, agent
 		if h.scionAccountFor(resourceID).Token != session.Token {
 			return apps.ErrChanged
 		}
-		item, err = h.apps.AuthorizeScionBinding(ctx, agentID, resourceID, repository, token, hex.EncodeToString(nonce[:]))
+		item, err = h.apps.AuthorizeScionBinding(ctx, agentID, resourceID, repository, token, hex.EncodeToString(nonce[:]), scoped)
 		return err
 	}
 	if h.agentRuntime != nil {
@@ -403,6 +454,7 @@ func (h *Handler) bindScionAccount(w http.ResponseWriter, r *http.Request, agent
 		writeConnectorError(w, err)
 		return
 	}
+	keepScoped = true
 	writeJSON(w, http.StatusAccepted, h.connectorResourceView(item))
 }
 
@@ -425,7 +477,7 @@ func (h *Handler) handleScionLogout(w http.ResponseWriter, r *http.Request) {
 		conn, err := newScionClient()
 		if err == nil {
 			defer conn.Close()
-			err = revokeScionAccount(ctx, conn, current)
+			err = h.disconnectScionCredentials(ctx, conn, id, current)
 		}
 		if err == nil {
 			err = h.apps.SaveScionAccountCredential(id, nil)

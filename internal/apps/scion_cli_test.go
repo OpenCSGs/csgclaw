@@ -95,11 +95,11 @@ func TestScionCLIConnectAndProjectSkill(t *testing.T) {
 	if _, err := s.Bind(ctx, "worker", BindRequest{ResourceID: resource.InstallationID}); err == nil {
 		t.Fatal("global Scion resource was granted without choosing a repository")
 	}
-	binding, err := s.AuthorizeScionBinding(ctx, "worker", resource.InstallationID, "alice/first", token, "scion-first")
+	binding, err := s.AuthorizeScionBinding(ctx, "worker", resource.InstallationID, "alice/first", token, "scion-first", ScionAccountCredential{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := s.AuthorizeScionBinding(ctx, "another-worker", resource.InstallationID, "alice/second", token, "scion-second")
+	other, err := s.AuthorizeScionBinding(ctx, "another-worker", resource.InstallationID, "alice/second", token, "scion-second", ScionAccountCredential{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +123,7 @@ func TestScionCLIConnectAndProjectSkill(t *testing.T) {
 	if err != nil || len(items) != 2 {
 		t.Fatal("only Feishu and the global Scion account should be listed")
 	}
-	updated, err := s.AuthorizeScionBinding(ctx, "worker", resource.InstallationID, "alice/third", token, "scion-third")
+	updated, err := s.AuthorizeScionBinding(ctx, "worker", resource.InstallationID, "alice/third", token, "scion-third", ScionAccountCredential{})
 	if err != nil || updated.InstallationID != binding.InstallationID {
 		t.Fatalf("expected the original binding to be updated: %v", err)
 	}
@@ -133,7 +133,7 @@ func TestScionCLIConnectAndProjectSkill(t *testing.T) {
 	if got := waitCLIBinding(t, s, other.InstallationID, "another-worker"); got.ScionRepository != "alice/second" {
 		t.Fatalf("other binding changed: %+v", got)
 	}
-	if _, err := s.AuthorizeScionBinding(ctx, "worker", resource.InstallationID, "", token, "scion-account"); err != nil {
+	if _, err := s.AuthorizeScionBinding(ctx, "worker", resource.InstallationID, "", token, "scion-account", ScionAccountCredential{}); err != nil {
 		t.Fatal(err)
 	}
 	got = waitCLIBinding(t, s, binding.InstallationID, "worker")
@@ -160,4 +160,44 @@ func TestScionCLIConnectAndProjectSkill(t *testing.T) {
 	if got.Authorized || len(got.Skills) != 0 {
 		t.Fatalf("disconnected binding: %+v", got)
 	}
+	expired := time.Now().Add(-time.Minute)
+	if err := s.editCLI(other.ResourceID, func(r *record) error {
+		r.ScionExpiresAt = &expired
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if p, _, err := s.CLIProjection("another-worker", other.ResourceID); p != nil || err != nil {
+		t.Fatalf("expired credential projected: %v, %v", p, err)
+	}
+	s.processConnectorWork(true)
+	if got := waitCLIBinding(t, s, other.InstallationID, "another-worker"); got.Authorized || len(got.Skills) != 0 || got.ScionExpiresAt == nil {
+		t.Fatalf("expired binding: %+v", got)
+	}
+	if err := s.InvalidateScionBindings(); err != nil {
+		t.Fatal(err)
+	}
+	s.processConnectorWork(true)
+	if got := waitCLIBinding(t, s, other.InstallationID, "another-worker"); got.ScionRepository != "alice/second" || got.Authorized {
+		t.Fatalf("account disconnect must preserve repository choice: %+v", got)
+	}
+	if err := s.deleteCLIBinding(ctx, "another-worker", other.InstallationID); err != nil {
+		t.Fatal(err)
+	}
+	s.processConnectorWork(true)
+	if s.IsScionBindingResource(other.ResourceID) {
+		t.Fatal("connector removal kept the private resource")
+	}
+	if err := s.DeleteAgent(ctx, "worker"); err != nil {
+		t.Fatal(err)
+	}
+	if s.IsScionBindingResource(binding.ResourceID) {
+		t.Fatal("Agent deletion kept the private resource")
+	}
+	for _, dir := range []string{projection.ConfigDir, second.ConfigDir} {
+		if _, err := os.Stat(dir); !os.IsNotExist(err) {
+			t.Fatalf("credential directory remains: %v", err)
+		}
+	}
+
 }

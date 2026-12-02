@@ -2,13 +2,14 @@ package apps
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"time"
 )
 
 // AuthorizeScionBinding gives each Agent its own CLI resource and credential
 // directory while reusing the existing installation and projection lifecycle.
-func (s *Service) AuthorizeScionBinding(ctx context.Context, agentID, parentID, repository, token, operationID string) (Installation, error) {
+func (s *Service) AuthorizeScionBinding(ctx context.Context, agentID, parentID, repository, token, operationID string, credential ScionAccountCredential) (Installation, error) {
 	if agentID == "" || token == "" || s.options.Runtime == nil {
 		return Installation{}, ErrInvalid
 	}
@@ -52,7 +53,7 @@ func (s *Service) AuthorizeScionBinding(ctx context.Context, agentID, parentID, 
 	if err != nil {
 		return Installation{}, err
 	}
-	_, err = s.StartCLI(ctx, id, CLIRequest{Action: "login", OperationID: operationID, Revision: resource.Revision, Token: token, ScionRepository: repository})
+	_, err = s.StartCLI(ctx, id, CLIRequest{Action: "login", OperationID: operationID, Revision: resource.Revision, Token: token, ScionRepository: repository, ScionExpiresAt: credential.ExpiresAt})
 	if err == nil && legacyBindingID != "" {
 		err = s.deleteCLIBinding(ctx, agentID, legacyBindingID)
 	}
@@ -68,9 +69,10 @@ func (s *Service) IsScionBindingResource(id string) bool {
 
 // ScionAccountCredential is persisted only on the private global resource record.
 type ScionAccountCredential struct {
-	Token   string `json:"token"`
-	ID      string `json:"id"`
-	Subject string `json:"subject"`
+	Token     string    `json:"token"`
+	ID        string    `json:"id"`
+	Subject   string    `json:"subject"`
+	ExpiresAt time.Time `json:"expires_at,omitempty"`
 }
 
 func (ScionAccountCredential) String() string { return "[redacted]" }
@@ -97,7 +99,125 @@ func (s *Service) SaveScionAccountCredential(id string, credential *ScionAccount
 	}
 	next := e.record
 	next.ScionAccount = copyJSON(credential)
+	next.ScionCredentialIDs = nil
 	if err := s.persistLocked(id, &next); err != nil {
+		return err
+	}
+	e.record = next
+	return nil
+}
+
+const ScionRepositoryCredentialTTL = 8 * time.Hour
+
+func scionExpiry(r record) time.Time {
+	if r.ScionRepository == "" {
+		return time.Time{}
+	}
+	if r.ScionExpiresAt != nil {
+		return *r.ScionExpiresAt
+	}
+	// Older installations recorded when the CLI last authorized.
+	return r.CheckedAt.Add(ScionRepositoryCredentialTTL)
+}
+
+func scionExpired(r record) bool {
+	expires := scionExpiry(r)
+	return !expires.IsZero() && !time.Now().Before(expires)
+}
+
+func (s *Service) removeScionResourceLocked(id string) error {
+	e := s.entries[id]
+	if e == nil || e.record.ScionAgent == "" {
+		return nil
+	}
+	if op := e.record.CLI.Operation; op != nil {
+		delete(s.cliTokens, op.SessionID)
+		if cancel := s.cliCancel[op.SessionID]; cancel != nil {
+			cancel()
+		}
+	}
+	if err := s.removeInstallationData(id); err != nil {
+		return err
+	}
+	if err := s.persistLocked(id, nil); err != nil {
+		return err
+	}
+	delete(s.entries, id)
+	return nil
+}
+
+// RememberScionBindingCredential keeps the revocation ID even after an Agent is removed.
+func (s *Service) RememberScionBindingCredential(parentID, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e := s.entries[parentID]
+	if e == nil || e.record.ScionAccount == nil {
+		return ErrNotFound
+	}
+	next := copyJSON(e.record)
+	next.ScionCredentialIDs = append(next.ScionCredentialIDs, id)
+	if err := s.persistLocked(parentID, &next); err != nil {
+		return err
+	}
+	e.record = next
+	return nil
+}
+
+func (s *Service) ScionBindingCredentialIDs(parentID string) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if e := s.entries[parentID]; e != nil {
+		return append([]string(nil), e.record.ScionCredentialIDs...)
+	}
+	return nil
+}
+
+// InvalidateScionBindings waits for any in-flight CLI login before clearing credentials.
+func (s *Service) InvalidateScionBindings() error {
+	s.scionWorkMu.Lock()
+	defer s.scionWorkMu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	defer s.scheduleConnectorWork()
+	for _, e := range s.entries {
+		if e.record.ScionAgent != "" {
+			if err := s.invalidateScionLocked(e); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (s *Service) invalidateScionLocked(e *entry) error {
+	next := copyJSON(e.record)
+	if err := os.RemoveAll(next.CLI.ConfigDir); err != nil {
+		return err
+	}
+	for id, binding := range s.entries {
+		if binding.record.ResourceID != next.InstallationID {
+			continue
+		}
+		update := copyJSON(binding.record)
+		if update.CLIApply == nil {
+			update.CLIApply = &cliBinding{}
+		}
+		update.CLIApply.Pending = true
+		update.LastErrorCode, update.LastError = "", ""
+		if err := s.persistLocked(id, &update); err != nil {
+			return err
+		}
+		binding.record = update
+	}
+	if op := next.CLI.Operation; op != nil {
+		delete(s.cliTokens, op.SessionID)
+	}
+	next.CLI.Operation, next.CLI.Queued, next.CLI.Recovery = nil, nil, nil
+	next.CLI.Ready = false
+	next.AuthStatus = nil
+	next.LastErrorCode, next.LastError = "", ""
+	next.Revision++
+	if err := s.persistLocked(next.InstallationID, &next); err != nil {
 		return err
 	}
 	e.record = next
