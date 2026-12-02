@@ -212,14 +212,15 @@ The market catalog includes the latest published version when the Hub supplies i
 The Web UI checks every five minutes and offers a manual check in Settings > Skills.
 An unavailable source or failed check remains an error, rather than being represented as an up-to-date installation.
 External discoveries and custom local skills continue to be managed at their original source.
-When the default branch has a commit newer than the published release or there is no release, the scan uses the default branch's latest commit and reports its commit time in `updatedAt`.
+The scan follows the default branch when it contains the published release commit and has advanced past it, or when there is no published release.
+The scan reports the selected branch commit time in `updatedAt`.
 If the installation already records that commit, the scan does not need to download it.
 When version ordering does not determine an update and the commit differs, the scan compares the original installation digest with the market package.
 Local edits and remote timestamps alone do not trigger an update when the installed and market package digests match.
 
 `GET /api/v1/skills/{name}/update-check?preview=true` prepares a confirmation containing available version and release notes, the target commit, affected same-source Agent copies, and added, modified, or deleted files.
 File comparisons use actual local contents; binary and oversized files retain their change entry without a text preview.
-Default branch previews identify the source in `branch` and report the commit time in `updatedAt`.
+Default branch previews identify the source in `branch`, report the commit time in `updatedAt`, and include only copies that need the branch update.
 The confirmation includes a state token covering the reviewed installation records, files, and affected targets.
 Checking and previewing do not replace files.
 

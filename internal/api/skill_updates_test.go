@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -40,6 +41,7 @@ type skillUpdateFixture struct {
 	branchCommit    string
 	branchTime      time.Time
 	branchContent   string
+	branchHistory   [][]string
 }
 
 func newSkillUpdateFixture(t *testing.T) *skillUpdateFixture {
@@ -76,6 +78,19 @@ func newSkillUpdateFixture(t *testing.T) *skillUpdateFixture {
 			}
 			if r.URL.Path == prefix+"/last_commit" && r.URL.Query().Get("ref") == f.defaultBranch && f.branchCommit != "" {
 				writeJSON(w, 200, map[string]any{"data": map[string]any{"id": f.branchCommit, "committer_date": f.branchTime}})
+				return
+			}
+			if r.URL.Path == prefix+"/commits" && r.URL.Query().Get("ref") == f.branchCommit {
+				page, err := strconv.Atoi(r.URL.Query().Get("page"))
+				if err != nil || page < 1 || page > len(f.branchHistory) {
+					http.Error(w, "unexpected history page", http.StatusBadRequest)
+					return
+				}
+				commits := make([]map[string]string, 0, len(f.branchHistory[page-1]))
+				for _, id := range f.branchHistory[page-1] {
+					commits = append(commits, map[string]string{"id": id})
+				}
+				writeJSON(w, 200, map[string]any{"data": map[string]any{"commits": commits, "page_count": len(f.branchHistory)}})
 				return
 			}
 			if strings.HasPrefix(r.URL.Path, prefix+"/download_archive/refs/") {
@@ -433,7 +448,7 @@ func TestSkillUpdatesApplyUnpublishedDefaultBranch(t *testing.T) {
 		}
 	}
 	after := f.preview(t, "writer")
-	if after.Available || len(after.Targets[0].Changes) != 0 || len(after.Targets[1].Changes) != 0 {
+	if after.Available || len(after.Targets) != 0 {
 		t.Fatalf("installed branch should be current: %+v", after)
 	}
 
@@ -449,17 +464,67 @@ func TestSkillUpdatesDefaultBranchCanAdvanceBeyondPublishedVersion(t *testing.T)
 	f := newSkillUpdateFixture(t)
 	f.mu.Lock()
 	f.defaultBranch, f.branchCommit = "main", strings.Repeat("d", 40)
+	// The release was created on the 13th from a commit already in branch history.
 	f.branchTime = time.Date(2026, 11, 12, 0, 0, 0, 0, time.UTC)
-	f.mu.Unlock()
-	if plan := f.preview(t, "writer"); plan.Branch != "" || plan.LatestVersion != "1.1.0" {
-		t.Fatalf("older branch overrode published release: %+v", plan)
-	}
-	f.mu.Lock()
-	f.branchTime = f.branchTime.Add(48 * time.Hour)
+	f.branchHistory = [][]string{{f.branchCommit}, {"commit-1.1.0"}}
 	f.mu.Unlock()
 	plan := f.preview(t, "writer")
 	if plan.Branch != "main" || plan.LatestVersion != "" || !plan.Available {
-		t.Fatalf("new branch content was hidden by unchanged published version: %+v", plan)
+		t.Fatalf("a delayed release hid the newer branch commit: %+v", plan)
+	}
+	f.mu.Lock()
+	f.branchTime = f.branchTime.Add(48 * time.Hour)
+	f.branchHistory = [][]string{{f.branchCommit, "commit-1.0.0"}}
+	f.mu.Unlock()
+	if plan := f.preview(t, "writer"); plan.Branch != "" || plan.LatestVersion != "1.1.0" {
+		t.Fatalf("a divergent branch overrode the published release: %+v", plan)
+	}
+}
+
+func TestSkillUpdatesBranchPreservesCurrentCopyWithLocalEdits(t *testing.T) {
+	for _, legacy := range []bool{false, true} {
+		t.Run(fmt.Sprintf("legacy origin=%v", legacy), func(t *testing.T) {
+			f := newSkillUpdateFixture(t)
+			commit := strings.Repeat("b", 40)
+			f.mu.Lock()
+			f.latest, f.defaultBranch, f.unversioned = "", "main", true
+			f.branchCommit = commit
+			f.mu.Unlock()
+			records, err := installstate.Read(f.root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			origin := records["writer"]
+			origin.Version, origin.Ref, origin.Commit = "", commit, commit
+			if legacy {
+				origin.Ref, origin.Commit = "main", ""
+			}
+			_, err = local.InstallArchiveWithOptions(f.root, "writer.zip", publishedSkillArchive(t, "writer", commit, true), local.InstallArchiveOptions{Replace: true, Origin: origin})
+			if err != nil {
+				t.Fatal(err)
+			}
+			editedPath := filepath.Join(f.root, "writer", "SKILL.md")
+			edit := []byte("---\nname: writer\ndescription: My local customization\n---\n")
+			if err := os.WriteFile(editedPath, edit, 0600); err != nil {
+				t.Fatal(err)
+			}
+			_, before, err := installstate.Snapshot(f.root, "writer")
+			if err != nil {
+				t.Fatal(err)
+			}
+			plan := f.preview(t, "writer")
+			if !plan.Available || len(plan.Targets) != 1 || plan.Targets[0].ID == "library" {
+				t.Errorf("expected only the older Agent copy in preview: %+v", plan)
+			}
+			results := f.apply(t, decision(plan, "update"))
+			if len(results) != 1 || results[0].Status != "updated" || results[0].TargetID == "library" {
+				t.Errorf("apply targeted different copies from preview: %+v", results)
+			}
+			_, after, err := installstate.Snapshot(f.root, "writer")
+			if err != nil || before != after {
+				t.Fatalf("current library copy with local changes was modified (%v)", err)
+			}
+		})
 	}
 }
 

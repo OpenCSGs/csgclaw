@@ -143,6 +143,7 @@ func Check(ctx context.Context, conn Connection, name string, targets []Target, 
 		return archive, err
 	}
 	var latestDigest string
+	selected := make([]Target, 0, len(targets))
 	for i := range targets {
 		target := &targets[i]
 		if target.Version == "" {
@@ -172,7 +173,7 @@ func Check(ctx context.Context, conn Connection, name string, targets []Target, 
 		if Newer(target.Version, release.Version) {
 			continue
 		}
-		if info.Skipped && !preview {
+		if info.Skipped && !preview && info.Branch == "" {
 			continue
 		}
 		if target.Record.Commit == release.Commit || target.Record.Ref == release.Commit {
@@ -202,15 +203,19 @@ func Check(ctx context.Context, conn Connection, name string, targets []Target, 
 			target.Version = release.Version
 		} else if baseline != latestDigest {
 			info.Available = true
+			if info.Branch != "" {
+				selected = append(selected, *target)
+			}
 		}
 	}
-	info.allTargets = targets
-	info.Targets = make([]Target, 0, len(targets))
-	for _, target := range targets {
-		if !Newer(target.Version, release.Version) {
-			info.Targets = append(info.Targets, target)
+	if info.Branch == "" {
+		for _, target := range targets {
+			if !Newer(target.Version, release.Version) {
+				selected = append(selected, target)
+			}
 		}
 	}
+	info.allTargets, info.Targets = targets, selected
 	info.LocalVersion = targets[0].Version
 	info.Available = info.Available && !info.Skipped
 	info.State = stateOf(targets)
@@ -269,10 +274,12 @@ func Apply(ctx context.Context, conn Connection, decision Decision, info Info, w
 	if decision.Strategy != "update" && decision.Strategy != "keep-local" {
 		return nil, fmt.Errorf("invalid skill update strategy")
 	}
+	targets := info.allTargets
 	if decision.Version == "" {
 		if info.Branch == "" || decision.Commit != info.Commit {
 			return nil, errors.New("skill_release_changed")
 		}
+		targets = info.Targets
 	} else {
 		releases, err := remote.GetAgenticHubSkillReleases(ctx, conn.API, conn.Token, info.RemotePath)
 		if err != nil {
@@ -292,13 +299,16 @@ func Apply(ctx context.Context, conn Connection, decision Decision, info Info, w
 		}
 		return []Result{{Name: info.Name, TargetID: target.ID, TargetName: target.Name, Status: "kept"}}, nil
 	}
+	if len(targets) == 0 {
+		return nil, nil
+	}
 	archive, err := remote.FetchAgenticHubSkillArchive(ctx, conn.API, conn.Token, info.RemotePath, decision.Commit)
 	if err != nil {
 		return nil, err
 	}
-	results := make([]Result, 0, len(info.Targets))
-	for _, target := range info.allTargets {
-		// Recheck against the confirmed release, even if the Hub's latest pointer moved.
+	results := make([]Result, 0, len(targets))
+	for _, target := range targets {
+		// For published releases, recheck against the pinned version if latest moved.
 		if Newer(target.Version, decision.Version) {
 			continue
 		}

@@ -192,7 +192,7 @@ export function SkillUpdateDialog({
                   {t("skillUpdatesNoTarget")}
                 </p>
               ) : null}
-              {item.commit && item.targets.length === 0 ? (
+              {item.commit && !item.branch && item.targets.length === 0 ? (
                 <p className={styles.hint}>{t("skillUpdatesNewerCopies")}</p>
               ) : null}
             </section>
@@ -312,12 +312,11 @@ function sameVersion(current?: string, latest?: string) {
 }
 
 function matchesMarketRevision(item: SkillUpdateInfo) {
+  if (!item.commit) return false;
+  if (item.branch) return item.targets.length === 0;
   return (
-    Boolean(item.commit) &&
     item.targets.length > 0 &&
-    item.targets.every(
-      (target) => !target.changes?.length && (item.branch || sameVersion(target.version, item.latestVersion)),
-    )
+    item.targets.every((target) => !target.changes?.length && sameVersion(target.version, item.latestVersion))
   );
 }
 

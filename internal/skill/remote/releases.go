@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -54,7 +55,10 @@ func (r SkillReleases) UpdateTarget(ctx context.Context, baseURL, token, remoteP
 			CommittedAt time.Time `json:"committer_date"`
 		} `json:"data"`
 	}
-	err = getAgenticHubJSONWithAccessToken(ctx, &http.Client{Timeout: agenticHubRequestTimeout}, endpoint, token, &response)
+	ctx, cancel := context.WithTimeout(ctx, agenticHubRequestTimeout)
+	defer cancel()
+	client := &http.Client{}
+	err = getAgenticHubJSONWithAccessToken(ctx, client, endpoint, token, &response)
 	if errors.Is(err, errCatalogNotFound) && published {
 		return target, nil
 	}
@@ -65,10 +69,50 @@ func (r SkillReleases) UpdateTarget(ctx context.Context, baseURL, token, remoteP
 	if !validSkillCommit(head.ID) {
 		return target, errors.New("invalid AgenticHub skill commit")
 	}
-	if !published || (head.ID != release.Commit && head.CommittedAt.After(release.CreatedAt)) {
-		return SkillRevision{SkillRelease: SkillRelease{Commit: head.ID}, Branch: branch, UpdatedAt: head.CommittedAt}, nil
+	if published {
+		if head.ID == release.Commit {
+			return target, nil
+		}
+		containsRelease, err := skillHistoryContains(ctx, client, baseURL, token, append(parts, "commits"), head.ID, release.Commit)
+		if errors.Is(err, errCatalogNotFound) {
+			return target, nil
+		}
+		if err != nil || !containsRelease {
+			return target, err
+		}
 	}
-	return target, nil
+	return SkillRevision{SkillRelease: SkillRelease{Commit: head.ID}, Branch: branch, UpdatedAt: head.CommittedAt}, nil
+}
+
+// Pin every history page to the same HEAD so concurrent pushes cannot shift the results.
+func skillHistoryContains(ctx context.Context, client *http.Client, baseURL, token string, parts []string, head, ancestor string) (bool, error) {
+	query := url.Values{"ref": {head}, "per": {"100"}}
+	for page := 1; ; page++ {
+		query.Set("page", strconv.Itoa(page))
+		endpoint, err := buildAgenticHubURL(baseURL, parts, false, query)
+		if err != nil {
+			return false, err
+		}
+		var response struct {
+			Data struct {
+				Commits []struct {
+					ID string `json:"id"`
+				} `json:"commits"`
+				PageCount int `json:"page_count"`
+			} `json:"data"`
+		}
+		if err := getAgenticHubJSONWithAccessToken(ctx, client, endpoint, token, &response); err != nil {
+			return false, err
+		}
+		for _, commit := range response.Data.Commits {
+			if commit.ID == ancestor {
+				return true, nil
+			}
+		}
+		if page >= response.Data.PageCount {
+			return false, nil
+		}
+	}
 }
 
 func validSkillCommit(value string) bool {

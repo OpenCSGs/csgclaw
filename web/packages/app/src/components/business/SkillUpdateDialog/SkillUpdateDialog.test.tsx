@@ -229,13 +229,14 @@ it("omits the update action for identical branch files and avoids a false zero w
   const current = info("writer");
   current.localVersion = current.latestVersion = "";
   current.branch = "main";
-  current.targets = [{ ...current.targets[0], version: "", changes: [] }];
+  current.targets = [];
   const unavailable = { ...info("other"), commit: "", state: "", latestVersion: "" };
   const fetch = vi.fn(async (input: string) => Response.json(input.includes("writer") ? current : unavailable));
   vi.stubGlobal("fetch", fetch);
   const { wrapper } = createQueryWrapper();
   const first = render(<SkillUpdateDialog names={[current.name]} t={t} onClose={vi.fn()} />, { wrapper });
   await screen.findByText(t("skillUpdatesCurrent"));
+  expect(screen.queryByText(t("skillUpdatesNewerCopies"))).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: t("skillUpdatesConfirmUpdate") })).not.toBeInTheDocument();
   first.unmount();
 
