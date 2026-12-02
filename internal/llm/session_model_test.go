@@ -114,6 +114,48 @@ func (send sessionModelRoundTripper) RoundTrip(r *http.Request) (*http.Response,
 	return send(r)
 }
 
+func TestSelectableAutoTierReachesGateway(t *testing.T) {
+	for _, tc := range []struct {
+		name, model, wantModel, wantProfile string
+		openCSG                             bool
+	}{
+		{"economy", "auto:economy", "auto", "economy", true},
+		{"legacy balanced", "auto", "auto", "", true},
+		{"quality", "auto:quality", "auto", "quality", true},
+		{"different provider", "auto:quality", "auto:quality", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var payload struct{ Model string }
+				if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+					t.Error(err)
+				}
+				if id := r.Header.Get("CSG-Router-Auto-Profile"); payload.Model != tc.wantModel || id != tc.wantProfile {
+					t.Errorf("upstream %s model = %q, profile = %q; want %q, %q", r.URL.Path, payload.Model, id, tc.wantModel, tc.wantProfile)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, "{}")
+			}))
+			defer upstream.Close()
+			base := upstream.URL + "/v1"
+			if tc.openCSG {
+				t.Setenv("CSGHUB_AIGATEWAY_BASE_URL", base)
+			}
+			profile := agent.AgentProfile{Provider: agent.ProviderAPI, BaseURL: base, APIKey: "test", ModelID: tc.model}
+			service := NewService(config.ModelConfig{}, protocolProfile{profile})
+			ctx := WithTaskProfile(t.Context(), profile)
+			for _, send := range []func(context.Context, string, []byte) (*UpstreamResponse, error){service.ChatCompletionsStream, service.Responses} {
+				response, err := send(ctx, "agent", []byte(`{"model":"ignored"}`))
+				if err != nil {
+					t.Fatal(err)
+				}
+				response.Body.Close()
+			}
+		})
+	}
+}
+
 func TestSessionModelAutoProfileUsesCustomOpenCSGGateway(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	const baseURL = "https://gateway.customer.example/team/aigateway/v1"

@@ -478,7 +478,7 @@ describe("ModelProviderPage", () => {
     expect(screen.getByText("No models")).toBeInTheDocument();
   });
 
-  it("shows recommended models first in the complete OpenCSG catalog and in search results", async () => {
+  it("shows Auto tiers after recommended OpenCSG models and includes localized labels in search", async () => {
     const user = userEvent.setup();
     const recommended = ["qwen3.8-flash", "deepseek-v4.1-flash-1017", "glm-5.3-flash"];
     renderModelProviderPage(
@@ -487,23 +487,31 @@ describe("ModelProviderPage", () => {
         kind: "opencsg",
         builtin: true,
         display_name: "OpenCSG",
-        models: ["auto", "qwen3.8-max", "glm-5.3", ...[...recommended].reverse()],
+        models: ["auto", "auto:quality", "qwen3.8-max", "glm-5.3", "auto:economy", ...[...recommended].reverse()],
       }),
       "opencsg",
     );
     const list = screen.getByRole("list", { name: "Models" });
     const rows = within(list).getAllByRole("listitem");
-    expect(rows).toHaveLength(6);
+    expect(rows).toHaveLength(8);
+    for (const [index, tier] of ["Economy", "Balanced", "Quality"].entries()) {
+      expect(within(rows[index + 3]).getByText(`modelProviderAutoName · modelProviderAutoTier${tier}`)).toBeVisible();
+    }
     for (const [index, id] of recommended.entries()) {
       expect(within(rows[index]).getByText(id, { exact: true })).toBeVisible();
       expect(within(rows[index]).getByText("(Recommended)", { exact: true })).toBeVisible();
     }
     expect(within(list).getAllByText("(Recommended)")).toHaveLength(3);
     await user.type(screen.getByLabelText("Search models"), "glm-5.3");
-    const filtered = within(list).getAllByRole("listitem");
+    const filtered = within(await screen.findByRole("list", { name: "Models" })).getAllByRole("listitem");
     expect(filtered).toHaveLength(2);
     expect(within(filtered[0]).getByText("glm-5.3-flash", { exact: true })).toBeVisible();
     expect(within(filtered[1]).getByText("glm-5.3", { exact: true })).toBeVisible();
+    await user.clear(screen.getByLabelText("Search models"));
+    await user.type(screen.getByLabelText("Search models"), "modelProviderAutoTierQuality");
+    const filteredAuto = within(await screen.findByRole("list", { name: "Models" }));
+    expect(filteredAuto.getAllByRole("listitem")).toHaveLength(1);
+    expect(filteredAuto.getByText("modelProviderAutoName · modelProviderAutoTierQuality")).toBeVisible();
   });
 
   it("restores all OpenCSG model defaults even when search hides customized models, then saves", async () => {

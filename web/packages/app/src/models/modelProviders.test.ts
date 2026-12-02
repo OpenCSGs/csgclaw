@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   defaultModelIDForProvider,
-  isOpenCSGAutoModel,
   mergeModelProviderModelIDs,
+  modelIDsForPicker,
   modelIDsForProviderSelection,
+  modelPickerLabel,
   modelProviderMessageLabel,
   modelProviderStatusLabel,
   type ModelProvider,
@@ -27,7 +28,15 @@ describe("OpenCSG auto model selection", () => {
     const models = modelIDsForProviderSelection("opencsg", ["qwen3", "auto", "deepseek"]);
     expect(models).toEqual(["auto", "qwen3", "deepseek"]);
     expect(defaultModelIDForProvider("opencsg", models)).toBe("auto");
-    expect(isOpenCSGAutoModel("opencsg", models[0])).toBe(true);
+    expect(modelPickerLabel(createTranslator("en"), "opencsg", models[0])).toBe("Auto · Balanced");
+  });
+
+  it("shows the three tiers in order while keeping balanced the default on an OpenCSG gateway", () => {
+    const models = ["other", "auto:quality", "auto", "auto:economy"];
+    expect(modelIDsForPicker("staging", models, true)).toEqual(["auto:economy", "auto", "auto:quality", "other"]);
+    expect(defaultModelIDForProvider("staging", models, true)).toBe("auto");
+    expect(modelPickerLabel(createTranslator("zh"), "staging", "auto:economy", true)).toBe("Auto · 经济");
+    expect(modelIDsForPicker("custom", models)).toEqual(models);
   });
 
   it("keeps other providers in their original order", () => {

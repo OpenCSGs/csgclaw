@@ -21,6 +21,7 @@ type ServiceConnection struct {
 	Headers                           map[string]string
 	Models                            []string
 	ImageModels                       []string
+	OpenCSGGateway                    bool
 }
 
 type ServiceDirectory struct {
@@ -262,7 +263,7 @@ func CheckService(ctx context.Context, c ServiceConnection, verify bool) (Servic
 				return out, &ConnectionError{502, "invalid_response", "Model pagination did not advance."}
 			}
 		}
-		directory, err := openAIModelDirectoryFromResponse(complete, c.BaseURL, false)
+		directory, err := openAIModelDirectoryFromResponse(complete, c.BaseURL, c.OpenCSGGateway)
 		if err != nil {
 			return out, &ConnectionError{502, "invalid_response", "The model service returned no usable models."}
 		}
@@ -362,6 +363,9 @@ func CheckService(ctx context.Context, c ServiceConnection, verify bool) (Servic
 	}
 	candidates := make([]string, 0, len(out.Models))
 	for _, model := range append(preferred, out.Models...) {
+		if c.OpenCSGGateway && OpenCSGAutoProfileForModel(model) != "" {
+			continue
+		}
 		supported, declared := protocolSupport[model]
 		if (!declared || supported) && slices.Contains(out.Models, model) && !slices.Contains(candidates, model) {
 			candidates = append(candidates, model)

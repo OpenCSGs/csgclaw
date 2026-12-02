@@ -125,21 +125,30 @@ it("uses only the badge when a quota has only a reset date", async () => {
   expect(group).not.toHaveAttribute("aria-describedby");
 });
 
-it("pins the three recommended Flash models and keeps the current OpenCSG model selectable", async () => {
+it("puts recommended models first, then the Auto tiers, and keeps the current OpenCSG model selectable", async () => {
   const user = userEvent.setup();
   const provider = {
     id: "opencsg",
     value: "opencsg",
     displayName: "OpenCSG",
     avatar: "",
-    models: ["auto", "legacy-model", "glm-5.3-flash", "qwen3.8-flash", "deepseek-v4.1-flash-1017"],
+    models: [
+      "auto",
+      "legacy-model",
+      "auto:quality",
+      "glm-5.3-flash",
+      "auto:economy",
+      "qwen3.8-flash",
+      "deepseek-v4.1-flash-1017",
+    ],
   };
+  const onChoose = vi.fn();
   render(
     <ConnectedModelPicker
       providers={[provider]}
       providerID="opencsg"
       modelID="legacy-model"
-      onChoose={vi.fn()}
+      onChoose={onChoose}
       t={t}
     />,
   );
@@ -147,11 +156,21 @@ it("pins the three recommended Flash models and keeps the current OpenCSG model 
   expect(trigger).toHaveTextContent("legacy-model");
   await user.click(trigger);
   const options = screen.getAllByRole("option");
-  expect(options).toHaveLength(5);
+  expect(options).toHaveLength(7);
+  expect(options[3]).toHaveTextContent("Auto · Economy");
+  expect(options[4]).toHaveTextContent("Auto · Balanced");
+  expect(options[5]).toHaveTextContent("Auto · Quality");
+  expect(options[4]).not.toHaveTextContent(/Recommended|balances cost/);
+  expect(options[4].querySelector("[title]")).toHaveAttribute(
+    "title",
+    "The default tier balances cost and capability.",
+  );
   expect(options[0]).toHaveTextContent(/qwen3\.8-flash\s*\(Recommended\)/);
   expect(options[1]).toHaveTextContent(/deepseek-v4\.1-flash-1017\s*\(Recommended\)/);
   expect(options[2]).toHaveTextContent(/glm-5\.3-flash\s*\(Recommended\)/);
   expect(screen.getByRole("option", { name: /legacy-model/ })).toBeVisible();
+  await user.click(options[5]);
+  expect(onChoose).toHaveBeenCalledWith("opencsg", "auto:quality");
 });
 const providers = [
   {

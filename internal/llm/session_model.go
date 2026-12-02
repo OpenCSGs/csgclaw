@@ -7,6 +7,7 @@ import (
 	agent "csgclaw/internal/agentengine/agents"
 	"csgclaw/internal/agentengine/contract"
 	"csgclaw/internal/config"
+	"csgclaw/internal/modelprovider"
 )
 
 type sessionModelKey struct{}
@@ -30,6 +31,14 @@ func autoProfileHeaders(base map[string]string, profileID string) map[string]str
 	}
 	headers[header] = profileID
 	return headers
+}
+
+func upstreamModelProfile(profile agent.AgentProfile) agent.AgentProfile {
+	if tier := modelprovider.OpenCSGAutoProfileForModel(profile.ModelID); tier != "" && profile.UsesOpenCSGAIGateway() {
+		profile.ModelID = modelprovider.OpenCSGAutoModel
+		profile.Headers = autoProfileHeaders(profile.Headers, tier)
+	}
+	return profile
 }
 
 func applySessionReasoningEffort(ctx context.Context, payload map[string]any, responses bool) {

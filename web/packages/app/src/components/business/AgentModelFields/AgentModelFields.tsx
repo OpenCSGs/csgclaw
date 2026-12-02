@@ -74,7 +74,9 @@ export function AgentModelFields({
             onPatch({
               provider: providerNameForProviderID(provider.id),
               model_provider_id: provider.id,
-              model_id: deferModelSelection ? "" : defaultModelIDForProvider(provider.id, provider.models),
+              model_id: deferModelSelection
+                ? ""
+                : defaultModelIDForProvider(provider.id, provider.models, provider.openCSGGateway),
             });
           }}
           options={providerOptions.map((option) => ({
