@@ -1052,6 +1052,37 @@ describe("TasksView", () => {
     expect(onOpenConversation).toHaveBeenLastCalledWith("room-older");
   });
 
+  it("opens the cited source in the latest run result and returns focus on close", async () => {
+    const generatedTask = task({
+      assignment_type: "agent",
+      assignment_id: "agent-1",
+      status: "completed",
+      result: 'Build passed ([Build report.pdf][1]).\n\n[1]: "All checks passed."',
+    });
+    const user = userEvent.setup();
+    const translate = createTranslator("en");
+    render(
+      <TasksView
+        activeView="scheduled"
+        tasks={[generatedTask]}
+        scheduledTasks={[scheduledTask()]}
+        scheduledTaskRuns={[scheduledTaskRun({ task_id: generatedTask.id })]}
+        t={translate}
+      />,
+    );
+
+    const citation = screen.getByRole("button", { name: "View citation: Build report.pdf" });
+    citation.focus();
+    await user.keyboard("{Enter}");
+    const source = screen.getByRole("dialog", { name: "Source" });
+    expect(source).toHaveTextContent("Build report.pdf");
+    expect(source).toHaveTextContent("All checks passed.");
+
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(citation).toHaveFocus());
+    expect(screen.queryByRole("dialog", { name: "Source" })).not.toBeInTheDocument();
+  });
+
   it("opens failed run details even when no task was created", () => {
     render(
       <TasksView

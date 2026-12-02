@@ -33,6 +33,7 @@ type CitationSourcesProps = {
   activeID: string | null;
   cited: RenderedCitation[];
   onActiveChange: (id: string | null) => void;
+  onCloseAutoFocus?: (event: Event) => void;
   t?: TranslateFn;
   variant?: "dialog" | "panel" | "embedded";
 };
@@ -43,7 +44,14 @@ function label(t: TranslateFn | undefined, key: string, fallback: string) {
   return translated === key ? fallback : translated;
 }
 
-export function CitationSources({ activeID, cited, onActiveChange, t, variant = "dialog" }: CitationSourcesProps) {
+export function CitationSources({
+  activeID,
+  cited,
+  onActiveChange,
+  onCloseAutoFocus,
+  t,
+  variant = "dialog",
+}: CitationSourcesProps) {
   const panelRef = useRef<HTMLElement | null>(null);
   const resizeRef = useRef({ pointerID: -1, startWidth: DEFAULT_PANEL_WIDTH, startX: 0 });
   const [panelWidth, setPanelWidth] = useState(readPanelWidth);
@@ -144,7 +152,7 @@ export function CitationSources({ activeID, cited, onActiveChange, t, variant = 
 
   return (
     <DialogRoot open={Boolean(active)} onOpenChange={(open) => !open && onActiveChange(null)}>
-      <DialogContent className={messageContentStyles["message-citation-drawer"]}>
+      <DialogContent className={messageContentStyles["message-citation-drawer"]} onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogCloseButton label={closeLabel} />

@@ -16,8 +16,6 @@ import {
   DialogTitle,
 } from "@/components/ui";
 import { AgentAvatarContent } from "@/components/business/AgentAvatar";
-import { renderMarkdown } from "@/components/business/MessageContent/markdown";
-import "@/components/business/MessageContent/MessageContent.css";
 import { ScheduledTaskStart } from "../ScheduledTaskStart";
 import type { CreateWorkspaceTaskPayload } from "@/api/tasks";
 import type { CreateScheduledTaskPayload, UpdateScheduledTaskPayload } from "@/api/scheduledTasks";
@@ -37,6 +35,7 @@ import { ScheduledRunStatusBadge } from "./ScheduledRunStatusBadge";
 import { ScheduledTaskCreateDialog } from "./ScheduledTaskCreateDialog";
 import { compactRange } from "./ScheduleControls/calendarUtils";
 import { ScheduledTaskFormFields } from "./ScheduledTaskFormFields";
+import { ScheduledTaskResult } from "./ScheduledTaskResult";
 import {
   draftScheduleFromTask,
   nextRunISOFromDraft,
@@ -374,7 +373,6 @@ export function TasksView({
   const latestRunTask = latestRunTaskID ? tasks.find((item) => item.id === latestRunTaskID) : undefined;
   const latestRunResult = latestRunTask?.assignment_type === "agent" ? latestRunTask.result : "";
   const latestRunError = latestRunTask?.assignment_type === "agent" ? latestRunTask.error : "";
-  const latestRunHTML = useMemo(() => (latestRunResult ? renderMarkdown(latestRunResult) : ""), [latestRunResult]);
   const [selectedRunID, setSelectedRunID] = useState("");
   const runDetailTrigger = useRef<HTMLButtonElement | null>(null);
   const selectedRun = scheduledTaskRuns.find((run) => run.id === selectedRunID);
@@ -848,10 +846,7 @@ export function TasksView({
                           <section className={scheduledTasksStyles.scheduledTaskRuns}>
                             <h3>{t("scheduledTaskLatestResult")}</h3>
                             {latestRunResult ? (
-                              <div
-                                className={classNames("message-content", scheduledTasksStyles.scheduledTaskResult)}
-                                dangerouslySetInnerHTML={{ __html: latestRunHTML }}
-                              />
+                              <ScheduledTaskResult key={latestRunTaskID} result={latestRunResult} t={t} />
                             ) : (
                               <p className={scheduledTasksStyles.scheduledTaskResultError}>{latestRunError}</p>
                             )}
