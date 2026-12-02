@@ -86,11 +86,10 @@ export function DefaultModelSettings({ catalog, t }: { catalog: ModelProviderCat
             const models =
               kind === "agent"
                 ? modelIDsForPicker(
-                    provider.id,
+                    provider,
                     provider.models.filter(
                       (model) => !provider.imageModels?.includes(model) && !provider.videoModels?.includes(model),
                     ),
-                    provider.openCSGGateway,
                   )
                 : (provider[kind === "image" ? "imageModels" : "videoModels"] ?? []);
             return models.map((model) => {
@@ -104,7 +103,7 @@ export function DefaultModelSettings({ catalog, t }: { catalog: ModelProviderCat
                     model={label}
                     title={isAgent ? modelPickerHint(t, provider.id, model, provider.openCSGGateway) : undefined}
                     qualifier={
-                      isAgent && isRecommendedOpenCSGModel(provider.id, model) ? t("modelRecommended") : undefined
+                      isAgent && isRecommendedOpenCSGModel(provider, model) ? t("modelRecommended") : undefined
                     }
                     provider={provider.display_name}
                   />
