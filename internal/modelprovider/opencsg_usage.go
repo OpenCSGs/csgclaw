@@ -20,6 +20,11 @@ func fetchOpenCSGUsage(ctx context.Context, client *http.Client, planEndpoint, b
 	case http.StatusOK:
 		usage, hasPlan := decodeOpenCSGPlanUsage(json.NewDecoder(io.LimitReader(resp.Body, 128<<10)), time.Now().UTC())
 		if hasPlan {
+			if usage != nil && usage.Remaining != nil && *usage.Remaining == 0 {
+				if balance := fetchAccountUsage(ctx, client, "opencsg", balanceEndpoint, token); balance != nil {
+					return balance
+				}
+			}
 			return usage
 		}
 		return fetchAccountUsage(ctx, client, "opencsg", balanceEndpoint, token)
@@ -28,7 +33,7 @@ func fetchOpenCSGUsage(ctx context.Context, client *http.Client, planEndpoint, b
 	}
 }
 
-// The boolean blocks balance fallback when a subscription exists or the response is invalid.
+// The boolean distinguishes an absent subscription from an existing subscription or an invalid response.
 func decodeOpenCSGPlanUsage(data *json.Decoder, now time.Time) (*AccountUsage, bool) {
 	var response struct {
 		Message string          `json:"msg"`

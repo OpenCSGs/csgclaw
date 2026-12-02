@@ -232,6 +232,7 @@ func TestLiteRefreshStartsEarlyAndDoesNotBlockCatalog(t *testing.T) {
 func TestFetchOpenCSGUsage(t *testing.T) {
 	periodEnd := time.Now().Add(time.Hour).Truncate(time.Second).UTC()
 	active := fmt.Sprintf(`{"data":[{"latest_plan_version":{"plan_name":"Pro"},"latest_period":{"end_at":%d,"models_usage":[{"quota_tokens":100,"used_tokens":40},{"quota_request_count":20,"used_request_count":21}]}}]}`, periodEnd.Unix())
+	available := strings.Replace(active, `"used_request_count":21`, `"used_request_count":10`, 1)
 	for _, tc := range []struct {
 		name      string
 		status    int
@@ -239,7 +240,10 @@ func TestFetchOpenCSGUsage(t *testing.T) {
 		kind      string
 		remaining float64
 	}{
-		{"active exhausted plan", http.StatusOK, active, "quota", 0},
+		{"active exhausted plan", http.StatusOK, active, "balance", 1.23},
+		{"active exhausted plan with zero balance", http.StatusOK, active, "balance", 0},
+		{"active exhausted plan with unavailable balance", http.StatusOK, active, "quota", 0},
+		{"active plan with quota left", http.StatusOK, available, "quota", 10},
 		{"empty list", http.StatusOK, `{"data":[]}`, "balance", 1.23},
 		{"omitted list", http.StatusOK, `{"msg":"OK"}`, "balance", 1.23},
 		{"null list", http.StatusOK, `{"data":null}`, "balance", 1.23},
@@ -260,7 +264,14 @@ func TestFetchOpenCSGUsage(t *testing.T) {
 					fmt.Fprint(w, tc.payload)
 				case "/balance":
 					balanceCalls.Add(1)
-					fmt.Fprint(w, `{"data":{"balance":123}}`)
+					switch tc.name {
+					case "active exhausted plan with zero balance":
+						fmt.Fprint(w, `{"data":{"balance":0}}`)
+					case "active exhausted plan with unavailable balance":
+						w.WriteHeader(http.StatusServiceUnavailable)
+					default:
+						fmt.Fprint(w, `{"data":{"balance":123}}`)
+					}
 				default:
 					t.Errorf("unexpected endpoint %s", req.URL.Path)
 					w.WriteHeader(http.StatusNotFound)
@@ -270,7 +281,7 @@ func TestFetchOpenCSGUsage(t *testing.T) {
 
 			usage := fetchOpenCSGUsage(context.Background(), server.Client(), server.URL+"/plan", server.URL+"/balance", "test-token")
 			wantCalls := int32(0)
-			if tc.kind == "balance" {
+			if tc.kind == "balance" || tc.payload == active {
 				wantCalls = 1
 			}
 			if calls := balanceCalls.Load(); calls != wantCalls {
