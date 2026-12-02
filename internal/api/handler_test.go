@@ -3387,6 +3387,49 @@ func TestHandleHubTemplateByIDReturnsTemplate(t *testing.T) {
 	}
 }
 
+func TestHandleHubTemplateByIDRemoteStatus(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		upstream, want int
+	}{
+		{"forbidden", http.StatusForbidden, http.StatusForbidden},
+		{"not found", http.StatusNotFound, http.StatusNotFound},
+		{"upstream failure", http.StatusInternalServerError, http.StatusBadGateway},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.URL.Path != "/api/v1/codes/acme/private-template" {
+					t.Errorf("unexpected upstream request: %s %s", r.Method, r.URL)
+					http.NotFound(w, r)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.upstream)
+				fmt.Fprintf(w, `{"msg":%q}`, http.StatusText(tc.upstream))
+			}))
+			t.Cleanup(remote.Close)
+			service, err := hub.NewService(config.HubConfig{
+				DefaultRegistry: config.DefaultOfficialHubRegistryName,
+				Registries: []config.HubRegistryConfig{{
+					Name: config.DefaultOfficialHubRegistryName, Kind: hub.RegistryKindRemote, URL: remote.URL, Enabled: true,
+				}},
+			}, hub.DefaultStoreFactory)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			h := &Handler{}
+			h.SetHubService(service)
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/hub/templates/acme%252Fprivate-template", nil)
+			h.Routes().ServeHTTP(rec, req)
+			if rec.Code != tc.want {
+				t.Fatalf("status = %d, want %d; body=%s", rec.Code, tc.want, rec.Body.String())
+			}
+		})
+	}
+}
+
 func TestHandleHubTemplateWorkspaceFileByIDReturnsContent(t *testing.T) {
 	hubSvc := mustNewLocalTemplateHubService(t, "review-bot", hub.Template{
 		ID:          "review-bot",
