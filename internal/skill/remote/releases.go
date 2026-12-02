@@ -9,8 +9,21 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
+
+const (
+	skillHistoryLookupTimeout = 5 * time.Second
+	maxSkillHistoryResults    = 512
+)
+
+type skillHistoryKey struct{ repository, head, release string }
+
+var skillHistoryResults = struct {
+	sync.RWMutex
+	entries map[skillHistoryKey]bool
+}{entries: make(map[skillHistoryKey]bool)}
 
 // SkillRelease is a published AgenticHub version bound to an immutable commit.
 type SkillRelease struct {
@@ -55,9 +68,7 @@ func (r SkillReleases) UpdateTarget(ctx context.Context, baseURL, token, remoteP
 			CommittedAt time.Time `json:"committer_date"`
 		} `json:"data"`
 	}
-	ctx, cancel := context.WithTimeout(ctx, agenticHubRequestTimeout)
-	defer cancel()
-	client := &http.Client{}
+	client := &http.Client{Timeout: agenticHubRequestTimeout}
 	err = getAgenticHubJSONWithAccessToken(ctx, client, endpoint, token, &response)
 	if errors.Is(err, errCatalogNotFound) && published {
 		return target, nil
@@ -73,8 +84,10 @@ func (r SkillReleases) UpdateTarget(ctx context.Context, baseURL, token, remoteP
 		if head.ID == release.Commit {
 			return target, nil
 		}
-		containsRelease, err := skillHistoryContains(ctx, client, baseURL, token, append(parts, "commits"), head.ID, release.Commit)
-		if errors.Is(err, errCatalogNotFound) {
+		historyCtx, cancel := context.WithTimeout(ctx, skillHistoryLookupTimeout)
+		containsRelease, err := skillHistoryContains(historyCtx, client, baseURL, token, append(parts, "commits"), head.ID, release.Commit)
+		cancel()
+		if errors.Is(err, errCatalogNotFound) || (errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil) {
 			return target, nil
 		}
 		if err != nil || !containsRelease {
@@ -84,15 +97,41 @@ func (r SkillReleases) UpdateTarget(ctx context.Context, baseURL, token, remoteP
 	return SkillRevision{SkillRelease: SkillRelease{Commit: head.ID}, Branch: branch, UpdatedAt: head.CommittedAt}, nil
 }
 
-// Pin every history page to the same HEAD so concurrent pushes cannot shift the results.
 func skillHistoryContains(ctx context.Context, client *http.Client, baseURL, token string, parts []string, head, ancestor string) (bool, error) {
+	endpoint, err := buildAgenticHubURL(baseURL, parts, false, nil)
+	if err != nil {
+		return false, err
+	}
+	key := skillHistoryKey{repository: endpoint, head: head, release: ancestor}
+	skillHistoryResults.RLock()
+	contains, found := skillHistoryResults.entries[key]
+	skillHistoryResults.RUnlock()
+	if found {
+		return contains, nil
+	}
+
+	contains, err = scanSkillHistory(ctx, client, endpoint, token, head, ancestor)
+	if err != nil {
+		return false, err
+	}
+	// A finished walk establishes ancestry for the immutable commit pair.
+	skillHistoryResults.Lock()
+	if _, exists := skillHistoryResults.entries[key]; !exists && len(skillHistoryResults.entries) == maxSkillHistoryResults {
+		for old := range skillHistoryResults.entries {
+			delete(skillHistoryResults.entries, old)
+			break
+		}
+	}
+	skillHistoryResults.entries[key] = contains
+	skillHistoryResults.Unlock()
+	return contains, nil
+}
+
+// Pin every history page to the same HEAD so concurrent pushes cannot shift the results.
+func scanSkillHistory(ctx context.Context, client *http.Client, endpoint, token, head, ancestor string) (bool, error) {
 	query := url.Values{"ref": {head}, "per": {"100"}}
 	for page := 1; ; page++ {
 		query.Set("page", strconv.Itoa(page))
-		endpoint, err := buildAgenticHubURL(baseURL, parts, false, query)
-		if err != nil {
-			return false, err
-		}
 		var response struct {
 			Data struct {
 				Commits []struct {
@@ -101,7 +140,7 @@ func skillHistoryContains(ctx context.Context, client *http.Client, baseURL, tok
 				PageCount int `json:"page_count"`
 			} `json:"data"`
 		}
-		if err := getAgenticHubJSONWithAccessToken(ctx, client, endpoint, token, &response); err != nil {
+		if err := getAgenticHubJSONWithAccessToken(ctx, client, endpoint+"?"+query.Encode(), token, &response); err != nil {
 			return false, err
 		}
 		for _, commit := range response.Data.Commits {

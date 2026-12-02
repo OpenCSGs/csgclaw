@@ -213,6 +213,8 @@ The Web UI checks every five minutes and offers a manual check in Settings > Ski
 An unavailable source or failed check remains an error, rather than being represented as an up-to-date installation.
 External discoveries and custom local skills continue to be managed at their original source.
 The scan follows the default branch when it contains the published release commit and has advanced past it, or when there is no published release.
+The scan reuses completed ancestry checks for the same repository, branch HEAD, and release commit.
+If the ancestry lookup times out, the published release remains available and the scan retries the lookup next time.
 The scan reports the selected branch commit time in `updatedAt`.
 If the installation already records that commit, the scan does not need to download it.
 When version ordering does not determine an update and the commit differs, the scan compares the original installation digest with the market package.

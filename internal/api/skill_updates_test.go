@@ -473,6 +473,7 @@ func TestSkillUpdatesDefaultBranchCanAdvanceBeyondPublishedVersion(t *testing.T)
 		t.Fatalf("a delayed release hid the newer branch commit: %+v", plan)
 	}
 	f.mu.Lock()
+	f.branchCommit = strings.Repeat("e", 40)
 	f.branchTime = f.branchTime.Add(48 * time.Hour)
 	f.branchHistory = [][]string{{f.branchCommit, "commit-1.0.0"}}
 	f.mu.Unlock()
