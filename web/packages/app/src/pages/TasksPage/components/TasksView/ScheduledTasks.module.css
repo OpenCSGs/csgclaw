@@ -168,6 +168,14 @@
   white-space: nowrap;
 }
 
+.scheduledTaskValidity {
+  grid-column: 1 / -1;
+}
+
+.scheduledTaskValidity dd {
+  white-space: normal;
+}
+
 .scheduledTaskPrompt {
   min-height: 92px;
   padding: 12px;
@@ -228,7 +236,6 @@
   min-width: 0;
 }
 
-/* 「查看记录」是记录行上的次要动作，别用任务 id 那种主色下划线样式 */
 .scheduledTaskRunRow .scheduledTaskRunHistory {
   padding: 2px 8px;
   border: 1px solid var(--line);

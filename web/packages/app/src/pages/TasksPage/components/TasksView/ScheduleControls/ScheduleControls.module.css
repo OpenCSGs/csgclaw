@@ -385,10 +385,14 @@
   text-align: center;
 }
 
-.calendarGrid {
+.calendarGrid,
+.calendarWeek {
   display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 2px;
+}
+
+.calendarWeek {
+  grid-template-columns: repeat(7, minmax(0, 1fr));
 }
 
 .calendarDay {

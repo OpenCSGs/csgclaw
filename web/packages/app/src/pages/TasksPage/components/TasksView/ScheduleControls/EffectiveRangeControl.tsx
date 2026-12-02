@@ -115,12 +115,14 @@ export function EffectiveRangeControl({ start, end, invalid, t, onChange }: Effe
           <p className={styles.flyoutHint}>{t("scheduledTaskEffectiveRangeHint")}</p>
           <CalendarMonth value={pendingStart} rangeEnd={pendingEnd} t={t} onSelect={pick} />
         </div>
-        {pendingStart && !pendingEnd ? (
-          <p className={styles.expiryPending}>
-            <ChevronDown size={12} aria-hidden="true" />
-            {t("scheduledTaskEffectivePickEnd", { date: displayDate(pendingStart) })}
-          </p>
-        ) : null}
+        <div role="status">
+          {pendingStart && !pendingEnd ? (
+            <p className={styles.expiryPending}>
+              <ChevronDown size={14} aria-hidden="true" />
+              {t("scheduledTaskEffectivePickEnd", { date: displayDate(pendingStart) })}
+            </p>
+          ) : null}
+        </div>
       </PopoverContent>
     </PopoverRoot>
   );

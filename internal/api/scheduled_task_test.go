@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -365,6 +366,7 @@ func TestScheduledTaskContextListsRealExecutorsWithoutCredentials(t *testing.T) 
 	}
 	var got struct {
 		Now         time.Time `json:"now"`
+		TimeZone    string    `json:"time_zone"`
 		Recurrences []string  `json:"recurrences"`
 		Agents      []struct {
 			ID   string `json:"id"`
@@ -375,7 +377,8 @@ func TestScheduledTaskContextListsRealExecutorsWithoutCredentials(t *testing.T) 
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.Now.IsZero() || len(got.Recurrences) != 4 || len(got.Agents) != 1 || got.Agents[0].ID != "agent-manager" || got.Agents[0].Role != "manager" {
+	wantRecurrences := []string{"interval", "once", "daily", "weekly", "biweekly", "monthly", "yearly"}
+	if got.Now.IsZero() || got.TimeZone == "" || !slices.Equal(got.Recurrences, wantRecurrences) || len(got.Agents) != 1 || got.Agents[0].ID != "agent-manager" || got.Agents[0].Role != "manager" {
 		t.Fatalf("context=%+v", got)
 	}
 	if strings.Contains(rec.Body.String(), "test-secret") || strings.Contains(rec.Body.String(), "private-model") {

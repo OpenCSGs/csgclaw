@@ -797,6 +797,8 @@
 
 .generatedTaskMeta {
   align-self: start;
+  display: grid;
+  gap: var(--space-3);
 }
 
 @media (max-width: 980px) {

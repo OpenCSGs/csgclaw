@@ -33,6 +33,7 @@ import {
   type TaskActiveWorker,
 } from "@/models/taskBoard";
 import { classNames } from "@/shared/lib/classNames";
+import { writeTextToClipboard } from "@/shared/lib/clipboard";
 import taskDetailsStyles from "./TaskDetails.module.css";
 
 function RoomTaskSummary({ task, t }: { task: WorkspaceTask; t: TranslateFn }) {
@@ -75,6 +76,7 @@ type GeneratedTaskDetailDialogProps = GeneratedTaskDetailBodyProps & {
   onCloseAutoFocus?: (event: Event) => void;
   runID?: string;
   runError?: string;
+  conversationUnavailable?: string;
   onClose?: () => void;
   open: boolean;
 };
@@ -168,17 +170,20 @@ export function GeneratedTaskDetailDialog({
   onCloseAutoFocus,
   runID,
   runError,
+  conversationUnavailable,
   t,
   task,
   ...props
 }: GeneratedTaskDetailDialogProps) {
+  const detailID = task?.id || runID;
   return (
     <DialogRoot open={open} onOpenChange={(nextOpen) => (!nextOpen ? onClose?.() : undefined)}>
       <DialogContent className={taskDetailsStyles.generatedTaskDialog} scrollBody onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
           <div>
             <DialogTitle>{t("generatedTaskDetailTitle")}</DialogTitle>
-            <DialogDescription>{task?.id || runID}</DialogDescription>
+            <DialogDescription>{detailID}</DialogDescription>
+            {detailID ? <RunIDCopy key={detailID} id={detailID} t={t} /> : null}
           </div>
           <DialogCloseButton label={t("close")} size="sm" variant="tertiaryGray" iconOnly />
         </DialogHeader>
@@ -186,15 +191,38 @@ export function GeneratedTaskDetailDialog({
           {runError && <InlineError>{runError}</InlineError>}
           {(task || !runError) && <GeneratedTaskDetailBody t={t} task={task} {...props} />}
         </DialogBody>
-        {onOpenConversation && (
+        {conversationUnavailable || onOpenConversation ? (
           <DialogFooter>
-            <Button variant="secondaryGray" onClick={onOpenConversation}>
-              {t("taskOpenConversation")}
-            </Button>
+            {onOpenConversation ? (
+              <Button variant="secondaryGray" onClick={onOpenConversation}>
+                {t("scheduledTaskViewConversation")}
+              </Button>
+            ) : (
+              <p className={taskDetailsStyles.taskActivityEmpty}>{conversationUnavailable}</p>
+            )}
           </DialogFooter>
-        )}
+        ) : null}
       </DialogContent>
     </DialogRoot>
+  );
+}
+
+function RunIDCopy({ id, t }: { id: string; t: TranslateFn }) {
+  const [message, setMessage] = useState("");
+  return (
+    <>
+      <Button
+        variant="tertiaryGray"
+        size="sm"
+        onClick={async () => {
+          const copied = await writeTextToClipboard(id);
+          setMessage(t(copied ? "copiedToClipboard" : "copyTextFailed"));
+        }}
+      >
+        {t("scheduledTaskCopyRunID")}
+      </Button>
+      <span role="status">{message}</span>
+    </>
   );
 }
 

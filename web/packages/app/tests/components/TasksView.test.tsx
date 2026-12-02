@@ -4,6 +4,7 @@ import type { SetStateAction } from "react";
 import { vi } from "vitest";
 import { createTranslator } from "@/shared/i18n";
 import { TasksView } from "@/pages/TasksPage/components";
+import { CalendarMonth } from "@/pages/TasksPage/components/TasksView/ScheduleControls/CalendarMonth";
 import { ScheduledTaskFormFields } from "@/pages/TasksPage/components/TasksView/ScheduledTaskFormFields";
 import { TaskCreateDialog } from "@/pages/TasksPage/components/TasksView/TaskCreateDialog";
 import type { ScheduledTaskFormDraft, TaskCreateDraft } from "@/pages/TasksPage/components/TasksView/taskDialogTypes";
@@ -46,6 +47,8 @@ const labels: Record<string, string> = {
   taskOpenExecutionRoom: "Open execution room",
   taskOpenExecutionRoomShort: "Room",
   taskOpenConversation: "View history",
+  scheduledTaskRunDetails: "View details",
+  scheduledTaskViewConversation: "View conversation",
   taskConversationUnavailable: "Cannot open history. The execution conversation was deleted or is unavailable.",
   taskResultLabel: "Result",
   taskParentDetailTitle: "Task detail",
@@ -1029,16 +1032,17 @@ describe("TasksView", () => {
     expect(screen.queryByText("Generated report")).not.toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Latest run result" }).parentElement).toHaveTextContent("Build passed");
 
-    fireEvent.click(screen.getByRole("button", { name: generatedTask.id }));
+    fireEvent.click(screen.getAllByRole("button", { name: "View details" })[0]);
     expect(screen.queryByRole("dialog", { name: "Generated report" })).not.toBeInTheDocument();
     const detail = within(screen.getByRole("dialog", { name: "Generated task detail" }));
     expect(detail.getByRole("heading", { name: "Result" }).parentElement).toHaveTextContent("Build passed");
     expect(screen.getByText("Generated task body")).toBeInTheDocument();
-    fireEvent.click(detail.getByRole("button", { name: "View history" }));
+    expect(detail.getByRole("button", { name: t("scheduledTaskCopyRunID") })).toBeInTheDocument();
+    fireEvent.click(detail.getByRole("button", { name: "View conversation" }));
     expect(onOpenConversation).toHaveBeenLastCalledWith("room-latest");
 
-    const olderRun = screen.getByRole("button", { name: "task-scheduled-run-1" }).parentElement!;
-    fireEvent.click(within(olderRun).getByRole("button", { name: "History" }));
+    const olderRun = screen.getAllByRole("button", { name: "View details" })[1].parentElement!;
+    fireEvent.click(within(olderRun).getByRole("button", { name: "View conversation" }));
     expect(onOpenConversation).toHaveBeenLastCalledWith("room-older");
   });
 
@@ -1051,10 +1055,10 @@ describe("TasksView", () => {
         t={t}
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Details" }));
+    fireEvent.click(screen.getByRole("button", { name: "View details" }));
     const dialog = within(screen.getByRole("dialog", { name: "Generated task detail" }));
     expect(dialog.getByText("Executor offline")).toBeInTheDocument();
-    expect(dialog.queryByRole("button", { name: "View history" })).not.toBeInTheDocument();
+    expect(dialog.queryByRole("button", { name: "View conversation" })).not.toBeInTheDocument();
   });
 
   it("warns instead of navigating when a scheduled run room no longer exists", () => {
@@ -1082,13 +1086,45 @@ describe("TasksView", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "task-scheduled-run-1" }));
-    fireEvent.click(screen.getByRole("button", { name: "View history" }));
-
+    expect(screen.queryByRole("button", { name: "View conversation" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "View details" }));
+    const detail = within(screen.getByRole("dialog", { name: "Generated task detail" }));
+    expect(detail.queryByRole("button", { name: "View conversation" })).not.toBeInTheDocument();
+    expect(detail.getByText(t("scheduledTaskRunConversationUnavailable"))).toBeInTheDocument();
     expect(onOpenConversation).not.toHaveBeenCalled();
-    expect(
-      screen.getByText("Cannot open history. The execution conversation was deleted or is unavailable."),
-    ).toBeInTheDocument();
+  });
+
+  it("walks across a calendar month with one keyboard tab stop", async () => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn();
+    render(<CalendarMonth value="2026-12-31" onSelect={onSelect} t={t} />);
+
+    const selected = screen.getByRole("gridcell", { name: "2026-12-31" });
+    expect(selected.tabIndex).toBe(0);
+    expect(screen.getAllByRole("gridcell").filter((cell) => cell.tabIndex === 0)).toHaveLength(1);
+    selected.focus();
+    await user.keyboard("{ArrowRight}");
+    await waitFor(() => expect(screen.getByRole("gridcell", { name: "2027-01-01" })).toHaveFocus());
+    await user.keyboard("{End}");
+    expect(screen.getByRole("gridcell", { name: "2027-01-03" })).toHaveFocus();
+    await user.keyboard("{Home}");
+    await waitFor(() => expect(screen.getByRole("gridcell", { name: "2026-12-28" })).toHaveFocus());
+    await user.keyboard("{Enter}");
+    expect(onSelect).toHaveBeenCalledWith("2026-12-28");
+  });
+
+  it("shows an unavailable receipt without silently selecting another schedule", () => {
+    render(
+      <TasksView
+        activeView="scheduled"
+        scheduledTasks={[scheduledTask()]}
+        selectedScheduledTaskID="missing"
+        scheduledTaskLinkID="missing"
+        t={t}
+      />,
+    );
+    expect(screen.getByText(t("scheduledTaskLinkMissing"))).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Morning report" })).not.toBeInTheDocument();
   });
 
   it("hides the generated task detail area when there are no run records", () => {
@@ -1120,7 +1156,7 @@ describe("TasksView", () => {
     rerender(<TasksView {...props} scheduledTaskRuns={[scheduledTaskRun()]} />);
     expect(screen.queryByRole("dialog", { name: "Generated task detail" })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: firstTask.id }));
+    fireEvent.click(screen.getByRole("button", { name: "View details" }));
     const refreshedRuns = [scheduledTaskRun({ id: "scheduled-run-2", task_id: secondTask.id }), scheduledTaskRun()];
     rerender(<TasksView {...props} scheduledTaskRuns={refreshedRuns} />);
     expect(
@@ -1130,7 +1166,7 @@ describe("TasksView", () => {
       within(screen.getByRole("dialog", { name: "Generated task detail" })).getByRole("button", { name: "Close" }),
     );
 
-    fireEvent.click(screen.getByRole("button", { name: secondTask.id }));
+    fireEvent.click(screen.getAllByRole("button", { name: "View details" })[0]);
     expect(
       within(screen.getByRole("dialog", { name: "Generated task detail" })).getByText(secondTask.title),
     ).toBeInTheDocument();

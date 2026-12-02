@@ -64,6 +64,7 @@ func (c cmd) Run(ctx context.Context, run *command.Context, args []string, globa
 	recurrence := fs.String("recurrence", "once", "once, interval, daily, weekly, biweekly, monthly, or yearly")
 	detail := fs.String("schedule-detail", "", "complete recurrence details as a JSON object (replaces existing details)")
 	firstRun := fs.String("first-run-at", "", "first/next run in RFC3339 with an explicit UTC offset")
+	starts := fs.String("starts-at", "", "optional validity start in RFC3339; pass an empty value on update to clear it")
 	expires := fs.String("expires-at", "", "optional expiration in RFC3339; pass an empty value on update to clear it")
 	enabled := fs.Bool("enabled", true, "enable the schedule")
 	if err := fs.Parse(args[1:]); err != nil {
@@ -90,10 +91,10 @@ func (c cmd) Run(ctx context.Context, run *command.Context, args []string, globa
 	if action == "create" || visited["enabled"] {
 		payload["enabled"] = *enabled
 	}
-	for key, value := range map[string]string{"first-run-at": *firstRun, "expires-at": *expires} {
+	for key, value := range map[string]string{"first-run-at": *firstRun, "starts-at": *starts, "expires-at": *expires} {
 		if value == "" && (action != "create" || key != "first-run-at") {
-			if action == "update" && key == "expires-at" && visited[key] {
-				payload["expires_at"] = nil
+			if action == "update" && key != "first-run-at" && visited[key] {
+				payload[strings.ReplaceAll(key, "-", "_")] = nil
 			}
 			continue
 		}
@@ -126,5 +127,8 @@ func (c cmd) Run(ctx context.Context, run *command.Context, args []string, globa
 	if err := run.APIClient(globals).DoJSON(ctx, method, path, payload, &item); err != nil {
 		return err
 	}
-	return command.WriteJSON(run.Stdout, item)
+	return command.WriteJSON(run.Stdout, struct {
+		apitypes.ScheduledTask
+		DetailURL string `json:"detail_url"`
+	}{item, "#/scheduled-tasks?task=" + url.QueryEscape(item.ID)})
 }
