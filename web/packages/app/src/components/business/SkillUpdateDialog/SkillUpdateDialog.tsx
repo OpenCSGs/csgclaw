@@ -4,7 +4,13 @@ import { ArrowRight, RefreshCw } from "lucide-react";
 import { applySkillUpdates, previewSkillUpdate } from "@/api/skills";
 import { skillVersionLabel } from "@/models/skillLibrary";
 import { skillUpdateErrorKey } from "@/models/skillUpdates";
-import type { SkillUpdateInfo, SkillUpdateResult, SkillUpdateStrategy, SkillUpdateTarget } from "@/models/skillUpdates";
+import type {
+  SkillUpdateInfo,
+  SkillUpdateMode,
+  SkillUpdateResult,
+  SkillUpdateStrategy,
+  SkillUpdateTarget,
+} from "@/models/skillUpdates";
 import { skillUpdatesQueryKey } from "@/hooks/workspace/useSkillUpdates";
 import { workspaceQueryKeys } from "@/hooks/workspace/workspaceQueries";
 import {
@@ -24,26 +30,31 @@ import styles from "./SkillUpdateDialog.module.css";
 
 export function SkillUpdateDialog({
   names,
+  mode = "update",
   t,
   onClose,
   locale = "zh",
 }: {
   names: string[];
+  mode?: SkillUpdateMode;
   t: TranslateFn;
   onClose: (updated: boolean) => void;
   locale?: string;
 }) {
   const client = useQueryClient();
+  const switchToRelease = mode === "switch-release";
   const [strategy, setStrategy] = useState<SkillUpdateStrategy>("update");
   const [busy, setBusy] = useState(false);
   const [results, setResults] = useState<SkillUpdateResult[]>([]);
   const [failure, setFailure] = useState("");
   const preview = useQuery({
-    queryKey: ["skill-update-preview", ...names],
+    queryKey: ["skill-update-preview", mode, ...names],
     queryFn: async () => {
       const items: SkillUpdateInfo[] = [];
       for (let offset = 0; offset < names.length; offset += 4) {
-        items.push(...(await Promise.all(names.slice(offset, offset + 4).map(previewSkillUpdate))));
+        items.push(
+          ...(await Promise.all(names.slice(offset, offset + 4).map((name) => previewSkillUpdate(name, mode)))),
+        );
       }
       return items;
     },
@@ -72,7 +83,7 @@ export function SkillUpdateDialog({
     setBusy(true);
     setFailure("");
     try {
-      const response = await applySkillUpdates(updates, strategy);
+      const response = await applySkillUpdates(updates, switchToRelease ? "switch-release" : strategy);
       setResults(response.results);
       if (response.results.length === 0) setFailure(t("skillUpdatesFailed"));
       await Promise.all([
@@ -115,9 +126,21 @@ export function SkillUpdateDialog({
         <DialogHeader>
           <div>
             <DialogTitle>
-              {ready ? t("skillUpdatesConfirmTitle", { count: updates.length }) : t("skillUpdatesPreviewTitle")}
+              {ready
+                ? t(switchToRelease ? "skillUpdatesSwitchRelease" : "skillUpdatesConfirmTitle", {
+                    count: updates.length,
+                  })
+                : t("skillUpdatesPreviewTitle")}
             </DialogTitle>
-            <DialogDescription>{t(ready ? "skillUpdatesNoOverwrite" : "skillUpdatesPublishHint")}</DialogDescription>
+            <DialogDescription>
+              {t(
+                ready
+                  ? switchToRelease
+                    ? "skillUpdatesSwitchReleaseHint"
+                    : "skillUpdatesNoOverwrite"
+                  : "skillUpdatesPublishHint",
+              )}
+            </DialogDescription>
           </div>
           <DialogCloseButton label={t("close")} disabled={busy} size="sm" variant="tertiaryGray" />
         </DialogHeader>
@@ -155,12 +178,18 @@ export function SkillUpdateDialog({
               ))}
               {item.targets.length === 0 ? (
                 <p className={styles.hint} role="status">
-                  {t(item.commit ? "skillUpdatesNoNewerRelease" : "skillUpdatesNoRelease")}
+                  {t(
+                    item.commit
+                      ? switchToRelease
+                        ? "skillUpdatesNoSwitchTargets"
+                        : "skillUpdatesNoNewerRelease"
+                      : "skillUpdatesNoRelease",
+                  )}
                 </p>
               ) : null}
             </section>
           ))}
-          {ready && !completed && results.length === 0 ? (
+          {ready && !switchToRelease && !completed && results.length === 0 ? (
             <fieldset className={styles.choices} disabled={busy}>
               <legend>{t("skillUpdatesQuestion")}</legend>
               {(["update", "keep-local"] as const).map((choice) => (
@@ -221,7 +250,13 @@ export function SkillUpdateDialog({
               disabled={preview.isFetching || results.length > 0}
               onClick={() => void apply()}
             >
-              {t(strategy === "keep-local" ? "skillUpdatesConfirmKeep" : "skillUpdatesConfirmUpdate")}
+              {t(
+                switchToRelease
+                  ? "skillUpdatesConfirmSwitchRelease"
+                  : strategy === "keep-local"
+                    ? "skillUpdatesConfirmKeep"
+                    : "skillUpdatesConfirmUpdate",
+              )}
             </Button>
           ) : null}
         </DialogFooter>

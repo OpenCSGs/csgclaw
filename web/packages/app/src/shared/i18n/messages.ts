@@ -635,6 +635,10 @@ export const messages = {
     skillUpdatesCheckFailed: "部分技能检查失败，请重试。已有内容不受影响。",
     skillUpdatesConfirmTitle: "确认 {count} 个技能的更新",
     skillUpdatesPreviewTitle: "检查技能更新",
+    skillUpdatesSwitchRelease: "切换到已发布版本",
+    skillUpdatesSwitchReleaseHint: "切换会用发布版本替换列出的无版本副本。请先核对文件差异，确认后会覆盖本地修改。",
+    skillUpdatesConfirmSwitchRelease: "确认切换并覆盖",
+    skillUpdatesNoSwitchTargets: "没有可切换到发布版本的无版本副本。",
     skillUpdatesPublishHint: "技能在 CSGHub 发布更高版本后，CSGClaw 才会提示更新。",
     skillUpdatesNoOverwrite: "核对版本和变更后，点击确认即可更新。确认前不会覆盖本地文件。",
     skillUpdatesPreparing: "正在读取版本说明和文件差异…",
@@ -4437,6 +4441,11 @@ export const messages = {
     skillUpdatesCheckFailed: "Some skills could not be checked. Please retry. Local files are unchanged.",
     skillUpdatesConfirmTitle: "Review updates for {count} skills",
     skillUpdatesPreviewTitle: "Check for skill updates",
+    skillUpdatesSwitchRelease: "Switch to published version",
+    skillUpdatesSwitchReleaseHint:
+      "The published version will replace the listed unversioned copies and overwrite local edits. Review the file differences before confirming.",
+    skillUpdatesConfirmSwitchRelease: "Switch and overwrite",
+    skillUpdatesNoSwitchTargets: "No unversioned copies are eligible to switch.",
     skillUpdatesPublishHint: "CSGClaw offers updates after a newer version is published on CSGHub.",
     skillUpdatesNoOverwrite:
       "Review the versions and changes, then confirm to update. Local files stay untouched until you confirm.",

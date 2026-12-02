@@ -20,6 +20,13 @@ import (
 
 type Connection struct{ API, Site, Token string }
 
+type CheckOptions struct {
+	Preview         bool
+	SwitchToRelease bool
+}
+
+const SwitchReleaseStrategy = "switch-release"
+
 type Target struct {
 	ID      string              `json:"id"`
 	Name    string              `json:"name"`
@@ -31,20 +38,21 @@ type Target struct {
 }
 
 type Info struct {
-	Name          string    `json:"name"`
-	Available     bool      `json:"available"`
-	Skipped       bool      `json:"skipped,omitempty"`
-	LocalVersion  string    `json:"localVersion"`
-	LatestVersion string    `json:"latestVersion"`
-	Commit        string    `json:"commit"`
-	Changelog     string    `json:"changelog,omitempty"`
-	PublishedAt   time.Time `json:"publishedAt"`
-	CheckedAt     time.Time `json:"checkedAt"`
-	SourceURL     string    `json:"sourceUrl"`
-	Targets       []Target  `json:"targets"`
-	State         string    `json:"state"`
-	Error         string    `json:"error,omitempty"`
-	RemotePath    string    `json:"remotePath"`
+	Name               string    `json:"name"`
+	Available          bool      `json:"available"`
+	CanSwitchToRelease bool      `json:"canSwitchToRelease,omitempty"`
+	Skipped            bool      `json:"skipped,omitempty"`
+	LocalVersion       string    `json:"localVersion"`
+	LatestVersion      string    `json:"latestVersion"`
+	Commit             string    `json:"commit"`
+	Changelog          string    `json:"changelog,omitempty"`
+	PublishedAt        time.Time `json:"publishedAt"`
+	CheckedAt          time.Time `json:"checkedAt"`
+	SourceURL          string    `json:"sourceUrl"`
+	Targets            []Target  `json:"targets"`
+	State              string    `json:"state"`
+	Error              string    `json:"error,omitempty"`
+	RemotePath         string    `json:"remotePath"`
 	// Retain every installation for confirmation checks and applying a pinned release.
 	allTargets []Target
 }
@@ -91,7 +99,7 @@ func SourcePath(record installstate.Record, site string) (string, error) {
 	return path, err
 }
 
-func Check(ctx context.Context, conn Connection, name string, targets []Target, preview bool) (Info, error) {
+func Check(ctx context.Context, conn Connection, name string, targets []Target, options CheckOptions) (Info, error) {
 	info := Info{Name: name, CheckedAt: time.Now().UTC(), Targets: []Target{}}
 	if len(targets) == 0 {
 		return info, errors.New("skill_update_source_unavailable")
@@ -128,16 +136,20 @@ func Check(ctx context.Context, conn Connection, name string, targets []Target, 
 	info.LatestVersion, info.Commit, info.Changelog, info.PublishedAt = release.Version, release.Commit, release.Changelog, release.CreatedAt
 	info.Skipped = targets[0].Record.SkippedVersion == release.Version+"@"+release.Commit
 	for i := range targets {
-		targets[i].Version = installedReleaseVersion(targets[i].Record, releases)
-		if Newer(release.Version, targets[i].Version) {
-			info.Targets = append(info.Targets, targets[i])
+		target := &targets[i]
+		target.Version = installedReleaseVersion(target.Record, releases)
+		canSwitch := target.Version == "" && (target.Record.Ref != "" || target.Record.Commit != "") &&
+			semver.IsValid("v"+strings.TrimPrefix(release.Version, "v"))
+		info.CanSwitchToRelease = info.CanSwitchToRelease || canSwitch
+		if (options.SwitchToRelease && canSwitch) || (!options.SwitchToRelease && Newer(release.Version, target.Version)) {
+			info.Targets = append(info.Targets, *target)
 		}
 	}
 	info.allTargets = targets
 	info.LocalVersion = targets[0].Version
-	info.Available = len(info.Targets) > 0 && !info.Skipped
-	info.State = stateOf(targets)
-	if preview && len(info.Targets) > 0 {
+	info.Available = !options.SwitchToRelease && len(info.Targets) > 0 && !info.Skipped
+	info.State = stateOf(targets, options.SwitchToRelease)
+	if options.Preview && len(info.Targets) > 0 {
 		archive, err := remote.FetchAgenticHubSkillArchive(ctx, conn.API, conn.Token, path, release.Commit)
 		if err != nil {
 			return info, err
@@ -183,13 +195,16 @@ func Newer(latest, current string) bool {
 	return semver.IsValid(a) && semver.IsValid(b) && semver.Compare(a, b) > 0
 }
 
-func stateOf(targets []Target) string {
+func stateOf(targets []Target, switchToRelease bool) string {
 	type state struct{ ID, Root, Token, Version string }
 	items := make([]state, 0, len(targets))
 	for _, target := range targets {
 		items = append(items, state{target.ID, target.Root, target.State, target.Version})
 	}
-	data, _ := json.Marshal(items)
+	data, _ := json.Marshal(struct {
+		Copies          []state
+		SwitchToRelease bool
+	}{items, switchToRelease})
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
 }
@@ -200,7 +215,7 @@ func Apply(ctx context.Context, conn Connection, decision Decision, info Info, w
 	if decision.State == "" || decision.State != info.State {
 		return nil, installstate.ErrInstallationChanged
 	}
-	if decision.Strategy != "update" && decision.Strategy != "keep-local" {
+	if decision.Strategy != "update" && decision.Strategy != "keep-local" && decision.Strategy != SwitchReleaseStrategy {
 		return nil, fmt.Errorf("invalid skill update strategy")
 	}
 	releases, err := remote.GetAgenticHubSkillReleases(ctx, conn.API, conn.Token, info.RemotePath)
@@ -211,11 +226,18 @@ func Apply(ctx context.Context, conn Connection, decision Decision, info Info, w
 	if err != nil {
 		return nil, err
 	}
-	// Re-evaluate against the reviewed release, since the Hub may have published a later one.
-	eligible := make([]Target, 0, len(info.Targets))
-	for _, target := range info.allTargets {
-		if Newer(release.Version, target.Version) {
-			eligible = append(eligible, target)
+	eligible := info.Targets
+	if decision.Strategy == SwitchReleaseStrategy {
+		if decision.Version != info.LatestVersion || decision.Commit != info.Commit {
+			return nil, errors.New("skill_release_changed")
+		}
+	} else {
+		// Re-evaluate against the reviewed release, since the Hub may have published a later one.
+		eligible = make([]Target, 0, len(info.Targets))
+		for _, target := range info.allTargets {
+			if Newer(release.Version, target.Version) {
+				eligible = append(eligible, target)
+			}
 		}
 	}
 	if len(eligible) == 0 {

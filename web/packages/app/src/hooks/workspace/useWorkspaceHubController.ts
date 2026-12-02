@@ -4,7 +4,7 @@ import { errorMessage as apiErrorMessage } from "@/api/client";
 import { deleteHubTemplateRequest, publishHubTemplateToCommunityRequest } from "@/api/hub";
 import { deleteSkillRequest, fetchSkills, installRemoteSkillRequest, uploadSkillArchive } from "@/api/skills";
 import { useSkillUpdatePrompt, useSkillUpdatesQuery } from "./useSkillUpdates";
-import type { SkillUpdateInfo } from "@/models/skillUpdates";
+import type { SkillUpdateInfo, SkillUpdateMode } from "@/models/skillUpdates";
 import { hasDifferentSkillOrigin } from "@/models/skillUpdates";
 import { hubTemplateFullName, isDeletableHubTemplate, isVisibleInHubTemplateList } from "@/models/hubWorkspace";
 import type { HubTemplate } from "@/models/hubWorkspace";
@@ -61,7 +61,8 @@ export function nextWorkspaceSkillAfterDelete(
 export type WorkspaceHubController = {
   hub: Omit<WorkspaceHubSelection, "detailPaneProps"> & {
     skillUpdateNames: string[];
-    requestSkillUpdates: (names: string[]) => Promise<boolean>;
+    skillUpdateMode: SkillUpdateMode;
+    requestSkillUpdates: (names: string[], mode?: SkillUpdateMode) => Promise<boolean>;
     finishSkillUpdates: (updated: boolean) => void;
     skillUpdates: SkillUpdateInfo[];
     deleteBusy: boolean;

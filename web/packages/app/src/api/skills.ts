@@ -2,7 +2,7 @@ import { del, get, request } from "@/api/client";
 import type { ApiError } from "@/api/client";
 import { SKILL_SOURCE_OFFICIAL } from "@/models/skillhub";
 import type { SkillFile, SkillSummary, SkillTree } from "@/models/skillhub";
-import type { SkillUpdateInfo, SkillUpdateResult, SkillUpdateStrategy } from "@/models/skillUpdates";
+import type { SkillUpdateInfo, SkillUpdateMode, SkillUpdateResult, SkillUpdateStrategy } from "@/models/skillUpdates";
 
 const SKILLS_PATH = "api/v1/skills";
 const REMOTE_SKILLS_PAGE_SIZE = 16;
@@ -165,8 +165,11 @@ export async function fetchSkillUpdates(): Promise<{ items: SkillUpdateInfo[]; c
   return { ...result, items: result.items.map(normalizeSkillUpdate) };
 }
 
-export async function previewSkillUpdate(name: string): Promise<SkillUpdateInfo> {
-  const result = await get<SkillUpdatePayload>(`${SKILLS_PATH}/${encodeURIComponent(name)}/update-check?preview=true`);
+export async function previewSkillUpdate(name: string, mode: SkillUpdateMode = "update"): Promise<SkillUpdateInfo> {
+  const switchQuery = mode === "switch-release" ? "&switch_release=true" : "";
+  const result = await get<SkillUpdatePayload>(
+    `${SKILLS_PATH}/${encodeURIComponent(name)}/update-check?preview=true${switchQuery}`,
+  );
   return normalizeSkillUpdate(result);
 }
 

@@ -219,7 +219,7 @@ func (f *skillUpdateFixture) preview(t *testing.T, name string) updates.Info {
 	if w.Code != 200 {
 		r := httptest.NewRequest("GET", "/", nil)
 		conn, _ := f.h.skillUpdateConnection(r)
-		_, err := f.h.checkSkillUpdate(r, conn, name, true)
+		_, err := f.h.checkSkillUpdate(r, conn, name, updates.CheckOptions{Preview: true})
 		t.Fatalf("preview %d: %s (%v)", w.Code, w.Body.String(), err)
 	}
 	var info updates.Info
@@ -382,6 +382,80 @@ func TestSkillUpdatesAllowFirstInstallWithoutPublishedRelease(t *testing.T) {
 	f.mu.Unlock()
 	if requests != 0 {
 		t.Fatalf("unpublished preview downloaded %d archives", requests)
+	}
+}
+
+func TestSkillUpdatesSwitchUnversionedInstallToFirstPublishedRelease(t *testing.T) {
+	f := newSkillUpdateFixture(t)
+	if err := local.Delete(f.root, "writer"); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	f.latest, f.unversioned = "", true
+	f.mu.Unlock()
+	w := f.request(t, "POST", "/api/v1/skills:install", map[string]any{"remote_path": "team/writer", "ref": "main"})
+	if w.Code != http.StatusCreated {
+		t.Fatalf("initial branch install: %d %s", w.Code, w.Body.String())
+	}
+	f.mu.Lock()
+	f.latest = "1.0.0"
+	f.mu.Unlock()
+
+	w = f.request(t, "GET", "/api/v1/skills/writer/update-check", nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("scan: %d %s", w.Code, w.Body.String())
+	}
+	var scan updates.Info
+	if err := json.Unmarshal(w.Body.Bytes(), &scan); err != nil {
+		t.Fatal(err)
+	}
+	if scan.Available || len(scan.Targets) != 0 || !scan.CanSwitchToRelease {
+		t.Fatalf("scan should offer a manual switch without suggesting an update: %+v", scan)
+	}
+
+	regularPlan := f.preview(t, "writer")
+	if len(regularPlan.Targets) != 0 {
+		t.Fatalf("ordinary preview included the unversioned copy: %+v", regularPlan)
+	}
+	if result := f.apply(t, decision(regularPlan, updates.SwitchReleaseStrategy)); len(result) != 1 || result[0].Error != "skill_installation_changed" {
+		t.Fatalf("ordinary confirmation authorized a switch: %+v", result)
+	}
+	w = f.request(t, "GET", "/api/v1/skills/writer/update-check?preview=true&switch_release=true", nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("switch preview: %d %s", w.Code, w.Body.String())
+	}
+	var plan updates.Info
+	if err := json.Unmarshal(w.Body.Bytes(), &plan); err != nil {
+		t.Fatal(err)
+	}
+	if plan.Available || plan.LatestVersion != "1.0.0" || len(plan.Targets) != 1 || plan.Targets[0].ID != "library" || len(plan.Targets[0].Changes) == 0 {
+		t.Fatalf("explicit preview should show only the unversioned copy and its changes: %+v", plan)
+	}
+	if result := f.apply(t, decision(plan, "update")); len(result) != 1 || result[0].Status != "failed" {
+		t.Fatalf("ordinary update unexpectedly replaced an unversioned copy: %+v", result)
+	}
+
+	f.mu.Lock()
+	f.latest = "1.1.0"
+	f.mu.Unlock()
+	if result := f.apply(t, decision(plan, updates.SwitchReleaseStrategy)); len(result) != 1 || result[0].Error != "skill_release_changed" {
+		t.Fatalf("changed release accepted a stale switch: %+v", result)
+	}
+	f.mu.Lock()
+	f.latest = "1.0.0"
+	f.mu.Unlock()
+	if result := f.apply(t, decision(plan, updates.SwitchReleaseStrategy)); len(result) != 1 || result[0].Status != "updated" || result[0].TargetID != "library" {
+		t.Fatalf("confirmed switch failed: %+v", result)
+	}
+	records, err := installstate.Read(f.root)
+	if err != nil || records["writer"].Version != "1.0.0" || records["writer"].Commit != "commit-1.0.0" {
+		t.Fatalf("published origin was not recorded: %+v (%v)", records["writer"], err)
+	}
+	f.mu.Lock()
+	f.latest = "1.1.0"
+	f.mu.Unlock()
+	if next := f.preview(t, "writer"); !next.Available || next.LocalVersion != "1.0.0" {
+		t.Fatalf("the next publish was not offered as a normal version update: %+v", next)
 	}
 }
 

@@ -190,6 +190,41 @@ it("describes the actual affected copies when the newer library is excluded", as
   expect(screen.getByRole("button", { name: t("skillUpdatesConfirmUpdate") })).toBeEnabled();
 });
 
+it("reviews and confirms a switch separately from regular updates", async () => {
+  const t = createTranslator("en");
+  const item = info("writer", "1.0.0");
+  item.available = false;
+  item.localVersion = "";
+  item.canSwitchToRelease = true;
+  item.targets = [{ ...item.targets[0], version: "" }];
+  const fetch = vi.fn(async (_input: string, init?: RequestInit) =>
+    init?.method === "POST"
+      ? Response.json({ results: [{ name: item.name, status: "updated" }] })
+      : Response.json(item),
+  );
+  vi.stubGlobal("fetch", fetch);
+  const { wrapper } = createQueryWrapper();
+  render(<SkillUpdateDialog names={[item.name]} mode="switch-release" t={t} onClose={vi.fn()} />, { wrapper });
+
+  const confirm = await screen.findByRole("button", { name: t("skillUpdatesConfirmSwitchRelease") });
+  expect(screen.getByText(t("skillUpdatesSwitchReleaseHint"))).toBeInTheDocument();
+  expect(screen.queryByRole("radio")).not.toBeInTheDocument();
+  expect(fetch.mock.calls[0][0]).toContain("preview=true&switch_release=true");
+  expect(fetch.mock.calls.some(([, options]) => options?.method === "POST")).toBe(false);
+  await userEvent.setup().click(confirm);
+  await screen.findByText(t("skillUpdatesDone"));
+  const submitted = fetch.mock.calls.find(([, options]) => options?.method === "POST");
+  expect(JSON.parse(String(submitted?.[1]?.body)).items).toEqual([
+    {
+      name: item.name,
+      version: item.latestVersion,
+      commit: item.commit,
+      state: item.state,
+      strategy: "switch-release",
+    },
+  ]);
+});
+
 it("explains a stale preview error returned by the API", async () => {
   const t = createTranslator("en");
   vi.stubGlobal(

@@ -176,9 +176,9 @@ export function SkillsSection() {
 
       <SkillDetailDialog
         update={detail?.variant === "installed" ? updates.find((item) => item.name === detail.skill.name) : undefined}
-        onRequestUpdate={(name) => {
+        onRequestUpdate={(name, mode) => {
           setDetail(null);
-          void hub?.requestSkillUpdates([name]);
+          void hub?.requestSkillUpdates([name], mode);
         }}
         target={
           detail?.variant === "installed"

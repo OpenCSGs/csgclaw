@@ -75,12 +75,12 @@ func (h *Handler) skillUpdateTargets(ctx context.Context, name, site string) ([]
 	return targets, nil
 }
 
-func (h *Handler) checkSkillUpdate(r *http.Request, conn updates.Connection, name string, preview bool) (updates.Info, error) {
+func (h *Handler) checkSkillUpdate(r *http.Request, conn updates.Connection, name string, options updates.CheckOptions) (updates.Info, error) {
 	targets, err := h.skillUpdateTargets(r.Context(), name, conn.Site)
 	if err != nil {
 		return updates.Info{Name: name}, err
 	}
-	return updates.Check(r.Context(), conn, name, targets, preview)
+	return updates.Check(r.Context(), conn, name, targets, options)
 }
 
 func (h *Handler) handleSkillUpdateCheck(w http.ResponseWriter, r *http.Request) {
@@ -89,7 +89,10 @@ func (h *Handler) handleSkillUpdateCheck(w http.ResponseWriter, r *http.Request)
 		writeRemoteSkillsHubError(w, err)
 		return
 	}
-	info, err := h.checkSkillUpdate(r, conn, pathValue(r, "name"), r.URL.Query().Get("preview") == "true")
+	preview := r.URL.Query().Get("preview") == "true"
+	info, err := h.checkSkillUpdate(r, conn, pathValue(r, "name"), updates.CheckOptions{
+		Preview: preview, SwitchToRelease: preview && r.URL.Query().Get("switch_release") == "true",
+	})
 	if err != nil {
 		writeSkillUpdateError(w, err)
 		return
@@ -131,7 +134,7 @@ func (h *Handler) handleSkillUpdates(w http.ResponseWriter, r *http.Request) {
 		go func() {
 			defer workers.Done()
 			for i := range jobs {
-				info, err := h.checkSkillUpdate(r, conn, names[i], false)
+				info, err := h.checkSkillUpdate(r, conn, names[i], updates.CheckOptions{})
 				if err != nil {
 					info = updates.Info{Name: names[i], Error: "skill_update_check_failed", Targets: []updates.Target{}}
 				}
@@ -160,7 +163,7 @@ func (h *Handler) handleSkillUpdatesApply(w http.ResponseWriter, r *http.Request
 	}
 	seen := map[string]bool{}
 	for _, item := range req.Items {
-		if item.Name == "" || seen[item.Name] || item.State == "" || item.Commit == "" || item.Version == "" || (item.Strategy != "update" && item.Strategy != "keep-local") {
+		if item.Name == "" || seen[item.Name] || item.State == "" || item.Commit == "" || item.Version == "" || (item.Strategy != "update" && item.Strategy != "keep-local" && item.Strategy != updates.SwitchReleaseStrategy) {
 			http.Error(w, "invalid skill update decision", http.StatusBadRequest)
 			return
 		}
@@ -173,7 +176,7 @@ func (h *Handler) handleSkillUpdatesApply(w http.ResponseWriter, r *http.Request
 	}
 	results := []updates.Result{}
 	for _, decision := range req.Items {
-		info, err := h.checkSkillUpdate(r, conn, decision.Name, false)
+		info, err := h.checkSkillUpdate(r, conn, decision.Name, updates.CheckOptions{SwitchToRelease: decision.Strategy == updates.SwitchReleaseStrategy})
 		if err == nil {
 			var applied []updates.Result
 			applied, err = updates.Apply(r.Context(), conn, decision, info, func(target updates.Target, apply func() error) error {
