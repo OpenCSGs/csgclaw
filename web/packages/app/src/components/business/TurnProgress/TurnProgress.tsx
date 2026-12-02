@@ -22,6 +22,14 @@ import type { IMMessage, TranslateFn } from "@/models/conversations";
 import styles from "./TurnProgress.module.css";
 import { ModelRetryHistory, ModelRetryStatus, TurnFailure } from "./ModelRequestFeedback";
 
+const PROCESS_ICON_SIZE = 16;
+const DISCLOSURE_ICON_SIZE = 14;
+
+function DisclosureIcon({ open }: { open: boolean }) {
+  const Icon = open ? ChevronDown : ChevronRight;
+  return <Icon className={styles.disclosureIcon} size={DISCLOSURE_ICON_SIZE} aria-hidden="true" />;
+}
+
 type ActionIconProps = {
   "aria-hidden"?: boolean | "true" | "false";
   className?: string;
@@ -241,7 +249,9 @@ export const TurnProgress = memo(function TurnProgress({
               data-scroll-anchor-toggle
               onClick={toggle}
             >
-              <Clock3 size={15} aria-hidden="true" />
+              <span className={styles.stepIcon} aria-hidden="true">
+                <Clock3 size={PROCESS_ICON_SIZE} />
+              </span>
               <span data-progress-shimmer={(running && (!open || groups.length === 0)) || undefined}>
                 {t(statusLabel)}
               </span>
@@ -261,7 +271,7 @@ export const TurnProgress = memo(function TurnProgress({
                   ) : null}
                 </span>
               ) : null}
-              {open ? <ChevronDown size={15} aria-hidden="true" /> : <ChevronRight size={15} aria-hidden="true" />}
+              <DisclosureIcon open={open} />
             </Button>
             {active && headerControls ? <div className={styles.headerControls}>{headerControls}</div> : null}
           </div>
@@ -394,11 +404,13 @@ function ReasoningGroup({
           aria-controls={open ? id : undefined}
           onClick={() => setOpen((current) => !current)}
         >
-          <Brain size={15} aria-hidden="true" />
+          <span className={styles.stepIcon} aria-hidden="true">
+            <Brain size={PROCESS_ICON_SIZE} />
+          </span>
           <span data-progress-shimmer={(streaming && running) || undefined}>
             {t(streaming ? "progressReasoningActive" : "progressReasoning")}
           </span>
-          {open ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
+          <DisclosureIcon open={open} />
         </Button>
         {open && streaming && !following ? (
           <Button
@@ -507,7 +519,7 @@ const ToolRow = memo(function ToolRow({
         }}
       >
         <span className={styles.stepIcon} aria-hidden="true">
-          <Icon size={15} />
+          <Icon size={PROCESS_ICON_SIZE} />
         </span>
         <span className={styles.stepSummary}>
           <span
@@ -521,12 +533,12 @@ const ToolRow = memo(function ToolRow({
               {summary}
             </span>
           ) : null}
+          <DisclosureIcon open={open} />
         </span>
         <span className={styles.stepMeta}>
           {status && !succeededProgressTool(toolStatus) ? <span className={styles.toolStatus}>{status}</span> : null}
           {duration ? <span className={styles.toolDuration}>{duration}</span> : null}
         </span>
-        {open ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
       </Button>
       {open ? (
         <div id={id} className={styles.toolDetails}>

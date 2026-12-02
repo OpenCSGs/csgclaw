@@ -78,8 +78,9 @@
 
 .heading > span {
   flex-wrap: wrap;
+  align-items: center;
   justify-content: flex-start;
-  gap: 6px;
+  gap: 4px 8px;
   white-space: normal;
 }
 
@@ -98,6 +99,20 @@
 
 .shell svg {
   flex-shrink: 0;
+}
+
+.disclosureIcon {
+  align-self: center;
+}
+
+.shell button[aria-expanded="false"]:not(:focus-visible) .disclosureIcon {
+  visibility: hidden;
+}
+
+@media (hover: hover) {
+  .shell button[aria-expanded="false"]:hover .disclosureIcon {
+    visibility: visible;
+  }
 }
 
 .elapsed {
@@ -156,7 +171,8 @@
 }
 
 .shell button.summaryToggle > :global(.btn-content) {
-  gap: 6px;
+  align-items: center;
+  gap: 8px;
   justify-content: flex-start;
 }
 
@@ -260,7 +276,8 @@
 
 .toolToggle > :global(.btn-content) {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
   width: 100%;
   min-width: 0;
   gap: 8px;
@@ -269,7 +286,7 @@
 
 .stepIcon {
   display: grid;
-  align-self: start;
+  flex: 0 0 auto;
   place-items: center;
   width: 24px;
   height: 24px;
