@@ -29,19 +29,21 @@ import (
 )
 
 type skillUpdateFixture struct {
-	h               *Handler
-	controller      *agent.Controller
-	root, agentRoot string
-	mu              sync.Mutex
-	latest          string
-	archiveRequests []string
-	broken          bool
-	unversioned     bool
-	defaultBranch   string
-	branchCommit    string
-	branchTime      time.Time
-	branchContent   string
-	branchHistory   [][]string
+	h                    *Handler
+	controller           *agent.Controller
+	root, agentRoot      string
+	mu                   sync.Mutex
+	latest               string
+	archiveRequests      []string
+	broken               bool
+	unversioned          bool
+	defaultBranch        string
+	branchCommit         string
+	branchTime           time.Time
+	branchContent        string
+	branchHistory        [][]string
+	branchHistoryTimeout bool
+	branchHistoryMissing bool
 }
 
 func newSkillUpdateFixture(t *testing.T) *skillUpdateFixture {
@@ -81,6 +83,14 @@ func newSkillUpdateFixture(t *testing.T) *skillUpdateFixture {
 				return
 			}
 			if r.URL.Path == prefix+"/commits" && r.URL.Query().Get("ref") == f.branchCommit {
+				if f.branchHistoryTimeout {
+					<-r.Context().Done()
+					return
+				}
+				if f.branchHistoryMissing {
+					http.NotFound(w, r)
+					return
+				}
 				page, err := strconv.Atoi(r.URL.Query().Get("page"))
 				if err != nil || page < 1 || page > len(f.branchHistory) {
 					http.Error(w, "unexpected history page", http.StatusBadRequest)
@@ -526,6 +536,68 @@ func TestSkillUpdatesBranchPreservesCurrentCopyWithLocalEdits(t *testing.T) {
 				t.Fatalf("current library copy with local changes was modified (%v)", err)
 			}
 		})
+	}
+}
+
+func TestSkillUpdatesHistoryTimeoutProtectsBranchInstallation(t *testing.T) {
+	f := newSkillUpdateFixture(t)
+	branchHead := strings.Repeat("e", 40)
+	installBranchWriter(t, f, branchHead)
+	f.mu.Lock()
+	f.branchHistoryTimeout = true
+	f.mu.Unlock()
+	_, before, err := installstate.Snapshot(f.root, "writer")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	plan := f.preview(t, "writer")
+	if !plan.Available || !plan.BranchHistoryUnknown || plan.Commit != "commit-1.1.0" || len(plan.Targets) != 1 || plan.Targets[0].ID == "library" {
+		t.Errorf("expected only the older published Agent copy to be offered: %+v", plan)
+	}
+	results := f.apply(t, decision(plan, "update"))
+	if len(results) != 1 || results[0].Status != "updated" || results[0].TargetID == "library" {
+		t.Errorf("published fallback replaced the wrong copies: %+v", results)
+	}
+	_, after, err := installstate.Snapshot(f.root, "writer")
+	if err != nil || before != after {
+		t.Fatalf("published fallback downgraded the branch library copy (%v)", err)
+	}
+}
+
+func TestSkillUpdatesHistoryRecoveryRequiresReviewOfNewScope(t *testing.T) {
+	f := newSkillUpdateFixture(t)
+	branchHead := strings.Repeat("f", 40)
+	installBranchWriter(t, f, branchHead)
+	f.mu.Lock()
+	f.branchHistoryMissing = true
+	f.mu.Unlock()
+	plan := f.preview(t, "writer")
+
+	f.mu.Lock()
+	f.branchHistoryMissing = false
+	f.branchHistory = [][]string{{branchHead, "commit-1.0.0"}}
+	f.mu.Unlock()
+	results := f.apply(t, decision(plan, "update"))
+	if len(results) != 1 || results[0].Error != "skill_installation_changed" {
+		t.Fatalf("recovered history changed the confirmation scope: %+v", results)
+	}
+}
+
+func installBranchWriter(t *testing.T, f *skillUpdateFixture, commit string) {
+	t.Helper()
+	f.mu.Lock()
+	f.defaultBranch, f.branchCommit, f.unversioned = "main", commit, true
+	f.mu.Unlock()
+	records, err := installstate.Read(f.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := records["writer"]
+	record.Version, record.Commit, record.Ref = "", commit, commit
+	_, err = local.InstallArchiveWithOptions(f.root, "writer.zip", publishedSkillArchive(t, "writer", commit, true), local.InstallArchiveOptions{Replace: true, Origin: record})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 

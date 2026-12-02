@@ -214,7 +214,8 @@ An unavailable source or failed check remains an error, rather than being repres
 External discoveries and custom local skills continue to be managed at their original source.
 The scan follows the default branch when it contains the published release commit and has advanced past it, or when there is no published release.
 The scan reuses completed ancestry checks for the same repository, branch HEAD, and release commit.
-If the ancestry lookup times out, the published release remains available and the scan retries the lookup next time.
+If the ancestry lookup times out, the published release remains available only for copies recorded as having been installed from a published release.
+The scan reports this limit in `branchHistoryUnknown` and retries the lookup next time.
 The scan reports the selected branch commit time in `updatedAt`.
 If the installation already records that commit, the scan does not need to download it.
 When version ordering does not determine an update and the commit differs, the scan compares the original installation digest with the market package.
@@ -233,6 +234,7 @@ The `keep-local` strategy leaves files untouched and ignores the reviewed commit
 When all eligible copies already match the market revision, the dialog offers a read-only comparison.
 Confirmation requires a successful preview, and opening the dialog does not apply an update.
 Changed local files, origins, or target membership invalidate the confirmation.
+A change in which copies are protected by the limited published fallback also requires a new preview.
 A moved default branch or a removed or rebound published release also invalidates the corresponding confirmation.
 Results identify every successful or failed target, so a partially completed batch is never presented as wholly successful.
 Downloads and archive validation complete before replacement, and failed replacement restores the previous directory.

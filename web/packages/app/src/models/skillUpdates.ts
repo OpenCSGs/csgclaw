@@ -28,6 +28,7 @@ export type SkillUpdateInfo = {
   sourceUrl: string;
   remotePath: string;
   branch?: string;
+  branchHistoryUnknown?: boolean;
   targets: SkillUpdateTarget[];
   state: string;
   error?: string;

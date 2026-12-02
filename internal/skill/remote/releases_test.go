@@ -78,10 +78,10 @@ func TestSkillUpdateTargetKeepsPublishedReleaseOnHistoryTimeout(t *testing.T) {
 	defer server.Close()
 
 	releases := publishedSkillForTest(release)
-	for _, want := range []string{release, head, head} {
+	for i, want := range []string{release, head, head} {
 		target, err := releases.UpdateTarget(context.Background(), server.URL, "token", "team/writer")
-		if err != nil || target.Commit != want {
-			t.Fatalf("target = %q, want %q (%v)", target.Commit, want, err)
+		if err != nil || target.Commit != want || target.BranchHistoryUnknown != (i == 0) {
+			t.Fatalf("target = %+v, want commit %q and unknown history %v (%v)", target, want, i == 0, err)
 		}
 	}
 	if got := historyCalls.Load(); got != 2 {

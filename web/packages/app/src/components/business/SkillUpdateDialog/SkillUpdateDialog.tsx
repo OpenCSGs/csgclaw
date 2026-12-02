@@ -54,7 +54,9 @@ export function SkillUpdateDialog({
   });
   const items = preview.data ?? [];
   const currentItems = new Set(items.filter(matchesMarketRevision));
-  const updateItems = items.filter((item) => !currentItems.has(item));
+  const updateItems = items.filter(
+    (item) => !currentItems.has(item) && (!item.branchHistoryUnknown || item.targets.length > 0),
+  );
   const ready =
     items.length === names.length &&
     updateItems.length > 0 &&
@@ -161,7 +163,12 @@ export function SkillUpdateDialog({
                   })}
                 </p>
               ) : null}
-              {currentItems.has(item) ? (
+              {item.branchHistoryUnknown ? (
+                <p className={styles.hint} role="status">
+                  {t("skillUpdatesBranchHistoryUnknown")}
+                </p>
+              ) : null}
+              {currentItems.has(item) && !item.branchHistoryUnknown ? (
                 <p className={styles.hint} role="status">
                   {t("skillUpdatesCurrent")}
                 </p>
@@ -192,7 +199,7 @@ export function SkillUpdateDialog({
                   {t("skillUpdatesNoTarget")}
                 </p>
               ) : null}
-              {item.commit && !item.branch && item.targets.length === 0 ? (
+              {item.commit && !item.branch && !item.branchHistoryUnknown && item.targets.length === 0 ? (
                 <p className={styles.hint}>{t("skillUpdatesNewerCopies")}</p>
               ) : null}
             </section>

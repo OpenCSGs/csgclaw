@@ -43,8 +43,9 @@ type SkillReleases struct {
 // Branch is set when the default branch is ahead of the published release.
 type SkillRevision struct {
 	SkillRelease
-	Branch    string
-	UpdatedAt time.Time
+	Branch               string
+	UpdatedAt            time.Time
+	BranchHistoryUnknown bool
 }
 
 func (r SkillReleases) UpdateTarget(ctx context.Context, baseURL, token, remotePath string) (SkillRevision, error) {
@@ -71,6 +72,7 @@ func (r SkillReleases) UpdateTarget(ctx context.Context, baseURL, token, remoteP
 	client := &http.Client{Timeout: agenticHubRequestTimeout}
 	err = getAgenticHubJSONWithAccessToken(ctx, client, endpoint, token, &response)
 	if errors.Is(err, errCatalogNotFound) && published {
+		target.BranchHistoryUnknown = true
 		return target, nil
 	}
 	if err != nil {
@@ -88,6 +90,7 @@ func (r SkillReleases) UpdateTarget(ctx context.Context, baseURL, token, remoteP
 		containsRelease, err := skillHistoryContains(historyCtx, client, baseURL, token, append(parts, "commits"), head.ID, release.Commit)
 		cancel()
 		if errors.Is(err, errCatalogNotFound) || (errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil) {
+			target.BranchHistoryUnknown = true
 			return target, nil
 		}
 		if err != nil || !containsRelease {

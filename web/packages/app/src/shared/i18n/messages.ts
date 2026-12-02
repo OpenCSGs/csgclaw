@@ -649,6 +649,8 @@ export const messages = {
     skillUpdatesNewerCopies: "本地副本的版本均较新，无需更新。",
     skillUpdatesCurrent: "本地副本无需更新。",
     skillUpdatesBranch: "市场默认分支 {branch}",
+    skillUpdatesBranchHistoryUnknown: "暂时无法确认分支历史，本次只更新从已发布版本安装的副本。",
+    skillUpdatesBranchCheckIncomplete: "部分技能的分支历史未能确认，可再次扫描。",
     skillUpdatesUpdatedAt: "市场更新于 {date}",
     skillUpdatesPublished: "发布于 {date}",
     skillUpdatesReleaseNotes: "版本说明",
@@ -4462,6 +4464,9 @@ export const messages = {
     skillUpdatesNewerCopies: "All local copies are newer than this release.",
     skillUpdatesCurrent: "Local copies are up to date.",
     skillUpdatesBranch: "Skill market default branch {branch}",
+    skillUpdatesBranchHistoryUnknown:
+      "Branch history is unavailable. This preview includes only copies installed from published releases.",
+    skillUpdatesBranchCheckIncomplete: "Could not check branch history for some skills. Scan again to retry.",
     skillUpdatesUpdatedAt: "Market content updated {date}",
     skillUpdatesPublished: "Published {date}",
     skillUpdatesReleaseNotes: "Release notes",

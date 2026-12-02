@@ -30,25 +30,28 @@ type Target struct {
 	Changes []local.FileChange  `json:"changes,omitempty"`
 	Root    string              `json:"-"`
 	Record  installstate.Record `json:"-"`
+
+	protected bool
 }
 
 type Info struct {
-	Name          string    `json:"name"`
-	Available     bool      `json:"available"`
-	Skipped       bool      `json:"skipped,omitempty"`
-	LocalVersion  string    `json:"localVersion"`
-	LatestVersion string    `json:"latestVersion"`
-	Commit        string    `json:"commit"`
-	Changelog     string    `json:"changelog,omitempty"`
-	PublishedAt   time.Time `json:"publishedAt"`
-	UpdatedAt     time.Time `json:"updatedAt,omitzero"`
-	CheckedAt     time.Time `json:"checkedAt"`
-	SourceURL     string    `json:"sourceUrl"`
-	Targets       []Target  `json:"targets"`
-	State         string    `json:"state"`
-	Error         string    `json:"error,omitempty"`
-	RemotePath    string    `json:"remotePath"`
-	Branch        string    `json:"branch,omitempty"`
+	Name                 string    `json:"name"`
+	Available            bool      `json:"available"`
+	Skipped              bool      `json:"skipped,omitempty"`
+	LocalVersion         string    `json:"localVersion"`
+	LatestVersion        string    `json:"latestVersion"`
+	Commit               string    `json:"commit"`
+	Changelog            string    `json:"changelog,omitempty"`
+	PublishedAt          time.Time `json:"publishedAt"`
+	UpdatedAt            time.Time `json:"updatedAt,omitzero"`
+	CheckedAt            time.Time `json:"checkedAt"`
+	SourceURL            string    `json:"sourceUrl"`
+	Targets              []Target  `json:"targets"`
+	State                string    `json:"state"`
+	Error                string    `json:"error,omitempty"`
+	RemotePath           string    `json:"remotePath"`
+	Branch               string    `json:"branch,omitempty"`
+	BranchHistoryUnknown bool      `json:"branchHistoryUnknown,omitempty"`
 	// Retain every installation for confirmation checks and applying a pinned revision.
 	allTargets []Target
 }
@@ -132,6 +135,7 @@ func Check(ctx context.Context, conn Connection, name string, targets []Target, 
 	}
 	info.LatestVersion, info.Commit, info.Changelog, info.PublishedAt = release.Version, release.Commit, release.Changelog, release.CreatedAt
 	info.Branch, info.UpdatedAt = release.Branch, release.UpdatedAt
+	info.BranchHistoryUnknown = release.BranchHistoryUnknown
 	info.Skipped = targets[0].Record.SkippedVersion == release.Version+"@"+release.Commit
 	var archive []byte
 	loadArchive := func() ([]byte, error) {
@@ -146,6 +150,17 @@ func Check(ctx context.Context, conn Connection, name string, targets []Target, 
 	selected := make([]Target, 0, len(targets))
 	for i := range targets {
 		target := &targets[i]
+		if info.BranchHistoryUnknown {
+			// The published fallback can only replace verified published installations.
+			commit := target.Record.Commit
+			if commit == "" {
+				commit = target.Record.Ref
+			}
+			if _, err := releases.Find(target.Record.Version, commit); err != nil {
+				target.protected = true
+				continue
+			}
+		}
 		if target.Version == "" {
 			if version, ok := releases.VersionForCommit(target.Record.Commit); ok {
 				target.Version = version
@@ -210,7 +225,7 @@ func Check(ctx context.Context, conn Connection, name string, targets []Target, 
 	}
 	if info.Branch == "" {
 		for _, target := range targets {
-			if !Newer(target.Version, release.Version) {
+			if !target.protected && !Newer(target.Version, release.Version) {
 				selected = append(selected, target)
 			}
 		}
@@ -255,10 +270,13 @@ func Newer(latest, current string) bool {
 }
 
 func stateOf(targets []Target) string {
-	type state struct{ ID, Root, Token string }
+	type state struct {
+		ID, Root, Token string
+		Protected       bool `json:",omitempty"`
+	}
 	items := make([]state, 0, len(targets))
 	for _, target := range targets {
-		items = append(items, state{target.ID, target.Root, target.State})
+		items = append(items, state{target.ID, target.Root, target.State, target.protected})
 	}
 	data, _ := json.Marshal(items)
 	sum := sha256.Sum256(data)
@@ -309,7 +327,7 @@ func Apply(ctx context.Context, conn Connection, decision Decision, info Info, w
 	results := make([]Result, 0, len(targets))
 	for _, target := range targets {
 		// For published releases, recheck against the pinned version if latest moved.
-		if Newer(target.Version, decision.Version) {
+		if target.protected || Newer(target.Version, decision.Version) {
 			continue
 		}
 		result := Result{Name: info.Name, TargetID: target.ID, TargetName: target.Name, Status: "updated"}

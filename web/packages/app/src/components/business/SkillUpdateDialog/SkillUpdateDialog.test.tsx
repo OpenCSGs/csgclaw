@@ -246,6 +246,33 @@ it("omits the update action for identical branch files and avoids a false zero w
   expect(screen.queryByRole("button", { name: t("skillUpdatesConfirmUpdate") })).not.toBeInTheDocument();
 });
 
+it("explains a limited published preview and skips protected copies in the batch", async () => {
+  const t = createTranslator("en");
+  const protectedSkill = { ...info("writer"), available: false, branchHistoryUnknown: true, targets: [] };
+  const availableSkill = info("research");
+  const fetch = vi.fn(async (input: string, init?: RequestInit) =>
+    init?.method === "POST"
+      ? Response.json({ results: [{ name: availableSkill.name, status: "updated" }] })
+      : Response.json(input.includes("research") ? availableSkill : protectedSkill),
+  );
+  vi.stubGlobal("fetch", fetch);
+  const { wrapper } = createQueryWrapper();
+  const first = render(<SkillUpdateDialog names={[protectedSkill.name]} t={t} onClose={vi.fn()} />, { wrapper });
+  await screen.findByText(t("skillUpdatesBranchHistoryUnknown"));
+  expect(screen.queryByText(t("skillUpdatesNewerCopies"))).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: t("skillUpdatesConfirmUpdate") })).not.toBeInTheDocument();
+  first.unmount();
+
+  render(<SkillUpdateDialog names={[protectedSkill.name, availableSkill.name]} t={t} onClose={vi.fn()} />, { wrapper });
+  await screen.findByText(t("skillUpdatesBranchHistoryUnknown"));
+  await userEvent.setup().click(screen.getByRole("button", { name: t("skillUpdatesConfirmUpdate") }));
+  await screen.findByText(t("skillUpdatesDone"));
+  const submitted = fetch.mock.calls.find(([, options]) => options?.method === "POST");
+  expect(JSON.parse(String(submitted?.[1]?.body)).items.map((item: { name: string }) => item.name)).toEqual([
+    availableSkill.name,
+  ]);
+});
+
 it("keeps an unknown installed version explicit when reviewing a published update", async () => {
   const t = createTranslator("zh");
   const plan = info("unversioned-skill");
