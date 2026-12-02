@@ -40,7 +40,7 @@ export function ModelPicker({
   const modelLabel = (model: string, showBadge = true) => (
     <ModelOptionLabel
       model={modelPickerLabel(t, providerID, model)}
-      title={modelPickerHint(t, providerID, model)}
+      title={modelPickerHint(t, providerID, model) ? "" : undefined}
       qualifier={showBadge && isRecommendedOpenCSGModel(provider, model) ? t("modelRecommended") : undefined}
       showAvatar={false}
     />
@@ -59,6 +59,7 @@ export function ModelPicker({
       options={modelIDsForPicker(provider, uniqueModels).map((model) => ({
         value: model,
         label: renderOptionLabel?.(model) ?? modelLabel(model),
+        tooltip: modelPickerHint(t, providerID, model),
         textValue: `${model} ${modelPickerLabel(t, providerID, model)}`,
       }))}
     />

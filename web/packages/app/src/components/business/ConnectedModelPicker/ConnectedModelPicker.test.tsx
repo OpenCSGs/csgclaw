@@ -1,5 +1,7 @@
-import { render, screen, within } from "@testing-library/react";
+import { render as renderUI, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { TooltipProvider } from "@/components/ui";
+import type { ReactElement } from "react";
 import { TaskModelPicker } from "@/components/business/TaskConfigurationToolbar/TaskModelPicker";
 import {
   modelProviderSelectOptionsFromCatalog,
@@ -9,6 +11,7 @@ import {
 import { createTranslator } from "@/shared/i18n";
 import { ConnectedModelPicker } from "./ConnectedModelPicker";
 const t = createTranslator("en");
+const render = (ui: ReactElement) => renderUI(ui, { wrapper: TooltipProvider });
 
 it.each(["task toolbar", "connected models"] as const)(
   "shows quota timing before a keyboard selection in %s",
@@ -167,7 +170,7 @@ it("puts recommended models first, then the Auto tiers, and keeps the current Op
   expect(options[5]).toHaveTextContent("Auto · Quality");
   expect(options[6]).toHaveTextContent("Use connection routing settings");
   expect(options[4]).not.toHaveTextContent(/Recommended|balances cost/);
-  expect(options[4].querySelector("[title]")).toHaveAttribute("title", "Balances cost and capability.");
+  expect(options[4]).toHaveAccessibleDescription("Balances cost and capability.");
   expect(options[0]).toHaveTextContent(/qwen3\.8-flash\s*\(Recommended\)/);
   expect(options[1]).toHaveTextContent(/deepseek-v4\.1-flash-1017\s*\(Recommended\)/);
   expect(options[2]).toHaveTextContent(/glm-5\.3-flash\s*\(Recommended\)/);

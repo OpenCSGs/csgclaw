@@ -1,4 +1,4 @@
-import { TextInput } from "csgclaw-ui";
+import { TextInput, Tooltip } from "csgclaw-ui";
 import type { ReactNode } from "react";
 import { useMemo, useState } from "react";
 import { Search } from "lucide-react";
@@ -56,12 +56,23 @@ export function ModelProviderModelList({
         <div className="model-provider-model-grid" role="list" aria-label={modelListLabel}>
           {visibleModels.map(({ index, model, label }) => {
             const qualifier = qualifierForModel?.(model);
+            const hint = hintForModel?.(model);
             return (
-              <div className="model-provider-model-card" role="listitem" key={`${model}-${index}`}>
+              <div
+                className={classNames("model-provider-model-card", styles["model-list-card"])}
+                role="listitem"
+                key={`${model}-${index}`}
+              >
                 <span className={styles["model-list-label"]}>
-                  <span className="model-provider-model-name" title={hintForModel?.(model) ?? model}>
-                    {label}
-                  </span>
+                  <Tooltip content={hint}>
+                    <span
+                      className={styles["model-list-name"]}
+                      title={hint ? undefined : model}
+                      tabIndex={hint ? 0 : undefined}
+                    >
+                      {label}
+                    </span>
+                  </Tooltip>
                   {qualifier ? <span className={styles["model-qualifier"]}>({qualifier})</span> : null}
                 </span>
                 {renderDetails?.(model)}

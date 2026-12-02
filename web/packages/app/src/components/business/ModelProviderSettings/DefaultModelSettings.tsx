@@ -80,6 +80,7 @@ export function DefaultModelSettings({ catalog, t }: { catalog: ModelProviderCat
             ? { provider_id: defaults?.model_provider_id, model_id: defaults?.model_id }
             : defaults?.[kind === "image" ? "image_generation" : "video_generation"];
         const value = ref?.provider_id && ref.model_id ? encode(ref.provider_id, ref.model_id) : "";
+        const selectedProvider = catalog?.providers.find((provider) => provider.id === ref?.provider_id);
         const options = (catalog?.providers ?? [])
           .filter((provider) => provider.status === "connected")
           .flatMap((provider) => {
@@ -95,13 +96,14 @@ export function DefaultModelSettings({ catalog, t }: { catalog: ModelProviderCat
             return models.map((model) => {
               const isAgent = kind === "agent";
               const label = isAgent ? modelPickerLabel(t, provider.id, model, provider.openCSGGateway) : model;
+              const tooltip = isAgent ? modelPickerHint(t, provider.id, model, provider.openCSGGateway) : undefined;
               return {
                 value: encode(provider.id, model),
                 label: (
                   <ModelOptionLabel
                     avatar={modelProviderAvatarPath(provider)}
                     model={label}
-                    title={isAgent ? modelPickerHint(t, provider.id, model, provider.openCSGGateway) : undefined}
+                    title={tooltip ? "" : undefined}
                     qualifier={
                       isAgent && isRecommendedOpenCSGModel(provider, model) ? t("modelRecommended") : undefined
                     }
@@ -109,9 +111,20 @@ export function DefaultModelSettings({ catalog, t }: { catalog: ModelProviderCat
                   />
                 ),
                 textValue: `${provider.display_name} / ${label}`,
+                tooltip,
               };
             });
           });
+        const savedModel = ref?.model_id;
+        const unavailableLabel =
+          value && savedModel && !options.some((option) => option.value === value)
+            ? t("modelDefaultUnavailable", {
+                model:
+                  kind === "agent"
+                    ? modelPickerLabel(t, ref?.provider_id ?? "", savedModel, selectedProvider?.openCSGGateway)
+                    : savedModel,
+              })
+            : undefined;
         return (
           <Field
             key={kind}
@@ -124,9 +137,14 @@ export function DefaultModelSettings({ catalog, t }: { catalog: ModelProviderCat
             }
           >
             <Select
-              value={options.some((option) => option.value === value) ? value : ""}
+              value={value}
+              selectedLabel={unavailableLabel ? <ModelOptionLabel model={unavailableLabel} /> : undefined}
               disabled={busy || !defaults}
-              options={[{ value: "", label: t("modelDefaultNone") }, ...options]}
+              options={[
+                { value: "", label: t("modelDefaultNone") },
+                ...(unavailableLabel ? [{ value, label: unavailableLabel, disabled: true }] : []),
+                ...options,
+              ]}
               triggerProps={{ "aria-label": t(labels[kind]) }}
               onValueChange={(value) => void choose(kind, value)}
             />

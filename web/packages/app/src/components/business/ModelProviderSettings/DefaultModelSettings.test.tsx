@@ -1,5 +1,7 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render as renderUI, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { TooltipProvider } from "@/components/ui";
+import type { ReactElement } from "react";
 import { fetchAgentProfileDefaults, updateAgentProfileDefaults } from "@/api/agents";
 import { normalizeModelProviderCatalog } from "@/models/modelProviders";
 import { createTranslator } from "@/shared/i18n";
@@ -7,6 +9,7 @@ import { DefaultModelSettings } from "./DefaultModelSettings";
 
 vi.mock("@/api/agents", () => ({ fetchAgentProfileDefaults: vi.fn(), updateAgentProfileDefaults: vi.fn() }));
 const t = createTranslator("zh");
+const render = (ui: ReactElement) => renderUI(ui, { wrapper: TooltipProvider });
 const defaults = {
   model_provider_id: "opencsg",
   model_id: "auto",
@@ -120,4 +123,20 @@ test("keeps the previous choice after a failed save", async () => {
   await user.click(screen.getByRole("option", { name: /chat/ }));
   await screen.findByRole("alert");
   expect(agent).toHaveTextContent("跟随连接路由");
+});
+
+test("keeps a saved Auto tier visible when the catalog no longer offers it", async () => {
+  const user = userEvent.setup();
+  vi.mocked(fetchAgentProfileDefaults).mockResolvedValue({ ...defaults, model_id: "auto:balanced" });
+  const save = vi.mocked(updateAgentProfileDefaults);
+  save.mockClear();
+  render(<DefaultModelSettings catalog={catalog} t={t} />);
+
+  const agent = screen.getByRole("combobox", { name: "智能体模型" });
+  await waitFor(() => expect(agent).toHaveTextContent("Auto · 均衡（当前不可用）"));
+  await user.click(agent);
+  expect(screen.getByRole("option", { name: "Auto · 均衡（当前不可用）" })).toHaveAttribute("aria-disabled", "true");
+  expect(save).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("option", { name: /chat/ }));
+  expect(save).toHaveBeenCalledWith({ kind: "agent", provider_id: "opencsg", model_id: "chat" });
 });

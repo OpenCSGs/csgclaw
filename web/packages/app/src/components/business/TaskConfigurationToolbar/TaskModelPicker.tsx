@@ -78,7 +78,7 @@ export function TaskModelPicker({
       disabled={disabled}
       size="sm"
       triggerClassName={styles.modelTrigger}
-      triggerProps={{ "aria-label": t("iaModelTitle") }}
+      triggerProps={{ "aria-label": t("iaModelTitle"), "aria-description": selectedModelLabel }}
       triggerTooltip={selectedModelLabel}
       contentClassName={styles.modelMenu}
       contentProps={{ side: "top", align: "end" }}
@@ -105,6 +105,7 @@ export function TaskModelPicker({
           models.map((model) => {
             const recommended = isRecommendedOpenCSGModel(provider, model);
             const label = modelPickerLabel(t, provider.id, model, provider.openCSGGateway);
+            const tooltip = modelPickerHint(t, provider.id, model, provider.openCSGGateway);
             return {
               value: encode(provider.id, model),
               group: provider.displayName,
@@ -112,11 +113,12 @@ export function TaskModelPicker({
               groupMeta: <ModelProviderBalanceBadge balance={provider.balance} t={t} compact />,
               groupDescription,
               textValue: `${label} ${model} ${provider.displayName}`,
+              tooltip,
               label: (
                 <ModelOptionLabel
                   avatar={provider.avatar}
                   model={label}
-                  title={modelPickerHint(t, provider.id, model, provider.openCSGGateway)}
+                  title={tooltip ? "" : undefined}
                   qualifier={recommended ? t("modelRecommended") : undefined}
                 />
               ),

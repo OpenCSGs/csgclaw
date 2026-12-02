@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { Combobox, DialogContent, DialogRoot, DialogTitle, Field } from "csgclaw-ui";
+import { Combobox, DialogContent, DialogRoot, DialogTitle, Field, TooltipProvider } from "csgclaw-ui";
 import selectionStyles from "csgclaw-ui/testing/Select/Select.module.css";
 
 const options = [
@@ -300,4 +300,34 @@ test("a controlled saved value stays visible while async options load and then b
   await user.keyboard("{Enter}");
   expect(changed).toHaveBeenCalledWith("beta");
   expect(trigger).toHaveTextContent("Saved model");
+});
+
+test("shows an option tooltip on hover and keyboard highlight without changing its label", async () => {
+  const user = userEvent.setup();
+  render(
+    <TooltipProvider delayDuration={0}>
+      <Combobox
+        options={[
+          { value: "alpha", label: "Alpha" },
+          { value: "beta", label: "Beta", tooltip: "Balances cost and capability" },
+        ]}
+        defaultValue="alpha"
+        searchPlaceholder="Find a model"
+      />
+    </TooltipProvider>,
+  );
+
+  const trigger = screen.getByRole("combobox");
+  await user.click(trigger);
+  const beta = screen.getByRole("option", { name: "Beta" });
+  expect(beta).toHaveAccessibleDescription("Balances cost and capability");
+  expect(beta).toHaveTextContent(/^Beta$/);
+  await user.hover(beta);
+  expect(await screen.findByRole("tooltip")).toHaveTextContent("Balances cost and capability");
+  await user.unhover(beta);
+  await user.keyboard("{ArrowUp}{ArrowDown}");
+  expect(await screen.findByRole("tooltip")).toHaveTextContent("Balances cost and capability");
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+  expect(trigger).toHaveFocus();
 });
