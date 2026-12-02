@@ -182,15 +182,9 @@ it("discards a generated introduction on Cancel", async () => {
 
   await user.click(screen.getByRole("button", { name: t("agentDescriptionGenerate") }));
   expect(await screen.findByRole("textbox", { name: t("agentDescription") })).toHaveValue(markdown);
-  const preview = screen.getByRole("button", { name: t("agentIntroductionPreview"), expanded: false });
-  preview.focus();
-  await user.keyboard("{Enter}");
-  expect(preview).toHaveAttribute("aria-expanded", "true");
-  expect(screen.getByRole("listitem")).toHaveTextContent("资料整理");
-  expect(screen.getByText("资料整理").tagName).toBe("STRONG");
-  await user.click(preview);
-  expect(preview).toHaveAttribute("aria-expanded", "false");
-  expect(screen.queryByRole("listitem")).not.toBeInTheDocument();
+  const introduction = within(screen.getByRole("region", { name: t("agentIntroduction") }));
+  expect(introduction.queryByRole("button", { name: /preview|预览/i })).not.toBeInTheDocument();
+  expect(introduction.queryByText("资料整理")).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: t("cancel") }));
   await user.click(screen.getByRole("button", { name: t("agentIntroductionKeepEditing") }));
   expect(screen.getByRole("textbox", { name: t("agentDescription") })).toHaveValue(markdown);
