@@ -56,7 +56,8 @@ export function RecurrencePicker({
 }: RecurrencePickerProps) {
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const [open, setOpen] = useState(false);
-  const [flyout, setFlyout] = useState<FlyoutKind | null>(() => FLYOUT_BY_RECURRENCE[value] ?? null);
+  const [flyoutOwner, setFlyoutOwner] = useState<ScheduledTaskRecurrence | null>(null);
+  const flyout = flyoutOwner ? FLYOUT_BY_RECURRENCE[flyoutOwner] : undefined;
 
   const flyoutListRef = useRef<HTMLDivElement | null>(null);
   useWheelScroll(flyoutListRef, flyout);
@@ -64,7 +65,7 @@ export function RecurrencePicker({
   function chooseType(next: ScheduledTaskRecurrence) {
     onChangeType(next);
     const nextFlyout = FLYOUT_BY_RECURRENCE[next] ?? null;
-    setFlyout(nextFlyout);
+    setFlyoutOwner(nextFlyout ? next : null);
 
     if (!nextFlyout) {
       setOpen(false);
@@ -77,7 +78,7 @@ export function RecurrencePicker({
       onOpenChange={(nextOpen) => {
         setOpen(nextOpen);
         if (nextOpen) {
-          setFlyout(FLYOUT_BY_RECURRENCE[value] ?? null);
+          setFlyoutOwner(FLYOUT_BY_RECURRENCE[value] ? value : null);
         }
       }}
     >
@@ -109,12 +110,13 @@ export function RecurrencePicker({
             {RECURRENCE_ORDER.map((item) => {
               const itemFlyout = FLYOUT_BY_RECURRENCE[item];
               const active = item === value;
+              const expanded = item === flyoutOwner;
               return (
                 <div
                   key={item}
                   className={classNames(styles.pickerRow, active && styles.pickerRowActive)}
                   data-active={active ? "true" : undefined}
-                  data-flyout={itemFlyout === flyout && itemFlyout ? "true" : undefined}
+                  data-flyout={expanded ? "true" : undefined}
                 >
                   <button
                     type="button"
@@ -130,10 +132,10 @@ export function RecurrencePicker({
                       type="button"
                       className={styles.pickerRowCaret}
                       aria-label={scheduledTaskRecurrenceLabel(item, t)}
-                      aria-expanded={itemFlyout === flyout}
+                      aria-expanded={expanded}
                       onClick={() => {
                         onChangeType(item);
-                        setFlyout((current) => (current === itemFlyout ? null : itemFlyout));
+                        setFlyoutOwner((current) => (current === item ? null : item));
                       }}
                     >
                       <ChevronRight size={14} aria-hidden="true" />
