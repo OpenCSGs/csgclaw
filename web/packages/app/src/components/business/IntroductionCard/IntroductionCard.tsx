@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronUp, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui";
+import { classNames } from "@/shared/lib/classNames";
 import DOMPurify from "dompurify";
 import { Marked } from "marked";
 import styles from "./IntroductionCard.module.css";
@@ -134,17 +135,19 @@ export function IntroductionMarkdown({
 
 export function IntroductionCard({
   title,
+  className,
   hint,
   actions,
   children,
 }: {
   title: string;
+  className?: string;
   hint?: string;
   actions?: ReactNode;
   children: ReactNode;
 }) {
   return (
-    <section className={styles.introduction} aria-label={title}>
+    <section className={classNames(styles.introduction, className)} aria-label={title}>
       <div className={styles.introductionHeader}>
         <h2>
           <span className={styles.introductionIcon}>

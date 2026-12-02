@@ -59,6 +59,14 @@
   min-width: 0;
 }
 
+.agent-profile-tab-panel > .introductionCard {
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--primary-soft) 70%, var(--surface)) 0%,
+    var(--surface) 82%
+  );
+}
+
 .agent-actions-menu-trigger {
   position: relative;
 }
@@ -129,8 +137,4 @@
 
 .introductionField[data-csg-field] {
   margin-block-start: 0;
-}
-
-.introductionPreviewContent {
-  margin-block-start: var(--space-2);
 }

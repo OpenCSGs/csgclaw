@@ -3172,7 +3172,6 @@ export const messages = {
     agentIntroduction: "智能体介绍",
     agentIntroductionHint: "AI 根据此智能体的指令、技能和连接器生成介绍，编辑完成后可保存。",
     agentIntroductionEmpty: "暂无说明",
-    agentIntroductionPreview: "Markdown 预览",
     introductionExpand: "展开全文",
     introductionCollapse: "收起全文",
     agentIntroductionDiscardTitle: "放弃介绍草稿？",
@@ -7099,7 +7098,6 @@ export const messages = {
     agentIntroductionHint:
       "AI generates an introduction from this agent’s instructions, skills, and tools. You can edit it before saving.",
     agentIntroductionEmpty: "No description yet",
-    agentIntroductionPreview: "Markdown preview",
     introductionExpand: "Read more",
     introductionCollapse: "Show less",
     agentIntroductionDiscardTitle: "Discard the introduction draft?",
