@@ -21,15 +21,16 @@ const installationsSection = "app_installations"
 
 type record struct {
 	Installation
-	ScionAccount       *ScionAccountCredential `json:"scion_account,omitempty"`
-	ScionRevocations   map[string][]string     `json:"scion_revocations,omitempty"`
-	ScionCredentialIDs []string                `json:"scion_credential_ids,omitempty"`
-	ScionAgent         string                  `json:"scion_agent,omitempty"`
-	CLI                *cliRecord              `json:"cli_state,omitempty"`
-	CLIApply           *cliBinding             `json:"cli_apply,omitempty"`
-	Package            pluginPackage           `json:"package"`
-	Credentials        Credentials             `json:"credentials"`
-	ConnectRequested   bool                    `json:"connect_requested"`
+	ScionAccount        *ScionAccountCredential `json:"scion_account,omitempty"`
+	ScionRevocations    map[string][]string     `json:"scion_revocations,omitempty"`
+	ScionCredentialIDs  []string                `json:"scion_credential_ids,omitempty"`
+	ScionAccountSubject string                  `json:"scion_account_subject,omitempty"`
+	ScionAgent          string                  `json:"scion_agent,omitempty"`
+	CLI                 *cliRecord              `json:"cli_state,omitempty"`
+	CLIApply            *cliBinding             `json:"cli_apply,omitempty"`
+	Package             pluginPackage           `json:"package"`
+	Credentials         Credentials             `json:"credentials"`
+	ConnectRequested    bool                    `json:"connect_requested"`
 }
 
 type entry struct {

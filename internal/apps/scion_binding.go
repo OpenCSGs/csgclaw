@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 )
 
@@ -49,11 +50,15 @@ func (s *Service) AuthorizeScionBinding(ctx context.Context, agentID, parentID, 
 	}
 	s.mu.Unlock()
 	id := resource.InstallationID
+	subject := credential.Subject
+	if repository != "" {
+		subject = ""
+	}
 	binding, err := s.bindCLI(ctx, agentID, id)
 	if err != nil {
 		return Installation{}, err
 	}
-	_, err = s.StartCLI(ctx, id, CLIRequest{Action: "login", OperationID: operationID, Revision: resource.Revision, Token: token, ScionRepository: repository, ScionExpiresAt: credential.ExpiresAt})
+	_, err = s.StartCLI(ctx, id, CLIRequest{Action: "login", OperationID: operationID, Revision: resource.Revision, Token: token, ScionRepository: repository, ScionExpiresAt: credential.ExpiresAt, ScionAccountSubject: subject})
 	if err == nil && legacyBindingID != "" {
 		err = s.deleteCLIBinding(ctx, agentID, legacyBindingID)
 	}
@@ -194,7 +199,7 @@ func (s *Service) ScionBindingCredentialIDs(parentID, subject string) []string {
 	return nil
 }
 
-func (s *Service) ClearScionBindingCredentialIDs(parentID, subject string) error {
+func (s *Service) ForgetScionBindingCredential(parentID, subject, id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	e := s.entries[parentID]
@@ -203,7 +208,12 @@ func (s *Service) ClearScionBindingCredentialIDs(parentID, subject string) error
 	}
 	next := copyJSON(e.record)
 	migrateScionRevocations(&next)
-	delete(next.ScionRevocations, subject)
+	remaining := slices.DeleteFunc(next.ScionRevocations[subject], func(pending string) bool { return pending == id })
+	if len(remaining) == 0 {
+		delete(next.ScionRevocations, subject)
+	} else {
+		next.ScionRevocations[subject] = remaining
+	}
 	if err := s.persistLocked(parentID, &next); err != nil {
 		return err
 	}
@@ -212,7 +222,7 @@ func (s *Service) ClearScionBindingCredentialIDs(parentID, subject string) error
 }
 
 // RefreshScionBinding replaces credentials for an existing opt-in without changing its enabled state.
-func (s *Service) RefreshScionBinding(ctx context.Context, agentID, bindingID, token, operationID string) error {
+func (s *Service) RefreshScionBinding(ctx context.Context, agentID, bindingID, operationID string, credential ScionAccountCredential) error {
 	s.mu.Lock()
 	binding, err := s.findLocked(agentID, bindingID)
 	if err != nil {
@@ -220,13 +230,14 @@ func (s *Service) RefreshScionBinding(ctx context.Context, agentID, bindingID, t
 		return err
 	}
 	resource := s.entries[binding.record.ResourceID]
-	if !binding.record.Enabled || resource == nil || resource.record.ScionAgent != agentID || resource.record.ScionRepository != "" {
+	if !binding.record.Enabled || resource == nil || resource.record.ScionAgent != agentID || resource.record.ScionRepository != "" ||
+		credential.Subject == "" || resource.record.ScionAccountSubject != credential.Subject {
 		s.mu.Unlock()
 		return nil
 	}
 	id, rev := resource.record.InstallationID, resource.record.Revision
 	s.mu.Unlock()
-	_, err = s.StartCLI(ctx, id, CLIRequest{Action: "login", OperationID: operationID, Revision: rev, Token: token})
+	_, err = s.StartCLI(ctx, id, CLIRequest{Action: "login", OperationID: operationID, Revision: rev, Token: credential.Token, ScionAccountSubject: credential.Subject})
 	return err
 }
 

@@ -263,6 +263,7 @@ func (s *Service) StartCLI(_ context.Context, id string, in CLIRequest) (CLIOper
 	next.CLI.Operation = op
 	if next.ScionAgent != "" && in.Action == "login" {
 		next.ScionRepository = in.ScionRepository
+		next.ScionAccountSubject = in.ScionAccountSubject
 		next.ScionExpiresAt = nil
 		if !in.ScionExpiresAt.IsZero() {
 			next.ScionExpiresAt = &in.ScionExpiresAt

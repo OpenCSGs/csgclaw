@@ -332,3 +332,69 @@ func TestScionRevokedAccountKeepsSubjectBoundPendingRevocations(t *testing.T) {
 		t.Fatalf("retained completed revocation: %v", got)
 	}
 }
+
+func TestScionRevocationRetryPersistsCompletedIDs(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	service, err := apps.NewService(path, apps.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = service.Close() })
+	ctx := t.Context()
+	resource, err := service.Create(ctx, "", apps.CreateRequest{AppID: "scion", Kind: apps.KindCLI})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := resource.InstallationID
+	if err := service.SaveScionAccountCredential(id, &apps.ScionAccountCredential{Subject: "alice"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, grant := range []string{"revoked", "expired", "pending"} {
+		if err := service.RememberScionBindingCredential(id, grant); err != nil {
+			t.Fatal(err)
+		}
+	}
+	attempts := 0
+	first := scionRPCFake{
+		invoke: func(context.Context, string, []byte) []byte { return nil },
+		fail: func(string) error {
+			attempts++
+			switch attempts {
+			case 2:
+				return status.Error(codes.NotFound, "expired")
+			case 3:
+				return status.Error(codes.DeadlineExceeded, "timeout")
+			default:
+				return nil
+			}
+		},
+	}
+	h := &Handler{apps: service}
+	if err := h.revokeScionBindings(ctx, first, id, "alice", "fixture"); status.Code(err) != codes.DeadlineExceeded {
+		t.Fatalf("expected revocation timeout, got %v", err)
+	}
+	if err := service.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := apps.NewService(path, apps.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = reopened.Close() })
+	retry := scionRPCFake{invoke: func(_ context.Context, _ string, input []byte) []byte {
+		if grant := scionProtoField(input, 1); grant != "pending" {
+			t.Fatalf("retried finished grant %q", grant)
+		}
+		return nil
+	}}
+	h.apps = reopened
+	if ids := reopened.ScionBindingCredentialIDs(id, "alice"); len(ids) != 1 || ids[0] != "pending" {
+		t.Fatalf("unexpected persisted checkpoint: %v", ids)
+	}
+	if err := h.revokeScionBindings(ctx, retry, id, "alice", "fixture"); err != nil {
+		t.Fatal(err)
+	}
+	if ids := reopened.ScionBindingCredentialIDs(id, "alice"); len(ids) != 0 {
+		t.Fatalf("retry left pending revocations: %v", ids)
+	}
+}

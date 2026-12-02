@@ -134,13 +134,33 @@ func TestScionCLIConnectAndProjectSkill(t *testing.T) {
 	if got := waitCLIBinding(t, s, other.InstallationID, "another-worker"); got.ScionRepository != "alice/second" {
 		t.Fatalf("other binding changed: %+v", got)
 	}
-	if _, err := s.AuthorizeScionBinding(ctx, "worker", resource.InstallationID, "", token, "scion-account", ScionAccountCredential{}); err != nil {
+	if _, err := s.AuthorizeScionBinding(ctx, "worker", resource.InstallationID, "", token, "scion-account", ScionAccountCredential{Subject: "alice"}); err != nil {
 		t.Fatal(err)
 	}
 	got = waitCLIBinding(t, s, binding.InstallationID, "worker")
 	if !got.Authorized || got.ScionRepository != "" {
 		t.Fatalf("expected account access with no repository selection: %+v", got)
 	}
+	if err := s.InvalidateScionBindings(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RefreshScionBinding(ctx, "worker", binding.InstallationID, "refresh-bob", ScionAccountCredential{Token: token, Subject: "bob"}); err != nil {
+		t.Fatal(err)
+	}
+	if got = waitCLIBinding(t, s, binding.InstallationID, "worker"); got.Operation != nil || got.Authorized {
+		t.Fatalf("different account inherited the opt-in: %+v", got)
+	}
+	if err := s.RefreshScionBinding(ctx, "worker", binding.InstallationID, "refresh-alice", ScionAccountCredential{Token: token, Subject: "alice"}); err != nil {
+		t.Fatal(err)
+	}
+	if got = waitCLIBinding(t, s, binding.InstallationID, "worker"); got.Operation == nil || got.Operation.ID != "refresh-alice" || !got.Authorized {
+		t.Fatalf("same account did not refresh the binding: %+v", got)
+	}
+	// Restore the other Agent's scoped credential for the expiry assertions below.
+	if _, err := s.AuthorizeScionBinding(ctx, "another-worker", resource.InstallationID, "alice/second", token, "restore-scoped", ScionAccountCredential{}); err != nil {
+		t.Fatal(err)
+	}
+	waitCLIBinding(t, s, other.InstallationID, "another-worker")
 	// Simulate a restart after the operation is saved but before the login runs.
 	s.scionWorkMu.Lock()
 	op, err := s.StartCLI(ctx, binding.ResourceID, CLIRequest{
@@ -206,7 +226,7 @@ func TestScionCLIConnectAndProjectSkill(t *testing.T) {
 	if _, err := s.SetCLIEnabled(ctx, "worker", binding.InstallationID, false); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RefreshScionBinding(ctx, "worker", binding.InstallationID, token, "refresh-disabled"); err != nil {
+	if err := s.RefreshScionBinding(ctx, "worker", binding.InstallationID, "refresh-disabled", ScionAccountCredential{Token: token, Subject: "alice"}); err != nil {
 		t.Fatal(err)
 	}
 	s.processConnectorWork(true)
