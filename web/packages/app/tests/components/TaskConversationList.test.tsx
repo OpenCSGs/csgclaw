@@ -404,7 +404,11 @@ describe("TaskConversationList archive management", () => {
     expect(fetchTaskConversationFilters).toHaveBeenCalledExactlyOnceWith(false, "");
     expect(fetchTaskConversations).toHaveBeenCalledExactlyOnceWith("", false, 0);
     const directories = within(screen.getByRole("group", { name: "iaSessionDirectoryFilter" }));
-    await user.click(directories.getByRole("button", { name: /first 1000/ }));
+    const firstDirectory = directories.getByRole("button", { name: "/projects/first 1000" });
+    expect(firstDirectory).not.toHaveAttribute("title");
+    await user.hover(firstDirectory);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("/projects/first");
+    await user.click(firstDirectory);
     expect(owners.getByRole("button", { name: /iaSessionOwnerAll 1000/ })).toHaveAttribute("aria-pressed", "true");
     expect(owners.getByRole("button", { name: "manager 1000" })).toBeVisible();
     expect(owners.queryByRole("button", { name: /iaRoomsTab/ })).not.toBeInTheDocument();

@@ -469,8 +469,31 @@
   white-space: nowrap;
 }
 
-.filterOptionCount,
-.filterPath > span {
+.filterPath {
+  display: flex;
+  align-items: baseline;
+  flex: 1;
+  min-width: 0;
+}
+
+.filterPathPrefix {
+  /* Ellipsize from the start while keeping the path text in reading order. */
+  direction: rtl;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
+
+.filterPathLeaf {
+  flex: none;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.filterOptionCount {
+  flex: none;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }

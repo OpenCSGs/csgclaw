@@ -66,30 +66,48 @@ function FilterRow({
   onSelect,
   title,
   disabled,
+  isDirectoryPath,
 }: {
-  label: ReactNode;
+  label: string;
   icon: ReactNode;
   count: number;
   selected: boolean;
   onSelect: () => void;
   title?: string;
   disabled?: boolean;
+  isDirectoryPath?: boolean;
 }) {
+  const leafStart = isDirectoryPath ? Math.max(0, label.replace(/[\\/]+$/, "").search(/[^\\/]+$/)) : 0;
   return (
-    <button
-      type="button"
-      className={styles.filterOption}
-      aria-pressed={selected}
-      data-empty={count === 0}
-      disabled={disabled}
-      onClick={onSelect}
-      title={title}
-    >
-      <span className={styles.filterOptionIcon} aria-hidden="true">
-        {icon}
-      </span>
-      <span className={styles.filterOptionName}>{label}</span> <span className={styles.filterOptionCount}>{count}</span>
-    </button>
+    <Tooltip content={isDirectoryPath ? label : null}>
+      <button
+        type="button"
+        className={styles.filterOption}
+        aria-label={isDirectoryPath ? `${label} ${count}` : undefined}
+        aria-pressed={selected}
+        data-empty={count === 0}
+        disabled={disabled}
+        onClick={onSelect}
+        title={title}
+      >
+        <span className={styles.filterOptionIcon} aria-hidden="true">
+          {icon}
+        </span>
+        {isDirectoryPath ? (
+          <span className={styles.filterPath} dir="ltr">
+            {leafStart > 0 ? (
+              <span className={styles.filterPathPrefix}>
+                <bdi dir="ltr">{label.slice(0, leafStart)}</bdi>
+              </span>
+            ) : null}
+            <span className={styles.filterPathLeaf}>{label.slice(leafStart)}</span>
+          </span>
+        ) : (
+          <span className={styles.filterOptionName}>{label}</span>
+        )}{" "}
+        <span className={styles.filterOptionCount}>{count}</span>
+      </button>
+    </Tooltip>
   );
 }
 
@@ -474,27 +492,18 @@ export function TaskConversationList({
                       selected={!directory}
                       onSelect={() => onFiltersChange({ ...filters, directory: "" })}
                     />
-                    {options.directories.map(({ path, count }) => {
-                      const separator = path.replace(/[\\/]+$/, "").search(/[^\\/]+$/);
-                      const prefix = separator > 0 ? path.slice(0, separator) : "";
-                      return (
-                        <FilterRow
-                          key={path}
-                          title={path}
-                          label={
-                            <span className={styles.filterPath}>
-                              <span>{prefix}</span>
-                              {path.slice(prefix.length)}
-                            </span>
-                          }
-                          icon={<Folder size={14} />}
-                          count={count}
-                          selected={directory === path}
-                          disabled={count === 0}
-                          onSelect={() => onFiltersChange({ ...filters, directory: path })}
-                        />
-                      );
-                    })}
+                    {options.directories.map(({ path, count }) => (
+                      <FilterRow
+                        key={path}
+                        label={path}
+                        isDirectoryPath
+                        icon={<Folder size={14} />}
+                        count={count}
+                        selected={directory === path}
+                        disabled={count === 0}
+                        onSelect={() => onFiltersChange({ ...filters, directory: path })}
+                      />
+                    ))}
                   </div>
                 </>
               ) : null}
