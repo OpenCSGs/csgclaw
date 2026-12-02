@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,9 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-	"strings"
 	"time"
-	"unicode"
 
 	agent "csgclaw/internal/agentengine/agents"
 	"csgclaw/internal/apiclient"
@@ -220,22 +217,14 @@ func (h *Handler) handleRelayAgentTemplate(w http.ResponseWriter, r *http.Reques
 
 func startupTemplatePublication() (templateID, agentID, participantID string) {
 	templateID = os.Getenv("TEMPLATE_ID")
-	if os.Getenv("CSGCLAW_AGENT_AUTO_PUBLISH") != "true" ||
-		strings.Contains(templateID, "\\") || strings.IndexFunc(templateID, unicode.IsSpace) >= 0 {
+	if os.Getenv("CSGCLAW_AGENT_AUTO_PUBLISH") != "true" {
 		return "", "", ""
 	}
-	separator := "/"
-	if !strings.Contains(templateID, separator) {
-		separator = "."
-	}
-	if templateID[strings.LastIndex(templateID, separator)+1:] == "" {
+	agentID, participantID = participant.TemplateBootstrapIDs(templateID)
+	if agentID == "" {
 		return "", "", ""
 	}
-	// Match sandbox-runtime's persisted worker IDs, including built-in prefixes.
-	name := templateID[strings.LastIndex(templateID, "/")+1:]
-	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(templateID)))
-	participantID = participant.CanonicalID("pt-" + templateID[strings.LastIndex(templateID, separator)+1:])
-	return templateID, agent.CanonicalID(name + "-" + digest[:7]), participantID
+	return templateID, agentID, participantID
 }
 
 func (h *Handler) isStartupTemplateWorker(id, templateID, derivedID string) bool {

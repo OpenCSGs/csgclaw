@@ -83,6 +83,7 @@ export type ImageGenerationConfig = { provider_id: string; model_id: string };
 export type VideoGenerationConfig = { provider_id: string; model_id: string };
 
 export type AgentProfileLike = {
+  auto_profile?: string | null;
   image_generation?: ImageGenerationConfig | null;
   video_generation?: VideoGenerationConfig | null;
   api_key_preview?: string | null;
@@ -407,6 +408,7 @@ export function agentProfileConfig(item: AgentLike | null | undefined): AgentPro
 }
 
 export type AgentDraft = {
+  auto_profile?: string;
   display_name?: string;
   agent_id?: string;
   api_key: string;
@@ -458,6 +460,7 @@ type NullableAgentDraftFields = {
 export type AgentDraftSource = AgentLike & NullableAgentDraftFields;
 
 export type TemplateModelConfig = {
+  auto_profile?: string | null;
   model_id?: string | null;
   reasoning_effort?: string | null;
 };
@@ -1410,6 +1413,7 @@ export function profileToDraft(profile: AgentProfileLike | null | undefined, age
     api_key_set: Boolean(profile?.api_key_set),
     api_key_preview: profile?.api_key_preview || "",
     model_id: profile?.model_id || "",
+    auto_profile: profile?.model_id === "auto" ? profile.auto_profile || undefined : undefined,
     image_generation: profile?.image_generation ? { ...profile.image_generation } : null,
     video_generation: profile?.video_generation ? { ...profile.video_generation } : null,
     reasoning_effort: normalizeReasoningEffort(profile?.reasoning_effort),
@@ -1605,7 +1609,12 @@ export function applyTemplateToDraft(
   const templateReasoningEffort = String(template.model_config?.reasoning_effort ?? "").trim();
   return {
     ...draft,
-    ...(templateModelID ? { model_id: templateModelID } : {}),
+    ...(templateModelID
+      ? {
+          model_id: templateModelID,
+          auto_profile: templateModelID === "auto" ? template.model_config?.auto_profile || undefined : undefined,
+        }
+      : {}),
     ...(templateReasoningEffort ? { reasoning_effort: normalizeReasoningEffort(templateReasoningEffort) } : {}),
     from_template: template.id || "",
     template_name: template.name || template.id || "",
@@ -1633,6 +1642,7 @@ export function draftToProfile(draft: AgentDraft, options: DraftProfileOptions =
     base_url: "",
     api_key: "",
     model_id: draft.model_id,
+    ...(draft.model_id === "auto" && draft.auto_profile ? { auto_profile: draft.auto_profile } : {}),
     image_generation: draft.image_generation ?? null,
     video_generation: draft.video_generation ?? null,
     reasoning_effort: normalizeReasoningEffort(draft.reasoning_effort),
@@ -1652,6 +1662,7 @@ export function draftToProfileComparePayload(draft: AgentDraft, options: DraftPr
     base_url: "",
     api_key: "",
     model_id: draft.model_id,
+    ...(draft.model_id === "auto" && draft.auto_profile ? { auto_profile: draft.auto_profile } : {}),
     image_generation: draft.image_generation ?? null,
     video_generation: draft.video_generation ?? null,
     reasoning_effort: normalizeReasoningEffort(draft.reasoning_effort),
@@ -2028,6 +2039,7 @@ export function llmProfilePayloadForCompare(draft: AgentDraft | null | undefined
     base_url: profile.base_url,
     api_key: profile.api_key,
     model_id: profile.model_id,
+    auto_profile: profile.auto_profile,
     image_generation: profile.image_generation ?? null,
     video_generation: profile.video_generation ?? null,
     reasoning_effort: profile.reasoning_effort,

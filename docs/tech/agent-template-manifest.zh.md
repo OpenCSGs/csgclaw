@@ -58,7 +58,7 @@ model_id = "auto"
 auto_profile = "quality"
 ```
 
-向 OpenCSG Auto 发起推理时，依次采用本轮指定的档位、实例部署时配置的 `CSGCLAW_LLM_AUTO_PROFILE`、模板保存的档位。三处均省略时，由网关选择默认档位。
+向 OpenCSG Auto 发起推理时，本轮指定的档位优先。模板实例的部署配置 `CSGCLAW_LLM_AUTO_PROFILE` 只覆盖启动时绑定的 worker，显式空值会清除该 worker 的模板档位。同一模板创建的其他 worker 使用各自保存的档位。未指定档位时，由网关选择默认档位。
 
 `reasoning_effort` 支持 `auto`、`none`、`minimal`、`low`、`medium`、`high`、`xhigh` 和 `max`。读取时会去除两端空白并转换为小写，`off` 会转换为 `none`。可用的模型与推理强度取决于当前供应商和运行时。
 

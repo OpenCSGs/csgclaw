@@ -726,6 +726,7 @@ export function useAgentController({
       provider: selectedAgentForPage.provider || profile?.provider || "",
       model_provider_id: modelProviderID,
       model_id: modelID,
+      auto_profile: profile?.auto_profile || "",
       reasoning_effort: selectedAgentForPage.reasoning_effort || profile?.reasoning_effort || "",
       enable_fast_mode: selectedAgentForPage.enable_fast_mode ?? profile?.enable_fast_mode ?? false,
     });

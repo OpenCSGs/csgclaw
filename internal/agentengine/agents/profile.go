@@ -443,8 +443,8 @@ func ProfileBaseURL(profile AgentProfile) string {
 }
 
 // provisionedTemplateModel applies the sandbox selection only to its bootstrapped worker.
-func provisionedTemplateModel(templateRef string) (model, autoProfile string, ok bool) {
-	if templateRef == "" || os.Getenv("OPENCSG_SANDBOX_TYPE") != "csgclaw" || os.Getenv("TEMPLATE_ID") != templateRef {
+func (s *Repository) provisionedTemplateModel(agentID, templateRef string) (model, autoProfile string, ok bool) {
+	if s.provisionedWorkerID == "" || CanonicalID(agentID) != s.provisionedWorkerID || templateRef == "" || os.Getenv("OPENCSG_SANDBOX_TYPE") != "csgclaw" || os.Getenv("TEMPLATE_ID") != templateRef {
 		return "", "", false
 	}
 	autoProfile, ok = os.LookupEnv(config.AutoRoutingProfileEnv)

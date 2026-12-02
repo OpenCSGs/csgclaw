@@ -1302,6 +1302,7 @@ func participantEngineCreateRequest(spec agent.CreateAgentSpec) agentengine.Agen
 				APIKey:          spec.AgentProfile.APIKey,
 				Headers:         maps.Clone(spec.AgentProfile.Headers),
 				ModelID:         spec.AgentProfile.ModelID,
+				AutoProfile:     spec.AgentProfile.AutoProfile,
 				ReasoningEffort: spec.AgentProfile.ReasoningEffort,
 				FastMode:        spec.AgentProfile.EnableFastMode,
 				Options:         utils.CloneAnyMap(spec.AgentProfile.RequestOptions),

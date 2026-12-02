@@ -52,6 +52,9 @@ export function agentDraftWithAvailableModels(
   );
   return {
     ...draft,
+    ...(selected?.provider_id !== draft.model_provider_id || selected?.model_id !== draft.model_id
+      ? { auto_profile: undefined }
+      : {}),
     ...(selected
       ? {
           provider: providerNameForProviderID(selected.provider_id),

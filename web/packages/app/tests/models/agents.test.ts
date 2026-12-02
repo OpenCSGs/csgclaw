@@ -72,6 +72,21 @@ import {
 import { AGENT_AVATAR_OPTIONS, selectUnusedAgentAvatar } from "@/shared/avatarOptions";
 
 describe("agent model helpers", () => {
+  it("keeps the saved Auto tier when editing reasoning and clears it for a physical model", () => {
+    const saved = agentToDraft({
+      model_config: { model_provider_id: "remote", model_id: "auto", auto_profile: "quality" },
+    });
+    const edited = { ...saved, reasoning_effort: "high" };
+    expect(draftToProfile(edited)).toMatchObject({
+      model_id: "auto",
+      auto_profile: "quality",
+      reasoning_effort: "high",
+    });
+    expect(draftToProfileComparePayload(edited).auto_profile).toBe("quality");
+    expect(agentPageLLMProfileChanged({ ...saved, auto_profile: "quick" }, saved)).toBe(true);
+    expect(draftToProfile({ ...edited, model_id: "physical" })).not.toHaveProperty("auto_profile");
+  });
+
   it("normalizes agent profiles into editable drafts", () => {
     const draft = agentToDraft({
       model_config: {

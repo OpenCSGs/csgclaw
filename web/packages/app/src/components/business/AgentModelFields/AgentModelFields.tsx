@@ -67,13 +67,14 @@ export function AgentModelFields({
           onValueChange={(value) => {
             const provider = providerOptions.find((option) => option.id === value);
             if (!provider) {
-              onPatch({ model_id: "", model_provider_id: "" });
+              onPatch({ model_id: "", model_provider_id: "", auto_profile: undefined });
               return;
             }
             if (provider.disabled || (provider.id === MODEL_PROVIDER_IDS.OpenCSG && !onRequireOpenCSGAuth())) return;
             onPatch({
               provider: providerNameForProviderID(provider.id),
               model_provider_id: provider.id,
+              ...(provider.id !== providerID ? { auto_profile: undefined } : {}),
               model_id: deferModelSelection ? "" : defaultModelIDForProvider(provider.id, provider.models),
             });
           }}
@@ -110,7 +111,12 @@ export function AgentModelFields({
           disabled={busy}
           onChoose={(id, model) => {
             if (id === MODEL_PROVIDER_IDS.OpenCSG && !onRequireOpenCSGAuth()) return;
-            onPatch({ provider: providerNameForProviderID(id), model_provider_id: id, model_id: model });
+            onPatch({
+              provider: providerNameForProviderID(id),
+              model_provider_id: id,
+              model_id: model,
+              ...(id !== providerID || model !== modelID ? { auto_profile: undefined } : {}),
+            });
           }}
           t={t}
         />

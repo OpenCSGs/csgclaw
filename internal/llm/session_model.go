@@ -23,12 +23,16 @@ func WithSessionModel(ctx context.Context, selection contract.TurnModel) context
 }
 
 // Resolve the header on the outgoing request so stored provider headers stay reusable across models.
-func routedAutoProfile(profile agent.AgentProfile, override string) (agent.AgentProfile, error) {
+func routedAutoProfile(agentID string, profile agent.AgentProfile, override string) (agent.AgentProfile, error) {
 	id := override
 	if id == "" {
 		id = profile.AutoProfile
-		if provisioned, ok := os.LookupEnv(config.AutoRoutingProfileEnv); ok {
-			id = provisioned
+		// A dedicated instance without a template is served by its Manager.
+		if agent.CanonicalID(agentID) == agent.ManagerUserID && profile.ModelProviderID == "remote" &&
+			os.Getenv("OPENCSG_SANDBOX_TYPE") == "csgclaw" && os.Getenv("TEMPLATE_ID") == "" {
+			if provisioned, ok := os.LookupEnv(config.AutoRoutingProfileEnv); ok {
+				id = provisioned
+			}
 		}
 	}
 	if id == "" {

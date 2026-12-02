@@ -1214,6 +1214,11 @@ func (h *Handler) handleAgentByID(w http.ResponseWriter, r *http.Request) {
 			if patch.ModelID != nil {
 				model.ModelID = *patch.ModelID
 			}
+			if patch.AutoProfile != nil {
+				model.AutoProfile = *patch.AutoProfile
+			} else if strings.TrimSpace(model.ModelID) != "auto" || agent.NormalizeModelProviderID(model.ProviderID) != agent.NormalizeModelProviderID(current.Spec.Model.ProviderID) {
+				model.AutoProfile = ""
+			}
 			if len(patch.Env) > 0 {
 				model.Env = maps.Clone(model.Env)
 				if model.Env == nil {

@@ -767,7 +767,7 @@ func (s *Repository) normalizeLoadedAgent(a Agent) (Agent, error) {
 		}
 	}
 	// A redeployed sandbox can reuse this worker's state after its Portal model selection changes.
-	if model, id, ok := provisionedTemplateModel(a.SourceTemplateRef); ok && a.AgentProfile.ModelProviderID == "remote" {
+	if model, id, ok := s.provisionedTemplateModel(a.ID, a.SourceTemplateRef); ok && a.AgentProfile.ModelProviderID == "remote" {
 		a.AgentProfile.ModelID, a.AgentProfile.AutoProfile = model, id
 	}
 	a.AgentProfile = normalizeProfile(a.AgentProfile, a.Name, a.Description)

@@ -131,28 +131,81 @@ func TestProvisionedTemplateAutoProfileOnCreateAndReload(t *testing.T) {
 	t.Setenv("CSGCLAW_LLM_MODEL", "auto")
 	t.Setenv(config.AutoRoutingProfileEnv, "quality")
 	original := &apitypes.TemplateModelConfig{ModelID: "physical", ReasoningEffort: "low"}
-	spec := applyTemplateDefaults(CreateAgentSpec{sourceTemplateRef: "official.worker"}, hub.Template{ModelConfig: original})
-	if got := spec.TemplateModelConfig; got.ModelID != "auto" || got.AutoProfile != "quality" || got.ReasoningEffort != "low" {
-		t.Fatalf("managed model defaults = %+v", got)
-	}
-	other := applyTemplateDefaults(CreateAgentSpec{sourceTemplateRef: "local.other"}, hub.Template{ModelConfig: original})
-	if other.TemplateModelConfig.ModelID != "physical" {
-		t.Fatal("other template inherited sandbox selection")
-	}
-	svc, err := NewControllerWithLLM(config.LLMConfig{}, config.ServerConfig{}, "", "")
+	svc, err := NewControllerWithLLM(config.LLMConfig{}, config.ServerConfig{}, "", "", WithProvisionedTemplateWorker("agent-bootstrap"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer svc.Close()
-	saved := Agent{ID: "worker", Name: "worker", Role: RoleWorker, RuntimeKind: RuntimeKindCodex, SourceTemplateRef: "official.worker", AgentProfile: AgentProfile{ModelProviderID: "remote", ModelID: "physical"}}
+	spec := svc.applyTemplateDefaults(CreateAgentSpec{ID: "bootstrap", sourceTemplateRef: "official.worker"}, hub.Template{ModelConfig: original})
+	if got := spec.TemplateModelConfig; got.ModelID != "auto" || got.AutoProfile != "quality" || got.ReasoningEffort != "low" {
+		t.Fatalf("managed model defaults = %+v", got)
+	}
+	other := svc.applyTemplateDefaults(CreateAgentSpec{ID: "bootstrap", sourceTemplateRef: "local.other"}, hub.Template{ModelConfig: original})
+	if other.TemplateModelConfig.ModelID != "physical" {
+		t.Fatal("other template inherited sandbox selection")
+	}
+	peer := svc.applyTemplateDefaults(CreateAgentSpec{ID: "peer", sourceTemplateRef: "official.worker"}, hub.Template{ModelConfig: original})
+	if *peer.TemplateModelConfig != *original || peer.TemplateModelConfig.ModelID != "physical" {
+		t.Fatal("same-template peer inherited deployment defaults")
+	}
+	saved := Agent{ID: "bootstrap", Name: "worker", Role: RoleWorker, RuntimeKind: RuntimeKindCodex, SourceTemplateRef: "official.worker", AgentProfile: AgentProfile{ModelProviderID: "remote", ModelID: "physical"}}
+	for _, profile := range []AgentProfile{{ModelProviderID: "remote", ModelID: "physical"}, {ModelProviderID: "remote", ModelID: "auto", AutoProfile: "quick"}} {
+		peer := saved
+		peer.ID, peer.AgentProfile = "peer", profile
+		loaded, err := svc.normalizeLoadedAgent(peer)
+		if err != nil || loaded.AgentProfile.ModelID != profile.ModelID || loaded.AgentProfile.AutoProfile != profile.AutoProfile {
+			t.Fatalf("same-template peer reloaded as %s/%s, err=%v", loaded.AgentProfile.ModelID, loaded.AgentProfile.AutoProfile, err)
+		}
+	}
 	restored, err := svc.normalizeLoadedAgent(saved)
 	if err != nil || restored.AgentProfile.ModelID != "auto" || restored.AgentProfile.AutoProfile != "quality" {
 		t.Fatalf("reloaded selection = %s/%s, err=%v", restored.AgentProfile.ModelID, restored.AgentProfile.AutoProfile, err)
 	}
-	t.Setenv("CSGCLAW_LLM_MODEL", "physical")
 	t.Setenv(config.AutoRoutingProfileEnv, "")
+	restored, err = svc.normalizeLoadedAgent(restored)
+	if err != nil || restored.AgentProfile.ModelID != "auto" || restored.AgentProfile.AutoProfile != "" {
+		t.Fatalf("cleared Auto tier = %s/%s, err=%v", restored.AgentProfile.ModelID, restored.AgentProfile.AutoProfile, err)
+	}
+	t.Setenv("CSGCLAW_LLM_MODEL", "physical")
 	restored, err = svc.normalizeLoadedAgent(restored)
 	if err != nil || restored.AgentProfile.ModelID != "physical" || restored.AgentProfile.AutoProfile != "" {
 		t.Fatalf("reset selection = %s/%s, err=%v", restored.AgentProfile.ModelID, restored.AgentProfile.AutoProfile, err)
+	}
+}
+
+func TestTemplateRefreshAutoProfileRespectsProvisionedWorker(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("OPENCSG_SANDBOX_TYPE", "csgclaw")
+	t.Setenv("TEMPLATE_ID", "local.worker")
+	t.Setenv("CSGCLAW_LLM_MODEL", "auto")
+	t.Setenv(config.AutoRoutingProfileEnv, "quality")
+	svc, err := NewControllerWithLLM(config.LLMConfig{}, config.ServerConfig{}, "", "", WithProvisionedTemplateWorker("bound"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+	for _, tc := range []struct{ worker, model, tier, wantModel, wantTier string }{
+		{"bound", "physical", "", "auto", "quality"},
+		{"peer", "physical", "", "physical", ""},
+		{"peer", "auto", "quick", "auto", "quick"},
+		{"peer", "auto", "", "auto", "previous"},
+	} {
+		current := Agent{ID: tc.worker, AgentProfile: AgentProfile{ModelProviderID: "remote", ModelID: "auto", AutoProfile: "previous"}}
+		var overlay hub.WorkerOverlay
+		overlay.Model.ID = &tc.model
+		if tc.tier != "" {
+			overlay.Model.AutoProfile = &tc.tier
+		}
+		update, err := svc.templateRefreshConfig(t.Context(), current, "local.worker", overlay)
+		if err != nil {
+			t.Fatal(err)
+		}
+		effective := current.AgentProfile
+		if update.AgentProfile != nil {
+			effective = *update.AgentProfile
+		}
+		if effective.ModelID != tc.wantModel || effective.AutoProfile != tc.wantTier {
+			t.Fatalf("refresh %s from %s/%s: got %s/%s", tc.worker, tc.model, tc.tier, effective.ModelID, effective.AutoProfile)
+		}
 	}
 }

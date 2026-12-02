@@ -20,6 +20,7 @@ type WorkerOverlay struct {
 	RuntimeOptions map[string]any `toml:"runtime_options"`
 	Model          struct {
 		ID              *string `toml:"model_id"`
+		AutoProfile     *string `toml:"auto_profile"`
 		ReasoningEffort *string `toml:"reasoning_effort"`
 	} `toml:"model_config"`
 	Image struct {
