@@ -4,7 +4,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } 
 import { useLocation, useNavigate } from "react-router-dom";
 import { Cloud, ExternalLink, List, LoaderCircle, LogIn, Plus, Search } from "lucide-react";
 import { apiErrorCode } from "@/api/client";
-import { Button, LinkButton, PanelHeader, EmptyState, TextInput } from "@/components/ui";
+import { Button, LinkButton, PanelHeader, EmptyState, StatusBadge, TextInput } from "@/components/ui";
 import { AgentAvatarContent, AgentAvatarImage } from "@/components/business/AgentAvatar";
 import { EntityPinHeading, EntityPinRow } from "@/components/business/EntityPinRow";
 import { entityPinKey, partitionPinned, usePinnedEntities, type Pinnable } from "@/hooks/workspace/usePinnedEntities";
@@ -16,7 +16,13 @@ import { isVisibleInHubTemplateList } from "@/models/hubWorkspace";
 import { agenticHubTemplatesURL } from "@/models/agenticHub";
 import { isAuthenticated } from "@/models/auth";
 import { templateAvatar, templateInGroup } from "@/models/templateGroups";
-import { agentAvailabilityStatusLabel, agentRoleLabel, isAgentAvailable, type AgentLike } from "@/models/agents";
+import {
+  agentAvailabilityStatusLabel,
+  agentRoleLabel,
+  isAgentAvailable,
+  isManagerAgent,
+  type AgentLike,
+} from "@/models/agents";
 import { AgentPlaza, AgentPlazaLayout, CloudAgentDetail } from "./components/AgentPlaza";
 import { useCloudAgents } from "@/hooks/workspace/useCloudAgents";
 import { filterCloudAgents } from "@/models/cloudAgents";
@@ -275,6 +281,11 @@ export function AgentOverviewPage() {
                       <span className={styles.identity}>
                         <span className={styles.rowName}>
                           <strong>{item.display_name || item.name}</strong>
+                          {isManagerAgent(item) ? (
+                            <StatusBadge kind="compact" tone="primary" className="shrink-0">
+                              {t("managerRoleBadge")}
+                            </StatusBadge>
+                          ) : null}
                           <span
                             className={styles.agentStatus}
                             data-available={isAgentAvailable(item)}
@@ -283,7 +294,7 @@ export function AgentOverviewPage() {
                             title={agentAvailabilityStatusLabel(item, t)}
                           />
                         </span>
-                        <small>{item.display_name ? t("managerRoleBadge") : agentRoleLabel(item, t)}</small>
+                        <small>{agentRoleLabel(item, t)}</small>
                       </span>
                     </button>
                   ),

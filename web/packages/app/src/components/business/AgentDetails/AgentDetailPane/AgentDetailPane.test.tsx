@@ -166,7 +166,7 @@ it("edits and clears the Manager display name without submitting its agent name"
   expect(input).toHaveValue("");
   await user.type(input, "Atlas{Enter}");
   expect(onMetadataSave).toHaveBeenLastCalledWith({ display_name: "Atlas" });
-  expect(screen.getByText("managerRoleBadge")).toBeVisible();
+  expect(screen.getByText("managerRoleBadge")).toHaveAttribute("data-tone", "primary");
 
   await user.click(screen.getByRole("button", { name: "editManagerDisplayName" }));
   await user.clear(screen.getByRole("textbox", { name: "managerDisplayName" }));

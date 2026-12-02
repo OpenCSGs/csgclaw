@@ -911,7 +911,7 @@ export const AgentDetailPane = forwardRef<AgentDetailPaneHandle, AgentDetailPane
               ) : (
                 <h1 title={item.display_name || item.name || undefined}>{item.display_name || item.name}</h1>
               )}
-              {isManager ? <StatusBadge tone="neutral">{t("managerRoleBadge")}</StatusBadge> : null}
+              {isManager ? <StatusBadge tone="primary">{t("managerRoleBadge")}</StatusBadge> : null}
               <span className={`agent-status-dot ${running ? "online" : ""}`} aria-hidden="true"></span>
               <StatusBadge tone={running ? "positive" : "neutral"} className={`${running ? "online" : ""}`}>
                 {statusLabel}
