@@ -97,9 +97,9 @@ func (s *Service) SaveScionAccountCredential(id string, credential *ScionAccount
 	if err != nil || e.record.AppID != scionAppID || e.record.Kind != KindCLI || e.record.ScionAgent != "" {
 		return ErrNotFound
 	}
-	next := e.record
+	next := copyJSON(e.record)
+	migrateScionRevocations(&next)
 	next.ScionAccount = copyJSON(credential)
-	next.ScionCredentialIDs = nil
 	if err := s.persistLocked(id, &next); err != nil {
 		return err
 	}
@@ -125,7 +125,14 @@ func scionExpired(r record) bool {
 	return !expires.IsZero() && !time.Now().Before(expires)
 }
 
-func (s *Service) removeScionResourceLocked(id string) error {
+func (s *Service) removeBindingRecordsLocked(bindingID, resourceID string) error {
+	if resource := s.entries[resourceID]; resource != nil && resource.record.ScionAgent != "" {
+		return s.removeScionResourceLocked(resourceID, bindingID)
+	}
+	return s.persistLocked(bindingID, nil)
+}
+
+func (s *Service) removeScionResourceLocked(id string, bindingIDs ...string) error {
 	e := s.entries[id]
 	if e == nil || e.record.ScionAgent == "" {
 		return nil
@@ -139,7 +146,7 @@ func (s *Service) removeScionResourceLocked(id string) error {
 	if err := s.removeInstallationData(id); err != nil {
 		return err
 	}
-	if err := s.persistLocked(id, nil); err != nil {
+	if err := s.persistLocked(id, nil, bindingIDs...); err != nil {
 		return err
 	}
 	delete(s.entries, id)
@@ -155,7 +162,9 @@ func (s *Service) RememberScionBindingCredential(parentID, id string) error {
 		return ErrNotFound
 	}
 	next := copyJSON(e.record)
-	next.ScionCredentialIDs = append(next.ScionCredentialIDs, id)
+	migrateScionRevocations(&next)
+	subject := next.ScionAccount.Subject
+	next.ScionRevocations[subject] = append(next.ScionRevocations[subject], id)
 	if err := s.persistLocked(parentID, &next); err != nil {
 		return err
 	}
@@ -163,13 +172,62 @@ func (s *Service) RememberScionBindingCredential(parentID, id string) error {
 	return nil
 }
 
-func (s *Service) ScionBindingCredentialIDs(parentID string) []string {
+func migrateScionRevocations(r *record) {
+	if r.ScionRevocations == nil {
+		r.ScionRevocations = make(map[string][]string)
+	}
+	if r.ScionAccount != nil && len(r.ScionCredentialIDs) > 0 {
+		subject := r.ScionAccount.Subject
+		r.ScionRevocations[subject] = append(r.ScionRevocations[subject], r.ScionCredentialIDs...)
+		r.ScionCredentialIDs = nil
+	}
+}
+
+func (s *Service) ScionBindingCredentialIDs(parentID, subject string) []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if e := s.entries[parentID]; e != nil {
-		return append([]string(nil), e.record.ScionCredentialIDs...)
+		next := copyJSON(e.record)
+		migrateScionRevocations(&next)
+		return next.ScionRevocations[subject]
 	}
 	return nil
+}
+
+func (s *Service) ClearScionBindingCredentialIDs(parentID, subject string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e := s.entries[parentID]
+	if e == nil {
+		return ErrNotFound
+	}
+	next := copyJSON(e.record)
+	migrateScionRevocations(&next)
+	delete(next.ScionRevocations, subject)
+	if err := s.persistLocked(parentID, &next); err != nil {
+		return err
+	}
+	e.record = next
+	return nil
+}
+
+// RefreshScionBinding replaces credentials for an existing opt-in without changing its enabled state.
+func (s *Service) RefreshScionBinding(ctx context.Context, agentID, bindingID, token, operationID string) error {
+	s.mu.Lock()
+	binding, err := s.findLocked(agentID, bindingID)
+	if err != nil {
+		s.mu.Unlock()
+		return err
+	}
+	resource := s.entries[binding.record.ResourceID]
+	if !binding.record.Enabled || resource == nil || resource.record.ScionAgent != agentID || resource.record.ScionRepository != "" {
+		s.mu.Unlock()
+		return nil
+	}
+	id, rev := resource.record.InstallationID, resource.record.Revision
+	s.mu.Unlock()
+	_, err = s.StartCLI(ctx, id, CLIRequest{Action: "login", OperationID: operationID, Revision: rev, Token: token})
+	return err
 }
 
 // InvalidateScionBindings waits for any in-flight CLI login before clearing credentials.

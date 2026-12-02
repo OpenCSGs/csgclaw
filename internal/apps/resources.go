@@ -131,6 +131,12 @@ func (s *Service) loadResources(stored map[string]record) error {
 	for id, r := range stored {
 		if r.AgentID != "" {
 			resource, ok := stored[r.ResourceID]
+			if !ok && r.Kind == KindCLI && r.CLIApply != nil && r.CLIApply.Remove {
+				if err := s.persistLocked(id, nil); err != nil {
+					return err
+				}
+				continue
+			}
 			if !ok || resource.AgentID != "" {
 				return fmt.Errorf("App binding has no global resource")
 			}

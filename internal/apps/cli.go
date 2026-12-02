@@ -711,7 +711,7 @@ func (s *Service) performCLI(ctx context.Context, id, token string) error {
 	if op.Committed {
 		return s.finishCLIWorkers(ctx, id)
 	}
-	if r.AppID == scionAppID && r.CLI.Executable == "" && token == "" && (op.Action == "connect" || op.Action == "login") {
+	if r.AppID == scionAppID && token == "" && (op.Action == "connect" || op.Action == "login") {
 		return &connectorcli.OperationError{Code: "scion_token_required"}
 	}
 	if op.Action != "disconnect" {

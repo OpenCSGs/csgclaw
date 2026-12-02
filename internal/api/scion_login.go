@@ -187,13 +187,18 @@ func (h *Handler) handleScionLoginCallback(w http.ResponseWriter, r *http.Reques
 		failure("CSGClaw could not revoke the previous Scion authorization. Try again.")
 		return
 	}
+	if err := h.revokeScionBindings(ctx, conn, pending.resourceID, subject, access); err != nil {
+		_ = revokeScionAccount(ctx, conn, credential)
+		failure("CSGClaw could not revoke the previous Scion repository authorization. Try again.")
+		return
+	}
 	if err := h.apps.SaveScionAccountCredential(pending.resourceID, &credential); err != nil {
 		_ = revokeScionAccount(ctx, conn, credential)
 		failure("CSGClaw could not save the Scion authorization. Try again.")
 		return
 	}
-	if err := h.enableScionAccountBindings(ctx, pending.resourceID, credential); err != nil {
-		writeOAuthCompletePage(w, "Scion account connected", "Some agents could not be enabled automatically. Return to CSGClaw to check their connector status.")
+	if err := h.refreshScionAccountBindings(ctx, credential); err != nil {
+		writeOAuthCompletePage(w, "Scion account connected", "Some enabled agents could not be refreshed automatically. Return to CSGClaw to check their connector status.")
 		return
 	}
 	if pending.returnURL != "" && h.runtimeDistribution != "electron" {
@@ -280,20 +285,32 @@ func issueScionCredential(ctx context.Context, conn grpc.ClientConnInterface, ac
 }
 
 func (h *Handler) disconnectScionCredentials(ctx context.Context, conn grpc.ClientConnInterface, resourceID string, credential apps.ScionAccountCredential) error {
-	ids := h.apps.ScionBindingCredentialIDs(resourceID)
-	if credential.Token != "" && len(ids) > 0 {
+	if credential.Token != "" && len(h.apps.ScionBindingCredentialIDs(resourceID, credential.Subject)) > 0 {
 		access, _, err := exchangeScionAccount(ctx, conn, credential.Token, credential.Subject)
-		if err != nil {
+		if err != nil && status.Code(err) != codes.Unauthenticated {
 			return err
 		}
-		if err := revokeScionTokens(ctx, conn, access, ids); err != nil {
-			return err
+		if err == nil {
+			if err := h.revokeScionBindings(ctx, conn, resourceID, credential.Subject, access); err != nil {
+				return err
+			}
 		}
 	}
 	if err := h.apps.InvalidateScionBindings(); err != nil {
 		return err
 	}
 	return revokeScionAccount(ctx, conn, credential)
+}
+
+func (h *Handler) revokeScionBindings(ctx context.Context, conn grpc.ClientConnInterface, resourceID, subject, access string) error {
+	ids := h.apps.ScionBindingCredentialIDs(resourceID, subject)
+	if len(ids) == 0 {
+		return nil
+	}
+	if err := revokeScionTokens(ctx, conn, access, ids); err != nil {
+		return err
+	}
+	return h.apps.ClearScionBindingCredentialIDs(resourceID, subject)
 }
 
 func revokeScionTokens(ctx context.Context, conn grpc.ClientConnInterface, access string, ids []string) error {
@@ -441,7 +458,7 @@ func (h *Handler) bindScionAccount(w http.ResponseWriter, r *http.Request, agent
 	writeJSON(w, http.StatusAccepted, h.connectorResourceView(item))
 }
 
-func (h *Handler) enableScionAccountBindings(ctx context.Context, resourceID string, credential apps.ScionAccountCredential) error {
+func (h *Handler) refreshScionAccountBindings(ctx context.Context, credential apps.ScionAccountCredential) error {
 	if h.agentEngine == nil {
 		return apps.ErrNotFound
 	}
@@ -460,21 +477,34 @@ func (h *Handler) enableScionAccountBindings(ctx context.Context, resourceID str
 			failures = append(failures, err)
 			continue
 		}
-		repositoryScoped := false
 		for _, binding := range bindings {
-			if binding.AppID == "scion" && binding.Kind == apps.KindCLI && binding.ScionRepository != "" {
-				repositoryScoped = true
-				break
+			if binding.AppID != "scion" || binding.Kind != apps.KindCLI || !binding.Enabled || binding.ScionRepository != "" {
+				continue
 			}
-		}
-		if repositoryScoped {
-			continue
-		}
-		if _, err := h.authorizeScionAgent(ctx, agent.ID, resourceID, "", credential.Token, apps.ScionAccountCredential{}); err != nil {
-			failures = append(failures, err)
+			if err := h.refreshScionAgent(ctx, agent.ID, binding.InstallationID, credential.Token); err != nil {
+				failures = append(failures, err)
+			}
 		}
 	}
 	return errors.Join(failures...)
+}
+
+func (h *Handler) refreshScionAgent(ctx context.Context, agentID, bindingID, token string) error {
+	var nonce [16]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return err
+	}
+	refresh := func(ctx context.Context) error {
+		item, ok := h.svc.Agent(agentID)
+		if !ok || item.ArchivedAt != nil {
+			return nil
+		}
+		return h.apps.RefreshScionBinding(ctx, agentID, bindingID, token, hex.EncodeToString(nonce[:]))
+	}
+	if h.agentRuntime != nil {
+		return h.agentRuntime.WithAgentLifecycle(ctx, agentID, refresh)
+	}
+	return refresh(ctx)
 }
 
 // The caller holds scionCredentialMu while creating or replacing bindings.

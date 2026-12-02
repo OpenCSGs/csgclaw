@@ -22,6 +22,7 @@ const installationsSection = "app_installations"
 type record struct {
 	Installation
 	ScionAccount       *ScionAccountCredential `json:"scion_account,omitempty"`
+	ScionRevocations   map[string][]string     `json:"scion_revocations,omitempty"`
 	ScionCredentialIDs []string                `json:"scion_credential_ids,omitempty"`
 	ScionAgent         string                  `json:"scion_agent,omitempty"`
 	CLI                *cliRecord              `json:"cli_state,omitempty"`
@@ -132,7 +133,7 @@ func NewService(statePath string, options Options) (*Service, error) {
 	return s, nil
 }
 
-func (s *Service) persistLocked(id string, r *record) error {
+func (s *Service) persistLocked(id string, r *record, alsoDelete ...string) error {
 	if r != nil && r.Kind == KindMCP && r.AgentID != "" && len(r.Package.SkillFiles) > 0 {
 		old := s.entries[id]
 		if old == nil || old.record.Enabled != r.Enabled || old.record.Disconnected != r.Disconnected {
@@ -144,6 +145,9 @@ func (s *Service) persistLocked(id string, r *record) error {
 	return localstore.UpdateObjectSection(s.path, installationsSection, func(values map[string]json.RawMessage) error {
 		if r == nil {
 			delete(values, id)
+			for _, relatedID := range alsoDelete {
+				delete(values, relatedID)
+			}
 			return nil
 		}
 		copy := *r
@@ -625,11 +629,7 @@ func (s *Service) removeBinding(agentID, id string) error {
 		s.mu.Unlock()
 		return err
 	}
-	if err := s.persistLocked(id, nil); err != nil {
-		s.mu.Unlock()
-		return err
-	}
-	if err := s.removeScionResourceLocked(e.record.ResourceID); err != nil {
+	if err := s.removeBindingRecordsLocked(id, e.record.ResourceID); err != nil {
 		s.mu.Unlock()
 		return err
 	}

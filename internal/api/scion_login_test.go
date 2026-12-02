@@ -15,16 +15,24 @@ import (
 	"csgclaw/internal/auth"
 	"csgclaw/internal/connectorcli"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protowire"
 )
 
 type scionRPCFake struct {
 	grpc.ClientConnInterface
 	invoke func(context.Context, string, []byte) []byte
+	fail   func(string) error
 }
 
 func (c scionRPCFake) Invoke(ctx context.Context, method string, input, output any, _ ...grpc.CallOption) error {
+	if c.fail != nil {
+		if err := c.fail(method); err != nil {
+			return err
+		}
+	}
 	*output.(*[]byte) = c.invoke(ctx, method, *input.(*[]byte))
 	return nil
 }
@@ -235,7 +243,7 @@ func TestRevokeScionAccountUsesStoredTokenID(t *testing.T) {
 	}
 }
 
-func TestScionLoginAutomaticallyBindsAccountWithoutReplacingRepositoryScope(t *testing.T) {
+func TestScionLoginPreservesAgentOptInAndRepositoryScope(t *testing.T) {
 	h, alice, bob, _, _ := newAppPlatformAuthFixture(t)
 	ctx := t.Context()
 	service, err := apps.NewService(filepath.Join(t.TempDir(), "scion.json"), apps.Options{
@@ -256,13 +264,71 @@ func TestScionLoginAutomaticallyBindsAccountWithoutReplacingRepositoryScope(t *t
 		t.Fatal(err)
 	}
 	fixture := &Handler{apps: service, svc: h.svc, agentEngine: h.agentEngine, agentRuntime: h.agentRuntime}
-	if err := fixture.enableScionAccountBindings(ctx, resource.InstallationID, apps.ScionAccountCredential{Token: "scn_pat_account"}); err != nil {
+	if err := fixture.refreshScionAccountBindings(ctx, apps.ScionAccountCredential{Token: "scn_pat_account"}); err != nil {
 		t.Fatal(err)
 	}
-	for id, repository := range map[string]string{alice.ID: "", bob.ID: "bob/repo"} {
-		items, err := service.List(ctx, id)
-		if err != nil || len(items) != 1 || items[0].AppID != "scion" || !items[0].Enabled || items[0].ScionRepository != repository {
-			t.Fatalf("Agent %s: bindings=%+v, error=%v", id, items, err)
+	items, err := service.List(ctx, alice.ID)
+	if err != nil || len(items) != 0 {
+		t.Fatalf("sign-in created a binding for an agent without opt-in: %+v, %v", items, err)
+	}
+	items, err = service.List(ctx, bob.ID)
+	if err != nil || len(items) != 1 || items[0].ScionRepository != "bob/repo" {
+		t.Fatalf("sign-in changed repository scope: %+v, %v", items, err)
+	}
+}
+
+func TestScionRevokedAccountKeepsSubjectBoundPendingRevocations(t *testing.T) {
+	service, err := apps.NewService(filepath.Join(t.TempDir(), "scion.json"), apps.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = service.Close() })
+	ctx := t.Context()
+	resource, err := service.Create(ctx, "", apps.CreateRequest{AppID: "scion", Kind: apps.KindCLI})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := resource.InstallationID
+	account := apps.ScionAccountCredential{Token: "scn_pat_revoked", ID: "old", Subject: "alice"}
+	if err := service.SaveScionAccountCredential(id, &account); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.RememberScionBindingCredential(id, "repo-token"); err != nil {
+		t.Fatal(err)
+	}
+	h := &Handler{apps: service}
+	revoked := scionRPCFake{fail: func(method string) error {
+		if method != "/scion.v1.AuthService/ExchangeToken" {
+			t.Fatalf("unexpected RPC: %s", method)
 		}
+		return status.Error(codes.Unauthenticated, "revoked")
+	}}
+	if err := h.disconnectScionCredentials(ctx, revoked, id, account); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.SaveScionAccountCredential(id, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := service.ScionBindingCredentialIDs(id, "alice"); len(got) != 1 || got[0] != "repo-token" {
+		t.Fatalf("lost pending revocations: %v", got)
+	}
+	calls := 0
+	fresh := scionRPCFake{invoke: func(ctx context.Context, method string, input []byte) []byte {
+		calls++
+		md, _ := metadata.FromOutgoingContext(ctx)
+		if method != "/scion.v1.AdminService/RevokeToken" || scionProtoField(input, 1) != "repo-token" ||
+			strings.Join(md.Get("authorization"), "") != "Bearer refreshed" {
+			t.Fatal("unexpected revocation request")
+		}
+		return nil
+	}}
+	if err := h.revokeScionBindings(ctx, fresh, id, "bob", "other-account"); err != nil || calls != 0 {
+		t.Fatalf("revocation crossed subjects: calls=%d, err=%v", calls, err)
+	}
+	if err := h.revokeScionBindings(ctx, fresh, id, "alice", "refreshed"); err != nil || calls != 1 {
+		t.Fatalf("pending revocation was not retried: calls=%d, err=%v", calls, err)
+	}
+	if got := service.ScionBindingCredentialIDs(id, "alice"); len(got) != 0 {
+		t.Fatalf("retained completed revocation: %v", got)
 	}
 }

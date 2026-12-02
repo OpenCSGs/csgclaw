@@ -107,9 +107,6 @@ func (s *Service) authorizeCLI(ctx context.Context, id string, r record, token s
 		}
 		if r.AppID == scionAppID {
 			if token == "" {
-				if ready, status, err := s.checkCLIStatus(ctx, id, r); ready && err == nil {
-					return ready, status, nil
-				}
 				return false, nil, &connectorcli.OperationError{Code: "scion_token_required"}
 			}
 			client := workflow.Client

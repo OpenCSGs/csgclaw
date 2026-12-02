@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"csgclaw/internal/connectorcli"
+	"csgclaw/internal/localstore"
 	skill "csgclaw/internal/skill/state"
 )
 
@@ -140,6 +141,27 @@ func TestScionCLIConnectAndProjectSkill(t *testing.T) {
 	if !got.Authorized || got.ScionRepository != "" {
 		t.Fatalf("expected account access with no repository selection: %+v", got)
 	}
+	// Simulate a restart after the operation is saved but before the login runs.
+	s.scionWorkMu.Lock()
+	op, err := s.StartCLI(ctx, binding.ResourceID, CLIRequest{
+		Action: "login", OperationID: "interrupted-repository", Revision: got.Revision,
+		Token: token, ScionRepository: "alice/interrupted", ScionExpiresAt: time.Now().Add(time.Hour),
+	})
+	if err == nil {
+		s.mu.Lock()
+		delete(s.cliTokens, op.SessionID)
+		s.mu.Unlock()
+	}
+	s.scionWorkMu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if failed := waitCLIOperation(t, s, binding.ResourceID, op); failed.Status != "failed" || failed.ErrorCode != "scion_token_required" {
+		t.Fatalf("interrupted login: %+v", failed)
+	}
+	if projection, _, err := s.CLIProjection("worker", binding.ResourceID); projection != nil || err != nil {
+		t.Fatalf("interrupted login projected the old credential: %+v, %v", projection, err)
+	}
 	state, err := os.ReadFile(statePath)
 	if err != nil || bytes.Contains(state, []byte(token)) {
 		t.Fatal("could not verify token exclusion from connector state")
@@ -181,6 +203,16 @@ func TestScionCLIConnectAndProjectSkill(t *testing.T) {
 	if got := waitCLIBinding(t, s, other.InstallationID, "another-worker"); got.ScionRepository != "alice/second" || got.Authorized {
 		t.Fatalf("account disconnect must preserve repository choice: %+v", got)
 	}
+	if _, err := s.SetCLIEnabled(ctx, "worker", binding.InstallationID, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RefreshScionBinding(ctx, "worker", binding.InstallationID, token, "refresh-disabled"); err != nil {
+		t.Fatal(err)
+	}
+	s.processConnectorWork(true)
+	if got := waitCLIBinding(t, s, binding.InstallationID, "worker"); got.Enabled || got.Operation != nil {
+		t.Fatalf("account refresh touched a disabled binding: %+v", got)
+	}
 	if err := s.deleteCLIBinding(ctx, "another-worker", other.InstallationID); err != nil {
 		t.Fatal(err)
 	}
@@ -200,4 +232,29 @@ func TestScionCLIConnectAndProjectSkill(t *testing.T) {
 		}
 	}
 
+}
+
+func TestScionStartupRecoversInterruptedBindingRemoval(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "scion.json")
+	const bindingID = "binding"
+	if err := localstore.WriteSection(path, installationsSection, map[string]any{
+		bindingID: persistedRecord(record{
+			Installation: Installation{InstallationID: bindingID, ResourceID: "removed-scion-resource", AgentID: "worker", Kind: KindCLI},
+			CLIApply:     &cliBinding{Pending: true, Remove: true},
+		}),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	service, err := NewService(path, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = service.Close() })
+	var stored map[string]record
+	if _, err := localstore.ReadSection(path, installationsSection, &stored); err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := stored[bindingID]; exists {
+		t.Fatal("interrupted removal left a dangling binding")
+	}
 }
