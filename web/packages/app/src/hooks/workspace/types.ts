@@ -301,5 +301,8 @@ export type UseAgentControllerArgs = {
 
 export type AgentDetailSidePanelProps = AgentDetailPaneProps & {
   hasUnsavedDescription?: boolean;
-  onClose: (restoreFocus?: boolean, options?: { skipUnsavedCheck?: boolean }) => boolean | void;
+  onClose: (
+    restoreFocus?: boolean,
+    options?: { skipUnsavedCheck?: boolean },
+  ) => boolean | void | Promise<boolean | void>;
 };

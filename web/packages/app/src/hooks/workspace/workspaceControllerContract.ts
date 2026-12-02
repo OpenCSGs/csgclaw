@@ -97,6 +97,7 @@ export type WorkspaceControllerReady = WorkspaceControllerBase & {
   configModalProps: ConfigController["configModalProps"];
   createModelProviderModalProps: ModelProviderCreationProps | null;
   agentProfileModalProps: AgentController["agentProfileModalProps"];
+  agentEditExitDialogProps: AgentController["agentEditExitDialogProps"];
 };
 
 export type WorkspaceControllerLoading = WorkspaceControllerBase & { ready: false } & Partial<

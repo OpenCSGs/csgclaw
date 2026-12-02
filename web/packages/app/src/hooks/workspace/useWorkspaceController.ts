@@ -43,7 +43,6 @@ import { useUpgradeController } from "./useUpgradeController";
 import { useConfigController } from "./useConfigController";
 import { useAuthController } from "./useAuthController";
 import { useOpenCSGAuthGuard } from "./useOpenCSGAuthGuard";
-import { confirmWithFocusRecovery } from "@/shared/platform/confirm";
 import { useAgentController } from "./useAgentController";
 import { useConversationController } from "./useConversationController";
 import { useProfilePreviewController } from "./useProfilePreviewController";
@@ -317,15 +316,16 @@ export function useWorkspaceController(): WorkspaceController {
     setSelectedHubTemplateId,
     t,
   });
+  const { requestAgentEditExit } = agent;
   const closeConversationAgentDetail = useCallback(
-    (restoreFocus = true, options: { skipUnsavedCheck?: boolean } = {}) => {
+    async (restoreFocus = true, options: { skipUnsavedCheck?: boolean } = {}) => {
       if (!conversationProfileDetailAgentID) {
         return true;
       }
       if (
         !options.skipUnsavedCheck &&
         (agent.agentViewProps.hasUnsavedChanges || agent.agentViewProps.hasUnsavedDescription) &&
-        !confirmWithFocusRecovery(t("agentUnsavedChangesWarning"))
+        !(await requestAgentEditExit())
       ) {
         return false;
       }
@@ -344,8 +344,8 @@ export function useWorkspaceController(): WorkspaceController {
     [
       agent.agentViewProps.hasUnsavedChanges,
       agent.agentViewProps.hasUnsavedDescription,
+      requestAgentEditExit,
       conversationProfileDetailAgentID,
-      t,
     ],
   );
   const managerDirectConversation = useMemo(
@@ -471,13 +471,13 @@ export function useWorkspaceController(): WorkspaceController {
   });
   const closeThreadPanel = conversation.conversationViewProps.onCloseThread;
   const openConversationAgentDetail = useCallback(
-    (item: AgentLike | null | undefined, trigger?: HTMLElement | null) => {
+    async (item: AgentLike | null | undefined, trigger?: HTMLElement | null) => {
       const agentID = String(item?.id || "").trim();
       if (!agentID) {
         return false;
       }
       if (conversationProfileDetailAgentID && conversationProfileDetailAgentID !== agentID) {
-        const closed = closeConversationAgentDetail(false);
+        const closed = await closeConversationAgentDetail(false);
         if (!closed) {
           return false;
         }
@@ -506,8 +506,8 @@ export function useWorkspaceController(): WorkspaceController {
   });
   const closeProfilePreview = profilePreview.closeProfilePreview;
   const openConversationAgentDetailFromAvatar = useCallback(
-    (item: AgentLike | null | undefined, trigger: HTMLElement) => {
-      const opened = openConversationAgentDetail(item, trigger);
+    async (item: AgentLike | null | undefined, trigger: HTMLElement) => {
+      const opened = await openConversationAgentDetail(item, trigger);
       if (!opened) {
         return;
       }
@@ -520,7 +520,7 @@ export function useWorkspaceController(): WorkspaceController {
   const selectConversationAndCloseThreadPanel = conversation.selectConversationAndCloseThread;
   const openConversationThread = useCallback(
     async (message: Parameters<typeof openThreadPanel>[0]) => {
-      if (!closeConversationAgentDetail()) {
+      if (!(await closeConversationAgentDetail())) {
         return;
       }
       await openThreadPanel(message);
@@ -529,7 +529,7 @@ export function useWorkspaceController(): WorkspaceController {
   );
   const openThreadInConversation = useCallback(
     async (...args: Parameters<typeof openConversationThreadPanel>) => {
-      if (!closeConversationAgentDetail()) {
+      if (!(await closeConversationAgentDetail())) {
         return;
       }
       await openConversationThreadPanel(...args);
@@ -537,8 +537,8 @@ export function useWorkspaceController(): WorkspaceController {
     [closeConversationAgentDetail, openConversationThreadPanel],
   );
   const selectConversationAndCloseSidePanels = useCallback(
-    (id: string) => {
-      if (!closeConversationAgentDetail()) {
+    async (id: string) => {
+      if (!(await closeConversationAgentDetail())) {
         return;
       }
       selectConversationAndCloseThreadPanel(id);
@@ -1035,8 +1035,8 @@ export function useWorkspaceController(): WorkspaceController {
       onSelectTeam: selectTeam,
       agentsError: agent.agentsDisplayError,
       onSelectConversation: selectConversationAndCloseSidePanels,
-      onSelectSearchMatch: (id, message) => {
-        if (!closeConversationAgentDetail()) return;
+      onSelectSearchMatch: async (id, message) => {
+        if (!(await closeConversationAgentDetail())) return;
         selectConversationAndCloseThreadPanel(id);
         conversation.navigateToSearchMatch(id, message);
       },
@@ -1169,5 +1169,6 @@ export function useWorkspaceController(): WorkspaceController {
     configModalProps: configSettings.configModalProps,
     createModelProviderModalProps: modelProviderCreation.modalProps,
     agentProfileModalProps: agent.agentProfileModalProps,
+    agentEditExitDialogProps: agent.agentEditExitDialogProps,
   };
 }

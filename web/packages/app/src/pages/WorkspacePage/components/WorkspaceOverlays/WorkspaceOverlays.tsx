@@ -8,6 +8,7 @@ import { AuthLoginNotice } from "../AuthLoginNotice";
 import { FloatingChat } from "../FloatingChat";
 import { ProfilePreviewPopover } from "../ProfilePreviewPopover";
 import { OnboardingGuide } from "./OnboardingGuide";
+import { AgentEditExitDialog } from "../WorkspaceModals/AgentEditExitDialog";
 import { SkillUpdateDialog } from "@/components/business/SkillUpdateDialog";
 import {
   AgentProfileModal,
@@ -62,6 +63,7 @@ export function WorkspaceOverlays() {
       {controller.upgradeModalProps ? <UpgradeModal {...controller.upgradeModalProps} /> : null}
       {controller.configModalProps ? <ConfigSettingsModal {...controller.configModalProps} /> : null}
       {controller.agentProfileModalProps ? <AgentProfileModal {...controller.agentProfileModalProps} /> : null}
+      {controller.agentEditExitDialogProps ? <AgentEditExitDialog {...controller.agentEditExitDialogProps} /> : null}
     </>
   );
 }

@@ -37,7 +37,7 @@ export function AgentDetailSidePanel({ onClose, onOpenDM, onNewTask, ...props }:
   );
   const handleOpenDM = useCallback(
     async (...args: Parameters<typeof onOpenDM>) => {
-      if (requestClose(false) === false) {
+      if ((await requestClose(false)) === false) {
         return;
       }
       await onOpenDM(...args);
@@ -81,8 +81,8 @@ export function AgentDetailSidePanel({ onClose, onOpenDM, onNewTask, ...props }:
             onOpenDM={handleOpenDM}
             onNewTask={
               onNewTask
-                ? (item) => {
-                    if (requestClose(false) !== false) onNewTask(item);
+                ? async (item) => {
+                    if ((await requestClose(false)) !== false) onNewTask(item);
                   }
                 : undefined
             }
