@@ -28,22 +28,21 @@ describe("OpenCSG auto model selection", () => {
     const models = modelIDsForProviderSelection("opencsg", ["qwen3", "auto", "deepseek"]);
     expect(models).toEqual(["auto", "qwen3", "deepseek"]);
     expect(defaultModelIDForProvider("opencsg", models)).toBe("auto");
-    expect(modelPickerLabel(createTranslator("en"), "opencsg", models[0])).toBe("Use connection routing settings");
+    expect(modelPickerLabel(createTranslator("en"), "opencsg", models[0])).toBe("Auto · Balanced");
   });
 
-  it("keeps connection routing separate from the three OpenCSG Auto tiers", () => {
+  it("migrates the legacy Auto choice to Balanced and keeps three tiers", () => {
     const models = ["other", "auto:balanced", "auto:quality", "auto", "auto:economy"];
     expect(modelIDsForPicker({ id: "staging", openCSGGateway: true }, models)).toEqual([
       "auto:economy",
       "auto:balanced",
       "auto:quality",
-      "auto",
       "other",
     ]);
-    expect(defaultModelIDForProvider("staging", models, true)).toBe("auto");
+    expect(defaultModelIDForProvider("staging", models, true)).toBe("auto:balanced");
     expect(modelPickerLabel(createTranslator("zh"), "staging", "auto:economy", true)).toBe("Auto · 经济");
     expect(modelIDsForPicker({ id: "custom" }, models)).toEqual(models);
-    expect(modelPickerLabel(createTranslator("zh"), "staging", "auto", true)).toBe("跟随连接路由");
+    expect(modelPickerLabel(createTranslator("zh"), "staging", "auto", true)).toBe("Auto · 均衡");
     expect(modelPickerLabel(createTranslator("en"), "custom", "auto")).toBe("auto");
   });
 

@@ -32,18 +32,21 @@ func routedAutoProfile(agentID string, profile agent.AgentProfile, override stri
 		if agent.CanonicalID(agentID) == agent.ManagerUserID && profile.ModelProviderID == "remote" &&
 			os.Getenv("OPENCSG_SANDBOX_TYPE") == "csgclaw" && os.Getenv("TEMPLATE_ID") == "" {
 			if provisioned, ok := os.LookupEnv(config.AutoRoutingProfileEnv); ok {
+				if provisioned == "" {
+					return profile, nil
+				}
 				id = provisioned
 			}
 		}
 	}
-	if id == "" {
-		return profile, nil
-	}
-	if profile.ModelID != "auto" || !profile.UsesOpenCSGAIGateway() {
+	if profile.ModelID != modelprovider.OpenCSGAutoModel || !profile.UsesOpenCSGAIGateway() {
 		if override != "" {
 			return agent.AgentProfile{}, &HTTPError{Status: http.StatusConflict, Message: "Auto routing profile requires the OpenCSG Auto model"}
 		}
 		return profile, nil
+	}
+	if id == "" {
+		id = "balanced"
 	}
 	if !config.ValidAutoRoutingProfileID(id) {
 		return agent.AgentProfile{}, &HTTPError{Status: http.StatusConflict, Message: "invalid Auto routing profile ID"}

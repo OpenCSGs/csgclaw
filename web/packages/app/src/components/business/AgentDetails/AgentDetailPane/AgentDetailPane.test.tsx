@@ -1344,7 +1344,7 @@ it("hides failed CLI providers even when stale models remain", async () => {
   expect(screen.getByRole("option", { name: /Available API/ })).not.toHaveAttribute("aria-disabled", "true");
 });
 
-it("shows the saved portable Auto tier and clears it when switching to connection routing", async () => {
+it("shows the saved portable Auto tier and clears it when selecting a different tier", async () => {
   const user = userEvent.setup();
   const draft = { ...savedDraft, model_provider_id: "opencsg", model_id: "auto", auto_profile: "quality" };
   const onDraftChange = vi.fn();
@@ -1353,7 +1353,9 @@ it("shows the saved portable Auto tier and clears it when switching to connectio
       draft={draft}
       savedDraft={draft}
       modelProviders={normalizeModelProviderCatalog({
-        providers: [{ id: "opencsg", status: "connected", models: ["auto", "auto:quality", "physical"] }],
+        providers: [
+          { id: "opencsg", status: "connected", models: ["auto", "auto:balanced", "auto:quality", "physical"] },
+        ],
       })}
       onDraftChange={onDraftChange}
     />,
@@ -1363,11 +1365,13 @@ it("shows the saved portable Auto tier and clears it when switching to connectio
   expect(picker).toHaveTextContent("modelProviderAutoTierQuality");
   await user.click(picker);
   expect(screen.getByRole("option", { name: /modelProviderAutoTierQuality/ })).toHaveAttribute("aria-selected", "true");
-  await user.click(screen.getByRole("option", { name: /modelProviderAutoConnection/ }));
-  expect(onDraftChange).toHaveBeenCalledWith(expect.objectContaining({ model_id: "auto", auto_profile: undefined }));
+  await user.click(screen.getByRole("option", { name: /modelProviderAutoTierBalanced/ }));
+  expect(onDraftChange).toHaveBeenCalledWith(
+    expect.objectContaining({ model_id: "auto:balanced", auto_profile: undefined }),
+  );
 });
 
-it("defaults to OpenCSG connection routing and offers explicit Balanced", async () => {
+it("defaults to the explicit OpenCSG Balanced tier", async () => {
   const user = userEvent.setup();
   render(
     <TooltipProvider>
@@ -1393,13 +1397,12 @@ it("defaults to OpenCSG connection routing and offers explicit Balanced", async 
   await user.click(screen.getByRole("option", { name: /OpenCSG/ }));
 
   const modelSelect = screen.getByRole("combobox", { name: "profileModel" });
-  expect(modelSelect).toHaveTextContent("modelProviderAutoConnection");
+  expect(modelSelect).toHaveTextContent("modelProviderAutoName · modelProviderAutoTierBalanced");
 
   await user.click(modelSelect);
   const autoOption = screen.getByRole("option", { name: /modelProviderAutoTierBalanced/ });
-  expect(autoOption).toHaveAttribute("aria-selected", "false");
+  expect(autoOption).toHaveAttribute("aria-selected", "true");
   expect(autoOption).toHaveAccessibleDescription("modelProviderAutoHintBalanced");
-  expect(screen.getByRole("option", { name: /modelProviderAutoConnection/ })).toHaveAttribute("aria-selected", "true");
   expect(screen.queryByRole("option", { name: "profileSelectModel" })).not.toBeInTheDocument();
 });
 

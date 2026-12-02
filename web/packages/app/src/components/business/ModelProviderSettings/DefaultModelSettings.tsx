@@ -12,6 +12,7 @@ import {
   modelIDsForPicker,
   modelPickerHint,
   modelPickerLabel,
+  modelPickerValue,
   type ModelProviderCatalog,
 } from "@/models/modelProviders";
 import styles from "./DefaultModelSettings.module.css";
@@ -79,8 +80,14 @@ export function DefaultModelSettings({ catalog, t }: { catalog: ModelProviderCat
           kind === "agent"
             ? { provider_id: defaults?.model_provider_id, model_id: defaults?.model_id }
             : defaults?.[kind === "image" ? "image_generation" : "video_generation"];
-        const value = ref?.provider_id && ref.model_id ? encode(ref.provider_id, ref.model_id) : "";
         const selectedProvider = catalog?.providers.find((provider) => provider.id === ref?.provider_id);
+        const value =
+          ref?.provider_id && ref.model_id
+            ? encode(
+                ref.provider_id,
+                kind === "agent" ? modelPickerValue(selectedProvider, ref.model_id) : ref.model_id,
+              )
+            : "";
         const options = (catalog?.providers ?? [])
           .filter((provider) => provider.status === "connected")
           .flatMap((provider) => {

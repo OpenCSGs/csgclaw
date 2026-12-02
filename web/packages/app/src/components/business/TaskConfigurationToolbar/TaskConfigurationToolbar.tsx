@@ -13,7 +13,11 @@ import {
   localizedRuntimeOptionChoiceLabel,
   type AgentLike,
 } from "@/models/agents";
-import { modelProviderSelectOptionsFromCatalog, modelReasoningEfforts } from "@/models/modelProviders";
+import {
+  modelProviderSelectOptionsFromCatalog,
+  modelReasoningEfforts,
+  OPENCSG_AUTO_MODEL_ID,
+} from "@/models/modelProviders";
 import { TaskModelPicker } from "./TaskModelPicker";
 import { TaskDirectoryPicker } from "./TaskDirectoryPicker";
 import { supportsTaskConfiguration, type TaskConfiguration } from "@/models/taskConfiguration";
@@ -55,6 +59,10 @@ export function TaskConfigurationToolbar({
   const providers = modelProviderSelectOptionsFromCatalog(controller?.modelProviders);
   const effectiveProvider = configuration.model_provider_id || profile?.model_provider_id || "";
   const effectiveModel = configuration.model_id || profile?.model_id || "";
+  const agentModelForPicker =
+    profile?.model_id === OPENCSG_AUTO_MODEL_ID && profile.auto_profile
+      ? `auto:${profile.auto_profile}`
+      : profile?.model_id || "";
   const supportedEfforts = modelReasoningEfforts(providers, effectiveProvider, effectiveModel);
   const schema = runtimeOptionSchemasForAgent(agentRuntimeKind(agent), agent).find(
     (option) =>
@@ -173,8 +181,8 @@ export function TaskConfigurationToolbar({
             <TaskModelPicker
               providers={providers}
               providerID={configuration.model_provider_id || profile?.model_provider_id || ""}
-              modelID={configuration.model_id || profile?.model_id || ""}
-              agentModelID={profile?.model_id || ""}
+              modelID={configuration.model_id || agentModelForPicker}
+              agentModelID={agentModelForPicker}
               agentProviderID={profile?.model_provider_id || ""}
               followDefault={!configuration.model_id}
               disabled={blocked || !editable}

@@ -22,8 +22,8 @@ export const OPENCSG_AUTO_MODEL_ID = "auto";
 const openCSGAutoTiers = {
   "auto:economy": "Economy",
   "auto:balanced": "Balanced",
+  [OPENCSG_AUTO_MODEL_ID]: "Balanced",
   "auto:quality": "Quality",
-  [OPENCSG_AUTO_MODEL_ID]: "Connection",
 } as const;
 const openCSGAutoModelIDs = Object.keys(openCSGAutoTiers) as (keyof typeof openCSGAutoTiers)[];
 
@@ -156,7 +156,6 @@ function openCSGAutoTier(providerID: string, modelID: string, openCSGGateway = f
 
 export function modelPickerLabel(t: TranslateFn, providerID: string, modelID: string, openCSGGateway?: boolean) {
   const tier = openCSGAutoTier(providerID, modelID, openCSGGateway);
-  if (tier === "Connection") return t("modelProviderAutoConnection");
   return tier ? `${t("modelProviderAutoName")} · ${t(`modelProviderAutoTier${tier}`)}` : modelID;
 }
 
@@ -177,16 +176,35 @@ function recommendedOpenCSGModels(provider: ModelPickerProvider): readonly strin
 }
 
 export function isRecommendedOpenCSGModel(provider: ModelPickerProvider, modelID: string): boolean {
-  return recommendedOpenCSGModels(provider).includes(modelID.toLowerCase());
+  return (
+    openCSGAutoTier(provider.id, modelID, provider.openCSGGateway) !== undefined ||
+    recommendedOpenCSGModels(provider).includes(modelID.toLowerCase())
+  );
+}
+
+export function modelPickerValue(
+  provider: (ModelPickerProvider & { models: readonly string[] }) | undefined,
+  modelID: string,
+): string {
+  if (
+    provider &&
+    modelID === OPENCSG_AUTO_MODEL_ID &&
+    openCSGAutoTier(provider.id, modelID, provider.openCSGGateway) &&
+    provider.models.includes("auto:balanced")
+  ) {
+    return "auto:balanced";
+  }
+  return modelID;
 }
 
 export function modelIDsForPicker(provider: ModelPickerProvider, models: readonly string[]): string[] {
   const recommendations = recommendedOpenCSGModels(provider);
   if (recommendations.length === 0 && !provider.openCSGGateway) return [...models];
-  const auto = openCSGAutoModelIDs.flatMap((id) => models.filter((model) => model.toLowerCase() === id));
-  const recommended = recommendations.flatMap((id) => models.filter((model) => model.toLowerCase() === id));
-  const pinned = [...recommended, ...auto];
-  return [...pinned, ...models.filter((model) => !pinned.includes(model))];
+  const choices = [...new Set(models.map((model) => modelPickerValue({ ...provider, models }, model)))];
+  const auto = openCSGAutoModelIDs.flatMap((id) => choices.filter((model) => model.toLowerCase() === id));
+  const recommended = recommendations.flatMap((id) => choices.filter((model) => model.toLowerCase() === id));
+  const pinned = [...auto, ...recommended];
+  return [...pinned, ...choices.filter((model) => !pinned.includes(model))];
 }
 
 export function modelIDsForProviderSelection(
@@ -195,9 +213,7 @@ export function modelIDsForProviderSelection(
   openCSGGateway = false,
 ): string[] {
   const models = [...modelIDs];
-  const autoIndex = models.findIndex(
-    (modelID) => openCSGAutoTier(providerID, modelID, openCSGGateway) === "Connection",
-  );
+  const autoIndex = models.findIndex((modelID) => openCSGAutoTier(providerID, modelID, openCSGGateway) === "Balanced");
   if (autoIndex <= 0) {
     return models;
   }
@@ -210,7 +226,8 @@ export function defaultModelIDForProvider(
   modelIDs: readonly string[],
   openCSGGateway = false,
 ): string {
-  return modelIDsForProviderSelection(providerID, modelIDs, openCSGGateway)[0] || "";
+  const defaultModel = modelIDsForProviderSelection(providerID, modelIDs, openCSGGateway)[0] || "";
+  return modelPickerValue({ id: providerID, models: modelIDs, openCSGGateway }, defaultModel);
 }
 
 type RawCatalog = {
