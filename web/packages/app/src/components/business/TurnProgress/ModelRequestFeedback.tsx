@@ -30,6 +30,12 @@ const rateLimitSources: Record<string, string> = {
   unknown: "modelRequestRateLimitUnknown",
 };
 
+const retryOutcomes = {
+  recovered: "modelRequestRetryRecovered",
+  failed: "modelRequestRetryFailed",
+  stopped: "modelRequestRetryStopped",
+};
+
 function requestReason(status: Pick<ModelRequestStatus, "category" | "source" | "http_status">, t: TranslateFn) {
   const rateLimit = status.category === "rate_limit" ? rateLimitSources[status.source] : undefined;
   const reason = rateLimit
@@ -67,7 +73,10 @@ export function ModelRetryHistory({
             ) : (
               <>
                 {requestReason(retry, t)} ·{" "}
-                {t("modelRequestRetryRecorded", { attempt: retry.attempt, total: retry.max_attempts })}
+                {t((retry.outcome && retryOutcomes[retry.outcome]) || "modelRequestRetryRecorded", {
+                  attempt: retry.attempt,
+                  total: retry.max_attempts,
+                })}
               </>
             )}
           </li>
@@ -117,11 +126,16 @@ export function ModelRetryStatus({
 export function TurnFailure({ progress, t }: { progress: TurnProgress; t: TranslateFn }) {
   if (!turnProgressFailed(progress)) return null;
   const status = progress.model_request;
+  const wait = status?.retry_after_seconds;
+  const limit = status?.retry_wait_limit_seconds;
   return (
     <p className={styles.modelRequestFailed} role="status">
       {status?.state === "failed"
         ? `${t("modelRequestFailed")} · ${requestReason(status, t)}`
         : progress.error || t("progressStatus_failed")}
+      {status?.state === "failed" && wait && limit
+        ? ` · ${t("modelRequestRetryWaitLimit", { seconds: wait, limit })}`
+        : null}
     </p>
   );
 }
