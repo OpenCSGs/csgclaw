@@ -378,8 +378,19 @@ func TestScheduledTaskContextListsRealExecutorsWithoutCredentials(t *testing.T) 
 		t.Fatal(err)
 	}
 	wantRecurrences := []string{"interval", "once", "daily", "weekly", "biweekly", "monthly", "yearly"}
-	if got.Now.IsZero() || got.TimeZone == "" || !slices.Equal(got.Recurrences, wantRecurrences) || len(got.Agents) != 1 || got.Agents[0].ID != "agent-manager" || got.Agents[0].Role != "manager" {
+	if got.Now.IsZero() || got.TimeZone == "Local" || !slices.Equal(got.Recurrences, wantRecurrences) || len(got.Agents) != 1 || got.Agents[0].ID != "agent-manager" || got.Agents[0].Role != "manager" {
 		t.Fatalf("context=%+v", got)
+	}
+	if got.TimeZone != "" {
+		location, err := time.LoadLocation(got.TimeZone)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, gotOffset := got.Now.Zone()
+		_, namedOffset := got.Now.In(location).Zone()
+		if gotOffset != namedOffset {
+			t.Fatalf("context clock offset %d does not match zone %q (%d)", gotOffset, got.TimeZone, namedOffset)
+		}
 	}
 	if strings.Contains(rec.Body.String(), "test-secret") || strings.Contains(rec.Body.String(), "private-model") {
 		t.Fatal("scheduling context leaked model configuration")

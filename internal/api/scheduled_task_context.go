@@ -29,7 +29,7 @@ func (h *Handler) handleScheduledTaskContext(w http.ResponseWriter, r *http.Requ
 	}
 	now := time.Now()
 	writeJSON(w, http.StatusOK, map[string]any{
-		"now": now, "time_zone": now.Location().String(),
+		"now": now, "time_zone": serverScheduleTimeZone(),
 		"recurrences": scheduledtask.SupportedRecurrences(), "agents": agents,
 	})
 }
