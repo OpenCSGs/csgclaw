@@ -3391,10 +3391,12 @@ func TestHandleHubTemplateByIDRemoteStatus(t *testing.T) {
 	for _, tc := range []struct {
 		name           string
 		upstream, want int
+		body           string
 	}{
-		{"forbidden", http.StatusForbidden, http.StatusForbidden},
-		{"not found", http.StatusNotFound, http.StatusNotFound},
-		{"upstream failure", http.StatusInternalServerError, http.StatusBadGateway},
+		{"forbidden", http.StatusForbidden, http.StatusForbidden, `{"msg":"Forbidden"}`},
+		{"404 with empty body", http.StatusNotFound, http.StatusNotFound, ""},
+		{"404 with localized body", http.StatusNotFound, http.StatusNotFound, `{"msg":"模板不存在"}`},
+		{"upstream failure", http.StatusInternalServerError, http.StatusBadGateway, `{"msg":"Internal Server Error"}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -3405,7 +3407,7 @@ func TestHandleHubTemplateByIDRemoteStatus(t *testing.T) {
 				}
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(tc.upstream)
-				fmt.Fprintf(w, `{"msg":%q}`, http.StatusText(tc.upstream))
+				_, _ = io.WriteString(w, tc.body)
 			}))
 			t.Cleanup(remote.Close)
 			service, err := hub.NewService(config.HubConfig{
