@@ -134,6 +134,7 @@ it("puts recommended models first, then the Auto tiers, and keeps the current Op
     avatar: "",
     models: [
       "auto",
+      "auto:balanced",
       "legacy-model",
       "auto:quality",
       "glm-5.3-flash",
@@ -169,8 +170,28 @@ it("puts recommended models first, then the Auto tiers, and keeps the current Op
   expect(options[1]).toHaveTextContent(/deepseek-v4\.1-flash-1017\s*\(Recommended\)/);
   expect(options[2]).toHaveTextContent(/glm-5\.3-flash\s*\(Recommended\)/);
   expect(screen.getByRole("option", { name: /legacy-model/ })).toBeVisible();
-  await user.click(options[5]);
-  expect(onChoose).toHaveBeenCalledWith("opencsg", "auto:quality");
+  await user.click(options[4]);
+  expect(onChoose).toHaveBeenCalledWith("opencsg", "auto:balanced");
+});
+
+it("lets a custom OpenCSG gateway user explicitly select Balanced from a legacy Auto selection", async () => {
+  const user = userEvent.setup();
+  const onChoose = vi.fn();
+  const provider = {
+    id: "staging",
+    value: "staging",
+    displayName: "Staging",
+    avatar: "",
+    models: ["auto", "auto:balanced"],
+    openCSGGateway: true,
+  };
+  render(<ConnectedModelPicker providers={[provider]} providerID="staging" modelID="auto" onChoose={onChoose} t={t} />);
+  expect(onChoose).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("combobox", { name: "Model" }));
+  const option = screen.getByRole("option", { name: /Auto · Balanced/ });
+  expect(option).toHaveAttribute("aria-selected", "true");
+  await user.click(option);
+  expect(onChoose).toHaveBeenCalledWith("staging", "auto:balanced");
 });
 const providers = [
   {

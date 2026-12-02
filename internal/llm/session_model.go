@@ -22,7 +22,7 @@ func WithSessionModel(ctx context.Context, selection contract.TurnModel) context
 }
 
 func autoProfileHeaders(base map[string]string, profileID string) map[string]string {
-	const header = "CSG-Router-Auto-Profile"
+	const header = modelprovider.OpenCSGAutoProfileHeader
 	headers := make(map[string]string, len(base)+1)
 	for key, value := range base {
 		if !strings.EqualFold(strings.TrimSpace(key), header) {

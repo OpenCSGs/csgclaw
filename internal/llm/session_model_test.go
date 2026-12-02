@@ -118,11 +118,14 @@ func TestSelectableAutoTierReachesGateway(t *testing.T) {
 	for _, tc := range []struct {
 		name, model, wantModel, wantProfile string
 		openCSG                             bool
+		header                              string
 	}{
-		{"economy", "auto:economy", "auto", "economy", true},
-		{"legacy balanced", "auto", "auto", "", true},
-		{"quality", "auto:quality", "auto", "quality", true},
-		{"different provider", "auto:quality", "auto:quality", "", false},
+		{"economy", "auto:economy", "auto", "economy", true, ""},
+		{"explicit balanced overrides the configured header", "auto:balanced", "auto", "balanced", true, "quality"},
+		{"legacy auto forwards the configured header", "auto", "auto", "quality", true, "quality"},
+		{"legacy auto leaves the gateway default", "auto", "auto", "", true, ""},
+		{"quality", "auto:quality", "auto", "quality", true, ""},
+		{"different provider", "auto:balanced", "auto:balanced", "", false, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("HOME", t.TempDir())
@@ -143,6 +146,9 @@ func TestSelectableAutoTierReachesGateway(t *testing.T) {
 				t.Setenv("CSGHUB_AIGATEWAY_BASE_URL", base)
 			}
 			profile := agent.AgentProfile{Provider: agent.ProviderAPI, BaseURL: base, APIKey: "test", ModelID: tc.model}
+			if tc.header != "" {
+				profile.Headers = map[string]string{"csg-router-auto-profile": tc.header}
+			}
 			service := NewService(config.ModelConfig{}, protocolProfile{profile})
 			ctx := WithTaskProfile(t.Context(), profile)
 			for _, send := range []func(context.Context, string, []byte) (*UpstreamResponse, error){service.ChatCompletionsStream, service.Responses} {

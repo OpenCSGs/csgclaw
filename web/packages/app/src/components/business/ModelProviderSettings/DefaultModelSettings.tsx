@@ -10,6 +10,9 @@ import {
   modelProviderAvatarPath,
   isRecommendedOpenCSGModel,
   modelIDsForPicker,
+  modelPickerHint,
+  modelPickerLabel,
+  modelPickerValue,
   type ModelProviderCatalog,
 } from "@/models/modelProviders";
 import styles from "./DefaultModelSettings.module.css";
@@ -78,6 +81,11 @@ export function DefaultModelSettings({ catalog, t }: { catalog: ModelProviderCat
             ? { provider_id: defaults?.model_provider_id, model_id: defaults?.model_id }
             : defaults?.[kind === "image" ? "image_generation" : "video_generation"];
         const value = ref?.provider_id && ref.model_id ? encode(ref.provider_id, ref.model_id) : "";
+        const current = catalog?.providers.find((provider) => provider.id === ref?.provider_id);
+        const displayedValue =
+          kind === "agent" && ref?.provider_id && ref.model_id
+            ? encode(ref.provider_id, modelPickerValue(current, ref.model_id))
+            : value;
         const options = (catalog?.providers ?? [])
           .filter((provider) => provider.status === "connected")
           .flatMap((provider) => {
@@ -88,25 +96,30 @@ export function DefaultModelSettings({ catalog, t }: { catalog: ModelProviderCat
                     provider.models.filter(
                       (model) => !provider.imageModels?.includes(model) && !provider.videoModels?.includes(model),
                     ),
+                    provider.openCSGGateway,
                   )
                 : (provider[kind === "image" ? "imageModels" : "videoModels"] ?? []);
-            return models.map((model) => ({
-              value: encode(provider.id, model),
-              label: (
-                <ModelOptionLabel
-                  avatar={modelProviderAvatarPath(provider)}
-                  model={model}
-                  qualifier={
-                    kind === "agent" && isRecommendedOpenCSGModel(provider.id, model)
-                      ? t("modelRecommended")
-                      : undefined
-                  }
-                  provider={provider.display_name}
-                />
-              ),
-              textValue: `${provider.display_name} / ${model}`,
-            }));
+            return models.map((model) => {
+              const isAgent = kind === "agent";
+              const label = isAgent ? modelPickerLabel(t, provider.id, model, provider.openCSGGateway) : model;
+              return {
+                value: encode(provider.id, model),
+                label: (
+                  <ModelOptionLabel
+                    avatar={modelProviderAvatarPath(provider)}
+                    model={label}
+                    title={isAgent ? modelPickerHint(t, provider.id, model, provider.openCSGGateway) : undefined}
+                    qualifier={
+                      isAgent && isRecommendedOpenCSGModel(provider.id, model) ? t("modelRecommended") : undefined
+                    }
+                    provider={provider.display_name}
+                  />
+                ),
+                textValue: `${provider.display_name} / ${label}`,
+              };
+            });
           });
+        const displayedOption = options.find((option) => option.value === displayedValue);
         return (
           <Field
             key={kind}
@@ -119,7 +132,8 @@ export function DefaultModelSettings({ catalog, t }: { catalog: ModelProviderCat
             }
           >
             <Select
-              value={options.some((option) => option.value === value) ? value : ""}
+              value={displayedOption ? value : ""}
+              selectedLabel={value !== displayedValue ? displayedOption?.label : undefined}
               disabled={busy || !defaults}
               options={[{ value: "", label: t("modelDefaultNone") }, ...options]}
               triggerProps={{ "aria-label": t(labels[kind]) }}

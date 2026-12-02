@@ -16,6 +16,7 @@ import {
   modelIDsForPicker,
   modelPickerHint,
   modelPickerLabel,
+  modelPickerValue,
   modelProviderMessageLabel,
   type ModelProvider,
   type ModelProviderSelectOption,
@@ -139,7 +140,7 @@ export function ConnectedModelPicker({
       ),
       disabled: false,
     });
-  const selected = followDefault || !modelID ? "" : encode(providerID, modelID);
+  const selected = followDefault || !modelID ? "" : encode(providerID, modelPickerValue(current, modelID));
   async function choose(value: string) {
     setSaving(true);
     setError("");

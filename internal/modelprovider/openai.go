@@ -116,7 +116,8 @@ func ListOpenAIModelDirectoryWithClient(ctx context.Context, client *http.Client
 // ListOpenCSGModelDirectoryWithClient extends the OpenAI-compatible model
 // directory with OpenCSG's plural tasks field.
 func ListOpenCSGModelDirectoryWithClient(ctx context.Context, client *http.Client, baseURL, apiKey string, headers map[string]string) (ModelDiscoveryResult, error) {
-	return listOpenAIModelDirectoryWithClient(ctx, client, baseURL, apiKey, headers, true)
+	catalogHeaders, _ := openCSGCatalogHeaders(headers)
+	return listOpenAIModelDirectoryWithClient(ctx, client, baseURL, apiKey, catalogHeaders, true)
 }
 
 func listOpenAIModelDirectoryWithClient(ctx context.Context, client *http.Client, baseURL, apiKey string, headers map[string]string, includePluralTasks bool) (ModelDiscoveryResult, error) {

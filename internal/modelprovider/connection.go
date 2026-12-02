@@ -204,6 +204,10 @@ func CheckService(ctx context.Context, c ServiceConnection, verify bool) (Servic
 		return manual, verifyArkConversationEndpoints(ctx, client, c, endpoints.Models)
 	}
 	directoryConnection := catalogConnection(c)
+	var hasAutoProfile bool
+	if c.OpenCSGGateway {
+		directoryConnection.Headers, hasAutoProfile = openCSGCatalogHeaders(c.Headers)
+	}
 	request, err := directoryConnection.Request(ctx, http.MethodGet, "/models", nil)
 	if err != nil {
 		return ServiceDirectory{}, &ConnectionError{400, "invalid_endpoint", "Invalid model service URL."}
@@ -343,6 +347,9 @@ func CheckService(ctx context.Context, c ServiceConnection, verify bool) (Servic
 	}
 
 	preferred := append([]string(nil), c.Models...)
+	if hasAutoProfile {
+		preferred = append([]string{OpenCSGAutoModel}, preferred...)
+	}
 	if c.Protocol == modelpreset.Responses && IsZhipuResponsesURL(c.BaseURL) && slices.Contains(out.Models, "glm-5.3") {
 		preferred = append([]string{"glm-5.3"}, preferred...)
 	}

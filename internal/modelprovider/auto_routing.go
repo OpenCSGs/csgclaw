@@ -1,23 +1,29 @@
 package modelprovider
 
 import (
+	"maps"
 	"slices"
+	"strings"
 
 	"csgclaw/internal/modelcap"
 )
 
-const OpenCSGAutoModel = "auto"
+const (
+	OpenCSGAutoModel         = "auto"
+	OpenCSGAutoProfileHeader = "CSG-Router-Auto-Profile"
+)
 
 var openCSGAutoTierModels = [...]struct {
 	model   string
 	profile string
 }{
 	{"auto:economy", "economy"},
+	{"auto:balanced", "balanced"},
 	{"auto:quality", "quality"},
 }
 
 // OpenCSGAutoProfileForModel identifies CSGClaw's selectable routing presets.
-// The legacy model ID "auto" uses the gateway's default balanced profile.
+// The legacy model ID "auto" retains the connection's existing routing behavior.
 func OpenCSGAutoProfileForModel(model string) string {
 	for _, tier := range openCSGAutoTierModels {
 		if tier.model == model {
@@ -25,6 +31,23 @@ func OpenCSGAutoProfileForModel(model string) string {
 		}
 	}
 	return ""
+}
+
+// The gateway accepts routing profile headers only on inference requests.
+func openCSGCatalogHeaders(headers map[string]string) (map[string]string, bool) {
+	catalogHeaders := headers
+	hasProfile := false
+	for name := range headers {
+		if !strings.EqualFold(strings.TrimSpace(name), OpenCSGAutoProfileHeader) {
+			continue
+		}
+		if !hasProfile {
+			catalogHeaders = maps.Clone(headers)
+			hasProfile = true
+		}
+		delete(catalogHeaders, name)
+	}
+	return catalogHeaders, hasProfile
 }
 
 type openCSGAutoRouting struct {

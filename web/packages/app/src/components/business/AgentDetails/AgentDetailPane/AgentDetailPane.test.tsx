@@ -1359,7 +1359,7 @@ it("selects OpenCSG Balanced by default and keeps the legacy auto selector", asy
             id: "opencsg",
             display_name: "OpenCSG",
             status: "connected",
-            models: ["qwen3", "auto", "auto:economy", "auto:quality"],
+            models: ["qwen3", "auto", "auto:economy", "auto:balanced", "auto:quality"],
           },
           { id: "csghub-lite", display_name: "CSGHub Lite", status: "connected", models: ["gpt-4.1-mini"] },
         ],

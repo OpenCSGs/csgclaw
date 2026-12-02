@@ -487,7 +487,15 @@ describe("ModelProviderPage", () => {
         kind: "opencsg",
         builtin: true,
         display_name: "OpenCSG",
-        models: ["auto", "auto:quality", "qwen3.8-max", "glm-5.3", "auto:economy", ...[...recommended].reverse()],
+        models: [
+          "auto",
+          "auto:balanced",
+          "auto:quality",
+          "qwen3.8-max",
+          "glm-5.3",
+          "auto:economy",
+          ...[...recommended].reverse(),
+        ],
       }),
       "opencsg",
     );
