@@ -47,6 +47,7 @@ type ProgressTool struct {
 	DetailsVersion int      `json:"details_version,omitempty"`
 	Name           string   `json:"name"`
 	Summary        string   `json:"summary,omitempty"`
+	TargetPath     string   `json:"target_path,omitempty"`
 	Actions        []string `json:"actions"`
 	Status         string   `json:"status"`
 	Input          string   `json:"input,omitempty"`

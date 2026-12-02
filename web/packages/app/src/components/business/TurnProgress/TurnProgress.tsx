@@ -1,7 +1,7 @@
 import { imEventsConnected, subscribeIMConnection } from "@/shared/realtime/imEvents";
-import { memo, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ReactNode } from "react";
-import { Brain, ChevronDown, ChevronRight, Clock3 } from "lucide-react";
+import { ArrowDown, Brain, ChevronDown, ChevronRight, Clock3 } from "lucide-react";
 import { ToolOutput } from "@/components/business/ToolOutput";
 import { Button } from "@/components/ui";
 import {
@@ -346,6 +346,8 @@ const Group = memo(
     previous.group.items.every((item, index) => item === next.group.items[index]),
 );
 
+const REASONING_FOLLOW_THRESHOLD = 24;
+
 function ReasoningGroup({
   group,
   renderText,
@@ -360,39 +362,63 @@ function ReasoningGroup({
   running: boolean;
 }) {
   const [open, setOpen] = useState(true);
+  const [following, setFollowing] = useState(true);
   const id = useId();
   const box = useRef<HTMLDivElement>(null);
   const contents = useRef<HTMLDivElement>(null);
-  const pinned = useRef(true);
+  const readingPosition = useRef(0);
   const text = group.items.map((item) => item.text || "").join("\n\n");
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (open && box.current) box.current.scrollTop = readingPosition.current;
+  }, [open]);
+  useLayoutEffect(() => {
     const element = box.current;
-    if (!open || !element) return;
+    if (!open || !element || !following) return;
     const follow = () => {
-      if (pinned.current) element.scrollTop = element.scrollHeight;
+      element.scrollTop = element.scrollHeight;
     };
     follow();
     if (!streaming || !contents.current || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(follow);
     observer.observe(contents.current);
     return () => observer.disconnect();
-  }, [text, open, streaming]);
+  }, [text, open, streaming, following]);
   return (
     <div className={styles.group}>
-      <Button
-        variant="linkGray"
-        size="sm"
-        className={styles.summaryToggle}
-        aria-expanded={open}
-        aria-controls={open ? id : undefined}
-        onClick={() => setOpen((current) => !current)}
-      >
-        <Brain size={15} aria-hidden="true" />
-        <span data-progress-shimmer={(streaming && running) || undefined}>
-          {t(streaming ? "progressReasoningActive" : "progressReasoning")}
-        </span>
-        {open ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
-      </Button>
+      <div className={styles.reasoningHeader}>
+        <Button
+          variant="linkGray"
+          size="sm"
+          className={styles.summaryToggle}
+          aria-expanded={open}
+          aria-controls={open ? id : undefined}
+          onClick={() => setOpen((current) => !current)}
+        >
+          <Brain size={15} aria-hidden="true" />
+          <span data-progress-shimmer={(streaming && running) || undefined}>
+            {t(streaming ? "progressReasoningActive" : "progressReasoning")}
+          </span>
+          {open ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
+        </Button>
+        {open && streaming && !following ? (
+          <Button
+            variant="linkColor"
+            size="sm"
+            className={styles.summaryToggle}
+            aria-controls={id}
+            onClick={() => {
+              const element = box.current;
+              if (!element) return;
+              element.focus({ preventScroll: true });
+              element.scrollTop = element.scrollHeight;
+              setFollowing(true);
+            }}
+          >
+            <ArrowDown size={14} aria-hidden="true" />
+            {t("progressReasoningJumpToLatest")}
+          </Button>
+        ) : null}
+      </div>
       {open ? (
         <div
           id={id}
@@ -402,7 +428,11 @@ function ReasoningGroup({
           aria-label={t("progressReasoning")}
           tabIndex={0}
           onScroll={({ currentTarget }) => {
-            pinned.current = currentTarget.scrollHeight - currentTarget.scrollTop - currentTarget.clientHeight < 24;
+            readingPosition.current = currentTarget.scrollTop;
+            setFollowing(
+              currentTarget.scrollHeight - currentTarget.scrollTop - currentTarget.clientHeight <=
+                REASONING_FOLLOW_THRESHOLD,
+            );
           }}
         >
           <div ref={contents}>
@@ -451,6 +481,7 @@ const ToolRow = memo(function ToolRow({
   const label = t(`progressToolStatus_${toolStatus}`);
   const status = !toolStatus ? "" : label.startsWith("progressToolStatus_") ? t("progressToolStatus_running") : label;
   const summary = toolRowSummary(tool, t);
+  const targetPath = typeof tool.target_path === "string" ? tool.target_path : "";
   const action = progressToolAction(tool);
   const Icon = toolIcon(action);
   const translatedAction = t(`progressAction_${action}`);
@@ -486,7 +517,7 @@ const ToolRow = memo(function ToolRow({
             {actionLabel}
           </span>
           {summary ? (
-            <span className={styles.toolTarget} title={summary}>
+            <span className={styles.toolTarget} title={targetPath || summary}>
               {summary}
             </span>
           ) : null}
@@ -499,6 +530,12 @@ const ToolRow = memo(function ToolRow({
       </Button>
       {open ? (
         <div id={id} className={styles.toolDetails}>
+          {targetPath ? (
+            <div className={styles.detailSection}>
+              <span className={styles.detailLabel}>{t("progressToolTarget")}</span>
+              <ToolOutput label={t("progressToolTarget")} text={targetPath} toggleLabels={toggleLabels} />
+            </div>
+          ) : null}
           {input ? (
             <div className={styles.detailSection}>
               <span className={styles.detailLabel}>{inputLabel}</span>

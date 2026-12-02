@@ -118,7 +118,6 @@
 .shell button.summaryToggle,
 .shell button.toolToggle {
   display: flex;
-  width: 100%;
   border: 0;
   border-radius: var(--radius-sm);
 }
@@ -174,6 +173,14 @@
   margin: 10px 0 16px;
 }
 
+.reasoningHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+
 .commentary {
   padding-left: 12px;
   border-left: 2px solid transparent;
@@ -190,7 +197,7 @@
 
 .reasoningBox {
   box-sizing: border-box;
-  max-block-size: min(16rem, 40vh);
+  max-block-size: min(15rem, 42vh);
   overflow: auto;
   overflow-wrap: anywhere;
   font: 12px/1.65 var(--font-mono, ui-monospace, monospace);
@@ -246,6 +253,7 @@
 }
 
 .shell button.toolToggle {
+  width: 100%;
   padding-block: 5px;
   padding-inline: 0 6px;
 }
