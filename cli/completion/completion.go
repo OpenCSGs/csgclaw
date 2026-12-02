@@ -269,13 +269,20 @@ func managementFlags(names ...string) []FlagSpec {
 
 func cloudSpec() CommandSpec {
 	root := CommandSpec{Name: "cloud", Summary: "Discover and manage cloud agents"}
-	for _, action := range []string{"list", "get", "add", "remove", "clone"} {
+	for _, action := range []string{"list", "get", "profile", "resources", "recall", "add", "remove", "template", "clone", "publication", "publish", "unpublish"} {
 		flags := managementFlags("id", "connection-id")
-		if action == "list" {
-			flags = managementFlags("scope")
-		}
-		if action == "clone" {
+		switch action {
+		case "list":
+			flags = []FlagSpec{{Name: "scope", TakesValue: true, Values: []string{"public", "mine", "added", "all"}}}
+		case "resources":
+			flags = append(flags, FlagSpec{Name: "type", TakesValue: true, Values: []string{"skill", "connector", "knowledge_base"}})
+			flags = append(flags, managementFlags("search", "limit", "cursor")...)
+		case "clone":
 			flags = append(flags, managementFlags("name")...)
+		case "publication", "publish":
+			flags = managementFlags("agent")
+		case "unpublish":
+			flags = append(managementFlags("agent", "confirm", "confirmation-id", "confirmation-locale"), FlagSpec{Name: "request-confirmation"})
 		}
 		root.Children = append(root.Children, CommandSpec{Name: action, Flags: flags})
 	}

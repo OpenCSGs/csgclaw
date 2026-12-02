@@ -605,6 +605,15 @@ func (c *Client) Stream(ctx context.Context, path string, values url.Values, w i
 	return err
 }
 
+func (c *Client) GetHubTemplate(ctx context.Context, id string) (apitypes.HubTemplate, error) {
+	var item apitypes.HubTemplate
+	encodedID := url.PathEscape(url.PathEscape(strings.TrimSpace(id)))
+	if err := c.GetJSON(ctx, "/api/v1/hub/templates/"+encodedID, &item); err != nil {
+		return apitypes.HubTemplate{}, err
+	}
+	return item, nil
+}
+
 func (c *Client) GetJSON(ctx context.Context, path string, out any) error {
 	return c.DoJSON(ctx, http.MethodGet, path, nil, out)
 }

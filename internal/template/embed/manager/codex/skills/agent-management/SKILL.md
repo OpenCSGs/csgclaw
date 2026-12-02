@@ -55,10 +55,16 @@ Report actual IDs and any separate step that failed.
 - A source agent has one associated local template. Save another version without `--name` or use its established name; use a separate source agent for an independent template.
 - Use `template publish --agent ID --name NAME` to publish directly, or `template publish --template ID` to publish an existing local template.
 - Include agent memory only if the user explicitly requests it.
-- Use `cloud list --scope public`, `--scope mine`, or `--scope added` to see public, owned, or saved cloud agents.
-- Use `cloud get --id ID --connection-id CONNECTION` to inspect one.
-- Use `cloud <add|remove> --id ID --connection-id CONNECTION` to update My Agents.
-- Use `cloud clone --id ID --connection-id CONNECTION --name NAME` to create a local agent from an accessible remote template.
+- Use `cloud list --scope mine` when the user asks for their own cloud agents, `--scope public` for the public directory, and `--scope added` for entries already added to My Agents.
+- If `mine` is empty, report that the signed-in account has no eligible CSGClaw cloud agents in the directory. Choose from the public directory only if the user asks to include it.
+- Use `cloud get --id ID --connection-id CONNECTION` to inspect an entry. Use the identifiers returned by the CLI.
+- Use `cloud profile --id ID --connection-id CONNECTION` for the running cloud agent's runtime, model and instructions. Use `cloud resources --id ID --connection-id CONNECTION --type skill|connector|knowledge_base` for attached resources, and pass the returned `next_cursor` as `--cursor` for later pages. These reads depend on an online, supported cloud agent. Report any offline, unsupported or access error returned by the API.
+- Interpret “召唤”, “召回到本地”, or “召回到我的智能体” as adding the cloud agent to My Agents on this device, unless the user explicitly asks for a separate copy that runs locally. Use `cloud recall --id ID --connection-id CONNECTION` (or `cloud add`) and verify via `cloud list --scope added`. Tell the user that the agent continues to run in the cloud.
+- For an explicit request to create a separate copy that runs locally, check its source with `cloud template --id ID --connection-id CONNECTION`. An available result returns the actual template repository. Use `cloud clone --id ID --connection-id CONNECTION --name NAME` to create the copy. The source agent ID and cloud-read capability do not establish access to a template.
+- Use `cloud remove --id ID --connection-id CONNECTION` to remove an entry from My Agents.
+- Use `cloud publication --agent ID` to check a local worker agent's Relay status. Use `cloud publish --agent ID` only when the user explicitly asks to make the running local agent available in the public cloud directory. This publishes the agent runtime. For template publication, use `template publish`. Check publication status before reporting success.
+- To withdraw a local worker agent's Relay listing, run `cloud unpublish --agent ID --request-confirmation --confirmation-locale zh` (or `en`). After the user types the requested phrase in the confirmation UI, use `cloud unpublish --agent ID --confirmation-id ID` with the returned interaction ID. The local agent remains available.
+- If the bundled CLI reports an unknown cloud command, verify the application and companion CLI versions. The published `v0.12.0-beta.4` predates the cloud CLI and requires an application build that includes it. Use the actual command/API results to diagnose connectivity; the local favorites file stores only saved selections.
 
 ## Require confirmation before deleting a team or local template
 

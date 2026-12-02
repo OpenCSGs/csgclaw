@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -13,6 +15,7 @@ import (
 	agent "csgclaw/internal/agentengine/agents"
 	"csgclaw/internal/apitypes"
 	"csgclaw/internal/im"
+	"csgclaw/internal/relay"
 	agentruntime "csgclaw/internal/runtime"
 	"csgclaw/internal/team"
 	"csgclaw/internal/worklease"
@@ -88,6 +91,14 @@ func TestManagerDirectManagementAndDeletionConfirmation(t *testing.T) {
 	request(profile.APIKey, http.MethodPost, "/api/v1/teams", payload, 403)
 	work.active[0].RoomID, work.active[0].RequestID = direct.ID, "direct-message"
 	request(workerToken, http.MethodPost, "/api/v1/teams", payload, 403)
+	publicationPath := "/api/v1/agents/" + alice.ID + "/relay"
+	cloudResources := "/api/v1/relay/agents/agt-example/resources?connection_id=site&type=skill&pagination=cursor"
+	request(workerToken, http.MethodGet, cloudResources, nil, 403)
+	request(workerToken, http.MethodPost, publicationPath, map[string]any{}, 403)
+	request(profile.APIKey, http.MethodGet, cloudResources, nil, 409)
+	request(profile.APIKey, http.MethodPost, cloudResources, nil, 403)
+	request(profile.APIKey, http.MethodPost, publicationPath, map[string]any{"endpoint": "https://relay.example"}, 403)
+	request(profile.APIKey, http.MethodDelete, publicationPath, nil, 403)
 	agentPath := "/api/v1/agents/" + alice.ID
 	var worker apitypes.Agent
 	patch := map[string]any{
@@ -99,6 +110,46 @@ func TestManagerDirectManagementAndDeletionConfirmation(t *testing.T) {
 	if err := json.Unmarshal(workerJSON, &worker); err != nil || worker.Runtime.Name != "codex" || worker.Instructions != "Keep QA reports concise." {
 		t.Fatalf("worker update = %s, error = %v", workerJSON, err)
 	}
+	var published atomic.Bool
+	relayServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		remoteAgent := relay.Agent{ID: "agt-manager_fixture", SourceAgentID: alice.ID, Visibility: "public"}
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/agents":
+			var registration relay.PublishRequest
+			if err := json.NewDecoder(r.Body).Decode(&registration); err != nil || registration.SourceAgentID != alice.ID || registration.Visibility != "public" {
+				t.Errorf("unexpected registration: %+v (%v)", registration, err)
+			}
+			published.Store(true)
+			writeJSON(w, http.StatusCreated, relay.Publication{Agent: remoteAgent})
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/agents/"+remoteAgent.ID && published.Load():
+			writeJSON(w, http.StatusOK, remoteAgent)
+		case r.Method == http.MethodDelete && r.URL.Path == "/v1/agents/"+remoteAgent.ID:
+			published.Store(false)
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(relayServer.Close)
+	h.relayManager, err = relay.NewManager(t.Context(), t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(h.relayManager.Close)
+	if err := h.relayManager.Configure(relayServer.URL, "fixture-token"); err != nil {
+		t.Fatal(err)
+	}
+	request(profile.APIKey, http.MethodPost, agentPath+"/start", nil, 200)
+	publicationStatus := func(data []byte, wantPublished bool) {
+		t.Helper()
+		var status relay.PublicationStatus
+		if err := json.Unmarshal(data, &status); err != nil || status.Published != wantPublished || published.Load() != wantPublished {
+			t.Fatalf("publication status = %s, want published=%v, error=%v", data, wantPublished, err)
+		}
+	}
+	publicationStatus(request(profile.APIKey, http.MethodGet, publicationPath, nil, 200), false)
+	publicationStatus(request(profile.APIKey, http.MethodPost, publicationPath, map[string]any{}, 200), true)
+	publicationStatus(request(profile.APIKey, http.MethodGet, publicationPath, nil, 200), true)
 	var created apitypes.Team
 	data := request(profile.APIKey, http.MethodPost, "/api/v1/teams", payload, 201)
 	if err := json.Unmarshal(data, &created); err != nil || created.CollaborationGuide != payload.CollaborationGuide || created.Description != payload.Description {
@@ -110,6 +161,8 @@ func TestManagerDirectManagementAndDeletionConfirmation(t *testing.T) {
 		t.Fatalf("Manager private team list = %s, error = %v", list, err)
 	}
 	work.active[0].RoomID = group.ID
+	request(profile.APIKey, http.MethodGet, cloudResources, nil, 403)
+	request(profile.APIKey, http.MethodGet, publicationPath, nil, 403)
 	list = request(profile.APIKey, http.MethodGet, "/api/v1/teams", nil, 200)
 	if err := json.Unmarshal(list, &teams); err != nil || len(teams) != 0 {
 		t.Fatalf("Manager group team list = %s, error = %v", list, err)
@@ -143,6 +196,15 @@ func TestManagerDirectManagementAndDeletionConfirmation(t *testing.T) {
 	}
 	responder := &fakeUserInputResponder{pending: answer}
 	h.userInputResponder = responder
+	publicationQuestion := "delete-publication:" + alice.ID
+	request(profile.APIKey, http.MethodDelete, publicationPath, nil, 403)
+	responder.pending.Answers[publicationQuestion] = activity.UserInputAnswerSnapshot{Answered: true, Text: "确认撤下 another-agent"}
+	request(profile.APIKey, http.MethodDelete, publicationPath, nil, 403)
+	responder.pending.Answers[publicationQuestion] = activity.UserInputAnswerSnapshot{Answered: true, OptionLabel: "Cancel", Text: "确认撤下 " + alice.ID}
+	request(profile.APIKey, http.MethodDelete, publicationPath, nil, 403)
+	responder.pending.Answers[publicationQuestion] = activity.UserInputAnswerSnapshot{Answered: true, Text: "确认撤下 " + alice.ID}
+	publicationStatus(request(profile.APIKey, http.MethodDelete, publicationPath, nil, 200), false)
+	request(profile.APIKey, http.MethodGet, agentPath, nil, 200)
 	request(profile.APIKey, http.MethodDelete, path, nil, 403)
 	question := "delete-team:" + created.ID
 	responder.pending.Answers[question] = activity.UserInputAnswerSnapshot{Answered: true, OptionLabel: "Cancel"}
