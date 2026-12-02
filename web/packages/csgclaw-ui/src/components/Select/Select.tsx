@@ -2,8 +2,9 @@
 import styles from "./Select.module.css";
 import { Select as RadixSelect } from "radix-ui";
 import { Check, ChevronDown } from "lucide-react";
-import { Fragment, forwardRef } from "react";
+import { Fragment, forwardRef, useId, useState } from "react";
 import type { ComponentPropsWithoutRef, ComponentRef, ReactNode } from "react";
+import { Tooltip } from "../Tooltip/index.js";
 import { useFieldControlProps } from "../FormControls/fieldContext.js";
 import { classNames, legacyClassName } from "../../lib/classNames.js";
 
@@ -15,6 +16,7 @@ export type SelectOption = {
   label: ReactNode;
   separatorAfter?: boolean;
   textValue?: string;
+  tooltip?: string;
   value: string;
 };
 
@@ -128,15 +130,19 @@ export const SelectLabel = forwardRef<ComponentRef<typeof RadixSelect.Label>, Se
 
 export type SelectItemProps = ComponentPropsWithoutRef<typeof RadixSelect.Item> & {
   description?: ReactNode;
+  onTooltipEscape?: () => void;
+  tooltip?: string;
 };
 
 export const SelectItem = forwardRef<ComponentRef<typeof RadixSelect.Item>, SelectItemProps>(function SelectItem(
-  { children, className, description, ...props },
+  { children, className, description, onTooltipEscape, tooltip, ...props },
   ref,
 ) {
-  return (
+  const hintId = useId();
+  const item = (
     <RadixSelect.Item
       ref={ref}
+      aria-describedby={tooltip ? hintId : undefined}
       className={classNames(
         styles["csg-select-item"],
         description ? styles["csg-select-item-with-description"] : "",
@@ -154,6 +160,18 @@ export const SelectItem = forwardRef<ComponentRef<typeof RadixSelect.Item>, Sele
         {description ? <span className={styles["csg-select-item-description"]}>{description}</span> : null}
       </span>
     </RadixSelect.Item>
+  );
+  return tooltip ? (
+    <>
+      <Tooltip content={tooltip} disableHoverableContent contentProps={{ onEscapeKeyDown: onTooltipEscape }}>
+        {item}
+      </Tooltip>
+      <span id={hintId} hidden>
+        {tooltip}
+      </span>
+    </>
+  ) : (
+    item
   );
 });
 
@@ -184,9 +202,12 @@ export function Select({
   children,
   contentClassName,
   contentProps,
+  defaultOpen = false,
   defaultValue,
   emptyLabel = "No options",
+  onOpenChange,
   onValueChange,
+  open,
   options,
   placeholder,
   selectedLabel,
@@ -196,9 +217,17 @@ export function Select({
   value,
   ...props
 }: SelectProps) {
+  const [internalOpen, setInternalOpen] = useState(defaultOpen);
+  function changeOpen(next: boolean) {
+    setInternalOpen(next);
+    onOpenChange?.(next);
+  }
+
   const hasEmptyOption = Boolean(options?.some((option) => option.value === ""));
   return (
     <SelectRoot
+      open={open ?? internalOpen}
+      onOpenChange={changeOpen}
       value={toRadixValue(value, hasEmptyOption)}
       defaultValue={toRadixValue(defaultValue, hasEmptyOption)}
       onValueChange={onValueChange ? (nextValue) => onValueChange(fromRadixValue(nextValue)) : undefined}
@@ -217,6 +246,8 @@ export function Select({
                   disabled={option.disabled}
                   description={option.description}
                   textValue={option.textValue}
+                  tooltip={option.tooltip}
+                  onTooltipEscape={() => changeOpen(false)}
                 >
                   {option.label}
                 </SelectItem>

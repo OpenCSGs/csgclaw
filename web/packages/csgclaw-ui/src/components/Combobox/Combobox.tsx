@@ -14,6 +14,7 @@ import {
 import type {
   ButtonHTMLAttributes,
   KeyboardEvent,
+  ReactElement,
   ReactNode,
   RefObject,
 } from "react";
@@ -37,6 +38,7 @@ export type ComboboxOption = {
   label: ReactNode;
   textValue?: string;
   description?: ReactNode;
+  tooltip?: string;
   disabled?: boolean;
   separatorAfter?: boolean;
   group?: string;
@@ -76,6 +78,31 @@ export type ComboboxProps = {
   contentClassName?: string;
   contentProps?: Omit<PopoverContentProps, "children" | "className">;
 };
+
+function ComboboxOptionTooltip({
+  children,
+  content,
+  keyboardActive,
+  onEscape,
+}: {
+  children: ReactElement;
+  content: string;
+  keyboardActive: boolean;
+  onEscape: () => void;
+}) {
+  const [hovered, setHovered] = useState(false);
+  return (
+    <Tooltip
+      content={content}
+      open={keyboardActive || hovered}
+      onOpenChange={setHovered}
+      disableHoverableContent
+      contentProps={{ onEscapeKeyDown: onEscape }}
+    >
+      {children}
+    </Tooltip>
+  );
+}
 
 function searchText(option: ComboboxOption): string {
   return (
@@ -172,12 +199,14 @@ export function Combobox({
   const activeIndex = filtered.findIndex(
     (option) => option.value === activeValue,
   );
+  const [keyboardHighlight, setKeyboardHighlight] = useState(false);
   const activeId = activeIndex >= 0 ? `${listId}-${activeIndex}` : undefined;
 
   function changeOpen(next: boolean) {
     if (disabled && next) return;
     setInternalOpen(next);
     setLockedSide(null);
+    setKeyboardHighlight(false);
     if (next) {
       setQuery("");
       setHighlightedValue(selected?.disabled ? null : selectedValue);
@@ -378,6 +407,7 @@ export function Combobox({
               placeholder={searchPlaceholder}
               value={query}
               onChange={(event) => {
+                setKeyboardHighlight(false);
                 setQuery(event.currentTarget.value);
                 setHighlightedValue(null);
               }}
@@ -415,6 +445,7 @@ export function Combobox({
                 if (event.key === "ArrowDown" || event.key === "ArrowUp") {
                   event.preventDefault();
                   event.stopPropagation();
+                  setKeyboardHighlight(true);
                   moveHighlight(event.key === "ArrowDown" ? 1 : -1);
                 } else if (event.key === "Enter") {
                   event.preventDefault();
@@ -468,10 +499,14 @@ export function Combobox({
                     {group.items[0].option.groupDescription}
                   </div>
                 ) : null}
-                {group.items.map(({ option, index }) => (
-                  <Fragment key={option.value}>
+                {group.items.map(({ option, index }) => {
+                  const optionId = `${listId}-${index}`;
+                  const row = (
                     <div
-                      id={`${listId}-${index}`}
+                      id={optionId}
+                      aria-describedby={
+                        option.tooltip ? `${optionId}-hint` : undefined
+                      }
                       role="option"
                       aria-selected={option.value === selectedValue}
                       aria-disabled={option.disabled || undefined}
@@ -481,6 +516,7 @@ export function Combobox({
                       data-disabled={option.disabled ? "" : undefined}
                       className={selectionStyles["csg-select-item"]}
                       onPointerMove={() => {
+                        setKeyboardHighlight(false);
                         if (!option.disabled) setHighlightedValue(option.value);
                       }}
                       onPointerDown={(event) => event.preventDefault()}
@@ -510,17 +546,39 @@ export function Combobox({
                         ) : null}
                       </span>
                     </div>
-                    {option.separatorAfter && index < filtered.length - 1 ? (
-                      <div
-                        role="separator"
-                        className={classNames(
-                          selectionStyles["csg-select-separator"],
-                          styles["csg-combobox-separator"],
-                        )}
-                      />
-                    ) : null}
-                  </Fragment>
-                ))}
+                  );
+                  return (
+                    <Fragment key={option.value}>
+                      {option.tooltip ? (
+                        <>
+                          <ComboboxOptionTooltip
+                            content={option.tooltip}
+                            keyboardActive={
+                              keyboardHighlight && option.value === activeValue
+                            }
+                            onEscape={() => changeOpen(false)}
+                          >
+                            {row}
+                          </ComboboxOptionTooltip>
+                          <span id={`${optionId}-hint`} hidden>
+                            {option.tooltip}
+                          </span>
+                        </>
+                      ) : (
+                        row
+                      )}
+                      {option.separatorAfter && index < filtered.length - 1 ? (
+                        <div
+                          role="separator"
+                          className={classNames(
+                            selectionStyles["csg-select-separator"],
+                            styles["csg-combobox-separator"],
+                          )}
+                        />
+                      ) : null}
+                    </Fragment>
+                  );
+                })}
               </div>
             ))
           ) : (

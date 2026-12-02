@@ -1,3 +1,4 @@
+import { TooltipProvider } from "@/components/ui";
 import { createQueryWrapper } from "../../../../../tests/helpers/queryClient";
 // @vitest-environment jsdom
 
@@ -1346,19 +1347,21 @@ it("hides failed CLI providers even when stale models remain", async () => {
 it("defaults to OpenCSG connection routing and offers explicit Balanced", async () => {
   const user = userEvent.setup();
   render(
-    <Harness
-      modelProviders={normalizeModelProviderCatalog({
-        providers: [
-          {
-            id: "opencsg",
-            display_name: "OpenCSG",
-            status: "connected",
-            models: ["qwen3", "auto", "auto:economy", "auto:balanced", "auto:quality"],
-          },
-          { id: "csghub-lite", display_name: "CSGHub Lite", status: "connected", models: ["gpt-4.1-mini"] },
-        ],
-      })}
-    />,
+    <TooltipProvider>
+      <Harness
+        modelProviders={normalizeModelProviderCatalog({
+          providers: [
+            {
+              id: "opencsg",
+              display_name: "OpenCSG",
+              status: "connected",
+              models: ["qwen3", "auto", "auto:economy", "auto:balanced", "auto:quality"],
+            },
+            { id: "csghub-lite", display_name: "CSGHub Lite", status: "connected", models: ["gpt-4.1-mini"] },
+          ],
+        })}
+      />
+    </TooltipProvider>,
     { wrapper: createQueryWrapper().wrapper },
   );
 
@@ -1372,7 +1375,7 @@ it("defaults to OpenCSG connection routing and offers explicit Balanced", async 
   await user.click(modelSelect);
   const autoOption = screen.getByRole("option", { name: /modelProviderAutoTierBalanced/ });
   expect(autoOption).toHaveAttribute("aria-selected", "false");
-  expect(autoOption.querySelector("[title]")).toHaveAttribute("title", "modelProviderAutoHintBalanced");
+  expect(autoOption).toHaveAccessibleDescription("modelProviderAutoHintBalanced");
   expect(screen.getByRole("option", { name: /modelProviderAutoConnection/ })).toHaveAttribute("aria-selected", "true");
   expect(screen.queryByRole("option", { name: "profileSelectModel" })).not.toBeInTheDocument();
 });

@@ -334,8 +334,7 @@
   background: transparent;
   box-shadow: none;
   color: var(--muted);
-  font-size: 12px;
-  font-weight: var(--font-weight-normal);
+  font: var(--text-xs-normal);
 }
 .directoryTrigger:hover,
 .modelTrigger:hover {

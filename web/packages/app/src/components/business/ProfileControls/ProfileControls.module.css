@@ -117,3 +117,38 @@
   min-width: 0;
   column-gap: var(--space-1);
 }
+
+.model-list-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-1);
+  align-items: center;
+  min-width: 0;
+  min-height: 56px;
+  padding: var(--space-3);
+  border: 0;
+  border-radius: var(--radius-base);
+  background: transparent;
+  text-align: left;
+  cursor: default;
+  transition: background-color 0.15s ease;
+}
+
+.model-list-card:hover {
+  background: var(--panel-soft);
+}
+
+.model-list-name {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font: var(--text-sm-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.model-list-name:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
