@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -87,6 +88,7 @@ func TestSessionModelAutoProfileIsScopedToGatewayRequestsForItsTurn(t *testing.T
 		t.Fatal(err)
 	}
 	service := NewService(config.ModelConfig{}, sessionProfileFixture{provider: agent.ProviderCSGHub})
+	t.Setenv("CSGCLAW_LLM_AUTO_PROFILE", "quick")
 	ctx := WithSessionModel(t.Context(), contract.TurnModel{ModelID: "auto", ReasoningEffort: "low", AutoProfile: "custom-quality"})
 	for _, call := range []func(context.Context, string, []byte) (*UpstreamResponse, error){service.Responses, service.ChatCompletionsStream} {
 		resp, err := call(ctx, "agent", []byte(`{"model":"auto","input":"hello","messages":[]}`))
@@ -98,7 +100,15 @@ func TestSessionModelAutoProfileIsScopedToGatewayRequestsForItsTurn(t *testing.T
 			t.Fatalf("Auto request = %+v", got)
 		}
 	}
-	resp, err := service.Responses(withTestSessionModel(t.Context(), "model-b", "high"), "agent", []byte(`{"input":"next turn"}`))
+	resp, err := service.Responses(withTestSessionModel(t.Context(), "auto", "low"), "agent", []byte(`{"input":"next auto turn"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if got := <-requests; got != (observed{"quick", "auto", "low"}) {
+		t.Fatalf("instance default = %+v", got)
+	}
+	resp, err = service.Responses(withTestSessionModel(t.Context(), "model-b", "high"), "agent", []byte(`{"input":"next turn"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -473,5 +483,38 @@ func TestSessionModelBridgePreservesInheritedProfileEffort(t *testing.T) {
 	after, err := models.ResolvedAgentProfile("agent-inherited")
 	if err != nil || !reflect.DeepEqual(before, after) {
 		t.Fatal("bridge changed Profile defaults", err)
+	}
+}
+
+func TestManagedAutoProfileDefaults(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	const gateway = "https://customer.example/gateway/v1"
+	t.Setenv("CSGCLAW_LLM_BASE_URL", gateway)
+	t.Setenv("OPENCSG_SANDBOX_TYPE", "csgclaw")
+	t.Setenv("CSGCLAW_LLM_AUTO_PROFILE", "temporary")
+	if err := os.Unsetenv(config.AutoRoutingProfileEnv); err != nil {
+		t.Fatal(err)
+	}
+	profile := agent.AgentProfile{Provider: agent.ProviderAPI, ModelProviderID: "remote", BaseURL: gateway, ModelID: "auto", AutoProfile: "quality"}
+	service := NewService(config.ModelConfig{}, nil)
+	resolve := func(want string) {
+		t.Helper()
+		got, err := service.resolveProfile(WithTaskProfile(t.Context(), profile), "agent")
+		if err != nil || got.Headers["CSG-Router-Auto-Profile"] != want {
+			t.Fatalf("routing header = %q, want %q, err = %v", got.Headers["CSG-Router-Auto-Profile"], want, err)
+		}
+	}
+	resolve("quality")
+	t.Setenv("CSGCLAW_LLM_AUTO_PROFILE", "speed")
+	resolve("speed")
+	t.Setenv(config.AutoRoutingProfileEnv, "")
+	resolve("")
+	t.Setenv(config.AutoRoutingProfileEnv, "speed")
+	profile.BaseURL = "https://third-party.example/v1"
+	resolve("")
+	profile.BaseURL, profile.ModelID = gateway, "physical"
+	resolve("")
+	if profile.Headers != nil {
+		t.Fatal("provider headers mutated")
 	}
 }

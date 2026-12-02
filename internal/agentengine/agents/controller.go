@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"csgclaw/internal/agentengine/lifecycle"
+	"csgclaw/internal/apitypes"
 	"csgclaw/internal/assets"
 	"csgclaw/internal/config"
 	"csgclaw/internal/identity"
@@ -1202,6 +1203,12 @@ func applyTemplateDefaults(spec CreateAgentSpec, item hub.Template) CreateAgentS
 	if item.ModelConfig != nil {
 		modelConfig := *item.ModelConfig
 		spec.TemplateModelConfig = &modelConfig
+	}
+	if model, id, ok := provisionedTemplateModel(spec.sourceTemplateRef); ok {
+		if spec.TemplateModelConfig == nil {
+			spec.TemplateModelConfig = &apitypes.TemplateModelConfig{}
+		}
+		spec.TemplateModelConfig.ModelID, spec.TemplateModelConfig.AutoProfile = model, id
 	}
 	if strings.TrimSpace(spec.Name) == "" {
 		spec.Name = item.Name

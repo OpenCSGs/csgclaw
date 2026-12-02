@@ -25,6 +25,7 @@ type ImageEnvContract struct {
 }
 
 type TemplateModelConfig struct {
+	AutoProfile     string `json:"auto_profile,omitempty" toml:"auto_profile,omitempty"`
 	ModelID         string `json:"model_id,omitempty" toml:"model_id,omitempty"`
 	ReasoningEffort string `json:"reasoning_effort,omitempty" toml:"reasoning_effort,omitempty"`
 }

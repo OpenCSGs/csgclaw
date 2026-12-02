@@ -21,6 +21,7 @@ func TestTemplateModelConfigRoundTrip(t *testing.T) {
 		{name: "model", modelConfig: &apitypes.TemplateModelConfig{ModelID: " model-a "}, want: &apitypes.TemplateModelConfig{ModelID: "model-a"}},
 		{name: "effort", modelConfig: &apitypes.TemplateModelConfig{ReasoningEffort: " HIGH "}, want: &apitypes.TemplateModelConfig{ReasoningEffort: "high"}},
 		{name: "auto", modelConfig: &apitypes.TemplateModelConfig{ModelID: "auto", ReasoningEffort: "auto"}, want: &apitypes.TemplateModelConfig{ModelID: "auto", ReasoningEffort: "auto"}},
+		{name: "routing", modelConfig: &apitypes.TemplateModelConfig{ModelID: "auto", AutoProfile: "custom-fast"}, want: &apitypes.TemplateModelConfig{ModelID: "auto", AutoProfile: "custom-fast"}},
 		{name: "off", modelConfig: &apitypes.TemplateModelConfig{ReasoningEffort: "off"}, want: &apitypes.TemplateModelConfig{ReasoningEffort: "none"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -50,6 +51,14 @@ func TestTemplateModelConfigRoundTrip(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestTemplateAutoProfileValidation(t *testing.T) {
+	for _, cfg := range []apitypes.TemplateModelConfig{{ModelID: "physical", AutoProfile: "fast"}, {ModelID: "auto", AutoProfile: "bad profile"}} {
+		if _, err := normalizeTemplateModelConfig(&cfg); err == nil {
+			t.Errorf("accepted invalid config %+v", cfg)
+		}
 	}
 }
 

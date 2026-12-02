@@ -291,7 +291,7 @@ func WithTaskProfile(ctx context.Context, profile agent.AgentProfile) context.Co
 
 func (s *Service) resolveProfile(ctx context.Context, botID string) (agent.AgentProfile, error) {
 	if profile, ok := ctx.Value(taskProfileKey{}).(agent.AgentProfile); ok {
-		return profile, nil
+		return routedAutoProfile(profile, "")
 	}
 	if selection, ok := ctx.Value(sessionModelKey{}).(contract.TurnModel); ok {
 		models, ok := s.agents.(sessionProfileReader)
@@ -303,13 +303,7 @@ func (s *Service) resolveProfile(ctx context.Context, botID string) (agent.Agent
 			return agent.AgentProfile{}, &HTTPError{Status: http.StatusConflict, Message: err.Error()}
 		}
 		profile.ReasoningEffort = selection.ReasoningEffort
-		if selection.AutoProfile != "" {
-			if profile.ModelID != "auto" || !profile.UsesOpenCSGAIGateway() {
-				return agent.AgentProfile{}, &HTTPError{Status: http.StatusConflict, Message: "Auto routing profile requires the OpenCSG Auto model"}
-			}
-			profile.Headers = autoProfileHeaders(profile.Headers, selection.AutoProfile)
-		}
-		return profile, nil
+		return routedAutoProfile(profile, selection.AutoProfile)
 	}
 	if s.agents == nil {
 		return agent.AgentProfile{}, &HTTPError{Status: http.StatusServiceUnavailable, Message: "agent service is not configured"}
@@ -322,7 +316,7 @@ func (s *Service) resolveProfile(ctx context.Context, botID string) (agent.Agent
 		}
 		return agent.AgentProfile{}, &HTTPError{Status: status, Message: err.Error()}
 	}
-	return profile, nil
+	return routedAutoProfile(profile, "")
 }
 
 func (s *Service) forwardRemoteChat(ctx context.Context, profile agent.AgentProfile, body []byte) (*UpstreamResponse, error) {

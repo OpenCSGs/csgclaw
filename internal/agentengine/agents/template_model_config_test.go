@@ -13,13 +13,16 @@ import (
 func TestCreateWorkerFromTemplateModelDefaults(t *testing.T) {
 	for _, runtimeKind := range []string{RuntimeKindCodex, RuntimeKindDSH} {
 		for _, tc := range []struct {
-			name       string
-			defaults   *apitypes.TemplateModelConfig
-			profile    AgentProfile
-			selector   string
-			wantModel  string
-			wantEffort string
+			name        string
+			defaults    *apitypes.TemplateModelConfig
+			profile     AgentProfile
+			selector    string
+			wantModel   string
+			wantEffort  string
+			wantProfile string
 		}{
+			{name: "auto routing", defaults: &apitypes.TemplateModelConfig{ModelID: "auto", AutoProfile: "quality"}, wantModel: "auto", wantEffort: "auto", wantProfile: "quality"},
+			{name: "physical override", defaults: &apitypes.TemplateModelConfig{ModelID: "auto", AutoProfile: "quality"}, profile: AgentProfile{ModelProviderID: "remote", ModelID: "physical"}, wantModel: "physical", wantEffort: "auto"},
 			{name: "legacy", wantModel: "platform-model", wantEffort: "auto"},
 			{name: "model only", defaults: &apitypes.TemplateModelConfig{ModelID: "template-model"}, wantModel: "template-model", wantEffort: "auto"},
 			{name: "effort only", defaults: &apitypes.TemplateModelConfig{ReasoningEffort: "high"}, wantModel: "platform-model", wantEffort: "high"},
@@ -72,7 +75,7 @@ func TestCreateWorkerFromTemplateModelDefaults(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if published.ModelConfig == nil || published.ModelConfig.ModelID != tc.wantModel || published.ModelConfig.ReasoningEffort != tc.wantEffort {
+				if published.ModelConfig == nil || published.ModelConfig.AutoProfile != tc.wantProfile || published.ModelConfig.ModelID != tc.wantModel || published.ModelConfig.ReasoningEffort != tc.wantEffort {
 					t.Fatalf("published model defaults = %+v", published.ModelConfig)
 				}
 			})
@@ -118,5 +121,38 @@ func TestTemplateModelDefaultsRetainDetectedProvider(t *testing.T) {
 				t.Fatal("template model lost the detected provider configuration")
 			}
 		})
+	}
+}
+
+func TestProvisionedTemplateAutoProfileOnCreateAndReload(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("OPENCSG_SANDBOX_TYPE", "csgclaw")
+	t.Setenv("TEMPLATE_ID", "official.worker")
+	t.Setenv("CSGCLAW_LLM_MODEL", "auto")
+	t.Setenv(config.AutoRoutingProfileEnv, "quality")
+	original := &apitypes.TemplateModelConfig{ModelID: "physical", ReasoningEffort: "low"}
+	spec := applyTemplateDefaults(CreateAgentSpec{sourceTemplateRef: "official.worker"}, hub.Template{ModelConfig: original})
+	if got := spec.TemplateModelConfig; got.ModelID != "auto" || got.AutoProfile != "quality" || got.ReasoningEffort != "low" {
+		t.Fatalf("managed model defaults = %+v", got)
+	}
+	other := applyTemplateDefaults(CreateAgentSpec{sourceTemplateRef: "local.other"}, hub.Template{ModelConfig: original})
+	if other.TemplateModelConfig.ModelID != "physical" {
+		t.Fatal("other template inherited sandbox selection")
+	}
+	svc, err := NewControllerWithLLM(config.LLMConfig{}, config.ServerConfig{}, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+	saved := Agent{ID: "worker", Name: "worker", Role: RoleWorker, RuntimeKind: RuntimeKindCodex, SourceTemplateRef: "official.worker", AgentProfile: AgentProfile{ModelProviderID: "remote", ModelID: "physical"}}
+	restored, err := svc.normalizeLoadedAgent(saved)
+	if err != nil || restored.AgentProfile.ModelID != "auto" || restored.AgentProfile.AutoProfile != "quality" {
+		t.Fatalf("reloaded selection = %s/%s, err=%v", restored.AgentProfile.ModelID, restored.AgentProfile.AutoProfile, err)
+	}
+	t.Setenv("CSGCLAW_LLM_MODEL", "physical")
+	t.Setenv(config.AutoRoutingProfileEnv, "")
+	restored, err = svc.normalizeLoadedAgent(restored)
+	if err != nil || restored.AgentProfile.ModelID != "physical" || restored.AgentProfile.AutoProfile != "" {
+		t.Fatalf("reset selection = %s/%s, err=%v", restored.AgentProfile.ModelID, restored.AgentProfile.AutoProfile, err)
 	}
 }

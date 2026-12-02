@@ -174,6 +174,7 @@ type ModelSpec struct {
 	BaseURL         string                               `json:"base_url,omitempty"`
 	APIKey          string                               `json:"api_key,omitempty"`
 	ModelID         string                               `json:"model_id,omitempty"`
+	AutoProfile     string                               `json:"auto_profile,omitempty"`
 	ReasoningEffort string                               `json:"reasoning_effort,omitempty"`
 	FastMode        bool                                 `json:"fast_mode,omitempty"`
 	Headers         map[string]string                    `json:"headers,omitempty"`

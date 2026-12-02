@@ -766,6 +766,10 @@ func (s *Repository) normalizeLoadedAgent(a Agent) (Agent, error) {
 			return Agent{}, fmt.Errorf("manager role must be %q", RoleManager)
 		}
 	}
+	// A redeployed sandbox can reuse this worker's state after its Portal model selection changes.
+	if model, id, ok := provisionedTemplateModel(a.SourceTemplateRef); ok && a.AgentProfile.ModelProviderID == "remote" {
+		a.AgentProfile.ModelID, a.AgentProfile.AutoProfile = model, id
+	}
 	a.AgentProfile = normalizeProfile(a.AgentProfile, a.Name, a.Description)
 	a.AgentProfile = s.catalogReferenceForLoadedProfile(a.AgentProfile)
 	a.AgentProfile = normalizeProfileForAgentRuntime(a.AgentProfile, a.RuntimeOptions, a.Name, a.Description, a.RuntimeKind, nil)

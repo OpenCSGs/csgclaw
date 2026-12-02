@@ -377,6 +377,7 @@ func agentProfileViewFromAPI(profile apitypes.AgentProfile) agent.AgentProfileVi
 		APIKeyPreview:        profile.APIKeyPreview,
 		Headers:              profile.Headers,
 		ModelID:              profile.ModelID,
+		AutoProfile:          profile.AutoProfile,
 		ReasoningEffort:      profile.ReasoningEffort,
 		EnableFastMode:       profile.EnableFastMode,
 		RequestOptions:       profile.RequestOptions,
@@ -394,7 +395,7 @@ func agentProfileViewEmpty(profile agent.AgentProfileView) bool {
 		strings.TrimSpace(profile.APIKeyPreview) == "" &&
 		len(profile.Headers) == 0 &&
 		strings.TrimSpace(profile.ModelID) == "" &&
-		strings.TrimSpace(profile.ReasoningEffort) == "" &&
+		profile.AutoProfile == "" && strings.TrimSpace(profile.ReasoningEffort) == "" &&
 		!profile.EnableFastMode &&
 		len(profile.RequestOptions) == 0 &&
 		len(profile.Env) == 0 &&
@@ -2273,6 +2274,7 @@ func agentProfileFromAPI(req *apitypes.CreateAgentProfile) agent.AgentProfile {
 		APIKey:          req.APIKey,
 		Headers:         req.Headers,
 		ModelID:         req.ModelID,
+		AutoProfile:     req.AutoProfile,
 		ReasoningEffort: req.ReasoningEffort,
 		EnableFastMode:  req.EnableFastMode,
 		RequestOptions:  req.RequestOptions,
@@ -4123,6 +4125,7 @@ func profileResponseFromAgentView(view agent.AgentProfileView) apitypes.AgentPro
 		APIKeyPreview:        view.APIKeyPreview,
 		Headers:              view.Headers,
 		ModelID:              view.ModelID,
+		AutoProfile:          view.AutoProfile,
 		ReasoningEffort:      view.ReasoningEffort,
 		EnableFastMode:       view.EnableFastMode,
 		RequestOptions:       view.RequestOptions,

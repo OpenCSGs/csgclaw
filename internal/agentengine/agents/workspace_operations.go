@@ -91,6 +91,7 @@ func (s *WorkspaceService) HubPublishSpec(agentID string, includeMemory bool) (h
 		RuntimeOptions: runtimeOptions,
 		ModelConfig: &apitypes.TemplateModelConfig{
 			ModelID:         got.AgentProfile.ModelID,
+			AutoProfile:     got.AgentProfile.AutoProfile,
 			ReasoningEffort: got.AgentProfile.ReasoningEffort,
 		},
 		WorkspaceRef: hub.WorkspaceRef{

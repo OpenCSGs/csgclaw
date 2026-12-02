@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"csgclaw/internal/config"
 	"csgclaw/internal/identity"
 	"csgclaw/internal/knowledgebase"
 	"csgclaw/internal/mcpschema"
@@ -83,6 +84,7 @@ func (s *Controller) EffectiveAgentProfileForUpdate(id string, req UpdateRequest
 		if selected, found := CatalogProviderModelConfig(s.llm, selector); found {
 			selected.Name = current.AgentProfile.Name
 			selected.Description = current.AgentProfile.Description
+			selected.AutoProfile = current.AgentProfile.AutoProfile
 			selected.ReasoningEffort = current.AgentProfile.ReasoningEffort
 			selected.EnableFastMode = current.AgentProfile.EnableFastMode
 			selected.RequestOptions = current.AgentProfile.RequestOptions
@@ -96,6 +98,9 @@ func (s *Controller) EffectiveAgentProfileForUpdate(id string, req UpdateRequest
 }
 
 func (s *Controller) UpdateAgentProfile(id string, profile AgentProfile) (AgentProfileView, error) {
+	if err := config.ValidateAutoRoutingProfile(profile.ModelID, profile.AutoProfile); err != nil {
+		return AgentProfileView{}, err
+	}
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return AgentProfileView{}, fmt.Errorf("agent id is required")
@@ -178,6 +183,7 @@ func profileRuntimeInputsEqual(a, b AgentProfile) bool {
 		strings.TrimRight(strings.TrimSpace(a.BaseURL), "/") == strings.TrimRight(strings.TrimSpace(b.BaseURL), "/") &&
 		strings.TrimSpace(a.APIKey) == strings.TrimSpace(b.APIKey) &&
 		strings.TrimSpace(a.ModelID) == strings.TrimSpace(b.ModelID) &&
+		a.AutoProfile == b.AutoProfile &&
 		strings.TrimSpace(a.ReasoningEffort) == strings.TrimSpace(b.ReasoningEffort) &&
 		reflect.DeepEqual(a.Headers, b.Headers) &&
 		reflect.DeepEqual(a.RequestOptions, b.RequestOptions)
@@ -200,6 +206,11 @@ func (s *Controller) update(ctx context.Context, id string, req UpdateRequest) (
 }
 
 func (s *Controller) applyUpdate(ctx context.Context, id string, req UpdateRequest, allowManagerRuntimeOptions bool, templateRef string) (Agent, error) {
+	if req.AgentProfile != nil {
+		if err := config.ValidateAutoRoutingProfile(req.AgentProfile.ModelID, req.AgentProfile.AutoProfile); err != nil {
+			return Agent{}, err
+		}
+	}
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return Agent{}, fmt.Errorf("agent id is required")
@@ -342,6 +353,7 @@ func (s *Controller) applyUpdate(ctx context.Context, id string, req UpdateReque
 		if selected, ok := CatalogProviderModelConfig(s.llm, current.Profile); ok {
 			selected.Name = current.AgentProfile.Name
 			selected.Description = current.AgentProfile.Description
+			selected.AutoProfile = current.AgentProfile.AutoProfile
 			selected.ReasoningEffort = current.AgentProfile.ReasoningEffort
 			selected.EnableFastMode = current.AgentProfile.EnableFastMode
 			selected.RequestOptions = current.AgentProfile.RequestOptions
@@ -1197,6 +1209,9 @@ func (s *Controller) profileForCreateRequest(ctx context.Context, spec *CreateAg
 	}
 
 	profile := spec.AgentProfile
+	if err := config.ValidateAutoRoutingProfile(profile.ModelID, profile.AutoProfile); err != nil {
+		return AgentProfile{}, err
+	}
 	if strings.TrimSpace(spec.Profile) != "" {
 		if selected, ok := CatalogProviderModelConfig(s.llm, spec.Profile); ok {
 			selected.Name = profile.Name
@@ -1207,6 +1222,7 @@ func (s *Controller) profileForCreateRequest(ctx context.Context, spec *CreateAg
 			if strings.TrimSpace(selected.Description) == "" {
 				selected.Description = spec.Description
 			}
+			selected.AutoProfile = profile.AutoProfile
 			if strings.TrimSpace(profile.ReasoningEffort) != "" {
 				selected.ReasoningEffort = profile.ReasoningEffort
 			}
@@ -1303,6 +1319,9 @@ func (s *Controller) applyTemplateModelDefaults(profile AgentProfile, spec Creat
 		} else if defaults.ModelID != "" {
 			profile.ModelID = defaults.ModelID
 		}
+	}
+	if profile.ModelID == "auto" && defaults.ModelID == "auto" && spec.AgentProfile.AutoProfile == "" {
+		profile.AutoProfile = defaults.AutoProfile
 	}
 	if effort := strings.TrimSpace(spec.AgentProfile.ReasoningEffort); effort != "" {
 		profile.ReasoningEffort = effort

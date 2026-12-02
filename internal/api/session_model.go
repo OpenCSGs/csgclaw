@@ -1,16 +1,14 @@
 package api
 
 import (
+	"csgclaw/internal/config"
 	"errors"
-	"regexp"
 	"strings"
 
 	"csgclaw/internal/agentengine"
 	agent "csgclaw/internal/agentengine/agents"
 	"csgclaw/internal/runtime"
 )
-
-var autoProfilePattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,63}$`)
 
 type sessionModelService interface {
 	ResolvedSessionProfile(string, string, string) (agent.AgentProfile, error)
@@ -29,9 +27,9 @@ func (h *Handler) sessionTurnModel(selected agentengine.Agent, model, reasoningE
 	invalid := func(message string) (*agentengine.TurnModel, error) {
 		return nil, &agentSessionRequestValidationError{param: param, message: message}
 	}
-	if autoProfile != "" && (model != "auto" || !autoProfilePattern.MatchString(autoProfile)) {
+	if err := config.ValidateAutoRoutingProfile(model, autoProfile); err != nil {
 		param = "auto_profile"
-		return invalid("auto_profile requires model auto and a valid routing profile ID")
+		return invalid(err.Error())
 	}
 	if selected.Spec.Runtime.Adapter != runtime.KindCodex {
 		return invalid("model and reasoning_effort overrides require a Codex Agent")
