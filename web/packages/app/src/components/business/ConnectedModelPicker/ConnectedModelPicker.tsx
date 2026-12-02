@@ -94,18 +94,17 @@ export function ConnectedModelPicker({
       provider,
       groupDescription: modelProviderQuotaGroupDescription(provider.balance, t),
       models: modelIDsForPicker(
-        provider.id,
+        provider,
         provider.models.filter(
           (model) => !provider.imageModels?.includes(model) && !provider.videoModels?.includes(model),
         ),
-        provider.openCSGGateway,
       ),
     })),
   );
   const options: ComboboxOption[] = directories.flatMap(
     ({ group, provider, models, separateAccounts, groupDescription }) =>
       models.map((model) => {
-        const recommended = isRecommendedOpenCSGModel(provider.id, model);
+        const recommended = isRecommendedOpenCSGModel(provider, model);
         const label = modelPickerLabel(t, provider.id, model, provider.openCSGGateway);
         return {
           value: encode(provider.id, model),

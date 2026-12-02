@@ -33,7 +33,7 @@ describe("OpenCSG auto model selection", () => {
 
   it("keeps connection routing separate from the three OpenCSG Auto tiers", () => {
     const models = ["other", "auto:balanced", "auto:quality", "auto", "auto:economy"];
-    expect(modelIDsForPicker("staging", models, true)).toEqual([
+    expect(modelIDsForPicker({ id: "staging", openCSGGateway: true }, models)).toEqual([
       "auto:economy",
       "auto:balanced",
       "auto:quality",
@@ -42,7 +42,7 @@ describe("OpenCSG auto model selection", () => {
     ]);
     expect(defaultModelIDForProvider("staging", models, true)).toBe("auto");
     expect(modelPickerLabel(createTranslator("zh"), "staging", "auto:economy", true)).toBe("Auto · 经济");
-    expect(modelIDsForPicker("custom", models)).toEqual(models);
+    expect(modelIDsForPicker({ id: "custom" }, models)).toEqual(models);
     expect(modelPickerLabel(createTranslator("zh"), "staging", "auto", true)).toBe("跟随连接路由");
     expect(modelPickerLabel(createTranslator("en"), "custom", "auto")).toBe("auto");
   });

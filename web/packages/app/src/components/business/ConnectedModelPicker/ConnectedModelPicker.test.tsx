@@ -1,7 +1,11 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { TaskModelPicker } from "@/components/business/TaskConfigurationToolbar/TaskModelPicker";
-import type { ModelProviderSelectOption } from "@/models/modelProviders";
+import {
+  modelProviderSelectOptionsFromCatalog,
+  normalizeModelProviderCatalog,
+  type ModelProviderSelectOption,
+} from "@/models/modelProviders";
 import { createTranslator } from "@/shared/i18n";
 import { ConnectedModelPicker } from "./ConnectedModelPicker";
 const t = createTranslator("en");
@@ -170,6 +174,29 @@ it("puts recommended models first, then the Auto tiers, and keeps the current Op
   expect(screen.getByRole("option", { name: /legacy-model/ })).toBeVisible();
   await user.click(options[4]);
   expect(onChoose).toHaveBeenCalledWith("opencsg", "auto:balanced");
+});
+
+it.each([
+  ["https://qa.opencsg.com/aigateway/v1", true],
+  ["https://ai.space.opencsg.com/v1", false],
+] as const)("shows the environment-specific OpenCSG recommendations for %s", async (baseURL, isQA) => {
+  const user = userEvent.setup();
+  const qaModels = ["glm-5.2", "deepseek-v4.1-flash", "deepseek-v4-pro"];
+  const providers = modelProviderSelectOptionsFromCatalog(
+    normalizeModelProviderCatalog({
+      providers: [{ id: "opencsg", base_url: baseURL, status: "connected", models: ["auto", ...qaModels] }],
+    }),
+  );
+  render(<ConnectedModelPicker providers={providers} providerID="opencsg" modelID="auto" onChoose={vi.fn()} t={t} />);
+
+  await user.click(screen.getByRole("combobox", { name: "Model" }));
+  const options = screen.getAllByRole("option");
+  expect(options.map((option) => option.textContent?.includes("(Recommended)"))).toEqual(
+    isQA ? [true, true, true, false] : [false, false, false, false],
+  );
+  for (const [index, model] of qaModels.entries()) {
+    expect(options[index + Number(!isQA)]).toHaveTextContent(model);
+  }
 });
 
 it("keeps connection routing selectable after switching a custom OpenCSG gateway to Balanced", async () => {

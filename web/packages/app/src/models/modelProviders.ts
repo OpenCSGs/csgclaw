@@ -100,6 +100,7 @@ type ImageModelCapabilities = { textToImage: boolean; imageToImage: boolean };
 
 export type ModelProviderSelectOption = {
   balance?: ModelProviderBalance;
+  base_url?: string;
   reasoningEfforts?: Record<string, string[]>;
   brandName?: string;
   serviceName?: string;
@@ -163,21 +164,25 @@ export function modelPickerHint(t: TranslateFn, providerID: string, modelID: str
 }
 
 const openCSGRecommendedModels = ["qwen3.8-flash", "deepseek-v4.1-flash-1017", "glm-5.3-flash"];
+const openCSGQARecommendedModels = [...openCSGRecommendedModels, "glm-5.2", "deepseek-v4.1-flash", "deepseek-v4-pro"];
+type ModelPickerProvider = Pick<ModelProvider, "id" | "base_url" | "openCSGGateway">;
 
-export function isRecommendedOpenCSGModel(providerID: string, modelID: string): boolean {
-  return (
-    normalizeModelProviderID(providerID) === MODEL_PROVIDER_IDS.OpenCSG &&
-    openCSGRecommendedModels.includes(modelID.toLowerCase())
-  );
+function recommendedOpenCSGModels(provider: ModelPickerProvider): readonly string[] {
+  if (normalizeModelProviderID(provider.id) !== MODEL_PROVIDER_IDS.OpenCSG) return [];
+  return /^https:\/\/qa\.opencsg\.com(?:\/|$)/i.test(provider.base_url ?? "")
+    ? openCSGQARecommendedModels
+    : openCSGRecommendedModels;
 }
 
-export function modelIDsForPicker(providerID: string, models: readonly string[], openCSGGateway = false): string[] {
-  const official = normalizeModelProviderID(providerID) === MODEL_PROVIDER_IDS.OpenCSG;
-  if (!official && !openCSGGateway) return [...models];
+export function isRecommendedOpenCSGModel(provider: ModelPickerProvider, modelID: string): boolean {
+  return recommendedOpenCSGModels(provider).includes(modelID.toLowerCase());
+}
+
+export function modelIDsForPicker(provider: ModelPickerProvider, models: readonly string[]): string[] {
+  const recommendations = recommendedOpenCSGModels(provider);
+  if (recommendations.length === 0 && !provider.openCSGGateway) return [...models];
   const auto = openCSGAutoModelIDs.flatMap((id) => models.filter((model) => model.toLowerCase() === id));
-  const recommended = official
-    ? openCSGRecommendedModels.flatMap((id) => models.filter((model) => model.toLowerCase() === id))
-    : [];
+  const recommended = recommendations.flatMap((id) => models.filter((model) => model.toLowerCase() === id));
   const pinned = [...recommended, ...auto];
   return [...pinned, ...models.filter((model) => !pinned.includes(model))];
 }
@@ -486,6 +491,7 @@ export function modelProviderSelectOptionsFromCatalog(
     if (provider.status !== "connected") continue;
     providers.set(provider.id, {
       avatar: modelProviderAvatarPath(provider),
+      ...(provider.base_url ? { base_url: provider.base_url } : {}),
       brandName: provider.brand_name,
       ...(provider.balance ? { balance: provider.balance } : {}),
       builtin: provider.builtin || undefined,

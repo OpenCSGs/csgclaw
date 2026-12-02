@@ -36,11 +36,12 @@ export function ModelPicker({
   t,
 }: ModelPickerProps) {
   const uniqueModels = [...new Set(models)];
+  const provider = { id: providerID };
   const modelLabel = (model: string, showBadge = true) => (
     <ModelOptionLabel
       model={modelPickerLabel(t, providerID, model)}
       title={modelPickerHint(t, providerID, model)}
-      qualifier={showBadge && isRecommendedOpenCSGModel(providerID, model) ? t("modelRecommended") : undefined}
+      qualifier={showBadge && isRecommendedOpenCSGModel(provider, model) ? t("modelRecommended") : undefined}
       showAvatar={false}
     />
   );
@@ -55,7 +56,7 @@ export function ModelPicker({
       triggerProps={{ "aria-label": label ?? t("profileModel"), "aria-required": required }}
       searchPlaceholder={t("modelProviderModelSearch")}
       emptyLabel={t("modelProviderNoModels")}
-      options={modelIDsForPicker(providerID, uniqueModels).map((model) => ({
+      options={modelIDsForPicker(provider, uniqueModels).map((model) => ({
         value: model,
         label: renderOptionLabel?.(model) ?? modelLabel(model),
         textValue: `${model} ${modelPickerLabel(t, providerID, model)}`,
