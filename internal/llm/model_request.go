@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"math"
 	"math/rand/v2"
 	"net"
 	"net/http"
@@ -58,6 +59,7 @@ func (s *Service) modelRequestWithRecovery(client *http.Client, req *http.Reques
 		}
 		delay := 250 * time.Millisecond << attempt
 		retry := false
+		waitLimitExceeded := false
 		canReplay := attempt < attempts-1 && (original.Body == nil || original.GetBody != nil)
 		var body []byte
 		if err != nil {
@@ -87,6 +89,7 @@ func (s *Service) modelRequestWithRecovery(client *http.Client, req *http.Reques
 				retryAfter := modelRetryAfter(response.Header.Get("Retry-After"), failure.Error.ResetSeconds, time.Now())
 				if managed && !permanentRateLimit(failure.Error.Code) {
 					delay, retry = gatewayRateLimitBackoff(attempt, retryAfter)
+					waitLimitExceeded = !retry
 				} else if decodeErr == nil && failure.Error.Code == "model_cooldown" && (connectionFailed || transientTLSFailure(failure.Error.LastUpstreamError)) {
 					delay = max(delay, retryAfter)
 					retry = delay <= 30*time.Second
@@ -98,6 +101,10 @@ func (s *Service) modelRequestWithRecovery(client *http.Client, req *http.Reques
 		status := modelRequestFailure(original.Context(), response, body, err)
 		if !retry {
 			if exchange != nil {
+				if waitLimitExceeded {
+					status.RetryAfterSeconds = int64(math.Ceil(delay.Seconds()))
+					status.RetryWaitLimitSeconds = int64(maxGatewayRetryWait / time.Second)
+				}
 				exchange.failure.Store(&status)
 			}
 			return response, err
@@ -126,20 +133,21 @@ func (s *Service) modelRequestWithRecovery(client *http.Client, req *http.Reques
 	}
 }
 
+const maxGatewayRetryWait = 30 * time.Second
+
 func gatewayRateLimitBackoff(attempt int, retryAfter time.Duration) (time.Duration, bool) {
-	const maxWait = 30 * time.Second
 	// Spread retries from clients throttled at the same time. Each successive
 	// retry doubles its base wait, and never precedes Retry-After.
 	base := time.Second << attempt
-	delay := max(retryAfter, min(maxWait, base+rand.N(base/4)))
-	return delay, delay <= maxWait
+	delay := max(retryAfter, min(maxGatewayRetryWait, base+rand.N(base/4)))
+	return delay, delay <= maxGatewayRetryWait
 }
 
 func modelRetryAfter(header string, resetSeconds int, now time.Time) time.Duration {
-	const aboveLimit = 31
-	delay := time.Duration(min(aboveLimit, max(0, resetSeconds))) * time.Second
+	const maxSeconds = math.MaxInt64 / int64(time.Second)
+	delay := time.Duration(min(maxSeconds, int64(max(0, resetSeconds)))) * time.Second
 	if seconds, err := strconv.ParseUint(strings.TrimSpace(header), 10, 64); err == nil {
-		return max(delay, time.Duration(min(aboveLimit, seconds))*time.Second)
+		return max(delay, time.Duration(min(uint64(maxSeconds), seconds))*time.Second)
 	}
 	if at, err := http.ParseTime(header); err == nil {
 		return max(delay, at.Sub(now))

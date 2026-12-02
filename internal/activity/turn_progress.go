@@ -25,7 +25,7 @@ type TurnProgress struct {
 	ErrorCode string `json:"-"`
 }
 
-// ModelRetry records a scheduled retry's planned wait for the turn disclosure.
+// ModelRetry records a scheduled retry and its eventual outcome for the turn disclosure.
 type ModelRetry struct {
 	RequestID   string `json:"request_id,omitempty"`
 	Category    string `json:"category"`
@@ -34,6 +34,7 @@ type ModelRetry struct {
 	Attempt     int    `json:"attempt"`
 	MaxAttempts int    `json:"max_attempts"`
 	WaitMS      int64  `json:"wait_ms"`
+	Outcome     string `json:"outcome,omitempty"`
 }
 
 type ProgressItem struct {

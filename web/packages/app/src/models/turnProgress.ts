@@ -43,6 +43,7 @@ export type ModelRetry = {
   attempt: number;
   max_attempts: number;
   wait_ms: number;
+  outcome?: "recovered" | "failed" | "stopped";
 };
 
 export function latestModelRetries(retries: readonly ModelRetry[]): ModelRetry[] {
@@ -77,6 +78,8 @@ export type ModelRequestStatus = {
   attempt?: number;
   max_attempts?: number;
   retry_at?: string;
+  retry_after_seconds?: number;
+  retry_wait_limit_seconds?: number;
 };
 function record(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === "object" && !Array.isArray(value)
