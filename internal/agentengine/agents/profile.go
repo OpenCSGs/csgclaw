@@ -577,11 +577,7 @@ func ListModelsForProfile(ctx context.Context, profile AgentProfile) ([]string, 
 		if !ok {
 			return nil, fmt.Errorf("csghub login is required")
 		}
-		models, err := modelprovider.ListOpenAIModelsWithClient(ctx, client, baseURL, apiKey, profile.Headers)
-		if err != nil {
-			return nil, err
-		}
-		return prioritizeOpenCSGAutoModel(ModelProviderIDOpenCSG, baseURL, sortModelIDs(models)), nil
+		return listOpenCSGProfileModels(ctx, client, ModelProviderIDOpenCSG, baseURL, apiKey, profile.Headers)
 	}
 	baseURL := profileBaseURL(profile)
 	if strings.TrimSpace(baseURL) == "" {
@@ -601,11 +597,25 @@ func ListModelsForProfile(ctx context.Context, profile AgentProfile) ([]string, 
 		}
 		return sortModelIDs(discovery.Models), nil
 	}
+	if profile.UsesOpenCSGAIGateway() {
+		return listOpenCSGProfileModels(ctx, client, profile.ModelProviderID, baseURL, profileAPIKey(profile), profile.Headers)
+	}
 	models, err := modelprovider.ListOpenAIModelsWithClient(ctx, client, baseURL, profileAPIKey(profile), profile.Headers)
 	if err != nil {
 		return nil, err
 	}
 	return prioritizeOpenCSGAutoModel(profile.ModelProviderID, baseURL, sortModelIDs(models)), nil
+}
+
+func listOpenCSGProfileModels(ctx context.Context, client *http.Client, providerID, baseURL, key string, headers map[string]string) ([]string, error) {
+	directory, err := modelprovider.ListOpenCSGModelDirectoryWithClient(ctx, client, baseURL, key, headers)
+	if err != nil {
+		return nil, err
+	}
+	if len(directory.Models) == 0 {
+		return nil, fmt.Errorf("no text models returned")
+	}
+	return prioritizeOpenCSGAutoModel(providerID, baseURL, sortModelIDs(directory.Models)), nil
 }
 
 func sortModelIDs(models []string) []string {

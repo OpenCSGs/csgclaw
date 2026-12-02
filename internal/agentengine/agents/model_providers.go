@@ -76,6 +76,7 @@ type ModelProviderSummary struct {
 	DisplayName      string                              `json:"display_name"`
 	Preset           string                              `json:"preset,omitempty"`
 	Builtin          bool                                `json:"builtin"`
+	OpenCSGGateway   bool                                `json:"open_csg_gateway,omitempty"`
 	BaseURL          string                              `json:"base_url,omitempty"`
 	APIKey           string                              `json:"api_key,omitempty"`
 	APIKeySet        bool                                `json:"api_key_set"`
@@ -248,18 +249,19 @@ func ModelProviderCatalogFromLLM(llm config.LLMConfig) ModelProviderCatalog {
 func builtinModelProviderSummary(id string, provider config.ProviderConfig) ModelProviderSummary {
 	provider = provider.Resolved()
 	summary := ModelProviderSummary{
-		ID:            id,
-		Preset:        id,
-		Builtin:       true,
-		Models:        prioritizeOpenCSGAutoModel(id, provider.BaseURL, provider.Models),
-		ImageModels:   imageModels(id, provider.Models, provider.ImageModels),
-		ImageMetadata: maps.Clone(provider.ImageMetadata),
-		VideoModels:   videoModels(id, provider.Models, provider.VideoModels),
-		VideoMetadata: modelcap.CloneVideoGeneration(provider.VideoMetadata),
-		VisionModels:  append([]string(nil), provider.VisionModels...),
-		Status:        ModelProviderStatusUnknown,
-		APIKeySet:     true,
-		APIKeyPreview: apiKeyPreview(defaultCSGHubLiteAPIKey),
+		ID:             id,
+		Preset:         id,
+		Builtin:        true,
+		OpenCSGGateway: id == ModelProviderIDOpenCSG,
+		Models:         prioritizeOpenCSGAutoModel(id, provider.BaseURL, provider.Models),
+		ImageModels:    imageModels(id, provider.Models, provider.ImageModels),
+		ImageMetadata:  maps.Clone(provider.ImageMetadata),
+		VideoModels:    videoModels(id, provider.Models, provider.VideoModels),
+		VideoMetadata:  modelcap.CloneVideoGeneration(provider.VideoMetadata),
+		VisionModels:   append([]string(nil), provider.VisionModels...),
+		Status:         ModelProviderStatusUnknown,
+		APIKeySet:      true,
+		APIKeyPreview:  apiKeyPreview(defaultCSGHubLiteAPIKey),
 	}
 	switch id {
 	case ModelProviderIDOpenCSG:
@@ -331,6 +333,7 @@ func customProviderSummary(id string, provider config.ProviderConfig) ModelProvi
 		ServiceName:      modelProviderServiceName(provider),
 		ModelSource:      provider.ModelSource,
 		Builtin:          false,
+		OpenCSGGateway:   isOpenCSGAIGatewayURL(provider.BaseURL),
 		BaseURL:          provider.BaseURL,
 		APIKeySet:        strings.TrimSpace(provider.APIKey) != "",
 		APIKeyPreview:    apiKeyPreview(provider.APIKey),
@@ -434,13 +437,14 @@ func CheckModelProvider(ctx context.Context, input ModelProviderCheckInput) Mode
 	default:
 		baseURL := strings.TrimRight(strings.TrimSpace(input.BaseURL), "/")
 		apiKey := strings.TrimSpace(input.APIKey)
+		openCSGGateway := isOpenCSGAIGatewayURL(baseURL)
 		if input.Preset != "" || input.APIProtocol != "" {
 			checked, checkErr := modelprovider.CheckService(ctx, modelprovider.ServiceConnection{
 				BaseURL: baseURL, APIKey: apiKey, Protocol: input.APIProtocol, Preset: input.Preset,
-				Headers: input.Headers, Models: input.Models, ImageModels: input.ImageModels,
+				Headers: input.Headers, Models: input.Models, ImageModels: input.ImageModels, OpenCSGGateway: openCSGGateway,
 			}, input.Verify)
 			result.ResolvedBaseURL = baseURL
-			result.Models = checked.Models
+			result.Models = prioritizeOpenCSGAutoModel(id, baseURL, checked.Models)
 			result.ImageModels = checked.ImageModels
 			result.VideoModels = checked.VideoModels
 			result.VisionModels = checked.VisionModels
@@ -458,7 +462,11 @@ func CheckModelProvider(ctx context.Context, input ModelProviderCheckInput) Mode
 			return result
 		}
 		var directory modelprovider.ModelDiscoveryResult
-		directory, err = modelprovider.ListOpenAIModelDirectoryWithClient(ctx, &http.Client{Timeout: 3 * time.Second}, baseURL, apiKey, input.Headers)
+		listDirectory := modelprovider.ListOpenAIModelDirectoryWithClient
+		if openCSGGateway {
+			listDirectory = modelprovider.ListOpenCSGModelDirectoryWithClient
+		}
+		directory, err = listDirectory(ctx, &http.Client{Timeout: 3 * time.Second}, baseURL, apiKey, input.Headers)
 		models, images, videos, visions = directory.Models, directory.ImageModels, directory.VideoModels, directory.VisionModels
 		result.ModelMetadata = directory.ModelMetadata
 		result.ImageMetadata = directory.ImageMetadata

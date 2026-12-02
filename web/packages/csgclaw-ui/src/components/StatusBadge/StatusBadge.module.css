@@ -22,6 +22,12 @@
   white-space: nowrap;
 }
 
+.badge[data-tone="primary"] {
+  border-color: color-mix(in oklab, var(--csgclaw-ui-primary) 35%, transparent);
+  background: var(--csgclaw-ui-primary-soft);
+  color: var(--csgclaw-ui-primary);
+}
+
 .badge[data-tone="positive"] {
   border-color: color-mix(in oklab, var(--csgclaw-ui-success-700) 28%, var(--csgclaw-ui-line));
   background: var(--csgclaw-ui-success-50);

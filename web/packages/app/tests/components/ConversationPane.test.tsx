@@ -1274,7 +1274,7 @@ describe("ConversationPane", () => {
 
   it("keeps agent details open when unsaved changes block direct-message navigation", async () => {
     const user = userEvent.setup();
-    const onClose = vi.fn(() => false);
+    const onClose = vi.fn(async () => false);
     const onOpenDM = vi.fn();
     renderThreadPane({
       agentDetailPanelProps: {
@@ -1303,7 +1303,7 @@ describe("ConversationPane", () => {
   });
 
   it("does not queue an attachment preview when agent-detail closing is blocked", async () => {
-    const onClose = vi.fn(() => false);
+    const onClose = vi.fn(async () => false);
     const panelState: { close?: () => void } = {};
     renderThreadPane({
       agentDetailPanelProps: {
@@ -1344,7 +1344,7 @@ describe("ConversationPane", () => {
       `.${testConversationAttachmentsStyles["message-file-attachment"]}`,
     );
     expect(attachmentButton).not.toBeNull();
-    fireEvent.click(attachmentButton!);
+    await act(async () => fireEvent.click(attachmentButton!));
     expect(onClose).toHaveBeenCalledWith(false);
     act(() => panelState.close?.());
     expect(screen.queryByLabelText("attachmentPreview")).not.toBeInTheDocument();

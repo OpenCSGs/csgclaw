@@ -38,7 +38,10 @@ func (c cmd) Run(ctx context.Context, run *command.Context, args []string, globa
 	agentID := fs.String("agent", caller, "Agent ID")
 	global := fs.Bool("global", false, "Manage global App resources")
 	installationID := fs.String("id", "", "installation ID; App definition ID for catalog")
-	var file *string
+	var file, repository *string
+	if action == "bind" {
+		repository = fs.String("repository", "", "Scion repository URL to authorize for this Agent")
+	}
 	if action == "add" || action == "update" || action == "probe" {
 		file = fs.String("file", "", "JSON request file; - reads standard input")
 	}
@@ -119,7 +122,11 @@ func (c cmd) Run(ctx context.Context, run *command.Context, args []string, globa
 		}
 		err = client.DoJSON(ctx, method, path, input, &result)
 	case "bind":
-		err = client.DoJSON(ctx, http.MethodPost, collection, map[string]any{"resource_id": *installationID, "connect": true}, &result)
+		if value := strings.TrimSpace(*repository); value != "" {
+			err = client.DoJSON(ctx, http.MethodPost, collection+"/scion/repository", map[string]string{"resource_id": *installationID, "repository": value}, &result)
+		} else {
+			err = client.DoJSON(ctx, http.MethodPost, collection, map[string]any{"resource_id": *installationID, "connect": true}, &result)
+		}
 	case "enable", "disable":
 		err = client.DoJSON(ctx, http.MethodPatch, instance, map[string]bool{"enabled": action == "enable"}, &result)
 	case "connect", "disconnect":

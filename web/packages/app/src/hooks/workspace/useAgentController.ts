@@ -533,6 +533,34 @@ export function useAgentController({
   const agentPageDraftLoadSeqRef = useRef(0);
   const agentPageDraftRequestRef = useRef(0);
   const handledBlockedNavigationRef = useRef(false);
+  const [agentEditExitOpen, setAgentEditExitOpen] = useState(false);
+  const agentEditExitDecision = useRef<((discard: boolean) => void) | null>(null);
+  const agentEditExitFocus = useRef<HTMLElement | null>(null);
+  const requestAgentEditExit = useCallback(() => {
+    if (agentEditExitDecision.current) return Promise.resolve(false);
+
+    agentEditExitFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setAgentEditExitOpen(true);
+    return new Promise<boolean>((resolve) => {
+      agentEditExitDecision.current = resolve;
+    });
+  }, []);
+
+  function finishAgentEditExit(discard: boolean) {
+    const resolve = agentEditExitDecision.current;
+    agentEditExitDecision.current = null;
+    if (discard) agentEditExitFocus.current = null;
+    setAgentEditExitOpen(false);
+    resolve?.(discard);
+  }
+
+  function restoreAgentEditExitFocus(event: Event) {
+    event.preventDefault();
+    const target = agentEditExitFocus.current;
+    agentEditExitFocus.current = null;
+    if (target?.isConnected) target.focus({ preventScroll: true });
+  }
+
   const [feishuPendingRegistrations, setFeishuPendingRegistrations] = useState<
     Record<string, FeishuPendingRegistration>
   >(() => loadFeishuPendingRegistrations());
@@ -1158,7 +1186,7 @@ export function useAgentController({
     }
   }, [agents, agentsLoaded, activePane, selectComputer]);
 
-  const leaveCreationForNavigation = useEffectEvent(() => {
+  function leaveCreationForNavigation() {
     if ((agentCreationRef.current && agentBusy) || (teamCreationRef.current && teamActionBusy)) return false;
     const agentSave = saveAgentCreationDraft();
     const saved = agentSave === true ? saveTeamCreationDraft() : agentSave;
@@ -1171,25 +1199,13 @@ export function useAgentController({
     if (agentCreationRef.current) closeAgentModal();
     if (teamCreationRef.current) closeCreateTeamModal();
     return true;
-  });
+  }
 
-  useEffect(() => {
-    if (workspaceNavigationBlocker.state !== "blocked") {
-      handledBlockedNavigationRef.current = false;
-      return;
-    }
-    if (handledBlockedNavigationRef.current) {
-      return;
-    }
-    handledBlockedNavigationRef.current = true;
-    const leavingAgentPage =
-      (agentPageHasUnsavedChanges || Boolean(dirtyDescriptionAgentID)) &&
-      workspaceNavigationBlocker.location?.pathname !== activePathname;
-    if (
-      (leavingAgentPage && !confirmWithFocusRecovery(t("agentUnsavedChangesWarning"))) ||
-      !leaveCreationForNavigation()
-    ) {
-      workspaceNavigationBlocker.reset();
+  const completeBlockedNavigation = useEffectEvent((confirmed: boolean, leavingAgentPage: boolean) => {
+    const blocker = workspaceNavigationBlocker;
+    if (blocker.state !== "blocked") return;
+    if (!confirmed || !leaveCreationForNavigation()) {
+      blocker.reset();
       return;
     }
     if (leavingAgentPage) {
@@ -1197,15 +1213,28 @@ export function useAgentController({
       setDirtyDescriptionAgentID("");
       setAgentPageSaveError("");
     }
-    workspaceNavigationBlocker.proceed();
-  }, [
-    workspaceNavigationBlocker,
-    agentPageHasUnsavedChanges,
-    agentPageSavedDraft,
-    dirtyDescriptionAgentID,
-    activePathname,
-    t,
-  ]);
+    blocker.proceed();
+  });
+
+  const handleBlockedNavigation = useEffectEvent(async () => {
+    if (workspaceNavigationBlocker.state !== "blocked") return;
+    const leavingAgentPage =
+      (agentPageHasUnsavedChanges || Boolean(dirtyDescriptionAgentID)) &&
+      workspaceNavigationBlocker.location?.pathname !== activePathname;
+    const confirmed = !leavingAgentPage || (await requestAgentEditExit());
+    completeBlockedNavigation(confirmed, leavingAgentPage);
+  });
+
+  useEffect(() => {
+    if (workspaceNavigationBlocker.state !== "blocked") {
+      handledBlockedNavigationRef.current = false;
+      return;
+    }
+    if (handledBlockedNavigationRef.current) return;
+
+    handledBlockedNavigationRef.current = true;
+    void handleBlockedNavigation();
+  }, [workspaceNavigationBlocker]);
 
   const saveCreationOnPageHide = useEffectEvent(() => {
     if (!agentBusy) saveAgentCreationDraft();
@@ -3324,6 +3353,14 @@ export function useAgentController({
       busyKeys: agentActionBusyKeys,
       onCreateAgent: openCreateAgentModal,
       onStartAgent: (item: AgentLike | null | undefined) => runAgentAction(item, "start"),
+    },
+    requestAgentEditExit,
+    agentEditExitDialogProps: {
+      open: agentEditExitOpen,
+      onContinue: () => finishAgentEditExit(false),
+      onDiscard: () => finishAgentEditExit(true),
+      onCloseAutoFocus: restoreAgentEditExitFocus,
+      t,
     },
     agentProfileModalProps:
       showAgentModal && agentDraft

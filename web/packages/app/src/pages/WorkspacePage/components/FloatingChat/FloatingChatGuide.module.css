@@ -226,7 +226,3 @@
     max-width: calc(100vw - 28px);
   }
 }
-
-:global(body:has([data-agent-introduction-preview][aria-expanded="true"])) .root {
-  display: none;
-}

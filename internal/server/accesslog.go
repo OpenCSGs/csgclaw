@@ -177,7 +177,7 @@ func accessLogSensitiveKey(key string) bool {
 	switch normalized {
 	case "api_key", "access_token", "refresh_token", "id_token", "jwt_token",
 		"token", "authorization", "password", "secret", "client_secret",
-		"app_secret", "code", "state":
+		"app_secret", "code", "state", "scion_state", "jwt":
 		return true
 	default:
 		return strings.HasSuffix(normalized, "_token") ||

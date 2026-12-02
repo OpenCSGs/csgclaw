@@ -44,6 +44,8 @@ export type AppCredentials = {
 
 export type AppTool = { name: string; title?: string; description?: string; inputSchema?: Record<string, unknown> };
 export type AppInstallation = {
+  scion_repository?: string;
+  scion_expires_at?: string;
   runtime_status?: string;
   checked_at?: string;
   kind?: "mcp" | "cli";
@@ -184,9 +186,14 @@ export async function probeAppResource(payload: AppProbeRequest): Promise<AppPro
   const result = await post<AppProbeResult>("/api/v1/connectors/resources:probe", payload);
   return { ...result, tools: result.tools ?? [] };
 }
-export async function bindAgentApp(agentID: string, resourceID: string): Promise<AppInstallation> {
+export async function bindAgentApp(agentID: string, resourceID: string, repository?: string): Promise<AppInstallation> {
   return normalizeInstallation(
-    await post<AppInstallation>(agentAppsPath(agentID), { resource_id: resourceID, connect: true }),
+    repository
+      ? await post<AppInstallation>(`${agentAppsPath(agentID)}/scion/repository`, {
+          resource_id: resourceID,
+          repository: `https://scion.opencsg.com/${repository}`,
+        })
+      : await post<AppInstallation>(agentAppsPath(agentID), { resource_id: resourceID, connect: true }),
   );
 }
 
@@ -239,6 +246,14 @@ export function startCLIOperation(
     resource_revision: resource.revision,
   });
 }
+export function beginScionLogin(resourceID: string, returnURL: string): Promise<{ login_url: string }> {
+  return post(`/api/v1/connectors/resources/${encodeURIComponent(resourceID)}/scion/login`, { return_url: returnURL });
+}
+
+export function disconnectScionAccount(resourceID: string) {
+  return del(`/api/v1/connectors/resources/${encodeURIComponent(resourceID)}/scion/login`);
+}
+
 export function cancelCLIOperation(resourceID: string, sessionID: string): Promise<CLIOperation> {
   return del(
     `/api/v1/connectors/resources/${encodeURIComponent(resourceID)}/cli/sessions/${encodeURIComponent(sessionID)}`,

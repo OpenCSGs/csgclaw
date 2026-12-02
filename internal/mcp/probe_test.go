@@ -11,6 +11,24 @@ import (
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+func TestMarketplaceLoginTokenUsesManagedEnvironment(t *testing.T) {
+	t.Setenv("CSGHUB_ACCESS_TOKEN", "")
+	t.Setenv("CSGHUB_USER_TOKEN", "runner-token")
+	t.Setenv("CSGHUB_API_BASE_URL", "https://qa.opencsg.com")
+
+	const endpoint = "https://file-parser.public.qa.opencsg.com/mcp"
+	if token, err := marketplaceLoginToken(endpoint); err != nil || token != "runner-token" {
+		t.Fatalf("expected runner credential, got error %v", err)
+	}
+	t.Setenv("CSGHUB_ACCESS_TOKEN", "access-token")
+	if token, err := marketplaceLoginToken(endpoint); err != nil || token != "access-token" {
+		t.Fatalf("expected explicitly configured access credential, got error %v", err)
+	}
+	if token, err := marketplaceLoginToken("https://file-parser.example.org/mcp"); err == nil || token != "" {
+		t.Fatal("expected the environment credential to be withheld from an unrelated host")
+	}
+}
+
 type blockingProbeSessionCloser struct {
 	started chan struct{}
 	release chan struct{}

@@ -25,14 +25,16 @@ func (s *Service) Definition(appID string) (Definition, error) {
 	}
 	if pkg.Manifest.Kind == KindCLI {
 		methods := []string{"none"}
-		if len(pkg.CLI.Auth) > 0 {
+		if appID == scionAppID {
+			methods = []string{"opencsg_login"}
+		} else if len(pkg.CLI.Auth) > 0 {
 			methods = []string{"command"}
 		}
 
 		return Definition{
 			AppID: appID, Kind: KindCLI, Name: pkg.Manifest.Interface.DisplayName,
 			Description: pkg.Manifest.Description, Interface: pkg.Manifest.Interface,
-			Version: pkg.Manifest.Version, AuthMethods: methods, OAuthSupported: len(pkg.CLI.AuthorizationDomains) > 0 && len(pkg.CLI.Auth) > 0,
+			Version: pkg.Manifest.Version, AuthMethods: methods, OAuthSupported: appID == scionAppID || len(pkg.CLI.AuthorizationDomains) > 0 && len(pkg.CLI.Auth) > 0,
 			ConfigSchema: map[string]any{"type": "object", "properties": map[string]any{}},
 		}, nil
 	}

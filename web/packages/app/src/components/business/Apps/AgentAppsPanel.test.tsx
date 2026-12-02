@@ -111,6 +111,9 @@ function mockServer(
       items = items.map((app) => (app.installation_id === id ? next : app));
       return Response.json(next);
     }
+    if (init?.method === "POST" && path.endsWith("/scion/repository")) {
+      return Response.json(items[0], { status: 202 });
+    }
     if (init?.method === "POST" && path.endsWith("/connectors")) {
       await beforeBind?.();
       const body = JSON.parse(String(init.body));
@@ -127,6 +130,67 @@ function mockServer(
 }
 
 describe("Agent Apps", () => {
+  it("enables account access for the selected Agent without a repository", async () => {
+    const fetch = mockServer(
+      [],
+      [
+        {
+          ...installation,
+          app_id: "scion",
+          kind: "cli",
+          name: "Scion",
+          agent_id: "",
+          installation_id: "scion-account",
+          authorized: true,
+        },
+      ],
+    );
+    const user = userEvent.setup();
+    render(<Harness />);
+    await user.click(screen.getByRole("button", { name: "Enable app connector" }));
+    const authorize = await screen.findByRole("button", { name: "Enable account access" });
+    expect(screen.queryByLabelText("CSGScion repository URL")).not.toBeInTheDocument();
+    await user.click(authorize);
+    await waitFor(() =>
+      expect(fetch).toHaveBeenCalledWith(
+        "api/v1/agents/agent-1/connectors",
+        expect.objectContaining({
+          body: JSON.stringify({ resource_id: "scion-account", connect: true }),
+        }),
+      ),
+    );
+  });
+
+  it("renews the existing repository scope from the Agent connector dialog", async () => {
+    const binding: AppInstallation = {
+      ...installation,
+      app_id: "scion",
+      kind: "cli",
+      name: "Scion",
+      status: "needs_configuration",
+      scion_repository: "alice/repo",
+      scion_expires_at: "2020-01-01T00:00:00Z",
+    };
+    const fetch = mockServer(
+      [binding],
+      [{ ...binding, installation_id: "scion-account", agent_id: "", authorized: true }],
+    );
+    const user = userEvent.setup();
+    render(<Harness />);
+
+    await user.click(await screen.findByRole("button", { name: /CSGScion/ }));
+    expect(screen.getByText(/Access expires/)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Renew repository access" }));
+    await waitFor(() =>
+      expect(fetch).toHaveBeenCalledWith(
+        "api/v1/agents/agent-1/connectors/scion/repository",
+        expect.objectContaining({
+          body: JSON.stringify({ resource_id: "scion-account", repository: "https://scion.opencsg.com/alice/repo" }),
+        }),
+      ),
+    );
+  });
+
   it("opens Feishu settings when its card is activated", async () => {
     mockServer([feishuInstallation]);
     const user = userEvent.setup();

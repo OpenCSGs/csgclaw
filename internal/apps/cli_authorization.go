@@ -5,13 +5,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"csgclaw/internal/connectorcli"
 	projection "csgclaw/internal/runtimeextension/connectorcli"
 )
 
-func cliReady(r record) bool { return r.CLI != nil && r.CLI.Ready }
+const scionAppID = "scion"
+
+func cliReady(r record) bool { return r.CLI != nil && r.CLI.Ready && !scionExpired(r) }
 func cliPayload(agentID string, r record) *CLIProjection {
 	p := &CLIProjection{Payload: projection.Payload{AgentID: agentID, ResourceID: r.InstallationID, ConnectorID: r.AppID, ConfigDir: r.CLI.ConfigDir, Executable: r.CLI.Executable}, Status: r.AuthStatus}
 	p.Environment = r.Package.CLI.Env(r.CLI.ConfigDir)
@@ -34,15 +37,15 @@ func (s *Service) checkCLIStatus(ctx context.Context, id string, r record) (bool
 	client := s.cliClient(id, r)
 	client.URL = nil
 	data, err := client.Run(ctx, nil, r.Package.CLI.Status...)
+	if ctx.Err() == nil && r.Package.CLI.StatusUnavailable(data) {
+		return false, nil, nil
+	}
 	if err != nil {
-		if ctx.Err() == nil && r.Package.CLI.StatusUnavailable(data) {
-			return false, nil, nil
-		}
 		return false, nil, err
 	}
 	return r.Package.CLI.ReadStatus(data)
 }
-func (s *Service) authorizeCLI(ctx context.Context, id string, r record) (bool, json.RawMessage, error) {
+func (s *Service) authorizeCLI(ctx context.Context, id string, r record, token string) (bool, json.RawMessage, error) {
 	spec := s.currentCLIAuthorizationSpec(r.AppID, r.Package.CLI)
 	stage := func(value string) error {
 		return s.editCLI(id, func(r *record) error { r.CLI.Operation.Stage = value; r.CLI.Operation.URL = ""; return nil })
@@ -102,6 +105,16 @@ func (s *Service) authorizeCLI(ctx context.Context, id string, r record) (bool, 
 		if err := stage("authorization"); err != nil {
 			return false, nil, err
 		}
+		if r.AppID == scionAppID {
+			if token == "" {
+				return false, nil, &connectorcli.OperationError{Code: "scion_token_required"}
+			}
+			client := workflow.Client
+			client.URL = nil
+			if _, err := client.Run(ctx, strings.NewReader(token+"\n"), "--json", "login", "https://scion.opencsg.com", "--with-token"); err != nil {
+				return false, nil, err
+			}
+		}
 		if err := workflow.Run(ctx, spec.Init); err != nil {
 			return false, nil, err
 		}
@@ -130,7 +143,7 @@ func (s *Service) recoverCLIStatus(ctx context.Context, id string) error {
 		return nil
 	}
 	ready, status, err := s.checkCLIStatus(ctx, id, r)
-	if err != nil {
+	if err != nil || (r.ScionAgent != "" && r.CLI.Operation.Action == "login") {
 		ready = false
 		status = nil
 	}

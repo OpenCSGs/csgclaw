@@ -65,7 +65,7 @@ export function ProfilePreviewContent({ agent, user, t, onOpenAgent, onOpenDM }:
   const previewRuntime = agent ? formatRuntimeKindLabel(agentRuntimeKind(agent), t) : t("profileLocalRuntime");
   const previewProvider = agent ? formatProviderLabel(provider) : t("profileLocalProvider");
   const previewModel = agent ? agentModelWithReasoning(agent, t) : localizeRole(user?.role || "admin", t);
-  const displayName = agent?.name || user?.name || "";
+  const displayName = agent?.display_name || agent?.name || user?.name || "";
   const displayRole = agent ? agent.role || "worker" : user?.role || "";
   const statusLabel = user?.agent_state
     ? t(user.agent_state === "deleted" ? "agentStateDeleted" : "agentStateArchived")

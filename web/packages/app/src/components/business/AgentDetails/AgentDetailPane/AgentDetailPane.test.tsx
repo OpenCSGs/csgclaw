@@ -166,7 +166,7 @@ it("edits and clears the Manager display name without submitting its agent name"
   expect(input).toHaveValue("");
   await user.type(input, "Atlas{Enter}");
   expect(onMetadataSave).toHaveBeenLastCalledWith({ display_name: "Atlas" });
-  expect(screen.getByText("managerRoleBadge")).toBeVisible();
+  expect(screen.getByText("managerRoleBadge")).toHaveAttribute("data-tone", "primary");
 
   await user.click(screen.getByRole("button", { name: "editManagerDisplayName" }));
   await user.clear(screen.getByRole("textbox", { name: "managerDisplayName" }));
@@ -182,15 +182,9 @@ it("discards a generated introduction on Cancel", async () => {
 
   await user.click(screen.getByRole("button", { name: t("agentDescriptionGenerate") }));
   expect(await screen.findByRole("textbox", { name: t("agentDescription") })).toHaveValue(markdown);
-  const preview = screen.getByRole("button", { name: t("agentIntroductionPreview"), expanded: false });
-  preview.focus();
-  await user.keyboard("{Enter}");
-  expect(preview).toHaveAttribute("aria-expanded", "true");
-  expect(screen.getByRole("listitem")).toHaveTextContent("资料整理");
-  expect(screen.getByText("资料整理").tagName).toBe("STRONG");
-  await user.click(preview);
-  expect(preview).toHaveAttribute("aria-expanded", "false");
-  expect(screen.queryByRole("listitem")).not.toBeInTheDocument();
+  const introduction = within(screen.getByRole("region", { name: t("agentIntroduction") }));
+  expect(introduction.queryByRole("button", { name: /preview|预览/i })).not.toBeInTheDocument();
+  expect(introduction.queryByText("资料整理")).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: t("cancel") }));
   await user.click(screen.getByRole("button", { name: t("agentIntroductionKeepEditing") }));
   expect(screen.getByRole("textbox", { name: t("agentDescription") })).toHaveValue(markdown);
@@ -1349,13 +1343,18 @@ it("hides failed CLI providers even when stale models remain", async () => {
   expect(screen.getByRole("option", { name: /Available API/ })).not.toHaveAttribute("aria-disabled", "true");
 });
 
-it("recommends and selects the OpenCSG auto model while preserving its model ID", async () => {
+it("defaults to OpenCSG connection routing and offers explicit Balanced", async () => {
   const user = userEvent.setup();
   render(
     <Harness
       modelProviders={normalizeModelProviderCatalog({
         providers: [
-          { id: "opencsg", display_name: "OpenCSG", status: "connected", models: ["qwen3", "auto"] },
+          {
+            id: "opencsg",
+            display_name: "OpenCSG",
+            status: "connected",
+            models: ["qwen3", "auto", "auto:economy", "auto:balanced", "auto:quality"],
+          },
           { id: "csghub-lite", display_name: "CSGHub Lite", status: "connected", models: ["gpt-4.1-mini"] },
         ],
       })}
@@ -1368,13 +1367,13 @@ it("recommends and selects the OpenCSG auto model while preserving its model ID"
   await user.click(screen.getByRole("option", { name: /OpenCSG/ }));
 
   const modelSelect = screen.getByRole("combobox", { name: "profileModel" });
-  expect(modelSelect).toHaveTextContent("modelProviderAutoName");
-  expect(modelSelect).not.toHaveTextContent("modelProviderAutoBadge");
+  expect(modelSelect).toHaveTextContent("modelProviderAutoConnection");
 
   await user.click(modelSelect);
-  const autoOption = screen.getByRole("option", { name: /modelProviderAutoName/ });
-  expect(autoOption).toHaveTextContent("modelProviderAutoBadge");
-  expect(autoOption).toHaveTextContent("modelProviderAutoDescription");
+  const autoOption = screen.getByRole("option", { name: /modelProviderAutoTierBalanced/ });
+  expect(autoOption).toHaveAttribute("aria-selected", "false");
+  expect(autoOption.querySelector("[title]")).toHaveAttribute("title", "modelProviderAutoHintBalanced");
+  expect(screen.getByRole("option", { name: /modelProviderAutoConnection/ })).toHaveAttribute("aria-selected", "true");
   expect(screen.queryByRole("option", { name: "profileSelectModel" })).not.toBeInTheDocument();
 });
 

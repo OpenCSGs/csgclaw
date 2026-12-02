@@ -6,6 +6,8 @@ import { classNames } from "@/shared/lib/classNames";
 import styles from "./ProfileControls.module.css";
 
 export type ModelProviderModelListProps = {
+  labelForModel?: (model: string) => string;
+  hintForModel?: (model: string) => string | undefined;
   qualifierForModel?: (model: string) => string | undefined;
   renderDetails?: (model: string) => ReactNode;
   className?: string;
@@ -17,6 +19,8 @@ export type ModelProviderModelListProps = {
 
 export function ModelProviderModelList({
   className,
+  labelForModel,
+  hintForModel,
   qualifierForModel,
   renderDetails,
   emptyLabel,
@@ -27,12 +31,14 @@ export function ModelProviderModelList({
   const [filterText, setFilterText] = useState("");
   const visibleModels = useMemo(() => {
     const query = filterText.trim().toLowerCase();
-    const indexedModels = models.map((model, index) => ({ index, model }));
+    const indexedModels = models.map((model, index) => ({ index, model, label: labelForModel?.(model) ?? model }));
     if (!query) {
       return indexedModels;
     }
-    return indexedModels.filter(({ model }) => model.toLowerCase().includes(query));
-  }, [filterText, models]);
+    return indexedModels.filter(
+      ({ model, label }) => model.toLowerCase().includes(query) || label.toLowerCase().includes(query),
+    );
+  }, [filterText, labelForModel, models]);
 
   return (
     <div className={classNames("model-provider-model-list-view", className)}>
@@ -48,13 +54,13 @@ export function ModelProviderModelList({
       </label>
       {visibleModels.length ? (
         <div className="model-provider-model-grid" role="list" aria-label={modelListLabel}>
-          {visibleModels.map(({ index, model }) => {
+          {visibleModels.map(({ index, model, label }) => {
             const qualifier = qualifierForModel?.(model);
             return (
               <div className="model-provider-model-card" role="listitem" key={`${model}-${index}`}>
                 <span className={styles["model-list-label"]}>
-                  <span className="model-provider-model-name" title={model}>
-                    {model}
+                  <span className="model-provider-model-name" title={hintForModel?.(model) ?? model}>
+                    {label}
                   </span>
                   {qualifier ? <span className={styles["model-qualifier"]}>({qualifier})</span> : null}
                 </span>

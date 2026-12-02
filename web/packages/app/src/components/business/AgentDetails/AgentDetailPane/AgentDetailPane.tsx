@@ -24,8 +24,6 @@ import {
   BookOpen,
   Check,
   CheckCircle2,
-  ChevronDown,
-  ChevronUp,
   CircleAlert,
   CircleDashed,
   Copy,
@@ -913,7 +911,7 @@ export const AgentDetailPane = forwardRef<AgentDetailPaneHandle, AgentDetailPane
               ) : (
                 <h1 title={item.display_name || item.name || undefined}>{item.display_name || item.name}</h1>
               )}
-              {isManager ? <StatusBadge tone="neutral">{t("managerRoleBadge")}</StatusBadge> : null}
+              {isManager ? <StatusBadge tone="primary">{t("managerRoleBadge")}</StatusBadge> : null}
               <span className={`agent-status-dot ${running ? "online" : ""}`} aria-hidden="true"></span>
               <StatusBadge tone={running ? "positive" : "neutral"} className={`${running ? "online" : ""}`}>
                 {statusLabel}
@@ -1144,6 +1142,7 @@ export const AgentDetailPane = forwardRef<AgentDetailPaneHandle, AgentDetailPane
               <div id="agent-profile-profile" className={agentDetailPaneStyles["agent-profile-tab-panel"]}>
                 <IntroductionCard
                   title={t("agentIntroduction")}
+                  className={agentDetailPaneStyles.introductionCard}
                   hint={
                     supportsIntroductionGeneration &&
                     (descriptionAccess.status === "allowed" || descriptionAccess.status === "denied")
@@ -1238,32 +1237,27 @@ export const AgentDetailPane = forwardRef<AgentDetailPaneHandle, AgentDetailPane
                     </DismissibleInlineError>
                   ) : null}
                   {isEditingDescription ? (
-                    <>
-                      <Field className={agentDetailPaneStyles.introductionField}>
-                        <TextArea
-                          aria-label={t("agentDescription")}
-                          ref={descriptionInputRef}
-                          data-agent-introduction-editor
-                          value={descriptionEdit.text}
-                          disabled={saving}
-                          onChange={(event) =>
-                            setDescriptionEdit({ agentID: String(item.id ?? ""), text: event.currentTarget.value })
+                    <Field className={agentDetailPaneStyles.introductionField}>
+                      <TextArea
+                        aria-label={t("agentDescription")}
+                        ref={descriptionInputRef}
+                        data-agent-introduction-editor
+                        value={descriptionEdit.text}
+                        disabled={saving}
+                        onChange={(event) =>
+                          setDescriptionEdit({ agentID: String(item.id ?? ""), text: event.currentTarget.value })
+                        }
+                        onKeyDown={(event) => {
+                          if (event.key === "Escape") {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            event.nativeEvent.stopImmediatePropagation();
+                            cancelDescriptionEdit();
                           }
-                          onKeyDown={(event) => {
-                            if (event.key === "Escape") {
-                              event.preventDefault();
-                              event.stopPropagation();
-                              event.nativeEvent.stopImmediatePropagation();
-                              cancelDescriptionEdit();
-                            }
-                          }}
-                          placeholder={t("agentDescription")}
-                        />
-                      </Field>
-                      {descriptionEdit.text.trim() ? (
-                        <AgentIntroductionPreview label={t("agentIntroductionPreview")} text={descriptionEdit.text} />
-                      ) : null}
-                    </>
+                        }}
+                        placeholder={t("agentDescription")}
+                      />
+                    </Field>
                   ) : (
                     <IntroductionMarkdown
                       key={descriptionAgentID}
@@ -1842,31 +1836,6 @@ export const AgentDetailPane = forwardRef<AgentDetailPaneHandle, AgentDetailPane
     </EntityPane>
   );
 });
-
-function AgentIntroductionPreview({ label, text }: { label: string; text: string }) {
-  const [expanded, setExpanded] = useState(false);
-  const contentID = useId();
-  const Icon = expanded ? ChevronUp : ChevronDown;
-
-  return (
-    <div>
-      <Button
-        variant="tertiaryGray"
-        size="sm"
-        aria-expanded={expanded}
-        aria-controls={contentID}
-        data-agent-introduction-preview
-        onClick={() => setExpanded(!expanded)}
-      >
-        <span>{label}</span>
-        <Icon size={14} aria-hidden="true" />
-      </Button>
-      <div id={contentID} hidden={!expanded} className={agentDetailPaneStyles.introductionPreviewContent}>
-        <IntroductionMarkdown text={text} />
-      </div>
-    </div>
-  );
-}
 
 type AgentRuntimePanelProps = {
   draft: AgentDraft;

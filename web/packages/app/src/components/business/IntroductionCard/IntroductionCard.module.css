@@ -147,6 +147,10 @@
   background: var(--surface);
 }
 
+.markdown blockquote {
+  margin-inline: 0;
+}
+
 .markdown :where(th, td) {
   padding: var(--space-1) var(--space-2);
   border: 1px solid var(--line);

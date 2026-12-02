@@ -414,8 +414,8 @@ function ConversationPaneContent({
   );
 
   const handlePreviewAttachment = useCallback(
-    (request: DocumentPreviewRequest, originTabID?: "files") => {
-      if (agentDetailPanelProps?.onClose(false) === false) return;
+    async (request: DocumentPreviewRequest, originTabID?: "files") => {
+      if (agentDetailPanelProps && (await agentDetailPanelProps.onClose(false)) === false) return;
       onPreserveMessageAnchor(request.anchor);
       onToggleChannelTools(false);
       memberPanelProps?.onClose();
@@ -438,8 +438,8 @@ function ConversationPaneContent({
   }, [closeTab, onCloseThread]);
 
   const handleOpenCitation = useCallback(
-    (selection: CitationSelection) => {
-      if (agentDetailPanelProps?.onClose(false) === false) return;
+    async (selection: CitationSelection) => {
+      if (agentDetailPanelProps && (await agentDetailPanelProps.onClose(false)) === false) return;
       onPreserveMessageAnchor(selection.anchor);
       onToggleChannelTools(false);
       memberPanelProps?.onClose();

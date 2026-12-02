@@ -189,10 +189,39 @@ func TestProgressKeepsEveryScheduledModelRetryAfterRecovery(t *testing.T) {
 	}
 	for i, row := range progress.ModelRetries {
 		wantMS := int64(3000 + 4000*i)
+		wantOutcome := ""
+		if i == 1 {
+			wantOutcome = "recovered"
+		}
 		if row.RequestID != status.RequestID || row.Attempt != i+2 || row.HTTPStatus != 429 ||
-			row.WaitMS < wantMS-100 || row.WaitMS > wantMS {
+			row.WaitMS < wantMS-100 || row.WaitMS > wantMS || row.Outcome != wantOutcome {
 			t.Errorf("retry %d lost its scheduled delay: %+v", i, row)
 		}
+	}
+}
+
+func TestProgressKeepsRecoveryWhenAnotherModelRequestFails(t *testing.T) {
+	renderer, service, turn := progressFixture(t)
+	record := diagnostics.New("").Begin(turn.RoomID, "source", "", turn.AgentID, string(turn.TurnID))
+	ctx := diagnostics.WithRecord(t.Context(), record)
+	if err := renderer.Start(ctx, turn); err != nil {
+		t.Fatal(err)
+	}
+	retryAt := time.Now().Add(time.Second)
+	first := diagnostics.ModelRequestStatus{RequestID: "first", State: "retrying", Attempt: 2, MaxAttempts: 5, RetryAt: &retryAt}
+	second := diagnostics.ModelRequestStatus{RequestID: "second", State: "failed", RetryAfterSeconds: 32, RetryWaitLimitSeconds: 30}
+	diagnostics.ReportModelRequest(ctx, first)
+	diagnostics.ReportModelRequest(ctx, second)
+	first.State, first.RetryAt = "recovered", nil
+	diagnostics.ReportModelRequest(ctx, first)
+	if err := renderer.Complete(ctx, turn, agentengine.TurnResult{Status: agentengine.TurnFailed}); err != nil {
+		t.Fatal(err)
+	}
+	_, progress := progressMessage(t, service)
+	if progress.ModelRequest == nil || progress.ModelRequest.RequestID != second.RequestID ||
+		progress.ModelRequest.RetryAfterSeconds != 32 || len(progress.ModelRetries) != 1 ||
+		progress.ModelRetries[0].Outcome != "recovered" {
+		t.Fatalf("lost request outcome: %+v", progress)
 	}
 }
 

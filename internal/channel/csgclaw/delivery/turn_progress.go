@@ -101,14 +101,27 @@ func (r *TranscriptRenderer) Start(ctx context.Context, turn channel.TurnContext
 func (p *progressState) observeModelRequest(status diagnostics.ModelRequestStatus) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.done || (p.snapshot.ModelRequest != nil && !p.snapshot.ModelRequest.At.Before(status.At)) {
+	if p.done {
 		return
 	}
-	if status.State == "recovered" && (p.snapshot.ModelRequest == nil || p.snapshot.ModelRequest.RequestID != status.RequestID) {
+	current := p.snapshot.ModelRequest
+	if current != nil && current.RequestID == status.RequestID && !current.At.Before(status.At) {
 		return
 	}
-	p.snapshot.ModelRequest = &status
-	if status.State == "retrying" && status.RetryAt != nil && !status.At.IsZero() {
+	updateCurrent := (current == nil || current.At.Before(status.At)) &&
+		(status.State != "recovered" || current != nil && current.RequestID == status.RequestID)
+	updatedHistory := false
+	switch status.State {
+	case "recovered", "failed", "stopped":
+		updatedHistory = p.setModelRetryOutcome(status.RequestID, status.State)
+	}
+	if !updateCurrent && !updatedHistory {
+		return
+	}
+	if updateCurrent {
+		p.snapshot.ModelRequest = &status
+	}
+	if updateCurrent && status.State == "retrying" && status.RetryAt != nil && !status.At.IsZero() {
 		p.snapshot.ModelRetries = append(p.snapshot.ModelRetries, activity.ModelRetry{
 			RequestID: status.RequestID,
 			Category:  status.Category, Source: status.Source, HTTPStatus: status.HTTPStatus,
@@ -121,6 +134,20 @@ func (p *progressState) observeModelRequest(status diagnostics.ModelRequestStatu
 	if err := p.flush(ctx, p.pendingPersist, nil); err != nil {
 		p.diagnostic.Issue("model_request_progress_delivery_failed")
 	}
+}
+
+func (p *progressState) setModelRetryOutcome(requestID, outcome string) bool {
+	if requestID == "" {
+		return false
+	}
+	for i := len(p.snapshot.ModelRetries) - 1; i >= 0; i-- {
+		retry := &p.snapshot.ModelRetries[i]
+		if retry.RequestID == requestID {
+			retry.Outcome = outcome
+			return true
+		}
+	}
+	return false
 }
 
 func (p *progressState) observe(ctx context.Context, event agentengine.TurnEvent) error {
@@ -344,6 +371,9 @@ func (p *progressState) finish(ctx context.Context, result agentengine.TurnResul
 				p.snapshot.ModelRequest = nil
 			}
 		case agentengine.TurnCanceled:
+			if current.State == "retrying" {
+				p.setModelRetryOutcome(current.RequestID, "stopped")
+			}
 			stopped := *current
 			stopped.State = "stopped"
 			p.snapshot.ModelRequest = &stopped

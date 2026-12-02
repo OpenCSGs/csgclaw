@@ -3,11 +3,18 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createTranslator } from "@/shared/i18n";
 import type { AppInstallation, AppDefinition } from "@/api/apps";
-import { createAppResource, fetchAppResource, cancelCLIOperation, startCLIOperation } from "@/api/apps";
+import {
+  beginScionLogin,
+  createAppResource,
+  fetchAppResource,
+  cancelCLIOperation,
+  startCLIOperation,
+} from "@/api/apps";
 import { CLIDialog } from "./CLIDialog";
 
 vi.mock("@/api/apps", () => ({
   fetchAppResource: vi.fn(),
+  beginScionLogin: vi.fn(),
   createAppResource: vi.fn(),
   startCLIOperation: vi.fn(),
   cancelCLIOperation: vi.fn(),
@@ -513,4 +520,37 @@ it("creates and authorizes the selected CLI package", async () => {
     }),
   );
   expect(startCLIOperation).toHaveBeenCalledWith(custom, "connect", expect.any(String));
+});
+
+it("starts OpenCSG authorization without choosing a repository", async () => {
+  const scion = {
+    ...definition,
+    app_id: "scion",
+    name: "Scion",
+    auth_methods: ["opencsg_login"],
+    oauth_supported: true,
+  };
+  const configured: AppInstallation = {
+    ...resource,
+    app_id: "scion",
+    name: "Scion",
+    status: "needs_configuration",
+    operation: undefined,
+  };
+  vi.mocked(createAppResource).mockResolvedValue(configured);
+  vi.mocked(fetchAppResource).mockResolvedValue(configured);
+  vi.mocked(beginScionLogin).mockResolvedValue({ login_url: "" });
+  render(<CLIDialog definition={scion} existing={null} t={t} onClose={vi.fn()} onChanged={vi.fn()} />);
+
+  const connect = screen.getByRole("button", { name: "Connect with OpenCSG" });
+  expect(connect).toBeEnabled();
+  expect(screen.queryByLabelText("CSGScion personal access token")).not.toBeInTheDocument();
+  const user = userEvent.setup();
+  expect(screen.queryByLabelText("CSGScion repository URL")).not.toBeInTheDocument();
+  await user.click(connect);
+  await waitFor(() => {
+    expect(beginScionLogin).toHaveBeenCalledWith(configured.installation_id, expect.stringContaining("#/connectors/"));
+  });
+  expect(startCLIOperation).not.toHaveBeenCalled();
+  expect(createAppResource).toHaveBeenCalledWith(expect.objectContaining({ credentials: {} }));
 });

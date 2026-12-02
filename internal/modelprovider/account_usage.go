@@ -16,6 +16,7 @@ import (
 )
 
 type AccountUsage struct {
+	Plan      string   `json:"plan,omitempty"`
 	Kind      string   `json:"kind"`
 	Remaining *float64 `json:"remaining,omitempty"`
 	Total     *float64 `json:"total,omitempty"`
@@ -51,11 +52,15 @@ func (c *AccountUsageCache) Lookup(ctx context.Context, preset, baseURL, key str
 func (c *AccountUsageCache) LookupOpenCSG(ctx context.Context, site, userUUID, token string, wait bool) *AccountUsage {
 	base, err := url.Parse(site)
 	if err != nil || base.Scheme != "https" || base.Hostname() == "" || base.User != nil ||
-		base.RawQuery != "" || base.Fragment != "" || userUUID == "" || strings.ContainsAny(userUUID, "/\\") || userUUID == "." || userUUID == ".." {
+		base.RawQuery != "" || base.Fragment != "" || token == "" || userUUID == "" || strings.ContainsAny(userUUID, "/\\") || userUUID == "." || userUUID == ".." {
 		return nil
 	}
-	endpoint := base.JoinPath("api/v1/accounting/credit", url.PathEscape(userUUID), "balance")
-	return c.lookup(ctx, "opencsg", endpoint.String(), token, wait)
+	namespace := url.PathEscape(userUUID)
+	planEndpoint := base.JoinPath("api/v1/accounting/token-plans", namespace, "get").String()
+	balanceEndpoint := base.JoinPath("api/v1/accounting/credit", namespace, "balance").String()
+	return c.lookupCached(ctx, planEndpoint+"\x00"+token, wait, func() *AccountUsage {
+		return fetchOpenCSGUsage(context.Background(), accountUsageClient, planEndpoint, balanceEndpoint, token)
+	})
 }
 
 func (c *AccountUsageCache) LookupCSGHubLite(ctx context.Context, baseURL string, wait bool) *AccountUsage {
@@ -212,15 +217,19 @@ func accountUsageEndpoint(preset, baseURL string) string {
 	return ""
 }
 
-func fetchAccountUsage(ctx context.Context, client *http.Client, preset, endpoint, key string) *AccountUsage {
+func requestAccountUsage(ctx context.Context, client *http.Client, endpoint, key string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	if key != "" {
 		req.Header.Set("Authorization", "Bearer "+key)
 	}
-	resp, err := client.Do(req)
+	return client.Do(req)
+}
+
+func fetchAccountUsage(ctx context.Context, client *http.Client, preset, endpoint, key string) *AccountUsage {
+	resp, err := requestAccountUsage(ctx, client, endpoint, key)
 	if err != nil {
 		return nil
 	}

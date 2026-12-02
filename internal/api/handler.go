@@ -94,6 +94,9 @@ type Handler struct {
 	connectors                 *connectors.Service
 	apps                       *apps.Service
 	appPlatformMu              sync.Mutex
+	scionLoginMu               sync.Mutex
+	scionLogins                map[string]scionLoginAttempt
+	scionCredentialMu          sync.Mutex
 	gitLabConnectorMu          sync.Mutex
 	appPlatformAgents          map[string]string
 	agentRuntimes              *runtimecatalog.Service
@@ -2171,11 +2174,15 @@ func (h *Handler) handleHubTemplateByResolvedID(w http.ResponseWriter, r *http.R
 	case http.MethodGet:
 		item, err := hubSvc.Get(r.Context(), id)
 		if err != nil {
-			if strings.Contains(strings.ToLower(err.Error()), "not found") {
-				http.Error(w, err.Error(), http.StatusNotFound)
-				return
+			status := http.StatusBadGateway
+			var remoteErr *hub.RemoteAPIError
+			switch {
+			case errors.As(err, &remoteErr) && remoteErr.StatusCode == http.StatusForbidden:
+				status = http.StatusForbidden
+			case errors.Is(err, hub.ErrTemplateNotFound), strings.Contains(strings.ToLower(err.Error()), "not found"):
+				status = http.StatusNotFound
 			}
-			http.Error(w, err.Error(), http.StatusBadGateway)
+			http.Error(w, err.Error(), status)
 			return
 		}
 		presented, err := h.presentHubTemplateDetail(r.Context(), item)

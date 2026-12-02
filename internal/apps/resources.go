@@ -112,8 +112,31 @@ func (s *Service) loadResources(stored map[string]record) error {
 		}
 	}
 	for id, r := range stored {
+		if r.AppID == scionAppID && r.AgentID == "" && r.ScionAgent == "" && r.CLI != nil && (r.CLI.Ready || activeCLI(r.CLI.Operation)) {
+			r.CLI.Ready = false
+			r.CLI.Operation = nil
+			r.CLI.Queued = nil
+			r.AuthStatus = nil
+			r.Revision++
+			stored[id] = r
+			converted = true
+			for bindingID, binding := range stored {
+				if binding.ResourceID == id {
+					binding.CLIApply = &cliBinding{Pending: true}
+					stored[bindingID] = binding
+				}
+			}
+		}
+	}
+	for id, r := range stored {
 		if r.AgentID != "" {
 			resource, ok := stored[r.ResourceID]
+			if !ok && r.Kind == KindCLI && r.CLIApply != nil && r.CLIApply.Remove {
+				if err := s.persistLocked(id, nil); err != nil {
+					return err
+				}
+				continue
+			}
 			if !ok || resource.AgentID != "" {
 				return fmt.Errorf("App binding has no global resource")
 			}
@@ -187,6 +210,13 @@ func (s *Service) viewLocked(e *entry) Installation {
 
 func (s *Service) Bind(ctx context.Context, agentID string, in BindRequest) (Installation, error) {
 	if s.isCLI("", in.ResourceID) {
+		resource, err := s.Get(ctx, "", in.ResourceID)
+		if err != nil {
+			return Installation{}, err
+		}
+		if resource.AppID == scionAppID {
+			return Installation{}, connectionError("scion_repository_required", "Authorize a Scion repository for this Agent", 0, false)
+		}
 		return s.bindCLI(ctx, agentID, in.ResourceID)
 	}
 	if strings.TrimSpace(agentID) == "" {

@@ -615,58 +615,64 @@ describe("useAgentController", () => {
     vi.mocked(fetchAgentProfile).mockImplementation(async (id) =>
       id === workerAgent.id ? (workerAgent.agent_profile ?? {}) : (oldAgent.agent_profile ?? {}),
     );
-    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
     const proceed = vi.fn();
     const reset = vi.fn();
 
-    try {
-      const { result, rerender } = renderHook(
-        ({ activePane }) =>
-          useAgentControllerHarness({
-            activePane,
-            agents: [oldAgent, workerAgent],
-          }).controller,
-        {
-          initialProps: {
-            activePane: { type: WorkspacePaneTypes.agent, id: String(oldAgent.id) } as WorkspacePane,
-          },
-          wrapper: createWrapper(),
+    const { result, rerender } = renderHook(
+      ({ activePane }) =>
+        useAgentControllerHarness({
+          activePane,
+          agents: [oldAgent, workerAgent],
+        }).controller,
+      {
+        initialProps: {
+          activePane: { type: WorkspacePaneTypes.agent, id: String(oldAgent.id) } as WorkspacePane,
         },
-      );
+        wrapper: createWrapper(),
+      },
+    );
 
-      await waitFor(() => expect(result.current.agentViewProps.draft?.model_id).toBe("gpt-test"));
-      act(() => {
-        result.current.agentViewProps.onDraftChange?.({
-          ...result.current.agentViewProps.draft!,
-          model_id: "unsaved-model",
-        });
+    await waitFor(() => expect(result.current.agentViewProps.draft?.model_id).toBe("gpt-test"));
+    act(() => {
+      result.current.agentViewProps.onDraftChange?.({
+        ...result.current.agentViewProps.draft!,
+        model_id: "unsaved-model",
       });
-      expect(result.current.agentViewProps.hasUnsavedChanges).toBe(true);
+    });
+    expect(result.current.agentViewProps.hasUnsavedChanges).toBe(true);
 
-      navigationBlockerMock.current = { proceed, reset, state: "blocked" };
-      rerender({ activePane: { type: WorkspacePaneTypes.agent, id: String(oldAgent.id) } });
+    navigationBlockerMock.current = { proceed, reset, state: "blocked" };
+    rerender({ activePane: { type: WorkspacePaneTypes.agent, id: String(oldAgent.id) } });
 
-      await waitFor(() => expect(proceed).toHaveBeenCalledOnce());
-      expect(confirmSpy).toHaveBeenCalledOnce();
-      expect(confirmSpy).toHaveBeenCalledWith("agentUnsavedChangesWarning");
-      expect(reset).not.toHaveBeenCalled();
-      await waitFor(() => expect(result.current.agentViewProps.hasUnsavedChanges).toBe(false));
-      expect(result.current.agentViewProps.draft?.model_id).toBe("gpt-test");
+    await waitFor(() => expect(result.current.agentEditExitDialogProps.open).toBe(true));
+    expect(proceed).not.toHaveBeenCalled();
 
-      navigationBlockerMock.current = {
-        proceed: vi.fn(),
-        reset: vi.fn(),
-        state: "unblocked",
-      };
-      rerender({ activePane: { type: WorkspacePaneTypes.agent, id: String(workerAgent.id) } });
+    await act(async () => result.current.agentEditExitDialogProps.onContinue());
+    expect(reset).toHaveBeenCalledOnce();
+    expect(result.current.agentEditExitDialogProps.open).toBe(false);
+    expect(result.current.agentViewProps.draft?.model_id).toBe("unsaved-model");
 
-      await waitFor(() => expect(result.current.agentViewProps.item?.id).toBe(workerAgent.id));
-      await waitFor(() => expect(result.current.agentViewProps.draft?.model_id).toBe("worker-model"));
-      expect(result.current.agentViewProps.savedDraft?.model_id).toBe("worker-model");
-      expect(result.current.agentViewProps.hasUnsavedChanges).toBe(false);
-    } finally {
-      confirmSpy.mockRestore();
-    }
+    navigationBlockerMock.current = { proceed, reset, state: "unblocked" };
+    rerender({ activePane: { type: WorkspacePaneTypes.agent, id: String(oldAgent.id) } });
+    navigationBlockerMock.current = { proceed, reset, state: "blocked" };
+    rerender({ activePane: { type: WorkspacePaneTypes.agent, id: String(oldAgent.id) } });
+    await waitFor(() => expect(result.current.agentEditExitDialogProps.open).toBe(true));
+    await act(async () => result.current.agentEditExitDialogProps.onDiscard());
+    expect(proceed).toHaveBeenCalledOnce();
+    await waitFor(() => expect(result.current.agentViewProps.hasUnsavedChanges).toBe(false));
+    expect(result.current.agentViewProps.draft?.model_id).toBe("gpt-test");
+
+    navigationBlockerMock.current = {
+      proceed: vi.fn(),
+      reset: vi.fn(),
+      state: "unblocked",
+    };
+    rerender({ activePane: { type: WorkspacePaneTypes.agent, id: String(workerAgent.id) } });
+
+    await waitFor(() => expect(result.current.agentViewProps.item?.id).toBe(workerAgent.id));
+    await waitFor(() => expect(result.current.agentViewProps.draft?.model_id).toBe("worker-model"));
+    expect(result.current.agentViewProps.savedDraft?.model_id).toBe("worker-model");
+    expect(result.current.agentViewProps.hasUnsavedChanges).toBe(false);
   });
 
   it("keeps failed providers hidden even after live discovery", async () => {

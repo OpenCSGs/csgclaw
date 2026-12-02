@@ -75,7 +75,9 @@ export function AgentModelFields({
               provider: providerNameForProviderID(provider.id),
               model_provider_id: provider.id,
               ...(provider.id !== providerID ? { auto_profile: undefined } : {}),
-              model_id: deferModelSelection ? "" : defaultModelIDForProvider(provider.id, provider.models),
+              model_id: deferModelSelection
+                ? ""
+                : defaultModelIDForProvider(provider.id, provider.models, provider.openCSGGateway),
             });
           }}
           options={providerOptions.map((option) => ({

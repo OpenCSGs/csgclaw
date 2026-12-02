@@ -49,7 +49,7 @@ test("lists connected models by capability and saves an explicit default", async
   render(<DefaultModelSettings catalog={catalog} t={t} />);
   const agent = screen.getByRole("combobox", { name: "智能体模型" });
   await waitFor(() => expect(agent).toBeEnabled());
-  expect(agent).toHaveTextContent("auto");
+  expect(agent).toHaveTextContent("跟随连接路由");
   await user.click(agent);
   expect(screen.getAllByRole("option")).toHaveLength(3);
   expect(screen.queryByRole("option", { name: /stale|cached|image-first|video-first/ })).not.toBeInTheDocument();
@@ -65,6 +65,27 @@ test("lists connected models by capability and saves an explicit default", async
     }),
   );
   expect(screen.getByRole("combobox", { name: "图片生成" })).toHaveTextContent("image-second");
+});
+
+test("can switch between connection routing and explicit Balanced defaults", async () => {
+  const user = userEvent.setup();
+  const providers = catalog.providers.map((provider) =>
+    provider.id === "opencsg" ? { ...provider, models: [...provider.models, "auto:balanced"] } : provider,
+  );
+  const save = vi.mocked(updateAgentProfileDefaults);
+  save.mockClear();
+  render(<DefaultModelSettings catalog={{ ...catalog, providers }} t={t} />);
+  const agent = screen.getByRole("combobox", { name: "智能体模型" });
+  await waitFor(() => expect(agent).toBeEnabled());
+  expect(agent).toHaveTextContent("跟随连接路由");
+  expect(save).not.toHaveBeenCalled();
+  await user.click(agent);
+  await user.click(screen.getByRole("option", { name: /Auto · 均衡/ }));
+  expect(save).toHaveBeenCalledWith({ kind: "agent", provider_id: "opencsg", model_id: "auto:balanced" });
+  await waitFor(() => expect(agent).toBeEnabled());
+  await user.click(agent);
+  await user.click(screen.getByRole("option", { name: /跟随连接路由/ }));
+  expect(save).toHaveBeenLastCalledWith({ kind: "agent", provider_id: "opencsg", model_id: "auto" });
 });
 
 test("shows unspecified for every category when all services are unavailable", async () => {
@@ -98,5 +119,5 @@ test("keeps the previous choice after a failed save", async () => {
   await user.click(agent);
   await user.click(screen.getByRole("option", { name: /chat/ }));
   await screen.findByRole("alert");
-  expect(agent).toHaveTextContent("auto");
+  expect(agent).toHaveTextContent("跟随连接路由");
 });

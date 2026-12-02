@@ -1,6 +1,6 @@
 import type { Session } from "electron";
 
-const allowedPermissions = new Set(["notifications", "clipboard-sanitized-write"]);
+const allowedPermissions = new Set(["notifications", "clipboard-sanitized-write", "fullscreen"]);
 
 export function installPermissionPolicy(session: Session, allowedOrigin: string): void {
   session.setPermissionRequestHandler((webContents, permission, callback, details) => {

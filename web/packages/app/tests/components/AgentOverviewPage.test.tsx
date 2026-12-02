@@ -782,6 +782,22 @@ describe("agent overview list summaries", () => {
     updated_at: "",
   }));
 
+  it("shows a Manager badge beside the manager's name and keeps the general role subtitle", () => {
+    render(
+      <Page
+        route="/agents"
+        agents={[
+          { id: "agent-manager", name: "manager", display_name: "测试经理", role: "manager" },
+          { id: "worker", name: "助手", role: "worker" },
+        ]}
+      />,
+    );
+    const row = within(screen.getByRole("button", { name: /测试经理.*Manager/ }));
+    expect(row.getByText("Manager")).toHaveAttribute("data-tone", "primary");
+    expect(row.getByText("通用")).toBeVisible();
+    expect(within(screen.getByRole("button", { name: /助手/ })).queryByText("Manager")).not.toBeInTheDocument();
+  });
+
   it("counts agents and teams without changing category totals when searching", async () => {
     render(<Page route="/agents" agents={agents} teams={teams} />);
     expect(screen.getByRole("button", { name: "全部 6" })).toHaveAttribute("aria-pressed", "true");

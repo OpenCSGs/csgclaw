@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import { TurnProgress } from "./TurnProgress";
+import { StandaloneToolStep, TurnProgress } from "./TurnProgress";
 import type { TurnProgress as Progress } from "@/models/turnProgress";
 import { createTranslator } from "@/shared/i18n";
 const t = createTranslator("zh");
@@ -103,11 +103,69 @@ describe("TurnProgress", () => {
     rerender(frame("Another chunk"));
     expect(reasoning.scrollTop).toBe(10);
 
-    reasoning.scrollTop = 540;
+    reasoning.scrollTop = 526;
     fireEvent.scroll(reasoning);
     height = 750;
     rerender(frame("Last chunk"));
     expect(reasoning.scrollTop).toBe(750);
+  });
+
+  it("restores the reading position and resumes following with the reasoning control", async () => {
+    const user = userEvent.setup();
+    const frame = (text: string) => (
+      <TurnProgress
+        progress={{ ...progress, items: [{ id: "reasoning", kind: "reasoning", text }] }}
+        t={t}
+        renderText={renderText}
+      />
+    );
+    const { rerender } = render(frame("First chunk"));
+    const toggle = screen.getByRole("button", { name: "正在思考" });
+    const reasoning = () => screen.getByRole("region", { name: "思考过程" });
+    const jump = () => screen.queryByRole("button", { name: "跳到最新思考" });
+    expect(jump()).not.toBeInTheDocument();
+    Object.defineProperties(reasoning(), { scrollHeight: { value: 500 }, clientHeight: { value: 150 } });
+    reasoning().scrollTop = 120;
+    fireEvent.scroll(reasoning());
+    expect(jump()).toBeVisible();
+
+    await user.click(toggle);
+    rerender(frame("More content while collapsed"));
+    expect(jump()).not.toBeInTheDocument();
+    await user.click(toggle);
+    expect(reasoning().scrollTop).toBe(120);
+
+    let height = 700;
+    Object.defineProperties(reasoning(), { scrollHeight: { get: () => height }, clientHeight: { value: 150 } });
+    await user.click(jump()!);
+    expect(reasoning()).toHaveFocus();
+    expect(reasoning().scrollTop).toBe(700);
+    expect(jump()).not.toBeInTheDocument();
+    height = 750;
+    rerender(frame("Newest content"));
+    expect(reasoning().scrollTop).toBe(750);
+  });
+
+  it("shows a short structured file target in the row and the full path in details", async () => {
+    const path = "/workspace/project/docs/README.md";
+    render(
+      <StandaloneToolStep
+        tool={{
+          name: "Shell",
+          actions: ["read"],
+          status: "completed",
+          target_path: path,
+          command: "cat docs/README.md",
+        }}
+        t={t}
+      />,
+    );
+    const target = screen.getByText("…/docs/README.md");
+    expect(target).toHaveAttribute("title", path);
+    expect(screen.queryByText(path)).not.toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole("button", { name: /读取文件.*docs\/README.md/ }));
+    expect(screen.getByText(path)).toBeVisible();
+    expect(screen.getByText("cat docs/README.md")).toBeVisible();
   });
 
   it("collapses the whole process even if a command was expanded while running", async () => {

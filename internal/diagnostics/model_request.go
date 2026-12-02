@@ -12,18 +12,20 @@ const modelRequestEvent = "llm.model_request_status"
 // transcript. Details is user-facing guidance, never raw provider or transport
 // text. The upstream response is captured separately in diagnostics.
 type ModelRequestStatus struct {
-	State            string     `json:"state"`
-	Category         string     `json:"category"`
-	Source           string     `json:"source"`
-	RequestID        string     `json:"request_id"`
-	GatewayRequestID string     `json:"gateway_request_id,omitempty"`
-	Code             string     `json:"code,omitempty"`
-	HTTPStatus       int        `json:"http_status,omitempty"`
-	Details          string     `json:"details,omitempty"`
-	Attempt          int        `json:"attempt,omitempty"`
-	MaxAttempts      int        `json:"max_attempts,omitempty"`
-	RetryAt          *time.Time `json:"retry_at,omitempty"`
-	At               time.Time  `json:"-"`
+	State                 string     `json:"state"`
+	Category              string     `json:"category"`
+	Source                string     `json:"source"`
+	RequestID             string     `json:"request_id"`
+	GatewayRequestID      string     `json:"gateway_request_id,omitempty"`
+	Code                  string     `json:"code,omitempty"`
+	HTTPStatus            int        `json:"http_status,omitempty"`
+	Details               string     `json:"details,omitempty"`
+	Attempt               int        `json:"attempt,omitempty"`
+	MaxAttempts           int        `json:"max_attempts,omitempty"`
+	RetryAt               *time.Time `json:"retry_at,omitempty"`
+	RetryAfterSeconds     int64      `json:"retry_after_seconds,omitempty"`
+	RetryWaitLimitSeconds int64      `json:"retry_wait_limit_seconds,omitempty"`
+	At                    time.Time  `json:"-"`
 }
 
 func ReportModelRequest(ctx context.Context, status ModelRequestStatus) {

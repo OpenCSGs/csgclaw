@@ -92,12 +92,17 @@ func (h *Handler) managerDeletionConfirmed(r *http.Request, agentID string, work
 	if !answer.Answered || answer.Skipped || answer.Secret {
 		return false
 	}
+	kind, resourceID, ok := strings.Cut(questionID, ":")
+	if !ok || resourceID == "" {
+		return false
+	}
+	if kind == "delete-publication" {
+		return answer.OptionLabel == "" && (answer.Text == "确认撤下 "+resourceID || answer.Text == "Confirm unpublish "+resourceID)
+	}
 	if answer.OptionLabel != "" {
 		return answer.OptionLabel == "Confirm deletion" || answer.OptionLabel == "确认删除"
 	}
-	_, resourceID, ok := strings.Cut(questionID, ":")
-	return ok && resourceID != "" &&
-		(answer.Text == "确认删除 "+resourceID || answer.Text == "Confirm deletion "+resourceID)
+	return answer.Text == "确认删除 "+resourceID || answer.Text == "Confirm deletion "+resourceID
 }
 
 func (h *Handler) authorizeManagerManagement(r *http.Request, managerID string, parts []string) bool {
@@ -163,6 +168,18 @@ func (h *Handler) authorizeManagerManagement(r *http.Request, managerID string, 
 		}
 		if len(parts) == 3 {
 			switch parts[2] {
+			case "relay":
+				switch method {
+				case http.MethodGet:
+					return true
+				case http.MethodPost:
+					// The Manager publishes through the current account, with no custom Relay configuration.
+					payload, ok := platformRequestBody(r)
+					return ok && len(payload) == 0
+				case http.MethodDelete:
+					return h.managerDeletionConfirmed(r, managerID, work, "delete-publication:"+target.ID)
+				}
+				return false
 			case "archive-impact", "skill-summaries":
 				return method == http.MethodGet
 			case "mcp-servers":
@@ -198,6 +215,11 @@ func (h *Handler) authorizeManagerManagement(r *http.Request, managerID string, 
 				payload, ok := platformRequestBody(r)
 				return method == http.MethodPatch && ok && len(payload) == 1 && (payload["enabled"] == true || payload["enabled"] == false)
 			}
+		}
+		if len(parts) == 5 && parts[2] == "connectors" && parts[3] == "scion" && parts[4] == "repository" {
+			payload, ok := platformRequestBody(r)
+			return method == http.MethodPost && ok && len(payload) == 2 &&
+				platformText(payload, "resource_id") != "" && platformText(payload, "repository") != ""
 		}
 		return len(parts) == 5 && parts[4] == "enabled" && (parts[2] == "skills" || parts[2] == "mcp-servers") && method == http.MethodPut
 	case "teams":
@@ -237,11 +259,12 @@ func (h *Handler) authorizeManagerManagement(r *http.Request, managerID string, 
 	case "connectors":
 		return len(parts) == 2 && parts[1] == "resources" && method == http.MethodGet
 	case "relay":
-		if len(parts) == 2 && parts[1] == "favorites" && method == http.MethodPut {
-			return true
+		if len(parts) == 2 {
+			return (parts[1] == "favorites" && (method == http.MethodGet || method == http.MethodPut)) ||
+				(parts[1] == "agents" && method == http.MethodGet)
 		}
-		return method == http.MethodGet && len(parts) >= 2 && (parts[1] == "agents" || parts[1] == "favorites") &&
-			(len(parts) == 2 || (len(parts) == 4 && (parts[3] == "profile" || parts[3] == "template")))
+		return method == http.MethodGet && len(parts) == 4 && parts[1] == "agents" &&
+			(parts[3] == "profile" || parts[3] == "template" || parts[3] == "resources")
 	}
 	return false
 }

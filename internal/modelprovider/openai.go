@@ -33,7 +33,8 @@ type openAIModelsResponse struct {
 			IsAvailable *bool `json:"is_available"`
 		} `json:"availability"`
 		Metadata struct {
-			Tasks        any `json:"tasks"`
+			Tasks        any             `json:"tasks"`
+			AutoRouting  json.RawMessage `json:"auto_routing"`
 			Capabilities struct {
 				Video modelcap.VideoGeneration `json:"video"`
 			} `json:"capabilities"`
@@ -115,7 +116,8 @@ func ListOpenAIModelDirectoryWithClient(ctx context.Context, client *http.Client
 // ListOpenCSGModelDirectoryWithClient extends the OpenAI-compatible model
 // directory with OpenCSG's plural tasks field.
 func ListOpenCSGModelDirectoryWithClient(ctx context.Context, client *http.Client, baseURL, apiKey string, headers map[string]string) (ModelDiscoveryResult, error) {
-	return listOpenAIModelDirectoryWithClient(ctx, client, baseURL, apiKey, headers, true)
+	catalogHeaders, _ := openCSGCatalogHeaders(headers)
+	return listOpenAIModelDirectoryWithClient(ctx, client, baseURL, apiKey, catalogHeaders, true)
 }
 
 func listOpenAIModelDirectoryWithClient(ctx context.Context, client *http.Client, baseURL, apiKey string, headers map[string]string, includePluralTasks bool) (ModelDiscoveryResult, error) {
@@ -151,7 +153,7 @@ func listOpenAIModelDirectoryWithClient(ctx context.Context, client *http.Client
 	return openAIModelDirectoryFromResponse(payload, baseURL, includePluralTasks)
 }
 
-func openAIModelDirectoryFromResponse(payload openAIModelsResponse, baseURL string, includePluralTasks bool) (ModelDiscoveryResult, error) {
+func openAIModelDirectoryFromResponse(payload openAIModelsResponse, baseURL string, openCSG bool) (ModelDiscoveryResult, error) {
 	metadata := make(map[string]modelcap.Metadata)
 	models := make([]string, 0, len(payload.Data))
 	imageModels := []string{}
@@ -160,6 +162,7 @@ func openAIModelDirectoryFromResponse(payload openAIModelsResponse, baseURL stri
 	videoMetadata := make(map[string]modelcap.VideoGeneration)
 	visionModels := []string{}
 	seen := make(map[string]struct{}, len(payload.Data))
+	var autoRouting openCSGAutoRouting
 	hasModelID := false
 	for _, item := range payload.Data {
 		id := strings.TrimSpace(item.ID)
@@ -189,8 +192,14 @@ func openAIModelDirectoryFromResponse(payload openAIModelsResponse, baseURL stri
 			metadata[id] = m
 		}
 		var declaredTasks any = item.Task
-		if includePluralTasks {
+		if openCSG {
 			declaredTasks = append(taskValues(item.Task), taskValues(item.Tasks)...)
+			if id == OpenCSGAutoModel {
+				var candidate openCSGAutoRouting
+				if json.Unmarshal(item.Metadata.AutoRouting, &candidate) == nil {
+					autoRouting = candidate
+				}
+			}
 		}
 		imageTasks := append(taskValues(item.Task), taskValues(item.Tasks)...)
 		imageTasks = append(imageTasks, taskValues(item.Metadata.Tasks)...)
@@ -236,7 +245,7 @@ func openAIModelDirectoryFromResponse(payload openAIModelsResponse, baseURL stri
 	if payload.Data == nil || (len(payload.Data) > 0 && !hasModelID) {
 		return ModelDiscoveryResult{}, &UpstreamRequestError{Operation: "decode models response", BaseURL: baseURL, Err: errors.New("no models returned")}
 	}
-	return ModelDiscoveryResult{ResolvedBaseURL: baseURL, Models: models, ImageModels: imageModels, ImageMetadata: imageMetadata, VideoModels: videoModels, VisionModels: visionModels, ModelMetadata: metadata, VideoMetadata: videoMetadata}, nil
+	return ModelDiscoveryResult{ResolvedBaseURL: baseURL, Models: autoRouting.addModels(models, metadata), ImageModels: imageModels, ImageMetadata: imageMetadata, VideoModels: videoModels, VisionModels: visionModels, ModelMetadata: metadata, VideoMetadata: videoMetadata}, nil
 }
 
 func hasModality(modalities []string, want string) bool {

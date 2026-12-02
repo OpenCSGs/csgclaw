@@ -4,7 +4,7 @@ import styles from "./StatusBadge.module.css";
 
 type StatusBadgeProps = ComponentProps<"span"> & {
   kind?: "status" | "tag" | "compact";
-  tone?: "neutral" | "positive" | "warning";
+  tone?: "neutral" | "primary" | "positive" | "warning";
 };
 
 const badgeClass = { status: "status-pill", tag: "mini-badge", compact: "agent-badge" };

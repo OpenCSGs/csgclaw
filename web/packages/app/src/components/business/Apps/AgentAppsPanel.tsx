@@ -23,7 +23,7 @@ import type { AppInstallation } from "@/api/apps";
 import type { TranslateFn } from "@/models/conversations";
 import { settingsDialogSearch } from "@/models/workspaceDialogs";
 import { ConnectorBoxesIcon, ConnectorGitLabIcon } from "@/components/business/Icons";
-import { appName, appDescription } from "./appForm";
+import { appName, appDescription, connectorDisplayName } from "./appForm";
 import { appStatus, appConnectionError } from "./appStatus";
 import { AppToolList } from "./AppToolList";
 import type { AgentAppsController } from "./useAgentApps";
@@ -73,6 +73,7 @@ export function AgentAppsPanel({
   );
   const feishu = controller.items.find((app) => app.kind === "cli" && app.app_id === "feishu");
   const selected = controller.items.find((app) => app.installation_id === selectedID);
+  const scionAccount = controller.resources.find((app) => app.app_id === "scion" && app.kind === "cli");
   const selectedError = selected ? appConnectionError(selected, t) : "";
   const selectedResource = selected?.resource_id
     ? controller.resources.find((resource) => resource.installation_id === selected.resource_id)
@@ -194,7 +195,7 @@ export function AgentAppsPanel({
           .map((app) => (
             <ResourceListCard
               key={app.installation_id}
-              title={app.name}
+              title={connectorDisplayName(app)}
               description={connectorDescription(app)}
               icon={<AppIcon appID={app.app_id} />}
               onOpen={() => onSelect(app.installation_id)}
@@ -202,10 +203,10 @@ export function AgentAppsPanel({
                 <>
                   <ResourceStatus status={resourceStatus(app)}>{appStatus(app, t)}</ResourceStatus>
                   <Switch
-                    aria-label={app.name}
+                    aria-label={connectorDisplayName(app)}
                     checked={app.enabled}
                     disabled={Boolean(controller.busyID) || (!app.enabled && app.resource_enabled === false)}
-                    onCheckedChange={(enabled) => void toggleConnector(app, enabled, app.name)}
+                    onCheckedChange={(enabled) => void toggleConnector(app, enabled, connectorDisplayName(app))}
                   />
                 </>
               }
@@ -223,16 +224,16 @@ export function AgentAppsPanel({
         <DialogContent portalContainer={portalContainer} className={styles.settingsDialog}>
           <DialogHeader>
             <div>
-              <DialogTitle>{selected?.name}</DialogTitle>
+              <DialogTitle>{selected ? connectorDisplayName(selected) : undefined}</DialogTitle>
               <DialogDescription>{selected ? appName(selected.app_id, t) : ""}</DialogDescription>
             </div>
             <div className="flex shrink-0 items-center gap-4">
               <Switch
-                aria-label={selected?.name || t("appEnable")}
+                aria-label={selected ? connectorDisplayName(selected) : t("appEnable")}
                 checked={Boolean(selected?.enabled)}
                 disabled={Boolean(controller.busyID) || (!selected?.enabled && selected?.resource_enabled === false)}
                 onCheckedChange={(enabled) =>
-                  selected ? void toggleConnector(selected, enabled, selected.name) : undefined
+                  selected ? void toggleConnector(selected, enabled, connectorDisplayName(selected)) : undefined
                 }
               />
               <DialogCloseButton label={t("close")} size="sm" variant="tertiaryGray" iconOnly />
@@ -251,6 +252,14 @@ export function AgentAppsPanel({
                 </div>
                 {selected.resource_enabled === false ? (
                   <p className={styles.hint}>{t("appGlobalDisabledHint")}</p>
+                ) : null}
+                {selected.scion_repository ? (
+                  <p>
+                    {t("scionCLIRepository")} · {selected.scion_repository}
+                  </p>
+                ) : null}
+                {selected.scion_expires_at ? (
+                  <p>{t("scionAgentExpiry", { date: new Date(selected.scion_expires_at).toLocaleString() })}</p>
                 ) : null}
                 {selectedError ? <p className={styles.cardError}>{selectedError}</p> : null}
                 {selected.disconnected ? <p className={styles.hint}>{t("appDisconnectedHint")}</p> : null}
@@ -283,9 +292,27 @@ export function AgentAppsPanel({
                   size="md"
                   variant="primary"
                   className={styles.manageResourceLink}
-                  onClick={() => manageResources(selected.resource_id)}
+                  disabled={!!controller.busyID || selected.status === "applying"}
+                  onClick={() => {
+                    if (selected.scion_repository && scionAccount?.authorized) {
+                      void run(() => controller.bind(scionAccount.installation_id, selected.scion_repository));
+                    } else if (selected.scion_repository && scionAccount) {
+                      manageResources(scionAccount.installation_id);
+                    } else if (selected.app_id === "scion" && scionAccount) {
+                      setAdding(true);
+                      onSelect(undefined);
+                    } else {
+                      manageResources(selected.resource_id);
+                    }
+                  }}
                 >
-                  {t("appManageResource")}
+                  {t(
+                    selected.scion_repository && scionAccount?.authorized
+                      ? "scionAgentRenewRepository"
+                      : selected.app_id === "scion" && scionAccount
+                        ? "scionCLIRenew"
+                        : "appManageResource",
+                  )}
                   <ArrowUpRight size={14} />
                 </Button>
                 {selected.kind !== "cli" ? (
@@ -308,7 +335,7 @@ export function AgentAppsPanel({
                   </>
                 ) : null}
               </div>
-              {selected.kind !== "cli" ? (
+              {selected.kind !== "cli" || selected.app_id === "scion" ? (
                 <Button
                   size="md"
                   variant="danger"
@@ -355,6 +382,31 @@ export function AgentAppsPanel({
           ) : null}
           <ResourcePickerList>
             {available.map((resource) => {
+              if (resource.app_id === "scion" && resource.kind === "cli") {
+                return (
+                  <ResourcePickerRow key={resource.installation_id}>
+                    <span className={styles.catalogIcon}>
+                      <AppIcon appID="scion" />
+                    </span>
+                    <ResourcePickerCopy
+                      name={connectorDisplayName(resource)}
+                      description={t("scionAgentAccountHint")}
+                    />
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      disabled={!cliSupported || !!controller.busyID}
+                      onClick={() =>
+                        resource.authorized
+                          ? void bindResource(resource.installation_id)
+                          : manageResources(resource.installation_id)
+                      }
+                    >
+                      {t(resource.authorized ? "scionAgentEnableAccount" : "scionCLIConnect")}
+                    </Button>
+                  </ResourcePickerRow>
+                );
+              }
               const bound = controller.items.some((item) => item.resource_id === resource.installation_id);
               return (
                 <ResourcePickerRow key={resource.installation_id}>
@@ -362,7 +414,7 @@ export function AgentAppsPanel({
                     <AppIcon appID={resource.app_id} />
                   </span>
                   <ResourcePickerCopy
-                    name={resource.name}
+                    name={connectorDisplayName(resource)}
                     description={bound ? t("profileResourceEnabled") : appStatus(resource, t)}
                   />
                   <Button
@@ -532,6 +584,7 @@ export function AppManagedMCPRows({
 export function AppIcon({ appID }: { appID: string }) {
   if (appID === "gitlab") return <ConnectorGitLabIcon size={30} className={styles.gitlabIcon} aria-hidden="true" />;
   if (appID === "feishu") return <img className="rounded-sm" src="icons/feishu.png" width={28} height={28} alt="" />;
+  if (appID === "scion") return <img src="icons/csgscion.svg" width={28} height={26} alt="" />;
   if (appID === "github") return <img src="icons/github.svg" width={28} height={28} alt="" />;
   if (appID === "llm-wiki") return <BookOpen size={22} aria-hidden="true" />;
   return <ConnectorBoxesIcon size={22} aria-hidden="true" />;

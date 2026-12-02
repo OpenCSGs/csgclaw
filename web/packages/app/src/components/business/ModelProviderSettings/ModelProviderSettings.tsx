@@ -48,6 +48,8 @@ import {
   isRecommendedOpenCSGModel,
   mergeModelProviderModelIDs,
   modelIDsForPicker,
+  modelPickerHint,
+  modelPickerLabel,
   modelProviderMessageLabel,
   modelProviderStatusLabel,
   modelProviderAvatarPath,
@@ -340,7 +342,7 @@ export function ModelProviderSettings({ embedded = false }: { embedded?: boolean
   const imageModels = new Set(provider.imageModels || []);
   const videoModels = new Set(provider.videoModels || []);
   const modelList = modelIDsForPicker(
-    provider.id,
+    provider,
     mergeModelProviderModelIDs(
       isOpenCSG || isBuiltinCLI ? provider.models : parseModelProviderModelsText(draft.modelsText),
       provider.imageModels,
@@ -780,8 +782,10 @@ export function ModelProviderSettings({ embedded = false }: { embedded?: boolean
                   </Tooltip>
                 </div>
                 <ModelProviderModelList
+                  labelForModel={(model) => modelPickerLabel(t, provider.id, model, provider.openCSGGateway)}
+                  hintForModel={(model) => modelPickerHint(t, provider.id, model, provider.openCSGGateway)}
                   qualifierForModel={(model) =>
-                    isRecommendedOpenCSGModel(provider.id, model) ? t("modelRecommended") : undefined
+                    isRecommendedOpenCSGModel(provider, model) ? t("modelRecommended") : undefined
                   }
                   renderDetails={(model) => {
                     const imageModel = imageModels.has(model);

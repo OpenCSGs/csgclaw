@@ -202,6 +202,7 @@ func (s *Service) ChatCompletionsStream(ctx context.Context, botID string, body 
 	if err != nil {
 		return nil, err
 	}
+	profile = upstreamModelProfile(profile)
 	ctx = s.withModelRequestContext(ctx, botID, profile, body)
 	response, callErr := s.forwardRemoteChat(ctx, profile, body)
 	return captureRuntimeResponse(ctx, response, callErr)
@@ -212,6 +213,7 @@ func (s *Service) Responses(ctx context.Context, botID string, body []byte) (*Up
 	if err != nil {
 		return nil, err
 	}
+	profile = upstreamModelProfile(profile)
 	if profile.Provider == agent.ProviderCodex {
 		profile.APIProtocol = modelpreset.Responses
 	}
@@ -247,6 +249,7 @@ func (s *Service) ResponsesWebsocket(w http.ResponseWriter, r *http.Request, bot
 	if err != nil {
 		return err
 	}
+	profile = upstreamModelProfile(profile)
 	baseURL, apiKey, err := s.agentProfileWebsocketTarget(r.Context(), profile)
 	if err != nil {
 		return err

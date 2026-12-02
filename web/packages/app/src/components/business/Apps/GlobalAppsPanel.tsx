@@ -34,7 +34,7 @@ import { pathForPane } from "@/models/routing";
 import { CLIDialog } from "./CLIDialog";
 import { AppSettingsDialog } from "./AppSettingsDialog";
 import { AppIcon } from "./AgentAppsPanel";
-import { appName, appDescription } from "./appForm";
+import { appName, appDescription, connectorDisplayName } from "./appForm";
 import { appStatus, appConnectionError, appConnectionPending, appAuthorizationSummary } from "./appStatus";
 import styles from "./AgentAppsPanel.module.css";
 
@@ -170,7 +170,10 @@ export function GlobalAppsPanel({
       : appConnectionError(item, t) || appAuthorizationSummary(item, t) || describe(item);
   };
   const filteredItems = items.filter((item) =>
-    matches(item.name, `${appName(item.app_id, t)} ${describe(item)} ${item.config.url || item.config.command || ""}`),
+    matches(
+      connectorDisplayName(item),
+      `${appName(item.app_id, t)} ${describe(item)} ${item.config.url || item.config.command || ""}`,
+    ),
   );
   const Panel = embedded ? "section" : EntityPane;
   return (
@@ -219,6 +222,27 @@ export function GlobalAppsPanel({
             <span className={styles.status}>{t("appStatusNeedsConfiguration")}</span>
           </button>
         ) : null}
+        {loaded &&
+          availableDefinitions
+            .filter((item) => item.kind === "cli" && item.app_id !== "feishu")
+            .filter((item) => matches(connectorDisplayName(item), appDescription(item, t)))
+            .map((item) => (
+              <button
+                key={item.app_id}
+                type="button"
+                className={`${styles.connectorCard} ${styles.connectorOpen}`}
+                onClick={() => setAdding(item)}
+              >
+                <span className={styles.connectorIcon}>
+                  <AppIcon appID={item.app_id} />
+                </span>
+                <span className={styles.connectorCopy}>
+                  <span className={styles.connectorTitle}>{connectorDisplayName(item)}</span>
+                  <span className={styles.connectorDescription}>{appDescription(item, t)}</span>
+                </span>
+                <span className={styles.status}>{t("appStatusNeedsConfiguration")}</span>
+              </button>
+            ))}
         {filteredItems.map((app) => {
           const cardDescription = description(app);
           return (
@@ -236,8 +260,8 @@ export function GlobalAppsPanel({
                   <AppIcon appID={app.app_id} />
                 </span>
                 <span className={styles.connectorCopy}>
-                  <span className={styles.connectorTitle} title={app.name}>
-                    {app.name}
+                  <span className={styles.connectorTitle} title={connectorDisplayName(app)}>
+                    {connectorDisplayName(app)}
                   </span>
                   <span className={styles.connectorDescription} title={cardDescription}>
                     {cardDescription}
@@ -381,7 +405,9 @@ export function GlobalAppsPanel({
         <DialogContent className={styles.catalogDialog}>
           <DialogHeader>
             <div>
-              <DialogTitle>{t("appRemoveConfirmTitle", { name: removing?.name || "" })}</DialogTitle>
+              <DialogTitle>
+                {t("appRemoveConfirmTitle", { name: removing ? connectorDisplayName(removing) : "" })}
+              </DialogTitle>
               <DialogDescription>{t("appDeleteResourceDescription")}</DialogDescription>
             </div>
             <DialogCloseButton label={t("close")} variant="tertiaryGray" size="sm" iconOnly />

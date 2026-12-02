@@ -12,9 +12,10 @@ import { useOptionalWorkspaceControllerContext } from "@/hooks/workspace";
 import { useModelProviderPresets } from "@/hooks/useModelProviderPresets";
 import { localizeAPIError } from "@/shared/i18n";
 import {
-  isOpenCSGAutoModel,
   isRecommendedOpenCSGModel,
   modelIDsForPicker,
+  modelPickerHint,
+  modelPickerLabel,
   modelProviderMessageLabel,
   type ModelProvider,
   type ModelProviderSelectOption,
@@ -93,41 +94,48 @@ export function ConnectedModelPicker({
       provider,
       groupDescription: modelProviderQuotaGroupDescription(provider.balance, t),
       models: modelIDsForPicker(
-        provider.id,
+        provider,
         provider.models.filter(
           (model) => !provider.imageModels?.includes(model) && !provider.videoModels?.includes(model),
         ),
       ),
     })),
   );
-  const options: ComboboxOption[] = directories.flatMap(({ group, provider, models, separateAccounts, groupDescription }) =>
-    models.map((model) => {
-      const recommended = isRecommendedOpenCSGModel(provider.id, model);
-      return {
-        value: encode(provider.id, model),
-        group: separateAccounts ? detail(provider) : group,
-        groupKey: separateAccounts ? provider.id : undefined,
-        groupMeta: <ModelProviderBalanceBadge balance={provider.balance} t={t} compact />,
-        groupDescription,
-        textValue: `${model} ${detail(provider)} ${group} ${isOpenCSGAutoModel(provider.id, model) ? t("modelProviderAutoName") : ""}`,
-        description: isOpenCSGAutoModel(provider.id, model) ? t("modelProviderAutoDescription") : undefined,
-        label: (
-          <ModelOptionLabel
-            avatar={provider.avatar}
-            model={isOpenCSGAutoModel(provider.id, model) ? t("modelProviderAutoName") : model}
-            badge={isOpenCSGAutoModel(provider.id, model) ? t("modelProviderAutoBadge") : undefined}
-            provider={detail(provider)}
-            qualifier={recommended ? t("modelRecommended") : undefined}
-          />
-        ),
-      };
-    }),
+  const options: ComboboxOption[] = directories.flatMap(
+    ({ group, provider, models, separateAccounts, groupDescription }) =>
+      models.map((model) => {
+        const recommended = isRecommendedOpenCSGModel(provider, model);
+        const label = modelPickerLabel(t, provider.id, model, provider.openCSGGateway);
+        return {
+          value: encode(provider.id, model),
+          group: separateAccounts ? detail(provider) : group,
+          groupKey: separateAccounts ? provider.id : undefined,
+          groupMeta: <ModelProviderBalanceBadge balance={provider.balance} t={t} compact />,
+          groupDescription,
+          textValue: `${label} ${model} ${detail(provider)} ${group}`,
+          label: (
+            <ModelOptionLabel
+              avatar={provider.avatar}
+              model={label}
+              title={modelPickerHint(t, provider.id, model, provider.openCSGGateway)}
+              provider={detail(provider)}
+              qualifier={recommended ? t("modelRecommended") : undefined}
+            />
+          ),
+        };
+      }),
   );
   if (onFollowDefault)
     options.unshift({
       value: "",
       textValue: t("iaModelFollowAgent"),
-      label: <ModelOptionLabel avatar={current?.avatar} model={t("iaModelFollowAgent")} provider={modelID} />,
+      label: (
+        <ModelOptionLabel
+          avatar={current?.avatar}
+          model={t("iaModelFollowAgent")}
+          provider={modelPickerLabel(t, providerID, modelID, current?.openCSGGateway)}
+        />
+      ),
       disabled: false,
     });
   const selected = followDefault || !modelID ? "" : encode(providerID, modelID);
@@ -187,14 +195,14 @@ export function ConnectedModelPicker({
         selectedLabel={
           followDefault ? (
             compact ? (
-              modelID || t("iaModelFollowAgent")
+              modelPickerLabel(t, providerID, modelID, current?.openCSGGateway) || t("iaModelFollowAgent")
             ) : (
               <ModelOptionLabel avatar={current?.avatar} model={t("iaModelFollowAgent")} />
             )
           ) : modelID ? (
             <ModelOptionLabel
               avatar={selectionLabel === "full" ? current?.avatar : undefined}
-              model={isOpenCSGAutoModel(providerID, modelID) ? t("modelProviderAutoName") : modelID}
+              model={modelPickerLabel(t, providerID, modelID, current?.openCSGGateway)}
               provider={!compact && selectionLabel === "full" && current ? detail(current) : undefined}
             />
           ) : undefined

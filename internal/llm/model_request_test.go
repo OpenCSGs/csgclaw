@@ -54,6 +54,7 @@ func TestGatewayRequestFeedback(t *testing.T) {
 		attempts               int32
 	}{
 		{"rate-limit", "rate_limit", "gateway", 5},
+		{"rate-limit-wait-limit", "rate_limit", "gateway", 1},
 		{"connection", "connection", "client", 5},
 		{"timeout", "timeout", "client", 1},
 		{"stream-idle", "timeout", "gateway", 1},
@@ -77,6 +78,10 @@ func TestGatewayRequestFeedback(t *testing.T) {
 				switch scenario.name {
 				case "rate-limit":
 					w.Header().Set("Retry-After", "0")
+					w.WriteHeader(http.StatusTooManyRequests)
+					_, _ = io.WriteString(w, `{"error":{"code":"user_rate_limit_exceeded","message":"too many requests"}}`)
+				case "rate-limit-wait-limit":
+					w.Header().Set("Retry-After", "32")
 					w.WriteHeader(http.StatusTooManyRequests)
 					_, _ = io.WriteString(w, `{"error":{"code":"user_rate_limit_exceeded","message":"too many requests"}}`)
 				case "timeout":
@@ -138,6 +143,13 @@ func TestGatewayRequestFeedback(t *testing.T) {
 			failure := statuses[len(statuses)-1]
 			if failure.State != "failed" || failure.Category != scenario.category || failure.Source != scenario.source || failure.RequestID == "" || strings.Contains(failure.Details, "fixture-key") {
 				t.Fatalf("unexpected failure %+v", failure)
+			}
+			if scenario.name == "rate-limit-wait-limit" {
+				if failure.RetryAfterSeconds != 32 || failure.RetryWaitLimitSeconds != 30 {
+					t.Fatalf("missing exact retry wait and limit: %+v", failure)
+				}
+			} else if failure.RetryAfterSeconds != 0 || failure.RetryWaitLimitSeconds != 0 {
+				t.Fatalf("unexpected retry wait limit: %+v", failure)
 			}
 		})
 	}
