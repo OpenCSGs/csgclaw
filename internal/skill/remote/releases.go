@@ -2,9 +2,11 @@ package remote
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -21,6 +23,60 @@ type SkillReleases struct {
 	DefaultBranch string         `json:"default_branch"`
 	LatestVersion string         `json:"latest_version"`
 	Versions      []SkillRelease `json:"versions"`
+}
+
+// SkillRevision is the market revision to use for update checks.
+// Branch is set when the default branch is ahead of the published release.
+type SkillRevision struct {
+	SkillRelease
+	Branch    string
+	UpdatedAt time.Time
+}
+
+func (r SkillReleases) UpdateTarget(ctx context.Context, baseURL, token, remotePath string) (SkillRevision, error) {
+	release, published := r.Latest()
+	target := SkillRevision{SkillRelease: release}
+	if r.DefaultBranch == "" {
+		return target, nil
+	}
+	remotePath, branch, err := NormalizeAgenticHubSkillRequest(remotePath, r.DefaultBranch)
+	if err != nil {
+		return target, err
+	}
+	parts := append([]string{"api", "v1", "skills"}, strings.Split(remotePath, "/")...)
+	endpoint, err := buildAgenticHubURL(baseURL, append(parts, "last_commit"), false, url.Values{"ref": {branch}})
+	if err != nil {
+		return target, err
+	}
+	var response struct {
+		Data struct {
+			ID          string    `json:"id"`
+			CommittedAt time.Time `json:"committer_date"`
+		} `json:"data"`
+	}
+	err = getAgenticHubJSONWithAccessToken(ctx, &http.Client{Timeout: agenticHubRequestTimeout}, endpoint, token, &response)
+	if errors.Is(err, errCatalogNotFound) && published {
+		return target, nil
+	}
+	if err != nil {
+		return target, err
+	}
+	head := response.Data
+	if !validSkillCommit(head.ID) {
+		return target, errors.New("invalid AgenticHub skill commit")
+	}
+	if !published || (head.ID != release.Commit && head.CommittedAt.After(release.CreatedAt)) {
+		return SkillRevision{SkillRelease: SkillRelease{Commit: head.ID}, Branch: branch, UpdatedAt: head.CommittedAt}, nil
+	}
+	return target, nil
+}
+
+func validSkillCommit(value string) bool {
+	if len(value) != 40 && len(value) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(value)
+	return err == nil && strings.Trim(value, "0") != ""
 }
 
 // ResolveSkillRelease uses the release commit when available, and preserves
@@ -67,6 +123,9 @@ func GetAgenticHubSkillReleases(ctx context.Context, baseURL, token, remotePath 
 }
 
 func (r SkillReleases) Latest() (SkillRelease, bool) {
+	if r.LatestVersion == "" {
+		return SkillRelease{}, false
+	}
 	for _, version := range r.Versions {
 		if version.Version == r.LatestVersion && version.Commit != "" {
 			return version, true

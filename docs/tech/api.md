@@ -212,27 +212,30 @@ The market catalog includes the latest published version when the Hub supplies i
 The Web UI checks every five minutes and offers a manual check in Settings > Skills.
 An unavailable source or failed check remains an error, rather than being represented as an up-to-date installation.
 External discoveries and custom local skills continue to be managed at their original source.
-Missing `SKILL.md` versions do not disable update checks: installation metadata is authoritative, followed by a published commit or immutable ref.
-For an installation without either version or resolvable commit, the original install digest is compared with the latest published package.
-An exact match identifies the installed release; different contents offer a reviewed replacement while keeping the current version explicitly unknown.
-Local edits alone do not trigger a remote update when the original install digest already matches the published package.
+When the default branch has a commit newer than the published release or there is no release, the scan uses the default branch's latest commit and reports its commit time in `updatedAt`.
+If the installation already records that commit, the scan does not need to download it.
+When version ordering does not determine an update and the commit differs, the scan compares the original installation digest with the market package.
+Local edits and remote timestamps alone do not trigger an update when the installed and market package digests match.
 
-`GET /api/v1/skills/{name}/update-check?preview=true` prepares a confirmation containing each installed version, the target published version and commit, release notes, affected same-source Agent copies, and added/modified/deleted files.
+`GET /api/v1/skills/{name}/update-check?preview=true` prepares a confirmation containing available version and release notes, the target commit, affected same-source Agent copies, and added, modified, or deleted files.
 File comparisons use actual local contents; binary and oversized files retain their change entry without a text preview.
+Default branch previews identify the source in `branch` and report the commit time in `updatedAt`.
 The confirmation includes a state token covering the reviewed installation records, files, and affected targets.
 Checking and previewing do not replace files.
 
-`POST /api/v1/skills:updates` accepts `{"items":[{"name":"example","version":"1.2.0","commit":"<published commit>","state":"<reviewed state>","strategy":"update"}]}`.
-The `update` strategy downloads the exact reviewed published commit and replaces the listed library and Agent copies without changing Agent enablement.
-The `keep-local` strategy leaves files untouched and persists an ignored release identifier; a later release is still eligible for notification.
-The dialog defaults to updating and lists every skill's current-to-target version transition before the user confirms.
-Confirmation stays disabled while the preview is loading or has failed, and opening the dialog does not apply an update.
-Changed files, changed origins, changed target membership, or a removed/rebound release invalidate the confirmation.
+`POST /api/v1/skills:updates` accepts `{"items":[{"name":"example","version":"1.2.0","commit":"<reviewed commit>","state":"<reviewed state>","strategy":"update"}]}`.
+Send an empty `version` to apply a reviewed default branch commit.
+The `update` strategy downloads the exact reviewed commit and replaces the listed library and Agent copies without changing Agent enablement.
+The `keep-local` strategy leaves files untouched and ignores the reviewed commit until another update is available.
+When all eligible copies already match the market revision, the dialog offers a read-only comparison.
+Confirmation requires a successful preview, and opening the dialog does not apply an update.
+Changed local files, origins, or target membership invalidate the confirmation.
+A moved default branch or a removed or rebound published release also invalidates the corresponding confirmation.
 Results identify every successful or failed target, so a partially completed batch is never presented as wholly successful.
 Downloads and archive validation complete before replacement, and failed replacement restores the previous directory.
 No local branches, merge workflow, or retained version history are created.
 Existing running tasks may have already loaded previous instructions; subsequent skill reads use the new files.
-Release visibility and any enterprise publication approval remain controlled by the Hub; this API does not introduce a separate client-side approval system.
+The default branch is available for update after the Hub grants access to its contents.
 
 ### Initial remote skill installation
 

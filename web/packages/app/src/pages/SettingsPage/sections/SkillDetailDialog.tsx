@@ -132,18 +132,24 @@ export function SkillDetailDialog({
                 </div>
               </DialogHeader>
               <DialogBody className={styles.body}>
-                {variant === "installed" && update?.latestVersion && onRequestUpdate ? (
+                {variant === "installed" && update?.commit && onRequestUpdate ? (
                   <section className={styles.updateNotice} aria-label={t("skillUpdatesAvailable")}>
                     <div className="flex flex-wrap items-center gap-3">
-                      <VersionLine current={update.localVersion} latest={update.latestVersion} t={t} />
+                      {update.branch ? (
+                        <span>{t("skillUpdatesBranch", { branch: update.branch })}</span>
+                      ) : (
+                        <VersionLine current={update.localVersion} latest={update.latestVersion} t={t} />
+                      )}
                       <Button variant="primary" size="sm" onClick={() => onRequestUpdate(skill.name)}>
                         {t(update.available ? "iaSkillsUpdate" : "skillUpdatesReview")}
                       </Button>
                     </div>
-                    <details>
-                      <summary>{t("skillUpdatesReleaseNotes")}</summary>
-                      <p className={styles.updateNotes}>{update.changelog || t("skillUpdatesNoNotes")}</p>
-                    </details>
+                    {update.latestVersion ? (
+                      <details>
+                        <summary>{t("skillUpdatesReleaseNotes")}</summary>
+                        <p className={styles.updateNotes}>{update.changelog || t("skillUpdatesNoNotes")}</p>
+                      </details>
+                    ) : null}
                   </section>
                 ) : null}
                 {variant === "installed" && skill.discovery ? (

@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -35,6 +36,10 @@ type skillUpdateFixture struct {
 	archiveRequests []string
 	broken          bool
 	unversioned     bool
+	defaultBranch   string
+	branchCommit    string
+	branchTime      time.Time
+	branchContent   string
 }
 
 func newSkillUpdateFixture(t *testing.T) *skillUpdateFixture {
@@ -61,10 +66,16 @@ func newSkillUpdateFixture(t *testing.T) *skillUpdateFixture {
 			prefix := "/api/v1/skills/team/" + name
 			if r.URL.Path == prefix {
 				versions := []map[string]any{}
-				for _, v := range []string{"1.0.0", "1.1.0", "1.2.0"} {
-					versions = append(versions, map[string]any{"version": v, "commit": "commit-" + v, "changelog": "Changes for " + name + " " + v, "created_at": "2026-11-13T00:00:00Z"})
+				if f.latest != "" {
+					for _, v := range []string{"1.0.0", "1.1.0", "1.2.0"} {
+						versions = append(versions, map[string]any{"version": v, "commit": "commit-" + v, "changelog": "Changes for " + name + " " + v, "created_at": "2026-11-13T00:00:00Z"})
+					}
 				}
-				writeJSON(w, 200, map[string]any{"data": map[string]any{"latest_version": f.latest, "versions": versions}})
+				writeJSON(w, 200, map[string]any{"data": map[string]any{"latest_version": f.latest, "versions": versions, "default_branch": f.defaultBranch}})
+				return
+			}
+			if r.URL.Path == prefix+"/last_commit" && r.URL.Query().Get("ref") == f.defaultBranch && f.branchCommit != "" {
+				writeJSON(w, 200, map[string]any{"data": map[string]any{"id": f.branchCommit, "committer_date": f.branchTime}})
 				return
 			}
 			if strings.HasPrefix(r.URL.Path, prefix+"/download_archive/refs/") {
@@ -74,6 +85,9 @@ func newSkillUpdateFixture(t *testing.T) *skillUpdateFixture {
 					return
 				}
 				commit := strings.TrimPrefix(r.URL.Path, prefix+"/download_archive/refs/")
+				if commit == f.branchCommit && f.branchContent != "" {
+					commit = f.branchContent
+				}
 				w.Header().Set("Content-Type", "application/zip")
 				_, _ = w.Write(publishedSkillArchive(t, name, commit, f.unversioned))
 				return
@@ -344,6 +358,108 @@ func TestSkillUpdatesInitialInstallRecordsPublishedCommit(t *testing.T) {
 	records, err := installstate.Read(f.root)
 	if err != nil || records["writer"].Version != "1.1.0" || records["writer"].Commit != "commit-1.1.0" || records["writer"].RemotePath != "team/writer" {
 		t.Fatalf("installation: %+v %v", records, err)
+	}
+}
+
+func TestSkillUpdatesApplyUnpublishedDefaultBranch(t *testing.T) {
+	f := newSkillUpdateFixture(t)
+	first, next, identical := strings.Repeat("a", 40), strings.Repeat("b", 40), strings.Repeat("c", 40)
+	firstTime := time.Date(2026, 11, 14, 0, 0, 0, 0, time.UTC)
+	f.mu.Lock()
+	f.latest, f.defaultBranch, f.unversioned = "", "draft", true
+	f.branchCommit, f.branchTime = first, firstTime
+	f.mu.Unlock()
+
+	checked := f.request(t, "GET", "/api/v1/skills/writer/update-check", nil)
+	var update updates.Info
+	if err := json.Unmarshal(checked.Body.Bytes(), &update); checked.Code != http.StatusOK || err != nil || !update.Available {
+		t.Fatalf("versionless update was not found: %d %s (%v)", checked.Code, checked.Body.String(), err)
+	}
+	f.mu.Lock()
+	f.archiveRequests = nil
+	f.mu.Unlock()
+	plan := f.preview(t, "writer")
+	if plan.Branch != "draft" || plan.Commit != first || plan.LatestVersion != "" || !plan.UpdatedAt.Equal(firstTime) || len(plan.Targets) != 2 {
+		t.Fatalf("wrong branch preview: %+v", plan)
+	}
+	for _, target := range plan.Targets {
+		if !slices.ContainsFunc(target.Changes, func(change local.FileChange) bool {
+			return change.Path == "SKILL.md" && change.Kind == "modified" && strings.Contains(change.After, first)
+		}) {
+			t.Fatalf("missing SKILL.md diff for %s: %+v", target.ID, target.Changes)
+		}
+	}
+	f.mu.Lock()
+	requests := append([]string(nil), f.archiveRequests...)
+	f.mu.Unlock()
+	if len(requests) != 1 || !strings.HasSuffix(requests[0], "/refs/"+first) {
+		t.Fatalf("preview did not reuse the pinned archive: %v", requests)
+	}
+
+	kept := f.apply(t, decision(plan, "keep-local"))
+	if len(kept) != 1 || kept[0].Status != "kept" {
+		t.Fatalf("could not ignore the branch update: %+v", kept)
+	}
+	plan = f.preview(t, "writer")
+	if plan.Available || !plan.Skipped {
+		t.Fatal("the ignored branch commit was suggested again")
+	}
+
+	f.mu.Lock()
+	f.branchCommit, f.branchTime = next, firstTime.Add(time.Hour)
+	f.mu.Unlock()
+	stale := f.apply(t, decision(plan, "update"))
+	if len(stale) != 1 || stale[0].Error != "skill_release_changed" {
+		t.Fatalf("moved branch accepted an old confirmation: %+v", stale)
+	}
+	for _, root := range []string{f.root, f.agentRoot} {
+		data, err := os.ReadFile(filepath.Join(root, "writer", "SKILL.md"))
+		if err != nil || !strings.Contains(string(data), "# Local notes") {
+			t.Fatalf("preview or rejected apply modified %s: %s (%v)", root, data, err)
+		}
+	}
+	plan = f.preview(t, "writer")
+	if !plan.Available || plan.Skipped || plan.Commit != next {
+		t.Fatalf("later commit not offered: %+v", plan)
+	}
+	results := f.apply(t, decision(plan, "update"))
+	if len(results) != 2 || results[0].Status != "updated" || results[1].Status != "updated" {
+		t.Fatalf("versionless branch update was not applied: %+v", results)
+	}
+	for _, root := range []string{f.root, f.agentRoot} {
+		records, err := installstate.Read(root)
+		if err != nil || records["writer"].Commit != next || records["writer"].Version != "" {
+			t.Fatalf("wrong installation record: %+v (%v)", records["writer"], err)
+		}
+	}
+	after := f.preview(t, "writer")
+	if after.Available || len(after.Targets[0].Changes) != 0 || len(after.Targets[1].Changes) != 0 {
+		t.Fatalf("installed branch should be current: %+v", after)
+	}
+
+	f.mu.Lock()
+	f.branchCommit, f.branchTime, f.branchContent = identical, firstTime.Add(2*time.Hour), next
+	f.mu.Unlock()
+	if f.preview(t, "writer").Available {
+		t.Fatal("a newer commit and timestamp with identical files suggested an update")
+	}
+}
+
+func TestSkillUpdatesDefaultBranchCanAdvanceBeyondPublishedVersion(t *testing.T) {
+	f := newSkillUpdateFixture(t)
+	f.mu.Lock()
+	f.defaultBranch, f.branchCommit = "main", strings.Repeat("d", 40)
+	f.branchTime = time.Date(2026, 11, 12, 0, 0, 0, 0, time.UTC)
+	f.mu.Unlock()
+	if plan := f.preview(t, "writer"); plan.Branch != "" || plan.LatestVersion != "1.1.0" {
+		t.Fatalf("older branch overrode published release: %+v", plan)
+	}
+	f.mu.Lock()
+	f.branchTime = f.branchTime.Add(48 * time.Hour)
+	f.mu.Unlock()
+	plan := f.preview(t, "writer")
+	if plan.Branch != "main" || plan.LatestVersion != "" || !plan.Available {
+		t.Fatalf("new branch content was hidden by unchanged published version: %+v", plan)
 	}
 }
 

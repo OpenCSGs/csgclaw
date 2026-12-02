@@ -53,11 +53,17 @@ export function SkillUpdateDialog({
     refetchOnWindowFocus: false,
   });
   const items = preview.data ?? [];
+  const currentItems = new Set(items.filter(matchesMarketRevision));
+  const updateItems = items.filter((item) => !currentItems.has(item));
   const ready =
-    items.length === names.length && items.every((item) => item.commit && item.state && item.targets.length > 0);
+    items.length === names.length &&
+    updateItems.length > 0 &&
+    updateItems.every((item) => item.commit && item.state && item.targets.length > 0);
+  const readOnly = preview.isSuccess && !ready;
   const completed = results.length > 0 && results.every((result) => result.status !== "failed");
   const reinstall =
-    ready && items.every((item) => item.targets.every((target) => sameVersion(target.version, item.latestVersion)));
+    ready &&
+    updateItems.every((item) => item.targets.every((target) => sameVersion(target.version, item.latestVersion)));
   const anyUpdated = results.some((result) => result.status === "updated");
   const error = failure || (preview.error ? t(skillUpdateErrorKey((preview.error as { code?: string }).code)) : "");
 
@@ -77,7 +83,7 @@ export function SkillUpdateDialog({
     setBusy(true);
     setFailure("");
     try {
-      const response = await applySkillUpdates(items, strategy);
+      const response = await applySkillUpdates(updateItems, strategy);
       setResults(response.results);
       if (response.results.length === 0) setFailure(t("skillUpdatesFailed"));
       await Promise.all([
@@ -120,9 +126,15 @@ export function SkillUpdateDialog({
         <DialogHeader>
           <div>
             <DialogTitle>
-              {t(reinstall ? "skillUpdatesReinstallTitle" : "skillUpdatesConfirmTitle", { count: names.length })}
+              {ready
+                ? t(reinstall ? "skillUpdatesReinstallTitle" : "skillUpdatesConfirmTitle", {
+                    count: updateItems.length,
+                  })
+                : t("skillUpdatesPreviewTitle")}
             </DialogTitle>
-            <DialogDescription>{t("skillUpdatesNoOverwrite")}</DialogDescription>
+            <DialogDescription>
+              {t(ready ? "skillUpdatesNoOverwrite" : "skillUpdatesPreviewDescription")}
+            </DialogDescription>
           </div>
           <DialogCloseButton label={t("close")} disabled={busy} size="sm" variant="tertiaryGray" />
         </DialogHeader>
@@ -138,24 +150,48 @@ export function SkillUpdateDialog({
                   t={t}
                 />
               </div>
-              <p className={styles.hint}>{t("skillUpdatesImpact", { count: item.targets.length })}</p>
-              {!reinstall && item.publishedAt && !item.publishedAt.startsWith("0001-") ? (
+              {item.branch ? <p className={styles.hint}>{t("skillUpdatesBranch", { branch: item.branch })}</p> : null}
+              {item.updatedAt ? (
+                <p className={styles.hint}>
+                  {t("skillUpdatesUpdatedAt", {
+                    date: new Date(item.updatedAt).toLocaleString(locale === "zh" ? "zh-CN" : "en-US", {
+                      dateStyle: "medium",
+                      timeStyle: "short",
+                    }),
+                  })}
+                </p>
+              ) : null}
+              {currentItems.has(item) ? (
+                <p className={styles.hint} role="status">
+                  {t("skillUpdatesCurrent")}
+                </p>
+              ) : null}
+              {ready && !currentItems.has(item) ? (
+                <p className={styles.hint}>{t("skillUpdatesImpact", { count: item.targets.length })}</p>
+              ) : null}
+              {item.commit && !reinstall && item.publishedAt && !item.publishedAt.startsWith("0001-") ? (
                 <p className={styles.hint}>
                   {t("skillUpdatesPublished", {
                     date: new Date(item.publishedAt).toLocaleDateString(locale === "zh" ? "zh-CN" : "en-US"),
                   })}
                 </p>
               ) : null}
-              {!reinstall ? (
+              {item.latestVersion && !reinstall && !currentItems.has(item) ? (
                 <details>
                   <summary>{t("skillUpdatesReleaseNotes")}</summary>
                   <p className={styles.changelog}>{item.changelog || t("skillUpdatesNoNotes")}</p>
                 </details>
               ) : null}
-              {item.targets.map((target) => (
-                <TargetPreview key={target.id} target={target} latest={item.latestVersion} t={t} />
-              ))}
-              {!item.commit ? <InlineError>{t("skillUpdatesNoRelease")}</InlineError> : null}
+              {item.commit
+                ? item.targets.map((target) => (
+                    <TargetPreview key={target.id} target={target} latest={item.latestVersion} t={t} />
+                  ))
+                : null}
+              {!item.commit ? (
+                <p className={styles.hint} role="status">
+                  {t("skillUpdatesNoTarget")}
+                </p>
+              ) : null}
               {item.commit && item.targets.length === 0 ? (
                 <p className={styles.hint}>{t("skillUpdatesNewerCopies")}</p>
               ) : null}
@@ -226,7 +262,7 @@ export function SkillUpdateDialog({
         </DialogBody>
         <DialogFooter className={styles.footer}>
           <Button variant="secondaryGray" size="sm" disabled={busy} onClick={close}>
-            {t(completed ? "close" : "cancel")}
+            {t(completed || readOnly ? "close" : "cancel")}
           </Button>
           {(error || results.some((result) => result.status === "failed")) && !busy ? (
             <Button size="sm" variant="secondaryGray" onClick={() => void refresh()}>
@@ -234,12 +270,12 @@ export function SkillUpdateDialog({
               {t("skillUpdatesCheckAgain")}
             </Button>
           ) : null}
-          {!completed ? (
+          {!completed && ready && !preview.isError ? (
             <Button
               variant="primary"
               size="sm"
               loading={busy}
-              disabled={!ready || preview.isFetching || preview.isError || results.length > 0}
+              disabled={preview.isFetching || results.length > 0}
               onClick={() => void apply()}
             >
               {t(
@@ -261,10 +297,10 @@ export function VersionLine({ current, latest, t }: { current?: string; latest?:
   return (
     <span className={styles.versions}>
       <span>{skillVersionLabel(current) || t("iaSkillsUnversioned")}</span>
-      {!sameVersion(current, latest) ? (
+      {latest && !sameVersion(current, latest) ? (
         <>
           <ArrowRight size={14} aria-hidden="true" />
-          <strong>{skillVersionLabel(latest) || t("iaSkillsUnversioned")}</strong>
+          <strong>{skillVersionLabel(latest)}</strong>
         </>
       ) : null}
     </span>
@@ -273,6 +309,16 @@ export function VersionLine({ current, latest, t }: { current?: string; latest?:
 
 function sameVersion(current?: string, latest?: string) {
   return Boolean(current && latest && current.replace(/^v/, "") === latest.replace(/^v/, ""));
+}
+
+function matchesMarketRevision(item: SkillUpdateInfo) {
+  return (
+    Boolean(item.commit) &&
+    item.targets.length > 0 &&
+    item.targets.every(
+      (target) => !target.changes?.length && (item.branch || sameVersion(target.version, item.latestVersion)),
+    )
+  );
 }
 
 function TargetPreview({ target, latest, t }: { target: SkillUpdateTarget; latest: string; t: TranslateFn }) {

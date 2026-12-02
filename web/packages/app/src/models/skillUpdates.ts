@@ -23,9 +23,11 @@ export type SkillUpdateInfo = {
   commit: string;
   changelog?: string;
   publishedAt: string;
+  updatedAt?: string;
   checkedAt: string;
   sourceUrl: string;
   remotePath: string;
+  branch?: string;
   targets: SkillUpdateTarget[];
   state: string;
   error?: string;

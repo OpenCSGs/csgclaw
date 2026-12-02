@@ -1,4 +1,4 @@
-// Package updates checks published skill releases and applies explicitly reviewed replacements.
+// Package updates checks market skill revisions and applies explicitly reviewed replacements.
 package updates
 
 import (
@@ -41,13 +41,15 @@ type Info struct {
 	Commit        string    `json:"commit"`
 	Changelog     string    `json:"changelog,omitempty"`
 	PublishedAt   time.Time `json:"publishedAt"`
+	UpdatedAt     time.Time `json:"updatedAt,omitzero"`
 	CheckedAt     time.Time `json:"checkedAt"`
 	SourceURL     string    `json:"sourceUrl"`
 	Targets       []Target  `json:"targets"`
 	State         string    `json:"state"`
 	Error         string    `json:"error,omitempty"`
 	RemotePath    string    `json:"remotePath"`
-	// Retain every installation for confirmation checks and applying a pinned release.
+	Branch        string    `json:"branch,omitempty"`
+	// Retain every installation for confirmation checks and applying a pinned revision.
 	allTargets []Target
 }
 
@@ -124,11 +126,12 @@ func Check(ctx context.Context, conn Connection, name string, targets []Target, 
 	if err != nil {
 		return info, err
 	}
-	release, ok := releases.Latest()
-	if !ok {
-		return info, nil
+	release, err := releases.UpdateTarget(ctx, conn.API, conn.Token, path)
+	if err != nil || release.Commit == "" {
+		return info, err
 	}
 	info.LatestVersion, info.Commit, info.Changelog, info.PublishedAt = release.Version, release.Commit, release.Changelog, release.CreatedAt
+	info.Branch, info.UpdatedAt = release.Branch, release.UpdatedAt
 	info.Skipped = targets[0].Record.SkippedVersion == release.Version+"@"+release.Commit
 	var archive []byte
 	loadArchive := func() ([]byte, error) {
@@ -162,18 +165,21 @@ func Check(ctx context.Context, conn Connection, name string, targets []Target, 
 				}
 			}
 		}
-		if target.Version != "" {
-			if Newer(release.Version, target.Version) {
-				info.Available = true
-			}
+		if Newer(release.Version, target.Version) {
+			info.Available = true
+			continue
+		}
+		if Newer(target.Version, release.Version) {
 			continue
 		}
 		if info.Skipped && !preview {
 			continue
 		}
-		// A missing version is not evidence that the installation is current.
-		// Compare the original install digest so local edits alone do not invent
-		// upstream updates. Resolve exact matches without writing local metadata.
+		if target.Record.Commit == release.Commit || target.Record.Ref == release.Commit {
+			continue
+		}
+		// A new commit or a missing version can still contain identical files.
+		// Use the original install digest so local edits alone do not trigger an update.
 		if latestDigest == "" {
 			data, err := loadArchive()
 			if err != nil {
@@ -192,9 +198,9 @@ func Check(ctx context.Context, conn Connection, name string, targets []Target, 
 				return info, err
 			}
 		}
-		if baseline == latestDigest {
+		if baseline == latestDigest && target.Version == "" {
 			target.Version = release.Version
-		} else {
+		} else if baseline != latestDigest {
 			info.Available = true
 		}
 	}
@@ -213,21 +219,29 @@ func Check(ctx context.Context, conn Connection, name string, targets []Target, 
 		if err != nil {
 			return info, err
 		}
-		for i := range info.Targets {
-			info.Targets[i].Changes, err = local.PreviewArchive(info.Targets[i].Root, name, remote.AgenticHubSkillArchiveName(path), archive)
-			if err != nil {
-				return info, err
-			}
-			_, state, err := installstate.Snapshot(info.Targets[i].Root, name)
-			if err != nil {
-				return info, err
-			}
-			if state != info.Targets[i].State {
-				return info, installstate.ErrInstallationChanged
-			}
-		}
+		return info, previewTargets(info, archive)
 	}
 	return info, nil
+}
+
+func previewTargets(info Info, archive []byte) error {
+	filename := remote.AgenticHubSkillArchiveName(info.RemotePath)
+	for i := range info.Targets {
+		target := &info.Targets[i]
+		changes, err := local.PreviewArchive(target.Root, info.Name, filename, archive)
+		if err != nil {
+			return err
+		}
+		_, state, err := installstate.Snapshot(target.Root, info.Name)
+		if err != nil {
+			return err
+		}
+		if state != target.State {
+			return installstate.ErrInstallationChanged
+		}
+		target.Changes = changes
+	}
+	return nil
 }
 
 func Newer(latest, current string) bool {
@@ -246,7 +260,7 @@ func stateOf(targets []Target) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// Apply never follows the latest pointer after confirmation. Each target is
+// Apply uses the reviewed commit after confirmation. Each target is
 // compared again under its installation lock, and partial results stay explicit.
 func Apply(ctx context.Context, conn Connection, decision Decision, info Info, withTarget func(Target, func() error) error) ([]Result, error) {
 	if decision.State == "" || decision.State != info.State {
@@ -255,32 +269,37 @@ func Apply(ctx context.Context, conn Connection, decision Decision, info Info, w
 	if decision.Strategy != "update" && decision.Strategy != "keep-local" {
 		return nil, fmt.Errorf("invalid skill update strategy")
 	}
-	releases, err := remote.GetAgenticHubSkillReleases(ctx, conn.API, conn.Token, info.RemotePath)
-	if err != nil {
-		return nil, err
-	}
-	release, err := releases.Find(decision.Version, decision.Commit)
-	if err != nil {
-		return nil, err
+	if decision.Version == "" {
+		if info.Branch == "" || decision.Commit != info.Commit {
+			return nil, errors.New("skill_release_changed")
+		}
+	} else {
+		releases, err := remote.GetAgenticHubSkillReleases(ctx, conn.API, conn.Token, info.RemotePath)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := releases.Find(decision.Version, decision.Commit); err != nil {
+			return nil, err
+		}
 	}
 	if decision.Strategy == "keep-local" {
 		target := info.allTargets[0]
 		record := target.Record
-		record.SkippedVersion = release.Version + "@" + release.Commit
-		err = installstate.UpdateChecked(target.Root, info.Name, &record, target.State, nil)
+		record.SkippedVersion = decision.Version + "@" + decision.Commit
+		err := installstate.UpdateChecked(target.Root, info.Name, &record, target.State, nil)
 		if err != nil {
 			return nil, err
 		}
 		return []Result{{Name: info.Name, TargetID: target.ID, TargetName: target.Name, Status: "kept"}}, nil
 	}
-	archive, err := remote.FetchAgenticHubSkillArchive(ctx, conn.API, conn.Token, info.RemotePath, release.Commit)
+	archive, err := remote.FetchAgenticHubSkillArchive(ctx, conn.API, conn.Token, info.RemotePath, decision.Commit)
 	if err != nil {
 		return nil, err
 	}
 	results := make([]Result, 0, len(info.Targets))
 	for _, target := range info.allTargets {
 		// Recheck against the confirmed release, even if the Hub's latest pointer moved.
-		if Newer(target.Version, release.Version) {
+		if Newer(target.Version, decision.Version) {
 			continue
 		}
 		result := Result{Name: info.Name, TargetID: target.ID, TargetName: target.Name, Status: "updated"}
@@ -289,7 +308,7 @@ func Apply(ctx context.Context, conn Connection, decision Decision, info Info, w
 				return err
 			}
 			record := target.Record
-			record.Version, record.Commit, record.Ref, record.RemotePath, record.SkippedVersion = release.Version, release.Commit, release.Commit, info.RemotePath, ""
+			record.Version, record.Commit, record.Ref, record.RemotePath, record.SkippedVersion = decision.Version, decision.Commit, decision.Commit, info.RemotePath, ""
 			_, err := local.InstallArchiveWithOptions(target.Root, remote.AgenticHubSkillArchiveName(info.RemotePath), archive, local.InstallArchiveOptions{Replace: true, Origin: record, ExpectedState: target.State, ExpectedName: info.Name})
 			return err
 		})
