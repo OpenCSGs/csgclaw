@@ -3,6 +3,7 @@ package cloud
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 
 	"csgclaw/cli/command"
 	agent "csgclaw/internal/agentengine/agents"
+	"csgclaw/internal/apiclient"
 	"csgclaw/internal/participant"
 	"csgclaw/internal/relay"
 )
@@ -18,20 +20,32 @@ type cmd struct{}
 
 func NewCmd() command.Command { return cmd{} }
 func (cmd) Name() string      { return "cloud" }
-func (cmd) Summary() string   { return "Discover, add, remove or clone cloud agents." }
+func (cmd) Summary() string   { return "Discover and manage cloud agents." }
 
 func (c cmd) Run(ctx context.Context, run *command.Context, args []string, globals command.GlobalOptions) error {
 	if len(args) == 0 || command.IsHelpArg(args[0]) {
 		run.UsageCommandGroup(c, run.Program+" cloud <subcommand> [flags]", []string{
 			"list [--scope public|mine|added|all]   List cloud agents",
 			"get --id ID --connection-id ID       Inspect a cloud agent",
-			"add --id ID --connection-id ID       Add to My Agents",
+			"profile --id ID --connection-id ID  Read the running cloud agent's profile and instructions",
+			"resources --id ID --connection-id ID --type TYPE  List cloud skills, connectors, or knowledge bases",
+			"recall --id ID --connection-id ID    Add the cloud agent to My Agents (alias: add)",
 			"remove --id ID --connection-id ID    Remove from My Agents",
+			"template --id ID --connection-id ID  Check whether the source template is accessible",
 			"clone --id ID --connection-id ID --name NAME   Create locally from its source template",
+			"publication --agent ID              Check a local agent's Relay publication status",
+			"publish --agent ID                  Publish a local agent to the public Relay directory",
+			"unpublish --agent ID                Withdraw a local agent's Relay publication after confirmation",
 		})
 		return flag.ErrHelp
 	}
 	action := args[0]
+	switch action {
+	case "publication", "publish", "unpublish":
+		return c.runPublication(ctx, run, action, args[1:], globals)
+	case "profile", "resources":
+		return c.runCloudRead(ctx, run, action, args[1:], globals)
+	}
 	fs := run.NewFlagSet("cloud "+action, run.Program+" cloud "+action+" [flags]", c.Summary())
 	id := fs.String("id", "", "cloud agent ID")
 	connection := fs.String("connection-id", "", "cloud connection ID from cloud list")
@@ -95,15 +109,15 @@ func (c cmd) Run(ctx context.Context, run *command.Context, args []string, globa
 			}
 		}
 		return command.WriteJSON(run.Stdout, items)
-	case "add", "remove":
-		body := map[string]any{"agent_id": *id, "connection_id": *connection, "added": action == "add"}
+	case "recall", "add", "remove":
+		body := map[string]any{"agent_id": *id, "connection_id": *connection, "added": action != "remove"}
 		var result json.RawMessage
 		if err := client.DoJSON(ctx, http.MethodPut, favorites, body, &result); err != nil {
 			return err
 		}
 		return command.WriteJSON(run.Stdout, result)
-	case "clone":
-		if *name == "" {
+	case "template", "clone":
+		if action == "clone" && *name == "" {
 			return fmt.Errorf("cloud clone requires --name")
 		}
 		var result struct {
@@ -126,6 +140,21 @@ func (c cmd) Run(ctx context.Context, run *command.Context, args []string, globa
 			if len(entries.Data) == 1 {
 				templateID = entries.Data[0].TemplateRepoPath
 			}
+		}
+		if templateID != "" {
+			if _, err := client.GetHubTemplate(ctx, templateID); err != nil {
+				var apiErr *apiclient.APIError
+				if !errors.As(err, &apiErr) || (apiErr.Status != http.StatusForbidden && apiErr.Status != http.StatusNotFound) {
+					return err
+				}
+				templateID = ""
+			}
+		}
+		if action == "template" {
+			return command.WriteJSON(run.Stdout, struct {
+				Available bool   `json:"available"`
+				RepoPath  string `json:"repo_path,omitempty"`
+			}{Available: templateID != "", RepoPath: templateID})
 		}
 		if templateID == "" {
 			return fmt.Errorf("cloud agent has no accessible source template")

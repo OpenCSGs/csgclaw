@@ -110,7 +110,7 @@ func (c cmd) runGet(ctx context.Context, run *command.Context, args []string, gl
 		return fmt.Errorf("template get requires exactly one template id")
 	}
 
-	item, err := getTemplate(ctx, run.APIClient(globals), rest[0])
+	item, err := run.APIClient(globals).GetHubTemplate(ctx, rest[0])
 	if err != nil {
 		return err
 	}
@@ -166,15 +166,6 @@ func (c cmd) runPublish(ctx context.Context, run *command.Context, action string
 		return err
 	}
 	return renderTemplate(globals.Output, run.Stdout, item)
-}
-
-func getTemplate(ctx context.Context, client *apiclient.Client, id string) (apitypes.HubTemplate, error) {
-	var item apitypes.HubTemplate
-	encodedID := url.PathEscape(url.PathEscape(strings.TrimSpace(id)))
-	if err := client.GetJSON(ctx, "/api/v1/hub/templates/"+encodedID, &item); err != nil {
-		return apitypes.HubTemplate{}, err
-	}
-	return item, nil
 }
 
 func publishTemplate(ctx context.Context, client *apiclient.Client, req apitypes.CreateHubTemplateRequest) (apitypes.HubTemplate, error) {
@@ -244,7 +235,7 @@ func (c cmd) runDelete(ctx context.Context, run *command.Context, args []string,
 	}
 	client := run.APIClient(globals)
 	if confirmation.Requested() {
-		item, err := getTemplate(ctx, client, *id)
+		item, err := client.GetHubTemplate(ctx, *id)
 		if err != nil {
 			return err
 		}

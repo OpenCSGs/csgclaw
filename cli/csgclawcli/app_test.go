@@ -95,7 +95,7 @@ func TestExecuteExposesOnlyLiteCommands(t *testing.T) {
 		"Available Commands:",
 		"participant     Manage channel participants.",
 		"agent           Manage agents.",
-		"cloud           Discover, add, remove or clone cloud agents.",
+		"cloud           Discover and manage cloud agents.",
 		"pt              Manage channel participants.",
 		"template        Discover agent templates.",
 		"room            Manage conversations and collaboration spaces",
