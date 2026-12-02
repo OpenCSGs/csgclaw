@@ -163,10 +163,17 @@ func progressToolDetails(tool agentengine.ToolActivity, previous *activity.Progr
 	if previous == nil || payload["commandActions"] != nil {
 		value.Actions = actions
 	}
+	if len(value.Actions) == 1 && (value.Actions[0] == "read" || value.Actions[0] == "edit") {
+		if path, known := progressFileTarget(payload, rawInput); known {
+			value.TargetPath = diagnostics.ProtectText(path)
+		}
+	} else {
+		value.TargetPath = ""
+	}
 	if truncated, _ := payload["preview_truncated"].(bool); truncated {
 		value.Truncated = true
 	}
-	for _, s := range []*string{&value.Input, &value.Output, &value.Command, &value.Cwd, &value.Summary} {
+	for _, s := range []*string{&value.Input, &value.Output, &value.Command, &value.Cwd, &value.Summary, &value.TargetPath} {
 		if len(*s) > 64<<10 {
 			n := 64 << 10
 			for n > 0 && !utf8.ValidString((*s)[:n]) {
@@ -177,6 +184,27 @@ func progressToolDetails(tool agentengine.ToolActivity, previous *activity.Progr
 		}
 	}
 	return &value
+}
+
+func progressFileTarget(payload, rawInput map[string]any) (string, bool) {
+	for _, key := range []string{"commandActions", "changes", "locations"} {
+		if items, ok := payload[key].([]any); ok && len(items) > 0 {
+			if len(items) != 1 {
+				return "", true
+			}
+			item, _ := items[0].(map[string]any)
+			if path := progressToolText(item, "path"); path != "" {
+				return path, true
+			}
+		}
+	}
+	arguments, _ := payload["arguments"].(map[string]any)
+	for _, fields := range []map[string]any{rawInput, arguments, payload} {
+		if path := progressToolText(fields, "path", "filePath", "file_path", "file"); path != "" {
+			return path, true
+		}
+	}
+	return "", false
 }
 
 func progressDetailJSON(value any) string {

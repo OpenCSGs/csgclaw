@@ -28,6 +28,7 @@ export type AgentActivityTool = {
   phase?: string;
   progress_summary?: string;
   status: string;
+  target_path?: string;
   title: string;
   tool_call_id?: string;
 };
@@ -521,6 +522,7 @@ function parseTool(value: unknown): AgentActivityTool | undefined {
     phase: stringValue(value.phase),
     progress_summary: stringValue(value.progress_summary),
     status: stringValue(value.status, "running"),
+    target_path: stringValue(value.target_path),
     title: stringValue(value.title, "Run tool"),
     tool_call_id: stringValue(value.tool_call_id, value.toolCallId),
   };

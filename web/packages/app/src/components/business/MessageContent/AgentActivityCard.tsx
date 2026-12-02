@@ -107,6 +107,7 @@ function ToolActivityCard({ activity, t }: { activity: AgentActivityPayload; t: 
         actions: tool.kind ? [isExecutionToolKind(tool.kind) ? "execute" : tool.kind] : [],
         status: tool.status,
         summary: tool.progress_summary,
+        target_path: tool.target_path,
         command: tool.command,
         cwd: tool.cwd,
         input: tool.input_summary || activity.content.body,

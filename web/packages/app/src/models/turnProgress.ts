@@ -4,6 +4,7 @@ export type ProgressTool = {
   details_version?: number;
   name: string;
   summary?: string;
+  target_path?: string;
   actions: string[];
   status: string;
   input?: string;
@@ -167,6 +168,12 @@ export function toolRowSummary(tool: ProgressTool, t?: TranslateFn): string {
   const action = progressToolAction(tool);
   if (action === "execute") return "";
 
+  if (typeof tool.target_path === "string" && tool.target_path) {
+    const path = tool.target_path;
+    const tail = path.match(/([/\\])[^/\\]+[/\\][^/\\]+$/)?.[0];
+    return tail && tail.length < path.length ? `…${tail}` : path;
+  }
+
   let target = tool.summary || "";
   if (!target && tool.input) {
     try {
@@ -234,6 +241,7 @@ export function expandProgressMessage(message: IMMessage): IMMessage[] {
               kind: progressToolAction(tool),
               title: tool.name,
               progress_summary: toolRowSummary(tool),
+              target_path: tool.target_path,
               status: tool.status,
               command: tool.command,
               cwd: tool.cwd,
