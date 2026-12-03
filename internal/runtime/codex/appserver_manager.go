@@ -2945,7 +2945,7 @@ func appServerThreadConfig(spec SessionSpec) map[string]any {
 }
 
 func openCSGAuto(profile agentruntime.Profile, modelID string) bool {
-	return profile.OpenCSGGateway && modelID == "auto"
+	return profile.OpenCSGGateway && (modelID == modelprovider.OpenCSGAutoModel || modelprovider.OpenCSGAutoProfileForModel(modelID) != "")
 }
 
 func (w *appServerTurnWaiter) captureDiagnosticNotification(turnID string, value any) {

@@ -120,8 +120,12 @@ func TestNativeOpenCSGAutoSearchAcrossModelSwitchAndResume(t *testing.T) {
 	rt = newRuntime()
 	run("cold-resume", "auto", true, false)
 	run("switch-to-fixed", profile.ModelID, true, true)
+	run("switch-to-quality", "auto:quality", true, false)
+	run("switch-back-to-fixed", profile.ModelID, true, true)
 	run("override-to-auto", "auto", false, false)
 	run("restore-default", profile.ModelID, false, true)
+	run("override-to-economy", "auto:economy", false, false)
+	run("restore-default-again", profile.ModelID, false, true)
 }
 
 func TestNativeSupportedReasoningAndSearchAcrossColdResume(t *testing.T) {
