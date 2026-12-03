@@ -19,7 +19,7 @@ async function zipResponse(metadata: unknown, name = "csgclaw-turn-abc-diagnosti
 
 describe("diagnostic ZIP download", () => {
   it("downloads binary ZIP and reads only its small status metadata", async () => {
-    const response = await zipResponse({ schema_version: 1, turn_id: "turn-csgclaw-abc", complete: false });
+    const response = await zipResponse({ schema_version: 2, turn_id: "turn-csgclaw-abc", complete: false });
     const text = vi.spyOn(response, "text");
     const fetch = vi.fn().mockResolvedValue(response);
     vi.stubGlobal("fetch", fetch);
@@ -62,8 +62,8 @@ describe("diagnostic ZIP download", () => {
 
   it.each([
     null,
-    { schema_version: 1, turn_id: "turn-csgclaw-abc", complete: "false" },
-    { schema_version: 2, turn_id: "turn-csgclaw-abc", complete: false },
+    { schema_version: 2, turn_id: "turn-csgclaw-abc", complete: "false" },
+    { schema_version: 1, turn_id: "turn-csgclaw-abc", complete: false },
   ])("rejects invalid archive status metadata: %j", async (metadata) => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(await zipResponse(metadata)));
     await expect(fetchDiagnosticArchive("room", "id")).rejects.toThrow("Invalid diagnostic archive metadata");
@@ -75,14 +75,14 @@ describe("diagnostic ZIP download", () => {
       vi
         .fn()
         .mockResolvedValue(
-          await zipResponse({ schema_version: 1, turn_id: "turn-csgclaw-abc", complete: true }, "wrong.json"),
+          await zipResponse({ schema_version: 2, turn_id: "turn-csgclaw-abc", complete: true }, "wrong.json"),
         ),
     );
     await expect(fetchDiagnosticArchive("room", "id")).rejects.toThrow("Diagnostic archive entry missing");
   });
 
   it("does not finish a cancelled export", async () => {
-    const response = await zipResponse({ schema_version: 1, turn_id: "turn-csgclaw-abc", complete: true });
+    const response = await zipResponse({ schema_version: 2, turn_id: "turn-csgclaw-abc", complete: true });
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response));
     const controller = new AbortController();
     controller.abort();

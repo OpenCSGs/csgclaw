@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -78,9 +79,10 @@ func (h *Handler) writeDiagnosticBundle(out io.Writer, r *http.Request, selected
 	capturedAt := time.Now().UTC()
 	windows := make([]diagnostics.LogWindow, 0, len(turns))
 	logs := diagnostics.CurrentLogs()
-	stream := &bundleStream{out: out}
+	stream := &bundleStream{out: out, encoder: newDiagnosticEncoder()}
 	stream.raw("{\n")
-	stream.field("schema_version", 1, true)
+	stream.field("schema_version", diagnosticBundleSchemaVersion, true)
+	stream.field("value_references", diagnosticValueReferences, true)
 	stream.field("turn_id", selected.TurnID, true)
 	stream.field("collected_at", capturedAt, true)
 	current := diagnostics.Environment()
@@ -95,15 +97,16 @@ func (h *Handler) writeDiagnosticBundle(out io.Writer, r *http.Request, selected
 	current["browser"] = map[string]string{"user_agent": r.UserAgent(), "timezone": boundedDiagnosticQuery(r.URL.Query().Get("timezone"), 128)}
 	stream.field("current_environment", current, true)
 	videos := h.diagnosticVideos(room)
-	stream.raw("  \"turns\": [")
+	stream.raw("\"turns\": [")
 	for index, record := range turns {
 		if index > 0 {
 			stream.raw(",")
 		}
-		stream.raw("\n    {\n")
+		stream.raw("\n{\n")
+		turnPath := "/turns/" + strconv.Itoa(index)
 		h.enrichDiagnosticTools(&record)
 		enrichVideoDiagnostic(&record, videos[record.TurnID], true)
-		stream.namedValue("diagnostic", record, "      ", true)
+		stream.namedValue("diagnostic", record, turnPath, true)
 		if record.Status == "running" || record.Status == "queued" {
 			issues = append(issues, bundleIssue{record.TurnID, "execution", "execution_in_progress"})
 		}
@@ -118,7 +121,7 @@ func (h *Handler) writeDiagnosticBundle(out io.Writer, r *http.Request, selected
 			end = capturedAt
 		}
 		windows = append(windows, diagnostics.LogWindow{Start: record.StartedAt.Add(-time.Minute), End: minTime(end.Add(time.Minute), capturedAt)})
-		stream.raw("      \"context\": [")
+		stream.raw("\"context\": [")
 		entries := 0
 		runtimePaths := map[string]bool{}
 		sections := map[string]int{}
@@ -153,7 +156,7 @@ func (h *Handler) writeDiagnosticBundle(out io.Writer, r *http.Request, selected
 				stream.raw(",")
 			}
 			stream.raw("\n")
-			stream.value(entry, "        ")
+			stream.value(entry, turnPath+"/context/"+strconv.Itoa(entries))
 			entries++
 			if entry.Kind == "collection.issue" {
 				var detail struct {
@@ -174,7 +177,7 @@ func (h *Handler) writeDiagnosticBundle(out io.Writer, r *http.Request, selected
 		if record.RuntimeStartMS != nil && sections["model.runtime_request"] == 0 && evidence.ingressFailures == 0 {
 			issues = append(issues, bundleIssue{record.TurnID, "model", "model_context_not_collected"})
 		}
-		stream.raw("\n      ],\n      \"server_logs\": [")
+		stream.raw("\n],\n\"server_logs\": [")
 		lines := 0
 		err = logs.Read(r.Context(), record.TurnID, nil, func(entry diagnostics.LogEntry) error {
 			if entry.At.After(capturedAt) {
@@ -184,7 +187,7 @@ func (h *Handler) writeDiagnosticBundle(out io.Writer, r *http.Request, selected
 				stream.raw(",")
 			}
 			stream.raw("\n")
-			stream.value(entry, "        ")
+			stream.value(entry, turnPath+"/server_logs/"+strconv.Itoa(lines))
 			lines++
 			return stream.err
 		})
@@ -205,7 +208,7 @@ func (h *Handler) writeDiagnosticBundle(out io.Writer, r *http.Request, selected
 			}
 			issues = append(issues, bundleIssue{record.TurnID, "server_logs", reason})
 		}
-		stream.raw("\n      ],\n      \"runtime_logs\": [")
+		stream.raw("\n],\n\"runtime_logs\": [")
 		// Shared runtime stderr often lacks native turn identity. Include only exact
 		// matches and label the source; never attach the Agent's latest tail.
 		runtimeLines := 0
@@ -215,7 +218,7 @@ func (h *Handler) writeDiagnosticBundle(out io.Writer, r *http.Request, selected
 					stream.raw(",")
 				}
 				stream.raw("\n")
-				stream.value(entry, "        ")
+				stream.value(entry, turnPath+"/runtime_logs/"+strconv.Itoa(runtimeLines))
 				runtimeLines++
 				return stream.err
 			})
@@ -228,7 +231,7 @@ func (h *Handler) writeDiagnosticBundle(out io.Writer, r *http.Request, selected
 						stream.raw(",")
 					}
 					stream.raw("\n")
-					stream.value(map[string]any{"source": "runtime.stderr", "association": "exact_identity", "line": line}, "        ")
+					stream.value(map[string]any{"source": "runtime.stderr", "association": "exact_identity", "line": line}, turnPath+"/runtime_logs/"+strconv.Itoa(runtimeLines))
 					runtimeLines++
 					return stream.err
 				}}
@@ -271,9 +274,9 @@ func (h *Handler) writeDiagnosticBundle(out io.Writer, r *http.Request, selected
 		if runtimeLines == 0 && record.RuntimeStartMS != nil {
 			issues = append(issues, bundleIssue{record.TurnID, "runtime_logs", "no_exactly_attributable_runtime_log_lines"})
 		}
-		stream.raw("\n      ]\n    }")
+		stream.raw("\n]\n}")
 	}
-	stream.raw("\n  ],\n")
+	stream.raw("\n],\n")
 	turnIDs := map[string]bool{}
 	sourceIDs := map[string]bool{}
 	taskIDs := map[string]bool{}
@@ -315,7 +318,7 @@ func (h *Handler) writeDiagnosticBundle(out io.Writer, r *http.Request, selected
 			stream.field("task_context", snapshot, true)
 		}
 	}
-	stream.raw("  \"files\": [")
+	stream.raw("\"files\": [")
 	fileCount := 0
 	seenFiles := map[string]bool{}
 	for _, message := range included {
@@ -350,18 +353,18 @@ func (h *Handler) writeDiagnosticBundle(out io.Writer, r *http.Request, selected
 				stream.raw(",")
 			}
 			stream.raw("\n")
-			stream.value(file, "    ")
+			stream.value(file, "/files/"+strconv.Itoa(fileCount))
 			fileCount++
 		}
 	}
-	stream.raw("\n  ],\n  \"system_logs\": [")
+	stream.raw("\n],\n\"system_logs\": [")
 	systemLines := 0
 	err = logs.Read(r.Context(), "", windows, func(entry diagnostics.LogEntry) error {
 		if systemLines > 0 {
 			stream.raw(",")
 		}
 		stream.raw("\n")
-		stream.value(entry, "    ")
+		stream.value(entry, "/system_logs/"+strconv.Itoa(systemLines))
 		systemLines++
 		return stream.err
 	})
@@ -381,7 +384,7 @@ func (h *Handler) writeDiagnosticBundle(out io.Writer, r *http.Request, selected
 		}
 	}
 	issues = uniqueBundleIssues(issues)
-	stream.raw("\n  ],\n")
+	stream.raw("\n],\n")
 	stream.field("collection", map[string]any{"scope": "required_turn_evidence_sections", "evidence_version": 2, "sections": coverage, "complete": len(issues) == 0, "issues": issues, "system_log_margin_seconds": 60, "context_retention_days": 7, "context_max_bytes": diagnostics.ContextBytes, "server_log_max_bytes": diagnostics.LogBytes, "binary_files": "metadata_only", "system_log_windows": windows}, false)
 	stream.raw("}\n")
 	return len(issues) == 0, stream.err
@@ -468,9 +471,15 @@ func (h *Handler) bundleRelated(selected diagnostics.Snapshot, messages []im.Mes
 	return append([]diagnostics.Snapshot{selected}, related...), tasks
 }
 
+// Schema 2 writes compact JSON, one array element per line, with repeated
+// large values exported once and referenced as described in value_references.
+const diagnosticBundleSchemaVersion = 2
+
 type bundleStream struct {
-	out io.Writer
-	err error
+	out     io.Writer
+	err     error
+	encoder *diagnosticEncoder
+	buffer  bytes.Buffer
 }
 
 func (s *bundleStream) raw(value string) {
@@ -478,34 +487,29 @@ func (s *bundleStream) raw(value string) {
 		_, s.err = io.WriteString(s.out, value)
 	}
 }
-func (s *bundleStream) value(value any, indent string) {
+
+// value writes one protected value located at the given JSON Pointer.
+func (s *bundleStream) value(value any, path string) {
 	if s.err != nil {
 		return
 	}
-	raw := diagnostics.Protect(value)
-	var buffer bytes.Buffer
-	if err := json.Indent(&buffer, raw, indent, "  "); err != nil {
+	s.buffer.Reset()
+	if err := s.encoder.Encode(&s.buffer, diagnostics.Protect(value), path); err != nil {
 		s.err = err
 		return
 	}
-	s.raw(indent + buffer.String())
+	_, s.err = s.out.Write(s.buffer.Bytes())
 }
-func (s *bundleStream) namedValue(name string, value any, indent string, comma bool) {
-	s.raw(indent + fmt.Sprintf("%q", name) + ": ")
-	raw := diagnostics.Protect(value)
-	var buffer bytes.Buffer
-	if err := json.Indent(&buffer, raw, indent, "  "); err != nil {
-		s.err = err
-		return
-	}
-	s.raw(buffer.String())
+func (s *bundleStream) namedValue(name string, value any, parent string, comma bool) {
+	s.raw(fmt.Sprintf("%q", name) + ": ")
+	s.value(value, parent+"/"+jsonPointerToken(name))
 	if comma {
 		s.raw(",")
 	}
 	s.raw("\n")
 }
 func (s *bundleStream) field(name string, value any, comma bool) {
-	s.namedValue(name, value, "  ", comma)
+	s.namedValue(name, value, "", comma)
 }
 
 type diagnosticRuntimeLogWriter struct {

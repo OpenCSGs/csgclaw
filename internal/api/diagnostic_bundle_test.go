@@ -74,7 +74,7 @@ func TestDiagnosticBundleHTTPCombinesFullContextAndExactLogs(t *testing.T) {
 	if err := json.Unmarshal(body, &bundle); err != nil {
 		t.Fatalf("invalid JSON: %v %s", err, body)
 	}
-	if bundle.Schema != 1 || bundle.Turn != "turn-a" || len(bundle.Turns) != 2 {
+	if bundle.Schema != diagnosticBundleSchemaVersion || bundle.Turn != "turn-a" || len(bundle.Turns) != 2 {
 		t.Fatalf("incorrect scope %+v", bundle)
 	}
 	for _, expected := range []string{long, "original user request", "turn-a-log", "turn-b-log", "nearby-system-log", "keep first", "keep last"} {
