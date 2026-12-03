@@ -106,7 +106,8 @@ Both browser actions use the same schema version 2 JSON document with `Cache-Con
 It is compact UTF-8 JSON with one array element per line, so context entries and log records remain line-oriented.
 Model exchanges repeat large values such as tool schemas, instructions, conversation history, and response snapshots, which compression alone cannot remove across distant entries.
 Every repeated object, array, or string of at least 256 encoded bytes is written once; later occurrences are `{"$diagnostic_ref": "<JSON Pointer>"}` objects pointing to the identical earlier value.
-The top-level `value_references` field describes this encoding, and resolving references recursively restores every original value exactly.
+Captured object keys made of one or more `$` followed by `diagnostic_ref` are written with one extra leading `$`, so captured data never looks like a reference.
+The top-level `value_references` field describes this encoding, and resolving references recursively and removing that extra `$` restores every original value exactly.
 Copy diagnostics keeps the plain JSON endpoint and clipboard contents.
 Export diagnostics compresses JSON incrementally at maximum Deflate compression on the server without buffering or persisting the complete export.
 The browser receives compressed ZIP bytes and reads only the archive directory and its small JSON comment (`schema_version`, `turn_id`, `complete`) to display collection status; it does not inflate or parse the diagnostic JSON entry.

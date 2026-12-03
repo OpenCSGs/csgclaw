@@ -67,6 +67,28 @@ func TestDiagnosticBundleReferencesRepeatedValuesLosslessly(t *testing.T) {
 	}
 }
 
+func TestDiagnosticEncoderEscapesLiteralReferenceKeys(t *testing.T) {
+	large := strings.Repeat("repeated payload ", 20)
+	literal := map[string]any{diagnosticRefKey: "/a"}
+	shared := map[string]any{"marker": literal, "escaped": map[string]any{"$$diagnostic_ref": "/b", "other": true}, "text": large}
+	original := map[string]any{"a": shared, "b": shared, "literal": literal, "lookalike": map[string]any{"diagnostic_ref": "/a"}}
+	raw, err := json.Marshal(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := newDiagnosticEncoder().Encode(&out, raw, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := bytes.Count(out.Bytes(), []byte(`{"`+diagnosticRefKey+`":`)); got != 1 {
+		t.Fatalf("only the generated reference should use the marker, found %d:\n%s", got, out.Bytes())
+	}
+	exported := decodeNumbersForTest(t, out.Bytes())
+	if got := resolveDiagnosticRefsForTest(t, exported, exported); !reflect.DeepEqual(got, decodeNumbersForTest(t, raw)) {
+		t.Fatalf("resolved value changed:\n%s", out.Bytes())
+	}
+}
+
 func decodeNumbersForTest(t *testing.T, raw []byte) any {
 	t.Helper()
 	decoder := json.NewDecoder(bytes.NewReader(raw))
@@ -103,6 +125,9 @@ func resolveDiagnosticRefsForTest(t *testing.T, root, value any) any {
 		}
 		result := map[string]any{}
 		for key, item := range v {
+			if strings.HasPrefix(key, "$$") && strings.TrimLeft(key, "$") == diagnosticRefKey[1:] {
+				key = key[1:]
+			}
 			result[key] = resolveDiagnosticRefsForTest(t, root, item)
 		}
 		return result

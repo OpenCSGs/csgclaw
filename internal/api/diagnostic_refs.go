@@ -22,7 +22,16 @@ var diagnosticValueReferences = map[string]any{
 	"key":         diagnosticRefKey,
 	"target":      "rfc6901_json_pointer",
 	"min_bytes":   diagnosticRefMinBytes,
-	"description": "An object whose only key is " + diagnosticRefKey + " stands for the identical complete value at that JSON Pointer earlier in this document. Resolve references recursively to restore every original value.",
+	"description": "An object whose only key is " + diagnosticRefKey + " stands for the identical complete value at that JSON Pointer earlier in this document. Captured object keys made of one or more $ followed by diagnostic_ref are written with one extra leading $. Resolve references recursively and remove that extra $ to restore every original value.",
+}
+
+// escapeDiagnosticKey keeps captured keys from looking like references; the
+// mapping is injective, so resolvers can restore keys by removing one "$".
+func escapeDiagnosticKey(key string) string {
+	if strings.HasPrefix(key, "$") && strings.TrimLeft(key, "$") == diagnosticRefKey[1:] {
+		return "$" + key
+	}
+	return key
 }
 
 type diagnosticEncoder struct {
@@ -82,8 +91,10 @@ func (e *diagnosticEncoder) build(value any) (*diagnosticNode, error) {
 		sort.Strings(node.keys)
 		hash.Write([]byte{'o'})
 		node.size = 2 + max(len(v)-1, 0)
-		for _, key := range node.keys {
-			child, err := e.build(v[key])
+		for i, original := range node.keys {
+			key := escapeDiagnosticKey(original)
+			node.keys[i] = key
+			child, err := e.build(v[original])
 			if err != nil {
 				return nil, err
 			}
