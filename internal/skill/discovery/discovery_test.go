@@ -80,6 +80,7 @@ func TestScanBoundaries(t *testing.T) {
 func TestRegistryIncrementalAcknowledgementAndRemoval(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("CODEX_HOME", "")
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	t.Setenv("PI_CODING_AGENT_DIR", "")
@@ -139,6 +140,7 @@ func TestCompareSemverAndTimestamp(t *testing.T) {
 func TestRegistryConcurrentSyncAcknowledgementAndSuppression(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	for _, key := range []string{"CODEX_HOME", "CLAUDE_CONFIG_DIR", "PI_CODING_AGENT_DIR", "XDG_CONFIG_HOME"} {
 		t.Setenv(key, "")
 	}
@@ -180,6 +182,7 @@ func TestRegistryConcurrentSyncAcknowledgementAndSuppression(t *testing.T) {
 func TestManualRescanRestoresRemovedSkillsOnlyWhenRequested(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	for _, key := range []string{"CODEX_HOME", "CLAUDE_CONFIG_DIR", "PI_CODING_AGENT_DIR", "XDG_CONFIG_HOME"} {
 		t.Setenv(key, "")
 	}
