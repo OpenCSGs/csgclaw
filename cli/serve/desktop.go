@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
@@ -57,13 +58,19 @@ func (desktopServeCmd) Run(parent context.Context, run *command.Context, args []
 		return err
 	}
 	defer restoreLogger()
+	// Marks when Go reached main; Electron logs the spawn time in backend.log.
+	slog.Info("desktop sidecar process started", "pid", os.Getpid())
+	timer := newStartupTimer()
+	defer timer.stop()
 
+	timer.begin("read_bootstrap")
 	reader := bufio.NewReaderSize(run.Stdin, maxDesktopControlMessageBytes)
 	bootstrap, err := readDesktopBootstrap(reader)
 	if err != nil {
 		return err
 	}
 
+	timer.begin("instance_lock")
 	instanceLock, err := appbootstrap.AcquireInstanceLock()
 	if err != nil {
 		return err
@@ -85,6 +92,7 @@ func (desktopServeCmd) Run(parent context.Context, run *command.Context, args []
 			return err
 		}
 	}
+	timer.begin("bootstrap_state")
 	// Bootstrap only local state before the renderer can connect. The serving
 	// manager still detects providers after the listeners are ready.
 	if err := ensureServeBootstrapState(ctx, internalonboard.EnsureStateOptions{
@@ -92,11 +100,13 @@ func (desktopServeCmd) Run(parent context.Context, run *command.Context, args []
 	}); err != nil {
 		return err
 	}
+	timer.begin("load_config")
 	cfg, err := loadConfig(configPath)
 	if err != nil {
 		return err
 	}
 
+	timer.begin("listen")
 	rendererListener, sandboxListener, err := listenDesktopEndpoints()
 	if err != nil {
 		return err
@@ -122,6 +132,7 @@ func (desktopServeCmd) Run(parent context.Context, run *command.Context, args []
 		Distribution:    "electron",
 		Listener:        rendererListener,
 		SandboxListener: sandboxListener,
+		StartupTimer:    timer,
 		Desktop: &server.DesktopOptions{
 			BaseURL:           ready.BaseURL,
 			SessionToken:      bootstrap.SessionToken,

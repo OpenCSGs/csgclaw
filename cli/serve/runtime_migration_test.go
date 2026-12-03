@@ -18,7 +18,7 @@ import (
 func TestRetiredSandboxMigrationUsesConfiguredProviderOutsideStateLock(t *testing.T) {
 	const helperEnv = "CSGCLAW_TEST_RETIRED_SANDBOX_MIGRATION"
 	if os.Getenv(helperEnv) == "1" {
-		if err := migrateLocalStore(context.Background(), os.Getenv("CSGCLAW_TEST_MIGRATION_CONFIG")); err != nil {
+		if err := migrateLocalStore(context.Background(), os.Getenv("CSGCLAW_TEST_MIGRATION_CONFIG"), nil); err != nil {
 			t.Fatal(err)
 		}
 		return

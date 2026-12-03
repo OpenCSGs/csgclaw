@@ -197,7 +197,7 @@ func (c serveCmd) Run(ctx context.Context, run *command.Context, args []string, 
 	}
 	defer restore()
 
-	if err := migrateLocalStore(ctx, globals.Config); err != nil {
+	if err := migrateLocalStore(ctx, globals.Config, nil); err != nil {
 		return err
 	}
 	if err := ensureServeBootstrapState(ctx, internalonboard.EnsureStateOptions{ConfigPath: globals.Config, NoAuthDetect: *noAuthDetect}); err != nil {
@@ -342,30 +342,37 @@ func (c internalServeCmd) Run(ctx context.Context, run *command.Context, args []
 		return err
 	}
 	defer restore()
-	serveOpts := serveOptions{OpenBrowser: *browser && !*noBrowser, NoAuthDetect: *noAuthDetect}
+	timer := newStartupTimer()
+	defer timer.stop()
+	serveOpts := serveOptions{OpenBrowser: *browser && !*noBrowser, NoAuthDetect: *noAuthDetect, StartupTimer: timer}
 	closeListener, err := prepareRuntimeListener(&cfg.Server, &serveOpts)
 	if err != nil {
 		return err
 	}
 	defer closeListener()
+	timer.begin("preflight_model_provider")
 	_ = preflightDefaultModelProvider(ctx, cfg)
-	if err := migrateLocalStore(ctx, configPath); err != nil {
+	if err := migrateLocalStore(ctx, configPath, timer); err != nil {
 		return err
 	}
 
+	timer.begin("sync_bundled_skills")
 	printEffectiveConfig(run, cfg, globals.Output)
 	if err := skillbuiltin.SyncLocal(); err != nil {
 		slog.Warn("bundled skills unavailable; continuing startup (retry on next start)", "error", err)
 	}
+	timer.begin("feishu_components")
 	imBus := im.NewBus()
 	feishuProvider, feishuSvc, err := buildFeishuComponents()
 	if err != nil {
 		return err
 	}
+	timer.begin("agent_service")
 	svc, err := NewAgentService(cfg, feishuProvider)
 	if err != nil {
 		return err
 	}
+	timer.begin("im_service")
 	imSvc, err := NewIMService(imBus)
 	if err != nil {
 		return err
@@ -404,6 +411,7 @@ type serveOptions struct {
 	Desktop         *server.DesktopOptions
 	OnListening     func()
 	RendererReady   <-chan struct{}
+	StartupTimer    *startupTimer
 }
 
 // prepareRuntimeListener resolves callback ports before services capture the
@@ -432,6 +440,11 @@ func serveForegroundWithConfigPath(ctx context.Context, run *command.Context, cf
 	if len(opts) > 0 {
 		serveOpts = opts[0]
 	}
+	if serveOpts.StartupTimer == nil {
+		serveOpts.StartupTimer = newStartupTimer()
+	}
+	timer := serveOpts.StartupTimer
+	defer timer.stop()
 	if err := validateServeInstallation(); err != nil {
 		return err
 	}
@@ -440,19 +453,23 @@ func serveForegroundWithConfigPath(ctx context.Context, run *command.Context, cf
 		return err
 	}
 	defer closeListener()
+	timer.begin("preflight_model_provider")
 	_ = preflightDefaultModelProvider(ctx, cfg)
-	if err := migrateLocalStore(ctx, configPath); err != nil {
+	if err := migrateLocalStore(ctx, configPath, timer); err != nil {
 		return err
 	}
+	timer.begin("feishu_components")
 	imBus := im.NewBus()
 	feishuProvider, feishuSvc, err := buildFeishuComponents()
 	if err != nil {
 		return err
 	}
+	timer.begin("agent_service")
 	svc, err := NewAgentService(cfg, feishuProvider)
 	if err != nil {
 		return err
 	}
+	timer.begin("im_service")
 	imSvc, err := NewIMService(imBus)
 	if err != nil {
 		return err
@@ -634,6 +651,11 @@ func startServerWithConfigPath(ctx context.Context, run *command.Context, cfg co
 	if len(opts) > 0 {
 		serveOpts = opts[0]
 	}
+	if serveOpts.StartupTimer == nil {
+		serveOpts.StartupTimer = newStartupTimer()
+	}
+	timer := serveOpts.StartupTimer
+	defer timer.stop()
 	if imSvc != nil {
 		distribution := "cli"
 		if serveOpts.Desktop != nil {
@@ -645,6 +667,7 @@ func startServerWithConfigPath(ctx context.Context, run *command.Context, cfg co
 	defer restoreAuthDetect()
 	// The desktop can serve local state before any provider needs CLIProxy.
 	if serveOpts.Distribution != "electron" {
+		timer.begin("cliproxy")
 		_ = EnsureCLIProxy(ctx)
 	}
 	defer func() {
@@ -655,6 +678,7 @@ func startServerWithConfigPath(ctx context.Context, run *command.Context, cfg co
 	if serveOpts.NoAuthDetect && svc != nil {
 		svc.SetStartupProfileDetectionDisabled(true)
 	}
+	timer.begin("model_provider_refresh")
 	refreshConfigPath := configPath
 	if serveOpts.Distribution == "electron" {
 		refreshConfigPath = ""
@@ -665,9 +689,11 @@ func startServerWithConfigPath(ctx context.Context, run *command.Context, cfg co
 		cfg = refreshed
 		logStartupModelProviderRefresh(results)
 	}
+	timer.begin("reconcile_user_input")
 	if err := reconcileInterruptedUserInputMessages(imSvc); err != nil {
 		return err
 	}
+	timer.begin("channel_services")
 	// One Engine instance owns Agent administration, admission for HTTP
 	// sessions, and direct channel execution.
 	conversationEngine := agentengine.New(svc)
@@ -705,12 +731,14 @@ func startServerWithConfigPath(ctx context.Context, run *command.Context, cfg co
 		return err
 	}
 	channelBindings := newChannelBindingCoordinator(imAdapterSource, feishuBindingMgr)
+	timer.begin("im_adapter_start")
 	if imAdapterSource != nil {
 		defer imAdapterSource.Close()
 		if err := imAdapterSource.Start(ctx); err != nil {
 			return err
 		}
 	}
+	timer.begin("feishu_binding_start")
 	if feishuBindingMgr != nil {
 		defer feishuBindingMgr.Close()
 		// Establish the binding-owned lifetime context before the HTTP server
@@ -720,6 +748,7 @@ func startServerWithConfigPath(ctx context.Context, run *command.Context, cfg co
 			return err
 		}
 	}
+	timer.begin("application_services")
 	apiURL := serveAPIBaseURL(cfg.Server, serveOpts)
 	imURL := imOpenURL(apiURL)
 	currentVersion := appversion.Current()
@@ -820,6 +849,7 @@ func startServerWithConfigPath(ctx context.Context, run *command.Context, cfg co
 		// does not stop its startup refresh after only the manager is running.
 		svc.PrepareConfiguredAgentsStartup()
 	}
+	timer.begin("http_server")
 	return RunServer(server.Options{
 		ListenAddr:         cfg.Server.ListenAddr,
 		Listener:           serveOpts.Listener,
@@ -857,7 +887,12 @@ func startServerWithConfigPath(ctx context.Context, run *command.Context, cfg co
 		Desktop:            serveOpts.Desktop,
 		Context:            ctx,
 		BeforeShutdown:     beforeShutdown,
-		OnListening:        serveOpts.OnListening,
+		OnListening: func() {
+			timer.finish()
+			if serveOpts.OnListening != nil {
+				serveOpts.OnListening()
+			}
+		},
 		OnReady: func(handler *api.Handler, router chi.Router) {
 			deliver := channelwiring.WireNotificationParticipantPull(ctx, participantSvc, imSvc, apiURL, cfg.Server.AccessToken)
 			handler.SetNotificationDeliver(deliver)
@@ -1489,19 +1524,22 @@ func sandboxServiceOptions(cfg config.SandboxConfig) ([]agent.ControllerOption, 
 	return sandboxproviders.ServiceOptions(cfg)
 }
 
-func migrateLocalStore(ctx context.Context, configPath string) error {
+func migrateLocalStore(ctx context.Context, configPath string, timer *startupTimer) error {
 	root, err := config.DefaultDir()
 	if err != nil {
 		return err
 	}
+	timer.begin("migrate_typed_ids")
 	if localstore.NeedsTypedIDMigration(root) {
 		if _, err := localstore.MigrateTypedIDs(localstore.MigrateOptions{Root: root, IgnoreBackupError: retiredclaws.GeneratedBackupEntry}); err != nil {
 			return fmt.Errorf("migrate local store: %w", err)
 		}
 	}
+	timer.begin("reconcile_agent_dirs")
 	if err := localstore.ReconcileTypedAgentDirs(root); err != nil {
 		return fmt.Errorf("reconcile local store agent dirs: %w", err)
 	}
+	timer.begin("migrate_retired_agents")
 	path := strings.TrimSpace(configPath)
 	if path == "" {
 		path, err = config.DefaultPath()
@@ -1524,14 +1562,17 @@ func migrateLocalStore(ctx context.Context, configPath string) error {
 	}); err != nil {
 		slog.Warn("retired runtime Agent migration failed; continuing startup with original records for retry", "error", err)
 	}
+	timer.begin("migrate_mcp_identities")
 	if err := localstore.MigrateMCPIdentities(filepath.Join(root, localstore.RootStateFileName)); err != nil {
 		return fmt.Errorf("migrate MCP identities: %w", err)
 	}
+	timer.begin("cleanup_retired_homes")
 	if err := retiredclaws.CleanupAgentSandboxHomes(ctx, root, func(ctx context.Context, home string) error {
 		return boxlitecli.NewProvider().CheckHomeStopped(ctx, home)
 	}, path); err != nil {
 		slog.Warn("retired Agent sandbox home cleanup incomplete; continuing startup and retrying later", "error", err)
 	}
+	timer.begin("rewrite_config")
 	// Retry config cleanup after Agent migration so desktop and daemon startup
 	// remove legacy provider input in the same successful upgrade.
 	if cfg, err := config.Load(path); err == nil {

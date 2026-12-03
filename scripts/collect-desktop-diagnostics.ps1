@@ -617,6 +617,7 @@ try {
         "main.log",
         "main.previous.log",
         "backend.log",
+        "backend.previous.log",
         "channel-installer.log",
         "channel-installer.cmd",
         "channel-installer.ready"

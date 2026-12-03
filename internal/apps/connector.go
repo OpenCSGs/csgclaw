@@ -529,6 +529,8 @@ func (s *Service) open(ctx context.Context, agentID, appID string, c Config, cre
 		result.ServerInfo = init.ServerInfo
 		result.ProtocolVersion = init.ProtocolVersion
 	}
+	// A recovered connection reports its next failure immediately.
+	mcpFailureLogs.reset(mcpFailureLogOwner(agentID, appID))
 	return conn, result, nil
 }
 
@@ -551,8 +553,21 @@ func logMCPConnectionFailure(stage, agentID, appID string, c Config, credentials
 		"credential_token_set", credentials.Token != "",
 		"custom_header_count", len(credentials.Headers),
 	}
+	failure := stage + "\x00" + host
 	if stage == "session_closed" {
-		attrs = append(attrs, "reason", mcpSessionFailureReason(err))
+		reason := mcpSessionFailureReason(err)
+		failure += "\x00" + reason
+		attrs = append(attrs, "reason", reason)
+	}
+	if detail != nil {
+		failure += fmt.Sprintf("\x00%s\x00%d", detail.Code, detail.HTTPStatus)
+	}
+	shouldLog, repeated := mcpFailureLogs.observe(mcpFailureLogOwner(agentID, appID), failure)
+	if !shouldLog {
+		return
+	}
+	if repeated > 0 {
+		attrs = append(attrs, "repeated", repeated, "repeat_window", mcpFailureLogs.interval)
 	}
 	if detail != nil {
 		attrs = append(attrs,
