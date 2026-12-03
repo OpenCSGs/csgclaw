@@ -23,7 +23,7 @@ var openCSGAutoTierModels = [...]struct {
 }
 
 // OpenCSGAutoProfileForModel identifies CSGClaw's selectable routing presets.
-// The legacy model ID "auto" retains the connection's existing routing behavior.
+// The legacy model ID "auto" is also the gateway wire model.
 func OpenCSGAutoProfileForModel(model string) string {
 	for _, tier := range openCSGAutoTierModels {
 		if tier.model == model {

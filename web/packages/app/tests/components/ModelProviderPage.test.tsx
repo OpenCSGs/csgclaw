@@ -478,7 +478,7 @@ describe("ModelProviderPage", () => {
     expect(screen.getByText("No models")).toBeInTheDocument();
   });
 
-  it("shows Auto tiers after recommended OpenCSG models and includes localized labels in search", async () => {
+  it("shows the three Auto tiers at the top of the OpenCSG model list and includes localized labels in search", async () => {
     const user = userEvent.setup();
     const recommended = ["qwen3.8-flash", "deepseek-v4.1-flash-1017", "glm-5.3-flash"];
     renderModelProviderPage(
@@ -501,16 +501,15 @@ describe("ModelProviderPage", () => {
     );
     const list = screen.getByRole("list", { name: "Models" });
     const rows = within(list).getAllByRole("listitem");
-    expect(rows).toHaveLength(9);
+    expect(rows).toHaveLength(8);
     for (const [index, tier] of ["Economy", "Balanced", "Quality"].entries()) {
-      expect(within(rows[index + 3]).getByText(`modelProviderAutoName · modelProviderAutoTier${tier}`)).toBeVisible();
+      expect(within(rows[index]).getByText(`modelProviderAutoName · modelProviderAutoTier${tier}`)).toBeVisible();
     }
-    expect(within(rows[6]).getByText("modelProviderAutoConnection")).toBeVisible();
     for (const [index, id] of recommended.entries()) {
-      expect(within(rows[index]).getByText(id, { exact: true })).toBeVisible();
-      expect(within(rows[index]).getByText("(Recommended)", { exact: true })).toBeVisible();
+      expect(within(rows[index + 3]).getByText(id, { exact: true })).toBeVisible();
+      expect(within(rows[index + 3]).getByText("(Recommended)", { exact: true })).toBeVisible();
     }
-    expect(within(list).getAllByText("(Recommended)")).toHaveLength(3);
+    expect(within(list).getAllByText("(Recommended)")).toHaveLength(6);
     await user.type(screen.getByLabelText("Search models"), "glm-5.3");
     const filtered = within(await screen.findByRole("list", { name: "Models" })).getAllByRole("listitem");
     expect(filtered).toHaveLength(2);

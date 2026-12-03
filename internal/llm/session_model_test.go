@@ -133,8 +133,8 @@ func TestSelectableAutoTierReachesGateway(t *testing.T) {
 	}{
 		{"economy", "auto:economy", "auto", "economy", true, ""},
 		{"explicit balanced overrides the configured header", "auto:balanced", "auto", "balanced", true, "quality"},
-		{"legacy auto forwards the configured header", "auto", "auto", "quality", true, "quality"},
-		{"legacy auto leaves the gateway default", "auto", "auto", "", true, ""},
+		{"legacy auto migrates to balanced instead of the configured header", "auto", "auto", "balanced", true, "quality"},
+		{"legacy auto selects balanced", "auto", "auto", "balanced", true, ""},
 		{"quality", "auto:quality", "auto", "quality", true, ""},
 		{"different provider", "auto:balanced", "auto:balanced", "", false, ""},
 	} {
