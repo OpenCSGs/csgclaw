@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"csgclaw/internal/modelprovider"
 	agentruntime "csgclaw/internal/runtime"
 	"csgclaw/internal/taskconfig"
 	"fmt"
@@ -11,6 +12,10 @@ import (
 )
 
 func (s *ModelConfiguration) ResolvedTaskProfile(agentID string, cfg taskconfig.Config) (AgentProfile, error) {
+	return s.resolveTaskProfile(agentID, cfg, true)
+}
+
+func (s *ModelConfiguration) resolveTaskProfile(agentID string, cfg taskconfig.Config, allowSavedAuto bool) (AgentProfile, error) {
 	got, ok := s.agentSnapshot(agentID)
 	if !ok {
 		return AgentProfile{}, fmt.Errorf("agent not found")
@@ -31,8 +36,9 @@ func (s *ModelConfiguration) ResolvedTaskProfile(agentID string, cfg taskconfig.
 				break
 			}
 		}
-		ok = ok && available
-		if !ok {
+		// A saved Auto route is resolved by the gateway, even if a model list refresh omitted it.
+		savedAuto := allowSavedAuto && cfg.ModelProviderID == ModelProviderIDOpenCSG && cfg.ModelID == modelprovider.OpenCSGAutoModel
+		if !ok || (!available && !savedAuto) {
 			return AgentProfile{}, fmt.Errorf("selected model is unavailable")
 		}
 		selected.Env = cloneStringMap(got.AgentProfile.Env)
@@ -71,7 +77,7 @@ func (s *ModelConfiguration) ValidateTaskConfiguration(agentID string, cfg taskc
 	if got.RuntimeKind != RuntimeKindCodex && got.RuntimeKind != RuntimeKindDSH {
 		return cfg, fmt.Errorf("this runtime does not support independent session configuration")
 	}
-	if _, err := s.ResolvedTaskProfile(agentID, cfg); err != nil {
+	if _, err := s.resolveTaskProfile(agentID, cfg, false); err != nil {
 		return cfg, err
 	}
 	switch cfg.ReasoningEffort {
