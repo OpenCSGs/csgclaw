@@ -30,14 +30,30 @@ const rateLimitSources: Record<string, string> = {
   unknown: "modelRequestRateLimitUnknown",
 };
 
+const gatewayRateLimitCodes: Record<string, string> = {
+  capacity_exceeded: "modelRequestRateLimitCapacity",
+  queue_full: "modelRequestRateLimitQueueFull",
+  user_g_rate_limit_exceeded: "modelRequestRateLimitUserGlobal",
+  user_rate_limit_exceeded: "modelRequestRateLimitUserModel",
+  token_plan_quota_exceeded: "modelRequestRateLimitTokenPlanQuota",
+};
+
 const retryOutcomes = {
   recovered: "modelRequestRetryRecovered",
   failed: "modelRequestRetryFailed",
   stopped: "modelRequestRetryStopped",
 };
 
-function requestReason(status: Pick<ModelRequestStatus, "category" | "source" | "http_status">, t: TranslateFn) {
-  const rateLimit = status.category === "rate_limit" ? rateLimitSources[status.source] : undefined;
+function requestReason(
+  status: Pick<ModelRequestStatus, "category" | "source" | "code" | "http_status">,
+  t: TranslateFn,
+) {
+  const gatewayRateLimit =
+    status.category === "rate_limit" && status.source === "gateway" && status.code
+      ? gatewayRateLimitCodes[status.code]
+      : undefined;
+  const rateLimit =
+    status.category === "rate_limit" ? (gatewayRateLimit ?? rateLimitSources[status.source]) : undefined;
   const reason = rateLimit
     ? t(rateLimit)
     : `${t(sources[status.source] ?? "modelRequestSourceGateway")} · ${t(

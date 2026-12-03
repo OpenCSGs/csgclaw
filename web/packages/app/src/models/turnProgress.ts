@@ -39,12 +39,13 @@ export type ModelRetry = {
   request_id?: string;
   category: string;
   source: string;
+  code?: string;
   http_status?: number;
   attempt: number;
   max_attempts: number;
   wait_ms: number;
   outcome?: "recovered" | "failed" | "stopped";
-  failure?: Pick<ModelRequestStatus, "category" | "source" | "http_status">;
+  failure?: Pick<ModelRequestStatus, "category" | "source" | "code" | "http_status">;
 };
 
 export function latestModelRetries(retries: readonly ModelRetry[]): ModelRetry[] {

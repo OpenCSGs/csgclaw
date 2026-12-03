@@ -217,6 +217,70 @@ describe("TurnProgress", () => {
     ]);
   });
   it.each([
+    ["gateway", "capacity_exceeded", "zh", "请求失败 · AI Gateway · 模型容量已满 (429)"],
+    ["gateway", "queue_full", "zh", "请求失败 · AI Gateway · 请求队列已满 (429)"],
+    ["gateway", "user_g_rate_limit_exceeded", "zh", "请求失败 · AI Gateway · 账号全局速率超限 (429)"],
+    ["gateway", "user_rate_limit_exceeded", "zh", "请求失败 · AI Gateway · 当前模型速率超限 (429)"],
+    ["gateway", "token_plan_quota_exceeded", "zh", "请求失败 · AI Gateway · Token Plan 额度已用尽 (429)"],
+    ["upstream", "rate_limit_exceeded", "zh", "请求失败 · 推理上游限流 (429)"],
+    ["unknown", "", "zh", "请求失败 · 限流来源未确认 (429)"],
+    ["gateway", "capacity_exceeded", "en", "Request failed · AI Gateway · Model capacity exceeded (429)"],
+    ["gateway", "queue_full", "en", "Request failed · AI Gateway · Request queue full (429)"],
+    ["gateway", "user_g_rate_limit_exceeded", "en", "Request failed · AI Gateway · Account global rate limit (429)"],
+    ["gateway", "user_rate_limit_exceeded", "en", "Request failed · AI Gateway · Model rate limit (429)"],
+    ["gateway", "token_plan_quota_exceeded", "en", "Request failed · AI Gateway · Token Plan quota exhausted (429)"],
+    ["upstream", "rate_limit_exceeded", "en", "Request failed · Upstream inference rate limit (429)"],
+  ] as const)("renders precise 429 feedback for %s/%s (%s)", (source, code, locale, expected) => {
+    render(
+      <TurnProgress
+        progress={{
+          ...progress,
+          status: "failed",
+          model_request: {
+            state: "failed",
+            category: "rate_limit",
+            source,
+            code: code || undefined,
+            http_status: 429,
+            request_id: "req-429",
+          },
+        }}
+        t={createTranslator(locale)}
+        renderText={renderText}
+      />,
+    );
+    expect(screen.getByRole("status").textContent).toBe(expected);
+  });
+  it("distinguishes gateway 429 codes in retry history when failure code changes", () => {
+    render(
+      <ModelRetryHistory
+        retries={[
+          {
+            request_id: "req-shift",
+            category: "rate_limit",
+            source: "gateway",
+            code: "queue_full",
+            http_status: 429,
+            attempt: 2,
+            max_attempts: 5,
+            wait_ms: 1000,
+            outcome: "failed",
+            failure: {
+              category: "rate_limit",
+              source: "gateway",
+              code: "token_plan_quota_exceeded",
+              http_status: 429,
+            },
+          },
+        ]}
+        t={t}
+      />,
+    );
+    expect(screen.getByRole("listitem").textContent).toBe(
+      "AI Gateway · 请求队列已满 (429) · 第 2/5 次尝试失败：AI Gateway · Token Plan 额度已用尽 (429)",
+    );
+  });
+  it.each([
     ["unsupported_encrypted_reasoning_input", "zh", "加密推理历史", "gateway-id", "gateway-id"],
     ["unsupported_web_search_history", "en", "web search history", undefined, "local-id"],
   ] as const)(

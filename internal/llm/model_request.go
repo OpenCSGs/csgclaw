@@ -86,7 +86,7 @@ func (s *Service) modelRequestWithRecovery(client *http.Client, req *http.Reques
 			}
 			decodeErr := json.Unmarshal(body, &failure)
 			if canReplay && response.StatusCode == http.StatusTooManyRequests {
-				retryAfter := modelRetryAfter(response.Header.Get("Retry-After"), failure.Error.ResetSeconds, time.Now())
+				retryAfter := modelRetryAfter(response.Header.Get("Retry-After"), failure.Error.ResetSeconds, failure.Error.Message, time.Now())
 				if managed && !permanentRateLimit(failure.Error.Code) {
 					delay, retry = gatewayRateLimitBackoff(attempt, retryAfter)
 					waitLimitExceeded = !retry
@@ -143,9 +143,12 @@ func gatewayRateLimitBackoff(attempt int, retryAfter time.Duration) (time.Durati
 	return delay, delay <= maxGatewayRetryWait
 }
 
-func modelRetryAfter(header string, resetSeconds int, now time.Time) time.Duration {
+func modelRetryAfter(header string, resetSeconds int, message string, now time.Time) time.Duration {
 	const maxSeconds = math.MaxInt64 / int64(time.Second)
 	delay := time.Duration(min(maxSeconds, int64(max(0, resetSeconds)))) * time.Second
+	if seconds, ok := retryAfterSecondsFromMessage(message); ok {
+		delay = max(delay, time.Duration(min(uint64(maxSeconds), seconds))*time.Second)
+	}
 	if seconds, err := strconv.ParseUint(strings.TrimSpace(header), 10, 64); err == nil {
 		return max(delay, time.Duration(min(uint64(maxSeconds), seconds))*time.Second)
 	}
@@ -153,6 +156,24 @@ func modelRetryAfter(header string, resetSeconds int, now time.Time) time.Durati
 		return max(delay, at.Sub(now))
 	}
 	return delay
+}
+
+func retryAfterSecondsFromMessage(message string) (uint64, bool) {
+	lower := strings.ToLower(strings.TrimSpace(message))
+	const marker = "retry after "
+	idx := strings.Index(lower, marker)
+	if idx < 0 {
+		return 0, false
+	}
+	fields := strings.Fields(lower[idx+len(marker):])
+	if len(fields) < 2 || !strings.HasPrefix(fields[1], "second") {
+		return 0, false
+	}
+	seconds, err := strconv.ParseUint(fields[0], 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	return seconds, true
 }
 
 func permanentRateLimit(code string) bool {
