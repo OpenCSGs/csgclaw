@@ -44,6 +44,7 @@ export type ModelRetry = {
   max_attempts: number;
   wait_ms: number;
   outcome?: "recovered" | "failed" | "stopped";
+  failure?: Pick<ModelRequestStatus, "category" | "source" | "http_status">;
 };
 
 export function latestModelRetries(retries: readonly ModelRetry[]): ModelRetry[] {

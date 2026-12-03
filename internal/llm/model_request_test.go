@@ -33,6 +33,7 @@ func TestRateLimitFeedbackUsesEvidenceFromTheErrorCode(t *testing.T) {
 		{"upstream_rate_limit_exceeded", "upstream", true},
 		{"Throttling.RateQuota", "upstream", true},
 		{"Throttling.AllocationQuota", "upstream", true},
+		{"Throttling.ResourceExhausted", "upstream", true},
 		{"rate_limit_exceeded", "unknown", true},
 		{"", "unknown", true},
 		{"rate_limit_exceeded", "upstream", false},

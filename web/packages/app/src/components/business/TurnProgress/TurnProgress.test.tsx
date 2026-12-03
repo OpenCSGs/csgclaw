@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { StandaloneToolStep, TurnProgress } from "./TurnProgress";
+import { ModelRetryHistory } from "./ModelRequestFeedback";
 import type { TurnProgress as Progress } from "@/models/turnProgress";
 import { createTranslator } from "@/shared/i18n";
 const t = createTranslator("zh");
@@ -187,6 +188,33 @@ describe("TurnProgress", () => {
       <TurnProgress progress={{ ...progress, status: "failed", error: "连接失败" }} t={t} renderText={renderText} />,
     );
     expect(screen.getByRole("status").textContent).toBe("连接失败");
+  });
+  it("explains why a retry failed when it differs from why it was scheduled", () => {
+    const retry = {
+      request_id: "request",
+      category: "rate_limit",
+      source: "upstream",
+      http_status: 429,
+      attempt: 2,
+      max_attempts: 5,
+      wait_ms: 1000,
+      outcome: "failed" as const,
+    };
+    render(
+      <ModelRetryHistory
+        retries={[
+          { ...retry, failure: { category: "stream_interrupted", source: "gateway", http_status: 200 } },
+          { ...retry, request_id: "same", failure: { category: "rate_limit", source: "upstream", http_status: 429 } },
+          { ...retry, request_id: "legacy" },
+        ]}
+        t={t}
+      />,
+    );
+    expect(screen.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+      "推理上游限流 (429) · 第 2/5 次尝试失败：AI Gateway · 响应流中断 (200)",
+      "推理上游限流 (429) · 第 2/5 次尝试失败",
+      "推理上游限流 (429) · 第 2/5 次尝试失败",
+    ]);
   });
   it("does not mount an empty process for a completed text-only answer", () => {
     render(

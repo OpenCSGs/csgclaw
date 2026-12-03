@@ -66,7 +66,7 @@ func openCSGRateLimitSource(code string) string {
 	case "capacity_exceeded", "queue_full", "user_rate_limit_exceeded", "user_g_rate_limit_exceeded", "token_plan_quota_exceeded":
 		return "gateway"
 	case "throttling", "throttling.ratequota", "throttling.allocationquota", "throttling.burstrate", "throttling.data_inspection",
-		"limit_requests", "limit_burst_rate":
+		"throttling.resourceexhausted", "limit_requests", "limit_burst_rate":
 		return "upstream"
 	}
 	if strings.HasPrefix(code, "upstream_") {

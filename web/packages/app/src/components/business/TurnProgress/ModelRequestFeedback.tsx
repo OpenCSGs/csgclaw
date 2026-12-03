@@ -46,6 +46,16 @@ function requestReason(status: Pick<ModelRequestStatus, "category" | "source" | 
   return status.http_status ? `${reason} (${status.http_status})` : reason;
 }
 
+function retryOutcome(retry: ModelRetry, t: TranslateFn) {
+  const values = { attempt: retry.attempt, total: retry.max_attempts };
+  if (retry.outcome === "failed" && retry.failure) {
+    // The failed attempt can fail for a different reason than the one that scheduled it.
+    const reason = requestReason(retry.failure, t);
+    if (reason !== requestReason(retry, t)) return t("modelRequestRetryFailedWithReason", { ...values, reason });
+  }
+  return t((retry.outcome && retryOutcomes[retry.outcome]) || "modelRequestRetryRecorded", values);
+}
+
 export function ModelRetryHistory({
   retries,
   current,
@@ -72,11 +82,7 @@ export function ModelRetryHistory({
               <ModelRetryStatus status={current} t={t} />
             ) : (
               <>
-                {requestReason(retry, t)} ·{" "}
-                {t((retry.outcome && retryOutcomes[retry.outcome]) || "modelRequestRetryRecorded", {
-                  attempt: retry.attempt,
-                  total: retry.max_attempts,
-                })}
+                {requestReason(retry, t)} · {retryOutcome(retry, t)}
               </>
             )}
           </li>
