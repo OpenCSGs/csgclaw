@@ -242,7 +242,7 @@ export class SidecarSupervisor extends EventEmitter {
   private pipeBackendLog(child: ChildProcessWithoutNullStreams): void {
     fs.mkdirSync(path.dirname(this.logPath), { recursive: true, mode: 0o700 });
     const log = new RotatingLogWriter(this.logPath, this.previousLogPath, MAX_BACKEND_LOG_BYTES, (error) => {
-      logDesktopError("backend-log-rotation-failed", error);
+      logDesktopError("backend-log-failed", error);
     });
     log.write(`\n[${new Date().toISOString()}] starting Go sidecar\n`);
     child.stdout.on("data", (chunk: Buffer | string) => {

@@ -82,9 +82,10 @@ export function rotateLogFileIfNeeded(currentPath: string, previousPath: string,
 }
 
 // Appends to a log file and rotates it whenever a write would exceed the limit,
-// so a long-running process cannot grow its log without bound.
+// so a long-running process cannot grow its log without bound. Writes run from
+// child output handlers, so failures are reported and never thrown.
 export class RotatingLogWriter {
-  private stream: fs.WriteStream;
+  private stream: fs.WriteStream | null = null;
   private size = 0;
   private readonly closing: Promise<void>[] = [];
 
@@ -92,35 +93,42 @@ export class RotatingLogWriter {
     private readonly currentPath: string,
     private readonly previousPath: string,
     private readonly maximumBytes: number,
-    private readonly onRotationError: (error: unknown) => void,
+    private readonly onError: (error: unknown) => void,
   ) {
     try {
       rotateLogFileIfNeeded(currentPath, previousPath, maximumBytes);
     } catch (error) {
-      onRotationError(error);
+      onError(error);
     }
     try {
       this.size = fs.statSync(currentPath).size;
     } catch {
       this.size = 0;
     }
-    this.stream = this.open();
+    try {
+      this.stream = this.open();
+    } catch (error) {
+      onError(error);
+    }
   }
 
   write(text: string): void {
+    if (!this.stream) {
+      return;
+    }
     const bytes = Buffer.byteLength(text);
     if (this.size > 0 && this.size + bytes > this.maximumBytes) {
-      this.rotate();
+      this.rotate(this.stream);
     }
     this.stream.write(text);
     this.size += bytes;
   }
 
   async end(): Promise<void> {
-    await Promise.all([...this.closing, closeStream(this.stream)]);
+    await Promise.all([...this.closing, ...(this.stream ? [closeStream(this.stream)] : [])]);
   }
 
-  private rotate(): void {
+  private rotate(current: fs.WriteStream): void {
     // The open handle follows the renamed file on every platform, so pending
     // writes land in the previous generation before the new file is opened.
     try {
@@ -129,18 +137,34 @@ export class RotatingLogWriter {
     } catch (error) {
       // Keep appending and retry after another full generation of output.
       this.size = 0;
-      this.onRotationError(error);
+      this.onError(error);
       return;
     }
-    this.closing.push(closeStream(this.stream));
-    this.stream = this.open();
+    let replacement: fs.WriteStream;
+    try {
+      replacement = this.open();
+    } catch (error) {
+      // Keep the current handle so no output is lost, and restore its name when possible.
+      try {
+        fs.renameSync(this.previousPath, this.currentPath);
+      } catch {
+        // The output stays in the previous generation until the next rotation.
+      }
+      this.size = 0;
+      this.onError(error);
+      return;
+    }
+    this.closing.push(closeStream(current));
+    this.stream = replacement;
     this.size = 0;
   }
 
   private open(): fs.WriteStream {
     // Open synchronously so the file exists before a later rotation renames it.
     const fd = fs.openSync(this.currentPath, "a", 0o600);
-    return fs.createWriteStream(this.currentPath, { fd });
+    const stream = fs.createWriteStream(this.currentPath, { fd });
+    stream.on("error", this.onError);
+    return stream;
   }
 }
 

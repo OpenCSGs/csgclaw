@@ -89,6 +89,53 @@ test("rotates a running log writer when output crosses the size limit", async ()
   }
 });
 
+test("keeps writing when the log cannot be reopened during rotation", async (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "csgclaw-desktop-log-"));
+  try {
+    const current = path.join(directory, "backend.log");
+    const previous = path.join(directory, "backend.previous.log");
+    const errors: unknown[] = [];
+    const writer = new RotatingLogWriter(current, previous, 16, (error) => errors.push(error));
+    writer.write("first-line\n");
+    const failure = Object.assign(new Error("EMFILE: too many open files"), { code: "EMFILE" });
+    const openSync = t.mock.method(fs, "openSync", () => {
+      throw failure;
+    });
+    assert.doesNotThrow(() => writer.write("second-line\n"));
+    openSync.mock.restore();
+    await writer.end();
+
+    assert.deepEqual(errors, [failure]);
+    assert.equal(fs.readFileSync(current, "utf8"), "first-line\nsecond-line\n");
+    assert.equal(fs.existsSync(previous), false);
+  } finally {
+    fs.rmSync(directory, { force: true, recursive: true });
+  }
+});
+
+test("reports an initial open failure without throwing", async (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "csgclaw-desktop-log-"));
+  try {
+    const errors: unknown[] = [];
+    const failure = new Error("EACCES: permission denied");
+    t.mock.method(fs, "openSync", () => {
+      throw failure;
+    });
+    const writer = new RotatingLogWriter(
+      path.join(directory, "backend.log"),
+      path.join(directory, "backend.previous.log"),
+      16,
+      (error) => errors.push(error),
+    );
+    assert.doesNotThrow(() => writer.write("dropped\n"));
+    await writer.end();
+
+    assert.deepEqual(errors, [failure]);
+  } finally {
+    fs.rmSync(directory, { force: true, recursive: true });
+  }
+});
+
 test("records only command-line flag names", () => {
   assert.equal(
     diagnosticLaunchFlags(["CSGClaw", "--squirrel-firstrun", "--token=secret", "document.txt"]),
