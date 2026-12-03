@@ -56,6 +56,31 @@ test("waits for discovery when switching providers in an agent profile", async (
   expect(onPatch).toHaveBeenCalledWith({ provider: "csghub", model_provider_id: "opencsg", model_id: "" });
 });
 
+test("switching to a custom OpenCSG gateway selects Auto and clears the previous tier", async () => {
+  const user = userEvent.setup();
+  const onPatch = vi.fn();
+  const gateway = { ...providers[0], models: ["physical", "auto"], openCSGGateway: true };
+  render(
+    <AgentModelFields
+      providerOptions={[providers[1], gateway]}
+      providerID="opencsg"
+      modelID="auto"
+      models={["auto"]}
+      onPatch={onPatch}
+      onRequireOpenCSGAuth={() => true}
+      t={t}
+    />,
+  );
+  await user.click(screen.getByRole("combobox", { name: t("profileModelProvider") }));
+  await user.click(screen.getByRole("option", { name: /Custom/ }));
+  expect(onPatch.mock.calls[0][0]).toStrictEqual({
+    provider: "api",
+    model_provider_id: "custom",
+    model_id: "auto",
+    auto_profile: undefined,
+  });
+});
+
 test("model choices follow the selected provider when switching in both directions", async () => {
   const user = userEvent.setup();
   const onPatch = vi.fn();

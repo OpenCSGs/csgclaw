@@ -8,6 +8,7 @@ import (
 // Repository owns Agent desired state, Runtime observations and Extension records
 // in the existing local store. It never selects, invokes or starts a Runtime.
 type Repository struct {
+	provisionedWorkerID       string
 	mu                        sync.RWMutex
 	state                     string
 	agents                    map[string]Agent

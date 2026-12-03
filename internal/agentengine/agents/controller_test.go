@@ -6652,14 +6652,15 @@ func TestResolveCodexTemplateCreateSpecSeparatesBaseFromProfileInstructions(t *t
 
 func TestApplyTemplateDefaultsMergesExplicitRuntimeOptions(t *testing.T) {
 	item := hub.Template{RuntimeOptions: map[string]any{"execution_mode": "read_only"}}
-	got := applyTemplateDefaults(CreateAgentSpec{
+	repo := Repository{}
+	got := repo.applyTemplateDefaults(CreateAgentSpec{
 		RuntimeOptions: map[string]any{"local_workspace_dir": "/tmp/project"},
 	}, item)
 	if got.RuntimeOptions["execution_mode"] != "read_only" || got.RuntimeOptions["local_workspace_dir"] != "/tmp/project" {
 		t.Fatalf("merged RuntimeOptions = %#v", got.RuntimeOptions)
 	}
 
-	overridden := applyTemplateDefaults(CreateAgentSpec{
+	overridden := repo.applyTemplateDefaults(CreateAgentSpec{
 		RuntimeOptions: map[string]any{"execution_mode": "standard"},
 	}, item)
 	if overridden.RuntimeOptions["execution_mode"] != "standard" {

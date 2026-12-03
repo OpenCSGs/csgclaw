@@ -1,7 +1,10 @@
 package participant
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"strings"
+	"unicode"
 
 	agent "csgclaw/internal/agentengine/agents"
 	"csgclaw/internal/apitypes"
@@ -87,4 +90,23 @@ const DeleteAgentIfUnreferenced = "if_unreferenced"
 // CanonicalID normalizes a local participant identity for protocol boundaries.
 func CanonicalID(id string) string {
 	return canonicalParticipantID(slugify(id))
+}
+
+// TemplateBootstrapIDs matches the worker and participant IDs chosen by sandbox-runtime.
+func TemplateBootstrapIDs(templateID string) (agentID, participantID string) {
+	if strings.Contains(templateID, "\\") || strings.IndexFunc(templateID, unicode.IsSpace) >= 0 {
+		return "", ""
+	}
+	separator := "/"
+	if !strings.Contains(templateID, separator) {
+		separator = "."
+	}
+	if templateID[strings.LastIndex(templateID, separator)+1:] == "" {
+		return "", ""
+	}
+	// Match sandbox-runtime's persisted worker IDs, including built-in prefixes.
+	name := templateID[strings.LastIndex(templateID, "/")+1:]
+	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(templateID)))
+	participantID = CanonicalID("pt-" + templateID[strings.LastIndex(templateID, separator)+1:])
+	return agent.CanonicalID(name + "-" + digest[:7]), participantID
 }

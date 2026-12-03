@@ -55,6 +55,7 @@ type AgentProfile struct {
 	APIKeyPreview        string                               `json:"api_key_preview,omitempty"`
 	Headers              map[string]string                    `json:"headers,omitempty"`
 	ModelID              string                               `json:"model_id,omitempty"`
+	AutoProfile          string                               `json:"auto_profile,omitempty"`
 	ReasoningEffort      string                               `json:"reasoning_effort,omitempty"`
 	EnableFastMode       bool                                 `json:"enable_fast_mode,omitempty"`
 	RequestOptions       map[string]any                       `json:"request_options,omitempty"`
@@ -402,6 +403,7 @@ type CreateAgentProfile struct {
 	APIKey          string                               `json:"api_key,omitempty"`
 	Headers         map[string]string                    `json:"headers,omitempty"`
 	ModelID         string                               `json:"model_id,omitempty"`
+	AutoProfile     string                               `json:"auto_profile,omitempty"`
 	ReasoningEffort string                               `json:"reasoning_effort,omitempty"`
 	EnableFastMode  bool                                 `json:"enable_fast_mode,omitempty"`
 	RequestOptions  map[string]any                       `json:"request_options,omitempty"`

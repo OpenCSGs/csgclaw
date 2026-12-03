@@ -2,6 +2,8 @@ package llm
 
 import (
 	"context"
+	"net/http"
+	"os"
 	"strings"
 
 	agent "csgclaw/internal/agentengine/agents"
@@ -19,6 +21,35 @@ type sessionProfileReader interface {
 // WithSessionModel carries the verified selection for the active native turn.
 func WithSessionModel(ctx context.Context, selection contract.TurnModel) context.Context {
 	return context.WithValue(ctx, sessionModelKey{}, selection)
+}
+
+// Resolve the header on the outgoing request so stored provider headers stay reusable across models.
+func routedAutoProfile(agentID string, profile agent.AgentProfile, override string) (agent.AgentProfile, error) {
+	id := override
+	if id == "" {
+		id = profile.AutoProfile
+		// A dedicated instance without a template is served by its Manager.
+		if agent.CanonicalID(agentID) == agent.ManagerUserID && profile.ModelProviderID == "remote" &&
+			os.Getenv("OPENCSG_SANDBOX_TYPE") == "csgclaw" && os.Getenv("TEMPLATE_ID") == "" {
+			if provisioned, ok := os.LookupEnv(config.AutoRoutingProfileEnv); ok {
+				id = provisioned
+			}
+		}
+	}
+	if id == "" {
+		return profile, nil
+	}
+	if profile.ModelID != "auto" || !profile.UsesOpenCSGAIGateway() {
+		if override != "" {
+			return agent.AgentProfile{}, &HTTPError{Status: http.StatusConflict, Message: "Auto routing profile requires the OpenCSG Auto model"}
+		}
+		return profile, nil
+	}
+	if !config.ValidAutoRoutingProfileID(id) {
+		return agent.AgentProfile{}, &HTTPError{Status: http.StatusConflict, Message: "invalid Auto routing profile ID"}
+	}
+	profile.Headers = autoProfileHeaders(profile.Headers, id)
+	return profile, nil
 }
 
 func autoProfileHeaders(base map[string]string, profileID string) map[string]string {

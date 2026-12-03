@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -73,6 +74,7 @@ type AgentProfile struct {
 	Headers              map[string]string                    `json:"headers,omitempty"`
 	ModelID              string                               `json:"model_id,omitempty"`
 	InputModalities      []string                             `json:"-"`
+	AutoProfile          string                               `json:"auto_profile,omitempty"`
 	ReasoningEffort      string                               `json:"reasoning_effort,omitempty"`
 	EnableFastMode       bool                                 `json:"enable_fast_mode,omitempty"`
 	RequestOptions       map[string]any                       `json:"request_options,omitempty"`
@@ -95,6 +97,7 @@ type AgentProfileView struct {
 	APIKeyPreview        string                               `json:"api_key_preview,omitempty"`
 	Headers              map[string]string                    `json:"headers,omitempty"`
 	ModelID              string                               `json:"model_id,omitempty"`
+	AutoProfile          string                               `json:"auto_profile,omitempty"`
 	ReasoningEffort      string                               `json:"reasoning_effort,omitempty"`
 	EnableFastMode       bool                                 `json:"enable_fast_mode"`
 	RequestOptions       map[string]any                       `json:"request_options,omitempty"`
@@ -153,6 +156,9 @@ func normalizeProfile(profile AgentProfile, fallbackName, fallbackDescription st
 	out.BaseURL = strings.TrimRight(strings.TrimSpace(out.BaseURL), "/")
 	out.APIKey = strings.TrimSpace(out.APIKey)
 	out.ModelID = strings.TrimSpace(out.ModelID)
+	if out.ModelID != "auto" {
+		out.AutoProfile = ""
+	}
 	out.InputModalities = resolvedInputModalities(out.Provider, out.ModelID, modelSupportsVision(out.InputModalities))
 	out.ReasoningEffort = config.NormalizeReasoningEffort(out.ReasoningEffort)
 	if out.ReasoningEffort == "" {
@@ -306,6 +312,7 @@ func profileViewWithAgentRuntimeOptions(profile AgentProfile, _ map[string]any, 
 		APIKeyPreview:        apiKeyPreview(profile.APIKey),
 		Headers:              profile.Headers,
 		ModelID:              profile.ModelID,
+		AutoProfile:          profile.AutoProfile,
 		ReasoningEffort:      profile.ReasoningEffort,
 		EnableFastMode:       profile.EnableFastMode,
 		RequestOptions:       profile.RequestOptions,
@@ -435,11 +442,32 @@ func ProfileBaseURL(profile AgentProfile) string {
 	return profileBaseURL(profile)
 }
 
+// provisionedTemplateModel applies the sandbox selection only to its bootstrapped worker.
+func (s *Repository) provisionedTemplateModel(agentID, templateRef string) (model, autoProfile string, ok bool) {
+	if s.provisionedWorkerID == "" || CanonicalID(agentID) != s.provisionedWorkerID || templateRef == "" || os.Getenv("OPENCSG_SANDBOX_TYPE") != "csgclaw" || os.Getenv("TEMPLATE_ID") != templateRef {
+		return "", "", false
+	}
+	autoProfile, ok = os.LookupEnv(config.AutoRoutingProfileEnv)
+	model = strings.TrimSpace(os.Getenv("CSGCLAW_LLM_MODEL"))
+	return model, autoProfile, ok && model != ""
+}
+
 // UsesOpenCSGAIGateway reports whether the resolved profile uses the built-in
 // OpenCSG connection or a custom provider pointed at a configured or public OpenCSG gateway.
 func (profile AgentProfile) UsesOpenCSGAIGateway() bool {
-	return profile.Provider == ProviderCSGHub ||
-		(profile.Provider == ProviderAPI && isOpenCSGAIGatewayURL(profileBaseURL(profile)))
+	if profile.Provider == ProviderCSGHub {
+		return true
+	}
+	if profile.Provider != ProviderAPI {
+		return false
+	}
+	baseURL := profileBaseURL(profile)
+	if isOpenCSGAIGatewayURL(baseURL) {
+		return true
+	}
+	// Managed instances register their gateway as an API provider named remote.
+	managed := normalizedGatewayEndpoint(os.Getenv("CSGCLAW_LLM_BASE_URL"))
+	return profile.ModelProviderID == "remote" && os.Getenv("OPENCSG_SANDBOX_TYPE") == "csgclaw" && managed != "" && normalizedGatewayEndpoint(baseURL) == managed
 }
 
 func profileAPIKey(profile AgentProfile) string {

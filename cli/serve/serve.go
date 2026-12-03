@@ -1280,10 +1280,41 @@ func newAgentService(cfg config.Config, feishuProvider feishu.AgentCredentialPro
 		agent.WithBootstrapDefaultTemplates(cfg.Bootstrap),
 	}
 
+	workerID, err := provisionedTemplateWorkerID()
+	if err != nil {
+		return nil, err
+	}
+	if workerID != "" {
+		opts = append(opts, agent.WithProvisionedTemplateWorker(workerID))
+	}
+
 	if hubSvc != nil {
 		opts = append(opts, agent.WithHubService(hubSvc))
 	}
 	return agent.NewControllerWithLLM(effectiveLLMConfig(cfg), cfg.Server, bootstrapDefaults.ManagerImage, agentsPath, opts...)
+}
+
+func provisionedTemplateWorkerID() (string, error) {
+	if _, set := os.LookupEnv(config.AutoRoutingProfileEnv); !set || os.Getenv("OPENCSG_SANDBOX_TYPE") != "csgclaw" {
+		return "", nil
+	}
+	derivedID, participantID := participant.TemplateBootstrapIDs(os.Getenv("TEMPLATE_ID"))
+	if derivedID == "" {
+		return "", nil
+	}
+	path, err := defaultParticipantsPath()
+	if err != nil {
+		return "", err
+	}
+	store, err := participant.NewStore(path)
+	if err != nil {
+		return "", err
+	}
+	// Bootstrap reuses an existing binding even when its worker predates the derived ID.
+	if bound, ok := store.Get(participant.ChannelCSGClaw, participantID); ok && bound.Type == participant.TypeAgent && bound.AgentID != "" {
+		return bound.AgentID, nil
+	}
+	return derivedID, nil
 }
 
 type bootstrapManagerAgentService struct {

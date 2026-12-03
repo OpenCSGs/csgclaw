@@ -229,7 +229,11 @@ func normalizeTemplateModelConfig(raw *apitypes.TemplateModelConfig) (*apitypes.
 	}
 	normalized := &apitypes.TemplateModelConfig{
 		ModelID:         strings.TrimSpace(raw.ModelID),
+		AutoProfile:     raw.AutoProfile,
 		ReasoningEffort: config.NormalizeReasoningEffort(raw.ReasoningEffort),
+	}
+	if err := config.ValidateAutoRoutingProfile(normalized.ModelID, normalized.AutoProfile); err != nil {
+		return nil, fmt.Errorf("model_config: %w", err)
 	}
 	if normalized.ModelID == "" && normalized.ReasoningEffort == "" {
 		return nil, nil

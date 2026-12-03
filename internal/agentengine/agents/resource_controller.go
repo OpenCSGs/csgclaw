@@ -847,7 +847,7 @@ func modelSpecConfigured(spec contract.ModelSpec) bool {
 	return strings.TrimSpace(spec.Selector) != "" || strings.TrimSpace(spec.Provider) != "" ||
 		strings.TrimSpace(spec.ProviderID) != "" || strings.TrimSpace(spec.BaseURL) != "" ||
 		strings.TrimSpace(spec.APIKey) != "" || strings.TrimSpace(spec.ModelID) != "" ||
-		strings.TrimSpace(spec.ReasoningEffort) != "" || spec.FastMode || len(spec.Headers) > 0 ||
+		spec.AutoProfile != "" || strings.TrimSpace(spec.ReasoningEffort) != "" || spec.FastMode || len(spec.Headers) > 0 ||
 		len(spec.Env) > 0 || len(spec.Options) > 0
 }
 
@@ -985,6 +985,7 @@ func modelToService(spec contract.ModelSpec) AgentProfile {
 		APIKey:          spec.APIKey,
 		Headers:         maps.Clone(spec.Headers),
 		ModelID:         strings.TrimSpace(spec.ModelID),
+		AutoProfile:     spec.AutoProfile,
 		ReasoningEffort: strings.TrimSpace(spec.ReasoningEffort),
 		EnableFastMode:  spec.FastMode,
 		RequestOptions:  utils.CloneAnyMap(spec.Options),
@@ -1006,6 +1007,7 @@ func modelFromService(profile AgentProfile) contract.ModelSpec {
 		APIKey:          profile.APIKey,
 		Headers:         maps.Clone(profile.Headers),
 		ModelID:         profile.ModelID,
+		AutoProfile:     profile.AutoProfile,
 		ReasoningEffort: profile.ReasoningEffort,
 		FastMode:        profile.EnableFastMode,
 		Options:         utils.CloneAnyMap(profile.RequestOptions),
@@ -1034,6 +1036,7 @@ func modelViewFromService(view AgentProfileView) contract.ModelView {
 			BaseURL:         view.BaseURL,
 			Headers:         maps.Clone(view.Headers),
 			ModelID:         view.ModelID,
+			AutoProfile:     view.AutoProfile,
 			ReasoningEffort: view.ReasoningEffort,
 			FastMode:        view.EnableFastMode,
 			Env:             maps.Clone(view.Env),
@@ -1139,6 +1142,7 @@ func (f *Controller) specFromService(selected Agent, skills []string, includeSec
 			BaseURL:         selected.AgentProfile.BaseURL,
 			Headers:         maps.Clone(selected.AgentProfile.Headers),
 			ModelID:         selected.AgentProfile.ModelID,
+			AutoProfile:     selected.AgentProfile.AutoProfile,
 			ReasoningEffort: selected.AgentProfile.ReasoningEffort,
 			FastMode:        selected.AgentProfile.EnableFastMode,
 			Env:             maps.Clone(selected.AgentProfile.Env),

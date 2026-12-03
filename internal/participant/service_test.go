@@ -5,12 +5,15 @@ import (
 	"csgclaw/internal/agentengine"
 	agent "csgclaw/internal/agentengine/agents"
 	"csgclaw/internal/agentengine/enginetest"
+	"csgclaw/internal/apitypes"
 	"csgclaw/internal/assets"
 	"csgclaw/internal/config"
 	"csgclaw/internal/im"
+	"csgclaw/internal/mcpschema"
 	agentruntime "csgclaw/internal/runtime"
 	"csgclaw/internal/sandbox"
 	"csgclaw/internal/sandbox/sandboxtest"
+	hub "csgclaw/internal/template"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -1188,4 +1191,45 @@ func (testRuntime) State(context.Context, agentruntime.Handle) (agentruntime.Sta
 
 func (testRuntime) Info(context.Context, agentruntime.Handle) (agentruntime.Info, error) {
 	return agentruntime.Info{State: agentruntime.StateRunning, CreatedAt: time.Now().UTC()}, nil
+}
+
+func (testRuntime) ValidateMCPServers(_ context.Context, current agentruntime.MCPServersSnapshot) error {
+	return mcpschema.ValidateMCPServers(current.Servers)
+}
+
+func (testRuntime) MCPServersRestartRequired(change agentruntime.MCPServersChange) (bool, error) {
+	return agentruntime.MCPServersNeedsRestart(change.Previous.Servers, change.Current.Servers)
+}
+
+func TestParticipantBindingAutoProfileOverridesTemplate(t *testing.T) {
+	controller := mustNewAgentService(t)
+	controller.Models().SetLLMConfig(config.LLMConfig{Default: "remote.auto", Providers: map[string]config.ProviderConfig{
+		"remote": {Status: "connected", BaseURL: "https://gateway.example/v1", APIKey: "test-key", Models: []string{"auto"}},
+	}})
+	defer controller.Close()
+	root := t.TempDir()
+	_, err := hub.NewLocalStore(root).Publish(t.Context(), hub.PublishSpec{
+		ID: "worker", Name: "worker", RuntimeKind: agent.RuntimeKindCodex,
+		ModelConfig:  &apitypes.TemplateModelConfig{ModelID: "auto", AutoProfile: "quick"},
+		WorkspaceRef: hub.WorkspaceRef{Kind: hub.WorkspaceKindDir, Path: t.TempDir()},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry, err := hub.NewService(config.HubConfig{DefaultRegistry: "local", Registries: []config.HubRegistryConfig{{Name: "local", Kind: hub.RegistryKindLocal, Path: root, Enabled: true}}}, hub.DefaultStoreFactory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(NewMemoryStore(nil), WithAgentEngine(agentengine.New(controller)), WithIMService(im.NewService()))
+	bound, err := svc.Create(t.Context(), CreateRequest{
+		ID: "worker", Name: "worker", Channel: ChannelCSGClaw, Type: TypeAgent, AgentHubService: registry,
+		AgentBinding: AgentBindingSpec{Mode: BindingModeCreate, Agent: &agent.CreateAgentSpec{FromTemplate: "local.worker", AgentProfile: agent.AgentProfile{AutoProfile: "quality"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	item, ok := controller.Agent(bound.AgentID)
+	if !ok || item.AgentProfile.ModelID != "auto" || item.AgentProfile.AutoProfile != "quality" {
+		t.Fatalf("bound worker model = %s/%s", item.AgentProfile.ModelID, item.AgentProfile.AutoProfile)
+	}
 }

@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"csgclaw/internal/agentengine/lifecycle"
+	"csgclaw/internal/apitypes"
 	"csgclaw/internal/assets"
 	"csgclaw/internal/config"
 	"csgclaw/internal/identity"
@@ -217,6 +218,14 @@ type Controller struct {
 }
 
 type ControllerOption func(*Controller) error
+
+// WithProvisionedTemplateWorker scopes the deployment model to the worker bound at startup.
+func WithProvisionedTemplateWorker(id string) ControllerOption {
+	return func(s *Controller) error {
+		s.provisionedWorkerID = CanonicalID(id)
+		return nil
+	}
+}
 
 // AttachEngine supplies the shared process-local execution resources at composition.
 func (s *Controller) AttachEngine(files *contract.FileStore, interactions *interactionstate.Coordinator, extensions RuntimeExtensionsController, interrupt ...func(string)) {
@@ -1054,7 +1063,7 @@ func (s *Controller) resolveTemplateCreateSpecWithService(
 
 	spec.sourceTemplateRef = templateRef
 	cleanup := templateWorkspaceCleanup(item.Source.Kind, workspace)
-	spec = applyTemplateDefaults(spec, item)
+	spec = s.applyTemplateDefaults(spec, item)
 	spec = applyTemplateEnvDefaults(spec, item)
 	if strings.TrimSpace(workspace.Kind) == hub.WorkspaceKindDir {
 		templateRuntimeKind := agentruntime.RuntimeConfigForKind(item.RuntimeKind).LegacyKind()
@@ -1198,10 +1207,16 @@ func validateDefaultTemplateCompatibility(expectedRole string, spec CreateAgentS
 	return nil
 }
 
-func applyTemplateDefaults(spec CreateAgentSpec, item hub.Template) CreateAgentSpec {
+func (s *Repository) applyTemplateDefaults(spec CreateAgentSpec, item hub.Template) CreateAgentSpec {
 	if item.ModelConfig != nil {
 		modelConfig := *item.ModelConfig
 		spec.TemplateModelConfig = &modelConfig
+	}
+	if model, id, ok := s.provisionedTemplateModel(spec.ID, spec.sourceTemplateRef); ok {
+		if spec.TemplateModelConfig == nil {
+			spec.TemplateModelConfig = &apitypes.TemplateModelConfig{}
+		}
+		spec.TemplateModelConfig.ModelID, spec.TemplateModelConfig.AutoProfile = model, id
 	}
 	if strings.TrimSpace(spec.Name) == "" {
 		spec.Name = item.Name

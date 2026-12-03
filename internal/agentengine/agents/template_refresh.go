@@ -52,7 +52,7 @@ func (s *Controller) refreshWorkerTemplate(ctx context.Context, id, ref string) 
 	if !strings.EqualFold(current.RuntimeKind, overlay.RuntimeKind) {
 		return contract.Agent{}, fmt.Errorf("template runtime %q differs from worker runtime %q", overlay.RuntimeKind, current.RuntimeKind)
 	}
-	update, err := s.templateRefreshConfig(ctx, current, overlay)
+	update, err := s.templateRefreshConfig(ctx, current, ref, overlay)
 	if err != nil {
 		return contract.Agent{}, err
 	}
@@ -151,7 +151,7 @@ func (s *Controller) refreshWorkerTemplate(ctx context.Context, id, ref string) 
 	return s.convert(current)
 }
 
-func (s *Controller) templateRefreshConfig(ctx context.Context, current Agent, overlay hub.WorkerOverlay) (UpdateRequest, error) {
+func (s *Controller) templateRefreshConfig(ctx context.Context, current Agent, ref string, overlay hub.WorkerOverlay) (UpdateRequest, error) {
 	var update UpdateRequest
 	if overlay.Description != nil && *overlay.Description != current.Description {
 		update.Description = overlay.Description
@@ -171,8 +171,18 @@ func (s *Controller) templateRefreshConfig(ctx context.Context, current Agent, o
 		update.FieldMask = append(update.FieldMask, "runtime_options")
 	}
 	profile := cloneProfile(current.AgentProfile)
-	if overlay.Model.ID != nil {
-		profile.ModelID = *overlay.Model.ID
+	if model, tier, ok := s.provisionedTemplateModel(current.ID, ref); ok && profile.ModelProviderID == "remote" {
+		profile.ModelID, profile.AutoProfile = model, tier
+	} else {
+		if overlay.Model.ID != nil {
+			profile.ModelID = *overlay.Model.ID
+			if strings.TrimSpace(profile.ModelID) != "auto" {
+				profile.AutoProfile = ""
+			}
+		}
+		if overlay.Model.AutoProfile != nil {
+			profile.AutoProfile = *overlay.Model.AutoProfile
+		}
 	}
 	if overlay.Model.ReasoningEffort != nil {
 		profile.ReasoningEffort = *overlay.Model.ReasoningEffort

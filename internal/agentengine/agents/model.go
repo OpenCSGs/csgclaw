@@ -480,9 +480,10 @@ func (s *CreateAgentSpec) UnmarshalJSON(data []byte) error {
 
 // ModelConfigPatch updates selected model fields without replacing secrets or other settings.
 type ModelConfigPatch struct {
-	ModelID    *string            `json:"model_id,omitempty"`
-	ProviderID *string            `json:"provider_id,omitempty"`
-	Env        map[string]*string `json:"env,omitempty"`
+	AutoProfile *string            `json:"auto_profile,omitempty"`
+	ModelID     *string            `json:"model_id,omitempty"`
+	ProviderID  *string            `json:"provider_id,omitempty"`
+	Env         map[string]*string `json:"env,omitempty"`
 }
 
 type UpdateRequest struct {

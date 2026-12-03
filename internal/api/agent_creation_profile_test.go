@@ -87,3 +87,37 @@ func TestCreateParticipantPreservesInstructionsAndSkillSelection(t *testing.T) {
 		})
 	}
 }
+
+func TestCreateAgentWithTemplateTierOverride(t *testing.T) {
+	controller, _ := mustNewSeededServiceWithPath(t, nil)
+	t.Cleanup(func() { _ = controller.Close() })
+	controller.Models().SetLLMConfig(config.LLMConfig{Default: "remote.physical", Providers: map[string]config.ProviderConfig{
+		"remote": {BaseURL: "https://gateway.example/v1", APIKey: "test-key", Models: []string{"physical", "auto"}},
+	}})
+	templates := mustNewLocalTemplateHubService(t, "worker", hub.Template{Name: "worker", RuntimeKind: agent.RuntimeNameCodex,
+		ModelConfig: &apitypes.TemplateModelConfig{ModelID: "auto", AutoProfile: "quick"},
+	})
+	handler := &Handler{svc: controller, hub: templates, agentEngine: agentengine.New(controller), workspace: controller.Workspace(), agentModels: controller.Models(), agentRuntime: controller}
+	for _, tc := range []struct {
+		profile string
+		status  int
+	}{
+		{`{"model_id":"physical","auto_profile":"quality"}`, http.StatusBadRequest},
+		{`{"auto_profile":"quality"}`, http.StatusCreated},
+	} {
+		rec := httptest.NewRecorder()
+		handler.Routes().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/agents", strings.NewReader(`{"name":"review-worker","from_template":"local.worker","agent_profile":`+tc.profile+`}`)))
+		if rec.Code != tc.status {
+			t.Fatalf("create with %s: HTTP %d, %s", tc.profile, rec.Code, rec.Body)
+		}
+		if rec.Code == http.StatusCreated {
+			var result apitypes.Agent
+			if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
+				t.Fatal(err)
+			}
+			if result.ProfileConfig.ModelID != "auto" || result.ProfileConfig.AutoProfile != "quality" {
+				t.Fatalf("created model = %s/%s", result.ProfileConfig.ModelID, result.ProfileConfig.AutoProfile)
+			}
+		}
+	}
+}

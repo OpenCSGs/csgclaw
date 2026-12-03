@@ -4,6 +4,7 @@ import { ModelProviderBalanceBadge } from "@/components/business/ModelProviderBa
 import { ModelOptionLabel } from "@/components/business/ProfileControls";
 import {
   MODEL_PROVIDER_IDS,
+  OPENCSG_AUTO_MODEL_ID,
   defaultModelIDForProvider,
   providerNameForProviderID,
   type modelProviderSelectOptionsFromCatalog,
@@ -16,6 +17,7 @@ export type AgentModelFieldsProps = {
   providerOptions: Readonly<ReturnType<typeof modelProviderSelectOptionsFromCatalog>>;
   providerID: string;
   modelID: string;
+  autoProfile?: string;
   models: readonly string[];
   busy?: boolean;
   deferModelSelection?: boolean;
@@ -30,6 +32,7 @@ export function AgentModelFields({
   providerOptions,
   providerID,
   modelID,
+  autoProfile,
   models,
   busy = false,
   deferModelSelection = false,
@@ -46,6 +49,8 @@ export function AgentModelFields({
         option.models.some((model) => !option.imageModels?.includes(model) && !option.videoModels?.includes(model))),
   );
   const selectedProvider = providerOptions.find((option) => option.id === providerID);
+  const openCSG = providerID === MODEL_PROVIDER_IDS.OpenCSG || selectedProvider?.openCSGGateway;
+  const pickerModelID = openCSG && modelID === OPENCSG_AUTO_MODEL_ID && autoProfile ? `auto:${autoProfile}` : modelID;
   return (
     <>
       <Field required label={t("profileModelProvider")}>
@@ -67,13 +72,14 @@ export function AgentModelFields({
           onValueChange={(value) => {
             const provider = providerOptions.find((option) => option.id === value);
             if (!provider) {
-              onPatch({ model_id: "", model_provider_id: "" });
+              onPatch({ model_id: "", model_provider_id: "", auto_profile: undefined });
               return;
             }
             if (provider.disabled || (provider.id === MODEL_PROVIDER_IDS.OpenCSG && !onRequireOpenCSGAuth())) return;
             onPatch({
               provider: providerNameForProviderID(provider.id),
               model_provider_id: provider.id,
+              ...(provider.id !== providerID ? { auto_profile: undefined } : {}),
               model_id: deferModelSelection
                 ? ""
                 : defaultModelIDForProvider(provider.id, provider.models, provider.openCSGGateway),
@@ -108,11 +114,17 @@ export function AgentModelFields({
           placeholder={t(providerID ? "profileSelectModel" : "profileProviderSelectFirst")}
           providers={selectedProvider ? [{ ...selectedProvider, models: [...models] }] : []}
           providerID={providerID}
-          modelID={modelID}
+          modelID={pickerModelID}
           disabled={busy}
           onChoose={(id, model) => {
             if (id === MODEL_PROVIDER_IDS.OpenCSG && !onRequireOpenCSGAuth()) return;
-            onPatch({ provider: providerNameForProviderID(id), model_provider_id: id, model_id: model });
+            if (id === providerID && model === pickerModelID) return;
+            onPatch({
+              provider: providerNameForProviderID(id),
+              model_provider_id: id,
+              model_id: model,
+              auto_profile: undefined,
+            });
           }}
           t={t}
         />

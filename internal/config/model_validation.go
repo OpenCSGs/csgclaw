@@ -6,8 +6,22 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"regexp"
 	"strings"
 )
+
+const AutoRoutingProfileEnv = "CSGCLAW_LLM_AUTO_PROFILE"
+
+var autoRoutingProfileID = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,63}$`)
+
+func ValidAutoRoutingProfileID(id string) bool { return autoRoutingProfileID.MatchString(id) }
+
+func ValidateAutoRoutingProfile(model, id string) error {
+	if id != "" && (strings.TrimSpace(model) != "auto" || !ValidAutoRoutingProfileID(id)) {
+		return &ModelValidationError{Message: "auto_profile requires model auto and a valid routing profile ID"}
+	}
+	return nil
+}
 
 const (
 	ProviderLLMAPI     = "llm-api"

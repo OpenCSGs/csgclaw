@@ -732,3 +732,41 @@ func (f modelProviderFakeRuntime) State(context.Context, agentruntime.Handle) (a
 func (f modelProviderFakeRuntime) Info(context.Context, agentruntime.Handle) (agentruntime.Info, error) {
 	return agentruntime.Info{State: agentruntime.StateStopped, CreatedAt: time.Now().UTC()}, nil
 }
+
+func TestAgentModelPatchClearsOnlyInheritedAutoProfile(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(configPath, []byte(`[models]
+default = "remote.auto"
+[models.providers.remote]
+base_url = "https://gateway.example/v1"
+api_key = "test-key"
+models = ["auto", "physical"]
+`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	srv := newModelProviderTestHandler(t, configPath, []agent.Agent{{
+		ID: "agent-worker", Name: "worker", Role: agent.RoleWorker, RuntimeKind: agent.RuntimeKindCodex,
+		AgentProfile: agent.AgentProfile{Provider: agent.ProviderAPI, ModelProviderID: "remote", ModelID: "auto", AutoProfile: "quality", ProfileComplete: true},
+	}})
+	for _, tc := range []struct {
+		patch       string
+		status      int
+		model, tier string
+	}{
+		{`{"env":{"SAMPLE":"1"}}`, 200, "auto", "quality"},
+		{`{"model_id":"physical","auto_profile":"quality"}`, 400, "auto", "quality"},
+		{`{"model_id":"physical"}`, 200, "physical", ""},
+		{`{"model_id":"auto","auto_profile":"quick"}`, 200, "auto", "quick"},
+		{`{"auto_profile":""}`, 200, "auto", ""},
+	} {
+		rec := httptest.NewRecorder()
+		srv.Routes().ServeHTTP(rec, httptest.NewRequest(http.MethodPatch, "/api/v1/agents/agent-worker", strings.NewReader(`{"model_config_patch":`+tc.patch+`}`)))
+		if rec.Code != tc.status {
+			t.Fatalf("PATCH %s: %d %s", tc.patch, rec.Code, rec.Body)
+		}
+		item, ok := srv.svc.Agent("agent-worker")
+		if !ok || item.AgentProfile.ModelID != tc.model || item.AgentProfile.AutoProfile != tc.tier {
+			t.Fatalf("PATCH %s saved %s/%s", tc.patch, item.AgentProfile.ModelID, item.AgentProfile.AutoProfile)
+		}
+	}
+}

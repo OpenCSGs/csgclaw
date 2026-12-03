@@ -4,6 +4,7 @@ import (
 	context "context"
 	"csgclaw/internal/apitypes"
 	config "csgclaw/internal/config"
+	"csgclaw/internal/modelprovider"
 	agentruntime "csgclaw/internal/runtime"
 	hub "csgclaw/internal/template"
 	errors "errors"
@@ -79,6 +80,14 @@ func (s *WorkspaceService) HubPublishSpec(agentID string, includeMemory bool) (h
 			return hub.PublishSpec{}, fmt.Errorf("stat codex memory summary: %w", statErr)
 		}
 	}
+	model := apitypes.TemplateModelConfig{
+		ModelID:         got.AgentProfile.ModelID,
+		AutoProfile:     got.AgentProfile.AutoProfile,
+		ReasoningEffort: got.AgentProfile.ReasoningEffort,
+	}
+	if tier := modelprovider.OpenCSGAutoProfileForModel(model.ModelID); tier != "" && s.models.hydrateProfileFromCatalog(got.AgentProfile).UsesOpenCSGAIGateway() {
+		model.ModelID, model.AutoProfile = modelprovider.OpenCSGAutoModel, tier
+	}
 	return hub.PublishSpec{
 		ID:             got.ID,
 		IncludeMemory:  includeMemory,
@@ -89,10 +98,7 @@ func (s *WorkspaceService) HubPublishSpec(agentID string, includeMemory bool) (h
 		RuntimeKind:    got.RuntimeConfig().Kind(),
 		Image:          got.Image,
 		RuntimeOptions: runtimeOptions,
-		ModelConfig: &apitypes.TemplateModelConfig{
-			ModelID:         got.AgentProfile.ModelID,
-			ReasoningEffort: got.AgentProfile.ReasoningEffort,
-		},
+		ModelConfig:    &model,
 		WorkspaceRef: hub.WorkspaceRef{
 			Kind:             hub.WorkspaceKindDir,
 			Path:             layout.WorkspaceRoot,

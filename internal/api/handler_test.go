@@ -5582,6 +5582,7 @@ func mustNewLocalTemplateHubService(t *testing.T, id string, item hub.Template) 
 		Version:        item.Version,
 		Image:          item.Image,
 		RuntimeOptions: item.RuntimeOptions,
+		ModelConfig:    item.ModelConfig,
 		WorkspaceRef:   hub.WorkspaceRef{Kind: hub.WorkspaceKindDir, Path: workspaceRoot},
 		UpdatedAt:      time.Date(2026, 5, 12, 9, 0, 0, 0, time.UTC),
 	}); err != nil {
