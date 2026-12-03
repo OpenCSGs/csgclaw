@@ -24,7 +24,6 @@ import (
 )
 
 const scionOrigin = "https://scion.opencsg.com"
-const scionLoginStateParam = "scion_state"
 
 var scionRepoPath = regexp.MustCompile(`^(?:user/)?[A-Za-z0-9_][A-Za-z0-9_.-]*/[A-Za-z0-9_][A-Za-z0-9_.-]*$`)
 
@@ -110,10 +109,12 @@ func (h *Handler) handleScionLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	state := hex.EncodeToString(nonce[:])
-	query := callback.Query()
-	query.Set(scionLoginStateParam, state)
-	callback.RawQuery = query.Encode()
-	result, err := appAuthLogin(r, authLoginRequest{CallbackURL: callback.String(), AdvertiseBaseURL: base, OpenCSGBaseURL: auth.DefaultOpenCSGBaseURL})
+	result, err := appAuthLogin(r, authLoginRequest{
+		CallbackURL:      callback.String(),
+		ScionState:       state,
+		AdvertiseBaseURL: base,
+		OpenCSGBaseURL:   auth.DefaultOpenCSGBaseURL,
+	})
 	if err != nil {
 		writeCodedAPIError(w, http.StatusBadGateway, "scion_login_unavailable", "Scion sign-in is unavailable")
 		return
