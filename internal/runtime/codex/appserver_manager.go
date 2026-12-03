@@ -591,7 +591,7 @@ func (m *appServerManager) ensureSession(ctx context.Context, handle SessionHand
 
 	live.mu.Lock()
 	if threadID := strings.TrimSpace(live.conversationSessions[conversationKey]); threadID != "" && live.loadedConversations[conversationKey] {
-		if !publishFiles || live.filePublishingThreads[threadID] {
+		if !live.unusedThreads[threadID] || !publishFiles || live.filePublishingThreads[threadID] {
 			live.mu.Unlock()
 			return threadID, nil
 		}
@@ -608,21 +608,18 @@ func (m *appServerManager) ensureSession(ctx context.Context, handle SessionHand
 	withFileTools := live.filePublishingThreads[previous]
 	unused := live.unusedThreads[previous]
 	live.mu.Unlock()
-	if loaded && (!publishFiles || withFileTools) {
+	if loaded && (!unused || !publishFiles || withFileTools) {
 		return previous, nil
 	}
-	needsTools := previous != "" && publishFiles && !withFileTools && !unused
-	if needsTools && loaded {
-		return "", fmt.Errorf("saved Codex thread %q lacks the required tools; reset the conversation to start with the new tools", previous)
-	}
-	withFileTools = withFileTools || publishFiles
-	threadID, err := m.startOrResumeThread(ctx, live, previous, unused, withFileTools)
+	startWithFileTools := withFileTools || publishFiles
+	threadID, err := m.startOrResumeThread(ctx, live, previous, unused, startWithFileTools)
 	if err != nil {
 		return "", err
 	}
-
-	if needsTools && threadID == previous {
-		return "", fmt.Errorf("restored Codex thread %q lacks the required tools; reset the conversation to start with the new tools", previous)
+	// A resumed thread keeps the tools registered at creation. Only a new
+	// thread received the tool definitions passed to thread/start above.
+	if threadID != previous {
+		withFileTools = startWithFileTools
 	}
 	live.conversationPersistMu.Lock()
 	defer live.conversationPersistMu.Unlock()

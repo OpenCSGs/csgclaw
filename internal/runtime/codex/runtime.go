@@ -1730,16 +1730,7 @@ func (r *Runtime) readSessionMetadata(runtimeID string) (sessionMetadata, error)
 	if err != nil {
 		return sessionMetadata{}, err
 	}
-	meta, err := readSavedThreads(r.readFile, filepath.Dir(path))
-	if err != nil {
-		return sessionMetadata{}, err
-	}
-	// Native dynamic tools are persisted at thread creation and cannot be added
-	// by thread/resume. Reuse the existing capability-upgrade path for older sets.
-	if meta.DynamicToolsVersion != engineDynamicToolsVersion {
-		meta.FilePublishingConversations = nil
-	}
-	return normalizeSessionMetadata(meta), nil
+	return readSavedThreads(r.readFile, filepath.Dir(path))
 }
 
 // Older room imports can omit session_id. An explicit empty ID means that
@@ -2232,9 +2223,8 @@ type runtimeMetadata struct {
 	ExitCode       int                `json:"exit_code,omitempty"`
 }
 
-// Increment whenever the engine-facing dynamic tool set or schema changes.
-// Persisted Codex threads cannot acquire new dynamic tools through thread/resume,
-// so an older version must rotate to a fresh thread on the next conversation turn.
+// Version of the dynamic tools registered on new engine threads. Codex keeps
+// each existing thread's tool definitions when it resumes that thread.
 const engineDynamicToolsVersion = 8
 
 type sessionMetadata struct {
