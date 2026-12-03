@@ -87,6 +87,8 @@ export function rotateLogFileIfNeeded(currentPath: string, previousPath: string,
 export class RotatingLogWriter {
   private stream: fs.WriteStream | null = null;
   private size = 0;
+  // True while the active stream's file has been renamed to previousPath.
+  private writingPrevious = false;
   private readonly closing: Promise<void>[] = [];
 
   constructor(
@@ -131,14 +133,19 @@ export class RotatingLogWriter {
   private rotate(current: fs.WriteStream): void {
     // The open handle follows the renamed file on every platform, so pending
     // writes land in the previous generation before the new file is opened.
-    try {
-      fs.rmSync(this.previousPath, { force: true });
-      fs.renameSync(this.currentPath, this.previousPath);
-    } catch (error) {
-      // Keep appending and retry after another full generation of output.
-      this.size = 0;
-      this.onError(error);
-      return;
+    // If an earlier rollback failed, the active file already is the previous
+    // generation and must be kept; only the new file still needs opening.
+    if (!this.writingPrevious) {
+      try {
+        fs.rmSync(this.previousPath, { force: true });
+        fs.renameSync(this.currentPath, this.previousPath);
+      } catch (error) {
+        // Keep appending and retry after another full generation of output.
+        this.size = 0;
+        this.onError(error);
+        return;
+      }
+      this.writingPrevious = true;
     }
     let replacement: fs.WriteStream;
     try {
@@ -147,6 +154,7 @@ export class RotatingLogWriter {
       // Keep the current handle so no output is lost, and restore its name when possible.
       try {
         fs.renameSync(this.previousPath, this.currentPath);
+        this.writingPrevious = false;
       } catch {
         // The output stays in the previous generation until the next rotation.
       }
@@ -156,6 +164,7 @@ export class RotatingLogWriter {
     }
     this.closing.push(closeStream(current));
     this.stream = replacement;
+    this.writingPrevious = false;
     this.size = 0;
   }
 

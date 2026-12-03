@@ -113,6 +113,40 @@ test("keeps writing when the log cannot be reopened during rotation", async (t) 
   }
 });
 
+test("keeps the active previous log when a failed rollback is followed by another rotation", async (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "csgclaw-desktop-log-"));
+  try {
+    const current = path.join(directory, "backend.log");
+    const previous = path.join(directory, "backend.previous.log");
+    const errors: unknown[] = [];
+    const writer = new RotatingLogWriter(current, previous, 16, (error) => errors.push(error));
+    writer.write("first-line\n");
+    const openFailure = new Error("EMFILE: too many open files");
+    const rollbackFailure = new Error("EBUSY: resource busy");
+    const openSync = t.mock.method(fs, "openSync", () => {
+      throw openFailure;
+    });
+    const renameSync = fs.renameSync;
+    const rename = t.mock.method(fs, "renameSync", (from: fs.PathLike, to: fs.PathLike) => {
+      if (from === previous) {
+        throw rollbackFailure;
+      }
+      renameSync(from, to);
+    });
+    writer.write("second-line\n");
+    openSync.mock.restore();
+    rename.mock.restore();
+    writer.write("third-line-longer\n");
+    await writer.end();
+
+    assert.deepEqual(errors, [openFailure]);
+    assert.equal(fs.readFileSync(previous, "utf8"), "first-line\nsecond-line\n");
+    assert.equal(fs.readFileSync(current, "utf8"), "third-line-longer\n");
+  } finally {
+    fs.rmSync(directory, { force: true, recursive: true });
+  }
+});
+
 test("reports an initial open failure without throwing", async (t) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "csgclaw-desktop-log-"));
   try {
