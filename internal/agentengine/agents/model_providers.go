@@ -54,6 +54,8 @@ type ModelProviderCatalog struct {
 }
 
 type ModelProviderSummary struct {
+	ModelQuotas map[string]*modelprovider.AccountUsage `json:"model_quotas,omitempty"`
+
 	Balance          *modelprovider.AccountUsage         `json:"balance,omitempty"`
 	Quota            *modelprovider.AccountUsage         `json:"quota,omitempty"`
 	ReasoningEfforts map[string][]string                 `json:"reasoning_efforts,omitempty"`

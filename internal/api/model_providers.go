@@ -107,7 +107,8 @@ func (h *Handler) addModelProviderUsage(ctx context.Context, summary *agent.Mode
 		if site == "" {
 			site = auth.EnvironmentFromStatus(status).CSGHubBaseURL
 		}
-		usage = h.modelProviderUsage.LookupOpenCSG(ctx, site, status.UserUUID, record.Tokens.AccessToken, wait)
+		summary.Balance, summary.ModelQuotas = h.modelProviderUsage.LookupOpenCSG(ctx, site, status.UserUUID, record.Tokens.AccessToken, wait)
+		return
 	case agent.ModelProviderIDCSGHubLite:
 		usage = h.modelProviderUsage.LookupCSGHubLite(ctx, summary.BaseURL, wait)
 	case agent.ModelProviderIDCodex, agent.ModelProviderIDClaude:

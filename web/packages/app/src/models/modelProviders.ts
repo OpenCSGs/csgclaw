@@ -50,6 +50,7 @@ export type ModelProviderStatus = "unknown" | "connected" | "failed" | string;
 
 export type ModelProvider = {
   balance?: ModelProviderBalance;
+  modelQuotas?: ReadonlyMap<string, ModelProviderBalance>;
   reasoning_efforts?: Record<string, string[]>;
   model_metadata?: Record<string, ModelMetadata>;
   model_defaults?: Record<string, ModelMetadata>;
@@ -100,6 +101,7 @@ type ImageModelCapabilities = { textToImage: boolean; imageToImage: boolean };
 
 export type ModelProviderSelectOption = {
   balance?: ModelProviderBalance;
+  modelQuotas?: ReadonlyMap<string, ModelProviderBalance>;
   base_url?: string;
   reasoningEfforts?: Record<string, string[]>;
   brandName?: string;
@@ -265,10 +267,18 @@ export function normalizeModelProvider(raw: unknown): ModelProvider {
   const kind = String(record.kind ?? "").trim();
   const displayName = String(record.display_name ?? record.displayName ?? id).trim() || id;
   const models = normalizeModelIDs(record.models);
+  const modelQuotas = new Map<string, ModelProviderBalance>();
+  if (record.model_quotas && typeof record.model_quotas === "object" && !Array.isArray(record.model_quotas)) {
+    for (const [model, rawQuota] of Object.entries(record.model_quotas)) {
+      const quota = normalizeModelProviderBalance(rawQuota, "quota");
+      if (quota?.kind === "quota") modelQuotas.set(model, quota);
+    }
+  }
   return {
     id,
     kind,
     balance: normalizeModelProviderBalance(record.balance) ?? normalizeModelProviderBalance(record.quota, "quota"),
+    modelQuotas: modelQuotas.size ? modelQuotas : undefined,
     avatar: String(record.avatar || "") || undefined,
     brand_name: String(record.brand_name || "") || undefined,
     service_name: String(record.service_name || "") || undefined,
@@ -494,6 +504,7 @@ export function modelProviderSelectOptionsFromCatalog(
       ...(provider.base_url ? { base_url: provider.base_url } : {}),
       brandName: provider.brand_name,
       ...(provider.balance ? { balance: provider.balance } : {}),
+      ...(provider.modelQuotas ? { modelQuotas: provider.modelQuotas } : {}),
       builtin: provider.builtin || undefined,
       displayName: provider.display_name || provider.id,
       serviceName: provider.service_name,

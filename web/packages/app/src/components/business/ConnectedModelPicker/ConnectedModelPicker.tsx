@@ -1,3 +1,4 @@
+import { modelProviderBalanceRatio } from "@/models/modelProviderBalance";
 import type { ComboboxOption } from "csgclaw-ui";
 import { useId, useRef, useState } from "react";
 import { Button, Combobox } from "@/components/ui";
@@ -104,6 +105,7 @@ export function ConnectedModelPicker({
   const options: ComboboxOption[] = directories.flatMap(
     ({ group, provider, models, separateAccounts, groupDescription }) =>
       models.map((model) => {
+        const quotaRatio = modelProviderBalanceRatio(provider.modelQuotas?.get(model));
         const recommended = isRecommendedOpenCSGModel(provider, model);
         const label = modelPickerLabel(t, provider.id, model, provider.openCSGGateway);
         const tooltip = modelPickerHint(t, provider.id, model, provider.openCSGGateway);
@@ -121,6 +123,11 @@ export function ConnectedModelPicker({
               model={label}
               title={tooltip ? "" : undefined}
               provider={detail(provider)}
+              badge={
+                quotaRatio === null
+                  ? undefined
+                  : t("modelProviderBalanceRemainingPercent", { percent: Math.round(quotaRatio * 100) })
+              }
               qualifier={recommended ? t("modelRecommended") : undefined}
             />
           ),
