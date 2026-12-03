@@ -303,7 +303,7 @@ func (c *conversations) Run(ctx context.Context, request TurnRequest, sink Event
 			turn.ctx = contract.WithVideoGenerationHandler(turn.ctx, videoHandler)
 			turn.ctx = contract.WithVideoRetryPreflight(turn.ctx, videoRetryPreflight)
 			if c.engine.videoCapabilities != nil {
-				turn.ctx, runtimeRequest.VideoToolGuidance = c.prepareVideoTool(turn.ctx, sink, videoModel)
+				turn.ctx, runtimeRequest.VideoToolGuidance = c.prepareVideoTool(turn.ctx, sink, videoModel, videoRetry)
 			}
 		}
 	}
