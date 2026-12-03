@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -121,6 +123,125 @@ func TestValidateConfigResolvesOpenCSGCredentialsForResponsesProbe(t *testing.T)
 	})
 	if err != nil {
 		t.Fatalf("ValidateConfig() error = %v", err)
+	}
+}
+
+func TestValidateConfigProbesOpenCSGAutoTierAsGatewayRoute(t *testing.T) {
+	previousCreds := openCSGCredentialsForResponsesProbe
+	openCSGCredentialsForResponsesProbe = func(context.Context) (string, string, bool, error) {
+		return "https://ai.space.opencsg.com/v1", "gateway-key", true, nil
+	}
+	t.Cleanup(func() { openCSGCredentialsForResponsesProbe = previousCreds })
+
+	for _, tc := range []struct {
+		name        string
+		profile     agentruntime.RuntimeProfileConfig
+		wantModel   string
+		wantProfile string
+	}{
+		{
+			name:        "OpenCSG provider",
+			profile:     agentruntime.RuntimeProfileConfig{Provider: "csghub", ModelID: "auto:quality"},
+			wantModel:   "auto",
+			wantProfile: "quality",
+		},
+		{
+			name: "API provider on the gateway",
+			profile: agentruntime.RuntimeProfileConfig{
+				Provider: "llm-api", OpenCSGGateway: true, BaseURL: "https://gateway.example/v1", APIKey: "key",
+				ModelID: "auto:economy", Headers: map[string]string{"csg-router-auto-profile": "balanced", "X-Trace": "1"},
+			},
+			wantModel:   "auto",
+			wantProfile: "economy",
+		},
+		{
+			name:      "API provider elsewhere",
+			profile:   agentruntime.RuntimeProfileConfig{Provider: "llm-api", BaseURL: "https://other.example/v1", APIKey: "key", ModelID: "auto:quality"},
+			wantModel: "auto:quality",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var gotModel string
+			var gotHeaders map[string]string
+			t.Cleanup(TestOnlySetResponsesAPIProbe(func(_ context.Context, _, _, modelID string, headers map[string]string) error {
+				gotModel, gotHeaders = modelID, headers
+				return nil
+			}))
+			if err := (&Runtime{}).ValidateConfig(context.Background(), agentruntime.RuntimeConfigSnapshot{Profile: tc.profile}); err != nil {
+				t.Fatalf("ValidateConfig() error = %v", err)
+			}
+			if gotModel != tc.wantModel {
+				t.Fatalf("probe model = %q, want %q", gotModel, tc.wantModel)
+			}
+			var profiles []string
+			for key, value := range gotHeaders {
+				if strings.EqualFold(key, "CSG-Router-Auto-Profile") {
+					profiles = append(profiles, value)
+				}
+			}
+			if tc.wantProfile == "" && len(profiles) != 0 || tc.wantProfile != "" && !slices.Equal(profiles, []string{tc.wantProfile}) {
+				t.Fatalf("probe auto profile headers = %v, want %q", profiles, tc.wantProfile)
+			}
+			if tc.profile.Headers["X-Trace"] != "" && gotHeaders["X-Trace"] != "1" {
+				t.Fatalf("probe headers = %#v, want provider headers preserved", gotHeaders)
+			}
+		})
+	}
+}
+
+func TestValidateConfigSeparatesTranslatedAndLiteralAutoTierProbeCache(t *testing.T) {
+	var probedModels []string
+	var probedProfiles []string
+	t.Cleanup(TestOnlySetResponsesAPIProbe(func(_ context.Context, _, _, modelID string, headers map[string]string) error {
+		probedModels = append(probedModels, modelID)
+		probedProfiles = append(probedProfiles, headers[modelprovider.OpenCSGAutoProfileHeader])
+		return nil
+	}))
+
+	rt := &Runtime{}
+	const sharedURL = "https://gateway.example/v1"
+
+	if err := rt.ValidateConfig(context.Background(), agentruntime.RuntimeConfigSnapshot{
+		Profile: agentruntime.RuntimeProfileConfig{
+			Provider:       "llm-api",
+			OpenCSGGateway: true,
+			BaseURL:        sharedURL,
+			APIKey:         "key",
+			ModelID:        "auto:quality",
+		},
+	}); err != nil {
+		t.Fatalf("translated quality ValidateConfig() error = %v", err)
+	}
+
+	if err := rt.ValidateConfig(context.Background(), agentruntime.RuntimeConfigSnapshot{
+		Profile: agentruntime.RuntimeProfileConfig{
+			Provider:       "llm-api",
+			OpenCSGGateway: true,
+			BaseURL:        sharedURL,
+			APIKey:         "key",
+			ModelID:        "auto:economy",
+		},
+	}); err != nil {
+		t.Fatalf("translated economy ValidateConfig() error = %v", err)
+	}
+
+	if err := rt.ValidateConfig(context.Background(), agentruntime.RuntimeConfigSnapshot{
+		Profile: agentruntime.RuntimeProfileConfig{
+			Provider:       "llm-api",
+			OpenCSGGateway: false,
+			BaseURL:        sharedURL,
+			APIKey:         "key",
+			ModelID:        "auto:quality",
+		},
+	}); err != nil {
+		t.Fatalf("literal quality ValidateConfig() error = %v", err)
+	}
+
+	if !slices.Equal(probedModels, []string{"auto", "auto", "auto:quality"}) {
+		t.Fatalf("probed models = %v, want [auto auto auto:quality]", probedModels)
+	}
+	if !slices.Equal(probedProfiles, []string{"quality", "economy", ""}) {
+		t.Fatalf("probed profiles = %v, want [quality economy \"\"]", probedProfiles)
 	}
 }
 

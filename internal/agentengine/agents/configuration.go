@@ -732,6 +732,7 @@ func runtimeConfigSnapshotForAgent(profile AgentProfile, options map[string]any)
 			AutoCompact:     autoCompact,
 			APIProtocol:     profile.APIProtocol,
 			Provider:        strings.TrimSpace(profile.Provider),
+			OpenCSGGateway:  profile.UsesOpenCSGAIGateway(),
 			BaseURL:         profileBaseURL(profile),
 			APIKey:          profileAPIKey(profile),
 			ModelID:         strings.TrimSpace(profile.ModelID),

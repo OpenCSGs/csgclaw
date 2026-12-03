@@ -218,12 +218,13 @@ func (r *Runtime) ListMCPServers(_ context.Context, h agentruntime.Handle, _ age
 }
 
 type modelProbeTargetConfig struct {
-	provider string
-	protocol string
-	baseURL  string
-	apiKey   string
-	modelID  string
-	headers  map[string]string
+	provider       string
+	protocol       string
+	baseURL        string
+	apiKey         string
+	modelID        string
+	headers        map[string]string
+	openCSGGateway bool
 }
 
 func modelProbeTarget(ctx context.Context, profile agentruntime.RuntimeProfileConfig) (modelProbeTargetConfig, bool, error) {
@@ -241,11 +242,12 @@ func modelProbeTarget(ctx context.Context, profile agentruntime.RuntimeProfileCo
 			return modelProbeTargetConfig{}, false, fmt.Errorf("OpenCSG sign-in is required")
 		}
 		return modelProbeTargetConfig{
-			provider: provider,
-			baseURL:  strings.TrimRight(strings.TrimSpace(baseURL), "/"),
-			apiKey:   strings.TrimSpace(apiKey),
-			modelID:  strings.TrimSpace(profile.ModelID),
-			headers:  normalizeHeaders(profile.Headers),
+			provider:       provider,
+			baseURL:        strings.TrimRight(strings.TrimSpace(baseURL), "/"),
+			apiKey:         strings.TrimSpace(apiKey),
+			modelID:        strings.TrimSpace(profile.ModelID),
+			headers:        normalizeHeaders(profile.Headers),
+			openCSGGateway: true,
 		}, true, nil
 	}
 	baseURL := strings.TrimRight(strings.TrimSpace(profile.BaseURL), "/")
@@ -253,12 +255,13 @@ func modelProbeTarget(ctx context.Context, profile agentruntime.RuntimeProfileCo
 		return modelProbeTargetConfig{}, false, fmt.Errorf("provider base_url is required")
 	}
 	return modelProbeTargetConfig{
-		provider: provider,
-		protocol: profile.APIProtocol,
-		baseURL:  baseURL,
-		apiKey:   strings.TrimSpace(profile.APIKey),
-		modelID:  strings.TrimSpace(profile.ModelID),
-		headers:  normalizeHeaders(profile.Headers),
+		provider:       provider,
+		protocol:       profile.APIProtocol,
+		baseURL:        baseURL,
+		apiKey:         strings.TrimSpace(profile.APIKey),
+		modelID:        strings.TrimSpace(profile.ModelID),
+		headers:        normalizeHeaders(profile.Headers),
+		openCSGGateway: profile.OpenCSGGateway,
 	}, true, nil
 }
 
@@ -284,7 +287,11 @@ func (c *modelProbeCache) validate(ctx context.Context, target modelProbeTargetC
 	case modelpreset.ChatCompletions:
 		probe = modelprovider.CheckChatCompletionsAPI
 	}
-	err := probe(ctx, target.baseURL, target.apiKey, target.modelID, target.headers)
+	modelID, headers := target.modelID, target.headers
+	if target.openCSGGateway {
+		modelID, headers = modelprovider.OpenCSGAutoWireRequest(modelID, headers)
+	}
+	err := probe(ctx, target.baseURL, target.apiKey, modelID, headers)
 
 	if err == nil {
 		c.mu.Lock()
@@ -301,7 +308,11 @@ func (c *modelProbeCache) clear() {
 }
 
 func modelProbeCacheKey(target modelProbeTargetConfig) string {
-	return target.provider + "\x00" + target.protocol + "\x00" + target.baseURL + "\x00" + target.modelID
+	autoRouting := ""
+	if target.openCSGGateway && modelprovider.OpenCSGAutoProfileForModel(target.modelID) != "" {
+		autoRouting = "opencsg-auto-tier"
+	}
+	return target.provider + "\x00" + target.protocol + "\x00" + target.baseURL + "\x00" + target.modelID + "\x00" + autoRouting
 }
 
 func normalizeHeaders(values map[string]string) map[string]string {

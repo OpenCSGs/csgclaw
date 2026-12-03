@@ -33,6 +33,28 @@ func OpenCSGAutoProfileForModel(model string) string {
 	return ""
 }
 
+// OpenCSGAutoProfileHeaders returns a copy of base that selects profileID.
+func OpenCSGAutoProfileHeaders(base map[string]string, profileID string) map[string]string {
+	headers := make(map[string]string, len(base)+1)
+	for key, value := range base {
+		if !strings.EqualFold(strings.TrimSpace(key), OpenCSGAutoProfileHeader) {
+			headers[key] = value
+		}
+	}
+	headers[OpenCSGAutoProfileHeader] = profileID
+	return headers
+}
+
+// OpenCSGAutoWireRequest maps a selectable Auto tier to the gateway wire model
+// and its routing header. Other models are returned unchanged.
+func OpenCSGAutoWireRequest(model string, headers map[string]string) (string, map[string]string) {
+	tier := OpenCSGAutoProfileForModel(model)
+	if tier == "" {
+		return model, headers
+	}
+	return OpenCSGAutoModel, OpenCSGAutoProfileHeaders(headers, tier)
+}
+
 // The gateway accepts routing profile headers only on inference requests.
 func openCSGCatalogHeaders(headers map[string]string) (map[string]string, bool) {
 	catalogHeaders := headers
