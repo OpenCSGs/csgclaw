@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
@@ -57,18 +58,23 @@ func (desktopServeCmd) Run(parent context.Context, run *command.Context, args []
 		return err
 	}
 	defer restoreLogger()
+	// Marks when Go reached main; Electron logs the spawn time in backend.log.
+	slog.Info("desktop sidecar process started", "pid", os.Getpid())
+	timer := newStartupTimer()
 
 	reader := bufio.NewReaderSize(run.Stdin, maxDesktopControlMessageBytes)
 	bootstrap, err := readDesktopBootstrap(reader)
 	if err != nil {
 		return err
 	}
+	timer.mark("read_bootstrap")
 
 	instanceLock, err := appbootstrap.AcquireInstanceLock()
 	if err != nil {
 		return err
 	}
 	defer instanceLock.Release()
+	timer.mark("instance_lock")
 
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
@@ -92,10 +98,12 @@ func (desktopServeCmd) Run(parent context.Context, run *command.Context, args []
 	}); err != nil {
 		return err
 	}
+	timer.mark("bootstrap_state")
 	cfg, err := loadConfig(configPath)
 	if err != nil {
 		return err
 	}
+	timer.mark("load_config")
 
 	rendererListener, sandboxListener, err := listenDesktopEndpoints()
 	if err != nil {
@@ -103,6 +111,7 @@ func (desktopServeCmd) Run(parent context.Context, run *command.Context, args []
 	}
 	defer rendererListener.Close()
 	defer sandboxListener.Close()
+	timer.mark("listen")
 
 	// Agent runtime configuration uses the sandbox listener, while Electron only
 	// receives the separate Renderer loopback URL in the ready message.
@@ -122,6 +131,7 @@ func (desktopServeCmd) Run(parent context.Context, run *command.Context, args []
 		Distribution:    "electron",
 		Listener:        rendererListener,
 		SandboxListener: sandboxListener,
+		StartupTimer:    timer,
 		Desktop: &server.DesktopOptions{
 			BaseURL:           ready.BaseURL,
 			SessionToken:      bootstrap.SessionToken,

@@ -8,6 +8,7 @@ import {
   initializeDesktopLogger,
   logDesktopError,
   logDesktopInfo,
+  rotateLogFileIfNeeded,
 } from "./desktopLogger";
 
 test("writes structured startup diagnostics without exposing secrets", () => {
@@ -42,6 +43,26 @@ test("rotates the main process log", () => {
 
     assert.match(fs.readFileSync(path.join(directory, "main.previous.log"), "utf8"), /"event":"first"/);
     assert.match(fs.readFileSync(logPath, "utf8"), /"event":"second"/);
+  } finally {
+    fs.rmSync(directory, { force: true, recursive: true });
+  }
+});
+
+test("rotates a log file only after it reaches the size limit", () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "csgclaw-desktop-log-"));
+  try {
+    const current = path.join(directory, "backend.log");
+    const previous = path.join(directory, "backend.previous.log");
+    rotateLogFileIfNeeded(current, previous, 8);
+    fs.writeFileSync(current, "small");
+    fs.writeFileSync(previous, "old");
+    rotateLogFileIfNeeded(current, previous, 8);
+    assert.equal(fs.readFileSync(current, "utf8"), "small");
+
+    fs.appendFileSync(current, " and large");
+    rotateLogFileIfNeeded(current, previous, 8);
+    assert.equal(fs.existsSync(current), false);
+    assert.equal(fs.readFileSync(previous, "utf8"), "small and large");
   } finally {
     fs.rmSync(directory, { force: true, recursive: true });
   }

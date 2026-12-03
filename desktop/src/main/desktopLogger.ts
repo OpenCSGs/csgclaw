@@ -63,12 +63,17 @@ function writeDesktopLog(
 }
 
 function rotateDesktopLogIfNeeded(): void {
+  rotateLogFileIfNeeded(logPath, previousLogPath, maxLogBytes);
+}
+
+// Keeps one previous generation so a log file cannot grow without bound.
+export function rotateLogFileIfNeeded(currentPath: string, previousPath: string, maximumBytes: number): void {
   try {
-    if (fs.statSync(logPath).size < maxLogBytes) {
+    if (fs.statSync(currentPath).size < maximumBytes) {
       return;
     }
-    fs.rmSync(previousLogPath, { force: true });
-    fs.renameSync(logPath, previousLogPath);
+    fs.rmSync(previousPath, { force: true });
+    fs.renameSync(currentPath, previousPath);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
       throw error;
