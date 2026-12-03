@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { emptyConversationFilters } from "@/models/conversationAgentFilter";
+import { SidebarChevronIcon } from "@/components/business/Icons";
 import { Plus } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { TaskConversationList } from "@/components/business/TaskConversationList";
@@ -14,26 +15,6 @@ import styles from "./TaskWorkspaceSidebar.module.css";
 import { ManagerSetupNotice } from "../ManagerSetupNotice";
 import { WorkspaceAccountFooter } from "../WorkspaceUserMenu";
 import { LogoMark, LogoWordmark } from "../WorkspaceSidebar/WorkspaceSidebarBrand";
-
-function SidebarToggleIcon({ expand }: { expand: boolean }) {
-  return (
-    <svg
-      className={styles.toggleIcon}
-      width={20}
-      height={20}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.5}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M9 2L9 22M10 22H14C16.8003 22 18.2004 22 19.27 21.455C20.2108 20.9757 20.9757 20.2108 21.455 19.27C22 18.2004 22 16.8003 22 14V10C22 7.19974 22 5.79961 21.455 4.73005C20.9757 3.78924 20.2108 3.02433 19.27 2.54497C18.2004 2 16.8003 2 14 2H10C7.19974 2 5.79961 2 4.73005 2.54497C3.78924 3.02433 3.02433 3.78924 2.54497 4.73005C2 5.79961 2 7.19974 2 10V14C2 16.8003 2 18.2004 2.54497 19.27C3.02433 20.2108 3.78924 20.9757 4.73005 21.455C5.79961 22 7.19974 22 10 22Z" />
-      <path d={expand ? "M13 9L16 12L13 15" : "M16 9L13 12L16 15"} />
-    </svg>
-  );
-}
 
 function AgentNavigationIcon({ size = 16 }: { size?: number }) {
   return (
@@ -135,7 +116,7 @@ export function TaskWorkspaceSidebar(props: WorkspaceSidebarProps & { entry: Tas
                 <LogoMark />
               </span>
             ) : null}
-            <SidebarToggleIcon expand={isSidebarCollapsed} />
+            <SidebarChevronIcon className={styles.toggleIcon} direction={isSidebarCollapsed ? "right" : "left"} />
           </button>
         </Tooltip>
       </header>

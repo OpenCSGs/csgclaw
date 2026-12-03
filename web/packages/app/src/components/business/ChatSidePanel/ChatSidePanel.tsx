@@ -1,3 +1,4 @@
+import { SidebarChevronIcon } from "@/components/business/Icons";
 import { requestSidebarAutoCollapse } from "@/shared/layout/sidebarAutoCollapse";
 import chatSidePanelStyles from "./ChatSidePanel.module.css";
 import { createUUID } from "@/shared/lib/uuid";
@@ -15,7 +16,6 @@ import {
   Maximize2,
   MessageSquare,
   Minimize2,
-  PanelRightClose,
   Plus,
   X,
 } from "lucide-react";
@@ -511,7 +511,7 @@ export function ChatSidePanel({
                 onCollapse();
               }}
             >
-              <PanelRightClose size={17} />
+              <SidebarChevronIcon direction="right" />
             </Button>
           </Tooltip>
         </div>
