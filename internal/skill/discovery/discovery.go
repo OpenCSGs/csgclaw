@@ -93,7 +93,7 @@ func Scan(roots []Source) []Skill {
 			return
 		}
 		budget--
-		canonical, err := filepath.EvalSymlinks(dir)
+		canonical, err := CanonicalPath(dir)
 		if err != nil || visited[source.Tool+"\x00"+canonical] {
 			return
 		}
@@ -114,7 +114,7 @@ func Scan(roots []Source) []Skill {
 			if strings.HasPrefix(entry.Name(), ".") || entry.Name() == "node_modules" {
 				continue
 			}
-			if depth == 0 && entry.Type()&os.ModeSymlink != 0 {
+			if depth == 0 && isRootEntryLink(canonical, entry) {
 				linked := filepath.Join(canonical, entry.Name())
 				if _, err := ReadDefinition(linked); err == nil {
 					walk(source, linked, depth+1)

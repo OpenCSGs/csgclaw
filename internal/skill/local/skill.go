@@ -269,7 +269,7 @@ func Discovered(root, name string) (*discovery.Skill, error) {
 		if !strings.EqualFold(item.Name, name) {
 			continue
 		}
-		resolved, err := filepath.EvalSymlinks(item.Path)
+		resolved, err := discovery.CanonicalPath(item.Path)
 		if err != nil || resolved != item.Path {
 			continue
 		}
