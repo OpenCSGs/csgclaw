@@ -134,6 +134,18 @@ export function TurnFailure({ progress, t }: { progress: TurnProgress; t: Transl
   const status = progress.model_request;
   const wait = status?.retry_after_seconds;
   const limit = status?.retry_wait_limit_seconds;
+  const incompatibleHistory =
+    status?.state === "failed" &&
+    (status.code === "unsupported_encrypted_reasoning_input" || status.code === "unsupported_web_search_history");
+  if (incompatibleHistory) {
+    const requestId = status.gateway_request_id || status.request_id;
+    return (
+      <p className={styles.modelRequestFailed} role="status">
+        {t(`errors.${status.code}`)}
+        {requestId ? ` ${t("modelRequestId", { id: requestId })}` : null}
+      </p>
+    );
+  }
   return (
     <p className={styles.modelRequestFailed} role="status">
       {status?.state === "failed"

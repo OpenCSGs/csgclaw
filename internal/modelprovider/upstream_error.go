@@ -11,6 +11,8 @@ import (
 
 const ToolReasoningUnsupported = "unsupported_tool_reasoning_combination"
 const ReasoningEffortUnsupported = "unsupported_reasoning_effort"
+const EncryptedReasoningInputUnsupported = "unsupported_encrypted_reasoning_input"
+const WebSearchHistoryUnsupported = "unsupported_web_search_history"
 const RequestTooLarge = "request_too_large"
 
 type UpstreamRequestError struct {
@@ -142,14 +144,23 @@ func errorCodeFromValue(value any) string {
 	if !ok {
 		return ""
 	}
-	message := strings.ToLower(stringValue(errObj["message"]))
-	if stringValue(errObj["param"]) == "tools" && strings.Contains(message, "reasoning.effort 'minimal'") && strings.Contains(message, "web_search") {
+	message := strings.ToLower(strings.TrimSpace(stringValue(errObj["message"])))
+	param := stringValue(errObj["param"])
+	code := strings.TrimSpace(stringValue(errObj["code"]))
+	if message == "encrypted content is not supported. (parameter=input)" ||
+		param == "input" && strings.TrimSuffix(message, ".") == "encrypted content is not supported" {
+		return EncryptedReasoningInputUnsupported
+	}
+	if code == "unsupported_feature" && (param == "input.web_search_call" || message == "unsupported_feature:input.web_search_call") {
+		return WebSearchHistoryUnsupported
+	}
+	if param == "tools" && strings.Contains(message, "reasoning.effort 'minimal'") && strings.Contains(message, "web_search") {
 		return ToolReasoningUnsupported
 	}
-	if stringValue(errObj["param"]) == "reasoning.effort" && strings.Contains(message, "not supported") {
+	if param == "reasoning.effort" && strings.Contains(message, "not supported") {
 		return ReasoningEffortUnsupported
 	}
-	return strings.TrimSpace(stringValue(errObj["code"]))
+	return code
 }
 
 func UpstreamStatusForErrorCode(code string) int {
@@ -164,7 +175,8 @@ func UpstreamStatusForErrorCode(code string) int {
 		return http.StatusForbidden
 	case "model_not_found", "cluster_not_found", "not_found":
 		return http.StatusNotFound
-	case "invalid_request_error", "context_length_exceeded", "unsupported_feature", "unsupported_model", "model_task_mismatch", ToolReasoningUnsupported, ReasoningEffortUnsupported:
+	case "invalid_request_error", "context_length_exceeded", "unsupported_feature", "unsupported_model", "model_task_mismatch",
+		ToolReasoningUnsupported, ReasoningEffortUnsupported, EncryptedReasoningInputUnsupported, WebSearchHistoryUnsupported:
 		return http.StatusBadRequest
 	default:
 		return http.StatusServiceUnavailable
@@ -182,6 +194,10 @@ func FriendlyUpstreamErrorMessage(status int, code string) string {
 		return "The selected reasoning effort is not supported by this model. Choose a supported effort or the model default."
 	case ToolReasoningUnsupported:
 		return "Web search is unavailable with minimal reasoning. Select low reasoning or higher to use web search."
+	case EncryptedReasoningInputUnsupported:
+		return "The selected model cannot continue this conversation with its encrypted reasoning history. Choose a compatible model and try again."
+	case WebSearchHistoryUnsupported:
+		return "The selected model cannot continue this conversation with its web search history. Choose a compatible model and try again."
 	case "insufficient_balance", "act-err-0":
 		return "The model service balance is insufficient. Add funds or contact an administrator."
 	case "payment_required":

@@ -99,6 +99,7 @@ type Profile struct {
 	ModelMetadata   modelcap.Resolved
 	AutoCompact     *bool
 	Provider        string
+	OpenCSGGateway  bool
 	BaseURL         string
 	APIKey          string
 	ModelID         string

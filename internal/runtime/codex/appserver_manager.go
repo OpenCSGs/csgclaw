@@ -2938,10 +2938,14 @@ func appServerThreadConfig(spec SessionSpec) map[string]any {
 		values["model_auto_compact_token_limit"] = spec.Profile.ModelMetadata.CompactThreshold()
 	}
 	values["web_search"] = "cached"
-	if spec.ExecutionMode == ExecutionModeReadOnly {
+	if spec.ExecutionMode == ExecutionModeReadOnly || openCSGAuto(spec.Profile, spec.Profile.ModelID) {
 		values["web_search"] = "disabled"
 	}
 	return values
+}
+
+func openCSGAuto(profile agentruntime.Profile, modelID string) bool {
+	return profile.OpenCSGGateway && modelID == "auto"
 }
 
 func (w *appServerTurnWaiter) captureDiagnosticNotification(turnID string, value any) {

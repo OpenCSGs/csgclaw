@@ -216,6 +216,35 @@ describe("TurnProgress", () => {
       "推理上游限流 (429) · 第 2/5 次尝试失败",
     ]);
   });
+  it.each([
+    ["unsupported_encrypted_reasoning_input", "zh", "加密推理历史", "gateway-id", "gateway-id"],
+    ["unsupported_web_search_history", "en", "web search history", undefined, "local-id"],
+  ] as const)(
+    "shows %s feedback and its request ID outside the collapsed process",
+    (code, locale, message, gatewayId, requestId) => {
+      render(
+        <TurnProgress
+          progress={{
+            ...progress,
+            status: "failed",
+            model_request: {
+              state: "failed",
+              category: "rejected",
+              source: "model",
+              code,
+              http_status: 400,
+              request_id: "local-id",
+              gateway_request_id: gatewayId,
+            },
+          }}
+          t={createTranslator(locale)}
+          renderText={renderText}
+        />,
+      );
+      expect(screen.getByRole("status")).toHaveTextContent(message);
+      expect(screen.getByRole("status")).toHaveTextContent(requestId);
+    },
+  );
   it("does not mount an empty process for a completed text-only answer", () => {
     render(
       <TurnProgress
