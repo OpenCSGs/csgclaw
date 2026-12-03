@@ -44,7 +44,7 @@ it("shows the attachment counts, drop instructions, and file chooser together", 
   const dialogs = render(<FeedbackDialog {...props} t={t} archives={[new File(["zip"], "diagnostics.zip")]} />);
   expect(screen.getByText("图片 0/6 · 压缩包 1/3")).toBeVisible();
   expect(screen.getByText("拖拽文件到这里，或直接粘贴截图")).toBeVisible();
-  expect(screen.getByText("图片最多 6 张（单张 ≤ 5 MB），压缩包最多 3 个（单个 ≤ 10 MB）")).toBeVisible();
+  expect(screen.getByText("图片最多 6 张（单张 ≤ 20 MB），压缩包最多 3 个（单个 ≤ 20 MB）")).toBeVisible();
   const input = dialogs.baseElement.querySelector<HTMLInputElement>('input[type="file"]');
   if (!input) throw new Error("Feedback attachment input is missing");
   const chooseFiles = vi.spyOn(input, "click");
@@ -82,7 +82,7 @@ it("keeps attachment limits visible, reveals formats on demand, and explains whe
   const user = userEvent.setup();
   render(<FeedbackForm locale="zh" site="https://example.test" />);
   expect(screen.getByText("图片 0/6 · 压缩包 0/3")).toBeVisible();
-  expect(screen.getByText("图片最多 6 张（单张 ≤ 5 MB），压缩包最多 3 个（单个 ≤ 10 MB）")).toBeVisible();
+  expect(screen.getByText("图片最多 6 张（单张 ≤ 20 MB），压缩包最多 3 个（单个 ≤ 20 MB）")).toBeVisible();
   const formats = screen.getByText("支持的文件格式");
   expect(formats.closest("details")).not.toHaveAttribute("open");
   await user.click(formats);

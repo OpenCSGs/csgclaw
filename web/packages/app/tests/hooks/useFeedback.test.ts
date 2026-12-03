@@ -76,7 +76,7 @@ it("keeps valid files in a mixed batch and sends archives separately", async () 
   const screenshot = new File(["image"], "Screenshot.PNG");
   const archive = new File(["zip"], "diagnostics.zip");
   const invalid = new File(["text"], "notes.txt", { type: "text/plain" });
-  const oversized = new File([new Uint8Array(10 * 1024 * 1024 + 1)], "oversized.zip");
+  const oversized = new File([new Uint8Array(20 * 1024 * 1024 + 1)], "oversized.zip");
   act(() => result.current.addAttachments([screenshot, invalid, oversized, archive]));
   expect(result.current.images).toEqual([screenshot]);
   expect(result.current.archives).toEqual([archive]);
