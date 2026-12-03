@@ -18,9 +18,9 @@ import (
 
 const (
 	MaxImages            = 6
-	MaxImageBytes        = 5 * 1024 * 1024
+	MaxImageBytes        = 20 * 1024 * 1024
 	MaxArchives          = 3
-	MaxArchiveBytes      = 10 * 1024 * 1024
+	MaxArchiveBytes      = 20 * 1024 * 1024
 	MaxDescriptionLength = 20000
 	MaxRequestBytes      = MaxImages*MaxImageBytes + MaxArchives*MaxArchiveBytes + 1024*1024
 )
@@ -33,7 +33,7 @@ type Image struct {
 
 func ParseImage(data []byte) (Image, error) {
 	if len(data) == 0 || len(data) > MaxImageBytes {
-		return Image{}, fmt.Errorf("image exceeds the 5 MB limit or is empty")
+		return Image{}, fmt.Errorf("image exceeds the %d MB limit or is empty", MaxImageBytes/(1024*1024))
 	}
 	config, format, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil || (format != "jpeg" && format != "png") || config.Width <= 0 || config.Height <= 0 {
@@ -56,7 +56,7 @@ type Archive struct {
 // ParseArchive identifies the container without extracting its contents.
 func ParseArchive(data []byte) (Archive, error) {
 	if len(data) == 0 || len(data) > MaxArchiveBytes {
-		return Archive{}, fmt.Errorf("archive exceeds the 10 MB limit or is empty")
+		return Archive{}, fmt.Errorf("archive exceeds the %d MB limit or is empty", MaxArchiveBytes/(1024*1024))
 	}
 	var extension string
 	switch {

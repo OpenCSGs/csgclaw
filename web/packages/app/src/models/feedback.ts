@@ -15,11 +15,11 @@ export function githubFeedbackIssueURL(appVersion: string, upgradeStatus: Upgrad
 }
 
 export const MAX_FEEDBACK_IMAGES = 6;
-export const MAX_FEEDBACK_IMAGE_BYTES = 5 * 1024 * 1024;
+export const MAX_FEEDBACK_IMAGE_BYTES = 20 * 1024 * 1024;
 export const MAX_FEEDBACK_DESCRIPTION_LENGTH = 20000;
 
 export const MAX_FEEDBACK_ARCHIVES = 3;
-export const MAX_FEEDBACK_ARCHIVE_BYTES = 10 * 1024 * 1024;
+export const MAX_FEEDBACK_ARCHIVE_BYTES = 20 * 1024 * 1024;
 export const FEEDBACK_ATTACHMENT_ACCEPT = "image/jpeg,image/png,.jpg,.jpeg,.png,.zip,.rar,.7z,.tar,.gz";
 
 const ARCHIVE_MIME_TYPES = [

@@ -25,6 +25,10 @@ const catalog = normalizeModelProviderCatalog({
       models: ["chat", "auto", "image-first", "video-first"],
       image_models: ["image-first", "image-second"],
       video_models: ["video-first"],
+      model_quotas: {
+        chat: { remaining: 6, total: 10 },
+        "image-first": { remaining: 0, total: 10 },
+      },
     },
     { id: "failed", display_name: "Failed", status: "failed", models: ["stale"], image_models: ["stale-image"] },
     { id: "unknown", display_name: "Unknown", status: "unknown", models: ["cached"] },
@@ -55,10 +59,13 @@ test("lists connected models by capability and saves an explicit default", async
   expect(agent).toHaveTextContent("Auto · 均衡");
   await user.click(agent);
   expect(screen.getAllByRole("option")).toHaveLength(3);
+  expect(screen.getByRole("option", { name: /chat/ })).toHaveTextContent("剩余 60%");
+  expect(screen.getByRole("option", { name: /Auto/ })).not.toHaveTextContent("剩余");
   expect(screen.queryByRole("option", { name: /stale|cached|image-first|video-first/ })).not.toBeInTheDocument();
   await user.keyboard("{Escape}");
   await user.click(screen.getByRole("combobox", { name: "图片生成" }));
   expect(screen.getAllByRole("option")).toHaveLength(3);
+  expect(screen.getByRole("option", { name: /image-first/ })).toHaveTextContent("剩余 0%");
   await user.click(screen.getByRole("option", { name: /image-second/ }));
   await waitFor(() =>
     expect(updateAgentProfileDefaults).toHaveBeenCalledWith({

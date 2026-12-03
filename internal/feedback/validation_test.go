@@ -40,6 +40,46 @@ func TestValidateFeedback(t *testing.T) {
 	}
 }
 
+func TestFeedbackAttachmentSizeBoundary(t *testing.T) {
+	const limit = 20 * 1024 * 1024
+	imageData := make([]byte, limit+1)
+	var pngData bytes.Buffer
+	if err := png.Encode(&pngData, image.NewRGBA(image.Rect(0, 0, 1, 1))); err != nil {
+		t.Fatal(err)
+	}
+	copy(imageData, pngData.Bytes())
+	if _, err := ParseImage(imageData[:limit]); err != nil {
+		t.Fatalf("20 MiB image rejected: %v", err)
+	}
+	if _, err := ParseImage(imageData); err == nil {
+		t.Fatal("image over 20 MiB accepted")
+	}
+
+	var archiveData bytes.Buffer
+	writer := tar.NewWriter(&archiveData)
+	// A regular TAR file has one 512-byte header and two 512-byte end blocks.
+	payload := make([]byte, limit-3*512)
+	if err := writer.WriteHeader(&tar.Header{Name: "diagnostic.log", Mode: 0600, Size: int64(len(payload))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.Write(payload); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if archiveData.Len() != limit {
+		t.Fatalf("unexpected TAR size: %d", archiveData.Len())
+	}
+	if _, err := ParseArchive(archiveData.Bytes()); err != nil {
+		t.Fatalf("20 MiB archive rejected: %v", err)
+	}
+	archiveData.WriteByte(0)
+	if _, err := ParseArchive(archiveData.Bytes()); err == nil {
+		t.Fatal("archive over 20 MiB accepted")
+	}
+}
+
 func TestParseArchive(t *testing.T) {
 	var zipData, tarData, gzipData bytes.Buffer
 	if err := zip.NewWriter(&zipData).Close(); err != nil {

@@ -15,6 +15,7 @@ import {
   modelPickerValue,
   type ModelProviderSelectOption,
 } from "@/models/modelProviders";
+import { modelQuotaRemainingLabel } from "@/models/modelProviderBalance";
 import type { TranslateFn } from "@/models/conversations";
 import styles from "./TaskConfigurationToolbar.module.css";
 
@@ -120,6 +121,7 @@ export function TaskModelPicker({
                   avatar={provider.avatar}
                   model={label}
                   title={tooltip ? "" : undefined}
+                  badge={modelQuotaRemainingLabel(provider.modelQuotas?.get(model), t)}
                   qualifier={recommended ? t("modelRecommended") : undefined}
                 />
               ),
