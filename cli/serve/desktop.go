@@ -61,20 +61,21 @@ func (desktopServeCmd) Run(parent context.Context, run *command.Context, args []
 	// Marks when Go reached main; Electron logs the spawn time in backend.log.
 	slog.Info("desktop sidecar process started", "pid", os.Getpid())
 	timer := newStartupTimer()
+	defer timer.stop()
 
+	timer.begin("read_bootstrap")
 	reader := bufio.NewReaderSize(run.Stdin, maxDesktopControlMessageBytes)
 	bootstrap, err := readDesktopBootstrap(reader)
 	if err != nil {
 		return err
 	}
-	timer.mark("read_bootstrap")
 
+	timer.begin("instance_lock")
 	instanceLock, err := appbootstrap.AcquireInstanceLock()
 	if err != nil {
 		return err
 	}
 	defer instanceLock.Release()
-	timer.mark("instance_lock")
 
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
@@ -91,6 +92,7 @@ func (desktopServeCmd) Run(parent context.Context, run *command.Context, args []
 			return err
 		}
 	}
+	timer.begin("bootstrap_state")
 	// Bootstrap only local state before the renderer can connect. The serving
 	// manager still detects providers after the listeners are ready.
 	if err := ensureServeBootstrapState(ctx, internalonboard.EnsureStateOptions{
@@ -98,20 +100,19 @@ func (desktopServeCmd) Run(parent context.Context, run *command.Context, args []
 	}); err != nil {
 		return err
 	}
-	timer.mark("bootstrap_state")
+	timer.begin("load_config")
 	cfg, err := loadConfig(configPath)
 	if err != nil {
 		return err
 	}
-	timer.mark("load_config")
 
+	timer.begin("listen")
 	rendererListener, sandboxListener, err := listenDesktopEndpoints()
 	if err != nil {
 		return err
 	}
 	defer rendererListener.Close()
 	defer sandboxListener.Close()
-	timer.mark("listen")
 
 	// Agent runtime configuration uses the sandbox listener, while Electron only
 	// receives the separate Renderer loopback URL in the ready message.

@@ -9,6 +9,7 @@ import {
   logDesktopError,
   logDesktopInfo,
   rotateLogFileIfNeeded,
+  RotatingLogWriter,
 } from "./desktopLogger";
 
 test("writes structured startup diagnostics without exposing secrets", () => {
@@ -63,6 +64,26 @@ test("rotates a log file only after it reaches the size limit", () => {
     rotateLogFileIfNeeded(current, previous, 8);
     assert.equal(fs.existsSync(current), false);
     assert.equal(fs.readFileSync(previous, "utf8"), "small and large");
+  } finally {
+    fs.rmSync(directory, { force: true, recursive: true });
+  }
+});
+
+test("rotates a running log writer when output crosses the size limit", async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "csgclaw-desktop-log-"));
+  try {
+    const current = path.join(directory, "backend.log");
+    const previous = path.join(directory, "backend.previous.log");
+    const errors: unknown[] = [];
+    const writer = new RotatingLogWriter(current, previous, 16, (error) => errors.push(error));
+    writer.write("first-line\n");
+    writer.write("second-line\n");
+    writer.write("third-line\n");
+    await writer.end();
+
+    assert.deepEqual(errors, []);
+    assert.equal(fs.readFileSync(previous, "utf8"), "second-line\n");
+    assert.equal(fs.readFileSync(current, "utf8"), "third-line\n");
   } finally {
     fs.rmSync(directory, { force: true, recursive: true });
   }

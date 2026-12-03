@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
 import { app, session } from "electron";
-import { logDesktopError, rotateLogFileIfNeeded } from "../desktopLogger";
+import { logDesktopError, RotatingLogWriter } from "../desktopLogger";
 import { resolveSidecarEnvironment } from "./childEnvironment";
 import { DesktopMessageType, DESKTOP_PROTOCOL_VERSION, type DesktopBootstrapMessage, type DesktopReadyMessage } from "./contract";
 import { locateBackendBundle } from "./locateBundle";
@@ -32,7 +32,7 @@ const READY_TIMEOUT_MS = 5 * 60_000;
 const GRACEFUL_SHUTDOWN_TIMEOUT_MS = 45_000;
 const TERMINATE_TIMEOUT_MS = 2_000;
 const MAX_STDERR_SUMMARY_BYTES = 12 * 1024;
-// Checked whenever the sidecar starts; one previous generation is kept.
+// Enforced while the sidecar runs; one previous generation is kept.
 const MAX_BACKEND_LOG_BYTES = 20 * 1024 * 1024;
 
 export class SidecarSupervisor extends EventEmitter {
@@ -241,12 +241,9 @@ export class SidecarSupervisor extends EventEmitter {
 
   private pipeBackendLog(child: ChildProcessWithoutNullStreams): void {
     fs.mkdirSync(path.dirname(this.logPath), { recursive: true, mode: 0o700 });
-    try {
-      rotateLogFileIfNeeded(this.logPath, this.previousLogPath, MAX_BACKEND_LOG_BYTES);
-    } catch (error) {
+    const log = new RotatingLogWriter(this.logPath, this.previousLogPath, MAX_BACKEND_LOG_BYTES, (error) => {
       logDesktopError("backend-log-rotation-failed", error);
-    }
-    const log = fs.createWriteStream(this.logPath, { flags: "a", mode: 0o600 });
+    });
     log.write(`\n[${new Date().toISOString()}] starting Go sidecar\n`);
     child.stdout.on("data", (chunk: Buffer | string) => {
       log.write(`[stdout] ${chunk.toString()}`);
@@ -257,7 +254,7 @@ export class SidecarSupervisor extends EventEmitter {
       this.stderrSummary = `${this.stderrSummary}${text}`.slice(-MAX_STDERR_SUMMARY_BYTES);
     });
     child.once("close", () => {
-      log.end();
+      void log.end();
     });
   }
 
