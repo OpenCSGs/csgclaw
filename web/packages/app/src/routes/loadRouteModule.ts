@@ -14,10 +14,17 @@ export function isRouteChunkLoadError(error: unknown): boolean {
   );
 }
 
+export type LoadRouteModuleOptions = {
+  environment?: RouteChunkRecoveryEnvironment;
+  // Returns false once the UI that requested the module is gone, so a late
+  // chunk failure does not reload the page the user has moved on to.
+  isActive?: () => boolean;
+};
+
 export async function loadRouteModule<T>(
   moduleID: string,
   importer: () => Promise<T>,
-  environment: RouteChunkRecoveryEnvironment = browserRouteChunkRecoveryEnvironment(moduleID),
+  { environment = browserRouteChunkRecoveryEnvironment(moduleID), isActive }: LoadRouteModuleOptions = {},
 ): Promise<T> {
   try {
     const loaded = await importer();
@@ -29,7 +36,7 @@ export async function loadRouteModule<T>(
     }
     return loaded;
   } catch (error) {
-    if (!isRouteChunkLoadError(error)) {
+    if (!isRouteChunkLoadError(error) || isActive?.() === false) {
       throw error;
     }
 

@@ -27,7 +27,7 @@ describe("loadRouteModule", () => {
     );
     const { environment, reload, setRetryMarker } = recoveryEnvironment();
 
-    void loadRouteModule("computer", () => Promise.reject(error), environment);
+    void loadRouteModule("computer", () => Promise.reject(error), { environment });
 
     await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
     expect(setRetryMarker).toHaveBeenCalledWith(error.message);
@@ -39,7 +39,7 @@ describe("loadRouteModule", () => {
     );
     const { environment, reload } = recoveryEnvironment(error.message);
 
-    await expect(loadRouteModule("computer", () => Promise.reject(error), environment)).rejects.toBe(error);
+    await expect(loadRouteModule("computer", () => Promise.reject(error), { environment })).rejects.toBe(error);
     expect(reload).not.toHaveBeenCalled();
   });
 
@@ -47,7 +47,7 @@ describe("loadRouteModule", () => {
     const error = new Error("ComputerPage initialization failed");
     const { environment, reload } = recoveryEnvironment();
 
-    await expect(loadRouteModule("computer", () => Promise.reject(error), environment)).rejects.toBe(error);
+    await expect(loadRouteModule("computer", () => Promise.reject(error), { environment })).rejects.toBe(error);
     expect(reload).not.toHaveBeenCalled();
   });
 
@@ -55,7 +55,7 @@ describe("loadRouteModule", () => {
     const { environment } = recoveryEnvironment("old failure");
     const loaded = { default: "ComputerPage" };
 
-    await expect(loadRouteModule("computer", () => Promise.resolve(loaded), environment)).resolves.toBe(loaded);
+    await expect(loadRouteModule("computer", () => Promise.resolve(loaded), { environment })).resolves.toBe(loaded);
     expect(environment.clearRetryMarker).toHaveBeenCalledOnce();
   });
 

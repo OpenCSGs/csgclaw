@@ -1,14 +1,13 @@
 import { WorkspaceFeedback } from "@/components/business/Feedback";
 import { OpenCSGConnectionDialog } from "@/components/business/OpenCSGConnectionDialog";
-import { lazy, Suspense } from "react";
 import { useWorkspaceDialogs } from "@/hooks/workspace/useWorkspaceDialogs";
 import { useWorkspaceControllerContext } from "@/hooks/workspace";
 import { workspaceShowsFloatingChat } from "@/models/routing";
-import { loadRouteModule } from "@/routes/loadRouteModule";
 import { AuthLoginNotice } from "../AuthLoginNotice";
 import { FloatingChat } from "../FloatingChat";
 import { ProfilePreviewPopover } from "../ProfilePreviewPopover";
 import { OnboardingGuide } from "./OnboardingGuide";
+import { recoverableDialogPage } from "./recoverableDialogPage";
 import { AgentEditExitDialog } from "../WorkspaceModals/AgentEditExitDialog";
 import { SkillUpdateDialog } from "@/components/business/SkillUpdateDialog";
 import {
@@ -19,13 +18,11 @@ import {
   ConfigSettingsModal,
 } from "../WorkspaceModals";
 
-const SettingsPage = lazy(() =>
-  loadRouteModule("settings", () =>
-    import("@/pages/SettingsPage").then((module) => ({ default: module.SettingsPage })),
-  ),
+const SettingsPage = recoverableDialogPage("settings", () =>
+  import("@/pages/SettingsPage").then((module) => ({ default: module.SettingsPage })),
 );
-const HumanPage = lazy(() =>
-  loadRouteModule("human-profile", () => import("@/pages/HumanPage").then((module) => ({ default: module.HumanPage }))),
+const HumanPage = recoverableDialogPage("human-profile", () =>
+  import("@/pages/HumanPage").then((module) => ({ default: module.HumanPage })),
 );
 
 export function WorkspaceOverlays() {
@@ -39,10 +36,8 @@ export function WorkspaceOverlays() {
   return (
     <>
       <OnboardingGuide />
-      <Suspense fallback={null}>
-        {current === "settings" ? <SettingsPage /> : null}
-        {current === "profile" ? <HumanPage /> : null}
-      </Suspense>
+      {current === "settings" ? <SettingsPage /> : null}
+      {current === "profile" ? <HumanPage /> : null}
       <WorkspaceFeedback />
       {controller.hubViewProps?.hub?.skillUpdateNames?.length ? (
         <SkillUpdateDialog
