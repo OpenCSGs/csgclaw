@@ -51,4 +51,13 @@ func TestTaskModelSelectionUsesCatalogWithoutMutatingAgent(t *testing.T) {
 	if _, err := svc.Models().ResolvedTaskProfile("agent-test", cfg); err == nil {
 		t.Fatal("accepted model outside the catalog")
 	}
+	cfg = taskconfig.Config{ModelProviderID: ModelProviderIDOpenCSG, ModelID: "auto"}
+	resolved, err = svc.Models().ResolvedTaskProfile("agent-test", cfg)
+	if err != nil || resolved.ModelID != "auto" || resolved.Provider != ProviderCSGHub {
+		t.Fatalf("saved OpenCSG Auto with an empty catalog: model=%q, provider=%q, err=%v", resolved.ModelID, resolved.Provider, err)
+	}
+	if _, err := svc.Models().ValidateTaskConfiguration("agent-test", cfg); err == nil {
+		t.Fatal("accepted a new Auto selection outside the catalog")
+	}
+
 }
