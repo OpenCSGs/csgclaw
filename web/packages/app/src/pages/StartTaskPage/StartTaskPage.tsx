@@ -1,3 +1,4 @@
+import { SidebarChevronIcon } from "@/components/business/Icons";
 import { useComposerCompact } from "@/shared/layout/useComposerCompact";
 import { usePersistedComposerDraft } from "@/hooks/usePersistedComposerDraft";
 import { ComposerDraftSaveNotice } from "@/components/business/ComposerDraftSaveNotice";
@@ -30,7 +31,6 @@ import {
   FileText,
   ListTodo,
   MessagesSquare,
-  PanelRightOpen,
   Presentation,
   Search,
   RotateCcw,
@@ -782,7 +782,7 @@ function StartTaskForm({
               aria-label={t("chatSideExpand")}
               onClick={() => sidePanel.patch({ open: true })}
             >
-              <PanelRightOpen size={17} />
+              <SidebarChevronIcon direction="left" />
             </Button>
           </Tooltip>
         ) : null}

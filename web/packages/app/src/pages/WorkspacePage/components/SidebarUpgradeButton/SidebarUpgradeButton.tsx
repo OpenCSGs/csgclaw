@@ -40,7 +40,14 @@ export function SidebarUpgradeButton({ collapsed, version, t, onClick, onDismiss
       </Tooltip>
       {!collapsed ? (
         <Tooltip content={dismissLabel} contentProps={{ side: "top" }}>
-          <Button variant="tertiaryGray" size="sm" iconOnly aria-label={dismissLabel} onClick={onDismiss}>
+          <Button
+            variant="tertiaryGray"
+            size="sm"
+            iconOnly
+            className={styles.dismissButton}
+            aria-label={dismissLabel}
+            onClick={onDismiss}
+          >
             <X size={16} aria-hidden="true" />
           </Button>
         </Tooltip>

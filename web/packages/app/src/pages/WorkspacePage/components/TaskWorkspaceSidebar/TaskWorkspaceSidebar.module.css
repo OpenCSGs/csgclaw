@@ -164,6 +164,10 @@
 }
 
 .sidebar:not(.collapsed) footer {
+  --workspace-upgrade-notice-padding-inline-end: calc(
+    var(--task-sidebar-trailing-inset) - var(--task-sidebar-footer-padding)
+  );
+  --workspace-upgrade-notice-trailing-width: var(--task-sidebar-trailing-width);
   --workspace-user-trigger-padding-inline: calc(24px - var(--task-sidebar-footer-padding))
     calc(var(--task-sidebar-trailing-inset) - var(--task-sidebar-footer-padding));
   --workspace-user-trigger-gap: 6px;

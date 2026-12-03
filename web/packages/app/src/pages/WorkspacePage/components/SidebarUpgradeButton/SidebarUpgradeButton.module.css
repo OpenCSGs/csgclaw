@@ -1,9 +1,14 @@
 .notice {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) var(--workspace-upgrade-notice-trailing-width, auto);
   align-items: center;
-  gap: 4px;
-  margin-bottom: 4px;
+  gap: var(--space-1);
+  margin-bottom: var(--space-1);
+  padding-inline-end: var(--workspace-upgrade-notice-padding-inline-end, 0px);
+}
+
+.dismissButton {
+  justify-self: center;
 }
 
 .railNotice {
