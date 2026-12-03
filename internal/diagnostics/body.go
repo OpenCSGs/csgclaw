@@ -11,6 +11,9 @@ import (
 
 const maxBodyCaptureBytes = 128 << 20
 
+// Non-data SSE lines are held only until their frame's data line or end.
+const maxPendingSSEFieldBytes = 64 << 10
+
 // Recorder holds a bounded number of early protocol events until the native
 // turn/start response supplies the exact identity. No Agent-level guessing.
 type Recorder struct {
@@ -97,26 +100,46 @@ type capturedBody struct {
 	kind      string
 	metadata  map[string]any
 	pending   []byte
+	fields    []string
+	fieldSize int
 	stream    bool
 	ended     bool
 	truncated bool
 }
 
-func (b *capturedBody) capture(data []byte) {
+func (b *capturedBody) value() map[string]any {
 	value := map[string]any{}
 	for k, v := range b.metadata {
 		value[k] = v
 	}
+	return value
+}
+
+// Non-data lines of an SSE frame (id, event, comments, retry) arrive with the
+// frame's data line and are recorded with it, in order. Frames without data,
+// such as keepalives, and trailing lines keep their own timestamped entries.
+func (b *capturedBody) capture(data []byte) {
+	value := b.value()
 	if b.stream {
 		line := bytes.TrimSpace(data)
 		if !bytes.HasPrefix(line, []byte("data:")) {
-			if len(line) > 0 {
-				value["event"] = string(line)
-				b.recorder.Capture(b.kind, value)
+			if len(line) == 0 {
+				b.flushFields()
+				return
 			}
+			if b.fieldSize+len(line) > maxPendingSSEFieldBytes {
+				b.flushFields()
+			}
+			b.fields = append(b.fields, string(line))
+			b.fieldSize += len(line)
 			return
 		}
 		data = bytes.TrimSpace(bytes.TrimPrefix(line, []byte("data:")))
+		if len(b.fields) > 0 {
+			value["sse_fields"] = b.fields
+			b.fields = nil
+			b.fieldSize = 0
+		}
 	}
 	if json.Valid(data) {
 		value["body"] = json.RawMessage(append([]byte(nil), data...))
@@ -124,6 +147,16 @@ func (b *capturedBody) capture(data []byte) {
 		value["body"] = string(data)
 	}
 	b.recorder.Capture(b.kind, value)
+}
+
+func (b *capturedBody) flushFields() {
+	for _, field := range b.fields {
+		value := b.value()
+		value["event"] = field
+		b.recorder.Capture(b.kind, value)
+	}
+	b.fields = nil
+	b.fieldSize = 0
 }
 func (b *capturedBody) Read(p []byte) (int, error) {
 	n, err := b.ReadCloser.Read(p)
@@ -166,6 +199,7 @@ func (b *capturedBody) finish(complete bool) {
 		b.capture(b.pending)
 		b.pending = nil
 	}
+	b.flushFields()
 	value := map[string]any{"stage": b.kind, "complete": complete && !b.truncated}
 	for k, v := range b.metadata {
 		value[k] = v

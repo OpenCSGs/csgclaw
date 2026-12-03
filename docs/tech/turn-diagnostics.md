@@ -102,9 +102,14 @@ The selected CSGClaw turn ID remains visible while viewing logs.
 `GET /api/v1/rooms/{id}/diagnostics/{diagnostic_id}/bundle` streams a schema-versioned JSON document with execution-time environment snapshots, the selected turn, explicitly related turns, context journals, exact server/runtime logs, messages, task relations and approvals, file metadata, text attachment content, current environment information, and collection issues.
 `download=1` streams an `application/zip` attachment named `csgclaw-turn-{id}-diagnostics.zip`, containing one complete `csgclaw-turn-{id}-diagnostics.json` file.
 The filename ID omits the turn ID's existing `turn-csgclaw-` prefix.
-Both browser actions use the same fully expanded JSON structure, with two-space indentation and `Cache-Control: no-store`.
+Both browser actions use the same schema version 2 JSON document with `Cache-Control: no-store`.
+It is compact UTF-8 JSON with one array element per line, so context entries and log records remain line-oriented.
+Model exchanges repeat large values such as tool schemas, instructions, conversation history, and response snapshots, which compression alone cannot remove across distant entries.
+Every repeated object, array, or string of at least 256 encoded bytes is written once; later occurrences are `{"$diagnostic_ref": "<JSON Pointer>"}` objects pointing to the identical earlier value.
+Captured object keys made of one or more `$` followed by `diagnostic_ref` are written with one extra leading `$`, so captured data never looks like a reference.
+The top-level `value_references` field describes this encoding, and resolving references recursively and removing that extra `$` restores every original value exactly.
 Copy diagnostics keeps the plain JSON endpoint and clipboard contents.
-Export diagnostics compresses JSON incrementally on the server without buffering or persisting the complete export.
+Export diagnostics compresses JSON incrementally at maximum Deflate compression on the server without buffering or persisting the complete export.
 The browser receives compressed ZIP bytes and reads only the archive directory and its small JSON comment (`schema_version`, `turn_id`, `complete`) to display collection status; it does not inflate or parse the diagnostic JSON entry.
 Interrupted generation does not finalize the ZIP, and the UI reports a retryable export error.
 The optional `timezone` query records the exporting browser's timezone; its user agent is read from the HTTP request.
@@ -116,6 +121,8 @@ Codex additionally records native RPCs, callbacks, raw notifications before tool
 File observations and current server state are labeled separately from actual runtime/model input evidence.
 DSH records ACP progress and its execution configuration; model requests without exact native identity are explicitly reported as unavailable rather than assigned to a recent Agent turn.
 The model bridge captures original runtime requests, actual upstream requests and attempts, original upstream responses, and responses returned to the runtime, including protocol translation and SSE consumption.
+Each SSE `data:` line is one context entry; the frame's preceding non-data lines, such as `id:`, `event:`, comments, and `retry:`, are kept in order in `sse_fields`.
+Frames without data, such as keepalives, and trailing lines remain separate timestamped entries.
 WebSocket collection requires per-message native identity in client metadata and associates subsequent frames through response IDs.
 Concurrent WebSocket responses without an unambiguous correlation are marked incomplete instead of being assigned by connection identity.
 Binary data URIs and binary attachments are represented by metadata rather than embedded payloads.

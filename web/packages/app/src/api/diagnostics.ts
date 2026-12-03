@@ -130,7 +130,7 @@ export async function fetchDiagnosticArchive(room: string, id: string, signal?: 
     complete?: unknown;
   } | null;
   if (
-    metadata?.schema_version !== 1 ||
+    metadata?.schema_version !== 2 ||
     typeof metadata.turn_id !== "string" ||
     !metadata.turn_id ||
     typeof metadata.complete !== "boolean"

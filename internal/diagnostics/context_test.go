@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -127,6 +128,35 @@ func TestLateNativeBindingAndSplitSSEAreCapturedSafely(t *testing.T) {
 	}
 	if !bytes.Contains(raw, []byte("[DONE]")) || !bytes.Contains(raw, []byte("request")) {
 		t.Fatal("late native evidence lost")
+	}
+}
+func TestSSEFrameFieldsAreCapturedWithTheirDataLine(t *testing.T) {
+	store := New("")
+	record := store.Begin("r", "s", "", "a", "turn")
+	record.Running()
+	recorder := NewRecorder(WithRecord(context.Background(), record))
+	stream := "id:1\r\nevent: response.created\r\n:HTTP_STATUS/200\r\ndata: {\"type\":\"response.created\"}\r\n\r\n: keepalive\n\nevent: response.failed\n\nid:3\nevent: response.completed"
+	body := ObserveBody(io.NopCloser(strings.NewReader(stream)), recorder, "response", map[string]any{"request_id": "one"}, "text/event-stream")
+	if _, err := io.CopyBuffer(io.Discard, body, make([]byte, 3)); err != nil {
+		t.Fatal(err)
+	}
+	body.Close()
+	got := []string{}
+	for _, entry := range contextEntries(t, store, record.Snapshot().ID) {
+		if entry.Kind == "response" || entry.Kind == "model.body_end" {
+			got = append(got, string(entry.Data))
+		}
+	}
+	want := []string{
+		`{"body":{"type":"response.created"},"request_id":"one","sse_fields":["id:1","event: response.created",":HTTP_STATUS/200"]}`,
+		`{"event":": keepalive","request_id":"one"}`,
+		`{"event":"event: response.failed","request_id":"one"}`,
+		`{"event":"id:3","request_id":"one"}`,
+		`{"event":"event: response.completed","request_id":"one"}`,
+		`{"complete":true,"request_id":"one","stage":"response"}`,
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("SSE capture changed:\n got %q\nwant %q", got, want)
 	}
 }
 func TestTurnLogPrefixConcurrentIsolationAndSystemWindow(t *testing.T) {

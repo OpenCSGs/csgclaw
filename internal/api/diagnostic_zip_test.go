@@ -66,7 +66,7 @@ func readDiagnosticZIP(t *testing.T, response *http.Response) []byte {
 	return body
 }
 
-func TestDiagnosticDownloadIsZIPWithExpandedJSON(t *testing.T) {
+func TestDiagnosticDownloadIsZIPWithCompleteJSON(t *testing.T) {
 	service := im.NewServiceFromBootstrap(im.Bootstrap{CurrentUserID: im.AdminUserID, Users: []im.User{{ID: im.AdminUserID, Role: "admin"}}, Rooms: []im.Room{{ID: "room", Members: []string{im.AdminUserID}}}})
 	record := service.Diagnostics().Begin("room", "source", "", "manager", "turn-csgclaw-zip-test")
 	record.Capture("model.runtime_request", map[string]any{"body": map[string]any{"tools": []any{map[string]string{"name": "lookup", "description": "complete tool definition"}}, "input": "full request"}})
@@ -97,13 +97,10 @@ func TestDiagnosticDownloadIsZIPWithExpandedJSON(t *testing.T) {
 	}
 	response.Body = io.NopCloser(bytes.NewReader(raw))
 	body := readDiagnosticZIP(t, response)
-	for _, expected := range []string{"complete tool definition", "full request", `"schema_version": 1`, `"turn_id": "turn-csgclaw-zip-test"`} {
+	for _, expected := range []string{"complete tool definition", "full request", `"schema_version": 2`, `"turn_id": "turn-csgclaw-zip-test"`} {
 		if !bytes.Contains(body, []byte(expected)) {
 			t.Fatalf("ZIP dropped diagnostic context: %s", expected)
 		}
-	}
-	if bytes.Contains(body, []byte(`"deduplication"`)) {
-		t.Fatal("export introduced reference deduplication")
 	}
 	copyResponse, err := http.Get(server.URL + "/api/v1/rooms/room/diagnostics/" + record.Snapshot().ID + "/bundle")
 	if err != nil {
