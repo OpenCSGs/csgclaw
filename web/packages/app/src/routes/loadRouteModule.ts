@@ -14,9 +14,17 @@ export function isRouteChunkLoadError(error: unknown): boolean {
   );
 }
 
+export type LoadRouteModuleOptions = {
+  environment?: RouteChunkRecoveryEnvironment;
+  // Returns false once the UI that requested the module is gone, so a late
+  // chunk failure does not reload the page the user has moved on to.
+  isActive?: () => boolean;
+};
+
 export async function loadRouteModule<T>(
+  moduleID: string,
   importer: () => Promise<T>,
-  environment: RouteChunkRecoveryEnvironment = browserRouteChunkRecoveryEnvironment(),
+  { environment = browserRouteChunkRecoveryEnvironment(moduleID), isActive }: LoadRouteModuleOptions = {},
 ): Promise<T> {
   try {
     const loaded = await importer();
@@ -28,7 +36,7 @@ export async function loadRouteModule<T>(
     }
     return loaded;
   } catch (error) {
-    if (!isRouteChunkLoadError(error)) {
+    if (!isRouteChunkLoadError(error) || isActive?.() === false) {
       throw error;
     }
 
@@ -55,11 +63,12 @@ export async function loadRouteModule<T>(
   }
 }
 
-function browserRouteChunkRecoveryEnvironment(): RouteChunkRecoveryEnvironment {
+function browserRouteChunkRecoveryEnvironment(moduleID: string): RouteChunkRecoveryEnvironment {
+  const key = `${ROUTE_CHUNK_RETRY_KEY}.${moduleID}`;
   return {
-    clearRetryMarker: () => window.sessionStorage.removeItem(ROUTE_CHUNK_RETRY_KEY),
-    getRetryMarker: () => window.sessionStorage.getItem(ROUTE_CHUNK_RETRY_KEY),
+    clearRetryMarker: () => window.sessionStorage.removeItem(key),
+    getRetryMarker: () => window.sessionStorage.getItem(key),
     reload: () => window.location.reload(),
-    setRetryMarker: (marker) => window.sessionStorage.setItem(ROUTE_CHUNK_RETRY_KEY, marker),
+    setRetryMarker: (marker) => window.sessionStorage.setItem(key, marker),
   };
 }
