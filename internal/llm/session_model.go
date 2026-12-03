@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"os"
-	"strings"
 
 	agent "csgclaw/internal/agentengine/agents"
 	"csgclaw/internal/agentengine/contract"
@@ -51,26 +50,13 @@ func routedAutoProfile(agentID string, profile agent.AgentProfile, override stri
 	if !config.ValidAutoRoutingProfileID(id) {
 		return agent.AgentProfile{}, &HTTPError{Status: http.StatusConflict, Message: "invalid Auto routing profile ID"}
 	}
-	profile.Headers = autoProfileHeaders(profile.Headers, id)
+	profile.Headers = modelprovider.OpenCSGAutoProfileHeaders(profile.Headers, id)
 	return profile, nil
 }
 
-func autoProfileHeaders(base map[string]string, profileID string) map[string]string {
-	const header = modelprovider.OpenCSGAutoProfileHeader
-	headers := make(map[string]string, len(base)+1)
-	for key, value := range base {
-		if !strings.EqualFold(strings.TrimSpace(key), header) {
-			headers[key] = value
-		}
-	}
-	headers[header] = profileID
-	return headers
-}
-
 func upstreamModelProfile(profile agent.AgentProfile) agent.AgentProfile {
-	if tier := modelprovider.OpenCSGAutoProfileForModel(profile.ModelID); tier != "" && profile.UsesOpenCSGAIGateway() {
-		profile.ModelID = modelprovider.OpenCSGAutoModel
-		profile.Headers = autoProfileHeaders(profile.Headers, tier)
+	if modelprovider.OpenCSGAutoProfileForModel(profile.ModelID) != "" && profile.UsesOpenCSGAIGateway() {
+		profile.ModelID, profile.Headers = modelprovider.OpenCSGAutoWireRequest(profile.ModelID, profile.Headers)
 	}
 	return profile
 }
