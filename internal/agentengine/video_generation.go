@@ -46,7 +46,7 @@ func (c *conversations) RecoverVideoGeneration(ctx context.Context, request Turn
 	return TurnResult{Status: TurnSucceeded, Dispatched: true}
 }
 
-func (c *conversations) prepareVideoTool(ctx context.Context, sink EventSink, ref *modelprovider.VideoGenerationConfig) (context.Context, string) {
+func (c *conversations) prepareVideoTool(ctx context.Context, sink EventSink, ref *modelprovider.VideoGenerationConfig, inherited *contract.VideoGenerationRetry) (context.Context, string) {
 	support, supported := sink.(interface{ SupportsVideoGeneration() bool })
 	if ref == nil || !supported || !support.SupportsVideoGeneration() {
 		return contract.WithVideoGenerationPreflight(ctx, func(options modelprovider.VideoGenerationOptions) (modelprovider.VideoGenerationOptions, error) {
@@ -58,6 +58,10 @@ func (c *conversations) prepareVideoTool(ctx context.Context, sink EventSink, re
 	ctx = contract.WithVideoGenerationPreflight(ctx, func(options modelprovider.VideoGenerationOptions) (modelprovider.VideoGenerationOptions, error) {
 		if err != nil {
 			return options, err
+		}
+		// Older threads cannot pass retry_of. A feedback turn carries the failed attempt.
+		if options.RetryOf == "" && inherited != nil {
+			options.RetryOf = inherited.AttemptID
 		}
 		refresh := options.RetryOf != "" || (len(capabilities.Sizes) == 0 && len(capabilities.Seconds) == 0)
 		current, err := c.engine.videoCapabilities(ctx, ref, refresh)

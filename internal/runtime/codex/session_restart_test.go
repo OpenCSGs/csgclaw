@@ -161,6 +161,66 @@ func TestColdRoomRejectsDifferentResumedID(t *testing.T) {
 	}
 }
 
+func TestEngineConversationAcrossDynamicToolUpgrade(t *testing.T) {
+	withAppServerHelperCommand(t, "engine-tool-upgrade")
+	t.Setenv("CODEX_HOME", t.TempDir())
+	home := t.TempDir()
+	spec := agentruntime.Spec{AgentID: "agent-alice", AgentName: "alice", RuntimeID: "rt-agent-alice"}
+	stateDir := filepath.Join(home, hostStateDirName)
+	if err := os.MkdirAll(stateDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	// This is the on-disk representation from v0.11.0, after a completed turn.
+	legacy := `{"dynamic_tools_version":7,"conversation_sessions":{"existing":"saved-thread"},"file_publishing_conversations":{"existing":true}}`
+	if err := os.WriteFile(filepath.Join(stateDir, sessionFileName), []byte(legacy), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var newThread string
+	for range 2 {
+		rt := New(Dependencies{
+			AgentHome: func(string) (string, error) { return home, nil },
+			ResolveAgent: func(agentruntime.Handle) (AgentRef, error) {
+				return AgentRef{ID: spec.AgentID, Name: spec.AgentName, RuntimeID: spec.RuntimeID}, nil
+			},
+			ResolveRoomProfile: func(string, string, taskconfig.Config) (agentruntime.Profile, error) {
+				return agentruntime.Profile{}, nil
+			},
+			BinaryProvider:      fakeBinaryProvider{path: "/tmp/codex"},
+			DisableNativeMemory: true,
+		})
+		t.Cleanup(func() { _ = rt.Close() })
+		if _, err := rt.New(t.Context(), spec); err != nil {
+			t.Fatal(err)
+		}
+		send := func(room string) string {
+			t.Helper()
+			id, err := rt.EnsureEngineSession(t.Context(), spec.RuntimeID, room)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := rt.Prompt(t.Context(), spec.RuntimeID, id, "follow-up"); err != nil {
+				t.Fatal(err)
+			}
+			return id
+		}
+		if id := send("existing"); id != "saved-thread" {
+			t.Fatalf("resumed thread = %q", id)
+		}
+		id := send("new")
+		if id == "" || id == "saved-thread" || (newThread != "" && id != newThread) {
+			t.Fatalf("new room thread = %q, previous = %q", id, newThread)
+		}
+		newThread = id
+		meta, err := rt.readSessionMetadata(spec.RuntimeID)
+		if err != nil || !meta.FilePublishingConversations["existing"] || !meta.FilePublishingConversations["new"] {
+			t.Fatalf("saved file-publishing capabilities = %v, error = %v", meta.FilePublishingConversations, err)
+		}
+		if err := rt.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestColdRoomRetainsUnknownThreadWhenToolSetChanges(t *testing.T) {
 	withAppServerHelperCommand(t, "room-configuration")
 	spec := testAppServerSessionSpec(t.TempDir())
@@ -171,11 +231,14 @@ func TestColdRoomRetainsUnknownThreadWhenToolSetChanges(t *testing.T) {
 	}
 	handle := SessionHandle{RuntimeID: spec.RuntimeID}
 	t.Cleanup(func() { _ = manager.Stop(context.Background(), handle) })
-	if _, err := manager.EnsureEngineSession(t.Context(), handle, "room"); err == nil {
-		t.Fatal("replaced an existing room to change its tools")
+	for range 2 { // Cold resume, followed by an already loaded thread.
+		if id, err := manager.EnsureEngineSession(t.Context(), handle, "room"); err != nil || id != "original" {
+			t.Fatalf("saved thread = %q, %v", id, err)
+		}
 	}
-	if id, err := manager.EnsureSession(t.Context(), handle, "room"); err != nil || id != "original" {
-		t.Fatalf("saved thread = %q, %v", id, err)
+	meta := manager.liveSession(spec.RuntimeID).currentMetadata()
+	if meta.FilePublishingConversations["room"] {
+		t.Fatal("resuming a saved thread granted file publishing")
 	}
 }
 

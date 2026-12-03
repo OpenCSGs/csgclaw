@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"csgclaw/internal/activity"
+	agent "csgclaw/internal/agentengine/agents"
 	"csgclaw/internal/agentengine/contract"
 	"csgclaw/internal/modelcap"
 	"csgclaw/internal/modelprovider"
@@ -31,7 +33,7 @@ func TestVideoToolGuidanceAndPreflightUseSelectedModelCapabilities(t *testing.T)
 			return modelcap.VideoGeneration{Sizes: []string{"480P", "720P"}, Seconds: []int{4, 5, 6}}, nil
 		},
 	}}
-	ctx, guidance := conversation.prepareVideoTool(context.Background(), contract.MediaGenerationSink{}, ref)
+	ctx, guidance := conversation.prepareVideoTool(context.Background(), contract.MediaGenerationSink{}, ref, nil)
 	for _, expected := range []string{"video-model", `["480P" "720P"]`, "[4 5 6]"} {
 		if !strings.Contains(guidance, expected) {
 			t.Fatalf("guidance %q missing %q", guidance, expected)
@@ -57,6 +59,11 @@ func TestVideoToolGuidanceAndPreflightUseSelectedModelCapabilities(t *testing.T)
 	}
 	if !slices.Equal(refreshCalls, []bool{false, false, false, false, true}) {
 		t.Fatalf("capability lookups = %v", refreshCalls)
+	}
+	ctx, _ = conversation.prepareVideoTool(ctx, contract.MediaGenerationSink{}, ref, &contract.VideoGenerationRetry{AttemptID: "inherited", Model: *ref})
+	options, err = contract.PrepareVideoGeneration(ctx, modelprovider.VideoGenerationOptions{Seconds: 8, RetryOf: "other-attempt"})
+	if err != nil || options.RetryOf != "other-attempt" {
+		t.Fatalf("explicit retry ID = %q, error = %v", options.RetryOf, err)
 	}
 }
 
@@ -346,5 +353,64 @@ func TestVideoContinuationReusesOriginalCardAndReference(t *testing.T) {
 	}
 	if !submitted || emitted.ID != "original-card" || emitted.RequestID != "new-attempt" {
 		t.Fatalf("retry preserved submission=%t, card=%+v", submitted, emitted)
+	}
+}
+
+func TestV011CodexConversationRetriesVideoAfterUpgrade(t *testing.T) {
+	const thread = "saved-v7-thread"
+	rt := &fakeConversationRuntime{conversations: map[string]string{"room": thread}}
+	rt.prompt = func(ctx context.Context, runtimeID, sessionID, _ string) error {
+		if sessionID != thread {
+			return fmt.Errorf("resumed thread = %q, want %q", sessionID, thread)
+		}
+		// The tool definition on a v0.11.0 thread only accepts prompt,
+		// reference_images, size and seconds.
+		options, err := contract.PrepareVideoGeneration(ctx, modelprovider.VideoGenerationOptions{Size: "480P", Seconds: 4})
+		if err != nil {
+			return err
+		}
+		if err := contract.CheckVideoRetry(ctx, "animate", options, 1); err != nil {
+			return err
+		}
+		options.ParametersConfirmed = true
+		if err := contract.GenerateVideo(ctx, "revised-call", "animate", options, 1); err != nil {
+			return err
+		}
+		rt.publish(activity.RuntimeEvent{RuntimeID: runtimeID, SessionID: sessionID, Kind: activity.RuntimeEventPromptCompleted})
+		return nil
+	}
+	model := modelprovider.VideoGenerationConfig{ProviderID: "fixture", ModelID: "video"}
+	engine := New(newTestAgentService(t, []agent.Agent{{
+		ID: "worker", Name: "worker", Role: agent.RoleWorker, RuntimeKind: agent.RuntimeKindCodex,
+		RuntimeID: "rt-worker", Status: "running", AgentProfile: agent.AgentProfile{VideoGeneration: &model},
+	}}, rt))
+	engine.videoCapabilities = func(context.Context, *modelprovider.VideoGenerationConfig, bool) (modelcap.VideoGeneration, error) {
+		return modelcap.VideoGeneration{Sizes: []string{"480P"}, Seconds: []int{3, 4}}, nil
+	}
+	image := &modelprovider.ReferenceImage{Name: "original.png", Data: []byte("first frame")}
+	engine.generateVideo = func(_ context.Context, _ *modelprovider.VideoGenerationConfig, _ string, options modelprovider.VideoGenerationOptions) (modelprovider.GeneratedVideo, error) {
+		if options.Reference != image || options.Seconds != 4 || options.RequestID != "revised-call" {
+			return modelprovider.GeneratedVideo{}, fmt.Errorf("unexpected retry submission: %+v", options)
+		}
+		return modelprovider.GeneratedVideo{Content: io.NopCloser(strings.NewReader("video")), SizeBytes: 5, MediaType: "video/mp4"}, nil
+	}
+	request := TurnRequest{
+		ID: "follow-up", ConversationKey: "room", Continuation: ContinuationRequireExisting, Input: textInput("Retry with four seconds."),
+		VideoRetry: &contract.VideoGenerationRetry{
+			AttemptID: "failed-call", CardID: "original-card", Prompt: "animate", Model: model,
+			Size: "480P", Seconds: 3, Indices: []int{1}, Reference: image,
+		},
+	}
+	defer engine.files.DeleteTurn("worker", request.ConversationKey, request.ID)
+	var card contract.VideoGenerationTask
+	sink := contract.VideoGenerationSink{EventSink: EventSinkFunc(func(_ context.Context, event TurnEvent) error {
+		if event.Output != nil && event.Output.Kind == contract.OutputItemVideoGeneration {
+			card = event.Output.Payload.(contract.VideoGenerationTask)
+		}
+		return nil
+	})}
+	result := engine.Conversations("worker").Run(t.Context(), request, sink)
+	if result.Status != TurnSucceeded || card.State != "completed" || card.ID != "original-card" || card.RequestID != "revised-call" {
+		t.Fatalf("retry status = %s, error = %v, card = %+v", result.Status, result.Error, card)
 	}
 }

@@ -3439,18 +3439,27 @@ func TestAppServerManagerHelperProcess(t *testing.T) {
 	}
 	mode := args[len(args)-1]
 	switch mode {
-	case "room-configuration", "resume-during-turn", "missing-rollout":
+	case "room-configuration", "resume-during-turn", "missing-rollout", "engine-tool-upgrade":
 		var pendingResume any
 		threads := 0
 		runAppServerHelper(t, func(index int, msg map[string]any) (map[string]any, bool) {
 			params, _ := msg["params"].(map[string]any)
 			switch msg["method"] {
 			case "thread/start":
+				if mode == "engine-tool-upgrade" {
+					tools := string(mustJSONRaw(t, params["dynamicTools"]))
+					if !strings.Contains(tools, `"retry_of":`) {
+						return rpcError(msg["id"], -32602, "new engine thread lacks the current video tool"), true
+					}
+				}
 				threads++
 				return rpcResult(msg["id"], map[string]any{"threadId": fmt.Sprintf("thread-%d-%d", os.Getpid(), threads)}), true
 			case "thread/read":
 				return rpcResult(msg["id"], map[string]any{"thread": map[string]any{"id": params["threadId"]}}), true
 			case "thread/resume":
+				if mode == "engine-tool-upgrade" && params["dynamicTools"] != nil {
+					return rpcError(msg["id"], -32602, "cannot replace tools on a saved thread"), true
+				}
 				if params["threadId"] == "missing-native-id" {
 					return rpcError(msg["id"], -32000, "thread not found"), true
 				}
