@@ -24,6 +24,7 @@ type authLoginRequest struct {
 	CSGHubBaseURL    string `json:"csghub_base_url,omitempty"`
 	AIGatewayBaseURL string `json:"ai_gateway_base_url,omitempty"`
 	CallbackURL      string `json:"-"`
+	ScionState       string `json:"-"`
 	AdvertiseBaseURL string `json:"-"`
 }
 
@@ -34,6 +35,7 @@ var appAuthStatus = func(r *http.Request) (auth.Status, error) {
 var appAuthLogin = func(r *http.Request, req authLoginRequest) (auth.LoginResponse, error) {
 	return auth.Default().Login(r.Context(), auth.LoginOptions{
 		ReturnURL:        req.ReturnURL,
+		ScionState:       req.ScionState,
 		CallbackURL:      req.CallbackURL,
 		AdvertiseBaseURL: req.AdvertiseBaseURL,
 		OpenCSGBaseURL:   req.OpenCSGBaseURL,
@@ -78,7 +80,7 @@ func (h *Handler) handleAuthCallback(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if state := r.URL.Query().Get(scionLoginStateParam); state != "" {
+	if state := auth.CallbackScionState(r.URL.Query()); state != "" {
 		h.handleScionLoginCallback(w, r, state)
 		return
 	}

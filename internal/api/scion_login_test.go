@@ -3,9 +3,11 @@ package api
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -117,11 +119,12 @@ func TestScionLoginStartsProductionAuthorizationWhileSignedInToQA(t *testing.T) 
 	t.Cleanup(stubAuthStatus(func(*http.Request) (auth.Status, error) {
 		return auth.Status{Authenticated: true, OpenCSGBaseURL: "https://qa.opencsg.com", LoggedInAt: &now}, nil
 	}))
-	t.Cleanup(stubAuthLogin(func(_ *http.Request, input authLoginRequest) (auth.LoginResponse, error) {
-		if input.OpenCSGBaseURL != auth.DefaultOpenCSGBaseURL || !strings.Contains(input.CallbackURL, "scion_state=") {
+	login := appAuthLogin
+	t.Cleanup(stubAuthLogin(func(r *http.Request, input authLoginRequest) (auth.LoginResponse, error) {
+		if input.OpenCSGBaseURL != auth.DefaultOpenCSGBaseURL || input.ScionState == "" {
 			t.Fatalf("wrong Scion sign-in configuration: %+v", input)
 		}
-		return auth.LoginResponse{LoginURL: "https://opencsg.com/sso/login"}, nil
+		return login(r, input)
 	}))
 	h := &Handler{apps: s}
 	req := httptest.NewRequest(http.MethodPost, "http://localhost:18080/", strings.NewReader("{}"))
@@ -130,6 +133,32 @@ func TestScionLoginStartsProductionAuthorizationWhileSignedInToQA(t *testing.T) 
 	h.handleScionLogin(rec, req)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "https://opencsg.com/sso/login") {
 		t.Fatalf("response status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var response auth.LoginResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	loginURL, err := url.Parse(response.LoginURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	callbackURL := loginURL.Query().Get("redirect_url")
+	// IAM can append OAuth state without escaping the nested URL.
+	iamQuery, err := url.ParseQuery("state=" + callbackURL + "&nonce=")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if iamQuery.Get("state") != callbackURL || iamQuery.Has("scion_state") {
+		t.Fatal("Scion state must stay inside the callback URL passed through IAM")
+	}
+	callback := httptest.NewRequest(http.MethodGet, iamQuery.Get("state"), nil)
+	result := httptest.NewRecorder()
+	h.handleAuthCallback(result, callback)
+	if !strings.Contains(result.Body.String(), "Sign in with an opencsg.com account to connect Scion.") {
+		t.Fatal("the callback must reach Scion token validation")
+	}
+	if len(h.scionLogins) != 0 {
+		t.Fatal("the callback must consume the pending Scion state")
 	}
 	if err := s.SaveScionAccountCredential(resource.InstallationID, &apps.ScionAccountCredential{Token: "fixture", ID: "id", Subject: "alice"}); err != nil {
 		t.Fatal(err)

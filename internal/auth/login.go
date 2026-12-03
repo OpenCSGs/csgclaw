@@ -18,6 +18,7 @@ const (
 	StageCSGHubBaseURL      = "https://opencsg-stg.com"
 	StageAIGatewayBaseURL   = "https://opencsg-stg.com/aigateway/v1"
 	callbackAuthStateParam  = "auth_state"
+	scionLoginStateParam    = "scion_state"
 	customAIGatewayPathName = "/aigateway"
 )
 
@@ -26,6 +27,7 @@ type LoginResponse struct {
 }
 
 type LoginOptions struct {
+	ScionState       string
 	ReturnURL        string
 	CallbackURL      string
 	AdvertiseBaseURL string
@@ -122,11 +124,13 @@ func (s *Service) Status(context.Context) (Status, error) {
 func (s *Service) Login(_ context.Context, opts ...LoginOptions) (LoginResponse, error) {
 	returnURL := ""
 	callbackURL := ""
+	scionState := ""
 	env := authEnvironment{
 		OpenCSGBaseURL: s.opencsgBaseURL(),
 		CSGHubBaseURL:  s.csghubBaseURL(),
 	}
 	if len(opts) > 0 {
+		scionState = opts[0].ScionState
 		returnURL = sanitizeReturnURL(opts[0].ReturnURL, opts[0].AdvertiseBaseURL)
 		callbackURL = sanitizeCallbackURL(opts[0].CallbackURL, opts[0].AdvertiseBaseURL)
 		var err error
@@ -138,7 +142,7 @@ func (s *Service) Login(_ context.Context, opts ...LoginOptions) (LoginResponse,
 	if callbackURL == "" {
 		return LoginResponse{}, fmt.Errorf("auth callback url is required")
 	}
-	callbackURL = callbackURLWithAuthState(callbackURL, env, returnURL)
+	callbackURL = callbackURLWithAuthState(callbackURL, env, returnURL, scionState)
 	return LoginResponse{LoginURL: s.buildLoginURL(callbackURL, env.OpenCSGBaseURL)}, nil
 }
 
@@ -622,12 +626,15 @@ func urlWithinBase(candidate *url.URL, rawBaseURL string) bool {
 	return basePath == "" || candidatePath == basePath || strings.HasPrefix(candidatePath, basePath+"/")
 }
 
-func callbackURLWithAuthState(callbackURL string, env authEnvironment, returnURL string) string {
+func callbackURLWithAuthState(callbackURL string, env authEnvironment, returnURL, scionState string) string {
 	u, err := url.Parse(callbackURL)
 	if err != nil || u.Scheme == "" || u.Host == "" {
 		return ""
 	}
 	state := url.Values{}
+	if scionState != "" {
+		state.Set(scionLoginStateParam, scionState)
+	}
 	if returnURL != "" {
 		state.Set("return_url", returnURL)
 	}
@@ -646,6 +653,11 @@ func callbackURLWithAuthState(callbackURL string, env authEnvironment, returnURL
 		u.RawQuery = q.Encode()
 	}
 	return u.String()
+}
+
+// CallbackScionState reads the Scion nonce from packed or legacy callback parameters.
+func CallbackScionState(values url.Values) string {
+	return callbackValuesWithAuthState(values).Get(scionLoginStateParam)
 }
 
 func callbackValuesWithAuthState(values url.Values) url.Values {

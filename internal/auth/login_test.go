@@ -299,7 +299,7 @@ func TestCallbackReadsPackedAuthState(t *testing.T) {
 		OpenCSGBaseURL:   "https://opencsg-stg.com",
 		CSGHubBaseURL:    "https://opencsg-stg.com",
 		AIGatewayBaseURL: "https://opencsg-stg.com/aigateway/v1",
-	}, returnURL)
+	}, returnURL, "")
 	parsedCallback, err := url.Parse(callbackURL)
 	if err != nil {
 		t.Fatalf("parse callback URL: %v", err)
@@ -329,7 +329,7 @@ func TestPackedAuthStateSurvivesUnescapedOAuthState(t *testing.T) {
 		OpenCSGBaseURL:   "https://opencsg-stg.com",
 		CSGHubBaseURL:    "https://opencsg-stg.com",
 		AIGatewayBaseURL: "https://opencsg-stg.com/aigateway/v1",
-	}, returnURL)
+	}, returnURL, "")
 	opencsgCallback, err := url.Parse("https://opencsg-stg.com/api/v1/callback/casdoor?code=oauth-code&state=" + callbackURL)
 	if err != nil {
 		t.Fatalf("parse OpenCSG callback URL: %v", err)
