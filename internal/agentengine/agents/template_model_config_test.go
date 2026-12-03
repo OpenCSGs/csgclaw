@@ -2,6 +2,7 @@ package agents
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"csgclaw/internal/apitypes"
@@ -20,8 +21,13 @@ func TestCreateWorkerFromTemplateModelDefaults(t *testing.T) {
 			wantModel   string
 			wantEffort  string
 			wantProfile string
+			invalidTier bool
 		}{
 			{name: "auto routing", defaults: &apitypes.TemplateModelConfig{ModelID: "auto", AutoProfile: "quality"}, wantModel: "auto", wantEffort: "auto", wantProfile: "quality"},
+			{name: "tier only", defaults: &apitypes.TemplateModelConfig{ModelID: "auto", AutoProfile: "quick"}, profile: AgentProfile{AutoProfile: "quality"}, wantModel: "auto", wantEffort: "auto", wantProfile: "quality"},
+			{name: "tier on physical template", defaults: &apitypes.TemplateModelConfig{ModelID: "physical"}, profile: AgentProfile{AutoProfile: "quality"}, invalidTier: true},
+			{name: "override to physical with tier", defaults: &apitypes.TemplateModelConfig{ModelID: "auto", AutoProfile: "quick"}, profile: AgentProfile{ModelProviderID: "remote", ModelID: "physical", AutoProfile: "quality"}, invalidTier: true},
+			{name: "invalid tier on Auto", defaults: &apitypes.TemplateModelConfig{ModelID: "auto"}, profile: AgentProfile{AutoProfile: "bad tier"}, invalidTier: true},
 			{name: "physical override", defaults: &apitypes.TemplateModelConfig{ModelID: "auto", AutoProfile: "quality"}, profile: AgentProfile{ModelProviderID: "remote", ModelID: "physical"}, wantModel: "physical", wantEffort: "auto"},
 			{name: "legacy", wantModel: "platform-model", wantEffort: "auto"},
 			{name: "model only", defaults: &apitypes.TemplateModelConfig{ModelID: "template-model"}, wantModel: "template-model", wantEffort: "auto"},
@@ -58,6 +64,13 @@ func TestCreateWorkerFromTemplateModelDefaults(t *testing.T) {
 				created, err := svc.CreateRecord(context.Background(), CreateRequest{Spec: CreateAgentSpec{
 					ID: "template-worker", Name: "template-worker", FromTemplate: "local.worker", AgentProfile: tc.profile, Profile: tc.selector,
 				}})
+				if tc.invalidTier {
+					var invalid *config.ModelValidationError
+					if !errors.As(err, &invalid) {
+						t.Fatalf("creation error = %v, want model validation error", err)
+					}
+					return
+				}
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -85,11 +98,13 @@ func TestCreateWorkerFromTemplateModelDefaults(t *testing.T) {
 
 func TestTemplateModelDefaultsRetainDetectedProvider(t *testing.T) {
 	for _, tc := range []struct {
-		name       string
-		defaults   apitypes.TemplateModelConfig
-		requested  string
-		wantEffort string
+		name          string
+		defaults      apitypes.TemplateModelConfig
+		requested     string
+		requestedTier string
+		wantEffort    string
 	}{
+		{name: "tier only", defaults: apitypes.TemplateModelConfig{ModelID: "auto", AutoProfile: "quick"}, requestedTier: "quality", wantEffort: "medium"},
 		{name: "model only", defaults: apitypes.TemplateModelConfig{ModelID: "template-model"}, wantEffort: "medium"},
 		{name: "template auto", defaults: apitypes.TemplateModelConfig{ModelID: "template-model", ReasoningEffort: "auto"}, wantEffort: "auto"},
 		{name: "request auto", defaults: apitypes.TemplateModelConfig{ModelID: "template-model", ReasoningEffort: "high"}, requested: "auto", wantEffort: "auto"},
@@ -108,13 +123,13 @@ func TestTemplateModelDefaultsRetainDetectedProvider(t *testing.T) {
 			defer svc.Close()
 			profile, err := svc.profileForCreateRequest(context.Background(), &CreateAgentSpec{
 				Name: "worker", RuntimeKind: RuntimeKindCodex, TemplateModelConfig: &tc.defaults,
-				AgentProfile: AgentProfile{ReasoningEffort: tc.requested},
+				AgentProfile: AgentProfile{ReasoningEffort: tc.requested, AutoProfile: tc.requestedTier},
 			})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if profile.ModelProviderID != "remote" || profile.ModelID != "template-model" || profile.ReasoningEffort != tc.wantEffort {
-				t.Fatalf("model = %q/%q/%q, want remote/template-model/%s", profile.ModelProviderID, profile.ModelID, profile.ReasoningEffort, tc.wantEffort)
+			if profile.ModelProviderID != "remote" || profile.ModelID != tc.defaults.ModelID || profile.AutoProfile != tc.requestedTier || profile.ReasoningEffort != tc.wantEffort {
+				t.Fatalf("model = %s/%s, tier = %q, effort = %q", profile.ModelProviderID, profile.ModelID, profile.AutoProfile, profile.ReasoningEffort)
 			}
 			runtimeProfile := svc.hydrateProfileFromCatalog(profile)
 			if runtimeProfile.BaseURL != "https://gateway.example/v1" || runtimeProfile.APIKey != "test-platform-key" {
@@ -207,5 +222,37 @@ func TestTemplateRefreshAutoProfileRespectsProvisionedWorker(t *testing.T) {
 		if effective.ModelID != tc.wantModel || effective.AutoProfile != tc.wantTier {
 			t.Fatalf("refresh %s from %s/%s: got %s/%s", tc.worker, tc.model, tc.tier, effective.ModelID, effective.AutoProfile)
 		}
+	}
+}
+
+func TestPublishOpenCSGAutoPreset(t *testing.T) {
+	for _, tc := range []struct{ name, provider, url, model, wantModel, wantTier string }{
+		{"built-in quality", "opencsg", "https://aigateway.opencsg.com/v1", "auto:quality", "auto", "quality"},
+		{"catalog gateway economy", "remote", "https://aigateway.opencsg.com/v1", "auto:economy", "auto", "economy"},
+		{"third party literal", "other", "https://third-party.example/v1", "auto:quality", "auto:quality", ""},
+		{"unknown literal", "remote", "https://aigateway.opencsg.com/v1", "auto:custom", "auto:custom", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+			svc, err := NewControllerWithLLM(config.LLMConfig{Default: tc.provider + "." + tc.model, Providers: map[string]config.ProviderConfig{
+				tc.provider: {Status: "connected", BaseURL: tc.url, APIKey: "test-key", Models: []string{tc.model}},
+			}}, config.ServerConfig{}, "", "", WithRuntime(fakeAgentRuntime{kind: RuntimeKindCodex}), WithSandboxProvider(fakeProvider{name: "csghub"}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer svc.Close()
+			worker, err := svc.CreateRecord(t.Context(), CreateRequest{Spec: CreateAgentSpec{ID: "worker", Name: "worker", RuntimeKind: RuntimeKindCodex, AgentProfile: AgentProfile{ModelProviderID: tc.provider, ModelID: tc.model, ReasoningEffort: "low"}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			published, err := svc.HubPublishSpec(worker.ID, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := apitypes.TemplateModelConfig{ModelID: tc.wantModel, AutoProfile: tc.wantTier, ReasoningEffort: "low"}
+			if published.ModelConfig == nil || *published.ModelConfig != want {
+				t.Fatalf("published model = %+v, want %+v", published.ModelConfig, want)
+			}
+		})
 	}
 }

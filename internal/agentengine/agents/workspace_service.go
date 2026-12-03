@@ -53,6 +53,7 @@ func (s *WorkspaceService) SkillSummariesPage(ctx context.Context, agentID strin
 // It does not expose Agent lifecycle or conversation execution operations.
 type WorkspaceService struct {
 	*Repository
+	models     *ModelConfiguration
 	registry   *registry.Registry
 	agentsRoot string
 }
@@ -73,6 +74,7 @@ func (s *Controller) bindResources() {
 		s.ModelConfiguration.Repository = &s.Repository
 		s.ModelConfiguration.onMetadataChange = s.applyModelMetadataChanges
 		s.WorkspaceService.Repository = &s.Repository
+		s.WorkspaceService.models = &s.ModelConfiguration
 		s.WorkspaceService.registry = s.runtimeRegistry
 	})
 }

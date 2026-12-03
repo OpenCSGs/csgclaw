@@ -1209,9 +1209,6 @@ func (s *Controller) profileForCreateRequest(ctx context.Context, spec *CreateAg
 	}
 
 	profile := spec.AgentProfile
-	if err := config.ValidateAutoRoutingProfile(profile.ModelID, profile.AutoProfile); err != nil {
-		return AgentProfile{}, err
-	}
 	if strings.TrimSpace(spec.Profile) != "" {
 		if selected, ok := CatalogProviderModelConfig(s.llm, spec.Profile); ok {
 			selected.Name = profile.Name
@@ -1283,24 +1280,28 @@ func (s *Controller) profileForCreateRequest(ctx context.Context, spec *CreateAg
 	runtimeProfile := s.hydrateProfileFromCatalog(profile)
 	if !profile.ProfileComplete {
 		detected, _ := s.DetectDefaultProfile(ctx)
-		if detected.ProfileComplete {
-			detected.Name = strings.TrimSpace(spec.Name)
-			detected.Description = strings.TrimSpace(spec.Description)
-			detected = s.applyTemplateModelDefaults(detected, *spec)
-			det := normalizeProfileForAgentRuntime(detected, nil, spec.Name, spec.Description, spec.RuntimeKind, nil)
-			det.EnvRestartRequired = false
-			det.ImageUpgradeRequired = false
-			return det, nil
+		if !detected.ProfileComplete {
+			return AgentProfile{}, fmt.Errorf("agent profile is incomplete")
 		}
-		return AgentProfile{}, fmt.Errorf("agent profile is incomplete")
-	}
-	if !runtimeProfile.ProfileComplete {
+		detected.Name = strings.TrimSpace(spec.Name)
+		detected.Description = strings.TrimSpace(spec.Description)
+		profile = normalizeProfileForAgentRuntime(detected, nil, spec.Name, spec.Description, spec.RuntimeKind, nil)
+		profile.EnvRestartRequired = false
+		profile.ImageUpgradeRequired = false
+	} else if !runtimeProfile.ProfileComplete {
 		return AgentProfile{}, fmt.Errorf("agent profile is incomplete")
 	}
 	if len(runtimeOptionsAfterPatch) > 0 {
 		spec.RuntimeOptions = utils.CloneAnyMap(runtimeOptionsAfterPatch)
 	}
-	return s.applyTemplateModelDefaults(profile, *spec), nil
+	profile = s.applyTemplateModelDefaults(profile, *spec)
+	if spec.AgentProfile.AutoProfile != "" {
+		profile.AutoProfile = spec.AgentProfile.AutoProfile
+	}
+	if err := config.ValidateAutoRoutingProfile(profile.ModelID, profile.AutoProfile); err != nil {
+		return AgentProfile{}, err
+	}
+	return profile, nil
 }
 
 func (s *Controller) applyTemplateModelDefaults(profile AgentProfile, spec CreateAgentSpec) AgentProfile {

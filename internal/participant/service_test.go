@@ -1223,7 +1223,7 @@ func TestParticipantBindingAutoProfileOverridesTemplate(t *testing.T) {
 	svc := NewService(NewMemoryStore(nil), WithAgentEngine(agentengine.New(controller)), WithIMService(im.NewService()))
 	bound, err := svc.Create(t.Context(), CreateRequest{
 		ID: "worker", Name: "worker", Channel: ChannelCSGClaw, Type: TypeAgent, AgentHubService: registry,
-		AgentBinding: AgentBindingSpec{Mode: BindingModeCreate, Agent: &agent.CreateAgentSpec{FromTemplate: "local.worker", AgentProfile: agent.AgentProfile{ModelID: "auto", AutoProfile: "quality"}}},
+		AgentBinding: AgentBindingSpec{Mode: BindingModeCreate, Agent: &agent.CreateAgentSpec{FromTemplate: "local.worker", AgentProfile: agent.AgentProfile{AutoProfile: "quality"}}},
 	})
 	if err != nil {
 		t.Fatal(err)

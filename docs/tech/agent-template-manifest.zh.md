@@ -50,13 +50,15 @@ reasoning_effort = "high"
 
 模型与推理强度可以独立省略。创建 Agent 时，每个字段按照用户明确选择的值、模板默认值、系统默认值的顺序读取；用户明确选择的 `auto` 会被保留。未配置 `[model_config]` 的模板保持原有默认行为。
 
-例如，选择「自动 · 极致」时，模板保存网关公布的档位 ID：
+在 OpenCSG 连接中选择「Auto · 极致」（`auto:quality`），发布后的模板会分别保存模型 ID 和路由档位。
 
 ```toml
 [model_config]
 model_id = "auto"
 auto_profile = "quality"
 ```
+
+从这个模板创建 Agent 时，请求可以只传 `agent_profile.auto_profile` 来覆盖档位。最终选用具体模型时，传入档位会导致创建失败。
 
 向 OpenCSG Auto 发起推理时，本轮指定的档位优先。模板实例的部署配置 `CSGCLAW_LLM_AUTO_PROFILE` 只覆盖启动时绑定的 worker，显式空值会清除该 worker 的模板档位。同一模板创建的其他 worker 使用各自保存的档位。未指定档位时，由网关选择默认档位。
 

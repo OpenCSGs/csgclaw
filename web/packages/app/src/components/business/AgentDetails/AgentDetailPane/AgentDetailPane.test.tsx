@@ -1343,6 +1343,29 @@ it("hides failed CLI providers even when stale models remain", async () => {
   expect(screen.getByRole("option", { name: /Available API/ })).not.toHaveAttribute("aria-disabled", "true");
 });
 
+it("shows the saved portable Auto tier and clears it when switching to connection routing", async () => {
+  const user = userEvent.setup();
+  const draft = { ...savedDraft, model_provider_id: "opencsg", model_id: "auto", auto_profile: "quality" };
+  const onDraftChange = vi.fn();
+  render(
+    <Harness
+      draft={draft}
+      savedDraft={draft}
+      modelProviders={normalizeModelProviderCatalog({
+        providers: [{ id: "opencsg", status: "connected", models: ["auto", "auto:quality", "physical"] }],
+      })}
+      onDraftChange={onDraftChange}
+    />,
+    { wrapper: createQueryWrapper().wrapper },
+  );
+  const picker = screen.getByRole("combobox", { name: "profileModel" });
+  expect(picker).toHaveTextContent("modelProviderAutoTierQuality");
+  await user.click(picker);
+  expect(screen.getByRole("option", { name: /modelProviderAutoTierQuality/ })).toHaveAttribute("aria-selected", "true");
+  await user.click(screen.getByRole("option", { name: /modelProviderAutoConnection/ }));
+  expect(onDraftChange).toHaveBeenCalledWith(expect.objectContaining({ model_id: "auto", auto_profile: undefined }));
+});
+
 it("defaults to OpenCSG connection routing and offers explicit Balanced", async () => {
   const user = userEvent.setup();
   render(

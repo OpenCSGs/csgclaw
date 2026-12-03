@@ -19,6 +19,7 @@ export function AgentModelConfiguration({ draft, ...props }: AgentModelConfigura
         <div className={styles.fields}>
           <AgentModelFields
             {...props}
+            autoProfile={draft.auto_profile}
             onPatch={(patch) => {
               const changedModel =
                 (patch.model_id !== undefined && patch.model_id !== props.modelID) ||
