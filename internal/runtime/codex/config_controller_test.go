@@ -189,6 +189,62 @@ func TestValidateConfigProbesOpenCSGAutoTierAsGatewayRoute(t *testing.T) {
 	}
 }
 
+func TestValidateConfigSeparatesTranslatedAndLiteralAutoTierProbeCache(t *testing.T) {
+	var probedModels []string
+	var probedProfiles []string
+	t.Cleanup(TestOnlySetResponsesAPIProbe(func(_ context.Context, _, _, modelID string, headers map[string]string) error {
+		probedModels = append(probedModels, modelID)
+		probedProfiles = append(probedProfiles, headers[modelprovider.OpenCSGAutoProfileHeader])
+		return nil
+	}))
+
+	rt := &Runtime{}
+	const sharedURL = "https://gateway.example/v1"
+
+	if err := rt.ValidateConfig(context.Background(), agentruntime.RuntimeConfigSnapshot{
+		Profile: agentruntime.RuntimeProfileConfig{
+			Provider:       "llm-api",
+			OpenCSGGateway: true,
+			BaseURL:        sharedURL,
+			APIKey:         "key",
+			ModelID:        "auto:quality",
+		},
+	}); err != nil {
+		t.Fatalf("translated quality ValidateConfig() error = %v", err)
+	}
+
+	if err := rt.ValidateConfig(context.Background(), agentruntime.RuntimeConfigSnapshot{
+		Profile: agentruntime.RuntimeProfileConfig{
+			Provider:       "llm-api",
+			OpenCSGGateway: true,
+			BaseURL:        sharedURL,
+			APIKey:         "key",
+			ModelID:        "auto:economy",
+		},
+	}); err != nil {
+		t.Fatalf("translated economy ValidateConfig() error = %v", err)
+	}
+
+	if err := rt.ValidateConfig(context.Background(), agentruntime.RuntimeConfigSnapshot{
+		Profile: agentruntime.RuntimeProfileConfig{
+			Provider:       "llm-api",
+			OpenCSGGateway: false,
+			BaseURL:        sharedURL,
+			APIKey:         "key",
+			ModelID:        "auto:quality",
+		},
+	}); err != nil {
+		t.Fatalf("literal quality ValidateConfig() error = %v", err)
+	}
+
+	if !slices.Equal(probedModels, []string{"auto", "auto", "auto:quality"}) {
+		t.Fatalf("probed models = %v, want [auto auto auto:quality]", probedModels)
+	}
+	if !slices.Equal(probedProfiles, []string{"quality", "economy", ""}) {
+		t.Fatalf("probed profiles = %v, want [quality economy \"\"]", probedProfiles)
+	}
+}
+
 func TestValidateConfigRejectsProviderWithoutUsableResponsesOrChatEndpoint(t *testing.T) {
 	restoreProbe := TestOnlySetResponsesAPIProbe(func(context.Context, string, string, string, map[string]string) error {
 		return modelprovider.ErrResponsesAPIUnsupported

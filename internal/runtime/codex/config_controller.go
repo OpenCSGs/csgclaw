@@ -308,7 +308,11 @@ func (c *modelProbeCache) clear() {
 }
 
 func modelProbeCacheKey(target modelProbeTargetConfig) string {
-	return target.provider + "\x00" + target.protocol + "\x00" + target.baseURL + "\x00" + target.modelID
+	autoRouting := ""
+	if target.openCSGGateway && modelprovider.OpenCSGAutoProfileForModel(target.modelID) != "" {
+		autoRouting = "opencsg-auto-tier"
+	}
+	return target.provider + "\x00" + target.protocol + "\x00" + target.baseURL + "\x00" + target.modelID + "\x00" + autoRouting
 }
 
 func normalizeHeaders(values map[string]string) map[string]string {
