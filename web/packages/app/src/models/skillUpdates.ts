@@ -17,6 +17,7 @@ export type SkillUpdateTarget = {
 export type SkillUpdateInfo = {
   name: string;
   available: boolean;
+  canSwitchToRelease?: boolean;
   skipped?: boolean;
   localVersion: string;
   latestVersion: string;
@@ -31,7 +32,8 @@ export type SkillUpdateInfo = {
   error?: string;
 };
 
-export type SkillUpdateStrategy = "update" | "keep-local";
+export type SkillUpdateMode = "update" | "switch-release";
+export type SkillUpdateStrategy = SkillUpdateMode | "keep-local";
 export type SkillUpdateResult = {
   name: string;
   targetId: string;

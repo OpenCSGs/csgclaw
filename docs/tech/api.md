@@ -212,18 +212,22 @@ The market catalog includes the latest published version when the Hub supplies i
 The Web UI checks every five minutes and offers a manual check in Settings > Skills.
 An unavailable source or failed check remains an error, rather than being represented as an up-to-date installation.
 External discoveries and custom local skills continue to be managed at their original source.
-Missing `SKILL.md` versions do not disable update checks: installation metadata is authoritative, followed by a published commit or immutable ref.
-For an installation without either version or resolvable commit, the original install digest is compared with the latest published package.
-An exact match identifies the installed release; different contents offer a reviewed replacement while keeping the current version explicitly unknown.
-Local edits alone do not trigger a remote update when the original install digest already matches the published package.
+Updates require a published version that is newer than the installed version.
+The installed version comes from the installation record or a commit or ref associated with a published version.
+A copy without a confirmed installed version is ineligible for a routine update.
+Once a release exists, a user can explicitly choose to switch an unversioned market installation to the published version.
+The first installation can use the default branch when the skill has no published version.
 
 `GET /api/v1/skills/{name}/update-check?preview=true` prepares a confirmation containing each installed version, the target published version and commit, release notes, affected same-source Agent copies, and added/modified/deleted files.
+Request `preview=true&switch_release=true` to preview replacing unversioned copies with the latest published release.
 File comparisons use actual local contents; binary and oversized files retain their change entry without a text preview.
 The confirmation includes a state token covering the reviewed installation records, files, and affected targets.
 Checking and previewing do not replace files.
 
 `POST /api/v1/skills:updates` accepts `{"items":[{"name":"example","version":"1.2.0","commit":"<published commit>","state":"<reviewed state>","strategy":"update"}]}`.
-The `update` strategy downloads the exact reviewed published commit and replaces the listed library and Agent copies without changing Agent enablement.
+The `update` strategy downloads the exact reviewed published commit and replaces only the listed library and Agent copies running an older version.
+Agent enablement is preserved.
+The `switch-release` strategy accepts the confirmation from a switch preview and applies it only while that release remains the latest.
 The `keep-local` strategy leaves files untouched and persists an ignored release identifier; a later release is still eligible for notification.
 The dialog defaults to updating and lists every skill's current-to-target version transition before the user confirms.
 Confirmation stays disabled while the preview is loading or has failed, and opening the dialog does not apply an update.

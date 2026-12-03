@@ -122,9 +122,9 @@ func TestSkillUpdatesWithoutDeclaredOrRecordedVersions(t *testing.T) {
 		{name: "published commit identifies older installation", installed: "1.0.0", commit: "commit-1.0.0", available: true, wantVersion: "1.0.0"},
 		{name: "immutable ref identifies older installation", installed: "1.0.0", ref: "commit-1.0.0", available: true, wantVersion: "1.0.0"},
 		{name: "published commit already current", installed: "1.1.0", commit: "commit-1.1.0", wantVersion: "1.1.0"},
-		{name: "legacy digest differs from publication", installed: "1.0.0", ref: "main", available: true},
-		{name: "legacy digest matches publication", installed: "1.1.0", ref: "main", wantVersion: "1.1.0"},
-		{name: "local edits do not invent an upstream update", installed: "1.1.0", ref: "main", edit: true, wantVersion: "1.1.0"},
+		{name: "branch install with no verifiable version", installed: "1.0.0", ref: "main"},
+		{name: "unverified version with identical files", installed: "1.1.0", ref: "main"},
+		{name: "unverified version with local edits", installed: "1.1.0", ref: "main", edit: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			f := newSkillUpdateFixture(t)
@@ -167,15 +167,21 @@ func TestSkillUpdatesWithoutDeclaredOrRecordedVersions(t *testing.T) {
 			if !bytes.Equal(before, after) {
 				t.Fatal("checking updates changed the local skill")
 			}
-			if test.ref == "main" {
-				f.mu.Lock()
-				count := len(f.archiveRequests)
-				f.mu.Unlock()
-				if count != 1 {
-					t.Fatalf("same release downloaded %d times for two copies", count)
-				}
+			f.mu.Lock()
+			count := len(f.archiveRequests)
+			f.mu.Unlock()
+			if count != 0 {
+				t.Fatalf("version check downloaded %d archives", count)
 			}
-			if test.available {
+			if !test.available {
+				if len(info.Targets) != 0 {
+					t.Fatalf("ineligible installation appeared in targets: %+v", info.Targets)
+				}
+				results := f.apply(t, decision(info, "update"))
+				if len(results) != 1 || results[0].Error != "skill_release_changed" {
+					t.Fatalf("ineligible installation accepted the update: %+v", results)
+				}
+			} else {
 				preview := f.preview(t, "writer")
 				for _, result := range f.apply(t, decision(preview, "update")) {
 					if result.Status != "updated" {
@@ -213,7 +219,7 @@ func (f *skillUpdateFixture) preview(t *testing.T, name string) updates.Info {
 	if w.Code != 200 {
 		r := httptest.NewRequest("GET", "/", nil)
 		conn, _ := f.h.skillUpdateConnection(r)
-		_, err := f.h.checkSkillUpdate(r, conn, name, true)
+		_, err := f.h.checkSkillUpdate(r, conn, name, updates.CheckOptions{Preview: true})
 		t.Fatalf("preview %d: %s (%v)", w.Code, w.Body.String(), err)
 	}
 	var info updates.Info
@@ -347,6 +353,112 @@ func TestSkillUpdatesInitialInstallRecordsPublishedCommit(t *testing.T) {
 	}
 }
 
+func TestSkillUpdatesAllowFirstInstallWithoutPublishedRelease(t *testing.T) {
+	f := newSkillUpdateFixture(t)
+	if err := local.Delete(f.root, "writer"); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	f.latest, f.unversioned = "", true
+	f.mu.Unlock()
+
+	w := f.request(t, "POST", "/api/v1/skills:install", map[string]any{"remote_path": "team/writer", "ref": "main"})
+	if w.Code != http.StatusCreated {
+		t.Fatalf("initial install: %d %s", w.Code, w.Body.String())
+	}
+	records, err := installstate.Read(f.root)
+	if err != nil || records["writer"].Ref != "main" || records["writer"].Version != "" {
+		t.Fatalf("initial install origin: %+v (%v)", records["writer"], err)
+	}
+	f.mu.Lock()
+	f.archiveRequests = nil
+	f.mu.Unlock()
+	preview := f.preview(t, "writer")
+	if preview.Available || preview.Commit != "" || len(preview.Targets) != 0 {
+		t.Fatalf("unpublished skill became an update: %+v", preview)
+	}
+	f.mu.Lock()
+	requests := len(f.archiveRequests)
+	f.mu.Unlock()
+	if requests != 0 {
+		t.Fatalf("unpublished preview downloaded %d archives", requests)
+	}
+}
+
+func TestSkillUpdatesSwitchUnversionedInstallToFirstPublishedRelease(t *testing.T) {
+	f := newSkillUpdateFixture(t)
+	if err := local.Delete(f.root, "writer"); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	f.latest, f.unversioned = "", true
+	f.mu.Unlock()
+	w := f.request(t, "POST", "/api/v1/skills:install", map[string]any{"remote_path": "team/writer", "ref": "main"})
+	if w.Code != http.StatusCreated {
+		t.Fatalf("initial branch install: %d %s", w.Code, w.Body.String())
+	}
+	f.mu.Lock()
+	f.latest = "1.0.0"
+	f.mu.Unlock()
+
+	w = f.request(t, "GET", "/api/v1/skills/writer/update-check", nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("scan: %d %s", w.Code, w.Body.String())
+	}
+	var scan updates.Info
+	if err := json.Unmarshal(w.Body.Bytes(), &scan); err != nil {
+		t.Fatal(err)
+	}
+	if scan.Available || len(scan.Targets) != 0 || !scan.CanSwitchToRelease {
+		t.Fatalf("scan should offer a manual switch without suggesting an update: %+v", scan)
+	}
+
+	regularPlan := f.preview(t, "writer")
+	if len(regularPlan.Targets) != 0 {
+		t.Fatalf("ordinary preview included the unversioned copy: %+v", regularPlan)
+	}
+	if result := f.apply(t, decision(regularPlan, updates.SwitchReleaseStrategy)); len(result) != 1 || result[0].Error != "skill_installation_changed" {
+		t.Fatalf("ordinary confirmation authorized a switch: %+v", result)
+	}
+	w = f.request(t, "GET", "/api/v1/skills/writer/update-check?preview=true&switch_release=true", nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("switch preview: %d %s", w.Code, w.Body.String())
+	}
+	var plan updates.Info
+	if err := json.Unmarshal(w.Body.Bytes(), &plan); err != nil {
+		t.Fatal(err)
+	}
+	if plan.Available || plan.LatestVersion != "1.0.0" || len(plan.Targets) != 1 || plan.Targets[0].ID != "library" || len(plan.Targets[0].Changes) == 0 {
+		t.Fatalf("explicit preview should show only the unversioned copy and its changes: %+v", plan)
+	}
+	if result := f.apply(t, decision(plan, "update")); len(result) != 1 || result[0].Status != "failed" {
+		t.Fatalf("ordinary update unexpectedly replaced an unversioned copy: %+v", result)
+	}
+
+	f.mu.Lock()
+	f.latest = "1.1.0"
+	f.mu.Unlock()
+	if result := f.apply(t, decision(plan, updates.SwitchReleaseStrategy)); len(result) != 1 || result[0].Error != "skill_release_changed" {
+		t.Fatalf("changed release accepted a stale switch: %+v", result)
+	}
+	f.mu.Lock()
+	f.latest = "1.0.0"
+	f.mu.Unlock()
+	if result := f.apply(t, decision(plan, updates.SwitchReleaseStrategy)); len(result) != 1 || result[0].Status != "updated" || result[0].TargetID != "library" {
+		t.Fatalf("confirmed switch failed: %+v", result)
+	}
+	records, err := installstate.Read(f.root)
+	if err != nil || records["writer"].Version != "1.0.0" || records["writer"].Commit != "commit-1.0.0" {
+		t.Fatalf("published origin was not recorded: %+v (%v)", records["writer"], err)
+	}
+	f.mu.Lock()
+	f.latest = "1.1.0"
+	f.mu.Unlock()
+	if next := f.preview(t, "writer"); !next.Available || next.LocalVersion != "1.0.0" {
+		t.Fatalf("the next publish was not offered as a normal version update: %+v", next)
+	}
+}
+
 func TestSkillUpdatesNewVersionCanReuseACommit(t *testing.T) {
 	f := newSkillUpdateFixture(t)
 	for _, root := range []string{f.root, f.agentRoot} {
@@ -356,13 +468,24 @@ func TestSkillUpdatesNewVersionCanReuseACommit(t *testing.T) {
 		}
 		record := records["writer"]
 		record.Commit = "commit-1.1.0"
-		if err := installstate.Update(root, "writer", &record, nil); err != nil {
+		_, err = local.InstallArchiveWithOptions(root, "writer.zip", publishedSkillArchive(t, "writer", record.Commit, false), local.InstallArchiveOptions{Replace: true, Origin: record})
+		if err != nil {
 			t.Fatal(err)
 		}
 	}
 	info := f.preview(t, "writer")
 	if !info.Available || info.LocalVersion != "1.0.0" || info.LatestVersion != "1.1.0" {
 		t.Fatalf("new release sharing a commit was hidden: %+v", info)
+	}
+	for _, target := range info.Targets {
+		if len(target.Changes) != 0 {
+			t.Fatalf("identical package has file changes: %+v", target.Changes)
+		}
+	}
+	for _, result := range f.apply(t, decision(info, "update")) {
+		if result.Status != "updated" {
+			t.Fatalf("new version was not recorded: %+v", result)
+		}
 	}
 }
 
@@ -388,6 +511,37 @@ func TestSkillUpdatesDoNotReplaceSameNameFromAnotherSource(t *testing.T) {
 	data, _ := os.ReadFile(filepath.Join(f.agentRoot, "writer", "SKILL.md"))
 	if !strings.Contains(string(data), "Local notes") {
 		t.Fatal("same-name copy from another source was overwritten")
+	}
+}
+
+func TestSkillUpdatesScanFailureKeepsTargetsAsArray(t *testing.T) {
+	f := newSkillUpdateFixture(t)
+	records, err := installstate.Read(f.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := records["writer"]
+	record.SourceURL = "https://other.example/skills/team/writer"
+	if err := installstate.Update(f.root, "writer", &record, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	w := f.request(t, "GET", "/api/v1/skills/updates", nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("scan: %d %s", w.Code, w.Body.String())
+	}
+	var result struct {
+		Items []updates.Info `json:"items"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Items) != 2 || result.Items[0].Name != "research" || !result.Items[0].Available {
+		t.Fatalf("successful update missing from scan: %+v", result.Items)
+	}
+	failed := result.Items[1]
+	if failed.Name != "writer" || failed.Error != "skill_update_check_failed" || failed.Available || failed.Targets == nil || len(failed.Targets) != 0 {
+		t.Fatalf("failed check should still have an empty target array: %+v", failed)
 	}
 }
 
@@ -469,16 +623,21 @@ func TestSkillUpdatesBrowserFixture(t *testing.T) {
 	}
 }
 
-func TestSkillUpdatesExcludeNewerCopiesFromPreviewAndPinnedApply(t *testing.T) {
+func TestSkillUpdatesExcludeNonOlderCopiesFromPreviewAndPinnedApply(t *testing.T) {
 	for _, test := range []struct {
 		name, library, agent, target string
 	}{
 		{"newer Agent copy", "1.0.0", "1.2.0", "library"},
 		{"newer library copy", "1.2.0", "1.0.0", "agent-update-agent"},
+		{"same version Agent copy", "1.0.0", "1.1.0", "library"},
+		{"same version library copy", "1.1.0", "1.0.0", "agent-update-agent"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			f := newSkillUpdateFixture(t)
 			protectedRoot := f.agentRoot
+			if test.target != "library" {
+				protectedRoot = f.root
+			}
 			for _, copy := range []struct{ root, version string }{{f.root, test.library}, {f.agentRoot, test.agent}} {
 				records, err := installstate.Read(copy.root)
 				if err != nil {
@@ -490,9 +649,9 @@ func TestSkillUpdatesExcludeNewerCopiesFromPreviewAndPinnedApply(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if copy.version == "1.2.0" {
-					protectedRoot = copy.root
-				}
+			}
+			if err := os.WriteFile(filepath.Join(protectedRoot, "writer", "local.txt"), []byte("preserve my edits"), 0600); err != nil {
+				t.Fatal(err)
 			}
 			_, before, err := installstate.Snapshot(protectedRoot, "writer")
 			if err != nil {
@@ -512,7 +671,7 @@ func TestSkillUpdatesExcludeNewerCopiesFromPreviewAndPinnedApply(t *testing.T) {
 			}
 			_, after, err := installstate.Snapshot(protectedRoot, "writer")
 			if err != nil || before != after {
-				t.Errorf("newer copy was modified: %v", err)
+				t.Errorf("ineligible copy was modified: %v", err)
 			}
 		})
 	}

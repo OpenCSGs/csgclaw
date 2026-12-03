@@ -130,51 +130,47 @@ it("requires a fresh preview after a stale confirmation and restores the default
   expect(screen.getByRole("radio", { name: new RegExp(`^${t("skillUpdatesChoiceUpdate")}`) })).toBeChecked();
 });
 
-it("labels the same version as a reinstall and cancels without changing the installation", async () => {
+it.each([
+  { name: "same version", local: "1.1.0", latest: "1.1.0", status: "skillUpdatesNoNewerRelease" },
+  { name: "newer installation", local: "2.0.0", latest: "1.1.0", status: "skillUpdatesNoNewerRelease" },
+  { name: "unknown local version", local: "", latest: "1.1.0", status: "skillUpdatesNoNewerRelease" },
+  { name: "no published version", local: "", latest: "", status: "skillUpdatesNoRelease" },
+])("shows the publishing hint without offering an update for $name", async ({ local, latest, status }) => {
   const t = createTranslator("en");
-  const plan = info("writer", "1.0.0");
-  plan.targets = plan.targets.map((target) => ({ ...target, version: "1.0.0" }));
+  const plan = {
+    ...info("writer", latest),
+    available: false,
+    localVersion: local,
+    commit: latest ? "commit-1.1.0" : "",
+    targets: [],
+  };
   const fetch = vi.fn(async () => Response.json(plan));
   vi.stubGlobal("fetch", fetch);
   const onClose = vi.fn();
   const { wrapper } = createQueryWrapper();
-  render(<SkillUpdateDialog names={["writer"]} t={t} onClose={onClose} />, { wrapper });
-  await screen.findByRole("dialog", { name: t("skillUpdatesReinstallTitle", { count: 1 }) });
-  expect(screen.queryByText(t("skillUpdatesReleaseNotes"))).not.toBeInTheDocument();
-  const user = userEvent.setup();
-  await user.click(screen.getByRole("radio", { name: new RegExp(`^${t("skillUpdatesReinstallKeep")}`) }));
-  await user.click(screen.getByRole("button", { name: t("skillUpdatesConfirmKeep") }));
+  render(<SkillUpdateDialog names={[plan.name]} t={t} onClose={onClose} />, { wrapper });
+
+  await screen.findByText(t(status));
+  expect(screen.getByText(t("skillUpdatesPublishHint"))).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: t("skillUpdatesConfirmUpdate") })).not.toBeInTheDocument();
+  expect(screen.queryByRole("radio")).not.toBeInTheDocument();
+  await userEvent.setup().click(screen.getAllByRole("button", { name: t("close") }).at(-1)!);
   expect(onClose).toHaveBeenCalledWith(false);
   expect(fetch).toHaveBeenCalledOnce();
 });
 
-it("keeps an unknown installed version explicit when reviewing a published update", async () => {
-  const t = createTranslator("zh");
-  const plan = info("unversioned-skill");
-  plan.localVersion = "";
-  plan.targets = plan.targets.map((target) => ({ ...target, version: "" }));
+it("still offers a newer published version when the package files match", async () => {
+  const t = createTranslator("en");
+  const plan = info("writer");
+  plan.targets = plan.targets.map((target) => ({ ...target, changes: [] }));
   vi.stubGlobal(
     "fetch",
     vi.fn(async () => Response.json(plan)),
   );
   const { wrapper } = createQueryWrapper();
   render(<SkillUpdateDialog names={[plan.name]} t={t} onClose={vi.fn()} />, { wrapper });
-  await screen.findAllByText(t("iaSkillsUnversioned"));
-  expect(screen.getAllByText("v1.1.0").length).toBeGreaterThan(0);
-  expect(screen.queryByText("v0.0.0")).not.toBeInTheDocument();
+  await screen.findAllByText(t("skillUpdatesChanges", { count: 0 }));
   expect(screen.getByRole("button", { name: t("skillUpdatesConfirmUpdate") })).toBeEnabled();
-});
-
-it("does not offer a reinstall when all copies are newer than the published release", async () => {
-  const t = createTranslator("en");
-  const plan = { ...info("writer"), available: false, localVersion: "3.0.0", targets: [] };
-  const fetch = vi.fn(async () => Response.json(plan));
-  vi.stubGlobal("fetch", fetch);
-  const { wrapper } = createQueryWrapper();
-  render(<SkillUpdateDialog names={["writer"]} t={t} onClose={vi.fn()} />, { wrapper });
-  await screen.findByText(t("skillUpdatesNewerCopies"));
-  expect(screen.getByRole("button", { name: t("skillUpdatesConfirmUpdate") })).toBeDisabled();
-  expect(fetch).toHaveBeenCalledOnce();
 });
 
 it("describes the actual affected copies when the newer library is excluded", async () => {
@@ -194,6 +190,41 @@ it("describes the actual affected copies when the newer library is excluded", as
   expect(screen.getByRole("button", { name: t("skillUpdatesConfirmUpdate") })).toBeEnabled();
 });
 
+it("reviews and confirms a switch separately from regular updates", async () => {
+  const t = createTranslator("en");
+  const item = info("writer", "1.0.0");
+  item.available = false;
+  item.localVersion = "";
+  item.canSwitchToRelease = true;
+  item.targets = [{ ...item.targets[0], version: "" }];
+  const fetch = vi.fn(async (_input: string, init?: RequestInit) =>
+    init?.method === "POST"
+      ? Response.json({ results: [{ name: item.name, status: "updated" }] })
+      : Response.json(item),
+  );
+  vi.stubGlobal("fetch", fetch);
+  const { wrapper } = createQueryWrapper();
+  render(<SkillUpdateDialog names={[item.name]} mode="switch-release" t={t} onClose={vi.fn()} />, { wrapper });
+
+  const confirm = await screen.findByRole("button", { name: t("skillUpdatesConfirmSwitchRelease") });
+  expect(screen.getByText(t("skillUpdatesSwitchReleaseHint"))).toBeInTheDocument();
+  expect(screen.queryByRole("radio")).not.toBeInTheDocument();
+  expect(fetch.mock.calls[0][0]).toContain("preview=true&switch_release=true");
+  expect(fetch.mock.calls.some(([, options]) => options?.method === "POST")).toBe(false);
+  await userEvent.setup().click(confirm);
+  await screen.findByText(t("skillUpdatesDone"));
+  const submitted = fetch.mock.calls.find(([, options]) => options?.method === "POST");
+  expect(JSON.parse(String(submitted?.[1]?.body)).items).toEqual([
+    {
+      name: item.name,
+      version: item.latestVersion,
+      commit: item.commit,
+      state: item.state,
+      strategy: "switch-release",
+    },
+  ]);
+});
+
 it("explains a stale preview error returned by the API", async () => {
   const t = createTranslator("en");
   vi.stubGlobal(
@@ -204,5 +235,5 @@ it("explains a stale preview error returned by the API", async () => {
   render(<SkillUpdateDialog names={["writer"]} t={t} onClose={vi.fn()} />, { wrapper });
   await screen.findByRole("alert");
   expect(screen.getByText(t("skillUpdatesChanged"))).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: t("skillUpdatesConfirmUpdate") })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: t("skillUpdatesConfirmUpdate") })).not.toBeInTheDocument();
 });

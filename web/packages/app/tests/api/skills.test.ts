@@ -7,7 +7,9 @@ import {
   fetchSkillFile,
   fetchSkills,
   fetchSkillTree,
+  fetchSkillUpdates,
   installRemoteSkillRequest,
+  previewSkillUpdate,
 } from "@/api/skills";
 
 function mockFetch(handler: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>) {
@@ -28,6 +30,20 @@ describe("skills API", () => {
     await fetchSkills();
 
     expect(fetchMock).toHaveBeenCalledWith("api/v1/skills", expect.any(Object));
+  });
+
+  it("keeps failed skill checks readable when an older server returns null targets", async () => {
+    const failed = { name: "writer", available: false, targets: null, error: "skill_update_check_failed" };
+    const ready = { name: "research", available: true, targets: [{ id: "library" }] };
+    mockFetch(async (input) =>
+      Response.json(String(input).endsWith("/updates") ? { items: [failed, ready], checkedAt: "now" } : failed),
+    );
+
+    await expect(fetchSkillUpdates()).resolves.toEqual({
+      items: [{ ...failed, targets: [] }, ready],
+      checkedAt: "now",
+    });
+    await expect(previewSkillUpdate("writer")).resolves.toEqual({ ...failed, targets: [] });
   });
 
   it("keeps local and remote file requests separate", async () => {

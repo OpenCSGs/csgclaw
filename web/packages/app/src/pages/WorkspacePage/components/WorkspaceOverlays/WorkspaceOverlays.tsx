@@ -41,6 +41,7 @@ export function WorkspaceOverlays() {
         <SkillUpdateDialog
           key={controller.hubViewProps.hub.skillUpdateNames.join("\u0000")}
           names={controller.hubViewProps.hub.skillUpdateNames}
+          mode={controller.hubViewProps.hub.skillUpdateMode}
           locale={controller.sidebarProps?.locale}
           t={controller.t}
           onClose={controller.hubViewProps.hub.finishSkillUpdates}

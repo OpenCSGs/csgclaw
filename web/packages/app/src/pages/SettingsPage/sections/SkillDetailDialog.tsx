@@ -18,13 +18,13 @@ import { useWorkspaceControllerContext } from "@/hooks/workspace";
 import { writeTextToClipboard } from "@/shared/lib/clipboard";
 import { SkillSourceDetails } from "./SkillSourceDetails";
 import { skillDirectory, skillLibraryVersion, skillVersionLabel } from "@/models/skillLibrary";
-import { isReadonlySkill } from "@/models/skillhub";
+import { isReadonlySkill, SKILL_SOURCE_MARKET } from "@/models/skillhub";
 import { SkillDetailFiles } from "@/components/business/SkillDetailFiles";
 import styles from "./SkillDetailDialog.module.css";
 import resourceSettingsStyles from "./ResourceSettings.module.css";
 import type { SkillSummary } from "@/models/skillhub";
 import type { TranslateFn } from "@/models/conversations";
-import type { SkillUpdateInfo } from "@/models/skillUpdates";
+import type { SkillUpdateInfo, SkillUpdateMode } from "@/models/skillUpdates";
 import { VersionLine } from "@/components/business/SkillUpdateDialog";
 
 export type SkillDetailTarget = {
@@ -60,7 +60,7 @@ export function SkillDetailDialog({
 
   removeAction?: { busy: boolean; onRemove: () => void };
   update?: SkillUpdateInfo;
-  onRequestUpdate?: (name: string) => void;
+  onRequestUpdate?: (name: string, mode?: SkillUpdateMode) => void;
 }) {
   const controller = useWorkspaceControllerContext();
   const hub = controller.hubViewProps?.hub;
@@ -132,13 +132,34 @@ export function SkillDetailDialog({
                 </div>
               </DialogHeader>
               <DialogBody className={styles.body}>
-                {variant === "installed" && update?.latestVersion && onRequestUpdate ? (
-                  <section className={styles.updateNotice} aria-label={t("skillUpdatesAvailable")}>
+                {variant === "installed" &&
+                (skill.source === SKILL_SOURCE_MARKET || skill.install?.source === SKILL_SOURCE_MARKET) ? (
+                  <p className={styles.origin}>{t("skillUpdatesPublishHint")}</p>
+                ) : null}
+                {variant === "installed" &&
+                update &&
+                (update.targets.length > 0 || update.canSwitchToRelease) &&
+                onRequestUpdate ? (
+                  <section
+                    className={styles.updateNotice}
+                    aria-label={t(update.targets.length > 0 ? "skillUpdatesAvailable" : "skillUpdatesSwitchRelease")}
+                  >
                     <div className="flex flex-wrap items-center gap-3">
                       <VersionLine current={update.localVersion} latest={update.latestVersion} t={t} />
-                      <Button variant="primary" size="sm" onClick={() => onRequestUpdate(skill.name)}>
-                        {t(update.available ? "iaSkillsUpdate" : "skillUpdatesReview")}
-                      </Button>
+                      {update.targets.length > 0 ? (
+                        <Button variant="primary" size="sm" onClick={() => onRequestUpdate(skill.name)}>
+                          {t(update.available ? "iaSkillsUpdate" : "skillUpdatesReview")}
+                        </Button>
+                      ) : null}
+                      {update.canSwitchToRelease ? (
+                        <Button
+                          variant="secondaryGray"
+                          size="sm"
+                          onClick={() => onRequestUpdate(skill.name, "switch-release")}
+                        >
+                          {t("skillUpdatesSwitchRelease")}
+                        </Button>
+                      ) : null}
                     </div>
                     <details>
                       <summary>{t("skillUpdatesReleaseNotes")}</summary>
@@ -190,7 +211,7 @@ export function SkillDetailDialog({
                       ) : (
                         <Plus size={15} strokeWidth={2.2} aria-hidden="true" />
                       )}
-                      {market.installed ? t("iaSkillsUpdate") : t("resourcesSkillRemoteInstallAction")}
+                      {market.installed ? t("skillUpdatesReview") : t("resourcesSkillRemoteInstallAction")}
                     </Button>
                   ) : null}
                 </DialogFooter>

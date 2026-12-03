@@ -214,13 +214,13 @@ describe("Agent skill market preview", () => {
     await user.click(screen.getByRole("radio", { name: t("profileSkillMarket") }));
     await screen.findByRole("button", { name: "Review" });
     expect(screen.queryByRole("button", { name: t("profileResourceEnabled") })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: t("iaSkillsUpdate") })).toBeEnabled();
-    expect(screen.getByRole("button", { name: t("iaSkillsUpdate") })).toHaveClass("btn-secondary-gray");
+    expect(screen.getByRole("button", { name: t("skillUpdatesReview") })).toBeEnabled();
+    expect(screen.getByRole("button", { name: t("skillUpdatesReview") })).toHaveClass("btn-secondary-gray");
     await user.click(screen.getByRole("button", { name: "Review" }));
     const preview = within(screen.getByRole("dialog", { name: "Review" }));
     await preview.findByText("Review instructions");
-    expect(preview.getByRole("button", { name: t("iaSkillsUpdate") })).toHaveClass("btn-secondary-gray");
-    await user.click(preview.getByRole("button", { name: t("iaSkillsUpdate") }));
+    expect(preview.getByRole("button", { name: t("skillUpdatesReview") })).toHaveClass("btn-secondary-gray");
+    await user.click(preview.getByRole("button", { name: t("skillUpdatesReview") }));
     expect(fetch.mock.calls.some(([, options]) => options?.method === "POST")).toBe(false);
     await confirmSkillUpdate(user, t);
     await waitFor(() => expect(onAdd).toHaveBeenCalledExactlyOnceWith(["review"]));
@@ -236,11 +236,11 @@ describe("Agent skill market preview", () => {
     const { fetch, onAdd, t, user } = setup("en", false, "enabled");
     await user.click(screen.getByRole("radio", { name: t("profileSkillMarket") }));
     await screen.findByRole("button", { name: "Review" });
-    expect(screen.getByRole("button", { name: t("iaSkillsUpdate") })).toBeEnabled();
-    expect(screen.getByRole("button", { name: t("iaSkillsUpdate") })).toHaveClass("btn-secondary-gray");
+    expect(screen.getByRole("button", { name: t("skillUpdatesReview") })).toBeEnabled();
+    expect(screen.getByRole("button", { name: t("skillUpdatesReview") })).toHaveClass("btn-secondary-gray");
     await user.click(screen.getByRole("button", { name: "Review" }));
     const preview = within(screen.getByRole("dialog", { name: "Review" }));
-    await user.click(preview.getByRole("button", { name: t("iaSkillsUpdate") }));
+    await user.click(preview.getByRole("button", { name: t("skillUpdatesReview") }));
     await confirmSkillUpdate(user, t);
     expect(onAdd).not.toHaveBeenCalled();
     expect(fetch.mock.calls.some(([path]) => String(path) === "api/v1/skills:install")).toBe(false);
@@ -253,7 +253,7 @@ describe("Agent skill market preview", () => {
     expect(checkbox).not.toBeChecked();
     await user.click(screen.getByRole("radio", { name: t("profileSkillMarket") }));
     await screen.findByRole("button", { name: "Review" });
-    await user.click(screen.getByRole("button", { name: t("iaSkillsUpdate") }));
+    await user.click(screen.getByRole("button", { name: t("skillUpdatesReview") }));
     await confirmSkillUpdate(user, t);
     expect(onAdd).not.toHaveBeenCalled();
     expect(fetch.mock.calls.some(([path]) => String(path) === "api/v1/skills:install")).toBe(false);
@@ -269,7 +269,7 @@ describe("Agent skill market preview", () => {
     expect(onClose).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "Review" }));
     const preview = within(screen.getByRole("dialog", { name: "Review" }));
-    await user.click(preview.getByRole("button", { name: t("iaSkillsUpdate") }));
+    await user.click(preview.getByRole("button", { name: t("skillUpdatesReview") }));
     await waitFor(() => expect(onAdd).toHaveBeenCalledTimes(2));
     expect(onClose).not.toHaveBeenCalled();
     expect(fetch.mock.calls.filter(([path]) => String(path) === "api/v1/skills:install")).toHaveLength(1);
@@ -337,7 +337,7 @@ describe("Agent skill market preview", () => {
     expect(screen.queryByRole("dialog", { name: "Review" })).not.toBeInTheDocument();
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.getByRole("radio", { name: t("profileSkillMarket") })).toBeChecked();
-    expect(screen.getByRole("button", { name: t("iaSkillsUpdate") })).toHaveClass("btn-secondary-gray");
+    expect(screen.getByRole("button", { name: t("skillUpdatesReview") })).toHaveClass("btn-secondary-gray");
   });
 });
 

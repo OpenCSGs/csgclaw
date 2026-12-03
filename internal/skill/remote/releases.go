@@ -67,6 +67,9 @@ func GetAgenticHubSkillReleases(ctx context.Context, baseURL, token, remotePath 
 }
 
 func (r SkillReleases) Latest() (SkillRelease, bool) {
+	if r.LatestVersion == "" {
+		return SkillRelease{}, false
+	}
 	for _, version := range r.Versions {
 		if version.Version == r.LatestVersion && version.Commit != "" {
 			return version, true
