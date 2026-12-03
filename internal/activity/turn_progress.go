@@ -35,6 +35,14 @@ type ModelRetry struct {
 	MaxAttempts int    `json:"max_attempts"`
 	WaitMS      int64  `json:"wait_ms"`
 	Outcome     string `json:"outcome,omitempty"`
+	// Failure is the cause of a failed retry, which can differ from the cause that scheduled it.
+	Failure *ModelRetryFailure `json:"failure,omitempty"`
+}
+
+type ModelRetryFailure struct {
+	Category   string `json:"category"`
+	Source     string `json:"source"`
+	HTTPStatus int    `json:"http_status,omitempty"`
 }
 
 type ProgressItem struct {

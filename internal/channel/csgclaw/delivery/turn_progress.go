@@ -113,7 +113,7 @@ func (p *progressState) observeModelRequest(status diagnostics.ModelRequestStatu
 	updatedHistory := false
 	switch status.State {
 	case "recovered", "failed", "stopped":
-		updatedHistory = p.setModelRetryOutcome(status.RequestID, status.State)
+		updatedHistory = p.setModelRetryOutcome(status)
 	}
 	if !updateCurrent && !updatedHistory {
 		return
@@ -136,14 +136,17 @@ func (p *progressState) observeModelRequest(status diagnostics.ModelRequestStatu
 	}
 }
 
-func (p *progressState) setModelRetryOutcome(requestID, outcome string) bool {
-	if requestID == "" {
+func (p *progressState) setModelRetryOutcome(status diagnostics.ModelRequestStatus) bool {
+	if status.RequestID == "" {
 		return false
 	}
 	for i := len(p.snapshot.ModelRetries) - 1; i >= 0; i-- {
 		retry := &p.snapshot.ModelRetries[i]
-		if retry.RequestID == requestID {
-			retry.Outcome = outcome
+		if retry.RequestID == status.RequestID {
+			retry.Outcome = status.State
+			if status.State == "failed" {
+				retry.Failure = &activity.ModelRetryFailure{Category: status.Category, Source: status.Source, HTTPStatus: status.HTTPStatus}
+			}
 			return true
 		}
 	}
@@ -371,11 +374,11 @@ func (p *progressState) finish(ctx context.Context, result agentengine.TurnResul
 				p.snapshot.ModelRequest = nil
 			}
 		case agentengine.TurnCanceled:
-			if current.State == "retrying" {
-				p.setModelRetryOutcome(current.RequestID, "stopped")
-			}
 			stopped := *current
 			stopped.State = "stopped"
+			if current.State == "retrying" {
+				p.setModelRetryOutcome(stopped)
+			}
 			p.snapshot.ModelRequest = &stopped
 		}
 	}

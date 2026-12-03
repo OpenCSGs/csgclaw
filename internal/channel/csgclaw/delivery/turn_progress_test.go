@@ -225,6 +225,32 @@ func TestProgressKeepsRecoveryWhenAnotherModelRequestFails(t *testing.T) {
 	}
 }
 
+func TestProgressRecordsTheFailedRetryCause(t *testing.T) {
+	renderer, service, turn := progressFixture(t)
+	record := diagnostics.New("").Begin(turn.RoomID, "source", "", turn.AgentID, string(turn.TurnID))
+	ctx := diagnostics.WithRecord(t.Context(), record)
+	if err := renderer.Start(ctx, turn); err != nil {
+		t.Fatal(err)
+	}
+	retryAt := time.Now().Add(time.Second)
+	diagnostics.ReportModelRequest(ctx, diagnostics.ModelRequestStatus{
+		RequestID: "fixture", State: "retrying", Category: "rate_limit", Source: "upstream", HTTPStatus: 429,
+		Attempt: 2, MaxAttempts: 5, RetryAt: &retryAt,
+	})
+	diagnostics.ReportModelRequest(ctx, diagnostics.ModelRequestStatus{
+		RequestID: "fixture", State: "failed", Category: "stream_interrupted", Source: "gateway", HTTPStatus: 200,
+	})
+	if err := renderer.Complete(ctx, turn, agentengine.TurnResult{Status: agentengine.TurnFailed}); err != nil {
+		t.Fatal(err)
+	}
+	_, progress := progressMessage(t, service)
+	want := activity.ModelRetryFailure{Category: "stream_interrupted", Source: "gateway", HTTPStatus: 200}
+	if len(progress.ModelRetries) != 1 || progress.ModelRetries[0].Category != "rate_limit" ||
+		progress.ModelRetries[0].Outcome != "failed" || progress.ModelRetries[0].Failure == nil || *progress.ModelRetries[0].Failure != want {
+		t.Fatalf("retries=%+v", progress.ModelRetries)
+	}
+}
+
 func progressMessage(t *testing.T, service *im.Service) (im.Message, activity.TurnProgress) {
 	t.Helper()
 	room, ok := service.Room("room")
