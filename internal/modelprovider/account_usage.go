@@ -16,6 +16,8 @@ import (
 )
 
 type AccountUsage struct {
+	ModelQuotas map[string]*AccountUsage `json:"-"`
+
 	Plan      string   `json:"plan,omitempty"`
 	Kind      string   `json:"kind"`
 	Remaining *float64 `json:"remaining,omitempty"`
@@ -49,18 +51,25 @@ func (c *AccountUsageCache) Lookup(ctx context.Context, preset, baseURL, key str
 }
 
 // LookupOpenCSG uses the signed-in site's accounting API and user access token.
-func (c *AccountUsageCache) LookupOpenCSG(ctx context.Context, site, userUUID, token string, wait bool) *AccountUsage {
+func (c *AccountUsageCache) LookupOpenCSG(ctx context.Context, site, userUUID, token string, wait bool) (*AccountUsage, map[string]*AccountUsage) {
 	base, err := url.Parse(site)
 	if err != nil || base.Scheme != "https" || base.Hostname() == "" || base.User != nil ||
 		base.RawQuery != "" || base.Fragment != "" || token == "" || userUUID == "" || strings.ContainsAny(userUUID, "/\\") || userUUID == "." || userUUID == ".." {
-		return nil
+		return nil, nil
 	}
 	namespace := url.PathEscape(userUUID)
 	planEndpoint := base.JoinPath("api/v1/accounting/token-plans", namespace, "get").String()
 	balanceEndpoint := base.JoinPath("api/v1/accounting/credit", namespace, "balance").String()
-	return c.lookupCached(ctx, planEndpoint+"\x00"+token, wait, func() *AccountUsage {
-		return fetchOpenCSGUsage(context.Background(), accountUsageClient, planEndpoint, balanceEndpoint, token)
+	balance := c.lookupCached(ctx, balanceEndpoint+"\x00"+token, wait, func() *AccountUsage {
+		return fetchAccountUsage(context.Background(), accountUsageClient, "opencsg", balanceEndpoint, token)
 	})
+	plans := c.lookupCached(ctx, planEndpoint+"\x00"+token, wait, func() *AccountUsage {
+		return fetchOpenCSGModelQuotas(context.Background(), accountUsageClient, planEndpoint, token)
+	})
+	if plans == nil {
+		return balance, nil
+	}
+	return balance, plans.ModelQuotas
 }
 
 func (c *AccountUsageCache) LookupCSGHubLite(ctx context.Context, baseURL string, wait bool) *AccountUsage {

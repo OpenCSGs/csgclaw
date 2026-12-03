@@ -362,3 +362,36 @@ it("puts each account balance on its group header only, including after filterin
   expect(screen.getAllByText("¥0.00")).toHaveLength(1);
   expect(screen.getAllByText("¥10.00")).toHaveLength(1);
 });
+
+it("shows the OpenCSG account balance in the header and quotas only on matching models", async () => {
+  const user = userEvent.setup();
+  const catalog = normalizeModelProviderCatalog({
+    providers: [
+      {
+        id: "opencsg",
+        display_name: "OpenCSG",
+        status: "connected",
+        models: ["plan-model", "empty-model", "other-model"],
+        balance: { kind: "balance", remaining: 12.34, currency: "CNY" },
+        model_quotas: {
+          "plan-model": { remaining: 6, total: 10 },
+          "empty-model": { remaining: 0, total: 10 },
+        },
+      },
+    ],
+  });
+  render(
+    <ConnectedModelPicker
+      providers={modelProviderSelectOptionsFromCatalog(catalog)}
+      providerID="opencsg"
+      modelID="plan-model"
+      onChoose={vi.fn()}
+      t={t}
+    />,
+  );
+  await user.click(screen.getByRole("combobox", { name: "Model" }));
+  expect(screen.getByText("¥12.34")).toBeVisible();
+  expect(screen.getByRole("option", { name: /plan-model/ })).toHaveTextContent("60% left");
+  expect(screen.getByRole("option", { name: /empty-model/ })).toHaveTextContent("0% left");
+  expect(screen.getByRole("option", { name: /other-model/ })).not.toHaveTextContent("% left");
+});
