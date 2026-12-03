@@ -64,6 +64,14 @@ export function modelProviderBalanceRatio(balance: ModelProviderBalance | undefi
   return null;
 }
 
+export function modelQuotaRemainingLabel(
+  balance: ModelProviderBalance | undefined,
+  t: TranslateFn,
+): string | undefined {
+  const ratio = modelProviderBalanceRatio(balance);
+  return ratio === null ? undefined : t("modelProviderBalanceRemainingPercent", { percent: Math.round(ratio * 100) });
+}
+
 export function modelProviderBalanceTone(balance: ModelProviderBalance | undefined): ModelProviderBalanceTone {
   if (!balance) {
     return "ok";

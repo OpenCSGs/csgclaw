@@ -5,6 +5,7 @@ import { localizeAPIError } from "@/shared/i18n";
 import { Button, Field, Select } from "@/components/ui";
 import { ModelOptionLabel } from "@/components/business/ProfileControls";
 import type { AgentProfileLike } from "@/models/agents";
+import { modelQuotaRemainingLabel } from "@/models/modelProviderBalance";
 import type { TranslateFn } from "@/models/conversations";
 import {
   modelProviderAvatarPath,
@@ -111,6 +112,7 @@ export function DefaultModelSettings({ catalog, t }: { catalog: ModelProviderCat
                     avatar={modelProviderAvatarPath(provider)}
                     model={label}
                     title={tooltip ? "" : undefined}
+                    badge={modelQuotaRemainingLabel(provider.modelQuotas?.get(model), t)}
                     qualifier={
                       isAgent && isRecommendedOpenCSGModel(provider, model) ? t("modelRecommended") : undefined
                     }
