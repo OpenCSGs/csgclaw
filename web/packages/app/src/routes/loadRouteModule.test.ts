@@ -27,7 +27,7 @@ describe("loadRouteModule", () => {
     );
     const { environment, reload, setRetryMarker } = recoveryEnvironment();
 
-    void loadRouteModule(() => Promise.reject(error), environment);
+    void loadRouteModule("computer", () => Promise.reject(error), environment);
 
     await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
     expect(setRetryMarker).toHaveBeenCalledWith(error.message);
@@ -39,7 +39,7 @@ describe("loadRouteModule", () => {
     );
     const { environment, reload } = recoveryEnvironment(error.message);
 
-    await expect(loadRouteModule(() => Promise.reject(error), environment)).rejects.toBe(error);
+    await expect(loadRouteModule("computer", () => Promise.reject(error), environment)).rejects.toBe(error);
     expect(reload).not.toHaveBeenCalled();
   });
 
@@ -47,7 +47,7 @@ describe("loadRouteModule", () => {
     const error = new Error("ComputerPage initialization failed");
     const { environment, reload } = recoveryEnvironment();
 
-    await expect(loadRouteModule(() => Promise.reject(error), environment)).rejects.toBe(error);
+    await expect(loadRouteModule("computer", () => Promise.reject(error), environment)).rejects.toBe(error);
     expect(reload).not.toHaveBeenCalled();
   });
 
@@ -55,8 +55,22 @@ describe("loadRouteModule", () => {
     const { environment } = recoveryEnvironment("old failure");
     const loaded = { default: "ComputerPage" };
 
-    await expect(loadRouteModule(() => Promise.resolve(loaded), environment)).resolves.toBe(loaded);
+    await expect(loadRouteModule("computer", () => Promise.resolve(loaded), environment)).resolves.toBe(loaded);
     expect(environment.clearRetryMarker).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the settings retry marker when another module loads after a reload", async () => {
+    const settingsKey = "csgclaw.route-chunk-retry.settings";
+    const marker = "Failed to fetch dynamically imported module: /assets/SettingsPage-old.js";
+    window.sessionStorage.setItem(settingsKey, marker);
+    try {
+      await loadRouteModule("conversation", async () => ({ default: "ConversationPage" }));
+      expect(window.sessionStorage.getItem(settingsKey)).toBe(marker);
+      await loadRouteModule("settings", async () => ({ default: "SettingsPage" }));
+      expect(window.sessionStorage.getItem(settingsKey)).toBeNull();
+    } finally {
+      window.sessionStorage.removeItem(settingsKey);
+    }
   });
 });
 

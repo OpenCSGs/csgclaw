@@ -8,46 +8,52 @@ import { WorkspacePage } from "@/pages/WorkspacePage/WorkspacePage";
 import { loadRouteModule } from "./loadRouteModule";
 
 const StartTaskPage = lazy(() =>
-  loadRouteModule(() =>
+  loadRouteModule("start-task", () =>
     import("@/pages/StartTaskPage/StartTaskPage").then((module) => ({ default: module.StartTaskPage })),
   ),
 );
 const AgentOverviewPage = lazy(() =>
-  loadRouteModule(() =>
+  loadRouteModule("agent-overview", () =>
     import("@/pages/AgentOverviewPage/AgentOverviewPage").then((module) => ({ default: module.AgentOverviewPage })),
   ),
 );
 
 const AppsPage = lazy(() =>
-  loadRouteModule(() => import("@/pages/AppsPage/AppsPage").then((module) => ({ default: module.AppsPage }))),
+  loadRouteModule("apps", () => import("@/pages/AppsPage/AppsPage").then((module) => ({ default: module.AppsPage }))),
 );
 
 const AgentPage = lazy(() =>
-  loadRouteModule(() => import("@/pages/AgentPage").then((module) => ({ default: module.AgentPage }))),
+  loadRouteModule("agent", () => import("@/pages/AgentPage").then((module) => ({ default: module.AgentPage }))),
 );
 const ComputerPage = lazy(() =>
-  loadRouteModule(() => import("@/pages/ComputerPage").then((module) => ({ default: module.ComputerPage }))),
+  loadRouteModule("computer", () =>
+    import("@/pages/ComputerPage").then((module) => ({ default: module.ComputerPage })),
+  ),
 );
 const ConversationPage = lazy(() =>
-  loadRouteModule(() => import("@/pages/ConversationPage").then((module) => ({ default: module.ConversationPage }))),
+  loadRouteModule("conversation", () =>
+    import("@/pages/ConversationPage").then((module) => ({ default: module.ConversationPage })),
+  ),
 );
 const HubPage = lazy(() =>
-  loadRouteModule(() => import("@/pages/HubPage").then((module) => ({ default: module.HubPage }))),
+  loadRouteModule("hub", () => import("@/pages/HubPage").then((module) => ({ default: module.HubPage }))),
 );
 const HumanPage = lazy(() =>
-  loadRouteModule(() => import("@/pages/HumanPage").then((module) => ({ default: module.HumanPage }))),
+  loadRouteModule("human-profile", () => import("@/pages/HumanPage").then((module) => ({ default: module.HumanPage }))),
 );
 const ModelProviderPage = lazy(() =>
-  loadRouteModule(() =>
+  loadRouteModule("model-provider", () =>
     import("@/pages/ModelProviderPage/ModelProviderPage").then((module) => ({ default: module.ModelProviderPage })),
   ),
 );
 const SessionDemoPage = lazy(() =>
-  loadRouteModule(() => import("@/pages/SessionDemoPage").then((module) => ({ default: module.SessionDemoPage }))),
+  loadRouteModule("session-demo", () =>
+    import("@/pages/SessionDemoPage").then((module) => ({ default: module.SessionDemoPage })),
+  ),
 );
 
 const TasksPage = lazy(() =>
-  loadRouteModule(() => import("@/pages/TasksPage").then((module) => ({ default: module.TasksPage }))),
+  loadRouteModule("tasks", () => import("@/pages/TasksPage").then((module) => ({ default: module.TasksPage }))),
 );
 
 function routeElement(Page: ComponentType): ReactElement {

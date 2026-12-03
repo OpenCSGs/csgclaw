@@ -4,6 +4,7 @@ import { lazy, Suspense } from "react";
 import { useWorkspaceDialogs } from "@/hooks/workspace/useWorkspaceDialogs";
 import { useWorkspaceControllerContext } from "@/hooks/workspace";
 import { workspaceShowsFloatingChat } from "@/models/routing";
+import { loadRouteModule } from "@/routes/loadRouteModule";
 import { AuthLoginNotice } from "../AuthLoginNotice";
 import { FloatingChat } from "../FloatingChat";
 import { ProfilePreviewPopover } from "../ProfilePreviewPopover";
@@ -18,8 +19,14 @@ import {
   ConfigSettingsModal,
 } from "../WorkspaceModals";
 
-const SettingsPage = lazy(() => import("@/pages/SettingsPage").then((module) => ({ default: module.SettingsPage })));
-const HumanPage = lazy(() => import("@/pages/HumanPage").then((module) => ({ default: module.HumanPage })));
+const SettingsPage = lazy(() =>
+  loadRouteModule("settings", () =>
+    import("@/pages/SettingsPage").then((module) => ({ default: module.SettingsPage })),
+  ),
+);
+const HumanPage = lazy(() =>
+  loadRouteModule("human-profile", () => import("@/pages/HumanPage").then((module) => ({ default: module.HumanPage }))),
+);
 
 export function WorkspaceOverlays() {
   const controller = useWorkspaceControllerContext();
