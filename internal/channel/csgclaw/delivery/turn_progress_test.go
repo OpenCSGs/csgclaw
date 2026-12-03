@@ -234,7 +234,7 @@ func TestProgressRecordsTheFailedRetryCause(t *testing.T) {
 	}
 	retryAt := time.Now().Add(time.Second)
 	diagnostics.ReportModelRequest(ctx, diagnostics.ModelRequestStatus{
-		RequestID: "fixture", State: "retrying", Category: "rate_limit", Source: "upstream", HTTPStatus: 429,
+		RequestID: "fixture", State: "retrying", Category: "rate_limit", Source: "gateway", Code: "queue_full", HTTPStatus: 429,
 		Attempt: 2, MaxAttempts: 5, RetryAt: &retryAt,
 	})
 	diagnostics.ReportModelRequest(ctx, diagnostics.ModelRequestStatus{
@@ -246,8 +246,33 @@ func TestProgressRecordsTheFailedRetryCause(t *testing.T) {
 	_, progress := progressMessage(t, service)
 	want := activity.ModelRetryFailure{Category: "stream_interrupted", Source: "gateway", HTTPStatus: 200}
 	if len(progress.ModelRetries) != 1 || progress.ModelRetries[0].Category != "rate_limit" ||
+		progress.ModelRetries[0].Code != "queue_full" ||
 		progress.ModelRetries[0].Outcome != "failed" || progress.ModelRetries[0].Failure == nil || *progress.ModelRetries[0].Failure != want {
 		t.Fatalf("retries=%+v", progress.ModelRetries)
+	}
+}
+
+func TestProgressPropagatesGatewayRateLimitCodeToError(t *testing.T) {
+	renderer, service, turn := progressFixture(t)
+	turn.Locale = "zh-CN"
+	record := diagnostics.New("").Begin(turn.RoomID, "source", "", turn.AgentID, string(turn.TurnID))
+	ctx := diagnostics.WithRecord(t.Context(), record)
+	if err := renderer.Start(ctx, turn); err != nil {
+		t.Fatal(err)
+	}
+	diagnostics.ReportModelRequest(ctx, diagnostics.ModelRequestStatus{
+		RequestID: "fixture", State: "failed", Category: "rate_limit", Source: "gateway", Code: "token_plan_quota_exceeded", HTTPStatus: 429,
+	})
+	if err := renderer.Complete(ctx, turn, agentengine.TurnResult{
+		Status: agentengine.TurnFailed,
+		Error:  &agentengine.TurnError{Code: agentengine.ErrorRuntimeFailed, Message: "gateway HTTP 429"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	msg, progress := progressMessage(t, service)
+	metadata := msg.Metadata["csgclaw"].(map[string]any)
+	if metadata["error_code"] != "token_plan_quota_exceeded" || !strings.Contains(progress.Error, "Token Plan 额度已用尽") {
+		t.Fatalf("error_code=%v error=%q", metadata["error_code"], progress.Error)
 	}
 }
 

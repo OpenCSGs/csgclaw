@@ -165,7 +165,7 @@ func errorCodeFromValue(value any) string {
 
 func UpstreamStatusForErrorCode(code string) int {
 	switch strings.ToLower(strings.TrimSpace(code)) {
-	case "rate_limit_exceeded":
+	case "rate_limit_exceeded", "capacity_exceeded", "queue_full", "user_rate_limit_exceeded", "user_g_rate_limit_exceeded", "token_plan_quota_exceeded":
 		return http.StatusTooManyRequests
 	case "insufficient_balance", "act-err-0":
 		return http.StatusPaymentRequired
@@ -204,6 +204,16 @@ func FriendlyUpstreamErrorMessage(status int, code string) string {
 		return "Payment is required to use the model service. Check the account billing status or contact an administrator."
 	case "rate_limit_exceeded":
 		return "The model service is busy or its quota has been reached. Please try again later."
+	case "capacity_exceeded":
+		return "The model capacity is currently full. Please try again later or choose another model."
+	case "queue_full":
+		return "The model request queue is currently full. Please try again later or choose another model."
+	case "user_g_rate_limit_exceeded":
+		return "Your account's global request rate limit has been reached. Please try again later."
+	case "user_rate_limit_exceeded":
+		return "Your request rate limit for this model has been reached. Please try again later."
+	case "token_plan_quota_exceeded":
+		return "The Token Plan quota for this model has been exhausted. Switch to another model or wait for the quota to reset."
 	case "invalid_api_key", "authentication_error", "unauthorized":
 		return "Model service authentication failed. Check the credentials or contact an administrator."
 	case "model_not_found", "cluster_not_found":

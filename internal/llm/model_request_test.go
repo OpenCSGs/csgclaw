@@ -28,13 +28,14 @@ func TestRateLimitFeedbackUsesEvidenceFromTheErrorCode(t *testing.T) {
 	}{
 		{"capacity_exceeded", "gateway", true},
 		{"queue_full", "gateway", true},
+		{"user_rate_limit_exceeded", "gateway", true},
 		{"user_g_rate_limit_exceeded", "gateway", true},
 		{"token_plan_quota_exceeded", "gateway", true},
 		{"upstream_rate_limit_exceeded", "upstream", true},
 		{"Throttling.RateQuota", "upstream", true},
 		{"Throttling.AllocationQuota", "upstream", true},
 		{"Throttling.ResourceExhausted", "upstream", true},
-		{"rate_limit_exceeded", "unknown", true},
+		{"rate_limit_exceeded", "upstream", true},
 		{"", "unknown", true},
 		{"rate_limit_exceeded", "upstream", false},
 	} {
@@ -45,6 +46,22 @@ func TestRateLimitFeedbackUsesEvidenceFromTheErrorCode(t *testing.T) {
 			t.Errorf("code %q, OpenCSG=%t: got %s/%s, want %s/rate_limit", test.code, test.openCSG,
 				status.Source, status.Category, test.source)
 		}
+	}
+}
+
+func TestModelRetryAfterParsesGatewayMessageFallback(t *testing.T) {
+	now := time.Now()
+	if got := modelRetryAfter("", 0, "user RPM rate limit exceeded on gateway global scope: please retry after 37 seconds", now); got != 37*time.Second {
+		t.Fatalf("got %v, want 37s", got)
+	}
+	if got := modelRetryAfter("5", 0, "please retry after 37 seconds", now); got != 37*time.Second {
+		t.Fatalf("got %v, want 37s", got)
+	}
+	if got := modelRetryAfter("45", 0, "please retry after 37 seconds", now); got != 45*time.Second {
+		t.Fatalf("got %v, want 45s", got)
+	}
+	if got := modelRetryAfter("", 0, "model capacity exceeded, please retry later", now); got != 0 {
+		t.Fatalf("got %v, want 0", got)
 	}
 }
 

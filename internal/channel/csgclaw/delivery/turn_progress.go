@@ -124,7 +124,7 @@ func (p *progressState) observeModelRequest(status diagnostics.ModelRequestStatu
 	if updateCurrent && status.State == "retrying" && status.RetryAt != nil && !status.At.IsZero() {
 		p.snapshot.ModelRetries = append(p.snapshot.ModelRetries, activity.ModelRetry{
 			RequestID: status.RequestID,
-			Category:  status.Category, Source: status.Source, HTTPStatus: status.HTTPStatus,
+			Category:  status.Category, Source: status.Source, Code: status.Code, HTTPStatus: status.HTTPStatus,
 			Attempt: status.Attempt, MaxAttempts: status.MaxAttempts,
 			WaitMS: max(0, status.RetryAt.Sub(status.At).Milliseconds()),
 		})
@@ -145,7 +145,7 @@ func (p *progressState) setModelRetryOutcome(status diagnostics.ModelRequestStat
 		if retry.RequestID == status.RequestID {
 			retry.Outcome = status.State
 			if status.State == "failed" {
-				retry.Failure = &activity.ModelRetryFailure{Category: status.Category, Source: status.Source, HTTPStatus: status.HTTPStatus}
+				retry.Failure = &activity.ModelRetryFailure{Category: status.Category, Source: status.Source, Code: status.Code, HTTPStatus: status.HTTPStatus}
 			}
 			return true
 		}
@@ -398,6 +398,11 @@ func (p *progressState) finish(ctx context.Context, result agentengine.TurnResul
 	if result.Status == agentengine.TurnFailed && result.Error != nil {
 		p.snapshot.Error = result.Error.Message
 		p.snapshot.ErrorCode = string(result.Error.Code)
+	}
+	if result.Status == agentengine.TurnFailed &&
+		(p.snapshot.ErrorCode == "" || p.snapshot.ErrorCode == string(agentengine.ErrorRuntimeFailed)) &&
+		p.snapshot.ModelRequest != nil && p.snapshot.ModelRequest.State == "failed" && p.snapshot.ModelRequest.Code != "" {
+		p.snapshot.ErrorCode = p.snapshot.ModelRequest.Code
 	}
 	if result.Status == agentengine.TurnFailed && strings.TrimSpace(p.snapshot.Error) == "" {
 		p.snapshot.Error = "turn failed"

@@ -30,6 +30,7 @@ type ModelRetry struct {
 	RequestID   string `json:"request_id,omitempty"`
 	Category    string `json:"category"`
 	Source      string `json:"source"`
+	Code        string `json:"code,omitempty"`
 	HTTPStatus  int    `json:"http_status,omitempty"`
 	Attempt     int    `json:"attempt"`
 	MaxAttempts int    `json:"max_attempts"`
@@ -42,6 +43,7 @@ type ModelRetry struct {
 type ModelRetryFailure struct {
 	Category   string `json:"category"`
 	Source     string `json:"source"`
+	Code       string `json:"code,omitempty"`
 	HTTPStatus int    `json:"http_status,omitempty"`
 }
 

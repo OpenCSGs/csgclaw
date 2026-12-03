@@ -256,6 +256,7 @@ func (r *TurnRenderer) publicPromptError() PublicPromptError {
 	// Structured turn failures take precedence over incidental HTTP statuses.
 	switch r.promptErrorCode {
 	case "request_too_large", "context_length_exceeded", "context_compaction_failed", "empty_agent_response", "output_token_limit",
+		"capacity_exceeded", "queue_full", "user_g_rate_limit_exceeded", "user_rate_limit_exceeded", "token_plan_quota_exceeded",
 		"invalid_resource_reference", "resource_not_attached", "resource_disabled", "resource_unavailable", "resource_service_unavailable":
 		code = r.promptErrorCode
 	}
@@ -277,6 +278,11 @@ func (r *TurnRenderer) publicPromptError() PublicPromptError {
 		"forbidden":                    {"当前账号无权访问模型服务，请联系管理员。", "The account cannot access the model service. Contact an administrator."},
 		"not_found":                    {"请求的模型服务不存在，请联系管理员检查配置。", "The requested model service was not found. Contact an administrator."},
 		"rate_limit_exceeded":          {"请求过于频繁，请稍后重试。", "Too many requests. Try again later."},
+		"capacity_exceeded":            {"当前模型容量已满，请稍后重试或切换其他模型。", "Model capacity is currently full. Try again later or choose another model."},
+		"queue_full":                   {"当前模型请求队列已满，请稍后重试或切换其他模型。", "The model request queue is currently full. Try again later or choose another model."},
+		"user_g_rate_limit_exceeded":   {"当前账号全局请求速率超限，请稍后重试。", "Your account's global request rate limit has been reached. Try again later."},
+		"user_rate_limit_exceeded":     {"当前模型请求速率超限，请稍后重试。", "Your request rate limit for this model has been reached. Try again later."},
+		"token_plan_quota_exceeded":    {"当前模型的 Token Plan 额度已用尽，请切换其他模型或等待额度重置。", "The Token Plan quota for this model has been exhausted. Switch to another model or wait for the quota to reset."},
 		"upstream_unavailable":         {"模型服务暂时不可用，请稍后重试。", "The model service is temporarily unavailable. Try again later."},
 		"internal_error":               {"消息处理失败，请稍后重试或前往「活动记录」查看具体原因。", "An error occurred while processing the message. Try again later."},
 	}

@@ -66,15 +66,12 @@ func openCSGRateLimitSource(code string) string {
 	switch code {
 	case "capacity_exceeded", "queue_full", "user_rate_limit_exceeded", "user_g_rate_limit_exceeded", "token_plan_quota_exceeded":
 		return "gateway"
-	case "throttling", "throttling.ratequota", "throttling.allocationquota", "throttling.burstrate", "throttling.data_inspection",
-		"throttling.resourceexhausted", "limit_requests", "limit_burst_rate":
+	case "":
+		return "unknown"
+	default:
+		// AI Gateway returns only the five gateway codes above; other 429 error bodies are passed through from upstream providers.
 		return "upstream"
 	}
-	if strings.HasPrefix(code, "upstream_") {
-		return "upstream"
-	}
-	// The gateway can forward a provider's generic rate-limit error verbatim.
-	return "unknown"
 }
 
 func reportModelRequestFailure(ctx context.Context, status diagnostics.ModelRequestStatus) {
