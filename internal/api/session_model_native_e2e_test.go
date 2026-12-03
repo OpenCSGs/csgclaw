@@ -47,6 +47,47 @@ func TestNativeSessionModelOptionsThroughBridge(t *testing.T) {
 	}
 }
 
+func TestNativeOpenCSGAutoSearchThroughBridge(t *testing.T) {
+	b := newNativeSessionModelBridge(t, "none", true)
+	auto, fixed := modelSelection{model: "auto"}, modelSelection{model: "model-a", effort: "none"}
+	for _, step := range []struct {
+		selection  modelSelection
+		want       string
+		wantSearch bool
+		restart    bool
+	}{
+		{auto, "auto", false, false},
+		{auto, "auto", false, true},
+		{fixed, "model-a", true, false},
+		{auto, "auto", false, false},
+		{modelSelection{}, "model-a", true, false},
+	} {
+		if step.restart {
+			if _, err := b.controller.Stop(b.ctx, b.agentID); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := b.controller.Start(b.ctx, b.agentID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		b.turn("auto-search", step.selection, 100, modelSelection{step.want, "none"})
+		b.mu.Lock()
+		request := b.upstream[len(b.upstream)-1]
+		b.mu.Unlock()
+		var hasSearch bool
+		for _, raw := range request.Tools {
+			var tool struct{ Type string }
+			if err := json.Unmarshal(raw, &tool); err != nil {
+				t.Fatal(err)
+			}
+			hasSearch = hasSearch || tool.Type == "web_search" || tool.Type == "web_search_preview"
+		}
+		if request.Model != step.want || hasSearch != step.wantSearch {
+			t.Errorf("model = %q, web search = %t, want %q and %t", request.Model, hasSearch, step.want, step.wantSearch)
+		}
+	}
+}
+
 func TestNativeSessionThroughBridgeBypassesLocalProxy(t *testing.T) {
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "fixture proxy rejects this destination", http.StatusForbidden)

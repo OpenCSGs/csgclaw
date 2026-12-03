@@ -196,6 +196,7 @@ func (s *Controller) runtimeProfileForKind(runtimeKind, agentID, fallbackName, f
 		ModelMetadata:   metadata,
 		APIProtocol:     profile.APIProtocol,
 		Provider:        profile.Provider,
+		OpenCSGGateway:  profile.UsesOpenCSGAIGateway(),
 		BaseURL:         baseURL,
 		APIKey:          apiKey,
 		ModelID:         profile.ModelID,
@@ -669,6 +670,7 @@ func runtimeProfileFromAgent(profile AgentProfile) agentruntime.Profile {
 
 		APIProtocol:     profile.APIProtocol,
 		Provider:        strings.TrimSpace(profile.Provider),
+		OpenCSGGateway:  profile.UsesOpenCSGAIGateway(),
 		BaseURL:         strings.TrimSpace(profile.BaseURL),
 		APIKey:          strings.TrimSpace(profile.APIKey),
 		ModelID:         strings.TrimSpace(profile.ModelID),

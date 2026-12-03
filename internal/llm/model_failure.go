@@ -42,7 +42,8 @@ func modelRequestFailure(ctx context.Context, response *http.Response, body []by
 			status.Source = openCSGRateLimitSource(status.Code)
 		case strings.HasPrefix(status.Code, "upstream_") || status.Code == "required_upstream_unavailable":
 			status.Source = "upstream"
-		case strings.HasPrefix(status.Code, "model_") && status.Code != "model_cooldown", status.Code == "unsupported_model", status.Code == "unsupported_feature", status.Code == "context_length_exceeded":
+		case strings.HasPrefix(status.Code, "model_") && status.Code != "model_cooldown", status.Code == "unsupported_model", status.Code == "unsupported_feature", status.Code == "context_length_exceeded",
+			status.Code == modelprovider.EncryptedReasoningInputUnsupported, status.Code == modelprovider.WebSearchHistoryUnsupported:
 			status.Source = "model"
 		}
 	}

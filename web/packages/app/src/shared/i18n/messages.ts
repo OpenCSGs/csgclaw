@@ -1152,6 +1152,7 @@ export const messages = {
     modelRequestRetryWaitLimit: "网关要求等待 {seconds} 秒，超过自动重试上限（{limit} 秒）",
     modelRequestWorkWaiting: "重试中",
     modelRequestFailed: "请求失败",
+    modelRequestId: "请求 ID：{id}",
     progressControls: "{name} 本轮操作",
     progressDetails: "工作过程",
     collaborationActivity: "协作活动",
@@ -3790,6 +3791,8 @@ export const messages = {
       response_route_unavailable: "当前模型暂时不可用，请稍后重试或更换模型。",
       model_price_not_configured: "当前模型尚未完成服务配置，请联系管理员或更换模型。",
       unsupported_feature: "当前模型不支持这项功能，请调整请求或更换模型。",
+      unsupported_encrypted_reasoning_input: "当前模型无法读取这段对话的加密推理历史。请更换兼容的模型后重试。",
+      unsupported_web_search_history: "当前模型无法读取这段对话的网页搜索历史。请更换兼容的模型后重试。",
       unsupported_model: "当前模型不支持这项功能，请调整请求或更换模型。",
       model_task_mismatch: "当前模型的任务类型不适用于智能体对话，请选择文本生成或代码模型。",
       invalid_response_id: "无法继续之前的对话，请新建对话后重试。",
@@ -5017,6 +5020,7 @@ export const messages = {
     modelRequestRetryWaitLimit: "The gateway requested a {seconds}s wait, exceeding the {limit}s automatic retry limit",
     modelRequestWorkWaiting: "Retrying",
     modelRequestFailed: "Request failed",
+    modelRequestId: "Request ID: {id}",
     progressControls: "Controls for {name}’s turn",
     progressDetails: "Work details",
     collaborationActivity: "Collaboration activity",
@@ -7815,6 +7819,10 @@ export const messages = {
         "The selected model is not fully configured. Contact an administrator or choose another model.",
       unsupported_feature:
         "The selected model does not support this feature. Adjust the request or choose another model.",
+      unsupported_encrypted_reasoning_input:
+        "The selected model cannot continue this conversation with its encrypted reasoning history. Choose a compatible model and try again.",
+      unsupported_web_search_history:
+        "The selected model cannot continue this conversation with its web search history. Choose a compatible model and try again.",
       unsupported_model:
         "The selected model does not support this feature. Adjust the request or choose another model.",
       model_task_mismatch:

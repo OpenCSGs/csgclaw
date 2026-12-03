@@ -70,7 +70,7 @@ func (c *configuredConversation) Run(ctx context.Context, request contract.TurnR
 	r := c.runtime
 	h := agentruntime.Handle{RuntimeID: c.runtimeID}
 	state := r.conversationState(c.runtimeID)
-	desired, scoped, err := r.conversationRunSettings(h, request.RoomConfiguration)
+	desired, scoped, shared, err := r.conversationRunSettings(h, request.RoomConfiguration, request.Model)
 	if err != nil {
 		return resultFromContext(ctx, err)
 	}
@@ -79,7 +79,7 @@ func (c *configuredConversation) Run(ctx context.Context, request contract.TurnR
 		request.Model = &selected
 	}
 	finishPrepare := diagnostics.Measure(ctx, "runtime.conversation.prepare", "runtime")
-	release, err := r.prepareConversation(ctx, h, state, desired, scoped != nil || request.RoomConfiguration == nil, request.Model)
+	release, err := r.prepareConversation(ctx, h, state, desired, shared, request.Model)
 	finishPrepare()
 	if err != nil {
 		return resultFromContext(ctx, err)
@@ -157,20 +157,22 @@ type roomThreadSettings struct {
 	WorkspaceDir string
 }
 
-func (r *Runtime) conversationRunSettings(h agentruntime.Handle, room *contract.RoomConfiguration) (conversationconfig.Settings, *roomThreadSettings, error) {
+func (r *Runtime) conversationRunSettings(h agentruntime.Handle, room *contract.RoomConfiguration, model *contract.TurnModel) (conversationconfig.Settings, *roomThreadSettings, bool, error) {
 	ref, err := r.deps.ResolveAgent(h)
 	if err != nil {
-		return conversationconfig.Settings{}, nil, err
+		return conversationconfig.Settings{}, nil, false, err
 	}
 	base := conversationconfig.Settings{Profile: ref.Profile.Normalized(), Options: maps.Clone(ref.RuntimeOptions)}
 	if room == nil {
-		return base, nil, nil
+		changed := applyThreadSearchModel(&base.Profile, model)
+		return base, nil, !changed, nil
 	}
 	profile, err := r.deps.ResolveRoomProfile(ref.ID, room.RoomID, room.Configuration)
 	if err != nil {
-		return conversationconfig.Settings{}, nil, err
+		return conversationconfig.Settings{}, nil, false, err
 	}
 	profile = profile.Normalized()
+	applyThreadSearchModel(&profile, model)
 	opts := maps.Clone(ref.RuntimeOptions)
 	if opts == nil {
 		opts = make(map[string]any)
@@ -182,12 +184,13 @@ func (r *Runtime) conversationRunSettings(h agentruntime.Handle, room *contract.
 	opts[conversationProfileOption] = true
 	runtimeOpts, err := conversationRuntimeOptions(opts)
 	if err != nil {
-		return conversationconfig.Settings{}, nil, err
+		return conversationconfig.Settings{}, nil, false, err
 	}
 	// Room routes are stable for a given Agent and room. Keep changes that
 	// require a different process environment or native model catalog on the
 	// existing exclusive path.
 	if runtimeOpts.ExecutionMode == ExecutionModeStandard &&
+		openCSGAuto(profile, profile.ModelID) == openCSGAuto(base.Profile, base.Profile.ModelID) &&
 		base.Profile.BaseURL != "" && room.RoomID != "" &&
 		profile.BaseURL == strings.TrimSuffix(base.Profile.BaseURL, "/llm")+"/tasks/"+url.PathEscape(room.RoomID)+"/llm" &&
 		profile.APIKey == base.Profile.APIKey && maps.Equal(profile.Env, base.Profile.Env) {
@@ -199,12 +202,28 @@ func (r *Runtime) conversationRunSettings(h agentruntime.Handle, room *contract.
 			}
 			workspace, err := r.resolveWorkspaceDir(ref.ID, opts)
 			if err != nil {
-				return conversationconfig.Settings{}, nil, err
+				return conversationconfig.Settings{}, nil, false, err
 			}
-			return base, &roomThreadSettings{Profile: profile, WorkspaceDir: workspace}, nil
+			return base, &roomThreadSettings{Profile: profile, WorkspaceDir: workspace}, true, nil
 		}
 	}
-	return conversationconfig.Settings{Profile: profile, Options: opts}, nil, nil
+	return conversationconfig.Settings{Profile: profile, Options: opts}, nil, false, nil
+}
+
+// Codex holds web_search at thread scope. Across a search-mode change, use the
+// existing exclusive configuration path to resume the same thread with the new mode.
+func applyThreadSearchModel(profile *agentruntime.Profile, model *contract.TurnModel) bool {
+	if model == nil {
+		return false
+	}
+	modelID := strings.TrimSpace(model.ModelID)
+	if modelID == "" || openCSGAuto(*profile, modelID) == openCSGAuto(*profile, profile.ModelID) {
+		return false
+	}
+	profile.ModelID = modelID
+	profile.ModelMetadata = model.Metadata
+	profile.ReasoningEffort = model.ReasoningEffort
+	return true
 }
 
 func roomThreadSpec(ctx context.Context, spec SessionSpec) SessionSpec {

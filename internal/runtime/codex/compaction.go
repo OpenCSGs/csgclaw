@@ -24,11 +24,11 @@ func (a *ConversationAdapter) Compact(ctx context.Context, req contract.CompactR
 }
 func (c *configuredConversation) Compact(ctx context.Context, req contract.CompactRequest) (contract.CompactResult, error) {
 	state := c.runtime.conversationState(c.runtimeID)
-	desired, scoped, err := c.runtime.conversationRunSettings(agentruntime.Handle{RuntimeID: c.runtimeID}, req.RoomConfiguration)
+	desired, scoped, shared, err := c.runtime.conversationRunSettings(agentruntime.Handle{RuntimeID: c.runtimeID}, req.RoomConfiguration, nil)
 	if err != nil {
 		return contract.CompactResult{}, err
 	}
-	release, err := c.runtime.prepareConversation(ctx, agentruntime.Handle{RuntimeID: c.runtimeID}, state, desired, scoped != nil || req.RoomConfiguration == nil, nil)
+	release, err := c.runtime.prepareConversation(ctx, agentruntime.Handle{RuntimeID: c.runtimeID}, state, desired, shared, nil)
 	if err != nil {
 		return contract.CompactResult{}, err
 	}
