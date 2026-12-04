@@ -664,6 +664,48 @@ func TestApplyConnectorSkillsAllowsEditedUserOwnedSkill(t *testing.T) {
 	}
 }
 
+// Codex Provision removes and recopies manager template skills itself, before
+// installDefaultSystemSkills or the forced-recreate preservation would notice a
+// pending journal. Manager provisioning must not run until recovery finishes.
+func TestManagerProvisionBlockedByPendingSkillsTransaction(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	provisionCalls := 0
+	svc, err := NewController(testModelConfig(), config.ServerConfig{}, "", filepath.Join(t.TempDir(), "agents.json"), WithRuntime(fakeAgentRuntime{
+		kind: RuntimeKindCodex,
+		provision: func(context.Context, agentruntime.ProvisionRequest) error {
+			provisionCalls++
+			return nil
+		},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+	svc.agents[ManagerUserID] = Agent{ID: ManagerUserID, Name: ManagerName, Role: RoleManager, RuntimeKind: RuntimeKindCodex, ProfileComplete: true,
+		AgentProfile: AgentProfile{Name: ManagerName, Provider: ProviderAPI, BaseURL: "https://api.example/v1", APIKey: "test-key", ModelID: "test", ProfileComplete: true}}
+	home, err := svc.agentHomeDir(ManagerUserID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	skillsRoot, err := svc.agentSkillsRoot(ManagerUserID, RuntimeKindCodex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A valid journal whose copies are both gone: recovery cannot finish, so no
+	// skill write may run against this workspace.
+	writePreparedSkillsJournal(t, workspaceSkillsTransactionRoot(home), skillsRoot, ManagerUserID)
+	_, err = svc.EnsureManager(context.Background(), false)
+	if err == nil {
+		t.Fatal("EnsureManager() succeeded while the manager journal was pending")
+	}
+	if provisionCalls != 0 {
+		t.Fatalf("Provision ran %d times while the manager journal was pending", provisionCalls)
+	}
+	if _, err := os.Lstat(workspaceSkillsTransactionRoot(home)); err != nil {
+		t.Fatalf("journal must stay in place for the next retry: %v", err)
+	}
+}
+
 func skillArchive(t *testing.T, name string) []byte {
 	t.Helper()
 	var buf bytes.Buffer

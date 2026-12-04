@@ -622,6 +622,14 @@ func (s *Controller) ensureCodexManager(ctx context.Context, forceRecreate bool)
 		}
 		oldRuntimeStopped = stopErr == nil && strings.EqualFold(strings.TrimSpace(existing.Status), string(agentruntime.StateRunning))
 	}
+	// Codex Provision removes and recopies manager template skills in the same
+	// skills root, before installDefaultSystemSkills or the forced-recreate
+	// preservation below would notice a pending journal. Recover first so no
+	// skill write lands on an interrupted workspace; a failure here holds back
+	// only the manager, the sidecar and the other agents keep starting.
+	if err := s.recoverPendingSkillsTransaction(ManagerUserID); err != nil {
+		return Agent{}, fmt.Errorf("recover pending manager skills transaction: %w", err)
+	}
 	if err := s.provisionRuntime(ctx, runtimeImpl, RuntimeKindCodex, provisionReq); err != nil {
 		return Agent{}, fmt.Errorf("provision manager runtime: %w", err)
 	}
