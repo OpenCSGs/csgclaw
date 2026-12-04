@@ -157,3 +157,49 @@ func TestResetOutdatedStoreResumesAfterCrashFollowingFirstMove(t *testing.T) {
 		t.Fatalf("ReadOutdatedDataNotice() = %+v, err=%v; want backup %q", gotNotice, err, backupPath)
 	}
 }
+
+func TestResetOutdatedStoreResumePreservesConflictingBackupEntries(t *testing.T) {
+	parent := t.TempDir()
+	root := filepath.Join(parent, ".csgclaw")
+	backupPath := root + "_outdated"
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(backupPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// Original state.json was already moved to backupPath before crash, and an older
+	// binary recreated state.json in root before the new binary resumed.
+	if err := os.WriteFile(filepath.Join(backupPath, RootStateFileName), []byte(`{"origin":"original-backup"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, RootStateFileName), []byte(`{"origin":"recreated-in-root"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeOutdatedResetJournal(root, outdatedResetJournal{
+		BackupPath: backupPath,
+		DetectedAt: "2026-12-04T12:00:00Z",
+		Reason:     "legacy file auth.json",
+	}); err != nil {
+		t.Fatalf("writeOutdatedResetJournal() error = %v", err)
+	}
+
+	notice, err := ResetOutdatedStore(root, nil)
+	if err != nil {
+		t.Fatalf("ResetOutdatedStore() error = %v", err)
+	}
+	if notice == nil || notice.BackupPath != backupPath {
+		t.Fatalf("notice = %+v, want backup %q", notice, backupPath)
+	}
+	origData, err := os.ReadFile(filepath.Join(backupPath, RootStateFileName))
+	if err != nil || string(origData) != `{"origin":"original-backup"}` {
+		t.Fatalf("original backup state.json = %q, err=%v; want preserved original", string(origData), err)
+	}
+	conflictData, err := os.ReadFile(filepath.Join(backupPath, RootStateFileName+".conflict-1"))
+	if err != nil || string(conflictData) != `{"origin":"recreated-in-root"}` {
+		t.Fatalf("conflict copy state.json.conflict-1 = %q, err=%v; want preserved conflict copy", string(conflictData), err)
+	}
+	if _, err := os.Stat(filepath.Join(root, RootStateFileName)); !os.IsNotExist(err) {
+		t.Fatalf("root state.json should be moved out, err=%v", err)
+	}
+}

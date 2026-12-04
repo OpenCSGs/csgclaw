@@ -137,7 +137,11 @@ func ResetOutdatedStore(root string, now func() time.Time) (*OutdatedDataNotice,
 	if err != nil {
 		return nil, fmt.Errorf("read outdated store %s: %w", root, err)
 	}
-	moved := make([]string, 0, len(entries))
+	type movedEntry struct {
+		src string
+		dst string
+	}
+	moved := make([]movedEntry, 0, len(entries))
 	for _, entry := range entries {
 		name := entry.Name()
 		if strings.EqualFold(name, runtimeLockFileName) || name == outdatedResetJournalFileName {
@@ -151,12 +155,15 @@ func ResetOutdatedStore(root string, now func() time.Time) (*OutdatedDataNotice,
 			continue
 		}
 		src := filepath.Join(root, name)
-		dst := filepath.Join(journal.BackupPath, name)
+		dst, err := nextOutdatedEntryPath(journal.BackupPath, name)
+		if err != nil {
+			return nil, fmt.Errorf("choose outdated backup destination for %s: %w", src, err)
+		}
 		if err := os.Rename(src, dst); err != nil {
 			if !resuming {
 				rollbackOK := true
 				for i := len(moved) - 1; i >= 0; i-- {
-					if rbErr := os.Rename(filepath.Join(journal.BackupPath, moved[i]), filepath.Join(root, moved[i])); rbErr != nil {
+					if rbErr := os.Rename(moved[i].dst, moved[i].src); rbErr != nil {
 						rollbackOK = false
 					}
 				}
@@ -167,7 +174,7 @@ func ResetOutdatedStore(root string, now func() time.Time) (*OutdatedDataNotice,
 			}
 			return nil, fmt.Errorf("move outdated store entry %s to %s: %w", src, dst, err)
 		}
-		moved = append(moved, name)
+		moved = append(moved, movedEntry{src: src, dst: dst})
 	}
 
 	notice := OutdatedDataNotice{
@@ -222,6 +229,24 @@ func DismissOutdatedDataNotice(root string) error {
 		return fmt.Errorf("dismiss outdated data notice: %w", err)
 	}
 	return nil
+}
+
+func nextOutdatedEntryPath(backupDir, name string) (string, error) {
+	dst := filepath.Join(backupDir, name)
+	if _, err := os.Lstat(dst); errors.Is(err, os.ErrNotExist) {
+		return dst, nil
+	} else if err != nil {
+		return "", err
+	}
+	for i := 1; i < 1000; i++ {
+		candidate := filepath.Join(backupDir, fmt.Sprintf("%s.conflict-%d", name, i))
+		if _, err := os.Lstat(candidate); errors.Is(err, os.ErrNotExist) {
+			return candidate, nil
+		} else if err != nil {
+			return "", err
+		}
+	}
+	return "", fmt.Errorf("no non-conflicting backup path available for %s in %s", name, backupDir)
 }
 
 func nextOutdatedBackupPath(root string) (string, error) {
