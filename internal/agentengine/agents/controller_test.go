@@ -3076,7 +3076,15 @@ func TestPreserveWorkspaceSkillsUsesRenameForBackupAndRestore(t *testing.T) {
 	if err := os.WriteFile(customPath, []byte("# Custom\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	originalInfo, err := os.Stat(customPath)
+	// Capture identity from an open handle. On Windows os.Stat records the path
+	// and loads the file ID lazily in os.SameFile; once the rename removes that
+	// path, the comparison silently reports a different file.
+	originalFile, err := os.Open(customPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	originalInfo, err := originalFile.Stat()
+	originalFile.Close()
 	if err != nil {
 		t.Fatal(err)
 	}
