@@ -198,7 +198,7 @@ func (c serveCmd) Run(ctx context.Context, run *command.Context, args []string, 
 	}
 	defer restore()
 
-	if err := resetOutdatedLocalStore(nil); err != nil {
+	if err := resetOutdatedLocalStore(instanceLock, nil); err != nil {
 		return err
 	}
 	if err := migrateLocalStore(ctx, globals.Config, nil); err != nil {
@@ -332,7 +332,7 @@ func (c internalServeCmd) Run(ctx context.Context, run *command.Context, args []
 	timer := newStartupTimer()
 	defer timer.stop()
 
-	if err := resetOutdatedLocalStore(timer); err != nil {
+	if err := resetOutdatedLocalStore(instanceLock, timer); err != nil {
 		return err
 	}
 
@@ -1577,7 +1577,7 @@ func sandboxServiceOptions(cfg config.SandboxConfig) ([]agent.ControllerOption, 
 	return sandboxproviders.ServiceOptions(cfg)
 }
 
-func resetOutdatedLocalStore(timer *startupTimer) error {
+func resetOutdatedLocalStore(instanceLock *appbootstrap.InstanceLock, timer *startupTimer) error {
 	root, err := config.DefaultDir()
 	if err != nil {
 		return err
@@ -1586,7 +1586,10 @@ func resetOutdatedLocalStore(timer *startupTimer) error {
 	if _, outdated := localstore.DetectOutdatedStore(root); !outdated {
 		return nil
 	}
-	if _, err := localstore.ResetOutdatedStore(root, nil); err != nil {
+	if err := instanceLock.RunWithRootUnlocked(func() error {
+		_, err := localstore.ResetOutdatedStore(root, nil)
+		return err
+	}); err != nil {
 		return fmt.Errorf("reset outdated local store: %w", err)
 	}
 	return nil
