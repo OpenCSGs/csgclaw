@@ -253,10 +253,27 @@ func quarantineWorkspaceSkillsTransaction(tempRoot string) (string, error) {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return "", err
 	}
-	if err := os.Rename(tempRoot, target); err != nil {
+	if err := renameWithRetry(tempRoot, target); err != nil {
 		return "", fmt.Errorf("quarantine skills transaction %q: %w", tempRoot, err)
 	}
 	return target, nil
+}
+
+// renameWithRetry renames src to dst, retrying briefly on failure. On Windows a
+// rename fails while another process (antivirus, indexer, a lingering handle)
+// still holds the directory open, and that state is usually short-lived.
+func renameWithRetry(src, dst string) error {
+	const attempts = 3
+	var err error
+	for attempt := 1; attempt <= attempts; attempt++ {
+		if err = os.Rename(src, dst); err == nil {
+			return nil
+		}
+		if attempt < attempts {
+			time.Sleep(time.Duration(attempt) * 50 * time.Millisecond)
+		}
+	}
+	return err
 }
 
 func (s *Controller) recoverWorkspaceSkillsTransaction(agentID string) error {
