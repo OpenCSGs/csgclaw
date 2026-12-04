@@ -202,11 +202,15 @@ func (m *Manager) InactiveAccountOwners(ctx context.Context) []string {
 	if len(m.agents) == 0 {
 		return nil
 	}
-	user, _ := currentUser(ctx)
+	session, err := currentSession(ctx)
 	var ids []string
 	for id, p := range m.agents {
-		if p.User != user {
+		if err != nil || p.User != session.UserID {
 			ids = append(ids, id)
+		} else if p.KeyRef != "" {
+			if _, err := p.boundKey(session); err != nil {
+				ids = append(ids, id)
+			}
 		}
 	}
 	return ids

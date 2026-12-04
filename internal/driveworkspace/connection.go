@@ -11,22 +11,33 @@ import (
 type Connection struct {
 	Address string `json:"address"`
 	User    string `json:"user_id"`
+	KeyRef  string `json:"key_ref,omitempty"`
 }
 
 var (
-	ErrLoginRequired  = errors.New("drive_login_required")
-	ErrLoginSite      = errors.New("drive_login_site_mismatch")
-	ErrAccountChanged = errors.New("drive_account_changed")
-	ErrInvalidAddress = errors.New("drive_invalid_address")
+	ErrLoginRequired    = errors.New("drive_login_required")
+	ErrLoginSite        = errors.New("drive_login_site_mismatch")
+	ErrAccountChanged   = errors.New("drive_account_changed")
+	ErrUnexpectedBucket = errors.New("drive_directory_denied")
+	ErrInvalidAddress   = errors.New("drive_invalid_address")
 )
 
-func (c Connection) authorize(ctx context.Context) error {
-	user, err := currentUser(ctx)
+func (c Selection) authorize(ctx context.Context) error {
+	session, err := currentSession(ctx)
 	if err != nil {
 		return err
 	}
-	if c.User != user {
+	if c.User != session.UserID {
 		return ErrAccountChanged
+	}
+	if c.KeyRef != "" {
+		key, err := c.boundKey(session)
+		if err != nil {
+			return err
+		}
+		if c.Bucket != workspaceBucket(session.BaseURL, key) {
+			return ErrUnexpectedBucket
+		}
 	}
 	return nil
 }

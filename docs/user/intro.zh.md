@@ -118,9 +118,9 @@ csgclaw serve
 
 进入 WebUI 后，根据页面提示检查模型配置，并按自己的任务需要调整 Manager 和 Worker。刚开始不必创建很多角色，保留一个 Manager 和少量职责清晰的 Worker 更容易理解协作方式。
 
-要让 Worker 直接读写 OpenCSG Drive，请登录 OpenCSG，在 Worker 配置页面的运行环境中，将「工作区来源」设为「OpenCSG Drive」。确认或修改 Drive IAM 地址，手动填写当前登录的 OpenCSG 用户名，点击「读取存储桶」。选择个人桶或可写的共享目录，填写桶内目录和本地挂载点，然后保存。CSGClaw 会自动创建挂载点缺少的上级目录。桶内目录留空表示使用桶的根目录。新任务会使用选定的挂载点，已有任务沿用各自保存的工作目录。
+要让 Worker 直接读写 OpenCSG Drive，请登录 OpenCSG，在 Worker 配置页面的运行环境中，将「工作区来源」设为「OpenCSG Drive」。确认或修改 Drive IAM 地址，粘贴在 OpenCSG 创建并复制的个人 Access Key，点击「连接工作区」。每把 Key 对应独立的存储桶。多个 Worker 在同一 Drive 使用同一把 Key，并选择相同的桶内目录，即可共享文件。填写桶内目录和本地挂载点，然后保存。CSGClaw 会自动创建挂载点缺少的上级目录。桶内目录留空表示使用桶的根目录。新任务会使用选定的挂载点，已有任务沿用各自保存的工作目录。
 
-默认 IAM 地址来自服务端配置。更改为另一台主机后，CSGClaw 会在该主机上使用配置的 S3 端口（默认 81）。CSGClaw 核对登录账号后向 IAM 获取 AK/SK，首次访问时由 Drive 创建个人桶。安装包包含 rclone。macOS 使用系统 NFS 客户端，Linux 需要 FUSE 3，Windows 需要 WinFsp。在 Windows 选择父目录后，可以填写尚未创建的子目录作为挂载点。
+默认 IAM 地址来自服务端配置。更改为另一台主机后，CSGClaw 会在该主机上使用配置的 S3 端口（默认 81）。CSGClaw 在连接、浏览和重新挂载时向登录站点验证 Key，使用由 Key 生成的工作区标识向 IAM 获取挂载凭据。Drive 会在首次访问时创建存储桶。原始 Key 保存在本机 CSGClaw 数据目录的 `auth/drive/` 中，Worker 配置只保存引用。安装包包含 rclone。macOS 使用系统 NFS 客户端，Linux 需要 FUSE 3，Windows 需要 WinFsp。在 Windows 选择父目录后，可以填写尚未创建的子目录作为挂载点。
 
 ### 4. 从一个具体目标开始
 

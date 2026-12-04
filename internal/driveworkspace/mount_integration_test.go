@@ -23,32 +23,7 @@ func TestWorkspaceMountReadWrite(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(host, "alice", "project"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	exe, err := executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := l.Addr().String()
-	l.Close()
-	s3 := exec.Command(exe, "serve", "s3", host, "--addr", addr, "--auth-key", "test-key,test-secret", "--config", os.DevNull)
-	if err = s3.Start(); err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = s3.Process.Kill(); _ = s3.Wait() }()
-	for deadline := time.Now().Add(5 * time.Second); ; {
-		c, e := net.DialTimeout("tcp", addr, 100*time.Millisecond)
-		if e == nil {
-			c.Close()
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("S3 startup failed")
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
+	addr := serveTestS3(t, host)
 	iam := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `{"user_id":"alice","bucket":"alice","credentials":{"access_key_id":"test-key","secret_access_key":"test-secret"}}`)
 	}))
@@ -79,21 +54,13 @@ func TestWorkspaceMountReadWrite(t *testing.T) {
 	if err = os.WriteFile(filepath.Join(point, "from-agent"), []byte("worker"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	waitFile := func(p, content string) {
-		t.Helper()
-		for deadline := time.Now().Add(12 * time.Second); ; {
-			b, e := os.ReadFile(p)
-			if e == nil && string(b) == content {
-				return
-			}
-			if time.Now().After(deadline) {
-				t.Fatalf("file did not propagate: %s %v", p, e)
-			}
-			time.Sleep(120 * time.Millisecond)
-		}
-	}
-	waitFile(filepath.Join(host, "alice", "project", "from-agent"), "worker")
+
+	waitTestFile(t, filepath.Join(host, "alice", "project", "from-agent"), "worker")
 	a, err := load(t.Context(), connection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exe, err := executable()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +70,7 @@ func TestWorkspaceMountReadWrite(t *testing.T) {
 	if err = put.Run(); err != nil {
 		t.Fatal(err)
 	}
-	waitFile(filepath.Join(point, "from-drive"), "storage")
+	waitTestFile(t, filepath.Join(point, "from-drive"), "storage")
 	if err = m.Release(t.Context(), "agent-b"); err != nil {
 		t.Fatal(err)
 	}
@@ -113,5 +80,50 @@ func TestWorkspaceMountReadWrite(t *testing.T) {
 	if err = m.Ensure(t.Context(), "agent-b", opts); err != nil {
 		t.Fatal(err)
 	}
-	waitFile(filepath.Join(point, "from-agent"), "worker")
+	waitTestFile(t, filepath.Join(point, "from-agent"), "worker")
+}
+
+func serveTestS3(t *testing.T, host string) string {
+	t.Helper()
+	exe, err := executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := l.Addr().String()
+	l.Close()
+	s3 := exec.Command(exe, "serve", "s3", host, "--addr", addr, "--auth-key", "test-key,test-secret", "--config", os.DevNull)
+	if err = s3.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s3.Process.Kill(); _ = s3.Wait() })
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		c, e := net.DialTimeout("tcp", addr, 100*time.Millisecond)
+		if e == nil {
+			c.Close()
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("S3 startup failed")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	return addr
+}
+
+func waitTestFile(t *testing.T, p, content string) {
+	t.Helper()
+	for deadline := time.Now().Add(12 * time.Second); ; {
+		b, e := os.ReadFile(p)
+		if e == nil && string(b) == content {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("file did not propagate: %s %v", p, e)
+		}
+		time.Sleep(120 * time.Millisecond)
+	}
 }
