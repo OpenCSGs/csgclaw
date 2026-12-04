@@ -127,6 +127,49 @@ func TestSkillsTransactionRecoveryErrorClassification(t *testing.T) {
 			},
 			unrecoverable: false,
 		},
+		{
+			name: "unsupported version",
+			build: func(t *testing.T, tempRoot string) {
+				t.Helper()
+				// A journal written by a newer binary is unreadable here but valid
+				// for that binary. Quarantining would hide it from its scan forever.
+				if err := os.MkdirAll(tempRoot, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				data, err := json.Marshal(workspaceSkillsTransactionState{Version: workspaceSkillsTransactionVersion + 1})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(tempRoot, workspaceSkillsStateFileName), data, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			},
+			unrecoverable: false,
+		},
+		{
+			name: "unknown phase",
+			build: func(t *testing.T, tempRoot string) {
+				t.Helper()
+				if err := os.MkdirAll(tempRoot, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				agentHome := filepath.Join(filepath.Dir(tempRoot), "agent-qa")
+				data, err := json.Marshal(workspaceSkillsTransactionState{
+					Version:    workspaceSkillsTransactionVersion,
+					Phase:      "future-phase",
+					AgentID:    "agent-qa",
+					SourceRoot: filepath.Join(agentHome, "skills"),
+					TargetRoot: filepath.Join(agentHome, "skills"),
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(tempRoot, workspaceSkillsStateFileName), data, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			},
+			unrecoverable: false,
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -520,6 +563,35 @@ func writePreparedSkillsJournal(t *testing.T, journal, skillsRoot, agentID strin
 	}
 	if err := os.WriteFile(filepath.Join(journal, workspaceSkillsStateFileName), data, 0o600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// An unsupported version only means this binary cannot read the journal. The
+// scan must leave it in the recovery path so the binary that wrote it can still
+// finish the transaction, instead of quarantining it out of every future scan.
+func TestUnsupportedJournalStaysPending(t *testing.T) {
+	root := t.TempDir()
+	svc := &Controller{WorkspaceService: WorkspaceService{agentsRoot: root}}
+	tempRoot := filepath.Join(root, ".agent-qa"+workspaceSkillsTransactionSuffix)
+	if err := os.MkdirAll(tempRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(workspaceSkillsTransactionState{Version: workspaceSkillsTransactionVersion + 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tempRoot, workspaceSkillsStateFileName), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.recoverWorkspaceSkillsTransactions(); err != nil {
+		t.Fatalf("recoverWorkspaceSkillsTransactions() error = %v", err)
+	}
+	if _, err := os.Stat(tempRoot); err != nil {
+		t.Fatalf("unsupported journal left the recovery path: %v", err)
+	}
+	matches, err := filepath.Glob(tempRoot + ".unreadable-*")
+	if err != nil || len(matches) != 0 {
+		t.Fatalf("unsupported journal was quarantined: %v, %v", matches, err)
 	}
 }
 

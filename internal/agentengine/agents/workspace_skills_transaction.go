@@ -425,7 +425,11 @@ func (s *Controller) recoverWorkspaceSkillsTransactionAt(tempRoot string) error 
 		return fmt.Errorf("decode skills transaction state %q: %w: %w", statePath, err, errSkillsTransactionUnrecoverable)
 	}
 	if state.Version != workspaceSkillsTransactionVersion {
-		return fmt.Errorf("skills transaction %q has unsupported version %d: %w", tempRoot, state.Version, errSkillsTransactionUnrecoverable)
+		// An unknown version only means this binary cannot read the journal; the
+		// binary that wrote it still can. Quarantining would hide it from that
+		// binary's startup scan forever and let writes land on a partial
+		// workspace, so keep it pending and let the guard block this agent.
+		return fmt.Errorf("skills transaction %q has unsupported version %d", tempRoot, state.Version)
 	}
 	agentHome, err := s.agentHomeDir(state.AgentID)
 	if err != nil {
@@ -470,7 +474,10 @@ func (s *Controller) recoverWorkspaceSkillsTransactionAt(tempRoot string) error 
 	case workspaceSkillsStatePrepared, workspaceSkillsStateApplying:
 		return preserved.Rollback()
 	default:
-		return fmt.Errorf("skills transaction %q has unknown phase %q: %w", tempRoot, preserved.phase, errSkillsTransactionUnrecoverable)
+		// Same reasoning as an unsupported version: a phase this binary does not
+		// know may be perfectly valid for the binary that wrote it. Keep the
+		// journal pending instead of moving it out of every future scan.
+		return fmt.Errorf("skills transaction %q has unknown phase %q", tempRoot, preserved.phase)
 	}
 }
 
