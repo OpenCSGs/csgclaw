@@ -2974,7 +2974,7 @@ export function useAgentController({
       await teamsQuery.refetch();
       await refreshWorkspaceBootstrap();
       if (activePane.type === WorkspacePaneTypes.team && activePane.id === teamID) {
-        selectComputer({ replace: true });
+        navigatePane({ type: WorkspacePaneTypes.team, id: "" }, rooms, { replace: true });
       }
       return true;
     } catch (err) {

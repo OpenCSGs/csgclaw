@@ -198,6 +198,13 @@ describe("agent overview team navigation", () => {
     localStorage.removeItem(`${PINNED_ENTITIES_STORAGE_KEY}:${location.pathname}:`);
   });
 
+  it("shows the empty Teams filter on the team overview route", () => {
+    render(<Page route="/teams" />);
+
+    expect(screen.getByRole("button", { name: "团队 0" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText("选一个智能体或团队")).toBeVisible();
+  });
+
   it("keeps pin actions separate from selection and reveals collapsed matches when searching", async () => {
     render(
       <MemoryRouter initialEntries={["/teams/team-1"]}>
