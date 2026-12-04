@@ -2707,6 +2707,16 @@ func (s *Controller) provisionRuntimeForAgentWithPrevious(ctx context.Context, r
 	if s == nil || rt == nil {
 		return nil
 	}
+	// A journal that the startup scan could not finish leaves this agent's skills
+	// directory between a partially applied and a partially restored state. Do not
+	// provision a runtime or upgrade its built-in skills on top of that: retry the
+	// recovery here, and keep this agent out of service if it still cannot finish.
+	// The sidecar and the other agents start regardless.
+	if agentID := strings.TrimSpace(got.ID); agentID != "" {
+		if err := s.recoverWorkspaceSkillsTransaction(agentID); err != nil {
+			return fmt.Errorf("recover interrupted workspace skills transaction: %w", err)
+		}
+	}
 	if !agentruntime.KeepInstalledSkills(ctx) && got.Role == RoleWorker && isHostRuntimeKind(got.RuntimeKind) {
 		root, err := s.agentSkillsRoot(got.ID, got.RuntimeKind)
 		if err != nil {

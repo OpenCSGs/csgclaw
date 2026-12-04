@@ -1,11 +1,14 @@
 package agents
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	agentruntime "csgclaw/internal/runtime"
 )
 
 // An unreadable leftover transaction used to abort controller construction, and
@@ -187,5 +190,35 @@ func TestRecoverWorkspaceSkillsTransactionsContinuesWhenQuarantineRenameFails(t 
 	// A later startup that still cannot move it must keep starting too.
 	if err := svc.recoverWorkspaceSkillsTransactionsWith(rename); err != nil {
 		t.Fatalf("second recoverWorkspaceSkillsTransactionsWith() error = %v, want nil", err)
+	}
+}
+
+// A journal left pending in a workspace means a rollback may have moved only some
+// entries. The affected agent must not provision a runtime or upgrade its skills
+// on top of that mixed state; other agents are unaffected.
+func TestProvisionRuntimeBlockedByPendingSkillsTransaction(t *testing.T) {
+	root := t.TempDir()
+	svc := &Controller{WorkspaceService: WorkspaceService{agentsRoot: root}}
+
+	journal := filepath.Join(root, ".agent-qa"+workspaceSkillsTransactionSuffix)
+	if err := os.MkdirAll(filepath.Join(journal, "preserved"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	provisioned := false
+	rt := fakeAgentRuntime{
+		kind: RuntimeKindCodex,
+		provision: func(context.Context, agentruntime.ProvisionRequest) error {
+			provisioned = true
+			return nil
+		},
+	}
+	got := Agent{ID: "agent-qa", Name: "qa", RuntimeKind: RuntimeKindCodex}
+	err := svc.provisionRuntimeForAgentWithPrevious(context.Background(), rt, got, nil, "")
+	if err == nil {
+		t.Fatal("provisionRuntimeForAgentWithPrevious() = nil, want recovery error")
+	}
+	if provisioned {
+		t.Fatalf("runtime was provisioned while the journal was pending: %v", err)
 	}
 }
