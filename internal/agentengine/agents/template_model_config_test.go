@@ -40,7 +40,7 @@ func TestCreateWorkerFromTemplateModelDefaults(t *testing.T) {
 			{name: "selector precedence", defaults: &apitypes.TemplateModelConfig{ModelID: "template-model"}, selector: "remote.request-model", profile: AgentProfile{ModelID: "other-model"}, wantModel: "request-model", wantEffort: "auto"},
 		} {
 			t.Run(runtimeKind+"/"+tc.name, func(t *testing.T) {
-				t.Setenv("HOME", t.TempDir())
+				setTestHome(t, t.TempDir())
 				hubSvc := mustNewLocalTemplateHubService(t, "worker", hub.Template{
 					Name: "worker", RuntimeKind: runtimeKind, ModelConfig: tc.defaults,
 				})
@@ -110,7 +110,7 @@ func TestTemplateModelDefaultsRetainDetectedProvider(t *testing.T) {
 		{name: "request auto", defaults: apitypes.TemplateModelConfig{ModelID: "template-model", ReasoningEffort: "high"}, requested: "auto", wantEffort: "auto"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("HOME", t.TempDir())
+			setTestHome(t, t.TempDir())
 			svc, err := NewControllerWithLLM(config.LLMConfig{
 				DefaultProfile: "remote",
 				Profiles: map[string]config.ModelConfig{
@@ -140,7 +140,7 @@ func TestTemplateModelDefaultsRetainDetectedProvider(t *testing.T) {
 }
 
 func TestProvisionedTemplateAutoProfileOnCreateAndReload(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	t.Setenv("OPENCSG_SANDBOX_TYPE", "csgclaw")
 	t.Setenv("TEMPLATE_ID", "official.worker")
 	t.Setenv("CSGCLAW_LLM_MODEL", "auto")
@@ -189,7 +189,7 @@ func TestProvisionedTemplateAutoProfileOnCreateAndReload(t *testing.T) {
 }
 
 func TestTemplateRefreshAutoProfileRespectsProvisionedWorker(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	t.Setenv("OPENCSG_SANDBOX_TYPE", "csgclaw")
 	t.Setenv("TEMPLATE_ID", "local.worker")
 	t.Setenv("CSGCLAW_LLM_MODEL", "auto")
@@ -233,7 +233,7 @@ func TestPublishOpenCSGAutoPreset(t *testing.T) {
 		{"unknown literal", "remote", "https://aigateway.opencsg.com/v1", "auto:custom", "auto:custom", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("HOME", t.TempDir())
+			setTestHome(t, t.TempDir())
 			svc, err := NewControllerWithLLM(config.LLMConfig{Default: tc.provider + "." + tc.model, Providers: map[string]config.ProviderConfig{
 				tc.provider: {Status: "connected", BaseURL: tc.url, APIKey: "test-key", Models: []string{tc.model}},
 			}}, config.ServerConfig{}, "", "", WithRuntime(fakeAgentRuntime{kind: RuntimeKindCodex}), WithSandboxProvider(fakeProvider{name: "csghub"}))

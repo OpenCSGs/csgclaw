@@ -206,7 +206,13 @@ type Controller struct {
 	// configured-worker restore pass is still running.
 	configuredAgentStartupPending bool
 	agentLifecycleMu              sync.Mutex
-	lifecycle                     *lifecycle.Coordinator
+	// skillsTxn tracks this process's running skills preservation per agent. A
+	// journal on disk can belong to a transaction that is still in flight here,
+	// and recovering it would roll back live work, so write guards skip agents
+	// with a transaction in flight.
+	skillsTxnMu sync.Mutex
+	skillsTxn   map[string]int
+	lifecycle   *lifecycle.Coordinator
 	startupProfileDetectOff       bool
 	deferManagerRuntimeStart      bool
 	deferBundledSkills            bool
@@ -495,12 +501,18 @@ func (s *Controller) ensureCodexManager(ctx context.Context, forceRecreate bool)
 		}
 		// Bootstrap can run before a Codex runtime adapter has been registered.
 		if _, runtimeErr := s.registry.Get(RuntimeKindCodex); runtimeErr == nil && ctx.Err() == nil {
-			root, err := s.agentSkillsRoot(ManagerUserID, RuntimeKindCodex)
-			if err != nil {
-				return Agent{}, err
-			}
-			if err := skillbuiltin.SyncContext(ctx, root); err != nil && ctx.Err() == nil {
-				slog.Warn("bundled manager skills unavailable; continuing bootstrap", "error", err)
+			if err := s.recoverPendingSkillsTransaction(ManagerUserID); err != nil {
+				// The manager keeps starting; the bundled sync is optional and must
+				// not write on top of a journal that is still pending.
+				slog.Warn("bundled manager skills deferred until the pending skills transaction recovers", "error", err)
+			} else {
+				root, err := s.agentSkillsRoot(ManagerUserID, RuntimeKindCodex)
+				if err != nil {
+					return Agent{}, err
+				}
+				if err := skillbuiltin.SyncContext(ctx, root); err != nil && ctx.Err() == nil {
+					slog.Warn("bundled manager skills unavailable; continuing bootstrap", "error", err)
+				}
 			}
 		}
 	}
@@ -610,6 +622,14 @@ func (s *Controller) ensureCodexManager(ctx context.Context, forceRecreate bool)
 		}
 		oldRuntimeStopped = stopErr == nil && strings.EqualFold(strings.TrimSpace(existing.Status), string(agentruntime.StateRunning))
 	}
+	// Codex Provision removes and recopies manager template skills in the same
+	// skills root, before installDefaultSystemSkills or the forced-recreate
+	// preservation below would notice a pending journal. Recover first so no
+	// skill write lands on an interrupted workspace; a failure here holds back
+	// only the manager, the sidecar and the other agents keep starting.
+	if err := s.recoverPendingSkillsTransaction(ManagerUserID); err != nil {
+		return Agent{}, fmt.Errorf("recover pending manager skills transaction: %w", err)
+	}
 	if err := s.provisionRuntime(ctx, runtimeImpl, RuntimeKindCodex, provisionReq); err != nil {
 		return Agent{}, fmt.Errorf("provision manager runtime: %w", err)
 	}
@@ -621,6 +641,17 @@ func (s *Controller) ensureCodexManager(ctx context.Context, forceRecreate bool)
 		skillsPreservation, err = s.prepareWorkspaceSkillsPreservation(ManagerUserID, sourceRuntimeKind, RuntimeKindCodex, RoleManager)
 		if err != nil {
 			return Agent{}, fmt.Errorf("preserve manager runtime skills: %w", err)
+		}
+		// prepare cleared the marker itself when it handed back no preservation,
+		// so only take ownership of a transaction that is actually in flight here.
+		// This defer runs before the rollback defer above (LIFO), clearing the
+		// marker before Rollback() runs. Safe because the rollback path never
+		// calls the write guard and this function still holds the lifecycle
+		// lease while those defers run; skill writers that take no lease of
+		// their own rely on their callers holding it. Keep that invariant if
+		// adding calls here.
+		if skillsPreservation != nil {
+			defer s.endSkillsTransaction(ManagerUserID)
 		}
 		if strings.TrimSpace(existing.RuntimeID) != "" {
 			if err := runtimeImpl.Delete(ctx, runtimeHandleForAgent(existing)); err != nil && !sandbox.IsNotFound(err) {
@@ -2706,6 +2737,19 @@ func (s *Controller) provisionRuntimeForAgent(ctx context.Context, rt agentrunti
 func (s *Controller) provisionRuntimeForAgentWithPrevious(ctx context.Context, rt agentruntime.Runtime, got Agent, previousCredentials []string, workspaceOverlay string) error {
 	if s == nil || rt == nil {
 		return nil
+	}
+	// A journal that the startup scan could not finish leaves this agent's skills
+	// directory between a partially applied and a partially restored state. Do not
+	// provision a runtime or upgrade its built-in skills on top of that: retry the
+	// recovery here, and keep this agent out of service if it still cannot finish.
+	// The sidecar and the other agents start regardless.
+	if agentID := strings.TrimSpace(got.ID); agentID != "" {
+		if err := s.recoverPendingSkillsTransaction(agentID); err != nil {
+			// Name the agent here. This is the only error on the startup path that
+			// keeps a single agent down on purpose, and the wrapped recovery error
+			// on its own does not say which one.
+			return fmt.Errorf("agent %q is out of service until its skills transaction recovers: %w", agentID, err)
+		}
 	}
 	if !agentruntime.KeepInstalledSkills(ctx) && got.Role == RoleWorker && isHostRuntimeKind(got.RuntimeKind) {
 		root, err := s.agentSkillsRoot(got.ID, got.RuntimeKind)

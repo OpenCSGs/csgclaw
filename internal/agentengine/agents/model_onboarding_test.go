@@ -10,7 +10,7 @@ import (
 )
 
 func TestStartNewlyConfiguredCodexWithoutPreviousRuntime(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	started := 0
 	svc, err := NewController(testModelConfig(), config.ServerConfig{}, "manager:test", filepath.Join(t.TempDir(), "agents.json"), WithRuntime(fakeAgentRuntime{
 		kind: RuntimeKindCodex,

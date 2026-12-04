@@ -19,7 +19,7 @@ func TestModelConfigurationSaveAppliesRuntimeIntent(t *testing.T) {
 		for _, entrypoint := range []string{"profile", "record"} {
 			for _, scenario := range []string{"first_configuration", "running", "failed", "user_stopped", "incomplete", "start_failure"} {
 				t.Run(kind+"/"+entrypoint+"/"+scenario, func(t *testing.T) {
-					t.Setenv("HOME", t.TempDir())
+					setTestHome(t, t.TempDir())
 					state := agentruntime.StateRunning
 					desired := DesiredStateRunning
 					profile := AgentProfile{Provider: ProviderAPI, BaseURL: "https://model.example/v1", APIKey: "test-key", ModelID: "old-model", ProfileComplete: true}
@@ -125,7 +125,7 @@ func TestManagerModelSaveInitializesSkillsOnlyOnFirstCodexStart(t *testing.T) {
 	}))
 	for _, entrypoint := range []string{"profile", "record"} {
 		t.Run(entrypoint, func(t *testing.T) {
-			t.Setenv("HOME", t.TempDir())
+			setTestHome(t, t.TempDir())
 			t.Setenv("CODEX_HOME", t.TempDir())
 			var svc *Controller
 			var skillsRoot string

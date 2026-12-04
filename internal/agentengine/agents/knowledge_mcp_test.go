@@ -141,7 +141,7 @@ func TestManagedKnowledgeBaseMCPPublishAndRuntimeMaterialization(t *testing.T) {
 }
 
 func TestTemplateCreateSpecRefreshesManagedKnowledgeBaseWithoutPersistingRunnerToken(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	hubURL := installAgentKnowledgeBaseResponse(t, "https://runner-gateway.example.test/v1/llmwikis/content-42/mcp", "runner-csghub-token")
 	t.Setenv("CSGHUB_API_BASE_URL", hubURL)
 	t.Setenv("CSGHUB_ACCESS_TOKEN", "runner-csghub-token")
@@ -233,7 +233,7 @@ func TestTemplateCreateSpecPreservesAnonymousMarketplaceSSE(t *testing.T) {
 }
 
 func TestDeleteManagedKnowledgeBaseMCPUsesPersistedSnapshotWithoutSourceAccess(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	var reconciled agentruntime.MCPServersChange
 	svc, err := NewController(
 		testModelConfig(),

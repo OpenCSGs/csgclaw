@@ -1117,6 +1117,16 @@ func (s *Controller) recreate(ctx context.Context, id string, imageFor func(cont
 	if err != nil {
 		return Agent{}, fmt.Errorf("preserve runtime skills: %w", err)
 	}
+	// prepare cleared the marker itself when it handed back no preservation, so
+	// only take ownership of a transaction that is actually in flight here.
+	// This defer runs before the rollback defer above (LIFO), clearing the
+	// marker before Rollback() runs. Safe because the rollback path never calls
+	// the write guard and this function still holds the lifecycle lease while
+	// those defers run; skill writers that take no lease of their own rely on
+	// their callers holding it. Keep that invariant if adding calls here.
+	if skillsPreservation != nil {
+		defer s.endSkillsTransaction(got.ID)
+	}
 	deleteErr := runtimeImpl.Delete(ctx, deleteHandle)
 	if deleteErr != nil && !sandbox.IsNotFound(deleteErr) {
 		return Agent{}, fmt.Errorf("remove existing agent box: %w", deleteErr)

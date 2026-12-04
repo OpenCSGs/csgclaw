@@ -39,6 +39,13 @@ func (s *Controller) installWorkerCatalog(ctx context.Context, id string, in con
 		if item.Role != RoleWorker || !isHostRuntimeKind(item.RuntimeKind) {
 			return ErrSkillEnablementUnsupported
 		}
+		// The file-update lease is held here. Retry any pending journal first:
+		// otherwise a later rollback moves this new copy into its rollback
+		// directory and puts the older one back, and the install silently
+		// disappears.
+		if err := s.recoverPendingSkillsTransaction(id); err != nil {
+			return err
+		}
 		if in.Archive != nil {
 			root, err := s.agentSkillsRoot(id, item.RuntimeKind)
 			if err != nil {

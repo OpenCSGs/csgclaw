@@ -20,7 +20,7 @@ import (
 )
 
 func TestReplaceSelectedSkillsPreparesConsistentSnapshot(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	svc, err := NewController(testModelConfig(), config.ServerConfig{}, "", filepath.Join(t.TempDir(), "agents.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -135,7 +135,7 @@ func TestReplaceSelectedSkillsUpdatesContentAndRuntime(t *testing.T) {
 		{name: "restart_failure", running: true, disabled: true, fail: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("HOME", t.TempDir())
+			setTestHome(t, t.TempDir())
 			state, desired := agentruntime.StateStopped, DesiredStateStopped
 			if tc.running {
 				state, desired = agentruntime.StateRunning, DesiredStateRunning
@@ -250,7 +250,7 @@ func TestReplaceSelectedSkillsUpdatesContentAndRuntime(t *testing.T) {
 func TestReplaceSelectedSkillsFailurePreservesFilesAndState(t *testing.T) {
 	for _, mode := range []string{"source_missing", "source_symlink", "invalid_origins", "worker_origins_failure", "activation_failure", "duplicate", "not_desired"} {
 		t.Run(mode, func(t *testing.T) {
-			t.Setenv("HOME", t.TempDir())
+			setTestHome(t, t.TempDir())
 			svc, err := NewController(testModelConfig(), config.ServerConfig{}, "", filepath.Join(t.TempDir(), "agents.json"))
 			if err != nil {
 				t.Fatal(err)

@@ -29,6 +29,9 @@ func (s *Controller) refreshWorkerTemplate(ctx context.Context, id, ref string) 
 		return contract.Agent{}, err
 	}
 	defer release()
+	if err := s.recoverPendingSkillsTransaction(id); err != nil {
+		return contract.Agent{}, err
+	}
 	service, _ := ctx.Value(localTemplateServiceContextKey{}).(*hub.Service)
 	if service == nil {
 		s.mu.RLock()

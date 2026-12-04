@@ -22,7 +22,7 @@ func TestSetLLMConfigReconcilesOpenCSGCreationDefaults(t *testing.T) {
 		{"another provider", ModelProviderIDCodex, []string{"staging-model"}, "production-model"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("HOME", t.TempDir())
+			setTestHome(t, t.TempDir())
 			statePath := filepath.Join(t.TempDir(), "agents.json")
 			svc, err := NewController(config.ModelConfig{}, config.ServerConfig{}, "", statePath)
 			if err != nil {

@@ -38,7 +38,7 @@ func (f fakeMemoryAgentRuntime) ConfigureMemory(options map[string]any, enabled 
 }
 
 func TestMemoryDocumentUsesRuntimeCapability(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	var readHome string
 	svc, err := NewController(config.ModelConfig{}, config.ServerConfig{}, "manager-image:test", "",
 		WithRuntime(fakeMemoryAgentRuntime{
@@ -76,7 +76,7 @@ func TestMemoryDocumentUsesRuntimeCapability(t *testing.T) {
 }
 
 func TestUpdateMemoryEnabledAllowsManagedManagerSetting(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	svc, err := NewController(config.ModelConfig{}, config.ServerConfig{}, "manager-image:test", "",
 		WithRuntime(fakeMemoryAgentRuntime{fakeAgentRuntime: fakeAgentRuntime{kind: RuntimeKindCodex}}),
 	)
@@ -105,7 +105,7 @@ func TestUpdateMemoryEnabledAllowsManagedManagerSetting(t *testing.T) {
 }
 
 func TestPersistManagerAgentPreservesManagedMemoryMode(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	svc, err := NewController(config.ModelConfig{}, config.ServerConfig{}, "manager-image:test", "",
 		WithRuntime(fakeMemoryAgentRuntime{fakeAgentRuntime: fakeAgentRuntime{kind: RuntimeKindCodex}}),
 	)

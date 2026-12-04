@@ -50,7 +50,7 @@ func TestCreateCodexPreservesSkillsThroughStartup(t *testing.T) {
 		{name: "default"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("HOME", t.TempDir())
+			setTestHome(t, t.TempDir())
 			globalRoot, err := skilllocal.SkillsRoot()
 			if err != nil {
 				t.Fatal(err)
@@ -144,7 +144,7 @@ func TestCreateDSHAppliesSkillsBeforeStartup(t *testing.T) {
 		{name: "default"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("HOME", t.TempDir())
+			setTestHome(t, t.TempDir())
 			t.Setenv("GO_WANT_CREATION_DSH_HELPER", "1")
 			t.Setenv("DSH_TEST_BINARY", os.Args[0])
 			launcher := filepath.Join(t.TempDir(), "dsh-test")

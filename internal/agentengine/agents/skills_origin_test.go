@@ -21,7 +21,7 @@ func TestAgentSkillCopiesPreserveInstallationOrigin(t *testing.T) {
 			name = "replace"
 		}
 		t.Run(name, func(t *testing.T) {
-			t.Setenv("HOME", t.TempDir())
+			setTestHome(t, t.TempDir())
 			svc, err := NewController(testModelConfig(), config.ServerConfig{}, "", filepath.Join(t.TempDir(), "agents.json"))
 			if err != nil {
 				t.Fatal(err)
@@ -98,7 +98,7 @@ func TestAgentSkillCopiesPreserveInstallationOrigin(t *testing.T) {
 }
 
 func TestAgentSkillCopyFailurePreservesInstallationOrigin(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	svc, err := NewController(testModelConfig(), config.ServerConfig{}, "", filepath.Join(t.TempDir(), "agents.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -156,7 +156,7 @@ func TestAgentSkillCopyFailurePreservesInstallationOrigin(t *testing.T) {
 func TestWorkspaceSkillRestorationPreservesInstallationOrigins(t *testing.T) {
 	for _, name := range []string{"commit", "rollback", "recovery"} {
 		t.Run(name, func(t *testing.T) {
-			t.Setenv("HOME", t.TempDir())
+			setTestHome(t, t.TempDir())
 			svc, err := NewController(testModelConfig(), config.ServerConfig{}, "", filepath.Join(t.TempDir(), "agents.json"))
 			if err != nil {
 				t.Fatal(err)

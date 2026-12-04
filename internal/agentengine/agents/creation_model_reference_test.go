@@ -8,7 +8,7 @@ import (
 )
 
 func TestCreateModelOnlyUsesConnectedProvider(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	service := &Controller{}
 	service.ModelConfiguration.Repository = &service.Repository
 	service.llm = config.LLMConfig{Providers: map[string]config.ProviderConfig{

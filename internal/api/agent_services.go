@@ -42,6 +42,10 @@ type AgentModels interface {
 }
 type AgentRuntimeSupport interface {
 	WithAgentLifecycle(context.Context, string, func(context.Context) error) error
+	// EnsureSkillsWritable retries a pending skills transaction for the agent
+	// before a direct write to its skills directory. Callers must hold the
+	// agent's lifecycle lease.
+	EnsureSkillsWritable(string) error
 	SandboxProviderName() string
 	SetHubService(*hub.Service)
 	ResetSandboxRuntimes() error

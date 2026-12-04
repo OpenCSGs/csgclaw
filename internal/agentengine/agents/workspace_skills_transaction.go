@@ -4,10 +4,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"csgclaw/internal/config"
 	skillinstall "csgclaw/internal/skill/installstate"
@@ -22,6 +24,14 @@ const (
 	workspaceSkillsStateCommitted     = "committed"
 	workspaceSkillsTransactionSuffix  = "-preserve-skills"
 )
+
+// errSkillsTransactionUnrecoverable marks a journal whose content or layout is
+// definitively wrong, so no later startup can recover it: the state file is
+// missing, undecodable or reports a phase and paths this version cannot act on.
+// Failures that may clear on their own - a skill file locked by antivirus or a
+// backup indexer, a transient permission problem - stay as ordinary errors,
+// which keeps the journal on the recovery path so a later startup retries it.
+var errSkillsTransactionUnrecoverable = errors.New("skills transaction is unrecoverable")
 
 type workspaceSkillsPreservation struct {
 	agentID       string
@@ -81,6 +91,13 @@ func (s *Controller) prepareWorkspaceSkillsPreservation(agentID, sourceRuntimeKi
 	if err := s.recoverWorkspaceSkillsTransaction(agentID); err != nil {
 		return nil, fmt.Errorf("recover interrupted workspace skills transaction: %w", err)
 	}
+	s.beginSkillsTransaction(agentID)
+	handedOff := false
+	defer func() {
+		if !handedOff {
+			s.endSkillsTransaction(agentID)
+		}
+	}()
 	sourceSkills, err := s.agentSkillsRoot(agentID, sourceRuntimeKind)
 	if err != nil {
 		return nil, err
@@ -196,6 +213,7 @@ func (s *Controller) prepareWorkspaceSkillsPreservation(agentID, sourceRuntimeKi
 	if err := preserved.persistState(); err != nil {
 		return nil, preserved.rollbackPreparation(fmt.Errorf("record prepared workspace skills: %w", err))
 	}
+	handedOff = true
 	return preserved, nil
 }
 
@@ -204,6 +222,13 @@ func workspaceSkillsTransactionRoot(agentHome string) string {
 }
 
 func (s *Controller) recoverWorkspaceSkillsTransactions() error {
+	return s.recoverWorkspaceSkillsTransactionsWith(renameWithRetry)
+}
+
+// recoverWorkspaceSkillsTransactionsWith is the startup scan with the rename
+// injected, so a test can reproduce a directory that another process holds open
+// past the retry window.
+func (s *Controller) recoverWorkspaceSkillsTransactionsWith(rename func(src, dst string) error) error {
 	root := strings.TrimSpace(s.agentsRoot)
 	if root == "" {
 		var err error
@@ -223,11 +248,74 @@ func (s *Controller) recoverWorkspaceSkillsTransactions() error {
 		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), ".") || !strings.HasSuffix(entry.Name(), workspaceSkillsTransactionSuffix) {
 			continue
 		}
-		if err := s.recoverWorkspaceSkillsTransactionAt(filepath.Join(root, entry.Name())); err != nil {
-			return err
+		tempRoot := filepath.Join(root, entry.Name())
+		if err := s.recoverWorkspaceSkillsTransactionAt(tempRoot); err != nil {
+			if !errors.Is(err, errSkillsTransactionUnrecoverable) {
+				// The journal looks valid, so this failure is probably transient:
+				// a skill file held open by antivirus or an indexer, or a
+				// permission that comes back later. Leaving it in place keeps it
+				// on the recovery path - moving it aside would make every later
+				// startup skip it and strand the preserved skills in the backup
+				// even after the lock clears.
+				slog.Warn("workspace skills transaction recovery deferred to next startup",
+					"transaction", tempRoot, "error", err)
+				continue
+			}
+			// The journal itself is broken and no startup can recover it. One
+			// unreadable journal must not stop every other agent, and it must
+			// never be deleted: the preserved skills are usually the only copy
+			// left. Move it aside instead so startup continues and the data stays
+			// available for manual recovery.
+			quarantined, moveErr := quarantineWorkspaceSkillsTransaction(tempRoot, rename)
+			if moveErr != nil {
+				// The journal is broken but the directory cannot be moved: on
+				// Windows a handle can outlive the retry window. Failing startup
+				// here would bring back the very bug this change fixes, and the
+				// data stays on disk either way, so log it and let the next
+				// startup try again.
+				slog.Warn("workspace skills transaction unreadable and could not be moved aside; continuing startup",
+					"transaction", tempRoot, "error", err, "move_error", moveErr)
+				continue
+			}
+			slog.Warn("workspace skills transaction unreadable; moved aside and continuing startup",
+				"transaction", tempRoot, "moved_to", quarantined, "error", err)
 		}
 	}
 	return nil
+}
+
+// quarantineWorkspaceSkillsTransaction renames an unreadable transaction
+// directory out of the recovery path. The new name intentionally no longer ends
+// with workspaceSkillsTransactionSuffix so the next scan skips it, and nothing
+// inside is removed.
+func quarantineWorkspaceSkillsTransaction(tempRoot string, rename func(src, dst string) error) (string, error) {
+	target := tempRoot + ".unreadable-" + time.Now().UTC().Format("20060102T150405")
+	if _, err := os.Lstat(target); err == nil {
+		return "", fmt.Errorf("skills transaction quarantine target %q already exists", target)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	if err := rename(tempRoot, target); err != nil {
+		return "", fmt.Errorf("quarantine skills transaction %q: %w", tempRoot, err)
+	}
+	return target, nil
+}
+
+// renameWithRetry renames src to dst, retrying briefly on failure. On Windows a
+// rename fails while another process (antivirus, indexer, a lingering handle)
+// still holds the directory open, and that state is usually short-lived.
+func renameWithRetry(src, dst string) error {
+	const attempts = 3
+	var err error
+	for attempt := 1; attempt <= attempts; attempt++ {
+		if err = os.Rename(src, dst); err == nil {
+			return nil
+		}
+		if attempt < attempts {
+			time.Sleep(time.Duration(attempt) * 50 * time.Millisecond)
+		}
+	}
+	return err
 }
 
 func (s *Controller) recoverWorkspaceSkillsTransaction(agentID string) error {
@@ -242,6 +330,71 @@ func (s *Controller) recoverWorkspaceSkillsTransaction(agentID string) error {
 		return err
 	}
 	return s.recoverWorkspaceSkillsTransactionAt(tempRoot)
+}
+
+// recoverPendingSkillsTransaction retries recovery before a direct write to an
+// agent's skills directory. A write that lands while a journal is pending can be
+// moved into the rollback directory and replaced by the older copy later, so it
+// has to be rejected instead of accepted.
+//
+// Callers must already serialise writes for that agent: either they hold its
+// file-update or lifecycle lease themselves, or they run inside a caller that
+// does (updateDesired's apply closure, ensureManager). The guard does not take a
+// lease of its own.
+//
+// This and recoverWorkspaceSkillsTransactions fail differently on purpose. That
+// one is the startup scan: it logs and continues, because one agent's journal
+// must not keep the whole sidecar down. This one runs before a write and returns
+// the error, because a write must not land on a half-recovered tree - so the
+// caller fails for that one agent and says which one it was.
+func (s *Controller) recoverPendingSkillsTransaction(agentID string) error {
+	if s.skillsTransactionInFlight(agentID) {
+		// The journal belongs to a preservation this process is running right
+		// now. Recovering it here would roll back the live transaction. The
+		// marker only separates a live transaction from a journal left by an
+		// earlier process; write exclusion comes from the caller's lease.
+		return nil
+	}
+	if err := s.recoverWorkspaceSkillsTransaction(agentID); err != nil {
+		return fmt.Errorf("recover interrupted workspace skills transaction: %w", err)
+	}
+	return nil
+}
+
+// EnsureSkillsWritable retries any pending skills transaction for the agent and
+// reports whether its skills directory may be written. Callers hold the agent's
+// lifecycle lease.
+func (s *Controller) EnsureSkillsWritable(agentID string) error {
+	return s.recoverPendingSkillsTransaction(agentID)
+}
+
+// beginSkillsTransaction and endSkillsTransaction are reference-counted markers
+// for transactions in this process. They are not ownership tokens: callers must
+// pair them and must not end a transaction they did not begin.
+func (s *Controller) beginSkillsTransaction(agentID string) {
+	s.skillsTxnMu.Lock()
+	defer s.skillsTxnMu.Unlock()
+	if s.skillsTxn == nil {
+		s.skillsTxn = make(map[string]int)
+	}
+	s.skillsTxn[canonicalAgentID(agentID)]++
+}
+
+func (s *Controller) endSkillsTransaction(agentID string) {
+	s.skillsTxnMu.Lock()
+	defer s.skillsTxnMu.Unlock()
+	id := canonicalAgentID(agentID)
+	if s.skillsTxn[id] <= 1 {
+		delete(s.skillsTxn, id)
+		return
+	}
+	s.skillsTxn[id]--
+}
+
+func (s *Controller) skillsTransactionInFlight(agentID string) bool {
+	s.skillsTxnMu.Lock()
+	defer s.skillsTxnMu.Unlock()
+	return s.skillsTxn[canonicalAgentID(agentID)] > 0
 }
 
 func (s *Controller) recoverWorkspaceSkillsTransactionAt(tempRoot string) error {
@@ -268,16 +421,20 @@ func (s *Controller) recoverWorkspaceSkillsTransactionAt(tempRoot string) error 
 				return os.Remove(tempRoot)
 			}
 		}
-		return fmt.Errorf("skills transaction %q has no state file", tempRoot)
+		return fmt.Errorf("skills transaction %q has no state file: %w", tempRoot, errSkillsTransactionUnrecoverable)
 	}
 	if err != nil {
 		return fmt.Errorf("read skills transaction state: %w", err)
 	}
 	var state workspaceSkillsTransactionState
 	if err := json.Unmarshal(data, &state); err != nil {
-		return fmt.Errorf("decode skills transaction state %q: %w", statePath, err)
+		return fmt.Errorf("decode skills transaction state %q: %w: %w", statePath, err, errSkillsTransactionUnrecoverable)
 	}
 	if state.Version != workspaceSkillsTransactionVersion {
+		// An unknown version only means this binary cannot read the journal; the
+		// binary that wrote it still can. Quarantining would hide it from that
+		// binary's startup scan forever and let writes land on a partial
+		// workspace, so keep it pending and let the guard block this agent.
 		return fmt.Errorf("skills transaction %q has unsupported version %d", tempRoot, state.Version)
 	}
 	agentHome, err := s.agentHomeDir(state.AgentID)
@@ -285,16 +442,16 @@ func (s *Controller) recoverWorkspaceSkillsTransactionAt(tempRoot string) error 
 		return err
 	}
 	if filepath.Clean(tempRoot) != filepath.Clean(workspaceSkillsTransactionRoot(agentHome)) {
-		return fmt.Errorf("skills transaction path %q does not match agent %q", tempRoot, state.AgentID)
+		return fmt.Errorf("skills transaction path %q does not match agent %q: %w", tempRoot, state.AgentID, errSkillsTransactionUnrecoverable)
 	}
 	for _, path := range []string{state.SourceRoot, state.TargetRoot} {
 		if err := validateWorkspaceTransactionPath(agentHome, path); err != nil {
-			return err
+			return fmt.Errorf("%w: %w", errSkillsTransactionUnrecoverable, err)
 		}
 	}
 	if state.AppliedRoot != "" {
 		if err := validateWorkspaceTransactionPath(agentHome, state.AppliedRoot); err != nil {
-			return err
+			return fmt.Errorf("%w: %w", errSkillsTransactionUnrecoverable, err)
 		}
 	}
 	preserved := &workspaceSkillsPreservation{
@@ -313,7 +470,7 @@ func (s *Controller) recoverWorkspaceSkillsTransactionAt(tempRoot string) error 
 		modeChanges:   state.ModeChanges,
 	}
 	if err := preserved.validateRecordedPaths(agentHome); err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errSkillsTransactionUnrecoverable, err)
 	}
 	switch preserved.phase {
 	case workspaceSkillsStateCommitted:
@@ -323,6 +480,9 @@ func (s *Controller) recoverWorkspaceSkillsTransactionAt(tempRoot string) error 
 	case workspaceSkillsStatePrepared, workspaceSkillsStateApplying:
 		return preserved.Rollback()
 	default:
+		// Same reasoning as an unsupported version: a phase this binary does not
+		// know may be perfectly valid for the binary that wrote it. Keep the
+		// journal pending instead of moving it out of every future scan.
 		return fmt.Errorf("skills transaction %q has unknown phase %q", tempRoot, preserved.phase)
 	}
 }
@@ -817,7 +977,7 @@ func (p *workspaceSkillsPreservation) Rollback() error {
 			return err
 		}
 		if !sourceExists {
-			return fmt.Errorf("original and preserved workspace skills are both missing")
+			return fmt.Errorf("original and preserved workspace skills are both missing under %s; recovery needs manual intervention", p.tempRoot)
 		}
 		if err := p.Commit(); err != nil && p.phase != workspaceSkillsStateCommitted {
 			return err

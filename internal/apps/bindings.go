@@ -99,6 +99,13 @@ func (s *Service) applyBinding(ctx context.Context, id string) (result error) {
 			e.record.LastErrorCode = "configuration_failed"
 			e.record.LastError = "Connector configuration is incomplete; disconnect and reconnect."
 			e.record.Status = "error"
+			if e.record.CLIApply != nil {
+				// A failed apply can leave the workspace different from what the
+				// persisted plan was built against (journal recovery may have
+				// restored older copies). Drop the plan so the next attempt
+				// replans instead of retrying a stale one forever.
+				e.record.CLIApply.Plan = nil
+			}
 			_ = s.persistLocked(id, &e.record)
 		}
 	}()

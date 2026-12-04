@@ -272,6 +272,9 @@ func (h *Handler) handleSkillUpdatesApply(w http.ResponseWriter, r *http.Request
 					return errors.New("agent service is unavailable")
 				}
 				return h.agentRuntime.WithAgentLifecycle(r.Context(), target.ID, func(context.Context) error {
+					if err := h.agentRuntime.EnsureSkillsWritable(target.ID); err != nil {
+						return err
+					}
 					current, err := h.agentEngine.Agents().Get(r.Context(), target.ID, agentengine.AgentGetOptions{})
 					if err != nil || !slices.Contains(current.Spec.Skills, decision.Name) {
 						return installstate.ErrInstallationChanged

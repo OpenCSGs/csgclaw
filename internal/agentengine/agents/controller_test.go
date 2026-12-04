@@ -60,8 +60,13 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	oldHome, hadHome := os.LookupEnv("HOME")
+	oldProfile, hadProfile := os.LookupEnv("USERPROFILE")
 	if err := os.Setenv("HOME", testHome); err != nil {
 		fmt.Fprintf(os.Stderr, "set test HOME: %v\n", err)
+		os.Exit(1)
+	}
+	if err := os.Setenv("USERPROFILE", testHome); err != nil {
+		fmt.Fprintf(os.Stderr, "set test USERPROFILE: %v\n", err)
 		os.Exit(1)
 	}
 	code := m.Run()
@@ -69,6 +74,11 @@ func TestMain(m *testing.M) {
 		_ = os.Setenv("HOME", oldHome)
 	} else {
 		_ = os.Unsetenv("HOME")
+	}
+	if hadProfile {
+		_ = os.Setenv("USERPROFILE", oldProfile)
+	} else {
+		_ = os.Unsetenv("USERPROFILE")
 	}
 	_ = os.RemoveAll(testHome)
 	os.Exit(code)
@@ -993,7 +1003,7 @@ func TestCreateWorkerUsesCodexRuntimeWhenRequested(t *testing.T) {
 }
 
 func TestCreateWorkerPersistsCodexProfileBeforeRuntimeNew(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 
 	var svc *Controller
 	var sawProfile bool
@@ -1051,7 +1061,7 @@ func TestCreateWorkerPersistsCodexProfileBeforeRuntimeNew(t *testing.T) {
 }
 
 func TestCreateWorkerUsesDSHRuntimeAndPersistsBeforeNew(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 
 	dshValidator := runtimedsh.New(runtimedsh.Dependencies{
 		ResolveBinary: func(context.Context) (dshcli.Info, error) {
@@ -1150,7 +1160,7 @@ func TestCreateWorkerDSHSupportsAllModelProviderKinds(t *testing.T) {
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			t.Setenv("HOME", t.TempDir())
+			setTestHome(t, t.TempDir())
 			validator := runtimedsh.New(runtimedsh.Dependencies{
 				ResolveBinary: func(context.Context) (dshcli.Info, error) {
 					return dshcli.Info{Path: "/test/dsh", Version: "0.1.5-rc.2"}, nil
@@ -1211,7 +1221,7 @@ func TestCreateWorkerDSHSupportsAllModelProviderKinds(t *testing.T) {
 }
 
 func TestCreateWorkerRemovesStartingCodexAgentWhenRuntimeNewFails(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 
 	svc, err := NewController(
 		testModelConfig(),
@@ -1255,7 +1265,7 @@ func TestCreateWorkerRemovesStartingCodexAgentWhenRuntimeNewFails(t *testing.T) 
 }
 
 func TestCreateWorkerPreservesProfileDefaultsWhenCodexRuntimeNewFails(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 
 	svc, err := NewController(
 		testModelConfig(),
@@ -1310,7 +1320,7 @@ func TestCreateWorkerPreservesProfileDefaultsWhenCodexRuntimeNewFails(t *testing
 }
 
 func TestEnsureCodexResponsesAPIRetriesAfterTransientProbeError(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 
 	calls := 0
 	svc, err := NewController(testModelConfig(), config.ServerConfig{}, "manager-image:test", "",
@@ -1368,7 +1378,7 @@ func TestEnsureCodexResponsesAPIRetriesAfterTransientProbeError(t *testing.T) {
 }
 
 func TestCreateWorkerCodexRuntimeContinuesWhenResponsesUnsupported(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 
 	svc, err := NewController(
 		testModelConfig(),
@@ -1424,7 +1434,7 @@ func TestCreateWorkerCodexRuntimeContinuesWhenResponsesUnsupported(t *testing.T)
 }
 
 func TestCreateWorkerCodexRuntimeCSGHubLiteProbeUsesDefaultEndpoint(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 
 	svc, err := NewController(
 		testModelConfig(),
@@ -1480,7 +1490,7 @@ func TestCreateWorkerCodexRuntimeCSGHubLiteProbeUsesDefaultEndpoint(t *testing.T
 }
 
 func TestCodexAutomaticRestartFailurePersistsStoppedAndRetriesWithoutDelete(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	startErr := errors.New("start failed")
 	deleteCalls := 0
 	svc, err := NewController(
@@ -1584,7 +1594,7 @@ func TestUpdateAgentProfileRejectsUnavailableCodexRuntime(t *testing.T) {
 }
 
 func TestUpdateAgentProfileCodexRuntimeInfersCatalogProviderIDFromStoredSelector(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 
 	llm := config.LLMConfig{
 		Default: "opencsg-aigateway.MiniMax-M2.4",
@@ -1904,7 +1914,7 @@ func TestUpdateCodexLocalWorkspaceDirMarksRunningRuntimeForRestart(t *testing.T)
 }
 
 func TestAddMCPServersFromHubImportsRuntimeServersOnce(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 
 	listCalls := 0
 	svc, err := NewController(
@@ -1974,7 +1984,7 @@ func TestAddMCPServersFromHubImportsRuntimeServersOnce(t *testing.T) {
 }
 
 func TestDeleteMCPServersImportsRuntimeServersBeforeDeleting(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 
 	listCalls := 0
 	svc, err := NewController(
@@ -2020,7 +2030,7 @@ func TestDeleteMCPServersImportsRuntimeServersBeforeDeleting(t *testing.T) {
 }
 
 func TestDeleteMCPServersCanRemoveLegacyInvalidHeaderConfig(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 
 	svc, err := NewController(
 		testModelConfig(),
@@ -2060,7 +2070,7 @@ func TestDeleteMCPServersCanRemoveLegacyInvalidHeaderConfig(t *testing.T) {
 }
 
 func TestAddMCPServersFromHubFailsWhenRuntimeMCPReadFails(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 
 	readErr := errors.New("runtime config is unreadable")
 	svc, err := NewController(
@@ -2100,7 +2110,7 @@ func TestAddMCPServersFromHubFailsWhenRuntimeMCPReadFails(t *testing.T) {
 }
 
 func TestAddMCPServersSerializesConcurrentNameMerges(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 
 	var validateCalls atomic.Int32
 	firstValidateEntered := make(chan struct{})
@@ -2205,7 +2215,7 @@ func TestAddMCPServersSerializesConcurrentNameMerges(t *testing.T) {
 }
 
 func TestAddMCPServersSerializesWithDirectMCPServersUpdate(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 
 	var validateCalls atomic.Int32
 	firstValidateEntered := make(chan struct{})
@@ -2300,7 +2310,7 @@ func TestAddMCPServersSerializesWithDirectMCPServersUpdate(t *testing.T) {
 }
 
 func TestAddMCPServersFromHubRestartsRunningCodexManagerWithoutDeletingHistory(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	origLocateCodexCLI := locateCodexCLI
 	locateCodexCLI = func() (string, error) { return "/usr/local/bin/codex", nil }
 	t.Cleanup(func() {
@@ -2378,7 +2388,7 @@ func TestAddMCPServersFromHubRestartsRunningCodexManagerWithoutDeletingHistory(t
 }
 
 func TestUpdateMCPServersRecreateFailureKeepsRestartRequired(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 
 	svc, err := NewController(
 		testModelConfig(),
@@ -2543,7 +2553,7 @@ func TestCreateRejectsMCPRuntimeOptions(t *testing.T) {
 
 func TestUpdateMCPServersClearPersistsExplicitEmptyMap(t *testing.T) {
 	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
+	setTestHome(t, homeDir)
 	statePath := filepath.Join(homeDir, "agents.json")
 
 	newService := func() *Controller {
@@ -2879,7 +2889,7 @@ func TestCreateWorkerPassesWorkspaceOverlayToProvision(t *testing.T) {
 }
 
 func TestCreateWorkerInstallsDefaultSystemSkills(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	SetTestHooks(
 		func(_ *Controller, _ string) (sandbox.Runtime, error) { return &fakeRuntime{}, nil },
 		func(_ *Controller, _ context.Context, _ sandbox.Runtime, _ string, name, botID string, _ AgentProfile) (sandbox.Instance, sandbox.Info, error) {
@@ -2938,7 +2948,7 @@ func TestCreateWorkerInstallsDefaultSystemSkills(t *testing.T) {
 }
 
 func TestPreserveWorkspaceSkillsDropsDefaultSystemSkills(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	svc, err := NewController(
 		testModelConfig(),
 		config.ServerConfig{ListenAddr: ":18080", AccessToken: "shared-token"},
@@ -3005,7 +3015,7 @@ func TestPreserveWorkspaceSkillsDropsDefaultSystemSkills(t *testing.T) {
 }
 
 func TestPreserveWorkspaceSkillsRestoresGitRepositoryWithReadOnlyObjects(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	svc, err := NewController(
 		testModelConfig(),
 		config.ServerConfig{ListenAddr: ":18080", AccessToken: "shared-token"},
@@ -3054,7 +3064,7 @@ func TestPreserveWorkspaceSkillsRestoresGitRepositoryWithReadOnlyObjects(t *test
 }
 
 func TestPreserveWorkspaceSkillsUsesRenameForBackupAndRestore(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	svc, err := NewController(
 		testModelConfig(),
 		config.ServerConfig{ListenAddr: ":18080", AccessToken: "shared-token"},
@@ -3139,7 +3149,7 @@ func TestPreserveWorkspaceSkillsUsesRenameForBackupAndRestore(t *testing.T) {
 }
 
 func TestPreserveWorkspaceSkillsMergesIntoReadOnlyDirectoryAndRestoresMode(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	svc, err := NewController(
 		testModelConfig(),
 		config.ServerConfig{ListenAddr: ":18080", AccessToken: "shared-token"},
@@ -3204,7 +3214,7 @@ func TestPreserveWorkspaceSkillsMergesIntoReadOnlyDirectoryAndRestoresMode(t *te
 }
 
 func TestNewControllerCleansInterruptedInitialWorkspaceSkillsJournal(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	svc, err := NewController(
 		testModelConfig(),
 		config.ServerConfig{ListenAddr: ":18080", AccessToken: "shared-token"},
@@ -3242,7 +3252,7 @@ func TestNewControllerCleansInterruptedInitialWorkspaceSkillsJournal(t *testing.
 }
 
 func TestWorkspaceSkillsRecoveryRejectsUnknownStateWithoutJournal(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	svc, err := NewController(
 		testModelConfig(),
 		config.ServerConfig{ListenAddr: ":18080", AccessToken: "shared-token"},
@@ -3272,7 +3282,7 @@ func TestWorkspaceSkillsRecoveryRejectsUnknownStateWithoutJournal(t *testing.T) 
 }
 
 func TestNewControllerRecoversInterruptedWorkspaceSkillsTransaction(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	svc, err := NewController(
 		testModelConfig(),
 		config.ServerConfig{ListenAddr: ":18080", AccessToken: "shared-token"},
@@ -3318,7 +3328,7 @@ func TestNewControllerRecoversInterruptedWorkspaceSkillsTransaction(t *testing.T
 }
 
 func TestNewControllerRecognizesCompletedWorkspaceSkillsRollback(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	svc, err := NewController(
 		testModelConfig(),
 		config.ServerConfig{ListenAddr: ":18080", AccessToken: "shared-token"},
@@ -3367,7 +3377,7 @@ func TestNewControllerRecognizesCompletedWorkspaceSkillsRollback(t *testing.T) {
 }
 
 func TestNewControllerRecoversInterruptedWorkspaceSkillsRestore(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	svc, err := NewController(
 		testModelConfig(),
 		config.ServerConfig{ListenAddr: ":18080", AccessToken: "shared-token"},
@@ -3419,7 +3429,7 @@ func TestNewControllerRecoversInterruptedWorkspaceSkillsRestore(t *testing.T) {
 }
 
 func TestPreserveWorkspaceSkillsRejectsNestedSymlinkWithoutMovingSource(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	svc, err := NewController(
 		testModelConfig(),
 		config.ServerConfig{ListenAddr: ":18080", AccessToken: "shared-token"},
@@ -3461,7 +3471,7 @@ func TestPreserveWorkspaceSkillsRejectsNestedSymlinkWithoutMovingSource(t *testi
 
 func TestRecreateRestoresRenamedCodexSkillsWhenDeleteFails(t *testing.T) {
 	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
+	setTestHome(t, homeDir)
 	stopCalls := 0
 	startCalls := 0
 	svc, err := NewController(
@@ -3525,10 +3535,15 @@ func TestRecreateRestoresRenamedCodexSkillsWhenDeleteFails(t *testing.T) {
 	if startCalls != 1 {
 		t.Fatalf("Start() calls = %d, want 1", startCalls)
 	}
+	// The rollback path must clear the in-flight marker too: a leaked marker
+	// makes every later write guard skip this agent.
+	if svc.skillsTransactionInFlight("agent-qa") {
+		t.Fatal("skills transaction marker leaked after rolled-back recreate")
+	}
 }
 
 func TestRecreateGatewayPreservationFailureKeepsOriginalRuntime(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	stopCalls := 0
 	startCalls := 0
 	deleteCalls := 0
@@ -3604,7 +3619,7 @@ func TestRecreateGatewayPreservationFailureKeepsOriginalRuntime(t *testing.T) {
 }
 
 func TestRecreateCodexPreservesLocallyEditedHostSkill(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	t.Cleanup(runtimecodex.TestOnlySetResponsesAPIProbe(func(context.Context, string, string, string, map[string]string) error {
 		return nil
 	}))
@@ -3666,10 +3681,15 @@ func TestRecreateCodexPreservesLocallyEditedHostSkill(t *testing.T) {
 		t.Fatalf("agent skill after recreate = %q, want %q", got, want)
 	}
 	assertDefaultSystemSkills(t, skillsRoot)
+	// The commit path must clear the in-flight marker too: a leaked marker makes
+	// every later write guard skip this agent.
+	if svc.skillsTransactionInFlight(agentID) {
+		t.Fatal("skills transaction marker leaked after successful recreate")
+	}
 }
 
 func TestRecreateCodexManagerPreservesLocallyEditedHostSkill(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	t.Cleanup(runtimecodex.TestOnlySetResponsesAPIProbe(func(context.Context, string, string, string, map[string]string) error {
 		return nil
 	}))
@@ -3733,7 +3753,7 @@ func TestRecreateCodexManagerPreservesLocallyEditedHostSkill(t *testing.T) {
 }
 
 func TestRecreateManagerPreservesCustomSkills(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	svc, err := NewController(
 		testModelConfig(),
 		config.ServerConfig{ListenAddr: ":18080", AccessToken: "shared-token"},
@@ -3787,7 +3807,7 @@ func TestRecreateManagerPreservesCustomSkills(t *testing.T) {
 }
 
 func TestRecreateWaitsForConcurrentStartOfSameAgent(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	startEntered := make(chan struct{})
 	releaseStart := make(chan struct{})
 	deleteEntered := make(chan struct{})
@@ -4109,7 +4129,7 @@ func TestManagerMetadataPreservesCustomAvatar(t *testing.T) {
 
 func TestEnsureBootstrapManagerUsesCodexRuntimeWithoutConnectorTokenEnv(t *testing.T) {
 	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
+	setTestHome(t, homeDir)
 	origLocateCodexCLI := locateCodexCLI
 	locateCodexCLI = func() (string, error) { return "/usr/local/bin/codex", nil }
 	t.Cleanup(func() {
@@ -4169,7 +4189,7 @@ func TestEnsureBootstrapManagerUsesCodexRuntimeWithoutConnectorTokenEnv(t *testi
 
 func TestEnsureBootstrapManagerPreservesStoredManagerMCPServers(t *testing.T) {
 	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
+	setTestHome(t, homeDir)
 
 	mcpServers := map[string]any{
 		"context7": map[string]any{
@@ -4259,7 +4279,7 @@ func TestEnsureBootstrapManagerPreservesStoredManagerMCPServers(t *testing.T) {
 
 func TestEnsureBootstrapManagerPreservesStoredManagerMCPServersWhenCodexUnavailable(t *testing.T) {
 	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
+	setTestHome(t, homeDir)
 	origLocateCodexCLI := locateCodexCLI
 	locateCodexCLI = func() (string, error) { return "", fmt.Errorf("codex missing") }
 	t.Cleanup(func() {
@@ -4329,7 +4349,7 @@ func TestEnsureBootstrapManagerPreservesStoredManagerMCPServersWhenCodexUnavaila
 
 func TestEnsureBootstrapManagerValidatesStoredManagerMCPServersBeforeRecreateDelete(t *testing.T) {
 	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
+	setTestHome(t, homeDir)
 
 	statePath := filepath.Join(homeDir, "agents.json")
 	data, err := json.Marshal(persistedState{
@@ -4395,7 +4415,7 @@ func TestEnsureBootstrapManagerValidatesStoredManagerMCPServersBeforeRecreateDel
 
 func TestEnsureBootstrapManagerValidatesLegacyManagerMCPServersBeforeLegacyCleanup(t *testing.T) {
 	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
+	setTestHome(t, homeDir)
 	ResetTestHooks()
 	t.Cleanup(ResetTestHooks)
 	testForceRemoveBoxHook = func(*Controller, context.Context, sandbox.Runtime, string) error {
@@ -4464,7 +4484,7 @@ func TestEnsureBootstrapManagerValidatesLegacyManagerMCPServersBeforeLegacyClean
 
 func TestEnsureBootstrapManagerPreservesLatestManagerMCPServersDuringStart(t *testing.T) {
 	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
+	setTestHome(t, homeDir)
 
 	oldMCPServers := map[string]any{
 		"old": map[string]any{"command": "npx"},
@@ -4577,7 +4597,7 @@ func TestEnsureBootstrapManagerPreservesLatestManagerMCPServersDuringStart(t *te
 
 func TestEnsureBootstrapManagerRecordsMissingCodexCLIWithoutRuntimeStart(t *testing.T) {
 	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
+	setTestHome(t, homeDir)
 	origLocateCodexCLI := locateCodexCLI
 	locateCodexCLI = func() (string, error) { return "", fmt.Errorf("codex missing") }
 	t.Cleanup(func() {
@@ -4621,7 +4641,7 @@ func TestEnsureBootstrapManagerRecordsMissingCodexCLIWithoutRuntimeStart(t *test
 
 func TestEnsureManagerRejectsNonCodexRuntimeOverride(t *testing.T) {
 	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
+	setTestHome(t, homeDir)
 	svc, err := NewController(
 		testModelConfig(),
 		config.ServerConfig{},
@@ -4644,7 +4664,7 @@ func TestEnsureManagerRejectsNonCodexRuntimeOverride(t *testing.T) {
 
 func TestCreateManagerRejectsInlineMCPServers(t *testing.T) {
 	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
+	setTestHome(t, homeDir)
 	svc, err := NewController(
 		testModelConfig(),
 		config.ServerConfig{},
@@ -4673,7 +4693,7 @@ func TestCreateManagerRejectsInlineMCPServers(t *testing.T) {
 
 func TestCreateReplaceManagerRejectsInlineMCPServers(t *testing.T) {
 	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
+	setTestHome(t, homeDir)
 	svc, err := NewController(
 		testModelConfig(),
 		config.ServerConfig{},
@@ -4712,7 +4732,7 @@ func TestCreateReplaceManagerRejectsInlineMCPServers(t *testing.T) {
 
 func TestEnsureBootstrapManagerStartsAfterSingleSuccessfulDetection(t *testing.T) {
 	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
+	setTestHome(t, homeDir)
 	origLocalIPv4 := localIPv4Resolver
 	localIPv4Resolver = func() string { return "10.0.0.8" }
 	origCSGHubLiteURL := defaultCSGHubLiteBaseURL
@@ -4937,7 +4957,7 @@ func TestUpdateManagerNamePersistsToRootState(t *testing.T) {
 func TestCreateReplaceManagerIgnoresRequestedImageAndUsesDefault(t *testing.T) {
 	t.Skip("manager is Codex-only; sandbox manager image replacement is obsolete")
 	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
+	setTestHome(t, homeDir)
 
 	var gotImages []string
 	SetTestHooks(
@@ -4998,7 +5018,7 @@ func TestCreateReplaceManagerIgnoresRequestedImageAndUsesDefault(t *testing.T) {
 func TestCreateReplaceManagerPreservesRenamedManager(t *testing.T) {
 	t.Skip("manager is Codex-only; sandbox manager replacement is obsolete")
 	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
+	setTestHome(t, homeDir)
 
 	var gotNames []string
 	SetTestHooks(
@@ -5059,7 +5079,7 @@ func TestCreateReplaceManagerPreservesRenamedManager(t *testing.T) {
 func TestCreateReplaceManagerClearsEnvRestartRequired(t *testing.T) {
 	t.Skip("manager is Codex-only; sandbox manager replacement is obsolete")
 	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
+	setTestHome(t, homeDir)
 
 	SetTestHooks(
 		func(_ *Controller, _ string) (sandbox.Runtime, error) { return &fakeRuntime{}, nil },
@@ -5134,7 +5154,7 @@ func TestCreateReplaceManagerClearsEnvRestartRequired(t *testing.T) {
 func TestCreateReplaceManagerReprovisionsWorkspaceAfterHomeRemoval(t *testing.T) {
 	t.Skip("manager is Codex-only; sandbox manager workspace reprovisioning is obsolete")
 	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
+	setTestHome(t, homeDir)
 
 	rt := sandboxtest.NewRuntime()
 	createCalls := 0
@@ -5214,7 +5234,7 @@ func TestCreateReplaceManagerReprovisionsWorkspaceAfterHomeRemoval(t *testing.T)
 func TestCreateReplaceManagerWithoutRequestedImageUsesManagerDefault(t *testing.T) {
 	t.Skip("manager is Codex-only; sandbox manager default image replacement is obsolete")
 	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
+	setTestHome(t, homeDir)
 
 	var gotImages []string
 	SetTestHooks(
@@ -5272,7 +5292,7 @@ func TestCreateReplaceManagerWithoutRequestedImageUsesManagerDefault(t *testing.
 func TestCreateReplaceManagerSwitchesRuntimeKindRequiresImage(t *testing.T) {
 	t.Skip("manager is Codex-only; sandbox manager runtime switching is obsolete")
 	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
+	setTestHome(t, homeDir)
 
 	var gotImages []string
 	SetTestHooks(
@@ -5336,7 +5356,7 @@ func TestCreateReplaceManagerSwitchesRuntimeKindRequiresImage(t *testing.T) {
 func TestCreateReplaceManagerSwitchesRuntimeKindUsesEmbeddedRuntimeImage(t *testing.T) {
 	t.Skip("manager is Codex-only; sandbox manager runtime switching is obsolete")
 	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
+	setTestHome(t, homeDir)
 
 	var gotImages []string
 	SetTestHooks(
@@ -5431,7 +5451,7 @@ func TestCreateReplaceManagerSwitchesRuntimeKindUsesEmbeddedRuntimeImage(t *test
 func TestCreateReplaceManagerWithStaleSubmittedImageUsesLatestDefaultTemplate(t *testing.T) {
 	t.Skip("manager is Codex-only; sandbox manager image upgrade is obsolete")
 	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
+	setTestHome(t, homeDir)
 
 	hubSvc := mustNewLocalTemplateHubServiceWithoutWorkspace(t, "codex-manager", hub.Template{
 		ID:          "codex-manager",
@@ -5560,7 +5580,7 @@ func TestDeleteAllowsManagerAgent(t *testing.T) {
 	defer ResetTestHooks()
 
 	dir := t.TempDir()
-	t.Setenv("HOME", dir)
+	setTestHome(t, dir)
 	statePath := filepath.Join(dir, "agents.json")
 	svc, err := NewController(testModelConfig(), config.ServerConfig{}, "manager-image:test", statePath)
 	if err != nil {
@@ -6064,7 +6084,7 @@ func TestDeleteRemovesAgentHomeDirectory(t *testing.T) {
 	defer ResetTestHooks()
 
 	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
+	setTestHome(t, homeDir)
 
 	svc, err := NewController(testModelConfig(), config.ServerConfig{}, "manager-image:test", "")
 	if err != nil {
@@ -6116,7 +6136,7 @@ func TestDeleteReturnsAgentHomeRemovalError(t *testing.T) {
 	}()
 
 	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
+	setTestHome(t, homeDir)
 
 	svc, err := NewController(testModelConfig(), config.ServerConfig{}, "manager-image:test", "")
 	if err != nil {
@@ -6168,7 +6188,7 @@ func TestDeleteRetriesAgentHomeRemovalWhenDirectoryIsNotEmpty(t *testing.T) {
 	defer ResetTestHooks()
 
 	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
+	setTestHome(t, homeDir)
 	svc, err := NewController(testModelConfig(), config.ServerConfig{}, "manager-image:test", "")
 	if err != nil {
 		t.Fatalf("NewService() error = %v", err)
@@ -6443,7 +6463,7 @@ func TestStartSkipsStartBoxWhenAlreadyRunning(t *testing.T) {
 
 func TestCreateWorkerFromTemplateAppliesDefaultsAndOverlaysWorkspace(t *testing.T) {
 	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
+	setTestHome(t, homeDir)
 	t.Cleanup(TestOnlySetSandboxProvider(sandboxtest.NewProvider()))
 
 	hubSvc := mustNewLocalTemplateHubService(t, "frontend-worker", hub.Template{
@@ -6511,7 +6531,7 @@ func TestCreateWorkerFromTemplateAppliesDefaultsAndOverlaysWorkspace(t *testing.
 }
 
 func TestCreateWorkerFromBuiltinDSHTemplateOverlaysDefaultWorkspace(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	hubSvc, err := hub.NewService(config.HubConfig{}, hub.DefaultStoreFactory)
 	if err != nil {
 		t.Fatalf("hub.NewService() error = %v", err)
@@ -6726,7 +6746,7 @@ func TestApplyTemplateEnvDefaults(t *testing.T) {
 }
 
 func TestCreateFromTemplateUsesRequestHubService(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	t.Cleanup(TestOnlySetSandboxProvider(sandboxtest.NewProvider()))
 
 	requestHub := mustNewLocalTemplateHubService(t, "request-worker", hub.Template{
@@ -6769,7 +6789,7 @@ func TestCreateFromTemplateUsesRequestHubService(t *testing.T) {
 
 func TestCreateWorkerUsesConfiguredDefaultTemplate(t *testing.T) {
 	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
+	setTestHome(t, homeDir)
 	t.Cleanup(TestOnlySetSandboxProvider(sandboxtest.NewProvider()))
 
 	hubSvc := mustNewLocalTemplateHubService(t, "frontend-worker", hub.Template{
@@ -6975,7 +6995,7 @@ func TestAgentIgnoresLocalTemplatePublishedFromManagerForManagerUpgrade(t *testi
 
 func TestAgentIgnoresNewerLocalImageCandidateForUpgradeRequired(t *testing.T) {
 	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
+	setTestHome(t, homeDir)
 	provider := sandboxtest.NewProvider()
 	provider.Images = []string{
 		"opencsg-registry.cn-beijing.cr.aliyuncs.com/opencsghq/codex-manager:0.2.0",
@@ -7038,7 +7058,7 @@ func TestAgentIgnoresNewerLocalImageCandidateForUpgradeRequired(t *testing.T) {
 
 func TestAgentDevImageDoesNotRequireUpgrade(t *testing.T) {
 	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
+	setTestHome(t, homeDir)
 	provider := sandboxtest.NewProvider()
 	provider.Images = []string{
 		"opencsg-registry.cn-beijing.cr.aliyuncs.com/opencsghq/codex-manager:0.2.0",
@@ -7103,7 +7123,7 @@ func TestAgentDevImageDoesNotRequireUpgrade(t *testing.T) {
 func TestRecreateRefreshesBuiltInSkillsAndPreservesUserSkills(t *testing.T) {
 	t.Skip("manager is Codex-only; sandbox manager built-in skill refresh is obsolete")
 	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
+	setTestHome(t, homeDir)
 	t.Cleanup(TestOnlySetSandboxProvider(sandboxtest.NewProvider()))
 
 	svc, err := NewController(
@@ -7378,7 +7398,7 @@ func TestCreateRejectsDefaultManagerTemplateRoleMismatch(t *testing.T) {
 
 func TestHubPublishSpecUsesAgentWorkspaceSnapshot(t *testing.T) {
 	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
+	setTestHome(t, homeDir)
 	t.Cleanup(TestOnlySetSandboxProvider(sandboxtest.NewProvider()))
 
 	svc, err := NewController(testModelConfig(), config.ServerConfig{}, "manager-image:1", "")
@@ -7433,7 +7453,7 @@ func TestHubPublishSpecUsesAgentWorkspaceSnapshot(t *testing.T) {
 
 func TestHubPublishSpecUsesCodexHomeAssets(t *testing.T) {
 	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
+	setTestHome(t, homeDir)
 	svc, err := NewController(testModelConfig(), config.ServerConfig{}, "manager-image:1", "")
 	if err != nil {
 		t.Fatalf("NewService() error = %v", err)
@@ -7496,7 +7516,7 @@ func TestHubPublishSpecUsesCodexHomeAssets(t *testing.T) {
 
 func TestHubPublishSpecIncludesCodexMemoryWhenEnabled(t *testing.T) {
 	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
+	setTestHome(t, homeDir)
 	svc, err := NewController(testModelConfig(), config.ServerConfig{}, "manager-image:1", "")
 	if err != nil {
 		t.Fatalf("NewService() error = %v", err)
@@ -7595,7 +7615,7 @@ func TestTemplateWorkspaceCleanupRemovesMaterializedLocalWorkspace(t *testing.T)
 }
 
 func TestStartConfiguredAgentsRestoresRunningCodexWorker(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	startCalls := 0
 	rt := fakeAgentRuntime{
 		kind: RuntimeKindCodex,
@@ -7649,7 +7669,7 @@ func TestStartConfiguredAgentsRestoresRunningCodexWorker(t *testing.T) {
 }
 
 func TestStartConfiguredAgentsRestoresHealthyWorkerWhileAnotherStarts(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	slowStarted := make(chan struct{})
 	releaseSlow := make(chan struct{})
 	fastStarted := make(chan struct{})
@@ -7716,7 +7736,7 @@ func TestStartConfiguredAgentsRestoresHealthyWorkerWhileAnotherStarts(t *testing
 }
 
 func TestStartConfiguredAgentsRestoresDesiredRunningDSHWorker(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	startCalls := 0
 	rt := fakeAgentRuntime{
 		kind: RuntimeKindDSH,
@@ -7832,7 +7852,7 @@ func TestConfiguredAgentStartupStatusMarksOnlyRestoreCandidates(t *testing.T) {
 }
 
 func TestStartConfiguredAgentsLeavesStoppedCodexWorkerStopped(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	startCalls := 0
 	rt := fakeAgentRuntime{
 		kind: RuntimeKindCodex,
@@ -7883,7 +7903,7 @@ func TestStartConfiguredAgentsLeavesStoppedCodexWorkerStopped(t *testing.T) {
 }
 
 func TestStartConfiguredAgentsLeavesDesiredStoppedDSHWorkerStopped(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	startCalls := 0
 	rt := fakeAgentRuntime{
 		kind: RuntimeKindDSH,
@@ -8044,7 +8064,7 @@ func TestCreateUsesRequestedImageOrManagerFallback(t *testing.T) {
 
 func TestEnsureBootstrapStateForceRecreatePrefersStoredManagerBoxID(t *testing.T) {
 	t.Skip("manager is Codex-only; sandbox manager box cleanup is obsolete")
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 
 	SetTestHooks(
 		func(_ *Controller, _ string) (sandbox.Runtime, error) { return &fakeRuntime{}, nil },
@@ -8114,7 +8134,7 @@ func TestEnsureBootstrapStateForceRecreatePrefersStoredManagerBoxID(t *testing.T
 
 func TestEnsureBootstrapStateClosesManagerBoxHandleAfterCreate(t *testing.T) {
 	t.Skip("manager is Codex-only; sandbox manager box handles are obsolete")
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 
 	rt := &fakeRuntime{}
 	SetTestHooks(
@@ -8171,7 +8191,7 @@ func TestEnsureBootstrapStateClosesManagerBoxHandleAfterCreate(t *testing.T) {
 
 func TestEnsureBootstrapStateReusesStoredManagerBoxIDWithoutForce(t *testing.T) {
 	t.Skip("manager is Codex-only; sandbox manager box reuse is obsolete")
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 
 	SetTestHooks(nil, nil)
 	defer ResetTestHooks()
@@ -8233,7 +8253,7 @@ func TestEnsureBootstrapStateReusesStoredManagerBoxIDWithoutForce(t *testing.T) 
 
 func TestEnsureBootstrapManagerUsesStoredManagerProfileWhenDefaultModelIsInvalid(t *testing.T) {
 	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
+	setTestHome(t, homeDir)
 
 	statePath := filepath.Join(t.TempDir(), "agents.json")
 	data, err := json.Marshal(persistedState{
@@ -8315,7 +8335,7 @@ func TestEnsureBootstrapManagerUsesStoredManagerProfileWhenDefaultModelIsInvalid
 
 func TestBoxRuntimeHomeUsesPerAgentDirectory(t *testing.T) {
 	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
+	setTestHome(t, homeDir)
 
 	svc, err := NewController(config.ModelConfig{}, config.ServerConfig{}, "manager-image:test", "")
 	if err != nil {
@@ -8335,7 +8355,7 @@ func TestBoxRuntimeHomeUsesPerAgentDirectory(t *testing.T) {
 
 func TestBoxRuntimeHomeUsesServiceStateRoot(t *testing.T) {
 	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
+	setTestHome(t, homeDir)
 	stateRoot := t.TempDir()
 	statePath := filepath.Join(stateRoot, "agents.json")
 
@@ -8357,7 +8377,7 @@ func TestBoxRuntimeHomeUsesServiceStateRoot(t *testing.T) {
 
 func TestLookupBootstrapManagerUsesPerAgentHome(t *testing.T) {
 	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
+	setTestHome(t, homeDir)
 	var gotHome string
 	var removed []string
 	testForceRemoveBoxHook = func(_ *Controller, _ context.Context, _ sandbox.Runtime, idOrName string) error {
@@ -8413,7 +8433,7 @@ func TestLookupBootstrapManagerUsesPerAgentHome(t *testing.T) {
 
 func TestLookupBootstrapManagerRemovesOrphanManagerWhenNoRecord(t *testing.T) {
 	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
+	setTestHome(t, homeDir)
 
 	var removed []string
 	testEnsureRuntimeAtHomeHook = func(_ *Controller, homeDir string) (sandbox.Runtime, error) {
@@ -8458,7 +8478,7 @@ func TestLookupBootstrapManagerRemovesOrphanManagerWhenNoRecord(t *testing.T) {
 
 func TestLookupBootstrapManagerUsesStoredIDWhenConfigured(t *testing.T) {
 	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
+	setTestHome(t, homeDir)
 
 	var lookedUp []string
 	testEnsureRuntimeAtHomeHook = func(_ *Controller, homeDir string) (sandbox.Runtime, error) {
@@ -8508,7 +8528,7 @@ func TestLookupBootstrapManagerUsesStoredIDWhenConfigured(t *testing.T) {
 
 func TestLookupBootstrapManagerUsesManagerNameWhenNoStoredID(t *testing.T) {
 	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
+	setTestHome(t, homeDir)
 	t.Setenv("CSGCLAW_NAME", "tenant-a")
 
 	var lookedUp []string
@@ -8555,7 +8575,7 @@ func TestLookupBootstrapManagerUsesManagerNameWhenNoStoredID(t *testing.T) {
 
 func TestEnsureAgentProjectsRootUsesHomeProjectsDir(t *testing.T) {
 	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
+	setTestHome(t, homeDir)
 
 	got, err := ensureAgentProjectsRoot()
 	if err != nil {
@@ -8968,7 +8988,7 @@ func TestResolveManagerBaseURLPrefersAdvertiseBaseURL(t *testing.T) {
 }
 
 func TestPlatformTemplateCreationDefersModelCheck(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	for _, tc := range []struct {
 		provider, template string
 		skip               bool
@@ -9002,7 +9022,7 @@ func TestPlatformTemplateCreationDefersModelCheck(t *testing.T) {
 }
 
 func TestCreateAndRefreshPlatformTemplateWorkerWithUnavailableModel(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	hubSvc := mustNewLocalTemplateHubService(t, "codex-worker", hub.Template{ID: "codex-worker", Name: "codex-worker", Role: hub.TemplateRoleWorker, RuntimeKind: RuntimeNameCodex})
 	modelUnavailable := errors.New("model unavailable")
 	calls := 0
@@ -9062,7 +9082,7 @@ func testBuiltinLayout(agentID, runtimeKind string) (agentruntime.Layout, error)
 }
 
 func TestCreateHostWorkerFromInstructionsOnlyTemplate(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	source := t.TempDir()
 	if err := os.WriteFile(filepath.Join(source, "AGENTS.md"), []byte("# Retained template instructions\n"), 0600); err != nil {
 		t.Fatal(err)
