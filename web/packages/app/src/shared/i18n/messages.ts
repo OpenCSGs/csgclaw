@@ -3,6 +3,10 @@ export const messages = {
   zh: {
     driveWorkspaceSource: "工作区来源",
     driveLocalDirectory: "本地目录",
+    driveAddress: "Drive IAM 地址",
+    driveUsername: "Drive 用户名",
+    driveUsernameHint: "填写当前登录的 OpenCSG 用户名。",
+    driveLoadRoots: "读取存储桶",
     driveRoot: "存储桶和共享目录",
     driveChooseRoot: "选择存储桶或共享目录",
     drivePrefix: "桶内目录",
@@ -3665,7 +3669,8 @@ export const messages = {
     errors: {
       drive_login_required: "请先登录 OpenCSG。",
       drive_login_site_mismatch: "当前登录站点与 Drive 配置的站点不同。",
-      drive_account_changed: "请重新选择当前账号的存储桶和目录。",
+      drive_account_changed: "Drive 用户名必须与当前登录的 OpenCSG 账号一致。",
+      drive_invalid_address: "请输入完整的 HTTP 或 HTTPS 服务地址。",
       drive_iam_unavailable: "无法连接 Drive IAM，请检查网络或服务地址。",
       drive_mount_parent_unavailable: "无法创建或访问挂载点的上级目录。请检查路径和写入权限。",
       drive_directory_denied: "当前账号没有这个目录的写入权限。",
@@ -3868,6 +3873,10 @@ export const messages = {
   en: {
     driveWorkspaceSource: "Workspace source",
     driveLocalDirectory: "Local directory",
+    driveAddress: "Drive IAM address",
+    driveUsername: "Drive username",
+    driveUsernameHint: "Enter your signed-in OpenCSG username.",
+    driveLoadRoots: "Load buckets",
     driveRoot: "Bucket or shared directory",
     driveChooseRoot: "Choose a bucket or share",
     drivePrefix: "Directory in bucket",
@@ -7688,7 +7697,8 @@ export const messages = {
     errors: {
       drive_login_required: "Sign in to OpenCSG first.",
       drive_login_site_mismatch: "The login site does not match the configured Drive site.",
-      drive_account_changed: "Select a bucket and directory for the current account.",
+      drive_account_changed: "The Drive username must match your signed-in OpenCSG account.",
+      drive_invalid_address: "Enter a complete HTTP or HTTPS service address.",
       drive_iam_unavailable: "Cannot reach Drive IAM. Check the network and service address.",
       drive_mount_parent_unavailable:
         "Cannot create or access the parent directory of the mount point. Check the path and write permissions.",

@@ -3,6 +3,7 @@ package driveworkspace
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -41,7 +42,7 @@ func TestDirectoriesUseCurrentLogin(t *testing.T) {
 	}))
 	defer iam.Close()
 	t.Setenv("CSGCLAW_DRIVE_IAM_URL", iam.URL)
-	listing, err := Browse(t.Context(), Directory{})
+	listing, err := Browse(t.Context(), BrowseRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +50,7 @@ func TestDirectoriesUseCurrentLogin(t *testing.T) {
 	if strings.Contains(string(raw), "test-secret") || strings.Contains(string(raw), "test-key") || len(listing.Roots) != 2 || listing.Roots[0].Bucket != "personal-bucket" || listing.Roots[1] != (Directory{"other", "work"}) {
 		t.Fatal("invalid public listing")
 	}
-	a, err := load(t.Context(), "alice")
+	a, err := load(t.Context(), Connection{User: "alice", Address: iam.URL})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,13 +78,14 @@ func TestMountOptions(t *testing.T) {
 }
 
 func TestPrepareMountParent(t *testing.T) {
+	login(t, "alice")
 	root := t.TempDir()
 	options := map[string]any{Option: map[string]any{"user_id": "alice", "bucket": "alice", "prefix": ""}}
 	point := filepath.Join(root, "missing", "nested", "workspace")
 	options["local_workspace_dir"] = point
 	var m Manager
 	for range 2 {
-		if err := m.PrepareParent(options); err != nil {
+		if err := m.PrepareParent(t.Context(), options); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -128,5 +130,55 @@ func TestMountNeverHidesFiles(t *testing.T) {
 	var m Manager
 	if err := m.Ensure(context.Background(), "local-agent", map[string]any{"local_workspace_dir": point}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestDriveAccountValidationPrecedesLookup(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("unexpected IAM request")
+	}))
+	defer server.Close()
+	req := BrowseRequest{Connection: Connection{Address: server.URL, User: "alice"}}
+	if _, err := Browse(t.Context(), req); !errors.Is(err, ErrLoginRequired) {
+		t.Fatal(err)
+	}
+	login(t, "other")
+	if _, err := Browse(t.Context(), req); !errors.Is(err, ErrAccountChanged) {
+		t.Fatal(err)
+	}
+	parent := filepath.Join(home, "new")
+	opts := map[string]any{"local_workspace_dir": filepath.Join(parent, "workspace"), Option: map[string]any{"user_id": "alice", "address": server.URL, "bucket": "alice", "prefix": ""}}
+	var m Manager
+	if err := m.PrepareParent(t.Context(), opts); !errors.Is(err, ErrAccountChanged) {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(parent); !os.IsNotExist(err) {
+		t.Fatal("created unauthorized workspace parent")
+	}
+}
+
+func TestDriveAddresses(t *testing.T) {
+	t.Setenv("CSGCLAW_DRIVE_IAM_URL", "https://iam.example.test:82")
+	t.Setenv("CSGCLAW_DRIVE_S3_URL", "https://storage.example.test:8181")
+	for _, tc := range []struct{ input, iam, s3 string }{
+		{"https://iam.example.test:82/opencsg/v1/getinfo", "https://iam.example.test:82", "https://storage.example.test:8181"},
+		{"http://[::1]:8282/", "http://[::1]:8282", "http://[::1]:8181"},
+	} {
+		got, err := iamAddress(tc.input)
+		if err != nil || got != tc.iam {
+			t.Fatalf("IAM = %q, %v", got, err)
+		}
+		got, err = s3Address(got)
+		if err != nil || got != tc.s3 {
+			t.Fatalf("S3 = %q, %v", got, err)
+		}
+	}
+	for _, raw := range []string{"", "file:///tmp", "https://user:pass@host", "https://host/?secret=123", "https://host/#fragment", "https://host/../other"} {
+		if _, err := iamAddress(raw); !errors.Is(err, ErrInvalidAddress) {
+			t.Errorf("accepted invalid address: %v", err)
+		}
 	}
 }

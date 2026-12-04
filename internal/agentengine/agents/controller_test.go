@@ -19,6 +19,7 @@ import (
 	"csgclaw/internal/agentengine/contract"
 	"csgclaw/internal/apitypes"
 	"csgclaw/internal/assets"
+	"csgclaw/internal/auth"
 	"csgclaw/internal/channel/feishu"
 	"csgclaw/internal/config"
 	"csgclaw/internal/driveworkspace"
@@ -1811,6 +1812,16 @@ func TestUpdateRuntimeOptionsSyncsCodexWorkspaceAgentsFile(t *testing.T) {
 func TestWorkerPreparesDriveMountParentBeforeSaving(t *testing.T) {
 	svc, err := NewController(testModelConfig(), config.ServerConfig{}, "", "", WithRuntime(fakeAgentRuntime{kind: RuntimeKindCodex}))
 	if err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	store, err := auth.DefaultStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Save(auth.Record{Tokens: auth.Tokens{AccessToken: "test-session"}, Account: auth.Account{UserID: "alice", BaseURL: auth.StageCSGHubBaseURL, UserUUID: "test-id"}}); err != nil {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()

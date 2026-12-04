@@ -24,9 +24,12 @@ var ErrMountParent = errors.New("cannot prepare the parent directory of the Driv
 
 // PrepareParent makes the local parent directories needed for a Drive workspace.
 // The mount point itself is prepared by the platform when the worker mounts Drive.
-func (m *Manager) PrepareParent(options map[string]any) error {
+func (m *Manager) PrepareParent(ctx context.Context, options map[string]any) error {
 	selection, err := Parse(options)
 	if err != nil || selection.User == "" {
+		return err
+	}
+	if err := selection.authorize(ctx); err != nil {
 		return err
 	}
 	m.mu.Lock()
@@ -102,12 +105,8 @@ func (m *Manager) Ensure(ctx context.Context, id string, options map[string]any)
 	if selection.User == "" {
 		return m.release(ctx, id)
 	}
-	user, err := currentUser(ctx)
-	if err != nil {
+	if err := selection.authorize(ctx); err != nil {
 		return err
-	}
-	if selection.User != user {
-		return errors.New("drive_account_changed")
 	}
 	selection.Point, err = m.prepareMountParent(selection.Point)
 	if err != nil {
@@ -115,7 +114,7 @@ func (m *Manager) Ensure(ctx context.Context, id string, options map[string]any)
 	}
 	var existing *mount
 	for owner, p := range m.agents {
-		if samePath(p.Point, selection.Point) && p.Directory == selection.Directory && p.User == user {
+		if samePath(p.Point, selection.Point) && p.Directory == selection.Directory && p.Connection == selection.Connection {
 			existing = p
 			continue
 		}
@@ -132,7 +131,7 @@ func (m *Manager) Ensure(ctx context.Context, id string, options map[string]any)
 			return err
 		}
 	}
-	a, err := load(ctx, user)
+	a, err := load(ctx, selection.Connection)
 	if err != nil {
 		return err
 	}
@@ -290,7 +289,7 @@ func start(ctx context.Context, s Selection, a account) (*mount, error) {
 	if err != nil {
 		return nil, err
 	}
-	digest := sha256.Sum256([]byte(strings.Join([]string{a.s3, s.User, s.remote(), s.Point}, "\x00")))
+	digest := sha256.Sum256([]byte(strings.Join([]string{s.Address, a.s3, s.User, s.remote(), s.Point}, "\x00")))
 	cache = filepath.Join(cache, "csgclaw", "drive", fmt.Sprintf("%x", digest[:16]))
 	if within(s.Point, cache) || within(cache, s.Point) {
 		return nil, errors.New("mount directory overlaps the rclone cache")

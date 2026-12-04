@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Button, Field, Select, TextInput } from "@/components/ui";
 import {
+  getDriveDefaults,
   listDriveDirectories,
   type DriveWorkspace,
   type DriveDirectory,
@@ -16,6 +17,7 @@ type Props = {
   point: string;
   locale: LocaleCode;
   canPick: boolean;
+  authenticated: boolean;
   onChange: (selection: DriveWorkspace, point: string) => void;
 };
 
@@ -23,17 +25,37 @@ function directoryKey(d: DriveDirectory) {
   return d.bucket + "/" + d.prefix;
 }
 
-export function DriveWorkspaceFields({ value, point, locale, canPick, onChange }: Props) {
+export function DriveWorkspaceFields({ value, point, locale, canPick, authenticated, onChange }: Props) {
   const t = createTranslator(locale);
   const [listing, setListing] = useState<DriveListing>();
   const [error, setError] = useState<unknown>();
   const [load, setLoad] = useState(0);
   const [browse, setBrowse] = useState<DriveDirectory>();
+  const [defaultAddress, setDefaultAddress] = useState("");
+  const [defaultsError, setDefaultsError] = useState<unknown>();
+  const [defaultsRetry, setDefaultsRetry] = useState(0);
+  const address = value.address ?? defaultAddress;
+  const username = value.user_id.trim();
+  const hasBucket = Boolean(value.bucket);
   useEffect(() => {
     const controller = new AbortController();
+    setDefaultsError(undefined);
+    getDriveDefaults(controller.signal).then(
+      (data) => {
+        if (!controller.signal.aborted) setDefaultAddress(data.address);
+      },
+      (err) => {
+        if (!controller.signal.aborted) setDefaultsError(err);
+      },
+    );
+    return () => controller.abort();
+  }, [defaultsRetry]);
+  useEffect(() => {
     setListing(undefined);
     setError(undefined);
-    listDriveDirectories(browse, controller.signal)
+    if (!authenticated || !address || !username || (!browse && !hasBucket)) return;
+    const controller = new AbortController();
+    listDriveDirectories({ address, user_id: username, ...(browse ?? { bucket: "", prefix: "" }) }, controller.signal)
       .then((data) => {
         if (!controller.signal.aborted) setListing(data);
       })
@@ -41,7 +63,13 @@ export function DriveWorkspaceFields({ value, point, locale, canPick, onChange }
         if (!controller.signal.aborted) setError(err);
       });
     return () => controller.abort();
-  }, [browse, load]);
+  }, [address, authenticated, username, browse, hasBucket, load]);
+  const editConnection = (nextAddress: string, nextUser: string) => {
+    setBrowse(undefined);
+    setListing(undefined);
+    setError(undefined);
+    onChange({ address: nextAddress, user_id: nextUser, bucket: "", prefix: "" }, point);
+  };
   const roots = listing?.roots ?? [];
   const root = roots
     .filter(
@@ -53,17 +81,46 @@ export function DriveWorkspaceFields({ value, point, locale, canPick, onChange }
     .sort((a, b) => b.prefix.length - a.prefix.length)[0];
   const choose = (d: DriveDirectory) => {
     if (!listing) return;
-    onChange({ ...d, user_id: listing.user_id }, point);
+    onChange({ ...d, address, user_id: username }, point);
     setBrowse(d);
   };
   return (
     <>
+      <Field label={t("driveAddress")}>
+        <TextInput
+          required
+          aria-label={t("driveAddress")}
+          value={address}
+          onChange={(e) => editConnection(e.currentTarget.value, value.user_id)}
+        />
+      </Field>
+      <Field
+        label={t("driveUsername")}
+        hint={authenticated ? t("driveUsernameHint") : t("errors.drive_login_required")}
+      >
+        <div className={styles["runtime-option-input-row"]}>
+          <TextInput
+            required
+            aria-label={t("driveUsername")}
+            disabled={!authenticated}
+            value={value.user_id}
+            onChange={(e) => editConnection(address, e.currentTarget.value)}
+          />
+          <Button
+            variant="secondaryGray"
+            disabled={!authenticated || !address.trim() || !username}
+            onClick={() => setBrowse({ bucket: "", prefix: "" })}
+          >
+            {t("driveLoadRoots")}
+          </Button>
+        </div>
+      </Field>
       <Field label={t("driveRoot")}>
         <Select
           aria-label={t("driveRoot")}
           value={root ? directoryKey(root) : ""}
           placeholder={t("driveChooseRoot")}
-          disabled={!listing}
+          disabled={!authenticated || !listing}
           options={roots.map((d) => ({ value: directoryKey(d), label: directoryKey(d) }))}
           onValueChange={(key) => {
             const dir = roots.find((d) => directoryKey(d) === key);
@@ -81,7 +138,7 @@ export function DriveWorkspaceFields({ value, point, locale, canPick, onChange }
             />
             <Button
               variant="secondaryGray"
-              disabled={!listing}
+              disabled={!authenticated || !listing}
               onClick={() => setBrowse({ bucket: value.bucket, prefix: value.prefix })}
             >
               {t("driveBrowse")}
@@ -109,14 +166,16 @@ export function DriveWorkspaceFields({ value, point, locale, canPick, onChange }
             />
           </Field>
         )}
-      {!listing && !error && <span role="status">{t("driveLoading")}</span>}
-      {error != null && (
+      {authenticated && (browse || hasBucket) && address && username && !listing && !error && (
+        <span role="status">{t("driveLoading")}</span>
+      )}
+      {(error != null || defaultsError != null) && (
         <div role="alert">
-          {localizeAPIError(error, t)}{" "}
+          {localizeAPIError(error ?? defaultsError, t)}{" "}
           <Button
             variant="secondaryGray"
             onClick={() => {
-              setBrowse(undefined);
+              if (defaultsError) setDefaultsRetry((n) => n + 1);
               setLoad((n) => n + 1);
             }}
           >
