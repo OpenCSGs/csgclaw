@@ -41,8 +41,14 @@ func TestCompleteDescriptionOmitsCompletionTokenCapAcrossProtocols(t *testing.T)
 					_, _ = w.Write([]byte(`{"id":"resp-1","object":"response","status":"completed","model":"test-model","output":[{"id":"msg-1","type":"message","role":"assistant","content":[{"type":"output_text","text":"I help organize research notes.","annotations":[]}]}]}`))
 				case modelpreset.AnthropicMessages:
 					maxTokens, _ := body["max_tokens"].(float64)
-					if maxTokens <= 0 {
-						t.Errorf("expected positive max_tokens for Anthropic Messages, got %v", body["max_tokens"])
+					if maxTokens <= 0 || maxTokens > 8192 {
+						t.Errorf("max_tokens = %v, want within (0, 8192]", body["max_tokens"])
+						w.WriteHeader(http.StatusBadRequest)
+						_, _ = w.Write([]byte(`{"type":"error","error":{"type":"invalid_request_error","message":"max_tokens exceeds ceiling"}}`))
+						return
+					}
+					if int(maxTokens) != anthropicDescriptionMaxTokens {
+						t.Errorf("max_tokens = %v, want %d", body["max_tokens"], anthropicDescriptionMaxTokens)
 					}
 					w.Header().Set("Content-Type", "text/event-stream")
 					fmt.Fprint(w, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg-1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-test\",\"content\":[],\"stop_reason\":null,\"usage\":{\"input_tokens\":10,\"output_tokens\":0}}}\n\n")

@@ -7,8 +7,11 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"csgclaw/internal/modelpreset"
 	"csgclaw/internal/modelprovider"
 )
+
+const anthropicDescriptionMaxTokens = 4096
 
 // CompleteDescription uses the selected Agent model without a runtime session or tools.
 func (s *Service) CompleteDescription(ctx context.Context, agentID, prompt string, source json.RawMessage) (string, error) {
@@ -19,13 +22,20 @@ func (s *Service) CompleteDescription(ctx context.Context, agentID, prompt strin
 	profile.RequestOptions = nil
 	profile.ReasoningEffort = ""
 	profile.EnableFastMode = false
-	payload, err := json.Marshal(map[string]any{
+	request := map[string]any{
 		"messages": []map[string]string{
 			{"role": "system", "content": prompt},
 			{"role": "user", "content": string(source)},
 		},
 		"stream": false,
-	})
+	}
+	if profile.APIProtocol == modelpreset.AnthropicMessages {
+		// Anthropic Messages requires max_tokens; without an explicit budget the
+		// translator defaults to 32000 for unregistered models, which exceeds
+		// lower ceilings enforced by some Anthropic-compatible endpoints.
+		request["max_completion_tokens"] = anthropicDescriptionMaxTokens
+	}
+	payload, err := json.Marshal(request)
 	if err != nil {
 		return "", err
 	}
