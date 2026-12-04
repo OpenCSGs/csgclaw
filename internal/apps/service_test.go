@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -724,5 +725,65 @@ func TestGlobalResourceNameUniquenessUnderConcurrentWrites(t *testing.T) {
 	defer reopened.Close()
 	if _, err := reopened.Create(ctx, "", CreateRequest{AppID: "gitlab", Name: "Renamed workspace"}); !errors.Is(err, ErrConflict) {
 		t.Fatalf("duplicate name after restart: %v", err)
+	}
+}
+
+func TestRestoreAllConnectsMultipleAgentsConcurrently(t *testing.T) {
+	const agentCount = 4
+	var restoring atomic.Bool
+	var arrived atomic.Int32
+	allArrived := make(chan struct{})
+	var closeOnce sync.Once
+
+	server := mcp.NewServer(&mcp.Implementation{Name: "fixture", Version: "1"}, &mcp.ServerOptions{Logger: quietLogger})
+	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{JSONResponse: true, Logger: quietLogger})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if restoring.Load() && r.Method == http.MethodPost {
+			if arrived.Add(1) >= agentCount {
+				closeOnce.Do(func() { close(allArrived) })
+			}
+			select {
+			case <-allArrived:
+			case <-r.Context().Done():
+				return
+			}
+		}
+		handler.ServeHTTP(w, r)
+	}))
+	defer upstream.Close()
+	defer closeOnce.Do(func() { close(allArrived) })
+
+	statePath := filepath.Join(t.TempDir(), "apps.json")
+	svc, err := NewService(statePath, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range agentCount {
+		agentID := fmt.Sprintf("agent-%d", i)
+		if _, err := svc.Create(context.Background(), agentID, CreateRequest{
+			AppID:   "gitlab",
+			Name:    fmt.Sprintf("GitLab-%d", i),
+			Config:  Config{URL: upstream.URL, AuthMode: "none"},
+			Connect: true,
+		}); err != nil {
+			_ = svc.Close()
+			t.Fatalf("Create(%s) error = %v", agentID, err)
+		}
+	}
+	if err := svc.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	restoring.Store(true)
+	reopened, err := NewService(statePath, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := reopened.RestoreAll(ctx); err != nil {
+		t.Fatalf("RestoreAll() error = %v (arrived=%d/%d)", err, arrived.Load(), agentCount)
 	}
 }

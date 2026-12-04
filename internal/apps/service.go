@@ -731,31 +731,74 @@ func (s *Service) Probe(ctx context.Context, agentID string, in ProbeRequest) (P
 	return *result, nil
 }
 
+const maxConcurrentAppRestores = 8
+
+type restoreTarget struct {
+	agentID        string
+	installationID string
+}
+
+func (s *Service) restoreTargets(ctx context.Context, targets []restoreTarget) error {
+	if len(targets) == 0 {
+		return nil
+	}
+	if len(targets) == 1 {
+		_, err := s.connect(ctx, targets[0].agentID, targets[0].installationID, false)
+		return err
+	}
+	sort.Slice(targets, func(i, j int) bool {
+		if targets[i].agentID != targets[j].agentID {
+			return targets[i].agentID < targets[j].agentID
+		}
+		return targets[i].installationID < targets[j].installationID
+	})
+	workers := min(len(targets), maxConcurrentAppRestores)
+	jobs := make(chan int)
+	errs := make([]error, len(targets))
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for range workers {
+		go func() {
+			defer wg.Done()
+			for idx := range jobs {
+				target := targets[idx]
+				if _, err := s.connect(ctx, target.agentID, target.installationID, false); err != nil {
+					errs[idx] = err
+				}
+			}
+		}()
+	}
+	for i := range targets {
+		jobs <- i
+	}
+	close(jobs)
+	wg.Wait()
+	return errors.Join(errs...)
+}
+
 func (s *Service) Restore(ctx context.Context, agentID string) error {
 	items, _ := s.List(ctx, agentID)
-	var errs []error
+	targets := make([]restoreTarget, 0, len(items))
 	for _, item := range items {
-		if _, err := s.connect(ctx, agentID, item.InstallationID, false); err != nil {
-			errs = append(errs, err)
-		}
+		targets = append(targets, restoreTarget{agentID: agentID, installationID: item.InstallationID})
 	}
-	return errors.Join(errs...)
+	return s.restoreTargets(ctx, targets)
 }
 
 func (s *Service) RestoreAll(ctx context.Context) error {
 	s.mu.Lock()
 	agents := map[string]bool{}
+	targets := make([]restoreTarget, 0, len(s.entries))
 	for _, e := range s.entries {
 		if e.record.AgentID != "" {
 			agents[e.record.AgentID] = true
+			targets = append(targets, restoreTarget{agentID: e.record.AgentID, installationID: e.record.InstallationID})
 		}
 	}
 	s.mu.Unlock()
 	var errs []error
-	for agentID := range agents {
-		if err := s.Restore(ctx, agentID); err != nil {
-			errs = append(errs, err)
-		}
+	if err := s.restoreTargets(ctx, targets); err != nil {
+		errs = append(errs, err)
 	}
 	for _, drain := range []chan chan struct{}{s.scionDrain, s.cliDrain} {
 		done := make(chan struct{})
