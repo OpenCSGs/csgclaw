@@ -36,32 +36,11 @@ func (s *Service) RequestStop(room, id string) error {
 // Recover is called once when the host opens its persisted task store. It never
 // replays an uncertain execution. Manager verification is required before retry.
 func (s *Service) Recover() error {
-	rooms, err := s.RecoverState()
+	rooms, err := s.recoverUnfinished()
 	if err != nil {
 		return err
 	}
-	return s.ReplayDeliveries(rooms)
-}
-
-// RecoverState updates unfinished persisted tasks to recovery-required states
-// without replaying IM notifications. Call ReplayDeliveries after HTTP and
-// agent runtimes are ready.
-func (s *Service) RecoverState() ([]string, error) {
-	roomsMap, err := s.recoverUnfinished()
-	if err != nil {
-		return nil, err
-	}
-	rooms := make([]string, 0, len(roomsMap))
-	for room := range roomsMap {
-		rooms = append(rooms, room)
-	}
-	slices.Sort(rooms)
-	return rooms, nil
-}
-
-// ReplayDeliveries replays pending room task projections for the given rooms.
-func (s *Service) ReplayDeliveries(rooms []string) error {
-	for _, room := range rooms {
+	for room := range rooms {
 		if err := s.RetryDelivery(room); err != nil {
 			return err
 		}

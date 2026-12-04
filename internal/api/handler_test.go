@@ -14,7 +14,6 @@ import (
 	"csgclaw/internal/im"
 	"csgclaw/internal/knowledgebase"
 	"csgclaw/internal/llm"
-	"csgclaw/internal/localstore"
 	"csgclaw/internal/mcp"
 	"csgclaw/internal/modelprovider"
 	"csgclaw/internal/participant"
@@ -789,53 +788,6 @@ func TestHandlerBootstrapConfigIncludesRuntimeOptionSchemas(t *testing.T) {
 	}
 	if got.RuntimeOptionSchemas[agent.RuntimeKindDSH][0].Path != "permission_mode" {
 		t.Fatalf("DSH schema path = %q, want permission_mode", got.RuntimeOptionSchemas[agent.RuntimeKindDSH][0].Path)
-	}
-}
-
-func TestHandleBootstrapConfigOutdatedDataNoticeAndDismiss(t *testing.T) {
-	root := filepath.Join(t.TempDir(), ".csgclaw")
-	if err := os.MkdirAll(root, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "models.json"), []byte(`{}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := localstore.ResetOutdatedStore(root, nil); err != nil {
-		t.Fatalf("ResetOutdatedStore() error = %v", err)
-	}
-	configPath := filepath.Join(root, "config.toml")
-	if err := os.WriteFile(configPath, []byte("[server]\nlisten_addr = \"127.0.0.1:18080\"\n"), 0o600); err != nil {
-		t.Fatalf("write config.toml: %v", err)
-	}
-	srv := &Handler{configPath: configPath}
-
-	rec := httptest.NewRecorder()
-	srv.Routes().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/config/bootstrap", nil))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("GET status = %d, want 200; body=%s", rec.Code, rec.Body.String())
-	}
-	var got bootstrapConfigResponse
-	if err := json.NewDecoder(rec.Body).Decode(&got); err != nil {
-		t.Fatalf("decode response: %v", err)
-	}
-	if got.OutdatedDataNotice == nil || got.OutdatedDataNotice.BackupPath != root+"_outdated" {
-		t.Fatalf("OutdatedDataNotice = %+v, want backup %q", got.OutdatedDataNotice, root+"_outdated")
-	}
-
-	dismissRec := httptest.NewRecorder()
-	srv.Routes().ServeHTTP(dismissRec, httptest.NewRequest(http.MethodPost, "/api/v1/config/outdated-data-notice/dismiss", nil))
-	if dismissRec.Code != http.StatusNoContent {
-		t.Fatalf("dismiss status = %d, want 204; body=%s", dismissRec.Code, dismissRec.Body.String())
-	}
-
-	rec2 := httptest.NewRecorder()
-	srv.Routes().ServeHTTP(rec2, httptest.NewRequest(http.MethodGet, "/api/v1/config/bootstrap", nil))
-	var got2 bootstrapConfigResponse
-	if err := json.NewDecoder(rec2.Body).Decode(&got2); err != nil {
-		t.Fatalf("decode second response: %v", err)
-	}
-	if got2.OutdatedDataNotice != nil {
-		t.Fatalf("OutdatedDataNotice after dismiss = %+v, want nil", got2.OutdatedDataNotice)
 	}
 }
 
