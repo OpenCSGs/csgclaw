@@ -971,7 +971,7 @@ func (p *workspaceSkillsPreservation) Rollback() error {
 			return err
 		}
 		if !sourceExists {
-			return fmt.Errorf("original and preserved workspace skills are both missing")
+			return fmt.Errorf("original and preserved workspace skills are both missing under %s; recovery needs manual intervention", p.tempRoot)
 		}
 		if err := p.Commit(); err != nil && p.phase != workspaceSkillsStateCommitted {
 			return err
