@@ -107,6 +107,61 @@ func TestOpenCSGRetries429WithUnrecognizedCode(t *testing.T) {
 	}
 }
 
+func TestOpenCSGAutoRoutingTooManyTools(t *testing.T) {
+	const upstreamError = `{"error":{"code":"model_not_found","message":"automatic model routing failed: invalid routing input: too many routing tools","param":"","type":"invalid_request_error"}}`
+	for _, tc := range []struct {
+		name     string
+		wantPath string
+		call     func(*Service, agent.AgentProfile) (*UpstreamResponse, error)
+	}{
+		{
+			name:     "chat completions",
+			wantPath: "/v1/chat/completions",
+			call: func(svc *Service, profile agent.AgentProfile) (*UpstreamResponse, error) {
+				return svc.ChatCompletionsStream(WithTaskProfile(t.Context(), profile), "agent", []byte(`{"model":"auto:balanced","messages":[{"role":"user","content":"hi"}],"stream":true}`))
+			},
+		},
+		{
+			name:     "responses",
+			wantPath: "/v1/responses",
+			call: func(svc *Service, profile agent.AgentProfile) (*UpstreamResponse, error) {
+				return svc.Responses(WithTaskProfile(t.Context(), profile), "agent", []byte(`{"model":"auto:balanced","input":"hi","stream":true}`))
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				if r.URL.Path != tc.wantPath {
+					t.Errorf("request path = %s, want %s", r.URL.Path, tc.wantPath)
+				}
+				w.Header().Set("X-Request-ID", "routing-tools-req")
+				w.WriteHeader(http.StatusNotFound)
+				io.WriteString(w, upstreamError)
+			}))
+			defer gateway.Close()
+			profile := openCSGTestProfile(gateway.URL)
+			profile.APIProtocol = ""
+			profile.ModelID = "auto"
+			response, err := tc.call(NewService(config.ModelConfig{}, nil), profile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer response.Body.Close()
+			var result struct {
+				Error struct{ Code, Message string }
+			}
+			if err := json.NewDecoder(response.Body).Decode(&result); err != nil {
+				t.Fatal(err)
+			}
+			if calls.Load() != 1 || response.StatusCode != http.StatusNotFound || result.Error.Code != "auto_routing_too_many_tools" || !bytes.Contains([]byte(result.Error.Message), []byte("Too many tools")) {
+				t.Fatalf("calls = %d, status = %d, error = %+v", calls.Load(), response.StatusCode, result.Error)
+			}
+		})
+	}
+}
+
 func openCSGTestProfile(url string) agent.AgentProfile {
 	return agent.AgentProfile{Provider: agent.ProviderAPI, ModelProviderID: agent.ModelProviderIDOpenCSG, APIProtocol: "responses", BaseURL: url + "/v1", APIKey: "fixture-key", ModelID: "qwen3.8-flash", ProfileComplete: true}
 }

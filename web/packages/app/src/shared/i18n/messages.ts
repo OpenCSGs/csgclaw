@@ -3800,6 +3800,8 @@ export const messages = {
       unsupported_feature: "当前模型不支持这项功能，请调整请求或更换模型。",
       unsupported_encrypted_reasoning_input: "当前模型无法读取这段对话的加密推理历史。请更换兼容的模型后重试。",
       unsupported_web_search_history: "当前模型无法读取这段对话的网页搜索历史。请更换兼容的模型后重试。",
+      auto_routing_too_many_tools:
+        "当前启用的工具数量过多，超出自动路由上限。请停用部分未使用的应用或 MCP 服务，或改选具体模型。",
       unsupported_model: "当前模型不支持这项功能，请调整请求或更换模型。",
       model_task_mismatch: "当前模型的任务类型不适用于智能体对话，请选择文本生成或代码模型。",
       invalid_response_id: "无法继续之前的对话，请新建对话后重试。",
@@ -7838,6 +7840,8 @@ export const messages = {
         "The selected model cannot continue this conversation with its encrypted reasoning history. Choose a compatible model and try again.",
       unsupported_web_search_history:
         "The selected model cannot continue this conversation with its web search history. Choose a compatible model and try again.",
+      auto_routing_too_many_tools:
+        "Too many tools are enabled for automatic model routing. Disable unused Apps or MCP servers, or choose a specific model.",
       unsupported_model:
         "The selected model does not support this feature. Adjust the request or choose another model.",
       model_task_mismatch:

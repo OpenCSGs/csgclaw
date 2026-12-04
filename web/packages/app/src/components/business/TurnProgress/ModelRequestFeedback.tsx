@@ -150,10 +150,12 @@ export function TurnFailure({ progress, t }: { progress: TurnProgress; t: Transl
   const status = progress.model_request;
   const wait = status?.retry_after_seconds;
   const limit = status?.retry_wait_limit_seconds;
-  const incompatibleHistory =
+  const directFeedback =
     status?.state === "failed" &&
-    (status.code === "unsupported_encrypted_reasoning_input" || status.code === "unsupported_web_search_history");
-  if (incompatibleHistory) {
+    (status.code === "unsupported_encrypted_reasoning_input" ||
+      status.code === "unsupported_web_search_history" ||
+      status.code === "auto_routing_too_many_tools");
+  if (directFeedback) {
     const requestId = status.gateway_request_id || status.request_id;
     return (
       <p className={styles.modelRequestFailed} role="status">

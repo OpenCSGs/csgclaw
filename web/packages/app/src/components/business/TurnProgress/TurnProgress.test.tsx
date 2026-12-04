@@ -303,6 +303,7 @@ describe("TurnProgress", () => {
   it.each([
     ["unsupported_encrypted_reasoning_input", "zh", "加密推理历史", "gateway-id", "gateway-id"],
     ["unsupported_web_search_history", "en", "web search history", undefined, "local-id"],
+    ["auto_routing_too_many_tools", "zh", "超出自动路由上限", "gateway-id", "gateway-id"],
   ] as const)(
     "shows %s feedback and its request ID outside the collapsed process",
     (code, locale, message, gatewayId, requestId) => {
