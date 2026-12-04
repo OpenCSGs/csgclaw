@@ -448,7 +448,7 @@ func (s *Controller) applyUpdate(ctx context.Context, id string, req UpdateReque
 					return Agent{}, err
 				}
 			} else if runtimeOptionsUpdated {
-				if err := s.driveMounts.PrepareParent(change.Current.Options); err != nil {
+				if err := s.driveMounts.PrepareParent(ctx, change.Current.Options); err != nil {
 					return Agent{}, err
 				}
 			}
@@ -779,7 +779,7 @@ func (s *Controller) validateRuntimeConfig(ctx context.Context, runtimeKind stri
 	if s == nil {
 		return fmt.Errorf("agent service is required")
 	}
-	if err := s.driveMounts.PrepareParent(current.Options); err != nil {
+	if err := s.driveMounts.PrepareParent(ctx, current.Options); err != nil {
 		return err
 	}
 	if err := s.checkRuntimeAvailability(ctx, runtimeKind); err != nil {

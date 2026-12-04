@@ -8,13 +8,16 @@ import (
 )
 
 func TestDriveDirectoriesUsesBackendIdentity(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	h := new(Handler)
 	for _, c := range []struct {
 		name, origin, body string
 		status             int
 	}{
 		{"foreign origin", "http://example.org", "{}", http.StatusUnauthorized},
-		{"client supplied username", "http://localhost", `{"user_id":"other"}`, http.StatusBadRequest},
+		{"signed out", "http://localhost", `{"user_id":"other"}`, http.StatusUnauthorized},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodPost, "http://localhost/api/v1/local/drive/directories", strings.NewReader(c.body))

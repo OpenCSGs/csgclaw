@@ -53,9 +53,10 @@ func TestWorkspaceMountReadWrite(t *testing.T) {
 		fmt.Fprint(w, `{"user_id":"alice","bucket":"alice","credentials":{"access_key_id":"test-key","secret_access_key":"test-secret"}}`)
 	}))
 	defer iam.Close()
-	t.Setenv("CSGCLAW_DRIVE_IAM_URL", iam.URL)
+	t.Setenv("CSGCLAW_DRIVE_IAM_URL", "http://127.0.0.1:1")
+	connection := Connection{Address: iam.URL, User: "alice"}
 	t.Setenv("CSGCLAW_DRIVE_S3_URL", "http://"+addr)
-	dirs, err := Browse(t.Context(), Directory{"alice", ""})
+	dirs, err := Browse(t.Context(), BrowseRequest{Connection: connection, Directory: Directory{"alice", ""}})
 	if err != nil || len(dirs.Children) != 1 || dirs.Children[0] != "project" {
 		t.Fatalf("browse: %v %v", dirs, err)
 	}
@@ -66,7 +67,7 @@ func TestWorkspaceMountReadWrite(t *testing.T) {
 		}
 	}()
 	point := filepath.Join(t.TempDir(), "missing", "nested", "workspace")
-	opts := map[string]any{"local_workspace_dir": point, Option: map[string]any{"user_id": "alice", "bucket": "alice", "prefix": "project"}}
+	opts := map[string]any{"local_workspace_dir": point, Option: map[string]any{"user_id": "alice", "address": iam.URL, "bucket": "alice", "prefix": "project"}}
 	for _, id := range []string{"agent-a", "agent-b"} {
 		if err = m.Ensure(t.Context(), id, opts); err != nil {
 			t.Fatal(err)
@@ -92,7 +93,7 @@ func TestWorkspaceMountReadWrite(t *testing.T) {
 		}
 	}
 	waitFile(filepath.Join(host, "alice", "project", "from-agent"), "worker")
-	a, err := load(t.Context(), "alice")
+	a, err := load(t.Context(), connection)
 	if err != nil {
 		t.Fatal(err)
 	}

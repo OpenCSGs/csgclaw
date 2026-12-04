@@ -342,7 +342,7 @@ export const AgentDetailPane = forwardRef<AgentDetailPaneHandle, AgentDetailPane
     skillDeleteError = "",
     mcpServers = [],
     knowledgeServers: providedKnowledgeServers,
-    resourceAuthenticated = true,
+    resourceAuthenticated,
     mcpSourceBusyNames = new Set<string>(),
     mcpSourceUnavailableNames = new Set<string>(),
     mcpSourceSyncBusyName = "",
@@ -1268,6 +1268,7 @@ export const AgentDetailPane = forwardRef<AgentDetailPaneHandle, AgentDetailPane
                   )}
                 </IntroductionCard>
                 <AgentRuntimePanel
+                  authenticated={resourceAuthenticated ?? false}
                   draft={draft}
                   directoryPickerAvailable={directoryPickerAvailable}
                   item={item}
@@ -1517,7 +1518,7 @@ export const AgentDetailPane = forwardRef<AgentDetailPaneHandle, AgentDetailPane
           key={`${item.id}:skill`}
           agentID={String(item.id)}
           kind="skill"
-          authenticated={resourceAuthenticated}
+          authenticated={resourceAuthenticated ?? true}
           error={skillAddError}
           onAdd={onAddSkills}
           onClose={() => setAddSkillsDialogOpen(false)}
@@ -1531,7 +1532,7 @@ export const AgentDetailPane = forwardRef<AgentDetailPaneHandle, AgentDetailPane
           key={`${item.id}:knowledge`}
           agentID={String(item.id)}
           kind="knowledge"
-          authenticated={resourceAuthenticated}
+          authenticated={resourceAuthenticated ?? true}
           error={mcpAddError}
           onAdd={onInstallMCPServers}
           onClose={() => setAddKnowledgeDialogOpen(false)}
@@ -1595,7 +1596,7 @@ export const AgentDetailPane = forwardRef<AgentDetailPaneHandle, AgentDetailPane
           key={`${item.id}:mcp`}
           agentID={String(item.id)}
           kind="mcp"
-          authenticated={resourceAuthenticated}
+          authenticated={resourceAuthenticated ?? true}
           error={mcpAddError}
           onAdd={onInstallMCPServers}
           onClose={() => setAddMCPDialogOpen(false)}
@@ -1838,6 +1839,7 @@ export const AgentDetailPane = forwardRef<AgentDetailPaneHandle, AgentDetailPane
 });
 
 type AgentRuntimePanelProps = {
+  authenticated: boolean;
   draft: AgentDraft;
   directoryPickerAvailable: boolean;
   item: AgentLike;
@@ -1849,6 +1851,7 @@ type AgentRuntimePanelProps = {
 };
 
 function AgentRuntimePanel({
+  authenticated,
   draft,
   directoryPickerAvailable,
   item,
@@ -1880,6 +1883,7 @@ function AgentRuntimePanel({
           </Field>
           {!isNotifierDraft && runtimeOptionSchemas.length > 0 ? (
             <RuntimeOptionsFields
+              authenticated={authenticated}
               draft={draft}
               locale={locale}
               schemas={runtimeOptionSchemas}

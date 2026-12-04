@@ -27,6 +27,7 @@ export type RuntimeOptionsFieldsProps = {
   onDraftChange: (draft: AgentDraft) => void;
   embedded?: boolean;
   directoryPickerAvailable?: boolean;
+  authenticated?: boolean;
 };
 
 function directoryPickerLabel(locale: LocaleCode): string {
@@ -48,6 +49,7 @@ export function RuntimeOptionsFields({
   onDraftChange,
   embedded = false,
   directoryPickerAvailable = true,
+  authenticated = false,
 }: RuntimeOptionsFieldsProps) {
   if (!Array.isArray(schemas) || schemas.length === 0) {
     return null;
@@ -185,6 +187,7 @@ export function RuntimeOptionsFields({
             value={drive}
             point={inputValue}
             locale={locale}
+            authenticated={authenticated}
             canPick={showDirectoryPicker}
             onChange={setDrive}
           />
