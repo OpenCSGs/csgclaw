@@ -22,6 +22,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -197,6 +198,9 @@ func (c serveCmd) Run(ctx context.Context, run *command.Context, args []string, 
 	}
 	defer restore()
 
+	if err := resetOutdatedLocalStore(nil); err != nil {
+		return err
+	}
 	if err := migrateLocalStore(ctx, globals.Config, nil); err != nil {
 		return err
 	}
@@ -312,9 +316,25 @@ func (c internalServeCmd) Run(ctx context.Context, run *command.Context, args []
 	if err != nil {
 		return err
 	}
-	defer instanceLock.Release()
+	defer func() {
+		if instanceLock != nil {
+			_ = instanceLock.Release()
+		}
+	}()
 	restoreAuthDetect := applyNoAuthDetectEnv(*noAuthDetect)
 	defer restoreAuthDetect()
+
+	restore, err := configureServeLogger(run.Stderr, *logLevel)
+	if err != nil {
+		return err
+	}
+	defer restore()
+	timer := newStartupTimer()
+	defer timer.stop()
+
+	if err := resetOutdatedLocalStore(timer); err != nil {
+		return err
+	}
 
 	if *pidPath != "" {
 		if err := writePIDFile(*pidPath, os.Getpid()); err != nil {
@@ -337,13 +357,6 @@ func (c internalServeCmd) Run(ctx context.Context, run *command.Context, args []
 	if globals.Endpoint != "" {
 		cfg.Server.AdvertiseBaseURL = strings.TrimRight(globals.Endpoint, "/")
 	}
-	restore, err := configureServeLogger(run.Stderr, *logLevel)
-	if err != nil {
-		return err
-	}
-	defer restore()
-	timer := newStartupTimer()
-	defer timer.stop()
 	serveOpts := serveOptions{OpenBrowser: *browser && !*noBrowser, NoAuthDetect: *noAuthDetect, StartupTimer: timer}
 	closeListener, err := prepareRuntimeListener(&cfg.Server, &serveOpts)
 	if err != nil {
@@ -790,52 +803,89 @@ func startServerWithConfigPath(ctx context.Context, run *command.Context, cfg co
 			upgradeManager.MarkUpgradeFailedWithDetails(errors.New(outcome.Message), outcome.ErrorKind, outcome.LogPath)
 		}
 	}
-	hubSvc, err := newAgentTemplateHubService(cfg.Hub)
-	if err != nil {
-		return err
-	}
 	mcpSvc := mcp.NewService()
-	teamSvc, teamAdapters, err := NewTeamService(imSvc, feishuSvc, participantSvc)
-	if err != nil {
-		return err
-	}
-	agentTaskSvc, err := NewAgentTaskService(conversationEngine, imSvc, participantSvc)
-	if err != nil {
-		return err
-	}
-	scheduledTaskSvc, err := NewScheduledTaskService(agentTaskSvc)
-	if err != nil {
-		return err
-	}
 	ensureBootstrapManager := EnsureBootstrapManager
 	startConfiguredAgents := StartConfiguredAgents
-	connectorStore, err := connectors.DefaultStore()
-	if err != nil {
-		return err
+	agentRuntimeSvc := NewAgentRuntimeService()
+
+	var (
+		hubSvc           *hub.Service
+		hubErr           error
+		teamSvc          *team.Service
+		teamAdapters     *team.AdapterRegistry
+		teamErr          error
+		agentTaskSvc     *agenttask.Service
+		scheduledTaskSvc *scheduledtask.Service
+		taskErr          error
+		connectorSvc     *connectors.Service
+		connectorErr     error
+		sessionBindings  *agentsession.Store
+		legacyStatePath  string
+		sessionErr       error
+	)
+	var initWG sync.WaitGroup
+	initWG.Add(5)
+	go func() {
+		defer initWG.Done()
+		hubSvc, hubErr = newAgentTemplateHubService(cfg.Hub)
+	}()
+	go func() {
+		defer initWG.Done()
+		teamSvc, teamAdapters, teamErr = NewTeamService(imSvc, feishuSvc, participantSvc)
+	}()
+	go func() {
+		defer initWG.Done()
+		agentTaskSvc, taskErr = NewAgentTaskService(conversationEngine, imSvc, participantSvc)
+		if taskErr != nil {
+			return
+		}
+		scheduledTaskSvc, taskErr = NewScheduledTaskService(agentTaskSvc)
+	}()
+	go func() {
+		defer initWG.Done()
+		connectorStore, err := connectors.DefaultStore()
+		if err != nil {
+			connectorErr = err
+			return
+		}
+		connectorSvc = connectors.NewService(connectorStore)
+	}()
+	go func() {
+		defer initWG.Done()
+		sessionBindingsDir, err := config.DefaultAgentSessionBindingsDir()
+		if err != nil {
+			sessionErr = err
+			return
+		}
+		store, err := agentsession.NewStore(sessionBindingsDir)
+		if err != nil {
+			sessionErr = err
+			return
+		}
+		statePath, err := config.DefaultStatePath()
+		if err != nil {
+			sessionErr = err
+			return
+		}
+		if err := agentsession.ImportLegacyState(statePath, store); err != nil {
+			sessionErr = err
+			return
+		}
+		sessionBindings = store
+		legacyStatePath = statePath
+	}()
+	initWG.Wait()
+	for _, initErr := range []error{hubErr, teamErr, taskErr, connectorErr, sessionErr} {
+		if initErr != nil {
+			return initErr
+		}
 	}
-	connectorSvc := connectors.NewService(connectorStore)
 	agentManagerSvc, err := newAgentManagerService(svc, ensureBootstrapManager, connectorSvc)
 	if err != nil {
 		return err
 	}
 	if agentManagerSvc != nil {
 		defer agentManagerSvc.Close()
-	}
-	agentRuntimeSvc := NewAgentRuntimeService()
-	sessionBindingsDir, err := config.DefaultAgentSessionBindingsDir()
-	if err != nil {
-		return err
-	}
-	sessionBindings, err := agentsession.NewStore(sessionBindingsDir)
-	if err != nil {
-		return err
-	}
-	legacyStatePath, err := config.DefaultStatePath()
-	if err != nil {
-		return err
-	}
-	if err := agentsession.ImportLegacyState(legacyStatePath, sessionBindings); err != nil {
-		return err
 	}
 	var beforeShutdown func(context.Context) error
 	if serveOpts.Distribution == "electron" {
@@ -925,6 +975,9 @@ func startServerWithConfigPath(ctx context.Context, run *command.Context, cfg co
 					slog.Warn("bootstrap manager failed to start", "error", err)
 				} else if err == nil && serveOpts.RendererReady != nil {
 					slog.Info("desktop background manager setup finished")
+				}
+				if ctx.Err() == nil {
+					handler.ReplayPendingRoomTaskDeliveries()
 				}
 			}()
 			go func() {
@@ -1524,20 +1577,22 @@ func sandboxServiceOptions(cfg config.SandboxConfig) ([]agent.ControllerOption, 
 	return sandboxproviders.ServiceOptions(cfg)
 }
 
-func migrateLocalStore(ctx context.Context, configPath string, timer *startupTimer) error {
+func resetOutdatedLocalStore(timer *startupTimer) error {
 	root, err := config.DefaultDir()
 	if err != nil {
 		return err
 	}
-	timer.begin("migrate_typed_ids")
-	if localstore.NeedsTypedIDMigration(root) {
-		if _, err := localstore.MigrateTypedIDs(localstore.MigrateOptions{Root: root, IgnoreBackupError: retiredclaws.GeneratedBackupEntry}); err != nil {
-			return fmt.Errorf("migrate local store: %w", err)
-		}
+	timer.begin("check_outdated_store")
+	if _, err := localstore.ResetOutdatedStore(root, nil); err != nil {
+		return fmt.Errorf("reset outdated local store: %w", err)
 	}
-	timer.begin("reconcile_agent_dirs")
-	if err := localstore.ReconcileTypedAgentDirs(root); err != nil {
-		return fmt.Errorf("reconcile local store agent dirs: %w", err)
+	return nil
+}
+
+func migrateLocalStore(ctx context.Context, configPath string, timer *startupTimer) error {
+	root, err := config.DefaultDir()
+	if err != nil {
+		return err
 	}
 	timer.begin("migrate_retired_agents")
 	path := strings.TrimSpace(configPath)
@@ -1561,10 +1616,6 @@ func migrateLocalStore(ctx context.Context, configPath string, timer *startupTim
 		return provider.Open(ctx, filepath.Join(root, config.AgentsDirName, agentID, config.RuntimeHomeDirName))
 	}); err != nil {
 		slog.Warn("retired runtime Agent migration failed; continuing startup with original records for retry", "error", err)
-	}
-	timer.begin("migrate_mcp_identities")
-	if err := localstore.MigrateMCPIdentities(filepath.Join(root, localstore.RootStateFileName)); err != nil {
-		return fmt.Errorf("migrate MCP identities: %w", err)
 	}
 	timer.begin("cleanup_retired_homes")
 	if err := retiredclaws.CleanupAgentSandboxHomes(ctx, root, func(ctx context.Context, home string) error {

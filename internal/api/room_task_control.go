@@ -19,16 +19,47 @@ type roomWorkReader interface {
 }
 
 func (h *Handler) RecoverRoomTasks() error {
-	if h.roomTaskSvc == nil {
+	if err := h.RecoverRoomTaskState(); err != nil {
+		return err
+	}
+	h.ReplayPendingRoomTaskDeliveries()
+	return nil
+}
+
+func (h *Handler) RecoverRoomTaskState() error {
+	if h == nil || h.roomTaskSvc == nil {
 		return nil
 	}
-	err := h.roomTaskSvc.Recover()
+	rooms, err := h.roomTaskSvc.RecoverState()
+	if err != nil {
+		return err
+	}
+	h.roomTaskRecoveryMu.Lock()
+	h.pendingRoomTaskRecoveryRooms = rooms
+	h.roomTaskRecoveryMu.Unlock()
+	return nil
+}
+
+func (h *Handler) ReplayPendingRoomTaskDeliveries() {
+	if h == nil || h.roomTaskSvc == nil {
+		return
+	}
+	h.roomTaskRecoveryMu.Lock()
+	rooms := h.pendingRoomTaskRecoveryRooms
+	h.pendingRoomTaskRecoveryRooms = nil
+	h.roomTaskRecoveryMu.Unlock()
+	if len(rooms) == 0 {
+		return
+	}
+	err := h.roomTaskSvc.ReplayDeliveries(rooms)
 	var pending *roomtask.DeliveryError
 	if errors.As(err, &pending) {
 		slog.Warn("room task recovery notification pending", "error", err)
-		return nil
+		return
 	}
-	return err
+	if err != nil {
+		slog.Warn("room task recovery replay failed", "error", err)
+	}
 }
 func (h *Handler) handleRoomTaskEvents(w http.ResponseWriter, r *http.Request) {
 	if h.autonomousRoomTaskRead(w, r, true) {
