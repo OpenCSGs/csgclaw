@@ -341,6 +341,12 @@ func (s *Controller) recoverWorkspaceSkillsTransaction(agentID string) error {
 // file-update or lifecycle lease themselves, or they run inside a caller that
 // does (updateDesired's apply closure, ensureManager). The guard does not take a
 // lease of its own.
+//
+// This and recoverWorkspaceSkillsTransactions fail differently on purpose. That
+// one is the startup scan: it logs and continues, because one agent's journal
+// must not keep the whole sidecar down. This one runs before a write and returns
+// the error, because a write must not land on a half-recovered tree - so the
+// caller fails for that one agent and says which one it was.
 func (s *Controller) recoverPendingSkillsTransaction(agentID string) error {
 	if s.skillsTransactionInFlight(agentID) {
 		// The journal belongs to a preservation this process is running right

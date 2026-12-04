@@ -2745,7 +2745,10 @@ func (s *Controller) provisionRuntimeForAgentWithPrevious(ctx context.Context, r
 	// The sidecar and the other agents start regardless.
 	if agentID := strings.TrimSpace(got.ID); agentID != "" {
 		if err := s.recoverPendingSkillsTransaction(agentID); err != nil {
-			return err
+			// Name the agent here. This is the only error on the startup path that
+			// keeps a single agent down on purpose, and the wrapped recovery error
+			// on its own does not say which one.
+			return fmt.Errorf("agent %q is out of service until its skills transaction recovers: %w", agentID, err)
 		}
 	}
 	if !agentruntime.KeepInstalledSkills(ctx) && got.Role == RoleWorker && isHostRuntimeKind(got.RuntimeKind) {

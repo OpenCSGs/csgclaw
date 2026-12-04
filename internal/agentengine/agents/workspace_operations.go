@@ -45,6 +45,10 @@ func (s *WorkspaceService) WorkspaceRootByID(agentID string) (string, error) {
 	return s.agentWorkspaceRoot(got.ID, got.RuntimeKind)
 }
 
+// SkillsRoot resolves the path without the write guard. Nothing in this tree
+// calls it today outside tests; a caller that writes through this path would
+// skip Controller.recoverPendingSkillsTransaction, so a future writer should go
+// through the Controller's guarded methods rather than through here.
 func (s *WorkspaceService) SkillsRoot(agentName string) (string, error) {
 	got, ok := s.agentSnapshotByName(agentName)
 	if !ok {

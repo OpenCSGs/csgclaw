@@ -159,6 +159,12 @@ func (s *Controller) DeleteSkill(agentID, skillName string) error {
 }
 
 // Skills returns the installed skill names for one Agent.
+//
+// This is a read, so it deliberately does not wait for a pending journal to
+// recover. While a recovery is unfinished the list can be missing entries, but
+// nothing is written and the next call after recovery returns the full set.
+// Callers that go on to write must use the guarded write paths instead of
+// reusing this result.
 func (s *Controller) Skills(agentID string) ([]string, error) {
 	agentID = strings.TrimSpace(agentID)
 	got, ok := s.agentSnapshot(agentID)
