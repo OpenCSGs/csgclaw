@@ -5,6 +5,7 @@ import { useWorkspaceControllerContext } from "@/hooks/workspace";
 import { workspaceShowsFloatingChat } from "@/models/routing";
 import { AuthLoginNotice } from "../AuthLoginNotice";
 import { FloatingChat } from "../FloatingChat";
+import { OutdatedDataNotice } from "../OutdatedDataNotice";
 import { ProfilePreviewPopover } from "../ProfilePreviewPopover";
 import { OnboardingGuide } from "./OnboardingGuide";
 import { recoverableDialogPage } from "./recoverableDialogPage";
@@ -54,6 +55,7 @@ export function WorkspaceOverlays() {
         closeLabel={closeLabel}
         onDismiss={controller.onDismissAuthNotice}
       />
+      <OutdatedDataNotice closeLabel={closeLabel} t={controller.t} />
       {controller.openCSGLoginRequiredDialogProps ? (
         <OpenCSGConnectionDialog {...controller.openCSGLoginRequiredDialogProps} />
       ) : null}

@@ -13,9 +13,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"csgclaw/internal/apitypes"
@@ -194,6 +196,7 @@ type Service struct {
 	mu                   sync.RWMutex
 	bus                  *Bus
 	statePath            string
+	diskStamp            imDiskStamp
 	currentUserID        string
 	users                map[string]User
 	byName               map[string]string
@@ -373,6 +376,8 @@ func NewServiceFromPathWithBus(path string, bus *Bus) (*Service, error) {
 		if err := svc.saveLocked(); err != nil {
 			return nil, err
 		}
+	} else {
+		svc.diskStamp = svc.snapshotDiskStampLocked()
 	}
 	return svc, nil
 }
@@ -427,17 +432,102 @@ func (s *Service) Reload() error {
 		return nil
 	}
 
+	s.mu.RLock()
+	if s.diskStamp.initialized && s.diskStampMatchesLocked() {
+		s.mu.RUnlock()
+		return nil
+	}
+	s.mu.RUnlock()
+
 	// Serialize disk reads with delivery so a reload cannot replace a newer
 	// in-memory projection with a snapshot read before that delivery.
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.diskStamp.initialized && s.diskStampMatchesLocked() {
+		return nil
+	}
 	state, err := LoadBootstrap(s.statePath)
 	if err != nil {
 		return err
 	}
 	s.preserveTurnProgressLocked(&state)
 	s.replaceStateLocked(state)
+	s.diskStamp = s.snapshotDiskStampLocked()
 	return nil
+}
+
+type fileStamp struct {
+	exists          bool
+	size            int64
+	modTimeUnixNano int64
+}
+
+type imDiskStamp struct {
+	initialized bool
+	stateFile   fileStamp
+	sessionsDir fileStamp
+	threadsDir  fileStamp
+	roomFiles   map[string]fileStamp
+}
+
+func statFileStamp(path string) fileStamp {
+	info, err := os.Stat(path)
+	if err != nil {
+		return fileStamp{}
+	}
+	return fileStamp{
+		exists:          true,
+		size:            info.Size(),
+		modTimeUnixNano: info.ModTime().UnixNano(),
+	}
+}
+
+func (s *Service) snapshotDiskStampLocked() imDiskStamp {
+	if strings.TrimSpace(s.statePath) == "" {
+		return imDiskStamp{}
+	}
+	baseDir := filepath.Dir(s.statePath)
+	sessionsDir := filepath.Join(baseDir, sessionsDirName)
+	roomFiles := make(map[string]fileStamp, len(s.rooms))
+	for roomID := range s.rooms {
+		roomFiles[roomID] = statFileStamp(filepath.Join(sessionsDir, roomID+".jsonl"))
+	}
+	return imDiskStamp{
+		initialized: true,
+		stateFile:   statFileStamp(s.statePath),
+		sessionsDir: statFileStamp(sessionsDir),
+		threadsDir:  statFileStamp(filepath.Join(baseDir, threadsDirName)),
+		roomFiles:   roomFiles,
+	}
+}
+
+func (s *Service) diskStampMatchesLocked() bool {
+	if !s.diskStamp.initialized || strings.TrimSpace(s.statePath) == "" {
+		return false
+	}
+	baseDir := filepath.Dir(s.statePath)
+	sessionsDir := filepath.Join(baseDir, sessionsDirName)
+	if statFileStamp(s.statePath) != s.diskStamp.stateFile {
+		return false
+	}
+	if statFileStamp(sessionsDir) != s.diskStamp.sessionsDir {
+		return false
+	}
+	if statFileStamp(filepath.Join(baseDir, threadsDirName)) != s.diskStamp.threadsDir {
+		return false
+	}
+	if len(s.rooms) != len(s.diskStamp.roomFiles) {
+		return false
+	}
+	for roomID, recorded := range s.diskStamp.roomFiles {
+		if _, ok := s.rooms[roomID]; !ok {
+			return false
+		}
+		if statFileStamp(filepath.Join(sessionsDir, roomID+".jsonl")) != recorded {
+			return false
+		}
+	}
+	return true
 }
 
 func SaveBootstrap(path string, state Bootstrap, operations ...*diagnostics.Operation) error {
@@ -550,17 +640,16 @@ func loadPersistedRooms(statePath string, rooms []persistedRoom) ([]Room, error)
 		return nil, nil
 	}
 
-	loaded := make([]Room, 0, len(rooms))
-	for _, room := range rooms {
+	loadOne := func(room persistedRoom) (Room, error) {
 		messages, err := loadRoomMessages(statePath, room.ID, room.Messages)
 		if err != nil {
-			return nil, err
+			return Room{}, err
 		}
 		threads, err := loadRoomThreads(statePath, room.ID, room.Threads)
 		if err != nil {
-			return nil, err
+			return Room{}, err
 		}
-		loaded = append(loaded, Room{
+		return Room{
 			ContextUsage:         cloneContextUsage(room.ContextUsage),
 			ContextUsageEpoch:    room.ContextUsageEpoch,
 			CreationWorkspaceDir: room.CreationWorkspaceDir,
@@ -592,7 +681,53 @@ func loadPersistedRooms(statePath string, rooms []persistedRoom) ([]Room, error)
 			Members:         append([]string(nil), room.Members...),
 			Messages:        messages,
 			Threads:         threads,
-		})
+		}, nil
+	}
+
+	loaded := make([]Room, len(rooms))
+	if len(rooms) <= 2 {
+		for i, room := range rooms {
+			item, err := loadOne(room)
+			if err != nil {
+				return nil, err
+			}
+			loaded[i] = item
+		}
+		return loaded, nil
+	}
+
+	workers := min(len(rooms), max(4, runtime.NumCPU()))
+	var nextIdx atomic.Int64
+	var errMu sync.Mutex
+	var firstErr error
+	var failed atomic.Bool
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for range workers {
+		go func() {
+			defer wg.Done()
+			for !failed.Load() {
+				i := int(nextIdx.Add(1) - 1)
+				if i >= len(rooms) {
+					return
+				}
+				item, err := loadOne(rooms[i])
+				if err != nil {
+					errMu.Lock()
+					if firstErr == nil {
+						firstErr = err
+					}
+					errMu.Unlock()
+					failed.Store(true)
+					return
+				}
+				loaded[i] = item
+			}
+		}()
+	}
+	wg.Wait()
+	if firstErr != nil {
+		return nil, firstErr
 	}
 	return loaded, nil
 }
@@ -2484,6 +2619,9 @@ func (s *Service) UpdateDeliveredMessageMetadataContext(ctx context.Context, roo
 			if saveErr == nil {
 				saveErr = saveRoomMessagesForState(s.statePath, *room, operation)
 			}
+			if saveErr == nil {
+				s.diskStamp = s.snapshotDiskStampLocked()
+			}
 		} else {
 			saveErr = s.saveMessageProjectionLocked(*room, false, operation)
 		}
@@ -2553,9 +2691,14 @@ func (s *Service) DeliverEvent(req DeliverEventRequest) (Message, error) {
 			if room.Messages[idx].SenderID != senderID {
 				return Message{}, fmt.Errorf("message id %q already exists for another sender", message.ID)
 			}
-			message.CreatedAt = room.Messages[idx].CreatedAt
+			existing := room.Messages[idx]
+			message.CreatedAt = existing.CreatedAt
+			message.RoomSequence = existing.RoomSequence
+			if equalDeliveredEventMessage(existing, message) {
+				return s.presentMessageLocked(*room, existing, ""), nil
+			}
 			room.Messages[idx] = message
-			if err := s.saveLocked(); err != nil {
+			if err := s.saveMessageProjectionLocked(*room, false); err != nil {
 				return Message{}, err
 			}
 			presented := s.presentMessageLocked(*room, message, "")
@@ -2565,12 +2708,50 @@ func (s *Service) DeliverEvent(req DeliverEventRequest) (Message, error) {
 	}
 	assignAutonomousSequence(room, &message)
 	room.Messages = append(room.Messages, message)
-	if err := s.saveLocked(); err != nil {
+	if err := s.saveMessageProjectionLocked(*room, false); err != nil {
 		return Message{}, err
 	}
 	presented := s.presentMessageLocked(*room, message, "")
 	s.publishMessageCreatedLocked(roomID, senderID, presented, MessageAppend)
 	return presented, nil
+}
+
+func equalDeliveredEventMessage(a, b Message) bool {
+	if a.Kind != b.Kind || a.Content != b.Content || a.SenderID != b.SenderID {
+		return false
+	}
+	if !equalEventPayload(a.Event, b.Event) {
+		return false
+	}
+	if len(a.Mentions) != len(b.Mentions) {
+		return false
+	}
+	for i := range a.Mentions {
+		if a.Mentions[i] != b.Mentions[i] {
+			return false
+		}
+	}
+	if len(a.Metadata) == 0 && len(b.Metadata) == 0 {
+		return true
+	}
+	left, errL := json.Marshal(a.Metadata)
+	right, errR := json.Marshal(b.Metadata)
+	return errL == nil && errR == nil && string(left) == string(right)
+}
+
+func equalEventPayload(a, b *EventPayload) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	if a.Key != b.Key || a.ActorID != b.ActorID || a.Title != b.Title || len(a.TargetIDs) != len(b.TargetIDs) {
+		return false
+	}
+	for i := range a.TargetIDs {
+		if a.TargetIDs[i] != b.TargetIDs[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Service) publishMessageCreatedLocked(roomID, senderID string, message Message, operation MessageOperation) {
@@ -3827,7 +4008,11 @@ func (s *Service) saveLocked(operations ...*diagnostics.Operation) error {
 	snapshot := operation.Measure("im.snapshot")
 	state := s.bootstrapLocked()
 	snapshot()
-	return SaveBootstrap(s.statePath, state, operations...)
+	if err := SaveBootstrap(s.statePath, state, operations...); err != nil {
+		return err
+	}
+	s.diskStamp = s.snapshotDiskStampLocked()
+	return nil
 }
 
 func (s *Service) saveRoomLocked(room Room) error {
@@ -3844,7 +4029,11 @@ func (s *Service) saveRoomLocked(room Room) error {
 	if err := cleanupAssetFilesForState(s.statePath, state.Rooms); err != nil {
 		return err
 	}
-	return writePersistedBootstrap(s.statePath, persistedBootstrapFromState(state))
+	if err := writePersistedBootstrap(s.statePath, persistedBootstrapFromState(state)); err != nil {
+		return err
+	}
+	s.diskStamp = s.snapshotDiskStampLocked()
+	return nil
 }
 
 func (s *Service) replaceState(state Bootstrap) {
@@ -4033,7 +4222,11 @@ func (s *Service) saveMessageProjectionLocked(room Room, transient bool, operati
 	snapshot := operation.Measure("im.snapshot")
 	state := s.bootstrapLocked()
 	snapshot()
-	return writePersistedBootstrap(s.statePath, persistedBootstrapFromState(state), operations...)
+	if err := writePersistedBootstrap(s.statePath, persistedBootstrapFromState(state), operations...); err != nil {
+		return err
+	}
+	s.diskStamp = s.snapshotDiskStampLocked()
+	return nil
 }
 
 func sameRoomMembers(a, b []string) bool {

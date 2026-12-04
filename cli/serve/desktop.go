@@ -75,7 +75,15 @@ func (desktopServeCmd) Run(parent context.Context, run *command.Context, args []
 	if err != nil {
 		return err
 	}
-	defer instanceLock.Release()
+	defer func() {
+		if instanceLock != nil {
+			_ = instanceLock.Release()
+		}
+	}()
+
+	if err := resetOutdatedLocalStore(&instanceLock, timer); err != nil {
+		return err
+	}
 
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
