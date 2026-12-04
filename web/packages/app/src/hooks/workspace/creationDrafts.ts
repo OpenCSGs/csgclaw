@@ -63,7 +63,7 @@ function safeAgentFields(value: unknown) {
   const remoteURL = input.notifier_remote_url;
   const options = record(input.runtime_options);
   const drive = textFields(options.drive_workspace, ["user_id", "bucket", "prefix"] as const);
-  const { address, key_ref } = record(options.drive_workspace);
+  const { address, key_ref, workspace_name } = record(options.drive_workspace);
   const imageModel = mediaModel(input.image_generation);
   const videoModel = mediaModel(input.video_generation);
   return {
@@ -82,7 +82,11 @@ function safeAgentFields(value: unknown) {
                 ? null
                 : {
                     ...drive,
-                    ...(typeof key_ref === "string" && /^[0-9a-f]{64}$/.test(key_ref) ? { key_ref } : {}),
+                    ...(typeof workspace_name === "string"
+                      ? { workspace_name }
+                      : typeof key_ref === "string" && drive.bucket
+                        ? { workspace_name: drive.bucket }
+                        : {}),
                     ...(typeof address === "string" && !/[@?#]/.test(address) ? { address } : {}),
                   },
           }

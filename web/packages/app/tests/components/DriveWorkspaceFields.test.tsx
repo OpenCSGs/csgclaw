@@ -27,9 +27,9 @@ function Profile({ authenticated = true }: { authenticated?: boolean }) {
 test("selects a Drive directory and restores local workspace editing", async () => {
   const user = userEvent.setup();
   const listing = {
-    key_ref: "a".repeat(64),
+    workspace_name: "team-design",
     user_id: "alice",
-    roots: [{ bucket: "alice", prefix: "" }],
+    roots: [{ bucket: "team-design", prefix: "" }],
     children: ["project"],
     platform: "darwin",
   };
@@ -43,13 +43,13 @@ test("selects a Drive directory and restores local workspace editing", async () 
   expect(await screen.findByDisplayValue("https://iam.example.test")).toBeTruthy();
   await user.clear(screen.getByRole("textbox", { name: "Drive IAM address" }));
   await user.type(screen.getByRole("textbox", { name: "Drive IAM address" }), "https://custom.test");
-  await user.type(screen.getByLabelText("OpenCSG Access Key"), "pasted-secret");
+  await user.type(screen.getByLabelText("Workspace Name"), "team-design");
   expect(listDriveDirectories).not.toHaveBeenCalled();
   await user.click(screen.getByRole("button", { name: "Connect workspace" }));
-  expect(connectDrive).toHaveBeenCalledWith("https://custom.test", "pasted-secret", expect.any(AbortSignal));
-  expect(screen.getByRole("status", { name: "Saved options" }).textContent).not.toContain("pasted-secret");
-  expect(screen.getByRole("status", { name: "Saved options" }).textContent).toContain(listing.key_ref);
-  expect((screen.getByLabelText("OpenCSG Access Key") as HTMLInputElement).value).toBe("");
+  expect(connectDrive).toHaveBeenCalledWith("https://custom.test", "team-design", expect.any(AbortSignal));
+  expect(screen.getByRole("status", { name: "Saved options" }).textContent).not.toContain("access_key");
+  expect(screen.getByRole("status", { name: "Saved options" }).textContent).toContain(listing.workspace_name);
+  expect((screen.getByLabelText("Workspace Name") as HTMLInputElement).value).toBe("team-design");
   await user.click(await screen.findByRole("button", { name: "Browse directories" }));
   await user.click(await screen.findByRole("combobox", { name: "Choose a subdirectory" }));
   await user.click(await screen.findByRole("option", { name: "project" }));
@@ -60,7 +60,7 @@ test("selects a Drive directory and restores local workspace editing", async () 
   expect(screen.getByRole("status", { name: "Saved options" }).textContent).not.toContain("drive_workspace");
 });
 
-test("disables Access Key entry when signed out", async () => {
+test("disables the workspace name when signed out", async () => {
   vi.clearAllMocks();
   vi.mocked(getDriveDefaults).mockResolvedValue({ address: "https://iam.example.test" });
   const user = userEvent.setup();
@@ -68,7 +68,7 @@ test("disables Access Key entry when signed out", async () => {
   await user.click(screen.getByRole("combobox", { name: "Workspace source" }));
   await user.click(screen.getByRole("option", { name: "OpenCSG Drive" }));
   expect(await screen.findByDisplayValue("https://iam.example.test")).toBeTruthy();
-  expect((screen.getByLabelText("OpenCSG Access Key") as HTMLInputElement).disabled).toBe(true);
+  expect((screen.getByLabelText("Workspace Name") as HTMLInputElement).disabled).toBe(true);
   expect((screen.getByRole("button", { name: "Connect workspace" }) as HTMLButtonElement).disabled).toBe(true);
   expect(listDriveDirectories).not.toHaveBeenCalled();
   expect(connectDrive).not.toHaveBeenCalled();
