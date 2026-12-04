@@ -3084,7 +3084,12 @@ func TestPreserveWorkspaceSkillsUsesRenameForBackupAndRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	originalInfo, err := originalFile.Stat()
-	originalFile.Close()
+	// Close here rather than with defer: the preservation below renames this
+	// directory, and on Windows an open handle on a file inside it makes the
+	// rename fail with "Access is denied".
+	if closeErr := originalFile.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
