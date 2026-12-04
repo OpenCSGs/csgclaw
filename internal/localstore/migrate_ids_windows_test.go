@@ -108,3 +108,33 @@ func TestCreateSiblingBackupWithUnreadableDSHSharedModule(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestMigrateTypedIDsWithLockedDSHProfileDependency(t *testing.T) {
+	root := filepath.Join(t.TempDir(), ".csgclaw")
+	profiles := filepath.Join("agents", "agent-worker", ".dsh", "home", "profiles")
+	locked := filepath.Join(profiles, "node_modules", "@agentclientprotocol", "sdk", "package.json")
+	writeJSON(t, filepath.Join(root, "agents", "state.json"), map[string]any{
+		"agents": []map[string]any{{"id": "agent-worker", "name": "Worker"}},
+	})
+	writeFile(t, filepath.Join(root, locked), "{}")
+
+	lockedPath, err := windows.UTF16PtrFromString(filepath.Join(root, locked))
+	if err != nil {
+		t.Fatal(err)
+	}
+	handle, err := windows.CreateFile(lockedPath, windows.GENERIC_READ, 0, nil, windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL, 0)
+	if err != nil {
+		t.Fatalf("open dependency without sharing: %v", err)
+	}
+	defer windows.CloseHandle(handle)
+	if _, err := os.ReadFile(filepath.Join(root, locked)); err == nil {
+		t.Fatal("locked dependency is still readable")
+	}
+
+	result, err := MigrateTypedIDs(MigrateOptions{Root: root})
+	if err != nil {
+		t.Fatalf("MigrateTypedIDs() error = %v", err)
+	}
+	assertMissing(t, filepath.Join(result.BackupPath, locked))
+	assertMissing(t, filepath.Join(root, "agents", "state.json"))
+}

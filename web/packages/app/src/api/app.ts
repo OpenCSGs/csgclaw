@@ -1,4 +1,4 @@
-import { get, post } from "@/api/client";
+import { get } from "@/api/client";
 import { ApiEndpoints } from "@/shared/constants/api";
 import type { RuntimeBootstrapConfig } from "@/models/agents";
 import type { IMData } from "@/models/conversations";
@@ -17,10 +17,6 @@ export function fetchBootstrap(): Promise<IMData> {
 
 export function fetchBootstrapConfig(): Promise<RuntimeBootstrapConfig> {
   return get("api/v1/config/bootstrap");
-}
-
-export function dismissOutdatedDataNotice(): Promise<void> {
-  return post("api/v1/config/outdated-data-notice/dismiss");
 }
 
 export function fetchRuntimeImages(): Promise<string[]> {

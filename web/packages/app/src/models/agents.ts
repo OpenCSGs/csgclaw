@@ -489,19 +489,12 @@ export type ManagerTemplateVariant = {
   runtimeKind: RuntimeKind;
 };
 
-export type OutdatedDataNotice = {
-  backup_path?: string | null;
-  detected_at?: string | null;
-  reason?: string | null;
-};
-
 export type RuntimeBootstrapConfig = {
   advertise_base_url?: string | null;
   directory_picker_available?: boolean | null;
   default_worker_template?: string | null;
   effective_manager_image?: string | null;
   manager_runtime?: ManagerRuntimeLike | null;
-  outdated_data_notice?: OutdatedDataNotice | null;
   sandbox_provider?: string | null;
   runtime_default_images?: unknown;
   runtime_kind?: string | null;

@@ -24,7 +24,6 @@ import (
 	"csgclaw/internal/identity"
 	"csgclaw/internal/im"
 	"csgclaw/internal/llm"
-	"csgclaw/internal/localstore"
 	"csgclaw/internal/mcp"
 	"csgclaw/internal/modelprovider"
 	"csgclaw/internal/participant"
@@ -48,7 +47,6 @@ import (
 	"maps"
 	"net/http"
 	"os"
-	"path/filepath"
 	goruntime "runtime"
 	"slices"
 	"strconv"
@@ -58,89 +56,82 @@ import (
 )
 
 type Handler struct {
-	modelProviderUsage           modelprovider.AccountUsageCache
-	compactionMu                 sync.Mutex
-	browserMu                    sync.Mutex
-	browser                      *browser.Service
-	agentArchiveMu               sync.Mutex
-	cloudTaskWG                  sync.WaitGroup
-	relayCancel                  context.CancelFunc
-	cloudTaskMu                  sync.Mutex
-	cloudTasks                   map[string]bool
-	relayContext                 context.Context
-	relayManager                 *relay.Manager
-	resourcesOnce                sync.Once
-	resources                    *conversationresource.Service
-	svc                          AgentRecords
-	participant                  *participant.Service
-	im                           *im.Service
-	csgclaw                      *csgclawchannel.Service
-	imBus                        *im.Bus
-	eventStreamShutdown          <-chan struct{}
-	workBus                      *worklease.Bus
-	workControlBus               *worklease.ControlBus
-	participantWork              worklease.ParticipantWorkReporter
-	autonomousStopsMu            sync.Mutex
-	autonomousStops              map[string]*pendingAutonomousStop
-	imProvisioner                *im.Provisioner
-	participantBridge            *im.ParticipantBridge
-	feishu                       *feishu.Service
-	llm                          *llm.Service
-	hub                          *hub.Service
-	mcp                          *mcp.Service
-	roomTaskSvc                  *roomtask.Service
-	roomTaskRecoveryMu           sync.Mutex
-	pendingRoomTaskRecoveryRooms []string
-	autonomousTasks              *roomtask.AutonomousService
-	teamSvc                      *team.Service
-	agentTaskSvc                 *agenttask.Service
-	scheduledTaskSvc             *scheduledtask.Service
-	connectors                   *connectors.Service
-	apps                         *apps.Service
-	appPlatformMu                sync.Mutex
-	scionLoginMu                 sync.Mutex
-	scionLogins                  map[string]scionLoginAttempt
-	scionCredentialMu            sync.Mutex
-	gitLabConnectorMu            sync.Mutex
-	appPlatformAgents            map[string]string
-	agentRuntimes                *runtimecatalog.Service
-	teamAdapters                 *team.AdapterRegistry
-	teamPlanJobsMu               sync.Mutex
-	teamPlanJobs                 map[string]struct{}
-	skillUpdatesMu               sync.Mutex
-	skillUpdatesInflight         map[string]*skillUpdatesCall
-	skillUpdatesCacheKey         string
-	skillUpdatesCacheAt          time.Time
-	skillUpdatesCachePayload     []byte
-	configMu                     sync.Mutex
-	configPath                   string
-	advertiseBaseURL             string
-	internalBaseURL              string
-	runtimeDistribution          string
-	serverAccessToken            string
-	desktopSessionToken          string
-	serverNoAuth                 bool
-	agentMemory                  *agentmemory.Store
-	memoryMode                   string
-	upgradeManager               *upgrade.Manager
-	upgradeConfigPath            string
-	upgradeApply                 func(upgrade.ApplyHelperOptions) error
-	serverRestartApply           func(upgrade.RestartHelperOptions) error
-	localRuntimeImages           func(context.Context, config.Config) ([]string, error)
-	environmentRuntimeReset      func() error
-	notificationDeliver          notification.Fanouter
-	activityDecider              ActivityDecider
-	userInputResponder           UserInputResponder
-	agentEngine                  agentengine.Interface
-	channelBindings              ChannelBindingReconciler
-	sessionBindings              *agentsession.Store
-	localDirectoryPicker         func(context.Context) (string, error)
-	workspaceOpener              func(context.Context, string, string, bool) error
-	feishuRegistrationStateDir   string
-	runtimeExtensionSourcesSet   bool
-	larkCLISigningOnce           sync.Once
-	larkCLISigningSecret         string
-	larkCLISigningErr            error
+	modelProviderUsage         modelprovider.AccountUsageCache
+	compactionMu               sync.Mutex
+	browserMu                  sync.Mutex
+	browser                    *browser.Service
+	agentArchiveMu             sync.Mutex
+	cloudTaskWG                sync.WaitGroup
+	relayCancel                context.CancelFunc
+	cloudTaskMu                sync.Mutex
+	cloudTasks                 map[string]bool
+	relayContext               context.Context
+	relayManager               *relay.Manager
+	resourcesOnce              sync.Once
+	resources                  *conversationresource.Service
+	svc                        AgentRecords
+	participant                *participant.Service
+	im                         *im.Service
+	csgclaw                    *csgclawchannel.Service
+	imBus                      *im.Bus
+	eventStreamShutdown        <-chan struct{}
+	workBus                    *worklease.Bus
+	workControlBus             *worklease.ControlBus
+	participantWork            worklease.ParticipantWorkReporter
+	autonomousStopsMu          sync.Mutex
+	autonomousStops            map[string]*pendingAutonomousStop
+	imProvisioner              *im.Provisioner
+	participantBridge          *im.ParticipantBridge
+	feishu                     *feishu.Service
+	llm                        *llm.Service
+	hub                        *hub.Service
+	mcp                        *mcp.Service
+	roomTaskSvc                *roomtask.Service
+	autonomousTasks            *roomtask.AutonomousService
+	teamSvc                    *team.Service
+	agentTaskSvc               *agenttask.Service
+	scheduledTaskSvc           *scheduledtask.Service
+	connectors                 *connectors.Service
+	apps                       *apps.Service
+	appPlatformMu              sync.Mutex
+	scionLoginMu               sync.Mutex
+	scionLogins                map[string]scionLoginAttempt
+	scionCredentialMu          sync.Mutex
+	gitLabConnectorMu          sync.Mutex
+	appPlatformAgents          map[string]string
+	agentRuntimes              *runtimecatalog.Service
+	teamAdapters               *team.AdapterRegistry
+	teamPlanJobsMu             sync.Mutex
+	teamPlanJobs               map[string]struct{}
+	configMu                   sync.Mutex
+	configPath                 string
+	advertiseBaseURL           string
+	internalBaseURL            string
+	runtimeDistribution        string
+	serverAccessToken          string
+	desktopSessionToken        string
+	serverNoAuth               bool
+	agentMemory                *agentmemory.Store
+	memoryMode                 string
+	upgradeManager             *upgrade.Manager
+	upgradeConfigPath          string
+	upgradeApply               func(upgrade.ApplyHelperOptions) error
+	serverRestartApply         func(upgrade.RestartHelperOptions) error
+	localRuntimeImages         func(context.Context, config.Config) ([]string, error)
+	environmentRuntimeReset    func() error
+	notificationDeliver        notification.Fanouter
+	activityDecider            ActivityDecider
+	userInputResponder         UserInputResponder
+	agentEngine                agentengine.Interface
+	channelBindings            ChannelBindingReconciler
+	sessionBindings            *agentsession.Store
+	localDirectoryPicker       func(context.Context) (string, error)
+	workspaceOpener            func(context.Context, string, string, bool) error
+	feishuRegistrationStateDir string
+	runtimeExtensionSourcesSet bool
+	larkCLISigningOnce         sync.Once
+	larkCLISigningSecret       string
+	larkCLISigningErr          error
 
 	participantActivityTurnsMu sync.Mutex
 	participantActivityTurns   map[string]participantActivityTurn
@@ -213,7 +204,6 @@ type bootstrapConfigResponse struct {
 	WorkerRuntimeChoices     []workerRuntimeChoiceResponse                 `json:"worker_runtime_choices,omitempty"`
 	RuntimeDefaultImages     map[string]string                             `json:"runtime_default_images,omitempty"`
 	RuntimeOptionSchemas     map[string][]agentruntime.RuntimeOptionSchema `json:"runtime_option_schemas,omitempty"`
-	OutdatedDataNotice       *localstore.OutdatedDataNotice                `json:"outdated_data_notice,omitempty"`
 }
 
 type workerRuntimeChoiceResponse struct {
@@ -681,28 +671,6 @@ func (h *Handler) defaultWorkerCreateSpec(agentID, name string) agent.CreateAgen
 	}
 }
 
-func (h *Handler) storeRootDir() string {
-	if h != nil && strings.TrimSpace(h.configPath) != "" {
-		return filepath.Dir(strings.TrimSpace(h.configPath))
-	}
-	root, err := config.DefaultDir()
-	if err != nil {
-		return ""
-	}
-	return root
-}
-
-func (h *Handler) handleDismissOutdatedDataNotice(w http.ResponseWriter, r *http.Request) {
-	root := h.storeRootDir()
-	if root != "" {
-		if err := localstore.DismissOutdatedDataNotice(root); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
 func (h *Handler) bootstrapConfigView(ctx context.Context, cfg config.Config) bootstrapConfigResponse {
 	var schemas map[string][]agentruntime.RuntimeOptionSchema
 	if h != nil {
@@ -711,13 +679,7 @@ func (h *Handler) bootstrapConfigView(ctx context.Context, cfg config.Config) bo
 			agent.RuntimeKindDSH,
 		})
 	}
-	resp := bootstrapConfigView(ctx, cfg, h.hub, schemas)
-	if root := h.storeRootDir(); root != "" {
-		if notice, err := localstore.ReadOutdatedDataNotice(root); err == nil && notice != nil {
-			resp.OutdatedDataNotice = notice
-		}
-	}
-	return resp
+	return bootstrapConfigView(ctx, cfg, h.hub, schemas)
 }
 
 func bootstrapRuntimeKind(runtime string) string {
