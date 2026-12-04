@@ -24,8 +24,7 @@ func (s *Service) CompleteDescription(ctx context.Context, agentID, prompt strin
 			{"role": "system", "content": prompt},
 			{"role": "user", "content": string(source)},
 		},
-		"stream":                false,
-		"max_completion_tokens": 1024,
+		"stream": false,
 	})
 	if err != nil {
 		return "", err

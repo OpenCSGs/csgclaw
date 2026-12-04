@@ -189,6 +189,26 @@ describe("TurnProgress", () => {
     );
     expect(screen.getByRole("status").textContent).toBe("连接失败");
   });
+  it("omits non-error HTTP status codes like 200 in user-facing failure feedback", () => {
+    render(
+      <TurnProgress
+        progress={{
+          ...progress,
+          status: "failed",
+          model_request: {
+            state: "failed",
+            category: "stream_interrupted",
+            source: "gateway",
+            http_status: 200,
+            request_id: "req-200",
+          },
+        }}
+        t={t}
+        renderText={renderText}
+      />,
+    );
+    expect(screen.getByRole("status").textContent).toBe("请求失败 · AI Gateway · 响应流中断");
+  });
   it("explains why a retry failed when it differs from why it was scheduled", () => {
     const retry = {
       request_id: "request",
@@ -211,7 +231,7 @@ describe("TurnProgress", () => {
       />,
     );
     expect(screen.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
-      "推理上游限流 (429) · 第 2/5 次尝试失败：AI Gateway · 响应流中断 (200)",
+      "推理上游限流 (429) · 第 2/5 次尝试失败：AI Gateway · 响应流中断",
       "推理上游限流 (429) · 第 2/5 次尝试失败",
       "推理上游限流 (429) · 第 2/5 次尝试失败",
     ]);

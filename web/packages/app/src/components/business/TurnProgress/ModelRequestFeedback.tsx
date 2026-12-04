@@ -59,7 +59,7 @@ function requestReason(
     : `${t(sources[status.source] ?? "modelRequestSourceGateway")} · ${t(
         causes[status.category] ?? "modelRequestServerError",
       )}`;
-  return status.http_status ? `${reason} (${status.http_status})` : reason;
+  return status.http_status && status.http_status >= 400 ? `${reason} (${status.http_status})` : reason;
 }
 
 function retryOutcome(retry: ModelRetry, t: TranslateFn) {
