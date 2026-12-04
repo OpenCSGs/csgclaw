@@ -184,6 +184,7 @@ export function RuntimeOptionsFields({
         </Field>
         {drive ? (
           <DriveWorkspaceFields
+            key={draft.agent_id}
             value={drive}
             point={inputValue}
             locale={locale}
