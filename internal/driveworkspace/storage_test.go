@@ -137,21 +137,32 @@ func TestMountNeverHidesFiles(t *testing.T) {
 	}
 }
 
-func TestDriveAccountValidationPrecedesLookup(t *testing.T) {
+func TestDriveLookupUsesEnteredAddress(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
-	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
-		t.Error("unexpected IAM request")
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if r.URL.Query().Get("user_id") != "alice" || r.Header.Get("Authorization") != "Bearer test-session" {
+			t.Error("named workspace lookup must use the entered address with the login token", r.URL, r.Header.Get("Authorization"))
+		}
+		_, _ = w.Write([]byte(`{"user_id":"alice","bucket":"personal-bucket","credentials":{"access_key_id":"test-key","secret_access_key":"test-secret"}}`))
 	}))
 	defer server.Close()
 	req := BrowseRequest{Address: server.URL, Workspace: "alice"}
 	if _, err := Browse(t.Context(), req); !errors.Is(err, ErrLoginRequired) {
 		t.Fatal(err)
 	}
+	if calls != 0 {
+		t.Fatal("IAM lookup before login")
+	}
 	login(t, "other")
-	if _, err := Browse(t.Context(), req); !errors.Is(err, ErrUntrustedIAM) {
+	if _, err := Browse(t.Context(), req); err != nil {
 		t.Fatal(err)
+	}
+	if calls != 1 {
+		t.Fatal("named workspace lookup did not use the entered address")
 	}
 	parent := filepath.Join(home, "new")
 	opts := map[string]any{"local_workspace_dir": filepath.Join(parent, "workspace"), Option: map[string]any{"user_id": "alice", "address": server.URL, "bucket": "alice", "prefix": ""}}
