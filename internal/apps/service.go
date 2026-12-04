@@ -518,6 +518,7 @@ func (s *Service) connectWithRecovery(ctx context.Context, agentID, id string, e
 	}
 	e.generation++
 	generation := e.generation
+	credentialGeneration := s.credentialGeneration
 	e.record = r
 	operationCtx, cancelOperation := context.WithCancel(ctx)
 	e.pendingCancel = cancelOperation
@@ -528,7 +529,7 @@ func (s *Service) connectWithRecovery(ctx context.Context, agentID, id string, e
 	conn, _, connectErr := s.open(operationCtx, agentID, r.AppID, r.Config, r.Credentials, dirs, func() { go s.refreshTools(agentID, id, generation) })
 	s.mu.Lock()
 	e, err = s.findLocked(agentID, id)
-	if err != nil || e.generation != generation || s.ctx.Err() != nil {
+	if err != nil || e.generation != generation || (r.Config.AuthMode == "connector" && s.credentialGeneration != credentialGeneration) || s.ctx.Err() != nil {
 		s.mu.Unlock()
 		conn.close()
 		return Installation{}, fmt.Errorf("app connection was superseded")

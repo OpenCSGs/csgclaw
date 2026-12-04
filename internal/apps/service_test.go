@@ -966,3 +966,141 @@ func TestRestoreAllDefersBackgroundRecoveryUntilInitialRestoreFinishes(t *testin
 	}
 	t.Fatal("expected deferred background recovery to start after RestoreAll completed")
 }
+
+func TestRestoreAllInvalidatesCachedConnectorCredentialsOnRotation(t *testing.T) {
+	const agentCount = maxConcurrentAppRestores + 2
+	var restoring atomic.Bool
+	var invalidated atomic.Bool
+	var batch1Arrived atomic.Int32
+	var staleTokenAfterInvalidation atomic.Int32
+	var rotatedTokenSeen atomic.Int32
+	batch1Full := make(chan struct{})
+	releaseBatch1 := make(chan struct{})
+	var closeBatch1Full sync.Once
+	var closeReleaseBatch1 sync.Once
+
+	server := mcp.NewServer(&mcp.Implementation{Name: "fixture", Version: "1"}, &mcp.ServerOptions{Logger: quietLogger})
+	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{JSONResponse: true, Logger: quietLogger})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tok := r.Header.Get("PRIVATE-TOKEN")
+		if restoring.Load() && r.Method == http.MethodPost {
+			if invalidated.Load() {
+				if tok == "glpat-old" {
+					staleTokenAfterInvalidation.Add(1)
+				} else if tok == "glpat-new" {
+					rotatedTokenSeen.Add(1)
+				}
+			} else if tok == "glpat-old" {
+				if batch1Arrived.Add(1) >= maxConcurrentAppRestores {
+					closeBatch1Full.Do(func() { close(batch1Full) })
+				}
+				select {
+				case <-releaseBatch1:
+				case <-r.Context().Done():
+					return
+				}
+			}
+		}
+		handler.ServeHTTP(w, r)
+	}))
+	defer upstream.Close()
+	defer closeReleaseBatch1.Do(func() { close(releaseBatch1) })
+
+	var tokenMu sync.Mutex
+	currentToken := "glpat-old"
+	var resolveCalls atomic.Int32
+	resolver := func(_ context.Context, _ string, _ string, cfg Config) (ConnectorHTTPConfig, error) {
+		resolveCalls.Add(1)
+		tokenMu.Lock()
+		tok := currentToken
+		tokenMu.Unlock()
+		return ConnectorHTTPConfig{
+			Endpoint:    cfg.URL,
+			Token:       tok,
+			TokenHeader: "PRIVATE-TOKEN",
+			Headers:     http.Header{"X-GitLab-Base-URL": []string{cfg.GitLabBaseURL}},
+		}, nil
+	}
+
+	statePath := filepath.Join(t.TempDir(), "apps.json")
+	svc, err := NewService(statePath, Options{ResolveConnectorHTTP: resolver})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range agentCount {
+		agentID := fmt.Sprintf("agent-%02d", i)
+		if _, err := svc.Create(context.Background(), agentID, CreateRequest{
+			AppID: "gitlab",
+			Name:  fmt.Sprintf("GitLab-%02d", i),
+			Config: Config{
+				URL:           upstream.URL,
+				AuthMode:      "connector",
+				ConnectorID:   "gitlab",
+				GitLabBaseURL: "https://gitlab.example.com",
+			},
+			Connect: true,
+		}); err != nil {
+			_ = svc.Close()
+			t.Fatalf("Create(%s) error = %v", agentID, err)
+		}
+	}
+	if err := svc.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	resolveCalls.Store(0)
+	restoring.Store(true)
+	reopened, err := NewService(statePath, Options{ResolveConnectorHTTP: resolver})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- reopened.RestoreAll(ctx) }()
+
+	select {
+	case <-batch1Full:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("batch 1 did not fill restore workers (arrived=%d/%d)", batch1Arrived.Load(), maxConcurrentAppRestores)
+	}
+
+	// Rotate the connector credential and invalidate while batch 1 is in flight
+	// and batch 2 is still queued.
+	tokenMu.Lock()
+	currentToken = "glpat-new"
+	tokenMu.Unlock()
+	reopened.InvalidateConnector("gitlab")
+	invalidated.Store(true)
+	closeReleaseBatch1.Do(func() { close(releaseBatch1) })
+
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("RestoreAll did not finish after releasing batch 1")
+	}
+
+	if got := staleTokenAfterInvalidation.Load(); got != 0 {
+		t.Fatalf("upstream received stale token %d times after InvalidateConnector, want 0", got)
+	}
+	if got := rotatedTokenSeen.Load(); got == 0 {
+		t.Fatalf("expected batch 2 to connect with rotated token glpat-new, got 0 requests")
+	}
+	if got := resolveCalls.Load(); got != 2 {
+		t.Fatalf("ResolveConnectorHTTP calls = %d, want 2 (one before and one after invalidation)", got)
+	}
+	// Batch 1 entries that resolved glpat-old must not be installed as connected.
+	reopened.mu.Lock()
+	connectedCount := 0
+	for _, e := range reopened.entries {
+		if e.record.Status == "connected" {
+			connectedCount++
+		}
+	}
+	reopened.mu.Unlock()
+	if connectedCount != agentCount-maxConcurrentAppRestores {
+		t.Fatalf("connected entries = %d, want only batch 2 (%d)", connectedCount, agentCount-maxConcurrentAppRestores)
+	}
+}

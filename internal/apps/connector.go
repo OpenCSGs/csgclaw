@@ -305,17 +305,28 @@ func cloneConnectorHTTPConfig(in ConnectorHTTPConfig) ConnectorHTTPConfig {
 	return out
 }
 
+func (s *Service) currentCredentialGeneration() uint64 {
+	s.mu.Lock()
+	gen := s.credentialGeneration
+	s.mu.Unlock()
+	return gen
+}
+
 func (s *Service) resolveConnectorHTTP(ctx context.Context, agentID, appID string, c Config) (ConnectorHTTPConfig, error) {
 	cache, _ := ctx.Value(connectorResolveCacheKey{}).(*connectorResolveCache)
 	if cache == nil {
 		return s.options.ResolveConnectorHTTP(ctx, agentID, appID, c)
 	}
-	key := appID + "\x00" + strings.TrimSpace(c.ConnectorID) + "\x00" + strings.TrimSpace(c.GitLabBaseURL) + "\x00" + strings.TrimSpace(c.URL)
+	gen := s.currentCredentialGeneration()
+	key := fmt.Sprintf("%d\x00%s\x00%s\x00%s\x00%s", gen, appID, strings.TrimSpace(c.ConnectorID), strings.TrimSpace(c.GitLabBaseURL), strings.TrimSpace(c.URL))
 	cache.mu.Lock()
 	if call, ok := cache.calls[key]; ok {
 		cache.mu.Unlock()
 		select {
 		case <-call.done:
+			if s.currentCredentialGeneration() != gen {
+				return ConnectorHTTPConfig{}, ErrChanged
+			}
 			return cloneConnectorHTTPConfig(call.resolved), call.err
 		case <-ctx.Done():
 			return ConnectorHTTPConfig{}, ctx.Err()
@@ -335,6 +346,9 @@ func (s *Service) resolveConnectorHTTP(ctx context.Context, agentID, appID strin
 	}()
 	select {
 	case <-call.done:
+		if s.currentCredentialGeneration() != gen {
+			return ConnectorHTTPConfig{}, ErrChanged
+		}
 		return cloneConnectorHTTPConfig(call.resolved), call.err
 	case <-ctx.Done():
 		return ConnectorHTTPConfig{}, ctx.Err()
