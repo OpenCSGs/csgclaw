@@ -500,6 +500,170 @@ func TestEnsureSkillsWritableRecoversPendingTransaction(t *testing.T) {
 	}
 }
 
+func writePreparedSkillsJournal(t *testing.T, journal, skillsRoot, agentID string) {
+	t.Helper()
+	if err := os.MkdirAll(journal, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	record := workspaceSkillsTransactionState{
+		Version:    workspaceSkillsTransactionVersion,
+		Phase:      workspaceSkillsStatePrepared,
+		AgentID:    agentID,
+		SourceRoot: skillsRoot,
+		TargetRoot: skillsRoot,
+		SourceMode: uint32(0o755),
+		Entries:    []workspaceSkillsPreservedEntry{{Name: "hello"}},
+	}
+	data, err := json.Marshal(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(journal, workspaceSkillsStateFileName), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// connectorJournalFixture builds the reviewer's scenario: a prepared journal
+// whose preserved copy is older, an interrupted workspace copy identical to the
+// connector bundle, and no ownership record for the skill.
+func connectorJournalFixture(t *testing.T) (*Controller, string, string) {
+	t.Helper()
+	state := filepath.Join(t.TempDir(), "agents.json")
+	svc, err := NewController(testModelConfig(), config.ServerConfig{}, "manager-image:test", state, WithRuntime(fakeAgentRuntime{kind: RuntimeKindCodex}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.agents["agent-qa"] = Agent{ID: "agent-qa", Name: "qa", Role: RoleWorker, RuntimeKind: RuntimeKindCodex}
+	skillsRoot, err := svc.agentSkillsRoot("agent-qa", RuntimeKindCodex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(skillsRoot, "hello"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(skillsRoot, "hello", "SKILL.md"), []byte("# hello\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	home, err := svc.agentHomeDir("agent-qa")
+	if err != nil {
+		t.Fatal(err)
+	}
+	journal := workspaceSkillsTransactionRoot(home)
+	preserved := filepath.Join(journal, "preserved", "hello", "SKILL.md")
+	if err := os.MkdirAll(filepath.Dir(preserved), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(preserved, []byte("# older copy\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writePreparedSkillsJournal(t, journal, skillsRoot, "agent-qa")
+	bundle := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(bundle, "hello"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bundle, "hello", "SKILL.md"), []byte("# hello\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return svc, skillsRoot, bundle
+}
+
+// The plan decides ownership from the live skills tree. Built against the
+// interrupted workspace it marks the matching skill unmanaged; recovery then
+// restores the older copy and the apply loop skips it, reporting success with
+// the wrong skill. Planning must recover first and see the real conflict.
+func TestPlanConnectorSkillsRecoversBeforePlanning(t *testing.T) {
+	svc, skillsRoot, bundle := connectorJournalFixture(t)
+	_, err := svc.PlanConnectorSkills("agent-qa", bundle, "v1", nil, true)
+	if err == nil || !strings.Contains(err.Error(), "skill_conflict") {
+		t.Fatalf("PlanConnectorSkills() error = %v, want skill_conflict against the recovered copy", err)
+	}
+	got, err := os.ReadFile(filepath.Join(skillsRoot, "hello", "SKILL.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "# older copy\n" {
+		t.Fatalf("skill = %q, want the recovered older copy", got)
+	}
+}
+
+// A plan persisted before a recovery is stale: its unmanaged decision was made
+// against the interrupted copy. Apply must re-check that decision after
+// recovering instead of silently skipping the restored skill.
+func TestApplyConnectorSkillsRejectsStaleUnmanagedPlan(t *testing.T) {
+	svc, skillsRoot, bundle := connectorJournalFixture(t)
+	digest, err := skill.DirectoryDigest(filepath.Join(skillsRoot, "hello"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := skill.SkillPlan{Bundle: bundle, After: []skill.ManagedSkill{{Name: "hello", Version: "v1", Digest: digest, Managed: false}}}
+	err = svc.ApplyConnectorSkills(context.Background(), "agent-qa", plan)
+	if err == nil || !strings.Contains(err.Error(), "skill_conflict") {
+		t.Fatalf("ApplyConnectorSkills() error = %v, want skill_conflict for the stale plan", err)
+	}
+	got, err := os.ReadFile(filepath.Join(skillsRoot, "hello", "SKILL.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "# older copy\n" {
+		t.Fatalf("skill = %q, want the recovered older copy", got)
+	}
+}
+
+// A user may edit their own skills at any time, and replanning never refreshes
+// the digests carried in plan.Before. Revalidating those would reject every
+// future apply, so an edited user-owned skill outside the bundle must not block.
+func TestApplyConnectorSkillsAllowsEditedUserOwnedSkill(t *testing.T) {
+	svc, err := NewController(testModelConfig(), config.ServerConfig{}, "manager-image:test", filepath.Join(t.TempDir(), "agents.json"), WithRuntime(fakeAgentRuntime{kind: RuntimeKindCodex}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.agents["agent-qa"] = Agent{ID: "agent-qa", Name: "qa", Role: RoleWorker, RuntimeKind: RuntimeKindCodex}
+	skillsRoot, err := svc.agentSkillsRoot("agent-qa", RuntimeKindCodex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mine := filepath.Join(skillsRoot, "mine")
+	if err := os.MkdirAll(mine, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(mine, "SKILL.md"), []byte("# mine v1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stale, err := skill.DirectoryDigest(mine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(mine, "SKILL.md"), []byte("# mine edited by the user\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bundle := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(bundle, "hello"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bundle, "hello", "SKILL.md"), []byte("# hello\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bundleDigest, err := skill.DirectoryDigest(filepath.Join(bundle, "hello"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := skill.SkillPlan{
+		Bundle: bundle,
+		Before: []skill.ManagedSkill{{Name: "mine", Digest: stale, Managed: false}},
+		After:  []skill.ManagedSkill{{Name: "hello", Version: "v1", Digest: bundleDigest, Managed: true}},
+	}
+	if err := svc.ApplyConnectorSkills(context.Background(), "agent-qa", plan); err != nil {
+		t.Fatalf("ApplyConnectorSkills() error = %v, want success for an edited user-owned skill", err)
+	}
+	got, err := os.ReadFile(filepath.Join(mine, "SKILL.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "# mine edited by the user\n" {
+		t.Fatalf("user skill = %q, want the user's own edit left alone", got)
+	}
+}
+
 func skillArchive(t *testing.T, name string) []byte {
 	t.Helper()
 	var buf bytes.Buffer

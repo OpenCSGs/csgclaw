@@ -20,6 +20,14 @@ func (s *Controller) ConnectorSkillsRoot(id string) (string, error) {
 	return s.agentSkillsRoot(id, selected.RuntimeKind)
 }
 func (s *Controller) PlanConnectorSkills(id, bundle, version string, previous []skill.ManagedSkill, enabled bool) (skill.SkillPlan, error) {
+	// The plan reads the live skills tree to decide ownership. While a journal
+	// is pending that tree is an interrupted workspace: a matching file there
+	// gets marked unmanaged, and after recovery restores the older copy the
+	// apply loop skips it, reporting success with the wrong skill in place.
+	// Recover before planning; callers hold the agent's lifecycle lease.
+	if err := s.recoverPendingSkillsTransaction(id); err != nil {
+		return skill.SkillPlan{}, err
+	}
 	root, err := s.ConnectorSkillsRoot(id)
 	if err != nil {
 		return skill.SkillPlan{}, err
@@ -90,6 +98,29 @@ func (s *Controller) ApplyConnectorSkills(ctx context.Context, id string, plan s
 		root, err := s.ConnectorSkillsRoot(id)
 		if err != nil {
 			return err
+		}
+		// A persisted plan may predate a recovery that changed the workspace.
+		// The loop below trusts unmanaged decisions and skips those skills, so
+		// re-check them against the recovered tree; a mismatch means the plan
+		// is stale and the caller must replan instead of keeping the wrong copy.
+		// Only After is checked: replanning rebuilds After from the live tree, so
+		// a conflict there is recoverable. Before carries digests from persisted
+		// state that replanning never refreshes, and a user is free to edit their
+		// own skills, so checking it would reject every future apply forever.
+		for _, item := range plan.After {
+			if item.Managed {
+				continue
+			}
+			actual, err := skill.DirectoryDigest(filepath.Join(root, item.Name))
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if actual != item.Digest {
+				return fmt.Errorf("skill_conflict: %s", item.Name)
+			}
 		}
 		if err := os.MkdirAll(root, 0755); err != nil {
 			return err
