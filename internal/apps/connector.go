@@ -232,7 +232,7 @@ func (s *Service) buildTransport(ctx context.Context, agentID, appID string, c C
 				return nil, ErrUnsupportedOAuth
 			}
 			var err error
-			resolved, err = s.options.ResolveConnectorHTTP(ctx, agentID, appID, c)
+			resolved, err = s.resolveConnectorHTTP(ctx, agentID, appID, c)
 			if err != nil {
 				return nil, err
 			}
@@ -274,6 +274,71 @@ func setHeaderValue(headers map[string]string, name, value string) {
 		}
 	}
 	headers[name] = value
+}
+
+type connectorResolveCacheKey struct{}
+
+type connectorResolveCall struct {
+	done     chan struct{}
+	resolved ConnectorHTTPConfig
+	err      error
+}
+
+type connectorResolveCache struct {
+	parentCtx context.Context
+	mu        sync.Mutex
+	calls     map[string]*connectorResolveCall
+}
+
+func withConnectorResolveCache(ctx context.Context) context.Context {
+	return context.WithValue(ctx, connectorResolveCacheKey{}, &connectorResolveCache{
+		parentCtx: ctx,
+		calls:     make(map[string]*connectorResolveCall),
+	})
+}
+
+func cloneConnectorHTTPConfig(in ConnectorHTTPConfig) ConnectorHTTPConfig {
+	out := in
+	if in.Headers != nil {
+		out.Headers = in.Headers.Clone()
+	}
+	return out
+}
+
+func (s *Service) resolveConnectorHTTP(ctx context.Context, agentID, appID string, c Config) (ConnectorHTTPConfig, error) {
+	cache, _ := ctx.Value(connectorResolveCacheKey{}).(*connectorResolveCache)
+	if cache == nil {
+		return s.options.ResolveConnectorHTTP(ctx, agentID, appID, c)
+	}
+	key := appID + "\x00" + strings.TrimSpace(c.ConnectorID) + "\x00" + strings.TrimSpace(c.GitLabBaseURL) + "\x00" + strings.TrimSpace(c.URL)
+	cache.mu.Lock()
+	if call, ok := cache.calls[key]; ok {
+		cache.mu.Unlock()
+		select {
+		case <-call.done:
+			return cloneConnectorHTTPConfig(call.resolved), call.err
+		case <-ctx.Done():
+			return ConnectorHTTPConfig{}, ctx.Err()
+		}
+	}
+	call := &connectorResolveCall{done: make(chan struct{})}
+	cache.calls[key] = call
+	cache.mu.Unlock()
+
+	callCtx := cache.parentCtx
+	if callCtx == nil {
+		callCtx = ctx
+	}
+	go func() {
+		call.resolved, call.err = s.options.ResolveConnectorHTTP(callCtx, agentID, appID, c)
+		close(call.done)
+	}()
+	select {
+	case <-call.done:
+		return cloneConnectorHTTPConfig(call.resolved), call.err
+	case <-ctx.Done():
+		return ConnectorHTTPConfig{}, ctx.Err()
+	}
 }
 
 func connectorHTTPClient(c Config, credentials Credentials, tokenSources ...feishutransport.TenantTokenSource) (*http.Client, error) {

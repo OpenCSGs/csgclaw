@@ -787,3 +787,182 @@ func TestRestoreAllConnectsMultipleAgentsConcurrently(t *testing.T) {
 		t.Fatalf("RestoreAll() error = %v (arrived=%d/%d)", err, arrived.Load(), agentCount)
 	}
 }
+
+func TestRestoreAllCoalescesSharedConnectorCredentialValidation(t *testing.T) {
+	const agentCount = 10
+	server := mcp.NewServer(&mcp.Implementation{Name: "fixture", Version: "1"}, &mcp.ServerOptions{Logger: quietLogger})
+	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{JSONResponse: true, Logger: quietLogger})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("PRIVATE-TOKEN") != "glpat-shared" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		handler.ServeHTTP(w, r)
+	}))
+	defer upstream.Close()
+
+	var resolveMu sync.Mutex
+	var resolveCalls atomic.Int32
+	var slowResolve atomic.Bool
+	resolver := func(ctx context.Context, _ string, _ string, cfg Config) (ConnectorHTTPConfig, error) {
+		resolveMu.Lock()
+		defer resolveMu.Unlock()
+		resolveCalls.Add(1)
+		if slowResolve.Load() {
+			timer := time.NewTimer(150 * time.Millisecond)
+			defer timer.Stop()
+			select {
+			case <-timer.C:
+			case <-ctx.Done():
+				return ConnectorHTTPConfig{}, ctx.Err()
+			}
+		}
+		return ConnectorHTTPConfig{
+			Endpoint:    cfg.URL,
+			Token:       "glpat-shared",
+			TokenHeader: "PRIVATE-TOKEN",
+			Headers:     http.Header{"X-GitLab-Base-URL": []string{cfg.GitLabBaseURL}},
+		}, nil
+	}
+
+	statePath := filepath.Join(t.TempDir(), "apps.json")
+	svc, err := NewService(statePath, Options{ResolveConnectorHTTP: resolver})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range agentCount {
+		agentID := fmt.Sprintf("agent-%02d", i)
+		if _, err := svc.Create(context.Background(), agentID, CreateRequest{
+			AppID: "gitlab",
+			Name:  fmt.Sprintf("GitLab-%02d", i),
+			Config: Config{
+				URL:           upstream.URL,
+				AuthMode:      "connector",
+				ConnectorID:   "gitlab",
+				GitLabBaseURL: "https://gitlab.example.com",
+			},
+			Connect: true,
+		}); err != nil {
+			_ = svc.Close()
+			t.Fatalf("Create(%s) error = %v", agentID, err)
+		}
+	}
+	if err := svc.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	resolveCalls.Store(0)
+	slowResolve.Store(true)
+	reopened, err := NewService(statePath, Options{ResolveConnectorHTTP: resolver})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+
+	start := time.Now()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := reopened.RestoreAll(ctx); err != nil {
+		t.Fatalf("RestoreAll() error = %v", err)
+	}
+	if got := resolveCalls.Load(); got != 1 {
+		t.Fatalf("ResolveConnectorHTTP calls during RestoreAll = %d, want 1", got)
+	}
+	// Serial uncoalesced validation for 10 agents * 150ms would take >= 1.5s.
+	if elapsed := time.Since(start); elapsed >= time.Second {
+		t.Fatalf("RestoreAll() took %v, expected coalesced validation well under 1s", elapsed)
+	}
+}
+
+func TestRestoreAllDefersBackgroundRecoveryUntilInitialRestoreFinishes(t *testing.T) {
+	const agentCount = 12
+	var restoring atomic.Bool
+	var inFlight atomic.Int32
+	var maxInFlight atomic.Int32
+	var slowCount atomic.Int32
+	var postRestoreRetry atomic.Int32
+
+	server := mcp.NewServer(&mcp.Implementation{Name: "fixture", Version: "1"}, &mcp.ServerOptions{Logger: quietLogger})
+	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{JSONResponse: true, Logger: quietLogger})
+	var restoreDone atomic.Bool
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !restoring.Load() {
+			handler.ServeHTTP(w, r)
+			return
+		}
+		if restoreDone.Load() {
+			postRestoreRetry.Add(1)
+			http.Error(w, "still unhealthy", http.StatusServiceUnavailable)
+			return
+		}
+		cur := inFlight.Add(1)
+		for {
+			prev := maxInFlight.Load()
+			if cur <= prev || maxInFlight.CompareAndSwap(prev, cur) {
+				break
+			}
+		}
+		defer inFlight.Add(-1)
+
+		// Hold 8 requests past the 1s recovery initial backoff while the other
+		// bindings fail immediately; deferred recovery must not fire during RestoreAll.
+		if slowCount.Add(1) <= maxConcurrentAppRestores {
+			timer := time.NewTimer(1300 * time.Millisecond)
+			defer timer.Stop()
+			select {
+			case <-timer.C:
+			case <-r.Context().Done():
+				return
+			}
+		}
+		http.Error(w, "unhealthy upstream", http.StatusServiceUnavailable)
+	}))
+	defer upstream.Close()
+
+	statePath := filepath.Join(t.TempDir(), "apps.json")
+	svc, err := NewService(statePath, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range agentCount {
+		agentID := fmt.Sprintf("agent-%02d", i)
+		if _, err := svc.Create(context.Background(), agentID, CreateRequest{
+			AppID:   "gitlab",
+			Name:    fmt.Sprintf("GitLab-%02d", i),
+			Config:  Config{URL: upstream.URL, AuthMode: "none"},
+			Connect: true,
+		}); err != nil {
+			_ = svc.Close()
+			t.Fatalf("Create(%s) error = %v", agentID, err)
+		}
+	}
+	if err := svc.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	restoring.Store(true)
+	reopened, err := NewService(statePath, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_ = reopened.RestoreAll(ctx)
+	restoreDone.Store(true)
+
+	if got := maxInFlight.Load(); got > maxConcurrentAppRestores {
+		t.Fatalf("max concurrent upstream attempts during RestoreAll = %d, want <= %d", got, maxConcurrentAppRestores)
+	}
+
+	// Verify deferred background recovery actually starts once RestoreAll returns.
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if postRestoreRetry.Load() > 0 {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatal("expected deferred background recovery to start after RestoreAll completed")
+}

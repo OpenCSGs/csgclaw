@@ -66,6 +66,8 @@ type Service struct {
 	cliDrain             chan chan struct{}
 	cliWG                sync.WaitGroup
 	mu                   sync.Mutex
+	restoreInFlight      int
+	deferredRecoveryIDs  map[string]struct{}
 	path                 string
 	dataRoot             string
 	ephemeralData        bool
@@ -538,7 +540,14 @@ func (s *Service) connectWithRecovery(ctx context.Context, agentID, id string, e
 		persistErr := s.persistLocked(id, &e.record)
 		out := s.viewLocked(e)
 		if persistErr == nil && recovery == nil {
-			s.startRecoveryLocked(e)
+			if s.restoreInFlight > 0 {
+				if s.deferredRecoveryIDs == nil {
+					s.deferredRecoveryIDs = make(map[string]struct{})
+				}
+				s.deferredRecoveryIDs[id] = struct{}{}
+			} else {
+				s.startRecoveryLocked(e)
+			}
 		}
 		s.mu.Unlock()
 		conn.close()
@@ -742,8 +751,27 @@ func (s *Service) restoreTargets(ctx context.Context, targets []restoreTarget) e
 	if len(targets) == 0 {
 		return nil
 	}
+	s.mu.Lock()
+	s.restoreInFlight++
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.restoreInFlight--
+		if s.restoreInFlight == 0 && len(s.deferredRecoveryIDs) > 0 {
+			ids := s.deferredRecoveryIDs
+			s.deferredRecoveryIDs = nil
+			for id := range ids {
+				if e, ok := s.entries[id]; ok {
+					s.startRecoveryLocked(e)
+				}
+			}
+		}
+		s.mu.Unlock()
+	}()
+
+	restoreCtx := withConnectorResolveCache(ctx)
 	if len(targets) == 1 {
-		_, err := s.connect(ctx, targets[0].agentID, targets[0].installationID, false)
+		_, err := s.connect(restoreCtx, targets[0].agentID, targets[0].installationID, false)
 		return err
 	}
 	sort.Slice(targets, func(i, j int) bool {
@@ -762,7 +790,7 @@ func (s *Service) restoreTargets(ctx context.Context, targets []restoreTarget) e
 			defer wg.Done()
 			for idx := range jobs {
 				target := targets[idx]
-				if _, err := s.connect(ctx, target.agentID, target.installationID, false); err != nil {
+				if _, err := s.connect(restoreCtx, target.agentID, target.installationID, false); err != nil {
 					errs[idx] = err
 				}
 			}
