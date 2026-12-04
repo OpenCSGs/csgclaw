@@ -66,6 +66,8 @@ type Service struct {
 	cliDrain             chan chan struct{}
 	cliWG                sync.WaitGroup
 	mu                   sync.Mutex
+	restoreInFlight      int
+	deferredRecoveryIDs  map[string]struct{}
 	path                 string
 	dataRoot             string
 	ephemeralData        bool
@@ -516,6 +518,7 @@ func (s *Service) connectWithRecovery(ctx context.Context, agentID, id string, e
 	}
 	e.generation++
 	generation := e.generation
+	credentialGeneration := s.credentialGeneration
 	e.record = r
 	operationCtx, cancelOperation := context.WithCancel(ctx)
 	e.pendingCancel = cancelOperation
@@ -526,7 +529,7 @@ func (s *Service) connectWithRecovery(ctx context.Context, agentID, id string, e
 	conn, _, connectErr := s.open(operationCtx, agentID, r.AppID, r.Config, r.Credentials, dirs, func() { go s.refreshTools(agentID, id, generation) })
 	s.mu.Lock()
 	e, err = s.findLocked(agentID, id)
-	if err != nil || e.generation != generation || s.ctx.Err() != nil {
+	if err != nil || e.generation != generation || (r.Config.AuthMode == "connector" && s.credentialGeneration != credentialGeneration) || s.ctx.Err() != nil {
 		s.mu.Unlock()
 		conn.close()
 		return Installation{}, fmt.Errorf("app connection was superseded")
@@ -538,7 +541,14 @@ func (s *Service) connectWithRecovery(ctx context.Context, agentID, id string, e
 		persistErr := s.persistLocked(id, &e.record)
 		out := s.viewLocked(e)
 		if persistErr == nil && recovery == nil {
-			s.startRecoveryLocked(e)
+			if s.restoreInFlight > 0 {
+				if s.deferredRecoveryIDs == nil {
+					s.deferredRecoveryIDs = make(map[string]struct{})
+				}
+				s.deferredRecoveryIDs[id] = struct{}{}
+			} else {
+				s.startRecoveryLocked(e)
+			}
 		}
 		s.mu.Unlock()
 		conn.close()
@@ -731,31 +741,93 @@ func (s *Service) Probe(ctx context.Context, agentID string, in ProbeRequest) (P
 	return *result, nil
 }
 
+const maxConcurrentAppRestores = 8
+
+type restoreTarget struct {
+	agentID        string
+	installationID string
+}
+
+func (s *Service) restoreTargets(ctx context.Context, targets []restoreTarget) error {
+	if len(targets) == 0 {
+		return nil
+	}
+	s.mu.Lock()
+	s.restoreInFlight++
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.restoreInFlight--
+		if s.restoreInFlight == 0 && len(s.deferredRecoveryIDs) > 0 {
+			ids := s.deferredRecoveryIDs
+			s.deferredRecoveryIDs = nil
+			for id := range ids {
+				if e, ok := s.entries[id]; ok {
+					s.startRecoveryLocked(e)
+				}
+			}
+		}
+		s.mu.Unlock()
+	}()
+
+	restoreCtx := withConnectorResolveCache(ctx)
+	if len(targets) == 1 {
+		_, err := s.connect(restoreCtx, targets[0].agentID, targets[0].installationID, false)
+		return err
+	}
+	sort.Slice(targets, func(i, j int) bool {
+		if targets[i].agentID != targets[j].agentID {
+			return targets[i].agentID < targets[j].agentID
+		}
+		return targets[i].installationID < targets[j].installationID
+	})
+	workers := min(len(targets), maxConcurrentAppRestores)
+	jobs := make(chan int)
+	errs := make([]error, len(targets))
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for range workers {
+		go func() {
+			defer wg.Done()
+			for idx := range jobs {
+				target := targets[idx]
+				if _, err := s.connect(restoreCtx, target.agentID, target.installationID, false); err != nil {
+					errs[idx] = err
+				}
+			}
+		}()
+	}
+	for i := range targets {
+		jobs <- i
+	}
+	close(jobs)
+	wg.Wait()
+	return errors.Join(errs...)
+}
+
 func (s *Service) Restore(ctx context.Context, agentID string) error {
 	items, _ := s.List(ctx, agentID)
-	var errs []error
+	targets := make([]restoreTarget, 0, len(items))
 	for _, item := range items {
-		if _, err := s.connect(ctx, agentID, item.InstallationID, false); err != nil {
-			errs = append(errs, err)
-		}
+		targets = append(targets, restoreTarget{agentID: agentID, installationID: item.InstallationID})
 	}
-	return errors.Join(errs...)
+	return s.restoreTargets(ctx, targets)
 }
 
 func (s *Service) RestoreAll(ctx context.Context) error {
 	s.mu.Lock()
 	agents := map[string]bool{}
+	targets := make([]restoreTarget, 0, len(s.entries))
 	for _, e := range s.entries {
 		if e.record.AgentID != "" {
 			agents[e.record.AgentID] = true
+			targets = append(targets, restoreTarget{agentID: e.record.AgentID, installationID: e.record.InstallationID})
 		}
 	}
 	s.mu.Unlock()
 	var errs []error
-	for agentID := range agents {
-		if err := s.Restore(ctx, agentID); err != nil {
-			errs = append(errs, err)
-		}
+	if err := s.restoreTargets(ctx, targets); err != nil {
+		errs = append(errs, err)
 	}
 	for _, drain := range []chan chan struct{}{s.scionDrain, s.cliDrain} {
 		done := make(chan struct{})
