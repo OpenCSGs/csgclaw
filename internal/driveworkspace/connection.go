@@ -22,7 +22,6 @@ var (
 	ErrAccountChanged   = errors.New("drive_account_changed")
 	ErrUnexpectedBucket = errors.New("drive_directory_denied")
 	ErrWorkspaceName    = errors.New("drive_workspace_name_required")
-	ErrUntrustedIAM     = errors.New("drive_untrusted_iam")
 	ErrDriveDenied      = errors.New("drive_access_denied")
 	ErrInvalidAddress   = errors.New("drive_invalid_address")
 )
@@ -77,7 +76,7 @@ func DefaultAddress() (string, error) {
 
 func driveBearer(address, workspace string, session auth.Record) (string, error) {
 	// The existing ECS listener serves the signed-in user's personal bucket over HTTP.
-	// Named workspaces use the authenticated IAM endpoint.
+	// Every other IAM address is used exactly as entered, with the current login token.
 	if address == defaultIAM && workspace == session.Account.UserID {
 		configured, err := DefaultAddress()
 		if err != nil {
@@ -87,30 +86,7 @@ func driveBearer(address, workspace string, session auth.Record) (string, error)
 			return "", nil
 		}
 	}
-	if err := trustedIAM(address); err != nil {
-		return "", err
-	}
 	return session.Tokens.AccessToken, nil
-}
-
-// Only deployment-configured IAM endpoints may receive the user's OpenCSG token.
-func trustedIAM(address string) error {
-	if !strings.HasPrefix(address, "https://") {
-		return ErrUntrustedIAM
-	}
-	primary, err := DefaultAddress()
-	if err != nil {
-		return err
-	}
-	if address == primary {
-		return nil
-	}
-	for _, raw := range strings.Split(setting("CSGCLAW_DRIVE_TRUSTED_IAM_URLS", ""), ",") {
-		if allowed, err := iamAddress(raw); err == nil && address == allowed {
-			return nil
-		}
-	}
-	return ErrUntrustedIAM
 }
 
 // The configured deployment may put IAM and S3 on separate hosts. For a

@@ -76,10 +76,16 @@ func TestWorkspaceUsesLoginCredential(t *testing.T) {
 		if _, err := Browse(t.Context(), BrowseRequest{Address: iam.URL, Workspace: "design-team"}); err != nil {
 			t.Fatal(err)
 		}
-		for _, endpoint := range []string{strings.Replace(iam.URL, "https:", "http:", 1), hub.URL, "https://other.invalid"} {
-			if _, err := Connect(t.Context(), endpoint, "design-team"); !errors.Is(err, ErrUntrustedIAM) {
-				t.Fatal("unexpected endpoint accepted", err)
+		// The address entered in the UI is used as-is, including plain HTTP.
+		plainIAM := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Query().Get("user_id") != "design-team" || r.Header.Get("Authorization") != "Bearer member-session" {
+				t.Error("unexpected lookup on entered address", r.URL, r.Header.Get("Authorization"))
 			}
+			fmt.Fprint(w, `{"user_id":"design-team","bucket":"design-team","credentials":{"access_key_id":"fixture-ak","secret_access_key":"fixture-sk"}}`)
+		}))
+		defer plainIAM.Close()
+		if _, err := Connect(t.Context(), plainIAM.URL, "design-team"); err != nil {
+			t.Fatal(err)
 		}
 	}
 }
@@ -165,7 +171,7 @@ func TestExistingECSPersonalWorkspace(t *testing.T) {
 	if token, err := driveBearer(defaultIAM, "alice", r); err != nil || token != "" {
 		t.Fatal("unexpected credentials on legacy endpoint", err)
 	}
-	if _, err := driveBearer(defaultIAM, "team-project", r); !errors.Is(err, ErrUntrustedIAM) {
-		t.Fatal("unexpected named workspace on legacy endpoint", err)
+	if token, err := driveBearer(defaultIAM, "team-project", r); err != nil || token != "login-secret" {
+		t.Fatal("named workspace must use the login token on the default endpoint", err)
 	}
 }
