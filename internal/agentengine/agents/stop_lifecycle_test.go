@@ -15,7 +15,7 @@ import (
 func TestStopInterruptsExecutionBeforeDraining(t *testing.T) {
 	for _, operation := range []string{"direct", "desired-state", "stale-version", "invalid-spec"} {
 		t.Run(operation, func(t *testing.T) {
-			t.Setenv("HOME", t.TempDir())
+			setTestHome(t, t.TempDir())
 			svc, err := NewController(testModelConfig(), config.ServerConfig{}, "manager-image:test", filepath.Join(t.TempDir(), "agents.json"), WithRuntime(fakeAgentRuntime{kind: RuntimeKindCodex}))
 			if err != nil {
 				t.Fatal(err)

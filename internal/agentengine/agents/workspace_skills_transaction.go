@@ -4,10 +4,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"csgclaw/internal/config"
 	skillinstall "csgclaw/internal/skill/installstate"
@@ -223,11 +225,38 @@ func (s *Controller) recoverWorkspaceSkillsTransactions() error {
 		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), ".") || !strings.HasSuffix(entry.Name(), workspaceSkillsTransactionSuffix) {
 			continue
 		}
-		if err := s.recoverWorkspaceSkillsTransactionAt(filepath.Join(root, entry.Name())); err != nil {
-			return err
+		tempRoot := filepath.Join(root, entry.Name())
+		if err := s.recoverWorkspaceSkillsTransactionAt(tempRoot); err != nil {
+			// One unreadable journal must not stop every other agent, and it must
+			// never be deleted: the preserved skills are usually the only copy
+			// left. Move it aside instead so startup continues and the data stays
+			// available for manual recovery.
+			quarantined, moveErr := quarantineWorkspaceSkillsTransaction(tempRoot)
+			if moveErr != nil {
+				return errors.Join(err, moveErr)
+			}
+			slog.Warn("workspace skills transaction unreadable; moved aside and continuing startup",
+				"transaction", tempRoot, "moved_to", quarantined, "error", err)
 		}
 	}
 	return nil
+}
+
+// quarantineWorkspaceSkillsTransaction renames an unreadable transaction
+// directory out of the recovery path. The new name intentionally no longer ends
+// with workspaceSkillsTransactionSuffix so the next scan skips it, and nothing
+// inside is removed.
+func quarantineWorkspaceSkillsTransaction(tempRoot string) (string, error) {
+	target := tempRoot + ".unreadable-" + time.Now().UTC().Format("20060102T150405")
+	if _, err := os.Lstat(target); err == nil {
+		return "", fmt.Errorf("skills transaction quarantine target %q already exists", target)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	if err := os.Rename(tempRoot, target); err != nil {
+		return "", fmt.Errorf("quarantine skills transaction %q: %w", tempRoot, err)
+	}
+	return target, nil
 }
 
 func (s *Controller) recoverWorkspaceSkillsTransaction(agentID string) error {

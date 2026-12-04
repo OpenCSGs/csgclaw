@@ -120,7 +120,7 @@ func stringSlicesEqual(a, b []string) bool {
 
 func TestEnsureManagerWorkspaceCopiesEmbeddedTemplate(t *testing.T) {
 	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
+	setTestHome(t, homeDir)
 
 	managerTemplate, err := resolveRuntimeTemplateRoot(RuntimeKindCodex, RoleManager)
 	if err != nil {

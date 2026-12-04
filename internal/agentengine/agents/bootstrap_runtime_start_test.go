@@ -12,7 +12,7 @@ import (
 )
 
 func TestBootstrapDefersConfiguredManagerUntilServing(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	statePath := filepath.Join(t.TempDir(), "agents.json")
 	serving, starts := false, 0
 	rt := fakeAgentRuntime{
@@ -80,7 +80,7 @@ func TestBootstrapDefersConfiguredManagerUntilServing(t *testing.T) {
 }
 
 func TestManagerStartupUsesConnectedCatalogWithoutGlobalDefault(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	svc, err := NewControllerWithLLM(config.LLMConfig{Providers: map[string]config.ProviderConfig{
 		ModelProviderIDOpenCSG: {Status: ModelProviderStatusConnected, Models: []string{"chat", "auto", "image"}, ImageModels: []string{"image"}},
 		"unavailable":          {Status: ModelProviderStatusFailed, Models: []string{"stale"}},

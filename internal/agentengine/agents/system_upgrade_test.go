@@ -21,7 +21,7 @@ import (
 func TestNormalStartupUpgradesOnlyStockSystemCopies(t *testing.T) {
 	for _, kind := range []string{RuntimeKindCodex, RuntimeKindDSH} {
 		t.Run(kind, func(t *testing.T) {
-			t.Setenv("HOME", t.TempDir())
+			setTestHome(t, t.TempDir())
 			stateFile := filepath.Join(t.TempDir(), "agents.json")
 			rt := fakeAgentRuntime{kind: kind, info: func(_ context.Context, h agentruntime.Handle) (agentruntime.Info, error) {
 				return agentruntime.Info{HandleID: h.HandleID, State: agentruntime.StateStopped}, nil

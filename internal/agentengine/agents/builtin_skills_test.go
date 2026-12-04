@@ -17,7 +17,7 @@ import (
 )
 
 func TestManagerInstallsBundledSkillsWithoutRuntime(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	svc, err := NewController(testModelConfig(), config.ServerConfig{}, "", filepath.Join(t.TempDir(), "agents.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -58,7 +58,7 @@ func TestManagerInstallsBundledSkillsWithoutRuntime(t *testing.T) {
 }
 
 func TestManagerBootstrapSurvivesBundledSkillFailures(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	root, err := local.SkillsRoot()
 	if err != nil {
 		t.Fatal(err)
@@ -109,7 +109,7 @@ func TestManagerRecreationPreservesUserOwnedBuiltinName(t *testing.T) {
 	for _, source := range []string{skillinstall.SourceLocal, skillinstall.SourceMarket, ""} {
 		for _, failCreate := range []bool{false, true} {
 			t.Run(fmt.Sprintf("source=%s/fail=%t", source, failCreate), func(t *testing.T) {
-				t.Setenv("HOME", t.TempDir())
+				setTestHome(t, t.TempDir())
 				var skillsRoot string
 				createFailure := errors.New("runtime creation failed")
 				svc, err := NewController(testModelConfig(), config.ServerConfig{ListenAddr: ":18080"}, "", filepath.Join(t.TempDir(), "agents.json"), WithRuntime(fakeAgentRuntime{

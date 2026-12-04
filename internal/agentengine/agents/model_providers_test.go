@@ -121,7 +121,7 @@ func TestCheckModelProviderUsesOpenCSGAIGatewayCredentials(t *testing.T) {
 }
 
 func TestModelProviderCatalogPrefersAvailableOpenCSGAuto(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	t.Setenv("CSGHUB_AIGATEWAY_BASE_URL", "https://gateway.example/team/aigateway")
 	for _, tc := range []struct {
 		name, id, baseURL string

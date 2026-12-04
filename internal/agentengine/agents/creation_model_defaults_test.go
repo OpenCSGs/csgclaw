@@ -47,7 +47,7 @@ func TestRecommendedCreationDefaults(t *testing.T) {
 }
 
 func TestCreationDefaultsPersistenceAndValidation(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	for _, filename := range []string{"agents.json", "state.json"} {
 		t.Run(filename, func(t *testing.T) {
 			state := filepath.Join(t.TempDir(), filename)
@@ -120,7 +120,7 @@ func TestCreationDefaultsPersistenceAndValidation(t *testing.T) {
 }
 
 func TestCreationDefaultCategoriesRemainIndependent(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	llm := config.LLMConfig{Providers: map[string]config.ProviderConfig{
 		"other":   {Status: "connected", Models: []string{"chat"}, ImageModels: []string{"image"}, VideoModels: []string{"video"}},
 		"opencsg": {Status: "failed", Models: []string{"auto"}, ImageModels: []string{"official-image"}, VideoModels: []string{"official-video"}},

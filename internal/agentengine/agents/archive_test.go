@@ -14,7 +14,7 @@ import (
 )
 
 func TestArchivePersistsDisablesStartupAndPreservesWorkspaceOnDelete(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	state := filepath.Join(t.TempDir(), "agents.json")
 	svc, err := NewController(testModelConfig(), config.ServerConfig{}, "manager-image:test", state, WithRuntime(fakeAgentRuntime{kind: RuntimeKindCodex}))
 	if err != nil {
@@ -125,7 +125,7 @@ func TestArchivePersistsDisablesStartupAndPreservesWorkspaceOnDelete(t *testing.
 }
 
 func TestFailedRestoreRetainsOriginalArchiveMetadata(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	state := filepath.Join(t.TempDir(), "agents.json")
 	svc, err := NewController(testModelConfig(), config.ServerConfig{}, "manager-image:test", state, WithRuntime(fakeAgentRuntime{
 		kind: RuntimeKindCodex,

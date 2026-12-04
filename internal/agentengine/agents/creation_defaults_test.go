@@ -11,7 +11,7 @@ import (
 )
 
 func TestCreationRemembersAllModelsAndIgnoresEditsAndRefresh(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	state := filepath.Join(t.TempDir(), "agents.json")
 	llm := config.LLMConfig{Default: "service.chat", Providers: map[string]config.ProviderConfig{"service": {BaseURL: "https://model.example/v1", APIKey: "test-key", Models: []string{"chat", "other"}, ImageModels: []string{"image"}, VideoModels: []string{"video"}}}}
 	rt := fakeAgentRuntime{kind: RuntimeKindCodex, new: func(_ context.Context, spec agentruntime.Spec) (agentruntime.Handle, error) {
