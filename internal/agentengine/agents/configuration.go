@@ -220,6 +220,12 @@ func (s *Controller) applyUpdate(ctx context.Context, id string, req UpdateReque
 		return Agent{}, fmt.Errorf("agent service is required")
 	}
 
+	if req.RuntimeOptions != nil && updateIncludesRuntimeOptions(req) {
+		if err := driveworkspace.Validate(*req.RuntimeOptions); err != nil {
+			return Agent{}, err
+		}
+	}
+
 	s.mu.Lock()
 	current, key, ok := s.agentByIDLocked(id)
 	if !ok {
@@ -771,7 +777,7 @@ func (s *Controller) validateTemplateRuntimeConfig(ctx context.Context, template
 }
 
 func (s *Controller) validateRuntimeConfig(ctx context.Context, runtimeKind string, current agentruntime.RuntimeConfigSnapshot) error {
-	if _, err := driveworkspace.Parse(current.Options); err != nil {
+	if err := driveworkspace.Validate(current.Options); err != nil {
 		return err
 	}
 	if s == nil {

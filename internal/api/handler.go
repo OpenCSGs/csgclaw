@@ -20,6 +20,7 @@ import (
 	"csgclaw/internal/config"
 	"csgclaw/internal/connectors"
 	"csgclaw/internal/conversationresource"
+	"csgclaw/internal/driveworkspace"
 	"csgclaw/internal/dshcli"
 	"csgclaw/internal/identity"
 	"csgclaw/internal/im"
@@ -1821,6 +1822,10 @@ func writeAgentGetError(w http.ResponseWriter, err error) {
 }
 
 func writeAgentOperationErrorWithBillingURL(w http.ResponseWriter, err error, defaultStatus int, billingURL string) {
+	if errors.Is(err, driveworkspace.ErrMountParent) {
+		writeCodedAPIError(w, http.StatusBadRequest, "drive_mount_parent_unavailable", err.Error())
+		return
+	}
 	if errors.Is(err, im.ErrAgentIdentityDeleted) {
 		writeCodedAPIError(w, http.StatusConflict, "agent_identity_deleted", err.Error())
 		return

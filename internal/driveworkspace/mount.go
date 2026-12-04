@@ -20,6 +20,33 @@ import (
 	"csgclaw/internal/processgroup"
 )
 
+var ErrMountParent = errors.New("the Drive mount point needs an existing parent directory")
+
+// Validate checks a proposed workspace without creating a directory or changing a mount.
+func Validate(options map[string]any) error {
+	selection, err := Parse(options)
+	if err != nil || selection.User == "" {
+		return err
+	}
+	_, err = resolveMountPoint(selection.Point)
+	return err
+}
+
+func resolveMountPoint(point string) (string, error) {
+	parent, err := filepath.EvalSymlinks(filepath.Dir(point))
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", ErrMountParent, err)
+	}
+	info, err := os.Stat(parent)
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", ErrMountParent, err)
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("%w: %s", ErrMountParent, parent)
+	}
+	return filepath.Join(parent, filepath.Base(point)), nil
+}
+
 // A mount may be shared by several local agents. The last agent releases it.
 type Manager struct {
 	mu     sync.Mutex
@@ -50,11 +77,10 @@ func (m *Manager) Ensure(ctx context.Context, id string, options map[string]any)
 		return errors.New("drive_account_changed")
 	}
 	// Resolve aliases in the parent before comparing mount points, including on macOS.
-	parent, err := filepath.EvalSymlinks(filepath.Dir(selection.Point))
+	selection.Point, err = resolveMountPoint(selection.Point)
 	if err != nil {
-		return fmt.Errorf("open mount parent: %w", err)
+		return err
 	}
-	selection.Point = filepath.Join(parent, filepath.Base(selection.Point))
 	var existing *mount
 	for owner, p := range m.agents {
 		if samePath(p.Point, selection.Point) && p.Directory == selection.Directory && p.User == user {

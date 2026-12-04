@@ -3664,6 +3664,8 @@ export const messages = {
       drive_login_site_mismatch: "当前登录站点与 Drive 配置的站点不同。",
       drive_account_changed: "请重新选择当前账号的存储桶和目录。",
       drive_iam_unavailable: "无法连接 Drive IAM，请检查网络或服务地址。",
+      drive_mount_parent_unavailable:
+        "本地挂载点的父目录不存在或无法访问。请点击「选择目录」，或输入本机已有目录下的新路径。",
       drive_directory_denied: "当前账号没有这个目录的写入权限。",
       drive_rclone_missing: "未找到 rclone，请安装 rclone 或使用包含 rclone 的 CSGClaw 安装包。",
       drive_list_failed: "无法读取 Drive 目录，请检查 S3 连接和目录权限。",
@@ -7679,6 +7681,8 @@ export const messages = {
       drive_login_site_mismatch: "The login site does not match the configured Drive site.",
       drive_account_changed: "Select a bucket and directory for the current account.",
       drive_iam_unavailable: "Cannot reach Drive IAM. Check the network and service address.",
+      drive_mount_parent_unavailable:
+        "The parent of the local mount point is missing or inaccessible. Choose a directory or enter a path under an existing directory on this computer.",
       drive_directory_denied: "Your account does not have write access to this directory.",
       drive_rclone_missing: "Install rclone or use a CSGClaw package that includes it.",
       drive_list_failed: "Cannot read the Drive directory. Check the S3 connection and directory permissions.",
