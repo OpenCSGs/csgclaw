@@ -149,10 +149,7 @@ func TestRetiredRuntimeMigrationRejectsCorruptStateWithoutWriting(t *testing.T) 
 
 func TestLegacyRuntimeRecordMigrationPreservesOtherRootSections(t *testing.T) {
 	root := t.TempDir()
-	writeFile(t, filepath.Join(root, localstore.RootStateFileName), `{"version":1,"mcpServers":{"keep":{"command":"test"}},"extension":{"large":9007199254740993},"agents":{"items":[{"id":"agent-old","name":"Old","role":"worker","runtime_id":"rt-agent-old"}],"runtimes":[{"id":"rt-agent-old","kind":"openclaw_sandbox","state":"running","sandbox_id":"old-box"}]},"participants":{"items":[]}}`)
-	if _, err := localstore.MigrateTypedIDs(localstore.MigrateOptions{Root: root}); err != nil {
-		t.Fatal(err)
-	}
+	writeFile(t, filepath.Join(root, localstore.RootStateFileName), `{"version":1,"mcpServers":{"keep":{"command":"test"}},"extension":{"large":9007199254740993},"agents":{"items":[{"id":"agent-old","name":"Old","role":"worker","runtime":{"kind":"openclaw_sandbox","state":"running","sandbox_id":"old-box"}}]},"participants":{"items":[]}}`)
 	if err := migrateAgentsWithMissingSandbox(t, root); err != nil {
 		t.Fatal(err)
 	}

@@ -184,7 +184,7 @@ func Run(opts Options) error {
 	}
 	handler.EnableConversationResources()
 	handler.SetEventStreamShutdown(streamCtx.Done())
-	if err := handler.RecoverRoomTasks(); err != nil {
+	if err := handler.RecoverRoomTaskState(); err != nil {
 		return fmt.Errorf("recover room tasks: %w", err)
 	}
 	if err := handler.RecoverVideoGenerations(runCtx); err != nil {
@@ -314,6 +314,8 @@ func Run(opts Options) error {
 		}
 		if opts.OnReady != nil {
 			opts.OnReady(handler, router)
+		} else {
+			handler.ReplayPendingRoomTaskDeliveries()
 		}
 	}()
 

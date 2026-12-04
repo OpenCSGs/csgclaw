@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"slices"
@@ -100,6 +101,25 @@ func (h *Handler) handleSkillUpdateCheck(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, info)
 }
 
+const skillUpdatesCacheTTL = 15 * time.Second
+
+type skillUpdatesCall struct {
+	done    chan struct{}
+	payload []byte
+	err     error
+}
+
+func (h *Handler) invalidateSkillUpdatesCache() {
+	if h == nil {
+		return
+	}
+	h.skillUpdatesMu.Lock()
+	h.skillUpdatesCacheKey = ""
+	h.skillUpdatesCacheAt = time.Time{}
+	h.skillUpdatesCachePayload = nil
+	h.skillUpdatesMu.Unlock()
+}
+
 func (h *Handler) handleSkillUpdates(w http.ResponseWriter, r *http.Request) {
 	conn, err := h.skillUpdateConnection(r)
 	if err != nil {
@@ -126,6 +146,47 @@ func (h *Handler) handleSkillUpdates(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	slices.Sort(names)
+
+	stateKey := fmt.Sprintf("%s|%s|%s", root, conn.Site, strings.Join(names, ","))
+	if rawRecords, err := json.Marshal(records); err == nil {
+		stateKey += "|" + string(rawRecords)
+	}
+
+	h.skillUpdatesMu.Lock()
+	if h.skillUpdatesCacheKey == stateKey && len(h.skillUpdatesCachePayload) > 0 && time.Since(h.skillUpdatesCacheAt) < skillUpdatesCacheTTL {
+		payload := h.skillUpdatesCachePayload
+		h.skillUpdatesMu.Unlock()
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(payload)
+		return
+	}
+	if h.skillUpdatesInflight == nil {
+		h.skillUpdatesInflight = make(map[string]*skillUpdatesCall)
+	}
+	if call, ok := h.skillUpdatesInflight[stateKey]; ok {
+		h.skillUpdatesMu.Unlock()
+		select {
+		case <-call.done:
+			if call.err != nil {
+				writeSkillUpdateError(w, call.err)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(call.payload)
+		case <-r.Context().Done():
+		}
+		return
+	}
+	call := &skillUpdatesCall{done: make(chan struct{})}
+	h.skillUpdatesInflight[stateKey] = call
+	h.skillUpdatesMu.Unlock()
+
+	checkCtx, cancelCheck := context.WithTimeout(context.WithoutCancel(r.Context()), 30*time.Second)
+	defer cancelCheck()
+	sharedReq := r.Clone(checkCtx)
+
 	items := make([]updates.Info, len(names))
 	jobs := make(chan int)
 	var workers sync.WaitGroup
@@ -134,7 +195,7 @@ func (h *Handler) handleSkillUpdates(w http.ResponseWriter, r *http.Request) {
 		go func() {
 			defer workers.Done()
 			for i := range jobs {
-				info, err := h.checkSkillUpdate(r, conn, names[i], updates.CheckOptions{})
+				info, err := h.checkSkillUpdate(sharedReq, conn, names[i], updates.CheckOptions{})
 				if err != nil {
 					info = updates.Info{Name: names[i], Error: "skill_update_check_failed", Targets: []updates.Target{}}
 				}
@@ -147,13 +208,37 @@ func (h *Handler) handleSkillUpdates(w http.ResponseWriter, r *http.Request) {
 	}
 	close(jobs)
 	workers.Wait()
-	writeJSON(w, http.StatusOK, struct {
+
+	payload, err := json.Marshal(struct {
 		Items     []updates.Info `json:"items"`
 		CheckedAt time.Time      `json:"checkedAt"`
 	}{items, time.Now().UTC()})
+	if err != nil {
+		call.err = err
+		h.skillUpdatesMu.Lock()
+		delete(h.skillUpdatesInflight, stateKey)
+		h.skillUpdatesMu.Unlock()
+		close(call.done)
+		writeSkillUpdateError(w, err)
+		return
+	}
+	call.payload = payload
+
+	h.skillUpdatesMu.Lock()
+	delete(h.skillUpdatesInflight, stateKey)
+	h.skillUpdatesCacheKey = stateKey
+	h.skillUpdatesCacheAt = time.Now()
+	h.skillUpdatesCachePayload = payload
+	h.skillUpdatesMu.Unlock()
+	close(call.done)
+
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(payload)
 }
 
 func (h *Handler) handleSkillUpdatesApply(w http.ResponseWriter, r *http.Request) {
+	defer h.invalidateSkillUpdatesCache()
 	var req struct {
 		Items []updates.Decision `json:"items"`
 	}

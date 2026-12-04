@@ -1054,6 +1054,8 @@ export const messages = {
     sidebarAppearanceLanguage: "外观与语言",
     sidebarNewVersion: "新版本 {version} 可用",
     sidebarDismissUpdateNotice: "关闭新版本提示",
+    outdatedDataNoticeTitle: "旧版数据已自动备份并重置",
+    outdatedDataNoticeMessage: "检测到本地数据目录过于老旧，已将原目录备份至 {path}，并直接初始化了新的数据目录。",
     feedbackMenuAction: "提交反馈",
     feedbackAttachmentsAwaitingStatus: "提交结果待确认，暂时无法添加附件。",
     feedbackAttachmentsFull: "图片和压缩包均已达到上限，请先移除附件。",
@@ -4923,6 +4925,9 @@ export const messages = {
     sidebarAppearanceLanguage: "Appearance and language",
     sidebarNewVersion: "New version {version} available",
     sidebarDismissUpdateNotice: "Dismiss update notice",
+    outdatedDataNoticeTitle: "Outdated local data backed up and reset",
+    outdatedDataNoticeMessage:
+      "Your previous local data directory was too outdated to migrate. It was backed up to {path}, and a fresh data directory has been initialized.",
     feedbackMenuAction: "Submit feedback",
     feedbackAttachmentsAwaitingStatus: "You can’t add attachments while the submission result is unconfirmed.",
     feedbackAttachmentsFull: "Both attachment limits have been reached. Remove a file to add another.",
