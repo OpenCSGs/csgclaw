@@ -60,8 +60,13 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	oldHome, hadHome := os.LookupEnv("HOME")
+	oldProfile, hadProfile := os.LookupEnv("USERPROFILE")
 	if err := os.Setenv("HOME", testHome); err != nil {
 		fmt.Fprintf(os.Stderr, "set test HOME: %v\n", err)
+		os.Exit(1)
+	}
+	if err := os.Setenv("USERPROFILE", testHome); err != nil {
+		fmt.Fprintf(os.Stderr, "set test USERPROFILE: %v\n", err)
 		os.Exit(1)
 	}
 	code := m.Run()
@@ -69,6 +74,11 @@ func TestMain(m *testing.M) {
 		_ = os.Setenv("HOME", oldHome)
 	} else {
 		_ = os.Unsetenv("HOME")
+	}
+	if hadProfile {
+		_ = os.Setenv("USERPROFILE", oldProfile)
+	} else {
+		_ = os.Unsetenv("USERPROFILE")
 	}
 	_ = os.RemoveAll(testHome)
 	os.Exit(code)
