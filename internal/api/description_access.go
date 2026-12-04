@@ -82,3 +82,7 @@ func (h *Handler) descriptionRequestAllowed(r *http.Request, allowRemoteBrowser 
 	}
 	return origin.Scheme == scheme
 }
+
+func (h *Handler) localManagementRequestAllowed(r *http.Request) bool {
+	return h.descriptionRequestAllowed(r, false)
+}

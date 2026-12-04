@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"csgclaw/internal/config"
+	"csgclaw/internal/driveworkspace"
 	"csgclaw/internal/identity"
 	"csgclaw/internal/knowledgebase"
 	"csgclaw/internal/mcpschema"
@@ -487,6 +488,13 @@ func (s *Controller) applyUpdate(ctx context.Context, id string, req UpdateReque
 		return Agent{}, err
 	}
 	s.mu.Unlock()
+	if runtimeOptionsUpdated && !runtimeRunning && previous.RuntimeOptions[driveworkspace.Option] != nil &&
+		(!reflect.DeepEqual(previous.RuntimeOptions[driveworkspace.Option], current.RuntimeOptions[driveworkspace.Option]) ||
+			!reflect.DeepEqual(previous.RuntimeOptions["local_workspace_dir"], current.RuntimeOptions["local_workspace_dir"])) {
+		if err := s.driveMounts.Release(ctx, id); err != nil {
+			return Agent{}, err
+		}
+	}
 	if instructionsUpdated || agentProfileUpdated || runtimeOptionsUpdated {
 		if err := s.reconcileRuntimeConfig(ctx, previous, current); err != nil {
 			return Agent{}, err
@@ -763,6 +771,9 @@ func (s *Controller) validateTemplateRuntimeConfig(ctx context.Context, template
 }
 
 func (s *Controller) validateRuntimeConfig(ctx context.Context, runtimeKind string, current agentruntime.RuntimeConfigSnapshot) error {
+	if _, err := driveworkspace.Parse(current.Options); err != nil {
+		return err
+	}
 	if s == nil {
 		return fmt.Errorf("agent service is required")
 	}
@@ -810,6 +821,12 @@ func (s *Controller) validateRuntimeStartConfig(ctx context.Context, runtimeKind
 }
 
 func (s *Controller) runtimeConfigRestartRequired(runtimeKind string, change agentruntime.RuntimeConfigChange) (bool, error) {
+	selected, err := driveworkspace.Parse(change.Current.Options)
+	if err != nil {
+		return false, err
+	}
+	previous, _ := driveworkspace.Parse(change.Previous.Options)
+	driveChanged := previous != selected
 	if s == nil {
 		return false, fmt.Errorf("agent service is required")
 	}
@@ -823,9 +840,10 @@ func (s *Controller) runtimeConfigRestartRequired(runtimeKind string, change age
 	}
 	controller, ok := rt.(agentruntime.RuntimeConfigController)
 	if !ok {
-		return false, nil
+		return driveChanged, nil
 	}
-	return controller.RestartRequired(change)
+	restart, err := controller.RestartRequired(change)
+	return driveChanged || restart, err
 }
 
 func (s *Controller) validateMCPServers(ctx context.Context, runtimeKind string, current agentruntime.MCPServersSnapshot) error {

@@ -26,7 +26,7 @@ make
 默认构建会：
 
 1. 将 Web UI 构建到 `web/static-dist/`。
-2. 构建 `bin/csgclaw`、宿主平台的 `bin/csgclaw-cli` 和 bundled `bin/codex`。
+2. 构建 `bin/csgclaw`、宿主平台的 `bin/csgclaw-cli`，并打包 `bin/codex` 和 `bin/rclone`。
 
 `make build-all` 保留为 `make build` 的别名。应用内置 Codex，DeepSeek Harness 按需安装。
 
@@ -39,6 +39,8 @@ make
 | `make fmt` | 格式化 Go 源码 |
 | `make test` | 运行 `go test ./...` |
 
+
+Drive 默认使用 ECS 的 IAM 地址 `http://39.96.215.211:82` 和 S3 地址 `http://39.96.215.211:81`。其他部署可以在后端设置 `CSGCLAW_DRIVE_IAM_URL` 和 `CSGCLAW_DRIVE_S3_URL`。默认支持 OpenCSG 正式和测试环境的登录账号。如需指定登录站点，可以设置 `CSGCLAW_DRIVE_HUB_URL`。
 
 ## Windows 无 make 时
 
