@@ -214,6 +214,13 @@ func workspaceSkillsTransactionRoot(agentHome string) string {
 }
 
 func (s *Controller) recoverWorkspaceSkillsTransactions() error {
+	return s.recoverWorkspaceSkillsTransactionsWith(renameWithRetry)
+}
+
+// recoverWorkspaceSkillsTransactionsWith is the startup scan with the rename
+// injected, so a test can reproduce a directory that another process holds open
+// past the retry window.
+func (s *Controller) recoverWorkspaceSkillsTransactionsWith(rename func(src, dst string) error) error {
 	root := strings.TrimSpace(s.agentsRoot)
 	if root == "" {
 		var err error
@@ -251,9 +258,16 @@ func (s *Controller) recoverWorkspaceSkillsTransactions() error {
 			// never be deleted: the preserved skills are usually the only copy
 			// left. Move it aside instead so startup continues and the data stays
 			// available for manual recovery.
-			quarantined, moveErr := quarantineWorkspaceSkillsTransaction(tempRoot)
+			quarantined, moveErr := quarantineWorkspaceSkillsTransaction(tempRoot, rename)
 			if moveErr != nil {
-				return errors.Join(err, moveErr)
+				// The journal is broken but the directory cannot be moved: on
+				// Windows a handle can outlive the retry window. Failing startup
+				// here would bring back the very bug this change fixes, and the
+				// data stays on disk either way, so log it and let the next
+				// startup try again.
+				slog.Warn("workspace skills transaction unreadable and could not be moved aside; continuing startup",
+					"transaction", tempRoot, "error", err, "move_error", moveErr)
+				continue
 			}
 			slog.Warn("workspace skills transaction unreadable; moved aside and continuing startup",
 				"transaction", tempRoot, "moved_to", quarantined, "error", err)
@@ -266,14 +280,14 @@ func (s *Controller) recoverWorkspaceSkillsTransactions() error {
 // directory out of the recovery path. The new name intentionally no longer ends
 // with workspaceSkillsTransactionSuffix so the next scan skips it, and nothing
 // inside is removed.
-func quarantineWorkspaceSkillsTransaction(tempRoot string) (string, error) {
+func quarantineWorkspaceSkillsTransaction(tempRoot string, rename func(src, dst string) error) (string, error) {
 	target := tempRoot + ".unreadable-" + time.Now().UTC().Format("20060102T150405")
 	if _, err := os.Lstat(target); err == nil {
 		return "", fmt.Errorf("skills transaction quarantine target %q already exists", target)
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return "", err
 	}
-	if err := renameWithRetry(tempRoot, target); err != nil {
+	if err := rename(tempRoot, target); err != nil {
 		return "", fmt.Errorf("quarantine skills transaction %q: %w", tempRoot, err)
 	}
 	return target, nil

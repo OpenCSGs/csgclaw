@@ -157,3 +157,35 @@ func TestRecoverWorkspaceSkillsTransactionsKeepsTransientFailureInPlace(t *testi
 		t.Fatalf("transient failure was quarantined: %v, %v", matches, err)
 	}
 }
+
+// The retry window is only 150 ms. If a Windows handle outlives it the rename
+// keeps failing, and startup must still continue: the journal is already known
+// to be broken, so leaving it in place costs nothing and the next startup retries
+// the move. This is the reported missing-state.json + empty preserved/ layout.
+func TestRecoverWorkspaceSkillsTransactionsContinuesWhenQuarantineRenameFails(t *testing.T) {
+	root := t.TempDir()
+	svc := &Controller{WorkspaceService: WorkspaceService{agentsRoot: root}}
+
+	broken := filepath.Join(root, ".agent-qa"+workspaceSkillsTransactionSuffix)
+	if err := os.MkdirAll(filepath.Join(broken, "preserved"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	held := errors.New("directory is still held open")
+	rename := func(string, string) error { return held }
+	if err := svc.recoverWorkspaceSkillsTransactionsWith(rename); err != nil {
+		t.Fatalf("recoverWorkspaceSkillsTransactionsWith() error = %v, want nil", err)
+	}
+	if _, err := os.Stat(broken); err != nil {
+		t.Fatalf("broken journal should stay where it is: %v", err)
+	}
+	matches, globErr := filepath.Glob(broken + ".unreadable-*")
+	if globErr != nil || len(matches) != 0 {
+		t.Fatalf("failed rename must not produce a quarantine directory: %v, %v", matches, globErr)
+	}
+
+	// A later startup that still cannot move it must keep starting too.
+	if err := svc.recoverWorkspaceSkillsTransactionsWith(rename); err != nil {
+		t.Fatalf("second recoverWorkspaceSkillsTransactionsWith() error = %v, want nil", err)
+	}
+}
