@@ -77,9 +77,10 @@ func DetectOutdatedStore(root string) (string, bool) {
 	return "", false
 }
 
-// ResetOutdatedStore moves an outdated store directory to a sibling
-// "<root>_outdated" directory and initializes a fresh root directory with a
-// dismissible notice record.
+// ResetOutdatedStore moves all top-level entries of an outdated store directory
+// (except runtime.lock) to a sibling "<root>_outdated" directory and writes a
+// dismissible notice record in root. Keeping root and runtime.lock in place
+// preserves instance-lock mutual exclusion across both legacy and new binaries.
 func ResetOutdatedStore(root string, now func() time.Time) (*OutdatedDataNotice, error) {
 	root = filepath.Clean(strings.TrimSpace(root))
 	if root == "" {
@@ -89,15 +90,33 @@ func ResetOutdatedStore(root string, now func() time.Time) (*OutdatedDataNotice,
 	if !outdated {
 		return nil, nil
 	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return nil, fmt.Errorf("read outdated store %s: %w", root, err)
+	}
 	backupPath, err := nextOutdatedBackupPath(root)
 	if err != nil {
 		return nil, err
 	}
-	if err := os.Rename(root, backupPath); err != nil {
-		return nil, fmt.Errorf("move outdated store %s to %s: %w", root, backupPath, err)
+	if err := os.Mkdir(backupPath, 0o700); err != nil {
+		return nil, fmt.Errorf("create outdated backup directory %s: %w", backupPath, err)
 	}
-	if err := os.MkdirAll(root, 0o700); err != nil {
-		return nil, fmt.Errorf("recreate fresh store root %s: %w", root, err)
+	moved := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		name := entry.Name()
+		if strings.EqualFold(name, runtimeLockFileName) {
+			continue
+		}
+		src := filepath.Join(root, name)
+		dst := filepath.Join(backupPath, name)
+		if err := os.Rename(src, dst); err != nil {
+			for i := len(moved) - 1; i >= 0; i-- {
+				_ = os.Rename(filepath.Join(backupPath, moved[i]), filepath.Join(root, moved[i]))
+			}
+			_ = os.Remove(backupPath)
+			return nil, fmt.Errorf("move outdated store entry %s to %s: %w", src, dst, err)
+		}
+		moved = append(moved, name)
 	}
 	clock := time.Now
 	if now != nil {

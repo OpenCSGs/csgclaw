@@ -81,7 +81,7 @@ func (desktopServeCmd) Run(parent context.Context, run *command.Context, args []
 		}
 	}()
 
-	if err := resetOutdatedLocalStore(instanceLock, timer); err != nil {
+	if err := resetOutdatedLocalStore(timer); err != nil {
 		return err
 	}
 
