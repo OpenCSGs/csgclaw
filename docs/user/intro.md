@@ -119,6 +119,10 @@ Use `csgclaw serve --browser` to open it automatically after startup.
 
 In the WebUI, follow the on-screen guidance to check your model settings and adjust the Manager and Workers for your needs. You do not need a large team on day one. Starting with one Manager and a few Workers with clear responsibilities makes the collaboration model easier to understand.
 
+Sign in to OpenCSG, then open the Worker's runtime settings. Choose **OpenCSG Drive** as the workspace source. In **Workspace Name**, enter the Drive bucket name and click **Connect workspace**. Choose the directory in the bucket and a local mount point, then save. An empty prefix selects the bucket root. Workers with access to the same bucket and directory share files. CSGClaw creates any missing parent directories for the mount point. New tasks use this mount point. Existing tasks keep their saved working directory.
+
+When connecting, browsing, or mounting, CSGClaw sends the workspace name in the Drive IAM query parameter `user_id` and the current OpenCSG login token in the `Authorization: Bearer` header. Drive handles workspace authorization. Configure the authenticated HTTPS IAM endpoint in `CSGCLAW_DRIVE_IAM_URL`. The existing HTTP ECS service supports the signed-in account’s personal bucket and does not receive the OpenCSG login token. For additional trusted deployments, list their HTTPS IAM addresses in `CSGCLAW_DRIVE_TRUSTED_IAM_URLS`, separated by commas. Packages include rclone. macOS uses the system NFS client, Linux requires FUSE 3, and Windows requires WinFsp. On Windows, select a parent directory and enter an unused child directory name for the mount.
+
 ### 4. Start with a specific goal
 
 You can say this directly to the Manager:

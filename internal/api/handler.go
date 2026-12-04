@@ -20,6 +20,7 @@ import (
 	"csgclaw/internal/config"
 	"csgclaw/internal/connectors"
 	"csgclaw/internal/conversationresource"
+	"csgclaw/internal/driveworkspace"
 	"csgclaw/internal/dshcli"
 	"csgclaw/internal/identity"
 	"csgclaw/internal/im"
@@ -1859,6 +1860,27 @@ func writeAgentGetError(w http.ResponseWriter, err error) {
 }
 
 func writeAgentOperationErrorWithBillingURL(w http.ResponseWriter, err error, defaultStatus int, billingURL string) {
+	for _, rule := range []struct {
+		err    error
+		status int
+	}{
+		{driveworkspace.ErrLoginRequired, http.StatusUnauthorized},
+		{driveworkspace.ErrLoginSite, http.StatusForbidden},
+		{driveworkspace.ErrAccountChanged, http.StatusForbidden},
+		{driveworkspace.ErrInvalidAddress, http.StatusBadRequest},
+		{driveworkspace.ErrDriveDenied, http.StatusForbidden},
+		{driveworkspace.ErrWorkspaceName, http.StatusBadRequest},
+		{driveworkspace.ErrUnexpectedBucket, http.StatusForbidden},
+	} {
+		if errors.Is(err, rule.err) {
+			writeCodedAPIError(w, rule.status, rule.err.Error(), rule.err.Error())
+			return
+		}
+	}
+	if errors.Is(err, driveworkspace.ErrMountParent) {
+		writeCodedAPIError(w, http.StatusBadRequest, "drive_mount_parent_unavailable", err.Error())
+		return
+	}
 	if errors.Is(err, im.ErrAgentIdentityDeleted) {
 		writeCodedAPIError(w, http.StatusConflict, "agent_identity_deleted", err.Error())
 		return

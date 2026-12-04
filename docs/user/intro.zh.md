@@ -118,6 +118,10 @@ csgclaw serve
 
 进入 WebUI 后，根据页面提示检查模型配置，并按自己的任务需要调整 Manager 和 Worker。刚开始不必创建很多角色，保留一个 Manager 和少量职责清晰的 Worker 更容易理解协作方式。
 
+登录 OpenCSG 后，在 Worker 配置页面将「工作区来源」设为「OpenCSG Drive」。在「Workspace Name」填写 Drive 存储桶名称，点击「连接工作区」。选择桶内目录，填写本地挂载点，然后保存。桶内目录留空表示使用桶的根目录。有访问权限的 Worker 选择相同的存储桶和目录即可共享文件。CSGClaw 会自动创建挂载点缺少的上级目录。新任务使用选定的挂载点，已有任务沿用各自保存的工作目录。
+
+连接、浏览和挂载时，CSGClaw 将工作区名称放在 Drive IAM 的 `user_id` 查询参数中，通过 `Authorization: Bearer` 请求头传递当前 OpenCSG 登录凭证，由 Drive 判断工作区访问权限。在服务端通过 `CSGCLAW_DRIVE_IAM_URL` 配置支持鉴权的 HTTPS 入口。现有 HTTP ECS 入口可继续挂载当前登录账号的个人桶，登录凭证保留在本机。如需连接其他受信任的部署，在 `CSGCLAW_DRIVE_TRUSTED_IAM_URLS` 中填写对应的 HTTPS IAM 地址，多个地址使用逗号分隔。安装包包含 rclone。macOS 使用系统 NFS 客户端，Linux 需要 FUSE 3，Windows 需要 WinFsp。在 Windows 选择父目录后，可以填写尚未创建的子目录作为挂载点。
+
 ### 4. 从一个具体目标开始
 
 你可以直接对 Manager 说：

@@ -26,7 +26,7 @@ make
 The default build:
 
 1. Builds the Web UI into `web/static-dist/`.
-2. Builds `bin/csgclaw`, the host-platform `bin/csgclaw-cli`, and the bundled `bin/codex`.
+2. Builds `bin/csgclaw`, the host-platform `bin/csgclaw-cli`, and the bundled `bin/codex` and `bin/rclone`.
 
 `make build-all` is retained as an alias of `make build`. Codex is bundled with the application; DeepSeek Harness is installed on demand.
 
@@ -63,6 +63,8 @@ chmod -R a+rX /opt/csgclaw/connector-packages
 已匹配但内容损坏的预装包返回错误，保留现有资源文件。
 独立升级 CSGClaw 后，需要镜像提供新的匹配包才能继续离线安装。
 该目录应由部署管理员提供，包含可信的可执行文件；复制流程拒绝符号链接和特殊文件。
+
+Drive uses ECS IAM at `http://39.96.215.211:82` and S3 at `http://39.96.215.211:81` by default. Set `CSGCLAW_DRIVE_IAM_URL` and `CSGCLAW_DRIVE_S3_URL` in the backend environment for another deployment. The built-in OpenCSG production and staging logins are supported. To bind Drive to a specific Hub login site, set `CSGCLAW_DRIVE_HUB_URL`.
 
 ## Windows without make
 
