@@ -71,3 +71,89 @@ func TestRecoverWorkspaceSkillsTransactionsQuarantinesEmptyPreservedDir(t *testi
 		t.Fatalf("empty transaction directory remains: %v", err)
 	}
 }
+
+// Only journals that are provably broken may be quarantined. A valid journal can
+// fail to roll back because a skill file is briefly locked, and moving it aside
+// would strand its skills in the backup for every later startup.
+func TestSkillsTransactionRecoveryErrorClassification(t *testing.T) {
+	cases := []struct {
+		name          string
+		build         func(t *testing.T, tempRoot string)
+		unrecoverable bool
+	}{
+		{
+			name: "missing state file",
+			build: func(t *testing.T, tempRoot string) {
+				t.Helper()
+				if err := os.MkdirAll(filepath.Join(tempRoot, "preserved"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			},
+			unrecoverable: true,
+		},
+		{
+			name: "undecodable state file",
+			build: func(t *testing.T, tempRoot string) {
+				t.Helper()
+				if err := os.MkdirAll(tempRoot, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(tempRoot, workspaceSkillsStateFileName), []byte("{"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			},
+			unrecoverable: true,
+		},
+		{
+			name: "unreadable state file",
+			build: func(t *testing.T, tempRoot string) {
+				t.Helper()
+				// A directory where the state file belongs makes the read fail with
+				// something other than ErrNotExist. Recovery cannot tell this apart
+				// from a file locked by another process, so it must not quarantine.
+				if err := os.MkdirAll(filepath.Join(tempRoot, workspaceSkillsStateFileName), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			},
+			unrecoverable: false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			svc := &Controller{WorkspaceService: WorkspaceService{agentsRoot: root}}
+			tempRoot := filepath.Join(root, ".agent-qa"+workspaceSkillsTransactionSuffix)
+			tc.build(t, tempRoot)
+			err := svc.recoverWorkspaceSkillsTransactionAt(tempRoot)
+			if err == nil {
+				t.Fatalf("recoverWorkspaceSkillsTransactionAt() = nil, want error")
+			}
+			if got := errors.Is(err, errSkillsTransactionUnrecoverable); got != tc.unrecoverable {
+				t.Fatalf("unrecoverable = %v, want %v (err: %v)", got, tc.unrecoverable, err)
+			}
+		})
+	}
+}
+
+// A failure that may be transient must leave the journal where it is so the next
+// startup retries it, while startup itself still succeeds.
+func TestRecoverWorkspaceSkillsTransactionsKeepsTransientFailureInPlace(t *testing.T) {
+	root := t.TempDir()
+	svc := &Controller{WorkspaceService: WorkspaceService{agentsRoot: root}}
+
+	tempRoot := filepath.Join(root, ".agent-qa"+workspaceSkillsTransactionSuffix)
+	if err := os.MkdirAll(filepath.Join(tempRoot, workspaceSkillsStateFileName), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := svc.recoverWorkspaceSkillsTransactions(); err != nil {
+		t.Fatalf("recoverWorkspaceSkillsTransactions() error = %v", err)
+	}
+	if _, err := os.Stat(tempRoot); err != nil {
+		t.Fatalf("transaction was moved out of the recovery path: %v", err)
+	}
+	matches, err := filepath.Glob(tempRoot + ".unreadable-*")
+	if err != nil || len(matches) != 0 {
+		t.Fatalf("transient failure was quarantined: %v, %v", matches, err)
+	}
+}

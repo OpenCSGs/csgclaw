@@ -25,6 +25,14 @@ const (
 	workspaceSkillsTransactionSuffix  = "-preserve-skills"
 )
 
+// errSkillsTransactionUnrecoverable marks a journal whose content or layout is
+// definitively wrong, so no later startup can recover it: the state file is
+// missing, undecodable or reports a phase and paths this version cannot act on.
+// Failures that may clear on their own - a skill file locked by antivirus or a
+// backup indexer, a transient permission problem - stay as ordinary errors,
+// which keeps the journal on the recovery path so a later startup retries it.
+var errSkillsTransactionUnrecoverable = errors.New("skills transaction is unrecoverable")
+
 type workspaceSkillsPreservation struct {
 	agentID       string
 	sourceRoot    string
@@ -227,7 +235,19 @@ func (s *Controller) recoverWorkspaceSkillsTransactions() error {
 		}
 		tempRoot := filepath.Join(root, entry.Name())
 		if err := s.recoverWorkspaceSkillsTransactionAt(tempRoot); err != nil {
-			// One unreadable journal must not stop every other agent, and it must
+			if !errors.Is(err, errSkillsTransactionUnrecoverable) {
+				// The journal looks valid, so this failure is probably transient:
+				// a skill file held open by antivirus or an indexer, or a
+				// permission that comes back later. Leaving it in place keeps it
+				// on the recovery path - moving it aside would make every later
+				// startup skip it and strand the preserved skills in the backup
+				// even after the lock clears.
+				slog.Warn("workspace skills transaction recovery deferred to next startup",
+					"transaction", tempRoot, "error", err)
+				continue
+			}
+			// The journal itself is broken and no startup can recover it. One
+			// unreadable journal must not stop every other agent, and it must
 			// never be deleted: the preserved skills are usually the only copy
 			// left. Move it aside instead so startup continues and the data stays
 			// available for manual recovery.
@@ -314,33 +334,33 @@ func (s *Controller) recoverWorkspaceSkillsTransactionAt(tempRoot string) error 
 				return os.Remove(tempRoot)
 			}
 		}
-		return fmt.Errorf("skills transaction %q has no state file", tempRoot)
+		return fmt.Errorf("skills transaction %q has no state file: %w", tempRoot, errSkillsTransactionUnrecoverable)
 	}
 	if err != nil {
 		return fmt.Errorf("read skills transaction state: %w", err)
 	}
 	var state workspaceSkillsTransactionState
 	if err := json.Unmarshal(data, &state); err != nil {
-		return fmt.Errorf("decode skills transaction state %q: %w", statePath, err)
+		return fmt.Errorf("decode skills transaction state %q: %w: %w", statePath, err, errSkillsTransactionUnrecoverable)
 	}
 	if state.Version != workspaceSkillsTransactionVersion {
-		return fmt.Errorf("skills transaction %q has unsupported version %d", tempRoot, state.Version)
+		return fmt.Errorf("skills transaction %q has unsupported version %d: %w", tempRoot, state.Version, errSkillsTransactionUnrecoverable)
 	}
 	agentHome, err := s.agentHomeDir(state.AgentID)
 	if err != nil {
 		return err
 	}
 	if filepath.Clean(tempRoot) != filepath.Clean(workspaceSkillsTransactionRoot(agentHome)) {
-		return fmt.Errorf("skills transaction path %q does not match agent %q", tempRoot, state.AgentID)
+		return fmt.Errorf("skills transaction path %q does not match agent %q: %w", tempRoot, state.AgentID, errSkillsTransactionUnrecoverable)
 	}
 	for _, path := range []string{state.SourceRoot, state.TargetRoot} {
 		if err := validateWorkspaceTransactionPath(agentHome, path); err != nil {
-			return err
+			return fmt.Errorf("%w: %w", errSkillsTransactionUnrecoverable, err)
 		}
 	}
 	if state.AppliedRoot != "" {
 		if err := validateWorkspaceTransactionPath(agentHome, state.AppliedRoot); err != nil {
-			return err
+			return fmt.Errorf("%w: %w", errSkillsTransactionUnrecoverable, err)
 		}
 	}
 	preserved := &workspaceSkillsPreservation{
@@ -359,7 +379,7 @@ func (s *Controller) recoverWorkspaceSkillsTransactionAt(tempRoot string) error 
 		modeChanges:   state.ModeChanges,
 	}
 	if err := preserved.validateRecordedPaths(agentHome); err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errSkillsTransactionUnrecoverable, err)
 	}
 	switch preserved.phase {
 	case workspaceSkillsStateCommitted:
@@ -369,7 +389,7 @@ func (s *Controller) recoverWorkspaceSkillsTransactionAt(tempRoot string) error 
 	case workspaceSkillsStatePrepared, workspaceSkillsStateApplying:
 		return preserved.Rollback()
 	default:
-		return fmt.Errorf("skills transaction %q has unknown phase %q", tempRoot, preserved.phase)
+		return fmt.Errorf("skills transaction %q has unknown phase %q: %w", tempRoot, preserved.phase, errSkillsTransactionUnrecoverable)
 	}
 }
 
