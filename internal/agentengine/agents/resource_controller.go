@@ -587,6 +587,9 @@ func (f *Controller) updateDesired(ctx context.Context, agentID, resourceVersion
 			return err
 		}
 		if replacement != nil {
+			if err := f.recoverPendingSkillsTransaction(previous.ID); err != nil {
+				return err
+			}
 			if err := replacement.apply(); err != nil {
 				return errors.Join(err, f.restoreSkillReplacementRecord(previous))
 			}

@@ -40,6 +40,9 @@ func (s *Controller) BatchAddSkills(agentID string, skillNames []string) error {
 	if !ok {
 		return fmt.Errorf("agent %q not found", agentID)
 	}
+	if err := s.recoverPendingSkillsTransaction(got.ID); err != nil {
+		return err
+	}
 	globalRoot, err := skilllocal.SkillsRoot()
 	if err != nil {
 		return err
@@ -125,6 +128,9 @@ func (s *Controller) DeleteSkill(agentID, skillName string) error {
 	if !ok {
 		return fmt.Errorf("agent %q not found", agentID)
 	}
+	if err := s.recoverPendingSkillsTransaction(got.ID); err != nil {
+		return err
+	}
 	targetRoot, err := s.agentSkillsRoot(got.ID, got.RuntimeKind)
 	if err != nil {
 		return err
@@ -178,6 +184,9 @@ func (s *Controller) ReplaceSkills(ctx context.Context, agentID string, skillNam
 	got, ok := s.agentSnapshot(agentID)
 	if !ok {
 		return fmt.Errorf("agent %q not found", strings.TrimSpace(agentID))
+	}
+	if err := s.recoverPendingSkillsTransaction(got.ID); err != nil {
+		return err
 	}
 	targetRoot, err := s.agentSkillsRoot(got.ID, got.RuntimeKind)
 	if err != nil {
@@ -332,6 +341,9 @@ func (s *Controller) installDefaultSystemSkills(agentID, runtimeKind string) err
 	if !isGatewayRuntimeKind(strings.TrimSpace(runtimeKind)) && !isHostRuntimeKind(strings.TrimSpace(runtimeKind)) {
 		return nil
 	}
+	if err := s.recoverPendingSkillsTransaction(agentID); err != nil {
+		return err
+	}
 	names, err := defaultSystemSkillNames()
 	if err != nil {
 		return err
@@ -387,6 +399,10 @@ func defaultSystemSkillNames() ([]string, error) {
 // syncManagerBundledSkills must run after preserved skills and their origins have
 // been restored, so a generated default cannot replace a user-owned name.
 func (s *Controller) syncManagerBundledSkills() {
+	if err := s.recoverPendingSkillsTransaction(ManagerUserID); err != nil {
+		slog.Warn("bundled manager skills deferred until the pending skills transaction recovers", "error", err)
+		return
+	}
 	root, err := s.agentSkillsRoot(ManagerUserID, RuntimeKindCodex)
 	if err == nil {
 		err = skillbuiltin.Sync(root)

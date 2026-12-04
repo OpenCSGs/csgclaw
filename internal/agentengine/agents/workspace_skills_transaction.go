@@ -91,6 +91,13 @@ func (s *Controller) prepareWorkspaceSkillsPreservation(agentID, sourceRuntimeKi
 	if err := s.recoverWorkspaceSkillsTransaction(agentID); err != nil {
 		return nil, fmt.Errorf("recover interrupted workspace skills transaction: %w", err)
 	}
+	s.beginSkillsTransaction(agentID)
+	handedOff := false
+	defer func() {
+		if !handedOff {
+			s.endSkillsTransaction(agentID)
+		}
+	}()
 	sourceSkills, err := s.agentSkillsRoot(agentID, sourceRuntimeKind)
 	if err != nil {
 		return nil, err
@@ -206,6 +213,7 @@ func (s *Controller) prepareWorkspaceSkillsPreservation(agentID, sourceRuntimeKi
 	if err := preserved.persistState(); err != nil {
 		return nil, preserved.rollbackPreparation(fmt.Errorf("record prepared workspace skills: %w", err))
 	}
+	handedOff = true
 	return preserved, nil
 }
 
@@ -322,6 +330,65 @@ func (s *Controller) recoverWorkspaceSkillsTransaction(agentID string) error {
 		return err
 	}
 	return s.recoverWorkspaceSkillsTransactionAt(tempRoot)
+}
+
+// recoverPendingSkillsTransaction retries recovery before a direct write to an
+// agent's skills directory. A write that lands while a journal is pending can be
+// moved into the rollback directory and replaced by the older copy later, so it
+// has to be rejected instead of accepted.
+//
+// Callers must already serialise writes for that agent: either they hold its
+// file-update or lifecycle lease themselves, or they run inside a caller that
+// does (updateDesired's apply closure, ensureManager). The guard does not take a
+// lease of its own.
+func (s *Controller) recoverPendingSkillsTransaction(agentID string) error {
+	if s.skillsTransactionInFlight(agentID) {
+		// The journal belongs to a preservation this process is running right
+		// now. Recovering it here would roll back the live transaction. The
+		// marker only separates a live transaction from a journal left by an
+		// earlier process; write exclusion comes from the caller's lease.
+		return nil
+	}
+	if err := s.recoverWorkspaceSkillsTransaction(agentID); err != nil {
+		return fmt.Errorf("recover interrupted workspace skills transaction: %w", err)
+	}
+	return nil
+}
+
+// EnsureSkillsWritable retries any pending skills transaction for the agent and
+// reports whether its skills directory may be written. Callers hold the agent's
+// lifecycle lease.
+func (s *Controller) EnsureSkillsWritable(agentID string) error {
+	return s.recoverPendingSkillsTransaction(agentID)
+}
+
+// beginSkillsTransaction and endSkillsTransaction are reference-counted markers
+// for transactions in this process. They are not ownership tokens: callers must
+// pair them and must not end a transaction they did not begin.
+func (s *Controller) beginSkillsTransaction(agentID string) {
+	s.skillsTxnMu.Lock()
+	defer s.skillsTxnMu.Unlock()
+	if s.skillsTxn == nil {
+		s.skillsTxn = make(map[string]int)
+	}
+	s.skillsTxn[canonicalAgentID(agentID)]++
+}
+
+func (s *Controller) endSkillsTransaction(agentID string) {
+	s.skillsTxnMu.Lock()
+	defer s.skillsTxnMu.Unlock()
+	id := canonicalAgentID(agentID)
+	if s.skillsTxn[id] <= 1 {
+		delete(s.skillsTxn, id)
+		return
+	}
+	s.skillsTxn[id]--
+}
+
+func (s *Controller) skillsTransactionInFlight(agentID string) bool {
+	s.skillsTxnMu.Lock()
+	defer s.skillsTxnMu.Unlock()
+	return s.skillsTxn[canonicalAgentID(agentID)] > 0
 }
 
 func (s *Controller) recoverWorkspaceSkillsTransactionAt(tempRoot string) error {

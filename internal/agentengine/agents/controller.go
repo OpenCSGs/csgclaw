@@ -206,7 +206,13 @@ type Controller struct {
 	// configured-worker restore pass is still running.
 	configuredAgentStartupPending bool
 	agentLifecycleMu              sync.Mutex
-	lifecycle                     *lifecycle.Coordinator
+	// skillsTxn tracks this process's running skills preservation per agent. A
+	// journal on disk can belong to a transaction that is still in flight here,
+	// and recovering it would roll back live work, so write guards skip agents
+	// with a transaction in flight.
+	skillsTxnMu sync.Mutex
+	skillsTxn   map[string]int
+	lifecycle   *lifecycle.Coordinator
 	startupProfileDetectOff       bool
 	deferManagerRuntimeStart      bool
 	deferBundledSkills            bool
@@ -495,12 +501,18 @@ func (s *Controller) ensureCodexManager(ctx context.Context, forceRecreate bool)
 		}
 		// Bootstrap can run before a Codex runtime adapter has been registered.
 		if _, runtimeErr := s.registry.Get(RuntimeKindCodex); runtimeErr == nil && ctx.Err() == nil {
-			root, err := s.agentSkillsRoot(ManagerUserID, RuntimeKindCodex)
-			if err != nil {
-				return Agent{}, err
-			}
-			if err := skillbuiltin.SyncContext(ctx, root); err != nil && ctx.Err() == nil {
-				slog.Warn("bundled manager skills unavailable; continuing bootstrap", "error", err)
+			if err := s.recoverPendingSkillsTransaction(ManagerUserID); err != nil {
+				// The manager keeps starting; the bundled sync is optional and must
+				// not write on top of a journal that is still pending.
+				slog.Warn("bundled manager skills deferred until the pending skills transaction recovers", "error", err)
+			} else {
+				root, err := s.agentSkillsRoot(ManagerUserID, RuntimeKindCodex)
+				if err != nil {
+					return Agent{}, err
+				}
+				if err := skillbuiltin.SyncContext(ctx, root); err != nil && ctx.Err() == nil {
+					slog.Warn("bundled manager skills unavailable; continuing bootstrap", "error", err)
+				}
 			}
 		}
 	}
@@ -622,6 +634,13 @@ func (s *Controller) ensureCodexManager(ctx context.Context, forceRecreate bool)
 		if err != nil {
 			return Agent{}, fmt.Errorf("preserve manager runtime skills: %w", err)
 		}
+		// This defer runs before the rollback defer above (LIFO), clearing the
+		// marker before Rollback() runs. Safe because the rollback path never
+		// calls the write guard and this function still holds the lifecycle
+		// lease while those defers run; skill writers that take no lease of
+		// their own rely on their callers holding it. Keep that invariant if
+		// adding calls here.
+		defer s.endSkillsTransaction(ManagerUserID)
 		if strings.TrimSpace(existing.RuntimeID) != "" {
 			if err := runtimeImpl.Delete(ctx, runtimeHandleForAgent(existing)); err != nil && !sandbox.IsNotFound(err) {
 				return Agent{}, fmt.Errorf("remove existing manager runtime: %w", err)
@@ -2713,8 +2732,8 @@ func (s *Controller) provisionRuntimeForAgentWithPrevious(ctx context.Context, r
 	// recovery here, and keep this agent out of service if it still cannot finish.
 	// The sidecar and the other agents start regardless.
 	if agentID := strings.TrimSpace(got.ID); agentID != "" {
-		if err := s.recoverWorkspaceSkillsTransaction(agentID); err != nil {
-			return fmt.Errorf("recover interrupted workspace skills transaction: %w", err)
+		if err := s.recoverPendingSkillsTransaction(agentID); err != nil {
+			return err
 		}
 	}
 	if !agentruntime.KeepInstalledSkills(ctx) && got.Role == RoleWorker && isHostRuntimeKind(got.RuntimeKind) {

@@ -164,6 +164,9 @@ func (s *Controller) refreshGatewayTemplateSkills(agentID, runtimeKind, role str
 	if !isGatewayRuntimeKind(runtimeKind) {
 		return nil
 	}
+	if err := s.recoverPendingSkillsTransaction(agentID); err != nil {
+		return err
+	}
 	skillsRoot, err := s.agentSkillsRoot(agentID, runtimeKind)
 	if err != nil {
 		return err

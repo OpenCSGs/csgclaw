@@ -84,6 +84,9 @@ func (s *Controller) PlanConnectorSkills(id, bundle, version string, previous []
 }
 func (s *Controller) ApplyConnectorSkills(ctx context.Context, id string, plan skill.SkillPlan) error {
 	return s.WithAgentLifecycle(ctx, id, func(ctx context.Context) error {
+		if err := s.recoverPendingSkillsTransaction(id); err != nil {
+			return err
+		}
 		root, err := s.ConnectorSkillsRoot(id)
 		if err != nil {
 			return err

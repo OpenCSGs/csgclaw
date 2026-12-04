@@ -35,6 +35,9 @@ func (s *Controller) ensureSkillEnabled(ctx context.Context, id, name, selection
 		if a.Role != RoleWorker || !isHostRuntimeKind(a.RuntimeKind) {
 			return ErrSkillEnablementUnsupported
 		}
+		if err := s.recoverPendingSkillsTransaction(id); err != nil {
+			return err
+		}
 		root, err := s.agentSkillsRoot(id, a.RuntimeKind)
 		if err != nil {
 			return err
