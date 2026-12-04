@@ -21,11 +21,14 @@ func AcquireInstanceLock() (*InstanceLock, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(root, 0o700); err != nil {
-		return nil, fmt.Errorf("create application directory: %w", err)
+	// Keep the lock file outside root so outdated-store resets can rename root
+	// atomically without releasing startup serialization.
+	parent := filepath.Dir(root)
+	if err := os.MkdirAll(parent, 0o700); err != nil {
+		return nil, fmt.Errorf("create application lock directory: %w", err)
 	}
 
-	path := filepath.Join(root, "runtime.lock")
+	path := root + ".lock"
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("open application instance lock: %w", err)

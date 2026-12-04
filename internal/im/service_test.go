@@ -2110,3 +2110,75 @@ func TestReloadSkipsUnchangedDiskAndDetectsExternalModification(t *testing.T) {
 		t.Fatalf("after external Reload() room.Title = %q (ok=%v), want %q", got.Title, ok, "Externally Updated")
 	}
 }
+
+func TestDeliverEventWriteFailureRestoresStateAndAllowsRetry(t *testing.T) {
+	dir := t.TempDir()
+	statePath := filepath.Join(dir, "state.json")
+	svc, err := NewServiceFromPathWithBus(statePath, nil)
+	if err != nil {
+		t.Fatalf("NewServiceFromPathWithBus() error = %v", err)
+	}
+	room, err := svc.CreateRoom(CreateRoomRequest{Title: "Ops", CreatorID: AdminUserID})
+	if err != nil {
+		t.Fatalf("CreateRoom() error = %v", err)
+	}
+	sessionPath := filepath.Join(dir, "sessions", room.ID+".jsonl")
+	blockSessionWrite := func() {
+		t.Helper()
+		_ = os.Remove(sessionPath)
+		if err := os.MkdirAll(sessionPath, 0o700); err != nil {
+			t.Fatalf("create blocking dir at %s: %v", sessionPath, err)
+		}
+	}
+	unblockSessionWrite := func() {
+		t.Helper()
+		if err := os.RemoveAll(sessionPath); err != nil {
+			t.Fatalf("remove blocking dir %s: %v", sessionPath, err)
+		}
+	}
+
+	// 1. Failed insert must roll back in-memory state so retrying persists durably.
+	insertReq := DeliverEventRequest{
+		RoomID:    room.ID,
+		SenderID:  AdminUserID,
+		MessageID: "task:task-1:event:1",
+		Content:   "initial event",
+		Event:     &EventPayload{Key: "task_feedback", ActorID: AdminUserID, Title: "T1"},
+	}
+	blockSessionWrite()
+	if _, err := svc.DeliverEvent(insertReq); err == nil {
+		t.Fatal("DeliverEvent(insert) unexpectedly succeeded while session path was blocked")
+	}
+	unblockSessionWrite()
+	if _, err := svc.DeliverEvent(insertReq); err != nil {
+		t.Fatalf("DeliverEvent(insert retry) error = %v", err)
+	}
+	reopened, err := NewServiceFromPathWithBus(statePath, nil)
+	if err != nil {
+		t.Fatalf("reopen after insert retry error = %v", err)
+	}
+	gotRoom, ok := reopened.Room(room.ID)
+	if !ok || len(gotRoom.Messages) == 0 || gotRoom.Messages[len(gotRoom.Messages)-1].ID != insertReq.MessageID {
+		t.Fatalf("reopened room missing retried insert event: %+v", gotRoom.Messages)
+	}
+
+	// 2. Failed update must roll back in-memory state so retrying persists the update durably.
+	updateReq := insertReq
+	updateReq.Content = "updated event"
+	blockSessionWrite()
+	if _, err := svc.DeliverEvent(updateReq); err == nil {
+		t.Fatal("DeliverEvent(update) unexpectedly succeeded while session path was blocked")
+	}
+	unblockSessionWrite()
+	if _, err := svc.DeliverEvent(updateReq); err != nil {
+		t.Fatalf("DeliverEvent(update retry) error = %v", err)
+	}
+	reopenedAfterUpdate, err := NewServiceFromPathWithBus(statePath, nil)
+	if err != nil {
+		t.Fatalf("reopen after update retry error = %v", err)
+	}
+	gotRoom2, ok := reopenedAfterUpdate.Room(room.ID)
+	if !ok || len(gotRoom2.Messages) == 0 || gotRoom2.Messages[len(gotRoom2.Messages)-1].Content != "updated event" {
+		t.Fatalf("reopened room missing retried update content: %+v", gotRoom2.Messages)
+	}
+}

@@ -79,8 +79,7 @@ func DetectOutdatedStore(root string) (string, bool) {
 
 // ResetOutdatedStore moves an outdated store directory to a sibling
 // "<root>_outdated" directory and initializes a fresh root directory with a
-// dismissible notice record. Callers must release any open file handles inside
-// root (such as runtime.lock) before calling this function.
+// dismissible notice record.
 func ResetOutdatedStore(root string, now func() time.Time) (*OutdatedDataNotice, error) {
 	root = filepath.Clean(strings.TrimSpace(root))
 	if root == "" {

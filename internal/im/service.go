@@ -2699,6 +2699,7 @@ func (s *Service) DeliverEvent(req DeliverEventRequest) (Message, error) {
 			}
 			room.Messages[idx] = message
 			if err := s.saveMessageProjectionLocked(*room, false); err != nil {
+				room.Messages[idx] = existing
 				return Message{}, err
 			}
 			presented := s.presentMessageLocked(*room, message, "")
@@ -2706,9 +2707,13 @@ func (s *Service) DeliverEvent(req DeliverEventRequest) (Message, error) {
 			return presented, nil
 		}
 	}
+	previousMessages := room.Messages
+	previousAutonomousState := cloneAutonomousState(room.AutonomousState)
 	assignAutonomousSequence(room, &message)
 	room.Messages = append(room.Messages, message)
 	if err := s.saveMessageProjectionLocked(*room, false); err != nil {
+		room.Messages = previousMessages
+		room.AutonomousState = previousAutonomousState
 		return Message{}, err
 	}
 	presented := s.presentMessageLocked(*room, message, "")
