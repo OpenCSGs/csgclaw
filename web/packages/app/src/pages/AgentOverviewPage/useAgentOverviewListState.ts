@@ -31,6 +31,8 @@ export function useAgentOverviewListState() {
   let list: ListState;
   if (hasSavedState) {
     list = saved as ListState;
+  } else if (context === "mine" && pane.type === "team" && !pane.id) {
+    list = { query: "", filter: "teams" };
   } else {
     const prior = previous.current;
     list =

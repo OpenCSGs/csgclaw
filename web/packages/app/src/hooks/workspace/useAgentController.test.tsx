@@ -3191,7 +3191,7 @@ describe("useAgentController", () => {
     });
   });
 
-  it("deletes teams after in-app confirmation without opening a native browser dialog", async () => {
+  it("returns to the team list after deleting the open team", async () => {
     const team: WorkspaceTeam = {
       id: "team-1",
       title: "Windows team",
@@ -3204,15 +3204,21 @@ describe("useAgentController", () => {
     const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
 
     try {
-      const { result } = renderHook(() => useAgentControllerHarness().controller, { wrapper: createWrapper() });
+      const { result } = renderHook(
+        () => useAgentControllerHarness({ activePane: { type: WorkspacePaneTypes.team, id: team.id } }),
+        { wrapper: createWrapper() },
+      );
       let deleted = false;
 
       await act(async () => {
-        deleted = await result.current.deleteTeam(team);
+        deleted = await result.current.controller.deleteTeam(team);
       });
 
       expect(deleted).toBe(true);
       expect(deleteTeamRequest).toHaveBeenCalledWith("team-1");
+      expect(result.current.navigatePane).toHaveBeenCalledWith({ type: WorkspacePaneTypes.team, id: "" }, [], {
+        replace: true,
+      });
       expect(confirmSpy).not.toHaveBeenCalled();
     } finally {
       confirmSpy.mockRestore();
