@@ -1583,9 +1583,6 @@ func resetOutdatedLocalStore(timer *startupTimer) error {
 		return err
 	}
 	timer.begin("check_outdated_store")
-	if _, outdated := localstore.DetectOutdatedStore(root); !outdated {
-		return nil
-	}
 	if _, err := localstore.ResetOutdatedStore(root, nil); err != nil {
 		return fmt.Errorf("reset outdated local store: %w", err)
 	}

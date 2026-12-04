@@ -94,3 +94,66 @@ func TestResetOutdatedStoreIgnoresModernStoreAndSessionFiles(t *testing.T) {
 		t.Fatalf("expected nil notice for modern store, got %+v", notice)
 	}
 }
+
+func TestResetOutdatedStoreResumesAfterCrashFollowingFirstMove(t *testing.T) {
+	parent := t.TempDir()
+	root := filepath.Join(parent, ".csgclaw")
+	backupPath := root + "_outdated"
+	if err := os.MkdirAll(filepath.Join(root, "im"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(backupPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a crash right after journaling and moving the only legacy marker (auth.json),
+	// while modern entries (im/, state.json) and runtime.lock are still in root.
+	if err := os.WriteFile(filepath.Join(backupPath, "auth.json"), []byte(`{"token":"old"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "im", "state.json"), []byte(`{"rooms":[]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, RootStateFileName), []byte(`{"version":1}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, runtimeLockFileName), []byte("12345\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeOutdatedResetJournal(root, outdatedResetJournal{
+		BackupPath: backupPath,
+		DetectedAt: "2026-12-04T12:00:00Z",
+		Reason:     "legacy file auth.json",
+	}); err != nil {
+		t.Fatalf("writeOutdatedResetJournal() error = %v", err)
+	}
+
+	// DetectOutdatedStore alone returns false because auth.json was already moved.
+	if _, outdated := DetectOutdatedStore(root); outdated {
+		t.Fatal("DetectOutdatedStore() = true, expected false when only remaining entries are modern")
+	}
+
+	notice, err := ResetOutdatedStore(root, nil)
+	if err != nil {
+		t.Fatalf("ResetOutdatedStore() resume error = %v", err)
+	}
+	if notice == nil || notice.BackupPath != backupPath || notice.Reason != "legacy file auth.json" {
+		t.Fatalf("resumed notice = %+v, want backup %q", notice, backupPath)
+	}
+	for _, rel := range []string{"auth.json", filepath.Join("im", "state.json"), RootStateFileName} {
+		if _, err := os.Stat(filepath.Join(backupPath, rel)); err != nil {
+			t.Fatalf("expected %s in backup after resume: %v", rel, err)
+		}
+	}
+	for _, rel := range []string{"im", RootStateFileName, outdatedResetJournalFileName} {
+		if _, err := os.Stat(filepath.Join(root, rel)); !os.IsNotExist(err) {
+			t.Fatalf("expected %s to be gone from root after resume, err=%v", rel, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(root, runtimeLockFileName)); err != nil {
+		t.Fatalf("runtime.lock should stay in root: %v", err)
+	}
+	gotNotice, err := ReadOutdatedDataNotice(root)
+	if err != nil || gotNotice == nil || gotNotice.BackupPath != backupPath {
+		t.Fatalf("ReadOutdatedDataNotice() = %+v, err=%v; want backup %q", gotNotice, err, backupPath)
+	}
+}
