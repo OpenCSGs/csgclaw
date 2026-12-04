@@ -1,17 +1,19 @@
 package driveworkspace
 
 import (
-	"context"
 	"errors"
 	"net"
 	"net/url"
 	"strings"
+
+	"csgclaw/internal/auth"
 )
 
 type Connection struct {
-	Address string `json:"address"`
-	User    string `json:"user_id"`
-	KeyRef  string `json:"key_ref,omitempty"`
+	Address   string `json:"address"`
+	User      string `json:"user_id"`
+	Workspace string `json:"workspace_name,omitempty"`
+	identity  loginIdentity
 }
 
 var (
@@ -19,27 +21,31 @@ var (
 	ErrLoginSite        = errors.New("drive_login_site_mismatch")
 	ErrAccountChanged   = errors.New("drive_account_changed")
 	ErrUnexpectedBucket = errors.New("drive_directory_denied")
+	ErrWorkspaceName    = errors.New("drive_workspace_name_required")
+	ErrUntrustedIAM     = errors.New("drive_untrusted_iam")
+	ErrDriveDenied      = errors.New("drive_access_denied")
 	ErrInvalidAddress   = errors.New("drive_invalid_address")
 )
 
-func (c Selection) authorize(ctx context.Context) error {
-	session, err := currentSession(ctx)
+type loginIdentity struct{ site, userUUID string }
+
+func (c Connection) session() (auth.Record, error) {
+	r, err := currentSession()
 	if err != nil {
-		return err
+		return auth.Record{}, err
 	}
-	if c.User != session.UserID {
-		return ErrAccountChanged
+	if c.User != r.Account.UserID {
+		return auth.Record{}, ErrAccountChanged
 	}
-	if c.KeyRef != "" {
-		key, err := c.boundKey(session)
-		if err != nil {
-			return err
-		}
-		if c.Bucket != workspaceBucket(session.BaseURL, key) {
-			return ErrUnexpectedBucket
-		}
+	return r, nil
+}
+
+func (c Connection) workspaceName() string {
+	if c.Workspace != "" {
+		return c.Workspace
 	}
-	return nil
+	// Older profiles used the signed-in username as their Drive workspace.
+	return c.User
 }
 
 func endpointURL(raw string) (*url.URL, error) {
@@ -67,6 +73,44 @@ func iamAddress(raw string) (string, error) {
 
 func DefaultAddress() (string, error) {
 	return iamAddress(setting("CSGCLAW_DRIVE_IAM_URL", defaultIAM))
+}
+
+func driveBearer(address, workspace string, session auth.Record) (string, error) {
+	// The existing ECS listener serves the signed-in user's personal bucket over HTTP.
+	// Named workspaces use the authenticated IAM endpoint.
+	if address == defaultIAM && workspace == session.Account.UserID {
+		configured, err := DefaultAddress()
+		if err != nil {
+			return "", err
+		}
+		if configured == address {
+			return "", nil
+		}
+	}
+	if err := trustedIAM(address); err != nil {
+		return "", err
+	}
+	return session.Tokens.AccessToken, nil
+}
+
+// Only deployment-configured IAM endpoints may receive the user's OpenCSG token.
+func trustedIAM(address string) error {
+	if !strings.HasPrefix(address, "https://") {
+		return ErrUntrustedIAM
+	}
+	primary, err := DefaultAddress()
+	if err != nil {
+		return err
+	}
+	if address == primary {
+		return nil
+	}
+	for _, raw := range strings.Split(setting("CSGCLAW_DRIVE_TRUSTED_IAM_URLS", ""), ",") {
+		if allowed, err := iamAddress(raw); err == nil && address == allowed {
+			return nil
+		}
+	}
+	return ErrUntrustedIAM
 }
 
 // The configured deployment may put IAM and S3 on separate hosts. For a

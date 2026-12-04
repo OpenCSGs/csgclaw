@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"net/http/httptest"
+
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,14 +24,13 @@ func TestWorkspaceMountReadWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	addr := serveTestS3(t, host)
-	iam := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	iam := trustedTestIAM(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `{"user_id":"alice","bucket":"alice","credentials":{"access_key_id":"test-key","secret_access_key":"test-secret"}}`)
 	}))
 	defer iam.Close()
-	t.Setenv("CSGCLAW_DRIVE_IAM_URL", "http://127.0.0.1:1")
-	connection := Connection{Address: iam.URL, User: "alice"}
+
 	t.Setenv("CSGCLAW_DRIVE_S3_URL", "http://"+addr)
-	dirs, err := Browse(t.Context(), BrowseRequest{Connection: connection, Directory: Directory{"alice", ""}})
+	dirs, err := Browse(t.Context(), BrowseRequest{Address: iam.URL, Workspace: "alice", Directory: Directory{"alice", ""}})
 	if err != nil || len(dirs.Children) != 1 || dirs.Children[0] != "project" {
 		t.Fatalf("browse: %v %v", dirs, err)
 	}
@@ -56,7 +55,11 @@ func TestWorkspaceMountReadWrite(t *testing.T) {
 	}
 
 	waitTestFile(t, filepath.Join(host, "alice", "project", "from-agent"), "worker")
-	a, err := load(t.Context(), connection)
+	session, err := currentSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := loadIAM(t.Context(), iam.URL, "alice", session)
 	if err != nil {
 		t.Fatal(err)
 	}

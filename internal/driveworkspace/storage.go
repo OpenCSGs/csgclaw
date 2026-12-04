@@ -46,7 +46,7 @@ func Parse(options map[string]any) (Selection, error) {
 	}
 	for k := range obj {
 		switch k {
-		case "address", "user_id", "key_ref", "bucket", "prefix":
+		case "address", "user_id", "workspace_name", "key_ref", "bucket", "prefix":
 		default:
 			return Selection{}, errors.New("invalid Drive workspace")
 		}
@@ -59,12 +59,16 @@ func Parse(options map[string]any) (Selection, error) {
 	if err != nil {
 		return Selection{}, err
 	}
-	ref, _ := obj["key_ref"].(string)
-	if _, exists := obj["key_ref"]; exists && !validKeyRef.MatchString(ref) {
-		return Selection{}, ErrKeyMissing
-	}
 	user, _ := obj["user_id"].(string)
 	bucket, _ := obj["bucket"].(string)
+	workspace, _ := obj["workspace_name"].(string)
+	if _, exists := obj["workspace_name"]; exists && !validDirectory(workspace, "") {
+		return Selection{}, ErrWorkspaceName
+	}
+	if legacyRef, _ := obj["key_ref"].(string); workspace == "" && legacyRef != "" {
+		// The old key-based profile already contains its provisioned bucket.
+		workspace = bucket
+	}
 	prefix, ok := obj["prefix"].(string)
 	point, _ := options["local_workspace_dir"].(string)
 	if user == "" || !ok || !validDirectory(bucket, prefix) {
@@ -73,7 +77,7 @@ func Parse(options map[string]any) (Selection, error) {
 	if !filepath.IsAbs(point) || filepath.Dir(filepath.Clean(point)) == filepath.Clean(point) {
 		return Selection{}, errors.New("select an absolute mount directory below the filesystem root")
 	}
-	return Selection{Directory: Directory{bucket, strings.TrimSuffix(prefix, "/")}, Connection: Connection{Address: address, User: user, KeyRef: ref}, Point: filepath.Clean(point)}, nil
+	return Selection{Directory: Directory{bucket, strings.TrimSuffix(prefix, "/")}, Connection: Connection{Address: address, User: user, Workspace: workspace}, Point: filepath.Clean(point)}, nil
 }
 
 func validDirectory(bucket, prefix string) bool {
@@ -110,68 +114,62 @@ func setting(name, fallback string) string {
 	return fallback
 }
 
-func currentSession(ctx context.Context) (auth.Status, error) {
-	status, err := auth.Default().Status(ctx)
+func currentSession() (auth.Record, error) {
+	store, err := auth.DefaultStore()
 	if err != nil {
-		return auth.Status{}, err
+		return auth.Record{}, err
 	}
-	if !status.Authenticated || status.UserID == "" {
-		return auth.Status{}, ErrLoginRequired
+	record, found, err := store.Load()
+	if err != nil {
+		return auth.Record{}, err
 	}
-	// Only accept identities from the configured Hub or the built-in OpenCSG sites.
+	status := record.Status()
+	if !found || !status.Authenticated || status.UserID == "" {
+		return auth.Record{}, ErrLoginRequired
+	}
 	site := strings.TrimRight(status.BaseURL, "/")
 	hub := setting("CSGCLAW_DRIVE_HUB_URL", "")
 	if (hub != "" && site != hub) || (hub == "" && site != auth.DefaultCSGHubBaseURL && site != auth.StageCSGHubBaseURL) {
-		return auth.Status{}, ErrLoginSite
+		return auth.Record{}, ErrLoginSite
 	}
-	status.BaseURL = site
-	return status, nil
+	return record, nil
 }
 
-func load(ctx context.Context, c Connection) (account, error) {
-	if c.KeyRef == "" {
-		return loadIAM(ctx, c.Address, c.User, "")
-	}
-	session, err := currentSession(ctx)
+func Connect(ctx context.Context, address, workspace string) (Listing, error) {
+	return Browse(ctx, BrowseRequest{Address: address, Workspace: workspace})
+}
+
+var iamClient = &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
+func loadIAM(ctx context.Context, address, workspace string, session auth.Record) (account, error) {
+	token, err := driveBearer(address, workspace, session)
 	if err != nil {
 		return account{}, err
 	}
-	if session.UserID != c.User {
-		return account{}, ErrAccountChanged
-	}
-	key, err := c.boundKey(session)
-	if err != nil {
-		return account{}, err
-	}
-	return loadKeyWorkspace(ctx, session.BaseURL, c.Address, key)
-}
-
-func loadIAM(ctx context.Context, address, user, accessKey string) (account, error) {
 	s3, err := s3Address(address)
 	if err != nil {
 		return account{}, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address+"/opencsg/v1/getinfo?"+url.Values{"user_id": {user}}.Encode(), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address+"/opencsg/v1/getinfo?"+url.Values{"user_id": {workspace}}.Encode(), nil)
 	if err != nil {
 		return account{}, err
 	}
-	if accessKey != "" {
-		req.Header.Set("Authorization", "Bearer "+accessKey)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
 	}
-	client := http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	res, err := client.Do(req)
+	res, err := iamClient.Do(req)
 	if err != nil {
 		return account{}, errors.New("drive_iam_unavailable")
 	}
 	defer res.Body.Close()
-	if accessKey != "" && (res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden) {
-		return account{}, ErrAccessKeyRejected
+	if res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden {
+		return account{}, ErrDriveDenied
 	}
 	if res.StatusCode != http.StatusOK {
 		return account{}, fmt.Errorf("Drive IAM returned HTTP %d", res.StatusCode)
 	}
 	var a account
-	if err = json.NewDecoder(io.LimitReader(res.Body, 4<<20)).Decode(&a); err != nil || a.User != user || !validDirectory(a.Bucket, "") || a.Credentials.Key == "" || a.Credentials.Secret == "" {
+	if err = json.NewDecoder(io.LimitReader(res.Body, 4<<20)).Decode(&a); err != nil || a.User != workspace || !validDirectory(a.Bucket, "") || a.Credentials.Key == "" || a.Credentials.Secret == "" {
 		return account{}, errors.New("invalid Drive IAM account response")
 	}
 	a.s3 = s3
@@ -235,34 +233,34 @@ func (a account) environment() []string {
 func (d Directory) remote() string { return "drive:" + path.Join(d.Bucket, d.Prefix) }
 
 type Listing struct {
-	KeyRef   string      `json:"key_ref,omitempty"`
-	User     string      `json:"user_id"`
-	Roots    []Directory `json:"roots"`
-	Children []string    `json:"children"`
-	Platform string      `json:"platform"`
+	Workspace string      `json:"workspace_name"`
+	User      string      `json:"user_id"`
+	Roots     []Directory `json:"roots"`
+	Children  []string    `json:"children"`
+	Platform  string      `json:"platform"`
 }
 
-func (a account) listing(user, ref string) Listing {
-	return Listing{User: user, KeyRef: ref, Roots: a.roots(), Children: []string{}, Platform: runtime.GOOS}
+func (a account) listing(user, workspace string) Listing {
+	return Listing{User: user, Workspace: workspace, Roots: a.roots(), Children: []string{}, Platform: runtime.GOOS}
 }
 
 type BrowseRequest struct {
-	Connection
+	Address   string `json:"address"`
+	Workspace string `json:"user_id"`
 	Directory
 }
 
 func Browse(ctx context.Context, d BrowseRequest) (Listing, error) {
-	session, err := currentSession(ctx)
+	session, err := currentSession()
 	if err != nil {
 		return Listing{}, err
 	}
-	user := session.UserID
-	// Existing clients send only a directory and use the configured deployment.
-	if d.User == "" && d.Address == "" {
-		d.User = user
+	d.Workspace = strings.TrimSpace(d.Workspace)
+	if d.Workspace == "" && d.Address == "" {
+		d.Workspace = session.Account.UserID
 	}
-	if d.User != user {
-		return Listing{}, ErrAccountChanged
+	if !validDirectory(d.Workspace, "") {
+		return Listing{}, ErrWorkspaceName
 	}
 	if d.Address == "" {
 		d.Address, err = DefaultAddress()
@@ -272,11 +270,11 @@ func Browse(ctx context.Context, d BrowseRequest) (Listing, error) {
 	if err != nil {
 		return Listing{}, err
 	}
-	a, err := load(ctx, d.Connection)
+	a, err := loadIAM(ctx, d.Address, d.Workspace, session)
 	if err != nil {
 		return Listing{}, err
 	}
-	listing := a.listing(user, d.KeyRef)
+	listing := a.listing(session.Account.UserID, d.Workspace)
 	if d.Bucket == "" && d.Prefix == "" {
 		return listing, nil
 	}

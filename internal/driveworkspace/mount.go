@@ -29,7 +29,7 @@ func (m *Manager) PrepareParent(ctx context.Context, options map[string]any) err
 	if err != nil || selection.User == "" {
 		return err
 	}
-	if err := selection.authorize(ctx); err != nil {
+	if _, err := selection.session(); err != nil {
 		return err
 	}
 	m.mu.Lock()
@@ -105,9 +105,11 @@ func (m *Manager) Ensure(ctx context.Context, id string, options map[string]any)
 	if selection.User == "" {
 		return m.release(ctx, id)
 	}
-	if err := selection.authorize(ctx); err != nil {
+	session, err := selection.session()
+	if err != nil {
 		return err
 	}
+	selection.identity = loginIdentity{session.Account.BaseURL, session.Account.UserUUID}
 	selection.Point, err = m.prepareMountParent(selection.Point)
 	if err != nil {
 		return err
@@ -131,7 +133,7 @@ func (m *Manager) Ensure(ctx context.Context, id string, options map[string]any)
 			return err
 		}
 	}
-	a, err := load(ctx, selection.Connection)
+	a, err := loadIAM(ctx, selection.Address, selection.workspaceName(), session)
 	if err != nil {
 		return err
 	}
@@ -202,15 +204,11 @@ func (m *Manager) InactiveAccountOwners(ctx context.Context) []string {
 	if len(m.agents) == 0 {
 		return nil
 	}
-	session, err := currentSession(ctx)
+	session, err := currentSession()
 	var ids []string
 	for id, p := range m.agents {
-		if err != nil || p.User != session.UserID {
+		if err != nil || p.User != session.Account.UserID || p.identity != (loginIdentity{session.Account.BaseURL, session.Account.UserUUID}) {
 			ids = append(ids, id)
-		} else if p.KeyRef != "" {
-			if _, err := p.boundKey(session); err != nil {
-				ids = append(ids, id)
-			}
 		}
 	}
 	return ids

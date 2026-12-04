@@ -31,12 +31,12 @@ func login(t *testing.T, user string) {
 
 func TestDirectoriesUseCurrentLogin(t *testing.T) {
 	login(t, "alice")
-	iam := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	iam := trustedTestIAM(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/opencsg/v1/getinfo" || r.URL.Query().Get("user_id") != "alice" {
 			t.Error(r.URL)
 		}
-		if r.Header.Get("Authorization") != "" {
-			t.Error("unexpected login token")
+		if r.Header.Get("Authorization") != "Bearer test-session" {
+			t.Error("missing current login token")
 		}
 		_, _ = w.Write([]byte(`{"user_id":"alice","bucket":"personal-bucket","credentials":{"access_key_id":"test-key","secret_access_key":"test-secret"},"received_shares":[{"bucket":"other","type":"directory","path":"work/","permission":"rw"},{"bucket":"other","type":"directory","path":"readonly/","permission":"r"}]}`))
 	}))
@@ -50,7 +50,11 @@ func TestDirectoriesUseCurrentLogin(t *testing.T) {
 	if strings.Contains(string(raw), "test-secret") || strings.Contains(string(raw), "test-key") || len(listing.Roots) != 2 || listing.Roots[0].Bucket != "personal-bucket" || listing.Roots[1] != (Directory{"other", "work"}) {
 		t.Fatal("invalid public listing")
 	}
-	a, err := load(t.Context(), Connection{User: "alice", Address: iam.URL})
+	session, err := currentSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := loadIAM(t.Context(), iam.URL, "alice", session)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,12 +145,12 @@ func TestDriveAccountValidationPrecedesLookup(t *testing.T) {
 		t.Error("unexpected IAM request")
 	}))
 	defer server.Close()
-	req := BrowseRequest{Connection: Connection{Address: server.URL, User: "alice"}}
+	req := BrowseRequest{Address: server.URL, Workspace: "alice"}
 	if _, err := Browse(t.Context(), req); !errors.Is(err, ErrLoginRequired) {
 		t.Fatal(err)
 	}
 	login(t, "other")
-	if _, err := Browse(t.Context(), req); !errors.Is(err, ErrAccountChanged) {
+	if _, err := Browse(t.Context(), req); !errors.Is(err, ErrUntrustedIAM) {
 		t.Fatal(err)
 	}
 	parent := filepath.Join(home, "new")

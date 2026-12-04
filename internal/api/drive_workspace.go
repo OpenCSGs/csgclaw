@@ -24,12 +24,12 @@ func (h *Handler) readDriveRequest(w http.ResponseWriter, r *http.Request, dest 
 func (h *Handler) handleDriveConnect(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Address   string `json:"address"`
-		AccessKey string `json:"access_key"`
+		Workspace string `json:"user_id"`
 	}
 	if !h.readDriveRequest(w, r, &input) {
 		return
 	}
-	result, err := driveworkspace.Connect(r.Context(), input.Address, input.AccessKey)
+	result, err := driveworkspace.Connect(r.Context(), input.Address, input.Workspace)
 	if err != nil {
 		writeAgentOperationError(w, err, http.StatusBadRequest)
 		return
