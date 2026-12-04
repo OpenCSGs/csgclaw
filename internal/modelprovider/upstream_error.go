@@ -13,6 +13,7 @@ const ToolReasoningUnsupported = "unsupported_tool_reasoning_combination"
 const ReasoningEffortUnsupported = "unsupported_reasoning_effort"
 const EncryptedReasoningInputUnsupported = "unsupported_encrypted_reasoning_input"
 const WebSearchHistoryUnsupported = "unsupported_web_search_history"
+const AutoRoutingTooManyTools = "auto_routing_too_many_tools"
 const RequestTooLarge = "request_too_large"
 
 type UpstreamRequestError struct {
@@ -66,7 +67,7 @@ func ResponsesEndpointUnsupported(status int, body []byte) bool {
 	}
 	switch strings.ToLower(UpstreamErrorCode(body)) {
 	case "model_not_found", "modelnotfound", "model_not_supported", "modelnotopen", "invalidendpointormodel.notfound",
-		"invalidendpointormodel.modelidaccessdisabled", "deploymentnotfound", "cluster_not_found":
+		"invalidendpointormodel.modelidaccessdisabled", "deploymentnotfound", "cluster_not_found", AutoRoutingTooManyTools:
 		return false
 	default:
 		return true
@@ -160,6 +161,9 @@ func errorCodeFromValue(value any) string {
 	if param == "reasoning.effort" && strings.Contains(message, "not supported") {
 		return ReasoningEffortUnsupported
 	}
+	if strings.Contains(message, "too many routing tools") {
+		return AutoRoutingTooManyTools
+	}
 	return code
 }
 
@@ -176,7 +180,7 @@ func UpstreamStatusForErrorCode(code string) int {
 	case "model_not_found", "cluster_not_found", "not_found":
 		return http.StatusNotFound
 	case "invalid_request_error", "context_length_exceeded", "unsupported_feature", "unsupported_model", "model_task_mismatch",
-		ToolReasoningUnsupported, ReasoningEffortUnsupported, EncryptedReasoningInputUnsupported, WebSearchHistoryUnsupported:
+		ToolReasoningUnsupported, ReasoningEffortUnsupported, EncryptedReasoningInputUnsupported, WebSearchHistoryUnsupported, AutoRoutingTooManyTools:
 		return http.StatusBadRequest
 	default:
 		return http.StatusServiceUnavailable
@@ -198,6 +202,8 @@ func FriendlyUpstreamErrorMessage(status int, code string) string {
 		return "The selected model cannot continue this conversation with its encrypted reasoning history. Choose a compatible model and try again."
 	case WebSearchHistoryUnsupported:
 		return "The selected model cannot continue this conversation with its web search history. Choose a compatible model and try again."
+	case AutoRoutingTooManyTools:
+		return "Too many tools are enabled for automatic model routing. Disable unused Apps or MCP servers, or choose a specific model."
 	case "insufficient_balance", "act-err-0":
 		return "The model service balance is insufficient. Add funds or contact an administrator."
 	case "payment_required":
