@@ -61,6 +61,8 @@ function mediaModel(value: unknown) {
 function safeAgentFields(value: unknown) {
   const input = record(value);
   const remoteURL = input.notifier_remote_url;
+  const options = record(input.runtime_options);
+  const drive = textFields(options.drive_workspace, ["user_id", "bucket", "prefix"] as const);
   const imageModel = mediaModel(input.image_generation);
   const videoModel = mediaModel(input.video_generation);
   return {
@@ -70,7 +72,12 @@ function safeAgentFields(value: unknown) {
     ...(typeof input.enable_fast_mode === "boolean" ? { enable_fast_mode: input.enable_fast_mode } : {}),
     ...(imageModel !== undefined ? { image_generation: imageModel } : {}),
     ...(videoModel !== undefined ? { video_generation: videoModel } : {}),
-    runtime_options: textFields(input.runtime_options, runtimeFields),
+    runtime_options: {
+      ...textFields(options, runtimeFields),
+      ...(options.drive_workspace === null || Object.keys(drive).length === 3
+        ? { drive_workspace: options.drive_workspace === null ? null : drive }
+        : {}),
+    },
     envRows: Array.isArray(input.envRows)
       ? input.envRows.flatMap((row) => {
           const { key, required } = record(row);
@@ -93,13 +100,18 @@ export function agentCreationDraft(
   const safe = safeAgentFields(current);
   const baseline = safeAgentFields(initial);
   const fields: Partial<AgentDraft> = {};
-  const runtimeOptions = Object.fromEntries(
+  const runtimeOptions: NonNullable<AgentDraft["runtime_options"]> = Object.fromEntries(
     runtimeFields.flatMap((key) =>
       (safe.runtime_options[key]?.trim() || "") === (baseline.runtime_options[key]?.trim() || "")
         ? []
         : [[key, safe.runtime_options[key] ?? ""]],
     ),
   );
+  if (
+    JSON.stringify(safe.runtime_options.drive_workspace) !== JSON.stringify(baseline.runtime_options.drive_workspace)
+  ) {
+    runtimeOptions.drive_workspace = safe.runtime_options.drive_workspace ?? null;
+  }
   if (Object.keys(runtimeOptions).length) fields.runtime_options = runtimeOptions;
   for (const key of [
     ...agentTextFields,

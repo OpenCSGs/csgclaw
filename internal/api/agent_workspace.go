@@ -133,13 +133,10 @@ func (h *Handler) handleAgentWorkspaceFileRead(w http.ResponseWriter, r *http.Re
 }
 
 func (h *Handler) configuredAgentWorkspace(agentID string, options map[string]any) (string, error) {
-	if root, ok := options["local_workspace_dir"].(string); ok && strings.TrimSpace(root) != "" {
-		return strings.TrimSpace(root), nil
-	}
 	if h.workspace == nil {
 		return "", errors.New("agent workspace service is unavailable")
 	}
-	return h.workspace.WorkspaceRootByID(agentID)
+	return h.workspace.ConfiguredWorkspaceRoot(agentID, options)
 }
 
 // MigrateSessionWorkspaces binds historical attachment IDs to their existing

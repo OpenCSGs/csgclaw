@@ -4,6 +4,7 @@ import (
 	"context"
 	"csgclaw/internal/agentengine/contract"
 	"csgclaw/internal/agentengine/registry"
+	"csgclaw/internal/driveworkspace"
 	"csgclaw/internal/resourcequery"
 	skilllocal "csgclaw/internal/skill/local"
 	skill "csgclaw/internal/skill/state"
@@ -52,6 +53,7 @@ func (s *WorkspaceService) SkillSummariesPage(ctx context.Context, agentID strin
 // WorkspaceService owns layout lookup, read-only browsing/export and logs.
 // It does not expose Agent lifecycle or conversation execution operations.
 type WorkspaceService struct {
+	driveMounts driveworkspace.Manager
 	*Repository
 	models     *ModelConfiguration
 	registry   *registry.Registry

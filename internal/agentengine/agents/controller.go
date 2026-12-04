@@ -26,6 +26,7 @@ import (
 	"csgclaw/internal/apitypes"
 	"csgclaw/internal/assets"
 	"csgclaw/internal/config"
+	"csgclaw/internal/driveworkspace"
 	"csgclaw/internal/identity"
 	"csgclaw/internal/mcpschema"
 	agentruntime "csgclaw/internal/runtime"
@@ -1232,6 +1233,10 @@ func (s *Repository) applyTemplateDefaults(spec CreateAgentSpec, item hub.Templa
 	}
 	if len(item.RuntimeOptions) > 0 {
 		options := utils.CloneAnyMap(item.RuntimeOptions)
+		if _, ok := options[driveworkspace.Option]; ok {
+			delete(options, driveworkspace.Option)
+			delete(options, "local_workspace_dir")
+		}
 		for key, value := range spec.RuntimeOptions {
 			options[key] = value
 		}
@@ -1823,6 +1828,9 @@ func (s *Controller) Stop(ctx context.Context, id string) (Agent, error) {
 	if err != nil {
 		return Agent{}, fmt.Errorf("read agent runtime info: %w", err)
 	}
+	if err := s.driveMounts.Release(ctx, got.ID); err != nil {
+		return Agent{}, err
+	}
 	// Prefer Stop()'s reported state over Info when Stop returns a concrete terminal state.
 	if state != "" {
 		info.State = state
@@ -1918,6 +1926,9 @@ func (s *Controller) removeAgentRuntime(ctx context.Context, existing Agent, pre
 	}
 	if err := rt.Delete(ctx, runtimeHandleForAgent(existing)); err != nil && !sandbox.IsNotFound(err) {
 		return fmt.Errorf("remove Agent Runtime: %w", err)
+	}
+	if err := s.driveMounts.Release(ctx, existing.ID); err != nil {
+		return err
 	}
 	agentHome, err := s.agentHomeDir(existing.ID)
 	if err != nil {
@@ -2424,6 +2435,13 @@ func (s *Controller) createWorker(ctx context.Context, spec CreateAgentSpec, rep
 			}
 		}()
 	}
+	if !replacing && spec.RuntimeOptions[driveworkspace.Option] != nil {
+		defer func() {
+			if err != nil {
+				err = errors.Join(err, s.driveMounts.Release(context.WithoutCancel(ctx), id))
+			}
+		}()
+	}
 	if err := s.provisionRuntime(ctx, runtimeImpl, runtimeKind, agentruntime.ProvisionRequest{
 		RuntimeID:            runtimeIDForAgentID(id),
 		AgentID:              id,
@@ -2658,6 +2676,9 @@ func isResolvedWorkspacePath(path string) bool {
 func (s *Controller) provisionRuntimeRequest(ctx context.Context, rt agentruntime.Runtime, runtimeKind string, req agentruntime.ProvisionRequest) error {
 	if rt == nil {
 		return fmt.Errorf("runtime is required")
+	}
+	if err := s.driveMounts.Ensure(ctx, req.AgentID, req.RuntimeOptions); err != nil {
+		return err
 	}
 	servers, err := s.materializeRuntimeMCPServers(ctx, runtimeKind, req.AgentID, req.MCPServers)
 	if err != nil {
@@ -3044,7 +3065,7 @@ func (s *Controller) Close() error {
 			closeErr = errors.Join(closeErr, fmt.Errorf("close sandbox runtime %q: %w", name, err))
 		}
 	}
-	closeErr = errors.Join(closeErr, s.runtimeRegistry.Close())
+	closeErr = errors.Join(closeErr, s.runtimeRegistry.Close(), s.driveMounts.Close())
 	return closeErr
 }
 
@@ -3055,6 +3076,11 @@ func (s *Controller) ResetSandboxRuntimes() error {
 	if s == nil {
 		return nil
 	}
+	var driveErr error
+	for _, id := range s.driveMounts.InactiveAccountOwners(context.Background()) {
+		_, err := s.Stop(context.Background(), id)
+		driveErr = errors.Join(driveErr, err, s.driveMounts.Release(context.Background(), id))
+	}
 	s.mu.Lock()
 	sandboxRuntimes := make(map[string]sandbox.Runtime, len(s.runtimes))
 	for name, rt := range s.runtimes {
@@ -3063,7 +3089,7 @@ func (s *Controller) ResetSandboxRuntimes() error {
 	}
 	s.mu.Unlock()
 
-	var closeErr error
+	closeErr := driveErr
 	for name, rt := range sandboxRuntimes {
 		if err := rt.Close(); err != nil {
 			closeErr = errors.Join(closeErr, fmt.Errorf("close sandbox runtime %q: %w", name, err))

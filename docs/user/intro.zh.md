@@ -118,6 +118,10 @@ csgclaw serve
 
 进入 WebUI 后，根据页面提示检查模型配置，并按自己的任务需要调整 Manager 和 Worker。刚开始不必创建很多角色，保留一个 Manager 和少量职责清晰的 Worker 更容易理解协作方式。
 
+要让 Worker 直接读写 OpenCSG Drive，请登录 OpenCSG，在 Worker 配置页面的运行环境中，将「工作区来源」设为「OpenCSG Drive」。选择个人桶或可写的共享目录，填写桶内目录和本地挂载点，然后保存。桶内目录留空表示使用桶的根目录。新任务会使用选定的挂载点，已有任务沿用各自保存的工作目录。
+
+CSGClaw 使用当前登录的 OpenCSG 用户名向 ECS IAM 获取 AK/SK，首次访问时由 Drive 创建个人桶。安装包包含 rclone。macOS 使用系统 NFS 客户端，Linux 需要 FUSE 3，Windows 需要 WinFsp。在 Windows 选择父目录后，可以填写尚未创建的子目录作为挂载点。
+
 ### 4. 从一个具体目标开始
 
 你可以直接对 Manager 说：

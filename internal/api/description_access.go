@@ -11,12 +11,12 @@ func (h *Handler) getDescriptionAccess(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, struct {
 		Allowed bool `json:"allowed"`
-	}{Allowed: h.descriptionRequestAllowed(r)})
+	}{Allowed: h.localManagementRequestAllowed(r)})
 }
 
 func (h *Handler) authorizeDescriptionRequest(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !h.descriptionRequestAllowed(r) {
+		if !h.localManagementRequestAllowed(r) {
 			writeCodedAPIError(w, http.StatusUnauthorized, "unauthorized", "Description generation requires a local browser or management credential")
 			return
 		}
@@ -30,7 +30,7 @@ func (h *Handler) authorizeDescriptionRequest(next http.Handler) http.Handler {
 	})
 }
 
-func (h *Handler) descriptionRequestAllowed(r *http.Request) bool {
+func (h *Handler) localManagementRequestAllowed(r *http.Request) bool {
 	if appRequestAgentID(r) != "" || r.Header.Get("X-CSGClaw-Caller-Agent") != "" {
 		return false
 	}

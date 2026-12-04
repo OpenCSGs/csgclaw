@@ -4,6 +4,7 @@ import (
 	context "context"
 	"csgclaw/internal/apitypes"
 	config "csgclaw/internal/config"
+	"csgclaw/internal/driveworkspace"
 	"csgclaw/internal/modelprovider"
 	agentruntime "csgclaw/internal/runtime"
 	hub "csgclaw/internal/template"
@@ -27,6 +28,19 @@ func (s *WorkspaceService) agentHomeDir(agentID string) (string, error) {
 		}
 	}
 	return agentHomeDirInRoot(root, agentID)
+}
+
+// ConfiguredWorkspaceRoot also prepares Drive for file previews and uploads before a turn starts.
+func (s *WorkspaceService) ConfiguredWorkspaceRoot(agentID string, options map[string]any) (string, error) {
+	if options[driveworkspace.Option] != nil {
+		if err := s.driveMounts.Ensure(context.Background(), agentID, options); err != nil {
+			return "", err
+		}
+	}
+	if root, ok := options["local_workspace_dir"].(string); ok && strings.TrimSpace(root) != "" {
+		return strings.TrimSpace(root), nil
+	}
+	return s.WorkspaceRootByID(agentID)
 }
 
 func (s *WorkspaceService) WorkspaceRoot(agentName string) (string, error) {
