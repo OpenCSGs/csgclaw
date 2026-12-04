@@ -3076,7 +3076,20 @@ func TestPreserveWorkspaceSkillsUsesRenameForBackupAndRestore(t *testing.T) {
 	if err := os.WriteFile(customPath, []byte("# Custom\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	originalInfo, err := os.Stat(customPath)
+	// Capture identity from an open handle. On Windows os.Stat records the path
+	// and loads the file ID lazily in os.SameFile; once the rename removes that
+	// path, the comparison silently reports a different file.
+	originalFile, err := os.Open(customPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	originalInfo, err := originalFile.Stat()
+	// Close here rather than with defer: the preservation below renames this
+	// directory, and on Windows an open handle on a file inside it makes the
+	// rename fail with "Access is denied".
+	if closeErr := originalFile.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
