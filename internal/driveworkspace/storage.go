@@ -130,7 +130,7 @@ func currentSession(ctx context.Context) (auth.Status, error) {
 
 func load(ctx context.Context, c Connection) (account, error) {
 	if c.KeyRef == "" {
-		return loadIAM(ctx, c.Address, c.User)
+		return loadIAM(ctx, c.Address, c.User, "")
 	}
 	session, err := currentSession(ctx)
 	if err != nil {
@@ -146,7 +146,7 @@ func load(ctx context.Context, c Connection) (account, error) {
 	return loadKeyWorkspace(ctx, session.BaseURL, c.Address, key)
 }
 
-func loadIAM(ctx context.Context, address, user string) (account, error) {
+func loadIAM(ctx context.Context, address, user, accessKey string) (account, error) {
 	s3, err := s3Address(address)
 	if err != nil {
 		return account{}, err
@@ -155,12 +155,18 @@ func loadIAM(ctx context.Context, address, user string) (account, error) {
 	if err != nil {
 		return account{}, err
 	}
+	if accessKey != "" {
+		req.Header.Set("Authorization", "Bearer "+accessKey)
+	}
 	client := http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	res, err := client.Do(req)
 	if err != nil {
 		return account{}, errors.New("drive_iam_unavailable")
 	}
 	defer res.Body.Close()
+	if accessKey != "" && (res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden) {
+		return account{}, ErrAccessKeyRejected
+	}
 	if res.StatusCode != http.StatusOK {
 		return account{}, fmt.Errorf("Drive IAM returned HTTP %d", res.StatusCode)
 	}

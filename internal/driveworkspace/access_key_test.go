@@ -16,54 +16,43 @@ import (
 )
 
 const testKeyA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-const testKeyB = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+const testKeyB = "Drive.key/V2+example=="
 
-func keyIssuer(t *testing.T) (string, func(string), *atomic.Bool) {
+func driveTestLogin(t *testing.T) (string, func(string)) {
 	t.Helper()
-	var revoked atomic.Bool
-	issuer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.RequestURI() != "/hf/api/whoami-v2" || r.Method != http.MethodGet {
-			t.Error("unexpected issuer request")
-		}
-		if revoked.Load() {
-			w.WriteHeader(http.StatusUnauthorized)
-			return
-		}
-		switch r.Header.Get("Authorization") {
-		case "Bearer " + testKeyA, "Bearer " + testKeyB:
-			fmt.Fprint(w, `{"name":"key-owner","auth":{"type":"Bearer"}}`)
-		default:
-			w.WriteHeader(http.StatusUnauthorized)
-		}
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("Drive workspace contacted the login site")
+		w.WriteHeader(http.StatusNotFound)
 	}))
-	t.Cleanup(issuer.Close)
-	client := *issuerClient
-	client.Transport = issuer.Client().Transport
-	prev := issuerClient
-	issuerClient = &client
-	t.Cleanup(func() { issuerClient = prev })
-	t.Setenv("CSGCLAW_DRIVE_HUB_URL", issuer.URL)
+	t.Cleanup(hub.Close)
+	t.Setenv("CSGCLAW_DRIVE_HUB_URL", hub.URL)
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
-	return issuer.URL, func(user string) {
+	return hub.URL, func(user string) {
 		t.Helper()
 		store, err := auth.DefaultStore()
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err = store.Save(auth.Record{Tokens: auth.Tokens{AccessToken: "local-login"}, Account: auth.Account{UserID: user, UserUUID: "uuid-" + user, BaseURL: issuer.URL}}); err != nil {
+		if err = store.Save(auth.Record{Tokens: auth.Tokens{AccessToken: "local-login"}, Account: auth.Account{UserID: user, UserUUID: "uuid-" + user, BaseURL: hub.URL}}); err != nil {
 			t.Fatal(err)
 		}
-	}, &revoked
+	}
 }
 
 func TestKeyWorkspaceBinding(t *testing.T) {
-	site, signIn, revoked := keyIssuer(t)
+	site, signIn := driveTestLogin(t)
+	var revoked atomic.Bool
 	iam := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id := r.URL.Query().Get("user_id")
-		if (id != workspaceBucket(site, testKeyA) && id != workspaceBucket(site, testKeyB)) || r.Header.Get("Authorization") != "" {
-			t.Error("unexpected IAM credential or workspace")
+		key, hasBearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if !hasBearer || key == "" || r.URL.Path != "/opencsg/v1/getinfo" || r.URL.RawQuery != "user_id="+workspaceBucket(site, key) {
+			t.Error("unexpected IAM request")
+		}
+		if revoked.Load() || (key != testKeyA && key != testKeyB) {
+			w.WriteHeader(http.StatusForbidden)
+			return
 		}
 		fmt.Fprintf(w, `{"user_id":%q,"bucket":%q,"credentials":{"access_key_id":"fixture-ak","secret_access_key":"fixture-sk"},"received_shares":[{"type":"directory","permission":"rw","bucket":"other"}]}`, id, id)
 	}))
@@ -72,10 +61,11 @@ func TestKeyWorkspaceBinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	signIn("alice")
-	for _, key := range []string{"alice", strings.Repeat("c", 32)} {
-		if _, err := Connect(t.Context(), iam.URL, key); !errors.Is(err, ErrAccessKey) {
-			t.Fatal("accepted unissued key", err)
-		}
+	if _, err := Connect(t.Context(), iam.URL, ""); !errors.Is(err, ErrKeyMissing) {
+		t.Fatal("missing input", err)
+	}
+	if _, err := Connect(t.Context(), iam.URL, "rejected-by-drive"); !errors.Is(err, ErrAccessKeyRejected) {
+		t.Fatal("IAM rejection was not returned", err)
 	}
 	connect := func(key string) Listing {
 		t.Helper()
@@ -114,7 +104,7 @@ func TestKeyWorkspaceBinding(t *testing.T) {
 		t.Fatal("unexpected cross-login binding")
 	}
 	revoked.Store(true)
-	if _, err := Browse(t.Context(), BrowseRequest{Connection: Connection{Address: iam.URL, User: "bob", KeyRef: shared.KeyRef}}); !errors.Is(err, ErrAccessKey) {
+	if _, err := Browse(t.Context(), BrowseRequest{Connection: Connection{Address: iam.URL, User: "bob", KeyRef: shared.KeyRef}}); !errors.Is(err, ErrAccessKeyRejected) {
 		t.Fatal("revoked key was accepted", err)
 	}
 }
@@ -125,7 +115,7 @@ func TestSeparateKeyWorkspaceMounts(t *testing.T) {
 	if os.Getenv("CSGCLAW_TEST_DRIVE_MOUNT") != "1" {
 		t.Skip("host mount integration disabled")
 	}
-	site, signIn, _ := keyIssuer(t)
+	site, signIn := driveTestLogin(t)
 	signIn("worker-login")
 	host := t.TempDir()
 	for _, key := range []string{testKeyA, testKeyB} {
@@ -137,7 +127,8 @@ func TestSeparateKeyWorkspaceMounts(t *testing.T) {
 	t.Setenv("CSGCLAW_DRIVE_S3_URL", "http://"+addr)
 	iam := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		bucket := r.URL.Query().Get("user_id")
-		if !validDirectory(bucket, "") {
+		key, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if !ok || (key != testKeyA && key != testKeyB) || bucket != workspaceBucket(site, key) {
 			w.WriteHeader(400)
 			return
 		}

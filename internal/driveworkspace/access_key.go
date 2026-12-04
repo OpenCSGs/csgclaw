@@ -5,62 +5,22 @@ import (
 	"crypto/sha256"
 	"encoding/base32"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
-	"time"
 
 	"csgclaw/internal/auth"
 	"csgclaw/internal/config"
 )
 
 var (
-	ErrAccessKey  = errors.New("drive_invalid_access_key")
-	ErrIssuer     = errors.New("drive_key_verification_unavailable")
-	ErrKeyMissing = errors.New("drive_key_not_configured")
-	personalKey   = regexp.MustCompile("^[0-9a-f]{32}$")
-	validKeyRef   = regexp.MustCompile("^[0-9a-f]{64}$")
+	ErrAccessKeyRejected = errors.New("drive_access_key_rejected")
+	ErrKeyMissing        = errors.New("drive_key_not_configured")
+	validKeyRef          = regexp.MustCompile("^[0-9a-f]{64}$")
 )
-
-// StarHub personal access tokens are issued as UUIDs without separators.
-// Only the trusted login site receives the token, including when IAM is customized.
-func verifyAccessKey(ctx context.Context, site, key string) error {
-	if !personalKey.MatchString(key) {
-		return ErrAccessKey
-	}
-	u, err := endpointURL(site)
-	if err != nil || u.Scheme != "https" {
-		return ErrIssuer
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, site+"/hf/api/whoami-v2", nil)
-	if err != nil {
-		return ErrIssuer
-	}
-	req.Header.Set("Authorization", "Bearer "+key)
-	res, err := issuerClient.Do(req)
-	if err != nil {
-		return ErrIssuer
-	}
-	defer res.Body.Close()
-	if res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden {
-		return ErrAccessKey
-	}
-	var identity struct {
-		Name string
-		Auth struct{ Type string }
-	}
-	if res.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(res.Body, 64<<10)).Decode(&identity) != nil || identity.Name == "" || identity.Auth.Type != "Bearer" {
-		return ErrIssuer
-	}
-	return nil
-}
-
-var issuerClient = &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
 // A workspace belongs to the issued key across hosts and Worker accounts.
 // The local reference is scoped separately to the login and selected IAM endpoint.
@@ -131,6 +91,9 @@ func Connect(ctx context.Context, address, key string) (Listing, error) {
 		return Listing{}, err
 	}
 	key = strings.TrimSpace(key)
+	if key == "" {
+		return Listing{}, ErrKeyMissing
+	}
 	a, err := loadKeyWorkspace(ctx, s.BaseURL, address, key)
 	if err != nil {
 		return Listing{}, err
@@ -143,11 +106,8 @@ func Connect(ctx context.Context, address, key string) (Listing, error) {
 }
 
 func loadKeyWorkspace(ctx context.Context, site, address, key string) (account, error) {
-	if err := verifyAccessKey(ctx, site, key); err != nil {
-		return account{}, err
-	}
 	bucket := workspaceBucket(site, key)
-	a, err := loadIAM(ctx, address, bucket)
+	a, err := loadIAM(ctx, address, bucket, key)
 	if err != nil {
 		return account{}, err
 	}

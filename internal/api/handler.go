@@ -1868,8 +1868,7 @@ func writeAgentOperationErrorWithBillingURL(w http.ResponseWriter, err error, de
 		{driveworkspace.ErrLoginSite, http.StatusForbidden},
 		{driveworkspace.ErrAccountChanged, http.StatusForbidden},
 		{driveworkspace.ErrInvalidAddress, http.StatusBadRequest},
-		{driveworkspace.ErrAccessKey, http.StatusForbidden},
-		{driveworkspace.ErrIssuer, http.StatusBadGateway},
+		{driveworkspace.ErrAccessKeyRejected, http.StatusForbidden},
 		{driveworkspace.ErrKeyMissing, http.StatusForbidden},
 		{driveworkspace.ErrUnexpectedBucket, http.StatusForbidden},
 	} {
