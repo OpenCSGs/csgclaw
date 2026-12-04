@@ -220,12 +220,6 @@ func (s *Controller) applyUpdate(ctx context.Context, id string, req UpdateReque
 		return Agent{}, fmt.Errorf("agent service is required")
 	}
 
-	if req.RuntimeOptions != nil && updateIncludesRuntimeOptions(req) {
-		if err := driveworkspace.Validate(*req.RuntimeOptions); err != nil {
-			return Agent{}, err
-		}
-	}
-
 	s.mu.Lock()
 	current, key, ok := s.agentByIDLocked(id)
 	if !ok {
@@ -446,10 +440,15 @@ func (s *Controller) applyUpdate(ctx context.Context, id string, req UpdateReque
 		if current.ProfileComplete && strings.EqualFold(strings.TrimSpace(current.Status), "profile_incomplete") {
 			current.Status = string(sandbox.StateStopped)
 		}
-		if (runtimeConfigUpdated && runtimeNormalized.ProfileComplete) || mcpServersUpdated {
+		validateProfile := runtimeConfigUpdated && runtimeNormalized.ProfileComplete
+		if runtimeOptionsUpdated || validateProfile || mcpServersUpdated {
 			s.mu.Unlock()
-			if runtimeConfigUpdated && runtimeNormalized.ProfileComplete {
+			if validateProfile {
 				if err := s.validateTemplateRuntimeConfig(ctx, templateRef, runtimeKind, change.Current); err != nil {
+					return Agent{}, err
+				}
+			} else if runtimeOptionsUpdated {
+				if err := s.driveMounts.PrepareParent(change.Current.Options); err != nil {
 					return Agent{}, err
 				}
 			}
@@ -777,11 +776,11 @@ func (s *Controller) validateTemplateRuntimeConfig(ctx context.Context, template
 }
 
 func (s *Controller) validateRuntimeConfig(ctx context.Context, runtimeKind string, current agentruntime.RuntimeConfigSnapshot) error {
-	if err := driveworkspace.Validate(current.Options); err != nil {
-		return err
-	}
 	if s == nil {
 		return fmt.Errorf("agent service is required")
+	}
+	if err := s.driveMounts.PrepareParent(current.Options); err != nil {
+		return err
 	}
 	if err := s.checkRuntimeAvailability(ctx, runtimeKind); err != nil {
 		return err

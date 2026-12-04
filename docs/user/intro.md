@@ -119,7 +119,7 @@ Use `csgclaw serve --browser` to open it automatically after startup.
 
 In the WebUI, follow the on-screen guidance to check your model settings and adjust the Manager and Workers for your needs. You do not need a large team on day one. Starting with one Manager and a few Workers with clear responsibilities makes the collaboration model easier to understand.
 
-To work directly with files in OpenCSG Drive, sign in to OpenCSG and open a Worker's runtime settings. Set **Workspace source** to **OpenCSG Drive**, choose a personal bucket or writable shared directory, enter the directory in the bucket and a local mount point, and save. An empty directory prefix selects the bucket root. New tasks use the selected mount point. Existing tasks keep their saved working directory.
+To work directly with files in OpenCSG Drive, sign in to OpenCSG and open a Worker's runtime settings. Set **Workspace source** to **OpenCSG Drive**, choose a personal bucket or writable shared directory, enter the directory in the bucket and a local mount point, and save. CSGClaw creates any missing parent directories for the local mount point. An empty directory prefix selects the bucket root. New tasks use the selected mount point. Existing tasks keep their saved working directory.
 
 CSGClaw requests credentials from ECS IAM using the signed-in OpenCSG username. Drive creates the personal bucket on first access. Packages include rclone. macOS uses the system NFS client, Linux requires FUSE 3, and Windows requires WinFsp. On Windows, select a parent directory and enter an unused child directory name for the mount.
 

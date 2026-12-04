@@ -20,31 +20,64 @@ import (
 	"csgclaw/internal/processgroup"
 )
 
-var ErrMountParent = errors.New("the Drive mount point needs an existing parent directory")
+var ErrMountParent = errors.New("cannot prepare the parent directory of the Drive mount point")
 
-// Validate checks a proposed workspace without creating a directory or changing a mount.
-func Validate(options map[string]any) error {
+// PrepareParent makes the local parent directories needed for a Drive workspace.
+// The mount point itself is prepared by the platform when the worker mounts Drive.
+func (m *Manager) PrepareParent(options map[string]any) error {
 	selection, err := Parse(options)
 	if err != nil || selection.User == "" {
 		return err
 	}
-	_, err = resolveMountPoint(selection.Point)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, err = m.prepareMountParent(selection.Point)
 	return err
 }
 
-func resolveMountPoint(point string) (string, error) {
-	parent, err := filepath.EvalSymlinks(filepath.Dir(point))
+// Resolve the existing ancestor before checking for overlaps or creating directories.
+// Callers hold m.mu so a new mount cannot appear between the check and creation.
+func (m *Manager) prepareMountParent(point string) (string, error) {
+	ancestor := filepath.Dir(point)
+	for {
+		_, err := os.Lstat(ancestor)
+		if err == nil {
+			break
+		}
+		parent := filepath.Dir(ancestor)
+		if !errors.Is(err, os.ErrNotExist) || parent == ancestor {
+			return "", fmt.Errorf("%w: %w", ErrMountParent, err)
+		}
+		ancestor = parent
+	}
+	resolved, err := filepath.EvalSymlinks(ancestor)
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", ErrMountParent, err)
 	}
-	info, err := os.Stat(parent)
+	rel, err := filepath.Rel(ancestor, point)
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", ErrMountParent, err)
 	}
-	if !info.IsDir() {
-		return "", fmt.Errorf("%w: %s", ErrMountParent, parent)
+	point = filepath.Join(resolved, rel)
+	home, err := config.DefaultDir()
+	if err != nil {
+		return "", err
 	}
-	return filepath.Join(parent, filepath.Base(point)), nil
+	if resolved, err := filepath.EvalSymlinks(home); err == nil {
+		home = resolved
+	}
+	if within(home, point) || within(point, home) {
+		return "", errors.New("choose a mount directory outside the CSGClaw data directory")
+	}
+	for _, mounted := range m.agents {
+		if !mounted.exited() && !samePath(mounted.Point, point) && within(mounted.Point, point) {
+			return "", errors.New("choose a mount directory outside the current Drive mounts")
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(point), 0700); err != nil {
+		return "", fmt.Errorf("%w: %w", ErrMountParent, err)
+	}
+	return point, nil
 }
 
 // A mount may be shared by several local agents. The last agent releases it.
@@ -76,8 +109,7 @@ func (m *Manager) Ensure(ctx context.Context, id string, options map[string]any)
 	if selection.User != user {
 		return errors.New("drive_account_changed")
 	}
-	// Resolve aliases in the parent before comparing mount points, including on macOS.
-	selection.Point, err = resolveMountPoint(selection.Point)
+	selection.Point, err = m.prepareMountParent(selection.Point)
 	if err != nil {
 		return err
 	}
@@ -211,16 +243,6 @@ func mountOptions(goos string) (string, map[string]any, map[string]any, error) {
 }
 
 func preparePoint(point string) error {
-	home, err := config.DefaultDir()
-	if err != nil {
-		return err
-	}
-	if resolved, err := filepath.EvalSymlinks(home); err == nil {
-		home = resolved
-	}
-	if within(home, point) || within(point, home) {
-		return errors.New("choose a mount directory outside the CSGClaw data directory")
-	}
 	info, err := os.Lstat(point)
 	if errors.Is(err, os.ErrNotExist) {
 		if runtime.GOOS == "windows" {

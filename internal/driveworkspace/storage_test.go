@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"csgclaw/internal/auth"
+	"csgclaw/internal/config"
 )
 
 func login(t *testing.T, user string) {
@@ -71,6 +72,47 @@ func TestMountOptions(t *testing.T) {
 		method, _, vfs, err := mountOptions(test.os)
 		if err != nil || method != test.method || vfs["DirCacheTime"] != test.dir || vfs["CacheMode"] != "writes" || vfs["WriteBack"] != "0s" {
 			t.Fatal(test.os, method, vfs, err)
+		}
+	}
+}
+
+func TestPrepareMountParent(t *testing.T) {
+	root := t.TempDir()
+	options := map[string]any{Option: map[string]any{"user_id": "alice", "bucket": "alice", "prefix": ""}}
+	point := filepath.Join(root, "missing", "nested", "workspace")
+	options["local_workspace_dir"] = point
+	var m Manager
+	for range 2 {
+		if err := m.PrepareParent(options); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if info, err := os.Stat(filepath.Dir(point)); err != nil || !info.IsDir() {
+		t.Fatalf("expected parent directories: %v", err)
+	}
+	if _, err := os.Lstat(point); !os.IsNotExist(err) {
+		t.Fatalf("mount directory should be left for the mount driver: %v", err)
+	}
+}
+
+func TestPrepareMountParentOutsideManagedDirectories(t *testing.T) {
+	login(t, "alice")
+	home, err := config.DefaultDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	active, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := Manager{agents: map[string]*mount{"worker": {Selection: Selection{Point: active}}}}
+	for _, root := range []string{home, active} {
+		point := filepath.Join(root, "missing", "workspace")
+		if _, err := m.prepareMountParent(point); err == nil {
+			t.Fatalf("accepted path inside %s", root)
+		}
+		if _, err := os.Lstat(filepath.Dir(point)); !os.IsNotExist(err) {
+			t.Fatalf("unexpected parent directory in %s: %v", root, err)
 		}
 	}
 }

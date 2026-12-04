@@ -65,7 +65,7 @@ func TestWorkspaceMountReadWrite(t *testing.T) {
 			t.Error(err)
 		}
 	}()
-	point := filepath.Join(t.TempDir(), "workspace")
+	point := filepath.Join(t.TempDir(), "missing", "nested", "workspace")
 	opts := map[string]any{"local_workspace_dir": point, Option: map[string]any{"user_id": "alice", "bucket": "alice", "prefix": "project"}}
 	for _, id := range []string{"agent-a", "agent-b"} {
 		if err = m.Ensure(t.Context(), id, opts); err != nil {

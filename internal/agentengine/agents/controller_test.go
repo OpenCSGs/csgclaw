@@ -1808,24 +1808,41 @@ func TestUpdateRuntimeOptionsSyncsCodexWorkspaceAgentsFile(t *testing.T) {
 	}
 }
 
-func TestWorkerRejectsMissingMountParentBeforeSaving(t *testing.T) {
+func TestWorkerPreparesDriveMountParentBeforeSaving(t *testing.T) {
 	svc, err := NewController(testModelConfig(), config.ServerConfig{}, "", "", WithRuntime(fakeAgentRuntime{kind: RuntimeKindCodex}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
+	file := filepath.Join(dir, "file")
+	if err := os.WriteFile(file, []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	before := map[string]any{"local_workspace_dir": dir}
 	svc.agents["u-dev"] = Agent{ID: "u-dev", Name: "dev", Role: RoleWorker, RuntimeKind: RuntimeKindCodex, RuntimeOptions: before}
 	options := map[string]any{
-		"local_workspace_dir": filepath.Join(dir, "missing", "mount"),
+		"local_workspace_dir": filepath.Join(file, "mount"),
 		driveworkspace.Option: map[string]any{"user_id": "alice", "bucket": "alice", "prefix": ""},
 	}
 	_, err = svc.UpdateRecord(t.Context(), "u-dev", UpdateRequest{RuntimeOptions: &options})
 	if !errors.Is(err, driveworkspace.ErrMountParent) {
-		t.Fatalf("missing parent: %v", err)
+		t.Fatalf("file as parent: %v", err)
 	}
 	if got := svc.agents["u-dev"].RuntimeOptions; !reflect.DeepEqual(got, before) {
 		t.Fatalf("workspace changed after failed validation: %v", got)
+	}
+
+	point := filepath.Join(dir, "new", "nested", "mount")
+	options["local_workspace_dir"] = point
+	updated, err := svc.UpdateRecord(t.Context(), "u-dev", UpdateRequest{RuntimeOptions: &options})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := updated.RuntimeOptions["local_workspace_dir"]; got != point {
+		t.Fatalf("saved workspace = %v, want %s", got, point)
+	}
+	if info, err := os.Stat(filepath.Dir(point)); err != nil || !info.IsDir() {
+		t.Fatalf("expected parent directories on save: %v", err)
 	}
 }
 
