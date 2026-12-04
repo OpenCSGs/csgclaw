@@ -334,6 +334,7 @@ func TestResponsesEndpointUnsupportedDistinguishesModelFailures(t *testing.T) {
 		{`{"error":{"code":"ModelNotOpen"}}`, false},
 		{`{"error":{"code":"InvalidEndpointOrModel.NotFound"}}`, false},
 		{`{"error":{"code":"model_not_found"}}`, false},
+		{`{"error":{"code":"model_not_found","message":"automatic model routing failed: invalid routing input: too many routing tools","type":"invalid_request_error"}}`, false},
 		{`{"error":{"code":"not_found","message":"unknown endpoint"}}`, true},
 		{"404 page not found", true},
 	} {
