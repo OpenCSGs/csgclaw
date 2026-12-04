@@ -192,6 +192,12 @@ func TestManagerRecreationPreservesUserOwnedBuiltinName(t *testing.T) {
 						}
 					}
 				}
+				// A leaked in-flight marker makes every later write guard skip this
+				// agent, so a pending journal would never block a write again. Both
+				// the commit and the rollback path must clear it.
+				if svc.skillsTransactionInFlight(ManagerUserID) {
+					t.Fatal("skills transaction marker leaked after recreate")
+				}
 			})
 		}
 	}

@@ -642,13 +642,17 @@ func (s *Controller) ensureCodexManager(ctx context.Context, forceRecreate bool)
 		if err != nil {
 			return Agent{}, fmt.Errorf("preserve manager runtime skills: %w", err)
 		}
+		// prepare cleared the marker itself when it handed back no preservation,
+		// so only take ownership of a transaction that is actually in flight here.
 		// This defer runs before the rollback defer above (LIFO), clearing the
 		// marker before Rollback() runs. Safe because the rollback path never
 		// calls the write guard and this function still holds the lifecycle
 		// lease while those defers run; skill writers that take no lease of
 		// their own rely on their callers holding it. Keep that invariant if
 		// adding calls here.
-		defer s.endSkillsTransaction(ManagerUserID)
+		if skillsPreservation != nil {
+			defer s.endSkillsTransaction(ManagerUserID)
+		}
 		if strings.TrimSpace(existing.RuntimeID) != "" {
 			if err := runtimeImpl.Delete(ctx, runtimeHandleForAgent(existing)); err != nil && !sandbox.IsNotFound(err) {
 				return Agent{}, fmt.Errorf("remove existing manager runtime: %w", err)

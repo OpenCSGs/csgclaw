@@ -3535,6 +3535,11 @@ func TestRecreateRestoresRenamedCodexSkillsWhenDeleteFails(t *testing.T) {
 	if startCalls != 1 {
 		t.Fatalf("Start() calls = %d, want 1", startCalls)
 	}
+	// The rollback path must clear the in-flight marker too: a leaked marker
+	// makes every later write guard skip this agent.
+	if svc.skillsTransactionInFlight("agent-qa") {
+		t.Fatal("skills transaction marker leaked after rolled-back recreate")
+	}
 }
 
 func TestRecreateGatewayPreservationFailureKeepsOriginalRuntime(t *testing.T) {
@@ -3676,6 +3681,11 @@ func TestRecreateCodexPreservesLocallyEditedHostSkill(t *testing.T) {
 		t.Fatalf("agent skill after recreate = %q, want %q", got, want)
 	}
 	assertDefaultSystemSkills(t, skillsRoot)
+	// The commit path must clear the in-flight marker too: a leaked marker makes
+	// every later write guard skip this agent.
+	if svc.skillsTransactionInFlight(agentID) {
+		t.Fatal("skills transaction marker leaked after successful recreate")
+	}
 }
 
 func TestRecreateCodexManagerPreservesLocallyEditedHostSkill(t *testing.T) {
