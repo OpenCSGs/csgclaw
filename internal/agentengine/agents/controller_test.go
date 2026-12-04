@@ -21,6 +21,7 @@ import (
 	"csgclaw/internal/assets"
 	"csgclaw/internal/channel/feishu"
 	"csgclaw/internal/config"
+	"csgclaw/internal/driveworkspace"
 	"csgclaw/internal/dshcli"
 	"csgclaw/internal/mcp"
 	"csgclaw/internal/mcpschema"
@@ -1804,6 +1805,27 @@ func TestUpdateRuntimeOptionsSyncsCodexWorkspaceAgentsFile(t *testing.T) {
 	}
 	if got := reconcileCalls[0].change.Previous.Options["local_workspace_dir"]; got != "/tmp/old" {
 		t.Fatalf("ReconcileConfig() previous runtime options = %#v, want /tmp/old", reconcileCalls[0].change.Previous.Options)
+	}
+}
+
+func TestWorkerRejectsMissingMountParentBeforeSaving(t *testing.T) {
+	svc, err := NewController(testModelConfig(), config.ServerConfig{}, "", "", WithRuntime(fakeAgentRuntime{kind: RuntimeKindCodex}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	before := map[string]any{"local_workspace_dir": dir}
+	svc.agents["u-dev"] = Agent{ID: "u-dev", Name: "dev", Role: RoleWorker, RuntimeKind: RuntimeKindCodex, RuntimeOptions: before}
+	options := map[string]any{
+		"local_workspace_dir": filepath.Join(dir, "missing", "mount"),
+		driveworkspace.Option: map[string]any{"user_id": "alice", "bucket": "alice", "prefix": ""},
+	}
+	_, err = svc.UpdateRecord(t.Context(), "u-dev", UpdateRequest{RuntimeOptions: &options})
+	if !errors.Is(err, driveworkspace.ErrMountParent) {
+		t.Fatalf("missing parent: %v", err)
+	}
+	if got := svc.agents["u-dev"].RuntimeOptions; !reflect.DeepEqual(got, before) {
+		t.Fatalf("workspace changed after failed validation: %v", got)
 	}
 }
 
