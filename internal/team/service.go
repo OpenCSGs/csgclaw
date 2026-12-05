@@ -1489,6 +1489,9 @@ func (s *Service) GetTask(teamID string, taskID string) (TeamTask, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	if meta, ok := s.teams[teamID]; ok {
+		s.expireOverdueTasksLocked(meta, s.now())
+	}
 	task, ok := s.tasksForTeamLocked(teamID)[taskID]
 	if !ok {
 		return TeamTask{}, false
@@ -1500,6 +1503,9 @@ func (s *Service) ListTasks(teamID string) []TeamTask {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	if meta, ok := s.teams[teamID]; ok {
+		s.expireOverdueTasksLocked(meta, s.now())
+	}
 	out := make([]TeamTask, 0, len(s.tasksForTeamLocked(teamID)))
 	for _, task := range s.tasksForTeamLocked(teamID) {
 		out = append(out, cloneTask(*task))
@@ -1508,10 +1514,77 @@ func (s *Service) ListTasks(teamID string) []TeamTask {
 	return out
 }
 
+// ExpireOverdueTasks fails every active task whose timeout_at has passed.
+// timeout_at used to be stored and propagated but never enforced, so a worker
+// that never returned left its task in_progress forever with no way to cancel.
+func (s *Service) ExpireOverdueTasks(now time.Time) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	total := 0
+	for _, meta := range s.teams {
+		total += s.expireOverdueTasksLocked(meta, now)
+	}
+	return total
+}
+
+func (s *Service) expireOverdueTasksLocked(meta TeamMeta, now time.Time) int {
+	expired := 0
+	var before capturedTeamState
+	eventStart := len(s.events[meta.ID])
+	for _, task := range s.tasksForTeamLocked(meta.ID) {
+		if task.TimeoutAt == nil || now.Before(*task.TimeoutAt) || !taskCanExpire(task.Status) {
+			continue
+		}
+		if expired == 0 {
+			before = s.captureTeamStateLocked(meta.ID)
+			eventStart = len(s.events[meta.ID])
+		}
+		task.Status = TaskStatusFailed
+		task.Error = fmt.Sprintf("task timed out at %s with no result", task.TimeoutAt.UTC().Format(time.RFC3339))
+		task.Result = ""
+		task.CompletedAt = nil
+		task.UpdatedAt = now
+		s.updatePresenceForTaskLocked(meta, task, PresenceStateIdle, "")
+		s.appendEventLocked(meta.ID, TeamEvent{
+			RoomID:    EventRoomID(meta, task),
+			Type:      EventTaskFailed,
+			ActorID:   taskTimeoutActorID,
+			TaskID:    task.ID,
+			TargetID:  task.AssignedTo,
+			Summary:   task.Error,
+			CreatedAt: now,
+		})
+		expired++
+	}
+	if expired > 0 {
+		// A read path cannot report a persistence error to the caller; the
+		// in-memory state is already consistent and the next mutation retries.
+		_ = s.persistMutationLocked(meta.ID, before, eventStart)
+	}
+	return expired
+}
+
+// taskTimeoutActorID labels expiry events: no participant caused them.
+const taskTimeoutActorID = "system"
+
+func taskCanExpire(status string) bool {
+	switch status {
+	case TaskStatusPending, TaskStatusAssigned, TaskStatusInProgress, TaskStatusBlocked:
+		return true
+	default:
+		return false
+	}
+}
+
 func (s *Service) ListAllTasks() []TeamTask {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	now := s.now()
+	for _, meta := range s.teams {
+		s.expireOverdueTasksLocked(meta, now)
+	}
 	out := make([]TeamTask, 0)
 	for _, meta := range s.teams {
 		for _, task := range s.tasksForTeamLocked(meta.ID) {

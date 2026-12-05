@@ -25,6 +25,7 @@ type liveSession struct {
 	telemetry             *nativeTelemetry
 	compactingThreads     map[string]bool
 	compactionUsageReady  map[string]bool
+	toolCallsByTurn       map[string]int
 	contextUsage          map[string]modelcap.ContextUsage
 	threadModels          map[string]contract.TurnModel
 	mu                    sync.Mutex

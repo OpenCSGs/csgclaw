@@ -221,6 +221,7 @@ func (m *appServerManager) handleRawAppServerNotification(runtimeID string, live
 }
 
 func (m *appServerManager) handleRawTurnCompleted(runtimeID string, live *liveSession, threadID string, params map[string]any, quietVersion *uint64) bool {
+	live.clearToolCalls(appServerNotificationTurnID(params))
 	live.mu.Lock()
 	wasCompacting := live.contextUsage[threadID].Compacting
 	live.mu.Unlock()
@@ -404,6 +405,11 @@ func (m *appServerManager) handleRawItemNotification(runtimeID string, live *liv
 	itemType := appServerString(item, "type")
 	itemID := appServerString(item, "id")
 	turnID := appServerNotificationTurnID(params)
+	if method == "item/started" && appServerItemIsToolCall(itemType) {
+		if count, overBudget := live.noteToolCall(turnID); overBudget {
+			m.enforceToolCallBudget(live, threadID, turnID, count)
+		}
+	}
 	activity := strings.Trim(strings.TrimPrefix(method, "item/")+":"+itemType+":"+itemID, ":")
 	live.notifyAppServerTurn(threadID, appServerTurnResult{
 		turnID:   turnID,
