@@ -314,7 +314,12 @@ func TestHandleInstallRemoteMCPServerHardDeadlineRejectsLateProbe(t *testing.T) 
 }
 
 func TestInstallRemoteMCPGatewayUsesCurrentLoginWithoutPersistingToken(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	// os.UserHomeDir reads %USERPROFILE% on Windows and $HOME elsewhere. Setting
+	// only HOME left this test writing the real ~/.csgclaw/state.json on Windows,
+	// where a fixture login replaced the developer's CSGHub account.
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("CSGHUB_USER_TOKEN", "runner-token")
 	t.Setenv("CSGHUB_ACCESS_TOKEN", "")
 	const loginToken = "test-current-login-token"

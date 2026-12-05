@@ -49,7 +49,7 @@ func TestManagerInstallsBundledSkillsWithoutRuntime(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(workerRoot, "pdf")); !os.IsNotExist(err) {
 		t.Fatalf("worker auto-installed pdf: %v", err)
 	}
-	if err := svc.BatchAddSkills(item.ID, []string{"pdf"}); err != nil {
+	if err := svc.BatchAddSkills(context.Background(), item.ID, []string{"pdf"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(workerRoot, "pdf", "SKILL.md")); err != nil {

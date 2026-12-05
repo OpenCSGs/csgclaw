@@ -603,7 +603,7 @@ func (f *Controller) updateDesired(ctx context.Context, agentID, resourceVersion
 			skillsChanged = skillsChanged || len(added) > 0 || len(removed) > 0
 			added = slices.DeleteFunc(added, func(name string) bool { return slices.Contains(options.replaceSkills, name) })
 			if len(added) > 0 {
-				if err := f.BatchAddSkills(agentID, added); err != nil {
+				if err := f.BatchAddSkills(ctx, agentID, added); err != nil {
 					return err
 				}
 			}

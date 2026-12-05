@@ -1,6 +1,7 @@
 package installstate
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -173,6 +174,12 @@ func Update(skillsRoot, name string, record *Record, apply func() error) error {
 	return UpdateMany(skillsRoot, map[string]*Record{strings.TrimSpace(name): record}, apply)
 }
 
+// UpdateContext is Update, but waiting for the skill records lock stops at the
+// caller's deadline instead of blocking the whole mutation body.
+func UpdateContext(ctx context.Context, skillsRoot, name string, record *Record, apply func() error) error {
+	return UpdateManyContext(ctx, skillsRoot, map[string]*Record{strings.TrimSpace(name): record}, apply)
+}
+
 // UpdateIf checks the destination under the installation lock. A false result
 // leaves both the files and installation records untouched.
 func UpdateIf(root, name string, record *Record, shouldUpdate func() (bool, error), apply func() error) error {
@@ -196,6 +203,11 @@ func UpdateMany(skillsRoot string, records map[string]*Record, apply func() erro
 	return updateChecked(skillsRoot, records, nil, nil, apply)
 }
 
+// UpdateManyContext is UpdateMany with a deadline for the records lock.
+func UpdateManyContext(ctx context.Context, skillsRoot string, records map[string]*Record, apply func() error) error {
+	return updateCheckedContext(ctx, skillsRoot, records, nil, nil, apply)
+}
+
 // UpdateChecked rejects a confirmation if either the files or their origin changed.
 // The comparison and installation share the same process and filesystem lock.
 func UpdateChecked(root, name string, record *Record, expected string, apply func() error) error {
@@ -203,9 +215,34 @@ func UpdateChecked(root, name string, record *Record, expected string, apply fun
 }
 
 func updateChecked(skillsRoot string, records map[string]*Record, expected map[string]string, check func(map[string]Record) error, apply func() error) error {
-	installRecordsMu.Lock()
+	return updateCheckedContext(context.Background(), skillsRoot, records, expected, check, apply)
+}
+
+// lockInstallRecords takes the in-process mutex without ignoring the caller's
+// deadline. A plain Lock() would queue behind a holder that is itself stuck on
+// the cross-process file lock, so the whole package would hang with it.
+func lockInstallRecords(ctx context.Context) error {
+	for {
+		if installRecordsMu.TryLock() {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("skill records are busy: %w", ctx.Err())
+		case <-time.After(recordsLockRetryInterval):
+		}
+	}
+}
+
+func updateCheckedContext(ctx context.Context, skillsRoot string, records map[string]*Record, expected map[string]string, check func(map[string]Record) error, apply func() error) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := lockInstallRecords(ctx); err != nil {
+		return err
+	}
 	defer installRecordsMu.Unlock()
-	lock, err := acquireRecordsLock(skillsRoot, true)
+	lock, err := acquireRecordsLockContext(ctx, skillsRoot, true)
 	if err != nil {
 		return err
 	}

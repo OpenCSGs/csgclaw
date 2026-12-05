@@ -10,7 +10,7 @@ func (s *Controller) LifecycleCoordinator() *lifecycle.Coordinator {
 	s.agentLifecycleMu.Lock()
 	defer s.agentLifecycleMu.Unlock()
 	if s.lifecycle == nil {
-		s.lifecycle = &lifecycle.Coordinator{}
+		s.lifecycle = lifecycle.NewCoordinator()
 	}
 	return s.lifecycle
 }

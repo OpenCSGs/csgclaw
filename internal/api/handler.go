@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"csgclaw/internal/agentengine"
+	"csgclaw/internal/agentengine/lifecycle"
 	agent "csgclaw/internal/agentengine/agents"
 	"csgclaw/internal/agentmemory"
 	"csgclaw/internal/agentsession"
@@ -1249,6 +1250,14 @@ func (h *Handler) handleAgentByID(w http.ResponseWriter, r *http.Request) {
 			updated, err = h.participant.UpdateNamedAgent(r.Context(), agents, current, update)
 		} else {
 			updated, err = agents.Update(r.Context(), id, update)
+		}
+		if errors.Is(err, lifecycle.ErrMutationBusy) {
+			// Another change held this agent's gate past the wait bound. The client
+			// changed nothing, so tell it to retry instead of leaving the save
+			// spinner up until the app restarts.
+			w.Header().Set("Retry-After", "5")
+			writeCodedAPIError(w, http.StatusConflict, "agent_mutation_busy", err.Error())
+			return
 		}
 		if errors.Is(err, identity.ErrNameExists) {
 			writeCodedAPIError(w, http.StatusConflict, "agent_name_conflict", err.Error())

@@ -56,7 +56,7 @@ func TestAgentSkillCopiesPreserveInstallationOrigin(t *testing.T) {
 			if replace {
 				err = svc.ReplaceSkills(context.Background(), item.ID, names)
 			} else {
-				err = svc.BatchAddSkills(item.ID, names)
+				err = svc.BatchAddSkills(context.Background(), item.ID, names)
 			}
 			if err != nil {
 				t.Fatal(err)
@@ -131,7 +131,7 @@ func TestAgentSkillCopyFailurePreservesInstallationOrigin(t *testing.T) {
 	if err := skillinstall.Update(layout.SkillsRoot, "example", &previous, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.BatchAddSkills(item.ID, []string{"example"}); !errors.Is(err, ErrWorkspaceSymlinkDenied) {
+	if err := svc.BatchAddSkills(context.Background(), item.ID, []string{"example"}); !errors.Is(err, ErrWorkspaceSymlinkDenied) {
 		t.Fatalf("unsafe skill copy error = %v", err)
 	}
 	records, err := skillinstall.Read(layout.SkillsRoot)
@@ -144,7 +144,7 @@ func TestAgentSkillCopyFailurePreservesInstallationOrigin(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(layout.SkillsRoot, "example"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.BatchAddSkills(item.ID, []string{"example"}); !errors.Is(err, ErrAgentSkillAlreadyExists) {
+	if err := svc.BatchAddSkills(context.Background(), item.ID, []string{"example"}); !errors.Is(err, ErrAgentSkillAlreadyExists) {
 		t.Fatalf("existing skill copy error = %v", err)
 	}
 	records, err = skillinstall.Read(layout.SkillsRoot)

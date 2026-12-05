@@ -23,11 +23,17 @@ var (
 	ErrAgentSkillInvalid       = errors.New("skill directory must contain SKILL.md")
 )
 
-func (s *Controller) AddSkill(agentID, skillName string) error {
-	return s.BatchAddSkills(agentID, []string{skillName})
+func (s *Controller) AddSkill(ctx context.Context, agentID, skillName string) error {
+	return s.BatchAddSkills(ctx, agentID, []string{skillName})
 }
 
-func (s *Controller) BatchAddSkills(agentID string, skillNames []string) error {
+func (s *Controller) BatchAddSkills(ctx context.Context, agentID string, skillNames []string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	agentID = strings.TrimSpace(agentID)
 	if agentID == "" {
 		return fmt.Errorf("agent id is required")
@@ -106,7 +112,10 @@ func (s *Controller) BatchAddSkills(agentID string, skillNames []string) error {
 		return fmt.Errorf("create agent skills root %q: %w", targetRoot, err)
 	}
 	for _, plan := range plans {
-		if err := skillinstall.Update(targetRoot, plan.name, &plan.origin, func() error {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("copy skill %q: %w", plan.name, err)
+		}
+		if err := skillinstall.UpdateContext(ctx, targetRoot, plan.name, &plan.origin, func() error {
 			if err := copyWorkspaceFS(plan.source.FS, plan.source.RootPath, plan.dst, "skill", true); err != nil {
 				_ = os.RemoveAll(plan.dst)
 				return err

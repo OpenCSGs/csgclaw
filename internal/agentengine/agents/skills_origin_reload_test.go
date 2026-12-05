@@ -49,7 +49,7 @@ func TestSkillOriginLifecycleSurvivesControllerReload(t *testing.T) {
 	if err := skillinstall.Update(globalRoot, "market", &skillinstall.Record{Source: skillinstall.SourceMarket, SourceURL: "https://example.test/skills/market"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.BatchAddSkills(item.ID, []string{"market", "legacy", "skill-creator"}); err != nil {
+	if err := svc.BatchAddSkills(context.Background(), item.ID, []string{"market", "legacy", "skill-creator"}); err != nil {
 		t.Fatal(err)
 	}
 	assertSources := func(want map[string]string) {

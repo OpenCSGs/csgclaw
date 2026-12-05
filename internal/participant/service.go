@@ -36,7 +36,7 @@ func NewService(store *Store, opts ...Option) *Service {
 	if store == nil {
 		store = NewMemoryStore(nil)
 	}
-	s := &Service{store: store, lifecycle: &lifecycle.Coordinator{}}
+	s := &Service{store: store, lifecycle: lifecycle.NewCoordinator()}
 	for _, opt := range opts {
 		if opt != nil {
 			opt(s)
@@ -97,6 +97,15 @@ func (s *Service) CreateWithStatus(ctx context.Context, req CreateRequest) (apit
 		return apitypes.Participant{}, false, err
 	}
 	defer release()
+	if strings.TrimSpace(req.ID) == "" && normalized.Type == TypeAgent {
+		// An agent maps to exactly one participant per channel. When callers omit
+		// the ID, resolveParticipantID used to mint "<slug>-<random>" every time,
+		// so a repeated bind left several participants for one agent and the UI ran
+		// several copies of the same worker, each burning its own tokens.
+		if existing, ok := s.soleBindingForAgent(normalized.Channel, normalized.AgentBinding.AgentID); ok {
+			return existing, false, nil
+		}
+	}
 	if existing, ok := s.store.Get(normalized.Channel, normalized.ID); ok {
 		if !normalized.reconcile || existing.Type != TypeAgent ||
 			(req.ChannelUser.Ref != "" && normalized.ChannelUser.Ref != canonicalUserID(existing.ChannelUserRef)) ||
@@ -110,8 +119,22 @@ func (s *Service) CreateWithStatus(ctx context.Context, req CreateRequest) (apit
 	return item, err == nil, err
 }
 
-func (s *Service) reconcileBinding(ctx context.Context, existing apitypes.Participant, req normalizedCreateRequest) (apitypes.Participant, error) {
-	item := existing
+// soleBindingForAgent reports the only participant already bound to agentID in
+// channel. A second record for the same agent is never a valid "ensure" result,
+// so ambiguous state falls through to the normal create path.
+func (s *Service) soleBindingForAgent(channel, agentID string) (apitypes.Participant, bool) {
+	agentID = agent.CanonicalID(strings.TrimSpace(agentID))
+	if agentID == "" {
+		return apitypes.Participant{}, false
+	}
+	matches := s.store.List(ListOptions{Channel: channel, AgentID: agentID})
+	if len(matches) != 1 {
+		return apitypes.Participant{}, false
+	}
+	return matches[0], true
+}
+
+func (s *Service) reconcileBinding(ctx context.Context, existing apitypes.Participant, req normalizedCreateRequest) (apitypes.Participant, error) {	item := existing
 	item.AgentName = req.workerName
 	if req.reconcileBoundName {
 		item.Name = req.Name
