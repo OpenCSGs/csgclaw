@@ -36,13 +36,20 @@ func TestToolCallBudgetIgnoresInvalidOverride(t *testing.T) {
 	}
 }
 
+// The app-server speaks camelCase; a snake_case-only matcher would compile,
+// pass its own unit test, and still count zero calls in production.
 func TestAppServerItemIsToolCall(t *testing.T) {
-	for _, itemType := range []string{"command_execution", "mcp_tool_call", "dynamic_tool_call", "web_search", "file_change"} {
+	for _, itemType := range []string{"commandExecution", "mcpToolCall", "dynamicToolCall", "webSearch", "fileChange"} {
 		if !appServerItemIsToolCall(itemType) {
 			t.Fatalf("%q should count against the budget", itemType)
 		}
 	}
-	for _, itemType := range []string{"reasoning", "agent_message", "error", ""} {
+	for _, itemType := range []string{"command_execution", "mcp_tool_call", "dynamic_tool_call", "web_search", "file_change"} {
+		if !appServerItemIsToolCall(itemType) {
+			t.Fatalf("legacy %q should still count against the budget", itemType)
+		}
+	}
+	for _, itemType := range []string{"reasoning", "agentMessage", "agent_message", "todoList", "contextCompaction", "error", ""} {
 		if appServerItemIsToolCall(itemType) {
 			t.Fatalf("%q should not count against the budget", itemType)
 		}

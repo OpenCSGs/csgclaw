@@ -27,8 +27,15 @@ func toolCallBudget() int {
 
 // appServerItemIsToolCall lists item types that represent real work against the
 // repository or the network. Reasoning and message items do not count.
+//
+// The app-server wire format uses camelCase ("commandExecution"); the
+// snake_case spellings are kept because older builds emitted those. Getting
+// this wrong is silent: the counter stays at zero and a runaway turn never
+// trips the budget, which is exactly what a live run on 2026-12-06 showed.
 func appServerItemIsToolCall(itemType string) bool {
-	switch itemType {
+	switch strings.TrimSpace(itemType) {
+	case "commandExecution", "mcpToolCall", "dynamicToolCall", "webSearch", "fileChange":
+		return true
 	case "command_execution", "mcp_tool_call", "dynamic_tool_call", "web_search", "file_change":
 		return true
 	default:

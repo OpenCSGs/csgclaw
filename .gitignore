@@ -54,3 +54,4 @@ third_party/boxlite-go/boxlite-c*/
 /codex-resources/
 /codex-path/
 /codex-package.json
+build-artifacts/
