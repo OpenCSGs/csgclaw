@@ -16,7 +16,7 @@ Codex and DSH run as local processes; retired container providers are retained o
 ```text
 cmd/csgclaw/            CLI entrypoint
 cli/                    command flows and user-facing output
-internal/agent/         agent runtime, storage, BoxLite wiring
+internal/agentengine/   agent runtime, storage, BoxLite wiring
 internal/config/        config defaults, load/save
 internal/api/           HTTP handlers and router
 internal/im/            IM service and channel integration
