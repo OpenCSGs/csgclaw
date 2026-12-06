@@ -55,6 +55,8 @@ type Source struct {
 	reconcileEvery time.Duration
 	retryInitial   time.Duration
 	retryMax       time.Duration
+	poster         func(roomID, senderID, content string) error
+	journal        *deliveryJournal
 
 	reconcileMu   sync.Mutex
 	mu            sync.Mutex
@@ -111,6 +113,22 @@ func newSource(
 	}, nil
 }
 
+// SetFailurePoster installs the room writer used to report turns that ended
+// without a reply. Without it failures are only logged.
+func (s *Source) SetFailurePoster(poster func(roomID, senderID, content string) error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.poster = poster
+}
+
+// SetDeliveryJournal points the source at a journal file. Entries left by a
+// previous process are reported on the next Start instead of vanishing.
+func (s *Source) SetDeliveryJournal(path string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.journal = newDeliveryJournal(path)
+}
+
 // Start ensures workers and event subscriptions for persisted host-runtime bindings,
 // then follows Participant events and periodically reconciles Agent eligibility.
 func (s *Source) Start(ctx context.Context) error {
@@ -138,9 +156,30 @@ func (s *Source) Start(ctx context.Context) error {
 		s.Close()
 		return err
 	}
+	s.recoverInterrupted()
 	s.wg.Add(1)
 	go s.followDesiredState(runCtx, lifecycleEvents)
 	return nil
+}
+
+// recoverInterrupted reports messages that were mid-turn when the previous
+// process stopped. They are not re-executed: the user may already have paid for
+// that turn, so the honest move is to say it did not finish.
+func (s *Source) recoverInterrupted() {
+	s.mu.Lock()
+	journal := s.journal
+	s.mu.Unlock()
+	if journal == nil {
+		return
+	}
+	entries := journal.load()
+	if len(entries) == 0 {
+		return
+	}
+	slog.Warn("delivery journal found interrupted messages", "count", len(entries))
+	for _, entry := range entries {
+		s.reportFailure(entry.ParticipantID, entry.Event.RoomID, "上次运行到一半时进程重启了，这条消息没有执行完，也没有产生回复。请重发一次。")
+	}
 }
 
 func (s *Source) Close() {
@@ -313,6 +352,12 @@ func (s *Source) forward(ctx context.Context, bindingID channel.BindingID, parti
 			if !ok {
 				return
 			}
+			s.mu.Lock()
+			journal := s.journal
+			s.mu.Unlock()
+			if journal != nil {
+				journal.track(participantID, event)
+			}
 			if s.submitWithRetry(ctx, bindingID, event, func(err error) {
 				s.completeDelivery(bindingID, participantID, event, err)
 			}) {
@@ -334,9 +379,18 @@ func (s *Source) forward(ctx context.Context, bindingID channel.BindingID, parti
 // messages whose turn never ran: the event was gone before the runtime could
 // reject or retry it.
 func (s *Source) completeDelivery(bindingID channel.BindingID, participantID string, event im.ParticipantEvent, err error) {
+	s.mu.Lock()
+	journal := s.journal
+	s.mu.Unlock()
+	settle := func() {
+		if journal != nil {
+			journal.clear(event.MessageID)
+		}
+	}
 	switch {
 	case err == nil:
 		s.bridge.Ack(participantID, event.MessageID)
+		settle()
 	case errors.Is(err, context.Canceled):
 		// The worker stopped while the event was inflight. Keep it for the next
 		// subscription instead of counting it as handled.
@@ -346,13 +400,61 @@ func (s *Source) completeDelivery(bindingID channel.BindingID, participantID str
 			"message_id", event.MessageID, "room_id", event.RoomID, "task_id", event.TaskID)
 	default:
 		// The turn ran (or was rejected for a final reason). Retrying here would
-		// re-run model work, so acknowledge and leave a trace instead.
+		// re-run model work, so acknowledge and tell the room what happened.
 		s.bridge.Ack(participantID, event.MessageID)
+		settle()
+		s.reportFailure(participantID, event.RoomID, "这条消息没有跑完："+shortFailureReason(err)+"。可以重发一次，或让我重试。")
 		slog.Warn("built-in IM turn failed; message acknowledged without retry",
 			"binding_id", bindingID, "participant_id", participantID,
 			"message_id", event.MessageID, "room_id", event.RoomID, "task_id", event.TaskID,
 			"error", diagnostics.Redact(err.Error()))
 	}
+}
+
+// reportFailure writes a visible notice into the room so a failed turn is not
+// silent. Notices are marked as agent activity, which keeps them from waking
+// other participants.
+func (s *Source) reportFailure(participantID, roomID, detail string) {
+	s.mu.Lock()
+	poster := s.poster
+	s.mu.Unlock()
+	if poster == nil || roomID == "" || participantID == "" {
+		return
+	}
+	userID := s.participantUserID(participantID)
+	if userID == "" {
+		slog.Warn("failure notice skipped: participant has no user id", "participant_id", participantID)
+		return
+	}
+	if err := poster(roomID, userID, "⚠️ "+detail); err != nil {
+		slog.Warn("failure notice failed", "room_id", roomID, "participant_id", participantID, "error", err)
+	}
+}
+
+func (s *Source) participantUserID(participantID string) string {
+	if s.participants == nil {
+		return ""
+	}
+	participantID = strings.TrimSpace(participantID)
+	for _, item := range s.participants.List(participant.ListOptions{}) {
+		if strings.TrimSpace(item.ID) == participantID {
+			return strings.TrimSpace(item.UserID)
+		}
+	}
+	return ""
+}
+
+// shortFailureReason keeps the notice readable without leaking a full upstream
+// error payload into the room.
+func shortFailureReason(err error) string {
+	message := strings.TrimSpace(diagnostics.Redact(err.Error()))
+	if message == "" {
+		return "回合执行失败"
+	}
+	if runes := []rune(message); len(runes) > 160 {
+		message = string(runes[:160]) + "…"
+	}
+	return message
 }
 
 func (s *Source) submitWithRetry(ctx context.Context, bindingID channel.BindingID, event im.ParticipantEvent, done func(error)) bool {

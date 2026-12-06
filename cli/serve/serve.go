@@ -1517,6 +1517,22 @@ func newCSGClawAdapterSource(
 		manager.Close()
 		return nil, err
 	}
+	if imSvc != nil {
+		source.SetFailurePoster(func(roomID, senderID, content string) error {
+			_, err := imSvc.CreateMessage(im.CreateMessageRequest{
+				RoomID:   roomID,
+				SenderID: senderID,
+				Content:  content,
+				// Agent activity is not a new instruction: keep it from waking
+				// every participant that happens to be in the room.
+				Metadata: map[string]any{"csgclaw": map[string]any{"delivery_kind": "turn_stopped"}},
+			})
+			return err
+		})
+	}
+	if imPath, err := config.DefaultIMStatePath(); err == nil {
+		source.SetDeliveryJournal(filepath.Join(filepath.Dir(imPath), "delivery-journal.json"))
+	}
 	return source, nil
 }
 
