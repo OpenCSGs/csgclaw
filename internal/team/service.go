@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"os"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -1528,12 +1530,71 @@ func (s *Service) ExpireOverdueTasks(now time.Time) int {
 	return total
 }
 
+// Two clocks, the way job schedulers separate queue time from run time
+// (Temporal's ScheduleToStart/StartToClose, Kubernetes' activeDeadlineSeconds
+// alongside liveness probes):
+//
+//   - An explicit TimeoutAt is an absolute promise and is honoured as written.
+//   - A task with no deadline gets an idle window that resets whenever the task
+//     reports progress. A long turn that is still producing updates is never cut
+//     off mid-thought, and a stalled task still cannot spin forever.
+const (
+	taskQueueTimeoutEnv     = "CSGCLAW_TASK_QUEUE_TIMEOUT_MINUTES"
+	taskIdleTimeoutEnv      = "CSGCLAW_TASK_IDLE_TIMEOUT_MINUTES"
+	defaultTaskQueueTimeout = 30 * time.Minute
+	defaultTaskIdleTimeout  = 90 * time.Minute
+)
+
+func taskQueueTimeout() time.Duration {
+	raw := strings.TrimSpace(os.Getenv(taskQueueTimeoutEnv))
+	if raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			return time.Duration(n) * time.Minute
+		}
+	}
+	return defaultTaskQueueTimeout
+}
+
+func taskIdleTimeout() time.Duration {
+	raw := strings.TrimSpace(os.Getenv(taskIdleTimeoutEnv))
+	if raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			return time.Duration(n) * time.Minute
+		}
+	}
+	return defaultTaskIdleTimeout
+}
+
+// taskDeadlineReason reports whether a task is overdue, and the message that
+// explains it. Nil means "still fine".
+func taskDeadlineReason(task *TeamTask, now time.Time) (string, bool) {
+	if task.TimeoutAt != nil {
+		if now.Before(*task.TimeoutAt) {
+			return "", false
+		}
+		return fmt.Sprintf("task timed out at %s with no result", task.TimeoutAt.UTC().Format(time.RFC3339)), true
+	}
+	window := taskIdleTimeout()
+	if task.Status == TaskStatusPending || task.Status == TaskStatusAssigned {
+		window = taskQueueTimeout()
+	}
+	idle := now.Sub(task.UpdatedAt)
+	if idle < window {
+		return "", false
+	}
+	return fmt.Sprintf("task idle for %s with no result (limit %s)", idle.Round(time.Second), window), true
+}
+
 func (s *Service) expireOverdueTasksLocked(meta TeamMeta, now time.Time) int {
 	expired := 0
 	var before capturedTeamState
 	eventStart := len(s.events[meta.ID])
 	for _, task := range s.tasksForTeamLocked(meta.ID) {
-		if task.TimeoutAt == nil || now.Before(*task.TimeoutAt) || !taskCanExpire(task.Status) {
+		if !taskCanExpire(task.Status) {
+			continue
+		}
+		reason, overdue := taskDeadlineReason(task, now)
+		if !overdue {
 			continue
 		}
 		if expired == 0 {
@@ -1541,7 +1602,7 @@ func (s *Service) expireOverdueTasksLocked(meta TeamMeta, now time.Time) int {
 			eventStart = len(s.events[meta.ID])
 		}
 		task.Status = TaskStatusFailed
-		task.Error = fmt.Sprintf("task timed out at %s with no result", task.TimeoutAt.UTC().Format(time.RFC3339))
+		task.Error = reason
 		task.Result = ""
 		task.CompletedAt = nil
 		task.UpdatedAt = now

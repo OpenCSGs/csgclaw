@@ -405,9 +405,14 @@ func (m *appServerManager) handleRawItemNotification(runtimeID string, live *liv
 	itemType := appServerString(item, "type")
 	itemID := appServerString(item, "id")
 	turnID := appServerNotificationTurnID(params)
-	if method == "item/started" && appServerItemIsToolCall(itemType) {
-		if count, overBudget := live.noteToolCall(turnID); overBudget {
-			m.enforceToolCallBudget(live, threadID, turnID, count)
+	if method == "item/started" {
+		if counted, known := appServerItemBudgetClass(itemType); counted {
+			if !known {
+				warnUnknownAppServerItem(live.spec.RuntimeID, itemType)
+			}
+			if calls, overBudget := live.noteToolCall(turnID); overBudget {
+				m.enforceToolCallBudget(live, threadID, turnID, calls)
+			}
 		}
 	}
 	activity := strings.Trim(strings.TrimPrefix(method, "item/")+":"+itemType+":"+itemID, ":")

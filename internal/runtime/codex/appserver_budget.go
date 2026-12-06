@@ -2,9 +2,11 @@ package codex
 
 import (
 	"context"
+	"log/slog"
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // A single runaway turn burned 21M input tokens and 169 tool calls without
@@ -25,22 +27,51 @@ func toolCallBudget() int {
 	return defaultToolCallBudget
 }
 
-// appServerItemIsToolCall lists item types that represent real work against the
-// repository or the network. Reasoning and message items do not count.
-//
-// The app-server wire format uses camelCase ("commandExecution"); the
-// snake_case spellings are kept because older builds emitted those. Getting
-// this wrong is silent: the counter stays at zero and a runaway turn never
-// trips the budget, which is exactly what a live run on 2026-12-06 showed.
-func appServerItemIsToolCall(itemType string) bool {
+// appServerItemBudgetClass splits item types into "counts against the budget"
+// and "known and ignored". Anything unrecognized is counted *and* reported:
+// failing open is deliberate, because a silent zero is exactly how a runaway
+// turn escaped the budget before (snake_case matcher, camelCase wire format).
+func appServerItemBudgetClass(itemType string) (count bool, known bool) {
 	switch strings.TrimSpace(itemType) {
-	case "commandExecution", "mcpToolCall", "dynamicToolCall", "webSearch", "fileChange":
-		return true
-	case "command_execution", "mcp_tool_call", "dynamic_tool_call", "web_search", "file_change":
-		return true
+	case "":
+		return false, true
+	case "commandExecution", "mcpToolCall", "dynamicToolCall", "webSearch", "fileChange",
+		"command_execution", "mcp_tool_call", "dynamic_tool_call", "web_search", "file_change":
+		return true, true
+	case "reasoning", "agentMessage", "userMessage", "todoList", "contextCompaction", "error", "plan",
+		"agent_message", "user_message", "todo_list", "context_compaction":
+		return false, true
 	default:
-		return false
+		return true, false
 	}
+}
+
+func appServerItemIsToolCall(itemType string) bool {
+	count, _ := appServerItemBudgetClass(itemType)
+	return count
+}
+
+var (
+	unknownItemWarnMu sync.Mutex
+	unknownItemWarned = map[string]struct{}{}
+)
+
+// warnUnknownAppServerItem makes item-type drift visible instead of letting it
+// disable the budget quietly. One line per runtime and type is enough to
+// diagnose; repeating it every call would bury the signal.
+func warnUnknownAppServerItem(runtimeID, itemType string) {
+	key := runtimeID + "\x00" + itemType
+	unknownItemWarnMu.Lock()
+	if _, seen := unknownItemWarned[key]; seen {
+		unknownItemWarnMu.Unlock()
+		return
+	}
+	unknownItemWarned[key] = struct{}{}
+	unknownItemWarnMu.Unlock()
+	slog.Warn("unrecognized app-server item type counted against the tool budget",
+		"runtime_id", runtimeID,
+		"item_type", itemType,
+	)
 }
 
 // noteToolCall counts tool items started in one turn and reports the first time

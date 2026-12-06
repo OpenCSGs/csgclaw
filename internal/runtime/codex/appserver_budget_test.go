@@ -55,3 +55,21 @@ func TestAppServerItemIsToolCall(t *testing.T) {
 		}
 	}
 }
+
+// Drift must fail open: an item type we have never seen is counted and
+// reported, because counting zero is the failure mode that let a runaway turn
+// spend 21M tokens unnoticed.
+func TestUnknownItemTypeIsCountedAndReported(t *testing.T) {
+	counted, known := appServerItemBudgetClass("someFutureToolItem")
+	if !counted || known {
+		t.Fatalf("unknown item: counted = %v, known = %v; want true, false", counted, known)
+	}
+	if !appServerItemIsToolCall("someFutureToolItem") {
+		t.Fatal("unknown item types must count against the budget")
+	}
+	for _, itemType := range []string{"reasoning", "agentMessage", "todoList", ""} {
+		if counted, known := appServerItemBudgetClass(itemType); counted || !known {
+			t.Fatalf("%q: counted = %v, known = %v; want false, true", itemType, counted, known)
+		}
+	}
+}
