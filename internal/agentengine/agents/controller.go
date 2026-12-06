@@ -2306,6 +2306,9 @@ func (s *Controller) createWorker(ctx context.Context, spec CreateAgentSpec, rep
 	name := strings.TrimSpace(spec.Name)
 	description := strings.TrimSpace(spec.Description)
 	instructions := strings.TrimSpace(spec.Instructions)
+	if err := validatePersistentInstructions(instructions); err != nil {
+		return Agent{}, err
+	}
 	image := strings.TrimSpace(spec.Image)
 	avatar := strings.TrimSpace(spec.Avatar)
 	runtimeKindProvided := strings.TrimSpace(spec.RuntimeKind) != ""
