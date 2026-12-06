@@ -36,7 +36,11 @@ func Start(cmd *exec.Cmd) error {
 	if cmd.SysProcAttr == nil {
 		cmd.SysProcAttr = &syscall.SysProcAttr{}
 	}
-	cmd.SysProcAttr.CreationFlags |= windows.CREATE_SUSPENDED
+	// CREATE_NO_WINDOW gives console children (codex, connectors, shells they
+	// spawn) a console without a window. Without it every runtime start, and
+	// every command it runs, flashes a console window in front of the user.
+	cmd.SysProcAttr.CreationFlags |= windows.CREATE_SUSPENDED | windows.CREATE_NO_WINDOW
+	cmd.SysProcAttr.HideWindow = true
 	if err = cmd.Start(); err != nil {
 		windows.CloseHandle(job)
 		return err
