@@ -123,6 +123,17 @@ func TestExplicitTimeoutIsAbsolute(t *testing.T) {
 	}
 }
 
+// Upgrading must not fail a month-old backlog in a single read. Anything that
+// has been silent for more than a week is history, not running work.
+func TestHistoricalTaskIsLeftAlone(t *testing.T) {
+	svc, meta, taskID := newIdleTask(t, TaskStatusInProgress, nil)
+	ageTask(t, svc, meta.ID, taskID, 8*24*time.Hour)
+
+	if task, _ := findTask(svc.ListTasks(meta.ID), taskID); task.Status == TaskStatusFailed {
+		t.Fatalf("historical task was failed by the idle rule: %q", task.Error)
+	}
+}
+
 func TestIdleWindowHonoursEnvOverride(t *testing.T) {
 	t.Setenv(taskIdleTimeoutEnv, "1")
 	svc, meta, taskID := newIdleTask(t, TaskStatusInProgress, nil)

@@ -1543,6 +1543,10 @@ const (
 	taskIdleTimeoutEnv      = "CSGCLAW_TASK_IDLE_TIMEOUT_MINUTES"
 	defaultTaskQueueTimeout = 30 * time.Minute
 	defaultTaskIdleTimeout  = 90 * time.Minute
+	// Upgrading must not fail a backlog in one read. Tasks that have been
+	// untouched for a week are historical records, not running work, so the
+	// idle rule leaves them alone.
+	taskIdleHistoryWindow = 7 * 24 * time.Hour
 )
 
 func taskQueueTimeout() time.Duration {
@@ -1579,6 +1583,9 @@ func taskDeadlineReason(task *TeamTask, now time.Time) (string, bool) {
 		window = taskQueueTimeout()
 	}
 	idle := now.Sub(task.UpdatedAt)
+	if idle > taskIdleHistoryWindow {
+		return "", false
+	}
 	if idle < window {
 		return "", false
 	}

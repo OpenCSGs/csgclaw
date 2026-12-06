@@ -115,14 +115,14 @@ func (m *appServerManager) enforceToolCallBudget(live *liveSession, threadID, tu
 		"limit", limit,
 	)
 	m.publishAppServerEvent(SessionEvent{
-		RuntimeID:   live.spec.RuntimeID,
-		SessionID:   threadID,
-		TurnID:      turnID,
-		Kind:        SessionEventToolCallUpdate,
-		ToolCallID:  "tool-call-budget",
-		ToolKind:    "budget",
-		ToolStatus:  "exceeded",
-		Payload:     map[string]any{"tool_calls": count, "limit": limit},
+		RuntimeID:  live.spec.RuntimeID,
+		SessionID:  threadID,
+		TurnID:     turnID,
+		Kind:       SessionEventToolCallUpdate,
+		ToolCallID: "tool-call-budget",
+		ToolKind:   "budget",
+		ToolStatus: "exceeded",
+		Payload:    map[string]any{"tool_calls": count, "limit": limit},
 	})
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), appServerTurnInterruptTimeout)
