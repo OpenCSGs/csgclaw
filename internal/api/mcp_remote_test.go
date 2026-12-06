@@ -342,6 +342,9 @@ func TestInstallRemoteMCPGatewayUsesCurrentLoginWithoutPersistingToken(t *testin
 	}))
 	defer remote.Close()
 
+	previousStore := auth.Default().Store
+	auth.Default().Store = auth.NewStore(filepath.Join(t.TempDir(), "state.json"))
+	t.Cleanup(func() { auth.Default().Store = previousStore })
 	store := auth.Default().Store
 	if err := store.Save(auth.Record{Account: auth.Account{BaseURL: remote.URL}, Tokens: auth.Tokens{AccessToken: loginToken}}); err != nil {
 		t.Fatal(err)

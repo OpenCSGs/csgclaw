@@ -278,6 +278,9 @@ func testInstalledMarketplaceMCP(t *testing.T, protocol string, blockNotificatio
 		Account: auth.Account{BaseURL: auth.DefaultCSGHubBaseURL},
 		Tokens:  auth.Tokens{AccessToken: originalToken},
 	}
+	previousStore := auth.Default().Store
+	auth.Default().Store = auth.NewStore(filepath.Join(t.TempDir(), "state.json"))
+	t.Cleanup(func() { auth.Default().Store = previousStore })
 	store := auth.Default().Store
 	if err := store.Save(record); err != nil {
 		t.Fatal(err)
