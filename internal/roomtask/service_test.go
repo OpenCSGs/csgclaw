@@ -479,3 +479,71 @@ func TestIndependentParentsStartAndFinishWhileEarlierParentRuns(t *testing.T) {
 		t.Fatalf("finishing another parent disturbed the first task: %+v", got)
 	}
 }
+
+func TestWorkerSucceededSubmitsResultForReview(t *testing.T) {
+	s, core, _, _ := fixture(t)
+	root := rootTask(t, s)
+	if err := s.Plan("room-a", root.ID, "Build page", []PlanItem{{IDRef: "dev", Title: "Build page", AssignedTo: "dev"}}, true); err != nil {
+		t.Fatal(err)
+	}
+	dev := childFor(t, s, "dev")
+	if err := s.Dispatch("room-a", dev.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpdateExecution("room-a", dev.ID, "dev", taskcore.StatusInProgress, "", "", 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WorkerSucceeded("room-a", dev.ID, "dev", 1, "page.html"); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.Get("room-a", dev.ID)
+	if got.Status != taskcore.StatusReview || got.Result != "page.html" {
+		t.Fatalf("task = %+v, want review with result", got)
+	}
+	if feedbackCount(core, root.ID) != 1 {
+		t.Fatal("manager was not notified about the submitted result")
+	}
+}
+
+func TestWorkerSucceededRejectsUnclaimedOrEmptyResult(t *testing.T) {
+	t.Run("unclaimed", func(t *testing.T) {
+		s, _, _, _ := fixture(t)
+		root := rootTask(t, s)
+		if err := s.Plan("room-a", root.ID, "Build page", []PlanItem{{IDRef: "dev", Title: "Build page", AssignedTo: "dev"}}, true); err != nil {
+			t.Fatal(err)
+		}
+		dev := childFor(t, s, "dev")
+		if err := s.Dispatch("room-a", dev.ID, ""); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.WorkerSucceeded("room-a", dev.ID, "dev", 1, "page.html"); err != nil {
+			t.Fatal(err)
+		}
+		got, _ := s.Get("room-a", dev.ID)
+		if got.Status != taskcore.StatusFailed {
+			t.Fatalf("task = %+v, want failed without a claim", got)
+		}
+	})
+
+	t.Run("empty result", func(t *testing.T) {
+		s, _, _, _ := fixture(t)
+		root := rootTask(t, s)
+		if err := s.Plan("room-a", root.ID, "Build page", []PlanItem{{IDRef: "dev", Title: "Build page", AssignedTo: "dev"}}, true); err != nil {
+			t.Fatal(err)
+		}
+		dev := childFor(t, s, "dev")
+		if err := s.Dispatch("room-a", dev.ID, ""); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.UpdateExecution("room-a", dev.ID, "dev", taskcore.StatusInProgress, "", "", 1); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.WorkerSucceeded("room-a", dev.ID, "dev", 1, " "); err != nil {
+			t.Fatal(err)
+		}
+		got, _ := s.Get("room-a", dev.ID)
+		if got.Status != taskcore.StatusFailed {
+			t.Fatalf("task = %+v, want failed for an empty result", got)
+		}
+	})
+}

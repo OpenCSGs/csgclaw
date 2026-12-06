@@ -383,14 +383,29 @@ func (a *Adapter) Run(ctx context.Context, binding channel.Binding, event channe
 }
 
 func (a *Adapter) reportWorkerTurnEnd(turn channel.TurnContext, result agentengine.TurnResult, stopped bool) {
-	if a.workerTurnEnd == nil || (!stopped && result.Status != agentengine.TurnFailed) {
+	if a.workerTurnEnd == nil {
 		return
 	}
 	end := roomtask.WorkerTurnEnd{
 		RoomID: turn.RoomID, TaskID: turn.TaskID, ParticipantID: turn.ParticipantID,
-		Attempt: turn.TaskAttempt, Stopped: stopped,
+		Attempt: turn.TaskAttempt,
 	}
-	if !stopped {
+	switch {
+	case stopped:
+		end.Stopped = true
+	case result.Status == agentengine.TurnCanceled:
+		// An interrupted turn may still carry partial output. It is not a
+		// completed attempt, so never submit that partial text for review.
+		end.Failure = "Worker execution was canceled before reporting a result"
+		if result.Error != nil {
+			if detail := strings.TrimSpace(diagnostics.Redact(result.Error.Message)); detail != "" {
+				end.Failure = detail
+			}
+			if result.Error.Code != "" {
+				end.Failure = string(result.Error.Code) + ": " + end.Failure
+			}
+		}
+	case result.Status == agentengine.TurnFailed:
 		end.Failure = "Worker execution failed before reporting a result"
 		if result.Error != nil {
 			if detail := strings.TrimSpace(diagnostics.Redact(result.Error.Message)); detail != "" {
@@ -400,6 +415,14 @@ func (a *Adapter) reportWorkerTurnEnd(turn channel.TurnContext, result agentengi
 				end.Failure = string(result.Error.Code) + ": " + end.Failure
 			}
 		}
+	case result.Status == agentengine.TurnSucceeded:
+		// A worker can end its turn without calling the task report tool. The
+		// final answer is still the result of that attempt, so submit it for
+		// Manager review instead of leaving the task in progress forever.
+		end.Succeeded = true
+		end.Result = strings.TrimSpace(result.Output)
+	default:
+		end.Failure = fmt.Sprintf("Worker execution ended with unexpected status %q", result.Status)
 	}
 	if err := a.workerTurnEnd(end); err != nil {
 		slog.Warn("record room worker turn outcome", "room_id", turn.RoomID, "task_id", turn.TaskID,

@@ -35,6 +35,8 @@ type WorkerTurnEnd struct {
 	RoomID, TaskID, ParticipantID string
 	Attempt                       int
 	Stopped                       bool
+	Succeeded                     bool
+	Result                        string
 	Failure                       string
 }
 
@@ -551,14 +553,21 @@ func memberRemovalBlocks(status string) bool {
 	}
 }
 func (s *Service) WorkerStopped(room, id, actor string, attempt int) error {
-	return s.workerTurnEnded(room, id, actor, attempt, taskcore.StatusCancelled, "stopped by user")
+	return s.workerTurnEnded(room, id, actor, attempt, taskcore.StatusCancelled, "", "stopped by user")
 }
 
 func (s *Service) WorkerFailed(room, id, actor string, attempt int, reason string) error {
-	return s.workerTurnEnded(room, id, actor, attempt, taskcore.StatusFailed, reason)
+	return s.workerTurnEnded(room, id, actor, attempt, taskcore.StatusFailed, "", reason)
 }
 
-func (s *Service) workerTurnEnded(room, id, actor string, attempt int, status, reason string) error {
+// WorkerSucceeded closes a worker turn that produced a final answer without
+// calling the task report tool. The result is submitted for Manager review,
+// not accepted: a Worker must never self-accept its own work.
+func (s *Service) WorkerSucceeded(room, id, actor string, attempt int, result string) error {
+	return s.workerTurnEnded(room, id, actor, attempt, taskcore.StatusReview, result, "")
+}
+
+func (s *Service) workerTurnEnded(room, id, actor string, attempt int, status, result, reason string) error {
 	if id == "" {
 		return nil
 	}
@@ -570,9 +579,16 @@ func (s *Service) workerTurnEnded(room, id, actor string, attempt int, status, r
 		if !running(*t) {
 			return nil
 		}
-		t.Status, t.Error, t.UpdatedAt = status, reason, time.Now().UTC()
-		appendEvent(a, "task."+status, t, actor, reason)
-		feedback(a, r, t, fmt.Sprintf("%s: %s. %s", id, status, reason))
+		if status == taskcore.StatusReview {
+			if t.Status != taskcore.StatusInProgress {
+				status, reason = taskcore.StatusFailed, "worker ended the turn before claiming the task"
+			} else if strings.TrimSpace(result) == "" {
+				status, reason = taskcore.StatusFailed, "worker ended the turn without a result"
+			}
+		}
+		t.Status, t.Result, t.Error, t.UpdatedAt = status, result, reason, time.Now().UTC()
+		appendEvent(a, "task."+status, t, actor, first(result, reason))
+		feedback(a, r, t, fmt.Sprintf("%s: %s. %s", id, status, first(result, reason)))
 		return nil
 	})
 }

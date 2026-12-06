@@ -44,6 +44,9 @@ func (h *Handler) endRoomWorkerTurn(end roomtask.WorkerTurnEnd) error {
 	if end.Stopped {
 		return h.roomTaskSvc.WorkerStopped(end.RoomID, end.TaskID, actor, end.Attempt)
 	}
+	if end.Succeeded {
+		return h.roomTaskSvc.WorkerSucceeded(end.RoomID, end.TaskID, actor, end.Attempt, end.Result)
+	}
 	return h.roomTaskSvc.WorkerFailed(end.RoomID, end.TaskID, actor, end.Attempt, end.Failure)
 }
 
