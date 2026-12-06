@@ -40,40 +40,48 @@ const (
 type Task struct {
 	// ParentID is a recursive relation, not a task type. Room orchestration
 	// currently exposes only one level of worker tasks below a manager task.
-	WaitingOnTaskID  string     `json:"waiting_on_task_id,omitempty"`
-	RecoveryRequired bool       `json:"recovery_required,omitempty"`
-	Attempt          int        `json:"attempt,omitempty"`
-	Review           string     `json:"review,omitempty"`
-	ReviewedBy       string     `json:"reviewed_by,omitempty"`
-	GoalOutcome      string     `json:"goal_outcome,omitempty"`
-	Report           string     `json:"report,omitempty"`
-	ReportStatus     string     `json:"report_status,omitempty"`
-	SourceMessageID  string     `json:"source_message_id,omitempty"`
-	ID               string     `json:"id"`
-	ParentID         string     `json:"parent_id,omitempty"`
-	AssignmentType   string     `json:"assignment_type"`
-	AssignmentID     string     `json:"assignment_id"`
-	Title            string     `json:"title"`
-	Body             string     `json:"body,omitempty"`
-	Status           string     `json:"status"`
-	CreatedBy        string     `json:"created_by"`
-	AssignedTo       string     `json:"assigned_to,omitempty"`
-	ClaimedBy        string     `json:"claimed_by,omitempty"`
-	ExecutionChannel string     `json:"execution_channel,omitempty"`
-	RoomID           string     `json:"room_id,omitempty"`
-	RoomMode         string     `json:"room_mode,omitempty"`
-	ThreadRootID     string     `json:"thread_root_id,omitempty"`
-	DependsOn        []string   `json:"depends_on,omitempty"`
-	Priority         int        `json:"priority,omitempty"`
-	PlanSummary      string     `json:"plan_summary,omitempty"`
-	DispatchedAt     *time.Time `json:"dispatched_at,omitempty"`
-	DeadlineAt       *time.Time `json:"deadline_at,omitempty"`
-	TimeoutAt        *time.Time `json:"timeout_at,omitempty"`
-	Result           string     `json:"result,omitempty"`
-	Error            string     `json:"error,omitempty"`
-	CreatedAt        time.Time  `json:"created_at"`
-	UpdatedAt        time.Time  `json:"updated_at"`
-	CompletedAt      *time.Time `json:"completed_at,omitempty"`
+	WaitingOnTaskID string `json:"waiting_on_task_id,omitempty"`
+	// WaitingOnManager keeps a claimed worker attempt alive when the worker
+	// ends its turn after asking the Manager a task-scoped question. The
+	// Manager's reply must route back to the same attempt, not a closed task.
+	WaitingOnManager bool `json:"waiting_on_manager,omitempty"`
+	// WaitingOnMessageIDs records which questions are still unanswered.
+	// Delivery is per message, so a failed second question must not clear the
+	// wait for a first question that already reached the room.
+	WaitingOnMessageIDs []string   `json:"waiting_on_message_ids,omitempty"`
+	RecoveryRequired    bool       `json:"recovery_required,omitempty"`
+	Attempt             int        `json:"attempt,omitempty"`
+	Review              string     `json:"review,omitempty"`
+	ReviewedBy          string     `json:"reviewed_by,omitempty"`
+	GoalOutcome         string     `json:"goal_outcome,omitempty"`
+	Report              string     `json:"report,omitempty"`
+	ReportStatus        string     `json:"report_status,omitempty"`
+	SourceMessageID     string     `json:"source_message_id,omitempty"`
+	ID                  string     `json:"id"`
+	ParentID            string     `json:"parent_id,omitempty"`
+	AssignmentType      string     `json:"assignment_type"`
+	AssignmentID        string     `json:"assignment_id"`
+	Title               string     `json:"title"`
+	Body                string     `json:"body,omitempty"`
+	Status              string     `json:"status"`
+	CreatedBy           string     `json:"created_by"`
+	AssignedTo          string     `json:"assigned_to,omitempty"`
+	ClaimedBy           string     `json:"claimed_by,omitempty"`
+	ExecutionChannel    string     `json:"execution_channel,omitempty"`
+	RoomID              string     `json:"room_id,omitempty"`
+	RoomMode            string     `json:"room_mode,omitempty"`
+	ThreadRootID        string     `json:"thread_root_id,omitempty"`
+	DependsOn           []string   `json:"depends_on,omitempty"`
+	Priority            int        `json:"priority,omitempty"`
+	PlanSummary         string     `json:"plan_summary,omitempty"`
+	DispatchedAt        *time.Time `json:"dispatched_at,omitempty"`
+	DeadlineAt          *time.Time `json:"deadline_at,omitempty"`
+	TimeoutAt           *time.Time `json:"timeout_at,omitempty"`
+	Result              string     `json:"result,omitempty"`
+	Error               string     `json:"error,omitempty"`
+	CreatedAt           time.Time  `json:"created_at"`
+	UpdatedAt           time.Time  `json:"updated_at"`
+	CompletedAt         *time.Time `json:"completed_at,omitempty"`
 }
 
 type TaskEvent struct {

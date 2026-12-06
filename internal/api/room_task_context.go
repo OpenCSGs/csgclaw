@@ -98,7 +98,7 @@ func (h *Handler) roomExecutionContext(request roomtask.TurnContextRequest) (roo
 			}
 			item := map[string]any{"id": task.ID, "parent_id": task.ParentID, "title": task.Title,
 				"status": task.Status, "assigned_to": task.AssignedTo, "attempt": task.Attempt, "depends_on": task.DependsOn,
-				"waiting_on_task_id": task.WaitingOnTaskID, "recovery_required": task.RecoveryRequired,
+				"waiting_on_task_id": task.WaitingOnTaskID, "waiting_on_manager": task.WaitingOnManager, "recovery_required": task.RecoveryRequired,
 				"report_status": task.ReportStatus, "goal_outcome": task.GoalOutcome, "updated_at": task.UpdatedAt, "created_at": task.CreatedAt, "source_message_id": task.SourceMessageID}
 			// No shell transcripts or full implementation details in routine wakes.
 			if task.ID == taskID || task.Status == taskcore.StatusReview {

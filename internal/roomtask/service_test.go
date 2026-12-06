@@ -394,10 +394,24 @@ func TestDeliveryFailureRetriesWithoutRecreatingWork(t *testing.T) {
 	if err := s.RetryDelivery("room-a"); err != nil {
 		t.Fatal(err)
 	}
+	first := len(ids)
+	if first == 0 {
+		t.Fatal("retry delivered nothing")
+	}
 	if err := s.RetryDelivery("room-a"); err != nil {
 		t.Fatal(err)
 	}
-	if len(ids) != 2 || ids[0] != ids[1] || childFor(t, s, "dev").ID != dev.ID {
+	if len(ids) != first {
+		t.Fatalf("retry replayed already delivered projections: %v", ids)
+	}
+	seen := map[string]bool{}
+	for _, id := range ids {
+		if seen[id] {
+			t.Fatalf("duplicate projection id %s", id)
+		}
+		seen[id] = true
+	}
+	if childFor(t, s, "dev").ID != dev.ID {
 		t.Fatal("retry recreated dispatch")
 	}
 }
@@ -523,6 +537,12 @@ func TestWorkerSucceededRejectsUnclaimedOrEmptyResult(t *testing.T) {
 		if got.Status != taskcore.StatusFailed {
 			t.Fatalf("task = %+v, want failed without a claim", got)
 		}
+		if got.Result != "" {
+			t.Fatalf("unclaimed attempt retained a deliverable: %+v", got)
+		}
+		if err := s.Review("room-a", dev.ID, 1, true, "must not accept"); err == nil {
+			t.Fatal("unclaimed attempt became reviewable")
+		}
 	})
 
 	t.Run("empty result", func(t *testing.T) {
@@ -545,5 +565,300 @@ func TestWorkerSucceededRejectsUnclaimedOrEmptyResult(t *testing.T) {
 		if got.Status != taskcore.StatusFailed {
 			t.Fatalf("task = %+v, want failed for an empty result", got)
 		}
+		if got.Result != "" {
+			t.Fatalf("empty result retained text: %+v", got)
+		}
 	})
+}
+
+func TestWorkerQuestionKeepsAttemptActiveAndRoutesManagerReply(t *testing.T) {
+	s, _, _, _ := fixture(t)
+	root := rootTask(t, s)
+	if err := s.Plan("room-a", root.ID, "Build page", []PlanItem{{IDRef: "dev", Title: "Build page", AssignedTo: "dev"}}, true); err != nil {
+		t.Fatal(err)
+	}
+	dev := childFor(t, s, "dev")
+	if err := s.Dispatch("room-a", dev.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpdateExecution("room-a", dev.ID, "dev", taskcore.StatusInProgress, "", "", 1); err != nil {
+		t.Fatal(err)
+	}
+	if marked, err := s.MarkWorkerQuestion("room-a", dev.ID, "dev", 1, "msg-q1"); err != nil || !marked {
+		t.Fatalf("MarkWorkerQuestion() = %v, %v", marked, err)
+	}
+	if marked, err := s.MarkWorkerQuestion("room-a", dev.ID, "dev", 1, "msg-q1"); err != nil || marked {
+		t.Fatalf("second MarkWorkerQuestion() = %v, %v", marked, err)
+	}
+	if err := s.WorkerSucceeded("room-a", dev.ID, "dev", 1, "I need the target API key"); err != nil {
+		t.Fatal(err)
+	}
+	waiting, _ := s.Get("room-a", dev.ID)
+	if waiting.Status != taskcore.StatusInProgress || !waiting.WaitingOnManager {
+		t.Fatalf("question closed the attempt: %+v", waiting)
+	}
+	if _, ok := s.ResolveMention("room-a", dev.ID, "dev"); !ok {
+		t.Fatal("Manager reply cannot route back to the waiting worker")
+	}
+	// The manager's reply is delivered without touching the waiting markers.
+	stillWaiting, _ := s.Get("room-a", dev.ID)
+	if !stillWaiting.WaitingOnManager || stillWaiting.Status != taskcore.StatusInProgress {
+		t.Fatalf("manager reply cleared the waiting markers before the worker resumed: %+v", stillWaiting)
+	}
+	// The previous turn may end after the reply is delivered. It must not be
+	// reviewed as the result; only the resumed claim closes the question.
+	if err := s.WorkerSucceeded("room-a", dev.ID, "dev", 1, "I need the target API key"); err != nil {
+		t.Fatal(err)
+	}
+	late, _ := s.Get("room-a", dev.ID)
+	if late.Status != taskcore.StatusInProgress || !late.WaitingOnManager {
+		t.Fatalf("late turn end was reviewed as the answer: %+v", late)
+	}
+	// The resumed Worker turn claims the same attempt again before working.
+	if _, err := s.UpdateExecution("room-a", dev.ID, "dev", taskcore.StatusInProgress, "", "", 1); err != nil {
+		t.Fatalf("resumed worker could not re-claim the active attempt: %v", err)
+	}
+	claimed, _ := s.Get("room-a", dev.ID)
+	if claimed.WaitingOnManager || len(claimed.WaitingOnMessageIDs) != 0 {
+		t.Fatalf("re-claim did not clear the question markers: %+v", claimed)
+	}
+	if err := s.WorkerSucceeded("room-a", dev.ID, "dev", 1, "page.html"); err != nil {
+		t.Fatal(err)
+	}
+	done, _ := s.Get("room-a", dev.ID)
+	if done.Status != taskcore.StatusReview || done.Result != "page.html" || done.WaitingOnManager {
+		t.Fatalf("resumed attempt = %+v, want review with the delivered result", done)
+	}
+}
+
+func TestFailedSecondQuestionKeepsFirstQuestionWaiting(t *testing.T) {
+	s, _, _, _ := fixture(t)
+	root := rootTask(t, s)
+	if err := s.Plan("room-a", root.ID, "Build page", []PlanItem{{IDRef: "dev", Title: "Build page", AssignedTo: "dev"}}, true); err != nil {
+		t.Fatal(err)
+	}
+	dev := childFor(t, s, "dev")
+	if err := s.Dispatch("room-a", dev.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpdateExecution("room-a", dev.ID, "dev", taskcore.StatusInProgress, "", "", 1); err != nil {
+		t.Fatal(err)
+	}
+	if marked, err := s.MarkWorkerQuestion("room-a", dev.ID, "dev", 1, "msg-q1"); err != nil || !marked {
+		t.Fatalf("first question = %v, %v", marked, err)
+	}
+	if marked, err := s.MarkWorkerQuestion("room-a", dev.ID, "dev", 1, "msg-q2"); err != nil || !marked {
+		t.Fatalf("second question = %v, %v", marked, err)
+	}
+	// The second message failed to deliver: only that question is rolled back.
+	if err := s.ClearWorkerQuestion("room-a", dev.ID, "dev", 1, "msg-q2"); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.Get("room-a", dev.ID)
+	if !got.WaitingOnManager || len(got.WaitingOnMessageIDs) != 1 || got.WaitingOnMessageIDs[0] != "msg-q1" {
+		t.Fatalf("failed second question cleared the first: %+v", got)
+	}
+	// The first delivery retry is a no-op and must not become a rollback target.
+	if marked, err := s.MarkWorkerQuestion("room-a", dev.ID, "dev", 1, "msg-q1"); err != nil || marked {
+		t.Fatalf("retry of delivered question = %v, %v", marked, err)
+	}
+	if err := s.ClearWorkerQuestion("room-a", dev.ID, "dev", 1, "msg-q1"); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = s.Get("room-a", dev.ID)
+	if got.WaitingOnManager || len(got.WaitingOnMessageIDs) != 0 {
+		t.Fatalf("cleared question still waiting: %+v", got)
+	}
+}
+
+func TestFailedWorkerReportWithDeliverableRemainsReviewable(t *testing.T) {
+	s, _, _, _ := fixture(t)
+	root := rootTask(t, s)
+	if err := s.Plan("room-a", root.ID, "Test page", []PlanItem{{IDRef: "dev", Title: "Test page", AssignedTo: "dev"}}, true); err != nil {
+		t.Fatal(err)
+	}
+	dev := childFor(t, s, "dev")
+	if err := s.Dispatch("room-a", dev.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpdateExecution("room-a", dev.ID, "dev", taskcore.StatusInProgress, "", "", 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpdateExecution("room-a", dev.ID, "dev", taskcore.StatusFailed, "three tests fail; see the report", "test command exited 1", 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Review("room-a", dev.ID, 1, true, "failure report received"); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.Get("room-a", dev.ID)
+	if got.Status != taskcore.StatusCompleted {
+		t.Fatalf("accepted failure report = %+v, want completed", got)
+	}
+}
+
+func TestFailedTurnKeepsDeliverableForReview(t *testing.T) {
+	s, _, _, _ := fixture(t)
+	root := rootTask(t, s)
+	if err := s.Plan("room-a", root.ID, "Build page", []PlanItem{{IDRef: "dev", Title: "Build page", AssignedTo: "dev"}}, true); err != nil {
+		t.Fatal(err)
+	}
+	dev := childFor(t, s, "dev")
+	if err := s.Dispatch("room-a", dev.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpdateExecution("room-a", dev.ID, "dev", taskcore.StatusInProgress, "", "", 1); err != nil {
+		t.Fatal(err)
+	}
+	// The model produced page.html, but the final message could not be
+	// delivered. The failed turn must keep the file so the manager can review
+	// and accept the work instead of losing it.
+	if err := s.WorkerFailed("room-a", dev.ID, "dev", 1, "page.html", "delivery failed"); err != nil {
+		t.Fatal(err)
+	}
+	failed, _ := s.Get("room-a", dev.ID)
+	if failed.Status != taskcore.StatusFailed || failed.Result != "page.html" {
+		t.Fatalf("failed turn dropped its deliverable: %+v", failed)
+	}
+	if err := s.Review("room-a", dev.ID, 1, true, "accepted the delivered file"); err != nil {
+		t.Fatalf("failed turn with a deliverable was not reviewable: %v", err)
+	}
+	done, _ := s.Get("room-a", dev.ID)
+	if done.Status != taskcore.StatusCompleted {
+		t.Fatalf("accepted failed turn = %+v, want completed", done)
+	}
+}
+
+func TestReportRetryAfterDeliveryFailureStillDelivers(t *testing.T) {
+	s, _, _, projections := fixture(t)
+	root := rootTask(t, s)
+	if err := s.Plan("room-a", root.ID, "Build page", []PlanItem{{IDRef: "dev", Title: "Build page", AssignedTo: "dev"}}, true); err != nil {
+		t.Fatal(err)
+	}
+	dev := childFor(t, s, "dev")
+	if err := s.Dispatch("room-a", dev.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	mustUpdate(t, s, dev.ID, "dev", taskcore.StatusInProgress, "", "")
+	mustUpdate(t, s, dev.ID, "dev", taskcore.StatusCompleted, "page.html", "")
+	if err := s.Review("room-a", dev.ID, 1, true, "accepted"); err != nil {
+		t.Fatal(err)
+	}
+	s.send = func(Projection) error { return errors.New("offline") }
+	if _, err := s.Report("room-a", root.ID, "succeeded", "done"); err == nil {
+		t.Fatal("expected delivery failure to surface")
+	}
+	s.send = func(p Projection) error { *projections = append(*projections, p); return nil }
+	if _, err := s.Report("room-a", root.ID, "succeeded", "done"); err != nil {
+		t.Fatalf("retry report after delivery failure: %v", err)
+	}
+	for _, p := range *projections {
+		if p.Kind == "task_reported" {
+			return
+		}
+	}
+	t.Fatal("retry after delivery failure returned success without delivering the saved report")
+}
+
+func TestNewReportDoesNotReplayDeliveredPlan(t *testing.T) {
+	s, _, _, projections := fixture(t)
+	root := rootTask(t, s)
+	if err := s.Plan("room-a", root.ID, "Build page", []PlanItem{{IDRef: "dev", Title: "Build page", AssignedTo: "dev"}}, true); err != nil {
+		t.Fatal(err)
+	}
+	dev := childFor(t, s, "dev")
+	if err := s.Dispatch("room-a", dev.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	mustUpdate(t, s, dev.ID, "dev", taskcore.StatusInProgress, "", "")
+	mustUpdate(t, s, dev.ID, "dev", taskcore.StatusCompleted, "page.html", "")
+	if err := s.Review("room-a", dev.ID, 1, true, "accepted"); err != nil {
+		t.Fatal(err)
+	}
+	before := len(*projections)
+	if _, err := s.Report("room-a", root.ID, "succeeded", "done"); err != nil {
+		t.Fatal(err)
+	}
+	added := (*projections)[before:]
+	if len(added) != 1 || added[0].Kind != "task_reported" {
+		kinds := make([]string, 0, len(added))
+		for _, p := range added {
+			kinds = append(kinds, p.Kind)
+		}
+		t.Fatalf("report replayed delivered projections: %v", kinds)
+	}
+}
+
+func TestRestartDuplicateReportReplaysUndeliveredProjection(t *testing.T) {
+	store, err := taskcore.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	roster := func(room string) (Roster, bool) {
+		return Roster{RoomID: room, ManagerID: "manager", WorkerIDs: []string{"dev"}}, true
+	}
+	core := taskcore.NewService(taskcore.WithStore(store))
+	s := NewService(core, roster, func(Projection) error { return nil })
+	root, err := s.Create("room-a", "source", "admin", "Build", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Plan("room-a", root.ID, "", []PlanItem{{IDRef: "dev", Title: "Build", AssignedTo: "dev"}}, true); err != nil {
+		t.Fatal(err)
+	}
+	dev := childFor(t, s, "dev")
+	if err := s.Dispatch("room-a", dev.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	mustUpdate(t, s, dev.ID, "dev", taskcore.StatusInProgress, "", "")
+	mustUpdate(t, s, dev.ID, "dev", taskcore.StatusCompleted, "page.html", "")
+	if err := s.Review("room-a", dev.ID, 1, true, "accepted"); err != nil {
+		t.Fatal(err)
+	}
+	s.send = func(Projection) error { return errors.New("offline") }
+	if _, err := s.Report("room-a", root.ID, "succeeded", "done"); err == nil {
+		t.Fatal("expected delivery failure before restart")
+	}
+
+	core = taskcore.NewService(taskcore.WithStore(store))
+	delivered := []Projection{}
+	s = NewService(core, roster, func(p Projection) error { delivered = append(delivered, p); return nil })
+	if err := s.Recover(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Report("room-a", root.ID, "succeeded", "done"); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range delivered {
+		if p.Kind == "task_reported" {
+			return
+		}
+	}
+	t.Fatal("duplicate report after restart did not replay the undelivered report")
+}
+
+func TestDuplicateReportDoesNotReplayDelivery(t *testing.T) {
+	s, _, _, projections := fixture(t)
+	root := rootTask(t, s)
+	if err := s.Plan("room-a", root.ID, "Build page", []PlanItem{{IDRef: "dev", Title: "Build page", AssignedTo: "dev"}}, true); err != nil {
+		t.Fatal(err)
+	}
+	dev := childFor(t, s, "dev")
+	if err := s.Dispatch("room-a", dev.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	mustUpdate(t, s, dev.ID, "dev", taskcore.StatusInProgress, "", "")
+	mustUpdate(t, s, dev.ID, "dev", taskcore.StatusCompleted, "page.html", "")
+	if err := s.Review("room-a", dev.ID, 1, true, "accepted"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Report("room-a", root.ID, "succeeded", "done"); err != nil {
+		t.Fatal(err)
+	}
+	delivered := len(*projections)
+	if _, err := s.Report("room-a", root.ID, "succeeded", "done"); err != nil {
+		t.Fatal(err)
+	}
+	if len(*projections) != delivered {
+		t.Fatalf("duplicate report replayed %d deliveries, want 0", len(*projections)-delivered)
+	}
 }

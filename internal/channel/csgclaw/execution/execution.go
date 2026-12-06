@@ -415,12 +415,16 @@ func (a *Adapter) reportWorkerTurnEnd(turn channel.TurnContext, result agentengi
 				end.Failure = string(result.Error.Code) + ": " + end.Failure
 			}
 		}
+		// A failed turn may still carry deliverables (a delivery failure, or a
+		// Worker that reported a real failure with a defect report). Keep them
+		// so the Manager can review and accept the work instead of losing it.
+		end.Result = workerTurnResult(result.Output, result.Files)
 	case result.Status == agentengine.TurnSucceeded:
 		// A worker can end its turn without calling the task report tool. The
 		// final answer is still the result of that attempt, so submit it for
 		// Manager review instead of leaving the task in progress forever.
 		end.Succeeded = true
-		end.Result = strings.TrimSpace(result.Output)
+		end.Result = workerTurnResult(result.Output, result.Files)
 	default:
 		end.Failure = fmt.Sprintf("Worker execution ended with unexpected status %q", result.Status)
 	}
@@ -428,6 +432,33 @@ func (a *Adapter) reportWorkerTurnEnd(turn channel.TurnContext, result agentengi
 		slog.Warn("record room worker turn outcome", "room_id", turn.RoomID, "task_id", turn.TaskID,
 			"attempt", turn.TaskAttempt, "error", diagnostics.Redact(err.Error()))
 	}
+}
+
+// workerTurnResult turns a file-only final message into a concrete task
+// result. The delivery layer supports attachments with empty text; the task
+// ledger must still be able to point at what was delivered.
+func workerTurnResult(output string, files []agentengine.OutputFile) string {
+	output = strings.TrimSpace(output)
+	refs := make([]string, 0, len(files))
+	for _, file := range files {
+		name, id := strings.TrimSpace(file.Name), strings.TrimSpace(file.ID)
+		switch {
+		case name != "" && id != "":
+			refs = append(refs, fmt.Sprintf("%s (%s)", name, id))
+		case name != "":
+			refs = append(refs, name)
+		case id != "":
+			refs = append(refs, id)
+		}
+	}
+	if len(refs) == 0 {
+		return output
+	}
+	delivered := "Delivered files: " + strings.Join(refs, ", ")
+	if output == "" {
+		return delivered
+	}
+	return output + "\n\n" + delivered
 }
 
 func (a *Adapter) turnContext(binding channel.Binding, event channel.Event) (channel.TurnContext, error) {
@@ -544,6 +575,19 @@ func (a *Adapter) complete(ctx context.Context, turn channel.TurnContext, result
 	finishDelivery := diagnostics.Measure(ctx, "message.deliver", "csgclaw")
 	defer finishDelivery()
 	if err := a.renderer.Complete(ctx, turn, result); err != nil {
+		if result.Status == agentengine.TurnSucceeded {
+			// The turn did work but the final message never reached the room.
+			// Reporting success would make the task look delivered when nobody
+			// can see the result. Degrade to a failed turn and keep the output
+			// and files so the Manager can still review and accept the work.
+			degraded := failed(agentengine.ErrorRuntimeFailed, "deliver turn result: "+err.Error())
+			degraded.Output, degraded.Files = result.Output, result.Files
+			outcome.Result = degraded
+			if record := diagnostics.From(ctx); record != nil {
+				record.Failure("delivery_failed", "delivery", err.Error())
+			}
+			return outcome, nil
+		}
 		return outcome, fmt.Errorf("render turn result: %w", err)
 	}
 	return outcome, nil

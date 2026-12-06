@@ -76,12 +76,33 @@ func (s *Service) projection(root taskcore.Task, e taskcore.TaskEvent, r Roster)
 	return p, true
 }
 
+func (s *Service) deliveredFor(room string) map[string]bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m := s.delivered[room]
+	if m == nil {
+		m = make(map[string]bool)
+		if s.delivered == nil {
+			s.delivered = make(map[string]map[string]bool)
+		}
+		s.delivered[room] = m
+	}
+	return m
+}
+
 // Retry replays stable event IDs, not executions. IM and the participant bridge
 // deduplicate those IDs. No task lock is held while invoking the delivery sink.
+// Projections already handed to the sink are skipped, so a new report does not
+// replay the plan and dispatch history of the whole room.
 func (s *Service) RetryDelivery(room string) (deliveryErr error) {
 	start := time.Now()
 	count := 0
 	defer func() {
+		if deliveryErr == nil {
+			s.mu.Lock()
+			delete(s.pendingDelivery, room)
+			s.mu.Unlock()
+		}
 		if elapsed := time.Since(start); elapsed >= time.Second {
 			slog.Warn("room task delivery replay slow", "phase", "message_projection", "room_id", room, "projection_count", count, "duration", elapsed, "failed", deliveryErr != nil)
 		}
@@ -93,6 +114,7 @@ func (s *Service) RetryDelivery(room string) (deliveryErr error) {
 	if s.send == nil {
 		return nil
 	}
+	delivered := s.deliveredFor(room)
 	for _, root := range s.List(room) {
 		if root.ParentID != "" {
 			continue
@@ -102,17 +124,32 @@ func (s *Service) RetryDelivery(room string) (deliveryErr error) {
 			if !ok {
 				continue
 			}
+			s.mu.Lock()
+			already := delivered[p.ID]
+			s.mu.Unlock()
+			if already {
+				continue
+			}
 			count++
 			if err := s.send(p); err != nil {
+				s.mu.Lock()
+				s.pendingDelivery[room] = true
+				s.mu.Unlock()
 				failure := &DeliveryError{Projection: p, Err: err}
 				slog.Error("room task notification delivery failed", "phase", "message_projection", "room_id", p.RoomID, "task_id", p.TaskID, "message_id", p.ID, "participant_id", p.TargetID, "attempt", p.Attempt, "kind", p.Kind, "task_state_saved", true, "duration", time.Since(start), "error", diagnostics.Redact(err.Error()), "action", "retry task delivery; do not rerun work or restart Serve")
 				return failure
 			}
+			s.mu.Lock()
+			delivered[p.ID] = true
+			s.mu.Unlock()
 			if e.Type == EventReported {
 				if err := s.core.Mutate(root.ID, func(a *taskcore.Snapshot, _ func() (string, error)) error {
 					a.Root.ReportStatus = "delivered"
 					return nil
 				}); err != nil {
+					s.mu.Lock()
+					delete(delivered, p.ID)
+					s.mu.Unlock()
 					return err
 				}
 			}

@@ -798,7 +798,7 @@ func (h *Handler) registerAppWorkerTools(agentID string) {
 			return platformAgentSummary(current), nil
 		})
 	}
-	h.addAppPlatformTool(agentID, "agent_update", "Update a Worker's name, description or instructions; Manager only.", platformTextFields("agent_id", "name", "description", "instructions"), []string{"agent_id"}, false, func(ctx context.Context, req *mcp.CallToolRequest, args map[string]any) (any, error) {
+	h.addAppPlatformTool(agentID, "agent_update", "Update a Worker's name, description or standing-role instructions; Manager only. Keep task IDs, task facts and task-specific assumptions in the room task body.", platformTextFields("agent_id", "name", "description", "instructions"), []string{"agent_id"}, false, func(ctx context.Context, req *mcp.CallToolRequest, args map[string]any) (any, error) {
 		if err := h.requirePlatformManager(agentID); err != nil {
 			return nil, err
 		}
