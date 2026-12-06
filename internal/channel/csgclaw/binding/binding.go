@@ -103,6 +103,11 @@ func (m *Manager) Close() {
 
 // Submit enqueues an already-routed source event onto the binding worker.
 func (m *Manager) Submit(value channel.Binding, event channel.Event) error {
+	return m.SubmitTracked(value, event, nil)
+}
+
+// SubmitTracked enqueues an event and reports its terminal outcome to done.
+func (m *Manager) SubmitTracked(value channel.Binding, event channel.Event, done func(error)) error {
 	if m == nil {
 		return fmt.Errorf("built-in IM worker manager is not configured")
 	}
@@ -113,7 +118,7 @@ func (m *Manager) Submit(value channel.Binding, event channel.Event) error {
 	if worker == nil {
 		return fmt.Errorf("binding worker %q is not running", bindingID)
 	}
-	return worker.Submit(event)
+	return worker.SubmitTracked(event, done)
 }
 
 // IsCurrent checks detached continuation freshness without changing the

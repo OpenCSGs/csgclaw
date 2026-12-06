@@ -8,6 +8,7 @@ import (
 	"csgclaw/internal/channel/csgclaw/state"
 	"fmt"
 	"testing"
+	"time"
 )
 
 func testBufferedWorker() *Worker {
@@ -113,8 +114,7 @@ func TestTaskTopicSignalsItsRunningRequestAndKeepsQueuedFallback(t *testing.T) {
 	}
 }
 
-func TestVideoContinuationOnlyRunsWhileItsSourceIsCurrent(t *testing.T) {
-	w := testBufferedWorker()
+func TestVideoContinuationOnlyRunsWhileItsSourceIsCurrent(t *testing.T) {	w := testBufferedWorker()
 	w.active = make(map[agentengine.ConversationKey]map[string]activeEvent)
 	if _, accepted, err := w.acceptAndEnqueue(channel.Event{RoomID: "r", MessageID: "original", Text: "first"}); err != nil || !accepted {
 		t.Fatalf("original: accepted=%t err=%v", accepted, err)
@@ -148,3 +148,69 @@ func TestVideoContinuationOnlyRunsWhileItsSourceIsCurrent(t *testing.T) {
 		t.Fatal("stale continuation changed the latest source")
 	}
 }
+
+func TestRetryLaterRequeuesWithoutPoisoningDedupe(t *testing.T) {
+	saved := turnRetryDelays
+	turnRetryDelays = []time.Duration{time.Millisecond}
+	defer func() { turnRetryDelays = saved }()
+
+	w := testBufferedWorker()
+	w.active = make(map[agentengine.ConversationKey]map[string]activeEvent)
+	event := channel.Event{RoomID: "r", MessageID: "transient", Text: "hello"}
+	item, accepted, err := w.acceptAndEnqueue(event)
+	if err != nil || !accepted {
+		t.Fatalf("accept: accepted=%t err=%v", accepted, err)
+	}
+	// The worker loop takes the item off the channel; simulate that before the
+	// retry so the queue only holds the retried copy.
+	<-w.queue
+	w.beginProcessing(item.dedupeKey)
+	// The turn failed before doing any work: forget the dedupe entry, then retry.
+	w.finishProcessing(item.dedupeKey, false)
+	w.retryLater(item)
+
+	select {
+	case retried := <-w.queue:
+		if retried.attempt != 1 || retried.event.MessageID != "transient" {
+			t.Fatalf("retried item = attempt %d message %q", retried.attempt, retried.event.MessageID)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("admission retry was never queued")
+	}
+}
+
+func TestTerminalFailureStaysDeduped(t *testing.T) {
+	w := testBufferedWorker()
+	w.active = make(map[agentengine.ConversationKey]map[string]activeEvent)
+	event := channel.Event{RoomID: "r", MessageID: "final", Text: "hello"}
+	item, accepted, err := w.acceptAndEnqueue(event)
+	if err != nil || !accepted {
+		t.Fatalf("accept: accepted=%t err=%v", accepted, err)
+	}
+	w.beginProcessing(item.dedupeKey)
+	w.finishProcessing(item.dedupeKey, true)
+	if _, again, err := w.acceptAndEnqueue(event); err != nil || again {
+		t.Fatalf("a terminally handled message must not be re-accepted: accepted=%t err=%v", again, err)
+	}
+}
+
+func TestRetryableAdmissionFailureClassification(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"nil", nil, false},
+		{"agent unavailable", &agentengine.TurnError{Code: agentengine.ErrorAgentUnavailable}, true},
+		{"runtime unavailable", &agentengine.TurnError{Code: agentengine.ErrorRuntimeAdapterUnavailable}, true},
+		{"lifecycle mutation", &agentengine.TurnError{Code: agentengine.ErrorRuntimeFailed, Message: "agent \"x\" lifecycle change is in progress"}, true},
+		{"model failure", &agentengine.TurnError{Code: agentengine.ErrorRuntimeFailed, Message: "401 invalid api key"}, false},
+		{"plain error", fmt.Errorf("boom"), false},
+	}
+	for _, tc := range cases {
+		if got := retryableAdmissionFailure(tc.err); got != tc.want {
+			t.Fatalf("%s: retryable=%t want %t", tc.name, got, tc.want)
+		}
+	}
+}
+

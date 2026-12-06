@@ -86,6 +86,14 @@ func (f *fakeWorkers) Submit(value channel.Binding, event channel.Event) error {
 	return f.submitErr
 }
 
+func (f *fakeWorkers) SubmitTracked(value channel.Binding, event channel.Event, done func(error)) error {
+	err := f.Submit(value, event)
+	if err == nil && done != nil {
+		done(nil)
+	}
+	return err
+}
+
 func (*fakeWorkers) Close() {}
 
 type mutableParticipants struct {

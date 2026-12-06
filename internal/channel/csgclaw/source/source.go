@@ -40,6 +40,7 @@ type workerManager interface {
 	Ensure(channel.Binding) error
 	Stop(channel.BindingID)
 	Submit(channel.Binding, channel.Event) error
+	SubmitTracked(channel.Binding, channel.Event, func(error)) error
 	Close()
 }
 
@@ -312,11 +313,12 @@ func (s *Source) forward(ctx context.Context, bindingID channel.BindingID, parti
 			if !ok {
 				return
 			}
-			if s.submitWithRetry(ctx, bindingID, event) {
+			if s.submitWithRetry(ctx, bindingID, event, func(err error) {
+				s.completeDelivery(bindingID, participantID, event, err)
+			}) {
 				if event.TaskID != "" {
 					slog.Info("room task notification accepted by binding", "turn_id", execution.SourceTurnID(channel.Binding{ID: string(bindingID)}, channel.Event{MessageID: event.MessageID}), "phase", "binding_ingress", "binding_id", bindingID, "participant_id", participantID, "room_id", event.RoomID, "task_id", event.TaskID, "attempt", event.TaskAttempt, "message_id", event.MessageID)
 				}
-				s.bridge.Ack(participantID, event.MessageID)
 				continue
 			}
 			// The source or this subscription stopped while the event was still
@@ -327,7 +329,33 @@ func (s *Source) forward(ctx context.Context, bindingID channel.BindingID, parti
 	}
 }
 
-func (s *Source) submitWithRetry(ctx context.Context, bindingID channel.BindingID, event im.ParticipantEvent) bool {
+// completeDelivery releases the upstream message only when its turn reached a
+// terminal state. Acknowledging on submit (the previous behaviour) dropped
+// messages whose turn never ran: the event was gone before the runtime could
+// reject or retry it.
+func (s *Source) completeDelivery(bindingID channel.BindingID, participantID string, event im.ParticipantEvent, err error) {
+	switch {
+	case err == nil:
+		s.bridge.Ack(participantID, event.MessageID)
+	case errors.Is(err, context.Canceled):
+		// The worker stopped while the event was inflight. Keep it for the next
+		// subscription instead of counting it as handled.
+		s.bridge.Requeue(participantID, event)
+		slog.Info("built-in IM turn interrupted; event requeued",
+			"binding_id", bindingID, "participant_id", participantID,
+			"message_id", event.MessageID, "room_id", event.RoomID, "task_id", event.TaskID)
+	default:
+		// The turn ran (or was rejected for a final reason). Retrying here would
+		// re-run model work, so acknowledge and leave a trace instead.
+		s.bridge.Ack(participantID, event.MessageID)
+		slog.Warn("built-in IM turn failed; message acknowledged without retry",
+			"binding_id", bindingID, "participant_id", participantID,
+			"message_id", event.MessageID, "room_id", event.RoomID, "task_id", event.TaskID,
+			"error", diagnostics.Redact(err.Error()))
+	}
+}
+
+func (s *Source) submitWithRetry(ctx context.Context, bindingID channel.BindingID, event im.ParticipantEvent, done func(error)) bool {
 	delay := s.retryInitial
 	if delay <= 0 {
 		delay = defaultRetryInitial
@@ -342,7 +370,7 @@ func (s *Source) submitWithRetry(ctx context.Context, bindingID channel.BindingI
 		}
 		value, ok := s.currentBinding(ctx, bindingID)
 		if ok {
-			if err := s.workers.Submit(value, botEvent(value, event)); err == nil {
+			if err := s.workers.SubmitTracked(value, botEvent(value, event), done); err == nil {
 				return true
 			} else {
 				slog.Warn("submit built-in IM event failed; retrying",

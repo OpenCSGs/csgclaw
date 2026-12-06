@@ -3,6 +3,7 @@ package ingress
 import (
 	"context"
 	"csgclaw/internal/diagnostics"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -20,7 +21,21 @@ const (
 	defaultQueueSize        = 32
 	defaultSeenWindow       = 256
 	defaultConcurrentScopes = 8
+
+	// maxTurnAttempts bounds how many times one source event can be handed to
+	// the agent when the runtime rejected it before any model work started.
+	// Only admission failures are retried; a turn that actually ran and failed
+	// is never repeated, because repeating it would silently spend money.
+	maxTurnAttempts = 3
 )
+
+// turnRetryDelays is the backoff between admission retries. The last entry is
+// reused if maxTurnAttempts grows.
+var turnRetryDelays = []time.Duration{2 * time.Second, 8 * time.Second}
+
+// errWorkerStopped marks an event that was interrupted because the worker is
+// shutting down. The source requeues those instead of acknowledging them.
+var errWorkerStopped = context.Canceled
 
 // Worker is a Binding-scoped source buffer. It dedupes source events, preserves
 // source order within one Conversation, and lets independent Conversations run
@@ -55,6 +70,11 @@ type queuedEvent struct {
 	dedupeKey       string
 	conversationKey agentengine.ConversationKey
 	generation      uint64
+	attempt         int
+	// done is called exactly once when the event reaches a terminal state:
+	// handled, retried out, discarded, or interrupted. The source uses it to
+	// acknowledge the upstream message only after the turn is over.
+	done func(error)
 }
 
 func NewWorker(adapter *execution.Adapter, binding channel.Binding) (*Worker, error) {
@@ -92,14 +112,24 @@ func (w *Worker) SameBinding(binding channel.Binding) bool {
 }
 
 func (w *Worker) Submit(event channel.Event) error {
+	return w.SubmitTracked(event, nil)
+}
+
+// SubmitTracked accepts an event and reports its terminal outcome to done.
+// The callback runs after the turn finished (success or a failure that will
+// not be retried) or after the event was discarded, never before.
+func (w *Worker) SubmitTracked(event channel.Event, done func(error)) error {
 	if w == nil {
 		return fmt.Errorf("binding worker is not running")
 	}
-	item, accepted, err := w.acceptAndEnqueue(event)
+	item, accepted, err := w.acceptAndEnqueueWith(event, done)
 	if err != nil {
 		return err
 	}
 	if !accepted {
+		if done != nil {
+			done(nil)
+		}
 		return nil
 	}
 	// A reset must interrupt the current context before it can reach the
@@ -173,6 +203,7 @@ func (w *Worker) run(ctx context.Context) {
 			pending = append(pending[:index], pending[index+1:]...)
 			item.diagnostic.Finish("canceled")
 			w.discardQueued(item.dedupeKey)
+			w.finishEvent(item, nil)
 		}
 		for len(activeScopes) < defaultConcurrentScopes {
 			index := nextDispatchable(pending, activeScopes)
@@ -186,8 +217,14 @@ func (w *Worker) run(ctx context.Context) {
 			handlers.Add(1)
 			go func() {
 				defer handlers.Done()
-				w.handle(ctx, item)
-				w.finishProcessing(item.dedupeKey)
+				err := w.handle(ctx, item)
+				retry := err != nil && item.attempt+1 < maxTurnAttempts && retryableAdmissionFailure(err)
+				w.finishProcessing(item.dedupeKey, !retry)
+				if retry {
+					w.retryLater(item)
+				} else {
+					w.finishEvent(item, err)
+				}
 				completed <- item.conversationKey
 			}()
 		}
@@ -199,11 +236,13 @@ func (w *Worker) run(ctx context.Context) {
 		case <-ctx.Done():
 			for _, item := range pending {
 				item.diagnostic.Finish("interrupted")
+				w.finishEvent(item, errWorkerStopped)
 			}
 			for {
 				select {
 				case item := <-w.queue:
 					item.diagnostic.Finish("interrupted")
+					w.finishEvent(item, errWorkerStopped)
 				default:
 					return
 				}
@@ -217,10 +256,10 @@ func (w *Worker) run(ctx context.Context) {
 	}
 }
 
-func (w *Worker) handle(ctx context.Context, item queuedEvent) {
+func (w *Worker) handle(ctx context.Context, item queuedEvent) error {
 	if ctx.Err() != nil {
 		item.diagnostic.Finish("interrupted")
-		return
+		return errWorkerStopped
 	}
 	turnCtx, cancel := context.WithCancel(diagnostics.WithRecord(ctx, item.diagnostic))
 	turn := activeEvent{cancel: cancel}
@@ -230,7 +269,7 @@ func (w *Worker) handle(ctx context.Context, item queuedEvent) {
 	if !w.setActive(item, turn) {
 		item.diagnostic.Finish("canceled")
 		cancel()
-		return
+		return nil
 	}
 	defer func() {
 		cancel()
@@ -268,9 +307,23 @@ func (w *Worker) handle(ctx context.Context, item queuedEvent) {
 			"error", diagnostics.Redact(err.Error()),
 		)
 	}
+	if err != nil {
+		if ctx.Err() != nil {
+			return errWorkerStopped
+		}
+		return err
+	}
+	if outcome.Result.Error != nil {
+		return outcome.Result.Error
+	}
+	return nil
 }
 
 func (w *Worker) acceptAndEnqueue(event channel.Event) (queuedEvent, bool, error) {
+	return w.acceptAndEnqueueWith(event, nil)
+}
+
+func (w *Worker) acceptAndEnqueueWith(event channel.Event, done func(error)) (queuedEvent, bool, error) {
 	key := eventDedupKey(event)
 	if key == "" {
 		return queuedEvent{}, false, nil
@@ -316,6 +369,7 @@ func (w *Worker) acceptAndEnqueue(event channel.Event) (queuedEvent, bool, error
 		dedupeKey:       key,
 		conversationKey: conversationKey,
 		generation:      generation,
+		done:            done,
 	}
 	select {
 	case w.queue <- item:
@@ -384,11 +438,86 @@ func (w *Worker) beginProcessing(key string) {
 	w.mu.Unlock()
 }
 
-func (w *Worker) finishProcessing(key string) {
+func (w *Worker) finishProcessing(key string, remember bool) {
 	w.mu.Lock()
 	delete(w.processing, key)
-	w.seen.Add(key)
+	if remember {
+		w.seen.Add(key)
+	}
 	w.mu.Unlock()
+}
+
+// finishEvent reports the terminal outcome once, so the source can decide to
+// acknowledge or requeue the upstream message.
+func (w *Worker) finishEvent(item queuedEvent, err error) {
+	if item.done == nil {
+		return
+	}
+	item.done(err)
+}
+
+// retryLater re-queues a turn that the runtime rejected before doing any work.
+// The dedupe entry is only written when the event reaches a terminal state, so
+// the retry is not swallowed as a duplicate of itself.
+func (w *Worker) retryLater(item queuedEvent) {
+	item.attempt++
+	delay := turnRetryDelays[len(turnRetryDelays)-1]
+	if item.attempt-1 < len(turnRetryDelays) {
+		delay = turnRetryDelays[item.attempt-1]
+	}
+	slog.Warn("retrying built-in IM event after admission failure",
+		"binding_id", w.binding.StableID(),
+		"participant_id", w.binding.ParticipantID,
+		"message_id", item.event.MessageID,
+		"task_id", item.event.TaskID,
+		"attempt", item.attempt+1,
+		"delay", delay,
+	)
+	time.AfterFunc(delay, func() {
+		select {
+		case <-w.done:
+			w.finishEvent(item, errWorkerStopped)
+			return
+		default:
+		}
+		w.mu.Lock()
+		if w.stopped {
+			w.mu.Unlock()
+			w.finishEvent(item, errWorkerStopped)
+			return
+		}
+		w.queued[item.dedupeKey] = struct{}{}
+		w.mu.Unlock()
+		select {
+		case w.queue <- item:
+		default:
+			w.mu.Lock()
+			delete(w.queued, item.dedupeKey)
+			w.mu.Unlock()
+			w.finishEvent(item, fmt.Errorf("binding worker queue is full"))
+		}
+	})
+}
+
+// retryableAdmissionFailure reports failures that happened before the runtime
+// started model work. Retrying those is cheap and safe; a turn that ran and
+// failed is never repeated automatically.
+func retryableAdmissionFailure(err error) bool {
+	if err == nil {
+		return false
+	}
+	var turnErr *agentengine.TurnError
+	if errors.As(err, &turnErr) {
+		switch turnErr.Code {
+		case agentengine.ErrorAgentUnavailable, agentengine.ErrorRuntimeAdapterUnavailable:
+			return true
+		}
+		if strings.Contains(turnErr.Message, "lifecycle change is in progress") {
+			return true
+		}
+		return false
+	}
+	return strings.Contains(err.Error(), "lifecycle change is in progress")
 }
 
 func (w *Worker) setActive(item queuedEvent, turn activeEvent) bool {
