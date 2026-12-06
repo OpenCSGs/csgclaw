@@ -178,7 +178,18 @@ func (s *Source) recoverInterrupted() {
 	}
 	slog.Warn("delivery journal found interrupted messages", "count", len(entries))
 	for _, entry := range entries {
-		s.reportFailure(entry.ParticipantID, entry.Event.RoomID, "上次运行到一半时进程重启了，这条消息没有执行完，也没有产生回复。请重发一次。")
+		// The participant table may not be hydrated yet when Start runs, so
+		// prefer the recipient captured at hand-over time.
+		userID := strings.TrimSpace(entry.RecipientUserID)
+		if userID == "" {
+			userID = s.participantUserID(entry.ParticipantID)
+		}
+		if userID == "" {
+			slog.Warn("failure notice skipped: no recipient for interrupted event",
+				"participant_id", entry.ParticipantID, "message_id", entry.Event.MessageID)
+			continue
+		}
+		s.postFailure(userID, entry.Event.RoomID, entry.ParticipantID, "上次运行到一半时进程重启了，这条消息没有执行完，也没有产生回复。请重发一次。")
 	}
 }
 
@@ -356,7 +367,7 @@ func (s *Source) forward(ctx context.Context, bindingID channel.BindingID, parti
 			journal := s.journal
 			s.mu.Unlock()
 			if journal != nil {
-				journal.track(participantID, event)
+				journal.track(participantID, s.participantUserID(participantID), event)
 			}
 			if s.submitWithRetry(ctx, bindingID, event, func(err error) {
 				s.completeDelivery(bindingID, participantID, event, err)
@@ -415,15 +426,19 @@ func (s *Source) completeDelivery(bindingID channel.BindingID, participantID str
 // silent. Notices are marked as agent activity, which keeps them from waking
 // other participants.
 func (s *Source) reportFailure(participantID, roomID, detail string) {
-	s.mu.Lock()
-	poster := s.poster
-	s.mu.Unlock()
-	if poster == nil || roomID == "" || participantID == "" {
-		return
-	}
 	userID := s.participantUserID(participantID)
 	if userID == "" {
 		slog.Warn("failure notice skipped: participant has no user id", "participant_id", participantID)
+		return
+	}
+	s.postFailure(userID, roomID, participantID, detail)
+}
+
+func (s *Source) postFailure(userID, roomID, participantID, detail string) {
+	s.mu.Lock()
+	poster := s.poster
+	s.mu.Unlock()
+	if poster == nil || roomID == "" || userID == "" {
 		return
 	}
 	if err := poster(roomID, userID, "⚠️ "+detail); err != nil {
@@ -438,7 +453,15 @@ func (s *Source) participantUserID(participantID string) string {
 	participantID = strings.TrimSpace(participantID)
 	for _, item := range s.participants.List(participant.ListOptions{}) {
 		if strings.TrimSpace(item.ID) == participantID {
-			return strings.TrimSpace(item.UserID)
+			if userID := strings.TrimSpace(item.UserID); userID != "" {
+				return userID
+			}
+			// Newer records leave UserID empty and only keep the channel
+			// user ref; locally that ref is the id the IM service expects.
+			if kind := strings.TrimSpace(item.ChannelUserKind); kind == "" || kind == "local_user_id" {
+				return strings.TrimSpace(item.ChannelUserRef)
+			}
+			return ""
 		}
 	}
 	return ""

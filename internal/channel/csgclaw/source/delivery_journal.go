@@ -21,8 +21,13 @@ import (
 const maxDeliveryJournalEntries = 128
 
 type journalEntry struct {
-	ParticipantID string              `json:"participant_id"`
-	Event         im.ParticipantEvent `json:"event"`
+	ParticipantID string `json:"participant_id"`
+	// RecipientUserID is captured when the event is handed over, while the
+	// participant table is definitely loaded. Recovery runs at startup and
+	// may look the participant up before the table is hydrated; storing the
+	// id here keeps the notice from being skipped in exactly that window.
+	RecipientUserID string              `json:"recipient_user_id,omitempty"`
+	Event           im.ParticipantEvent `json:"event"`
 }
 
 type deliveryJournal struct {
@@ -57,7 +62,7 @@ func (j *deliveryJournal) load() []journalEntry {
 	return entries
 }
 
-func (j *deliveryJournal) track(participantID string, event im.ParticipantEvent) {
+func (j *deliveryJournal) track(participantID, recipientUserID string, event im.ParticipantEvent) {
 	if j == nil || j.path == "" || event.MessageID == "" {
 		return
 	}
@@ -66,7 +71,7 @@ func (j *deliveryJournal) track(participantID string, event im.ParticipantEvent)
 	if _, ok := j.events[event.MessageID]; !ok {
 		j.order = append(j.order, event.MessageID)
 	}
-	j.events[event.MessageID] = journalEntry{ParticipantID: participantID, Event: event}
+	j.events[event.MessageID] = journalEntry{ParticipantID: participantID, RecipientUserID: recipientUserID, Event: event}
 	for len(j.order) > maxDeliveryJournalEntries {
 		oldest := j.order[0]
 		j.order = j.order[1:]
@@ -100,6 +105,13 @@ func (j *deliveryJournal) flushLocked() {
 		if entry, ok := j.events[id]; ok {
 			entries = append(entries, entry)
 		}
+	}
+	if len(entries) == 0 {
+		// Nothing in flight: drop the file instead of leaving a "[]" husk.
+		if err := os.Remove(j.path); err != nil && !os.IsNotExist(err) {
+			slog.Warn("delivery journal cleanup failed", "path", j.path, "error", err)
+		}
+		return
 	}
 	data, err := json.Marshal(entries)
 	if err != nil {
