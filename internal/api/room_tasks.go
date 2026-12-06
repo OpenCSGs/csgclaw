@@ -181,10 +181,14 @@ func (h *Handler) requireRoomTasks(w http.ResponseWriter, r *http.Request) bool 
 		http.Error(w, "room task service is not configured", http.StatusServiceUnavailable)
 		return false
 	}
-	if _, ok := h.roomSchedulingContext(pathValue(r, "id")); !ok {
+	roomID := pathValue(r, "id")
+	if _, ok := h.roomSchedulingContext(roomID); !ok {
 		http.Error(w, "collaboration room or manager unavailable", http.StatusConflict)
 		return false
 	}
+	// Room tasks are not in the team bucket, so this read path is their only
+	// sweep. Anything overdue is failed before the caller sees a stale status.
+	h.roomTaskSvc.ExpireOverdue(roomID, time.Now())
 	return true
 }
 func (h *Handler) roomTasksResponse(room string) []apitypes.RoomTask {

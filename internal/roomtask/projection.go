@@ -97,17 +97,32 @@ func (s *Service) RetryDelivery(room string) (deliveryErr error) {
 		if root.ParentID != "" {
 			continue
 		}
+		// Replay continues from the last notification this room actually
+		// handed off. The dedupe set in the participant bridge is in memory,
+		// so without a durable watermark every restart re-sends the whole
+		// event history.
+		watermark := root.DeliverySeq
 		for _, e := range s.core.Events(root.ID) {
+			if e.Seq <= watermark {
+				continue
+			}
 			p, ok := s.projection(root, e, r)
 			if !ok {
+				// Examined and not deliverable: remember it so the next pass
+				// does not walk it again.
+				watermark = e.Seq
 				continue
 			}
 			count++
 			if err := s.send(p); err != nil {
+				if watermark > root.DeliverySeq {
+					s.persistDeliverySeq(root.ID, watermark)
+				}
 				failure := &DeliveryError{Projection: p, Err: err}
 				slog.Error("room task notification delivery failed", "phase", "message_projection", "room_id", p.RoomID, "task_id", p.TaskID, "message_id", p.ID, "participant_id", p.TargetID, "attempt", p.Attempt, "kind", p.Kind, "task_state_saved", true, "duration", time.Since(start), "error", diagnostics.Redact(err.Error()), "action", "retry task delivery; do not rerun work or restart Serve")
 				return failure
 			}
+			watermark = e.Seq
 			if e.Type == EventReported {
 				if err := s.core.Mutate(root.ID, func(a *taskcore.Snapshot, _ func() (string, error)) error {
 					a.Root.ReportStatus = "delivered"
@@ -117,8 +132,35 @@ func (s *Service) RetryDelivery(room string) (deliveryErr error) {
 				}
 			}
 		}
+		if watermark > root.DeliverySeq {
+			s.persistDeliverySeq(root.ID, watermark)
+		}
 	}
 	return nil
+}
+
+// persistDeliverySeq records the highest event handed to IM. A failure here is
+// logged, not fatal: the worst case is one duplicate notification, which the
+// bridge still deduplicates within the process.
+func (s *Service) persistDeliverySeq(rootID string, seq int64) {
+	if seq <= 0 {
+		return
+	}
+	if err := s.core.Mutate(rootID, func(a *taskcore.Snapshot, _ func() (string, error)) error {
+		if seq > a.Root.DeliverySeq {
+			a.Root.DeliverySeq = seq
+		}
+		return nil
+	}); err != nil {
+		slog.Warn("room task delivery watermark not saved", "phase", "message_projection", "room_id", s.roomOf(rootID), "task_id", rootID, "delivery_seq", seq, "error", diagnostics.Redact(err.Error()))
+	}
+}
+
+func (s *Service) roomOf(rootID string) string {
+	if t, ok := s.core.Get(rootID); ok {
+		return t.RoomID
+	}
+	return ""
 }
 
 // ResolveProjection derives identity from the durable ledger, never event-shaped

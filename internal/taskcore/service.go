@@ -537,6 +537,52 @@ func (s *Service) Events(rootID string) []TaskEvent {
 	return cloneEvents(s.events[strings.TrimSpace(rootID)])
 }
 
+// ExpireInput ends a task that a deadline caught.
+type ExpireInput struct {
+	TaskID  string
+	ActorID string
+	Reason  string
+}
+
+// Expire fails a live task whose deadline passed. finishTask only accepts
+// in_progress, but a queue-stalled task may still be pending or assigned, and a
+// blocked task is exactly the kind that never returns on its own.
+func (s *Service) Expire(input ExpireInput) (Task, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	rootID, task, err := s.requireTaskLocked(input.TaskID)
+	if err != nil {
+		return Task{}, err
+	}
+	if !CanExpire(task.Status) {
+		return Task{}, fmt.Errorf("%w: cannot expire task in status %s", ErrTransitionInvalid, task.Status)
+	}
+	reason := strings.TrimSpace(input.Reason)
+	if reason == "" {
+		return Task{}, fmt.Errorf("error is required")
+	}
+	eventStart := len(s.events[rootID])
+	now := s.now()
+	task.Status = StatusFailed
+	task.Error = reason
+	task.Result = ""
+	task.CompletedAt = nil
+	task.UpdatedAt = now
+	s.appendEventLocked(rootID, TaskEvent{
+		Type:      EventTaskFailed,
+		ActorID:   strings.TrimSpace(input.ActorID),
+		TaskID:    task.ID,
+		TargetID:  task.AssignedTo,
+		Summary:   reason,
+		CreatedAt: now,
+	})
+	if err := s.persistRootLocked(rootID, eventStart); err != nil {
+		return Task{}, err
+	}
+	return cloneTask(*task), nil
+}
+
 func (s *Service) finishTask(taskID, actorID, status, summary string) (Task, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

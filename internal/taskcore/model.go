@@ -71,9 +71,13 @@ type Task struct {
 	TimeoutAt        *time.Time `json:"timeout_at,omitempty"`
 	Result           string     `json:"result,omitempty"`
 	Error            string     `json:"error,omitempty"`
-	CreatedAt        time.Time  `json:"created_at"`
-	UpdatedAt        time.Time  `json:"updated_at"`
-	CompletedAt      *time.Time `json:"completed_at,omitempty"`
+	// DeliverySeq is the highest task event whose notification has been handed
+	// to IM. Without it, every replay after a restart re-sends the whole event
+	// history and only an in-memory dedupe stops the duplicates.
+	DeliverySeq int64      `json:"delivery_seq,omitempty"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
+	CompletedAt *time.Time `json:"completed_at,omitempty"`
 }
 
 type TaskEvent struct {

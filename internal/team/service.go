@@ -5,10 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"os"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -1530,66 +1528,24 @@ func (s *Service) ExpireOverdueTasks(now time.Time) int {
 	return total
 }
 
-// Two clocks, the way job schedulers separate queue time from run time
-// (Temporal's ScheduleToStart/StartToClose, Kubernetes' activeDeadlineSeconds
-// alongside liveness probes):
-//
-//   - An explicit TimeoutAt is an absolute promise and is honoured as written.
-//   - A task with no deadline gets an idle window that resets whenever the task
-//     reports progress. A long turn that is still producing updates is never cut
-//     off mid-thought, and a stalled task still cannot spin forever.
+// The deadline policy is shared with room tasks: one aggregate, one rule.
+// The aliases stay so existing tests and logs keep their names.
 const (
-	taskQueueTimeoutEnv     = "CSGCLAW_TASK_QUEUE_TIMEOUT_MINUTES"
-	taskIdleTimeoutEnv      = "CSGCLAW_TASK_IDLE_TIMEOUT_MINUTES"
-	defaultTaskQueueTimeout = 30 * time.Minute
-	defaultTaskIdleTimeout  = 90 * time.Minute
-	// Upgrading must not fail a backlog in one read. Tasks that have been
-	// untouched for a week are historical records, not running work, so the
-	// idle rule leaves them alone.
-	taskIdleHistoryWindow = 7 * 24 * time.Hour
+	taskQueueTimeoutEnv     = taskcore.TaskQueueTimeoutEnv
+	taskIdleTimeoutEnv      = taskcore.TaskIdleTimeoutEnv
+	defaultTaskQueueTimeout = taskcore.DefaultTaskQueueTimeout
+	defaultTaskIdleTimeout  = taskcore.DefaultTaskIdleTimeout
+	taskIdleHistoryWindow   = taskcore.TaskIdleHistoryWindow
 )
 
-func taskQueueTimeout() time.Duration {
-	raw := strings.TrimSpace(os.Getenv(taskQueueTimeoutEnv))
-	if raw != "" {
-		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
-			return time.Duration(n) * time.Minute
-		}
-	}
-	return defaultTaskQueueTimeout
-}
+func taskQueueTimeout() time.Duration { return taskcore.TaskQueueTimeout() }
 
-func taskIdleTimeout() time.Duration {
-	raw := strings.TrimSpace(os.Getenv(taskIdleTimeoutEnv))
-	if raw != "" {
-		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
-			return time.Duration(n) * time.Minute
-		}
-	}
-	return defaultTaskIdleTimeout
-}
+func taskIdleTimeout() time.Duration { return taskcore.TaskIdleTimeout() }
 
 // taskDeadlineReason reports whether a task is overdue, and the message that
 // explains it. Nil means "still fine".
 func taskDeadlineReason(task *TeamTask, now time.Time) (string, bool) {
-	if task.TimeoutAt != nil {
-		if now.Before(*task.TimeoutAt) {
-			return "", false
-		}
-		return fmt.Sprintf("task timed out at %s with no result", task.TimeoutAt.UTC().Format(time.RFC3339)), true
-	}
-	window := taskIdleTimeout()
-	if task.Status == TaskStatusPending || task.Status == TaskStatusAssigned {
-		window = taskQueueTimeout()
-	}
-	idle := now.Sub(task.UpdatedAt)
-	if idle > taskIdleHistoryWindow {
-		return "", false
-	}
-	if idle < window {
-		return "", false
-	}
-	return fmt.Sprintf("task idle for %s with no result (limit %s)", idle.Round(time.Second), window), true
+	return taskcore.DeadlineReason(string(task.Status), task.TimeoutAt, task.UpdatedAt, now)
 }
 
 func (s *Service) expireOverdueTasksLocked(meta TeamMeta, now time.Time) int {

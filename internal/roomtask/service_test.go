@@ -394,11 +394,17 @@ func TestDeliveryFailureRetriesWithoutRecreatingWork(t *testing.T) {
 	if err := s.RetryDelivery("room-a"); err != nil {
 		t.Fatal(err)
 	}
+	delivered := len(ids)
+	if delivered == 0 {
+		t.Fatal("retry delivered nothing")
+	}
 	if err := s.RetryDelivery("room-a"); err != nil {
 		t.Fatal(err)
 	}
-	if len(ids) != 2 || ids[0] != ids[1] || childFor(t, s, "dev").ID != dev.ID {
-		t.Fatal("retry recreated dispatch")
+	// The retry replays what was missed, then stops. Re-sending events that
+	// already landed is how a restart turned into a notification storm.
+	if len(ids) != delivered || childFor(t, s, "dev").ID != dev.ID {
+		t.Fatal("retry duplicated a delivered event or recreated dispatch")
 	}
 }
 
