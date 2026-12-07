@@ -639,6 +639,117 @@ func connectorJournalFixture(t *testing.T) (*Controller, string, string) {
 	return svc, skillsRoot, bundle
 }
 
+// A required skill that was unmanaged when the plan was built can disappear
+// before apply. An enabled connector must reject that stale plan instead of
+// skipping the missing skill and reporting success. Disable/cleanup may still
+// proceed because the skill is no longer needed.
+func TestApplyConnectorSkillsMissingUnmanagedSkill(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		enabled bool
+		wantErr bool
+	}{
+		{name: "enable", enabled: true, wantErr: true},
+		{name: "disable", enabled: false, wantErr: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, err := NewController(testModelConfig(), config.ServerConfig{}, "manager-image:test", filepath.Join(t.TempDir(), "agents.json"), WithRuntime(fakeAgentRuntime{kind: RuntimeKindCodex}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			svc.agents["agent-qa"] = Agent{ID: "agent-qa", Name: "qa", Role: RoleWorker, RuntimeKind: RuntimeKindCodex}
+			root, err := svc.agentSkillsRoot("agent-qa", RuntimeKindCodex)
+			if err != nil {
+				t.Fatal(err)
+			}
+			bundle := t.TempDir()
+			if err := os.MkdirAll(filepath.Join(bundle, "hello"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(bundle, "hello", "SKILL.md"), []byte("# hello\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			digest, err := skill.DirectoryDigest(filepath.Join(bundle, "hello"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			plan := skill.SkillPlan{
+				Bundle:  bundle,
+				Enabled: tc.enabled,
+				After:   []skill.ManagedSkill{{Name: "hello", Version: "v1", Digest: digest, Managed: false}},
+			}
+			err = svc.ApplyConnectorSkills(context.Background(), "agent-qa", plan)
+			if tc.wantErr {
+				if !errors.Is(err, skill.ErrStalePlan) {
+					t.Fatalf("ApplyConnectorSkills() error = %v, want ErrStalePlan", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("ApplyConnectorSkills() error = %v, want nil", err)
+			}
+			if _, err := os.Stat(filepath.Join(root, "hello")); !os.IsNotExist(err) {
+				t.Fatalf("disabled apply created a missing skill: %v", err)
+			}
+		})
+	}
+}
+
+// A plan built while an identical unmanaged copy existed must be rejected when
+// that copy disappears. Replanning against the live tree marks the bundle copy
+// managed, so the retry installs the required skill instead of reporting the
+// connector as connected without it.
+func TestConnectorSkillsReplansAfterMissingUnmanagedCopy(t *testing.T) {
+	svc, err := NewController(testModelConfig(), config.ServerConfig{}, "manager-image:test", filepath.Join(t.TempDir(), "agents.json"), WithRuntime(fakeAgentRuntime{kind: RuntimeKindCodex}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.agents["agent-qa"] = Agent{ID: "agent-qa", Name: "qa", Role: RoleWorker, RuntimeKind: RuntimeKindCodex}
+	root, err := svc.agentSkillsRoot("agent-qa", RuntimeKindCodex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(bundle, "hello"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bundle, "hello", "SKILL.md"), []byte("# hello\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "hello"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "hello", "SKILL.md"), []byte("# hello\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := svc.PlanConnectorSkills("agent-qa", bundle, "v1", nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.After) != 1 || plan.After[0].Managed {
+		t.Fatalf("plan = %+v, want the matching copy left unmanaged", plan)
+	}
+	if err := os.RemoveAll(filepath.Join(root, "hello")); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.ApplyConnectorSkills(context.Background(), "agent-qa", plan); !errors.Is(err, skill.ErrStalePlan) {
+		t.Fatalf("ApplyConnectorSkills() error = %v, want ErrStalePlan", err)
+	}
+	replanned, err := svc.PlanConnectorSkills("agent-qa", bundle, "v1", nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(replanned.After) != 1 || !replanned.After[0].Managed {
+		t.Fatalf("replanned = %+v, want the bundle copy managed", replanned)
+	}
+	if err := svc.ApplyConnectorSkills(context.Background(), "agent-qa", replanned); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "hello", "SKILL.md")); err != nil {
+		t.Fatalf("required skill was not installed on retry: %v", err)
+	}
+}
+
 // The plan decides ownership from the live skills tree. Built against the
 // interrupted workspace it marks the matching skill unmanaged; recovery then
 // restores the older copy and the apply loop skips it, reporting success with

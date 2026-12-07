@@ -89,6 +89,11 @@ func (s *Service) applyBinding(ctx context.Context, id string) (result error) {
 	r := copyJSON(e.record)
 	resource := copyJSON(s.entries[r.ResourceID].record)
 	s.mu.Unlock()
+	// A failure after a plan was persisted must keep that plan: it may already
+	// describe skills on disk even when this attempt failed before touching them
+	// (for example, stopping the runtime failed). Replanning from the committed
+	// binding would compare v2 on disk with v1/v3 and report a conflict. Only a
+	// stale plan is dropped so the caller replans.
 	defer func() {
 		if result == nil {
 			return
@@ -99,11 +104,7 @@ func (s *Service) applyBinding(ctx context.Context, id string) (result error) {
 			e.record.LastErrorCode = "configuration_failed"
 			e.record.LastError = "Connector configuration is incomplete; disconnect and reconnect."
 			e.record.Status = "error"
-			if e.record.CLIApply != nil {
-				// A failed apply can leave the workspace different from what the
-				// persisted plan was built against (journal recovery may have
-				// restored older copies). Drop the plan so the next attempt
-				// replans instead of retrying a stale one forever.
+			if e.record.CLIApply != nil && (errors.Is(result, skill.ErrStalePlan) || errors.Is(result, skill.ErrSkillConflict)) {
 				e.record.CLIApply.Plan = nil
 			}
 			_ = s.persistLocked(id, &e.record)
@@ -151,11 +152,21 @@ func (s *Service) applyBinding(ctx context.Context, id string) (result error) {
 	err := rt.Update(ctx, r.AgentID, r.CLIApply.Resume, func(ctx context.Context) error {
 		previous := r.Skills
 		if r.CLIApply.Plan != nil && (r.CLIApply.PlannedEnabled != configured || r.CLIApply.PlannedRevision != resource.Revision) {
-			if err := rt.ApplySkills(ctx, r.AgentID, *r.CLIApply.Plan); err != nil {
-				return err
+			// A pending enable plan is not a reason to block a later disable.
+			// Applying it would enforce the old enable intent (and fail when a
+			// required unmanaged skill has disappeared) even though the user
+			// now wants the connector off. Replan the disable from the skills
+			// that plan intended to leave behind.
+			if !configured {
+				previous = r.CLIApply.Plan.After
+				r.CLIApply.Plan = nil
+			} else {
+				if err := rt.ApplySkills(ctx, r.AgentID, *r.CLIApply.Plan); err != nil {
+					return err
+				}
+				previous = r.CLIApply.Plan.After
+				r.CLIApply.Plan = nil
 			}
-			previous = r.CLIApply.Plan.After
-			r.CLIApply.Plan = nil
 		}
 		if r.CLIApply.Plan == nil {
 			plan, err := rt.PlanSkills(r.AgentID, bundle, resource.SkillVersion, previous, configured)
@@ -276,7 +287,7 @@ func (s *Service) shareSkillOwnership(agentID, id string, plan *skill.SkillPlan,
 		for index, item := range plan.After {
 			if digest, shared := owned[item.Name]; shared {
 				if digest != item.Digest {
-					return fmt.Errorf("skill_conflict: %s is used by another connector", item.Name)
+					return fmt.Errorf("%w: %s is used by another connector", skill.ErrSkillConflict, item.Name)
 				}
 				plan.After[index].Managed = true
 			}

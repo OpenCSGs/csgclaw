@@ -32,7 +32,7 @@ func (s *Controller) PlanConnectorSkills(id, bundle, version string, previous []
 	if err != nil {
 		return skill.SkillPlan{}, err
 	}
-	plan := skill.SkillPlan{Before: previous, Bundle: bundle}
+	plan := skill.SkillPlan{Before: previous, Bundle: bundle, Enabled: enabled}
 	owned := map[string]skill.ManagedSkill{}
 	for _, item := range previous {
 		owned[item.Name] = item
@@ -76,11 +76,11 @@ func (s *Controller) PlanConnectorSkills(id, bundle, version string, previous []
 			old, known := owned[name]
 			if !known || !old.Managed {
 				if actual != digest {
-					return plan, fmt.Errorf("skill_conflict: %s", name)
+					return plan, fmt.Errorf("%w: %s", skill.ErrSkillConflict, name)
 				}
 				item.Managed = false
 			} else if actual != old.Digest && actual != digest {
-				return plan, fmt.Errorf("skill_conflict: %s", name)
+				return plan, fmt.Errorf("%w: %s", skill.ErrSkillConflict, name)
 			}
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return plan, err
@@ -113,13 +113,20 @@ func (s *Controller) ApplyConnectorSkills(ctx context.Context, id string, plan s
 			}
 			actual, err := skill.DirectoryDigest(filepath.Join(root, item.Name))
 			if errors.Is(err, os.ErrNotExist) {
+				// An enabled connector cannot run without every skill in its
+				// bundle. The plan marked this copy unmanaged because it matched
+				// at planning time; if it is gone now, replan against the live
+				// tree instead of skipping it and reporting a false success.
+				if plan.Enabled {
+					return fmt.Errorf("%w: required skill %s is missing", skill.ErrStalePlan, item.Name)
+				}
 				continue
 			}
 			if err != nil {
 				return err
 			}
 			if actual != item.Digest {
-				return fmt.Errorf("skill_conflict: %s", item.Name)
+				return fmt.Errorf("%w: %s", skill.ErrSkillConflict, item.Name)
 			}
 		}
 		if err := os.MkdirAll(root, 0755); err != nil {
@@ -171,12 +178,12 @@ func (s *Controller) ApplyConnectorSkills(ctx context.Context, id string, plan s
 				continue
 			}
 			if err == nil && (!had || !old.Managed || actual != old.Digest) {
-				return fmt.Errorf("skill_conflict: %s", name)
+				return fmt.Errorf("%w: %s", skill.ErrSkillConflict, name)
 			}
 			if _, err := os.Lstat(backup); err == nil {
 				digest, err := skill.DirectoryDigest(backup)
 				if err != nil || !had || digest != old.Digest {
-					return fmt.Errorf("skill_conflict: %s", name)
+					return fmt.Errorf("%w: %s", skill.ErrSkillConflict, name)
 				}
 			} else if !errors.Is(err, os.ErrNotExist) {
 				return err

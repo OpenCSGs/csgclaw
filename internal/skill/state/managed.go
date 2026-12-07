@@ -17,10 +17,20 @@ type ManagedSkill struct {
 	Digest  string `json:"content_digest"`
 	Managed bool   `json:"managed"`
 }
+
+// ErrStalePlan means a persisted plan no longer matches the live skills tree.
+// Callers must replan instead of retrying the same plan.
+var ErrStalePlan = errors.New("stale connector skill plan")
+
+// ErrSkillConflict means a skill path is owned by another connector or has
+// changed in a way the current plan cannot safely overwrite.
+var ErrSkillConflict = errors.New("skill_conflict")
+
 type SkillPlan struct {
-	Before []ManagedSkill `json:"before"`
-	After  []ManagedSkill `json:"after"`
-	Bundle string         `json:"bundle"`
+	Before  []ManagedSkill `json:"before"`
+	After   []ManagedSkill `json:"after"`
+	Bundle  string         `json:"bundle"`
+	Enabled bool           `json:"enabled,omitempty"`
 }
 
 func DirectoryDigest(root string) (string, error) {

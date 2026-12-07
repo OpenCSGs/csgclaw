@@ -33,12 +33,14 @@ func TestFeishuWindowsPackagesUseVerifiedDomesticMirror(t *testing.T) {
 }
 
 type cliRuntimeStub struct {
-	mu          sync.Mutex
-	running     map[string]bool
-	configured  map[string]*CLIProjection
-	fail        string
-	events      []string
-	beforeApply func(context.Context) error
+	mu           sync.Mutex
+	running      map[string]bool
+	configured   map[string]*CLIProjection
+	fail         string
+	stopErr      error
+	configureErr error
+	events       []string
+	beforeApply  func(context.Context) error
 }
 
 func (r *cliRuntimeStub) State(_ context.Context, id, kind string) (bool, error) {
@@ -49,6 +51,11 @@ func (r *cliRuntimeStub) State(_ context.Context, id, kind string) (bool, error)
 func (r *cliRuntimeStub) Update(ctx context.Context, id string, resume bool, fn func(context.Context) error) error {
 	r.mu.Lock()
 	r.events = append(r.events, "stop:"+id)
+	if r.stopErr != nil {
+		err := r.stopErr
+		r.mu.Unlock()
+		return err
+	}
 	if r.fail == "stop:"+id {
 		r.mu.Unlock()
 		return errors.New("injected stop failure")
@@ -86,6 +93,9 @@ func (r *cliRuntimeStub) Configure(_ context.Context, id, resourceID string, p *
 	}
 	if r.fail == "configure:"+id {
 		return errors.New("injected configuration failure")
+	}
+	if r.configureErr != nil {
+		return r.configureErr
 	}
 	r.configured[id] = p
 	return nil
