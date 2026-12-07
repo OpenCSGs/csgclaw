@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"testing"
 	"time"
 
 	"csgclaw/internal/config"
@@ -529,8 +530,9 @@ func guardLiveStateWrite(path string) error {
 }
 
 func runningUnderTestBinary() bool {
-	name := strings.ToLower(filepath.Base(os.Args[0]))
-	return strings.HasSuffix(name, ".test") || strings.HasSuffix(name, ".test.exe")
+	// testing.Testing reports the runtime state, not the executable name. A
+	// `go test -c -o custom-name` binary must still be treated as a test binary.
+	return testing.Testing()
 }
 
 func AIGatewayBaseURL(_ string) string {

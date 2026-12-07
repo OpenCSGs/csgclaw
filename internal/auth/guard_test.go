@@ -1,11 +1,21 @@
 package auth
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
 	"csgclaw/internal/config"
 )
+
+func TestRunningUnderTestBinaryDoesNotDependOnName(t *testing.T) {
+	original := os.Args[0]
+	os.Args[0] = "custom-auth-test.exe"
+	defer func() { os.Args[0] = original }()
+	if !runningUnderTestBinary() {
+		t.Fatal("test binary was recognized only by its executable name")
+	}
+}
 
 func TestGuardRefusesLiveStateWriteFromTestBinary(t *testing.T) {
 	if startupHome == "" {
