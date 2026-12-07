@@ -773,6 +773,7 @@ func validateAssignment(assignmentType, assignmentID string) error {
 
 func cloneTask(task Task) Task {
 	task.DependsOn = cloneStrings(task.DependsOn)
+	task.WaitingOnMessageIDs = cloneStrings(task.WaitingOnMessageIDs)
 	task.DispatchedAt = cloneTimePtr(task.DispatchedAt)
 	task.DeadlineAt = cloneTimePtr(task.DeadlineAt)
 	task.TimeoutAt = cloneTimePtr(task.TimeoutAt)

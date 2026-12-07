@@ -51,6 +51,11 @@ type Service struct {
 	// set (for example, retrying a report whose first delivery failed), but
 	// must not replay an already-delivered room.
 	pendingDelivery map[string]bool
+	// deliveryGeneration changes whenever an event is added or a delivery
+	// attempt fails. A replay clears pendingDelivery only if the generation it
+	// started with is still current; otherwise a newer failed replay would be
+	// erased by the older successful one.
+	deliveryGeneration map[string]uint64
 	// delivered remembers which projections this process already handed to the
 	// sink, so a new event does not replay the whole room history. The map is
 	// intentionally empty on restart: the first mutation then replays once,
@@ -59,7 +64,7 @@ type Service struct {
 }
 
 func NewService(core *taskcore.Service, roster func(string) (Roster, bool), send func(Projection) error) *Service {
-	return &Service{core: core, roster: roster, send: send, closingRooms: make(map[string]bool), pendingDelivery: make(map[string]bool), delivered: make(map[string]map[string]bool)}
+	return &Service{core: core, roster: roster, send: send, closingRooms: make(map[string]bool), pendingDelivery: make(map[string]bool), deliveryGeneration: make(map[string]uint64), delivered: make(map[string]map[string]bool)}
 }
 
 func (s *Service) List(roomID string) []taskcore.Task {
@@ -216,6 +221,7 @@ func (s *Service) change(room, id string, fn func(Roster, *taskcore.Snapshot, fu
 	}
 	s.mu.Lock()
 	if eventsAfter > eventsBefore {
+		s.deliveryGeneration[room]++
 		s.pendingDelivery[room] = true
 	}
 	pending := s.pendingDelivery[room]
@@ -449,7 +455,7 @@ func (s *Service) UpdateExecution(room, id, actor, status, result, reason string
 			// the previous attempt from being reviewed as the answer.
 			clearWaiting(t)
 		} else {
-			if t.Status != taskcore.StatusInProgress {
+			if t.Status != taskcore.StatusInProgress || t.ClaimedBy != actor {
 				return fmt.Errorf("claim the current dispatch before reporting")
 			}
 			switch status {
@@ -721,11 +727,17 @@ func (s *Service) workerTurnEnded(room, id, actor string, attempt int, status, r
 			if t.WaitingOnManager || len(t.WaitingOnMessageIDs) > 0 {
 				return nil
 			}
-			if t.Status != taskcore.StatusInProgress {
+			if t.Status != taskcore.StatusInProgress || t.ClaimedBy != actor {
 				status, reason, result = taskcore.StatusFailed, "worker ended the turn before claiming the task", ""
 			} else if strings.TrimSpace(result) == "" {
 				status, reason, result = taskcore.StatusFailed, "worker ended the turn without a result", ""
 			}
+		}
+		if t.Status != taskcore.StatusInProgress || t.ClaimedBy != actor {
+			// The claim check also applies to failed turns. Otherwise a failed
+			// turn before claim can retain a deliverable and Review can accept
+			// an attempt that never claimed the task.
+			result = ""
 		}
 		t.Status, t.Result, t.Error = status, result, reason
 		clearWaiting(t)

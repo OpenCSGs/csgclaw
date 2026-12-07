@@ -69,7 +69,10 @@ func (s *Service) recoverUnfinished() (map[string]bool, error) {
 		}
 		// Delivery state is not persisted per event. After a restart the first
 		// mutation in a room must still replay any undelivered projection, even
-		// if that mutation is a no-op retry of an earlier operation.
+		// if that mutation is a no-op retry of an earlier operation. Bump the
+		// generation as well so a replay already in flight cannot clear this
+		// recovered marker.
+		s.deliveryGeneration[root.RoomID]++
 		s.pendingDelivery[root.RoomID] = true
 		if Terminal(root.Status) {
 			continue

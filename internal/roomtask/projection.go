@@ -97,10 +97,18 @@ func (s *Service) deliveredFor(room string) map[string]bool {
 func (s *Service) RetryDelivery(room string) (deliveryErr error) {
 	start := time.Now()
 	count := 0
+	s.mu.Lock()
+	generation := s.deliveryGeneration[room]
+	s.mu.Unlock()
 	defer func() {
 		if deliveryErr == nil {
 			s.mu.Lock()
-			delete(s.pendingDelivery, room)
+			// A newer replay may have failed while this one was sending. Only
+			// clear the marker when this replay still owns the latest generation;
+			// otherwise the saved failure would be reported as delivered.
+			if s.deliveryGeneration[room] == generation {
+				delete(s.pendingDelivery, room)
+			}
 			s.mu.Unlock()
 		}
 		if elapsed := time.Since(start); elapsed >= time.Second {
@@ -133,6 +141,7 @@ func (s *Service) RetryDelivery(room string) (deliveryErr error) {
 			count++
 			if err := s.send(p); err != nil {
 				s.mu.Lock()
+				s.deliveryGeneration[room]++
 				s.pendingDelivery[room] = true
 				s.mu.Unlock()
 				failure := &DeliveryError{Projection: p, Err: err}
@@ -149,6 +158,11 @@ func (s *Service) RetryDelivery(room string) (deliveryErr error) {
 				}); err != nil {
 					s.mu.Lock()
 					delete(delivered, p.ID)
+					// Marking the report delivered failed after the notification
+					// was sent. Treat it as a failed delivery generation too, so an
+					// older replay cannot clear the retry marker.
+					s.deliveryGeneration[room]++
+					s.pendingDelivery[room] = true
 					s.mu.Unlock()
 					return err
 				}

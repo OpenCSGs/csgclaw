@@ -2,7 +2,9 @@ package roomtask
 
 import (
 	"errors"
+	"os"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"csgclaw/internal/taskcore"
@@ -725,6 +727,241 @@ func TestFailedTurnKeepsDeliverableForReview(t *testing.T) {
 	done, _ := s.Get("room-a", dev.ID)
 	if done.Status != taskcore.StatusCompleted {
 		t.Fatalf("accepted failed turn = %+v, want completed", done)
+	}
+}
+
+func TestUpdateExecutionRejectsUnclaimedFailureReport(t *testing.T) {
+	s, core, _, _ := fixture(t)
+	root := rootTask(t, s)
+	if err := s.Plan("room-a", root.ID, "Build page", []PlanItem{{IDRef: "dev", Title: "Build page", AssignedTo: "dev"}}, true); err != nil {
+		t.Fatal(err)
+	}
+	dev := childFor(t, s, "dev")
+	if err := s.Dispatch("room-a", dev.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := core.Mutate(root.ID, func(a *taskcore.Snapshot, _ func() (string, error)) error {
+		for i := range a.Children {
+			if a.Children[i].ID == dev.ID {
+				a.Children[i].Status = taskcore.StatusInProgress
+				a.Children[i].ClaimedBy = ""
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpdateExecution("room-a", dev.ID, "dev", taskcore.StatusFailed, "page.html", "delivery failed", 1); err == nil {
+		t.Fatal("unclaimed failure report was accepted")
+	}
+	got, _ := s.Get("room-a", dev.ID)
+	if got.Status != taskcore.StatusInProgress || got.Result != "" {
+		t.Fatalf("rejected failure report mutated task: %+v", got)
+	}
+}
+
+func TestUnclaimedFailedTurnDoesNotRetainDeliverable(t *testing.T) {
+	s, _, _, _ := fixture(t)
+	root := rootTask(t, s)
+	if err := s.Plan("room-a", root.ID, "Build page", []PlanItem{{IDRef: "dev", Title: "Build page", AssignedTo: "dev"}}, true); err != nil {
+		t.Fatal(err)
+	}
+	dev := childFor(t, s, "dev")
+	if err := s.Dispatch("room-a", dev.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	// Do not claim the attempt. A failed turn that never claimed the task must
+	// not retain a deliverable that Review could accept.
+	if err := s.WorkerFailed("room-a", dev.ID, "dev", 1, "page.html", "delivery failed"); err != nil {
+		t.Fatal(err)
+	}
+	failed, _ := s.Get("room-a", dev.ID)
+	if failed.Status != taskcore.StatusFailed || failed.Result != "" {
+		t.Fatalf("unclaimed failed turn kept a deliverable: %+v", failed)
+	}
+	if err := s.Review("room-a", dev.ID, 1, true, "accepted"); err == nil {
+		t.Fatal("unclaimed failed turn was reviewable")
+	}
+}
+
+func TestInProgressWithoutClaimDoesNotRetainDeliverable(t *testing.T) {
+	s, core, _, _ := fixture(t)
+	root := rootTask(t, s)
+	if err := s.Plan("room-a", root.ID, "Build page", []PlanItem{{IDRef: "dev", Title: "Build page", AssignedTo: "dev"}}, true); err != nil {
+		t.Fatal(err)
+	}
+	dev := childFor(t, s, "dev")
+	if err := s.Dispatch("room-a", dev.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := core.Mutate(root.ID, func(a *taskcore.Snapshot, _ func() (string, error)) error {
+		for i := range a.Children {
+			if a.Children[i].ID == dev.ID {
+				a.Children[i].Status = taskcore.StatusInProgress
+				a.Children[i].ClaimedBy = ""
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WorkerFailed("room-a", dev.ID, "dev", 1, "page.html", "delivery failed"); err != nil {
+		t.Fatal(err)
+	}
+	failed, _ := s.Get("room-a", dev.ID)
+	if failed.Status != taskcore.StatusFailed || failed.Result != "" {
+		t.Fatalf("in-progress task without a claim kept a deliverable: %+v", failed)
+	}
+}
+
+func TestClaimedByAnotherActorDoesNotRetainDeliverable(t *testing.T) {
+	s, core, _, _ := fixture(t)
+	root := rootTask(t, s)
+	if err := s.Plan("room-a", root.ID, "Build page", []PlanItem{{IDRef: "dev", Title: "Build page", AssignedTo: "dev"}}, true); err != nil {
+		t.Fatal(err)
+	}
+	dev := childFor(t, s, "dev")
+	if err := s.Dispatch("room-a", dev.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := core.Mutate(root.ID, func(a *taskcore.Snapshot, _ func() (string, error)) error {
+		for i := range a.Children {
+			if a.Children[i].ID == dev.ID {
+				a.Children[i].Status = taskcore.StatusInProgress
+				a.Children[i].ClaimedBy = "other"
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WorkerFailed("room-a", dev.ID, "dev", 1, "page.html", "delivery failed"); err != nil {
+		t.Fatal(err)
+	}
+	failed, _ := s.Get("room-a", dev.ID)
+	if failed.Status != taskcore.StatusFailed || failed.Result != "" {
+		t.Fatalf("task claimed by another actor kept a deliverable: %+v", failed)
+	}
+}
+
+func TestReportDeliveredMutationFailureKeepsPendingGeneration(t *testing.T) {
+	store, err := taskcore.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	core := taskcore.NewService(taskcore.WithStore(store))
+	r := &Roster{RoomID: "room-a", ManagerID: "manager", WorkerIDs: []string{"dev"}}
+	s := NewService(core, func(room string) (Roster, bool) { return *r, room == r.RoomID }, nil)
+	root := rootTask(t, s)
+	if err := s.Plan("room-a", root.ID, "Build page", []PlanItem{{IDRef: "dev", Title: "Build page", AssignedTo: "dev"}}, false); err != nil {
+		t.Fatal(err)
+	}
+	dev := childFor(t, s, "dev")
+	if err := s.Dispatch("room-a", dev.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpdateExecution("room-a", dev.ID, "dev", taskcore.StatusInProgress, "", "", 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WorkerSucceeded("room-a", dev.ID, "dev", 1, "page.html"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Review("room-a", dev.ID, 1, true, "accepted"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Report("room-a", root.ID, "succeeded", "done"); err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	before := s.deliveryGeneration["room-a"]
+	s.mu.Unlock()
+	if err := os.Rename(store.Root(), store.Root()+"-moved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(store.Root(), []byte("not a directory"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s.send = func(Projection) error { return nil }
+	if err := s.RetryDelivery("room-a"); err == nil {
+		t.Fatal("report status mutation should fail with the store unavailable")
+	}
+	s.mu.Lock()
+	after := s.deliveryGeneration["room-a"]
+	pending := s.pendingDelivery["room-a"]
+	s.mu.Unlock()
+	if after != before+1 {
+		t.Fatalf("delivery generation = %d, want %d after report mutation failure", after, before+1)
+	}
+	if !pending {
+		t.Fatal("report mutation failure cleared pending delivery")
+	}
+}
+
+func TestOlderReplayDoesNotClearNewerDeliveryFailure(t *testing.T) {
+	s, _, _, _ := fixture(t)
+	s.send = nil
+	root := rootTask(t, s)
+	if err := s.Plan("room-a", root.ID, "Build page", []PlanItem{{IDRef: "dev", Title: "Build page", AssignedTo: "dev"}}, true); err != nil {
+		t.Fatal(err)
+	}
+	dev := childFor(t, s, "dev")
+	// Plan ran with a nil sink, so the plan projection is still undelivered.
+	var plannedCalls atomic.Int32
+	firstEntered := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	s.send = func(p Projection) error {
+		switch p.Kind {
+		case "task_planned":
+			if plannedCalls.Add(1) == 1 {
+				close(firstEntered)
+				<-releaseFirst
+			}
+			return nil
+		case "task_assigned":
+			return errors.New("newer replay failed")
+		default:
+			return nil
+		}
+	}
+	olderDone := make(chan error, 1)
+	go func() { olderDone <- s.RetryDelivery("room-a") }()
+	<-firstEntered
+	// The older replay holds only the plan event. This dispatch appends a new
+	// event and its replay fails while the older replay is still sending.
+	if err := s.Dispatch("room-a", dev.ID, ""); err == nil {
+		t.Fatal("newer replay should report its delivery failure")
+	}
+	close(releaseFirst)
+	if err := <-olderDone; err != nil {
+		t.Fatalf("older replay error = %v", err)
+	}
+	s.mu.Lock()
+	pending := s.pendingDelivery["room-a"]
+	s.mu.Unlock()
+	if !pending {
+		t.Fatal("older replay cleared a newer delivery failure")
+	}
+	// A repeated retry must still deliver the failed dispatch projection.
+	delivered := make(chan Projection, 1)
+	s.send = func(p Projection) error {
+		if p.Kind == "task_assigned" {
+			delivered <- p
+		}
+		return nil
+	}
+	if err := s.RetryDelivery("room-a"); err != nil {
+		t.Fatalf("retry after newer failure = %v", err)
+	}
+	select {
+	case <-delivered:
+	default:
+		t.Fatal("retry did not redeliver the failed dispatch projection")
+	}
+	s.mu.Lock()
+	pending = s.pendingDelivery["room-a"]
+	s.mu.Unlock()
+	if pending {
+		t.Fatal("retry delivered the failed projection but left pendingDelivery set")
 	}
 }
 

@@ -409,3 +409,26 @@ func TestServiceRejectsInvalidTransitions(t *testing.T) {
 		t.Fatalf("Complete() error = %v, want ErrTransitionInvalid", err)
 	}
 }
+
+func TestCloneTaskCopiesWaitingOnMessageIDs(t *testing.T) {
+	original := Task{WaitingOnMessageIDs: []string{"first", "second"}}
+	cloned := cloneTask(original)
+	if len(cloned.WaitingOnMessageIDs) != 2 {
+		t.Fatalf("clone lost waiting ids: %+v", cloned.WaitingOnMessageIDs)
+	}
+	cloned.WaitingOnMessageIDs[0] = "changed"
+	if original.WaitingOnMessageIDs[0] != "first" {
+		t.Fatalf("clone shares the waiting id backing array: %+v", original.WaitingOnMessageIDs)
+	}
+}
+
+func TestCloneTaskSnapshotSurvivesDeletingFirstWaitingID(t *testing.T) {
+	original := Task{WaitingOnMessageIDs: []string{"first", "second"}}
+	snapshot := cloneTask(original)
+	mutable := cloneTask(original)
+	copy(mutable.WaitingOnMessageIDs, mutable.WaitingOnMessageIDs[1:])
+	mutable.WaitingOnMessageIDs = mutable.WaitingOnMessageIDs[:1]
+	if len(snapshot.WaitingOnMessageIDs) != 2 || snapshot.WaitingOnMessageIDs[0] != "first" || snapshot.WaitingOnMessageIDs[1] != "second" {
+		t.Fatalf("deleting from the mutable copy changed the snapshot: %+v", snapshot.WaitingOnMessageIDs)
+	}
+}
