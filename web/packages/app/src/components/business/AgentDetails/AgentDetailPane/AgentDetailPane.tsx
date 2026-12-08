@@ -54,7 +54,7 @@ import {
 } from "@/components/business/ResourceListCard";
 import { AgentResourcePicker } from "../AgentResourcePicker";
 import { AgentResourceDetails } from "../AgentResourceDetails";
-import type { AgentResourceKind, AgentSkillInstallOptions } from "@/api/agents";
+import type { AgentResourceKind, AgentSkillInstallOptions, AgentSkillSummary } from "@/api/agents";
 import { errorMessage } from "@/api/client";
 import {
   fetchAgentInstructionsDocument,
@@ -116,7 +116,6 @@ import type { IMConversation, TranslateFn } from "@/models/conversations";
 import type { LocaleCode } from "@/models/conversations";
 import { mcpServerDisplayName } from "@/models/mcp";
 import type { MCPServer } from "@/models/mcp";
-import type { SlashSkillOption } from "@/models/slashCommands";
 import { skillMetadataLabel } from "@/models/skillLibrary";
 import { AgentAvatarContent, AgentAvatarPicker } from "@/components/business/AgentAvatar";
 import { renderMarkdown } from "@/components/business/MessageContent/markdown";
@@ -267,14 +266,14 @@ export type AgentDetailPaneProps = {
   knowledgeListError?: string;
   mcpListError?: string;
   onRefreshSkills?: () => void | Promise<unknown>;
-  skills?: SlashSkillOption[];
+  skills?: AgentSkillSummary[];
   skillsError?: string;
   skillsLoading?: boolean;
   t: TranslateFn;
   workspaceSupported?: boolean;
   directoryPickerAvailable?: boolean;
   onAddSkills?: (skillNames: string[], options?: AgentSkillInstallOptions) => Promise<boolean> | boolean;
-  onDeleteSkill?: (skill: SlashSkillOption | string) => Promise<boolean> | boolean;
+  onDeleteSkill?: (skill: AgentSkillSummary | string) => Promise<boolean> | boolean;
   onInstallMCPServers?: (serverNames: string[]) => Promise<boolean> | boolean;
   onUpdateMCPServer?: (server: MCPServer | string) => Promise<boolean> | boolean;
   onDeleteMCPServer?: (server: MCPServer | string) => Promise<boolean> | boolean;
@@ -428,7 +427,7 @@ export const AgentDetailPane = forwardRef<AgentDetailPaneHandle, AgentDetailPane
   );
   const [addSkillsDialogOpen, setAddSkillsDialogOpen] = useState(false);
   const [deleteSkillDialogOpen, setDeleteSkillDialogOpen] = useState(false);
-  const [skillPendingDelete, setSkillPendingDelete] = useState<SlashSkillOption | null>(null);
+  const [skillPendingDelete, setSkillPendingDelete] = useState<AgentSkillSummary | null>(null);
   const [addMCPDialogOpen, setAddMCPDialogOpen] = useState(false);
   const [deleteMCPDialogOpen, setDeleteMCPDialogOpen] = useState(false);
   const [addKnowledgeDialogOpen, setAddKnowledgeDialogOpen] = useState(false);
@@ -2598,14 +2597,14 @@ function AgentInstructionsPanel({ draft, t, updateDraft }: AgentInstructionsPane
 type AgentSkillsPanelProps = {
   toggleBusyName: string;
   continuation?: ResourceContinuation;
-  onOpenDetail: (item: SlashSkillOption) => void;
-  onToggle?: (item: SlashSkillOption) => Promise<void>;
+  onOpenDetail: (item: AgentSkillSummary) => void;
+  onToggle?: (item: AgentSkillSummary) => Promise<void>;
   mutationBusy: boolean;
   onOpenAddSkills: () => void;
   skillAddBusy: boolean;
   skillAddError: string;
   skillDeleteError: string;
-  skills: readonly SlashSkillOption[];
+  skills: readonly AgentSkillSummary[];
   skillsError: string;
   skillsLoading: boolean;
   t: TranslateFn;
@@ -2705,7 +2704,7 @@ function AgentSkillsPanel({
             <ResourceListCard
               key={skill.id ?? skill.name}
               title={skill.id ?? skill.name}
-              description={skill.description}
+              description={skill.error ? "-" : skill.description}
               titleMetadata={skillMetadataLabel(skill, t)}
               icon={<AgentSkillFeaturedIcon />}
               onOpen={() => onOpenDetail(skill)}
