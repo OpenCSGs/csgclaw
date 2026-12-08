@@ -174,19 +174,69 @@ export const workspaceQueryKeys = {
 // source back to its own array key. Keeping this in one place prevents writers from
 // targeting a merged key that no longer holds data, and keeps every entry under the
 // shared hub-templates prefix an array so prefix-matched updates stay type-safe.
+type HubTemplatesCacheWriteOptions = {
+  // A mutation that only changes one row must not make the whole list look freshly
+  // fetched. Full refreshes opt out and get a new timestamp.
+  preserveUpdatedAt?: boolean;
+  // A partial result (for example "the template I just published") must never seed
+  // a list that has not loaded yet, otherwise the first load is skipped as fresh.
+  createMissing?: boolean;
+};
+
+function writeHubTemplateList(
+  queryClient: QueryClient,
+  key: readonly unknown[],
+  items: HubTemplate[],
+  options: HubTemplatesCacheWriteOptions,
+): void {
+  const state = queryClient.getQueryState<HubTemplate[]>(key);
+  if (state?.data === undefined && options.createMissing !== true) return;
+  const updatedAt = options.preserveUpdatedAt !== false && state?.data !== undefined ? state.dataUpdatedAt : undefined;
+  queryClient.setQueryData<HubTemplate[]>(key, items, updatedAt ? { updatedAt } : undefined);
+}
+
+// Use for an optimistic row update/removal on any already-loaded list cache. It
+// deliberately does nothing when the cache is absent: the subsequent mount must do
+// its normal full fetch instead of trusting a partial result.
+export function updateLoadedHubTemplateList(
+  queryClient: QueryClient,
+  key: readonly unknown[],
+  updater: (current: HubTemplate[]) => HubTemplate[],
+): void {
+  const state = queryClient.getQueryState<HubTemplate[]>(key);
+  if (state?.data === undefined) return;
+  const updatedAt = state.dataUpdatedAt;
+  queryClient.setQueryData<HubTemplate[]>(
+    key,
+    (current) => updater(current ?? []),
+    updatedAt ? { updatedAt } : undefined,
+  );
+}
+
 export function updateHubTemplatesCache(
   queryClient: QueryClient,
   updater: (current: HubTemplate[] | undefined) => HubTemplate[] | undefined,
+  options: HubTemplatesCacheWriteOptions = {},
 ): void {
   const localKey = workspaceQueryKeys.hubTemplatesLocal();
   const remoteDefaultKey = workspaceQueryKeys.hubTemplatesRemote(false);
-  const local = queryClient.getQueryData<HubTemplate[]>(localKey) ?? [];
-  const remote = queryClient.getQueryData<HubTemplate[]>(remoteDefaultKey) ?? [];
-  const current = local.length > 0 || remote.length > 0 ? [...local, ...remote] : undefined;
+  const local = queryClient.getQueryData<HubTemplate[]>(localKey);
+  const remote = queryClient.getQueryData<HubTemplate[]>(remoteDefaultKey);
+  const current = local !== undefined || remote !== undefined ? [...(local ?? []), ...(remote ?? [])] : undefined;
   const next = updater(current);
   if (next === undefined) return;
-  queryClient.setQueryData(localKey, next.filter((item) => item.source?.kind !== "remote"));
-  queryClient.setQueryData(remoteDefaultKey, next.filter((item) => item.source?.kind === "remote"));
+  writeHubTemplateList(
+    queryClient,
+    localKey,
+    next.filter((item) => item.source?.kind !== "remote"),
+    options,
+  );
+  writeHubTemplateList(
+    queryClient,
+    remoteDefaultKey,
+    next.filter((item) => item.source?.kind === "remote"),
+    options,
+  );
   void queryClient.invalidateQueries({ queryKey: workspaceQueryKeys.hubTemplatesRemote(true) });
 }
 

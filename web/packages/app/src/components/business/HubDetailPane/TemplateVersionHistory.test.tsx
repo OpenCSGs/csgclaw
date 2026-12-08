@@ -124,6 +124,8 @@ describe("TemplateVersionHistory", () => {
     expect(client.getQueryData(workspaceQueryKeys.hubTemplatesLocal())).toEqual([
       expect.objectContaining({ version_count: 1 }),
     ]);
+    // Updating a loaded list must not materialise the other source variants.
+    expect(client.getQueryState(workspaceQueryKeys.hubTemplatesRemote())).toBeUndefined();
   });
   it("previews and activates the selected history without creating a revision", async () => {
     const user = userEvent.setup();

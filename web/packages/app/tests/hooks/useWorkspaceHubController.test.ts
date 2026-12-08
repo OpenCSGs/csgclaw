@@ -474,7 +474,51 @@ it.each(
   expect([
     ...(queryClient.getQueryData<HubTemplate[]>(workspaceQueryKeys.hubTemplatesLocal()) ?? []),
     ...(queryClient.getQueryData<HubTemplate[]>(workspaceQueryKeys.hubTemplatesRemote()) ?? []),
-  ]).toEqual([local, status === "missing" || status === "refresh-failed" ? published : refreshed]);
+  ]).toEqual(status === "refresh-failed" ? [local] : [local, status === "missing" ? published : refreshed]);
+  // Publishing must not materialise a list that never loaded: a partial cache
+  // would look fresh and hide the rest of the community templates on first open.
+  expect(queryClient.getQueryState(workspaceQueryKeys.hubTemplatesRemote(true))).toBeUndefined();
+  queryClient.clear();
+});
+
+it("updates a loaded community list without creating missing variants or resetting its fetch time", async () => {
+  const queryClient = new QueryClient();
+  const local: HubTemplate = { id: "local.first", name: "first", source: { kind: "local" } };
+  const existing: HubTemplate = { id: "alice/existing", name: "existing", source: { kind: "remote" } };
+  const published: HubTemplate = { id: "alice/first", name: "first", source: { kind: "remote" } };
+  vi.mocked(useWorkspaceHubSelection).mockReturnValue({
+    detailPaneProps: { error: "" },
+    error: "",
+    selectedHubResourceType: "template",
+    selectedHubTemplateId: local.id,
+    skills: [],
+  } as unknown as ReturnType<typeof useWorkspaceHubSelection>);
+  const officialKey = workspaceQueryKeys.hubTemplatesRemote(true);
+  queryClient.setQueryData(officialKey, [existing], { updatedAt: 123 });
+  const wrapper = ({ children }: { children: ReactNode }) =>
+    createElement(QueryClientProvider, { client: queryClient }, children);
+  const { result } = renderHook(
+    () =>
+      useWorkspaceHubController({
+        activePane: { type: "hub", resourceType: "template", id: "local.first" },
+        hubLoaded: true,
+        hubTemplates: [local],
+        hubTemplatesQuery: {} as UseQueryResult<HubTemplate[]>,
+        openCSGAuthGuard: openCSGAuthGuardStub(),
+        refreshWorkspaceHubTemplates: async () => [],
+        t: (key) => key,
+      }),
+    { wrapper },
+  );
+
+  await act(async () => {
+    await result.current.refreshHubTemplates(published);
+  });
+
+  expect(queryClient.getQueryData(officialKey)).toEqual([existing, published]);
+  expect(queryClient.getQueryState(officialKey)?.dataUpdatedAt).toBe(123);
+  expect(queryClient.getQueryState(workspaceQueryKeys.hubTemplatesRemote())).toBeUndefined();
+  expect(queryClient.getQueryState(workspaceQueryKeys.hubTemplatesLocal())).toBeUndefined();
   queryClient.clear();
 });
 
