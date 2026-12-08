@@ -356,9 +356,8 @@ func (s *Service) updateResource(ctx context.Context, id string, in UpdateReques
 		}
 		e.record.LastError, e.record.LastErrorCode, e.record.LastErrorHTTPStatus = "", "", 0
 		e.record.Status = "needs_configuration"
-		if in.BackgroundToolDiscovery && next.AppID == "gitlab" && next.Config.Transport == "http" && e.record.active() && !e.record.Disconnected && e.record.ConnectRequested {
-			e.record.Status = "connecting"
-			s.startRecoveryLocked(e)
+		if in.BackgroundToolDiscovery && next.AppID == "gitlab" {
+			s.scheduleRecoveryLocked(e, true)
 		}
 		if e.record.Disconnected {
 			e.record.Status = "disconnected"

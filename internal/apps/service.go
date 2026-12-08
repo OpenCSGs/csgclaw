@@ -945,10 +945,7 @@ func (s *Service) refreshConnector(ctx context.Context, connectorID string, prob
 		if e.record.Config.AuthMode == "connector" && strings.EqualFold(strings.TrimSpace(e.record.Config.ConnectorID), strings.TrimSpace(connectorID)) &&
 			e.record.Enabled && !e.record.Disconnected && e.record.ConnectRequested {
 			if background {
-				if e.record.AgentID != "" && e.record.active() {
-					e.record.Status = "connecting"
-					s.startRecoveryLocked(e)
-				}
+				s.scheduleRecoveryLocked(e, true)
 			} else {
 				targets = append(targets, target{agentID: e.record.AgentID, id: id})
 			}
