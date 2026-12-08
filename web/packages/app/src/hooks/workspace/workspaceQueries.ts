@@ -304,10 +304,11 @@ export function useWorkspaceHubTemplatesQuery(
   const queryClient = useQueryClient();
   const refreshWhenVisible = options.enabled !== false && options.refreshWhenVisible === true;
   const refreshInFlightRef = useRef(false);
-  const lastRemoteFetchedAtRef = useRef(0);
   const queryKey = options.officialAndOwned
     ? [...workspaceQueryKeys.hubTemplates(), "official-and-owned"]
     : workspaceQueryKeys.hubTemplates();
+  const initialQueryState = queryClient.getQueryState(queryKey);
+  const lastRemoteFetchedAtRef = useRef(initialQueryState?.status === "success" ? initialQueryState.dataUpdatedAt : 0);
   const queryKeyRef = useRef(queryKey);
   queryKeyRef.current = queryKey;
   const query = useQuery<HubTemplate[]>({
@@ -320,7 +321,14 @@ export function useWorkspaceHubTemplatesQuery(
         ...items,
         ...(current || []).filter((item) => item.source?.kind === "remote"),
       ]);
-      const payload = await fetchHubTemplates("remote", options.officialAndOwned === true);
+      let payload: HubTemplate[];
+      try {
+        payload = await fetchHubTemplates("remote", options.officialAndOwned === true);
+      } catch (error) {
+        // Do not keep a previous success timestamp after a failed community read.
+        lastRemoteFetchedAtRef.current = 0;
+        throw error;
+      }
       // The local setQueryData above also bumps dataUpdatedAt. Keep a separate
       // timestamp so a failed community read cannot make the list look fresh.
       lastRemoteFetchedAtRef.current = Date.now();
