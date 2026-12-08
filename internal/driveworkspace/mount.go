@@ -18,6 +18,7 @@ import (
 
 	"csgclaw/internal/config"
 	"csgclaw/internal/processgroup"
+	"csgclaw/internal/winfsp"
 )
 
 var ErrMountParent = errors.New("cannot prepare the parent directory of the Drive mount point")
@@ -96,9 +97,30 @@ type mount struct {
 }
 
 func (m *Manager) Ensure(ctx context.Context, id string, options map[string]any) error {
+	return m.EnsureWithTimeout(ctx, id, options, 0)
+}
+
+// EnsureWithTimeout excludes interactive driver installation from the mount timeout.
+func (m *Manager) EnsureWithTimeout(ctx context.Context, id string, options map[string]any, mountTimeout time.Duration) error {
 	selection, err := Parse(options)
 	if err != nil {
 		return err
+	}
+	if runtime.GOOS == "windows" && selection.User != "" {
+		if _, err := selection.session(); err != nil {
+			return err
+		}
+		if _, err := executable(); err != nil {
+			return err
+		}
+		if err := winfsp.Ensure(ctx); err != nil {
+			return err
+		}
+	}
+	if mountTimeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, mountTimeout)
+		defer cancel()
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -109,6 +131,7 @@ func (m *Manager) Ensure(ctx context.Context, id string, options map[string]any)
 	if err != nil {
 		return err
 	}
+
 	selection.identity = loginIdentity{session.Account.BaseURL, session.Account.UserUUID}
 	selection.Point, err = m.prepareMountParent(selection.Point)
 	if err != nil {
@@ -361,7 +384,7 @@ func start(ctx context.Context, s Selection, a account) (*mount, error) {
 		}
 		switch runtime.GOOS {
 		case "windows":
-			return nil, fmt.Errorf("mount Drive with WinFsp (install WinFsp and select a new directory): %w", err)
+			return nil, fmt.Errorf("mount Drive with WinFsp: %w", err)
 		case "linux":
 			return nil, fmt.Errorf("mount Drive with FUSE 3 (check fusermount3 and /dev/fuse): %w", err)
 		default:

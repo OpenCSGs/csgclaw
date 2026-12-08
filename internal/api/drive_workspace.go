@@ -140,10 +140,12 @@ func (h *Handler) handleDriveResourceSave(w http.ResponseWriter, r *http.Request
 		writeAgentOperationError(w, err, http.StatusUnauthorized)
 		return
 	}
-	manager := driveworkspace.Manager{}
-	if err := manager.PrepareParent(r.Context(), input.Resource.Options()); err != nil {
-		writeAgentOperationError(w, err, http.StatusBadRequest)
-		return
+	if input.Resource.Point != "" {
+		manager := driveworkspace.Manager{}
+		if err := manager.PrepareParent(r.Context(), input.Resource.Options()); err != nil {
+			writeAgentOperationError(w, err, http.StatusBadRequest)
+			return
+		}
 	}
 	saved, err := driveworkspace.SaveResource(path, input.ID, input.Resource, false)
 	if err != nil {

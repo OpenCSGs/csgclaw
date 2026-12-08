@@ -8,8 +8,12 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"time"
+
+	"csgclaw/internal/winfsp"
 )
 
 const version = "v1.76.0"
@@ -58,6 +62,15 @@ func install(goos, arch, dir string) error {
 	if err := download(archive, "https://downloads.rclone.org/"+version+"/"+name+".zip", want); err != nil {
 		return err
 	}
+	if goos == "windows" {
+		installer := filepath.Join(work, winfsp.InstallerName)
+		if err := download(installer, winfsp.InstallerURL, winfsp.InstallerSHA256); err != nil {
+			return fmt.Errorf("fetch WinFsp installer: %w", err)
+		}
+		if err := os.Rename(installer, filepath.Join(dir, winfsp.InstallerName)); err != nil {
+			return err
+		}
+	}
 	zr, err := zip.OpenReader(archive)
 	if err != nil {
 		return err
@@ -89,24 +102,29 @@ func install(goos, arch, dir string) error {
 			return err
 		}
 	}
+	if goos == "windows" && runtime.GOOS == "windows" && runtime.GOARCH == arch {
+		exe, err := filepath.Abs(filepath.Join(dir, binary))
+		if err != nil {
+			return err
+		}
+		if err := exec.Command(exe, "version").Run(); err != nil {
+			return fmt.Errorf("verify bundled rclone.exe: %w", err)
+		}
+	}
 	return nil
 }
 func download(file, address, want string) error {
-	client := http.Client{Timeout: 4 * time.Minute}
-	res, err := client.Get(address)
+	src, err := openArtifact(address)
 	if err != nil {
 		return err
 	}
-	defer res.Body.Close()
-	if res.StatusCode != 200 {
-		return fmt.Errorf("download rclone: HTTP %d", res.StatusCode)
-	}
+	defer src.Close()
 	f, err := os.Create(file)
 	if err != nil {
 		return err
 	}
 	digest := sha256.New()
-	_, err = io.Copy(io.MultiWriter(f, digest), res.Body)
+	_, err = io.Copy(io.MultiWriter(f, digest), src)
 	closeErr := f.Close()
 	if err != nil {
 		return err
@@ -115,7 +133,24 @@ func download(file, address, want string) error {
 		return closeErr
 	}
 	if fmt.Sprintf("%x", digest.Sum(nil)) != want {
-		return fmt.Errorf("rclone archive checksum mismatch")
+		return fmt.Errorf("checksum mismatch for %s", address)
 	}
 	return nil
+}
+
+// Builders can use a local mirror of the pinned archives, including for offline releases.
+func openArtifact(address string) (io.ReadCloser, error) {
+	if dir := os.Getenv("CSGCLAW_DRIVE_DOWNLOAD_DIR"); dir != "" {
+		return os.Open(filepath.Join(dir, filepath.Base(address)))
+	}
+	client := http.Client{Timeout: 4 * time.Minute}
+	res, err := client.Get(address)
+	if err != nil {
+		return nil, err
+	}
+	if res.StatusCode != http.StatusOK {
+		res.Body.Close()
+		return nil, fmt.Errorf("download %s: HTTP %d", address, res.StatusCode)
+	}
+	return res.Body, nil
 }

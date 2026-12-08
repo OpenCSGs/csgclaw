@@ -10,23 +10,20 @@ import {
 } from "@/api/driveWorkspace";
 import type { LocaleCode } from "@/models/conversations";
 import { createTranslator, localizeAPIError } from "@/shared/i18n";
-import { pickLocalDirectoryPath } from "@/components/business/ProfileControls/runtimeOptionDirectoryPicker";
 import styles from "../SettingsPage.module.css";
 
 type Props = {
   value: DriveWorkspace;
-  point: string;
   locale: LocaleCode;
-  canPick: boolean;
   authenticated: boolean;
-  onChange: (selection: DriveWorkspace, point: string) => void;
+  onChange: (selection: DriveWorkspace) => void;
 };
 
 function directoryKey(d: DriveDirectory) {
   return d.bucket + "/" + d.prefix;
 }
 
-export function DriveWorkspaceFields({ value, point, locale, canPick, authenticated, onChange }: Props) {
+export function DriveWorkspaceFields({ value, locale, authenticated, onChange }: Props) {
   const t = createTranslator(locale);
   const [listing, setListing] = useState<DriveListing>();
   const [error, setError] = useState<unknown>();
@@ -37,10 +34,10 @@ export function DriveWorkspaceFields({ value, point, locale, canPick, authentica
   const [defaultsRetry, setDefaultsRetry] = useState(0);
   const address = value.address ?? defaultAddress;
   const [connecting, setConnecting] = useState(false);
-  const latestDraft = useRef({ onChange, point });
+  const change = useRef(onChange);
   useLayoutEffect(() => {
-    latestDraft.current = { onChange, point };
-  }, [onChange, point]);
+    change.current = onChange;
+  }, [onChange]);
   const justConnected = useRef<DriveListing | undefined>(undefined);
   const pending = useRef<AbortController | undefined>(undefined);
   const username = value.user_id.trim();
@@ -88,7 +85,7 @@ export function DriveWorkspaceFields({ value, point, locale, canPick, authentica
     setBrowse(undefined);
     setListing(undefined);
     setError(undefined);
-    onChange({ address: nextAddress, user_id: "", bucket: "", prefix: "" }, point);
+    onChange({ address: nextAddress, user_id: "", bucket: "", prefix: "" });
   };
   const connect = async () => {
     pending.current?.abort();
@@ -102,7 +99,7 @@ export function DriveWorkspaceFields({ value, point, locale, canPick, authentica
       const root = data.roots[0];
       justConnected.current = data;
       setBrowse(undefined);
-      latestDraft.current.onChange({ address, user_id: data.user_id, ...root }, latestDraft.current.point);
+      change.current({ address, user_id: data.user_id, ...root });
     } catch (err) {
       if (!controller.signal.aborted) setError(err);
     } finally {
@@ -120,7 +117,7 @@ export function DriveWorkspaceFields({ value, point, locale, canPick, authentica
     .sort((a, b) => b.prefix.length - a.prefix.length)[0];
   const choose = (d: DriveDirectory) => {
     if (!listing) return;
-    onChange({ ...d, address, user_id: username }, point);
+    onChange({ ...d, address, user_id: username });
     setBrowse(d);
   };
   return (
@@ -157,7 +154,7 @@ export function DriveWorkspaceFields({ value, point, locale, canPick, authentica
             <TextInput
               aria-label={t("drivePrefix")}
               value={value.prefix}
-              onChange={(e) => onChange({ ...value, prefix: e.currentTarget.value }, point)}
+              onChange={(e) => onChange({ ...value, prefix: e.currentTarget.value })}
             />
             <Button
               variant="secondaryGray"
@@ -207,31 +204,6 @@ export function DriveWorkspaceFields({ value, point, locale, canPick, authentica
           </Button>
         </div>
       )}
-      <Field
-        label={t("driveMountPoint")}
-        hint={t(listing?.platform === "windows" ? "driveMountWindowsHint" : "driveMountHint")}
-      >
-        <div className={styles.driveInputRow}>
-          <TextInput
-            required
-            aria-label={t("driveMountPoint")}
-            value={point}
-            onChange={(e) => onChange(value, e.currentTarget.value)}
-          />
-          {canPick && (
-            <Button
-              variant="secondaryGray"
-              onClick={async () => {
-                const dir = await pickLocalDirectoryPath();
-                if (!dir) return;
-                onChange(value, listing?.platform === "windows" ? dir.replace(/[\\/]$/, "") + "\\CSGClaw-Drive" : dir);
-              }}
-            >
-              {t("drivePickDirectory")}
-            </Button>
-          )}
-        </div>
-      </Field>
     </>
   );
 }

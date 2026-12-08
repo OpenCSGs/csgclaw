@@ -51,11 +51,11 @@ export function listCloudDrives(signal?: AbortSignal) {
   });
 }
 
-export function saveCloudDrive(id: string, drive: DriveWorkspace, mountPoint: string) {
+export function saveCloudDrive(id: string, drive: DriveWorkspace) {
   const { address, bucket, prefix, use_server_modtime } = drive;
   return request<SavedDrive>("api/v1/local/drive/resources/save", {
     method: "POST",
-    json: { id, resource: { address, bucket, prefix, use_server_modtime, mount_point: mountPoint } },
+    json: { id, resource: { address, bucket, prefix, use_server_modtime } },
   });
 }
 

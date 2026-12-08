@@ -41,6 +41,7 @@ import (
 	"csgclaw/internal/upgrade"
 	"csgclaw/internal/utils"
 	"csgclaw/internal/version"
+	"csgclaw/internal/winfsp"
 	"csgclaw/internal/worklease"
 	"encoding/json"
 	"errors"
@@ -1864,6 +1865,9 @@ func writeAgentOperationErrorWithBillingURL(w http.ResponseWriter, err error, de
 		err    error
 		status int
 	}{
+		{winfsp.ErrCanceled, http.StatusConflict},
+		{winfsp.ErrRestart, http.StatusConflict},
+		{winfsp.ErrUnavailable, http.StatusServiceUnavailable},
 		{driveworkspace.ErrLoginRequired, http.StatusUnauthorized},
 		{driveworkspace.ErrLoginSite, http.StatusForbidden},
 		{driveworkspace.ErrAccountChanged, http.StatusForbidden},

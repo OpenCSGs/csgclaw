@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -56,6 +59,45 @@ func ReadResources(path string) (map[string]SavedResource, error) {
 	return items, err
 }
 
+func defaultMountPoint(items map[string]json.RawMessage) (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	pathKey := func(path string) string {
+		path = filepath.Clean(path)
+		if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+			return strings.ToLower(path)
+		}
+		return path
+	}
+	reserved := make(map[string]bool, len(items))
+	for _, raw := range items {
+		var item Resource
+		if err := json.Unmarshal(raw, &item); err != nil {
+			return "", err
+		}
+		reserved[pathKey(item.Point)] = true
+	}
+	for n := 1; ; n++ {
+		name := "CSGDrive"
+		if n > 1 {
+			name = fmt.Sprintf("CSGDrive-%d", n)
+		}
+		point := filepath.Join(home, name)
+		if reserved[pathKey(point)] {
+			continue
+		}
+		_, err := os.Lstat(point)
+		if errors.Is(err, os.ErrNotExist) {
+			return point, nil
+		}
+		if err != nil {
+			return "", err
+		}
+	}
+}
+
 func ListResources(path string) ([]SavedResource, error) {
 	session, err := currentSession()
 	if err != nil {
@@ -74,19 +116,40 @@ func ListResources(path string) ([]SavedResource, error) {
 
 // Old configurations remain addressable by existing conversations after an edit.
 func SaveResource(path, previous string, r Resource, legacy bool) (SavedResource, error) {
-	normalized, err := ResourceFromOptions(r.Options())
-	if err != nil {
-		return SavedResource{}, err
-	}
-	normalized.Site = r.Site
-	normalized.AccountUUID = r.AccountUUID
-	data, err := json.Marshal(normalized)
-	if err != nil {
-		return SavedResource{}, err
-	}
-	id := fmt.Sprintf("%x", sha256.Sum256(data))
-	saved := SavedResource{Resource: normalized, ID: id, Legacy: legacy}
-	err = localstore.UpdateObjectSection(path, section, func(items map[string]json.RawMessage) error {
+	var saved SavedResource
+	auto := r.Point == "" && previous == ""
+	err := localstore.UpdateObjectSection(path, section, func(items map[string]json.RawMessage) error {
+		if r.Point == "" {
+			if previous == "" {
+				point, err := defaultMountPoint(items)
+				if err != nil {
+					return err
+				}
+				r.Point = point
+			} else {
+				raw, ok := items[previous]
+				if !ok {
+					return errors.New("cloud drive not found")
+				}
+				var existing SavedResource
+				if err := json.Unmarshal(raw, &existing); err != nil {
+					return err
+				}
+				r.Point = existing.Point
+			}
+		}
+		normalized, err := ResourceFromOptions(r.Options())
+		if err != nil {
+			return err
+		}
+		normalized.Site = r.Site
+		normalized.AccountUUID = r.AccountUUID
+		data, err := json.Marshal(normalized)
+		if err != nil {
+			return err
+		}
+		id := fmt.Sprintf("%x", sha256.Sum256(data))
+		saved = SavedResource{Resource: normalized, ID: id, Legacy: legacy}
 		if previous != "" && previous != id {
 			if err := archiveResource(items, previous, r.User, r.Site, r.AccountUUID); err != nil {
 				return err
@@ -96,6 +159,14 @@ func SaveResource(path, previous string, r Resource, legacy bool) (SavedResource
 			var item SavedResource
 			if err := json.Unmarshal(raw, &item); err != nil {
 				return err
+			}
+			if auto && !item.Archived {
+				sameLocation := normalized
+				sameLocation.Point = item.Point
+				if sameLocation == item.Resource {
+					saved = item
+					return nil
+				}
 			}
 			if key == id {
 				saved.Legacy = saved.Legacy || item.Legacy

@@ -2,6 +2,7 @@ package driveworkspace
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -40,5 +41,37 @@ func TestCloudDriveCatalogUsesSignedInAccountAndPreservesRoomSelections(t *testi
 	}
 	if err := second.CheckAccount(); !errors.Is(err, ErrAccountChanged) {
 		t.Fatal("unexpected mount authorization", err)
+	}
+}
+
+func TestDefaultMountPointSkipsExistingAndSavedPaths(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	state := filepath.Join(home, "state.json")
+	resource := Resource{Directory: Directory{Bucket: "shared"}, Connection: Connection{Address: defaultIAM, User: "alice", Workspace: "alice"}}
+	first, err := SaveResource(state, "", resource, false)
+	if err != nil || first.Point != filepath.Join(home, "CSGDrive") {
+		t.Fatalf("first mount: %v, %v", first, err)
+	}
+	if err := os.Mkdir(filepath.Join(home, "CSGDrive-2"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	again, err := SaveResource(state, "", resource, false)
+	if err != nil || again.ID != first.ID {
+		t.Fatalf("repeat save: %v, %v", again, err)
+	}
+	resource.Prefix = "project"
+	next, err := SaveResource(state, "", resource, false)
+	if err != nil || next.Point != filepath.Join(home, "CSGDrive-3") {
+		t.Fatalf("second mount: %v, %v", next, err)
+	}
+	resource.Prefix = "renamed"
+	edited, err := SaveResource(state, next.ID, resource, false)
+	if err != nil || edited.Point != next.Point {
+		t.Fatalf("edited mount: %v, %v", edited, err)
+	}
+	if _, err := os.Lstat(next.Point); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("save created mount directory: %v", err)
 	}
 }

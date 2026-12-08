@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { DriveWorkspaceFields } from "@/pages/SettingsPage/sections/DriveWorkspaceFields";
@@ -11,21 +11,10 @@ vi.mock("@/api/driveWorkspace", () => ({
 }));
 function Profile({ authenticated = true }: { authenticated?: boolean }) {
   const [value, change] = useState<DriveWorkspace>({ bucket: "", prefix: "", user_id: "" });
-  const [point, setPoint] = useState("");
   return (
     <>
-      <DriveWorkspaceFields
-        value={value}
-        point={point}
-        locale="en"
-        authenticated={authenticated}
-        canPick={false}
-        onChange={(next, path) => {
-          change(next);
-          setPoint(path);
-        }}
-      />
-      <output aria-label="Saved options">{JSON.stringify({ ...value, mount_point: point })}</output>
+      <DriveWorkspaceFields value={value} locale="en" authenticated={authenticated} onChange={change} />
+      <output aria-label="Saved options">{JSON.stringify(value)}</output>
     </>
   );
 }
@@ -54,7 +43,7 @@ test("connects with the current account and selects a directory", async () => {
   await user.click(await screen.findByRole("button", { name: "Browse directories" }));
   await user.click(await screen.findByRole("combobox", { name: "Choose a subdirectory" }));
   await user.click(await screen.findByRole("option", { name: "project" }));
-  fireEvent.change(screen.getByRole("textbox", { name: "Local mount point" }), { target: { value: "/mnt/agent" } });
+  expect(screen.queryByRole("textbox", { name: "Local mount point" })).toBeNull();
   expect(screen.getByRole("status", { name: "Saved options" }).textContent).toContain('"prefix":"project"');
   expect(screen.queryByLabelText("Workspace Name")).toBeNull();
 });

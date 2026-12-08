@@ -26,7 +26,7 @@ make
 默认构建会：
 
 1. 将 Web UI 构建到 `web/static-dist/`。
-2. 构建 `bin/csgclaw`、宿主平台的 `bin/csgclaw-cli`，并打包 `bin/codex` 和 `bin/rclone`。
+2. 构建 `bin/csgclaw`、宿主平台的 `bin/csgclaw-cli`，并打包 `bin/codex` 和 `bin/rclone`。Windows 安装包还包含 WinFsp MSI。离线打包云盘组件时，可将 `CSGCLAW_DRIVE_DOWNLOAD_DIR` 指向包含官方 rclone ZIP 和 Windows MSI 的目录，保留原文件名。构建时会校验 SHA-256。
 
 `make build-all` 保留为 `make build` 的别名。应用内置 Codex，DeepSeek Harness 按需安装。
 

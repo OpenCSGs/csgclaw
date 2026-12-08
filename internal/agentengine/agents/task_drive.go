@@ -105,9 +105,7 @@ func (s *WorkspaceService) TaskDriveRoot(ctx context.Context, cfg taskconfig.Con
 	if cfg.DriveID != "" || newSelection {
 		item.Workspace = item.User
 	}
-	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
-	defer cancel()
-	if err = s.driveMounts.Ensure(ctx, "drive:"+item.ID, item.Options()); err != nil {
+	if err = s.driveMounts.EnsureWithTimeout(ctx, "drive:"+item.ID, item.Options(), 45*time.Second); err != nil {
 		return "", err
 	}
 	return mountedTaskDirectory(item.Point, cfg.WorkspaceDir)

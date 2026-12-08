@@ -26,10 +26,10 @@ export function DrivesSection() {
 }
 
 function AccountDrives() {
-  const { sidebarProps: sidebar, agentViewProps } = useWorkspaceControllerContext();
+  const { sidebarProps: sidebar } = useWorkspaceControllerContext();
   const { openSettings } = useWorkspaceDialogs();
   const query = useCloudDrives(sidebar?.authStatus);
-  const [edit, setEdit] = useState<{ id: string; drive: DriveWorkspace; point: string }>();
+  const [edit, setEdit] = useState<{ id: string; drive: DriveWorkspace }>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>();
   if (!sidebar) return null;
@@ -40,7 +40,6 @@ function AccountDrives() {
     setEdit({
       id: item?.id ?? "",
       drive: item ?? { user_id: "", bucket: "", prefix: "" },
-      point: item?.mount_point ?? "",
     });
   }
   async function update(action: () => Promise<unknown>) {
@@ -82,18 +81,16 @@ function AccountDrives() {
                   key={edit.id}
                   authenticated
                   locale={locale}
-                  canPick={agentViewProps?.directoryPickerAvailable !== false}
                   value={edit.drive}
-                  point={edit.point}
-                  onChange={(drive, point) =>
-                    setEdit({ ...edit, drive: { ...drive, use_server_modtime: edit.drive.use_server_modtime }, point })
+                  onChange={(drive) =>
+                    setEdit({ ...edit, drive: { ...drive, use_server_modtime: edit.drive.use_server_modtime } })
                   }
                 />
                 <div className={styles.formActions}>
                   <Button
                     variant="primary"
-                    disabled={busy || !edit.drive.bucket || !edit.drive.user_id || !edit.point.trim()}
-                    onClick={() => void update(() => saveCloudDrive(edit.id, edit.drive, edit.point.trim()))}
+                    disabled={busy || !edit.drive.bucket || !edit.drive.user_id}
+                    onClick={() => void update(() => saveCloudDrive(edit.id, edit.drive))}
                   >
                     {t("save")}
                   </Button>
