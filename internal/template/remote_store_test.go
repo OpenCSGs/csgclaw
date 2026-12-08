@@ -638,6 +638,105 @@ func TestRemoteStoreListFallsBackToManifestWhenAgentFileInvalid(t *testing.T) {
 	}
 }
 
+func TestRemoteStoreListFallsBackToManifestWhenCatalogImageEnvIsInvalid(t *testing.T) {
+	t.Parallel()
+
+	var manifestRequests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/api/v1/agent/templates":
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": []map[string]any{{
+				"id": 1, "type": "csgclaw", "name": "agentichub/bad-image-env",
+				"metadata": map[string]any{
+					"repo_path": "agentichub/bad-image-env",
+					"agent_file": map[string]any{
+						"name": "bad-image-env", "runtime_kind": "codex",
+						"image": map[string]any{"ref": "", "env": []any{map[string]any{
+							"name": "GITLAB_TOKEN", "required": true, "secret": true, "default": "leaked",
+						}}},
+					},
+				},
+			}}})
+		case r.URL.Path == "/api/v1/codes/agentichub/bad-image-env":
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{
+				"name": "bad-image-env", "path": "agentichub/bad-image-env", "default_branch": "main",
+			}})
+		case strings.HasSuffix(r.URL.Path, "/blob/agent.toml"):
+			manifestRequests.Add(1)
+			manifest := strings.Replace(remoteTestManifest, `name = "gitlab-assistant"`, "name = \"bad-image-env\"\ndisplay_name = \"Manifest Image Env Fallback\"", 1)
+			writeRemoteBlob(t, w, "agent.toml", []byte(manifest))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	items, err := NewRemoteStore(srv.URL, "access-token").List(context.Background())
+	if err != nil {
+		t.Fatalf("List() error = %v", err)
+	}
+	if got, want := manifestRequests.Load(), int32(1); got != want {
+		t.Fatalf("manifest requests = %d, want %d", got, want)
+	}
+	if got, want := len(items), 1; got != want {
+		t.Fatalf("len(List()) = %d, want %d", got, want)
+	}
+	if got, want := items[0].DisplayName, "Manifest Image Env Fallback"; got != want {
+		t.Fatalf("DisplayName = %q, want %q", got, want)
+	}
+}
+
+func TestRemoteStoreListRetriesOversizedCatalogWithSmallerPages(t *testing.T) {
+	t.Parallel()
+
+	var largeRequests, smallRequests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/agent/templates" {
+			http.NotFound(w, r)
+			return
+		}
+		switch r.URL.Query().Get("per") {
+		case fmt.Sprintf("%d", remoteAgentTemplatesPerPage):
+			largeRequests.Add(1)
+			_, _ = w.Write([]byte(strings.Repeat(" ", 2048)))
+		case fmt.Sprintf("%d", remoteAgentTemplatesFallbackPerPage):
+			smallRequests.Add(1)
+			_ = json.NewEncoder(w).Encode(map[string]any{"total": 1, "data": []map[string]any{{
+				"id": 1, "type": "csgclaw", "name": "agentichub/small-page-bot",
+				"metadata": map[string]any{
+					"repo_path": "agentichub/small-page-bot",
+					"agent_file": map[string]any{
+						"name": "small-page-bot", "runtime_kind": "codex",
+					},
+				},
+			}}})
+		default:
+			t.Errorf("unexpected per = %q", r.URL.Query().Get("per"))
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	store := NewRemoteStore(srv.URL, "access-token")
+	store.maxJSON = 1024
+	items, err := store.List(context.Background())
+	if err != nil {
+		t.Fatalf("List() error = %v", err)
+	}
+	if got, want := largeRequests.Load(), int32(1); got != want {
+		t.Fatalf("large page requests = %d, want %d", got, want)
+	}
+	if got, want := smallRequests.Load(), int32(1); got != want {
+		t.Fatalf("small page requests = %d, want %d", got, want)
+	}
+	if got, want := len(items), 1; got != want {
+		t.Fatalf("len(List()) = %d, want %d", got, want)
+	}
+	if got, want := items[0].ID, "agentichub/small-page-bot"; got != want {
+		t.Fatalf("ID = %q, want %q", got, want)
+	}
+}
+
 func TestRemoteStoreListUsesCatalogNameWhenDisplayNameAndModelAreMissing(t *testing.T) {
 	t.Parallel()
 
