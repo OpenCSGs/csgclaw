@@ -502,7 +502,7 @@ describe("agent overview guidance and template loading", () => {
     expect(screen.queryByRole("heading", { name: "正在加载智能体模板…" })).not.toBeInTheDocument();
   });
 
-  it("removes an unlisted remote template and closes its detail after window focus", async () => {
+  it("removes an unlisted remote template and closes its detail after a manual refresh", async () => {
     const { useWorkspaceHubTemplatesQuery: useActualQuery } = await vi.importActual<
       typeof import("@/hooks/workspace/workspaceQueries")
     >("@/hooks/workspace/workspaceQueries");
@@ -518,19 +518,61 @@ describe("agent overview guidance and template loading", () => {
       return scope === "remote" ? catalog : [template];
     });
     try {
+      const user = userEvent.setup();
       render(<Page route="/agents?tab=templates&template=agentichub%2Fvisit-prep" />);
       expect(await screen.findByRole("button", { name: "Visit Prep" })).toBeVisible();
       expect(fetch).toHaveBeenCalledWith("remote", true);
       expect(await screen.findByRole("region", { name: "Template detail" })).toHaveTextContent(remote.id!);
 
       catalog = [];
-      act(() => window.dispatchEvent(new Event("focus")));
+      await user.click(screen.getByRole("button", { name: "刷新模板" }));
       await waitFor(() => expect(screen.queryByRole("button", { name: "Visit Prep" })).not.toBeInTheDocument());
+      expect(fetch.mock.calls.filter(([scope]) => scope === "remote")).toHaveLength(2);
       expect(screen.queryByRole("region", { name: "Template detail" })).not.toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Codex worker" })).toBeVisible();
     } finally {
       fetch.mockRestore();
       vi.mocked(useWorkspaceHubTemplatesQuery).mockReset();
+    }
+  });
+
+  it("refetches on window focus only after the template list is stale", async () => {
+    const actual = await vi.importActual<typeof import("@/hooks/workspace/workspaceQueries")>(
+      "@/hooks/workspace/workspaceQueries",
+    );
+    const remote: HubTemplate = {
+      ...template,
+      id: "agentichub/visit-prep",
+      name: "Visit Prep",
+      source: { kind: "remote" },
+    };
+    const fetch = vi.spyOn(hubAPI, "fetchHubTemplates").mockImplementation(async (scope) => {
+      return scope === "remote" ? [remote] : [template];
+    });
+    const { client, wrapper } = createQueryWrapper();
+    const Probe = () => {
+      const query = actual.useWorkspaceHubTemplatesQuery({ enabled: true, refreshWhenVisible: true });
+      return <output aria-label="template count">{query.data?.length ?? 0}</output>;
+    };
+    try {
+      renderView(<Probe />, { wrapper });
+      await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+      expect(screen.getByLabelText("template count")).toHaveTextContent("2");
+
+      act(() => window.dispatchEvent(new Event("focus")));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(fetch).toHaveBeenCalledTimes(2);
+
+      const key = actual.workspaceQueryKeys.hubTemplates();
+      await act(async () => {
+        client.setQueryData(key, client.getQueryData(key), { updatedAt: Date.now() - 31_000 });
+        await Promise.resolve();
+      });
+      expect(client.getQueryState(key)?.dataUpdatedAt).toBeLessThan(Date.now() - 30_000);
+      act(() => window.dispatchEvent(new Event("focus")));
+      await waitFor(() => expect(fetch).toHaveBeenCalledTimes(4));
+    } finally {
+      fetch.mockRestore();
     }
   });
 

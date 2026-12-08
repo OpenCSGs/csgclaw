@@ -303,9 +303,12 @@ export function useWorkspaceHubTemplatesQuery(
 ): UseQueryResult<HubTemplate[]> {
   const queryClient = useQueryClient();
   const refreshWhenVisible = options.enabled !== false && options.refreshWhenVisible === true;
+  const refreshInFlightRef = useRef(false);
   const queryKey = options.officialAndOwned
     ? [...workspaceQueryKeys.hubTemplates(), "official-and-owned"]
     : workspaceQueryKeys.hubTemplates();
+  const queryKeyRef = useRef(queryKey);
+  queryKeyRef.current = queryKey;
   const query = useQuery<HubTemplate[]>({
     queryKey,
     queryFn: async () => {
@@ -320,22 +323,36 @@ export function useWorkspaceHubTemplatesQuery(
       const current = queryClient.getQueryData<HubTemplate[]>(queryKey) || items;
       return [...current.filter((item) => item.source?.kind !== "remote"), ...(Array.isArray(payload) ? payload : [])];
     },
-    staleTime: refreshWhenVisible ? 0 : 30_000,
-    refetchInterval: refreshWhenVisible ? 60_000 : false,
-    refetchOnWindowFocus: refreshWhenVisible,
+    staleTime: 30_000,
+    refetchOnWindowFocus: false,
     retry: false,
     enabled: options.enabled !== false,
   });
   const { refetch } = query;
   useEffect(() => {
     if (!refreshWhenVisible) return;
-    const refreshOnFocus = () => {
-      void refetch({ cancelRefetch: false });
+    const refreshWhenStale = () => {
+      if (document.visibilityState === "hidden") return;
+      const state = queryClient.getQueryState(queryKeyRef.current);
+      if (!state || Date.now() - state.dataUpdatedAt < 30_000) return;
+      if (refreshInFlightRef.current) return;
+      refreshInFlightRef.current = true;
+      void refetch({ cancelRefetch: false })
+        .catch(() => undefined)
+        .finally(() => {
+          refreshInFlightRef.current = false;
+        });
     };
-    // Desktop windows can regain focus without a visibilitychange event.
-    window.addEventListener("focus", refreshOnFocus);
-    return () => window.removeEventListener("focus", refreshOnFocus);
-  }, [refetch, refreshWhenVisible]);
+    // React Query's own focus manager only listens to visibilitychange; Electron
+    // can regain focus without it, so keep one stale-only window focus path.
+    window.addEventListener("focus", refreshWhenStale);
+    document.addEventListener("visibilitychange", refreshWhenStale);
+    refreshWhenStale();
+    return () => {
+      window.removeEventListener("focus", refreshWhenStale);
+      document.removeEventListener("visibilitychange", refreshWhenStale);
+    };
+  }, [queryClient, refetch, refreshWhenVisible]);
   return query;
 }
 

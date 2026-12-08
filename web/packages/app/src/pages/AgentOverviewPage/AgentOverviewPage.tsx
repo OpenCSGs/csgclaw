@@ -2,7 +2,7 @@ import { RecommendationBadge } from "@/components/business/RecommendationBadge";
 import { resolveTeamAvatarMembers, teamMemberIDs, teamStatusLabel } from "@/models/tasks";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { Cloud, ExternalLink, List, LoaderCircle, LogIn, Plus, Search } from "lucide-react";
+import { Cloud, ExternalLink, List, LoaderCircle, LogIn, Plus, RefreshCw, Search } from "lucide-react";
 import { apiErrorCode } from "@/api/client";
 import { Button, LinkButton, PanelHeader, EmptyState, StatusBadge, TextInput } from "@/components/ui";
 import { AgentAvatarContent, AgentAvatarImage } from "@/components/business/AgentAvatar";
@@ -456,6 +456,23 @@ export function AgentOverviewPage() {
             {t("agentPlazaTitle")} <span className={styles.cloudTag}>{t("agentPlazaCloud")}</span>
           </button>
         </div>
+        {templatesTab ? (
+          <div className={styles.actions}>
+            <Button
+              variant="secondaryGray"
+              size="sm"
+              disabled={templatesQuery.isFetching}
+              onClick={() => void templatesQuery.refetch()}
+            >
+              <RefreshCw
+                className={templatesQuery.isFetching ? styles.loadingIcon : undefined}
+                size={14}
+                aria-hidden="true"
+              />
+              {t("resourcesRefresh")}
+            </Button>
+          </div>
+        ) : null}
         {!templatesTab && !plazaTab ? (
           <div className={styles.actions}>
             <Button variant="secondaryGray" size="sm" onClick={() => void props.onCreateCustomAgent()}>
