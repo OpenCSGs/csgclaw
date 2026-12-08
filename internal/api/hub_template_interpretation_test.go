@@ -114,11 +114,61 @@ func TestInterpretHubTemplateUsesManagerOnlyForOfficialTemplates(t *testing.T) {
 		t.Fatal(err)
 	}
 	handler.SetHubService(service)
-	anonymous := httptest.NewRecorder()
-	handler.Routes().ServeHTTP(anonymous, httptest.NewRequest(http.MethodPost,
-		"/api/v1/hub/templates/agentichub~s~reviewer/description:interpret", strings.NewReader(`{"locale":"zh"}`)))
-	if anonymous.Code != http.StatusUnauthorized {
-		t.Fatalf("anonymous status = %d, want 401", anonymous.Code)
+	router := handler.Routes()
+	const probePath = "/api/v1/description-access?operation=interpret"
+	const interpretPath = "/api/v1/hub/templates/agentichub~s~reviewer/description:interpret"
+	for _, path := range []string{probePath, interpretPath} {
+		req := httptest.NewRequest(http.MethodOptions, "https://cloud.example"+path, nil)
+		req.Header.Set("Origin", "https://ui.example")
+		req.Header.Set("Access-Control-Request-Method", http.MethodPost)
+		req.Header.Set("Access-Control-Request-Headers", "content-type")
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNoContent || rec.Header().Get("Access-Control-Allow-Origin") != "*" ||
+			rec.Header().Get("Access-Control-Allow-Methods") != http.MethodPost ||
+			!strings.Contains(rec.Header().Get("Access-Control-Allow-Headers"), "Content-Type") {
+			t.Fatalf("preflight %s: status = %d, headers = %v", path, rec.Code, rec.Header())
+		}
+	}
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodOptions, "/api/v1/description-access", nil))
+	if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Access-Control-Allow-Origin") != "" {
+		t.Fatalf("generation probe preflight: status = %d, headers = %v", rec.Code, rec.Header())
+	}
+	for _, tc := range []struct {
+		name, origin, site, token string
+		status                    int
+	}{
+		{"cloud browser", "https://cloud.example", "same-origin", "", http.StatusOK},
+		{"remote HTTP browser", "http://cloud.example", "", "", http.StatusOK},
+		{"cross-site UI", "https://ui.example", "cross-site", "", http.StatusOK},
+		{"cross-origin same-site UI", "https://ui.cloud.example", "same-site", "", http.StatusOK},
+		{"opaque origin", "null", "cross-site", "", http.StatusUnauthorized},
+		{"missing origin", "", "", "", http.StatusUnauthorized},
+		{"invalid credential", "https://cloud.example", "same-origin", "Bearer wrong", http.StatusUnauthorized},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			request := func(path string) *http.Request {
+				req := httptest.NewRequest(http.MethodPost, "http://cloud.example"+path, strings.NewReader(`{"locale":"zh"}`))
+				req.Header.Set("Origin", tc.origin)
+				req.Header.Set("Sec-Fetch-Site", tc.site)
+				req.Header.Set("Authorization", tc.token)
+				req.Header.Set("Content-Type", "application/json")
+				return req
+			}
+			probe := httptest.NewRecorder()
+			router.ServeHTTP(probe, request(probePath))
+			var access struct{ Allowed bool }
+			if err := json.Unmarshal(probe.Body.Bytes(), &access); err != nil || probe.Code != http.StatusOK ||
+				access.Allowed != (tc.status == http.StatusOK) || probe.Header().Get("Access-Control-Allow-Origin") != "*" {
+				t.Fatalf("probe status = %d, body = %s, err = %v", probe.Code, probe.Body.String(), err)
+			}
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, request(interpretPath))
+			if rec.Code != tc.status || rec.Header().Get("Access-Control-Allow-Origin") != "*" {
+				t.Fatalf("status = %d, want %d: %s", rec.Code, tc.status, rec.Body.String())
+			}
+		})
 	}
 	for _, tc := range []struct {
 		id     string
@@ -139,7 +189,7 @@ func TestInterpretHubTemplateUsesManagerOnlyForOfficialTemplates(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/hub/templates/"+tc.id+"/description:interpret", strings.NewReader(`{"locale":"zh"}`))
 		req.Header.Set("Authorization", "Bearer test-server-token")
 		req.Header.Set("Content-Type", "application/json")
-		handler.Routes().ServeHTTP(rec, req)
+		router.ServeHTTP(rec, req)
 		if rec.Code != tc.status {
 			t.Fatalf("%s: status = %d, want %d: %s", tc.id, rec.Code, tc.status, rec.Body.String())
 		}
@@ -156,7 +206,7 @@ func TestInterpretHubTemplateUsesManagerOnlyForOfficialTemplates(t *testing.T) {
 			}
 		}
 	}
-	if calls.Load() != 4 {
-		t.Fatalf("manager calls = %d, want 4", calls.Load())
+	if calls.Load() != 8 {
+		t.Fatalf("manager calls = %d, want 8", calls.Load())
 	}
 }

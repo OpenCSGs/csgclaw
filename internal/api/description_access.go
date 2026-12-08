@@ -8,38 +8,69 @@ import (
 
 // Probe using the same method and browser headers as the generation requests.
 func (h *Handler) getDescriptionAccess(w http.ResponseWriter, r *http.Request) {
+	interpret := r.URL.Query().Get("operation") == "interpret"
+	if interpret {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, struct {
 		Allowed bool `json:"allowed"`
-	}{Allowed: h.descriptionRequestAllowed(r)})
+	}{Allowed: h.descriptionRequestAllowed(r, interpret)})
 }
 
-func (h *Handler) authorizeDescriptionRequest(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !h.descriptionRequestAllowed(r) {
-			writeCodedAPIError(w, http.StatusUnauthorized, "unauthorized", "Description generation requires a local browser or management credential")
-			return
-		}
-		mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-		if err != nil || mediaType != "application/json" {
-			writeCodedAPIError(w, http.StatusUnsupportedMediaType, "invalid_request", "JSON is required")
-			return
-		}
-		w.Header().Set("Cache-Control", "no-store")
-		next.ServeHTTP(w, r)
-	})
+func (h *Handler) descriptionAccessPreflight(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Get("operation") != "interpret" {
+		w.Header().Set("Allow", http.MethodPost)
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	interpretationPreflight(w, r)
 }
 
-func (h *Handler) descriptionRequestAllowed(r *http.Request) bool {
+func interpretationPreflight(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.Header().Set("Access-Control-Allow-Methods", http.MethodPost)
+	w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) authorizeDescriptionRequest(allowRemoteBrowser bool) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if allowRemoteBrowser {
+				w.Header().Set("Access-Control-Allow-Origin", "*")
+			}
+			if !h.descriptionRequestAllowed(r, allowRemoteBrowser) {
+				writeCodedAPIError(w, http.StatusUnauthorized, "unauthorized", "AI request requires an authorized browser or management credential")
+				return
+			}
+			mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+			if err != nil || mediaType != "application/json" {
+				writeCodedAPIError(w, http.StatusUnsupportedMediaType, "invalid_request", "JSON is required")
+				return
+			}
+			w.Header().Set("Cache-Control", "no-store")
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+func (h *Handler) descriptionRequestAllowed(r *http.Request, allowRemoteBrowser bool) bool {
 	if appRequestAgentID(r) != "" || r.Header.Get("X-CSGClaw-Caller-Agent") != "" {
 		return false
 	}
 	if header := r.Header.Get("Authorization"); header != "" {
 		return h.validServerCredential(header)
 	}
-	// The local Web UI does not receive the management token. Restrict its
-	// requests to loopback and an Origin matching the HTTP listener.
-	if !localWorkspaceClient(r) {
+	origin, err := url.Parse(r.Header.Get("Origin"))
+	if err != nil || origin.Hostname() == "" || origin.User != nil ||
+		origin.Path != "" || origin.RawQuery != "" || origin.Fragment != "" {
+		return false
+	}
+	if allowRemoteBrowser {
+		return origin.Scheme == "http" || origin.Scheme == "https"
+	}
+	if !localWorkspaceClient(r) || origin.Host != r.Host {
 		return false
 	}
 	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" {
@@ -49,7 +80,5 @@ func (h *Handler) descriptionRequestAllowed(r *http.Request) bool {
 	if r.TLS != nil {
 		scheme = "https"
 	}
-	origin, err := url.Parse(r.Header.Get("Origin"))
-	return err == nil && origin.Scheme == scheme && origin.Host == r.Host &&
-		origin.User == nil && origin.Path == "" && origin.RawQuery == "" && origin.Fragment == ""
+	return origin.Scheme == scheme
 }
