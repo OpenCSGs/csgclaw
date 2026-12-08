@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -149,6 +150,13 @@ func (s *Service) attachLocked(e *entry) uint64 {
 	}
 	g := s.gatewayLocked(e.record.AgentID)
 	conn.toolNames = nil
+	if useGitLabToolSearch(e.record.AppID, conn.tools) {
+		if !g.readOnly || slices.ContainsFunc(conn.tools, toolReadOnly) {
+			s.attachGitLabToolsLocked(e, g)
+		}
+		g.revision++
+		return g.revision
+	}
 	for _, upstream := range conn.tools {
 		if g.readOnly && !toolReadOnly(upstream) {
 			continue
@@ -178,18 +186,14 @@ func (s *Service) call(ctx context.Context, agentID, id string, generation uint6
 		return nil, fmt.Errorf("App is no longer connected or enabled")
 	}
 	conn := e.connection
-	if readOnly {
-		allowed := false
-		for _, tool := range conn.tools {
-			if tool.Name == name && toolReadOnly(tool) {
-				allowed = true
-				break
-			}
-		}
-		if !allowed {
-			s.mu.Unlock()
-			return nil, fmt.Errorf("Agent is read-only")
-		}
+	index := slices.IndexFunc(conn.tools, func(tool *mcp.Tool) bool { return tool.Name == name })
+	if index < 0 {
+		s.mu.Unlock()
+		return nil, fmt.Errorf("Unknown App tool")
+	}
+	if readOnly && !toolReadOnly(conn.tools[index]) {
+		s.mu.Unlock()
+		return nil, fmt.Errorf("Agent is read-only")
 	}
 	config := e.record.Config
 	s.mu.Unlock()

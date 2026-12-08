@@ -482,7 +482,9 @@ export function AppSettingsDialog({
             <div className={styles.probeResult} role="status">
               <strong>
                 <CircleCheck size={16} aria-hidden="true" />
-                {t("appProbeSucceeded", { count: probe.result.tools.length })}
+                {probe.result.tools_unchecked
+                  ? t("appProbeToolsUnchecked")
+                  : t("appProbeSucceeded", { count: probe.result.tools.length })}
               </strong>
             </div>
           ) : null}
@@ -490,13 +492,15 @@ export function AppSettingsDialog({
           {!tested ? savedConnectionStatus : null}
           {resourceDetails}
           <div ref={probeResultRef}>
-            <AppToolList
-              key={tested ? "tested" : "saved"}
-              tools={
-                tested ? probe.result.tools : signature === initialSignature && !error ? (existing?.tools ?? []) : []
-              }
-              t={t}
-            />
+            {!(tested && probe.result.tools_unchecked) ? (
+              <AppToolList
+                key={tested ? "tested" : "saved"}
+                tools={
+                  tested ? probe.result.tools : signature === initialSignature && !error ? (existing?.tools ?? []) : []
+                }
+                t={t}
+              />
+            ) : null}
           </div>
         </DialogBody>
         <DialogFooter className={`${styles.footer} ${onRemove ? styles.footerWithRemove : ""}`.trim()}>

@@ -295,6 +295,63 @@ func addRecoveryApp(t *testing.T, s *Service, u *recoveryUpstream) Installation 
 	return item
 }
 
+func TestGitLabSettingsSavesResetBindingRecoveryBackoff(t *testing.T) {
+	u := newRecoveryUpstream(t)
+	s := newRecoveryService(t)
+	resource, err := s.Create(t.Context(), "", CreateRequest{
+		AppID: "gitlab", Name: "GitLab",
+		Config: Config{URL: u.server.URL, AuthMode: "connector", ConnectorID: "gitlab", GitLabBaseURL: "https://gitlab.example.com"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding, err := s.Bind(t.Context(), "agent", BindRequest{ResourceID: resource.InstallationID, Connect: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	checkRecovery := func() {
+		t.Helper()
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		e := s.entries[binding.InstallationID]
+		if e.recoveryDelay != time.Second {
+			t.Fatalf("save left recovery backoff at %v, want 1s", e.recoveryDelay)
+		}
+	}
+	s.mu.Lock()
+	e := s.entries[binding.InstallationID]
+	e.recoveryDelay = 30 * time.Second
+	s.mu.Unlock()
+
+	s.RefreshConnectorInBackground("gitlab")
+	checkRecovery()
+	if _, err := s.UpdateResourceAt(t.Context(), resource.InstallationID, UpdateRequest{BackgroundToolDiscovery: true}, resource.UpdatedAt); err != nil {
+		t.Fatal(err)
+	}
+	checkRecovery()
+	waitAppCondition(t, func() bool {
+		current, err := s.Get(t.Context(), "agent", binding.InstallationID)
+		return err == nil && current.Status == "connected"
+	})
+}
+
+func TestSaveRecoveryPreservesLiveConnectionStatus(t *testing.T) {
+	u := newRecoveryUpstream(t)
+	s := newRecoveryService(t)
+	item := addRecoveryApp(t, s, u)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e := s.entries[item.InstallationID]
+	if e.connection == nil || e.record.Status != "connected" {
+		t.Fatal("expected a connected binding")
+	}
+	s.scheduleRecoveryLocked(e, true)
+	if e.record.Status != "connected" || e.recovery != nil {
+		t.Fatalf("save recovery changed the live binding: status=%q", e.record.Status)
+	}
+}
+
 func TestDisconnectCancelsPendingRecoveryHandshake(t *testing.T) {
 	u := newRecoveryUpstream(t)
 	s := newRecoveryService(t)

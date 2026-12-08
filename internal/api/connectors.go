@@ -343,7 +343,9 @@ func (h *Handler) saveGitLabConnectorSettingsWithProbe(ctx context.Context, agen
 		return noop, err
 	}
 	if h.apps != nil {
-		if err := h.apps.RefreshConnectorAfterProbe(ctx, connectors.ProviderGitLab, probe); err != nil {
+		if probe != nil && probe.ToolsUnchecked {
+			h.apps.RefreshConnectorInBackground(connectors.ProviderGitLab)
+		} else if err := h.apps.RefreshConnectorAfterProbe(ctx, connectors.ProviderGitLab, probe); err != nil {
 			slog.Warn("refresh GitLab Apps after Connector update", "agent_id", agentID, "error", err)
 		}
 	}
@@ -354,7 +356,9 @@ func (h *Handler) saveGitLabConnectorSettingsWithProbe(ctx context.Context, agen
 			return
 		}
 		if h.apps != nil {
-			if err := h.apps.RefreshConnector(context.Background(), connectors.ProviderGitLab); err != nil {
+			if probe != nil && probe.ToolsUnchecked {
+				h.apps.RefreshConnectorInBackground(connectors.ProviderGitLab)
+			} else if err := h.apps.RefreshConnector(context.Background(), connectors.ProviderGitLab); err != nil {
 				slog.Warn("refresh GitLab Apps after Connector rollback", "agent_id", agentID, "error", err)
 			}
 		}
@@ -532,7 +536,7 @@ func (h *Handler) handleConnectorResources(w http.ResponseWriter, r *http.Reques
 		}
 		unlockConnector := h.lockGitLabConnectorSettings(req.AppID, req.Config, &req.Credentials)
 		defer unlockConnector()
-		probe, probeErr := h.apps.Probe(r.Context(), "", apps.ProbeRequest{AppID: req.AppID, Config: req.Config, Credentials: req.Credentials})
+		probe, probeErr := h.apps.Probe(r.Context(), "", apps.ProbeRequest{AppID: req.AppID, Config: req.Config, Credentials: req.Credentials, SkipToolDiscovery: req.BackgroundToolDiscovery})
 		if probeErr != nil {
 			writeConnectorError(w, probeErr)
 			return

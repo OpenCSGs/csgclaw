@@ -62,3 +62,38 @@ curl -X POST "$CSGCLAW_BASE_URL/api/v1/connectors/gitlab/disconnect"
 旧版本的 `auth.gitlab_agents` 数据会在首次读取时迁移到 `auth.gitlab`；优先采用 Manager 的配置，否则按 Agent ID 选择第一份配置。
 
 旧的 GitLab App `auth_mode = "oauth2"` 配置在加载或更新时会归一化为 `connector`，用户需要在 App 页面补充 MCP 地址、GitLab 实例地址和 PAT 后重新测试连接。
+
+## 工具发现与 Agent 上下文
+
+- 同一批 Agent 恢复中，使用相同 MCP 地址、请求头和服务端初始化信息的 GitLab 无状态连接可以复用一次成功的工具发现结果。可通知工具列表变更的服务、有会话 ID 的连接和复用 OpenCSG 登录的连接各自发现工具。
+- GitLab 工具超过 30 个或目录 JSON 超过 32 KiB 时，Agent 会看到该实例的两个入口。先按关键词搜索操作，再用操作全名查询参数 schema，最后传入操作名和参数对象调用。只读 Agent 只能查找和调用上游标记为只读的操作。
+- 若上游支持 toolset，可在 MCP URL 的查询参数或自定义请求头中按它的约定配置。CSGClaw 会将这些配置传给上游。
+- Debug 日志中的 `GitLab MCP discovery` 记录客户端初始化和工具发现各自耗时、工具数量和目录是否复用。
+
+GitLab 设置中的「测试连接」只检查 MCP 初始化，并按现有规则校验新提供的 PAT。结果会提示尚未检查工具访问权限。Web 设置中的保存流程仍会重新初始化 MCP 并校验新 PAT，随后在后台检查工具目录和重连已绑定的 Agent。目录检查完成前，资源可能显示「连接中」。正式连接在工具发现完成后注册 Agent 工具。
+
+部署支持工具分组的 Python GitLab MCP 后，可将地址设为 `https://service.example/mcp?toolsets=repos,mr,issues`，或在高级设置中添加 `X-GitLab-Toolsets: repos,mr,issues`。两种方式选其一，不设置会保留完整目录。可用分组为 `repos`、`mr`、`issues` 和 `pipelines`。
+
+### Agent 按需调用示例
+
+在 Agent 的 MCP 工具目录里，按描述选中目标 GitLab 实例的「搜索」和「调用」入口。网关为每个安装实例生成实际工具名，因此应使用目录返回的名字。以下 JSON 是相应 MCP `tools/call` 请求的 `params.arguments`。
+
+1. 调用搜索入口，按关键词查找 GitLab 操作。查询不区分大小写，所有关键词都须出现在工具名或描述中。结果最多 8 条，包含操作名和简短描述。
+
+   ```json
+   {"query":"get_issue"}
+   ```
+
+2. 再调用搜索入口，将结果中的上游操作名原样传给 `name`。响应的文本内容是 JSON 数组，匹配项包含 `inputSchema`。如果已知准确操作名，可以从这一步开始。
+
+   ```json
+   {"name":"get_issue"}
+   ```
+
+3. 调用同一连接器的调用入口，传入操作名和符合该 schema 的参数对象。没有参数的操作也要传 `"arguments":{}`。以 Python GitLab MCP 的 `get_issue` 为例：
+
+   ```json
+   {"name":"get_issue","arguments":{"project_id":"group/project","issue_iid":"42"}}
+   ```
+
+Agent 无需传 PAT、MCP 地址或 GitLab 实例地址，网关会使用该连接器的配置。若目录直接列出了所需工具，可按该工具自己的 schema 调用。

@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestGlobalAppResourceAPIAndAgentBindings(t *testing.T) {
@@ -159,11 +160,15 @@ func TestGitLabDraftProbeValidatesPATWithoutSaving(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, token := range []string{"invalid-draft", "valid-draft"} {
-		body, _ := json.Marshal(apps.ProbeRequest{AppID: "gitlab", Config: apps.Config{URL: upstream.URL, AuthMode: "connector", GitLabBaseURL: gitlab.URL}, Credentials: apps.Credentials{Token: token}})
+		body, _ := json.Marshal(apps.ProbeRequest{AppID: "gitlab", SkipToolDiscovery: true, Config: apps.Config{URL: upstream.URL, AuthMode: "connector", GitLabBaseURL: gitlab.URL}, Credentials: apps.Credentials{Token: token}})
 		response := appAuthRequest(t, h, http.MethodPost, "/api/v1/connectors/resources:probe", string(body), "", nil)
 		if token == "valid-draft" {
 			if response.Code != http.StatusOK {
 				t.Fatalf("valid draft: %d %s", response.Code, response.Body)
+			}
+			var probe apps.ProbeResult
+			if err := json.Unmarshal(response.Body.Bytes(), &probe); err != nil || !probe.Connected || !probe.ToolsUnchecked || len(probe.Tools) != 0 {
+				t.Fatalf("expected successful initialization-only probe, got %+v, err = %v", probe, err)
 			}
 		} else if response.Code != http.StatusBadGateway || !strings.Contains(response.Body.String(), "app_gitlab_authentication_failed") {
 			t.Fatalf("invalid PAT accepted: %d %s", response.Code, response.Body)
@@ -327,5 +332,52 @@ func TestGitLabResourceSaveRetainsValidatedHealth(t *testing.T) {
 	}
 	if resource.Status != "connected" || len(resource.Tools) == 0 {
 		t.Fatalf("update discarded validation: status=%s tools=%d", resource.Status, len(resource.Tools))
+	}
+}
+
+func TestGitLabSaveReturnsWhileBackgroundToolDiscoveryIsBlocked(t *testing.T) {
+	release := make(chan struct{})
+	started := make(chan struct{}, 1)
+	mcpServer := mcp.NewServer(&mcp.Implementation{Name: "fixture", Version: "1"}, nil)
+	mcpServer.AddTool(&mcp.Tool{Name: "inspect", InputSchema: map[string]any{"type": "object"}}, func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		return &mcp.CallToolResult{}, nil
+	})
+	mcpServer.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if method == "tools/list" {
+				select {
+				case started <- struct{}{}:
+				default:
+				}
+				select {
+				case <-release:
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+			}
+			return next(ctx, method, req)
+		}
+	})
+	upstream := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return mcpServer }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true}))
+	t.Cleanup(upstream.Close)
+	h, _, _, _, _ := newAppPlatformAuthFixture(t)
+	defer close(release)
+
+	body, err := json.Marshal(apps.CreateRequest{
+		AppID: "gitlab", Name: "Background", BackgroundToolDiscovery: true,
+		Config: apps.Config{URL: upstream.URL, AuthMode: "none", ToolTimeoutSec: 1},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := appAuthRequest(t, h, http.MethodPost, "/api/v1/connectors/resources", string(body), "", nil)
+	var resource apps.Installation
+	if err := json.Unmarshal(response.Body.Bytes(), &resource); err != nil || response.Code != http.StatusCreated || resource.Status != "connecting" || len(resource.Tools) != 0 {
+		t.Fatalf("save status=%d resource=%+v err=%v", response.Code, resource, err)
+	}
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("background tool discovery did not start")
 	}
 }
