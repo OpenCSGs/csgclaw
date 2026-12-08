@@ -173,9 +173,17 @@ export function useWorkspaceHubController({
         queryClient.setQueryData(workspaceQueryKeys.hubTemplate(published.id), published);
       }
       if (published?.id) {
-        queryClient.setQueriesData<HubTemplate[]>({ queryKey: workspaceQueryKeys.hubTemplates() }, (current) =>
-          current?.some((item) => item.id === published.id) ? current : [...(current ?? []), published],
-        );
+        // Route the optimistic insert to the matching source cache so the derived
+        // merged list shows it once, in both the default and official variants.
+        const targetKeys =
+          published.source?.kind === "remote"
+            ? [workspaceQueryKeys.hubTemplatesRemote(), workspaceQueryKeys.hubTemplatesRemote(true)]
+            : [workspaceQueryKeys.hubTemplatesLocal()];
+        for (const key of targetKeys) {
+          queryClient.setQueryData<HubTemplate[]>(key, (current) =>
+            current?.some((item) => item.id === published.id) ? current : [...(current ?? []), published],
+          );
+        }
       }
     },
     [refreshWorkspaceHubTemplates, queryClient, t],

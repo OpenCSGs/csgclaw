@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { workspaceQueryKeys } from "@/hooks/workspace/workspaceQueries";
+import { updateHubTemplatesCache, workspaceQueryKeys } from "@/hooks/workspace/workspaceQueries";
 import {
   fetchTemplateVersions,
   deleteTemplateVersion,
@@ -100,7 +100,7 @@ export function useTemplateVersions(
       setRevision(null);
       setListing(null);
       setFile(null);
-      queryClient.setQueryData<HubTemplate[]>(workspaceQueryKeys.hubTemplates(), (current) =>
+      updateHubTemplatesCache(queryClient, (current) =>
         current?.map((item) => (item.id === result.id ? result : item)),
       );
       queryClient.setQueryData(workspaceQueryKeys.hubTemplate(result.id), result);
@@ -126,7 +126,7 @@ export function useTemplateVersions(
       const remaining = versions.filter((item) => item.revision !== selectedRevision);
       setVersions(remaining);
       const result = { ...template, version_count: remaining.length };
-      queryClient.setQueryData<HubTemplate[]>(workspaceQueryKeys.hubTemplates(), (current) =>
+      updateHubTemplatesCache(queryClient, (current) =>
         current?.map((item) => (item.id === id ? { ...item, version_count: remaining.length } : item)),
       );
       queryClient.setQueryData(workspaceQueryKeys.hubTemplate(id), result);

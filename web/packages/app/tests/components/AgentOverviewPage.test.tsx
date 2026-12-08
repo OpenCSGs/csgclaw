@@ -559,7 +559,7 @@ describe("agent overview guidance and template loading", () => {
     try {
       renderView(<Probe />, { wrapper });
       await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
-      expect(screen.getByLabelText("template count")).toHaveTextContent("2");
+      await waitFor(() => expect(screen.getByLabelText("template count")).toHaveTextContent("2"));
 
       act(() => window.dispatchEvent(new Event("focus")));
       await new Promise((resolve) => setTimeout(resolve, 0));
@@ -677,10 +677,10 @@ describe("agent overview guidance and template loading", () => {
       act(() => window.dispatchEvent(new Event("focus")));
       await waitFor(() => expect(fetch).toHaveBeenCalledTimes(4));
 
-      // The local render updated dataUpdatedAt, but the community read failed.
-      // The next focus must still retry instead of trusting that timestamp.
+      // The local source succeeded at +31s but the community read failed, so only
+      // the community source is stale; the next focus retries just that source.
       act(() => window.dispatchEvent(new Event("focus")));
-      await waitFor(() => expect(fetch).toHaveBeenCalledTimes(6));
+      await waitFor(() => expect(fetch).toHaveBeenCalledTimes(5));
     } finally {
       nowSpy.mockRestore();
       fetch.mockRestore();
@@ -711,7 +711,9 @@ describe("agent overview guidance and template loading", () => {
     };
     try {
       renderView(<Probe />, { wrapper });
-      await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+      // Local and community are independent queries: the local read fails while
+      // the community read still succeeds on mount.
+      await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
 
       act(() => window.dispatchEvent(new Event("focus")));
       await waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
