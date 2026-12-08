@@ -34,7 +34,7 @@ const (
 	defaultRemoteMaxWorkspaceBytes = 128 * 1024 * 1024
 	officialTemplateNamespace      = "agentichub"
 	remoteManifestFileName         = "agent.toml"
-	remoteAgentTemplatesPerPage    = 20
+	remoteAgentTemplatesPerPage    = 100
 	remoteCommunityTemplateType    = "csgclaw"
 )
 
@@ -109,6 +109,31 @@ type remoteAgentTemplate struct {
 type remoteAgentTemplateMetadata struct {
 	RepoPath       string                        `json:"repo_path"`
 	SensitiveCheck *remoteTemplateSensitiveCheck `json:"sensitive_check"`
+	AgentFile      json.RawMessage               `json:"agent_file"`
+}
+
+// remoteAgentFile mirrors the agent_file projection returned in the catalog.
+// The catalog is a list-time summary; the manifest remains the source of truth
+// for the detail page.
+type remoteAgentFile struct {
+	UID            string                        `json:"template_uid"`
+	Revision       int                           `json:"revision"`
+	SchemaVersion  string                        `json:"schema_version"`
+	Name           string                        `json:"name"`
+	Avatar         string                        `json:"avatar"`
+	DisplayName    string                        `json:"display_name"`
+	Description    string                        `json:"description"`
+	RuntimeKind    string                        `json:"runtime_kind"`
+	Version        string                        `json:"version"`
+	Image          remoteAgentFileImage          `json:"image"`
+	RuntimeOptions map[string]any                `json:"runtime_options"`
+	ModelConfig    *apitypes.TemplateModelConfig `json:"model_config"`
+	UpdatedAt      string                        `json:"updated_at"`
+}
+
+type remoteAgentFileImage struct {
+	Ref string                      `json:"ref"`
+	Env []apitypes.ImageEnvContract `json:"env"`
 }
 
 type remoteTemplateSensitiveCheck struct {
@@ -211,6 +236,7 @@ func (s *RemoteStore) ListOfficialAndOwned(ctx context.Context) ([]Template, err
 
 func (s *RemoteStore) list(ctx context.Context, officialAndOwned bool) ([]Template, error) {
 	repositories := make([]remoteCodeRepository, 0)
+	agentFiles := make(map[string]*remoteAgentFile)
 	seen := make(map[string]int)
 	agentTemplates, err := s.listAgentTemplates(ctx)
 	if err != nil {
@@ -227,6 +253,17 @@ func (s *RemoteStore) list(ctx context.Context, officialAndOwned bool) ([]Templa
 	for _, item := range agentTemplates {
 		if !strings.EqualFold(strings.TrimSpace(item.Type), remoteCommunityTemplateType) {
 			continue
+		}
+		id, err := normalizeRemoteTemplateID(item.Metadata.RepoPath)
+		if err != nil {
+			slog.Warn("skip invalid remote hub template path", "path", item.Metadata.RepoPath, "error", err)
+			continue
+		}
+		agentFile, err := parseRemoteAgentFile(item.Metadata.AgentFile)
+		if err != nil {
+			slog.Warn("ignore invalid remote hub agent_file", "id", id, "error", err)
+		} else if agentFile != nil {
+			agentFiles[id] = agentFile
 		}
 		repositories = appendRemoteTemplateRepositories(repositories, seen, []remoteCodeRepository{{
 			Name:        strings.TrimSpace(item.Name),
@@ -253,6 +290,14 @@ func (s *RemoteStore) list(ctx context.Context, officialAndOwned bool) ([]Templa
 				continue
 			}
 		}
+		if agentFile := agentFiles[id]; agentFile != nil {
+			item, err := s.templateFromCatalog(id, repository, agentFile)
+			if err == nil {
+				items = append(items, item)
+				continue
+			}
+			slog.Warn("fall back to remote hub manifest after catalog summary failure", "id", id, "error", err)
+		}
 		item, err := s.getTemplate(ctx, id, repository)
 		if err != nil {
 			if !errors.Is(err, errInvalidRemoteTemplate) && !errors.Is(err, ErrTemplateNotFound) {
@@ -264,6 +309,92 @@ func (s *RemoteStore) list(ctx context.Context, officialAndOwned bool) ([]Templa
 		items = append(items, item)
 	}
 	return items, nil
+}
+
+func parseRemoteAgentFile(raw json.RawMessage) (*remoteAgentFile, error) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil, nil
+	}
+	var file remoteAgentFile
+	if err := json.Unmarshal(raw, &file); err != nil {
+		return nil, err
+	}
+	return &file, nil
+}
+
+func (s *RemoteStore) templateFromCatalog(id string, repository remoteCodeRepository, file *remoteAgentFile) (Template, error) {
+	runtimeKind := normalizeTemplateRuntimeKind(file.RuntimeKind)
+	if !isSupportedTemplateRuntimeKind(runtimeKind) {
+		return Template{}, fmt.Errorf("%w: unsupported runtime kind %q", errInvalidRemoteTemplate, file.RuntimeKind)
+	}
+	runtimeOptions, err := normalizeTemplateRuntimeOptions(runtimeKind, file.RuntimeOptions)
+	if err != nil {
+		return Template{}, fmt.Errorf("%w: validate catalog runtime options: %w", errInvalidRemoteTemplate, err)
+	}
+	modelConfig, err := normalizeTemplateModelConfig(file.ModelConfig)
+	if err != nil {
+		return Template{}, fmt.Errorf("%w: validate catalog model config: %w", errInvalidRemoteTemplate, err)
+	}
+	updatedAt, err := parseManifestUpdatedAt(file.UpdatedAt)
+	if err != nil {
+		return Template{}, fmt.Errorf("%w: validate catalog updated_at: %w", errInvalidRemoteTemplate, err)
+	}
+	if updatedAt.IsZero() {
+		updatedAt = repository.UpdatedAt
+	}
+	name := firstNonEmptyTemplateValue(file.Name, remoteTemplateName(id), repository.Nickname, repository.Name)
+	displayName := firstNonEmptyTemplateValue(file.DisplayName, file.Name, remoteTemplateName(id))
+	description := firstNonEmptyTemplateValue(file.Description, repository.Description)
+	return Template{
+		ID:             remoteTemplateName(id),
+		Namespace:      strings.SplitN(id, "/", 2)[0],
+		Avatar:         strings.TrimSpace(file.Avatar),
+		Name:           name,
+		DisplayName:    displayName,
+		Description:    description,
+		Role:           TemplateRoleWorker,
+		RuntimeKind:    runtimeKind,
+		Version:        strings.TrimSpace(file.Version),
+		UID:            strings.TrimSpace(file.UID),
+		Revision:       file.Revision,
+		Image:          strings.TrimSpace(file.Image.Ref),
+		ImageEnv:       normalizeRemoteAgentImageEnv(file.Image.Env),
+		RuntimeOptions: runtimeOptions,
+		ModelConfig:    modelConfig,
+		Metadata:       repository.Metadata,
+		Recommended:    repository.Recommended,
+		WorkspaceRef:   WorkspaceRef{Kind: WorkspaceKindDir},
+		UpdatedAt:      updatedAt,
+	}, nil
+}
+
+func normalizeRemoteAgentImageEnv(items []apitypes.ImageEnvContract) []apitypes.ImageEnvContract {
+	out := make([]apitypes.ImageEnvContract, 0, len(items))
+	for _, item := range items {
+		name := strings.TrimSpace(item.Name)
+		if name == "" {
+			continue
+		}
+		out = append(out, apitypes.ImageEnvContract{
+			Name:     name,
+			Required: item.Required,
+			Secret:   item.Secret,
+			Default:  strings.TrimSpace(item.Default),
+		})
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func firstNonEmptyTemplateValue(values ...string) string {
+	for _, value := range values {
+		if trimmed := strings.TrimSpace(value); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
 }
 
 func (s *RemoteStore) listAgentTemplates(ctx context.Context) ([]remoteAgentTemplate, error) {
