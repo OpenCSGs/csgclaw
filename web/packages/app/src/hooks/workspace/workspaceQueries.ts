@@ -307,8 +307,7 @@ export function useWorkspaceHubTemplatesQuery(
   const queryKey = options.officialAndOwned
     ? [...workspaceQueryKeys.hubTemplates(), "official-and-owned"]
     : workspaceQueryKeys.hubTemplates();
-  const initialQueryState = queryClient.getQueryState(queryKey);
-  const lastRemoteFetchedAtRef = useRef(initialQueryState?.status === "success" ? initialQueryState.dataUpdatedAt : 0);
+  const remoteFetchedAtKey = [...queryKey, "remote-fetched-at"];
   const queryKeyRef = useRef(queryKey);
   queryKeyRef.current = queryKey;
   const query = useQuery<HubTemplate[]>({
@@ -326,12 +325,13 @@ export function useWorkspaceHubTemplatesQuery(
         payload = await fetchHubTemplates("remote", options.officialAndOwned === true);
       } catch (error) {
         // Do not keep a previous success timestamp after a failed community read.
-        lastRemoteFetchedAtRef.current = 0;
+        queryClient.setQueryData<number>(remoteFetchedAtKey, 0);
         throw error;
       }
       // The local setQueryData above also bumps dataUpdatedAt. Keep a separate
-      // timestamp so a failed community read cannot make the list look fresh.
-      lastRemoteFetchedAtRef.current = Date.now();
+      // timestamp keyed by the query so a failed community read cannot make the
+      // list look fresh, and a remount can reuse the last success.
+      queryClient.setQueryData<number>(remoteFetchedAtKey, Date.now());
       const current = queryClient.getQueryData<HubTemplate[]>(queryKey) || items;
       return [...current.filter((item) => item.source?.kind !== "remote"), ...(Array.isArray(payload) ? payload : [])];
     },
@@ -347,7 +347,8 @@ export function useWorkspaceHubTemplatesQuery(
       if (document.visibilityState === "hidden") return;
       const state = queryClient.getQueryState(queryKeyRef.current);
       if (!state || state.fetchStatus === "fetching") return;
-      const lastRemoteFetchedAt = lastRemoteFetchedAtRef.current;
+      const metaKey = [...queryKeyRef.current, "remote-fetched-at"];
+      const lastRemoteFetchedAt = queryClient.getQueryData<number>(metaKey) ?? 0;
       if (lastRemoteFetchedAt > 0) {
         if (Date.now() - lastRemoteFetchedAt < 30_000) return;
       } else if (state.data === undefined && state.status !== "error") {

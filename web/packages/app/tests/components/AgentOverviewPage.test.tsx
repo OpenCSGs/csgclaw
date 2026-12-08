@@ -613,6 +613,38 @@ describe("agent overview guidance and template loading", () => {
     }
   });
 
+  it("reuses the community freshness timestamp after remount", async () => {
+    const actual = await vi.importActual<typeof import("@/hooks/workspace/workspaceQueries")>(
+      "@/hooks/workspace/workspaceQueries",
+    );
+    const remote: HubTemplate = {
+      ...template,
+      id: "agentichub/visit-prep",
+      name: "Visit Prep",
+      source: { kind: "remote" },
+    };
+    const fetch = vi.spyOn(hubAPI, "fetchHubTemplates").mockImplementation(async (scope) => {
+      return scope === "remote" ? [remote] : [template];
+    });
+    const { wrapper } = createQueryWrapper();
+    const Probe = () => {
+      const query = actual.useWorkspaceHubTemplatesQuery({ enabled: true, refreshWhenVisible: true });
+      return <output aria-label="template count">{query.data?.length ?? 0}</output>;
+    };
+    try {
+      const first = renderView(<Probe />, { wrapper });
+      await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+      first.unmount();
+
+      renderView(<Probe />, { wrapper });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(screen.getByLabelText("template count")).toHaveTextContent("2");
+    } finally {
+      fetch.mockRestore();
+    }
+  });
+
   it("keeps the freshness window anchored to the last successful community read", async () => {
     const actual = await vi.importActual<typeof import("@/hooks/workspace/workspaceQueries")>(
       "@/hooks/workspace/workspaceQueries",
