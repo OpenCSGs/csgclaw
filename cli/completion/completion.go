@@ -59,6 +59,22 @@ func FullSpec() CommandSpec {
 		Flags: fullGlobalFlags(),
 		Children: []CommandSpec{
 			{
+				Name:    "auth",
+				Summary: "Manage local OpenCSG authentication.",
+				Children: []CommandSpec{{
+					Name:    "login",
+					Summary: "Sign in with an access token from standard input.",
+					Flags: []FlagSpec{
+						{Name: "token-stdin"},
+						{Name: "username", TakesValue: true},
+						{Name: "user-uuid", TakesValue: true},
+						{Name: "hub-url", TakesValue: true},
+						{Name: "gateway-url", TakesValue: true},
+						{Name: "site-url", TakesValue: true},
+					},
+				}},
+			},
+			{
 				Name:    "serve",
 				Summary: "Start the local HTTP server.",
 				Flags: []FlagSpec{

@@ -7,8 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -18,6 +21,7 @@ import (
 	"csgclaw/internal/activity"
 	"csgclaw/internal/agentengine"
 	agent "csgclaw/internal/agentengine/agents"
+	"csgclaw/internal/auth"
 	csgclawchannel "csgclaw/internal/channel/csgclaw"
 	csgclawinteraction "csgclaw/internal/channel/csgclaw/interaction"
 	channelrender "csgclaw/internal/channel/csgclaw/render"
@@ -2245,7 +2249,74 @@ func (m *fakeFeishuBindingManager) Close() {
 	}
 }
 
+func TestRefreshStartupModelProvidersAfterTokenLogin(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		want := "Bearer fixture-token"
+		switch r.URL.Path {
+		case "/hf/api/whoami-v2":
+			fmt.Fprint(w, `{"name":"alice"}`)
+		case "/api/v1/user/alice":
+			fmt.Fprint(w, `{"data":{"username":"alice","uuid":"id-1"}}`)
+		case "/api/v1/namespaces/id-1/apikeys/builtin":
+			if r.URL.Query().Get("current_user") != "alice" {
+				t.Error("wrong current user")
+			}
+			fmt.Fprint(w, `{"data":{"token":"gk_fixture"}}`)
+		case "/gateway/v1/models":
+			want = "Bearer gk_fixture"
+			fmt.Fprint(w, `{"data":[{"id":"auto","metadata":{"auto_routing":{"default_profile":"balanced","profiles":[{"id":"balanced"}]}}}]}`)
+		default:
+			t.Errorf("unexpected request to %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+		if r.Header.Get("Authorization") != want {
+			t.Errorf("wrong credential for %s", r.URL.Path)
+		}
+	}))
+	defer server.Close()
+	err := auth.Default().LoginWithToken(t.Context(), "fixture-token", auth.TokenLoginOptions{
+		Username: "alice", UserUUID: "id-1",
+		Environment: auth.Environment{
+			OpenCSGBaseURL: "https://site.example.test", CSGHubBaseURL: server.URL, AIGatewayBaseURL: server.URL + "/gateway/v1",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Config{Server: config.ServerConfig{DeploymentMode: "csghub"},
+		Models: config.LLMConfig{Default: "remote.original", Providers: map[string]config.ProviderConfig{
+			"remote":  {BaseURL: server.URL + "/remote", Models: []string{"original"}},
+			"custom":  {BaseURL: server.URL + "/custom", APIKey: "custom-key"},
+			"opencsg": {Models: []string{"stale"}},
+		}},
+	}
+	path := filepath.Join(home, ".csgclaw", "config.toml")
+	updated, results, err := refreshStartupModelProviders(t.Context(), cfg, path, nil)
+	if err != nil || len(results) != 1 || results[0].ID != "opencsg" || results[0].Status != agent.ModelProviderStatusConnected {
+		t.Fatalf("refresh results = %+v, error = %v", results, err)
+	}
+	state, _ := config.ModelsPathForConfigPath(path)
+	saved, ok, err := config.LoadModels(state)
+	if err != nil || !ok {
+		t.Fatalf("load saved models: %v, %v", ok, err)
+	}
+	for _, models := range []config.LLMConfig{updated.Models, saved} {
+		if !slices.Equal(models.Providers["opencsg"].Models, []string{"auto", "auto:balanced"}) ||
+			!slices.Equal(models.Providers["remote"].Models, []string{"original"}) || models.Providers["custom"].APIKey != "custom-key" {
+			t.Fatal("unexpected catalog or unrelated provider changed")
+		}
+	}
+	if status, err := auth.Default().Status(t.Context()); err != nil || !status.Authenticated {
+		t.Fatal("catalog update lost the account")
+	}
+}
+
 func TestRefreshStartupModelProvidersSkipsCSGHub(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", t.TempDir())
 	previous := CheckCatalogModelProvider
 	t.Cleanup(func() { CheckCatalogModelProvider = previous })
 	CheckCatalogModelProvider = func(context.Context, agent.ModelProviderCheckInput) agent.ModelProviderCheckResult {

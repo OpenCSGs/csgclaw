@@ -11,6 +11,7 @@ import (
 
 	agentcmd "csgclaw/cli/agent"
 	appscmd "csgclaw/cli/apps"
+	authcmd "csgclaw/cli/auth"
 	"csgclaw/cli/command"
 	completioncmd "csgclaw/cli/completion"
 	"csgclaw/cli/connectorpackage"
@@ -82,6 +83,7 @@ func (a *App) registerDefaultCommands() {
 		servecmd.NewStopCmd(),
 		agentcmd.NewCmd(),
 		appscmd.NewCmd(),
+		authcmd.NewCmd(),
 		templatecmd.NewCmd(),
 		skillcmd.NewCmd(),
 		modelcmd.NewCmd(),

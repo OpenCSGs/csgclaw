@@ -1829,8 +1829,8 @@ func TestRootHelpIncludesAvailableCommands(t *testing.T) {
 	}
 }
 
-func TestExecuteDoesNotRegisterTopLevelAuthAliases(t *testing.T) {
-	for _, args := range [][]string{{"auth", "login", "codex"}, {"codex-login"}, {"claude-login"}} {
+func TestExecuteDoesNotRegisterTopLevelModelAuthAliases(t *testing.T) {
+	for _, args := range [][]string{{"codex-login"}, {"claude-login"}} {
 		var stderr bytes.Buffer
 		app := &App{
 			stdout:     &bytes.Buffer{},

@@ -38,6 +38,7 @@ import (
 	appbootstrap "csgclaw/internal/app"
 	"csgclaw/internal/app/channelwiring"
 	"csgclaw/internal/app/runtimewiring"
+	"csgclaw/internal/auth"
 	csgclawchannel "csgclaw/internal/channel/csgclaw"
 	"csgclaw/internal/channel/csgclaw/binding"
 	"csgclaw/internal/channel/csgclaw/delivery"
@@ -1020,9 +1021,6 @@ func reconcileInterruptedUserInputMessages(imSvc *im.Service) error {
 }
 
 func refreshStartupModelProviders(ctx context.Context, cfg config.Config, configPath string, svc *agent.Controller) (config.Config, []agent.ModelProviderCheckResult, error) {
-	if cfg.IsCSGHubDeployment() {
-		return cfg, nil, nil
-	}
 	configPath = strings.TrimSpace(configPath)
 	if configPath == "" {
 		return cfg, nil, nil
@@ -1031,7 +1029,25 @@ func refreshStartupModelProviders(ctx context.Context, cfg config.Config, config
 	if llmCfg.IsZero() && !cfg.LLM.IsZero() {
 		llmCfg = cfg.LLM
 	}
-	updatedLLM, results, changed := agent.RefreshModelProviderCatalog(ctx, llmCfg, CheckCatalogModelProvider)
+	var updatedLLM config.LLMConfig
+	var results []agent.ModelProviderCheckResult
+	var changed bool
+	if cfg.IsCSGHubDeployment() {
+		status, err := auth.Default().Status(ctx)
+		if err != nil || !status.Authenticated || status.LoginMethod != auth.LoginMethodToken {
+			return cfg, nil, err
+		}
+		// A pre-start login has no HTTP callback to refresh its catalog. Keep
+		// the platform's remote provider and all unrelated providers untouched.
+		const id = agent.ModelProviderIDOpenCSG
+		result := CheckCatalogModelProvider(ctx, agent.ModelProviderCheckInput{ID: id})
+		clearedLLM, cleared := agent.ClearModelProviderCachedState(llmCfg, id)
+		var applied bool
+		updatedLLM, applied = agent.ApplyModelProviderCheckResult(clearedLLM, id, result)
+		results, changed = []agent.ModelProviderCheckResult{result}, cleared || applied
+	} else {
+		updatedLLM, results, changed = agent.RefreshModelProviderCatalog(ctx, llmCfg, CheckCatalogModelProvider)
+	}
 	if !changed {
 		return cfg, results, nil
 	}

@@ -101,6 +101,9 @@ func EnvironmentFromStatus(status Status) Environment {
 			env.CSGHubBaseURL = csgHubBaseURL
 		}
 	}
+	if status.LoginMethod == LoginMethodToken && status.BaseURL != "" {
+		env.CSGHubBaseURL = status.BaseURL
+	}
 	if baseURL := strings.TrimRight(strings.TrimSpace(status.AIGatewayBaseURL), "/"); baseURL != "" {
 		env.AIGatewayBaseURL = baseURL
 	}
@@ -230,16 +233,15 @@ func (s *Service) completeCallbackWithAdvertiseBaseURL(ctx context.Context, valu
 		},
 		LastRefresh: now,
 	}
-	if err := store.Save(record); err != nil {
-		return "", err
-	}
+	var gateway *CSGHubProviderCredentials
 	if builtinAPIKey != "" || env.AIGatewayBaseURL != "" {
-		if err := store.SaveCSGHubProviderCredentials(CSGHubProviderCredentials{
+		gateway = &CSGHubProviderCredentials{
 			AIGatewayBaseURL:       env.AIGatewayBaseURL,
 			AIGatewayBuiltinAPIKey: builtinAPIKey,
-		}); err != nil {
-			return "", err
 		}
+	}
+	if err := store.save(record, gateway); err != nil {
+		return "", err
 	}
 
 	if returnURL := callbackReturnURL(values, advertiseBaseURL); returnURL != "" {
@@ -252,6 +254,7 @@ func (s *Service) completeCallbackWithAdvertiseBaseURL(ctx context.Context, valu
 }
 
 type userProfile struct {
+	UUID     string
 	Username string
 	Name     string
 	Avatar   string
@@ -262,7 +265,7 @@ func (s *Service) fetchAuthDetails(ctx context.Context, baseURL, jwtToken, userI
 	if err != nil {
 		return "", "", userProfile{}, err
 	}
-	profile, err := s.fetchUserProfile(ctx, baseURL, userID)
+	profile, err := s.fetchUserProfile(ctx, baseURL, userID, "")
 	if err != nil {
 		profile = userProfile{}
 	}
@@ -306,7 +309,7 @@ func (s *Service) fetchUserAccessToken(ctx context.Context, baseURL, jwtToken, u
 	return "", fmt.Errorf("get csghub user access token: token not found")
 }
 
-func (s *Service) fetchUserProfile(ctx context.Context, baseURL, userID string) (userProfile, error) {
+func (s *Service) fetchUserProfile(ctx context.Context, baseURL, userID, token string) (userProfile, error) {
 	endpoint, err := joinAPIPath(baseURL, "/api/v1/user/"+url.PathEscape(userID))
 	if err != nil {
 		return userProfile{}, err
@@ -316,10 +319,14 @@ func (s *Service) fetchUserProfile(ctx context.Context, baseURL, userID string) 
 		return userProfile{}, err
 	}
 	req.Header.Set("Accept", "application/json")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
 
 	var resp struct {
 		Msg  string `json:"msg"`
 		Data struct {
+			UUID        string `json:"uuid"`
 			Username    string `json:"username"`
 			Name        string `json:"name"`
 			Nickname    string `json:"nickname"`
@@ -331,6 +338,7 @@ func (s *Service) fetchUserProfile(ctx context.Context, baseURL, userID string) 
 		return userProfile{}, err
 	}
 	return userProfile{
+		UUID:     strings.TrimSpace(resp.Data.UUID),
 		Username: strings.TrimSpace(resp.Data.Username),
 		Name:     firstNonEmpty(resp.Data.Name, resp.Data.Nickname, resp.Data.DisplayName),
 		Avatar:   strings.TrimSpace(resp.Data.Avatar),

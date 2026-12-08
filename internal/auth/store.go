@@ -34,6 +34,7 @@ type Tokens struct {
 }
 
 type Account struct {
+	LoginMethod    string    `json:"login_method,omitempty"`
 	UserID         string    `json:"user_id"`
 	UserUUID       string    `json:"user_uuid"`
 	Name           string    `json:"name,omitempty"`
@@ -50,6 +51,7 @@ type CSGHubProviderCredentials struct {
 }
 
 type Status struct {
+	LoginMethod      string     `json:"-"`
 	Authenticated    bool       `json:"authenticated"`
 	UserID           string     `json:"user_id,omitempty"`
 	UserUUID         string     `json:"user_uuid,omitempty"`
@@ -159,6 +161,12 @@ func (s Store) Load() (Record, bool, error) {
 }
 
 func (s Store) Save(record Record) error {
+	return s.save(record, nil)
+}
+
+// A login replaces account and gateway credentials together so a new identity
+// can never inherit the previous account's built-in API key in state.json.
+func (s Store) save(record Record, gateway *CSGHubProviderCredentials) error {
 	path, err := s.Path()
 	if err != nil {
 		return err
@@ -175,6 +183,11 @@ func (s Store) Save(record Record) error {
 			openCSG.Tokens = record.Tokens
 			openCSG.Account = record.Account
 			openCSG.LastRefresh = record.LastRefresh
+			if gateway != nil {
+				credentials := normalizeCSGHubProviderCredentials(*gateway)
+				openCSG.AIGatewayBaseURL = credentials.AIGatewayBaseURL
+				openCSG.AIGatewayBuiltinAPIKey = credentials.AIGatewayBuiltinAPIKey
+			}
 		}); err != nil {
 			return fmt.Errorf("write auth store: %w", err)
 		}
@@ -182,6 +195,9 @@ func (s Store) Save(record Record) error {
 	}
 	if err := writeJSONFile(path, record); err != nil {
 		return fmt.Errorf("write auth store: %w", err)
+	}
+	if gateway != nil {
+		return s.SaveCSGHubProviderCredentials(*gateway)
 	}
 	return nil
 }
@@ -325,6 +341,7 @@ func (r Record) Status() Status {
 		return Status{}
 	}
 	status := Status{
+		LoginMethod:    r.Account.LoginMethod,
 		Authenticated:  true,
 		UserID:         r.Account.UserID,
 		UserUUID:       r.Account.UserUUID,
