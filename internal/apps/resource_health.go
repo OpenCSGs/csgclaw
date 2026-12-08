@@ -94,6 +94,17 @@ func (s *Service) RecordResourceProbe(resource Installation, probe ProbeResult) 
 	if err != nil {
 		return Installation{}, err
 	}
+	if e.record.UpdatedAt.Equal(resource.UpdatedAt) && probe.Connected && probe.ToolsUnchecked && e.record.Enabled {
+		select {
+		case s.healthWake <- struct{}{}:
+		default:
+		}
+		out := s.viewLocked(e)
+		if out.Status == "not_connected" {
+			out.Status = "connecting"
+		}
+		return out, nil
+	}
 	if e.record.UpdatedAt.Equal(resource.UpdatedAt) && probe.Connected &&
 		probe.credentialService == s && probe.credentialGeneration == s.credentialGeneration {
 		e.resourceHealth = &resourceHealth{version: resource.UpdatedAt, checkedAt: time.Now(), status: Installation{Status: "connected"}, tools: copyJSON(probe.Tools)}
@@ -122,14 +133,33 @@ func (s *Service) runResourceHealth() {
 	defer s.cliWG.Done()
 	var workers sync.WaitGroup
 	defer workers.Wait()
-	pending := map[string]bool{}
+	type probeVersion struct {
+		resource    time.Time
+		credentials uint64
+	}
+	pending := map[string]probeVersion{}
 	completed := make(chan string)
 	for {
 		select {
 		case <-s.ctx.Done():
 			return
 		case id := <-completed:
+			version := pending[id]
 			delete(pending, id)
+			// Saves and credential rotations can invalidate a running check.
+			// Their wake may already have been consumed while the resource was busy.
+			item, err := s.Get(s.ctx, "", id)
+			if err != nil || !item.Enabled {
+				continue
+			}
+			usesSharedCredentials := item.Config.AuthMode == "connector" || item.Config.PlatformCredentialSource == "opencsg_login"
+			credentialsChanged := usesSharedCredentials && s.currentCredentialGeneration() != version.credentials
+			if !item.UpdatedAt.Equal(version.resource) || credentialsChanged {
+				select {
+				case s.healthWake <- struct{}{}:
+				default:
+				}
+			}
 		case <-s.healthWake:
 			if s.ctx.Err() != nil {
 				return
@@ -139,11 +169,11 @@ func (s *Service) runResourceHealth() {
 				continue
 			}
 			for _, item := range items {
-				if pending[item.InstallationID] || item.Kind == KindCLI || !item.Enabled {
+				if _, busy := pending[item.InstallationID]; busy || item.Kind == KindCLI || !item.Enabled {
 					continue
 				}
 				id := item.InstallationID
-				pending[id] = true
+				pending[id] = probeVersion{resource: item.UpdatedAt, credentials: s.currentCredentialGeneration()}
 				workers.Add(1)
 				go func() {
 					defer workers.Done()

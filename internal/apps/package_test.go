@@ -3,10 +3,15 @@ package apps
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -373,5 +378,283 @@ func TestMCPPackageConnectsWithDeclaredEndpoint(t *testing.T) {
 	}
 	if item.Config.URL != upstream.URL || item.CredentialsSet["token"] != true {
 		t.Fatalf("settings=%+v", item)
+	}
+}
+
+func TestGitLabBundledSkillBinding(t *testing.T) {
+	for _, existing := range []bool{false, true} {
+		name := "new binding"
+		if existing {
+			name = "binding saved before bundled skill"
+		}
+		t.Run(name, func(t *testing.T) {
+			rt := newPackageRuntime(t)
+			options := Options{Runtime: rt}
+			path := filepath.Join(t.TempDir(), "state.json")
+			s, err := NewService(path, options)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = s.Close() })
+			if existing {
+				pkg := s.packages["gitlab"]
+				pkg.Manifest.Version = "0.1.0"
+				pkg.Manifest.Skills = ""
+				pkg.SkillFiles = nil
+				s.packages["gitlab"] = pkg
+			}
+
+			ctx := t.Context()
+			const endpoint = "https://gitlab-mcp.example/mcp"
+			resource, err := s.Create(ctx, "", CreateRequest{
+				AppID: "gitlab", Name: "GitLab", Config: Config{URL: endpoint, AuthMode: "none"},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			binding, err := s.Bind(ctx, "worker", BindRequest{ResourceID: resource.InstallationID})
+			if err != nil {
+				t.Fatal(err)
+			}
+			target := filepath.Join(rt.root, "worker", "gitlab", "SKILL.md")
+			if existing {
+				if _, err := os.Stat(target); !os.IsNotExist(err) {
+					t.Fatalf("legacy binding should start without a skill: %v", err)
+				}
+				if err := s.Close(); err != nil {
+					t.Fatal(err)
+				}
+				s, err = NewService(path, options)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			got := waitPackageBinding(t, s, "worker", binding.InstallationID)
+			if got.LastErrorCode != "" || got.Config.URL != endpoint || len(got.Skills) != 1 || got.Skills[0].Name != "gitlab" {
+				t.Fatalf("unexpected GitLab binding: %+v", got)
+			}
+			if _, err := os.Stat(target); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.Delete(ctx, "worker", binding.InstallationID); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(target); !os.IsNotExist(err) {
+				t.Fatalf("skill still present after unbinding: %v", err)
+			}
+		})
+	}
+}
+
+type skillConflictRuntime struct{ *packageRuntime }
+
+func (r skillConflictRuntime) PlanSkills(id, bundle, version string, previous []skill.ManagedSkill, enabled bool) (skill.SkillPlan, error) {
+	if enabled {
+		return skill.SkillPlan{}, errors.New("skill_conflict: gitlab")
+	}
+	return r.packageRuntime.PlanSkills(id, bundle, version, previous, enabled)
+}
+
+func TestGitLabSkillConflictKeepsAgentRunning(t *testing.T) {
+	rt := skillConflictRuntime{newPackageRuntime(t)}
+	s := newTestService(t, Options{Runtime: rt})
+	ctx := t.Context()
+	resource, err := s.Create(ctx, "", CreateRequest{AppID: "gitlab", Name: "GitLab"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding, err := s.Bind(ctx, "worker", BindRequest{ResourceID: resource.InstallationID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := waitPackageBinding(t, s, "worker", binding.InstallationID)
+	if got.LastErrorCode != "configuration_failed" {
+		t.Fatalf("binding error = %q", got.LastErrorCode)
+	}
+	if err := s.CheckCLIReady("worker"); err != nil {
+		t.Fatalf("rejected plan blocks Agent: %v", err)
+	}
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	if !rt.running["worker"] || len(rt.events) != 0 {
+		t.Fatalf("conflict stopped the Agent: %v", rt.events)
+	}
+}
+
+func TestGitLabSettingsUpdateDoesNotReapplyUnchangedSkill(t *testing.T) {
+	rt := newPackageRuntime(t)
+	s := newTestService(t, Options{Runtime: rt})
+	ctx := t.Context()
+	resource, err := s.Create(ctx, "", CreateRequest{AppID: "gitlab", Name: "GitLab"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding, err := s.Bind(ctx, "worker", BindRequest{ResourceID: resource.InstallationID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitPackageBinding(t, s, "worker", binding.InstallationID)
+	rt.mu.Lock()
+	rt.events = nil
+	rt.mu.Unlock()
+
+	name := "Renamed GitLab"
+	if _, err := s.UpdateResourceAt(ctx, resource.InstallationID, UpdateRequest{Name: &name}, resource.UpdatedAt); err != nil {
+		t.Fatal(err)
+	}
+	s.processConnectorWork(false)
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	if len(rt.events) != 0 {
+		t.Fatalf("unchanged skill restarted the Agent: %v", rt.events)
+	}
+}
+
+func TestGitLabSkillAppliesAfterMCPConnectionFailure(t *testing.T) {
+	rt := newPackageRuntime(t)
+	var failing atomic.Bool
+	failing.Store(true)
+	mcp := upstreamServer(t)
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if failing.Load() {
+			http.Error(w, "fixture unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		mcp.Config.Handler.ServeHTTP(w, req)
+	}))
+	t.Cleanup(proxy.Close)
+	s := newTestService(t, Options{Runtime: rt})
+	ctx := t.Context()
+	resource, err := s.Create(ctx, "", CreateRequest{AppID: "gitlab", Name: "GitLab",
+		Config: Config{URL: proxy.URL, AuthMode: "bearer"}, Credentials: Credentials{Token: "fixture"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	s.cliWorkMu.Lock()
+	binding, err := s.Bind(ctx, "worker", BindRequest{ResourceID: resource.InstallationID, Connect: true})
+	s.cliWorkMu.Unlock()
+	if err != nil || binding.LastErrorCode == "" {
+		t.Fatalf("binding did not record initial failure: %+v, err = %v", binding, err)
+	}
+	s.processConnectorWork(false)
+	binding, err = s.Get(ctx, "worker", binding.InstallationID)
+	if err != nil || len(binding.Skills) != 1 || binding.LastErrorCode == "" {
+		t.Fatalf("skill did not apply independently of the connection error: %+v, err = %v", binding, err)
+	}
+
+	failing.Store(false)
+	binding, err = s.Connect(ctx, "worker", binding.InstallationID)
+	if err != nil || binding.Status != "connected" || len(binding.Skills) != 1 {
+		t.Fatalf("binding did not settle after reconnect: %+v, err = %v", binding, err)
+	}
+}
+
+type delayedSkillConflictRuntime struct {
+	*packageRuntime
+	started chan struct{}
+	release chan struct{}
+	planned atomic.Bool
+}
+
+func (r *delayedSkillConflictRuntime) PlanSkills(id, bundle, version string, previous []skill.ManagedSkill, enabled bool) (skill.SkillPlan, error) {
+	if enabled && r.planned.CompareAndSwap(false, true) {
+		close(r.started)
+		<-r.release
+		return skill.SkillPlan{}, errors.New("skill_conflict: stale plan")
+	}
+	return r.packageRuntime.PlanSkills(id, bundle, version, previous, enabled)
+}
+
+func TestGitLabObsoleteSkillConflictPreservesNewBindingOperation(t *testing.T) {
+	rt := &delayedSkillConflictRuntime{packageRuntime: newPackageRuntime(t), started: make(chan struct{}), release: make(chan struct{})}
+	s := newTestService(t, Options{Runtime: rt})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(rt.release) }) }
+	defer unblock()
+
+	ctx := t.Context()
+	resource, err := s.Create(ctx, "", CreateRequest{AppID: "gitlab", Name: "GitLab"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding, err := s.Bind(ctx, "worker", BindRequest{ResourceID: resource.InstallationID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-rt.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("initial skill preflight did not start")
+	}
+	// Toggle twice to cover supersession even when the desired state ends up unchanged.
+	for _, enabled := range []bool{false, true} {
+		if _, err := s.Update(ctx, "worker", binding.InstallationID, UpdateRequest{Enabled: &enabled}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	unblock()
+	got := waitPackageBinding(t, s, "worker", binding.InstallationID)
+	if got.LastErrorCode != "" || !got.Enabled || len(got.Skills) != 1 {
+		t.Fatalf("obsolete preflight interfered with the new binding operation: %+v", got)
+	}
+}
+
+type countingSkillRuntime struct {
+	*packageRuntime
+	applies atomic.Int32
+}
+
+func (r *countingSkillRuntime) ApplySkills(ctx context.Context, id string, plan skill.SkillPlan) error {
+	r.applies.Add(1)
+	return r.packageRuntime.ApplySkills(ctx, id, plan)
+}
+
+func TestGitLabSkillCallbackSkipsSupersededPlan(t *testing.T) {
+	rt := &countingSkillRuntime{packageRuntime: newPackageRuntime(t)}
+	waiting, release := make(chan struct{}), make(chan struct{})
+	var once, releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	rt.beforeApply = func(ctx context.Context) error {
+		once.Do(func() {
+			close(waiting)
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+		})
+		return ctx.Err()
+	}
+	s := newTestService(t, Options{Runtime: rt})
+	defer unblock()
+	ctx := t.Context()
+	resource, err := s.Create(ctx, "", CreateRequest{AppID: "gitlab", Name: "GitLab"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding, err := s.Bind(ctx, "worker", BindRequest{ResourceID: resource.InstallationID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-waiting:
+	case <-time.After(2 * time.Second):
+		t.Fatal("first task did not reach the runtime callback gate")
+	}
+	// Replace the request even though the final enabled state is unchanged.
+	for _, enabled := range []bool{false, true} {
+		if _, err := s.Update(ctx, "worker", binding.InstallationID, UpdateRequest{Enabled: &enabled}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	unblock()
+	got := waitPackageBinding(t, s, "worker", binding.InstallationID)
+	s.processConnectorWork(false)
+	rt.mu.Lock()
+	events := len(rt.events)
+	rt.mu.Unlock()
+	if got.LastErrorCode != "" || len(got.Skills) != 1 || rt.applies.Load() != 1 || events != 4 {
+		t.Fatalf("expected old callback to skip and the new task to install: binding=%+v applies=%d lifecycle events=%d", got, rt.applies.Load(), events)
 	}
 }

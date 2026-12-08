@@ -149,26 +149,29 @@ type Installation struct {
 }
 
 type CreateRequest struct {
-	Kind        string      `json:"kind,omitempty"`
-	AppID       string      `json:"app_id"`
-	Name        string      `json:"name"`
-	Config      Config      `json:"config"`
-	Credentials Credentials `json:"credentials"`
-	Connect     bool        `json:"connect"`
+	BackgroundToolDiscovery bool        `json:"background_tool_discovery,omitempty"`
+	Kind                    string      `json:"kind,omitempty"`
+	AppID                   string      `json:"app_id"`
+	Name                    string      `json:"name"`
+	Config                  Config      `json:"config"`
+	Credentials             Credentials `json:"credentials"`
+	Connect                 bool        `json:"connect"`
 }
 
 type UpdateRequest struct {
-	Name        *string      `json:"name,omitempty"`
-	Enabled     *bool        `json:"enabled,omitempty"`
-	Config      *Config      `json:"config,omitempty"`
-	Credentials *Credentials `json:"credentials,omitempty"`
+	BackgroundToolDiscovery bool         `json:"background_tool_discovery,omitempty"`
+	Name                    *string      `json:"name,omitempty"`
+	Enabled                 *bool        `json:"enabled,omitempty"`
+	Config                  *Config      `json:"config,omitempty"`
+	Credentials             *Credentials `json:"credentials,omitempty"`
 }
 
 type ProbeRequest struct {
-	AppID          string      `json:"app_id"`
-	InstallationID string      `json:"installation_id,omitempty"`
-	Config         Config      `json:"config"`
-	Credentials    Credentials `json:"credentials"`
+	SkipToolDiscovery bool        `json:"skip_tool_discovery,omitempty"`
+	AppID             string      `json:"app_id"`
+	InstallationID    string      `json:"installation_id,omitempty"`
+	Config            Config      `json:"config"`
+	Credentials       Credentials `json:"credentials"`
 }
 
 type ProbeResult struct {
@@ -176,6 +179,7 @@ type ProbeResult struct {
 	credentialService     *Service
 	credentialGeneration  uint64
 	credentialConnectorID string
+	ToolsUnchecked        bool                `json:"tools_unchecked,omitempty"`
 	Connected             bool                `json:"connected"`
 	Tools                 []*mcp.Tool         `json:"tools"`
 	ServerInfo            *mcp.Implementation `json:"server_info,omitempty"`

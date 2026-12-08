@@ -9,6 +9,8 @@ import (
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -340,6 +342,152 @@ func TestResourceDiscoverySurvivesListRequest(t *testing.T) {
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("request cancellation stopped discovery: status=%s", item.Status)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestBackgroundDiscoveryChecksNewRevisionAfterOlderProbe(t *testing.T) {
+	ctx := t.Context()
+	upstream := upstreamServer(t)
+	oldStarted := make(chan struct{}, 1)
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	oldServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case oldStarted <- struct{}{}:
+		default:
+		}
+		select {
+		case <-release:
+			upstream.Config.Handler.ServeHTTP(w, r)
+		case <-r.Context().Done():
+		}
+	}))
+	t.Cleanup(oldServer.Close)
+	defer unblock()
+	wakeHandled := make(chan struct{}, 1)
+	witness := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case wakeHandled <- struct{}{}:
+		default:
+		}
+		upstream.Config.Handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(witness.Close)
+	s := newTestService(t, Options{})
+	config := Config{URL: oldServer.URL, AuthMode: "bearer"}
+	credentials := Credentials{Token: "fixture"}
+	resource, err := s.Create(ctx, "", CreateRequest{AppID: "gitlab", Name: "Changing GitLab", Config: config, Credentials: credentials})
+	if err != nil {
+		t.Fatal(err)
+	}
+	quick := ProbeResult{Connected: true, ToolsUnchecked: true}
+	if _, err := s.RecordResourceProbe(resource, quick); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-oldStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("old revision probe did not start")
+	}
+
+	config.URL = upstream.URL
+	updated, err := s.UpdateResourceAt(ctx, resource.InstallationID, UpdateRequest{Config: &config}, resource.UpdatedAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config.URL = witness.URL
+	if _, err := s.Create(ctx, "", CreateRequest{AppID: "gitlab", Name: "Wake witness", Config: config, Credentials: credentials}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RecordResourceProbe(updated, quick); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-wakeHandled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("save wake did not run while the old revision was pending")
+	}
+	unblock()
+	// Use Get rather than ListResources so the assertion cannot wake discovery.
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		item, err := s.Get(ctx, "", resource.InstallationID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if item.Status == "connected" && item.UpdatedAt.Equal(updated.UpdatedAt) && len(item.Tools) != 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("new revision was not checked: status=%s tools=%d", item.Status, len(item.Tools))
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestBackgroundDiscoveryChecksRotatedCredentials(t *testing.T) {
+	ctx := t.Context()
+	upstream := upstreamServer(t)
+	oldStarted := make(chan struct{}, 1)
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	defer unblock()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") == "Bearer old-fixture" {
+			select {
+			case oldStarted <- struct{}{}:
+			default:
+			}
+			select {
+			case <-release:
+			case <-r.Context().Done():
+				return
+			}
+		}
+		upstream.Config.Handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+	var rotated atomic.Bool
+	s := newTestService(t, Options{ResolveConnectorHTTP: func(context.Context, string, string, Config) (ConnectorHTTPConfig, error) {
+		token := "old-fixture"
+		if rotated.Load() {
+			token = "new-fixture"
+		}
+		return ConnectorHTTPConfig{Endpoint: server.URL, Token: token, TokenHeader: "Authorization", TokenPrefix: "Bearer "}, nil
+	}})
+	resource, err := s.Create(ctx, "", CreateRequest{AppID: "gitlab", Name: "Rotating GitLab",
+		Config: Config{URL: server.URL, AuthMode: "connector", GitLabBaseURL: "https://gitlab.example"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ListResources(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-oldStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("old credential probe did not start")
+	}
+	rotated.Store(true)
+	s.InvalidateConnector("gitlab")
+	unblock()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		item, err := s.Get(ctx, "", resource.InstallationID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if item.Status == "connected" && len(item.Tools) > 0 && item.UpdatedAt.Equal(resource.UpdatedAt) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("probe did not retry after credentials changed: status=%s", item.Status)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}

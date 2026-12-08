@@ -26,6 +26,15 @@ func (s *Service) CallableTools(ctx context.Context, agentID, installationID str
 	if !e.record.active() || e.record.Disconnected || e.connection == nil {
 		return result, nil
 	}
+	if useGitLabToolSearch(e.record.AppID, e.connection.tools) {
+		g := s.gatewayLocked(agentID)
+		for _, tool := range gitLabGatewayTools(installationID, e.record.Name, g.readOnly) {
+			if slices.Contains(e.connection.toolNames, tool.Name) {
+				result = append(result, CallableTool{Name: tool.Name, Description: tool.Description})
+			}
+		}
+		return result, nil
+	}
 	for _, upstream := range e.connection.tools {
 		name := toolName(installationID, upstream.Name)
 		if slices.Contains(e.connection.toolNames, name) {

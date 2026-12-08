@@ -238,6 +238,48 @@ describe("Global Apps", () => {
     expect(dialog.getByRole("alert")).toHaveTextContent(t("errors.app_opencsg_environment_mismatch"));
   });
 
+  it("tests GitLab initialization without showing an empty tool catalog", async () => {
+    const user = userEvent.setup();
+    const resource = {
+      installation_id: "global-1",
+      app_id: "gitlab",
+      name: "Team GitLab",
+      enabled: true,
+      status: "not_connected",
+      config: {
+        transport: "http",
+        url: "https://service.example/mcp",
+        auth_mode: "connector",
+        gitlab_base_url: "https://gitlab.example",
+      },
+      credentials_set: { token: true },
+      tools: [],
+      bindings: [],
+    };
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        return Response.json({ connected: true, tools: [], tools_unchecked: true });
+      }
+      const gitlab = { ...definition, app_id: "gitlab", name: "GitLab", auth_methods: ["connector"] };
+      return Response.json({ items: String(url).endsWith("catalog") ? [gitlab] : [resource] });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(
+      <MemoryRouter initialEntries={["/connectors/global-1"]}>
+        <Routes>
+          <Route path="/connectors/:resourceId" element={<GlobalAppsPanel t={t} />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    const dialog = within(await screen.findByRole("dialog"));
+    await user.click(dialog.getByRole("button", { name: "Test connection" }));
+    expect(await dialog.findByRole("status")).toHaveTextContent(t("appProbeToolsUnchecked"));
+    expect(dialog.queryByText(t("appNoTools"))).not.toBeInTheDocument();
+    const probe = fetchMock.mock.calls.find(([, init]) => init?.method === "POST");
+    expect(JSON.parse(String(probe?.[1]?.body))).toMatchObject({ skip_tool_discovery: true });
+  });
+
   it("tests the current draft without saving and invalidates the result after edits", async () => {
     const user = userEvent.setup();
     // These assertions exercise draft changes, not individual keystrokes.

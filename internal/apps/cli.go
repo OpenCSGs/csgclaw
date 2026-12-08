@@ -473,7 +473,8 @@ func (s *Service) processConnectorWork(scion bool) {
 		if e.record.CLI != nil && activeCLI(e.record.CLI.Operation) {
 			operations = append(operations, id)
 		}
-		if e.record.CLIApply != nil && e.record.CLIApply.Pending && e.record.LastErrorCode == "" && s.cliResourceSettledLocked(e.record.ResourceID) {
+		canApply := e.record.LastErrorCode == "" || (e.record.Kind == KindMCP && e.record.LastErrorCode != "configuration_failed")
+		if e.record.CLIApply != nil && e.record.CLIApply.Pending && canApply && s.cliResourceSettledLocked(e.record.ResourceID) {
 			bindings = append(bindings, id)
 		}
 	}
