@@ -1,6 +1,8 @@
 package api
 
 import (
+	"context"
+	"csgclaw/internal/taskconfig"
 	"csgclaw/internal/utils/filebrowse"
 	"errors"
 	"mime"
@@ -180,7 +182,7 @@ func (h *Handler) conversationWorkspaceRoot(agentID, roomID string) (string, err
 		return "", errors.New("agent is not a conversation member")
 	}
 	if room.Configuration != nil && room.Configuration.WorkspaceDir != "" {
-		return room.Configuration.WorkspaceDir, nil
+		return h.workspace.TaskDriveRoot(context.Background(), *room.Configuration, false)
 	}
 	return root, nil
 }
@@ -202,7 +204,7 @@ func (h *Handler) requestWorkspaceRoot(r *http.Request, agentID string) (string,
 	if !filepath.IsAbs(dir) {
 		return "", errors.New("working directory must be absolute")
 	}
-	return filepath.Clean(dir), nil
+	return h.workspace.TaskDriveRoot(r.Context(), taskconfig.Config{WorkspaceDir: filepath.Clean(dir)}, true)
 }
 
 func (h *Handler) agentSkillsRoot(id string) (string, error) {

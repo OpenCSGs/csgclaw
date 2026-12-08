@@ -1,7 +1,3 @@
-import { Fragment } from "react";
-import { DriveWorkspaceFields } from "./DriveWorkspaceFields";
-import type { DriveWorkspace } from "@/api/driveWorkspace";
-import { createTranslator } from "@/shared/i18n";
 import profileFormLayoutStyles from "@/components/business/ProfileControls/ProfileFormLayout.module.css";
 import profileControlsStyles from "./ProfileControls.module.css";
 import {
@@ -27,7 +23,6 @@ export type RuntimeOptionsFieldsProps = {
   onDraftChange: (draft: AgentDraft) => void;
   embedded?: boolean;
   directoryPickerAvailable?: boolean;
-  authenticated?: boolean;
 };
 
 function directoryPickerLabel(locale: LocaleCode): string {
@@ -49,7 +44,6 @@ export function RuntimeOptionsFields({
   onDraftChange,
   embedded = false,
   directoryPickerAvailable = true,
-  authenticated = false,
 }: RuntimeOptionsFieldsProps) {
   if (!Array.isArray(schemas) || schemas.length === 0) {
     return null;
@@ -95,7 +89,7 @@ export function RuntimeOptionsFields({
         </Field>
       );
     }
-    const localField = (
+    return (
       <Field
         as={isDirectory ? "div" : undefined}
         label={label}
@@ -154,48 +148,6 @@ export function RuntimeOptionsFields({
           ) : null}
         </div>
       </Field>
-    );
-    if (path !== "local_workspace_dir") return localField;
-    const t = createTranslator(locale);
-    const drive = draft.runtime_options?.drive_workspace as DriveWorkspace | undefined;
-    const setDrive = (value: DriveWorkspace | undefined, point: string) => {
-      const options: NonNullable<AgentDraft["runtime_options"]> = {
-        ...draft.runtime_options,
-        local_workspace_dir: point,
-      };
-      if (value) options.drive_workspace = value;
-      else delete options.drive_workspace;
-      onDraftChange({ ...draft, runtime_options: options });
-    };
-    return (
-      <Fragment key={path}>
-        <Field label={t("driveWorkspaceSource")} className={profileFormLayoutStyles["span-2"]}>
-          <Select
-            aria-label={t("driveWorkspaceSource")}
-            value={drive ? "drive" : "local"}
-            options={[
-              { value: "local", label: t("driveLocalDirectory") },
-              { value: "drive", label: "OpenCSG Drive" },
-            ]}
-            onValueChange={(mode) =>
-              setDrive(mode === "drive" ? { user_id: "", bucket: "", prefix: "" } : undefined, "")
-            }
-          />
-        </Field>
-        {drive ? (
-          <DriveWorkspaceFields
-            key={draft.agent_id}
-            value={drive}
-            point={inputValue}
-            locale={locale}
-            authenticated={authenticated}
-            canPick={showDirectoryPicker}
-            onChange={setDrive}
-          />
-        ) : (
-          localField
-        )}
-      </Fragment>
     );
   });
 

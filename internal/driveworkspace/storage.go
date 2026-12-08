@@ -32,7 +32,8 @@ type Directory struct {
 type Selection struct {
 	Directory
 	Connection
-	Point string
+	Point            string
+	UseServerModTime bool
 }
 
 func Parse(options map[string]any) (Selection, error) {
@@ -46,7 +47,7 @@ func Parse(options map[string]any) (Selection, error) {
 	}
 	for k := range obj {
 		switch k {
-		case "address", "user_id", "workspace_name", "key_ref", "bucket", "prefix":
+		case "address", "user_id", "workspace_name", "key_ref", "bucket", "prefix", "use_server_modtime":
 		default:
 			return Selection{}, errors.New("invalid Drive workspace")
 		}
@@ -77,7 +78,11 @@ func Parse(options map[string]any) (Selection, error) {
 	if !filepath.IsAbs(point) || filepath.Dir(filepath.Clean(point)) == filepath.Clean(point) {
 		return Selection{}, errors.New("select an absolute mount directory below the filesystem root")
 	}
-	return Selection{Directory: Directory{bucket, strings.TrimSuffix(prefix, "/")}, Connection: Connection{Address: address, User: user, Workspace: workspace}, Point: filepath.Clean(point)}, nil
+	useServerModTime, ok := obj["use_server_modtime"].(bool)
+	if _, present := obj["use_server_modtime"]; present && !ok {
+		return Selection{}, errors.New("use_server_modtime must be a boolean")
+	}
+	return Selection{Directory: Directory{bucket, strings.TrimSuffix(prefix, "/")}, Connection: Connection{Address: address, User: user, Workspace: workspace}, Point: filepath.Clean(point), UseServerModTime: useServerModTime}, nil
 }
 
 func validDirectory(bucket, prefix string) bool {
@@ -256,7 +261,7 @@ func Browse(ctx context.Context, d BrowseRequest) (Listing, error) {
 		return Listing{}, err
 	}
 	d.Workspace = strings.TrimSpace(d.Workspace)
-	if d.Workspace == "" && d.Address == "" {
+	if d.Workspace == "" {
 		d.Workspace = session.Account.UserID
 	}
 	if !validDirectory(d.Workspace, "") {

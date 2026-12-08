@@ -42,7 +42,7 @@ func TestDirectoriesUseCurrentLogin(t *testing.T) {
 	}))
 	defer iam.Close()
 	t.Setenv("CSGCLAW_DRIVE_IAM_URL", iam.URL)
-	listing, err := Browse(t.Context(), BrowseRequest{})
+	listing, err := Browse(t.Context(), BrowseRequest{Address: iam.URL})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,6 +72,20 @@ func TestDirectoriesUseCurrentLogin(t *testing.T) {
 		t.Fatalf("cross-account mount: %v", err)
 	}
 }
+func TestWorkspaceServerModTime(t *testing.T) {
+	drive := map[string]any{"user_id": "alice", "bucket": "project", "prefix": ""}
+	options := map[string]any{Option: drive, "local_workspace_dir": t.TempDir()}
+	for _, value := range []any{nil, true, false, "true"} {
+		if value != nil {
+			drive["use_server_modtime"] = value
+		}
+		selected, err := Parse(options)
+		if (err != nil) != (value == "true") || selected.UseServerModTime != (value == true) {
+			t.Fatalf("use_server_modtime=%v: selected=%v, err=%v", value, selected.UseServerModTime, err)
+		}
+	}
+}
+
 func TestMountOptions(t *testing.T) {
 	for _, test := range []struct{ os, method, dir string }{{"darwin", "nfsmount", "1s"}, {"linux", "mount2", "250ms"}, {"windows", "cmount", "250ms"}} {
 		method, _, vfs, err := mountOptions(test.os)

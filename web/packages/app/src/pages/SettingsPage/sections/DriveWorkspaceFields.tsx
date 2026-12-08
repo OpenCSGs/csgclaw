@@ -10,8 +10,8 @@ import {
 } from "@/api/driveWorkspace";
 import type { LocaleCode } from "@/models/conversations";
 import { createTranslator, localizeAPIError } from "@/shared/i18n";
-import { pickLocalDirectoryPath } from "./runtimeOptionDirectoryPicker";
-import styles from "./ProfileControls.module.css";
+import { pickLocalDirectoryPath } from "@/components/business/ProfileControls/runtimeOptionDirectoryPicker";
+import styles from "../SettingsPage.module.css";
 
 type Props = {
   value: DriveWorkspace;
@@ -36,7 +36,6 @@ export function DriveWorkspaceFields({ value, point, locale, canPick, authentica
   const [defaultsError, setDefaultsError] = useState<unknown>();
   const [defaultsRetry, setDefaultsRetry] = useState(0);
   const address = value.address ?? defaultAddress;
-  const workspaceName = value.workspace_name ?? (value.key_ref ? value.bucket : value.user_id);
   const [connecting, setConnecting] = useState(false);
   const latestDraft = useRef({ onChange, point });
   useLayoutEffect(() => {
@@ -67,16 +66,13 @@ export function DriveWorkspaceFields({ value, point, locale, canPick, authentica
     setListing(undefined);
     setError(undefined);
     if (!authenticated || !address || !username || (!browse && !hasBucket)) return;
-    if (!browse && justConnected.current?.workspace_name === workspaceName) {
+    if (!browse && justConnected.current && justConnected.current.user_id === username) {
       setListing(justConnected.current);
       justConnected.current = undefined;
       return;
     }
     const controller = new AbortController();
-    listDriveDirectories(
-      { address, user_id: workspaceName, ...(browse ?? { bucket: "", prefix: "" }) },
-      controller.signal,
-    )
+    listDriveDirectories({ address, ...(browse ?? { bucket: "", prefix: "" }) }, controller.signal)
       .then((data) => {
         if (!controller.signal.aborted) setListing(data);
       })
@@ -84,15 +80,15 @@ export function DriveWorkspaceFields({ value, point, locale, canPick, authentica
         if (!controller.signal.aborted) setError(err);
       });
     return () => controller.abort();
-  }, [address, authenticated, username, workspaceName, browse, hasBucket, load]);
-  const resetSelection = (nextAddress: string, name: string) => {
+  }, [address, authenticated, username, browse, hasBucket, load]);
+  const resetSelection = (nextAddress: string) => {
     pending.current?.abort();
     setConnecting(false);
     justConnected.current = undefined;
     setBrowse(undefined);
     setListing(undefined);
     setError(undefined);
-    onChange({ address: nextAddress, user_id: "", workspace_name: name, bucket: "", prefix: "" }, point);
+    onChange({ address: nextAddress, user_id: "", bucket: "", prefix: "" }, point);
   };
   const connect = async () => {
     pending.current?.abort();
@@ -101,15 +97,12 @@ export function DriveWorkspaceFields({ value, point, locale, canPick, authentica
     setConnecting(true);
     setError(undefined);
     try {
-      const data = await connectDrive(address, workspaceName.trim(), controller.signal);
+      const data = await connectDrive(address, controller.signal);
       if (controller.signal.aborted) return;
       const root = data.roots[0];
       justConnected.current = data;
       setBrowse(undefined);
-      latestDraft.current.onChange(
-        { address, user_id: data.user_id, workspace_name: data.workspace_name, ...root },
-        latestDraft.current.point,
-      );
+      latestDraft.current.onChange({ address, user_id: data.user_id, ...root }, latestDraft.current.point);
     } catch (err) {
       if (!controller.signal.aborted) setError(err);
     } finally {
@@ -127,36 +120,20 @@ export function DriveWorkspaceFields({ value, point, locale, canPick, authentica
     .sort((a, b) => b.prefix.length - a.prefix.length)[0];
   const choose = (d: DriveDirectory) => {
     if (!listing) return;
-    onChange({ ...d, address, user_id: username, workspace_name: workspaceName }, point);
+    onChange({ ...d, address, user_id: username }, point);
     setBrowse(d);
   };
   return (
     <>
       <Field label={t("driveAddress")}>
-        <TextInput
-          required
-          aria-label={t("driveAddress")}
-          value={address}
-          onChange={(e) => resetSelection(e.currentTarget.value, workspaceName)}
-        />
-      </Field>
-      <Field
-        label={t("driveWorkspaceName")}
-        hint={authenticated ? t("driveWorkspaceNameHint") : t("errors.drive_login_required")}
-      >
-        <div className={styles["runtime-option-input-row"]}>
+        <div className={styles.driveInputRow}>
           <TextInput
-            autoComplete="off"
-            aria-label={t("driveWorkspaceName")}
-            disabled={!authenticated}
-            value={workspaceName}
-            onChange={(e) => resetSelection(address, e.currentTarget.value)}
+            required
+            aria-label={t("driveAddress")}
+            value={address}
+            onChange={(event) => resetSelection(event.currentTarget.value)}
           />
-          <Button
-            variant="secondaryGray"
-            disabled={!authenticated || !address.trim() || !workspaceName.trim() || connecting}
-            onClick={connect}
-          >
+          <Button variant="secondaryGray" disabled={!authenticated || !address.trim() || connecting} onClick={connect}>
             {t(connecting ? "driveLoading" : "driveConnect")}
           </Button>
         </div>
@@ -176,7 +153,7 @@ export function DriveWorkspaceFields({ value, point, locale, canPick, authentica
       </Field>
       {value.bucket && (
         <Field label={t("drivePrefix")} hint={t("drivePrefixHint")}>
-          <div className={styles["runtime-option-input-row"]}>
+          <div className={styles.driveInputRow}>
             <TextInput
               aria-label={t("drivePrefix")}
               value={value.prefix}
@@ -222,7 +199,7 @@ export function DriveWorkspaceFields({ value, point, locale, canPick, authentica
             variant="secondaryGray"
             onClick={() => {
               if (defaultsError) setDefaultsRetry((n) => n + 1);
-              if (!username && workspaceName.trim()) void connect();
+              if (!username && address.trim()) void connect();
               else setLoad((n) => n + 1);
             }}
           >
@@ -234,7 +211,7 @@ export function DriveWorkspaceFields({ value, point, locale, canPick, authentica
         label={t("driveMountPoint")}
         hint={t(listing?.platform === "windows" ? "driveMountWindowsHint" : "driveMountHint")}
       >
-        <div className={styles["runtime-option-input-row"]}>
+        <div className={styles.driveInputRow}>
           <TextInput
             required
             aria-label={t("driveMountPoint")}

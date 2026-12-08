@@ -2,6 +2,7 @@ package filebrowse
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,6 +15,21 @@ func OpenEntry(root, relativePath string) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
+	return openEntry(root, path)
+}
+
+// OpenRelativeEntry preserves the exact item name supplied by a directory listing.
+func OpenRelativeEntry(root, path string) (*os.File, error) {
+	if !fs.ValidPath(path) || path == "." || strings.Contains(path, "\\") {
+		return nil, fs.ErrInvalid
+	}
+	if _, err := filepath.Localize(path); err != nil {
+		return nil, err
+	}
+	return openEntry(root, path)
+}
+
+func openEntry(root, path string) (*os.File, error) {
 	bounded, err := os.OpenRoot(root)
 	if err != nil {
 		return nil, err

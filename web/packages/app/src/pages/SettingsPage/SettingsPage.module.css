@@ -648,3 +648,20 @@
     grid-column: 1 / -1;
   }
 }
+
+.driveInputRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.driveInputRow > input {
+  flex: 1 1 10rem;
+  min-width: 0;
+}
+.driveForm {
+  border: 0;
+  padding: 0;
+  min-width: 0;
+  margin: 0;
+}

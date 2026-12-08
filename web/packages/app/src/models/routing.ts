@@ -5,6 +5,7 @@ import type { ResourceType } from "@/models/agentResources";
 type ValueOf<T> = T[keyof T];
 
 export const WorkspacePaneTypes = {
+  drive: "drive",
   conversation: "conversation",
   agent: "agent",
   notifications: "notifications",
@@ -44,6 +45,7 @@ export const DefaultWorkspacePaneIds = {
 } as const;
 
 export const WorkspaceRouteSegments = {
+  drive: "drive",
   computer: "computer",
   agents: "agents",
   agent: "agent",
@@ -130,6 +132,7 @@ export function paneFromLocation(pathname = window.location.pathname): Workspace
   const section = parts[0] || "";
   const id = parts[1] || "";
 
+  if (section === WorkspaceRouteSegments.drive) return { type: WorkspacePaneTypes.drive, id: "" };
   if (section === WorkspaceRouteSegments.apps) return { type: WorkspacePaneTypes.apps, id };
   if (!section) {
     return { type: WorkspacePaneTypes.conversation, id: "" };
@@ -201,6 +204,7 @@ export function pathForPane(
   pane: WorkspacePane | null | undefined,
   rooms: readonly Pick<IMConversation, "id" | "is_direct">[] = [],
 ): string {
+  if (pane?.type === WorkspacePaneTypes.drive) return "/drive";
   if (pane?.type === WorkspacePaneTypes.apps)
     return pane.id ? `/connectors/${encodeURIComponent(pane.id)}` : "/connectors";
   if (!pane || pane.type === WorkspacePaneTypes.computer) {
@@ -294,6 +298,7 @@ export function workspaceTabForPane(pane: WorkspacePane | null | undefined): Wor
 
 export function workspaceHasContextSidebar(pane: WorkspacePane | null | undefined): boolean {
   return (
+    pane?.type !== WorkspacePaneTypes.drive &&
     pane?.type !== WorkspacePaneTypes.task &&
     pane?.type !== WorkspacePaneTypes.settings &&
     pane?.type !== WorkspacePaneTypes.hub &&

@@ -1960,7 +1960,7 @@ func (s *Service) UpdateRoom(roomID string, req UpdateRoomRequest) (Room, error)
 		if !room.IsDirect && (req.Configuration.ModelID != "" || req.Configuration.ModelProviderID != "" || req.Configuration.ReasoningEffort != "" || req.Configuration.ExecutionMode != "") {
 			return Room{}, fmt.Errorf("collaboration rooms only share their working directory")
 		}
-		if room.Configuration != nil && room.Configuration.WorkspaceDir != req.Configuration.WorkspaceDir {
+		if room.Configuration != nil && (room.Configuration.WorkspaceDir != req.Configuration.WorkspaceDir || room.Configuration.DriveID != req.Configuration.DriveID) {
 			return Room{}, fmt.Errorf("the session working directory is locked; start a new task")
 		}
 	}

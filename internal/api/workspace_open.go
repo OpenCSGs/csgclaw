@@ -151,13 +151,17 @@ func (h *Handler) handleWorkspaceOpen(w http.ResponseWriter, r *http.Request, re
 		writeCodedAPIError(w, http.StatusForbidden, "workspace_open_denied", "Application is unavailable")
 		return
 	}
+	h.launchWorkspaceTarget(w, r, location, input.Target)
+}
+
+func (h *Handler) launchWorkspaceTarget(w http.ResponseWriter, r *http.Request, location workspaceLocation, target string) {
 	opener := h.workspaceOpener
 	if opener == nil {
 		opener = openWorkspacePath
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
-	if err = opener(ctx, location.AbsolutePath, input.Target, location.Directory); err != nil {
+	if err := opener(ctx, location.AbsolutePath, target, location.Directory); err != nil {
 		writeCodedAPIError(w, http.StatusBadRequest, "workspace_open_failed", "Could not open workspace path")
 		return
 	}

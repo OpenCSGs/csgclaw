@@ -1,0 +1,26 @@
+import { useQuery } from "@tanstack/react-query";
+import { getPersonalDrive, type PersonalDrive } from "@/api/driveWorkspace";
+import { listDriveFiles } from "@/api/driveFiles";
+import { isAuthenticated, type AuthStatus } from "@/models/auth";
+
+export function usePersonalDrive(account?: AuthStatus | null) {
+  return useQuery({
+    queryKey: ["personal-drive", account?.base_url, account?.user_uuid, account?.user_id],
+    queryFn: ({ signal }) => getPersonalDrive(signal),
+    enabled: isAuthenticated(account),
+    retry: false,
+  });
+}
+
+export function personalDriveFilesKey(drive: PersonalDrive) {
+  return ["drive-files", drive.id];
+}
+
+export function usePersonalDriveDirectory(drive: PersonalDrive, path: string, enabled = true) {
+  return useQuery({
+    queryKey: [...personalDriveFilesKey(drive), path],
+    queryFn: ({ signal }) => listDriveFiles(drive.id, path, signal),
+    enabled,
+    retry: false,
+  });
+}

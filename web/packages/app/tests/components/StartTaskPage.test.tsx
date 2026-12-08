@@ -12,6 +12,8 @@ import { fetchWorkspaceDirectory } from "@/api/chatFiles";
 import { StartTaskPage } from "@/pages/StartTaskPage/StartTaskPage";
 import type { IMConversation, LocaleCode } from "@/models/conversations";
 import { createTranslator } from "@/shared/i18n";
+import { getDriveChildFolderCounts, listDriveFiles } from "@/api/driveFiles";
+import { getPersonalDrive } from "@/api/driveWorkspace";
 import { fetchRelayCatalog } from "@/api/relay";
 import { cloudAgentFixture } from "../helpers/cloudAgentFixture";
 import {
@@ -29,6 +31,14 @@ vi.mock("@/api/chatFiles", async (importOriginal) => ({
   fetchWorkspaceDirectory: vi.fn().mockResolvedValue({ entries: [] }),
 }));
 vi.mock("@/api/agentResources", () => ({ fetchConversationResourceBatch: vi.fn() }));
+vi.mock("@/api/driveFiles", () => ({
+  listDriveFiles: vi.fn(),
+  getDriveChildFolderCounts: vi.fn().mockResolvedValue({}),
+}));
+vi.mock("@/api/driveWorkspace", async (load) => ({
+  ...(await load<typeof import("@/api/driveWorkspace")>()),
+  getPersonalDrive: vi.fn().mockResolvedValue({ id: "personal-alice", user_id: "alice", mount_point: "/mnt/alice" }),
+}));
 vi.mock("@/api/relay", () => ({ fetchRelayCatalog: vi.fn().mockResolvedValue([]) }));
 vi.mock("@/api/im", () => ({ sendMessageRequest: vi.fn() }));
 const room: IMConversation = {
@@ -79,6 +89,7 @@ function setup(
       t,
       locale: options.locale || "zh",
       currentUserID: "user-admin",
+      authStatus: { authenticated: options.authenticated ?? false, user_id: "alice" },
       onRequireOpenCSGAuthentication: requireAuth,
       usersById: new Map(),
       workerAgentItems: [
@@ -924,7 +935,7 @@ describe("collaboration directory selection", () => {
     await screen.findByRole("alert");
     expect(create.mock.calls[1][0].client_request_id).toBe(create.mock.calls[0][0].client_request_id);
     await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
-    await user.click(screen.getByRole("button", { name: "iaWorkdirManual" }));
+    await user.click(screen.getByRole("option", { name: "driveEnterPath" }));
     await user.type(screen.getByRole("textbox", { name: "taskConfigurationDirectoryPath" }), "/shared-project");
     await user.click(screen.getByRole("button", { name: "taskConfigurationApply" }));
     await user.click(screen.getByRole("button", { name: "taskEntryEmptyRoom" }));
@@ -1091,7 +1102,7 @@ it("replaces draft files and references when the working directory changes", asy
   await user.click(oldFile);
   expect(screen.getByRole("tab", { name: "old.md" })).toBeInTheDocument();
   await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
-  await user.click(screen.getByRole("button", { name: "iaWorkdirManual" }));
+  await user.click(screen.getByRole("option", { name: "driveEnterPath" }));
   const directory = screen.getByRole("textbox", { name: "taskConfigurationDirectoryPath" });
   await user.clear(directory);
   await user.type(directory, "/new-project");
@@ -1263,7 +1274,7 @@ describe("start composer drafts", () => {
     await user.click(screen.getByRole("button", { name: /iaTargetLabel/ }));
     await user.click(screen.getByRole("button", { name: /^Worker/ }));
     await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
-    await user.click(screen.getByRole("button", { name: "iaWorkdirManual" }));
+    await user.click(screen.getByRole("option", { name: "driveEnterPath" }));
     await user.type(screen.getByRole("textbox", { name: "taskConfigurationDirectoryPath" }), "/work/other");
     await user.click(screen.getByRole("button", { name: "taskConfigurationApply" }));
     await user.type(screen.getByRole("textbox", { name: "taskEntryPrompt" }), "Worker draft");
@@ -1360,3 +1371,53 @@ describe("start composer drafts", () => {
     expect(localStorage.getItem(key)).toBeNull();
   });
 });
+
+it.each(["/new?agent=u-worker", "/new?team=team-1"])(
+  "uses the signed-in account’s personal drive in the new conversation at %s",
+  async (path) => {
+    const { create } = setup(path, "test-model", {
+      authenticated: true,
+      historyState: { configuration: { drive_id: "old-mount", workspace_dir: "/mnt/drive-1" } },
+    });
+    const user = userEvent.setup();
+    expect(screen.queryByRole("button", { name: "driveCloudDrive" })).toBeNull();
+    await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
+    vi.mocked(listDriveFiles).mockImplementation(async (_id, path) => {
+      if (path === "Reports")
+        return [{ name: "Archive", path: "Archive", isDir: true, size: 0, mimeType: "", modTime: "" }];
+      if (path) return [];
+      return [
+        { name: "Reports", path: "Reports", isDir: true, size: 0, mimeType: "", modTime: "" },
+        { name: "note.txt", path: "note.txt", isDir: false, size: 3, mimeType: "text/plain", modTime: "" },
+      ];
+    });
+    vi.mocked(getDriveChildFolderCounts).mockResolvedValueOnce({ Reports: 1 });
+    await user.click(screen.getByRole("option", { name: "driveBrowseDirectories" }));
+    expect(await screen.findByText("driveOneSubfolder")).toBeVisible();
+    await user.type(await screen.findByRole("textbox", { name: "driveSearchFolders" }), "rep");
+    expect(screen.queryByRole("button", { name: "note.txt" })).toBeNull();
+    expect(getPersonalDrive).toHaveBeenCalled();
+    expect(listDriveFiles).toHaveBeenCalledWith("personal-alice", "", expect.anything());
+    expect(screen.getByRole("dialog")).toHaveTextContent("alice");
+    expect(screen.getByRole("dialog")).not.toHaveTextContent("drive-1");
+    await user.click(await screen.findByRole("button", { name: "Reports" }));
+    await user.click(await screen.findByRole("button", { name: "Archive" }));
+    await screen.findByText("driveNoSubfolders");
+    await user.click(screen.getByRole("button", { name: "driveUseFolder" }));
+    expect(screen.getByRole("combobox", { name: "iaWorkdirTitle" })).toHaveTextContent("Archive");
+    await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
+    await user.click(screen.getByRole("option", { name: /Archive/ }));
+    await user.type(screen.getByRole("textbox", { name: "taskEntryPrompt" }), "Check files");
+    await user.click(screen.getByRole("button", { name: "taskEntryStart" }));
+    await waitFor(() =>
+      expect(create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          configuration: expect.objectContaining({
+            workspace_dir: "/mnt/alice/Reports/Archive",
+            drive_id: "personal-alice",
+          }),
+        }),
+      ),
+    );
+  },
+);

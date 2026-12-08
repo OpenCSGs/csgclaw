@@ -1,0 +1,104 @@
+package driveworkspace
+
+import (
+	"archive/zip"
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestCloudFilesAgainstS3(t *testing.T) {
+	if _, err := executable(); err != nil {
+		t.Skip("requires rclone")
+	}
+	login(t, "alice")
+	host := t.TempDir()
+	if err := os.Mkdir(filepath.Join(host, "alice"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	addr := serveTestS3(t, host)
+	iam := trustedTestIAM(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("user_id") != "alice" {
+			t.Error("incorrect IAM account")
+		}
+		fmt.Fprint(w, `{"user_id":"alice","bucket":"alice","credentials":{"access_key_id":"test-key","secret_access_key":"test-secret"}}`)
+	}))
+	defer iam.Close()
+	t.Setenv("CSGCLAW_DRIVE_S3_URL", "http://"+addr)
+	ctx := t.Context()
+	personal, err := PersonalTaskDrive()
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := ResolvePersonalTaskDrive(ctx, personal.ID)
+	if err != nil || resolved.Bucket != "alice" || resolved.Point != personal.Point {
+		t.Fatalf("personal mount: %v", err)
+	}
+	if _, err := OpenFiles(ctx, personal.ID+"other"); !errors.Is(err, ErrAccountChanged) {
+		t.Fatal(err)
+	}
+	f, err := OpenFiles(ctx, personal.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = f.Mkdir(ctx, "Project"); err != nil {
+		t.Fatal(err)
+	}
+	if err = f.Mkdir(ctx, "Project/docs"); err != nil {
+		t.Fatal(err)
+	}
+	source := filepath.Join(t.TempDir(), "source")
+	if err = os.WriteFile(source, []byte("sample"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = f.Upload(ctx, "Project/docs/a.txt", source); err != nil {
+		t.Fatal(err)
+	}
+	if err = f.Upload(ctx, "Project/docs/a.txt", source); !errors.Is(err, ErrFileExists) {
+		t.Fatal("duplicate upload", err)
+	}
+	entries, err := f.List(ctx, "Project/docs")
+	if err != nil || len(entries) != 1 || entries[0].Size != 6 {
+		t.Fatal(entries, err)
+	}
+	if err = f.Upload(ctx, "folder-upload/deep/note.txt", source); err != nil {
+		t.Fatalf("nested upload: %v", err)
+	}
+	counts, err := f.ChildFolderCounts(ctx, "")
+	if err != nil || len(counts) != 2 || counts["Project"] != 1 || counts["folder-upload"] != 1 {
+		t.Fatalf("root subfolder counts: %v, %v", counts, err)
+	}
+	counts, err = f.ChildFolderCounts(ctx, "Project")
+	if err != nil || len(counts) != 0 {
+		t.Fatalf("project subfolder counts: %v, %v", counts, err)
+	}
+	var data bytes.Buffer
+	if err = f.Content(ctx, "Project/docs/a.txt", &data); err != nil || data.String() != "sample" {
+		t.Fatal(data.String(), err)
+	}
+	data.Reset()
+	if err = f.Archive(ctx, "", []string{"Project"}, &data); err != nil {
+		t.Fatal(err)
+	}
+	archive, err := zip.NewReader(bytes.NewReader(data.Bytes()), int64(data.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader, err := archive.Open("Project/docs/a.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	content, err := io.ReadAll(reader)
+	if err != nil || string(content) != "sample" {
+		t.Fatal(err)
+	}
+	if err = f.Mkdir(ctx, "../outside"); !errors.Is(err, ErrFilePath) {
+		t.Fatal(err)
+	}
+}

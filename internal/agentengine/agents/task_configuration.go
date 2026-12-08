@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"context"
 	"csgclaw/internal/modelprovider"
 	agentruntime "csgclaw/internal/runtime"
 	"csgclaw/internal/taskconfig"
@@ -62,6 +63,9 @@ func (s *Controller) TaskRuntimeProfile(agentID, roomID string, cfg taskconfig.C
 	}
 	profile, err := s.Models().ResolvedTaskProfile(agentID, cfg)
 	if err != nil {
+		return agentruntime.Profile{}, err
+	}
+	if _, err := s.Workspace().TaskDriveRoot(context.Background(), cfg, false); err != nil {
 		return agentruntime.Profile{}, err
 	}
 	resolved := s.runtimeProfileForAgentWithProfile(got, profile)

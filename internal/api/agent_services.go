@@ -5,6 +5,7 @@ import (
 	agent "csgclaw/internal/agentengine/agents"
 	"csgclaw/internal/config"
 	agentruntime "csgclaw/internal/runtime"
+	"csgclaw/internal/taskconfig"
 	hub "csgclaw/internal/template"
 	"io"
 )
@@ -30,6 +31,7 @@ type AgentWorkspace interface {
 	SkillsRoot(string) (string, error)
 	WorkspaceRoot(string) (string, error)
 	WorkspaceRootByID(string) (string, error)
+	TaskDriveRoot(context.Context, taskconfig.Config, bool) (string, error)
 	ConfiguredWorkspaceRoot(string, map[string]any) (string, error)
 	HubPublishSpec(string, bool) (hub.PublishSpec, error)
 	StreamLogs(context.Context, string, bool, int, io.Writer) error

@@ -435,7 +435,6 @@ export function AgentProfileModal({
               ) : null}
               {runtimeOptionSchemas.length > 0 ? (
                 <RuntimeOptionsFields
-                  authenticated={openCSGAuthenticated}
                   draft={agentDraft}
                   locale={locale}
                   schemas={runtimeOptionSchemas}

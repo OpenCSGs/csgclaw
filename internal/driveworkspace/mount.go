@@ -116,7 +116,7 @@ func (m *Manager) Ensure(ctx context.Context, id string, options map[string]any)
 	}
 	var existing *mount
 	for owner, p := range m.agents {
-		if samePath(p.Point, selection.Point) && p.Directory == selection.Directory && p.Connection == selection.Connection {
+		if samePath(p.Point, selection.Point) && p.Directory == selection.Directory && p.Connection == selection.Connection && p.UseServerModTime == selection.UseServerModTime {
 			existing = p
 			continue
 		}
@@ -297,7 +297,11 @@ func start(ctx context.Context, s Selection, a account) (*mount, error) {
 		return nil, errors.New("mount directory overlaps the rclone cache")
 	}
 	p := &mount{Selection: s, password: rand.Text(), done: make(chan struct{})}
-	cmd := exec.Command(exe, "rcd", "--rc-addr", "127.0.0.1:0", "--cache-dir", cache)
+	args := []string{"rcd", "--rc-addr", "127.0.0.1:0", "--cache-dir", cache}
+	if s.UseServerModTime {
+		args = append(args, "--use-server-modtime")
+	}
+	cmd := exec.Command(exe, args...)
 	cmd.Env = append(a.environment(), "RCLONE_RC_USER=csgclaw", "RCLONE_RC_PASS="+p.password)
 	// Discover the port actually bound by the child. Never forward its diagnostics or credentials.
 	read, write, err := os.Pipe()
@@ -345,8 +349,8 @@ func start(ctx context.Context, s Selection, a account) (*mount, error) {
 		return nil, errors.New("rclone control service failed to start")
 	case p.address = <-address:
 	}
-	args := map[string]any{"mountType": kind, "mountPoint": s.Point, "fs": s.remote(), "mountOpt": opts, "vfsOpt": vfs}
-	if err = p.call(ctx, "mount/mount", args, nil); err != nil {
+	mountArgs := map[string]any{"mountType": kind, "mountPoint": s.Point, "fs": s.remote(), "mountOpt": opts, "vfsOpt": vfs}
+	if err = p.call(ctx, "mount/mount", mountArgs, nil); err != nil {
 		cleanup, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		_ = p.call(cleanup, "core/quit", nil, nil)

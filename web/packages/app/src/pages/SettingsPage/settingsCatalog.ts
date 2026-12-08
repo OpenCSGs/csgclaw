@@ -5,6 +5,7 @@ import {
   BookOpen,
   Boxes,
   Cpu,
+  Cloud,
   Download,
   MessageSquare,
   Palette,
@@ -23,6 +24,7 @@ export const SETTINGS_SECTION_IDS = [
   "server",
   "models",
   "connectors",
+  "drives",
   "skills",
   "knowledge",
   "external",
@@ -90,6 +92,7 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
         titleKey: "iaSettingsCardKnowledge",
         hintKey: "iaSettingsCardKnowledgeHint",
       },
+      { id: "drives", icon: Cloud, titleKey: "driveCloudDrive", hintKey: "driveSettingsHint" },
       {
         id: "external",
         icon: BellRing,

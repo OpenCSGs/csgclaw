@@ -23,11 +23,14 @@ import { TaskDirectoryPicker } from "./TaskDirectoryPicker";
 import { supportsTaskConfiguration, type TaskConfiguration } from "@/models/taskConfiguration";
 import styles from "./TaskConfigurationToolbar.module.css";
 
+import type { usePersonalDrive } from "@/hooks/workspace/usePersonalDrive";
+
 type Menu = "" | "reasoning" | "mode";
 export function TaskConfigurationToolbar({
   agent,
   showModel = true,
   showDirectory = true,
+  personalDrive,
   disabled = false,
   configuration = {},
   directoryLocked = false,
@@ -38,6 +41,7 @@ export function TaskConfigurationToolbar({
   agent?: AgentLike;
   showModel?: boolean;
   showDirectory?: boolean;
+  personalDrive?: ReturnType<typeof usePersonalDrive>;
   disabled?: boolean;
   configuration?: TaskConfiguration;
   directoryLocked?: boolean;
@@ -142,12 +146,22 @@ export function TaskConfigurationToolbar({
         {showDirectory ? (
           <TaskDirectoryPicker
             value={configuration.workspace_dir || ""}
+            cloudDrive={
+              personalDrive && editable
+                ? {
+                    personal: personalDrive,
+                    id: configuration.drive_id,
+                    account: controller?.sidebarProps?.authStatus,
+                    onSelect: (drive) => change({ drive_id: drive.id, workspace_dir: drive.directory }, false, true),
+                  }
+                : undefined
+            }
             defaultDirectory={directoryMode === "collaboration" ? "" : String(options.local_workspace_dir || "")}
             defaultLabel={directoryMode === "collaboration" ? t("collaborationWorkdirAutomatic") : undefined}
             defaultHint={directoryMode === "collaboration" ? t("collaborationWorkdirAutomaticHint") : undefined}
             locked={directoryLocked}
             disabled={blocked || !editable}
-            onChoose={(path) => change({ workspace_dir: path }, false, true)}
+            onChoose={(path) => change({ workspace_dir: path, drive_id: undefined }, false, true)}
             t={t}
           />
         ) : null}

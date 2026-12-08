@@ -257,27 +257,6 @@
   color: var(--muted);
   font: var(--text-xs-normal);
 }
-.directoryFooter {
-  border-top: 1px solid var(--line);
-  padding-top: 4px;
-}
-.directoryFooter button {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  width: 100%;
-  border: 0;
-  border-radius: var(--radius-md);
-  background: transparent;
-  color: var(--primary);
-  padding: 10px 8px;
-  cursor: pointer;
-  font: var(--text-sm-normal);
-  text-align: left;
-}
-.directoryFooter button:hover {
-  background: var(--primary-soft);
-}
 .directoryPopover .hint {
   padding: 0;
 }
@@ -432,4 +411,115 @@
 }
 [data-compact="all"] :is(.directoryTrigger, .modelTrigger, .trigger, .lockedDirectory) {
   width: 28px;
+}
+.cloudDirectoryMenu [role="listbox"] {
+  max-height: min(440px, calc(var(--radix-popover-content-available-height, 480px) - 52px));
+}
+.cloudDirectoryMenu [role="option"] {
+  min-height: 34px;
+  padding-block: 4px;
+}
+.cloudDirectoryMenu [role="group"] > div:first-child {
+  padding-inline-start: 8px;
+}
+.directoryRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 22px;
+}
+.directoryRow > svg {
+  flex: none;
+  color: var(--muted);
+}
+.directoryRow > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cloudFolders {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.cloudFolders > input,
+.cloudFolders > nav {
+  flex: none;
+}
+.cloudFolders > nav {
+  padding: 2px 4px;
+}
+.folderList {
+  min-height: 0;
+  max-height: min(42vh, 320px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.folderRow {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 38px;
+  gap: 10px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.folderRow > svg {
+  flex: none;
+  color: var(--muted);
+}
+.folderRow:hover {
+  background: var(--panel-soft);
+}
+.folderRow:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+.folderName,
+.cloudCurrent span {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.folderName {
+  margin-right: auto;
+}
+.folderCount {
+  flex: none;
+  color: var(--muted);
+  font-size: 11px;
+}
+.folderMessage {
+  margin: 0;
+  padding: 10px 8px;
+  color: var(--muted);
+  font: var(--text-xs-normal);
+}
+.folderMessage[role="alert"] {
+  color: var(--danger);
+}
+.cloudCurrent {
+  display: inline-flex;
+  flex: 1 1 0;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+  color: var(--muted);
+  font: var(--text-xs-normal);
+}
+.cloudCurrent svg {
+  flex: none;
+}
+.cloudFooter {
+  align-items: center;
 }

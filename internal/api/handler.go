@@ -2713,7 +2713,7 @@ func (h *Handler) handleLocalRoomByID(w http.ResponseWriter, r *http.Request, id
 				writeAgentSessionError(w, 400, "relay_task_text_only", "cloud task configuration is managed by its publisher", nil)
 				return
 			}
-			cfg, err := h.validateTaskConfiguration(room, req.Configuration)
+			cfg, err := h.validateTaskConfiguration(r.Context(), room, req.Configuration)
 			if err != nil {
 				writeAPIError(w, err, http.StatusBadRequest)
 				return
@@ -3441,6 +3441,10 @@ func (h *Handler) handleCreateRoom(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("decode request: %v", err), http.StatusBadRequest)
 		return
 	}
+	if req.Configuration != nil && req.Configuration.DriveID != "" && (req.CloudAgent != nil || !h.localManagementRequestAllowed(r)) {
+		writeCodedAPIError(w, http.StatusForbidden, "forbidden", "Cloud drive selection requires local management access")
+		return
+	}
 	if req.CloudAgent != nil {
 		if err := h.prepareCloudTask(r.Context(), &req); err != nil {
 			writeAgentSessionError(w, 409, "relay_chat_reference_unavailable", err.Error(), nil)
@@ -3474,7 +3478,7 @@ func (h *Handler) handleCreateRoom(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Configuration != nil {
-		cfg, err := h.validateTaskConfiguration(apitypes.Room{IsDirect: req.IsDirect, Type: req.Type, Members: req.MemberIDs}, req.Configuration)
+		cfg, err := h.validateTaskConfiguration(r.Context(), apitypes.Room{IsDirect: req.IsDirect, Type: req.Type, Members: req.MemberIDs}, req.Configuration)
 		if err != nil {
 			writeAPIError(w, err, http.StatusBadRequest)
 			return

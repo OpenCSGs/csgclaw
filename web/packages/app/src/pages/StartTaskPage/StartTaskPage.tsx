@@ -13,6 +13,7 @@ import { isStoredTaskPromptMention, type TaskPromptMention } from "./taskPromptM
 import conversationSendButtonStyles from "@/components/business/ConversationPane/ConversationSendButton.module.css";
 import { CloudPrivacyDialog } from "@/components/business/CloudPrivacyDialog";
 import { useCloudSendConsent } from "@/hooks/workspace/useCloudSendConsent";
+import { usePersonalDrive } from "@/hooks/workspace/usePersonalDrive";
 import { useCloudAgents } from "@/hooks/workspace/useCloudAgents";
 import { createUUID } from "@/shared/lib/uuid";
 import { ResourceTag } from "@/components/business/ResourceTag";
@@ -190,7 +191,17 @@ function StartTaskForm({
   );
   const cloud = useCloudAgents(controller.sidebarProps?.authStatus);
   const { openSettings } = useWorkspaceDialogs();
-  const [configuration, setConfiguration] = useState<TaskConfiguration>(initialConfiguration || {});
+  const personalDrive = usePersonalDrive(controller.sidebarProps?.authStatus);
+  const [draftConfiguration, setConfiguration] = useState<TaskConfiguration>(initialConfiguration || {});
+  // Saved mount IDs in older drafts can point at a different bucket.
+  const configuration = useMemo(() => {
+    if (!draftConfiguration.drive_id || draftConfiguration.drive_id === personalDrive.data?.id)
+      return draftConfiguration;
+    return { ...draftConfiguration, drive_id: personalDrive.data?.id, workspace_dir: personalDrive.data?.mount_point };
+  }, [draftConfiguration, personalDrive.data]);
+  const resolvingDrive = Boolean(
+    draftConfiguration.drive_id && controller.sidebarProps?.authStatus?.authenticated && !personalDrive.data,
+  );
   const [{ target: targetOverride, revision }, setTarget] = useState({ target: initialTarget, revision: 0 });
   const target = targetOverride || location.state?.draftSelection?.target || "";
   const [collaborationMode, setCollaborationMode] = useState<keyof typeof collaborationModes>(RoomTypes.onDemand);
@@ -419,6 +430,7 @@ function StartTaskForm({
   const draftFileCount = promptMentions.fileReferences(draft).length;
   const cloudOffline = Boolean(selectedCloud && selectedCloud.status !== "online");
   const cannotSend =
+    resolvingDrive ||
     busy ||
     (awaitingAgent && !target) ||
     cloudRecipientUnavailable ||
@@ -623,6 +635,7 @@ function StartTaskForm({
     const fileReferences = selectedCloud ? [] : promptMentions.fileReferences(prompt);
     if (
       inFlight.current ||
+      resolvingDrive ||
       (awaitingAgent && !target) ||
       cloudRecipientUnavailable ||
       cloudOffline ||
@@ -694,7 +707,7 @@ function StartTaskForm({
               ? supportsTaskConfiguration(selectedAgent)
                 ? configuration
                 : undefined
-              : { workspace_dir: configuration.workspace_dir },
+              : { workspace_dir: configuration.workspace_dir, drive_id: configuration.drive_id },
           source_team_id: selectedTeam?.id,
           manager_id:
             selectedAgent || selectedCloud ? undefined : resolveAgentChannelUserID(manager) || manager?.id || undefined,
@@ -1152,6 +1165,7 @@ function StartTaskForm({
                         agent={selectedAgent || manager}
                         showModel={Boolean(selectedAgent)}
                         showDirectory
+                        personalDrive={personalDrive}
                         disabled={busy}
                       />
                       {!selectedAgent ? (

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	agent "csgclaw/internal/agentengine/agents"
 	"csgclaw/internal/apitypes"
 	"csgclaw/internal/llm"
@@ -32,9 +33,24 @@ func (h *Handler) taskAgent(members []string) (agent.Agent, error) {
 	return agent.Agent{}, fmt.Errorf("task agent is unavailable")
 }
 
-func (h *Handler) validateTaskConfiguration(room apitypes.Room, configuration *taskconfig.Config) (*taskconfig.Config, error) {
+func (h *Handler) validateTaskConfiguration(ctx context.Context, room apitypes.Room, configuration *taskconfig.Config) (*taskconfig.Config, error) {
 	if configuration == nil {
 		return nil, nil
+	}
+	if room.Configuration != nil && configuration.DriveID != room.Configuration.DriveID {
+		return nil, fmt.Errorf("cloud drive is locked; start a new task")
+	}
+	if configuration.DriveID != "" {
+		if h.workspace == nil {
+			return nil, fmt.Errorf("workspace service is unavailable")
+		}
+		root, err := h.workspace.TaskDriveRoot(ctx, *configuration, room.Configuration == nil)
+		if err != nil {
+			return nil, err
+		}
+		cfg := *configuration
+		cfg.WorkspaceDir = root
+		configuration = &cfg
 	}
 	if !room.IsDirect {
 		return validateCollaborationConfiguration(room, configuration)

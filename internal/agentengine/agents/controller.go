@@ -418,6 +418,9 @@ func NewControllerWithLLM(llmCfg config.LLMConfig, server config.ServerConfig, m
 	if err := svc.Reload(); err != nil {
 		return nil, err
 	}
+	if err := svc.migrateProfileDrives(); err != nil {
+		return nil, err
+	}
 	if err := svc.recoverWorkspaceSkillsTransactions(); err != nil {
 		return nil, fmt.Errorf("recover interrupted workspace skills transactions: %w", err)
 	}
@@ -3078,7 +3081,10 @@ func (s *Controller) ResetSandboxRuntimes() error {
 	}
 	var driveErr error
 	for _, id := range s.driveMounts.InactiveAccountOwners(context.Background()) {
-		_, err := s.Stop(context.Background(), id)
+		var err error
+		if !strings.HasPrefix(id, "drive:") {
+			_, err = s.Stop(context.Background(), id)
+		}
 		driveErr = errors.Join(driveErr, err, s.driveMounts.Release(context.Background(), id))
 	}
 	s.mu.Lock()

@@ -1,0 +1,78 @@
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router-dom";
+import { listDriveFiles, openDriveEntry, readDriveContent } from "@/api/driveFiles";
+import { getDriveDefaults, getPersonalDrive } from "@/api/driveWorkspace";
+import { WorkspaceControllerProvider, type WorkspaceController } from "@/hooks/workspace";
+import { emptyAuthStatus } from "@/models/auth";
+import DrivePage from "@/pages/DrivePage/DrivePage";
+import { createTranslator } from "@/shared/i18n";
+import { createQueryWrapper } from "../helpers/queryClient";
+
+vi.mock("@/api/driveFiles");
+vi.mock("@/api/driveWorkspace");
+
+const drive = { id: "personal-alice", user_id: "alice", mount_point: "/mnt/alice" };
+
+function renderDrive() {
+  vi.mocked(getPersonalDrive).mockResolvedValue(drive);
+  vi.mocked(getDriveDefaults).mockResolvedValue({ address: "", can_open_locally: true });
+  const t = createTranslator("en");
+  const controller = {
+    t,
+    sidebarProps: {
+      t,
+      locale: "en",
+      authStatus: { ...emptyAuthStatus(), authenticated: true, user_id: drive.user_id },
+    },
+  } as WorkspaceController;
+  render(
+    <MemoryRouter initialEntries={["/drive"]}>
+      <WorkspaceControllerProvider controller={controller}>
+        <DrivePage />
+      </WorkspaceControllerProvider>
+    </MemoryRouter>,
+    { wrapper: createQueryWrapper().wrapper },
+  );
+}
+
+test("lists project folders in the sidebar and returns to the root through the breadcrumb", async () => {
+  const user = userEvent.setup();
+  const project = { name: "Design", path: "Design", isDir: true, size: 0, modTime: "", mimeType: "inode/directory" };
+  vi.mocked(listDriveFiles).mockImplementation(async (_, path) => (path === "" ? [project] : []));
+  renderDrive();
+
+  const sidebar = within(await screen.findByRole("complementary", { name: "All projects" }));
+  const folder = await sidebar.findByRole("button", { name: project.name });
+  expect(sidebar.getAllByRole("button")).toEqual([sidebar.getByRole("button", { name: "New project" }), folder]);
+  await user.click(folder);
+  expect(folder).toHaveAttribute("aria-current", "page");
+  const breadcrumb = within(screen.getByRole("navigation", { name: "Drive location" }));
+  await user.click(breadcrumb.getByRole("button", { name: "All projects" }));
+  expect(within(screen.getByRole("table")).getByRole("button", { name: project.name })).toBeVisible();
+});
+
+test("offers download and reveal in the file manager as explicit actions on a drive file", async () => {
+  const user = userEvent.setup();
+  const name = "notes.md";
+  vi.mocked(listDriveFiles).mockResolvedValue([
+    { name, path: name, isDir: false, size: 24, modTime: "2026-12-01T09:00:00Z", mimeType: "text/markdown" },
+  ]);
+  renderDrive();
+
+  const filename = await screen.findByText(name);
+  await user.click(filename);
+  await user.dblClick(filename);
+  expect(readDriveContent).not.toHaveBeenCalled();
+  expect(openDriveEntry).not.toHaveBeenCalled();
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(screen.queryByRole("complementary", { name: "Attachment preview" })).not.toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: `More actions for ${name}` }));
+  const menu = within(screen.getByRole("menu"));
+  expect(menu.getByRole("menuitem", { name: "Download" })).toBeVisible();
+  fireEvent.keyDown(menu.getByRole("menuitem", { name: "Open locally" }), { key: "ArrowRight" });
+  await user.click(await screen.findByRole("menuitem", { name: "Open containing folder" }));
+  expect(openDriveEntry).toHaveBeenCalledWith(drive.id, name);
+  expect(readDriveContent).not.toHaveBeenCalled();
+});

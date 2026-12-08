@@ -7,6 +7,8 @@ import type { RouteObject } from "react-router-dom";
 import { WorkspacePage } from "@/pages/WorkspacePage/WorkspacePage";
 import { loadRouteModule } from "./loadRouteModule";
 
+const DrivePage = lazy(() => loadRouteModule("drive", () => import("@/pages/DrivePage/DrivePage")));
+
 const StartTaskPage = lazy(() =>
   loadRouteModule("start-task", () =>
     import("@/pages/StartTaskPage/StartTaskPage").then((module) => ({ default: module.StartTaskPage })),
@@ -77,6 +79,7 @@ const routes: RouteObject[] = [
     element: <WorkspacePage />,
     children: [
       { index: true, element: routeElement(StartTaskPage) },
+      { path: "drive", element: routeElement(DrivePage) },
       { path: "new", element: routeElement(StartTaskPage) },
       { path: "agents", element: routeElement(AgentOverviewPage) },
       { path: "computer", element: routeElement(ComputerPage) },
