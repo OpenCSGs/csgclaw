@@ -2,10 +2,13 @@ package builtin
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 
+	"csgclaw/internal/skill/installstate"
 	"csgclaw/internal/skill/system"
 )
 
@@ -53,6 +56,10 @@ func UpgradeSystemCopies(ctx context.Context, root string) error {
 			return err
 		}
 		if err := syncBundle(ctx, root, name, "", tree, legacy); err != nil {
+			if errors.Is(err, installstate.ErrBuiltinActivationConflict) {
+				slog.WarnContext(ctx, "skipping system skill upgrade after activation conflict", "skill", name, "error", err)
+				continue
+			}
 			return fmt.Errorf("upgrade system skill %s: %w", name, err)
 		}
 	}
