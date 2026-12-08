@@ -7,6 +7,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 
 	"csgclaw/internal/config"
@@ -23,12 +24,18 @@ func TestNormalStartupUpgradesOnlyStockSystemCopies(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			t.Setenv("HOME", t.TempDir())
 			stateFile := filepath.Join(t.TempDir(), "agents.json")
+			var conflictStarted atomic.Bool
 			rt := fakeAgentRuntime{kind: kind, info: func(_ context.Context, h agentruntime.Handle) (agentruntime.Info, error) {
 				return agentruntime.Info{HandleID: h.HandleID, State: agentruntime.StateStopped}, nil
+			}, start: func(_ context.Context, h agentruntime.Handle) (agentruntime.State, error) {
+				if h.HandleID == "rt-agent-conflict" {
+					conflictStarted.Store(true)
+				}
+				return agentruntime.StateRunning, nil
 			}}
 			var rows []Agent
 			dirs := map[string]string{}
-			for _, variant := range []string{"stock", "edited", "removed", "different-origin"} {
+			for _, variant := range []string{"stock", "edited", "removed", "different-origin", "conflict"} {
 				id := "agent-" + variant
 				dir := rt.Layout(filepath.Join(serviceAgentsRoot(stateFile), id)).SkillsRoot
 				dirs[variant] = filepath.Join(dir, "skill-installer")
@@ -51,6 +58,32 @@ func TestNormalStartupUpgradesOnlyStockSystemCopies(t *testing.T) {
 					}
 				}
 			}
+			conflictDir := dirs["conflict"]
+			conflictRoot := filepath.Dir(conflictDir)
+			stage := filepath.Join(conflictRoot, ".builtin-staging", ".builtin-stage-test")
+			backup := stage + ".previous"
+			if err := os.CopyFS(backup, os.DirFS(conflictDir)); err != nil {
+				t.Fatal(err)
+			}
+			pendingHash, err := installstate.BuiltinBundleSHA256(conflictDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := installstate.WriteBuiltinActivation(conflictRoot, "skill-installer", stage, pendingHash); err != nil {
+				t.Fatal(err)
+			}
+			edit := filepath.Join(conflictDir, "notes.txt")
+			if err := os.WriteFile(edit, []byte("my changes"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			preserved := map[string][]byte{}
+			for _, file := range []string{edit, filepath.Join(backup, "SKILL.md"), installstate.BuiltinActivationPath(conflictRoot, "skill-installer")} {
+				data, err := os.ReadFile(file)
+				if err != nil {
+					t.Fatal(err)
+				}
+				preserved[file] = data
+			}
 			if err := writeSeededAgents(stateFile, rows); err != nil {
 				t.Fatal(err)
 			}
@@ -61,6 +94,15 @@ func TestNormalStartupUpgradesOnlyStockSystemCopies(t *testing.T) {
 			t.Cleanup(func() { _ = svc.Close() })
 			if err := svc.StartConfiguredAgents(t.Context()); err != nil {
 				t.Fatal(err)
+			}
+			if !conflictStarted.Load() {
+				t.Fatal("worker with an activation conflict did not start")
+			}
+			for file, want := range preserved {
+				got, err := os.ReadFile(file)
+				if err != nil || !bytes.Equal(got, want) {
+					t.Fatalf("activation conflict changed %s: %v", file, err)
+				}
 			}
 			source, err := system.ResolveSource("skill-installer")
 			if err != nil {

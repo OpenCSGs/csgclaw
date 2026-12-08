@@ -16,6 +16,10 @@ type activation struct {
 	Hash  string `json:"hash"`
 }
 
+// ErrBuiltinActivationConflict indicates that an interrupted activation left
+// a backup and the active bundle no longer matches the pending activation.
+var ErrBuiltinActivationConflict = errors.New("bundled skill activation conflict")
+
 // IsBuiltinArtifact identifies local-only transaction entries at the skills root.
 // Files with the same names inside a skill are ordinary skill resources.
 func IsBuiltinArtifact(name string) bool {
@@ -106,7 +110,7 @@ func RecoverBuiltinActivation(root, name string, record Record) (Record, bool, e
 				return next, true, nil
 			}
 		} else if _, err := os.Lstat(backup); err == nil {
-			return record, false, fmt.Errorf("bundled skill %s changed after interrupted activation; preserved backup at %s", name, backup)
+			return record, false, fmt.Errorf("%w: bundled skill %s changed after interrupted activation; preserved backup at %s", ErrBuiltinActivationConflict, name, backup)
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return record, false, err
 		}
