@@ -574,6 +574,45 @@ describe("agent overview guidance and template loading", () => {
     }
   });
 
+  it("refetches on visibility change only after the community read is stale", async () => {
+    const actual = await vi.importActual<typeof import("@/hooks/workspace/workspaceQueries")>(
+      "@/hooks/workspace/workspaceQueries",
+    );
+    const remote: HubTemplate = {
+      ...template,
+      id: "agentichub/visit-prep",
+      name: "Visit Prep",
+      source: { kind: "remote" },
+    };
+    const fetch = vi.spyOn(hubAPI, "fetchHubTemplates").mockImplementation(async (scope) => {
+      return scope === "remote" ? [remote] : [template];
+    });
+    const { wrapper } = createQueryWrapper();
+    const Probe = () => {
+      const query = actual.useWorkspaceHubTemplatesQuery({ enabled: true, refreshWhenVisible: true });
+      return <output aria-label="template count">{query.data?.length ?? 0}</output>;
+    };
+    const now = Date.now();
+    const nowSpy = vi.spyOn(Date, "now").mockReturnValue(now);
+    const visibilitySpy = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    try {
+      renderView(<Probe />, { wrapper });
+      await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+
+      act(() => document.dispatchEvent(new Event("visibilitychange")));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(fetch).toHaveBeenCalledTimes(2);
+
+      nowSpy.mockReturnValue(now + 31_000);
+      act(() => document.dispatchEvent(new Event("visibilitychange")));
+      await waitFor(() => expect(fetch).toHaveBeenCalledTimes(4));
+    } finally {
+      visibilitySpy.mockRestore();
+      nowSpy.mockRestore();
+      fetch.mockRestore();
+    }
+  });
+
   it("keeps the freshness window anchored to the last successful community read", async () => {
     const actual = await vi.importActual<typeof import("@/hooks/workspace/workspaceQueries")>(
       "@/hooks/workspace/workspaceQueries",
