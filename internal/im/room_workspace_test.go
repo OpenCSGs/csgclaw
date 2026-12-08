@@ -153,3 +153,29 @@ func TestCollaborationCreationRetryKeepsOriginalTeamAndDirectory(t *testing.T) {
 		})
 	}
 }
+
+func TestScionRoomBindingSurvivesRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	svc, err := NewServiceFromPath(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := svc.CreateRoom(CreateRoomRequest{Title: "Scion", CreatorID: "user-admin", Type: apitypes.RoomTypeOnDemand, ScionRepository: "acme/demo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored, err := NewServiceFromPath(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := restored.Room(r.ID)
+	if !ok || !got.IsOnDemand() || got.ScionRepository != "acme/demo" || got.ScionBranch != "" || got.Configuration != nil {
+		t.Fatalf("Scion binding lost after restart: %+v", got)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(path), "workspaces", r.ID)); !os.IsNotExist(err) {
+		t.Fatalf("unexpected shared workspace: %v", err)
+	}
+	if _, err := restored.UpdateRoom(r.ID, UpdateRoomRequest{Configuration: &taskconfig.Config{WorkspaceDir: t.TempDir()}}); err == nil {
+		t.Fatal("Scion cannot be rebound to a local path")
+	}
+}

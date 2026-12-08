@@ -42,6 +42,7 @@ import type { AgentLike } from "@/models/agents";
 import type { IMConversation, LocaleCode, TranslateFn, UsersById } from "@/models/conversations";
 import type { CitationSelection } from "@/components/business/MessageContent";
 import { CHAT_SIDE_PANEL_WIDTH_STORAGE_KEY } from "@/shared/storage/keys";
+import { ScionFiles } from "./ScionFiles";
 import { FilesTab } from "./FilesTab";
 import { BrowserTab } from "./BrowserTab";
 import { AgentBrowserTab } from "@/components/business/AgentBrowserTab";
@@ -321,11 +322,11 @@ export function ChatSidePanel({
     tab.kind === "new"
       ? t("chatSideNewTitle")
       : tab.kind === "files"
-        ? t("chatFiles")
+        ? t(fileScope.scionRepository ? "scionFiles" : "chatFiles")
         : tab.kind === "activity"
           ? t("conversationActivityOpen")
           : tab.kind === "tasks"
-            ? t("roomTasksOpen")
+            ? t(fileScope.scionRepository ? "scionTasks" : "roomTasksOpen")
             : tab.kind === "thread"
               ? t("threadPanelTitle")
               : tab.kind === "sources"
@@ -539,6 +540,8 @@ export function ChatSidePanel({
               <WelcomeTab t={t} onSelect={(kind) => newTab(kind, tab.id)} kinds={kinds} />
             ) : tab.kind === "tasks" ? (
               roomTasksPanel
+            ) : tab.kind === "files" && fileScope.scionRepository ? (
+              <ScionFiles key={roomID} room={roomID} repo={fileScope.scionRepository} t={t} />
             ) : tab.kind === "files" ? (
               <FilesTab
                 key={fileScope.roomID || JSON.stringify([fileScope.defaultAgentID, fileScope.workspaceDir])}

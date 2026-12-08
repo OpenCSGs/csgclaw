@@ -23,7 +23,7 @@ func sameCollaborationCreation(room Room, req CreateRoomRequest) bool {
 		return false
 	}
 
-	if room.SourceTeamID != req.SourceTeamID {
+	if room.SourceTeamID != req.SourceTeamID || room.ScionRepository != req.ScionRepository || room.ScionBranch != req.ScionBranch {
 		return false
 	}
 	if !room.IsOnDemand() && !room.IsAutonomous() {
@@ -60,6 +60,12 @@ func (s *Service) RoomForCreationRequest(creatorID, requestID string) (Room, boo
 // Only provision directories at creation; loading legacy rooms must preserve
 // their existing per-agent workspaces and saved configuration.
 func (s *Service) ensureRoomWorkspace(room *Room) error {
+	if room.ScionRepository != "" {
+		if requestedWorkspaceDir(room.Configuration) != "" {
+			return fmt.Errorf("Scion rooms use a remote repository instead of a shared directory")
+		}
+		return nil
+	}
 	if (!room.IsOnDemand() && !room.IsAutonomous()) || s.statePath == "" {
 		return nil
 	}

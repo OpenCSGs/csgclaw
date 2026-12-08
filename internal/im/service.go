@@ -273,6 +273,8 @@ type persistedRoom struct {
 	AutonomousState      *apitypes.AutonomousState        `json:"autonomous_state,omitempty"`
 	CreationWorkspaceDir *string                          `json:"creation_workspace_dir,omitempty"`
 
+	ScionRepository    string             `json:"scion_repository,omitempty"`
+	ScionBranch        string             `json:"scion_branch,omitempty"`
 	SourceTeamID       string             `json:"source_team_id,omitempty"`
 	CollaborationGuide string             `json:"collaboration_guide,omitempty"`
 	Configuration      *taskconfig.Config `json:"configuration,omitempty"`
@@ -660,6 +662,8 @@ func loadPersistedRooms(statePath string, rooms []persistedRoom) ([]Room, error)
 			TaskSession:          room.TaskSession,
 			CloudAgent:           cloneCloudAgent(room.CloudAgent),
 			Configuration:        taskconfig.Clone(room.Configuration),
+			ScionRepository:      room.ScionRepository,
+			ScionBranch:          room.ScionBranch,
 			SourceTeamID:         room.SourceTeamID,
 			CollaborationGuide:   room.CollaborationGuide,
 			CreatedBy:            room.CreatedBy,
@@ -878,6 +882,8 @@ func persistedRoomFromRoom(room Room) persistedRoom {
 		TaskSession:          room.TaskSession,
 		CloudAgent:           cloneCloudAgent(room.CloudAgent),
 		Configuration:        taskconfig.Clone(room.Configuration),
+		ScionRepository:      room.ScionRepository,
+		ScionBranch:          room.ScionBranch,
 		SourceTeamID:         room.SourceTeamID,
 		CollaborationGuide:   room.CollaborationGuide,
 		CreatedBy:            room.CreatedBy,
@@ -1960,7 +1966,7 @@ func (s *Service) UpdateRoom(roomID string, req UpdateRoomRequest) (Room, error)
 		if !room.IsDirect && (req.Configuration.ModelID != "" || req.Configuration.ModelProviderID != "" || req.Configuration.ReasoningEffort != "" || req.Configuration.ExecutionMode != "") {
 			return Room{}, fmt.Errorf("collaboration rooms only share their working directory")
 		}
-		if room.Configuration != nil && room.Configuration.WorkspaceDir != req.Configuration.WorkspaceDir {
+		if (room.ScionRepository != "" && requestedWorkspaceDir(room.Configuration) != requestedWorkspaceDir(req.Configuration)) || (room.Configuration != nil && room.Configuration.WorkspaceDir != req.Configuration.WorkspaceDir) {
 			return Room{}, fmt.Errorf("the session working directory is locked; start a new task")
 		}
 	}
@@ -2868,6 +2874,8 @@ func (s *Service) CreateRoom(req CreateRoomRequest) (Room, error) {
 		TaskSession:        req.TaskSession,
 		CloudAgent:         cloneCloudAgent(req.CloudAgent),
 		Configuration:      taskconfig.Clone(req.Configuration),
+		ScionRepository:    req.ScionRepository,
+		ScionBranch:        req.ScionBranch,
 		SourceTeamID:       req.SourceTeamID,
 		CollaborationGuide: req.CollaborationGuide,
 		CustomTitle:        req.TaskSession,

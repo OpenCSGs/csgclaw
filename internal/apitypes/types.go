@@ -309,6 +309,8 @@ type Room struct {
 	CreationWorkspaceDir *string `json:"-"`
 	TitleSource          string  `json:"-"`
 
+	ScionRepository    string             `json:"scion_repository,omitempty"`
+	ScionBranch        string             `json:"scion_branch,omitempty"`
 	SourceTeamID       string             `json:"source_team_id,omitempty"`
 	CollaborationGuide string             `json:"collaboration_guide,omitempty"`
 	Configuration      *taskconfig.Config `json:"configuration,omitempty"`
@@ -347,6 +349,8 @@ type CreateRoomTaskRequest struct {
 type CreateRoomRequest struct {
 	AutoTitle          bool                 `json:"auto_title,omitempty"`
 	CloudAgent         *CloudAgentReference `json:"cloud_agent,omitempty"`
+	ScionRepository    string               `json:"scion_repository,omitempty"`
+	ScionBranch        string               `json:"scion_branch,omitempty"`
 	SourceTeamID       string               `json:"source_team_id,omitempty"`
 	CollaborationGuide string               `json:"collaboration_guide,omitempty"`
 	Configuration      *taskconfig.Config   `json:"configuration,omitempty"`

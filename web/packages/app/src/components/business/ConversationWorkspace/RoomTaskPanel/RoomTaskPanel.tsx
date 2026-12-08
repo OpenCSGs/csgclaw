@@ -1,3 +1,5 @@
+import { ScionTasks } from "./ScionTasks";
+import type { IMConversation } from "@/models/conversations";
 import { useMemo } from "react";
 import { TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui";
@@ -12,6 +14,7 @@ import styles from "./RoomTaskPanel.module.css";
 const EMPTY_AGENTS: readonly AgentLike[] = [];
 
 type RoomTaskPanelProps = {
+  scionRoom?: IMConversation;
   roomID: string;
   tasks: readonly WorkspaceTask[];
   loading: boolean;
@@ -26,6 +29,7 @@ type RoomTaskPanelProps = {
 };
 
 export function RoomTaskPanel({
+  scionRoom,
   roomID,
   tasks,
   loading,
@@ -43,6 +47,23 @@ export function RoomTaskPanel({
     [tasks, roomID],
   );
   const agentNames = useMemo(() => agentNameLookup(agents, usersById), [agents, usersById]);
+  if (scionRoom)
+    return (
+      <div className={styles.panel}>
+        <section className={styles.board} aria-label={t("scionTasks")}>
+          <ScionTasks
+            key={roomID}
+            room={scionRoom}
+            tasks={scopedTasks}
+            t={t}
+            onRefresh={onRefresh}
+            loading={loading}
+            refreshing={refreshing}
+            error={error}
+          />
+        </section>
+      </div>
+    );
   return (
     <div className={styles.panel} aria-busy={loading || refreshing}>
       <section className={styles.board} aria-label={t("roomTasksOpen")}>

@@ -100,6 +100,7 @@ function RoomTaskConversation(props: ConversationPaneProps) {
       taskFooter={footer}
       taskPanel={
         <RoomTaskPanel
+          scionRoom={conversation.scion_repository ? conversation : undefined}
           roomID={conversation.id}
           tasks={tasks}
           loading={query.isLoading}
@@ -117,6 +118,7 @@ function RoomTaskConversation(props: ConversationPaneProps) {
       }
       taskDialog={
         <RoomTaskDialog
+          scionRoom={conversation.scion_repository ? conversation : undefined}
           roomID={conversation.id}
           roomTitle={conversation.title ?? conversation.id}
           taskID={selected}

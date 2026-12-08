@@ -101,6 +101,7 @@ type Handler struct {
 	scionLoginMu                 sync.Mutex
 	scionLogins                  map[string]scionLoginAttempt
 	scionCredentialMu            sync.Mutex
+	scionRooms                   scionRooms
 	gitLabConnectorMu            sync.Mutex
 	appPlatformAgents            map[string]string
 	agentRuntimes                *runtimecatalog.Service
@@ -3417,6 +3418,10 @@ func (h *Handler) handleCreateRoom(w http.ResponseWriter, r *http.Request) {
 	var req apitypes.CreateRoomRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, fmt.Sprintf("decode request: %v", err), http.StatusBadRequest)
+		return
+	}
+	if err := validateScionRoom(&req); err != nil {
+		writeCodedAPIError(w, http.StatusBadRequest, "scion_room_invalid", err.Error())
 		return
 	}
 	if req.CloudAgent != nil {

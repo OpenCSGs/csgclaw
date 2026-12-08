@@ -1,7 +1,8 @@
 import chatSidePanelStyles from "./ChatSidePanel.module.css";
 import { createUUID } from "@/shared/lib/uuid";
 import type { RefObject } from "react";
-import { Activity, Globe, ListTodo } from "lucide-react";
+import { ScionMenu } from "./ScionMenu";
+import { Activity, Globe, ListTodo, Workflow, FolderGit2 } from "lucide-react";
 import { FolderIcon } from "@/components/business/FileTypeIcon";
 import { Button, Tooltip } from "@/components/ui";
 import type { TranslateFn } from "@/models/conversations";
@@ -11,6 +12,7 @@ export function ChatToolsToolbar({
   controller,
   onActivity,
   hasRoomTasks,
+  scionRepository,
   onOpenTool,
   suspended = false,
   triggerRef,
@@ -19,6 +21,7 @@ export function ChatToolsToolbar({
   controller: ReturnType<typeof useChatSidePanel>;
   onActivity: () => void;
   hasRoomTasks?: boolean;
+  scionRepository?: string;
   onOpenTool?: () => void;
   suspended?: boolean;
   triggerRef: RefObject<HTMLElement | null>;
@@ -29,8 +32,8 @@ export function ChatToolsToolbar({
       ? [
           {
             id: "tasks",
-            label: t("roomTasksOpen"),
-            icon: ListTodo,
+            label: t(scionRepository ? "scionTasks" : "roomTasksOpen"),
+            icon: scionRepository ? Workflow : ListTodo,
             action: () => controller.openTab({ id: "tasks", kind: "tasks" }),
           },
         ]
@@ -38,8 +41,8 @@ export function ChatToolsToolbar({
     { id: "activity", label: t("conversationActivityOpen"), icon: Activity, action: onActivity },
     {
       id: "files",
-      label: t("chatFiles"),
-      icon: FolderIcon,
+      label: t(scionRepository ? "scionFiles" : "chatFiles"),
+      icon: scionRepository ? FolderGit2 : FolderIcon,
       action: () => controller.openTab({ id: "files", kind: "files" }),
     },
     {
@@ -84,6 +87,7 @@ export function ChatToolsToolbar({
           </Button>
         </Tooltip>
       ))}
+      {scionRepository && <ScionMenu repo={scionRepository} t={t} />}
     </div>
   );
 }

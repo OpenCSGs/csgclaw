@@ -1,0 +1,119 @@
+.plan {
+  overflow: auto;
+  min-width: 0;
+  padding: var(--space-4);
+  font: var(--text-sm-normal);
+  color: var(--text);
+  overflow-wrap: anywhere;
+  container-type: inline-size;
+}
+.plan :is(p, h3, pre) {
+  margin: 0;
+}
+.plan a {
+  color: var(--accent-text-strong);
+  text-decoration: none;
+}
+.plan a:hover {
+  text-decoration: underline;
+}
+.plan [role="alert"] {
+  color: var(--danger);
+}
+.group,
+.stage,
+.node,
+.approve {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-2);
+  grid-template-columns: minmax(0, 1fr);
+}
+.group {
+  margin-top: var(--space-4);
+  gap: var(--space-3);
+}
+.group h3 {
+  font: var(--text-md-semibold);
+}
+.nodes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 255px), 1fr));
+  gap: var(--space-3);
+}
+.node {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  padding: var(--space-3);
+  align-content: start;
+  background: var(--surface);
+}
+.binding,
+.row,
+.actions,
+.path,
+.label,
+.verified {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  min-width: 0;
+}
+.binding svg,
+.path svg {
+  flex-shrink: 0;
+}
+.row,
+.actions {
+  flex-wrap: wrap;
+}
+.row {
+  justify-content: space-between;
+}
+.meta,
+.path,
+.label,
+.actions,
+.approve p {
+  font: var(--text-xs-normal);
+  color: var(--muted);
+}
+.label {
+  font: var(--text-xs-medium);
+}
+.verified,
+.status[data-state="completed"] {
+  color: var(--success-text);
+}
+.status {
+  font: var(--text-xs-medium);
+  color: var(--accent-text-strong);
+}
+.approve {
+  justify-items: start;
+}
+.node pre {
+  padding: var(--space-3);
+  background: var(--panel-soft);
+  max-height: 320px;
+  overflow: auto;
+  font-size: var(--text-xs-size);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.switcher {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-bottom: 1px solid var(--line);
+}
+.hash {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.node button {
+  max-width: 100%;
+}

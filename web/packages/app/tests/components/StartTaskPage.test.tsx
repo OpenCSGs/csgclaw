@@ -28,6 +28,9 @@ vi.mock("@/api/chatFiles", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/api/chatFiles")>()),
   fetchWorkspaceDirectory: vi.fn().mockResolvedValue({ entries: [] }),
 }));
+vi.mock("@/api/scionRooms", () => ({
+  scionRepositories: vi.fn().mockResolvedValue({ repos: ["acme/demo", "other/project"], truncated: false }),
+}));
 vi.mock("@/api/agentResources", () => ({ fetchConversationResourceBatch: vi.fn() }));
 vi.mock("@/api/relay", () => ({ fetchRelayCatalog: vi.fn().mockResolvedValue([]) }));
 vi.mock("@/api/im", () => ({ sendMessageRequest: vi.fn() }));
@@ -506,6 +509,35 @@ describe("StartTaskPage task preparation", () => {
       expect.objectContaining({ member_ids: ["worker"], is_direct: true, type: "free" }),
     );
     expect(sendMessageRequest).toHaveBeenCalledWith(expect.objectContaining({ room_id: room.id, content: "hi" }));
+  });
+  it("creates a Scion room with its team and approved destination while keeping the normal room lifecycle", async () => {
+    const { create, open } = setup("/new?team=team-1");
+    const user = userEvent.setup();
+    const selector = screen.getByRole("combobox", { name: "collaborationMode" });
+    await user.click(selector);
+    const mode = screen.getByRole("option", { name: "scionMode" });
+    expect(mode).toHaveAccessibleDescription("scionModeHint");
+    await user.click(mode);
+    const empty = screen.getByRole("button", { name: "taskEntryEmptyRoom" });
+    fireEvent.click(empty);
+    expect(create).not.toHaveBeenCalled();
+    expect(screen.queryByLabelText("scionBranch")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("iaWorkdirTitle")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("combobox", { name: "scionRepo" }));
+    await user.type(await screen.findByPlaceholderText("scionSearch"), "demo");
+    await user.click(await screen.findByRole("option", { name: "acme/demo" }));
+    fireEvent.click(empty);
+    await waitFor(() => expect(open).toHaveBeenCalled());
+    expect(create.mock.calls[0]?.[0]).not.toHaveProperty("scion_branch");
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "on_demand",
+        scion_repository: "acme/demo",
+        configuration: undefined,
+        source_team_id: "team-1",
+        member_ids: ["manager", "worker"],
+      }),
+    );
   });
   it.each(["on_demand", "autonomous"])("creates %s collaboration using a team member snapshot", async (mode) => {
     vi.mocked(sendMessageRequest).mockResolvedValue({} as never);

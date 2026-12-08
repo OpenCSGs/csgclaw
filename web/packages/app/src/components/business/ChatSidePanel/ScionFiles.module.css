@@ -1,0 +1,84 @@
+.panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  padding: var(--space-4);
+  gap: var(--space-3);
+  color: var(--text);
+  font: var(--text-sm-normal);
+  overflow-wrap: anywhere;
+}
+.bar,
+.branch,
+.entry,
+.bar a {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.bar:first-child {
+  justify-content: space-between;
+  font: var(--text-sm-semibold);
+}
+.bar a {
+  color: var(--accent-text-strong);
+  text-decoration: none;
+}
+.bar a:hover {
+  text-decoration: underline;
+}
+.bar a:last-child {
+  flex-shrink: 0;
+}
+.bar [role="combobox"] {
+  flex: 1;
+  min-width: 0;
+}
+.branch span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.panel svg {
+  flex-shrink: 0;
+}
+.content {
+  overflow: auto;
+  min-height: 0;
+  border-top: 1px solid var(--line);
+  padding-top: var(--space-2);
+}
+.entry {
+  width: 100%;
+  text-align: left;
+  padding: var(--space-2);
+  color: var(--text);
+  border-radius: var(--radius-md);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  font: inherit;
+}
+.entry:hover {
+  background: var(--panel-soft);
+}
+.entry svg {
+  color: var(--muted);
+}
+.panel p {
+  color: var(--muted);
+  margin: 0;
+}
+.panel [role="alert"] {
+  color: var(--danger);
+}
+.content pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  font-size: var(--text-xs-size);
+  line-height: 1.65;
+}

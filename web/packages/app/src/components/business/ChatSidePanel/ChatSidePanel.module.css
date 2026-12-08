@@ -480,3 +480,49 @@
   min-width: var(--radix-select-trigger-width, 112px);
   white-space: nowrap;
 }
+.scionTrigger {
+  gap: var(--space-1);
+  white-space: nowrap;
+}
+:global(html[data-theme="dark"]) .scionTrigger img {
+  filter: brightness(1.85);
+}
+.scionMenu {
+  width: min(258px, calc(100vw - 24px));
+}
+.scionRepo {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.scionLink {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  text-decoration: none;
+}
+.scionLink span {
+  flex: 1;
+}
+.scionLink svg:last-child {
+  color: var(--muted);
+}
+@container chat-tools-layout (max-width:720px) {
+  .scionTrigger .scionName,
+  .scionTrigger svg {
+    display: none;
+  }
+  .chat-tools-actions .scionTrigger {
+    width: 40px;
+    min-width: 40px;
+    padding: 0;
+  }
+}
+@media (max-width: 680px) {
+  .chat-tools-actions .scionTrigger {
+    width: 30px;
+    min-width: 30px;
+    height: 30px;
+    min-height: 30px;
+  }
+}

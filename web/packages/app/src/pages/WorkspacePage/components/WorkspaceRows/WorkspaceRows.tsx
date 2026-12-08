@@ -381,11 +381,13 @@ export function WorkspaceConversationRow({
         {isDirect ? null : (
           <span className={classNames(styles.roomModeBadge, onDemand && styles.roomModeBadgeOnDemand)}>
             {t(
-              conversation.type === "autonomous"
-                ? "autonomousCollaboration"
-                : onDemand
-                  ? "onDemandCollaborationTag"
-                  : "freeCollaborationTag",
+              conversation.scion_repository
+                ? "scionModeTag"
+                : conversation.type === "autonomous"
+                  ? "autonomousCollaboration"
+                  : onDemand
+                    ? "onDemandCollaborationTag"
+                    : "freeCollaborationTag",
             )}
           </span>
         )}

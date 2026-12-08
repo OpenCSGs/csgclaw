@@ -131,6 +131,7 @@ func (s *Service) Create(room, source, requester, title, body string) (taskcore.
 // The manager supplies the plan it has reasoned about. Planning does not start
 // a second hidden model turn, and never guesses assignees from global agents.
 type PlanItem struct {
+	ScionPath     string   `json:"scion_path,omitempty"`
 	IDRef         string   `json:"id_ref"`
 	Title         string   `json:"title"`
 	Body          string   `json:"body,omitempty"`
@@ -143,8 +144,10 @@ func validatePlan(items []PlanItem, roster Roster, existing ...taskcore.Task) er
 		return fmt.Errorf("tasks must contain at least one concrete worker subtask")
 	}
 	refs := map[string]PlanItem{}
+	paths := map[string]bool{}
 	for _, task := range existing {
 		refs[task.ID] = PlanItem{IDRef: task.ID}
+		paths[task.ScionPath] = true
 	}
 	for _, item := range items {
 		if strings.TrimSpace(item.IDRef) == "" || strings.TrimSpace(item.Title) == "" || !worker(roster, item.AssignedTo) {
@@ -152,6 +155,12 @@ func validatePlan(items []PlanItem, roster Roster, existing ...taskcore.Task) er
 		}
 		if _, exists := refs[item.IDRef]; exists {
 			return fmt.Errorf("duplicate id_ref %q", item.IDRef)
+		}
+		if item.ScionPath != "" {
+			if paths[item.ScionPath] {
+				return fmt.Errorf("duplicate Scion path %q", item.ScionPath)
+			}
+			paths[item.ScionPath] = true
 		}
 		refs[item.IDRef] = item
 	}
@@ -269,7 +278,7 @@ func (s *Service) Plan(room, id, summary string, items []PlanItem, autoStart boo
 		}
 		now := time.Now().UTC()
 		for i, item := range items {
-			t := taskcore.Task{ID: ids[item.IDRef], ParentID: id, AssignmentType: a.Root.AssignmentType, AssignmentID: a.Root.AssignmentID, RoomID: room, ExecutionChannel: "csgclaw", Title: strings.TrimSpace(item.Title), Body: item.Body, AssignedTo: item.AssignedTo, CreatedBy: r.ManagerID, Status: taskcore.StatusPending, Priority: len(items) - i, CreatedAt: now, UpdatedAt: now}
+			t := taskcore.Task{ID: ids[item.IDRef], ParentID: id, AssignmentType: a.Root.AssignmentType, AssignmentID: a.Root.AssignmentID, RoomID: room, ExecutionChannel: "csgclaw", Title: strings.TrimSpace(item.Title), Body: item.Body, ScionPath: item.ScionPath, AssignedTo: item.AssignedTo, CreatedBy: r.ManagerID, Status: taskcore.StatusPending, Priority: len(items) - i, CreatedAt: now, UpdatedAt: now}
 			for _, dep := range item.DependsOnRefs {
 				t.DependsOn = append(t.DependsOn, ids[dep])
 			}
@@ -335,6 +344,9 @@ func (s *Service) Dispatch(room, id, assignee string) error {
 		if Terminal(a.Root.Status) || a.Root.Status == taskcore.StatusStopping {
 			return fmt.Errorf("parent task is stopping or has ended")
 		}
+		if t.ScionPath != "" && (!t.ScionApproved || t.ScionIssue == 0) {
+			return fmt.Errorf("confirm the Scion plan in the room first")
+		}
 		if t.RecoveryRequired {
 			return fmt.Errorf("verify the previous execution and resolve recovery before dispatch")
 		}
@@ -377,6 +389,9 @@ func (s *Service) Update(room, id, actor, status, result, reason string) (taskco
 	return s.UpdateExecution(room, id, actor, status, result, reason, t.Attempt)
 }
 func (s *Service) UpdateExecution(room, id, actor, status, result, reason string, attempt int) (taskcore.Task, error) {
+	return s.UpdateWithCheckpoint(room, id, actor, status, result, reason, attempt, "")
+}
+func (s *Service) UpdateWithCheckpoint(room, id, actor, status, result, reason string, attempt int, commit string) (taskcore.Task, error) {
 	if status == taskcore.StatusCompleted {
 		status = taskcore.StatusReview
 	}
@@ -419,6 +434,12 @@ func (s *Service) UpdateExecution(room, id, actor, status, result, reason string
 			default:
 				return fmt.Errorf("unsupported worker status")
 			}
+		}
+		if status == taskcore.StatusReview && t.ScionPath != "" {
+			if t.ScionIssue == 0 || commit == "" {
+				return fmt.Errorf("Scion checkpoint required")
+			}
+			t.ScionCommit = commit
 		}
 		t.Status, t.Result, t.Error, t.UpdatedAt = status, result, reason, time.Now().UTC()
 		appendEvent(a, "task."+status, t, actor, first(result, reason))
@@ -489,6 +510,9 @@ func (s *Service) Report(room, id, outcome, summary string) (taskcore.Task, erro
 		for _, c := range a.Children {
 			if running(c) || c.RecoveryRequired {
 				return fmt.Errorf("stop or verify previous workers before closing the parent")
+			}
+			if (outcome == "succeeded" || outcome == "issues") && c.ScionPath != "" && !c.ScionClosed {
+				return fmt.Errorf("sync all Scion deliveries before closing the plan")
 			}
 			if (outcome == "succeeded" || outcome == "issues") && c.Status != taskcore.StatusCompleted {
 				return fmt.Errorf("all child tasks must be accepted before closing with succeeded/issues; review submitted work and append repair/regression tasks to this parent while work remains")

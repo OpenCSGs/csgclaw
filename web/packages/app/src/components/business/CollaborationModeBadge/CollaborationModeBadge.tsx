@@ -1,4 +1,4 @@
-import { ListTodo, MessagesSquare } from "lucide-react";
+import { GitBranch, ListTodo, MessagesSquare } from "lucide-react";
 import { StatusBadge } from "@/components/ui";
 import {
   RoomTypes,
@@ -10,6 +10,7 @@ import {
 import styles from "./CollaborationModeBadge.module.css";
 
 const modes = {
+  scion: { label: "scionMode", shortLabel: "scionModeTag", icon: GitBranch },
   [RoomTypes.autonomous]: {
     label: "autonomousCollaboration",
     shortLabel: "autonomousCollaborationTag",
@@ -31,7 +32,7 @@ export function CollaborationModeBadge({
   compact?: boolean;
   t: TranslateFn;
 }) {
-  const type = roomType(conversation);
+  const type = conversation.scion_repository ? "scion" : roomType(conversation);
   if (isDirectConversation(conversation) || conversation.cloud_agent || type === RoomTypes.free) return null;
 
   const { label, shortLabel, icon: Icon } = modes[type];

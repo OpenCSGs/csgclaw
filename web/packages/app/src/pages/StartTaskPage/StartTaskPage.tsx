@@ -29,6 +29,7 @@ import {
   BookOpen,
   ClipboardCheck,
   FileText,
+  GitBranch,
   ListTodo,
   MessagesSquare,
   Presentation,
@@ -119,6 +120,7 @@ import {
   resourceKey,
   type ResourceSnapshot,
 } from "@/models/conversationResources";
+import { ScionRepositoryPicker } from "@/components/business/TaskConfigurationToolbar/ScionRepositoryPicker";
 import { TaskConfigurationToolbar } from "@/components/business/TaskConfigurationToolbar";
 import { useWorkspaceDialogs } from "@/hooks/workspace/useWorkspaceDialogs";
 import { TASK_EXAMPLES_HIDDEN_STORAGE_KEY } from "@/shared/storage/keys";
@@ -131,6 +133,7 @@ const collaborationModes = {
     hint: "autonomousCollaborationHint",
     icon: MessagesSquare,
   },
+  scion: { title: "scionMode", hint: "scionModeHint", icon: GitBranch },
 } as const;
 
 function readStartDraft(stored: Record<string, unknown>) {
@@ -194,6 +197,7 @@ function StartTaskForm({
   const [{ target: targetOverride, revision }, setTarget] = useState({ target: initialTarget, revision: 0 });
   const target = targetOverride || location.state?.draftSelection?.target || "";
   const [collaborationMode, setCollaborationMode] = useState<keyof typeof collaborationModes>(RoomTypes.onDemand);
+  const [scionRepo, setScionRepo] = useState("");
   const collaborationModeID = useId();
   const { title: modeTitle, hint: modeHint, icon: ModeIcon } = collaborationModes[collaborationMode];
   const [examplesHidden, setExamplesHidden] = useState(() => {
@@ -243,11 +247,12 @@ function StartTaskForm({
   const selectedAgent = agents.find((agent) => selected === `agent:${agent.id}`);
   const managerDirect = Boolean(manager && selectedAgent?.id === manager.id);
   const selectedTeam = teams.find((team) => selected === `team:${team.id}`);
+  const scion = !selectedAgent && !selectedCloud && collaborationMode === "scion";
   const autonomous = !selectedAgent && !selectedCloud && collaborationMode === RoomTypes.autonomous;
   const cloudTarget = selected.startsWith("cloud:");
   const cloudRecipientUnavailable = cloudTarget && !selectedCloud;
   const workspaceDir =
-    !cloudTarget && (!selectedAgent || supportsTaskConfiguration(selectedAgent))
+    !cloudTarget && !scion && (!selectedAgent || supportsTaskConfiguration(selectedAgent))
       ? configuration.workspace_dir
       : undefined;
   const automaticWorkspace = !cloudTarget && !selectedAgent && !workspaceDir;
@@ -679,6 +684,8 @@ function StartTaskForm({
         if (selectedTeam && agentIDs.some((id) => !agents.some((agent) => agent.id === id))) {
           throw new Error(t("taskEntryMembersMissing"));
         }
+        if (scion && !empty && !agentIDs.some((id) => id !== manager?.id)) throw new Error(t("scionTeamRequired"));
+        if (scion && !scionRepo) throw new Error(t("scionBindingRequired"));
         room = await entry.create({
           auto_title: Boolean(selectedAgent && !selectedCloud),
           title: taskConversationTitle(prompt, `${targetName} · ${new Date().toLocaleString(readySidebar.locale)}`),
@@ -686,15 +693,22 @@ function StartTaskForm({
           cloud_agent: selectedCloud
             ? { agent_id: selectedCloud.id, connection_id: selectedCloud.connectionID }
             : undefined,
-          type: selectedAgent || selectedCloud ? RoomTypes.free : collaborationMode,
+          type:
+            selectedAgent || selectedCloud
+              ? RoomTypes.free
+              : collaborationMode === "scion"
+                ? RoomTypes.onDemand
+                : collaborationMode,
+          ...(scion ? { scion_repository: scionRepo } : {}),
           is_direct: Boolean(selectedAgent || selectedCloud),
-          configuration: selectedCloud
-            ? undefined
-            : selectedAgent
-              ? supportsTaskConfiguration(selectedAgent)
-                ? configuration
-                : undefined
-              : { workspace_dir: configuration.workspace_dir },
+          configuration:
+            selectedCloud || scion
+              ? undefined
+              : selectedAgent
+                ? supportsTaskConfiguration(selectedAgent)
+                  ? configuration
+                  : undefined
+                : { workspace_dir: configuration.workspace_dir },
           source_team_id: selectedTeam?.id,
           manager_id:
             selectedAgent || selectedCloud ? undefined : resolveAgentChannelUserID(manager) || manager?.id || undefined,
@@ -1130,37 +1144,54 @@ function StartTaskForm({
                   />
                   {!selectedCloud ? (
                     <>
-                      <TaskConfigurationToolbar
-                        configuration={configuration}
-                        onChange={async (value) => {
-                          if (targetRevision.current !== revision || inFlight.current) return;
-                          if (created.current) await entry.patch(created.current.id, { configuration: value });
-                          else requestID.current = createUUID();
-                          if (value.workspace_dir !== configuration.workspace_dir) {
-                            promptMentions.reset();
-                            resetFilePanel(cloudTarget, true);
-                            setRemoved(null);
-                            setAttachmentWarning("");
-                            setUploadFailed(false);
-                            setSlashQuery(null);
-                          }
-                          setConfiguration(value);
-                          if (!created.current) rememberSelection(awaitingAgent ? target : selected, value);
-                        }}
-                        directoryLocked={Boolean(created.current)}
-                        directoryMode={selectedAgent ? "agent" : "collaboration"}
-                        agent={selectedAgent || manager}
-                        showModel={Boolean(selectedAgent)}
-                        showDirectory
-                        disabled={busy}
-                      />
+                      {scion ? (
+                        <ScionRepositoryPicker
+                          value={scionRepo}
+                          t={t}
+                          disabled={busy || Boolean(created.current)}
+                          onChange={(value) => {
+                            setScionRepo(value);
+                            requestID.current = createUUID();
+                          }}
+                        />
+                      ) : (
+                        <TaskConfigurationToolbar
+                          configuration={configuration}
+                          onChange={async (value) => {
+                            if (targetRevision.current !== revision || inFlight.current) return;
+                            if (created.current) await entry.patch(created.current.id, { configuration: value });
+                            else requestID.current = createUUID();
+                            if (value.workspace_dir !== configuration.workspace_dir) {
+                              promptMentions.reset();
+                              resetFilePanel(cloudTarget, true);
+                              setRemoved(null);
+                              setAttachmentWarning("");
+                              setUploadFailed(false);
+                              setSlashQuery(null);
+                            }
+                            setConfiguration(value);
+                            if (!created.current) rememberSelection(awaitingAgent ? target : selected, value);
+                          }}
+                          directoryLocked={Boolean(created.current)}
+                          directoryMode={selectedAgent ? "agent" : "collaboration"}
+                          agent={selectedAgent || manager}
+                          showModel={Boolean(selectedAgent)}
+                          showDirectory
+                          disabled={busy}
+                        />
+                      )}
                       {!selectedAgent ? (
                         <SelectRoot
                           value={collaborationMode}
                           disabled={busy || Boolean(created.current)}
                           onValueChange={(value) => {
                             if (inFlight.current || created.current) return;
-                            if (value !== RoomTypes.onDemand && value !== RoomTypes.autonomous) return;
+                            if (value !== RoomTypes.onDemand && value !== RoomTypes.autonomous && value !== "scion")
+                              return;
+                            if ((value === "scion") !== scion) {
+                              promptMentions.reset();
+                              resetFilePanel(true, true);
+                            }
                             setCollaborationMode(value);
                             requestID.current = createUUID();
                           }}
@@ -1356,7 +1387,7 @@ function StartTaskForm({
         usersById={readySidebar.usersById}
         locale={readySidebar.locale}
         t={t}
-        toolKinds={cloudTarget ? ["browser"] : ["files", "browser"]}
+        toolKinds={cloudTarget || scion ? ["browser"] : ["files", "browser"]}
         onPreview={(item) => {
           if (!item.reference) return;
           sidePanel.openTab({

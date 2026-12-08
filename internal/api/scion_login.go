@@ -25,7 +25,7 @@ import (
 
 const scionOrigin = "https://scion.opencsg.com"
 
-var scionRepoPath = regexp.MustCompile(`^(?:user/)?[A-Za-z0-9_][A-Za-z0-9_.-]*/[A-Za-z0-9_][A-Za-z0-9_.-]*$`)
+var scionRepoPath = regexp.MustCompile(`^(?:[A-Za-z0-9_][A-Za-z0-9_.-]*/)+[A-Za-z0-9_][A-Za-z0-9_.-]*$`)
 
 type scionLoginAttempt struct {
 	resourceID, returnURL string

@@ -173,6 +173,8 @@ export type IMConversation = {
   created_by?: string;
   cloud_agent?: { agent_id: string; connection_id: string; user_id: string };
   configuration?: TaskConfiguration;
+  scion_repository?: string;
+  scion_branch?: string;
   source_team_id?: string;
   collaboration_guide?: string;
   archived?: boolean;
