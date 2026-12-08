@@ -12,7 +12,7 @@ import { isReadonlySkill, remoteSkillInstallName } from "@/models/skillhub";
 import type { SkillSummary } from "@/models/skillhub";
 import { localizeAPIError, localizeAPIErrorWithDiagnostics } from "@/shared/i18n";
 import { confirmWithFocusRecovery } from "@/shared/platform/confirm";
-import { workspaceQueryKeys } from "./workspaceQueries";
+import { updateLoadedHubTemplateList, workspaceQueryKeys } from "./workspaceQueries";
 import { useWorkspaceHubSelection } from "./useWorkspaceHubSelection";
 import { TemplateInstructionsDraftContext } from "@/components/business/HubDetailPane/templateInstructionsDraftStore";
 import type { UseWorkspaceHubControllerArgs } from "./types";
@@ -173,9 +173,18 @@ export function useWorkspaceHubController({
         queryClient.setQueryData(workspaceQueryKeys.hubTemplate(published.id), published);
       }
       if (published?.id) {
-        queryClient.setQueriesData<HubTemplate[]>({ queryKey: workspaceQueryKeys.hubTemplates() }, (current) =>
-          current?.some((item) => item.id === published.id) ? current : [...(current ?? []), published],
-        );
+        // Only touch a list that has already loaded. Creating a cache from this
+        // single published item would make the first mount look fresh and hide the
+        // rest of the community list. Updating a loaded list keeps its fetch time.
+        const targetKeys =
+          published.source?.kind === "remote"
+            ? [workspaceQueryKeys.hubTemplatesRemote(), workspaceQueryKeys.hubTemplatesRemote(true)]
+            : [workspaceQueryKeys.hubTemplatesLocal()];
+        for (const key of targetKeys) {
+          updateLoadedHubTemplateList(queryClient, key, (current) =>
+            current.some((item) => item.id === published.id) ? current : [...current, published],
+          );
+        }
       }
     },
     [refreshWorkspaceHubTemplates, queryClient, t],
@@ -256,9 +265,13 @@ export function useWorkspaceHubController({
         ]);
         await deleteHubTemplateRequest(template.id);
         templateDrafts?.deleteDraft(template.id);
-        queryClient.setQueriesData<HubTemplate[]>({ queryKey: workspaceQueryKeys.hubTemplates() }, (templates) =>
-          templates?.filter((item) => item.id !== template.id),
-        );
+        for (const key of [
+          workspaceQueryKeys.hubTemplatesLocal(),
+          workspaceQueryKeys.hubTemplatesRemote(),
+          workspaceQueryKeys.hubTemplatesRemote(true),
+        ]) {
+          updateLoadedHubTemplateList(queryClient, key, (current) => current.filter((item) => item.id !== template.id));
+        }
         queryClient.removeQueries({ queryKey: workspaceQueryKeys.hubTemplate(template.id) });
         queryClient.removeQueries({ queryKey: workspaceQueryKeys.hubWorkspaceScope(template.id) });
         queryClient.removeQueries({ queryKey: workspaceQueryKeys.hubWorkspaceFileScope(template.id) });

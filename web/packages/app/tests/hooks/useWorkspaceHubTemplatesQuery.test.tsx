@@ -45,7 +45,7 @@ describe("progressive template loading", () => {
       return [remote];
     });
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    client.setQueryData(workspaceQueryKeys.hubTemplates(), [cached], { updatedAt: 1 });
+    client.setQueryData(workspaceQueryKeys.hubTemplatesRemote(), [cached], { updatedAt: 1 });
     const wrapper = ({ children }: { children: ReactNode }) => (
       <QueryClientProvider client={client}>{children}</QueryClientProvider>
     );
@@ -59,5 +59,30 @@ describe("progressive template loading", () => {
     });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(result.current.data).toEqual([local, remote]);
+  });
+  it("keeps prefix-matched list mutations safe after the list has loaded", async () => {
+    const local: HubTemplate = { id: "local.demo", name: "demo", source: { kind: "local" } };
+    const remote: HubTemplate = { id: "alice/demo", name: "demo", source: { kind: "remote" } };
+    vi.mocked(fetchHubTemplates).mockImplementation(async (scope) => (scope === "local" ? [local] : [remote]));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(() => useWorkspaceHubTemplatesQuery(), { wrapper });
+    await waitFor(() => expect(result.current.data).toEqual([local, remote]));
+    // The hub controller mutates every cache under the list prefix with array
+    // methods. After a real load there must be no non-array entry under it.
+    expect(() =>
+      client.setQueriesData<HubTemplate[]>({ queryKey: workspaceQueryKeys.hubTemplates() }, (templates) =>
+        templates?.filter((item) => item.id !== remote.id),
+      ),
+    ).not.toThrow();
+    expect(client.getQueryData(workspaceQueryKeys.hubTemplatesRemote())).toEqual([]);
+    expect(() =>
+      client.setQueriesData<HubTemplate[]>({ queryKey: workspaceQueryKeys.hubTemplates() }, (current) =>
+        current?.some((item) => item.id === local.id) ? current : [...(current ?? []), local],
+      ),
+    ).not.toThrow();
+    expect(client.getQueryData(workspaceQueryKeys.hubTemplatesLocal())).toEqual([local]);
   });
 });

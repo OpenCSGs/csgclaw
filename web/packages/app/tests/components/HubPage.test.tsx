@@ -23,7 +23,7 @@ it("keeps the template library detail inline when switching versions", async () 
     source: { kind: "local" },
   };
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  client.setQueryData(workspaceQueryKeys.hubTemplates(), [template]);
+  client.setQueryData(workspaceQueryKeys.hubTemplatesLocal(), [template]);
   const t = createTranslator("en");
   controllerMock.mockImplementation(function useController() {
     const { data } = useQuery({

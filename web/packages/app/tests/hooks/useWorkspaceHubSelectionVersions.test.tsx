@@ -38,7 +38,7 @@ function setup() {
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   client.setQueryData(workspaceQueryKeys.hubTemplate(template.id), template);
-  client.setQueryData(workspaceQueryKeys.hubTemplates(), [template]);
+  client.setQueryData(workspaceQueryKeys.hubTemplatesLocal(), [template]);
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );

@@ -197,9 +197,9 @@ describe("useWorkspaceHubController template deletion", () => {
       const onTemplateDeleteStarted = vi.fn();
       const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
       const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-      queryClient.setQueryData(workspaceQueryKeys.hubTemplates(), [template, remaining]);
-      const overviewQueryKey = [...workspaceQueryKeys.hubTemplates(), "official-and-owned"];
-      queryClient.setQueryData(overviewQueryKey, [template, remaining]);
+      queryClient.setQueryData(workspaceQueryKeys.hubTemplatesLocal(), [template, remaining]);
+      const overviewQueryKey = workspaceQueryKeys.hubTemplatesRemote(true);
+      queryClient.setQueryData(overviewQueryKey, []);
       queryClient.setQueryData(workspaceQueryKeys.hubTemplate(template.id), template);
       vi.mocked(useWorkspaceHubSelection).mockReturnValue({
         detailPaneProps: { error: "" },
@@ -259,8 +259,8 @@ describe("useWorkspaceHubController template deletion", () => {
       expect(confirm).toHaveBeenCalledWith(
         `删除模板 法务经理?\n\n只删除本地模板，AgenticHub 上的模板不会删除。如需彻底删除，请前往 AgenticHub 下架。`,
       );
-      expect(queryClient.getQueryData(workspaceQueryKeys.hubTemplates())).toEqual([remaining]);
-      expect(queryClient.getQueryData(overviewQueryKey)).toEqual([remaining]);
+      expect(queryClient.getQueryData(workspaceQueryKeys.hubTemplatesLocal())).toEqual([remaining]);
+      expect(queryClient.getQueryData(overviewQueryKey)).toEqual([]);
       expect(queryClient.getQueryData(workspaceQueryKeys.hubTemplate(template.id))).toBeUndefined();
       expect(result.current.editor.dirty).toBe(false);
       expect(unloadIsProtected()).toBe(otherDirty);
@@ -449,14 +449,21 @@ it.each(
         refreshWorkspaceHubTemplates: async () => {
           if (status === "refresh-failed") throw new Error("Listing unavailable");
           const items = status === "missing" ? [local] : [local, refreshed];
-          queryClient.setQueryData(workspaceQueryKeys.hubTemplates(), items);
+          queryClient.setQueryData(
+            workspaceQueryKeys.hubTemplatesLocal(),
+            items.filter((item) => item.source?.kind !== "remote"),
+          );
+          queryClient.setQueryData(
+            workspaceQueryKeys.hubTemplatesRemote(),
+            items.filter((item) => item.source?.kind === "remote"),
+          );
           return items;
         },
         t: (key) => key,
       }),
     { wrapper },
   );
-  queryClient.setQueryData(workspaceQueryKeys.hubTemplates(), [local]);
+  queryClient.setQueryData(workspaceQueryKeys.hubTemplatesLocal(), [local]);
   await act(async () => {
     if (entry === "agent") {
       await result.current.refreshHubTemplates(published);
@@ -464,10 +471,54 @@ it.each(
       expect(await result.current.hub.publishHubTemplate(local)).toEqual({ status: "success", template: published });
     }
   });
-  expect(queryClient.getQueryData(workspaceQueryKeys.hubTemplates())).toEqual([
-    local,
-    status === "missing" || status === "refresh-failed" ? published : refreshed,
-  ]);
+  expect([
+    ...(queryClient.getQueryData<HubTemplate[]>(workspaceQueryKeys.hubTemplatesLocal()) ?? []),
+    ...(queryClient.getQueryData<HubTemplate[]>(workspaceQueryKeys.hubTemplatesRemote()) ?? []),
+  ]).toEqual(status === "refresh-failed" ? [local] : [local, status === "missing" ? published : refreshed]);
+  // Publishing must not materialise a list that never loaded: a partial cache
+  // would look fresh and hide the rest of the community templates on first open.
+  expect(queryClient.getQueryState(workspaceQueryKeys.hubTemplatesRemote(true))).toBeUndefined();
+  queryClient.clear();
+});
+
+it("updates a loaded community list without creating missing variants or resetting its fetch time", async () => {
+  const queryClient = new QueryClient();
+  const local: HubTemplate = { id: "local.first", name: "first", source: { kind: "local" } };
+  const existing: HubTemplate = { id: "alice/existing", name: "existing", source: { kind: "remote" } };
+  const published: HubTemplate = { id: "alice/first", name: "first", source: { kind: "remote" } };
+  vi.mocked(useWorkspaceHubSelection).mockReturnValue({
+    detailPaneProps: { error: "" },
+    error: "",
+    selectedHubResourceType: "template",
+    selectedHubTemplateId: local.id,
+    skills: [],
+  } as unknown as ReturnType<typeof useWorkspaceHubSelection>);
+  const officialKey = workspaceQueryKeys.hubTemplatesRemote(true);
+  queryClient.setQueryData(officialKey, [existing], { updatedAt: 123 });
+  const wrapper = ({ children }: { children: ReactNode }) =>
+    createElement(QueryClientProvider, { client: queryClient }, children);
+  const { result } = renderHook(
+    () =>
+      useWorkspaceHubController({
+        activePane: { type: "hub", resourceType: "template", id: "local.first" },
+        hubLoaded: true,
+        hubTemplates: [local],
+        hubTemplatesQuery: {} as UseQueryResult<HubTemplate[]>,
+        openCSGAuthGuard: openCSGAuthGuardStub(),
+        refreshWorkspaceHubTemplates: async () => [],
+        t: (key) => key,
+      }),
+    { wrapper },
+  );
+
+  await act(async () => {
+    await result.current.refreshHubTemplates(published);
+  });
+
+  expect(queryClient.getQueryData(officialKey)).toEqual([existing, published]);
+  expect(queryClient.getQueryState(officialKey)?.dataUpdatedAt).toBe(123);
+  expect(queryClient.getQueryState(workspaceQueryKeys.hubTemplatesRemote())).toBeUndefined();
+  expect(queryClient.getQueryState(workspaceQueryKeys.hubTemplatesLocal())).toBeUndefined();
   queryClient.clear();
 });
 

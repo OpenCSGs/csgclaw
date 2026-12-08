@@ -3,12 +3,16 @@ import {
   WORKSPACE_AGENTS_STARTUP_POLL_INTERVAL_MS,
   WORKSPACE_AGENTS_STARTUP_POLL_WINDOW_MS,
   WORKSPACE_MCP_PROBE_REFETCH_INTERVAL_MS,
+  updateHubTemplatesCache,
   workspaceAgentsAvailabilityRefetchInterval,
   workspaceAgentsRefetchInterval,
   workspaceAgentsStartupRefetchInterval,
   workspaceMCPServersRefetchInterval,
+  workspaceQueryKeys,
 } from "@/hooks/workspace/workspaceQueries";
+import { QueryClient } from "@tanstack/react-query";
 import type { AgentLike } from "@/models/agents";
+import type { HubTemplate } from "@/models/hubWorkspace";
 
 const manager = (status: string): AgentLike => ({
   id: "u-manager",
@@ -64,6 +68,32 @@ describe("workspaceMCPServersRefetchInterval", () => {
   });
 });
 
+describe("updateHubTemplatesCache", () => {
+  const local: HubTemplate = { id: "local.first", name: "first", source: { kind: "local" } };
+  const remote: HubTemplate = { id: "alice/first", name: "first", source: { kind: "remote" } };
+
+  it("lets a full refresh create both source lists with a fresh timestamp", () => {
+    const client = new QueryClient();
+
+    updateHubTemplatesCache(client, () => [local, remote], { createMissing: true, preserveUpdatedAt: false });
+
+    expect(client.getQueryData(workspaceQueryKeys.hubTemplatesLocal())).toEqual([local]);
+    expect(client.getQueryData(workspaceQueryKeys.hubTemplatesRemote())).toEqual([remote]);
+    expect(client.getQueryState(workspaceQueryKeys.hubTemplatesLocal())?.dataUpdatedAt).toBeGreaterThan(0);
+    expect(client.getQueryState(workspaceQueryKeys.hubTemplatesRemote())?.dataUpdatedAt).toBeGreaterThan(0);
+  });
+
+  it("updates a loaded list without creating the missing variant or resetting freshness", () => {
+    const client = new QueryClient();
+    client.setQueryData(workspaceQueryKeys.hubTemplatesLocal(), [local], { updatedAt: 123 });
+
+    updateHubTemplatesCache(client, (current) => [...(current ?? []), remote]);
+
+    expect(client.getQueryData(workspaceQueryKeys.hubTemplatesLocal())).toEqual([local]);
+    expect(client.getQueryState(workspaceQueryKeys.hubTemplatesLocal())?.dataUpdatedAt).toBe(123);
+    expect(client.getQueryState(workspaceQueryKeys.hubTemplatesRemote())).toBeUndefined();
+  });
+});
 describe("workspaceAgentsAvailabilityRefetchInterval", () => {
   const availabilityExpiresAt = "2026-07-30T04:30:00Z";
   const runningGateway: AgentLike = {
