@@ -2594,11 +2594,11 @@ describe("useAgentController", () => {
     await waitFor(() => expect(result.current.controller.agentViewProps.skills?.[0].enabled).toBe(false));
   });
 
-  it("keeps skills visible when individual descriptions cannot be read", async () => {
+  it("keeps skills visible without a list error when individual descriptions cannot be read", async () => {
     vi.mocked(fetchAgentSkillSummaries).mockResolvedValue([{ name: "alpha", error: "invalid_metadata" }]);
     const { result } = renderHook(() => useAgentControllerHarness().controller, { wrapper: createWrapper() });
     await waitFor(() => expect(result.current.agentViewProps.skills).toHaveLength(1));
-    expect(result.current.agentViewProps.skillsError).toBeTruthy();
+    expect(result.current.agentViewProps.skillsError).toBe("");
     expect(fetchAgentSkillsFile).not.toHaveBeenCalled();
   });
 

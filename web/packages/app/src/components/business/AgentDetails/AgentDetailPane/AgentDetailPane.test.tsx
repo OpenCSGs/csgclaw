@@ -282,14 +282,21 @@ describe("AgentDetailPane metadata editing", () => {
     expect(screen.getByRole("button", { name: t("agentProfileTab") })).toHaveAttribute("aria-current", "location");
   });
 
-  it("shows a dismissible standard error when skill descriptions cannot be read", async () => {
+  it("shows a dash for unreadable skill descriptions", async () => {
     const user = userEvent.setup();
-    render(<Harness workspaceSupported skillsError="Some skill descriptions could not be read." />);
+    render(
+      <Harness
+        workspaceSupported
+        skills={[
+          { name: "alpha", error: "invalid_metadata" },
+          { name: "beta", description: "Beta skill" },
+        ]}
+      />,
+    );
     await user.click(screen.getByRole("button", { name: /agentProfileSkillsTab/ }));
-    const alert = screen.getByRole("alert");
-    expect(alert).toHaveTextContent("Some skill descriptions could not be read.");
-    expect(alert.parentElement).toHaveClass("form-error");
-    await user.click(within(alert.parentElement!).getByRole("button", { name: /^close$/ }));
+    expect(screen.getByText("alpha")).toBeVisible();
+    expect(screen.getByText("-")).toBeVisible();
+    expect(screen.getByText("Beta skill")).toBeVisible();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
