@@ -304,6 +304,7 @@ export function useWorkspaceHubTemplatesQuery(
   const queryClient = useQueryClient();
   const refreshWhenVisible = options.enabled !== false && options.refreshWhenVisible === true;
   const refreshInFlightRef = useRef(false);
+  const lastRemoteFetchedAtRef = useRef(0);
   const queryKey = options.officialAndOwned
     ? [...workspaceQueryKeys.hubTemplates(), "official-and-owned"]
     : workspaceQueryKeys.hubTemplates();
@@ -320,6 +321,9 @@ export function useWorkspaceHubTemplatesQuery(
         ...(current || []).filter((item) => item.source?.kind === "remote"),
       ]);
       const payload = await fetchHubTemplates("remote", options.officialAndOwned === true);
+      // The local setQueryData above also bumps dataUpdatedAt. Keep a separate
+      // timestamp so a failed community read cannot make the list look fresh.
+      lastRemoteFetchedAtRef.current = Date.now();
       const current = queryClient.getQueryData<HubTemplate[]>(queryKey) || items;
       return [...current.filter((item) => item.source?.kind !== "remote"), ...(Array.isArray(payload) ? payload : [])];
     },
@@ -334,7 +338,15 @@ export function useWorkspaceHubTemplatesQuery(
     const refreshWhenStale = () => {
       if (document.visibilityState === "hidden") return;
       const state = queryClient.getQueryState(queryKeyRef.current);
-      if (!state || Date.now() - state.dataUpdatedAt < 30_000) return;
+      if (!state || state.fetchStatus === "fetching") return;
+      const lastRemoteFetchedAt = lastRemoteFetchedAtRef.current;
+      if (lastRemoteFetchedAt > 0) {
+        if (Date.now() - lastRemoteFetchedAt < 30_000) return;
+      } else if (state.data === undefined) {
+        // No successful community read yet and the first query is still
+        // warming up; avoid duplicating the initial request.
+        return;
+      }
       if (refreshInFlightRef.current) return;
       refreshInFlightRef.current = true;
       void refetch({ cancelRefetch: false })

@@ -549,11 +549,13 @@ describe("agent overview guidance and template loading", () => {
     const fetch = vi.spyOn(hubAPI, "fetchHubTemplates").mockImplementation(async (scope) => {
       return scope === "remote" ? [remote] : [template];
     });
-    const { client, wrapper } = createQueryWrapper();
+    const { wrapper } = createQueryWrapper();
     const Probe = () => {
       const query = actual.useWorkspaceHubTemplatesQuery({ enabled: true, refreshWhenVisible: true });
       return <output aria-label="template count">{query.data?.length ?? 0}</output>;
     };
+    const now = Date.now();
+    const nowSpy = vi.spyOn(Date, "now").mockReturnValue(now);
     try {
       renderView(<Probe />, { wrapper });
       await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
@@ -563,15 +565,53 @@ describe("agent overview guidance and template loading", () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
       expect(fetch).toHaveBeenCalledTimes(2);
 
-      const key = actual.workspaceQueryKeys.hubTemplates();
-      await act(async () => {
-        client.setQueryData(key, client.getQueryData(key), { updatedAt: Date.now() - 31_000 });
-        await Promise.resolve();
-      });
-      expect(client.getQueryState(key)?.dataUpdatedAt).toBeLessThan(Date.now() - 30_000);
+      nowSpy.mockReturnValue(now + 31_000);
       act(() => window.dispatchEvent(new Event("focus")));
       await waitFor(() => expect(fetch).toHaveBeenCalledTimes(4));
     } finally {
+      nowSpy.mockRestore();
+      fetch.mockRestore();
+    }
+  });
+
+  it("keeps the freshness window anchored to the last successful community read", async () => {
+    const actual = await vi.importActual<typeof import("@/hooks/workspace/workspaceQueries")>(
+      "@/hooks/workspace/workspaceQueries",
+    );
+    const remote: HubTemplate = {
+      ...template,
+      id: "agentichub/visit-prep",
+      name: "Visit Prep",
+      source: { kind: "remote" },
+    };
+    let remoteAttempts = 0;
+    const fetch = vi.spyOn(hubAPI, "fetchHubTemplates").mockImplementation(async (scope) => {
+      if (scope !== "remote") return [template];
+      remoteAttempts += 1;
+      if (remoteAttempts === 2) throw new Error("community unavailable");
+      return [remote];
+    });
+    const { wrapper } = createQueryWrapper();
+    const Probe = () => {
+      const query = actual.useWorkspaceHubTemplatesQuery({ enabled: true, refreshWhenVisible: true });
+      return <output aria-label="template count">{query.data?.length ?? 0}</output>;
+    };
+    const now = Date.now();
+    const nowSpy = vi.spyOn(Date, "now").mockReturnValue(now);
+    try {
+      renderView(<Probe />, { wrapper });
+      await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+
+      nowSpy.mockReturnValue(now + 31_000);
+      act(() => window.dispatchEvent(new Event("focus")));
+      await waitFor(() => expect(fetch).toHaveBeenCalledTimes(4));
+
+      // The local render updated dataUpdatedAt, but the community read failed.
+      // The next focus must still retry instead of trusting that timestamp.
+      act(() => window.dispatchEvent(new Event("focus")));
+      await waitFor(() => expect(fetch).toHaveBeenCalledTimes(6));
+    } finally {
+      nowSpy.mockRestore();
       fetch.mockRestore();
     }
   });
