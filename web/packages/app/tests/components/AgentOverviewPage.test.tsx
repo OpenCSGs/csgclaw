@@ -655,6 +655,40 @@ describe("agent overview guidance and template loading", () => {
     }
   });
 
+  it("retries after the initial local template request fails", async () => {
+    const actual = await vi.importActual<typeof import("@/hooks/workspace/workspaceQueries")>(
+      "@/hooks/workspace/workspaceQueries",
+    );
+    const remote: HubTemplate = {
+      ...template,
+      id: "agentichub/visit-prep",
+      name: "Visit Prep",
+      source: { kind: "remote" },
+    };
+    let localAttempts = 0;
+    const fetch = vi.spyOn(hubAPI, "fetchHubTemplates").mockImplementation(async (scope) => {
+      if (scope !== "local") return [remote];
+      localAttempts += 1;
+      if (localAttempts === 1) throw new Error("local templates unavailable");
+      return [template];
+    });
+    const { wrapper } = createQueryWrapper();
+    const Probe = () => {
+      const query = actual.useWorkspaceHubTemplatesQuery({ enabled: true, refreshWhenVisible: true });
+      return <output aria-label="template count">{query.data?.length ?? 0}</output>;
+    };
+    try {
+      renderView(<Probe />, { wrapper });
+      await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+
+      act(() => window.dispatchEvent(new Event("focus")));
+      await waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
+      expect(screen.getByLabelText("template count")).toHaveTextContent("2");
+    } finally {
+      fetch.mockRestore();
+    }
+  });
+
   it("reports a community failure without hiding loaded templates and allows retry", async () => {
     const user = userEvent.setup();
     const refetch = vi.fn();

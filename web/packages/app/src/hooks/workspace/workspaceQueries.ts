@@ -350,9 +350,10 @@ export function useWorkspaceHubTemplatesQuery(
       const lastRemoteFetchedAt = lastRemoteFetchedAtRef.current;
       if (lastRemoteFetchedAt > 0) {
         if (Date.now() - lastRemoteFetchedAt < 30_000) return;
-      } else if (state.data === undefined) {
+      } else if (state.data === undefined && state.status !== "error") {
         // No successful community read yet and the first query is still
-        // warming up; avoid duplicating the initial request.
+        // warming up; avoid duplicating the initial request. A settled error
+        // with no data is allowed through so the next focus can recover.
         return;
       }
       if (refreshInFlightRef.current) return;
