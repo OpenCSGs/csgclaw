@@ -38,6 +38,7 @@ it("shows an official template interpretation in its introduction card", async (
     />,
   );
   const card = within(screen.getByRole("region", { name: "templateIntroduction" }));
+  expect(useDescriptionAccess).toHaveBeenCalledWith(true, "interpret");
   await user.click(card.getByRole("button", { name: "templateInterpret" }));
   expect(await card.findByRole("listitem")).toHaveTextContent("文档审阅");
   expect(card.getByText("原说明")).toBeVisible();
@@ -89,7 +90,7 @@ it("keeps the official template readable when AI access is unavailable", () => {
       />,
     );
     const card = within(screen.getByRole("region", { name: "templateIntroduction" }));
-    expect(card.getByText("descriptionAccessUnavailable")).toBeVisible();
+    expect(card.getByText("templateInterpretationAccessDenied")).toBeVisible();
     expect(card.queryByRole("button", { name: "templateInterpret" })).not.toBeInTheDocument();
     expect(card.getByRole("heading", { name: "内容" })).toBeVisible();
     expect(card.getByRole("listitem")).toHaveTextContent("审阅");
@@ -116,7 +117,7 @@ it("offers retry when checking AI access fails", async () => {
     );
     const card = within(screen.getByRole("region", { name: "templateIntroduction" }));
     expect(card.getByRole("alert")).toHaveTextContent("descriptionAccessCheckFailed");
-    expect(card.queryByText("descriptionAccessUnavailable")).not.toBeInTheDocument();
+    expect(card.queryByText("templateInterpretationAccessDenied")).not.toBeInTheDocument();
     await user.click(card.getByRole("button", { name: "retry" }));
     expect(retry).toHaveBeenCalledOnce();
   } finally {

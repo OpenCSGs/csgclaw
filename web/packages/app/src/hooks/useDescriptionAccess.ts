@@ -5,7 +5,7 @@ const DESCRIPTION_ACCESS_TIMEOUT_MS = 5000;
 
 type DescriptionAccessStatus = "checking" | "allowed" | "denied" | "error";
 
-export function useDescriptionAccess(enabled: boolean) {
+export function useDescriptionAccess(enabled: boolean, operation: "generate" | "interpret" = "generate") {
   const [status, setStatus] = useState<DescriptionAccessStatus>("checking");
   const [attempt, setAttempt] = useState(0);
 
@@ -16,7 +16,7 @@ export function useDescriptionAccess(enabled: boolean) {
       controller.abort();
       setStatus("error");
     }, DESCRIPTION_ACCESS_TIMEOUT_MS);
-    void fetchDescriptionAccess(controller.signal)
+    void fetchDescriptionAccess(controller.signal, operation)
       .then(
         (response) => {
           if (controller.signal.aborted) return;
@@ -31,7 +31,7 @@ export function useDescriptionAccess(enabled: boolean) {
       window.clearTimeout(timeout);
       controller.abort();
     };
-  }, [attempt, enabled]);
+  }, [attempt, enabled, operation]);
 
   function retry() {
     setStatus("checking");

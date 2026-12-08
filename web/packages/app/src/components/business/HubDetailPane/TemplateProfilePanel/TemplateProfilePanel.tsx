@@ -129,7 +129,7 @@ export function TemplateProfilePanel({
 
 function TemplateIntroduction({ template, locale, t }: { template: HubTemplate; locale: LocaleCode; t: TranslateFn }) {
   const official = isOfficialTemplate(template);
-  const descriptionAccess = useDescriptionAccess(official);
+  const descriptionAccess = useDescriptionAccess(official, "interpret");
   const [interpretation, setInterpretation] = useState("");
   const [pending, setPending] = useState(false);
   const [errorCode, setErrorCode] = useState("");
@@ -159,7 +159,7 @@ function TemplateIntroduction({ template, locale, t }: { template: HubTemplate; 
   const hint = !official
     ? t("templateInterpretationOfficialOnly")
     : descriptionAccess.status === "denied"
-      ? t("descriptionAccessUnavailable")
+      ? t("templateInterpretationAccessDenied")
       : undefined;
 
   return (
