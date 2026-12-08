@@ -123,6 +123,12 @@ export function AgentOverviewPage() {
   const templatesTab = requestedTab === "templates" || requestedTab === "market";
   const requestedTemplateID = templatesTab ? searchParams.get("template") || "" : "";
   const { query, filter, setListState } = useAgentOverviewListState();
+  // The search box is controlled locally so IME composition never waits for the
+  // router state round-trip; the shared query follows through setListState.
+  const [searchDraft, setSearchDraft] = useState(query);
+  useEffect(() => {
+    setSearchDraft(query);
+  }, [query]);
   const activeID = controller.ready ? controller.activePane.id : "";
   const templateFilter = searchParams.get("filter") === "personal" ? "personal" : "official";
   const [listOpen, setListOpen] = useState(false);
@@ -527,11 +533,12 @@ export function AgentOverviewPage() {
                   size="sm"
                   aria-label={t(templatesTab ? "resourcesTemplateSearchPlaceholder" : "taskEntrySearchTarget")}
                   placeholder={t(templatesTab ? "resourcesTemplateSearchPlaceholder" : "taskEntrySearchTarget")}
-                  value={query}
+                  value={searchDraft}
                   onChange={(event) => {
-                    const query = event.target.value;
-                    if (query.trim()) setPinnedExpanded(true);
-                    setListState((state) => ({ ...state, query }));
+                    const next = event.target.value;
+                    setSearchDraft(next);
+                    if (next.trim()) setPinnedExpanded(true);
+                    setListState((state) => ({ ...state, query: next }));
                   }}
                 />
               </label>
