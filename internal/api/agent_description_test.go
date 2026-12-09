@@ -112,13 +112,26 @@ func TestGenerateAgentDescriptionUsesAgentModelWithoutTools(t *testing.T) {
 
 	router := h.Routes()
 	path := "/api/v1/agents/agent-research/description:generate"
+	for _, endpoint := range []string{"/api/v1/description-access", path} {
+		req := httptest.NewRequest(http.MethodOptions, "https://claw.example"+endpoint, nil)
+		req.Header.Set("Origin", "https://ui.example")
+		req.Header.Set("Access-Control-Request-Method", http.MethodPost)
+		req.Header.Set("Access-Control-Request-Headers", "content-type")
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNoContent || rec.Header().Get("Access-Control-Allow-Origin") != "*" ||
+			rec.Header().Get("Access-Control-Allow-Methods") != http.MethodPost ||
+			!strings.Contains(rec.Header().Get("Access-Control-Allow-Headers"), "Content-Type") {
+			t.Fatalf("preflight %s: status = %d, headers = %v", endpoint, rec.Code, rec.Header())
+		}
+	}
 	for _, tc := range []struct {
 		name, origin, host, peer, token, contentType string
 		status                                       int
 	}{
 		{"no browser origin", "", "localhost:18080", "127.0.0.1:1234", "", "application/json", 401},
-		{"cross origin", "http://other.example", "localhost:18080", "127.0.0.1:1234", "", "application/json", 401},
-		{"remote caller", "http://localhost:18080", "localhost:18080", "192.0.2.1:1234", "", "application/json", 401},
+		{"cross-site UI", "https://ui.example", "claw.example", "192.0.2.1:1234", "", "application/json", 200},
+		{"opaque origin", "null", "claw.example", "192.0.2.1:1234", "", "application/json", 401},
 		{"invalid credential", "http://localhost:18080", "localhost:18080", "127.0.0.1:1234", "Bearer wrong", "application/json", 401},
 		{"non JSON", "http://localhost:18080", "localhost:18080", "127.0.0.1:1234", "", "text/plain", 415},
 		{"local browser", "http://localhost:18080", "localhost:18080", "127.0.0.1:1234", "", "application/json", 200},
@@ -128,6 +141,9 @@ func TestGenerateAgentDescriptionUsesAgentModelWithoutTools(t *testing.T) {
 			req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"locale":"zh"}`))
 			req.Host, req.RemoteAddr = tc.host, tc.peer
 			req.Header.Set("Origin", tc.origin)
+			if tc.name == "cross-site UI" {
+				req.Header.Set("Sec-Fetch-Site", "cross-site")
+			}
 			req.Header.Set("Authorization", tc.token)
 			req.Header.Set("Content-Type", tc.contentType)
 			probe := httptest.NewRequest(http.MethodPost, "/api/v1/description-access", strings.NewReader(`{}`))
@@ -136,13 +152,13 @@ func TestGenerateAgentDescriptionUsesAgentModelWithoutTools(t *testing.T) {
 			router.ServeHTTP(accessRec, probe)
 			var access struct{ Allowed bool }
 			if err := json.Unmarshal(accessRec.Body.Bytes(), &access); err != nil || accessRec.Code != http.StatusOK ||
-				access.Allowed != (tc.status != http.StatusUnauthorized) {
+				access.Allowed != (tc.status != http.StatusUnauthorized) || accessRec.Header().Get("Access-Control-Allow-Origin") != "*" {
 				t.Fatalf("probe status = %d, body = %s, err = %v", accessRec.Code, accessRec.Body.String(), err)
 			}
 
 			rec := httptest.NewRecorder()
 			router.ServeHTTP(rec, req)
-			if rec.Code != tc.status {
+			if rec.Code != tc.status || rec.Header().Get("Access-Control-Allow-Origin") != "*" {
 				t.Fatalf("status = %d, want %d: %s", rec.Code, tc.status, rec.Body.String())
 			}
 			if tc.status == http.StatusOK {
