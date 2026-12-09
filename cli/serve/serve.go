@@ -1020,9 +1020,6 @@ func reconcileInterruptedUserInputMessages(imSvc *im.Service) error {
 }
 
 func refreshStartupModelProviders(ctx context.Context, cfg config.Config, configPath string, svc *agent.Controller) (config.Config, []agent.ModelProviderCheckResult, error) {
-	if cfg.IsCSGHubDeployment() {
-		return cfg, nil, nil
-	}
 	configPath = strings.TrimSpace(configPath)
 	if configPath == "" {
 		return cfg, nil, nil
@@ -1031,7 +1028,27 @@ func refreshStartupModelProviders(ctx context.Context, cfg config.Config, config
 	if llmCfg.IsZero() && !cfg.LLM.IsZero() {
 		llmCfg = cfg.LLM
 	}
-	updatedLLM, results, changed := agent.RefreshModelProviderCatalog(ctx, llmCfg, CheckCatalogModelProvider)
+	var updatedLLM config.LLMConfig
+	var results []agent.ModelProviderCheckResult
+	var changed bool
+	if cfg.IsCSGHubDeployment() {
+		// Refresh the signed-in OpenCSG catalog before serving the picker, without
+		// probing other providers or replacing a usable catalog on failure.
+		const id = agent.ModelProviderIDOpenCSG
+		checkCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		result := CheckCatalogModelProvider(checkCtx, agent.ModelProviderCheckInput{
+			ID:      id,
+			Headers: llmCfg.Normalized().Providers[id].Resolved().Headers,
+		})
+		cancel()
+		results = []agent.ModelProviderCheckResult{result}
+		if result.Status != agent.ModelProviderStatusConnected || len(result.Models) == 0 {
+			return cfg, results, nil
+		}
+		updatedLLM, changed = agent.ApplyModelProviderCheckResult(llmCfg, id, result)
+	} else {
+		updatedLLM, results, changed = agent.RefreshModelProviderCatalog(ctx, llmCfg, CheckCatalogModelProvider)
+	}
 	if !changed {
 		return cfg, results, nil
 	}

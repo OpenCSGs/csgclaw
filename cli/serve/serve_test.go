@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -2245,17 +2246,59 @@ func (m *fakeFeishuBindingManager) Close() {
 	}
 }
 
-func TestRefreshStartupModelProvidersSkipsCSGHub(t *testing.T) {
+func TestRefreshStartupModelProvidersInCSGHub(t *testing.T) {
 	previous := CheckCatalogModelProvider
 	t.Cleanup(func() { CheckCatalogModelProvider = previous })
-	CheckCatalogModelProvider = func(context.Context, agent.ModelProviderCheckInput) agent.ModelProviderCheckResult {
-		t.Fatal("platform startup probed models")
-		return agent.ModelProviderCheckResult{}
-	}
-	cfg := config.Config{Server: config.ServerConfig{DeploymentMode: "csghub"}}
-	_, results, err := refreshStartupModelProviders(context.Background(), cfg, filepath.Join(t.TempDir(), "missing", "config.toml"), nil)
-	if err != nil || len(results) != 0 {
-		t.Fatalf("results = %v, error = %v", results, err)
+	const id = agent.ModelProviderIDOpenCSG
+	legacy := []string{"auto"}
+	tiers := []string{"auto", "auto:economy", "auto:balanced", "auto:quality"}
+	for _, tc := range []struct {
+		name, status string
+		models, want []string
+	}{
+		{"refreshes the cached catalog", agent.ModelProviderStatusConnected, tiers, tiers},
+		{"keeps the cached catalog on failure", agent.ModelProviderStatusFailed, nil, legacy},
+		{"keeps the cached catalog on an empty response", agent.ModelProviderStatusConnected, nil, legacy},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.Config{
+				Server: config.ServerConfig{DeploymentMode: "csghub"},
+				Models: config.LLMConfig{Providers: map[string]config.ProviderConfig{
+					id:       {Models: legacy, Status: agent.ModelProviderStatusConnected},
+					"remote": {BaseURL: "https://gateway.example/v1", Models: []string{"platform-model"}},
+				}},
+			}
+			configPath := filepath.Join(t.TempDir(), "config.toml")
+			if err := cfg.Save(configPath); err != nil {
+				t.Fatal(err)
+			}
+			CheckCatalogModelProvider = func(ctx context.Context, in agent.ModelProviderCheckInput) agent.ModelProviderCheckResult {
+				if in.ID != id {
+					t.Fatalf("startup checked provider %q, want %q", in.ID, id)
+				}
+				if _, ok := ctx.Deadline(); !ok {
+					t.Fatal("cloud catalog refresh has no deadline")
+				}
+				return agent.ModelProviderCheckResult{ID: id, Status: tc.status, Models: tc.models}
+			}
+			refreshed, results, err := refreshStartupModelProviders(t.Context(), cfg, configPath, nil)
+			if err != nil || len(results) != 1 {
+				t.Fatalf("results = %v, error = %v", results, err)
+			}
+			saved, err := config.Load(configPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, models := range []config.LLMConfig{refreshed.Models, saved.Models} {
+				got := models.Providers[id]
+				if !slices.Equal(got.Models, tc.want) || got.Status != agent.ModelProviderStatusConnected {
+					t.Fatalf("OpenCSG catalog = %v (%s), want %v (connected)", got.Models, got.Status, tc.want)
+				}
+				if got := models.Providers["remote"].Models; !slices.Equal(got, []string{"platform-model"}) {
+					t.Fatalf("platform provider models changed to %v", got)
+				}
+			}
+		})
 	}
 }
 
