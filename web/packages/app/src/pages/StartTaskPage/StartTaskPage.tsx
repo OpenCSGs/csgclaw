@@ -3,7 +3,10 @@ import { useComposerCompact } from "@/shared/layout/useComposerCompact";
 import { usePersistedComposerDraft } from "@/hooks/usePersistedComposerDraft";
 import { ComposerDraftSaveNotice } from "@/components/business/ComposerDraftSaveNotice";
 import {
+  forgetDraftCopy,
   getComposerDraft,
+  linkCopiedDraft,
+  releaseCopiedDrafts,
   saveComposerDraft,
   startTaskDraftKey,
   subscribeToComposerDraft,
@@ -323,6 +326,7 @@ function StartTaskForm({
       serializeStartDraft({ text: next.text, resources: source.resources, mentions: next.mentions }),
       sourceDraft.attachments,
     );
+    linkCopiedDraft(draftKey, nextKey);
   }
 
   function setResources(change: ResourceSnapshot[] | ((current: ResourceSnapshot[]) => ResourceSnapshot[])) {
@@ -607,6 +611,7 @@ function StartTaskForm({
   }
 
   function clearDraft() {
+    forgetDraftCopy(draftKey);
     updateStartDraft(draftKey, () => ({ content: emptyStartDraft, attachments: [] }));
     setRemoved(null);
     setAttachmentWarning("");
@@ -764,7 +769,10 @@ function StartTaskForm({
         const message = upload.current
           ? await sendMessageRequest(payload, { signal: upload.current.signal, onUploadProgress: setUploadProgress })
           : await sendMessageRequest(payload);
-        if (getComposerDraft(draftKey) === submittedDraft) clearDraft();
+        if (getComposerDraft(draftKey) === submittedDraft) {
+          releaseCopiedDrafts(draftKey);
+          clearDraft();
+        }
         entry.onMessage(room.id, message);
       }
       entry.open(room);

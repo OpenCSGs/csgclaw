@@ -6,9 +6,13 @@ import {
   discardAcknowledgedComposerDraft,
   flushComposerDraft,
   getComposerDraft,
+  linkCopiedDraft,
+  releaseCopiedDrafts,
   saveComposerDraft,
+  startTaskDraftKey,
   subscribeToComposerDraft,
 } from "@/shared/storage/composerDrafts";
+import { COMPOSER_DRAFT_COPY_STORAGE_PREFIX } from "@/shared/storage/keys";
 import { clearTestComposerDrafts } from "../helpers/composerDrafts";
 
 afterEach(() => {
@@ -213,4 +217,51 @@ it("saves new edits made after acknowledging a failure", () => {
   expect(storage).toHaveBeenCalledTimes(2);
   expect(composerDraftSaveFailed(key)).toBe(false);
   expect(getComposerDraft(key).content).toEqual({ text: "later edit" });
+});
+
+describe("copied drafts", () => {
+  const copyKeys = () => Object.keys(localStorage).filter((key) => key.startsWith(COMPOSER_DRAFT_COPY_STORAGE_PREFIX));
+  const source = startTaskDraftKey("test-user", "agent:u", "", "/a");
+  const target = startTaskDraftKey("test-user", "agent:u", "", "/b");
+
+  it("clears the untouched draft on both sides when the copy is released", () => {
+    saveComposerDraft(source, { text: "copy me" }, []);
+    saveComposerDraft(target, { text: "copy me" }, []);
+    linkCopiedDraft(source, target);
+    expect(copyKeys()).toHaveLength(2);
+
+    releaseCopiedDrafts(target);
+
+    expect(getComposerDraft(source).content).toEqual({});
+    expect(getComposerDraft(target).content).toEqual({ text: "copy me" });
+    expect(copyKeys()).toHaveLength(0);
+  });
+
+  it("keeps a draft that was edited after it was copied", () => {
+    saveComposerDraft(source, { text: "copy me" }, []);
+    saveComposerDraft(target, { text: "copy me" }, []);
+    linkCopiedDraft(source, target);
+    saveComposerDraft(source, { text: "edited here" }, []);
+
+    releaseCopiedDrafts(target);
+
+    expect(getComposerDraft(source).content).toEqual({ text: "edited here" });
+    expect(getComposerDraft(target).content).toEqual({ text: "copy me" });
+    expect(copyKeys()).toHaveLength(0);
+  });
+
+  it("follows repeated copies back to the first draft", () => {
+    const third = startTaskDraftKey("test-user", "agent:u", "", "/c");
+    saveComposerDraft(source, { text: "copy me" }, []);
+    saveComposerDraft(target, { text: "copy me" }, []);
+    linkCopiedDraft(source, target);
+    saveComposerDraft(third, { text: "copy me" }, []);
+    linkCopiedDraft(target, third);
+
+    releaseCopiedDrafts(third);
+
+    expect(getComposerDraft(target).content).toEqual({});
+    expect(getComposerDraft(source).content).toEqual({});
+    expect(getComposerDraft(third).content).toEqual({ text: "copy me" });
+  });
 });

@@ -2,7 +2,7 @@ import { isComposerFileReference } from "@/models/fileReferences";
 import { isResourceSnapshot } from "@/models/agentResources";
 import { MAX_ATTACHMENTS_PER_MESSAGE, type ComposerAttachmentDraft } from "@/models/attachments";
 import type { ComposerSegment } from "@/models/composer";
-import { COMPOSER_DRAFT_STORAGE_PREFIX } from "./keys";
+import { COMPOSER_DRAFT_STORAGE_PREFIX, COMPOSER_DRAFT_COPY_STORAGE_PREFIX } from "./keys";
 
 type DraftSnapshot = { content: Record<string, unknown>; attachments: ComposerAttachmentDraft[] };
 type CachedDraft = {
@@ -103,6 +103,95 @@ function getCachedDraft(key: string): CachedDraft {
 
 export function getComposerDraft(key: string): DraftSnapshot {
   return key ? getCachedDraft(key).snapshot : emptyDraft;
+}
+
+type DraftCopy = { peer: string; peerValue: string };
+const copies = new Map<string, DraftCopy[]>();
+
+function draftValue({ content, attachments }: DraftSnapshot) {
+  return JSON.stringify([content, attachments.map((attachment) => attachment.id)]);
+}
+
+function isDraftCopy(value: unknown): value is DraftCopy {
+  return record(value) && typeof value.peer === "string" && typeof value.peerValue === "string";
+}
+
+function readDraftCopies(key: string): DraftCopy[] {
+  const cached = copies.get(key);
+  if (cached) return cached;
+  const stored = readStoredValue(COMPOSER_DRAFT_COPY_STORAGE_PREFIX + key);
+  if (!stored) return [];
+  try {
+    const parsed: unknown = JSON.parse(stored);
+    const list = (Array.isArray(parsed) ? parsed : [parsed]).filter(isDraftCopy);
+    copies.set(key, list);
+    return list;
+  } catch {
+    return [];
+  }
+}
+
+function writeDraftCopies(key: string, list: DraftCopy[]) {
+  if (list.length) copies.set(key, list);
+  else copies.delete(key);
+  try {
+    if (list.length) window.localStorage.setItem(COMPOSER_DRAFT_COPY_STORAGE_PREFIX + key, JSON.stringify(list));
+    else window.localStorage.removeItem(COMPOSER_DRAFT_COPY_STORAGE_PREFIX + key);
+  } catch {
+    // Draft copies still work; only the send-time cleanup is lost.
+  }
+}
+
+function mergeDraftCopies(...lists: DraftCopy[][]) {
+  const merged = new Map<string, DraftCopy>();
+  for (const list of lists) for (const copy of list) if (!merged.has(copy.peer)) merged.set(copy.peer, copy);
+  return [...merged.values()];
+}
+
+// Remembers that `targetKey` now holds a copy of `sourceKey`, so a send from
+// either side can clear the draft the user never touched. Copies made from a
+// copy keep pointing at the drafts the content came from.
+export function linkCopiedDraft(sourceKey: string, targetKey: string) {
+  if (!sourceKey || !targetKey || sourceKey === targetKey) return;
+  const sourceValue = draftValue(getComposerDraft(sourceKey));
+  const targetValue = draftValue(getComposerDraft(targetKey));
+  const sourceCopies = readDraftCopies(sourceKey);
+  const targetCopies = readDraftCopies(targetKey);
+  writeDraftCopies(sourceKey, mergeDraftCopies([{ peer: targetKey, peerValue: targetValue }], targetCopies));
+  writeDraftCopies(targetKey, mergeDraftCopies([{ peer: sourceKey, peerValue: sourceValue }], sourceCopies));
+}
+
+export function forgetDraftCopy(key: string) {
+  if (readDraftCopies(key).length) writeDraftCopies(key, []);
+}
+
+// A successful send drops the copy drafts it came from when the user has not
+// edited them since. Copies that drifted are kept as drafts of their own.
+export function releaseCopiedDrafts(key: string) {
+  const seen = new Set([key]);
+  const queue = readDraftCopies(key);
+  writeDraftCopies(key, []);
+  while (queue.length) {
+    const { peer, peerValue } = queue.shift()!;
+    if (seen.has(peer)) continue;
+    seen.add(peer);
+    const peerCopies = readDraftCopies(peer);
+    writeDraftCopies(peer, []);
+    if (draftValue(getComposerDraft(peer)) !== peerValue) continue;
+    saveComposerDraft(peer, null, []);
+    queue.push(...peerCopies);
+  }
+}
+
+export function clearComposerDraftCopies() {
+  copies.clear();
+  try {
+    for (const key of Object.keys(window.localStorage)) {
+      if (key.startsWith(COMPOSER_DRAFT_COPY_STORAGE_PREFIX)) window.localStorage.removeItem(key);
+    }
+  } catch {
+    // Nothing persisted to clear.
+  }
 }
 
 export function subscribeToComposerDraft(key: string, listener: () => void) {

@@ -1259,6 +1259,94 @@ it("keeps an existing target workspace draft instead of overwriting it", async (
   await waitFor(() => expect(prompt).toHaveValue("B draft"));
 });
 
+async function selectWorkspace(user: ReturnType<typeof userEvent.setup>, path: string) {
+  await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
+  await user.click(screen.getByRole("button", { name: "iaWorkdirManual" }));
+  const directory = screen.getByRole("textbox", { name: "taskConfigurationDirectoryPath" });
+  await user.clear(directory);
+  await user.type(directory, path);
+  await user.click(screen.getByRole("button", { name: "taskConfigurationApply" }));
+}
+
+describe("start task draft copies", () => {
+  const projectA = startTaskDraftKey("user-admin", "agent:u-manager", "", "/project-a");
+  const projectB = startTaskDraftKey("user-admin", "agent:u-manager", "", "/project-b");
+
+  beforeEach(() => {
+    vi.mocked(sendMessageRequest)
+      .mockReset()
+      .mockResolvedValue({} as never);
+  });
+
+  it("clears the untouched source draft after sending from the copied workspace", async () => {
+    const user = userEvent.setup();
+    setup("/new", "test-model", { configuration: { workspace_dir: "/project-a" } });
+    const prompt = screen.getByRole("textbox", { name: "taskEntryPrompt" });
+    await user.type(prompt, "A draft");
+    await selectWorkspace(user, "/project-b");
+    await waitFor(() => expect(prompt).toHaveValue("A draft"));
+    expect(getComposerDraft(projectA).content.text).toBe("A draft");
+
+    await user.click(screen.getByRole("button", { name: "taskEntryStart" }));
+
+    await waitFor(() => expect(localStorage.getItem(projectB)).toBeNull());
+    expect(localStorage.getItem(projectA)).toBeNull();
+  });
+
+  it("keeps the source draft when it was edited before the copy is sent", async () => {
+    const user = userEvent.setup();
+    setup("/new", "test-model", { configuration: { workspace_dir: "/project-a" } });
+    const prompt = screen.getByRole("textbox", { name: "taskEntryPrompt" });
+    await user.type(prompt, "A draft");
+    await selectWorkspace(user, "/project-b");
+    await waitFor(() => expect(prompt).toHaveValue("A draft"));
+    await selectWorkspace(user, "/project-a");
+    await waitFor(() => expect(prompt).toHaveValue("A draft"));
+    await user.clear(prompt);
+    await user.type(prompt, "A edited");
+    await selectWorkspace(user, "/project-b");
+    await waitFor(() => expect(prompt).toHaveValue("A draft"));
+
+    await user.click(screen.getByRole("button", { name: "taskEntryStart" }));
+
+    await waitFor(() => expect(localStorage.getItem(projectB)).toBeNull());
+    expect(getComposerDraft(projectA).content.text).toBe("A edited");
+  });
+
+  it("clears the copied draft when the original workspace sends instead", async () => {
+    const user = userEvent.setup();
+    setup("/new", "test-model", { configuration: { workspace_dir: "/project-a" } });
+    const prompt = screen.getByRole("textbox", { name: "taskEntryPrompt" });
+    await user.type(prompt, "A draft");
+    await selectWorkspace(user, "/project-b");
+    await waitFor(() => expect(prompt).toHaveValue("A draft"));
+    await selectWorkspace(user, "/project-a");
+    await waitFor(() => expect(prompt).toHaveValue("A draft"));
+
+    await user.click(screen.getByRole("button", { name: "taskEntryStart" }));
+
+    await waitFor(() => expect(localStorage.getItem(projectA)).toBeNull());
+    expect(localStorage.getItem(projectB)).toBeNull();
+  });
+
+  it("clears the source attachments after sending an attachment-only copy", async () => {
+    const user = userEvent.setup();
+    setup("/new", "test-model", { configuration: { workspace_dir: "/project-a" } });
+    const prompt = screen.getByRole("textbox", { name: "taskEntryPrompt" });
+    const file = new File(["notes"], "notes.md", { type: "text/markdown" });
+    fireEvent.paste(prompt, { clipboardData: { files: [file], getData: () => "" } });
+    await selectWorkspace(user, "/project-b");
+    expect(within(screen.getByRole("list", { name: "attachments" })).getAllByRole("listitem")).toHaveLength(1);
+    expect(getComposerDraft(projectA).attachments).toHaveLength(1);
+
+    await user.click(screen.getByRole("button", { name: "taskEntryStart" }));
+
+    await waitFor(() => expect(localStorage.getItem(projectB)).toBeNull());
+    expect(getComposerDraft(projectA).attachments).toHaveLength(0);
+    expect(localStorage.getItem(projectA)).toBeNull();
+  });
+});
+
 it("moves pinned targets above groups without selecting them and preserves the order after remount", async () => {
   const user = userEvent.setup();
   const key = `${PINNED_ENTITIES_STORAGE_KEY}:${location.pathname}:user-admin`;
