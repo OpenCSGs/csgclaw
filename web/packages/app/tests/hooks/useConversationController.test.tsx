@@ -323,6 +323,33 @@ describe("useConversationController", () => {
     expect(result.current.conversationViewProps.composerDisabledReason).toBe("");
   });
 
+  it("carries quoted excerpts with the message and clears them after sending", async () => {
+    apiMocks.sendMessageRequest.mockClear();
+    apiMocks.sendMessageRequest.mockResolvedValue(successfulMessage("with quote"));
+    const { result } = renderConversationController({ data: dataWithMessages([]) });
+    const editor = document.createElement("div");
+    editor.textContent = "my take";
+    act(() => {
+      result.current.conversationViewProps.editorRef.current = editor;
+      result.current.conversationViewProps.onSyncComposer();
+    });
+    act(() => {
+      result.current.conversationViewProps.onAddQuote!({
+        text: "hello\nworld",
+        messageID: "m-src",
+        author: "Manager",
+        time: "22:02",
+      });
+    });
+    expect(result.current.conversationViewProps.quoteChips).toHaveLength(1);
+
+    await act(async () => result.current.conversationViewProps.onSendMessage());
+
+    const payload = apiMocks.sendMessageRequest.mock.lastCall![0];
+    expect(payload.content).toBe("> Manager · 22:02\n> hello\n> world\n\nmy take");
+    expect(result.current.conversationViewProps.quoteChips).toHaveLength(0);
+  });
+
   it("confirms cloud conversation sends and remembers an explicit opt-out", async () => {
     const cloudConversation = {
       ...directConversation,

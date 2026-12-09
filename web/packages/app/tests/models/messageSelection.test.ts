@@ -1,11 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
-  messageQuoteLimit,
   normalizeSelectionText,
   plainTextFromFragment,
-  quoteBlockText,
-  quoteDraftText,
-  quoteInsertionText,
+  quotePreviewText,
   selectionMenuLayout,
   selectionMessageBody,
   selectionRangeText,
@@ -96,41 +93,13 @@ describe("truncateSelectionText", () => {
   });
 });
 
-describe("quoteBlockText", () => {
-  it("prefixes every line and keeps blank lines inside the quote", () => {
-    expect(quoteBlockText("one\n\ntwo")).toBe("> one\n>\n> two");
+describe("quotePreviewText", () => {
+  it("flattens a multi-line selection into one line", () => {
+    expect(quotePreviewText("one\n\ntwo")).toBe("one two");
   });
 
   it("ignores whitespace-only selections", () => {
-    expect(quoteBlockText("   ")).toBe("");
-  });
-});
-
-describe("quoteInsertionText", () => {
-  it("starts an empty draft with the quote", () => {
-    expect(quoteInsertionText("", "> hi")).toBe("> hi\n\n");
-  });
-
-  it("keeps a blank line after existing text", () => {
-    expect(quoteInsertionText("draft", "> hi")).toBe("\n\n> hi\n\n");
-    expect(quoteInsertionText("draft\n", "> hi")).toBe("\n> hi\n\n");
-    expect(quoteInsertionText("draft\n\n", "> hi")).toBe("> hi\n\n");
-  });
-
-  it("inserts nothing for an empty block", () => {
-    expect(quoteInsertionText("draft", "")).toBe("");
-  });
-});
-
-describe("quoteDraftText", () => {
-  it("appends the quote below an existing draft", () => {
-    expect(quoteDraftText("hello", "draft")).toBe("\n\n> hello\n\n");
-  });
-
-  it("truncates a selection that is too long to quote", () => {
-    const draft = quoteDraftText("x".repeat(messageQuoteLimit + 50), "");
-    expect(draft).toContain("…");
-    expect(draft.length).toBeLessThan(messageQuoteLimit + 20);
+    expect(quotePreviewText("   ")).toBe("");
   });
 });
 

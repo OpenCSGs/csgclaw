@@ -81,14 +81,6 @@
   opacity: 1;
 }
 
-/* While a text selection menu is open, the row-level actions would sit next to
-   it and steal the same hover area; keep only the selection menu visible. */
-.messages[data-selection-menu-open] .message-row:hover .message-hover-actions,
-.messages[data-selection-menu-open] .message-row:focus-within .message-hover-actions {
-  opacity: 0;
-  pointer-events: none;
-}
-
 .message-action-controls {
   display: flex;
   align-items: center;

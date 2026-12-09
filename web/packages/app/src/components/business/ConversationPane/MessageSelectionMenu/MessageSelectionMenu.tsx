@@ -1,5 +1,5 @@
 import styles from "./MessageSelectionMenu.module.css";
-import { Quote } from "lucide-react";
+import { Check, Quote } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 import { writeTextToClipboard } from "@/shared/lib/clipboard";
@@ -11,70 +11,57 @@ export type MessageSelectionMenuProps = {
   menu: MessageSelectionMenuState | null;
   menuRef: RefObject<HTMLDivElement | null>;
   /** Omitted when the surface has no composer to quote into. */
-  onQuote?: (selection: MessageSelection) => boolean | Promise<boolean>;
+  onQuote?: (selection: MessageSelection) => void;
   onDismiss: () => void;
   t: TranslateFn;
 };
 
-type Feedback = "idle" | "busy" | "copied" | "failed";
+type CopyState = "idle" | "busy" | "copied" | "failed";
 
-/** Shared object identity: React must not re-apply this on every render. */
-const hiddenUntilPositioned = { visibility: "hidden" } as const;
+const copyFeedbackMs = 900;
 
 /**
- * Visual layer for the selection menu. Positioning is computed by the owner hook
- * and applied as a transform inside the scroll container, so the menu travels
- * with the quoted sentence instead of floating over the viewport.
+ * Visual layer for the selection menu; the owner hook computes the transform.
+ *
+ * The menu starts hidden through CSS and is revealed by the first measurement,
+ * so React never owns the inline style it would otherwise reset on re-render.
+ * Buttons keep a fixed width on purpose: a label that grows would need a
+ * re-measure while the menu is open, so copy confirmation is an icon swap plus a
+ * live-region announcement instead.
  *
  * `group` semantics rather than `menu`: this popover never takes focus, so
  * claiming menu keyboard behaviour would promise more than the UI delivers.
  */
 export function MessageSelectionMenu({ menu, menuRef, onQuote, onDismiss, t }: MessageSelectionMenuProps) {
-  const [feedback, setFeedback] = useState<Feedback>("idle");
+  const [copyState, setCopyState] = useState<CopyState>("idle");
   const timerRef = useRef<number | null>(null);
   const selectionText = menu?.selection.text ?? "";
 
-  // A copy confirmation belongs to one selection; it must not survive the next.
+  // Feedback belongs to one selection; a new one starts clean, and unmounting
+  // must not leave a timer running.
   useEffect(() => {
-    if (menu) return;
-    setFeedback("idle");
-    if (timerRef.current != null) {
-      window.clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
-  }, [menu]);
-
-  useEffect(
-    () => () => {
+    setCopyState("idle");
+    return () => {
       if (timerRef.current != null) window.clearTimeout(timerRef.current);
-    },
-    [],
-  );
+      timerRef.current = null;
+    };
+  }, [selectionText]);
 
   if (!menu) return null;
 
-  const busy = feedback === "busy";
-
   const copy = async () => {
-    if (busy || !selectionText) return;
-    setFeedback("busy");
-    const ok = await writeTextToClipboard(selectionText);
-    if (!ok) {
-      setFeedback("failed");
+    if (copyState === "busy" || !selectionText) return;
+    setCopyState("busy");
+    if (!(await writeTextToClipboard(selectionText))) {
+      setCopyState("failed");
       return;
     }
-    setFeedback("copied");
-    timerRef.current = window.setTimeout(onDismiss, 900);
-  };
-
-  const quote = async () => {
-    if (busy || !onQuote) return;
-    setFeedback("busy");
-    if (await onQuote(menu.selection)) {
+    setCopyState("copied");
+    timerRef.current = window.setTimeout(() => {
+      timerRef.current = null;
+      setCopyState("idle");
       onDismiss();
-      return;
-    }
-    setFeedback("failed");
+    }, copyFeedbackMs);
   };
 
   return (
@@ -83,9 +70,6 @@ export function MessageSelectionMenu({ menu, menuRef, onQuote, onDismiss, t }: M
       className={styles.menu}
       role="group"
       aria-label={t("selectionMenuLabel")}
-      // Constant identity: the hook owns transform/visibility, and React must
-      // never re-apply (and thereby reset) them on a re-render.
-      style={hiddenUntilPositioned}
       onMouseDown={(event) => {
         // Keep the text selected: losing it would let the browser collapse the
         // range and close the menu before the click lands.
@@ -93,20 +77,25 @@ export function MessageSelectionMenu({ menu, menuRef, onQuote, onDismiss, t }: M
       }}
     >
       {onQuote ? (
-        <button type="button" className={styles.item} disabled={busy} onClick={() => void quote()}>
+        <button
+          type="button"
+          className={styles.item}
+          onClick={() => {
+            onQuote(menu.selection);
+            onDismiss();
+          }}
+        >
           <Quote aria-hidden="true" className={styles.icon} />
           <span>{t("selectionQuote")}</span>
         </button>
       ) : null}
-      <button type="button" className={styles.item} disabled={busy} onClick={() => void copy()}>
-        <CopyMessageIcon />
-        <span>{feedback === "copied" ? t("copiedToClipboard") : t("copyToClipboard")}</span>
+      <button type="button" className={styles.item} disabled={copyState === "busy"} onClick={() => void copy()}>
+        {copyState === "copied" ? <Check aria-hidden="true" className={styles.icon} /> : <CopyMessageIcon />}
+        <span>{t("copyToClipboard")}</span>
       </button>
-      {feedback === "failed" ? (
-        <span className={styles.error} role="status">
-          {t("selectionActionFailed")}
-        </span>
-      ) : null}
+      <span className="sr-only" role="status">
+        {copyState === "copied" ? t("copiedToClipboard") : copyState === "failed" ? t("copyTextFailed") : ""}
+      </span>
     </div>
   );
 }

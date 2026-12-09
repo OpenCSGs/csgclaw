@@ -21,9 +21,6 @@ import {
 import type { DocumentPreviewRequest } from "@/components/business/DocumentPreviewPanel";
 import { ChatSidePanel, useChatTools } from "@/components/business/ChatSidePanel";
 import { type CitationSelection } from "@/components/business/MessageContent";
-import type { MessageSelection } from "@/components/business/ConversationPane/MessageSelectionMenu";
-import { quoteDraftText } from "@/models/messageSelection";
-import { insertComposerText } from "@/models/composerQuote";
 import { AgentDetailSidePanel } from "@/components/business/AgentDetails";
 import { normalizeAuthProviderName } from "@/models/agents";
 import { hasPendingCloudTask } from "@/models/cloudTasks";
@@ -197,6 +194,9 @@ function ConversationPaneContent({
   draftSegments,
   draftText,
   attachmentDrafts,
+  quoteChips,
+  onAddQuote,
+  onRemoveQuote,
   removedAttachmentCount,
   removedAttachmentName,
   sendError,
@@ -456,11 +456,6 @@ function ConversationPaneContent({
     setClearMessagesDialogOpen(true);
   }, [onToggleChannelTools]);
 
-  const handleQuoteSelection = useCallback(
-    (selection: MessageSelection) => insertComposerText(editorRef.current, quoteDraftText(selection.text, draftText)),
-    [draftText, editorRef],
-  );
-
   const handleOpenDeleteRoomDialog = useCallback(() => {
     onToggleChannelTools(false);
     setDeleteRoomError("");
@@ -623,7 +618,7 @@ function ConversationPaneContent({
         onPreviewUser={onPreviewUser}
         onPreviewAttachment={handlePreviewAttachment}
         onCitationSelect={handleOpenCitation}
-        onQuoteSelection={handleQuoteSelection}
+        onQuoteSelection={onAddQuote}
       />
 
       <Conversation.Composer
@@ -643,6 +638,8 @@ function ConversationPaneContent({
         draftSegments={draftSegments}
         draftText={draftText}
         attachmentDrafts={attachmentDrafts}
+        quoteChips={quoteChips}
+        onRemoveQuote={onRemoveQuote}
         removedAttachmentCount={removedAttachmentCount}
         removedAttachmentName={removedAttachmentName}
         sendError={sendError}

@@ -25,6 +25,7 @@ import { DismissibleInlineError, Button, Tooltip } from "@/components/ui";
 import type { CLIProxyAuthStatusMap } from "@/hooks/workspace/useCLIProxyAuthStatuses";
 import type { AgentProfileLike } from "@/models/agents";
 import type { ComposerAttachmentDraft } from "@/models/attachments";
+import type { QuoteChip } from "@/models/composerQuotes";
 import { providerNeedsAuth } from "@/models/agents";
 import {
   insertComposerSegmentsAtSelection,
@@ -44,6 +45,7 @@ import {
 import { MentionPicker } from "./MentionPicker";
 import { SlashPicker } from "./SlashPicker";
 import { AttachmentDraftStrip } from "./ConversationAttachments";
+import { ComposerQuoteChips } from "./ComposerQuoteChips";
 import { dataTransferHasFiles, filesFromDataTransfer } from "./attachmentFiles";
 import {
   type ComposerSendStatus,
@@ -64,6 +66,8 @@ export type ConversationComposerProps = ComposerResourceProps & {
   draftSegments: ComposerSegment[];
   draftText: string;
   attachmentDrafts?: ComposerAttachmentDraft[];
+  quoteChips?: readonly QuoteChip[];
+  onRemoveQuote?: (id: string) => void;
   removedAttachmentCount?: number;
   removedAttachmentName?: string;
   sendError?: string;
@@ -123,6 +127,8 @@ export const ConversationComposer = memo(function ConversationComposer({
   draftSegments,
   draftText,
   attachmentDrafts = [],
+  quoteChips,
+  onRemoveQuote,
   removedAttachmentCount = 0,
   removedAttachmentName = "",
   sendError = "",
@@ -301,6 +307,9 @@ export const ConversationComposer = memo(function ConversationComposer({
           onPreviewAttachment={onPreviewAttachment}
           onRemove={onRemoveAttachment}
         />
+        {quoteChips && onRemoveQuote ? (
+          <ComposerQuoteChips chips={quoteChips} onRemove={onRemoveQuote} t={t} />
+        ) : null}
         {resourcePicker.pickerProps ? (
           <ConversationResourcePicker
             key={`${resourceAgentID}:${resourcePicker.pickerProps.kind}`}

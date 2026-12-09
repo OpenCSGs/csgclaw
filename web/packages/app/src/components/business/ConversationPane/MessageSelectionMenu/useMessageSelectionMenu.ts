@@ -7,13 +7,15 @@ import {
   selectionRangeText,
   selectionVisibleInContainer,
   type SelectionMenuAnchor,
-  type SelectionRect,
 } from "@/models/messageSelection";
 
 export type MessageSelection = {
-  /** Plain text of the selection, before any quote-specific truncation. */
+  /** Plain text of the selection, before the quote-specific cap. */
   text: string;
   messageID: string;
+  /** Source author and clock time, read from the message row for the chip. */
+  author: string;
+  time: string;
 };
 
 export type MessageSelectionMenuState = {
@@ -21,18 +23,12 @@ export type MessageSelectionMenuState = {
 };
 
 /**
- * Owns the "quote / copy" menu that follows a text selection inside the message
- * list. It decides *whether* a selection is actionable and *where* the menu goes;
- * what the menu does is the caller's decision.
+ * Owns the "quote / copy" menu: whether a selection is actionable and where the
+ * menu goes. The buttons themselves are the caller's decision.
  *
- * Positioning is written straight to the menu element instead of going through
- * state: scrolling re-measures on every frame, and a state update there would
- * re-render the whole transcript. React only learns about opening, closing and
- * which text is selected.
- *
- * The menu is rendered inside the scrolling list, so offsets live in the list's
- * content coordinate space and the menu travels with the text rather than
- * hovering above the viewport.
+ * The menu is a child of the scrolling list, positioned in the list's content
+ * coordinates, so it travels with the text instead of hovering over the viewport.
+ * Geometry is written straight to the element: no state, no transcript re-render.
  */
 export function useMessageSelectionMenu(
   containerRef: RefObject<HTMLElement | null>,
@@ -40,10 +36,7 @@ export function useMessageSelectionMenu(
 ): { menu: MessageSelectionMenuState | null; close: () => void } {
   const [selection, setSelection] = useState<MessageSelection | null>(null);
   const rangeRef = useRef<Range | null>(null);
-  const anchorRef = useRef<SelectionRect | null>(null);
-  const boxRef = useRef<SelectionMenuAnchor["container"] | null>(null);
-  const sizeRef = useRef<{ width: number; height: number } | null>(null);
-  const frameRef = useRef(0);
+  const readFrameRef = useRef(0);
   const placeFrameRef = useRef(0);
   const readPendingRef = useRef(false);
   const placePendingRef = useRef(false);
@@ -51,32 +44,51 @@ export function useMessageSelectionMenu(
 
   const close = useCallback(() => {
     rangeRef.current = null;
-    anchorRef.current = null;
-    boxRef.current = null;
-    sizeRef.current = null;
     setSelection(null);
   }, []);
 
-  /** Write the measured geometry onto the menu. No React state involved. */
-  const place = useCallback(() => {
+  /**
+   * Move the menu onto the anchored range. Returns false when the range is gone,
+   * collapsed or scrolled out of the list, i.e. when there is nothing to follow.
+   */
+  const place = useCallback((): boolean => {
+    const container = containerRef.current;
+    const range = rangeRef.current;
     const menu = menuRef.current;
-    const anchor = anchorRef.current;
-    const box = boxRef.current;
-    if (!menu) return;
-    if (!anchor || !box) {
-      menu.style.visibility = "hidden";
-      return;
-    }
-    const size = sizeRef.current ?? { width: menu.offsetWidth, height: menu.offsetHeight };
-    sizeRef.current = size;
-    const layout = selectionMenuLayout({ anchor, container: box, menu: size });
-    menu.style.transform = `translate(${layout.left}px, ${layout.top}px)`;
-    menu.style.visibility = "visible";
-  }, [menuRef]);
+    // Streaming or a collapse toggle can replace the rendered HTML under us.
+    if (!container || !range || !range.startContainer.isConnected) return false;
+    const rect = range.getBoundingClientRect();
+    if (!rect.width && !rect.height) return false;
+    const box = containerBox(container);
+    const anchor = { top: rect.top, left: rect.left, width: rect.width, height: rect.height };
+    if (!selectionVisibleInContainer(anchor, box)) return false;
+    if (!menu) return true; // not mounted yet: the layout effect places it
+    const layout = selectionMenuLayout({
+      anchor,
+      container: box,
+      menu: { width: menu.offsetWidth, height: menu.offsetHeight },
+    });
+    const transform = `translate(${layout.left}px, ${layout.top}px)`;
+    // Writing an identical value still invalidates style, and this runs per frame.
+    if (menu.style.transform !== transform) menu.style.transform = transform;
+    if (menu.style.visibility !== "visible") menu.style.visibility = "visible";
+    return true;
+  }, [containerRef, menuRef]);
+
+  /** Coalesce scroll/resize/mutation bursts into one measure per frame. */
+  const schedulePlace = useCallback(() => {
+    if (placePendingRef.current) return;
+    placePendingRef.current = true;
+    placeFrameRef.current = window.requestAnimationFrame(() => {
+      placeFrameRef.current = 0;
+      placePendingRef.current = false;
+      if (!place()) close();
+    });
+  }, [close, place]);
 
   /** Read the live selection and either open the menu or drop a stale one. */
   const readSelection = useCallback(() => {
-    frameRef.current = 0;
+    readFrameRef.current = 0;
     readPendingRef.current = false;
     const container = containerRef.current;
     if (!container) return;
@@ -90,70 +102,34 @@ export function useMessageSelectionMenu(
       close();
       return;
     }
-    // The selection must sit inside exactly one rendered message body. A
+    // The selection must sit inside exactly one rendered message body: a
     // selection spanning two messages has no single owner to quote from.
     const body = selectionMessageBody(range.commonAncestorContainer, container);
     const row = body?.closest<HTMLElement>(messageRowSelector) ?? null;
-    const anchor = range.getBoundingClientRect();
+    const rect = range.getBoundingClientRect();
     const text = body && row ? selectionRangeText(range) : "";
-    if (!body || !row || !text || (!anchor.width && !anchor.height)) {
+    if (!row || !text || (!rect.width && !rect.height)) {
       close();
       return;
     }
     rangeRef.current = range.cloneRange();
-    anchorRef.current = rectOf(anchor);
-    boxRef.current = containerBox(container);
-    sizeRef.current = null;
-    const next = { text, messageID: row.dataset.messageId ?? "" };
-    setSelection((current) =>
-      current && current.text === next.text && current.messageID === next.messageID ? current : next,
-    );
-  }, [close, containerRef]);
+    const next: MessageSelection = {
+      text,
+      messageID: row.dataset.messageId ?? "",
+      author: row.dataset.messageAuthor ?? "",
+      time: row.dataset.messageTime ?? "",
+    };
+    setSelection((current) => (sameSelection(current, next) ? current : next));
+    // A repeated phrase in the same message leaves the state untouched, so the
+    // layout effect will not fire: move the open menu here instead.
+    place();
+  }, [close, containerRef, place]);
 
   const scheduleRead = useCallback(() => {
     if (readPendingRef.current) return;
     readPendingRef.current = true;
-    frameRef.current = window.requestAnimationFrame(readSelection);
+    readFrameRef.current = window.requestAnimationFrame(readSelection);
   }, [readSelection]);
-
-  /**
-   * Move an open menu with its selection. Text is not re-read: scrolling cannot
-   * change the selection, and re-walking the DOM every frame is wasted work.
-   */
-  const reposition = useCallback(() => {
-    const container = containerRef.current;
-    const range = rangeRef.current;
-    if (!container || !range) return;
-    if (!range.startContainer.isConnected) {
-      // Streaming or a collapse toggle replaced the rendered HTML.
-      close();
-      return;
-    }
-    const anchor = range.getBoundingClientRect();
-    if (!anchor.width && !anchor.height) {
-      close();
-      return;
-    }
-    const box = containerBox(container);
-    if (!selectionVisibleInContainer(rectOf(anchor), box)) {
-      close();
-      return;
-    }
-    anchorRef.current = rectOf(anchor);
-    boxRef.current = box;
-    place();
-  }, [close, containerRef, place]);
-
-  /** Coalesce scroll/resize/mutation bursts into one measurement per frame. */
-  const schedulePlace = useCallback(() => {
-    if (placePendingRef.current) return;
-    placePendingRef.current = true;
-    placeFrameRef.current = window.requestAnimationFrame(() => {
-      placeFrameRef.current = 0;
-      placePendingRef.current = false;
-      reposition();
-    });
-  }, [reposition]);
 
   // Selection tracking runs for the life of the list: the menu can only appear
   // if these listeners already exist to notice the first selection.
@@ -179,7 +155,7 @@ export function useMessageSelectionMenu(
       scheduleRead();
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      // Dismissing must stick: no keyup handler re-reads the still-live selection.
+      // Dismissing must stick: no keyup handler re-reads the live selection.
       if (event.key === "Escape") close();
     };
     const onBlur = () => {
@@ -201,15 +177,13 @@ export function useMessageSelectionMenu(
       document.removeEventListener("keydown", onKeyDown);
       document.removeEventListener("compositionend", onSelectionChange);
       window.removeEventListener("blur", onBlur);
-      if (frameRef.current) {
-        window.cancelAnimationFrame(frameRef.current);
-        frameRef.current = 0;
-      }
+      if (readFrameRef.current) window.cancelAnimationFrame(readFrameRef.current);
+      readFrameRef.current = 0;
       readPendingRef.current = false;
     };
   }, [close, containerRef, menuRef, scheduleRead]);
 
-  // Keep an open menu glued to its sentence; drop it once that sentence is gone.
+  // Keep an open menu glued to its sentence.
   useEffect(() => {
     if (!selection) return undefined;
     const container = containerRef.current;
@@ -218,10 +192,8 @@ export function useMessageSelectionMenu(
     container.addEventListener("scroll", schedulePlace, { passive: true, capture: true });
     window.addEventListener("resize", schedulePlace);
     window.visualViewport?.addEventListener("resize", schedulePlace);
-
-    // Rendered HTML can be replaced (streaming, collapse toggle) without resizing
-    // the list, so watch the subtree. The menu lives there too; its own label
-    // changes are not movement and must be ignored.
+    // Streaming and collapse toggles replace HTML without scrolling the list.
+    // The menu lives in the same subtree; its own label changes are not movement.
     const observer = new MutationObserver((records) => {
       if (records.every((record) => isInside(record.target, menuRef.current))) return;
       schedulePlace();
@@ -244,26 +216,22 @@ export function useMessageSelectionMenu(
   // Place once the menu exists; before this runs it stays hidden, unpositioned.
   useLayoutEffect(() => {
     if (!selection) return;
-    sizeRef.current = null;
     place();
   }, [place, selection]);
-
-  // Menu content changes (copy confirmation, error) change its width.
-  useEffect(() => {
-    if (!selection || typeof ResizeObserver === "undefined") return undefined;
-    const menu = menuRef.current;
-    if (!menu) return undefined;
-    const observer = new ResizeObserver(() => {
-      sizeRef.current = null;
-      place();
-    });
-    observer.observe(menu);
-    return () => observer.disconnect();
-  }, [menuRef, place, selection]);
 
   const menu = useMemo<MessageSelectionMenuState | null>(() => (selection ? { selection } : null), [selection]);
 
   return { menu, close };
+}
+
+function sameSelection(current: MessageSelection | null, next: MessageSelection): boolean {
+  return (
+    current !== null &&
+    current.text === next.text &&
+    current.messageID === next.messageID &&
+    current.author === next.author &&
+    current.time === next.time
+  );
 }
 
 function containerBox(container: HTMLElement): SelectionMenuAnchor["container"] {
@@ -277,10 +245,6 @@ function containerBox(container: HTMLElement): SelectionMenuAnchor["container"] 
     scrollTop: container.scrollTop,
     scrollLeft: container.scrollLeft,
   };
-}
-
-function rectOf(rect: DOMRect): SelectionRect {
-  return { top: rect.top, left: rect.left, width: rect.width, height: rect.height };
 }
 
 function isInside(target: EventTarget | null, element: HTMLElement | null): boolean {

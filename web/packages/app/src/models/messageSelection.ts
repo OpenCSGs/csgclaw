@@ -2,8 +2,7 @@
  * Helpers for the in-message "quote / copy" menu.
  *
  * Two independent halves, both framework-free so they can be table-tested:
- * - text: turn a DOM Range inside a rendered message into plain text, and turn
- *   that text into the Markdown quote block the composer will hold.
+ * - text: turn a DOM Range inside a rendered message into plain text.
  * - geometry: place a menu next to a selection inside a scroll container
  *   without using fixed positioning, so the menu scrolls with the text.
  */
@@ -104,38 +103,9 @@ export function selectionMessageBody(node: Node | null, container: HTMLElement):
   return body;
 }
 
-/**
- * A Markdown blockquote for the composer. The composer is plain text, so the
- * quote stays readable before sending and renders as a quote afterwards.
- *
- * Attribution (sender, time) is deliberately left out: the wording is still a
- * design decision, and this helper is the single place to add it later.
- */
-export function quoteBlockText(text: string): string {
-  const normalized = normalizeSelectionText(text);
-  if (!normalized) return "";
-  return normalized
-    .split("\n")
-    .map((line) => (line ? `> ${line}` : ">"))
-    .join("\n");
-}
-
-/**
- * What to insert given the current draft. Keeps a blank line between existing
- * text and the quote, and leaves the caret on a fresh line so the user can
- * keep typing without deleting anything.
- */
-export function quoteInsertionText(existingDraft: string, block: string): string {
-  if (!block) return "";
-  if (!existingDraft.trim()) return `${block}\n\n`;
-  if (existingDraft.endsWith("\n\n")) return `${block}\n\n`;
-  if (existingDraft.endsWith("\n")) return `\n${block}\n\n`;
-  return `\n\n${block}\n\n`;
-}
-
-/** Full text to insert when the user quotes `selectionText` into `existingDraft`. */
-export function quoteDraftText(selectionText: string, existingDraft: string): string {
-  return quoteInsertionText(existingDraft, quoteBlockText(truncateSelectionText(selectionText).text));
+/** One-line preview for a quote chip. CSS owns the visual ellipsis. */
+export function quotePreviewText(text: string): string {
+  return normalizeSelectionText(text).replace(/\s+/g, " ").trim();
 }
 
 export type SelectionRect = {

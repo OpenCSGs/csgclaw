@@ -92,6 +92,15 @@ import {
   serializeComposerSegments,
   updateDrafts,
 } from "@/models/composer";
+import {
+  appendQuoteChip,
+  createQuoteChip,
+  quoteContextText,
+  removeQuoteChip,
+  withQuoteContext,
+  type QuoteChip,
+  type QuoteSource,
+} from "@/models/composerQuotes";
 import { WorkspacePaneTypes } from "@/models/routing";
 import {
   agentOfflineReasonLabel,
@@ -153,6 +162,10 @@ function serializeConversationDraft(segments: ComposerSegment[]) {
 }
 type DraftsByThreadKey = Record<string, ComposerSegment[]>;
 type AttachmentDraftsByKey = Record<string, AttachmentDraft[]>;
+type QuoteChipsByConversationId = Record<string, QuoteChip[]>;
+
+/** Stable empty list so a conversation without quotes keeps the same identity. */
+const emptyQuoteChips: QuoteChip[] = [];
 type ComposerErrorsByKey = Record<string, string>;
 type ComposerSendState = {
   error: string;
@@ -198,6 +211,15 @@ function messageFingerprint(
     refs,
     attachments.map(({ file }) => [file.name, file.size, file.lastModified, file.type]),
   ]);
+}
+
+function clearQuotesForConversation(
+  current: QuoteChipsByConversationId,
+  conversationID: string,
+): QuoteChipsByConversationId {
+  if (!current[conversationID]) return current;
+  const { [conversationID]: _quotes, ...rest } = current;
+  return rest;
 }
 
 function clearThreadDraftsForConversation(current: DraftsByThreadKey, conversationID: string): DraftsByThreadKey {
@@ -495,6 +517,9 @@ export function useConversationController({
   );
   const [threadDraftsByKey, setThreadDraftsByKey] = useState<DraftsByThreadKey>({});
   const [threadAttachmentDraftsByKey, setThreadAttachmentDraftsByKey] = useState<AttachmentDraftsByKey>({});
+  // Quote chips are composer state, not draft state: they stay in memory and are
+  // never folded into the persisted draft bag owned by #1064.
+  const [quoteChipsByConversationId, setQuoteChipsByConversationId] = useState<QuoteChipsByConversationId>({});
   const [composerSendStatesByConversationId, setComposerSendStatesByConversationId] = useState<ComposerSendStatesByKey>(
     {},
   );
@@ -865,6 +890,7 @@ export function useConversationController({
   const draftSegments = useMemo(() => normalizeComposerSegmentsForDisplay(roomDraft.content), [roomDraft.content]);
   const draftText = useMemo(() => segmentsToPlainText(draftSegments), [draftSegments]);
   const attachmentDrafts = roomDraft.attachments;
+  const quoteChips = quoteChipsByConversationId[activeConversationId] ?? emptyQuoteChips;
   const composerSendState = composerSendStatesByConversationId[activeConversationId] ?? idleComposerSendState;
   const removedAttachment = removedAttachmentsByConversationId[activeConversationId];
   const cloudResourceAgent =
@@ -1273,8 +1299,11 @@ export function useConversationController({
       if (!confirmed && cloudConsent.request(() => void sendMessage(true), attachments.length > 0)) return;
     }
     const fileReferences = cloudTask ? [] : composerFileReferences(draftSegments);
+    // Quotes ride along with the message text: see quoteContextText for why the
+    // excerpts are still serialized rather than sent as their own payload field.
+    const outgoingContent = withQuoteContext(content, quoteContextText(quoteChips));
     const fingerprint = messageFingerprint(
-      content + JSON.stringify(fileReferences),
+      outgoingContent + JSON.stringify(fileReferences),
       selectedAttachments,
       resource_refs,
     );
@@ -1299,7 +1328,7 @@ export function useConversationController({
         {
           room_id: roomID,
           sender_id: senderID,
-          content,
+          content: outgoingContent,
           resource_refs,
           file_references: fileReferences,
           client_message_id: clientMessage.id,
@@ -1727,6 +1756,7 @@ export function useConversationController({
     setBootstrapData((current) => upsertConversationInData(current, clearedRoom));
     setThreadDraftsByKey((current) => clearThreadDraftsForConversation(current, roomID));
     setThreadAttachmentDraftsByKey((current) => clearAttachmentDraftsForConversation(current, roomID));
+    setQuoteChipsByConversationId((current) => clearQuotesForConversation(current, roomID));
     setComposerError("", roomID);
     setSubmitError("");
     if (activeConversationId === roomID) {
@@ -1925,6 +1955,35 @@ export function useConversationController({
       setComposerMentionState(null);
       setComposerSlashQuery(null);
     }
+    if (conversationID) {
+      setQuoteChipsByConversationId((current) => clearQuotesForConversation(current, conversationID));
+    }
+  }
+
+  /**
+   * Attach a quoted excerpt to the composer. The snapshot is taken here: the
+   * source message may keep streaming afterwards, and the chip must not follow.
+   */
+  function addComposerQuote(source: QuoteSource): void {
+    const conversationID = activeConversationId;
+    const chip = createQuoteChip(source);
+    if (!conversationID || !chip) return;
+    setQuoteChipsByConversationId((current) => ({
+      ...current,
+      [conversationID]: appendQuoteChip(current[conversationID] ?? emptyQuoteChips, chip),
+    }));
+  }
+
+  function removeComposerQuote(id: string): void {
+    const conversationID = activeConversationId;
+    if (!conversationID) return;
+    setQuoteChipsByConversationId((current) => {
+      const chips = current[conversationID];
+      if (!chips) return current;
+      const next = removeQuoteChip(chips, id);
+      if (next.length === chips.length) return current;
+      return { ...current, [conversationID]: next };
+    });
   }
 
   function addComposerAttachments(files: File[]): void {
@@ -2168,6 +2227,9 @@ export function useConversationController({
       draftSegments,
       draftText,
       attachmentDrafts,
+      quoteChips,
+      onRemoveQuote: removeComposerQuote,
+      onAddQuote: addComposerQuote,
       removedAttachmentCount: removedAttachment?.attachments.length ?? 0,
       removedAttachmentName:
         removedAttachment?.attachments.length === 1 ? (removedAttachment.attachments[0]?.draft.name ?? "") : "",

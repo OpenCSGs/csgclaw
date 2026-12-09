@@ -13,15 +13,16 @@ vi.mock("@/shared/lib/clipboard", () => ({ writeTextToClipboard: vi.fn(async () 
 
 const t = createTranslator("en");
 
-function Harness({ onQuote }: { onQuote?: (selection: MessageSelection) => boolean }) {
+function Harness({ onQuote, repeated }: { onQuote?: (selection: MessageSelection) => void; repeated?: boolean }) {
   const listRef = useRef<HTMLElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const { menu, close } = useMessageSelectionMenu(listRef, menuRef);
   return (
     <section ref={listRef} data-testid="list">
-      <div data-message-id="m1">
+      <div data-message-id="m1" data-message-author="Manager" data-message-time="22:02">
         <div className="message-content">
           <p>alpha beta</p>
+          {repeated ? <p>alpha beta</p> : null}
         </div>
       </div>
       <div data-message-id="m2">
@@ -35,14 +36,20 @@ function Harness({ onQuote }: { onQuote?: (selection: MessageSelection) => boole
 }
 
 /** jsdom has no layout, so both the range and its container need a size. */
-function stubGeometry(): () => void {
-  const anchor = { top: 200, left: 120, width: 80, height: 16, right: 200, bottom: 216, x: 120, y: 200 };
+function stubGeometry(target: { top: number; left: number; width: number; height: number }): () => void {
+  const rect = () => ({
+    ...target,
+    right: target.left + target.width,
+    bottom: target.top + target.height,
+    x: target.left,
+    y: target.top,
+  });
   const box = { top: 0, left: 0, width: 800, height: 600, right: 800, bottom: 600, x: 0, y: 0 };
   const originalRange = Range.prototype.getBoundingClientRect;
   const originalElement = Element.prototype.getBoundingClientRect;
   const originalClientHeight = Object.getOwnPropertyDescriptor(Element.prototype, "clientHeight");
   const originalClientWidth = Object.getOwnPropertyDescriptor(Element.prototype, "clientWidth");
-  Range.prototype.getBoundingClientRect = () => ({ ...anchor, toJSON: () => anchor }) as DOMRect;
+  Range.prototype.getBoundingClientRect = () => ({ ...rect(), toJSON: rect }) as DOMRect;
   Element.prototype.getBoundingClientRect = () => ({ ...box, toJSON: () => box }) as DOMRect;
   Object.defineProperty(Element.prototype, "clientHeight", { configurable: true, get: () => 600 });
   Object.defineProperty(Element.prototype, "clientWidth", { configurable: true, get: () => 800 });
@@ -66,12 +73,15 @@ function selectText(element: Element): void {
 
 describe("MessageSelectionMenu", () => {
   let restoreGeometry: () => void = () => undefined;
+  const anchor = { top: 200, left: 120, width: 80, height: 16 };
   const originalRaf = window.requestAnimationFrame;
 
   beforeEach(() => {
     vi.mocked(writeTextToClipboard).mockResolvedValue(true);
     window.getSelection()?.removeAllRanges();
-    restoreGeometry = stubGeometry();
+    anchor.top = 200;
+    anchor.left = 120;
+    restoreGeometry = stubGeometry(anchor);
     // The menu reads the selection on the next frame; run it synchronously.
     window.requestAnimationFrame = (callback: FrameRequestCallback) => {
       callback(0);
@@ -111,6 +121,24 @@ describe("MessageSelectionMenu", () => {
     fireEvent.scroll(list);
 
     // Same viewport rect, 200px further into the content space.
+    expect(menu.style.transform).toBe("translate(160px, 392px)");
+  });
+
+  it("repositions when the same phrase is selected at another spot", () => {
+    render(<Harness onQuote={() => true} repeated />);
+    const [first, second] = screen.getAllByText("alpha beta");
+    selectText(first);
+    fireEvent.pointerUp(document);
+    const menu = screen.getByRole("group", { name: /selection actions/i });
+    expect(menu.style.transform).toBe("translate(160px, 192px)");
+
+    // Identical text in the same message: the state object cannot change, so
+    // only an explicit re-measure can move the open menu.
+    anchor.top = 400;
+    selectText(second);
+    fireEvent.pointerUp(document);
+
+    expect(screen.getByRole("group", { name: /selection actions/i })).toBe(menu);
     expect(menu.style.transform).toBe("translate(160px, 392px)");
   });
 
@@ -156,8 +184,8 @@ describe("MessageSelectionMenu", () => {
     expect(screen.getByRole("button", { name: /^copy$/i })).toBeTruthy();
   });
 
-  it("quotes the selected text and closes", async () => {
-    const onQuote = vi.fn(() => true);
+  it("quotes the selected text, with its source, and closes", async () => {
+    const onQuote = vi.fn();
     render(<Harness onQuote={onQuote} />);
     selectText(screen.getByText("alpha beta"));
     fireEvent.pointerUp(document);
@@ -166,7 +194,9 @@ describe("MessageSelectionMenu", () => {
       fireEvent.click(screen.getByRole("button", { name: /^quote$/i }));
     });
 
-    expect(onQuote).toHaveBeenCalledWith(expect.objectContaining({ text: "alpha beta", messageID: "m1" }));
+    expect(onQuote).toHaveBeenCalledWith(
+      expect.objectContaining({ text: "alpha beta", messageID: "m1", author: "Manager", time: "22:02" }),
+    );
     expect(screen.queryByRole("group", { name: /selection actions/i })).toBeNull();
   });
 
@@ -184,8 +214,8 @@ describe("MessageSelectionMenu", () => {
     expect(screen.queryByRole("group", { name: /selection actions/i })).toBeNull();
   });
 
-  it("copies plain text and shows the copied state", async () => {
-    render(<Harness onQuote={() => true} />);
+  it("copies plain text and announces it without resizing the menu", async () => {
+    render(<Harness onQuote={() => {}} />);
     selectText(screen.getByText("alpha beta"));
     fireEvent.pointerUp(document);
 
@@ -194,19 +224,20 @@ describe("MessageSelectionMenu", () => {
     });
 
     expect(writeTextToClipboard).toHaveBeenCalledWith("alpha beta");
-    await waitFor(() => expect(screen.getByRole("button", { name: /copied/i })).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Copied"));
   });
 
-  it("reports a failed quote without closing", async () => {
-    render(<Harness onQuote={() => false} />);
+  it("reports a failed copy and stays open", async () => {
+    vi.mocked(writeTextToClipboard).mockResolvedValue(false);
+    render(<Harness onQuote={() => {}} />);
     selectText(screen.getByText("alpha beta"));
     fireEvent.pointerUp(document);
 
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: /^quote$/i }));
+      fireEvent.click(screen.getByRole("button", { name: /^copy$/i }));
     });
 
-    expect(screen.getByRole("status")).toBeTruthy();
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(/could not copy/i));
     expect(screen.getByRole("group", { name: /selection actions/i })).toBeTruthy();
   });
 });
