@@ -127,6 +127,42 @@
   border: 0;
   background: var(--surface);
 }
+/* Embedded pages are preview-only (third-party sites often refuse to be
+   interacted with inside an iframe). A full-size link keeps the preview
+   honest: a click goes to a real browser tab instead of being swallowed. */
+.chat-browser-preview {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.chat-browser-preview-open {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 12px;
+  text-decoration: none;
+  cursor: pointer;
+}
+.chat-browser-preview-open > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-full);
+  background: var(--surface);
+  color: var(--text);
+  font: var(--text-xs-normal);
+  box-shadow: var(--shadow-sm);
+}
+.chat-browser-preview-open:hover > span,
+.chat-browser-preview-open:focus-visible > span {
+  border-color: var(--accent);
+  color: var(--accent);
+}
 @media (max-width: 680px) {
   .chat-tools-actions {
     gap: 3px;

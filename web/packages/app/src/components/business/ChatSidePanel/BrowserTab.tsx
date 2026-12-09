@@ -209,14 +209,29 @@ export function BrowserTab({
               </LinkButton>
             ) : null}
           </div>
-          <iframe
-            ref={frameRef}
-            key={`${url}:${reload}`}
-            src={url}
-            title={t("chatBrowser")}
-            sandbox="allow-scripts allow-forms"
-            referrerPolicy="no-referrer"
-          />
+          <div className={chatSidePanelStyles["chat-browser-preview"]}>
+            <iframe
+              ref={frameRef}
+              key={`${url}:${reload}`}
+              src={url}
+              title={t("chatBrowser")}
+              sandbox="allow-scripts allow-forms"
+              referrerPolicy="no-referrer"
+            />
+            {externalURL ? (
+              <a
+                className={chatSidePanelStyles["chat-browser-preview-open"]}
+                href={externalURL}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <span>
+                  <ExternalLink size={14} />
+                  {t("chatBrowserSystem")}
+                </span>
+              </a>
+            ) : null}
+          </div>
         </>
       ) : (
         <EmptyState
