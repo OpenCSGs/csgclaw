@@ -1,75 +1,49 @@
 package driveworkspace
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
-	"strings"
-
-	"csgclaw/internal/auth"
 )
 
-const personalPrefix = "personal-"
+var (
+	ErrLoginRequired  = errors.New("drive_login_required")
+	ErrAccountChanged = errors.New("drive_account_changed")
+	ErrDriveDenied    = errors.New("drive_access_denied")
+)
 
-func IsPersonalDrive(id string) bool { return strings.HasPrefix(id, personalPrefix) }
+type PersonalDrive struct {
+	ID    string `json:"id"`
+	User  string `json:"user_id"`
+	Point string `json:"mount_point"`
+}
 
 func PersonalMountParent() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(home, "CSGClawDrive"), nil
+	return filepath.Join(home, "CSGDrive"), nil
 }
 
-// Personal mounts are stable across sessions and isolated by account and IAM endpoint.
-func personalDescriptor(session auth.Record) (SavedResource, error) {
-	address, err := DefaultAddress()
-	if err != nil {
-		return SavedResource{}, err
-	}
+func (s driveSession) personalDrive() (PersonalDrive, error) {
 	parent, err := PersonalMountParent()
 	if err != nil {
-		return SavedResource{}, err
+		return PersonalDrive{}, err
 	}
-	acct := session.Account
-	identity, _ := json.Marshal([]string{acct.BaseURL, acct.UserUUID, acct.UserID, address})
+	identity, _ := json.Marshal([]string{s.BaseURL, s.UserUUID, s.UserID, s.IAM})
 	sum := sha256.Sum256(identity)
 	key := hex.EncodeToString(sum[:])
-	return SavedResource{ID: personalPrefix + key, Resource: Resource{
-		Site:        acct.BaseURL,
-		AccountUUID: acct.UserUUID,
-		Connection:  Connection{Address: address, User: acct.UserID, Workspace: acct.UserID},
-		Point:       filepath.Join(parent, key[:24]),
-	}}, nil
+	return PersonalDrive{ID: "personal-" + key, User: s.UserID, Point: filepath.Join(parent, key[:24])}, nil
 }
 
-func PersonalTaskDrive() (SavedResource, error) {
+func PersonalTaskDrive() (PersonalDrive, error) {
 	session, err := currentSession()
 	if err != nil {
-		return SavedResource{}, err
+		return PersonalDrive{}, err
 	}
-	return personalDescriptor(session)
-}
-
-func ResolvePersonalTaskDrive(ctx context.Context, id string) (SavedResource, error) {
-	session, err := currentSession()
-	if err != nil {
-		return SavedResource{}, err
-	}
-	drive, err := personalDescriptor(session)
-	if err != nil {
-		return SavedResource{}, err
-	}
-	if drive.ID != id {
-		return SavedResource{}, ErrAccountChanged
-	}
-	a, err := loadIAM(ctx, drive.Address, drive.User, session)
-	if err != nil {
-		return SavedResource{}, err
-	}
-	drive.Bucket = a.Bucket
-	return drive, nil
+	return session.personalDrive()
 }

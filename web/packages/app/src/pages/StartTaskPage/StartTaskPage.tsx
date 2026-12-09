@@ -193,14 +193,17 @@ function StartTaskForm({
   const { openSettings } = useWorkspaceDialogs();
   const personalDrive = usePersonalDrive(controller.sidebarProps?.authStatus);
   const [draftConfiguration, setConfiguration] = useState<TaskConfiguration>(initialConfiguration || {});
-  // Saved mount IDs in older drafts can point at a different bucket.
+  // A draft opened after switching accounts can reference the previous account.
   const configuration = useMemo(() => {
     if (!draftConfiguration.drive_id || draftConfiguration.drive_id === personalDrive.data?.id)
       return draftConfiguration;
     return { ...draftConfiguration, drive_id: personalDrive.data?.id, workspace_dir: personalDrive.data?.mount_point };
   }, [draftConfiguration, personalDrive.data]);
   const resolvingDrive = Boolean(
-    draftConfiguration.drive_id && controller.sidebarProps?.authStatus?.authenticated && !personalDrive.data,
+    draftConfiguration.drive_id &&
+    controller.sidebarProps?.authStatus?.authenticated &&
+    !personalDrive.data &&
+    !personalDrive.unavailable,
   );
   const [{ target: targetOverride, revision }, setTarget] = useState({ target: initialTarget, revision: 0 });
   const target = targetOverride || location.state?.draftSelection?.target || "";

@@ -2,113 +2,40 @@ package agents
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
-	"time"
 
 	"csgclaw/internal/driveworkspace"
-	"csgclaw/internal/localstore"
 	"csgclaw/internal/taskconfig"
 )
 
-func (s *Controller) migrateProfileDrives() error {
-	if !localstore.IsRootStatePath(s.state) {
-		return nil
-	}
-	changed := false
-	for id, a := range s.agents {
-		if a.RuntimeOptions[driveworkspace.Option] == nil {
-			continue
+func (s *WorkspaceService) TaskDriveRoot(ctx context.Context, cfg taskconfig.Config) (string, error) {
+	if cfg.DriveID == "" {
+		if cfg.WorkspaceDir == "" {
+			return "", nil
 		}
-		r, err := driveworkspace.ResourceFromOptions(a.RuntimeOptions)
-		if err != nil {
-			return err
-		}
-		if _, err = driveworkspace.SaveResource(s.state, "", r, true); err != nil {
-			return err
-		}
-		delete(a.RuntimeOptions, driveworkspace.Option)
-		delete(a.RuntimeOptions, "local_workspace_dir")
-		s.agents[id] = a
-		rt := s.runtimeRecords[a.RuntimeID]
-		rt.Options = a.RuntimeOptions
-		s.runtimeRecords[a.RuntimeID] = rt
-		changed = true
-	}
-	if changed {
-		return s.saveLocked()
-	}
-	return nil
-}
-
-func (s *WorkspaceService) TaskDriveRoot(ctx context.Context, cfg taskconfig.Config, newSelection bool) (string, error) {
-	if cfg.DriveID == "" && cfg.WorkspaceDir == "" {
-		return "", nil
-	}
-	items, err := driveworkspace.ReadResources(s.state)
-	if err != nil {
-		return "", err
-	}
-	var item driveworkspace.SavedResource
-	if cfg.DriveID == "" && newSelection {
-		// Draft workspace requests identify their directory by its absolute path.
-		if parent, err := driveworkspace.PersonalMountParent(); err == nil && insideDrive(parent, cfg.WorkspaceDir) {
-			personal, err := driveworkspace.PersonalTaskDrive()
-			if err != nil {
-				return "", err
-			}
-			if insideDrive(personal.Point, cfg.WorkspaceDir) {
-				cfg.DriveID = personal.ID
-			}
-		}
-	}
-	if driveworkspace.IsPersonalDrive(cfg.DriveID) {
-		item, err = driveworkspace.ResolvePersonalTaskDrive(ctx, cfg.DriveID)
+		parent, err := driveworkspace.PersonalMountParent()
 		if err != nil {
 			return "", err
 		}
-	} else if cfg.DriveID != "" {
-		var found bool
-		item, found = items[cfg.DriveID]
-		if !found || newSelection && item.Archived {
-			return "", errors.New("cloud drive not found")
-		}
-	} else {
-		// A draft file browser sends its local path before a room exists. Use the
-		// nearest configured mount. Legacy rooms store only the mount point.
-		for _, saved := range items {
-			if newSelection {
-				if saved.Archived || !insideDrive(saved.Point, cfg.WorkspaceDir) {
-					continue
-				}
-			} else if !saved.Legacy || saved.Point != cfg.WorkspaceDir {
-				continue
-			}
-			if item.ID != "" && saved.Point == item.Point {
-				return "", errors.New("multiple cloud drives use this directory")
-			}
-			if item.ID == "" || insideDrive(item.Point, saved.Point) {
-				item = saved
-			}
-		}
-		if item.ID == "" {
+		if !insideDrive(parent, cfg.WorkspaceDir) {
 			return cfg.WorkspaceDir, nil
 		}
 	}
-	if cfg.WorkspaceDir != "" && !insideDrive(item.Point, cfg.WorkspaceDir) {
+	drive, err := driveworkspace.PersonalTaskDrive()
+	if err != nil {
+		return "", err
+	}
+	if cfg.DriveID != "" && drive.ID != cfg.DriveID {
+		return "", driveworkspace.ErrAccountChanged
+	}
+	if cfg.WorkspaceDir != "" && !insideDrive(drive.Point, cfg.WorkspaceDir) {
 		return "", driveworkspace.ErrFilePath
 	}
-	if err := item.CheckAccount(); err != nil {
+	if err := s.driveMounts.Ensure(ctx, drive.ID); err != nil {
 		return "", err
 	}
-	if cfg.DriveID != "" || newSelection {
-		item.Workspace = item.User
-	}
-	if err = s.driveMounts.EnsureWithTimeout(ctx, "drive:"+item.ID, item.Options(), 45*time.Second); err != nil {
-		return "", err
-	}
-	return mountedTaskDirectory(item.Point, cfg.WorkspaceDir)
+	return mountedTaskDirectory(drive.Point, cfg.WorkspaceDir)
 }
 
 func insideDrive(point, dir string) bool {

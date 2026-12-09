@@ -64,7 +64,7 @@ chmod -R a+rX /opt/csgclaw/connector-packages
 独立升级 CSGClaw 后，需要镜像提供新的匹配包才能继续离线安装。
 该目录应由部署管理员提供，包含可信的可执行文件；复制流程拒绝符号链接和特殊文件。
 
-Drive uses ECS IAM at `http://39.96.215.211:82` and S3 at `http://39.96.215.211:81` by default. Set `CSGCLAW_DRIVE_IAM_URL` and `CSGCLAW_DRIVE_S3_URL` in the backend environment for another deployment. The built-in OpenCSG production and staging logins are supported. To bind Drive to a specific Hub login site, set `CSGCLAW_DRIVE_HUB_URL`.
+Drive endpoints are defined per login site in `internal/driveworkspace/endpoints.go`. Only STG provides Drive.
 
 ## Windows without make
 

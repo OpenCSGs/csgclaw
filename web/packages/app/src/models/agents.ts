@@ -1612,10 +1612,6 @@ export function applyTemplateToDraft(
   );
   const runtimeSelection = resolveRuntimeSelection({ runtime_kind: runtimeKind });
   const templateRuntimeOptions = normalizeRuntimeOptionsRecord(template.runtime_options);
-  if (templateRuntimeOptions.drive_workspace) {
-    delete templateRuntimeOptions.drive_workspace;
-    delete templateRuntimeOptions.local_workspace_dir;
-  }
   const templateModelID = String(template.model_config?.model_id ?? "").trim();
   const templateReasoningEffort = String(template.model_config?.reasoning_effort ?? "").trim();
   return {

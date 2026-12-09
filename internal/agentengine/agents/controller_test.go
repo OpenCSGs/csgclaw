@@ -19,10 +19,8 @@ import (
 	"csgclaw/internal/agentengine/contract"
 	"csgclaw/internal/apitypes"
 	"csgclaw/internal/assets"
-	"csgclaw/internal/auth"
 	"csgclaw/internal/channel/feishu"
 	"csgclaw/internal/config"
-	"csgclaw/internal/driveworkspace"
 	"csgclaw/internal/dshcli"
 	"csgclaw/internal/mcp"
 	"csgclaw/internal/mcpschema"
@@ -1809,54 +1807,6 @@ func TestUpdateRuntimeOptionsSyncsCodexWorkspaceAgentsFile(t *testing.T) {
 	}
 }
 
-func TestWorkerPreparesDriveMountParentBeforeSaving(t *testing.T) {
-	svc, err := NewController(testModelConfig(), config.ServerConfig{}, "", "", WithRuntime(fakeAgentRuntime{kind: RuntimeKindCodex}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	store, err := auth.DefaultStore()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Save(auth.Record{Tokens: auth.Tokens{AccessToken: "test-session"}, Account: auth.Account{UserID: "alice", BaseURL: auth.StageCSGHubBaseURL, UserUUID: "test-id"}}); err != nil {
-		t.Fatal(err)
-	}
-	dir := t.TempDir()
-	file := filepath.Join(dir, "file")
-	if err := os.WriteFile(file, []byte("keep"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	before := map[string]any{"local_workspace_dir": dir}
-	svc.agents["u-dev"] = Agent{ID: "u-dev", Name: "dev", Role: RoleWorker, RuntimeKind: RuntimeKindCodex, RuntimeOptions: before}
-	options := map[string]any{
-		"local_workspace_dir": filepath.Join(file, "mount"),
-		driveworkspace.Option: map[string]any{"user_id": "alice", "bucket": "alice", "prefix": ""},
-	}
-	_, err = svc.UpdateRecord(t.Context(), "u-dev", UpdateRequest{RuntimeOptions: &options})
-	if !errors.Is(err, driveworkspace.ErrMountParent) {
-		t.Fatalf("file as parent: %v", err)
-	}
-	if got := svc.agents["u-dev"].RuntimeOptions; !reflect.DeepEqual(got, before) {
-		t.Fatalf("workspace changed after failed validation: %v", got)
-	}
-
-	point := filepath.Join(dir, "new", "nested", "mount")
-	options["local_workspace_dir"] = point
-	updated, err := svc.UpdateRecord(t.Context(), "u-dev", UpdateRequest{RuntimeOptions: &options})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := updated.RuntimeOptions["local_workspace_dir"]; got != point {
-		t.Fatalf("saved workspace = %v, want %s", got, point)
-	}
-	if info, err := os.Stat(filepath.Dir(point)); err != nil || !info.IsDir() {
-		t.Fatalf("expected parent directories on save: %v", err)
-	}
-}
-
 func TestUpdateManagerRejectsRuntimeOptions(t *testing.T) {
 	svc, err := NewController(
 		testModelConfig(),
@@ -2537,14 +2487,15 @@ func TestUpdateRejectsMCPRuntimeOptions(t *testing.T) {
 	}
 }
 
-func TestValidateRuntimeOptionsWithoutMCPRejectsBothReservedKeys(t *testing.T) {
+func TestValidateWorkerRuntimeOptionsRejectsReservedKeys(t *testing.T) {
 	for name, runtimeOptions := range map[string]map[string]any{
-		"mcp":        {"mcp": map[string]any{}},
-		"mcpServers": {"mcpServers": map[string]any{}},
+		"drive_workspace": {"drive_workspace": map[string]any{}},
+		"mcp":             {"mcp": map[string]any{}},
+		"mcpServers":      {"mcpServers": map[string]any{}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if err := validateRuntimeOptionsWithoutMCP(runtimeOptions); err == nil {
-				t.Fatalf("validateRuntimeOptionsWithoutMCP(%#v) error = nil", runtimeOptions)
+			if err := validateWorkerRuntimeOptions(runtimeOptions); err == nil {
+				t.Fatalf("validateWorkerRuntimeOptions(%#v) error = nil", runtimeOptions)
 			}
 		})
 	}

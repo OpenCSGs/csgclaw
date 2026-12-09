@@ -2,7 +2,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { listDriveFiles, openDriveEntry, readDriveContent } from "@/api/driveFiles";
-import { getDriveDefaults, getPersonalDrive } from "@/api/driveWorkspace";
+import { getPersonalDrive } from "@/api/driveWorkspace";
 import { WorkspaceControllerProvider, type WorkspaceController } from "@/hooks/workspace";
 import { emptyAuthStatus } from "@/models/auth";
 import DrivePage from "@/pages/DrivePage/DrivePage";
@@ -12,11 +12,10 @@ import { createQueryWrapper } from "../helpers/queryClient";
 vi.mock("@/api/driveFiles");
 vi.mock("@/api/driveWorkspace");
 
-const drive = { id: "personal-alice", user_id: "alice", mount_point: "/mnt/alice" };
+const drive = { id: "personal-alice", user_id: "alice", mount_point: "/mnt/alice", can_open_locally: true };
 
 function renderDrive() {
   vi.mocked(getPersonalDrive).mockResolvedValue(drive);
-  vi.mocked(getDriveDefaults).mockResolvedValue({ address: "", can_open_locally: true });
   const t = createTranslator("en");
   const controller = {
     t,
@@ -75,4 +74,13 @@ test("offers download and reveal in the file manager as explicit actions on a dr
   await user.click(await screen.findByRole("menuitem", { name: "Open containing folder" }));
   expect(openDriveEntry).toHaveBeenCalledWith(drive.id, name);
   expect(readDriveContent).not.toHaveBeenCalled();
+});
+
+test("shows availability for an unsupported login environment without accessing files", async () => {
+  vi.mocked(getPersonalDrive).mockRejectedValueOnce({ code: "drive_service_unavailable" });
+  vi.mocked(listDriveFiles).mockClear();
+  renderDrive();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Drive is not available in this environment yet.");
+  expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+  expect(listDriveFiles).not.toHaveBeenCalled();
 });

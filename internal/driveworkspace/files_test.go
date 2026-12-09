@@ -22,22 +22,16 @@ func TestCloudFilesAgainstS3(t *testing.T) {
 		t.Fatal(err)
 	}
 	addr := serveTestS3(t, host)
-	iam := trustedTestIAM(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("user_id") != "alice" {
+	testDriveService(t, "http://"+addr, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" || r.URL.Query().Get("user_id") != "alice" {
 			t.Error("incorrect IAM account")
 		}
 		fmt.Fprint(w, `{"user_id":"alice","bucket":"alice","credentials":{"access_key_id":"test-key","secret_access_key":"test-secret"}}`)
 	}))
-	defer iam.Close()
-	t.Setenv("CSGCLAW_DRIVE_S3_URL", "http://"+addr)
 	ctx := t.Context()
 	personal, err := PersonalTaskDrive()
 	if err != nil {
 		t.Fatal(err)
-	}
-	resolved, err := ResolvePersonalTaskDrive(ctx, personal.ID)
-	if err != nil || resolved.Bucket != "alice" || resolved.Point != personal.Point {
-		t.Fatalf("personal mount: %v", err)
 	}
 	if _, err := OpenFiles(ctx, personal.ID+"other"); !errors.Is(err, ErrAccountChanged) {
 		t.Fatal(err)

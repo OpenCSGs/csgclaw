@@ -65,7 +65,7 @@ func (s *Controller) TaskRuntimeProfile(agentID, roomID string, cfg taskconfig.C
 	if err != nil {
 		return agentruntime.Profile{}, err
 	}
-	if _, err := s.Workspace().TaskDriveRoot(context.Background(), cfg, false); err != nil {
+	if _, err := s.Workspace().TaskDriveRoot(context.Background(), cfg); err != nil {
 		return agentruntime.Profile{}, err
 	}
 	resolved := s.runtimeProfileForAgentWithProfile(got, profile)

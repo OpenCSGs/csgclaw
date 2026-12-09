@@ -181,7 +181,7 @@ func (h *Handler) handleDriveFileOpen(w http.ResponseWriter, r *http.Request) {
 		}
 		req.Resource = personal.ID
 	}
-	root, err := h.workspace.TaskDriveRoot(r.Context(), taskconfig.Config{DriveID: req.Resource}, true)
+	root, err := h.workspace.TaskDriveRoot(r.Context(), taskconfig.Config{DriveID: req.Resource})
 	if err != nil {
 		driveFileError(w, err)
 		return

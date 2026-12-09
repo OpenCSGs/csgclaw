@@ -7,7 +7,6 @@ import (
 	"os"
 	"time"
 
-	"csgclaw/internal/driveworkspace"
 	agentruntime "csgclaw/internal/runtime"
 	"csgclaw/internal/sandbox"
 )
@@ -27,11 +26,7 @@ func (s *Controller) checkRuntimeConfiguration(ctx context.Context, id string) e
 			return err
 		}
 	}
-	if a, ok := s.agentSnapshot(id); ok && a.RuntimeOptions[driveworkspace.Option] != nil {
-		if err := s.driveMounts.Ensure(ctx, a.ID, a.RuntimeOptions); err != nil {
-			return err
-		}
-	}
+
 	return nil
 }
 

@@ -63,9 +63,11 @@ export function TaskCloudDrivePicker(props: PickerProps) {
               ) : signedIn && personal.error ? (
                 <p className={styles.folderMessage} role="alert">
                   {localizeAPIError(personal.error, t)}{" "}
-                  <Button size="sm" onClick={() => void personal.refetch()}>
-                    {t("driveRetry")}
-                  </Button>
+                  {!personal.unavailable && (
+                    <Button size="sm" onClick={() => void personal.refetch()}>
+                      {t("driveRetry")}
+                    </Button>
+                  )}
                 </p>
               ) : (
                 <>

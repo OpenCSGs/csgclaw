@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState, type FormEvent } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
 import {
   ArrowDown,
@@ -42,7 +42,7 @@ import {
 } from "@/components/ui";
 import { useWorkspaceControllerContext, useWorkspaceDialogs } from "@/hooks/workspace";
 import { usePersonalDrive, usePersonalDriveDirectory, personalDriveFilesKey } from "@/hooks/workspace/usePersonalDrive";
-import { type PersonalDrive, getDriveDefaults } from "@/api/driveWorkspace";
+import type { PersonalDrive } from "@/api/driveWorkspace";
 import {
   createDriveDirectory,
   openDriveEntry,
@@ -109,7 +109,7 @@ export default function DrivePage() {
         {personal.error ? (
           <p role="alert">
             {localizeAPIError(personal.error, t)}{" "}
-            <Button onClick={() => void personal.refetch()}>{t("driveRetry")}</Button>
+            {!personal.unavailable && <Button onClick={() => void personal.refetch()}>{t("driveRetry")}</Button>}
           </p>
         ) : (
           <p role="status">{t("driveLoading")}</p>
@@ -157,11 +157,6 @@ function DriveBrowser({
       }),
     [locale],
   );
-  const { data: defaults } = useQuery({
-    queryKey: ["drive-defaults", resource],
-    queryFn: ({ signal }) => getDriveDefaults(signal),
-    retry: false,
-  });
   const [menuEntry, setMenuEntry] = useState("");
   const queries = useQueryClient();
   const key = personalDriveFilesKey(drive);
@@ -580,7 +575,7 @@ function DriveBrowser({
                               <Download size={16} />
                               {t("driveDownloadEntry")}
                             </DropdownMenuItem>
-                            {defaults?.can_open_locally && (
+                            {drive.can_open_locally && (
                               <DropdownMenuSub>
                                 <DropdownMenuSubTrigger>
                                   <FolderOpen size={16} />

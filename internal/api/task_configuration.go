@@ -44,7 +44,7 @@ func (h *Handler) validateTaskConfiguration(ctx context.Context, room apitypes.R
 		if h.workspace == nil {
 			return nil, fmt.Errorf("workspace service is unavailable")
 		}
-		root, err := h.workspace.TaskDriveRoot(ctx, *configuration, room.Configuration == nil)
+		root, err := h.workspace.TaskDriveRoot(ctx, *configuration)
 		if err != nil {
 			return nil, err
 		}

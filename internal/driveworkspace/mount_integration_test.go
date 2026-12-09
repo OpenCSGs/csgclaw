@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,15 +23,13 @@ func TestWorkspaceMountReadWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	addr := serveTestS3(t, host)
-	iam := trustedTestIAM(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	testDriveService(t, "http://"+addr, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `{"user_id":"alice","bucket":"alice","credentials":{"access_key_id":"test-key","secret_access_key":"test-secret"}}`)
 	}))
-	defer iam.Close()
 
-	t.Setenv("CSGCLAW_DRIVE_S3_URL", "http://"+addr)
-	dirs, err := Browse(t.Context(), BrowseRequest{Address: iam.URL, Workspace: "alice", Directory: Directory{"alice", ""}})
-	if err != nil || len(dirs.Children) != 1 || dirs.Children[0] != "project" {
-		t.Fatalf("browse: %v %v", dirs, err)
+	drive, err := PersonalTaskDrive()
+	if err != nil {
+		t.Fatal(err)
 	}
 	m := new(Manager)
 	defer func() {
@@ -40,15 +37,11 @@ func TestWorkspaceMountReadWrite(t *testing.T) {
 			t.Error(err)
 		}
 	}()
-	point := filepath.Join(t.TempDir(), "missing", "nested", "workspace")
-	opts := map[string]any{"local_workspace_dir": point, Option: map[string]any{"user_id": "alice", "address": iam.URL, "bucket": "alice", "prefix": "project"}}
-	for _, id := range []string{"agent-a", "agent-b"} {
-		if err = m.Ensure(t.Context(), id, opts); err != nil {
+	point := filepath.Join(drive.Point, "project")
+	for range 2 {
+		if err = m.Ensure(t.Context(), drive.ID); err != nil {
 			t.Fatal(err)
 		}
-	}
-	if err = m.Release(t.Context(), "agent-a"); err != nil {
-		t.Fatal(err)
 	}
 	if err = os.WriteFile(filepath.Join(point, "from-agent"), []byte("worker"), 0600); err != nil {
 		t.Fatal(err)
@@ -59,7 +52,7 @@ func TestWorkspaceMountReadWrite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, err := loadIAM(t.Context(), iam.URL, "alice", session)
+	a, err := loadIAM(t.Context(), session)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,13 +67,13 @@ func TestWorkspaceMountReadWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitTestFile(t, filepath.Join(point, "from-drive"), "storage")
-	if err = m.Release(t.Context(), "agent-b"); err != nil {
+	if err = m.Release(t.Context(), drive.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = os.Stat(filepath.Join(point, "from-drive")); !os.IsNotExist(err) {
 		t.Fatalf("still mounted: %v", err)
 	}
-	if err = m.Ensure(t.Context(), "agent-b", opts); err != nil {
+	if err = m.Ensure(t.Context(), drive.ID); err != nil {
 		t.Fatal(err)
 	}
 	waitTestFile(t, filepath.Join(point, "from-agent"), "worker")

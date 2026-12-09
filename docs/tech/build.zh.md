@@ -40,7 +40,7 @@ make
 | `make test` | 运行 `go test ./...` |
 
 
-Drive 默认使用 ECS 的 IAM 地址 `http://39.96.215.211:82` 和 S3 地址 `http://39.96.215.211:81`。其他部署可以在后端设置 `CSGCLAW_DRIVE_IAM_URL` 和 `CSGCLAW_DRIVE_S3_URL`。默认支持 OpenCSG 正式和测试环境的登录账号。如需指定登录站点，可以设置 `CSGCLAW_DRIVE_HUB_URL`。
+Drive 的 IAM 和 S3 地址按登录站点配置在 `internal/driveworkspace/endpoints.go`。目前只有 STG 提供 Drive 服务。
 
 ## Windows 无 make 时
 

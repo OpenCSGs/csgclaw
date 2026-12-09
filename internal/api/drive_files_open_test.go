@@ -20,8 +20,8 @@ type openDriveWorkspace struct {
 	root string
 }
 
-func (ws openDriveWorkspace) TaskDriveRoot(_ context.Context, cfg taskconfig.Config, newSelection bool) (string, error) {
-	if cfg.DriveID != "saved-resource" || !newSelection {
+func (ws openDriveWorkspace) TaskDriveRoot(_ context.Context, cfg taskconfig.Config) (string, error) {
+	if cfg.DriveID != "saved-resource" {
 		return "", os.ErrPermission
 	}
 	return ws.root, nil

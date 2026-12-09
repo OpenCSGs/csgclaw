@@ -119,11 +119,9 @@ Use `csgclaw serve --browser` to open it automatically after startup.
 
 In the WebUI, follow the on-screen guidance to check your model settings and adjust the Manager and Workers for your needs. You do not need a large team on day one. Starting with one Manager and a few Workers with clear responsibilities makes the collaboration model easier to understand.
 
-Sign in to OpenCSG and open **Settings → Global resources → Cloud drive**. Choose **Add directory mount**, enter the Drive IAM address, and click **Connect drive**. CSGClaw uses your signed-in account ID to look up your buckets and shared directories. Choose a cloud directory and save. The local mount point defaults to `CSGDrive` in your home directory. If that path is in use, CSGClaw assigns the next available name, such as `CSGDrive-2`. Leave the directory empty to use the bucket root. When starting a conversation, open the working directory menu, choose **Cloud directories…**, open a folder on the personal drive named after your signed-in user ID, and click **Use this directory**. The conversation uses that folder as its working directory. Selected cloud folders appear under **Recently used**.
+Sign in to OpenCSG STG to use your personal cloud drive. **Settings → Global resources → Cloud drive** shows the local mount directory under `~/CSGDrive`. Each account has its own directory. Other environments display a service availability message. When starting a conversation, choose **Cloud directories…** from the working directory menu and select a folder.
 
 Open **Cloud drive** in the sidebar to browse the same personal drive. Top-level folders appear in the project list. Within a project you can create folders, upload files or directories, or select multiple files to download together. To download a single file, choose **Download** from its actions menu. On a local Mac or Windows PC, choose **Open locally → Open containing folder** to select the file in Finder or File Explorer.
-
-The optional cloud drive setting `use_server_modtime` defaults to `false`. Set it to `true` to use S3’s last modification time and reduce metadata requests when listing files.
 
 Packages include rclone. macOS uses the system NFS client, Linux requires FUSE 3, and Windows requires WinFsp. When mounting on Windows, CSGClaw checks for WinFsp. If prompted, confirm and complete the bundled installer. The pending mount continues when setup finishes. If setup requires a restart, restart Windows and open the drive again.
 

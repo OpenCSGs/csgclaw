@@ -13,8 +13,6 @@ import (
 	"sync"
 	"time"
 	"unicode"
-
-	"csgclaw/internal/config"
 )
 
 var (
@@ -25,7 +23,6 @@ var (
 )
 
 type Files struct {
-	root    Directory
 	account account
 	binary  string
 }
@@ -45,14 +42,8 @@ func OpenFiles(ctx context.Context, resourceID string) (*Files, error) {
 	if err != nil {
 		return nil, err
 	}
-	address, err := DefaultAddress()
-	if err != nil {
-		return nil, err
-	}
-	var root Directory
-	personal := resourceID == "" || IsPersonalDrive(resourceID)
-	if IsPersonalDrive(resourceID) {
-		drive, err := personalDescriptor(session)
+	if resourceID != "" {
+		drive, err := session.personalDrive()
 		if err != nil {
 			return nil, err
 		}
@@ -60,44 +51,19 @@ func OpenFiles(ctx context.Context, resourceID string) (*Files, error) {
 			return nil, ErrAccountChanged
 		}
 	}
-	if !personal {
-		store, err := config.DefaultStatePath()
-		if err != nil {
-			return nil, err
-		}
-		items, err := ReadResources(store)
-		if err != nil {
-			return nil, err
-		}
-		resource, ok := items[resourceID]
-		if !ok || resource.Archived || !resource.matches(session) {
-			return nil, ErrDriveDenied
-		}
-		address, root = resource.Address, resource.Directory
-	}
-	account, err := loadIAM(ctx, address, session.Account.UserID, session)
+	account, err := loadIAM(ctx, session)
 	if err != nil {
 		return nil, err
-	}
-	if personal {
-		root = Directory{Bucket: account.Bucket}
-	}
-	if !account.allows(root) {
-		return nil, ErrDriveDenied
 	}
 	binary, err := executable()
 	if err != nil {
 		return nil, err
 	}
-	return &Files{root: root, account: account, binary: binary}, nil
+	return &Files{account: account, binary: binary}, nil
 }
 
 func validFilePath(rel string) bool {
 	return rel != "." && fs.ValidPath(rel) && !strings.Contains(rel, "\\") && strings.IndexFunc(rel, unicode.IsControl) < 0
-}
-
-func (f *Files) remote(rel string) string {
-	return Directory{Bucket: f.root.Bucket, Prefix: path.Join(f.root.Prefix, rel)}.remote()
 }
 
 func (f *Files) command(ctx context.Context, args ...string) *exec.Cmd {
@@ -125,7 +91,7 @@ func (f *Files) list(ctx context.Context, rel string, recursive bool, flags ...s
 	if recursive {
 		args = append(args, "--recursive")
 	}
-	data, err := f.command(ctx, append(args, f.remote(rel))...).Output()
+	data, err := f.command(ctx, append(args, f.account.remote(rel))...).Output()
 	if err != nil {
 		return nil, remoteError(err)
 	}
@@ -165,7 +131,7 @@ func (f *Files) stat(ctx context.Context, rel string) (FileEntry, error) {
 	if !validFilePath(rel) {
 		return FileEntry{}, ErrFilePath
 	}
-	data, err := f.command(ctx, "lsjson", "--stat", "--retries", "1", f.remote(rel)).Output()
+	data, err := f.command(ctx, "lsjson", "--stat", "--retries", "1", f.account.remote(rel)).Output()
 	if err != nil {
 		return FileEntry{}, remoteError(err)
 	}
@@ -183,7 +149,7 @@ func (f *Files) create(ctx context.Context, rel string, action func() error) err
 	if !validFilePath(rel) {
 		return ErrFilePath
 	}
-	key := f.account.s3 + "/" + f.remote(rel)
+	key := f.account.s3 + "/" + f.account.remote(rel)
 	if _, busy := pendingCreates.LoadOrStore(key, struct{}{}); busy {
 		return ErrFileExists
 	}
@@ -205,7 +171,7 @@ func (f *Files) create(ctx context.Context, rel string, action func() error) err
 }
 
 func (f *Files) Mkdir(ctx context.Context, rel string) error {
-	return f.create(ctx, rel, func() error { return f.command(ctx, "mkdir", f.remote(rel)).Run() })
+	return f.create(ctx, rel, func() error { return f.command(ctx, "mkdir", f.account.remote(rel)).Run() })
 }
 
 // Folder uploads carry browser-relative paths. Create missing parent markers
@@ -227,7 +193,7 @@ func (f *Files) ensureDirectory(ctx context.Context, dir string) error {
 	if err = f.ensureDirectory(ctx, path.Dir(dir)); err != nil {
 		return err
 	}
-	return remoteError(f.command(ctx, "mkdir", f.remote(dir)).Run())
+	return remoteError(f.command(ctx, "mkdir", f.account.remote(dir)).Run())
 }
 
 func (f *Files) Upload(ctx context.Context, rel, localFile string) error {
@@ -238,7 +204,7 @@ func (f *Files) Upload(ctx context.Context, rel, localFile string) error {
 		return err
 	}
 	return f.create(ctx, rel, func() error {
-		return f.command(ctx, "copyto", "--immutable", "--no-traverse", localFile, f.remote(rel)).Run()
+		return f.command(ctx, "copyto", "--immutable", "--no-traverse", localFile, f.account.remote(rel)).Run()
 	})
 }
 
@@ -254,7 +220,7 @@ func (f *Files) Content(ctx context.Context, rel string, dst io.Writer) error {
 }
 
 func (f *Files) writeFile(ctx context.Context, rel string, dst io.Writer) error {
-	cmd := f.command(ctx, "cat", "--retries", "1", f.remote(rel))
+	cmd := f.command(ctx, "cat", "--retries", "1", f.account.remote(rel))
 	cmd.Stdout = dst
 	return remoteError(cmd.Run())
 }

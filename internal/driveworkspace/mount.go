@@ -23,22 +23,6 @@ import (
 
 var ErrMountParent = errors.New("cannot prepare the parent directory of the Drive mount point")
 
-// PrepareParent makes the local parent directories needed for a Drive workspace.
-// The mount point itself is prepared by the platform when the worker mounts Drive.
-func (m *Manager) PrepareParent(ctx context.Context, options map[string]any) error {
-	selection, err := Parse(options)
-	if err != nil || selection.User == "" {
-		return err
-	}
-	if _, err := selection.session(); err != nil {
-		return err
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	_, err = m.prepareMountParent(selection.Point)
-	return err
-}
-
 // Resolve the existing ancestor before checking for overlaps or creating directories.
 // Callers hold m.mu so a new mount cannot appear between the check and creation.
 func (m *Manager) prepareMountParent(point string) (string, error) {
@@ -73,7 +57,7 @@ func (m *Manager) prepareMountParent(point string) (string, error) {
 	if within(home, point) || within(point, home) {
 		return "", errors.New("choose a mount directory outside the CSGClaw data directory")
 	}
-	for _, mounted := range m.agents {
+	for _, mounted := range m.mounts {
 		if !mounted.exited() && !samePath(mounted.Point, point) && within(mounted.Point, point) {
 			return "", errors.New("choose a mount directory outside the current Drive mounts")
 		}
@@ -84,31 +68,27 @@ func (m *Manager) prepareMountParent(point string) (string, error) {
 	return point, nil
 }
 
-// A mount may be shared by several local agents. The last agent releases it.
+// Manager reuses the personal mount across tasks for the same account.
 type Manager struct {
 	mu     sync.Mutex
-	agents map[string]*mount
+	mounts map[string]*mount
 }
 
 type mount struct {
-	Selection
+	PersonalDrive
 	address, password string
 	done              chan struct{}
 }
 
-func (m *Manager) Ensure(ctx context.Context, id string, options map[string]any) error {
-	return m.EnsureWithTimeout(ctx, id, options, 0)
-}
-
-// EnsureWithTimeout excludes interactive driver installation from the mount timeout.
-func (m *Manager) EnsureWithTimeout(ctx context.Context, id string, options map[string]any, mountTimeout time.Duration) error {
-	selection, err := Parse(options)
-	if err != nil {
-		return err
-	}
-	if runtime.GOOS == "windows" && selection.User != "" {
-		if _, err := selection.session(); err != nil {
+// Ensure mounts the signed-in account's Drive at its assigned local directory.
+func (m *Manager) Ensure(ctx context.Context, driveID string) error {
+	if runtime.GOOS == "windows" {
+		drive, err := PersonalTaskDrive()
+		if err != nil {
 			return err
+		}
+		if drive.ID != driveID {
+			return ErrAccountChanged
 		}
 		if _, err := executable(); err != nil {
 			return err
@@ -117,74 +97,46 @@ func (m *Manager) EnsureWithTimeout(ctx context.Context, id string, options map[
 			return err
 		}
 	}
-	if mountTimeout > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, mountTimeout)
-		defer cancel()
-	}
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if selection.User == "" {
-		return m.release(ctx, id)
-	}
-	session, err := selection.session()
+	// Driver installation may have outlived the login that started the mount.
+	session, err := currentSession()
 	if err != nil {
 		return err
 	}
-
-	selection.identity = loginIdentity{session.Account.BaseURL, session.Account.UserUUID}
-	selection.Point, err = m.prepareMountParent(selection.Point)
+	drive, err := session.personalDrive()
 	if err != nil {
 		return err
 	}
-	var existing *mount
-	for owner, p := range m.agents {
-		if samePath(p.Point, selection.Point) && p.Directory == selection.Directory && p.Connection == selection.Connection && p.UseServerModTime == selection.UseServerModTime {
-			existing = p
-			continue
-		}
-		if owner != id && !p.exited() && (within(p.Point, selection.Point) || within(selection.Point, p.Point)) {
-			return errors.New("Drive mount directory is in use by another workspace")
-		}
+	if drive.ID != driveID {
+		return ErrAccountChanged
 	}
-	if existing != nil && !existing.exited() {
-		if err := existing.ready(ctx); errors.Is(err, errDetached) {
-			if err := existing.stop(ctx); err != nil {
-				return err
-			}
-		} else if err != nil || existing == m.agents[id] {
-			return err
-		}
-	}
-	a, err := loadIAM(ctx, selection.Address, selection.workspaceName(), session)
+	drive.Point, err = m.prepareMountParent(drive.Point)
 	if err != nil {
 		return err
 	}
-	if !a.allows(selection.Directory) {
-		return errors.New("drive_directory_denied")
-	}
-	if m.agents[id] != existing {
-		if err := m.release(ctx, id); err != nil {
+	if p := m.mounts[drive.ID]; p != nil && !p.exited() {
+		if err := p.ready(ctx); !errors.Is(err, errDetached) {
+			return err
+		}
+		if err := p.stop(ctx); err != nil {
 			return err
 		}
 	}
-	p := existing
-	if p == nil || p.exited() {
-		p, err = start(ctx, selection, a)
-		if err != nil {
-			return err
-		}
-		// All workers attached before an external unmount share the replacement.
-		for owner, old := range m.agents {
-			if old == existing {
-				m.agents[owner] = p
-			}
-		}
+	a, err := loadIAM(ctx, session)
+	if err != nil {
+		return err
 	}
-	if m.agents == nil {
-		m.agents = make(map[string]*mount)
+	p, err := start(ctx, drive, a)
+	if err != nil {
+		return err
 	}
-	m.agents[id] = p
+	if m.mounts == nil {
+		m.mounts = make(map[string]*mount)
+	}
+	m.mounts[drive.ID] = p
 	return nil
 }
 
@@ -202,46 +154,40 @@ func (m *Manager) Release(ctx context.Context, id string) error {
 	return m.release(ctx, id)
 }
 func (m *Manager) release(ctx context.Context, id string) error {
-	p := m.agents[id]
+	p := m.mounts[id]
 	if p == nil {
 		return nil
-	}
-	for owner, other := range m.agents {
-		if owner != id && other == p {
-			delete(m.agents, id)
-			return nil
-		}
 	}
 	if !p.exited() {
 		if err := p.stop(ctx); err != nil {
 			return err
 		}
 	}
-	delete(m.agents, id)
+	delete(m.mounts, id)
 	return nil
 }
 
-func (m *Manager) InactiveAccountOwners(ctx context.Context) []string {
+func (m *Manager) ReleaseInactiveAccounts(ctx context.Context) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if len(m.agents) == 0 {
+	if len(m.mounts) == 0 {
 		return nil
 	}
-	session, err := currentSession()
-	var ids []string
-	for id, p := range m.agents {
-		if err != nil || p.User != session.Account.UserID || p.identity != (loginIdentity{session.Account.BaseURL, session.Account.UserUUID}) {
-			ids = append(ids, id)
+	current, err := PersonalTaskDrive()
+	var releaseErr error
+	for id := range m.mounts {
+		if err != nil || id != current.ID {
+			releaseErr = errors.Join(releaseErr, m.release(ctx, id))
 		}
 	}
-	return ids
+	return releaseErr
 }
 
 func (m *Manager) Close() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var result error
-	for id := range m.agents {
+	for id := range m.mounts {
 		result = errors.Join(result, m.release(context.Background(), id))
 	}
 	return result
@@ -298,7 +244,7 @@ func preparePoint(point string) error {
 	return nil
 }
 
-func start(ctx context.Context, s Selection, a account) (*mount, error) {
+func start(ctx context.Context, s PersonalDrive, a account) (*mount, error) {
 	kind, opts, vfs, err := mountOptions(runtime.GOOS)
 	if err != nil {
 		return nil, err
@@ -314,16 +260,13 @@ func start(ctx context.Context, s Selection, a account) (*mount, error) {
 	if err != nil {
 		return nil, err
 	}
-	digest := sha256.Sum256([]byte(strings.Join([]string{s.Address, a.s3, s.User, s.remote(), s.Point}, "\x00")))
+	digest := sha256.Sum256([]byte(strings.Join([]string{s.ID, a.s3, a.Bucket, s.Point}, "\x00")))
 	cache = filepath.Join(cache, "csgclaw", "drive", fmt.Sprintf("%x", digest[:16]))
 	if within(s.Point, cache) || within(cache, s.Point) {
 		return nil, errors.New("mount directory overlaps the rclone cache")
 	}
-	p := &mount{Selection: s, password: rand.Text(), done: make(chan struct{})}
+	p := &mount{PersonalDrive: s, password: rand.Text(), done: make(chan struct{})}
 	args := []string{"rcd", "--rc-addr", "127.0.0.1:0", "--cache-dir", cache}
-	if s.UseServerModTime {
-		args = append(args, "--use-server-modtime")
-	}
 	cmd := exec.Command(exe, args...)
 	cmd.Env = append(a.environment(), "RCLONE_RC_USER=csgclaw", "RCLONE_RC_PASS="+p.password)
 	// Discover the port actually bound by the child. Never forward its diagnostics or credentials.
@@ -372,7 +315,7 @@ func start(ctx context.Context, s Selection, a account) (*mount, error) {
 		return nil, errors.New("rclone control service failed to start")
 	case p.address = <-address:
 	}
-	mountArgs := map[string]any{"mountType": kind, "mountPoint": s.Point, "fs": s.remote(), "mountOpt": opts, "vfsOpt": vfs}
+	mountArgs := map[string]any{"mountType": kind, "mountPoint": s.Point, "fs": a.remote(""), "mountOpt": opts, "vfsOpt": vfs}
 	if err = p.call(ctx, "mount/mount", mountArgs, nil); err != nil {
 		cleanup, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()

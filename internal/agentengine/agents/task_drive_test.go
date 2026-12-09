@@ -6,7 +6,9 @@ import (
 	"path/filepath"
 	"testing"
 
+	"csgclaw/internal/auth"
 	"csgclaw/internal/driveworkspace"
+	"csgclaw/internal/taskconfig"
 )
 
 func TestMountedTaskDirectory(t *testing.T) {
@@ -35,5 +37,44 @@ func TestMountedTaskDirectory(t *testing.T) {
 		if _, err := mountedTaskDirectory(root, filepath.Join(root, "outside")); err == nil {
 			t.Error("accepted external directory")
 		}
+	}
+}
+
+func TestTaskDriveChecksTheCurrentAccountBeforeMounting(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	store, err := auth.DefaultStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	login := func(site, user string) {
+		t.Helper()
+		if err := store.Save(auth.Record{Account: auth.Account{BaseURL: site, UserID: user}, Tokens: auth.Tokens{AccessToken: "test-token"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	login(auth.StageCSGHubBaseURL, "alice")
+	drive, err := driveworkspace.PersonalTaskDrive()
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := new(WorkspaceService)
+	login(auth.StageCSGHubBaseURL, "bob")
+	if _, err := service.TaskDriveRoot(t.Context(), taskconfig.Config{DriveID: drive.ID}); !errors.Is(err, driveworkspace.ErrAccountChanged) {
+		t.Fatal(err)
+	}
+	if _, err := service.TaskDriveRoot(t.Context(), taskconfig.Config{WorkspaceDir: drive.Point}); !errors.Is(err, driveworkspace.ErrFilePath) {
+		t.Fatal(err)
+	}
+	login(auth.DefaultCSGHubBaseURL, "alice")
+	for _, cfg := range []taskconfig.Config{{DriveID: drive.ID}, {WorkspaceDir: drive.Point}} {
+		if _, err := service.TaskDriveRoot(t.Context(), cfg); !errors.Is(err, driveworkspace.ErrServiceUnavailable) {
+			t.Fatal(err)
+		}
+	}
+	local := t.TempDir()
+	if got, err := service.TaskDriveRoot(t.Context(), taskconfig.Config{WorkspaceDir: local}); err != nil || got != local {
+		t.Fatal(got, err)
 	}
 }
