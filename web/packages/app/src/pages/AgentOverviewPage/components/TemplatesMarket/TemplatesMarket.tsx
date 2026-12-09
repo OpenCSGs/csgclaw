@@ -8,6 +8,7 @@ import { isCloudTemplate, templateAvatar, templateCategory, type TemplateCategor
 import { defaultAgentAvatar } from "@/shared/avatarOptions";
 import { Cloud, ExternalLink, Layers, LoaderCircle, Search, Sparkles } from "lucide-react";
 import { useMemo, type ComponentProps, type ReactNode, type Ref } from "react";
+import gridStyles from "../AgentDiscoveryGrid.module.css";
 import styles from "./TemplatesMarket.module.css";
 
 export type TemplatesMarketFilter = "all" | "official" | "third" | "mine" | "local";
@@ -285,7 +286,7 @@ export function TemplatesMarket({
           }
         />
       ) : loading && !templates.length ? (
-        <div className={styles.skeletonGrid} aria-busy="true" role="status">
+        <div className={gridStyles.grid} aria-busy="true" role="status">
           <span className="sr-only">{t("iaTemplatesLoading")}</span>
           {[0, 1, 2, 3, 4, 5].map((index) => (
             <span key={index} className={styles.skeletonCard} />
@@ -309,7 +310,7 @@ export function TemplatesMarket({
                     {items.length}
                   </StatusBadge>
                 </h2>
-                <div className={styles.grid}>
+                <div className={gridStyles.grid}>
                   {items.map((template) => (
                     <TemplateCard
                       key={template.id}

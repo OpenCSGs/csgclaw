@@ -72,15 +72,10 @@
   font-weight: var(--font-weight-semibold);
 }
 
-.grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
-  gap: var(--space-4);
-}
 .card {
   position: relative;
   isolation: isolate;
-  max-width: var(--space-96);
+  min-width: 0;
   display: flex;
   flex-direction: column;
   padding: var(--space-4);
@@ -234,9 +229,6 @@
 @media (max-width: 600px) {
   .page {
     padding: var(--space-4);
-  }
-  .card {
-    max-width: none;
   }
 }
 

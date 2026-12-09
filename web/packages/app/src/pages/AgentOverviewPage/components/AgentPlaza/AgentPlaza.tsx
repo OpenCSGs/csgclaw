@@ -29,6 +29,7 @@ import {
 import { filterCloudAgents, type CloudAgent } from "@/models/cloudAgents";
 import type { TranslateFn } from "@/models/conversations";
 import { AgentOverviewDrawer } from "../AgentOverviewDrawer";
+import gridStyles from "../AgentDiscoveryGrid.module.css";
 import styles from "./AgentPlaza.module.css";
 
 export function AgentPlazaLayout({ t, children }: { t: TranslateFn; children: ReactNode }) {
@@ -238,7 +239,7 @@ export function AgentPlaza({ agents, addedIDs, t, onAdd, onOpen, probeAvailabili
                     {section.agents.length}
                   </StatusBadge>
                 </h2>
-                <div className={styles.grid}>
+                <div className={gridStyles.grid}>
                   {section.agents.map((item) => {
                     const agent = availability.get(item.id) ?? item;
                     const added = addedIDs.includes(agent.id);

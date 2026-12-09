@@ -121,30 +121,21 @@
   color: var(--muted);
 }
 
-.grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
-  gap: var(--space-4);
-}
-
 .card {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  max-width: var(--space-96);
+  min-width: 0;
   padding: var(--space-4);
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
   background: var(--panel);
-  transition:
-    border-color 120ms ease,
-    transform 120ms ease;
+  transition: border-color 120ms ease;
 }
 
 .card:hover,
 .card:focus-within {
   border-color: var(--button-brand-hover-border);
-  transform: translateY(-1px);
 }
 
 .cardMain {
@@ -239,12 +230,6 @@
   }
 }
 
-.skeletonGrid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
-  gap: var(--space-4);
-}
-
 .skeletonCard {
   height: var(--space-32);
   border: 1px solid var(--line);
@@ -283,10 +268,6 @@
   .page {
     padding: var(--space-4);
   }
-
-  .card {
-    max-width: none;
-  }
 }
 
 .cardMain:focus-visible {
@@ -299,10 +280,6 @@
   .card,
   .cardFooter {
     transition: none;
-  }
-  .card:hover,
-  .card:focus-within {
-    transform: none;
   }
   .refreshing svg,
   .skeletonCard {
