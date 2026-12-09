@@ -8,54 +8,38 @@ import (
 
 // Probe using the same method and browser headers as the generation requests.
 func (h *Handler) getDescriptionAccess(w http.ResponseWriter, r *http.Request) {
-	interpret := r.URL.Query().Get("operation") == "interpret"
-	if interpret {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-	}
+	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, struct {
 		Allowed bool `json:"allowed"`
-	}{Allowed: h.descriptionRequestAllowed(r, interpret)})
+	}{Allowed: h.descriptionRequestAllowed(r)})
 }
 
-func (h *Handler) descriptionAccessPreflight(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Query().Get("operation") != "interpret" {
-		w.Header().Set("Allow", http.MethodPost)
-		w.WriteHeader(http.StatusMethodNotAllowed)
-		return
-	}
-	interpretationPreflight(w, r)
-}
-
-func interpretationPreflight(w http.ResponseWriter, _ *http.Request) {
+func descriptionPreflight(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Access-Control-Allow-Methods", http.MethodPost)
 	w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (h *Handler) authorizeDescriptionRequest(allowRemoteBrowser bool) func(http.Handler) http.Handler {
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if allowRemoteBrowser {
-				w.Header().Set("Access-Control-Allow-Origin", "*")
-			}
-			if !h.descriptionRequestAllowed(r, allowRemoteBrowser) {
-				writeCodedAPIError(w, http.StatusUnauthorized, "unauthorized", "AI request requires an authorized browser or management credential")
-				return
-			}
-			mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-			if err != nil || mediaType != "application/json" {
-				writeCodedAPIError(w, http.StatusUnsupportedMediaType, "invalid_request", "JSON is required")
-				return
-			}
-			w.Header().Set("Cache-Control", "no-store")
-			next.ServeHTTP(w, r)
-		})
-	}
+func (h *Handler) authorizeDescriptionRequest(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		if !h.descriptionRequestAllowed(r) {
+			writeCodedAPIError(w, http.StatusUnauthorized, "unauthorized", "AI request requires an authorized browser or management credential")
+			return
+		}
+		mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		if err != nil || mediaType != "application/json" {
+			writeCodedAPIError(w, http.StatusUnsupportedMediaType, "invalid_request", "JSON is required")
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		next.ServeHTTP(w, r)
+	})
 }
 
-func (h *Handler) descriptionRequestAllowed(r *http.Request, allowRemoteBrowser bool) bool {
+func (h *Handler) descriptionRequestAllowed(r *http.Request) bool {
 	if appRequestAgentID(r) != "" || r.Header.Get("X-CSGClaw-Caller-Agent") != "" {
 		return false
 	}
@@ -67,18 +51,5 @@ func (h *Handler) descriptionRequestAllowed(r *http.Request, allowRemoteBrowser 
 		origin.Path != "" || origin.RawQuery != "" || origin.Fragment != "" {
 		return false
 	}
-	if allowRemoteBrowser {
-		return origin.Scheme == "http" || origin.Scheme == "https"
-	}
-	if !localWorkspaceClient(r) || origin.Host != r.Host {
-		return false
-	}
-	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" {
-		return false
-	}
-	scheme := "http"
-	if r.TLS != nil {
-		scheme = "https"
-	}
-	return origin.Scheme == scheme
+	return origin.Scheme == "http" || origin.Scheme == "https"
 }

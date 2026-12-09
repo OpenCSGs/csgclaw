@@ -38,7 +38,7 @@ it("shows an official template interpretation in its introduction card", async (
     />,
   );
   const card = within(screen.getByRole("region", { name: "templateIntroduction" }));
-  expect(useDescriptionAccess).toHaveBeenCalledWith(true, "interpret");
+  expect(useDescriptionAccess).toHaveBeenCalledWith(true);
   await user.click(card.getByRole("button", { name: "templateInterpret" }));
   expect(await card.findByRole("listitem")).toHaveTextContent("文档审阅");
   expect(card.getByText("原说明")).toBeVisible();

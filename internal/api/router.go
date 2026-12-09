@@ -23,7 +23,7 @@ func (h *Handler) registerCoreRoutes(router chi.Router) {
 	router.Route("/api/v1", func(r chi.Router) {
 		r.Get("/version", h.getVersion)
 		r.Post("/description-access", h.getDescriptionAccess)
-		r.Options("/description-access", h.descriptionAccessPreflight)
+		r.Options("/description-access", descriptionPreflight)
 		r.Get("/relay/favorites", h.handleCloudFavorites)
 		r.Put("/relay/favorites", h.handleCloudFavorites)
 		r.Get("/relay/agents", h.handleRelayCatalog)
@@ -47,6 +47,8 @@ func (h *Handler) registerCoreRoutes(router chi.Router) {
 		r.Route("/agents", func(r chi.Router) {
 			r.Get("/", h.listAgents)
 			r.Post("/", h.createAgent)
+			r.With(h.authorizeDescriptionRequest, h.guardArchivedAgent).Post("/{id}/description:generate", h.generateAgentDescription)
+			r.Options("/{id}/description:generate", descriptionPreflight)
 			r.Route("/{id}", func(r chi.Router) {
 				r.Use(h.guardArchivedAgent)
 				r.Handle("/mcp-file-bridge/{server}", http.HandlerFunc(h.handleMCPFileBridge))
@@ -65,7 +67,6 @@ func (h *Handler) registerCoreRoutes(router chi.Router) {
 				r.Handle("/mcp", http.HandlerFunc(h.handleAgentConnectorMCP))
 				r.Get("/", h.getAgent)
 				r.Patch("/", h.updateAgent)
-				r.With(h.authorizeDescriptionRequest(false)).Post("/description:generate", h.generateAgentDescription)
 				r.Delete("/", h.deleteAgent)
 				r.Post("/archive", h.handleArchiveAgent)
 				r.Post("/restore", h.handleRestoreAgent)
@@ -168,8 +169,8 @@ func (h *Handler) registerCoreRoutes(router chi.Router) {
 			r.Get("/", h.listHubTemplates)
 			r.Post("/", h.createHubTemplate)
 			r.Get("/{id}", h.getHubTemplateByID)
-			r.With(h.authorizeDescriptionRequest(true)).Post("/{id}/description:interpret", h.interpretHubTemplate)
-			r.Options("/{id}/description:interpret", interpretationPreflight)
+			r.With(h.authorizeDescriptionRequest).Post("/{id}/description:interpret", h.interpretHubTemplate)
+			r.Options("/{id}/description:interpret", descriptionPreflight)
 			r.Delete("/{id}", h.deleteHubTemplateByID)
 			r.Get("/{id}/versions", h.handleHubVersions)
 			r.Get("/{id}/versions/{revision}", h.handleHubVersions)

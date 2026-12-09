@@ -130,11 +130,6 @@ func TestInterpretHubTemplateUsesManagerOnlyForOfficialTemplates(t *testing.T) {
 			t.Fatalf("preflight %s: status = %d, headers = %v", path, rec.Code, rec.Header())
 		}
 	}
-	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, httptest.NewRequest(http.MethodOptions, "/api/v1/description-access", nil))
-	if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Access-Control-Allow-Origin") != "" {
-		t.Fatalf("generation probe preflight: status = %d, headers = %v", rec.Code, rec.Header())
-	}
 	for _, tc := range []struct {
 		name, origin, site, token string
 		status                    int
