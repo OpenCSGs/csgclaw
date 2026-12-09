@@ -13,7 +13,7 @@ import {
 } from "@/hooks/workspace/usePersonalDrive";
 import { useWorkspaceDialogs } from "@/hooks/workspace";
 import { isAuthenticated, type AuthStatus } from "@/models/auth";
-import type { CloudTaskDirectory } from "@/shared/storage/taskDirectories";
+import { cloudTaskDirectory, relativeDriveFolder, type CloudTaskDirectory } from "@/shared/storage/taskDirectories";
 import { localizeAPIError } from "@/shared/i18n";
 import styles from "./TaskConfigurationToolbar.module.css";
 
@@ -97,16 +97,7 @@ export function TaskCloudDrivePicker(props: PickerProps) {
 
 function DriveFolders({ id, value, drive, onSelect, onClose, t }: PickerProps & { drive: PersonalDrive }) {
   const driveLabel = drive.user_id;
-  const mount = drive.mount_point;
-  const separator = !mount.startsWith("/") ? "\\" : "/";
-  const [path, setPath] = useState(() =>
-    id === drive.id && value.startsWith(mount + separator)
-      ? value
-          .slice(mount.length + 1)
-          .split(separator)
-          .join("/")
-      : "",
-  );
+  const [path, setPath] = useState(() => (id === drive.id && relativeDriveFolder(drive.mount_point, value)) || "");
   const [search, setSearch] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<unknown>();
@@ -132,7 +123,7 @@ function DriveFolders({ id, value, drive, onSelect, onClose, t }: PickerProps & 
     setSaving(true);
     setError(undefined);
     try {
-      await onSelect({ id: drive.id, path, directory: [mount, ...parts].join(separator) });
+      await onSelect(cloudTaskDirectory(drive, path));
       onClose();
     } catch (cause) {
       setError(cause);

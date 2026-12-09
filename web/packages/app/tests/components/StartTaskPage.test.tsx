@@ -37,7 +37,9 @@ vi.mock("@/api/driveFiles", () => ({
 }));
 vi.mock("@/api/driveWorkspace", async (load) => ({
   ...(await load<typeof import("@/api/driveWorkspace")>()),
-  getPersonalDrive: vi.fn().mockResolvedValue({ id: "personal-alice", user_id: "alice", mount_point: "/mnt/alice" }),
+  getPersonalDrive: vi
+    .fn()
+    .mockResolvedValue({ id: "personal-alice", user_id: "alice", mount_point: "/Users/alice/CSGDrive/account" }),
 }));
 vi.mock("@/api/relay", () => ({ fetchRelayCatalog: vi.fn().mockResolvedValue([]) }));
 vi.mock("@/api/im", () => ({ sendMessageRequest: vi.fn() }));
@@ -1413,7 +1415,7 @@ it.each(["/new?agent=u-worker", "/new?team=team-1"])(
       expect(create).toHaveBeenCalledWith(
         expect.objectContaining({
           configuration: expect.objectContaining({
-            workspace_dir: "/mnt/alice/Reports/Archive",
+            workspace_dir: "/Users/alice/CSGDrive/account/Reports/Archive",
             drive_id: "personal-alice",
           }),
         }),
@@ -1421,3 +1423,23 @@ it.each(["/new?agent=u-worker", "/new?team=team-1"])(
     );
   },
 );
+
+it("starts a task at the current mount when a saved workspace is outside it", async () => {
+  const { create } = setup("/new?agent=u-worker", "test-model", {
+    authenticated: true,
+    historyState: { configuration: { drive_id: "personal-alice", workspace_dir: "/outside/project" } },
+  });
+  const user = userEvent.setup();
+  await user.type(screen.getByRole("textbox", { name: "taskEntryPrompt" }), "Check files");
+  await user.click(screen.getByRole("button", { name: "taskEntryStart" }));
+  await waitFor(() =>
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        configuration: expect.objectContaining({
+          drive_id: "personal-alice",
+          workspace_dir: "/Users/alice/CSGDrive/account",
+        }),
+      }),
+    ),
+  );
+});

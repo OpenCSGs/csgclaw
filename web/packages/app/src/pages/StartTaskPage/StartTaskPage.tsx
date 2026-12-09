@@ -122,6 +122,7 @@ import {
 } from "@/models/conversationResources";
 import { TaskConfigurationToolbar } from "@/components/business/TaskConfigurationToolbar";
 import { useWorkspaceDialogs } from "@/hooks/workspace/useWorkspaceDialogs";
+import { relativeDriveFolder } from "@/shared/storage/taskDirectories";
 import { TASK_EXAMPLES_HIDDEN_STORAGE_KEY } from "@/shared/storage/keys";
 import "@/components/business/ConversationPane/ConversationPane.css";
 
@@ -193,11 +194,17 @@ function StartTaskForm({
   const { openSettings } = useWorkspaceDialogs();
   const personalDrive = usePersonalDrive(controller.sidebarProps?.authStatus);
   const [draftConfiguration, setConfiguration] = useState<TaskConfiguration>(initialConfiguration || {});
-  // A draft opened after switching accounts can reference the previous account.
   const configuration = useMemo(() => {
-    if (!draftConfiguration.drive_id || draftConfiguration.drive_id === personalDrive.data?.id)
+    if (!draftConfiguration.drive_id) return draftConfiguration;
+    const drive = personalDrive.data;
+    if (
+      drive &&
+      draftConfiguration.drive_id === drive.id &&
+      relativeDriveFolder(drive.mount_point, draftConfiguration.workspace_dir ?? "") !== undefined
+    ) {
       return draftConfiguration;
-    return { ...draftConfiguration, drive_id: personalDrive.data?.id, workspace_dir: personalDrive.data?.mount_point };
+    }
+    return { ...draftConfiguration, drive_id: drive?.id, workspace_dir: drive?.mount_point };
   }, [draftConfiguration, personalDrive.data]);
   const resolvingDrive = Boolean(
     draftConfiguration.drive_id &&

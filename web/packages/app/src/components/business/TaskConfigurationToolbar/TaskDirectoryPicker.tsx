@@ -71,17 +71,12 @@ export function TaskDirectoryPicker({
   onChoose: (path: string) => Promise<void>;
   t: TranslateFn;
 }) {
-  const account = cloudDrive?.account;
-  const historyKey = account?.authenticated
-    ? "csgclaw.taskEntry.cloudDirectories." + JSON.stringify([account.base_url, account.user_uuid, account.user_id])
-    : "";
-  const cloudHistory = historyKey
-    ? readCloudTaskDirectories(historyKey).filter((choice) => choice.id === cloudDrive?.personal.data?.id)
-    : [];
+  const drive = cloudDrive?.personal.data;
+  const cloudHistory = cloudDrive?.account?.authenticated && drive ? readCloudTaskDirectories(drive) : [];
   async function chooseCloud(choice: CloudTaskDirectory) {
-    if (!cloudDrive || !historyKey) return;
+    if (!cloudDrive?.account?.authenticated || drive?.id !== choice.id) return;
     await cloudDrive.onSelect(choice);
-    rememberCloudTaskDirectory(historyKey, choice);
+    rememberCloudTaskDirectory(choice);
     setOpen(false);
   }
   const trigger = useRef<HTMLButtonElement>(null);
