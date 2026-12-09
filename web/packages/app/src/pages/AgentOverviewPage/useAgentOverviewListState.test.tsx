@@ -64,3 +64,33 @@ it("updates ordinary input immediately and restores the search on history naviga
   expect(input).toHaveValue("");
   router.dispose();
 });
+
+it.each(["/agents", "/agents?tab=plaza"])(
+  "restores the search and ignores late IME events when going back from %s",
+  async (destination) => {
+    const { router, input, results } = renderSearch();
+    fireEvent.input(input, { target: { value: "agent" } });
+    await act(() => router.navigate(destination, { state: { agentOverviewList: { query: "cloud", filter: "all" } } }));
+    fireEvent.compositionStart(input);
+    fireEvent.input(input, { target: { value: "cloudzhong" }, isComposing: true });
+    expect(input).toHaveValue("cloudzhong");
+
+    await act(() => router.navigate(-1));
+    const restoredKey = router.state.location.key;
+    expect(input).toHaveValue("agent");
+    expect(results).toHaveTextContent("agent");
+    fireEvent.input(input, { target: { value: "cloud中" }, inputType: "insertCompositionText", isComposing: true });
+    fireEvent.compositionEnd(input, { data: "中" });
+    expect(input).toHaveValue("agent");
+    expect(router.state.location.key).toBe(restoredKey);
+    expect(router.state.location.state.agentOverviewList.query).toBe("agent");
+
+    await act(() => router.navigate(1));
+    expect(input).toHaveValue("cloud");
+    fireEvent.compositionStart(input);
+    fireEvent.input(input, { target: { value: "cloud中" }, isComposing: true });
+    fireEvent.compositionEnd(input, { data: "中" });
+    expect(results).toHaveTextContent("cloud中");
+    router.dispose();
+  },
+);

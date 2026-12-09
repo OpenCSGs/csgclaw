@@ -138,7 +138,8 @@ export function AgentOverviewPage() {
   useEffect(() => {
     if (!listOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !composing.current && !isComposerKeyboardEventComposing(event)) {
+      const activeComposition = composing.current && !composing.current.cancelled;
+      if (event.key === "Escape" && !activeComposition && !isComposerKeyboardEventComposing(event)) {
         setListOpen(false);
         listToggleRef.current?.focus();
       }

@@ -1,4 +1,12 @@
-import { useEffect, useRef, useState, type ChangeEvent, type CompositionEvent, type SetStateAction } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type CompositionEvent,
+  type SetStateAction,
+} from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { paneFromLocation } from "@/models/routing";
 
@@ -8,9 +16,17 @@ export function useAgentOverviewListState(onSearch: (query: string) => void) {
   const location = useLocation();
   const navigate = useNavigate();
   const [pending, setPending] = useState<{ location: typeof location; list: ListState }>();
-  const [composition, setComposition] = useState<{ route: string; value: string }>();
-  const composing = useRef(false);
-  const route = location.pathname + location.search;
+  const [composition, setComposition] = useState<{ location: typeof location; value: string }>();
+  const composing = useRef<{ cancelled: boolean } | undefined>(undefined);
+  if (composition && composition.location !== location) {
+    setComposition(undefined);
+  }
+  useLayoutEffect(() => {
+    return () => {
+      // IME events can finish after navigation because the input stays mounted.
+      if (composing.current) composing.current.cancelled = true;
+    };
+  }, [location]);
   const params = new URLSearchParams(location.search);
   const tab = params.get("tab");
   const context =
@@ -83,19 +99,20 @@ export function useAgentOverviewListState(onSearch: (query: string) => void) {
     setListState,
     composing,
     searchInput: {
-      value: composition?.route === route ? composition.value : current.query,
+      value: composition?.location === location ? composition.value : current.query,
       onCompositionStart: () => {
-        composing.current = true;
+        composing.current = { cancelled: false };
       },
       onCompositionEnd: (event: CompositionEvent<HTMLInputElement>) => {
-        composing.current = false;
+        const active = composing.current;
+        composing.current = undefined;
         setComposition(undefined);
-        commitSearch(event.currentTarget.value);
+        if (active && !active.cancelled) commitSearch(event.currentTarget.value);
       },
       onChange: (event: ChangeEvent<HTMLInputElement>) => {
         const value = event.currentTarget.value;
         if (composing.current) {
-          setComposition({ route, value });
+          if (!composing.current.cancelled) setComposition({ location, value });
         } else {
           commitSearch(value);
         }
