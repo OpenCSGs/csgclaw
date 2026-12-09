@@ -4,6 +4,7 @@ import (
 	"context"
 	"csgclaw/internal/agentengine"
 	agent "csgclaw/internal/agentengine/agents"
+	"csgclaw/internal/auth"
 	"csgclaw/internal/config"
 	agentruntime "csgclaw/internal/runtime"
 	"encoding/json"
@@ -93,6 +94,83 @@ models = ["gpt-test"]
 	}
 	if !got.Providers[4].APIKeySet {
 		t.Fatalf("custom provider api_key_set = false, want true")
+	}
+}
+
+func TestDesktopModelProviderCatalogRefreshesOpenCSG(t *testing.T) {
+	for _, tc := range []struct {
+		name, distribution string
+		upstreamStatus     int
+		wantCalls          int32
+		wantTiers          bool
+	}{
+		{"refreshes old desktop catalog", "electron", http.StatusOK, 1, true},
+		{"preserves old catalog when gateway fails", "electron", http.StatusServiceUnavailable, 1, false},
+		{"leaves non-desktop discovery to startup", "", http.StatusOK, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+			var calls atomic.Int32
+			gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/v1/models" {
+					http.NotFound(w, r)
+					return
+				}
+				calls.Add(1)
+				w.WriteHeader(tc.upstreamStatus)
+				if tc.upstreamStatus == http.StatusOK {
+					_, _ = w.Write([]byte(`{"data":[{"id":"auto","metadata":{"auto_routing":{"default_profile":"balanced","profiles":[{"id":"economy"},{"id":"balanced"},{"id":"quality"}]}}}]}`))
+				}
+			}))
+			defer gateway.Close()
+			store, err := auth.DefaultStore()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := store.SaveCSGHubProviderCredentials(auth.CSGHubProviderCredentials{
+				AIGatewayBaseURL: gateway.URL + "/v1", AIGatewayBuiltinAPIKey: "gk_catalog_fixture",
+			}); err != nil {
+				t.Fatal(err)
+			}
+			configPath := filepath.Join(t.TempDir(), "config.toml")
+			cfg := config.Config{
+				Models: config.LLMConfig{Providers: map[string]config.ProviderConfig{
+					agent.ModelProviderIDOpenCSG: {Models: []string{"auto"}, Status: agent.ModelProviderStatusConnected},
+				}},
+			}
+			if err := cfg.Save(configPath); err != nil {
+				t.Fatal(err)
+			}
+			handler := newModelProviderTestHandler(t, configPath, nil)
+			handler.SetRuntimeDistribution(tc.distribution)
+			for i := 0; i < 2; i++ {
+				rec := httptest.NewRecorder()
+				handler.Routes().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/model-providers", nil))
+				if rec.Code != http.StatusOK {
+					t.Fatalf("GET catalog status = %d, want 200; body=%s", rec.Code, rec.Body.String())
+				}
+				for _, id := range []string{"auto:economy", "auto:balanced", "auto:quality"} {
+					if got := strings.Contains(rec.Body.String(), `"`+id+`"`); got != tc.wantTiers {
+						t.Fatalf("catalog includes %s = %t, want %t", id, got, tc.wantTiers)
+					}
+				}
+			}
+			if got := calls.Load(); got != tc.wantCalls {
+				t.Fatalf("gateway requests = %d, want %d", got, tc.wantCalls)
+			}
+			saved, err := config.Load(configPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			provider := saved.Models.Providers[agent.ModelProviderIDOpenCSG]
+			wantCount := 1
+			if tc.wantTiers {
+				wantCount = 4
+			}
+			if provider.Status != agent.ModelProviderStatusConnected || len(provider.Models) != wantCount {
+				t.Fatalf("saved OpenCSG catalog = %v (%s), want %d models and connected status", provider.Models, provider.Status, wantCount)
+			}
+		})
 	}
 }
 
