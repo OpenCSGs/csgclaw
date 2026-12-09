@@ -75,6 +75,7 @@ export function hubTemplateErrorCode(error: unknown): string {
 }
 
 export type HubTemplate = AgentTemplateLike & {
+  tags?: string[] | null;
   recommended?: boolean;
   uid?: string;
   source_agent_id?: string;

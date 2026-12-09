@@ -2,13 +2,15 @@ import { CloudRuntimeProfile, cloudRuntimeProfileSections, type CloudProfileSect
 import { RecommendationBadge } from "@/components/business/RecommendationBadge";
 import { EntityAvatar, EntityPane } from "@/components/business/EntityDetail";
 import { AgentProfileHeader } from "@/components/business/AgentDetails";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { fetchCloudAgentTemplate, fetchCloudProfile, fetchRelayCatalog } from "@/api/relay";
 import { Check, Cloud, MoreHorizontal, Plus, Search, Sparkles } from "lucide-react";
 import { AgentAvatarContent } from "@/components/business/AgentAvatar";
 import {
+  SegmentedControl,
   StatusBadge,
+  StatusDot,
   Button,
   DialogBody,
   DialogCloseButton,
@@ -52,6 +54,11 @@ type Props = {
   t: TranslateFn;
   onAdd: (id: string) => void;
   onOpen: (id: string) => void;
+  renderTemplate?: (
+    agent: CloudAgent,
+    repoPath: string,
+    renderProfileIntro: (showModel: boolean) => ReactNode,
+  ) => ReactNode;
 };
 const plazaBatchSize = 12;
 
@@ -98,12 +105,23 @@ function AgentCardDescription({ description, name, t }: { description: string; n
   );
 }
 
-export function AgentPlaza({ agents, addedIDs, t, onAdd, onOpen, probeAvailability, loginKey }: Props) {
+type PlazaScope = "all" | "public" | "mine";
+
+export function AgentPlaza({ agents, addedIDs, t, onAdd, onOpen, probeAvailability, loginKey, renderTemplate }: Props) {
   const [query, setQuery] = useState("");
-  const [scope, setScope] = useState<"public" | "mine">("public");
-  const scopedAgents = agents.filter((agent) =>
-    scope === "mine" ? agent.ownedByCurrentUser : agent.visibility === "public",
-  );
+  const [scope, setScope] = useState<PlazaScope>("all");
+  const [previewID, setPreviewID] = useState("");
+  const previewTrigger = useRef<HTMLButtonElement>(null);
+  const counts: Record<PlazaScope, number> = {
+    all: agents.length,
+    public: agents.filter((agent) => !agent.ownedByCurrentUser).length,
+    mine: agents.filter((agent) => agent.ownedByCurrentUser).length,
+  };
+  const scopedAgents = agents.filter((agent) => {
+    if (scope === "mine") return agent.ownedByCurrentUser;
+    if (scope === "public") return !agent.ownedByCurrentUser;
+    return true;
+  });
   const matches = filterCloudAgents(scopedAgents, query);
   const [limit, setLimit] = useState(plazaBatchSize);
   const shown = probeAvailability ? matches.slice(0, limit) : matches;
@@ -139,13 +157,33 @@ export function AgentPlaza({ agents, addedIDs, t, onAdd, onOpen, probeAvailabili
     observer.observe(element);
     return () => observer.disconnect();
   }, [hasMore, limit, scope, query]);
+  const sections = useMemo(() => {
+    if (scope === "mine") return [{ key: "mine" as const, titleKey: "agentPlazaOwned", agents: shown }];
+    if (scope === "public") return [{ key: "public" as const, titleKey: "agentPlazaOthers", agents: shown }];
+    return [
+      {
+        key: "public" as const,
+        titleKey: "agentPlazaOthers",
+        agents: shown.filter((agent) => !agent.ownedByCurrentUser),
+      },
+      {
+        key: "mine" as const,
+        titleKey: "agentPlazaOwned",
+        agents: shown.filter((agent) => agent.ownedByCurrentUser),
+      },
+    ];
+  }, [scope, shown]);
+
+  const preview = previewID && (availability.get(previewID) ?? agents.find((agent) => agent.id === previewID));
+
   return (
     <AgentPlazaLayout t={t}>
       <div className={styles.toolbar}>
         <label className={styles.search}>
-          <Search size={16} aria-hidden="true" />
+          <Search size={15} aria-hidden="true" />
           <TextInput
             variant="plain"
+            size="sm"
             aria-label={t("agentPlazaSearch")}
             placeholder={t("agentPlazaSearch")}
             value={query}
@@ -155,72 +193,117 @@ export function AgentPlaza({ agents, addedIDs, t, onAdd, onOpen, probeAvailabili
             }}
           />
         </label>
-        <span>{t("agentPlazaCount", { shown: shown.length, total: scopedAgents.length })}</span>
-        <nav className={styles.filters} aria-label={t("agentPlazaScope")}>
-          {(["public", "mine"] as const).map((value) => (
-            <Button
-              key={value}
-              size="sm"
-              variant={scope === value ? "primary" : "secondaryGray"}
-              aria-pressed={scope === value}
-              onClick={() => {
-                setScope(value);
-                setLimit(plazaBatchSize);
-              }}
-            >
-              {t(value === "public" ? "agentPlazaPublic" : "taskEntryOverview_personal")}
-            </Button>
-          ))}
-        </nav>
+        <SegmentedControl
+          className={styles.filters}
+          label={t("agentPlazaScope")}
+          size="sm"
+          value={scope}
+          onChange={(value) => {
+            setScope(value);
+            setLimit(plazaBatchSize);
+          }}
+          options={(
+            [
+              ["all", "taskEntryOverview_all"],
+              ["public", "agentPlazaOthers"],
+              ["mine", "agentPlazaOwned"],
+            ] as const
+          ).map(([value, key]) => ({
+            value,
+            label: (
+              <>
+                {t(key)} <small>{counts[value]}</small>
+              </>
+            ),
+          }))}
+        />
       </div>
-      <div className={styles.grid}>
-        {shown.map((item) => {
-          const agent = availability.get(item.id) ?? item;
-          return (
-            <article className={styles.card} key={agent.id}>
-              <header>
-                <span className={styles.avatar}>
-                  <AgentAvatarContent avatar={agent.avatar} fallback={agent.name.slice(0, 1)} />
-                </span>
-                <div className={styles.identity}>
-                  <h2>
-                    {agent.name}
-                    {agent.recommended ? <RecommendationBadge label={t("resourceRecommended")} /> : null}
-                  </h2>
+      {shown.length ? (
+        <div className={styles.sections}>
+          {sections.map((section) =>
+            section.agents.length ? (
+              <section key={section.key} className={styles.section} aria-label={t(section.titleKey)}>
+                <h2>
+                  {t(section.titleKey)}
+                  <StatusBadge kind="tag" className={styles.badge}>
+                    {section.agents.length}
+                  </StatusBadge>
+                </h2>
+                <div className={styles.grid}>
+                  {section.agents.map((item) => {
+                    const agent = availability.get(item.id) ?? item;
+                    const added = addedIDs.includes(agent.id);
+                    return (
+                      <article className={styles.card} key={agent.id}>
+                        <header>
+                          <span className={styles.avatar}>
+                            <AgentAvatarContent avatar={agent.avatar} fallback={agent.name.slice(0, 1)} />
+                          </span>
+                          <div className={styles.identity}>
+                            <h2>
+                              {agent.name}
+                              {agent.recommended ? <RecommendationBadge label={t("resourceRecommended")} /> : null}
+                            </h2>
+                          </div>
+                          <StatusBadge
+                            tone={agent.status === "online" ? "positive" : "neutral"}
+                            className={styles.badge}
+                          >
+                            {t(agent.status === "online" ? "agentPlazaOnline" : "agentPlazaOffline")}
+                          </StatusBadge>
+                        </header>
+                        <div className={styles.tags}>
+                          <StatusBadge kind="tag" tone="primary" className={styles.badge}>
+                            <Cloud size={12} aria-hidden="true" />
+                            {t("agentPlazaCloud")}
+                          </StatusBadge>
+                          <StatusBadge kind="tag" className={styles.badge}>
+                            {t(
+                              agent.visibility === "public"
+                                ? "agentPlazaVisibilityPublic"
+                                : "agentPlazaVisibilityPrivate",
+                            )}
+                          </StatusBadge>
+                          {added ? (
+                            <StatusBadge kind="tag" tone="positive" className={styles.badge}>
+                              <Check size={12} aria-hidden="true" />
+                              {t("agentPlazaAdded")}
+                            </StatusBadge>
+                          ) : null}
+                        </div>
+                        <AgentCardDescription description={agent.description} name={agent.name} t={t} />
+                        <AgentPlazaMetadata agent={agent} t={t} />
+                        <footer>
+                          {!added ? (
+                            <Button
+                              variant="secondaryGray"
+                              size="sm"
+                              onClick={(event) => {
+                                previewTrigger.current = event.currentTarget;
+                                setPreviewID(agent.id);
+                              }}
+                            >
+                              {t("agentPlazaPreview")}
+                            </Button>
+                          ) : null}
+                          <Button
+                            variant={added ? "secondaryGray" : "primary"}
+                            size="sm"
+                            onClick={() => (added ? onOpen(agent.id) : onAdd(agent.id))}
+                          >
+                            {added ? <Check size={14} aria-hidden="true" /> : <Plus size={14} aria-hidden="true" />}
+                            {t(added ? "agentPlazaOpen" : "agentPlazaAdd")}
+                          </Button>
+                        </footer>
+                      </article>
+                    );
+                  })}
                 </div>
-                <span className={styles.status} data-online={agent.status === "online"}>
-                  {t(agent.status === "online" ? "agentPlazaOnline" : "agentPlazaOffline")}
-                </span>
-              </header>
-              <div className={styles.tags}>
-                <span>
-                  <Cloud size={12} />
-                  {t("agentPlazaCloud")}
-                </span>
-                <span>{t(agent.visibility === "public" ? "agentPlazaPublic" : "agentPlazaPrivate")}</span>
-                {addedIDs.includes(agent.id) ? (
-                  <span>
-                    <Check size={12} />
-                    {t("agentPlazaAdded")}
-                  </span>
-                ) : null}
-              </div>
-              <AgentCardDescription description={agent.description} name={agent.name} t={t} />
-              <AgentPlazaMetadata agent={agent} t={t} />
-              <footer>
-                <Button
-                  variant={addedIDs.includes(agent.id) ? "secondaryGray" : "primary"}
-                  size="sm"
-                  onClick={() => (addedIDs.includes(agent.id) ? onOpen(agent.id) : onAdd(agent.id))}
-                >
-                  {addedIDs.includes(agent.id) ? <Check size={14} /> : <Plus size={14} />}
-                  {t(addedIDs.includes(agent.id) ? "agentPlazaOpen" : "agentPlazaAdd")}
-                </Button>
-              </footer>
-            </article>
-          );
-        })}
-      </div>
+              </section>
+            ) : null,
+          )}
+        </div>
+      ) : null}
       {hasMore ? (
         <div ref={loadMoreRef}>
           <Button size="sm" variant="secondaryGray" onClick={() => setLimit((current) => current + plazaBatchSize)}>
@@ -238,7 +321,7 @@ export function AgentPlaza({ agents, addedIDs, t, onAdd, onOpen, probeAvailabili
                 variant="primary"
                 size="md"
                 onClick={() => {
-                  setScope("public");
+                  setScope("all");
                   setLimit(plazaBatchSize);
                   setQuery("");
                 }}
@@ -249,6 +332,39 @@ export function AgentPlaza({ agents, addedIDs, t, onAdd, onOpen, probeAvailabili
           }
         />
       ) : null}
+      <DialogRoot
+        open={Boolean(preview)}
+        onOpenChange={(open) => {
+          if (!open) setPreviewID("");
+        }}
+      >
+        <DialogContent
+          className={styles.preview}
+          aria-describedby={undefined}
+          scrollBody
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            previewTrigger.current?.focus();
+          }}
+        >
+          <DialogHeader>
+            <DialogTitle>{t("agentProfileTab")}</DialogTitle>
+            <DialogCloseButton label={t("close")} size="sm" variant="tertiaryGray" iconOnly />
+          </DialogHeader>
+          <DialogBody>
+            {preview ? (
+              <CloudAgentDetail
+                key={preview.id}
+                agent={preview}
+                t={t}
+                renderTemplate={
+                  renderTemplate ? (repoPath, intro) => renderTemplate(preview, repoPath, intro) : undefined
+                }
+              />
+            ) : null}
+          </DialogBody>
+        </DialogContent>
+      </DialogRoot>
     </AgentPlazaLayout>
   );
 }
@@ -297,9 +413,9 @@ export function CloudAgentDetail({
   t: TranslateFn;
   requestedProfileTab?: string;
   onProfileTabChange?: (section: CloudProfileSection) => void;
-  onNewTask: () => void;
-  onRemove: () => void;
-  renderTemplate: (repoPath: string, renderProfileIntro: (showModel: boolean) => ReactNode) => ReactNode;
+  onNewTask?: () => void;
+  onRemove?: () => void;
+  renderTemplate?: (repoPath: string, renderProfileIntro: (showModel: boolean) => ReactNode) => ReactNode;
 }) {
   const [activeSection, setActiveSection] = useState<CloudProfileSection>("profile");
   const section =
@@ -317,11 +433,11 @@ export function CloudAgentDetail({
   const template = useQuery({
     queryKey: ["cloud-agent-template", agent.connectionID, agent.id],
     queryFn: ({ signal }) => fetchCloudAgentTemplate(agent, signal),
-    enabled: !runtimeProfile && agent.publisher === "Agentichub" && !agent.templateRepoPath,
+    enabled: Boolean(renderTemplate) && !runtimeProfile && agent.publisher === "Agentichub" && !agent.templateRepoPath,
     staleTime: 60_000,
     retry: false,
   });
-  const repoPath = runtimeProfile ? undefined : agent.templateRepoPath || template.data?.repo_path;
+  const repoPath = runtimeProfile || !renderTemplate ? undefined : agent.templateRepoPath || template.data?.repo_path;
   const renderProfileIntro = (showModel: boolean) => (
     <div className="profile-editor-shell agent-page-editor">
       {agent.description ? (
@@ -348,14 +464,14 @@ export function CloudAgentDetail({
               <h1 className={styles.profileTitle} title={agent.name}>
                 {agent.name}
               </h1>
-              <span className={`agent-status-dot ${online ? "online" : ""}`} aria-hidden="true" />
-              <StatusBadge tone={online ? "positive" : "neutral"} className={`${online ? "online" : ""}`}>
+              <StatusDot online={online} className={styles.availabilityDot} />
+              <StatusBadge tone={online ? "positive" : "neutral"} className={styles.badge}>
                 {t(online ? "agentPlazaOnline" : "agentPlazaOffline")}
               </StatusBadge>
-              <span className={styles.cloudLabel}>
+              <StatusBadge kind="tag" tone="primary" className={styles.badge}>
                 <Cloud size={14} aria-hidden="true" />
                 {t("agentPlazaCloud")}
-              </span>
+              </StatusBadge>
             </>
           }
           description={
@@ -366,22 +482,24 @@ export function CloudAgentDetail({
             ) : null
           }
           actions={
-            <>
-              <Button variant="primary" size="md" onClick={onNewTask}>
-                {t("agentStartTask")}
-              </Button>
-              <DropdownMenuRoot>
-                <DropdownMenuTrigger asChild>
-                  <Button variant="secondaryGray" size="md" className="agent-actions-menu-trigger">
-                    <MoreHorizontal aria-hidden="true" size={18} strokeWidth={2} />
-                    <span>{t("agentMoreActions")}</span>
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent aria-label={t("agentMoreActions")}>
-                  <DropdownMenuItem onSelect={onRemove}>{t("agentPlazaRemove")}</DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenuRoot>
-            </>
+            onNewTask && onRemove ? (
+              <>
+                <Button variant="primary" size="md" onClick={onNewTask}>
+                  {t("agentStartTask")}
+                </Button>
+                <DropdownMenuRoot>
+                  <DropdownMenuTrigger asChild>
+                    <Button variant="secondaryGray" size="md" className="agent-actions-menu-trigger">
+                      <MoreHorizontal aria-hidden="true" size={18} strokeWidth={2} />
+                      <span>{t("agentMoreActions")}</span>
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent aria-label={t("agentMoreActions")}>
+                    <DropdownMenuItem onSelect={onRemove}>{t("agentPlazaRemove")}</DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenuRoot>
+              </>
+            ) : undefined
           }
         />
         {runtimeProfile ? (
@@ -411,12 +529,12 @@ export function CloudAgentDetail({
       <div className="agent-profile-scroll-region">
         {runtimeProfile ? (
           <CloudRuntimeProfile agent={agent} t={t} section={section} />
-        ) : repoPath ? (
+        ) : repoPath && renderTemplate ? (
           renderTemplate(repoPath, renderProfileIntro)
         ) : (
           <>
             {renderProfileIntro(true)}
-            {agent.publisher === "Agentichub" && template.isPending ? (
+            {renderTemplate && agent.publisher === "Agentichub" && template.isPending ? (
               <p role="status">{t("agentPlazaTemplateLoading")}</p>
             ) : template.isError ? (
               <p>

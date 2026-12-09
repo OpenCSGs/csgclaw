@@ -1,22 +1,32 @@
-import { RecommendationBadge } from "@/components/business/RecommendationBadge";
 import { resolveTeamAvatarMembers, teamMemberIDs, teamStatusLabel } from "@/models/tasks";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { Cloud, ExternalLink, List, LoaderCircle, LogIn, Plus, RefreshCw, Search } from "lucide-react";
+import { Cloud, List, LogIn, Plus, Search } from "lucide-react";
 import { apiErrorCode } from "@/api/client";
-import { Button, LinkButton, PanelHeader, EmptyState, StatusBadge, TextInput } from "@/components/ui";
-import { AgentAvatarContent, AgentAvatarImage } from "@/components/business/AgentAvatar";
+import {
+  Button,
+  DialogBody,
+  DialogCloseButton,
+  DialogContent,
+  DialogHeader,
+  DialogRoot,
+  DialogTitle,
+  PanelHeader,
+  EmptyState,
+  TextInput,
+  StatusBadge,
+} from "@/components/ui";
+import { AgentAvatarContent } from "@/components/business/AgentAvatar";
 import { EntityPinHeading, EntityPinRow } from "@/components/business/EntityPinRow";
 import { entityPinKey, partitionPinned, usePinnedEntities, type Pinnable } from "@/hooks/workspace/usePinnedEntities";
 import { RoomAvatar } from "@/components/business/RoomAvatar";
 import { useWorkspaceControllerContext } from "@/hooks/workspace";
 import { useWorkspaceHubTemplateQuery, useWorkspaceHubTemplatesQuery } from "@/hooks/workspace/workspaceQueries";
 import type { WorkspaceControllerReady } from "@/hooks/workspace/workspaceControllerContract";
-import { isVisibleInHubTemplateList } from "@/models/hubWorkspace";
+import { isVisibleInHubTemplateList, type HubTemplate } from "@/models/hubWorkspace";
 import { agenticHubTemplatesURL } from "@/models/agenticHub";
 import { isAuthenticated } from "@/models/auth";
 import { isComposerKeyboardEventComposing } from "@/models/composer";
-import { templateAvatar, templateInGroup } from "@/models/templateGroups";
 import {
   agentAvailabilityStatusLabel,
   agentRoleLabel,
@@ -25,17 +35,16 @@ import {
   type AgentLike,
 } from "@/models/agents";
 import { AgentPlaza, AgentPlazaLayout, CloudAgentDetail } from "./components/AgentPlaza";
+import { TemplatesMarket, type TemplatesMarketFilter } from "./components/TemplatesMarket";
 import { useCloudAgents } from "@/hooks/workspace/useCloudAgents";
-import { filterCloudAgents } from "@/models/cloudAgents";
+import { filterCloudAgents, type CloudAgent } from "@/models/cloudAgents";
 import {
-  agentTemplatesSearch,
   agentPlazaSearch,
   cloudAgentSearch,
   pathForNewCloudTask,
   pathForPane,
   WorkspacePaneTypes,
 } from "@/models/routing";
-import { defaultAgentAvatar } from "@/shared/avatarOptions";
 
 import styles from "./AgentOverviewPage.module.css";
 import { useAgentViewBindings } from "@/hooks/workspace/useAgentViewBindings";
@@ -54,6 +63,8 @@ const ConversationView = lazy(() =>
 const HubDetailPane = lazy(() =>
   import("@/components/business/HubDetailPane").then((module) => ({ default: module.HubDetailPane })),
 );
+
+const MARKET_FILTER_PARAMS = new Set<TemplatesMarketFilter>(["local", "official", "third", "mine"]);
 
 function CloudSourceTemplate({
   repoPath,
@@ -124,7 +135,21 @@ export function AgentOverviewPage() {
   const templatesTab = requestedTab === "templates" || requestedTab === "market";
   const requestedTemplateID = templatesTab ? searchParams.get("template") || "" : "";
   const activeID = controller.ready ? controller.activePane.id : "";
-  const templateFilter = searchParams.get("filter") === "personal" ? "personal" : "official";
+  const marketFilterParam = searchParams.get("filter") || "";
+
+  const marketFilter: TemplatesMarketFilter =
+    marketFilterParam === "personal"
+      ? "mine"
+      : MARKET_FILTER_PARAMS.has(marketFilterParam as TemplatesMarketFilter)
+        ? (marketFilterParam as TemplatesMarketFilter)
+        : "all";
+  const setMarketFilter = (value: TemplatesMarketFilter) => {
+    const params = new URLSearchParams(location.search);
+    if (value === "all") params.delete("filter");
+    else params.set("filter", value);
+    params.delete("template");
+    navigate({ search: params.toString() }, { state: location.state });
+  };
   const [listOpen, setListOpen] = useState(false);
   const [pinnedExpanded, setPinnedExpanded] = useState(true);
   const { query, filter, setListState, composing, searchInput } = useAgentOverviewListState((value) => {
@@ -150,7 +175,6 @@ export function AgentOverviewPage() {
   const templatesQuery = useWorkspaceHubTemplatesQuery({
     enabled: templatesTab,
     refreshWhenVisible: true,
-    officialAndOwned: true,
   });
   const templates = useMemo(
     () => (templatesQuery.data ?? []).filter(isVisibleInHubTemplateList),
@@ -160,16 +184,14 @@ export function AgentOverviewPage() {
   const currentTemplateID = hubViewProps?.hub.detailPaneProps.selectedTemplateId;
   const currentResourceType = hubViewProps?.hub.detailPaneProps.selectedResourceType;
   const onSelectTemplateInPlace = hubViewProps?.onSelectTemplateInPlace;
-  const selectedTemplateRef = useRef<HTMLButtonElement>(null);
+  const templateTriggerRef = useRef<HTMLElement | null>(null);
+  const templateSearchRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (!requestedTemplateID || (requestedTemplateID === currentTemplateID && currentResourceType === "template"))
       return;
     const template = templates.find((item) => item.id === requestedTemplateID);
     if (template) onSelectTemplateInPlace?.(template);
   }, [requestedTemplateID, currentTemplateID, currentResourceType, templates, onSelectTemplateInPlace]);
-  useEffect(() => {
-    selectedTemplateRef.current?.scrollIntoView({ block: "nearest" });
-  }, [requestedTemplateID, templates, query]);
   if (!controller.ready || !controller.sidebarProps) return null;
   const props = controller.sidebarProps;
   const { t } = props;
@@ -184,34 +206,46 @@ export function AgentOverviewPage() {
     cloud: plaza.agents.length,
     agents: props.workerAgentItems.length,
     teams: props.teams.length,
-    official: templates.filter((item) => templateInGroup(item, "official", templateUsername)).length,
-    personal: templates.filter((item) => templateInGroup(item, "mine", templateUsername)).length,
   };
   const templatesURL = agenticHubTemplatesURL(
     authed ? props.authStatus?.opencsg_base_url || props.authStatus?.base_url || "" : "",
   );
-  const shownTemplates = templates.filter(
-    (item) =>
-      matches([item.display_name, item.name, item.id, item.description, item.runtime_kind].filter(Boolean).join(" ")) &&
-      templateInGroup(item, templateFilter === "official" ? "official" : "mine", templateUsername),
-  );
-  const cloudTemplates = shownTemplates.filter((item) => item.source?.kind === "remote");
-  const orderedTemplates = [...shownTemplates.filter((item) => item.source?.kind !== "remote"), ...cloudTemplates];
   const templatesLoading = templatesQuery.isLoading && !templates.length;
-  const templatesFailed = templatesQuery.isError && !templates.length;
-  const templateEmptyTitle = query.trim()
-    ? t("workspaceSearchNoResults")
-    : t(templateFilter === "official" ? "iaTemplatesOfficialEmpty" : "iaTemplatesPersonalEmpty");
-  const templateEmptyHint = query.trim()
-    ? t("iaTemplatesSearchHint")
-    : t(templateFilter === "official" ? "iaTemplatesOfficialEmptyHint" : "iaTemplatesPersonalEmptyHint");
+  const renderCloudTemplate = (
+    agent: CloudAgent,
+    repoPath: string,
+    renderProfileIntro: (showModel: boolean) => ReactNode,
+  ) => (
+    <CloudSourceTemplate
+      repoPath={repoPath}
+      hubViewProps={controller.hubViewProps}
+      renderProfileIntro={renderProfileIntro}
+      instanceModel={agent.modelID}
+    />
+  );
+  const openTemplate = (item: HubTemplate) => {
+    templateTriggerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    onSelectTemplateInPlace?.(item);
+    const params = new URLSearchParams(location.search);
+    params.set("template", item.id || "");
+    navigate({ search: params.toString() }, { state: location.state });
+  };
+  const useTemplate = (item: HubTemplate) => {
+    controller.hubViewProps?.onCreateFromTemplate?.(item);
+  };
+  const closeTemplate = () => {
+    const params = new URLSearchParams(location.search);
+    params.delete("template");
+    navigate({ search: params.toString() }, { replace: true, state: location.state });
+  };
   function selectTab(value: string) {
     const params = new URLSearchParams(location.search);
-    if (value === "mine") {
-      params.delete("tab");
+    if (value !== "templates") {
       params.delete("filter");
       params.delete("template");
-    } else params.set("tab", value === "plaza" ? "plaza" : "templates");
+    }
+    if (value === "mine") params.delete("tab");
+    else params.set("tab", value === "plaza" ? "plaza" : "templates");
     params.delete("cloud");
     navigate(
       {
@@ -225,44 +259,7 @@ export function AgentOverviewPage() {
     closeList();
     props.onSelectAgent(item);
   };
-  type Row = Pinnable & { name: string; content: ReactNode; cloudTemplate?: boolean };
-  const templateRows = templatesTab
-    ? orderedTemplates.map(
-        (item): Row => ({
-          kind: "template",
-          id: item.id || "",
-          name: item.display_name?.trim() || item.name || item.id || "",
-          cloudTemplate: item.source?.kind === "remote",
-          content: (
-            <button
-              type="button"
-              ref={selectedTemplateID === item.id ? selectedTemplateRef : undefined}
-              aria-current={selectedTemplateID === item.id ? "true" : undefined}
-              className={styles.row}
-              onClick={() => {
-                controller.hubViewProps?.onSelectTemplateInPlace(item);
-                navigate({ search: agentTemplatesSearch(item.id || "", templateFilter) });
-                closeList();
-              }}
-            >
-              <span className={styles.avatar} aria-hidden="true">
-                <AgentAvatarImage avatar={templateAvatar(item) || defaultAgentAvatar()} />
-              </span>
-              <span className={styles.identity}>
-                <span className={styles.templateName}>
-                  <strong>{item.display_name?.trim() || item.name || item.id}</strong>{" "}
-                  {item.recommended ? <RecommendationBadge label={t("resourceRecommended")} /> : null}
-                  {templateFilter === "personal" && item.source?.kind === "remote" ? (
-                    <span className={styles.cloudTag}>{t("iaTemplateCloudTag")}</span>
-                  ) : null}
-                </span>
-                <small>{item.description}</small>
-              </span>
-            </button>
-          ),
-        }),
-      )
-    : [];
+  type Row = Pinnable & { name: string; content: ReactNode };
   const agentRows: Row[] =
     !templatesTab && !plazaTab
       ? [
@@ -336,7 +333,9 @@ export function AgentOverviewPage() {
                             role="img"
                             aria-label={t(item.status === "online" ? "agentPlazaOnline" : "agentPlazaOffline")}
                           />
-                          <span className={styles.cloudTag}>{t("agentPlazaCloud")}</span>
+                          <StatusBadge kind="tag" tone="primary">
+                            {t("agentPlazaCloud")}
+                          </StatusBadge>
                         </span>
                         <small>{item.description}</small>
                       </span>
@@ -386,13 +385,8 @@ export function AgentOverviewPage() {
         ]
       : [];
 
-  function renderPinned(rows: Row[], showCloudHeading = false) {
-    const remoteRows = rows.filter((row) => row.cloudTemplate);
-    const { pinned, rest } = partitionPinned(
-      rows.filter((row) => !row.cloudTemplate),
-      pins.order,
-    );
-    const pinnedKeys = new Set(pins.order);
+  function renderPinned(rows: Row[]) {
+    const { pinned, rest } = partitionPinned(rows, pins.order);
     const renderRow = (row: Row, isPinned: boolean) => (
       <EntityPinRow
         key={entityPinKey(row)}
@@ -420,21 +414,13 @@ export function AgentOverviewPage() {
         : []),
       ...(pinnedExpanded ? pinned.map((row) => renderRow(row, true)) : []),
       ...rest.map((row) => renderRow(row, false)),
-      ...(showCloudHeading && remoteRows.length
-        ? [
-            <h3 className={styles.cloudTemplatesHeading} key="cloud-heading">
-              {t("iaTemplatesCloudOnly", { count: remoteRows.length })}
-            </h3>,
-          ]
-        : []),
-      ...remoteRows.map((row) => renderRow(row, pinnedKeys.has(entityPinKey(row)))),
     ];
   }
 
   return (
     <section className={styles.page}>
       <PanelHeader className={styles.header}>
-        {!plazaTab ? (
+        {!plazaTab && !templatesTab ? (
           <Button
             ref={listToggleRef}
             className={styles.listToggle}
@@ -453,30 +439,16 @@ export function AgentOverviewPage() {
             {t("iaAgentsMineTab")} <small>{filterCounts.all}</small>
           </button>
           <button role="tab" aria-selected={templatesTab} onClick={() => selectTab("templates")}>
-            {t("iaAgentsMarketTab")}{" "}
-            {templatesQuery.data !== undefined ? <small>{filterCounts.official + filterCounts.personal}</small> : null}
+            {t("iaAgentsMarketTab")} {templatesQuery.data !== undefined ? <small>{templates.length}</small> : null}
           </button>
           <button role="tab" aria-selected={plazaTab} onClick={() => selectTab("plaza")}>
-            {t("agentPlazaTitle")} <span className={styles.cloudTag}>{t("agentPlazaCloud")}</span>
+            {t("agentPlazaTitle")}{" "}
+            <StatusBadge kind="tag" tone="primary">
+              {t("agentPlazaCloud")}
+            </StatusBadge>{" "}
+            {authed && !plaza.loading && !plaza.error ? <small>{plaza.catalog.length}</small> : null}
           </button>
         </div>
-        {templatesTab ? (
-          <div className={styles.actions}>
-            <Button
-              variant="secondaryGray"
-              size="sm"
-              disabled={templatesQuery.isFetching}
-              onClick={() => void templatesQuery.refetch()}
-            >
-              <RefreshCw
-                className={templatesQuery.isFetching ? styles.loadingIcon : undefined}
-                size={14}
-                aria-hidden="true"
-              />
-              {t("resourcesRefresh")}
-            </Button>
-          </div>
-        ) : null}
         {!templatesTab && !plazaTab ? (
           <div className={styles.actions}>
             <Button variant="secondaryGray" size="sm" onClick={() => void props.onCreateCustomAgent()}>
@@ -520,7 +492,8 @@ export function AgentOverviewPage() {
         <AgentPlaza
           agents={plaza.catalog}
           probeAvailability
-          loginKey={controller.sidebarProps?.authStatus?.logged_in_at || ""}
+          loginKey={props.authStatus?.logged_in_at || ""}
+          renderTemplate={renderCloudTemplate}
           addedIDs={plaza.addedIDs}
           t={t}
           onAdd={(id) => {
@@ -530,171 +503,113 @@ export function AgentOverviewPage() {
             navigate({ pathname: pathForPane({ type: WorkspacePaneTypes.agent }), search: cloudAgentSearch(id) })
           }
         />
+      ) : templatesTab ? (
+        <>
+          <TemplatesMarket
+            templates={templates}
+            t={t}
+            username={templateUsername || ""}
+            authed={authed}
+            templatesURL={templatesURL}
+            query={query}
+            searchInput={searchInput}
+            searchRef={templateSearchRef}
+            filter={marketFilter}
+            onFilterChange={setMarketFilter}
+            loading={templatesLoading}
+            failed={templatesQuery.isError}
+            fetching={templatesQuery.isFetching}
+            onRetry={() => void templatesQuery.refetch()}
+            onOpen={openTemplate}
+            onUse={useTemplate}
+            renderSignIn={
+              <section className={styles.cloudSignIn} aria-label={t("iaTemplateCloudSignIn")}>
+                <Cloud className={styles.cloudSignInIcon} size={16} aria-hidden="true" />
+                <div>
+                  <strong>{t("iaTemplateCloudSignIn")}</strong>
+                  <p>{t("iaTemplateCloudSignInHint")}</p>
+                </div>
+                <Button
+                  variant="secondaryGray"
+                  size="sm"
+                  disabled={props.authBusy || props.authPending}
+                  onClick={() => {
+                    if (props.onRequireOpenCSGAuthentication?.() !== false) void props.onLogin();
+                  }}
+                >
+                  {t("iaTemplateCloudSignInAction")}
+                </Button>
+              </section>
+            }
+          />
+          <DialogRoot
+            open={Boolean(selectedTemplateID)}
+            onOpenChange={(open) => {
+              if (!open) closeTemplate();
+            }}
+          >
+            <DialogContent
+              className={styles.templatePanel}
+              aria-describedby={undefined}
+              scrollBody
+              overlayClassName={styles.templatePanelBackdrop}
+              onCloseAutoFocus={(event) => {
+                event.preventDefault();
+                const trigger = templateTriggerRef.current;
+                templateTriggerRef.current = null;
+                if (trigger?.isConnected) trigger.focus();
+                else templateSearchRef.current?.focus();
+              }}
+            >
+              <DialogHeader className={styles.templatePanelBar}>
+                <DialogCloseButton label={t("close")} title="" variant="tertiaryGray" iconOnly />
+                <DialogTitle className={styles.templatePanelTitle}>{t("templateDetailPanel")}</DialogTitle>
+              </DialogHeader>
+              <DialogBody className={styles.templatePanelBody}>
+                {selectedTemplateID === currentTemplateID && currentResourceType === "template" ? (
+                  <Suspense fallback={<EmptyState title={t("agentPlazaTemplateLoading")} />}>
+                    <HubDetailPane {...controller.hubViewProps} inlineTemplateDetail />
+                  </Suspense>
+                ) : null}
+              </DialogBody>
+            </DialogContent>
+          </DialogRoot>
+        </>
       ) : (
         <div className={styles.split}>
           {listOpen ? (
             <button type="button" className={styles.listBackdrop} aria-label={t("close")} onClick={closeList} />
           ) : null}
-          <aside
-            id="agent-overview-list"
-            className={`${styles.list} ${listOpen ? styles.listOpen : ""}`}
-            aria-busy={templatesTab && templatesLoading}
-          >
+          <aside id="agent-overview-list" className={`${styles.list} ${listOpen ? styles.listOpen : ""}`}>
             <div className={styles.listControls}>
               <label className={styles.search}>
                 <Search size={15} />
                 <TextInput
                   variant="plain"
                   size="sm"
-                  aria-label={t(templatesTab ? "resourcesTemplateSearchPlaceholder" : "taskEntrySearchTarget")}
-                  placeholder={t(templatesTab ? "resourcesTemplateSearchPlaceholder" : "taskEntrySearchTarget")}
+                  aria-label={t("taskEntrySearchTarget")}
+                  placeholder={t("taskEntrySearchTarget")}
                   {...searchInput}
                 />
               </label>
               <nav className={styles.filters} aria-label={t("agentsTab")}>
-                {(templatesTab ? ["official", "personal"] : ["all", "agents", "cloud", "teams"]).map((value) => (
+                {["all", "agents", "cloud", "teams"].map((value) => (
                   <button
                     key={value}
                     type="button"
-                    aria-pressed={(templatesTab ? templateFilter : filter) === value}
-                    onClick={() => {
-                      if (!templatesTab) {
-                        setListState((state) => ({ ...state, filter: value }));
-                        return;
-                      }
-                      const params = new URLSearchParams(location.search);
-                      params.set("filter", value);
-                      params.delete("template");
-                      navigate({ search: params.toString() });
-                    }}
+                    aria-pressed={filter === value}
+                    onClick={() => setListState((state) => ({ ...state, filter: value }))}
                   >
                     {t(value === "agents" ? "agentPlazaLocalAgents" : `taskEntryOverview_${value}`)}{" "}
-                    {!templatesTab || templatesQuery.data !== undefined ? <small>{filterCounts[value]}</small> : null}
+                    <small>{filterCounts[value]}</small>
                   </button>
                 ))}
               </nav>
             </div>
-            <div className={styles.listEntries}>
-              {templatesTab ? (
-                <>
-                  {templatesLoading ? (
-                    <div>
-                      <p className={styles.listStatus}>{t("iaTemplatesLoading")}</p>
-                      <div className={styles.skeletonList} aria-hidden="true">
-                        {[0, 1, 2, 3].map((index) => (
-                          <div key={index} className={styles.skeletonRow}>
-                            <span />
-                            <span />
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  ) : templatesQuery.isFetching ? (
-                    <p className={styles.listStatus} role="status">
-                      {t("iaTemplatesRefreshing")}
-                    </p>
-                  ) : null}
-                  {templatesQuery.isError ? (
-                    <div className={styles.listError} role="alert">
-                      <p>{t(templatesFailed ? "iaTemplatesLoadFailed" : "iaTemplatesRefreshFailed")}</p>
-                      <Button size="sm" onClick={() => void templatesQuery.refetch()}>
-                        {t("retry")}
-                      </Button>
-                    </div>
-                  ) : null}
-                  {renderPinned(templateRows, templateFilter === "personal")}
-                  {templateFilter === "personal" && authed && !cloudTemplates.length ? (
-                    <>
-                      <h3 className={styles.cloudTemplatesHeading}>{t("iaTemplatesCloudOnly", { count: 0 })}</h3>
-                      {!templatesQuery.isLoading && !templatesQuery.isFetching && !templatesQuery.isError ? (
-                        <p className={styles.emptyList}>
-                          {t(query.trim() ? "workspaceSearchNoResults" : "iaTemplatesCloudEmpty")}
-                        </p>
-                      ) : null}
-                    </>
-                  ) : null}
-                  {!templatesQuery.isLoading &&
-                  !templatesQuery.isError &&
-                  !shownTemplates.length &&
-                  !(templateFilter === "personal" && authed) ? (
-                    <p className={styles.emptyList}>{templateEmptyTitle}</p>
-                  ) : null}
-                  {templateFilter === "personal" && !authed ? (
-                    <section className={styles.cloudSignIn} aria-label={t("iaTemplateCloudSignIn")}>
-                      <Cloud className={styles.cloudSignInIcon} size={16} aria-hidden="true" />
-                      <div>
-                        <strong>{t("iaTemplateCloudSignIn")}</strong>
-                        <p>{t("iaTemplateCloudSignInHint")}</p>
-                      </div>
-                      <Button
-                        className={styles.cloudSignInAction}
-                        variant="secondaryGray"
-                        size="sm"
-                        disabled={props.authBusy || props.authPending}
-                        onClick={() => {
-                          if (props.onRequireOpenCSGAuthentication?.() !== false) void props.onLogin();
-                        }}
-                      >
-                        {t("iaTemplateCloudSignInAction")}
-                      </Button>
-                    </section>
-                  ) : null}
-                  {templateFilter === "personal" && templatesURL ? (
-                    <LinkButton
-                      className={styles.manageTemplatesLink}
-                      variant="linkColor"
-                      size="sm"
-                      href={templatesURL}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      title={t("iaTemplateManageOnHubHint")}
-                    >
-                      <ExternalLink size={14} aria-hidden="true" />
-                      {t("iaTemplateManageOnHub")}
-                    </LinkButton>
-                  ) : null}
-                </>
-              ) : (
-                <>{renderPinned(agentRows)}</>
-              )}
-            </div>
+            <div className={styles.listEntries}>{renderPinned(agentRows)}</div>
           </aside>
           <div className={styles.detail}>
-            {templatesTab ? (
-              selectedTemplateID && selectedTemplateID === currentTemplateID && currentResourceType === "template" ? (
-                <Suspense fallback={null}>
-                  <HubDetailPane {...controller.hubViewProps} inlineTemplateDetail />
-                </Suspense>
-              ) : !templatesLoading && !templatesFailed && shownTemplates.length ? (
-                <AgentOverviewGuide templates t={t} />
-              ) : (
-                <EmptyState
-                  className={styles.empty}
-                  icon={templatesLoading ? <LoaderCircle className={styles.loadingIcon} size={28} /> : undefined}
-                  title={
-                    templatesLoading
-                      ? t("iaTemplatesLoading")
-                      : templatesFailed
-                        ? t("iaTemplatesLoadFailed")
-                        : templateEmptyTitle
-                  }
-                  description={
-                    templatesLoading
-                      ? t("iaTemplatesLoadingHint")
-                      : templatesFailed
-                        ? t("iaTemplatesRetryHint")
-                        : templateEmptyHint
-                  }
-                  actions={
-                    templatesFailed ? (
-                      <Button size="sm" onClick={() => void templatesQuery.refetch()}>
-                        {t("retry")}
-                      </Button>
-                    ) : undefined
-                  }
-                />
-              )
-            ) : selectedCloudAgent ? (
+            {selectedCloudAgent ? (
               <CloudAgentDetail
                 key={`${selectedCloudAgent.connectionID}:${selectedCloudAgent.id}`}
                 agent={selectedCloudAgent}
@@ -706,14 +621,9 @@ export function AgentOverviewPage() {
                   else next.set("tab", section === "apps" ? "connectors" : section);
                   navigate({ pathname: location.pathname, search: `?${next}` });
                 }}
-                renderTemplate={(repoPath, renderProfileIntro) => (
-                  <CloudSourceTemplate
-                    repoPath={repoPath}
-                    hubViewProps={controller.hubViewProps}
-                    renderProfileIntro={renderProfileIntro}
-                    instanceModel={selectedCloudAgent.modelID}
-                  />
-                )}
+                renderTemplate={(repoPath, renderProfileIntro) =>
+                  renderCloudTemplate(selectedCloudAgent, repoPath, renderProfileIntro)
+                }
                 onNewTask={() => navigate(pathForNewCloudTask(selectedCloudAgent.id))}
                 onRemove={async () => {
                   if (await plaza.remove(selectedCloudAgent.id))

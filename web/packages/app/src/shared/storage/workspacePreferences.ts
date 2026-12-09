@@ -20,10 +20,12 @@ export function readCollapsedWorkspaceGroups(): CollapsedWorkspaceGroups {
 }
 
 export function readSidebarCollapsed(): boolean {
+  const defaultCollapsed = typeof window !== "undefined" && window.innerWidth <= 720;
   try {
-    return window.localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY) === "true";
+    const saved = window.localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY);
+    return saved === null ? defaultCollapsed : saved === "true";
   } catch {
-    return false;
+    return defaultCollapsed;
   }
 }
 

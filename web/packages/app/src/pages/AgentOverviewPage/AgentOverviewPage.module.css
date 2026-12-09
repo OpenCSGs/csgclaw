@@ -14,41 +14,43 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  min-height: 64px;
-  padding: 12px 24px;
+  gap: var(--space-3);
+  min-height: var(--space-16);
+  padding: var(--space-3) var(--space-6);
   border-bottom: 1px solid var(--line);
 }
 .actions {
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
 }
 .tabs {
   display: flex;
   flex-wrap: wrap;
   max-width: 100%;
   align-items: center;
-  gap: 20px;
+  gap: var(--space-5);
 }
 .tabs button {
   white-space: nowrap;
-  padding: 8px 2px;
+  padding: var(--space-2) var(--space-0-5);
   border: 0;
   border-bottom: 2px solid transparent;
   background: transparent;
   color: var(--muted);
-  font: inherit;
-  font-size: 14px;
+  font: var(--text-sm-medium);
   cursor: pointer;
 }
 .tabs button[aria-selected="true"] {
   color: var(--text);
   border-color: var(--primary);
 }
+.tabs [data-tone="primary"] {
+  --csgclaw-ui-primary: var(--accent-text);
+}
 .tabs small {
-  margin-left: 8px;
+  margin-left: var(--space-2);
   color: var(--muted);
-  font-size: 12px;
+  font: var(--text-xs-normal);
 }
 .split {
   position: relative;
@@ -298,21 +300,12 @@
 .skeletonRow span:last-child {
   width: 90%;
 }
-.loadingIcon {
-  color: var(--muted);
-  animation: template-spinner 1s linear infinite;
-}
 @keyframes template-loading {
   from {
     opacity: 0.45;
   }
   to {
     opacity: 1;
-  }
-}
-@keyframes template-spinner {
-  to {
-    transform: rotate(360deg);
   }
 }
 .page .listToggle,
@@ -358,37 +351,26 @@
   gap: 6px;
   min-width: 0;
 }
-.cloudTag {
-  flex-shrink: 0;
-  border-radius: 4px;
-  padding: 1px 5px;
-  font-size: 10px;
-  color: var(--primary);
-  background: var(--primary-soft);
-}
-
 .manageTemplatesLink {
   margin: var(--space-4) 10px;
 }
 
 .cloudSignIn {
   display: grid;
-  grid-template-columns: 16px minmax(0, 1fr) auto;
+  grid-template-columns: var(--space-4) minmax(0, 1fr) auto;
   align-items: start;
   gap: var(--space-2);
   margin-top: var(--space-3);
-  padding: var(--space-3) 10px;
+  padding: var(--space-3) var(--space-2);
   border-top: 1px solid var(--line);
   color: var(--muted);
-  font-size: 12px;
-  line-height: 1.5;
+  font: var(--text-xs-normal);
 }
 
 .cloudSignIn strong {
   display: block;
   color: var(--text);
-  font-size: 13px;
-  font-weight: 500;
+  font: var(--text-sm-medium);
 }
 
 .cloudSignIn p {
@@ -397,10 +379,6 @@
 
 .cloudSignInIcon {
   margin-top: var(--space-1);
-}
-
-.cloudSignInAction {
-  border-radius: var(--radius-full);
 }
 
 .cloudTemplatesHeading {
@@ -416,4 +394,65 @@
   margin: 0;
   padding: 0 10px;
   line-height: 20px;
+}
+
+:global(.csg-dialog-content).templatePanel {
+  position: fixed;
+  inset: calc(var(--space-3) + var(--app-overlay-top-inset, 0px)) var(--space-3) var(--space-3) auto;
+  transform: none;
+  width: min(1120px, calc(100vw - var(--space-8)));
+  max-height: none;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-2xl);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  outline: none;
+  container: template-panel / inline-size;
+}
+
+:global(.csg-dialog-overlay).templatePanelBackdrop {
+  backdrop-filter: blur(var(--space-1));
+}
+
+.templatePanelBar {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4);
+}
+
+.templatePanelTitle {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font: var(--text-sm-semibold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.templatePanelBody {
+  min-width: 0;
+  flex: 1;
+  padding: var(--space-4) var(--space-6) var(--space-6);
+}
+
+@container template-panel (max-width: 1040px) {
+  .templatePanelBody :global(.profile-runtime-grid),
+  .templatePanelBody :global(.profile-grid-compact),
+  .templatePanelBody :global(.profile-api-grid) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 720px) {
+  :global(.csg-dialog-content).templatePanel {
+    inset: var(--app-overlay-top-inset, 0px) 0 0;
+    width: 100%;
+    border-width: 0;
+    border-radius: 0;
+  }
 }

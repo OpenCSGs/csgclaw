@@ -1,4 +1,4 @@
-import { act, render as renderView, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render as renderView, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
@@ -359,12 +359,22 @@ describe("agent overview team navigation", () => {
   );
 });
 
-describe("agent overview guidance and template loading", () => {
+describe("agent overview template market", () => {
+  /**
+   * 模板市场改版后（2026-12-07）的界面是「横幅 + 卡片网格」，
+   * 点卡片打开的是一个**弹窗**里的模板详情（`HubDetailPane`）。
+   *
+   * ⚠️ 两条写测试时的注意点：
+   *  1. 卡片的可点区域是一个 button，其可访问名 = 标题 + 说明，
+   *     所以按名字查要用正则（`/Codex worker/`），别用精确字符串；
+   *  2. 弹窗是 modal —— 它开着的时候页面其余部分带 `aria-hidden`，
+   *     `screen.getByRole(...)` 查不到列表，需要先关弹窗或用 `within(dialog)`。
+   */
   it.each([
-    { kind: "builtin", id: "builtin.codex-worker", filter: "official" },
+    { kind: "builtin", id: "builtin.codex-worker", filter: "local" },
+    { kind: "local", id: "local.worker", filter: "local" },
     { kind: "remote", id: "agentichub/worker", filter: "official" },
-    { kind: "local", id: "local.worker", filter: "personal" },
-    { kind: "remote", id: "alice/worker", filter: "personal" },
+    { kind: "remote", id: "alice/worker", filter: "mine" },
   ])("shows the template avatar for $id in $filter templates", ({ kind, id, filter }) => {
     const saved: HubTemplate = {
       id,
@@ -375,32 +385,32 @@ describe("agent overview guidance and template loading", () => {
     };
     vi.mocked(useWorkspaceHubTemplatesQuery).mockReturnValue(queryState({ data: [saved] }));
     render(<Page route={`/agents?tab=templates&filter=${filter}`} username="alice" />);
-    const row = screen.getByRole("button", { name: /Template with avatar/ });
-    expect(within(row).getByAltText("")).toHaveAttribute(
+    const card = screen.getByRole("button", { name: /Template with avatar/ });
+    expect(within(card).getByAltText("")).toHaveAttribute(
       "src",
       kind === "local" ? "avatar/3D-4.png" : "avatar/template.png",
     );
   });
 
   it.each([
-    { kind: "builtin", id: "builtin.codex-worker" },
-    { kind: "remote", id: "agentichub/worker" },
-  ])("shows the shared avatar for official $id when no avatar is provided", ({ kind, id }) => {
+    { kind: "builtin", id: "builtin.codex-worker", filter: "local" },
+    { kind: "remote", id: "agentichub/worker", filter: "official" },
+  ])("shows the shared avatar for official $id when no avatar is provided", ({ kind, id, filter }) => {
     vi.mocked(useWorkspaceHubTemplatesQuery).mockReturnValue(
       queryState({ data: [{ ...template, id, source: { kind } }] }),
     );
-    render(<Page />);
-    const row = screen.getByRole("button", { name: "Codex worker" });
-    expect(within(row).getByAltText("")).toHaveAttribute("src", "avatar/template.png");
+    render(<Page route={`/agents?tab=templates&filter=${filter}`} />);
+    const card = screen.getByRole("button", { name: /Codex worker/ });
+    expect(within(card).getByAltText("")).toHaveAttribute("src", "avatar/template.png");
   });
 
-  it("keeps the bundled default avatar for personal templates with no avatar", () => {
+  it("keeps the bundled default avatar for local templates with no avatar", () => {
     vi.mocked(useWorkspaceHubTemplatesQuery).mockReturnValue(
       queryState({ data: [{ ...template, id: "local.worker", source: { kind: "local" } }] }),
     );
-    render(<Page route="/agents?tab=templates&filter=personal" />);
-    const row = screen.getByRole("button", { name: "Codex worker" });
-    expect(within(row).getByAltText("")).toHaveAttribute("src", "avatar/3D-1.png");
+    render(<Page route="/agents?tab=templates&filter=local" />);
+    const card = screen.getByRole("button", { name: /Codex worker/ });
+    expect(within(card).getByAltText("")).toHaveAttribute("src", "avatar/3D-1.png");
   });
 
   it.each(["local", "remote"])("displays and searches %s template display names", async (kind) => {
@@ -414,95 +424,161 @@ describe("agent overview guidance and template loading", () => {
       source: { kind },
     };
     vi.mocked(useWorkspaceHubTemplatesQuery).mockReturnValue(queryState({ data: [saved] }));
-    render(<Page route="/agents?tab=templates&filter=personal" username="alice" />);
+    render(<Page route="/agents?tab=templates&filter=all" username="alice" />);
     expect(screen.getByRole("button", { name: /测试中文名/ })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /internal-worker/ })).not.toBeInTheDocument();
     await user.type(screen.getByRole("textbox"), "测试中文");
     await user.click(screen.getByRole("button", { name: /测试中文名/ }));
-    expect(await screen.findByRole("region", { name: "Template detail" })).toHaveTextContent(saved.id!);
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByRole("region", { name: "Template detail" })).toHaveTextContent(saved.id!);
   });
 
-  it("opens My templates and selects the saved template after asynchronous loading", async () => {
+  it("switches template categories using the shared control's keyboard navigation", async () => {
+    const user = userEvent.setup();
+    vi.mocked(useWorkspaceHubTemplatesQuery).mockReturnValue(queryState({ data: [template] }));
+    render(<Page />);
+    screen.getByRole("radio", { name: "全部 1" }).focus();
+    await user.keyboard("{ArrowRight} ");
+    expect(screen.getByRole("radio", { name: "官方 0" })).toBeChecked();
+    expect(screen.getByLabelText("Current URL")).toHaveTextContent("filter=official");
+  });
+
+  it("shows template tags on cards and finds templates by those tags", async () => {
+    const user = userEvent.setup();
+    vi.mocked(useWorkspaceHubTemplatesQuery).mockReturnValue(
+      queryState({
+        data: [
+          { ...template, tags: ["合同审核"] },
+          { ...template, id: "local.other", name: "Other worker" },
+        ],
+      }),
+    );
+    render(<Page />);
+    expect(within(screen.getAllByRole("article")[0]).getByText("合同审核")).toBeVisible();
+
+    await user.type(screen.getByRole("textbox", { name: "搜索模板名称、用途或标签" }), "合同审核");
+    expect(screen.getByRole("button", { name: /Codex worker/ })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Other worker/ })).not.toBeInTheDocument();
+  });
+
+  it("groups templates by source in a fixed order", () => {
+    const remote = (id: string, name: string, namespace: string): HubTemplate => ({
+      id,
+      name,
+      namespace,
+      role: "worker",
+      source: { kind: "remote" },
+    });
+    vi.mocked(useWorkspaceHubTemplatesQuery).mockReturnValue(
+      queryState({
+        data: [
+          remote("bob/worker", "Bob worker", "bob"),
+          remote("alice/worker", "Alice worker", "alice"),
+          remote("agentichub/worker", "Hub worker", "agentichub"),
+          { id: "local.worker", name: "Local worker", role: "worker", source: { kind: "local" } },
+        ],
+      }),
+    );
+    render(<Page route="/agents?tab=templates&filter=all" username="alice" />);
+
+    expect(screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent)).toEqual([
+      "云端模板 · 官方1",
+      "云端模板 · 第三方1",
+      "云端模板 · 我上传的1",
+      "本地模板1",
+    ]);
+    const local = screen.getByRole("button", { name: /Local worker/ });
+    const official = screen.getByRole("button", { name: /Hub worker/ });
+    const third = screen.getByRole("button", { name: /Bob worker/ });
+    const mine = screen.getByRole("button", { name: /Alice worker/ });
+    expect(official.compareDocumentPosition(third) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(third.compareDocumentPosition(mine) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(mine.compareDocumentPosition(local) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("splits cloud templates into official, third-party and my uploads", async () => {
+    const remote = (namespace: string): HubTemplate => ({
+      id: `${namespace}/worker`,
+      name: `${namespace} worker`,
+      namespace,
+      role: "worker",
+      source: { kind: "remote" },
+    });
+    vi.mocked(useWorkspaceHubTemplatesQuery).mockReturnValue(
+      queryState({ data: [remote("agentichub"), remote("alice"), remote("bob")] }),
+    );
+    const user = userEvent.setup();
+    render(<Page route="/agents?tab=templates&filter=cloud" username="alice" />);
+    expect(screen.getByRole("button", { name: /agentichub worker/ })).toBeVisible();
+    expect(screen.getByRole("button", { name: /bob worker/ })).toBeVisible();
+    expect(screen.getByRole("button", { name: /alice worker/ })).toBeVisible();
+    await user.click(screen.getByRole("radio", { name: /^我上传的/ }));
+    expect(screen.getByRole("button", { name: /alice worker/ })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /bob worker/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "管理云端模板" })).toHaveAttribute(
+      "href",
+      "https://qa.opencsg.com/agentichub?view=resources&subview=template",
+    );
+  });
+
+  it("opens the template detail dialog and reflects it in the URL", async () => {
+    const user = userEvent.setup();
+    vi.mocked(useWorkspaceHubTemplatesQuery).mockReturnValue(queryState({ data: [template] }));
+    render(<Page route="/agents?tab=templates" />);
+    await user.click(screen.getByRole("button", { name: /Codex worker/ }));
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByRole("region", { name: "Template detail" })).toHaveTextContent(
+      "builtin.codex-worker",
+    );
+    expect(screen.getByLabelText("Current URL")).toHaveTextContent("template=builtin.codex-worker");
+  });
+
+  it("opens a template linked from the URL after asynchronous loading", async () => {
     const local: HubTemplate = { id: "local.中文助手", name: "中文助手", role: "worker", source: { kind: "local" } };
-    const scroll = vi.spyOn(HTMLElement.prototype, "scrollIntoView");
     const route = "/agents?tab=templates&filter=personal&template=local.%E4%B8%AD%E6%96%87%E5%8A%A9%E6%89%8B";
     vi.mocked(useWorkspaceHubTemplatesQuery).mockReturnValue(queryState({ isLoading: true }));
     const view = render(<Page route={route} />);
-    expect(screen.getByRole("button", { name: "我的" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText("正在加载智能体模板…")).toBeInTheDocument();
     vi.mocked(useWorkspaceHubTemplatesQuery).mockReturnValue(queryState({ data: [template, local] }));
     view.rerender(<Page route={route} />);
-    expect(await screen.findByRole("region", { name: "Template detail" })).toHaveTextContent(local.id!);
-    expect(screen.getByRole("region", { name: "Template detail" })).toHaveAttribute("data-inline", "true");
-    expect(screen.getByRole("button", { name: "中文助手" })).toHaveAttribute("aria-current", "true");
-    expect(screen.queryByRole("button", { name: "Codex worker" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(scroll).toHaveBeenCalledWith({ block: "nearest" });
-    scroll.mockRestore();
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByRole("region", { name: "Template detail" })).toHaveTextContent(local.id!);
   });
 
-  it("selects and highlights a newly published community template alongside its local snapshot", async () => {
-    const local: HubTemplate = { id: "local.中文助手", name: "中文助手", role: "worker", source: { kind: "local" } };
-    const published: HubTemplate = { ...local, id: "alice/中文助手", source: { kind: "remote" } };
-    const route = "/agents?tab=templates&filter=personal&template=alice%2F%E4%B8%AD%E6%96%87%E5%8A%A9%E6%89%8B";
-    vi.mocked(useWorkspaceHubTemplatesQuery).mockReturnValue(queryState({ data: [template, local] }));
-    const view = render(<Page route={route} username="alice" />);
-    vi.mocked(useWorkspaceHubTemplatesQuery).mockReturnValue(queryState({ data: [template, local, published] }));
-    view.rerender(<Page route={route} username="alice" />);
-    expect(await screen.findByRole("region", { name: "Template detail" })).toHaveTextContent(published.id!);
-    const rows = screen.getAllByRole("button", { name: /中文助手/ });
-    expect(rows).toHaveLength(2);
-    const selected = rows.find((row) => row.getAttribute("aria-current") === "true");
-    expect(selected).toHaveTextContent("云端");
-    expect(rows.filter((row) => row.getAttribute("aria-current") === "true")).toHaveLength(1);
-  });
-
-  it("restores the selected template with browser back and forward", async () => {
+  it("restores the opened template with browser back and forward", async () => {
     const locals: HubTemplate[] = [
       { id: "local.first", name: "First", role: "worker", source: { kind: "local" } },
       { id: "local.second", name: "Second", role: "worker", source: { kind: "local" } },
     ];
     vi.mocked(useWorkspaceHubTemplatesQuery).mockReturnValue(queryState({ data: locals }));
-    render(<Page route="/agents?tab=templates&filter=personal&template=local.first" />);
+    render(<Page route="/agents?tab=templates&filter=local" />);
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: "Second" }));
-    expect(await screen.findByRole("region", { name: "Template detail" })).toHaveTextContent("local.second");
-    await user.click(screen.getByRole("button", { name: "Back" }));
-    await waitFor(() =>
-      expect(screen.getByRole("region", { name: "Template detail" })).toHaveTextContent("local.first"),
-    );
-    expect(screen.getByRole("button", { name: "First" })).toHaveAttribute("aria-current", "true");
-    await user.click(screen.getByRole("button", { name: "Forward" }));
-    await waitFor(() =>
-      expect(screen.getByRole("region", { name: "Template detail" })).toHaveTextContent("local.second"),
-    );
-    expect(screen.getByRole("button", { name: "Second" })).toHaveAttribute("aria-current", "true");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /^First/ }));
+    expect(await screen.findByRole("region", { name: "Template detail" })).toHaveTextContent("local.first");
+    fireEvent.click(screen.getByText("Back"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await user.click(screen.getByText("Forward"));
+    expect(await screen.findByRole("region", { name: "Template detail" })).toHaveTextContent("local.first");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
 
-  it("waits for templates before showing selection guidance", () => {
+  it("shows a skeleton before the first load and keeps templates during a background refresh", () => {
     vi.mocked(useWorkspaceHubTemplatesQuery).mockReturnValue(queryState({ isLoading: true, isFetching: true }));
     const view = render(<Page />);
-    expect(screen.getByRole("heading", { name: "正在加载智能体模板…" })).toBeInTheDocument();
-    expect(screen.queryByText("正在加载 IM 工作区...")).not.toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "选一个模板" })).not.toBeInTheDocument();
+    expect(screen.getByText("正在加载智能体模板…")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Codex worker/ })).not.toBeInTheDocument();
 
-    vi.mocked(useWorkspaceHubTemplatesQuery).mockReturnValue(queryState({ data: [template] }));
-    view.rerender(<Page />);
-    expect(screen.queryByRole("heading", { name: "正在加载智能体模板…" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Codex worker/ })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "选一个模板" })).toBeInTheDocument();
-    expect(screen.getAllByRole("listitem")).toHaveLength(3);
-  });
-
-  it("keeps existing templates visible during a background refresh", () => {
     vi.mocked(useWorkspaceHubTemplatesQuery).mockReturnValue(queryState({ data: [template], isFetching: true }));
-    render(<Page />);
+    view.rerender(<Page />);
     expect(screen.getByText("正在刷新模板…")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Codex worker/ })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "选一个模板" })).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "正在加载智能体模板…" })).not.toBeInTheDocument();
+    expect(screen.queryByText("正在加载智能体模板…")).not.toBeInTheDocument();
   });
 
-  it("removes an unlisted remote template and closes its detail after a manual refresh", async () => {
+  it("closes the drawer when a background refresh removes its remote template", async () => {
     const { useWorkspaceHubTemplatesQuery: useActualQuery } = await vi.importActual<
       typeof import("@/hooks/workspace/workspaceQueries")
     >("@/hooks/workspace/workspaceQueries");
@@ -517,20 +593,26 @@ describe("agent overview guidance and template loading", () => {
     const fetch = vi.spyOn(hubAPI, "fetchHubTemplates").mockImplementation(async (scope) => {
       return scope === "remote" ? catalog : [template];
     });
+    const now = Date.now();
+    const nowSpy = vi.spyOn(Date, "now").mockReturnValue(now);
     try {
       const user = userEvent.setup();
-      render(<Page route="/agents?tab=templates&template=agentichub%2Fvisit-prep" />);
-      expect(await screen.findByRole("button", { name: "Visit Prep" })).toBeVisible();
-      expect(fetch).toHaveBeenCalledWith("remote", true);
+      render(<Page route="/agents?tab=templates" />);
+      const card = await screen.findByRole("button", { name: /Visit Prep/ });
+      expect(fetch).toHaveBeenCalledWith("remote", false);
+      await user.click(card);
       expect(await screen.findByRole("region", { name: "Template detail" })).toHaveTextContent(remote.id!);
 
       catalog = [];
-      await user.click(screen.getByRole("button", { name: "刷新模板" }));
-      await waitFor(() => expect(screen.queryByRole("button", { name: "Visit Prep" })).not.toBeInTheDocument());
+      nowSpy.mockReturnValue(now + 31_000);
+      act(() => window.dispatchEvent(new Event("focus")));
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      await waitFor(() => expect(screen.queryByRole("button", { name: /Visit Prep/ })).not.toBeInTheDocument());
       expect(fetch.mock.calls.filter(([scope]) => scope === "remote")).toHaveLength(2);
       expect(screen.queryByRole("region", { name: "Template detail" })).not.toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Codex worker" })).toBeVisible();
+      expect(screen.getByRole("button", { name: /Codex worker/ })).toBeVisible();
     } finally {
+      nowSpy.mockRestore();
       fetch.mockRestore();
       vi.mocked(useWorkspaceHubTemplatesQuery).mockReset();
     }
@@ -728,9 +810,10 @@ describe("agent overview guidance and template loading", () => {
     const refetch = vi.fn();
     vi.mocked(useWorkspaceHubTemplatesQuery).mockReturnValue(queryState({ data: [template], isError: true, refetch }));
     render(<Page />);
-    expect(screen.getByText("社区模板加载失败，已加载的模板仍可使用，请重试。")).toBeInTheDocument();
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent("社区模板加载失败，已加载的模板仍可使用，请重试。");
     expect(screen.getByRole("button", { name: /Codex worker/ })).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "重试" }));
+    await user.click(within(alert).getByRole("button", { name: "重试" }));
     expect(refetch).toHaveBeenCalledOnce();
   });
 
@@ -739,23 +822,21 @@ describe("agent overview guidance and template loading", () => {
     vi.mocked(useWorkspaceHubTemplatesQuery).mockReturnValue(state);
     render(<Page />);
     expect(screen.getByRole("heading", { name: "模板加载失败" })).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "选一个模板" })).not.toBeInTheDocument();
-    await userEvent.setup().click(screen.getAllByRole("button", { name: "重试" })[0]);
+    await userEvent.setup().click(screen.getByRole("button", { name: "重试" }));
     expect(state.refetch).toHaveBeenCalledOnce();
   });
 
   it("distinguishes an empty category from an empty search", async () => {
     vi.mocked(useWorkspaceHubTemplatesQuery).mockReturnValue(queryState({ data: [] }));
     render(<Page />);
-    expect(screen.getByRole("heading", { name: "暂无官方模板" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "还没有这一类的模板" })).toBeInTheDocument();
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: "我的 0" }));
-    expect(screen.getByRole("heading", { name: "还没有自己的模板" })).toBeInTheDocument();
-    await user.type(screen.getByRole("textbox", { name: "搜索模板名称、用途说明或来源" }), "missing");
+    await user.click(screen.getByRole("radio", { name: /^我上传的/ }));
+    expect(screen.getByRole("heading", { name: "还没有这一类的模板" })).toBeInTheDocument();
+    await user.type(screen.getByRole("textbox", { name: "搜索模板名称、用途或标签" }), "missing");
     expect(
       screen.getByRole("heading", { name: createTranslator("zh")("workspaceSearchNoResults") }),
     ).toBeInTheDocument();
-    expect(screen.getByText("试试其他关键词，或清空搜索。")).toBeInTheDocument();
   });
 
   it("shows the agent and team guide before an item is selected", () => {
@@ -768,95 +849,27 @@ describe("agent overview guidance and template loading", () => {
   });
 });
 
-it("keeps local templates first and remote templates in catalog order after pinning", async () => {
-  vi.mocked(useWorkspaceHubTemplatesQuery).mockReturnValue(
-    queryState({
-      data: [
-        { id: "alice/z", name: "Zulu", namespace: "alice", source: { kind: "remote" } },
-        { id: "alice/a", name: "Alpha", namespace: "alice", source: { kind: "remote" } },
-        { id: "local.worker", name: "Local worker", role: "worker", source: { kind: "local" } },
-      ],
-    }),
-  );
-  const user = userEvent.setup();
-  render(<Page username="alice" />);
-  await user.click(screen.getByRole("button", { name: "我的 3" }));
-  const local = screen.getByRole("button", { name: "Local worker" });
-  const zulu = screen.getByRole("button", { name: /Zulu 云端/ });
-  const alpha = screen.getByRole("button", { name: /Alpha 云端/ });
-  await user.click(within(alpha.parentElement!).getByRole("button", { name: "置顶" }));
-  expect(within(alpha.parentElement!).getByRole("button", { name: "取消置顶" })).toBeVisible();
-  expect(local.compareDocumentPosition(zulu)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-  expect(zulu.compareDocumentPosition(alpha)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-});
-
-it("moves the signed-in user's community templates to My templates with a cloud tag", async () => {
-  const remote = (namespace: string): HubTemplate => ({
-    id: `${namespace}/worker`,
-    name: `${namespace} worker`,
-    namespace,
-    source: { name: "official", kind: "remote" },
-  });
-  vi.mocked(useWorkspaceHubTemplatesQuery).mockReturnValue(
-    queryState({
-      data: [
-        template,
-        remote("agentichub"),
-        remote("alice"),
-        remote("bob"),
-        { id: "local.worker", name: "Local worker", role: "worker", source: { kind: "local" } },
-      ],
-    }),
-  );
-  const view = render(<Page username="alice" />);
-  expect(screen.getByRole("button", { name: /agentichub worker/ })).toBeInTheDocument();
-  expect(screen.queryByRole("heading", { name: /云端/ })).not.toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: /alice worker/ })).not.toBeInTheDocument();
-  await userEvent.setup().click(screen.getByRole("button", { name: "我的 2" }));
-  expect(screen.getByRole("button", { name: /alice worker 云端/ })).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Local worker" })).toBeInTheDocument();
-  const cloudHeading = screen.getByRole("heading", { name: "云端（1）" });
-  expect(screen.getByRole("button", { name: "Local worker" }).compareDocumentPosition(cloudHeading)).toBe(
-    Node.DOCUMENT_POSITION_FOLLOWING,
-  );
-  expect(cloudHeading.compareDocumentPosition(screen.getByRole("button", { name: /alice worker 云端/ }))).toBe(
-    Node.DOCUMENT_POSITION_FOLLOWING,
-  );
-  expect(within(screen.getByRole("button", { name: /alice worker 云端/ })).getByText("云端")).toBeVisible();
-  expect(screen.getByRole("link", { name: "管理云端模板" })).toHaveAttribute(
-    "href",
-    "https://qa.opencsg.com/agentichub?view=resources&subview=template",
-  );
-  expect(screen.queryByRole("button", { name: /bob worker|agentichub worker|Codex worker/ })).not.toBeInTheDocument();
-  view.rerender(<Page />);
-  expect(screen.queryByRole("button", { name: /alice worker/ })).not.toBeInTheDocument();
-  expect(within(screen.getByRole("complementary")).queryByText("云端")).not.toBeInTheDocument();
-  expect(screen.queryByRole("heading", { name: /云端/ })).not.toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Local worker" })).toBeInTheDocument();
-});
-
-describe("personal template cloud sign-in", () => {
-  const route = "/agents?tab=templates&filter=personal";
+describe("template market cloud sign-in", () => {
+  const route = "/agents?tab=templates";
   beforeEach(() => {
     vi.mocked(useWorkspaceHubTemplatesQuery).mockReturnValue(
       queryState({
         data: [
           template,
           { id: "local.worker", name: "Local worker", role: "worker", source: { kind: "local" } },
-          { id: "alice/worker", name: "Cloud worker", source: { kind: "remote" } },
+          { id: "alice/worker", name: "Cloud worker", namespace: "alice", source: { kind: "remote" } },
         ],
       }),
     );
   });
 
-  it("shows the sign-in prompt below usable local templates", () => {
+  it("shows the sign-in prompt below the usable local templates", () => {
     render(<Page route={route} />);
-    const local = screen.getByRole("button", { name: "Local worker" });
+    const local = screen.getByRole("button", { name: /Local worker/ });
     const prompt = screen.getByRole("region", { name: "登录后查看云端模板" });
     expect(local.compareDocumentPosition(prompt) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(within(prompt).getByText("你在 AgenticHub 上的模板，登录后才能列出来。")).toBeVisible();
     expect(within(prompt).getByRole("button", { name: "去登录" })).toBeEnabled();
-    expect(screen.queryByRole("button", { name: /Cloud worker/ })).not.toBeInTheDocument();
   });
 
   it.each([false, true])("uses the existing authentication guard (authorized=%s)", async (authorized) => {
@@ -886,67 +899,25 @@ describe("personal template cloud sign-in", () => {
     const view = render(<Page route={route} />);
     view.rerender(<Page route={route} username="alice" />);
     expect(screen.queryByRole("button", { name: "去登录" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Cloud worker 云端/ })).toBeVisible();
+    expect(screen.getByRole("button", { name: /Cloud worker/ })).toBeVisible();
     view.rerender(<Page route={route} username="alice" authExpired />);
     expect(screen.getByRole("button", { name: "去登录" })).toBeVisible();
-    expect(screen.queryByRole("button", { name: /Cloud worker/ })).not.toBeInTheDocument();
     view.rerender(<Page route={route} />);
     expect(screen.getByRole("button", { name: "去登录" })).toBeVisible();
   });
 
-  it.each([false, true])("keeps the cloud section after login with no remote templates (local=%s)", (hasLocal) => {
+  it("shows the empty state instead of a cloud section when logged in with no remote templates", () => {
     vi.mocked(useWorkspaceHubTemplatesQuery).mockReturnValue(
-      queryState({
-        data: hasLocal ? [{ id: "local.worker", name: "Local worker", role: "worker", source: { kind: "local" } }] : [],
-      }),
+      queryState({ data: [{ id: "local.worker", name: "Local worker", role: "worker", source: { kind: "local" } }] }),
     );
-    const view = render(<Page route={route} />);
-    expect(screen.getByRole("button", { name: "去登录" })).toBeVisible();
-    view.rerender(<Page route={route} username="alice" />);
-    const list = within(screen.getByRole("complementary"));
-    const heading = list.getByRole("heading", { name: "云端（0）" });
-    const empty = list.getByText("暂无云端智能体");
-    expect(heading.compareDocumentPosition(empty) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(list.queryByRole("button", { name: "去登录" })).not.toBeInTheDocument();
-    if (hasLocal) expect(list.getByRole("button", { name: "Local worker" })).toBeVisible();
-    expect(list.getByRole("link", { name: "管理云端模板" })).toBeVisible();
+
+    render(<Page route={`${route}&filter=third`} username="alice" />);
+    expect(screen.getByRole("heading", { name: "还没有这一类的模板" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "去登录" })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "管理云端模板" })).toBeVisible();
   });
 
   it.each([{ isLoading: true }, { isFetching: true }, { isError: true }])(
-    "keeps the cloud heading without showing an empty result before a successful load: %j",
-    (state) => {
-      vi.mocked(useWorkspaceHubTemplatesQuery).mockReturnValue(queryState(state));
-      render(<Page route={route} username="alice" />);
-      expect(screen.getByRole("heading", { name: "云端（0）" })).toBeVisible();
-      expect(screen.queryByText("暂无云端智能体")).not.toBeInTheDocument();
-    },
-  );
-
-  it("localizes the empty cloud section", () => {
-    vi.mocked(useWorkspaceHubTemplatesQuery).mockReturnValue(queryState({ data: [] }));
-    render(<Page route={route} username="alice" locale="en" />);
-    expect(screen.getByRole("heading", { name: "Cloud (0)" })).toBeVisible();
-    expect(screen.getByText("No cloud agents yet")).toBeVisible();
-  });
-
-  it("distinguishes a filtered cloud list from an account with no cloud templates", async () => {
-    render(<Page route={route} username="alice" />);
-    await userEvent.setup().type(screen.getByRole("textbox", { name: "搜索模板名称、用途说明或来源" }), "missing");
-    const list = within(screen.getByRole("complementary"));
-    expect(list.getByRole("heading", { name: "云端（0）" })).toBeVisible();
-    expect(list.getByText(createTranslator("zh")("workspaceSearchNoResults"))).toBeVisible();
-    expect(list.queryByText("暂无云端智能体")).not.toBeInTheDocument();
-  });
-
-  it.each(["/agents", "/agents?tab=templates", "/agents?tab=plaza"])(
-    "keeps this prompt scoped to personal templates: %s",
-    (route) => {
-      render(<Page route={route} />);
-      expect(screen.queryByRole("region", { name: "登录后查看云端模板" })).not.toBeInTheDocument();
-    },
-  );
-
-  it.each([{ isLoading: true }, { isError: true }])(
     "keeps sign-in available while templates are unavailable: %j",
     (state) => {
       vi.mocked(useWorkspaceHubTemplatesQuery).mockReturnValue(queryState(state));
@@ -954,6 +925,17 @@ describe("personal template cloud sign-in", () => {
       expect(screen.getByRole("button", { name: "去登录" })).toBeEnabled();
     },
   );
+
+  it.each(["/agents", "/agents?tab=plaza"])("keeps this prompt scoped to the templates tab: %s", (route) => {
+    render(<Page route={route} />);
+    expect(screen.queryByRole("region", { name: "登录后查看云端模板" })).not.toBeInTheDocument();
+  });
+
+  it("hides this prompt on the local-only filter", () => {
+    render(<Page route={`${route}&filter=local`} />);
+    expect(screen.queryByRole("region", { name: "登录后查看云端模板" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Local worker/ })).toBeVisible();
+  });
 });
 
 describe("agent overview list summaries", () => {
@@ -1035,7 +1017,7 @@ describe("agent overview list summaries", () => {
     }
   });
 
-  it("counts visible templates by official and owned groups, excluding hidden builtins", async () => {
+  it("counts visible templates by source category, excluding hidden builtins", async () => {
     const remote = (namespace: string): HubTemplate => ({
       id: `${namespace}/worker`,
       name: `${namespace} worker`,
@@ -1054,27 +1036,33 @@ describe("agent overview list summaries", () => {
         ],
       }),
     );
-    render(<Page username="alice" />);
-    expect(screen.getByRole("tab", { name: "智能体模板 4" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "官方 2" })).toHaveAttribute("aria-pressed", "true");
-    await userEvent.setup().click(screen.getByRole("button", { name: "我的 2" }));
-    expect(screen.getByRole("button", { name: /alice worker/ })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Local worker" })).toBeVisible();
+    render(<Page route="/agents?tab=templates&filter=all" username="alice" />);
+
+    expect(screen.getByRole("tab", { name: "智能体模板 5" })).toBeVisible();
+
+    for (const [label, count] of [
+      ["全部", 5],
+      ["本地", 2],
+      ["官方", 1],
+      ["第三方", 1],
+      ["我上传的", 1],
+    ] as const) {
+      expect(screen.getByRole("radio", { name: new RegExp(`^${label} ${count}$`) })).toBeVisible();
+    }
     expect(screen.queryByRole("button", { name: /Manager template/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /bob worker/ })).not.toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "智能体模板 4" })).toBeVisible();
+    await userEvent.setup().click(screen.getByRole("radio", { name: /^我上传的/ }));
+    expect(screen.getByRole("button", { name: /alice worker/ })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /bob worker|agentichub worker|Codex worker/ })).not.toBeInTheDocument();
   });
 
   it("does not claim zero templates while the initial request is pending", () => {
     vi.mocked(useWorkspaceHubTemplatesQuery).mockReturnValue(queryState({ isLoading: true }));
     const view = render(<Page />);
     expect(screen.getByRole("tab", { name: "智能体模板" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "官方" })).toBeVisible();
     vi.mocked(useWorkspaceHubTemplatesQuery).mockReturnValue(queryState({ data: [] }));
     view.rerender(<Page />);
     expect(screen.getByRole("tab", { name: "智能体模板 0" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "官方 0" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "我的 0" })).toBeVisible();
+    expect(screen.getByRole("radio", { name: /^全部 0$/ })).toBeVisible();
   });
 });
 
@@ -1160,6 +1148,35 @@ describe("cloud agent plaza", () => {
     expect(screen.getAllByText("推荐")).toHaveLength(1);
   });
 
+  it("previews a private agent published by someone else without adding it or clearing the search", async () => {
+    const user = userEvent.setup();
+    const agent = { ...cloudAgentFixture[0], visibility: "private" as const, ownedByCurrentUser: false };
+    vi.mocked(fetchRelayCatalog).mockResolvedValue([agent]);
+    render(<Page route="/agents?tab=plaza" username="alice" />);
+
+    const search = await screen.findByRole("textbox", { name: "搜索智能体名称、用途或发布者" });
+    await user.type(search, "合同");
+    await user.click(screen.getByRole("radio", { name: "他人发布 1" }));
+    const section = screen.getByRole("region", { name: "他人发布" });
+    expect(within(section).getByText("私有")).toBeVisible();
+
+    const preview = within(section).getByRole("button", { name: "查看档案" });
+    await user.click(preview);
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("heading", { name: agent.name })).toBeVisible();
+    expect(within(dialog).getByText("AgenticHub")).toBeVisible();
+    expect(within(dialog).queryByRole("button", { name: createTranslator("zh")("agentStartTask") })).toBeNull();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(preview).toHaveFocus());
+    expect(search).toHaveValue("合同");
+    expect(screen.getByRole("radio", { name: "他人发布 1" })).toBeChecked();
+    expect(screen.queryByText("已添加")).not.toBeInTheDocument();
+
+    await user.click(within(section).getByRole("button", { name: "添加到我的智能体" }));
+    expect(within(section).getByText("已添加")).toBeVisible();
+    expect(await screen.findByRole("button", { name: "查看智能体" })).toBeVisible();
+  });
+
   it("includes the complete cloud description in the profile body", async () => {
     const description = "第一段：" + "完整的云端智能体说明。".repeat(15) + "\n第二段：保留换行和结尾。";
     const agent = { ...cloudAgentFixture[0], description };
@@ -1172,18 +1189,18 @@ describe("cloud agent plaza", () => {
     expect(body.closest(".agent-profile-scroll-region")).toBeInTheDocument();
   });
 
-  it("switches from empty My scope to Public and adds an agent without leaving the plaza", async () => {
+  it("switches from empty My scope back to all agents and adds one without leaving the plaza", async () => {
     const user = userEvent.setup();
     render(<Page route="/agents?tab=plaza" username="alice" />);
-    await user.click(await screen.findByRole("button", { name: "我的" }));
-    await user.click(screen.getByRole("button", { name: "浏览公共智能体" }));
-    expect(screen.getByRole("button", { name: "公共" })).toHaveAttribute("aria-pressed", "true");
+    await user.click(await screen.findByRole("radio", { name: /^我发布的/ }));
+    await user.click(screen.getByRole("button", { name: "浏览全部智能体" }));
+    expect(screen.getByRole("radio", { name: /^全部/ })).toBeChecked();
     expect(screen.getByLabelText("Current URL")).toHaveTextContent("/agents?tab=plaza");
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "添加到我的智能体" }));
     expect(screen.getByRole("heading", { name: cloudAgentFixture[0].name })).toBeVisible();
     expect(screen.getByText("已添加")).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "我的" }));
+    await user.click(screen.getByRole("radio", { name: /^我发布的/ }));
     expect(screen.queryByRole("heading", { name: cloudAgentFixture[0].name })).not.toBeInTheDocument();
     expect(JSON.parse(localStorage.getItem(CLOUD_AGENTS_STORAGE_KEY)!)).toEqual(cloudAgentFixture);
   });
@@ -1207,7 +1224,7 @@ describe("cloud agent plaza", () => {
       expect(screen.getByText("智能体广场是云端资源，登录账号后才能浏览和添加。")).toBeVisible();
       expect(screen.queryByText("正在加载已发布智能体…")).not.toBeInTheDocument();
       expect(screen.queryByText("无法加载智能体广场")).not.toBeInTheDocument();
-      expect(screen.queryByRole("textbox", { name: "搜索公共智能体" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("textbox", { name: "搜索智能体名称、用途或发布者" })).not.toBeInTheDocument();
       expect(screen.queryByRole("heading", { name: "合同条款审阅" })).not.toBeInTheDocument();
       await userEvent.setup().click(screen.getByRole("button", { name: "授权登录" }));
       expect(onRequireOpenCSGAuthentication).toHaveBeenCalledOnce();
@@ -1355,9 +1372,9 @@ describe("cloud agent plaza", () => {
     view.unmount();
     render(<Page route="/agents?tab=plaza" username="alice" />);
     expect(await screen.findByText("已添加")).toBeVisible();
-    await user.type(screen.getByRole("textbox", { name: "搜索公共智能体" }), "not found");
+    await user.type(screen.getByRole("textbox", { name: "搜索智能体名称、用途或发布者" }), "not found");
     expect(screen.queryByRole("heading", { name: "合同条款审阅" })).not.toBeInTheDocument();
-    await user.clear(screen.getByRole("textbox", { name: "搜索公共智能体" }));
+    await user.clear(screen.getByRole("textbox", { name: "搜索智能体名称、用途或发布者" }));
     expect(screen.getByRole("heading", { name: "合同条款审阅" })).toBeVisible();
     expect(screen.getByRole("button", { name: "查看智能体" })).toBeVisible();
   });
@@ -1389,7 +1406,7 @@ describe("cloud agent plaza", () => {
   it("shows an empty My scope before adding and keeps local agents separate", async () => {
     const user = userEvent.setup();
     render(<Page route="/agents?tab=plaza" username="alice" agents={[{ id: "agent-local", name: "Local worker" }]} />);
-    await user.click(await screen.findByRole("button", { name: "我的" }));
+    await user.click(await screen.findByRole("radio", { name: /^我发布的/ }));
     expect(screen.getByText("当前账号还没有自己的云端智能体。")).toBeVisible();
     await user.click(screen.getByRole("tab", { name: "我的智能体 1" }));
     expect(screen.getByRole("button", { name: /Local worker/ })).toBeVisible();

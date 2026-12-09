@@ -63,14 +63,21 @@ describe("cloud directory availability", () => {
     expect(screen.getByText(label)).toBeVisible();
     expect(screen.queryByText(status === "online" ? "离线" : "在线")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "添加到我的智能体" })).toBeEnabled();
-    expect(screen.queryByRole("button", { name: "浏览公共智能体" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "浏览全部智能体" })).not.toBeInTheDocument();
   });
 
   it.each([
-    ["zh", "我的", "公共", "浏览公共智能体", "搜索公共智能体", "添加到我的智能体"],
-    ["en", "Mine", "Public", "Browse public agents", "Search public agents", "Add to My agents"],
+    ["zh", /^我发布的/, /^全部/, "浏览全部智能体", "搜索智能体名称、用途或发布者", "添加到我的智能体"],
+    [
+      "en",
+      /^Published by me/,
+      /^All/,
+      "Browse all agents",
+      "Search agent name, purpose, or publisher",
+      "Add to My agents",
+    ],
   ] as const)(
-    "returns to public agents from the %s empty state",
+    "returns to all agents from the %s empty state",
     async (locale, scope, publicScope, label, search, add) => {
       const onAdd = vi.fn();
       const user = userEvent.setup();
@@ -84,11 +91,11 @@ describe("cloud directory availability", () => {
         />,
         { wrapper: createQueryWrapper().wrapper },
       );
-      await user.click(screen.getByRole("button", { name: scope }));
+      await user.click(screen.getByRole("radio", { name: scope }));
       await user.type(screen.getByRole("textbox", { name: search }), "not found");
       await user.click(screen.getByRole("button", { name: label }));
-      expect(screen.getByRole("button", { name: publicScope })).toHaveAttribute("aria-pressed", "true");
-      expect(screen.getByRole("button", { name: scope })).toHaveAttribute("aria-pressed", "false");
+      expect(screen.getByRole("radio", { name: publicScope })).toBeChecked();
+      expect(screen.getByRole("radio", { name: scope })).not.toBeChecked();
       expect(screen.getByRole("textbox", { name: search })).toHaveValue("");
       expect(screen.getByRole("heading", { name: cloudAgentFixture[0].name })).toBeVisible();
       expect(screen.queryByRole("link")).not.toBeInTheDocument();
@@ -165,7 +172,7 @@ it.each(["private", "public"] as const)(
       />,
       { wrapper: createQueryWrapper().wrapper },
     );
-    await user.click(screen.getByRole("button", { name: "我的" }));
+    await user.click(screen.getByRole("radio", { name: /^我发布的/ }));
     expect(screen.getByRole("heading", { name: agent.name })).toBeVisible();
     expect(screen.queryByRole("heading", { name: shared.name })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "添加到我的智能体" }));
