@@ -33,7 +33,7 @@ func currentSession() (driveSession, error) {
 	if err != nil {
 		return driveSession{}, err
 	}
-	if !found || !record.Status().Authenticated || record.Account.UserID == "" {
+	if !found || !record.Status().Authenticated || record.Account.UserUUID == "" {
 		return driveSession{}, ErrLoginRequired
 	}
 	service, ok := endpointsBySite[strings.TrimRight(record.Account.BaseURL, "/")]

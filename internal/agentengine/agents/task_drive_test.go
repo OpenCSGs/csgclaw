@@ -50,7 +50,7 @@ func TestTaskDriveChecksTheCurrentAccountBeforeMounting(t *testing.T) {
 	}
 	login := func(site, user string) {
 		t.Helper()
-		if err := store.Save(auth.Record{Account: auth.Account{BaseURL: site, UserID: user}, Tokens: auth.Tokens{AccessToken: "test-token"}}); err != nil {
+		if err := store.Save(auth.Record{Account: auth.Account{BaseURL: site, UserID: user, UserUUID: "uuid-" + user}, Tokens: auth.Tokens{AccessToken: "test-token"}}); err != nil {
 			t.Fatal(err)
 		}
 	}

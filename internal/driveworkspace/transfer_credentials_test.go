@@ -31,7 +31,7 @@ type transferRotation struct {
 }
 
 func (s *transferRotation) getInfo(w http.ResponseWriter, r *http.Request) {
-	if r.Header.Get("Authorization") != "Bearer test-session" || r.URL.Query().Get("user_id") != "alice" {
+	if r.Header.Get("Authorization") != "Bearer test-session" || r.URL.RawQuery != "user_uuid="+testUserUUID {
 		w.WriteHeader(403)
 		return
 	}
@@ -44,7 +44,7 @@ func (s *transferRotation) getInfo(w http.ResponseWriter, r *http.Request) {
 	if s.started && !time.Now().Before(s.expiration) {
 		c = temporaryCredentials{Key: "new-key", Secret: "new-secret", Token: "new-token", Expiration: time.Now().Add(time.Hour)}
 	}
-	_ = json.NewEncoder(w).Encode(map[string]any{"user_id": "alice", "bucket": "alice", "sts_credentials": c})
+	_ = json.NewEncoder(w).Encode(map[string]any{"user_uuid": testUserUUID, "bucket": testBucket, "sts_credentials": c})
 }
 
 func (s *transferRotation) proxy(t *testing.T, upstream string) *httptest.Server {
@@ -59,7 +59,7 @@ func (s *transferRotation) proxy(t *testing.T, upstream string) *httptest.Server
 		old := token == "old-token"
 		auth := r.Header.Get("Authorization")
 		part := s.upload && r.Method == "PUT" && r.URL.Query().Get("partNumber") != ""
-		get := !s.upload && r.Method == "GET" && r.URL.Path == "/alice/large.bin"
+		get := !s.upload && r.Method == "GET" && r.URL.Path == "/"+testBucket+"/large.bin"
 		s.mu.Lock()
 		expiry := s.expiration
 		valid := old && strings.Contains(auth, "Credential=old-key/") && time.Now().Before(expiry) ||
@@ -135,10 +135,10 @@ func TestFileTransfersAcrossSessionExpiration(t *testing.T) {
 	for _, op := range []string{"upload", "download"} {
 		t.Run(op, func(t *testing.T) {
 			host := t.TempDir()
-			if err := os.Mkdir(filepath.Join(host, "alice"), 0700); err != nil {
+			if err := os.Mkdir(filepath.Join(host, testBucket), 0700); err != nil {
 				t.Fatal(err)
 			}
-			object := filepath.Join(host, "alice", "large.bin")
+			object := filepath.Join(host, testBucket, "large.bin")
 			if op == "download" {
 				if err := os.Link(source, object); err != nil {
 					t.Fatal(err)

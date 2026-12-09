@@ -18,15 +18,15 @@ func TestCloudFilesAgainstS3(t *testing.T) {
 	}
 	login(t, "alice")
 	host := t.TempDir()
-	if err := os.Mkdir(filepath.Join(host, "alice"), 0700); err != nil {
+	if err := os.Mkdir(filepath.Join(host, testBucket), 0700); err != nil {
 		t.Fatal(err)
 	}
 	addr := serveTestS3(t, host)
 	testDriveService(t, "http://"+addr, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer test-session" || r.URL.Query().Get("user_id") != "alice" {
+		if r.Header.Get("Authorization") != "Bearer test-session" || r.URL.RawQuery != "user_uuid="+testUserUUID {
 			t.Error("incorrect IAM account")
 		}
-		fmt.Fprint(w, `{"user_id":"alice","bucket":"alice","sts_credentials":{"access_key_id":"test-key","secret_access_key":"test-secret","session_token":"test-token","expiration":"2099-01-01T00:00:00Z"}}`)
+		fmt.Fprintf(w, `{"user_uuid":"%s","bucket":"%s","sts_credentials":{"access_key_id":"test-key","secret_access_key":"test-secret","session_token":"test-token","expiration":"2099-01-01T00:00:00Z"}}`, testUserUUID, testBucket)
 	}))
 	ctx := t.Context()
 	personal, err := PersonalTaskDrive()

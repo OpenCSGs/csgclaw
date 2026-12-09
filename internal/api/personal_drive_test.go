@@ -44,7 +44,7 @@ func TestPersonalDriveResolvesFromSignedInAccount(t *testing.T) {
 	}
 	previous := ""
 	for _, user := range []string{"alice", "bob"} {
-		if err := store.Save(auth.Record{Tokens: auth.Tokens{AccessToken: "test-session"}, Account: auth.Account{UserID: user, Name: "Display name", BaseURL: auth.StageCSGHubBaseURL}}); err != nil {
+		if err := store.Save(auth.Record{Tokens: auth.Tokens{AccessToken: "test-session"}, Account: auth.Account{UserID: user, UserUUID: "uuid-" + user, Name: "Display name", BaseURL: auth.StageCSGHubBaseURL}}); err != nil {
 			t.Fatal(err)
 		}
 		before, err := os.ReadFile(statePath)
@@ -75,7 +75,7 @@ func TestDriveOperationsRejectUnconfiguredEnvironments(t *testing.T) {
 	h := new(Handler)
 	for _, site := range []string{auth.DefaultCSGHubBaseURL, "https://qa.opencsg.com", "https://custom.example.org"} {
 		t.Run(site, func(t *testing.T) {
-			if err := store.Save(auth.Record{Tokens: auth.Tokens{AccessToken: "test-session"}, Account: auth.Account{UserID: "alice", BaseURL: site}}); err != nil {
+			if err := store.Save(auth.Record{Tokens: auth.Tokens{AccessToken: "test-session"}, Account: auth.Account{UserID: "alice", UserUUID: "uuid-alice", BaseURL: site}}); err != nil {
 				t.Fatal(err)
 			}
 			for _, op := range []http.HandlerFunc{h.handlePersonalDrive, h.handleDriveFileList, h.handleDriveFileMkdir} {

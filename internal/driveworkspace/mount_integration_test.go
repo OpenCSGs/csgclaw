@@ -19,12 +19,12 @@ func TestWorkspaceMountReadWrite(t *testing.T) {
 	}
 	login(t, "alice")
 	host := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(host, "alice", "project"), 0700); err != nil {
+	if err := os.MkdirAll(filepath.Join(host, testBucket, "project"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	addr := serveTestS3(t, host)
 	testDriveService(t, "http://"+addr, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, `{"user_id":"alice","bucket":"alice","sts_credentials":{"access_key_id":"test-key","secret_access_key":"test-secret","session_token":"test-token","expiration":"2099-01-01T00:00:00Z"}}`)
+		fmt.Fprintf(w, `{"user_uuid":"%s","bucket":"%s","sts_credentials":{"access_key_id":"test-key","secret_access_key":"test-secret","session_token":"test-token","expiration":"2099-01-01T00:00:00Z"}}`, testUserUUID, testBucket)
 	}))
 
 	drive, err := PersonalTaskDrive()
@@ -55,12 +55,12 @@ func TestWorkspaceMountReadWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	waitTestFile(t, filepath.Join(host, "alice", "project", "from-agent"), "worker")
+	waitTestFile(t, filepath.Join(host, testBucket, "project", "from-agent"), "worker")
 	exe, err := executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	put := exec.Command(exe, "rcat", "drive:alice/project/from-drive")
+	put := exec.Command(exe, "rcat", a.remote("project/from-drive"))
 	stop, err := a.configureRclone(put)
 	if err != nil {
 		t.Fatal(err)

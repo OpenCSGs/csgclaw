@@ -35,7 +35,7 @@ func TestDriveFileOpen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Save(auth.Record{Tokens: auth.Tokens{AccessToken: "test-token"}, Account: auth.Account{UserID: "alice", BaseURL: auth.StageCSGHubBaseURL}}); err != nil {
+	if err := store.Save(auth.Record{Tokens: auth.Tokens{AccessToken: "test-token"}, Account: auth.Account{UserID: "alice", UserUUID: "uuid-alice", BaseURL: auth.StageCSGHubBaseURL}}); err != nil {
 		t.Fatal(err)
 	}
 	root := t.TempDir()

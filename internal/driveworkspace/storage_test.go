@@ -19,6 +19,11 @@ import (
 	"csgclaw/internal/config"
 )
 
+const (
+	testUserUUID = "550e8400-e29b-41d4-a716-446655440000"
+	testBucket   = "alice-" + testUserUUID
+)
+
 func login(t *testing.T, user string) {
 	t.Helper()
 	home := t.TempDir()
@@ -28,7 +33,7 @@ func login(t *testing.T, user string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = store.Save(auth.Record{Tokens: auth.Tokens{AccessToken: "test-session"}, Account: auth.Account{UserID: user, Name: "Display Name", UserUUID: "account-uuid", BaseURL: auth.StageCSGHubBaseURL}}); err != nil {
+	if err = store.Save(auth.Record{Tokens: auth.Tokens{AccessToken: "test-session"}, Account: auth.Account{UserID: user, Name: "Display Name", UserUUID: testUserUUID, BaseURL: auth.StageCSGHubBaseURL}}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -105,7 +110,7 @@ func TestRefreshPersonalCredentials(t *testing.T) {
 	login(t, "alice")
 	var calls atomic.Int32
 	testDriveService(t, "http://s3", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("user_id") != "alice" || r.Header.Get("Authorization") != "Bearer test-session" {
+		if r.URL.RawQuery != "user_uuid="+testUserUUID || r.Header.Get("Authorization") != "Bearer test-session" {
 			t.Error("missing personal identity")
 		}
 		call := calls.Add(1)
@@ -113,7 +118,7 @@ func TestRefreshPersonalCredentials(t *testing.T) {
 		if call == 1 {
 			exp = time.Now().Add(time.Minute)
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"user_id": "alice", "bucket": "alice", "credentials": map[string]string{"access_key_id": "long-term"}, "sts_credentials": temporaryCredentials{Key: fmt.Sprintf("temp-%d", call), Secret: "secret", Token: "token", Expiration: exp}})
+		_ = json.NewEncoder(w).Encode(map[string]any{"user_uuid": testUserUUID, "bucket": testBucket, "credentials": map[string]string{"access_key_id": "long-term"}, "sts_credentials": temporaryCredentials{Key: fmt.Sprintf("temp-%d", call), Secret: "secret", Token: "token", Expiration: exp}})
 	}))
 	session, err := currentSession()
 	if err != nil {
@@ -220,9 +225,11 @@ func TestRefreshPersonalCredentials(t *testing.T) {
 func TestRequiresTemporaryDriveCredentials(t *testing.T) {
 	login(t, "alice")
 	for _, body := range []string{
-		`{"user_id":"alice","bucket":"alice","credentials":{"access_key_id":"long","secret_access_key":"long"}}`,
-		`{"user_id":"alice","bucket":"alice","sts_credentials":{"access_key_id":"temp","secret_access_key":"temp","expiration":"2099-01-01T00:00:00Z"}}`,
-		`{"user_id":"alice","bucket":"alice","sts_credentials":{"access_key_id":"temp","secret_access_key":"temp","session_token":"token","expiration":"2000-01-01T00:00:00Z"}}`,
+		`{"user_uuid":"550e8400-e29b-41d4-a716-446655440001","bucket":"` + testBucket + `","sts_credentials":{"access_key_id":"temp","secret_access_key":"temp","session_token":"token","expiration":"2099-01-01T00:00:00Z"}}`,
+		`{"user_id":"` + testUserUUID + `","bucket":"` + testBucket + `","sts_credentials":{"access_key_id":"temp","secret_access_key":"temp","session_token":"token","expiration":"2099-01-01T00:00:00Z"}}`,
+		`{"user_uuid":"` + testUserUUID + `","bucket":"` + testBucket + `","credentials":{"access_key_id":"long","secret_access_key":"long"}}`,
+		`{"user_uuid":"` + testUserUUID + `","bucket":"` + testBucket + `","sts_credentials":{"access_key_id":"temp","secret_access_key":"temp","expiration":"2099-01-01T00:00:00Z"}}`,
+		`{"user_uuid":"` + testUserUUID + `","bucket":"` + testBucket + `","sts_credentials":{"access_key_id":"temp","secret_access_key":"temp","session_token":"token","expiration":"2000-01-01T00:00:00Z"}}`,
 	} {
 		testDriveService(t, "http://s3", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, body) }))
 		session, err := currentSession()
@@ -243,7 +250,7 @@ func TestIAMRenewalFailure(t *testing.T) {
 			w.WriteHeader(int(code))
 			return
 		}
-		_ = json.NewEncoder(w).Encode(account{User: "alice", Bucket: "alice", Credentials: temporaryCredentials{Key: "temp", Secret: "secret", Token: "token", Expiration: time.Now().Add(2 * time.Minute)}})
+		_ = json.NewEncoder(w).Encode(account{UserUUID: testUserUUID, Bucket: testBucket, Credentials: temporaryCredentials{Key: "temp", Secret: "secret", Token: "token", Expiration: time.Now().Add(2 * time.Minute)}})
 	}))
 	session, err := currentSession()
 	if err != nil {

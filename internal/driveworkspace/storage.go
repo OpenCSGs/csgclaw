@@ -32,7 +32,7 @@ type temporaryCredentials struct {
 }
 
 type account struct {
-	User        string               `json:"user_id"`
+	UserUUID    string               `json:"user_uuid"`
 	Bucket      string               `json:"bucket"`
 	Credentials temporaryCredentials `json:"sts_credentials"`
 	owner       string
@@ -89,7 +89,7 @@ func loadIAM(ctx context.Context, session driveSession) (account, error) {
 var errIAMUnavailable = errors.New("drive_iam_unavailable")
 
 func fetchIAM(ctx context.Context, session driveSession) (account, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, session.IAM+"/opencsg/v1/getinfo?"+url.Values{"user_id": {session.UserID}}.Encode(), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, session.IAM+"/opencsg/v1/getinfo?"+url.Values{"user_uuid": {session.UserUUID}}.Encode(), nil)
 	if err != nil {
 		return account{}, err
 	}
@@ -113,7 +113,7 @@ func fetchIAM(ctx context.Context, session driveSession) (account, error) {
 		return account{}, fmt.Errorf("Drive IAM returned HTTP %d", res.StatusCode)
 	}
 	var a account
-	if err = json.NewDecoder(io.LimitReader(res.Body, 4<<20)).Decode(&a); err != nil || a.User != session.UserID || !validBucket(a.Bucket) || a.Credentials.Key == "" || a.Credentials.Secret == "" || a.Credentials.Token == "" || !a.Credentials.Expiration.After(time.Now()) {
+	if err = json.NewDecoder(io.LimitReader(res.Body, 4<<20)).Decode(&a); err != nil || a.UserUUID != session.UserUUID || !validBucket(a.Bucket) || a.Credentials.Key == "" || a.Credentials.Secret == "" || a.Credentials.Token == "" || !a.Credentials.Expiration.After(time.Now()) {
 		return account{}, errors.New("invalid Drive IAM account response")
 	}
 	return a, nil
