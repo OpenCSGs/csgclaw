@@ -3,19 +3,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } 
 import { useLocation, useNavigate } from "react-router-dom";
 import { Cloud, List, LogIn, Plus, Search } from "lucide-react";
 import { apiErrorCode } from "@/api/client";
-import {
-  Button,
-  DialogBody,
-  DialogCloseButton,
-  DialogContent,
-  DialogHeader,
-  DialogRoot,
-  DialogTitle,
-  PanelHeader,
-  EmptyState,
-  TextInput,
-  StatusBadge,
-} from "@/components/ui";
+import { Button, PanelHeader, EmptyState, TextInput, StatusBadge } from "@/components/ui";
 import { AgentAvatarContent } from "@/components/business/AgentAvatar";
 import { EntityPinHeading, EntityPinRow } from "@/components/business/EntityPinRow";
 import { entityPinKey, partitionPinned, usePinnedEntities, type Pinnable } from "@/hooks/workspace/usePinnedEntities";
@@ -49,6 +37,7 @@ import {
 import styles from "./AgentOverviewPage.module.css";
 import { useAgentViewBindings } from "@/hooks/workspace/useAgentViewBindings";
 import { AgentOverviewGuide } from "./components";
+import { AgentOverviewDrawer } from "./components/AgentOverviewDrawer";
 import { useAgentOverviewListState } from "./useAgentOverviewListState";
 
 const AgentView = lazy(() =>
@@ -542,38 +531,20 @@ export function AgentOverviewPage() {
               </section>
             }
           />
-          <DialogRoot
+          <AgentOverviewDrawer
             open={Boolean(selectedTemplateID)}
-            onOpenChange={(open) => {
-              if (!open) closeTemplate();
-            }}
+            onClose={closeTemplate}
+            title={t("templateDetailPanel")}
+            closeLabel={t("close")}
+            triggerRef={templateTriggerRef}
+            fallbackFocusRef={templateSearchRef}
           >
-            <DialogContent
-              className={styles.templatePanel}
-              aria-describedby={undefined}
-              scrollBody
-              overlayClassName={styles.templatePanelBackdrop}
-              onCloseAutoFocus={(event) => {
-                event.preventDefault();
-                const trigger = templateTriggerRef.current;
-                templateTriggerRef.current = null;
-                if (trigger?.isConnected) trigger.focus();
-                else templateSearchRef.current?.focus();
-              }}
-            >
-              <DialogHeader className={styles.templatePanelBar}>
-                <DialogCloseButton label={t("close")} title="" variant="tertiaryGray" iconOnly />
-                <DialogTitle className={styles.templatePanelTitle}>{t("templateDetailPanel")}</DialogTitle>
-              </DialogHeader>
-              <DialogBody className={styles.templatePanelBody}>
-                {selectedTemplateID === currentTemplateID && currentResourceType === "template" ? (
-                  <Suspense fallback={<EmptyState title={t("agentPlazaTemplateLoading")} />}>
-                    <HubDetailPane {...controller.hubViewProps} inlineTemplateDetail />
-                  </Suspense>
-                ) : null}
-              </DialogBody>
-            </DialogContent>
-          </DialogRoot>
+            {selectedTemplateID === currentTemplateID && currentResourceType === "template" ? (
+              <Suspense fallback={<EmptyState title={t("agentPlazaTemplateLoading")} />}>
+                <HubDetailPane {...controller.hubViewProps} inlineTemplateDetail />
+              </Suspense>
+            ) : null}
+          </AgentOverviewDrawer>
         </>
       ) : (
         <div className={styles.split}>

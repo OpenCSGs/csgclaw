@@ -28,6 +28,7 @@ import {
 } from "@/components/ui";
 import { filterCloudAgents, type CloudAgent } from "@/models/cloudAgents";
 import type { TranslateFn } from "@/models/conversations";
+import { AgentOverviewDrawer } from "../AgentOverviewDrawer";
 import styles from "./AgentPlaza.module.css";
 
 export function AgentPlazaLayout({ t, children }: { t: TranslateFn; children: ReactNode }) {
@@ -86,7 +87,7 @@ function AgentCardDescription({ description, name, t }: { description: string; n
       {content && truncated ? (
         <DialogRoot>
           <DialogTrigger asChild>
-            <Button size="sm" variant="linkColor">
+            <Button className={styles.cardAction} size="sm" variant="linkColor">
               {t("agentPlazaReadDescription")}
             </Button>
           </DialogTrigger>
@@ -112,6 +113,13 @@ export function AgentPlaza({ agents, addedIDs, t, onAdd, onOpen, probeAvailabili
   const [scope, setScope] = useState<PlazaScope>("all");
   const [previewID, setPreviewID] = useState("");
   const previewTrigger = useRef<HTMLButtonElement>(null);
+  const plazaSearchRef = useRef<HTMLInputElement>(null);
+
+  function openPreview(id: string, trigger: HTMLButtonElement) {
+    previewTrigger.current = trigger;
+    setPreviewID(id);
+  }
+
   const counts: Record<PlazaScope, number> = {
     all: agents.length,
     public: agents.filter((agent) => !agent.ownedByCurrentUser).length,
@@ -182,6 +190,7 @@ export function AgentPlaza({ agents, addedIDs, t, onAdd, onOpen, probeAvailabili
         <label className={styles.search}>
           <Search size={15} aria-hidden="true" />
           <TextInput
+            ref={plazaSearchRef}
             variant="plain"
             size="sm"
             aria-label={t("agentPlazaSearch")}
@@ -241,7 +250,14 @@ export function AgentPlaza({ agents, addedIDs, t, onAdd, onOpen, probeAvailabili
                           </span>
                           <div className={styles.identity}>
                             <h2>
-                              {agent.name}
+                              <button
+                                type="button"
+                                className={styles.cardPreview}
+                                aria-haspopup="dialog"
+                                onClick={(event) => openPreview(agent.id, event.currentTarget)}
+                              >
+                                {agent.name}
+                              </button>
                               {agent.recommended ? <RecommendationBadge label={t("resourceRecommended")} /> : null}
                             </h2>
                           </div>
@@ -278,15 +294,15 @@ export function AgentPlaza({ agents, addedIDs, t, onAdd, onOpen, probeAvailabili
                             <Button
                               variant="secondaryGray"
                               size="sm"
-                              onClick={(event) => {
-                                previewTrigger.current = event.currentTarget;
-                                setPreviewID(agent.id);
-                              }}
+                              className={styles.cardAction}
+                              aria-haspopup="dialog"
+                              onClick={(event) => openPreview(agent.id, event.currentTarget)}
                             >
                               {t("agentPlazaPreview")}
                             </Button>
                           ) : null}
                           <Button
+                            className={styles.cardAction}
                             variant={added ? "secondaryGray" : "primary"}
                             size="sm"
                             onClick={() => (added ? onOpen(agent.id) : onAdd(agent.id))}
@@ -332,39 +348,24 @@ export function AgentPlaza({ agents, addedIDs, t, onAdd, onOpen, probeAvailabili
           }
         />
       ) : null}
-      <DialogRoot
+      <AgentOverviewDrawer
         open={Boolean(preview)}
-        onOpenChange={(open) => {
-          if (!open) setPreviewID("");
-        }}
+        onClose={() => setPreviewID("")}
+        title={t("agentProfileTab")}
+        closeLabel={t("close")}
+        triggerRef={previewTrigger}
+        fallbackFocusRef={plazaSearchRef}
+        bodyClassName={styles.previewBody}
       >
-        <DialogContent
-          className={styles.preview}
-          aria-describedby={undefined}
-          scrollBody
-          onCloseAutoFocus={(event) => {
-            event.preventDefault();
-            previewTrigger.current?.focus();
-          }}
-        >
-          <DialogHeader>
-            <DialogTitle>{t("agentProfileTab")}</DialogTitle>
-            <DialogCloseButton label={t("close")} size="sm" variant="tertiaryGray" iconOnly />
-          </DialogHeader>
-          <DialogBody>
-            {preview ? (
-              <CloudAgentDetail
-                key={preview.id}
-                agent={preview}
-                t={t}
-                renderTemplate={
-                  renderTemplate ? (repoPath, intro) => renderTemplate(preview, repoPath, intro) : undefined
-                }
-              />
-            ) : null}
-          </DialogBody>
-        </DialogContent>
-      </DialogRoot>
+        {preview ? (
+          <CloudAgentDetail
+            key={preview.id}
+            agent={preview}
+            t={t}
+            renderTemplate={renderTemplate ? (repoPath, intro) => renderTemplate(preview, repoPath, intro) : undefined}
+          />
+        ) : null}
+      </AgentOverviewDrawer>
     </AgentPlazaLayout>
   );
 }

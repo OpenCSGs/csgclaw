@@ -1148,34 +1148,49 @@ describe("cloud agent plaza", () => {
     expect(screen.getAllByText("推荐")).toHaveLength(1);
   });
 
-  it("previews a private agent published by someone else without adding it or clearing the search", async () => {
-    const user = userEvent.setup();
-    const agent = { ...cloudAgentFixture[0], visibility: "private" as const, ownedByCurrentUser: false };
-    vi.mocked(fetchRelayCatalog).mockResolvedValue([agent]);
-    render(<Page route="/agents?tab=plaza" username="alice" />);
+  it.each(["card", "action"] as const)(
+    "opens the plaza drawer from the %s and restores focus without clearing search",
+    async (trigger) => {
+      const user = userEvent.setup();
+      const agent = { ...cloudAgentFixture[0], visibility: "private" as const, ownedByCurrentUser: false };
+      vi.mocked(fetchRelayCatalog).mockResolvedValue([agent]);
+      render(<Page route="/agents?tab=plaza" username="alice" />);
 
-    const search = await screen.findByRole("textbox", { name: "搜索智能体名称、用途或发布者" });
-    await user.type(search, "合同");
-    await user.click(screen.getByRole("radio", { name: "他人发布 1" }));
-    const section = screen.getByRole("region", { name: "他人发布" });
-    expect(within(section).getByText("私有")).toBeVisible();
+      const search = await screen.findByRole("textbox", { name: "搜索智能体名称、用途或发布者" });
+      await user.type(search, "合同");
+      await user.click(screen.getByRole("radio", { name: "他人发布 1" }));
+      const section = screen.getByRole("region", { name: "他人发布" });
+      expect(within(section).getByText("私有")).toBeVisible();
 
-    const preview = within(section).getByRole("button", { name: "查看档案" });
-    await user.click(preview);
-    const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByRole("heading", { name: agent.name })).toBeVisible();
-    expect(within(dialog).getByText("AgenticHub")).toBeVisible();
-    expect(within(dialog).queryByRole("button", { name: createTranslator("zh")("agentStartTask") })).toBeNull();
-    await user.keyboard("{Escape}");
-    await waitFor(() => expect(preview).toHaveFocus());
-    expect(search).toHaveValue("合同");
-    expect(screen.getByRole("radio", { name: "他人发布 1" })).toBeChecked();
-    expect(screen.queryByText("已添加")).not.toBeInTheDocument();
+      const card = within(section).getByRole("button", { name: agent.name });
+      const opener = trigger === "card" ? card : within(section).getByRole("button", { name: "查看档案" });
+      if (trigger === "card") {
+        opener.focus();
+        await user.keyboard("{Enter}");
+      } else {
+        await user.click(opener);
+      }
+      const dialog = await screen.findByRole("dialog", { name: "档案" });
+      expect(within(dialog).getByRole("heading", { name: agent.name })).toBeVisible();
+      expect(within(dialog).getByText("AgenticHub")).toBeVisible();
+      expect(within(dialog).queryByRole("button", { name: createTranslator("zh")("agentStartTask") })).toBeNull();
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(opener).toHaveFocus());
+      expect(search).toHaveValue("合同");
+      expect(screen.getByRole("radio", { name: "他人发布 1" })).toBeChecked();
+      expect(screen.queryByText("已添加")).not.toBeInTheDocument();
 
-    await user.click(within(section).getByRole("button", { name: "添加到我的智能体" }));
-    expect(within(section).getByText("已添加")).toBeVisible();
-    expect(await screen.findByRole("button", { name: "查看智能体" })).toBeVisible();
-  });
+      await user.click(within(section).getByRole("button", { name: "添加到我的智能体" }));
+      expect(within(section).getByText("已添加")).toBeVisible();
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      await user.click(card);
+      const addedDialog = await screen.findByRole("dialog", { name: "档案" });
+      await user.click(within(addedDialog).getByRole("button", { name: "关闭" }));
+      await user.click(within(section).getByRole("button", { name: "查看智能体" }));
+      expect(screen.getByLabelText("Current URL")).toHaveTextContent(`cloud=${agent.id}`);
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    },
+  );
 
   it("includes the complete cloud description in the profile body", async () => {
     const description = "第一段：" + "完整的云端智能体说明。".repeat(15) + "\n第二段：保留换行和结尾。";
