@@ -533,9 +533,10 @@ describe("agent overview template market", () => {
     expect(screen.getByLabelText("Current URL")).toHaveTextContent("template=builtin.codex-worker");
   });
 
-  it("opens a template linked from the URL after asynchronous loading", async () => {
+  it("returns to the local list after closing a saved template loaded from the URL", async () => {
+    const user = userEvent.setup();
     const local: HubTemplate = { id: "local.中文助手", name: "中文助手", role: "worker", source: { kind: "local" } };
-    const route = "/agents?tab=templates&filter=personal&template=local.%E4%B8%AD%E6%96%87%E5%8A%A9%E6%89%8B";
+    const route = "/agents?tab=templates&filter=local&template=local.%E4%B8%AD%E6%96%87%E5%8A%A9%E6%89%8B";
     vi.mocked(useWorkspaceHubTemplatesQuery).mockReturnValue(queryState({ isLoading: true }));
     const view = render(<Page route={route} />);
     expect(screen.getByText("正在加载智能体模板…")).toBeInTheDocument();
@@ -543,6 +544,10 @@ describe("agent overview template market", () => {
     view.rerender(<Page route={route} />);
     const dialog = await screen.findByRole("dialog");
     expect(await within(dialog).findByRole("region", { name: "Template detail" })).toHaveTextContent(local.id!);
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(screen.getByRole("radio", { name: /^本地/ })).toBeChecked();
+    expect(screen.getByRole("button", { name: /中文助手/ })).toBeVisible();
   });
 
   it("restores the opened template with browser back and forward", async () => {

@@ -35,10 +35,10 @@ describe("task routing", () => {
     expect(pathForAgentApps("agent-one")).toBe(pathForAgentResources("agent-one", "connector"));
   });
 
-  it("encodes the saved template and personal filter in the agent overview URL", () => {
-    const params = new URLSearchParams(agentTemplatesSearch("local.中文 & template"));
+  it("encodes the saved template and local filter in the agent overview URL", () => {
+    const params = new URLSearchParams(agentTemplatesSearch("local.中文 & template", "local"));
     expect(params.get("tab")).toBe("templates");
-    expect(params.get("filter")).toBe("personal");
+    expect(params.get("filter")).toBe("local");
     expect(params.get("template")).toBe("local.中文 & template");
     expect(new URLSearchParams(agentTemplatesSearch("agentichub/demo", "official")).get("filter")).toBe("official");
   });

@@ -1706,7 +1706,7 @@ describe("useAgentController", () => {
     expect(publishHubTemplateToCommunityRequest).toHaveBeenCalledWith(local.id, true);
     expect(result.current.setSelectedHubTemplateId).toHaveBeenCalledWith(remote.id);
     expect(result.current.navigatePane).toHaveBeenCalledWith({ type: WorkspacePaneTypes.agent, id: "" }, [], {
-      search: "?tab=templates&filter=personal&template=alice%2FReviewer",
+      search: "?tab=templates&filter=mine&template=alice%2FReviewer",
     });
   });
 
@@ -1757,7 +1757,7 @@ describe("useAgentController", () => {
       expect(result.current.refreshHubTemplates).toHaveBeenCalledOnce();
       expect(result.current.setSelectedHubTemplateId).toHaveBeenCalledWith("local.Reviewer");
       expect(result.current.navigatePane).toHaveBeenCalledWith({ type: WorkspacePaneTypes.agent, id: "" }, [], {
-        search: "?tab=templates&filter=personal&template=local.Reviewer",
+        search: "?tab=templates&filter=local&template=local.Reviewer",
       });
       workspaceInstructions = "corrected AGENTS.md instructions";
       await act(async () => {
@@ -1826,7 +1826,7 @@ describe("useAgentController", () => {
     expect(publishHubTemplateToCommunityRequest).not.toHaveBeenCalled();
     expect(result.current.setSelectedHubTemplateId).toHaveBeenCalledWith("local.Reviewer");
     expect(result.current.navigatePane).toHaveBeenCalledWith({ type: WorkspacePaneTypes.agent, id: "" }, [], {
-      search: "?tab=templates&filter=personal&template=local.Reviewer",
+      search: "?tab=templates&filter=local&template=local.Reviewer",
     });
   });
 
