@@ -15,6 +15,7 @@ import type { WorkspaceControllerReady } from "@/hooks/workspace/workspaceContro
 import { isVisibleInHubTemplateList } from "@/models/hubWorkspace";
 import { agenticHubTemplatesURL } from "@/models/agenticHub";
 import { isAuthenticated } from "@/models/auth";
+import { isComposerKeyboardEventComposing } from "@/models/composer";
 import { templateAvatar, templateInGroup } from "@/models/templateGroups";
 import {
   agentAvailabilityStatusLabel,
@@ -122,11 +123,13 @@ export function AgentOverviewPage() {
   const selectedCloudAgent = plaza.agents.find((agent) => agent.id === cloudID);
   const templatesTab = requestedTab === "templates" || requestedTab === "market";
   const requestedTemplateID = templatesTab ? searchParams.get("template") || "" : "";
-  const { query, filter, setListState } = useAgentOverviewListState();
   const activeID = controller.ready ? controller.activePane.id : "";
   const templateFilter = searchParams.get("filter") === "personal" ? "personal" : "official";
   const [listOpen, setListOpen] = useState(false);
   const [pinnedExpanded, setPinnedExpanded] = useState(true);
+  const { query, filter, setListState, composing, searchInput } = useAgentOverviewListState((value) => {
+    if (value.trim()) setPinnedExpanded(true);
+  });
   const listToggleRef = useRef<HTMLButtonElement>(null);
   const closeList = () => {
     setListOpen(false);
@@ -135,14 +138,14 @@ export function AgentOverviewPage() {
   useEffect(() => {
     if (!listOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
+      if (event.key === "Escape" && !composing.current && !isComposerKeyboardEventComposing(event)) {
         setListOpen(false);
         listToggleRef.current?.focus();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [listOpen]);
+  }, [composing, listOpen]);
   const templatesQuery = useWorkspaceHubTemplatesQuery({
     enabled: templatesTab,
     refreshWhenVisible: true,
@@ -544,12 +547,7 @@ export function AgentOverviewPage() {
                   size="sm"
                   aria-label={t(templatesTab ? "resourcesTemplateSearchPlaceholder" : "taskEntrySearchTarget")}
                   placeholder={t(templatesTab ? "resourcesTemplateSearchPlaceholder" : "taskEntrySearchTarget")}
-                  value={query}
-                  onChange={(event) => {
-                    const query = event.target.value;
-                    if (query.trim()) setPinnedExpanded(true);
-                    setListState((state) => ({ ...state, query }));
-                  }}
+                  {...searchInput}
                 />
               </label>
               <nav className={styles.filters} aria-label={t("agentsTab")}>
