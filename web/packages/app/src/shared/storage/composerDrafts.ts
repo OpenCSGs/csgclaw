@@ -105,7 +105,7 @@ export function getComposerDraft(key: string): DraftSnapshot {
   return key ? getCachedDraft(key).snapshot : emptyDraft;
 }
 
-type DraftCopy = { peer: string; peerValue: string };
+type DraftCopy = { peer: string; peerValue: string; sourceValue?: string };
 const copies = new Map<string, DraftCopy[]>();
 
 function draftValue({ content, attachments }: DraftSnapshot) {
@@ -113,7 +113,12 @@ function draftValue({ content, attachments }: DraftSnapshot) {
 }
 
 function isDraftCopy(value: unknown): value is DraftCopy {
-  return record(value) && typeof value.peer === "string" && typeof value.peerValue === "string";
+  return (
+    record(value) &&
+    typeof value.peer === "string" &&
+    typeof value.peerValue === "string" &&
+    (value.sourceValue === undefined || typeof value.sourceValue === "string")
+  );
 }
 
 function readDraftCopies(key: string): DraftCopy[] {
@@ -148,38 +153,53 @@ function mergeDraftCopies(...lists: DraftCopy[][]) {
   return [...merged.values()];
 }
 
-// Remembers that `targetKey` now holds a copy of `sourceKey`, so a send from
-// either side can clear the draft the user never touched. Copies made from a
-// copy keep pointing at the drafts the content came from.
+// Remembers that `targetKey` now holds a copy of `sourceKey`. Each edge stores
+// both snapshots, so a later send only walks it while both drafts still hold
+// the values they had when the copy was made.
 export function linkCopiedDraft(sourceKey: string, targetKey: string) {
   if (!sourceKey || !targetKey || sourceKey === targetKey) return;
   const sourceValue = draftValue(getComposerDraft(sourceKey));
   const targetValue = draftValue(getComposerDraft(targetKey));
   const sourceCopies = readDraftCopies(sourceKey);
   const targetCopies = readDraftCopies(targetKey);
-  writeDraftCopies(sourceKey, mergeDraftCopies([{ peer: targetKey, peerValue: targetValue }], targetCopies));
-  writeDraftCopies(targetKey, mergeDraftCopies([{ peer: sourceKey, peerValue: sourceValue }], sourceCopies));
+  writeDraftCopies(
+    sourceKey,
+    mergeDraftCopies([{ peer: targetKey, peerValue: targetValue, sourceValue }], sourceCopies),
+  );
+  writeDraftCopies(
+    targetKey,
+    mergeDraftCopies([{ peer: sourceKey, peerValue: sourceValue, sourceValue: targetValue }], targetCopies),
+  );
 }
 
 export function forgetDraftCopy(key: string) {
   if (readDraftCopies(key).length) writeDraftCopies(key, []);
 }
 
+function draftStillMatches(key: string, expected: string): boolean {
+  // A pending write is newer than localStorage. Once it settles, use storage
+  // so an edit saved by another tab is not mistaken for the cached value.
+  if (pending.has(key)) return draftValue(getCachedDraft(key).snapshot) === expected;
+  const stored = readStoredValue(key);
+  return stored !== undefined && draftValue(parseStoredDraft(stored)) === expected;
+}
+
 // A successful send drops the copy drafts it came from when the user has not
 // edited them since. Copies that drifted are kept as drafts of their own.
 export function releaseCopiedDrafts(key: string) {
-  const seen = new Set([key]);
-  const queue = readDraftCopies(key);
+  const currentValue = draftValue(getComposerDraft(key));
+  const queue = readDraftCopies(key).filter((copy) => copy.sourceValue === currentValue);
   writeDraftCopies(key, []);
+  const seen = new Set([key]);
   while (queue.length) {
     const { peer, peerValue } = queue.shift()!;
     if (seen.has(peer)) continue;
     seen.add(peer);
     const peerCopies = readDraftCopies(peer);
     writeDraftCopies(peer, []);
-    if (draftValue(getComposerDraft(peer)) !== peerValue) continue;
+    if (!draftStillMatches(peer, peerValue)) continue;
     saveComposerDraft(peer, null, []);
-    queue.push(...peerCopies);
+    queue.push(...peerCopies.filter((copy) => copy.sourceValue === peerValue));
   }
 }
 

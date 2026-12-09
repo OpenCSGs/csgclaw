@@ -250,6 +250,22 @@ describe("copied drafts", () => {
     expect(copyKeys()).toHaveLength(0);
   });
 
+  it("keeps a newer saved draft from another tab when the copy is released", () => {
+    const [attachment] = createAttachmentDrafts([new File(["contents"], "example.txt", { type: "text/plain" })]);
+    saveComposerDraft(source, { text: "copy me" }, [attachment]);
+    flushComposerDraft(source);
+    saveComposerDraft(target, { text: "copy me" }, []);
+    flushComposerDraft(target);
+    linkCopiedDraft(source, target);
+
+    const savedInAnotherTab = JSON.stringify({ text: "newer draft in another tab" });
+    localStorage.setItem(source, savedInAnotherTab);
+
+    releaseCopiedDrafts(target);
+
+    expect(localStorage.getItem(source)).toBe(savedInAnotherTab);
+  });
+
   it("follows repeated copies back to the first draft", () => {
     const third = startTaskDraftKey("test-user", "agent:u", "", "/c");
     saveComposerDraft(source, { text: "copy me" }, []);
@@ -263,5 +279,33 @@ describe("copied drafts", () => {
     expect(getComposerDraft(target).content).toEqual({});
     expect(getComposerDraft(source).content).toEqual({});
     expect(getComposerDraft(third).content).toEqual({ text: "copy me" });
+  });
+
+  it("does not inherit an older link after the middle draft was replaced", () => {
+    const third = startTaskDraftKey("test-user", "agent:u", "", "/c");
+    saveComposerDraft(source, { text: "copy me" }, []);
+    saveComposerDraft(target, { text: "copy me" }, []);
+    linkCopiedDraft(source, target);
+
+    saveComposerDraft(target, { text: "unrelated task" }, []);
+    saveComposerDraft(third, { text: "unrelated task" }, []);
+    linkCopiedDraft(target, third);
+
+    releaseCopiedDrafts(third);
+
+    expect(getComposerDraft(source).content).toEqual({ text: "copy me" });
+    expect(getComposerDraft(target).content).toEqual({});
+  });
+
+  it("does not clear the source when the copy was edited before sending", () => {
+    saveComposerDraft(source, { text: "copy me" }, []);
+    saveComposerDraft(target, { text: "copy me" }, []);
+    linkCopiedDraft(source, target);
+
+    saveComposerDraft(target, { text: "edited here" }, []);
+
+    releaseCopiedDrafts(target);
+
+    expect(getComposerDraft(source).content).toEqual({ text: "copy me" });
   });
 });
