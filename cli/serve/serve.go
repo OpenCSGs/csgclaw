@@ -19,6 +19,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1034,15 +1035,41 @@ func refreshStartupModelProviders(ctx context.Context, cfg config.Config, config
 	var changed bool
 	if cfg.IsCSGHubDeployment() {
 		const id = agent.ModelProviderIDOpenCSG
-		refresh, err := prepareCSGHubStartupAccount(ctx, llmCfg.Providers[id])
-		if err != nil || !refresh {
+		existing := llmCfg.Normalized().Providers[id].Resolved()
+		refreshForLogin, err := prepareCSGHubStartupAccount(ctx, existing)
+		if err != nil {
 			return cfg, nil, err
 		}
-		result := CheckCatalogModelProvider(ctx, agent.ModelProviderCheckInput{ID: id})
-		clearedLLM, cleared := agent.ClearModelProviderCachedState(llmCfg, id)
-		var applied bool
-		updatedLLM, applied = agent.ApplyModelProviderCheckResult(clearedLLM, id, result)
-		results, changed = []agent.ModelProviderCheckResult{result}, cleared || applied
+		var result agent.ModelProviderCheckResult
+		if refreshForLogin {
+			result = CheckCatalogModelProvider(ctx, agent.ModelProviderCheckInput{ID: id})
+		} else {
+			// Upgrades can leave a signed-in account with the old, unexpanded Auto selector.
+			if !slices.Contains(existing.Models, modelprovider.OpenCSGAutoModel) ||
+				slices.ContainsFunc(existing.Models, func(id string) bool {
+					return modelprovider.OpenCSGAutoProfileForModel(id) != ""
+				}) {
+				return cfg, nil, nil
+			}
+			status, err := auth.Default().Status(ctx)
+			if err != nil || !status.Authenticated {
+				return cfg, nil, err
+			}
+			checkCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+			result = CheckCatalogModelProvider(checkCtx, agent.ModelProviderCheckInput{ID: id, Headers: existing.Headers})
+			cancel()
+		}
+		results = []agent.ModelProviderCheckResult{result}
+
+		var cleared bool
+		if refreshForLogin {
+			// The catalog can belong to an earlier login or environment.
+			llmCfg, cleared = agent.ClearModelProviderCachedState(llmCfg, id)
+		} else if result.Status != agent.ModelProviderStatusConnected || len(result.Models) == 0 {
+			return cfg, results, nil
+		}
+		updatedLLM, changed = agent.ApplyModelProviderCheckResult(llmCfg, id, result)
+		changed = cleared || changed
 	} else {
 		updatedLLM, results, changed = agent.RefreshModelProviderCatalog(ctx, llmCfg, CheckCatalogModelProvider)
 	}

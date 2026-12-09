@@ -2271,6 +2271,9 @@ func TestRefreshStartupModelProvidersAfterTokenLogin(t *testing.T) {
 			fmt.Fprint(w, `{"data":{"token":"gk_fixture"}}`)
 		case "/aigateway/v1/models":
 			want = "Bearer gk_fixture"
+			if requests.Load() == 4 && r.Header.Get("X-Previous-Connection") != "" {
+				t.Error("new platform login used a previous connection header")
+			}
 			fmt.Fprint(w, `{"data":[{"id":"auto","metadata":{"auto_routing":{"default_profile":"balanced","profiles":[{"id":"balanced"}]}}}]}`)
 		default:
 			t.Errorf("unexpected request to %s", r.URL.Path)
@@ -2293,7 +2296,7 @@ func TestRefreshStartupModelProvidersAfterTokenLogin(t *testing.T) {
 		Models: config.LLMConfig{Default: "remote.original", Providers: map[string]config.ProviderConfig{
 			"remote":  {BaseURL: server.URL + "/remote", Models: []string{"original"}},
 			"custom":  {BaseURL: server.URL + "/custom", APIKey: "custom-key"},
-			"opencsg": {Models: []string{"stale"}},
+			"opencsg": {Models: []string{"stale"}, Headers: map[string]string{"X-Previous-Connection": "fixture"}},
 		}},
 	}
 	path := filepath.Join(home, ".csgclaw", "config.toml")
@@ -2326,10 +2329,19 @@ func TestRefreshStartupModelProvidersAfterTokenLogin(t *testing.T) {
 	if _, results, err := refreshStartupModelProviders(t.Context(), updated, path, nil); err != nil || len(results) != 0 || requests.Load() != 4 {
 		t.Fatalf("restart repeated login or discovery: %d requests, results %v, error %v", requests.Load(), results, err)
 	}
+	legacy := updated.Models.Providers["opencsg"]
+	legacy.Models = []string{"auto"}
+	updated.Models.Providers["opencsg"] = legacy
+	refreshed, results, err := refreshStartupModelProviders(t.Context(), updated, path, nil)
+	if err != nil || len(results) != 1 || requests.Load() != 5 ||
+		!slices.Equal(refreshed.Models.Providers["opencsg"].Models, []string{"auto", "auto:balanced"}) {
+		t.Fatalf("expected model discovery for unexpanded Auto: %d requests, results %v, error %v", requests.Load(), results, err)
+	}
+	updated = refreshed
 	stale := updated.Models.Providers["opencsg"]
 	stale.LastCheckedAt = "2000-01-01T00:00:00Z"
 	updated.Models.Providers["opencsg"] = stale
-	if _, results, err := refreshStartupModelProviders(t.Context(), updated, path, nil); err != nil || len(results) != 1 || requests.Load() != 5 {
+	if _, results, err := refreshStartupModelProviders(t.Context(), updated, path, nil); err != nil || len(results) != 1 || requests.Load() != 6 {
 		t.Fatalf("expected only model discovery for stale cache: %d requests, results %v, error %v", requests.Load(), results, err)
 	}
 }
@@ -2411,9 +2423,10 @@ func TestCSGHubStartupLoginSkipsIneligibleInstances(t *testing.T) {
 	})
 }
 
-func TestRefreshStartupModelProvidersSkipsCSGHub(t *testing.T) {
+func TestRefreshStartupModelProvidersSkipsSignedOutCSGHub(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("USERPROFILE", t.TempDir())
+	t.Setenv("CSGHUB_USER_TOKEN", "")
 	previous := CheckCatalogModelProvider
 	t.Cleanup(func() { CheckCatalogModelProvider = previous })
 	CheckCatalogModelProvider = func(context.Context, agent.ModelProviderCheckInput) agent.ModelProviderCheckResult {
@@ -2424,6 +2437,76 @@ func TestRefreshStartupModelProvidersSkipsCSGHub(t *testing.T) {
 	_, results, err := refreshStartupModelProviders(context.Background(), cfg, filepath.Join(t.TempDir(), "missing", "config.toml"), nil)
 	if err != nil || len(results) != 0 {
 		t.Fatalf("results = %v, error = %v", results, err)
+	}
+}
+
+func TestRefreshStartupModelProvidersForLegacyCSGHubCatalog(t *testing.T) {
+	t.Setenv("CSGHUB_USER_TOKEN", "")
+	previous := CheckCatalogModelProvider
+	t.Cleanup(func() { CheckCatalogModelProvider = previous })
+	const id = agent.ModelProviderIDOpenCSG
+	legacy := []string{"auto"}
+	tiers := []string{"auto", "auto:economy", "auto:balanced", "auto:quality"}
+	for _, tc := range []struct {
+		name, status string
+		models, want []string
+	}{
+		{"refreshes the cached catalog", agent.ModelProviderStatusConnected, tiers, tiers},
+		{"keeps the cached catalog on failure", agent.ModelProviderStatusFailed, nil, legacy},
+		{"keeps the cached catalog on an empty response", agent.ModelProviderStatusConnected, nil, legacy},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
+			store, err := auth.DefaultStore()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := store.Save(auth.Record{
+				Tokens:  auth.Tokens{AccessToken: "existing-token"},
+				Account: auth.Account{UserID: "existing-user", BaseURL: "https://hub.example"},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			cfg := config.Config{
+				Server: config.ServerConfig{DeploymentMode: "csghub"},
+				Models: config.LLMConfig{Providers: map[string]config.ProviderConfig{
+					id:       {Models: legacy, Status: agent.ModelProviderStatusConnected},
+					"remote": {BaseURL: "https://gateway.example/v1", Models: []string{"platform-model"}},
+				}},
+			}
+			configPath := filepath.Join(t.TempDir(), "config.toml")
+			if err := cfg.Save(configPath); err != nil {
+				t.Fatal(err)
+			}
+			CheckCatalogModelProvider = func(ctx context.Context, in agent.ModelProviderCheckInput) agent.ModelProviderCheckResult {
+				if in.ID != id {
+					t.Fatalf("startup checked provider %q, want %q", in.ID, id)
+				}
+				if _, ok := ctx.Deadline(); !ok {
+					t.Fatal("cloud catalog refresh has no deadline")
+				}
+				return agent.ModelProviderCheckResult{ID: id, Status: tc.status, Models: tc.models}
+			}
+			refreshed, results, err := refreshStartupModelProviders(t.Context(), cfg, configPath, nil)
+			if err != nil || len(results) != 1 {
+				t.Fatalf("results = %v, error = %v", results, err)
+			}
+			saved, err := config.Load(configPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, models := range []config.LLMConfig{refreshed.Models, saved.Models} {
+				got := models.Providers[id]
+				if !slices.Equal(got.Models, tc.want) || got.Status != agent.ModelProviderStatusConnected {
+					t.Fatalf("OpenCSG catalog = %v (%s), want %v (connected)", got.Models, got.Status, tc.want)
+				}
+				if got := models.Providers["remote"].Models; !slices.Equal(got, []string{"platform-model"}) {
+					t.Fatalf("platform provider models changed to %v", got)
+				}
+			}
+		})
 	}
 }
 
