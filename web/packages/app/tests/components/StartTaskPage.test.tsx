@@ -1121,7 +1121,7 @@ it("keeps the text but replaces draft files when the working directory changes",
 it("keeps text and source attachments when the working directory changes", async () => {
   vi.mocked(sendMessageRequest).mockResolvedValue({} as never);
   const user = userEvent.setup();
-  setup("/new", "test-model", { configuration: { workspace_dir: "/project-a" } });
+  const { create } = setup("/new", "test-model", { configuration: { workspace_dir: "/project-a" } });
   const prompt = screen.getByRole("textbox", { name: "taskEntryPrompt" });
   const file = new File(["notes"], "notes.md", { type: "text/markdown" });
   fireEvent.paste(prompt, { clipboardData: { files: [file], getData: () => "" } });
@@ -1143,6 +1143,9 @@ it("keeps text and source attachments when the working directory changes", async
       expect.objectContaining({ content: "Review notes", attachments: [file] }),
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     ),
+  );
+  expect(create).toHaveBeenCalledWith(
+    expect.objectContaining({ configuration: { workspace_dir: "/project-b" } }),
   );
 });
 
