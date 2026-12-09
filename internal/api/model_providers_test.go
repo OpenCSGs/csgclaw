@@ -127,6 +127,12 @@ func TestDesktopModelProviderCatalogRefreshesOpenCSG(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			if err := store.Save(auth.Record{
+				Tokens:  auth.Tokens{AccessToken: "fixture-login"},
+				Account: auth.Account{UserID: "fixture-user", UserUUID: "fixture-uuid", BaseURL: gateway.URL},
+			}); err != nil {
+				t.Fatal(err)
+			}
 			if err := store.SaveCSGHubProviderCredentials(auth.CSGHubProviderCredentials{
 				AIGatewayBaseURL: gateway.URL + "/v1", AIGatewayBuiltinAPIKey: "gk_catalog_fixture",
 			}); err != nil {
@@ -169,6 +175,101 @@ func TestDesktopModelProviderCatalogRefreshesOpenCSG(t *testing.T) {
 			}
 			if provider.Status != agent.ModelProviderStatusConnected || len(provider.Models) != wantCount {
 				t.Fatalf("saved OpenCSG catalog = %v (%s), want %d models and connected status", provider.Models, provider.Status, wantCount)
+			}
+		})
+	}
+}
+
+func TestDesktopModelProviderCatalogDiscardsRefreshAfterLoginChanges(t *testing.T) {
+	for _, signInAgain := range []bool{false, true} {
+		name := "sign out"
+		if signInAgain {
+			name = "switch account on the same gateway"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+			started := make(chan struct{}, 1)
+			release := make(chan struct{}, 1)
+			gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/v1/models" {
+					http.NotFound(w, r)
+					return
+				}
+				started <- struct{}{}
+				<-release
+				_, _ = w.Write([]byte(`{"data":[{"id":"previous-account-model"}]}`))
+			}))
+			defer gateway.Close()
+			defer close(release)
+
+			store, err := auth.DefaultStore()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := store.Save(auth.Record{
+				Tokens:  auth.Tokens{AccessToken: "fixture-login"},
+				Account: auth.Account{UserID: "fixture-user", UserUUID: "fixture-uuid", BaseURL: gateway.URL},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.SaveCSGHubProviderCredentials(auth.CSGHubProviderCredentials{
+				AIGatewayBaseURL: gateway.URL + "/v1", AIGatewayBuiltinAPIKey: "gk_catalog_fixture",
+			}); err != nil {
+				t.Fatal(err)
+			}
+			configPath := filepath.Join(t.TempDir(), "config.toml")
+			cfg := config.Config{
+				Models: config.LLMConfig{Providers: map[string]config.ProviderConfig{
+					agent.ModelProviderIDOpenCSG: {
+						Models: []string{"auto"}, Status: agent.ModelProviderStatusConnected, LastCheckedAt: "2026-01-01T00:00:00Z",
+					},
+				}},
+			}
+			if err := cfg.Save(configPath); err != nil {
+				t.Fatal(err)
+			}
+			handler := newModelProviderTestHandler(t, configPath, nil)
+			handler.SetRuntimeDistribution("electron")
+			routes := handler.Routes()
+			catalogDone := make(chan *httptest.ResponseRecorder, 1)
+			go func() {
+				rec := httptest.NewRecorder()
+				routes.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/model-providers", nil))
+				catalogDone <- rec
+			}()
+			select {
+			case <-started:
+			case <-time.After(3 * time.Second):
+				t.Fatal("desktop discovery did not reach the gateway")
+			}
+			logout := httptest.NewRecorder()
+			routes.ServeHTTP(logout, httptest.NewRequest(http.MethodPost, "/api/v1/auth/logout", nil))
+			if logout.Code != http.StatusOK {
+				t.Fatalf("logout status = %d; body=%s", logout.Code, logout.Body)
+			}
+			if signInAgain {
+				if err := store.Save(auth.Record{
+					Tokens:  auth.Tokens{AccessToken: "new-fixture-login"},
+					Account: auth.Account{UserID: "next-user", UserUUID: "next-uuid", BaseURL: gateway.URL},
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			release <- struct{}{}
+			select {
+			case rec := <-catalogDone:
+				if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "previous-account-model") {
+					t.Fatalf("catalog after login changed = %d %s", rec.Code, rec.Body)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("catalog request did not finish")
+			}
+			saved, err := config.Load(configPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if provider := saved.Models.Providers[agent.ModelProviderIDOpenCSG]; len(provider.Models) != 0 || provider.Status == agent.ModelProviderStatusConnected {
+				t.Fatalf("stale OpenCSG result was persisted after login changed: models = %v, status = %q", provider.Models, provider.Status)
 			}
 		})
 	}

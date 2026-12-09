@@ -103,6 +103,14 @@ func (h *Handler) listModelProviders(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) refreshDesktopOpenCSGCatalog(ctx context.Context) error {
+	store, err := auth.DefaultStore()
+	if err != nil {
+		return err
+	}
+	login, found, err := store.Load()
+	if err != nil || !found || !login.Status().Authenticated {
+		return err
+	}
 	cfg, _, err := h.loadBootstrapConfig()
 	if err != nil {
 		return err
@@ -113,7 +121,23 @@ func (h *Handler) refreshDesktopOpenCSGCatalog(ctx context.Context) error {
 	if result.Status != agent.ModelProviderStatusConnected || len(result.Models) == 0 {
 		return nil
 	}
-	_, err = h.persistModelProviderCheck(ctx, id, existing, result, false)
+	h.configMu.Lock()
+	defer h.configMu.Unlock()
+	// Sign-out and sign-in also change the catalog under configMu. An older
+	// discovery must not undo those changes after the network call completes.
+	current, found, err := store.Load()
+	if err != nil || !found || !current.Status().Authenticated {
+		return err
+	}
+	if current.Tokens != login.Tokens ||
+		current.Account.UserID != login.Account.UserID ||
+		current.Account.UserUUID != login.Account.UserUUID ||
+		current.Account.OpenCSGBaseURL != login.Account.OpenCSGBaseURL ||
+		current.Account.BaseURL != login.Account.BaseURL ||
+		!current.Account.LoggedInAt.Equal(login.Account.LoggedInAt) {
+		return nil
+	}
+	_, err = h.persistModelProviderCheckLocked(ctx, id, existing, result, false)
 	return err
 }
 
@@ -373,7 +397,9 @@ func (h *Handler) checkModelProvider(w http.ResponseWriter, r *http.Request) {
 		ModelProviderCheckResult: appCheckModelProvider(r.Context(), providerCheckInput(id, checkConfig, req.Connect)),
 	}
 	if sameModelProviderCheckConnection(existing, checkConfig) {
-		response.Provider, err = h.persistModelProviderCheck(r.Context(), id, existing, response.ModelProviderCheckResult, true)
+		h.configMu.Lock()
+		response.Provider, err = h.persistModelProviderCheckLocked(r.Context(), id, existing, response.ModelProviderCheckResult, true)
+		h.configMu.Unlock()
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -389,9 +415,7 @@ func sameModelProviderCheckConnection(a, b config.ProviderConfig) bool {
 	return !modelProviderTransportChanged(a, b) && a.Preset == b.Preset && slices.Equal(a.ImageModels, b.ImageModels)
 }
 
-func (h *Handler) persistModelProviderCheck(ctx context.Context, id string, checked config.ProviderConfig, result agent.ModelProviderCheckResult, startManager bool) (*agent.ModelProviderSummary, error) {
-	h.configMu.Lock()
-	defer h.configMu.Unlock()
+func (h *Handler) persistModelProviderCheckLocked(ctx context.Context, id string, checked config.ProviderConfig, result agent.ModelProviderCheckResult, startManager bool) (*agent.ModelProviderSummary, error) {
 	// Discovery runs outside the lock. Re-read the catalog so a slow check
 	// cannot overwrite updates made while it was querying the upstream service.
 	cfg, path, err := h.loadBootstrapConfig()
