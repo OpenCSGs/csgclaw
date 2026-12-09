@@ -124,6 +124,7 @@
 }
 
 .messages {
+  position: relative;
   min-height: 0;
   overflow: auto;
   display: flex;

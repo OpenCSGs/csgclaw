@@ -55,6 +55,8 @@ import type { ThemeMode } from "@/shared/theme/theme";
 import { MessageTimestamp, MessageTimeDivider } from "./MessageTime";
 import { MessageAttachments } from "./ConversationAttachments";
 import { ConversationMessageActions } from "./ConversationMessageActions";
+import { MessageSelectionMenu, useMessageSelectionMenu } from "./MessageSelectionMenu";
+import type { MessageSelection } from "./MessageSelectionMenu";
 import { shouldShowMessageDateDivider } from "./messageTimeUtils";
 import type { VoidOrPromise } from "./types";
 import { VideoGenerationCard } from "./VideoGenerationCard";
@@ -94,6 +96,7 @@ export type ConversationMessageListProps = {
   onPreviewUser: (user: IMUser, anchor: HTMLElement) => void;
   onPreviewAttachment?: (request: DocumentPreviewRequest) => void;
   onCitationSelect?: CitationSelectHandler;
+  onQuoteSelection?: (selection: MessageSelection) => boolean | Promise<boolean>;
   t: TranslateFn;
   theme: ThemeMode;
   usersById: UsersById;
@@ -116,6 +119,9 @@ export function ConversationMessageList(props: ConversationMessageListProps) {
       onOpenAgentDetail={props.onOpenAgentDetail ? onOpenAgentDetail : undefined}
       onPreviewAttachment={props.onPreviewAttachment ? onPreviewAttachment : undefined}
       onCitationSelect={props.onCitationSelect ? onCitationSelect : undefined}
+      // Passed through as-is: useEventCallback widens a non-void result with
+      // `undefined`, and "no handler" here means "hide the quote action".
+      onQuoteSelection={props.onQuoteSelection}
     />
   );
 }
@@ -151,8 +157,11 @@ const MessageListContent = memo(function MessageListContent({
   onPreviewUser,
   onPreviewAttachment,
   onCitationSelect,
+  onQuoteSelection,
 }: ConversationMessageListProps) {
   const lastScrollTop = useRef(0);
+  const selectionMenuRef = useRef<HTMLDivElement | null>(null);
+  const selectionMenu = useMessageSelectionMenu(messageListRef, selectionMenuRef);
   const memory = useConversationMemory(
     conversationMemoryAgent(conversation, agents, currentUserID, usersById),
     conversation.id,
@@ -194,6 +203,7 @@ const MessageListContent = memo(function MessageListContent({
       <section
         ref={messageListRef}
         className={`messages ${messageLayoutStyles["messages"]}`}
+        data-selection-menu-open={selectionMenu.menu ? "true" : undefined}
         onScroll={(event) => {
           const top = event.currentTarget.scrollTop;
           if (top < lastScrollTop.current && top <= 48 && !historyError) onLoadOlder?.();
@@ -454,6 +464,13 @@ const MessageListContent = memo(function MessageListContent({
           );
         })}
         {footerSlot}
+        <MessageSelectionMenu
+          menu={selectionMenu.menu}
+          menuRef={selectionMenuRef}
+          onQuote={onQuoteSelection}
+          onDismiss={selectionMenu.close}
+          t={t}
+        />
       </section>
       {onFollowLatest && (hasNewMessages || isAwayFromBottom) ? (
         <button
