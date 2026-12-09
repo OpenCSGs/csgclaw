@@ -51,6 +51,19 @@ test("lists project folders in the sidebar and returns to the root through the b
   expect(within(screen.getByRole("table")).getByRole("button", { name: project.name })).toBeVisible();
 });
 
+test("refreshes the file list from the Sync button", async () => {
+  const user = userEvent.setup();
+  const file = { name: "notes.md", path: "notes.md", isDir: false, size: 24, modTime: "", mimeType: "text/markdown" };
+  vi.mocked(listDriveFiles).mockResolvedValue([file]);
+  renderDrive();
+  await screen.findByText(file.name);
+
+  vi.mocked(listDriveFiles).mockResolvedValue([{ ...file, name: "updated.md", path: "updated.md" }]);
+  await user.click(screen.getByRole("button", { name: "Sync" }));
+  expect(await screen.findByText("updated.md")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Sync" })).toHaveTextContent("Sync");
+});
+
 test("offers download and reveal in the file manager as explicit actions on a drive file", async () => {
   const user = userEvent.setup();
   const name = "notes.md";

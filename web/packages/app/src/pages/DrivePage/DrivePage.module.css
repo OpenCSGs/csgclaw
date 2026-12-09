@@ -28,7 +28,6 @@
   font-weight: 600;
   line-height: 21px;
 }
-.sync,
 .search,
 .projects button,
 .tools,
@@ -39,23 +38,6 @@
 .sortHeader {
   display: flex;
   align-items: center;
-}
-.sync {
-  flex: none;
-  gap: 5px;
-  height: 26px;
-  padding: 0 10px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-full);
-  background: var(--panel-soft);
-  color: var(--muted);
-  font: var(--text-xs-normal);
-  cursor: pointer;
-}
-.sync[data-synced="true"] {
-  color: var(--success-text);
-  border-color: color-mix(in srgb, var(--success-text) 35%, var(--line));
-  background: color-mix(in srgb, var(--success-text) 10%, var(--panel));
 }
 .search {
   gap: 8px;

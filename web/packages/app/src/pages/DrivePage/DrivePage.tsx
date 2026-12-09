@@ -5,7 +5,6 @@ import {
   ArrowDown,
   ArrowDownWideNarrow,
   ArrowUp,
-  Check,
   ChevronDown,
   ChevronRight,
   MoreHorizontal,
@@ -282,31 +281,14 @@ function DriveBrowser({
       setPending("");
     }
   }
-  const synced =
-    !current.isError &&
-    !root.isError &&
-    !error &&
-    current.isSuccess &&
-    root.isSuccess &&
-    !current.isFetching &&
-    !root.isFetching &&
-    !busy;
   return (
     <section className={styles.page}>
       <header className={styles.header}>
         <h1>{t("driveCloudDrive")}</h1>
-        <button
-          type="button"
-          className={styles.sync}
-          data-synced={synced}
-          title={t("driveRefresh")}
-          aria-label={t("driveRefresh")}
-          onClick={() => void refresh()}
-          disabled={busy}
-        >
-          {synced ? <Check size={13} /> : <RefreshCw size={13} />}
-          {t(synced ? "driveSynced" : root.isFetching || current.isFetching ? "driveRefreshing" : "driveRefresh")}
-        </button>
+        <Button size="sm" disabled={busy || root.isFetching || current.isFetching} onClick={() => void refresh()}>
+          <RefreshCw size={15} aria-hidden="true" />
+          {t("driveSync")}
+        </Button>
         <label className={styles.search}>
           <Search size={15} />
           <input
