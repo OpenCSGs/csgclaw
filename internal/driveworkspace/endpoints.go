@@ -20,6 +20,7 @@ var endpointsBySite = map[string]endpoints{
 
 type driveSession struct {
 	auth.Account
+	accessKey string
 	endpoints
 }
 
@@ -39,7 +40,7 @@ func currentSession() (driveSession, error) {
 	if !ok {
 		return driveSession{}, ErrServiceUnavailable
 	}
-	return driveSession{Account: record.Account, endpoints: service}, nil
+	return driveSession{Account: record.Account, accessKey: record.Tokens.AccessToken, endpoints: service}, nil
 }
 
 func CheckAvailability() error {

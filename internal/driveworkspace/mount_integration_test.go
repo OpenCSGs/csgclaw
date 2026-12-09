@@ -24,7 +24,7 @@ func TestWorkspaceMountReadWrite(t *testing.T) {
 	}
 	addr := serveTestS3(t, host)
 	testDriveService(t, "http://"+addr, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, `{"user_id":"alice","bucket":"alice","credentials":{"access_key_id":"test-key","secret_access_key":"test-secret"}}`)
+		fmt.Fprint(w, `{"user_id":"alice","bucket":"alice","sts_credentials":{"access_key_id":"test-key","secret_access_key":"test-secret","session_token":"test-token","expiration":"2099-01-01T00:00:00Z"}}`)
 	}))
 
 	drive, err := PersonalTaskDrive()
@@ -43,11 +43,6 @@ func TestWorkspaceMountReadWrite(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err = os.WriteFile(filepath.Join(point, "from-agent"), []byte("worker"), 0600); err != nil {
-		t.Fatal(err)
-	}
-
-	waitTestFile(t, filepath.Join(host, "alice", "project", "from-agent"), "worker")
 	session, err := currentSession()
 	if err != nil {
 		t.Fatal(err)
@@ -56,6 +51,14 @@ func TestWorkspaceMountReadWrite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err = m.mounts[drive.ID].updateCredentials(t.Context(), a); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(point, "from-agent"), []byte("worker"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	waitTestFile(t, filepath.Join(host, "alice", "project", "from-agent"), "worker")
 	exe, err := executable()
 	if err != nil {
 		t.Fatal(err)

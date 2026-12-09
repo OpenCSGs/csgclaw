@@ -334,5 +334,56 @@ func start(ctx context.Context, s PersonalDrive, a account) (*mount, error) {
 			return nil, fmt.Errorf("mount Drive with the macOS NFS client: %w", err)
 		}
 	}
+	go p.refreshCredentials(a)
 	return p, nil
+}
+
+// Replace the live S3 backend's credentials without interrupting pending writes.
+func (p *mount) refreshCredentials(a account) {
+	delay := time.Until(a.Credentials.Expiration.Add(-refreshBefore))
+	for {
+		timer := time.NewTimer(delay)
+		select {
+		case <-p.done:
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		expiration, err := p.updateCredentials(ctx, a)
+		cancel()
+		if err == nil {
+			delay = max(time.Until(expiration.Add(-refreshBefore)), time.Second)
+		} else {
+			delay = 15 * time.Second
+		}
+	}
+}
+
+func (p *mount) updateCredentials(ctx context.Context, previous account) (time.Time, error) {
+	session, err := currentSession()
+	if err != nil {
+		return time.Time{}, err
+	}
+	drive, err := session.personalDrive()
+	if err != nil {
+		return time.Time{}, err
+	}
+	if drive.ID != p.ID || session.S3 != previous.s3 {
+		return time.Time{}, ErrAccountChanged
+	}
+	next, err := loadIAM(ctx, session)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if next.Bucket != previous.Bucket {
+		return time.Time{}, ErrAccountChanged
+	}
+	c := next.Credentials
+	err = p.call(ctx, "backend/command", map[string]any{
+		"command": "set", "fs": next.remote(""), "opt": map[string]string{
+			"access_key_id": c.Key, "secret_access_key": c.Secret, "session_token": c.Token,
+		},
+	}, nil)
+	return c.Expiration, err
 }

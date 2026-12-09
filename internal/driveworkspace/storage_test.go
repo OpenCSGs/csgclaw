@@ -1,11 +1,16 @@
 package driveworkspace
 
 import (
+	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
+	"time"
 
 	"csgclaw/internal/auth"
 	"csgclaw/internal/config"
@@ -91,4 +96,80 @@ func testDriveService(t *testing.T, s3 string, handler http.Handler) {
 	old := endpointsBySite[auth.StageCSGHubBaseURL]
 	endpointsBySite[auth.StageCSGHubBaseURL] = endpoints{IAM: iam.URL, S3: s3}
 	t.Cleanup(func() { endpointsBySite[auth.StageCSGHubBaseURL] = old })
+}
+
+func TestRefreshPersonalCredentials(t *testing.T) {
+	login(t, "alice")
+	calls := 0
+	testDriveService(t, "http://s3", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("user_id") != "alice" || r.Header.Get("Authorization") != "Bearer test-session" {
+			t.Error("missing personal identity")
+		}
+		calls++
+		exp := time.Now().Add(time.Hour)
+		if calls == 1 {
+			exp = time.Now().Add(time.Minute)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"user_id": "alice", "bucket": "alice", "credentials": map[string]string{"access_key_id": "long-term"}, "sts_credentials": temporaryCredentials{Key: fmt.Sprintf("temp-%d", calls), Secret: "secret", Token: "token", Expiration: exp}})
+	}))
+	session, err := currentSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	original, err := loadIAM(t.Context(), session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	drive, err := session.personalDrive()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var updates int
+	rc := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload struct {
+			Command, Fs string
+			Opt         map[string]string
+		}
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Error(err)
+		}
+		if r.URL.Path != "/backend/command" || payload.Command != "set" || payload.Fs != "drive:alice" || payload.Opt["access_key_id"] != "temp-2" || payload.Opt["session_token"] != "token" || payload.Opt["secret_access_key"] != "secret" {
+			t.Error("incorrect live S3 credentials update")
+		}
+		updates++
+	}))
+	defer rc.Close()
+	p := mount{PersonalDrive: drive, address: rc.URL}
+	if _, err := p.updateCredentials(t.Context(), original); err != nil {
+		t.Fatal(err)
+	}
+	cached, err := loadIAM(t.Context(), session)
+	if err != nil || cached.Credentials.Key != "temp-2" || calls != 2 || updates != 1 {
+		t.Fatal("expected one refresh and reuse of the refreshed session", err)
+	}
+	if !slices.Contains(cached.environment(), "RCLONE_CONFIG_DRIVE_SESSION_TOKEN=token") {
+		t.Fatal("session token missing from rclone configuration")
+	}
+	p.ID = "changed"
+	if _, err := p.updateCredentials(t.Context(), original); !errors.Is(err, ErrAccountChanged) || updates != 1 {
+		t.Fatal("updated an unrelated mount", err)
+	}
+}
+
+func TestRequiresTemporaryDriveCredentials(t *testing.T) {
+	login(t, "alice")
+	for _, body := range []string{
+		`{"user_id":"alice","bucket":"alice","credentials":{"access_key_id":"long","secret_access_key":"long"}}`,
+		`{"user_id":"alice","bucket":"alice","sts_credentials":{"access_key_id":"temp","secret_access_key":"temp","expiration":"2099-01-01T00:00:00Z"}}`,
+		`{"user_id":"alice","bucket":"alice","sts_credentials":{"access_key_id":"temp","secret_access_key":"temp","session_token":"token","expiration":"2000-01-01T00:00:00Z"}}`,
+	} {
+		testDriveService(t, "http://s3", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, body) }))
+		session, err := currentSession()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := loadIAM(t.Context(), session); err == nil {
+			t.Fatal("accepted an incomplete or expired session")
+		}
+	}
 }
