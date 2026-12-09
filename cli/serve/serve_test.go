@@ -2281,13 +2281,14 @@ func TestRefreshStartupModelProvidersAfterTokenLogin(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	t.Setenv("TEMPLATE_ID", "")
+	t.Setenv("TEMPLATE_ID", "official.owner/template")
 	t.Setenv("CSGHUB_USER_TOKEN", "fixture-token")
-	t.Setenv("CSGHUB_USER_NAME", "alice")
-	t.Setenv("CSGHUB_USER_UUID", "id-1")
-	t.Setenv("CSGHUB_API_BASE_URL", server.URL)
+	t.Setenv("CSGHUB_USER_NAME", "")
+	t.Setenv("CSGHUB_USER_UUID", "")
+	t.Setenv("CSGHUB_API_BASE_URL", "")
 	t.Setenv("CSGHUB_BASE_URL", "")
 	t.Setenv("CSGCLAW_LLM_BASE_URL", "")
+	t.Setenv("CSGHUB_AIGATEWAY_URL", server.URL+"/aigateway")
 	cfg := config.Config{Server: config.ServerConfig{DeploymentMode: "csghub"},
 		Models: config.LLMConfig{Default: "remote.original", Providers: map[string]config.ProviderConfig{
 			"remote":  {BaseURL: server.URL + "/remote", Models: []string{"original"}},
@@ -2339,7 +2340,9 @@ func TestCSGHubStartupLoginSkipsIneligibleInstances(t *testing.T) {
 		http.Error(w, "unexpected request", http.StatusForbidden)
 	}))
 	defer server.Close()
-	t.Setenv("TEMPLATE_ID", "")
+	t.Setenv("CSGHUB_BASE_URL", "")
+	t.Setenv("CSGHUB_AIGATEWAY_URL", "")
+	t.Setenv("CSGCLAW_LLM_BASE_URL", "")
 	t.Setenv("CSGHUB_USER_TOKEN", "fixture-token")
 	t.Setenv("CSGHUB_USER_NAME", "alice")
 	t.Setenv("CSGHUB_USER_UUID", "id-1")
@@ -2363,8 +2366,7 @@ func TestCSGHubStartupLoginSkipsIneligibleInstances(t *testing.T) {
 		}
 	})
 	for _, tc := range []struct{ key, value string }{
-		{"TEMPLATE_ID", "official.owner/template"}, {"CSGHUB_USER_TOKEN", ""},
-		{"CSGHUB_USER_NAME", " "}, {"CSGHUB_USER_UUID", ""}, {"CSGHUB_API_BASE_URL", ""},
+		{"CSGHUB_USER_TOKEN", " "}, {"CSGHUB_API_BASE_URL", ""},
 	} {
 		t.Run(tc.key, func(t *testing.T) {
 			t.Setenv(tc.key, tc.value)

@@ -1743,54 +1743,24 @@ func defaultParticipantsPath() (string, error) {
 	return config.DefaultStatePath()
 }
 
-func csghubGatewayConfigFromEnv() llm.CSGHubGatewayConfig {
-	return llm.CSGHubGatewayConfig{
-		GatewayURL: strings.TrimSpace(os.Getenv("CSGCLAW_LLM_BASE_URL")),
-		HubURL:     strings.TrimSpace(os.Getenv("CSGHUB_API_BASE_URL")),
-		UserToken:  strings.TrimSpace(os.Getenv("CSGHUB_USER_TOKEN")),
-		UserName:   strings.TrimSpace(os.Getenv("CSGHUB_USER_NAME")),
-		UserUUID:   strings.TrimSpace(os.Getenv("CSGHUB_USER_UUID")),
-	}
-}
-
-// prepareCSGHubStartupAccount reports whether the OpenCSG catalog needs discovery.
-// The caller has already checked that this is a CSGHub deployment.
+// prepareCSGHubStartupAccount runs only for CSGHub deployments.
 func prepareCSGHubStartupAccount(ctx context.Context, cached config.ProviderConfig) (bool, error) {
-	if os.Getenv("TEMPLATE_ID") != "" {
-		return false, nil
+	gateway := strings.TrimSpace(os.Getenv("CSGCLAW_LLM_BASE_URL"))
+	if gateway == "" {
+		gateway = os.Getenv("CSGHUB_AIGATEWAY_URL")
 	}
-	managed := csghubGatewayConfigFromEnv()
-	if managed.UserToken == "" || managed.UserName == "" || managed.UserUUID == "" || managed.HubURL == "" {
-		return false, nil
-	}
-	status, err := auth.Default().Status(ctx)
-	if err != nil {
+	status, err := auth.Default().EnsureTokenLogin(ctx, os.Getenv("CSGHUB_USER_TOKEN"), auth.Environment{
+		OpenCSGBaseURL:   os.Getenv("CSGHUB_BASE_URL"),
+		CSGHubBaseURL:    os.Getenv("CSGHUB_API_BASE_URL"),
+		AIGatewayBaseURL: gateway,
+	})
+	if err != nil || !status.Authenticated {
 		return false, err
 	}
-	if status.Authenticated {
-		if status.LoginMethod != auth.LoginMethodToken || status.UserID != managed.UserName ||
-			status.UserUUID != managed.UserUUID || status.BaseURL != strings.TrimRight(managed.HubURL, "/") {
-			return false, nil
-		}
-		// A crash between saving the login and discovery can leave a connected
-		// catalog belonging to the previous login on disk.
-		checkedAt, _ := time.Parse(time.RFC3339Nano, cached.LastCheckedAt)
-		stale := status.LoggedInAt != nil && checkedAt.Before(*status.LoggedInAt)
-		return stale || cached.Status != agent.ModelProviderStatusConnected, nil
-	}
-	publicHub := strings.TrimSpace(os.Getenv("CSGHUB_BASE_URL"))
-	if publicHub == "" {
-		publicHub = managed.HubURL
-	}
-	env := auth.EnvironmentForHubBaseURL(publicHub)
-	env.CSGHubBaseURL = managed.HubURL
-	if managed.GatewayURL != "" {
-		env.AIGatewayBaseURL = managed.GatewayURL
-	}
-	err = auth.Default().LoginWithToken(ctx, managed.UserToken, auth.TokenLoginOptions{
-		Username: managed.UserName, UserUUID: managed.UserUUID, Environment: env,
-	})
-	return err == nil, err
+	// A crash between saving the login and discovery may leave an older catalog.
+	checkedAt, _ := time.Parse(time.RFC3339Nano, cached.LastCheckedAt)
+	stale := status.LoggedInAt != nil && checkedAt.Before(*status.LoggedInAt)
+	return stale || cached.Status != agent.ModelProviderStatusConnected, nil
 }
 
 func newLLMService(cfg config.Config, svc *agent.Controller) (*llm.Service, error) {
@@ -1802,7 +1772,13 @@ func newLLMService(cfg config.Config, svc *agent.Controller) (*llm.Service, erro
 		modelCfg = config.ModelConfig{}
 	}
 	if cfg.IsCSGHubDeployment() {
-		return llm.NewCSGHubService(modelCfg, svc, csghubGatewayConfigFromEnv()), nil
+		return llm.NewCSGHubService(modelCfg, svc, llm.CSGHubGatewayConfig{
+			GatewayURL: os.Getenv("CSGCLAW_LLM_BASE_URL"),
+			HubURL:     os.Getenv("CSGHUB_API_BASE_URL"),
+			UserToken:  os.Getenv("CSGHUB_USER_TOKEN"),
+			UserName:   os.Getenv("CSGHUB_USER_NAME"),
+			UserUUID:   os.Getenv("CSGHUB_USER_UUID"),
+		}), nil
 	}
 	return llm.NewService(modelCfg, svc), nil
 }

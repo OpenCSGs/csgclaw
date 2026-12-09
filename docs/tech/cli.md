@@ -156,7 +156,7 @@ csgclaw serve --config /path/to/config.toml
 csgclaw --endpoint http://127.0.0.1:18080 serve
 ```
 
-In CSGHub deployments, `serve` can sign in during startup when `TEMPLATE_ID` is empty. It requires `CSGHUB_USER_TOKEN`, `CSGHUB_USER_NAME`, `CSGHUB_USER_UUID`, and `CSGHUB_API_BASE_URL`. It uses `CSGHUB_BASE_URL` for the public site and `CSGCLAW_LLM_BASE_URL` for the model gateway when supplied, and derives missing addresses from the Hub environment. It checks the saved account before contacting the Hub. A successful first login refreshes the OpenCSG model list. Startup continues if login fails.
+In CSGHub cloud deployments, `serve` can sign in at startup with `CSGHUB_USER_TOKEN` and a Hub or model gateway URL. It reads the Hub API from `CSGHUB_API_BASE_URL`, the public site from `CSGHUB_BASE_URL`, and the gateway from `CSGCLAW_LLM_BASE_URL` or `CSGHUB_AIGATEWAY_URL`. A single recognizable endpoint is enough to derive the others using the site mappings. The first login retrieves the username and UUID from the Hub and refreshes the model catalog. Restarts reuse the saved session and catalog. Startup skips login when the token or a resolvable Hub is missing and continues if verification fails.
 
 ### `csgclaw stop`
 
