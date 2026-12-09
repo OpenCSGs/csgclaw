@@ -8,7 +8,7 @@ This document supplements the CLI section in [architecture.md](./architecture.md
 
 `csgclaw-cli` is the lightweight HTTP client intended for participants, agents, and scripts. It exposes only collaboration-oriented workflows and does not manage config files or server lifecycle.
 
-Collaboration commands use the local HTTP API. The full CLI also supports offline server administration and pre-start account login.
+Both CLIs are thin HTTP clients over the local API. They do not talk to BoxLite, stores, or channel SDKs directly.
 
 ## Shared Conventions
 
@@ -91,7 +91,6 @@ Top-level commands:
 - `serve`
 - `stop`
 - `upgrade`
-- `auth`
 - `agent`
 - `model`
 - `participant`
@@ -157,6 +156,8 @@ csgclaw serve --config /path/to/config.toml
 csgclaw --endpoint http://127.0.0.1:18080 serve
 ```
 
+In CSGHub deployments, `serve` can sign in during startup when `TEMPLATE_ID` is empty. It requires `CSGHUB_USER_TOKEN`, `CSGHUB_USER_NAME`, `CSGHUB_USER_UUID`, and `CSGHUB_API_BASE_URL`. It uses `CSGHUB_BASE_URL` for the public site and `CSGCLAW_LLM_BASE_URL` for the model gateway when supplied, and derives missing addresses from the Hub environment. It checks the saved account before contacting the Hub. A successful first login refreshes the OpenCSG model list. Startup continues if login fails.
+
 ### `csgclaw stop`
 
 Stops the daemonized local server.
@@ -216,19 +217,6 @@ csgclaw upgrade --check
 csgclaw upgrade
 csgclaw upgrade --no-restart
 ```
-
-### `csgclaw auth login`
-
-Before starting the server, pipe one existing Hub access token (up to 64 KiB) into the full CLI. All five options below and `--token-stdin` are required. Use trusted HTTPS endpoints.
-
-```bash
-printf '%s' "$ACCESS_TOKEN" | csgclaw auth login --token-stdin \
-  --username "$USERNAME" --user-uuid "$USER_UUID" \
-  --hub-url https://hub.opencsg.com --gateway-url https://ai.space.opencsg.com/v1 \
-  --site-url https://opencsg.com
-```
-
-The CLI verifies the token owner and profile UUID with the Hub before replacing the OpenCSG account and invalidating its old gateway key in `~/.csgclaw/state.json`. Run it under the same home directory as `csgclaw serve`. The server fetches the gateway key and model catalog on startup. The global `--token` flag authenticates local API requests only.
 
 ### `csgclaw model auth`
 

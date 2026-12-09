@@ -80,6 +80,15 @@ func EnvironmentForOpenCSGBaseURL(openCSGBaseURL string) Environment {
 	}
 }
 
+// EnvironmentForHubBaseURL resolves the public site and gateway for a known Hub.
+func EnvironmentForHubBaseURL(hubURL string) Environment {
+	hubURL = strings.TrimRight(strings.TrimSpace(hubURL), "/")
+	if hubURL == DefaultCSGHubBaseURL {
+		return DefaultEnvironment()
+	}
+	return EnvironmentForOpenCSGBaseURL(hubURL)
+}
+
 // EnvironmentFromStatus resolves the login environment, including legacy login records.
 func EnvironmentFromStatus(status Status) Environment {
 	env := DefaultEnvironment()
@@ -91,15 +100,8 @@ func EnvironmentFromStatus(status Status) Environment {
 	} else if csgHubBaseURL := strings.TrimRight(strings.TrimSpace(status.BaseURL), "/"); csgHubBaseURL != "" {
 		// Login records created before OpenCSGBaseURL was persisted only contain
 		// the Hub API URL. Recover the matching public site for known environments.
-		switch csgHubBaseURL {
-		case DefaultCSGHubBaseURL:
-			env = DefaultEnvironment()
-		case StageCSGHubBaseURL:
-			env = EnvironmentForOpenCSGBaseURL(StageOpenCSGBaseURL)
-		default:
-			env = EnvironmentForOpenCSGBaseURL(csgHubBaseURL)
-			env.CSGHubBaseURL = csgHubBaseURL
-		}
+		env = EnvironmentForHubBaseURL(csgHubBaseURL)
+		env.CSGHubBaseURL = csgHubBaseURL
 	}
 	if status.LoginMethod == LoginMethodToken && status.BaseURL != "" {
 		env.CSGHubBaseURL = status.BaseURL

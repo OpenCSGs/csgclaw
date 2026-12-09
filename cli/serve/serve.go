@@ -694,7 +694,7 @@ func startServerWithConfigPath(ctx context.Context, run *command.Context, cfg co
 	}
 	timer.begin("model_provider_refresh")
 	refreshConfigPath := configPath
-	if serveOpts.Distribution == "electron" {
+	if serveOpts.Distribution == "electron" || (serveOpts.NoAuthDetect && cfg.IsCSGHubDeployment()) {
 		refreshConfigPath = ""
 	}
 	if refreshed, results, err := refreshStartupModelProviders(ctx, cfg, refreshConfigPath, svc); err != nil {
@@ -1033,13 +1033,11 @@ func refreshStartupModelProviders(ctx context.Context, cfg config.Config, config
 	var results []agent.ModelProviderCheckResult
 	var changed bool
 	if cfg.IsCSGHubDeployment() {
-		status, err := auth.Default().Status(ctx)
-		if err != nil || !status.Authenticated || status.LoginMethod != auth.LoginMethodToken {
+		const id = agent.ModelProviderIDOpenCSG
+		refresh, err := prepareCSGHubStartupAccount(ctx, llmCfg.Providers[id])
+		if err != nil || !refresh {
 			return cfg, nil, err
 		}
-		// A pre-start login has no HTTP callback to refresh its catalog. Keep
-		// the platform's remote provider and all unrelated providers untouched.
-		const id = agent.ModelProviderIDOpenCSG
 		result := CheckCatalogModelProvider(ctx, agent.ModelProviderCheckInput{ID: id})
 		clearedLLM, cleared := agent.ClearModelProviderCachedState(llmCfg, id)
 		var applied bool
@@ -1745,6 +1743,56 @@ func defaultParticipantsPath() (string, error) {
 	return config.DefaultStatePath()
 }
 
+func csghubGatewayConfigFromEnv() llm.CSGHubGatewayConfig {
+	return llm.CSGHubGatewayConfig{
+		GatewayURL: strings.TrimSpace(os.Getenv("CSGCLAW_LLM_BASE_URL")),
+		HubURL:     strings.TrimSpace(os.Getenv("CSGHUB_API_BASE_URL")),
+		UserToken:  strings.TrimSpace(os.Getenv("CSGHUB_USER_TOKEN")),
+		UserName:   strings.TrimSpace(os.Getenv("CSGHUB_USER_NAME")),
+		UserUUID:   strings.TrimSpace(os.Getenv("CSGHUB_USER_UUID")),
+	}
+}
+
+// prepareCSGHubStartupAccount reports whether the OpenCSG catalog needs discovery.
+// The caller has already checked that this is a CSGHub deployment.
+func prepareCSGHubStartupAccount(ctx context.Context, cached config.ProviderConfig) (bool, error) {
+	if os.Getenv("TEMPLATE_ID") != "" {
+		return false, nil
+	}
+	managed := csghubGatewayConfigFromEnv()
+	if managed.UserToken == "" || managed.UserName == "" || managed.UserUUID == "" || managed.HubURL == "" {
+		return false, nil
+	}
+	status, err := auth.Default().Status(ctx)
+	if err != nil {
+		return false, err
+	}
+	if status.Authenticated {
+		if status.LoginMethod != auth.LoginMethodToken || status.UserID != managed.UserName ||
+			status.UserUUID != managed.UserUUID || status.BaseURL != strings.TrimRight(managed.HubURL, "/") {
+			return false, nil
+		}
+		// A crash between saving the login and discovery can leave a connected
+		// catalog belonging to the previous login on disk.
+		checkedAt, _ := time.Parse(time.RFC3339Nano, cached.LastCheckedAt)
+		stale := status.LoggedInAt != nil && checkedAt.Before(*status.LoggedInAt)
+		return stale || cached.Status != agent.ModelProviderStatusConnected, nil
+	}
+	publicHub := strings.TrimSpace(os.Getenv("CSGHUB_BASE_URL"))
+	if publicHub == "" {
+		publicHub = managed.HubURL
+	}
+	env := auth.EnvironmentForHubBaseURL(publicHub)
+	env.CSGHubBaseURL = managed.HubURL
+	if managed.GatewayURL != "" {
+		env.AIGatewayBaseURL = managed.GatewayURL
+	}
+	err = auth.Default().LoginWithToken(ctx, managed.UserToken, auth.TokenLoginOptions{
+		Username: managed.UserName, UserUUID: managed.UserUUID, Environment: env,
+	})
+	return err == nil, err
+}
+
 func newLLMService(cfg config.Config, svc *agent.Controller) (*llm.Service, error) {
 	if svc == nil {
 		return nil, nil
@@ -1754,13 +1802,7 @@ func newLLMService(cfg config.Config, svc *agent.Controller) (*llm.Service, erro
 		modelCfg = config.ModelConfig{}
 	}
 	if cfg.IsCSGHubDeployment() {
-		return llm.NewCSGHubService(modelCfg, svc, llm.CSGHubGatewayConfig{
-			GatewayURL: os.Getenv("CSGCLAW_LLM_BASE_URL"),
-			HubURL:     os.Getenv("CSGHUB_API_BASE_URL"),
-			UserToken:  os.Getenv("CSGHUB_USER_TOKEN"),
-			UserName:   os.Getenv("CSGHUB_USER_NAME"),
-			UserUUID:   os.Getenv("CSGHUB_USER_UUID"),
-		}), nil
+		return llm.NewCSGHubService(modelCfg, svc, csghubGatewayConfigFromEnv()), nil
 	}
 	return llm.NewService(modelCfg, svc), nil
 }

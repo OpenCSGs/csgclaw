@@ -8,7 +8,7 @@
 
 `csgclaw-cli` 是轻量级 HTTP 客户端，主要面向 participant、Agent 和脚本。它只暴露协作相关命令，不负责初始化、配置文件管理或本地服务生命周期。
 
-协作命令通过本地 HTTP API 工作。完整 CLI 也支持在服务启动前管理本地服务和登录账号。
+两个 CLI 都是本地 API 的薄客户端，不会直接操作 BoxLite、底层存储或渠道 SDK。
 
 ## 通用约定
 
@@ -91,7 +91,6 @@ csgclaw [global-flags] <command> [args]
 - `serve`
 - `stop`
 - `upgrade`
-- `auth`
 - `agent`
 - `model`
 - `participant`
@@ -157,6 +156,8 @@ csgclaw serve --config /path/to/config.toml
 csgclaw --endpoint http://127.0.0.1:18080 serve
 ```
 
+在 CSGHub 部署中，`TEMPLATE_ID` 为空且 `CSGHUB_USER_TOKEN`、`CSGHUB_USER_NAME`、`CSGHUB_USER_UUID`、`CSGHUB_API_BASE_URL` 齐全时，`serve` 启动会先检查本地登录状态。已有有效账号时复用该账号。首次登录成功后刷新 OpenCSG 模型列表。站点和模型网关优先使用 `CSGHUB_BASE_URL`、`CSGCLAW_LLM_BASE_URL`，缺失时根据 Hub 环境推导。登录失败时记录错误并继续启动。
+
 ### `csgclaw stop`
 
 停止后台运行的本地服务。
@@ -216,19 +217,6 @@ csgclaw upgrade --check
 csgclaw upgrade
 csgclaw upgrade --no-restart
 ```
-
-### `csgclaw auth login`
-
-启动服务前，通过标准输入向完整 CLI 传入一个已有的 Hub 访问令牌，最多 64 KiB。以下五个参数和 `--token-stdin` 均为必填项。请使用可信的 HTTPS 地址。
-
-```bash
-printf '%s' "$ACCESS_TOKEN" | csgclaw auth login --token-stdin \
-  --username "$USERNAME" --user-uuid "$USER_UUID" \
-  --hub-url https://hub.opencsg.com --gateway-url https://ai.space.opencsg.com/v1 \
-  --site-url https://opencsg.com
-```
-
-CLI 向 Hub 核对令牌所属用户名及个人资料中的 UUID，成功后才替换 `~/.csgclaw/state.json` 中的 OpenCSG 账号并清除旧网关密钥。登录命令和 `csgclaw serve` 应使用相同的用户主目录。服务启动时获取网关密钥并刷新模型列表。全局 `--token` 参数仅用于本地 API 鉴权。
 
 ### `csgclaw model auth`
 

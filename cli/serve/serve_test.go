@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 	"csgclaw/internal/activity"
 	"csgclaw/internal/agentengine"
 	agent "csgclaw/internal/agentengine/agents"
+	"csgclaw/internal/api"
 	"csgclaw/internal/auth"
 	csgclawchannel "csgclaw/internal/channel/csgclaw"
 	csgclawinteraction "csgclaw/internal/channel/csgclaw/interaction"
@@ -2253,7 +2255,9 @@ func TestRefreshStartupModelProvidersAfterTokenLogin(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
+	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
 		want := "Bearer fixture-token"
 		switch r.URL.Path {
 		case "/hf/api/whoami-v2":
@@ -2265,7 +2269,7 @@ func TestRefreshStartupModelProvidersAfterTokenLogin(t *testing.T) {
 				t.Error("wrong current user")
 			}
 			fmt.Fprint(w, `{"data":{"token":"gk_fixture"}}`)
-		case "/gateway/v1/models":
+		case "/aigateway/v1/models":
 			want = "Bearer gk_fixture"
 			fmt.Fprint(w, `{"data":[{"id":"auto","metadata":{"auto_routing":{"default_profile":"balanced","profiles":[{"id":"balanced"}]}}}]}`)
 		default:
@@ -2277,15 +2281,13 @@ func TestRefreshStartupModelProvidersAfterTokenLogin(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	err := auth.Default().LoginWithToken(t.Context(), "fixture-token", auth.TokenLoginOptions{
-		Username: "alice", UserUUID: "id-1",
-		Environment: auth.Environment{
-			OpenCSGBaseURL: "https://site.example.test", CSGHubBaseURL: server.URL, AIGatewayBaseURL: server.URL + "/gateway/v1",
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	t.Setenv("TEMPLATE_ID", "")
+	t.Setenv("CSGHUB_USER_TOKEN", "fixture-token")
+	t.Setenv("CSGHUB_USER_NAME", "alice")
+	t.Setenv("CSGHUB_USER_UUID", "id-1")
+	t.Setenv("CSGHUB_API_BASE_URL", server.URL)
+	t.Setenv("CSGHUB_BASE_URL", "")
+	t.Setenv("CSGCLAW_LLM_BASE_URL", "")
 	cfg := config.Config{Server: config.ServerConfig{DeploymentMode: "csghub"},
 		Models: config.LLMConfig{Default: "remote.original", Providers: map[string]config.ProviderConfig{
 			"remote":  {BaseURL: server.URL + "/remote", Models: []string{"original"}},
@@ -2309,9 +2311,102 @@ func TestRefreshStartupModelProvidersAfterTokenLogin(t *testing.T) {
 			t.Fatal("unexpected catalog or unrelated provider changed")
 		}
 	}
-	if status, err := auth.Default().Status(t.Context()); err != nil || !status.Authenticated {
-		t.Fatal("catalog update lost the account")
+	rec := httptest.NewRecorder()
+	(&api.Handler{}).Routes().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/auth/status", nil))
+	var status auth.Status
+	if err := json.NewDecoder(rec.Body).Decode(&status); err != nil {
+		t.Fatal(err)
 	}
+	if rec.Code != http.StatusOK || !status.Authenticated || status.UserID != "alice" || status.UserUUID != "id-1" ||
+		status.OpenCSGBaseURL != server.URL || status.AIGatewayBaseURL != server.URL+"/aigateway/v1" {
+		t.Fatalf("unexpected auth status response: %d, %+v", rec.Code, status)
+	}
+	updated.Models = saved
+	if _, results, err := refreshStartupModelProviders(t.Context(), updated, path, nil); err != nil || len(results) != 0 || requests.Load() != 4 {
+		t.Fatalf("restart repeated login or discovery: %d requests, results %v, error %v", requests.Load(), results, err)
+	}
+	stale := updated.Models.Providers["opencsg"]
+	stale.LastCheckedAt = "2000-01-01T00:00:00Z"
+	updated.Models.Providers["opencsg"] = stale
+	if _, results, err := refreshStartupModelProviders(t.Context(), updated, path, nil); err != nil || len(results) != 1 || requests.Load() != 5 {
+		t.Fatalf("expected only model discovery for stale cache: %d requests, results %v, error %v", requests.Load(), results, err)
+	}
+}
+
+func TestCSGHubStartupLoginSkipsIneligibleInstances(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected account request to %s", r.URL.Path)
+		http.Error(w, "unexpected request", http.StatusForbidden)
+	}))
+	defer server.Close()
+	t.Setenv("TEMPLATE_ID", "")
+	t.Setenv("CSGHUB_USER_TOKEN", "fixture-token")
+	t.Setenv("CSGHUB_USER_NAME", "alice")
+	t.Setenv("CSGHUB_USER_UUID", "id-1")
+	t.Setenv("CSGHUB_API_BASE_URL", server.URL)
+	t.Run("local deployment with platform variables", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		t.Setenv("USERPROFILE", home)
+		// Keep existing local model discovery offline.
+		previous := CheckCatalogModelProvider
+		t.Cleanup(func() { CheckCatalogModelProvider = previous })
+		CheckCatalogModelProvider = func(_ context.Context, in agent.ModelProviderCheckInput) agent.ModelProviderCheckResult {
+			return agent.ModelProviderCheckResult{ID: in.ID, Status: agent.ModelProviderStatusUnknown}
+		}
+		_, _, err := refreshStartupModelProviders(t.Context(), config.Config{}, filepath.Join(home, "config.toml"), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if status, err := auth.Default().Status(t.Context()); err != nil || status.Authenticated {
+			t.Fatal("local deployment attempted hosted login")
+		}
+	})
+	for _, tc := range []struct{ key, value string }{
+		{"TEMPLATE_ID", "official.owner/template"}, {"CSGHUB_USER_TOKEN", ""},
+		{"CSGHUB_USER_NAME", " "}, {"CSGHUB_USER_UUID", ""}, {"CSGHUB_API_BASE_URL", ""},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			t.Setenv(tc.key, tc.value)
+			// A broken state file makes even a local auth status lookup observable.
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
+			path, err := auth.DefaultPath()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte("{"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if refresh, err := prepareCSGHubStartupAccount(t.Context(), config.ProviderConfig{}); err != nil || refresh {
+				t.Fatalf("refresh = %v, err = %v", refresh, err)
+			}
+		})
+	}
+	t.Run("existing interactive account", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		t.Setenv("USERPROFILE", home)
+		store, err := auth.DefaultStore()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Save(auth.Record{Tokens: auth.Tokens{AccessToken: "existing-token"},
+			Account: auth.Account{UserID: "previous", BaseURL: server.URL}}); err != nil {
+			t.Fatal(err)
+		}
+		if refresh, err := prepareCSGHubStartupAccount(t.Context(), config.ProviderConfig{}); err != nil || refresh {
+			t.Fatalf("refresh = %v, err = %v", refresh, err)
+		}
+		status, err := store.Status()
+		if err != nil || status.UserID != "previous" {
+			t.Fatal("previous account changed")
+		}
+	})
 }
 
 func TestRefreshStartupModelProvidersSkipsCSGHub(t *testing.T) {
