@@ -97,6 +97,7 @@ export function TaskWorkspaceSidebar(props: WorkspaceSidebarProps & { entry: Tas
     <aside
       className={`${styles.sidebar} ${isSidebarCollapsed ? styles.collapsed : ""}`}
       aria-label={t("taskEntryNavigation")}
+      data-workspace-sidebar="task"
     >
       <header>
         {!isSidebarCollapsed ? (

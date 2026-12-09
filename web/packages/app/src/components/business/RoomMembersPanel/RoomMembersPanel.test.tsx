@@ -88,14 +88,14 @@ describe("RoomMembersPanel", () => {
     const panelProps = props();
     const { container, unmount } = render(
       <div>
-        <button type="button" data-testid="chat-action">
+        <button type="button" data-testid="chat-action" data-chat-inert="messages">
           Chat action
         </button>
         <RoomMembersPanel {...panelProps} />
       </div>,
     );
     const chatAction = screen.getByTestId("chat-action");
-    expect(chatAction.inert).toBe(true);
+    expect(chatAction).toHaveAttribute("inert");
     const settingsDialog = document.createElement("div");
     settingsDialog.setAttribute("role", "dialog");
     document.body.append(settingsDialog);
@@ -106,6 +106,6 @@ describe("RoomMembersPanel", () => {
     expect(panelProps.onClose).toHaveBeenCalledOnce();
     expect(container.querySelector("aside")).toHaveAttribute("data-overlay", "true");
     unmount();
-    expect(chatAction.inert).toBe(false);
+    expect(chatAction).not.toHaveAttribute("inert");
   });
 });

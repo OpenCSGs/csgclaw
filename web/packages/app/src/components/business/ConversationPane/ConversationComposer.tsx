@@ -225,6 +225,7 @@ export const ConversationComposer = memo(function ConversationComposer({
   return (
     <footer
       className={`composer ${conversationComposerStyles["composer"]}${workingParticipants.length > 0 ? " has-working-status" : ""}`}
+      data-chat-inert="composer"
     >
       {!resourcePicker.active && slashPickerOpen ? (
         <SlashPicker

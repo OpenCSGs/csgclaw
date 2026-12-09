@@ -91,7 +91,7 @@ export const ConversationHeader = memo(function ConversationHeader({
   const headerName = isDirect ? peerName : t("iaRoomsTab");
 
   return (
-    <PanelHeader className={`chat-header ${conversationHeaderStyles["chat-header"]}`}>
+    <PanelHeader className={`chat-header ${conversationHeaderStyles["chat-header"]}`} data-chat-inert="header">
       <div className={conversationHeaderStyles["chat-header-main"]}>
         <div className={`chat-title-bar ${conversationHeaderStyles["chat-title-bar"]}`}>
           <div className={`chat-title-row ${conversationHeaderStyles["chat-title-row"]}`}>

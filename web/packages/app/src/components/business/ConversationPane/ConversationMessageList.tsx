@@ -190,7 +190,7 @@ const MessageListContent = memo(function MessageListContent({
   }, [displayMessages, hiddenTranscripts, agents, usersById, messageOutline, conversation.messages, t]);
 
   return (
-    <div className={`conversation-message-area ${timelineStyles.area}`}>
+    <div className={`conversation-message-area ${timelineStyles.area}`} data-chat-inert="messages">
       <section
         ref={messageListRef}
         className={`messages ${messageLayoutStyles["messages"]}`}

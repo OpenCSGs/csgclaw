@@ -10,6 +10,7 @@ import type { IMUser, TranslateFn } from "@/models/conversations";
 import { avatarFallbackText } from "@/shared/avatar";
 import { classNames } from "@/shared/lib/classNames";
 import { toggleSelection } from "@/shared/lib/collections";
+import { setConversationInert } from "../conversationInert";
 import styles from "./RoomMembersPanel.module.css";
 
 export type RoomMembersPanelProps = {
@@ -86,12 +87,7 @@ export function RoomMembersPanel({
   useEffect(() => {
     if (!overlay) return;
     const panel = panelRef.current;
-    const siblings = Array.from(panel?.parentElement?.children ?? []).filter(
-      (node): node is HTMLElement => node instanceof HTMLElement && node !== panel,
-    );
-    const previous = siblings.map((node) => Boolean(node.inert));
-    siblings.forEach((node) => (node.inert = true));
-    return () => siblings.forEach((node, index) => (node.inert = previous[index]));
+    return setConversationInert(panel?.closest(".chat-panel") ?? panel?.parentElement, true);
   }, [overlay]);
 
   useEffect(() => {

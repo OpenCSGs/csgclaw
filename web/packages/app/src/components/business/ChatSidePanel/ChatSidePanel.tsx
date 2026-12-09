@@ -43,6 +43,7 @@ import type { IMConversation, LocaleCode, TranslateFn, UsersById } from "@/model
 import type { CitationSelection } from "@/components/business/MessageContent";
 import { CHAT_SIDE_PANEL_WIDTH_STORAGE_KEY } from "@/shared/storage/keys";
 import { FilesTab } from "./FilesTab";
+import { setConversationInert } from "../conversationInert";
 import { BrowserTab } from "./BrowserTab";
 import { AgentBrowserTab } from "@/components/business/AgentBrowserTab";
 import { closeBrowserSession } from "@/api/browser";
@@ -217,14 +218,16 @@ export function ChatSidePanel({
 
   useEffect(() => {
     if (!visible) return;
-    const parent = panelRef.current?.parentElement;
-    const siblings = Array.from(parent?.children ?? []).filter(
-      (node): node is HTMLElement => node instanceof HTMLElement && node !== panelRef.current,
-    );
+    const panel = panelRef.current;
+    const parent = panel?.parentElement;
+    // Inert only the conversation regions, never every sibling of the panel's
+    // parent. If the panel is portaled outside `.chat-panel`, walking the
+    // parent would inert the workspace shell and the sidebar, silently
+    // swallowing their hover and click events.
+    const restoreInert = setConversationInert(panel?.closest(".chat-panel") ?? parent, maximized || overlay);
     if (maximized || overlay) {
-      siblings.forEach((node) => (node.inert = true));
-      if (!panelRef.current?.contains(document.activeElement))
-        panelRef.current
+      if (!panel?.contains(document.activeElement))
+        panel
           ?.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"], [data-chat-side-actions] button')
           ?.focus({ preventScroll: true });
     }
@@ -244,7 +247,7 @@ export function ChatSidePanel({
     window.addEventListener("keydown", handle);
     return () => {
       window.removeEventListener("keydown", handle);
-      siblings.forEach((node) => (node.inert = false));
+      restoreInert();
     };
   }, [visible, maximized, overlay, onCollapse]);
   async function close(tab: ChatSideTab) {
