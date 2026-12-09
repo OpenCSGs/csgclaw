@@ -14,6 +14,7 @@ import {
 } from "@/models/skillLibrary";
 import type { SkillSummary } from "@/models/skillhub";
 import type { SkillUpdateInfo } from "@/models/skillUpdates";
+import { skillUpdateErrorKey } from "@/models/skillUpdates";
 import type { TranslateFn } from "@/models/conversations";
 import styles from "./InstalledSkillLibrary.module.css";
 
@@ -49,6 +50,13 @@ export function InstalledSkillLibrary({
   const [error, setError] = useState(false);
   const [scanCount, setScanCount] = useState<number | null>(null);
   const sources = useMemo(() => skillSourceFilters(skills), [skills]);
+  const updateErrors = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const item of updates) {
+      if (item.error) map.set(item.name, item.error);
+    }
+    return map;
+  }, [updates]);
   const activeFilter = sources.some((source) => source.source === sourceFilter) ? sourceFilter : "all";
   const visible = useMemo(
     () =>
@@ -158,6 +166,9 @@ export function InstalledSkillLibrary({
         <ResourceList>
           {visible.map((skill) => {
             const version = skillVersionLabel(skillLibraryVersion(skill));
+            const updateError = updateErrors.get(skill.name) ?? "";
+            const updateErrorText = updateError ? t("skillCheckErrorDetail", { error: updateError }) : "";
+            const updateErrorHint = updateError ? t(skillUpdateErrorKey(updateError)) : "";
             const badge =
               skillLibrarySources(skill).length > 1
                 ? `${version || t("iaSkillsUnversioned")} · ${t("iaSkillsSoftwareCount", { count: skillLibrarySources(skill).length })}`
@@ -166,7 +177,8 @@ export function InstalledSkillLibrary({
               <ResourceListCard
                 key={skill.name}
                 title={skill.name}
-                description={skill.description}
+                description={updateErrorText || skill.description}
+                error={Boolean(updateErrorText)}
                 icon={
                   <ResourceFeaturedIcon>
                     <SkillFeaturedIcon />
@@ -176,6 +188,11 @@ export function InstalledSkillLibrary({
                 titleBadge={
                   <>
                     {skill.discovery?.new ? <span className={styles.newBadge}>{t("iaSkillsUpdatedBadge")}</span> : null}
+                    {updateErrorText ? (
+                      <span className={styles.errorBadge} title={updateErrorHint} role="status">
+                        {t("skillCheckFailedBadge")}
+                      </span>
+                    ) : null}
                     {updates.some((item) => item.name === skill.name && item.available) ? (
                       <span className={styles.newBadge}>{t("skillUpdatesAvailable")}</span>
                     ) : null}

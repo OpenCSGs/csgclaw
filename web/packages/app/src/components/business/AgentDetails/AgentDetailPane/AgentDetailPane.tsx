@@ -116,7 +116,7 @@ import type { IMConversation, TranslateFn } from "@/models/conversations";
 import type { LocaleCode } from "@/models/conversations";
 import { mcpServerDisplayName } from "@/models/mcp";
 import type { MCPServer } from "@/models/mcp";
-import { skillMetadataLabel } from "@/models/skillLibrary";
+import { skillMetadataLabel, skillReadErrorMessage } from "@/models/skillLibrary";
 import { AgentAvatarContent, AgentAvatarPicker } from "@/components/business/AgentAvatar";
 import { renderMarkdown } from "@/components/business/MessageContent/markdown";
 import "@/components/business/MessageContent/MessageContent.css";
@@ -2700,31 +2700,42 @@ function AgentSkillsPanel({
       ) : null}
       {!skillsLoading && skills.length ? (
         <div className={`hub-skill-card-grid ${agentDetailPaneStyles["agent-profile-skill-card-grid"]}`}>
-          {skills.map((skill) => (
-            <ResourceListCard
-              key={skill.id ?? skill.name}
-              title={skill.id ?? skill.name}
-              description={skill.error ? "-" : skill.description}
-              titleMetadata={skillMetadataLabel(skill, t)}
-              icon={<AgentSkillFeaturedIcon />}
-              onOpen={() => onOpenDetail(skill)}
-              actions={
-                <>
-                  <ResourceStatus status={skill.enabled === false ? "disabled" : "enabled"}>
-                    {skill.enabled === false ? t("appStatusDisabled") : t("resourcesSkillEnabled")}
-                  </ResourceStatus>
-                  <Switch
-                    aria-busy={toggleBusyName === (skill.id ?? skill.name)}
-                    className={agentSkillsStyles["agent-skill-card-switch-sm"]}
-                    aria-label={skill.id ?? skill.name}
-                    checked={skill.enabled !== false}
-                    disabled={mutationBusy || !onToggle}
-                    onCheckedChange={() => void onToggle?.(skill)}
-                  />
-                </>
-              }
-            />
-          ))}
+          {skills.map((skill) => {
+            const skillError = skillReadErrorMessage(skill.error, t);
+            return (
+              <ResourceListCard
+                key={skill.id ?? skill.name}
+                title={skill.id ?? skill.name}
+                description={skillError || skill.description}
+                titleMetadata={skillError ? undefined : skillMetadataLabel(skill, t)}
+                titleBadge={
+                  skillError ? (
+                    <span className={agentSkillsStyles["agent-skill-card-error"]}>
+                      {t("agentSkillLoadFailedBadge")}
+                    </span>
+                  ) : undefined
+                }
+                error={Boolean(skillError)}
+                icon={<AgentSkillFeaturedIcon />}
+                onOpen={() => onOpenDetail(skill)}
+                actions={
+                  <>
+                    <ResourceStatus status={skill.enabled === false ? "disabled" : "enabled"}>
+                      {skill.enabled === false ? t("appStatusDisabled") : t("resourcesSkillEnabled")}
+                    </ResourceStatus>
+                    <Switch
+                      aria-busy={toggleBusyName === (skill.id ?? skill.name)}
+                      className={agentSkillsStyles["agent-skill-card-switch-sm"]}
+                      aria-label={skill.id ?? skill.name}
+                      checked={skill.enabled !== false}
+                      disabled={mutationBusy || !onToggle}
+                      onCheckedChange={() => void onToggle?.(skill)}
+                    />
+                  </>
+                }
+              />
+            );
+          })}
         </div>
       ) : null}
       <ResourceLoadMore continuation={continuation} showSummary={false} t={t} />

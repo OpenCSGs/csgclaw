@@ -144,4 +144,38 @@ describe("compact installed skill library", () => {
       `技能市场 · v${version}`,
     );
   });
+  it("marks only the skill whose update check failed", () => {
+    render(
+      <InstalledSkillLibrary
+        skills={skills}
+        query=""
+        onOpen={vi.fn()}
+        onRefresh={vi.fn()}
+        t={createTranslator("zh")}
+        updates={[
+          {
+            name: "pdf",
+            available: false,
+            localVersion: "",
+            latestVersion: "",
+            commit: "",
+            publishedAt: "",
+            checkedAt: "",
+            sourceUrl: "",
+            remotePath: "",
+            targets: [],
+            state: "",
+            error: "skill_update_source_unavailable",
+          },
+        ]}
+      />,
+    );
+    const broken = screen.getByRole("button", { name: /^pdf/ }).closest("article")!;
+    expect(within(broken).getByText("检查失败")).toBeVisible();
+    expect(within(broken).getByText("检查失败：skill_update_source_unavailable")).toBeVisible();
+    expect(broken).toHaveAttribute("data-csg-error", "true");
+    const healthy = screen.getByRole("button", { name: /^local/ }).closest("article")!;
+    expect(within(healthy).queryByText("检查失败")).not.toBeInTheDocument();
+    expect(healthy).not.toHaveAttribute("data-csg-error");
+  });
 });
