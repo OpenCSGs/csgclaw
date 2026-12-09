@@ -15,6 +15,7 @@ import type { WorkspaceControllerReady } from "@/hooks/workspace/workspaceContro
 import { isVisibleInHubTemplateList } from "@/models/hubWorkspace";
 import { agenticHubTemplatesURL } from "@/models/agenticHub";
 import { isAuthenticated } from "@/models/auth";
+import { isComposerKeyboardEventComposing } from "@/models/composer";
 import { templateAvatar, templateInGroup } from "@/models/templateGroups";
 import {
   agentAvailabilityStatusLabel,
@@ -122,17 +123,13 @@ export function AgentOverviewPage() {
   const selectedCloudAgent = plaza.agents.find((agent) => agent.id === cloudID);
   const templatesTab = requestedTab === "templates" || requestedTab === "market";
   const requestedTemplateID = templatesTab ? searchParams.get("template") || "" : "";
-  const { query, filter, setListState } = useAgentOverviewListState();
-  // The search box is controlled locally so IME composition never waits for the
-  // router state round-trip; the shared query follows through setListState.
-  const [searchDraft, setSearchDraft] = useState(query);
-  useEffect(() => {
-    setSearchDraft(query);
-  }, [query]);
   const activeID = controller.ready ? controller.activePane.id : "";
   const templateFilter = searchParams.get("filter") === "personal" ? "personal" : "official";
   const [listOpen, setListOpen] = useState(false);
   const [pinnedExpanded, setPinnedExpanded] = useState(true);
+  const { query, filter, setListState, composing, searchInput } = useAgentOverviewListState((value) => {
+    if (value.trim()) setPinnedExpanded(true);
+  });
   const listToggleRef = useRef<HTMLButtonElement>(null);
   const closeList = () => {
     setListOpen(false);
@@ -141,14 +138,15 @@ export function AgentOverviewPage() {
   useEffect(() => {
     if (!listOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
+      const activeComposition = composing.current && !composing.current.cancelled;
+      if (event.key === "Escape" && !activeComposition && !isComposerKeyboardEventComposing(event)) {
         setListOpen(false);
         listToggleRef.current?.focus();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [listOpen]);
+  }, [composing, listOpen]);
   const templatesQuery = useWorkspaceHubTemplatesQuery({
     enabled: templatesTab,
     refreshWhenVisible: true,
@@ -550,13 +548,7 @@ export function AgentOverviewPage() {
                   size="sm"
                   aria-label={t(templatesTab ? "resourcesTemplateSearchPlaceholder" : "taskEntrySearchTarget")}
                   placeholder={t(templatesTab ? "resourcesTemplateSearchPlaceholder" : "taskEntrySearchTarget")}
-                  value={searchDraft}
-                  onChange={(event) => {
-                    const next = event.target.value;
-                    setSearchDraft(next);
-                    if (next.trim()) setPinnedExpanded(true);
-                    setListState((state) => ({ ...state, query: next }));
-                  }}
+                  {...searchInput}
                 />
               </label>
               <nav className={styles.filters} aria-label={t("agentsTab")}>
