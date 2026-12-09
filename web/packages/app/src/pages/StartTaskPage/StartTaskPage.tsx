@@ -312,14 +312,16 @@ function StartTaskForm({
     const targetDraft = getComposerDraft(nextKey);
     const existing = readStartDraft(targetDraft.content);
     if (existing.text || existing.resources.length || targetDraft.attachments.length) return;
-    const source = readStartDraft(getComposerDraft(draftKey).content);
-    if (!source.text) return;
-    // Carry text only. Resources and attachments belong to the source workspace.
+    const sourceDraft = getComposerDraft(draftKey);
+    const source = readStartDraft(sourceDraft.content);
+    if (!source.text && !source.resources.length && !sourceDraft.attachments.length) return;
+    // Text, resources, and uploaded attachments belong to the draft, not the
+    // directory. File mentions are workspace paths, so strip those below.
     const next = withoutTaskPromptFiles(source.text, source.mentions);
     saveComposerDraft(
       nextKey,
-      serializeStartDraft({ text: next.text, resources: [], mentions: next.mentions }),
-      [],
+      serializeStartDraft({ text: next.text, resources: source.resources, mentions: next.mentions }),
+      sourceDraft.attachments,
     );
   }
 

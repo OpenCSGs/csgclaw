@@ -1118,14 +1118,15 @@ it("keeps the text but replaces draft files when the working directory changes",
   vi.mocked(fetchWorkspaceDirectory).mockResolvedValue({ entries: [] });
 });
 
-it("keeps text but drops source attachments when the working directory changes", async () => {
+it("keeps text and source attachments when the working directory changes", async () => {
+  vi.mocked(sendMessageRequest).mockResolvedValue({} as never);
   const user = userEvent.setup();
   setup("/new", "test-model", { configuration: { workspace_dir: "/project-a" } });
   const prompt = screen.getByRole("textbox", { name: "taskEntryPrompt" });
   const file = new File(["notes"], "notes.md", { type: "text/markdown" });
   fireEvent.paste(prompt, { clipboardData: { files: [file], getData: () => "" } });
   await user.type(prompt, "Review notes");
-  expect(screen.getByRole("list", { name: "attachments" })).toBeInTheDocument();
+  expect(within(screen.getByRole("list", { name: "attachments" })).getAllByRole("listitem")).toHaveLength(1);
 
   await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
   await user.click(screen.getByRole("button", { name: "iaWorkdirManual" }));
@@ -1135,7 +1136,56 @@ it("keeps text but drops source attachments when the working directory changes",
   await user.click(screen.getByRole("button", { name: "taskConfigurationApply" }));
 
   await waitFor(() => expect(prompt).toHaveValue("Review notes"));
-  expect(screen.queryByRole("list", { name: "attachments" })).not.toBeInTheDocument();
+  expect(within(screen.getByRole("list", { name: "attachments" })).getAllByRole("listitem")).toHaveLength(1);
+  await user.click(screen.getByRole("button", { name: "taskEntryStart" }));
+  await waitFor(() =>
+    expect(sendMessageRequest).toHaveBeenLastCalledWith(
+      expect.objectContaining({ content: "Review notes", attachments: [file] }),
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    ),
+  );
+});
+
+it("keeps an attachment when switching workspaces without text", async () => {
+  const user = userEvent.setup();
+  setup("/new", "test-model", { configuration: { workspace_dir: "/project-a" } });
+  const prompt = screen.getByRole("textbox", { name: "taskEntryPrompt" });
+  const file = new File(["notes"], "notes.md", { type: "text/markdown" });
+  fireEvent.paste(prompt, { clipboardData: { files: [file], getData: () => "" } });
+  expect(screen.getByRole("list", { name: "attachments" })).toBeInTheDocument();
+
+  await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
+  await user.click(screen.getByRole("button", { name: "iaWorkdirManual" }));
+  const directory = screen.getByRole("textbox", { name: "taskConfigurationDirectoryPath" });
+  await user.clear(directory);
+  await user.type(directory, "/project-b");
+  await user.click(screen.getByRole("button", { name: "taskConfigurationApply" }));
+
+  expect(within(screen.getByRole("list", { name: "attachments" })).getAllByRole("listitem")).toHaveLength(1);
+});
+
+it("keeps selected resources when switching workspaces", async () => {
+  vi.mocked(fetchConversationResourceBatch).mockResolvedValue({
+    items: [{ source: "skill", id: "review", name: "Review", type: "skill", enabled: true, available: true }],
+    total: 1,
+    list_revision: "r",
+    has_more: false,
+  });
+  const user = userEvent.setup();
+  setup("/new", "test-model", { configuration: { workspace_dir: "/project-a" } });
+  await user.click(screen.getByRole("button", { name: "composerAddContent" }));
+  await user.click(screen.getByRole("button", { name: "composerResourceSkill" }));
+  await user.click(await screen.findByTitle("skill:review"));
+  expect(screen.getByRole("button", { name: "remove /review" })).toBeVisible();
+
+  await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
+  await user.click(screen.getByRole("button", { name: "iaWorkdirManual" }));
+  const directory = screen.getByRole("textbox", { name: "taskConfigurationDirectoryPath" });
+  await user.clear(directory);
+  await user.type(directory, "/project-b");
+  await user.click(screen.getByRole("button", { name: "taskConfigurationApply" }));
+
+  expect(screen.getByRole("button", { name: "remove /review" })).toBeVisible();
 });
 
 it("keeps the current draft when switching back and forth between workspaces", async () => {
