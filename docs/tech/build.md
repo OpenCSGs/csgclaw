@@ -64,7 +64,7 @@ chmod -R a+rX /opt/csgclaw/connector-packages
 独立升级 CSGClaw 后，需要镜像提供新的匹配包才能继续离线安装。
 该目录应由部署管理员提供，包含可信的可执行文件；复制流程拒绝符号链接和特殊文件。
 
-Drive endpoints are defined per login site in `internal/driveworkspace/endpoints.go`. Only STG provides Drive. CSGClaw authenticates Drive getinfo with the signed-in user's personal Access Key. File operations use temporary S3 credentials. Mounted workspaces refresh them through rclone before expiration.
+Drive endpoints are defined per login site in `internal/driveworkspace/endpoints.go`. Only STG provides Drive. CSGClaw authenticates Drive getinfo with the signed-in user's personal Access Key. Mounts, uploads and downloads use the same renewable S3 credentials. Each rclone process reads them from an authenticated loopback AWS credentials endpoint. CSGClaw renews the session five minutes before expiration, so multipart uploads and resumed downloads can sign subsequent requests with the new credentials.
 
 ## Windows without make
 

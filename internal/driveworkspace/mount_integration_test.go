@@ -51,9 +51,6 @@ func TestWorkspaceMountReadWrite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = m.mounts[drive.ID].updateCredentials(t.Context(), a); err != nil {
-		t.Fatal(err)
-	}
 	if err = os.WriteFile(filepath.Join(point, "from-agent"), []byte("worker"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +61,11 @@ func TestWorkspaceMountReadWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	put := exec.Command(exe, "rcat", "drive:alice/project/from-drive")
-	put.Env = a.environment()
+	stop, err := a.configureRclone(put)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
 	put.Stdin = strings.NewReader("storage")
 	if err = put.Run(); err != nil {
 		t.Fatal(err)
@@ -82,7 +83,7 @@ func TestWorkspaceMountReadWrite(t *testing.T) {
 	waitTestFile(t, filepath.Join(point, "from-agent"), "worker")
 }
 
-func serveTestS3(t *testing.T, host string) string {
+func serveTestS3(t *testing.T, host string, keys ...string) string {
 	t.Helper()
 	exe, err := executable()
 	if err != nil {
@@ -94,7 +95,14 @@ func serveTestS3(t *testing.T, host string) string {
 	}
 	addr := l.Addr().String()
 	l.Close()
-	s3 := exec.Command(exe, "serve", "s3", host, "--addr", addr, "--auth-key", "test-key,test-secret", "--config", os.DevNull)
+	args := []string{"serve", "s3", host, "--addr", addr, "--config", os.DevNull}
+	if len(keys) == 0 {
+		keys = []string{"test-key,test-secret"}
+	}
+	for _, key := range keys {
+		args = append(args, "--auth-key", key)
+	}
+	s3 := exec.Command(exe, args...)
 	if err = s3.Start(); err != nil {
 		t.Fatal(err)
 	}

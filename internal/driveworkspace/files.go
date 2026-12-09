@@ -2,6 +2,7 @@ package driveworkspace
 
 import (
 	"archive/zip"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -66,10 +67,15 @@ func validFilePath(rel string) bool {
 	return rel != "." && fs.ValidPath(rel) && !strings.Contains(rel, "\\") && strings.IndexFunc(rel, unicode.IsControl) < 0
 }
 
-func (f *Files) command(ctx context.Context, args ...string) *exec.Cmd {
+func (f *Files) run(ctx context.Context, dst io.Writer, args ...string) error {
 	cmd := exec.CommandContext(ctx, f.binary, args...)
-	cmd.Env = f.account.environment()
-	return cmd
+	stop, err := f.account.configureRclone(cmd)
+	if err != nil {
+		return err
+	}
+	defer stop()
+	cmd.Stdout = dst
+	return cmd.Run()
 }
 
 func remoteError(err error) error {
@@ -91,12 +97,13 @@ func (f *Files) list(ctx context.Context, rel string, recursive bool, flags ...s
 	if recursive {
 		args = append(args, "--recursive")
 	}
-	data, err := f.command(ctx, append(args, f.account.remote(rel))...).Output()
+	var data bytes.Buffer
+	err := f.run(ctx, &data, append(args, f.account.remote(rel))...)
 	if err != nil {
 		return nil, remoteError(err)
 	}
 	var entries []FileEntry
-	if err = json.Unmarshal(data, &entries); err != nil {
+	if err = json.Unmarshal(data.Bytes(), &entries); err != nil {
 		return nil, ErrFileTransfer
 	}
 	for _, entry := range entries {
@@ -131,12 +138,13 @@ func (f *Files) stat(ctx context.Context, rel string) (FileEntry, error) {
 	if !validFilePath(rel) {
 		return FileEntry{}, ErrFilePath
 	}
-	data, err := f.command(ctx, "lsjson", "--stat", "--retries", "1", f.account.remote(rel)).Output()
+	var data bytes.Buffer
+	err := f.run(ctx, &data, "lsjson", "--stat", "--retries", "1", f.account.remote(rel))
 	if err != nil {
 		return FileEntry{}, remoteError(err)
 	}
 	var entry *FileEntry
-	if err = json.Unmarshal(data, &entry); err != nil || entry == nil {
+	if err = json.Unmarshal(data.Bytes(), &entry); err != nil || entry == nil {
 		return FileEntry{}, ErrFileMissing
 	}
 	return *entry, nil
@@ -171,7 +179,7 @@ func (f *Files) create(ctx context.Context, rel string, action func() error) err
 }
 
 func (f *Files) Mkdir(ctx context.Context, rel string) error {
-	return f.create(ctx, rel, func() error { return f.command(ctx, "mkdir", f.account.remote(rel)).Run() })
+	return f.create(ctx, rel, func() error { return f.run(ctx, nil, "mkdir", f.account.remote(rel)) })
 }
 
 // Folder uploads carry browser-relative paths. Create missing parent markers
@@ -193,7 +201,7 @@ func (f *Files) ensureDirectory(ctx context.Context, dir string) error {
 	if err = f.ensureDirectory(ctx, path.Dir(dir)); err != nil {
 		return err
 	}
-	return remoteError(f.command(ctx, "mkdir", f.account.remote(dir)).Run())
+	return remoteError(f.run(ctx, nil, "mkdir", f.account.remote(dir)))
 }
 
 func (f *Files) Upload(ctx context.Context, rel, localFile string) error {
@@ -204,7 +212,7 @@ func (f *Files) Upload(ctx context.Context, rel, localFile string) error {
 		return err
 	}
 	return f.create(ctx, rel, func() error {
-		return f.command(ctx, "copyto", "--immutable", "--no-traverse", localFile, f.account.remote(rel)).Run()
+		return f.run(ctx, nil, "copyto", "--immutable", "--no-traverse", localFile, f.account.remote(rel))
 	})
 }
 
@@ -220,9 +228,7 @@ func (f *Files) Content(ctx context.Context, rel string, dst io.Writer) error {
 }
 
 func (f *Files) writeFile(ctx context.Context, rel string, dst io.Writer) error {
-	cmd := f.command(ctx, "cat", "--retries", "1", f.account.remote(rel))
-	cmd.Stdout = dst
-	return remoteError(cmd.Run())
+	return remoteError(f.run(ctx, dst, "cat", "--retries", "1", f.account.remote(rel)))
 }
 
 // Archive paths are relative to the directory displayed in the browser.

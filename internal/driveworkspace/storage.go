@@ -35,6 +35,7 @@ type account struct {
 	User        string               `json:"user_id"`
 	Bucket      string               `json:"bucket"`
 	Credentials temporaryCredentials `json:"sts_credentials"`
+	owner       string
 	s3          string
 }
 
@@ -53,7 +54,8 @@ func loadIAM(ctx context.Context, session driveSession) (account, error) {
 	if session.accessKey == "" {
 		return account{}, ErrLoginRequired
 	}
-	key := sha256.Sum256([]byte(strings.Join([]string{session.IAM, session.S3, session.UserID, session.UserUUID, session.accessKey}, "\x00")))
+	owner := session.accountKey()
+	key := sha256.Sum256([]byte(strings.Join([]string{owner, session.S3, session.accessKey}, "\x00")))
 	currentCredentials.Lock()
 	defer currentCredentials.Unlock()
 	if currentCredentials.key == key && time.Until(currentCredentials.account.Credentials.Expiration) > refreshBefore {
@@ -81,6 +83,7 @@ func loadIAM(ctx context.Context, session driveSession) (account, error) {
 		return account{}, errors.New("invalid Drive IAM account response")
 	}
 	a.s3 = session.S3
+	a.owner = owner
 	currentCredentials.key = key
 	currentCredentials.account = a
 	return a, nil
@@ -104,18 +107,6 @@ func executable() (string, error) {
 		return p, nil
 	}
 	return "", errors.New("drive_rclone_missing")
-}
-
-func (a account) environment() []string {
-	// A host rclone configuration may reference unrelated storage or enable logging.
-	env := make([]string, 0)
-	for _, entry := range os.Environ() {
-		key, _, _ := strings.Cut(entry, "=")
-		if !strings.HasPrefix(strings.ToUpper(key), "RCLONE_") {
-			env = append(env, entry)
-		}
-	}
-	return append(env, "RCLONE_CONFIG="+os.DevNull, "RCLONE_CONFIG_DRIVE_TYPE=s3", "RCLONE_CONFIG_DRIVE_PROVIDER=Other", "RCLONE_CONFIG_DRIVE_REGION=us-east-1", "RCLONE_CONFIG_DRIVE_FORCE_PATH_STYLE=true", "RCLONE_CONFIG_DRIVE_NO_CHECK_BUCKET=true", "RCLONE_CONFIG_DRIVE_DIRECTORY_MARKERS=true", "RCLONE_CONFIG_DRIVE_ENDPOINT="+a.s3, "RCLONE_CONFIG_DRIVE_ACCESS_KEY_ID="+a.Credentials.Key, "RCLONE_CONFIG_DRIVE_SECRET_ACCESS_KEY="+a.Credentials.Secret, "RCLONE_CONFIG_DRIVE_SESSION_TOKEN="+a.Credentials.Token)
 }
 
 func (a account) remote(rel string) string { return "drive:" + path.Join(a.Bucket, rel) }

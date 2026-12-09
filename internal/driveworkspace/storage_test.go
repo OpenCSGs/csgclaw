@@ -2,13 +2,13 @@ package driveworkspace
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
-	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -120,40 +120,79 @@ func TestRefreshPersonalCredentials(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	drive, err := session.personalDrive()
+
+	t.Setenv("AWS_ACCESS_KEY_ID", "unrelated")
+	t.Setenv("RCLONE_CONFIG_DRIVE_SESSION_TOKEN", "unrelated")
+	cmd := exec.Command("rclone")
+	stop, err := original.configureRclone(cmd)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var updates int
-	rc := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var payload struct {
-			Command, Fs string
-			Opt         map[string]string
+	defer stop()
+	env := map[string]string{}
+	for _, e := range cmd.Env {
+		k, v, _ := strings.Cut(e, "=")
+		env[k] = v
+	}
+	if env["AWS_ACCESS_KEY_ID"] != "" || env["RCLONE_CONFIG_DRIVE_SESSION_TOKEN"] != "" || env["RCLONE_CONFIG_DRIVE_ENV_AUTH"] != "true" {
+		t.Fatal("unexpected child credentials configuration")
+	}
+	endpoint := env["AWS_CONTAINER_CREDENTIALS_FULL_URI"]
+	token := env["AWS_CONTAINER_AUTHORIZATION_TOKEN"]
+	get := func(auth string) (int, string) {
+		t.Helper()
+		req, err := http.NewRequestWithContext(t.Context(), "GET", endpoint, nil)
+		if err != nil {
+			t.Fatal(err)
 		}
-		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
-			t.Error(err)
+		req.Header.Set("Authorization", auth)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
 		}
-		if r.URL.Path != "/backend/command" || payload.Command != "set" || payload.Fs != "drive:alice" || payload.Opt["access_key_id"] != "temp-2" || payload.Opt["session_token"] != "token" || payload.Opt["secret_access_key"] != "secret" {
-			t.Error("incorrect live S3 credentials update")
+		defer res.Body.Close()
+		var out struct{ AccessKeyId, Token string }
+		if res.StatusCode == 200 {
+			if err := json.NewDecoder(res.Body).Decode(&out); err != nil || out.Token != "token" {
+				t.Fatal("invalid temporary credentials response", err)
+			}
 		}
-		updates++
-	}))
-	defer rc.Close()
-	p := mount{PersonalDrive: drive, address: rc.URL}
-	if _, err := p.updateCredentials(t.Context(), original); err != nil {
-		t.Fatal(err)
+		return res.StatusCode, out.AccessKeyId
+	}
+	if status, _ := get("invalid"); status != 403 {
+		t.Fatal("accepted invalid local credential")
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		status, key := get(token)
+		if status == 200 && key == "temp-2" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("expected refreshed session")
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 	cached, err := loadIAM(t.Context(), session)
-	if err != nil || cached.Credentials.Key != "temp-2" || calls != 2 || updates != 1 {
-		t.Fatal("expected one refresh and reuse of the refreshed session", err)
+	if err != nil || cached.Credentials.Key != "temp-2" || calls != 2 {
+		t.Fatal("expected shared refreshed session", err)
 	}
-	if !slices.Contains(cached.environment(), "RCLONE_CONFIG_DRIVE_SESSION_TOKEN=token") {
-		t.Fatal("session token missing from rclone configuration")
+	store, err := auth.DefaultStore()
+	if err != nil {
+		t.Fatal(err)
 	}
-	p.ID = "changed"
-	if _, err := p.updateCredentials(t.Context(), original); !errors.Is(err, ErrAccountChanged) || updates != 1 {
-		t.Fatal("updated an unrelated mount", err)
+	rec, _, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
 	}
+	rec.Account.UserUUID = "another-account"
+	if err := store.Save(rec); err != nil {
+		t.Fatal(err)
+	}
+	if status, _ := get(token); status != 403 {
+		t.Fatal("provider followed another account")
+	}
+
 }
 
 func TestRequiresTemporaryDriveCredentials(t *testing.T) {

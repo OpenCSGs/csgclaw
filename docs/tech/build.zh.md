@@ -40,7 +40,7 @@ make
 | `make test` | 运行 `go test ./...` |
 
 
-Drive 的 IAM 和 S3 地址按登录站点配置在 `internal/driveworkspace/endpoints.go`。目前只有 STG 提供 Drive 服务。 CSGClaw 使用当前登录用户的个人 Access Key 调用 Drive getinfo。文件操作使用临时 S3 凭据，已经挂载的工作区会在凭据到期前通过 rclone 更新会话。
+Drive 的 IAM 和 S3 地址按登录站点配置在 `internal/driveworkspace/endpoints.go`。目前只有 STG 提供 Drive 服务。CSGClaw 使用当前登录用户的个人 Access Key 调用 Drive getinfo。挂载、上传和下载共用 STS 续领逻辑。每个 rclone 进程通过本机的 AWS 凭据接口读取临时凭据。CSGClaw 在到期前五分钟续领，后续上传分片和下载续传请求使用新凭据签名。
 
 ## Windows 无 make 时
 

@@ -34,10 +34,14 @@ func (s driveSession) personalDrive() (PersonalDrive, error) {
 	if err != nil {
 		return PersonalDrive{}, err
 	}
+	key := s.accountKey()
+	return PersonalDrive{ID: "personal-" + key, User: s.UserID, Point: filepath.Join(parent, key[:24])}, nil
+}
+
+func (s driveSession) accountKey() string {
 	identity, _ := json.Marshal([]string{s.BaseURL, s.UserUUID, s.UserID, s.IAM})
 	sum := sha256.Sum256(identity)
-	key := hex.EncodeToString(sum[:])
-	return PersonalDrive{ID: "personal-" + key, User: s.UserID, Point: filepath.Join(parent, key[:24])}, nil
+	return hex.EncodeToString(sum[:])
 }
 
 func PersonalTaskDrive() (PersonalDrive, error) {
