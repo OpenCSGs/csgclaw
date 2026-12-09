@@ -47,7 +47,7 @@ func (h *Handler) registerCoreRoutes(router chi.Router) {
 		r.Route("/agents", func(r chi.Router) {
 			r.Get("/", h.listAgents)
 			r.Post("/", h.createAgent)
-			r.With(h.authorizeDescriptionRequest, h.guardArchivedAgent).Post("/{id}/description:generate", h.generateAgentDescription)
+			r.With(requireDescriptionJSON, h.guardArchivedAgent).Post("/{id}/description:generate", h.generateAgentDescription)
 			r.Options("/{id}/description:generate", descriptionPreflight)
 			r.Route("/{id}", func(r chi.Router) {
 				r.Use(h.guardArchivedAgent)
@@ -169,7 +169,7 @@ func (h *Handler) registerCoreRoutes(router chi.Router) {
 			r.Get("/", h.listHubTemplates)
 			r.Post("/", h.createHubTemplate)
 			r.Get("/{id}", h.getHubTemplateByID)
-			r.With(h.authorizeDescriptionRequest).Post("/{id}/description:interpret", h.interpretHubTemplate)
+			r.With(requireDescriptionJSON).Post("/{id}/description:interpret", h.interpretHubTemplate)
 			r.Options("/{id}/description:interpret", descriptionPreflight)
 			r.Delete("/{id}", h.deleteHubTemplateByID)
 			r.Get("/{id}/versions", h.handleHubVersions)
