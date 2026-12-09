@@ -541,7 +541,7 @@ export function AgentOverviewPage() {
           >
             {selectedTemplateID === currentTemplateID && currentResourceType === "template" ? (
               <Suspense fallback={<EmptyState title={t("agentPlazaTemplateLoading")} />}>
-                <HubDetailPane {...controller.hubViewProps} inlineTemplateDetail />
+                <HubDetailPane {...controller.hubViewProps} inlineTemplateDetail flushInspector />
               </Suspense>
             ) : null}
           </AgentOverviewDrawer>

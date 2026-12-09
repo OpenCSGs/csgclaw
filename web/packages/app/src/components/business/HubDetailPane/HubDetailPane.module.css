@@ -21,7 +21,8 @@
 .hub-detail-pane.hub-embedded-template {
   width: var(--agent-detail-content-width, 100%);
 }
-.hub-embedded-template .hub-inspector-panel {
+.hub-embedded-template .hub-inspector-panel,
+.hub-inspector-panel.hub-inspector-flush {
   --hub-inspector-padding-top: 0px;
   padding: 0;
 }

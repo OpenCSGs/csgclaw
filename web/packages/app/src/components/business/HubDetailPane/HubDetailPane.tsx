@@ -736,6 +736,7 @@ export type HubDetailPaneProps = {
   onTemplateLogin?: () => void;
   hub?: HubDetailPaneHub;
   inlineTemplateDetail?: boolean;
+  flushInspector?: boolean;
   hideInlineTemplateHeader?: boolean;
   inlineTemplateProfileIntro?: ReactNode;
   inlineTemplateInstanceModel?: string;
@@ -752,6 +753,7 @@ export function HubDetailPane({
   locale = "en",
   hub,
   inlineTemplateDetail = false,
+  flushInspector = false,
   hideInlineTemplateHeader = false,
   inlineTemplateProfileIntro,
   inlineTemplateInstanceModel,
@@ -1405,6 +1407,7 @@ export function HubDetailPane({
           className={classNames(
             styles["hub-workbench"],
             styles["hub-inspector-panel"],
+            flushInspector && styles["hub-inspector-flush"],
             activeResourceType === "template" &&
               inlineTemplateDetail &&
               selectedTemplate &&
