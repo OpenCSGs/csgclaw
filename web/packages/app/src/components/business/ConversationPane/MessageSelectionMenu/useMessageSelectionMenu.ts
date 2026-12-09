@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 import {
   messageRowSelector,
@@ -20,6 +20,13 @@ export type MessageSelection = {
 
 export type MessageSelectionMenuState = {
   selection: MessageSelection;
+  /**
+   * Identity of this selection, not of its text: re-selecting the same words in
+   * another message or at another spot gets a new key. Consumers that hold
+   * per-selection state (the copy confirmation and its timer) must key on this,
+   * otherwise a stale timer closes the menu the user is looking at.
+   */
+  key: number;
 };
 
 /**
@@ -34,17 +41,25 @@ export function useMessageSelectionMenu(
   containerRef: RefObject<HTMLElement | null>,
   menuRef: RefObject<HTMLElement | null>,
 ): { menu: MessageSelectionMenuState | null; close: () => void } {
-  const [selection, setSelection] = useState<MessageSelection | null>(null);
+  const [menuState, setMenuState] = useState<MessageSelectionMenuState | null>(null);
+  const selectionKeyRef = useRef(0);
   const rangeRef = useRef<Range | null>(null);
   const readFrameRef = useRef(0);
   const placeFrameRef = useRef(0);
   const readPendingRef = useRef(false);
   const placePendingRef = useRef(false);
   const pointerRef = useRef(false);
+  /** This press dismissed an open menu from outside the list, so it must stay closed. */
+  const dismissRef = useRef(false);
 
   const close = useCallback(() => {
     rangeRef.current = null;
-    setSelection(null);
+    // A read already queued for this frame would reopen the menu right after it
+    // closed, so closing has to cancel the queue, not just drop the state.
+    if (readFrameRef.current) window.cancelAnimationFrame(readFrameRef.current);
+    readFrameRef.current = 0;
+    readPendingRef.current = false;
+    setMenuState(null);
   }, []);
 
   /**
@@ -112,6 +127,9 @@ export function useMessageSelectionMenu(
       close();
       return;
     }
+    // Same words at a different spot are a different selection: the range bounds
+    // decide the identity, not the text.
+    const boundsUnchanged = sameRangeBounds(rangeRef.current, range);
     rangeRef.current = range.cloneRange();
     const next: MessageSelection = {
       text,
@@ -119,9 +137,13 @@ export function useMessageSelectionMenu(
       author: row.dataset.messageAuthor ?? "",
       time: row.dataset.messageTime ?? "",
     };
-    setSelection((current) => (sameSelection(current, next) ? current : next));
-    // A repeated phrase in the same message leaves the state untouched, so the
-    // layout effect will not fire: move the open menu here instead.
+    const key = selectionKeyRef.current + 1;
+    selectionKeyRef.current = key;
+    setMenuState((current) =>
+      current && boundsUnchanged && sameSelection(current.selection, next) ? current : { selection: next, key },
+    );
+    // A re-read of an unchanged selection leaves the state alone, so the layout
+    // effect will not fire: move the open menu here instead.
     place();
   }, [close, containerRef, place]);
 
@@ -142,12 +164,20 @@ export function useMessageSelectionMenu(
       // would collapse the selection and close us before the click lands.
       pointerRef.current = true;
       if (isInside(event.target, menuRef.current)) return;
+      // A press outside the list that dismisses an open menu is a dismissal:
+      // the browser usually keeps the old Selection alive there, so reading it
+      // again on release would reopen the menu the user just clicked away.
+      // A press inside the list can start a new selection, so that one reads.
+      dismissRef.current = rangeRef.current !== null && !isInside(event.target, containerRef.current);
       close();
     };
     const onPointerUp = (event: PointerEvent) => {
-      const insideMenu = isInside(event.target, menuRef.current);
+      const dismissed = dismissRef.current;
+      dismissRef.current = false;
       pointerRef.current = false;
-      if (!insideMenu) scheduleRead();
+      if (isInside(event.target, menuRef.current)) return;
+      if (dismissed) return;
+      scheduleRead();
     };
     const onSelectionChange = () => {
       // Mid-drag selection changes are noise; pointerup decides.
@@ -185,7 +215,7 @@ export function useMessageSelectionMenu(
 
   // Keep an open menu glued to its sentence.
   useEffect(() => {
-    if (!selection) return undefined;
+    if (!menuState) return undefined;
     const container = containerRef.current;
     if (!container) return undefined;
 
@@ -211,17 +241,15 @@ export function useMessageSelectionMenu(
       }
       placePendingRef.current = false;
     };
-  }, [containerRef, menuRef, schedulePlace, selection]);
+  }, [containerRef, menuRef, schedulePlace, menuState]);
 
   // Place once the menu exists; before this runs it stays hidden, unpositioned.
   useLayoutEffect(() => {
-    if (!selection) return;
+    if (!menuState) return;
     place();
-  }, [place, selection]);
+  }, [place, menuState]);
 
-  const menu = useMemo<MessageSelectionMenuState | null>(() => (selection ? { selection } : null), [selection]);
-
-  return { menu, close };
+  return { menu: menuState, close };
 }
 
 function sameSelection(current: MessageSelection | null, next: MessageSelection): boolean {
@@ -231,6 +259,17 @@ function sameSelection(current: MessageSelection | null, next: MessageSelection)
     current.messageID === next.messageID &&
     current.author === next.author &&
     current.time === next.time
+  );
+}
+
+/** Identical bounds mean the same selection; same text elsewhere does not. */
+function sameRangeBounds(current: Range | null, next: Range): boolean {
+  return (
+    current !== null &&
+    current.startContainer === next.startContainer &&
+    current.startOffset === next.startOffset &&
+    current.endContainer === next.endContainer &&
+    current.endOffset === next.endOffset
   );
 }
 

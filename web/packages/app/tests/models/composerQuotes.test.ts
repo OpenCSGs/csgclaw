@@ -51,9 +51,13 @@ describe("appendQuoteChip", () => {
     expect(appendQuoteChip([first], second).map((item) => item.text)).toEqual(["second", "first"]);
   });
 
-  it("does not duplicate the same excerpt from the same message", () => {
-    const chips = [chip("same")];
-    expect(appendQuoteChip(chips, chip("same"))).toHaveLength(1);
+  it("keeps the same excerpt quoted twice as two chips", () => {
+    // The demo shows two identical quotes stacked; identity is the id, not the text.
+    const first = chip("same");
+    const second = chip("same");
+    const chips = appendQuoteChip([first], second);
+    expect(chips).toEqual([second, first]);
+    expect(chips[0].id).not.toBe(chips[1].id);
   });
 
   it("keeps two different excerpts from one message", () => {

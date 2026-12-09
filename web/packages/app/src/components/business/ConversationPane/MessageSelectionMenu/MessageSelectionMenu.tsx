@@ -36,6 +36,10 @@ export function MessageSelectionMenu({ menu, menuRef, onQuote, onDismiss, t }: M
   const [copyState, setCopyState] = useState<CopyState>("idle");
   const timerRef = useRef<number | null>(null);
   const selectionText = menu?.selection.text ?? "";
+  // Identity of the selection, not of its text: the same words picked elsewhere
+  // are a new selection, and the previous confirmation (with its timer) must not
+  // follow it over and close the menu the user is now looking at.
+  const selectionKey = menu?.key ?? null;
 
   // Feedback belongs to one selection; a new one starts clean, and unmounting
   // must not leave a timer running.
@@ -45,7 +49,7 @@ export function MessageSelectionMenu({ menu, menuRef, onQuote, onDismiss, t }: M
       if (timerRef.current != null) window.clearTimeout(timerRef.current);
       timerRef.current = null;
     };
-  }, [selectionText]);
+  }, [selectionKey]);
 
   if (!menu) return null;
 

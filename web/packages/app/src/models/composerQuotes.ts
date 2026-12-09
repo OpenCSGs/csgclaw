@@ -10,7 +10,7 @@ import { messageQuoteLimit, normalizeSelectionText, quotePreviewText, truncateSe
 
 export type QuoteChip = {
   id: string;
-  /** Source message, kept for callers that want to link back or dedupe. */
+  /** Source message, kept so callers can link back to where the quote came from. */
   messageID: string;
   /** Author and clock time as displayed on the source message; may be empty. */
   author: string;
@@ -49,13 +49,11 @@ export function createQuoteChip(source: QuoteSource, limit = messageQuoteLimit):
 }
 
 /**
- * Chips stack newest-first, as in the demo. Quoting the exact same excerpt
- * twice is a no-op rather than a duplicate line.
+ * Chips stack newest-first, as in the demo. Quoting the same excerpt twice
+ * keeps both chips: the demo shows two identical quotes side by side, and the
+ * id (not the text) is what identifies a chip.
  */
 export function appendQuoteChip(chips: readonly QuoteChip[], chip: QuoteChip): QuoteChip[] {
-  if (chips.some((current) => current.messageID === chip.messageID && current.text === chip.text)) {
-    return [...chips];
-  }
   return [chip, ...chips];
 }
 

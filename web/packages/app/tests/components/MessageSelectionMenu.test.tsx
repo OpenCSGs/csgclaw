@@ -92,6 +92,7 @@ describe("MessageSelectionMenu", () => {
   afterEach(() => {
     restoreGeometry();
     window.requestAnimationFrame = originalRaf;
+    vi.useRealTimers();
     vi.clearAllMocks();
   });
 
@@ -164,6 +165,62 @@ describe("MessageSelectionMenu", () => {
     expect(screen.queryByRole("group", { name: /selection actions/i })).toBeNull();
   });
 
+  it("stays closed when the click that dismissed the menu lands outside the list", () => {
+    render(<Harness onQuote={() => true} />);
+    selectText(screen.getByText("alpha beta"));
+    fireEvent.pointerUp(document);
+    expect(screen.queryByRole("group", { name: /selection actions/i })).toBeTruthy();
+
+    // The browser keeps the Selection alive when the click lands on an
+    // unfocusable area, so re-reading on release would reopen the menu right
+    // behind the click that just closed it.
+    fireEvent.pointerDown(document.body);
+    fireEvent.pointerUp(document.body);
+
+    expect(screen.queryByRole("group", { name: /selection actions/i })).toBeNull();
+  });
+
+  it("opens for a new selection after the menu was dismissed", () => {
+    render(<Harness onQuote={() => true} />);
+    selectText(screen.getByText("alpha beta"));
+    fireEvent.pointerUp(document);
+
+    // A press inside the list may start a new selection, so it still reads.
+    const gamma = screen.getByText("gamma");
+    fireEvent.pointerDown(gamma);
+    selectText(gamma);
+    fireEvent.pointerUp(gamma);
+
+    expect(screen.getByRole("group", { name: /selection actions/i })).toBeTruthy();
+  });
+
+  it("drops a selection read that was already queued when it closed", () => {
+    const queued: FrameRequestCallback[] = [];
+    const originalCancel = window.cancelAnimationFrame;
+    window.requestAnimationFrame = (callback: FrameRequestCallback) => {
+      queued.push(callback);
+      return queued.length;
+    };
+    window.cancelAnimationFrame = (handle: number) => {
+      queued[handle - 1] = () => undefined;
+    };
+
+    try {
+      render(<Harness onQuote={() => true} />);
+      selectText(screen.getByText("alpha beta"));
+      // The read is queued for the next frame and has not run yet.
+      fireEvent.pointerUp(document);
+      fireEvent.keyDown(document, { key: "Escape" });
+
+      act(() => queued.splice(0).forEach((callback) => callback(0)));
+
+      // Closing has to cancel the queue, or the pending read reopens the menu.
+      expect(screen.queryByRole("group", { name: /selection actions/i })).toBeNull();
+    } finally {
+      window.cancelAnimationFrame = originalCancel;
+    }
+  });
+
   it("closes when the selection is cleared", () => {
     render(<Harness onQuote={() => true} />);
     selectText(screen.getByText("alpha beta"));
@@ -212,6 +269,33 @@ describe("MessageSelectionMenu", () => {
     fireEvent.pointerUp(document);
 
     expect(screen.queryByRole("group", { name: /selection actions/i })).toBeNull();
+  });
+
+  it("keeps the new selection's menu when the previous copy timer fires", async () => {
+    // Only timers: the frame callback must stay synchronous so the menu opens.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    render(<Harness onQuote={() => {}} repeated />);
+    const [first, second] = screen.getAllByText("alpha beta");
+
+    selectText(first);
+    fireEvent.pointerUp(document);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /^copy$/i }));
+    });
+    expect(screen.getByRole("status")).toHaveTextContent("Copied");
+
+    // Same words at another spot: new selection, so the old confirmation and its
+    // timer belong to a menu that no longer exists.
+    anchor.top = 400;
+    selectText(second);
+    fireEvent.pointerUp(document);
+
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+
+    expect(screen.getByRole("group", { name: /selection actions/i })).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe("");
   });
 
   it("copies plain text and announces it without resizing the menu", async () => {
