@@ -1144,9 +1144,7 @@ it("keeps text and source attachments when the working directory changes", async
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     ),
   );
-  expect(create).toHaveBeenCalledWith(
-    expect.objectContaining({ configuration: { workspace_dir: "/project-b" } }),
-  );
+  expect(create).toHaveBeenCalledWith(expect.objectContaining({ configuration: { workspace_dir: "/project-b" } }));
 });
 
 it("keeps an attachment when switching workspaces without text", async () => {
@@ -1344,6 +1342,21 @@ describe("start task draft copies", () => {
     await waitFor(() => expect(localStorage.getItem(projectB)).toBeNull());
     expect(getComposerDraft(projectA).attachments).toHaveLength(0);
     expect(localStorage.getItem(projectA)).toBeNull();
+  });
+
+  it("keeps a draft another tab saved while the task is sending", async () => {
+    const user = userEvent.setup();
+    setup("/new", "test-model", { configuration: { workspace_dir: "/project-a" } });
+    const prompt = screen.getByRole("textbox", { name: "taskEntryPrompt" });
+    await user.type(prompt, "A draft");
+    const savedInAnotherTab = JSON.stringify({ text: "newer draft" });
+    localStorage.setItem(projectA, savedInAnotherTab);
+
+    await user.click(screen.getByRole("button", { name: "taskEntryStart" }));
+
+    await waitFor(() => expect(sendMessageRequest).toHaveBeenCalled());
+    expect(localStorage.getItem(projectA)).toBe(savedInAnotherTab);
+    await waitFor(() => expect(prompt).toHaveValue("newer draft"));
   });
 });
 

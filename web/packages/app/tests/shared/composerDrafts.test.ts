@@ -1,6 +1,7 @@
 import { createAttachmentDrafts } from "@/models/attachments";
 import {
   acknowledgeComposerDraftSaveFailure,
+  clearComposerDraftIfMatches,
   composerDraftKey,
   composerDraftSaveFailed,
   discardAcknowledgedComposerDraft,
@@ -8,6 +9,7 @@ import {
   getComposerDraft,
   linkCopiedDraft,
   releaseCopiedDrafts,
+  releaseSentDraft,
   saveComposerDraft,
   startTaskDraftKey,
   subscribeToComposerDraft,
@@ -247,7 +249,6 @@ describe("copied drafts", () => {
 
     expect(getComposerDraft(source).content).toEqual({ text: "edited here" });
     expect(getComposerDraft(target).content).toEqual({ text: "copy me" });
-    expect(copyKeys()).toHaveLength(0);
   });
 
   it("keeps a newer saved draft from another tab when the copy is released", () => {
@@ -264,6 +265,20 @@ describe("copied drafts", () => {
     releaseCopiedDrafts(target);
 
     expect(localStorage.getItem(source)).toBe(savedInAnotherTab);
+  });
+
+  it("keeps a newer saved draft when the peer still has a stale pending copy", () => {
+    saveComposerDraft(source, { text: "copy me" }, []);
+    saveComposerDraft(target, { text: "copy me" }, []);
+    linkCopiedDraft(source, target);
+
+    const savedInAnotherTab = JSON.stringify({ text: "newer draft in another tab" });
+    localStorage.setItem(target, savedInAnotherTab);
+
+    releaseCopiedDrafts(source);
+
+    expect(localStorage.getItem(target)).toBe(savedInAnotherTab);
+    expect(getComposerDraft(target).content).toEqual({ text: "newer draft in another tab" });
   });
 
   it("follows repeated copies back to the first draft", () => {
@@ -307,5 +322,93 @@ describe("copied drafts", () => {
     releaseCopiedDrafts(target);
 
     expect(getComposerDraft(source).content).toEqual({ text: "copy me" });
+  });
+
+  it("keeps the links of the copy it keeps", () => {
+    const third = startTaskDraftKey("test-user", "agent:u", "", "/c");
+    saveComposerDraft(source, { text: "copy me" }, []);
+    saveComposerDraft(target, { text: "copy me" }, []);
+    linkCopiedDraft(source, target);
+    saveComposerDraft(third, { text: "copy me" }, []);
+    linkCopiedDraft(target, third);
+
+    saveComposerDraft(target, { text: "edited here" }, []);
+
+    releaseCopiedDrafts(third);
+
+    expect(getComposerDraft(target).content).toEqual({ text: "edited here" });
+    expect(getComposerDraft(source).content).toEqual({ text: "copy me" });
+    expect(localStorage.getItem(COMPOSER_DRAFT_COPY_STORAGE_PREFIX + target)).not.toBeNull();
+  });
+
+  it("does not bring back a copy another tab cleared", () => {
+    saveComposerDraft(source, { text: "copy me" }, []);
+    saveComposerDraft(target, { text: "copy me" }, []);
+    linkCopiedDraft(source, target);
+    localStorage.removeItem(source);
+
+    releaseCopiedDrafts(target);
+
+    expect(localStorage.getItem(source)).toBeNull();
+    expect(getComposerDraft(source).content).toEqual({});
+  });
+
+  it("keeps a saved draft when clearing only asks to drop this tab's value", () => {
+    saveComposerDraft(source, { text: "copy me" }, []);
+    const sent = getComposerDraft(source);
+    const savedInAnotherTab = JSON.stringify({ text: "newer draft" });
+    localStorage.setItem(source, savedInAnotherTab);
+
+    expect(releaseSentDraft(source, sent)).toBe(false);
+
+    expect(localStorage.getItem(source)).toBe(savedInAnotherTab);
+    expect(getComposerDraft(source).content).toEqual({ text: "newer draft" });
+  });
+
+  it("releases the sent draft and its copies", () => {
+    saveComposerDraft(source, { text: "copy me" }, []);
+    saveComposerDraft(target, { text: "copy me" }, []);
+    linkCopiedDraft(source, target);
+
+    expect(releaseSentDraft(target, getComposerDraft(target))).toBe(true);
+
+    expect(localStorage.getItem(target)).toBeNull();
+    expect(getComposerDraft(source).content).toEqual({});
+  });
+
+  it("keeps a draft another tab saved while the copy was being sent", () => {
+    saveComposerDraft(source, { text: "copy me" }, []);
+    saveComposerDraft(target, { text: "copy me" }, []);
+    linkCopiedDraft(source, target);
+    const sent = getComposerDraft(target);
+    const savedInAnotherTab = JSON.stringify({ text: "newer draft" });
+    localStorage.setItem(target, savedInAnotherTab);
+
+    expect(releaseSentDraft(target, sent)).toBe(false);
+
+    expect(localStorage.getItem(target)).toBe(savedInAnotherTab);
+    expect(getComposerDraft(target).content).toEqual({ text: "newer draft" });
+    expect(getComposerDraft(source).content).toEqual({ text: "copy me" });
+  });
+
+  it("keeps the draft this tab edited while sending", () => {
+    saveComposerDraft(target, { text: "copy me" }, []);
+    const sent = getComposerDraft(target);
+    saveComposerDraft(target, { text: "edited while sending" }, []);
+
+    expect(releaseSentDraft(target, sent)).toBe(false);
+    expect(getComposerDraft(target).content).toEqual({ text: "edited while sending" });
+  });
+
+  it("keeps a pending draft another tab replaced", () => {
+    saveComposerDraft(target, { text: "typed before the agent loaded" }, []);
+    const pendingDraft = getComposerDraft(target);
+    const savedInAnotherTab = JSON.stringify({ text: "newer draft" });
+    localStorage.setItem(target, savedInAnotherTab);
+
+    expect(clearComposerDraftIfMatches(target, pendingDraft)).toBe(false);
+
+    expect(localStorage.getItem(target)).toBe(savedInAnotherTab);
+    expect(getComposerDraft(target).content).toEqual({ text: "newer draft" });
   });
 });

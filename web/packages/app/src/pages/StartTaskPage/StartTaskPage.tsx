@@ -3,10 +3,11 @@ import { useComposerCompact } from "@/shared/layout/useComposerCompact";
 import { usePersistedComposerDraft } from "@/hooks/usePersistedComposerDraft";
 import { ComposerDraftSaveNotice } from "@/components/business/ComposerDraftSaveNotice";
 import {
+  clearComposerDraftIfMatches,
   forgetDraftCopy,
   getComposerDraft,
   linkCopiedDraft,
-  releaseCopiedDrafts,
+  releaseSentDraft,
   saveComposerDraft,
   startTaskDraftKey,
   subscribeToComposerDraft,
@@ -295,7 +296,8 @@ function StartTaskForm({
     const content = readStartDraft(current.content);
     const text = content.text ? `${content.text}\n\n${pending.text}` : pending.text;
     saveComposerDraft(draftKey, { ...content, text }, current.attachments);
-    saveComposerDraft(pendingDraftKey, null, []);
+    // Only drop the draft this tab read; another tab may have saved since.
+    clearComposerDraftIfMatches(pendingDraftKey, getComposerDraft(pendingDraftKey));
     if (!target) rememberSelection(selected, configuration);
   }, [configuration, draftKey, pendingDraftKey, rememberSelection, selected, selectedAgent, target]);
   const {
@@ -769,10 +771,7 @@ function StartTaskForm({
         const message = upload.current
           ? await sendMessageRequest(payload, { signal: upload.current.signal, onUploadProgress: setUploadProgress })
           : await sendMessageRequest(payload);
-        if (getComposerDraft(draftKey) === submittedDraft) {
-          releaseCopiedDrafts(draftKey);
-          clearDraft();
-        }
+        if (releaseSentDraft(draftKey, submittedDraft)) clearDraft();
         entry.onMessage(room.id, message);
       }
       entry.open(room);

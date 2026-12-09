@@ -5,6 +5,7 @@ import type { ComposerSegment } from "@/models/composer";
 import { COMPOSER_DRAFT_STORAGE_PREFIX, COMPOSER_DRAFT_COPY_STORAGE_PREFIX } from "./keys";
 
 type DraftSnapshot = { content: Record<string, unknown>; attachments: ComposerAttachmentDraft[] };
+export type ComposerDraftSnapshot = DraftSnapshot;
 type CachedDraft = {
   snapshot: DraftSnapshot;
   storedValue: string | null | undefined;
@@ -176,31 +177,109 @@ export function forgetDraftCopy(key: string) {
   if (readDraftCopies(key).length) writeDraftCopies(key, []);
 }
 
-function draftStillMatches(key: string, expected: string): boolean {
-  // A pending write is newer than localStorage. Once it settles, use storage
-  // so an edit saved by another tab is not mistaken for the cached value.
-  if (pending.has(key)) return draftValue(getCachedDraft(key).snapshot) === expected;
-  const stored = readStoredValue(key);
-  return stored !== undefined && draftValue(parseStoredDraft(stored)) === expected;
+function abandonPendingDraft(key: string, storedValue: string | null) {
+  const item = pending.get(key);
+  if (!item) return;
+  window.clearTimeout(item.timer);
+  pending.delete(key);
+  if (!pending.size) window.removeEventListener("pagehide", flushAll);
+  const draft = getCachedDraft(key);
+  draft.storedValue = storedValue;
+  draft.snapshot = parseStoredDraft(storedValue);
+  listeners.get(key)?.forEach((listener) => listener());
+}
+
+// Returns the stored value `key` still holds when it holds `expected`, or
+// undefined when this tab or another one changed it.
+function matchingStoredDraft(key: string, expected: string): string | null | undefined {
+  const draft = getCachedDraft(key);
+  const storedValue = readStoredValue(key);
+  const pendingWrite = pending.get(key);
+
+  if (!pendingWrite) {
+    return storedValue !== undefined && draftValue(parseStoredDraft(storedValue)) === expected
+      ? storedValue
+      : undefined;
+  }
+
+  // A pending write is only a local candidate. `storedValue` is the last value
+  // this tab saw in storage; if storage moved on, another tab has a newer
+  // draft and this stale pending snapshot must not delete it.
+  if (draftValue(draft.snapshot) !== expected) return undefined;
+  if (storedValue === undefined) return undefined;
+  if (storedValue !== draft.storedValue && draftValue(parseStoredDraft(storedValue)) !== expected) {
+    abandonPendingDraft(key, storedValue);
+    return undefined;
+  }
+  return storedValue;
+}
+
+// Removes `key` only while storage still holds `storedValue`; a write from
+// another tab that landed in between is adopted instead of deleted.
+function removeMatchedDraft(key: string, storedValue: string | null) {
+  const draft = getCachedDraft(key);
+  const item = pending.get(key);
+  if (item) {
+    window.clearTimeout(item.timer);
+    pending.delete(key);
+    if (!pending.size) window.removeEventListener("pagehide", flushAll);
+  }
+  const currentValue = readStoredValue(key);
+  if (currentValue !== undefined && currentValue !== storedValue) {
+    draft.storedValue = currentValue;
+    draft.snapshot = parseStoredDraft(currentValue);
+  } else {
+    try {
+      window.localStorage.removeItem(key);
+    } catch {
+      // Keep the cached copy when storage refuses the removal.
+      return;
+    }
+    draft.storedValue = null;
+    draft.snapshot = emptyDraft;
+  }
+  evictUnusedDraft(key);
+  listeners.get(key)?.forEach((listener) => listener());
 }
 
 // A successful send drops the copy drafts it came from when the user has not
 // edited them since. Copies that drifted are kept as drafts of their own.
-export function releaseCopiedDrafts(key: string) {
-  const currentValue = draftValue(getComposerDraft(key));
-  const queue = readDraftCopies(key).filter((copy) => copy.sourceValue === currentValue);
+export function releaseCopiedDrafts(key: string, sentValue = draftValue(getComposerDraft(key))) {
+  const queue = readDraftCopies(key).filter((copy) => copy.sourceValue === sentValue);
   writeDraftCopies(key, []);
   const seen = new Set([key]);
   while (queue.length) {
     const { peer, peerValue } = queue.shift()!;
     if (seen.has(peer)) continue;
     seen.add(peer);
+    // Check before touching the edge table, so a draft we keep keeps its links.
+    const storedValue = matchingStoredDraft(peer, peerValue);
+    if (storedValue === undefined) continue;
     const peerCopies = readDraftCopies(peer);
     writeDraftCopies(peer, []);
-    if (!draftStillMatches(peer, peerValue)) continue;
-    saveComposerDraft(peer, null, []);
+    removeMatchedDraft(peer, storedValue);
     queue.push(...peerCopies.filter((copy) => copy.sourceValue === peerValue));
   }
+}
+
+// Drops `key` only while it still holds the draft handed in. `false` means this
+// tab edited it, or another tab wrote it after this tab last looked.
+export function clearComposerDraftIfMatches(key: string, draft: ComposerDraftSnapshot): boolean {
+  const storedValue = matchingStoredDraft(key, draftValue(draft));
+  if (storedValue === undefined) return false;
+  removeMatchedDraft(key, storedValue);
+  return true;
+}
+
+// A send clears the draft it came from and the untouched copies it left in
+// other workspaces. Returns false when the draft changed while sending.
+export function releaseSentDraft(key: string, sent: ComposerDraftSnapshot): boolean {
+  const sentValue = draftValue(sent);
+  const storedValue = matchingStoredDraft(key, sentValue);
+  if (storedValue === undefined) return false;
+  releaseCopiedDrafts(key, sentValue);
+  removeMatchedDraft(key, storedValue);
+  return true;
 }
 
 export function clearComposerDraftCopies() {
