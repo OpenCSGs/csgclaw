@@ -9,7 +9,7 @@ import {
   subscribeToComposerDraft,
 } from "@/shared/storage/composerDrafts";
 import { isResourceSnapshot } from "@/models/agentResources";
-import { isStoredTaskPromptMention, type TaskPromptMention } from "./taskPromptMentions";
+import { isStoredTaskPromptMention, type TaskPromptMention, withoutTaskPromptFiles } from "./taskPromptMentions";
 import conversationSendButtonStyles from "@/components/business/ConversationPane/ConversationSendButton.module.css";
 import { CloudPrivacyDialog } from "@/components/business/CloudPrivacyDialog";
 import { useCloudSendConsent } from "@/hooks/workspace/useCloudSendConsent";
@@ -266,6 +266,17 @@ function StartTaskForm({
           selectedCloud?.connectionID ?? "",
           workspaceDir || (selectedAgent ? String(agentRuntimeOptions(selectedAgent).local_workspace_dir || "") : ""),
         ));
+
+  function draftKeyForWorkspace(dir: string | undefined) {
+    return awaitingAgent
+      ? startTaskDraftKey(userID, `pending:${target || "default"}`, "", dir)
+      : startTaskDraftKey(
+          userID,
+          selected,
+          selectedCloud?.connectionID ?? "",
+          dir || (selectedAgent ? String(agentRuntimeOptions(selectedAgent).local_workspace_dir || "") : ""),
+        );
+  }
   const removedAttachments = removed?.key === draftKey ? removed.attachments : [];
   const {
     draft: startDraft,
@@ -294,6 +305,22 @@ function StartTaskForm({
   function setDraft(text: string, mentions: TaskPromptMention[] = []) {
     updateStartDraft(draftKey, (current) => ({ ...current, content: { ...current.content, text, mentions } }));
     if (text && !target && selectedAgent) rememberSelection(selected, configuration);
+  }
+
+  function carryDraftTo(nextKey: string) {
+    if (!draftKey || !nextKey || nextKey === draftKey) return;
+    const targetDraft = getComposerDraft(nextKey);
+    const existing = readStartDraft(targetDraft.content);
+    if (existing.text || existing.resources.length || targetDraft.attachments.length) return;
+    const source = readStartDraft(getComposerDraft(draftKey).content);
+    if (!source.text) return;
+    // Carry text only. Resources and attachments belong to the source workspace.
+    const next = withoutTaskPromptFiles(source.text, source.mentions);
+    saveComposerDraft(
+      nextKey,
+      serializeStartDraft({ text: next.text, resources: [], mentions: next.mentions }),
+      [],
+    );
   }
 
   function setResources(change: ResourceSnapshot[] | ((current: ResourceSnapshot[]) => ResourceSnapshot[])) {
@@ -1137,6 +1164,8 @@ function StartTaskForm({
                           if (created.current) await entry.patch(created.current.id, { configuration: value });
                           else requestID.current = createUUID();
                           if (value.workspace_dir !== configuration.workspace_dir) {
+                            const nextDraftKey = draftKeyForWorkspace(value.workspace_dir);
+                            carryDraftTo(nextDraftKey);
                             promptMentions.reset();
                             resetFilePanel(cloudTarget, true);
                             setRemoved(null);

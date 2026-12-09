@@ -1069,7 +1069,7 @@ describe("cloud task targets", () => {
   });
 });
 
-it("replaces draft files and references when the working directory changes", async () => {
+it("keeps the text but replaces draft files when the working directory changes", async () => {
   vi.mocked(fetchWorkspaceDirectory).mockImplementation(async (_agent, _path, _signal, _room, dir) => ({
     entries: [
       {
@@ -1085,9 +1085,10 @@ it("replaces draft files and references when the working directory changes", asy
   await user.click(screen.getByRole("button", { name: "chatSideExpand" }));
   await user.click(screen.getByRole("button", { name: /chatWorkspaceFiles/ }));
   const oldFile = await screen.findByRole("button", { name: /^old.md/ });
-  await user.click(screen.getByRole("button", { name: "chatFileReference old.md" }));
   const prompt = screen.getByRole("textbox", { name: "taskEntryPrompt" });
-  expect(prompt).toHaveValue("@old.md ");
+  await user.type(prompt, "Review ");
+  await user.click(screen.getByRole("button", { name: "chatFileReference old.md" }));
+  expect(prompt).toHaveValue("Review @old.md ");
   await user.click(oldFile);
   expect(screen.getByRole("tab", { name: "old.md" })).toBeInTheDocument();
   await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
@@ -1097,11 +1098,11 @@ it("replaces draft files and references when the working directory changes", asy
   await user.type(directory, "/new-project");
   await user.click(screen.getByRole("button", { name: "taskConfigurationApply" }));
   expect(screen.queryByRole("tab", { name: "old.md" })).not.toBeInTheDocument();
-  expect(prompt).toHaveValue("");
+  expect(prompt).toHaveValue("Review ");
   expect(await screen.findByRole("button", { name: /^new.md/ })).toBeVisible();
   await user.click(screen.getByRole("button", { name: "chatSideCollapse" }));
   await waitFor(() => expect(screen.getByRole("button", { name: "chatSideExpand" })).toHaveFocus());
-  await user.type(prompt, "Review @new");
+  await user.type(prompt, "@new");
   expect(prompt).toHaveValue("Review @new");
   await screen.findByRole("option", { name: /new.md/ });
   await user.keyboard("{Enter}");
@@ -1115,6 +1116,94 @@ it("replaces draft files and references when the working directory changes", asy
     ),
   );
   vi.mocked(fetchWorkspaceDirectory).mockResolvedValue({ entries: [] });
+});
+
+it("keeps text but drops source attachments when the working directory changes", async () => {
+  const user = userEvent.setup();
+  setup("/new", "test-model", { configuration: { workspace_dir: "/project-a" } });
+  const prompt = screen.getByRole("textbox", { name: "taskEntryPrompt" });
+  const file = new File(["notes"], "notes.md", { type: "text/markdown" });
+  fireEvent.paste(prompt, { clipboardData: { files: [file], getData: () => "" } });
+  await user.type(prompt, "Review notes");
+  expect(screen.getByRole("list", { name: "attachments" })).toBeInTheDocument();
+
+  await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
+  await user.click(screen.getByRole("button", { name: "iaWorkdirManual" }));
+  const directory = screen.getByRole("textbox", { name: "taskConfigurationDirectoryPath" });
+  await user.clear(directory);
+  await user.type(directory, "/project-b");
+  await user.click(screen.getByRole("button", { name: "taskConfigurationApply" }));
+
+  await waitFor(() => expect(prompt).toHaveValue("Review notes"));
+  expect(screen.queryByRole("list", { name: "attachments" })).not.toBeInTheDocument();
+});
+
+it("keeps the current draft when switching back and forth between workspaces", async () => {
+  const user = userEvent.setup();
+  setup("/new", "test-model", { configuration: { workspace_dir: "/project-a" } });
+  const prompt = screen.getByRole("textbox", { name: "taskEntryPrompt" });
+  await user.type(prompt, "A draft");
+
+  const selectDirectory = async (path: string) => {
+    await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
+    await user.click(screen.getByRole("button", { name: "iaWorkdirManual" }));
+    const directory = screen.getByRole("textbox", { name: "taskConfigurationDirectoryPath" });
+    await user.clear(directory);
+    await user.type(directory, path);
+    await user.click(screen.getByRole("button", { name: "taskConfigurationApply" }));
+  };
+
+  await selectDirectory("/project-b");
+  await waitFor(() => expect(prompt).toHaveValue("A draft"));
+  await selectDirectory("/project-a");
+  await waitFor(() => expect(prompt).toHaveValue("A draft"));
+  await selectDirectory("/project-b");
+  await waitFor(() => expect(prompt).toHaveValue("A draft"));
+});
+
+it("keeps each workspace's edits separate after the initial copy", async () => {
+  const user = userEvent.setup();
+  setup("/new", "test-model", { configuration: { workspace_dir: "/project-a" } });
+  const prompt = screen.getByRole("textbox", { name: "taskEntryPrompt" });
+  await user.type(prompt, "A draft");
+
+  const selectDirectory = async (path: string) => {
+    await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
+    await user.click(screen.getByRole("button", { name: "iaWorkdirManual" }));
+    const directory = screen.getByRole("textbox", { name: "taskConfigurationDirectoryPath" });
+    await user.clear(directory);
+    await user.type(directory, path);
+    await user.click(screen.getByRole("button", { name: "taskConfigurationApply" }));
+  };
+
+  await selectDirectory("/project-b");
+  await waitFor(() => expect(prompt).toHaveValue("A draft"));
+  await user.clear(prompt);
+  await user.type(prompt, "B edited");
+  await selectDirectory("/project-a");
+  await waitFor(() => expect(prompt).toHaveValue("A draft"));
+  await selectDirectory("/project-b");
+  await waitFor(() => expect(prompt).toHaveValue("B edited"));
+});
+
+it("keeps an existing target workspace draft instead of overwriting it", async () => {
+  localStorage.setItem(
+    startTaskDraftKey("user-admin", "agent:u-manager", "", "/project-b"),
+    JSON.stringify({ text: "B draft" }),
+  );
+  const user = userEvent.setup();
+  setup("/new", "test-model", { configuration: { workspace_dir: "/project-a" } });
+  const prompt = screen.getByRole("textbox", { name: "taskEntryPrompt" });
+  await user.type(prompt, "A draft");
+
+  await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
+  await user.click(screen.getByRole("button", { name: "iaWorkdirManual" }));
+  const directory = screen.getByRole("textbox", { name: "taskConfigurationDirectoryPath" });
+  await user.clear(directory);
+  await user.type(directory, "/project-b");
+  await user.click(screen.getByRole("button", { name: "taskConfigurationApply" }));
+
+  await waitFor(() => expect(prompt).toHaveValue("B draft"));
 });
 
 it("moves pinned targets above groups without selecting them and preserves the order after remount", async () => {
