@@ -60,7 +60,6 @@ export const messages = {
     driveEmptyDirectory: "此目录为空",
     driveNoProjects: "没有匹配的项目",
 
-    driveSettingsHint: "个人云盘和本地挂载目录由当前登录账号决定。",
     driveLoading: "正在读取 Drive 目录…",
     driveRetry: "重试",
     uiLab: labMessages.zh,
@@ -3983,7 +3982,6 @@ export const messages = {
     driveEmptyDirectory: "This directory is empty",
     driveNoProjects: "No matching projects",
 
-    driveSettingsHint: "Your signed-in account determines your personal drive and its local mount directory.",
     driveLoading: "Loading Drive directories…",
     driveRetry: "Retry",
     uiLab: labMessages.en,

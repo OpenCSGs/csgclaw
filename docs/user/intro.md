@@ -119,7 +119,7 @@ Use `csgclaw serve --browser` to open it automatically after startup.
 
 In the WebUI, follow the on-screen guidance to check your model settings and adjust the Manager and Workers for your needs. You do not need a large team on day one. Starting with one Manager and a few Workers with clear responsibilities makes the collaboration model easier to understand.
 
-Sign in to OpenCSG STG to use your personal cloud drive. **Settings → Global resources → Cloud drive** shows the local mount directory under `~/CSGDrive`. Each account has its own directory. Other environments display a service availability message. When starting a conversation, choose **Cloud directories…** from the working directory menu and select a folder.
+Sign in to OpenCSG STG to use your personal cloud drive. Each account has its own local mount directory under `~/CSGDrive`. Other environments display a service availability message. When starting a conversation, choose **Cloud directories…** from the working directory menu and select a folder.
 
 Open **Cloud drive** in the sidebar to browse the same personal drive. Top-level folders appear in the project list. Within a project you can create folders, upload files or directories, or select multiple files to download together. To download a single file, choose **Download** from its actions menu. On a local Mac or Windows PC, choose **Open locally → Open containing folder** to select the file in Finder or File Explorer.
 

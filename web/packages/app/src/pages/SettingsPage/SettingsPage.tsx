@@ -11,7 +11,6 @@ import {
   settingsSectionFromSearch,
   type SettingsSectionID,
 } from "./settingsCatalog";
-import { DrivesSection } from "./sections/DrivesSection";
 import { AccountSection } from "./sections/AccountSection";
 import { AppearanceSection } from "./sections/AppearanceSection";
 import { ArchivedSection } from "./sections/ArchivedSection";
@@ -172,8 +171,6 @@ function SettingsSectionBody({
   switch (section) {
     case "account":
       return <AccountSection />;
-    case "drives":
-      return <DrivesSection />;
     case "models":
       return <ModelServiceSection />;
     case "connectors":
