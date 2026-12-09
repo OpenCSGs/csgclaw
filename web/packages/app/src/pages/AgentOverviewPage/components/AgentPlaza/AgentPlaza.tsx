@@ -207,6 +207,7 @@ export function AgentPlaza({ agents, addedIDs, t, onAdd, onOpen, probeAvailabili
           className={styles.filters}
           label={t("agentPlazaScope")}
           size="sm"
+          variant="pill"
           value={scope}
           onChange={(value) => {
             setScope(value);

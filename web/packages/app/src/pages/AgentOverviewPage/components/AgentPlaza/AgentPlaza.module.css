@@ -41,12 +41,6 @@
 .toolbar > :first-child {
   width: min(100%, var(--space-80));
 }
-.filters {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-
 .filters small {
   color: inherit;
   font-size: var(--text-xs-size);
