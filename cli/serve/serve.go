@@ -38,6 +38,7 @@ import (
 	appbootstrap "csgclaw/internal/app"
 	"csgclaw/internal/app/channelwiring"
 	"csgclaw/internal/app/runtimewiring"
+	"csgclaw/internal/auth"
 	csgclawchannel "csgclaw/internal/channel/csgclaw"
 	"csgclaw/internal/channel/csgclaw/binding"
 	"csgclaw/internal/channel/csgclaw/delivery"
@@ -693,7 +694,7 @@ func startServerWithConfigPath(ctx context.Context, run *command.Context, cfg co
 	}
 	timer.begin("model_provider_refresh")
 	refreshConfigPath := configPath
-	if serveOpts.Distribution == "electron" {
+	if serveOpts.Distribution == "electron" || (serveOpts.NoAuthDetect && cfg.IsCSGHubDeployment()) {
 		refreshConfigPath = ""
 	}
 	if refreshed, results, err := refreshStartupModelProviders(ctx, cfg, refreshConfigPath, svc); err != nil {
@@ -1020,9 +1021,6 @@ func reconcileInterruptedUserInputMessages(imSvc *im.Service) error {
 }
 
 func refreshStartupModelProviders(ctx context.Context, cfg config.Config, configPath string, svc *agent.Controller) (config.Config, []agent.ModelProviderCheckResult, error) {
-	if cfg.IsCSGHubDeployment() {
-		return cfg, nil, nil
-	}
 	configPath = strings.TrimSpace(configPath)
 	if configPath == "" {
 		return cfg, nil, nil
@@ -1031,7 +1029,23 @@ func refreshStartupModelProviders(ctx context.Context, cfg config.Config, config
 	if llmCfg.IsZero() && !cfg.LLM.IsZero() {
 		llmCfg = cfg.LLM
 	}
-	updatedLLM, results, changed := agent.RefreshModelProviderCatalog(ctx, llmCfg, CheckCatalogModelProvider)
+	var updatedLLM config.LLMConfig
+	var results []agent.ModelProviderCheckResult
+	var changed bool
+	if cfg.IsCSGHubDeployment() {
+		const id = agent.ModelProviderIDOpenCSG
+		refresh, err := prepareCSGHubStartupAccount(ctx, llmCfg.Providers[id])
+		if err != nil || !refresh {
+			return cfg, nil, err
+		}
+		result := CheckCatalogModelProvider(ctx, agent.ModelProviderCheckInput{ID: id})
+		clearedLLM, cleared := agent.ClearModelProviderCachedState(llmCfg, id)
+		var applied bool
+		updatedLLM, applied = agent.ApplyModelProviderCheckResult(clearedLLM, id, result)
+		results, changed = []agent.ModelProviderCheckResult{result}, cleared || applied
+	} else {
+		updatedLLM, results, changed = agent.RefreshModelProviderCatalog(ctx, llmCfg, CheckCatalogModelProvider)
+	}
 	if !changed {
 		return cfg, results, nil
 	}
@@ -1727,6 +1741,26 @@ func newFeishuService(provider feishu.Provider) (*feishu.Service, error) {
 
 func defaultParticipantsPath() (string, error) {
 	return config.DefaultStatePath()
+}
+
+// prepareCSGHubStartupAccount runs only for CSGHub deployments.
+func prepareCSGHubStartupAccount(ctx context.Context, cached config.ProviderConfig) (bool, error) {
+	gateway := strings.TrimSpace(os.Getenv("CSGCLAW_LLM_BASE_URL"))
+	if gateway == "" {
+		gateway = os.Getenv("CSGHUB_AIGATEWAY_URL")
+	}
+	status, err := auth.Default().EnsureTokenLogin(ctx, os.Getenv("CSGHUB_USER_TOKEN"), auth.Environment{
+		OpenCSGBaseURL:   os.Getenv("CSGHUB_BASE_URL"),
+		CSGHubBaseURL:    os.Getenv("CSGHUB_API_BASE_URL"),
+		AIGatewayBaseURL: gateway,
+	})
+	if err != nil || !status.Authenticated {
+		return false, err
+	}
+	// A crash between saving the login and discovery may leave an older catalog.
+	checkedAt, _ := time.Parse(time.RFC3339Nano, cached.LastCheckedAt)
+	stale := status.LoggedInAt != nil && checkedAt.Before(*status.LoggedInAt)
+	return stale || cached.Status != agent.ModelProviderStatusConnected, nil
 }
 
 func newLLMService(cfg config.Config, svc *agent.Controller) (*llm.Service, error) {
