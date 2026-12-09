@@ -96,3 +96,17 @@ func TestCloudFilesAgainstS3(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestDecodeFileStat(t *testing.T) {
+	for _, tc := range []struct {
+		data string
+		want error
+	}{
+		{"", ErrFileTransfer}, {"{", ErrFileTransfer}, {"[]", ErrFileTransfer},
+		{"null", ErrFileMissing}, {`{"Name":"a.txt","IsDir":false}`, nil},
+	} {
+		if _, err := decodeFileStat([]byte(tc.data)); !errors.Is(err, tc.want) {
+			t.Errorf("stat %q: got %v, want %v", tc.data, err, tc.want)
+		}
+	}
+}

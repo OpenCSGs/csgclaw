@@ -1,25 +1,23 @@
 package driveworkspace
 
 import (
-	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"strings"
-	"sync/atomic"
 	"time"
 )
 
 // Each rclone process has its own loopback AWS container credentials endpoint.
 // The SDK can sign later parts and range requests with the renewed session.
 type credentialProvider struct {
-	home   account
-	token  string
-	active atomic.Pointer[temporaryCredentials]
+	owner, bucket, s3 string
+	token             string
 }
 
 func (a account) configureRclone(cmd *exec.Cmd) (func(), error) {
@@ -27,13 +25,9 @@ func (a account) configureRclone(cmd *exec.Cmd) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &credentialProvider{home: a, token: "Bearer " + rand.Text()}
-	p.active.Store(&a.Credentials)
-	ctx, cancel := context.WithCancel(context.Background())
-	server := &http.Server{Handler: p, ReadHeaderTimeout: 5 * time.Second, BaseContext: func(net.Listener) context.Context { return ctx }}
+	p := &credentialProvider{owner: a.owner, bucket: a.Bucket, s3: a.s3, token: "Bearer " + rand.Text()}
+	server := &http.Server{Handler: p, ReadHeaderTimeout: 5 * time.Second}
 	go server.Serve(listener)
-	stopped := make(chan struct{})
-	go func() { defer close(stopped); p.refresh(ctx) }()
 
 	// Isolate this backend from the host's rclone profiles and AWS credential chain.
 	env := make([]string, 0)
@@ -52,55 +46,7 @@ func (a account) configureRclone(cmd *exec.Cmd) (func(), error) {
 		"AWS_CONTAINER_CREDENTIALS_FULL_URI=http://"+listener.Addr().String()+"/credentials",
 		"AWS_CONTAINER_AUTHORIZATION_TOKEN="+p.token,
 	)
-	return func() {
-		cancel()
-		_ = server.Close()
-		<-stopped
-	}, nil
-}
-
-func (p *credentialProvider) currentLogin() (driveSession, error) {
-	s, err := currentSession()
-	if err != nil {
-		return driveSession{}, err
-	}
-	if s.accountKey() != p.home.owner || s.S3 != p.home.s3 {
-		return driveSession{}, ErrAccountChanged
-	}
-	return s, nil
-}
-
-func (p *credentialProvider) renew(ctx context.Context, session driveSession) (*temporaryCredentials, error) {
-	home, err := loadIAM(ctx, session)
-	if err != nil {
-		return nil, err
-	}
-	if home.Bucket != p.home.Bucket {
-		return nil, ErrAccountChanged
-	}
-	p.active.Store(&home.Credentials)
-	return &home.Credentials, nil
-}
-
-func (p *credentialProvider) refresh(ctx context.Context) {
-	delay := time.Until(p.active.Load().Expiration.Add(-refreshBefore))
-	for {
-		timer := time.NewTimer(delay)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return
-		case <-timer.C:
-		}
-		delay = 15 * time.Second
-		session, err := p.currentLogin()
-		if err != nil {
-			continue
-		}
-		if c, err := p.renew(ctx, session); err == nil {
-			delay = max(time.Until(c.Expiration.Add(-refreshBefore)), time.Second)
-		}
-	}
+	return func() { _ = server.Close() }, nil
 }
 
 func (p *credentialProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -109,19 +55,25 @@ func (p *credentialProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
-	session, err := p.currentLogin()
-	if err != nil {
+	session, err := currentSession()
+	if err != nil || session.accountKey() != p.owner || session.S3 != p.s3 {
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
-	c := p.active.Load()
-	if !c.Expiration.After(time.Now()) {
-		c, err = p.renew(r.Context(), session)
-		if err != nil {
+	home, err := loadIAM(r.Context(), session)
+	if err != nil {
+		if errors.Is(err, ErrDriveDenied) || errors.Is(err, ErrLoginRequired) {
+			w.WriteHeader(http.StatusForbidden)
+		} else {
 			w.WriteHeader(http.StatusServiceUnavailable)
-			return
 		}
+		return
 	}
+	if home.Bucket != p.bucket {
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
+	c := home.Credentials
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(struct {
 		AccessKeyID     string `json:"AccessKeyId"`

@@ -2,6 +2,7 @@ package driveworkspace
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +10,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -100,17 +103,17 @@ func testDriveService(t *testing.T, s3 string, handler http.Handler) {
 
 func TestRefreshPersonalCredentials(t *testing.T) {
 	login(t, "alice")
-	calls := 0
+	var calls atomic.Int32
 	testDriveService(t, "http://s3", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("user_id") != "alice" || r.Header.Get("Authorization") != "Bearer test-session" {
 			t.Error("missing personal identity")
 		}
-		calls++
+		call := calls.Add(1)
 		exp := time.Now().Add(time.Hour)
-		if calls == 1 {
+		if call == 1 {
 			exp = time.Now().Add(time.Minute)
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"user_id": "alice", "bucket": "alice", "credentials": map[string]string{"access_key_id": "long-term"}, "sts_credentials": temporaryCredentials{Key: fmt.Sprintf("temp-%d", calls), Secret: "secret", Token: "token", Expiration: exp}})
+		_ = json.NewEncoder(w).Encode(map[string]any{"user_id": "alice", "bucket": "alice", "credentials": map[string]string{"access_key_id": "long-term"}, "sts_credentials": temporaryCredentials{Key: fmt.Sprintf("temp-%d", call), Secret: "secret", Token: "token", Expiration: exp}})
 	}))
 	session, err := currentSession()
 	if err != nil {
@@ -139,42 +142,61 @@ func TestRefreshPersonalCredentials(t *testing.T) {
 	}
 	endpoint := env["AWS_CONTAINER_CREDENTIALS_FULL_URI"]
 	token := env["AWS_CONTAINER_AUTHORIZATION_TOKEN"]
-	get := func(auth string) (int, string) {
+	get := func(endpoint, auth string) (int, string) {
 		t.Helper()
 		req, err := http.NewRequestWithContext(t.Context(), "GET", endpoint, nil)
 		if err != nil {
-			t.Fatal(err)
+			t.Error(err)
+			return 0, ""
 		}
 		req.Header.Set("Authorization", auth)
 		res, err := http.DefaultClient.Do(req)
 		if err != nil {
-			t.Fatal(err)
+			t.Error(err)
+			return 0, ""
 		}
 		defer res.Body.Close()
 		var out struct{ AccessKeyId, Token string }
 		if res.StatusCode == 200 {
 			if err := json.NewDecoder(res.Body).Decode(&out); err != nil || out.Token != "token" {
-				t.Fatal("invalid temporary credentials response", err)
+				t.Error("invalid temporary credentials response", err)
+				return 0, ""
 			}
 		}
 		return res.StatusCode, out.AccessKeyId
 	}
-	if status, _ := get("invalid"); status != 403 {
+	if status, _ := get(endpoint, "invalid"); status != 403 {
 		t.Fatal("accepted invalid local credential")
 	}
-	deadline := time.Now().Add(3 * time.Second)
-	for {
-		status, key := get(token)
-		if status == 200 && key == "temp-2" {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("expected refreshed session")
-		}
-		time.Sleep(10 * time.Millisecond)
+	// A provider inside the refresh window must remain idle until asked.
+	time.Sleep(100 * time.Millisecond)
+	if n := calls.Load(); n != 1 {
+		t.Fatalf("idle provider made %d getinfo calls", n)
 	}
+	// Separate rclone processes use independent local endpoints and one IAM cache.
+	other := exec.Command("rclone")
+	closeOther, err := original.configureRclone(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeOther()
+	otherEnv := map[string]string{}
+	for _, item := range other.Env {
+		k, v, _ := strings.Cut(item, "=")
+		otherEnv[k] = v
+	}
+	var wg sync.WaitGroup
+	for _, e := range []map[string]string{env, otherEnv} {
+		wg.Go(func() {
+			status, key := get(e["AWS_CONTAINER_CREDENTIALS_FULL_URI"], e["AWS_CONTAINER_AUTHORIZATION_TOKEN"])
+			if status != 200 || key != "temp-2" {
+				t.Errorf("credential refresh: %d %q", status, key)
+			}
+		})
+	}
+	wg.Wait()
 	cached, err := loadIAM(t.Context(), session)
-	if err != nil || cached.Credentials.Key != "temp-2" || calls != 2 {
+	if err != nil || cached.Credentials.Key != "temp-2" || calls.Load() != 2 {
 		t.Fatal("expected shared refreshed session", err)
 	}
 	store, err := auth.DefaultStore()
@@ -189,7 +211,7 @@ func TestRefreshPersonalCredentials(t *testing.T) {
 	if err := store.Save(rec); err != nil {
 		t.Fatal(err)
 	}
-	if status, _ := get(token); status != 403 {
+	if status, _ := get(endpoint, token); status != 403 {
 		t.Fatal("provider followed another account")
 	}
 
@@ -210,5 +232,53 @@ func TestRequiresTemporaryDriveCredentials(t *testing.T) {
 		if _, err := loadIAM(t.Context(), session); err == nil {
 			t.Fatal("accepted an incomplete or expired session")
 		}
+	}
+}
+
+func TestIAMRenewalFailure(t *testing.T) {
+	login(t, "alice")
+	var status atomic.Int32
+	testDriveService(t, "http://s3", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if code := status.Load(); code != 0 {
+			w.WriteHeader(int(code))
+			return
+		}
+		_ = json.NewEncoder(w).Encode(account{User: "alice", Bucket: "alice", Credentials: temporaryCredentials{Key: "temp", Secret: "secret", Token: "token", Expiration: time.Now().Add(2 * time.Minute)}})
+	}))
+	session, err := currentSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = loadIAM(t.Context(), session); err != nil {
+		t.Fatal(err)
+	}
+	status.Store(503)
+	home, err := loadIAM(t.Context(), session)
+	if err != nil || home.Credentials.Key != "temp" {
+		t.Fatalf("unexpired session: %v", err)
+	}
+	other := session
+	other.accessKey = "replacement"
+	if _, err = loadIAM(t.Context(), other); !errors.Is(err, errIAMUnavailable) {
+		t.Fatalf("reused session with different access key: %v", err)
+	}
+	status.Store(403)
+	if _, err = loadIAM(t.Context(), session); !errors.Is(err, ErrDriveDenied) {
+		t.Fatalf("did not propagate denial: %v", err)
+	}
+	status.Store(503)
+	if _, err = loadIAM(t.Context(), session); !errors.Is(err, errIAMUnavailable) {
+		t.Fatalf("reused session after denial: %v", err)
+	}
+	status.Store(0)
+	if _, err = loadIAM(t.Context(), session); err != nil {
+		t.Fatal(err)
+	}
+	currentCredentials.Lock()
+	currentCredentials.account.Credentials.Expiration = time.Now().Add(-time.Second)
+	currentCredentials.Unlock()
+	status.Store(503)
+	if _, err = loadIAM(t.Context(), session); !errors.Is(err, errIAMUnavailable) {
+		t.Fatalf("reused expired session: %v", err)
 	}
 }

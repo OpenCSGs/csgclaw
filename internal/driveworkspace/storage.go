@@ -58,9 +58,37 @@ func loadIAM(ctx context.Context, session driveSession) (account, error) {
 	key := sha256.Sum256([]byte(strings.Join([]string{owner, session.S3, session.accessKey}, "\x00")))
 	currentCredentials.Lock()
 	defer currentCredentials.Unlock()
-	if currentCredentials.key == key && time.Until(currentCredentials.account.Credentials.Expiration) > refreshBefore {
-		return currentCredentials.account, nil
+	if err := ctx.Err(); err != nil {
+		return account{}, err
 	}
+	cached := account{}
+	if currentCredentials.key == key {
+		cached = currentCredentials.account
+	}
+	if time.Until(cached.Credentials.Expiration) > refreshBefore {
+		return cached, nil
+	}
+	a, err := fetchIAM(ctx, session)
+	if err != nil {
+		if errors.Is(err, errIAMUnavailable) {
+			if cached.Credentials.Expiration.After(time.Now()) {
+				return cached, nil
+			}
+		} else if currentCredentials.key == key && ctx.Err() == nil {
+			currentCredentials.account = account{}
+		}
+		return account{}, err
+	}
+	a.s3 = session.S3
+	a.owner = owner
+	currentCredentials.key = key
+	currentCredentials.account = a
+	return a, nil
+}
+
+var errIAMUnavailable = errors.New("drive_iam_unavailable")
+
+func fetchIAM(ctx context.Context, session driveSession) (account, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, session.IAM+"/opencsg/v1/getinfo?"+url.Values{"user_id": {session.UserID}}.Encode(), nil)
 	if err != nil {
 		return account{}, err
@@ -69,11 +97,17 @@ func loadIAM(ctx context.Context, session driveSession) (account, error) {
 	req.Header.Set("Accept", "application/json")
 	res, err := iamClient.Do(req)
 	if err != nil {
-		return account{}, errors.New("drive_iam_unavailable")
+		if ctx.Err() != nil {
+			return account{}, ctx.Err()
+		}
+		return account{}, errIAMUnavailable
 	}
 	defer res.Body.Close()
 	if res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden {
 		return account{}, ErrDriveDenied
+	}
+	if res.StatusCode == http.StatusTooManyRequests || res.StatusCode >= 500 {
+		return account{}, fmt.Errorf("%w: HTTP %d", errIAMUnavailable, res.StatusCode)
 	}
 	if res.StatusCode != http.StatusOK {
 		return account{}, fmt.Errorf("Drive IAM returned HTTP %d", res.StatusCode)
@@ -82,10 +116,6 @@ func loadIAM(ctx context.Context, session driveSession) (account, error) {
 	if err = json.NewDecoder(io.LimitReader(res.Body, 4<<20)).Decode(&a); err != nil || a.User != session.UserID || !validBucket(a.Bucket) || a.Credentials.Key == "" || a.Credentials.Secret == "" || a.Credentials.Token == "" || !a.Credentials.Expiration.After(time.Now()) {
 		return account{}, errors.New("invalid Drive IAM account response")
 	}
-	a.s3 = session.S3
-	a.owner = owner
-	currentCredentials.key = key
-	currentCredentials.account = a
 	return a, nil
 }
 

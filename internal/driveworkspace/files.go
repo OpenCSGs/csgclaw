@@ -143,8 +143,15 @@ func (f *Files) stat(ctx context.Context, rel string) (FileEntry, error) {
 	if err != nil {
 		return FileEntry{}, remoteError(err)
 	}
+	return decodeFileStat(data.Bytes())
+}
+
+func decodeFileStat(data []byte) (FileEntry, error) {
 	var entry *FileEntry
-	if err = json.Unmarshal(data.Bytes(), &entry); err != nil || entry == nil {
+	if err := json.Unmarshal(data, &entry); err != nil {
+		return FileEntry{}, ErrFileTransfer
+	}
+	if entry == nil {
 		return FileEntry{}, ErrFileMissing
 	}
 	return *entry, nil
