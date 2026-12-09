@@ -231,6 +231,7 @@ export function TemplatesMarket({
           className={styles.filters}
           label={t("iaAgentsMarketTab")}
           size="sm"
+          variant="pill"
           value={filter}
           onChange={onFilterChange}
           options={TEMPLATES_MARKET_FILTERS.map((value) => ({
