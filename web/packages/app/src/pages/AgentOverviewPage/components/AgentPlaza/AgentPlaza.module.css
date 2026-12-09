@@ -286,9 +286,11 @@
   flex-shrink: 0;
 }
 
-.previewBody :global(.agent-detail-pane) {
+.previewBody > section:global(.entity-pane.agent-detail-pane) {
   height: auto;
   min-width: 0;
+  padding: 0;
+  background: transparent;
 }
 
 .previewBody :global(.agent-profile-scroll-region) {
