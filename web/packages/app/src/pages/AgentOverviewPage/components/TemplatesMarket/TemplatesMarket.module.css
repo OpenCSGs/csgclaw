@@ -145,6 +145,14 @@
   cursor: pointer;
 }
 
+.cardMain:focus-visible {
+  outline: none;
+}
+
+.cardMain:focus-visible .titleRow strong {
+  text-decoration: underline;
+}
+
 .avatar {
   display: grid;
   place-items: center;
@@ -262,12 +270,6 @@
   .page {
     padding: var(--space-4);
   }
-}
-
-.cardMain:focus-visible {
-  outline: none;
-  border-radius: var(--radius-md);
-  box-shadow: var(--focus-ring);
 }
 
 @media (prefers-reduced-motion: reduce) {

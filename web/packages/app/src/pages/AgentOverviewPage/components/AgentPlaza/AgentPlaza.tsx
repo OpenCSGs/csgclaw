@@ -258,7 +258,7 @@ export function AgentPlaza({ agents, addedIDs, t, onAdd, onOpen, probeAvailabili
                                 aria-haspopup="dialog"
                                 onClick={(event) => openPreview(agent.id, event.currentTarget)}
                               >
-                                {agent.name}
+                                <span className={styles.cardTitle}>{agent.name}</span>
                               </button>
                               {agent.recommended ? <RecommendationBadge label={t("resourceRecommended")} /> : null}
                             </h2>

@@ -1185,7 +1185,7 @@ describe("cloud agent plaza", () => {
       expect(screen.getByRole("radio", { name: "他人发布 1" })).toBeChecked();
       expect(screen.queryByText("已添加")).not.toBeInTheDocument();
 
-      await user.click(within(section).getByRole("button", { name: "添加到我的智能体" }));
+      await user.click(within(section).getByRole("button", { name: "添加" }));
       expect(within(section).getByText("已添加")).toBeVisible();
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
       await user.click(card);
@@ -1217,7 +1217,7 @@ describe("cloud agent plaza", () => {
     expect(screen.getByRole("radio", { name: /^全部/ })).toBeChecked();
     expect(screen.getByLabelText("Current URL")).toHaveTextContent("/agents?tab=plaza");
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "添加到我的智能体" }));
+    await user.click(screen.getByRole("button", { name: "添加" }));
     expect(screen.getByRole("heading", { name: cloudAgentFixture[0].name })).toBeVisible();
     expect(screen.getByText("已添加")).toBeVisible();
     await user.click(screen.getByRole("radio", { name: /^我发布的/ }));
@@ -1267,7 +1267,7 @@ describe("cloud agent plaza", () => {
   it("requires authorization again when the session has expired", () => {
     render(<Page route="/agents?tab=plaza" username="alice" authExpired />);
     expect(screen.getByRole("button", { name: "授权登录" })).toBeVisible();
-    expect(screen.queryByRole("button", { name: "添加到我的智能体" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "添加" })).not.toBeInTheDocument();
   });
 
   it("preserves the introduction and allows reauthorization when the catalog rejects the current login", async () => {
@@ -1301,13 +1301,13 @@ describe("cloud agent plaza", () => {
     const description = createTranslator("zh")("agentPlazaDescription");
     expect(screen.getByText(description)).toBeVisible();
     view.rerender(<Page route="/agents?tab=plaza" username="alice" />);
-    expect(await screen.findByRole("button", { name: "添加到我的智能体" })).toBeVisible();
+    expect(await screen.findByRole("button", { name: "添加" })).toBeVisible();
     expect(screen.getByText(description)).toBeVisible();
     expect(screen.queryByRole("button", { name: "授权登录" })).not.toBeInTheDocument();
     view.rerender(<Page route="/agents?tab=plaza" />);
     expect(screen.getByText(description)).toBeVisible();
     expect(screen.getByRole("button", { name: "授权登录" })).toBeVisible();
-    expect(screen.queryByRole("button", { name: "添加到我的智能体" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "添加" })).not.toBeInTheDocument();
   });
 
   it("adds a cloud agent, opens its separate detail and removes it from My agents", async () => {
@@ -1317,9 +1317,9 @@ describe("cloud agent plaza", () => {
     expect(screen.getByRole("heading", { name: "合同条款审阅" })).toBeVisible();
     expect(screen.getByText("在线")).toBeVisible();
     expect(screen.queryByText("忙碌中")).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "添加到我的智能体" }));
+    await user.click(screen.getByRole("button", { name: "添加" }));
     expect(await screen.findByText("已添加")).toBeVisible();
-    expect(screen.queryByRole("button", { name: "添加到我的智能体" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "添加" })).not.toBeInTheDocument();
     expect(JSON.parse(localStorage.getItem(CLOUD_AGENTS_STORAGE_KEY)!)).toEqual(cloudAgentFixture);
     await user.click(screen.getByRole("button", { name: "查看智能体" }));
     expect(screen.getByLabelText("Current URL")).toHaveTextContent("/agents?cloud=agt_demo_contract_reviewer");

@@ -93,7 +93,6 @@
   color: inherit;
   font: inherit;
   text-align: start;
-  overflow-wrap: anywhere;
   cursor: pointer;
 }
 
@@ -146,8 +145,11 @@
   flex: 1;
   min-width: 0;
 }
-.identity h2 {
-  overflow-wrap: anywhere;
+.cardTitle {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .tags {
   display: flex;

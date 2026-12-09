@@ -62,20 +62,13 @@ describe("cloud directory availability", () => {
     );
     expect(screen.getByText(label)).toBeVisible();
     expect(screen.queryByText(status === "online" ? "离线" : "在线")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "添加到我的智能体" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "添加" })).toBeEnabled();
     expect(screen.queryByRole("button", { name: "浏览全部智能体" })).not.toBeInTheDocument();
   });
 
   it.each([
-    ["zh", /^我发布的/, /^全部/, "浏览全部智能体", "搜索智能体名称、用途或发布者", "添加到我的智能体"],
-    [
-      "en",
-      /^Published by me/,
-      /^All/,
-      "Browse all agents",
-      "Search agent name, purpose, or publisher",
-      "Add to My agents",
-    ],
+    ["zh", /^我发布的/, /^全部/, "浏览全部智能体", "搜索智能体名称、用途或发布者", "添加"],
+    ["en", /^Published by me/, /^All/, "Browse all agents", "Search agent name, purpose, or publisher", "Add"],
   ] as const)(
     "returns to all agents from the %s empty state",
     async (locale, scope, publicScope, label, search, add) => {
@@ -175,7 +168,7 @@ it.each(["private", "public"] as const)(
     await user.click(screen.getByRole("radio", { name: /^我发布的/ }));
     expect(screen.getByRole("heading", { name: agent.name })).toBeVisible();
     expect(screen.queryByRole("heading", { name: shared.name })).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "添加到我的智能体" }));
+    await user.click(screen.getByRole("button", { name: "添加" }));
     expect(onAdd).toHaveBeenCalledWith(agent.id);
   },
 );

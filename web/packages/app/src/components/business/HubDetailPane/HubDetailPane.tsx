@@ -29,6 +29,7 @@ import {
   BookOpen,
   CheckCircle2,
   CloudDownload,
+  Clock,
   ExternalLink,
   FileCode2,
   LoaderCircle,
@@ -848,6 +849,28 @@ export function HubDetailPane({
   const templatesURL = agenticHubTemplatesURL(agenticHubSiteURL, "personal");
   const canPublishTemplate = canPublishHubTemplateToCommunity(selectedTemplate);
   const templateReview = hubTemplateReviewState(selectedTemplate);
+  const reviewPending = templateReview?.kind === "pending";
+  const ReviewIcon = reviewPending ? Clock : AlertCircle;
+  const templateReviewNotice = templateReview ? (
+    <div className={styles["hub-template-review-alert"]} data-review-state={templateReview.kind} role="status">
+      <ReviewIcon className={styles["hub-template-review-icon"]} size={16} aria-hidden="true" />
+      <div className={styles["hub-template-review-content"]}>
+        <strong>{t(reviewPending ? "resourcesTemplateReviewPending" : "resourcesTemplateReviewFailed")}</strong>
+        {!reviewPending && templateReview.paths.length ? (
+          <>
+            <p>{t("resourcesTemplateReviewFailedFiles")}</p>
+            <ul>
+              {templateReview.paths.map((path, index) => (
+                <li key={`${index}-${path}`}>
+                  <code>{path}</code>
+                </li>
+              ))}
+            </ul>
+          </>
+        ) : null}
+      </div>
+    </div>
+  ) : null;
 
   const activeResourceType = useMemo(() => {
     if (selectedResourceType === "knowledge") {
@@ -1750,25 +1773,7 @@ export function HubDetailPane({
                       ) : null}
                     </div>
                   </div>
-                  {templateReview ? (
-                    <div className={classNames(styles["hub-template-review-alert"], templateReview.kind)} role="status">
-                      <strong>
-                        {templateReview.kind === "pending"
-                          ? t("resourcesTemplateReviewPending")
-                          : t("resourcesTemplateReviewFailed")}
-                      </strong>
-                      {templateReview.kind === "exception" && templateReview.paths.length ? (
-                        <>
-                          <span>{t("resourcesTemplateReviewFailedFiles")}</span>
-                          <ul>
-                            {templateReview.paths.map((path, index) => (
-                              <li key={`${index}-${path}`}>{path}</li>
-                            ))}
-                          </ul>
-                        </>
-                      ) : null}
-                    </div>
-                  ) : null}
+                  {templateReviewNotice}
                 </div>
               ) : null}
 
@@ -2500,22 +2505,7 @@ export function HubDetailPane({
                   skillResourceStyles["hub-standard-resource-dialog-body"],
                 )}
               >
-                {templateReview ? (
-                  <div className={classNames(styles["hub-template-review-alert"], templateReview.kind)} role="status">
-                    <strong>
-                      {templateReview.kind === "pending"
-                        ? t("resourcesTemplateReviewPending")
-                        : t("resourcesTemplateReviewFailed")}
-                    </strong>
-                    {templateReview.kind === "exception" && templateReview.paths.length ? (
-                      <ul>
-                        {templateReview.paths.map((path, index) => (
-                          <li key={`${index}-${path}`}>{path}</li>
-                        ))}
-                      </ul>
-                    ) : null}
-                  </div>
-                ) : null}
+                {templateReviewNotice}
                 <nav className={styles["hub-template-section-nav"]} aria-label={t("agentProfileSectionNavLabel")}>
                   {templateTabs.map((tab) => {
                     const active = tab.id === activeTemplateTab;
