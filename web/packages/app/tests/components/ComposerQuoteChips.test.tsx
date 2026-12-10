@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { createTranslator } from "@/shared/i18n";
 import { ComposerQuoteChips } from "@/components/business/ConversationPane/ComposerQuoteChips";
-import { createQuoteChip, type QuoteChip } from "@/models/composerQuotes";
+import { createQuoteChip, composerQuoteMaxChips, type QuoteChip } from "@/models/composerQuotes";
 
 const t = createTranslator("en");
 
@@ -43,5 +43,14 @@ describe("ComposerQuoteChips", () => {
     fireEvent.click(screen.getAllByRole("button", { name: /remove quote/i })[0]);
 
     expect(onRemove).toHaveBeenCalledWith(first.id);
+  });
+
+  it("renders a full stack, one remove button per quote", () => {
+    const chips = Array.from({ length: composerQuoteMaxChips }, (_, index) => chip(`excerpt ${index}`));
+    render(<ComposerQuoteChips chips={chips} onRemove={() => {}} t={t} />);
+
+    expect(screen.getAllByRole("button", { name: /remove quote/i })).toHaveLength(composerQuoteMaxChips);
+    expect(screen.getByText("excerpt 0")).toBeTruthy();
+    expect(screen.getByText(`excerpt ${composerQuoteMaxChips - 1}`)).toBeTruthy();
   });
 });

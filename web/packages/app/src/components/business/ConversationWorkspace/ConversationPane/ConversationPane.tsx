@@ -618,7 +618,9 @@ function ConversationPaneContent({
         onPreviewUser={onPreviewUser}
         onPreviewAttachment={handlePreviewAttachment}
         onCitationSelect={handleOpenCitation}
-        onQuoteSelection={onAddQuote}
+        // No composer to send with means no quote action; the menu keeps copy
+        // rather than showing a button whose result can never leave the page.
+        onQuoteSelection={composerDisabled ? undefined : onAddQuote}
       />
 
       <Conversation.Composer

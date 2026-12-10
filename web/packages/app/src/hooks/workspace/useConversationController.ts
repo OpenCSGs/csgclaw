@@ -94,6 +94,7 @@ import {
 } from "@/models/composer";
 import {
   appendQuoteChip,
+  canQuoteMore,
   createQuoteChip,
   quoteContextText,
   removeQuoteChip,
@@ -132,6 +133,7 @@ import {
   suggestedSlashCommandNames,
   slashCommandLabel,
   parseSlashCommand,
+  startsWithSlashCommand,
   type SlashSkillOption,
 } from "@/models/slashCommands";
 import { localizeAPIError } from "@/shared/i18n";
@@ -1298,6 +1300,12 @@ export function useConversationController({
       if (!content && !attachments.length && !canSendResources(content, resource_refs, attachments.length)) return;
       if (!confirmed && cloudConsent.request(() => void sendMessage(true), attachments.length > 0)) return;
     }
+    // A slash command is parsed from the first character, so prepending quotes
+    // would turn `/new` into prose. Refuse loudly instead of losing the command.
+    if ((quoteChipsByConversationId[roomID]?.length ?? 0) > 0 && startsWithSlashCommand(content)) {
+      setComposerError(t("quoteSlashCommandConflict"), roomID);
+      return;
+    }
     const fileReferences = cloudTask ? [] : composerFileReferences(draftSegments);
     // Quotes ride along with the message text: see quoteContextText for why the
     // excerpts are still serialized rather than sent as their own payload field.
@@ -1349,6 +1357,9 @@ export function useConversationController({
         },
       );
       setBootstrapData((current) => appendMessageToData(current, roomID, created));
+      // The quotes left with this message, so they are spent either way; only
+      // the draft text is conditional, since the user may have typed on top of it.
+      clearComposerQuotes(roomID);
       if (getComposerDraft(roomDraftKey) === roomDraftSnapshot) clearComposer(roomID);
       delete pendingClientMessagesRef.current[roomID];
       setComposerSendStatesByConversationId((current) => ({
@@ -1956,8 +1967,17 @@ export function useConversationController({
       setComposerSlashQuery(null);
     }
     if (conversationID) {
-      setQuoteChipsByConversationId((current) => clearQuotesForConversation(current, conversationID));
+      clearComposerQuotes(conversationID);
     }
+  }
+
+  /**
+   * Drop the quotes attached to one composer, leaving the draft alone. A send
+   * clears quotes even when the draft changed while the request was in flight:
+   * the excerpts went out with that message and must not ride along twice.
+   */
+  function clearComposerQuotes(conversationID: string) {
+    setQuoteChipsByConversationId((current) => clearQuotesForConversation(current, conversationID));
   }
 
   /**
@@ -1968,6 +1988,13 @@ export function useConversationController({
     const conversationID = activeConversationId;
     const chip = createQuoteChip(source);
     if (!conversationID || !chip) return;
+    // Over the caps the append is a no-op, which reads as a dead button; say
+    // why instead of dropping the quote on the floor.
+    const chips = quoteChipsByConversationId[conversationID] ?? emptyQuoteChips;
+    if (!canQuoteMore(chips, chip.text)) {
+      setComposerError(t("quoteLimitReached"), conversationID);
+      return;
+    }
     setQuoteChipsByConversationId((current) => ({
       ...current,
       [conversationID]: appendQuoteChip(current[conversationID] ?? emptyQuoteChips, chip),

@@ -11,6 +11,7 @@ import { useConversationController } from "@/hooks/workspace/useConversationCont
 import { WorkspacePaneTypes } from "@/models/routing";
 import { openCSGAuthGuardStub } from "../helpers/openCSGAuthGuard";
 import { MAX_ATTACHMENT_FILE_BYTES } from "@/models/attachments";
+import { composerQuoteMaxChips } from "@/models/composerQuotes";
 import { renderComposerSegments, type ComposerSegment } from "@/models/composer";
 import { resourceSegment } from "@/models/conversationResources";
 import {
@@ -348,6 +349,102 @@ describe("useConversationController", () => {
     const payload = apiMocks.sendMessageRequest.mock.lastCall![0];
     expect(payload.content).toBe("> Manager · 22:02\n> hello\n> world\n\nmy take");
     expect(result.current.conversationViewProps.quoteChips).toHaveLength(0);
+  });
+
+  it("stops accepting quotes at the cap and leaves the draft alone", () => {
+    const { result } = renderConversationController({ data: dataWithMessages([]) });
+    const editor = document.createElement("div");
+    editor.textContent = "draft";
+    act(() => {
+      result.current.conversationViewProps.editorRef.current = editor;
+      result.current.conversationViewProps.onSyncComposer();
+    });
+
+    act(() => {
+      for (let index = 0; index < composerQuoteMaxChips + 2; index += 1) {
+        result.current.conversationViewProps.onAddQuote!({ text: `excerpt ${index}`, messageID: "m-src" });
+      }
+    });
+
+    expect(result.current.conversationViewProps.quoteChips).toHaveLength(composerQuoteMaxChips);
+    expect(editor.textContent).toBe("draft");
+  });
+
+  it("clears the quotes even when the draft changes while sending", async () => {
+    apiMocks.sendMessageRequest.mockClear();
+    let finish: (message: unknown) => void = () => {};
+    apiMocks.sendMessageRequest.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const { result } = renderConversationController({ data: dataWithMessages([]) });
+    const editor = document.createElement("div");
+    editor.textContent = "my take";
+    act(() => {
+      result.current.conversationViewProps.editorRef.current = editor;
+      result.current.conversationViewProps.onSyncComposer();
+      result.current.conversationViewProps.onAddQuote!({ text: "hello", messageID: "m-src" });
+    });
+
+    let sending: Promise<void> = Promise.resolve();
+    await act(async () => {
+      sending = result.current.conversationViewProps.onSendMessage();
+      await Promise.resolve();
+    });
+    // The user keeps typing while the request is in flight.
+    editor.textContent = "my take, edited";
+    act(() => result.current.conversationViewProps.onSyncComposer());
+
+    await act(async () => {
+      finish(successfulMessage("with quote"));
+      await sending;
+    });
+
+    // The quote left with that message; the newer draft is the user's.
+    expect(result.current.conversationViewProps.quoteChips).toHaveLength(0);
+    expect(editor.textContent).toBe("my take, edited");
+  });
+
+  it("says why the eleventh quote is refused instead of dropping it", async () => {
+    const { result } = renderConversationController({ data: dataWithMessages([]) });
+    // Let the bootstrap effects settle first: a late clear of composerError
+    // would otherwise wipe the message this test is about.
+    await act(async () => {});
+    act(() => {
+      for (let index = 0; index < 10; index += 1) {
+        result.current.conversationViewProps.onAddQuote!({ text: `excerpt ${index}`, messageID: `m-${index}` });
+      }
+    });
+    expect(result.current.conversationViewProps.quoteChips).toHaveLength(10);
+    expect(result.current.conversationViewProps.composerError).toBe("");
+
+    act(() =>
+      result.current.conversationViewProps.onAddQuote!({ text: "one too many", messageID: "m-extra" }),
+    );
+
+    // Over the cap the click has to explain itself: an unchanged list alone
+    // reads as a dead button.
+    expect(result.current.conversationViewProps.quoteChips).toHaveLength(10);
+    expect(result.current.conversationViewProps.composerError).toMatch(/limit/i);
+  });
+
+  it("refuses to send a slash command while quotes are attached", async () => {
+    apiMocks.sendMessageRequest.mockClear();
+    const { result } = renderConversationController({ data: dataWithMessages([]) });
+    const editor = document.createElement("div");
+    editor.textContent = "/new";
+    act(() => {
+      result.current.conversationViewProps.editorRef.current = editor;
+      result.current.conversationViewProps.onSyncComposer();
+      result.current.conversationViewProps.onAddQuote!({ text: "hello", messageID: "m-src" });
+    });
+
+    await act(async () => result.current.conversationViewProps.onSendMessage());
+
+    expect(apiMocks.sendMessageRequest).not.toHaveBeenCalled();
+    expect(result.current.conversationViewProps.composerError).toMatch(/slash/i);
   });
 
   it("confirms cloud conversation sends and remembers an explicit opt-out", async () => {

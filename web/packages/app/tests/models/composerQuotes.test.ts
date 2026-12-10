@@ -1,8 +1,12 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import {
   appendQuoteChip,
+  canQuoteMore,
+  composerQuoteMaxChips,
+  composerQuoteTotalLimit,
   createQuoteChip,
   quoteContextText,
+  quoteTextLength,
   removeQuoteChip,
   withQuoteContext,
   type QuoteChip,
@@ -63,6 +67,35 @@ describe("appendQuoteChip", () => {
   it("keeps two different excerpts from one message", () => {
     const chips = appendQuoteChip([chip("first")], chip("second"));
     expect(chips).toHaveLength(2);
+  });
+
+  it("stops accepting chips at the cap and keeps the ones already there", () => {
+    const full = Array.from({ length: composerQuoteMaxChips }, (_, index) => chip(`excerpt ${index}`));
+    const result = appendQuoteChip(full, chip("one too many"));
+    expect(result).toBe(full);
+    expect(result).toHaveLength(composerQuoteMaxChips);
+    expect(canQuoteMore(full, "one too many")).toBe(false);
+  });
+
+  it("accepts a quote that exactly fills the total and rejects one char more", () => {
+    const filled = Array.from({ length: 9 }, () => chip("x".repeat(2000)));
+    expect(quoteTextLength(filled)).toBe(18000);
+    const fits = chip("x".repeat(2000));
+    expect(canQuoteMore(filled, fits.text)).toBe(true);
+
+    const withFits = appendQuoteChip(filled, fits);
+    expect(withFits).toHaveLength(composerQuoteMaxChips);
+    expect(quoteTextLength(withFits)).toBe(composerQuoteTotalLimit);
+    expect(appendQuoteChip(withFits, chip("x"))).toBe(withFits);
+  });
+
+  it("stops on total length even when the chip count still has room", () => {
+    // Built directly: a single selection is capped at 2000, but the guard must
+    // not depend on that staying true.
+    const heavy: QuoteChip[] = Array.from({ length: 5 }, () => ({ ...chip("seed"), text: "x".repeat(5000) }));
+    expect(quoteTextLength(heavy)).toBe(25000);
+    expect(canQuoteMore(heavy, "x")).toBe(false);
+    expect(appendQuoteChip(heavy, chip("x"))).toBe(heavy);
   });
 });
 

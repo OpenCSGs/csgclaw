@@ -30,9 +30,23 @@ export type QuoteSource = {
 
 let sequence = 0;
 
+/** How many excerpts one composer can hold before it stops accepting more. */
+export const composerQuoteMaxChips = 10;
+/** Total quoted characters one composer can hold, across all chips. */
+export const composerQuoteTotalLimit = 20000;
+
 function nextQuoteChipID(): string {
   sequence += 1;
   return `quote-${Date.now().toString(36)}-${sequence}`;
+}
+
+export function quoteTextLength(chips: readonly QuoteChip[]): number {
+  return chips.reduce((total, chip) => total + chip.text.length, 0);
+}
+
+/** True when one more excerpt of this length still fits. */
+export function canQuoteMore(chips: readonly QuoteChip[], text: string): boolean {
+  return chips.length < composerQuoteMaxChips && quoteTextLength(chips) + text.length <= composerQuoteTotalLimit;
 }
 
 export function createQuoteChip(source: QuoteSource, limit = messageQuoteLimit): QuoteChip | null {
@@ -50,10 +64,15 @@ export function createQuoteChip(source: QuoteSource, limit = messageQuoteLimit):
 
 /**
  * Chips stack newest-first, as in the demo. Quoting the same excerpt twice
- * keeps both chips: the demo shows two identical quotes side by side, and the
- * id (not the text) is what identifies a chip.
+ * keeps both chips: one source can show up as several chips in the demo, so the
+ * id (not the text) is what identifies a chip. Whether two of them are word for
+ * word identical is a frame question, not something this function decides.
+ *
+ * Over the caps the call is a no-op rather than a trimmed quote: half an excerpt
+ * reads as if the source said it, and the composer has no room to say otherwise.
  */
 export function appendQuoteChip(chips: readonly QuoteChip[], chip: QuoteChip): QuoteChip[] {
+  if (!canQuoteMore(chips, chip.text)) return chips as QuoteChip[];
   return [chip, ...chips];
 }
 

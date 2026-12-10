@@ -256,6 +256,18 @@ function slashSkillCommandTextWithBody(skillName: string, body = ""): string {
   return `${base} ${normalizedBody}`;
 }
 
+/**
+ * True when this composer text would be sent as a slash command.
+ *
+ * The parsers read the command from the first character, so anything prepended
+ * to the text (such as quoted excerpts) silently demotes it to prose; callers
+ * use this to refuse that combination instead of dropping the command.
+ */
+export function startsWithSlashCommand(text: string): boolean {
+  const trimmed = text.trim();
+  return trimmed.startsWith("/") || trimmed.startsWith("<slash-command");
+}
+
 export function normalizeSlashShorthandForPayload(text: string): string {
   text = canonicalizeComposerCommand(text);
   const shorthand = parseSlashShorthandToPayload(text);
