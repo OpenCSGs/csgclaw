@@ -567,6 +567,7 @@ export function ChatSidePanel({
                   }
                   active={tab.id === state.activeID && visible}
                   t={t}
+                  onPopup={(url) => openTab({ id: createUUID(), kind: "browser", url })}
                 />
               ) : (
                 <BrowserTab

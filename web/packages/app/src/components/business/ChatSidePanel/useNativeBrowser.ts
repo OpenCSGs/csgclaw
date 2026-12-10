@@ -1,24 +1,41 @@
 import { createUUID } from "@/shared/lib/uuid";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { getDesktopBridge, type DesktopBrowserState } from "@/shared/platform/desktopBridge";
+import { getDesktopBridge, type DesktopBrowserRequest, type DesktopBrowserState } from "@/shared/platform/desktopBridge";
 
 export function useNativeBrowser({
   url,
   active,
   onNavigate,
   onPopup,
+  id: externalID,
+  keepAlive = false,
+  adoptExisting = false,
 }: {
   url: string;
   active: boolean;
   onNavigate: (url: string) => void;
   onPopup: (url: string) => void;
+  /** 复用外部指定的视图 id（例如 Go 会话 id），省略时生成随机 id。 */
+  id?: string;
+  /** 卸载时不关闭视图，只把视图隐藏，交给后端会话继续持有。 */
+  keepAlive?: boolean;
+  /**
+   * 视图可能已由后端/上一次挂载创建并停在比 `url` 更新的页面：首次挂载只发 sync
+   * （缺视图时才由 sync 按 url 创建），不要用 navigate 把页面拉回旧地址。
+   */
+  adoptExisting?: boolean;
 }) {
   const bridge = getDesktopBridge();
-  const [id] = useState(() => createUUID());
+  const [generatedID] = useState(() => createUUID());
+  const id = externalID || generatedID;
   const hostRef = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<DesktopBrowserState | null>(null);
   const currentPageURL = useRef("");
   const [failure, setFailure] = useState(false);
+  const lastSync = useRef<Extract<DesktopBrowserRequest, { action: "sync" }> | null>(null);
+  // Whether the view id was already handed to the desktop bridge by a previous
+  // mount or by the Go side; the first navigate is then skipped on purpose.
+  const adopted = useRef(false);
   const callbacks = useRef({ url, onNavigate, onPopup });
   useLayoutEffect(() => {
     callbacks.current = { url, onNavigate, onPopup };
@@ -45,15 +62,30 @@ export function useNativeBrowser({
     });
     return () => {
       unsubscribe();
-      void bridge.browserCommand({ id, action: "close" }).catch(() => {});
+      if (keepAlive) {
+        const last = lastSync.current;
+        void bridge
+          .browserCommand(
+            last
+              ? { ...last, id, visible: false }
+              : { id, action: "sync", url: "", visible: false, bounds: { x: 0, y: 0, width: 0, height: 0 } },
+          )
+          .catch(() => {});
+      } else {
+        void bridge.browserCommand({ id, action: "close" }).catch(() => {});
+      }
     };
-  }, [bridge, id]);
+  }, [bridge, id, keepAlive]);
   useEffect(() => {
     if (!bridge || !url || url === currentPageURL.current) return;
+    if (!adopted.current) {
+      adopted.current = true;
+      if (adoptExisting) return;
+    }
     currentPageURL.current = url;
     setFailure(false);
     void bridge.browserCommand({ id, action: "navigate", url }).catch(() => setFailure(true));
-  }, [bridge, id, url]);
+  }, [bridge, id, url, adoptExisting]);
   const failed = failure || Boolean(state?.error);
   useEffect(() => {
     if (!bridge || !url) return;
@@ -99,6 +131,7 @@ export function useNativeBrowser({
       const signature = JSON.stringify(request);
       if (signature === lastLayout) return;
       lastLayout = signature;
+      lastSync.current = request;
       void bridge
         .browserCommand(request)
         .then((next) => {

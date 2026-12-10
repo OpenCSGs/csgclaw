@@ -2,14 +2,19 @@
 
 CSGClaw exposes its built-in browser to Codex and DSH through the existing authenticated Agent MCP endpoint.
 No additional MCP server configuration or Node.js runtime is needed.
-The implementation uses [Rod](https://github.com/go-rod/rod), an MIT-licensed Go driver for Chromium's DevTools Protocol.
+The implementation drives Chromium's DevTools Protocol.
+The desktop app hosts every session in its own native browser view, so the page the Agent controls is exactly the page the user sees and can take over.
+A server-only deployment (Web UI without the desktop app) starts a separate headless Chromium through [Rod](https://github.com/go-rod/rod) instead.
 
 ## Requirements
 
-Install Chrome, Microsoft Edge or Chromium on the machine running the CSGClaw server.
+A server-only deployment needs Chrome, Microsoft Edge or Chromium on the machine running the CSGClaw server.
 For a nonstandard installation, set `CSGCLAW_BROWSER_BIN` to the browser executable before starting CSGClaw.
 CSGClaw starts a separate headless process on first use and does not attach to your personal browser.
 It does not download or bundle a browser engine.
+
+The desktop app needs no extra browser: sessions use the Electron runtime the app already ships, with a separate persistent partition that holds no personal cookies.
+The Go backend reaches those views through a loopback control channel whose address and token the desktop app passes to its own backend process, so no browser port is exposed beyond it.
 
 For CSGHub Linux, the server wrapper image must install Chromium and its system dependencies.
 Installing it only in an Agent container does not provide the server's browser engine.
@@ -30,14 +35,15 @@ This is a service-wide authorization and cannot be enabled through Agent tool ar
 Ask an Agent in a chat to open a URL, read a page, complete a form or take a screenshot.
 The Agent opens a browser session in that chat's side panel automatically.
 The panel displays the actual controlled page, including sites that prohibit iframe embedding.
-Click Take control and wait for the fresh frame before clicking, typing, pasting or using the input bar below the page.
-Agent mutations and closure are blocked while a user controls the browser.
-Return control to let the Agent continue.
-Hiding the panel or leaving the chat releases control; an abandoned lease expires after 30 seconds.
+In the desktop app that page is the Agent's own native browser view, not a streamed screenshot, so what you see and what the Agent reads is the same document.
+While the Agent drives, the page ignores your clicks, keys and drags, so watching never changes the page by accident.
+Click Take control to interact with it, then click, type, paste or scroll directly in the panel.
+Taking control asks the Agent to stop, and Agent mutations and closure are blocked until you return control.
+Control is refreshed every few seconds while the panel is open; hiding the panel or leaving the chat releases it, and an abandoned lease expires after 30 seconds.
 Viewport changes require a new frame, and inputs associated with obsolete frames are rejected.
-The toolbar supports back, forward, reload, changing the address and downloading a full-page PNG.
-The Next field and Enter controls send those keys to the page.
-Resizing the panel adjusts the browser viewport rather than shrinking desktop text into a thumbnail.
+The server-only Web UI keeps its full toolbar: back, forward, reload, changing the address, downloading a full-page PNG and the input bar below the page.
+Its Next field and Enter controls send those keys to the page, and resizing the panel adjusts the browser viewport rather than shrinking desktop text into a thumbnail.
+The desktop panel follows the window size instead and has no input bar, because the native view already accepts real keyboard and mouse input once you take control.
 
 ## Agent tools
 
@@ -75,11 +81,12 @@ In thread replies, provide the current `thread_root_id`; Codex native turn metad
 
 Each session has an independent incognito context and starts without the user's personal cookies or credentials.
 Sessions survive individual tool requests and interrupted operations, but not a server restart.
+In the desktop app sessions run in the app's own browser partition; closing the app ends them and reopening the chat creates a fresh view.
 Closing a tab, deleting its chat or stopping the server cleans up its browser resources.
 Idle sessions expire after 30 minutes, and a server allows at most 32 sessions.
-An actively viewed page remains in use; collapsing or hiding the panel stops frame capture.
+An actively viewed page remains in use; collapsing or hiding the panel stops frame capture, and the desktop view keeps rendering without being captured.
 Browser actions have bounded request timeouts, and operations on one session are serialized.
 Different browser sessions can operate concurrently.
 
-This is a shared screenshot view with mouse, keyboard and form controls, not a full desktop browser UI.
+This is the Agent's browser, shown inside the chat, not a full desktop browser UI.
 File pickers, browser permission prompts, JavaScript dialogs and switching to website-created popup windows are not exposed as Agent tools in this version.
