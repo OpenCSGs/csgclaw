@@ -194,6 +194,9 @@ function ConversationPaneContent({
   draftSegments,
   draftText,
   attachmentDrafts,
+  quoteChips,
+  onAddQuote,
+  onRemoveQuote,
   removedAttachmentCount,
   removedAttachmentName,
   sendError,
@@ -615,6 +618,9 @@ function ConversationPaneContent({
         onPreviewUser={onPreviewUser}
         onPreviewAttachment={handlePreviewAttachment}
         onCitationSelect={handleOpenCitation}
+        // No composer to send with means no quote action; the menu keeps copy
+        // rather than showing a button whose result can never leave the page.
+        onQuoteSelection={composerDisabled ? undefined : onAddQuote}
       />
 
       <Conversation.Composer
@@ -634,6 +640,8 @@ function ConversationPaneContent({
         draftSegments={draftSegments}
         draftText={draftText}
         attachmentDrafts={attachmentDrafts}
+        quoteChips={quoteChips}
+        onRemoveQuote={onRemoveQuote}
         removedAttachmentCount={removedAttachmentCount}
         removedAttachmentName={removedAttachmentName}
         sendError={sendError}
