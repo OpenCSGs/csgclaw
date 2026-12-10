@@ -971,7 +971,7 @@ func missingSavedThread(err error, id string) bool {
 
 func (m *appServerManager) startThread(ctx context.Context, live *liveSession, publishFiles bool) (string, error) {
 	params := roomThreadParams(ctx, appServerThreadStartParams(roomThreadSpec(ctx, live.spec), publishFiles))
-	raw, err := live.appClient.startupRequest(ctx, "thread/start", params)
+	raw, err := live.configuredThreadRequest(ctx, "thread/start", params)
 	if err != nil {
 		return "", err
 	}
@@ -983,7 +983,7 @@ func (m *appServerManager) resumeThread(ctx context.Context, live *liveSession, 
 	// Resume applies the current profile, so read the persisted selection while
 	// the thread is still unloaded. A thread with no saved turns may be unreadable.
 	previous, havePrevious := live.persistedThreadModel(ctx, threadID)
-	raw, err := live.appClient.startupRequest(ctx, "thread/resume", params)
+	raw, err := live.configuredThreadRequest(ctx, "thread/resume", params)
 	if err != nil {
 		return "", err
 	}
@@ -1256,6 +1256,9 @@ func (m *appServerManager) handleAppServerDynamicToolCall(runtimeID string, live
 	}
 	if live == nil || !live.appServerPublishesFilesForThread(params.ThreadID) {
 		return nil, fmt.Errorf("dynamic file tool references unknown or unsupported thread %q", params.ThreadID)
+	}
+	if !agentruntime.ToolEnabled(live.spec.ToolOptions, params.Tool) {
+		return appServerDynamicToolResponse(false, "tool is disabled for this agent"), nil
 	}
 	if params.Tool == "csgclaw_generate_image" {
 		if live.spec.ExecutionMode == ExecutionModeReadOnly {
@@ -2937,6 +2940,10 @@ func appServerThreadConfig(spec SessionSpec) map[string]any {
 		values["model_context_window"] = spec.Profile.ModelMetadata.Normalized().ContextWindow
 		values["model_auto_compact_token_limit"] = spec.Profile.ModelMetadata.CompactThreshold()
 	}
+	values["features.view_image"] = spec.ExecutionMode != ExecutionModeReadOnly && agentruntime.ToolEnabled(spec.ToolOptions, "view_image")
+	shellEnabled := spec.ExecutionMode != ExecutionModeReadOnly && agentruntime.ToolEnabled(spec.ToolOptions, "shell_tool")
+	values["features.shell_tool"] = shellEnabled
+	values["features.unified_exec"] = shellEnabled
 	values["web_search"] = "cached"
 	if spec.ExecutionMode == ExecutionModeReadOnly || openCSGAuto(spec.Profile, spec.Profile.ModelID) {
 		values["web_search"] = "disabled"

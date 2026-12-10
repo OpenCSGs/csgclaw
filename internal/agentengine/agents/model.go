@@ -487,6 +487,7 @@ type ModelConfigPatch struct {
 }
 
 type UpdateRequest struct {
+	updateToolStates          bool
 	ModelConfigPatch          *ModelConfigPatch       `json:"model_config_patch,omitempty"`
 	SkillStates               *map[string]skill.State `json:"-"`
 	Name                      *string                 `json:"name,omitempty"`

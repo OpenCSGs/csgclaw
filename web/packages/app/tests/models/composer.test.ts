@@ -191,6 +191,17 @@ describe("composer model helpers", () => {
     ]);
   });
 
+  it("mentions an agent with spaces, punctuation and emoji without selecting its shorter prefix", () => {
+    const users = indexComposerMentionNames([
+      { id: "user-qa", name: "QA" },
+      { id: "user-team", name: "QA 团队 (v2) 🚀" },
+    ]);
+
+    expect(serializeComposerSegments(splitTextSegmentByMentions("问 @qa 团队 (v2) 🚀，再问 @QA", users))).toBe(
+      '问 <at user_id="user-team">QA 团队 (v2) 🚀</at>，再问 <at user_id="user-qa">QA</at>',
+    );
+  });
+
   it("keeps all room mention candidates visible for an empty mention query", () => {
     const users = [
       { id: "u-admin", name: "Admin" },

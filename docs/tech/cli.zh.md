@@ -156,6 +156,8 @@ csgclaw serve --config /path/to/config.toml
 csgclaw --endpoint http://127.0.0.1:18080 serve
 ```
 
+仅在 CSGHub 云端部署中，`serve` 启动时会使用 `CSGHUB_USER_TOKEN` 和 Hub 或模型网关地址自动登录。Hub API 地址取自 `CSGHUB_API_BASE_URL`，公开站点取自 `CSGHUB_BASE_URL`，网关取自 `CSGCLAW_LLM_BASE_URL` 或 `CSGHUB_AIGATEWAY_URL`。只提供一个可识别的地址时，后端按站点映射补齐其余地址。首次登录从 Hub 获取用户名和 UUID 并刷新模型列表。重启时复用有效登录态和模型缓存。缺少 Token 或无法确定 Hub 时跳过登录，验证失败时继续启动。
+
 ### `csgclaw stop`
 
 停止后台运行的本地服务。

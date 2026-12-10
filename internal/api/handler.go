@@ -61,6 +61,7 @@ import (
 
 type Handler struct {
 	modelProviderUsage           modelprovider.AccountUsageCache
+	desktopOpenCSGCatalogOnce    sync.Once
 	compactionMu                 sync.Mutex
 	browserMu                    sync.Mutex
 	browser                      *browser.Service

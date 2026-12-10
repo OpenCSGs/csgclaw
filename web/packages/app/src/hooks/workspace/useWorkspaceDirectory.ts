@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { fetchWorkspaceDirectory } from "@/api/chatFiles";
 import { apiErrorCode } from "@/api/client";
-import { useAppQueryClient } from "@/api/queryClient";
+import { useAppQueryClient } from "@/shared/lib/queryClient";
 import type { AuthStatus } from "@/models/auth";
 import { isAuthenticated } from "@/models/auth";
 

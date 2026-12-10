@@ -133,6 +133,7 @@ export type AgentRuntimeAvailabilityLike = {
 };
 
 export type AgentLike = AgentProfileLike & {
+  updated_at?: string | null;
   display_name?: string | null;
   archived_at?: string | null;
   archived_by?: string | null;

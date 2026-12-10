@@ -69,6 +69,17 @@ func (h *Handler) handleModelProviderByID(w http.ResponseWriter, r *http.Request
 }
 
 func (h *Handler) listModelProviders(w http.ResponseWriter, r *http.Request) {
+	if h.runtimeDistribution == "electron" && h.configPath != "" {
+		// Keep provider discovery off the window-open path, but finish it before
+		// the renderer receives its first catalog.
+		h.desktopOpenCSGCatalogOnce.Do(func() {
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 3*time.Second)
+			defer cancel()
+			if err := h.refreshDesktopOpenCSGCatalog(ctx); err != nil {
+				slog.Warn("refresh desktop OpenCSG model catalog failed", "error", err)
+			}
+		})
+	}
 	cfg, _, err := h.loadBootstrapConfig()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -89,6 +100,40 @@ func (h *Handler) listModelProviders(w http.ResponseWriter, r *http.Request) {
 	}
 	lookups.Wait()
 	writeJSON(w, http.StatusOK, catalog)
+}
+
+func (h *Handler) refreshDesktopOpenCSGCatalog(ctx context.Context) error {
+	store, err := auth.DefaultStore()
+	if err != nil {
+		return err
+	}
+	login, found, err := store.Load()
+	if err != nil || !found || !login.Status().Authenticated {
+		return err
+	}
+	cfg, _, err := h.loadBootstrapConfig()
+	if err != nil {
+		return err
+	}
+	const id = agent.ModelProviderIDOpenCSG
+	existing := cfg.Models.Providers[id]
+	result := appCheckModelProvider(ctx, providerCheckInput(id, existing, false))
+	if result.Status != agent.ModelProviderStatusConnected || len(result.Models) == 0 {
+		return nil
+	}
+	h.configMu.Lock()
+	defer h.configMu.Unlock()
+	// Sign-out and sign-in also change the catalog under configMu. An older
+	// discovery must not undo those changes after the network call completes.
+	current, found, err := store.Load()
+	if err != nil || !found || !current.Status().Authenticated {
+		return err
+	}
+	if !login.SameLogin(current) {
+		return nil
+	}
+	_, err = h.persistModelProviderCheckLocked(ctx, id, existing, result, false)
+	return err
 }
 
 func (h *Handler) addModelProviderUsage(ctx context.Context, summary *agent.ModelProviderSummary, provider config.ProviderConfig, wait bool) {
@@ -347,7 +392,9 @@ func (h *Handler) checkModelProvider(w http.ResponseWriter, r *http.Request) {
 		ModelProviderCheckResult: appCheckModelProvider(r.Context(), providerCheckInput(id, checkConfig, req.Connect)),
 	}
 	if sameModelProviderCheckConnection(existing, checkConfig) {
-		response.Provider, err = h.persistModelProviderCheck(r.Context(), id, existing, response.ModelProviderCheckResult)
+		h.configMu.Lock()
+		response.Provider, err = h.persistModelProviderCheckLocked(r.Context(), id, existing, response.ModelProviderCheckResult, true)
+		h.configMu.Unlock()
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -363,9 +410,7 @@ func sameModelProviderCheckConnection(a, b config.ProviderConfig) bool {
 	return !modelProviderTransportChanged(a, b) && a.Preset == b.Preset && slices.Equal(a.ImageModels, b.ImageModels)
 }
 
-func (h *Handler) persistModelProviderCheck(ctx context.Context, id string, checked config.ProviderConfig, result agent.ModelProviderCheckResult) (*agent.ModelProviderSummary, error) {
-	h.configMu.Lock()
-	defer h.configMu.Unlock()
+func (h *Handler) persistModelProviderCheckLocked(ctx context.Context, id string, checked config.ProviderConfig, result agent.ModelProviderCheckResult, startManager bool) (*agent.ModelProviderSummary, error) {
 	// Discovery runs outside the lock. Re-read the catalog so a slow check
 	// cannot overwrite updates made while it was querying the upstream service.
 	cfg, path, err := h.loadBootstrapConfig()
@@ -381,8 +426,11 @@ func (h *Handler) persistModelProviderCheck(ctx context.Context, id string, chec
 	if current.LastCheckedAt == checked.LastCheckedAt || !lastCheck.After(thisCheck) {
 		if updated, changed := agent.ApplyModelProviderCheckResult(cfg.Models, id, result); changed {
 			cfg.Models = updated
-			if err := h.saveModelProvidersConfig(ctx, path, cfg); err != nil {
+			if err := h.saveModelProviderCatalog(path, cfg); err != nil {
 				return nil, err
+			}
+			if startManager {
+				h.startManagerAfterModelProviderUpdate(ctx)
 			}
 		}
 	}
@@ -482,16 +530,29 @@ func defaultModelProviderDisplayName(preset string) string {
 }
 
 func (h *Handler) saveModelProvidersConfig(ctx context.Context, path string, cfg config.Config) error {
+	if err := h.saveModelProviderCatalog(path, cfg); err != nil {
+		return err
+	}
+	h.startManagerAfterModelProviderUpdate(ctx)
+	return nil
+}
+
+func (h *Handler) saveModelProviderCatalog(path string, cfg config.Config) error {
 	if err := cfg.Save(path); err != nil {
 		return err
 	}
 	if h != nil && h.svc != nil {
 		h.agentModels.SetLLMConfig(cfg.Models)
+	}
+	return nil
+}
+
+func (h *Handler) startManagerAfterModelProviderUpdate(ctx context.Context) {
+	if h != nil && h.svc != nil {
 		if err := h.startUnconfiguredManager(ctx); err != nil {
 			slog.Warn("start manager after model provider update failed", "error", err)
 		}
 	}
-	return nil
 }
 
 // Connecting the first model provider completes initial manager setup. Use the

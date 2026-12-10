@@ -1,10 +1,13 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
+import * as skillsApi from "@/api/skills";
 import { WorkspaceControllerProvider } from "@/hooks/workspace";
 import { MCPDetailDialog } from "@/pages/SettingsPage/sections/MCPDetailDialog";
 import { MCPMarketPane } from "@/pages/SettingsPage/sections/MCPMarketPane";
 import { KnowledgeBaseDetailDialog } from "@/pages/SettingsPage/sections/KnowledgeBaseDetailDialog";
+import { SkillsSection } from "@/pages/SettingsPage/sections/SkillsSection";
 import { mcpServersFromMap, type MCPProbeResult } from "@/models/mcp";
 import { createTranslator } from "@/shared/i18n";
 
@@ -48,6 +51,34 @@ function wrapper(onProbeMCP = vi.fn(), mcpProbeError = "") {
 }
 
 describe("settings resource actions", () => {
+  it("dismisses a skill scan error and shows a new error when the scan fails again", async () => {
+    const user = userEvent.setup();
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const fetchSkills = vi.spyOn(skillsApi, "fetchSkills").mockResolvedValue([]);
+    const fetchUpdates = vi.spyOn(skillsApi, "fetchSkillUpdates").mockRejectedValue(new Error("Scan failed"));
+    try {
+      render(
+        <QueryClientProvider client={queryClient}>
+          <SkillsSection />
+        </QueryClientProvider>,
+        { wrapper: wrapper() },
+      );
+      expect(await screen.findByRole("alert")).toHaveTextContent(t("skillUpdatesCheckFailed"));
+      const close = screen.getByRole("button", { name: t("close") });
+      close.focus();
+      await user.keyboard("{Enter}");
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: t("skillUpdatesCheck") }));
+      expect(await screen.findByRole("alert")).toHaveTextContent(t("skillUpdatesCheckFailed"));
+      expect(fetchUpdates).toHaveBeenCalledTimes(2);
+    } finally {
+      queryClient.clear();
+      fetchSkills.mockRestore();
+      fetchUpdates.mockRestore();
+    }
+  });
+
   it("shows installation progress and failures inside the market detail dialog, then allows retry", async () => {
     const target = { variant: "market" as const, server: { id: "user:39", name: "kb-tourism" } };
     const onAction = vi.fn();

@@ -129,7 +129,7 @@ export function TemplateProfilePanel({
 
 function TemplateIntroduction({ template, locale, t }: { template: HubTemplate; locale: LocaleCode; t: TranslateFn }) {
   const official = isOfficialTemplate(template);
-  const descriptionAccess = useDescriptionAccess(official, "interpret");
+  const descriptionAccess = useDescriptionAccess(official);
   const [interpretation, setInterpretation] = useState("");
   const [pending, setPending] = useState(false);
   const [errorCode, setErrorCode] = useState("");

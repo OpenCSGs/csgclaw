@@ -1,4 +1,4 @@
-import { useAppQueryClient } from "@/api/queryClient";
+import { useAppQueryClient } from "@/shared/lib/queryClient";
 import { useQuery } from "@tanstack/react-query";
 import { getPersonalDrive, type PersonalDrive } from "@/api/driveWorkspace";
 import { listDriveFiles } from "@/api/driveFiles";
