@@ -1,17 +1,22 @@
 package driveworkspace
 
 import (
-	"csgclaw/internal/auth"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"csgclaw/internal/auth"
 )
 
 // Requires rclone and the host mount driver. Run with CSGCLAW_TEST_DRIVE_MOUNT=1.
@@ -25,7 +30,16 @@ func TestWorkspaceMountReadWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	addr := serveTestS3(t, host)
-	testDriveService(t, "http://"+addr, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	upstream := httputil.NewSingleHostReverseProxy(&url.URL{Scheme: "http", Host: addr})
+	var uploadedParts atomic.Int32
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPut && r.URL.Path == "/"+testBucket+"/project/from-agent" && r.URL.Query().Has("partNumber") {
+			uploadedParts.Add(1)
+		}
+		upstream.ServeHTTP(w, r)
+	}))
+	defer proxy.Close()
+	testDriveService(t, proxy.URL, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(w, `{"user_uuid":"%s","bucket":"%s","sts_credentials":{"access_key_id":"test-key","secret_access_key":"test-secret","session_token":"test-token","expiration":"2099-01-01T00:00:00Z"}}`, testUserUUID, testBucket)
 	}))
 
@@ -53,11 +67,15 @@ func TestWorkspaceMountReadWrite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = os.WriteFile(filepath.Join(point, "from-agent"), []byte("worker"), 0600); err != nil {
+	content := strings.Repeat("x", 33<<20)
+	if err = os.WriteFile(filepath.Join(point, "from-agent"), []byte(content), 0600); err != nil {
 		t.Fatal(err)
 	}
 
-	waitTestFile(t, filepath.Join(host, testBucket, "project", "from-agent"), "worker")
+	waitTestFile(t, filepath.Join(host, testBucket, "project", "from-agent"), content)
+	if uploadedParts.Load() < 2 {
+		t.Fatal("expected a multipart upload for the 33 MiB file")
+	}
 	exe, err := executable()
 	if err != nil {
 		t.Fatal(err)
@@ -104,7 +122,7 @@ func TestWorkspaceMountReadWrite(t *testing.T) {
 	if err = m.Ensure(t.Context(), drive.ID); err != nil {
 		t.Fatal(err)
 	}
-	waitTestFile(t, filepath.Join(point, "from-agent"), "worker")
+	waitTestFile(t, filepath.Join(point, "from-agent"), content)
 }
 
 func serveTestS3(t *testing.T, host string, keys ...string) string {

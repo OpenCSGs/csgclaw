@@ -266,8 +266,11 @@ func start(ctx context.Context, s PersonalDrive, a account) (*mount, error) {
 		return nil, errors.New("mount directory overlaps the rclone cache")
 	}
 	p := &mount{PersonalDrive: s, password: rand.Text(), done: make(chan struct{})}
-	args := []string{"rcd", "--rc-addr", "127.0.0.1:0", "--cache-dir", cache}
-	cmd := exec.Command(exe, args...)
+	cmd := exec.Command(exe, "rcd", "--rc-addr", "127.0.0.1:0", "--cache-dir", cache,
+		"--transfers", "10",
+		"--s3-upload-cutoff", "32M",
+		"--s3-upload-concurrency", "10",
+	)
 	stopCredentials, err := a.configureRclone(cmd)
 	if err != nil {
 		return nil, err
