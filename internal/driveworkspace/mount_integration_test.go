@@ -73,7 +73,7 @@ func TestWorkspaceMountReadWrite(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if runtime.GOOS == "darwin" {
+	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
 		info, err := os.Stat(filepath.Join(point, "existing.txt"))
 		if err != nil {
 			t.Fatal(err)

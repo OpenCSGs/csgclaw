@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -71,11 +72,23 @@ func TestChangeAccountPreservesLoginWhenWritesCannotDrain(t *testing.T) {
 }
 
 func TestMountOptions(t *testing.T) {
-	for _, test := range []struct{ os, method, dir string }{{"darwin", "nfsmount", "2s"}, {"linux", "mount2", "250ms"}, {"windows", "cmount", "250ms"}} {
-		method, _, vfs, err := mountOptions(test.os)
-		if err != nil || method != test.method || vfs["DirCacheTime"] != test.dir || vfs["CacheMode"] != "writes" || vfs["WriteBack"] != "2s" {
-			t.Fatal(test.os, method, vfs, err)
-		}
+	for _, test := range []struct {
+		os, method, dirCache string
+		opts                 map[string]any
+	}{
+		{"darwin", "nfsmount", "2s", map[string]any{"ExtraOptions": []string{"locallocks", "actimeo=1", "nonegnamecache"}}},
+		{"linux", "mount2", "250ms", map[string]any{"AttrTimeout": "250ms"}},
+		{"windows", "cmount", "2s", map[string]any{"AttrTimeout": "1s"}},
+	} {
+		t.Run(test.os, func(t *testing.T) {
+			method, opts, vfs, err := mountOptions(test.os)
+			if err != nil || method != test.method || !reflect.DeepEqual(opts, test.opts) {
+				t.Fatalf("mount options: %s, %v, %v", method, opts, err)
+			}
+			if vfs["DirCacheTime"] != test.dirCache || vfs["CacheMode"] != "writes" || vfs["WriteBack"] != "2s" || vfs["PollInterval"] != "0s" {
+				t.Fatalf("VFS options: %v", vfs)
+			}
+		})
 	}
 }
 

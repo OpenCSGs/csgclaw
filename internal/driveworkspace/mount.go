@@ -231,17 +231,17 @@ func (m *Manager) Close() error {
 
 func mountOptions(goos string) (string, map[string]any, map[string]any, error) {
 	opts := map[string]any{}
-	vfs := map[string]any{"CacheMode": "writes", "WriteBack": "2s", "PollInterval": "0s", "DirCacheTime": "250ms"}
+	vfs := map[string]any{"CacheMode": "writes", "WriteBack": "2s", "PollInterval": "0s", "DirCacheTime": "2s"}
 	switch goos {
 	case "darwin":
 		opts["ExtraOptions"] = []string{"locallocks", "actimeo=1", "nonegnamecache"}
-		vfs["DirCacheTime"] = "2s"
 		return "nfsmount", opts, vfs, nil
 	case "linux":
 		opts["AttrTimeout"] = "250ms"
+		vfs["DirCacheTime"] = "250ms"
 		return "mount2", opts, vfs, nil
 	case "windows":
-		opts["AttrTimeout"] = "0s"
+		opts["AttrTimeout"] = "1s"
 		return "cmount", opts, vfs, nil
 	default:
 		return "", nil, nil, errors.New("unsupported Drive mount platform")
@@ -307,7 +307,7 @@ func start(ctx context.Context, s PersonalDrive, a account) (*mount, error) {
 		"--s3-upload-cutoff", "32M",
 		"--s3-upload-concurrency", "10",
 	)
-	if runtime.GOOS == "darwin" {
+	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
 		cmd.Args = append(cmd.Args, "--use-server-modtime")
 	}
 	stopCredentials, err := a.configureRclone(cmd)
