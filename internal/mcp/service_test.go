@@ -16,6 +16,7 @@ import (
 
 func TestInstallBuiltinRemoteServerUsesLoginForReturnedEndpoint(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", t.TempDir())
 	const token = "current-login-test-token"
 	if err := auth.Default().Store.Save(auth.Record{
 		Account: auth.Account{OpenCSGBaseURL: "https://opencsg.com", BaseURL: "https://hub.opencsg.com"},

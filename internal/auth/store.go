@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"testing"
 	"time"
 
 	"csgclaw/internal/config"
@@ -171,6 +172,9 @@ func (s Store) save(record Record, gateway *CSGHubProviderCredentials) error {
 	if err != nil {
 		return err
 	}
+	if err := guardLiveStateWrite(path); err != nil {
+		return err
+	}
 	record = normalizeRecord(record)
 	if record.Tokens.AccessToken == "" {
 		return fmt.Errorf("auth access token is required")
@@ -205,6 +209,9 @@ func (s Store) save(record Record, gateway *CSGHubProviderCredentials) error {
 func (s Store) Delete() error {
 	path, err := s.Path()
 	if err != nil {
+		return err
+	}
+	if err := guardLiveStateWrite(path); err != nil {
 		return err
 	}
 	if localstore.IsRootStatePath(path) {
@@ -293,6 +300,9 @@ func (s Store) LoadCSGHubProviderCredentials() (CSGHubProviderCredentials, bool,
 func (s Store) SaveCSGHubProviderCredentials(credentials CSGHubProviderCredentials) error {
 	path, err := s.CSGHubProviderPath()
 	if err != nil {
+		return err
+	}
+	if err := guardLiveStateWrite(path); err != nil {
 		return err
 	}
 	credentials = normalizeCSGHubProviderCredentials(credentials)
@@ -505,6 +515,41 @@ func removeFile(path string) error {
 		return err
 	}
 	return nil
+}
+
+// startupHome is the home directory the process started with. Tests often
+// redirect HOME or USERPROFILE to a temporary directory; comparing against the
+// redirected value would mistake that throwaway directory for the live one.
+var startupHome, _ = os.UserHomeDir()
+
+// guardLiveStateWrite stops a test binary from overwriting the real user's
+// auth data. A test that resolves the live directory is a test-isolation bug:
+// the state file or the provider credentials it writes would replace a real
+// login with fixtures and break the desktop app for the person running the
+// suite.
+func guardLiveStateWrite(path string) error {
+	if !runningUnderTestBinary() || startupHome == "" {
+		return nil
+	}
+	liveDir, err := filepath.Abs(filepath.Join(startupHome, config.AppDirName))
+	if err != nil {
+		return nil
+	}
+	target, err := filepath.Abs(path)
+	if err != nil {
+		return nil
+	}
+	rel, err := filepath.Rel(filepath.Clean(liveDir), filepath.Clean(target))
+	if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+		return fmt.Errorf("refusing to write live auth data from a test binary: %s", target)
+	}
+	return nil
+}
+
+func runningUnderTestBinary() bool {
+	// testing.Testing reports the runtime state, not the executable name. A
+	// `go test -c -o custom-name` binary must still be treated as a test binary.
+	return testing.Testing()
 }
 
 func AIGatewayBaseURL(_ string) string {

@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -82,8 +83,10 @@ func TestStoreSaveLoadStatusAndDelete(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stat auth store: %v", err)
 	}
-	if got, want := info.Mode().Perm(), os.FileMode(0o600); got != want {
-		t.Fatalf("auth store mode = %v, want %v", got, want)
+	if runtime.GOOS != "windows" {
+		if got, want := info.Mode().Perm(), os.FileMode(0o600); got != want {
+			t.Fatalf("auth store mode = %v, want %v", got, want)
+		}
 	}
 
 	record, ok, err := store.Load()
@@ -348,7 +351,9 @@ func TestRefreshAIGatewayCredentialsReplacesCachedBuiltinAPIKey(t *testing.T) {
 }
 
 func TestAIGatewayCredentialsLoadsLegacyStageURL(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	store, err := DefaultStore()
 	if err != nil {
 		t.Fatal(err)
@@ -372,6 +377,7 @@ func TestAIGatewayCredentialsLoadsLegacyStageURL(t *testing.T) {
 func TestDefaultStorePersistsOpenCSGAuthInRootState(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 
 	store, err := DefaultStore()
 	if err != nil {
@@ -479,6 +485,7 @@ func TestDefaultStorePersistsOpenCSGAuthInRootState(t *testing.T) {
 func TestDefaultStorePreservesUnrelatedRootStateSections(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	statePath := filepath.Join(home, ".csgclaw", "state.json")
 	if err := os.MkdirAll(filepath.Dir(statePath), 0o755); err != nil {
 		t.Fatal(err)
