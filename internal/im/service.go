@@ -2276,9 +2276,15 @@ func (s *Service) UpdateUser(req UpdateUserRequest) (User, bool, error) {
 	if user.AgentState == "deleted" {
 		return User{}, false, ErrAgentIdentityDeleted
 	}
+	if req.Role != nil {
+		role := strings.ToLower(strings.TrimSpace(*req.Role))
+		if role != "" {
+			user.Role = role
+		}
+	}
 	if req.Name != nil {
 		name := strings.TrimSpace(*req.Name)
-		if err := identity.ValidateMentionName(name); err != nil {
+		if err := validateAgentUserName(name, user.Role); err != nil {
 			return User{}, false, err
 		}
 		if existingID, ok := s.nameOwnerLocked(name); ok && s.resolveUserIDLocked(existingID) != id {
@@ -2292,12 +2298,6 @@ func (s *Service) UpdateUser(req UpdateUserRequest) (User, bool, error) {
 		user.Description = strings.TrimSpace(*req.Description)
 		if user.ID == adminUserID && user.Description == "" {
 			user.Description = DefaultAdminDescription
-		}
-	}
-	if req.Role != nil {
-		role := strings.ToLower(strings.TrimSpace(*req.Role))
-		if role != "" {
-			user.Role = role
 		}
 	}
 	if req.Avatar != nil {
