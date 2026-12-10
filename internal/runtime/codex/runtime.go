@@ -26,6 +26,7 @@ import (
 	"csgclaw/internal/agentengine/contract"
 	"csgclaw/internal/codexmodel"
 	"csgclaw/internal/identity"
+	"csgclaw/internal/jsonfile"
 	"csgclaw/internal/opencsgmcp"
 	agentruntime "csgclaw/internal/runtime"
 	runtimeinstructions "csgclaw/internal/runtime/instructions"
@@ -1700,7 +1701,7 @@ func (r *Runtime) readRuntimeMetadataAt(path string) (runtimeMetadata, error) {
 		return runtimeMetadata{}, err
 	}
 	var meta runtimeMetadata
-	if err := json.Unmarshal(data, &meta); err != nil {
+	if err := json.Unmarshal(jsonfile.TrimUTF8BOM(data), &meta); err != nil {
 		return runtimeMetadata{}, runtimeMetadataDecodeError{err: err}
 	}
 	return normalizeRuntimeMetadata(meta), nil
@@ -1792,7 +1793,7 @@ func (r *Runtime) storeRuntimeMetadata(path string, meta runtimeMetadata) error 
 	}
 	var current runtimeMetadata
 	if err == nil {
-		if parseErr := json.Unmarshal(data, &current); parseErr != nil {
+		if parseErr := json.Unmarshal(jsonfile.TrimUTF8BOM(data), &current); parseErr != nil {
 			if err := backupCorruptRuntimeMetadata(path, data, parseErr); err != nil {
 				return err
 			}
@@ -2441,7 +2442,10 @@ func readJSONFile(readFile func(string) ([]byte, error), path string, dst any) e
 	if err != nil {
 		return err
 	}
-	return json.Unmarshal(data, dst)
+	if err := json.Unmarshal(jsonfile.TrimUTF8BOM(data), dst); err != nil {
+		return fmt.Errorf("decode %s: %w", filepath.Base(path), err)
+	}
+	return nil
 }
 
 func writeJSONFile(writeFile func(string, []byte, os.FileMode) error, path string, payload any) error {

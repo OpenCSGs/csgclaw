@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"csgclaw/cli/command"
+	"csgclaw/internal/apitypes"
 )
 
 type testTransport func(*http.Request) (*http.Response, error)
@@ -44,6 +47,37 @@ func TestRoomActionResolvesRoomFromTaskID(t *testing.T) {
 	want := []string{"GET /api/v1/tasks/task-8", "GET /api/v1/rooms/room-3/tasks/task-8"}
 	if strings.Join(paths, "|") != strings.Join(want, "|") {
 		t.Fatalf("requests = %v, want %v", paths, want)
+	}
+}
+
+func TestRoomPlanFileAcceptsUTF8BOM(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "plan.json")
+	if err := os.WriteFile(path, []byte("\ufeff"+`{"tasks":[{"id_ref":"dev","title":"验证中文","assigned_to":"pt-dev"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var submitted apitypes.PlanRoomTaskRequest
+	run := &command.Context{
+		Program: "test", Stdout: io.Discard, Stderr: io.Discard,
+		HTTPClient: testTransport(func(request *http.Request) (*http.Response, error) {
+			switch request.Method + " " + request.URL.Path {
+			case "GET /api/v1/tasks/task-8":
+				return testJSONResponse(`{"id":"task-8","assignment_type":"room","assignment_id":"room-3"}`), nil
+			case "POST /api/v1/rooms/room-3/tasks/task-8/plan":
+				if err := json.NewDecoder(request.Body).Decode(&submitted); err != nil {
+					t.Fatal(err)
+				}
+				return testJSONResponse(`{}`), nil
+			default:
+				t.Fatalf("unexpected request %s %s", request.Method, request.URL.Path)
+				return nil, nil
+			}
+		}),
+	}
+	if err := NewCmd().Run(t.Context(), run, []string{"plan", "--task", "task-8", "--plan-file", path}, command.GlobalOptions{Endpoint: "http://example.test"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(submitted.Tasks) != 1 || submitted.Tasks[0].Title != "验证中文" {
+		t.Fatalf("submitted plan = %+v", submitted)
 	}
 }
 

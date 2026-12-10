@@ -4917,6 +4917,16 @@ func TestUpdateManagerNamePersistsToRootState(t *testing.T) {
 	svc.mu.Unlock()
 
 	nextName := "管理员"
+	data, err := os.ReadFile(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(statePath, append([]byte("\ufeff"), data...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Reload(); err != nil {
+		t.Fatalf("reload root state with a BOM: %v", err)
+	}
 	updated, err := svc.UpdateRecord(context.Background(), ManagerUserID, UpdateRequest{Name: &nextName})
 	if err != nil {
 		t.Fatalf("Update() error = %v", err)

@@ -126,6 +126,37 @@ func TestWriteSectionPreservesOtherRootStateSections(t *testing.T) {
 	}
 }
 
+func TestRootStateAcceptsUTF8BOM(t *testing.T) {
+	path := filepath.Join(t.TempDir(), RootStateFileName)
+	const label = "中文\ufeff状态"
+	initial := "\ufeff" + `{"version":1,"extension":{"label":"` + label + `"}}`
+	if err := os.WriteFile(path, []byte(initial), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var extension map[string]string
+	if ok, err := ReadSection(path, "extension", &extension); err != nil || !ok || extension["label"] != label {
+		t.Fatalf("read extension = %v, found = %v, err = %v", extension, ok, err)
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != initial {
+		t.Fatalf("read rewrote the file: %q, %v", data, err)
+	}
+	if err := WriteSection(path, "agents", map[string]any{"items": []any{}}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved map[string]json.RawMessage
+	if err := json.Unmarshal(data, &saved); err != nil {
+		t.Fatalf("normal write did not produce plain JSON: %v", err)
+	}
+	var persistedExtension map[string]string
+	if err := json.Unmarshal(saved["extension"], &persistedExtension); err != nil || persistedExtension["label"] != label || len(saved["agents"]) == 0 {
+		t.Fatalf("normal write lost state: %s, %v", data, err)
+	}
+}
+
 func TestUpdateObjectSectionFailurePreservesState(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.json")
 	if err := WriteSection(path, "auth", map[string]string{"existing": "test-value"}); err != nil {

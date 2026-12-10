@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"csgclaw/internal/config"
+	"csgclaw/internal/jsonfile"
 	"csgclaw/internal/localstore"
 	agentruntime "csgclaw/internal/runtime"
 	"csgclaw/internal/sandbox"
@@ -471,6 +472,7 @@ func (s *Repository) readState() (map[string]Agent, error) {
 		}
 		return nil, fmt.Errorf("read agent state: %w", err)
 	}
+	data = jsonfile.TrimUTF8BOM(data)
 
 	var state persistedState
 	if err := json.Unmarshal(data, &state); err == nil && state.isObject() {
@@ -719,7 +721,7 @@ func rootSectionExists(path, section string) bool {
 		return false
 	}
 	var raw map[string]json.RawMessage
-	if err := json.Unmarshal(data, &raw); err != nil {
+	if err := json.Unmarshal(jsonfile.TrimUTF8BOM(data), &raw); err != nil {
 		return false
 	}
 	value, ok := raw[section]
