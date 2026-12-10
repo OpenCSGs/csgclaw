@@ -129,12 +129,7 @@ func (h *Handler) refreshDesktopOpenCSGCatalog(ctx context.Context) error {
 	if err != nil || !found || !current.Status().Authenticated {
 		return err
 	}
-	if current.Tokens != login.Tokens ||
-		current.Account.UserID != login.Account.UserID ||
-		current.Account.UserUUID != login.Account.UserUUID ||
-		current.Account.OpenCSGBaseURL != login.Account.OpenCSGBaseURL ||
-		current.Account.BaseURL != login.Account.BaseURL ||
-		!current.Account.LoggedInAt.Equal(login.Account.LoggedInAt) {
+	if !login.SameLogin(current) {
 		return nil
 	}
 	_, err = h.persistModelProviderCheckLocked(ctx, id, existing, result, false)
