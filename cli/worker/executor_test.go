@@ -20,14 +20,16 @@ import (
 
 func TestWorkerReplaysTerminalReceiptWithNativeOutput(t *testing.T) {
 	for _, outcome := range []struct {
-		name      string
-		status    string
-		errorCode string
-		missing   bool
+		name       string
+		status     string
+		errorCode  string
+		missing    bool
+		historyErr error
 	}{
 		{name: "completed", status: "completed"},
 		{name: "failed", status: "failed", errorCode: "attachment_delivery_failed"},
 		{name: "missing native turn", status: "completed", missing: true},
+		{name: "native read failure", status: "completed", missing: true, historyErr: context.DeadlineExceeded},
 		{name: "failed without native turn", status: "failed", errorCode: "engine_turn_failed", missing: true},
 	} {
 		t.Run(outcome.name, func(t *testing.T) {
@@ -54,6 +56,9 @@ func TestWorkerReplaysTerminalReceiptWithNativeOutput(t *testing.T) {
 				if ctx.Err() != nil || agent != "agent_1" || session != "session_1" || native != "thread_old" {
 					t.Fatalf("unexpected replay binding: %q, %q, %q, %v", agent, session, native, ctx.Err())
 				}
+				if outcome.historyErr != nil {
+					return contract.NativeHistory{}, outcome.historyErr
+				}
 				turns := []contract.NativeTurn{{ID: "later_turn", Output: "another turn"}}
 				if !outcome.missing {
 					turns = append([]contract.NativeTurn{{ID: "turn_1", Output: "original output"}}, turns...)
@@ -68,23 +73,81 @@ func TestWorkerReplaysTerminalReceiptWithNativeOutput(t *testing.T) {
 				return nil
 			})
 			var result struct {
-				Output string `json:"output_text"`
-				Files  []attachment
+				Output            string `json:"output_text"`
+				OutputUnavailable bool   `json:"output_unavailable"`
+				Files             []attachment
 			}
 			if err := json.Unmarshal(terminal.Body, &result); err != nil {
 				t.Fatal(err)
 			}
-			status, errorCode, output := outcome.status, outcome.errorCode, "original output"
+			output := "original output"
 			if outcome.missing {
 				output = ""
-				if status == "completed" {
-					status, errorCode = "interrupted", "native_history_unavailable"
+			}
+			if terminal.Type != "completed" || terminal.Status != outcome.status || terminal.ErrorCode != outcome.errorCode ||
+				terminal.NativeSession != "thread_old" || terminal.NativeTurn != "turn_1" ||
+				result.Output != output || result.OutputUnavailable != outcome.missing ||
+				len(result.Files) != 1 || result.Files[0].ID != "file_1" {
+				t.Fatalf("replayed frame = %#v, result = %#v", terminal, result)
+			}
+		})
+	}
+}
+
+func TestWorkerHistoryPageRespectsSerializedSize(t *testing.T) {
+	for name, text := range map[string]string{
+		"plain":   strings.Repeat("x", 6144),
+		"escaped": strings.Repeat("<", 6144),
+	} {
+		t.Run(name, func(t *testing.T) {
+			exec := executor{state: t.TempDir()}
+			request := frame{Agent: "agent_1", Session: "session_1"}
+			dir := filepath.Join(exec.state, "worker-history", request.Session)
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			const entries = 20
+			for i := range entries {
+				id := fmt.Sprintf("run_%02d", i)
+				body, err := json.Marshal(historyItem{Run: id, Status: "completed", Input: text, Output: text})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := writeHistory(dir, id, body); err != nil {
+					t.Fatal(err)
 				}
 			}
-			if terminal.Type != "completed" || terminal.Status != status || terminal.ErrorCode != errorCode ||
-				terminal.NativeSession != "thread_old" || terminal.NativeTurn != "turn_1" ||
-				result.Output != output || len(result.Files) != 1 || result.Files[0].ID != "file_1" {
-				t.Fatalf("replayed frame = %#v, result = %#v", terminal, result)
+			end := entries
+			for end > 0 {
+				body := exec.readHistory(t.Context(), request)
+				if len(body) > 224<<10 {
+					t.Fatalf("history page is %d bytes", len(body))
+				}
+				var page struct {
+					Data       []historyItem `json:"data"`
+					NextBefore string        `json:"next_before"`
+				}
+				if err := json.Unmarshal(body, &page); err != nil {
+					t.Fatal(err)
+				}
+				if len(page.Data) == 0 || len(page.Data) > end {
+					t.Fatalf("invalid history page: %s", body)
+				}
+				end -= len(page.Data)
+				for i, item := range page.Data {
+					id := fmt.Sprintf("run_%02d", end+i)
+					if item.Run != id || item.Input != text || item.Output != text {
+						t.Fatalf("expected complete history item %s, got %s", id, item.Run)
+					}
+				}
+				if end == 0 {
+					if page.NextBefore != "" {
+						t.Fatalf("unexpected cursor on the last page: %s", page.NextBefore)
+					}
+				} else if page.NextBefore != page.Data[0].Run {
+					t.Fatalf("next cursor = %q, want %q", page.NextBefore, page.Data[0].Run)
+				}
+				request.Before = page.NextBefore
 			}
 		})
 	}

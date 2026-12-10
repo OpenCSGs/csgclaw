@@ -489,10 +489,11 @@ func (s *executor) replayReceipt(ctx context.Context, request frame, dir string,
 			}
 		}
 	}
-	// A missing native turn cannot substantiate a successful replay. Keep
-	// known failures and their error codes even if there was no native output.
-	if !recovered && stored.Status == "completed" {
-		out.Status, out.ErrorCode = "interrupted", "native_history_unavailable"
+	if !recovered {
+		// The receipt is authoritative for the outcome. Native history can
+		// become readable again after the control plane accepts the receipt.
+		out.Body, _ = json.Marshal(map[string]any{"output_unavailable": true, "files": stored.Files})
+		return
 	}
 	out.Body = terminalResult(output, stored.Files)
 }
@@ -635,15 +636,23 @@ func (s *executor) readHistory(ctx context.Context, req frame) json.RawMessage {
 			item.Tools = item.Tools[:16]
 		}
 	}
-	next := ""
-	if start > 0 {
-		next = page[0].Run
+	for {
+		next := ""
+		if start > 0 {
+			next = page[0].Run
+		}
+		b, _ := json.Marshal(map[string]any{"data": page, "next_before": next})
+		if len(b) <= 224<<10 {
+			return b
+		}
+		if len(page) == 1 {
+			return json.RawMessage(`{"error":{"code":"history_page_too_large"}}`)
+		}
+		// Keep the most recent items. The cursor points at the first item
+		// returned so the next request starts with the items trimmed here.
+		page = page[1:]
+		start++
 	}
-	b, _ := json.Marshal(map[string]any{"data": page, "next_before": next})
-	if len(b) > 224<<10 {
-		return json.RawMessage(`{"error":{"code":"history_page_too_large"}}`)
-	}
-	return b
 }
 
 func boundedText(text string, budget int) string {
