@@ -2,10 +2,10 @@ package dsh
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -132,18 +132,20 @@ func visibleDSHText(raw json.RawMessage) string {
 }
 
 func decodeNativeTurns(ctx context.Context, input io.Reader) ([]contract.NativeTurn, error) {
-	reader := bufio.NewReader(io.LimitReader(input, 64<<20))
+	reader := bufio.NewScanner(input)
+	reader.Buffer(nil, 64<<20)
+	// DSH can leave an incomplete final record while flushing a turn.
+	// Bound record size without truncating the entire conversation.
+	reader.Split(func(data []byte, _ bool) (int, []byte, error) {
+		if end := bytes.IndexByte(data, '\n'); end >= 0 {
+			return end + 1, data[:end], nil
+		}
+		return 0, nil, nil
+	})
 	var turns []contract.NativeTurn
 	var current contract.NativeTurn
-	for {
+	for reader.Scan() {
 		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		line, err := reader.ReadBytes('\n')
-		if errors.Is(err, io.EOF) {
-			break
-		} // an uncommitted incomplete tail is not a record
-		if err != nil {
 			return nil, err
 		}
 		var event struct {
@@ -151,8 +153,8 @@ func decodeNativeTurns(ctx context.Context, input io.Reader) ([]contract.NativeT
 			Seq  int64
 			Data json.RawMessage
 		}
-		if json.Unmarshal(line, &event) != nil {
-			return nil, fmt.Errorf("invalid DSH native history record")
+		if json.Unmarshal(reader.Bytes(), &event) != nil {
+			return nil, errors.New("invalid DSH native history record")
 		}
 		switch event.Type {
 		case "turn/start":
@@ -186,6 +188,9 @@ func decodeNativeTurns(ctx context.Context, input io.Reader) ([]contract.NativeT
 				current = contract.NativeTurn{}
 			}
 		}
+	}
+	if err := reader.Err(); err != nil {
+		return nil, err
 	}
 	return turns, nil
 }

@@ -1,0 +1,235 @@
+package worker
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"csgclaw/internal/agentengine/contract"
+	"github.com/gorilla/websocket"
+)
+
+func TestWorkerReplaysTerminalReceiptWithNativeOutput(t *testing.T) {
+	for _, outcome := range []struct {
+		name      string
+		status    string
+		errorCode string
+		missing   bool
+	}{
+		{name: "completed", status: "completed"},
+		{name: "failed", status: "failed", errorCode: "attachment_delivery_failed"},
+		{name: "missing native turn", status: "completed", missing: true},
+		{name: "failed without native turn", status: "failed", errorCode: "engine_turn_failed", missing: true},
+	} {
+		t.Run(outcome.name, func(t *testing.T) {
+			state := t.TempDir()
+			dir := filepath.Join(state, "worker-history", "session_1")
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "run_1.started"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			body, err := json.Marshal(map[string]any{
+				"response_id": "run_1", "status": outcome.status, "error_code": outcome.errorCode,
+				"native_session": "thread_old", "native_turn": "turn_1", "source": "native",
+				"files": []attachment{{ID: "file_1"}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := writeHistory(dir, "run_1", body); err != nil {
+				t.Fatal(err)
+			}
+			exec := executor{state: state, history: func(ctx context.Context, agent, session, native string) (contract.NativeHistory, error) {
+				if ctx.Err() != nil || agent != "agent_1" || session != "session_1" || native != "thread_old" {
+					t.Fatalf("unexpected replay binding: %q, %q, %q, %v", agent, session, native, ctx.Err())
+				}
+				turns := []contract.NativeTurn{{ID: "later_turn", Output: "another turn"}}
+				if !outcome.missing {
+					turns = append([]contract.NativeTurn{{ID: "turn_1", Output: "original output"}}, turns...)
+				}
+				return contract.NativeHistory{Session: native, Turns: turns}, nil
+			}}
+			var terminal frame
+			expired, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+			defer cancel()
+			exec.run(expired, frame{Agent: "agent_1", Session: "session_1", Run: "run_1"}, func(f frame) error {
+				terminal = f
+				return nil
+			})
+			var result struct {
+				Output string `json:"output_text"`
+				Files  []attachment
+			}
+			if err := json.Unmarshal(terminal.Body, &result); err != nil {
+				t.Fatal(err)
+			}
+			status, errorCode, output := outcome.status, outcome.errorCode, "original output"
+			if outcome.missing {
+				output = ""
+				if status == "completed" {
+					status, errorCode = "interrupted", "native_history_unavailable"
+				}
+			}
+			if terminal.Type != "completed" || terminal.Status != status || terminal.ErrorCode != errorCode ||
+				terminal.NativeSession != "thread_old" || terminal.NativeTurn != "turn_1" ||
+				result.Output != output || len(result.Files) != 1 || result.Files[0].ID != "file_1" {
+				t.Fatalf("replayed frame = %#v, result = %#v", terminal, result)
+			}
+		})
+	}
+}
+
+type workerTestEngine struct {
+	contract.Interface
+	agents       contract.AgentInterface
+	conversation contract.ConversationInterface
+}
+
+func (e workerTestEngine) Agents() contract.AgentInterface {
+	return e.agents
+}
+
+func (e workerTestEngine) Conversations(string) contract.ConversationInterface {
+	return e.conversation
+}
+
+type workerTestConversation struct {
+	contract.ConversationInterface
+}
+
+func (workerTestConversation) Files() contract.FileInterface { return nil }
+
+func TestWorkerPersistsFailureBeforeDispatch(t *testing.T) {
+	request := frame{Agent: "agent_1", Session: "session_1", Run: "run_1"}
+	exec := executor{
+		state:  t.TempDir(),
+		engine: workerTestEngine{conversation: workerTestConversation{}},
+		history: func(context.Context, string, string, string) (contract.NativeHistory, error) {
+			return contract.NativeHistory{}, errors.New("cannot open native history")
+		},
+	}
+	var original frame
+	exec.run(t.Context(), request, func(f frame) error {
+		original = f
+		return nil
+	})
+	restarted := executor{state: exec.state}
+	var replayed frame
+	restarted.run(t.Context(), request, func(f frame) error {
+		replayed = f
+		return nil
+	})
+	if original.Status != "failed" || original.ErrorCode != "native_history_unavailable" ||
+		replayed.Status != original.Status || replayed.ErrorCode != original.ErrorCode {
+		t.Fatalf("original = %#v, replayed = %#v", original, replayed)
+	}
+}
+
+type workerTestAgentCollection struct {
+	contract.AgentInterface
+	adapter string
+}
+
+func (c workerTestAgentCollection) Get(context.Context, string, contract.AgentGetOptions) (contract.Agent, error) {
+	return contract.Agent{Spec: contract.AgentSpec{Runtime: contract.RuntimeSpec{Adapter: c.adapter}}}, nil
+}
+
+func TestWorkerRejectsRuntimeAdapterChangeForExistingAgent(t *testing.T) {
+	exec := executor{engine: workerTestEngine{agents: workerTestAgentCollection{adapter: "codex"}}}
+	if err := exec.apply(t.Context(), agentSpec{ID: "agent_1", Adapter: "dsh", Generation: 2}); !errors.Is(err, errWorkerAdapterChange) {
+		t.Fatalf("applying a DSH assignment to the existing Codex agent returned %v", err)
+	}
+}
+
+func TestWorkerHeartbeatsExpireHalfOpenSocketWithoutCancellingRun(t *testing.T) {
+	const timeout = 240 * time.Millisecond
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	defer cancel()
+	turnCtx, cancelTurn := context.WithCancel(ctx)
+	defer cancelTurn()
+	deadline, _ := ctx.Deadline()
+	request := frame{Type: "run.start", Agent: "agent_1", Session: "session_1", Run: "run_1", Deadline: &deadline}
+	active := &runningTurn{request: request, ctx: turnCtx, cancel: cancelTurn}
+	exec := executor{assigned: request.Agent, active: active}
+	pongs := make(chan string, 5)
+	peerErr := make(chan error, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upgrade := websocket.Upgrader{}
+		peer, err := upgrade.Upgrade(w, r, nil)
+		if err != nil {
+			peerErr <- err
+			return
+		}
+		defer peer.Close()
+		if err := peer.WriteJSON(request); err != nil {
+			peerErr <- err
+			return
+		}
+		peer.SetPongHandler(func(message string) error {
+			pongs <- message
+			return nil
+		})
+		go func() { _, _, _ = peer.ReadMessage() }()
+		for i := range 5 {
+			if err := peer.WriteControl(websocket.PingMessage, []byte(fmt.Sprint(i)), time.Now().Add(time.Second)); err != nil {
+				peerErr <- err
+				return
+			}
+			select {
+			case <-time.After(timeout / 3):
+			case <-ctx.Done():
+				return
+			}
+		}
+		// Keep the peer open but stop heartbeats, as with a half-open link.
+		<-ctx.Done()
+	}))
+	t.Cleanup(server.Close)
+
+	conn, _, err := websocket.DefaultDialer.DialContext(ctx, "ws"+strings.TrimPrefix(server.URL, "http"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed := make(chan error, 1)
+	go func() { closed <- exec.connect(ctx, conn, timeout) }()
+	for i := range 5 {
+		select {
+		case message := <-pongs:
+			if message != fmt.Sprint(i) {
+				t.Fatalf("heartbeat %d returned pong %q", i, message)
+			}
+		case err := <-peerErr:
+			t.Fatal(err)
+		case err := <-closed:
+			t.Fatalf("connection closed while receiving heartbeats: %v", err)
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	if !exec.ready.Load() {
+		t.Fatal("Worker should be ready while heartbeats are arriving")
+	}
+	select {
+	case err := <-closed:
+		var netErr net.Error
+		if errors.Is(err, context.DeadlineExceeded) || !errors.As(err, &netErr) || !netErr.Timeout() {
+			t.Fatalf("connection ended without a heartbeat read timeout: %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatal("missing heartbeats did not close the connection")
+	}
+	if exec.ready.Load() || exec.lastRun() != request.Run || turnCtx.Err() != nil {
+		t.Fatal("expired socket should clear readiness and leave the run available for reconnection")
+	}
+}

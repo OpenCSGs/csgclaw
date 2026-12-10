@@ -191,7 +191,8 @@ func (c workerCommand) Run(ctx context.Context, cli *command.Context, args []str
 				conn.Close()
 				return errors.New("Agent Control Plane did not negotiate the Worker protocol")
 			}
-			err = service.connect(ctx, conn)
+			// The control plane sends WebSocket pings every eight seconds.
+			err = service.connect(ctx, conn, 30*time.Second)
 			if ctx.Err() == nil && err != nil {
 				fmt.Fprintln(cli.Stderr, "Worker connection ended:", err)
 			}
