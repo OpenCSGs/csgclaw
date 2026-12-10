@@ -14,7 +14,7 @@ github-read-check:
   variables:
     GIT_STRATEGY: none
   rules:
-    - changes: [.gitlab-ci.yml]
+    - if: '$CI_PIPELINE_SOURCE == "api"'
   script:
     - |
       set -eu
@@ -25,9 +25,12 @@ github-read-check:
         export GIT_SSL_CAINFO=/etc/ssl/certs/ca-certificates.crt
       fi
       repo=$(mktemp -d)
-      git init -q --bare "$repo"
-      GIT_TERMINAL_PROMPT=0 timeout 80 git -c http.version=HTTP/1.1 -C "$repo" -c credential.helper= fetch --no-tags --depth=1 --filter=blob:none https://github.com/OpenCSGs/csgclaw.git refs/heads/main
-      git -C "$repo" rev-parse 'FETCH_HEAD^{commit}'
+      export GIT_TERMINAL_PROMPT=0
+      timeout 80 git -c http.version=HTTP/1.1 -c credential.helper= clone --no-checkout --no-tags --depth=1 --filter=blob:none --single-branch --branch main https://github.com/OpenCSGs/csgclaw.git "$repo"
+      timeout 40 git -c http.version=HTTP/1.1 -c credential.helper= -C "$repo" show HEAD:go.mod > "$repo/go.mod"
+      test -s "$repo/go.mod"
+      git -C "$repo" rev-parse HEAD
+      sha256sum "$repo/go.mod"
 
 github-mirror:
   stage: deploy
@@ -61,7 +64,10 @@ github-mirror:
       if [ -n "${GITHUB_MIRROR_PROXY:-}" ]; then
         export https_proxy="$GITHUB_MIRROR_PROXY" HTTPS_PROXY="$GITHUB_MIRROR_PROXY"
       fi
+      if [ -r /etc/ssl/certs/ca-certificates.crt ]; then
+        export GIT_SSL_CAINFO=/etc/ssl/certs/ca-certificates.crt
+      fi
       GITHUB_AUTH_HEADER="Authorization: Basic $basic" GIT_TERMINAL_PROMPT=0 \
-        git -c credential.helper= -c http.followRedirects=false \
+        git -c http.version=HTTP/1.1 -c credential.helper= -c http.followRedirects=false \
         --config-env=http.https://github.com/.extraHeader=GITHUB_AUTH_HEADER \
         push https://github.com/OpenCSGs/csgclaw.git "$head:$ref"
