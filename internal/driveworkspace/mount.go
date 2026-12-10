@@ -195,7 +195,7 @@ func (m *Manager) Close() error {
 
 func mountOptions(goos string) (string, map[string]any, map[string]any, error) {
 	opts := map[string]any{}
-	vfs := map[string]any{"CacheMode": "writes", "WriteBack": "0s", "PollInterval": "0s", "DirCacheTime": "250ms"}
+	vfs := map[string]any{"CacheMode": "writes", "WriteBack": "2s", "PollInterval": "0s", "DirCacheTime": "250ms"}
 	switch goos {
 	case "darwin":
 		opts["ExtraOptions"] = []string{"locallocks", "actimeo=1", "nonegnamecache"}
