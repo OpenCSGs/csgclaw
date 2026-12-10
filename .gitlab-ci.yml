@@ -18,9 +18,15 @@ github-read-check:
   script:
     - |
       set -eu
+      if [ -n "${GITHUB_MIRROR_PROXY:-}" ]; then
+        export https_proxy="$GITHUB_MIRROR_PROXY" HTTPS_PROXY="$GITHUB_MIRROR_PROXY"
+      fi
+      if [ -r /etc/ssl/certs/ca-certificates.crt ]; then
+        export GIT_SSL_CAINFO=/etc/ssl/certs/ca-certificates.crt
+      fi
       repo=$(mktemp -d)
       git init -q --bare "$repo"
-      GIT_TERMINAL_PROMPT=0 timeout 80 git -C "$repo" -c credential.helper= fetch --no-tags --depth=1 --filter=blob:none https://github.com/OpenCSGs/csgclaw.git refs/heads/main
+      GIT_TERMINAL_PROMPT=0 timeout 80 git -c http.version=HTTP/1.1 -C "$repo" -c credential.helper= fetch --no-tags --depth=1 --filter=blob:none https://github.com/OpenCSGs/csgclaw.git refs/heads/main
       git -C "$repo" rev-parse 'FETCH_HEAD^{commit}'
 
 github-mirror:
