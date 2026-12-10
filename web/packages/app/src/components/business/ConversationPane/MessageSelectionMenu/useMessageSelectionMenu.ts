@@ -51,9 +51,21 @@ export function useMessageSelectionMenu(
   const pointerRef = useRef(false);
   /** This press dismissed an open menu from outside the list, so it must stay closed. */
   const dismissRef = useRef(false);
+  /**
+   * The menu was closed while the Selection may still be alive (Escape, scroll
+   * out, blur, copy confirmation). The browser keeps that Selection across a
+   * click on blank space, so the next release must not read it back in; only a
+   * new selection clears the flag.
+   */
+  const suppressReadRef = useRef(false);
+  /** The Selection that was on screen when the menu closed; see `suppressReadRef`. */
+  const closedRangeRef = useRef<Range | null>(null);
 
   const close = useCallback(() => {
+    const live = window.getSelection();
+    closedRangeRef.current = live && live.rangeCount > 0 ? live.getRangeAt(0).cloneRange() : null;
     rangeRef.current = null;
+    suppressReadRef.current = true;
     // A read already queued for this frame would reopen the menu right after it
     // closed, so closing has to cancel the queue, not just drop the state.
     if (readFrameRef.current) window.cancelAnimationFrame(readFrameRef.current);
@@ -153,6 +165,14 @@ export function useMessageSelectionMenu(
     readFrameRef.current = window.requestAnimationFrame(readSelection);
   }, [readSelection]);
 
+  /** No selection at all, or still the one that was on screen when the menu closed. */
+  const sameAsClosedSelection = useCallback((): boolean => {
+    const live = window.getSelection();
+    const current = live && live.rangeCount > 0 ? live.getRangeAt(0) : null;
+    if (!current) return true;
+    return sameRangeBounds(closedRangeRef.current, current);
+  }, []);
+
   // Selection tracking runs for the life of the list: the menu can only appear
   // if these listeners already exist to notice the first selection.
   useEffect(() => {
@@ -176,10 +196,22 @@ export function useMessageSelectionMenu(
       dismissRef.current = false;
       pointerRef.current = false;
       if (isInside(event.target, menuRef.current)) return;
-      if (dismissed) return;
+      // A menu closed earlier (Escape, scrolled out, blur, copy confirmation)
+      // must not come back from the Selection the browser keeps alive under this
+      // click: that is the same reading, not a new request for the menu. A
+      // selection the user changed in the meantime is a new request.
+      if (dismissed || (suppressReadRef.current && sameAsClosedSelection())) {
+        suppressReadRef.current = false;
+        closedRangeRef.current = null;
+        return;
+      }
       scheduleRead();
     };
     const onSelectionChange = () => {
+      // A live change means a new selection, so reading is allowed again even
+      // if the menu was closed while the old one was still on screen.
+      suppressReadRef.current = false;
+      closedRangeRef.current = null;
       // Mid-drag selection changes are noise; pointerup decides.
       if (pointerRef.current) return;
       scheduleRead();
@@ -211,7 +243,7 @@ export function useMessageSelectionMenu(
       readFrameRef.current = 0;
       readPendingRef.current = false;
     };
-  }, [close, containerRef, menuRef, scheduleRead]);
+  }, [close, containerRef, menuRef, sameAsClosedSelection, scheduleRead]);
 
   // Keep an open menu glued to its sentence.
   useEffect(() => {

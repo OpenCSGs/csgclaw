@@ -107,7 +107,7 @@ describe("MessageSelectionMenu", () => {
     expect(screen.getByRole("button", { name: /^quote$/i })).toBeTruthy();
     expect(screen.getByRole("button", { name: /^copy$/i })).toBeTruthy();
     // Placed in the list's content coordinate space, not with fixed positioning.
-    expect(menu.style.transform).toBe("translate(160px, 192px)");
+    expect(menu.style.transform).toBe("translate(200px, 192px)");
     expect(menu.style.position).toBe("");
   });
 
@@ -122,7 +122,7 @@ describe("MessageSelectionMenu", () => {
     fireEvent.scroll(list);
 
     // Same viewport rect, 200px further into the content space.
-    expect(menu.style.transform).toBe("translate(160px, 392px)");
+    expect(menu.style.transform).toBe("translate(200px, 392px)");
   });
 
   it("repositions when the same phrase is selected at another spot", () => {
@@ -131,7 +131,7 @@ describe("MessageSelectionMenu", () => {
     selectText(first);
     fireEvent.pointerUp(document);
     const menu = screen.getByRole("group", { name: /selection actions/i });
-    expect(menu.style.transform).toBe("translate(160px, 192px)");
+    expect(menu.style.transform).toBe("translate(200px, 192px)");
 
     // Identical text in the same message: the state object cannot change, so
     // only an explicit re-measure can move the open menu.
@@ -140,7 +140,7 @@ describe("MessageSelectionMenu", () => {
     fireEvent.pointerUp(document);
 
     expect(screen.getByRole("group", { name: /selection actions/i })).toBe(menu);
-    expect(menu.style.transform).toBe("translate(160px, 392px)");
+    expect(menu.style.transform).toBe("translate(200px, 392px)");
   });
 
   it("closes on Escape and does not reopen on the following keyup", () => {
@@ -174,6 +174,42 @@ describe("MessageSelectionMenu", () => {
     // The browser keeps the Selection alive when the click lands on an
     // unfocusable area, so re-reading on release would reopen the menu right
     // behind the click that just closed it.
+    fireEvent.pointerDown(document.body);
+    fireEvent.pointerUp(document.body);
+
+    expect(screen.queryByRole("group", { name: /selection actions/i })).toBeNull();
+  });
+
+  it("Escape closes the menu and a later click on blank space does not reopen it", () => {
+    render(<Harness onQuote={() => true} />);
+    selectText(screen.getByText("alpha beta"));
+    fireEvent.pointerUp(document);
+    expect(screen.queryByRole("group", { name: /selection actions/i })).toBeTruthy();
+
+    // Escape drops the anchored range, but the browser keeps the Selection on
+    // screen; the release of a later click must not read it back in.
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("group", { name: /selection actions/i })).toBeNull();
+
+    fireEvent.pointerDown(document.body);
+    fireEvent.pointerUp(document.body);
+
+    expect(screen.queryByRole("group", { name: /selection actions/i })).toBeNull();
+  });
+
+  it("does not reopen after scrolling the selection out and clicking outside", () => {
+    render(<Harness onQuote={() => true} />);
+    selectText(screen.getByText("alpha beta"));
+    fireEvent.pointerUp(document);
+    const list = screen.getByTestId("list");
+
+    // Scrolling the anchored sentence out of the list closes the menu through
+    // the same path as Escape.
+    anchor.top = -800;
+    list.scrollTop = 1000;
+    fireEvent.scroll(list);
+    expect(screen.queryByRole("group", { name: /selection actions/i })).toBeNull();
+
     fireEvent.pointerDown(document.body);
     fireEvent.pointerUp(document.body);
 
@@ -219,6 +255,18 @@ describe("MessageSelectionMenu", () => {
     } finally {
       window.cancelAnimationFrame = originalCancel;
     }
+  });
+
+  it("closes when streaming replaces the selected message body", async () => {
+    render(<Harness onQuote={() => true} />);
+    selectText(screen.getByText("alpha beta"));
+    fireEvent.pointerUp(document);
+    expect(screen.queryByRole("group", { name: /selection actions/i })).toBeTruthy();
+
+    // Streaming rewrites the message HTML, so the anchored Range goes stale.
+    screen.getByText("alpha beta").textContent = "alpha beta and then some more";
+
+    await waitFor(() => expect(screen.queryByRole("group", { name: /selection actions/i })).toBeNull());
   });
 
   it("closes when the selection is cleared", () => {
