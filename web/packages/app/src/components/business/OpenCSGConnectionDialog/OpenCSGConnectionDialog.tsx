@@ -62,6 +62,9 @@ export type OpenCSGConnectionDialogProps = {
   onCloseAutoFocus?: (event: Event) => void;
   onConnect: (environment: AuthEnvironmentDraft) => void;
   onOpenChange: (open: boolean) => void;
+  // onRecheck is offered by the authentication-required variant so a backend
+  // recovery can clear a stale local expiration without signing out.
+  onRecheck?: () => Promise<boolean>;
 };
 
 export function OpenCSGConnectionDialog({
@@ -76,6 +79,7 @@ export function OpenCSGConnectionDialog({
   onCloseAutoFocus,
   onConnect,
   onOpenChange,
+  onRecheck,
 }: OpenCSGConnectionDialogProps) {
   const customFieldErrorID = useId();
   const siteFieldID = useId();
@@ -92,6 +96,8 @@ export function OpenCSGConnectionDialog({
   const [editingURL, setEditingURL] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [probe, setProbe] = useState<"idle" | "testing" | "failed" | number>("idle");
+  const [rechecking, setRechecking] = useState(false);
+  const [recheckFailed, setRecheckFailed] = useState(false);
   const probeRequest = useRef<AbortController | null>(null);
   const siteLocale = locale === "zh" ? "zh" : "en";
   const sites = catalog.status === "ready" ? catalog.sites : [];
@@ -128,6 +134,8 @@ export function OpenCSGConnectionDialog({
       setEditingURL("");
       setConfirmDelete(false);
       setProbe("idle");
+      setRechecking(false);
+      setRecheckFailed(false);
       setCustomFieldTouched(false);
     }
     previousOpenRef.current = open;
@@ -169,6 +177,19 @@ export function OpenCSGConnectionDialog({
       if (!controller.signal.aborted) setProbe(result.latency_ms);
     } catch (_) {
       if (!controller.signal.aborted) setProbe("failed");
+    }
+  }
+
+  async function recheckAuthentication() {
+    if (!onRecheck || rechecking) return;
+    setRechecking(true);
+    setRecheckFailed(false);
+    try {
+      if (!(await onRecheck())) {
+        setRecheckFailed(true);
+      }
+    } finally {
+      setRechecking(false);
     }
   }
 
@@ -473,6 +494,7 @@ export function OpenCSGConnectionDialog({
             </p>
           ) : null}
           {error ? <InlineError>{error}</InlineError> : null}
+          {recheckFailed ? <InlineError>{t("openCSGLoginRecheckFailed")}</InlineError> : null}
         </DialogBody>
         <DialogFooter className={styles.actions}>
           {feedbackURL && !editingURL ? (
@@ -509,7 +531,18 @@ export function OpenCSGConnectionDialog({
             </>
           ) : (
             <div className={styles.loginActions}>
-              <Button variant="secondaryGray" size="md" disabled={busy} onClick={() => handleOpenChange(false)}>
+              {authenticationRequired && onRecheck ? (
+                <Button
+                  variant="secondaryGray"
+                  size="md"
+                  loading={rechecking}
+                  disabled={busy || rechecking}
+                  onClick={() => void recheckAuthentication()}
+                >
+                  {t("openCSGLoginRecheck")}
+                </Button>
+              ) : null}
+              <Button variant="secondaryGray" size="md" disabled={busy || rechecking} onClick={() => handleOpenChange(false)}>
                 {t("cancel")}
               </Button>
               <Button

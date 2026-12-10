@@ -17,21 +17,28 @@ export type OpenCSGAuthGuard = {
   handleRuntimeAuthenticationError: (message: unknown, options?: MarkAuthenticationExpiredOptions) => boolean;
   login: (environment?: AuthEnvironmentDraft) => Promise<void>;
   markAuthenticationExpired: (options?: MarkAuthenticationExpiredOptions) => void;
+  // recheck refetches auth status and clears a stale expiration marker when the
+  // same account is authenticated again, even if logged_in_at did not change.
+  recheck: () => Promise<boolean>;
   requireAuthentication: () => boolean;
 };
 
 export type UseOpenCSGAuthGuardArgs = {
   login: (environment?: AuthEnvironmentDraft) => Promise<void>;
   status: AuthStatus;
+  recheck?: () => Promise<AuthStatus>;
 };
 
-export function useOpenCSGAuthGuard({ login, status }: UseOpenCSGAuthGuardArgs): OpenCSGAuthGuard {
+export function useOpenCSGAuthGuard({ login, status, recheck: recheckAuthStatus }: UseOpenCSGAuthGuardArgs): OpenCSGAuthGuard {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [authenticationExpired, setAuthenticationExpired] = useState(false);
   const handledAuthenticationErrorsRef = useRef(new WeakSet<object>());
   const invalidatedLoginAtRef = useRef("");
+  const invalidatedBaseURLRef = useRef("");
   const loggedInAtRef = useRef(status.logged_in_at);
   loggedInAtRef.current = status.logged_in_at;
+  const baseURLRef = useRef("");
+  baseURLRef.current = guardBaseURL(status.base_url || status.opencsg_base_url);
   const authenticated = useMemo(
     () => isAuthenticated(status) && !authenticationExpired,
     [authenticationExpired, status],
@@ -44,6 +51,7 @@ export function useOpenCSGAuthGuard({ login, status }: UseOpenCSGAuthGuardArgs):
 
   const markAuthenticationExpired = useCallback((options: MarkAuthenticationExpiredOptions = {}) => {
     invalidatedLoginAtRef.current = loggedInAtRef.current;
+    invalidatedBaseURLRef.current = baseURLRef.current;
     setAuthenticationExpired(true);
     if (options.openDialog !== false) {
       setDialogOpen(true);
@@ -80,6 +88,30 @@ export function useOpenCSGAuthGuard({ login, status }: UseOpenCSGAuthGuardArgs):
     [markAuthenticationExpired, status],
   );
 
+  const recheck = useCallback(async () => {
+    if (!recheckAuthStatus) {
+      return false;
+    }
+    try {
+      const next = await recheckAuthStatus();
+      if (!isAuthenticated(next)) {
+        return false;
+      }
+      const expectedBaseURL = invalidatedBaseURLRef.current;
+      const nextBaseURL = guardBaseURL(next.base_url || next.opencsg_base_url);
+      if (expectedBaseURL && nextBaseURL && expectedBaseURL !== nextBaseURL) {
+        return false;
+      }
+      invalidatedLoginAtRef.current = "";
+      invalidatedBaseURLRef.current = "";
+      setAuthenticationExpired(false);
+      setDialogOpen(false);
+      return true;
+    } catch {
+      return false;
+    }
+  }, [recheckAuthStatus]);
+
   const requireAuthentication = useCallback(() => {
     if (authenticated) {
       return true;
@@ -114,6 +146,7 @@ export function useOpenCSGAuthGuard({ login, status }: UseOpenCSGAuthGuardArgs):
       handleRuntimeAuthenticationError,
       login,
       markAuthenticationExpired,
+      recheck,
       requireAuthentication,
     }),
     [
@@ -124,9 +157,14 @@ export function useOpenCSGAuthGuard({ login, status }: UseOpenCSGAuthGuardArgs):
       handleRuntimeAuthenticationError,
       login,
       markAuthenticationExpired,
+      recheck,
       requireAuthentication,
     ],
   );
+}
+
+function guardBaseURL(value: string): string {
+  return value.trim().replace(/\/+$/, "");
 }
 
 export function isOpenCSGAuthenticationError(error: unknown): boolean {

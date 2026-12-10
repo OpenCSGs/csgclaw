@@ -9,6 +9,7 @@ export function openCSGAuthGuardStub(authenticated = true): OpenCSGAuthGuard {
     handleRuntimeAuthenticationError: () => false,
     login: async () => {},
     markAuthenticationExpired: () => {},
+    recheck: async () => authenticated,
     requireAuthentication: () => authenticated,
   };
 }

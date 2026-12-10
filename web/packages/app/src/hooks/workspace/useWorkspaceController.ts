@@ -196,7 +196,11 @@ export function useWorkspaceController(): WorkspaceController {
   });
   const auth = useAuthController(t);
   const loginOpenCSG = auth.login;
-  const openCSGAuthGuard = useOpenCSGAuthGuard({ login: loginOpenCSG, status: auth.status });
+  const openCSGAuthGuard = useOpenCSGAuthGuard({
+    login: loginOpenCSG,
+    status: auth.status,
+    recheck: auth.refreshStatus,
+  });
   const modelProviders = useMemo(
     () =>
       modelProviderCatalogForOpenCSGState(rawModelProviders, {
@@ -1091,6 +1095,7 @@ export function useWorkspaceController(): WorkspaceController {
           error: auth.error,
           locale,
           onConnect: openCSGAuthGuard.login,
+          onRecheck: openCSGAuthGuard.recheck,
           onOpenChange: (open: boolean) => {
             if (!open) {
               openCSGAuthGuard.closeDialog();
