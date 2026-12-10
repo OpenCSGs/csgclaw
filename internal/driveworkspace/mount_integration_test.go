@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -29,10 +30,17 @@ func TestWorkspaceMountReadWrite(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(host, testBucket, "project"), 0700); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(host, testBucket, "project", "existing.txt"), []byte("existing"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	addr := serveTestS3(t, host)
 	upstream := httputil.NewSingleHostReverseProxy(&url.URL{Scheme: "http", Host: addr})
 	var uploadedParts atomic.Int32
+	var existingFileHeads atomic.Int32
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodHead && r.URL.Path == "/"+testBucket+"/project/existing.txt" {
+			existingFileHeads.Add(1)
+		}
 		if r.Method == http.MethodPut && r.URL.Path == "/"+testBucket+"/project/from-agent" && r.URL.Query().Has("partNumber") {
 			uploadedParts.Add(1)
 		}
@@ -57,6 +65,15 @@ func TestWorkspaceMountReadWrite(t *testing.T) {
 	for range 2 {
 		if err = m.Ensure(t.Context(), drive.ID); err != nil {
 			t.Fatal(err)
+		}
+	}
+	if runtime.GOOS == "darwin" {
+		info, err := os.Stat(filepath.Join(point, "existing.txt"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.ModTime().IsZero() || existingFileHeads.Load() != 0 {
+			t.Fatalf("expected modification time from listing, got %v and %d HEAD requests", info.ModTime(), existingFileHeads.Load())
 		}
 	}
 	session, err := currentSession()

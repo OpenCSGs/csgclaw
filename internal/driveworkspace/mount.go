@@ -271,6 +271,9 @@ func start(ctx context.Context, s PersonalDrive, a account) (*mount, error) {
 		"--s3-upload-cutoff", "32M",
 		"--s3-upload-concurrency", "10",
 	)
+	if runtime.GOOS == "darwin" {
+		cmd.Args = append(cmd.Args, "--use-server-modtime")
+	}
 	stopCredentials, err := a.configureRclone(cmd)
 	if err != nil {
 		return nil, err
