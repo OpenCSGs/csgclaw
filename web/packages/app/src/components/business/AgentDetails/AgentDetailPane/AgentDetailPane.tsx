@@ -13,6 +13,7 @@ import agentInstructionsStyles from "./AgentInstructions.module.css";
 import agentChannelsStyles from "./AgentChannels.module.css";
 import { AgentProfileHeader } from "./AgentProfileHeader";
 import type { HubTemplate } from "@/models/hubWorkspace";
+import { AgentToolsPanel } from "./components/AgentToolsPanel";
 import { AgentModelPanel } from "./components/AgentModelPanel";
 import { defaultTemplateName, isValidTemplateName, TEMPLATE_NAME_MAX_LENGTH } from "@/models/templateNaming";
 import { SidebarMcpIcon } from "@/components/business/Icons";
@@ -1266,6 +1267,14 @@ export const AgentDetailPane = forwardRef<AgentDetailPaneHandle, AgentDetailPane
                     />
                   )}
                 </IntroductionCard>
+                {!isNotifierDraft && item.id ? (
+                  <AgentToolsPanel
+                    key={`${item.id}:${agentRuntimeKind(item)}`}
+                    agentID={String(item.id)}
+                    agentRevision={`${item.updated_at ?? ""}:${item.runtime?.state ?? item.status ?? ""}`}
+                    t={t}
+                  />
+                ) : null}
                 <AgentRuntimePanel
                   draft={draft}
                   directoryPickerAvailable={directoryPickerAvailable}

@@ -1,0 +1,155 @@
+// @vitest-environment jsdom
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { fetchAgentToolControls, updateAgentToolControls, type AgentToolControls } from "@/api/agents";
+import { createTranslator } from "@/shared/i18n";
+import { AgentToolsPanel } from "./AgentToolsPanel";
+
+vi.mock("@/api/agents", () => ({
+  fetchAgentToolControls: vi.fn(),
+  updateAgentToolControls: vi.fn(),
+}));
+
+const t = createTranslator("en");
+
+afterEach(() => vi.resetAllMocks());
+
+describe("AgentToolsPanel", () => {
+  it("uses the runtime list and saves all visible controls in one write", async () => {
+    const catalog: AgentToolControls = {
+      resource_version: "v1",
+      restart_required: false,
+      tools: [
+        { id: "shell_tool", group: "builtin", enabled: true, tools: ["exec_command", "write_stdin"] },
+        { id: "future_platform_tool", group: "platform", enabled: true },
+      ],
+    };
+    vi.mocked(fetchAgentToolControls).mockResolvedValue(catalog);
+    vi.mocked(updateAgentToolControls).mockResolvedValue({
+      ...catalog,
+      resource_version: "v2",
+      tools: catalog.tools.map((tool) => ({ ...tool, enabled: false })),
+    });
+
+    render(<AgentToolsPanel agentID="agent" t={t} />);
+    expect(await screen.findByRole("switch", { name: "Run shell commands" })).toBeChecked();
+    expect(screen.getByRole("switch", { name: "future_platform_tool" })).toBeChecked();
+    expect(screen.getAllByRole("switch")).toHaveLength(2);
+    await userEvent.click(screen.getByRole("button", { name: "Disable all" }));
+    expect(updateAgentToolControls).toHaveBeenCalledWith("agent", "v1", {
+      shell_tool: false,
+      future_platform_tool: false,
+    });
+    await waitFor(() => expect(screen.getByRole("switch", { name: "Run shell commands" })).not.toBeChecked());
+    expect(screen.getByRole("button", { name: "Disable all" })).toBeDisabled();
+  });
+
+  it("retries applying saved states using the refreshed resource version", async () => {
+    const original: AgentToolControls = {
+      tools: [{ id: "shell_tool", group: "builtin", enabled: true }],
+      resource_version: "v1",
+      restart_required: false,
+    };
+    const pending: AgentToolControls = {
+      tools: [{ id: "shell_tool", group: "builtin", enabled: false }],
+      resource_version: "v2",
+      restart_required: true,
+      restart_retry_available: true,
+    };
+    vi.mocked(fetchAgentToolControls).mockResolvedValueOnce(original).mockResolvedValueOnce(pending);
+    vi.mocked(updateAgentToolControls)
+      .mockRejectedValueOnce({ code: "runtime_config_apply_failed" })
+      .mockResolvedValueOnce({
+        ...pending,
+        resource_version: "v3",
+        restart_required: false,
+        restart_retry_available: false,
+      });
+
+    render(<AgentToolsPanel agentID="agent" t={t} />);
+    await userEvent.click(await screen.findByRole("switch", { name: "Run shell commands" }));
+    const retry = await screen.findByRole("button", { name: "Retry applying settings" });
+    expect(screen.getByRole("switch", { name: "Run shell commands" })).not.toBeChecked();
+    await userEvent.click(retry);
+    expect(updateAgentToolControls).toHaveBeenLastCalledWith("agent", "v2", { shell_tool: false });
+    await waitFor(() => expect(retry).not.toBeInTheDocument());
+  });
+
+  it("refreshes after runtime changes and when the window regains focus", async () => {
+    const before: AgentToolControls = {
+      tools: [{ id: "dsh_present", group: "platform", enabled: true }],
+      resource_version: "v1",
+      restart_required: true,
+      restart_retry_available: true,
+    };
+    vi.mocked(fetchAgentToolControls)
+      .mockResolvedValueOnce(before)
+      .mockResolvedValueOnce({
+        tools: [{ id: "dsh_todo", group: "builtin", enabled: true }],
+        resource_version: "v2",
+        restart_required: false,
+      })
+      .mockResolvedValueOnce({
+        tools: [{ id: "dsh_todo", group: "builtin", enabled: false }],
+        resource_version: "v3",
+        restart_required: false,
+      });
+
+    const { rerender } = render(<AgentToolsPanel agentID="agent" agentRevision="before" t={t} />);
+    expect(await screen.findByRole("button", { name: "Retry applying settings" })).toBeVisible();
+    rerender(<AgentToolsPanel agentID="agent" agentRevision="after" t={t} />);
+    const plan = await screen.findByRole("switch", { name: "Manage task plans" });
+    expect(plan).toBeChecked();
+    expect(screen.queryByRole("button", { name: "Retry applying settings" })).not.toBeInTheDocument();
+    expect(screen.getAllByRole("switch")).toHaveLength(1);
+
+    fireEvent(window, new Event("focus"));
+    await waitFor(() => expect(plan).not.toBeChecked());
+  });
+
+  it("clears a previous save error when another client finishes applying those settings", async () => {
+    const before: AgentToolControls = {
+      tools: [{ id: "shell_tool", group: "builtin", enabled: true }],
+      resource_version: "v1",
+      restart_required: false,
+    };
+    const pending: AgentToolControls = {
+      tools: [{ id: "shell_tool", group: "builtin", enabled: false }],
+      resource_version: "v2",
+      restart_required: true,
+      restart_retry_available: true,
+    };
+    vi.mocked(fetchAgentToolControls)
+      .mockResolvedValueOnce(before)
+      .mockResolvedValueOnce(pending)
+      .mockResolvedValueOnce({ ...before, resource_version: "v3" })
+      .mockResolvedValueOnce({
+        ...pending,
+        resource_version: "v4",
+        restart_required: false,
+        restart_retry_available: false,
+      });
+    vi.mocked(updateAgentToolControls).mockRejectedValueOnce({ code: "runtime_config_apply_failed" });
+
+    const { rerender } = render(<AgentToolsPanel agentID="agent" agentRevision="before" t={t} />);
+    await userEvent.click(await screen.findByRole("switch", { name: "Run shell commands" }));
+    expect(await screen.findByRole("button", { name: "Retry applying settings" })).toBeVisible();
+    expect(screen.getByRole("alert")).toBeVisible();
+
+    rerender(<AgentToolsPanel agentID="agent" agentRevision="unrelated" t={t} />);
+    await waitFor(() => expect(screen.getByRole("switch", { name: "Run shell commands" })).toBeChecked());
+    expect(screen.getByRole("alert")).toBeVisible();
+
+    rerender(<AgentToolsPanel agentID="agent" agentRevision="applied" t={t} />);
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    expect(screen.getByRole("switch", { name: "Run shell commands" })).not.toBeChecked();
+    expect(screen.queryByRole("button", { name: "Retry applying settings" })).not.toBeInTheDocument();
+  });
+
+  it("hides the section for an empty capability list", async () => {
+    vi.mocked(fetchAgentToolControls).mockResolvedValue({ tools: [], resource_version: "v1", restart_required: false });
+    render(<AgentToolsPanel agentID="agent" t={t} />);
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Tools" })).not.toBeInTheDocument());
+  });
+});

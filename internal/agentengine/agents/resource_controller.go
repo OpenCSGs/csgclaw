@@ -316,6 +316,8 @@ func mergeAgentUpdate(current contract.AgentSpec, request contract.AgentUpdateRe
 			next.Runtime.Image = request.Spec.Runtime.Image
 		case "runtime.options":
 			next.Runtime.Options = utils.CloneAnyMap(request.Spec.Runtime.Options)
+		case "runtime.tool_states":
+			next.Runtime.Options = preserveToolStates(request.Spec.Runtime.Options, next.Runtime.Options)
 		case "runtime.credentials":
 			next.Runtime.Credentials = maps.Clone(request.Spec.Runtime.Credentials)
 		case "runtime.init_shell":
@@ -415,6 +417,7 @@ func preserveWriteOnlyFields(current, desired contract.AgentSpec) contract.Agent
 }
 
 type agentUpdateOptions struct {
+	updateToolStates      bool
 	saveInstructions      bool
 	loadSkills            bool
 	loadMemory            bool
@@ -428,6 +431,7 @@ type agentUpdateOptions struct {
 func updateOptionsFor(request contract.AgentUpdateRequest) agentUpdateOptions {
 	loadSkills := len(request.FieldMask) == 0 || fieldMaskContains(request.FieldMask, "skills") || fieldMaskContains(request.FieldMask, "skill_states") || len(request.ReplaceSkills) > 0
 	return agentUpdateOptions{
+		updateToolStates:      fieldMaskContains(request.FieldMask, "runtime.tool_states"),
 		saveInstructions:      len(request.FieldMask) == 0 || fieldMaskContains(request.FieldMask, "instructions"),
 		loadSkills:            loadSkills,
 		loadMemory:            fieldMaskContains(request.FieldMask, "memory") || request.Spec.Memory != nil,
@@ -545,6 +549,11 @@ func (f *Controller) updateDesired(ctx context.Context, agentID, resourceVersion
 		}
 		if !change.any() && !resourceUpdate && !options.reconcileDesiredState && !options.forceRecreate {
 			updated = previous
+			if options.updateToolStates && previous.AgentProfile.EnvRestartRequired &&
+				desired.DesiredState == contract.AgentDesiredStateRunning && isHostRuntimeKind(previous.RuntimeKind) {
+				updated, err = f.restartRuntime(lifecycleCtx, agentID)
+				return err
+			}
 			return nil
 		}
 		currentRuntime := previous.RuntimeConfig()
@@ -574,7 +583,9 @@ func (f *Controller) updateDesired(ctx context.Context, agentID, resourceVersion
 			replacement.ID = previous.ID
 			updated, err = f.CreateRecord(lifecycleCtx, CreateRequest{Spec: replacement, Replace: true})
 		} else if change.serviceUpdate() {
-			updated, err = f.UpdateRecord(lifecycleCtx, agentID, updateAgentRequestForChanges(desired, change, current.Role))
+			request := updateAgentRequestForChanges(desired, change, current.Role)
+			request.updateToolStates = options.updateToolStates
+			updated, err = f.UpdateRecord(lifecycleCtx, agentID, request)
 		} else {
 			updated = previous
 		}

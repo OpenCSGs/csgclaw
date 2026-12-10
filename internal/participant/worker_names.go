@@ -27,7 +27,7 @@ func (s *Service) UpdateNamedAgent(ctx context.Context, agents agentengine.Agent
 	}
 	defer release()
 	name := strings.TrimSpace(update.Spec.Name)
-	if err := identity.ValidateMentionName(name); err != nil {
+	if err := identity.ValidateAgentName(name); err != nil {
 		return agentengine.Agent{}, err
 	}
 	var updated agentengine.Agent

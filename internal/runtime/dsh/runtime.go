@@ -89,6 +89,7 @@ type Runtime struct {
 }
 
 type process struct {
+	presentUnavailable   bool
 	diagnosticObserver   *diagnostics.RuntimeObserver
 	cleanupErr           error
 	contextUsage         map[string]modelcap.ContextUsage
@@ -287,7 +288,7 @@ func (r *Runtime) Provision(ctx context.Context, req agentruntime.ProvisionReque
 	if err := writeSettings(filepath.Join(root, homeDirName, settingsFileName), req.Profile); err != nil {
 		return err
 	}
-	if err := writeRuntimePatch(filepath.Join(root, patchFileName), req.Profile); err != nil {
+	if err := writeRuntimePatch(filepath.Join(root, patchFileName), req.Profile, req.RuntimeOptions); err != nil {
 		return err
 	}
 	if !r.deps.DisableNativeMemory {
@@ -329,7 +330,7 @@ func writeSettings(path string, profile agentruntime.Profile) error {
 	return nil
 }
 
-func writeRuntimePatch(path string, profile agentruntime.Profile) error {
+func writeRuntimePatch(path string, profile agentruntime.Profile, options map[string]any) error {
 	enabled := profile.AutoCompact == nil || *profile.AutoCompact
 	bridgePath := filepath.Join(filepath.Dir(path), "context-bridge.mjs")
 	if err := os.WriteFile(bridgePath, []byte(contextBridgeModule), 0o600); err != nil {
@@ -341,7 +342,7 @@ func writeRuntimePatch(path string, profile agentruntime.Profile) error {
 	}
 	patch := fmt.Sprintf("- id: llm-deepseek\n  config: %s\n- id: acp\n  config:\n    provider: deepseek-official\n    model: %q\n- id: compaction-basic\n  config:\n    thresholdRatio: 0.75\n    maxOverflowRetries: 1\n    auto: %t\n- insert:\n    - id: csgclaw-context\n      name: %q\n", providerConfig, profile.ModelID, enabled, moduleFileURL(bridgePath))
 	patch += fmt.Sprintf("\n- id: skill-filesystem\n  config:\n    dshHome: %q\n    includeDefaultRoots: true\n", filepath.Join(filepath.Dir(path), "skill-view"))
-	if err := os.WriteFile(filepath.Join(filepath.Dir(path), contextPatchFileName), []byte(patch), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(filepath.Dir(path), contextPatchFileName), []byte(patch+disabledBuiltinToolPatch(options)), 0o600); err != nil {
 		return err
 	}
 
@@ -452,7 +453,7 @@ func (r *Runtime) start(ctx context.Context, h agentruntime.Handle, spec *agentr
 	if err := writeSettings(filepath.Join(root, homeDirName, settingsFileName), ref.Profile); err != nil {
 		return agentruntime.StateUnknown, err
 	}
-	if err := writeRuntimePatch(filepath.Join(root, patchFileName), ref.Profile); err != nil {
+	if err := writeRuntimePatch(filepath.Join(root, patchFileName), ref.Profile, ref.RuntimeOptions); err != nil {
 		return agentruntime.StateUnknown, err
 	}
 	if !r.deps.DisableNativeMemory {
@@ -476,14 +477,19 @@ func (r *Runtime) start(ctx context.Context, h agentruntime.Handle, spec *agentr
 	}
 	environment = agentruntime.WithLocalProxyBypass(environment, ref.Profile.Env["CSGCLAW_BASE_URL"])
 	extensionExecutables := managedExtensionExecutables(projections)
-	proc, err := r.launch(ctx, root, workspace, binary.Path, ref.Profile, mcpServers, meta, environment, extensionDigests, extensionExecutables, true)
-	if err != nil {
+	enablePresent := agentruntime.ToolEnabled(ref.RuntimeOptions, presentToolControl)
+	proc, err := r.launch(ctx, root, workspace, binary.Path, ref.Profile, mcpServers, meta, environment, extensionDigests, extensionExecutables, enablePresent)
+	if err != nil && enablePresent {
 		patchErr := err
 		slog.Warn("DSH present tool overlay unavailable; retrying base ACP profile", "runtime_id", runtimeID, "version", binary.Version, "error", patchErr)
 		proc, err = r.launch(ctx, root, workspace, binary.Path, ref.Profile, mcpServers, meta, environment, extensionDigests, extensionExecutables, false)
 		if err != nil {
 			return agentruntime.StateUnknown, errors.Join(patchErr, err)
 		}
+		proc.presentUnavailable = true
+	}
+	if err != nil {
+		return agentruntime.StateUnknown, err
 	}
 	proc.mcpCatalogRevision = mcpRevision
 	r.mu.Lock()

@@ -2329,7 +2329,7 @@ func (s *Controller) createWorker(ctx context.Context, spec CreateAgentSpec, rep
 	case strings.EqualFold(name, ManagerName):
 		return Agent{}, fmt.Errorf("name %q is reserved", name)
 	}
-	if err := identity.ValidateMentionName(name); err != nil {
+	if err := identity.ValidateAgentName(name); err != nil {
 		return Agent{}, err
 	}
 	if id == "" {

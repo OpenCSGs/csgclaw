@@ -17,6 +17,11 @@ import type { AgentDetailPaneHandle, AgentDetailPaneProps } from "./AgentDetailP
 
 import { useDescriptionAccess } from "@/hooks/useDescriptionAccess";
 
+vi.mock("@/api/agents", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/api/agents")>()),
+  fetchAgentToolControls: async () => ({ tools: [], resource_version: "v1", restart_required: false }),
+}));
+
 vi.mock("@/hooks/useDescriptionAccess", () => ({
   useDescriptionAccess: vi.fn(() => ({ status: "allowed", retry: vi.fn() })),
 }));

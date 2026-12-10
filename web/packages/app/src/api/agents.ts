@@ -637,3 +637,38 @@ export function fetchArchivedAgents(): Promise<AgentLike[]> {
 export function permanentlyDeleteAgent(id: string, name: string): Promise<void> {
   return del(`api/v1/agents/${encodeURIComponent(id)}`, { json: { name } });
 }
+
+export type AgentToolControl = {
+  id: string;
+  group: "builtin" | "platform";
+  tools?: string[];
+  enabled: boolean;
+};
+
+export type AgentToolControls = {
+  tools: AgentToolControl[];
+  resource_version: string;
+  restart_required: boolean;
+  restart_retry_available?: boolean;
+};
+
+export async function fetchAgentToolControls(agentID: string, signal?: AbortSignal): Promise<AgentToolControls> {
+  return validateAgentToolControls(await get(`api/v1/agents/${encodeURIComponent(agentID)}/tools`, { signal }));
+}
+
+export async function updateAgentToolControls(
+  agentID: string,
+  resourceVersion: string,
+  states: Record<string, boolean>,
+): Promise<AgentToolControls> {
+  return validateAgentToolControls(
+    await put(`api/v1/agents/${encodeURIComponent(agentID)}/tools`, { resource_version: resourceVersion, states }),
+  );
+}
+
+function validateAgentToolControls(result: AgentToolControls): AgentToolControls {
+  if (!Array.isArray(result?.tools) || typeof result.resource_version !== "string") {
+    throw new Error("Invalid agent tools response");
+  }
+  return result;
+}
