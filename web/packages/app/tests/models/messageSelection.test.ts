@@ -109,12 +109,20 @@ describe("selectionMenuLayout", () => {
 
   it("sits above the selection when there is room", () => {
     const layout = selectionMenuLayout({ anchor: { top: 300, left: 200, width: 80, height: 18 }, container, menu });
-    expect(layout).toEqual({ left: 140, top: 156, side: "above" });
+    expect(layout).toEqual({ left: 120, top: 156, side: "above" });
+  });
+
+  it("lines its right edge up with a short selection", () => {
+    // A short word keeps the menu at the end of the phrase, not over its middle.
+    const anchor = { top: 300, left: 500, width: 40, height: 18 };
+    const layout = selectionMenuLayout({ anchor, container, menu });
+    expect(layout.left + menu.width).toBe(anchor.left + anchor.width - container.left);
+    expect(layout.left).toBe(380);
   });
 
   it("flips below when the selection is near the top of the list", () => {
     const layout = selectionMenuLayout({ anchor: { top: 110, left: 200, width: 80, height: 18 }, container, menu });
-    expect(layout).toEqual({ left: 140, top: 36, side: "below" });
+    expect(layout).toEqual({ left: 120, top: 36, side: "below" });
   });
 
   it("clamps to the container edges instead of overflowing", () => {

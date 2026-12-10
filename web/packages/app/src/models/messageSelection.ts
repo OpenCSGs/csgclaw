@@ -162,11 +162,13 @@ export function selectionMenuLayout({
   const side: SelectionMenuLayout["side"] = above >= visibleTop ? "above" : "below";
   const rawTop = side === "above" ? above : below;
   const maxTop = Math.max(visibleTop, visibleBottom - menu.height);
-  const centeredLeft = anchorLeft + anchor.width / 2 - menu.width / 2;
+  // Right edges line up with the selection, as in the demo; a short word would
+  // otherwise push the menu over the middle of the sentence it quotes.
+  const anchoredLeft = anchorLeft + anchor.width - menu.width;
   const maxLeft = Math.max(visibleLeft, visibleRight - menu.width);
 
   return {
-    left: Math.round(clamp(centeredLeft, visibleLeft, maxLeft)),
+    left: Math.round(clamp(anchoredLeft, visibleLeft, maxLeft)),
     top: Math.round(clamp(rawTop, visibleTop, maxTop)),
     side,
   };
