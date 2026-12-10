@@ -224,6 +224,24 @@ function clearQuotesForConversation(
   return rest;
 }
 
+/**
+ * Remove only the chips whose ids left with one message. Chips added while the
+ * request was in flight are kept; an unchanged list falls back to the original
+ * state so React skips the re-render.
+ */
+function removeQuoteChipIDs(
+  current: QuoteChipsByConversationId,
+  conversationID: string,
+  ids: readonly string[],
+): QuoteChipsByConversationId {
+  const chips = current[conversationID];
+  if (!chips || ids.length === 0) return current;
+  const spent = new Set(ids);
+  const next = chips.filter((chip) => !spent.has(chip.id));
+  if (next.length === chips.length) return current;
+  return { ...current, [conversationID]: next };
+}
+
 function clearThreadDraftsForConversation(current: DraftsByThreadKey, conversationID: string): DraftsByThreadKey {
   const prefix = `${conversationID}:`;
   let changed = false;
@@ -1310,6 +1328,7 @@ export function useConversationController({
     // Quotes ride along with the message text: see quoteContextText for why the
     // excerpts are still serialized rather than sent as their own payload field.
     const outgoingContent = withQuoteContext(content, quoteContextText(quoteChips));
+    const outgoingChipIDs = quoteChips.map((chip) => chip.id);
     const fingerprint = messageFingerprint(
       outgoingContent + JSON.stringify(fileReferences),
       selectedAttachments,
@@ -1357,10 +1376,11 @@ export function useConversationController({
         },
       );
       setBootstrapData((current) => appendMessageToData(current, roomID, created));
-      // The quotes left with this message, so they are spent either way; only
-      // the draft text is conditional, since the user may have typed on top of it.
-      clearComposerQuotes(roomID);
-      if (getComposerDraft(roomDraftKey) === roomDraftSnapshot) clearComposer(roomID);
+      // Only the chips that left with this message are spent; quotes added
+      // while the request was in flight stay on the composer. The draft text
+      // stays conditional, since the user may have typed on top of it.
+      setQuoteChipsByConversationId((current) => removeQuoteChipIDs(current, roomID, outgoingChipIDs));
+      if (getComposerDraft(roomDraftKey) === roomDraftSnapshot) clearComposer(roomID, false);
       delete pendingClientMessagesRef.current[roomID];
       setComposerSendStatesByConversationId((current) => ({
         ...current,
@@ -1946,7 +1966,7 @@ export function useConversationController({
     setComposerSlashQuery(getComposerSlashQueryAtSelection(editor));
   }
 
-  function clearComposer(conversationID = activeConversationId) {
+  function clearComposer(conversationID = activeConversationId, clearQuotes = true) {
     const editor = editorRef.current;
     if (editor && conversationID === activeRoomIDRef.current) {
       editor.innerHTML = "";
@@ -1966,15 +1986,16 @@ export function useConversationController({
       setComposerMentionState(null);
       setComposerSlashQuery(null);
     }
-    if (conversationID) {
+    if (conversationID && clearQuotes) {
       clearComposerQuotes(conversationID);
     }
   }
 
   /**
-   * Drop the quotes attached to one composer, leaving the draft alone. A send
-   * clears quotes even when the draft changed while the request was in flight:
-   * the excerpts went out with that message and must not ride along twice.
+   * Drop every quote attached to one composer, leaving the draft alone. This is
+   * the whole-composer clear (room left, explicit clear draft); a send instead
+   * removes only the chips that left with that message, so quotes added while the
+   * request was in flight are not wiped.
    */
   function clearComposerQuotes(conversationID: string) {
     setQuoteChipsByConversationId((current) => clearQuotesForConversation(current, conversationID));

@@ -230,6 +230,41 @@ describe("MessageSelectionMenu", () => {
     expect(screen.getByRole("group", { name: /selection actions/i })).toBeTruthy();
   });
 
+  it("does not pop the menu when a cancelled press leaves the selection unchanged", () => {
+    render(<Harness onQuote={() => true} />);
+    const alpha = screen.getByText("alpha beta");
+    // The drag got as far as selecting something before scrolling took over.
+    selectText(alpha);
+    fireEvent(document, new Event("selectionchange"));
+
+    fireEvent.pointerDown(alpha);
+    fireEvent.pointerCancel(document);
+    // The browser still reports the half-finished selection after the interrupt.
+    fireEvent(document, new Event("selectionchange"));
+
+    // Scrolling interrupted the drag: that selection is the same reading we
+    // already declined, so the cancelled gesture must not pop the menu over a
+    // list the user is scrolling.
+    expect(screen.queryByRole("group", { name: /selection actions/i })).toBeNull();
+  });
+
+  it("still opens for a new selection made after a cancelled drag", () => {
+    render(<Harness onQuote={() => true} />);
+    const alpha = screen.getByText("alpha beta");
+    selectText(alpha);
+    fireEvent(document, new Event("selectionchange"));
+    fireEvent.pointerDown(alpha);
+    fireEvent.pointerCancel(document);
+
+    // Suppressing the interrupted reading must not be sticky: a selection the
+    // user makes afterwards is a new request for the menu.
+    const gamma = screen.getByText("gamma");
+    selectText(gamma);
+    fireEvent(document, new Event("selectionchange"));
+
+    expect(screen.getByRole("group", { name: /selection actions/i })).toBeTruthy();
+  });
+
   it("drops a selection read that was already queued when it closed", () => {
     const queued: FrameRequestCallback[] = [];
     const originalCancel = window.cancelAnimationFrame;
@@ -340,6 +375,77 @@ describe("MessageSelectionMenu", () => {
 
     act(() => {
       vi.advanceTimersByTime(1000);
+    });
+
+    expect(screen.getByRole("group", { name: /selection actions/i })).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe("");
+  });
+
+  it("keeps the new selection's menu while the previous copy is still pending", async () => {
+    // Only timers: the frame callback must stay synchronous so the menu opens.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let resolveClipboard!: (value: boolean) => void;
+    vi.mocked(writeTextToClipboard).mockImplementation(
+      () =>
+        new Promise<boolean>((resolve) => {
+          resolveClipboard = resolve;
+        }),
+    );
+    render(<Harness onQuote={() => {}} repeated />);
+    const [first, second] = screen.getAllByText("alpha beta");
+
+    selectText(first);
+    fireEvent.pointerUp(document);
+    fireEvent.click(screen.getByRole("button", { name: /^copy$/i }));
+
+    // The clipboard promise has not resolved yet, so the first menu is busy.
+    expect(screen.getByRole("button", { name: /^copy$/i })).toBeDisabled();
+
+    // Swap to the other selection before the pending copy returns: the new menu
+    // replaces the old one.
+    anchor.top = 400;
+    selectText(second);
+    fireEvent.pointerUp(document);
+
+    await act(async () => {
+      resolveClipboard(true);
+    });
+
+    // The stale continuation must not announce Copied on the menu the user is on.
+    expect(screen.getByRole("group", { name: /selection actions/i })).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe("");
+
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+
+    // Nor may a leftover timer from the old copy close the new menu.
+    expect(screen.getByRole("group", { name: /selection actions/i })).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe("");
+  });
+
+  it("does not announce a failed copy on the new selection while the previous copy is pending", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let resolveClipboard!: (value: boolean) => void;
+    vi.mocked(writeTextToClipboard).mockImplementation(
+      () =>
+        new Promise<boolean>((resolve) => {
+          resolveClipboard = resolve;
+        }),
+    );
+    render(<Harness onQuote={() => {}} repeated />);
+    const [first, second] = screen.getAllByText("alpha beta");
+
+    selectText(first);
+    fireEvent.pointerUp(document);
+    fireEvent.click(screen.getByRole("button", { name: /^copy$/i }));
+
+    anchor.top = 400;
+    selectText(second);
+    fireEvent.pointerUp(document);
+
+    await act(async () => {
+      resolveClipboard(false);
     });
 
     expect(screen.getByRole("group", { name: /selection actions/i })).toBeTruthy();

@@ -207,9 +207,26 @@ export function useMessageSelectionMenu(
       }
       scheduleRead();
     };
+    const onPointerCancel = () => {
+      // A touch drag taken over by scrolling (or another gesture) ends with
+      // pointercancel and no pointerup: release the press flags the same way a
+      // release would, otherwise pointerRef stays true and every later
+      // selectionchange is dropped. Do not read here — the interrupt changed
+      // no selection, so scrolling must not pop the menu.
+      dismissRef.current = false;
+      pointerRef.current = false;
+      // The half-finished selection the drag left behind is not a request for
+      // the menu either; closing records it so the selectionchange the browser
+      // emits after the interrupt reads as the same reading, not a new one.
+      close();
+    };
     const onSelectionChange = () => {
-      // A live change means a new selection, so reading is allowed again even
-      // if the menu was closed while the old one was still on screen.
+      // A live change usually means a new selection, so reading is allowed
+      // again even if the menu was closed while the old one was on screen.
+      // The exception is the selection we already declined to show a menu for:
+      // a drag the browser cut short to scroll leaves it on screen, and popping
+      // the menu over a scrolling list is worse than staying quiet.
+      if (suppressReadRef.current && sameAsClosedSelection()) return;
       suppressReadRef.current = false;
       closedRangeRef.current = null;
       // Mid-drag selection changes are noise; pointerup decides.
@@ -227,6 +244,7 @@ export function useMessageSelectionMenu(
 
     document.addEventListener("pointerdown", onPointerDown, true);
     document.addEventListener("pointerup", onPointerUp, true);
+    document.addEventListener("pointercancel", onPointerCancel, true);
     document.addEventListener("selectionchange", onSelectionChange);
     document.addEventListener("keydown", onKeyDown);
     document.addEventListener("compositionend", onSelectionChange);
@@ -235,6 +253,7 @@ export function useMessageSelectionMenu(
     return () => {
       document.removeEventListener("pointerdown", onPointerDown, true);
       document.removeEventListener("pointerup", onPointerUp, true);
+      document.removeEventListener("pointercancel", onPointerCancel, true);
       document.removeEventListener("selectionchange", onSelectionChange);
       document.removeEventListener("keydown", onKeyDown);
       document.removeEventListener("compositionend", onSelectionChange);

@@ -40,6 +40,11 @@ export function MessageSelectionMenu({ menu, menuRef, onQuote, onDismiss, t }: M
   // are a new selection, and the previous confirmation (with its timer) must not
   // follow it over and close the menu the user is now looking at.
   const selectionKey = menu?.key ?? null;
+  // Latest identity for async continuations: the closure captured at click time
+  // holds the first-frame key, so an await-resumed copy must read this ref rather
+  // than the stale closure value.
+  const selectionKeyRef = useRef(selectionKey);
+  selectionKeyRef.current = selectionKey;
 
   // Feedback belongs to one selection; a new one starts clean, and unmounting
   // must not leave a timer running.
@@ -55,10 +60,20 @@ export function MessageSelectionMenu({ menu, menuRef, onQuote, onDismiss, t }: M
 
   const copy = async () => {
     if (copyState === "busy" || !selectionText) return;
+    const capturedKey = selectionKeyRef.current;
+    const capturedText = selectionText;
     setCopyState("busy");
-    if (!(await writeTextToClipboard(selectionText))) {
+    const copied = await writeTextToClipboard(capturedText);
+    // The selection changed while the clipboard call was pending: this continuation
+    // belongs to a menu that no longer exists, so leave the new one untouched.
+    if (selectionKeyRef.current !== capturedKey) return;
+    if (!copied) {
       setCopyState("failed");
       return;
+    }
+    if (timerRef.current != null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
     }
     setCopyState("copied");
     timerRef.current = window.setTimeout(() => {

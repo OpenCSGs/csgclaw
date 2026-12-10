@@ -407,6 +407,111 @@ describe("useConversationController", () => {
     expect(editor.textContent).toBe("my take, edited");
   });
 
+  it("keeps quotes added during a pending request when the draft is untouched", async () => {
+    apiMocks.sendMessageRequest.mockClear();
+    let finish: (message: unknown) => void = () => {};
+    apiMocks.sendMessageRequest.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const { result } = renderConversationController({ data: dataWithMessages([]) });
+    const editor = document.createElement("div");
+    editor.textContent = "my take";
+    act(() => {
+      result.current.conversationViewProps.editorRef.current = editor;
+      result.current.conversationViewProps.onSyncComposer();
+      result.current.conversationViewProps.onAddQuote!({ text: "hello", messageID: "m-src" });
+    });
+    const oldChip = result.current.conversationViewProps.quoteChips[0];
+
+    let sending: Promise<void> = Promise.resolve();
+    await act(async () => {
+      sending = result.current.conversationViewProps.onSendMessage();
+      await Promise.resolve();
+    });
+    // A new quote arrives while the request is in flight; the body is untouched.
+    act(() => {
+      result.current.conversationViewProps.onAddQuote!({ text: "world", messageID: "m-src-2" });
+    });
+    const newChip = result.current.conversationViewProps.quoteChips[0];
+
+    await act(async () => {
+      finish(successfulMessage("with quote"));
+      await sending;
+    });
+
+    const chips = result.current.conversationViewProps.quoteChips;
+    expect(chips).toHaveLength(1);
+    expect(chips.find((chip) => chip.id === oldChip.id)).toBeUndefined();
+    expect(chips.find((chip) => chip.id === newChip.id)?.text).toBe("world");
+  });
+
+  it("keeps pending quotes and the edited draft when the body changes while sending", async () => {
+    apiMocks.sendMessageRequest.mockClear();
+    let finish: (message: unknown) => void = () => {};
+    apiMocks.sendMessageRequest.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const { result } = renderConversationController({ data: dataWithMessages([]) });
+    const editor = document.createElement("div");
+    editor.textContent = "my take";
+    act(() => {
+      result.current.conversationViewProps.editorRef.current = editor;
+      result.current.conversationViewProps.onSyncComposer();
+      result.current.conversationViewProps.onAddQuote!({ text: "hello", messageID: "m-src" });
+    });
+    const oldChip = result.current.conversationViewProps.quoteChips[0];
+
+    let sending: Promise<void> = Promise.resolve();
+    await act(async () => {
+      sending = result.current.conversationViewProps.onSendMessage();
+      await Promise.resolve();
+    });
+    // The user edits the body and adds another quote while the request is pending.
+    editor.textContent = "my take, edited";
+    act(() => {
+      result.current.conversationViewProps.onSyncComposer();
+      result.current.conversationViewProps.onAddQuote!({ text: "world", messageID: "m-src-2" });
+    });
+    const newChip = result.current.conversationViewProps.quoteChips[0];
+
+    await act(async () => {
+      finish(successfulMessage("with quote"));
+      await sending;
+    });
+
+    const chips = result.current.conversationViewProps.quoteChips;
+    expect(chips).toHaveLength(1);
+    expect(chips.find((chip) => chip.id === oldChip.id)).toBeUndefined();
+    expect(chips.find((chip) => chip.id === newChip.id)?.text).toBe("world");
+    expect(editor.textContent).toBe("my take, edited");
+  });
+
+  it("keeps every quote when the send fails", async () => {
+    apiMocks.sendMessageRequest.mockClear();
+    apiMocks.sendMessageRequest.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    const { result } = renderConversationController({ data: dataWithMessages([]) });
+    const editor = document.createElement("div");
+    editor.textContent = "my take";
+    act(() => {
+      result.current.conversationViewProps.editorRef.current = editor;
+      result.current.conversationViewProps.onSyncComposer();
+      result.current.conversationViewProps.onAddQuote!({ text: "hello", messageID: "m-src" });
+    });
+    const chip = result.current.conversationViewProps.quoteChips[0];
+
+    await act(async () => result.current.conversationViewProps.onSendMessage());
+
+    // Nothing left the composer, so the quote is still the user's to retry with.
+    expect(result.current.conversationViewProps.quoteChips.map((current) => current.id)).toEqual([chip.id]);
+    expect(editor.textContent).toBe("my take");
+  });
+
   it("says why the eleventh quote is refused instead of dropping it", async () => {
     const { result } = renderConversationController({ data: dataWithMessages([]) });
     // Let the bootstrap effects settle first: a late clear of composerError
@@ -420,9 +525,7 @@ describe("useConversationController", () => {
     expect(result.current.conversationViewProps.quoteChips).toHaveLength(10);
     expect(result.current.conversationViewProps.composerError).toBe("");
 
-    act(() =>
-      result.current.conversationViewProps.onAddQuote!({ text: "one too many", messageID: "m-extra" }),
-    );
+    act(() => result.current.conversationViewProps.onAddQuote!({ text: "one too many", messageID: "m-extra" }));
 
     // Over the cap the click has to explain itself: an unchanged list alone
     // reads as a dead button.
