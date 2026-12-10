@@ -153,6 +153,118 @@ func TestWorkerHistoryPageRespectsSerializedSize(t *testing.T) {
 	}
 }
 
+func TestWorkerHistoryContinuesPastOversizedReceipt(t *testing.T) {
+	exec := executor{state: t.TempDir()}
+	req := frame{Agent: "agent_1", Session: "session_1"}
+	dir := filepath.Join(exec.state, "worker-history", req.Session)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	files := make([]string, 2500)
+	for i := range files {
+		files[i] = fmt.Sprintf("%090d%04d", 0, i)
+	}
+	for _, item := range []historyItem{
+		{Run: "run_1", Status: "completed", Input: "earlier"},
+		{Run: "run_2", Status: "completed", InputFiles: files},
+	} {
+		data, err := json.Marshal(item)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := writeHistory(dir, item.Run, data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var page struct {
+		Data       []historyItem `json:"data"`
+		NextBefore string        `json:"next_before"`
+	}
+	body := exec.readHistory(t.Context(), req)
+	if err := json.Unmarshal(body, &page); err != nil || len(page.Data) != 1 ||
+		page.Data[0].Run != "run_2" || !page.Data[0].Omitted || page.NextBefore != "run_2" {
+		t.Fatalf("oversized receipt page = %s, %v", body, err)
+	}
+	req.Before = page.NextBefore
+	page.Data = nil
+	body = exec.readHistory(t.Context(), req)
+	if err := json.Unmarshal(body, &page); err != nil || len(page.Data) != 1 ||
+		page.Data[0].Input != "earlier" || page.NextBefore != "" {
+		t.Fatalf("earlier history page = %s, %v", body, err)
+	}
+}
+
+func TestWorkerHistoryDoesNotDelayCancellation(t *testing.T) {
+	ctx, stop := context.WithTimeout(t.Context(), 4*time.Second)
+	defer stop()
+	turnCtx, cancelTurn := context.WithCancel(ctx)
+	defer cancelTurn()
+	reading, release := make(chan struct{}), make(chan struct{})
+	exec := executor{
+		state: t.TempDir(), assigned: "agent_1",
+		active: &runningTurn{request: frame{Run: "run_1"}, ctx: turnCtx, cancel: cancelTurn},
+		history: func(ctx context.Context, _, _, native string) (contract.NativeHistory, error) {
+			close(reading)
+			select {
+			case <-release:
+				return contract.NativeHistory{Session: native}, nil
+			case <-ctx.Done():
+				return contract.NativeHistory{}, ctx.Err()
+			}
+		},
+	}
+	dir := filepath.Join(exec.state, "worker-history", "session_1")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeHistory(dir, "run_1", []byte(`{"response_id":"run_1","status":"completed","native_session":"thread_1"}`)); err != nil {
+		t.Fatal(err)
+	}
+	peers := make(chan *websocket.Conn, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upgrade := websocket.Upgrader{}
+		peer, err := upgrade.Upgrade(w, r, nil)
+		if err == nil {
+			peers <- peer
+		}
+	}))
+	t.Cleanup(server.Close)
+	conn, _, err := websocket.DefaultDialer.DialContext(ctx, "ws"+strings.TrimPrefix(server.URL, "http"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer := <-peers
+	defer peer.Close()
+	go exec.connect(ctx, conn, 5*time.Second)
+	if err := peer.WriteJSON(frame{Type: "history.read", Agent: "agent_1", Session: "session_1", Request: "history_1"}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-reading:
+	case <-ctx.Done():
+		t.Fatal("history operation did not start")
+	}
+	if err := peer.WriteJSON(frame{Type: "run.cancel", Agent: "agent_1", Run: "run_1"}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-turnCtx.Done():
+		if ctx.Err() != nil {
+			t.Fatal("run cancellation waited for the history read")
+		}
+	case <-ctx.Done():
+		t.Fatal("run cancellation waited for the history read")
+	}
+	close(release)
+	if err := peer.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	var reply frame
+	if err := peer.ReadJSON(&reply); err != nil || reply.Type != "history.result" || reply.Request != "history_1" {
+		t.Fatalf("history reply = %#v, %v", reply, err)
+	}
+}
+
 type workerTestEngine struct {
 	contract.Interface
 	agents       contract.AgentInterface

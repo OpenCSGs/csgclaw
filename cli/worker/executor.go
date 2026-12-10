@@ -82,6 +82,7 @@ type historyItem struct {
 	Output        string                `json:"output,omitempty"`
 	Files         []attachment          `json:"files,omitempty"`
 	Status        string                `json:"status"`
+	Omitted       bool                  `json:"omitted,omitempty"`
 }
 
 type runReceipt struct {
@@ -243,6 +244,9 @@ func (s *executor) connect(ctx context.Context, conn *websocket.Conn, readTimeou
 	})
 	incoming := make(chan frame, 32)
 	receiveErr := make(chan error, 1)
+	const maxHistoryReads = 2
+	historyReplies := make(chan frame, maxHistoryReads)
+	historyInFlight := 0
 	go func() {
 		defer stop()
 		for {
@@ -277,6 +281,11 @@ func (s *executor) connect(ctx context.Context, conn *websocket.Conn, readTimeou
 			return ctx.Err()
 		case err := <-receiveErr:
 			return err
+		case reply := <-historyReplies:
+			historyInFlight--
+			if err := send(reply); err != nil {
+				return err
+			}
 		case <-ticker.C:
 			if resumed {
 				if err := s.sendPending(send); err != nil {
@@ -327,10 +336,24 @@ func (s *executor) connect(ctx context.Context, conn *websocket.Conn, readTimeou
 				if !safeID.MatchString(f.Session) || s.assigned == "" {
 					return errors.New("invalid history operation")
 				}
-				body := s.readHistory(linkCtx, f)
-				if err := send(frame{Type: "history.result", Agent: s.assigned, Request: f.Request, Body: body}); err != nil {
-					return err
+				reply := frame{Type: "history.result", Agent: s.assigned, Request: f.Request}
+				if historyInFlight == maxHistoryReads {
+					reply.Body = json.RawMessage(`{"error":{"code":"history_busy"}}`)
+					if err := send(reply); err != nil {
+						return err
+					}
+					continue
 				}
+				historyInFlight++
+				go func(request, reply frame) {
+					ctx, cancel := context.WithTimeout(linkCtx, 5*time.Second)
+					defer cancel()
+					reply.Body = s.readHistory(ctx, request)
+					select {
+					case historyReplies <- reply:
+					case <-linkCtx.Done():
+					}
+				}(f, reply)
 			default:
 				return errors.New("unknown Worker operation")
 			}
@@ -559,6 +582,9 @@ func (s *executor) readHistory(ctx context.Context, req frame) json.RawMessage {
 		return json.RawMessage(`{"error":{"code":"private_state_unavailable"}}`)
 	}
 	for _, f := range files {
+		if ctx.Err() != nil {
+			return json.RawMessage(`{"error":{"code":"native_history_unavailable"}}`)
+		}
 		if !strings.HasSuffix(f.Name(), ".json") || f.Type() != 0 {
 			continue
 		}
@@ -606,6 +632,9 @@ func (s *executor) readHistory(ctx context.Context, req frame) json.RawMessage {
 	}
 	snapshots := make(map[string]contract.NativeHistory)
 	for i := range page {
+		if ctx.Err() != nil {
+			return json.RawMessage(`{"error":{"code":"native_history_unavailable"}}`)
+		}
 		item := &page[i]
 		if item.Source == "" {
 			item.Source = "legacy_projection"
@@ -646,7 +675,10 @@ func (s *executor) readHistory(ctx context.Context, req frame) json.RawMessage {
 			return b
 		}
 		if len(page) == 1 {
-			return json.RawMessage(`{"error":{"code":"history_page_too_large"}}`)
+			item := page[0]
+			omission := historyItem{Run: item.Run, Created: item.Created, Status: item.Status, Source: item.Source, Omitted: true}
+			b, _ := json.Marshal(map[string]any{"data": []historyItem{omission}, "next_before": next})
+			return b
 		}
 		// Keep the most recent items. The cursor points at the first item
 		// returned so the next request starts with the items trimmed here.
