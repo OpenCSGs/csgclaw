@@ -612,9 +612,7 @@ function StartTaskForm({
     return false;
   }
 
-  function clearDraft() {
-    forgetDraftCopy(draftKey);
-    updateStartDraft(draftKey, () => ({ content: emptyStartDraft, attachments: [] }));
+  function resetDraftUI() {
     setRemoved(null);
     setAttachmentWarning("");
     setUploadFailed(false);
@@ -622,6 +620,12 @@ function StartTaskForm({
     setError("");
     promptMentions.reset();
     resetFilePanel(cloudTarget, true);
+  }
+
+  function clearDraft() {
+    forgetDraftCopy(draftKey);
+    updateStartDraft(draftKey, () => ({ content: emptyStartDraft, attachments: [] }));
+    resetDraftUI();
   }
 
   function addAttachments(files: File[]) {
@@ -771,7 +775,11 @@ function StartTaskForm({
         const message = upload.current
           ? await sendMessageRequest(payload, { signal: upload.current.signal, onUploadProgress: setUploadProgress })
           : await sendMessageRequest(payload);
-        if (releaseSentDraft(draftKey, submittedDraft)) clearDraft();
+        releaseSentDraft(draftKey, submittedDraft);
+        // The send owns the persistent removal; this is only the local UI reset.
+        // A second unconditional clear here would delete a draft another tab
+        // saved between releaseSentDraft's compare and this line.
+        resetDraftUI();
         entry.onMessage(room.id, message);
       }
       entry.open(room);

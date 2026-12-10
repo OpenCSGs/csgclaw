@@ -391,6 +391,31 @@ describe("copied drafts", () => {
     expect(getComposerDraft(source).content).toEqual({ text: "copy me" });
   });
 
+  it("keeps a draft another tab saved between the match and removal", () => {
+    saveComposerDraft(target, { text: "copy me" }, []);
+    flushComposerDraft(target);
+    const sent = getComposerDraft(target);
+    const savedInAnotherTab = JSON.stringify({ text: "newer draft" });
+    const readStored = Storage.prototype.getItem;
+    let targetReads = 0;
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(function (this: Storage, key: string) {
+      if (key === target) {
+        targetReads += 1;
+        // The first read is the match; the second lands after another tab saved.
+        if (targetReads === 2) {
+          localStorage.setItem(target, savedInAnotherTab);
+          return savedInAnotherTab;
+        }
+      }
+      return readStored.call(this, key);
+    });
+
+    expect(releaseSentDraft(target, sent)).toBe(false);
+
+    expect(localStorage.getItem(target)).toBe(savedInAnotherTab);
+    expect(getComposerDraft(target).content).toEqual({ text: "newer draft" });
+  });
+
   it("keeps the draft this tab edited while sending", () => {
     saveComposerDraft(target, { text: "copy me" }, []);
     const sent = getComposerDraft(target);

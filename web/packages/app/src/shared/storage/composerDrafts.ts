@@ -215,8 +215,10 @@ function matchingStoredDraft(key: string, expected: string): string | null | und
 }
 
 // Removes `key` only while storage still holds `storedValue`; a write from
-// another tab that landed in between is adopted instead of deleted.
-function removeMatchedDraft(key: string, storedValue: string | null) {
+// another tab that landed in between is adopted instead of deleted. Returns
+// whether this call removed the stored draft, so callers can keep their UI
+// reset separate from what actually happened in storage.
+function removeMatchedDraft(key: string, storedValue: string | null): boolean {
   const draft = getCachedDraft(key);
   const item = pending.get(key);
   if (item) {
@@ -224,6 +226,7 @@ function removeMatchedDraft(key: string, storedValue: string | null) {
     pending.delete(key);
     if (!pending.size) window.removeEventListener("pagehide", flushAll);
   }
+  let removed = false;
   const currentValue = readStoredValue(key);
   if (currentValue !== undefined && currentValue !== storedValue) {
     draft.storedValue = currentValue;
@@ -233,33 +236,45 @@ function removeMatchedDraft(key: string, storedValue: string | null) {
       window.localStorage.removeItem(key);
     } catch {
       // Keep the cached copy when storage refuses the removal.
-      return;
+      return false;
     }
     draft.storedValue = null;
     draft.snapshot = emptyDraft;
+    removed = true;
   }
   evictUnusedDraft(key);
   listeners.get(key)?.forEach((listener) => listener());
+  return removed;
 }
 
 // A successful send drops the copy drafts it came from when the user has not
 // edited them since. Copies that drifted are kept as drafts of their own.
-export function releaseCopiedDrafts(key: string, sentValue = draftValue(getComposerDraft(key))) {
+export function releaseCopiedDrafts(key: string, sentValue = draftValue(getComposerDraft(key))): boolean {
   const queue = readDraftCopies(key).filter((copy) => copy.sourceValue === sentValue);
   writeDraftCopies(key, []);
   const seen = new Set([key]);
+  let removedAll = true;
   while (queue.length) {
     const { peer, peerValue } = queue.shift()!;
     if (seen.has(peer)) continue;
     seen.add(peer);
     // Check before touching the edge table, so a draft we keep keeps its links.
     const storedValue = matchingStoredDraft(peer, peerValue);
-    if (storedValue === undefined) continue;
+    if (storedValue === undefined) {
+      removedAll = false;
+      continue;
+    }
     const peerCopies = readDraftCopies(peer);
+    const removed = removeMatchedDraft(peer, storedValue);
+    if (!removed) {
+      // Another tab replaced the peer after the match; keep its links too.
+      removedAll = false;
+      continue;
+    }
     writeDraftCopies(peer, []);
-    removeMatchedDraft(peer, storedValue);
     queue.push(...peerCopies.filter((copy) => copy.sourceValue === peerValue));
   }
+  return removedAll;
 }
 
 // Drops `key` only while it still holds the draft handed in. `false` means this
@@ -267,18 +282,18 @@ export function releaseCopiedDrafts(key: string, sentValue = draftValue(getCompo
 export function clearComposerDraftIfMatches(key: string, draft: ComposerDraftSnapshot): boolean {
   const storedValue = matchingStoredDraft(key, draftValue(draft));
   if (storedValue === undefined) return false;
-  removeMatchedDraft(key, storedValue);
-  return true;
+  return removeMatchedDraft(key, storedValue);
 }
 
 // A send clears the draft it came from and the untouched copies it left in
-// other workspaces. Returns false when the draft changed while sending.
+// other workspaces. Returns whether the sent draft was actually removed; the
+// caller must reset its UI separately, because storage may have moved on.
 export function releaseSentDraft(key: string, sent: ComposerDraftSnapshot): boolean {
   const sentValue = draftValue(sent);
   const storedValue = matchingStoredDraft(key, sentValue);
   if (storedValue === undefined) return false;
+  if (!removeMatchedDraft(key, storedValue)) return false;
   releaseCopiedDrafts(key, sentValue);
-  removeMatchedDraft(key, storedValue);
   return true;
 }
 
