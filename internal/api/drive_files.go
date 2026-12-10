@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -8,13 +9,41 @@ import (
 	"runtime"
 
 	"csgclaw/internal/driveworkspace"
-	"csgclaw/internal/taskconfig"
 	"csgclaw/internal/utils/filebrowse"
 )
 
 type driveFileRequest struct {
-	Resource string `json:"resource"`
-	Path     string `json:"path"`
+	RequireMount bool   `json:"require_mount,omitempty"`
+	Resource     string `json:"resource"`
+	Path         string `json:"path"`
+}
+
+type driveFileOperations interface {
+	List(context.Context, string) ([]driveworkspace.FileEntry, error)
+	ChildFolderCounts(context.Context, string) (map[string]int, error)
+	Mkdir(context.Context, string) error
+	Delete(context.Context, string, bool) error
+	Upload(context.Context, string, string) error
+}
+
+func (h *Handler) openDriveFiles(ctx context.Context, resource string, requireMount bool) (driveFileOperations, error) {
+	if h.workspace != nil {
+		root, err := h.workspace.DriveFilesRoot(ctx, resource, requireMount)
+		if err != nil {
+			return nil, err
+		}
+		if root != nil {
+			return driveworkspace.MountedFiles{Root: root}, nil
+		}
+	}
+	if requireMount {
+		return nil, driveworkspace.ErrMountUnavailable
+	}
+	files, err := driveworkspace.OpenFiles(ctx, resource)
+	if err != nil {
+		return nil, err
+	}
+	return files, nil
 }
 
 func driveFileError(w http.ResponseWriter, err error) {
@@ -34,12 +63,12 @@ func driveFileError(w http.ResponseWriter, err error) {
 	writeCodedAPIError(w, status, err.Error(), err.Error())
 }
 
-func (h *Handler) driveFileRequest(w http.ResponseWriter, r *http.Request) (*driveworkspace.Files, driveFileRequest) {
+func (h *Handler) driveFileRequest(w http.ResponseWriter, r *http.Request) (driveFileOperations, driveFileRequest) {
 	var req driveFileRequest
 	if !h.readDriveRequestWithLimit(w, r, &req, 1<<20) {
 		return nil, req
 	}
-	files, err := driveworkspace.OpenFiles(r.Context(), req.Resource)
+	files, err := h.openDriveFiles(r.Context(), req.Resource, req.RequireMount)
 	if err != nil {
 		driveFileError(w, err)
 	}
@@ -97,7 +126,7 @@ func (h *Handler) handleDriveFileDelete(w http.ResponseWriter, r *http.Request) 
 		writeCodedAPIError(w, http.StatusBadRequest, "invalid_request", "Drive resource is required")
 		return
 	}
-	files, err := driveworkspace.OpenFiles(r.Context(), req.Resource)
+	files, err := h.openDriveFiles(r.Context(), req.Resource, false)
 	if err == nil {
 		err = files.Delete(r.Context(), req.Path, req.Directory)
 	}
@@ -112,7 +141,7 @@ func (h *Handler) handleDriveFileUpload(w http.ResponseWriter, r *http.Request) 
 	if !h.authorizeDrive(w, r) {
 		return
 	}
-	files, err := driveworkspace.OpenFiles(r.Context(), r.URL.Query().Get("resource"))
+	files, err := h.openDriveFiles(r.Context(), r.URL.Query().Get("resource"), false)
 	if err != nil {
 		driveFileError(w, err)
 		return
@@ -160,20 +189,16 @@ func (h *Handler) handleDriveFileOpen(w http.ResponseWriter, r *http.Request) {
 		writeCodedAPIError(w, http.StatusServiceUnavailable, "workspace_file_unavailable", "Workspace is unavailable")
 		return
 	}
-	if req.Resource == "" {
-		personal, err := driveworkspace.PersonalTaskDrive()
-		if err != nil {
-			driveFileError(w, err)
-			return
-		}
-		req.Resource = personal.ID
-	}
-	root, err := h.workspace.TaskDriveRoot(r.Context(), taskconfig.Config{DriveID: req.Resource})
+	root, err := h.workspace.DriveFilesRoot(r.Context(), req.Resource, false)
 	if err != nil {
 		driveFileError(w, err)
 		return
 	}
-	entry, err := filebrowse.OpenRelativeEntry(root, req.Path)
+	if root == nil {
+		driveFileError(w, driveworkspace.ErrMountUnavailable)
+		return
+	}
+	entry, err := filebrowse.OpenRelativeRootEntry(root, req.Path)
 	if err != nil {
 		writeCodedAPIError(w, http.StatusBadRequest, "workspace_file_unavailable", "Drive entry is unavailable")
 		return

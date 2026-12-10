@@ -1884,6 +1884,10 @@ func writeAgentOperationErrorWithBillingURL(w http.ResponseWriter, err error, de
 		writeCodedAPIError(w, http.StatusBadRequest, "drive_mount_parent_unavailable", err.Error())
 		return
 	}
+	if errors.Is(err, driveworkspace.ErrMountUnavailable) {
+		writeCodedAPIError(w, http.StatusServiceUnavailable, driveworkspace.ErrMountUnavailable.Error(), err.Error())
+		return
+	}
 	if errors.Is(err, im.ErrAgentIdentityDeleted) {
 		writeCodedAPIError(w, http.StatusConflict, "agent_identity_deleted", err.Error())
 		return

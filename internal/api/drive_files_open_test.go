@@ -12,17 +12,16 @@ import (
 	"testing"
 
 	"csgclaw/internal/auth"
-	"csgclaw/internal/taskconfig"
 )
 
 type openDriveWorkspace struct {
 	AgentWorkspace
-	root string
+	root *os.Root
 }
 
-func (ws openDriveWorkspace) TaskDriveRoot(_ context.Context, cfg taskconfig.Config) (string, error) {
-	if cfg.DriveID != "saved-resource" {
-		return "", os.ErrPermission
+func (ws openDriveWorkspace) DriveFilesRoot(_ context.Context, resource string, requireMount bool) (*os.Root, error) {
+	if resource != "saved-resource" || requireMount {
+		return nil, os.ErrPermission
 	}
 	return ws.root, nil
 }
@@ -39,6 +38,11 @@ func TestDriveFileOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := t.TempDir()
+	bounded, err := os.OpenRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bounded.Close()
 	if err := os.Mkdir(filepath.Join(root, "folder"), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +63,7 @@ func TestDriveFileOpen(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			called := false
-			h := &Handler{workspace: openDriveWorkspace{root: root}, workspaceOpener: func(_ context.Context, path, target string, dir bool) error {
+			h := &Handler{workspace: openDriveWorkspace{root: bounded}, workspaceOpener: func(_ context.Context, path, target string, dir bool) error {
 				called = true
 				if path != filepath.Join(root, tc.path) || target != "system" || dir != tc.dir {
 					t.Errorf("unexpected open %q %q %t", path, target, dir)

@@ -61,6 +61,12 @@ func TestWorkspaceMountReadWrite(t *testing.T) {
 			t.Error(err)
 		}
 	}()
+	m.StartPage(t.Context())
+	root, err := m.FilesRoot(t.Context(), drive.ID, false)
+	if err != nil || root == nil {
+		t.Fatalf("startup page root: %v, %v", root, err)
+	}
+	files := MountedFiles{Root: root}
 	point := filepath.Join(drive.Point, "project")
 	for range 2 {
 		if err = m.Ensure(t.Context(), drive.ID); err != nil {
@@ -76,6 +82,30 @@ func TestWorkspaceMountReadWrite(t *testing.T) {
 			t.Fatalf("expected modification time from listing, got %v and %d HEAD requests", info.ModTime(), existingFileHeads.Load())
 		}
 	}
+	// Exercise a page deletion followed immediately by mkdir through the agent's mount.
+	if err := files.Mkdir(t.Context(), "project/recreate"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(point, "recreate")); err != nil {
+		t.Fatal(err)
+	}
+	if err := files.Delete(t.Context(), "project/recreate", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(point, "recreate"), 0700); err != nil {
+		t.Fatalf("recreate after page deletion: %v", err)
+	}
+	src := filepath.Join(t.TempDir(), "source")
+	if err := os.WriteFile(src, []byte("from page"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := files.Upload(t.Context(), "project/recreate/upload.txt", src); err != nil {
+		t.Fatal(err)
+	}
+	if err := files.Upload(t.Context(), "project/recreate/upload.txt", src); !errors.Is(err, ErrFileExists) {
+		t.Fatalf("duplicate upload: %v", err)
+	}
+	waitTestFile(t, filepath.Join(point, "recreate", "upload.txt"), "from page")
 	session, err := currentSession()
 	if err != nil {
 		t.Fatal(err)

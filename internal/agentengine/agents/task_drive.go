@@ -77,7 +77,7 @@ func (s *WorkspaceService) OpenTaskDirectory(ctx context.Context, dir TaskDirect
 		return dir.Path, nil
 	}
 	if err := s.driveMounts.Ensure(ctx, dir.drive.ID); err != nil {
-		return "", err
+		return "", errors.Join(driveworkspace.ErrMountUnavailable, err)
 	}
 	return mountedTaskDirectory(dir.drive.Point, dir.Path)
 }

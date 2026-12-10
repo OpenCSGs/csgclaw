@@ -71,7 +71,7 @@ func TestChangeAccountPreservesLoginWhenWritesCannotDrain(t *testing.T) {
 }
 
 func TestMountOptions(t *testing.T) {
-	for _, test := range []struct{ os, method, dir string }{{"darwin", "nfsmount", "1s"}, {"linux", "mount2", "250ms"}, {"windows", "cmount", "250ms"}} {
+	for _, test := range []struct{ os, method, dir string }{{"darwin", "nfsmount", "2s"}, {"linux", "mount2", "250ms"}, {"windows", "cmount", "250ms"}} {
 		method, _, vfs, err := mountOptions(test.os)
 		if err != nil || method != test.method || vfs["DirCacheTime"] != test.dir || vfs["CacheMode"] != "writes" || vfs["WriteBack"] != "2s" {
 			t.Fatal(test.os, method, vfs, err)

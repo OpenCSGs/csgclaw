@@ -9,6 +9,7 @@ import (
 	"csgclaw/internal/taskconfig"
 	hub "csgclaw/internal/template"
 	"io"
+	"os"
 )
 
 // AgentServices supplies read-model, workspace, configuration and Runtime
@@ -27,6 +28,7 @@ type AgentRecords interface {
 	AuthorizesConnectorCapability(string, string) bool
 }
 type AgentWorkspace interface {
+	DriveFilesRoot(context.Context, string, bool) (*os.Root, error)
 	ChangeAccount(context.Context, auth.Account, func() error) error
 	SkillStatus(context.Context, string, string) (agent.WorkerSkillStatus, error)
 	AgentLayout(string) (agentruntime.Layout, error)

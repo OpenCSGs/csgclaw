@@ -46,8 +46,13 @@ func (h *Handler) handlePersonalDrive(w http.ResponseWriter, r *http.Request) {
 		writeAgentOperationError(w, err, http.StatusBadRequest)
 		return
 	}
+	canOpen := h.canOpenDriveLocally(r) && h.workspace != nil
+	if canOpen {
+		root, err := h.workspace.DriveFilesRoot(r.Context(), drive.ID, false)
+		canOpen = err == nil && root != nil
+	}
 	writeJSON(w, http.StatusOK, struct {
 		driveworkspace.PersonalDrive
 		CanOpenLocally bool `json:"can_open_locally"`
-	}{drive, h.canOpenDriveLocally(r)})
+	}{drive, canOpen})
 }

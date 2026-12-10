@@ -1617,6 +1617,26 @@ describe("start composer drafts", () => {
   });
 });
 
+it("checks the mount again when reopening the drive picker and allows retry", async () => {
+  setup("/new?agent=u-worker", "test-model", { authenticated: true });
+  const user = userEvent.setup();
+  const openPicker = async () => {
+    await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
+    await user.click(screen.getByRole("option", { name: "driveBrowseDirectories" }));
+  };
+  vi.mocked(listDriveFiles).mockResolvedValue([]);
+  await openPicker();
+  await screen.findByText("driveNoSubfolders");
+  await user.keyboard("{Escape}");
+  vi.mocked(listDriveFiles).mockRejectedValueOnce(new Error("Drive mount failed"));
+  await openPicker();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Drive mount failed");
+  expect(screen.getByRole("button", { name: "driveUseFolder" })).toBeDisabled();
+  await user.click(screen.getByRole("button", { name: "driveRetry" }));
+  await screen.findByText("driveNoSubfolders");
+  expect(screen.getByRole("button", { name: "driveUseFolder" })).toBeEnabled();
+});
+
 it.each(["/new?agent=u-worker", "/new?team=team-1"])(
   "uses the signed-in account’s personal drive in the new conversation at %s",
   async (path) => {
@@ -1642,7 +1662,7 @@ it.each(["/new?agent=u-worker", "/new?team=team-1"])(
     await user.type(await screen.findByRole("textbox", { name: "driveSearchFolders" }), "rep");
     expect(screen.queryByRole("button", { name: "note.txt" })).toBeNull();
     expect(getPersonalDrive).toHaveBeenCalled();
-    expect(listDriveFiles).toHaveBeenCalledWith("personal-alice", "", expect.anything());
+    expect(listDriveFiles).toHaveBeenCalledWith("personal-alice", "", expect.anything(), true);
     expect(screen.getByRole("dialog")).toHaveTextContent("alice");
     expect(screen.getByRole("dialog")).not.toHaveTextContent("drive-1");
     await user.click(await screen.findByRole("button", { name: "Reports" }));

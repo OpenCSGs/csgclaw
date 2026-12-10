@@ -3,11 +3,11 @@ import { post, request } from "./client";
 export type DriveFile = { name: string; path: string; isDir: boolean; size: number; modTime: string; mimeType: string };
 const base = "api/v1/local/drive/files/";
 
-export function listDriveFiles(resource: string, path: string, signal?: AbortSignal) {
-  return post<DriveFile[]>(base + "list", { resource, path }, { signal });
+export function listDriveFiles(resource: string, path: string, signal?: AbortSignal, requireMount = false) {
+  return post<DriveFile[]>(base + "list", { resource, path, require_mount: requireMount }, { signal });
 }
 export function getDriveChildFolderCounts(resource: string, path: string, signal?: AbortSignal) {
-  return post<Record<string, number>>(base + "folder-counts", { resource, path }, { signal });
+  return post<Record<string, number>>(base + "folder-counts", { resource, path, require_mount: true }, { signal });
 }
 export function createDriveDirectory(resource: string, path: string) {
   return post<void>(base + "mkdir", { resource, path });

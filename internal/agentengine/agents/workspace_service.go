@@ -10,6 +10,7 @@ import (
 	skilllocal "csgclaw/internal/skill/local"
 	skill "csgclaw/internal/skill/state"
 	"errors"
+	"os"
 )
 
 func (s *WorkspaceService) SkillSummaries(ctx context.Context, agentID string) ([]contract.SkillSummary, error) {
@@ -84,4 +85,12 @@ func (s *Controller) bindResources() {
 
 func (s *WorkspaceService) ChangeAccount(ctx context.Context, next auth.Account, commit func() error) error {
 	return s.driveMounts.ChangeAccount(ctx, next, commit)
+}
+
+func (s *WorkspaceService) StartDrivePage(ctx context.Context) {
+	s.driveMounts.StartPage(ctx)
+}
+
+func (s *WorkspaceService) DriveFilesRoot(ctx context.Context, resource string, requireMount bool) (*os.Root, error) {
+	return s.driveMounts.FilesRoot(ctx, resource, requireMount)
 }

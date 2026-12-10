@@ -3745,6 +3745,7 @@ export const messages = {
       drive_account_changed: "当前登录账号已更改，请重新连接工作区。",
       drive_access_denied: "Drive 拒绝访问，请确认当前账号有权使用这个工作区。",
       drive_iam_unavailable: "无法连接 Drive IAM，请检查网络或服务地址。",
+      drive_mount_unavailable: "无法挂载云盘工作目录。请检查云盘连接后重试。",
       drive_mount_parent_unavailable: "无法创建或访问挂载点的上级目录。请检查路径和写入权限。",
       drive_winfsp_install_canceled: "已取消安装 WinFsp。需要挂载时可以重试。",
       drive_winfsp_restart_required: "WinFsp 已安装。请重启 Windows 后重新打开云盘。",
@@ -7850,6 +7851,7 @@ export const messages = {
       drive_account_changed: "The signed-in account changed. Reconnect the workspace.",
       drive_access_denied: "Drive denied access. Check that your account can use this workspace.",
       drive_iam_unavailable: "Cannot reach Drive IAM. Check the network and service address.",
+      drive_mount_unavailable: "Could not mount the drive workspace. Check the drive connection and retry.",
       drive_mount_parent_unavailable:
         "Cannot create or access the parent directory of the mount point. Check the path and write permissions.",
       drive_winfsp_install_canceled: "WinFsp setup was canceled. Retry when you are ready to mount the drive.",

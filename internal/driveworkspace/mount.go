@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"os"
 	"os/exec"
@@ -14,6 +15,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"csgclaw/internal/auth"
@@ -75,10 +77,12 @@ func (m *Manager) prepareMountParent(point string) (string, error) {
 type Manager struct {
 	mu     sync.Mutex
 	mounts map[string]*mount
+	page   atomic.Pointer[pageStartup]
 }
 
 type mount struct {
 	PersonalDrive
+	root              *os.Root
 	address, password string
 	done              chan struct{}
 }
@@ -100,10 +104,14 @@ func (m *Manager) Ensure(ctx context.Context, driveID string) error {
 			return err
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
-	defer cancel()
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.ensureLocked(ctx, driveID)
+}
+
+func (m *Manager) ensureLocked(ctx context.Context, driveID string) error {
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
 	// Driver installation may have outlived the login that started the mount.
 	session, err := currentSession()
 	if err != nil {
@@ -120,8 +128,13 @@ func (m *Manager) Ensure(ctx context.Context, driveID string) error {
 	if err != nil {
 		return err
 	}
-	if p := m.mounts[drive.ID]; p != nil && !p.exited() {
+	if p := m.mounts[drive.ID]; p != nil && p.exited() {
+		p.closeRoot()
+	} else if p != nil {
 		if err := p.ready(ctx); !errors.Is(err, errDetached) {
+			if err == nil && p.root == nil {
+				p.root, err = os.OpenRoot(p.Point)
+			}
 			return err
 		}
 		if err := p.stop(ctx); err != nil {
@@ -161,17 +174,28 @@ func (m *Manager) release(ctx context.Context, id string) error {
 			return err
 		}
 	}
+	p.closeRoot()
 	delete(m.mounts, id)
 	return nil
 }
 
 // ChangeAccount holds the same lock as Ensure until the new login is visible.
 func (m *Manager) ChangeAccount(ctx context.Context, next auth.Account, commit func() error) error {
+	pageMounted, err := m.pageUsesMount(ctx)
+	if err != nil {
+		return err
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var keep string
 	if session, err := sessionForAccount(next); err == nil && next.UserUUID != "" {
 		keep = session.driveID()
+	}
+	// A different login needs its own mount when startup selected mounted files.
+	mountNext := false
+	if pageMounted && keep != "" {
+		current, err := currentSession()
+		mountNext = err != nil || current.driveID() != keep
 	}
 	for id := range m.mounts {
 		if id != keep {
@@ -180,10 +204,22 @@ func (m *Manager) ChangeAccount(ctx context.Context, next auth.Account, commit f
 			}
 		}
 	}
-	return commit()
+	if err := commit(); err != nil {
+		return err
+	}
+	if mountNext {
+		if err := m.ensureLocked(ctx, keep); err != nil {
+			slog.Warn("Could not mount Drive for the new account", "error", err)
+		}
+	}
+	return nil
 }
 
 func (m *Manager) Close() error {
+	if startup := m.page.Load(); startup != nil {
+		startup.cancel()
+		<-startup.ready
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var result error
@@ -199,7 +235,7 @@ func mountOptions(goos string) (string, map[string]any, map[string]any, error) {
 	switch goos {
 	case "darwin":
 		opts["ExtraOptions"] = []string{"locallocks", "actimeo=1", "nonegnamecache"}
-		vfs["DirCacheTime"] = "1s"
+		vfs["DirCacheTime"] = "2s"
 		return "nfsmount", opts, vfs, nil
 	case "linux":
 		opts["AttrTimeout"] = "250ms"
@@ -347,5 +383,21 @@ func start(ctx context.Context, s PersonalDrive, a account) (*mount, error) {
 			return nil, fmt.Errorf("mount Drive with the macOS NFS client: %w", err)
 		}
 	}
+	p.root, err = os.OpenRoot(s.Point)
+	if err != nil {
+		cleanup, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if stopErr := p.stop(cleanup); stopErr != nil {
+			_ = processgroup.Stop(cmd.Process.Pid, true)
+		}
+		return nil, err
+	}
 	return p, nil
+}
+
+func (p *mount) closeRoot() {
+	if p.root != nil {
+		_ = p.root.Close()
+		p.root = nil
+	}
 }

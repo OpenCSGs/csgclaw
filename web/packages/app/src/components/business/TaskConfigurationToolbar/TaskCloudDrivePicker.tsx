@@ -2,15 +2,11 @@ import { useRef, useState } from "react";
 import { ChevronRight, Cloud, Folder } from "lucide-react";
 import { Button, DialogBody, DialogFooter, DialogHeader, DialogRoot, DialogTitle, TextInput } from "@/components/ui";
 import { useQuery } from "@tanstack/react-query";
-import { getDriveChildFolderCounts } from "@/api/driveFiles";
+import { getDriveChildFolderCounts, listDriveFiles } from "@/api/driveFiles";
 import { DriveBreadcrumb, DriveDialogContent } from "@/components/business/CloudDrive";
 import type { TranslateFn } from "@/models/conversations";
 import type { PersonalDrive } from "@/api/driveWorkspace";
-import {
-  personalDriveFilesKey,
-  usePersonalDriveDirectory,
-  type usePersonalDrive,
-} from "@/hooks/workspace/usePersonalDrive";
+import { personalDriveFilesKey, type usePersonalDrive } from "@/hooks/workspace/usePersonalDrive";
 import { useWorkspaceDialogs } from "@/hooks/workspace";
 import { isAuthenticated, type AuthStatus } from "@/models/auth";
 import { cloudTaskDirectory, relativeDriveFolder, type CloudTaskDirectory } from "@/shared/storage/taskDirectories";
@@ -101,14 +97,22 @@ function DriveFolders({ id, value, drive, onSelect, onClose, t }: PickerProps & 
   const [search, setSearch] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<unknown>();
-  const query = usePersonalDriveDirectory(drive, path);
+  const key = [...personalDriveFilesKey(drive), "workspace", path];
+  const query = useQuery({
+    queryKey: key,
+    queryFn: ({ signal }) => listDriveFiles(drive.id, path, signal, true),
+    refetchOnMount: "always",
+    staleTime: 0,
+    retry: false,
+  });
   const counts = useQuery({
-    queryKey: [...personalDriveFilesKey(drive), path, "folder-counts"],
+    queryKey: [...key, "folder-counts"],
     queryFn: ({ signal }) => getDriveChildFolderCounts(drive.id, path, signal),
-    enabled: query.isSuccess && Boolean(query.data?.some((entry) => entry.isDir)),
+    enabled: query.isSuccess && !query.isFetching && Boolean(query.data?.some((entry) => entry.isDir)),
     retry: false,
     staleTime: 30_000,
   });
+  const loadError = query.error ?? counts.error;
   const parts = path ? path.split("/") : [];
   const folders = (query.data ?? [])
     .filter((f) => f.isDir && f.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()))
@@ -143,14 +147,14 @@ function DriveFolders({ id, value, drive, onSelect, onClose, t }: PickerProps & 
         />
         <DriveBreadcrumb parts={parts} onNavigate={navigate} t={t} />
         <div className={styles.folderList}>
-          {query.isPending ? (
+          {query.isPending || query.isFetching ? (
             <p className={styles.folderMessage} role="status">
               {t("driveLoading")}
             </p>
-          ) : query.error ? (
+          ) : loadError ? (
             <p className={styles.folderMessage} role="alert">
-              {localizeAPIError(query.error, t)}{" "}
-              <Button size="sm" onClick={() => void query.refetch()}>
+              {localizeAPIError(loadError, t)}{" "}
+              <Button size="sm" onClick={() => void (query.error ? query.refetch() : counts.refetch())}>
                 {t("driveRetry")}
               </Button>
             </p>
@@ -195,7 +199,11 @@ function DriveFolders({ id, value, drive, onSelect, onClose, t }: PickerProps & 
         <Button size="sm" onClick={onClose} disabled={saving}>
           {t("cancel")}
         </Button>
-        <Button size="sm" disabled={saving || !query.isSuccess} onClick={() => void select()}>
+        <Button
+          size="sm"
+          disabled={saving || query.isFetching || !query.isSuccess || Boolean(loadError)}
+          onClick={() => void select()}
+        >
           {t("driveUseFolder")}
         </Button>
       </DialogFooter>

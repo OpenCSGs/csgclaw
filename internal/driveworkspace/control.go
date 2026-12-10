@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"time"
 )
 
@@ -95,10 +96,16 @@ func (p *mount) stop(ctx context.Context) error {
 			case <-time.After(100 * time.Millisecond):
 			}
 		}
+		hadRoot := p.root != nil
+		p.closeRoot()
 		if err := p.call(ctx, "mount/unmount", map[string]any{"mountPoint": p.Point}, nil); err != nil {
+			if hadRoot && p.ready(ctx) == nil {
+				p.root, _ = os.OpenRoot(p.Point)
+			}
 			return err
 		}
 	}
+	p.closeRoot()
 	if err := p.call(ctx, "core/quit", nil, nil); err != nil && !p.exited() {
 		return err
 	}
