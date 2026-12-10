@@ -12,6 +12,26 @@ vi.mock("@/api/hub", async (original) => ({
 }));
 
 describe("progressive template loading", () => {
+  it("renders a fresh cached list on mount without any request", async () => {
+    const local: HubTemplate = { id: "local.demo", name: "demo", source: { kind: "local" } };
+    const remote: HubTemplate = { id: "alice/demo", name: "demo", source: { kind: "remote" } };
+    vi.mocked(fetchHubTemplates).mockImplementation(async () => []);
+    vi.mocked(fetchHubTemplates).mockClear();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const now = Date.now();
+    client.setQueryData(workspaceQueryKeys.hubTemplatesLocal(), [local], { updatedAt: now });
+    client.setQueryData(workspaceQueryKeys.hubTemplatesRemote(), [remote], { updatedAt: now });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(() => useWorkspaceHubTemplatesQuery({ refreshWhenVisible: true }), { wrapper });
+    await waitFor(() => expect(result.current.data).toEqual([local, remote]));
+    // Entering the tab with a fresh cache must not fire a background check:
+    // no mount-time refresh, no extra request behind the rendered list.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(fetchHubTemplates).not.toHaveBeenCalled();
+    expect(result.current.isFetching).toBe(false);
+  });
   it("shows local templates before community requests finish", async () => {
     const local: HubTemplate = { id: "local.demo", name: "demo", source: { kind: "local" } };
     const remote: HubTemplate = { id: "alice/demo", name: "demo", source: { kind: "remote" } };

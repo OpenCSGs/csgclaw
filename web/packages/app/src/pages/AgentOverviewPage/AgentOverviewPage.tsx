@@ -589,7 +589,8 @@ export function AgentOverviewPage() {
                         ))}
                       </div>
                     </div>
-                  ) : templatesQuery.isFetching ? (
+                  ) : null}
+                  {!templatesLoading && templatesQuery.isFetching && !shownTemplates.length ? (
                     <p className={styles.listStatus} role="status">
                       {t("iaTemplatesRefreshing")}
                     </p>
@@ -614,6 +615,7 @@ export function AgentOverviewPage() {
                     </>
                   ) : null}
                   {!templatesQuery.isLoading &&
+                  !templatesQuery.isFetching &&
                   !templatesQuery.isError &&
                   !shownTemplates.length &&
                   !(templateFilter === "personal" && authed) ? (

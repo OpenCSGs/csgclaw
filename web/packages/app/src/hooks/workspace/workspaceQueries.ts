@@ -374,6 +374,11 @@ export function useWorkspaceRuntimeImagesQuery(): UseQueryResult<string[]> {
   });
 }
 
+// The template list is a slowly-changing catalog. Keep it fresh for five
+// minutes so re-entering the tab renders from cache without a visible refresh;
+// stale lists still refresh on window focus / visibility, or via the manual button.
+const HUB_TEMPLATES_STALE_MS = 300_000;
+
 export function useWorkspaceHubTemplatesQuery(
   options: { enabled?: boolean; refreshWhenVisible?: boolean; officialAndOwned?: boolean } = {},
 ): UseQueryResult<HubTemplate[]> {
@@ -394,7 +399,7 @@ export function useWorkspaceHubTemplatesQuery(
       const payload = await fetchHubTemplates("local");
       return Array.isArray(payload) ? payload : [];
     },
-    staleTime: 30_000,
+    staleTime: HUB_TEMPLATES_STALE_MS,
     refetchOnWindowFocus: false,
     retry: false,
     enabled,
@@ -405,7 +410,7 @@ export function useWorkspaceHubTemplatesQuery(
       const payload = await fetchHubTemplates("remote", officialAndOwned);
       return Array.isArray(payload) ? payload : [];
     },
-    staleTime: 30_000,
+    staleTime: HUB_TEMPLATES_STALE_MS,
     refetchOnWindowFocus: false,
     retry: false,
     enabled,
@@ -438,7 +443,9 @@ export function useWorkspaceHubTemplatesQuery(
       if (!state || state.fetchStatus === "fetching") return false;
       // The initial mount fetch is still warming up; do not duplicate it.
       if (state.status === "pending" && state.dataUpdatedAt === 0) return false;
-      return state.isInvalidated || state.dataUpdatedAt === 0 || Date.now() - state.dataUpdatedAt >= 30_000;
+      return (
+        state.isInvalidated || state.dataUpdatedAt === 0 || Date.now() - state.dataUpdatedAt >= HUB_TEMPLATES_STALE_MS
+      );
     };
     const refreshWhenStale = () => {
       if (document.visibilityState === "hidden") return;
@@ -456,6 +463,7 @@ export function useWorkspaceHubTemplatesQuery(
     };
     // React Query's own focus manager only listens to visibilitychange; Electron
     // can regain focus without it, so keep one stale-only window focus path.
+    // The mount call is also stale-only: a fresh list renders without a request.
     window.addEventListener("focus", refreshWhenStale);
     document.addEventListener("visibilitychange", refreshWhenStale);
     refreshWhenStale();
