@@ -190,10 +190,7 @@ func (f *Controller) get(ctx context.Context, agentID string, options contract.A
 		if err != nil {
 			return contract.Agent{}, err
 		}
-		if options.IncludeDocuments {
-			return f.convertWithDocuments(ctx, selected)
-		}
-		return f.convert(selected)
+		return f.convertForGet(ctx, selected, options)
 	}
 	selected, ok := f.agentSnapshot(agentID)
 	if !ok {
@@ -207,10 +204,30 @@ func (f *Controller) get(ctx context.Context, agentID string, options contract.A
 	if err != nil {
 		return contract.Agent{}, err
 	}
+	return f.convertForGet(ctx, selected, options)
+}
+
+// convertForGet builds the contract view and, when requested, reports the raw
+// persisted desired_state before specFromService applies the legacy status
+// mapping. Recovery policies must not confuse an explicit stop with a legacy
+// empty value that maps to stopped from the observed status.
+func (f *Controller) convertForGet(ctx context.Context, selected Agent, options contract.AgentGetOptions) (contract.Agent, error) {
+	var (
+		item contract.Agent
+		err  error
+	)
 	if options.IncludeDocuments {
-		return f.convertWithDocuments(ctx, selected)
+		item, err = f.convertWithDocuments(ctx, selected)
+	} else {
+		item, err = f.convert(selected)
 	}
-	return f.convert(selected)
+	if err != nil {
+		return contract.Agent{}, err
+	}
+	if options.IncludePersistedDesiredState {
+		item.PersistedDesiredState = contract.AgentDesiredState(strings.ToLower(strings.TrimSpace(selected.DesiredState)))
+	}
+	return item, nil
 }
 
 func (f *Controller) withAdoptedMCPServers(ctx context.Context, selected Agent, adopt bool) (Agent, error) {

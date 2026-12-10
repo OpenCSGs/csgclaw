@@ -46,6 +46,10 @@ type AgentGetOptions struct {
 	// AdoptMCPServers reads unmanaged Runtime MCP state for an explicit MCP
 	// administration operation. Runtime read failures are returned to the caller.
 	AdoptMCPServers bool `json:"adopt_mcp_servers,omitempty"`
+	// IncludePersistedDesiredState reports the raw stored desired_state before
+	// the legacy status-based mapping in the contract view. Recovery policies
+	// use it to tell an explicit stop from a legacy empty value.
+	IncludePersistedDesiredState bool `json:"include_persisted_desired_state,omitempty"`
 }
 
 type AgentListOptions struct {
@@ -98,8 +102,12 @@ type Agent struct {
 	ResourceVersion string      `json:"resource_version"`
 	Spec            AgentSpec   `json:"spec"`
 	Status          AgentStatus `json:"status"`
-	CreatedAt       time.Time   `json:"created_at"`
-	UpdatedAt       time.Time   `json:"updated_at"`
+	// PersistedDesiredState is the raw desired_state stored for the Agent. It is
+	// empty for legacy records that never persisted a desired state. Populated
+	// only when AgentGetOptions.IncludePersistedDesiredState is set.
+	PersistedDesiredState AgentDesiredState `json:"persisted_desired_state,omitempty"`
+	CreatedAt             time.Time         `json:"created_at"`
+	UpdatedAt             time.Time         `json:"updated_at"`
 }
 
 // AgentSpec is the complete desired configuration reconciled by Agent Engine.
