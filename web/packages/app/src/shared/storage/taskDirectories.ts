@@ -63,6 +63,12 @@ export function readCloudTaskDirectories(drive: PersonalDrive): CloudTaskDirecto
   return readCloudFolders(drive.id).map((path) => cloudTaskDirectory(drive, path));
 }
 
+export function forgetCloudTaskDirectories(id: string, missing: string[]) {
+  if (!missing.length) return;
+  const paths = readCloudFolders(id).filter((path) => !missing.includes(path));
+  writeWorkspacePreference("csgclaw.taskEntry.driveFolders." + id, JSON.stringify(paths));
+}
+
 export function rememberCloudTaskDirectory({ id, path }: CloudTaskDirectory) {
   const paths = [path, ...readCloudFolders(id).filter((item) => item !== path)].slice(0, 20);
   writeWorkspacePreference("csgclaw.taskEntry.driveFolders." + id, JSON.stringify(paths));

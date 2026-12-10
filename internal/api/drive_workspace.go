@@ -37,6 +37,39 @@ func (h *Handler) readDriveRequestWithLimit(w http.ResponseWriter, r *http.Reque
 	return true
 }
 
+func (h *Handler) handleDriveMissingDirectories(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Resource string   `json:"resource"`
+		Paths    []string `json:"paths"`
+	}
+	if !h.readDriveRequestWithLimit(w, r, &req, 1<<20) {
+		return
+	}
+	if req.Resource == "" || len(req.Paths) > 20 {
+		writeCodedAPIError(w, http.StatusBadRequest, "invalid_request", "Expected a Drive and up to 20 recent directories")
+		return
+	}
+	if h.workspace == nil {
+		driveFileError(w, driveworkspace.ErrMountUnavailable)
+		return
+	}
+	root, err := h.workspace.DriveFilesRoot(r.Context(), req.Resource, true)
+	if err != nil {
+		driveFileError(w, err)
+		return
+	}
+	if root == nil {
+		driveFileError(w, driveworkspace.ErrMountUnavailable)
+		return
+	}
+	missing, err := (driveworkspace.MountedFiles{Root: root}).MissingDirectories(r.Context(), req.Paths)
+	if err != nil {
+		driveFileError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, missing)
+}
+
 func (h *Handler) handlePersonalDrive(w http.ResponseWriter, r *http.Request) {
 	if !h.readDriveRequest(w, r, &struct{}{}) {
 		return

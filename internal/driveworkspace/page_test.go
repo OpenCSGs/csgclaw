@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sync/atomic"
 	"testing"
 )
@@ -122,5 +123,36 @@ func TestMountedFilesUseBoundedPaths(t *testing.T) {
 		if err := files.Mkdir(t.Context(), "link/outside"); err == nil {
 			t.Fatal("created directory outside the drive")
 		}
+	}
+}
+
+func TestMountedMissingDirectories(t *testing.T) {
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if err := root.MkdirAll("two/Archive", 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := root.WriteFile("replaced", nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	files := MountedFiles{Root: root}
+	want := []string{"one/Archive", "replaced", "replaced/child"}
+	got, err := files.MissingDirectories(t.Context(), append([]string{"", "two/Archive"}, want...))
+	if err != nil || !slices.Equal(got, want) {
+		t.Fatalf("missing directories = %v, %v", got, err)
+	}
+	got, err = files.MissingDirectories(t.Context(), []string{"missing", "../outside"})
+	if !errors.Is(err, ErrFilePath) || got != nil {
+		t.Fatalf("invalid path = %v, %v", got, err)
+	}
+	if err := root.Close(); err != nil {
+		t.Fatal(err)
+	}
+	got, err = files.MissingDirectories(t.Context(), []string{"two/Archive"})
+	if err == nil || got != nil {
+		t.Fatalf("unavailable root = %v, %v", got, err)
 	}
 }

@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Cloud, Folder, House, Pencil } from "lucide-react";
 import {
   Button,
@@ -12,11 +12,14 @@ import {
   TextInput,
   Tooltip,
 } from "@/components/ui";
+import { getMissingDriveDirectories } from "@/api/driveWorkspace";
+import { localizeAPIError } from "@/shared/i18n";
 import { pickLocalDirectoryPath } from "@/components/business/ProfileControls/runtimeOptionDirectoryPicker";
 import {
   readTaskDirectories,
   rememberTaskDirectory,
   readCloudTaskDirectories,
+  forgetCloudTaskDirectories,
   rememberCloudTaskDirectory,
   type CloudTaskDirectory,
 } from "@/shared/storage/taskDirectories";
@@ -71,8 +74,8 @@ export function TaskDirectoryPicker({
   onChoose: (path: string) => Promise<void>;
   t: TranslateFn;
 }) {
-  const drive = cloudDrive?.personal.data;
-  const cloudHistory = cloudDrive?.account?.authenticated && drive ? readCloudTaskDirectories(drive) : [];
+  const drive = cloudDrive?.account?.authenticated ? cloudDrive.personal.data : undefined;
+  const storedHistory = drive ? readCloudTaskDirectories(drive) : [];
   async function chooseCloud(choice: CloudTaskDirectory) {
     if (!cloudDrive?.account?.authenticated || drive?.id !== choice.id) return;
     await cloudDrive.onSelect(choice);
@@ -89,10 +92,43 @@ export function TaskDirectoryPicker({
   const [manualOpen, setManualOpen] = useState(false);
   const [draft, setDraft] = useState("");
   const [applying, setApplying] = useState(false);
+  const [recent, setRecent] = useState<{ id: string; choices: CloudTaskDirectory[]; error?: unknown }>();
+  const [attempt, setAttempt] = useState(0);
+  const clearMissingSelection = useEffectEvent(async (removed: CloudTaskDirectory[]) => {
+    if (!locked && removed.some((item) => item.id === cloudDrive?.id && item.directory === value)) {
+      await onChoose("");
+    }
+  });
+  useEffect(() => {
+    if (!open || !drive || locked) return;
+    const history = readCloudTaskDirectories(drive);
+    if (!history.length) return;
+    const controller = new AbortController();
+    async function checkDirectories(id: string) {
+      try {
+        const missing = await getMissingDriveDirectories(
+          id,
+          history.map((item) => item.path),
+          controller.signal,
+        );
+        if (controller.signal.aborted) return;
+        forgetCloudTaskDirectories(id, missing);
+        setRecent({ id, choices: history.filter((item) => !missing.includes(item.path)) });
+        await clearMissingSelection(history.filter((item) => missing.includes(item.path)));
+      } catch (error) {
+        if (!controller.signal.aborted) setRecent({ id, choices: [], error });
+      }
+    }
+    void checkDirectories(drive.id);
+    return () => controller.abort();
+  }, [open, drive, locked, attempt]);
+  const checked = recent?.id === drive?.id ? recent : undefined;
+  const cloudHistory = checked?.choices ?? [];
+  const checking = storedHistory.length > 0 && !checked;
   const effective = value || defaultDirectory;
   const automaticLabel = defaultLabel ?? t("iaWorkdirDefault");
   const automaticHint = defaultHint ?? t("iaWorkdirDefaultHint");
-  const selectedCloud = cloudHistory.find((item) => item.id === cloudDrive?.id && item.directory === value);
+  const selectedCloud = storedHistory.find((item) => item.id === cloudDrive?.id && item.directory === value);
   function cloudFolderName(choice: CloudTaskDirectory) {
     return choice.path === "" && cloudDrive?.personal.data
       ? cloudDrive.personal.data.user_id
@@ -175,7 +211,10 @@ export function TaskDirectoryPicker({
         onOpenChange={(next) => {
           setOpen(next);
           setError("");
-          if (next) setPaths(readTaskDirectories());
+          if (next) {
+            setPaths(readTaskDirectories());
+            setRecent(undefined);
+          }
         }}
         disabled={disabled || picking}
         size="sm"
@@ -194,6 +233,7 @@ export function TaskDirectoryPicker({
         }}
         searchPlaceholder={t("iaWorkdirSearch")}
         emptyLabel={t("iaWorkdirEmpty")}
+        tabIntoFooter={checked?.error != null}
         options={[
           {
             value: "",
@@ -278,8 +318,23 @@ export function TaskDirectoryPicker({
           }
         }}
         footer={
-          (error || !cloudDrive) && (
+          (checking || checked?.error != null || error || !cloudDrive) && (
             <div className={styles.menuFooter}>
+              {checking && <p role="status">{t("driveLoading")}</p>}
+              {checked?.error != null && (
+                <p role="alert" className={styles.error}>
+                  {localizeAPIError(checked.error, t)}{" "}
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      setRecent(undefined);
+                      setAttempt((current) => current + 1);
+                    }}
+                  >
+                    {t("driveRetry")}
+                  </Button>
+                </p>
+              )}
               {error && (
                 <p role="alert" className={styles.error}>
                   {error}

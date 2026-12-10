@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"syscall"
 )
 
 // MountedFiles uses the directory handle acquired when rclone mounted the
@@ -94,6 +95,34 @@ func (f MountedFiles) List(ctx context.Context, rel string) ([]FileEntry, error)
 		entries = append(entries, entry)
 	}
 	return entries, nil
+}
+
+// MissingDirectories checks only the requested paths. An incomplete check never
+// returns a list that callers could mistake for deleted directories.
+func (f MountedFiles) MissingDirectories(ctx context.Context, paths []string) ([]string, error) {
+	missing := []string{}
+	for _, rel := range paths {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if rel == "" {
+			continue // The root is the verified workspace mount.
+		}
+		name, err := mountedName(rel)
+		if err != nil {
+			return nil, err
+		}
+		info, err := f.Root.Lstat(name)
+		switch {
+		case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.ENOTDIR):
+			missing = append(missing, rel)
+		case err != nil:
+			return nil, fileError(err)
+		case !info.IsDir():
+			missing = append(missing, rel)
+		}
+	}
+	return missing, nil
 }
 
 func (f MountedFiles) ChildFolderCounts(ctx context.Context, rel string) (map[string]int, error) {

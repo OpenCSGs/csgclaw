@@ -13,7 +13,7 @@ import { StartTaskPage } from "@/pages/StartTaskPage/StartTaskPage";
 import type { IMConversation, LocaleCode } from "@/models/conversations";
 import { createTranslator } from "@/shared/i18n";
 import { getDriveChildFolderCounts, listDriveFiles } from "@/api/driveFiles";
-import { getPersonalDrive } from "@/api/driveWorkspace";
+import { getMissingDriveDirectories, getPersonalDrive } from "@/api/driveWorkspace";
 import { fetchRelayCatalog } from "@/api/relay";
 import { cloudAgentFixture } from "../helpers/cloudAgentFixture";
 import {
@@ -37,6 +37,7 @@ vi.mock("@/api/driveFiles", () => ({
 }));
 vi.mock("@/api/driveWorkspace", async (load) => ({
   ...(await load<typeof import("@/api/driveWorkspace")>()),
+  getMissingDriveDirectories: vi.fn().mockResolvedValue([]),
   getPersonalDrive: vi
     .fn()
     .mockResolvedValue({ id: "personal-alice", user_id: "alice", mount_point: "/Users/alice/CSGDrive/account" }),
@@ -1617,6 +1618,47 @@ describe("start composer drafts", () => {
   });
 });
 
+it("checks full paths on each menu opening and forgets only missing folders in the current drive", async ({
+  onTestFinished,
+}) => {
+  const key = "csgclaw.taskEntry.driveFolders.personal-alice";
+  const otherKey = "csgclaw.taskEntry.driveFolders.other";
+  onTestFinished(() => {
+    localStorage.removeItem(key);
+    localStorage.removeItem(otherKey);
+  });
+  const folders = ["one/Archive", "two/Archive", ""];
+  localStorage.setItem(key, JSON.stringify(folders));
+  localStorage.setItem(otherKey, JSON.stringify(["one/Archive"]));
+  vi.mocked(getMissingDriveDirectories).mockResolvedValueOnce(["one/Archive"]);
+  const user = userEvent.setup();
+  setup("/new?agent=u-worker", "test-model", {
+    authenticated: true,
+    historyState: {
+      configuration: { drive_id: "personal-alice", workspace_dir: "/Users/alice/CSGDrive/account/one/Archive" },
+    },
+  });
+  const menu = screen.getByRole("combobox", { name: "iaWorkdirTitle" });
+  await user.click(menu);
+  expect(await screen.findByTitle("two/Archive")).toBeVisible();
+  expect(screen.queryByTitle("one/Archive")).toBeNull();
+  expect(getMissingDriveDirectories).toHaveBeenCalledWith("personal-alice", folders, expect.any(AbortSignal));
+  expect(JSON.parse(localStorage.getItem(key)!)).toEqual(["two/Archive", ""]);
+  expect(JSON.parse(localStorage.getItem(otherKey)!)).toEqual(["one/Archive"]);
+  expect(menu).toHaveTextContent("iaWorkdirDefault");
+  await user.click(screen.getByPlaceholderText("iaWorkdirSearch"));
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
+  vi.mocked(getMissingDriveDirectories).mockRejectedValueOnce(new Error("Mount temporarily unavailable"));
+  await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Mount temporarily unavailable");
+  expect(screen.queryByTitle("two/Archive")).toBeNull();
+  expect(JSON.parse(localStorage.getItem(key)!)).toEqual(["two/Archive", ""]);
+  await user.click(screen.getByRole("button", { name: "driveRetry" }));
+  expect(await screen.findByTitle("two/Archive")).toBeVisible();
+  expect(screen.getByRole("option", { name: /alice/ })).toBeVisible();
+});
+
 it("checks the mount again when reopening the drive picker and allows retry", async () => {
   setup("/new?agent=u-worker", "test-model", { authenticated: true });
   const user = userEvent.setup();
@@ -1671,7 +1713,7 @@ it.each(["/new?agent=u-worker", "/new?team=team-1"])(
     await user.click(screen.getByRole("button", { name: "driveUseFolder" }));
     expect(screen.getByRole("combobox", { name: "iaWorkdirTitle" })).toHaveTextContent("Archive");
     await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
-    await user.click(screen.getByRole("option", { name: /Archive/ }));
+    await user.click(await screen.findByRole("option", { name: /Archive/ }));
     await user.type(screen.getByRole("textbox", { name: "taskEntryPrompt" }), "Check files");
     await user.click(screen.getByRole("button", { name: "taskEntryStart" }));
     await waitFor(() =>

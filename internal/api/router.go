@@ -259,6 +259,7 @@ func (h *Handler) registerCoreRoutes(router chi.Router) {
 		r.Post("/local/drive/files/delete", h.handleDriveFileDelete)
 		r.Post("/local/drive/files/upload", h.handleDriveFileUpload)
 		r.Post("/local/drive/personal", h.handlePersonalDrive)
+		r.Post("/local/drive/missing-directories", h.handleDriveMissingDirectories)
 		r.Get("/agents/image-candidates", h.listAgentImageCandidates)
 		r.Route("/config/bootstrap", func(r chi.Router) {
 			r.Get("/", h.getBootstrapConfig)
