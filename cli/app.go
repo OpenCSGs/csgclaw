@@ -28,6 +28,7 @@ import (
 	templatecmd "csgclaw/cli/template"
 	upgradecmd "csgclaw/cli/upgrade"
 	usercmd "csgclaw/cli/user"
+	workercmd "csgclaw/cli/worker"
 	appversion "csgclaw/internal/version"
 )
 
@@ -80,6 +81,7 @@ func (a *App) registerDefaultCommands() {
 	a.AddCommand(
 		servecmd.NewServeCmd(),
 		servecmd.NewStopCmd(),
+		workercmd.NewCmd(),
 		agentcmd.NewCmd(),
 		appscmd.NewCmd(),
 		templatecmd.NewCmd(),
