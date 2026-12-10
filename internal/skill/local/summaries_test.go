@@ -63,7 +63,7 @@ func TestSummaryReadsBoundedAndCanceled(t *testing.T) {
 			entered <- struct{}{}
 			<-ctx.Done()
 			return SkillSummary{Name: name}, true
-		})
+		}, true)
 		done <- err
 	}()
 	for range summaryReadConcurrency {

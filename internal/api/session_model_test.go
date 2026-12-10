@@ -59,6 +59,7 @@ func TestAgentSessionModelValidationPrecedesExecution(t *testing.T) {
 
 func TestAgentSessionAutoProfileReachesNativeTurn(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", t.TempDir())
 	t.Setenv("CSGHUB_AIGATEWAY_BASE_URL", "")
 	t.Setenv("CSGHUB_AIGATEWAY_URL", "https://qa.opencsg.com/aigateway")
 	for _, test := range []struct {

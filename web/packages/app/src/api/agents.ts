@@ -278,6 +278,12 @@ export function fetchAgentSkillSummaries(agentID: string, signal?: AbortSignal):
   return get(`api/v1/agents/${encodeURIComponent(agentID)}/skill-summaries`, { signal });
 }
 
+// Batch skill health for the agents overview: one request for every agent,
+// returning only skills whose metadata failed to load.
+export function fetchAgentSkillHealth(signal?: AbortSignal): Promise<Record<string, AgentSkillSummary[]>> {
+  return get("api/v1/agents/skill-health", { signal });
+}
+
 export function fetchAgentSkillsFile(agentID: string, skillsPath: string): Promise<WorkspaceFile> {
   const params = new URLSearchParams({ path: skillsPath });
   return get(`api/v1/agents/${encodeURIComponent(agentID)}/skills/file?${params.toString()}`);

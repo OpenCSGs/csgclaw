@@ -18,6 +18,26 @@ type batchAddAgentSkillsRequest struct {
 	Replace bool     `json:"replace,omitempty"`
 }
 
+// handleAgentSkillHealth reports Agent skills whose metadata cannot be read,
+// for every Agent, in one request. The overview list uses this batch summary
+// instead of fanning out one skill-summaries request per Agent; the handler
+// only forwards metadata anomalies, never full skill summaries.
+func (h *Handler) handleAgentSkillHealth(w http.ResponseWriter, r *http.Request) {
+	if h.agentEngine == nil {
+		http.Error(w, "agent engine is not configured", http.StatusServiceUnavailable)
+		return
+	}
+	health, err := h.agentEngine.Agents().SkillAnomalies(r.Context())
+	if err != nil {
+		writeAgentGetError(w, err)
+		return
+	}
+	if health == nil {
+		health = map[string][]agentengine.SkillAnomaly{}
+	}
+	writeJSON(w, http.StatusOK, health)
+}
+
 func (h *Handler) handleAgentSkillSummaries(w http.ResponseWriter, r *http.Request) {
 	if h.agentEngine == nil {
 		http.Error(w, "agent engine is not configured", http.StatusServiceUnavailable)

@@ -179,6 +179,7 @@ func TestHandleRemoteMCPServersMapsUpstreamUnauthorizedToLoginRequired(t *testin
 
 func TestHandleInstallRemoteMCPServerResolvesDetailsServerSide(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", t.TempDir())
 	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if got, want := r.URL.Path, "/api/v1/agent/mcp-servers/builtin:calendar"; got != want {
 			t.Fatalf("path = %q, want %q", got, want)
@@ -277,6 +278,7 @@ func TestHandleInstallRemoteMCPServerTimesOutEntireInstallation(t *testing.T) {
 
 func TestHandleInstallRemoteMCPServerHardDeadlineRejectsLateProbe(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", t.TempDir())
 	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = fmt.Fprint(w, `{"data":{"id":"slow","name":"slow-mcp","protocol":"streamable-http","url":"https://mcp.example.test/slow"}}`)
 	}))
@@ -315,6 +317,7 @@ func TestHandleInstallRemoteMCPServerHardDeadlineRejectsLateProbe(t *testing.T) 
 
 func TestInstallRemoteMCPGatewayUsesCurrentLoginWithoutPersistingToken(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", t.TempDir())
 	t.Setenv("CSGHUB_USER_TOKEN", "runner-token")
 	t.Setenv("CSGHUB_ACCESS_TOKEN", "")
 	const loginToken = "test-current-login-token"

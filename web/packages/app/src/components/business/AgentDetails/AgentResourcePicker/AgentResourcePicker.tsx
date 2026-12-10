@@ -76,8 +76,9 @@ export function AgentResourcePicker({
           .map((skill) => ({
             name: skill.name,
             label: skill.name,
-            description: skill.description,
+            description: skill.error ? t("agentSkillMetadataUnavailable") : skill.description,
             metadata: skillMetadataLabel(skill, t),
+            unavailable: Boolean(skill.error),
           }))
       : picker.globalServers
           .filter((server) => Boolean(mcpManagedKnowledgeBaseSource(server.config)) === (kind === "knowledge"))
@@ -86,6 +87,7 @@ export function AgentResourcePicker({
             label: mcpServerDisplayName(server),
             description: server.description,
             metadata: undefined,
+            unavailable: false,
           }));
   const visibleLibrary = knowledgeReady ? library.filter((item) => match(item.label, item.description)) : [];
   async function finish(operation: Promise<boolean>) {
@@ -278,7 +280,7 @@ export function AgentResourcePicker({
                     <ResourcePickerRow selectable key={item.name}>
                       <Checkbox
                         checked={enabled || selected.includes(item.name)}
-                        disabled={busy || enabled || Boolean(picker.libraryError)}
+                        disabled={busy || enabled || Boolean(picker.libraryError) || Boolean(item.unavailable)}
                         onCheckedChange={(checked) => select(item.name, checked === true)}
                         aria-label={item.label}
                       />

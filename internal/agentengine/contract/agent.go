@@ -24,6 +24,12 @@ type AgentInterface interface {
 
 	// Recreate rebuilds the Runtime from the Agent's current desired state.
 	Recreate(ctx context.Context, agentID string, options AgentRecreateOptions) (Agent, error)
+
+	// SkillAnomalies reads skill metadata for every listed Agent in one pass and
+	// reports only the skills whose metadata cannot be read. It skips the install
+	// manifest and origin/version recognition, so overview lists pay for
+	// anomalies only instead of full skill summaries.
+	SkillAnomalies(ctx context.Context) (map[string][]SkillAnomaly, error)
 }
 
 // AgentCreateRequest creates one desired Agent resource. Existing-resource
@@ -220,6 +226,16 @@ type AgentStatus struct {
 	Capabilities   AgentCapabilities       `json:"capabilities,omitempty"`
 	Instructions   *InstructionsStatus     `json:"instructions,omitempty"`
 	Memory         *MemoryStatus           `json:"memory,omitempty"`
+}
+
+// SkillAnomaly is the minimal shape an overview badge needs: which Skill is
+// broken and why. It deliberately carries no enabled/source/version fields,
+// because anomaly detection never resolves them; a zero value would otherwise
+// read as "disabled".
+type SkillAnomaly struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Error string `json:"error"`
 }
 
 // SkillSummary is a read-only projection, independent of desired Skill names.

@@ -156,6 +156,7 @@ export const workspaceQueryKeys = {
   agentWorkspaceFile: (agentID: string | null | undefined, workspacePath: string | null | undefined) =>
     [WORKSPACE_QUERY_SCOPE, "agent-workspace-file", agentID || "", workspacePath || ""] as const,
   agentSkills: (agentID: string | null | undefined) => [WORKSPACE_QUERY_SCOPE, "agent-skills", agentID || ""] as const,
+  agentSkillHealth: () => [WORKSPACE_QUERY_SCOPE, "agent-skill-health"] as const,
   agentMCPServers: (agentID: string | null | undefined) =>
     [WORKSPACE_QUERY_SCOPE, "agent-mcp-servers", agentID || ""] as const,
   agentMCPServerSource: (agentID: string | null | undefined, name: string | null | undefined) =>

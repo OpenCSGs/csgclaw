@@ -25,6 +25,7 @@ const (
 type SkillSummary struct {
 	Name        string               `json:"name"`
 	Description string               `json:"description,omitempty"`
+	Error       string               `json:"error,omitempty"`
 	Source      string               `json:"source,omitempty"`
 	Readonly    bool                 `json:"readonly,omitempty"`
 	Discovery   *discovery.Skill     `json:"discovery,omitempty"`

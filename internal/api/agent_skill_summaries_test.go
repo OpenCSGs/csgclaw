@@ -186,6 +186,37 @@ func TestAgentSkillSummariesMemoryClientHTTP(t *testing.T) {
 	}
 }
 
+func TestAgentSkillHealthMemoryClientHTTP(t *testing.T) {
+	engine := enginetest.NewMemoryClient(
+		agentengine.Agent{
+			ID:     "agent-broken",
+			Spec:   agentengine.AgentSpec{Name: "broken", Skills: []string{"demo-broken-yaml"}},
+			Status: agentengine.AgentStatus{SkillSummaries: []agentengine.SkillSummary{{Name: "demo-broken-yaml", Error: "invalid_metadata"}}},
+		},
+		agentengine.Agent{
+			ID:     "agent-healthy",
+			Spec:   agentengine.AgentSpec{Name: "healthy", Skills: []string{"ok"}},
+			Status: agentengine.AgentStatus{SkillSummaries: []agentengine.SkillSummary{{Name: "ok"}}},
+		},
+	)
+	h := NewHandler(AgentServices{}, engine, nil, nil, nil, nil, nil)
+	w := httptest.NewRecorder()
+	h.Routes().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/agents/skill-health", nil))
+	if w.Code != 200 {
+		t.Fatalf("HTTP %d %s", w.Code, w.Body)
+	}
+	var health map[string][]agentengine.SkillAnomaly
+	if err := json.Unmarshal(w.Body.Bytes(), &health); err != nil {
+		t.Fatalf("decode: %v (%s)", err, w.Body)
+	}
+	if got := health["agent-broken"]; len(got) != 1 || got[0].Name != "demo-broken-yaml" || got[0].Error != "invalid_metadata" {
+		t.Fatalf("broken agent health = %+v", got)
+	}
+	if _, ok := health["agent-healthy"]; ok {
+		t.Fatalf("healthy agent must not be reported: %+v", health)
+	}
+}
+
 func TestAgentSkillSummariesReadErrorsHTTP(t *testing.T) {
 	for _, tc := range []struct {
 		name        string

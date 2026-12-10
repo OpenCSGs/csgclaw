@@ -232,6 +232,7 @@ func TestAppRoomToolScopeBundledCodexE2E(t *testing.T) {
 	defer server.Close()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("CODEX_HOME", filepath.Join(home, "host-codex"))
 	profile := agentruntime.Profile{Provider: "api", ModelID: "fixture-model", APIKey: "fixture-agent-token", BaseURL: server.URL + "/v1", Env: map[string]string{
 		"CSGCLAW_CALLER_AGENT_ID": "agent-manager", "CSGCLAW_BASE_URL": server.URL, "CSGCLAW_ACCESS_TOKEN": "fixture-agent-token",

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRelayPublication } from "./useRelayPublication";
+import { invalidateAgentSkillHealth } from "./useAgentSkillHealth";
 import { useAgentResourceLists } from "./useAgentResourceLists";
 import { useAgentResourceEnablement } from "./useAgentResourceEnablement";
 import { useBlocker } from "react-router-dom";
@@ -1513,7 +1514,10 @@ export function useAgentController({
     if (!id) {
       return;
     }
-    await queryClient.invalidateQueries({ queryKey: workspaceQueryKeys.agentSkills(id) });
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: workspaceQueryKeys.agentSkills(id) }),
+      invalidateAgentSkillHealth(),
+    ]);
   }
 
   function agentCreationDraftContent() {
@@ -3016,6 +3020,7 @@ export function useAgentController({
       } finally {
         await Promise.all([
           queryClient.invalidateQueries({ queryKey: workspaceQueryKeys.agentSkills(agentDetailAgentID) }),
+          invalidateAgentSkillHealth(),
           ...(options.replace
             ? [
                 queryClient.invalidateQueries({ queryKey: ["agent-skill-tree", agentDetailAgentID] }),
@@ -3044,6 +3049,7 @@ export function useAgentController({
       try {
         await deleteAgentSkillRequest(agentDetailAgentID, name);
         await queryClient.invalidateQueries({ queryKey: workspaceQueryKeys.agentSkills(agentDetailAgentID) });
+        invalidateAgentSkillHealth();
         return true;
       } catch (err) {
         setAgentSkillDeleteError(errorMessage(err, t("agentSkillDeleteFailed")));

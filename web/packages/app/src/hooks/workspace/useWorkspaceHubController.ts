@@ -3,7 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { errorMessage as apiErrorMessage } from "@/api/client";
 import { deleteHubTemplateRequest, publishHubTemplateToCommunityRequest } from "@/api/hub";
 import { deleteSkillRequest, fetchSkills, installRemoteSkillRequest, uploadSkillArchive } from "@/api/skills";
-import { useSkillUpdatePrompt, useSkillUpdatesQuery } from "./useSkillUpdates";
+import { skillUpdatesQueryKey, useSkillUpdatePrompt, useSkillUpdatesQuery } from "./useSkillUpdates";
 import type { SkillUpdateInfo, SkillUpdateMode } from "@/models/skillUpdates";
 import { hasDifferentSkillOrigin } from "@/models/skillUpdates";
 import { hubTemplateFullName, isDeletableHubTemplate, isVisibleInHubTemplateList } from "@/models/hubWorkspace";
@@ -315,6 +315,16 @@ export function useWorkspaceHubController({
         );
         await queryClient.invalidateQueries({ queryKey: workspaceQueryKeys.skills() });
         queryClient.removeQueries({ queryKey: workspaceQueryKeys.skillTree(name), type: "inactive" });
+        // Drop the deleted skill from the updates snapshot so the settings banner and the
+        // "check failed" badge clear immediately, then ask for a fresh check.
+        queryClient.setQueriesData<{ items: SkillUpdateInfo[]; checkedAt: string } | undefined>(
+          { queryKey: skillUpdatesQueryKey },
+          (current) =>
+            current && Array.isArray(current.items)
+              ? { ...current, items: current.items.filter((item) => item.name !== name) }
+              : current,
+        );
+        void queryClient.invalidateQueries({ queryKey: skillUpdatesQueryKey });
         return true;
       } catch (err) {
         setSkillDeleteError(errorMessage(err, t("resourcesSkillDeleteFailed")));

@@ -5,6 +5,7 @@ import { setAgentResourceEnabled, type AgentResourceKind } from "@/api/agents";
 import { localizeAPIError } from "@/shared/i18n";
 import type { TranslateFn } from "@/models/conversations";
 import { workspaceQueryKeys } from "./workspaceQueries";
+import { invalidateAgentSkillHealth } from "./useAgentSkillHealth";
 
 export function useAgentResourceEnablement(agentID: string, t: TranslateFn, onChanged: (id: string) => Promise<void>) {
   const queryClient = useQueryClient();
@@ -25,6 +26,7 @@ export function useAgentResourceEnablement(agentID: string, t: TranslateFn, onCh
     } catch (error) {
       failure = localizeAPIError(error, t, t("agentResourceApplyFailed"));
     } finally {
+      if (kind === "skill") invalidateAgentSkillHealth();
       const refreshed = await Promise.allSettled([
         queryClient.invalidateQueries({ queryKey: workspaceQueryKeys.agentSkills(agentID) }, { throwOnError: true }),
         queryClient.invalidateQueries(
