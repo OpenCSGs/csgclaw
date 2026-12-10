@@ -26,21 +26,22 @@ const (
 
 // sessionMessageLine is the on-disk jsonl shape. blob_ref points at spillover payload.
 type sessionMessageLine struct {
-	MemoryExcluded  bool                `json:"memory_excluded,omitempty"`
-	RoomSequence    uint64              `json:"room_sequence,omitempty"`
-	ID              string              `json:"id"`
-	ClientMessageID string              `json:"client_message_id,omitempty"`
-	SenderID        string              `json:"sender_id"`
-	Kind            string              `json:"kind,omitempty"`
-	Content         string              `json:"content"`
-	Event           *EventPayload       `json:"event,omitempty"`
-	Metadata        map[string]any      `json:"metadata,omitempty"`
-	CreatedAt       string              `json:"created_at"`
-	Mentions        []Mention           `json:"mentions"`
-	RelatesTo       *MessageRelation    `json:"relates_to,omitempty"`
-	Thread          *ThreadSummary      `json:"thread,omitempty"`
-	Attachments     []MessageAttachment `json:"attachments,omitempty"`
-	BlobRef         string              `json:"blob_ref,omitempty"`
+	ScionRecipientID string              `json:"scion_recipient_id,omitempty"`
+	MemoryExcluded   bool                `json:"memory_excluded,omitempty"`
+	RoomSequence     uint64              `json:"room_sequence,omitempty"`
+	ID               string              `json:"id"`
+	ClientMessageID  string              `json:"client_message_id,omitempty"`
+	SenderID         string              `json:"sender_id"`
+	Kind             string              `json:"kind,omitempty"`
+	Content          string              `json:"content"`
+	Event            *EventPayload       `json:"event,omitempty"`
+	Metadata         map[string]any      `json:"metadata,omitempty"`
+	CreatedAt        string              `json:"created_at"`
+	Mentions         []Mention           `json:"mentions"`
+	RelatesTo        *MessageRelation    `json:"relates_to,omitempty"`
+	Thread           *ThreadSummary      `json:"thread,omitempty"`
+	Attachments      []MessageAttachment `json:"attachments,omitempty"`
+	BlobRef          string              `json:"blob_ref,omitempty"`
 }
 
 type sessionMessageBlob struct {
@@ -53,20 +54,21 @@ type sessionMessageBlob struct {
 
 func messageToSessionLine(message Message) sessionMessageLine {
 	return sessionMessageLine{
-		MemoryExcluded:  message.MemoryExcluded,
-		ID:              message.ID,
-		RoomSequence:    message.RoomSequence,
-		ClientMessageID: message.ClientMessageID,
-		SenderID:        message.SenderID,
-		Kind:            message.Kind,
-		Content:         message.Content,
-		Event:           message.Event,
-		Metadata:        message.Metadata,
-		CreatedAt:       message.CreatedAt.UTC().Format(timeRFC3339Nano),
-		Mentions:        message.Mentions,
-		RelatesTo:       message.RelatesTo,
-		Thread:          message.Thread,
-		Attachments:     message.Attachments,
+		ScionRecipientID: message.ScionRecipientID,
+		MemoryExcluded:   message.MemoryExcluded,
+		ID:               message.ID,
+		RoomSequence:     message.RoomSequence,
+		ClientMessageID:  message.ClientMessageID,
+		SenderID:         message.SenderID,
+		Kind:             message.Kind,
+		Content:          message.Content,
+		Event:            message.Event,
+		Metadata:         message.Metadata,
+		CreatedAt:        message.CreatedAt.UTC().Format(timeRFC3339Nano),
+		Mentions:         message.Mentions,
+		RelatesTo:        message.RelatesTo,
+		Thread:           message.Thread,
+		Attachments:      message.Attachments,
 	}
 }
 
@@ -76,20 +78,21 @@ func sessionLineToMessage(line sessionMessageLine) (Message, error) {
 		return Message{}, err
 	}
 	return Message{
-		MemoryExcluded:  line.MemoryExcluded,
-		ID:              line.ID,
-		RoomSequence:    line.RoomSequence,
-		ClientMessageID: line.ClientMessageID,
-		SenderID:        line.SenderID,
-		Kind:            line.Kind,
-		Content:         line.Content,
-		Event:           line.Event,
-		Metadata:        retiredclaws.MessageMetadata(line.Metadata),
-		CreatedAt:       createdAt,
-		Mentions:        line.Mentions,
-		RelatesTo:       line.RelatesTo,
-		Thread:          line.Thread,
-		Attachments:     cloneMessageAttachments(line.Attachments),
+		ScionRecipientID: line.ScionRecipientID,
+		MemoryExcluded:   line.MemoryExcluded,
+		ID:               line.ID,
+		RoomSequence:     line.RoomSequence,
+		ClientMessageID:  line.ClientMessageID,
+		SenderID:         line.SenderID,
+		Kind:             line.Kind,
+		Content:          line.Content,
+		Event:            line.Event,
+		Metadata:         retiredclaws.MessageMetadata(line.Metadata),
+		CreatedAt:        createdAt,
+		Mentions:         line.Mentions,
+		RelatesTo:        line.RelatesTo,
+		Thread:           line.Thread,
+		Attachments:      cloneMessageAttachments(line.Attachments),
 	}, nil
 }
 

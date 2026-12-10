@@ -44,8 +44,7 @@ import { formatProgressToolDuration, isExecutionToolKind, progressToolStatus } f
 import {
   isDirectConversation,
   resolveUserByLocalIdentity,
-  roomType,
-  RoomTypes,
+  usesUnreadNotifications,
   type IMConversation,
   type IMMessage,
   type LocaleCode,
@@ -186,7 +185,7 @@ function ActivityPanel({
   const actorFilterDragRef = useRef({ dragged: false, pointerID: -1, startScrollLeft: 0, startX: 0 });
   const direct = isDirectConversation(conversation);
   const collaboration = usesCollaborationTranscript(conversation);
-  const autonomous = collaboration && roomType(conversation) === RoomTypes.autonomous;
+  const autonomous = collaboration && usesUnreadNotifications(conversation);
   const [showEvents, setShowEvents] = useState(false);
   const turnGroups = useMemo(
     () => (collaboration ? collaborationTurns(messages, history.sources) : null),

@@ -194,6 +194,8 @@ function StartTaskForm({
   const [{ target: targetOverride, revision }, setTarget] = useState({ target: initialTarget, revision: 0 });
   const target = targetOverride || location.state?.draftSelection?.target || "";
   const [collaborationMode, setCollaborationMode] = useState<keyof typeof collaborationModes>(RoomTypes.onDemand);
+  const [scionRepo, setScionRepo] = useState("");
+  // A flow belongs to the team it was composed for; another team falls back to the roundtable.
   const collaborationModeID = useId();
   const { title: modeTitle, hint: modeHint, icon: ModeIcon } = collaborationModes[collaborationMode];
   const [examplesHidden, setExamplesHidden] = useState(() => {
@@ -243,15 +245,18 @@ function StartTaskForm({
   const selectedAgent = agents.find((agent) => selected === `agent:${agent.id}`);
   const managerDirect = Boolean(manager && selectedAgent?.id === manager.id);
   const selectedTeam = teams.find((team) => selected === `team:${team.id}`);
-  const autonomous = !selectedAgent && !selectedCloud && collaborationMode === RoomTypes.autonomous;
+  const scion = !!scionRepo && !selected.startsWith("cloud:");
+  const coordinator = agents.find((agent) => agent.id === selectedTeam?.lead_agent_id) ?? manager;
+  const groupMode = scion ? RoomTypes.scion : collaborationMode;
+  const peerRoom = !selectedAgent && !selectedCloud && groupMode !== RoomTypes.onDemand;
   const cloudTarget = selected.startsWith("cloud:");
   const cloudRecipientUnavailable = cloudTarget && !selectedCloud;
   const workspaceDir =
-    !cloudTarget && (!selectedAgent || supportsTaskConfiguration(selectedAgent))
+    !cloudTarget && !scion && (!selectedAgent || supportsTaskConfiguration(selectedAgent))
       ? configuration.workspace_dir
       : undefined;
   const automaticWorkspace = !cloudTarget && !selectedAgent && !workspaceDir;
-  const workspaceAgent = cloudTarget || automaticWorkspace ? undefined : (selectedAgent ?? manager);
+  const workspaceAgent = cloudTarget || scion || automaticWorkspace ? undefined : (selectedAgent ?? manager);
   const workspaceAgentID = workspaceAgent?.id || "";
   const userID = sidebar?.currentUserID ?? "";
   const awaitingAgent = selected.startsWith("agent:") && !selectedAgent;
@@ -264,7 +269,10 @@ function StartTaskForm({
           userID,
           selected,
           selectedCloud?.connectionID ?? "",
-          workspaceDir || (selectedAgent ? String(agentRuntimeOptions(selectedAgent).local_workspace_dir || "") : ""),
+          scion
+            ? "scion://" + scionRepo
+            : workspaceDir ||
+                (selectedAgent ? String(agentRuntimeOptions(selectedAgent).local_workspace_dir || "") : ""),
         ));
   const removedAttachments = removed?.key === draftKey ? removed.attachments : [];
   const {
@@ -427,7 +435,7 @@ function StartTaskForm({
     resourcePicker.active ||
     !canSendResources(draftInput.content, draftInput.resource_refs, attachments.length + draftFileCount) ||
     Boolean(modelMissing);
-  const sendLabel = t(uploadProgress !== null ? "stopSending" : autonomous ? "send" : "taskEntryStart");
+  const sendLabel = t(uploadProgress !== null ? "stopSending" : peerRoom ? "send" : "taskEntryStart");
 
   function syncSlash(editor: HTMLTextAreaElement) {
     const query =
@@ -504,6 +512,7 @@ function StartTaskForm({
       setRemoved(null);
       setAttachmentWarning("");
       setUploadFailed(false);
+      setScionRepo("");
       setTarget({ target: managerTarget, revision: targetRevision.current });
       setConfiguration({});
       rememberSelection(managerTarget, {});
@@ -686,15 +695,19 @@ function StartTaskForm({
           cloud_agent: selectedCloud
             ? { agent_id: selectedCloud.id, connection_id: selectedCloud.connectionID }
             : undefined,
-          type: selectedAgent || selectedCloud ? RoomTypes.free : collaborationMode,
+          type: selectedAgent || selectedCloud ? RoomTypes.free : groupMode,
+          ...(scion ? { scion_repository: scionRepo } : {}),
           is_direct: Boolean(selectedAgent || selectedCloud),
-          configuration: selectedCloud
-            ? undefined
-            : selectedAgent
-              ? supportsTaskConfiguration(selectedAgent)
-                ? configuration
-                : undefined
-              : { workspace_dir: configuration.workspace_dir },
+          configuration:
+            selectedCloud || (scion && !selectedAgent)
+              ? undefined
+              : selectedAgent
+                ? supportsTaskConfiguration(selectedAgent)
+                  ? scion
+                    ? { ...configuration, workspace_dir: undefined }
+                    : configuration
+                  : undefined
+                : { workspace_dir: configuration.workspace_dir },
           source_team_id: selectedTeam?.id,
           manager_id:
             selectedAgent || selectedCloud ? undefined : resolveAgentChannelUserID(manager) || manager?.id || undefined,
@@ -792,7 +805,11 @@ function StartTaskForm({
             <p>
               {selectedAgent || selectedCloud
                 ? t("iaStartSubtitleDirect", { name: manager?.display_name || t("managerRoleBadge") })
-                : t(modeHint)}
+                : scion
+                  ? t("scionStartCoordinator", {
+                      name: coordinator?.display_name || coordinator?.name || t("managerRoleBadge"),
+                    })
+                  : t(modeHint)}
             </p>
           </header>
           <div className={styles.pane}>
@@ -820,6 +837,7 @@ function StartTaskForm({
                 setUploadFailed(false);
                 setSlashQuery(null);
                 const nextTarget = value.id === SOLO_TEAM_ID ? "solo" : `${value.kind}:${value.id}`;
+                setScionRepo("");
                 setTarget({ target: nextTarget, revision: targetRevision.current });
                 rememberSelection(nextTarget, {});
                 setConfiguration({});
@@ -920,7 +938,7 @@ function StartTaskForm({
                         : null
                     }
                     mentionRanges={promptMentions.mentionRanges}
-                    aria-label={t(autonomous ? "inputPlaceholder" : "taskEntryPrompt")}
+                    aria-label={t(peerRoom ? "inputPlaceholder" : "taskEntryPrompt")}
                     aria-describedby={composerHelpId}
                     placeholder={
                       resources.length || attachments.length || draft.length
@@ -928,7 +946,7 @@ function StartTaskForm({
                         : t(
                             selectedCloud
                               ? "cloudChatPlaceholder"
-                              : autonomous
+                              : peerRoom
                                 ? "inputPlaceholder"
                                 : "iaStartComposerPlaceholder",
                           )
@@ -1131,7 +1149,28 @@ function StartTaskForm({
                   {!selectedCloud ? (
                     <>
                       <TaskConfigurationToolbar
-                        configuration={configuration}
+                        repository={scionRepo}
+                        onRepositoryChange={(value) => {
+                          if (created.current || inFlight.current) return;
+                          promptMentions.reset();
+                          resetFilePanel(!!value, true);
+                          setRemoved(null);
+                          setAttachmentWarning("");
+                          setUploadFailed(false);
+                          setSlashQuery(null);
+                          if (value && draft.trim() && !draftFileCount) {
+                            const nextKey = startTaskDraftKey(userID, selected, "", "scion://" + value);
+                            const existing = getComposerDraft(nextKey);
+                            if (!readStartDraft(existing.content).text && !existing.attachments.length) {
+                              saveComposerDraft(nextKey, { ...emptyStartDraft, text: draft }, []);
+                            }
+                          }
+                          setScionRepo(value);
+                          requestID.current = createUUID();
+                        }}
+                        configuration={
+                          scion && !created.current ? { ...configuration, workspace_dir: undefined } : configuration
+                        }
                         onChange={async (value) => {
                           if (targetRevision.current !== revision || inFlight.current) return;
                           if (created.current) await entry.patch(created.current.id, { configuration: value });
@@ -1154,7 +1193,7 @@ function StartTaskForm({
                         showDirectory
                         disabled={busy}
                       />
-                      {!selectedAgent ? (
+                      {!selectedAgent && !scion ? (
                         <SelectRoot
                           value={collaborationMode}
                           disabled={busy || Boolean(created.current)}
@@ -1356,7 +1395,7 @@ function StartTaskForm({
         usersById={readySidebar.usersById}
         locale={readySidebar.locale}
         t={t}
-        toolKinds={cloudTarget ? ["browser"] : ["files", "browser"]}
+        toolKinds={cloudTarget || scion ? ["browser"] : ["files", "browser"]}
         onPreview={(item) => {
           if (!item.reference) return;
           sidePanel.openTab({

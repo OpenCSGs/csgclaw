@@ -487,7 +487,7 @@ func messageEventForParticipant(room Room, sender User, message Message, partici
 	threadRootID := threadRootID(message)
 	chatType := chatTypeForRoom(room)
 	mentions := mentionsForParticipant(message.Mentions, participantID)
-	mentioned := len(mentions) > 0 || (!room.IsDirect && (room.NotifyAllAgents || room.IsAutonomous()))
+	mentioned := len(mentions) > 0 || (!room.IsDirect && (room.NotifyAllAgents || room.UsesUnreadNotifications()))
 	if room.IsOnDemand() && canonicalIMUserID(participantID) == canonicalIMUserID(room.ManagerID) {
 		// Manager is the implicit addressee of human input. Preserve the actual
 		// message/mentions, but mark it addressed for downstream runtime routing.
@@ -544,7 +544,7 @@ func messageEventForParticipant(room Room, sender User, message Message, partici
 	}
 	cmd, commandOK, commandErr := slashcommand.Parse(strings.TrimSpace(text))
 	reset := commandErr == nil && commandOK && slashcommand.IsNewConversationCommand(cmd) && event.ResourceSelection == nil
-	if room.IsAutonomous() && !reset {
+	if room.UsesUnreadNotifications() && !reset {
 		event.NotificationOnly = true
 		event.Text = ""
 		event.MemoryText = ""
@@ -566,6 +566,9 @@ func roomExecutionTaskID(room Room, message Message) string {
 
 func textForParticipantEvent(message Message, participantID string) string {
 	content := message.Content
+	if message.Event != nil && message.Event.Key == ScionIssueMentionEventKey {
+		return fmt.Sprintf("Scion issue %s\n\n%s", message.Event.Title, content)
+	}
 	userID := userIDForParticipantID(participantID)
 	if content == "" || userID == "" || HasMentionTagForUser(content, userID) {
 		return content
@@ -745,6 +748,22 @@ func shouldNotifyParticipant(room Room, sender User, message Message, participan
 	if !containsUserIDInRoom(room, participantID) {
 		return false
 	}
+	if room.IsScion() {
+		if room.Archived || !autonomousInboxEntry(message) {
+			return false
+		}
+		if len(message.Mentions) > 0 || IsScionCommentNotice(message) {
+			return messageMentionsParticipant(message, participantID)
+		}
+		if !humanRole(strings.ToLower(strings.TrimSpace(sender.Role))) {
+			return false
+		}
+		recipient := message.ScionRecipientID
+		if recipient == "" {
+			recipient = ScionRoomCoordinator(room)
+		}
+		return canonicalIMUserID(recipient) == userID
+	}
 	if room.IsOnDemand() && !room.IsDirect {
 		manager := canonicalIMUserID(room.ManagerID)
 		if manager == "" {
@@ -767,6 +786,9 @@ func shouldNotifyParticipant(room Room, sender User, message Message, participan
 		// mentions in ordinary prose are not new work assignments.
 		taskID := taskmeta.ID(message.Metadata)
 		return taskID != "" && messageMentionsParticipant(message, participantID)
+	}
+	if room.ScionRepository != "" && IsScionCommentNotice(message) {
+		return messageMentionsParticipant(message, participantID)
 	}
 	return room.IsDirect || room.IsAutonomous() || room.NotifyAllAgents || messageMentionsParticipant(message, participantID)
 }

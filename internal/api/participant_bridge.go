@@ -46,7 +46,7 @@ func (h *Handler) PublishParticipantEvent(evt im.Event) {
 	}
 	defer func() {
 		state := h.diagnosticDeliveryState(evt.RoomID, evt.Message.ID)
-		if _, reset, _ := newConversationCommandReason(evt.Message.Content); reset {
+		if _, reset, _ := participantMessageReset(*evt.Message); reset {
 			state = "no_execution"
 		}
 		h.im.Diagnostics().SourceDispatched(evt.RoomID, evt.Message.ID, state)
@@ -76,7 +76,7 @@ func (h *Handler) PublishParticipantEvent(evt im.Event) {
 		return
 	}
 	room = h.participantDeliveryRoom(room, *evt.Message)
-	if reason, ok, err := newConversationCommandReason(evt.Message.Content); err != nil {
+	if reason, ok, err := participantMessageReset(*evt.Message); err != nil {
 		slog.Warn("parse new conversation command failed", "room_id", evt.RoomID, "message_id", evt.Message.ID, "error", err)
 	} else if ok {
 		missed := h.publishNewConversationParticipantEvent(context.Background(), room, *evt.Sender, *evt.Message, reason)
@@ -87,8 +87,15 @@ func (h *Handler) PublishParticipantEvent(evt im.Event) {
 	h.reconnectMissedParticipantAgents(evt.Sender.ID, missed)
 }
 
+func participantMessageReset(message im.Message) (string, bool, error) {
+	if im.IsScionCommentNotice(message) {
+		return "", false, nil
+	}
+	return newConversationCommandReason(message.Content)
+}
+
 func (h *Handler) participantDeliveryRoom(room im.Room, message im.Message) im.Room {
-	if !room.IsAutonomous() && room.NotifyAllAgents && h.isAgentSender(message.SenderID) {
+	if !room.UsesUnreadNotifications() && room.NotifyAllAgents && h.isAgentSender(message.SenderID) {
 		room.NotifyAllAgents = false
 	}
 	return room
@@ -429,6 +436,9 @@ func roomForParticipantBridgeTarget(room im.Room, target participantBridgeTarget
 	if target.matches(out.ManagerID) {
 		out.ManagerID = target.bridgeID
 	}
+	if target.matches(out.CoordinatorID) {
+		out.CoordinatorID = target.bridgeID
+	}
 	out.Members = make([]string, 0, len(room.Members))
 	seen := make(map[string]struct{}, len(room.Members))
 	for _, memberID := range room.Members {
@@ -621,6 +631,7 @@ func (h *Handler) replayRecentParticipantMessages(participantID, lastEventID str
 	cutoff := time.Now().UTC().Add(-participantReplayWindow)
 	replayAfter, hasReplayCursor := replayCursor(rooms, lastEventID)
 	for _, room := range rooms {
+		scion := room.IsScion()
 		for idx, message := range room.Messages {
 			if !message.CreatedAt.IsZero() && message.CreatedAt.Before(cutoff) {
 				continue
@@ -628,17 +639,17 @@ func (h *Handler) replayRecentParticipantMessages(participantID, lastEventID str
 			if hasReplayCursor && isAtOrBeforeReplayCursor(message, lastEventID, replayAfter) {
 				continue
 			}
-			if h.isAgentSender(message.SenderID) {
+			if !scion && h.isAgentSender(message.SenderID) {
 				continue
 			}
-			if h.hasLaterMessageFromBridgeTarget(room.Messages[idx+1:], participantID) {
+			if !scion && h.hasLaterMessageFromBridgeTarget(room.Messages[idx+1:], participantID) {
 				continue
 			}
 			sender, ok := h.im.User(message.SenderID)
 			if !ok {
 				continue
 			}
-			if reason, ok, err := newConversationCommandReason(message.Content); err != nil {
+			if reason, ok, err := participantMessageReset(message); err != nil {
 				slog.Warn("parse new conversation command failed", "participant_id", participantID, "message_id", message.ID, "error", err)
 				h.enqueueParticipantMessageEventForBridgeID(room, sender, message, participantID, "")
 				continue

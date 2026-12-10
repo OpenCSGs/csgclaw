@@ -293,7 +293,7 @@ func (a *Adapter) Run(ctx context.Context, binding channel.Binding, event channe
 		current, err = a.roomContext(request)
 		if err != nil {
 			if a.room != nil {
-				if room, ok := a.room(turn.RoomID); ok && room.IsAutonomous() {
+				if room, ok := a.room(turn.RoomID); ok && room.UsesUnreadNotifications() {
 					return channel.Outcome{Turn: turn, Result: failed(agentengine.ErrorInvalidRequest, "resolve room context: "+err.Error())}, err
 				}
 			}
@@ -302,7 +302,7 @@ func (a *Adapter) Run(ctx context.Context, binding channel.Binding, event channe
 		if current.Skip {
 			return channel.Outcome{Turn: turn, Result: agentengine.TurnResult{Status: agentengine.TurnSucceeded}}, nil
 		}
-		turn.Autonomous = current.Role == roomtask.TurnRoleAutonomous
+		turn.Autonomous = current.Role == roomtask.TurnRoleAutonomous || current.Role == roomtask.TurnRoleScion
 	}
 	turn.AgentTurn = true
 	if turn.Autonomous {

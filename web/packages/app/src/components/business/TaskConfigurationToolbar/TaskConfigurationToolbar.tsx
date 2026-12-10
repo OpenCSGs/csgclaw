@@ -30,6 +30,8 @@ export function TaskConfigurationToolbar({
   showDirectory = true,
   disabled = false,
   configuration = {},
+  repository,
+  onRepositoryChange,
   directoryLocked = false,
   directoryMode = "agent",
   onChange,
@@ -40,6 +42,8 @@ export function TaskConfigurationToolbar({
   showDirectory?: boolean;
   disabled?: boolean;
   configuration?: TaskConfiguration;
+  repository?: string;
+  onRepositoryChange?: (repo: string) => void;
   directoryLocked?: boolean;
   directoryMode?: "agent" | "collaboration";
   onChange?: (value: TaskConfiguration) => void | Promise<void>;
@@ -141,6 +145,8 @@ export function TaskConfigurationToolbar({
       <div className={styles.root} title={!editable ? t("taskConfigurationUnsupported") : undefined}>
         {showDirectory ? (
           <TaskDirectoryPicker
+            repository={repository}
+            onRepositoryChange={onRepositoryChange}
             value={configuration.workspace_dir || ""}
             defaultDirectory={directoryMode === "collaboration" ? "" : String(options.local_workspace_dir || "")}
             defaultLabel={directoryMode === "collaboration" ? t("collaborationWorkdirAutomatic") : undefined}

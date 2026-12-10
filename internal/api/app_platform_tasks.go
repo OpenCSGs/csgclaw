@@ -41,6 +41,7 @@ func taskToolPayload(args, fields map[string]any) map[string]any {
 
 func (h *Handler) registerAppPlatformTaskTools(agentID string) {
 	h.registerAppRoomTaskTools(agentID)
+	h.registerScionWorkspaceTools(agentID)
 	h.registerAutonomousRoomTaskTools(agentID)
 	h.registerAppDirectTaskTools(agentID)
 	h.registerAppTeamTaskTools(agentID)
@@ -57,7 +58,7 @@ func (h *Handler) registerAppRoomTaskTools(agentID string) {
 	plan := taskToolFields("summary", "request_id")
 	plan["append"] = map[string]any{"type": "boolean"}
 	plan["auto_start"] = map[string]any{"type": "boolean"}
-	planItem := taskToolFields("id_ref", "title", "body", "assigned_to")
+	planItem := taskToolFields("id_ref", "title", "body", "assigned_to", "scion_path")
 	planItem["depends_on_refs"] = map[string]any{"type": "array", "items": map[string]any{"type": "string"}}
 	plan["tasks"] = map[string]any{"type": "array", "items": map[string]any{"type": "object", "properties": planItem, "required": []string{"id_ref", "title", "assigned_to"}, "additionalProperties": false}}
 	claim := map[string]any{"attempt": map[string]any{"type": "integer", "minimum": 1}}
@@ -72,6 +73,7 @@ func (h *Handler) registerAppRoomTaskTools(agentID string) {
 	report := taskToolFields("outcome", "summary")
 	report["outcome"] = map[string]any{"type": "string", "enum": []string{"succeeded", "issues", "failed", "stopped"}}
 	ops := []operation{
+		{"room_scion_browse", "Read the pinned Scion repository baseline for your active, approved room task. Use operation list (path optional) or read (relative file path).", http.MethodPost, map[string]any{"attempt": claim["attempt"], "path": map[string]any{"type": "string"}, "operation": map[string]any{"type": "string", "enum": []string{"list", "read"}}}, []string{"task_id", "attempt", "operation"}, false, true, h.handleScionWorkerBrowse},
 		{"room_tasks_list", "List tasks in a collaboration room you belong to.", http.MethodGet, nil, nil, false, true, h.handleListRoomTasks},
 		{"room_task_get", "Read a task in a collaboration room you belong to.", http.MethodGet, nil, []string{"task_id"}, false, true, h.handleGetRoomTask},
 		{"room_task_create", "Create a parent task from a user message or stable Manager request; room Manager only.", http.MethodPost, taskToolFields("source_message_id", "title", "body"), []string{"source_message_id", "title"}, true, false, h.handleCreateRoomTask},

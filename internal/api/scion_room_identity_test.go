@@ -1,0 +1,240 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	agent "csgclaw/internal/agentengine/agents"
+	"csgclaw/internal/apitypes"
+	"csgclaw/internal/apps"
+	"csgclaw/internal/im"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/encoding/protowire"
+)
+
+type scionRoomRPCFake struct{ scionRPCFake }
+
+func (scionRoomRPCFake) Close() error { return nil }
+
+func TestScionRoomIdentityRespectsServerLimits(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		errors     []codes.Code
+		wantAction string
+		wantTTL    time.Duration
+	}{
+		{"duration limit", []codes.Code{codes.InvalidArgument}, "land", 30 * 24 * time.Hour},
+		{"permission limit", []codes.Code{codes.PermissionDenied}, "write", scionRoomIdentityTTL},
+		{"both limits", []codes.Code{codes.InvalidArgument, codes.PermissionDenied, codes.InvalidArgument}, "write", 30 * 24 * time.Hour},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			attempt := 0
+			expiry := time.Now().Add(test.wantTTL).Truncate(time.Millisecond)
+			conn := scionRPCFake{fail: func(method string) error {
+				if method != "/scion.v1.AdminService/CreateAgentIdentity" {
+					t.Fatalf("unexpected method %s", method)
+				}
+				if attempt >= len(test.errors) {
+					return nil
+				}
+				code := test.errors[attempt]
+				attempt++
+				return status.Error(code, "server limit")
+			}, invoke: func(_ context.Context, _ string, input []byte) []byte {
+				scope := []byte(scionProtoField(input, 2))
+				if scionProtoField(scope, 1) != "user/alice/demo" || scionProtoField(scope, 2) != test.wantAction ||
+					scionProtoNumber(input, 3) != uint64(test.wantTTL/time.Second) {
+					t.Fatal("incorrect scope or TTL after server refusal")
+				}
+				info := scionProtoString(scionProtoString(nil, 1, "agent:dev"), 3, "alice")
+				info = protowire.AppendVarint(protowire.AppendTag(info, 5, protowire.VarintType), uint64(expiry.UnixMilli()))
+				return scionProtoString(scionProtoString(nil, 1, string(info)), 2, "fixture")
+			}}
+			id, err := issueScionRoomIdentity(t.Context(), conn, "alice", "dev", "alice/demo", "user/alice/demo")
+			if err != nil || id.MaxAction != test.wantAction || !id.ExpiresAt.Equal(expiry) {
+				t.Fatal("did not retain the issued grant", err)
+			}
+		})
+	}
+}
+
+func TestScionRoomReusesDelegatedIdentitiesAfterRemovalAndReconnect(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "apps.json")
+	service, err := apps.NewService(path, apps.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = service.Close() })
+	resource, err := service.Create(ctx, "", apps.CreateRequest{AppID: "scion", Kind: apps.KindCLI})
+	if err != nil {
+		t.Fatal(err)
+	}
+	account := apps.ScionAccountCredential{Token: "scn_pat_human_fixture", Subject: "alice", ID: "pat"}
+	if err := service.SaveScionAccountCredential(resource.InstallationID, &account); err != nil {
+		t.Fatal(err)
+	}
+	messages := im.NewService()
+	for _, id := range []string{"dev", "qa"} {
+		if _, _, err := messages.EnsureAgentUser(im.EnsureAgentUserRequest{ID: id, Name: "Editable-" + id, Role: "worker"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := &Handler{im: messages, apps: service}
+	issued := map[string]string{}
+	accountRevoked := false
+	expiry := uint64(time.Now().Add(time.Hour).UnixMilli())
+	conn := scionRoomRPCFake{scionRPCFake{invoke: func(ctx context.Context, method string, input []byte) []byte {
+		t.Helper()
+		md, _ := metadata.FromOutgoingContext(ctx)
+		if method != "/scion.v1.AuthService/ExchangeToken" && strings.Join(md.Get("authorization"), "") != "Bearer fixture-access" {
+			t.Fatalf("%s did not use the validated grant owner", method)
+		}
+		switch method {
+		case "/scion.v1.AuthService/ExchangeToken":
+			if scionProtoField(input, 1) != account.Token {
+				t.Fatal("wrong account used to authorize")
+			}
+			reply := scionProtoString(scionProtoString(nil, 1, "fixture-access"), 3, "alice")
+			return protowire.AppendVarint(protowire.AppendTag(reply, 2, protowire.VarintType), expiry)
+		case "/scion.v1.RepoService/GetRepo":
+			if scionProtoField(input, 1) != "alice/demo" {
+				t.Fatal("known repository aliases should reuse the existing grant")
+			}
+			return scionProtoString(nil, 1, string(scionProtoString(nil, 1, "user/alice/demo")))
+		case "/scion.v1.AdminService/CreateAgentIdentity":
+			id := scionProtoField(input, 1)
+			scope := []byte(scionProtoField(input, 2))
+			if issued[id] != "" || strings.Contains(id, "Editable") || id == "" ||
+				scionProtoField(scope, 1) != "user/alice/demo" || scionProtoField(scope, 2) != "land" ||
+				scionProtoNumber(input, 3) != uint64(scionRoomIdentityTTL/time.Second) {
+				t.Fatal("wrong identity label, scope, TTL or duplicate creation")
+			}
+			subject := "agent:" + id
+			token := "fixture-token-" + id
+			issued[id] = token
+			info := scionProtoString(scionProtoString(nil, 1, subject), 3, "alice")
+			info = protowire.AppendVarint(protowire.AppendTag(info, 5, protowire.VarintType), expiry)
+			return scionProtoString(scionProtoString(nil, 1, string(info)), 2, token)
+		case "/scion.v1.AdminService/RevokeToken":
+			if scionProtoField(input, 1) != account.ID {
+				t.Fatal("disconnect should revoke only the account credential")
+			}
+			accountRevoked = true
+			return nil
+		default:
+			t.Fatalf("unexpected RPC %s", method)
+			return nil
+		}
+	}}}
+	h.scionRooms.dialIdentity = func() (scionRoomRPC, error) { return conn, nil }
+	routes := h.Routes()
+	call := func(method, route, data string, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(method, "/api/v1/rooms"+route, strings.NewReader(data))
+		req.Header.Set("Content-Type", "application/json")
+		routes.ServeHTTP(w, req)
+		if w.Code != want {
+			t.Fatalf("%s %s: %d %s", method, route, w.Code, w.Body.String())
+		}
+		if strings.Contains(w.Body.String(), "fixture-token") {
+			t.Fatal("room API exposed a credential")
+		}
+		return w
+	}
+	create := func(repository string) apitypes.Room {
+		t.Helper()
+		w := call(http.MethodPost, "", fmt.Sprintf(`{"title":"Collaboration","type":"scion","member_ids":["dev","qa"],"scion_repository":%q}`, repository), 201)
+		var room apitypes.Room
+		if err := json.Unmarshal(w.Body.Bytes(), &room); err != nil {
+			t.Fatal(err)
+		}
+		return room
+	}
+	room, other := create("alice/demo"), create("user/alice/demo")
+	if len(issued) != 2 {
+		t.Fatal("expected exactly one identity per Agent for the repository")
+	}
+	devID := h.scionRoomAgentID("dev")
+	h.svc = appTaskTestRecords{records: map[string]agent.Agent{devID: {ID: devID, Name: "Renamed Dev"}}}
+	issue := scionIssue{Author: "agent:" + devID}
+	issue.addActorNames(h.scionRoomActorNames(ctx, other))
+	h.svc = nil
+	if issue.ActorNames[issue.Author] != "Renamed Dev" || issue.Author != "agent:"+devID {
+		t.Fatal("expected the current local name without rewriting the Scion subject")
+	}
+	repo := &testScion{branches: map[string]string{"trunk": strings.Repeat("a", 64)}, issues: map[int]scionIssue{}}
+	h.scionRooms.agentConnect = func(_ context.Context, repoName, token string) (scionClient, error) {
+		if repoName != room.ScionRepository || token != issued[devID] || token == account.Token {
+			t.Fatal("Agent's MCP call did not use its own token")
+		}
+		return repo, nil
+	}
+	if _, err := h.scionConversation(ctx, room.ID, "dev", scionWorkInput{Operation: "issues", Scope: "repository"}, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.scionConversation(ctx, room.ID, messages.CurrentUserID(), scionWorkInput{Operation: "issues"}, true); err == nil {
+		t.Fatal("user was permitted to use an Agent token")
+	}
+	call(http.MethodDelete, "/"+other.ID, "", 204)
+	call(http.MethodDelete, "/"+room.ID+"/members/"+messages.ResolveUserID("qa"), fmt.Sprintf(`{"inviter_id":%q}`, messages.CurrentUserID()), 200)
+	call(http.MethodPost, "/"+room.ID+"/members", fmt.Sprintf(`{"inviter_id":%q,"user_ids":["qa"]}`, messages.CurrentUserID()), 200)
+	call(http.MethodDelete, "/"+room.ID, "", 204)
+	room = create("alice/demo")
+	if err := h.disconnectScionCredentials(ctx, conn, resource.InstallationID, account); err != nil || !accountRevoked {
+		t.Fatalf("failed to disconnect the account: %v", err)
+	}
+	if err := service.SaveScionAccountCredential(resource.InstallationID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.scionConversation(ctx, room.ID, "dev", scionWorkInput{Operation: "issues"}, true); err == nil {
+		t.Fatal("used a retained identity while the account was disconnected")
+	}
+	reopened, err := apps.NewService(path, apps.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = reopened.Close() })
+	identities := reopened.ScionRoomIdentities(resource.InstallationID)
+	if len(identities) != 2 {
+		t.Fatalf("expected two retained identities, got %d", len(identities))
+	}
+	for _, identity := range identities {
+		if identity.Token != issued[identity.AgentID] || identity.Revoked || identity.Subject != "agent:"+identity.AgentID {
+			t.Fatal("room removal or disconnect did not retain the original binding")
+		}
+	}
+	h.apps = reopened
+	account.Token = "scn_pat_human_reconnected_fixture"
+	if err := reopened.SaveScionAccountCredential(resource.InstallationID, &account); err != nil {
+		t.Fatal(err)
+	}
+	room = create("alice/demo")
+	if _, err := h.scionConversation(ctx, room.ID, "dev", scionWorkInput{Operation: "issues"}, true); err != nil {
+		t.Fatal(err)
+	}
+	// A connected account can renew a single expired binding without reauthorizing the room.
+	for _, id := range reopened.ScionRoomIdentities(resource.InstallationID) {
+		if id.AgentID != devID {
+			continue
+		}
+		id.ExpiresAt = time.Now().Add(-time.Minute)
+		if err := reopened.SaveScionRoomIdentity(resource.InstallationID, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	delete(issued, devID)
+	if _, err := h.scionConversation(ctx, room.ID, "dev", scionWorkInput{Operation: "issues"}, true); err != nil || issued[devID] == "" {
+		t.Fatalf("expired binding was not renewed: %v", err)
+	}
+}

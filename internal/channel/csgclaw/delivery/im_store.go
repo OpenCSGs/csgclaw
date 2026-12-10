@@ -55,12 +55,13 @@ func (s *IMTranscriptStore) DeliverMessage(ctx context.Context, turn channel.Tur
 		return err
 	}
 	_, err := s.im.DeliverMessageContext(ctx, im.DeliverMessageRequest{
-		RoomID:       strings.TrimSpace(turn.RoomID),
-		SenderID:     s.senderID(turn.ParticipantID),
-		Content:      text,
-		MessageID:    finalMessageID(turn),
-		ThreadRootID: strings.TrimSpace(turn.ThreadRootID),
-		Metadata:     transcriptMetadata("final", turn, nil),
+		RoomID:        strings.TrimSpace(turn.RoomID),
+		SenderID:      s.senderID(turn.ParticipantID),
+		Content:       text,
+		MessageID:     finalMessageID(turn),
+		ReplySourceID: turn.SourceMessageID,
+		ThreadRootID:  strings.TrimSpace(turn.ThreadRootID),
+		Metadata:      transcriptMetadata("final", turn, nil),
 	})
 	return err
 }
@@ -85,6 +86,7 @@ func (s *IMTranscriptStore) DeliverFinalMessage(
 		SenderID:          s.senderID(turn.ParticipantID),
 		Content:           text,
 		MessageID:         finalMessageID(turn),
+		ReplySourceID:     turn.SourceMessageID,
 		ThreadRootID:      strings.TrimSpace(turn.ThreadRootID),
 		Metadata:          transcriptMetadata("final", turn, nil),
 		AttachmentSources: uploads,

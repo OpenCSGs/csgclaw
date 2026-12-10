@@ -153,3 +153,91 @@ func TestCollaborationCreationRetryKeepsOriginalTeamAndDirectory(t *testing.T) {
 		})
 	}
 }
+
+func TestScionRoomBindingSurvivesRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	svc, err := NewServiceFromPath(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := CreateRoomRequest{Title: "Scion", CreatorID: "user-admin", Type: apitypes.RoomTypeScion, ScionRepository: "acme/demo", ClientRequestID: "new-scion-room"}
+	r, err := svc.CreateRoom(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored, err := NewServiceFromPath(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := restored.Room(r.ID)
+	wantDir := filepath.Join(filepath.Dir(path), "workspaces", r.ID)
+	if !ok || got.Type != apitypes.RoomTypeScion || got.IsAutonomous() || got.ScionRepository != "acme/demo" || got.ScionBranch != "" || requestedWorkspaceDir(got.Configuration) != wantDir {
+		t.Fatalf("Scion binding lost after restart: %+v", got)
+	}
+	files, err := os.ReadDir(wantDir)
+	if err != nil || len(files) != 0 {
+		t.Fatalf("expected an empty shared workspace without a checkout: %v, %v", files, err)
+	}
+	retry, err := restored.CreateRoom(req)
+	if err != nil || retry.ID != r.ID || requestedWorkspaceDir(retry.Configuration) != wantDir {
+		t.Fatalf("room retry lost shared workspace: %+v %v", retry.Configuration, err)
+	}
+	if _, err := restored.UpdateRoom(r.ID, UpdateRoomRequest{Configuration: &taskconfig.Config{WorkspaceDir: t.TempDir()}}); err == nil {
+		t.Fatal("Scion cannot be rebound to a local path")
+	}
+}
+
+func TestExistingScionDirectGetsRoomDirectoryAndKeepsModel(t *testing.T) {
+	legacy := NewService()
+	req := CreateRoomRequest{Title: "Direct", CreatorID: "admin", IsDirect: true, MemberIDs: []string{ManagerUserID}, ScionRepository: "acme/demo", Configuration: &taskconfig.Config{ModelID: "existing"}}
+	r, err := legacy.CreateRoom(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "state.json")
+	if err := SaveBootstrap(path, legacy.Bootstrap()); err != nil {
+		t.Fatal(err)
+	}
+	want := taskconfig.Config{ModelID: "existing", WorkspaceDir: filepath.Join(filepath.Dir(path), "workspaces", r.ID)}
+	for range 2 {
+		svc, err := NewServiceFromPath(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, ok := svc.Room(r.ID)
+		if !ok || !got.IsDirect || got.Configuration == nil || *got.Configuration != want {
+			t.Fatalf("lost direct room configuration: %+v", got.Configuration)
+		}
+	}
+}
+
+func TestScionRoundtableWorkPersists(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	s, err := NewServiceFromPath(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	room, err := s.CreateRoom(CreateRoomRequest{Title: "Remote", CreatorID: "user-admin", Type: apitypes.RoomTypeScion, ScionRepository: "org/demo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := apitypes.ScionWorkItem{Number: 10, Path: "report.md", Base: "initial", Branch: "task/work"}
+	if err = s.RecordScionWork(room.ID, room.ScionRepository, item); err != nil {
+		t.Fatal(err)
+	}
+	item.Commit = "verified"
+	if err = s.RecordScionWork(room.ID, room.ScionRepository, item); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := NewServiceFromPath(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := restored.Room(room.ID)
+	if !ok || len(got.ScionWork) != 1 || got.ScionWork[0] != item || requestedWorkspaceDir(got.Configuration) == "" {
+		t.Fatalf("lost remote work: %+v", got.ScionWork)
+	}
+	if err = restored.RecordScionWork(room.ID, "org/other", item); err == nil {
+		t.Fatal("wrong repo accepted")
+	}
+}

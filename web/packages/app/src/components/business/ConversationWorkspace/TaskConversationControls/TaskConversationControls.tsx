@@ -8,7 +8,14 @@ import { SquarePen } from "lucide-react";
 import { Button, Tooltip } from "@/components/ui";
 import type { ConversationWorkingParticipant } from "@/components/business/ConversationPane";
 import { resolveAgentChannelUserID, type AgentLike } from "@/models/agents";
-import { isEventMessage, isToolCallMessage, type IMConversation, type TranslateFn } from "@/models/conversations";
+import {
+  isEventMessage,
+  isOnDemandConversation,
+  isToolCallMessage,
+  usesUnreadNotifications,
+  type IMConversation,
+  type TranslateFn,
+} from "@/models/conversations";
 import styles from "./TaskConversationControls.module.css";
 import { ConversationContextUsage } from "./ConversationContextUsage";
 import { TaskConfigurationToolbar } from "@/components/business/TaskConfigurationToolbar";
@@ -38,6 +45,7 @@ export function TaskConversationControls({
   const hasChatMessages = conversation.messages.some(
     (message) => !isEventMessage(message) && !isToolCallMessage(message),
   );
+  const unreadRoom = usesUnreadNotifications(conversation);
   const cloudPending = hasPendingCloudTask(conversation);
   return (
     <div className={styles.controls}>
@@ -48,10 +56,11 @@ export function TaskConversationControls({
             t={t}
             agent={agent}
             showModel={Boolean(agent && conversation.is_direct)}
+            repository={conversation.scion_repository}
             showDirectory={Boolean(
+              conversation.scion_repository ||
               conversation.is_direct ||
-              (["on_demand", "autonomous"].includes(conversation.type || "") &&
-                conversation.configuration?.workspace_dir),
+              ((isOnDemandConversation(conversation) || unreadRoom) && conversation.configuration?.workspace_dir),
             )}
             configuration={conversation.configuration}
             directoryLocked
@@ -62,7 +71,7 @@ export function TaskConversationControls({
             }
             onChange={entry ? (value) => entry.patch(conversation.id, { configuration: value }) : undefined}
           />
-          {conversation.type === "autonomous" && conversation.autonomous_state?.paused ? (
+          {unreadRoom && conversation.autonomous_state?.paused ? (
             <span role="status" className="shrink-0 whitespace-nowrap text-sm text-[var(--muted)]">
               {t("autonomousPaused")}
             </span>
@@ -85,7 +94,7 @@ export function TaskConversationControls({
           t={t}
         />
       ) : null}
-      {onNewTask && !conversation.cloud_agent && conversation.type !== "autonomous" && hasChatMessages ? (
+      {onNewTask && !conversation.cloud_agent && !unreadRoom && hasChatMessages ? (
         <NewTaskButton
           label={t("taskEntryNew")}
           onClick={() =>

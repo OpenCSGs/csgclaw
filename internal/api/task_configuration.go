@@ -51,7 +51,7 @@ func (h *Handler) validateTaskConfiguration(room apitypes.Room, configuration *t
 	if room.Configuration != nil && cfg.WorkspaceDir != room.Configuration.WorkspaceDir {
 		return nil, fmt.Errorf("working directory is locked; start a new task")
 	}
-	if cfg.WorkspaceDir == "" && room.Configuration == nil && h.workspace != nil {
+	if room.ScionRepository == "" && cfg.WorkspaceDir == "" && room.Configuration == nil && h.workspace != nil {
 		cfg.WorkspaceDir, err = h.configuredAgentWorkspace(got.ID, got.RuntimeOptions)
 		if err != nil {
 			return nil, err

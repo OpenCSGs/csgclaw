@@ -1,0 +1,165 @@
+import { get, patch, post } from "@/api/client";
+import type { MessageAttachment } from "@/models/attachments";
+import type { CollaborationFlow } from "@/models/scionFlow";
+
+export type ScionComment = {
+  id: number;
+  author: string;
+  body: string;
+  created_at_ms?: number;
+  notice_failed?: boolean;
+  reply_to_comment_id?: number;
+};
+
+export type ScionIssue = {
+  title: string;
+  acceptance?: string;
+  checkpoint_step?: number;
+  step?: number;
+  unlocks_count?: number;
+  awaiting_independent_review?: boolean;
+  author?: string;
+  actor_display_names?: Record<string, string>;
+  comments?: number;
+  labels?: string[];
+  milestone?: number;
+  difficulty?: string;
+  parent_repo?: string;
+  linked_to_room?: boolean;
+  body?: string;
+  workspace_attachments?: MessageAttachment[];
+  workspace_commit?: string;
+  workspace_review?: number;
+  comment_list?: ScionComment[];
+  kind?: string;
+  priority?: string;
+  parent_number?: number;
+  assignees?: string[];
+  effective_lane?: string;
+  updated_at_ms?: number;
+  created_at_ms?: number;
+  closed_at_ms?: number;
+  closed_by?: string;
+  close_reason?: ScionCloseReason;
+  design_doc?: string;
+  test_status?: ScionTestStatus;
+  defer_until_ms?: number;
+  blocked_triage?: boolean;
+  child_summary?: { done?: number; total: number };
+  submission?: { phase: string; review: number };
+  timeline?: { kind: string; actor?: string; detail?: string; created_at_ms?: number }[];
+  permissions?: { edit: boolean; write: boolean };
+  layer: number;
+  critical: boolean;
+  scope_paths?: string[];
+  progress?: {
+    stage?: string;
+    created_at_ms?: number;
+    branch: string;
+    commit: string;
+    agent_name: string;
+    agent_id?: string;
+    progress: string;
+  }[];
+  number: number;
+  state: string;
+  board_lane: string;
+  claim?: { last_stage?: string; stage?: string; agent_name: string; agent_id?: string; last_progress: string };
+  relations?: { kind: string; number: number; state: string; title?: string; close_reason?: ScionCloseReason }[];
+};
+
+export type ScionCloseReason = "completed" | "not_planned";
+export type ScionTestStatus = "" | "ready" | "plan" | "impl" | "test" | "review" | "done" | "blocked";
+export type ScionIssueUpdate =
+  | { state: "closed"; close_reason: ScionCloseReason }
+  | { state: "open" }
+  | { title?: string; body?: string }
+  | { test_status: ScionTestStatus };
+
+function endpoint(room: string) {
+  return "/api/v1/rooms/" + encodeURIComponent(room);
+}
+
+export function scionBoard(room: string, signal: AbortSignal) {
+  return get<ScionIssue[]>(endpoint(room) + "/scion", { signal, cache: "no-store" });
+}
+export function approveScion(room: string, parent: string, ids: string[]) {
+  return post(endpoint(room) + "/tasks/" + encodeURIComponent(parent) + "/scion", { task_ids: ids });
+}
+export function scionArtifact(room: string, task: string, commit: string, diff: boolean, signal: AbortSignal) {
+  const params = new URLSearchParams({ commit, diff: diff ? "1" : "0" });
+  return get<{ content: string }>(endpoint(room) + "/tasks/" + encodeURIComponent(task) + "/artifact?" + params, {
+    signal,
+    cache: "no-store",
+  });
+}
+
+export function scionRepositories(signal: AbortSignal, prefix = "") {
+  return get<{ repos: string[]; truncated: boolean }>(
+    "/api/v1/connectors/scion/repositories?" + new URLSearchParams({ prefix }),
+    { signal, cache: "no-store" },
+  );
+}
+export type ScionBranch = { name: string; changeset: string };
+export type ScionEntry = { name: string; kind: string; size: number };
+export type ScionText = { path: string; content: string | null; truncated: boolean; binary: boolean };
+export function scionRefs(room: string, signal: AbortSignal) {
+  return get<{ branches: ScionBranch[] | null; default_branch: string }>(
+    endpoint(room) + "/scion/files?operation=refs",
+    { signal, cache: "no-store" },
+  );
+}
+export function scionBrowse(
+  room: string,
+  revision: string,
+  path: string,
+  operation: "list" | "read",
+  signal: AbortSignal,
+) {
+  return get<{ entries?: ScionEntry[] | null } & Partial<ScionText>>(
+    endpoint(room) + "/scion/files?" + new URLSearchParams({ revision, path, operation }),
+    { signal, cache: "no-store" },
+  );
+}
+export function openScionReview(room: string, task: string, commit: string, target: string) {
+  return post<{ scion_review: number; scion_review_target: string }>(
+    endpoint(room) + "/tasks/" + encodeURIComponent(task) + "/scion/review",
+    { commit, target },
+  );
+}
+
+export function scionGraph(room: string, signal: AbortSignal) {
+  return get<{ nodes: ScionIssue[] | null; truncated: boolean }>(endpoint(room) + "/scion?scope=repository", {
+    signal,
+    cache: "no-store",
+  });
+}
+export function scionIssue(room: string, number: number, signal: AbortSignal) {
+  return get<ScionIssue>(endpoint(room) + "/scion?issue=" + number, { signal, cache: "no-store" });
+}
+
+export function updateScionIssue(room: string, number: number, update: ScionIssueUpdate) {
+  return patch<ScionIssue>(`${endpoint(room)}/scion/issues/${number}`, update);
+}
+
+export function postScionIssueComment(
+  room: string,
+  number: number,
+  body: string,
+  mentionIDs?: string[],
+  replyTo?: number,
+) {
+  return post<ScionComment>(`${endpoint(room)}/scion/issues/${number}/comments`, {
+    body,
+    ...(mentionIDs?.length ? { mention_ids: mentionIDs } : {}),
+    ...(replyTo ? { reply_to_comment_id: replyTo } : {}),
+  });
+}
+
+export function roomFlow(room: string, signal: AbortSignal) {
+  return get<CollaborationFlow>(endpoint(room) + "/flow", { signal, cache: "no-store" });
+}
+
+export function approveFlowStage(room: string, stage: string) {
+  return post<CollaborationFlow>(`${endpoint(room)}/flow/stages/${encodeURIComponent(stage)}/approve`, {});
+}

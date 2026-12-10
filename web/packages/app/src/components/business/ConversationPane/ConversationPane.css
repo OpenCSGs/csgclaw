@@ -1059,11 +1059,27 @@ button.composer-working-item:active {
 }
 
 .chat-panel,
-.chat-panel > .messages,
-.chat-panel > .composer {
+.chat-panel > .messages {
   background: var(--chat-transcript-bg);
   background-image: none;
   background-size: auto;
+}
+
+.chat-panel:has(> .conversation-message-area):has(> .composer) {
+  --chat-composer-overlap: 20px;
+}
+
+.chat-panel > .conversation-message-area {
+  margin-bottom: calc(-1 * var(--chat-composer-overlap, 0px));
+}
+
+.chat-panel > .conversation-message-area > .messages {
+  padding-block-end: calc(24px + var(--chat-composer-overlap, 0px));
+  scroll-padding-block-end: var(--chat-composer-overlap, 0px);
+}
+
+.chat-panel:has(> .conversation-message-area) > .composer {
+  background: linear-gradient(to bottom, transparent, var(--chat-transcript-bg) var(--chat-composer-overlap));
 }
 
 .message-row:not(.own) {

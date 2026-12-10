@@ -38,6 +38,15 @@ const (
 )
 
 type Task struct {
+	ScionBranch       string `json:"scion_branch,omitempty"`
+	ScionBase         string `json:"scion_base,omitempty"`
+	ScionReview       int    `json:"scion_review,omitempty"`
+	ScionReviewTarget string `json:"scion_review_target,omitempty"`
+	ScionIssue        int    `json:"scion_issue,omitempty"`
+	ScionPath         string `json:"scion_path,omitempty"`
+	ScionCommit       string `json:"scion_commit,omitempty"`
+	ScionClosed       bool   `json:"scion_closed,omitempty"`
+	ScionApproved     bool   `json:"scion_approved,omitempty"`
 	// ParentID is a recursive relation, not a task type. Room orchestration
 	// currently exposes only one level of worker tasks below a manager task.
 	WaitingOnTaskID  string     `json:"waiting_on_task_id,omitempty"`

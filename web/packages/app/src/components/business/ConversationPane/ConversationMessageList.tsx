@@ -50,6 +50,7 @@ import {
   type TranslateFn,
   type UsersById,
 } from "@/models/conversations";
+import { scionURL } from "@/models/scion";
 import { avatarFallbackText } from "@/shared/avatar";
 import type { ThemeMode } from "@/shared/theme/theme";
 import { MessageTimestamp, MessageTimeDivider } from "./MessageTime";
@@ -269,12 +270,25 @@ const MessageListContent = memo(function MessageListContent({
           const compaction = messageCompaction(message);
           if (compaction) return <ContextCompactionCard key={message.id} operation={compaction} t={t} />;
           if (isEventMessage(message)) {
+            const issue = message.event?.key === "scion_issue_mentioned" ? message.event.title : "";
+            const issueURL =
+              issue && /^#[1-9]\d*$/.test(issue) && conversation.scion_repository
+                ? scionURL(conversation.scion_repository) + "/issues/" + issue.slice(1)
+                : "";
             return (
               <Fragment key={message.id || `event-${index}`}>
                 {showDivider ? <MessageTimeDivider parts={timestampParts} /> : null}
                 <div className="message-event-row">
                   <div className={conversationMessageListStyles["message-event-text"]}>
                     {formatEventMessage(message, usersById, locale)}
+                    {issueURL && (
+                      <>
+                        {" · "}
+                        <a href={issueURL} target="_blank" rel="noreferrer">
+                          {t("scionOpenMenu")}
+                        </a>
+                      </>
+                    )}
                   </div>
                 </div>
               </Fragment>

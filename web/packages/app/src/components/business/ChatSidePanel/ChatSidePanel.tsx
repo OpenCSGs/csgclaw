@@ -30,6 +30,7 @@ import {
   CHAT_SIDE_MIN_WIDTH,
   CHAT_CONVERSATION_MIN_WIDTH,
   CHAT_OVERLAY_CONTAINER_WIDTH,
+  SCION_PAGE_TAB_ID,
   clampChatSideWidth,
   closeChatSideTab,
   type ChatSideTab,
@@ -42,6 +43,7 @@ import type { AgentLike } from "@/models/agents";
 import type { IMConversation, LocaleCode, TranslateFn, UsersById } from "@/models/conversations";
 import type { CitationSelection } from "@/components/business/MessageContent";
 import { CHAT_SIDE_PANEL_WIDTH_STORAGE_KEY } from "@/shared/storage/keys";
+import { ScionFiles } from "./ScionFiles";
 import { FilesTab } from "./FilesTab";
 import { BrowserTab } from "./BrowserTab";
 import { AgentBrowserTab } from "@/components/business/AgentBrowserTab";
@@ -318,23 +320,25 @@ export function ChatSidePanel({
                     ? Globe
                     : FileText;
   const labelFor = (tab: ChatSideTab) =>
-    tab.kind === "new"
-      ? t("chatSideNewTitle")
-      : tab.kind === "files"
-        ? t("chatFiles")
-        : tab.kind === "activity"
-          ? t("conversationActivityOpen")
-          : tab.kind === "tasks"
-            ? t("roomTasksOpen")
-            : tab.kind === "thread"
-              ? t("threadPanelTitle")
-              : tab.kind === "sources"
-                ? t("citationDrawerTitle")
-                : tab.kind === "file"
-                  ? tab.name
-                  : tab.url
-                    ? new URL(tab.url).hostname
-                    : t("chatBrowser");
+    tab.id === SCION_PAGE_TAB_ID
+      ? "Scion"
+      : tab.kind === "new"
+        ? t("chatSideNewTitle")
+        : tab.kind === "files"
+          ? t(fileScope.scionRepository ? "scionFiles" : "chatFiles")
+          : tab.kind === "activity"
+            ? t("conversationActivityOpen")
+            : tab.kind === "tasks"
+              ? t(fileScope.scionRepository ? "scionTasks" : "roomTasksOpen")
+              : tab.kind === "thread"
+                ? t("threadPanelTitle")
+                : tab.kind === "sources"
+                  ? t("citationDrawerTitle")
+                  : tab.kind === "file"
+                    ? tab.name
+                    : tab.url
+                      ? new URL(tab.url).hostname
+                      : t("chatBrowser");
   return (
     <aside
       ref={panelRef}
@@ -539,6 +543,8 @@ export function ChatSidePanel({
               <WelcomeTab t={t} onSelect={(kind) => newTab(kind, tab.id)} kinds={kinds} />
             ) : tab.kind === "tasks" ? (
               roomTasksPanel
+            ) : tab.kind === "files" && fileScope.scionRepository ? (
+              <ScionFiles key={roomID} room={roomID} repo={fileScope.scionRepository} t={t} />
             ) : tab.kind === "files" ? (
               <FilesTab
                 key={fileScope.roomID || JSON.stringify([fileScope.defaultAgentID, fileScope.workspaceDir])}
@@ -571,6 +577,7 @@ export function ChatSidePanel({
               ) : (
                 <BrowserTab
                   url={tab.url}
+                  scionPage={tab.id === SCION_PAGE_TAB_ID}
                   active={tab.id === state.activeID && visible}
                   onNavigate={(url) => replaceTab({ ...tab, url })}
                   onPopup={(url) => openTab({ id: createUUID(), kind: "browser", url })}

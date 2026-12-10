@@ -92,6 +92,8 @@ type ThreadListOptions struct {
 
 type DeliverMessageRequest struct {
 	Transient bool `json:"-"`
+	// ReplySourceID is supplied by the local transcript renderer for a public reply.
+	ReplySourceID string `json:"-"`
 	// RefreshCreatedAt moves a replacement message to the current point in the
 	// transcript. It is used when a transient progress message becomes the
 	// turn's final response after user interaction.
@@ -188,6 +190,7 @@ var (
 )
 
 type Service struct {
+	scionIssueReply      ScionIssueReplyWriter
 	autonomousTaskThread func(roomID, sourceID string) string
 	agentState           func(User) string
 	legacyNotifier       func(User) bool
@@ -266,6 +269,10 @@ type persistedBootstrap struct {
 }
 
 type persistedRoom struct {
+	CoordinatorInstructions string `json:"coordinator_instructions,omitempty"`
+
+	Flow                 *apitypes.CollaborationFlow      `json:"flow,omitempty"`
+	ScionWork            []apitypes.ScionWorkItem         `json:"scion_work,omitempty"`
 	ContextUsageEpoch    uint64                           `json:"context_usage_epoch,omitempty"`
 	ContextUsage         map[string]modelcap.ContextUsage `json:"context_usage,omitempty"`
 	TitleSource          string                           `json:"title_source,omitempty"`
@@ -273,8 +280,11 @@ type persistedRoom struct {
 	AutonomousState      *apitypes.AutonomousState        `json:"autonomous_state,omitempty"`
 	CreationWorkspaceDir *string                          `json:"creation_workspace_dir,omitempty"`
 
+	ScionRepository    string             `json:"scion_repository,omitempty"`
+	ScionBranch        string             `json:"scion_branch,omitempty"`
 	SourceTeamID       string             `json:"source_team_id,omitempty"`
 	CollaborationGuide string             `json:"collaboration_guide,omitempty"`
+	CoordinatorID      string             `json:"coordinator_id,omitempty"`
 	Configuration      *taskconfig.Config `json:"configuration,omitempty"`
 	Archived           bool               `json:"archived,omitempty"`
 	Pinned             bool               `json:"pinned,omitempty"`
@@ -372,7 +382,16 @@ func NewServiceFromPathWithBus(path string, bus *Bus) (*Service, error) {
 	}
 	svc := NewServiceFromBootstrapWithBus(state, bus)
 	svc.statePath = path
-	if recoveredCompactions {
+	updated := recoveredCompactions
+	for _, room := range svc.rooms {
+		if room.ScionRepository != "" && requestedWorkspaceDir(room.Configuration) == "" {
+			if err := svc.ensureRoomWorkspace(room); err != nil {
+				return nil, err
+			}
+			updated = true
+		}
+	}
+	if updated {
 		if err := svc.saveLocked(); err != nil {
 			return nil, err
 		}
@@ -650,6 +669,8 @@ func loadPersistedRooms(statePath string, rooms []persistedRoom) ([]Room, error)
 			return Room{}, err
 		}
 		return Room{
+			CoordinatorInstructions: room.CoordinatorInstructions,
+
 			ContextUsage:         cloneContextUsage(room.ContextUsage),
 			ContextUsageEpoch:    room.ContextUsageEpoch,
 			CreationWorkspaceDir: room.CreationWorkspaceDir,
@@ -660,8 +681,13 @@ func loadPersistedRooms(statePath string, rooms []persistedRoom) ([]Room, error)
 			TaskSession:          room.TaskSession,
 			CloudAgent:           cloneCloudAgent(room.CloudAgent),
 			Configuration:        taskconfig.Clone(room.Configuration),
+			ScionRepository:      room.ScionRepository,
+			ScionBranch:          room.ScionBranch,
+			ScionWork:            slices.Clone(room.ScionWork),
+			Flow:                 apitypes.CloneFlow(room.Flow),
 			SourceTeamID:         room.SourceTeamID,
 			CollaborationGuide:   room.CollaborationGuide,
+			CoordinatorID:        room.CoordinatorID,
 			CreatedBy:            room.CreatedBy,
 			ClientRequestID:      room.ClientRequestID,
 			CreatedAt:            room.CreatedAt,
@@ -868,6 +894,8 @@ func saveRoomThreadsForState(statePath string, room Room, operations ...*diagnos
 
 func persistedRoomFromRoom(room Room) persistedRoom {
 	return persistedRoom{
+		CoordinatorInstructions: room.CoordinatorInstructions,
+
 		ContextUsage:         cloneContextUsage(room.ContextUsage),
 		ContextUsageEpoch:    room.ContextUsageEpoch,
 		CreationWorkspaceDir: room.CreationWorkspaceDir,
@@ -878,8 +906,13 @@ func persistedRoomFromRoom(room Room) persistedRoom {
 		TaskSession:          room.TaskSession,
 		CloudAgent:           cloneCloudAgent(room.CloudAgent),
 		Configuration:        taskconfig.Clone(room.Configuration),
+		ScionRepository:      room.ScionRepository,
+		ScionBranch:          room.ScionBranch,
+		ScionWork:            slices.Clone(room.ScionWork),
+		Flow:                 apitypes.CloneFlow(room.Flow),
 		SourceTeamID:         room.SourceTeamID,
 		CollaborationGuide:   room.CollaborationGuide,
+		CoordinatorID:        room.CoordinatorID,
 		CreatedBy:            room.CreatedBy,
 		ClientRequestID:      room.ClientRequestID,
 		CreatedAt:            room.CreatedAt,
@@ -1933,7 +1966,8 @@ func (s *Service) UpdateRoom(roomID string, req UpdateRoomRequest) (Room, error)
 	if roomID == "" {
 		return Room{}, ErrRoomIDRequired
 	}
-	if req.NotifyAllAgents == nil && req.Title == nil && req.Archived == nil && req.Pinned == nil && req.Configuration == nil {
+	if req.NotifyAllAgents == nil && req.Title == nil && req.Archived == nil && req.Pinned == nil && req.Configuration == nil &&
+		req.CollaborationGuide == nil && req.CoordinatorID == nil && req.CoordinatorInstructions == nil {
 		return Room{}, fmt.Errorf("room update is empty")
 	}
 	if req.Title != nil && strings.TrimSpace(*req.Title) == "" {
@@ -1954,17 +1988,41 @@ func (s *Service) UpdateRoom(roomID string, req UpdateRoomRequest) (Room, error)
 		}
 	}
 	if req.Configuration != nil {
-		if !room.IsDirect && !room.IsOnDemand() && !room.IsAutonomous() {
+		if !room.IsDirect && !room.IsOnDemand() && !room.UsesUnreadNotifications() {
 			return Room{}, fmt.Errorf("workspace configuration requires a task or collaboration room")
 		}
 		if !room.IsDirect && (req.Configuration.ModelID != "" || req.Configuration.ModelProviderID != "" || req.Configuration.ReasoningEffort != "" || req.Configuration.ExecutionMode != "") {
 			return Room{}, fmt.Errorf("collaboration rooms only share their working directory")
 		}
-		if room.Configuration != nil && room.Configuration.WorkspaceDir != req.Configuration.WorkspaceDir {
+		if (room.ScionRepository != "" && requestedWorkspaceDir(room.Configuration) != requestedWorkspaceDir(req.Configuration)) || (room.Configuration != nil && room.Configuration.WorkspaceDir != req.Configuration.WorkspaceDir) {
 			return Room{}, fmt.Errorf("the session working directory is locked; start a new task")
 		}
 	}
+	next := *room
+	if req.CollaborationGuide != nil {
+		if room.IsDirect || (!room.IsOnDemand() && !room.UsesUnreadNotifications()) {
+			return Room{}, fmt.Errorf("a collaboration guide requires a group collaboration")
+		}
+		next.CollaborationGuide = strings.TrimSpace(*req.CollaborationGuide)
+	}
+	if req.CoordinatorInstructions != nil {
+		if !room.IsScion() {
+			return Room{}, fmt.Errorf("coordinator instructions require a Scion collaboration room")
+		}
+		next.CoordinatorInstructions = strings.TrimSpace(*req.CoordinatorInstructions)
+	}
+	if req.CoordinatorID != nil {
+		if !room.IsScion() {
+			return Room{}, fmt.Errorf("this room uses a fixed collaboration policy")
+		}
+		id := s.resolveRoomUserIDLocked(strings.TrimSpace(*req.CoordinatorID))
+		if !s.isScionAgentMemberLocked(room.Members, id) {
+			return Room{}, fmt.Errorf("select an active agent in this room as coordinator")
+		}
+		next.CoordinatorID = id
+	}
 	previous := *room
+	*room = next
 	if req.Configuration != nil {
 		room.Configuration = taskconfig.Clone(req.Configuration)
 	}
@@ -1984,7 +2042,8 @@ func (s *Service) UpdateRoom(roomID string, req UpdateRoomRequest) (Room, error)
 	if req.NotifyAllAgents != nil {
 		room.NotifyAllAgents = *req.NotifyAllAgents
 	}
-	if req.Configuration == nil && room.Title == previous.Title && room.CustomTitle == previous.CustomTitle && room.TitleSource == previous.TitleSource && room.Archived == previous.Archived && room.Pinned == previous.Pinned && room.NotifyAllAgents == previous.NotifyAllAgents {
+	if req.Configuration == nil && room.Title == previous.Title && room.CustomTitle == previous.CustomTitle && room.TitleSource == previous.TitleSource && room.Archived == previous.Archived && room.Pinned == previous.Pinned && room.NotifyAllAgents == previous.NotifyAllAgents &&
+		room.CollaborationGuide == previous.CollaborationGuide && room.CoordinatorID == previous.CoordinatorID && room.CoordinatorInstructions == previous.CoordinatorInstructions {
 		return s.presentRoomLocked(*room, ""), nil
 	}
 	if err := s.saveRoomLocked(*room); err != nil {
@@ -2408,7 +2467,12 @@ func (s *Service) CreateMessageOnce(req CreateMessageRequest) (Message, bool, er
 	if locale := messagePresentationLocale(req.Locale); strings.TrimSpace(req.Locale) != "" {
 		room.Locale = locale
 	}
-	relatesTo, err := s.normalizeMessageRelationLocked(*room, req.RelatesTo)
+	relation, err := s.scionPostedRelationLocked(room, senderID, req.MentionID, content, req.RelatesTo)
+	if err != nil {
+		rollbackRoom()
+		return Message{}, false, err
+	}
+	relatesTo, err := s.normalizeMessageRelationLocked(*room, relation)
 	if err != nil {
 		rollbackRoom()
 		return Message{}, false, err
@@ -2435,7 +2499,7 @@ func (s *Service) CreateMessageOnce(req CreateMessageRequest) (Message, bool, er
 		return Message{}, false, err
 	}
 	message.Attachments = attachments
-	assignAutonomousSequence(room, &message)
+	s.assignAutonomousSequence(room, &message)
 	room.Messages = append(room.Messages, message)
 	if err := s.saveLocked(); err != nil {
 		rollbackRoom()
@@ -2465,12 +2529,10 @@ func (s *Service) DeliverMessageContext(ctx context.Context, req DeliverMessageR
 
 	roomID := strings.TrimSpace(req.RoomID)
 	senderID := strings.TrimSpace(req.SenderID)
-	mentionID := strings.TrimSpace(req.MentionID)
-	content := strings.TrimSpace(req.Content)
 	if roomID == "" {
 		return Message{}, ErrRoomIDRequired
 	}
-	if content == "" && len(req.Attachments) == 0 && len(req.AttachmentSources) == 0 {
+	if strings.TrimSpace(req.Content) == "" && len(req.Attachments) == 0 && len(req.AttachmentSources) == 0 {
 		return Message{}, fmt.Errorf("text is required")
 	}
 	finishAttachments := operation.Measure("im.attachment_prepare")
@@ -2480,6 +2542,11 @@ func (s *Service) DeliverMessageContext(ctx context.Context, req DeliverMessageR
 		return Message{}, err
 	}
 	defer discardPreparedAttachments(prepared)
+
+	if err := s.routeScionFinal(ctx, &req); err != nil {
+		return Message{}, err
+	}
+	mentionID, content := strings.TrimSpace(req.MentionID), strings.TrimSpace(req.Content)
 
 	finishWait := operation.Measure("im.lock_wait")
 	s.mu.Lock()
@@ -2495,13 +2562,16 @@ func (s *Service) DeliverMessageContext(ctx context.Context, req DeliverMessageR
 		return Message{}, fmt.Errorf("sender not found")
 	}
 	senderID = senderUserID
-	content, err = s.contentWithMentionPrefixLocked(content, mentionID, req.MentionOnOwnLine)
-	if err != nil {
-		return Message{}, err
-	}
 	room, ok := s.rooms[roomID]
 	if !ok {
 		return Message{}, ErrRoomNotFound
+	}
+	if mentionID == "" && !room.IsScion() {
+		mentionID = s.scionReplyMentionLocked(*room, senderID, req.ReplySourceID)
+	}
+	content, err = s.contentWithMentionPrefixLocked(content, mentionID, req.MentionOnOwnLine)
+	if err != nil {
+		return Message{}, err
 	}
 	if s.agentStateLocked(senderID) != "" || s.hiddenAgentRoomLocked(*room) {
 		return Message{}, fmt.Errorf("agent is archived or deleted")
@@ -2550,7 +2620,8 @@ func (s *Service) DeliverMessageContext(ctx context.Context, req DeliverMessageR
 	if replaceIndex >= 0 {
 		previous := room.Messages[replaceIndex]
 		message.RoomSequence = previous.RoomSequence
-		assignAutonomousSequence(room, &message)
+		message.ScionRecipientID = previous.ScionRecipientID
+		s.assignAutonomousSequence(room, &message)
 		operationKind := MessageUpdate
 		if req.RefreshCreatedAt {
 			operationKind = MessageMove
@@ -2570,7 +2641,7 @@ func (s *Service) DeliverMessageContext(ctx context.Context, req DeliverMessageR
 		finishPublish()
 		return presented, nil
 	}
-	assignAutonomousSequence(room, &message)
+	s.assignAutonomousSequence(room, &message)
 	room.Messages = append(room.Messages, message)
 	if err := s.saveMessageProjectionLocked(*room, req.Transient, operation); err != nil {
 		return Message{}, err
@@ -2671,7 +2742,18 @@ func (s *Service) DeliverEvent(req DeliverEventRequest) (Message, error) {
 		return Message{}, ErrRoomNotFound
 	}
 	mentions := s.extractMentions(content)
-	if mentionID != "" {
+	if req.Event != nil && req.Event.Key == ScionIssueMentionEventKey {
+		if room.ScionRepository == "" || room.Archived || !containsUserIDInRoom(*room, senderID) ||
+			len(req.Event.TargetIDs) == 0 || ScionIssueNoticeNumber(Message{Metadata: req.Metadata}) <= 0 {
+			return Message{}, fmt.Errorf("invalid Scion issue mention event")
+		}
+		for _, id := range req.Event.TargetIDs {
+			if id == senderID || !s.isScionAgentMemberLocked(room.Members, id) {
+				return Message{}, fmt.Errorf("mention an active Agent in this room")
+			}
+		}
+		mentions = s.mentionsForUserIDs(req.Event.TargetIDs)
+	} else if mentionID != "" {
 		mentionUserID := s.resolveUserIDLocked(mentionID)
 		if _, ok := s.users[mentionUserID]; !ok {
 			return Message{}, fmt.Errorf("mentioned user not found")
@@ -2680,8 +2762,17 @@ func (s *Service) DeliverEvent(req DeliverEventRequest) (Message, error) {
 	}
 
 	message := s.newMessage(req.MessageID, senderID, MessageKindEvent, content)
+	if room.IsScion() && req.Event != nil && req.Event.Key == ScionIssueMentionEventKey {
+		for _, work := range room.ScionWork {
+			if work.Number == ScionIssueNoticeNumber(Message{Metadata: req.Metadata}) && work.ThreadRootID != "" && messageIndexByID(room.Messages, work.ThreadRootID) >= 0 {
+				message.RelatesTo = &MessageRelation{RelType: RelationTypeThread, EventID: work.ThreadRootID}
+				break
+			}
+		}
+	}
 	message.Event = cloneEventPayload(req.Event)
 	message.Metadata = utils.CloneAnyMap(req.Metadata)
+	markScionInboxNotice(room, &message)
 	message.Mentions = mentions
 	if strings.TrimSpace(req.MessageID) != "" {
 		for idx := range room.Messages {
@@ -2692,6 +2783,12 @@ func (s *Service) DeliverEvent(req DeliverEventRequest) (Message, error) {
 				return Message{}, fmt.Errorf("message id %q already exists for another sender", message.ID)
 			}
 			existing := room.Messages[idx]
+			if message.Event != nil && message.Event.Key == ScionIssueMentionEventKey {
+				if !equalDeliveredEventMessage(existing, message) {
+					return Message{}, fmt.Errorf("issue mention event already exists with different content or targets")
+				}
+				return s.presentMessageLocked(*room, existing, ""), nil
+			}
 			message.CreatedAt = existing.CreatedAt
 			message.RoomSequence = existing.RoomSequence
 			if equalDeliveredEventMessage(existing, message) {
@@ -2707,12 +2804,17 @@ func (s *Service) DeliverEvent(req DeliverEventRequest) (Message, error) {
 			return presented, nil
 		}
 	}
+	previousThreads := room.Threads
+	if message.RelatesTo != nil {
+		s.ensureThreadStateLocked(room, message.RelatesTo.EventID)
+	}
 	previousMessages := room.Messages
 	previousAutonomousState := cloneAutonomousState(room.AutonomousState)
-	assignAutonomousSequence(room, &message)
+	s.assignAutonomousSequence(room, &message)
 	room.Messages = append(room.Messages, message)
 	if err := s.saveMessageProjectionLocked(*room, false); err != nil {
 		room.Messages = previousMessages
+		room.Threads = previousThreads
 		room.AutonomousState = previousAutonomousState
 		return Message{}, err
 	}
@@ -2797,8 +2899,11 @@ func publishRoomEvent(bus *Bus, eventType string, room Room) {
 func (s *Service) CreateRoom(req CreateRoomRequest) (Room, error) {
 	req.SourceTeamID = strings.TrimSpace(req.SourceTeamID)
 	req.Type = apitypes.NormalizeRoomType(req.Type)
-	if req.Type != apitypes.RoomTypeFree && req.Type != apitypes.RoomTypeOnDemand && req.Type != apitypes.RoomTypeAutonomous {
+	if req.Type != apitypes.RoomTypeFree && req.Type != apitypes.RoomTypeOnDemand && req.Type != apitypes.RoomTypeAutonomous && req.Type != apitypes.RoomTypeScion {
 		return Room{}, fmt.Errorf("unsupported room type")
+	}
+	if req.Type == apitypes.RoomTypeScion && (req.ScionRepository == "" || req.ScionBranch != "") {
+		return Room{}, fmt.Errorf("Scion rooms require a repository and use issue-based collaboration")
 	}
 	if req.Type == apitypes.RoomTypeOnDemand {
 		if strings.TrimSpace(req.ManagerID) == "" {
@@ -2839,6 +2944,21 @@ func (s *Service) CreateRoom(req CreateRoomRequest) (Room, error) {
 	if req.IsDirect && len(members) != 2 {
 		return Room{}, fmt.Errorf("direct conversations require exactly two members")
 	}
+	if req.Flow != nil {
+		if req.Type != apitypes.RoomTypeScion {
+			return Room{}, fmt.Errorf("a collaboration flow needs a Scion repository in a group conversation")
+		}
+		// Owners are named like members; resolve both the same way.
+		requested := apitypes.CloneFlow(req.Flow)
+		for i := range requested.Stages {
+			requested.Stages[i].Owner = s.resolveRoomUserIDLocked(requested.Stages[i].Owner)
+		}
+		flow, err := apitypes.NormalizeFlow(requested, members, creatorID)
+		if err != nil {
+			return Room{}, err
+		}
+		req.Flow = flow
+	}
 	if req.ClientRequestID != "" {
 		for _, existing := range s.rooms {
 			if existing.CreatedBy == creatorID && existing.ClientRequestID == req.ClientRequestID {
@@ -2848,6 +2968,10 @@ func (s *Service) CreateRoom(req CreateRoomRequest) (Room, error) {
 				return s.presentRoomLocked(*existing, req.Locale), nil
 			}
 		}
+	}
+	// Check after request deduplication so retries of saved hosted plans still work.
+	if req.ScionRepository != "" && !req.IsDirect && req.Type != apitypes.RoomTypeScion {
+		return Room{}, fmt.Errorf("new Scion collaboration rooms require Scion mode")
 	}
 	managerID := ""
 	if req.Type == apitypes.RoomTypeOnDemand {
@@ -2868,6 +2992,9 @@ func (s *Service) CreateRoom(req CreateRoomRequest) (Room, error) {
 		TaskSession:        req.TaskSession,
 		CloudAgent:         cloneCloudAgent(req.CloudAgent),
 		Configuration:      taskconfig.Clone(req.Configuration),
+		ScionRepository:    req.ScionRepository,
+		ScionBranch:        req.ScionBranch,
+		Flow:               apitypes.CloneFlow(req.Flow),
 		SourceTeamID:       req.SourceTeamID,
 		CollaborationGuide: req.CollaborationGuide,
 		CustomTitle:        req.TaskSession,
@@ -2891,7 +3018,13 @@ func (s *Service) CreateRoom(req CreateRoomRequest) (Room, error) {
 		},
 	}
 
-	if room.IsOnDemand() || room.IsAutonomous() {
+	if room.IsScion() && room.Flow == nil {
+		room.CoordinatorID = s.defaultScionCoordinatorLocked(room, req.CoordinatorID)
+	}
+	if (room.IsOnDemand() || room.UsesUnreadNotifications()) && strings.TrimSpace(room.CollaborationGuide) == "" {
+		room.CollaborationGuide = defaultCollaborationGuide(room)
+	}
+	if room.ScionRepository != "" || room.IsOnDemand() || room.UsesUnreadNotifications() {
 		requested := requestedWorkspaceDir(req.Configuration)
 		room.CreationWorkspaceDir = &requested
 	}
@@ -3062,6 +3195,9 @@ func (s *Service) RemoveRoomMembers(req AddRoomMembersRequest) (Room, error) {
 		}
 		if userID == inviterID {
 			continue
+		}
+		if userID == room.CoordinatorID {
+			return Room{}, fmt.Errorf("assign another room coordinator before removing this member")
 		}
 		removing[userID] = struct{}{}
 	}
@@ -3346,6 +3482,19 @@ func sortUsersByDisplayName(users []User) {
 
 func (s *Service) presentRoomLocked(room Room, locale string) Room {
 	cloned := cloneRoom(room)
+	if room.IsScion() {
+		cloned.CoordinatorID = s.defaultScionCoordinatorLocked(room, ScionRoomCoordinator(room))
+		cloned.CoordinatorDefaultInstructions = defaultScionCoordinatorInstructions(room.Locale)
+		cloned.CollaborationGuide = scionCollaborationGuide(room)
+	}
+	cloned.Flow = apitypes.FlowView(room)
+	if cloned.Flow != nil {
+		for i := range cloned.Flow.Stages {
+			if user, ok := s.userForLocalIDLocked(cloned.Flow.Stages[i].Owner); ok {
+				cloned.Flow.Stages[i].OwnerName = strings.TrimSpace(user.Name)
+			}
+		}
+	}
 	if !room.IsDirect {
 		cloned.Members = slices.DeleteFunc(cloned.Members, func(id string) bool { return s.agentStateLocked(id) != "" })
 	}
@@ -3405,6 +3554,8 @@ func cloneCloudAgent(ref *apitypes.CloudAgentReference) *apitypes.CloudAgentRefe
 }
 
 func cloneRoom(room Room) Room {
+	room.ScionWork = slices.Clone(room.ScionWork)
+	room.Flow = apitypes.CloneFlow(room.Flow)
 	room.CloudAgent = cloneCloudAgent(room.CloudAgent)
 	room.AutonomousState = cloneAutonomousState(room.AutonomousState)
 	if room.CreationWorkspaceDir != nil {
@@ -3513,7 +3664,9 @@ func (s *Service) presentMessagesLocked(room Room, includeThreadReplies bool, lo
 func (s *Service) presentMessageLocked(room Room, message Message, locale string) Message {
 	cloned := cloneMessage(message)
 	if cloned.Kind == MessageKindEvent && cloned.Event != nil {
-		if localized := s.localizeEventMessageLocked(locale, cloned); localized != "" {
+		if cloned.Event.Key == ScionIssueMentionEventKey {
+			cloned.Content = s.scionHandoffText(cloned)
+		} else if localized := s.localizeEventMessageLocked(locale, cloned); localized != "" {
 			cloned.Content = localized
 		}
 	}
@@ -3637,7 +3790,7 @@ func (s *Service) threadSummaryLocked(room Room, rootMessageID string) (ThreadSu
 		return ThreadSummary{}, false
 	}
 	replies := s.threadRepliesLocked(room, rootMessageID)
-	if room.IsAutonomous() {
+	if room.UsesUnreadNotifications() {
 		public := make([]Message, 0, len(replies))
 		for _, reply := range replies {
 			if publicAutonomousMessage(reply) && !IsAutonomousCoordinationNotice(reply) {
@@ -3673,9 +3826,7 @@ func (s *Service) threadRepliesLocked(room Room, rootMessageID string) []Message
 		if threadRootID(message) != rootMessageID {
 			continue
 		}
-		reply := cloneMessage(message)
-		reply.Thread = nil
-		replies = append(replies, reply)
+		replies = append(replies, s.presentMessageLocked(room, message, ""))
 	}
 	slices.SortFunc(replies, func(a, b Message) int {
 		return a.CreatedAt.Compare(b.CreatedAt)

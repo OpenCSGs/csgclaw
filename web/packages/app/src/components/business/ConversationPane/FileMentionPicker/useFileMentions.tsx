@@ -60,7 +60,7 @@ export function useFileMentions({
   const [workspaceError, setWorkspaceError] = useState<string | null>(null);
   const [workspaceLoading, setWorkspaceLoading] = useState(false);
   const workspaceDir = scope?.workspaceDir;
-  const automaticWorkspace = scope?.automaticWorkspace;
+  const automaticWorkspace = scope?.automaticWorkspace || Boolean(scope?.scionRepository && !workspaceDir);
   useEffect(() => {
     setEntries([]);
     setWorkspaceError(null);

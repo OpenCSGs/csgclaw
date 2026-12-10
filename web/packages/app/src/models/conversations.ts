@@ -8,6 +8,7 @@ import {
 } from "@/models/agents";
 import { resourceMessageText } from "./conversationResources";
 import type { TaskConfiguration } from "@/models/taskConfiguration";
+import type { CollaborationFlow } from "@/models/scionFlow";
 import { newerProgressMessage } from "@/models/turnProgress";
 import { normalizeContextUsage, latestContextUsage, type ContextUsage } from "@/models/modelMetadata";
 import { flattenMentionText } from "@/components/business/MessageContent/mentions";
@@ -173,8 +174,14 @@ export type IMConversation = {
   created_by?: string;
   cloud_agent?: { agent_id: string; connection_id: string; user_id: string };
   configuration?: TaskConfiguration;
+  scion_repository?: string;
+  scion_branch?: string;
+  flow?: CollaborationFlow;
   source_team_id?: string;
   collaboration_guide?: string;
+  coordinator_id?: string;
+  coordinator_instructions?: string;
+  coordinator_default_instructions?: string;
   archived?: boolean;
   pinned?: boolean;
   custom_title?: boolean;
@@ -203,6 +210,7 @@ export const RoomTypes = {
   free: "free",
   onDemand: "on_demand",
   autonomous: "autonomous",
+  scion: "scion",
 } as const;
 
 export type RoomType = (typeof RoomTypes)[keyof typeof RoomTypes];
@@ -625,6 +633,14 @@ export function formatEventMessage(
     return "";
   }
   const event = message.event;
+  if (event?.key === "scion_issue_mentioned") {
+    const chinese = isChineseLocale(locale);
+    return createTranslator(chinese ? "zh" : "en")("scionIssueMentionEvent", {
+      actor: userDisplayName(event.actor_id || message.sender_id, usersById),
+      issue: event.title || "",
+      targets: (event.target_ids || []).map((id) => userDisplayName(id, usersById)).join(chinese ? "、" : ", "),
+    });
+  }
   if (event?.key && localizedRoomEventKeys.has(event.key)) {
     const actor = userDisplayName(event.actor_id || message.sender_id, usersById);
     const targets = (event.target_ids || [])
@@ -873,12 +889,18 @@ export function isDirectConversation(conversation: { is_direct?: boolean | null 
   return Boolean(conversation?.is_direct);
 }
 
-export function roomType(conversation: { type?: RoomType | null } | null | undefined): RoomType {
-  return conversation?.type === RoomTypes.autonomous
-    ? RoomTypes.autonomous
-    : conversation?.type === RoomTypes.onDemand
-      ? RoomTypes.onDemand
-      : RoomTypes.free;
+type RoomMode = Pick<IMConversation, "type" | "is_direct">;
+
+export function roomType(conversation: RoomMode | null | undefined): RoomType {
+  const type = conversation?.type;
+  return type === RoomTypes.autonomous || type === RoomTypes.onDemand || type === RoomTypes.scion
+    ? type
+    : RoomTypes.free;
+}
+
+export function usesUnreadNotifications(conversation: RoomMode | null | undefined): boolean {
+  const type = roomType(conversation);
+  return !conversation?.is_direct && (type === RoomTypes.autonomous || type === RoomTypes.scion);
 }
 
 export function isOnDemandConversation(conversation: { type?: RoomType | null } | null | undefined): boolean {
@@ -1382,8 +1404,7 @@ export function summarizeConversation(room: IMConversation): IMConversation {
     !old?.created_at || !m.created_at || Date.parse(m.created_at) >= Date.parse(old.created_at);
   for (const m of room.messages) {
     if (newer(m, last)) last = m;
-    if ((room.type !== RoomTypes.autonomous || !isAutonomousCoordinationNotice(m)) && newer(m, lastPublic))
-      lastPublic = m;
+    if ((!usesUnreadNotifications(room) || !isAutonomousCoordinationNotice(m)) && newer(m, lastPublic)) lastPublic = m;
   }
   const messages = lastPublic && lastPublic !== last ? [workspacePreview(lastPublic)] : [];
   if (last) messages.push(workspacePreview(last));
@@ -1548,6 +1569,11 @@ export function mergeRoomMetadataUpdateInData<T extends IMData | null | undefine
           custom_title: Boolean(conversation.custom_title),
           archived: Boolean(conversation.archived),
           pinned: Boolean(conversation.pinned),
+          coordinator_id: conversation.coordinator_id ?? item.coordinator_id,
+          coordinator_instructions: conversation.coordinator_instructions,
+          coordinator_default_instructions:
+            conversation.coordinator_default_instructions ?? item.coordinator_default_instructions,
+          collaboration_guide: conversation.collaboration_guide,
           configuration: conversation.configuration,
           notify_all_agents: conversation.notify_all_agents ?? item.notify_all_agents,
           autonomous_state: conversation.autonomous_state,

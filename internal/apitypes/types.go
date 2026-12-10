@@ -71,21 +71,22 @@ type Mention struct {
 
 type Message struct {
 	// Set by trusted ingress; prevents ineligible messages entering history learning.
-	MemoryExcluded  bool                `json:"-"`
-	RoomSequence    uint64              `json:"room_sequence,omitempty"`
-	MemoryUserID    string              `json:"-"`
-	ID              string              `json:"id"`
-	ClientMessageID string              `json:"client_message_id,omitempty"`
-	SenderID        string              `json:"sender_id"`
-	Kind            string              `json:"kind,omitempty"`
-	Content         string              `json:"content"`
-	Event           *EventPayload       `json:"event,omitempty"`
-	Metadata        map[string]any      `json:"metadata,omitempty"`
-	CreatedAt       time.Time           `json:"created_at"`
-	Mentions        []Mention           `json:"mentions"`
-	RelatesTo       *MessageRelation    `json:"relates_to,omitempty"`
-	Thread          *ThreadSummary      `json:"thread,omitempty"`
-	Attachments     []MessageAttachment `json:"attachments,omitempty"`
+	MemoryExcluded   bool                `json:"-"`
+	ScionRecipientID string              `json:"-"` // Implicit recipient captured when a Scion room message was sent.
+	RoomSequence     uint64              `json:"room_sequence,omitempty"`
+	MemoryUserID     string              `json:"-"`
+	ID               string              `json:"id"`
+	ClientMessageID  string              `json:"client_message_id,omitempty"`
+	SenderID         string              `json:"sender_id"`
+	Kind             string              `json:"kind,omitempty"`
+	Content          string              `json:"content"`
+	Event            *EventPayload       `json:"event,omitempty"`
+	Metadata         map[string]any      `json:"metadata,omitempty"`
+	CreatedAt        time.Time           `json:"created_at"`
+	Mentions         []Mention           `json:"mentions"`
+	RelatesTo        *MessageRelation    `json:"relates_to,omitempty"`
+	Thread           *ThreadSummary      `json:"thread,omitempty"`
+	Attachments      []MessageAttachment `json:"attachments,omitempty"`
 }
 
 const MaxAttachmentFileBytes = 1 << 30
@@ -203,6 +204,7 @@ const (
 	RoomTypeFree       RoomType = "free"
 	RoomTypeOnDemand   RoomType = "on_demand"
 	RoomTypeAutonomous RoomType = "autonomous"
+	RoomTypeScion      RoomType = "scion"
 )
 
 func NormalizeRoomType(value RoomType) RoomType {
@@ -217,7 +219,15 @@ func (room Room) IsOnDemand() bool {
 }
 
 func (room Room) IsAutonomous() bool {
-	return !room.IsDirect && NormalizeRoomType(room.Type) == RoomTypeAutonomous
+	return !room.IsDirect && room.Type == RoomTypeAutonomous
+}
+
+func (room Room) IsScion() bool {
+	return !room.IsDirect && room.Type == RoomTypeScion
+}
+
+func (room Room) UsesUnreadNotifications() bool {
+	return room.IsAutonomous() || room.IsScion()
 }
 
 // AutonomousState is server-owned admission state, persisted with the room.
@@ -244,11 +254,12 @@ type UnreadPageReceipt struct {
 }
 
 type UnreadNotification struct {
-	RoomID        string `json:"room_id"`
-	ParticipantID string `json:"participant_id"`
-	ThreadRootID  string `json:"thread_root_id,omitempty"`
-	Count         int    `json:"unread_count"`
-	Through       uint64 `json:"through"`
+	ScionMentions []Message `json:"-"`
+	RoomID        string    `json:"room_id"`
+	ParticipantID string    `json:"participant_id"`
+	ThreadRootID  string    `json:"thread_root_id,omitempty"`
+	Count         int       `json:"unread_count"`
+	Through       uint64    `json:"through"`
 }
 
 type UnreadMessage struct {
@@ -299,18 +310,41 @@ type CloudAgentReference struct {
 	UserID       string `json:"user_id,omitempty"`
 }
 
+// ScionWork records which remote issues this room created. Credentials and leases never persist here.
+type ScionWorkItem struct {
+	ThreadRootID string `json:"thread_root_id,omitempty"`
+	Review       int    `json:"review,omitempty"`
+	ReviewTarget string `json:"review_target,omitempty"`
+	Number       int    `json:"number"`
+	Path         string `json:"path"`
+	Base         string `json:"base"`
+	Branch       string `json:"branch"`
+	Commit       string `json:"commit,omitempty"`
+	// Stage links work to a collaboration flow stage. It is empty in free rooms.
+	Stage string `json:"stage,omitempty"`
+}
 type Room struct {
+	Flow              *CollaborationFlow               `json:"flow,omitempty"`
+	ScionWork         []ScionWorkItem                  `json:"-"`
 	ContextUsageEpoch uint64                           `json:"context_usage_epoch,omitempty"`
 	ContextUsage      map[string]modelcap.ContextUsage `json:"context_usage,omitempty"`
 	CloudAgent        *CloudAgentReference             `json:"cloud_agent,omitempty"`
 	AutonomousState   *AutonomousState                 `json:"autonomous_state,omitempty"`
+
+	// CoordinatorDefaultInstructions is supplied when presenting a Scion room.
+	CoordinatorDefaultInstructions string `json:"coordinator_default_instructions,omitempty"`
+	CoordinatorInstructions        string `json:"coordinator_instructions,omitempty"`
+
 	// CreationWorkspaceDir retains the requested path (empty means automatic).
 	// It is private persistence metadata used to validate creation retries.
 	CreationWorkspaceDir *string `json:"-"`
 	TitleSource          string  `json:"-"`
 
+	ScionRepository    string             `json:"scion_repository,omitempty"`
+	ScionBranch        string             `json:"scion_branch,omitempty"`
 	SourceTeamID       string             `json:"source_team_id,omitempty"`
 	CollaborationGuide string             `json:"collaboration_guide,omitempty"`
+	CoordinatorID      string             `json:"coordinator_id,omitempty"`
 	Configuration      *taskconfig.Config `json:"configuration,omitempty"`
 	Archived           bool               `json:"archived,omitempty"`
 	Pinned             bool               `json:"pinned,omitempty"`
@@ -345,8 +379,12 @@ type CreateRoomTaskRequest struct {
 }
 
 type CreateRoomRequest struct {
+	CoordinatorID      string               `json:"-"`
+	Flow               *CollaborationFlow   `json:"flow,omitempty"`
 	AutoTitle          bool                 `json:"auto_title,omitempty"`
 	CloudAgent         *CloudAgentReference `json:"cloud_agent,omitempty"`
+	ScionRepository    string               `json:"scion_repository,omitempty"`
+	ScionBranch        string               `json:"scion_branch,omitempty"`
 	SourceTeamID       string               `json:"source_team_id,omitempty"`
 	CollaborationGuide string               `json:"collaboration_guide,omitempty"`
 	Configuration      *taskconfig.Config   `json:"configuration,omitempty"`
@@ -363,11 +401,15 @@ type CreateRoomRequest struct {
 }
 
 type UpdateRoomRequest struct {
-	Configuration   *taskconfig.Config `json:"configuration,omitempty"`
-	Title           *string            `json:"title,omitempty"`
-	Archived        *bool              `json:"archived,omitempty"`
-	Pinned          *bool              `json:"pinned,omitempty"`
-	NotifyAllAgents *bool              `json:"notify_all_agents,omitempty"`
+	CoordinatorInstructions *string `json:"coordinator_instructions,omitempty"`
+
+	CollaborationGuide *string            `json:"collaboration_guide,omitempty"`
+	CoordinatorID      *string            `json:"coordinator_id,omitempty"`
+	Configuration      *taskconfig.Config `json:"configuration,omitempty"`
+	Title              *string            `json:"title,omitempty"`
+	Archived           *bool              `json:"archived,omitempty"`
+	Pinned             *bool              `json:"pinned,omitempty"`
+	NotifyAllAgents    *bool              `json:"notify_all_agents,omitempty"`
 }
 
 type AddRoomMembersRequest struct {

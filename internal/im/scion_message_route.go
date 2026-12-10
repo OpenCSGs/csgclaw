@@ -1,0 +1,232 @@
+package im
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"csgclaw/internal/utils"
+)
+
+// Resolve destinations from the bound turn and the addressed member, never
+// from issue numbers in prose. A turn can discuss several numbered issues.
+type ScionMessageRoute struct {
+	ThreadRootID string
+	Issue        int
+	MentionID    string
+}
+
+type ScionIssueReplyWriter func(context.Context, string, string, int, string, string) error
+
+func (s *Service) SetScionIssueReplyWriter(write ScionIssueReplyWriter) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.scionIssueReply = write
+}
+
+// A leading address from an automatic final has the same meaning as the
+// mention_id on message_send. A handle later in quoted material does not.
+func (s *Service) scionAddresseeLocked(room *Room, member, body string) string {
+	if member != "" {
+		return s.resolveUserIDLocked(member)
+	}
+	text := strings.TrimSpace(body)
+	if m := mentionTagPattern.FindStringSubmatch(text); m != nil && strings.HasPrefix(text, m[0]) {
+		member = m[1]
+	} else if m := mentionPattern.FindStringSubmatch(text); m != nil && m[1] == "" {
+		member = m[2]
+	}
+	id := s.resolveUserIDLocked(member)
+	if containsUserIDInRoom(*room, id) {
+		return id
+	}
+	return ""
+}
+
+func (s *Service) ScionMessageDestination(roomID, source, thread, chosen, member, body string) (ScionMessageRoute, bool, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	room := s.rooms[roomID]
+	if room == nil || !room.IsScion() {
+		return ScionMessageRoute{}, false, nil
+	}
+	dest, err := s.scionMessageRouteLocked(room, source, thread, chosen, member, body)
+	return dest, true, err
+}
+
+func (s *Service) scionMessageRouteLocked(room *Room, source, thread, chosen, member, body string) (ScionMessageRoute, error) {
+	dest := ScionMessageRoute{MentionID: s.scionAddresseeLocked(room, member, body)}
+	if chosen != "" {
+		i := messageIndexByID(room.Messages, chosen)
+		if i < 0 {
+			return dest, errors.New("thread target not found in this room")
+		}
+		thread = threadRootID(room.Messages[i])
+		if thread == "" {
+			thread = chosen
+		}
+	}
+	if containsUserIDInRoom(*room, dest.MentionID) && humanRole(s.users[dest.MentionID].Role) {
+		return dest, nil
+	}
+	i := messageIndexByID(room.Messages, source)
+	if chosen == "" && i >= 0 {
+		if msg := room.Messages[i]; msg.Event != nil && msg.Event.Key == ScionIssueMentionEventKey {
+			dest.Issue = ScionIssueNoticeNumber(msg)
+		}
+		if dest.Issue > 0 {
+			return dest, nil
+		}
+	}
+	if thread == "" && i >= 0 {
+		thread = scionTopicForSource(room, source)
+		if thread == "" {
+			thread = source
+		}
+	}
+	rootIndex := messageIndexByID(room.Messages, thread)
+	if thread == "" || rootIndex < 0 {
+		return dest, errors.New("comment on the task issue, select a related message for cross-issue discussion, or mention a human member for a main-chat reply")
+	}
+	// An inbox-only notification cannot be a user-visible discussion root.
+	if isScionInboxNotice(room.Messages[rootIndex]) || IsAgentActivityMessage(room.Messages[rootIndex]) {
+		return dest, errors.New("choose a visible message in this room for cross-issue discussion")
+	}
+	dest.ThreadRootID = thread
+	return dest, nil
+}
+
+// Route automatic finals as well as explicit tool posts. The remote comment
+// writer uses the sender's Scion credentials and runs outside the IM lock.
+func (s *Service) routeScionFinal(ctx context.Context, req *DeliverMessageRequest) error {
+	if req.ReplySourceID == "" || req.Transient {
+		return nil
+	}
+	s.mu.RLock()
+	room := s.rooms[req.RoomID]
+	sender := s.resolveRoomUserIDLocked(req.SenderID)
+	if room == nil || !room.IsScion() || !s.isScionAgentMemberLocked(room.Members, sender) {
+		s.mu.RUnlock()
+		return nil
+	}
+	member := s.scionAddresseeLocked(room, req.MentionID, req.Content)
+	if member == "" {
+		member = s.scionReplyMentionLocked(*room, sender, req.ReplySourceID)
+	}
+	dest, err := s.scionMessageRouteLocked(room, req.ReplySourceID, req.ThreadRootID, "", member, req.Content)
+	write := s.scionIssueReply
+	repository := room.ScionRepository
+	thread := scionTopicForSource(room, req.ReplySourceID)
+	text := strings.TrimSpace(req.Content)
+	if dest.Issue > 0 && dest.MentionID != "" {
+		if m := scionHandoffMentionPrefix.FindStringSubmatch(text); m != nil && s.resolveUserIDLocked(m[1]+m[2]) == dest.MentionID && len(m[0]) < len(text) {
+			text = strings.TrimSpace(text[len(m[0]):])
+		}
+	}
+	s.mu.RUnlock()
+	if err != nil {
+		return err
+	}
+	req.MentionID, req.ThreadRootID = dest.MentionID, dest.ThreadRootID
+	if dest.Issue == 0 {
+		return nil
+	}
+	if text != "" && text != "\u200b" && text != "<csgclaw-silent/>" {
+		if write == nil {
+			return fmt.Errorf("Scion issue #%d comment delivery unavailable", dest.Issue)
+		}
+		if err := write(ctx, req.RoomID, sender, dest.Issue, text, dest.MentionID); err != nil {
+			return err
+		}
+	}
+	req.MentionID, req.Content, req.ThreadRootID = "", "\u200b", thread
+	// Keep runtime activity and local files accessible under this issue in the
+	// collaboration space. Only the comment body is sent to the remote repository.
+	req.Metadata = utils.CloneAnyMapShallowNestedStringMaps(req.Metadata)
+	if req.Metadata == nil {
+		req.Metadata = map[string]any{}
+	}
+	meta, _ := req.Metadata["csgclaw"].(map[string]any)
+	if meta == nil {
+		meta = map[string]any{}
+		req.Metadata["csgclaw"] = meta
+	}
+	meta["delivery_kind"] = "activity"
+	meta["scion_issue_reply"] = strconv.Itoa(dest.Issue)
+	meta["scion_repository"] = repository
+	if progress, ok := meta["turn_progress"].(map[string]any); ok {
+		meta["turn_progress"] = utils.OverlayAnyMap(utils.CloneAnyMap(progress), map[string]any{"private_output": true})
+	}
+	return nil
+}
+
+const scionInboxKind = "scion_issue_notification"
+
+func isScionInboxNotice(m Message) bool {
+	meta, _ := m.Metadata["csgclaw"].(map[string]any)
+	return m.Event != nil && m.Event.Key == ScionIssueMentionEventKey && meta["delivery_kind"] == scionInboxKind
+}
+
+// Stamp only new handoffs. Replaying an old comment keeps its original
+// metadata so idempotency checks and the historical transcript still agree.
+func markScionInboxNotice(room *Room, m *Message) {
+	if !room.IsScion() || m.Event == nil || m.Event.Key != ScionIssueMentionEventKey {
+		return
+	}
+	if i := messageIndexByID(room.Messages, m.ID); i >= 0 && !isScionInboxNotice(room.Messages[i]) {
+		return
+	}
+	if m.Metadata == nil {
+		m.Metadata = map[string]any{}
+	}
+	meta, _ := m.Metadata["csgclaw"].(map[string]any)
+	m.Metadata["csgclaw"] = utils.OverlayAnyMap(utils.CloneAnyMap(meta), map[string]any{"delivery_kind": scionInboxKind})
+}
+
+// Apply the same visibility rule to direct IM posts from a room Agent.
+// Human-authored messages retain their explicitly chosen destination.
+func (s *Service) scionPostedRelationLocked(room *Room, sender, member, body string, relation *MessageRelation) (*MessageRelation, error) {
+	if !room.IsScion() || !s.isScionAgentMemberLocked(room.Members, sender) {
+		return relation, nil
+	}
+	if relation != nil {
+		if _, err := s.normalizeMessageRelationLocked(*room, relation); err != nil {
+			return nil, err
+		}
+	}
+	target := s.scionAddresseeLocked(room, member, body)
+	if containsUserIDInRoom(*room, target) && humanRole(s.users[target].Role) {
+		return nil, nil
+	}
+	if relation == nil || relation.RelType != RelationTypeThread {
+		return nil, errors.New("use a Scion issue comment for task work or reply in a topic for cross-issue coordination; a main-chat reply must address a human member")
+	}
+	if i := messageIndexByID(room.Messages, relation.EventID); i >= 0 && (isScionInboxNotice(room.Messages[i]) || IsAgentActivityMessage(room.Messages[i])) {
+		return nil, errors.New("choose a visible topic for cross-issue discussion")
+	}
+	return relation, nil
+}
+
+// Local attachment URLs belong to the current workspace, never the remote issue.
+func (s *Service) ScionIssueAttachments(roomID string, number int) []MessageAttachment {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	room := s.rooms[roomID]
+	if room == nil || !room.IsScion() || !containsUserIDInRoom(*room, s.currentUserID) {
+		return nil
+	}
+	var files []MessageAttachment
+	id := strconv.Itoa(number)
+	for _, m := range room.Messages {
+		if len(m.Attachments) == 0 {
+			continue
+		}
+		meta, _ := m.Metadata["csgclaw"].(map[string]any)
+		if meta["scion_repository"] == room.ScionRepository && meta["scion_issue_reply"] == id {
+			files = append(files, m.Attachments...)
+		}
+	}
+	return files
+}

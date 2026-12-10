@@ -23,8 +23,12 @@ func (s *IMTranscriptStore) DeliverTurnProgress(ctx context.Context, turn channe
 	publicFinal := progress.Status == "succeeded" && (strings.TrimSpace(answer) != "" || len(files) > 0)
 	thread := turn.ThreadRootID
 	replyThread := thread
-	if turn.Autonomous && publicFinal && thread == "" {
-		replyThread = s.im.AutonomousTaskThread(turn.RoomID, turn.SourceMessageID)
+	if turn.Autonomous && thread == "" {
+		if publicFinal {
+			replyThread = s.im.AutonomousTaskThread(turn.RoomID, turn.SourceMessageID)
+		} else {
+			thread = s.im.ScionReplyTopic(turn.RoomID, turn.SourceMessageID)
+		}
 	}
 	if turn.Autonomous && publicFinal && len(files) == 0 {
 		startedAt, _ := time.Parse(time.RFC3339Nano, progress.StartedAt)
@@ -65,10 +69,15 @@ func (s *IMTranscriptStore) DeliverTurnProgress(ctx context.Context, turn channe
 	if strings.TrimSpace(answer) == "" {
 		answer = "\u200b"
 	}
+	replySource := ""
+	if persist && publicFinal {
+		replySource = turn.SourceMessageID
+	}
 	_, err = s.im.DeliverMessageContext(ctx, im.DeliverMessageRequest{
 		RoomID:            turn.RoomID,
 		SenderID:          s.senderID(turn.ParticipantID),
 		MessageID:         finalMessageID(turn),
+		ReplySourceID:     replySource,
 		ThreadRootID:      thread,
 		Content:           answer,
 		Metadata:          metadata,

@@ -28,6 +28,9 @@ vi.mock("@/api/chatFiles", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/api/chatFiles")>()),
   fetchWorkspaceDirectory: vi.fn().mockResolvedValue({ entries: [] }),
 }));
+vi.mock("@/api/scionRooms", () => ({
+  scionRepositories: vi.fn().mockResolvedValue({ repos: ["acme/demo", "other/project"], truncated: false }),
+}));
 vi.mock("@/api/agentResources", () => ({ fetchConversationResourceBatch: vi.fn() }));
 vi.mock("@/api/relay", () => ({ fetchRelayCatalog: vi.fn().mockResolvedValue([]) }));
 vi.mock("@/api/im", () => ({ sendMessageRequest: vi.fn() }));
@@ -506,6 +509,42 @@ describe("StartTaskPage task preparation", () => {
       expect.objectContaining({ member_ids: ["worker"], is_direct: true, type: "free" }),
     );
     expect(sendMessageRequest).toHaveBeenCalledWith(expect.objectContaining({ room_id: room.id, content: "hi" }));
+  });
+  it.each([false, true])("selects Scion with a room workspace (direct=%s)", async (direct) => {
+    vi.mocked(sendMessageRequest).mockResolvedValue({} as never);
+    const { create, open } = setup(direct ? "/new?agent=u-worker" : "/new?team=team-1");
+    const user = userEvent.setup();
+    const chooseRepo = async () => {
+      await user.click(screen.getByRole("option", { name: /scionRepo/ }));
+      await user.type(await screen.findByPlaceholderText("scionSearch"), "demo");
+      await user.click(await screen.findByRole("option", { name: "acme/demo" }));
+    };
+    await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
+    await chooseRepo();
+    expect(screen.getByRole("combobox", { name: "scionRepo" })).toHaveTextContent("Scion · acme/demo");
+    expect(screen.queryByRole("combobox", { name: "collaborationMode" })).not.toBeInTheDocument();
+    if (!direct) {
+      expect(screen.getByText("scionStartCoordinator")).toBeVisible();
+      expect(screen.queryByRole("combobox", { name: "flowPicker" })).not.toBeInTheDocument();
+      await user.click(screen.getByRole("combobox", { name: "scionRepo" }));
+      await user.click(screen.getByRole("button", { name: "scionLocal" }));
+      expect(screen.getByRole("combobox", { name: "collaborationMode" })).toHaveTextContent("onDemandCollaboration");
+      await chooseRepo();
+    }
+    fireEvent.change(screen.getByRole("textbox", { name: direct ? "taskEntryPrompt" : "inputPlaceholder" }), {
+      target: { value: "hello" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: direct ? "taskEntryStart" : "send" }));
+    await waitFor(() => expect(open).toHaveBeenCalled());
+    const req = create.mock.calls[0]?.[0];
+    expect(req).toMatchObject({
+      type: direct ? "free" : "scion",
+      is_direct: direct,
+      scion_repository: "acme/demo",
+    });
+    expect(req).not.toHaveProperty("scion_branch");
+    expect(req).not.toHaveProperty("flow");
+    expect(req?.configuration?.workspace_dir).toBeFalsy();
   });
   it.each(["on_demand", "autonomous"])("creates %s collaboration using a team member snapshot", async (mode) => {
     vi.mocked(sendMessageRequest).mockResolvedValue({} as never);

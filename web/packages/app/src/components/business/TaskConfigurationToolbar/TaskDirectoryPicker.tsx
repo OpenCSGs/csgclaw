@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Folder, House } from "lucide-react";
+import { ScionRepositoryPicker } from "./ScionRepositoryPicker";
+import { BookMarked, ChevronRight, Folder, House } from "lucide-react";
 import {
   Button,
   Combobox,
@@ -42,6 +43,8 @@ function directoryName(path: string): string {
 
 export function TaskDirectoryPicker({
   value,
+  repository,
+  onRepositoryChange,
   defaultDirectory,
   defaultLabel,
   defaultHint,
@@ -51,6 +54,8 @@ export function TaskDirectoryPicker({
   t,
 }: {
   value: string;
+  repository?: string;
+  onRepositoryChange?: (repo: string) => void;
   defaultDirectory: string;
   defaultLabel?: string;
   defaultHint?: string;
@@ -59,6 +64,7 @@ export function TaskDirectoryPicker({
   onChoose: (path: string) => Promise<void>;
   t: TranslateFn;
 }) {
+  const [browseRepos, setBrowseRepos] = useState(false);
   const [paths, setPaths] = useState(readTaskDirectories);
   const [open, setOpen] = useState(false);
   const [picking, setPicking] = useState(false);
@@ -69,7 +75,12 @@ export function TaskDirectoryPicker({
   const effective = value || defaultDirectory;
   const automaticLabel = defaultLabel ?? t("iaWorkdirDefault");
   const automaticHint = defaultHint ?? t("iaWorkdirDefaultHint");
-  const label = (
+  const label = repository ? (
+    <>
+      <BookMarked size={16} />
+      <span>Scion · {repository}</span>
+    </>
+  ) : (
     <>
       <Folder size={16} aria-hidden="true" />
       <span>{effective ? directoryName(effective) : automaticLabel}</span>
@@ -88,13 +99,33 @@ export function TaskDirectoryPicker({
       return false;
     }
   }
-  if (locked)
+  if (locked) {
+    const location = repository ? [repository, value].filter(Boolean).join(" · ") : effective || automaticLabel;
     return (
-      <Tooltip content={`${effective || automaticLabel} · ${t("iaWorkdirLocked")}`} contentProps={{ side: "top" }}>
+      <Tooltip content={`${location} · ${t("iaWorkdirLocked")}`} contentProps={{ side: "top" }}>
         <span className={styles.lockedDirectory} aria-label={t("iaWorkdirTitle")} tabIndex={0}>
           {label}
         </span>
       </Tooltip>
+    );
+  }
+  if (onRepositoryChange && (browseRepos || repository))
+    return (
+      <ScionRepositoryPicker
+        onCancel={() => setBrowseRepos(false)}
+        value={repository || ""}
+        t={t}
+        disabled={disabled}
+        onBack={() => {
+          if (repository) onRepositoryChange("");
+          setBrowseRepos(false);
+          setOpen(true);
+        }}
+        onChange={(repo) => {
+          setBrowseRepos(false);
+          onRepositoryChange(repo);
+        }}
+      />
     );
   const directories = [...new Set([value, defaultDirectory, ...paths].filter(Boolean))];
   return (
@@ -138,6 +169,24 @@ export function TaskDirectoryPicker({
               </span>
             ),
           },
+          ...(onRepositoryChange
+            ? [
+                {
+                  value: "scion://",
+                  textValue: t("scionRepo"),
+                  label: (
+                    <span className={styles.directoryLabel}>
+                      <BookMarked size={18} />
+                      <span>
+                        {t("scionRepo")}
+                        <small>{t("scionWorkspaceHint")}</small>
+                      </span>
+                      <ChevronRight size={15} />
+                    </span>
+                  ),
+                },
+              ]
+            : []),
           ...directories.map((path) => ({
             value: path,
             group: t("iaWorkdirAdded"),
@@ -155,7 +204,14 @@ export function TaskDirectoryPicker({
             ),
           })),
         ]}
-        onValueChange={(path) => void choose(path)}
+        onValueChange={(path) => {
+          if (path === "scion://" && onRepositoryChange) {
+            setOpen(false);
+            setBrowseRepos(true);
+            return;
+          }
+          void choose(path);
+        }}
         footer={
           <div className={styles.menuFooter}>
             {error ? (

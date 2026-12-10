@@ -307,7 +307,7 @@ func (h *Handler) visitTaskConversations(archived bool, visit func(im.Room)) {
 		if room.Archived != archived || !slices.Contains(room.Members, currentUserID) {
 			continue
 		}
-		if room.IsAutonomous() {
+		if room.UsesUnreadNotifications() {
 			messages := make([]im.Message, 0, len(room.Messages))
 			for _, message := range room.Messages {
 				if !im.IsAutonomousCoordinationNotice(message) {

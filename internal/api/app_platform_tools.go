@@ -81,15 +81,19 @@ func platformToolFailure(err error) *mcp.CallToolResult {
 func (h *Handler) scopeAppPlatformRoomTool(agentID, name string, request *mcp.CallToolRequest, args map[string]any) error {
 	autonomousTask := strings.HasPrefix(name, "autonomous_task")
 	autonomousMessage := name == "message_send" || name == "messages_read" || name == "messages_ack"
-	if !autonomousTask && !autonomousMessage && name != "agent_task_create" && name != "messages_list" && !strings.HasPrefix(name, "room_task") && !strings.HasPrefix(name, "browser_") {
+	scion := strings.HasPrefix(name, "room_scion_")
+	if !scion && !autonomousTask && !autonomousMessage && name != "agent_task_create" && name != "messages_list" && !strings.HasPrefix(name, "room_task") && !strings.HasPrefix(name, "browser_") {
 		return nil
 	}
-	if (autonomousTask || autonomousMessage || name == "messages_list") && request.Extra != nil {
+	if (scion || autonomousTask || autonomousMessage || name == "messages_list") && request.Extra != nil {
 		if token := request.Extra.Header.Get(runtimedsh.AppMCPSessionHeader); token != "" {
 			return h.scopeDSHAppPlatformRoomTool(agentID, name, token, args)
 		}
 	}
 	if request.Params.Meta["x-codex-turn-metadata"] == nil {
+		if scion {
+			return fmt.Errorf("active Scion conversation required")
+		}
 		if autonomousTask {
 			return h.scopeUnboundAutonomous(agentID, args, true, name)
 		}
@@ -135,7 +139,7 @@ func (h *Handler) scopeDSHAppPlatformRoomTool(agentID, name, token string, args 
 		return fmt.Errorf("DSH MCP session has no active turn for this Agent")
 	}
 	source, _ := channel.TurnContextFrom(ctx)
-	if !source.Autonomous && !strings.HasPrefix(name, "autonomous_task") {
+	if !source.Autonomous && !strings.HasPrefix(name, "autonomous_task") && !strings.HasPrefix(name, "room_scion_") {
 		return nil
 	}
 	return h.scopeAppPlatformRoomConversation(agentID, name, conversation, source.SourceMessageID, args)
@@ -144,6 +148,9 @@ func (h *Handler) scopeDSHAppPlatformRoomTool(agentID, name, token string, args 
 func (h *Handler) scopeAppPlatformRoomConversation(agentID, name, conversation, sourceID string, args map[string]any) error {
 	autonomousTask := strings.HasPrefix(name, "autonomous_task")
 	if !strings.HasPrefix(conversation, "csgclaw-im:") {
+		if strings.HasPrefix(name, "room_scion_") {
+			return fmt.Errorf("active Scion conversation required")
+		}
 		if autonomousTask {
 			return fmt.Errorf("this tool requires an active autonomous room turn")
 		}
@@ -151,6 +158,9 @@ func (h *Handler) scopeAppPlatformRoomConversation(agentID, name, conversation, 
 	}
 	_, scope, ok := strings.Cut(conversation, ":room:")
 	if !ok {
+		if strings.HasPrefix(name, "room_scion_") {
+			return fmt.Errorf("active Scion conversation required")
+		}
 		if autonomousTask {
 			return fmt.Errorf("this tool requires an active autonomous room turn")
 		}
@@ -160,6 +170,16 @@ func (h *Handler) scopeAppPlatformRoomConversation(agentID, name, conversation, 
 	roomID, err := url.QueryUnescape(scope)
 	if err != nil {
 		return fmt.Errorf("invalid room conversation binding")
+	}
+	if strings.HasPrefix(name, "room_scion_") {
+		if requested := platformText(args, "room_id"); requested != "" && requested != roomID {
+			return fmt.Errorf("Scion repository belongs to a different conversation")
+		}
+		args["room_id"] = roomID
+		if name == "room_scion_work" {
+			args["source_message_id"] = sourceID
+		}
+		return nil
 	}
 	if strings.HasPrefix(name, "browser_") {
 		args["room_id"] = roomID
@@ -177,7 +197,7 @@ func (h *Handler) scopeAppPlatformRoomConversation(agentID, name, conversation, 
 		return nil
 	}
 	if h.im != nil {
-		if room, exists := h.im.Room(roomID); exists && room.IsAutonomous() {
+		if room, exists := h.im.Room(roomID); exists && room.UsesUnreadNotifications() {
 			boundThread := ""
 			if encoded, ok := strings.CutPrefix(tail, "thread:"); ok {
 				boundThread, err = url.QueryUnescape(encoded)
@@ -186,6 +206,9 @@ func (h *Handler) scopeAppPlatformRoomConversation(agentID, name, conversation, 
 				}
 			}
 			if autonomousTask {
+				if !room.IsAutonomous() {
+					return fmt.Errorf("this tool requires an active autonomous room turn")
+				}
 				return bindAutonomousMessageTarget(args, roomID, boundThread)
 			}
 			switch name {
@@ -239,6 +262,20 @@ func bindAutonomousMessageTarget(args map[string]any, roomID, threadRootID strin
 }
 
 func (h *Handler) bindAutonomousRoomMessage(args map[string]any, name, roomID, threadRootID, sourceID string) error {
+	if name == "message_send" {
+		if handled, err := h.bindScionMessage(args, roomID, threadRootID, sourceID); handled {
+			return err
+		}
+	}
+	if topic := h.im.ScionReplyTopic(roomID, sourceID); topic != "" {
+		if name == "message_send" && threadRootID == "" {
+			threadRootID = topic
+		} else if (name == "messages_read" || name == "messages_ack") && platformText(args, "thread_root_id") == topic {
+			// The unread queue keeps its original scope when a task topic opens mid-turn.
+			args["thread_root_id"] = threadRootID
+		}
+		return bindAutonomousMessageTarget(args, roomID, threadRootID)
+	}
 	if threadRootID == "" {
 		taskThread := h.im.AutonomousTaskThread(roomID, sourceID)
 		requested := platformText(args, "thread_root_id")
@@ -280,7 +317,7 @@ func (h *Handler) scopeUnboundAutonomous(agentID string, args map[string]any, re
 		}
 		target := scope{work.RoomID, work.ThreadRootID}
 		scopes[target] = struct{}{}
-		if room, ok := h.im.Room(work.RoomID); ok && room.IsAutonomous() {
+		if room, ok := h.im.Room(work.RoomID); ok && room.UsesUnreadNotifications() {
 			current = target
 			sourceID = work.RequestID
 		}
@@ -619,6 +656,9 @@ func (h *Handler) registerAppRoomTools(agentID string) {
 	h.addAppPlatformTool(agentID, "message_send", "Send a message as yourself to a room you belong to. Mentions follow the room's routing policy. In an on-demand room, message mentions do not dispatch work; use room_task_dispatch to start a Worker and room_task_message for task-scoped communication.", platformTextFields("room_id", "content", "mention_id", "client_message_id", "thread_root_id"), []string{"room_id", "content"}, false, func(ctx context.Context, req *mcp.CallToolRequest, args map[string]any) (any, error) {
 		if err := h.requirePlatformRoom(agentID, platformText(args, "room_id")); err != nil {
 			return nil, err
+		}
+		if result, handled, err := h.sendScionIssueReply(ctx, h.agentPlatformParticipant(agentID), args); handled {
+			return result, err
 		}
 		payload := map[string]any{}
 		for key, value := range args {

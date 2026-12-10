@@ -1,0 +1,111 @@
+.scroller {
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  padding: var(--space-2) 2px var(--space-3);
+  box-sizing: border-box;
+}
+.graph {
+  position: relative;
+  margin: 0 auto;
+  flex-shrink: 0;
+}
+.edges {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+.edge {
+  fill: none;
+  stroke: var(--line-strong, var(--line));
+  stroke-width: 1.5;
+}
+.arrow {
+  fill: var(--line-strong, var(--line));
+}
+.node {
+  position: absolute;
+  box-sizing: border-box;
+  display: grid;
+  align-content: space-between;
+  gap: 2px;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  color: var(--text);
+  font: var(--text-xs-normal);
+  text-align: left;
+  min-width: 0;
+}
+button.node {
+  cursor: pointer;
+}
+button.node:hover {
+  background: var(--panel-soft);
+}
+button.node:focus-visible {
+  outline: 2px solid var(--accent-text-strong);
+  outline-offset: 2px;
+}
+.head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.title {
+  font: var(--text-sm-semibold, var(--text-sm-normal));
+  line-height: 1.25;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.issue {
+  flex-shrink: 0;
+  color: var(--accent-text-strong);
+  font: var(--text-xs-medium);
+  font-variant-numeric: tabular-nums;
+}
+.owner {
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.status {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  font: var(--text-xs-medium);
+  color: var(--muted);
+}
+.gate {
+  display: inline-flex;
+  margin-left: auto;
+  color: var(--warning-text);
+}
+.node[data-status="active"] {
+  border-color: var(--accent-text-strong);
+}
+.node[data-status="active"] .status {
+  color: var(--accent-text-strong);
+}
+.node[data-status="review"] {
+  border-color: var(--warning-text);
+}
+.node[data-status="review"] .status {
+  color: var(--warning-text);
+}
+.node[data-status="done"] .status {
+  color: var(--success-text);
+}
+.node[data-status="waiting"] {
+  background: var(--panel-soft);
+}

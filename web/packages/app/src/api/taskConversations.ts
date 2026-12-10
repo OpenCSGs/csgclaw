@@ -4,6 +4,9 @@ import type { IMConversation } from "@/models/conversations";
 
 export type TaskConversationPage = { rooms: IMConversation[]; total: number; has_more: boolean };
 export type ConversationMetadataPatch = {
+  collaboration_guide?: string;
+  coordinator_id?: string;
+  coordinator_instructions?: string;
   configuration?: TaskConfiguration;
   title?: string;
   pinned?: boolean;
