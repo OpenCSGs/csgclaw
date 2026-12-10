@@ -1,0 +1,61 @@
+stages: [verify, deploy]
+
+default:
+  image: opencsg-registry.cn-beijing.cr.aliyuncs.com/opencsghq/scion-rust-ci:2
+
+.scion:
+  tiers:
+    change: [github-read-check]
+    post-land: [github-mirror]
+
+github-read-check:
+  stage: verify
+  timeout: 3 minutes
+  variables:
+    GIT_STRATEGY: none
+  rules:
+    - changes: [.gitlab-ci.yml]
+  script:
+    - |
+      set -eu
+      repo=$(mktemp -d)
+      git init -q --bare "$repo"
+      GIT_TERMINAL_PROMPT=0 timeout 80 git -C "$repo" -c credential.helper= fetch --no-tags --depth=1 --filter=blob:none https://github.com/OpenCSGs/csgclaw.git refs/heads/main
+      git -C "$repo" rev-parse 'FETCH_HEAD^{commit}'
+
+github-mirror:
+  stage: deploy
+  resource_group: github-mirror-main
+  interruptible: false
+  variables:
+    GIT_DEPTH: "0"
+    GIT_STRATEGY: clone
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main" && ($CI_PIPELINE_SOURCE == "push" || $CI_PIPELINE_SOURCE == "schedule")'
+  script:
+    - |
+      set +x
+      set -eu
+      if [ "${GITHUB_MIRROR_ENABLED:-false}" != true ]; then
+        echo "GitHub mirror is paused"
+        exit 0
+      fi
+      : "${GITHUB_MIRROR_TOKEN:?Set the protected GitHub mirror token}"
+      ref=refs/heads/main
+      head=$(git rev-parse HEAD)
+      test "$head" = "$CI_COMMIT_SHA"
+      test "$(git rev-parse --is-shallow-repository)" = false
+      current=$(git ls-remote --exit-code origin "$ref")
+      if [ "${current%%[[:space:]]*}" != "$head" ]; then
+        echo "Skipping pipeline for older Scion commit $head"
+        exit 0
+      fi
+
+      basic=$(printf 'x-access-token:%s' "$GITHUB_MIRROR_TOKEN" | base64 | tr -d '\n')
+      if [ -n "${GITHUB_MIRROR_PROXY:-}" ]; then
+        export https_proxy="$GITHUB_MIRROR_PROXY" HTTPS_PROXY="$GITHUB_MIRROR_PROXY"
+      fi
+      GITHUB_AUTH_HEADER="Authorization: Basic $basic" GIT_TERMINAL_PROMPT=0 \
+        git -c credential.helper= -c http.followRedirects=false \
+        --config-env=http.https://github.com/.extraHeader=GITHUB_AUTH_HEADER \
+        push https://github.com/OpenCSGs/csgclaw.git "$head:$ref"
