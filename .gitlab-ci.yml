@@ -9,6 +9,7 @@ default:
     post-land: [github-mirror]
 
 github-read-check:
+  tags: [docker, linux, x86_64]
   stage: verify
   timeout: 3 minutes
   variables:
@@ -36,6 +37,7 @@ github-read-check:
       sha256sum "$repo/go.mod"
 
 github-mirror:
+  tags: [docker, linux, x86_64]
   stage: deploy
   resource_group: github-mirror-main
   interruptible: false
