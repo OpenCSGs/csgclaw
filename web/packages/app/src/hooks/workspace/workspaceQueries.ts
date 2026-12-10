@@ -528,13 +528,18 @@ export function useWorkspaceRemoteMCPServersQuery(search = "", options: { enable
   });
 }
 
-export function useWorkspaceHubTemplateQuery(templateID: string): UseQueryResult<HubTemplate> {
+export function useWorkspaceHubTemplateQuery(
+  templateID: string,
+  options: { enabled?: boolean } = {},
+): UseQueryResult<HubTemplate> {
   return useQuery<HubTemplate>({
     queryKey: workspaceQueryKeys.hubTemplate(templateID),
     queryFn: () => fetchHubTemplate(templateID),
-    enabled: Boolean(templateID),
+    enabled: Boolean(templateID) && options.enabled !== false,
   });
 }
+
+export const HUB_WORKSPACE_STALE_MS = 30_000;
 
 export function useWorkspaceHubWorkspaceQuery(
   templateID: string,
@@ -546,6 +551,7 @@ export function useWorkspaceHubWorkspaceQuery(
       ? [...workspaceQueryKeys.hubWorkspace(templateID, workspacePath), version]
       : workspaceQueryKeys.hubWorkspace(templateID, workspacePath),
     queryFn: () => fetchHubWorkspace(templateID, workspacePath),
+    staleTime: HUB_WORKSPACE_STALE_MS,
     enabled: Boolean(templateID),
   });
 }
@@ -560,6 +566,7 @@ export function useWorkspaceHubWorkspaceFileQuery(
       ? [...workspaceQueryKeys.hubWorkspaceFile(templateID, workspacePath), version]
       : workspaceQueryKeys.hubWorkspaceFile(templateID, workspacePath),
     queryFn: () => fetchHubWorkspaceFile(templateID, workspacePath),
+    staleTime: HUB_WORKSPACE_STALE_MS,
     enabled: Boolean(templateID && workspacePath),
   });
 }

@@ -13,6 +13,7 @@ import type { HubResourceType } from "./workspaceUiStore";
 import { useWorkspaceMCPSelection } from "./useWorkspaceMCPSelection";
 import { useWorkspaceKnowledgeBaseSelection } from "./useWorkspaceKnowledgeBaseSelection";
 import {
+  HUB_WORKSPACE_STALE_MS,
   workspaceQueryKeys,
   useWorkspaceHubTemplateQuery,
   useWorkspaceHubWorkspaceQuery,
@@ -40,6 +41,43 @@ export type HubSelectionState = {
   selectedKnowledgeBaseID: string;
   selectedMCPServerName: string;
 };
+
+const RFC3339_FRACTION_RE = /\.(\d+)/;
+const NANOS_PER_MILLI = 1_000_000n;
+const PRELOAD_RETRY_COUNT = 2;
+const PRELOAD_RETRY_DELAY_MS = 100;
+
+function templateUpdatedAt(template: HubTemplate | null | undefined): bigint {
+  const value = String(template?.updated_at ?? "").trim();
+  const fractionMatch = RFC3339_FRACTION_RE.exec(value);
+  const fraction = fractionMatch ? fractionMatch[1].slice(0, 9).padEnd(9, "0") : "";
+  const parsed = Date.parse(fractionMatch ? value.replace(RFC3339_FRACTION_RE, "") : value);
+  if (!Number.isFinite(parsed)) return 0n;
+  // Date.parse only keeps milliseconds. Compare the RFC3339Nano fraction at
+  // nanosecond precision so a rollback within the same millisecond still wins.
+  return BigInt(parsed) * NANOS_PER_MILLI + BigInt(fraction || "0");
+}
+
+function isMissingWorkspaceFileError(error: unknown): boolean {
+  return Boolean(error && typeof error === "object" && Number((error as { status?: unknown }).status) === 404);
+}
+
+function templateIsAtLeastAsFresh(
+  candidate: HubTemplate | null | undefined,
+  current: HubTemplate | null | undefined,
+): boolean {
+  if (!candidate) return false;
+  if (!current) return true;
+  // updated_at moves forward on every write, including a rollback to a lower
+  // revision. Comparing revision first would keep a pre-rollback detail cached
+  // by another window ahead of the refreshed list forever.
+  const candidateUpdatedAt = templateUpdatedAt(candidate);
+  const currentUpdatedAt = templateUpdatedAt(current);
+  if (candidateUpdatedAt !== currentUpdatedAt) return candidateUpdatedAt > currentUpdatedAt;
+  const candidateRevision = typeof candidate.revision === "number" ? candidate.revision : 0;
+  const currentRevision = typeof current.revision === "number" ? current.revision : 0;
+  return candidateRevision >= currentRevision;
+}
 
 export function resolveRouteDrivenHubSelection(
   activePane: WorkspacePane,
@@ -153,6 +191,11 @@ export function useWorkspaceHubSelection({
       selectedHubTemplateId ? (resourcesTemplates.find((item) => item.id === selectedHubTemplateId) ?? null) : null,
     [resourcesTemplates, selectedHubTemplateId],
   );
+  // A catalog summary is enough for the profile only when it carries the
+  // revision metadata that keys the workspace. Partial entries still fetch detail.
+  const canUseSelectedHubTemplate = Boolean(
+    selectedHubTemplate?.id && typeof selectedHubTemplate?.revision === "number" && selectedHubTemplate.revision > 0,
+  );
   const selectedHubSkill = useMemo(
     () => resolveHubListSelection(skills, selectedHubSkillName, (item) => item.name),
     [selectedHubSkillName, skills],
@@ -168,9 +211,31 @@ export function useWorkspaceHubSelection({
     files: {},
     templateID: "",
   });
-  const hubTemplateDetailQuery = useWorkspaceHubTemplateQuery(selectedHubTemplateId);
-  const activeTemplate =
-    hubTemplateDetailQuery.data?.id === selectedHubTemplateId ? hubTemplateDetailQuery.data : selectedHubTemplate;
+  const routeOpenedTemplate =
+    activePane.type === WorkspacePaneTypes.hub &&
+    activePane.resourceType === "template" &&
+    String(activePane.id ?? "") === selectedHubTemplateId;
+  const hubTemplateDetailQuery = useWorkspaceHubTemplateQuery(selectedHubTemplateId, {
+    // The list already carries every field the detail pane renders. Only fetch a
+    // single template when the route points at one that the list cannot resolve.
+    // A direct route may fetch in parallel with the list instead of waiting for it.
+    enabled:
+      Boolean(selectedHubTemplateId) &&
+      !canUseSelectedHubTemplate &&
+      ((!templatesQuery?.isLoading && !templatesQuery?.isFetching) || routeOpenedTemplate),
+  });
+  // Prefer the newest template content, not the newest cache write. The list is
+  // merged from local and remote queries, so its dataUpdatedAt is the later of
+  // two sources and can be newer than a selected row from the other source.
+  // Revision is the content version; updated_at breaks ties. A successful
+  // restore writes both caches, so it does not need timestamp priority.
+  const detailMatchesSelection = hubTemplateDetailQuery.data?.id === selectedHubTemplateId;
+  const detailIsLatest =
+    detailMatchesSelection && templateIsAtLeastAsFresh(hubTemplateDetailQuery.data, selectedHubTemplate);
+  // A partial catalog row (no positive revision) is not enough for the profile;
+  // keep the detail fallback even when the row was written more recently.
+  const detailIsAuthoritative = detailMatchesSelection && (detailIsLatest || !canUseSelectedHubTemplate);
+  const activeTemplate = detailIsAuthoritative ? hubTemplateDetailQuery.data : selectedHubTemplate;
   const workspaceVersion = JSON.stringify([
     selectedHubTemplateId,
     activeTemplate?.uid,
@@ -289,7 +354,7 @@ export function useWorkspaceHubSelection({
   }, [handleOpenCSGAuthenticationError, officialSkillsQuery.error]);
 
   const selectedHubTemplateView = mergeHubTemplateDetail(
-    hubTemplateDetailQuery.data?.id === selectedHubTemplateId ? hubTemplateDetailQuery.data : null,
+    detailIsAuthoritative ? hubTemplateDetailQuery.data : null,
     selectedHubTemplate,
   );
   const workspaceListings = useMemo(
@@ -301,6 +366,13 @@ export function useWorkspaceHubSelection({
   );
   const workspaceEntries = useMemo(() => flattenWorkspaceDirectoryListings(workspaceListings), [workspaceListings]);
 
+  // Preloading is best-effort. Track only confirmed-missing paths per workspace
+  // version so a template without instructions/AGENTS.md (or any other optional
+  // file) cannot retry the same 404 on every render. Transient failures remain
+  // retryable, with a bounded number of attempts per request.
+  const preloadAttemptKey = `${selectedHubTemplateId}\u0000${workspaceVersion}`;
+  const preloadMissingRef = useRef<{ key: string; paths: Set<string> }>({ key: "", paths: new Set() });
+
   useEffect(() => {
     if (!selectedHubTemplateId) {
       if (templateWorkspaceFilesStateNeedsReset(templateWorkspaceFilesState)) {
@@ -308,6 +380,10 @@ export function useWorkspaceHubSelection({
       }
       return;
     }
+    if (preloadMissingRef.current.key !== preloadAttemptKey) {
+      preloadMissingRef.current = { key: preloadAttemptKey, paths: new Set() };
+    }
+    const confirmedMissingPaths = preloadMissingRef.current.paths;
     const desiredPaths = [
       "instructions/AGENTS.md",
       ...workspaceEntries
@@ -326,7 +402,7 @@ export function useWorkspaceHubSelection({
       templateWorkspaceFilesState.version === workspaceVersion
         ? templateWorkspaceFilesState
         : null;
-    const missingPaths = desiredPaths.filter((path) => !state?.files[path]);
+    const missingPaths = desiredPaths.filter((path) => !state?.files[path] && !confirmedMissingPaths.has(path));
     if (!missingPaths.length) {
       return;
     }
@@ -334,24 +410,46 @@ export function useWorkspaceHubSelection({
     void Promise.all(
       missingPaths.map(async (path) => {
         try {
-          const file = await fetchHubWorkspaceFile(selectedHubTemplateId, path);
-          return [path, file] as const;
-        } catch {
-          return null;
+          // Share the query cache with useWorkspaceHubWorkspaceFileQuery. The
+          // selected file is often also preloaded here; fetching through the
+          // same key keeps that to one request and leaves it warm for the tab.
+          const file = await queryClient.fetchQuery({
+            queryKey: [...workspaceQueryKeys.hubWorkspaceFile(selectedHubTemplateId, path), workspaceVersion],
+            queryFn: () => fetchHubWorkspaceFile(selectedHubTemplateId, path),
+            staleTime: HUB_WORKSPACE_STALE_MS,
+            // Retry only transient failures. A 404 is a confirmed miss and
+            // must not be repeated on every render.
+            retry: (failureCount, error) => !isMissingWorkspaceFileError(error) && failureCount < PRELOAD_RETRY_COUNT,
+            retryDelay: PRELOAD_RETRY_DELAY_MS,
+          });
+          return { path, file, missing: false };
+        } catch (error) {
+          return { path, file: null, missing: isMissingWorkspaceFileError(error) };
         }
       }),
     ).then((items) => {
       if (canceled) {
         return;
       }
+      // Cache only confirmed 404s. A canceled effect must leave every path
+      // retryable for the new version; transient failures must stay retryable too.
+      items.forEach((item) => {
+        if (item.missing) {
+          confirmedMissingPaths.add(item.path);
+        }
+      });
+      const loaded = items.filter(
+        (item): item is { path: string; file: HubWorkspaceFile; missing: boolean } => item.file !== null,
+      );
+      if (!loaded.length) {
+        return;
+      }
       setTemplateWorkspaceFilesState((current) => {
         const files =
           current.templateID === selectedHubTemplateId && current.version === workspaceVersion ? current.files : {};
         const nextFiles = { ...files };
-        items.forEach((item) => {
-          if (item) {
-            nextFiles[item[0]] = item[1];
-          }
+        loaded.forEach((item) => {
+          nextFiles[item.path] = item.file;
         });
         return { files: nextFiles, templateID: selectedHubTemplateId, version: workspaceVersion };
       });
@@ -359,7 +457,14 @@ export function useWorkspaceHubSelection({
     return () => {
       canceled = true;
     };
-  }, [selectedHubTemplateId, templateWorkspaceFilesState, workspaceEntries, workspaceVersion]);
+  }, [
+    queryClient,
+    selectedHubTemplateId,
+    templateWorkspaceFilesState,
+    workspaceEntries,
+    workspaceVersion,
+    preloadAttemptKey,
+  ]);
 
   useEffect(() => {
     setWorkspaceListingsState({ templateID: selectedHubTemplateId, listings: {}, version: workspaceVersion });
@@ -389,6 +494,7 @@ export function useWorkspaceHubSelection({
         const listing = await queryClient.fetchQuery({
           queryKey: [...workspaceQueryKeys.hubWorkspace(selectedHubTemplateId, workspacePath), workspaceVersion],
           queryFn: () => fetchHubWorkspace(selectedHubTemplateId, workspacePath),
+          staleTime: HUB_WORKSPACE_STALE_MS,
         });
         setWorkspaceListingsState((current) => {
           if (current.templateID !== selectedHubTemplateId || current.version !== workspaceVersion) {
@@ -463,9 +569,10 @@ export function useWorkspaceHubSelection({
   );
 
   const listError = manualError || (templatesQuery?.isError ? t("resourcesLoadFailed") : "");
-  const detailError = hubTemplateDetailQuery.error
-    ? errorMessage(hubTemplateDetailQuery.error, t("resourcesWorkspaceLoadFailed"))
-    : "";
+  const detailError =
+    !canUseSelectedHubTemplate && hubTemplateDetailQuery.error
+      ? errorMessage(hubTemplateDetailQuery.error, t("resourcesWorkspaceLoadFailed"))
+      : "";
   const workspaceTreeError = hubWorkspaceQuery.error
     ? errorMessage(hubWorkspaceQuery.error, t("resourcesWorkspaceLoadFailed"))
     : workspaceDirectoryError;
