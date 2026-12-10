@@ -1142,7 +1142,7 @@ it("keeps text and source attachments when the working directory changes", async
   expect(within(screen.getByRole("list", { name: "attachments" })).getAllByRole("listitem")).toHaveLength(1);
 
   await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
-  await user.click(screen.getByRole("button", { name: "iaWorkdirManual" }));
+  await user.click(screen.getByRole("option", { name: "driveEnterPath" }));
   const directory = screen.getByRole("textbox", { name: "taskConfigurationDirectoryPath" });
   await user.clear(directory);
   await user.type(directory, "/project-b");
@@ -1169,7 +1169,7 @@ it("keeps an attachment when switching workspaces without text", async () => {
   expect(screen.getByRole("list", { name: "attachments" })).toBeInTheDocument();
 
   await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
-  await user.click(screen.getByRole("button", { name: "iaWorkdirManual" }));
+  await user.click(screen.getByRole("option", { name: "driveEnterPath" }));
   const directory = screen.getByRole("textbox", { name: "taskConfigurationDirectoryPath" });
   await user.clear(directory);
   await user.type(directory, "/project-b");
@@ -1193,7 +1193,7 @@ it("keeps selected resources when switching workspaces", async () => {
   expect(screen.getByRole("button", { name: "remove /review" })).toBeVisible();
 
   await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
-  await user.click(screen.getByRole("button", { name: "iaWorkdirManual" }));
+  await user.click(screen.getByRole("option", { name: "driveEnterPath" }));
   const directory = screen.getByRole("textbox", { name: "taskConfigurationDirectoryPath" });
   await user.clear(directory);
   await user.type(directory, "/project-b");
@@ -1210,7 +1210,7 @@ it("keeps the current draft when switching back and forth between workspaces", a
 
   const selectDirectory = async (path: string) => {
     await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
-    await user.click(screen.getByRole("button", { name: "iaWorkdirManual" }));
+    await user.click(screen.getByRole("option", { name: "driveEnterPath" }));
     const directory = screen.getByRole("textbox", { name: "taskConfigurationDirectoryPath" });
     await user.clear(directory);
     await user.type(directory, path);
@@ -1233,7 +1233,7 @@ it("keeps each workspace's edits separate after the initial copy", async () => {
 
   const selectDirectory = async (path: string) => {
     await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
-    await user.click(screen.getByRole("button", { name: "iaWorkdirManual" }));
+    await user.click(screen.getByRole("option", { name: "driveEnterPath" }));
     const directory = screen.getByRole("textbox", { name: "taskConfigurationDirectoryPath" });
     await user.clear(directory);
     await user.type(directory, path);
@@ -1261,7 +1261,7 @@ it("keeps an existing target workspace draft instead of overwriting it", async (
   await user.type(prompt, "A draft");
 
   await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
-  await user.click(screen.getByRole("button", { name: "iaWorkdirManual" }));
+  await user.click(screen.getByRole("option", { name: "driveEnterPath" }));
   const directory = screen.getByRole("textbox", { name: "taskConfigurationDirectoryPath" });
   await user.clear(directory);
   await user.type(directory, "/project-b");
@@ -1272,7 +1272,7 @@ it("keeps an existing target workspace draft instead of overwriting it", async (
 
 async function selectWorkspace(user: ReturnType<typeof userEvent.setup>, path: string) {
   await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
-  await user.click(screen.getByRole("button", { name: "iaWorkdirManual" }));
+  await user.click(screen.getByRole("option", { name: "driveEnterPath" }));
   const directory = screen.getByRole("textbox", { name: "taskConfigurationDirectoryPath" });
   await user.clear(directory);
   await user.type(directory, path);

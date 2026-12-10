@@ -33,7 +33,3 @@ func requireDescriptionJSON(next http.Handler) http.Handler {
 		next.ServeHTTP(w, r)
 	})
 }
-
-func (h *Handler) localManagementRequestAllowed(r *http.Request) bool {
-	return h.descriptionRequestAllowed(r, false)
-}

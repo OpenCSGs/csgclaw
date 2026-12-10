@@ -200,8 +200,7 @@ func (h *Handler) requestWorkspaceRoot(r *http.Request, agentID string) (string,
 	if err != nil {
 		return "", err
 	}
-	auth := r.Header.Get("Authorization")
-	canSelect := appRequestAgentID(r) == "" && !strings.HasPrefix(auth, "Bearer agent.") && r.Header.Get("X-CSGClaw-Caller-Agent") == "" && (h.validServerCredential(auth) || localWorkspaceClient(r))
+	canSelect := h.localManagementRequestAllowed(r)
 	if dir != "" {
 		if !canSelect {
 			return "", errors.New("draft workspace selection requires local or management access")
