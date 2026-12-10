@@ -2,6 +2,20 @@ import { createUUID } from "@/shared/lib/uuid";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { getDesktopBridge, type DesktopBrowserState } from "@/shared/platform/desktopBridge";
 
+/**
+ * Snaps the native browser view inward by whole pixels. A fractional host rect
+ * at 125% display scaling can otherwise round outward and cover a strip of the
+ * chat column, so wheel events near the split hit the native page instead of
+ * the message list.
+ */
+export function nativeBrowserBounds(rect: DOMRect): { x: number; y: number; width: number; height: number } {
+  const x = Math.ceil(rect.left);
+  const y = Math.round(rect.top);
+  const right = Math.floor(rect.right);
+  const bottom = Math.floor(rect.bottom);
+  return { x, y, width: Math.max(0, right - x), height: Math.max(0, bottom - y) };
+}
+
 export function useNativeBrowser({
   url,
   active,
@@ -94,7 +108,7 @@ export function useNativeBrowser({
         action: "sync" as const,
         url,
         visible: active && !failed && !covered && document.visibilityState !== "hidden",
-        bounds: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+        bounds: nativeBrowserBounds(rect),
       };
       const signature = JSON.stringify(request);
       if (signature === lastLayout) return;
