@@ -24,6 +24,9 @@ github-read-check:
       if [ -r /etc/ssl/certs/ca-certificates.crt ]; then
         export GIT_SSL_CAINFO=/etc/ssl/certs/ca-certificates.crt
       fi
+      for tool in bash openssl curl perl; do command -v "$tool"; done
+      metadata=$(curl --silent --show-error --fail --max-time 25 --http1.1 --proto '=https' https://api.github.com/apps/opencsg-csgclaw-scion-sync)
+      printf '%s' "$metadata" | perl -MJSON::PP -0777 -e 'my $app = decode_json(<>); die "Unexpected mirror App" unless $app->{id} == 6148381 && $app->{owner}{login} eq "OpenCSGs";'
       repo=$(mktemp -d)
       export GIT_TERMINAL_PROMPT=0
       timeout 80 git -c http.version=HTTP/1.1 -c credential.helper= clone --no-checkout --no-tags --depth=1 --filter=blob:none --single-branch --branch main https://github.com/OpenCSGs/csgclaw.git "$repo"
@@ -37,6 +40,8 @@ github-mirror:
   resource_group: github-mirror-main
   interruptible: false
   variables:
+    GITHUB_MIRROR_APP_ID: "6148381"
+    GITHUB_MIRROR_INSTALLATION_ID: "191217638"
     GIT_DEPTH: "0"
     GIT_STRATEGY: clone
   rules:
@@ -49,7 +54,6 @@ github-mirror:
         echo "GitHub mirror is paused"
         exit 0
       fi
-      : "${GITHUB_MIRROR_TOKEN:?Set the protected GitHub mirror token}"
       ref=refs/heads/main
       head=$(git rev-parse HEAD)
       test "$head" = "$CI_COMMIT_SHA"
@@ -60,13 +64,15 @@ github-mirror:
         exit 0
       fi
 
-      basic=$(printf 'x-access-token:%s' "$GITHUB_MIRROR_TOKEN" | base64 | tr -d '\n')
       if [ -n "${GITHUB_MIRROR_PROXY:-}" ]; then
         export https_proxy="$GITHUB_MIRROR_PROXY" HTTPS_PROXY="$GITHUB_MIRROR_PROXY"
       fi
       if [ -r /etc/ssl/certs/ca-certificates.crt ]; then
         export GIT_SSL_CAINFO=/etc/ssl/certs/ca-certificates.crt
       fi
+      token=$(bash .scion/github-app-token.sh)
+      test -n "$token"
+      basic=$(printf 'x-access-token:%s' "$token" | base64 | tr -d '\n')
       GITHUB_AUTH_HEADER="Authorization: Basic $basic" GIT_TERMINAL_PROMPT=0 \
         git -c http.version=HTTP/1.1 -c credential.helper= -c http.followRedirects=false \
         --config-env=http.https://github.com/.extraHeader=GITHUB_AUTH_HEADER \
