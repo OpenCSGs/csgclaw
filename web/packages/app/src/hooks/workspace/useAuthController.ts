@@ -52,6 +52,7 @@ export type AuthController = {
   logout: () => Promise<boolean>;
   notice: AuthNotice | null;
   pending: boolean;
+  refreshStatus: () => Promise<AuthStatus>;
   setEnvironment: (environment: AuthEnvironmentDraft) => void;
   status: AuthStatus;
   statusLoading: boolean;
@@ -312,6 +313,7 @@ export function useAuthController(t: TranslateFn): AuthController {
     logout,
     notice: authNotice,
     pending: loginPending,
+    refreshStatus,
     setEnvironment,
     status,
     statusLoading: statusQuery.isPending,
