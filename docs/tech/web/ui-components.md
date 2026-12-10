@@ -110,9 +110,9 @@ Use a native form for submission. Group related fields with a fieldset and legen
 
 TextInput and TextArea own their local styles. Field owns the label, hint, and field error. Use `InlineError` for an error that applies to the entire form or panel. Use `size="sm"` for compact text inputs and `variant="plain"` when a composed search container owns the border and background.
 
-PanelHeader composes content and an optional actions slot, EmptyState displays a title/description/actions, and SegmentedControl provides a named single-choice group with keyboard navigation. SegmentedControl supports `default`, `text`, and `underline` presentations. DialogDescription supports `sm` and `md` text sizes. Business copy and persistence remain with callers.
+PanelHeader composes content and an optional actions slot, EmptyState displays a title/description/actions, and SegmentedControl provides a named single-choice group with keyboard navigation. SegmentedControl supports `default`, `text`, `underline`, and `pill` presentations. DialogDescription supports `sm` and `md` text sizes. Business copy and persistence remain with callers.
 Use `size="sm"` for compact segmented controls in toolbars or preview headers.
-Use `variant="text"` when a compact switch should have no surrounding border or selected fill; its selected text uses the accent color.
+Use `variant="text"` when a compact switch should have no surrounding border or selected fill. Its selected text uses the accent color. Use `variant="pill"` for a filter group with separate outlined choices that wrap on narrow screens.
 
 Semantic tokens own menu surfaces, hover/selected states, tooltip colors and dialog backdrops. Add a theme role in `shared/styles/tokens.css` when a primitive needs a new color relationship. Component CSS consumes the role without repeating light/dark branches.
 

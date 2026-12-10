@@ -98,7 +98,7 @@ export type WorkspacePane = {
 
 export type CollapsedWorkspaceGroups = Record<string, boolean>;
 
-export function agentTemplatesSearch(templateID: string, filter: "official" | "personal" = "personal"): string {
+export function agentTemplatesSearch(templateID: string, filter: "official" | "personal" | "mine" | "local"): string {
   return `?${new URLSearchParams({ tab: "templates", filter, template: templateID })}`;
 }
 
