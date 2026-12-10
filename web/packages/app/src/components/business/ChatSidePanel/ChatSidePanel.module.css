@@ -160,8 +160,8 @@
 }
 .chat-side-resizer {
   position: absolute;
-  inset: 0 auto 0 0;
-  width: 8px;
+  inset: 0 auto 0 -5px;
+  width: 10px;
   cursor: col-resize;
   touch-action: none;
   z-index: 2;
@@ -169,7 +169,7 @@
 .chat-side-resizer::after {
   content: "";
   position: absolute;
-  inset: 0 auto 0 0;
+  inset: 0 auto 0 4px;
   width: 2px;
   background: transparent;
 }

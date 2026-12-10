@@ -725,10 +725,7 @@ func (h *Handler) recoverMissedParticipantDelivery(engine agentengine.Interface,
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 
-	view, err := engine.Agents().Get(ctx, participantID, agentengine.AgentGetOptions{
-		ProbeRuntime:                 true,
-		IncludePersistedDesiredState: true,
-	})
+	view, err := engine.Agents().Get(ctx, participantID, agentengine.AgentGetOptions{ProbeRuntime: true})
 	if err != nil {
 		slog.Warn("participant delivery recovery failed", "agent_id", participantID, "error", err)
 		return
@@ -740,13 +737,6 @@ func (h *Handler) recoverMissedParticipantDelivery(engine agentengine.Interface,
 
 func (h *Handler) applyParticipantDeliveryRecoveryPolicy(ctx context.Context, engine agentengine.Interface, view agentengine.Agent) error {
 	if h == nil || engine == nil {
-		return nil
-	}
-	// An explicit stop wins over missed-delivery recovery: a later room message
-	// must stay pending instead of restarting the agent. Legacy records have an
-	// empty persisted desired_state and keep the start-on-message behavior based
-	// on their observed status.
-	if strings.EqualFold(strings.TrimSpace(string(view.PersistedDesiredState)), string(agentengine.AgentDesiredStateStopped)) {
 		return nil
 	}
 	agents := engine.Agents()

@@ -23,7 +23,6 @@ import { LogoMark, LogoWordmark } from "./WorkspaceSidebarBrand";
 import { SkillUploadDialog } from "@/components/business/SkillUploadDialog";
 import { WorkspacePrimaryNavigation } from "./WorkspacePrimaryNavigation";
 import { WorkspaceTabPanels } from "./WorkspaceTabPanels";
-import { useSidebarSearchQuery } from "./useSidebarSearchQuery";
 import { WorkspaceContextSectionIds } from "./types";
 import { TextInput, Tooltip } from "@/components/ui";
 import { WorkspacePaneTypes, WorkspaceTabs, workspaceHasContextSidebar } from "@/models/routing";
@@ -130,7 +129,7 @@ function LegacyWorkspaceSidebar({
   hideContextSidebar?: boolean;
   accountFooter?: ReactNode;
 }) {
-  const { query: contextQuery, setQuery: setContextQuery, inputProps: searchInputProps } = useSidebarSearchQuery();
+  const [contextQuery, setContextQuery] = useState("");
   const [internalSkillUploadOpen, setInternalSkillUploadOpen] = useState(false);
   const resolvedSkillUploadOpen = skillUploadOpen ?? internalSkillUploadOpen;
   const setResolvedSkillUploadOpen = onSkillUploadOpenChange ?? setInternalSkillUploadOpen;
@@ -473,9 +472,10 @@ function LegacyWorkspaceSidebar({
                 variant="plain"
                 className={styles.contextSearchInput}
                 type="search"
+                value={contextQuery}
                 placeholder={t("workspaceSearchPlaceholder")}
                 aria-label={t("workspaceSearchPlaceholder")}
-                {...searchInputProps}
+                onChange={(event) => setContextQuery(event.currentTarget.value)}
               />
             </label>
           </div>

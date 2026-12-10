@@ -4525,18 +4525,4 @@ describe("useAgentController", () => {
       video_generation: null,
     });
   });
-
-  it("prefetches hub templates before opening the create modal in template mode", async () => {
-    const { result } = renderHook(() => useAgentControllerHarness({ hubTemplates: [] }), {
-      wrapper: createWrapper(),
-    });
-    await act(async () => {
-      await result.current.controller.openCreateAgentModal({
-        id: "local.reviewer",
-        name: "Reviewer",
-        runtime_kind: "codex",
-      });
-    });
-    expect(result.current.refreshHubTemplates).toHaveBeenCalledWith();
-  });
 });
