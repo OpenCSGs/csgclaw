@@ -256,8 +256,8 @@ func (h *Handler) registerCoreRoutes(router chi.Router) {
 		r.Post("/local/drive/files/list", h.handleDriveFileList)
 		r.Post("/local/drive/files/folder-counts", h.handleDriveChildFolderCounts)
 		r.Post("/local/drive/files/mkdir", h.handleDriveFileMkdir)
+		r.Post("/local/drive/files/delete", h.handleDriveFileDelete)
 		r.Post("/local/drive/files/upload", h.handleDriveFileUpload)
-		r.Post("/local/drive/files/content", h.handleDriveFileContent)
 		r.Post("/local/drive/personal", h.handlePersonalDrive)
 		r.Get("/agents/image-candidates", h.listAgentImageCandidates)
 		r.Route("/config/bootstrap", func(r chi.Router) {

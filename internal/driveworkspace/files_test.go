@@ -1,11 +1,8 @@
 package driveworkspace
 
 import (
-	"archive/zip"
-	"bytes"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -77,29 +74,28 @@ func TestCloudFilesAgainstS3(t *testing.T) {
 	if err != nil || len(counts) != 0 {
 		t.Fatalf("project subfolder counts: %v, %v", counts, err)
 	}
-	var data bytes.Buffer
-	if err = f.Content(ctx, "Project/docs/a.txt", &data); err != nil || data.String() != "sample" {
-		t.Fatal(data.String(), err)
-	}
-	data.Reset()
-	if err = f.Archive(ctx, "", []string{"Project"}, &data); err != nil {
+	if err = f.Delete(ctx, "Project/docs/a.txt", false); err != nil {
 		t.Fatal(err)
 	}
-	archive, err := zip.NewReader(bytes.NewReader(data.Bytes()), int64(data.Len()))
-	if err != nil {
+	if entries, err := f.List(ctx, "Project/docs"); err != nil || len(entries) != 0 {
+		t.Fatalf("delete file: %v, %v", entries, err)
+	}
+	if err = f.Delete(ctx, "folder-upload", true); err != nil {
 		t.Fatal(err)
 	}
-	reader, err := archive.Open("Project/docs/a.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer reader.Close()
-	content, err := io.ReadAll(reader)
-	if err != nil || string(content) != "sample" {
-		t.Fatal(err)
+	if entries, err := f.List(ctx, ""); err != nil || len(entries) != 1 || entries[0].Name != "Project" {
+		t.Fatalf("recursive delete: %v, %v", entries, err)
 	}
 	if err = f.Mkdir(ctx, "../outside"); !errors.Is(err, ErrFilePath) {
 		t.Fatal(err)
+	}
+}
+
+func TestDeleteRejectsInvalidDrivePaths(t *testing.T) {
+	for _, rel := range []string{"", ".", "..", "/", "../other", "Project/..", "Project/../other", "Project//docs", "Project\\docs"} {
+		if err := (&Files{}).Delete(t.Context(), rel, true); !errors.Is(err, ErrFilePath) {
+			t.Errorf("Delete(%q): got %v, want ErrFilePath", rel, err)
+		}
 	}
 }
 

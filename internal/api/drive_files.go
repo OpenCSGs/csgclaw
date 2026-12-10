@@ -3,10 +3,8 @@ package api
 import (
 	"errors"
 	"io"
-	"mime"
 	"net/http"
 	"os"
-	"path"
 	"runtime"
 
 	"csgclaw/internal/driveworkspace"
@@ -15,9 +13,8 @@ import (
 )
 
 type driveFileRequest struct {
-	Resource string   `json:"resource"`
-	Path     string   `json:"path"`
-	Names    []string `json:"names,omitempty"`
+	Resource string `json:"resource"`
+	Path     string `json:"path"`
 }
 
 func driveFileError(w http.ResponseWriter, err error) {
@@ -87,6 +84,30 @@ func (h *Handler) handleDriveFileMkdir(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusCreated)
 }
 
+func (h *Handler) handleDriveFileDelete(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Resource  string `json:"resource"`
+		Path      string `json:"path"`
+		Directory bool   `json:"directory"`
+	}
+	if !h.readDriveRequest(w, r, &req) {
+		return
+	}
+	if req.Resource == "" {
+		writeCodedAPIError(w, http.StatusBadRequest, "invalid_request", "Drive resource is required")
+		return
+	}
+	files, err := driveworkspace.OpenFiles(r.Context(), req.Resource)
+	if err == nil {
+		err = files.Delete(r.Context(), req.Path, req.Directory)
+	}
+	if err != nil && !errors.Is(err, driveworkspace.ErrFileMissing) {
+		driveFileError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (h *Handler) handleDriveFileUpload(w http.ResponseWriter, r *http.Request) {
 	if !h.authorizeDrive(w, r) {
 		return
@@ -117,40 +138,6 @@ func (h *Handler) handleDriveFileUpload(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	w.WriteHeader(http.StatusCreated)
-}
-
-func (h *Handler) handleDriveFileContent(w http.ResponseWriter, r *http.Request) {
-	files, req := h.driveFileRequest(w, r)
-	if files == nil {
-		return
-	}
-	// A failed remote read must not return a successful but truncated download.
-	tmp, err := os.CreateTemp("", "csgclaw-drive-download-*")
-	if err != nil {
-		driveFileError(w, err)
-		return
-	}
-	defer os.Remove(tmp.Name())
-	defer tmp.Close()
-	name := path.Base(req.Path)
-	if req.Names != nil {
-		name = "drive.zip"
-		err = files.Archive(r.Context(), req.Path, req.Names, tmp)
-	} else {
-		err = files.Content(r.Context(), req.Path, tmp)
-	}
-	if err != nil {
-		driveFileError(w, err)
-		return
-	}
-	if _, err = tmp.Seek(0, io.SeekStart); err != nil {
-		driveFileError(w, err)
-		return
-	}
-	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	io.Copy(w, tmp)
 }
 
 func (h *Handler) canOpenDriveLocally(r *http.Request) bool {

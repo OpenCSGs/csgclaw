@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
-import { listDriveFiles, openDriveEntry, readDriveContent, uploadDriveFile } from "@/api/driveFiles";
+import { deleteDriveEntry, listDriveFiles, openDriveEntry, uploadDriveFile } from "@/api/driveFiles";
 import { getPersonalDrive } from "@/api/driveWorkspace";
 import { WorkspaceControllerProvider, type WorkspaceController } from "@/hooks/workspace";
 import { emptyAuthStatus } from "@/models/auth";
@@ -64,7 +64,7 @@ test("refreshes the file list from the Sync button", async () => {
   expect(screen.getByRole("button", { name: "Sync" })).toHaveTextContent("Sync");
 });
 
-test("offers download and reveal in the file manager as explicit actions on a drive file", async () => {
+test("reveals a drive file through its actions menu", async () => {
   const user = userEvent.setup();
   const name = "notes.md";
   vi.mocked(listDriveFiles).mockResolvedValue([
@@ -75,18 +75,15 @@ test("offers download and reveal in the file manager as explicit actions on a dr
   const filename = await screen.findByText(name);
   await user.click(filename);
   await user.dblClick(filename);
-  expect(readDriveContent).not.toHaveBeenCalled();
   expect(openDriveEntry).not.toHaveBeenCalled();
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   expect(screen.queryByRole("complementary", { name: "Attachment preview" })).not.toBeInTheDocument();
 
   await user.click(screen.getByRole("button", { name: `More actions for ${name}` }));
   const menu = within(screen.getByRole("menu"));
-  expect(menu.getByRole("menuitem", { name: "Download" })).toBeVisible();
   fireEvent.keyDown(menu.getByRole("menuitem", { name: "Open locally" }), { key: "ArrowRight" });
   await user.click(await screen.findByRole("menuitem", { name: "Open containing folder" }));
   expect(openDriveEntry).toHaveBeenCalledWith(drive.id, name);
-  expect(readDriveContent).not.toHaveBeenCalled();
 });
 
 test("shows availability for an unsupported login environment without accessing files", async () => {
@@ -132,4 +129,51 @@ test("resumes a folder upload at the failed file in its original directory", asy
       "Project/folder/c",
     ]),
   );
+});
+
+const documentFile = { name: "notes.md", path: "notes.md", isDir: false, size: 24, modTime: "", mimeType: "" };
+const projectFolder = { ...documentFile, name: "Project", path: "Project", isDir: true };
+
+test("confirms a mixed selection and retries only the entries still to delete", async () => {
+  const user = userEvent.setup();
+  const directory = "Design";
+  let children = [documentFile, projectFolder];
+  vi.mocked(listDriveFiles).mockImplementation(async (_, path) =>
+    path === directory ? children : [{ ...projectFolder, name: directory, path: directory }],
+  );
+  const remove = vi.mocked(deleteDriveEntry).mockReset();
+  remove
+    .mockImplementationOnce(async () => {
+      children = [documentFile];
+    })
+    .mockRejectedValueOnce({ code: "drive_file_transfer_failed" })
+    .mockImplementationOnce(async () => {
+      children = [];
+    });
+  renderDrive();
+  const sidebar = within(await screen.findByRole("complementary", { name: "All projects" }));
+  await user.click(await sidebar.findByRole("button", { name: directory }));
+  await screen.findByText(documentFile.name);
+  await user.click(screen.getByRole("checkbox", { name: "Select all" }));
+  expect(screen.getByText("2 selected")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Delete" }));
+  let dialog = within(screen.getByRole("dialog"));
+  expect(dialog.getByText("Design/Project")).toBeVisible();
+  expect(dialog.getByText("Design/notes.md")).toBeVisible();
+  await user.click(dialog.getByRole("button", { name: "Cancel" }));
+  expect(remove).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "Delete" }));
+  dialog = within(screen.getByRole("dialog"));
+  await user.click(dialog.getByRole("button", { name: "Delete" }));
+  expect(await dialog.findByRole("alert")).toHaveTextContent("Could not delete notes.md");
+  expect(dialog.queryByText("Design/Project")).toBeNull();
+  expect(dialog.getByText("Design/notes.md")).toBeVisible();
+  await user.click(dialog.getByRole("button", { name: "Delete" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(remove.mock.calls).toEqual([
+    [drive.id, "Design/Project", true],
+    [drive.id, "Design/notes.md", false],
+    [drive.id, "Design/notes.md", false],
+  ]);
+  expect(await screen.findByText("This directory is empty")).toBeVisible();
 });

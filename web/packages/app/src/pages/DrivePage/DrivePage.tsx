@@ -10,13 +10,13 @@ import {
   ChevronRight,
   MoreHorizontal,
   Cloud,
-  Download,
   Folder,
   FolderOpen,
   FolderPlus,
   Plus,
   RefreshCw,
   Search,
+  Trash2,
   Upload,
 } from "lucide-react";
 import {
@@ -43,13 +43,7 @@ import {
 import { useWorkspaceControllerContext, useWorkspaceDialogs } from "@/hooks/workspace";
 import { usePersonalDrive, usePersonalDriveDirectory, personalDriveFilesKey } from "@/hooks/workspace/usePersonalDrive";
 import type { PersonalDrive } from "@/api/driveWorkspace";
-import {
-  createDriveDirectory,
-  openDriveEntry,
-  readDriveContent,
-  uploadDriveFile,
-  type DriveFile,
-} from "@/api/driveFiles";
+import { createDriveDirectory, openDriveEntry, uploadDriveFile, type DriveFile } from "@/api/driveFiles";
 import { DriveBreadcrumb, DriveDialogContent } from "@/components/business/CloudDrive";
 import { FileTypeIcon } from "@/components/business/FileTypeIcon";
 import { documentPreviewKind, syntaxLanguageForFile } from "@/components/business/DocumentPreviewPanel";
@@ -57,6 +51,7 @@ import type { TranslateFn } from "@/models/conversations";
 import { formatFileSize } from "@/shared/lib/fileSize";
 import { isAuthenticated } from "@/models/auth";
 import { localizeAPIError } from "@/shared/i18n";
+import DeleteDriveEntriesDialog from "./DeleteDriveEntriesDialog";
 import styles from "./DrivePage.module.css";
 
 const join = (dir: string, name: string) => (dir ? dir + "/" + name : name);
@@ -167,6 +162,7 @@ function DriveBrowser({
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: "modTime", desc: true });
   const [dialog, setDialog] = useState<"project" | "folder" | null>(null);
+  const [deletion, setDeletion] = useState<{ directory: string; entries: DriveFile[] } | null>(null);
   const [newName, setNewName] = useState("");
   const [pending, setPending] = useState("");
   const [error, setError] = useState("");
@@ -195,7 +191,9 @@ function DriveBrowser({
       return (sort.desc ? -by : by) || a.name.localeCompare(b.name, locale);
     });
   }, [current.data, query, sort, locale]);
-  const names = checked.dir === currentDir ? checked.names.filter((n) => entries.some((e) => e.name === n)) : [];
+  const checkedNames = new Set(checked.dir === currentDir ? checked.names : []);
+  const selectedEntries = entries.filter((entry) => checkedNames.has(entry.name));
+  const names = selectedEntries.map((entry) => entry.name);
   const busy = !!pending;
   const parts = currentDir ? currentDir.split("/") : [];
   function openDir(path: string) {
@@ -276,29 +274,6 @@ function DriveBrowser({
       activeUpload.current = null;
     }
   }
-  async function download(selected = names) {
-    if (!selected.length || busy) return;
-    setPending(t("drivePreparingDownload"));
-    setError("");
-    try {
-      const single = selected.length === 1 && entries.some((e) => e.name === selected[0] && !e.isDir);
-      const blob = await readDriveContent(
-        resource,
-        single ? join(currentDir, selected[0]) : currentDir,
-        single ? undefined : selected,
-      );
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = single ? selected[0] : "drive.zip";
-      link.click();
-      window.setTimeout(() => URL.revokeObjectURL(url), 60000);
-    } catch (err) {
-      setError(localizeAPIError(err, t));
-    } finally {
-      setPending("");
-    }
-  }
   async function openLocally(path: string) {
     if (busy) return;
     setPending(t("driveOpeningLocally"));
@@ -361,12 +336,6 @@ function DriveBrowser({
           <div className={styles.actions}>
             <DriveBreadcrumb parts={parts} onNavigate={openDir} t={t} />
             <div className={styles.tools}>
-              {names.length > 0 && (
-                <Button size="sm" disabled={busy} onClick={() => void download()}>
-                  <Download size={15} />
-                  {t("driveDownloadSelected", { count: names.length })}
-                </Button>
-              )}
               <DropdownMenuRoot>
                 <DropdownMenuTrigger asChild>
                   <button
@@ -449,6 +418,20 @@ function DriveBrowser({
               />
             </div>
           </div>
+          {names.length > 0 && (
+            <div className={styles.selectionBar}>
+              <strong>{t("driveSelectedCount", { count: names.length })}</strong>
+              <Button
+                size="sm"
+                variant="danger"
+                disabled={busy}
+                onClick={() => setDeletion({ directory: currentDir, entries: selectedEntries })}
+              >
+                <Trash2 size={15} aria-hidden="true" />
+                {t("delete")}
+              </Button>
+            </div>
+          )}
           {pending && (
             <p role="status" className={styles.notice}>
               {pending}
@@ -528,7 +511,7 @@ function DriveBrowser({
                 {entries.map((f) => (
                   <tr
                     key={f.name}
-                    data-selected={names.includes(f.name)}
+                    data-selected={checkedNames.has(f.name)}
                     onContextMenu={(event) => {
                       if (!busy) {
                         event.preventDefault();
@@ -539,7 +522,7 @@ function DriveBrowser({
                     <td>
                       <Checkbox
                         aria-label={t("driveSelectEntry", { name: f.name })}
-                        checked={names.includes(f.name)}
+                        checked={checkedNames.has(f.name)}
                         onCheckedChange={(checked) =>
                           setChecked({
                             dir: currentDir,
@@ -577,17 +560,6 @@ function DriveBrowser({
                     </td>
                     <td>
                       <div className={styles.rowActions} data-open={menuEntry === join(currentDir, f.name)}>
-                        {!f.isDir && (
-                          <button
-                            type="button"
-                            disabled={busy}
-                            aria-label={t("driveDownloadNamed", { name: f.name })}
-                            title={t("driveDownloadEntry")}
-                            onClick={() => void download([f.name])}
-                          >
-                            <Download size={15} />
-                          </button>
-                        )}
                         <DropdownMenuRoot
                           open={menuEntry === join(currentDir, f.name)}
                           onOpenChange={(open) => setMenuEntry(open ? join(currentDir, f.name) : "")}
@@ -603,10 +575,6 @@ function DriveBrowser({
                             </button>
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align="end">
-                            <DropdownMenuItem onSelect={() => void download([f.name])}>
-                              <Download size={16} />
-                              {t("driveDownloadEntry")}
-                            </DropdownMenuItem>
                             {drive.can_open_locally && (
                               <DropdownMenuSub>
                                 <DropdownMenuSubTrigger>
@@ -621,6 +589,13 @@ function DriveBrowser({
                                 </DropdownMenuSubContent>
                               </DropdownMenuSub>
                             )}
+                            <DropdownMenuItem
+                              danger
+                              onSelect={() => setDeletion({ directory: currentDir, entries: [f] })}
+                            >
+                              <Trash2 size={16} aria-hidden="true" />
+                              {t("delete")}
+                            </DropdownMenuItem>
                           </DropdownMenuContent>
                         </DropdownMenuRoot>
                       </div>
@@ -637,6 +612,24 @@ function DriveBrowser({
           </div>
         </div>
       </div>
+      {deletion && (
+        <DeleteDriveEntriesDialog
+          resource={resource}
+          directory={deletion.directory}
+          entries={deletion.entries}
+          t={t}
+          onDeleted={(deleted) => {
+            const removed = new Set(deleted);
+            setChecked((previous) =>
+              previous.dir === deletion.directory
+                ? { ...previous, names: previous.names.filter((name) => !removed.has(name)) }
+                : previous,
+            );
+            void refresh();
+          }}
+          onClose={() => setDeletion(null)}
+        />
+      )}
       <DialogRoot
         open={!!dialog}
         onOpenChange={(v) => {

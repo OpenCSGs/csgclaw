@@ -78,7 +78,7 @@ func TestDriveOperationsRejectUnconfiguredEnvironments(t *testing.T) {
 			if err := store.Save(auth.Record{Tokens: auth.Tokens{AccessToken: "test-session"}, Account: auth.Account{UserID: "alice", UserUUID: "uuid-alice", BaseURL: site}}); err != nil {
 				t.Fatal(err)
 			}
-			for _, op := range []http.HandlerFunc{h.handlePersonalDrive, h.handleDriveFileList, h.handleDriveFileMkdir} {
+			for _, op := range []http.HandlerFunc{h.handlePersonalDrive, h.handleDriveFileList, h.handleDriveFileMkdir, h.handleDriveFileDelete} {
 				r := httptest.NewRequest(http.MethodPost, "http://localhost/", strings.NewReader("{}"))
 				r.RemoteAddr = "127.0.0.1:1234"
 				r.Header.Set("Origin", "http://localhost")

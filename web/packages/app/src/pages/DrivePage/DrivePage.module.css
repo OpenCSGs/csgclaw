@@ -148,6 +148,19 @@
   flex-wrap: wrap;
   margin-left: auto;
 }
+.selectionBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 20px;
+  padding: 8px 12px;
+  border: 1px solid color-mix(in oklab, var(--primary) 30%, transparent);
+  border-radius: var(--radius-md);
+  background: var(--primary-soft);
+  color: var(--primary-strong);
+  font: var(--text-xs-normal);
+}
 .sortButton,
 .rowActions button {
   flex: none;

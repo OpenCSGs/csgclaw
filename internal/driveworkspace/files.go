@@ -1,7 +1,6 @@
 package driveworkspace
 
 import (
-	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -183,6 +182,17 @@ func (f *Files) Mkdir(ctx context.Context, rel string) error {
 	return f.create(ctx, rel, func() error { return f.run(ctx, nil, "mkdir", f.account.remote(rel)) })
 }
 
+func (f *Files) Delete(ctx context.Context, rel string, directory bool) error {
+	if !validFilePath(rel) {
+		return ErrFilePath
+	}
+	command := "deletefile"
+	if directory {
+		command = "purge"
+	}
+	return remoteError(f.run(ctx, nil, command, "--retries", "1", f.account.remote(rel)))
+}
+
 // Folder uploads carry browser-relative paths. Create missing parent markers
 // from the root down, and reject any file already occupying a parent path.
 func (f *Files) ensureDirectory(ctx context.Context, dir string) error {
@@ -215,67 +225,4 @@ func (f *Files) Upload(ctx context.Context, rel, localFile string) error {
 	return f.create(ctx, rel, func() error {
 		return f.run(ctx, nil, "copyto", "--immutable", "--no-traverse", localFile, f.account.remote(rel))
 	})
-}
-
-func (f *Files) Content(ctx context.Context, rel string, dst io.Writer) error {
-	entry, err := f.stat(ctx, rel)
-	if err != nil {
-		return err
-	}
-	if entry.IsDir {
-		return ErrFilePath
-	}
-	return f.writeFile(ctx, rel, dst)
-}
-
-func (f *Files) writeFile(ctx context.Context, rel string, dst io.Writer) error {
-	return remoteError(f.run(ctx, dst, "cat", "--retries", "1", f.account.remote(rel)))
-}
-
-// Archive paths are relative to the directory displayed in the browser.
-func (f *Files) Archive(ctx context.Context, dir string, names []string, dst io.Writer) error {
-	if (dir != "" && !validFilePath(dir)) || len(names) == 0 {
-		return ErrFilePath
-	}
-	writer := zip.NewWriter(dst)
-	seen := make(map[string]bool)
-	for _, name := range names {
-		if !validFilePath(name) || path.Base(name) != name || seen[name] {
-			return ErrFilePath
-		}
-		seen[name] = true
-		rel := path.Join(dir, name)
-		entry, err := f.stat(ctx, rel)
-		if err != nil {
-			return err
-		}
-		entries := []FileEntry{entry}
-		entries[0].Path = name
-		if entry.IsDir {
-			children, err := f.list(ctx, rel, true)
-			if err != nil {
-				return err
-			}
-			for _, child := range children {
-				child.Path = path.Join(name, child.Path)
-				entries = append(entries, child)
-			}
-		}
-		for _, item := range entries {
-			header := zip.FileHeader{Name: item.Path, Modified: item.ModTime, Method: zip.Store}
-			if item.IsDir {
-				header.Name += "/"
-			}
-			out, err := writer.CreateHeader(&header)
-			if err != nil {
-				return err
-			}
-			if !item.IsDir {
-				if err = f.writeFile(ctx, path.Join(dir, item.Path), out); err != nil {
-					return err
-				}
-			}
-		}
-	}
-	return writer.Close()
 }
