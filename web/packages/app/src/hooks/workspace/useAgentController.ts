@@ -1609,11 +1609,26 @@ export function useAgentController({
     const initialRuntime = resolveRuntimeSelection({
       runtime_kind: selectedTemplate?.runtime_kind || preferredRuntimeKind,
     });
+    setAgentInitializing(true);
+    // Template forms depend on refreshed runtime and model configuration. Open
+    // them only after hydration so the provisional layout never becomes visible.
+    setShowAgentModal(!selectedTemplate);
+    if (selectedTemplate) {
+      // Template mode reads the shared hub template cache. The query in
+      // useWorkspaceData is only enabled while the Hub template resource type is
+      // selected, so a fresh session can open this modal with an empty list.
+      // Prime the cache before opening so the template card/selector is filled.
+      await refreshHubTemplates();
+      if (agentModalRequestRef.current !== requestID) return;
+    }
+    const availableTemplates = selectedTemplate
+      ? (queryClient.getQueryData<HubTemplate[]>(workspaceQueryKeys.hubTemplates()) ?? hubTemplates)
+      : hubTemplates;
     const initialDraft = applyTemplateToDraft(
       agentToDraft({
         avatar: selectUnusedAgentAvatar(createParticipantAvatarSources),
         image: defaultWorkerImageForRuntime(
-          hubTemplates,
+          availableTemplates,
           initialRuntime.runtime_kind,
           bootstrapConfig,
           managerAgent?.image || "",
@@ -1632,10 +1647,6 @@ export function useAgentController({
       fields: restoredFields,
       resources: restoredResources,
     } = startAgentCreation(creationDraftKey(data?.current_user_id, "agent", selectedTemplate?.id || ""), initialDraft);
-    setAgentInitializing(true);
-    // Template forms depend on refreshed runtime and model configuration. Open
-    // them only after hydration so the provisional layout never becomes visible.
-    setShowAgentModal(!selectedTemplate);
     try {
       const [config, providers, defaults] = await Promise.allSettled([
         refreshWorkspaceBootstrapConfig(),
@@ -1652,7 +1663,7 @@ export function useAgentController({
       const draft = agentToDraft({
         avatar: initialDraft.avatar,
         image: defaultWorkerImageForRuntime(
-          hubTemplates,
+          availableTemplates,
           initialRuntime.runtime_kind,
           effectiveBootstrapConfig,
           managerAgent?.image || "",
