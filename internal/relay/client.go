@@ -153,6 +153,7 @@ func (c *Client) request(ctx context.Context, method, path, key string, body any
 
 func (c *Client) Publish(ctx context.Context, key string, req PublishRequest) (Publication, error) {
 	var p Publication
+	req.Personal = nil
 	err := c.Request(ctx, http.MethodPost, "/v1/agents", key, req, &p)
 	return p, err
 }

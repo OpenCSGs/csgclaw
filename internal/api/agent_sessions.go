@@ -48,6 +48,7 @@ var (
 )
 
 type agentSessionResponseRequest struct {
+	RelayTurn       *agentSessionRelayTurn       `json:"relay_turn,omitempty"`
 	ResourceRefs    []apitypes.ResourceReference `json:"resource_refs,omitempty"`
 	UserInput       bool                         `json:"user_input,omitempty"`
 	Model           string                       `json:"model,omitempty"`
@@ -149,6 +150,10 @@ func (h *Handler) createAgentSessionResponse(w http.ResponseWriter, r *http.Requ
 		writeSessionInputError(w, errSessionAuthorization)
 		return
 	}
+	if input.relayTurn != nil && (h.serverAccessToken == "" || r.Header.Get("Authorization") != "Bearer "+h.serverAccessToken) {
+		writeSessionInputError(w, errSessionAuthorization)
+		return
+	}
 	selected, ok := h.sessionRequestAgent(w, r)
 	if !ok {
 		return
@@ -204,6 +209,13 @@ func (h *Handler) createAgentSessionResponse(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
+	if input.relayTurn != nil {
+		if err := h.prepareRelaySession(r, selected, sessionID, &input); err != nil {
+			writeAgentSessionError(w, 409, "relay_task_unavailable", err.Error(), nil)
+			return
+		}
+	}
+
 	binding, err := h.sessionBindings.GetOrCreate(selected.ID, sessionID)
 	if err != nil {
 		writeAgentSessionError(w, http.StatusServiceUnavailable, "session_binding_failed", err.Error(), nil)
@@ -245,6 +257,9 @@ func (h *Handler) runSessionResponse(ctx context.Context, w http.ResponseWriter,
 			"agent_id":   selected.ID,
 		},
 	}
+	if input.relayRoom != nil {
+		response.Metadata["room_id"] = input.relayRoom.ID
+	}
 	turnKey := selected.ID + "\x00" + sessionID
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -270,6 +285,15 @@ func (h *Handler) runSessionResponse(ctx context.Context, w http.ResponseWriter,
 	}
 
 	response.InputAttachments = append(existing, newUploads...)
+
+	if input.relayRoom != nil {
+		if err := h.recordRelaySessionMessage(selected.ID, sessionID, input.relayRoom.ID, im.AdminUserID,
+			input.relayTurn.ResponseID+":input", input.Text, response.InputAttachments); err != nil {
+			return false, func() {
+				writeAgentSessionError(w, 503, "relay_task_unavailable", "could not record the incoming task message", nil)
+			}
+		}
+	}
 
 	acceptUserInput := input.userInput
 	var eventStream *agentSessionEventStream
@@ -347,6 +371,7 @@ func (h *Handler) runSessionResponse(ctx context.Context, w http.ResponseWriter,
 	}
 	result := conversation.Run(runCtx, agentengine.TurnRequest{
 		Model:                       input.turnModel,
+		RoomConfiguration:           input.relayRoomConfiguration(),
 		ID:                          agentengine.TurnID(responseID),
 		ConversationKey:             agentengine.ConversationKey(binding.ConversationKey),
 		Admission:                   admission,
@@ -364,11 +389,11 @@ func (h *Handler) runSessionResponse(ctx context.Context, w http.ResponseWriter,
 	delivered = result.Status == agentengine.TurnSucceeded || result.Dispatched
 	return delivered, func() {
 		defer eventStream.stopHeartbeat()
-		h.writeAgentSessionResult(w, r, selected, sessionID, response, eventStream, result)
+		h.writeAgentSessionResult(w, r, selected, sessionID, response, eventStream, result, input)
 	}
 }
 
-func (h *Handler) writeAgentSessionResult(w http.ResponseWriter, r *http.Request, selected agentengine.Agent, sessionID string, response agentSessionResponse, eventStream *agentSessionEventStream, result agentengine.TurnResult) {
+func (h *Handler) writeAgentSessionResult(w http.ResponseWriter, r *http.Request, selected agentengine.Agent, sessionID string, response agentSessionResponse, eventStream *agentSessionEventStream, result agentengine.TurnResult, input agentSessionInput) {
 	if result.Status != agentengine.TurnSucceeded {
 		if errors.Is(r.Context().Err(), context.Canceled) {
 			return
@@ -394,6 +419,14 @@ func (h *Handler) writeAgentSessionResult(w http.ResponseWriter, r *http.Request
 		return
 	}
 	attachmentNote := delivery.OutputFileDeliveryNote(result.Output, rejected, r.Header.Get("Accept-Language"))
+	if input.relayRoom != nil {
+		if err := h.recordRelaySessionMessage(selected.ID, sessionID, input.relayRoom.ID, input.relayAgentUserID,
+			input.relayTurn.ResponseID+":output", result.Output+attachmentNote, outputAttachments); err != nil {
+			// The runtime has already executed the turn. Preserve its completion
+			// and continuation even when the local transcript cannot be updated.
+			slog.Warn("could not record Relay reply in the local task", "room_id", input.relayRoom.ID, "error", err)
+		}
+	}
 	completedAtUnix := time.Now().UTC().Unix()
 	response.CompletedAt = &completedAtUnix
 	response.Status = "completed"
@@ -657,6 +690,8 @@ func (request *agentSessionResponseRequest) readJSON(decoder *json.Decoder, body
 			body.fieldEnd = decoder.InputOffset() + agentSessionResponseBodyLimit
 			err = decoder.Decode(&request.ResourceRefs)
 			body.fieldEnd = 0
+		case strings.EqualFold(name, "relay_turn"):
+			err = decoder.Decode(&request.RelayTurn)
 		case strings.EqualFold(name, "input"):
 			err = decoder.Decode(&request.Input)
 		case strings.EqualFold(name, "user_input"):
@@ -704,6 +739,7 @@ func (request *agentSessionResponseRequest) parseInput(uploads []agentSessionInp
 		input.Files = uploads
 	}
 	input.userInput = request.UserInput
+	input.relayTurn = request.RelayTurn
 	input.model = strings.TrimSpace(request.Model)
 	input.reasoningEffort = strings.TrimSpace(request.ReasoningEffort)
 	input.autoProfile = strings.TrimSpace(request.AutoProfile)

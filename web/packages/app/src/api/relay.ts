@@ -2,8 +2,17 @@ import type { CloudChatResponse, CloudChatTurn } from "@/models/cloudChat";
 import { cloudAgentAvatar, type CloudAgent } from "@/models/cloudAgents";
 import { del, get, post } from "@/api/client";
 
+export type AgenticHubConnectionSettings = {
+  execution_mode: "standard" | "read_only";
+  keep_awake: boolean;
+};
+
 export type RelayPublicationStatus = {
   configured: boolean;
+  personal?: AgenticHubConnectionSettings;
+  keep_awake_supported?: boolean;
+  keep_awake_active?: boolean;
+  site?: string;
   endpoint: string;
   published: boolean;
   publishing?: boolean;
@@ -15,7 +24,10 @@ export type RelayPublicationStatus = {
 };
 const path = (id: string) => `api/v1/agents/${encodeURIComponent(id)}/relay`;
 export const fetchRelayPublication = (id: string): Promise<RelayPublicationStatus> => get(path(id));
-export const publishRelayAgent = (id: string): Promise<RelayPublicationStatus> => post(path(id), {});
+export const publishRelayAgent = (
+  id: string,
+  settings?: AgenticHubConnectionSettings,
+): Promise<RelayPublicationStatus> => post(path(id), { audience: "self", ...settings });
 export const unpublishRelayAgent = (id: string): Promise<RelayPublicationStatus> => del(path(id));
 
 export type RelayCatalogEntry = {

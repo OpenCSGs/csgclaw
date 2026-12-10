@@ -5,6 +5,17 @@
 `CSGHUB_API_BASE_URL` / `CSGHUB_USER_TOKEN`（兼容 `CSGHUB_ACCESS_TOKEN`）。
 登录存储损坏时返回错误，不静默切换账号；Token 不复制到发布状态或浏览器。
 
+## AgenticHub 个人通道
+
+在本地智能体详情打开「通道 → AgenticHub」，使用当前登录站点和账号保存连接。
+个人通道将 Relay 注册和社区目录记录都设为私有。使用同一账号登录该站点，从「我的智能体」
+发起任务并续聊。新的真实远端会话会出现在发布端的任务列表里，同一会话的后续消息归入原任务。
+断开连接会撤销目录和 Relay 注册，并保留本机任务记录。组织成员选项暂不可用。
+
+标准模式沿用智能体的运行配置。Codex 的只读模式对远端任务应用现有的任务级执行限制。
+保持设备唤醒在 macOS、Windows 和可用的 Linux systemd-logind 上申请系统防休眠，
+在断开或进程退出时释放。管理连接会展示当前设置，如需修改可断开后重新连接。
+
 ## 附件兼容性
 
 支持附件的执行器在 WebSocket hello 中声明 `capabilities: ["input_files"]`。
@@ -96,7 +107,7 @@ external 为 CSGClaw，不将 relay publisher_id 作为产品名称。
 
 ## 本地接口与恢复
 
-- `GET/POST/DELETE /api/v1/agents/{id}/relay`：状态、发布、下架；普通 POST 使用 `{}`。
+- `GET/POST/DELETE /api/v1/agents/{id}/relay`：状态、发布、下架；原有发布使用 `{}`。个人通道 POST 使用 `{"audience":"self","execution_mode":"standard","keep_awake":true}`。
 - POST `{"auto_publish":true}` 返回 202，先持久化发布意图，等待本地 Agent 就绪后重试。
 - `publishing` 表示排队中；`published` 表示注册与社区同步完成。
 - `GET /api/v1/relay/agents`：返回社区广场记录，不返回 Token。

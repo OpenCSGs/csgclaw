@@ -53,6 +53,10 @@ export type CloudAgent = {
   type?: string;
 };
 
+export function isCSGClawPublishedAgent(agent: Pick<CloudAgent, "publisher">): boolean {
+  return agent.publisher.trim().toLowerCase() === "csgclaw";
+}
+
 export type CloudAgentAvatarMetadata = Pick<CloudAgent, "id" | "connectionID" | "type" | "avatar">;
 
 // Persist metadata and a server-side credential reference, never a token.

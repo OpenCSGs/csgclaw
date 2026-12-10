@@ -21,14 +21,16 @@ import (
 // Only this explicitly selected local agent is exposed; local API credentials
 // are never sent to the relay.
 type LocalExecutor struct {
-	Client          *apiclient.Client
-	AgentID         string
-	Scope           string
-	stopUnconfirmed atomic.Bool
+	Client            *apiclient.Client
+	AgentID           string
+	Scope             string
+	Personal          *PersonalSettings
+	registrationReady func() bool
+	stopUnconfirmed   atomic.Bool
 }
 
 func (e *LocalExecutor) Ready(ctx context.Context) bool {
-	if e.stopUnconfirmed.Load() {
+	if e.stopUnconfirmed.Load() || e.registrationReady != nil && !e.registrationReady() {
 		return false
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
@@ -57,6 +59,11 @@ func (e *LocalExecutor) Execute(ctx context.Context, frame Frame) Frame {
 	base := "/api/v1/agents/" + url.PathEscape(e.AgentID) + "/sessions/" + session
 	path := base + "/responses"
 	payload := map[string]any{"input": text, "stream": false}
+	if e.Personal != nil {
+		payload["relay_turn"] = map[string]string{
+			"response_id": frame.ResponseID, "execution_mode": e.Personal.ExecutionMode,
+		}
+	}
 	if len(frame.ResourceRefs) > 0 {
 		payload["resource_refs"] = frame.ResourceRefs
 	}

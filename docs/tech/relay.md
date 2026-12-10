@@ -14,6 +14,25 @@ policy; blocking interactions are rejected by the Session API. Final results are
 returned after local execution; token-by-token producer streaming is not yet
 available.
 
+
+## Personal AgenticHub channel
+
+In a local agent’s **Channels** tab, connect AgenticHub with the account and site
+currently signed in. Both the Relay registration and the community directory entry
+are private. Sign in to that site with the same account and start or continue a task
+from **My Agents**. Each remote session appears as one task in the publishing
+CSGClaw workspace. Disconnecting removes the remote registrations and preserves the
+local transcript. Organization access is currently unavailable.
+
+Standard mode uses the agent’s configured execution policy. Read-only mode
+applies Codex’s task-level execution restrictions to remote turns. Keep awake
+uses the host OS sleep inhibitor while the connection is enabled. It is available
+on macOS, Windows, and Linux hosts with working systemd-logind. View the active
+settings under Manage connection. Disconnect and reconnect to change them.
+
+The channel sends `{"audience":"self","execution_mode":"standard","keep_awake":true}`
+to the existing agent Relay publication endpoint.
+
 ## Attachment compatibility
 
 File-capable executors advertise `capabilities: ["input_files"]` in their WebSocket

@@ -8,7 +8,7 @@ import {
 } from "@/shared/storage/composerDrafts";
 import { cloudResourceScope } from "@/models/cloudResourceScope";
 import { useCloudSendConsent } from "./useCloudSendConsent";
-import { withCloudAgentAvatars } from "@/models/cloudAgents";
+import { isCSGClawPublishedAgent, withCloudAgentAvatars } from "@/models/cloudAgents";
 import { useConversationMessageSync } from "./useConversationMessageSync";
 import { useQueryClient } from "@tanstack/react-query";
 import { workspaceQueryKeys } from "./workspaceQueries";
@@ -919,6 +919,7 @@ export function useConversationController({
       (agent) =>
         agent.id === cloudTask.agent_id &&
         agent.connectionID === cloudTask.connection_id &&
+        !isCSGClawPublishedAgent(agent) &&
         agent.cloudReadAvailable === true &&
         ["csgclaw", "csgclaw-workspace"].includes(agent.type ?? ""),
     );

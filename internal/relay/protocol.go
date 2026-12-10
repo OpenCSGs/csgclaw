@@ -35,12 +35,24 @@ type Agent struct {
 	UpdatedAt     time.Time  `json:"updated_at"`
 }
 
+const (
+	ExecutionStandard = "standard"
+	ExecutionReadOnly = "read_only"
+)
+
+type PersonalSettings struct {
+	ExecutionMode string `json:"execution_mode"`
+	KeepAwake     bool   `json:"keep_awake"`
+}
+
+// Personal settings are local execution policy and are never sent upstream.
 type PublishRequest struct {
-	Name          string `json:"name"`
-	Description   string `json:"description"`
-	Visibility    string `json:"visibility,omitempty"`
-	Executor      string `json:"executor,omitempty"`
-	SourceAgentID string `json:"source_agent_id"`
+	Personal      *PersonalSettings `json:"personal,omitempty"`
+	Name          string            `json:"name"`
+	Description   string            `json:"description"`
+	Visibility    string            `json:"visibility,omitempty"`
+	Executor      string            `json:"executor,omitempty"`
+	SourceAgentID string            `json:"source_agent_id"`
 }
 
 type Publication struct {

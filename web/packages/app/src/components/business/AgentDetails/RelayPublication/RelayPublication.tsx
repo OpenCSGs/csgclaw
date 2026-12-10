@@ -38,7 +38,7 @@ export function RelayPublication({
   const error = publish.error || unpublish.error || status.error;
   async function submit() {
     try {
-      await publish.mutateAsync();
+      await publish.mutateAsync(undefined);
       setOpen(false);
     } catch {
       setOpen(true);

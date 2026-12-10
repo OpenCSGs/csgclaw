@@ -124,6 +124,7 @@ import "@/components/business/MessageContent/MessageContent.css";
 import { avatarFallbackText } from "@/shared/avatar";
 import type { RelayPublicationController } from "@/hooks/workspace/useRelayPublication";
 import { RelayPublication } from "../RelayPublication";
+import { AgenticHubChannel } from "../RelayPublication/AgenticHubChannel";
 import type { AgentTemplatePublishTarget } from "@/api/hub";
 import {
   StatusBadge,
@@ -1006,7 +1007,9 @@ export const AgentDetailPane = forwardRef<AgentDetailPaneHandle, AgentDetailPane
                 onRequestPermanentDelete={onRequestPermanentDelete}
                 saving={saving}
                 relayPublication={
-                  !agentSandboxEnabled(item) && (runtimeKind === "codex" || runtimeKind === "dsh")
+                  !relayPublication?.status.data?.personal &&
+                  !agentSandboxEnabled(item) &&
+                  (runtimeKind === "codex" || runtimeKind === "dsh")
                     ? relayPublication
                     : undefined
                 }
@@ -1322,6 +1325,12 @@ export const AgentDetailPane = forwardRef<AgentDetailPaneHandle, AgentDetailPane
                 pendingRegistration={feishuPendingRegistration}
                 onStartFeishuConnect={onStartFeishuConnect}
                 onDisconnectFeishu={onDisconnectFeishu}
+                relayPublication={
+                  !agentSandboxEnabled(item) && (runtimeKind === "codex" || runtimeKind === "dsh")
+                    ? relayPublication
+                    : undefined
+                }
+                readOnlyRelaySupported={runtimeKind === "codex"}
               />
             ) : null}
 
@@ -2795,10 +2804,12 @@ function AgentAdvancedPanel({ draft, item, t, updateDraft }: AgentAdvancedPanelP
 
 type AgentChannelsSectionProps = {
   busyKey: string;
+  readOnlyRelaySupported: boolean;
   item: AgentLike;
   onDisconnectFeishu?: AgentActionHandler;
   onStartFeishuConnect?: AgentActionHandler;
   pendingRegistration?: FeishuPendingRegistrationView;
+  relayPublication?: RelayPublicationController;
   t: TranslateFn;
 };
 
@@ -2809,6 +2820,8 @@ function AgentChannelsSection({
   pendingRegistration = null,
   onDisconnectFeishu,
   onStartFeishuConnect,
+  relayPublication,
+  readOnlyRelaySupported,
 }: AgentChannelsSectionProps) {
   const connected = hasConnectedAgentChannel(item, "feishu");
   const pending = Boolean(pendingRegistration?.registration_id);
@@ -2905,6 +2918,15 @@ function AgentChannelsSection({
           ) : null}
         </span>
       </div>
+      {relayPublication ? (
+        <AgenticHubChannel
+          key={String(item.id)}
+          agentName={String(item.name || "")}
+          controller={relayPublication}
+          readOnlySupported={readOnlyRelaySupported}
+          t={t}
+        />
+      ) : null}
     </section>
   );
 }

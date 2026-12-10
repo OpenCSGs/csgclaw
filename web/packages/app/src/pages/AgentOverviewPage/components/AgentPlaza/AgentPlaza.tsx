@@ -54,6 +54,16 @@ type Props = {
   onOpen: (id: string) => void;
 };
 const plazaBatchSize = 12;
+const plazaScopes = {
+  all: "taskEntryOverview_all",
+  public: "agentPlazaPublishedByOthers",
+  mine: "agentPlazaPublishedByMe",
+} as const;
+type PlazaScope = keyof typeof plazaScopes;
+
+function agentScope(agent: CloudAgent) {
+  return agent.ownedByCurrentUser ? "mine" : "public";
+}
 
 function AgentCardDescription({ description, name, t }: { description: string; name: string; t: TranslateFn }) {
   const previewRef = useRef<HTMLParagraphElement>(null);
@@ -100,10 +110,10 @@ function AgentCardDescription({ description, name, t }: { description: string; n
 
 export function AgentPlaza({ agents, addedIDs, t, onAdd, onOpen, probeAvailability, loginKey }: Props) {
   const [query, setQuery] = useState("");
-  const [scope, setScope] = useState<"public" | "mine">("public");
-  const scopedAgents = agents.filter((agent) =>
-    scope === "mine" ? agent.ownedByCurrentUser : agent.visibility === "public",
-  );
+  const [scope, setScope] = useState<PlazaScope>("all");
+  const mineCount = agents.filter((agent) => agentScope(agent) === "mine").length;
+  const counts = { all: agents.length, public: agents.length - mineCount, mine: mineCount };
+  const scopedAgents = scope === "all" ? agents : agents.filter((agent) => agentScope(agent) === scope);
   const matches = filterCloudAgents(scopedAgents, query);
   const [limit, setLimit] = useState(plazaBatchSize);
   const shown = probeAvailability ? matches.slice(0, limit) : matches;
@@ -139,13 +149,18 @@ export function AgentPlaza({ agents, addedIDs, t, onAdd, onOpen, probeAvailabili
     observer.observe(element);
     return () => observer.disconnect();
   }, [hasMore, limit, scope, query]);
+  const sections = (scope === "all" ? (["public", "mine"] as const) : [scope]).map((value) => ({
+    scope: value,
+    agents: scope === "all" ? shown.filter((agent) => agentScope(agent) === value) : shown,
+  }));
   return (
     <AgentPlazaLayout t={t}>
       <div className={styles.toolbar}>
         <label className={styles.search}>
-          <Search size={16} aria-hidden="true" />
+          <Search size={15} aria-hidden="true" />
           <TextInput
             variant="plain"
+            size="sm"
             aria-label={t("agentPlazaSearch")}
             placeholder={t("agentPlazaSearch")}
             value={query}
@@ -155,71 +170,82 @@ export function AgentPlaza({ agents, addedIDs, t, onAdd, onOpen, probeAvailabili
             }}
           />
         </label>
-        <span>{t("agentPlazaCount", { shown: shown.length, total: scopedAgents.length })}</span>
         <nav className={styles.filters} aria-label={t("agentPlazaScope")}>
-          {(["public", "mine"] as const).map((value) => (
-            <Button
+          {(["all", "public", "mine"] as const).map((value) => (
+            <button
               key={value}
-              size="sm"
-              variant={scope === value ? "primary" : "secondaryGray"}
+              type="button"
               aria-pressed={scope === value}
               onClick={() => {
                 setScope(value);
                 setLimit(plazaBatchSize);
               }}
             >
-              {t(value === "public" ? "agentPlazaPublic" : "taskEntryOverview_personal")}
-            </Button>
+              {t(plazaScopes[value])} <small>{counts[value]}</small>
+            </button>
           ))}
         </nav>
       </div>
-      <div className={styles.grid}>
-        {shown.map((item) => {
-          const agent = availability.get(item.id) ?? item;
-          return (
-            <article className={styles.card} key={agent.id}>
-              <header>
-                <span className={styles.avatar}>
-                  <AgentAvatarContent avatar={agent.avatar} fallback={agent.name.slice(0, 1)} />
-                </span>
-                <div className={styles.identity}>
-                  <h2>
-                    {agent.name}
-                    {agent.recommended ? <RecommendationBadge label={t("resourceRecommended")} /> : null}
-                  </h2>
-                </div>
-                <span className={styles.status} data-online={agent.status === "online"}>
-                  {t(agent.status === "online" ? "agentPlazaOnline" : "agentPlazaOffline")}
-                </span>
-              </header>
-              <div className={styles.tags}>
-                <span>
-                  <Cloud size={12} />
-                  {t("agentPlazaCloud")}
-                </span>
-                <span>{t(agent.visibility === "public" ? "agentPlazaPublic" : "agentPlazaPrivate")}</span>
-                {addedIDs.includes(agent.id) ? (
-                  <span>
-                    <Check size={12} />
-                    {t("agentPlazaAdded")}
-                  </span>
-                ) : null}
+      <div className={styles.sections}>
+        {sections
+          .filter((section) => section.agents.length)
+          .map((section) => (
+            <section key={section.scope} className={styles.section} aria-label={t(plazaScopes[section.scope])}>
+              <h2>
+                {t(plazaScopes[section.scope])} <small>{section.agents.length}</small>
+              </h2>
+              <div className={styles.grid}>
+                {section.agents.map((item) => {
+                  const agent = availability.get(item.id) ?? item;
+                  return (
+                    <article className={styles.card} key={agent.id}>
+                      <header>
+                        <span className={styles.avatar}>
+                          <AgentAvatarContent avatar={agent.avatar} fallback={agent.name.slice(0, 1)} />
+                        </span>
+                        <div className={styles.identity}>
+                          <h3>
+                            {agent.name}
+                            {agent.recommended ? <RecommendationBadge label={t("resourceRecommended")} /> : null}
+                          </h3>
+                        </div>
+                        <span className={styles.status} data-online={agent.status === "online"}>
+                          {t(agent.status === "online" ? "agentPlazaOnline" : "agentPlazaOffline")}
+                        </span>
+                      </header>
+                      <div className={styles.tags}>
+                        <span>
+                          <Cloud size={12} />
+                          {t("agentPlazaCloud")}
+                        </span>
+                        <span>
+                          {t(agent.visibility === "public" ? "agentPlazaVisibilityPublic" : "agentPlazaPrivate")}
+                        </span>
+                        {addedIDs.includes(agent.id) ? (
+                          <span>
+                            <Check size={12} />
+                            {t("agentPlazaAdded")}
+                          </span>
+                        ) : null}
+                      </div>
+                      <AgentCardDescription description={agent.description} name={agent.name} t={t} />
+                      <AgentPlazaMetadata agent={agent} t={t} />
+                      <footer>
+                        <Button
+                          variant={addedIDs.includes(agent.id) ? "secondaryGray" : "primary"}
+                          size="sm"
+                          onClick={() => (addedIDs.includes(agent.id) ? onOpen(agent.id) : onAdd(agent.id))}
+                        >
+                          {addedIDs.includes(agent.id) ? <Check size={14} /> : <Plus size={14} />}
+                          {t(addedIDs.includes(agent.id) ? "agentPlazaOpen" : "agentPlazaAdd")}
+                        </Button>
+                      </footer>
+                    </article>
+                  );
+                })}
               </div>
-              <AgentCardDescription description={agent.description} name={agent.name} t={t} />
-              <AgentPlazaMetadata agent={agent} t={t} />
-              <footer>
-                <Button
-                  variant={addedIDs.includes(agent.id) ? "secondaryGray" : "primary"}
-                  size="sm"
-                  onClick={() => (addedIDs.includes(agent.id) ? onOpen(agent.id) : onAdd(agent.id))}
-                >
-                  {addedIDs.includes(agent.id) ? <Check size={14} /> : <Plus size={14} />}
-                  {t(addedIDs.includes(agent.id) ? "agentPlazaOpen" : "agentPlazaAdd")}
-                </Button>
-              </footer>
-            </article>
-          );
-        })}
+            </section>
+          ))}
       </div>
       {hasMore ? (
         <div ref={loadMoreRef}>
@@ -243,7 +269,7 @@ export function AgentPlaza({ agents, addedIDs, t, onAdd, onOpen, probeAvailabili
                   setQuery("");
                 }}
               >
-                {t("agentPlazaBrowsePublic")}
+                {t("agentPlazaBrowseOthers")}
               </Button>
             ) : undefined
           }
