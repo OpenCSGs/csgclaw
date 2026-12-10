@@ -16,6 +16,8 @@ import (
 	"time"
 )
 
+const modelProbeTimeout = 30 * time.Second
+
 type ServiceConnection struct {
 	BaseURL, APIKey, Protocol, Preset string
 	Headers                           map[string]string
@@ -462,7 +464,7 @@ func CheckAnthropicMessagesAPI(ctx context.Context, baseURL, apiKey, modelID str
 		return &ConnectionError{401, "invalid_api_key", "API Key is required."}
 	}
 	connection := ServiceConnection{BaseURL: baseURL, APIKey: apiKey, Protocol: modelpreset.AnthropicMessages, Headers: headers}
-	return probeServiceModel(ctx, &http.Client{Timeout: 10 * time.Second}, connection, modelID, false)
+	return probeServiceModel(ctx, &http.Client{Timeout: modelProbeTimeout}, connection, modelID, false)
 }
 
 func probeServiceModel(ctx context.Context, client *http.Client, c ServiceConnection, probeModel string, ark bool) error {

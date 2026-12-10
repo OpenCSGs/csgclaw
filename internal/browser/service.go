@@ -92,7 +92,9 @@ type Service struct {
 
 func New() *Service {
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &Service{ctx: ctx, cancel: cancel, sessions: map[string]*session{}, closedRooms: map[string]bool{}, policy: newEgressPolicy(strings.EqualFold(strings.TrimSpace(os.Getenv(PrivateNetworkEnv)), "true"))}
+	privateNetwork := strings.TrimSpace(os.Getenv(PrivateNetworkEnv))
+	allowPrivate := privateNetwork == "" || strings.EqualFold(privateNetwork, "true")
+	s := &Service{ctx: ctx, cancel: cancel, sessions: map[string]*session{}, closedRooms: map[string]bool{}, policy: newEgressPolicy(allowPrivate)}
 	return s
 }
 

@@ -71,7 +71,7 @@ func (s *ModelConfiguration) videoProvider(ctx context.Context, ref *modelprovid
 	if profile.Provider == ProviderCSGHub {
 		var err error
 		var available bool
-		baseURL, key, available, err = defaultCSGHubCredentials(ctx, &http.Client{Timeout: 10 * time.Second})
+		baseURL, key, available, err = defaultCSGHubCredentials(ctx, &http.Client{Timeout: 30 * time.Second})
 		if err != nil || !available {
 			return provider, profile, "", "", fmt.Errorf("video_model_unavailable")
 		}

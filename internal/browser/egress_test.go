@@ -18,7 +18,7 @@ import (
 	"github.com/go-rod/rod/lib/launcher"
 )
 
-func TestBrowserAllowsLoopbackByDefault(t *testing.T) {
+func TestBrowserAllowsLocalSitesByDefault(t *testing.T) {
 	if _, ok := launcher.LookPath(); !ok && os.Getenv("CSGCLAW_BROWSER_BIN") == "" {
 		t.Skip("Chromium is not installed")
 	}
@@ -46,6 +46,21 @@ func TestBrowserAllowsLoopbackByDefault(t *testing.T) {
 	urls = append(urls, ipv6.URL)
 	service := New()
 	defer service.Close()
+	const privateIP = "192.168.42.10"
+	service.policy.lookup = func(ctx context.Context, network, host string) ([]netip.Addr, error) {
+		if host == "intranet.test" {
+			return []netip.Addr{netip.MustParseAddr(privateIP)}, nil
+		}
+		return net.DefaultResolver.LookupNetIP(ctx, network, host)
+	}
+	dial := service.policy.dial
+	service.policy.dial = func(ctx context.Context, network, address string) (net.Conn, error) {
+		if address == net.JoinHostPort(privateIP, port) {
+			address = ipv4.Listener.Addr().String()
+		}
+		return dial(ctx, network, address)
+	}
+	urls = append(urls, "http://"+privateIP+":"+port, "http://intranet.test:"+port+"/redirect")
 	for _, address := range urls {
 		t.Run(address, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -68,7 +83,10 @@ func TestBrowserAllowsLoopbackByDefault(t *testing.T) {
 }
 
 func TestBrowserDefaultDestinationPolicy(t *testing.T) {
-	policy := newEgressPolicy(false)
+	t.Setenv(PrivateNetworkEnv, "")
+	service := New()
+	defer service.Close()
+	policy := service.policy
 	policy.lookup = func(ctx context.Context, network, host string) ([]netip.Addr, error) {
 		switch host {
 		case "localhost", "local.test":
@@ -79,19 +97,15 @@ func TestBrowserDefaultDestinationPolicy(t *testing.T) {
 			return nil, fmt.Errorf("unknown fixture host: %s", host)
 		}
 	}
-	for _, address := range []string{"127.0.0.1:3000", "127.9.8.7:3000", "[::1]:3000", "[::ffff:127.0.0.1]:3000", "localhost:3000", "local.test:3000", "8.8.8.8:443"} {
+	for _, address := range []string{"127.0.0.1:3000", "127.9.8.7:3000", "[::1]:3000", "[::ffff:127.0.0.1]:3000", "localhost:3000", "local.test:3000", "8.8.8.8:443", "10.0.0.1:80", "192.168.1.1:80", "172.16.0.1:80", "100.64.0.1:80", "[fc00::1]:80", "mixed.test:80"} {
 		if _, _, err := policy.destination(context.Background(), address); err != nil {
 			t.Errorf("allowed %s: %v", address, err)
 		}
 	}
-	for _, address := range []string{"10.0.0.1:80", "192.168.1.1:80", "172.16.0.1:80", "169.254.169.254:80", "[fc00::1]:80", "0.0.0.0:80", "mixed.test:80"} {
+	for _, address := range []string{"169.254.169.254:80", "[fe80::1]:80", "0.0.0.0:80"} {
 		if _, _, err := policy.destination(context.Background(), address); !errors.Is(err, ErrEgressDenied) {
 			t.Errorf("blocked %s: %v", address, err)
 		}
-	}
-	policy.allowPrivate = true
-	if _, _, err := policy.destination(context.Background(), "192.168.1.1:80"); err != nil {
-		t.Fatalf("administrator private-network opt-in: %v", err)
 	}
 }
 

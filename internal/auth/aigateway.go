@@ -105,7 +105,7 @@ func isBuiltinAIGatewayAPIKey(apiKey string) bool {
 
 func doJSONWithClient(client *http.Client, req *http.Request, out any) error {
 	if client == nil {
-		client = &http.Client{Timeout: 10 * time.Second}
+		client = &http.Client{Timeout: 30 * time.Second}
 	}
 	resp, err := client.Do(req)
 	if err != nil {
