@@ -75,6 +75,7 @@ type AgentRef struct {
 }
 
 type SessionSpec struct {
+	ToolOptions                    map[string]any
 	PreserveSkills                 bool
 	MCPCatalogRevision             uint64
 	RuntimeID                      string
@@ -877,6 +878,7 @@ func (r *Runtime) ensureSession(ctx context.Context, spec SessionSpec, copyHostS
 		return nil, err
 	}
 	spec.ExecutionMode = runtimeOptions.ExecutionMode
+	spec.ToolOptions = agentRef.RuntimeOptions
 	spec.UseProfileModelContext = agentRef.RuntimeOptions[conversationProfileOption] == true
 	if agentRef.RuntimeOptions[conversationReadOnlyOption] == true {
 		spec.ExecutionMode = ExecutionModeReadOnly
@@ -1017,6 +1019,7 @@ func (r *Runtime) hydratePersistedSession(ctx context.Context, manager *appServe
 		return nil, err
 	}
 	spec.ExecutionMode = runtimeOptions.ExecutionMode
+	spec.ToolOptions = agentRef.RuntimeOptions
 	spec.UseProfileModelContext = agentRef.RuntimeOptions[conversationProfileOption] == true
 	if agentRef.RuntimeOptions[conversationReadOnlyOption] == true {
 		spec.ExecutionMode = ExecutionModeReadOnly
@@ -1155,6 +1158,16 @@ func (r *Runtime) seedCodexHomeConfig(runtimeCodexHome, workspaceDir string, pro
 	mcpServers, err = r.projectAgentMCP(profile, mcpServers, string(configRaw))
 	if err != nil {
 		return err
+	}
+
+	// Preserve unmanaged servers when projecting the Node REPL policy, including
+	// on subsequent renders of the resulting managed MCP block.
+	if mcpServers == nil && (options.shellDisabled || options.ExecutionMode == ExecutionModeReadOnly ||
+		strings.Contains(string(configRaw), csgclawMCPBeginMarker)) {
+		mcpServers, err = parseCodexMCPServers(string(configRaw))
+		if err != nil {
+			return err
+		}
 	}
 
 	if profile.BaseURL != "" && profile.ModelID != "" {

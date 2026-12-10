@@ -7,7 +7,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	agentruntime "csgclaw/internal/runtime"
 )
 
 func platformFileFixture(t *testing.T) (*Runtime, *liveSession, context.CancelFunc) {
@@ -139,5 +142,22 @@ func TestPlatformFileReaderEndsWithRequestAndTurn(t *testing.T) {
 				t.Fatalf("upload cancellation error=%v", err)
 			}
 		})
+	}
+}
+
+func TestPlatformFileRejectsDisabledUpload(t *testing.T) {
+	rt, live, _ := platformFileFixture(t)
+	live.spec.ToolOptions = map[string]any{agentruntime.ToolStatesOption: map[string]any{
+		appServerUploadFileToolName: false,
+	}}
+	if err := os.WriteFile(filepath.Join(live.spec.WorkspaceDir, "report.txt"), []byte("report"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := rt.WithPlatformFile(t.Context(), "agent-alice", "thread-a", "turn-a", "report.txt", func(context.Context, string, int64, io.Reader) (json.RawMessage, error) {
+		t.Fatal("disabled upload reached the App upload callback")
+		return nil, nil
+	})
+	if err == nil || !strings.Contains(err.Error(), "file upload is disabled") {
+		t.Fatalf("upload error = %v", err)
 	}
 }

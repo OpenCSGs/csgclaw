@@ -46,4 +46,5 @@ type AgentRuntimeSupport interface {
 	SetHubService(*hub.Service)
 	ResetSandboxRuntimes() error
 	RuntimeOptionsSchema(string) []agentruntime.RuntimeOptionSchema
+	ToolControls(string, string) []agentruntime.ToolControl
 }

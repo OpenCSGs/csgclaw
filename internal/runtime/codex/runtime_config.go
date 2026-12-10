@@ -269,10 +269,10 @@ func buildMemoryConfigBlock(inMemoriesTable, enabled bool) string {
 }
 
 func buildMCPServersBlock(mcpServers map[string]any, workspaceDir string) (string, error) {
-	return buildMCPServersBlockForExecutionMode(mcpServers, workspaceDir, ExecutionModeStandard)
+	return buildMCPServersBlockForExecutionMode(mcpServers, workspaceDir, ExecutionModeStandard, false)
 }
 
-func buildMCPServersBlockForExecutionMode(mcpServers map[string]any, workspaceDir, executionMode string) (string, error) {
+func buildMCPServersBlockForExecutionMode(mcpServers map[string]any, workspaceDir, executionMode string, shellDisabled bool) (string, error) {
 	servers, err := mcpschema.NormalizeMCPServers(mcpServers)
 	if err != nil {
 		return "", err
@@ -302,6 +302,16 @@ func buildMCPServersBlockForExecutionMode(mcpServers map[string]any, workspaceDi
 			b.WriteString("\n")
 		}
 		fmt.Fprintf(&b, "[mcp_servers.%s]\n", tomlQuotedKey(name))
+		if name == "node_repl" && (shellDisabled || executionMode == ExecutionModeReadOnly) && entry["enabled"] != false {
+			// Preserve the original value for adoption and when shell is re-enabled.
+			if entry["enabled"] == true {
+				b.WriteString(nodeREPLDisabledFromTrue + "\n")
+			} else {
+				b.WriteString(nodeREPLDisabledFromDefault + "\n")
+			}
+			entry = cloneAnyMap(entry)
+			delete(entry, "enabled")
+		}
 		if url := mcpTrimmedString(entry["url"]); url != "" {
 			fmt.Fprintf(&b, "url = %s\n", strconv.Quote(url))
 			writeCodexMCPStringFields(&b, entry)
@@ -350,10 +360,18 @@ func resolveCodexMCPWorkspaceArgs(args []string, workspaceDir string) []string {
 	return out
 }
 
+const (
+	nodeREPLDisabledFromTrue    = "enabled = false # csgclaw: node_repl shell policy (was enabled)"
+	nodeREPLDisabledFromDefault = "enabled = false # csgclaw: node_repl shell policy (was unspecified)"
+)
+
 func parseCodexMCPServers(content string) (map[string]any, error) {
 	if strings.TrimSpace(content) == "" {
 		return nil, nil
 	}
+	// The effective runtime policy must never become a persisted MCP preference.
+	content = strings.ReplaceAll(content, nodeREPLDisabledFromTrue+"\n", "enabled = true\n")
+	content = strings.ReplaceAll(content, nodeREPLDisabledFromDefault+"\n", "")
 	var cfg map[string]any
 	if err := toml.Unmarshal([]byte(content), &cfg); err != nil {
 		return nil, fmt.Errorf("decode codex mcp config: %w", err)
@@ -520,7 +538,7 @@ func configureCodexHomeConfigWithWorkspaceForPlatformAndRuntimeOptions(
 	if providerBlock != "" {
 		content = insertManagedBlockBeforeFirstTable(content, providerBlock)
 	}
-	if block, err := buildMCPServersBlockForExecutionMode(mcpServers, workspaceDir, executionMode); err == nil && block != "" {
+	if block, err := buildMCPServersBlockForExecutionMode(mcpServers, workspaceDir, executionMode, options.shellDisabled); err == nil && block != "" {
 		content = appendManagedBlock(content, block)
 	}
 	content = appendManagedBlock(content, managedSkills)

@@ -1,9 +1,9 @@
 import { useWorkspaceSkillsQuery } from "@/hooks/workspace/workspaceQueries";
 import { InstalledSkillLibrary } from "./InstalledSkillLibrary";
 import { useEffect, useMemo, useState } from "react";
-import { Plus } from "lucide-react";
+import { Plus, X } from "lucide-react";
 import { useSkillUpdatesQuery } from "@/hooks/workspace/useSkillUpdates";
-import { InlineError, Button } from "@/components/ui";
+import { InlineError, Button, IconButton } from "@/components/ui";
 import { useWorkspaceControllerContext } from "@/hooks/workspace";
 import { isAuthenticated } from "@/models/auth";
 import { hasSkillName, remoteSkillInstallName } from "@/models/skillhub";
@@ -27,10 +27,12 @@ export function SkillsSection() {
   const [detail, setDetail] = useState<SkillDetailTarget | null>(null);
   const [uploadOpen, setUploadOpen] = useState(false);
   const [checked, setChecked] = useState(false);
+  const [dismissedCheckAt, setDismissedCheckAt] = useState<number | null>(null);
   const updatesQuery = useSkillUpdatesQuery();
   const updates = updatesQuery.data?.items ?? [];
   const available = updates.filter((item) => item.available);
   const checkFailed = updatesQuery.isError || updates.some((item) => item.error);
+  const checkUpdatedAt = updatesQuery.isError ? updatesQuery.errorUpdatedAt : updatesQuery.dataUpdatedAt;
 
   const skillsQuery = useWorkspaceSkillsQuery({ refetchInterval: 30000 });
   const skills = useMemo(() => skillsQuery.data ?? hub?.skills ?? [], [skillsQuery.data, hub?.skills]);
@@ -126,7 +128,20 @@ export function SkillsSection() {
                 {checked && !updatesQuery.isFetching && !available.length && !checkFailed ? (
                   <span role="status">{t("skillUpdatesUpToDate")}</span>
                 ) : null}
-                {checkFailed ? <InlineError role="alert">{t("skillUpdatesCheckFailed")}</InlineError> : null}
+                {checkFailed && !updatesQuery.isFetching && dismissedCheckAt !== checkUpdatedAt ? (
+                  <InlineError className="flex items-center justify-between gap-2">
+                    <span role="alert">{t("skillUpdatesCheckFailed")}</span>
+                    <IconButton
+                      className="shrink-0"
+                      variant="tertiaryGray"
+                      size="sm"
+                      label={t("close")}
+                      title={t("close")}
+                      icon={<X size={14} />}
+                      onClick={() => setDismissedCheckAt(checkUpdatedAt)}
+                    />
+                  </InlineError>
+                ) : null}
               </>
             }
           />

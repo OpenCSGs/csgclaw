@@ -430,6 +430,46 @@ func TestHandleCsgclawUserPatchUpdatesDescription(t *testing.T) {
 	}
 }
 
+func TestHandleCsgclawUserPatchValidatesNameByRole(t *testing.T) {
+	const expandedName = "Release Bot 🎉!"
+	for _, tt := range []struct {
+		name        string
+		currentRole string
+		currentName string
+		body        string
+		wantStatus  int
+		wantRole    string
+	}{
+		{"rename worker", "worker", "bot", `{"name":"Release Bot 🎉!"}`, http.StatusOK, "worker"},
+		{"resend manager name", "manager", expandedName, `{"name":"Release Bot 🎉!","description":"release support"}`, http.StatusOK, "manager"},
+		{"blank role preserves worker", "worker", "bot", `{"name":"Release Bot 🎉!","role":" "}`, http.StatusOK, "worker"},
+		{"promote member", "member", "bot", `{"name":"Release Bot 🎉!","role":" Worker "}`, http.StatusOK, "worker"},
+		{"rename member", "member", "bot", `{"name":"Release Bot 🎉!"}`, http.StatusBadRequest, "member"},
+		{"change worker to member", "worker", "bot", `{"name":"Release Bot 🎉!","role":"member"}`, http.StatusBadRequest, "worker"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			const id = "user-bot"
+			srv := &Handler{im: im.NewServiceFromBootstrap(im.Bootstrap{Users: []im.User{{
+				ID: id, Name: tt.currentName, Role: tt.currentRole,
+			}}})}
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPatch, "/api/v1/channels/csgclaw/users/"+id, strings.NewReader(tt.body))
+			srv.Routes().ServeHTTP(rec, req)
+			if rec.Code != tt.wantStatus {
+				t.Fatalf("status = %d, want %d, body = %s", rec.Code, tt.wantStatus, rec.Body.String())
+			}
+			wantName := tt.currentName
+			if tt.wantStatus == http.StatusOK {
+				wantName = expandedName
+			}
+			got, ok := srv.im.User(id)
+			if !ok || got.Name != wantName || got.Role != tt.wantRole {
+				t.Fatalf("stored user = %+v, found = %v, want name %q and role %q", got, ok, wantName, tt.wantRole)
+			}
+		})
+	}
+}
+
 func findUserByID(users []im.User, id string) (im.User, bool) {
 	for _, user := range users {
 		if user.ID == id {

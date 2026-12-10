@@ -32,37 +32,38 @@ type liveSession struct {
 	preparingThreads      map[string]chan struct{}
 	defaultThreadLoaded   bool
 	// Only threads created by this process can be replaced when upgrading room tools.
-	unusedThreads         map[string]bool
-	memoryCheckpointMu    sync.Mutex
-	memoryMaintenanceMu   sync.Mutex
-	mcpReloadMu           sync.Mutex
-	mcpCatalogRevision    uint64
-	session               *Session
-	appClient             *appServerClient
-	cmd                   *exec.Cmd
-	stdin                 io.Closer
-	stderr                *diagnostics.StderrLog
-	done                  chan struct{}
-	spec                  SessionSpec
-	conversationSessions  map[string]string
-	memoryCheckpointLast  map[string]time.Time
-	memoryCheckpointBusy  map[string]bool
-	memoryLastMaintenance time.Time
-	memoryMaintenanceID   string
-	loadedConversations   map[string]bool
-	filePublishingThreads map[string]bool
-	turnWaiters           map[string]*appServerTurnWaiter
-	turnContexts          map[string]appServerTurnContext
-	turnThreads           map[string]appServerTrackedTurn
-	turnThreadOrder       []string
-	commandOutputs        map[string]*appServerCommandOutputState
-	legacyTools           map[string]*legacyTurnTools
-	replayedAgentMessages map[string]struct{}
-	streamedAgentMessages map[string]struct{}
-	streamedAgentThreads  map[string]struct{}
-	agentMessagePhases    map[string]string
-	agentMessageStreams   map[string]*assistantStructuredOutputStream
-	appProtocol           string
+	unusedThreads          map[string]bool
+	memoryCheckpointMu     sync.Mutex
+	memoryMaintenanceMu    sync.Mutex
+	mcpReloadMu            sync.Mutex
+	nodeREPLThreadPolicies map[nodeREPLThreadPolicy]struct{}
+	mcpCatalogRevision     uint64
+	session                *Session
+	appClient              *appServerClient
+	cmd                    *exec.Cmd
+	stdin                  io.Closer
+	stderr                 *diagnostics.StderrLog
+	done                   chan struct{}
+	spec                   SessionSpec
+	conversationSessions   map[string]string
+	memoryCheckpointLast   map[string]time.Time
+	memoryCheckpointBusy   map[string]bool
+	memoryLastMaintenance  time.Time
+	memoryMaintenanceID    string
+	loadedConversations    map[string]bool
+	filePublishingThreads  map[string]bool
+	turnWaiters            map[string]*appServerTurnWaiter
+	turnContexts           map[string]appServerTurnContext
+	turnThreads            map[string]appServerTrackedTurn
+	turnThreadOrder        []string
+	commandOutputs         map[string]*appServerCommandOutputState
+	legacyTools            map[string]*legacyTurnTools
+	replayedAgentMessages  map[string]struct{}
+	streamedAgentMessages  map[string]struct{}
+	streamedAgentThreads   map[string]struct{}
+	agentMessagePhases     map[string]string
+	agentMessageStreams    map[string]*assistantStructuredOutputStream
+	appProtocol            string
 }
 
 func (s *liveSession) sessionIDs() []string {

@@ -207,8 +207,6 @@ type Service struct {
 	sessionConflicts     map[string]struct{}
 }
 
-var mentionPattern = regexp.MustCompile(`(^|[^\pL\pM\pN._-])@([\pL\pM\pN._-]+)`)
-var fileReferenceLiteralPattern = regexp.MustCompile(`@"(?:[^"\\]|\\.)*"`)
 var mentionTagPattern = regexp.MustCompile(`<at\s+user_id="([^"]+)">[^<]*</at>`)
 
 func MentionTagUserIDs(content string) []string {
@@ -2100,17 +2098,26 @@ func (s *Service) DeleteUser(userID string) error {
 	return nil
 }
 
+func validateAgentUserName(name, role string) error {
+	switch strings.ToLower(strings.TrimSpace(role)) {
+	case "admin", "member":
+		return identity.ValidateMentionName(name)
+	default:
+		return identity.ValidateAgentName(name)
+	}
+}
+
 func (s *Service) EnsureAgentUser(req EnsureAgentUserRequest) (User, *Room, error) {
 	id := canonicalIMUserID(req.ID)
 	name := strings.TrimSpace(req.Name)
 	description := strings.TrimSpace(req.Description)
 	role := strings.ToLower(strings.TrimSpace(req.Role))
 	avatar := strings.TrimSpace(req.Avatar)
-	switch {
-	case id == "":
+	if id == "" {
 		return User{}, nil, fmt.Errorf("id is required")
-	case identity.ValidateMentionName(name) != nil:
-		return User{}, nil, identity.ValidateMentionName(name)
+	}
+	if err := validateAgentUserName(name, role); err != nil {
+		return User{}, nil, err
 	}
 	if role == "" {
 		role = "worker"
@@ -2191,7 +2198,7 @@ func (s *Service) UpdateAgentUser(req UpdateAgentUserRequest) (User, bool, error
 				name = id
 			}
 		}
-		if err := identity.ValidateMentionName(name); err != nil {
+		if err := validateAgentUserName(name, req.Role); err != nil {
 			return User{}, false, err
 		}
 		role := strings.ToLower(strings.TrimSpace(req.Role))
@@ -2211,7 +2218,11 @@ func (s *Service) UpdateAgentUser(req UpdateAgentUserRequest) (User, bool, error
 	}
 	name := strings.TrimSpace(req.Name)
 	if name != "" {
-		if err := identity.ValidateMentionName(name); err != nil {
+		role := strings.TrimSpace(req.Role)
+		if role == "" {
+			role = user.Role
+		}
+		if err := validateAgentUserName(name, role); err != nil {
 			return User{}, false, err
 		}
 		if existingID, ok := s.nameOwnerLocked(name); ok && s.resolveUserIDLocked(existingID) != id {
@@ -2265,9 +2276,15 @@ func (s *Service) UpdateUser(req UpdateUserRequest) (User, bool, error) {
 	if user.AgentState == "deleted" {
 		return User{}, false, ErrAgentIdentityDeleted
 	}
+	if req.Role != nil {
+		role := strings.ToLower(strings.TrimSpace(*req.Role))
+		if role != "" {
+			user.Role = role
+		}
+	}
 	if req.Name != nil {
 		name := strings.TrimSpace(*req.Name)
-		if err := identity.ValidateMentionName(name); err != nil {
+		if err := validateAgentUserName(name, user.Role); err != nil {
 			return User{}, false, err
 		}
 		if existingID, ok := s.nameOwnerLocked(name); ok && s.resolveUserIDLocked(existingID) != id {
@@ -2281,12 +2298,6 @@ func (s *Service) UpdateUser(req UpdateUserRequest) (User, bool, error) {
 		user.Description = strings.TrimSpace(*req.Description)
 		if user.ID == adminUserID && user.Description == "" {
 			user.Description = DefaultAdminDescription
-		}
-	}
-	if req.Role != nil {
-		role := strings.ToLower(strings.TrimSpace(*req.Role))
-		if role != "" {
-			user.Role = role
 		}
 	}
 	if req.Avatar != nil {
@@ -3155,17 +3166,11 @@ func (s *Service) User(userID string) (User, bool) {
 }
 
 func (s *Service) extractMentions(content string) []Mention {
-	// Quoted file paths are literal references, including paths containing an
-	// @handle or a first directory component that is also a participant name.
-	content = fileReferenceLiteralPattern.ReplaceAllString(content, "")
-	tagMatches := mentionTagPattern.FindAllStringSubmatch(content, -1)
-	handleMatches := mentionPattern.FindAllStringSubmatch(content, -1)
-	if len(tagMatches) == 0 && len(handleMatches) == 0 {
-		return nil
-	}
-
-	seen := make(map[string]struct{}, len(tagMatches)+len(handleMatches))
-	mentions := make([]Mention, 0, len(tagMatches)+len(handleMatches))
+	// Quoted file references can contain literal @handles or mention tags.
+	tagContent := fileReferenceLiteralPattern.ReplaceAllString(content, " ")
+	tagMatches := mentionTagPattern.FindAllStringSubmatch(tagContent, -1)
+	seen := make(map[string]struct{}, len(tagMatches))
+	var mentions []Mention
 	for _, match := range tagMatches {
 		userID := s.resolveUserIDLocked(match[1])
 		user, ok := s.users[userID]
@@ -3181,19 +3186,13 @@ func (s *Service) extractMentions(content string) []Mention {
 			Name: s.userMentionName(user),
 		})
 	}
-	for _, match := range handleMatches {
-		name := strings.ToLower(match[2])
-		if userID, ok := s.byName[name]; ok {
-			if _, exists := seen[userID]; exists {
-				continue
-			}
-			seen[userID] = struct{}{}
-			mentions = append(mentions, Mention{
-				ID:   userID,
-				Name: s.userMentionName(s.users[userID]),
-			})
+	visitMentionHandles(content, func(name string) string { return s.byName[name] }, func(_, _ int, userID string) {
+		if _, exists := seen[userID]; exists {
+			return
 		}
-	}
+		seen[userID] = struct{}{}
+		mentions = append(mentions, Mention{ID: userID, Name: s.userMentionName(s.users[userID])})
+	})
 	return mentions
 }
 
@@ -3932,7 +3931,7 @@ func (s *Service) contentWithMentionPrefixLocked(content, mentionID string, ownL
 			return content, nil
 		}
 	}
-	if tagged := replaceMentionNameWithTag(content, Mention{ID: mentionID, Name: displayName}); tagged != content {
+	if tagged := replaceMentionNameWithTag(content, Mention{ID: mentionID, Name: displayName}, s.byName); tagged != content {
 		return tagged, nil
 	}
 	if content == prefix || strings.HasPrefix(content, prefix+" ") || strings.HasPrefix(content, prefix+"\n") {

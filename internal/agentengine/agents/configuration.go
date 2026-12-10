@@ -225,7 +225,11 @@ func (s *Controller) applyUpdate(ctx context.Context, id string, req UpdateReque
 		s.mu.Unlock()
 		return Agent{}, fmt.Errorf("agent %q not found", id)
 	}
-	if isManagerAgent(current) && !allowManagerRuntimeOptions {
+	// Tool switches are consumed at runtime startup and can be saved even
+	// before the agent is provisioned.
+	toolOptionsOnly := req.updateToolStates && req.RuntimeOptions != nil &&
+		onlyToolStatesChanged(current.RuntimeOptions, *req.RuntimeOptions)
+	if isManagerAgent(current) && !allowManagerRuntimeOptions && !(toolOptionsOnly && !req.RuntimeSelectionRequested) {
 		if err := validateManagerUpdateRuntimeConfig(req); err != nil {
 			s.mu.Unlock()
 			return Agent{}, err
@@ -264,7 +268,7 @@ func (s *Controller) applyUpdate(ctx context.Context, id string, req UpdateReque
 			s.mu.Unlock()
 			return Agent{}, fmt.Errorf("name is required")
 		}
-		if err := identity.ValidateMentionName(name); err != nil {
+		if err := identity.ValidateAgentName(name); err != nil {
 			s.mu.Unlock()
 			return Agent{}, err
 		}
@@ -290,7 +294,7 @@ func (s *Controller) applyUpdate(ctx context.Context, id string, req UpdateReque
 		}
 		name := strings.TrimSpace(*req.DisplayName)
 		if name != "" {
-			if err := identity.ValidateMentionName(name); err != nil {
+			if err := identity.ValidateAgentName(name); err != nil {
 				s.mu.Unlock()
 				return Agent{}, err
 			}
@@ -392,6 +396,9 @@ func (s *Controller) applyUpdate(ctx context.Context, id string, req UpdateReque
 		mergedFlat := runtimeOptionsAfterPatch(current.RuntimeKind, current.RuntimeOptions, nil)
 		if runtimeOptionsUpdated {
 			mergedFlat = utils.CloneAnyMap(patch)
+			if !req.updateToolStates {
+				mergedFlat = preserveToolStates(current.RuntimeOptions, mergedFlat)
+			}
 			current.RuntimeOptions = utils.CloneAnyMap(mergedFlat)
 		} else {
 			current.RuntimeOptions = nextAgentRuntimeOptions(current.RuntimeKind, current.RuntimeOptions, mergedFlat)
@@ -414,6 +421,7 @@ func (s *Controller) applyUpdate(ctx context.Context, id string, req UpdateReque
 		change := runtimeConfigChangeForAgent(runtimePrevious, runtimeNormalized, previous.RuntimeOptions, current.RuntimeOptions)
 		mcpChange := mcpServersChangeForAgent(previous.MCPServers, current.MCPServers)
 		runtimeConfigUpdated := agentProfileUpdated || runtimeOptionsUpdated
+		validateRuntimeConfig := agentProfileUpdated || runtimeOptionsUpdated && !toolOptionsOnly
 		restartRequired = profileRestartRequired(previous, normalized)
 		if runtimeConfigUpdated {
 			controllerRestartRequired, err := s.runtimeConfigRestartRequired(runtimeKind, change)
@@ -439,9 +447,9 @@ func (s *Controller) applyUpdate(ctx context.Context, id string, req UpdateReque
 		if current.ProfileComplete && strings.EqualFold(strings.TrimSpace(current.Status), "profile_incomplete") {
 			current.Status = string(sandbox.StateStopped)
 		}
-		if (runtimeConfigUpdated && runtimeNormalized.ProfileComplete) || mcpServersUpdated {
+		if (validateRuntimeConfig && runtimeNormalized.ProfileComplete) || mcpServersUpdated {
 			s.mu.Unlock()
-			if runtimeConfigUpdated && runtimeNormalized.ProfileComplete {
+			if validateRuntimeConfig && runtimeNormalized.ProfileComplete {
 				if err := s.validateTemplateRuntimeConfig(ctx, templateRef, runtimeKind, change.Current); err != nil {
 					return Agent{}, err
 				}
@@ -487,7 +495,7 @@ func (s *Controller) applyUpdate(ctx context.Context, id string, req UpdateReque
 		return Agent{}, err
 	}
 	s.mu.Unlock()
-	if instructionsUpdated || agentProfileUpdated || runtimeOptionsUpdated {
+	if instructionsUpdated || agentProfileUpdated || runtimeOptionsUpdated && !toolOptionsOnly {
 		if err := s.reconcileRuntimeConfig(ctx, previous, current); err != nil {
 			return Agent{}, err
 		}
@@ -689,6 +697,28 @@ func runtimeMCPServerConfigFromCatalog(name string, raw any) (map[string]any, er
 	}
 	delete(serverConfig, "description")
 	return serverConfig, nil
+}
+
+func preserveToolStates(source, options map[string]any) map[string]any {
+	if states, ok := source[agentruntime.ToolStatesOption]; ok {
+		if options == nil {
+			options = make(map[string]any)
+		}
+		options[agentruntime.ToolStatesOption] = states
+	} else {
+		delete(options, agentruntime.ToolStatesOption)
+	}
+	return options
+}
+
+func onlyToolStatesChanged(previous, current map[string]any) bool {
+	if reflect.DeepEqual(previous[agentruntime.ToolStatesOption], current[agentruntime.ToolStatesOption]) {
+		return false
+	}
+	before, after := maps.Clone(previous), maps.Clone(current)
+	delete(before, agentruntime.ToolStatesOption)
+	delete(after, agentruntime.ToolStatesOption)
+	return maps.EqualFunc(before, after, reflect.DeepEqual)
 }
 
 func validateManagerUpdateRuntimeConfig(req UpdateRequest) error {
