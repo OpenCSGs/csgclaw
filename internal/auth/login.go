@@ -40,7 +40,11 @@ type CallbackOptions struct {
 	AdvertiseBaseURL string
 }
 
+// AccountChange serializes a credential update with consumers of the previous login.
+type AccountChange func(ctx context.Context, next Account, commit func() error) error
+
 type Service struct {
+	ChangeAccount  AccountChange
 	Store          Store
 	HTTPClient     *http.Client
 	OpenCSGBaseURL string
@@ -146,12 +150,19 @@ func (s *Service) Login(_ context.Context, opts ...LoginOptions) (LoginResponse,
 	return LoginResponse{LoginURL: s.buildLoginURL(callbackURL, env.OpenCSGBaseURL)}, nil
 }
 
-func (s *Service) Logout(context.Context) (Status, error) {
+func (s *Service) commitAccount(ctx context.Context, next Account, commit func() error) error {
+	if s.ChangeAccount != nil {
+		return s.ChangeAccount(ctx, next, commit)
+	}
+	return commit()
+}
+
+func (s *Service) Logout(ctx context.Context) (Status, error) {
 	store, err := s.store()
 	if err != nil {
 		return Status{}, err
 	}
-	if err := store.Delete(); err != nil {
+	if err := s.commitAccount(ctx, Account{}, store.Delete); err != nil {
 		return Status{}, err
 	}
 	return Status{}, nil
@@ -230,16 +241,18 @@ func (s *Service) completeCallbackWithAdvertiseBaseURL(ctx context.Context, valu
 		},
 		LastRefresh: now,
 	}
-	if err := store.Save(record); err != nil {
-		return "", err
-	}
-	if builtinAPIKey != "" || env.AIGatewayBaseURL != "" {
-		if err := store.SaveCSGHubProviderCredentials(CSGHubProviderCredentials{
-			AIGatewayBaseURL:       env.AIGatewayBaseURL,
-			AIGatewayBuiltinAPIKey: builtinAPIKey,
-		}); err != nil {
-			return "", err
+	if err := s.commitAccount(ctx, record.Account, func() error {
+		if err := store.Save(record); err != nil {
+			return err
 		}
+		if builtinAPIKey != "" || env.AIGatewayBaseURL != "" {
+			return store.SaveCSGHubProviderCredentials(CSGHubProviderCredentials{
+				AIGatewayBaseURL: env.AIGatewayBaseURL, AIGatewayBuiltinAPIKey: builtinAPIKey,
+			})
+		}
+		return nil
+	}); err != nil {
+		return "", err
 	}
 
 	if returnURL := callbackReturnURL(values, advertiseBaseURL); returnURL != "" {

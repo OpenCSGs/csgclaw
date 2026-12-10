@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -603,6 +604,15 @@ func TestLogoutDeletesAuth(t *testing.T) {
 	}
 	service := &Service{Store: store}
 
+	unavailable := errors.New("mount busy")
+	service.ChangeAccount = func(context.Context, Account, func() error) error { return unavailable }
+	if _, err := service.Logout(t.Context()); !errors.Is(err, unavailable) {
+		t.Fatal(err)
+	}
+	if _, found, err := store.Load(); err != nil || !found {
+		t.Fatal("login was removed before unmount", err)
+	}
+	service.ChangeAccount = nil
 	status, err := service.Logout(context.Background())
 	if err != nil {
 		t.Fatalf("Logout() error = %v", err)

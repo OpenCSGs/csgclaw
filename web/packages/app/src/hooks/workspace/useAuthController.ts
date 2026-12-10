@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { beginAuthLogin, fetchAuthStatus, logoutAuth } from "@/api/auth";
-import { errorMessage } from "@/api/client";
+import { apiErrorCode, errorMessage } from "@/api/client";
 import { emptyAuthStatus, isAuthenticated, normalizeAuthStatus, normalizeLoginResponse } from "@/models/auth";
 import type { AuthStatus } from "@/models/auth";
 import {
@@ -191,7 +191,11 @@ export function useAuthController(t: TranslateFn): AuthController {
       setLoginPending(false);
       return true;
     } catch (err) {
-      setAuthError(errorMessage(err, t("csghubLogoutFailed")));
+      setAuthError(
+        apiErrorCode(err) === "drive_unmount_failed"
+          ? t("errors.drive_unmount_failed")
+          : errorMessage(err, t("csghubLogoutFailed")),
+      );
       return false;
     } finally {
       setBusyAction("");
@@ -220,7 +224,11 @@ export function useAuthController(t: TranslateFn): AuthController {
     clearPendingAuthLogin();
     setLoginPending(false);
     setAuthError(
-      callbackResult.reason === "invalid_callback" ? t("csghubCallbackInvalid") : t("csghubCallbackUnavailable"),
+      callbackResult.reason === "drive_unmount_failed"
+        ? t("errors.drive_unmount_failed")
+        : callbackResult.reason === "invalid_callback"
+          ? t("csghubCallbackInvalid")
+          : t("csghubCallbackUnavailable"),
     );
   }, [t]);
 

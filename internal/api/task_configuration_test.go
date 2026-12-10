@@ -8,8 +8,10 @@ import (
 	"csgclaw/internal/llm"
 	"csgclaw/internal/taskconfig"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -71,5 +73,44 @@ func TestTaskConfigurationPatchRejectsRunningWork(t *testing.T) {
 	_ = json.Unmarshal(data, &result)
 	if result.Configuration != nil {
 		t.Fatal("mutated running conversation")
+	}
+}
+
+type configuredDriveRecords struct {
+	taskRecordsFixture
+	directory string
+}
+
+func (records configuredDriveRecords) Agent(id string) (agent.Agent, bool) {
+	got, ok := records.taskRecordsFixture.Agent(id)
+	got.RuntimeOptions = map[string]any{"local_workspace_dir": records.directory}
+	return got, ok
+}
+func TestTaskConfigurationChecksInferredDriveBeforeMounting(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	dir := filepath.Join(home, "CSGDrive", "account", "project")
+	h := &Handler{svc: configuredDriveRecords{directory: dir}, workspace: new(agent.WorkspaceService), agentModels: taskModelsFixture{}}
+	r := httptest.NewRequest(http.MethodPost, "/api/v1/im/rooms", nil)
+	r.Header.Set("X-CSGClaw-Caller-Agent", "agent-manager")
+	direct := apitypes.Room{IsDirect: true, Members: []string{"agent-manager"}}
+	group := apitypes.Room{Type: apitypes.RoomTypeOnDemand}
+	for _, test := range []struct {
+		room apitypes.Room
+		cfg  *taskconfig.Config
+	}{
+		{direct, nil}, {direct, &taskconfig.Config{}}, {direct, &taskconfig.Config{WorkspaceDir: dir}},
+		{group, &taskconfig.Config{WorkspaceDir: dir}}, {group, &taskconfig.Config{DriveID: "personal-alice"}},
+	} {
+		_, err := h.validateTaskConfiguration(r, test.room, test.cfg)
+		if !errors.Is(err, agent.ErrDriveSelectionDenied) {
+			t.Fatalf("drive selection allowed: %v", err)
+		}
+	}
+	local := t.TempDir()
+	cfg, err := h.validateTaskConfiguration(r, direct, &taskconfig.Config{WorkspaceDir: local})
+	if err != nil || cfg.DriveID != "" || cfg.WorkspaceDir != local {
+		t.Fatalf("local selection: %v %v", cfg, err)
 	}
 }

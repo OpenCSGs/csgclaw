@@ -1868,6 +1868,7 @@ func writeAgentOperationErrorWithBillingURL(w http.ResponseWriter, err error, de
 		{winfsp.ErrCanceled, http.StatusConflict},
 		{winfsp.ErrRestart, http.StatusConflict},
 		{winfsp.ErrUnavailable, http.StatusServiceUnavailable},
+		{driveworkspace.ErrUnmount, http.StatusConflict},
 		{driveworkspace.ErrLoginRequired, http.StatusUnauthorized},
 		{driveworkspace.ErrServiceUnavailable, http.StatusForbidden},
 		{driveworkspace.ErrAccountChanged, http.StatusForbidden},
@@ -2636,6 +2637,8 @@ func writeAPIError(w http.ResponseWriter, err error, fallbackStatus int) {
 
 func knownAPIError(err error, fallbackStatus int) (string, int) {
 	switch {
+	case errors.Is(err, agent.ErrDriveSelectionDenied):
+		return "forbidden", http.StatusForbidden
 	case errors.Is(err, errFileReference):
 		return "file_reference_unavailable", fallbackStatus
 	case errors.Is(err, im.ErrTitleRequired):
@@ -2714,7 +2717,7 @@ func (h *Handler) handleLocalRoomByID(w http.ResponseWriter, r *http.Request, id
 				writeAgentSessionError(w, 400, "relay_task_text_only", "cloud task configuration is managed by its publisher", nil)
 				return
 			}
-			cfg, err := h.validateTaskConfiguration(r.Context(), room, req.Configuration)
+			cfg, err := h.validateTaskConfiguration(r, room, req.Configuration)
 			if err != nil {
 				writeAPIError(w, err, http.StatusBadRequest)
 				return
@@ -3442,11 +3445,13 @@ func (h *Handler) handleCreateRoom(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("decode request: %v", err), http.StatusBadRequest)
 		return
 	}
-	if req.Configuration != nil && req.Configuration.DriveID != "" && (req.CloudAgent != nil || !h.localManagementRequestAllowed(r)) {
-		writeCodedAPIError(w, http.StatusForbidden, "forbidden", "Cloud drive selection requires local management access")
-		return
-	}
 	if req.CloudAgent != nil {
+		if req.Configuration != nil {
+			if _, err := agent.ResolveTaskDrive(*req.Configuration, false); err != nil {
+				writeAPIError(w, err, http.StatusBadRequest)
+				return
+			}
+		}
 		if err := h.prepareCloudTask(r.Context(), &req); err != nil {
 			writeAgentSessionError(w, 409, "relay_chat_reference_unavailable", err.Error(), nil)
 			return
@@ -3478,8 +3483,8 @@ func (h *Handler) handleCreateRoom(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err, http.StatusBadRequest)
 		return
 	}
-	if req.Configuration != nil {
-		cfg, err := h.validateTaskConfiguration(r.Context(), apitypes.Room{IsDirect: req.IsDirect, Type: req.Type, Members: req.MemberIDs}, req.Configuration)
+	if req.CloudAgent == nil || req.Configuration != nil {
+		cfg, err := h.validateTaskConfiguration(r, apitypes.Room{IsDirect: req.IsDirect, Type: req.Type, Members: req.MemberIDs}, req.Configuration)
 		if err != nil {
 			writeAPIError(w, err, http.StatusBadRequest)
 			return

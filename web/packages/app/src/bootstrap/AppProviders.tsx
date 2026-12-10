@@ -2,7 +2,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { GlobalScrollbarController } from "@/bootstrap/GlobalScrollbarController";
 import { GlobalNoticeProvider, TooltipProvider } from "@/components/ui";
-import { queryClient } from "@/bootstrap/queryClient";
+import { queryClient } from "@/api/queryClient";
 import { AppThemeSynchronizer } from "./AppThemeSynchronizer";
 import { TemplateInstructionsDraftProvider } from "@/components/business/HubDetailPane/TemplateInstructionsDraftProvider";
 

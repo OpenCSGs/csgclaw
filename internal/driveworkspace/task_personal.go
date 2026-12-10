@@ -35,8 +35,12 @@ func (s driveSession) personalDrive() (PersonalDrive, error) {
 		return PersonalDrive{}, err
 	}
 	key := s.accountKey()
-	return PersonalDrive{ID: "personal-" + key, User: s.UserID, Point: filepath.Join(parent, key[:24])}, nil
+	return PersonalDrive{ID: personalIDPrefix + key, User: s.UserID, Point: filepath.Join(parent, key[:24])}, nil
 }
+
+const personalIDPrefix = "personal-"
+
+func (s driveSession) driveID() string { return personalIDPrefix + s.accountKey() }
 
 func (s driveSession) accountKey() string {
 	identity, _ := json.Marshal([]string{s.BaseURL, s.UserUUID, s.UserID, s.IAM})

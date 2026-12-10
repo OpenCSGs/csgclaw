@@ -169,18 +169,12 @@ func (f *Files) create(ctx context.Context, rel string, action func() error) err
 		return ErrFileExists
 	}
 	defer pendingCreates.Delete(key)
-	parent := path.Dir(rel)
-	if parent == "." {
-		parent = ""
+	_, err := f.stat(ctx, rel)
+	if err == nil {
+		return ErrFileExists
 	}
-	entries, err := f.List(ctx, parent)
-	if err != nil {
+	if !errors.Is(err, ErrFileMissing) {
 		return err
-	}
-	for _, entry := range entries {
-		if entry.Name == path.Base(rel) {
-			return ErrFileExists
-		}
 	}
 	return remoteError(action())
 }

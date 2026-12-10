@@ -36,11 +36,20 @@ func currentSession() (driveSession, error) {
 	if !found || !record.Status().Authenticated || record.Account.UserUUID == "" {
 		return driveSession{}, ErrLoginRequired
 	}
-	service, ok := endpointsBySite[strings.TrimRight(record.Account.BaseURL, "/")]
+	session, err := sessionForAccount(record.Account)
+	if err != nil {
+		return session, err
+	}
+	session.accessKey = record.Tokens.AccessToken
+	return session, nil
+}
+
+func sessionForAccount(account auth.Account) (driveSession, error) {
+	service, ok := endpointsBySite[strings.TrimRight(account.BaseURL, "/")]
 	if !ok {
 		return driveSession{}, ErrServiceUnavailable
 	}
-	return driveSession{Account: record.Account, accessKey: record.Tokens.AccessToken, endpoints: service}, nil
+	return driveSession{Account: account, endpoints: service}, nil
 }
 
 func CheckAvailability() error {

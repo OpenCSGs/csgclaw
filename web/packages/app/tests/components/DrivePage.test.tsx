@@ -1,7 +1,7 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
-import { listDriveFiles, openDriveEntry, readDriveContent } from "@/api/driveFiles";
+import { listDriveFiles, openDriveEntry, readDriveContent, uploadDriveFile } from "@/api/driveFiles";
 import { getPersonalDrive } from "@/api/driveWorkspace";
 import { WorkspaceControllerProvider, type WorkspaceController } from "@/hooks/workspace";
 import { emptyAuthStatus } from "@/models/auth";
@@ -25,7 +25,7 @@ function renderDrive() {
       authStatus: { ...emptyAuthStatus(), authenticated: true, user_id: drive.user_id },
     },
   } as WorkspaceController;
-  render(
+  return render(
     <MemoryRouter initialEntries={["/drive"]}>
       <WorkspaceControllerProvider controller={controller}>
         <DrivePage />
@@ -96,4 +96,40 @@ test("shows availability for an unsupported login environment without accessing 
   expect(await screen.findByRole("alert")).toHaveTextContent("Drive is not available in this environment yet.");
   expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
   expect(listDriveFiles).not.toHaveBeenCalled();
+});
+
+test("resumes a folder upload at the failed file in its original directory", async () => {
+  const user = userEvent.setup();
+  vi.mocked(listDriveFiles).mockResolvedValue([
+    { name: "Project", path: "Project", isDir: true, size: 0, modTime: "", mimeType: "" },
+  ]);
+  const upload = vi.mocked(uploadDriveFile).mockReset().mockResolvedValue(undefined);
+  upload
+    .mockResolvedValueOnce(undefined)
+    .mockRejectedValueOnce(new Error("interrupted"))
+    .mockRejectedValueOnce({ code: "drive_file_exists" });
+  const { container } = renderDrive();
+  const nav = within(await screen.findByRole("complementary", { name: "All projects" }));
+  await user.click(await nav.findByRole("button", { name: "Project" }));
+  const files = ["a", "b", "c"].map((name) => {
+    const file = new File([name], name);
+    Object.defineProperty(file, "webkitRelativePath", { value: "folder/" + name });
+    return file;
+  });
+  fireEvent.change(container.querySelector("input[webkitdirectory]")!, { target: { files } });
+  expect(await screen.findByRole("alert")).toHaveTextContent("folder/b");
+  expect(screen.queryByRole("button", { name: "Skip this file" })).toBeNull();
+  await user.click(
+    within(screen.getByRole("navigation", { name: "Drive location" })).getByRole("button", { name: "All projects" }),
+  );
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+  await user.click(await screen.findByRole("button", { name: "Skip this file" }));
+  await waitFor(() =>
+    expect(upload.mock.calls.map(([, path]) => path)).toEqual([
+      "Project/folder/a",
+      "Project/folder/b",
+      "Project/folder/b",
+      "Project/folder/c",
+    ]),
+  );
 });

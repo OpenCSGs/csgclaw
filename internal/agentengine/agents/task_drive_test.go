@@ -59,6 +59,25 @@ func TestTaskDriveChecksTheCurrentAccountBeforeMounting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	folder := filepath.Join(drive.Point, "project")
+	if err := os.MkdirAll(folder, 0700); err != nil {
+		t.Fatal(err)
+	}
+	paths := []string{folder, " " + folder + " "}
+	alias := filepath.Join(home, "alias")
+	if err := os.Symlink(folder, alias); err == nil {
+		paths = append(paths, alias)
+	}
+	for _, dir := range paths {
+		cfg := taskconfig.Config{WorkspaceDir: dir}
+		if _, err := ResolveTaskDrive(cfg, false); !errors.Is(err, ErrDriveSelectionDenied) {
+			t.Fatalf("permission for %s: %v", dir, err)
+		}
+		selected, err := ResolveTaskDrive(cfg, true)
+		if err != nil || selected.Path != folder || selected.DriveID() != drive.ID {
+			t.Fatalf("resolved directory %v, %v", selected, err)
+		}
+	}
 	service := new(WorkspaceService)
 	login(auth.StageCSGHubBaseURL, "bob")
 	if _, err := service.TaskDriveRoot(t.Context(), taskconfig.Config{DriveID: drive.ID}); !errors.Is(err, driveworkspace.ErrAccountChanged) {

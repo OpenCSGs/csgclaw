@@ -16,10 +16,13 @@ import (
 	"sync"
 	"time"
 
+	"csgclaw/internal/auth"
 	"csgclaw/internal/config"
 	"csgclaw/internal/processgroup"
 	"csgclaw/internal/winfsp"
 )
+
+var ErrUnmount = errors.New("drive_unmount_failed")
 
 var ErrMountParent = errors.New("cannot prepare the parent directory of the Drive mount point")
 
@@ -148,11 +151,6 @@ func within(root, p string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-func (m *Manager) Release(ctx context.Context, id string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.release(ctx, id)
-}
 func (m *Manager) release(ctx context.Context, id string) error {
 	p := m.mounts[id]
 	if p == nil {
@@ -167,20 +165,22 @@ func (m *Manager) release(ctx context.Context, id string) error {
 	return nil
 }
 
-func (m *Manager) ReleaseInactiveAccounts(ctx context.Context) error {
+// ChangeAccount holds the same lock as Ensure until the new login is visible.
+func (m *Manager) ChangeAccount(ctx context.Context, next auth.Account, commit func() error) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if len(m.mounts) == 0 {
-		return nil
+	var keep string
+	if session, err := sessionForAccount(next); err == nil && next.UserUUID != "" {
+		keep = session.driveID()
 	}
-	current, err := PersonalTaskDrive()
-	var releaseErr error
 	for id := range m.mounts {
-		if err != nil || id != current.ID {
-			releaseErr = errors.Join(releaseErr, m.release(ctx, id))
+		if id != keep {
+			if err := m.release(ctx, id); err != nil {
+				return fmt.Errorf("%w: %w", ErrUnmount, err)
+			}
 		}
 	}
-	return releaseErr
+	return commit()
 }
 
 func (m *Manager) Close() error {

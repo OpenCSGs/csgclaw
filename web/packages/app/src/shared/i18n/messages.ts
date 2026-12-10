@@ -39,7 +39,9 @@ export const messages = {
     driveRefreshing: "正在读取目录…",
     driveWriting: "正在创建目录…",
     driveUploading: "正在上传 {name}（{index}/{count}）",
-    driveUploadError: "已上传 {count} 个文件。{error}",
+    driveUploadError: "已上传 {count} 个文件。上传 {name} 失败。{error}",
+    driveSkipFile: "跳过这个文件",
+    driveWorkspaceOwnerRequired: "请登录创建此会话时使用的云盘账号。",
     driveDownloadSelected: "下载所选项（{count}）",
     drivePreparingDownload: "正在准备下载…",
     driveSort: "排序",
@@ -3709,6 +3711,7 @@ export const messages = {
       cloud: "云端",
     },
     errors: {
+      drive_unmount_failed: "云盘卸载失败，当前账号已保留。请检查云盘写入状态后重试。",
       drive_login_required: "请先登录 OpenCSG。",
       drive_file_invalid_path: "请输入有效的目录或文件名称。",
       drive_file_exists: "同名文件或目录已存在。",
@@ -3960,7 +3963,9 @@ export const messages = {
     driveRefreshing: "Loading directory…",
     driveWriting: "Creating directory…",
     driveUploading: "Uploading {name} ({index}/{count})",
-    driveUploadError: "Uploaded {count} files. {error}",
+    driveUploadError: "Uploaded {count} files. Upload failed for {name}. {error}",
+    driveSkipFile: "Skip this file",
+    driveWorkspaceOwnerRequired: "Sign in with the drive account used to create this conversation.",
     driveDownloadSelected: "Download selected ({count})",
     drivePreparingDownload: "Preparing download…",
     driveSort: "Sort",
@@ -7786,6 +7791,8 @@ export const messages = {
       cloud: "Cloud",
     },
     errors: {
+      drive_unmount_failed:
+        "The drive could not be unmounted. Your account is still signed in. Check pending writes and retry.",
       drive_login_required: "Sign in to OpenCSG first.",
       drive_file_invalid_path: "Enter a valid folder or file name.",
       drive_file_exists: "A file or folder with this name already exists.",

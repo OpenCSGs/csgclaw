@@ -38,6 +38,38 @@ func login(t *testing.T, user string) {
 	}
 }
 
+func TestChangeAccountPreservesLoginWhenWritesCannotDrain(t *testing.T) {
+	login(t, "alice")
+	session, err := currentSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/mount/listmounts":
+			fmt.Fprint(w, `{"mountPoints":[{"mountPoint":"/drive"}]}`)
+		case "/vfs/stats":
+			fmt.Fprint(w, `{"diskCache":{"erroredFiles":1}}`)
+		default:
+			t.Errorf("unexpected request %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	id := session.driveID()
+	m := Manager{mounts: map[string]*mount{id: {address: server.URL, done: make(chan struct{})}}}
+	for _, next := range []auth.Account{{}, {BaseURL: session.BaseURL, UserID: "bob", UserUUID: "uuid-bob"}} {
+		err := m.ChangeAccount(t.Context(), next, func() error { t.Fatal("committed login before writes drained"); return nil })
+		if !errors.Is(err, ErrUnmount) || m.mounts[id] == nil {
+			t.Fatalf("change account: %v", err)
+		}
+	}
+	committed := false
+	if err := m.ChangeAccount(t.Context(), session.Account, func() error { committed = true; return nil }); err != nil || !committed || m.mounts[id] == nil {
+		t.Fatalf("refresh account: %v", err)
+	}
+}
+
 func TestMountOptions(t *testing.T) {
 	for _, test := range []struct{ os, method, dir string }{{"darwin", "nfsmount", "1s"}, {"linux", "mount2", "250ms"}, {"windows", "cmount", "250ms"}} {
 		method, _, vfs, err := mountOptions(test.os)

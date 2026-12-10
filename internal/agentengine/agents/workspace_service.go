@@ -4,6 +4,7 @@ import (
 	"context"
 	"csgclaw/internal/agentengine/contract"
 	"csgclaw/internal/agentengine/registry"
+	"csgclaw/internal/auth"
 	"csgclaw/internal/driveworkspace"
 	"csgclaw/internal/resourcequery"
 	skilllocal "csgclaw/internal/skill/local"
@@ -79,4 +80,8 @@ func (s *Controller) bindResources() {
 		s.WorkspaceService.models = &s.ModelConfiguration
 		s.WorkspaceService.registry = s.runtimeRegistry
 	})
+}
+
+func (s *WorkspaceService) ChangeAccount(ctx context.Context, next auth.Account, commit func() error) error {
+	return s.driveMounts.ChangeAccount(ctx, next, commit)
 }

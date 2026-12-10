@@ -3055,7 +3055,6 @@ func (s *Controller) ResetSandboxRuntimes() error {
 	if s == nil {
 		return nil
 	}
-	driveErr := s.driveMounts.ReleaseInactiveAccounts(context.Background())
 	s.mu.Lock()
 	sandboxRuntimes := make(map[string]sandbox.Runtime, len(s.runtimes))
 	for name, rt := range s.runtimes {
@@ -3064,7 +3063,7 @@ func (s *Controller) ResetSandboxRuntimes() error {
 	}
 	s.mu.Unlock()
 
-	closeErr := driveErr
+	var closeErr error
 	for name, rt := range sandboxRuntimes {
 		if err := rt.Close(); err != nil {
 			closeErr = errors.Join(closeErr, fmt.Errorf("close sandbox runtime %q: %w", name, err))

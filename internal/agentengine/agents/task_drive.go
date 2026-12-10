@@ -2,40 +2,84 @@ package agents
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"csgclaw/internal/driveworkspace"
 	"csgclaw/internal/taskconfig"
 )
 
-func (s *WorkspaceService) TaskDriveRoot(ctx context.Context, cfg taskconfig.Config) (string, error) {
-	if cfg.DriveID == "" {
-		if cfg.WorkspaceDir == "" {
-			return "", nil
+type TaskDirectory struct {
+	Path  string
+	drive driveworkspace.PersonalDrive
+}
+
+func (dir TaskDirectory) DriveID() string { return dir.drive.ID }
+
+// ResolveTaskDrive binds a selected directory to its owner without mounting it.
+// A saved directory from before DriveID was recorded follows the same checks.
+func ResolveTaskDrive(cfg taskconfig.Config, allowDrive bool) (TaskDirectory, error) {
+	cfg.WorkspaceDir = strings.TrimSpace(cfg.WorkspaceDir)
+	if cfg.WorkspaceDir == "" && cfg.DriveID == "" {
+		return TaskDirectory{}, nil
+	}
+	parent, err := driveworkspace.PersonalMountParent()
+	if err != nil {
+		return TaskDirectory{}, err
+	}
+	if cfg.WorkspaceDir != "" && !insideDrive(parent, cfg.WorkspaceDir) {
+		// A local picker may return a symlink to an already mounted directory.
+		canonical, pathErr := filepath.EvalSymlinks(cfg.WorkspaceDir)
+		canonicalParent, parentErr := filepath.EvalSymlinks(parent)
+		if pathErr == nil && parentErr == nil && insideDrive(canonicalParent, canonical) {
+			rel, err := filepath.Rel(canonicalParent, canonical)
+			if err != nil {
+				return TaskDirectory{}, err
+			}
+			cfg.WorkspaceDir = filepath.Join(parent, rel)
+		} else if cfg.DriveID == "" {
+			return TaskDirectory{Path: cfg.WorkspaceDir}, nil
 		}
-		parent, err := driveworkspace.PersonalMountParent()
-		if err != nil {
-			return "", err
-		}
-		if !insideDrive(parent, cfg.WorkspaceDir) {
-			return cfg.WorkspaceDir, nil
-		}
+	}
+	if !allowDrive {
+		return TaskDirectory{}, ErrDriveSelectionDenied
 	}
 	drive, err := driveworkspace.PersonalTaskDrive()
 	if err != nil {
+		return TaskDirectory{}, err
+	}
+	if cfg.DriveID != "" && cfg.DriveID != drive.ID {
+		return TaskDirectory{}, driveworkspace.ErrAccountChanged
+	}
+	if cfg.WorkspaceDir == "" {
+		cfg.WorkspaceDir = drive.Point
+	}
+	if !insideDrive(drive.Point, cfg.WorkspaceDir) {
+		return TaskDirectory{}, driveworkspace.ErrFilePath
+	}
+	return TaskDirectory{Path: cfg.WorkspaceDir, drive: drive}, nil
+}
+
+var ErrDriveSelectionDenied = errors.New("cloud drive selection requires local management access")
+
+func (s *WorkspaceService) TaskDriveRoot(ctx context.Context, cfg taskconfig.Config) (string, error) {
+	dir, err := ResolveTaskDrive(cfg, true)
+	if err != nil {
 		return "", err
 	}
-	if cfg.DriveID != "" && drive.ID != cfg.DriveID {
-		return "", driveworkspace.ErrAccountChanged
+	return s.OpenTaskDirectory(ctx, dir)
+}
+
+func (s *WorkspaceService) OpenTaskDirectory(ctx context.Context, dir TaskDirectory) (string, error) {
+	if dir.drive.ID == "" {
+		return dir.Path, nil
 	}
-	if cfg.WorkspaceDir != "" && !insideDrive(drive.Point, cfg.WorkspaceDir) {
-		return "", driveworkspace.ErrFilePath
-	}
-	if err := s.driveMounts.Ensure(ctx, drive.ID); err != nil {
+	if err := s.driveMounts.Ensure(ctx, dir.drive.ID); err != nil {
 		return "", err
 	}
-	return mountedTaskDirectory(drive.Point, cfg.WorkspaceDir)
+	return mountedTaskDirectory(dir.drive.Point, dir.Path)
 }
 
 func insideDrive(point, dir string) bool {

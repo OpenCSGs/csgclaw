@@ -56,6 +56,12 @@ func TestCloudFilesAgainstS3(t *testing.T) {
 	if err = f.Upload(ctx, "Project/docs/a.txt", source); !errors.Is(err, ErrFileExists) {
 		t.Fatal("duplicate upload", err)
 	}
+	if err = f.Upload(ctx, "Project/docs", source); !errors.Is(err, ErrFileExists) {
+		t.Fatal("upload over directory", err)
+	}
+	if err = f.Mkdir(ctx, "Project/docs/a.txt"); !errors.Is(err, ErrFileExists) {
+		t.Fatal("directory over file", err)
+	}
 	entries, err := f.List(ctx, "Project/docs")
 	if err != nil || len(entries) != 1 || entries[0].Size != 6 {
 		t.Fatal(entries, err)

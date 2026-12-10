@@ -12,11 +12,12 @@ export function getDriveChildFolderCounts(resource: string, path: string, signal
 export function createDriveDirectory(resource: string, path: string) {
   return post<void>(base + "mkdir", { resource, path });
 }
-export function uploadDriveFile(resource: string, path: string, file: File) {
+export function uploadDriveFile(resource: string, path: string, file: File, signal?: AbortSignal) {
   return request<void>(base + "upload?" + new URLSearchParams({ resource, path }), {
     method: "POST",
     headers: { "Content-Type": "application/octet-stream" },
     body: file,
+    signal,
   });
 }
 export async function readDriveContent(resource: string, path: string, names?: string[], signal?: AbortSignal) {

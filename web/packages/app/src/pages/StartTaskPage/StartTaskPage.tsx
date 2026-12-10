@@ -104,6 +104,7 @@ import {
 } from "@/hooks/workspace/useConversationController";
 import { useInfiniteAgentSkills } from "@/hooks/workspace/useInfiniteAgentSkills";
 import { useSlashSelection } from "@/hooks/workspace/useSlashSelection";
+import { workspaceAccess } from "@/hooks/workspace/useWorkspaceDirectory";
 import { useTaskPromptMentions } from "./useTaskPromptMentions";
 import { TaskPromptEditor } from "./components/TaskPromptEditor";
 import {
@@ -271,6 +272,11 @@ function StartTaskForm({
     !cloudTarget && (!selectedAgent || supportsTaskConfiguration(selectedAgent))
       ? configuration.workspace_dir
       : undefined;
+  const access = workspaceAccess(
+    controller.sidebarProps?.authStatus,
+    configuration.drive_id ?? draftConfiguration.drive_id,
+    personalDrive.isSuccess ? personalDrive.data.id : undefined,
+  );
   const automaticWorkspace = !cloudTarget && !selectedAgent && !workspaceDir;
   const workspaceAgent = cloudTarget || automaticWorkspace ? undefined : (selectedAgent ?? manager);
   const workspaceAgentID = workspaceAgent?.id || "";
@@ -368,6 +374,7 @@ function StartTaskForm({
     value: draft,
     onChange: setDraft,
     chosen: mentions,
+    workspaceAccess: access,
     members: mentionMembers,
     editorRef,
     workspaceAgentID,
@@ -1367,6 +1374,7 @@ function StartTaskForm({
       <ChatSidePanel
         controller={sidePanel}
         fileScope={{
+          workspaceAccess: access,
           roomID: "",
           direct: Boolean(selectedAgent),
           sharedWorkspace: Boolean(workspaceDir && !selectedAgent),

@@ -1,6 +1,8 @@
 package driveworkspace
 
 import (
+	"csgclaw/internal/auth"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -71,11 +73,33 @@ func TestWorkspaceMountReadWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitTestFile(t, filepath.Join(point, "from-drive"), "storage")
-	if err = m.Release(t.Context(), drive.ID); err != nil {
+	store, err := auth.DefaultStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, _, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := old
+	next.Account.UserID = "bob"
+	next.Account.UserUUID = "uuid-bob"
+	if err = m.ChangeAccount(t.Context(), next.Account, func() error {
+		if _, err := os.Stat(filepath.Join(point, "from-drive")); !os.IsNotExist(err) {
+			t.Fatal("previous drive still available during account change")
+		}
+		return store.Save(next)
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = os.Stat(filepath.Join(point, "from-drive")); !os.IsNotExist(err) {
 		t.Fatalf("still mounted: %v", err)
+	}
+	if err = m.Ensure(t.Context(), drive.ID); !errors.Is(err, ErrAccountChanged) {
+		t.Fatalf("old room after account change: %v", err)
+	}
+	if err = m.ChangeAccount(t.Context(), old.Account, func() error { return store.Save(old) }); err != nil {
+		t.Fatal(err)
 	}
 	if err = m.Ensure(t.Context(), drive.ID); err != nil {
 		t.Fatal(err)

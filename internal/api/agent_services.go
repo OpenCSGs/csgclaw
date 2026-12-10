@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	agent "csgclaw/internal/agentengine/agents"
+	"csgclaw/internal/auth"
 	"csgclaw/internal/config"
 	agentruntime "csgclaw/internal/runtime"
 	"csgclaw/internal/taskconfig"
@@ -26,11 +27,13 @@ type AgentRecords interface {
 	AuthorizesConnectorCapability(string, string) bool
 }
 type AgentWorkspace interface {
+	ChangeAccount(context.Context, auth.Account, func() error) error
 	SkillStatus(context.Context, string, string) (agent.WorkerSkillStatus, error)
 	AgentLayout(string) (agentruntime.Layout, error)
 	SkillsRoot(string) (string, error)
 	WorkspaceRoot(string) (string, error)
 	WorkspaceRootByID(string) (string, error)
+	OpenTaskDirectory(context.Context, agent.TaskDirectory) (string, error)
 	TaskDriveRoot(context.Context, taskconfig.Config) (string, error)
 	ConfiguredWorkspaceRoot(string, map[string]any) (string, error)
 	HubPublishSpec(string, bool) (hub.PublishSpec, error)

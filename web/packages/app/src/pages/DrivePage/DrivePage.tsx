@@ -1,4 +1,5 @@
-import { useMemo, useRef, useState, type FormEvent } from "react";
+import { apiErrorCode } from "@/api/client";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
 import {
@@ -102,7 +103,7 @@ export default function DrivePage() {
         </Button>
       </section>
     );
-  if (!personal.data)
+  if (!personal.data || personal.isError)
     return (
       <section className={styles.login}>
         {personal.error ? (
@@ -131,6 +132,8 @@ export default function DrivePage() {
     />
   );
 }
+
+type UploadBatch = { files: File[]; directory: string; next: number; uploaded: number };
 
 function DriveBrowser({
   drive,
@@ -168,6 +171,11 @@ function DriveBrowser({
   const [pending, setPending] = useState("");
   const [error, setError] = useState("");
   const [checked, setChecked] = useState<{ dir: string; names: string[] }>({ dir: "", names: [] });
+  const [interrupted, setInterrupted] = useState<{ batch: UploadBatch; message: string; conflict: boolean } | null>(
+    null,
+  );
+  const activeUpload = useRef<AbortController | null>(null);
+  useEffect(() => () => activeUpload.current?.abort(), []);
   const fileInput = useRef<HTMLInputElement>(null);
   const folderInput = useRef<HTMLInputElement>(null);
   const query = search.trim().toLocaleLowerCase();
@@ -229,21 +237,43 @@ function DriveBrowser({
       setPending("");
     }
   }
-  async function upload(files: File[]) {
-    if (!files.length || busy) return;
+  async function upload(batch: UploadBatch) {
+    if (!batch.files.length || busy || activeUpload.current) return;
+    const controller = new AbortController();
+    activeUpload.current = controller;
+    setInterrupted(null);
     setError("");
-    let completed = 0;
+    let { next, uploaded } = batch;
     try {
-      for (const file of files) {
-        setPending(t("driveUploading", { name: file.name, index: completed + 1, count: files.length }));
-        await uploadDriveFile(resource, join(currentDir, file.webkitRelativePath || file.name), file);
-        completed++;
+      for (; next < batch.files.length; next++) {
+        controller.signal.throwIfAborted();
+        const file = batch.files[next];
+        setPending(t("driveUploading", { name: file.name, index: next + 1, count: batch.files.length }));
+        await uploadDriveFile(
+          resource,
+          join(batch.directory, file.webkitRelativePath || file.name),
+          file,
+          controller.signal,
+        );
+        uploaded++;
       }
     } catch (err) {
-      setError(t("driveUploadError", { count: completed, error: localizeAPIError(err, t) }));
+      if (!controller.signal.aborted)
+        setInterrupted({
+          batch: { ...batch, next, uploaded },
+          message: t("driveUploadError", {
+            name: batch.files[next].webkitRelativePath || batch.files[next].name,
+            count: uploaded,
+            error: localizeAPIError(err, t),
+          }),
+          conflict: apiErrorCode(err) === "drive_file_exists",
+        });
     } finally {
-      await refresh();
-      setPending("");
+      if (!controller.signal.aborted) {
+        await refresh();
+        setPending("");
+      }
+      activeUpload.current = null;
     }
   }
   async function download(selected = names) {
@@ -377,7 +407,7 @@ function DriveBrowser({
               </Button>
               <DropdownMenuRoot>
                 <DropdownMenuTrigger asChild>
-                  <Button size="sm" variant="primary" disabled={busy || !current.isSuccess}>
+                  <Button size="sm" variant="primary" disabled={busy || !!interrupted || !current.isSuccess}>
                     <Upload size={14} />
                     {t("driveUpload")}
                     <ChevronDown size={13} />
@@ -400,7 +430,7 @@ function DriveBrowser({
                 type="file"
                 ref={fileInput}
                 onChange={(e) => {
-                  void upload(Array.from(e.target.files ?? []));
+                  void upload({ files: Array.from(e.target.files ?? []), directory: currentDir, next: 0, uploaded: 0 });
                   e.target.value = "";
                 }}
               />
@@ -413,7 +443,7 @@ function DriveBrowser({
                   node?.setAttribute("webkitdirectory", "");
                 }}
                 onChange={(e) => {
-                  void upload(Array.from(e.target.files ?? []));
+                  void upload({ files: Array.from(e.target.files ?? []), directory: currentDir, next: 0, uploaded: 0 });
                   e.target.value = "";
                 }}
               />
@@ -423,6 +453,26 @@ function DriveBrowser({
             <p role="status" className={styles.notice}>
               {pending}
             </p>
+          )}
+          {interrupted && (
+            <div role="alert" className={styles.notice}>
+              {interrupted.message}{" "}
+              <Button size="sm" disabled={busy} onClick={() => void upload(interrupted.batch)}>
+                {t("driveRetry")}
+              </Button>
+              {interrupted.conflict && (
+                <Button
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => void upload({ ...interrupted.batch, next: interrupted.batch.next + 1 })}
+                >
+                  {t("driveSkipFile")}
+                </Button>
+              )}
+              <Button size="sm" disabled={busy} onClick={() => setInterrupted(null)}>
+                {t("cancel")}
+              </Button>
+            </div>
           )}
           {(current.error || root.error || (!dialog && error)) && (
             <p role="alert" className={styles.notice}>
