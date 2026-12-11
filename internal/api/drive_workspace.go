@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -39,23 +40,27 @@ func (req drivePathRequest) valid(w http.ResponseWriter, allowRoot bool) bool {
 
 func (h *Handler) authorizeDrive(w http.ResponseWriter, r *http.Request) *driveworkspace.Session {
 	w.Header().Set("Cache-Control", "no-store")
-	var hubToken, ownerUUID string
-	if !h.localManagementRequestAllowed(r) {
-		hubToken = r.Header.Get("X-CSGClaw-Hub-Token")
-		ownerUUID = os.Getenv("CSGHUB_USER_UUID")
-		if hubToken == "" || ownerUUID == "" || workspaceAgentRequest(r) || !h.validateServerAccessToken(r.Header.Get("Authorization")) {
-			writeCodedAPIError(w, http.StatusUnauthorized, driveworkspace.ErrDriveDenied.Error(), "Drive requires access from the signed-in owner")
-			return nil
-		}
+	local := h.localManagementRequestAllowed(r)
+	name := os.Getenv("CSGCLAW_NAME")
+	if !local && (name == "" || workspaceAgentRequest(r) || localWorkspaceClient(r) || !h.validateServerAccessToken(r.Header.Get("Authorization"))) {
+		writeCodedAPIError(w, http.StatusUnauthorized, driveworkspace.ErrDriveDenied.Error(), "Drive requires workspace access")
+		return nil
 	}
 	session, err := driveworkspace.CurrentSession()
 	if err != nil {
 		writeAgentOperationError(w, err, http.StatusUnauthorized)
 		return nil
 	}
-	if hubToken != "" && !session.MatchesHubCaller(r.Context(), ownerUUID, hubToken) {
-		writeAgentOperationError(w, driveworkspace.ErrDriveDenied, http.StatusForbidden)
-		return nil
+	if !local {
+		err := h.hostedWorkspace.Check(r.Context(), session, name, os.Getenv("CSGHUB_USER_UUID"))
+		if errors.Is(err, driveworkspace.ErrDriveDenied) {
+			writeAgentOperationError(w, err, http.StatusForbidden)
+			return nil
+		}
+		if err != nil {
+			writeCodedAPIError(w, http.StatusServiceUnavailable, "resource_service_unavailable", "The Hub workspace catalog is unavailable")
+			return nil
+		}
 	}
 	return &session
 }
