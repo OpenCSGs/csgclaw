@@ -44,7 +44,9 @@ func (h *Handler) withScionAccountStatus(item apps.Installation) apps.Installati
 	if item.AppID == "scion" && item.Kind == apps.KindCLI && item.AgentID == "" {
 		// The global row may still carry state from the old shared CLI
 		// installation. Only the independent account session owns this view.
-		item.Authorized = h.scionAccountFor(item.InstallationID).Token != ""
+		account := h.scionAccountFor(item.InstallationID)
+		item.Authorized = account.Token != ""
+		item.ScionAccountAuthorizedAt = nil
 		item.Disconnected = !item.Authorized
 		item.Operation = nil
 		item.AuthStatus = nil
@@ -53,6 +55,9 @@ func (h *Handler) withScionAccountStatus(item apps.Installation) apps.Installati
 		item.Status = "needs_configuration"
 		if item.Authorized {
 			item.Status = "connected"
+			if !account.AuthorizedAt.IsZero() {
+				item.ScionAccountAuthorizedAt = &account.AuthorizedAt
+			}
 		}
 	}
 	return item
@@ -63,13 +68,28 @@ func newScionClient() (*grpc.ClientConn, error) {
 }
 
 func scionRepository(raw string) string {
+	repo := scionTaskRepository(raw)
+	if !scionRepoPath.MatchString(repo) {
+		return ""
+	}
+	return repo
+}
+
+var scionTaskRepoPath = regexp.MustCompile(`^[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+$`)
+
+func scionTaskRepository(raw string) string {
 	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || u.Scheme != "https" || u.Host != "scion.opencsg.com" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+	if err != nil || u.Scheme != "https" || u.Host != "scion.opencsg.com" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
 		return ""
 	}
 	repo := strings.Trim(u.Path, "/")
-	if !scionRepoPath.MatchString(repo) {
+	if len(repo) > 256 || !scionTaskRepoPath.MatchString(repo) {
 		return ""
+	}
+	for _, segment := range strings.Split(repo, "/") {
+		if segment == "." || segment == ".." || segment == "-" {
+			return ""
+		}
 	}
 	return repo
 }
@@ -421,6 +441,12 @@ func (h *Handler) bindScionAccount(w http.ResponseWriter, r *http.Request, agent
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
+	if repository == "" {
+		if err := checkScionAccount(ctx, session.Token); err != nil {
+			writeScionRepositoryError(w, err)
+			return
+		}
+	}
 	token := session.Token
 	var scoped apps.ScionAccountCredential
 	var keepScoped bool

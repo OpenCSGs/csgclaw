@@ -235,12 +235,15 @@ func TestScionAccountViewIgnoresLegacySharedCLIState(t *testing.T) {
 		got.LastErrorCode != "" || !got.CheckedAt.IsZero() || len(got.Bindings) != 1 {
 		t.Fatalf("incorrect Scion account status: %+v", got)
 	}
+	if got.ScionAccountAuthorizedAt == nil || got.ScionAccountAuthorizedAt.IsZero() {
+		t.Fatal("saved Scion authorization has no timestamp")
+	}
 
 	if err := reopened.SaveScionAccountCredential(item.InstallationID, nil); err != nil {
 		t.Fatal(err)
 	}
 	got = h.withScionAccountStatus(legacy)
-	if got.Authorized || !got.Disconnected || got.Status != "needs_configuration" {
+	if got.Authorized || !got.Disconnected || got.Status != "needs_configuration" || got.ScionAccountAuthorizedAt != nil {
 		t.Fatalf("cleared authorization still appeared connected: %+v", got)
 	}
 }

@@ -6,6 +6,7 @@ import { reasoningEffortLabel } from "@/components/business/ProfileControls";
 import { useOptionalWorkspaceControllerContext } from "@/hooks/workspace";
 import {
   agentProfileConfig,
+  agentSandboxEnabled,
   agentRuntimeOptions,
   agentRuntimeKind,
   runtimeOptionSchemasForAgent,
@@ -30,6 +31,7 @@ export function TaskConfigurationToolbar({
   agent,
   showModel = true,
   showDirectory = true,
+  showScion = false,
   personalDrive,
   disabled = false,
   configuration = {},
@@ -43,6 +45,7 @@ export function TaskConfigurationToolbar({
   agent?: AgentLike;
   showModel?: boolean;
   showDirectory?: boolean;
+  showScion?: boolean;
   personalDrive?: ReturnType<typeof usePersonalDrive>;
   disabled?: boolean;
   configuration?: TaskConfiguration;
@@ -152,13 +155,28 @@ export function TaskConfigurationToolbar({
             repository={repository}
             onRepositoryChange={onRepositoryChange}
             value={configuration.workspace_dir || ""}
+            scion={
+              showScion && !repository && agent?.id && editable && !agentSandboxEnabled(agent)
+                ? {
+                    agentID: agent.id,
+                    agentName: agent.display_name || agent.name || undefined,
+                    repository: configuration.scion_repository,
+                    onSelect: (repository) => change({ scion_repository: repository }, false, true),
+                  }
+                : undefined
+            }
             cloudDrive={
               personalDrive && editable
                 ? {
                     personal: personalDrive,
                     id: configuration.drive_id,
                     account: controller?.sidebarProps?.authStatus,
-                    onSelect: (drive) => change({ drive_id: drive.id, workspace_dir: drive.directory }, false, true),
+                    onSelect: (drive) =>
+                      change(
+                        { drive_id: drive.id, workspace_dir: drive.directory, scion_repository: undefined },
+                        false,
+                        true,
+                      ),
                   }
                 : undefined
             }
@@ -167,7 +185,9 @@ export function TaskConfigurationToolbar({
             defaultHint={directoryMode === "collaboration" ? t("collaborationWorkdirAutomaticHint") : undefined}
             locked={directoryLocked}
             disabled={blocked || !editable}
-            onChoose={(path) => change({ workspace_dir: path, drive_id: undefined }, false, true)}
+            onChoose={(path) =>
+              change({ workspace_dir: path, drive_id: undefined, scion_repository: undefined }, false, true)
+            }
             t={t}
           />
         ) : null}

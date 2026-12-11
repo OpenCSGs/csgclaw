@@ -74,10 +74,11 @@ func (s *Service) IsScionBindingResource(id string) bool {
 
 // ScionAccountCredential is persisted only on the private global resource record.
 type ScionAccountCredential struct {
-	Token     string    `json:"token"`
-	ID        string    `json:"id"`
-	Subject   string    `json:"subject"`
-	ExpiresAt time.Time `json:"expires_at,omitempty"`
+	Token        string    `json:"token"`
+	ID           string    `json:"id"`
+	Subject      string    `json:"subject"`
+	ExpiresAt    time.Time `json:"expires_at,omitempty"`
+	AuthorizedAt time.Time `json:"authorized_at,omitempty"`
 }
 
 func (ScionAccountCredential) String() string { return "[redacted]" }
@@ -105,6 +106,9 @@ func (s *Service) SaveScionAccountCredential(id string, credential *ScionAccount
 	next := copyJSON(e.record)
 	migrateScionRevocations(&next)
 	next.ScionAccount = copyJSON(credential)
+	if next.ScionAccount != nil {
+		next.ScionAccount.AuthorizedAt = time.Now().UTC()
+	}
 	if err := s.persistLocked(id, &next); err != nil {
 		return err
 	}

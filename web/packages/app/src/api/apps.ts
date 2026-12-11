@@ -46,6 +46,7 @@ export type AppTool = { name: string; title?: string; description?: string; inpu
 export type AppInstallation = {
   scion_repository?: string;
   scion_expires_at?: string;
+  scion_account_authorized_at?: string;
   runtime_status?: string;
   checked_at?: string;
   kind?: "mcp" | "cli";
@@ -284,4 +285,15 @@ export function cancelCLIOperation(resourceID: string, sessionID: string): Promi
   return del(
     `/api/v1/connectors/resources/${encodeURIComponent(resourceID)}/cli/sessions/${encodeURIComponent(sessionID)}`,
   );
+}
+
+export type ScionRepositoryPage = {
+  items: { name: string; url: string }[];
+  next_page_token?: string;
+};
+
+export function fetchScionRepositories(agentID: string, resourceID: string, pageToken: string, signal?: AbortSignal) {
+  const query = new URLSearchParams({ resource_id: resourceID });
+  if (pageToken) query.set("page_token", pageToken);
+  return get<ScionRepositoryPage>(`${agentAppsPath(agentID)}/scion/repositories?${query}`, { signal });
 }

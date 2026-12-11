@@ -1312,6 +1312,7 @@ function StartTaskForm({
                         agent={selectedAgent || manager}
                         showModel={Boolean(selectedAgent)}
                         showDirectory
+                        showScion={Boolean(selectedAgent)}
                         personalDrive={personalDrive}
                         disabled={busy}
                       />

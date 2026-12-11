@@ -354,6 +354,13 @@ func (a *Adapter) Run(ctx context.Context, binding channel.Binding, event channe
 	if a.room != nil {
 		if room, ok := a.room(turn.RoomID); ok && room.Configuration != nil {
 			session = &contract.RoomConfiguration{RoomID: room.ID, Configuration: *room.Configuration}
+			if room.IsDirect && room.Configuration.ScionRepository != "" {
+				input = append(input, agentengine.InputPart{
+					Kind: agentengine.InputPartText,
+					Text: "Current CSGScion repository for this conversation: " + room.Configuration.ScionRepository +
+						". For repository operations, use this explicit repository URL. The session working directory is independent of this selection.",
+				})
+			}
 		}
 	}
 	var memorySource *contract.MemorySource

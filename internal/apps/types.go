@@ -126,6 +126,8 @@ type Installation struct {
 	Skills          []skill.ManagedSkill `json:"skills,omitempty"`
 	Operation       *CLIOperation        `json:"operation,omitempty"`
 	CheckedAt       time.Time            `json:"checked_at,omitempty"`
+	// ScionAccountAuthorizedAt is set only on the global Scion account view.
+	ScionAccountAuthorizedAt *time.Time `json:"scion_account_authorized_at,omitempty"`
 	// FeishuAppID is displayable identity metadata; secrets remain write-only.
 	FeishuAppID         string           `json:"feishu_app_id,omitempty"`
 	ResourceID          string           `json:"resource_id,omitempty"`
