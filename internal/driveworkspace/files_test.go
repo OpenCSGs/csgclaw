@@ -1,8 +1,10 @@
 package driveworkspace
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -50,6 +52,27 @@ func TestCloudFilesAgainstS3(t *testing.T) {
 	}
 	if err = f.Upload(ctx, "Project/docs/a.txt", source); err != nil {
 		t.Fatal(err)
+	}
+	var downloaded bytes.Buffer
+	if err = f.DownloadFile(ctx, "Project/docs/a.txt", &downloaded); err != nil || downloaded.String() != "sample" {
+		t.Fatalf("remote download: %q, %v", downloaded.Bytes(), err)
+	}
+	if err = f.DownloadFile(ctx, "Project/docs/missing", io.Discard); !errors.Is(err, ErrFileMissing) {
+		t.Fatalf("missing remote download: %v", err)
+	}
+	for _, tc := range []struct {
+		selected DownloadEntry
+		want     error
+	}{
+		{DownloadEntry{Name: "docs", IsDir: true}, nil},
+		{DownloadEntry{Name: "docs", IsDir: false}, ErrDownloadTypeChanged},
+		{DownloadEntry{Name: "docs/a.txt", IsDir: false}, ErrFilePath},
+		{DownloadEntry{Name: "gone", IsDir: true}, ErrFileMissing},
+	} {
+		_, _, err := WriteDownload(ctx, f, "Project", []DownloadEntry{tc.selected}, io.Discard)
+		if !errors.Is(err, tc.want) {
+			t.Errorf("remote selection %+v: got %v, want %v", tc.selected, err, tc.want)
+		}
 	}
 	if err = f.Upload(ctx, "Project/docs/a.txt", source); !errors.Is(err, ErrFileExists) {
 		t.Fatal("duplicate upload", err)

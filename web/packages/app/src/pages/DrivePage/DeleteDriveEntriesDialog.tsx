@@ -13,7 +13,7 @@ export default function DeleteDriveEntriesDialog({
   onClose,
 }: {
   driveID: string;
-  entries: DriveFile[];
+  entries: Pick<DriveFile, "name" | "path" | "is_dir">[];
   t: TranslateFn;
   onDeleted: (names: string[]) => void;
   onClose: () => void;

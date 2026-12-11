@@ -20,6 +20,7 @@ type driveFileRequest struct {
 }
 
 type driveFileOperations interface {
+	driveworkspace.DownloadSource
 	List(context.Context, string) ([]driveworkspace.FileEntry, error)
 	ChildFolderCounts(context.Context, string) (map[string]int, error)
 	Mkdir(context.Context, string) error
@@ -48,17 +49,25 @@ func (h *Handler) openDriveFiles(ctx context.Context, session *driveworkspace.Se
 }
 
 func driveFileError(w http.ResponseWriter, err error) {
+	var entry *driveworkspace.EntryError
+	if errors.As(err, &entry) {
+		err = entry.Err
+	}
 	status := http.StatusBadGateway
 	switch {
-	case errors.Is(err, driveworkspace.ErrFilePath):
+	case errors.Is(err, driveworkspace.ErrFilePath), errors.Is(err, driveworkspace.ErrDownloadUnsupported):
 		status = http.StatusBadRequest
 	case errors.Is(err, driveworkspace.ErrFileMissing):
 		status = http.StatusNotFound
-	case errors.Is(err, driveworkspace.ErrFileExists):
+	case errors.Is(err, driveworkspace.ErrFileExists), errors.Is(err, driveworkspace.ErrDownloadTypeChanged):
 		status = http.StatusConflict
 	case errors.Is(err, driveworkspace.ErrFileTransfer):
 	default:
 		writeAgentOperationError(w, err, status)
+		return
+	}
+	if entry != nil {
+		writeJSON(w, status, map[string]any{"error": map[string]string{"code": err.Error(), "message": entry.Error(), "file_path": entry.Path}})
 		return
 	}
 	writeCodedAPIError(w, status, err.Error(), err.Error())

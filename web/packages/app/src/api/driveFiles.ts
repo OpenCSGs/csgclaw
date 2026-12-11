@@ -1,9 +1,10 @@
-import { post, request } from "./client";
+import { apiErrorFromText, post, readResponseText, request, resolveRequestPath } from "./client";
 
 import type { DriveScanStatus } from "./driveWorkspace";
 
 export type DriveEntryRef = { path: string; is_dir: boolean };
 export type DriveFile = DriveEntryRef & { name: string; size_bytes?: number; modified_at: string; mime_type: string };
+export type DriveSelectionEntry = Pick<DriveFile, "name" | "is_dir">;
 const base = "api/v1/local/drive/files/";
 
 type DriveSearchResults = {
@@ -32,8 +33,8 @@ export async function getDriveChildFolderCounts(driveID: string, path: string, s
   );
   return folder_counts;
 }
-export function createDriveDirectory(driveID: string, path: string) {
-  return post<void>(base + "mkdir", { drive_id: driveID, path });
+export function createDriveDirectory(driveID: string, path: string, requireMount = false) {
+  return post<void>(base + "mkdir", { drive_id: driveID, path, require_mount: requireMount });
 }
 export function deleteDriveEntry(driveID: string, path: string, isDir: boolean) {
   return post<void>(base + "delete", { drive_id: driveID, path, is_dir: isDir });
@@ -48,4 +49,24 @@ export function uploadDriveFile(driveID: string, path: string, file: File, signa
 }
 export function openDriveEntry(driveID: string, path: string) {
   return post<void>(base + "open", { drive_id: driveID, path });
+}
+
+export async function downloadDriveEntries(
+  driveID: string,
+  path: string,
+  entries: DriveSelectionEntry[],
+  signal: AbortSignal,
+) {
+  const response = await fetch(resolveRequestPath(base + "download"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ drive_id: driveID, path, entries }),
+    signal,
+  });
+  if (!response.ok) {
+    throw apiErrorFromText(response.status, (await readResponseText(response)) || response.statusText);
+  }
+  const filename = response.headers.get("Content-Disposition")?.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
+  if (!filename) throw { code: "drive_file_transfer_failed" };
+  return { filename: decodeURIComponent(filename), blob: await response.blob() };
 }

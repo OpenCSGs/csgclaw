@@ -58,7 +58,12 @@ func ValidFilePath(rel string) bool {
 }
 
 func (f *Files) run(ctx context.Context, dst io.Writer, args ...string) error {
+	return f.runWithInput(ctx, nil, dst, args...)
+}
+
+func (f *Files) runWithInput(ctx context.Context, src io.Reader, dst io.Writer, args ...string) error {
 	cmd := exec.CommandContext(ctx, f.binary, args...)
+	cmd.Stdin = src
 	stop, err := f.account.configureRclone(cmd)
 	if err != nil {
 		return err
@@ -100,7 +105,7 @@ func (f *Files) list(ctx context.Context, rel string, recursive bool, flags ...s
 	}
 	for _, entry := range entries {
 		if !ValidFilePath(entry.Path) || path.Base(entry.Path) != entry.Name || (!recursive && entry.Path != entry.Name) {
-			return nil, ErrFilePath
+			return nil, &EntryError{Path: path.Join(rel, entry.Path), Err: ErrFilePath}
 		}
 	}
 	return entries, nil
@@ -218,4 +223,40 @@ func (f *Files) Upload(ctx context.Context, rel, localFile string) error {
 	return f.create(ctx, rel, func() error {
 		return f.run(ctx, nil, "copyto", "--immutable", "--no-traverse", localFile, f.account.remote(rel))
 	})
+}
+
+func (f *Files) downloadChildren(ctx context.Context, rel string) ([]FileEntry, error) {
+	children, err := f.List(ctx, rel)
+	if err != nil {
+		return nil, err
+	}
+	// lsjson can return an empty listing for a missing prefix or list a single input file.
+	entry, err := f.stat(ctx, rel)
+	if err != nil {
+		return nil, err
+	}
+	if !entry.IsDir {
+		return nil, ErrDownloadTypeChanged
+	}
+	return children, nil
+}
+
+func (f *Files) DownloadFile(ctx context.Context, rel string, dst io.Writer) error {
+	if !ValidFilePath(rel) {
+		return ErrFilePath
+	}
+	// Request one literal object even if the selected file has become a directory.
+	err := f.runWithInput(ctx, strings.NewReader(rel+"\n"), dst, "cat", "--files-from-raw", "-", "--no-traverse", "--error-on-no-transfer", "--retries", "1", f.account.remote(""))
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 9 {
+		err = ErrFileMissing
+	} else {
+		err = remoteError(err)
+	}
+	if errors.Is(err, ErrFileMissing) {
+		if entry, statErr := f.stat(ctx, rel); statErr == nil && entry.IsDir {
+			return ErrDownloadTypeChanged
+		}
+	}
+	return err
 }
