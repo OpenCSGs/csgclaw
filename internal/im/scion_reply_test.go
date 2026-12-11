@@ -238,12 +238,15 @@ func TestScionOlderWorkspaceGuideUsesCurrentRouting(t *testing.T) {
 	s := NewService()
 	room := Room{ID: "existing", Type: apitypes.RoomTypeScion, ScionRepository: "acme/demo", Locale: "zh", CollaborationGuide: repositoryGuideZH}
 	s.rooms[room.ID] = &room
-	current, _ := s.Room(room.ID)
-	if current.CollaborationGuide != defaultCollaborationGuide(room) || room.CollaborationGuide != repositoryGuideZH {
-		t.Fatal("legacy default guide was stale or persisted differently")
+	for _, older := range []string{repositoryGuideZH, oldScionIssueGuideZH} {
+		room.CollaborationGuide = older
+		current, _ := s.Room(room.ID)
+		if current.CollaborationGuide != defaultCollaborationGuide(room) || room.CollaborationGuide != older {
+			t.Fatal("legacy default guide was stale or persisted differently")
+		}
 	}
 	room.CollaborationGuide = "Use verified observations."
-	current, _ = s.Room(room.ID)
+	current, _ := s.Room(room.ID)
 	if current.CollaborationGuide != room.CollaborationGuide {
 		t.Fatal("custom guide changed")
 	}

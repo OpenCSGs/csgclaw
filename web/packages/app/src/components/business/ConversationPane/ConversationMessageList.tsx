@@ -270,7 +270,8 @@ const MessageListContent = memo(function MessageListContent({
           const compaction = messageCompaction(message);
           if (compaction) return <ContextCompactionCard key={message.id} operation={compaction} t={t} />;
           if (isEventMessage(message)) {
-            const issue = message.event?.key === "scion_issue_mentioned" ? message.event.title : "";
+            const issueChange = message.event?.key === "scion_issue_changed";
+            const issue = issueChange || message.event?.key === "scion_issue_mentioned" ? message.event?.title : "";
             const issueURL =
               issue && /^#[1-9]\d*$/.test(issue) && conversation.scion_repository
                 ? scionURL(conversation.scion_repository) + "/issues/" + issue.slice(1)
@@ -280,6 +281,11 @@ const MessageListContent = memo(function MessageListContent({
                 {showDivider ? <MessageTimeDivider parts={timestampParts} /> : null}
                 <div className="message-event-row">
                   <div className={conversationMessageListStyles["message-event-text"]}>
+                    {issueChange && (
+                      <time dateTime={timestampParts.dateTime} title={timestampParts.tooltip}>
+                        {timestampParts.shortLabel} ·{" "}
+                      </time>
+                    )}
                     {formatEventMessage(message, usersById, locale)}
                     {issueURL && (
                       <>

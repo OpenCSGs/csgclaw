@@ -145,6 +145,11 @@ type scionComment struct {
 	ReplyTo      int64  `json:"reply_to_comment_id,omitempty"`
 }
 
+type scionChildSummary struct {
+	Total int `json:"total"`
+	Done  int `json:"done,omitempty"`
+}
+
 type scionIssue struct {
 	Repository        string                 `json:"repo,omitempty"`
 	Permissions       *scionIssuePermissions `json:"permissions,omitempty"`
@@ -164,6 +169,7 @@ type scionIssue struct {
 	Body              string                 `json:"body,omitempty"`
 	Comments          []scionComment         `json:"comment_list,omitempty"`
 	WorkspaceReview   int                    `json:"workspace_review,omitempty"`
+	WorkspaceOwner    string                 `json:"workspace_owner,omitempty"`
 	WorkspaceCommit   string                 `json:"workspace_commit,omitempty"`
 	Kind              string                 `json:"kind,omitempty"`
 	Priority          string                 `json:"priority,omitempty"`
@@ -179,11 +185,8 @@ type scionIssue struct {
 	DeferredUntil     int64                  `json:"defer_until_ms,omitempty"`
 	BlockedTriage     bool                   `json:"blocked_triage,omitempty"`
 	Timeline          []scionIssueEvent      `json:"timeline,omitempty"`
-	ChildSummary      *struct {
-		Total int `json:"total"`
-		Done  int `json:"done,omitempty"`
-	} `json:"child_summary,omitempty"`
-	Submission *struct {
+	ChildSummary      *scionChildSummary     `json:"child_summary,omitempty"`
+	Submission        *struct {
 		Review int    `json:"review"`
 		Phase  string `json:"phase"`
 	} `json:"submission,omitempty"`
@@ -443,6 +446,21 @@ func (h *Handler) handleScionBoard(w http.ResponseWriter, r *http.Request) {
 			linkedByDiscussion[number] = true
 		}
 	}
+	workByNumber := make(map[int]apitypes.ScionWorkItem, len(room.ScionWork))
+	for _, item := range room.ScionWork {
+		workByNumber[item.Number] = item
+	}
+	decorate := func(issue *scionIssue) {
+		item, tracked := workByNumber[issue.Number]
+		issue.Linked = tracked || linkedByDiscussion[issue.Number]
+		issue.WorkspaceCommit, issue.WorkspaceReview = item.Commit, item.Review
+		if item.OwnerID != "" {
+			issue.WorkspaceOwner = h.flowOwnerName(item.OwnerID)
+		} else if stage := room.Flow.Stage(item.Stage); stage != nil {
+			issue.WorkspaceOwner = h.flowOwnerName(stage.Owner)
+		}
+		issue.addActorNames(names)
+	}
 	if raw := r.URL.Query().Get("issue"); raw != "" {
 		n, err := strconv.Atoi(raw)
 		if err != nil || n <= 0 {
@@ -454,16 +472,7 @@ func (h *Handler) handleScionBoard(w http.ResponseWriter, r *http.Request) {
 			roomTaskError(w, err)
 			return
 		}
-		issue.Linked = linkedByDiscussion[n]
-		for _, item := range room.ScionWork {
-			if item.Number == n {
-				issue.WorkspaceCommit = item.Commit
-				issue.WorkspaceReview = item.Review
-				issue.Linked = true
-				break
-			}
-		}
-		issue.addActorNames(names)
+		decorate(&issue)
 		issue.Permissions = h.scionPermissionsForIssue(r.Context(), room, issue)
 		writeJSON(w, 200, struct {
 			scionIssue
@@ -479,16 +488,8 @@ func (h *Handler) handleScionBoard(w http.ResponseWriter, r *http.Request) {
 		roomTaskError(w, err)
 		return
 	}
-	commits := map[int]string{}
-	for _, item := range room.ScionWork {
-		commits[item.Number] = item.Commit
-	}
 	for i := range graph.Nodes {
-		number := graph.Nodes[i].Number
-		graph.Nodes[i].WorkspaceCommit = commits[number]
-		_, tracked := commits[number]
-		graph.Nodes[i].Linked = tracked || linkedByDiscussion[number]
-		graph.Nodes[i].addActorNames(names)
+		decorate(&graph.Nodes[i])
 	}
 	if r.URL.Query().Get("scope") == "repository" {
 		writeJSON(w, 200, graph)
@@ -518,9 +519,8 @@ func (h *Handler) handleScionBoard(w http.ResponseWriter, r *http.Request) {
 			roomTaskError(w, err)
 			return
 		}
-		issue.WorkspaceCommit = commits[n]
+		decorate(&issue)
 		issue.Linked = true
-		issue.addActorNames(names)
 		nodes = append(nodes, issue)
 	}
 	writeJSON(w, 200, nodes)

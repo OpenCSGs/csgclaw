@@ -532,3 +532,64 @@ it("lets a user quote a comment and explicitly mention a room Agent in the reply
   await waitFor(() => expect(postScionIssueComment).toHaveBeenLastCalledWith("r", 7, "@QA Please review", ["qa"], 7));
   expect(await dialog.findByText("@QA Please review")).toBeVisible();
 });
+
+it("shows the assigned Agent and live status on linked issue cards and retains dependencies while searching", async () => {
+  const user = userEvent.setup();
+  const input: ScionIssue[] = [
+    {
+      number: 11,
+      layer: 0,
+      critical: false,
+      title: "Collect sources",
+      kind: "task",
+      state: "closed",
+      board_lane: "completed",
+      workspace_owner: "Researcher",
+    },
+    {
+      number: 12,
+      layer: 1,
+      critical: false,
+      title: "Verify sources",
+      state: "open",
+      board_lane: "in_progress",
+      kind: "bug",
+      claim: { agent_name: "Verifier", last_progress: "Checking" },
+      relations: [{ kind: "blocked_by", number: 11, state: "closed" }],
+    },
+    {
+      number: 13,
+      layer: 0,
+      critical: false,
+      title: "Separate request",
+      state: "open",
+      board_lane: "ready",
+      parent_number: 11,
+    },
+  ];
+  vi.mocked(scionBoard).mockResolvedValueOnce(input);
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ScionTasks
+        room={{ ...room, type: "scion" }}
+        tasks={[]}
+        t={t}
+        onRefresh={() => {}}
+        refreshing={false}
+        loading={false}
+        error=""
+      />
+    </QueryClientProvider>,
+  );
+  await user.click(await screen.findByText(t("scionDependencyView")));
+  const graph = screen.getByRole("group", { name: t("scionDependencyView") });
+  expect(within(graph).getByRole("button", { name: /Collect sources, Researcher/ })).toBeVisible();
+  const current = within(graph).getByRole("button", { name: /Verify sources, Verifier/ });
+  expect(current).toHaveTextContent(t("scionActive"));
+  expect(graph.querySelectorAll("path[marker-end]")).toHaveLength(1);
+  await user.type(screen.getByRole("textbox", { name: t("scionIssueSearch") }), "#12");
+  expect(within(graph).getAllByRole("button")).toHaveLength(2);
+  expect(graph.querySelectorAll("path[marker-end]")).toHaveLength(1);
+  await user.click(current);
+  expect(await screen.findByRole("dialog")).toBeVisible();
+});

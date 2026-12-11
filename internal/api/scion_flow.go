@@ -48,53 +48,54 @@ func (h *Handler) handleRoomFlowApprove(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
+	defer h.scionRooms.lock(room.ID)()
+	room, ok = h.im.Room(room.ID)
 	user := h.im.CurrentUserID()
-	if !slices.Contains(room.Members, user) {
-		http.Error(w, "room membership required", http.StatusForbidden)
+	if !ok || room.Archived || !slices.Contains(room.Members, user) {
+		http.Error(w, "active room membership required", http.StatusForbidden)
 		return
 	}
 	channel, ok := h.requireLocalChannel(w)
 	if !ok {
 		return
 	}
-	defer h.scionRooms.lock(room.ID)()
 	stageID := pathValue(r, "stage_id")
-	fresh, err := h.im.ApproveFlowStage(room.ID, stageID)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusConflict)
+	stage := room.Flow.Stage(stageID)
+	if stage == nil || !stage.HumanReview || stage.Commit == "" {
+		http.Error(w, "no delivered stage awaiting approval", http.StatusConflict)
+		return
+	}
+	if err := h.closeFlowDelivery(r.Context(), room, *stage); err != nil {
+		roomTaskError(w, err)
+		return
+	}
+	if _, err := h.im.ApproveFlowStage(room.ID, stageID); err != nil {
+		roomTaskError(w, err)
 		return
 	}
 	updated, _ := h.im.Room(room.ID)
-	h.closeApprovedFlowIssue(r.Context(), updated, stageID)
-	if fresh {
-		// A room message wakes the newly-ready downstream owners.
-		message, created, err := channel.SendMessageOnce(apitypes.CreateMessageRequest{
-			RoomID:          room.ID,
-			SenderID:        user,
-			ClientMessageID: "flow-approve-" + stageID,
-			Content:         h.flowApprovalNotice(updated, stageID),
-			Locale:          room.Locale,
-		})
-		if err == nil && created {
-			h.publishMessageCreated(room.ID, message.SenderID, message)
-		}
+	// Retrying after a lost response or a failed local send reuses this notice.
+	message, created, err := channel.SendMessageOnce(apitypes.CreateMessageRequest{
+		RoomID: room.ID, SenderID: user, ClientMessageID: "flow-approve-" + stageID,
+		Content: h.flowApprovalNotice(updated, stageID), Locale: room.Locale,
+	})
+	if err != nil {
+		roomTaskError(w, err)
+		return
+	}
+	if created {
+		h.publishMessageCreated(room.ID, message.SenderID, message)
 	}
 	writeJSON(w, http.StatusOK, h.flowView(updated))
 }
 
-func (h *Handler) closeApprovedFlowIssue(ctx context.Context, room apitypes.Room, stageID string) {
-	for _, w := range room.ScionWork {
-		if w.Stage != stageID || w.Number <= 0 || w.Commit == "" {
-			continue
-		}
-		c, err := h.connectScion(ctx, room)
-		if err != nil {
-			return
-		}
-		_ = finishScionIssue(ctx, c, taskcore.Task{ScionIssue: w.Number, ScionCommit: w.Commit})
-		_ = c.Close()
-		return
+func (h *Handler) closeFlowDelivery(ctx context.Context, room apitypes.Room, stage apitypes.FlowStage) error {
+	c, err := h.connectScion(ctx, room)
+	if err != nil {
+		return err
 	}
+	defer c.Close()
+	return h.finishScionRoomIssue(ctx, c, room, h.im.CurrentUserID(), taskcore.Task{ScionIssue: stage.Issue, ScionCommit: stage.Commit})
 }
 
 func (h *Handler) flowMentionTag(ownerID string) string {

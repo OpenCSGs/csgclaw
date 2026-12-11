@@ -12,6 +12,7 @@ export type ScionComment = {
 };
 
 export type ScionIssue = {
+  repo?: string;
   title: string;
   acceptance?: string;
   checkpoint_step?: number;
@@ -28,6 +29,7 @@ export type ScionIssue = {
   linked_to_room?: boolean;
   body?: string;
   workspace_attachments?: MessageAttachment[];
+  workspace_owner?: string;
   workspace_commit?: string;
   workspace_review?: number;
   comment_list?: ScionComment[];

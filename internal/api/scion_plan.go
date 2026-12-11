@@ -193,24 +193,29 @@ func (h *Handler) advanceScion(ctx context.Context, c scionClient, room apitypes
 }
 
 func finishScionIssue(ctx context.Context, c scionClient, t taskcore.Task) error {
+	_, err := completeScionIssue(ctx, c, t)
+	return err
+}
+
+func completeScionIssue(ctx context.Context, c scionClient, t taskcore.Task) (scionIssue, error) {
 	issue, err := scionGet(ctx, c, t.ScionIssue)
 	if err != nil {
-		return err
+		return scionIssue{}, err
 	}
 	if issue.State == "closed" && issue.Reason == "completed" {
-		return nil
+		return scionIssue{}, nil
 	}
 	if issue.State != "open" || issue.Claim != nil || t.ScionCommit == "" {
-		return fmt.Errorf("check Scion issue #%d before closing", t.ScionIssue)
+		return scionIssue{}, fmt.Errorf("check Scion issue #%d before closing", t.ScionIssue)
 	}
 	var closed scionIssue
 	if err = c.Call(ctx, "issue_update", map[string]any{"number": t.ScionIssue, "state": "closed", "close_reason": "completed"}, &closed); err != nil {
-		return err
+		return scionIssue{}, err
 	}
-	if closed.Number != t.ScionIssue || closed.State != "closed" {
-		return errors.New("Scion closure not confirmed")
+	if closed.Number != t.ScionIssue || closed.State != "closed" || closed.Reason != "completed" {
+		return scionIssue{}, errors.New("Scion closure not confirmed")
 	}
-	return nil
+	return closed, nil
 }
 
 func (h *Handler) startScionTask(ctx context.Context, c scionClient, room apitypes.Room, t taskcore.Task, assignee string) error {

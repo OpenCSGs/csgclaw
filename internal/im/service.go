@@ -3021,7 +3021,9 @@ func (s *Service) CreateRoom(req CreateRoomRequest) (Room, error) {
 	if room.IsScion() && room.Flow == nil {
 		room.CoordinatorID = s.defaultScionCoordinatorLocked(room, req.CoordinatorID)
 	}
-	if (room.IsOnDemand() || room.UsesUnreadNotifications()) && strings.TrimSpace(room.CollaborationGuide) == "" {
+	if room.IsScion() {
+		room.CollaborationGuide = newScionCollaborationGuide(room)
+	} else if (room.IsOnDemand() || room.UsesUnreadNotifications()) && strings.TrimSpace(room.CollaborationGuide) == "" {
 		room.CollaborationGuide = defaultCollaborationGuide(room)
 	}
 	if room.ScionRepository != "" || room.IsOnDemand() || room.UsesUnreadNotifications() {

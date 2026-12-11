@@ -23,7 +23,9 @@ type testScion struct {
 	branches        map[string]string
 	review          scionDeliveryReview
 	landDenied      bool
+	failClose       bool
 	reviews         int
+	createdByKey    map[string]int
 	issues          map[int]scionIssue
 	deps            map[int][]int
 	files           map[string]string
@@ -79,14 +81,37 @@ func (s *testScion) Call(_ context.Context, name string, args map[string]any, de
 	case "list_dir":
 		reply = map[string]any{"entries": []map[string]string{{"name": "a.md", "kind": "file"}}}
 	case "issue_create":
+		key := args["idempotency_key"].(string)
+		if existing, found := s.createdByKey[key]; found {
+			reply = s.issues[existing]
+			break
+		}
+		if s.createdByKey == nil {
+			s.createdByKey = make(map[string]int)
+		}
 		n = len(s.issues) + 1
+		s.createdByKey[key] = n
 		s.deps[n] = args["blocked_by"].([]int)
-		s.issues[n] = scionIssue{Number: n, State: "open", Lane: "ready"}
+		kind, _ := args["kind"].(string)
+		parent, _ := args["parent"].(int)
+		title, _ := args["title"].(string)
+		s.issues[n] = scionIssue{Number: n, State: "open", Lane: "ready", Kind: kind, Parent: parent, Title: title}
 		reply = s.issues[n]
 	case "issue_graph":
 		reply = map[string]any{"nodes": []scionIssue{s.issues[1]}, "truncated": false}
 	case "issue_get":
 		issue := s.issues[n]
+		if issue.Kind == "epic" {
+			issue.ChildSummary = &scionChildSummary{}
+			for _, child := range s.issues {
+				if child.Parent == n {
+					issue.ChildSummary.Total++
+					if child.State == "closed" && child.Reason == "completed" {
+						issue.ChildSummary.Done++
+					}
+				}
+			}
+		}
 		for _, dep := range s.deps[n] {
 			if s.issues[dep].State != "closed" {
 				issue.Lane = "blocked"
@@ -131,6 +156,9 @@ func (s *testScion) Call(_ context.Context, name string, args map[string]any, de
 			return errors.New("issue not found")
 		}
 		if state, ok := args["state"].(string); ok {
+			if state == "closed" && s.failClose {
+				return errors.New("closure unavailable")
+			}
 			i.State = state
 			i.Reason, _ = args["close_reason"].(string)
 			i.ClosedBy, i.ClosedAt = "", 0

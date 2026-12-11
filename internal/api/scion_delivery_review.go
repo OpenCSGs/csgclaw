@@ -103,7 +103,7 @@ func (h *Handler) reportScionDelivery(ctx context.Context, room apitypes.Room, a
 			break
 		}
 	}
-	if item.Number == 0 {
+	if item.Number == 0 || item.Kind == "epic" {
 		return nil, errors.New("provide an issue from this room's task")
 	}
 	if in.Outcome == "" || in.Outcome == "merged" {
@@ -113,7 +113,7 @@ func (h *Handler) reportScionDelivery(ctx context.Context, room apitypes.Room, a
 		}
 		defer c.Close()
 		for _, w := range room.ScionWork {
-			if w.Number != item.Number && (item.ThreadRootID == "" || w.ThreadRootID != item.ThreadRootID) {
+			if w.Kind == "epic" || (w.Number != item.Number && (item.ThreadRootID == "" || w.ThreadRootID != item.ThreadRootID)) {
 				continue
 			}
 			if w.Commit == "" || w.Review == 0 {

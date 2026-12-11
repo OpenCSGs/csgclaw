@@ -3,6 +3,7 @@ import { scionRefs, type ScionIssue, type ScionTestStatus } from "@/api/scionRoo
 import { SelectContent, SelectItem, SelectRoot, SelectTrigger, SelectValue } from "@/components/ui";
 import type { TranslateFn } from "@/models/conversations";
 import { scionActorName, scionCloseReasonLabel, scionURL } from "@/models/scion";
+import { issueKindLabel } from "@/models/scionIssues";
 import styles from "./ScionPlan.module.css";
 
 const testStatusLabels = {
@@ -108,7 +109,8 @@ export function IssueProperties({
   const shownStatus = issue.test_status || reportedStatus;
   const step = issue.step ?? issue.checkpoint_step;
   const attributes = [
-    [t("scionIssueAssignee"), assignees],
+    [t("scionIssueKind"), issue.kind && issueKindLabel(issue.kind, t)],
+    [t("scionIssueAssignee"), assignees || issue.workspace_owner],
     [t("scionIssueClaimedBy"), claimed],
     [t("scionIssuePriority"), issue.priority],
     [t("scionIssueDifficulty"), issue.difficulty],

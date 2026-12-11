@@ -13,7 +13,8 @@ import (
 )
 
 func TestScionFlowEnforcesOrderOwnerAndHumanReview(t *testing.T) {
-	svc, err := im.NewServiceFromPath(filepath.Join(t.TempDir(), "state.json"))
+	path := filepath.Join(t.TempDir(), "state.json")
+	svc, err := im.NewServiceFromPath(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,16 +43,16 @@ func TestScionFlowEnforcesOrderOwnerAndHumanReview(t *testing.T) {
 	h.scionRooms.connect = func(context.Context, apitypes.Room) (scionClient, error) { return remote, nil }
 	ctx := context.Background()
 	create := func(actor, stage, path string) error {
-		_, err := h.scionConversation(ctx, room.ID, actor, scionWorkInput{Operation: "create", Title: stage, Path: path, FlowStage: stage}, false)
+		_, err := h.scionConversation(ctx, room.ID, actor, scionWorkInput{Operation: "create", Title: "Revise draft", Path: path, FlowStage: stage}, false)
 		return err
 	}
 	if _, err := h.scionConversation(ctx, room.ID, "dev", scionWorkInput{Operation: "create", Title: "Loose", Path: "x.md"}, false); err == nil {
 		t.Fatal("work outside the flow was accepted")
 	}
-	if create("qa", "draft", "draft.md") == nil || create("dev", "check", "check.md") == nil {
+	if create("qa", "draft", "draft.md") == nil || create("dev", "check", "draft.md") == nil {
 		t.Fatal("a member started another member's stage")
 	}
-	if create("qa", "check", "check.md") == nil {
+	if create("qa", "check", "draft.md") == nil {
 		t.Fatal("a downstream stage started before its input")
 	}
 	if err := create("dev", "draft", "draft.md"); err != nil {
@@ -74,7 +75,7 @@ func TestScionFlowEnforcesOrderOwnerAndHumanReview(t *testing.T) {
 	if _, err := h.scionConversation(ctx, room.ID, "dev", scionWorkInput{Operation: "close", Number: 1}, false); err == nil {
 		t.Fatal("an agent closed a stage on its own")
 	}
-	if create("qa", "check", "check.md") == nil {
+	if create("qa", "check", "draft.md") == nil {
 		t.Fatal("a stage waiting for human review released its successor")
 	}
 	current, _ := svc.Room(room.ID)
@@ -82,6 +83,14 @@ func TestScionFlowEnforcesOrderOwnerAndHumanReview(t *testing.T) {
 		t.Fatalf("delivery should wait for review, got %s", got)
 	}
 
+	remote.failClose = true
+	failed := httptest.NewRecorder()
+	h.Routes().ServeHTTP(failed, httptest.NewRequest("POST", "/api/v1/rooms/"+room.ID+"/flow/stages/draft/approve", nil))
+	current, _ = svc.Room(room.ID)
+	if failed.Code == 200 || current.Flow.Stages[0].Approved || current.Flow.Stages[1].Status != apitypes.FlowStatusWaiting {
+		t.Fatalf("failed remote closure released the stage: HTTP %d, %+v", failed.Code, current.Flow)
+	}
+	remote.failClose = false
 	for i := 0; i < 2; i++ {
 		w := httptest.NewRecorder()
 		h.Routes().ServeHTTP(w, httptest.NewRequest("POST", "/api/v1/rooms/"+room.ID+"/flow/stages/draft/approve", nil))
@@ -110,22 +119,42 @@ func TestScionFlowEnforcesOrderOwnerAndHumanReview(t *testing.T) {
 	if remote.closed != 1 {
 		t.Fatalf("approved stage issue should close immediately, closed=%d", remote.closed)
 	}
-	if err := create("qa", "check", "check.md"); err != nil {
+	if err := create("qa", "check", "draft.md"); err != nil {
 		t.Fatal(err)
 	}
 	if remote.closed != 1 || len(remote.deps[2]) != 1 || remote.deps[2][0] != 1 {
 		t.Fatalf("accepted input was not closed and linked: closed=%d deps=%v", remote.closed, remote.deps)
 	}
-	for _, op := range []string{"claim", "deliver"} {
-		if _, err := h.scionConversation(ctx, room.ID, "qa", scionWorkInput{Operation: op, Number: 2, Content: "Verified"}, false); err != nil {
-			t.Fatalf("final stage %s: %v", op, err)
+	if _, err := h.scionConversation(ctx, room.ID, "qa", scionWorkInput{Operation: "claim", Number: 2}, false); err != nil {
+		t.Fatal(err)
+	}
+	deliver := scionWorkInput{Operation: "deliver", Number: 2, Content: "Verified"}
+	remote.failClose = true
+	if _, err := h.scionConversation(ctx, room.ID, "qa", deliver, false); err == nil {
+		t.Fatal("automatic stage reported success despite failed remote closure")
+	}
+	// Reload the persisted checkpoint as a new handler without the old lease.
+	restored, err := im.NewServiceFromPath(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restarted := &Handler{im: restored, participantBridge: im.NewParticipantBridge("")}
+	restarted.scionRooms.connect = h.scionRooms.connect
+	current, _ = restored.Room(room.ID)
+	if current.Flow.Stages[1].Status != apitypes.FlowStatusActive || apitypes.FlowAccepted(current.Flow.Stages[1], current.ScionWork) {
+		t.Fatal("unclosed automatic delivery was marked done after restart")
+	}
+	remote.failClose = false
+	for range 2 {
+		if _, err := restarted.scionConversation(ctx, room.ID, "qa", deliver, false); err != nil {
+			t.Fatal(err)
 		}
 	}
-	if remote.closed != 2 {
-		t.Fatalf("final stage without human review should auto-close on deliver, closed=%d", remote.closed)
+	if remote.closed != 2 || remote.commits != 2 {
+		t.Fatalf("retry duplicated publication or closure: %d commits, %d closures", remote.commits, remote.closed)
 	}
 	r := httptest.NewRecorder()
-	h.Routes().ServeHTTP(r, httptest.NewRequest("GET", "/api/v1/rooms/"+room.ID+"/flow", nil))
+	restarted.Routes().ServeHTTP(r, httptest.NewRequest("GET", "/api/v1/rooms/"+room.ID+"/flow", nil))
 	if r.Code != 200 || !strings.Contains(r.Body.String(), `"status":"done"`) {
 		t.Fatalf("flow view: %d %s", r.Code, r.Body.String())
 	}

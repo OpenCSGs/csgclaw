@@ -50,6 +50,18 @@ type CollaborationFlow struct {
 	Stages []FlowStage `json:"stages"`
 }
 
+// Stage finds a configured stage by its stable ID.
+func (flow *CollaborationFlow) Stage(id string) *FlowStage {
+	if flow != nil {
+		for i := range flow.Stages {
+			if flow.Stages[i].ID == id {
+				return &flow.Stages[i]
+			}
+		}
+	}
+	return nil
+}
+
 // CloneFlow copies a flow so persisted state never aliases presented state.
 func CloneFlow(flow *CollaborationFlow) *CollaborationFlow {
 	if flow == nil {
@@ -199,7 +211,7 @@ func flowHasCycle(stages []FlowStage, index map[string]int) bool {
 func FlowAccepted(stage FlowStage, work []ScionWorkItem) bool {
 	for _, item := range work {
 		if item.Stage == stage.ID {
-			return item.Commit != "" && (!stage.HumanReview || stage.Approved)
+			return item.Commit != "" && !item.PendingClose && (!stage.HumanReview || stage.Approved)
 		}
 	}
 	return false
@@ -234,7 +246,7 @@ func FlowView(room Room) *CollaborationFlow {
 					break
 				}
 			}
-		case item.Commit == "":
+		case item.Commit == "" || item.PendingClose:
 			stage.Status, stage.Issue, stage.Path = FlowStatusActive, item.Number, item.Path
 		case stage.HumanReview && !stage.Approved:
 			stage.Status, stage.Issue, stage.Path, stage.Commit = FlowStatusReview, item.Number, item.Path, item.Commit

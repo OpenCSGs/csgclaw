@@ -312,6 +312,10 @@ type CloudAgentReference struct {
 
 // ScionWork records which remote issues this room created. Credentials and leases never persist here.
 type ScionWorkItem struct {
+	Kind    string `json:"kind,omitempty"`
+	OwnerID string `json:"owner_id,omitempty"`
+	// PendingClose keeps an automatic stage active until Scion confirms closure.
+	PendingClose bool   `json:"pending_close,omitempty"`
 	ThreadRootID string `json:"thread_root_id,omitempty"`
 	Review       int    `json:"review,omitempty"`
 	ReviewTarget string `json:"review_target,omitempty"`

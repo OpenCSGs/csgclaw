@@ -633,6 +633,37 @@ export function formatEventMessage(
     return "";
   }
   const event = message.event;
+  if (event?.key === "scion_issue_changed") {
+    const t = createTranslator(isChineseLocale(locale) ? "zh" : "en");
+    const data = message.metadata;
+    const actor = userDisplayName(event.actor_id || message.sender_id, usersById);
+    const issue = [event.title, typeof data?.issue_title === "string" && data.issue_title].filter(Boolean).join(" ");
+    const owner = typeof data?.issue_assignee === "string" ? userDisplayName(data.issue_assignee, usersById) : "";
+    const action = String(data?.scion_action || "");
+    const actions = {
+      created: owner ? "scionEventAssigned" : "scionEventCreated",
+      claimed: "scionEventClaimed",
+      released: "scionEventReleased",
+      delivered: "scionEventDelivered",
+      closed: "scionEventClosed",
+      not_planned: "scionEventNotPlanned",
+      reopened: "scionEventReopened",
+    } as const;
+    const stages = {
+      ready: "scionReady",
+      plan: "scionPlanStage",
+      impl: "scionImplStage",
+      test: "scionTestStage",
+      review: "scionReviewStage",
+      done: "flowStatus_done",
+      blocked: "scionBlocked",
+      auto: "scionEventAuto",
+    } as const;
+    if (Object.hasOwn(actions, action)) return t(actions[action as keyof typeof actions], { actor, issue, owner });
+    if (Object.hasOwn(stages, action))
+      return t("scionEventStage", { actor, issue, stage: t(stages[action as keyof typeof stages]) });
+    return message.content || "";
+  }
   if (event?.key === "scion_issue_mentioned") {
     const chinese = isChineseLocale(locale);
     return createTranslator(chinese ? "zh" : "en")("scionIssueMentionEvent", {

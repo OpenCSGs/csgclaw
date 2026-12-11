@@ -1,13 +1,19 @@
 package api
 
 import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
 	"csgclaw/internal/apitypes"
 	"csgclaw/internal/im"
 	"csgclaw/internal/taskconfig"
 	"csgclaw/internal/team"
-	"path/filepath"
-	"slices"
-	"testing"
 )
 
 func TestCollaborationConfigurationOnlySharesDirectory(t *testing.T) {
@@ -45,6 +51,68 @@ func TestRoomTakesTeamGuideSnapshot(t *testing.T) {
 	next := apitypes.CreateRoomRequest{Type: apitypes.RoomTypeOnDemand, SourceTeamID: meta.ID}
 	if err := h.applyRoomTeamGuide(&next); err != nil || next.CollaborationGuide != "" {
 		t.Fatal("new room did not use cleared guide")
+	}
+}
+
+func TestNewScionRoomGuideIncludesRoomOperationsAndTeamSnapshot(t *testing.T) {
+	messages := im.NewService()
+	teams := team.NewService()
+	custom := "Have a second reader verify every source."
+	meta, err := teams.CreateTeam(team.CreateTeamInput{
+		Title: "Researchers", LeadAgentID: "manager", CollaborationGuide: custom,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &Handler{im: messages, teamSvc: teams}
+	h.scionRooms.connect = func(context.Context, apitypes.Room) (scionClient, error) {
+		t.Fatal("creating a fixture room should not contact Scion")
+		return nil, nil
+	}
+	create := func(locale, teamID, requestID string) apitypes.Room {
+		t.Helper()
+		data, err := json.Marshal(apitypes.CreateRoomRequest{
+			Title: "Research", Type: apitypes.RoomTypeScion, ScionRepository: "acme/demo",
+			Locale: locale, SourceTeamID: teamID, ClientRequestID: requestID,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := httptest.NewRecorder()
+		h.Routes().ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/v1/rooms", strings.NewReader(string(data))))
+		if w.Code != http.StatusCreated {
+			t.Fatalf("room creation returned %d: %s", w.Code, w.Body.String())
+		}
+		var room apitypes.Room
+		if err := json.Unmarshal(w.Body.Bytes(), &room); err != nil {
+			t.Fatal(err)
+		}
+		for _, token := range []string{"room_scion_inspect", "room_scion_work", "mention_ids"} {
+			if strings.Count(room.CollaborationGuide, token) != 1 {
+				t.Fatalf("missing or duplicate %s in %q", token, room.CollaborationGuide)
+			}
+		}
+		return room
+	}
+
+	plain := create("zh", "", "plain")
+	if !strings.Contains(plain.CollaborationGuide, "前置交付") {
+		t.Fatal("Chinese default guide missing")
+	}
+	first := create("en", meta.ID, "team")
+	if !strings.Contains(first.CollaborationGuide, "prerequisite deliveries") ||
+		!strings.HasSuffix(first.CollaborationGuide, "\n\n"+custom) {
+		t.Fatalf("English default and team guide did not compose: %q", first.CollaborationGuide)
+	}
+	changed := "Keep findings in the evidence table."
+	if _, err := teams.UpdateTeam(team.UpdateTeamInput{TeamID: meta.ID, CollaborationGuide: &changed}); err != nil {
+		t.Fatal(err)
+	}
+	if retry := create("en", meta.ID, "team"); retry.ID != first.ID || retry.CollaborationGuide != first.CollaborationGuide {
+		t.Fatal("retry replaced the original room's guide")
+	}
+	if next := create("en", meta.ID, "another"); !strings.HasSuffix(next.CollaborationGuide, "\n\n"+changed) {
+		t.Fatal("the next room did not inherit the updated team guide")
 	}
 }
 

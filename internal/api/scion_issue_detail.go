@@ -13,6 +13,7 @@ import (
 	"unicode"
 
 	"csgclaw/internal/apitypes"
+	"csgclaw/internal/im"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/encoding/protowire"
 )
@@ -180,6 +181,23 @@ func (h *Handler) handleScionIssueUpdate(w http.ResponseWriter, r *http.Request)
 		if updated.Number != number || updated.State == "" || input.State != nil && updated.State != *input.State {
 			roomTaskError(w, errors.New("Scion did not confirm the issue update"))
 			return
+		}
+		if room.IsScion() && (slices.ContainsFunc(room.ScionWork, func(w apitypes.ScionWorkItem) bool { return w.Number == number }) || slices.ContainsFunc(room.Messages, func(m apitypes.Message) bool { return im.ScionIssueNoticeNumber(m) == number })) {
+			version := strconv.FormatInt(updated.Updated, 10)
+			if issue.State != updated.State {
+				if updated.State == "closed" {
+					h.scionClosedEvent(room, h.im.CurrentUserID(), updated)
+				} else {
+					h.scionIssueEvent(room, h.im.CurrentUserID(), number, "reopened", version, updated.Title, "")
+				}
+			}
+			if input.TestStatus != nil && updated.TestStatus != issue.TestStatus {
+				action := updated.TestStatus
+				if action == "" {
+					action = "auto"
+				}
+				h.scionIssueEvent(room, h.im.CurrentUserID(), number, action, version, updated.Title, "")
+			}
 		}
 		if issue.State != updated.State {
 			// The upstream state change invalidates this room's native claim.
