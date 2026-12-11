@@ -2,9 +2,11 @@ package browser
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -106,6 +108,57 @@ func TestBrowserDefaultDestinationPolicy(t *testing.T) {
 		if _, _, err := policy.destination(context.Background(), address); !errors.Is(err, ErrEgressDenied) {
 			t.Errorf("blocked %s: %v", address, err)
 		}
+	}
+}
+
+func TestBrowserPrivateNetworkEnvParsing(t *testing.T) {
+	cases := []struct {
+		raw       string
+		wantAllow bool
+		wantWarn  bool
+	}{
+		{raw: "", wantAllow: true},
+		{raw: "   ", wantAllow: true},
+		{raw: "true", wantAllow: true},
+		{raw: "TRUE", wantAllow: true},
+		{raw: "1", wantAllow: true},
+		{raw: "t", wantAllow: true},
+		{raw: "yes", wantAllow: true},
+		{raw: "ON", wantAllow: true},
+		{raw: "false", wantAllow: false},
+		{raw: "FALSE", wantAllow: false},
+		{raw: "0", wantAllow: false},
+		{raw: "f", wantAllow: false},
+		{raw: "no", wantAllow: false},
+		{raw: "Off", wantAllow: false},
+		{raw: "flase", wantAllow: false, wantWarn: true},
+		{raw: "invalid", wantAllow: false, wantWarn: true},
+	}
+	previousLogger := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(previousLogger) })
+	for _, tc := range cases {
+		t.Run(fmt.Sprintf("%q", tc.raw), func(t *testing.T) {
+			var logs bytes.Buffer
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})))
+			t.Setenv(PrivateNetworkEnv, tc.raw)
+			service := New()
+			defer service.Close()
+			_, _, err := service.policy.destination(context.Background(), "192.168.1.1:80")
+			if tc.wantAllow && err != nil {
+				t.Fatalf("expected private address allowed for %q, got %v", tc.raw, err)
+			}
+			if !tc.wantAllow && !errors.Is(err, ErrEgressDenied) {
+				t.Fatalf("expected private address denied for %q, got %v", tc.raw, err)
+			}
+			// Link-local destinations stay blocked regardless of the setting.
+			if _, _, err := service.policy.destination(context.Background(), "169.254.169.254:80"); !errors.Is(err, ErrEgressDenied) {
+				t.Fatalf("expected link-local address blocked for %q, got %v", tc.raw, err)
+			}
+			gotWarn := strings.Contains(logs.String(), PrivateNetworkEnv)
+			if gotWarn != tc.wantWarn {
+				t.Fatalf("warning logged = %v (want %v), logs=%q", gotWarn, tc.wantWarn, logs.String())
+			}
+		})
 	}
 }
 

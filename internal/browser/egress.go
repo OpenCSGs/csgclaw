@@ -5,16 +5,39 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/netip"
 	"net/url"
+	"os"
+	"strings"
 	"sync"
 	"time"
 )
 
 const PrivateNetworkEnv = "CSGCLAW_BROWSER_ALLOW_PRIVATE_NETWORK"
+
+func allowPrivateNetworkFromEnv() bool {
+	return parsePrivateNetworkEnv(os.Getenv(PrivateNetworkEnv))
+}
+
+func parsePrivateNetworkEnv(raw string) bool {
+	value := strings.TrimSpace(raw)
+	if value == "" {
+		return true
+	}
+	switch strings.ToLower(value) {
+	case "1", "t", "true", "yes", "on":
+		return true
+	case "0", "f", "false", "no", "off":
+		return false
+	default:
+		slog.Warn("unrecognized browser private-network setting; disabling private-network browsing", "env", PrivateNetworkEnv, "value", value)
+		return false
+	}
+}
 
 var ErrEgressDenied = errors.New("browser destination is blocked by the network policy")
 
