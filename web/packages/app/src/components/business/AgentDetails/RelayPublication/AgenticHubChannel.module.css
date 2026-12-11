@@ -152,6 +152,8 @@
 
 .option input:checked {
   border-color: var(--text);
+  background: var(--text);
+  box-shadow: inset 0 0 0 3px var(--surface);
 }
 
 .option:has(:focus-visible) {
