@@ -519,6 +519,12 @@ func (r *Runtime) Provision(ctx context.Context, req agentruntime.ProvisionReque
 	if err != nil {
 		return fmt.Errorf("resolve Codex workspace for Runtime credentials: %w", err)
 	}
+	if req.PrivateCredentials && (len(req.Credentials) > 0 || len(req.PreviousCredentials) > 0) {
+		credentialWorkspace = filepath.Join(agentHome, hostStateDirName, "runtime-credentials")
+		if err := r.mkdirAll(credentialWorkspace, 0o700); err != nil {
+			return fmt.Errorf("create private Runtime credential directory: %w", err)
+		}
+	}
 	initEnvironment := buildSessionEnv(SessionSpec{
 		WorkspaceDir: credentialWorkspace,
 		HomeDir:      r.hostSessionHomeDir(codexHomeDir),

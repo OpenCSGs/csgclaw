@@ -296,6 +296,15 @@ describe("agent model helpers", () => {
     });
   });
 
+  it.each([undefined, "/my-project"])("sends only the worker's workspace override (%s)", (directory) => {
+    const draft = applyTemplateToDraft(
+      { ...agentToDraft({ name: "Reviewer" }), runtime_options: directory ? { local_workspace_dir: directory } : {} },
+      { id: "local.reviewer", runtime_kind: "codex", runtime_options: { local_workspace_dir: "/workspace" } },
+      null,
+    );
+    expect(draft.runtime_options?.local_workspace_dir).toBe(directory);
+  });
+
   it("keeps runtime fields in sync when applying a worker template", () => {
     const draft = applyTemplateToDraft(
       {

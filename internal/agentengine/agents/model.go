@@ -64,6 +64,7 @@ type Agent struct {
 
 	// SourceTemplateRef records the full template reference used to create the worker.
 	SourceTemplateRef string `json:"-"`
+	workspaceSource   templateWorkspaceSource
 
 	runtimeCredentials runtimeCredentials
 	runtimeInitShell   string
@@ -278,6 +279,7 @@ type CreateAgentSpec struct {
 	AgentProfile         AgentProfile                  `json:"agent_profile,omitempty"`
 
 	sourceTemplateRef string
+	workspaceSource   templateWorkspaceSource
 }
 
 func (s CreateAgentSpec) RuntimeConfig() agentruntime.RuntimeConfig {
@@ -487,6 +489,7 @@ type ModelConfigPatch struct {
 }
 
 type UpdateRequest struct {
+	workspaceSource           templateWorkspaceSource
 	updateToolStates          bool
 	ModelConfigPatch          *ModelConfigPatch       `json:"model_config_patch,omitempty"`
 	SkillStates               *map[string]skill.State `json:"-"`

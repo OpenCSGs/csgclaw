@@ -6479,6 +6479,22 @@ func TestCreateWorkerFromTemplateAppliesDefaultsAndOverlaysWorkspace(t *testing.
 		Image:       "worker-image:1",
 	})
 
+	// A Hub deployment can set a default on the published manifest.
+	item, err := hubSvc.Get(t.Context(), "local.frontend-worker")
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifestPath := filepath.Join(item.WorkspaceRef.Path, "agent.toml")
+	manifest, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	workspaceDir := t.TempDir()
+	manifest = fmt.Appendf(manifest, "\n[runtime_options]\nlocal_workspace_dir = %q\n", workspaceDir)
+	if err := os.WriteFile(manifestPath, manifest, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
 	svc, err := NewController(
 		testModelConfig(),
 		config.ServerConfig{},
@@ -6501,6 +6517,9 @@ func TestCreateWorkerFromTemplateAppliesDefaultsAndOverlaysWorkspace(t *testing.
 	}
 	if got.SourceTemplateRef != "local.frontend-worker" {
 		t.Fatalf("worker template source = %q", got.SourceTemplateRef)
+	}
+	if got.RuntimeOptions["local_workspace_dir"] != workspaceDir || got.workspaceSource != workspaceFromTemplate {
+		t.Fatalf("created worker workspace = %v, source %q", got.RuntimeOptions, got.workspaceSource)
 	}
 	if got.Description != "frontend worker" {
 		t.Fatalf("Description = %q, want %q", got.Description, "frontend worker")
@@ -6675,20 +6694,42 @@ func TestResolveCodexTemplateCreateSpecSeparatesBaseFromProfileInstructions(t *t
 }
 
 func TestApplyTemplateDefaultsMergesExplicitRuntimeOptions(t *testing.T) {
-	item := hub.Template{RuntimeOptions: map[string]any{"execution_mode": "read_only"}}
+	dir := t.TempDir()
+	item := hub.Template{RuntimeOptions: map[string]any{"execution_mode": "read_only", "local_workspace_dir": dir}}
 	repo := Repository{}
-	got := repo.applyTemplateDefaults(CreateAgentSpec{
+	inherited, err := repo.applyTemplateDefaults(CreateAgentSpec{}, item)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inherited.RuntimeOptions["local_workspace_dir"] != dir || inherited.workspaceSource != workspaceFromTemplate {
+		t.Fatalf("inherited workspace: %v, source %q", inherited.RuntimeOptions, inherited.workspaceSource)
+	}
+	got, err := repo.applyTemplateDefaults(CreateAgentSpec{
 		RuntimeOptions: map[string]any{"local_workspace_dir": "/tmp/project"},
 	}, item)
-	if got.RuntimeOptions["execution_mode"] != "read_only" || got.RuntimeOptions["local_workspace_dir"] != "/tmp/project" {
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.RuntimeOptions["execution_mode"] != "read_only" || got.RuntimeOptions["local_workspace_dir"] != "/tmp/project" || got.workspaceSource != workspaceFromWorker {
 		t.Fatalf("merged RuntimeOptions = %#v", got.RuntimeOptions)
 	}
 
-	overridden := repo.applyTemplateDefaults(CreateAgentSpec{
+	overridden, err := repo.applyTemplateDefaults(CreateAgentSpec{
 		RuntimeOptions: map[string]any{"execution_mode": "standard"},
 	}, item)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if overridden.RuntimeOptions["execution_mode"] != "standard" {
 		t.Fatalf("explicit execution_mode = %v, want standard", overridden.RuntimeOptions["execution_mode"])
+	}
+
+	item.RuntimeOptions["local_workspace_dir"] = "relative"
+	if _, err := repo.applyTemplateDefaults(CreateAgentSpec{}, item); err == nil {
+		t.Fatal("accepted a relative default workspace on the worker host")
+	}
+	if _, err := repo.applyTemplateDefaults(CreateAgentSpec{RuntimeOptions: map[string]any{"local_workspace_dir": dir}}, item); err != nil {
+		t.Fatalf("explicit worker workspace should take precedence: %v", err)
 	}
 }
 
@@ -9136,13 +9177,16 @@ func TestCreateHostWorkerFromInstructionsOnlyTemplate(t *testing.T) {
 
 func TestWorkerTemplateSourceSurvivesPersistence(t *testing.T) {
 	const ref = "registry/worker"
-	data, err := json.Marshal(newPersistedAgent(Agent{ID: "agent-worker", Role: RoleWorker, SourceTemplateRef: ref}))
+	data, err := json.Marshal(newPersistedAgent(Agent{ID: "agent-worker", Role: RoleWorker, SourceTemplateRef: ref, workspaceSource: workspaceFromTemplate}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	var record persistedAgent
 	if err := json.Unmarshal(data, &record); err != nil {
 		t.Fatal(err)
+	}
+	if record.toAgent().workspaceSource != workspaceFromTemplate {
+		t.Fatal("worker lost the source of its workspace after reload")
 	}
 	if got := record.toAgent().SourceTemplateRef; got != ref {
 		t.Fatalf("persisted worker source = %q, want %q", got, ref)

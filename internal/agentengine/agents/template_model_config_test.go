@@ -151,15 +151,24 @@ func TestProvisionedTemplateAutoProfileOnCreateAndReload(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer svc.Close()
-	spec := svc.applyTemplateDefaults(CreateAgentSpec{ID: "bootstrap", sourceTemplateRef: "official.worker"}, hub.Template{ModelConfig: original})
+	spec, err := svc.applyTemplateDefaults(CreateAgentSpec{ID: "bootstrap", sourceTemplateRef: "official.worker"}, hub.Template{ModelConfig: original})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if got := spec.TemplateModelConfig; got.ModelID != "auto" || got.AutoProfile != "quality" || got.ReasoningEffort != "low" {
 		t.Fatalf("managed model defaults = %+v", got)
 	}
-	other := svc.applyTemplateDefaults(CreateAgentSpec{ID: "bootstrap", sourceTemplateRef: "local.other"}, hub.Template{ModelConfig: original})
+	other, err := svc.applyTemplateDefaults(CreateAgentSpec{ID: "bootstrap", sourceTemplateRef: "local.other"}, hub.Template{ModelConfig: original})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if other.TemplateModelConfig.ModelID != "physical" {
 		t.Fatal("other template inherited sandbox selection")
 	}
-	peer := svc.applyTemplateDefaults(CreateAgentSpec{ID: "peer", sourceTemplateRef: "official.worker"}, hub.Template{ModelConfig: original})
+	peer, err := svc.applyTemplateDefaults(CreateAgentSpec{ID: "peer", sourceTemplateRef: "official.worker"}, hub.Template{ModelConfig: original})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if *peer.TemplateModelConfig != *original || peer.TemplateModelConfig.ModelID != "physical" {
 		t.Fatal("same-template peer inherited deployment defaults")
 	}

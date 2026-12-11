@@ -166,7 +166,12 @@ func (s *Controller) templateRefreshConfig(ctx context.Context, current Agent, r
 		update.FieldMask = append(update.FieldMask, "image")
 	}
 	opts := utils.OverlayAnyMap(maps.Clone(current.RuntimeOptions), overlay.RuntimeOptions)
-	if !reflect.DeepEqual(opts, current.RuntimeOptions) {
+	source, err := mergeTemplateWorkspace(opts, current.RuntimeOptions, overlay.RuntimeOptions, current.workspaceSource)
+	if err != nil {
+		return UpdateRequest{}, err
+	}
+	if source != current.workspaceSource || !reflect.DeepEqual(opts, current.RuntimeOptions) {
+		update.workspaceSource = source
 		update.RuntimeOptions = &opts
 		update.FieldMask = append(update.FieldMask, "runtime_options")
 	}

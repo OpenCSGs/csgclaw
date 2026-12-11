@@ -169,3 +169,27 @@ func TestProvisionWithoutCredentialsOrInitShellSkipsCredentialWorkspace(t *testi
 		t.Fatalf("empty Runtime provisioning touched credential workspace: %v", err)
 	}
 }
+
+func TestTemplateWorkspaceKeepsRuntimeCredentialsPrivate(t *testing.T) {
+	root, workspace := t.TempDir(), t.TempDir()
+	rt := newTestCodexRuntime(root, func(agentruntime.Handle) (AgentRef, error) { return AgentRef{}, nil })
+	rt.deps.RunInitShell = func(_ context.Context, dir, _ string, _ []string) error {
+		data, err := os.ReadFile(filepath.Join(dir, "token"))
+		if dir == workspace || err != nil || string(data) != "test-token" {
+			t.Fatalf("initShell credential in %s: %q, %v", dir, data, err)
+		}
+		return nil
+	}
+	err := rt.Provision(t.Context(), agentruntime.ProvisionRequest{
+		AgentID: "agent-review", AgentName: "review",
+		RuntimeOptions: map[string]any{localWorkspaceDirOptionKey: workspace},
+		Credentials:    map[string]string{"token": "test-token"},
+		InitShell:      "initialize", PrivateCredentials: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(workspace, "token")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("credential in shared workspace: %v", err)
+	}
+}

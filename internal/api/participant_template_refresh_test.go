@@ -117,10 +117,14 @@ func refreshTemplateBinding(t *testing.T, kind string) {
 	if kind == "dsh" {
 		key, mode, otherKind = "permission_mode", "read-only", "codex"
 	}
-	fields := fmt.Sprintf("description = 'remote'\n[runtime_options]\n%s='%s'\n[model_config]\nreasoning_effort='high'\n[[image.env]]\nname='FROM_TEMPLATE'\ndefault='latest'", key, mode)
+	workspace := t.TempDir()
+	fields := fmt.Sprintf("description = 'remote'\n[runtime_options]\n%s='%s'\nlocal_workspace_dir='%s'\n[model_config]\nreasoning_effort='high'\n[[image.env]]\nname='FROM_TEMPLATE'\ndefault='latest'", key, mode, workspace)
 	setArchive(" "+strings.ToUpper(kind)+" ", fields, "first", true)
 	checkReplay()
 	first, _ := controller.Agent("agent-historical")
+	if got := first.RuntimeOptions["local_workspace_dir"]; got != workspace {
+		t.Fatalf("legacy worker workspace after refresh = %v, want %q", got, workspace)
+	}
 	var serverID string
 	for id, raw := range first.MCPServers {
 		if entry, ok := raw.(map[string]any); ok && entry["display_name"] == "审查 docs" {
@@ -140,19 +144,38 @@ func refreshTemplateBinding(t *testing.T, kind string) {
 	if _, err := controller.UpdateRecord(t.Context(), first.ID, agent.UpdateRequest{MCPServers: &servers, MCPServersSet: true}); err != nil {
 		t.Fatal(err)
 	}
+	nextWorkspace := t.TempDir()
+	setArchive(kind, strings.Replace(fields, workspace, nextWorkspace, 1), "first", true)
 	write("SKILL.md", "locally modified")
 	checkReplay()
 	check(filepath.Join(skill, "SKILL.md"), "first")
 	same, _ := controller.Agent(first.ID)
+	if got := same.RuntimeOptions["local_workspace_dir"]; got != nextWorkspace {
+		t.Fatalf("refreshed inherited workspace = %v, want %q", got, nextWorkspace)
+	}
+	setArchive(kind, "", "first", true)
+	checkReplay()
+	same, _ = controller.Agent(first.ID)
+	if _, ok := same.RuntimeOptions["local_workspace_dir"]; ok {
+		t.Fatal("worker retained a workspace removed from its template")
+	}
+	explicit := maps.Clone(same.RuntimeOptions)
+	explicit["local_workspace_dir"] = t.TempDir()
+	if _, err := controller.UpdateRecord(t.Context(), same.ID, agent.UpdateRequest{RuntimeOptions: &explicit}); err != nil {
+		t.Fatal(err)
+	}
 	sameServer := same.MCPServers[serverID].(map[string]any)
 	for _, key := range []string{"headers", "env_http_headers", "bearer_token_env_var"} {
 		if !reflect.DeepEqual(sameServer[key], local[key]) {
 			t.Fatalf("same-origin refresh lost %s", key)
 		}
 	}
-	setArchive(kind, "", "second", false)
+	setArchive(kind, fmt.Sprintf("[runtime_options]\nlocal_workspace_dir='%s'", workspace), "second", false)
 	checkReplay()
 	got, _ := controller.Agent("agent-historical")
+	if got.RuntimeOptions["local_workspace_dir"] != explicit["local_workspace_dir"] {
+		t.Fatalf("refresh replaced the worker workspace: %v", got.RuntimeOptions)
+	}
 	if got.Description != "remote" || got.RuntimeOptions["memory_mode"] != "disabled" || got.RuntimeOptions[key] != mode || got.AgentProfile.ReasoningEffort != "high" || got.AgentProfile.Env["FROM_TEMPLATE"] != "latest" {
 		t.Fatalf("unexpected fields: %s, %v", got.Description, got.RuntimeOptions)
 	}

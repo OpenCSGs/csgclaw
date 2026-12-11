@@ -2,9 +2,19 @@ package agents
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	runtimedsh "csgclaw/internal/runtime/dsh"
+	hub "csgclaw/internal/template"
+)
+
+// Empty for workers whose template has never declared a workspace.
+type templateWorkspaceSource string
+
+const (
+	workspaceFromTemplate templateWorkspaceSource = "template"
+	workspaceFromWorker   templateWorkspaceSource = "worker"
 )
 
 const (
@@ -15,6 +25,34 @@ const (
 	templateMemoryModeEnabled     = "enabled"
 	templateMemoryModeDisabled    = "disabled"
 )
+
+// A saved directory on a worker created before workspace defaults is an explicit choice.
+func mergeTemplateWorkspace(merged, worker, template map[string]any, source templateWorkspaceSource) (templateWorkspaceSource, error) {
+	const key = hub.LocalWorkspaceDirOption
+	dir, _ := template[key].(string)
+	dir = strings.TrimSpace(dir)
+	saved, exists := worker[key]
+	if dir == "" {
+		if exists && source != workspaceFromTemplate {
+			merged[key] = saved
+		} else {
+			delete(merged, key)
+		}
+		return source, nil
+	}
+	if saved != nil && source != workspaceFromTemplate {
+		if path, ok := saved.(string); !ok || strings.TrimSpace(path) != "" {
+			merged[key] = saved
+			return workspaceFromWorker, nil
+		}
+	}
+	// Interpret the default on the worker host only when the worker will use it.
+	if !filepath.IsAbs(dir) {
+		return "", fmt.Errorf("template runtime_options.%s must be an absolute path on this host", key)
+	}
+	merged[key] = dir
+	return workspaceFromTemplate, nil
+}
 
 func templateSafeRuntimeOptions(item Agent) (map[string]any, error) {
 	if item.ID == ManagerUserID || item.Role == RoleManager {

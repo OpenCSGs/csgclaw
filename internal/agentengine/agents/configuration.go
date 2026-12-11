@@ -17,6 +17,7 @@ import (
 	"csgclaw/internal/mcpschema"
 	agentruntime "csgclaw/internal/runtime"
 	"csgclaw/internal/sandbox"
+	hub "csgclaw/internal/template"
 	"csgclaw/internal/utils"
 )
 
@@ -399,6 +400,12 @@ func (s *Controller) applyUpdate(ctx context.Context, id string, req UpdateReque
 			if !req.updateToolStates {
 				mergedFlat = preserveToolStates(current.RuntimeOptions, mergedFlat)
 			}
+			if req.workspaceSource != "" {
+				current.workspaceSource = req.workspaceSource
+			} else if current.workspaceSource == workspaceFromTemplate &&
+				!reflect.DeepEqual(current.RuntimeOptions[hub.LocalWorkspaceDirOption], mergedFlat[hub.LocalWorkspaceDirOption]) {
+				current.workspaceSource = workspaceFromWorker
+			}
 			current.RuntimeOptions = utils.CloneAnyMap(mergedFlat)
 		} else {
 			current.RuntimeOptions = nextAgentRuntimeOptions(current.RuntimeKind, current.RuntimeOptions, mergedFlat)
@@ -467,7 +474,8 @@ func (s *Controller) applyUpdate(ctx context.Context, id string, req UpdateReque
 			}
 		}
 	}
-	if runtimeProvisionUpdated {
+	moveCredentials := previous.workspaceSource == "" && current.workspaceSource != "" && len(previous.runtimeCredentials) > 0
+	if runtimeProvisionUpdated || moveCredentials {
 		previousCredentials, _ := previous.RuntimeProvision()
 		runtimeImpl, err := s.runtimeForKind(runtimeKind)
 		if err != nil {
@@ -1074,6 +1082,7 @@ func (s *Controller) recreate(ctx context.Context, id string, imageFor func(cont
 			Credentials:          runtimeCredentials,
 			PreviousCredentials:  sortedStringKeys(runtimeCredentials),
 			InitShell:            runtimeInitShell,
+			PrivateCredentials:   got.workspaceSource != "",
 		})
 	}
 	deleteHandle := runtimeHandleForAgent(got)

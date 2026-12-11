@@ -53,4 +53,6 @@ type ProvisionRequest struct {
 	PreviousCredentials  []string
 	InitShell            string
 	WorkspaceOverlay     string
+	// Keep managed credential files and their setup script in the agent home.
+	PrivateCredentials bool
 }

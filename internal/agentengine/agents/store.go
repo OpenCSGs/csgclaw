@@ -73,6 +73,7 @@ type legacyWorker struct {
 }
 
 type persistedAgent struct {
+	WorkspaceSource    templateWorkspaceSource    `json:"template_workspace_source,omitempty"`
 	SourceTemplateRef  string                     `json:"source_template_ref,omitempty"`
 	CreatedBy          string                     `json:"created_by,omitempty"`
 	NamedBy            string                     `json:"named_by,omitempty"`
@@ -133,6 +134,9 @@ func (a persistedAgent) MarshalJSON() ([]byte, error) {
 		"name":       a.Name,
 		"role":       a.Role,
 		"created_at": a.CreatedAt,
+	}
+	if a.WorkspaceSource != "" {
+		out["template_workspace_source"] = a.WorkspaceSource
 	}
 	if a.SourceTemplateRef != "" {
 		out["source_template_ref"] = a.SourceTemplateRef
@@ -264,6 +268,7 @@ func newPersistedAgent(a Agent) persistedAgent {
 	}
 	return persistedAgent{
 		CreatedBy: a.CreatedBy, NamedBy: a.NamedBy, SourceTemplateRef: a.SourceTemplateRef,
+		WorkspaceSource:    a.workspaceSource,
 		ID:                 a.ID,
 		Name:               a.Name,
 		DisplayName:        a.DisplayName,
@@ -341,6 +346,7 @@ func (a persistedAgent) toAgent() Agent {
 	runtimeCfg := agentruntime.RuntimeConfigForKind(runtimeKind)
 	ag := Agent{
 		CreatedBy: a.CreatedBy, NamedBy: a.NamedBy, SourceTemplateRef: a.SourceTemplateRef,
+		workspaceSource:   a.WorkspaceSource,
 		ID:                a.ID,
 		Name:              a.Name,
 		DisplayName:       a.DisplayName,
