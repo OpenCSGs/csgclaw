@@ -24,7 +24,11 @@ func TestPageUsesStartupDecisionWhileWorkspaceChecksEachAccess(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			login(t, "alice")
-			drive, err := PersonalTaskDrive()
+			session, err := CurrentSession()
+			if err != nil {
+				t.Fatal(err)
+			}
+			drive, err := session.PersonalDrive()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -57,7 +61,7 @@ func TestPageUsesStartupDecisionWhileWorkspaceChecksEachAccess(t *testing.T) {
 			m.StartPage(t.Context())
 			checkPage := func() {
 				t.Helper()
-				got, err := m.FilesRoot(t.Context(), drive.ID, false)
+				got, err := m.FilesRoot(t.Context(), session, drive.ID, false)
 				if err != nil || (got == root) != startupOK {
 					t.Fatalf("page root=%v, err=%v", got, err)
 				}
@@ -69,12 +73,12 @@ func TestPageUsesStartupDecisionWhileWorkspaceChecksEachAccess(t *testing.T) {
 				t.Fatalf("startup and page made %d checks", n)
 			}
 			healthy.Store(false)
-			if _, err := m.FilesRoot(t.Context(), drive.ID, true); !errors.Is(err, ErrMountUnavailable) {
+			if _, err := m.FilesRoot(t.Context(), session, drive.ID, true); !errors.Is(err, ErrMountUnavailable) {
 				t.Fatalf("workspace error=%v", err)
 			}
 			healthy.Store(true)
 			for range 2 {
-				got, err := m.FilesRoot(t.Context(), drive.ID, true)
+				got, err := m.FilesRoot(t.Context(), session, drive.ID, true)
 				if got != root || err != nil {
 					t.Fatalf("workspace root=%v, err=%v", got, err)
 				}
@@ -83,8 +87,13 @@ func TestPageUsesStartupDecisionWhileWorkspaceChecksEachAccess(t *testing.T) {
 			if n := checks.Load(); n != 4 {
 				t.Fatalf("got %d total checks", n)
 			}
-			if _, err := m.FilesRoot(t.Context(), drive.ID+"other", false); !errors.Is(err, ErrAccountChanged) {
-				t.Fatalf("other account: %v", err)
+			login(t, "bob")
+			next, err := PersonalTaskDrive()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := m.FilesRoot(t.Context(), session, next.ID, false); !errors.Is(err, ErrAccountChanged) {
+				t.Fatalf("account changed during request: %v", err)
 			}
 		})
 	}

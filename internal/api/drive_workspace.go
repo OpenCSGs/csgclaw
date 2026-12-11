@@ -83,7 +83,8 @@ func (h *Handler) handleDriveMissingDirectories(w http.ResponseWriter, r *http.R
 		DriveID string   `json:"drive_id"`
 		Paths   []string `json:"paths"`
 	}
-	if h.readDriveRequestWithLimit(w, r, &req, 1<<20) == nil || !requireDriveID(w, req.DriveID) {
+	session := h.readDriveRequestWithLimit(w, r, &req, 1<<20)
+	if session == nil || !requireDriveID(w, req.DriveID) {
 		return
 	}
 	if req.Paths == nil || len(req.Paths) > 20 {
@@ -94,7 +95,7 @@ func (h *Handler) handleDriveMissingDirectories(w http.ResponseWriter, r *http.R
 		driveFileError(w, driveworkspace.ErrMountUnavailable)
 		return
 	}
-	root, err := h.workspace.DriveFilesRoot(r.Context(), req.DriveID, true)
+	root, err := h.workspace.DriveFilesRoot(r.Context(), *session, req.DriveID, true)
 	if err != nil {
 		driveFileError(w, err)
 		return
@@ -177,7 +178,7 @@ func (h *Handler) handlePersonalDrive(w http.ResponseWriter, r *http.Request) {
 	}
 	canOpen := h.canOpenDriveLocally(r) && h.workspace != nil
 	if canOpen {
-		root, err := h.workspace.DriveFilesRoot(r.Context(), drive.ID, false)
+		root, err := h.workspace.DriveFilesRoot(r.Context(), *session, drive.ID, false)
 		canOpen = err == nil && root != nil
 	}
 	writeJSON(w, http.StatusOK, struct {

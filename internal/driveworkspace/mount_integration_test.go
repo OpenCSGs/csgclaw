@@ -55,7 +55,11 @@ func TestWorkspaceMountReadWrite(t *testing.T) {
 		fmt.Fprintf(w, `{"user_uuid":"%s","bucket":"%s","sts_credentials":{"access_key_id":"test-key","secret_access_key":"test-secret","session_token":"test-token","expiration":"2099-01-01T00:00:00Z"}}`, testUserUUID, testBucket)
 	}))
 
-	drive, err := PersonalTaskDrive()
+	session, err := CurrentSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	drive, err := session.PersonalDrive()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +70,7 @@ func TestWorkspaceMountReadWrite(t *testing.T) {
 		}
 	}()
 	m.StartPage(t.Context())
-	root, err := m.FilesRoot(t.Context(), drive.ID, false)
+	root, err := m.FilesRoot(t.Context(), session, drive.ID, false)
 	if err != nil || root == nil {
 		t.Fatalf("startup page root: %v, %v", root, err)
 	}
@@ -110,10 +114,6 @@ func TestWorkspaceMountReadWrite(t *testing.T) {
 		t.Fatalf("duplicate upload: %v", err)
 	}
 	waitTestFile(t, filepath.Join(point, "recreate", "upload.txt"), "from page")
-	session, err := CurrentSession()
-	if err != nil {
-		t.Fatal(err)
-	}
 	a, err := loadIAM(t.Context(), session)
 	if err != nil {
 		t.Fatal(err)

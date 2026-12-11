@@ -43,16 +43,13 @@ func (m *Manager) StartPage(ctx context.Context) {
 
 // FilesRoot returns a borrowed, bounded root. A nil root selects remote file
 // operations for the page. A workspace request always requires a live mount.
-func (m *Manager) FilesRoot(ctx context.Context, resource string, requireMount bool) (*os.Root, error) {
-	drive, err := PersonalTaskDrive()
-	if err != nil {
-		return nil, err
-	}
-	if resource != "" && drive.ID != resource {
+func (m *Manager) FilesRoot(ctx context.Context, session Session, resource string, requireMount bool) (*os.Root, error) {
+	driveID := session.driveID()
+	if resource != "" && driveID != resource {
 		return nil, ErrAccountChanged
 	}
 	if requireMount {
-		if err := m.Ensure(ctx, drive.ID); err != nil {
+		if err := m.Ensure(ctx, driveID); err != nil {
 			return nil, errors.Join(ErrMountUnavailable, err)
 		}
 	} else {
@@ -63,7 +60,7 @@ func (m *Manager) FilesRoot(ctx context.Context, resource string, requireMount b
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	p := m.mounts[drive.ID]
+	p := m.mounts[driveID]
 	if p == nil || p.root == nil || p.exited() {
 		return nil, ErrMountUnavailable
 	}
