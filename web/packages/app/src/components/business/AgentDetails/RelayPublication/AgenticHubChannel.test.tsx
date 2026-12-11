@@ -57,12 +57,13 @@ it("uses the signed-in account, disables organizations and submits the real conn
     </QueryClientProvider>,
   );
   await user.click(await screen.findByRole("button", { name: "agenticHubConnect" }));
-  expect(screen.getByText("@alice")).toBeInTheDocument();
+  expect(screen.getByText("example.test")).toBeInTheDocument();
+  expect(screen.getByText("agenticHubSiteBound")).toBeInTheDocument();
   expect(screen.getByRole("radio", { name: "agenticHubOnlyMyAccount" })).toBeChecked();
   expect(screen.getByRole("radio", { name: "agenticHubOrganizationUnavailable" })).toBeDisabled();
   expect(screen.getByRole("switch")).toBeChecked();
   await user.click(screen.getByRole("radio", { name: "agenticHubReadOnlyMode" }));
-  await user.click(screen.getByRole("button", { name: "save" }));
+  await user.click(screen.getByRole("button", { name: "agenticHubConnectAction" }));
   expect(publishRelayAgent).toHaveBeenCalledWith("agent-alpha", settings);
 
   await user.click(await screen.findByRole("button", { name: "agenticHubManageConnection" }));
