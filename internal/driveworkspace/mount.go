@@ -314,7 +314,7 @@ func start(ctx context.Context, s PersonalDrive, a account) (*mount, error) {
 	if err != nil {
 		return nil, err
 	}
-	cmd.Env = append(cmd.Env, "RCLONE_RC_USER=csgclaw", "RCLONE_RC_PASS="+p.password)
+	cmd.Env = append(cmd.Env, "RCLONE_CONFIG_DRIVE_DIRECTORY_MARKERS=false", "RCLONE_RC_USER=csgclaw", "RCLONE_RC_PASS="+p.password)
 	// Discover the port actually bound by the child. Never forward its diagnostics or credentials.
 	read, write, err := os.Pipe()
 	if err != nil {

@@ -37,7 +37,11 @@ func TestWorkspaceMountReadWrite(t *testing.T) {
 	upstream := httputil.NewSingleHostReverseProxy(&url.URL{Scheme: "http", Host: addr})
 	var uploadedParts atomic.Int32
 	var existingFileHeads atomic.Int32
+	var directoryMarkerPuts atomic.Int32
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPut && r.URL.Path == "/"+testBucket+"/project/recreate/" {
+			directoryMarkerPuts.Add(1)
+		}
 		if r.Method == http.MethodHead && r.URL.Path == "/"+testBucket+"/project/existing.txt" {
 			existingFileHeads.Add(1)
 		}
@@ -170,6 +174,9 @@ func TestWorkspaceMountReadWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitTestFile(t, filepath.Join(point, "from-agent"), content)
+	if count := directoryMarkerPuts.Load(); count != 0 {
+		t.Fatalf("mounted directory was persisted with %d marker PUTs", count)
+	}
 }
 
 func serveTestS3(t *testing.T, host string, keys ...string) string {

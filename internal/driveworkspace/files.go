@@ -73,6 +73,8 @@ func (f *Files) run(ctx context.Context, dst io.Writer, args ...string) error {
 		return err
 	}
 	defer stop()
+	// Standalone mkdir must make an empty folder visible to the next command.
+	cmd.Env = append(cmd.Env, "RCLONE_CONFIG_DRIVE_DIRECTORY_MARKERS=true")
 	cmd.Stdout = dst
 	return cmd.Run()
 }
