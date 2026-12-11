@@ -61,7 +61,7 @@ func (h *Handler) handleRoomFlowApprove(w http.ResponseWriter, r *http.Request) 
 	}
 	stageID := pathValue(r, "stage_id")
 	stage := room.Flow.Stage(stageID)
-	if stage == nil || !stage.HumanReview || stage.Commit == "" {
+	if stage == nil || !stage.HumanReview || stage.Commit == "" || stage.Status == apitypes.FlowStatusWaiting {
 		http.Error(w, "no delivered stage awaiting approval", http.StatusConflict)
 		return
 	}
@@ -74,9 +74,16 @@ func (h *Handler) handleRoomFlowApprove(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	updated, _ := h.im.Room(room.ID)
+	noticeID := "flow-approve-" + stageID
+	for _, item := range updated.ScionWork {
+		if item.Stage == stageID && item.DeliveryRound > 0 {
+			noticeID = scionKey(room.ID, "flow-approve/"+stageID, item.DeliveryRound)
+			break
+		}
+	}
 	// Retrying after a lost response or a failed local send reuses this notice.
 	message, created, err := channel.SendMessageOnce(apitypes.CreateMessageRequest{
-		RoomID: room.ID, SenderID: user, ClientMessageID: "flow-approve-" + stageID,
+		RoomID: room.ID, SenderID: user, ClientMessageID: noticeID,
 		Content: h.flowApprovalNotice(updated, stageID), Locale: room.Locale,
 	})
 	if err != nil {
@@ -90,6 +97,9 @@ func (h *Handler) handleRoomFlowApprove(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *Handler) closeFlowDelivery(ctx context.Context, room apitypes.Room, stage apitypes.FlowStage) error {
+	if stage.Approved {
+		return nil
+	}
 	c, err := h.connectScion(ctx, room)
 	if err != nil {
 		return err
@@ -120,7 +130,7 @@ func (h *Handler) flowApprovalNotice(room apitypes.Room, stageID string) string 
 		}
 		if slices.Contains(stage.DependsOn, stageID) {
 			hasDownstream = true
-			if stage.Status == apitypes.FlowStatusReady {
+			if stage.Status == apitypes.FlowStatusReady || stage.Status == apitypes.FlowStatusActive {
 				readyNext = append(readyNext, h.flowMentionTag(stage.Owner)+" ("+stage.Title+")")
 			}
 		}

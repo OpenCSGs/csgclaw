@@ -162,6 +162,15 @@ func (h *Handler) handleScionIssueUpdate(w http.ResponseWriter, r *http.Request)
 		roomTaskError(w, err)
 		return
 	}
+	reopening := input.State != nil && *input.State == "open"
+	if reopening && issue.State != "open" {
+		for _, work := range room.ScionWork {
+			if stage := room.Flow.Stage(work.Stage); work.Number == number && stage != nil && !slices.Contains(room.Members, stage.Owner) {
+				writeCodedAPIError(w, http.StatusConflict, "scion_flow_stage_owner_missing", "add the stage owner back to the room before reopening its issue")
+				return
+			}
+		}
+	}
 	// A retry with the same state needs no second transition. Do not apply
 	// a stale closure reason to an issue someone else has already closed.
 	if input.State != nil && issue.State == *input.State {
@@ -172,8 +181,9 @@ func (h *Handler) handleScionIssueUpdate(w http.ResponseWriter, r *http.Request)
 		delete(args, "state")
 		delete(args, "close_reason")
 	}
+	updated := issue
 	if len(args) > 1 {
-		var updated scionIssue
+		updated = scionIssue{}
 		if err := c.Call(ctx, "issue_update", args, &updated); err != nil {
 			roomTaskError(w, err)
 			return
@@ -182,29 +192,35 @@ func (h *Handler) handleScionIssueUpdate(w http.ResponseWriter, r *http.Request)
 			roomTaskError(w, errors.New("Scion did not confirm the issue update"))
 			return
 		}
-		if room.IsScion() && (slices.ContainsFunc(room.ScionWork, func(w apitypes.ScionWorkItem) bool { return w.Number == number }) || slices.ContainsFunc(room.Messages, func(m apitypes.Message) bool { return im.ScionIssueNoticeNumber(m) == number })) {
-			version := strconv.FormatInt(updated.Updated, 10)
-			if issue.State != updated.State {
-				if updated.State == "closed" {
-					h.scionClosedEvent(room, h.im.CurrentUserID(), updated)
-				} else {
-					h.scionIssueEvent(room, h.im.CurrentUserID(), number, "reopened", version, updated.Title, "")
-				}
-			}
-			if input.TestStatus != nil && updated.TestStatus != issue.TestStatus {
-				action := updated.TestStatus
-				if action == "" {
-					action = "auto"
-				}
-				h.scionIssueEvent(room, h.im.CurrentUserID(), number, action, version, updated.Title, "")
-			}
-		}
-		if issue.State != updated.State {
-			// The upstream state change invalidates this room's native claim.
-			h.scionRooms.leases.Delete(scionKey(room.ID, "issue", number))
-		}
-		issue = updated
 	}
-	issue.addActorNames(h.scionRoomActorNames(ctx, room))
-	writeJSON(w, http.StatusOK, issue)
+	transitioned := issue.State != updated.State
+	if transitioned {
+		// The upstream state change invalidates this room's native claim.
+		h.scionRooms.leases.Delete(scionKey(room.ID, "issue", number))
+	}
+	if reopening && updated.State == "open" {
+		if err := h.im.ReopenFlowDelivery(room.ID, number, transitioned); err != nil {
+			roomTaskError(w, err)
+			return
+		}
+	}
+	if len(args) > 1 && room.IsScion() && (slices.ContainsFunc(room.ScionWork, func(w apitypes.ScionWorkItem) bool { return w.Number == number }) || slices.ContainsFunc(room.Messages, func(m apitypes.Message) bool { return im.ScionIssueNoticeNumber(m) == number })) {
+		version := strconv.FormatInt(updated.Updated, 10)
+		if transitioned {
+			if updated.State == "closed" {
+				h.scionClosedEvent(room, h.im.CurrentUserID(), updated)
+			} else {
+				h.scionIssueEvent(room, h.im.CurrentUserID(), number, "reopened", version, updated.Title, "")
+			}
+		}
+		if input.TestStatus != nil && updated.TestStatus != issue.TestStatus {
+			action := updated.TestStatus
+			if action == "" {
+				action = "auto"
+			}
+			h.scionIssueEvent(room, h.im.CurrentUserID(), number, action, version, updated.Title, "")
+		}
+	}
+	updated.addActorNames(h.scionRoomActorNames(ctx, room))
+	writeJSON(w, http.StatusOK, updated)
 }

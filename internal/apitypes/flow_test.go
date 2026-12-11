@@ -50,3 +50,26 @@ func TestNormalizeFlowDropsServerState(t *testing.T) {
 		t.Fatalf("client-controlled state survived: %+v", first)
 	}
 }
+
+func TestFlowViewWaitsForReopenedAncestor(t *testing.T) {
+	room := Room{
+		Flow: &CollaborationFlow{Kind: FlowKindLinear, Stages: []FlowStage{
+			{ID: "draft", Owner: "dev", HumanReview: true},
+			{ID: "check", Owner: "qa", DependsOn: []string{"draft"}},
+			{ID: "ship", Owner: "dev", DependsOn: []string{"check"}},
+		}},
+		ScionWork: []ScionWorkItem{
+			{Number: 1, Stage: "draft", Path: "draft.md", Commit: "revised"},
+			{Number: 2, Stage: "check", Path: "check.md", Commit: "checked"},
+		},
+	}
+	view := FlowView(room)
+	if view.Stages[0].Status != FlowStatusReview || view.Stages[1].Status != FlowStatusWaiting || view.Stages[2].Status != FlowStatusWaiting || view.Stages[1].Issue != 2 {
+		t.Fatalf("a descendant escaped the reopened prerequisite: %+v", view.Stages)
+	}
+	room.Flow.Stages[0].Approved = true
+	view = FlowView(room)
+	if view.Stages[1].Status != FlowStatusDone || view.Stages[2].Status != FlowStatusReady {
+		t.Fatalf("reapproval did not restore the downstream stages: %+v", view.Stages)
+	}
+}

@@ -55,6 +55,11 @@ func TestScionFlowEnforcesOrderOwnerAndHumanReview(t *testing.T) {
 	if create("qa", "check", "draft.md") == nil {
 		t.Fatal("a downstream stage started before its input")
 	}
+	removeOwner := httptest.NewRecorder()
+	h.Routes().ServeHTTP(removeOwner, httptest.NewRequest("DELETE", "/api/v1/rooms/"+room.ID+"/members/qa", strings.NewReader(`{"inviter_id":"admin"}`)))
+	if removeOwner.Code != 409 || !strings.Contains(removeOwner.Body.String(), "scion_flow_stage_owner_required") {
+		t.Fatalf("unfinished stage owner was not protected: HTTP %d, %s", removeOwner.Code, removeOwner.Body.String())
+	}
 	if err := create("dev", "draft", "draft.md"); err != nil {
 		t.Fatal(err)
 	}
@@ -125,6 +130,57 @@ func TestScionFlowEnforcesOrderOwnerAndHumanReview(t *testing.T) {
 	if remote.closed != 1 || len(remote.deps[2]) != 1 || remote.deps[2][0] != 1 {
 		t.Fatalf("accepted input was not closed and linked: closed=%d deps=%v", remote.closed, remote.deps)
 	}
+	reopen := func() {
+		t.Helper()
+		w := httptest.NewRecorder()
+		h.Routes().ServeHTTP(w, httptest.NewRequest("PATCH", "/api/v1/rooms/"+room.ID+"/scion/issues/1", strings.NewReader(`{"state":"open"}`)))
+		if w.Code != 200 {
+			t.Fatalf("reopen failed: HTTP %d, %s", w.Code, w.Body.String())
+		}
+	}
+	reopen()
+	current, _ = svc.Room(room.ID)
+	if current.Flow.Stages[0].Approved || current.Flow.Stages[0].Commit != "" || current.Flow.Stages[1].Status != apitypes.FlowStatusWaiting {
+		t.Fatalf("reopen did not invalidate the approval: %+v", current.Flow)
+	}
+	if create("qa", "check", "draft.md") == nil || remote.closed != 1 || remote.issues[1].State != "open" {
+		t.Fatal("the dependent stage resumed or reclosed its prerequisite")
+	}
+	if _, err := h.scionConversation(ctx, room.ID, "qa", scionWorkInput{Operation: "claim", Number: 2}, false); err == nil {
+		t.Fatal("an existing dependent issue could still be claimed after reopening its prerequisite")
+	}
+	w = httptest.NewRecorder()
+	h.Routes().ServeHTTP(w, httptest.NewRequest("POST", "/api/v1/rooms/"+room.ID+"/flow/stages/draft/approve", nil))
+	if w.Code != 409 {
+		t.Fatalf("the old delivery could still be approved: HTTP %d", w.Code)
+	}
+	for _, op := range []string{"claim", "deliver"} {
+		if _, err := h.scionConversation(ctx, room.ID, "dev", scionWorkInput{Operation: op, Number: 1, Content: "Revised draft"}, false); err != nil {
+			t.Fatalf("could not revise the reopened delivery (%s): %v", op, err)
+		}
+	}
+	reopen() // A replay of the same state must preserve the revised delivery.
+	current, _ = svc.Room(room.ID)
+	if current.Flow.Stages[0].Approved || current.Flow.Stages[0].Status != apitypes.FlowStatusReview || current.Flow.Stages[1].Status != apitypes.FlowStatusWaiting {
+		t.Fatalf("revised draft was not held for approval: %+v", current.Flow)
+	}
+	for range 2 {
+		w = httptest.NewRecorder()
+		h.Routes().ServeHTTP(w, httptest.NewRequest("POST", "/api/v1/rooms/"+room.ID+"/flow/stages/draft/approve", nil))
+		if w.Code != 200 {
+			t.Fatalf("could not approve the revised delivery: HTTP %d, %s", w.Code, w.Body.String())
+		}
+	}
+	current, _ = svc.Room(room.ID)
+	notices = 0
+	for _, m := range current.Messages {
+		if strings.Contains(m.Content, "Approved stage") {
+			notices++
+		}
+	}
+	if notices != 2 || remote.closed != 2 || current.Flow.Stages[1].Status != apitypes.FlowStatusActive {
+		t.Fatalf("reapproval did not release the dependent exactly once: notices=%d, closures=%d, flow=%+v", notices, remote.closed, current.Flow)
+	}
 	if _, err := h.scionConversation(ctx, room.ID, "qa", scionWorkInput{Operation: "claim", Number: 2}, false); err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +206,7 @@ func TestScionFlowEnforcesOrderOwnerAndHumanReview(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if remote.closed != 2 || remote.commits != 2 {
+	if remote.closed != 3 || remote.commits != 3 {
 		t.Fatalf("retry duplicated publication or closure: %d commits, %d closures", remote.commits, remote.closed)
 	}
 	r := httptest.NewRecorder()
@@ -165,5 +221,15 @@ func TestScionFlowEnforcesOrderOwnerAndHumanReview(t *testing.T) {
 	turn, err := h.roomExecutionContext(roomtask.TurnContextRequest{RoomID: room.ID, ParticipantID: "qa", SourceID: notice.ID})
 	if err != nil || !turn.ScionFlow || !strings.Contains(turn.SnapshotJSON, `"flow"`) {
 		t.Fatalf("flow missing from the turn context: %+v %v", turn, err)
+	}
+	w = httptest.NewRecorder()
+	restarted.Routes().ServeHTTP(w, httptest.NewRequest("DELETE", "/api/v1/rooms/"+room.ID+"/members/qa", strings.NewReader(`{"inviter_id":"admin"}`)))
+	if w.Code != 200 {
+		t.Fatalf("a finished stage prevented its owner from leaving: HTTP %d, %s", w.Code, w.Body.String())
+	}
+	w = httptest.NewRecorder()
+	restarted.Routes().ServeHTTP(w, httptest.NewRequest("PATCH", "/api/v1/rooms/"+room.ID+"/scion/issues/2", strings.NewReader(`{"state":"open"}`)))
+	if w.Code != 409 || !strings.Contains(w.Body.String(), "scion_flow_stage_owner_missing") || remote.issues[2].State != "closed" {
+		t.Fatalf("an issue reopened without its stage owner: HTTP %d, %s", w.Code, w.Body.String())
 	}
 }

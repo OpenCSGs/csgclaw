@@ -1,6 +1,7 @@
 package im
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -10,8 +11,10 @@ import (
 	"csgclaw/internal/apitypes"
 )
 
-// RecordScionWork persists only the immutable assignment and its verified
-// checkpoint. Scion owns issue state, dependencies, claims and progress.
+var ErrUnfinishedFlowStageOwner = errors.New("cannot remove an owner of an unfinished collaboration stage")
+
+// RecordScionWork persists the assignment and its publication state. Scion owns
+// issue state, dependencies, claims and progress.
 func (s *Service) RecordScionWork(id, repo string, item apitypes.ScionWorkItem) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -26,7 +29,11 @@ func (s *Service) RecordScionWork(id, repo string, item apitypes.ScionWorkItem) 
 		next = append(next, item)
 	} else {
 		old := next[i]
-		if old.ThreadRootID != item.ThreadRootID || old.Review != 0 && (old.Review != item.Review || old.ReviewTarget != item.ReviewTarget) || old.Path != item.Path || old.Stage != item.Stage || old.Branch != item.Branch || old.Base != item.Base || old.Commit != "" && old.Commit != item.Commit {
+		if old.ThreadRootID != item.ThreadRootID || old.Path != item.Path || old.Stage != item.Stage ||
+			old.Branch != item.Branch || old.Base != item.Base || old.DeliveryRound != item.DeliveryRound ||
+			old.Review != 0 && (old.Review != item.Review || old.ReviewTarget != item.ReviewTarget) ||
+			old.Commit != "" && old.Commit != item.Commit ||
+			old.PublicationDigest != "" && item.Commit == "" && old.PublicationDigest != item.PublicationDigest {
 			return fmt.Errorf("Scion work has changed")
 		}
 		next[i] = item
@@ -39,6 +46,40 @@ func (s *Service) RecordScionWork(id, repo string, item apitypes.ScionWorkItem) 
 	if room.Flow != nil {
 		s.publishRoomEventLocked(EventTypeRoomUpdated, s.presentRoomLocked(*room, room.Locale))
 	}
+	return nil
+}
+
+// ReopenFlowDelivery invalidates an accepted checkpoint and lets the owner
+// amend the same issue and branch. On a retry, an open issue only invalidates
+// a locally accepted delivery, which must have been closed before reopening.
+func (s *Service) ReopenFlowDelivery(id string, issue int, transitioned bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	room := s.rooms[id]
+	if room == nil || room.Flow == nil {
+		return nil
+	}
+	i := slices.IndexFunc(room.ScionWork, func(w apitypes.ScionWorkItem) bool { return w.Number == issue })
+	if i < 0 {
+		return nil
+	}
+	item := room.ScionWork[i]
+	stage := room.Flow.Stage(item.Stage)
+	if stage == nil || item.Commit == "" || !transitioned && !apitypes.FlowAccepted(*stage, room.ScionWork) {
+		return nil
+	}
+	oldFlow, oldWork := room.Flow, room.ScionWork
+	room.Flow, room.ScionWork = apitypes.CloneFlow(oldFlow), slices.Clone(oldWork)
+	room.Flow.Stage(item.Stage).Approved = false
+	item.Base, item.Commit = item.Commit, ""
+	item.Review, item.ReviewTarget, item.PendingClose, item.PublicationDigest = 0, "", false, ""
+	item.DeliveryRound++
+	room.ScionWork[i] = item
+	if err := s.saveRoomLocked(*room); err != nil {
+		room.Flow, room.ScionWork = oldFlow, oldWork
+		return err
+	}
+	s.publishRoomEventLocked(EventTypeRoomUpdated, s.presentRoomLocked(*room, room.Locale))
 	return nil
 }
 

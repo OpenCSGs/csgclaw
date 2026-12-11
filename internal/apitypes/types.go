@@ -324,6 +324,10 @@ type ScionWorkItem struct {
 	Base         string `json:"base"`
 	Branch       string `json:"branch"`
 	Commit       string `json:"commit,omitempty"`
+	// DeliveryRound changes when a human reopens a delivered stage.
+	DeliveryRound int `json:"delivery_round,omitempty"`
+	// PublicationDigest identifies the submitted text until its publication is verified.
+	PublicationDigest string `json:"publication_digest,omitempty"`
 	// Stage links work to a collaboration flow stage. It is empty in free rooms.
 	Stage string `json:"stage,omitempty"`
 }

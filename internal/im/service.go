@@ -3206,6 +3206,13 @@ func (s *Service) RemoveRoomMembers(req AddRoomMembersRequest) (Room, error) {
 	if len(removing) == 0 {
 		return Room{}, fmt.Errorf("no removable users")
 	}
+	if flow := apitypes.FlowView(*room); flow != nil {
+		for _, stage := range flow.Stages {
+			if _, remove := removing[s.resolveRoomUserIDLocked(stage.Owner)]; remove && stage.Status != apitypes.FlowStatusDone {
+				return Room{}, fmt.Errorf("%w: %s", ErrUnfinishedFlowStageOwner, stage.Title)
+			}
+		}
+	}
 
 	remaining := make([]string, 0, len(room.Members))
 	removedIDs := make([]string, 0, len(removing))

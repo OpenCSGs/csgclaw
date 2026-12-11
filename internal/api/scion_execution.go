@@ -121,7 +121,7 @@ func (h *Handler) updateScionWorker(w http.ResponseWriter, r *http.Request, room
 			roomTaskError(w, errors.New("a live Scion lease and text deliverable are required"))
 			return
 		}
-		if err = publishScionFile(ctx, c, lease, room, t, key, result); err != nil {
+		if err = publishScionFile(ctx, c, lease, room, t, key, result, ""); err != nil {
 			roomTaskError(w, err)
 			return
 		}
@@ -152,7 +152,7 @@ func (h *Handler) updateScionWorker(w http.ResponseWriter, r *http.Request, room
 	writeJSON(w, 200, h.apiRoomTask(saved))
 }
 
-func publishScionFile(ctx context.Context, c scionClient, l *scionLease, room apitypes.Room, t taskcore.Task, key, content string) error {
+func publishScionFile(ctx context.Context, c scionClient, l *scionLease, room apitypes.Room, t taskcore.Task, key, content, expectedBase string) error {
 	branch := t.ScionBranch
 	if branch == "" {
 		branch = room.ScionBranch
@@ -171,12 +171,23 @@ func publishScionFile(ctx context.Context, c scionClient, l *scionLease, room ap
 	}
 	if l.commit == "" {
 		l.content = content
-		var reply struct{ Landed struct{ Tip, Branch string } }
-		args := map[string]any{"base": branch, "branch": branch, "land": true, "request_id": key, "files": []map[string]string{{"path": t.ScionPath, "content": content}}, "message": fmt.Sprintf("docs: deliver Scion #%d\n\nRefs #%d", t.ScionIssue, t.ScionIssue)}
+		base := branch
+		message := fmt.Sprintf("docs: deliver Scion #%d\n\nRefs #%d", t.ScionIssue, t.ScionIssue)
+		if expectedBase != "" {
+			base = expectedBase
+			message += "\n\n" + scionPublicationTrailer(key)
+		}
+		var reply struct {
+			Landed struct {
+				Tip, Branch string
+				Rebased     bool
+			}
+		}
+		args := map[string]any{"base": base, "branch": branch, "land": true, "request_id": key, "files": []map[string]string{{"path": t.ScionPath, "content": content}}, "message": message}
 		if err := c.Call(ctx, "commit", args, &reply); err != nil {
 			return err
 		}
-		if reply.Landed.Branch != branch || !scionRevision.MatchString(reply.Landed.Tip) {
+		if reply.Landed.Branch != branch || !scionRevision.MatchString(reply.Landed.Tip) || expectedBase != "" && reply.Landed.Rebased {
 			return errors.New("Scion did not confirm the landed revision")
 		}
 		l.commit = reply.Landed.Tip
@@ -190,7 +201,7 @@ func publishScionFile(ctx context.Context, c scionClient, l *scionLease, room ap
 	}
 	if !l.checkpointed {
 		args := l.args()
-		args["stage"], args["progress"], args["branch"], args["commit"] = "impl", "[impl] "+t.ScionPath+" | verified by CSGClaw | pending review", branch, l.commit
+		args["stage"], args["progress"], args["branch"], args["commit"] = "impl", scionDeliveryProgress(t.ScionPath), branch, l.commit
 		if err = c.Call(ctx, "issue_claim_heartbeat", args, nil); err != nil {
 			return err
 		}

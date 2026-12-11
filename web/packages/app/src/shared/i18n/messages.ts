@@ -3914,6 +3914,8 @@ export const messages = {
       scion_comment_mentions_invalid: "请选择房间内可用的智能体。",
       scion_issue_update_invalid: "请检查议题状态、关闭原因和输入内容。",
       scion_issue_changed: "议题状态已变化，已重新加载详情。",
+      scion_flow_stage_owner_required: "该成员负责尚未完成的协作阶段，请在阶段完成后再移除。",
+      scion_flow_stage_owner_missing: "请先把阶段负责人加回会话，再重新打开议题。",
       scion_room_identity_unavailable: "无法授权房间内的 Agent。请确认已连接 Scion，且账号对当前仓库有写入权限。",
       scion_comment_reply_invalid: "原评论已不可用，或引用后的回复超出长度限制。",
       manager_direct_required: "仅支持 Manager 私聊",
@@ -8187,6 +8189,8 @@ export const messages = {
       scion_comment_mentions_invalid: "Select an active Agent in this room.",
       scion_issue_update_invalid: "Check the issue state, close reason and input.",
       scion_issue_changed: "The issue state changed. Its details have been reloaded.",
+      scion_flow_stage_owner_required: "This member owns an unfinished stage. Remove them after the stage is complete.",
+      scion_flow_stage_owner_missing: "Add the stage owner back to the conversation before reopening the issue.",
       scion_room_identity_unavailable:
         "Could not authorize a room Agent. Check your Scion connection and repository write access.",
       scion_comment_reply_invalid: "The original comment is unavailable, or the reply with its quote is too long.",

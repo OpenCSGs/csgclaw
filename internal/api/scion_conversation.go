@@ -270,15 +270,30 @@ func (h *Handler) scionConversation(ctx context.Context, id, actor string, in sc
 		}
 		return h.closeScionEpic(ctx, c, room, actor, item.Number)
 	}
-	if in.Operation == "open_review" || in.Operation == "merge_review" || in.Operation == "review_status" {
-		return h.scionDeliveryReview(ctx, c, room, actor, item, in.Operation)
-	}
 	if item.Stage != "" && in.Operation == "close" {
 		return nil, errors.New("the flow closes accepted stages automatically")
 	}
 	stage := room.Flow.Stage(item.Stage)
-	if stage != nil && in.Operation == "claim" && !h.flowOwns(actor, *stage) {
-		return nil, fmt.Errorf("stage %q belongs to another member", stage.ID)
+	if stage != nil && stage.Status == apitypes.FlowStatusWaiting {
+		switch in.Operation {
+		case "claim", "progress", "deliver", "merge_review":
+			return nil, fmt.Errorf("stage %q is waiting for accepted prerequisites", stage.ID)
+		}
+	}
+	if in.Operation == "open_review" || in.Operation == "merge_review" || in.Operation == "review_status" {
+		return h.scionDeliveryReview(ctx, c, room, actor, item, in.Operation)
+	}
+	if in.Operation == "claim" {
+		if room.IsScion() && room.Flow == nil && h.participantBridgeTargetForRoomMember(actor).matches(room.CoordinatorID) {
+			return nil, errors.New("the room coordinator delegates execution; mention the Agent who should claim this issue")
+		}
+		owner := item.OwnerID
+		if stage != nil {
+			owner = stage.Owner
+		}
+		if owner != "" && !h.participantBridgeTargetForRoomMember(actor).matches(owner) {
+			return nil, errors.New("this issue is assigned to another member")
+		}
 	}
 	if in.Operation == "comment" {
 		body := strings.TrimSpace(in.Body)
@@ -345,16 +360,21 @@ func (h *Handler) scionConversation(ctx context.Context, id, actor string, in sc
 	value, _ := h.scionRooms.leases.Load(key)
 	held, _ := value.(*conversationLease)
 	if held == nil && in.Operation == "claim" {
-		if room.IsScion() && room.Flow == nil && h.participantBridgeTargetForRoomMember(actor).matches(room.CoordinatorID) {
-			return nil, errors.New("the room coordinator delegates execution; mention the Agent who should claim this issue")
-		}
 		issue, e := scionGet(ctx, c, item.Number)
 		if e != nil {
 			return nil, e
 		}
+		published, content, e := recoverScionPublication(ctx, c, id, item)
+		if e != nil {
+			return nil, e
+		}
+		if published != "" && scionPublicationCompleted(issue, item, published) {
+			return h.recordScionPublication(ctx, c, room, actor, item, published)
+		}
 		if issue.State != "open" || issue.Lane != "ready" || issue.Claim != nil {
 			return nil, errors.New("issue is not ready for a claim")
 		}
+		task.ScionCommit = published
 		if e = ensureScionBranch(ctx, c, task); e != nil {
 			return nil, e
 		}
@@ -370,10 +390,12 @@ func (h *Handler) scionConversation(ctx context.Context, id, actor string, in sc
 		if l.Number != item.Number || l.Run == "" || l.Fence <= 0 {
 			return nil, errors.New("invalid Scion claim")
 		}
+		l.commit = published
 		held = &conversationLease{owner: actor, lease: l, touched: time.Now()}
 		h.scionRooms.leases.Store(key, held)
 		h.scionIssueEvent(room, actor, item.Number, "claimed", l.Run, issue.Title, "")
 		go h.renewConversationLease(room, key, held)
+		held.lease.content = content
 	}
 	if held == nil || held.owner != actor {
 		return nil, errors.New("claim the issue before working on it")
@@ -382,6 +404,9 @@ func (h *Handler) scionConversation(ctx context.Context, id, actor string, in sc
 	args := held.lease.args()
 	switch in.Operation {
 	case "claim":
+		if held.lease.commit != "" && held.lease.content != "" {
+			return h.publishScionConversationDelivery(ctx, c, room, actor, item, task, &held.lease, held.lease.content)
+		}
 		return item, nil
 	case "progress":
 		if in.Stage == "" || strings.TrimSpace(in.Progress) == "" {
@@ -401,20 +426,7 @@ func (h *Handler) scionConversation(ctx context.Context, id, actor string, in sc
 			h.scionRooms.leases.Delete(key)
 		}
 	case "deliver":
-		if strings.TrimSpace(in.Content) == "" {
-			return nil, errors.New("text delivery required")
-		}
-		if err := publishScionFile(ctx, c, &held.lease, room, task, key, in.Content); err != nil {
-			return nil, err
-		}
-		item.Commit = held.lease.commit
-		item.PendingClose = stage != nil && !stage.HumanReview
-		if err := h.im.RecordScionWork(id, room.ScionRepository, item); err != nil {
-			return nil, err
-		}
-		h.scionRooms.leases.Delete(key)
-		h.scionIssueEvent(room, actor, item.Number, "delivered", item.Commit, "", "")
-		return h.finishScionDelivery(ctx, c, room, actor, item)
+		return h.publishScionConversationDelivery(ctx, c, room, actor, item, task, &held.lease, in.Content)
 	default:
 		return nil, errors.New("unsupported workspace operation")
 	}
@@ -484,9 +496,8 @@ func (h *Handler) flowOwns(actor string, stage apitypes.FlowStage) bool {
 	return actor == stage.Owner || h.participantBridgeTargetForRoomMember(actor).matches(stage.Owner)
 }
 
-// prepareFlowStage enforces stage ownership and order. Accepted upstream issues
-// are closed here so their dependents become ready in Scion. A non-nil result is
-// the existing work item for a retry of the same creation.
+// prepareFlowStage enforces stage ownership and order. Approval and automatic
+// delivery close their own issues. A dependent never closes a prerequisite.
 func (h *Handler) prepareFlowStage(ctx context.Context, c scionClient, room apitypes.Room, actor string, in *scionWorkInput) (*apitypes.ScionWorkItem, error) {
 	byID := map[string]apitypes.FlowStage{}
 	for _, stage := range room.Flow.Stages {
@@ -499,30 +510,28 @@ func (h *Handler) prepareFlowStage(ctx context.Context, c scionClient, room apit
 	if !h.flowOwns(actor, stage) {
 		return nil, fmt.Errorf("stage %q belongs to another member", stage.ID)
 	}
+	if stage.Status == apitypes.FlowStatusWaiting {
+		return nil, fmt.Errorf("stage %q is waiting for accepted prerequisites", stage.ID)
+	}
+	for _, dep := range stage.DependsOn {
+		number := byID[dep].Issue
+		issue, err := scionGet(ctx, c, number)
+		if err != nil {
+			return nil, err
+		}
+		if issue.State != "closed" || issue.Reason != "completed" {
+			return nil, fmt.Errorf("stage %q is waiting for prerequisite issue #%d", stage.ID, number)
+		}
+		if !slices.Contains(in.Blockers, number) {
+			in.Blockers = append(in.Blockers, number)
+		}
+	}
 	for _, w := range room.ScionWork {
 		if w.Stage == stage.ID {
 			if w.Path == in.Path {
 				return &w, nil
 			}
 			return nil, fmt.Errorf("stage %q already has an issue", stage.ID)
-		}
-	}
-	for _, dep := range stage.DependsOn {
-		if !apitypes.FlowAccepted(byID[dep], room.ScionWork) {
-			return nil, fmt.Errorf("stage %q is not ready: %q must be delivered and accepted first", stage.ID, byID[dep].ID)
-		}
-	}
-	for _, dep := range stage.DependsOn {
-		for _, w := range room.ScionWork {
-			if w.Stage != dep {
-				continue
-			}
-			if err := h.finishScionRoomIssue(ctx, c, room, actor, taskcore.Task{ScionIssue: w.Number, ScionCommit: w.Commit}); err != nil {
-				return nil, err
-			}
-			if !slices.Contains(in.Blockers, w.Number) {
-				in.Blockers = append(in.Blockers, w.Number)
-			}
 		}
 	}
 	return nil, nil

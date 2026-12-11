@@ -228,6 +228,21 @@ func FlowView(room Room) *CollaborationFlow {
 	for _, stage := range flow.Stages {
 		byID[stage.ID] = stage
 	}
+	accepted := make(map[string]bool, len(flow.Stages))
+	var dependenciesAccepted func(FlowStage) bool
+	dependenciesAccepted = func(stage FlowStage) bool {
+		for _, id := range stage.DependsOn {
+			if _, checked := accepted[id]; !checked {
+				accepted[id] = false
+				dep := byID[id]
+				accepted[id] = FlowAccepted(dep, room.ScionWork) && dependenciesAccepted(dep)
+			}
+			if !accepted[id] {
+				return false
+			}
+		}
+		return true
+	}
 	for i := range flow.Stages {
 		stage := &flow.Stages[i]
 		var item *ScionWorkItem
@@ -237,21 +252,20 @@ func FlowView(room Room) *CollaborationFlow {
 				break
 			}
 		}
+		if item != nil {
+			stage.Issue, stage.Path, stage.Commit = item.Number, item.Path, item.Commit
+		}
 		switch {
+		case !dependenciesAccepted(*stage):
+			stage.Status = FlowStatusWaiting
 		case item == nil:
 			stage.Status = FlowStatusReady
-			for _, dep := range stage.DependsOn {
-				if !FlowAccepted(byID[dep], room.ScionWork) {
-					stage.Status = FlowStatusWaiting
-					break
-				}
-			}
 		case item.Commit == "" || item.PendingClose:
-			stage.Status, stage.Issue, stage.Path = FlowStatusActive, item.Number, item.Path
+			stage.Status, stage.Commit = FlowStatusActive, ""
 		case stage.HumanReview && !stage.Approved:
-			stage.Status, stage.Issue, stage.Path, stage.Commit = FlowStatusReview, item.Number, item.Path, item.Commit
+			stage.Status = FlowStatusReview
 		default:
-			stage.Status, stage.Issue, stage.Path, stage.Commit = FlowStatusDone, item.Number, item.Path, item.Commit
+			stage.Status = FlowStatusDone
 		}
 	}
 	return flow

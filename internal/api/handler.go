@@ -2875,6 +2875,9 @@ func (h *Handler) handleRoomMemberDeletePath(w http.ResponseWriter, r *http.Requ
 		writeAgentSessionError(w, 409, "relay_task_text_only", "cloud task members cannot be changed", nil)
 		return
 	}
+	if room, found := h.im.Room(roomID); found && room.Flow != nil {
+		defer h.scionRooms.lock(roomID)()
+	}
 
 	if h.im != nil && h.roomTaskSvc != nil {
 		if current, found := h.im.Room(roomID); found && current.IsOnDemand() {
@@ -2912,6 +2915,10 @@ func (h *Handler) handleRoomMemberDeletePath(w http.ResponseWriter, r *http.Requ
 		return err
 	}
 	err := h.withAutonomousRoomMutation(roomID, removeMembers)
+	if errors.Is(err, im.ErrUnfinishedFlowStageOwner) {
+		writeCodedAPIError(w, http.StatusConflict, "scion_flow_stage_owner_required", err.Error())
+		return
+	}
 	if err != nil {
 		writeAPIError(w, err, http.StatusBadRequest)
 		return

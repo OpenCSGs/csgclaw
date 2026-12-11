@@ -29,8 +29,12 @@ type testScion struct {
 	issues          map[int]scionIssue
 	deps            map[int][]int
 	files           map[string]string
+	publications    map[string]map[string]any
+	claims          int
 	commits, closed int
 	mismatch        bool
+	failRead        bool
+	loseCommitReply bool
 }
 
 func (*testScion) Close() error { return nil }
@@ -38,8 +42,17 @@ func (s *testScion) Call(_ context.Context, name string, args map[string]any, de
 	n, _ := args["number"].(int)
 	var reply any
 	switch name {
-	case "log", "issue_claim_complete", "issue_claim_heartbeat", "issue_claim_release":
+	case "issue_claim_complete", "issue_claim_heartbeat", "issue_claim_release":
 		return nil
+	case "log":
+		if dest == nil {
+			return nil
+		}
+		var entries []map[string]any
+		if entry := s.publications[args["revision"].(string)]; entry != nil {
+			entries = append(entries, entry)
+		}
+		reply = map[string]any{"entries": entries}
 	case "repo_list":
 		reply = map[string]any{"repos": []map[string]any{
 			{"name": "user/acme/demo", "mcp": scionOrigin + "/mcp/acme/demo"},
@@ -128,10 +141,12 @@ func (s *testScion) Call(_ context.Context, name string, args map[string]any, de
 		s.issues[n] = i
 		reply = comment
 	case "issue_claim":
+		s.claims++
 		reply = map[string]any{"claim": map[string]any{"number": n, "run_id": "private-run", "fencing_token": 123}}
 	case "commit":
 		branch := args["branch"].(string)
-		if branch == "trunk" || s.branches[branch] == "" || args["base"] != branch {
+		parent := s.branches[branch]
+		if branch == "trunk" || parent == "" || args["base"] != branch && args["base"] != parent {
 			return errors.New("unexpected publication branch")
 		}
 		s.commits++
@@ -139,8 +154,18 @@ func (s *testScion) Call(_ context.Context, name string, args map[string]any, de
 		revision := fmt.Sprintf("%066x", s.commits)
 		s.files[revision+"/"+file["path"]] = file["content"]
 		s.branches[branch] = revision
+		if s.publications == nil {
+			s.publications = make(map[string]map[string]any)
+		}
+		s.publications[revision] = map[string]any{"id": revision, "parents": []string{parent}, "message": args["message"]}
+		if s.loseCommitReply {
+			return errors.New("publication response lost")
+		}
 		reply = map[string]any{"landed": map[string]any{"branch": args["branch"], "tip": revision}}
 	case "read_file":
+		if s.failRead {
+			return errors.New("verification read failed")
+		}
 		path := args["path"].(string)
 		body, ok := s.files[args["revision"].(string)+"/"+path]
 		if !ok {
@@ -527,7 +552,10 @@ func TestScionConversationWorkspace(t *testing.T) {
 			if _, _, err := svc.EnsureAgentUser(im.EnsureAgentUserRequest{ID: "qa", Name: "QA", Role: "worker"}); err != nil {
 				t.Fatal(err)
 			}
-			req.MemberIDs = append(req.MemberIDs, "qa")
+			if _, _, err := svc.EnsureAgentUser(im.EnsureAgentUserRequest{ID: "writer", Name: "Writer", Role: "worker"}); err != nil {
+				t.Fatal(err)
+			}
+			req.MemberIDs = append(req.MemberIDs, "writer", "qa")
 			req.CoordinatorID = "qa"
 		}
 		if _, _, err := svc.EnsureAgentUser(im.EnsureAgentUserRequest{ID: "dev", Name: "dev", Role: "worker"}); err != nil {
@@ -590,7 +618,7 @@ func TestScionConversationWorkspace(t *testing.T) {
 				}
 				actor = "qa"
 			}
-			result, err := h.scionConversation(ctx, room.ID, actor, scionWorkInput{Operation: op, Title: "Document feature", Body: "Check the API response", Number: 1, Path: "a.md", Stage: "test", Progress: "Testing", Content: "Done"}, false)
+			result, err := h.scionConversation(ctx, room.ID, actor, scionWorkInput{Operation: op, Title: "Document feature", Body: "Check the API response", Number: 1, Path: "a.md", Stage: "test", Progress: "Testing", Content: "Done", OwnerID: "dev"}, false)
 			if err != nil {
 				t.Fatalf("%s %s: %v", kind, op, err)
 			}
@@ -598,6 +626,10 @@ func TestScionConversationWorkspace(t *testing.T) {
 				_, err := h.scionConversation(ctx, room.ID, "qa", scionWorkInput{Operation: "claim", Number: 1}, false)
 				if err == nil || !strings.Contains(err.Error(), "coordinator delegates execution") {
 					t.Fatalf("coordinator claim was not denied: %v", err)
+				}
+				_, err = h.scionConversation(ctx, room.ID, "writer", scionWorkInput{Operation: "claim", Number: 1}, false)
+				if err == nil || !strings.Contains(err.Error(), "assigned to another member") || remote.claims != 0 {
+					t.Fatalf("claim by a different worker reached Scion: %v, claims=%d", err, remote.claims)
 				}
 			}
 			out, _ := json.Marshal(result)
@@ -671,6 +703,87 @@ func TestScionConversationWorkspace(t *testing.T) {
 		if err := h.scopeAppPlatformRoomConversation("dev", "room_scion_work", "csgclaw-im:dev:room:"+room.ID, "", args); err == nil {
 			t.Fatal("cross-room operation")
 		}
+	}
+}
+
+func TestScionConversationRecoversPublicationAfterRestart(t *testing.T) {
+	for _, lostReply := range []bool{false, true} {
+		t.Run(fmt.Sprintf("lost_reply=%t", lostReply), func(t *testing.T) {
+			ctx := t.Context()
+			path := filepath.Join(t.TempDir(), "state.json")
+			svc, err := im.NewServiceFromPath(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := svc.EnsureAgentUser(im.EnsureAgentUserRequest{ID: "dev", Name: "Dev", Role: "worker"}); err != nil {
+				t.Fatal(err)
+			}
+			room, err := svc.CreateRoom(im.CreateRoomRequest{Title: "Delivery", IsDirect: true, CreatorID: "admin", MemberIDs: []string{"dev"}, ScionRepository: "acme/demo"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			remote := &testScion{
+				branches: map[string]string{"trunk": strings.Repeat("a", 66)},
+				issues:   make(map[int]scionIssue),
+				deps:     make(map[int][]int),
+				files:    make(map[string]string),
+			}
+			newHandler := func(service *im.Service, done <-chan struct{}) *Handler {
+				h := &Handler{im: service, eventStreamShutdown: done, participantBridge: im.NewParticipantBridge("")}
+				h.scionRooms.connect = func(context.Context, apitypes.Room) (scionClient, error) { return remote, nil }
+				return h
+			}
+			firstDone := make(chan struct{})
+			h := newHandler(svc, firstDone)
+			claim := scionWorkInput{Operation: "claim", Number: 1}
+			const content = "Verified document"
+			for _, in := range []scionWorkInput{{Operation: "create", Title: "Document", Path: "a.md"}, claim} {
+				if _, err := h.scionConversation(ctx, room.ID, "dev", in, false); err != nil {
+					close(firstDone)
+					t.Fatal(err)
+				}
+			}
+			remote.failRead, remote.loseCommitReply = !lostReply, lostReply
+			_, deliveryErr := h.scionConversation(ctx, room.ID, "dev", scionWorkInput{Operation: "deliver", Number: 1, Content: content}, false)
+			close(firstDone)
+			if deliveryErr == nil || remote.commits != 1 {
+				t.Fatalf("expected a landed but unverified commit, commits=%d, error=%v", remote.commits, deliveryErr)
+			}
+			remote.failRead, remote.loseCommitReply = false, false
+			restored, err := im.NewServiceFromPath(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			current, _ := restored.Room(room.ID)
+			item := current.ScionWork[0]
+			if item.Commit != "" || item.PublicationDigest != scionContentDigest(content) {
+				t.Fatalf("pending publication did not survive restart: %+v", item)
+			}
+			done := make(chan struct{})
+			defer close(done)
+			h = newHandler(restored, done)
+			tip := remote.branches[item.Branch]
+			entry := remote.publications[tip]
+			message := entry["message"]
+			entry["message"] = "A different publication on the same branch"
+			if _, err := h.scionConversation(ctx, room.ID, "dev", claim, false); err == nil || remote.claims != 1 {
+				t.Fatalf("unrelated tip reached the claim: %v, claims=%d", err, remote.claims)
+			}
+			entry["message"] = message
+			remote.mismatch = true
+			if _, err := h.scionConversation(ctx, room.ID, "dev", claim, false); err == nil || remote.claims != 1 {
+				t.Fatalf("unverified text reached the claim: %v, claims=%d", err, remote.claims)
+			}
+			remote.mismatch = false
+			result, err := h.scionConversation(ctx, room.ID, "dev", claim, false)
+			if err != nil || result.(apitypes.ScionWorkItem).Commit != tip {
+				t.Fatalf("could not finish the original checkpoint: %+v, %v", result, err)
+			}
+			current, _ = restored.Room(room.ID)
+			if current.ScionWork[0].Commit != tip || current.ScionWork[0].PublicationDigest != "" || remote.commits != 1 {
+				t.Fatalf("recovery rewrote the publication or left an incomplete checkpoint: %+v, commits=%d", current.ScionWork[0], remote.commits)
+			}
+		})
 	}
 }
 
