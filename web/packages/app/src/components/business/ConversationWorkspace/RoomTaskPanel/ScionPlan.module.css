@@ -654,6 +654,17 @@
   color: var(--muted);
 }
 
+.issueFlowApproval {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0 0 var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--panel-soft);
+  font: var(--text-sm-normal);
+}
+
 .issueDetailGrid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(12rem, 22%);

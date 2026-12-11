@@ -38,6 +38,7 @@ import { MessageContent } from "@/components/business/MessageContent";
 import { getMentionCandidates, indexComposerMentionNames, splitTextSegmentByMentions } from "@/models/composer";
 import type { IMUser, TranslateFn } from "@/models/conversations";
 import { scionActorName, scionCloseReasonLabel } from "@/models/scion";
+import type { CollaborationFlow } from "@/models/scionFlow";
 import { localizeAPIError } from "@/shared/i18n";
 import { IssueProperties, IssueEvent, IssueDate } from "./ScionIssueMetadata";
 import styles from "./ScionPlan.module.css";
@@ -49,6 +50,7 @@ export function ScionIssueDetail({
   repository,
   trigger,
   issue,
+  flow,
   url,
   agents = [],
   canComment = true,
@@ -59,6 +61,7 @@ export function ScionIssueDetail({
   repository: string;
   trigger: HTMLButtonElement;
   issue: ScionIssue;
+  flow?: CollaborationFlow;
   url: string;
   agents?: IMUser[];
   canComment?: boolean;
@@ -127,6 +130,7 @@ export function ScionIssueDetail({
   });
   const data = details.data;
   const shownIssue = data ?? issue;
+  const awaitingApproval = flow?.stages.some((stage) => stage.issue === issue.number && stage.status === "review");
   const activity = [
     ...(data?.timeline ?? [])
       .filter(({ kind }) => kind !== "created" && kind !== "comment")
@@ -290,6 +294,18 @@ export function ScionIssueDetail({
           )}
           {update.isError && (!update.variables || !("state" in update.variables)) && (
             <InlineError role="alert">{localizeAPIError(update.error, t, t("scionIssueUpdateFailed"))}</InlineError>
+          )}
+          {awaitingApproval && (
+            <div className={styles.issueFlowApproval} role="status">
+              <strong>{t("scionIssueFlowApprovalPending")}</strong>
+              <span>
+                {t("scionIssueFlowApprovalHint", {
+                  flow: t("flowTab"),
+                  section: t("flowAwaitingYou"),
+                  approve: t("flowApprove"),
+                })}
+              </span>
+            </div>
           )}
           {data && (
             <div className={styles.issueDetailGrid}>

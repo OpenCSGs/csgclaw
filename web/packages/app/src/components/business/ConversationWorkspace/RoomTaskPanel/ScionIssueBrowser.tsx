@@ -1,6 +1,7 @@
 import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { CircleCheck, CircleDashed, CircleDot, CirclePause, Clock, Layers, ShieldCheck, Users } from "lucide-react";
-import type { ScionIssue } from "@/api/scionRooms";
+import { roomFlow, type ScionIssue } from "@/api/scionRooms";
 import { SegmentedControl, SelectContent, SelectItem, SelectRoot, SelectTrigger, SelectValue } from "@/components/ui";
 import { ScionFlowGraph } from "@/components/business/ScionFlowGraph";
 import type { IMConversation, IMUser, TranslateFn } from "@/models/conversations";
@@ -48,6 +49,14 @@ export function ScionIssueBrowser({
   const [group, setGroup] = useState<keyof typeof groupLabels>("state");
   const [filter, setFilter] = useState<IssueState | "All">("All");
   const [selection, setSelection] = useState<{ issue: ScionIssue; trigger: HTMLButtonElement }>();
+  const flow = useQuery({
+    queryKey: ["scion-flow", room.id],
+    queryFn: ({ signal }) => roomFlow(room.id, signal),
+    enabled: Boolean(selection && room.flow),
+    placeholderData: room.flow,
+    retry: false,
+    refetchInterval: 8000,
+  });
   const byNumber = new Map(nodes.map((issue) => [issue.number, issue]));
   const query = search.trim().toLowerCase();
   const matches = nodes.filter(
@@ -204,6 +213,7 @@ export function ScionIssueBrowser({
           repository={room.scion_repository ?? ""}
           trigger={selection.trigger}
           issue={selection.issue}
+          flow={flow.data}
           url={url}
           agents={mentionableAgents}
           canComment={!room.archived}

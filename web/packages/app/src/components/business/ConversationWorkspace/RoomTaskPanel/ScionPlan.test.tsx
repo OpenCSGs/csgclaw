@@ -250,6 +250,7 @@ it("opens issue details and posts a comment, retaining the draft if the request 
   await user.click(title);
   const dialog = within(screen.getByRole("dialog", { name: "历史交付" }));
   expect(await dialog.findByText("核对已交付文件")).toBeVisible();
+  expect(dialog.queryByText("流程待批准")).not.toBeInTheDocument();
   expect(dialog.getByText("Ready for QA")).toBeVisible();
   expect(dialog.getByRole("link", { name: t("scionOpenMenu") })).toHaveAttribute(
     "href",
@@ -460,6 +461,8 @@ it("renders the flow DAG, opens stage issue details to comment, and approves a r
   await user.click(stageNode);
   const dialog = within(screen.getByRole("dialog", { name: "历史交付" }));
   expect(await dialog.findByText("核对已交付文件")).toBeVisible();
+  expect(dialog.getByRole("status")).toHaveTextContent("流程待批准");
+  expect(dialog.getByRole("status")).toHaveTextContent("「流程」页的「等待您验收」中点击此环节的「批准」");
   await user.type(dialog.getByRole("textbox", { name: t("scionWriteComment") }), "拆解清晰");
   await user.click(dialog.getByRole("button", { name: t("scionPostComment") }));
   expect(await dialog.findByText("拆解清晰")).toBeVisible();
@@ -471,6 +474,62 @@ it("renders the flow DAG, opens stage issue details to comment, and approves a r
   await user.click(screen.getByRole("button", { name: t("flowApprove") }));
   await waitFor(() => expect(approveFlowStage).toHaveBeenCalledWith("r", "s1"));
   expect(await screen.findByText("1 / 4 个环节已完成")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: /统筹拆解.*#7/ }));
+  expect(within(screen.getByRole("dialog")).queryByText("流程待批准")).not.toBeInTheDocument();
+});
+
+it("keeps flow approval pending when an issue in the repository list is marked accepted", async () => {
+  const issue: ScionIssue = {
+    number: 7,
+    title: "交付草案",
+    state: "open",
+    board_lane: "review",
+    layer: 0,
+    critical: false,
+  };
+  const flow = {
+    kind: "linear" as const,
+    stages: [
+      { id: "draft", title: "草案", owner: "dev", issue: 7, human_review: true, status: "review" as const },
+      { id: "next", title: "下一步", owner: "qa", depends_on: ["draft"], status: "waiting" as const },
+    ],
+  };
+  const accepted = { ...issue, test_status: "done" as const };
+  // The flow tab can have a stale snapshot when the issue dialog opens.
+  const initialFlow = {
+    ...flow,
+    stages: flow.stages.map((stage) => (stage.id === "draft" ? { ...stage, status: "active" as const } : stage)),
+  };
+  vi.mocked(roomFlow).mockResolvedValueOnce(initialFlow).mockResolvedValueOnce(flow).mockResolvedValueOnce(flow);
+  vi.mocked(scionGraph).mockResolvedValueOnce({ nodes: [issue], truncated: false });
+  vi.mocked(scionIssue).mockResolvedValueOnce(issue).mockResolvedValueOnce(accepted);
+  vi.mocked(updateScionIssue).mockResolvedValueOnce(accepted);
+  const approvalsBefore = vi.mocked(approveFlowStage).mock.calls.length;
+  const user = userEvent.setup();
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ScionTasks
+        room={{ ...room, type: "scion", flow: initialFlow }}
+        tasks={[]}
+        t={t}
+        loading={false}
+        refreshing={false}
+        error=""
+        onRefresh={() => {}}
+      />
+    </QueryClientProvider>,
+  );
+  await user.click(screen.getByText(t("scionIssues")));
+  await user.click(await screen.findByRole("button", { name: "#7 交付草案" }));
+  const dialog = within(screen.getByRole("dialog", { name: "交付草案" }));
+  const statusPicker = await dialog.findByRole("combobox", { name: t("scionIssueTestStatus") });
+  expect(await dialog.findByText("流程待批准")).toBeVisible();
+  await user.click(statusPicker);
+  await user.click(screen.getByRole("option", { name: t("scionIssueAccepted") }));
+  await waitFor(() => expect(statusPicker).toHaveTextContent("已验收"));
+  expect(updateScionIssue).toHaveBeenLastCalledWith("r", 7, { test_status: "done" });
+  expect(dialog.getByText("流程待批准")).toBeVisible();
+  expect(approveFlowStage).toHaveBeenCalledTimes(approvalsBefore);
 });
 
 it("previews typed Markdown without submitting or changing the draft", async () => {

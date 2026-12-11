@@ -3538,7 +3538,8 @@ export const messages = {
     scionMakeLeader: "设为队长",
     scionLeaderConfirmTitle: "将 {name} 设为队长？",
     scionLeaderConfirmDescription: "确认后，{name} 将接手新任务，并沿用本房间的队长指令。",
-    scionLeaderHint: "未指定接手人时由队长分工。成员可直接在 Scion 议题里 @ 下一位接手人。",
+    scionLeaderHint:
+      "未指定接手人时由队长分工。交接时先在 Scion 议题评论里记录交付结果，再回到原任务话题 @ 下一位接手人，说明下一步。",
     scionLeaderInstructions: "队长指令",
     scionLeaderInstructionsHint: "仅当前房间的队长使用，保存后从下一轮开始生效。更换队长后由新队长使用。",
     scionLeaderInstructionsSaved: "队长指令已保存。",
@@ -3685,6 +3686,8 @@ export const messages = {
     flowProgress: "{count} / {total} 个环节已完成",
     flowAwaitingYou: "等待您验收",
     flowReviewHint: "该环节已交付。批准后，下游环节才会开始。",
+    scionIssueFlowApprovalPending: "流程待批准",
+    scionIssueFlowApprovalHint: "请返回任务面板，在「{flow}」页的「{section}」中点击此环节的「{approve}」。",
     flowApprove: "批准",
     flowApproving: "正在批准…",
     flowApproveFailed: "无法批准，请刷新后重试。",
@@ -7793,7 +7796,7 @@ export const messages = {
     scionLeaderConfirmDescription:
       "Once confirmed, {name} will coordinate new tasks using this room’s leader instructions.",
     scionLeaderHint:
-      "The leader delegates requests with no recipient. Members can hand off directly by mentioning each other in Scion issues.",
+      "The leader assigns work when there is no owner. To hand off, record the delivery in a comment on the Scion issue, then @mention the next owner in the original task topic with the next action.",
     scionLeaderInstructions: "Leader instructions",
     scionLeaderInstructionsHint:
       "Applies from the next turn and stays with the leader role when you appoint someone else in this room.",
@@ -7943,6 +7946,9 @@ export const messages = {
     flowProgress: "{count} of {total} steps done",
     flowAwaitingYou: "Waiting for your review",
     flowReviewHint: "This step is delivered. Downstream steps start after you approve it.",
+    scionIssueFlowApprovalPending: "Flow approval pending",
+    scionIssueFlowApprovalHint:
+      "Return to the task panel. Under {section} on the {flow} tab, click {approve} for this step.",
     flowApprove: "Approve",
     flowApproving: "Approving…",
     flowApproveFailed: "Could not approve. Refresh and try again.",

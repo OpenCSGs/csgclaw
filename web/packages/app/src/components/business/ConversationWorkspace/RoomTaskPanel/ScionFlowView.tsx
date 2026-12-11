@@ -170,6 +170,7 @@ export function ScionFlowView({
           repository={room.scion_repository ?? ""}
           trigger={selection.trigger}
           issue={issue}
+          flow={flow.data}
           url={url}
           agents={mentionableAgents}
           canComment={!room.archived}

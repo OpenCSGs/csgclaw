@@ -139,7 +139,7 @@ it("confirms the appointment before moving the leader badge", async () => {
   render(<Harness />);
   const badge = () => screen.getByText(t("scionLeader"), { exact: true });
   expect(badge().parentElement?.parentElement).toHaveTextContent("Developer");
-  expect(screen.getByText(t("scionLeaderHint"))).toBeVisible();
+  expect(screen.getByText(/先在 Scion 议题评论里记录交付结果，再回到原任务话题 @ 下一位接手人/)).toBeVisible();
   const appoint = async () => {
     await user.click(screen.getByRole("button", { name: t("memberActions", { name: "QA" }) }));
     const menu = within(screen.getByRole("menu"));
