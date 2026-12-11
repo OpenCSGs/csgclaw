@@ -12,6 +12,7 @@ import type {
   SkillUpdateTarget,
 } from "@/models/skillUpdates";
 import { skillUpdatesQueryKey } from "@/hooks/workspace/useSkillUpdates";
+import { invalidateAgentSkillHealth } from "@/hooks/workspace/useAgentSkillHealth";
 import { workspaceQueryKeys } from "@/hooks/workspace/workspaceQueries";
 import {
   Button,
@@ -99,6 +100,10 @@ export function SkillUpdateDialog({
     } catch (err) {
       setFailure(t(skillUpdateErrorKey((err as { code?: string }).code)));
     } finally {
+      // Any result (success, partial failure, empty list, or a rejected
+      // request) may have changed skill metadata, so the overview snapshot is
+      // always dropped; otherwise the row keeps rendering a stale badge.
+      invalidateAgentSkillHealth();
       setBusy(false);
     }
   }

@@ -79,6 +79,44 @@ describe("settings resource actions", () => {
     }
   });
 
+  it("keeps the check-failure banner only while the failing skill still exists", async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const fetchSkills = vi.spyOn(skillsApi, "fetchSkills").mockResolvedValue([]);
+    const fetchUpdates = vi.spyOn(skillsApi, "fetchSkillUpdates").mockResolvedValue({
+      items: [{ name: "selected", error: "skill_update_check_failed" } as never],
+      checkedAt: "2026-12-10T00:00:00Z",
+    });
+    try {
+      const { unmount } = render(
+        <QueryClientProvider client={queryClient}>
+          <SkillsSection />
+        </QueryClientProvider>,
+        { wrapper: wrapper() },
+      );
+      await waitFor(() => expect(fetchUpdates).toHaveBeenCalled());
+      await waitFor(() => expect(fetchSkills).toHaveBeenCalled());
+      // The failing skill was deleted: its stale update item must not keep the banner alive.
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      unmount();
+
+      const installed = skillsApi.fetchSkills as unknown as {
+        mockResolvedValue: (value: unknown) => void;
+      };
+      installed.mockResolvedValue([{ name: "selected", description: "Still installed" }]);
+      render(
+        <QueryClientProvider client={queryClient}>
+          <SkillsSection />
+        </QueryClientProvider>,
+        { wrapper: wrapper() },
+      );
+      expect(await screen.findByRole("alert")).toHaveTextContent(t("skillUpdatesCheckFailed"));
+    } finally {
+      queryClient.clear();
+      fetchSkills.mockRestore();
+      fetchUpdates.mockRestore();
+    }
+  });
+
   it("shows installation progress and failures inside the market detail dialog, then allows retry", async () => {
     const target = { variant: "market" as const, server: { id: "user:39", name: "kb-tourism" } };
     const onAction = vi.fn();

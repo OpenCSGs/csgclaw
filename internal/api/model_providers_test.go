@@ -110,6 +110,7 @@ func TestDesktopModelProviderCatalogRefreshesOpenCSG(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("HOME", t.TempDir())
+			t.Setenv("USERPROFILE", t.TempDir())
 			var calls atomic.Int32
 			gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path != "/v1/models" {
@@ -188,6 +189,7 @@ func TestDesktopModelProviderCatalogDiscardsRefreshAfterLoginChanges(t *testing.
 		}
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("HOME", t.TempDir())
+			t.Setenv("USERPROFILE", t.TempDir())
 			started := make(chan struct{}, 1)
 			release := make(chan struct{}, 1)
 			gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

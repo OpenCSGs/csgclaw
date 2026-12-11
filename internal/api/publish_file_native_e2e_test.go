@@ -34,6 +34,7 @@ func TestNativeCodexFilePublicationRecoveryAndDelivery(t *testing.T) {
 	}
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("CODEX_HOME", filepath.Join(home, "host"))
 	workspace := filepath.Join(home, "workspace")
 	if err := os.MkdirAll(workspace, 0700); err != nil {

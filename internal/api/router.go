@@ -47,6 +47,7 @@ func (h *Handler) registerCoreRoutes(router chi.Router) {
 		r.Route("/agents", func(r chi.Router) {
 			r.Get("/", h.listAgents)
 			r.Post("/", h.createAgent)
+			r.Get("/skill-health", h.handleAgentSkillHealth)
 			r.With(requireDescriptionJSON, h.guardArchivedAgent).Post("/{id}/description:generate", h.generateAgentDescription)
 			r.Options("/{id}/description:generate", descriptionPreflight)
 			r.Route("/{id}", func(r chi.Router) {

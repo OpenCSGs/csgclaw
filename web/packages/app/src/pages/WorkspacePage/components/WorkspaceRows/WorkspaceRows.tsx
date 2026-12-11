@@ -30,6 +30,8 @@ import { avatarFallbackText } from "@/shared/avatar";
 import { localizeRole } from "@/shared/i18n";
 import { RoomAvatar, resolveRoomAvatarMembers } from "@/components/business/RoomAvatar";
 import { classNames } from "@/shared/lib/classNames";
+import { skillReadErrorMessage } from "@/models/skillLibrary";
+import { useAgentSkillHealth } from "@/hooks/workspace/useAgentSkillHealth";
 import {
   conversationPendingQuestionCount,
   isAutonomousCoordinationNotice,
@@ -247,6 +249,10 @@ export type WorkspaceAgentRowProps = {
 };
 
 export function WorkspaceAgentRow({ item, active, t, onSelect, notification = false }: WorkspaceAgentRowProps) {
+  // Rows are the only place the batch skill-health snapshot is shown, so the
+  // request starts when a badge can appear. The hook's module cache keeps one
+  // in-flight request no matter how many rows mount together.
+  const skillErrors = useAgentSkillHealth().get(item.id || "") ?? [];
   const incomplete = isAgentIncomplete(item);
   const restartNeeded = isAgentRestartNeeded(item);
   const upgradeNeeded = isAgentUpgradeNeeded(item);
@@ -291,6 +297,15 @@ export function WorkspaceAgentRow({ item, active, t, onSelect, notification = fa
         ) : null}
         {restartNeeded ? (
           <span className={classNames(styles.miniBadge, styles.miniBadgeWarn)}>{t("profileRestartRequired")}</span>
+        ) : null}
+        {skillErrors.length ? (
+          <Tooltip
+            content={skillErrors.map((skill) => `${skill.name} · ${skillReadErrorMessage(skill.error, t)}`).join("\n")}
+          >
+            <span className={classNames(styles.miniBadge, styles.miniBadgeWarn)}>
+              {t("agentSkillErrorsBadge")} {skillErrors.length}
+            </span>
+          </Tooltip>
         ) : null}
       </span>
     </button>

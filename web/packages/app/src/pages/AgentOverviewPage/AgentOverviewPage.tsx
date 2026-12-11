@@ -4,7 +4,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } 
 import { useLocation, useNavigate } from "react-router-dom";
 import { Cloud, ExternalLink, List, LoaderCircle, LogIn, Plus, RefreshCw, Search } from "lucide-react";
 import { apiErrorCode } from "@/api/client";
-import { Button, LinkButton, PanelHeader, EmptyState, StatusBadge, TextInput } from "@/components/ui";
+import { Button, LinkButton, PanelHeader, EmptyState, StatusBadge, TextInput, Tooltip } from "@/components/ui";
 import { AgentAvatarContent, AgentAvatarImage } from "@/components/business/AgentAvatar";
 import { EntityPinHeading, EntityPinRow } from "@/components/business/EntityPinRow";
 import { entityPinKey, partitionPinned, usePinnedEntities, type Pinnable } from "@/hooks/workspace/usePinnedEntities";
@@ -36,6 +36,9 @@ import {
   WorkspacePaneTypes,
 } from "@/models/routing";
 import { defaultAgentAvatar } from "@/shared/avatarOptions";
+import type { TranslateFn } from "@/models/conversations";
+import { useAgentSkillHealth } from "@/hooks/workspace/useAgentSkillHealth";
+import { skillReadErrorMessage } from "@/models/skillLibrary";
 
 import styles from "./AgentOverviewPage.module.css";
 import { useAgentViewBindings } from "@/hooks/workspace/useAgentViewBindings";
@@ -106,6 +109,21 @@ function CloudSourceTemplate({
         inlineTemplateInstanceModel={instanceModel}
       />
     </Suspense>
+  );
+}
+
+function AgentSkillBadge({ agentID, t }: { agentID: string; t: TranslateFn }) {
+  const skillHealth = useAgentSkillHealth();
+  const skillErrors = skillHealth.get(agentID) ?? [];
+  if (!skillErrors.length) return null;
+  return (
+    <Tooltip
+      content={skillErrors.map((skill) => `${skill.name} · ${skillReadErrorMessage(skill.error, t)}`).join("\n")}
+    >
+      <span className={styles.rowSkillBadge}>
+        {t("agentSkillErrorsBadge")} {skillErrors.length}
+      </span>
+    </Tooltip>
   );
 }
 
@@ -297,6 +315,7 @@ export function AgentOverviewPage() {
                             aria-label={agentAvailabilityStatusLabel(item, t)}
                             title={agentAvailabilityStatusLabel(item, t)}
                           />
+                          <AgentSkillBadge agentID={item.id || ""} t={t} />
                         </span>
                         <small>{agentRoleLabel(item, t)}</small>
                       </span>

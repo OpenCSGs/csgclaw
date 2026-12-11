@@ -303,6 +303,26 @@ func TestInstallArchiveRejectsZipSlip(t *testing.T) {
 	}
 }
 
+func TestListKeepsSkillsWithBrokenMetadata(t *testing.T) {
+	root := t.TempDir()
+	mustWriteFile(t, filepath.Join(root, "alpha", "SKILL.md"), "---\ndescription: ok\n---\n# Alpha\n")
+	mustWriteFile(t, filepath.Join(root, "broken", "SKILL.md"), "---\ndescription: [unclosed\n---\n# Broken\n")
+
+	got, err := List(root)
+	if err != nil {
+		t.Fatalf("List() error = %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("len(List()) = %d, want 2", len(got))
+	}
+	if got[0].Name != "alpha" || got[0].Error != "" {
+		t.Fatalf("first skill = %+v, want alpha without error", got[0])
+	}
+	if got[1].Name != "broken" || got[1].Error != "invalid_metadata" {
+		t.Fatalf("second skill = %+v, want broken with invalid_metadata", got[1])
+	}
+}
+
 func mustZip(t *testing.T, files map[string]string) []byte {
 	t.Helper()
 	var buf bytes.Buffer

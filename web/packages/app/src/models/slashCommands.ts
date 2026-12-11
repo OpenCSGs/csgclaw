@@ -10,6 +10,7 @@ export type SlashSkillOption = {
   id?: string;
   enabled?: boolean;
   description?: string;
+  error?: string;
   name: string;
   source?: string;
   version?: string;

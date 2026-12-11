@@ -34,6 +34,7 @@ func TestMCPIdentityBrowserFixture(t *testing.T) {
 		t.Skip("set CSGCLAW_MCP_IDENTITY_BROWSER_READY")
 	}
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", t.TempDir())
 	t.Cleanup(stubAuthStatus(func(*http.Request) (auth.Status, error) { return auth.Status{}, nil }))
 	rt := &identityMCPRuntime{snapshotMCPServersRuntime: snapshotMCPServersRuntime{fakeCompatRuntime: fakeCompatRuntime{kind: agent.RuntimeKindCodex}}}
 	controller := mustNewSeededServiceWithOptions(t, []agent.Agent{{ID: "agent-identity", Name: "MCP验收", Role: agent.RoleWorker, RuntimeKind: agent.RuntimeKindCodex, RuntimeID: "rt-identity", Status: "running", ProfileComplete: true, MCPServers: map[string]any{}}}, agent.WithRuntime(rt))
@@ -76,6 +77,7 @@ func TestMCPIdentityBrowserFixture(t *testing.T) {
 // validator, real Engine persistence and isolated local state.
 func TestMCPIdentityHTTPFlow(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", t.TempDir())
 	rt := &identityMCPRuntime{snapshotMCPServersRuntime: snapshotMCPServersRuntime{fakeCompatRuntime: fakeCompatRuntime{kind: agent.RuntimeKindCodex}}}
 	controller := mustNewSeededServiceWithOptions(t, []agent.Agent{{ID: "agent-mcp-identity", Name: "identity", Role: agent.RoleWorker, RuntimeKind: agent.RuntimeKindCodex, RuntimeID: "rt-identity", Status: "running", ProfileComplete: true, MCPServers: map[string]any{}}}, agent.WithRuntime(rt))
 	h := &Handler{svc: controller, mcp: mcp.NewService(), agentEngine: agentengine.New(controller), workspace: controller.Workspace(), agentModels: controller.Models(), agentRuntime: controller}

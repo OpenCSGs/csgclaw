@@ -31,11 +31,16 @@ export function SkillsSection() {
   const updatesQuery = useSkillUpdatesQuery();
   const updates = updatesQuery.data?.items ?? [];
   const available = updates.filter((item) => item.available);
-  const checkFailed = updatesQuery.isError || updates.some((item) => item.error);
-  const checkUpdatedAt = updatesQuery.isError ? updatesQuery.errorUpdatedAt : updatesQuery.dataUpdatedAt;
 
   const skillsQuery = useWorkspaceSkillsQuery({ refetchInterval: 30000 });
   const skills = useMemo(() => skillsQuery.data ?? hub?.skills ?? [], [skillsQuery.data, hub?.skills]);
+  const installedSkillNames = useMemo(() => new Set(skills.map((skill) => skill.name)), [skills]);
+  // Only keep check failures for skills that still exist: a deleted skill must clear its
+  // banner immediately instead of waiting for the next 5 minute update-check refetch.
+  const checkFailed =
+    updatesQuery.isError || updates.some((item) => Boolean(item.error) && installedSkillNames.has(item.name));
+  const checkUpdatedAt = updatesQuery.isError ? updatesQuery.errorUpdatedAt : updatesQuery.dataUpdatedAt;
+  const skillsLoadFailed = skills.some((skill) => Boolean(skill.error));
   const remoteSkills = hub?.remoteSkills ?? [];
   const authed = isAuthenticated(controller.sidebarProps?.authStatus);
   const count = tab === "installed" ? skills.length : authed ? hub?.remoteSkillsTotal : null;
@@ -125,21 +130,26 @@ export function SkillsSection() {
             }
             updateNotice={
               <>
-                {checked && !updatesQuery.isFetching && !available.length && !checkFailed ? (
+                {checked && !updatesQuery.isFetching && !available.length && !checkFailed && !skillsLoadFailed ? (
                   <span role="status">{t("skillUpdatesUpToDate")}</span>
                 ) : null}
-                {checkFailed && !updatesQuery.isFetching && dismissedCheckAt !== checkUpdatedAt ? (
+                {(checkFailed && !updatesQuery.isFetching && dismissedCheckAt !== checkUpdatedAt) ||
+                skillsLoadFailed ? (
                   <InlineError className="flex items-center justify-between gap-2">
-                    <span role="alert">{t("skillUpdatesCheckFailed")}</span>
-                    <IconButton
-                      className="shrink-0"
-                      variant="tertiaryGray"
-                      size="sm"
-                      label={t("close")}
-                      title={t("close")}
-                      icon={<X size={14} />}
-                      onClick={() => setDismissedCheckAt(checkUpdatedAt)}
-                    />
+                    <span role="alert">
+                      {t(checkFailed ? "skillUpdatesCheckFailed" : "agentSkillMetadataUnavailable")}
+                    </span>
+                    {checkFailed ? (
+                      <IconButton
+                        className="shrink-0"
+                        variant="tertiaryGray"
+                        size="sm"
+                        label={t("close")}
+                        title={t("close")}
+                        icon={<X size={14} />}
+                        onClick={() => setDismissedCheckAt(checkUpdatedAt)}
+                      />
+                    ) : null}
                   </InlineError>
                 ) : null}
               </>

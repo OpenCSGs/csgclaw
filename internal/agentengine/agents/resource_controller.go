@@ -170,6 +170,36 @@ func (f *Controller) Get(ctx context.Context, agentID string, options contract.A
 	return item, err
 }
 
+// SkillAnomalies reports the skills whose metadata cannot be read, for every
+// listed Agent in one request. It reuses the lean metadata reader and skips
+// source and version resolution, so overview lists pay for anomalies only.
+func (f *Controller) SkillAnomalies(ctx context.Context) (map[string][]contract.SkillAnomaly, error) {
+	if f == nil {
+		return nil, &contract.TurnError{Code: contract.ErrorAgentUnavailable, Message: "agent service is unavailable"}
+	}
+	items, err := f.List(ctx, contract.AgentListOptions{})
+	if err != nil {
+		return nil, err
+	}
+	health := make(map[string][]contract.SkillAnomaly)
+	for _, item := range items {
+		if len(item.Spec.Skills) == 0 {
+			continue
+		}
+		anomalies, err := f.Workspace().SkillAnomalies(ctx, item.ID)
+		if err != nil {
+			if ctx != nil && ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			continue
+		}
+		if len(anomalies) > 0 {
+			health[item.ID] = anomalies
+		}
+	}
+	return health, nil
+}
+
 func (f *Controller) get(ctx context.Context, agentID string, options contract.AgentGetOptions) (contract.Agent, error) {
 	if f == nil {
 		return contract.Agent{}, &contract.TurnError{Code: contract.ErrorAgentUnavailable, Message: "agent service is unavailable"}

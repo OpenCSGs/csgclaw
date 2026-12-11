@@ -18,6 +18,7 @@ import (
 // rename cannot hide a healthy server behind another slow availability probe.
 func TestMCPCatalogRenameReusesAvailability(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", t.TempDir())
 	var handshakes atomic.Int32
 	releaseProbe := make(chan struct{})
 	upstream := mcpsdk.NewServer(&mcpsdk.Implementation{Name: "search", Version: "1"}, nil)

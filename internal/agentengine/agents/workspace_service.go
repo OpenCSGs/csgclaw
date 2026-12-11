@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"cmp"
 	"context"
 	"csgclaw/internal/agentengine/contract"
 	"csgclaw/internal/agentengine/registry"
@@ -30,6 +31,32 @@ func (s *WorkspaceService) SkillSummaries(ctx context.Context, agentID string) (
 		return nil, errors.New("agent not found")
 	}
 	return workspaceSkillSummaries(ctx, layout.SkillsRoot, agent, items)
+}
+
+// SkillAnomalies reports the Agent skills whose metadata cannot be read. It
+// uses the lean metadata reader that skips the install manifest and
+// origin/version recognition, so overview lists never pay for full skill
+// summaries and never see zero-valued enabled/source/version fields.
+func (s *WorkspaceService) SkillAnomalies(ctx context.Context, agentID string) ([]contract.SkillAnomaly, error) {
+	layout, err := s.AgentLayout(agentID)
+	if err != nil {
+		return nil, err
+	}
+	items, err := skilllocal.ListAnomalies(ctx, layout.SkillsRoot)
+	if err != nil {
+		if ctx != nil && ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, errors.New("Agent skill metadata is unavailable")
+	}
+	out := make([]contract.SkillAnomaly, 0, len(items))
+	for _, item := range items {
+		if item.Error == "" {
+			continue
+		}
+		out = append(out, contract.SkillAnomaly{ID: cmp.Or(item.ID, item.Name), Name: item.Name, Error: item.Error})
+	}
+	return out, nil
 }
 
 func (s *WorkspaceService) SkillSummariesPage(ctx context.Context, agentID string, q resourcequery.Query) ([]contract.SkillSummary, *resourcequery.Metadata, error) {

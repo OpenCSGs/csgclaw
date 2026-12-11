@@ -417,3 +417,15 @@
   padding: 0 10px;
   line-height: 20px;
 }
+
+.rowSkillBadge {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--warning-50);
+  color: var(--warning-700);
+  font-size: 11px;
+  line-height: 18px;
+  font-weight: 500;
+  white-space: nowrap;
+}

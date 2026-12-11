@@ -287,7 +287,7 @@ describe("AgentDetailPane metadata editing", () => {
     expect(screen.getByRole("button", { name: t("agentProfileTab") })).toHaveAttribute("aria-current", "location");
   });
 
-  it("shows a dash for unreadable skill descriptions", async () => {
+  it("shows the unreadable reason on the affected skill card", async () => {
     const user = userEvent.setup();
     render(
       <Harness
@@ -300,9 +300,31 @@ describe("AgentDetailPane metadata editing", () => {
     );
     await user.click(screen.getByRole("button", { name: /agentProfileSkillsTab/ }));
     expect(screen.getByText("alpha")).toBeVisible();
-    expect(screen.getByText("-")).toBeVisible();
+    expect(screen.getByText("agentSkillInvalidMetadataDetail")).toBeVisible();
+    expect(screen.queryByText("-")).not.toBeInTheDocument();
     expect(screen.getByText("Beta skill")).toBeVisible();
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    // Any per-skill failure also raises the list-level banner.
+    expect(screen.getByRole("alert")).toHaveTextContent("agentSkillMetadataUnavailable");
+  });
+
+  it("marks the individual skill whose metadata failed to load", async () => {
+    render(
+      <Harness
+        workspaceSupported
+        skills={[
+          { name: "good", description: "Read documents" },
+          { name: "broken", error: "metadata_unavailable" },
+        ]}
+      />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: /agentProfileSkillsTab/ }));
+    const broken = screen.getByRole("button", { name: /^broken/ }).closest("article")!;
+    expect(within(broken).getByText("agentSkillLoadFailedBadge")).toBeVisible();
+    expect(within(broken).getByText("agentSkillMetadataUnavailableDetail")).toBeVisible();
+    expect(broken).toHaveAttribute("data-csg-error", "true");
+    const good = screen.getByRole("button", { name: /^good/ }).closest("article")!;
+    expect(within(good).queryByText("agentSkillLoadFailedBadge")).not.toBeInTheDocument();
+    expect(good).not.toHaveAttribute("data-csg-error");
   });
 
   it.each(["agent-1", "agent-manager"])("confirms recreation from the pending badge for %s", async (id) => {

@@ -425,6 +425,24 @@ func (a *memoryAgents) List(_ context.Context, options agentengine.AgentListOpti
 	return out, nil
 }
 
+func (a *memoryAgents) SkillAnomalies(_ context.Context) (map[string][]agentengine.SkillAnomaly, error) {
+	a.client.mu.Lock()
+	defer a.client.mu.Unlock()
+	health := make(map[string][]agentengine.SkillAnomaly)
+	for id, item := range a.client.agents {
+		if item.ArchivedAt != nil {
+			continue
+		}
+		for _, summary := range item.Status.SkillSummaries {
+			if summary.Error == "" {
+				continue
+			}
+			health[id] = append(health[id], agentengine.SkillAnomaly{ID: cmp.Or(summary.ID, summary.Name), Name: summary.Name, Error: summary.Error})
+		}
+	}
+	return health, nil
+}
+
 func mergeMemoryUpdate(current agentengine.AgentSpec, request agentengine.AgentUpdateRequest) agentengine.AgentSpec {
 	next := cloneSpec(current)
 	for _, field := range request.FieldMask {
