@@ -15,7 +15,10 @@ type endpoints struct {
 }
 
 var endpointsBySite = map[string]endpoints{
-	auth.StageCSGHubBaseURL: {IAM: "http://39.96.215.211:82", S3: "http://39.96.215.211:81"},
+	auth.StageCSGHubBaseURL: {
+		IAM: "https://drive-iam.opencsg-stg.com",
+		S3:  "https://drive.opencsg-stg.com",
+	},
 }
 
 type driveSession struct {
