@@ -26,7 +26,7 @@ make
 The default build:
 
 1. Builds the Web UI into `web/static-dist/`.
-2. Builds `bin/csgclaw`, the host-platform `bin/csgclaw-cli`, and the bundled `bin/codex` and `bin/rclone`. Windows bundles also include the WinFsp MSI. For offline Drive dependency packaging, set `CSGCLAW_DRIVE_DOWNLOAD_DIR` to a directory containing the upstream rclone ZIP and Windows MSI with their original names. The build checks both SHA-256 hashes.
+2. Builds `bin/csgclaw`, the host-platform `bin/csgclaw-cli`, and the bundled `bin/codex` and `bin/rclone`. Windows bundles also include the WinFsp MSI. For offline Drive dependency packaging, set `CSGCLAW_DRIVE_DOWNLOAD_DIR` to a directory containing the upstream rclone ZIP and Windows MSI with their original names. The build verifies installed files by SHA-256 and skips downloading and extracting them when they match. Verified downloads are cached in the OS user cache under `csgclaw/drive-downloads` for reuse across output directories.
 
 `make build-all` is retained as an alias of `make build`. Codex is bundled with the application; DeepSeek Harness is installed on demand.
 
