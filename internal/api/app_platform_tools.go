@@ -654,14 +654,14 @@ func (h *Handler) registerAppRoomTools(agentID string) {
 		return map[string]bool{"acknowledged": err == nil}, err
 	})
 	messageFields := platformTextFields("room_id", "content", "mention_id", "client_message_id", "thread_root_id")
-	messageFields["handoff_issue"] = map[string]any{"type": "integer", "minimum": 1, "description": "Scion room handoff: link this room issue in its original task topic and notify the Agent in mention_id. Put the next action in content."}
+	messageFields["handoff_issue"] = map[string]any{"type": "integer", "minimum": 1, "description": "Scion handoff: link this repository issue in the task topic and notify the Agent in mention_id. Put the next action in content."}
 	h.addAppPlatformTool(agentID, "message_send", "Send a message as yourself to a room you belong to. Mentions follow the room's routing policy. In an on-demand room, message mentions do not dispatch work; use room_task_dispatch to start a Worker and room_task_message for task-scoped communication.", messageFields, []string{"room_id", "content"}, false, func(ctx context.Context, req *mcp.CallToolRequest, args map[string]any) (any, error) {
 		if err := h.requirePlatformRoom(agentID, platformText(args, "room_id")); err != nil {
 			return nil, err
 		}
 		actor := h.agentPlatformParticipant(agentID)
 		if _, handoff := args["handoff_issue"]; handoff {
-			if err := h.prepareScionHandoff(args, actor); err != nil {
+			if err := h.prepareScionHandoff(ctx, args, actor); err != nil {
 				return nil, err
 			}
 		} else if result, handled, err := h.sendScionIssueReply(ctx, actor, args); handled {

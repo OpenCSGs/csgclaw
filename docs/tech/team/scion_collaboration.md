@@ -71,8 +71,9 @@ A 先在已完成的 `#31` 留下交付和验证记录，接着在原任务群�
 
 | 动作 | 工具 |
 | --- | --- |
-| 查本次协作议题、某张议题及其评论 | `room_scion_inspect`，用 `issues` 或 `issue` |
+| 查仓库议题、某张议题及其评论 | `room_scion_inspect`，用 `issues` 或 `issue` |
 | 创建议题，记录负责人和交付路径 | `room_scion_work create`，按需填写 `kind`、`parent`、`blocked_by`，执行议题填写 `owner_id` 和 `path` |
+| 指派或更换已有议题的负责人 | 无预设流程时，队长用 `room_scion_work assign`，填写原议题的 `number` 和房间 Agent 的 `owner_id`。队长可提前指派受阻议题。委托身份到期后，重新指派会写入当前身份。 |
 | 认领、更新进度、提交交付 | `room_scion_work`，依次用 `claim`、`progress`、`deliver` |
 | 在议题里记录交付证据 | `room_scion_work comment`，填写已完成议题的编号和正文。单独向成员提问时可以填写 `mention_ids` |
 | 在原任务群话题交接 | `message_send`，用 `handoff_issue` 填已完成的议题号，`mention_id` 填下一位 Agent，正文写清下一步 |

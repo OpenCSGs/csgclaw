@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -31,7 +32,11 @@ func (h *Handler) createScionWork(ctx context.Context, c scionClient, room apity
 	if epic && (in.Path != "" || in.FlowStage != "" || in.OwnerID != "") {
 		return nil, errors.New("assign file paths and stage owners to the epic's deliverables")
 	}
-	if !epic && (in.Path == "" || checkScionPlan([]roomtask.PlanItem{{ScionPath: in.Path}}, "") != nil) {
+	repositoryWork := usesRepositoryScionIssues(room)
+	if repositoryWork && !epic && strings.TrimSpace(in.OwnerID) == "" {
+		return nil, errors.New("choose a room Agent with owner_id before creating a repository task issue")
+	}
+	if !epic && ((!repositoryWork && in.Path == "") || in.Path != "" && checkScionPlan([]roomtask.PlanItem{{ScionPath: in.Path}}, "") != nil) {
 		return nil, errors.New("provide a title and a repository-relative file path")
 	}
 	if room.Flow == nil && in.FlowStage != "" {
@@ -62,7 +67,7 @@ func (h *Handler) createScionWork(ctx context.Context, c scionClient, room apity
 			}
 		}
 	}
-	if in.OwnerID != "" {
+	if !repositoryWork && in.OwnerID != "" {
 		in.OwnerID = h.resolveCSGClawParticipantUserID(in.OwnerID)
 		if !h.im.IsScionAgentMember(room.ID, in.OwnerID) {
 			return nil, errors.New("assign the work to an Agent in this room")
@@ -86,7 +91,10 @@ func (h *Handler) createScionWork(ctx context.Context, c scionClient, room apity
 	if in.Blockers == nil {
 		args["blocked_by"] = []int{}
 	}
-	if !epic {
+	if repositoryWork && in.Path != "" {
+		args["scope_paths"] = []string{in.Path}
+	}
+	if !repositoryWork && !epic {
 		refs, err := scionBranches(ctx, c)
 		if err != nil {
 			return nil, err
@@ -104,9 +112,28 @@ func (h *Handler) createScionWork(ctx context.Context, c scionClient, room apity
 	if in.Acceptance != "" {
 		args["acceptance"] = in.Acceptance
 	}
+	var assignees []string
+	if repositoryWork && !epic {
+		member, subject, err := h.repositoryScionAssignee(ctx, c, room, in.OwnerID)
+		if err != nil {
+			return nil, err
+		}
+		in.OwnerID, assignees = member, []string{subject}
+		args["assignees"] = assignees
+	}
 	var issue scionIssue
 	if err := c.Call(ctx, "issue_create", args, &issue); err != nil {
 		return nil, err
+	}
+	if repositoryWork {
+		if issue.Number <= 0 || issue.State == "" {
+			return nil, errors.New("Scion did not confirm issue creation")
+		}
+		if !epic && !slices.Equal(issue.Assignees, assignees) {
+			return nil, fmt.Errorf("Scion returned issue #%d without the requested assignee; inspect and assign that issue before handing it off", issue.Number)
+		}
+		h.scionIssueEvent(room, actor, issue.Number, "created", "", in.Title, in.OwnerID)
+		return issue, nil
 	}
 	for _, w := range room.ScionWork {
 		if w.Number == issue.Number {

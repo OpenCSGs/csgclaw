@@ -25,7 +25,7 @@ func TestScionHandoffFromIssueCommentPostsOnceInOriginalTaskTopic(t *testing.T) 
 		return msg
 	}
 	original, other := input("Research report"), input("Unrelated request")
-	remote := &testScion{issues: map[int]scionIssue{}, deps: map[int][]int{}, files: map[string]string{}, branches: map[string]string{"trunk": strings.Repeat("a", 66)}}
+	remote := &testScion{issues: map[int]scionIssue{}, deps: map[int][]int{}, files: map[string]string{}, branches: map[string]string{"trunk": strings.Repeat("a", 66)}, nativeClaims: true}
 	h.scionRooms.connect = func(context.Context, apitypes.Room) (scionClient, error) { return remote, nil }
 	work := func(actor string, in scionWorkInput) any {
 		t.Helper()
@@ -35,16 +35,16 @@ func TestScionHandoffFromIssueCommentPostsOnceInOriginalTaskTopic(t *testing.T) 
 		}
 		return out
 	}
-	epic := work("manager", scionWorkInput{Operation: "create", Kind: "epic", Title: "Research", SourceID: original.ID}).(apitypes.ScionWorkItem)
-	if epic.Path != "" || epic.Branch != "" || epic.Kind != "epic" {
+	epic := work("manager", scionWorkInput{Operation: "create", Kind: "epic", Title: "Research", SourceID: original.ID}).(scionIssue)
+	if len(epic.Paths) != 0 || epic.Kind != "epic" {
 		t.Fatalf("epic: %+v", epic)
 	}
 	child := scionWorkInput{Operation: "create", Kind: "feature", Title: "Collect evidence", Path: "sources.md", OwnerID: "dev", SourceID: original.ID, Parent: epic.Number}
-	item := work("manager", child).(apitypes.ScionWorkItem)
-	if work("manager", child).(apitypes.ScionWorkItem).Number != item.Number || item.OwnerID != h.resolveCSGClawParticipantUserID("dev") || remote.issues[item.Number].Kind != "feature" || remote.issues[item.Number].Parent != epic.Number {
+	item := work("manager", child).(scionIssue)
+	if work("manager", child).(scionIssue).Number != item.Number || len(item.Assignees) != 1 || item.Assignees[0] != h.scionRoomAgentID("dev") || item.Kind != "feature" || item.Parent != epic.Number {
 		t.Fatalf("assignment or hierarchy lost: %+v %+v", item, remote.issues)
 	}
-	next := work("manager", scionWorkInput{Operation: "create", Title: "Verify", Path: "report.md", SourceID: original.ID, Parent: epic.Number, OwnerID: "qa", Blockers: []int{item.Number}}).(apitypes.ScionWorkItem)
+	next := work("manager", scionWorkInput{Operation: "create", Title: "Verify", Path: "report.md", SourceID: original.ID, Parent: epic.Number, OwnerID: "qa", Blockers: []int{item.Number}}).(scionIssue)
 	if next.Kind != "task" || len(remote.deps[next.Number]) != 1 || remote.deps[next.Number][0] != item.Number {
 		t.Fatalf("incorrect prerequisite: %+v", remote.deps)
 	}
@@ -55,6 +55,9 @@ func TestScionHandoffFromIssueCommentPostsOnceInOriginalTaskTopic(t *testing.T) 
 		work("dev", scionWorkInput{Operation: op, Number: item.Number, Stage: "test", Progress: "Verified", Content: "Evidence"})
 	}
 	saved, _ := h.im.Room(room.ID)
+	if len(saved.ScionWork) != 0 {
+		t.Fatal("repository issue was persisted as room work")
+	}
 	var steps []string
 	for _, event := range saved.Messages {
 		if event.Event == nil || event.Event.Key != "scion_issue_changed" || event.Event.Title != "#2" {
@@ -62,7 +65,7 @@ func TestScionHandoffFromIssueCommentPostsOnceInOriginalTaskTopic(t *testing.T) 
 		}
 		action, _ := event.Metadata["scion_action"].(string)
 		steps = append(steps, action)
-		if action == "created" && event.Metadata["issue_assignee"] != item.OwnerID {
+		if action == "created" && event.Metadata["issue_assignee"] != h.resolveCSGClawParticipantUserID("dev") {
 			t.Fatalf("missing assignment: %+v", event)
 		}
 		if event.RelatesTo != nil || len(event.Mentions) > 0 || event.CreatedAt.IsZero() {
@@ -116,8 +119,10 @@ func TestScionHandoffFromIssueCommentPostsOnceInOriginalTaskTopic(t *testing.T) 
 		}
 	}
 	args["thread_root_id"] = other.ID
-	denyTaskTool(t, client, "message_send", args)
-	delete(args, "thread_root_id")
+	if err := h.bindAutonomousRoomMessage(args, "message_send", room.ID, original.ID, event.ID); err == nil {
+		t.Fatal("handoff escaped the current task topic")
+	}
+	args["thread_root_id"] = original.ID
 	args["mention_id"] = "admin"
 	denyTaskTool(t, client, "message_send", args)
 	args["mention_id"] = "outsider"

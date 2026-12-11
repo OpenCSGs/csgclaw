@@ -150,6 +150,14 @@ type scionChildSummary struct {
 	Done  int `json:"done,omitempty"`
 }
 
+type scionIssueClaim struct {
+	Stage     string `json:"stage,omitempty"`
+	LastStage string `json:"last_stage,omitempty"`
+	Agent     string `json:"agent_name"`
+	AgentID   string `json:"agent_id,omitempty"`
+	Progress  string `json:"last_progress"`
+}
+
 type scionIssue struct {
 	Repository        string                 `json:"repo,omitempty"`
 	Permissions       *scionIssuePermissions `json:"permissions,omitempty"`
@@ -190,22 +198,16 @@ type scionIssue struct {
 		Review int    `json:"review"`
 		Phase  string `json:"phase"`
 	} `json:"submission,omitempty"`
-	Layer    int      `json:"layer"`
-	Critical bool     `json:"critical"`
-	Paths    []string `json:"scope_paths,omitempty"`
-	Number   int      `json:"number"`
-	Title    string   `json:"title"`
-	State    string   `json:"state"`
-	Lane     string   `json:"board_lane"`
-	Reason   string   `json:"close_reason"`
-	Claim    *struct {
-		Stage     string `json:"stage,omitempty"`
-		LastStage string `json:"last_stage,omitempty"`
-		Agent     string `json:"agent_name"`
-		AgentID   string `json:"agent_id,omitempty"`
-		Progress  string `json:"last_progress"`
-	} `json:"claim,omitempty"`
-	Progress  []scionProgress `json:"progress,omitempty"`
+	Layer     int              `json:"layer"`
+	Critical  bool             `json:"critical"`
+	Paths     []string         `json:"scope_paths,omitempty"`
+	Number    int              `json:"number"`
+	Title     string           `json:"title"`
+	State     string           `json:"state"`
+	Lane      string           `json:"board_lane"`
+	Reason    string           `json:"close_reason"`
+	Claim     *scionIssueClaim `json:"claim,omitempty"`
+	Progress  []scionProgress  `json:"progress,omitempty"`
 	Relations []struct {
 		Kind   string `json:"kind"`
 		Number int    `json:"number"`
@@ -447,8 +449,11 @@ func (h *Handler) handleScionBoard(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	workByNumber := make(map[int]apitypes.ScionWorkItem, len(room.ScionWork))
-	for _, item := range room.ScionWork {
-		workByNumber[item.Number] = item
+	repositoryWork := usesRepositoryScionIssues(room)
+	if !repositoryWork {
+		for _, item := range room.ScionWork {
+			workByNumber[item.Number] = item
+		}
 	}
 	decorate := func(issue *scionIssue) {
 		item, tracked := workByNumber[issue.Number]
@@ -493,6 +498,10 @@ func (h *Handler) handleScionBoard(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Query().Get("scope") == "repository" {
 		writeJSON(w, 200, graph)
+		return
+	}
+	if repositoryWork {
+		writeJSON(w, 200, graph.Nodes)
 		return
 	}
 	linked := linkedByDiscussion
