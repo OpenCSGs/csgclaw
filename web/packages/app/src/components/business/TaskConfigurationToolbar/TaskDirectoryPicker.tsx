@@ -14,7 +14,11 @@ import {
 } from "@/components/ui";
 import { getMissingDriveDirectories } from "@/api/driveWorkspace";
 import { localizeAPIError } from "@/shared/i18n";
-import { pickLocalDirectoryPath } from "@/components/business/ProfileControls/runtimeOptionDirectoryPicker";
+import { ServerDirectoryPicker } from "@/components/business/ServerDirectoryPicker";
+import {
+  pickLocalDirectoryPath,
+  nativeDirectoryPickerAvailable,
+} from "@/components/business/ProfileControls/runtimeOptionDirectoryPicker";
 import {
   readTaskDirectories,
   rememberTaskDirectory,
@@ -90,6 +94,8 @@ export function TaskDirectoryPicker({
   const [error, setError] = useState("");
   const [cloudOpen, setCloudOpen] = useState(false);
   const [manualOpen, setManualOpen] = useState(false);
+  const [serverOpen, setServerOpen] = useState(false);
+  const useNativePicker = nativeDirectoryPickerAvailable();
   const [draft, setDraft] = useState("");
   const [applying, setApplying] = useState(false);
   const [recent, setRecent] = useState<{ id: string; choices: CloudTaskDirectory[]; error?: unknown }>();
@@ -162,16 +168,27 @@ export function TaskDirectoryPicker({
       return true;
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : t("sendFailed"));
-      if (!manualOpen) setOpen(true);
+      if (!manualOpen && !serverOpen) setOpen(true);
       return false;
     }
   }
+  function openServerDirectoryPicker() {
+    openingDialog.current = true;
+    setError("");
+    setOpen(false);
+    setServerOpen(true);
+  }
   async function pickLocal() {
+    if (!useNativePicker) {
+      openServerDirectoryPicker();
+      return;
+    }
     setPicking(true);
     setError("");
     try {
       const path = await pickLocalDirectoryPath();
-      if (path) await choose(path);
+      if (path === undefined) openServerDirectoryPicker();
+      else if (path) await choose(path);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : t("sendFailed"));
       setOpen(true);
@@ -289,7 +306,11 @@ export function TaskDirectoryPicker({
           ...(cloudDrive
             ? [
                 { value: "cloud", textValue: t("driveBrowseDirectories"), icon: Cloud },
-                { value: "local", textValue: t("driveChooseLocalFolder"), icon: Folder },
+                {
+                  value: "local",
+                  textValue: t(useNativePicker ? "driveChooseLocalFolder" : "serverDirectoryChoose"),
+                  icon: Folder,
+                },
                 { value: "manual", textValue: t("driveEnterPath"), icon: Pencil },
               ].map(({ value, textValue, icon: Icon }) => ({
                 value,
@@ -349,7 +370,7 @@ export function TaskDirectoryPicker({
                     onClick={() => void pickLocal()}
                   >
                     <AddDirectoryIcon />
-                    {t(picking ? "iaWorkdirAdding" : "iaWorkdirAdd")}
+                    {t(picking ? "iaWorkdirAdding" : useNativePicker ? "iaWorkdirAdd" : "serverDirectoryChoose")}
                   </Button>
                   <Button
                     variant="tertiaryColor"
@@ -374,6 +395,16 @@ export function TaskDirectoryPicker({
           t={t}
           onClose={() => setCloudOpen(false)}
           onCloseAutoFocus={restoreTriggerFocus}
+        />
+      )}
+      {serverOpen && (
+        <ServerDirectoryPicker
+          initialPath={cloudDrive?.id ? defaultDirectory : effective}
+          error={error}
+          onChoose={choose}
+          onClose={() => setServerOpen(false)}
+          onCloseAutoFocus={restoreTriggerFocus}
+          t={t}
         />
       )}
       <DialogRoot

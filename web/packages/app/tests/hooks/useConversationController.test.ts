@@ -216,7 +216,7 @@ describe("useConversationController slash skill helpers", () => {
     });
     expect(candidates.map((item) => item.name)).toEqual(ids);
     for (const id of ids) {
-      expect(normalizeSlashShorthandForPayload("/" + id)).toBe(slashSkillCommandText(id));
+      expect(normalizeSlashShorthandForPayload("/" + id, id)).toBe(slashSkillCommandText(id));
     }
   });
 
@@ -235,13 +235,13 @@ describe("useConversationController slash skill helpers", () => {
   });
 
   it("normalizes slash-command shorthand into canonical XML before send", () => {
-    expect(normalizeSlashShorthandForPayload("/skill-creator")).toBe(
+    expect(normalizeSlashShorthandForPayload("/skill-creator", "skill-creator")).toBe(
       '<slash-command name="use-skill" arg="skill-creator"></slash-command>',
     );
-    expect(normalizeSlashShorthandForPayload("/skill-creator build a review")).toBe(
+    expect(normalizeSlashShorthandForPayload("/skill-creator build a review", "skill-creator")).toBe(
       '<slash-command name="use-skill" arg="skill-creator"></slash-command> build a review',
     );
-    expect(normalizeSlashShorthandForPayload("  /skill-creator   build a review  ")).toBe(
+    expect(normalizeSlashShorthandForPayload("  /skill-creator   build a review  ", "skill-creator")).toBe(
       '<slash-command name="use-skill" arg="skill-creator"></slash-command> build a review',
     );
     expect(normalizeSlashShorthandForPayload("/new")).toBe(

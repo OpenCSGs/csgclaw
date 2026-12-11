@@ -523,6 +523,10 @@ func (h *Handler) handleLocalDirectoryPicker(w http.ResponseWriter, r *http.Requ
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	if r.URL.Query().Get("local_client") == "1" && !localWorkspaceClient(r) {
+		w.WriteHeader(http.StatusNotImplemented)
+		return
+	}
 	picker := h.localDirectoryPicker
 	if picker == nil {
 		picker = selectLocalDirectory

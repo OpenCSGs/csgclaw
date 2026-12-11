@@ -1976,6 +1976,10 @@ SSE 事件 `request_user_input` 的顶层字段为 `type`、`interaction_id`、`
 - `/api/bots/{id}/llm/*`
 - 任何未在 `internal/api/router.go` 中注册的旧路径
 
+## 服务端目录选择
+
+`GET /api/v1/local/directories?path=...` 列出 CSGClaw 服务进程可见的直接子目录。省略 `path` 时从服务用户的主目录开始。响应包含当前绝对路径 `path`、父路径 `parent`（文件系统根目录为空），以及由名称 `name` 和绝对路径 `path` 组成的 `directories`。此接口只返回目录信息，允许同源回环客户端或通过服务认证的请求，Agent 凭证无法调用。
+
 ## 聊天侧栏文件
 
 ### `GET /api/v1/agents/{id}/workspace?path=...&depth=1`

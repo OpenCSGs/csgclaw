@@ -1,3 +1,4 @@
+import { matchAgentSkillShorthand } from "@/api/agentResources";
 import { CANONICAL_MANAGER_AGENT_ID } from "@/shared/constants/agents";
 import { usePersistedComposerDraft } from "@/hooks/usePersistedComposerDraft";
 import {
@@ -13,9 +14,9 @@ import { useConversationMessageSync } from "./useConversationMessageSync";
 import { useQueryClient } from "@tanstack/react-query";
 import { workspaceQueryKeys } from "./workspaceQueries";
 import {
-  canonicalizeComposerCommand,
   isManagementSlashCommand,
   normalizeSlashShorthandForPayload,
+  slashShorthandCandidate,
 } from "@/models/slashCommands";
 export { normalizeSlashShorthandForPayload, slashSkillCommandText } from "@/models/slashCommands";
 import {
@@ -1270,6 +1271,21 @@ export function useConversationController({
     });
   }, [activeConversationId, showInvite]);
 
+  async function resolveMessageSkill(content: string, sendKey: string, agentID: string): Promise<string | null> {
+    if (sendLocksRef.current[sendKey]) return null;
+    sendLocksRef.current[sendKey] = true;
+    try {
+      return await matchAgentSkillShorthand(content, agentID, Boolean(resourceAgentID));
+    } catch (error) {
+      const message = localizeAPIError(error, t, t("agentSkillsLoadFailed"));
+      if (sendKey === activeConversationId) setComposerError(message, sendKey);
+      else setThreadError(message);
+      return null;
+    } finally {
+      delete sendLocksRef.current[sendKey];
+    }
+  }
+
   async function sendMessage(confirmed = false): Promise<void> {
     if (!managerDirect && isManagementSlashCommand(draftText)) {
       setComposerError(t("slashManagerOnly"));
@@ -1309,12 +1325,22 @@ export function useConversationController({
     if (selectedAttachments.length !== attachmentDrafts.length) return;
     const attachments = selectedAttachments.map((draft) => draft.file);
     const serializedDraft = serializeComposerSegments(draftSegments);
+    const lookupAgent = cloudTask ? "" : activeConversationAgentId;
+    const matchedSkill =
+      lookupAgent && slashShorthandCandidate(serializedDraft)?.name === "use-skill"
+        ? await resolveMessageSkill(serializedDraft, roomID, lookupAgent)
+        : "";
+    if (matchedSkill === null) return;
     const { content, resource_refs } =
       cloudTask && !draftSegments.some((segment) => segment.type === "resource")
         ? { content: draftText.trim(), resource_refs: [] }
         : resourceAgentID || draftSegments.some((segment) => segment.type === "resource")
-          ? resourceMessageInput(draftSegments, canonicalizeComposerCommand(serializedDraft))
-          : { content: normalizeSlashShorthandForPayload(serializedDraft), resource_refs: [] };
+          ? resourceMessageInput(draftSegments, serializedDraft, matchedSkill)
+          : { content: normalizeSlashShorthandForPayload(serializedDraft, matchedSkill), resource_refs: [] };
+    if (matchedSkill && !canSendResources(content, resource_refs, attachments.length)) {
+      setComposerError(t("composerResourceMessageInvalid"), roomID);
+      return;
+    }
     if (cloudTask) {
       if (!content && !attachments.length && !canSendResources(content, resource_refs, attachments.length)) return;
       if (!confirmed && cloudConsent.request(() => void sendMessage(true), attachments.length > 0)) return;
@@ -1569,10 +1595,17 @@ export function useConversationController({
       return;
     }
     const serializedDraft = serializeComposerSegments(activeThreadDraftSegments);
+    const threadSendKey = `thread:${activeThreadDraftKey}`;
+    const lookupAgent = cloudTask ? "" : activeConversationAgentId;
+    const matchedSkill =
+      lookupAgent && slashShorthandCandidate(serializedDraft)?.name === "use-skill"
+        ? await resolveMessageSkill(serializedDraft, threadSendKey, lookupAgent)
+        : "";
+    if (matchedSkill === null) return;
     const input =
       resourceAgentID || activeThreadDraftSegments.some((segment) => segment.type === "resource")
-        ? resourceMessageInput(activeThreadDraftSegments, serializedDraft)
-        : { content: normalizeSlashShorthandForPayload(serializedDraft), resource_refs: [] };
+        ? resourceMessageInput(activeThreadDraftSegments, serializedDraft, matchedSkill)
+        : { content: normalizeSlashShorthandForPayload(serializedDraft, matchedSkill), resource_refs: [] };
     const text = input.content;
     const selection = activeThreadSelectionRef.current;
     if (
@@ -1581,9 +1614,12 @@ export function useConversationController({
       !activeThreadRootID ||
       !selection ||
       selection.roomID !== activeConversation.id ||
-      selection.rootID !== activeThreadRootID ||
-      !canSendResources(text, input.resource_refs, activeThreadAttachmentDrafts.length)
+      selection.rootID !== activeThreadRootID
     ) {
+      return;
+    }
+    if (!canSendResources(text, input.resource_refs, activeThreadAttachmentDrafts.length)) {
+      setThreadError(t("composerResourceMessageInvalid"));
       return;
     }
     const messageUsesOpenCSG = outgoingSegmentsUseOpenCSG(activeThreadDraftSegments);
@@ -1596,7 +1632,6 @@ export function useConversationController({
       return;
     }
 
-    const threadSendKey = `thread:${activeThreadDraftKey}`;
     if (sendLocksRef.current[threadSendKey]) {
       return;
     }

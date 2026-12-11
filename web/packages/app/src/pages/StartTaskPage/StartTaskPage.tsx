@@ -1,3 +1,4 @@
+import { matchAgentSkillShorthand } from "@/api/agentResources";
 import { SidebarChevronIcon } from "@/components/business/Icons";
 import { useComposerCompact } from "@/shared/layout/useComposerCompact";
 import { usePersistedComposerDraft } from "@/hooks/usePersistedComposerDraft";
@@ -100,6 +101,7 @@ import {
   normalizeSlashShorthandForPayload,
   suggestedSlashCommandNames,
   slashCommandLabel,
+  slashShorthandCandidate,
 } from "@/models/slashCommands";
 import {
   buildSlashPickerState,
@@ -468,7 +470,7 @@ function StartTaskForm({
     });
   }
 
-  function messageInput(prompt: string) {
+  function messageInput(prompt: string, matchedSkill = "") {
     if (selectedCloud && !resources.length) return { content: prompt.trim(), resource_refs: [] };
     if (selectedCloud)
       return resourceMessageInput(
@@ -480,8 +482,9 @@ function StartTaskForm({
       ? resourceMessageInput(
           resources.map((resource) => resourceSegment(resource)),
           content,
+          matchedSkill,
         )
-      : { content: normalizeSlashShorthandForPayload(content), resource_refs: [] };
+      : { content: normalizeSlashShorthandForPayload(content, matchedSkill), resource_refs: [] };
   }
   const actionSuggestions = resourcePicker.active ? [] : composerActionSuggestions(draft, managerDirect);
   const composerHelpId = `${panelID}-composer-help`;
@@ -695,7 +698,7 @@ function StartTaskForm({
       setError(t("slashManagerOnly"));
       return;
     }
-    const input = messageInput(prompt);
+    const draftInput = messageInput(prompt);
     const fileReferences = selectedCloud ? [] : promptMentions.fileReferences(prompt);
     if (
       inFlight.current ||
@@ -705,7 +708,7 @@ function StartTaskForm({
       cloudOffline ||
       (!empty &&
         (missingAttachments ||
-          !canSendResources(input.content, input.resource_refs, attachments.length + fileReferences.length)))
+          !canSendResources(draftInput.content, draftInput.resource_refs, attachments.length + fileReferences.length)))
     )
       return;
     if (!selectedCloud && !selectedAgent && !selectedTeam && selected !== "solo") {
@@ -729,6 +732,18 @@ function StartTaskForm({
     const releaseDraft = subscribeToComposerDraft(draftKey, () => {});
     try {
       if (modelMissing) throw new Error(t("taskEntryModelMissing"));
+      const matchedSkill =
+        !empty && slashAgentID && slashShorthandCandidate(draftInput.content)?.name === "use-skill"
+          ? await matchAgentSkillShorthand(draftInput.content, slashAgentID, Boolean(resourceAgentID))
+          : "";
+      const input = matchedSkill ? messageInput(prompt, matchedSkill) : draftInput;
+      if (
+        matchedSkill &&
+        !canSendResources(input.content, input.resource_refs, attachments.length + fileReferences.length)
+      ) {
+        setError(t("composerResourceMessageInvalid"));
+        return;
+      }
       if (!empty) {
         if (modelProviderConfigUsesOpenCSG(selectedProfile) && !readySidebar.onRequireOpenCSGAuthentication?.()) return;
         const provider = normalizeAuthProviderName(selectedProfile?.provider);

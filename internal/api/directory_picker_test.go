@@ -3,6 +3,8 @@ package api
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os/exec"
 	"slices"
 	"strings"
@@ -181,5 +183,25 @@ func TestPickDirectoryWindowsUsesSeparatedSTACommands(t *testing.T) {
 	}
 	if !strings.Contains(script, `$dialog.ShowDialog($owner)`) {
 		t.Fatalf("PowerShell dialog is not attached to the foreground browser window: %q", script)
+	}
+}
+
+func TestWebNativeDirectoryPickerRequiresLoopback(t *testing.T) {
+	calls := 0
+	h := &Handler{localDirectoryPicker: func(context.Context) (string, error) {
+		calls++
+		return "/tmp/project", nil
+	}}
+	for peer, status := range map[string]int{"192.0.2.1:1245": http.StatusNotImplemented, "127.0.0.1:1245": http.StatusOK} {
+		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:18080/api/v1/local/directory-picker?local_client=1", nil)
+		req.RemoteAddr = peer
+		w := httptest.NewRecorder()
+		h.Routes().ServeHTTP(w, req)
+		if w.Code != status {
+			t.Fatalf("peer %s: status = %d, want %d", peer, w.Code, status)
+		}
+	}
+	if calls != 1 {
+		t.Fatalf("native picker called %d times, want 1", calls)
 	}
 }

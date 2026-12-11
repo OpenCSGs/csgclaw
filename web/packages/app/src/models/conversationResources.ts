@@ -62,10 +62,11 @@ export function resourcesMatchAgent(segments: readonly ComposerSegment[], agentI
 export function resourceMessageInput(
   segments: readonly ComposerSegment[],
   content = serializeComposerSegments(segments),
+  matchedSkillID = "",
 ) {
   content = canonicalizeComposerCommand(content);
   const refs: ResourceReference[] = selectedResources(segments).map(({ source, id }) => ({ source, id }));
-  const command = parseSlashCommand(content) ?? parseSlashShorthandToPayload(content);
+  const command = parseSlashCommand(content) ?? parseSlashShorthandToPayload(content, matchedSkillID);
   if (command?.name === "use-skill") {
     refs.push({ source: "skill", id: command.arg });
     content = command.body;

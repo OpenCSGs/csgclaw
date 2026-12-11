@@ -52,7 +52,7 @@ describe("ProfileControls", () => {
     expect(screen.getByRole("textbox")).toBeInTheDocument();
   });
 
-  it("hides the directory action when only the browser picker is available", () => {
+  it("offers server directories even when a browser file picker is available", () => {
     delete (window as Window & { showDirectoryPicker?: unknown }).showDirectoryPicker;
     delete window.csgclawDesktop;
     const props = {
@@ -64,12 +64,12 @@ describe("ProfileControls", () => {
     };
     const { rerender } = render(<RuntimeOptionsFields {...props} />);
 
-    expect(screen.queryByRole("button", { name: "Choose directory" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Choose server directory" })).toBeInTheDocument();
 
     (window as Window & { showDirectoryPicker?: unknown }).showDirectoryPicker = vi.fn();
     rerender(<RuntimeOptionsFields {...props} />);
 
-    expect(screen.queryByRole("button", { name: "Choose directory" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Choose server directory" })).toBeInTheDocument();
     delete (window as Window & { showDirectoryPicker?: unknown }).showDirectoryPicker;
   });
 
@@ -127,7 +127,7 @@ describe("ProfileControls", () => {
         locale="en"
         schemas={[{ key: "workspace", path: "workspace", type: "directory", label: "Workspace" }]}
         onDraftChange={vi.fn()}
-        directoryPickerAvailable={false}
+        directoryPickerAvailable={true}
       />,
     );
 

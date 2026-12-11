@@ -367,9 +367,20 @@ export async function fetchAgentProfileModels(draft: AgentProfileModelRequest): 
   return post("api/v1/agent-profiles/models", modelPayload(draft));
 }
 
+export function listServerDirectories(path: string, signal?: AbortSignal) {
+  const params = new URLSearchParams({ path });
+  return get<{ path: string; parent: string; directories: { name: string; path: string }[] }>(
+    `api/v1/local/directories?${params}`,
+    { signal },
+  );
+}
+
 export async function pickHostDirectoryRequest(): Promise<HostDirectoryPickResult> {
   try {
-    const response = await post<{ path?: string | null } | undefined>("api/v1/local/directory-picker", {});
+    const response = await post<{ path?: string | null } | undefined>(
+      "api/v1/local/directory-picker?local_client=1",
+      {},
+    );
     const path = String(response?.path ?? "").trim();
     return path ? { status: "selected", path } : { status: "canceled" };
   } catch (error) {

@@ -1,3 +1,6 @@
+import { useRef, useState } from "react";
+import { ServerDirectoryPicker } from "@/components/business/ServerDirectoryPicker";
+import { createTranslator, localizeAPIError } from "@/shared/i18n";
 import profileFormLayoutStyles from "@/components/business/ProfileControls/ProfileFormLayout.module.css";
 import profileControlsStyles from "./ProfileControls.module.css";
 import {
@@ -14,7 +17,7 @@ import {
 import { Button } from "csgclaw-ui";
 import { Field, TextInput, Select } from "@/components/ui";
 import type { LocaleCode } from "@/models/conversations";
-import { pickLocalDirectoryPath, rendererDirectoryPickerAvailable } from "./runtimeOptionDirectoryPicker";
+import { pickLocalDirectoryPath, nativeDirectoryPickerAvailable } from "./runtimeOptionDirectoryPicker";
 
 export type RuntimeOptionsFieldsProps = {
   draft: AgentDraft;
@@ -45,10 +48,22 @@ export function RuntimeOptionsFields({
   embedded = false,
   directoryPickerAvailable = true,
 }: RuntimeOptionsFieldsProps) {
+  const [directory, setDirectory] = useState<{ key: string; initialPath: string }>();
+  const [picking, setPicking] = useState(false);
+  const [directoryError, setDirectoryError] = useState("");
+  const pickerTrigger = useRef<HTMLButtonElement>(null);
+  const t = createTranslator(locale);
+  const useNativePicker = directoryPickerAvailable && nativeDirectoryPickerAvailable();
+  function chooseDirectory(key: string, selected: string) {
+    onDraftChange({
+      ...draft,
+      runtime_options: setRuntimeOptionValue(draft.runtime_options, key, selected),
+    });
+    return true;
+  }
   if (!Array.isArray(schemas) || schemas.length === 0) {
     return null;
   }
-  const showDirectoryPicker = directoryPickerAvailable || rendererDirectoryPickerAvailable();
 
   const fields = schemas.map((schema) => {
     const path = String(schema.path ?? "").trim();
@@ -112,25 +127,32 @@ export function RuntimeOptionsFields({
           />
           {isDirectory ? (
             <>
-              {showDirectoryPicker ? (
-                <Button
-                  variant="secondaryGray"
-                  size="md"
-                  className={profileControlsStyles["runtime-option-action"]}
-                  onClick={async () => {
-                    const pickedPath = await pickLocalDirectoryPath();
-                    if (!pickedPath) {
-                      return;
-                    }
-                    onDraftChange({
-                      ...draft,
-                      runtime_options: setRuntimeOptionValue(draft.runtime_options, path, pickedPath),
-                    });
-                  }}
-                >
-                  {directoryPickerLabel(locale)}
-                </Button>
-              ) : null}
+              <Button
+                variant="secondaryGray"
+                size="md"
+                className={profileControlsStyles["runtime-option-action"]}
+                disabled={picking}
+                onClick={async (event) => {
+                  pickerTrigger.current = event.currentTarget;
+                  setDirectoryError("");
+                  if (!useNativePicker) {
+                    setDirectory({ key: path, initialPath: inputValue });
+                    return;
+                  }
+                  setPicking(true);
+                  try {
+                    const selected = await pickLocalDirectoryPath();
+                    if (selected === undefined) setDirectory({ key: path, initialPath: inputValue });
+                    else if (selected) chooseDirectory(path, selected);
+                  } catch (error) {
+                    setDirectoryError(localizeAPIError(error, t, t("errors.server_directory_unavailable")));
+                  } finally {
+                    setPicking(false);
+                  }
+                }}
+              >
+                {useNativePicker ? directoryPickerLabel(locale) : t("serverDirectoryChoose")}
+              </Button>
               <Button
                 variant="secondaryGray"
                 size="md"
@@ -151,9 +173,25 @@ export function RuntimeOptionsFields({
     );
   });
 
-  if (embedded) {
-    return <>{fields}</>;
-  }
+  const contents = (
+    <>
+      {fields}
+      {directoryError && <p role="alert">{directoryError}</p>}
+      {directory && (
+        <ServerDirectoryPicker
+          initialPath={directory.initialPath}
+          onChoose={(selected) => chooseDirectory(directory.key, selected)}
+          onClose={() => setDirectory(undefined)}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            pickerTrigger.current?.focus();
+          }}
+          t={t}
+        />
+      )}
+    </>
+  );
 
-  return <div className={`profile-grid-compact ${profileFormLayoutStyles["profile-grid-compact"]}`}>{fields}</div>;
+  if (embedded) return contents;
+  return <div className={`profile-grid-compact ${profileFormLayoutStyles["profile-grid-compact"]}`}>{contents}</div>;
 }

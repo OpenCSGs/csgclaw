@@ -4,6 +4,7 @@ import type { AgentSkillSummary } from "@/api/agents";
 import type { JSONRecord } from "@/models/agents";
 import type { MCPServer } from "@/models/mcp";
 import { mcpServerDescription } from "@/models/mcp";
+import { slashShorthandCandidate } from "@/models/slashCommands";
 
 export type ResourceBatch<T> = {
   items: T[];
@@ -64,4 +65,22 @@ export function fetchConversationResourceBatch(
     `${batchPath(agentID, "resources", cursor, request)}&type=${type}`,
     { signal },
   );
+}
+
+export async function matchAgentSkillShorthand(content: string, agentID: string, unified: boolean): Promise<string> {
+  const candidate = slashShorthandCandidate(content);
+  if (!agentID || candidate?.name !== "use-skill") return "";
+
+  const request = { search: candidate.arg, enabled: true };
+  let cursor = "";
+  do {
+    const page = unified
+      ? await fetchConversationResourceBatch(agentID, "skill", cursor, request)
+      : await fetchAgentSkillBatch(agentID, cursor, request);
+    if (page.items.some((skill) => (skill.id ?? skill.name) === candidate.arg && skill.enabled !== false)) {
+      return candidate.arg;
+    }
+    cursor = page.has_more ? (page.next_cursor ?? "") : "";
+  } while (cursor);
+  return "";
 }

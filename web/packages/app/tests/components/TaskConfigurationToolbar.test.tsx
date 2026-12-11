@@ -1,4 +1,9 @@
-import { pickLocalDirectoryPath } from "@/components/business/ProfileControls/runtimeOptionDirectoryPicker";
+import { createQueryWrapper } from "../helpers/queryClient";
+import { listServerDirectories } from "@/api/agents";
+import {
+  pickLocalDirectoryPath,
+  nativeDirectoryPickerAvailable,
+} from "@/components/business/ProfileControls/runtimeOptionDirectoryPicker";
 import { TASK_DIRECTORIES_STORAGE_KEY } from "@/shared/storage/keys";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useState } from "react";
@@ -10,6 +15,12 @@ import type { TaskConfiguration } from "@/models/taskConfiguration";
 
 vi.mock("@/components/business/ProfileControls/runtimeOptionDirectoryPicker", () => ({
   pickLocalDirectoryPath: vi.fn(),
+  nativeDirectoryPickerAvailable: vi.fn(),
+}));
+
+vi.mock("@/api/agents", async (load) => ({
+  ...(await load<typeof import("@/api/agents")>()),
+  listServerDirectories: vi.fn(),
 }));
 
 function setup(configuration: TaskConfiguration = {}, onChange = vi.fn(), directoryLocked = false) {
@@ -49,6 +60,7 @@ function setup(configuration: TaskConfiguration = {}, onChange = vi.fn(), direct
     <WorkspaceControllerProvider controller={controller}>
       <Toolbar />
     </WorkspaceControllerProvider>,
+    { wrapper: createQueryWrapper().wrapper },
   );
   return { onChange, controller };
 }
@@ -57,6 +69,8 @@ describe("task configuration", () => {
   beforeEach(() => {
     localStorage.clear();
     vi.mocked(pickLocalDirectoryPath).mockReset();
+    vi.mocked(nativeDirectoryPickerAvailable).mockReturnValue(false);
+    vi.mocked(listServerDirectories).mockReset();
   });
   it("applies a manually entered server directory without a native picker", async () => {
     const { onChange } = setup();
@@ -174,7 +188,24 @@ describe("task configuration", () => {
     fireEvent.click(screen.getByRole("option", { name: /backend/ }));
     await waitFor(() => expect(onChange).toHaveBeenCalledWith({ workspace_dir: "/work/backend" }));
   });
+  it("browses server directories in the web app and saves a server path", async () => {
+    vi.mocked(listServerDirectories).mockImplementation(async (path) =>
+      path === "/srv/project"
+        ? { path, parent: "/srv", directories: [] }
+        : { path: "/srv", parent: "/", directories: [{ name: "project", path: "/srv/project" }] },
+    );
+    const { onChange } = setup();
+    fireEvent.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
+    fireEvent.click(screen.getByRole("button", { name: "serverDirectoryChoose" }));
+    expect(await screen.findByRole("dialog", { name: "serverDirectoryChoose" })).toBeVisible();
+    fireEvent.click(await screen.findByRole("button", { name: "project" }));
+    expect(await screen.findByText("serverDirectoryEmpty")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "taskConfigurationApply" }));
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith({ workspace_dir: "/srv/project" }));
+    expect(pickLocalDirectoryPath).not.toHaveBeenCalled();
+  });
   it("adds a native directory only after its configuration is saved", async () => {
+    vi.mocked(nativeDirectoryPickerAvailable).mockReturnValue(true);
     vi.mocked(pickLocalDirectoryPath).mockResolvedValue("/work/new-project");
     const { onChange } = setup();
     fireEvent.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
@@ -193,6 +224,7 @@ describe("task configuration", () => {
     expect(screen.getByRole("option", { name: /iaModelFollowAgent/ })).toHaveAttribute("aria-selected", "true");
   });
   it("does not remember a directory after a canceled or rejected selection", async () => {
+    vi.mocked(nativeDirectoryPickerAvailable).mockReturnValue(true);
     const save = vi.fn().mockRejectedValue(new Error("invalid directory"));
     vi.mocked(pickLocalDirectoryPath).mockResolvedValueOnce(null).mockResolvedValueOnce("/invalid");
     setup({}, save);

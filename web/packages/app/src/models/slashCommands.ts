@@ -265,13 +265,12 @@ function slashSkillCommandTextWithBody(skillName: string, body = ""): string {
  * use this to refuse that combination instead of dropping the command.
  */
 export function startsWithSlashCommand(text: string): boolean {
-  const trimmed = text.trim();
-  return trimmed.startsWith("/") || trimmed.startsWith("<slash-command");
+  return Boolean(parseSlashCommand(text) ?? parseSlashShorthandToPayload(text) ?? matchComposerCommand(text));
 }
 
-export function normalizeSlashShorthandForPayload(text: string): string {
+export function normalizeSlashShorthandForPayload(text: string, matchedSkillID = ""): string {
   text = canonicalizeComposerCommand(text);
-  const shorthand = parseSlashShorthandToPayload(text);
+  const shorthand = parseSlashShorthandToPayload(text, matchedSkillID);
   if (!shorthand) {
     return text;
   }
@@ -290,9 +289,7 @@ function slashNewConversationCommandTextWithBody(body = ""): string {
   return `${base} ${normalizedBody}`;
 }
 
-export function parseSlashShorthandToPayload(
-  text: string,
-): { arg: string; body: string; name: "new" | "use-skill" } | null {
+export function slashShorthandCandidate(text: string): { arg: string; body: string; name: "new" | "use-skill" } | null {
   const trimmed = text.trimStart();
   if (!trimmed.startsWith("/") || trimmed.startsWith("//")) {
     return null;
@@ -321,7 +318,7 @@ export function parseSlashShorthandToPayload(
       name: "new",
     };
   }
-  if (!isValidSkillSlug(arg)) {
+  if (arg.length > 256 || !isValidSkillSlug(arg)) {
     return null;
   }
   return {
@@ -329,6 +326,11 @@ export function parseSlashShorthandToPayload(
     body: body.trim(),
     name: "use-skill",
   };
+}
+
+export function parseSlashShorthandToPayload(text: string, matchedSkillID = "") {
+  const candidate = slashShorthandCandidate(text);
+  return candidate?.name === "use-skill" && candidate.arg !== matchedSkillID ? null : candidate;
 }
 
 function isValidSkillSlug(value: string): boolean {

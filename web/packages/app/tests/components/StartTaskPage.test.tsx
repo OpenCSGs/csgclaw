@@ -3,7 +3,7 @@ import { getComposerDraft, saveComposerDraft, startTaskDraftKey } from "@/shared
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createQueryWrapper } from "../helpers/queryClient";
-import { fetchConversationResourceBatch } from "@/api/agentResources";
+import { fetchConversationResourceBatch, matchAgentSkillShorthand } from "@/api/agentResources";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { WorkspaceControllerProvider, type WorkspaceController } from "@/hooks/workspace";
 import { useWorkspaceDialogs } from "@/hooks/workspace/useWorkspaceDialogs";
@@ -30,7 +30,10 @@ vi.mock("@/api/chatFiles", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/api/chatFiles")>()),
   fetchWorkspaceDirectory: vi.fn().mockResolvedValue({ entries: [] }),
 }));
-vi.mock("@/api/agentResources", () => ({ fetchConversationResourceBatch: vi.fn() }));
+vi.mock("@/api/agentResources", () => ({
+  fetchConversationResourceBatch: vi.fn(),
+  matchAgentSkillShorthand: vi.fn().mockResolvedValue(""),
+}));
 vi.mock("@/api/driveFiles", () => ({
   listDriveFiles: vi.fn(),
   getDriveChildFolderCounts: vi.fn().mockResolvedValue({}),
@@ -813,6 +816,7 @@ describe("new task member mentions", () => {
 });
 
 it("StartTask 使用规范化输入检查资源组合，校验失败时不创建会话", async () => {
+  vi.mocked(matchAgentSkillShorthand).mockResolvedValueOnce("review").mockResolvedValueOnce("review");
   vi.mocked(fetchConversationResourceBatch).mockResolvedValue({
     items: [{ source: "mcp", id: "search", type: "connector", name: "Search", enabled: true, available: true }],
     total: 1,
@@ -829,8 +833,8 @@ it("StartTask 使用规范化输入检查资源组合，校验失败时不创建
   await user.click(await screen.findByRole("option", { name: "Search" }));
   const input = screen.getByRole("textbox", { name: "taskEntryPrompt" });
   await user.type(input, "/review");
-  expect(screen.getByRole("button", { name: "taskEntryStart" })).toBeDisabled();
-  await user.keyboard("{Enter}");
+  await user.click(screen.getByRole("button", { name: "taskEntryStart" }));
+  expect(await screen.findByText("composerResourceMessageInvalid")).toBeVisible();
   expect(create).not.toHaveBeenCalled();
   expect(sendMessageRequest).not.toHaveBeenCalled();
   await user.type(input, " 检查项目");
@@ -849,6 +853,7 @@ it("StartTask 使用规范化输入检查资源组合，校验失败时不创建
 });
 
 it("StartTask 支持单个 skill 的空正文输入", async () => {
+  vi.mocked(matchAgentSkillShorthand).mockResolvedValueOnce("review");
   vi.mocked(sendMessageRequest)
     .mockReset()
     .mockResolvedValue({} as never);
@@ -861,6 +866,21 @@ it("StartTask 支持单个 skill 的空正文输入", async () => {
   expect(sendMessageRequest).toHaveBeenCalledWith(
     expect.objectContaining({ content: "", resource_refs: [{ source: "skill", id: "review" }] }),
   );
+});
+
+it("sends an unmatched slash path as task text", async () => {
+  vi.mocked(matchAgentSkillShorthand).mockResolvedValueOnce("");
+  vi.mocked(sendMessageRequest)
+    .mockReset()
+    .mockResolvedValue({} as never);
+  const { open } = setup("/new?agent=u-worker");
+  const user = userEvent.setup();
+  const content = "/opt/project 检查项目";
+  await user.type(screen.getByRole("textbox", { name: "taskEntryPrompt" }), content);
+  await user.click(screen.getByRole("button", { name: "taskEntryStart" }));
+  await waitFor(() => expect(open).toHaveBeenCalledWith(room));
+  expect(matchAgentSkillShorthand).toHaveBeenCalledWith(content, "u-worker", true);
+  expect(sendMessageRequest).toHaveBeenCalledWith(expect.objectContaining({ content, resource_refs: [] }));
 });
 
 it("removes a selected resource while preserving the task text", async () => {
