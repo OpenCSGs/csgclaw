@@ -81,7 +81,8 @@ func (h *Handler) handleScionLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input struct {
-		ReturnURL string `json:"return_url"`
+		ReturnURL        string `json:"return_url"`
+		CompleteInNewTab bool   `json:"complete_in_new_tab"`
 	}
 	if !decodeConnectorRequest(w, r, &input) {
 		return
@@ -130,7 +131,11 @@ func (h *Handler) handleScionLogin(w http.ResponseWriter, r *http.Request) {
 			delete(h.scionLogins, key)
 		}
 	}
-	h.scionLogins[state] = scionLoginAttempt{resourceID: resource.InstallationID, returnURL: auth.CallbackReturnURL(url.Values{"return_url": {input.ReturnURL}}, base), expires: now.Add(5 * time.Minute)}
+	returnURL := ""
+	if !input.CompleteInNewTab {
+		returnURL = auth.CallbackReturnURL(url.Values{"return_url": {input.ReturnURL}}, base)
+	}
+	h.scionLogins[state] = scionLoginAttempt{resourceID: resource.InstallationID, returnURL: returnURL, expires: now.Add(5 * time.Minute)}
 	h.scionLoginMu.Unlock()
 	writeJSON(w, http.StatusOK, result)
 }

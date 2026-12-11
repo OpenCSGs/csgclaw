@@ -246,8 +246,15 @@ export function startCLIOperation(
     resource_revision: resource.revision,
   });
 }
-export function beginScionLogin(resourceID: string, returnURL: string): Promise<{ login_url: string }> {
-  return post(`/api/v1/connectors/resources/${encodeURIComponent(resourceID)}/scion/login`, { return_url: returnURL });
+export function beginScionLogin(
+  resourceID: string,
+  returnURL: string,
+  options?: { completeInNewTab: boolean },
+): Promise<{ login_url: string }> {
+  return post(`/api/v1/connectors/resources/${encodeURIComponent(resourceID)}/scion/login`, {
+    return_url: returnURL,
+    complete_in_new_tab: options?.completeInNewTab,
+  });
 }
 
 export function disconnectScionAccount(resourceID: string) {

@@ -1,10 +1,15 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, BookMarked, RefreshCw } from "lucide-react";
+import { fetchAppDefinitions, fetchAppResources } from "@/api/apps";
+import { apiErrorCode } from "@/api/client";
 import { scionRepositories } from "@/api/scionRooms";
+import { CLIDialog } from "@/components/business/Apps";
 import { Button, Combobox, TextInput } from "@/components/ui";
 import type { TranslateFn } from "@/models/conversations";
 import styles from "./TaskConfigurationToolbar.module.css";
+
+const noConnectorChanges = async () => {};
 
 export function ScionRepositoryPicker({
   value,
@@ -28,9 +33,40 @@ export function ScionRepositoryPicker({
     queryKey: ["scion-repositories", filter],
     queryFn: ({ signal }) => scionRepositories(signal, filter),
     enabled: open,
+    refetchOnWindowFocus: false,
     retry: false,
     gcTime: 0,
   });
+  const needsConnection = apiErrorCode(repos.error) === "scion_account_required";
+  const connector = useQuery({
+    queryKey: ["scion-workspace-connector"],
+    queryFn: async ({ signal }) => {
+      const [definitions, resources] = await Promise.all([fetchAppDefinitions(signal), fetchAppResources(signal)]);
+      return {
+        definition: definitions.find((item) => item.app_id === "scion" && item.kind === "cli"),
+        resource: resources.find((item) => item.app_id === "scion" && item.kind === "cli") ?? null,
+      };
+    },
+    enabled: open && needsConnection,
+    refetchOnWindowFocus: false,
+    retry: false,
+    gcTime: 0,
+  });
+  if (open && needsConnection && !connector.isFetching && connector.data?.definition) {
+    return (
+      <CLIDialog
+        definition={connector.data.definition}
+        existing={connector.data.resource}
+        t={t}
+        onClose={() => {
+          setOpen(false);
+          if (!value) onBack();
+        }}
+        onChanged={noConnectorChanges}
+        onScionConnected={repos.refetch}
+      />
+    );
+  }
   const label = value ? "Scion · " + value : t("scionChoose");
   return (
     <div className={styles.root}>
@@ -55,10 +91,16 @@ export function ScionRepositoryPicker({
         contentProps={{ side: "top", align: "start" }}
         contentClassName={styles.directoryMenu}
         searchPlaceholder={t("scionSearch")}
-        loading={repos.isLoading}
+        loading={repos.isFetching || (needsConnection && connector.isFetching)}
         loadingLabel={t("scionWorking")}
-        emptyLabel={repos.isError ? <span role="alert">{t("scionConnect")}</span> : t("scionNoRepos")}
-        options={(repos.data?.repos ?? []).map((repo) => ({
+        emptyLabel={
+          repos.isError ? (
+            <span role="alert">{t(needsConnection ? "scionConnectorLoadFailed" : "scionRepositoryLoadFailed")}</span>
+          ) : (
+            t("scionNoRepos")
+          )
+        }
+        options={(repos.isError ? [] : (repos.data?.repos ?? [])).map((repo) => ({
           value: repo,
           textValue: repo,
           label: (
@@ -102,8 +144,8 @@ export function ScionRepositoryPicker({
               <Button
                 variant="tertiaryColor"
                 size="sm"
-                disabled={repos.isFetching}
-                onClick={() => void repos.refetch()}
+                disabled={repos.isFetching || (needsConnection && connector.isFetching)}
+                onClick={() => void (needsConnection ? connector.refetch() : repos.refetch())}
               >
                 <RefreshCw size={14} />
                 {t("scionRefresh")}

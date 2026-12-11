@@ -47,6 +47,8 @@ func (h *Handler) scionRoomAgentID(member string) string {
 	return h.im.ResolveUserID(member)
 }
 
+var errScionAccountRequired = errors.New("connect CSGScion in Settings first")
+
 func (h *Handler) activeScionAccount(ctx context.Context) (string, apps.ScionAccountCredential, error) {
 	if h.apps != nil {
 		resources, err := h.apps.List(ctx, "")
@@ -61,7 +63,7 @@ func (h *Handler) activeScionAccount(ctx context.Context) (string, apps.ScionAcc
 			}
 		}
 	}
-	return "", apps.ScionAccountCredential{}, errors.New("connect CSGScion in Settings first")
+	return "", apps.ScionAccountCredential{}, errScionAccountRequired
 }
 
 // Resolve the exact Core repository name before creating a scoped identity.

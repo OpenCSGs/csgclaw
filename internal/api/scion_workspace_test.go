@@ -421,7 +421,7 @@ func TestScionRemoteRepositoryAndFiles(t *testing.T) {
 	h := &Handler{im: svc}
 	h.SetRoomTaskCore(taskcore.NewService())
 	rev := strings.Repeat("a", 66)
-	h.scionRooms.connect = func(_ context.Context, target apitypes.Room) (scionClient, error) {
+	connect := func(_ context.Context, target apitypes.Room) (scionClient, error) {
 		if target.ScionRepository != "" && target.ScionRepository != "acme/demo" {
 			t.Fatal("wrong repository")
 		}
@@ -438,6 +438,8 @@ func TestScionRemoteRepositoryAndFiles(t *testing.T) {
 			t.Fatalf("%s: %d %s", url, out.Code, out.Body.String())
 		}
 	}
+	check("connectors/scion/repositories", "", 401, `"code":"scion_account_required"`)
+	h.scionRooms.connect = connect
 	check("connectors/scion/repositories", "", 200, `"repos":["acme/demo"]`)
 	check("connectors/scion/repositories", "agent-dev", 403, "")
 	check("rooms/"+room.ID+"/scion?scope=repository", "", 200, "outside plan")

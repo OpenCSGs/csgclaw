@@ -74,6 +74,10 @@ func (h *Handler) handleScionRepositories(w http.ResponseWriter, r *http.Request
 	w.Header().Set("Cache-Control", "no-store")
 	ctx := r.Context()
 	c, err := h.connectScion(ctx, apitypes.Room{})
+	if errors.Is(err, errScionAccountRequired) {
+		writeCodedAPIError(w, http.StatusUnauthorized, "scion_account_required", err.Error())
+		return
+	}
 	if err != nil {
 		roomTaskError(w, err)
 		return

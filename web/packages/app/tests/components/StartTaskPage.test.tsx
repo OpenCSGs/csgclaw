@@ -8,6 +8,15 @@ import { MemoryRouter, useLocation } from "react-router-dom";
 import { WorkspaceControllerProvider, type WorkspaceController } from "@/hooks/workspace";
 import { useWorkspaceDialogs } from "@/hooks/workspace/useWorkspaceDialogs";
 import { sendMessageRequest } from "@/api/im";
+import {
+  beginScionLogin,
+  createAppResource,
+  fetchAppDefinitions,
+  fetchAppResource,
+  fetchAppResources,
+  type AppInstallation,
+} from "@/api/apps";
+import { scionRepositories } from "@/api/scionRooms";
 import { fetchWorkspaceDirectory } from "@/api/chatFiles";
 import { StartTaskPage } from "@/pages/StartTaskPage/StartTaskPage";
 import type { IMConversation, LocaleCode } from "@/models/conversations";
@@ -30,6 +39,14 @@ vi.mock("@/api/chatFiles", async (importOriginal) => ({
 }));
 vi.mock("@/api/scionRooms", () => ({
   scionRepositories: vi.fn().mockResolvedValue({ repos: ["acme/demo", "other/project"], truncated: false }),
+}));
+vi.mock("@/api/apps", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/api/apps")>()),
+  beginScionLogin: vi.fn(),
+  createAppResource: vi.fn(),
+  fetchAppDefinitions: vi.fn(),
+  fetchAppResource: vi.fn(),
+  fetchAppResources: vi.fn(),
 }));
 vi.mock("@/api/agentResources", () => ({ fetchConversationResourceBatch: vi.fn() }));
 vi.mock("@/api/relay", () => ({ fetchRelayCatalog: vi.fn().mockResolvedValue([]) }));
@@ -545,6 +562,68 @@ describe("StartTaskPage task preparation", () => {
     expect(req).not.toHaveProperty("scion_branch");
     expect(req).not.toHaveProperty("flow");
     expect(req?.configuration?.workspace_dir).toBeFalsy();
+  });
+  it("opens CSGScion authorization and resumes repository selection when connected", async () => {
+    vi.mocked(scionRepositories).mockRejectedValueOnce({ status: 401, code: "scion_account_required" });
+    vi.mocked(fetchAppDefinitions).mockResolvedValue([
+      {
+        kind: "cli",
+        app_id: "scion",
+        name: "Scion",
+        description: "CSGScion",
+        version: "1",
+        interface: {},
+        config_schema: {},
+        auth_methods: [],
+        oauth_supported: false,
+      },
+    ]);
+    const resource: AppInstallation = {
+      kind: "cli",
+      installation_id: "scion-account",
+      agent_id: "",
+      app_id: "scion",
+      name: "Scion",
+      enabled: true,
+      authorized: false,
+      disconnected: true,
+      status: "needs_configuration",
+      config: {},
+      credentials_set: {},
+      tools: [],
+      created_at: "",
+      updated_at: "",
+    };
+    vi.mocked(fetchAppResources).mockResolvedValue([]);
+    vi.mocked(createAppResource).mockResolvedValue(resource);
+    const loginURL = "https://example.test/authorize";
+    vi.mocked(beginScionLogin).mockResolvedValue({ login_url: loginURL });
+    const remoteTab = { opener: window, location: { href: "" } };
+    const openTab = vi.spyOn(window, "open").mockReturnValue(remoteTab as unknown as Window);
+    vi.mocked(fetchAppResource).mockImplementation(async () => {
+      const authorized = remoteTab.location.href === loginURL;
+      return { ...resource, authorized, disconnected: !authorized };
+    });
+    try {
+      const { create } = setup();
+      const user = userEvent.setup();
+      const prompt = screen.getByRole("textbox", { name: "taskEntryPrompt" });
+      await user.type(prompt, "Keep this draft");
+      await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
+      await user.click(screen.getByRole("option", { name: /scionRepo/ }));
+      const dialog = await screen.findByRole("dialog", { name: "CSGScion" });
+      expect(screen.queryByRole("option", { name: "acme/demo" })).not.toBeInTheDocument();
+      await user.click(within(dialog).getByRole("button", { name: "scionCLIConnect" }));
+      await waitFor(() => expect(remoteTab.location.href).toBe(loginURL));
+      expect(beginScionLogin).toHaveBeenCalledWith("scion-account", expect.any(String), { completeInNewTab: true });
+      fireEvent(window, new Event("focus"));
+      await user.click(await screen.findByRole("option", { name: "acme/demo" }));
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(screen.getByRole("textbox", { name: "taskEntryPrompt" })).toHaveValue("Keep this draft");
+      expect(create).not.toHaveBeenCalled();
+    } finally {
+      openTab.mockRestore();
+    }
   });
   it.each(["on_demand", "autonomous"])("creates %s collaboration using a team member snapshot", async (mode) => {
     vi.mocked(sendMessageRequest).mockResolvedValue({} as never);

@@ -181,7 +181,7 @@ export function TaskDirectoryPicker({
                         {t("scionRepo")}
                         <small>{t("scionWorkspaceHint")}</small>
                       </span>
-                      <ChevronRight size={15} />
+                      <ChevronRight className={styles.directoryOptionArrow} size={16} aria-hidden="true" />
                     </span>
                   ),
                 },
