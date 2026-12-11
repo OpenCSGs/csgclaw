@@ -11,10 +11,12 @@ export type BrowserSession = {
   height: number;
   can_go_back: boolean;
   can_go_forward: boolean;
+  /** 会话运行位置：desktop 表示页面由 Electron 原生视图承载，server 为服务端流式截图。 */
+  host?: "desktop" | "server";
 };
 
 export type BrowserCommand = {
-  action: "navigate" | "back" | "forward" | "reload" | "pointer" | "type" | "key" | "scroll" | "resize";
+  action: "navigate" | "back" | "forward" | "reload" | "pointer" | "type" | "key" | "scroll" | "resize" | "renew";
   url?: string;
   text?: string;
   key?: string;
@@ -50,6 +52,11 @@ export function releaseBrowserControl(roomID: string, id: string, token: string)
     json: { action: "release" },
     headers: { [controlHeader]: token },
   });
+}
+// Native desktop viewers drive the page without asking Go for frames, so the
+// control lease has to be renewed explicitly while the user holds it.
+export function renewBrowserControl(roomID: string, id: string, token: string) {
+  return browserCommand(roomID, id, { action: "renew" }, token);
 }
 export function browserCommand(roomID: string, id: string, command: BrowserCommand, token = "", revision = "") {
   return request<BrowserSession>(browserPath(roomID, id), {

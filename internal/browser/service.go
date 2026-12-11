@@ -17,7 +17,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/go-rod/rod"
-	"github.com/go-rod/rod/lib/input"
 	"github.com/go-rod/rod/lib/launcher"
 	"github.com/go-rod/rod/lib/proto"
 )
@@ -37,6 +36,9 @@ type State struct {
 	UserControlled bool   `json:"user_controlled"`
 	CanGoBack      bool   `json:"can_go_back"`
 	CanGoForward   bool   `json:"can_go_forward"`
+	// Host names where the page is rendered. "desktop" pages live in the app's
+	// own view and are driven over CDP, so the chat UI must not poll frames.
+	Host string `json:"host"`
 }
 
 type Command struct {
@@ -63,7 +65,7 @@ type Snapshot struct {
 
 type session struct {
 	gate              chan struct{}
-	page              *rod.Page
+	host              pageHost
 	context           *rod.Browser
 	state             State                             // guarded by Service.mu
 	refs              map[string]proto.DOMBackendNodeID // guarded by gate
@@ -73,6 +75,7 @@ type session struct {
 	controlUntil      time.Time
 	controlFrameReady bool
 	controlRevision   uint64
+	hostLocked        bool
 }
 
 type Service struct {
@@ -84,6 +87,7 @@ type Service struct {
 	stopBrowser func()
 	egress      *egressProxy
 	policy      *egressPolicy
+	desktop     *desktopClient
 	sessions    map[string]*session
 	closedRooms map[string]bool
 	closed      bool
@@ -93,6 +97,7 @@ type Service struct {
 func New() *Service {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Service{ctx: ctx, cancel: cancel, sessions: map[string]*session{}, closedRooms: map[string]bool{}, policy: newEgressPolicy(strings.EqualFold(strings.TrimSpace(os.Getenv(PrivateNetworkEnv)), "true"))}
+	s.desktop = newDesktopClient()
 	return s
 }
 
@@ -166,8 +171,13 @@ func (s *Service) Open(ctx context.Context, roomID, rawURL string) (State, error
 	if err != nil {
 		return State{}, err
 	}
-	if err = s.policy.checkURL(ctx, u); err != nil {
-		return State{}, err
+	if s.desktop == nil {
+		if err = s.policy.checkURL(ctx, u); err != nil {
+			return State{}, err
+		}
+	}
+	if s.desktop != nil {
+		return s.openDesktop(ctx, roomID, u)
 	}
 	b, err := s.start(ctx)
 	if err != nil {
@@ -183,31 +193,29 @@ func (s *Service) Open(ctx context.Context, roomID, rawURL string) (State, error
 		return State{}, errors.New("browser session limit reached; close an existing browser first")
 	}
 	// Reserve a slot before creating Chromium resources.
-	idBytes := make([]byte, 16)
-	if _, err = rand.Read(idBytes); err != nil {
+	id, e, err := s.reserveLocked(roomID, u)
+	if err != nil {
 		s.mu.Unlock()
 		return State{}, err
 	}
-	id := hex.EncodeToString(idBytes)
-	e := &session{gate: make(chan struct{}, 1), state: State{ID: id, RoomID: roomID, URL: u, Width: Width, Height: Height}, lastUsed: time.Now()}
-	e.gate <- struct{}{}
-	s.sessions[id] = e
+	e.state.Host = "server"
 	s.mu.Unlock()
 	incognito, err := b.Context(ctx).Incognito()
 	if err == nil {
 		e.context = incognito.Context(s.ctx)
 		// Rod binds a page's event stream and input devices to its creation
 		// context. Do not bind them to the short-lived MCP/HTTP request.
-		e.page, err = e.context.Page(proto.TargetCreateTarget{})
+		var page *rod.Page
+		page, err = e.context.Page(proto.TargetCreateTarget{})
+		if err == nil {
+			e.host = &rodHost{page: page}
+		}
 	}
 	if err == nil {
-		err = e.page.Context(ctx).SetViewport(&proto.EmulationSetDeviceMetricsOverride{Width: Width, Height: Height, DeviceScaleFactor: 1})
+		err = e.host.SetViewport(ctx, Width, Height)
 	}
 	if err == nil {
-		err = e.page.Context(ctx).Navigate(u)
-	}
-	if err == nil {
-		err = waitDocument(e.page.Context(ctx))
+		err = e.host.Navigate(ctx, u)
 	}
 	if err == nil {
 		err = s.update(ctx, e)
@@ -228,6 +236,64 @@ func (s *Service) Open(ctx context.Context, roomID, rawURL string) (State, error
 	state := s.stateLocked(e)
 	s.mu.Unlock()
 	return state, nil
+}
+
+// openDesktop creates a session whose page lives in the desktop app. It never
+// launches Chromium here: the app owns the view and answers CDP calls.
+func (s *Service) openDesktop(ctx context.Context, roomID, u string) (State, error) {
+	if err := s.desktop.health(ctx); err != nil {
+		return State{}, fmt.Errorf("open the browser inside the desktop app: %w", err)
+	}
+	s.mu.Lock()
+	if s.closed || s.closedRooms[roomID] {
+		s.mu.Unlock()
+		return State{}, errors.New("browser service is closed")
+	}
+	if len(s.sessions) >= 32 {
+		s.mu.Unlock()
+		return State{}, errors.New("browser session limit reached; close an existing browser first")
+	}
+	id, e, err := s.reserveLocked(roomID, u)
+	if err != nil {
+		s.mu.Unlock()
+		return State{}, err
+	}
+	e.state.Host = "desktop"
+	e.host = newDesktopHost(s.desktop, id, u)
+	s.mu.Unlock()
+	err = e.host.Navigate(ctx, u)
+	if err == nil {
+		err = s.update(ctx, e)
+	}
+	s.mu.Lock()
+	if s.closedRooms[roomID] {
+		err = ErrNotFound
+	}
+	s.mu.Unlock()
+	<-e.gate
+	if err != nil {
+		cleanupCtx, cancel := context.WithTimeout(s.ctx, 5*time.Second)
+		defer cancel()
+		_ = s.CloseSession(cleanupCtx, roomID, id)
+		return State{}, err
+	}
+	s.mu.Lock()
+	state := s.stateLocked(e)
+	s.mu.Unlock()
+	return state, nil
+}
+
+// reserveLocked registers a session and returns the gate already held.
+func (s *Service) reserveLocked(roomID, u string) (string, *session, error) {
+	idBytes := make([]byte, 16)
+	if _, err := rand.Read(idBytes); err != nil {
+		return "", nil, err
+	}
+	id := hex.EncodeToString(idBytes)
+	e := &session{gate: make(chan struct{}, 1), state: State{ID: id, RoomID: roomID, URL: u, Width: Width, Height: Height}, lastUsed: time.Now()}
+	e.gate <- struct{}{}
+	s.sessions[id] = e
+	return id, e, nil
 }
 
 func (s *Service) acquire(ctx context.Context, room, id string) (*session, func(), error) {
@@ -277,18 +343,15 @@ func (s *Service) List(room string) []State {
 }
 
 func (s *Service) update(ctx context.Context, e *session) error {
-	p := e.page.Context(ctx)
-	info, err := p.Info()
+	info, err := e.host.Info(ctx)
 	if err != nil {
 		return fmt.Errorf("read browser page information: %w", err)
 	}
-	history, err := readDocument(ctx, p.GetNavigationHistory)
+	history, err := e.host.History(ctx)
 	if err != nil {
 		return fmt.Errorf("read browser navigation history: %w", err)
 	}
-	frame, err := readDocument(ctx, func() (*proto.PageGetFrameTreeResult, error) {
-		return (proto.PageGetFrameTree{}).Call(p)
-	})
+	frame, err := e.host.FrameTree(ctx)
 	if err != nil {
 		return fmt.Errorf("read browser document identity: %w", err)
 	}
@@ -296,11 +359,24 @@ func (s *Service) update(ctx context.Context, e *session) error {
 		return errors.New("browser main document is unavailable")
 	}
 	loaderID := frame.FrameTree.Frame.LoaderID
+	// A desktop view is sized by its window. Report the real viewport instead of
+	// the nominal emulation size so Agents and users see one truthful geometry.
+	var width, height int
+	if reporter, ok := e.host.(viewportReporter); ok {
+		if w, h, viewportErr := reporter.Viewport(ctx); viewportErr == nil && w > 0 && h > 0 {
+			width, height = w, h
+		}
+	}
 	s.mu.Lock()
 	// A reload can replace the main document without changing its URL or title.
 	// Bind input to that document as well as its viewport and scroll position.
 	if e.loaderID != loaderID || e.state.URL != info.URL {
 		e.loaderID = loaderID
+		e.controlRevision++
+		e.controlFrameReady = false
+	}
+	if width > 0 && height > 0 && (e.state.Width != width || e.state.Height != height) {
+		e.state.Width, e.state.Height = width, height
 		e.controlRevision++
 		e.controlFrameReady = false
 	}
@@ -311,6 +387,9 @@ func (s *Service) update(ctx context.Context, e *session) error {
 		e.state.Revision++
 	}
 	s.mu.Unlock()
+	// Control expires silently; re-establish the page-level lock on every read so
+	// an idle takeover cannot leave the desktop view accepting user input.
+	s.syncHostLock(ctx, e)
 	return nil
 }
 
@@ -323,15 +402,11 @@ func (s *Service) Snapshot(ctx context.Context, room, id string) (Snapshot, erro
 	if err = s.update(ctx, e); err != nil {
 		return Snapshot{}, err
 	}
-	tree, err := readDocument(ctx, func() (*proto.AccessibilityGetFullAXTreeResult, error) {
-		return (proto.AccessibilityGetFullAXTree{}).Call(e.page.Context(ctx))
-	})
+	tree, err := e.host.Accessibility(ctx)
 	if err != nil {
 		return Snapshot{}, err
 	}
-	metrics, err := readDocument(ctx, func() (*proto.PageGetLayoutMetricsResult, error) {
-		return (proto.PageGetLayoutMetrics{}).Call(e.page.Context(ctx))
-	})
+	metrics, err := e.host.Metrics(ctx)
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -410,9 +485,7 @@ func (s *Service) run(ctx context.Context, room, id string, c Command, token str
 		return State{}, err
 	}
 
-	p := e.page.Context(ctx)
-	var el *rod.Element
-	if err = waitDocument(p); err != nil {
+	if err = e.host.Wait(ctx); err != nil {
 		return State{}, err
 	}
 	if user && c.Action != "resize" {
@@ -428,44 +501,38 @@ func (s *Service) run(ctx context.Context, room, id string, c Command, token str
 			return State{}, ErrControlRequired
 		}
 	}
+	var node proto.DOMBackendNodeID
 	if c.Action == "click" || c.Action == "fill" || c.Action == "select" {
-		node, ok := e.refs[c.Ref]
+		ref, ok := e.refs[c.Ref]
 		if !ok {
 			return State{}, errors.New("unknown element ref; call browser_snapshot first")
 		}
-		el, err = p.ElementFromNode(&proto.DOMNode{BackendNodeID: node})
-		if err != nil {
-			return State{}, errors.New("element is stale; call browser_snapshot again")
-		}
+		node = ref
 	}
 	switch c.Action {
 	case "navigate":
 		var u string
 		u, err = validURL(c.URL)
 		if err == nil {
-			err = s.policy.checkURL(ctx, u)
+			if s.desktop == nil {
+				err = s.policy.checkURL(ctx, u)
+			}
 			if err == nil {
-				err = p.Navigate(u)
+				err = e.host.Navigate(ctx, u)
 			}
 		}
-		if err == nil {
-			err = waitDocument(p)
-		}
 	case "back":
-		err = navigateHistory(p, -1)
+		err = e.host.HistoryNavigate(ctx, -1)
 	case "forward":
-		err = navigateHistory(p, 1)
+		err = e.host.HistoryNavigate(ctx, 1)
 	case "reload":
-		err = p.Reload()
-		if err == nil {
-			err = waitDocument(p)
-		}
+		err = e.host.Reload(ctx)
 	case "click":
-		err = el.Click(proto.InputMouseButtonLeft, 1)
+		err = e.host.Click(ctx, int64(node))
 	case "fill":
-		err = fillElement(el, c.Text)
+		err = e.host.Fill(ctx, int64(node), c.Text)
 	case "select":
-		err = el.Select([]string{c.Text}, true, rod.SelectorTypeText)
+		err = e.host.Select(ctx, int64(node), c.Text)
 	case "pointer":
 		s.mu.Lock()
 		width, height := e.state.Width, e.state.Height
@@ -473,24 +540,16 @@ func (s *Service) run(ctx context.Context, room, id string, c Command, token str
 		if c.X < 0 || c.Y < 0 || c.X >= float64(width) || c.Y >= float64(height) {
 			return State{}, errors.New("pointer outside viewport")
 		}
-		err = p.Mouse.MoveTo(proto.Point{X: c.X, Y: c.Y})
-		if err == nil {
-			err = p.Mouse.Click(proto.InputMouseButtonLeft, 1)
-		}
+		err = e.host.Pointer(ctx, c.X, c.Y)
 	case "type":
-		err = p.InsertText(c.Text)
+		err = e.host.InsertText(ctx, c.Text)
 	case "key":
-		keys := map[string]input.Key{"Enter": input.Enter, "Tab": input.Tab, "Escape": input.Escape, "Backspace": input.Backspace, "Delete": input.Delete, "ArrowDown": input.ArrowDown, "ArrowUp": input.ArrowUp, "ArrowLeft": input.ArrowLeft, "ArrowRight": input.ArrowRight, "Space": input.Space, "Home": input.Home, "End": input.End, "PageDown": input.PageDown, "PageUp": input.PageUp}
-		key, ok := keys[c.Key]
-		if !ok {
-			return State{}, errors.New("unsupported browser key")
-		}
-		err = p.Keyboard.Type(key)
+		err = e.host.Key(ctx, c.Key)
 	case "scroll":
 		if c.X < -10000 || c.X > 10000 || c.Y < -10000 || c.Y > 10000 {
 			return State{}, errors.New("scroll distance exceeds limit")
 		}
-		err = p.Mouse.Scroll(c.X, c.Y, 1)
+		err = e.host.Scroll(ctx, c.X, c.Y)
 		if err == nil && user {
 			s.mu.Lock()
 			e.controlRevision++
@@ -501,7 +560,7 @@ func (s *Service) run(ctx context.Context, room, id string, c Command, token str
 		if c.Width < 320 || c.Width > 1920 || c.Height < 200 || c.Height > 1440 {
 			return State{}, errors.New("viewport must be between 320x200 and 1920x1440")
 		}
-		err = p.SetViewport(&proto.EmulationSetDeviceMetricsOverride{Width: c.Width, Height: c.Height, DeviceScaleFactor: 1})
+		err = e.host.SetViewport(ctx, c.Width, c.Height)
 		if err == nil {
 			s.mu.Lock()
 			e.state.Width, e.state.Height = c.Width, c.Height
@@ -548,25 +607,7 @@ func (s *Service) capture(ctx context.Context, room, id string, full bool, token
 	if err = s.update(ctx, e); err != nil {
 		return Frame{}, err
 	}
-	page := e.page.Context(ctx)
-	var data []byte
-	if full {
-		metrics, readErr := readDocument(ctx, func() (*proto.PageGetLayoutMetricsResult, error) { return (proto.PageGetLayoutMetrics{}).Call(page) })
-		if readErr != nil {
-			return Frame{}, readErr
-		}
-		if metrics.CSSContentSize == nil {
-			return Frame{}, errors.New("browser content size is unavailable")
-		}
-		size := metrics.CSSContentSize
-		captured, captureErr := (proto.PageCaptureScreenshot{Format: proto.PageCaptureScreenshotFormatPng, FromSurface: true, CaptureBeyondViewport: true, Clip: &proto.PageViewport{X: size.X, Y: size.Y, Width: size.Width, Height: size.Height, Scale: 1}}).Call(page)
-		err = captureErr
-		if captured != nil {
-			data = captured.Data
-		}
-	} else {
-		data, err = page.Screenshot(false, &proto.PageCaptureScreenshot{Format: proto.PageCaptureScreenshotFormatPng})
-	}
+	data, err := e.host.Screenshot(ctx, full)
 	if err == nil && token != "" {
 		s.mu.Lock()
 		e.controlFrameReady = true
@@ -604,12 +645,17 @@ func (s *Service) closeSessionWithControl(ctx context.Context, room, id string, 
 	}
 	delete(s.sessions, id)
 	s.mu.Unlock()
-	if e.context != nil {
-		cleanupCtx, cancel := context.WithTimeout(s.ctx, 5*time.Second)
-		defer cancel()
-		return e.context.Context(cleanupCtx).Close()
+	cleanupCtx, cancel := context.WithTimeout(s.ctx, 5*time.Second)
+	defer cancel()
+	if e.host != nil {
+		err = e.host.Close(cleanupCtx)
 	}
-	return nil
+	if e.context != nil {
+		if closeErr := e.context.Context(cleanupCtx).Close(); err == nil {
+			err = closeErr
+		}
+	}
+	return err
 }
 
 func (s *Service) CloseRoom(ctx context.Context, room string) {
@@ -660,12 +706,29 @@ func (s *Service) Close() {
 		return
 	}
 	s.closed = true
+	var hosted []pageHost
+	for _, e := range s.sessions {
+		if e.host != nil {
+			hosted = append(hosted, e.host)
+		}
+	}
 	s.mu.Unlock()
+	// Desktop views belong to the app process; tell it to release them. Rod
+	// pages die with their Chromium below.
+	if s.desktop != nil {
+		for _, host := range hosted {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			_ = host.Close(ctx)
+			cancel()
+		}
+	}
 	s.cancel()
 	s.launchMu.Lock()
 	defer s.launchMu.Unlock()
 	if s.stopBrowser != nil {
 		s.stopBrowser()
 	}
-	s.egress.Close()
+	if s.egress != nil {
+		s.egress.Close()
+	}
 }

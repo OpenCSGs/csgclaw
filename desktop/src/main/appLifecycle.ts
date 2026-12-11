@@ -15,6 +15,8 @@ import {
 } from "../shared/desktopBridge.types";
 import { DesktopPlatform } from "../shared/desktopEnvironment";
 import { shouldUseDarkThemeIcon } from "../shared/desktopTheme";
+import { BrowserControlEnvironment } from "../shared/browserControl";
+import { BrowserControlServer } from "./browserControlServer";
 import { DeferredRelaunch } from "./deferredRelaunch";
 import { logDesktopError, logDesktopInfo } from "./desktopLogger";
 import {
@@ -46,6 +48,7 @@ export class AppLifecycle {
   private shutdownComplete = false;
   private supervisor: SidecarSupervisor | null = null;
   private tray: Tray | null = null;
+  private browserControlServer: BrowserControlServer | null = null;
   private updater: DesktopUpdater | null = null;
   private windowManager: WindowManager | null = null;
   private lastThemeIconName: string | null = null;
@@ -112,6 +115,9 @@ export class AppLifecycle {
     this.createApplicationMenu();
     this.createTray();
     logDesktopInfo("desktop-shell-ready");
+    // The sidecar inherits process.env at spawn time, so the control endpoint
+    // must be published before the first supervisor start.
+    await this.startBrowserControl();
     try {
       const connection = await this.supervisor.startWithRetry();
       logDesktopInfo("sidecar-ready", {
@@ -586,6 +592,35 @@ export class AppLifecycle {
     }
   }
 
+  private async startBrowserControl(): Promise<void> {
+    if (this.browserControlServer) return;
+    const server = new BrowserControlServer({
+      resolveHost: () => this.windowManager?.browser ?? null,
+      log: (message, detail) => {
+        if (detail instanceof Error) logDesktopError(message, detail);
+        else logDesktopInfo(message);
+      },
+    });
+    try {
+      const endpoint = await server.start();
+      process.env[BrowserControlEnvironment.rpc] = endpoint.origin;
+      process.env[BrowserControlEnvironment.token] = endpoint.token;
+      this.browserControlServer = server;
+      logDesktopInfo("browser-control-ready", { origin: endpoint.origin });
+    } catch (error) {
+      // The desktop UI still works without Agent browser takeover.
+      server.dispose();
+      logDesktopError("browser-control-start-failed", error);
+    }
+  }
+
+  private stopBrowserControl(): void {
+    this.browserControlServer?.dispose();
+    this.browserControlServer = null;
+    delete process.env[BrowserControlEnvironment.rpc];
+    delete process.env[BrowserControlEnvironment.token];
+  }
+
   private cleanup(): void {
     this.updater?.stopBackgroundChecks();
     if (this.desktopThemePreferenceWriteTimer) {
@@ -602,6 +637,7 @@ export class AppLifecycle {
     this.cleanupThemeIcons = null;
     this.cleanupIPC?.();
     this.cleanupIPC = null;
+    this.stopBrowserControl();
   }
 }
 
