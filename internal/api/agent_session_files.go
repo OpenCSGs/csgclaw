@@ -20,8 +20,13 @@ import (
 )
 
 type agentSessionInput struct {
+	relayParticipantIDs         []string
+	relayTurn                   *agentSessionRelayTurn
+	relayRoom                   *im.Room
+	relayAgentUserID            string
 	resourceRefs                []apitypes.ResourceReference
 	resourcePrompt              string
+	resourceSelection           *apitypes.ResourceSelection
 	model                       string
 	reasoningEffort             string
 	autoProfile                 string

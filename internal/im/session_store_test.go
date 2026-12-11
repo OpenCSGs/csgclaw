@@ -11,6 +11,30 @@ import (
 	"time"
 )
 
+func TestSessionStorePreservesRelayTranscriptProvenance(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sessions", "room.jsonl")
+	messages := []Message{
+		{ID: "relay", RelayTranscript: new(true), CreatedAt: time.Now()},
+		{ID: "ordinary", RelayTranscript: new(false), CreatedAt: time.Now()},
+		{ID: "legacy", CreatedAt: time.Now()},
+	}
+	if err := saveMessagesJSONL(path, "room", messages); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := loadMessagesJSONL(path, "room")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(loaded) != len(messages) {
+		t.Fatalf("loaded %d messages, want %d", len(loaded), len(messages))
+	}
+	for i, message := range loaded {
+		if !reflect.DeepEqual(message.RelayTranscript, messages[i].RelayTranscript) {
+			t.Errorf("Relay provenance changed for %s", message.ID)
+		}
+	}
+}
+
 func TestSaveLargeMetadataSpillsToBlob(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sessions", "room.jsonl")
 	message := Message{

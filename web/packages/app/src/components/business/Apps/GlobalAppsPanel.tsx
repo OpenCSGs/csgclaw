@@ -387,7 +387,8 @@ export function GlobalAppsPanel({
             })
           }
           onSave={async (payload) => {
-            if (editing && !adding) await updateAppResource(editing.installation_id, payload);
+            if (editing && !adding)
+              await updateAppResource(editing.installation_id, payload, definition.app_id === "gitlab");
             else await createAppResource({ ...payload, app_id: definition.app_id, connect: false, kind: "mcp" });
             await reload();
             await queryClient?.invalidateQueries({

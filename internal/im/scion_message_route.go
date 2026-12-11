@@ -35,8 +35,14 @@ func (s *Service) scionAddresseeLocked(room *Room, member, body string) string {
 	text := strings.TrimSpace(body)
 	if m := mentionTagPattern.FindStringSubmatch(text); m != nil && strings.HasPrefix(text, m[0]) {
 		member = m[1]
-	} else if m := mentionPattern.FindStringSubmatch(text); m != nil && m[1] == "" {
-		member = m[2]
+	} else if handle, ok := strings.CutPrefix(text, "@"); ok {
+		_, member = matchMentionHandle(handle, func(name string) string {
+			id := s.resolveUserIDLocked(name)
+			if _, ok := s.users[id]; ok {
+				return id
+			}
+			return ""
+		})
 	}
 	id := s.resolveUserIDLocked(member)
 	if containsUserIDInRoom(*room, id) {

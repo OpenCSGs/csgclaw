@@ -20,6 +20,7 @@ export function WorkspacePathActions({
   reference,
   token = "",
   workspaceDir = "",
+  accountKey,
   location,
   active = true,
   t,
@@ -28,6 +29,7 @@ export function WorkspacePathActions({
   reference: ComposerFileReference;
   token?: string;
   workspaceDir?: string;
+  accountKey?: string;
   location?: WorkspaceLocation;
   active?: boolean;
   t: TranslateFn;
@@ -35,12 +37,12 @@ export function WorkspacePathActions({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const query = useQuery({
-    queryKey: ["chat-file-location", roomID, reference, token, workspaceDir],
+    queryKey: ["chat-file-location", roomID, reference, token, workspaceDir, accountKey],
     queryFn: ({ signal }) => fetchFileLocation(roomID, reference, token, signal, workspaceDir),
     enabled: false,
     retry: false,
   });
-  const current = location ?? query.data;
+  const current = location ?? (query.isError ? undefined : query.data);
   const targets = current?.open_targets ?? [];
   const labels: Record<string, string> = {
     system: t("chatOpenSystem"),

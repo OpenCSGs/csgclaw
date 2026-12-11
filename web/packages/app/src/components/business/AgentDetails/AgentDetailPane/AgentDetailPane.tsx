@@ -13,6 +13,7 @@ import agentInstructionsStyles from "./AgentInstructions.module.css";
 import agentChannelsStyles from "./AgentChannels.module.css";
 import { AgentProfileHeader } from "./AgentProfileHeader";
 import type { HubTemplate } from "@/models/hubWorkspace";
+import { AgentToolsPanel } from "./components/AgentToolsPanel";
 import { AgentModelPanel } from "./components/AgentModelPanel";
 import { defaultTemplateName, isValidTemplateName, TEMPLATE_NAME_MAX_LENGTH } from "@/models/templateNaming";
 import { SidebarMcpIcon } from "@/components/business/Icons";
@@ -54,7 +55,7 @@ import {
 } from "@/components/business/ResourceListCard";
 import { AgentResourcePicker } from "../AgentResourcePicker";
 import { AgentResourceDetails } from "../AgentResourceDetails";
-import type { AgentResourceKind, AgentSkillInstallOptions } from "@/api/agents";
+import type { AgentResourceKind, AgentSkillInstallOptions, AgentSkillSummary } from "@/api/agents";
 import { errorMessage } from "@/api/client";
 import {
   fetchAgentInstructionsDocument,
@@ -116,7 +117,6 @@ import type { IMConversation, TranslateFn } from "@/models/conversations";
 import type { LocaleCode } from "@/models/conversations";
 import { mcpServerDisplayName } from "@/models/mcp";
 import type { MCPServer } from "@/models/mcp";
-import type { SlashSkillOption } from "@/models/slashCommands";
 import { skillMetadataLabel } from "@/models/skillLibrary";
 import { AgentAvatarContent, AgentAvatarPicker } from "@/components/business/AgentAvatar";
 import { renderMarkdown } from "@/components/business/MessageContent/markdown";
@@ -124,6 +124,7 @@ import "@/components/business/MessageContent/MessageContent.css";
 import { avatarFallbackText } from "@/shared/avatar";
 import type { RelayPublicationController } from "@/hooks/workspace/useRelayPublication";
 import { RelayPublication } from "../RelayPublication";
+import { AgenticHubChannel } from "../RelayPublication/AgenticHubChannel";
 import type { AgentTemplatePublishTarget } from "@/api/hub";
 import {
   StatusBadge,
@@ -267,14 +268,14 @@ export type AgentDetailPaneProps = {
   knowledgeListError?: string;
   mcpListError?: string;
   onRefreshSkills?: () => void | Promise<unknown>;
-  skills?: SlashSkillOption[];
+  skills?: AgentSkillSummary[];
   skillsError?: string;
   skillsLoading?: boolean;
   t: TranslateFn;
   workspaceSupported?: boolean;
   directoryPickerAvailable?: boolean;
   onAddSkills?: (skillNames: string[], options?: AgentSkillInstallOptions) => Promise<boolean> | boolean;
-  onDeleteSkill?: (skill: SlashSkillOption | string) => Promise<boolean> | boolean;
+  onDeleteSkill?: (skill: AgentSkillSummary | string) => Promise<boolean> | boolean;
   onInstallMCPServers?: (serverNames: string[]) => Promise<boolean> | boolean;
   onUpdateMCPServer?: (server: MCPServer | string) => Promise<boolean> | boolean;
   onDeleteMCPServer?: (server: MCPServer | string) => Promise<boolean> | boolean;
@@ -428,7 +429,7 @@ export const AgentDetailPane = forwardRef<AgentDetailPaneHandle, AgentDetailPane
   );
   const [addSkillsDialogOpen, setAddSkillsDialogOpen] = useState(false);
   const [deleteSkillDialogOpen, setDeleteSkillDialogOpen] = useState(false);
-  const [skillPendingDelete, setSkillPendingDelete] = useState<SlashSkillOption | null>(null);
+  const [skillPendingDelete, setSkillPendingDelete] = useState<AgentSkillSummary | null>(null);
   const [addMCPDialogOpen, setAddMCPDialogOpen] = useState(false);
   const [deleteMCPDialogOpen, setDeleteMCPDialogOpen] = useState(false);
   const [addKnowledgeDialogOpen, setAddKnowledgeDialogOpen] = useState(false);
@@ -1006,7 +1007,9 @@ export const AgentDetailPane = forwardRef<AgentDetailPaneHandle, AgentDetailPane
                 onRequestPermanentDelete={onRequestPermanentDelete}
                 saving={saving}
                 relayPublication={
-                  !agentSandboxEnabled(item) && (runtimeKind === "codex" || runtimeKind === "dsh")
+                  !relayPublication?.status.data?.personal &&
+                  !agentSandboxEnabled(item) &&
+                  (runtimeKind === "codex" || runtimeKind === "dsh")
                     ? relayPublication
                     : undefined
                 }
@@ -1267,6 +1270,14 @@ export const AgentDetailPane = forwardRef<AgentDetailPaneHandle, AgentDetailPane
                     />
                   )}
                 </IntroductionCard>
+                {!isNotifierDraft && item.id ? (
+                  <AgentToolsPanel
+                    key={`${item.id}:${agentRuntimeKind(item)}`}
+                    agentID={String(item.id)}
+                    agentRevision={`${item.updated_at ?? ""}:${item.runtime?.state ?? item.status ?? ""}`}
+                    t={t}
+                  />
+                ) : null}
                 <AgentRuntimePanel
                   draft={draft}
                   directoryPickerAvailable={directoryPickerAvailable}
@@ -1314,6 +1325,12 @@ export const AgentDetailPane = forwardRef<AgentDetailPaneHandle, AgentDetailPane
                 pendingRegistration={feishuPendingRegistration}
                 onStartFeishuConnect={onStartFeishuConnect}
                 onDisconnectFeishu={onDisconnectFeishu}
+                relayPublication={
+                  !agentSandboxEnabled(item) && (runtimeKind === "codex" || runtimeKind === "dsh")
+                    ? relayPublication
+                    : undefined
+                }
+                readOnlyRelaySupported={runtimeKind === "codex"}
               />
             ) : null}
 
@@ -2598,14 +2615,14 @@ function AgentInstructionsPanel({ draft, t, updateDraft }: AgentInstructionsPane
 type AgentSkillsPanelProps = {
   toggleBusyName: string;
   continuation?: ResourceContinuation;
-  onOpenDetail: (item: SlashSkillOption) => void;
-  onToggle?: (item: SlashSkillOption) => Promise<void>;
+  onOpenDetail: (item: AgentSkillSummary) => void;
+  onToggle?: (item: AgentSkillSummary) => Promise<void>;
   mutationBusy: boolean;
   onOpenAddSkills: () => void;
   skillAddBusy: boolean;
   skillAddError: string;
   skillDeleteError: string;
-  skills: readonly SlashSkillOption[];
+  skills: readonly AgentSkillSummary[];
   skillsError: string;
   skillsLoading: boolean;
   t: TranslateFn;
@@ -2705,7 +2722,7 @@ function AgentSkillsPanel({
             <ResourceListCard
               key={skill.id ?? skill.name}
               title={skill.id ?? skill.name}
-              description={skill.description}
+              description={skill.error ? "-" : skill.description}
               titleMetadata={skillMetadataLabel(skill, t)}
               icon={<AgentSkillFeaturedIcon />}
               onOpen={() => onOpenDetail(skill)}
@@ -2787,10 +2804,12 @@ function AgentAdvancedPanel({ draft, item, t, updateDraft }: AgentAdvancedPanelP
 
 type AgentChannelsSectionProps = {
   busyKey: string;
+  readOnlyRelaySupported: boolean;
   item: AgentLike;
   onDisconnectFeishu?: AgentActionHandler;
   onStartFeishuConnect?: AgentActionHandler;
   pendingRegistration?: FeishuPendingRegistrationView;
+  relayPublication?: RelayPublicationController;
   t: TranslateFn;
 };
 
@@ -2801,6 +2820,8 @@ function AgentChannelsSection({
   pendingRegistration = null,
   onDisconnectFeishu,
   onStartFeishuConnect,
+  relayPublication,
+  readOnlyRelaySupported,
 }: AgentChannelsSectionProps) {
   const connected = hasConnectedAgentChannel(item, "feishu");
   const pending = Boolean(pendingRegistration?.registration_id);
@@ -2897,6 +2918,15 @@ function AgentChannelsSection({
           ) : null}
         </span>
       </div>
+      {relayPublication ? (
+        <AgenticHubChannel
+          key={String(item.id)}
+          agentName={String(item.name || "")}
+          controller={relayPublication}
+          readOnlySupported={readOnlyRelaySupported}
+          t={t}
+        />
+      ) : null}
     </section>
   );
 }

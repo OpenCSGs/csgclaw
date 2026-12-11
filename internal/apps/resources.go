@@ -128,6 +128,20 @@ func (s *Service) loadResources(stored map[string]record) error {
 			}
 		}
 	}
+	// Older GitLab resource snapshots predate the bundled Skill. Preserve the
+	// saved connector package and credentials while adding the new Skill files.
+	gitlab := s.packages["gitlab"]
+	for id, r := range stored {
+		if r.AgentID == "" && r.AppID == "gitlab" && r.Kind == KindMCP &&
+			len(r.Package.SkillFiles) == 0 && len(gitlab.SkillFiles) > 0 {
+			r.Package.Manifest.Skills = gitlab.Manifest.Skills
+			r.Package.SkillFiles = gitlab.SkillFiles
+			r.SkillVersion = gitlab.Manifest.Version
+			r.Revision++
+			stored[id] = r
+			converted = true
+		}
+	}
 	for id, r := range stored {
 		if r.AgentID != "" {
 			resource, ok := stored[r.ResourceID]
@@ -141,6 +155,12 @@ func (s *Service) loadResources(stored map[string]record) error {
 				return fmt.Errorf("App binding has no global resource")
 			}
 			hydrateBinding(&r, resource)
+			if s.options.Runtime != nil && r.AppID == "gitlab" && r.active() && !r.Disconnected &&
+				len(r.Package.SkillFiles) > 0 && len(r.Skills) == 0 {
+				queueMCPSkills(&r)
+				converted = true
+				s.scheduleConnectorWork()
+			}
 		}
 		r.Tools, r.CredentialsSet, r.Bindings = nil, nil, nil
 		if r.Kind != KindCLI {
@@ -321,8 +341,12 @@ func (s *Service) updateResource(ctx context.Context, id string, in UpdateReques
 		old := e.connection
 		revision := s.detachLocked(e)
 		e.generation++
+		wasActive := e.record.active()
+		skillVersion := e.record.SkillVersion
 		hydrateBinding(&e.record, next)
-		queueMCPSkills(&e.record)
+		if s.options.Runtime != nil && (wasActive != e.record.active() || skillVersion != e.record.SkillVersion) {
+			queueMCPSkills(&e.record)
+		}
 		if e.record.CLIApply != nil && e.record.CLIApply.Pending {
 			if err := s.persistLocked(bindingID, &e.record); err != nil {
 				s.mu.Unlock()
@@ -332,10 +356,13 @@ func (s *Service) updateResource(ctx context.Context, id string, in UpdateReques
 		}
 		e.record.LastError, e.record.LastErrorCode, e.record.LastErrorHTTPStatus = "", "", 0
 		e.record.Status = "needs_configuration"
+		if in.BackgroundToolDiscovery && next.AppID == "gitlab" {
+			s.scheduleRecoveryLocked(e, true)
+		}
 		if e.record.Disconnected {
 			e.record.Status = "disconnected"
 		}
-		changes = append(changes, affected{e.record.AgentID, bindingID, old, revision, e.record.active() && !e.record.Disconnected && e.record.ConnectRequested})
+		changes = append(changes, affected{e.record.AgentID, bindingID, old, revision, e.record.Status != "connecting" && e.record.active() && !e.record.Disconnected && e.record.ConnectRequested})
 	}
 	s.mu.Unlock()
 	// Revoke every binding before network reconnects. An unavailable upstream must
@@ -453,7 +480,7 @@ func (s *Service) ProbeResourceUpdateResult(ctx context.Context, id string, expe
 	if in.Credentials != nil {
 		r.Credentials = mergeCredentials(r.Credentials, *in.Credentials)
 	}
-	return s.Probe(ctx, "", ProbeRequest{AppID: r.AppID, Config: r.Config, Credentials: r.Credentials})
+	return s.Probe(ctx, "", ProbeRequest{AppID: r.AppID, Config: r.Config, Credentials: r.Credentials, SkipToolDiscovery: in.BackgroundToolDiscovery})
 }
 func (s *Service) UpdateResourceAt(ctx context.Context, id string, in UpdateRequest, expected time.Time) (Installation, error) {
 	return s.updateResource(ctx, id, in, expected)

@@ -26,7 +26,7 @@ make
 默认构建会：
 
 1. 将 Web UI 构建到 `web/static-dist/`。
-2. 构建 `bin/csgclaw`、宿主平台的 `bin/csgclaw-cli` 和 bundled `bin/codex`。
+2. 构建 `bin/csgclaw`、宿主平台的 `bin/csgclaw-cli`，并打包 `bin/codex` 和 `bin/rclone`。Windows 安装包还包含 WinFsp MSI。离线打包云盘组件时，可将 `CSGCLAW_DRIVE_DOWNLOAD_DIR` 指向包含官方 rclone ZIP 和 Windows MSI 的目录，保留原文件名。构建时按 SHA-256 校验已安装的文件，匹配时跳过下载和解压。经过校验的安装包保存在系统用户缓存目录的 `csgclaw/drive-downloads` 下，供其他构建目录复用。
 
 `make build-all` 保留为 `make build` 的别名。应用内置 Codex，DeepSeek Harness 按需安装。
 
@@ -39,6 +39,8 @@ make
 | `make fmt` | 格式化 Go 源码 |
 | `make test` | 运行 `go test ./...` |
 
+
+Drive 的 IAM 和 S3 地址按登录站点配置在 `internal/driveworkspace/endpoints.go`。目前只有 STG 提供 Drive 服务。CSGClaw 使用当前登录账号的个人 Access Key 调用 `getinfo?user_uuid=<uuid>`，校验响应中的 UUID，并使用 Drive 返回的桶名。挂载和文件操作共用 STS 凭据续期逻辑。每个 rclone 进程通过本机的 AWS 凭据接口读取临时凭据。进入到期前五分钟后，rclone 在下一次 S3 请求签名时领取凭据。所有传输和挂载共用续期结果，空闲挂载不触发续期。
 
 ## Windows 无 make 时
 

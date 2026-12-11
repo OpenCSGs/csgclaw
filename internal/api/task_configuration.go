@@ -32,30 +32,71 @@ func (h *Handler) taskAgent(members []string) (agent.Agent, error) {
 	return agent.Agent{}, fmt.Errorf("task agent is unavailable")
 }
 
-func (h *Handler) validateTaskConfiguration(room apitypes.Room, configuration *taskconfig.Config) (*taskconfig.Config, error) {
-	if configuration == nil {
+func (h *Handler) validateTaskConfiguration(r *http.Request, room apitypes.Room, configuration *taskconfig.Config) (*taskconfig.Config, error) {
+	var cfg taskconfig.Config
+	if configuration != nil {
+		cfg = *configuration
+	}
+	var got agent.Agent
+	var err error
+	if room.IsDirect {
+		got, err = h.taskAgent(room.Members)
+		if err != nil {
+			if configuration == nil {
+				return nil, nil
+			}
+			return nil, err
+		}
+		if room.ScionRepository == "" && cfg.WorkspaceDir == "" && cfg.DriveID == "" && room.Configuration == nil && h.workspace != nil {
+			if configuration == nil && got.RuntimeOptions["local_workspace_dir"] == nil {
+				return nil, nil
+			}
+			cfg.WorkspaceDir, err = h.configuredAgentWorkspace(got.ID, got.RuntimeOptions)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	selectedPath := cfg.WorkspaceDir
+	dir, err := agent.ResolveTaskDrive(cfg, h.localManagementRequestAllowed(r))
+	if err != nil {
+		return nil, err
+	}
+	if room.ScionRepository != "" && dir.DriveID() != "" {
+		return nil, fmt.Errorf("Scion tasks require a local working directory")
+	}
+	cfg.WorkspaceDir, cfg.DriveID = dir.Path, dir.DriveID()
+	if configuration == nil && cfg.DriveID == "" {
 		return nil, nil
 	}
+	if saved := room.Configuration; saved != nil {
+		if saved.DriveID != "" && saved.DriveID != cfg.DriveID {
+			return nil, fmt.Errorf("cloud drive is locked; start a new task")
+		}
+		if selectedPath != saved.WorkspaceDir && cfg.WorkspaceDir != saved.WorkspaceDir {
+			return nil, fmt.Errorf("working directory is locked; start a new task")
+		}
+	}
+	if cfg.DriveID != "" {
+		if h.workspace == nil {
+			return nil, fmt.Errorf("workspace service is unavailable")
+		}
+		cfg.WorkspaceDir, err = h.workspace.OpenTaskDirectory(r.Context(), dir)
+		if err != nil {
+			return nil, err
+		}
+		// Keep the immutable binding of a legacy room; its path is checked on every access.
+		if room.Configuration != nil {
+			cfg.DriveID = room.Configuration.DriveID
+			cfg.WorkspaceDir = room.Configuration.WorkspaceDir
+		}
+	}
 	if !room.IsDirect {
-		return validateCollaborationConfiguration(room, configuration)
+		return validateCollaborationConfiguration(room, &cfg)
 	}
 	models, ok := h.agentModels.(taskModelService)
 	if !ok {
 		return nil, fmt.Errorf("session configuration is unavailable")
-	}
-	got, err := h.taskAgent(room.Members)
-	if err != nil {
-		return nil, err
-	}
-	cfg := *configuration
-	if room.Configuration != nil && cfg.WorkspaceDir != room.Configuration.WorkspaceDir {
-		return nil, fmt.Errorf("working directory is locked; start a new task")
-	}
-	if room.ScionRepository == "" && cfg.WorkspaceDir == "" && room.Configuration == nil && h.workspace != nil {
-		cfg.WorkspaceDir, err = h.configuredAgentWorkspace(got.ID, got.RuntimeOptions)
-		if err != nil {
-			return nil, err
-		}
 	}
 	cfg, err = models.ValidateTaskConfiguration(got.ID, cfg)
 	return &cfg, err

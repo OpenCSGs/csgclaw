@@ -2,7 +2,7 @@ import mentionPickerStyles from "@/components/business/ConversationPane/MentionP
 import { useRoomFileReader } from "@/components/business/ChatSidePanel/useRoomFileReader";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { File, Folder } from "lucide-react";
-import { fetchWorkspaceDirectory, type RoomFile } from "@/api/chatFiles";
+import { type RoomFile } from "@/api/chatFiles";
 import {
   getComposerMentionState,
   insertComposerSegmentsAtSelection,
@@ -10,8 +10,7 @@ import {
   type ComposerMentionState,
 } from "@/models/composer";
 import type { ComposerFileReference } from "@/models/fileReferences";
-import type { WorkspaceEntry } from "@/models/workspace";
-import { apiErrorCode } from "@/api/client";
+import { useWorkspaceDirectory } from "@/hooks/workspace/useWorkspaceDirectory";
 import type { TranslateFn } from "@/models/conversations";
 import type { ChatFileScope } from "@/components/business/ChatSidePanel/types";
 import { useChatSidePanel } from "@/components/business/ChatSidePanel/useChatSidePanel";
@@ -56,36 +55,9 @@ export function useFileMentions({
   const roomID = scope?.roomID;
   const { read: readFiles } = useRoomFileReader(scope);
   const hasQuery = queryText !== undefined;
-  const [entries, setEntries] = useState<WorkspaceEntry[]>([]);
-  const [workspaceError, setWorkspaceError] = useState<string | null>(null);
-  const [workspaceLoading, setWorkspaceLoading] = useState(false);
-  const workspaceDir = scope?.workspaceDir;
-  const automaticWorkspace = scope?.automaticWorkspace || Boolean(scope?.scionRepository && !workspaceDir);
-  useEffect(() => {
-    setEntries([]);
-    setWorkspaceError(null);
-    setWorkspaceLoading(false);
-    if (!roomID || !hasQuery || !agentID || automaticWorkspace) return;
-    const abort = new AbortController();
-    setWorkspaceLoading(true);
-    void fetchWorkspaceDirectory(agentID, directory, abort.signal, roomID, workspaceDir)
-      .then((listing) => {
-        if (!abort.signal.aborted) setEntries(listing.entries ?? []);
-      })
-      .catch((error) => {
-        if (!abort.signal.aborted) {
-          setWorkspaceError(
-            apiErrorCode(error) === "unauthorized"
-              ? "chatWorkspaceFilesAuthenticationRequired"
-              : "chatWorkspaceFilesLoadFailed",
-          );
-        }
-      })
-      .finally(() => {
-        if (!abort.signal.aborted) setWorkspaceLoading(false);
-      });
-    return () => abort.abort();
-  }, [roomID, hasQuery, agentID, directory, workspaceDir, automaticWorkspace]);
+  const automaticWorkspace = scope?.automaticWorkspace || Boolean(scope?.scionRepository && !scope.workspaceDir);
+  const listing = useWorkspaceDirectory(scope, agentID, directory, Boolean(roomID && hasQuery && !automaticWorkspace));
+  const entries = listing.data?.entries;
   useEffect(() => {
     if (!roomID || queryText === undefined) return;
     const abort = new AbortController();
@@ -108,7 +80,7 @@ export function useFileMentions({
   const candidates = useMemo<Candidate[]>(
     () => [
       ...people.map((user) => ({ kind: "person" as const, user })),
-      ...entries
+      ...(entries ?? [])
         .filter((entry) => (entry.name ?? entry.path).toLowerCase().includes(filter))
         .slice(0, 20)
         .map((entry) =>
@@ -166,8 +138,8 @@ export function useFileMentions({
   }, [activeIndex, candidates.length]);
   const workspaceMessage =
     roomID && hasQuery && agentID && !automaticWorkspace
-      ? (workspaceError ??
-        (workspaceLoading ? "agentWorkspaceLoading" : entries.length === 0 ? "agentWorkspaceEmpty" : null))
+      ? (listing.errorLabel ??
+        (listing.loading ? "agentWorkspaceLoading" : !entries?.length ? "agentWorkspaceEmpty" : null))
       : null;
   const open = Boolean(
     scope &&

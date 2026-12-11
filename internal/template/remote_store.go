@@ -31,12 +31,15 @@ const (
 	defaultRemoteMaxJSONBytes = 4 * 1024 * 1024
 	defaultRemoteMaxFileBytes = 50 * 1024 * 1024
 	// Allow a full publishable snapshot plus repository files and ZIP overhead.
-	defaultRemoteMaxWorkspaceBytes = 128 * 1024 * 1024
-	officialTemplateNamespace      = "agentichub"
-	remoteManifestFileName         = "agent.toml"
-	remoteAgentTemplatesPerPage    = 20
-	remoteCommunityTemplateType    = "csgclaw"
+	defaultRemoteMaxWorkspaceBytes      = 128 * 1024 * 1024
+	officialTemplateNamespace           = "agentichub"
+	remoteManifestFileName              = "agent.toml"
+	remoteAgentTemplatesPerPage         = 100
+	remoteAgentTemplatesFallbackPerPage = 20
+	remoteCommunityTemplateType         = "csgclaw"
 )
+
+var errRemoteResponseTooLarge = errors.New("remote hub response exceeds size limit")
 
 type RemoteStore struct {
 	hubBaseURL     string
@@ -109,6 +112,31 @@ type remoteAgentTemplate struct {
 type remoteAgentTemplateMetadata struct {
 	RepoPath       string                        `json:"repo_path"`
 	SensitiveCheck *remoteTemplateSensitiveCheck `json:"sensitive_check"`
+	AgentFile      json.RawMessage               `json:"agent_file"`
+}
+
+// remoteAgentFile mirrors the agent_file projection returned in the catalog.
+// The catalog is a list-time summary; the manifest remains the source of truth
+// for the detail page.
+type remoteAgentFile struct {
+	UID            string                        `json:"template_uid"`
+	Revision       int                           `json:"revision"`
+	SchemaVersion  string                        `json:"schema_version"`
+	Name           string                        `json:"name"`
+	Avatar         string                        `json:"avatar"`
+	DisplayName    string                        `json:"display_name"`
+	Description    string                        `json:"description"`
+	RuntimeKind    string                        `json:"runtime_kind"`
+	Version        string                        `json:"version"`
+	Image          remoteAgentFileImage          `json:"image"`
+	RuntimeOptions map[string]any                `json:"runtime_options"`
+	ModelConfig    *apitypes.TemplateModelConfig `json:"model_config"`
+	UpdatedAt      string                        `json:"updated_at"`
+}
+
+type remoteAgentFileImage struct {
+	Ref string                      `json:"ref"`
+	Env []apitypes.ImageEnvContract `json:"env"`
 }
 
 type remoteTemplateSensitiveCheck struct {
@@ -211,6 +239,7 @@ func (s *RemoteStore) ListOfficialAndOwned(ctx context.Context) ([]Template, err
 
 func (s *RemoteStore) list(ctx context.Context, officialAndOwned bool) ([]Template, error) {
 	repositories := make([]remoteCodeRepository, 0)
+	agentFiles := make(map[string]*remoteAgentFile)
 	seen := make(map[string]int)
 	agentTemplates, err := s.listAgentTemplates(ctx)
 	if err != nil {
@@ -227,6 +256,17 @@ func (s *RemoteStore) list(ctx context.Context, officialAndOwned bool) ([]Templa
 	for _, item := range agentTemplates {
 		if !strings.EqualFold(strings.TrimSpace(item.Type), remoteCommunityTemplateType) {
 			continue
+		}
+		id, err := normalizeRemoteTemplateID(item.Metadata.RepoPath)
+		if err != nil {
+			slog.Warn("skip invalid remote hub template path", "path", item.Metadata.RepoPath, "error", err)
+			continue
+		}
+		agentFile, err := parseRemoteAgentFile(item.Metadata.AgentFile)
+		if err != nil {
+			slog.Warn("ignore invalid remote hub agent_file", "id", id, "error", err)
+		} else if agentFile != nil {
+			agentFiles[id] = agentFile
 		}
 		repositories = appendRemoteTemplateRepositories(repositories, seen, []remoteCodeRepository{{
 			Name:        strings.TrimSpace(item.Name),
@@ -253,6 +293,14 @@ func (s *RemoteStore) list(ctx context.Context, officialAndOwned bool) ([]Templa
 				continue
 			}
 		}
+		if agentFile := agentFiles[id]; agentFile != nil {
+			item, err := s.templateFromCatalog(id, repository, agentFile)
+			if err == nil {
+				items = append(items, item)
+				continue
+			}
+			slog.Warn("fall back to remote hub manifest after catalog summary failure", "id", id, "error", err)
+		}
 		item, err := s.getTemplate(ctx, id, repository)
 		if err != nil {
 			if !errors.Is(err, errInvalidRemoteTemplate) && !errors.Is(err, ErrTemplateNotFound) {
@@ -266,11 +314,120 @@ func (s *RemoteStore) list(ctx context.Context, officialAndOwned bool) ([]Templa
 	return items, nil
 }
 
+func parseRemoteAgentFile(raw json.RawMessage) (*remoteAgentFile, error) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil, nil
+	}
+	var file remoteAgentFile
+	if err := json.Unmarshal(raw, &file); err != nil {
+		return nil, err
+	}
+	return &file, nil
+}
+
+func (s *RemoteStore) templateFromCatalog(id string, repository remoteCodeRepository, file *remoteAgentFile) (Template, error) {
+	runtimeKind := normalizeTemplateRuntimeKind(file.RuntimeKind)
+	if !isSupportedTemplateRuntimeKind(runtimeKind) {
+		return Template{}, fmt.Errorf("%w: unsupported runtime kind %q", errInvalidRemoteTemplate, file.RuntimeKind)
+	}
+	runtimeOptions, err := normalizeTemplateRuntimeOptions(runtimeKind, file.RuntimeOptions)
+	if err != nil {
+		return Template{}, fmt.Errorf("%w: validate catalog runtime options: %w", errInvalidRemoteTemplate, err)
+	}
+	modelConfig, err := normalizeTemplateModelConfig(file.ModelConfig)
+	if err != nil {
+		return Template{}, fmt.Errorf("%w: validate catalog model config: %w", errInvalidRemoteTemplate, err)
+	}
+	updatedAt, err := parseManifestUpdatedAt(file.UpdatedAt)
+	if err != nil {
+		return Template{}, fmt.Errorf("%w: validate catalog updated_at: %w", errInvalidRemoteTemplate, err)
+	}
+	if updatedAt.IsZero() {
+		updatedAt = repository.UpdatedAt
+	}
+	imageEnv, err := normalizeRemoteAgentImageEnv(file.Image.Env)
+	if err != nil {
+		return Template{}, fmt.Errorf("%w: validate catalog image env: %w", errInvalidRemoteTemplate, err)
+	}
+	name := firstNonEmptyTemplateValue(file.Name, remoteTemplateName(id), repository.Nickname, repository.Name)
+	displayName := firstNonEmptyTemplateValue(file.DisplayName, file.Name, remoteTemplateName(id))
+	description := firstNonEmptyTemplateValue(file.Description, repository.Description)
+	return Template{
+		ID:             remoteTemplateName(id),
+		Namespace:      strings.SplitN(id, "/", 2)[0],
+		Avatar:         strings.TrimSpace(file.Avatar),
+		Name:           name,
+		DisplayName:    displayName,
+		Description:    description,
+		Role:           TemplateRoleWorker,
+		RuntimeKind:    runtimeKind,
+		Version:        strings.TrimSpace(file.Version),
+		UID:            strings.TrimSpace(file.UID),
+		Revision:       file.Revision,
+		Image:          strings.TrimSpace(file.Image.Ref),
+		ImageEnv:       imageEnv,
+		RuntimeOptions: runtimeOptions,
+		ModelConfig:    modelConfig,
+		Metadata:       repository.Metadata,
+		Recommended:    repository.Recommended,
+		WorkspaceRef:   WorkspaceRef{Kind: WorkspaceKindDir},
+		UpdatedAt:      updatedAt,
+	}, nil
+}
+
+func normalizeRemoteAgentImageEnv(items []apitypes.ImageEnvContract) ([]apitypes.ImageEnvContract, error) {
+	raw := make([]templateImageEnvItem, 0, len(items))
+	for _, item := range items {
+		raw = append(raw, templateImageEnvItem{
+			Name:     item.Name,
+			Required: item.Required,
+			Secret:   item.Secret,
+			Default:  item.Default,
+		})
+	}
+	if err := validateImageEnvContracts(raw); err != nil {
+		return nil, err
+	}
+	out := make([]apitypes.ImageEnvContract, 0, len(items))
+	for _, item := range items {
+		out = append(out, apitypes.ImageEnvContract{
+			Name:     strings.TrimSpace(item.Name),
+			Required: item.Required,
+			Secret:   item.Secret,
+			Default:  strings.TrimSpace(item.Default),
+		})
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return out, nil
+}
+
+func firstNonEmptyTemplateValue(values ...string) string {
+	for _, value := range values {
+		if trimmed := strings.TrimSpace(value); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
+}
+
 func (s *RemoteStore) listAgentTemplates(ctx context.Context) ([]remoteAgentTemplate, error) {
+	items, err := s.listAgentTemplatesWithPageSize(ctx, remoteAgentTemplatesPerPage)
+	if err == nil || !errors.Is(err, errRemoteResponseTooLarge) {
+		return items, err
+	}
+	// A 100-entry catalog can exceed the shared JSON response cap even though
+	// every individual manifest is small. Retry the catalog with smaller pages
+	// instead of failing the whole list before per-template fallback can run.
+	return s.listAgentTemplatesWithPageSize(ctx, remoteAgentTemplatesFallbackPerPage)
+}
+
+func (s *RemoteStore) listAgentTemplatesWithPageSize(ctx context.Context, perPage int) ([]remoteAgentTemplate, error) {
 	items := make([]remoteAgentTemplate, 0)
 	for page := 1; ; page++ {
 		var payload remoteAgentTemplateListResponse
-		if err := s.getJSON(ctx, s.agentTemplatesURL(page), &payload); err != nil {
+		if err := s.getJSON(ctx, s.agentTemplatesURL(page, perPage), &payload); err != nil {
 			return items, err
 		}
 		items = append(items, payload.Data...)
@@ -872,11 +1029,11 @@ func (s *RemoteStore) templatesURL() string {
 	return s.hubBaseURL + "/api/v1/organization/" + url.PathEscape(officialTemplateNamespace) + "/codes"
 }
 
-func (s *RemoteStore) agentTemplatesURL(page int) string {
+func (s *RemoteStore) agentTemplatesURL(page, perPage int) string {
 	query := url.Values{}
 	query.Set("type", remoteCommunityTemplateType)
 	query.Set("page", strconv.Itoa(page))
-	query.Set("per", strconv.Itoa(remoteAgentTemplatesPerPage))
+	query.Set("per", strconv.Itoa(perPage))
 	return s.hubBaseURL + "/api/v1/agent/templates?" + query.Encode()
 }
 
@@ -925,7 +1082,7 @@ func (s *RemoteStore) getJSONWithLimit(ctx context.Context, endpoint string, out
 		return err
 	}
 	if maxBytes > 0 && int64(len(body)) > maxBytes {
-		return fmt.Errorf("remote hub response exceeds %d bytes", maxBytes)
+		return fmt.Errorf("%w: remote hub response exceeds %d bytes", errRemoteResponseTooLarge, maxBytes)
 	}
 	if status == http.StatusNotFound {
 		return fmt.Errorf("%w", ErrTemplateNotFound)
@@ -978,7 +1135,7 @@ func (s *RemoteStore) sendJSON(ctx context.Context, method, endpoint string, inp
 		return fmt.Errorf("read remote hub response: %w", err)
 	}
 	if int64(len(data)) > s.maxJSON {
-		return fmt.Errorf("remote hub response exceeds %d bytes", s.maxJSON)
+		return fmt.Errorf("%w: remote hub response exceeds %d bytes", errRemoteResponseTooLarge, s.maxJSON)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		remoteErr := decodeRemoteAPIError(resp.StatusCode, data)

@@ -1,11 +1,12 @@
 {
   "name": "gitlab",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Connect to an existing GitLab MCP service.",
   "author": {"name": "OpenCSG"},
   "keywords": ["gitlab"],
   "kind": "mcp",
   "mcp": "./mcp.json",
+  "skills": "./skills",
   "interface": {
     "displayName": "GitLab",
     "shortDescription": "Access your authorized GitLab resources",

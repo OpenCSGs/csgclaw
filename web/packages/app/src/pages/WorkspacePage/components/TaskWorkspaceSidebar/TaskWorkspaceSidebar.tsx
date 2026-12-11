@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { emptyConversationFilters } from "@/models/conversationAgentFilter";
 import { SidebarChevronIcon } from "@/components/business/Icons";
-import { Plus } from "lucide-react";
+import { Cloud, Plus } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { TaskConversationList } from "@/components/business/TaskConversationList";
 import { resolveAgentChannelUserID, agentRuntimeOptions, isManagerAgent } from "@/models/agents";
@@ -78,6 +78,7 @@ export function TaskWorkspaceSidebar(props: WorkspaceSidebarProps & { entry: Tas
     {
       label: t("agentsTab"),
       icon: AgentNavigationIcon,
+      count: props.workerAgentItems.length,
       active:
         props.activePane.type === WorkspacePaneTypes.agent ||
         props.activePane.type === WorkspacePaneTypes.team ||
@@ -87,10 +88,17 @@ export function TaskWorkspaceSidebar(props: WorkspaceSidebarProps & { entry: Tas
     {
       label: t("scheduledTasksTab"),
       icon: ScheduledTaskNavigationIcon,
+      count: props.scheduledTaskCount || 0,
       active: props.activePane.type === WorkspacePaneTypes.task && props.activeTaskBoardView === "scheduled",
       action: () => {
         props.onSelectTaskBoardView?.("scheduled");
       },
+    },
+    {
+      label: t("driveCloudDrive"),
+      icon: Cloud,
+      active: props.activePane.type === WorkspacePaneTypes.drive,
+      action: () => navigate(pathForPane({ type: WorkspacePaneTypes.drive })),
     },
   ];
   return (
@@ -121,7 +129,7 @@ export function TaskWorkspaceSidebar(props: WorkspaceSidebarProps & { entry: Tas
         </Tooltip>
       </header>
       <nav>
-        {links.map(({ label, icon: Icon, active, action }, index) => (
+        {links.map(({ label, icon: Icon, active, action, count }, index) => (
           <Tooltip key={label} content={isSidebarCollapsed ? label : null}>
             <button
               type="button"
@@ -134,11 +142,9 @@ export function TaskWorkspaceSidebar(props: WorkspaceSidebarProps & { entry: Tas
               {isSidebarCollapsed ? null : (
                 <>
                   <span>{label}</span>
-                  {index > 0 ? (
+                  {count !== undefined ? (
                     <span className={styles.badgeSlot}>
-                      <small className={styles.badge}>
-                        {index === 1 ? props.workerAgentItems.length : props.scheduledTaskCount || 0}
-                      </small>
+                      <small className={styles.badge}>{count}</small>
                     </span>
                   ) : null}
                 </>

@@ -27,6 +27,7 @@ const (
 // sessionMessageLine is the on-disk jsonl shape. blob_ref points at spillover payload.
 type sessionMessageLine struct {
 	ScionRecipientID string              `json:"scion_recipient_id,omitempty"`
+	RelayTranscript  *bool               `json:"relay_transcript,omitempty"`
 	MemoryExcluded   bool                `json:"memory_excluded,omitempty"`
 	RoomSequence     uint64              `json:"room_sequence,omitempty"`
 	ID               string              `json:"id"`
@@ -55,6 +56,7 @@ type sessionMessageBlob struct {
 func messageToSessionLine(message Message) sessionMessageLine {
 	return sessionMessageLine{
 		ScionRecipientID: message.ScionRecipientID,
+		RelayTranscript:  message.RelayTranscript,
 		MemoryExcluded:   message.MemoryExcluded,
 		ID:               message.ID,
 		RoomSequence:     message.RoomSequence,
@@ -79,6 +81,7 @@ func sessionLineToMessage(line sessionMessageLine) (Message, error) {
 	}
 	return Message{
 		ScionRecipientID: line.ScionRecipientID,
+		RelayTranscript:  line.RelayTranscript,
 		MemoryExcluded:   line.MemoryExcluded,
 		ID:               line.ID,
 		RoomSequence:     line.RoomSequence,

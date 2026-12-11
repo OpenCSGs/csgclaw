@@ -575,7 +575,11 @@ func textForParticipantEvent(message Message, participantID string) string {
 	}
 	for _, mention := range message.Mentions {
 		if canonicalIMUserID(mention.ID) == userID {
-			return replaceMentionNameWithTag(content, mentionForUserID(mention, userID))
+			names := make(map[string]string, len(message.Mentions))
+			for _, other := range message.Mentions {
+				names[normalizeMentionName(other.Name)] = canonicalIMUserID(other.ID)
+			}
+			return replaceMentionNameWithTag(content, mentionForUserID(mention, userID), names)
 		}
 	}
 	return content
@@ -631,37 +635,31 @@ func mentionTagForParticipant(message Message, participantID string) string {
 	return fmt.Sprintf(`<at user_id="%s">%s</at>`, strings.TrimSpace(userID), strings.TrimSpace(userID))
 }
 
-func replaceMentionNameWithTag(content string, mention Mention) string {
+func replaceMentionNameWithTag(content string, mention Mention, names map[string]string) string {
 	candidates := mentionNameCandidates(mention)
 	if len(candidates) == 0 {
 		return content
 	}
 	tag := fmt.Sprintf(`<at user_id="%s">%s</at>`, strings.TrimSpace(mention.ID), mentionDisplayName(mention))
-	matches := mentionPattern.FindAllStringSubmatchIndex(content, -1)
-	if len(matches) == 0 {
-		return content
-	}
-
 	var out strings.Builder
 	last := 0
-	replaced := false
-	for _, match := range matches {
-		if len(match) < 6 || match[4] < 0 || match[5] < 0 {
-			continue
+	visitMentionHandles(content, func(name string) string {
+		if id := names[name]; id != "" {
+			return id
 		}
-		name := strings.ToLower(strings.TrimSpace(content[match[4]:match[5]]))
-		if _, ok := candidates[name]; !ok {
-			continue
+		if _, ok := candidates[name]; ok {
+			return mention.ID
 		}
-		replaced = true
-		out.WriteString(content[last:match[0]])
-		if match[2] >= 0 && match[3] >= 0 {
-			out.WriteString(content[match[2]:match[3]])
+		return ""
+	}, func(start, end int, userID string) {
+		if userID != mention.ID {
+			return
 		}
+		out.WriteString(content[last:start])
 		out.WriteString(tag)
-		last = match[1]
-	}
-	if !replaced {
+		last = end
+	})
+	if last == 0 {
 		return content
 	}
 	out.WriteString(content[last:])

@@ -56,6 +56,8 @@ import type { ThemeMode } from "@/shared/theme/theme";
 import { MessageTimestamp, MessageTimeDivider } from "./MessageTime";
 import { MessageAttachments } from "./ConversationAttachments";
 import { ConversationMessageActions } from "./ConversationMessageActions";
+import { MessageSelectionMenu, useMessageSelectionMenu } from "./MessageSelectionMenu";
+import type { MessageSelection } from "./MessageSelectionMenu";
 import { shouldShowMessageDateDivider } from "./messageTimeUtils";
 import type { VoidOrPromise } from "./types";
 import { VideoGenerationCard } from "./VideoGenerationCard";
@@ -95,6 +97,7 @@ export type ConversationMessageListProps = {
   onPreviewUser: (user: IMUser, anchor: HTMLElement) => void;
   onPreviewAttachment?: (request: DocumentPreviewRequest) => void;
   onCitationSelect?: CitationSelectHandler;
+  onQuoteSelection?: (selection: MessageSelection) => void;
   t: TranslateFn;
   theme: ThemeMode;
   usersById: UsersById;
@@ -108,6 +111,7 @@ export function ConversationMessageList(props: ConversationMessageListProps) {
   const onOpenAgentDetail = useEventCallback(props.onOpenAgentDetail);
   const onPreviewAttachment = useEventCallback(props.onPreviewAttachment);
   const onCitationSelect = useEventCallback(props.onCitationSelect);
+  const onQuoteSelection = useEventCallback(props.onQuoteSelection);
   return (
     <MessageListContent
       {...props}
@@ -117,6 +121,7 @@ export function ConversationMessageList(props: ConversationMessageListProps) {
       onOpenAgentDetail={props.onOpenAgentDetail ? onOpenAgentDetail : undefined}
       onPreviewAttachment={props.onPreviewAttachment ? onPreviewAttachment : undefined}
       onCitationSelect={props.onCitationSelect ? onCitationSelect : undefined}
+      onQuoteSelection={props.onQuoteSelection ? onQuoteSelection : undefined}
     />
   );
 }
@@ -152,8 +157,11 @@ const MessageListContent = memo(function MessageListContent({
   onPreviewUser,
   onPreviewAttachment,
   onCitationSelect,
+  onQuoteSelection,
 }: ConversationMessageListProps) {
   const lastScrollTop = useRef(0);
+  const selectionMenuRef = useRef<HTMLDivElement | null>(null);
+  const selectionMenu = useMessageSelectionMenu(messageListRef, selectionMenuRef);
   const memory = useConversationMemory(
     conversationMemoryAgent(conversation, agents, currentUserID, usersById),
     conversation.id,
@@ -304,8 +312,20 @@ const MessageListContent = memo(function MessageListContent({
           if (!user) {
             return null;
           }
+          const relayAccount = message.metadata?.relay_account;
+          const relayAccountName = message.metadata?.relay_account_name;
+          const relayDevice = message.metadata?.relay_device;
           const authorName =
-            user.display_name || (user.role === "cloud" ? userDisplayName(message.sender_id, usersById) : user.name);
+            message.metadata?.relay_origin === true
+              ? typeof relayAccount === "string" && relayAccount.trim()
+                ? typeof relayAccountName === "string" && relayAccountName.trim()
+                  ? relayAccountName
+                  : relayAccount
+                : typeof relayDevice === "string" && relayDevice.trim()
+                  ? t("relayMessageDevice", { device: relayDevice })
+                  : t("relayMessageRemoteDevice")
+              : user.display_name ||
+                (user.role === "cloud" ? userDisplayName(message.sender_id, usersById) : user.name);
           const own = localIdentitiesMatch(message.sender_id, currentUserID);
           const collapsible = own || collaboration;
           const isAdmin = user?.role === "admin";
@@ -329,6 +349,10 @@ const MessageListContent = memo(function MessageListContent({
               <div
                 className={`message-row ${own ? "own" : ""} ${isAdmin ? "admin" : ""}`.trim()}
                 data-message-id={message.id || undefined}
+                // Read by the selection menu so a quote chip can say who said it,
+                // and when, exactly as the row shows it.
+                data-message-author={authorName}
+                data-message-time={timestampParts.shortLabel || undefined}
               >
                 <button
                   type="button"
@@ -474,6 +498,13 @@ const MessageListContent = memo(function MessageListContent({
           );
         })}
         {footerSlot}
+        <MessageSelectionMenu
+          menu={selectionMenu.menu}
+          menuRef={selectionMenuRef}
+          onQuote={onQuoteSelection}
+          onDismiss={selectionMenu.close}
+          t={t}
+        />
       </section>
       {onFollowLatest && (hasNewMessages || isAwayFromBottom) ? (
         <button

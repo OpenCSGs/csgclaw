@@ -15,6 +15,7 @@ import {
   useWorkspaceHubTemplatesQuery,
   useWorkspaceManagerProfileQuery,
   useWorkspaceUpgradeStatusQuery,
+  updateHubTemplatesCache,
   workspaceQueryKeys,
 } from "./workspaceQueries";
 import { fetchHubTemplates } from "@/api/hub";
@@ -70,10 +71,13 @@ export function useWorkspaceData() {
 
   const setHubTemplatesData = useCallback(
     (value: WorkspaceQueryData<HubTemplate[]>) => {
-      queryClient.setQueryData<HubTemplate[]>(workspaceQueryKeys.hubTemplates(), (current) =>
-        typeof value === "function" ? value(current ?? []) : value,
+      // The merged list is derived from the local/remote source caches; route the
+      // write through the shared contract so both sources stay consistent.
+      updateHubTemplatesCache(
+        queryClient,
+        (current) => (typeof value === "function" ? value(current ?? []) : value),
+        { createMissing: true, preserveUpdatedAt: false },
       );
-      void queryClient.invalidateQueries({ queryKey: [...workspaceQueryKeys.hubTemplates(), "official-and-owned"] });
     },
     [queryClient],
   );

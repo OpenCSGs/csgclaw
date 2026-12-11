@@ -4,12 +4,15 @@ import (
 	agent "csgclaw/internal/agentengine/agents"
 	"csgclaw/internal/apitypes"
 	"csgclaw/internal/config"
+	"csgclaw/internal/driveworkspace"
 	"csgclaw/internal/im"
 	"csgclaw/internal/llm"
 	"csgclaw/internal/taskconfig"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -71,5 +74,67 @@ func TestTaskConfigurationPatchRejectsRunningWork(t *testing.T) {
 	_ = json.Unmarshal(data, &result)
 	if result.Configuration != nil {
 		t.Fatal("mutated running conversation")
+	}
+}
+
+type configuredDriveRecords struct {
+	taskRecordsFixture
+	directory string
+}
+
+func (records configuredDriveRecords) Agent(id string) (agent.Agent, bool) {
+	got, ok := records.taskRecordsFixture.Agent(id)
+	got.RuntimeOptions = map[string]any{"local_workspace_dir": records.directory}
+	return got, ok
+}
+func TestTaskConfigurationChecksInferredDriveBeforeMounting(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	dir := filepath.Join(home, "CSGDrive", "account", "project")
+	h := &Handler{svc: configuredDriveRecords{directory: dir}, workspace: new(agent.WorkspaceService), agentModels: taskModelsFixture{}}
+	r := httptest.NewRequest(http.MethodPost, "/api/v1/im/rooms", nil)
+	r.Header.Set("X-CSGClaw-Caller-Agent", "agent-manager")
+	direct := apitypes.Room{IsDirect: true, Members: []string{"agent-manager"}}
+	group := apitypes.Room{Type: apitypes.RoomTypeOnDemand}
+	for _, test := range []struct {
+		room apitypes.Room
+		cfg  *taskconfig.Config
+	}{
+		{direct, nil}, {direct, &taskconfig.Config{}}, {direct, &taskconfig.Config{WorkspaceDir: dir}},
+		{group, &taskconfig.Config{WorkspaceDir: dir}}, {group, &taskconfig.Config{DriveID: "personal-alice"}},
+	} {
+		_, err := h.validateTaskConfiguration(r, test.room, test.cfg)
+		if !errors.Is(err, agent.ErrDriveSelectionDenied) {
+			t.Fatalf("drive selection allowed: %v", err)
+		}
+	}
+	local := t.TempDir()
+	cfg, err := h.validateTaskConfiguration(r, direct, &taskconfig.Config{WorkspaceDir: local})
+	if err != nil || cfg.DriveID != "" || cfg.WorkspaceDir != local {
+		t.Fatalf("local selection: %v %v", cfg, err)
+	}
+}
+
+func TestScionTaskConfigurationUsesRoomWorkspace(t *testing.T) {
+	signInDriveTestAccount(t)
+	drive, err := driveworkspace.PersonalTaskDrive()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &Handler{svc: configuredDriveRecords{directory: drive.Point}, workspace: new(agent.WorkspaceService), agentModels: taskModelsFixture{}}
+	r := httptest.NewRequest(http.MethodPost, "http://localhost/api/v1/im/rooms", nil)
+	r.RemoteAddr = "127.0.0.1:1234"
+	r.Header.Set("Origin", "http://localhost")
+	room := apitypes.Room{IsDirect: true, Members: []string{"agent-manager"}, ScionRepository: "acme/demo"}
+
+	cfg, err := h.validateTaskConfiguration(r, room, &taskconfig.Config{ModelID: "model"})
+	if err != nil || cfg == nil || cfg.WorkspaceDir != "" || cfg.DriveID != "" || cfg.ModelID != "model" {
+		t.Fatalf("expected model selection with automatic workspace, got %+v, %v", cfg, err)
+	}
+	for _, selection := range []taskconfig.Config{{DriveID: drive.ID}, {WorkspaceDir: drive.Point}} {
+		if _, err := h.validateTaskConfiguration(r, room, &selection); err == nil || !strings.Contains(err.Error(), "Scion tasks require a local working directory") {
+			t.Fatalf("expected Scion to reject cloud workspace %+v, got %v", selection, err)
+		}
 	}
 }

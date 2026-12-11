@@ -1,0 +1,81 @@
+stages: [verify, deploy]
+
+default:
+  image: opencsg-registry.cn-beijing.cr.aliyuncs.com/opencsghq/scion-rust-ci:2
+
+.scion:
+  tiers:
+    change: [github-read-check]
+    post-land: [github-mirror]
+
+github-read-check:
+  tags: [docker, linux, x86_64]
+  stage: verify
+  timeout: 3 minutes
+  variables:
+    GIT_STRATEGY: none
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "api"'
+  script:
+    - |
+      set -eu
+      if [ -n "${GITHUB_MIRROR_PROXY:-}" ]; then
+        export https_proxy="$GITHUB_MIRROR_PROXY" HTTPS_PROXY="$GITHUB_MIRROR_PROXY"
+      fi
+      if [ -r /etc/ssl/certs/ca-certificates.crt ]; then
+        export GIT_SSL_CAINFO=/etc/ssl/certs/ca-certificates.crt
+      fi
+      for tool in bash openssl curl perl; do command -v "$tool"; done
+      metadata=$(curl --silent --show-error --fail --max-time 25 --http1.1 --proto '=https' https://api.github.com/apps/opencsg-csgclaw-scion-sync)
+      printf '%s' "$metadata" | perl -MJSON::PP -0777 -e 'my $app = decode_json(<>); die "Unexpected mirror App" unless $app->{id} == 6148381 && $app->{owner}{login} eq "OpenCSGs";'
+      repo=$(mktemp -d)
+      export GIT_TERMINAL_PROMPT=0
+      timeout 80 git -c http.version=HTTP/1.1 -c credential.helper= clone --no-checkout --no-tags --depth=1 --filter=blob:none --single-branch --branch main https://github.com/OpenCSGs/csgclaw.git "$repo"
+      timeout 40 git -c http.version=HTTP/1.1 -c credential.helper= -C "$repo" show HEAD:go.mod > "$repo/go.mod"
+      test -s "$repo/go.mod"
+      git -C "$repo" rev-parse HEAD
+      sha256sum "$repo/go.mod"
+
+github-mirror:
+  tags: [docker, linux, x86_64]
+  stage: deploy
+  resource_group: github-mirror-main
+  interruptible: false
+  variables:
+    GITHUB_MIRROR_APP_ID: "6148381"
+    GITHUB_MIRROR_INSTALLATION_ID: "191217638"
+    GIT_DEPTH: "0"
+    GIT_STRATEGY: clone
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main" && ($CI_PIPELINE_SOURCE == "push" || $CI_PIPELINE_SOURCE == "schedule")'
+  script:
+    - |
+      set +x
+      set -eu
+      if [ "${GITHUB_MIRROR_ENABLED:-false}" != true ]; then
+        echo "GitHub mirror is paused"
+        exit 0
+      fi
+      ref=refs/heads/main
+      head=$(git rev-parse HEAD)
+      test "$head" = "$CI_COMMIT_SHA"
+      test "$(git rev-parse --is-shallow-repository)" = false
+      current=$(git ls-remote --exit-code origin "$ref")
+      if [ "${current%%[[:space:]]*}" != "$head" ]; then
+        echo "Skipping pipeline for older Scion commit $head"
+        exit 0
+      fi
+
+      if [ -n "${GITHUB_MIRROR_PROXY:-}" ]; then
+        export https_proxy="$GITHUB_MIRROR_PROXY" HTTPS_PROXY="$GITHUB_MIRROR_PROXY"
+      fi
+      if [ -r /etc/ssl/certs/ca-certificates.crt ]; then
+        export GIT_SSL_CAINFO=/etc/ssl/certs/ca-certificates.crt
+      fi
+      token=$(bash .scion/github-app-token.sh)
+      test -n "$token"
+      basic=$(printf 'x-access-token:%s' "$token" | base64 | tr -d '\n')
+      GITHUB_AUTH_HEADER="Authorization: Basic $basic" GIT_TERMINAL_PROMPT=0 \
+        git -c http.version=HTTP/1.1 -c credential.helper= -c http.followRedirects=false \
+        --config-env=http.https://github.com/.extraHeader=GITHUB_AUTH_HEADER \
+        push https://github.com/OpenCSGs/csgclaw.git "$head:$ref"

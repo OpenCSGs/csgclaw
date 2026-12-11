@@ -473,13 +473,13 @@ func stubAuthLogin(fn func(*http.Request, authLoginRequest) (auth.LoginResponse,
 
 func stubAuthCallback(fn func(*http.Request, string) (string, error)) func() {
 	previous := appAuthCallback
-	appAuthCallback = fn
+	appAuthCallback = func(_ *auth.Service, r *http.Request, base string) (string, error) { return fn(r, base) }
 	return func() { appAuthCallback = previous }
 }
 
 func stubAuthLogout(fn func(*http.Request) (auth.Status, error)) func() {
 	previous := appAuthLogout
-	appAuthLogout = fn
+	appAuthLogout = func(_ *auth.Service, r *http.Request) (auth.Status, error) { return fn(r) }
 	return func() { appAuthLogout = previous }
 }
 

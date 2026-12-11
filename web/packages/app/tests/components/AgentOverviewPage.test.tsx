@@ -493,16 +493,28 @@ describe("agent overview guidance and template loading", () => {
     expect(screen.getAllByRole("listitem")).toHaveLength(3);
   });
 
-  it("keeps existing templates visible during a background refresh", () => {
+  it("keeps existing templates in place during a background refresh", () => {
     vi.mocked(useWorkspaceHubTemplatesQuery).mockReturnValue(queryState({ data: [template], isFetching: true }));
     render(<Page />);
-    expect(screen.getByText("正在刷新模板…")).toBeInTheDocument();
+    // A background refresh must not insert a status row above the list: the
+    // rows stay exactly where they were and progress lives in the button only.
+    const list = document.getElementById("agent-overview-list")!;
+    expect(within(list).queryByRole("status")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Codex worker/ })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "选一个模板" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "正在加载智能体模板…" })).not.toBeInTheDocument();
+    expect(screen.getAllByRole("listitem")).toHaveLength(3);
   });
 
-  it("removes an unlisted remote template and closes its detail after window focus", async () => {
+  it("shows refresh progress instead of the empty copy when the template list is empty", () => {
+    vi.mocked(useWorkspaceHubTemplatesQuery).mockReturnValue(queryState({ data: [], isFetching: true }));
+    render(<Page />);
+    const list = document.getElementById("agent-overview-list")!;
+    expect(within(list).getByText("正在刷新模板…")).toBeInTheDocument();
+    expect(screen.queryByText("还没有自己的模板")).not.toBeInTheDocument();
+  });
+
+  it("removes an unlisted remote template and closes its detail after a manual refresh", async () => {
     const { useWorkspaceHubTemplatesQuery: useActualQuery } = await vi.importActual<
       typeof import("@/hooks/workspace/workspaceQueries")
     >("@/hooks/workspace/workspaceQueries");
@@ -518,19 +530,213 @@ describe("agent overview guidance and template loading", () => {
       return scope === "remote" ? catalog : [template];
     });
     try {
+      const user = userEvent.setup();
       render(<Page route="/agents?tab=templates&template=agentichub%2Fvisit-prep" />);
       expect(await screen.findByRole("button", { name: "Visit Prep" })).toBeVisible();
       expect(fetch).toHaveBeenCalledWith("remote", true);
       expect(await screen.findByRole("region", { name: "Template detail" })).toHaveTextContent(remote.id!);
 
       catalog = [];
-      act(() => window.dispatchEvent(new Event("focus")));
+      await user.click(screen.getByRole("button", { name: "刷新模板" }));
       await waitFor(() => expect(screen.queryByRole("button", { name: "Visit Prep" })).not.toBeInTheDocument());
+      expect(fetch.mock.calls.filter(([scope]) => scope === "remote")).toHaveLength(2);
       expect(screen.queryByRole("region", { name: "Template detail" })).not.toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Codex worker" })).toBeVisible();
     } finally {
       fetch.mockRestore();
       vi.mocked(useWorkspaceHubTemplatesQuery).mockReset();
+    }
+  });
+
+  it("refetches on window focus only after the template list is stale", async () => {
+    const actual = await vi.importActual<typeof import("@/hooks/workspace/workspaceQueries")>(
+      "@/hooks/workspace/workspaceQueries",
+    );
+    const remote: HubTemplate = {
+      ...template,
+      id: "agentichub/visit-prep",
+      name: "Visit Prep",
+      source: { kind: "remote" },
+    };
+    const fetch = vi.spyOn(hubAPI, "fetchHubTemplates").mockImplementation(async (scope) => {
+      return scope === "remote" ? [remote] : [template];
+    });
+    const { wrapper } = createQueryWrapper();
+    const Probe = () => {
+      const query = actual.useWorkspaceHubTemplatesQuery({ enabled: true, refreshWhenVisible: true });
+      return <output aria-label="template count">{query.data?.length ?? 0}</output>;
+    };
+    const now = Date.now();
+    const nowSpy = vi.spyOn(Date, "now").mockReturnValue(now);
+    try {
+      renderView(<Probe />, { wrapper });
+      await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(screen.getByLabelText("template count")).toHaveTextContent("2"));
+
+      act(() => window.dispatchEvent(new Event("focus")));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(fetch).toHaveBeenCalledTimes(2);
+
+      nowSpy.mockReturnValue(now + 299_000);
+      act(() => window.dispatchEvent(new Event("focus")));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(fetch).toHaveBeenCalledTimes(2);
+
+      nowSpy.mockReturnValue(now + 301_000);
+      act(() => window.dispatchEvent(new Event("focus")));
+      await waitFor(() => expect(fetch).toHaveBeenCalledTimes(4));
+    } finally {
+      nowSpy.mockRestore();
+      fetch.mockRestore();
+    }
+  });
+
+  it("refetches on visibility change only after the community read is stale", async () => {
+    const actual = await vi.importActual<typeof import("@/hooks/workspace/workspaceQueries")>(
+      "@/hooks/workspace/workspaceQueries",
+    );
+    const remote: HubTemplate = {
+      ...template,
+      id: "agentichub/visit-prep",
+      name: "Visit Prep",
+      source: { kind: "remote" },
+    };
+    const fetch = vi.spyOn(hubAPI, "fetchHubTemplates").mockImplementation(async (scope) => {
+      return scope === "remote" ? [remote] : [template];
+    });
+    const { wrapper } = createQueryWrapper();
+    const Probe = () => {
+      const query = actual.useWorkspaceHubTemplatesQuery({ enabled: true, refreshWhenVisible: true });
+      return <output aria-label="template count">{query.data?.length ?? 0}</output>;
+    };
+    const now = Date.now();
+    const nowSpy = vi.spyOn(Date, "now").mockReturnValue(now);
+    const visibilitySpy = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    try {
+      renderView(<Probe />, { wrapper });
+      await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+
+      act(() => document.dispatchEvent(new Event("visibilitychange")));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(fetch).toHaveBeenCalledTimes(2);
+
+      nowSpy.mockReturnValue(now + 301_000);
+      act(() => document.dispatchEvent(new Event("visibilitychange")));
+      await waitFor(() => expect(fetch).toHaveBeenCalledTimes(4));
+    } finally {
+      visibilitySpy.mockRestore();
+      nowSpy.mockRestore();
+      fetch.mockRestore();
+    }
+  });
+
+  it("reuses the community freshness timestamp after remount", async () => {
+    const actual = await vi.importActual<typeof import("@/hooks/workspace/workspaceQueries")>(
+      "@/hooks/workspace/workspaceQueries",
+    );
+    const remote: HubTemplate = {
+      ...template,
+      id: "agentichub/visit-prep",
+      name: "Visit Prep",
+      source: { kind: "remote" },
+    };
+    const fetch = vi.spyOn(hubAPI, "fetchHubTemplates").mockImplementation(async (scope) => {
+      return scope === "remote" ? [remote] : [template];
+    });
+    const { wrapper } = createQueryWrapper();
+    const Probe = () => {
+      const query = actual.useWorkspaceHubTemplatesQuery({ enabled: true, refreshWhenVisible: true });
+      return <output aria-label="template count">{query.data?.length ?? 0}</output>;
+    };
+    try {
+      const first = renderView(<Probe />, { wrapper });
+      await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+      first.unmount();
+
+      renderView(<Probe />, { wrapper });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(screen.getByLabelText("template count")).toHaveTextContent("2");
+    } finally {
+      fetch.mockRestore();
+    }
+  });
+
+  it("keeps the freshness window anchored to the last successful community read", async () => {
+    const actual = await vi.importActual<typeof import("@/hooks/workspace/workspaceQueries")>(
+      "@/hooks/workspace/workspaceQueries",
+    );
+    const remote: HubTemplate = {
+      ...template,
+      id: "agentichub/visit-prep",
+      name: "Visit Prep",
+      source: { kind: "remote" },
+    };
+    let remoteAttempts = 0;
+    const fetch = vi.spyOn(hubAPI, "fetchHubTemplates").mockImplementation(async (scope) => {
+      if (scope !== "remote") return [template];
+      remoteAttempts += 1;
+      if (remoteAttempts === 2) throw new Error("community unavailable");
+      return [remote];
+    });
+    const { wrapper } = createQueryWrapper();
+    const Probe = () => {
+      const query = actual.useWorkspaceHubTemplatesQuery({ enabled: true, refreshWhenVisible: true });
+      return <output aria-label="template count">{query.data?.length ?? 0}</output>;
+    };
+    const now = Date.now();
+    const nowSpy = vi.spyOn(Date, "now").mockReturnValue(now);
+    try {
+      renderView(<Probe />, { wrapper });
+      await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+
+      nowSpy.mockReturnValue(now + 301_000);
+      act(() => window.dispatchEvent(new Event("focus")));
+      await waitFor(() => expect(fetch).toHaveBeenCalledTimes(4));
+
+      // The local source succeeded at +301s but the community read failed, so only
+      // the community source is stale; the next focus retries just that source.
+      act(() => window.dispatchEvent(new Event("focus")));
+      await waitFor(() => expect(fetch).toHaveBeenCalledTimes(5));
+    } finally {
+      nowSpy.mockRestore();
+      fetch.mockRestore();
+    }
+  });
+
+  it("retries after the initial local template request fails", async () => {
+    const actual = await vi.importActual<typeof import("@/hooks/workspace/workspaceQueries")>(
+      "@/hooks/workspace/workspaceQueries",
+    );
+    const remote: HubTemplate = {
+      ...template,
+      id: "agentichub/visit-prep",
+      name: "Visit Prep",
+      source: { kind: "remote" },
+    };
+    let localAttempts = 0;
+    const fetch = vi.spyOn(hubAPI, "fetchHubTemplates").mockImplementation(async (scope) => {
+      if (scope !== "local") return [remote];
+      localAttempts += 1;
+      if (localAttempts === 1) throw new Error("local templates unavailable");
+      return [template];
+    });
+    const { wrapper } = createQueryWrapper();
+    const Probe = () => {
+      const query = actual.useWorkspaceHubTemplatesQuery({ enabled: true, refreshWhenVisible: true });
+      return <output aria-label="template count">{query.data?.length ?? 0}</output>;
+    };
+    try {
+      renderView(<Probe />, { wrapper });
+      // Local and community are independent queries: the local read fails while
+      // the community read still succeeds on mount.
+      await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+
+      act(() => window.dispatchEvent(new Event("focus")));
+      await waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
+      expect(screen.getByLabelText("template count")).toHaveTextContent("2");
+    } finally {
+      fetch.mockRestore();
     }
   });
 
@@ -986,15 +1192,15 @@ describe("cloud agent plaza", () => {
   it("switches from empty My scope to Public and adds an agent without leaving the plaza", async () => {
     const user = userEvent.setup();
     render(<Page route="/agents?tab=plaza" username="alice" />);
-    await user.click(await screen.findByRole("button", { name: "我的" }));
-    await user.click(screen.getByRole("button", { name: "浏览公共智能体" }));
-    expect(screen.getByRole("button", { name: "公共" })).toHaveAttribute("aria-pressed", "true");
+    await user.click(await screen.findByRole("button", { name: /^我发布的 \d+$/ }));
+    await user.click(screen.getByRole("button", { name: "浏览他人发布的智能体" }));
+    expect(screen.getByRole("button", { name: /^他人发布 \d+$/ })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByLabelText("Current URL")).toHaveTextContent("/agents?tab=plaza");
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "添加到我的智能体" }));
     expect(screen.getByRole("heading", { name: cloudAgentFixture[0].name })).toBeVisible();
     expect(screen.getByText("已添加")).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "我的" }));
+    await user.click(screen.getByRole("button", { name: /^我发布的 \d+$/ }));
     expect(screen.queryByRole("heading", { name: cloudAgentFixture[0].name })).not.toBeInTheDocument();
     expect(JSON.parse(localStorage.getItem(CLOUD_AGENTS_STORAGE_KEY)!)).toEqual(cloudAgentFixture);
   });
@@ -1018,7 +1224,7 @@ describe("cloud agent plaza", () => {
       expect(screen.getByText("智能体广场是云端资源，登录账号后才能浏览和添加。")).toBeVisible();
       expect(screen.queryByText("正在加载已发布智能体…")).not.toBeInTheDocument();
       expect(screen.queryByText("无法加载智能体广场")).not.toBeInTheDocument();
-      expect(screen.queryByRole("textbox", { name: "搜索公共智能体" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("textbox", { name: "搜索智能体名称、用途或发布者" })).not.toBeInTheDocument();
       expect(screen.queryByRole("heading", { name: "合同条款审阅" })).not.toBeInTheDocument();
       await userEvent.setup().click(screen.getByRole("button", { name: "授权登录" }));
       expect(onRequireOpenCSGAuthentication).toHaveBeenCalledOnce();
@@ -1166,9 +1372,9 @@ describe("cloud agent plaza", () => {
     view.unmount();
     render(<Page route="/agents?tab=plaza" username="alice" />);
     expect(await screen.findByText("已添加")).toBeVisible();
-    await user.type(screen.getByRole("textbox", { name: "搜索公共智能体" }), "not found");
+    await user.type(screen.getByRole("textbox", { name: "搜索智能体名称、用途或发布者" }), "not found");
     expect(screen.queryByRole("heading", { name: "合同条款审阅" })).not.toBeInTheDocument();
-    await user.clear(screen.getByRole("textbox", { name: "搜索公共智能体" }));
+    await user.clear(screen.getByRole("textbox", { name: "搜索智能体名称、用途或发布者" }));
     expect(screen.getByRole("heading", { name: "合同条款审阅" })).toBeVisible();
     expect(screen.getByRole("button", { name: "查看智能体" })).toBeVisible();
   });
@@ -1200,8 +1406,8 @@ describe("cloud agent plaza", () => {
   it("shows an empty My scope before adding and keeps local agents separate", async () => {
     const user = userEvent.setup();
     render(<Page route="/agents?tab=plaza" username="alice" agents={[{ id: "agent-local", name: "Local worker" }]} />);
-    await user.click(await screen.findByRole("button", { name: "我的" }));
-    expect(screen.getByText("当前账号还没有自己的云端智能体。")).toBeVisible();
+    await user.click(await screen.findByRole("button", { name: /^我发布的 \d+$/ }));
+    expect(screen.getByText("你还没有发布智能体。")).toBeVisible();
     await user.click(screen.getByRole("tab", { name: "我的智能体 1" }));
     expect(screen.getByRole("button", { name: /Local worker/ })).toBeVisible();
     expect(screen.getByRole("button", { name: "云端 0" })).toBeVisible();

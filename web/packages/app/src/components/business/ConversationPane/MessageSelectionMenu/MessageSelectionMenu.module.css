@@ -1,0 +1,58 @@
+/* White capsule, 8px corners, no border: matches the demo (20261209-1405). */
+.menu {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: var(--z-page-popover);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--radius-md);
+  background: var(--popover-background);
+  box-shadow: var(--shadow);
+  will-change: transform;
+  /* Revealed by the first measurement; never by a React re-render. */
+  visibility: hidden;
+}
+
+.item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background 120ms ease,
+    color 120ms ease;
+}
+
+.item:hover:not(:disabled) {
+  background: var(--panel-soft);
+}
+
+.item:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+
+.item:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+
+.icon {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 15px;
+  stroke-width: 1.9;
+}

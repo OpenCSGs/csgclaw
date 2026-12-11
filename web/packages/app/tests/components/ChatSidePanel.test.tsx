@@ -42,6 +42,11 @@ vi.mock("@/api/chatFiles", async (importOriginal) => ({
   openFileLocation: vi.fn(),
 }));
 vi.mock("@/shared/realtime/imEvents", () => ({ subscribeIMEvents: vi.fn(() => () => {}) }));
+import { WorkspaceControllerProvider, type WorkspaceController } from "@/hooks/workspace";
+import { getPersonalDrive } from "@/api/driveWorkspace";
+import { emptyAuthStatus } from "@/models/auth";
+vi.mock("@/api/driveWorkspace");
+
 const t = createTranslator("en");
 const agents = [{ id: "alice", name: "Alice", role: "worker" }];
 const usersById = new Map();
@@ -721,3 +726,50 @@ it.each(["refreshed", "messages", "missing"] as const)(
     });
   },
 );
+
+test("hides drive entries and open previews when the signed-in account changes", async () => {
+  const user = userEvent.setup();
+  const room = {
+    ...conversation,
+    id: "drive-owner-switch",
+    configuration: { drive_id: "personal-alice", workspace_dir: "/drive/alice" },
+  };
+  vi.mocked(getPersonalDrive).mockResolvedValue({
+    drive_id: "personal-alice",
+    user_id: "alice",
+    mount_point: "/drive/alice",
+    can_open_locally: true,
+  });
+  vi.mocked(fetchWorkspaceDirectory).mockResolvedValue({
+    path: "",
+    entries: [{ path: "owner-file.txt", name: "owner-file.txt", type: "file" }],
+  });
+  function view(userID: string) {
+    const controller = {
+      sidebarProps: { authStatus: { ...emptyAuthStatus(), authenticated: !!userID, user_id: userID } },
+    } as WorkspaceController;
+    return (
+      <WorkspaceControllerProvider controller={controller}>
+        <Harness room={room} />
+      </WorkspaceControllerProvider>
+    );
+  }
+  const rendered = render(view("alice"), { wrapper: createQueryWrapper().wrapper });
+  await user.click(screen.getByRole("button", { name: "Files" }));
+  await user.click(await screen.findByTitle("owner-file.txt"));
+  expect(await screen.findByRole("tab", { name: /owner-file.txt/ })).toBeInTheDocument();
+  vi.mocked(getPersonalDrive).mockResolvedValue({
+    drive_id: "personal-bob",
+    user_id: "bob",
+    mount_point: "/drive/bob",
+    can_open_locally: true,
+  });
+  rendered.rerender(view("bob"));
+  expect(screen.queryByRole("tab", { name: /owner-file.txt/ })).not.toBeInTheDocument();
+  expect(
+    await screen.findByText("Sign in with the drive account used to create this conversation."),
+  ).toBeInTheDocument();
+  expect(screen.queryByText("owner-file.txt")).not.toBeInTheDocument();
+  rendered.rerender(view(""));
+  expect(screen.queryByText("owner-file.txt")).not.toBeInTheDocument();
+});

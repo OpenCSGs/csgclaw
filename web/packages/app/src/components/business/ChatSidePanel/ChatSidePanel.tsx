@@ -1,3 +1,4 @@
+import { useWorkspaceDirectory } from "@/hooks/workspace/useWorkspaceDirectory";
 import { SidebarChevronIcon } from "@/components/business/Icons";
 import { requestSidebarAutoCollapse } from "@/shared/layout/sidebarAutoCollapse";
 import chatSidePanelStyles from "./ChatSidePanel.module.css";
@@ -118,7 +119,23 @@ export function ChatSidePanel({
   const drag = useRef<{ pointerID: number; x: number; width: number } | null>(null);
   const { state: savedState, patch, openTab, closeTab, replaceTab } = controller;
   const savedTasksTab = savedState.tabs.find((tab) => tab.kind === "tasks");
-  const state = savedTasksTab && !kinds.includes("tasks") ? closeChatSideTab(savedState, savedTasksTab.id) : savedState;
+  const withTasks =
+    savedTasksTab && !kinds.includes("tasks") ? closeChatSideTab(savedState, savedTasksTab.id) : savedState;
+  // Older rooms can store a drive path without a drive ID. Confirm access before restoring their previews.
+  const verifySavedPath = Boolean(
+    conversation?.configuration?.workspace_dir &&
+    !conversation.configuration.drive_id &&
+    withTasks.tabs.some((tab) => tab.kind === "file" && tab.reference?.source === "workspace"),
+  );
+  const savedRoot = useWorkspaceDirectory(fileScope, fileScope.defaultAgentID, "", verifySavedPath);
+  const state =
+    fileScope.workspaceAccess?.allowed === false || (verifySavedPath && !savedRoot.data)
+      ? withTasks.tabs.reduce(
+          (current, tab) =>
+            tab.kind === "file" && tab.reference?.source === "workspace" ? closeChatSideTab(current, tab.id) : current,
+          withTasks,
+        )
+      : withTasks;
   const [browserError, setBrowserError] = useState(false);
   const [closingBrowser, setClosingBrowser] = useState(false);
   const browsers = useRoomBrowsers(roomID);
@@ -538,7 +555,15 @@ export function ChatSidePanel({
         ) : null}
         {!state.tabs.length ? <WelcomeTab t={t} onSelect={newTab} kinds={kinds} /> : null}
         {state.tabs.map((tab) => (
-          <TabBody key={tab.id} tab={tab} active={tab.id === state.activeID && visible}>
+          <TabBody
+            key={
+              tab.kind === "file" && tab.reference?.source === "workspace"
+                ? JSON.stringify([tab.id, fileScope.workspaceAccess?.accountKey])
+                : tab.id
+            }
+            tab={tab}
+            active={tab.id === state.activeID && visible}
+          >
             {tab.kind === "new" ? (
               <WelcomeTab t={t} onSelect={(kind) => newTab(kind, tab.id)} kinds={kinds} />
             ) : tab.kind === "tasks" ? (
@@ -821,7 +846,12 @@ function FileTab({
     return (
       <HTMLBrowserTab
         item={current}
-        sourceKey={JSON.stringify([roomID, fileScope.workspaceDir ?? "", current.id])}
+        sourceKey={JSON.stringify([
+          roomID,
+          fileScope.workspaceDir ?? "",
+          fileScope.workspaceAccess?.accountKey,
+          current.id,
+        ])}
         active={active}
         onPopup={onPopup}
         t={t}
@@ -840,6 +870,7 @@ function FileTab({
         tab.reference ? (
           <WorkspacePathActions
             roomID={roomID}
+            accountKey={fileScope.workspaceAccess?.accountKey}
             workspaceDir={fileScope.workspaceDir}
             reference={tab.reference}
             token={resolved ? attachmentCapability(resolved) : ""}

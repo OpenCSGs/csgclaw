@@ -1,12 +1,32 @@
-import { useEffect, useRef, type SetStateAction } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type CompositionEvent,
+  type SetStateAction,
+} from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { paneFromLocation } from "@/models/routing";
 
 type ListState = { query: string; filter: string };
 
-export function useAgentOverviewListState() {
+export function useAgentOverviewListState(onSearch: (query: string) => void) {
   const location = useLocation();
   const navigate = useNavigate();
+  const [pending, setPending] = useState<{ location: typeof location; list: ListState }>();
+  const [composition, setComposition] = useState<{ location: typeof location; value: string }>();
+  const composing = useRef<{ cancelled: boolean } | undefined>(undefined);
+  if (composition && composition.location !== location) {
+    setComposition(undefined);
+  }
+  useLayoutEffect(() => {
+    return () => {
+      // IME events can finish after navigation because the input stays mounted.
+      if (composing.current) composing.current.cancelled = true;
+    };
+  }, [location]);
   const params = new URLSearchParams(location.search);
   const tab = params.get("tab");
   const context =
@@ -56,13 +76,47 @@ export function useAgentOverviewListState() {
     }
   }, [context, filter, hasSavedState, location, navigate, query]);
 
+  // Keep the controlled input current while React Router renders the replacement entry.
+  const current = pending?.location === location ? pending.list : list;
+
   function setListState(update: SetStateAction<ListState>) {
-    const next = typeof update === "function" ? update(list) : update;
+    const next = typeof update === "function" ? update(current) : update;
+    if (next.query === current.query && next.filter === current.filter) return;
+    setPending({ location, list: next });
     void navigate(location, {
       replace: true,
       state: { ...historyState, agentOverviewList: next },
     });
   }
 
-  return { query, filter, setListState };
+  function commitSearch(query: string) {
+    onSearch(query);
+    setListState((state) => ({ ...state, query }));
+  }
+
+  return {
+    ...current,
+    setListState,
+    composing,
+    searchInput: {
+      value: composition?.location === location ? composition.value : current.query,
+      onCompositionStart: () => {
+        composing.current = { cancelled: false };
+      },
+      onCompositionEnd: (event: CompositionEvent<HTMLInputElement>) => {
+        const active = composing.current;
+        composing.current = undefined;
+        setComposition(undefined);
+        if (active && !active.cancelled) commitSearch(event.currentTarget.value);
+      },
+      onChange: (event: ChangeEvent<HTMLInputElement>) => {
+        const value = event.currentTarget.value;
+        if (composing.current) {
+          if (!composing.current.cancelled) setComposition({ location, value });
+        } else {
+          commitSearch(value);
+        }
+      },
+    },
+  };
 }

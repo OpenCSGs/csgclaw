@@ -67,6 +67,33 @@ func TestTurnControlDispatcherFindsOverlappingMatchingTurn(t *testing.T) {
 	}
 }
 
+func TestTurnControlDispatcherFallsBackForUnmatchedLease(t *testing.T) {
+	bus := NewControlBus()
+	events, unsubscribe := bus.Subscribe("pt-worker")
+	defer unsubscribe()
+	dispatcher := NewTurnControlDispatcher(bus)
+	unregister := dispatcher.RegisterTurnController("pt-worker", turnControllerFunc(func(_ context.Context, ref agentruntime.TurnRef) error {
+		if ref.LeaseID == "relay-lease" {
+			return nil
+		}
+		return agentruntime.ErrTurnNotFound
+	}))
+	defer unregister()
+
+	ref := agentruntime.TurnRef{ParticipantID: "pt-worker", RoomID: "local-room", LeaseID: "local-lease", RequestID: "local-request"}
+	if err := dispatcher.StopTurn(context.Background(), ref); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case event := <-events:
+		if event.LeaseID != ref.LeaseID || event.RequestID != ref.RequestID {
+			t.Fatalf("unexpected fallback event: %+v", event)
+		}
+	default:
+		t.Fatal("unmatched lease did not reach the control bus")
+	}
+}
+
 func TestControlBusStopTurnReportsDeliveryAvailability(t *testing.T) {
 	bus := NewControlBus()
 	requestedAt := time.Date(2026, 7, 22, 13, 0, 0, 0, time.UTC)

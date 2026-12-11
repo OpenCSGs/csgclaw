@@ -17,13 +17,13 @@ The currently inspected `sandbox-runtime` server image at `50a0d2a` does not ins
 Update that image before enabling browser tasks in cloud deployments, and verify the actual deployed image and server restart path.
 Browser state is ephemeral, so replacing a persisted CSGClaw bundle does not migrate browser profiles.
 
-Public HTTP(S) destinations and loopback addresses are allowed by default in both the web and desktop versions.
+The web and desktop versions allow public sites, loopback addresses, and private network HTTP(S) sites by default, including hostnames that resolve to private addresses.
 Local sites such as `http://localhost:3000`, `http://127.0.0.1:3000` and `http://[::1]:3000` work without environment configuration.
 Loopback refers to the machine or container running the CSGClaw backend, which may differ from the computer displaying the Web UI.
 A server-owned forward proxy validates DNS results for every connection and dials the checked IP directly, covering redirects and subresources too.
-Non-loopback private, link-local and other non-public addresses are denied.
-For non-loopback intranet applications or private test sites, the deployment administrator must set `CSGCLAW_BROWSER_ALLOW_PRIVATE_NETWORK=true` before starting the server.
-This is a service-wide authorization and cannot be enabled through Agent tool arguments.
+The policy always blocks link-local addresses (`169.254.0.0/16`, `fe80::/10`) and special-purpose ranges outside the allowed private and shared address space, even when private network access is enabled.
+This changes the previous opt-in default for private networks; in shared or cloud deployments where Agents must not reach internal cluster services, explicitly set `CSGCLAW_BROWSER_ALLOW_PRIVATE_NETWORK=false` before starting the server.
+`CSGCLAW_BROWSER_ALLOW_PRIVATE_NETWORK` accepts standard boolean values (`true`/`false`, `1`/`0`, `yes`/`no`, `on`/`off`), defaults to enabled when unset or empty, and disables private network access with a warning log on unrecognized values.
 
 ## Using the browser
 

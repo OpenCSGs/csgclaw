@@ -101,6 +101,7 @@ export type AppProbeRequest = {
   credentials: AppCredentials;
 };
 export type AppProbeResult = {
+  tools_unchecked?: boolean;
   connected: boolean;
   tools: AppTool[];
   server_info?: { name: string; version: string };
@@ -150,7 +151,10 @@ export function deleteAgentApp(agentID: string, installationID: string): Promise
 }
 
 export async function probeAgentApp(agentID: string, payload: AppProbeRequest): Promise<AppProbeResult> {
-  const result = await post<AppProbeResult>(`${agentAppsPath(agentID)}:probe`, payload);
+  const result = await post<AppProbeResult>(`${agentAppsPath(agentID)}:probe`, {
+    ...payload,
+    skip_tool_discovery: payload.app_id === "gitlab" || undefined,
+  });
   return { ...result, tools: result.tools ?? [] };
 }
 
@@ -172,18 +176,33 @@ export async function fetchAppResources(signal?: AbortSignal): Promise<AppInstal
   return (result.items ?? []).map(normalizeInstallation);
 }
 export async function createAppResource(payload: AppCreateRequest): Promise<AppInstallation> {
-  return normalizeInstallation(await post<AppInstallation>("/api/v1/connectors/resources", payload));
-}
-export async function updateAppResource(id: string, payload: AppUpdateRequest): Promise<AppInstallation> {
   return normalizeInstallation(
-    await patch<AppInstallation>(`/api/v1/connectors/resources/${encodeURIComponent(id)}`, payload),
+    await post<AppInstallation>("/api/v1/connectors/resources", {
+      ...payload,
+      background_tool_discovery: payload.app_id === "gitlab" || undefined,
+    }),
+  );
+}
+export async function updateAppResource(
+  id: string,
+  payload: AppUpdateRequest,
+  backgroundToolDiscovery = false,
+): Promise<AppInstallation> {
+  return normalizeInstallation(
+    await patch<AppInstallation>(`/api/v1/connectors/resources/${encodeURIComponent(id)}`, {
+      ...payload,
+      background_tool_discovery: backgroundToolDiscovery || undefined,
+    }),
   );
 }
 export function deleteAppResource(id: string): Promise<void> {
   return del(`/api/v1/connectors/resources/${encodeURIComponent(id)}`);
 }
 export async function probeAppResource(payload: AppProbeRequest): Promise<AppProbeResult> {
-  const result = await post<AppProbeResult>("/api/v1/connectors/resources:probe", payload);
+  const result = await post<AppProbeResult>("/api/v1/connectors/resources:probe", {
+    ...payload,
+    skip_tool_discovery: payload.app_id === "gitlab" || undefined,
+  });
   return { ...result, tools: result.tools ?? [] };
 }
 export async function bindAgentApp(agentID: string, resourceID: string, repository?: string): Promise<AppInstallation> {

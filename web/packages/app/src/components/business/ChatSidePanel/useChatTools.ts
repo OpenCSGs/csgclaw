@@ -13,6 +13,10 @@ import { parseCitationDocument } from "@/models/citations";
 import { ChatToolsToolbar } from "./ChatToolsToolbar";
 import { useChatSidePanel } from "./useChatSidePanel";
 
+import { useOptionalWorkspaceControllerContext } from "@/hooks/workspace/useWorkspaceControllerContext";
+import { usePersonalDrive } from "@/hooks/workspace/usePersonalDrive";
+import { workspaceAccess } from "@/hooks/workspace/useWorkspaceDirectory";
+
 type ChatToolsOptions = {
   conversation: IMConversation;
   currentUserID: string;
@@ -56,11 +60,16 @@ export function useChatTools({
       )?.id ??
       fileAgents[0]?.id ??
       "");
+  const account = useOptionalWorkspaceControllerContext()?.sidebarProps?.authStatus;
+  const savedDriveID = conversation.configuration?.drive_id;
+  const drive = usePersonalDrive(savedDriveID ? account : undefined);
+  const activeID = drive.isSuccess ? drive.data.drive_id : undefined;
   const fileScope = useMemo(
     () => ({
       roomID: conversation.id,
       scionRepository: conversation.scion_repository,
       workspaceDir: conversation.configuration?.workspace_dir,
+      workspaceAccess: workspaceAccess(account, savedDriveID, activeID),
       direct,
       sharedWorkspace: !direct && Boolean(conversation.configuration?.workspace_dir),
       userID: currentUserID,
@@ -71,6 +80,9 @@ export function useChatTools({
     }),
     [
       conversation.scion_repository,
+      account,
+      savedDriveID,
+      activeID,
       conversation.configuration?.workspace_dir,
       conversation.id,
       conversation.threads,

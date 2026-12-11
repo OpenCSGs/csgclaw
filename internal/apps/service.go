@@ -138,7 +138,7 @@ func NewService(statePath string, options Options) (*Service, error) {
 }
 
 func (s *Service) persistLocked(id string, r *record, alsoDelete ...string) error {
-	if r != nil && r.Kind == KindMCP && r.AgentID != "" && len(r.Package.SkillFiles) > 0 {
+	if s.options.Runtime != nil && r != nil && r.Kind == KindMCP && r.AgentID != "" && len(r.Package.SkillFiles) > 0 {
 		old := s.entries[id]
 		if old == nil || old.record.Enabled != r.Enabled || old.record.Disconnected != r.Disconnected {
 			queueMCPSkills(r)
@@ -527,7 +527,7 @@ func (s *Service) connectWithRecovery(ctx context.Context, agentID, id string, e
 	old.close()
 	s.notify(agentID, revision)
 	defer cancelOperation()
-	conn, _, connectErr := s.open(operationCtx, agentID, r.AppID, r.Config, r.Credentials, dirs, func() { go s.refreshTools(agentID, id, generation) })
+	conn, _, connectErr := s.open(operationCtx, agentID, r.AppID, r.Config, r.Credentials, dirs, false, func() { go s.refreshTools(agentID, id, generation) })
 	s.mu.Lock()
 	e, err = s.findLocked(agentID, id)
 	if err != nil || e.generation != generation || (r.Config.AuthMode == "connector" && s.credentialGeneration != credentialGeneration) || s.ctx.Err() != nil {
@@ -574,6 +574,9 @@ func (s *Service) connectWithRecovery(ctx context.Context, agentID, id string, e
 	}
 	if e.record.active() {
 		revision = s.attachLocked(e)
+	}
+	if e.record.CLIApply != nil && e.record.CLIApply.Pending {
+		s.scheduleConnectorWork()
 	}
 	out := s.viewLocked(e)
 	if e.recovery == recovery {
@@ -729,11 +732,15 @@ func (s *Service) Probe(ctx context.Context, agentID string, in ProbeRequest) (P
 			return ProbeResult{}, err
 		}
 	}
-	conn, result, err := s.open(ctx, agentID, in.AppID, in.Config, in.Credentials, dirs, nil)
+	skipTools := in.SkipToolDiscovery && in.AppID == "gitlab" && in.Config.Transport == "http"
+	conn, result, err := s.open(ctx, agentID, in.AppID, in.Config, in.Credentials, dirs, skipTools, nil)
 	if err != nil {
 		return ProbeResult{}, err
 	}
 	defer conn.close()
+	if result.ToolsUnchecked {
+		return *result, nil
+	}
 	result.credentialService = s
 	result.credentialGeneration = credentialGeneration
 	if in.Config.AuthMode == "connector" {
@@ -923,6 +930,14 @@ func (s *Service) RefreshConnector(ctx context.Context, connectorID string) erro
 // RefreshConnectorAfterProbe preserves a matching save-time validation across
 // this credential rotation while retaining invalidation by any other rotation.
 func (s *Service) RefreshConnectorAfterProbe(ctx context.Context, connectorID string, probe *ProbeResult) error {
+	return s.refreshConnector(ctx, connectorID, probe, false)
+}
+
+func (s *Service) RefreshConnectorInBackground(connectorID string) {
+	_ = s.refreshConnector(s.ctx, connectorID, nil, true)
+}
+
+func (s *Service) refreshConnector(ctx context.Context, connectorID string, probe *ProbeResult, background bool) error {
 	s.invalidateConnector(connectorID, probe)
 	type target struct{ agentID, id string }
 	var targets []target
@@ -930,7 +945,11 @@ func (s *Service) RefreshConnectorAfterProbe(ctx context.Context, connectorID st
 	for id, e := range s.entries {
 		if e.record.Config.AuthMode == "connector" && strings.EqualFold(strings.TrimSpace(e.record.Config.ConnectorID), strings.TrimSpace(connectorID)) &&
 			e.record.Enabled && !e.record.Disconnected && e.record.ConnectRequested {
-			targets = append(targets, target{agentID: e.record.AgentID, id: id})
+			if background {
+				s.scheduleRecoveryLocked(e, true)
+			} else {
+				targets = append(targets, target{agentID: e.record.AgentID, id: id})
+			}
 		}
 	}
 	s.mu.Unlock()

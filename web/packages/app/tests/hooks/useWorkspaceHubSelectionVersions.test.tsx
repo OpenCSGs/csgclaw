@@ -26,7 +26,7 @@ const template: HubTemplate & { id: string } = {
   source: { kind: "local" },
 };
 
-function setup() {
+function setup(initialTemplates: HubTemplate[] = [template]) {
   useWorkspaceUiStore.setState({
     selectedHubResourceType: "template",
     selectedHubTemplateId: template.id,
@@ -38,20 +38,20 @@ function setup() {
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   client.setQueryData(workspaceQueryKeys.hubTemplate(template.id), template);
-  client.setQueryData(workspaceQueryKeys.hubTemplates(), [template]);
+  client.setQueryData(workspaceQueryKeys.hubTemplatesLocal(), initialTemplates);
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
   const hook = renderHook(
-    () =>
+    ({ templates }: { templates: HubTemplate[] }) =>
       useWorkspaceHubSelection({
         activePane: paneFromLocation("/templates/local.Reviewer"),
-        templates: [template],
+        templates,
         loaded: true,
         openCSGAuthGuard: auth,
         t,
       }),
-    { wrapper },
+    { wrapper, initialProps: { templates: initialTemplates } },
   );
   return { ...hook, client };
 }
@@ -87,7 +87,7 @@ it("reloads instructions, skill files and connector content when the active revi
     content: `V${revision}: ${path}`,
     size: 10,
   }));
-  const { result, client, unmount } = setup();
+  const { result, client, unmount, rerender } = setup();
   const pane = () => result.current.detailPaneProps;
   await waitFor(() => expect(pane().workspaceFiles?.["instructions/AGENTS.md"]?.content).toContain("V2"));
   await act(async () => {
@@ -99,10 +99,13 @@ it("reloads instructions, skill files and connector content when the active revi
   });
   await waitFor(() => expect(pane().workspaceFiles?.["skills/skill-v2/SKILL.md"]?.content).toContain("V2"));
   await waitFor(() => expect(pane().workspaceFiles?.["mcps/mcp.json"]?.content).toContain("V2"));
-  // Match the cache update made by a successful restore; the template ID stays the same.
+  // A successful restore writes both the detail and the list cache.
   revision = 1;
+  const restored = { ...template, revision };
   act(() => {
-    client.setQueryData(workspaceQueryKeys.hubTemplate(template.id), { ...template, revision });
+    client.setQueryData(workspaceQueryKeys.hubTemplate(template.id), restored);
+    client.setQueryData(workspaceQueryKeys.hubTemplatesLocal(), [restored]);
+    rerender({ templates: [restored] });
   });
   await waitFor(() => expect(pane().selectedTemplate?.revision).toBe(1));
   expect(pane().workspaceFiles?.["skills/skill-v2/SKILL.md"]).toBeUndefined();
@@ -154,7 +157,7 @@ it("discards a directory response that arrives after a version switch", async ()
     content: `V${revision}`,
     size: 2,
   }));
-  const { result, client, unmount } = setup();
+  const { result, client, unmount, rerender } = setup();
   await waitFor(() =>
     expect(result.current.detailPaneProps.workspaceFiles?.["instructions/AGENTS.md"]?.content).toBe("V2"),
   );
@@ -164,8 +167,11 @@ it("discards a directory response that arrives after a version switch", async ()
   });
   await waitFor(() => expect(resolveOld).toBeDefined());
   revision = 1;
+  const restored = { ...template, revision };
   act(() => {
-    client.setQueryData(workspaceQueryKeys.hubTemplate(template.id), { ...template, revision });
+    client.setQueryData(workspaceQueryKeys.hubTemplate(template.id), restored);
+    client.setQueryData(workspaceQueryKeys.hubTemplatesLocal(), [restored]);
+    rerender({ templates: [restored] });
   });
   await waitFor(() =>
     expect(result.current.detailPaneProps.workspaceFiles?.["instructions/AGENTS.md"]?.content).toBe("V1"),

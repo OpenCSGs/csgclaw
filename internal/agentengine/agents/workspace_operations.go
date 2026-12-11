@@ -29,6 +29,14 @@ func (s *WorkspaceService) agentHomeDir(agentID string) (string, error) {
 	return agentHomeDirInRoot(root, agentID)
 }
 
+// ConfiguredWorkspaceRoot resolves the configured local workspace for an agent.
+func (s *WorkspaceService) ConfiguredWorkspaceRoot(agentID string, options map[string]any) (string, error) {
+	if root, ok := options["local_workspace_dir"].(string); ok && strings.TrimSpace(root) != "" {
+		return strings.TrimSpace(root), nil
+	}
+	return s.WorkspaceRootByID(agentID)
+}
+
 func (s *WorkspaceService) WorkspaceRoot(agentName string) (string, error) {
 	got, ok := s.agentSnapshotByName(agentName)
 	if !ok {

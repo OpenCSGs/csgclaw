@@ -21,7 +21,7 @@ func TestLegacyNativeHistoryImportPreservesMappingsAndReset(t *testing.T) {
 		}
 	}
 	write(filepath.Join(current, "runtime.json"), `{"agent_id":"agent-one","sessions":{"room-a":"original-thread","room-b":"other-thread"}}`)
-	write(filepath.Join(old, "runtime.json"), `{"sessions":{"room-a":"latest-native-thread"}}`)
+	write(filepath.Join(old, "runtime.json"), "\ufeff"+`{"sessions":{"room-a":"latest-native-thread"}}`)
 	native := filepath.Join("home", "sessions", "workspace", "latest-native-thread", "session.v3.jsonl.zstd")
 	write(filepath.Join(old, native), "original compressed native history")
 	paths := []string{"home/sessions"}

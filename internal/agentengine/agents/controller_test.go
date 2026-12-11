@@ -2487,14 +2487,15 @@ func TestUpdateRejectsMCPRuntimeOptions(t *testing.T) {
 	}
 }
 
-func TestValidateRuntimeOptionsWithoutMCPRejectsBothReservedKeys(t *testing.T) {
+func TestValidateWorkerRuntimeOptionsRejectsReservedKeys(t *testing.T) {
 	for name, runtimeOptions := range map[string]map[string]any{
-		"mcp":        {"mcp": map[string]any{}},
-		"mcpServers": {"mcpServers": map[string]any{}},
+		"drive_workspace": {"drive_workspace": map[string]any{}},
+		"mcp":             {"mcp": map[string]any{}},
+		"mcpServers":      {"mcpServers": map[string]any{}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if err := validateRuntimeOptionsWithoutMCP(runtimeOptions); err == nil {
-				t.Fatalf("validateRuntimeOptionsWithoutMCP(%#v) error = nil", runtimeOptions)
+			if err := validateWorkerRuntimeOptions(runtimeOptions); err == nil {
+				t.Fatalf("validateWorkerRuntimeOptions(%#v) error = nil", runtimeOptions)
 			}
 		})
 	}
@@ -4917,6 +4918,16 @@ func TestUpdateManagerNamePersistsToRootState(t *testing.T) {
 	svc.mu.Unlock()
 
 	nextName := "管理员"
+	data, err := os.ReadFile(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(statePath, append([]byte("\ufeff"), data...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Reload(); err != nil {
+		t.Fatalf("reload root state with a BOM: %v", err)
+	}
 	updated, err := svc.UpdateRecord(context.Background(), ManagerUserID, UpdateRequest{Name: &nextName})
 	if err != nil {
 		t.Fatalf("Update() error = %v", err)

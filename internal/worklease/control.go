@@ -103,10 +103,10 @@ func (d *TurnControlDispatcher) StopTurn(ctx context.Context, ref agentruntime.T
 		}
 		return err
 	}
-	if len(registered) > 0 {
-		return agentruntime.ErrTurnNotFound
-	}
 	if fallback == nil {
+		if len(registered) > 0 {
+			return agentruntime.ErrTurnNotFound
+		}
 		return agentruntime.ErrTurnControlUnavailable
 	}
 	return fallback.StopTurn(ctx, ref)

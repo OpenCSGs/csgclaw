@@ -1,4 +1,9 @@
-import { serializeTaskPromptMentions, updateTaskPromptMentions } from "@/pages/StartTaskPage/taskPromptMentions";
+import {
+  serializeTaskPromptMentions,
+  updateTaskPromptMentions,
+  withoutTaskPromptFiles,
+  type TaskPromptMention,
+} from "@/pages/StartTaskPage/taskPromptMentions";
 
 const mentions = [{ start: 2, end: 14, userId: "worker", userName: "Linda Smith" }];
 const value = "请 @Linda Smith 检查";
@@ -29,4 +34,53 @@ it("preserves the selected IDs for members with the same display name", () => {
   expect(serializeTaskPromptMentions("@Dev @Dev", mentions, new Set(["one", "two"]))).toBe(
     '<at user_id="one">Dev</at> <at user_id="two">Dev</at>',
   );
+});
+
+it("removes a workspace file mention while keeping the surrounding text", () => {
+  const file: TaskPromptMention = {
+    start: 7,
+    end: 14,
+    reference: { source: "workspace", agent_id: "u-manager", path: "old.md", name: "old.md", label: "old.md" },
+  };
+  expect(withoutTaskPromptFiles("Review @old.md please", [file])).toEqual({
+    text: "Review please",
+    mentions: [],
+  });
+});
+
+it("does not delete text when a file mention range is stale", () => {
+  const stale: TaskPromptMention = {
+    start: 7,
+    end: 14,
+    reference: { source: "workspace", agent_id: "u-manager", path: "old.md", name: "old.md", label: "old.md" },
+  };
+  expect(withoutTaskPromptFiles("Review plain text", [stale])).toEqual({
+    text: "Review plain text",
+    mentions: [],
+  });
+});
+
+it("shifts a member mention after removing a file mention", () => {
+  const file: TaskPromptMention = {
+    start: 0,
+    end: 6,
+    reference: { source: "workspace", agent_id: "u-manager", path: "a.txt", name: "a.txt", label: "a.txt" },
+  };
+  const member = { start: 7, end: 13, userId: "u-1", userName: "Alice" };
+  expect(withoutTaskPromptFiles("@a.txt @Alice hi", [file, member])).toEqual({
+    text: "@Alice hi",
+    mentions: [{ ...member, start: 0, end: 6 }],
+  });
+});
+
+it("removes attachment file mentions as well", () => {
+  const attachment: TaskPromptMention = {
+    start: 0,
+    end: 6,
+    reference: { source: "attachment", attachment_id: "a-1", name: "a.txt", label: "a.txt" },
+  };
+  expect(withoutTaskPromptFiles("@a.txt keep", [attachment])).toEqual({
+    text: "keep",
+    mentions: [],
+  });
 });

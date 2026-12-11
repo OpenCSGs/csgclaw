@@ -43,7 +43,7 @@ func (s *ModelConfiguration) GenerateImage(ctx context.Context, ref *modelprovid
 	case ProviderCSGHub:
 		var ok bool
 		var err error
-		baseURL, key, ok, err = defaultCSGHubCredentials(ctx, &http.Client{Timeout: 10 * time.Second})
+		baseURL, key, ok, err = defaultCSGHubCredentials(ctx, &http.Client{Timeout: 30 * time.Second})
 		if err != nil || !ok {
 			return empty, fmt.Errorf("image_model_unavailable")
 		}

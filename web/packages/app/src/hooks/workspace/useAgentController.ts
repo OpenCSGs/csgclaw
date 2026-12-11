@@ -783,9 +783,7 @@ export function useAgentController({
   const resourceLists = useAgentResourceLists(agentDetailAgentID);
   const agentSkillsError = resourceLists.skills.query.error
     ? errorMessage(resourceLists.skills.query.error, t("agentSkillsLoadFailed"))
-    : resourceLists.skills.items.some((skill) => skill.error)
-      ? t("agentSkillMetadataUnavailable")
-      : "";
+    : "";
   const [agentMCPSourceStatuses, setAgentMCPSourceStatuses] = useState<Record<string, MCPServerSourceStatus>>({});
   const [agentMCPSourceBusyNames, setAgentMCPSourceBusyNames] = useState<ReadonlySet<string>>(new Set());
   const [agentMCPSourceSyncBusyName, setAgentMCPSourceSyncBusyName] = useState("");

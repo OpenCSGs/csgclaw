@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -199,5 +200,121 @@ func TestAttachmentPreflightDeadlineWhileAnotherInvocationWaitsForCatalog(t *tes
 	cancel()
 	if err := <-firstDone; !errors.Is(err, context.Canceled) {
 		t.Fatalf("first invocation = %v, want canceled", err)
+	}
+}
+
+func TestPrivateCloudTaskNegotiatesTranscriptAndDeviceMetadata(t *testing.T) {
+	const id = "agt_123456789012345678901234"
+	for _, tc := range []struct {
+		name             string
+		supported        bool
+		firstProbeStatus int
+		firstAgentStatus string
+	}{
+		{name: "unsupported"},
+		{name: "supported", supported: true},
+		{name: "retry after probe failure", supported: true, firstProbeStatus: http.StatusGatewayTimeout},
+		{name: "retry until executor reconnects", supported: true, firstAgentStatus: "offline"},
+		{name: "retry until executor is ready", supported: true, firstAgentStatus: "unhealthy"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var probeCount atomic.Int32
+			var got CallRequest
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/v1/agent/instances":
+					writeTestJSON(w, 200, map[string]any{"data": []CommunityInstance{{
+						ID: 1, Type: "csgclaw", Source: "external", Kind: "runtime", ContentID: id,
+						Relay: &RelayRegistration{AgentID: id},
+					}}})
+				case "/api/v1/relay/v1/agents/" + id:
+					if probeCount.Add(1) == 1 {
+						if tc.firstProbeStatus != 0 {
+							writeTestJSON(w, tc.firstProbeStatus, map[string]any{"error": map[string]string{"code": "probe_timeout"}})
+							return
+						}
+						if tc.firstAgentStatus != "" {
+							writeTestJSON(w, 200, Agent{ID: id, Status: tc.firstAgentStatus})
+							return
+						}
+					}
+					writeTestJSON(w, 200, Agent{ID: id, Status: "online", CallerContextAvailable: tc.supported})
+				case "/api/v1/relay/v1/responses":
+					if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+						t.Error(err)
+					}
+					writeTestJSON(w, 200, Response{ID: "resp_done", Model: id, Status: "completed"})
+				default:
+					t.Errorf("unexpected route %s", r.URL.Path)
+					w.WriteHeader(404)
+				}
+			}))
+			defer server.Close()
+			cred := SiteCredentials{Site: server.URL, Token: "fixture-token", User: "owner"}
+			credentials := func() (SiteCredentials, error) { return cred, nil }
+			m := &Manager{credentials: credentials, community: HubCommunity{Credentials: credentials}}
+			send := func() error {
+				_, err := m.ChatWithTaskResources(t.Context(), id, m.connectionReferenceFor(cred), "task-key", "continue", "", "room-1", "resp_cancelled", nil)
+				return err
+			}
+			if tc.firstProbeStatus != 0 || tc.firstAgentStatus != "" {
+				if err := send(); err == nil {
+					t.Fatal("expected a retryable probe error")
+				} else if !errors.Is(err, ErrNotSubmitted) {
+					t.Fatalf("probe failure was not marked unsubmitted: %v", err)
+				} else if tc.firstProbeStatus != 0 {
+					var relayErr *HTTPError
+					if !errors.As(err, &relayErr) || relayErr.Status != tc.firstProbeStatus {
+						t.Fatalf("unexpected probe error: %v", err)
+					}
+				}
+				if got.Model != "" {
+					t.Fatalf("turn submitted after failed probe: %+v", got)
+				}
+			}
+			if err := send(); err != nil || (got.CallerContext != nil) != tc.supported || got.PreviousResponseID != "" {
+				t.Fatalf("wrong caller context or execution parent: %+v %v", got, err)
+			}
+			if caller := got.CallerContext; caller != nil {
+				hostname, _ := os.Hostname()
+				if len(hostname) > 128 {
+					hostname = ""
+				}
+				if len(caller.ConversationID) != 64 || caller.AnchorResponseID != "resp_cancelled" || caller.DeviceName != hostname {
+					t.Fatalf("wrong task metadata: %+v", caller)
+				}
+			}
+		})
+	}
+}
+
+func TestChatSubmissionFailureIsNotMarkedUnsubmitted(t *testing.T) {
+	const id = "agt_123456789012345678901234"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/agent/instances":
+			writeTestJSON(w, 200, map[string]any{"data": []CommunityInstance{{
+				ID: 1, Type: "csgclaw", Source: "external", Kind: "runtime", ContentID: id,
+				Relay: &RelayRegistration{AgentID: id},
+			}}})
+		case "/api/v1/relay/v1/agents/" + id:
+			writeTestJSON(w, 200, Agent{ID: id, Status: "online", CallerContextAvailable: true})
+		case "/api/v1/relay/v1/responses":
+			writeTestJSON(w, http.StatusBadGateway, map[string]any{"error": map[string]string{"code": "upstream_failed"}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	cred := SiteCredentials{Site: server.URL, Token: "fixture-token", User: "owner"}
+	credentials := func() (SiteCredentials, error) { return cred, nil }
+	m := &Manager{credentials: credentials, community: HubCommunity{Credentials: credentials}}
+	_, err := m.ChatWithTaskResources(t.Context(), id, m.connectionReferenceFor(cred), "task-key", "continue", "", "room-1", "resp_cancelled", nil)
+	var relayErr *HTTPError
+	if err == nil || !errors.As(err, &relayErr) || relayErr.Status != http.StatusBadGateway {
+		t.Fatalf("submission error = %v", err)
+	}
+	if errors.Is(err, ErrNotSubmitted) {
+		t.Fatal("a POST failure was marked as definitely unsubmitted")
 	}
 }

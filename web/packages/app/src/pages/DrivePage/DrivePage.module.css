@@ -1,0 +1,457 @@
+.page,
+.login {
+  grid-row: 1 / -1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--panel);
+  color: var(--text);
+}
+.login {
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+.header {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 8px;
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--line);
+}
+.driveHeading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin-inline-end: auto;
+}
+.capacity {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+}
+.capacity svg {
+  flex: none;
+}
+.header h1 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 21px;
+}
+.search,
+.projects button,
+.tools,
+.fileName,
+.rowActions,
+.rowActions button,
+.sortButton,
+.sortHeader {
+  display: flex;
+  align-items: center;
+}
+.search {
+  gap: 8px;
+  width: min(320px, 40%);
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--field);
+  color: var(--muted);
+}
+.files[hidden] {
+  display: none;
+}
+.searchResults {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px 18px;
+}
+.searchResults h2 {
+  margin: 0 0 8px;
+  font: var(--text-sm-semibold);
+}
+.searchResults ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.searchResults li button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px;
+  border: 0;
+  border-radius: var(--radius-md);
+  color: var(--text);
+  background: transparent;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.searchResults li button:hover,
+.searchResults li button:focus-visible {
+  background: var(--panel-soft);
+}
+.searchResultPath {
+  overflow-wrap: anywhere;
+}
+.searchResults nav {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+}
+.search:focus-within {
+  border-color: var(--primary);
+}
+.search input {
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+}
+.search svg,
+.projects svg,
+.fileName svg {
+  flex: none;
+}
+.layout {
+  display: grid;
+  grid-template-columns: 236px minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+}
+.projects {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  gap: 8px;
+  border-right: 1px solid var(--line);
+  padding: 12px 10px 10px;
+}
+.projectList {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  overflow: auto;
+}
+.projects button {
+  width: 100%;
+  flex: none;
+  gap: 8px;
+  min-height: 34px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.projects button:hover,
+.projects button[aria-current="page"],
+.table tbody tr:hover {
+  background: var(--panel-soft);
+}
+.projects button[aria-current="page"] {
+  color: var(--text);
+  font-weight: 600;
+}
+.projects button span,
+.nameText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.projects .newProject {
+  min-height: 32px;
+  gap: 6px;
+  border: 1px dashed var(--line);
+}
+.files {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  container-type: inline-size;
+}
+.actions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 20px;
+  border-bottom: 1px solid var(--line);
+}
+.tools {
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+.selectionBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 20px;
+  padding: 8px 12px;
+  border: 1px solid color-mix(in oklab, var(--primary) 30%, transparent);
+  border-radius: var(--radius-md);
+  background: var(--primary-soft);
+  color: var(--primary-strong);
+  font: var(--text-xs-normal);
+}
+.sortButton,
+.rowActions button {
+  flex: none;
+  justify-content: center;
+  padding: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.sortButton {
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+}
+.rowActions {
+  justify-content: flex-end;
+  gap: 2px;
+}
+.rowActions button {
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 6px;
+}
+.sortButton:hover,
+.rowActions button:hover {
+  color: var(--text);
+  background: var(--panel-soft);
+}
+@media (hover: hover) and (pointer: fine) {
+  .rowActions {
+    opacity: 0;
+  }
+  .table tr:hover .rowActions,
+  .table tr:focus-within .rowActions,
+  .rowActions[data-open="true"] {
+    opacity: 1;
+  }
+}
+.scroll {
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.table {
+  width: 100%;
+  min-width: 465px;
+  table-layout: fixed;
+  border-spacing: 0;
+  color: var(--muted);
+  text-align: left;
+  font: var(--text-xs-normal);
+}
+.table th,
+.table td {
+  height: 42px;
+  padding: 0 8px 0 0;
+  vertical-align: middle;
+  border-bottom: 1px solid color-mix(in oklab, var(--line) 55%, transparent);
+  white-space: nowrap;
+}
+.table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  height: 34px;
+  border-color: var(--line);
+  background: var(--panel);
+  font-weight: 400;
+}
+.table th:first-child,
+.table td:first-child {
+  padding-left: 20px;
+}
+.table [role="checkbox"] {
+  vertical-align: middle;
+}
+.table td:last-child {
+  padding: 0 20px 0 0;
+}
+.table th[aria-sort] {
+  color: var(--text);
+}
+.sortHeader,
+.fileName {
+  max-width: 100%;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+.sortHeader,
+button.fileName {
+  cursor: pointer;
+}
+.sortHeader {
+  gap: 3px;
+  padding: 1px 6px;
+}
+.fileName {
+  gap: 10px;
+  padding: 0;
+  color: var(--text);
+  font-size: 13px;
+}
+button.fileName:hover .nameText {
+  text-decoration: underline;
+}
+.fileIcon {
+  display: inline-flex;
+  flex: 0 0 22px;
+  width: 22px;
+  height: 26px;
+  align-items: center;
+  justify-content: center;
+}
+.table tr[data-selected="true"] {
+  background: var(--primary-soft);
+}
+.selectionColumn {
+  width: 62px;
+}
+.typeColumn {
+  width: 118px;
+}
+.sizeColumn {
+  width: 108px;
+}
+.timeColumn {
+  width: 158px;
+}
+.actionsColumn {
+  width: 96px;
+}
+.createField[data-csg-field] {
+  --csgclaw-ui-field-label-color: var(--text);
+  --csgclaw-ui-field-label-font-size: 13px;
+  --csgclaw-ui-field-label-line-height: 18px;
+  --csgclaw-ui-field-label-font-weight: 500;
+  gap: 6px;
+  margin: 0;
+}
+.createField :global(.field-hint) {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 17px;
+  overflow-wrap: anywhere;
+}
+.notice,
+.empty {
+  margin: 0;
+  padding: 12px 20px;
+  color: var(--muted);
+  font: var(--text-sm-normal);
+}
+.empty {
+  padding-top: min(18vh, 160px);
+  text-align: center;
+}
+.notice[role="alert"] {
+  color: var(--danger);
+}
+.page button:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+@container (max-width: 760px) {
+  .selectionColumn {
+    width: 42px;
+  }
+  .typeColumn {
+    width: 68px;
+  }
+  .sizeColumn {
+    width: 66px;
+  }
+  .timeColumn {
+    width: 124px;
+  }
+  .actionsColumn {
+    width: 68px;
+  }
+  .actions {
+    padding-inline: 12px;
+  }
+  .table td:first-child,
+  .table th:first-child {
+    padding-left: 12px;
+  }
+  .table td:last-child {
+    padding-right: 8px;
+  }
+}
+@media (max-width: 1150px) {
+  .layout {
+    grid-template-columns: 180px minmax(0, 1fr);
+  }
+}
+@media (max-width: 760px) {
+  .header {
+    padding-inline: 12px;
+  }
+  .layout {
+    display: flex;
+    flex-direction: column;
+  }
+  .projects {
+    flex: none;
+    flex-direction: row;
+    align-items: center;
+    overflow-x: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+    padding: 8px;
+  }
+  .projectList {
+    flex: 1 0 auto;
+    flex-direction: row;
+  }
+  .projects button {
+    width: auto;
+    max-width: 160px;
+    white-space: nowrap;
+  }
+  .files {
+    flex: 1;
+  }
+}

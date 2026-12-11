@@ -285,9 +285,10 @@ type connectorResolveCall struct {
 }
 
 type connectorResolveCache struct {
-	parentCtx context.Context
-	mu        sync.Mutex
-	calls     map[string]*connectorResolveCall
+	parentCtx      context.Context
+	mu             sync.Mutex
+	calls          map[string]*connectorResolveCall
+	gitLabCatalogs map[[32]byte]*gitLabCatalogRequest
 }
 
 func withConnectorResolveCache(ctx context.Context) context.Context {
@@ -517,7 +518,7 @@ func (t *headerTransport) roundTrip(req *http.Request) (*http.Response, error) {
 	return response, err
 }
 
-func (s *Service) open(ctx context.Context, agentID, appID string, c Config, credentials Credentials, dirs processDirs, onToolsChanged func()) (*connection, *ProbeResult, error) {
+func (s *Service) open(ctx context.Context, agentID, appID string, c Config, credentials Credentials, dirs processDirs, skipTools bool, onToolsChanged func()) (*connection, *ProbeResult, error) {
 	if c.PlatformCredentialSource == "opencsg_login" {
 		if _, err := s.openCSGToken(ctx, c.URL); err != nil {
 			logMCPConnectionFailure("platform_auth", agentID, appID, c, credentials, err, nil)
@@ -569,7 +570,9 @@ func (s *Service) open(ctx context.Context, agentID, appID string, c Config, cre
 			}
 		},
 	})
+	initializeStarted := time.Now()
 	session, err := client.Connect(lifetime, transport, nil)
+	initializeElapsed := time.Since(initializeStarted)
 	timer.Stop()
 	stopRequest()
 	if err != nil {
@@ -590,9 +593,23 @@ func (s *Service) open(ctx context.Context, agentID, appID string, c Config, cre
 		return nil, nil, fmt.Errorf("MCP connection was cancelled or timed out")
 	}
 
+	result := &ProbeResult{Connected: true, Tools: []*mcp.Tool{}, ToolsUnchecked: skipTools}
+	if init := session.InitializeResult(); init != nil {
+		result.ServerInfo = init.ServerInfo
+		result.ProtocolVersion = init.ProtocolVersion
+	}
+	if skipTools {
+		return conn, result, nil
+	}
+
 	listCtx, listCancel := context.WithTimeout(ctx, time.Duration(c.ToolTimeoutSec)*time.Second)
 	defer listCancel()
-	tools, err := listTools(listCtx, session)
+	discoveryStarted := time.Now()
+	tools, reused, err := discoverAppTools(listCtx, appID, c.URL, conn)
+	if appID == "gitlab" {
+		slog.Debug("GitLab MCP discovery", "agent_id", agentID, "initialize_duration", initializeElapsed,
+			"tools_list_duration", time.Since(discoveryStarted), "tool_count", len(tools), "catalog_reused", reused, "success", err == nil)
+	}
 	if err != nil {
 		conn.close()
 		detail := transportFailure(transport, err)
@@ -603,11 +620,7 @@ func (s *Service) open(ctx context.Context, agentID, appID string, c Config, cre
 		return nil, nil, fmt.Errorf("MCP tool discovery failed; verify the service permissions")
 	}
 	conn.tools = tools
-	result := &ProbeResult{Connected: true, Tools: tools}
-	if init := session.InitializeResult(); init != nil {
-		result.ServerInfo = init.ServerInfo
-		result.ProtocolVersion = init.ProtocolVersion
-	}
+	result.Tools = tools
 	// A recovered connection reports its next failure immediately.
 	mcpFailureLogs.reset(mcpFailureLogOwner(agentID, appID))
 	return conn, result, nil

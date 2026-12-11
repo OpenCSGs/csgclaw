@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"csgclaw/internal/jsonfile"
 )
 
 const RootStateFileName = "state.json"
@@ -48,7 +50,7 @@ func ReadSection(path, section string, target any) (bool, error) {
 		return false, fmt.Errorf("read root state: %w", err)
 	}
 	var state map[string]json.RawMessage
-	if err := json.Unmarshal(data, &state); err != nil {
+	if err := json.Unmarshal(jsonfile.TrimUTF8BOM(data), &state); err != nil {
 		return false, fmt.Errorf("decode root state: %w", err)
 	}
 	raw, ok := state[section]
@@ -106,7 +108,7 @@ func updateSection(path, section string, update func(json.RawMessage) (json.RawM
 
 	state := make(map[string]json.RawMessage)
 	if data, err := os.ReadFile(path); err == nil && len(strings.TrimSpace(string(data))) > 0 {
-		if err := json.Unmarshal(data, &state); err != nil {
+		if err := json.Unmarshal(jsonfile.TrimUTF8BOM(data), &state); err != nil {
 			return fmt.Errorf("decode root state: %w", err)
 		}
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {

@@ -29,7 +29,12 @@ const versions = [
 function mount(onRestored = vi.fn(), selectedTemplate = template) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   client.setQueryData(workspaceQueryKeys.hubTemplate(selectedTemplate.id), selectedTemplate);
-  client.setQueryData(workspaceQueryKeys.hubTemplates(), [selectedTemplate]);
+  client.setQueryData(
+    selectedTemplate.source?.kind === "remote"
+      ? workspaceQueryKeys.hubTemplatesRemote()
+      : workspaceQueryKeys.hubTemplatesLocal(),
+    [selectedTemplate],
+  );
   const view = render(
     <QueryClientProvider client={client}>
       <TemplateVersionHistory
@@ -114,6 +119,13 @@ describe("TemplateVersionHistory", () => {
     expect(client.getQueryData(workspaceQueryKeys.hubTemplate(template.id))).toEqual(
       expect.objectContaining({ version_count: 1 }),
     );
+    // The visible Hub list reads the source caches, so the version-count update
+    // must land there too, not only in the single-template entry.
+    expect(client.getQueryData(workspaceQueryKeys.hubTemplatesLocal())).toEqual([
+      expect.objectContaining({ version_count: 1 }),
+    ]);
+    // Updating a loaded list must not materialise the other source variants.
+    expect(client.getQueryState(workspaceQueryKeys.hubTemplatesRemote())).toBeUndefined();
   });
   it("previews and activates the selected history without creating a revision", async () => {
     const user = userEvent.setup();
@@ -136,6 +148,9 @@ describe("TemplateVersionHistory", () => {
     expect(client.getQueryData(workspaceQueryKeys.hubTemplate(template.id))).toEqual(
       expect.objectContaining({ revision: 1, latest_revision: 2 }),
     );
+    expect(client.getQueryData(workspaceQueryKeys.hubTemplatesLocal())).toEqual([
+      expect.objectContaining({ revision: 1, latest_revision: 2 }),
+    ]);
   });
   it("switches from V2 to V1 and back to V2 without losing history", async () => {
     const user = userEvent.setup();

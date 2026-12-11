@@ -35,10 +35,12 @@ func queueMCPSkills(r *record) {
 	if r.Kind != KindMCP || r.AgentID == "" || len(r.Package.SkillFiles) == 0 {
 		return
 	}
-	if r.CLIApply == nil {
-		r.CLIApply = &cliBinding{}
+	next := cliBinding{Pending: true}
+	if r.CLIApply != nil {
+		next = *r.CLIApply
+		next.Pending = true
 	}
-	r.CLIApply.Pending = true
+	r.CLIApply = &next
 }
 func (s *Service) removeMCPSkills(ctx context.Context, agentID, id string) (bool, error) {
 	s.mu.Lock()
@@ -47,7 +49,7 @@ func (s *Service) removeMCPSkills(ctx context.Context, agentID, id string) (bool
 		s.mu.Unlock()
 		return false, err
 	}
-	needed := len(e.record.Package.SkillFiles) > 0 || len(e.record.Skills) > 0
+	needed := len(e.record.Skills) > 0 || (s.options.Runtime != nil && len(e.record.Package.SkillFiles) > 0)
 	s.mu.Unlock()
 	if !needed {
 		return false, nil
@@ -86,9 +88,11 @@ func (s *Service) applyBinding(ctx context.Context, id string) (result error) {
 		s.mu.Unlock()
 		return nil
 	}
+	attempt := e.record.CLIApply
 	r := copyJSON(e.record)
 	resource := copyJSON(s.entries[r.ResourceID].record)
 	s.mu.Unlock()
+	blockedBeforeUpdate := false
 	defer func() {
 		if result == nil {
 			return
@@ -96,6 +100,14 @@ func (s *Service) applyBinding(ctx context.Context, id string) (result error) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if e := s.entries[id]; e != nil {
+			if r.Kind == KindMCP && e.record.CLIApply != attempt {
+				return
+			}
+			if blockedBeforeUpdate && e.record.CLIApply != nil && !e.record.CLIApply.Remove {
+				// A rejected plan did not change any runtime state. Do not
+				// block an otherwise usable Agent on this optional Skill.
+				e.record.CLIApply = &cliBinding{}
+			}
 			e.record.LastErrorCode = "configuration_failed"
 			e.record.LastError = "Connector configuration is incomplete; disconnect and reconnect."
 			e.record.Status = "error"
@@ -119,7 +131,12 @@ func (s *Service) applyBinding(ctx context.Context, id string) (result error) {
 			s.mu.Unlock()
 			return ErrNotFound
 		}
+		if r.Kind == KindMCP && e.record.CLIApply != attempt {
+			s.mu.Unlock()
+			return nil
+		}
 		e.record.CLIApply = r.CLIApply
+		attempt = r.CLIApply
 		err = s.persistLocked(id, &e.record)
 		s.mu.Unlock()
 		if err != nil {
@@ -141,7 +158,43 @@ func (s *Service) applyBinding(ctx context.Context, id string) (result error) {
 			}
 		}
 	}
+	planSkills := func(previous []skill.ManagedSkill) (skill.SkillPlan, error) {
+		plan, err := rt.PlanSkills(r.AgentID, bundle, resource.SkillVersion, previous, configured)
+		if err != nil {
+			return plan, err
+		}
+		err = s.shareSkillOwnership(r.AgentID, id, &plan, configured)
+		return plan, err
+	}
+	var prepared *skill.SkillPlan
+	if r.Kind == KindMCP && r.CLIApply.Plan == nil {
+		// Reject installation conflicts before Update stops a running Agent.
+		plan, err := planSkills(r.Skills)
+		if err != nil {
+			blockedBeforeUpdate = true
+			return err
+		}
+		prepared = &plan
+	}
+	isSuperseded := func() bool {
+		if r.Kind != KindMCP {
+			return false
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		current := s.entries[id]
+		return current == nil || current.record.CLIApply != attempt
+	}
+	if isSuperseded() {
+		return nil
+	}
+	skipped := false
 	err := rt.Update(ctx, r.AgentID, r.CLIApply.Resume, func(ctx context.Context) error {
+		// Waiting for the Agent lifecycle lock can outlast this binding task.
+		if isSuperseded() {
+			skipped = true
+			return nil
+		}
 		previous := r.Skills
 		if r.CLIApply.Plan != nil && (r.CLIApply.PlannedEnabled != configured || r.CLIApply.PlannedRevision != resource.Revision) {
 			if err := rt.ApplySkills(ctx, r.AgentID, *r.CLIApply.Plan); err != nil {
@@ -151,14 +204,14 @@ func (s *Service) applyBinding(ctx context.Context, id string) (result error) {
 			r.CLIApply.Plan = nil
 		}
 		if r.CLIApply.Plan == nil {
-			plan, err := rt.PlanSkills(r.AgentID, bundle, resource.SkillVersion, previous, configured)
-			if err != nil {
-				return err
+			if prepared == nil {
+				plan, err := planSkills(previous)
+				if err != nil {
+					return err
+				}
+				prepared = &plan
 			}
-			if err := s.shareSkillOwnership(r.AgentID, id, &plan, configured); err != nil {
-				return err
-			}
-			r.CLIApply.Plan = &plan
+			r.CLIApply.Plan = prepared
 			r.CLIApply.PlannedEnabled = configured
 			r.CLIApply.PlannedRevision = resource.Revision
 			s.mu.Lock()
@@ -167,8 +220,14 @@ func (s *Service) applyBinding(ctx context.Context, id string) (result error) {
 				s.mu.Unlock()
 				return ErrNotFound
 			}
+			if r.Kind == KindMCP && e.record.CLIApply != attempt {
+				skipped = true
+				s.mu.Unlock()
+				return nil
+			}
 			e.record.CLIApply = r.CLIApply
-			err = s.persistLocked(id, &e.record)
+			attempt = r.CLIApply
+			err := s.persistLocked(id, &e.record)
 			s.mu.Unlock()
 			if err != nil {
 				return err
@@ -196,7 +255,7 @@ func (s *Service) applyBinding(ctx context.Context, id string) (result error) {
 		}
 		return rt.Configure(ctx, r.AgentID, r.ResourceID, p)
 	})
-	if err != nil {
+	if err != nil || skipped {
 		return err
 	}
 	s.mu.Lock()
@@ -206,6 +265,18 @@ func (s *Service) applyBinding(ctx context.Context, id string) (result error) {
 		return ErrNotFound
 	}
 	next := copyJSON(e.record)
+	if r.Kind == KindMCP && e.record.CLIApply != attempt {
+		// The plan reached the filesystem, but a newer task owns the binding.
+		// Carry forward the applied files so that task can reconcile them.
+		next.Skills = r.CLIApply.Plan.After
+		next.AppliedRevision = resource.Revision
+		if err := s.persistLocked(id, &next); err != nil {
+			return err
+		}
+		e.record = next
+		s.scheduleConnectorWork()
+		return nil
+	}
 	if next.CLIApply.Remove && !configured {
 		if err := s.removeBindingRecordsLocked(id, next.ResourceID); err != nil {
 			return err
@@ -220,8 +291,10 @@ func (s *Service) applyBinding(ctx context.Context, id string) (result error) {
 		next.CLIApply.Pending = true
 		s.scheduleConnectorWork()
 	}
-	next.LastErrorCode = ""
-	next.LastError = ""
+	if r.Kind == KindCLI || next.LastErrorCode == "configuration_failed" {
+		next.LastErrorCode = ""
+		next.LastError = ""
+	}
 	if r.Kind == KindCLI {
 		next.Status = "needs_configuration"
 		if configured {

@@ -23,9 +23,20 @@ func (s *Service) stopRecoveryLocked(e *entry) {
 }
 
 func (s *Service) startRecoveryLocked(e *entry) {
+	s.scheduleRecoveryLocked(e, false)
+}
+
+func (s *Service) scheduleRecoveryLocked(e *entry, afterSave bool) {
 	if s.ctx.Err() != nil || e.recovery != nil || e.connection != nil || e.pendingCancel != nil ||
 		e.record.AgentID == "" || e.record.Config.Transport != "http" ||
-		!e.record.active() || e.record.Disconnected || !e.record.ConnectRequested || e.record.Status != "error" {
+		!e.record.active() || e.record.Disconnected || !e.record.ConnectRequested {
+		return
+	}
+	if afterSave {
+		e.recoveryDelay = 0
+		e.connectedAt = time.Time{}
+		e.record.Status = "connecting"
+	} else if e.record.Status != "error" && e.record.Status != "connecting" {
 		return
 	}
 	// A server that immediately drops every new session must not reset the

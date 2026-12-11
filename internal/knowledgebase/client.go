@@ -164,7 +164,7 @@ func (c Client) getJSON(ctx context.Context, endpoint string, target any) (json.
 	req.Header.Set("Accept", "application/json")
 	client := c.HTTPClient
 	if client == nil {
-		client = &http.Client{Timeout: 10 * time.Second}
+		client = &http.Client{Timeout: 30 * time.Second}
 	}
 	resp, err := client.Do(req)
 	if err != nil {

@@ -1,6 +1,6 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { queryOptions, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { UseQueryResult } from "@tanstack/react-query";
+import type { QueryClient, UseQueryResult } from "@tanstack/react-query";
 import { fetchAgentProfileModels, fetchAgentWorkspace, fetchAgentWorkspaceFile, fetchAgents } from "@/api/agents";
 import type { AgentProfileModelRequest } from "@/api/agents";
 import { fetchBootstrap, fetchBootstrapConfig, fetchRuntimeImages, fetchVersion } from "@/api/app";
@@ -119,6 +119,11 @@ export const workspaceQueryKeys = {
   modelProviders: () => [WORKSPACE_QUERY_SCOPE, "model-providers"] as const,
   runtimeImages: () => [WORKSPACE_QUERY_SCOPE, "runtime-images"] as const,
   hubTemplates: () => [WORKSPACE_QUERY_SCOPE, "hub-templates"] as const,
+  hubTemplatesLocal: () => [WORKSPACE_QUERY_SCOPE, "hub-templates", "local"] as const,
+  hubTemplatesRemote: (officialAndOwned = false) =>
+    officialAndOwned
+      ? ([WORKSPACE_QUERY_SCOPE, "hub-templates", "remote", "official-and-owned"] as const)
+      : ([WORKSPACE_QUERY_SCOPE, "hub-templates", "remote"] as const),
   mcpServers: () => [WORKSPACE_QUERY_SCOPE, "mcp-servers"] as const,
   remoteMCPServers: (search: string | null | undefined = "") =>
     [WORKSPACE_QUERY_SCOPE, "remote-mcp-servers", String(search || "").trim()] as const,
@@ -163,6 +168,77 @@ export const workspaceQueryKeys = {
   appVersion: () => [WORKSPACE_QUERY_SCOPE, "app-version"] as const,
   upgradeStatus: () => [WORKSPACE_QUERY_SCOPE, "upgrade-status"] as const,
 };
+
+// Single write contract for the split Hub caches. Every list mutation rebuilds the
+// merged view from the two source caches, applies the updater, then writes each
+// source back to its own array key. Keeping this in one place prevents writers from
+// targeting a merged key that no longer holds data, and keeps every entry under the
+// shared hub-templates prefix an array so prefix-matched updates stay type-safe.
+type HubTemplatesCacheWriteOptions = {
+  // A mutation that only changes one row must not make the whole list look freshly
+  // fetched. Full refreshes opt out and get a new timestamp.
+  preserveUpdatedAt?: boolean;
+  // A partial result (for example "the template I just published") must never seed
+  // a list that has not loaded yet, otherwise the first load is skipped as fresh.
+  createMissing?: boolean;
+};
+
+function writeHubTemplateList(
+  queryClient: QueryClient,
+  key: readonly unknown[],
+  items: HubTemplate[],
+  options: HubTemplatesCacheWriteOptions,
+): void {
+  const state = queryClient.getQueryState<HubTemplate[]>(key);
+  if (state?.data === undefined && options.createMissing !== true) return;
+  const updatedAt = options.preserveUpdatedAt !== false && state?.data !== undefined ? state.dataUpdatedAt : undefined;
+  queryClient.setQueryData<HubTemplate[]>(key, items, updatedAt ? { updatedAt } : undefined);
+}
+
+// Use for an optimistic row update/removal on any already-loaded list cache. It
+// deliberately does nothing when the cache is absent: the subsequent mount must do
+// its normal full fetch instead of trusting a partial result.
+export function updateLoadedHubTemplateList(
+  queryClient: QueryClient,
+  key: readonly unknown[],
+  updater: (current: HubTemplate[]) => HubTemplate[],
+): void {
+  const state = queryClient.getQueryState<HubTemplate[]>(key);
+  if (state?.data === undefined) return;
+  const updatedAt = state.dataUpdatedAt;
+  queryClient.setQueryData<HubTemplate[]>(
+    key,
+    (current) => updater(current ?? []),
+    updatedAt ? { updatedAt } : undefined,
+  );
+}
+
+export function updateHubTemplatesCache(
+  queryClient: QueryClient,
+  updater: (current: HubTemplate[] | undefined) => HubTemplate[] | undefined,
+  options: HubTemplatesCacheWriteOptions = {},
+): void {
+  const localKey = workspaceQueryKeys.hubTemplatesLocal();
+  const remoteDefaultKey = workspaceQueryKeys.hubTemplatesRemote(false);
+  const local = queryClient.getQueryData<HubTemplate[]>(localKey);
+  const remote = queryClient.getQueryData<HubTemplate[]>(remoteDefaultKey);
+  const current = local !== undefined || remote !== undefined ? [...(local ?? []), ...(remote ?? [])] : undefined;
+  const next = updater(current);
+  if (next === undefined) return;
+  writeHubTemplateList(
+    queryClient,
+    localKey,
+    next.filter((item) => item.source?.kind !== "remote"),
+    options,
+  );
+  writeHubTemplateList(
+    queryClient,
+    remoteDefaultKey,
+    next.filter((item) => item.source?.kind === "remote"),
+    options,
+  );
+  void queryClient.invalidateQueries({ queryKey: workspaceQueryKeys.hubTemplatesRemote(true) });
+}
 
 export async function fetchWorkspaceBootstrapData(): Promise<IMData> {
   const data = normalizeIMData(await fetchBootstrap()) as IMData;
@@ -298,45 +374,127 @@ export function useWorkspaceRuntimeImagesQuery(): UseQueryResult<string[]> {
   });
 }
 
+// The template list is a slowly-changing catalog. Keep it fresh for five
+// minutes so re-entering the tab renders from cache without a visible refresh;
+// stale lists still refresh on window focus / visibility, or via the manual button.
+const HUB_TEMPLATES_STALE_MS = 300_000;
+
 export function useWorkspaceHubTemplatesQuery(
   options: { enabled?: boolean; refreshWhenVisible?: boolean; officialAndOwned?: boolean } = {},
 ): UseQueryResult<HubTemplate[]> {
   const queryClient = useQueryClient();
-  const refreshWhenVisible = options.enabled !== false && options.refreshWhenVisible === true;
-  const queryKey = options.officialAndOwned
-    ? [...workspaceQueryKeys.hubTemplates(), "official-and-owned"]
-    : workspaceQueryKeys.hubTemplates();
-  const query = useQuery<HubTemplate[]>({
-    queryKey,
+  const enabled = options.enabled !== false;
+  const refreshWhenVisible = enabled && options.refreshWhenVisible === true;
+  const officialAndOwned = options.officialAndOwned === true;
+  const refreshInFlightRef = useRef(false);
+  // Local and community templates are separate queries so each source keeps its
+  // own native freshness (dataUpdatedAt). The merged list is derived at render
+  // time, never cached, so no out-of-band timestamp can collide with the
+  // prefix-matched array writes in the hub controller or the env-reset predicate.
+  const localKey = useMemo(() => workspaceQueryKeys.hubTemplatesLocal(), []);
+  const remoteKey = useMemo(() => workspaceQueryKeys.hubTemplatesRemote(officialAndOwned), [officialAndOwned]);
+  const localQuery = useQuery<HubTemplate[]>({
+    queryKey: localKey,
     queryFn: async () => {
-      const local = await fetchHubTemplates("local");
-      const items = Array.isArray(local) ? local : [];
-      // Publish disk-backed templates immediately while community reads continue.
-      queryClient.setQueryData<HubTemplate[]>(queryKey, (current) => [
-        ...items,
-        ...(current || []).filter((item) => item.source?.kind === "remote"),
-      ]);
-      const payload = await fetchHubTemplates("remote", options.officialAndOwned === true);
-      const current = queryClient.getQueryData<HubTemplate[]>(queryKey) || items;
-      return [...current.filter((item) => item.source?.kind !== "remote"), ...(Array.isArray(payload) ? payload : [])];
+      const payload = await fetchHubTemplates("local");
+      return Array.isArray(payload) ? payload : [];
     },
-    staleTime: refreshWhenVisible ? 0 : 30_000,
-    refetchInterval: refreshWhenVisible ? 60_000 : false,
-    refetchOnWindowFocus: refreshWhenVisible,
+    staleTime: HUB_TEMPLATES_STALE_MS,
+    refetchOnWindowFocus: false,
     retry: false,
-    enabled: options.enabled !== false,
+    enabled,
   });
-  const { refetch } = query;
+  const remoteQuery = useQuery<HubTemplate[]>({
+    queryKey: remoteKey,
+    queryFn: async () => {
+      const payload = await fetchHubTemplates("remote", officialAndOwned);
+      return Array.isArray(payload) ? payload : [];
+    },
+    staleTime: HUB_TEMPLATES_STALE_MS,
+    refetchOnWindowFocus: false,
+    retry: false,
+    enabled,
+  });
+  const localData = localQuery.data;
+  const remoteData = remoteQuery.data;
+  const data = useMemo(() => {
+    if (localData === undefined && remoteData === undefined) return undefined;
+    const seen = new Set<string>();
+    return [...(localData ?? []), ...(remoteData ?? [])].filter((item) => {
+      const id = item.id ?? "";
+      if (seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    });
+  }, [localData, remoteData]);
+  const isFetching = localQuery.isFetching || remoteQuery.isFetching;
+  const isError = localQuery.isError || remoteQuery.isError;
+  const isPending = data === undefined;
+  const isSuccess = !isError && !isPending;
+  const localRefetch = localQuery.refetch;
+  const remoteRefetch = remoteQuery.refetch;
+  const refetch = useCallback(async () => {
+    await Promise.all([localRefetch({ cancelRefetch: false }), remoteRefetch({ cancelRefetch: false })]);
+  }, [localRefetch, remoteRefetch]);
   useEffect(() => {
     if (!refreshWhenVisible) return;
-    const refreshOnFocus = () => {
-      void refetch({ cancelRefetch: false });
+    const staleSource = (key: readonly unknown[]) => {
+      const state = queryClient.getQueryState(key);
+      if (!state || state.fetchStatus === "fetching") return false;
+      // The initial mount fetch is still warming up; do not duplicate it.
+      if (state.status === "pending" && state.dataUpdatedAt === 0) return false;
+      return (
+        state.isInvalidated || state.dataUpdatedAt === 0 || Date.now() - state.dataUpdatedAt >= HUB_TEMPLATES_STALE_MS
+      );
     };
-    // Desktop windows can regain focus without a visibilitychange event.
-    window.addEventListener("focus", refreshOnFocus);
-    return () => window.removeEventListener("focus", refreshOnFocus);
-  }, [refetch, refreshWhenVisible]);
-  return query;
+    const refreshWhenStale = () => {
+      if (document.visibilityState === "hidden") return;
+      if (refreshInFlightRef.current) return;
+      const localStale = staleSource(localKey);
+      const remoteStale = staleSource(remoteKey);
+      if (!localStale && !remoteStale) return;
+      refreshInFlightRef.current = true;
+      void Promise.all([
+        localStale ? localRefetch({ cancelRefetch: false }).catch(() => undefined) : Promise.resolve(),
+        remoteStale ? remoteRefetch({ cancelRefetch: false }).catch(() => undefined) : Promise.resolve(),
+      ]).finally(() => {
+        refreshInFlightRef.current = false;
+      });
+    };
+    // React Query's own focus manager only listens to visibilitychange; Electron
+    // can regain focus without it, so keep one stale-only window focus path.
+    // The mount call is also stale-only: a fresh list renders without a request.
+    window.addEventListener("focus", refreshWhenStale);
+    document.addEventListener("visibilitychange", refreshWhenStale);
+    refreshWhenStale();
+    return () => {
+      window.removeEventListener("focus", refreshWhenStale);
+      document.removeEventListener("visibilitychange", refreshWhenStale);
+    };
+  }, [queryClient, localRefetch, remoteRefetch, refreshWhenVisible, localKey, remoteKey]);
+  return {
+    data,
+    dataUpdatedAt: Math.max(localQuery.dataUpdatedAt, remoteQuery.dataUpdatedAt),
+    error: localQuery.error ?? remoteQuery.error,
+    errorUpdatedAt: Math.max(localQuery.errorUpdatedAt, remoteQuery.errorUpdatedAt),
+    failureCount: localQuery.failureCount + remoteQuery.failureCount,
+    failureReason: localQuery.failureReason ?? remoteQuery.failureReason,
+    fetchStatus: isFetching ? "fetching" : "idle",
+    isError,
+    isFetched: localQuery.isFetched || remoteQuery.isFetched,
+    isFetchedAfterMount: localQuery.isFetchedAfterMount || remoteQuery.isFetchedAfterMount,
+    isFetching,
+    isLoading: isPending && isFetching,
+    isLoadingError: isError && isPending,
+    isPending,
+    isPlaceholderData: false,
+    isRefetchError: isError && !isPending,
+    isRefetching: isFetching && !isPending,
+    isSuccess,
+    isStale: localQuery.isStale || remoteQuery.isStale,
+    status: isError ? "error" : isPending ? "pending" : "success",
+    refetch,
+  } as unknown as UseQueryResult<HubTemplate[]>;
 }
 
 export function useWorkspaceMCPServersQuery(options: { enabled?: boolean } = {}): UseQueryResult<JSONRecord> {
@@ -378,13 +536,18 @@ export function useWorkspaceRemoteMCPServersQuery(search = "", options: { enable
   });
 }
 
-export function useWorkspaceHubTemplateQuery(templateID: string): UseQueryResult<HubTemplate> {
+export function useWorkspaceHubTemplateQuery(
+  templateID: string,
+  options: { enabled?: boolean } = {},
+): UseQueryResult<HubTemplate> {
   return useQuery<HubTemplate>({
     queryKey: workspaceQueryKeys.hubTemplate(templateID),
     queryFn: () => fetchHubTemplate(templateID),
-    enabled: Boolean(templateID),
+    enabled: Boolean(templateID) && options.enabled !== false,
   });
 }
+
+export const HUB_WORKSPACE_STALE_MS = 30_000;
 
 export function useWorkspaceHubWorkspaceQuery(
   templateID: string,
@@ -396,6 +559,7 @@ export function useWorkspaceHubWorkspaceQuery(
       ? [...workspaceQueryKeys.hubWorkspace(templateID, workspacePath), version]
       : workspaceQueryKeys.hubWorkspace(templateID, workspacePath),
     queryFn: () => fetchHubWorkspace(templateID, workspacePath),
+    staleTime: HUB_WORKSPACE_STALE_MS,
     enabled: Boolean(templateID),
   });
 }
@@ -410,6 +574,7 @@ export function useWorkspaceHubWorkspaceFileQuery(
       ? [...workspaceQueryKeys.hubWorkspaceFile(templateID, workspacePath), version]
       : workspaceQueryKeys.hubWorkspaceFile(templateID, workspacePath),
     queryFn: () => fetchHubWorkspaceFile(templateID, workspacePath),
+    staleTime: HUB_WORKSPACE_STALE_MS,
     enabled: Boolean(templateID && workspacePath),
   });
 }

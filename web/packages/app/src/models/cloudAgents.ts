@@ -33,6 +33,7 @@ export function withCloudAgentAvatars(
 
 export type CloudAgent = {
   cloudReadAvailable?: boolean;
+  relayResourceQuery?: boolean;
   recommended?: boolean;
   id: string;
   relayURL: string;
@@ -52,6 +53,10 @@ export type CloudAgent = {
   avatar: string;
   type?: string;
 };
+
+export function isCSGClawPublishedAgent(agent: Pick<CloudAgent, "publisher">): boolean {
+  return agent.publisher.trim().toLowerCase() === "csgclaw";
+}
 
 export type CloudAgentAvatarMetadata = Pick<CloudAgent, "id" | "connectionID" | "type" | "avatar">;
 

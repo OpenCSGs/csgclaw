@@ -357,9 +357,10 @@ func TestAIGatewayCredentialsLoadsLegacyStageURL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := updateRootOpenCSGAuth(path, func(state *openCSGAuthRecord) {
+	if err := updateRootOpenCSGAuth(path, func(state *openCSGAuthRecord) error {
 		state.AIGatewayBaseURL = "https://aigateway.opencsg-stg.com/v1"
 		state.AIGatewayBuiltinAPIKey = "gk_existing"
+		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -539,4 +540,89 @@ func newTestStore(t *testing.T) Store {
 		filepath.Join(root, "auth.json"),
 		filepath.Join(root, "auth", "csghub.json"),
 	)
+}
+
+func TestGatewayKeyRefreshDiscardsAReplacedLogin(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		root     bool
+		switchTo bool
+		force    bool
+	}{
+		{"root state sign-out", true, false, false},
+		{"root state account switch", true, true, true},
+		{"legacy sign-out", false, false, true},
+		{"legacy account switch", false, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			started := make(chan struct{}, 1)
+			release := make(chan struct{}, 1)
+			hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("Authorization") != "Bearer fixture-old-session" {
+					t.Error("the request did not use the original login")
+				}
+				started <- struct{}{}
+				<-release
+				_, _ = w.Write([]byte(`{"data":{"token":"gk_old_response"}}`))
+			}))
+			defer hub.Close()
+			defer close(release)
+			store := newTestStore(t)
+			if tc.root {
+				store = NewStore(filepath.Join(t.TempDir(), "state.json"))
+			}
+			original := Record{
+				Tokens:  Tokens{AccessToken: "fixture-old-session"},
+				Account: Account{UserID: "alice", UserUUID: "old-uuid", BaseURL: hub.URL},
+			}
+			const oldGateway = "https://old-gateway.example/v1"
+			if err := store.save(original, &CSGHubProviderCredentials{AIGatewayBaseURL: oldGateway}); err != nil {
+				t.Fatal(err)
+			}
+			refresh := store.EnsureAIGatewayCredentials
+			if tc.force {
+				refresh = store.RefreshAIGatewayCredentials
+			}
+			done := make(chan bool, 1)
+			go func() {
+				_, key, ok, err := refresh(t.Context(), hub.Client())
+				if err != nil {
+					t.Error(err)
+				}
+				done <- ok || key != ""
+			}()
+			select {
+			case <-started:
+			case <-time.After(3 * time.Second):
+				t.Fatal("gateway key request did not start")
+			}
+
+			var expected CSGHubProviderCredentials
+			if tc.switchTo {
+				next := Record{
+					Tokens:  Tokens{AccessToken: "fixture-new-session"},
+					Account: Account{UserID: "bob", UserUUID: "new-uuid", BaseURL: hub.URL},
+				}
+				expected = CSGHubProviderCredentials{AIGatewayBaseURL: oldGateway, AIGatewayBuiltinAPIKey: "gk_current"}
+				if err := store.save(next, &expected); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := store.Delete(); err != nil {
+				t.Fatal(err)
+			}
+			release <- struct{}{}
+			select {
+			case returnedOldKey := <-done:
+				if returnedOldKey {
+					t.Error("refresh returned a key from the previous login")
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("gateway key refresh did not finish")
+			}
+			cached, found, err := store.LoadCSGHubProviderCredentials()
+			if err != nil || found != tc.switchTo || cached != expected {
+				t.Errorf("gateway credentials changed after the original login ended: found=%v, err=%v", found, err)
+			}
+		})
+	}
 }

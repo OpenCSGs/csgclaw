@@ -76,6 +76,10 @@ func (m *Manager) cloudReader(ctx context.Context, id, connectionID string) (*Cl
 	if err != nil {
 		return nil, "", err
 	}
+	return m.platformCloudReader(ctx, id, connectionID, entry)
+}
+
+func (m *Manager) platformCloudReader(ctx context.Context, id, connectionID string, entry CatalogEntry) (*Client, string, error) {
 	if m.credentials == nil || m.community == nil || entry.Source != "platform" || (entry.Type != "csgclaw" && entry.Type != "csgclaw-workspace") {
 		return nil, "", ErrCloudEndpointUnavailable
 	}
@@ -179,11 +183,47 @@ func (m *Manager) CloudProfile(ctx context.Context, id, connectionID string) (Cl
 }
 
 func (m *Manager) CloudResources(ctx context.Context, id, connectionID string, query url.Values) (ResourcePage, error) {
-	c, source, err := m.cloudReader(ctx, id, connectionID)
+	read, err := m.cloudResourceReader(ctx, id, connectionID)
 	if err != nil {
 		return ResourcePage{}, err
 	}
-	return readCloudResources(ctx, c, source, query)
+	return read(ctx, query)
+}
+
+type resourceReadFunc func(context.Context, url.Values) (ResourcePage, error)
+
+func (m *Manager) cloudResourceReader(ctx context.Context, id, connectionID string) (resourceReadFunc, error) {
+	entry, err := m.DiscoverAgent(ctx, id, connectionID)
+	if err != nil {
+		return nil, err
+	}
+	if entry.Source == "external" {
+		if !entry.OwnedByCurrentUser || entry.Agent.Visibility != "private" {
+			return nil, ErrCloudEndpointUnavailable
+		}
+		if entry.Agent.Status != "online" {
+			return nil, ErrCloudAgentOffline
+		}
+		if !entry.RelayResourceQuery {
+			return nil, ErrResourcesUnsupported
+		}
+		c, err := m.invocationClient(ctx, id, connectionID)
+		if err != nil {
+			return nil, err
+		}
+		return func(ctx context.Context, query url.Values) (ResourcePage, error) {
+			var page ResourcePage
+			err := c.Request(ctx, http.MethodGet, "/v1/agents/"+url.PathEscape(id)+"/resources?"+query.Encode(), "", nil, &page)
+			return page, err
+		}, nil
+	}
+	c, source, err := m.platformCloudReader(ctx, id, connectionID, entry)
+	if err != nil {
+		return nil, err
+	}
+	return func(ctx context.Context, query url.Values) (ResourcePage, error) {
+		return readCloudResources(ctx, c, source, query)
+	}, nil
 }
 
 func readCloudResources(ctx context.Context, c *Client, source string, query url.Values) (ResourcePage, error) {
@@ -202,7 +242,7 @@ func (m *Manager) ResolveCloudResources(ctx context.Context, id, connectionID, c
 	if err := m.CheckResourceSupport(ctx, id, connectionID); err != nil {
 		return "", nil, err
 	}
-	c, source, err := m.cloudReader(ctx, id, connectionID)
+	read, err := m.cloudResourceReader(ctx, id, connectionID)
 	if err != nil {
 		return "", nil, err
 	}
@@ -216,7 +256,7 @@ func (m *Manager) ResolveCloudResources(ctx context.Context, id, connectionID, c
 		for _, kind := range kinds {
 			query := url.Values{"pagination": {"cursor"}, "limit": {"100"}, "type": {string(kind)}, "search": {ref.ID}}
 			for {
-				page, err := readCloudResources(ctx, c, source, query)
+				page, err := read(ctx, query)
 				if err != nil {
 					return "", nil, err
 				}

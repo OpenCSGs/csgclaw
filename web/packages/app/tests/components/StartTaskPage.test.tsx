@@ -21,6 +21,8 @@ import { fetchWorkspaceDirectory } from "@/api/chatFiles";
 import { StartTaskPage } from "@/pages/StartTaskPage/StartTaskPage";
 import type { IMConversation, LocaleCode } from "@/models/conversations";
 import { createTranslator } from "@/shared/i18n";
+import { getDriveChildFolderCounts, listDriveFiles } from "@/api/driveFiles";
+import { getMissingDriveDirectories, getPersonalDrive } from "@/api/driveWorkspace";
 import { fetchRelayCatalog } from "@/api/relay";
 import { cloudAgentFixture } from "../helpers/cloudAgentFixture";
 import {
@@ -49,6 +51,17 @@ vi.mock("@/api/apps", async (importOriginal) => ({
   fetchAppResources: vi.fn(),
 }));
 vi.mock("@/api/agentResources", () => ({ fetchConversationResourceBatch: vi.fn() }));
+vi.mock("@/api/driveFiles", () => ({
+  listDriveFiles: vi.fn(),
+  getDriveChildFolderCounts: vi.fn().mockResolvedValue({}),
+}));
+vi.mock("@/api/driveWorkspace", async (load) => ({
+  ...(await load<typeof import("@/api/driveWorkspace")>()),
+  getMissingDriveDirectories: vi.fn().mockResolvedValue([]),
+  getPersonalDrive: vi
+    .fn()
+    .mockResolvedValue({ drive_id: "personal-alice", user_id: "alice", mount_point: "/Users/alice/CSGDrive/account" }),
+}));
 vi.mock("@/api/relay", () => ({ fetchRelayCatalog: vi.fn().mockResolvedValue([]) }));
 vi.mock("@/api/im", () => ({ sendMessageRequest: vi.fn() }));
 const room: IMConversation = {
@@ -99,6 +112,7 @@ function setup(
       t,
       locale: options.locale || "zh",
       currentUserID: "user-admin",
+      authStatus: { authenticated: options.authenticated ?? false, user_id: "alice" },
       onRequireOpenCSGAuthentication: requireAuth,
       usersById: new Map(),
       workerAgentItems: [
@@ -529,14 +543,19 @@ describe("StartTaskPage task preparation", () => {
   });
   it.each([false, true])("selects Scion with a room workspace (direct=%s)", async (direct) => {
     vi.mocked(sendMessageRequest).mockResolvedValue({} as never);
-    const { create, open } = setup(direct ? "/new?agent=u-worker" : "/new?team=team-1");
+    const { create, open } = setup(direct ? "/new?agent=u-worker" : "/new?team=team-1", "test-model", {
+      authenticated: true,
+      historyState: { configuration: { drive_id: "personal-alice", workspace_dir: "/Users/alice/CSGDrive/account" } },
+    });
     const user = userEvent.setup();
+    const directoryPicker = screen.getByRole("combobox", { name: "iaWorkdirTitle" });
+    await waitFor(() => expect(directoryPicker).toHaveTextContent("driveCloudDrive · alice"));
     const chooseRepo = async () => {
       await user.click(screen.getByRole("option", { name: /scionRepo/ }));
       await user.type(await screen.findByPlaceholderText("scionSearch"), "demo");
       await user.click(await screen.findByRole("option", { name: "acme/demo" }));
     };
-    await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
+    await user.click(directoryPicker);
     await chooseRepo();
     expect(screen.getByRole("combobox", { name: "scionRepo" })).toHaveTextContent("Scion · acme/demo");
     expect(screen.queryByRole("combobox", { name: "collaborationMode" })).not.toBeInTheDocument();
@@ -562,6 +581,7 @@ describe("StartTaskPage task preparation", () => {
     expect(req).not.toHaveProperty("scion_branch");
     expect(req).not.toHaveProperty("flow");
     expect(req?.configuration?.workspace_dir).toBeFalsy();
+    expect(req?.configuration?.drive_id).toBeUndefined();
   });
   it("opens CSGScion authorization and resumes repository selection when connected", async () => {
     vi.mocked(scionRepositories).mockRejectedValueOnce({ status: 401, code: "scion_account_required" });
@@ -1042,7 +1062,7 @@ describe("collaboration directory selection", () => {
     await screen.findByRole("alert");
     expect(create.mock.calls[1][0].client_request_id).toBe(create.mock.calls[0][0].client_request_id);
     await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
-    await user.click(screen.getByRole("button", { name: "iaWorkdirManual" }));
+    await user.click(screen.getByRole("option", { name: "driveEnterPath" }));
     await user.type(screen.getByRole("textbox", { name: "taskConfigurationDirectoryPath" }), "/shared-project");
     await user.click(screen.getByRole("button", { name: "taskConfigurationApply" }));
     await user.click(screen.getByRole("button", { name: "taskEntryEmptyRoom" }));
@@ -1053,9 +1073,25 @@ describe("collaboration directory selection", () => {
 });
 
 describe("cloud task targets", () => {
-  it("selects cloud resources and includes them in the first task message", async () => {
-    localStorage.setItem(CLOUD_AGENTS_STORAGE_KEY, JSON.stringify(cloudAgentFixture));
-    vi.mocked(fetchRelayCatalog).mockResolvedValue([...cloudAgentFixture]);
+  it("offers only attachments for a CSGClaw-published cloud agent", async () => {
+    const agent = { ...cloudAgentFixture[0], publisher: "CSGClaw", type: "csgclaw", cloudReadAvailable: true };
+    localStorage.setItem(CLOUD_AGENTS_STORAGE_KEY, JSON.stringify([agent]));
+    vi.mocked(fetchRelayCatalog).mockResolvedValue([agent]);
+    setup(`/new?cloud=${agent.id}`, "");
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "composerAddContent" }));
+    expect(screen.getByRole("button", { name: "addAttachment" })).toBeEnabled();
+    for (const name of ["composerResourceSkill", "composerResourceConnector", "composerResourceKnowledge"]) {
+      expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+    }
+  });
+
+  it.each([
+    cloudAgentFixture[0],
+    { ...cloudAgentFixture[0], publisher: "CSGClaw", visibility: "private", relayResourceQuery: true } as const,
+  ])("selects resources from a $publisher agent and includes them in the first task message", async (agent) => {
+    localStorage.setItem(CLOUD_AGENTS_STORAGE_KEY, JSON.stringify([agent]));
+    vi.mocked(fetchRelayCatalog).mockResolvedValue([agent]);
     vi.mocked(fetchConversationResourceBatch).mockResolvedValue({
       items: [{ source: "mcp", id: "search", type: "connector", name: "Cloud Search", enabled: true, available: true }],
       total: 1,
@@ -1187,7 +1223,7 @@ describe("cloud task targets", () => {
   });
 });
 
-it("replaces draft files and references when the working directory changes", async () => {
+it("keeps the text but replaces draft files when the working directory changes", async () => {
   vi.mocked(fetchWorkspaceDirectory).mockImplementation(async (_agent, _path, _signal, _room, dir) => ({
     entries: [
       {
@@ -1203,23 +1239,24 @@ it("replaces draft files and references when the working directory changes", asy
   await user.click(screen.getByRole("button", { name: "chatSideExpand" }));
   await user.click(screen.getByRole("button", { name: /chatWorkspaceFiles/ }));
   const oldFile = await screen.findByRole("button", { name: /^old.md/ });
-  await user.click(screen.getByRole("button", { name: "chatFileReference old.md" }));
   const prompt = screen.getByRole("textbox", { name: "taskEntryPrompt" });
-  expect(prompt).toHaveValue("@old.md ");
+  await user.type(prompt, "Review ");
+  await user.click(screen.getByRole("button", { name: "chatFileReference old.md" }));
+  expect(prompt).toHaveValue("Review @old.md ");
   await user.click(oldFile);
   expect(screen.getByRole("tab", { name: "old.md" })).toBeInTheDocument();
   await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
-  await user.click(screen.getByRole("button", { name: "iaWorkdirManual" }));
+  await user.click(screen.getByRole("option", { name: "driveEnterPath" }));
   const directory = screen.getByRole("textbox", { name: "taskConfigurationDirectoryPath" });
   await user.clear(directory);
   await user.type(directory, "/new-project");
   await user.click(screen.getByRole("button", { name: "taskConfigurationApply" }));
   expect(screen.queryByRole("tab", { name: "old.md" })).not.toBeInTheDocument();
-  expect(prompt).toHaveValue("");
+  expect(prompt).toHaveValue("Review ");
   expect(await screen.findByRole("button", { name: /^new.md/ })).toBeVisible();
   await user.click(screen.getByRole("button", { name: "chatSideCollapse" }));
   await waitFor(() => expect(screen.getByRole("button", { name: "chatSideExpand" })).toHaveFocus());
-  await user.type(prompt, "Review @new");
+  await user.type(prompt, "@new");
   expect(prompt).toHaveValue("Review @new");
   await screen.findByRole("option", { name: /new.md/ });
   await user.keyboard("{Enter}");
@@ -1233,6 +1270,248 @@ it("replaces draft files and references when the working directory changes", asy
     ),
   );
   vi.mocked(fetchWorkspaceDirectory).mockResolvedValue({ entries: [] });
+});
+
+it("keeps text and source attachments when the working directory changes", async () => {
+  vi.mocked(sendMessageRequest).mockResolvedValue({} as never);
+  const user = userEvent.setup();
+  const { create } = setup("/new", "test-model", { configuration: { workspace_dir: "/project-a" } });
+  const prompt = screen.getByRole("textbox", { name: "taskEntryPrompt" });
+  const file = new File(["notes"], "notes.md", { type: "text/markdown" });
+  fireEvent.paste(prompt, { clipboardData: { files: [file], getData: () => "" } });
+  await user.type(prompt, "Review notes");
+  expect(within(screen.getByRole("list", { name: "attachments" })).getAllByRole("listitem")).toHaveLength(1);
+
+  await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
+  await user.click(screen.getByRole("option", { name: "driveEnterPath" }));
+  const directory = screen.getByRole("textbox", { name: "taskConfigurationDirectoryPath" });
+  await user.clear(directory);
+  await user.type(directory, "/project-b");
+  await user.click(screen.getByRole("button", { name: "taskConfigurationApply" }));
+
+  await waitFor(() => expect(prompt).toHaveValue("Review notes"));
+  expect(within(screen.getByRole("list", { name: "attachments" })).getAllByRole("listitem")).toHaveLength(1);
+  await user.click(screen.getByRole("button", { name: "taskEntryStart" }));
+  await waitFor(() =>
+    expect(sendMessageRequest).toHaveBeenLastCalledWith(
+      expect.objectContaining({ content: "Review notes", attachments: [file] }),
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    ),
+  );
+  expect(create).toHaveBeenCalledWith(expect.objectContaining({ configuration: { workspace_dir: "/project-b" } }));
+});
+
+it("keeps an attachment when switching workspaces without text", async () => {
+  const user = userEvent.setup();
+  setup("/new", "test-model", { configuration: { workspace_dir: "/project-a" } });
+  const prompt = screen.getByRole("textbox", { name: "taskEntryPrompt" });
+  const file = new File(["notes"], "notes.md", { type: "text/markdown" });
+  fireEvent.paste(prompt, { clipboardData: { files: [file], getData: () => "" } });
+  expect(screen.getByRole("list", { name: "attachments" })).toBeInTheDocument();
+
+  await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
+  await user.click(screen.getByRole("option", { name: "driveEnterPath" }));
+  const directory = screen.getByRole("textbox", { name: "taskConfigurationDirectoryPath" });
+  await user.clear(directory);
+  await user.type(directory, "/project-b");
+  await user.click(screen.getByRole("button", { name: "taskConfigurationApply" }));
+
+  expect(within(screen.getByRole("list", { name: "attachments" })).getAllByRole("listitem")).toHaveLength(1);
+});
+
+it("keeps selected resources when switching workspaces", async () => {
+  vi.mocked(fetchConversationResourceBatch).mockResolvedValue({
+    items: [{ source: "skill", id: "review", name: "Review", type: "skill", enabled: true, available: true }],
+    total: 1,
+    list_revision: "r",
+    has_more: false,
+  });
+  const user = userEvent.setup();
+  setup("/new", "test-model", { configuration: { workspace_dir: "/project-a" } });
+  await user.click(screen.getByRole("button", { name: "composerAddContent" }));
+  await user.click(screen.getByRole("button", { name: "composerResourceSkill" }));
+  await user.click(await screen.findByTitle("skill:review"));
+  expect(screen.getByRole("button", { name: "remove /review" })).toBeVisible();
+
+  await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
+  await user.click(screen.getByRole("option", { name: "driveEnterPath" }));
+  const directory = screen.getByRole("textbox", { name: "taskConfigurationDirectoryPath" });
+  await user.clear(directory);
+  await user.type(directory, "/project-b");
+  await user.click(screen.getByRole("button", { name: "taskConfigurationApply" }));
+
+  expect(screen.getByRole("button", { name: "remove /review" })).toBeVisible();
+});
+
+it("keeps the current draft when switching back and forth between workspaces", async () => {
+  const user = userEvent.setup();
+  setup("/new", "test-model", { configuration: { workspace_dir: "/project-a" } });
+  const prompt = screen.getByRole("textbox", { name: "taskEntryPrompt" });
+  await user.type(prompt, "A draft");
+
+  const selectDirectory = async (path: string) => {
+    await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
+    await user.click(screen.getByRole("option", { name: "driveEnterPath" }));
+    const directory = screen.getByRole("textbox", { name: "taskConfigurationDirectoryPath" });
+    await user.clear(directory);
+    await user.type(directory, path);
+    await user.click(screen.getByRole("button", { name: "taskConfigurationApply" }));
+  };
+
+  await selectDirectory("/project-b");
+  await waitFor(() => expect(prompt).toHaveValue("A draft"));
+  await selectDirectory("/project-a");
+  await waitFor(() => expect(prompt).toHaveValue("A draft"));
+  await selectDirectory("/project-b");
+  await waitFor(() => expect(prompt).toHaveValue("A draft"));
+});
+
+it("keeps each workspace's edits separate after the initial copy", async () => {
+  const user = userEvent.setup();
+  setup("/new", "test-model", { configuration: { workspace_dir: "/project-a" } });
+  const prompt = screen.getByRole("textbox", { name: "taskEntryPrompt" });
+  await user.type(prompt, "A draft");
+
+  const selectDirectory = async (path: string) => {
+    await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
+    await user.click(screen.getByRole("option", { name: "driveEnterPath" }));
+    const directory = screen.getByRole("textbox", { name: "taskConfigurationDirectoryPath" });
+    await user.clear(directory);
+    await user.type(directory, path);
+    await user.click(screen.getByRole("button", { name: "taskConfigurationApply" }));
+  };
+
+  await selectDirectory("/project-b");
+  await waitFor(() => expect(prompt).toHaveValue("A draft"));
+  await user.clear(prompt);
+  await user.type(prompt, "B edited");
+  await selectDirectory("/project-a");
+  await waitFor(() => expect(prompt).toHaveValue("A draft"));
+  await selectDirectory("/project-b");
+  await waitFor(() => expect(prompt).toHaveValue("B edited"));
+});
+
+it("keeps an existing target workspace draft instead of overwriting it", async () => {
+  localStorage.setItem(
+    startTaskDraftKey("user-admin", "agent:u-manager", "", "/project-b"),
+    JSON.stringify({ text: "B draft" }),
+  );
+  const user = userEvent.setup();
+  setup("/new", "test-model", { configuration: { workspace_dir: "/project-a" } });
+  const prompt = screen.getByRole("textbox", { name: "taskEntryPrompt" });
+  await user.type(prompt, "A draft");
+
+  await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
+  await user.click(screen.getByRole("option", { name: "driveEnterPath" }));
+  const directory = screen.getByRole("textbox", { name: "taskConfigurationDirectoryPath" });
+  await user.clear(directory);
+  await user.type(directory, "/project-b");
+  await user.click(screen.getByRole("button", { name: "taskConfigurationApply" }));
+
+  await waitFor(() => expect(prompt).toHaveValue("B draft"));
+});
+
+async function selectWorkspace(user: ReturnType<typeof userEvent.setup>, path: string) {
+  await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
+  await user.click(screen.getByRole("option", { name: "driveEnterPath" }));
+  const directory = screen.getByRole("textbox", { name: "taskConfigurationDirectoryPath" });
+  await user.clear(directory);
+  await user.type(directory, path);
+  await user.click(screen.getByRole("button", { name: "taskConfigurationApply" }));
+}
+
+describe("start task draft copies", () => {
+  const projectA = startTaskDraftKey("user-admin", "agent:u-manager", "", "/project-a");
+  const projectB = startTaskDraftKey("user-admin", "agent:u-manager", "", "/project-b");
+
+  beforeEach(() => {
+    vi.mocked(sendMessageRequest)
+      .mockReset()
+      .mockResolvedValue({} as never);
+  });
+
+  it("clears the untouched source draft after sending from the copied workspace", async () => {
+    const user = userEvent.setup();
+    setup("/new", "test-model", { configuration: { workspace_dir: "/project-a" } });
+    const prompt = screen.getByRole("textbox", { name: "taskEntryPrompt" });
+    await user.type(prompt, "A draft");
+    await selectWorkspace(user, "/project-b");
+    await waitFor(() => expect(prompt).toHaveValue("A draft"));
+    expect(getComposerDraft(projectA).content.text).toBe("A draft");
+
+    await user.click(screen.getByRole("button", { name: "taskEntryStart" }));
+
+    await waitFor(() => expect(localStorage.getItem(projectB)).toBeNull());
+    expect(localStorage.getItem(projectA)).toBeNull();
+  });
+
+  it("keeps the source draft when it was edited before the copy is sent", async () => {
+    const user = userEvent.setup();
+    setup("/new", "test-model", { configuration: { workspace_dir: "/project-a" } });
+    const prompt = screen.getByRole("textbox", { name: "taskEntryPrompt" });
+    await user.type(prompt, "A draft");
+    await selectWorkspace(user, "/project-b");
+    await waitFor(() => expect(prompt).toHaveValue("A draft"));
+    await selectWorkspace(user, "/project-a");
+    await waitFor(() => expect(prompt).toHaveValue("A draft"));
+    await user.clear(prompt);
+    await user.type(prompt, "A edited");
+    await selectWorkspace(user, "/project-b");
+    await waitFor(() => expect(prompt).toHaveValue("A draft"));
+
+    await user.click(screen.getByRole("button", { name: "taskEntryStart" }));
+
+    await waitFor(() => expect(localStorage.getItem(projectB)).toBeNull());
+    expect(getComposerDraft(projectA).content.text).toBe("A edited");
+  });
+
+  it("clears the copied draft when the original workspace sends instead", async () => {
+    const user = userEvent.setup();
+    setup("/new", "test-model", { configuration: { workspace_dir: "/project-a" } });
+    const prompt = screen.getByRole("textbox", { name: "taskEntryPrompt" });
+    await user.type(prompt, "A draft");
+    await selectWorkspace(user, "/project-b");
+    await waitFor(() => expect(prompt).toHaveValue("A draft"));
+    await selectWorkspace(user, "/project-a");
+    await waitFor(() => expect(prompt).toHaveValue("A draft"));
+
+    await user.click(screen.getByRole("button", { name: "taskEntryStart" }));
+
+    await waitFor(() => expect(localStorage.getItem(projectA)).toBeNull());
+    expect(localStorage.getItem(projectB)).toBeNull();
+  });
+
+  it("clears the source attachments after sending an attachment-only copy", async () => {
+    const user = userEvent.setup();
+    setup("/new", "test-model", { configuration: { workspace_dir: "/project-a" } });
+    const prompt = screen.getByRole("textbox", { name: "taskEntryPrompt" });
+    const file = new File(["notes"], "notes.md", { type: "text/markdown" });
+    fireEvent.paste(prompt, { clipboardData: { files: [file], getData: () => "" } });
+    await selectWorkspace(user, "/project-b");
+    expect(within(screen.getByRole("list", { name: "attachments" })).getAllByRole("listitem")).toHaveLength(1);
+    expect(getComposerDraft(projectA).attachments).toHaveLength(1);
+
+    await user.click(screen.getByRole("button", { name: "taskEntryStart" }));
+
+    await waitFor(() => expect(localStorage.getItem(projectB)).toBeNull());
+    expect(getComposerDraft(projectA).attachments).toHaveLength(0);
+    expect(localStorage.getItem(projectA)).toBeNull();
+  });
+
+  it("keeps a draft another tab saved while the task is sending", async () => {
+    const user = userEvent.setup();
+    setup("/new", "test-model", { configuration: { workspace_dir: "/project-a" } });
+    const prompt = screen.getByRole("textbox", { name: "taskEntryPrompt" });
+    await user.type(prompt, "A draft");
+    const savedInAnotherTab = JSON.stringify({ text: "newer draft" });
+    localStorage.setItem(projectA, savedInAnotherTab);
+
+    await user.click(screen.getByRole("button", { name: "taskEntryStart" }));
+
+    await waitFor(() => expect(sendMessageRequest).toHaveBeenCalled());
+    expect(localStorage.getItem(projectA)).toBe(savedInAnotherTab);
+    await waitFor(() => expect(prompt).toHaveValue("newer draft"));
+  });
 });
 
 it("moves pinned targets above groups without selecting them and preserves the order after remount", async () => {
@@ -1381,7 +1660,7 @@ describe("start composer drafts", () => {
     await user.click(screen.getByRole("button", { name: /iaTargetLabel/ }));
     await user.click(screen.getByRole("button", { name: /^Worker/ }));
     await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
-    await user.click(screen.getByRole("button", { name: "iaWorkdirManual" }));
+    await user.click(screen.getByRole("option", { name: "driveEnterPath" }));
     await user.type(screen.getByRole("textbox", { name: "taskConfigurationDirectoryPath" }), "/work/other");
     await user.click(screen.getByRole("button", { name: "taskConfigurationApply" }));
     await user.type(screen.getByRole("textbox", { name: "taskEntryPrompt" }), "Worker draft");
@@ -1477,4 +1756,135 @@ describe("start composer drafts", () => {
     );
     expect(localStorage.getItem(key)).toBeNull();
   });
+});
+
+it("checks full paths on each menu opening and forgets only missing folders in the current drive", async ({
+  onTestFinished,
+}) => {
+  const key = "csgclaw.taskEntry.driveFolders.personal-alice";
+  const otherKey = "csgclaw.taskEntry.driveFolders.other";
+  onTestFinished(() => {
+    localStorage.removeItem(key);
+    localStorage.removeItem(otherKey);
+  });
+  const folders = ["one/Archive", "two/Archive", ""];
+  localStorage.setItem(key, JSON.stringify(folders));
+  localStorage.setItem(otherKey, JSON.stringify(["one/Archive"]));
+  vi.mocked(getMissingDriveDirectories).mockResolvedValueOnce(["one/Archive"]);
+  const user = userEvent.setup();
+  setup("/new?agent=u-worker", "test-model", {
+    authenticated: true,
+    historyState: {
+      configuration: { drive_id: "personal-alice", workspace_dir: "/Users/alice/CSGDrive/account/one/Archive" },
+    },
+  });
+  const menu = screen.getByRole("combobox", { name: "iaWorkdirTitle" });
+  await user.click(menu);
+  expect(await screen.findByTitle("two/Archive")).toBeVisible();
+  expect(screen.queryByTitle("one/Archive")).toBeNull();
+  expect(getMissingDriveDirectories).toHaveBeenCalledWith("personal-alice", folders, expect.any(AbortSignal));
+  expect(JSON.parse(localStorage.getItem(key)!)).toEqual(["two/Archive", ""]);
+  expect(JSON.parse(localStorage.getItem(otherKey)!)).toEqual(["one/Archive"]);
+  expect(menu).toHaveTextContent("iaWorkdirDefault");
+  await user.click(screen.getByPlaceholderText("iaWorkdirSearch"));
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
+  vi.mocked(getMissingDriveDirectories).mockRejectedValueOnce(new Error("Mount temporarily unavailable"));
+  await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Mount temporarily unavailable");
+  expect(screen.queryByTitle("two/Archive")).toBeNull();
+  expect(JSON.parse(localStorage.getItem(key)!)).toEqual(["two/Archive", ""]);
+  await user.click(screen.getByRole("button", { name: "driveRetry" }));
+  expect(await screen.findByTitle("two/Archive")).toBeVisible();
+  expect(screen.getByRole("option", { name: /alice/ })).toBeVisible();
+});
+
+it("checks the mount again when reopening the drive picker and allows retry", async () => {
+  setup("/new?agent=u-worker", "test-model", { authenticated: true });
+  const user = userEvent.setup();
+  const openPicker = async () => {
+    await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
+    await user.click(screen.getByRole("option", { name: "driveBrowseDirectories" }));
+  };
+  vi.mocked(listDriveFiles).mockResolvedValue([]);
+  await openPicker();
+  await screen.findByText("driveNoSubfolders");
+  await user.keyboard("{Escape}");
+  vi.mocked(listDriveFiles).mockRejectedValueOnce(new Error("Drive mount failed"));
+  await openPicker();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Drive mount failed");
+  expect(screen.getByRole("button", { name: "driveUseFolder" })).toBeDisabled();
+  await user.click(screen.getByRole("button", { name: "driveRetry" }));
+  await screen.findByText("driveNoSubfolders");
+  expect(screen.getByRole("button", { name: "driveUseFolder" })).toBeEnabled();
+});
+
+it.each(["/new?agent=u-worker", "/new?team=team-1"])(
+  "uses the signed-in account’s personal drive in the new conversation at %s",
+  async (path) => {
+    const { create } = setup(path, "test-model", {
+      authenticated: true,
+      historyState: { configuration: { drive_id: "old-mount", workspace_dir: "/mnt/drive-1" } },
+    });
+    const user = userEvent.setup();
+    expect(screen.queryByRole("button", { name: "driveCloudDrive" })).toBeNull();
+    await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
+    vi.mocked(listDriveFiles).mockImplementation(async (_id, path) => {
+      if (path === "Reports")
+        return [{ name: "Archive", path: "Reports/Archive", is_dir: true, mime_type: "", modified_at: "" }];
+      if (path) return [];
+      return [
+        { name: "Reports", path: "Reports", is_dir: true, mime_type: "", modified_at: "" },
+        { name: "note.txt", path: "note.txt", is_dir: false, size_bytes: 3, mime_type: "text/plain", modified_at: "" },
+      ];
+    });
+    vi.mocked(getDriveChildFolderCounts).mockResolvedValueOnce({ Reports: 1 });
+    await user.click(screen.getByRole("option", { name: "driveBrowseDirectories" }));
+    expect(await screen.findByText("driveOneSubfolder")).toBeVisible();
+    await user.type(await screen.findByRole("textbox", { name: "driveSearchFolders" }), "rep");
+    expect(screen.queryByRole("button", { name: "note.txt" })).toBeNull();
+    expect(getPersonalDrive).toHaveBeenCalled();
+    expect(listDriveFiles).toHaveBeenCalledWith("personal-alice", "", expect.anything(), true);
+    expect(screen.getByRole("dialog")).toHaveTextContent("alice");
+    expect(screen.getByRole("dialog")).not.toHaveTextContent("drive-1");
+    await user.click(await screen.findByRole("button", { name: "Reports" }));
+    await user.click(await screen.findByRole("button", { name: "Archive" }));
+    await screen.findByText("driveNoSubfolders");
+    await user.click(screen.getByRole("button", { name: "driveUseFolder" }));
+    expect(screen.getByRole("combobox", { name: "iaWorkdirTitle" })).toHaveTextContent("Archive");
+    await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
+    await user.click(await screen.findByRole("option", { name: /Archive/ }));
+    await user.type(screen.getByRole("textbox", { name: "taskEntryPrompt" }), "Check files");
+    await user.click(screen.getByRole("button", { name: "taskEntryStart" }));
+    await waitFor(() =>
+      expect(create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          configuration: expect.objectContaining({
+            workspace_dir: "/Users/alice/CSGDrive/account/Reports/Archive",
+            drive_id: "personal-alice",
+          }),
+        }),
+      ),
+    );
+  },
+);
+
+it("starts a task at the current mount when a saved workspace is outside it", async () => {
+  const { create } = setup("/new?agent=u-worker", "test-model", {
+    authenticated: true,
+    historyState: { configuration: { drive_id: "personal-alice", workspace_dir: "/outside/project" } },
+  });
+  const user = userEvent.setup();
+  await user.type(screen.getByRole("textbox", { name: "taskEntryPrompt" }), "Check files");
+  await user.click(screen.getByRole("button", { name: "taskEntryStart" }));
+  await waitFor(() =>
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        configuration: expect.objectContaining({
+          drive_id: "personal-alice",
+          workspace_dir: "/Users/alice/CSGDrive/account",
+        }),
+      }),
+    ),
+  );
 });

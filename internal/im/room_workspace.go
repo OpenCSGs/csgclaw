@@ -31,6 +31,16 @@ func sameCollaborationCreation(room Room, req CreateRoomRequest) bool {
 	if room.SourceTeamID != req.SourceTeamID || room.ScionRepository != req.ScionRepository || room.ScionBranch != req.ScionBranch {
 		return false
 	}
+	var savedDrive, requestedDrive string
+	if room.Configuration != nil {
+		savedDrive = room.Configuration.DriveID
+	}
+	if req.Configuration != nil {
+		requestedDrive = req.Configuration.DriveID
+	}
+	if savedDrive != requestedDrive || savedDrive != "" && requestedWorkspaceDir(room.Configuration) != requestedWorkspaceDir(req.Configuration) {
+		return false
+	}
 	if room.ScionRepository == "" && !room.IsOnDemand() && !room.UsesUnreadNotifications() {
 		return true
 	}
