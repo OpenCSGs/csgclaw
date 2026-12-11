@@ -18,6 +18,7 @@ import (
 	"csgclaw/internal/activity"
 	"csgclaw/internal/agentengine"
 	agent "csgclaw/internal/agentengine/agents"
+	"csgclaw/internal/apitypes"
 	csgclawchannel "csgclaw/internal/channel/csgclaw"
 	csgclawinteraction "csgclaw/internal/channel/csgclaw/interaction"
 	channelrender "csgclaw/internal/channel/csgclaw/render"
@@ -2223,6 +2224,18 @@ func (s *fakeCSGClawAdapterSource) Close() {
 	if s != nil && s.close != nil {
 		s.close()
 	}
+}
+
+func (s *fakeCSGClawAdapterSource) ParticipantQueue(string) (apitypes.ParticipantQueueSnapshot, bool) {
+	return apitypes.ParticipantQueueSnapshot{}, false
+}
+
+func (s *fakeCSGClawAdapterSource) DeleteParticipantMessage(string, string) (im.Message, error) {
+	return im.Message{}, nil
+}
+
+func (s *fakeCSGClawAdapterSource) PromoteParticipantMessage(string, string) error {
+	return nil
 }
 
 func (m *fakeFeishuBindingManager) Start(ctx context.Context) error {

@@ -395,6 +395,9 @@ func (h *Handler) registerChannelRoutes(router chi.Router) {
 			r.Patch("/work-leases/{lease_id}", h.patchParticipantWorkLease)
 			r.Delete("/work-leases/{lease_id}", h.deleteParticipantWorkLease)
 			r.Post("/work:stop", h.stopParticipantWork)
+			r.Get("/queue", h.listParticipantQueue)
+			r.Delete("/queue/{message_id}", h.deleteParticipantQueueMessage)
+			r.Post("/queue/{message_id}/dispatch", h.dispatchParticipantQueueMessage)
 		})
 		r.Post("/{channel}/activities/{activity_action}", h.handleChannelActivityAction)
 

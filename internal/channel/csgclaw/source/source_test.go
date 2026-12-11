@@ -48,11 +48,14 @@ func (f fakeAgents) Get(_ context.Context, id string, _ agentengine.AgentGetOpti
 }
 
 type fakeWorkers struct {
-	ensured   chan channel.Binding
-	submits   chan submittedEvent
-	stops     chan channel.BindingID
-	submitErr error
-	submit    func(channel.Binding, channel.Event) error
+	ensured    chan channel.Binding
+	submits    chan submittedEvent
+	stops      chan channel.BindingID
+	queueOps   chan string
+	queueItems []apitypes.ParticipantQueueItem
+	queueErr   error
+	submitErr  error
+	submit     func(channel.Binding, channel.Event) error
 }
 
 type submittedEvent struct {
@@ -95,6 +98,40 @@ func (f *fakeWorkers) SubmitTracked(value channel.Binding, event channel.Event, 
 }
 
 func (*fakeWorkers) Close() {}
+
+func (f *fakeWorkers) Snapshot(id channel.BindingID) (apitypes.ParticipantQueueSnapshot, bool) {
+	return apitypes.ParticipantQueueSnapshot{
+		BindingID: string(id),
+		Running:   []apitypes.ParticipantQueueItem{},
+		Items:     append([]apitypes.ParticipantQueueItem{}, f.queueItems...),
+	}, true
+}
+
+func (f *fakeWorkers) Withdraw(id channel.BindingID, messageID string) error {
+	if f.queueErr != nil {
+		return f.queueErr
+	}
+	f.recordQueueOp("withdraw", id, messageID)
+	return nil
+}
+
+func (f *fakeWorkers) Promote(id channel.BindingID, messageID string) error {
+	if f.queueErr != nil {
+		return f.queueErr
+	}
+	f.recordQueueOp("promote", id, messageID)
+	return nil
+}
+
+func (f *fakeWorkers) recordQueueOp(op string, id channel.BindingID, messageID string) {
+	if f.queueOps == nil {
+		return
+	}
+	select {
+	case f.queueOps <- op + ":" + string(id) + ":" + messageID:
+	default:
+	}
+}
 
 type mutableParticipants struct {
 	mu    sync.Mutex

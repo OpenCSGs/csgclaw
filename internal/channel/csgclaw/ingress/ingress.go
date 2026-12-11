@@ -2,10 +2,12 @@ package ingress
 
 import (
 	"context"
+	"csgclaw/internal/apitypes"
 	"csgclaw/internal/diagnostics"
 	"errors"
 	"fmt"
 	"log/slog"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -15,6 +17,15 @@ import (
 	"csgclaw/internal/channel/csgclaw/conv"
 	"csgclaw/internal/channel/csgclaw/execution"
 	"csgclaw/internal/channel/csgclaw/state"
+)
+
+var (
+	// ErrNotQueued means the message is not waiting: it already ran, was already
+	// withdrawn, or never reached this worker.
+	ErrNotQueued = errors.New("message is not waiting in this queue")
+	// ErrAlreadyDispatched means the message was handed to the runtime, so it may
+	// already be part of the model context.
+	ErrAlreadyDispatched = errors.New("message was already handed to the runtime")
 )
 
 const (
@@ -44,6 +55,7 @@ type Worker struct {
 	adapter *execution.Adapter
 	binding channel.Binding
 	queue   chan queuedEvent
+	wake    chan struct{}
 	cancel  context.CancelFunc
 	done    chan struct{}
 
@@ -53,15 +65,24 @@ type Worker struct {
 	notifications map[agentengine.ConversationKey]string
 	latest        map[string]string
 	seen          *state.SeenWindow
-	processing    map[string]struct{}
+	// finished guards the done callback so a withdrawn item is closed out
+	// exactly once, whichever path gets there first.
+	finished   *state.SeenWindow
+	processing map[string]struct{}
 	active        map[agentengine.ConversationKey]map[string]activeEvent
 	generation    map[agentengine.ConversationKey]uint64
+	// pending is the ordered hand-off list. It used to be a local variable in
+	// run(), which made the queue impossible to read or reorder from outside.
+	// The channel only carries a reference to an item that is already in this
+	// list, so withdraw and promote change one list instead of two.
+	pending []queuedEvent
 }
 
 type activeEvent struct {
-	cancel context.CancelFunc
-	unread chan struct{}
-	event  channel.Event
+	cancel     context.CancelFunc
+	unread     chan struct{}
+	event      channel.Event
+	enqueuedAt time.Time
 }
 
 type queuedEvent struct {
@@ -71,6 +92,7 @@ type queuedEvent struct {
 	conversationKey agentengine.ConversationKey
 	generation      uint64
 	attempt         int
+	enqueuedAt      time.Time
 	// done is called exactly once when the event reaches a terminal state:
 	// handled, retried out, discarded, or interrupted. The source uses it to
 	// acknowledge the upstream message only after the turn is over.
@@ -89,13 +111,16 @@ func NewWorker(adapter *execution.Adapter, binding channel.Binding) (*Worker, er
 		adapter:       adapter,
 		binding:       binding,
 		queue:         make(chan queuedEvent, defaultQueueSize),
+		wake:          make(chan struct{}, 1),
 		queued:        make(map[string]struct{}),
 		notifications: make(map[agentengine.ConversationKey]string),
 		latest:        make(map[string]string),
 		seen:          state.NewSeenWindow(defaultSeenWindow),
+		finished:      state.NewSeenWindow(defaultSeenWindow),
 		processing:    make(map[string]struct{}),
 		active:        make(map[agentengine.ConversationKey]map[string]activeEvent),
 		generation:    make(map[agentengine.ConversationKey]uint64),
+		pending:       make([]queuedEvent, 0, defaultQueueSize),
 		cancel:        cancel,
 		done:          make(chan struct{}),
 	}
@@ -187,73 +212,147 @@ func (w *Worker) IsCurrent(key agentengine.ConversationKey, sourceMessageID stri
 
 func (w *Worker) run(ctx context.Context) {
 	defer close(w.done)
-	pending := make([]queuedEvent, 0, defaultQueueSize)
 	activeScopes := make(map[agentengine.ConversationKey]queuedEvent)
 	completed := make(chan agentengine.ConversationKey, defaultConcurrentScopes)
 	var handlers sync.WaitGroup
 	defer handlers.Wait()
 
-	dispatch := func() {
-		for index := 0; index < len(pending); {
-			item := pending[index]
-			if w.isCurrentGeneration(item) {
-				index++
-				continue
-			}
-			pending = append(pending[:index], pending[index+1:]...)
-			item.diagnostic.Finish("canceled")
-			w.discardQueued(item.dedupeKey)
-			w.finishEvent(item, nil)
-		}
-		for len(activeScopes) < defaultConcurrentScopes {
-			index := nextDispatchable(pending, activeScopes)
-			if index < 0 {
-				return
-			}
-			item := pending[index]
-			pending = append(pending[:index], pending[index+1:]...)
-			activeScopes[item.conversationKey] = item
-			w.beginProcessing(item.dedupeKey)
-			handlers.Add(1)
-			go func() {
-				defer handlers.Done()
-				err := w.handle(ctx, item)
-				retry := err != nil && item.attempt+1 < maxTurnAttempts && retryableAdmissionFailure(err)
-				w.finishProcessing(item.dedupeKey, !retry)
-				if retry {
-					w.retryLater(item)
-				} else {
-					w.finishEvent(item, err)
-				}
-				completed <- item.conversationKey
-			}()
-		}
-	}
-
 	for {
-		dispatch()
+		w.dispatch(ctx, activeScopes, &handlers, completed)
 		select {
 		case <-ctx.Done():
-			for _, item := range pending {
-				item.diagnostic.Finish("interrupted")
-				w.finishEvent(item, errWorkerStopped)
-			}
-			for {
-				select {
-				case item := <-w.queue:
-					item.diagnostic.Finish("interrupted")
-					w.finishEvent(item, errWorkerStopped)
-				default:
-					return
-				}
-			}
+			w.interruptPending()
+			return
 		case item := <-w.queue:
-			item.diagnostic.Capture("performance.queue", map[string]any{"pending_scopes": len(pending), "active_scopes": len(activeScopes), "binding_queue_depth": len(w.queue)})
-			pending = append(pending, item)
+			// The channel carries a copy of an item that is already in pending.
+			// Withdraw removes it from pending and tombstones its dedupe key, so
+			// this copy must be closed out here instead of being executed.
+			w.finishIfWithdrawn(item)
+		case <-w.wake:
 		case scope := <-completed:
 			delete(activeScopes, scope)
 		}
 	}
+}
+
+func (w *Worker) dispatch(
+	ctx context.Context,
+	activeScopes map[agentengine.ConversationKey]queuedEvent,
+	handlers *sync.WaitGroup,
+	completed chan<- agentengine.ConversationKey,
+) {
+	for {
+		w.mu.Lock()
+		stale := -1
+		for index, item := range w.pending {
+			if !w.isCurrentLocked(item) {
+				stale = index
+				break
+			}
+		}
+		if stale < 0 {
+			w.mu.Unlock()
+			break
+		}
+		item := w.pending[stale]
+		w.pending = append(w.pending[:stale], w.pending[stale+1:]...)
+		w.forgetQueuedLocked(item)
+		w.mu.Unlock()
+		item.diagnostic.Finish("canceled")
+		w.finishEvent(item, nil)
+	}
+	for {
+		w.mu.Lock()
+		if len(activeScopes) >= defaultConcurrentScopes {
+			w.mu.Unlock()
+			return
+		}
+		index := nextDispatchable(w.pending, activeScopes)
+		if index < 0 {
+			w.mu.Unlock()
+			return
+		}
+		item := w.pending[index]
+		w.pending = append(w.pending[:index], w.pending[index+1:]...)
+		w.forgetQueuedLocked(item)
+		w.processing[item.dedupeKey] = struct{}{}
+		activeScopes[item.conversationKey] = item
+		w.mu.Unlock()
+		handlers.Add(1)
+		go func(item queuedEvent) {
+			defer handlers.Done()
+			err := w.handle(ctx, item)
+			retry := err != nil && item.attempt+1 < maxTurnAttempts && retryableAdmissionFailure(err)
+			w.finishProcessing(item.dedupeKey, !retry)
+			if retry {
+				w.retryLater(item)
+			} else {
+				w.finishEvent(item, err)
+			}
+			completed <- item.conversationKey
+		}(item)
+	}
+}
+
+// forgetQueuedLocked drops the admission bookkeeping for an item that left the
+// pending list. It mirrors the old beginProcessing/discardQueued pair.
+func (w *Worker) forgetQueuedLocked(item queuedEvent) {
+	delete(w.queued, item.dedupeKey)
+	if w.notifications[item.conversationKey] == item.dedupeKey {
+		delete(w.notifications, item.conversationKey)
+	}
+}
+
+// interruptPending finishes every waiting item with errWorkerStopped. The
+// channel copies are only drained, never finished twice.
+func (w *Worker) interruptPending() {
+	w.mu.Lock()
+	pending := w.pending
+	w.pending = nil
+	for _, item := range pending {
+		delete(w.queued, item.dedupeKey)
+	}
+	w.mu.Unlock()
+	for _, item := range pending {
+		item.diagnostic.Finish("interrupted")
+		w.finishEvent(item, errWorkerStopped)
+	}
+	for {
+		select {
+		case <-w.queue:
+		default:
+			return
+		}
+	}
+}
+
+// finishIfWithdrawn closes a wake-channel copy whose item was withdrawn before
+// the dispatcher reached it. Copies of live items are dropped here only; their
+// done callback belongs to the dispatch path.
+func (w *Worker) finishIfWithdrawn(item queuedEvent) {
+	w.mu.Lock()
+	if _, running := w.processing[item.dedupeKey]; running {
+		w.mu.Unlock()
+		return
+	}
+	waiting := false
+	for _, queued := range w.pending {
+		if queued.dedupeKey == item.dedupeKey {
+			waiting = true
+			break
+		}
+	}
+	if waiting {
+		w.mu.Unlock()
+		return
+	}
+	withdrawn := w.seen.Has(item.dedupeKey)
+	w.mu.Unlock()
+	if !withdrawn {
+		return
+	}
+	item.diagnostic.Finish("canceled")
+	w.finishEvent(item, nil)
 }
 
 func (w *Worker) handle(ctx context.Context, item queuedEvent) error {
@@ -369,10 +468,12 @@ func (w *Worker) acceptAndEnqueueWith(event channel.Event, done func(error)) (qu
 		dedupeKey:       key,
 		conversationKey: conversationKey,
 		generation:      generation,
+		enqueuedAt:      time.Now().UTC(),
 		done:            done,
 	}
 	select {
 	case w.queue <- item:
+		w.pending = append(w.pending, item)
 		w.generation[conversationKey] = generation
 		if execution.Classify(event) == "reset" {
 			delete(w.notifications, conversationKey)
@@ -448,12 +549,34 @@ func (w *Worker) finishProcessing(key string, remember bool) {
 }
 
 // finishEvent reports the terminal outcome once, so the source can decide to
-// acknowledge or requeue the upstream message.
+// acknowledge or requeue the upstream message. Withdraw can close out an item
+// that the dispatcher never saw, and the wake-channel copy can close out one
+// that it did, so the callback has to be idempotent per message.
 func (w *Worker) finishEvent(item queuedEvent, err error) {
 	if item.done == nil {
 		return
 	}
+	if !w.markFinished(item.dedupeKey) {
+		return
+	}
 	item.done(err)
+}
+
+func (w *Worker) markFinished(key string) bool {
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return true
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.finished == nil {
+		return true
+	}
+	if w.finished.Has(key) {
+		return false
+	}
+	w.finished.Add(key)
+	return true
 }
 
 // retryLater re-queues a turn that the runtime rejected before doing any work.
@@ -490,6 +613,9 @@ func (w *Worker) retryLater(item queuedEvent) {
 		w.mu.Unlock()
 		select {
 		case w.queue <- item:
+			w.mu.Lock()
+			w.pending = append(w.pending, item)
+			w.mu.Unlock()
 		default:
 			w.mu.Lock()
 			delete(w.queued, item.dedupeKey)
@@ -530,6 +656,7 @@ func (w *Worker) setActive(item queuedEvent, turn activeEvent) bool {
 		w.active[item.conversationKey] = make(map[string]activeEvent)
 	}
 	turn.event = item.event
+	turn.enqueuedAt = item.enqueuedAt
 	w.active[item.conversationKey][item.dedupeKey] = turn
 	if w.notifications[item.conversationKey] != "" {
 		w.signalUnreadLocked(item.conversationKey)
@@ -617,6 +744,133 @@ next:
 func relatedUnreadTopic(main, topic channel.Event) bool {
 	return main.NotificationOnly && topic.NotificationOnly && main.RoomID == topic.RoomID &&
 		main.ThreadRootID == "" && topic.ThreadRootID != "" && topic.ThreadRootID == main.MessageID
+}
+
+// Snapshot reports the turn in progress and the ordered list of messages that
+// are still waiting. It reads the same pending list the dispatcher drains, so a
+// withdrawn or promoted message is reflected immediately.
+func (w *Worker) Snapshot() apitypes.ParticipantQueueSnapshot {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	snapshot := apitypes.ParticipantQueueSnapshot{
+		BindingID:     string(w.binding.StableID()),
+		ParticipantID: w.binding.ParticipantID,
+		AgentID:       w.binding.AgentID,
+		Running:       make([]apitypes.ParticipantQueueItem, 0, len(w.active)),
+		Items:         make([]apitypes.ParticipantQueueItem, 0, len(w.pending)),
+	}
+	for _, turns := range w.active {
+		for _, turn := range turns {
+			snapshot.Running = append(snapshot.Running, queueItem(turn.event, apitypes.ParticipantQueueStateDispatching, 0, turn.enqueuedAt))
+		}
+	}
+	sort.Slice(snapshot.Running, func(i, j int) bool {
+		if snapshot.Running[i].RoomID != snapshot.Running[j].RoomID {
+			return snapshot.Running[i].RoomID < snapshot.Running[j].RoomID
+		}
+		return snapshot.Running[i].MessageID < snapshot.Running[j].MessageID
+	})
+	for index, item := range w.pending {
+		snapshot.Items = append(snapshot.Items, queueItem(item.event, apitypes.ParticipantQueueStateQueued, index+1, item.enqueuedAt))
+	}
+	return snapshot
+}
+
+// Withdraw removes a message that has not started yet. Its dedupe key is
+// tombstoned so it cannot be accepted again, and the done callback is settled
+// here as well: by the time a busy queue is withdrawn, the wake-channel copy has
+// usually already been consumed and dropped, so nothing else would ever close it.
+func (w *Worker) Withdraw(messageID string) error {
+	key := strings.TrimSpace(messageID)
+	if key == "" {
+		return ErrNotQueued
+	}
+	var withdrawn queuedEvent
+	found := false
+	w.mu.Lock()
+	for index, item := range w.pending {
+		if item.dedupeKey != key {
+			continue
+		}
+		w.pending = append(w.pending[:index], w.pending[index+1:]...)
+		w.forgetQueuedLocked(item)
+		w.seen.Add(key)
+		withdrawn, found = item, true
+		break
+	}
+	_, running := w.processing[key]
+	w.mu.Unlock()
+	if !found {
+		if running {
+			return ErrAlreadyDispatched
+		}
+		return ErrNotQueued
+	}
+	withdrawn.diagnostic.Finish("canceled")
+	w.finishEvent(withdrawn, nil)
+	return nil
+}
+
+// Promote moves a waiting message to the front of the queue. It cannot reorder a
+// turn that already started; stopping that turn is what the caller must do first.
+func (w *Worker) Promote(messageID string) error {
+	key := strings.TrimSpace(messageID)
+	if key == "" {
+		return ErrNotQueued
+	}
+	w.mu.Lock()
+	index := -1
+	for position, item := range w.pending {
+		if item.dedupeKey == key {
+			index = position
+			break
+		}
+	}
+	if index < 0 {
+		_, running := w.processing[key]
+		w.mu.Unlock()
+		if running {
+			return ErrAlreadyDispatched
+		}
+		return ErrNotQueued
+	}
+	if index > 0 {
+		item := w.pending[index]
+		w.pending = append(w.pending[:index], w.pending[index+1:]...)
+		w.pending = append([]queuedEvent{item}, w.pending...)
+	}
+	w.mu.Unlock()
+	w.signalWake()
+	return nil
+}
+
+func (w *Worker) signalWake() {
+	select {
+	case w.wake <- struct{}{}:
+	default:
+	}
+}
+
+func queueItem(event channel.Event, state string, position int, queuedAt time.Time) apitypes.ParticipantQueueItem {
+	return apitypes.ParticipantQueueItem{
+		MessageID:    event.MessageID,
+		RoomID:       event.RoomID,
+		ThreadRootID: event.ThreadRootID,
+		Text:         queuePreview(event.Text),
+		State:        state,
+		Position:     position,
+		QueuedAt:     queuedAt,
+	}
+}
+
+// queuePreview keeps one line for the panel; the room history owns the full text.
+func queuePreview(text string) string {
+	const limit = 200
+	text = strings.TrimSpace(text)
+	if len([]rune(text)) <= limit {
+		return text
+	}
+	return string([]rune(text)[:limit])
 }
 
 func eventDedupKey(event channel.Event) string {

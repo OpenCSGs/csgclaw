@@ -126,6 +126,9 @@ type csgclawAdapterSource interface {
 	Start(context.Context) error
 	Reconcile(context.Context) error
 	Close()
+	ParticipantQueue(participantID string) (apitypes.ParticipantQueueSnapshot, bool)
+	DeleteParticipantMessage(participantID, messageID string) (im.Message, error)
+	PromoteParticipantMessage(participantID, messageID string) error
 }
 
 const cliproxyAutoLoginEnv = "CSGCLAW_CLIPROXY_AUTO_LOGIN"
@@ -864,6 +867,7 @@ func startServerWithConfigPath(ctx context.Context, run *command.Context, cfg co
 		WorkBus:            workBus,
 		WorkControlBus:     workControlBus,
 		ParticipantBridge:  participantBridge,
+		ParticipantQueue:   imAdapterSource,
 		Feishu:             feishuSvc,
 		LLM:                llmSvc,
 		Team:               teamSvc,
@@ -1529,6 +1533,9 @@ func newCSGClawAdapterSource(
 			})
 			return err
 		})
+		// Withdrawing and deleting a waiting message both take it out of the
+		// transcript, so the source needs the IM store to do the second half.
+		source.SetMessageDeleter(imSvc)
 	}
 	if imPath, err := config.DefaultIMStatePath(); err == nil {
 		source.SetDeliveryJournal(filepath.Join(filepath.Dir(imPath), "delivery-journal.json"))

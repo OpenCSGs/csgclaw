@@ -3,6 +3,7 @@ package ingress
 import (
 	"context"
 	"csgclaw/internal/agentengine"
+	"csgclaw/internal/apitypes"
 	"csgclaw/internal/channel"
 	"csgclaw/internal/channel/csgclaw/execution"
 	"csgclaw/internal/channel/csgclaw/state"
@@ -12,8 +13,159 @@ import (
 )
 
 func testBufferedWorker() *Worker {
-	return &Worker{adapter: &execution.Adapter{}, binding: channel.Binding{ID: "b", AgentID: "a", ParticipantID: "pt-a"}, queue: make(chan queuedEvent, defaultQueueSize), queued: map[string]struct{}{}, notifications: map[agentengine.ConversationKey]string{}, latest: map[string]string{}, seen: state.NewSeenWindow(defaultSeenWindow), processing: map[string]struct{}{}, generation: map[agentengine.ConversationKey]uint64{}}
+	return &Worker{adapter: &execution.Adapter{}, binding: channel.Binding{ID: "b", AgentID: "a", ParticipantID: "pt-a"}, queue: make(chan queuedEvent, defaultQueueSize), wake: make(chan struct{}, 1), queued: map[string]struct{}{}, notifications: map[agentengine.ConversationKey]string{}, latest: map[string]string{}, seen: state.NewSeenWindow(defaultSeenWindow), finished: state.NewSeenWindow(defaultSeenWindow), processing: map[string]struct{}{}, generation: map[agentengine.ConversationKey]uint64{}}
 }
+func TestQueuedSnapshotKeepsOrderAndSupportsWithdrawAndPromote(t *testing.T) {
+	w := testBufferedWorker()
+	for _, id := range []string{"m1", "m2", "m3"} {
+		if _, accepted, err := w.acceptAndEnqueue(channel.Event{RoomID: "r", MessageID: id, Text: id}); err != nil || !accepted {
+			t.Fatalf("%s: accepted=%t err=%v", id, accepted, err)
+		}
+	}
+	snapshot := w.Snapshot()
+	if len(snapshot.Items) != 3 {
+		t.Fatalf("items = %d", len(snapshot.Items))
+	}
+	for index, item := range snapshot.Items {
+		want := []string{"m1", "m2", "m3"}[index]
+		if item.MessageID != want || item.Position != index+1 || item.State != apitypes.ParticipantQueueStateQueued {
+			t.Fatalf("item[%d] = %+v", index, item)
+		}
+		if item.Text != want || item.QueuedAt.IsZero() {
+			t.Fatalf("item[%d] preview = %+v", index, item)
+		}
+	}
+
+	if err := w.Withdraw("m2"); err != nil {
+		t.Fatal(err)
+	}
+	snapshot = w.Snapshot()
+	if len(snapshot.Items) != 2 || snapshot.Items[0].MessageID != "m1" || snapshot.Items[1].MessageID != "m3" || snapshot.Items[1].Position != 2 {
+		t.Fatalf("after withdraw = %+v", snapshot.Items)
+	}
+	if err := w.Withdraw("m2"); err != ErrNotQueued {
+		t.Fatalf("second withdraw = %v", err)
+	}
+
+	if err := w.Promote("m3"); err != nil {
+		t.Fatal(err)
+	}
+	if snapshot = w.Snapshot(); snapshot.Items[0].MessageID != "m3" || snapshot.Items[1].MessageID != "m1" {
+		t.Fatalf("after promote = %+v", snapshot.Items)
+	}
+	if err := w.Promote("missing"); err != ErrNotQueued {
+		t.Fatalf("promote missing = %v", err)
+	}
+}
+
+// A withdrawn message must not start a turn, and its callback settles once even
+// though a copy of it is still travelling through the wake channel.
+func TestWithdrawnCopyIsClosedOutInsteadOfRun(t *testing.T) {
+	w := testBufferedWorker()
+	done := make(chan error, 4)
+	if _, accepted, err := w.acceptAndEnqueueWith(channel.Event{RoomID: "r", MessageID: "m1", Text: "hi"}, func(err error) { done <- err }); err != nil || !accepted {
+		t.Fatalf("accepted=%t err=%v", accepted, err)
+	}
+	item := <-w.queue
+	if err := w.Withdraw("m1"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("withdraw reported %v, want nil so the source acknowledges it", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("withdraw never settled the callback")
+	}
+	w.finishIfWithdrawn(item)
+	select {
+	case <-done:
+		t.Fatal("the wake copy settled the callback a second time")
+	case <-time.After(50 * time.Millisecond):
+	}
+	if _, accepted, _ := w.acceptAndEnqueue(channel.Event{RoomID: "r", MessageID: "m1", Text: "hi"}); accepted {
+		t.Fatal("a withdrawn message was accepted again")
+	}
+}
+
+// The busy-queue case: the wake copy was already consumed and dropped long
+// before the user withdraws, so only Withdraw itself can settle the callback.
+// Before that fix the message stayed "waiting" in the bridge forever.
+func TestWithdrawAfterWakeCopyConsumedStillFinishesExactlyOnce(t *testing.T) {
+	w := testBufferedWorker()
+	done := make(chan error, 4)
+	if _, accepted, err := w.acceptAndEnqueueWith(channel.Event{RoomID: "r", MessageID: "m1", Text: "hi"}, func(err error) { done <- err }); err != nil || !accepted {
+		t.Fatalf("accepted=%t err=%v", accepted, err)
+	}
+	item := <-w.queue
+	// The copy is dropped because the item is still waiting; that is the normal
+	// path under load, and it must not settle the callback.
+	w.finishIfWithdrawn(item)
+	select {
+	case <-done:
+		t.Fatal("dropping the wake copy settled the callback")
+	default:
+	}
+
+	if err := w.Withdraw("m1"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("withdraw closed the message with %v, want nil so the source acknowledges it", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("withdraw never settled the callback: the message would stay waiting forever")
+	}
+
+	// A late copy of the same message must not fire the callback a second time.
+	w.finishIfWithdrawn(item)
+	select {
+	case <-done:
+		t.Fatal("callback ran twice for one message")
+	case <-time.After(50 * time.Millisecond):
+	}
+	if snapshot := w.Snapshot(); len(snapshot.Items) != 0 {
+		t.Fatalf("withdrawn message still queued: %+v", snapshot.Items)
+	}
+	if err := w.Withdraw("m1"); err != ErrNotQueued {
+		t.Fatalf("second withdraw = %v", err)
+	}
+}
+
+// Shutdown settles every waiting item exactly once, including one whose wake
+// copy is still in the channel: the copy is drained, not finished again.
+func TestInterruptPendingSettlesEachWaitingItemOnce(t *testing.T) {
+	w := testBufferedWorker()
+	done := make(chan error, 4)
+	for _, id := range []string{"q1", "q2"} {
+		if _, accepted, err := w.acceptAndEnqueueWith(channel.Event{RoomID: "r", MessageID: id, Text: id}, func(err error) { done <- err }); err != nil || !accepted {
+			t.Fatalf("%s accepted=%t err=%v", id, accepted, err)
+		}
+	}
+	w.interruptPending()
+	for index := 0; index < 2; index++ {
+		select {
+		case err := <-done:
+			if err != errWorkerStopped {
+				t.Fatalf("interrupt reported %v", err)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("interrupt did not settle every waiting item")
+		}
+	}
+	select {
+	case <-done:
+		t.Fatal("an interrupted item was settled twice")
+	case <-time.After(50 * time.Millisecond):
+	}
+	if snapshot := w.Snapshot(); len(snapshot.Items) != 0 {
+		t.Fatalf("queue not empty after interrupt: %+v", snapshot.Items)
+	}
+}
+
 func TestNotificationsCoalescePerScopeKeepingEarliestSource(t *testing.T) {
 	w := testBufferedWorker()
 	w.active = make(map[agentengine.ConversationKey]map[string]activeEvent)

@@ -7,6 +7,8 @@ import { usesCollaborationTranscript } from "@/models/collaborationTranscript";
 import { localIdentitiesMatch } from "@/models/conversations";
 import { OutputTokenRate } from "@/components/business/ConversationPane/OutputTokenRate";
 import { PendingTurnReplies } from "./PendingTurnReplies";
+import { ParticipantQueuePanel } from "./ParticipantQueuePanel";
+import { composerDraftKey, getComposerDraft, saveComposerDraft } from "@/shared/storage/composerDrafts";
 import { TaskConversationControls } from "../TaskConversationControls/TaskConversationControls";
 import { WorkingTurnControls } from "@/components/business/ConversationPane/WorkingTurnControls";
 import { workingParticipantForProgress, workingParticipantForTurnMessage } from "@/models/turnWorkingParticipant";
@@ -28,6 +30,7 @@ import {
   getConversationDescription,
   isDirectConversation,
   isOnDemandConversation,
+  participantIDForLocalIdentity,
   RoomTypes,
   userDisplayName,
 } from "@/models/conversations";
@@ -354,6 +357,52 @@ function ConversationPaneContent({
       ? roomTurns[0]
       : undefined;
 
+  // Which participant's ingress queue the "to send" panel should read. A running
+  // turn knows its own participant; when the queue outlives the turn, a direct
+  // conversation falls back to the peer, whose participant id shares the suffix.
+  const queueParticipantID = useMemo(() => {
+    if (collaboration || conversation.cloud_agent) {
+      return "";
+    }
+    const running =
+      messageControls.pendingReplies.find((participant) => participant.participantID)?.participantID ??
+      roomTurns.find((participant) => participant.participantID)?.participantID ??
+      "";
+    if (running) {
+      return running;
+    }
+    if (!isDirectConversation(conversation)) {
+      return "";
+    }
+    const peer = conversation.members.find((member) => member !== currentUserID) ?? "";
+    return peer && localIdentitiesMatch(peer, currentUserID) ? "" : participantIDForLocalIdentity(peer);
+  }, [collaboration, conversation, currentUserID, messageControls.pendingReplies, roomTurns]);
+
+  // 撤回 puts the text back where the user wrote it: the room draft that the
+  // composer reads through usePersistedComposerDraft. Writing the storage entry
+  // notifies its subscribers, so the text really shows up in the input box.
+  const restoreWithdrawnText = useCallback(
+    (text: string) => {
+      const key = composerDraftKey(currentUserID, conversation.id);
+      if (!key || !text.trim()) {
+        return;
+      }
+      const existing = getComposerDraft(key);
+      const segments = Array.isArray(existing.content.segments) ? existing.content.segments : [];
+      const hasText = segments.some(
+        (segment) => segment && typeof segment === "object" && "text" in segment && String(segment.text).trim(),
+      );
+      // Keep the restored text from gluing onto whatever the user already typed.
+      const lastText = hasText ? String((segments[segments.length - 1] as { text?: unknown })?.text ?? "") : "";
+      const separator = hasText && !/\s$/.test(lastText) ? "\n" : "";
+      const nextSegments = hasText
+        ? [...segments, { type: "text", text: separator + text }]
+        : [{ type: "text", text }];
+      saveComposerDraft(key, { segments: nextSegments }, existing.attachments);
+    },
+    [conversation.id, currentUserID],
+  );
+
   const renderTurnControls = useCallback(
     (message: IMMessage) => {
       const participant = messageControls.byMessage.get(message.id || "");
@@ -572,16 +621,28 @@ function ConversationPaneContent({
 
       <Conversation.MessageList
         footerSlot={
-          !collaboration && (pendingCloudReply || messageControls.pendingReplies.length) ? (
-            <PendingTurnReplies
-              participants={pendingCloudReply ? [pendingCloudReply] : messageControls.pendingReplies}
-              stoppableInComposer={stoppableParticipant}
-              agents={agents}
-              usersById={usersById}
-              t={t}
-              onAction={conversation.cloud_agent ? undefined : handleOpenActivityPanel}
-              onStop={onStopWorkingTurn}
-            />
+          !collaboration ? (
+            <>
+              {pendingCloudReply || messageControls.pendingReplies.length ? (
+                <PendingTurnReplies
+                  participants={pendingCloudReply ? [pendingCloudReply] : messageControls.pendingReplies}
+                  stoppableInComposer={stoppableParticipant}
+                  agents={agents}
+                  usersById={usersById}
+                  t={t}
+                  onAction={conversation.cloud_agent ? undefined : handleOpenActivityPanel}
+                  onStop={onStopWorkingTurn}
+                />
+              ) : null}
+              {queueParticipantID ? (
+                <ParticipantQueuePanel
+                  participantID={queueParticipantID}
+                  refreshKey={`${visibleMessages.length}:${messageControls.pendingReplies.length}`}
+                  onRestoreDraft={restoreWithdrawnText}
+                  t={t}
+                />
+              ) : null}
+            </>
           ) : undefined
         }
         renderTurnControls={renderTurnControls}

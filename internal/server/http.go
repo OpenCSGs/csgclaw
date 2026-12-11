@@ -46,6 +46,9 @@ type Options struct {
 	WorkBus            *worklease.Bus
 	WorkControlBus     *worklease.ControlBus
 	ParticipantBridge  *im.ParticipantBridge
+	// ParticipantQueue is the ingress queue read by the pending panel. It is the
+	// same list the built-in IM dispatcher drains.
+	ParticipantQueue api.ParticipantQueueService
 	Feishu             *feishu.Service
 	LLM                *llm.Service
 	Team               *team.Service
@@ -79,6 +82,7 @@ func newHandler(opts Options) *api.Handler {
 	handler := api.NewHandlerWithAuth(opts.AgentServices, opts.AgentEngine, opts.IM, opts.IMBus, opts.ParticipantBridge, opts.Feishu, opts.LLM, opts.AccessToken, opts.NoAuth)
 	handler.SetParticipantService(opts.Participant)
 	handler.SetParticipantWorkService(opts.WorkReporter, opts.WorkBus, opts.WorkControlBus)
+	handler.SetParticipantQueue(opts.ParticipantQueue)
 	handler.SetHubService(opts.Hub)
 	handler.SetMCPService(opts.MCP)
 	handler.SetTeamService(opts.Team)

@@ -1895,6 +1895,195 @@ func (s *Service) ClearRoomMessages(roomID string) (Room, error) {
 	return presented, nil
 }
 
+// MessageReferencedError names the first thing that still points at a message.
+// Deletion never cascades into threads, metadata or attachments, so the caller
+// has to know which reference stopped it.
+type MessageReferencedError struct {
+	Reason string
+}
+
+func (e *MessageReferencedError) Error() string {
+	return "message is still referenced: " + e.Reason
+}
+
+// ErrMessageNotFound reports a message that is not in the room any more.
+var ErrMessageNotFound = errors.New("message not found")
+
+// CheckMessageDeletable answers the reference and ownership questions without
+// mutating anything, so a caller can fail fast before it takes the message out
+// of a delivery queue.
+func (s *Service) CheckMessageDeletable(roomID, messageID, actorID string) error {
+	roomID = strings.TrimSpace(roomID)
+	if roomID == "" {
+		return ErrRoomIDRequired
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	room, ok := s.rooms[roomID]
+	if !ok {
+		return ErrRoomNotFound
+	}
+	_, _, err := deletableMessageLocked(*room, messageID, actorID)
+	return err
+}
+
+// DeleteMessage removes one message from the room transcript. Room sequences
+// are left alone on purpose: they feed unread cursors, and renumbering them
+// would move other messages under the user.
+func (s *Service) DeleteMessage(roomID, messageID, actorID string) (Room, Message, error) {
+	roomID = strings.TrimSpace(roomID)
+	if roomID == "" {
+		return Room{}, Message{}, ErrRoomIDRequired
+	}
+
+	s.mu.Lock()
+	room, ok := s.rooms[roomID]
+	if !ok {
+		s.mu.Unlock()
+		return Room{}, Message{}, ErrRoomNotFound
+	}
+	index, target, err := deletableMessageLocked(*room, messageID, actorID)
+	if err != nil {
+		s.mu.Unlock()
+		return Room{}, Message{}, err
+	}
+
+	room.Messages = append(room.Messages[:index], room.Messages[index+1:]...)
+	// Replies can point at the removed message: thread counts and latest reply
+	// are derived state and have to be recomputed, not patched by hand.
+	s.rebuildThreadStatesLocked(room)
+	if err := s.saveRoomLocked(*room); err != nil {
+		s.mu.Unlock()
+		return Room{}, Message{}, err
+	}
+	presented := s.presentRoomLocked(*room, "")
+	bus := s.bus
+	s.mu.Unlock()
+
+	// The whole room goes out, so every client replaces its transcript instead
+	// of applying a deletion diff nobody else understands.
+	publishRoomEvent(bus, EventTypeRoomMessagesCleared, presented)
+	return presented, target, nil
+}
+
+// deletableMessageLocked finds the message and applies the deletion gates:
+// nobody deletes their own message, and nothing that is still referenced goes.
+func deletableMessageLocked(room Room, messageID, actorID string) (int, Message, error) {
+	messageID = strings.TrimSpace(messageID)
+	if messageID == "" {
+		return -1, Message{}, fmt.Errorf("message_id is required")
+	}
+	index := -1
+	for i := range room.Messages {
+		if strings.TrimSpace(room.Messages[i].ID) == messageID {
+			index = i
+			break
+		}
+	}
+	if index < 0 {
+		return -1, Message{}, ErrMessageNotFound
+	}
+	target := room.Messages[index]
+	if actor := userIDForParticipantID(actorID); actor != "" && canonicalIMUserID(target.SenderID) == actor {
+		return -1, Message{}, fmt.Errorf("refusing to delete a message the actor sent")
+	}
+	if inThread(room, target) {
+		return -1, Message{}, &MessageReferencedError{Reason: "it is a reply inside a thread"}
+	}
+	if reason := messageReferenceReasonLocked(room, target); reason != "" {
+		return -1, Message{}, &MessageReferencedError{Reason: reason}
+	}
+	return index, target, nil
+}
+
+// inThread reports whether the message is a thread reply. Replies are kept in
+// their thread as well, so deleting one from the transcript alone would leave a
+// copy behind; this path refuses instead of editing thread structure.
+func inThread(room Room, target Message) bool {
+	targetID := strings.TrimSpace(target.ID)
+	if threadRootID(target) != "" {
+		return true
+	}
+	for _, thread := range room.Threads {
+		for _, reply := range thread.Context {
+			if strings.TrimSpace(reply.ID) == targetID {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// messageReferenceReasonLocked names the first reference that blocks deletion.
+// A substring scan of the metadata JSON is deliberately paranoid: refusing a
+// deletion costs one retry, deleting a message something else quotes does not
+// come back.
+func messageReferenceReasonLocked(room Room, target Message) string {
+	targetID := strings.TrimSpace(target.ID)
+	owned := make(map[string]struct{}, len(target.Attachments))
+	for _, attachment := range target.Attachments {
+		if id := strings.TrimSpace(attachment.ID); id != "" {
+			owned[id] = struct{}{}
+		}
+	}
+	// Replies live inside Threads, not in Messages, so a root with a thread is
+	// only visible here.
+	for _, thread := range room.Threads {
+		if strings.TrimSpace(thread.RootMessageID) != targetID {
+			continue
+		}
+		if len(thread.Context) > 0 {
+			return "it is a thread root with replies"
+		}
+	}
+	candidates := make([]Message, 0, len(room.Messages)+4)
+	candidates = append(candidates, room.Messages...)
+	for _, thread := range room.Threads {
+		candidates = append(candidates, thread.Context...)
+	}
+	for _, message := range candidates {
+		if strings.TrimSpace(message.ID) == targetID {
+			continue
+		}
+		if threadRootID(message) == targetID {
+			return "it is a thread root with replies"
+		}
+		if message.RelatesTo != nil && strings.TrimSpace(message.RelatesTo.EventID) == targetID {
+			return "another message relates to it"
+		}
+		if referencesMessageID(message.Metadata, target.ID) {
+			return "another message refers to it"
+		}
+		for _, attachment := range message.Attachments {
+			if _, ok := owned[strings.TrimSpace(attachment.ID)]; ok {
+				return "one of its attachments is reused by another message"
+			}
+		}
+	}
+	return ""
+}
+
+var messageReferenceMetadataKeys = []string{
+	"mention_id", "message_id", "reply_to", "source_message_id", "event_id",
+}
+
+func referencesMessageID(metadata map[string]any, messageID string) bool {
+	messageID = strings.TrimSpace(messageID)
+	if len(metadata) == 0 || messageID == "" {
+		return false
+	}
+	for _, key := range messageReferenceMetadataKeys {
+		if value, ok := metadata[key].(string); ok && strings.TrimSpace(value) == messageID {
+			return true
+		}
+	}
+	encoded, err := json.Marshal(metadata)
+	if err != nil {
+		return false
+	}
+	return strings.Contains(string(encoded), messageID)
+}
+
 func (s *Service) DeleteUser(userID string) error {
 	userID = strings.TrimSpace(userID)
 	if userID == "" {

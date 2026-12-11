@@ -16,6 +16,7 @@ import (
 	"csgclaw/internal/channel"
 	"csgclaw/internal/channel/csgclaw/binding"
 	"csgclaw/internal/channel/csgclaw/execution"
+	"csgclaw/internal/channel/csgclaw/ingress"
 	"csgclaw/internal/diagnostics"
 	"csgclaw/internal/im"
 	"csgclaw/internal/participant"
@@ -41,6 +42,9 @@ type workerManager interface {
 	Stop(channel.BindingID)
 	Submit(channel.Binding, channel.Event) error
 	SubmitTracked(channel.Binding, channel.Event, func(error)) error
+	Snapshot(channel.BindingID) (apitypes.ParticipantQueueSnapshot, bool)
+	Withdraw(channel.BindingID, string) error
+	Promote(channel.BindingID, string) error
 	Close()
 }
 
@@ -56,6 +60,7 @@ type Source struct {
 	retryInitial   time.Duration
 	retryMax       time.Duration
 	poster         func(roomID, senderID, content string) error
+	messages       messageDeleter
 	journal        *deliveryJournal
 
 	reconcileMu   sync.Mutex
@@ -351,6 +356,122 @@ func (s *Source) stop(bindingID channel.BindingID) {
 		sub.cancel()
 	}
 	s.workers.Stop(bindingID)
+}
+
+// ParticipantQueue reports the messages a participant still has to run. A
+// participant without a live subscription has no worker, which reads as an empty
+// queue instead of an error: nothing can be waiting for it.
+func (s *Source) ParticipantQueue(participantID string) (apitypes.ParticipantQueueSnapshot, bool) {
+	bindingID, ok := s.bindingForParticipant(participantID)
+	if !ok {
+		return apitypes.ParticipantQueueSnapshot{
+			ParticipantID: strings.TrimSpace(participantID),
+			Running:       []apitypes.ParticipantQueueItem{},
+			Items:         []apitypes.ParticipantQueueItem{},
+		}, false
+	}
+	return s.workers.Snapshot(bindingID)
+}
+
+// WithdrawParticipantMessage removes a message that has not started yet.
+func (s *Source) WithdrawParticipantMessage(participantID, messageID string) error {
+	bindingID, ok := s.bindingForParticipant(participantID)
+	if !ok {
+		return ingress.ErrNotQueued
+	}
+	return s.workers.Withdraw(bindingID, messageID)
+}
+
+// messageDeleter is the transcript half of removing a waiting message. It lives
+// behind a setter so the source keeps working when no IM service is wired.
+type messageDeleter interface {
+	CheckMessageDeletable(roomID, messageID, actorID string) error
+	DeleteMessage(roomID, messageID, actorID string) (im.Room, im.Message, error)
+}
+
+// SetMessageDeleter wires the transcript store used by DeleteParticipantMessage.
+func (s *Source) SetMessageDeleter(deleter messageDeleter) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.messages = deleter
+}
+
+func (s *Source) messageDeleter() messageDeleter {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.messages
+}
+
+// DeleteParticipantMessage takes a waiting message out of the queue and out of
+// the transcript. Order matters: references are checked first so a message other
+// things point at never leaves the queue, Withdraw is the only trustworthy
+// "it has not started" gate, and the transcript delete runs last. If that last
+// step fails the message is already out of the queue and stays in the room,
+// which is the old withdraw behaviour, so the failure is reported, not undone.
+func (s *Source) DeleteParticipantMessage(participantID, messageID string) (im.Message, error) {
+	bindingID, ok := s.bindingForParticipant(participantID)
+	if !ok {
+		return im.Message{}, ingress.ErrNotQueued
+	}
+	deleter := s.messageDeleter()
+	if deleter == nil {
+		return im.Message{}, errors.New("message deletion is not configured")
+	}
+	snapshot, ok := s.workers.Snapshot(bindingID)
+	if !ok {
+		return im.Message{}, ingress.ErrNotQueued
+	}
+	roomID := ""
+	for _, item := range snapshot.Items {
+		if strings.TrimSpace(item.MessageID) == strings.TrimSpace(messageID) {
+			roomID = strings.TrimSpace(item.RoomID)
+			break
+		}
+	}
+	if roomID == "" {
+		return im.Message{}, ingress.ErrNotQueued
+	}
+	if err := deleter.CheckMessageDeletable(roomID, messageID, participantID); err != nil {
+		return im.Message{}, err
+	}
+	if err := s.workers.Withdraw(bindingID, messageID); err != nil {
+		return im.Message{}, err
+	}
+	_, message, err := deleter.DeleteMessage(roomID, messageID, participantID)
+	if err != nil {
+		return im.Message{}, err
+	}
+	return message, nil
+}
+
+// PromoteParticipantMessage moves a waiting message to the front of its queue.
+func (s *Source) PromoteParticipantMessage(participantID, messageID string) error {
+	bindingID, ok := s.bindingForParticipant(participantID)
+	if !ok {
+		return ingress.ErrNotQueued
+	}
+	return s.workers.Promote(bindingID, messageID)
+}
+
+func (s *Source) bindingForParticipant(participantID string) (channel.BindingID, bool) {
+	participantID = strings.TrimSpace(participantID)
+	if s == nil || participantID == "" {
+		return "", false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for bindingID, subscription := range s.subscriptions {
+		if subscription != nil && strings.TrimSpace(subscription.binding.ParticipantID) == participantID {
+			return bindingID, true
+		}
+	}
+	return "", false
 }
 
 func (s *Source) forward(ctx context.Context, bindingID channel.BindingID, participantID string, events <-chan im.ParticipantEvent) {

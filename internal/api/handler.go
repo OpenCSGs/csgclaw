@@ -79,6 +79,7 @@ type Handler struct {
 	workBus                    *worklease.Bus
 	workControlBus             *worklease.ControlBus
 	participantWork            worklease.ParticipantWorkReporter
+	participantQueue           ParticipantQueueService
 	autonomousStopsMu          sync.Mutex
 	autonomousStops            map[string]*pendingAutonomousStop
 	imProvisioner              *im.Provisioner

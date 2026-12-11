@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"csgclaw/internal/agentengine"
+	"csgclaw/internal/apitypes"
 	"csgclaw/internal/channel"
 	"csgclaw/internal/channel/csgclaw/execution"
 	"csgclaw/internal/channel/csgclaw/ingress"
@@ -132,6 +133,53 @@ func (m *Manager) IsCurrent(bindingID channel.BindingID, key agentengine.Convers
 	worker := m.workers[bindingID]
 	m.mu.Unlock()
 	return worker != nil && worker.IsCurrent(key, sourceMessageID)
+}
+
+// Snapshot reads one worker's queue without changing its lifecycle.
+func (m *Manager) Snapshot(bindingID channel.BindingID) (apitypes.ParticipantQueueSnapshot, bool) {
+	if m == nil {
+		return apitypes.ParticipantQueueSnapshot{}, false
+	}
+	bindingID = channel.BindingID(strings.TrimSpace(string(bindingID)))
+	m.mu.Lock()
+	worker := m.workers[bindingID]
+	m.mu.Unlock()
+	if worker == nil {
+		return apitypes.ParticipantQueueSnapshot{}, false
+	}
+	return worker.Snapshot(), true
+}
+
+// Withdraw removes one waiting message from a binding worker's queue.
+func (m *Manager) Withdraw(bindingID channel.BindingID, messageID string) error {
+	worker, err := m.workerFor(bindingID)
+	if err != nil {
+		return err
+	}
+	return worker.Withdraw(messageID)
+}
+
+// Promote moves one waiting message to the front of a binding worker's queue.
+func (m *Manager) Promote(bindingID channel.BindingID, messageID string) error {
+	worker, err := m.workerFor(bindingID)
+	if err != nil {
+		return err
+	}
+	return worker.Promote(messageID)
+}
+
+func (m *Manager) workerFor(bindingID channel.BindingID) (*ingress.Worker, error) {
+	if m == nil {
+		return nil, fmt.Errorf("built-in IM worker manager is not configured")
+	}
+	bindingID = channel.BindingID(strings.TrimSpace(string(bindingID)))
+	m.mu.Lock()
+	worker := m.workers[bindingID]
+	m.mu.Unlock()
+	if worker == nil {
+		return nil, fmt.Errorf("binding worker %q is not running", bindingID)
+	}
+	return worker, nil
 }
 
 func closeWorker(worker *ingress.Worker) error {

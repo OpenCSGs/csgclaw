@@ -3,6 +3,7 @@ package worklease
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sort"
 	"strings"
 	"sync"
@@ -188,18 +189,26 @@ func (b *ControlBus) StopTurn(ctx context.Context, ref agentruntime.TurnRef) err
 	}
 	b.mu.Unlock()
 
-	delivered := false
+	delivered, total := 0, len(targets)
 	for _, subscriber := range targets {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case subscriber <- event:
-			delivered = true
+			delivered++
 		default:
 		}
 	}
-	if !delivered {
+	if delivered == 0 {
 		return agentruntime.ErrTurnControlUnavailable
+	}
+	// A stop is only queued onto the subscriber channels here. Returning success
+	// as soon as any subscriber accepted hid the case where the subscriber that
+	// owns the turn was full and dropped it, so a partial hand-off is an error:
+	// the caller records a stop that did not reach everyone instead of claiming
+	// the turn stopped.
+	if delivered < total {
+		return fmt.Errorf("%w: queued onto %d of %d subscribers", agentruntime.ErrTurnControlUnavailable, delivered, total)
 	}
 	return nil
 }
