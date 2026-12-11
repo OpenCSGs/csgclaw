@@ -493,13 +493,25 @@ describe("agent overview guidance and template loading", () => {
     expect(screen.getAllByRole("listitem")).toHaveLength(3);
   });
 
-  it("keeps existing templates visible during a background refresh", () => {
+  it("keeps existing templates in place during a background refresh", () => {
     vi.mocked(useWorkspaceHubTemplatesQuery).mockReturnValue(queryState({ data: [template], isFetching: true }));
     render(<Page />);
-    expect(screen.getByText("正在刷新模板…")).toBeInTheDocument();
+    // A background refresh must not insert a status row above the list: the
+    // rows stay exactly where they were and progress lives in the button only.
+    const list = document.getElementById("agent-overview-list")!;
+    expect(within(list).queryByRole("status")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Codex worker/ })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "选一个模板" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "正在加载智能体模板…" })).not.toBeInTheDocument();
+    expect(screen.getAllByRole("listitem")).toHaveLength(3);
+  });
+
+  it("shows refresh progress instead of the empty copy when the template list is empty", () => {
+    vi.mocked(useWorkspaceHubTemplatesQuery).mockReturnValue(queryState({ data: [], isFetching: true }));
+    render(<Page />);
+    const list = document.getElementById("agent-overview-list")!;
+    expect(within(list).getByText("正在刷新模板…")).toBeInTheDocument();
+    expect(screen.queryByText("还没有自己的模板")).not.toBeInTheDocument();
   });
 
   it("removes an unlisted remote template and closes its detail after a manual refresh", async () => {
@@ -565,7 +577,12 @@ describe("agent overview guidance and template loading", () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
       expect(fetch).toHaveBeenCalledTimes(2);
 
-      nowSpy.mockReturnValue(now + 31_000);
+      nowSpy.mockReturnValue(now + 299_000);
+      act(() => window.dispatchEvent(new Event("focus")));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(fetch).toHaveBeenCalledTimes(2);
+
+      nowSpy.mockReturnValue(now + 301_000);
       act(() => window.dispatchEvent(new Event("focus")));
       await waitFor(() => expect(fetch).toHaveBeenCalledTimes(4));
     } finally {
@@ -603,7 +620,7 @@ describe("agent overview guidance and template loading", () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
       expect(fetch).toHaveBeenCalledTimes(2);
 
-      nowSpy.mockReturnValue(now + 31_000);
+      nowSpy.mockReturnValue(now + 301_000);
       act(() => document.dispatchEvent(new Event("visibilitychange")));
       await waitFor(() => expect(fetch).toHaveBeenCalledTimes(4));
     } finally {
@@ -673,11 +690,11 @@ describe("agent overview guidance and template loading", () => {
       renderView(<Probe />, { wrapper });
       await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
 
-      nowSpy.mockReturnValue(now + 31_000);
+      nowSpy.mockReturnValue(now + 301_000);
       act(() => window.dispatchEvent(new Event("focus")));
       await waitFor(() => expect(fetch).toHaveBeenCalledTimes(4));
 
-      // The local source succeeded at +31s but the community read failed, so only
+      // The local source succeeded at +301s but the community read failed, so only
       // the community source is stale; the next focus retries just that source.
       act(() => window.dispatchEvent(new Event("focus")));
       await waitFor(() => expect(fetch).toHaveBeenCalledTimes(5));
