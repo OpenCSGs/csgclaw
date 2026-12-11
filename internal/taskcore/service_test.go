@@ -409,3 +409,74 @@ func TestServiceRejectsInvalidTransitions(t *testing.T) {
 		t.Fatalf("Complete() error = %v, want ErrTransitionInvalid", err)
 	}
 }
+
+func TestStoreAcceptsUTF8BOMJSONFiles(t *testing.T) {
+	resetTaskIDAllocatorsForTest()
+	root := t.TempDir()
+	store, err := NewStore(root)
+	if err != nil {
+		t.Fatalf("NewStore() error = %v", err)
+	}
+	svc := NewService(WithStore(store))
+	created, err := svc.CreateRoot(CreateRootInput{
+		AssignmentType: AssignmentTypeAgent,
+		AssignmentID:   "agent-dev",
+		Title:          "中文任务",
+		CreatedBy:      "user-admin",
+	})
+	if err != nil {
+		t.Fatalf("CreateRoot() error = %v", err)
+	}
+
+	tasksPath := filepath.Join(root, created.ID, tasksFileName)
+	tasksData, err := os.ReadFile(tasksPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(tasksPath, append([]byte("\ufeff"), tasksData...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sequencePath := filepath.Join(root, sequenceFileName)
+	if err := os.WriteFile(sequencePath, []byte("\ufeff"+`{"schema_version":1,"last_task":10}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	resetTaskIDAllocatorsForTest()
+	reloadedStore, err := NewStore(root)
+	if err != nil {
+		t.Fatalf("NewStore() with BOM JSON files error = %v", err)
+	}
+	snapshot, err := reloadedStore.LoadRoot(created.ID)
+	if err != nil {
+		t.Fatalf("LoadRoot() with BOM tasks.json error = %v", err)
+	}
+	if snapshot.Root.Title != "中文任务" {
+		t.Fatalf("reloaded title = %q, want %q", snapshot.Root.Title, "中文任务")
+	}
+
+	reloadedSvc := NewService(WithStore(reloadedStore))
+	next, err := reloadedSvc.CreateRoot(CreateRootInput{
+		AssignmentType: AssignmentTypeAgent,
+		AssignmentID:   "agent-dev",
+		Title:          "Next task",
+		CreatedBy:      "user-admin",
+	})
+	if err != nil {
+		t.Fatalf("CreateRoot() after BOM reload error = %v", err)
+	}
+	if next.ID != "task-11" {
+		t.Fatalf("next task id = %q, want task-11", next.ID)
+	}
+	if _, err := reloadedSvc.Claim(ClaimInput{TaskID: created.ID, ParticipantID: "pt-dev"}); err != nil {
+		t.Fatalf("Claim() on BOM-loaded task error = %v", err)
+	}
+
+	bomOnlyPath := filepath.Join(root, "empty-bom.json")
+	if err := os.WriteFile(bomOnlyPath, []byte("\ufeff \n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var emptyTarget map[string]any
+	if err := readJSONFile(bomOnlyPath, &emptyTarget); err != nil {
+		t.Fatalf("readJSONFile(BOM-only) error = %v", err)
+	}
+}

@@ -2185,3 +2185,38 @@ func TestConfigDoesNotPersistManualLocalMemoryGate(t *testing.T) {
 		t.Fatalf("listener changed: %s", cfg.Server.ListenAddr)
 	}
 }
+
+func TestLoadModelsAcceptsUTF8BOMInLegacyModelsFile(t *testing.T) {
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "config.toml")
+	if err := os.WriteFile(configPath, []byte("[server]\nlisten_addr = \"127.0.0.1:18080\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	modelsPath := filepath.Join(dir, ModelsFileName)
+	initial := "\ufeff" + `{"version":1,"default":"custom.gpt-5.4","providers":{"custom":{"display_name":"本地模型","base_url":"http://127.0.0.1:4000/v1","api_key":"sk-test","models":["gpt-5.4"]}}}`
+	if err := os.WriteFile(modelsPath, []byte(initial), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	direct, ok, err := LoadModels(modelsPath)
+	if err != nil || !ok {
+		t.Fatalf("LoadModels(models.json) = (%+v, %v, %v)", direct, ok, err)
+	}
+	if got := direct.Providers["custom"].DisplayName; got != "本地模型" {
+		t.Fatalf("direct DisplayName = %q, want %q", got, "本地模型")
+	}
+
+	cfg, err := Load(configPath)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if got := cfg.Models.Default; got != "custom.gpt-5.4" {
+		t.Fatalf("cfg.Models.Default = %q, want %q", got, "custom.gpt-5.4")
+	}
+	if got := cfg.Models.Providers["custom"].DisplayName; got != "本地模型" {
+		t.Fatalf("cfg.Models.Providers[custom].DisplayName = %q, want %q", got, "本地模型")
+	}
+	if data, err := os.ReadFile(modelsPath); err != nil || string(data) != initial {
+		t.Fatalf("read rewrote legacy models file: %q, %v", data, err)
+	}
+}
