@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 
 	"csgclaw/internal/driveworkspace"
 )
@@ -71,6 +72,33 @@ func (h *Handler) handleDriveMissingDirectories(w http.ResponseWriter, r *http.R
 }
 
 func (h *Handler) CloseDriveUsage() { h.driveUsage.Close() }
+
+func (h *Handler) handleDriveSearch(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Resource string `json:"resource"`
+		Query    string `json:"query"`
+		Cursor   int    `json:"cursor"`
+	}
+	if !h.readDriveRequest(w, r, &req) {
+		return
+	}
+	req.Query = strings.TrimSpace(req.Query)
+	if req.Resource == "" || req.Query == "" || req.Cursor < 0 {
+		writeCodedAPIError(w, http.StatusBadRequest, "invalid_request", "Expected a Drive resource, search term and nonnegative cursor")
+		return
+	}
+	files, err := driveworkspace.OpenFiles(r.Context(), req.Resource)
+	if err != nil {
+		driveFileError(w, err)
+		return
+	}
+	result, err := h.driveUsage.Search(r.Context(), files, req.Query, req.Cursor)
+	if err != nil {
+		driveFileError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
 
 func (h *Handler) handleDriveUsage(w http.ResponseWriter, r *http.Request) {
 	var req struct {

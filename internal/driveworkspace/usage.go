@@ -19,9 +19,12 @@ type Usage struct {
 }
 
 type usageSnapshot struct {
-	total    int64
-	children map[string]map[string]int64
-	at       time.Time
+	files      []string
+	searchOnce sync.Once
+	index      []indexedEntry
+	total      int64
+	children   map[string]map[string]int64
+	at         time.Time
 }
 
 func readUsage(r io.Reader) (*usageSnapshot, error) {
@@ -44,6 +47,7 @@ func readUsage(r io.Reader) (*usageSnapshot, error) {
 			if entry.Size < 0 {
 				return nil, ErrFileTransfer
 			}
+			s.files = append(s.files, entry.Path)
 			size = entry.Size
 			s.total += size
 			dir = path.Dir(dir)
@@ -53,7 +57,8 @@ func readUsage(r io.Reader) (*usageSnapshot, error) {
 			if s.children[parent] == nil {
 				s.children[parent] = make(map[string]int64)
 			}
-			s.children[parent][path.Base(dir)] += size
+			name := path.Base(dir)
+			s.children[parent][name] += size
 			dir = parent
 		}
 	}
@@ -105,6 +110,19 @@ func (c *UsageCache) Read(f *Files, dir string, refresh bool) (Usage, error) {
 	if dir != "" && !validFilePath(dir) {
 		return Usage{}, ErrFilePath
 	}
+	s, status := c.snapshot(f, refresh)
+	result := Usage{QuotaBytes: f.account.QuotaBytes, Status: status}
+	if s != nil {
+		children := s.children[path.Clean(dir)]
+		if children == nil {
+			children = map[string]int64{}
+		}
+		result.UsedBytes, result.DirectoryBytes, result.CalculatedAt = &s.total, children, &s.at
+	}
+	return result, nil
+}
+
+func (c *UsageCache) snapshot(f *Files, refresh bool) (*usageSnapshot, string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	a := f.account
@@ -132,13 +150,5 @@ func (c *UsageCache) Read(f *Files, dir string, refresh bool) (Usage, error) {
 			e.snapshot, e.status, e.retryAt = s, "ready", s.at.Add(time.Minute)
 		}()
 	}
-	result := Usage{QuotaBytes: a.QuotaBytes, Status: e.status}
-	if s := e.snapshot; s != nil {
-		children := s.children[path.Clean(dir)]
-		if children == nil {
-			children = map[string]int64{}
-		}
-		result.UsedBytes, result.DirectoryBytes, result.CalculatedAt = &s.total, children, &s.at
-	}
-	return result, nil
+	return e.snapshot, e.status
 }

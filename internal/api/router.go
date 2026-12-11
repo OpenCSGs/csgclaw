@@ -253,6 +253,7 @@ func (h *Handler) registerCoreRoutes(router chi.Router) {
 		r.Patch("/agent-profile-defaults", h.handleAgentProfileDefaults)
 		r.Post("/local/directory-picker", h.handleLocalDirectoryPicker)
 		r.Post("/local/drive/files/open", h.handleDriveFileOpen)
+		r.Post("/local/drive/files/search", h.handleDriveSearch)
 		r.Post("/local/drive/files/list", h.handleDriveFileList)
 		r.Post("/local/drive/files/folder-counts", h.handleDriveChildFolderCounts)
 		r.Post("/local/drive/files/mkdir", h.handleDriveFileMkdir)

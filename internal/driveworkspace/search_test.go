@@ -1,0 +1,96 @@
+package driveworkspace
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+func cachedSearch(s *usageSnapshot) *UsageCache {
+	return &UsageCache{entry: &usageEntry{snapshot: s, status: "ready", retryAt: time.Now().Add(time.Hour)}}
+}
+
+func TestDriveSearchAllProjects(t *testing.T) {
+	s, err := readUsage(strings.NewReader(`[{"Path":"Alpha/设计/Readme.md","Size":8},{"Path":"Beta/docs/README.md","Size":0},{"Path":"Beta/设计稿","IsDir":true},{"Path":"根文件.md","Size":8}]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache := cachedSearch(s)
+	for _, tc := range []struct {
+		term string
+		want []SearchEntry
+	}{
+		{"readme", []SearchEntry{{"Alpha/设计/Readme.md", false}, {"Beta/docs/README.md", false}}},
+		{"设计", []SearchEntry{{"Alpha/设计", true}, {"Beta/设计稿", true}}},
+		{"ALPHA", []SearchEntry{{"Alpha", true}}},
+		{"根文件", []SearchEntry{{"根文件.md", false}}},
+		{"absent", nil},
+	} {
+		got, err := cache.Search(t.Context(), &Files{}, tc.term, 0)
+		if err != nil || !slices.Equal(got.Entries, tc.want) || got.NextCursor != 0 {
+			t.Fatalf("%s: %+v, %v", tc.term, got, err)
+		}
+	}
+}
+
+func TestDriveSearchCursor(t *testing.T) {
+	s := &usageSnapshot{}
+	for i := range 211 {
+		s.files = append(s.files, fmt.Sprintf("docs/report-%03d", i))
+	}
+	cache := cachedSearch(s)
+	cursor := 0
+	var all []SearchEntry
+	for {
+		page, err := cache.Search(t.Context(), &Files{}, "REPORT", cursor)
+		if err != nil || len(page.Entries) > searchPageSize {
+			t.Fatal(page, err)
+		}
+		all = append(all, page.Entries...)
+		if page.NextCursor == 0 {
+			break
+		}
+		if page.NextCursor <= cursor {
+			t.Fatal("cursor did not advance")
+		}
+		cursor = page.NextCursor
+	}
+	if len(all) != 211 {
+		t.Fatal(len(all))
+	}
+	for i, entry := range all {
+		if entry.Path != fmt.Sprintf("docs/report-%03d", i) {
+			t.Fatal(i, entry)
+		}
+	}
+}
+
+func BenchmarkDriveSearch100K(b *testing.B) {
+	files := make([]string, 100_000)
+	for i := range files {
+		files[i] = fmt.Sprintf("Project-%03d/docs/Report-%06d.md", i%100, i)
+	}
+	b.Run("build-index", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			s := &usageSnapshot{files: files}
+			s.buildSearchIndex()
+		}
+	})
+	for _, term := range []string{"REPORT", "not-present"} {
+		b.Run(term, func(b *testing.B) {
+			s := &usageSnapshot{files: files}
+			s.searchOnce.Do(s.buildSearchIndex)
+			cache := cachedSearch(s)
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, err := cache.Search(context.Background(), &Files{}, term, 0); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}

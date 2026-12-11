@@ -68,6 +68,51 @@
   background: var(--field);
   color: var(--muted);
 }
+.files[hidden] {
+  display: none;
+}
+.searchResults {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px 18px;
+}
+.searchResults h2 {
+  margin: 0 0 8px;
+  font: var(--text-sm-semibold);
+}
+.searchResults ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.searchResults li button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px;
+  border: 0;
+  border-radius: var(--radius-md);
+  color: var(--text);
+  background: transparent;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.searchResults li button:hover,
+.searchResults li button:focus-visible {
+  background: var(--panel-soft);
+}
+.searchResultPath {
+  overflow-wrap: anywhere;
+}
+.searchResults nav {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+}
 .search:focus-within {
   border-color: var(--primary);
 }

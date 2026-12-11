@@ -52,6 +52,7 @@ import type { TranslateFn } from "@/models/conversations";
 import { formatFileSize } from "@/shared/lib/fileSize";
 import { isAuthenticated } from "@/models/auth";
 import { localizeAPIError } from "@/shared/i18n";
+import DriveSearchResults from "./DriveSearchResults";
 import DeleteDriveEntriesDialog from "./DeleteDriveEntriesDialog";
 import styles from "./DrivePage.module.css";
 
@@ -133,7 +134,7 @@ type UploadBatch = { files: File[]; directory: string; next: number; uploaded: n
 
 function DriveBrowser({
   drive,
-  dir,
+  dir: currentDir,
   navigate,
 }: {
   drive: PersonalDrive;
@@ -159,7 +160,7 @@ function DriveBrowser({
   const queries = useQueryClient();
   const key = personalDriveFilesKey(drive);
   const root = usePersonalDriveDirectory(drive, "");
-  const folder = usePersonalDriveDirectory(drive, dir, !!dir);
+  const folder = usePersonalDriveDirectory(drive, currentDir, !!currentDir);
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: "modTime", desc: true });
   const [dialog, setDialog] = useState<"project" | "folder" | null>(null);
@@ -175,8 +176,9 @@ function DriveBrowser({
   useEffect(() => () => activeUpload.current?.abort(), []);
   const fileInput = useRef<HTMLInputElement>(null);
   const folderInput = useRef<HTMLInputElement>(null);
-  const query = search.trim().toLocaleLowerCase();
-  const currentDir = query ? "" : dir;
+  const query = search.trim();
+  const searching = query.length > 0;
+  const revealPath = useRef("");
   const current = currentDir ? folder : root;
   const usageKey = ["drive-usage", resource, currentDir];
   const usage = useQuery({
@@ -194,15 +196,14 @@ function DriveBrowser({
       : !usage.isError && (usage.isPending || usage.data?.status === "calculating")
         ? t("driveUsageCalculating")
         : t("driveUsageUnavailable");
-  const projects = (root.data ?? []).filter((f) => f.isDir && f.name.toLocaleLowerCase().includes(query));
+  const projects = (root.data ?? []).filter((f) => f.isDir);
   const entries = useMemo(() => {
-    const rows = (current.data ?? [])
-      .filter((f) => !query || (f.isDir && f.name.toLocaleLowerCase().includes(query)))
-      .map((entry) => {
-        if (!entry.isDir) return entry;
-        const size = directorySizes?.[entry.name];
-        return { ...entry, size: typeof size === "number" ? size : -1 };
-      });
+    if (searching) return [];
+    const rows = (current.data ?? []).map((entry) => {
+      if (!entry.isDir) return entry;
+      const size = directorySizes?.[entry.name];
+      return { ...entry, size: typeof size === "number" ? size : -1 };
+    });
     return rows.sort((a, b) => {
       if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
       if (sort.key === "size" && a.size < 0 !== b.size < 0) return a.size < 0 ? 1 : -1;
@@ -214,7 +215,7 @@ function DriveBrowser({
             : a.name.localeCompare(b.name, locale, { numeric: true });
       return (sort.desc ? -by : by) || a.name.localeCompare(b.name, locale);
     });
-  }, [current.data, query, sort, locale, directorySizes]);
+  }, [current.data, searching, sort, locale, directorySizes]);
   const checkedNames = new Set(checked.dir === currentDir ? checked.names : []);
   const selectedEntries = entries.filter((entry) => checkedNames.has(entry.name));
   const names = selectedEntries.map((entry) => entry.name);
@@ -348,6 +349,10 @@ function DriveBrowser({
           <input
             aria-label={t("driveSearchProjects")}
             placeholder={t("driveSearchProjects")}
+            type="search"
+            onKeyDown={(event) => {
+              if (event.key === "Escape") setSearch("");
+            }}
             value={search}
             onChange={(e) => {
               setSearch(e.target.value);
@@ -381,7 +386,27 @@ function DriveBrowser({
             ))}
           </nav>
         </aside>
-        <div className={styles.files}>
+        {searching && (
+          <DriveSearchResults
+            key={JSON.stringify([query, usage.data?.calculated_at])}
+            resource={resource}
+            query={query}
+            calculatedAt={usage.data?.calculated_at}
+            t={t}
+            onOpen={({ path, isDir }) => {
+              if (isDir) {
+                openDir(path);
+                return;
+              }
+              const separator = path.lastIndexOf("/");
+              const parent = separator < 0 ? "" : path.slice(0, separator);
+              revealPath.current = path;
+              openDir(parent);
+              setChecked({ dir: parent, names: [path.slice(separator + 1)] });
+            }}
+          />
+        )}
+        <div className={styles.files} hidden={searching}>
           <div className={styles.actions}>
             <DriveBreadcrumb parts={parts} onNavigate={openDir} t={t} />
             <div className={styles.tools}>
@@ -560,6 +585,13 @@ function DriveBrowser({
                 {entries.map((f) => (
                   <tr
                     key={f.name}
+                    ref={(row) => {
+                      if (row && !query && revealPath.current === join(currentDir, f.name)) {
+                        revealPath.current = "";
+                        row.scrollIntoView?.({ block: "nearest" });
+                        row.querySelector<HTMLElement>('[role="checkbox"]')?.focus({ preventScroll: true });
+                      }
+                    }}
                     data-selected={checkedNames.has(f.name)}
                     onContextMenu={(event) => {
                       if (!busy) {
@@ -655,7 +687,7 @@ function DriveBrowser({
             </table>
             {!entries.length && !current.isError && (
               <p role="status" className={styles.empty}>
-                {t(current.isPending ? "driveRefreshing" : query ? "driveNoProjects" : "driveEmptyDirectory")}
+                {t(current.isPending ? "driveRefreshing" : "driveEmptyDirectory")}
               </p>
             )}
           </div>

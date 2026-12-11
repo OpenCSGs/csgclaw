@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
-import { deleteDriveEntry, listDriveFiles, openDriveEntry, uploadDriveFile } from "@/api/driveFiles";
+import { deleteDriveEntry, listDriveFiles, openDriveEntry, searchDriveFiles, uploadDriveFile } from "@/api/driveFiles";
 import { getDriveUsage, getPersonalDrive } from "@/api/driveWorkspace";
 import { WorkspaceControllerProvider, type WorkspaceController } from "@/hooks/workspace";
 import { emptyAuthStatus } from "@/models/auth";
@@ -79,6 +79,33 @@ test("displays and sorts remote directory sizes without a mount", async () => {
   await user.click(table.getByRole("button", { name: "Size" }));
   const rows = table.getAllByRole("row").slice(1);
   expect(rows.map((row) => within(row).getAllByRole("cell")[3].textContent)).toEqual(["50 B", "20 B", "0 B", "—"]);
+});
+
+test("finds files across projects and reveals the selected file in its own folder", async () => {
+  const user = userEvent.setup();
+  const folder = { name: "First", path: "First", isDir: true, size: -1, modTime: "", mimeType: "" };
+  const file = { ...folder, name: "Readme.md", path: "Readme.md", isDir: false, size: 1 };
+  vi.mocked(listDriveFiles).mockImplementation(async (_, path) =>
+    path === "" ? [folder] : path === "Other/docs" ? [file] : [],
+  );
+  vi.mocked(searchDriveFiles).mockResolvedValue({
+    status: "ready",
+    entries: [
+      { path: "First/Readme.md", isDir: false },
+      { path: "Other/docs/Readme.md", isDir: false },
+    ],
+  });
+  renderDrive(false);
+  const sidebar = within(await screen.findByRole("complementary", { name: "All projects" }));
+  await user.click(await sidebar.findByRole("button", { name: "First" }));
+  const input = screen.getByRole("searchbox");
+  await user.type(input, "Readme");
+  const results = within(await screen.findByRole("region", { name: "Search results" }));
+  await user.click(await results.findByRole("button", { name: "Other/docs/Readme.md" }));
+  expect(input).toHaveValue("");
+  expect(await screen.findByRole("checkbox", { name: "Select Readme.md" })).toBeChecked();
+  expect(within(screen.getByRole("navigation", { name: "Drive location" })).getByText("Other")).toBeInTheDocument();
+  expect(vi.mocked(searchDriveFiles).mock.calls.map((call) => call[1])).toEqual(["Readme"]);
 });
 
 test("formats usage and the current quota together", async () => {
