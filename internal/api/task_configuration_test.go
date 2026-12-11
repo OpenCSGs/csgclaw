@@ -150,6 +150,7 @@ func TestTaskConfigurationScionRepository(t *testing.T) {
 	for _, test := range []struct {
 		name, repository, want string
 		group                  bool
+		roomRepository         string
 	}{
 		{name: "switch", repository: scionOrigin + "/user/owner/new/", want: scionOrigin + "/user/owner/new"},
 		{name: "clear"},
@@ -157,10 +158,12 @@ func TestTaskConfigurationScionRepository(t *testing.T) {
 		{name: "branch query", repository: scionOrigin + "/owner/repo?branch=main"},
 		{name: "other host", repository: "https://example.com/owner/repo"},
 		{name: "group", repository: scionOrigin + "/owner/repo", group: true},
+		{name: "room workspace", repository: scionOrigin + "/owner/repo", roomRepository: "owner/workspace"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			target := room
 			target.IsDirect = !test.group
+			target.ScionRepository = test.roomRepository
 			cfg, err := h.validateTaskConfiguration(r, target, &taskconfig.Config{
 				WorkspaceDir: directory, ScionRepository: test.repository,
 			})

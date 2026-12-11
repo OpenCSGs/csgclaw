@@ -551,11 +551,19 @@ describe("StartTaskPage task preparation", () => {
     vi.mocked(sendMessageRequest).mockResolvedValue({} as never);
     const { create, open } = setup(direct ? "/new?agent=u-worker" : "/new?team=team-1", "test-model", {
       authenticated: true,
-      historyState: { configuration: { drive_id: "personal-alice", workspace_dir: "/Users/alice/CSGDrive/account" } },
+      historyState: {
+        configuration: {
+          drive_id: "personal-alice",
+          workspace_dir: "/Users/alice/CSGDrive/account",
+          scion_repository: direct ? "https://scion.opencsg.com/acme/previous" : undefined,
+        },
+      },
     });
     const user = userEvent.setup();
     const directoryPicker = screen.getByRole("combobox", { name: "iaWorkdirTitle" });
-    await waitFor(() => expect(directoryPicker).toHaveTextContent("driveCloudDrive · alice"));
+    await waitFor(() =>
+      expect(directoryPicker).toHaveTextContent(direct ? "acme/previous" : "driveCloudDrive · alice"),
+    );
     const chooseRepo = async () => {
       await user.click(screen.getByRole("option", { name: "iaWorkdirCsgScionEntry" }));
       if (direct) await user.click(screen.getByRole("button", { name: "scionWorkspaceRepository" }));
@@ -594,6 +602,7 @@ describe("StartTaskPage task preparation", () => {
       scion_repository: "acme/demo",
     });
     expect(req).not.toHaveProperty("scion_branch");
+    expect(req?.configuration?.scion_repository).toBeUndefined();
     expect(req).not.toHaveProperty("flow");
     expect(req?.configuration?.workspace_dir).toBeFalsy();
     expect(req?.configuration?.drive_id).toBeUndefined();
