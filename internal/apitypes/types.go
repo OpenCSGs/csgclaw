@@ -70,6 +70,8 @@ type Mention struct {
 }
 
 type Message struct {
+	// Nil identifies records written before the server tracked Relay provenance.
+	RelayTranscript *bool `json:"-"`
 	// Set by trusted ingress; prevents ineligible messages entering history learning.
 	MemoryExcluded  bool                `json:"-"`
 	RoomSequence    uint64              `json:"room_sequence,omitempty"`
@@ -118,6 +120,7 @@ type MessageAttachmentUpload struct {
 }
 
 type CreateMessageRequest struct {
+	RelayTranscript   bool               `json:"-"`
 	MemoryUserID      string             `json:"-"`
 	ResourceSelection *ResourceSelection `json:"-"`
 	// ResolveAttachments lazily opens referenced files after completed-send deduplication.

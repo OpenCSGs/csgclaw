@@ -41,14 +41,75 @@
 .toolbar > :first-child {
   width: min(100%, 320px);
 }
-.toolbar > span {
-  font-size: 12px;
-  color: var(--muted);
-}
 .filters {
   display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.filters button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-full);
+  color: var(--muted);
+  background: var(--panel);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.filters button:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.filters button:hover {
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--primary) 40%, var(--line));
+}
+
+.filters button[aria-pressed="true"] {
+  color: var(--primary);
+  border-color: color-mix(in srgb, var(--primary) 45%, transparent);
+  background: var(--primary-soft);
+}
+
+.filters small {
+  color: inherit;
+  opacity: 0.7;
+  font-size: 11px;
+}
+
+.sections {
+  display: grid;
+  gap: 22px;
+}
+
+.section {
+  display: grid;
+  gap: 10px;
+}
+
+.section > h2 {
+  display: flex;
+  align-items: center;
   gap: 8px;
-  margin-inline-start: auto;
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: var(--font-weight-semibold);
+}
+
+.section > h2 small {
+  padding: 1px 7px;
+  border-radius: var(--radius-full);
+  background: var(--panel-soft);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: var(--font-weight-regular);
 }
 .grid {
   display: grid;
@@ -88,7 +149,7 @@
   flex: 1;
   min-width: 0;
 }
-.identity h2 {
+.identity h3 {
   font-size: 14px;
   margin: 0 0 4px;
   overflow-wrap: anywhere;

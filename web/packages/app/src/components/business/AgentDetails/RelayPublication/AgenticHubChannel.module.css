@@ -1,0 +1,190 @@
+.dialog {
+  width: min(620px, calc(100vw - 32px));
+  max-height: calc(100dvh - var(--app-overlay-top-inset, 0px) - 16px);
+  border-radius: var(--radius-xl);
+}
+
+.title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  overflow-wrap: anywhere;
+}
+
+.body p {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-xs-size);
+}
+
+.subject strong {
+  color: var(--text);
+}
+
+.section {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.sectionHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.sectionHead h3,
+.options legend {
+  margin: 0;
+  padding: 0;
+  color: var(--text);
+  font-size: var(--text-sm-size);
+  font-weight: var(--font-weight-semibold);
+}
+
+.boundTag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid color-mix(in oklab, var(--success-700) 26%, var(--line));
+  border-radius: var(--radius-full);
+  background: var(--success-50);
+  padding: 2px 8px;
+  color: var(--success-700);
+  font-size: 11px;
+  font-weight: var(--font-weight-semibold);
+}
+
+:global(:root[data-theme="dark"]) .boundTag {
+  border-color: color-mix(in oklab, var(--success-500) 34%, var(--line));
+  background: color-mix(in oklab, var(--success-500) 14%, transparent);
+  color: color-mix(in oklab, var(--success-500) 86%, var(--text));
+}
+
+.siteRow,
+.keepAwakeRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xl);
+  background: var(--field);
+  padding: 10px var(--space-3);
+}
+
+.siteRow > svg {
+  flex: none;
+}
+
+.siteCopy,
+.optionCopy {
+  display: grid;
+  min-width: 0;
+  gap: 1px;
+}
+
+.siteCopy strong {
+  font-size: var(--text-sm-size);
+  font-weight: var(--font-weight-semibold);
+}
+
+.siteCopy span {
+  color: var(--muted);
+  font-size: var(--text-xs-size);
+}
+
+.options {
+  display: grid;
+  min-inline-size: 0;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.options legend {
+  margin-bottom: var(--space-2);
+}
+
+.option {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 51px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  cursor: pointer;
+}
+
+.option:has(:checked) {
+  border-color: var(--text);
+  background: var(--panel);
+}
+
+.option:has(:disabled) {
+  cursor: default;
+}
+
+.option:has(:disabled:not(:checked)) strong {
+  color: var(--muted);
+}
+
+.option input {
+  appearance: none;
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--surface);
+  cursor: inherit;
+}
+
+.option input:checked {
+  border-color: var(--text);
+  background: var(--text);
+  box-shadow: inset 0 0 0 3px var(--surface);
+}
+
+.option:has(:focus-visible) {
+  box-shadow: var(--focus-ring);
+}
+
+.optionCopy {
+  flex: 1;
+}
+
+.optionCopy strong {
+  font-size: 13px;
+  font-weight: var(--font-weight-semibold);
+  line-height: 17px;
+}
+
+.optionCopy span {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 15px;
+}
+
+.keepAwakeIcon {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  flex: none;
+  place-items: center;
+  color: var(--muted);
+}
+
+.keepAwakeRow > button {
+  flex: none;
+}

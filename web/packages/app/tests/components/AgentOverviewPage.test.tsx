@@ -1192,15 +1192,15 @@ describe("cloud agent plaza", () => {
   it("switches from empty My scope to Public and adds an agent without leaving the plaza", async () => {
     const user = userEvent.setup();
     render(<Page route="/agents?tab=plaza" username="alice" />);
-    await user.click(await screen.findByRole("button", { name: "我的" }));
-    await user.click(screen.getByRole("button", { name: "浏览公共智能体" }));
-    expect(screen.getByRole("button", { name: "公共" })).toHaveAttribute("aria-pressed", "true");
+    await user.click(await screen.findByRole("button", { name: /^我发布的 \d+$/ }));
+    await user.click(screen.getByRole("button", { name: "浏览他人发布的智能体" }));
+    expect(screen.getByRole("button", { name: /^他人发布 \d+$/ })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByLabelText("Current URL")).toHaveTextContent("/agents?tab=plaza");
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "添加到我的智能体" }));
     expect(screen.getByRole("heading", { name: cloudAgentFixture[0].name })).toBeVisible();
     expect(screen.getByText("已添加")).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "我的" }));
+    await user.click(screen.getByRole("button", { name: /^我发布的 \d+$/ }));
     expect(screen.queryByRole("heading", { name: cloudAgentFixture[0].name })).not.toBeInTheDocument();
     expect(JSON.parse(localStorage.getItem(CLOUD_AGENTS_STORAGE_KEY)!)).toEqual(cloudAgentFixture);
   });
@@ -1224,7 +1224,7 @@ describe("cloud agent plaza", () => {
       expect(screen.getByText("智能体广场是云端资源，登录账号后才能浏览和添加。")).toBeVisible();
       expect(screen.queryByText("正在加载已发布智能体…")).not.toBeInTheDocument();
       expect(screen.queryByText("无法加载智能体广场")).not.toBeInTheDocument();
-      expect(screen.queryByRole("textbox", { name: "搜索公共智能体" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("textbox", { name: "搜索智能体名称、用途或发布者" })).not.toBeInTheDocument();
       expect(screen.queryByRole("heading", { name: "合同条款审阅" })).not.toBeInTheDocument();
       await userEvent.setup().click(screen.getByRole("button", { name: "授权登录" }));
       expect(onRequireOpenCSGAuthentication).toHaveBeenCalledOnce();
@@ -1372,9 +1372,9 @@ describe("cloud agent plaza", () => {
     view.unmount();
     render(<Page route="/agents?tab=plaza" username="alice" />);
     expect(await screen.findByText("已添加")).toBeVisible();
-    await user.type(screen.getByRole("textbox", { name: "搜索公共智能体" }), "not found");
+    await user.type(screen.getByRole("textbox", { name: "搜索智能体名称、用途或发布者" }), "not found");
     expect(screen.queryByRole("heading", { name: "合同条款审阅" })).not.toBeInTheDocument();
-    await user.clear(screen.getByRole("textbox", { name: "搜索公共智能体" }));
+    await user.clear(screen.getByRole("textbox", { name: "搜索智能体名称、用途或发布者" }));
     expect(screen.getByRole("heading", { name: "合同条款审阅" })).toBeVisible();
     expect(screen.getByRole("button", { name: "查看智能体" })).toBeVisible();
   });
@@ -1406,8 +1406,8 @@ describe("cloud agent plaza", () => {
   it("shows an empty My scope before adding and keeps local agents separate", async () => {
     const user = userEvent.setup();
     render(<Page route="/agents?tab=plaza" username="alice" agents={[{ id: "agent-local", name: "Local worker" }]} />);
-    await user.click(await screen.findByRole("button", { name: "我的" }));
-    expect(screen.getByText("当前账号还没有自己的云端智能体。")).toBeVisible();
+    await user.click(await screen.findByRole("button", { name: /^我发布的 \d+$/ }));
+    expect(screen.getByText("你还没有发布智能体。")).toBeVisible();
     await user.click(screen.getByRole("tab", { name: "我的智能体 1" }));
     expect(screen.getByRole("button", { name: /Local worker/ })).toBeVisible();
     expect(screen.getByRole("button", { name: "云端 0" })).toBeVisible();

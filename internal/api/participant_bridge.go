@@ -44,6 +44,10 @@ func (h *Handler) PublishParticipantEvent(evt im.Event) {
 	if evt.Type != im.EventTypeMessageCreated || evt.Message == nil || evt.Sender == nil {
 		return
 	}
+	room, ok := h.im.Room(evt.RoomID)
+	if !ok || isRelaySessionTranscript(room, *evt.Message) {
+		return
+	}
 	defer func() {
 		state := h.diagnosticDeliveryState(evt.RoomID, evt.Message.ID)
 		if _, reset, _ := newConversationCommandReason(evt.Message.Content); reset {
@@ -71,10 +75,6 @@ func (h *Handler) PublishParticipantEvent(evt im.Event) {
 		return
 	}
 
-	room, ok := h.im.Room(evt.RoomID)
-	if !ok {
-		return
-	}
 	room = h.participantDeliveryRoom(room, *evt.Message)
 	if reason, ok, err := newConversationCommandReason(evt.Message.Content); err != nil {
 		slog.Warn("parse new conversation command failed", "room_id", evt.RoomID, "message_id", evt.Message.ID, "error", err)
@@ -165,7 +165,7 @@ func (h *Handler) enqueueParticipantMessageEventForBridgeTarget(room im.Room, se
 	if h == nil || h.participantBridge == nil || strings.TrimSpace(target.bridgeID) == "" {
 		return true
 	}
-	if im.IsAgentActivityMessage(message) || isParticipantControlRecord(message) {
+	if im.IsAgentActivityMessage(message) || isParticipantControlRecord(message) || isRelaySessionTranscript(room, message) {
 		return true
 	}
 	feedback := room.IsOnDemand() && message.Event != nil && message.Event.Key == "task_feedback"
@@ -628,10 +628,10 @@ func (h *Handler) replayRecentParticipantMessages(participantID, lastEventID str
 			if hasReplayCursor && isAtOrBeforeReplayCursor(message, lastEventID, replayAfter) {
 				continue
 			}
-			if h.isAgentSender(message.SenderID) {
+			if isRelaySessionTranscript(room, message) || h.isAgentSender(message.SenderID) {
 				continue
 			}
-			if h.hasLaterMessageFromBridgeTarget(room.Messages[idx+1:], participantID) {
+			if h.hasLaterMessageFromBridgeTarget(room, room.Messages[idx+1:], participantID) {
 				continue
 			}
 			sender, ok := h.im.User(message.SenderID)
@@ -654,10 +654,10 @@ func (h *Handler) replayRecentParticipantMessages(participantID, lastEventID str
 	}
 }
 
-func (h *Handler) hasLaterMessageFromBridgeTarget(messages []im.Message, bridgeID string) bool {
+func (h *Handler) hasLaterMessageFromBridgeTarget(room im.Room, messages []im.Message, bridgeID string) bool {
 	target := h.participantBridgeTargetForBridgeID(bridgeID)
 	for _, message := range messages {
-		if target.matches(message.SenderID) {
+		if !isRelaySessionTranscript(room, message) && target.matches(message.SenderID) {
 			return true
 		}
 	}

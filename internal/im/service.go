@@ -2430,6 +2430,7 @@ func (s *Service) CreateMessageOnce(req CreateMessageRequest) (Message, bool, er
 
 	message := s.newMessage("", senderID, MessageKindMessage, content)
 	message.ClientMessageID = clientMessageID
+	message.RelayTranscript = new(req.RelayTranscript)
 	message.MemoryUserID = req.MemoryUserID
 	message.MemoryExcluded = req.MemoryUserID == ""
 	message.Metadata = utils.CloneAnyMap(apitypes.WithResourceSelection(req.Metadata, req.ResourceSelection))
@@ -3436,6 +3437,9 @@ func cloneMessages(messages []Message) []Message {
 }
 
 func cloneMessage(message Message) Message {
+	if message.RelayTranscript != nil {
+		message.RelayTranscript = new(*message.RelayTranscript)
+	}
 	cloned := message
 	cloned.Metadata = retiredclaws.MessageMetadata(message.Metadata)
 	if selection := apitypes.ResourceSelectionFromMetadata(cloned.Metadata); selection != nil {

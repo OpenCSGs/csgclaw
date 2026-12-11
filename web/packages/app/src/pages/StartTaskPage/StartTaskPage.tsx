@@ -116,6 +116,7 @@ import {
   useComposerResourcePicker,
 } from "@/components/business/ConversationResourcePicker";
 import { ComposerAddMenu } from "@/components/business/ConversationPane/ComposerAddMenu";
+import { isCSGClawPublishedAgent } from "@/models/cloudAgents";
 import { cloudResourceScope } from "@/models/cloudResourceScope";
 import {
   resourceMessageInput,
@@ -328,9 +329,13 @@ function StartTaskForm({
     if (!target) rememberSelection(selected, configuration);
   }, [configuration, draftKey, pendingDraftKey, rememberSelection, selected, selectedAgent, target]);
   const {
-    content: { text: draft, resources, mentions },
+    content: { text: draft, resources: storedResources, mentions },
     attachments,
   } = startDraft;
+  const attachmentOnly = Boolean(
+    selectedCloud && isCSGClawPublishedAgent(selectedCloud) && !selectedCloud.relayResourceQuery,
+  );
+  const resources = attachmentOnly ? [] : storedResources;
   const selectedAttachments = attachments.filter(hasAttachmentFile);
   const missingAttachments = attachments.length !== selectedAttachments.length;
 
@@ -394,7 +399,9 @@ function StartTaskForm({
       );
   }, [agents, selectedAgent, selectedTeam, selected, manager]);
   const resourceAgentID = selectedCloud
-    ? cloudResourceScope(selectedCloud.id, selectedCloud.connectionID)
+    ? attachmentOnly
+      ? undefined
+      : cloudResourceScope(selectedCloud.id, selectedCloud.connectionID)
     : supportsTaskConfiguration(selectedAgent)
       ? selectedAgent?.id || undefined
       : undefined;
