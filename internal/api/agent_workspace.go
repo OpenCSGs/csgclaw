@@ -1,6 +1,8 @@
 package api
 
 import (
+	"context"
+	"csgclaw/internal/taskconfig"
 	"csgclaw/internal/utils/filebrowse"
 	"errors"
 	"mime"
@@ -9,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	agent "csgclaw/internal/agentengine/agents"
 	"csgclaw/internal/agentworkspace"
 	"csgclaw/internal/apitypes"
 )
@@ -133,13 +136,10 @@ func (h *Handler) handleAgentWorkspaceFileRead(w http.ResponseWriter, r *http.Re
 }
 
 func (h *Handler) configuredAgentWorkspace(agentID string, options map[string]any) (string, error) {
-	if root, ok := options["local_workspace_dir"].(string); ok && strings.TrimSpace(root) != "" {
-		return strings.TrimSpace(root), nil
-	}
 	if h.workspace == nil {
 		return "", errors.New("agent workspace service is unavailable")
 	}
-	return h.workspace.WorkspaceRootByID(agentID)
+	return h.workspace.ConfiguredWorkspaceRoot(agentID, options)
 }
 
 // MigrateSessionWorkspaces binds historical attachment IDs to their existing
@@ -182,10 +182,10 @@ func (h *Handler) conversationWorkspaceRoot(agentID, roomID string) (string, err
 	if !member {
 		return "", errors.New("agent is not a conversation member")
 	}
-	if room.Configuration != nil && room.Configuration.WorkspaceDir != "" {
-		return room.Configuration.WorkspaceDir, nil
+	if room.Configuration != nil && (room.Configuration.WorkspaceDir != "" || room.Configuration.DriveID != "") {
+		return h.workspace.TaskDriveRoot(context.Background(), *room.Configuration)
 	}
-	return root, nil
+	return h.workspace.TaskDriveRoot(context.Background(), taskconfig.Config{WorkspaceDir: root})
 }
 
 // A draft can preview a directory before its room exists. Only the management
@@ -193,19 +193,30 @@ func (h *Handler) conversationWorkspaceRoot(agentID, roomID string) (string, err
 func (h *Handler) requestWorkspaceRoot(r *http.Request, agentID string) (string, error) {
 	query := r.URL.Query()
 	roomID, dir := query.Get("room_id"), strings.TrimSpace(query.Get("dir"))
-	root, err := h.conversationWorkspaceRoot(agentID, roomID)
-	if err != nil || dir == "" || strings.TrimSpace(roomID) != "" {
-		return root, err
+	if strings.TrimSpace(roomID) != "" {
+		return h.conversationWorkspaceRoot(agentID, roomID)
 	}
-	auth := r.Header.Get("Authorization")
-	if appRequestAgentID(r) != "" || strings.HasPrefix(auth, "Bearer agent.") ||
-		(!h.validServerCredential(auth) && !localWorkspaceClient(r)) {
-		return "", errors.New("draft workspace selection requires local or management access")
+	root, err := h.agentWorkspaceRoot(agentID)
+	if err != nil {
+		return "", err
 	}
-	if !filepath.IsAbs(dir) {
-		return "", errors.New("working directory must be absolute")
+	canSelect := h.localManagementRequestAllowed(r)
+	if dir != "" {
+		if !canSelect {
+			return "", errors.New("draft workspace selection requires local or management access")
+		}
+		if !filepath.IsAbs(dir) {
+			return "", errors.New("working directory must be absolute")
+		}
+		dir = filepath.Clean(dir)
+	} else {
+		dir = root
 	}
-	return filepath.Clean(dir), nil
+	selection, err := agent.ResolveTaskDrive(taskconfig.Config{WorkspaceDir: dir}, canSelect)
+	if err != nil {
+		return "", err
+	}
+	return h.workspace.OpenTaskDirectory(r.Context(), selection)
 }
 
 func (h *Handler) agentSkillsRoot(id string) (string, error) {

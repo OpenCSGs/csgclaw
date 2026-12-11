@@ -1,10 +1,13 @@
 import type { ComposerFileReference } from "@/models/fileReferences";
 import type { IMMessage } from "@/models/conversations";
 
+import type { WorkspaceAccess } from "@/hooks/workspace/useWorkspaceDirectory";
+
 export type ChatFileAgent = { id: string; name: string };
 export type ChatFileScope = {
   roomID: string;
   workspaceDir?: string;
+  workspaceAccess?: WorkspaceAccess;
   automaticWorkspace?: boolean;
   direct?: boolean;
   sharedWorkspace?: boolean;

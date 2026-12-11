@@ -6,6 +6,7 @@ export type TaskConfiguration = {
   model_id?: string;
   reasoning_effort?: string;
   workspace_dir?: string;
+  drive_id?: string;
   execution_mode?: string;
 };
 

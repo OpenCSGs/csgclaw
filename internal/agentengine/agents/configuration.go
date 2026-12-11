@@ -388,7 +388,7 @@ func (s *Controller) applyUpdate(ctx context.Context, id string, req UpdateReque
 				req.RuntimeOptions = &empty
 			}
 			patch = *req.RuntimeOptions
-			if err := validateRuntimeOptionsWithoutMCP(patch); err != nil {
+			if err := validateWorkerRuntimeOptions(patch); err != nil {
 				s.mu.Unlock()
 				return Agent{}, err
 			}
@@ -447,9 +447,10 @@ func (s *Controller) applyUpdate(ctx context.Context, id string, req UpdateReque
 		if current.ProfileComplete && strings.EqualFold(strings.TrimSpace(current.Status), "profile_incomplete") {
 			current.Status = string(sandbox.StateStopped)
 		}
-		if (validateRuntimeConfig && runtimeNormalized.ProfileComplete) || mcpServersUpdated {
+		validateProfile := validateRuntimeConfig && runtimeNormalized.ProfileComplete
+		if validateProfile || mcpServersUpdated {
 			s.mu.Unlock()
-			if validateRuntimeConfig && runtimeNormalized.ProfileComplete {
+			if validateProfile {
 				if err := s.validateTemplateRuntimeConfig(ctx, templateRef, runtimeKind, change.Current); err != nil {
 					return Agent{}, err
 				}
@@ -1302,7 +1303,7 @@ func (s *Controller) profileForCreateRequest(ctx context.Context, spec *CreateAg
 	}
 	profile = s.withDefaultAPIKeyForMatchingProfile(profile)
 	runtimeOptionsAfterPatch := runtimeOptionsAfterPatch(rk, nil, spec.RuntimeOptions)
-	if err := validateRuntimeOptionsWithoutMCP(runtimeOptionsAfterPatch); err != nil {
+	if err := validateWorkerRuntimeOptions(runtimeOptionsAfterPatch); err != nil {
 		return AgentProfile{}, err
 	}
 	profile = normalizeProfileForAgentRuntime(profile, nil, spec.Name, spec.Description, spec.RuntimeKind, runtimeOptionsAfterPatch)
@@ -1373,7 +1374,10 @@ func runtimeOptionsAfterPatch(runtimeKind string, currentRuntimeOptions, patchRu
 	return utils.OverlayAnyMap(utils.CloneAnyMap(currentRuntimeOptions), patchRuntimeOptions)
 }
 
-func validateRuntimeOptionsWithoutMCP(runtimeOptions map[string]any) error {
+func validateWorkerRuntimeOptions(runtimeOptions map[string]any) error {
+	if _, ok := runtimeOptions["drive_workspace"]; ok {
+		return errors.New("select a Drive directory in the task workspace")
+	}
 	for _, key := range []string{"mcp", "mcpServers"} {
 		if _, exists := runtimeOptions[key]; exists {
 			return fmt.Errorf("runtime_options.%s is not supported; use mcpServers", key)

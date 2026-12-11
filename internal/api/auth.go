@@ -4,6 +4,7 @@ import (
 	"context"
 	agent "csgclaw/internal/agentengine/agents"
 	"csgclaw/internal/auth"
+	"csgclaw/internal/driveworkspace"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -44,11 +45,19 @@ var appAuthLogin = func(r *http.Request, req authLoginRequest) (auth.LoginRespon
 	})
 }
 
-var appAuthLogout = func(r *http.Request) (auth.Status, error) {
-	return auth.Default().Logout(r.Context())
+func (h *Handler) accountService() *auth.Service {
+	svc := *auth.Default()
+	if h.workspace != nil {
+		svc.ChangeAccount = h.workspace.ChangeAccount
+	}
+	return &svc
 }
 
-var appAuthCallback = func(r *http.Request, advertiseBaseURL string) (string, error) {
+var appAuthLogout = func(svc *auth.Service, r *http.Request) (auth.Status, error) {
+	return svc.Logout(r.Context())
+}
+
+var appAuthCallback = func(svc *auth.Service, r *http.Request, advertiseBaseURL string) (string, error) {
 	values := r.URL.Query()
 	if values.Get("jwt_token") == "" {
 		if token := bearerToken(r.Header.Get("Authorization")); token != "" {
@@ -56,7 +65,7 @@ var appAuthCallback = func(r *http.Request, advertiseBaseURL string) (string, er
 			values.Set("jwt_token", token)
 		}
 	}
-	return auth.Default().CompleteCallback(r.Context(), values, auth.CallbackOptions{
+	return svc.CompleteCallback(r.Context(), values, auth.CallbackOptions{
 		AdvertiseBaseURL: advertiseBaseURL,
 	})
 }
@@ -85,7 +94,7 @@ func (h *Handler) handleAuthCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	advertiseBaseURL := h.authAdvertiseBaseURL()
-	redirectURL, err := appAuthCallback(r, advertiseBaseURL)
+	redirectURL, err := appAuthCallback(h.accountService(), r, advertiseBaseURL)
 	if err != nil {
 		status := http.StatusBadRequest
 		reason := "invalid_callback"
@@ -93,9 +102,16 @@ func (h *Handler) handleAuthCallback(w http.ResponseWriter, r *http.Request) {
 			status = http.StatusBadGateway
 			reason = "account_sync_failed"
 		}
+		if errors.Is(err, driveworkspace.ErrUnmount) {
+			status, reason = http.StatusConflict, "drive_unmount_failed"
+		}
 		if returnURL := auth.CallbackReturnURL(r.URL.Query(), advertiseBaseURL); returnURL != "" {
 			setNoStoreHeaders(w)
 			http.Redirect(w, r, authCallbackResultRedirectURL(returnURL, "failed", reason), http.StatusFound)
+			return
+		}
+		if errors.Is(err, driveworkspace.ErrUnmount) {
+			writeAgentOperationError(w, err, status)
 			return
 		}
 		http.Error(w, "OpenCSG sign-in failed", status)
@@ -231,8 +247,12 @@ func (h *Handler) handleAuthLogout(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	status, err := appAuthLogout(r)
+	status, err := appAuthLogout(h.accountService(), r)
 	if err != nil {
+		if errors.Is(err, driveworkspace.ErrUnmount) {
+			writeAgentOperationError(w, err, http.StatusConflict)
+			return
+		}
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}

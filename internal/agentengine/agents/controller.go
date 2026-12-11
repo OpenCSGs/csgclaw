@@ -978,7 +978,7 @@ func (s *Controller) CreateRecord(ctx context.Context, req CreateRequest) (Agent
 		if err := validateManagerRuntimeSpec(req.Spec); err != nil {
 			return Agent{}, err
 		}
-		if err := validateRuntimeOptionsWithoutMCP(req.Spec.RuntimeOptions); err != nil {
+		if err := validateWorkerRuntimeOptions(req.Spec.RuntimeOptions); err != nil {
 			return Agent{}, err
 		}
 		if !req.Replace && createSpecSetsMCPServers(req.Spec) {
@@ -1334,7 +1334,7 @@ func (s *Controller) replace(ctx context.Context, req CreateRequest) (Agent, err
 	spec.SetRuntimeConfig(runtimeCfg)
 
 	if isManagerAgent(existing) || isManagerCreateSpec(spec) {
-		if err := validateRuntimeOptionsWithoutMCP(spec.RuntimeOptions); err != nil {
+		if err := validateWorkerRuntimeOptions(spec.RuntimeOptions); err != nil {
 			return Agent{}, err
 		}
 		if managerReplaceSetsMCPServers(req) {
@@ -3044,7 +3044,7 @@ func (s *Controller) Close() error {
 			closeErr = errors.Join(closeErr, fmt.Errorf("close sandbox runtime %q: %w", name, err))
 		}
 	}
-	closeErr = errors.Join(closeErr, s.runtimeRegistry.Close())
+	closeErr = errors.Join(closeErr, s.runtimeRegistry.Close(), s.driveMounts.Close())
 	return closeErr
 }
 

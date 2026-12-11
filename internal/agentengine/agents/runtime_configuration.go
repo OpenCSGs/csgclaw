@@ -22,8 +22,11 @@ func (s *Controller) checkRuntimeConfiguration(ctx context.Context, id string) e
 	guard := s.runtimeConfigurationGuard
 	s.mu.Unlock()
 	if guard != nil {
-		return guard(ctx, id)
+		if err := guard(ctx, id); err != nil {
+			return err
+		}
 	}
+
 	return nil
 }
 

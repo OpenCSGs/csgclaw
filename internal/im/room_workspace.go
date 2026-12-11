@@ -26,6 +26,16 @@ func sameCollaborationCreation(room Room, req CreateRoomRequest) bool {
 	if room.SourceTeamID != req.SourceTeamID {
 		return false
 	}
+	var savedDrive, requestedDrive string
+	if room.Configuration != nil {
+		savedDrive = room.Configuration.DriveID
+	}
+	if req.Configuration != nil {
+		requestedDrive = req.Configuration.DriveID
+	}
+	if savedDrive != requestedDrive || savedDrive != "" && requestedWorkspaceDir(room.Configuration) != requestedWorkspaceDir(req.Configuration) {
+		return false
+	}
 	if !room.IsOnDemand() && !room.IsAutonomous() {
 		return true
 	}

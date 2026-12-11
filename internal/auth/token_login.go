@@ -89,7 +89,7 @@ func (s Service) EnsureTokenLogin(ctx context.Context, token string, endpoints E
 		},
 		LastRefresh: now,
 	}
-	if err := store.save(record, &CSGHubProviderCredentials{AIGatewayBaseURL: env.AIGatewayBaseURL}); err != nil {
+	if err := s.saveAccount(ctx, store, record, &CSGHubProviderCredentials{AIGatewayBaseURL: env.AIGatewayBaseURL}); err != nil {
 		return Status{}, err
 	}
 	return record.Status(), nil

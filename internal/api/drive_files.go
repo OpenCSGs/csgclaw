@@ -1,0 +1,244 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"os"
+	"path"
+	"runtime"
+	"time"
+
+	"csgclaw/internal/driveworkspace"
+	"csgclaw/internal/utils/filebrowse"
+)
+
+type driveFileRequest struct {
+	drivePathRequest
+	RequireMount bool `json:"require_mount,omitempty"`
+}
+
+type driveFileOperations interface {
+	List(context.Context, string) ([]driveworkspace.FileEntry, error)
+	ChildFolderCounts(context.Context, string) (map[string]int, error)
+	Mkdir(context.Context, string) error
+	Delete(context.Context, string, bool) error
+	Upload(context.Context, string, string) error
+}
+
+func (h *Handler) openDriveFiles(ctx context.Context, session *driveworkspace.Session, resource string, requireMount bool) (driveFileOperations, error) {
+	if h.workspace != nil {
+		root, err := h.workspace.DriveFilesRoot(ctx, resource, requireMount)
+		if err != nil && (requireMount || !errors.Is(err, driveworkspace.ErrMountUnavailable)) {
+			return nil, err
+		}
+		if root != nil && err == nil {
+			return driveworkspace.MountedFiles{Root: root}, nil
+		}
+	}
+	if requireMount {
+		return nil, driveworkspace.ErrMountUnavailable
+	}
+	files, err := session.OpenFiles(ctx, resource)
+	if err != nil {
+		return nil, err
+	}
+	return files, nil
+}
+
+func driveFileError(w http.ResponseWriter, err error) {
+	status := http.StatusBadGateway
+	switch {
+	case errors.Is(err, driveworkspace.ErrFilePath):
+		status = http.StatusBadRequest
+	case errors.Is(err, driveworkspace.ErrFileMissing):
+		status = http.StatusNotFound
+	case errors.Is(err, driveworkspace.ErrFileExists):
+		status = http.StatusConflict
+	case errors.Is(err, driveworkspace.ErrFileTransfer):
+	default:
+		writeAgentOperationError(w, err, status)
+		return
+	}
+	writeCodedAPIError(w, status, err.Error(), err.Error())
+}
+
+func (h *Handler) driveFileRequest(w http.ResponseWriter, r *http.Request, allowRoot bool) (driveFileOperations, driveFileRequest) {
+	var req driveFileRequest
+	session := h.readDriveRequestWithLimit(w, r, &req, 1<<20)
+	if session == nil || !req.valid(w, allowRoot) {
+		return nil, req
+	}
+	files, err := h.openDriveFiles(r.Context(), session, req.DriveID, req.RequireMount)
+	if err != nil {
+		driveFileError(w, err)
+	}
+	return files, req
+}
+
+type driveListEntry struct {
+	driveworkspace.EntryRef
+	Name       string    `json:"name"`
+	SizeBytes  *int64    `json:"size_bytes,omitempty"`
+	ModifiedAt time.Time `json:"modified_at"`
+	MimeType   string    `json:"mime_type"`
+}
+
+func (h *Handler) handleDriveFileList(w http.ResponseWriter, r *http.Request) {
+	files, req := h.driveFileRequest(w, r, true)
+	if files == nil {
+		return
+	}
+	entries, err := files.List(r.Context(), req.Path)
+	if err != nil {
+		driveFileError(w, err)
+		return
+	}
+	listed := make([]driveListEntry, 0, len(entries))
+	for i := range entries {
+		entry := &entries[i]
+		item := driveListEntry{
+			EntryRef:   driveworkspace.EntryRef{Path: path.Join(req.Path, entry.Name), IsDir: entry.IsDir},
+			Name:       entry.Name,
+			ModifiedAt: entry.ModTime,
+			MimeType:   entry.MimeType,
+		}
+		if !entry.IsDir && entry.Size >= 0 {
+			item.SizeBytes = &entry.Size
+		}
+		listed = append(listed, item)
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Entries []driveListEntry `json:"entries"`
+	}{listed})
+}
+
+func (h *Handler) handleDriveChildFolderCounts(w http.ResponseWriter, r *http.Request) {
+	files, req := h.driveFileRequest(w, r, true)
+	if files == nil {
+		return
+	}
+	counts, err := files.ChildFolderCounts(r.Context(), req.Path)
+	if err != nil {
+		driveFileError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		FolderCounts map[string]int `json:"folder_counts"`
+	}{counts})
+}
+
+func (h *Handler) handleDriveFileMkdir(w http.ResponseWriter, r *http.Request) {
+	files, req := h.driveFileRequest(w, r, false)
+	if files == nil {
+		return
+	}
+	if err := files.Mkdir(r.Context(), req.Path); err != nil {
+		driveFileError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusCreated)
+}
+
+func (h *Handler) handleDriveFileDelete(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		drivePathRequest
+		IsDir *bool `json:"is_dir"`
+	}
+	session := h.readDriveRequest(w, r, &req)
+	if session == nil || !req.valid(w, false) {
+		return
+	}
+	if req.IsDir == nil {
+		writeCodedAPIError(w, http.StatusBadRequest, "invalid_request", "is_dir is required")
+		return
+	}
+	files, err := h.openDriveFiles(r.Context(), session, req.DriveID, false)
+	if err == nil {
+		err = files.Delete(r.Context(), req.Path, *req.IsDir)
+	}
+	if err != nil && !errors.Is(err, driveworkspace.ErrFileMissing) {
+		driveFileError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) handleDriveFileUpload(w http.ResponseWriter, r *http.Request) {
+	session := h.authorizeDrive(w, r)
+	if session == nil {
+		return
+	}
+	query := r.URL.Query()
+	req := drivePathRequest{DriveID: query.Get("drive_id"), Path: query.Get("path")}
+	if !req.valid(w, false) {
+		return
+	}
+	files, err := h.openDriveFiles(r.Context(), session, req.DriveID, false)
+	if err != nil {
+		driveFileError(w, err)
+		return
+	}
+	tmp, err := os.CreateTemp("", "csgclaw-drive-upload-*")
+	if err != nil {
+		driveFileError(w, err)
+		return
+	}
+	defer os.Remove(tmp.Name())
+	defer tmp.Close()
+	// Stage the complete request before publishing an object to Drive.
+	if _, err = io.Copy(tmp, r.Body); err != nil {
+		driveFileError(w, err)
+		return
+	}
+	if err = tmp.Close(); err != nil {
+		driveFileError(w, err)
+		return
+	}
+	if err = files.Upload(r.Context(), req.Path, tmp.Name()); err != nil {
+		driveFileError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusCreated)
+}
+
+func (h *Handler) canOpenDriveLocally(r *http.Request) bool {
+	return (runtime.GOOS == "darwin" || runtime.GOOS == "windows") && h.workspaceOpenRequestAllowed(r)
+}
+
+func (h *Handler) handleDriveFileOpen(w http.ResponseWriter, r *http.Request) {
+	if !h.canOpenDriveLocally(r) {
+		writeCodedAPIError(w, http.StatusForbidden, "workspace_open_denied", "Local file manager is unavailable")
+		return
+	}
+	var req drivePathRequest
+	if h.readDriveRequest(w, r, &req) == nil || !req.valid(w, false) {
+		return
+	}
+	if h.workspace == nil {
+		writeCodedAPIError(w, http.StatusServiceUnavailable, "workspace_file_unavailable", "Workspace is unavailable")
+		return
+	}
+	root, err := h.workspace.DriveFilesRoot(r.Context(), req.DriveID, false)
+	if err != nil {
+		driveFileError(w, err)
+		return
+	}
+	if root == nil {
+		driveFileError(w, driveworkspace.ErrMountUnavailable)
+		return
+	}
+	entry, err := filebrowse.OpenRelativeRootEntry(root, req.Path)
+	if err != nil {
+		writeCodedAPIError(w, http.StatusBadRequest, "workspace_file_unavailable", "Drive entry is unavailable")
+		return
+	}
+	defer entry.Close()
+	info, err := entry.Stat()
+	if err != nil {
+		driveFileError(w, err)
+		return
+	}
+	h.launchWorkspaceTarget(w, r, workspaceLocation{AbsolutePath: entry.Name(), Directory: info.IsDir()}, "system")
+}

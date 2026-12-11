@@ -3,10 +3,13 @@ package api
 import (
 	"context"
 	agent "csgclaw/internal/agentengine/agents"
+	"csgclaw/internal/auth"
 	"csgclaw/internal/config"
 	agentruntime "csgclaw/internal/runtime"
+	"csgclaw/internal/taskconfig"
 	hub "csgclaw/internal/template"
 	"io"
+	"os"
 )
 
 // AgentServices supplies read-model, workspace, configuration and Runtime
@@ -25,11 +28,16 @@ type AgentRecords interface {
 	AuthorizesConnectorCapability(string, string) bool
 }
 type AgentWorkspace interface {
+	DriveFilesRoot(context.Context, string, bool) (*os.Root, error)
+	ChangeAccount(context.Context, auth.Account, func() error) error
 	SkillStatus(context.Context, string, string) (agent.WorkerSkillStatus, error)
 	AgentLayout(string) (agentruntime.Layout, error)
 	SkillsRoot(string) (string, error)
 	WorkspaceRoot(string) (string, error)
 	WorkspaceRootByID(string) (string, error)
+	OpenTaskDirectory(context.Context, agent.TaskDirectory) (string, error)
+	TaskDriveRoot(context.Context, taskconfig.Config) (string, error)
+	ConfiguredWorkspaceRoot(string, map[string]any) (string, error)
 	HubPublishSpec(string, bool) (hub.PublishSpec, error)
 	StreamLogs(context.Context, string, bool, int, io.Writer) error
 }

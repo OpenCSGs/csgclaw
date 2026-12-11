@@ -4,10 +4,13 @@ import (
 	"context"
 	"csgclaw/internal/agentengine/contract"
 	"csgclaw/internal/agentengine/registry"
+	"csgclaw/internal/auth"
+	"csgclaw/internal/driveworkspace"
 	"csgclaw/internal/resourcequery"
 	skilllocal "csgclaw/internal/skill/local"
 	skill "csgclaw/internal/skill/state"
 	"errors"
+	"os"
 )
 
 func (s *WorkspaceService) SkillSummaries(ctx context.Context, agentID string) ([]contract.SkillSummary, error) {
@@ -52,6 +55,7 @@ func (s *WorkspaceService) SkillSummariesPage(ctx context.Context, agentID strin
 // WorkspaceService owns layout lookup, read-only browsing/export and logs.
 // It does not expose Agent lifecycle or conversation execution operations.
 type WorkspaceService struct {
+	driveMounts driveworkspace.Manager
 	*Repository
 	models     *ModelConfiguration
 	registry   *registry.Registry
@@ -77,4 +81,16 @@ func (s *Controller) bindResources() {
 		s.WorkspaceService.models = &s.ModelConfiguration
 		s.WorkspaceService.registry = s.runtimeRegistry
 	})
+}
+
+func (s *WorkspaceService) ChangeAccount(ctx context.Context, next auth.Account, commit func() error) error {
+	return s.driveMounts.ChangeAccount(ctx, next, commit)
+}
+
+func (s *WorkspaceService) StartDrivePage(ctx context.Context) {
+	s.driveMounts.StartPage(ctx)
+}
+
+func (s *WorkspaceService) DriveFilesRoot(ctx context.Context, resource string, requireMount bool) (*os.Root, error) {
+	return s.driveMounts.FilesRoot(ctx, resource, requireMount)
 }

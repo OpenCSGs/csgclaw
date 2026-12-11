@@ -20,6 +20,7 @@ import (
 	"csgclaw/internal/config"
 	"csgclaw/internal/connectors"
 	"csgclaw/internal/conversationresource"
+	"csgclaw/internal/driveworkspace"
 	"csgclaw/internal/dshcli"
 	"csgclaw/internal/identity"
 	"csgclaw/internal/im"
@@ -40,6 +41,7 @@ import (
 	"csgclaw/internal/upgrade"
 	"csgclaw/internal/utils"
 	"csgclaw/internal/version"
+	"csgclaw/internal/winfsp"
 	"csgclaw/internal/worklease"
 	"encoding/json"
 	"errors"
@@ -58,6 +60,7 @@ import (
 )
 
 type Handler struct {
+	driveUsage                   driveworkspace.UsageCache
 	modelProviderUsage           modelprovider.AccountUsageCache
 	desktopOpenCSGCatalogOnce    sync.Once
 	compactionMu                 sync.Mutex
@@ -1860,6 +1863,32 @@ func writeAgentGetError(w http.ResponseWriter, err error) {
 }
 
 func writeAgentOperationErrorWithBillingURL(w http.ResponseWriter, err error, defaultStatus int, billingURL string) {
+	for _, rule := range []struct {
+		err    error
+		status int
+	}{
+		{winfsp.ErrCanceled, http.StatusConflict},
+		{winfsp.ErrRestart, http.StatusConflict},
+		{winfsp.ErrUnavailable, http.StatusServiceUnavailable},
+		{driveworkspace.ErrUnmount, http.StatusConflict},
+		{driveworkspace.ErrLoginRequired, http.StatusUnauthorized},
+		{driveworkspace.ErrServiceUnavailable, http.StatusForbidden},
+		{driveworkspace.ErrAccountChanged, http.StatusForbidden},
+		{driveworkspace.ErrDriveDenied, http.StatusForbidden},
+	} {
+		if errors.Is(err, rule.err) {
+			writeCodedAPIError(w, rule.status, rule.err.Error(), rule.err.Error())
+			return
+		}
+	}
+	if errors.Is(err, driveworkspace.ErrMountParent) {
+		writeCodedAPIError(w, http.StatusBadRequest, "drive_mount_parent_unavailable", err.Error())
+		return
+	}
+	if errors.Is(err, driveworkspace.ErrMountUnavailable) {
+		writeCodedAPIError(w, http.StatusServiceUnavailable, driveworkspace.ErrMountUnavailable.Error(), err.Error())
+		return
+	}
 	if errors.Is(err, im.ErrAgentIdentityDeleted) {
 		writeCodedAPIError(w, http.StatusConflict, "agent_identity_deleted", err.Error())
 		return
@@ -2614,6 +2643,8 @@ func writeAPIError(w http.ResponseWriter, err error, fallbackStatus int) {
 
 func knownAPIError(err error, fallbackStatus int) (string, int) {
 	switch {
+	case errors.Is(err, agent.ErrDriveSelectionDenied):
+		return "forbidden", http.StatusForbidden
 	case errors.Is(err, errFileReference):
 		return "file_reference_unavailable", fallbackStatus
 	case errors.Is(err, im.ErrTitleRequired):
@@ -2692,7 +2723,7 @@ func (h *Handler) handleLocalRoomByID(w http.ResponseWriter, r *http.Request, id
 				writeAgentSessionError(w, 400, "relay_task_text_only", "cloud task configuration is managed by its publisher", nil)
 				return
 			}
-			cfg, err := h.validateTaskConfiguration(room, req.Configuration)
+			cfg, err := h.validateTaskConfiguration(r, room, req.Configuration)
 			if err != nil {
 				writeAPIError(w, err, http.StatusBadRequest)
 				return
@@ -3421,6 +3452,12 @@ func (h *Handler) handleCreateRoom(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.CloudAgent != nil {
+		if req.Configuration != nil {
+			if _, err := agent.ResolveTaskDrive(*req.Configuration, false); err != nil {
+				writeAPIError(w, err, http.StatusBadRequest)
+				return
+			}
+		}
 		if err := h.prepareCloudTask(r.Context(), &req); err != nil {
 			writeAgentSessionError(w, 409, "relay_chat_reference_unavailable", err.Error(), nil)
 			return
@@ -3452,8 +3489,8 @@ func (h *Handler) handleCreateRoom(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err, http.StatusBadRequest)
 		return
 	}
-	if req.Configuration != nil {
-		cfg, err := h.validateTaskConfiguration(apitypes.Room{IsDirect: req.IsDirect, Type: req.Type, Members: req.MemberIDs}, req.Configuration)
+	if req.CloudAgent == nil || req.Configuration != nil {
+		cfg, err := h.validateTaskConfiguration(r, apitypes.Room{IsDirect: req.IsDirect, Type: req.Type, Members: req.MemberIDs}, req.Configuration)
 		if err != nil {
 			writeAPIError(w, err, http.StatusBadRequest)
 			return

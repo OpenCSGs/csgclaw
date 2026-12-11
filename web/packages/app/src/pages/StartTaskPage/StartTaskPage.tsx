@@ -17,6 +17,7 @@ import { isStoredTaskPromptMention, type TaskPromptMention, withoutTaskPromptFil
 import conversationSendButtonStyles from "@/components/business/ConversationPane/ConversationSendButton.module.css";
 import { CloudPrivacyDialog } from "@/components/business/CloudPrivacyDialog";
 import { useCloudSendConsent } from "@/hooks/workspace/useCloudSendConsent";
+import { usePersonalDrive } from "@/hooks/workspace/usePersonalDrive";
 import { useCloudAgents } from "@/hooks/workspace/useCloudAgents";
 import { createUUID } from "@/shared/lib/uuid";
 import { ResourceTag } from "@/components/business/ResourceTag";
@@ -107,6 +108,7 @@ import {
 } from "@/hooks/workspace/useConversationController";
 import { useInfiniteAgentSkills } from "@/hooks/workspace/useInfiniteAgentSkills";
 import { useSlashSelection } from "@/hooks/workspace/useSlashSelection";
+import { workspaceAccess } from "@/hooks/workspace/useWorkspaceDirectory";
 import { useTaskPromptMentions } from "./useTaskPromptMentions";
 import { TaskPromptEditor } from "./components/TaskPromptEditor";
 import {
@@ -125,6 +127,7 @@ import {
 } from "@/models/conversationResources";
 import { TaskConfigurationToolbar } from "@/components/business/TaskConfigurationToolbar";
 import { useWorkspaceDialogs } from "@/hooks/workspace/useWorkspaceDialogs";
+import { relativeDriveFolder } from "@/shared/storage/taskDirectories";
 import { TASK_EXAMPLES_HIDDEN_STORAGE_KEY } from "@/shared/storage/keys";
 import "@/components/business/ConversationPane/ConversationPane.css";
 
@@ -194,7 +197,26 @@ function StartTaskForm({
   );
   const cloud = useCloudAgents(controller.sidebarProps?.authStatus);
   const { openSettings } = useWorkspaceDialogs();
-  const [configuration, setConfiguration] = useState<TaskConfiguration>(initialConfiguration || {});
+  const personalDrive = usePersonalDrive(controller.sidebarProps?.authStatus);
+  const [draftConfiguration, setConfiguration] = useState<TaskConfiguration>(initialConfiguration || {});
+  const configuration = useMemo(() => {
+    if (!draftConfiguration.drive_id) return draftConfiguration;
+    const drive = personalDrive.data;
+    if (
+      drive &&
+      draftConfiguration.drive_id === drive.drive_id &&
+      relativeDriveFolder(drive.mount_point, draftConfiguration.workspace_dir ?? "") !== undefined
+    ) {
+      return draftConfiguration;
+    }
+    return { ...draftConfiguration, drive_id: drive?.drive_id, workspace_dir: drive?.mount_point };
+  }, [draftConfiguration, personalDrive.data]);
+  const resolvingDrive = Boolean(
+    draftConfiguration.drive_id &&
+    controller.sidebarProps?.authStatus?.authenticated &&
+    !personalDrive.data &&
+    !personalDrive.unavailable,
+  );
   const [{ target: targetOverride, revision }, setTarget] = useState({ target: initialTarget, revision: 0 });
   const target = targetOverride || location.state?.draftSelection?.target || "";
   const [collaborationMode, setCollaborationMode] = useState<keyof typeof collaborationModes>(RoomTypes.onDemand);
@@ -254,6 +276,11 @@ function StartTaskForm({
     !cloudTarget && (!selectedAgent || supportsTaskConfiguration(selectedAgent))
       ? configuration.workspace_dir
       : undefined;
+  const access = workspaceAccess(
+    controller.sidebarProps?.authStatus,
+    configuration.drive_id ?? draftConfiguration.drive_id,
+    personalDrive.isSuccess ? personalDrive.data.drive_id : undefined,
+  );
   const automaticWorkspace = !cloudTarget && !selectedAgent && !workspaceDir;
   const workspaceAgent = cloudTarget || automaticWorkspace ? undefined : (selectedAgent ?? manager);
   const workspaceAgentID = workspaceAgent?.id || "";
@@ -382,6 +409,7 @@ function StartTaskForm({
     value: draft,
     onChange: setDraft,
     chosen: mentions,
+    workspaceAccess: access,
     members: mentionMembers,
     editorRef,
     workspaceAgentID,
@@ -454,6 +482,7 @@ function StartTaskForm({
   const draftFileCount = promptMentions.fileReferences(draft).length;
   const cloudOffline = Boolean(selectedCloud && selectedCloud.status !== "online");
   const cannotSend =
+    resolvingDrive ||
     busy ||
     (awaitingAgent && !target) ||
     cloudRecipientUnavailable ||
@@ -663,6 +692,7 @@ function StartTaskForm({
     const fileReferences = selectedCloud ? [] : promptMentions.fileReferences(prompt);
     if (
       inFlight.current ||
+      resolvingDrive ||
       (awaitingAgent && !target) ||
       cloudRecipientUnavailable ||
       cloudOffline ||
@@ -734,7 +764,7 @@ function StartTaskForm({
               ? supportsTaskConfiguration(selectedAgent)
                 ? configuration
                 : undefined
-              : { workspace_dir: configuration.workspace_dir },
+              : { workspace_dir: configuration.workspace_dir, drive_id: configuration.drive_id },
           source_team_id: selectedTeam?.id,
           manager_id:
             selectedAgent || selectedCloud ? undefined : resolveAgentChannelUserID(manager) || manager?.id || undefined,
@@ -1198,6 +1228,7 @@ function StartTaskForm({
                         agent={selectedAgent || manager}
                         showModel={Boolean(selectedAgent)}
                         showDirectory
+                        personalDrive={personalDrive}
                         disabled={busy}
                       />
                       {!selectedAgent ? (
@@ -1389,6 +1420,7 @@ function StartTaskForm({
       <ChatSidePanel
         controller={sidePanel}
         fileScope={{
+          workspaceAccess: access,
           roomID: "",
           direct: Boolean(selectedAgent),
           sharedWorkspace: Boolean(workspaceDir && !selectedAgent),

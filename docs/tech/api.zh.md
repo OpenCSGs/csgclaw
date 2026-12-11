@@ -956,6 +956,57 @@ DSH Worker 的 `permission_mode` 可选 `workspace-write`、`read-only`、`dange
 - 更新后会做 bootstrap 配置校验
 - 如果默认模板变化且 agent service 已挂载，会同步更新 gateway runtime
 
+## 本地云盘 API
+
+以下 10 个接口均使用 `POST /api/v1/local/drive/<route>`。除上传文件外，请求体均为一个 JSON 对象，使用 `Content-Type: application/json`。调用方需要登录支持云盘的环境，并通过本机同源连接或服务管理凭证访问。打开本地文件管理器还需要本机桌面会话。
+
+调用 `personal` 时传入 `{}`。后续请求均使用它返回的 `drive_id`，调用方应当原样传递这个标识。所有 `path` 使用 `/` 分隔，均相对云盘根目录，包括列表和搜索结果中的路径。空字符串表示根目录。创建、上传、删除和打开条目需要非空路径。容量和大小使用整数字节，时间使用 RFC3339。表中的 `?` 表示可选字段，请求参数列仅列出公共参数 `drive_id` 以外的字段。
+
+| 路由 | 请求参数 | 成功响应 |
+| --- | --- | --- |
+| `personal` | 空对象 | `200 {drive_id, user_id, mount_point, can_open_locally}` |
+| `usage` | `path?: string = ""`，`refresh?: boolean = false` | `200 {status, quota_bytes?, used_bytes?, directory_bytes, calculated_at?}` |
+| `files/list` | `path?: string = ""`，`require_mount?: boolean = false` | `200 {entries: [{path, is_dir, name, size_bytes?, modified_at, mime_type}]}` |
+| `files/search` | `query: string`，`cursor?: integer = 0` | `200 {status, entries: [{path, is_dir}], next_cursor?}` |
+| `files/folder-counts` | `path?: string = ""`，`require_mount?: boolean = false` | `200 {folder_counts: {<子目录名称>: integer}}` |
+| `missing-directories` | `paths: string[]`，最多 20 个 | `200 {missing_paths: string[]}` |
+| `files/mkdir` | `path: string`，`require_mount?: boolean = false` | `201`，响应体为空 |
+| `files/upload` | URL 查询参数为 `drive_id`、`path`，请求体为单个文件的二进制内容，使用 `application/octet-stream` | `201`，响应体为空 |
+| `files/delete` | `path: string`，`is_dir: boolean` | `204`，响应体为空，目标已经删除时也返回成功 |
+| `files/open` | `path: string` | `204`，响应体为空 |
+
+在个人云盘响应中，`user_id` 为当前登录账户的名称，`mount_point` 为云盘在这台设备上的预期绝对路径。
+
+例如，向 `files/list` 发送 `{"drive_id":"personal-example","path":"Reports"}` 会返回该目录下的直接子项。后续操作直接使用每个条目的 `path`。目录的递归大小按目录名称从 `usage.directory_bytes` 读取。零字节文件的 `size_bytes` 为 `0`。
+
+```json
+{
+  "entries": [
+    {
+      "path": "Reports/June",
+      "is_dir": true,
+      "name": "June",
+      "modified_at": "2026-12-01T09:00:00Z",
+      "mime_type": "inode/directory"
+    },
+    {
+      "path": "Reports/empty.txt",
+      "is_dir": false,
+      "name": "empty.txt",
+      "size_bytes": 0,
+      "modified_at": "2026-12-01T09:00:00Z",
+      "mime_type": "text/plain"
+    }
+  ]
+}
+```
+
+- **容量。** `used_bytes` 表示整个云盘的已用空间。`quota_bytes` 来自 Drive IAM 的 `getinfo`，值为 `0` 表示不限额，缺少字段表示配额未知。首次扫描完成前，`directory_bytes` 为 `null`，响应省略 `used_bytes` 和 `calculated_at`。完成扫描后，没有子目录时返回 `{}`，已知为空的子目录大小为 `0`。传入一次 `refresh: true` 可以请求重新统计，随后使用默认值轮询。
+- **搜索。** `query` 需要包含非空白字符。搜索范围为整个云盘，按文件和目录名称进行子串匹配，忽略大小写。每页最多 100 项。使用相同关键词并原样传入 `next_cursor` 可以获取下一页。省略该字段表示当前扫描结果已无后续页。空结果返回 `entries: []`。
+- **扫描状态。** 容量统计和搜索使用同一份远程文件清单，挂载失败时也可以使用。`ready` 表示扫描成功，`calculating` 表示扫描中，`unavailable` 表示扫描失败。重新扫描期间或扫描失败时，两个接口都可能返回上一次成功的结果。扫描期间可以轮询，扫描结果更新后应从搜索首页重新分页。
+- **本地挂载。** `require_mount: true` 要求挂载可用。云盘页面挂载不可用时，普通文件操作可以通过 rclone 访问远端。`folder_counts` 按直接子目录名称返回其中的直接子目录数量，数量为零时省略该名称。`missing-directories` 需要可用的挂载，返回请求路径中已经消失或已经变为文件的目录，空结果为 `{"missing_paths":[]}`。`can_open_locally` 为真时可以展示本地打开操作。
+- **错误。** 云盘错误响应包含错误代码，例如 `{"error":{"code":"invalid_request","message":"drive_id is required"}}`。常见状态码包括参数无效 `400`、缺少访问权限或未登录 `401`、操作被拒绝 `403`、条目不存在 `404`、名称冲突 `409`、传输失败 `502` 和挂载不可用 `503`。
+
 ## 本地 IM API
 
 这组接口对应 CSGClaw 本地 IM 数据。

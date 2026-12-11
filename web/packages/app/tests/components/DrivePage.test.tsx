@@ -1,0 +1,298 @@
+import { fireEvent, render, screen, within, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router-dom";
+import { deleteDriveEntry, listDriveFiles, openDriveEntry, searchDriveFiles, uploadDriveFile } from "@/api/driveFiles";
+import { getDriveUsage, getPersonalDrive } from "@/api/driveWorkspace";
+import { WorkspaceControllerProvider, type WorkspaceController } from "@/hooks/workspace";
+import { emptyAuthStatus } from "@/models/auth";
+import DrivePage from "@/pages/DrivePage/DrivePage";
+import { createTranslator } from "@/shared/i18n";
+import { createQueryWrapper } from "../helpers/queryClient";
+
+vi.mock("@/api/driveFiles");
+vi.mock("@/api/driveWorkspace");
+
+const drive = { drive_id: "personal-alice", user_id: "alice", mount_point: "/mnt/alice", can_open_locally: true };
+
+beforeEach(() => {
+  vi.mocked(getDriveUsage).mockResolvedValue({ status: "ready", used_bytes: 0, directory_bytes: {} });
+});
+
+function renderDrive(canOpen = true) {
+  vi.mocked(getPersonalDrive).mockResolvedValue({ ...drive, can_open_locally: canOpen });
+  const t = createTranslator("en");
+  const controller = {
+    t,
+    sidebarProps: {
+      t,
+      locale: "en",
+      authStatus: { ...emptyAuthStatus(), authenticated: true, user_id: drive.user_id },
+    },
+  } as WorkspaceController;
+  return render(
+    <MemoryRouter initialEntries={["/drive"]}>
+      <WorkspaceControllerProvider controller={controller}>
+        <DrivePage />
+      </WorkspaceControllerProvider>
+    </MemoryRouter>,
+    { wrapper: createQueryWrapper().wrapper },
+  );
+}
+
+test("lists project folders in the sidebar and returns to the root through the breadcrumb", async () => {
+  const user = userEvent.setup();
+  const project = { name: "Design", path: "Design", is_dir: true, modified_at: "", mime_type: "inode/directory" };
+  vi.mocked(listDriveFiles).mockImplementation(async (_, path) => (path === "" ? [project] : []));
+  renderDrive();
+
+  const sidebar = within(await screen.findByRole("complementary", { name: "All projects" }));
+  const folder = await sidebar.findByRole("button", { name: project.name });
+  expect(sidebar.getAllByRole("button")).toEqual([sidebar.getByRole("button", { name: "New project" }), folder]);
+  await user.click(folder);
+  expect(folder).toHaveAttribute("aria-current", "page");
+  const breadcrumb = within(screen.getByRole("navigation", { name: "Drive location" }));
+  await user.click(breadcrumb.getByRole("button", { name: "All projects" }));
+  expect(within(screen.getByRole("table")).getByRole("button", { name: project.name })).toBeVisible();
+});
+
+test("displays and sorts remote directory sizes without a mount", async () => {
+  const user = userEvent.setup();
+  vi.mocked(listDriveFiles).mockResolvedValue(
+    ["A", "B", "Empty", "Local"].map((name) => ({
+      name,
+      path: name,
+      is_dir: true,
+
+      modified_at: "",
+      mime_type: "inode/directory",
+    })),
+  );
+  vi.mocked(getDriveUsage).mockResolvedValue({
+    status: "ready",
+    used_bytes: 70,
+    quota_bytes: 0,
+    directory_bytes: { A: 50, B: 20, Empty: 0 },
+  });
+  renderDrive(false);
+  expect(await screen.findByText("Used 70 B / Unlimited")).toBeVisible();
+  const table = within(screen.getByRole("table"));
+  await user.click(table.getByRole("button", { name: "Size" }));
+  const rows = table.getAllByRole("row").slice(1);
+  expect(rows.map((row) => within(row).getAllByRole("cell")[3].textContent)).toEqual(["50 B", "20 B", "0 B", "—"]);
+});
+
+test("finds files across projects and reveals the selected file in its own folder", async () => {
+  const user = userEvent.setup();
+  const folder = { name: "First", path: "First", is_dir: true, modified_at: "", mime_type: "" };
+  const file = { ...folder, name: "Readme.md", path: "Other/docs/Readme.md", is_dir: false, size_bytes: 1 };
+  vi.mocked(listDriveFiles).mockImplementation(async (_, path) =>
+    path === "" ? [folder] : path === "Other/docs" ? [file] : [],
+  );
+  vi.mocked(searchDriveFiles).mockResolvedValue({
+    status: "ready",
+    entries: [
+      { path: "First/Readme.md", is_dir: false },
+      { path: "Other/docs/Readme.md", is_dir: false },
+    ],
+  });
+  renderDrive(false);
+  const sidebar = within(await screen.findByRole("complementary", { name: "All projects" }));
+  await user.click(await sidebar.findByRole("button", { name: "First" }));
+  const input = screen.getByRole("searchbox");
+  await user.type(input, "Readme");
+  const results = within(await screen.findByRole("region", { name: "Search results" }));
+  await user.click(await results.findByRole("button", { name: "Other/docs/Readme.md" }));
+  expect(input).toHaveValue("");
+  expect(await screen.findByRole("checkbox", { name: "Select Readme.md" })).toBeChecked();
+  expect(within(screen.getByRole("navigation", { name: "Drive location" })).getByText("Other")).toBeInTheDocument();
+  expect(vi.mocked(searchDriveFiles).mock.calls.map((call) => call[1])).toEqual(["Readme"]);
+});
+
+test("shows file sizes, folder sizes, used space and quota in binary units", async () => {
+  vi.mocked(listDriveFiles).mockResolvedValue([
+    { path: "Reports", name: "Reports", is_dir: true, modified_at: "", mime_type: "inode/directory" },
+    {
+      path: "notes.txt",
+      name: "notes.txt",
+      is_dir: false,
+      size_bytes: 10_244,
+      modified_at: "",
+      mime_type: "text/plain",
+    },
+  ]);
+  vi.mocked(getDriveUsage).mockResolvedValue({
+    status: "ready",
+    used_bytes: 110_545,
+    quota_bytes: 50 * 1024 ** 3,
+    directory_bytes: { Reports: 100_301 },
+  });
+  renderDrive();
+  expect(await screen.findByText("Used 108 KiB / 50 GiB")).toBeVisible();
+  const table = within(screen.getByRole("table"));
+  expect(table.getByRole("cell", { name: "98 KiB" })).toBeVisible();
+  expect(table.getByRole("cell", { name: "10 KiB" })).toBeVisible();
+});
+
+test("refreshes the file list from the Sync button", async () => {
+  const user = userEvent.setup();
+  const file = {
+    name: "notes.md",
+    path: "notes.md",
+    is_dir: false,
+    size_bytes: 24,
+    modified_at: "",
+    mime_type: "text/markdown",
+  };
+  vi.mocked(listDriveFiles).mockResolvedValue([file]);
+  renderDrive();
+  await screen.findByText(file.name);
+
+  vi.mocked(listDriveFiles).mockResolvedValue([{ ...file, name: "updated.md", path: "updated.md" }]);
+  await user.click(screen.getByRole("button", { name: "Sync" }));
+  expect(await screen.findByText("updated.md")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Sync" })).toHaveTextContent("Sync");
+});
+
+test("reveals a drive file through its actions menu", async () => {
+  const user = userEvent.setup();
+  const name = "notes.md";
+  vi.mocked(listDriveFiles).mockResolvedValue([
+    {
+      name,
+      path: name,
+      is_dir: false,
+      size_bytes: 24,
+      modified_at: "2026-12-01T09:00:00Z",
+      mime_type: "text/markdown",
+    },
+  ]);
+  renderDrive();
+
+  const filename = await screen.findByText(name);
+  await user.click(filename);
+  await user.dblClick(filename);
+  expect(openDriveEntry).not.toHaveBeenCalled();
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(screen.queryByRole("complementary", { name: "Attachment preview" })).not.toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: `More actions for ${name}` }));
+  const menu = within(screen.getByRole("menu"));
+  fireEvent.keyDown(menu.getByRole("menuitem", { name: "Open locally" }), { key: "ArrowRight" });
+  await user.click(await screen.findByRole("menuitem", { name: "Open containing folder" }));
+  expect(openDriveEntry).toHaveBeenCalledWith(drive.drive_id, name);
+});
+
+test("shows availability for an unsupported login environment without accessing files", async () => {
+  vi.mocked(getPersonalDrive).mockRejectedValueOnce({ code: "drive_service_unavailable" });
+  vi.mocked(listDriveFiles).mockClear();
+  renderDrive();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Drive is not available in this environment yet.");
+  expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+  expect(listDriveFiles).not.toHaveBeenCalled();
+});
+
+test("uploads a selected file to the current directory", async () => {
+  const user = userEvent.setup();
+  vi.mocked(listDriveFiles).mockResolvedValue([projectFolder]);
+  const upload = vi.mocked(uploadDriveFile).mockReset().mockResolvedValue(undefined);
+  const { container } = renderDrive();
+  const sidebar = within(await screen.findByRole("complementary", { name: "All projects" }));
+  await user.click(await sidebar.findByRole("button", { name: "Project" }));
+  const input = container.querySelector<HTMLInputElement>('input[type="file"]:not([webkitdirectory])')!;
+  const file = new File(["example"], "notes.txt");
+  await user.upload(input, file);
+  expect(upload).toHaveBeenCalledWith(drive.drive_id, "Project/notes.txt", file, expect.any(AbortSignal));
+  expect(input).toHaveValue("");
+});
+
+test("resumes a folder upload at the failed file in its original directory", async () => {
+  const user = userEvent.setup();
+  vi.mocked(listDriveFiles).mockResolvedValue([
+    { name: "Project", path: "Project", is_dir: true, modified_at: "", mime_type: "" },
+  ]);
+  const upload = vi.mocked(uploadDriveFile).mockReset().mockResolvedValue(undefined);
+  upload
+    .mockResolvedValueOnce(undefined)
+    .mockRejectedValueOnce(new Error("interrupted"))
+    .mockRejectedValueOnce({ code: "drive_file_exists" });
+  const { container } = renderDrive();
+  const nav = within(await screen.findByRole("complementary", { name: "All projects" }));
+  await user.click(await nav.findByRole("button", { name: "Project" }));
+  const files = ["a", "b", "c"].map((name) => {
+    const file = new File([name], name);
+    Object.defineProperty(file, "webkitRelativePath", { value: "folder/" + name });
+    return file;
+  });
+  fireEvent.change(container.querySelector("input[webkitdirectory]")!, { target: { files } });
+  expect(await screen.findByRole("alert")).toHaveTextContent("folder/b");
+  expect(screen.queryByRole("button", { name: "Skip this file" })).toBeNull();
+  await user.click(
+    within(screen.getByRole("navigation", { name: "Drive location" })).getByRole("button", { name: "All projects" }),
+  );
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+  await user.click(await screen.findByRole("button", { name: "Skip this file" }));
+  await waitFor(() =>
+    expect(upload.mock.calls.map(([, path]) => path)).toEqual([
+      "Project/folder/a",
+      "Project/folder/b",
+      "Project/folder/b",
+      "Project/folder/c",
+    ]),
+  );
+});
+
+const documentFile = {
+  name: "notes.md",
+  path: "notes.md",
+  is_dir: false,
+  size_bytes: 24,
+  modified_at: "",
+  mime_type: "",
+};
+const projectFolder = { ...documentFile, name: "Project", path: "Project", is_dir: true };
+
+test("confirms a mixed selection and retries only the entries still to delete", async () => {
+  const user = userEvent.setup();
+  const directory = "Design";
+  let children = [documentFile, projectFolder];
+  vi.mocked(listDriveFiles).mockImplementation(async (_, path) =>
+    path === directory
+      ? children.map((entry) => ({ ...entry, path: directory + "/" + entry.name }))
+      : [{ ...projectFolder, name: directory, path: directory }],
+  );
+  const remove = vi.mocked(deleteDriveEntry).mockReset();
+  remove
+    .mockImplementationOnce(async () => {
+      children = [documentFile];
+    })
+    .mockRejectedValueOnce({ code: "drive_file_transfer_failed" })
+    .mockImplementationOnce(async () => {
+      children = [];
+    });
+  renderDrive();
+  const sidebar = within(await screen.findByRole("complementary", { name: "All projects" }));
+  await user.click(await sidebar.findByRole("button", { name: directory }));
+  await screen.findByText(documentFile.name);
+  await user.click(screen.getByRole("checkbox", { name: "Select all" }));
+  expect(screen.getByText("2 selected")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Delete" }));
+  let dialog = within(screen.getByRole("dialog"));
+  expect(dialog.getByText("Design/Project")).toBeVisible();
+  expect(dialog.getByText("Design/notes.md")).toBeVisible();
+  await user.click(dialog.getByRole("button", { name: "Cancel" }));
+  expect(remove).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "Delete" }));
+  dialog = within(screen.getByRole("dialog"));
+  await user.click(dialog.getByRole("button", { name: "Delete" }));
+  expect(await dialog.findByRole("alert")).toHaveTextContent("Could not delete notes.md");
+  expect(dialog.queryByText("Design/Project")).toBeNull();
+  expect(dialog.getByText("Design/notes.md")).toBeVisible();
+  await user.click(dialog.getByRole("button", { name: "Delete" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(remove.mock.calls).toEqual([
+    [drive.drive_id, "Design/Project", true],
+    [drive.drive_id, "Design/notes.md", false],
+    [drive.drive_id, "Design/notes.md", false],
+  ]);
+  expect(await screen.findByText("This directory is empty")).toBeVisible();
+});

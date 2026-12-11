@@ -2487,14 +2487,15 @@ func TestUpdateRejectsMCPRuntimeOptions(t *testing.T) {
 	}
 }
 
-func TestValidateRuntimeOptionsWithoutMCPRejectsBothReservedKeys(t *testing.T) {
+func TestValidateWorkerRuntimeOptionsRejectsReservedKeys(t *testing.T) {
 	for name, runtimeOptions := range map[string]map[string]any{
-		"mcp":        {"mcp": map[string]any{}},
-		"mcpServers": {"mcpServers": map[string]any{}},
+		"drive_workspace": {"drive_workspace": map[string]any{}},
+		"mcp":             {"mcp": map[string]any{}},
+		"mcpServers":      {"mcpServers": map[string]any{}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if err := validateRuntimeOptionsWithoutMCP(runtimeOptions); err == nil {
-				t.Fatalf("validateRuntimeOptionsWithoutMCP(%#v) error = nil", runtimeOptions)
+			if err := validateWorkerRuntimeOptions(runtimeOptions); err == nil {
+				t.Fatalf("validateWorkerRuntimeOptions(%#v) error = nil", runtimeOptions)
 			}
 		})
 	}

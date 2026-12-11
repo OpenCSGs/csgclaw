@@ -992,6 +992,57 @@ Notes:
 - The updated config is validated after modification
 - If the default templates change and the agent service is mounted, the gateway runtime is updated as well
 
+## Local Drive API
+
+All ten routes use `POST /api/v1/local/drive/<route>`. Send one JSON object with `Content-Type: application/json`, except for binary uploads. The caller needs a signed-in account in a supported Drive environment and either a same-origin loopback connection or a server management credential. Opening the local file manager also requires a local desktop session.
+
+Call `personal` with `{}` and use its opaque `drive_id` for every subsequent request. Paths use `/` and are relative to the Drive root, including paths in search and list responses. The empty string identifies the root. File operations that target an entry require a nonempty path. Byte counts are integers and timestamps use RFC3339. In the table, `?` marks an optional field. The request column lists fields in addition to the required `drive_id`.
+
+| Route | Request fields | Success response |
+| --- | --- | --- |
+| `personal` | Empty object | `200 {drive_id, user_id, mount_point, can_open_locally}` |
+| `usage` | `path?: string = ""`, `refresh?: boolean = false` | `200 {status, quota_bytes?, used_bytes?, directory_bytes, calculated_at?}` |
+| `files/list` | `path?: string = ""`, `require_mount?: boolean = false` | `200 {entries: [{path, is_dir, name, size_bytes?, modified_at, mime_type}]}` |
+| `files/search` | `query: string`, `cursor?: integer = 0` | `200 {status, entries: [{path, is_dir}], next_cursor?}` |
+| `files/folder-counts` | `path?: string = ""`, `require_mount?: boolean = false` | `200 {folder_counts: {<child name>: integer}}` |
+| `missing-directories` | `paths: string[]` (at most 20) | `200 {missing_paths: string[]}` |
+| `files/mkdir` | `path: string`, `require_mount?: boolean = false` | `201`, empty body |
+| `files/upload` | Query parameters `drive_id`, `path`. Body contains one file as `application/octet-stream` | `201`, empty body |
+| `files/delete` | `path: string`, `is_dir: boolean` | `204`, empty body, including when the entry is already absent |
+| `files/open` | `path: string` | `204`, empty body |
+
+In the personal Drive response, `user_id` is the signed-in account name and `mount_point` is the expected absolute path on this computer.
+
+A list request for `{"drive_id":"personal-example","path":"Reports"}` returns only immediate children. Pass each returned path directly to the next operation. A directory gets its recursive size from `usage.directory_bytes`, keyed by its name. A zero-byte file has `size_bytes: 0`.
+
+```json
+{
+  "entries": [
+    {
+      "path": "Reports/June",
+      "is_dir": true,
+      "name": "June",
+      "modified_at": "2026-12-01T09:00:00Z",
+      "mime_type": "inode/directory"
+    },
+    {
+      "path": "Reports/empty.txt",
+      "is_dir": false,
+      "name": "empty.txt",
+      "size_bytes": 0,
+      "modified_at": "2026-12-01T09:00:00Z",
+      "mime_type": "text/plain"
+    }
+  ]
+}
+```
+
+- **Usage.** `used_bytes` covers the entire Drive. `quota_bytes` comes from Drive IAM `getinfo`. Zero means unlimited and an omitted quota is unknown. Before the first successful scan, `directory_bytes` is `null` and `used_bytes` and `calculated_at` are absent. After a scan, an empty directory map is `{}` and a known empty child has size `0`. Send `refresh: true` to request a new scan, then poll with the default value.
+- **Search.** A nonblank query matches file and folder names across the Drive by case-insensitive substring. A page contains up to 100 matches. Pass `next_cursor` unchanged with the same query to get the next page. Its absence marks the final page of the available snapshot. An empty collection is `entries: []`.
+- **Scan status.** Usage and search share one remote listing and work without a mount. `ready` means the scan succeeded, `calculating` means it is running, and `unavailable` means it failed. During a refresh or after a failure both endpoints can return the last successful snapshot. Poll while calculating and restart search pagination after a new scan.
+- **Mounted directories.** `require_mount: true` requires a working mount. Ordinary file operations can use rclone directly when the page mount is unavailable. Folder counts report each child's immediate subfolder count, omitting zeros. `missing-directories` requires the mount and reports requested paths that are missing or no longer directories. An empty result is `{"missing_paths":[]}`. Show the local open action when `can_open_locally` is true.
+- **Errors.** Drive errors carry a machine-readable code, for example `{"error":{"code":"invalid_request","message":"drive_id is required"}}`. Common statuses include `400` for invalid input, `401` for missing access or login, `403` for a denied operation, `404` for a missing entry, `409` for a name conflict, `502` for a transfer failure and `503` for an unavailable mount.
+
 ## Local IM API
 
 These endpoints expose CSGClaw local IM data.

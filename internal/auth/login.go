@@ -40,7 +40,11 @@ type CallbackOptions struct {
 	AdvertiseBaseURL string
 }
 
+// AccountChange serializes a credential update with consumers of the previous login.
+type AccountChange func(ctx context.Context, next Account, commit func() error) error
+
 type Service struct {
+	ChangeAccount  AccountChange
 	Store          Store
 	HTTPClient     *http.Client
 	OpenCSGBaseURL string
@@ -151,12 +155,23 @@ func (s *Service) Login(_ context.Context, opts ...LoginOptions) (LoginResponse,
 	return LoginResponse{LoginURL: s.buildLoginURL(callbackURL, env.OpenCSGBaseURL)}, nil
 }
 
-func (s *Service) Logout(context.Context) (Status, error) {
+func (s *Service) commitAccount(ctx context.Context, next Account, commit func() error) error {
+	if s.ChangeAccount != nil {
+		return s.ChangeAccount(ctx, next, commit)
+	}
+	return commit()
+}
+
+func (s *Service) saveAccount(ctx context.Context, store Store, record Record, gateway *CSGHubProviderCredentials) error {
+	return s.commitAccount(ctx, record.Account, func() error { return store.save(record, gateway) })
+}
+
+func (s *Service) Logout(ctx context.Context) (Status, error) {
 	store, err := s.store()
 	if err != nil {
 		return Status{}, err
 	}
-	if err := store.Delete(); err != nil {
+	if err := s.commitAccount(ctx, Account{}, store.Delete); err != nil {
 		return Status{}, err
 	}
 	return Status{}, nil
@@ -242,7 +257,7 @@ func (s *Service) completeCallbackWithAdvertiseBaseURL(ctx context.Context, valu
 			AIGatewayBuiltinAPIKey: builtinAPIKey,
 		}
 	}
-	if err := store.save(record, gateway); err != nil {
+	if err := s.saveAccount(ctx, store, record, gateway); err != nil {
 		return "", err
 	}
 

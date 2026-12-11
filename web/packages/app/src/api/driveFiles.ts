@@ -1,0 +1,51 @@
+import { post, request } from "./client";
+
+import type { DriveScanStatus } from "./driveWorkspace";
+
+export type DriveEntryRef = { path: string; is_dir: boolean };
+export type DriveFile = DriveEntryRef & { name: string; size_bytes?: number; modified_at: string; mime_type: string };
+const base = "api/v1/local/drive/files/";
+
+type DriveSearchResults = {
+  status: DriveScanStatus;
+  entries: DriveEntryRef[];
+  next_cursor?: number;
+};
+
+export function searchDriveFiles(driveID: string, query: string, cursor: number, signal?: AbortSignal) {
+  return post<DriveSearchResults>(base + "search", { drive_id: driveID, query, cursor }, { signal });
+}
+
+export async function listDriveFiles(driveID: string, path: string, signal?: AbortSignal, requireMount = false) {
+  const { entries } = await post<{ entries: DriveFile[] }>(
+    base + "list",
+    { drive_id: driveID, path, require_mount: requireMount },
+    { signal },
+  );
+  return entries;
+}
+export async function getDriveChildFolderCounts(driveID: string, path: string, signal?: AbortSignal) {
+  const { folder_counts } = await post<{ folder_counts: Record<string, number> }>(
+    base + "folder-counts",
+    { drive_id: driveID, path, require_mount: true },
+    { signal },
+  );
+  return folder_counts;
+}
+export function createDriveDirectory(driveID: string, path: string) {
+  return post<void>(base + "mkdir", { drive_id: driveID, path });
+}
+export function deleteDriveEntry(driveID: string, path: string, isDir: boolean) {
+  return post<void>(base + "delete", { drive_id: driveID, path, is_dir: isDir });
+}
+export function uploadDriveFile(driveID: string, path: string, file: File, signal?: AbortSignal) {
+  return request<void>(base + "upload?" + new URLSearchParams({ drive_id: driveID, path }), {
+    method: "POST",
+    headers: { "Content-Type": "application/octet-stream" },
+    body: file,
+    signal,
+  });
+}
+export function openDriveEntry(driveID: string, path: string) {
+  return post<void>(base + "open", { drive_id: driveID, path });
+}

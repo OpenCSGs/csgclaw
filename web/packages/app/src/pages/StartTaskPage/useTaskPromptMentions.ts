@@ -1,8 +1,6 @@
-import { apiErrorCode } from "@/api/client";
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import type { MentionPickerUser } from "@/components/business/ConversationPane";
-import { useQuery } from "@tanstack/react-query";
-import { fetchWorkspaceDirectory } from "@/api/chatFiles";
+import { useWorkspaceDirectory, type WorkspaceAccess } from "@/hooks/workspace/useWorkspaceDirectory";
 import { fileReferenceKey, type ComposerFileReference } from "@/models/fileReferences";
 import { getMentionCandidates, indexComposerMentionNames, splitTextSegmentByMentions } from "@/models/composer";
 import {
@@ -22,6 +20,7 @@ export function useTaskPromptMentions({
   editorRef,
   workspaceAgentID,
   workspaceDir,
+  workspaceAccess,
   disabled,
 }: {
   value: string;
@@ -32,6 +31,7 @@ export function useTaskPromptMentions({
   disabled: boolean;
   workspaceAgentID: string;
   workspaceDir?: string;
+  workspaceAccess?: WorkspaceAccess;
 }) {
   const [mention, setMention] = useState<{ start: number; end: number; query: string } | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -39,11 +39,12 @@ export function useTaskPromptMentions({
   const pendingCaret = useRef<number | null>(null);
   const latestDraft = useRef({ value, chosen });
   const composing = useRef(false);
-  const listing = useQuery({
-    queryKey: ["chat-workspace", "", workspaceAgentID, directory, workspaceDir],
-    queryFn: ({ signal }) => fetchWorkspaceDirectory(workspaceAgentID, directory, signal, "", workspaceDir),
-    enabled: Boolean(mention && !disabled && workspaceAgentID),
-  });
+  const listing = useWorkspaceDirectory(
+    { workspaceDir, workspaceAccess },
+    workspaceAgentID,
+    directory,
+    Boolean(mention && !disabled),
+  );
   const scopedMentions = chosen.filter(
     (item) =>
       !("reference" in item) || (item.reference.source === "workspace" && item.reference.agent_id === workspaceAgentID),
@@ -234,19 +235,17 @@ export function useTaskPromptMentions({
   return {
     candidates,
     directoryStatus:
-      mention && !disabled && workspaceAgentID && (listing.isError || !candidates.some((item) => item.fileReference))
+      mention && !disabled && workspaceAgentID && (listing.errorLabel || !candidates.some((item) => item.fileReference))
         ? {
             path: directory,
-            message: listing.isError
-              ? apiErrorCode(listing.error) === "unauthorized"
-                ? ("chatWorkspaceFilesAuthenticationRequired" as const)
-                : ("chatWorkspaceFilesLoadFailed" as const)
-              : listing.isPending
+            message:
+              listing.errorLabel ??
+              (listing.loading
                 ? ("agentWorkspaceLoading" as const)
                 : listing.data?.entries?.length
                   ? ("workspaceSearchNoResults" as const)
-                  : ("agentWorkspaceEmpty" as const),
-            retry: listing.isError ? () => void listing.refetch() : undefined,
+                  : ("agentWorkspaceEmpty" as const)),
+            retry: listing.retry,
           }
         : null,
     mentionRanges: scopedMentions

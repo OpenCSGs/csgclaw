@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Folder, House } from "lucide-react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { Cloud, Folder, House, Pencil } from "lucide-react";
 import {
   Button,
   Combobox,
@@ -12,10 +12,23 @@ import {
   TextInput,
   Tooltip,
 } from "@/components/ui";
+import { getMissingDriveDirectories } from "@/api/driveWorkspace";
+import { localizeAPIError } from "@/shared/i18n";
 import { pickLocalDirectoryPath } from "@/components/business/ProfileControls/runtimeOptionDirectoryPicker";
-import { readTaskDirectories, rememberTaskDirectory } from "@/shared/storage/taskDirectories";
+import {
+  readTaskDirectories,
+  rememberTaskDirectory,
+  readCloudTaskDirectories,
+  forgetCloudTaskDirectories,
+  rememberCloudTaskDirectory,
+  type CloudTaskDirectory,
+} from "@/shared/storage/taskDirectories";
 import type { TranslateFn } from "@/models/conversations";
+import { TaskCloudDrivePicker, type TaskCloudDriveChoice } from "./TaskCloudDrivePicker";
 import styles from "./TaskConfigurationToolbar.module.css";
+
+const localOptionValue = (path: string) => (path ? JSON.stringify([path]) : "");
+const cloudOptionValue = (id: string, path: string) => JSON.stringify([id, path]);
 
 function AddDirectoryIcon() {
   return (
@@ -45,6 +58,7 @@ export function TaskDirectoryPicker({
   defaultDirectory,
   defaultLabel,
   defaultHint,
+  cloudDrive,
   locked,
   disabled,
   onChoose,
@@ -54,25 +68,89 @@ export function TaskDirectoryPicker({
   defaultDirectory: string;
   defaultLabel?: string;
   defaultHint?: string;
+  cloudDrive?: TaskCloudDriveChoice;
   locked: boolean;
   disabled: boolean;
   onChoose: (path: string) => Promise<void>;
   t: TranslateFn;
 }) {
+  const drive = cloudDrive?.account?.authenticated ? cloudDrive.personal.data : undefined;
+  const storedHistory = drive ? readCloudTaskDirectories(drive) : [];
+  async function chooseCloud(choice: CloudTaskDirectory) {
+    if (!cloudDrive?.account?.authenticated || drive?.drive_id !== choice.id) return;
+    await cloudDrive.onSelect(choice);
+    rememberCloudTaskDirectory(choice);
+    setOpen(false);
+  }
+  const trigger = useRef<HTMLButtonElement>(null);
+  const openingDialog = useRef(false);
   const [paths, setPaths] = useState(readTaskDirectories);
   const [open, setOpen] = useState(false);
   const [picking, setPicking] = useState(false);
   const [error, setError] = useState("");
+  const [cloudOpen, setCloudOpen] = useState(false);
   const [manualOpen, setManualOpen] = useState(false);
   const [draft, setDraft] = useState("");
   const [applying, setApplying] = useState(false);
+  const [recent, setRecent] = useState<{ id: string; choices: CloudTaskDirectory[]; error?: unknown }>();
+  const [attempt, setAttempt] = useState(0);
+  const clearMissingSelection = useEffectEvent(async (removed: CloudTaskDirectory[]) => {
+    if (!locked && removed.some((item) => item.id === cloudDrive?.id && item.directory === value)) {
+      await onChoose("");
+    }
+  });
+  useEffect(() => {
+    if (!open || !drive || locked) return;
+    const history = readCloudTaskDirectories(drive);
+    if (!history.length) return;
+    const controller = new AbortController();
+    async function checkDirectories(id: string) {
+      try {
+        const missing = await getMissingDriveDirectories(
+          id,
+          history.map((item) => item.path),
+          controller.signal,
+        );
+        if (controller.signal.aborted) return;
+        forgetCloudTaskDirectories(id, missing);
+        setRecent({ id, choices: history.filter((item) => !missing.includes(item.path)) });
+        await clearMissingSelection(history.filter((item) => missing.includes(item.path)));
+      } catch (error) {
+        if (!controller.signal.aborted) setRecent({ id, choices: [], error });
+      }
+    }
+    void checkDirectories(drive.drive_id);
+    return () => controller.abort();
+  }, [open, drive, locked, attempt]);
+  const checked = recent?.id === drive?.drive_id ? recent : undefined;
+  const cloudHistory = checked?.choices ?? [];
+  const checking = storedHistory.length > 0 && !checked;
   const effective = value || defaultDirectory;
   const automaticLabel = defaultLabel ?? t("iaWorkdirDefault");
   const automaticHint = defaultHint ?? t("iaWorkdirDefaultHint");
+  const selectedCloud = storedHistory.find((item) => item.id === cloudDrive?.id && item.directory === value);
+  function cloudFolderName(choice: CloudTaskDirectory) {
+    return choice.path === "" && cloudDrive?.personal.data
+      ? cloudDrive.personal.data.user_id
+      : directoryName(choice.directory);
+  }
+  const folderName = cloudDrive?.id
+    ? cloudDrive.personal.data?.mount_point === value
+      ? cloudDrive.personal.data.user_id
+      : selectedCloud
+        ? cloudFolderName(selectedCloud)
+        : directoryName(value)
+    : effective
+      ? directoryName(effective)
+      : automaticLabel;
+  const selectionLabel = cloudDrive?.id ? `${t("driveCloudDrive")} · ${folderName}` : folderName;
+  const directoryDescription = cloudDrive?.id
+    ? `${t("driveCloudDrive")} · ${selectedCloud?.path || folderName}`
+    : effective || automaticHint;
   const label = (
     <>
-      <Folder size={16} aria-hidden="true" />
-      <span>{effective ? directoryName(effective) : automaticLabel}</span>
+      {cloudDrive?.id ? <Cloud size={16} aria-hidden="true" /> : <Folder size={16} aria-hidden="true" />}
+      <span>{selectionLabel}</span>
     </>
   );
   async function choose(path: string) {
@@ -88,6 +166,33 @@ export function TaskDirectoryPicker({
       return false;
     }
   }
+  async function pickLocal() {
+    setPicking(true);
+    setError("");
+    try {
+      const path = await pickLocalDirectoryPath();
+      if (path) await choose(path);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : t("sendFailed"));
+      setOpen(true);
+    } finally {
+      setPicking(false);
+    }
+  }
+  function openDirectoryDialog(kind: "cloud" | "manual") {
+    openingDialog.current = true;
+    setError("");
+    setOpen(false);
+    if (kind === "cloud") setCloudOpen(true);
+    else {
+      setDraft(effective);
+      setManualOpen(true);
+    }
+  }
+  function restoreTriggerFocus(event: Event) {
+    event.preventDefault();
+    trigger.current?.focus();
+  }
   if (locked)
     return (
       <Tooltip content={`${effective || automaticLabel} · ${t("iaWorkdirLocked")}`} contentProps={{ side: "top" }}>
@@ -96,112 +201,181 @@ export function TaskDirectoryPicker({
         </span>
       </Tooltip>
     );
-  const directories = [...new Set([value, defaultDirectory, ...paths].filter(Boolean))];
+  const directories = [...new Set([cloudDrive?.id ? "" : value, defaultDirectory, ...paths].filter(Boolean))];
   return (
     <>
       <Combobox
-        value={value}
+        value={cloudDrive?.id ? cloudOptionValue(cloudDrive.id, value) : localOptionValue(value)}
+        triggerRef={trigger}
         open={open}
         onOpenChange={(next) => {
           setOpen(next);
           setError("");
-          if (next) setPaths(readTaskDirectories());
+          if (next) {
+            setPaths(readTaskDirectories());
+            setRecent(undefined);
+          }
         }}
         disabled={disabled || picking}
         size="sm"
         selectedLabel={<span className={styles.directoryLabel}>{label}</span>}
         triggerClassName={styles.directoryTrigger}
-        triggerProps={{ "aria-label": t("iaWorkdirTitle") }}
-        triggerTooltip={effective || automaticHint}
-        contentClassName={styles.directoryMenu}
-        contentProps={{ side: "top", align: "start" }}
+        triggerProps={{ "aria-label": t("iaWorkdirTitle"), "aria-description": directoryDescription }}
+        triggerTooltip={directoryDescription}
+        contentClassName={cloudDrive ? `${styles.directoryMenu} ${styles.cloudDirectoryMenu}` : styles.directoryMenu}
+        contentProps={{
+          side: "top",
+          align: "start",
+          onCloseAutoFocus: (event) => {
+            if (openingDialog.current) event.preventDefault();
+            openingDialog.current = false;
+          },
+        }}
         searchPlaceholder={t("iaWorkdirSearch")}
         emptyLabel={t("iaWorkdirEmpty")}
+        tabIntoFooter={checked?.error != null}
         options={[
           {
             value: "",
             alwaysVisible: true,
             textValue: automaticLabel,
             label: (
-              <span className={styles.directoryLabel}>
-                <House size={18} />
+              <span
+                className={cloudDrive ? styles.directoryRow : styles.directoryLabel}
+                title={defaultDirectory || automaticHint}
+              >
+                <House size={16} aria-hidden="true" />
                 <span>
                   {automaticLabel}
-                  {defaultDirectory ? (
-                    <small className={styles.pathTail} title={defaultDirectory}>
-                      <bdi dir="auto">{defaultDirectory}</bdi>
+                  {!cloudDrive && (
+                    <small className={styles.pathTail}>
+                      <bdi dir="auto">{defaultDirectory || automaticHint}</bdi>
                     </small>
-                  ) : (
-                    <small>{automaticHint}</small>
                   )}
                 </span>
               </span>
             ),
           },
+          ...cloudHistory.map((choice) => ({
+            value: cloudOptionValue(choice.id, choice.directory),
+            group: t("driveRecentDirectories"),
+            textValue: choice.directory,
+            label: (
+              <span className={styles.directoryRow} title={choice.path || cloudFolderName(choice)}>
+                <Folder size={16} aria-hidden="true" />
+                <span>{cloudFolderName(choice)}</span>
+                <Cloud size={13} aria-label={t("driveCloudDrive")} />
+              </span>
+            ),
+          })),
           ...directories.map((path) => ({
-            value: path,
-            group: t("iaWorkdirAdded"),
+            value: localOptionValue(path),
+            group: t(cloudDrive ? "driveRecentDirectories" : "iaWorkdirAdded"),
             textValue: path,
             label: (
-              <span className={styles.directoryLabel}>
-                <Folder size={18} />
+              <span className={cloudDrive ? styles.directoryRow : styles.directoryLabel} title={path}>
+                <Folder size={16} aria-hidden="true" />
                 <span>
                   {directoryName(path)}
-                  <small className={styles.pathTail} title={path}>
-                    <bdi dir="auto">{path}</bdi>
-                  </small>
+                  {!cloudDrive && (
+                    <small className={styles.pathTail}>
+                      <bdi dir="auto">{path}</bdi>
+                    </small>
+                  )}
                 </span>
               </span>
             ),
           })),
+          ...(cloudDrive
+            ? [
+                { value: "cloud", textValue: t("driveBrowseDirectories"), icon: Cloud },
+                { value: "local", textValue: t("driveChooseLocalFolder"), icon: Folder },
+                { value: "manual", textValue: t("driveEnterPath"), icon: Pencil },
+              ].map(({ value, textValue, icon: Icon }) => ({
+                value,
+                textValue,
+                alwaysVisible: true,
+                label: (
+                  <span className={styles.directoryRow}>
+                    <Icon size={16} aria-hidden="true" />
+                    <span>{textValue}</span>
+                  </span>
+                ),
+              }))
+            : []),
         ]}
-        onValueChange={(path) => void choose(path)}
+        onValueChange={(option) => {
+          if (option === "cloud" || option === "manual") return openDirectoryDialog(option);
+          if (option === "local") return void pickLocal();
+          const recent = cloudHistory.find((item) => cloudOptionValue(item.id, item.directory) === option);
+          if (recent) {
+            void chooseCloud(recent).catch((cause) => {
+              setError(cause instanceof Error ? cause.message : t("sendFailed"));
+              setOpen(true);
+            });
+          } else {
+            void choose(directories.find((path) => localOptionValue(path) === option) ?? "");
+          }
+        }}
         footer={
-          <div className={styles.menuFooter}>
-            {error ? (
-              <p role="alert" className={styles.error}>
-                {error}
-              </p>
-            ) : null}
-            <div className="flex items-center justify-between gap-2">
-              <Button
-                variant="tertiaryColor"
-                size="sm"
-                disabled={disabled || picking}
-                onClick={async () => {
-                  setPicking(true);
-                  setError("");
-                  try {
-                    const path = await pickLocalDirectoryPath();
-                    if (path) await choose(path);
-                  } catch (cause) {
-                    setError(cause instanceof Error ? cause.message : t("sendFailed"));
-                  } finally {
-                    setPicking(false);
-                  }
-                }}
-              >
-                <AddDirectoryIcon />
-                {t(picking ? "iaWorkdirAdding" : "iaWorkdirAdd")}
-              </Button>
-              <Button
-                variant="tertiaryColor"
-                size="sm"
-                disabled={disabled || picking}
-                onClick={() => {
-                  setDraft(effective);
-                  setError("");
-                  setOpen(false);
-                  setManualOpen(true);
-                }}
-              >
-                <AddDirectoryIcon />
-                {t("iaWorkdirManual")}
-              </Button>
+          (checking || checked?.error != null || error || !cloudDrive) && (
+            <div className={styles.menuFooter}>
+              {checking && <p role="status">{t("driveLoading")}</p>}
+              {checked?.error != null && (
+                <p role="alert" className={styles.error}>
+                  {localizeAPIError(checked.error, t)}{" "}
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      setRecent(undefined);
+                      setAttempt((current) => current + 1);
+                    }}
+                  >
+                    {t("driveRetry")}
+                  </Button>
+                </p>
+              )}
+              {error && (
+                <p role="alert" className={styles.error}>
+                  {error}
+                </p>
+              )}
+              {!cloudDrive && (
+                <div className="flex items-center justify-between gap-2">
+                  <Button
+                    variant="tertiaryColor"
+                    size="sm"
+                    disabled={disabled || picking}
+                    onClick={() => void pickLocal()}
+                  >
+                    <AddDirectoryIcon />
+                    {t(picking ? "iaWorkdirAdding" : "iaWorkdirAdd")}
+                  </Button>
+                  <Button
+                    variant="tertiaryColor"
+                    size="sm"
+                    disabled={disabled || picking}
+                    onClick={() => openDirectoryDialog("manual")}
+                  >
+                    <Pencil size={16} />
+                    {t("iaWorkdirManual")}
+                  </Button>
+                </div>
+              )}
             </div>
-          </div>
+          )
         }
       />
+      {cloudDrive && cloudOpen && (
+        <TaskCloudDrivePicker
+          {...cloudDrive}
+          value={value}
+          onSelect={chooseCloud}
+          t={t}
+          onClose={() => setCloudOpen(false)}
+          onCloseAutoFocus={restoreTriggerFocus}
+        />
+      )}
       <DialogRoot
         open={manualOpen}
         onOpenChange={(next) => {
@@ -211,7 +385,7 @@ export function TaskDirectoryPicker({
           }
         }}
       >
-        <DialogContent>
+        <DialogContent onCloseAutoFocus={restoreTriggerFocus}>
           <form
             onSubmit={async (event) => {
               event.preventDefault();
