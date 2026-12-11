@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -88,9 +89,18 @@ func (input agentSessionInput) relayRoomConfiguration() *contract.RoomConfigurat
 
 const relayTranscriptClientIDPrefix = "relay:"
 
+var legacyRelayTranscriptRoomID = regexp.MustCompile(`^relay-[0-9a-f]{64}$`)
+
 // Relay already executes these mirrored messages through the Session API.
-// The persisted client ID also recognizes transcripts written by older builds.
-func isRelaySessionTranscript(message im.Message) bool {
+// Older records used the client ID inside an AgenticHub transcript room.
+func isRelaySessionTranscript(room im.Room, message im.Message) bool {
+	if message.RelayTranscript != nil {
+		return *message.RelayTranscript
+	}
+	if !room.TaskSession || !room.IsDirect || room.CloudAgent != nil || room.CreatedBy != im.AdminUserID ||
+		room.Description != "AgenticHub" || !legacyRelayTranscriptRoomID.MatchString(room.ClientRequestID) {
+		return false
+	}
 	id, ok := strings.CutPrefix(message.ClientMessageID, relayTranscriptClientIDPrefix)
 	if !ok {
 		return false
@@ -116,7 +126,7 @@ func (h *Handler) recordRelaySessionMessage(agentID, sessionID, roomID, senderID
 	}
 	message, created, err := h.im.CreateMessageOnce(im.CreateMessageRequest{
 		RoomID: roomID, SenderID: senderID, ClientMessageID: relayTranscriptClientIDPrefix + requestID,
-		Content: content, Attachments: uploads, Metadata: metadata, ResourceSelection: selection,
+		Content: content, Attachments: uploads, Metadata: metadata, ResourceSelection: selection, RelayTranscript: true,
 	})
 	if err == nil && created {
 		h.publishMessageCreated(roomID, message.SenderID, message)

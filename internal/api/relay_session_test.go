@@ -2,9 +2,6 @@ package api
 
 import (
 	"context"
-	"csgclaw/internal/apitypes"
-	"csgclaw/internal/participant"
-	"csgclaw/internal/worklease"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -14,7 +11,10 @@ import (
 
 	"csgclaw/internal/agentengine"
 	agent "csgclaw/internal/agentengine/agents"
+	"csgclaw/internal/apitypes"
 	"csgclaw/internal/im"
+	"csgclaw/internal/participant"
+	"csgclaw/internal/worklease"
 )
 
 func TestRelaySessionRecordsRemoteTurnsInOneLocalTask(t *testing.T) {
@@ -57,6 +57,9 @@ func TestRelaySessionRecordsRemoteTurnsInOneLocalTask(t *testing.T) {
 		case event := <-events:
 			if event.Type != im.EventTypeMessageCreated || event.RoomID != roomID || event.Message == nil {
 				t.Fatalf("invalid message event: %+v", event)
+			}
+			if event.Message.RelayTranscript == nil || !*event.Message.RelayTranscript {
+				t.Fatalf("missing Relay provenance: %+v", event.Message)
 			}
 			if name != "" && (event.Message.Metadata["relay_origin"] != true || event.Message.Metadata["relay_device"] != name) {
 				t.Fatalf("missing device metadata: %+v", event.Message.Metadata)
@@ -191,7 +194,10 @@ func TestRelaySessionCanStopFromPublishingWorkspace(t *testing.T) {
 func TestRelayTranscriptIsBroadcastWithoutParticipantDispatchOrReplay(t *testing.T) {
 	user := im.User{ID: im.AdminUserID, Name: "Admin"}
 	worker := im.User{ID: "manager", Name: "Manager"}
-	ordinary := im.Message{ID: "msg-local", SenderID: user.ID, Content: "local input", CreatedAt: time.Now()}
+	ordinary := im.Message{
+		ID: "msg-local", SenderID: user.ID, Content: "local input", CreatedAt: time.Now(),
+		ClientMessageID: "relay:local:input", RelayTranscript: new(false),
+	}
 	incoming := im.Message{
 		ID: "msg-relay-input", SenderID: user.ID, Content: "remote input", CreatedAt: time.Now(),
 		ClientMessageID: "relay:resp_legacy:input",
@@ -200,7 +206,11 @@ func TestRelayTranscriptIsBroadcastWithoutParticipantDispatchOrReplay(t *testing
 		ID: "msg-relay-output", SenderID: worker.ID, Content: "remote reply", CreatedAt: time.Now(),
 		ClientMessageID: "relay:resp_legacy:output",
 	}
-	room := im.Room{ID: "room-1", IsDirect: true, Members: []string{user.ID, worker.ID}, Messages: []im.Message{ordinary, incoming, reply}}
+	room := im.Room{
+		ID: "room-1", IsDirect: true, TaskSession: true, CreatedBy: user.ID, Description: "AgenticHub",
+		ClientRequestID: "relay-" + strings.Repeat("a", 64),
+		Members:         []string{user.ID, worker.ID}, Messages: []im.Message{ordinary, incoming, reply},
+	}
 	bridge := im.NewParticipantBridge("")
 	participantEvents, closeParticipant := bridge.Subscribe(worker.ID)
 	defer closeParticipant()
@@ -239,6 +249,45 @@ func TestRelayTranscriptIsBroadcastWithoutParticipantDispatchOrReplay(t *testing
 	case event := <-participantEvents:
 		t.Fatalf("Relay transcript was replayed: %+v", event)
 	default:
+	}
+}
+
+func TestRelayLikeClientMessageIDDoesNotSuppressOrdinaryTaskDelivery(t *testing.T) {
+	admin := im.User{ID: im.AdminUserID, Name: "Admin"}
+	worker := im.User{ID: "manager", Name: "Manager"}
+	message := im.Message{
+		ID: "msg-local", SenderID: admin.ID, Content: "local input",
+		ClientMessageID: "relay:ordinary:input", CreatedAt: time.Now(),
+	}
+	room := im.Room{
+		ID: "room-local", IsDirect: true, TaskSession: true, CreatedBy: admin.ID,
+		Members: []string{admin.ID, worker.ID}, Messages: []im.Message{message},
+	}
+	for _, replay := range []bool{false, true} {
+		bridge := im.NewParticipantBridge("")
+		events, closeEvents := bridge.Subscribe(worker.ID)
+		h := &Handler{
+			im: im.NewServiceFromBootstrap(im.Bootstrap{
+				CurrentUserID: admin.ID, Users: []im.User{admin, worker}, Rooms: []im.Room{room},
+			}),
+			participantBridge: bridge,
+		}
+		if replay {
+			h.replayRecentParticipantMessages(worker.ID, "")
+		} else {
+			h.PublishParticipantEvent(im.Event{
+				Type: im.EventTypeMessageCreated, RoomID: room.ID, Sender: &admin, Message: &message,
+			})
+		}
+		select {
+		case event := <-events:
+			if event.MessageID != message.ID {
+				t.Errorf("replay=%t: unexpected event %+v", replay, event)
+			}
+		case <-time.After(time.Second):
+			t.Errorf("replay=%t: ordinary message was not delivered", replay)
+		}
+		closeEvents()
 	}
 }
 
