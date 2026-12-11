@@ -238,8 +238,8 @@ func directoryPickerCanceled(err error) bool {
 }
 
 func normalizePickedDirectoryPath(raw string) (string, error) {
-	path := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(raw), "file://"))
-	if path == "" {
+	path := strings.TrimPrefix(strings.TrimSuffix(raw, "\n"), "file://")
+	if strings.TrimSpace(path) == "" {
 		return "", errDirectorySelectionCanceled
 	}
 	return filepath.Clean(path), nil

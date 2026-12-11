@@ -74,7 +74,6 @@ func EnsureEmbeddedWorkspace(templateRoot, dstRoot string) error {
 }
 
 func EnsureWorkspaceProjectsMountpoint(workspaceRoot string) error {
-	workspaceRoot = strings.TrimSpace(workspaceRoot)
 	if workspaceRoot == "" {
 		return fmt.Errorf("workspace root is required")
 	}
@@ -86,7 +85,6 @@ func EnsureWorkspaceProjectsMountpoint(workspaceRoot string) error {
 }
 
 func copyWorkspaceFS(srcFS fs.FS, root, dstRoot, label string, overwrite bool) error {
-	dstRoot = strings.TrimSpace(dstRoot)
 	if dstRoot == "" {
 		return fmt.Errorf("workspace destination is required")
 	}

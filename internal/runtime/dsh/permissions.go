@@ -56,7 +56,7 @@ func resolveProcessWorkdir(proc *process, rawInput map[string]any) (string, erro
 	if proc == nil {
 		return "", os.ErrNotExist
 	}
-	workspace := strings.TrimSpace(proc.workspace)
+	workspace := proc.workspace
 	if workspace == "" {
 		return "", os.ErrNotExist
 	}

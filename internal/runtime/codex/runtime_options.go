@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"csgclaw/internal/taskconfig"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -37,7 +38,7 @@ func DecodeRuntimeOptions(raw map[string]any) (RuntimeOptions, error) {
 		if !ok {
 			return RuntimeOptions{}, fmt.Errorf("%s must be a string", localWorkspaceDirOptionKey)
 		}
-		opts.LocalWorkspaceDir = strings.TrimSpace(text)
+		opts.LocalWorkspaceDir = taskconfig.NormalizeWorkspaceDir(text)
 	}
 	// Execution mode is owned by the server process, including restored agents.
 	mode := strings.ToLower(strings.TrimSpace(os.Getenv("CSGCLAW_EXECUTION_MODE")))

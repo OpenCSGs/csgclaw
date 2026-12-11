@@ -1,5 +1,19 @@
 package taskconfig
 
+import (
+	"path/filepath"
+	"strings"
+)
+
+// NormalizeWorkspaceDir preserves absolute paths from directory pickers,
+// while accepting older manually entered paths with leading padding.
+func NormalizeWorkspaceDir(path string) string {
+	if filepath.IsAbs(path) {
+		return path
+	}
+	return strings.TrimSpace(path)
+}
+
 // Config contains session choices only; credentials always come from the catalog.
 type Config struct {
 	ModelProviderID string `json:"model_provider_id,omitempty"`

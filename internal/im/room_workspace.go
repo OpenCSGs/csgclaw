@@ -1,20 +1,25 @@
 package im
 
 import (
-	"csgclaw/internal/apitypes"
-	"csgclaw/internal/taskconfig"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"csgclaw/internal/apitypes"
+	"csgclaw/internal/taskconfig"
 )
 
 func requestedWorkspaceDir(cfg *taskconfig.Config) string {
-	if cfg == nil || strings.TrimSpace(cfg.WorkspaceDir) == "" {
+	if cfg == nil {
 		return ""
 	}
-	return filepath.Clean(strings.TrimSpace(cfg.WorkspaceDir))
+	path := taskconfig.NormalizeWorkspaceDir(cfg.WorkspaceDir)
+	if path == "" {
+		return ""
+	}
+	return filepath.Clean(path)
 }
 
 func sameCollaborationCreation(room Room, req CreateRoomRequest) bool {

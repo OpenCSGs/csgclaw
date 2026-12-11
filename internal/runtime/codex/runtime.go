@@ -380,7 +380,7 @@ func (r *Runtime) WorkspaceDir(runtimeID string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	workspace := strings.TrimSpace(session.WorkspaceDir)
+	workspace := session.WorkspaceDir
 	if workspace == "" {
 		return "", fmt.Errorf("codex workspace is unavailable")
 	}
@@ -1317,7 +1317,6 @@ func safeSkillEntryName(name string) string {
 }
 
 func (r *Runtime) seedCodexHomeWorkspaceSkills(agentID, workspaceDir, runtimeCodexHome string) error {
-	workspaceDir = strings.TrimSpace(workspaceDir)
 	runtimeCodexHome = strings.TrimSpace(runtimeCodexHome)
 	if workspaceDir == "" || runtimeCodexHome == "" {
 		return nil
@@ -2377,7 +2376,6 @@ func normalizeRuntimeMetadata(meta runtimeMetadata) runtimeMetadata {
 func normalizeSessionMetadata(meta sessionMetadata) sessionMetadata {
 	meta.RuntimeID = strings.TrimSpace(meta.RuntimeID)
 	meta.SessionID = strings.TrimSpace(meta.SessionID)
-	meta.WorkspaceDir = strings.TrimSpace(meta.WorkspaceDir)
 	meta.HomeDir = strings.TrimSpace(meta.HomeDir)
 	meta.CodexHomeDir = strings.TrimSpace(meta.CodexHomeDir)
 	meta.ConversationSessions = cloneConversationSessions(meta.ConversationSessions)

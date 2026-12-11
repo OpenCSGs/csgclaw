@@ -638,6 +638,7 @@ func TestResolveWorkspaceDir(t *testing.T) {
 	}{
 		{name: "default", want: filepath.Join(home, hostStateDirName, workspaceDirName)},
 		{name: "selected", raw: map[string]any{localWorkspaceDirOptionKey: "  " + external + "  "}, want: external},
+		{name: "selected with trailing space", raw: map[string]any{localWorkspaceDirOptionKey: external + " "}, want: external + " "},
 		{name: "relative path", raw: map[string]any{localWorkspaceDirOptionKey: "project"}, wantErr: true},
 		{name: "non string", raw: map[string]any{localWorkspaceDirOptionKey: 42}, wantErr: true},
 	} {

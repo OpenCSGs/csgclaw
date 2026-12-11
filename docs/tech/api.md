@@ -2045,6 +2045,10 @@ The following paths often seen in older docs are no longer registered in the cur
 - `/api/bots/{id}/llm/*`
 - Any other legacy path not registered in `internal/api/router.go`
 
+## Server directory picker
+
+`GET /api/v1/local/directories?path=...` lists immediate subdirectories on the filesystem visible to the CSGClaw server process. Omit `path` to start at the server user's home directory. The response contains the absolute `path`, its `parent` (empty at the filesystem root), and `directories` entries with `name` and absolute `path`. The endpoint returns directory metadata only and allows same-origin loopback clients or requests authorized by the service. Agent credentials cannot use it.
+
 ## Chat side panel files
 
 ### `GET /api/v1/agents/{id}/workspace?path=...&depth=1`

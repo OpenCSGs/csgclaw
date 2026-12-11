@@ -627,6 +627,14 @@ func TestDecodeRuntimeOptionsNormalizesLocalWorkspaceDir(t *testing.T) {
 	}
 }
 
+func TestDecodeRuntimeOptionsPreservesAbsoluteWorkspaceDir(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "project ")
+	got, err := DecodeRuntimeOptions(map[string]any{"local_workspace_dir": path})
+	if err != nil || got.LocalWorkspaceDir != path {
+		t.Fatalf("LocalWorkspaceDir = %q, err = %v, want %q", got.LocalWorkspaceDir, err, path)
+	}
+}
+
 func TestDecodeRuntimeOptionsRejectsNonStringLocalWorkspaceDir(t *testing.T) {
 	_, err := DecodeRuntimeOptions(map[string]any{
 		"local_workspace_dir": 42,

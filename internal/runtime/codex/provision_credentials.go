@@ -29,7 +29,6 @@ func (r *Runtime) provisionWorkspaceCredentials(ctx context.Context, workspace s
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	workspace = strings.TrimSpace(workspace)
 	if workspace == "" {
 		return fmt.Errorf("Codex workspace is required for Runtime credentials")
 	}

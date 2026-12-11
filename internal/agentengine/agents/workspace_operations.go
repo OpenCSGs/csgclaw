@@ -6,6 +6,7 @@ import (
 	config "csgclaw/internal/config"
 	"csgclaw/internal/modelprovider"
 	agentruntime "csgclaw/internal/runtime"
+	"csgclaw/internal/taskconfig"
 	hub "csgclaw/internal/template"
 	errors "errors"
 	fmt "fmt"
@@ -32,7 +33,7 @@ func (s *WorkspaceService) agentHomeDir(agentID string) (string, error) {
 // ConfiguredWorkspaceRoot resolves the configured local workspace for an agent.
 func (s *WorkspaceService) ConfiguredWorkspaceRoot(agentID string, options map[string]any) (string, error) {
 	if root, ok := options["local_workspace_dir"].(string); ok && strings.TrimSpace(root) != "" {
-		return strings.TrimSpace(root), nil
+		return taskconfig.NormalizeWorkspaceDir(root), nil
 	}
 	return s.WorkspaceRootByID(agentID)
 }

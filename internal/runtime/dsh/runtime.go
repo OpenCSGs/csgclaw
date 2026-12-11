@@ -908,7 +908,7 @@ func persistedPermissionMode(meta runtimeMetadata) string {
 }
 
 func persistedWorkspaceDir(meta runtimeMetadata, defaultWorkspace string) string {
-	if workspace := strings.TrimSpace(meta.WorkspaceDir); workspace != "" {
+	if workspace := meta.WorkspaceDir; workspace != "" {
 		return filepath.Clean(workspace)
 	}
 	return defaultWorkspace

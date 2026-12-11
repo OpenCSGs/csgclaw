@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"csgclaw/internal/driveworkspace"
 	"csgclaw/internal/taskconfig"
@@ -21,7 +20,7 @@ func (dir TaskDirectory) DriveID() string { return dir.drive.ID }
 // ResolveTaskDrive binds a selected directory to its owner without mounting it.
 // A saved directory from before DriveID was recorded follows the same checks.
 func ResolveTaskDrive(cfg taskconfig.Config, allowDrive bool) (TaskDirectory, error) {
-	cfg.WorkspaceDir = strings.TrimSpace(cfg.WorkspaceDir)
+	cfg.WorkspaceDir = taskconfig.NormalizeWorkspaceDir(cfg.WorkspaceDir)
 	if cfg.WorkspaceDir == "" && cfg.DriveID == "" {
 		return TaskDirectory{}, nil
 	}
