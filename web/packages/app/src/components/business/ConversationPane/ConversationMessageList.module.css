@@ -1,6 +1,6 @@
 .message-list-new-messages {
   position: absolute;
-  bottom: 16px;
+  bottom: calc(16px + var(--chat-composer-overlap, 0px));
   left: 50%;
   z-index: var(--z-page-popover);
   transform: translateX(-50%);

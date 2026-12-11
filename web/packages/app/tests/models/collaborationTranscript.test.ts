@@ -25,6 +25,33 @@ function turn(id: string, content: string, status = "succeeded", ended = "2026-1
 }
 
 describe("collaboration transcript", () => {
+  it("shows historical Scion handoffs but keeps new issue notifications in the recipient inbox", () => {
+    const legacy: IMMessage = {
+      id: "old",
+      sender_id: "dev",
+      content: "Previous handoff",
+      event: { key: "scion_issue_mentioned" },
+    };
+    const inbox = { ...legacy, id: "new", metadata: { csgclaw: { delivery_kind: "scion_issue_notification" } } };
+    expect(collaborationTranscript([legacy, inbox]).messages).toEqual([legacy]);
+  });
+
+  it("keeps answers posted to Scion in activity even when the runtime includes recoverable final text", () => {
+    const posted = {
+      id: "posted",
+      content: "\u200b",
+      metadata: {
+        codex: { delivery_kind: "final" },
+        csgclaw: {
+          delivery_kind: "activity",
+          scion_issue_reply: "7",
+          turn_progress: { id: "posted", status: "succeeded", private_output: true, final_text: "Review passed" },
+        },
+      },
+    };
+    expect(collaborationTranscript([posted])).toEqual({ messages: [], activities: [posted] });
+  });
+
   it("keeps public answers after earlier acknowledgments without mutating stored messages", () => {
     const answer = turn("answer", "Final answer");
     const acknowledgment = {

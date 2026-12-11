@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { Cloud, Folder, House, Pencil } from "lucide-react";
+import { BookMarked, ChevronRight, Cloud, Folder, House, Pencil } from "lucide-react";
+import { ScionRepositoryPicker } from "./ScionRepositoryPicker";
 import {
   Button,
   Combobox,
@@ -59,6 +60,8 @@ function directoryName(path: string): string {
 
 export function TaskDirectoryPicker({
   value,
+  repository,
+  onRepositoryChange,
   defaultDirectory,
   defaultLabel,
   defaultHint,
@@ -69,6 +72,8 @@ export function TaskDirectoryPicker({
   t,
 }: {
   value: string;
+  repository?: string;
+  onRepositoryChange?: (repo: string) => void;
   defaultDirectory: string;
   defaultLabel?: string;
   defaultHint?: string;
@@ -78,6 +83,7 @@ export function TaskDirectoryPicker({
   onChoose: (path: string) => Promise<void>;
   t: TranslateFn;
 }) {
+  const [browseRepos, setBrowseRepos] = useState(false);
   const drive = cloudDrive?.account?.authenticated ? cloudDrive.personal.data : undefined;
   const storedHistory = drive ? readCloudTaskDirectories(drive) : [];
   async function chooseCloud(choice: CloudTaskDirectory) {
@@ -153,7 +159,12 @@ export function TaskDirectoryPicker({
   const directoryDescription = cloudDrive?.id
     ? `${t("driveCloudDrive")} · ${selectedCloud?.path || folderName}`
     : effective || automaticHint;
-  const label = (
+  const label = repository ? (
+    <>
+      <BookMarked size={16} aria-hidden="true" />
+      <span>Scion · {repository}</span>
+    </>
+  ) : (
     <>
       {cloudDrive?.id ? <Cloud size={16} aria-hidden="true" /> : <Folder size={16} aria-hidden="true" />}
       <span>{selectionLabel}</span>
@@ -210,13 +221,33 @@ export function TaskDirectoryPicker({
     event.preventDefault();
     trigger.current?.focus();
   }
-  if (locked)
+  if (locked) {
+    const location = repository ? [repository, value].filter(Boolean).join(" · ") : directoryDescription;
     return (
-      <Tooltip content={`${effective || automaticLabel} · ${t("iaWorkdirLocked")}`} contentProps={{ side: "top" }}>
+      <Tooltip content={`${location} · ${t("iaWorkdirLocked")}`} contentProps={{ side: "top" }}>
         <span className={styles.lockedDirectory} aria-label={t("iaWorkdirTitle")} tabIndex={0}>
           {label}
         </span>
       </Tooltip>
+    );
+  }
+  if (onRepositoryChange && (browseRepos || repository))
+    return (
+      <ScionRepositoryPicker
+        onCancel={() => setBrowseRepos(false)}
+        value={repository || ""}
+        t={t}
+        disabled={disabled}
+        onBack={() => {
+          if (repository) onRepositoryChange("");
+          setBrowseRepos(false);
+          setOpen(true);
+        }}
+        onChange={(repo) => {
+          setBrowseRepos(false);
+          onRepositoryChange(repo);
+        }}
+      />
     );
   const directories = [...new Set([cloudDrive?.id ? "" : value, defaultDirectory, ...paths].filter(Boolean))];
   return (
@@ -273,6 +304,24 @@ export function TaskDirectoryPicker({
               </span>
             ),
           },
+          ...(onRepositoryChange
+            ? [
+                {
+                  value: "scion://",
+                  textValue: t("scionRepo"),
+                  label: (
+                    <span className={styles.directoryLabel}>
+                      <BookMarked size={16} aria-hidden="true" />
+                      <span>
+                        {t("scionRepo")}
+                        <small>{t("scionWorkspaceHint")}</small>
+                      </span>
+                      <ChevronRight className={styles.directoryOptionArrow} size={16} aria-hidden="true" />
+                    </span>
+                  ),
+                },
+              ]
+            : []),
           ...cloudHistory.map((choice) => ({
             value: cloudOptionValue(choice.id, choice.directory),
             group: t("driveRecentDirectories"),
@@ -326,6 +375,11 @@ export function TaskDirectoryPicker({
             : []),
         ]}
         onValueChange={(option) => {
+          if (option === "scion://" && onRepositoryChange) {
+            setOpen(false);
+            setBrowseRepos(true);
+            return;
+          }
           if (option === "cloud" || option === "manual") return openDirectoryDialog(option);
           if (option === "local") return void pickLocal();
           const recent = cloudHistory.find((item) => cloudOptionValue(item.id, item.directory) === option);

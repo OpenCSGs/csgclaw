@@ -1,8 +1,29 @@
 import { useEffect, useId, useRef, useState } from "react";
-import type { Dispatch, SetStateAction } from "react";
-import { BellRing, Trash2, X } from "lucide-react";
+import type { Dispatch, ReactNode, SetStateAction } from "react";
+import { BellRing, Crown, Ellipsis, ScrollText, Trash2, X } from "lucide-react";
 import { AgentAvatarContent } from "@/components/business/AgentAvatar";
-import { Button, Checkbox, IconButton, Switch } from "@/components/ui";
+import {
+  Button,
+  Checkbox,
+  DialogBody,
+  DialogCloseButton,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogRoot,
+  DialogTitle,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuRoot,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+  IconButton,
+  InlineError,
+  SegmentedControl,
+  Switch,
+} from "@/components/ui";
+import { isActiveScionAgent } from "@/models/scion";
 import { isNotificationBotAgent } from "@/models/agents";
 import type { AgentLike } from "@/models/agents";
 import { resolveAgentForUser } from "@/models/conversations";
@@ -11,11 +32,18 @@ import { avatarFallbackText } from "@/shared/avatar";
 import { classNames } from "@/shared/lib/classNames";
 import { toggleSelection } from "@/shared/lib/collections";
 import styles from "./RoomMembersPanel.module.css";
+import { RoomCollaborationGuide } from "./RoomCollaborationGuide";
 
 export type RoomMembersPanelProps = {
   agents?: AgentLike[];
   candidates: IMUser[];
   currentUserID: string;
+  coordinator?: {
+    id: string;
+    onChange?: (id: string) => Promise<void>;
+    instructions?: { value: string; defaultValue: string; onSave?: (value: string) => Promise<void> };
+  };
+  collaborationGuide?: { value: string; onSave?: (guide: string) => Promise<void> };
   inviteUserIDs: string[];
   inviteBusy?: boolean;
   members: IMUser[];
@@ -36,6 +64,8 @@ export function RoomMembersPanel({
   agents = [],
   candidates,
   currentUserID,
+  coordinator,
+  collaborationGuide,
   inviteUserIDs,
   inviteBusy = false,
   members,
@@ -54,6 +84,14 @@ export function RoomMembersPanel({
   const titleID = useId();
   const panelRef = useRef<HTMLElement>(null);
   const [overlay, setOverlay] = useState(false);
+  const [savingLeaderID, setSavingLeaderID] = useState("");
+  const [leaderChangeFailed, setLeaderChangeFailed] = useState(false);
+  const [pendingLeader, setPendingLeader] = useState<IMUser | null>(null);
+  const [instructionsOpen, setInstructionsOpen] = useState(false);
+  const leaderMenuTrigger = useRef<HTMLButtonElement | null>(null);
+  const memberMenuTriggers = useRef(new Map<string, HTMLButtonElement>());
+  const [section, setSection] = useState<"members" | "guide">("members");
+  const showGuide = Boolean(collaborationGuide && section === "guide");
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -67,7 +105,7 @@ export function RoomMembersPanel({
   const candidateIDs = regularCandidates.map((user) => user.id);
   const allSelected = candidateIDs.length > 0 && candidateIDs.every((id) => inviteUserIDs.includes(id));
   const selectedCount = candidateIDs.filter((id) => inviteUserIDs.includes(id)).length;
-  const busy = inviteBusy || Boolean(memberActionBusyID);
+  const busy = inviteBusy || Boolean(memberActionBusyID || savingLeaderID);
 
   useEffect(() => {
     const parent = panelRef.current?.parentElement;
@@ -121,7 +159,43 @@ export function RoomMembersPanel({
     };
   }, []);
 
+  async function changeLeader() {
+    if (!pendingLeader || !coordinator?.onChange || busy) return;
+    const id = pendingLeader.id;
+    if (id === coordinator.id) {
+      setPendingLeader(null);
+      return;
+    }
+    if (!regularMembers.some((member) => member.id === id && isActiveScionAgent(member))) {
+      setLeaderChangeFailed(true);
+      return;
+    }
+    setSavingLeaderID(id);
+    setLeaderChangeFailed(false);
+    try {
+      await coordinator.onChange(id);
+      setPendingLeader(null);
+    } catch {
+      setLeaderChangeFailed(true);
+    } finally {
+      setSavingLeaderID("");
+    }
+  }
+
+  function restoreMenuFocus(event: Event) {
+    const trigger = leaderMenuTrigger.current;
+    leaderMenuTrigger.current = null;
+    event.preventDefault();
+    (trigger?.isConnected ? trigger : closeButtonRef.current)?.focus({ preventScroll: true });
+  }
+
   function renderMember(user: IMUser) {
+    const leader = user.id === coordinator?.id;
+    const own = user.id === currentUserID;
+    const name = memberDisplayName(user);
+    const canMakeLeader = !own && !leader && Boolean(coordinator?.onChange) && isActiveScionAgent(user);
+    const canRemove = !own && !leader;
+    const hasInstructions = leader && Boolean(coordinator?.instructions);
     return (
       <div key={user.id} className={styles.memberRow}>
         {onPreviewUser ? (
@@ -136,23 +210,76 @@ export function RoomMembersPanel({
         ) : (
           <MemberAvatar user={user} />
         )}
-        <MemberCopy user={user} />
-        {user.id === currentUserID ? (
-          <span className={styles.status}>{t("memberOwner")}</span>
-        ) : (
-          <Button
-            iconOnly
-            size="sm"
-            variant="tertiaryGray"
-            aria-label={`${t("removeMember")} ${memberDisplayName(user)}`}
-            title={`${t("removeMember")} ${memberDisplayName(user)}`}
-            disabled={busy}
-            loading={memberActionBusyID === user.id}
-            loadingLabel={t("removing")}
-            onClick={() => void onRemoveMember(user.id)}
-          >
-            <Trash2 size={15} aria-hidden="true" />
-          </Button>
+        <MemberCopy
+          user={user}
+          badge={
+            leader ? (
+              <span className={styles.leaderBadge}>
+                <Crown size={13} aria-hidden="true" />
+                <span>{t("scionLeader")}</span>
+              </span>
+            ) : undefined
+          }
+        />
+        {own && <span className={styles.status}>{t("memberOwner")}</span>}
+        {(hasInstructions || canMakeLeader || canRemove) && (
+          <DropdownMenuRoot>
+            <DropdownMenuTrigger asChild>
+              <IconButton
+                ref={(button) => {
+                  if (button) memberMenuTriggers.current.set(user.id, button);
+                  else memberMenuTriggers.current.delete(user.id);
+                }}
+                icon={<Ellipsis size={17} aria-hidden="true" />}
+                label={t("memberActions", { name })}
+                size="sm"
+                variant="tertiaryGray"
+                disabled={busy}
+                loading={memberActionBusyID === user.id || savingLeaderID === user.id}
+              />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              onCloseAutoFocus={(event) => {
+                if (
+                  leaderMenuTrigger.current &&
+                  leaderMenuTrigger.current === memberMenuTriggers.current.get(user.id)
+                ) {
+                  event.preventDefault();
+                }
+              }}
+            >
+              {hasInstructions && (
+                <DropdownMenuItem
+                  onSelect={() => {
+                    leaderMenuTrigger.current = memberMenuTriggers.current.get(user.id) ?? null;
+                    setInstructionsOpen(true);
+                  }}
+                >
+                  <ScrollText size={15} aria-hidden="true" />
+                  {t("scionLeaderInstructions")}
+                </DropdownMenuItem>
+              )}
+              {canMakeLeader && (
+                <DropdownMenuItem
+                  onSelect={() => {
+                    leaderMenuTrigger.current = memberMenuTriggers.current.get(user.id) ?? null;
+                    setLeaderChangeFailed(false);
+                    setPendingLeader(user);
+                  }}
+                >
+                  <Crown size={15} aria-hidden="true" />
+                  {t("scionMakeLeader")}
+                </DropdownMenuItem>
+              )}
+              {canMakeLeader && canRemove && <DropdownMenuSeparator />}
+              {canRemove && (
+                <DropdownMenuItem danger onSelect={() => void onRemoveMember(user.id)}>
+                  <Trash2 size={15} aria-hidden="true" />
+                  {t("removeMemberTitle")}
+                </DropdownMenuItem>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenuRoot>
         )}
       </div>
     );
@@ -177,8 +304,8 @@ export function RoomMembersPanel({
     <aside ref={panelRef} className={styles.panel} data-overlay={overlay || undefined} aria-labelledby={titleID}>
       <header className={styles.header}>
         <div>
-          <h2 id={titleID}>{t("memberManagementTitle")}</h2>
-          <p>{t("memberManagementSubtitle")}</p>
+          <h2 id={titleID}>{t(collaborationGuide ? "collaborationRoomSettings" : "memberManagementTitle")}</h2>
+          {!collaborationGuide && <p>{t("memberManagementSubtitle")}</p>}
         </div>
         <IconButton
           ref={closeButtonRef}
@@ -189,9 +316,29 @@ export function RoomMembersPanel({
           onClick={onClose}
         />
       </header>
-      <div className={styles.content}>
+      {collaborationGuide && (
+        <div className={styles.settingsTabs}>
+          <SegmentedControl
+            size="sm"
+            label={t("collaborationRoomSettings")}
+            value={section}
+            onChange={setSection}
+            options={[
+              { value: "members", label: t("memberManagement") },
+              { value: "guide", label: t("teamGuideTab") },
+            ]}
+          />
+        </div>
+      )}
+      {collaborationGuide && (
+        <div className={styles.content} hidden={!showGuide}>
+          <RoomCollaborationGuide guide={collaborationGuide.value} onSave={collaborationGuide.onSave} t={t} />
+        </div>
+      )}
+      <div className={styles.content} hidden={showGuide}>
         <section className={styles.section} aria-label={t("currentMembers")}>
           <h3>{t("currentMembers")}</h3>
+          {coordinator && <p className={styles.hint}>{t("scionLeaderHint")}</p>}
           <div className={styles.memberList}>{regularMembers.map(renderMember)}</div>
         </section>
         <section className={styles.section} aria-label={t("addMembers")}>
@@ -275,20 +422,85 @@ export function RoomMembersPanel({
           </p>
         ) : null}
       </div>
-      <footer className={styles.footer}>
-        <Button variant="secondaryGray" size="md" onClick={onClose}>
-          {t("cancel")}
-        </Button>
-        <Button
-          variant="primary"
-          size="md"
-          disabled={busy || !inviteUserIDs.length}
-          loading={inviteBusy}
-          onClick={() => void onInvite()}
-        >
-          {t("inviteSelectedMembers")}
-        </Button>
-      </footer>
+      {!showGuide && (
+        <footer className={styles.footer}>
+          <Button variant="secondaryGray" size="md" onClick={onClose}>
+            {t("cancel")}
+          </Button>
+          <Button
+            variant="primary"
+            size="md"
+            disabled={busy || !inviteUserIDs.length}
+            loading={inviteBusy}
+            onClick={() => void onInvite()}
+          >
+            {t("inviteSelectedMembers")}
+          </Button>
+        </footer>
+      )}
+      {coordinator?.instructions && (
+        <DialogRoot open={instructionsOpen} onOpenChange={setInstructionsOpen}>
+          <DialogContent
+            scrollBody
+            className={styles.instructionsDialog}
+            onCloseAutoFocus={restoreMenuFocus}
+            aria-describedby={undefined}
+          >
+            <DialogHeader>
+              <DialogTitle>{t("scionLeaderInstructions")}</DialogTitle>
+              <DialogCloseButton label={t("close")} size="sm" variant="tertiaryGray" />
+            </DialogHeader>
+            <DialogBody>
+              <RoomCollaborationGuide
+                guide={coordinator.instructions.value}
+                defaultGuide={coordinator.instructions.defaultValue}
+                onSave={coordinator.instructions.onSave}
+                t={t}
+              />
+            </DialogBody>
+          </DialogContent>
+        </DialogRoot>
+      )}
+      <DialogRoot
+        open={Boolean(pendingLeader)}
+        onOpenChange={(open) => {
+          if (!open && !savingLeaderID) setPendingLeader(null);
+        }}
+      >
+        <DialogContent className={styles.appointmentDialog} onCloseAutoFocus={restoreMenuFocus}>
+          <DialogHeader>
+            <DialogTitle>
+              {t("scionLeaderConfirmTitle", { name: pendingLeader ? memberDisplayName(pendingLeader) : "" })}
+            </DialogTitle>
+            <DialogCloseButton label={t("close")} size="sm" variant="tertiaryGray" disabled={Boolean(savingLeaderID)} />
+          </DialogHeader>
+          <DialogBody>
+            <DialogDescription size="md">
+              {t("scionLeaderConfirmDescription", { name: pendingLeader ? memberDisplayName(pendingLeader) : "" })}
+            </DialogDescription>
+            {leaderChangeFailed && <InlineError role="alert">{t("scionLeaderSaveFailed")}</InlineError>}
+          </DialogBody>
+          <DialogFooter>
+            <Button
+              size="sm"
+              variant="secondaryGray"
+              disabled={Boolean(savingLeaderID)}
+              onClick={() => setPendingLeader(null)}
+            >
+              {t("cancel")}
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              disabled={busy}
+              loading={Boolean(savingLeaderID)}
+              onClick={() => void changeLeader()}
+            >
+              {t("scionMakeLeader")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </DialogRoot>
     </aside>
   );
 }
@@ -308,10 +520,13 @@ function MemberAvatar({ user }: { user: IMUser }) {
   );
 }
 
-function MemberCopy({ user }: { user: IMUser }) {
+function MemberCopy({ user, badge }: { user: IMUser; badge?: ReactNode }) {
   return (
     <span className={styles.memberCopy}>
-      <strong>{memberDisplayName(user)}</strong>
+      <span className={styles.memberName}>
+        <strong>{memberDisplayName(user)}</strong>
+        {badge}
+      </span>
       <small>{user.id}</small>
     </span>
   );

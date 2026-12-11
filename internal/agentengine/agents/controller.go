@@ -1053,6 +1053,11 @@ func (s *Controller) resolveTemplateCreateSpecWithService(
 			return CreateAgentSpec{}, nil, err
 		}
 	}
+	spec.sourceTemplateRef = templateRef
+	spec, err = s.applyTemplateDefaults(spec, item)
+	if err != nil {
+		return CreateAgentSpec{}, nil, err
+	}
 	workspace, err := hubSvc.FetchWorkspace(ctx, templateRef)
 	if err != nil {
 		if usedDefault {
@@ -1061,9 +1066,7 @@ func (s *Controller) resolveTemplateCreateSpecWithService(
 		return CreateAgentSpec{}, nil, err
 	}
 
-	spec.sourceTemplateRef = templateRef
 	cleanup := templateWorkspaceCleanup(item.Source.Kind, workspace)
-	spec = s.applyTemplateDefaults(spec, item)
 	spec = applyTemplateEnvDefaults(spec, item)
 	if strings.TrimSpace(workspace.Kind) == hub.WorkspaceKindDir {
 		templateRuntimeKind := agentruntime.RuntimeConfigForKind(item.RuntimeKind).LegacyKind()
@@ -1207,7 +1210,7 @@ func validateDefaultTemplateCompatibility(expectedRole string, spec CreateAgentS
 	return nil
 }
 
-func (s *Repository) applyTemplateDefaults(spec CreateAgentSpec, item hub.Template) CreateAgentSpec {
+func (s *Repository) applyTemplateDefaults(spec CreateAgentSpec, item hub.Template) (CreateAgentSpec, error) {
 	if item.ModelConfig != nil {
 		modelConfig := *item.ModelConfig
 		spec.TemplateModelConfig = &modelConfig
@@ -1232,12 +1235,18 @@ func (s *Repository) applyTemplateDefaults(spec CreateAgentSpec, item hub.Templa
 	}
 	if len(item.RuntimeOptions) > 0 {
 		options := utils.CloneAnyMap(item.RuntimeOptions)
-		for key, value := range spec.RuntimeOptions {
-			options[key] = value
+		maps.Copy(options, spec.RuntimeOptions)
+		if spec.workspaceSource == "" {
+			spec.templateWorkspaceDir = templateWorkspaceDirectory(item.RuntimeOptions)
 		}
+		source, err := mergeTemplateWorkspace(options, spec.RuntimeOptions, spec.templateWorkspaceDir, spec.workspaceSource)
+		if err != nil {
+			return CreateAgentSpec{}, err
+		}
+		spec.workspaceSource = source
 		spec.RuntimeOptions = options
 	}
-	return spec
+	return spec, nil
 }
 
 func applyTemplateEnvDefaults(spec CreateAgentSpec, item hub.Template) CreateAgentSpec {
@@ -1298,6 +1307,11 @@ func (s *Controller) replace(ctx context.Context, req CreateRequest) (Agent, err
 	if id == "" {
 		return Agent{}, fmt.Errorf("agent create --replace requires id")
 	}
+	ctx, release, err := s.acquireAgentLifecycle(ctx, id)
+	if err != nil {
+		return Agent{}, err
+	}
+	defer release()
 
 	s.mu.RLock()
 	existing, _, ok := s.agentByIDLocked(id)
@@ -1350,6 +1364,19 @@ func (s *Controller) replace(ctx context.Context, req CreateRequest) (Agent, err
 	}
 	if shouldCreateWorkerSpec(spec) || strings.EqualFold(existing.Role, RoleWorker) {
 		spec.Role = RoleWorker
+		if existing.workspaceSource != "" {
+			options := maps.Clone(spec.RuntimeOptions)
+			if options == nil && len(req.FieldMask) == 0 {
+				if dir, ok := existing.RuntimeOptions[hub.LocalWorkspaceDirOption]; ok {
+					options = map[string]any{hub.LocalWorkspaceDirOption: dir}
+				}
+			}
+			spec.RuntimeOptions, spec.workspaceSource, err = existing.updatedWorkspaceOptions(options)
+			if err != nil {
+				return Agent{}, err
+			}
+			spec.templateWorkspaceDir = existing.templateWorkspaceDir
+		}
 		if err := s.validateReplaceWorkerSpecBeforeDelete(ctx, spec); err != nil {
 			return Agent{}, err
 		}
@@ -1433,6 +1460,7 @@ func mergeReplaceSpec(existing Agent, next CreateAgentSpec, fieldMask []string) 
 		MCPServers:     cloneMCPServers(existing.MCPServers),
 		AgentProfile:   cloneProfile(existing.AgentProfile),
 	}
+	runtimeReplaced := false
 	for _, field := range fieldMask {
 		switch strings.ToLower(strings.TrimSpace(field)) {
 		case "", "replace":
@@ -1461,10 +1489,12 @@ func mergeReplaceSpec(existing Agent, next CreateAgentSpec, fieldMask []string) 
 			merged.RuntimeKind = next.RuntimeKind
 			merged.SandboxEnabled = next.SandboxEnabled
 		case "runtime":
+			runtimeReplaced = true
 			merged.RuntimeKind = next.RuntimeKind
 			merged.RuntimeName = next.RuntimeName
 			merged.SandboxEnabled = next.SandboxEnabled
 			merged.RuntimeOptions = utils.CloneAnyMap(next.RuntimeOptions)
+			merged.RuntimeCredentials, merged.RuntimeInitShell = maps.Clone(next.RuntimeCredentials), next.RuntimeInitShell
 		case "role":
 			merged.Role = next.Role
 		case "status":
@@ -1493,6 +1523,9 @@ func mergeReplaceSpec(existing Agent, next CreateAgentSpec, fieldMask []string) 
 		return CreateAgentSpec{}, err
 	}
 	merged.SetRuntimeConfig(runtimeCfg)
+	if !runtimeReplaced && runtimeCfg == existing.RuntimeConfig() {
+		merged.RuntimeCredentials, merged.RuntimeInitShell = existing.RuntimeProvision()
+	}
 	return merged, nil
 }
 
@@ -2409,10 +2442,16 @@ func (s *Controller) createWorker(ctx context.Context, spec CreateAgentSpec, rep
 	}
 	runtimeProfile := s.runtimeProfileForKind(runtimeKind, id, name, description, runtimeResolvedProfile)
 	if replacing {
+		if err := s.finishCredentialMigration(ctx, existing); err != nil {
+			return Agent{}, err
+		}
+		if spec.workspaceSource != "" && spec.sourceTemplateRef == "" && runtimeKind == existing.RuntimeKind {
+			spec.sourceTemplateRef = existing.SourceTemplateRef
+		}
 		if err := s.removeAgentRuntime(ctx, existing, true); err != nil {
 			return Agent{}, err
 		}
-		if err := s.persistStartingWorker(ctx, id, name, description, instructions, image, avatar, runtimeKind, runtimeName, sandboxed, resolvedProfile, spec.RuntimeOptions, spec.MCPServers, spec.RuntimeCredentials, spec.RuntimeInitShell, spec.sourceTemplateRef, true); err != nil {
+		if err := s.persistStartingWorker(ctx, id, name, description, instructions, image, avatar, runtimeKind, runtimeName, sandboxed, resolvedProfile, spec, true); err != nil {
 			return Agent{}, err
 		}
 		defer func() {
@@ -2439,12 +2478,13 @@ func (s *Controller) createWorker(ctx context.Context, spec CreateAgentSpec, rep
 		Credentials:          cloneStringMap(spec.RuntimeCredentials),
 		InitShell:            spec.RuntimeInitShell,
 		WorkspaceOverlay:     strings.TrimSpace(spec.FromTemplate),
+		PrivateCredentials:   spec.workspaceSource != "",
 	}); err != nil {
 		return Agent{}, fmt.Errorf("provision worker runtime: %w", err)
 	}
 
 	if !sandboxed && !replacing {
-		if err := s.persistStartingWorker(ctx, id, name, description, instructions, image, avatar, runtimeKind, runtimeName, sandboxed, resolvedProfile, spec.RuntimeOptions, spec.MCPServers, spec.RuntimeCredentials, spec.RuntimeInitShell, spec.sourceTemplateRef, false); err != nil {
+		if err := s.persistStartingWorker(ctx, id, name, description, instructions, image, avatar, runtimeKind, runtimeName, sandboxed, resolvedProfile, spec, false); err != nil {
 			return Agent{}, err
 		}
 		defer func() {
@@ -2488,10 +2528,10 @@ func (s *Controller) createWorker(ctx context.Context, spec CreateAgentSpec, rep
 		CreatedAt: time.Now().UTC(),
 	}
 
-	return s.persistCreatedWorker(ctx, id, name, description, instructions, image, avatar, runtimeKind, runtimeName, sandboxed, resolvedProfile, spec.RuntimeOptions, spec.MCPServers, spec.RuntimeCredentials, spec.RuntimeInitShell, spec.sourceTemplateRef, info)
+	return s.persistCreatedWorker(ctx, id, name, description, instructions, image, avatar, runtimeKind, runtimeName, sandboxed, resolvedProfile, spec, info)
 }
 
-func (s *Controller) persistStartingWorker(ctx context.Context, id, name, description, instructions, image, avatar, runtimeKind, runtimeName string, sandboxEnabled bool, profile AgentProfile, runtimeOptions map[string]any, mcpServers map[string]any, runtimeCredentials map[string]string, runtimeInitShell, sourceTemplateRef string, replacing bool) error {
+func (s *Controller) persistStartingWorker(ctx context.Context, id, name, description, instructions, image, avatar, runtimeKind, runtimeName string, sandboxEnabled bool, profile AgentProfile, spec CreateAgentSpec, replacing bool) error {
 	s.mu.Lock()
 
 	previous, previousKey, exists := s.agentByIDLocked(id)
@@ -2504,11 +2544,10 @@ func (s *Controller) persistStartingWorker(ctx context.Context, id, name, descri
 		return fmt.Errorf("agent name %q %w", name, identity.ErrNameExists)
 	}
 
-	worker := newWorkerAgent(id, name, description, instructions, image, avatar, runtimeKind, runtimeName, sandboxEnabled, profile, runtimeOptions, mcpServers, runtimeCredentials, runtimeInitShell, agentruntime.Info{
+	worker := newWorkerAgent(id, name, description, instructions, image, avatar, runtimeKind, runtimeName, sandboxEnabled, profile, spec, agentruntime.Info{
 		State:     agentruntime.StateCreated,
 		CreatedAt: time.Now().UTC(),
 	})
-	worker.SourceTemplateRef = sourceTemplateRef
 	worker.CreatedBy, worker.NamedBy = identityActor(ctx), identityActor(ctx)
 	if exists {
 		worker.CreatedBy, worker.NamedBy = previous.CreatedBy, previous.NamedBy
@@ -2552,7 +2591,7 @@ func (s *Controller) removeStartingWorker(ctx context.Context, id string) error 
 	return err
 }
 
-func (s *Controller) persistCreatedWorker(ctx context.Context, id, name, description, instructions, image, avatar, runtimeKind, runtimeName string, sandboxEnabled bool, profile AgentProfile, createRuntimeExt map[string]any, mcpServers map[string]any, runtimeCredentials map[string]string, runtimeInitShell, sourceTemplateRef string, info agentruntime.Info) (Agent, error) {
+func (s *Controller) persistCreatedWorker(ctx context.Context, id, name, description, instructions, image, avatar, runtimeKind, runtimeName string, sandboxEnabled bool, profile AgentProfile, spec CreateAgentSpec, info agentruntime.Info) (Agent, error) {
 	s.mu.Lock()
 
 	previous, _, exists := s.agentByIDLocked(id)
@@ -2565,8 +2604,7 @@ func (s *Controller) persistCreatedWorker(ctx context.Context, id, name, descrip
 		return Agent{}, fmt.Errorf("agent name %q %w", name, identity.ErrNameExists)
 	}
 
-	worker := newWorkerAgent(id, name, description, instructions, image, avatar, runtimeKind, runtimeName, sandboxEnabled, profile, createRuntimeExt, mcpServers, runtimeCredentials, runtimeInitShell, info)
-	worker.SourceTemplateRef = sourceTemplateRef
+	worker := newWorkerAgent(id, name, description, instructions, image, avatar, runtimeKind, runtimeName, sandboxEnabled, profile, spec, info)
 	worker.CreatedBy, worker.NamedBy = identityActor(ctx), identityActor(ctx)
 	if exists {
 		worker.CreatedBy, worker.NamedBy = previous.CreatedBy, previous.NamedBy
@@ -2599,7 +2637,7 @@ func (s *Controller) persistCreatedWorker(ctx context.Context, id, name, descrip
 	return created, nil
 }
 
-func newWorkerAgent(id, name, description, instructions, image, avatar, runtimeKind, runtimeName string, sandboxEnabled bool, profile AgentProfile, runtimeOptions map[string]any, mcpServers map[string]any, runtimeCredentials map[string]string, runtimeInitShell string, info agentruntime.Info) Agent {
+func newWorkerAgent(id, name, description, instructions, image, avatar, runtimeKind, runtimeName string, sandboxEnabled bool, profile AgentProfile, spec CreateAgentSpec, info agentruntime.Info) Agent {
 	createdAt := info.CreatedAt.UTC()
 	if info.CreatedAt.IsZero() {
 		createdAt = time.Now().UTC()
@@ -2610,8 +2648,8 @@ func newWorkerAgent(id, name, description, instructions, image, avatar, runtimeK
 	}
 	prof := cloneProfile(profile)
 	var agentRX map[string]any
-	if len(runtimeOptions) > 0 {
-		agentRX = utils.CloneAnyMap(runtimeOptions)
+	if len(spec.RuntimeOptions) > 0 {
+		agentRX = utils.CloneAnyMap(spec.RuntimeOptions)
 	}
 	runtimeCfg, _ := agentruntime.RuntimeConfigFromSelection(runtimeKind, runtimeName, sandboxEnabled)
 	resolvedRuntimeKind := runtimeCfg.LegacyKind()
@@ -2632,13 +2670,16 @@ func newWorkerAgent(id, name, description, instructions, image, avatar, runtimeK
 		CreatedAt:       createdAt,
 		UpdatedAt:       createdAt,
 		RuntimeOptions:  agentRX,
-		MCPServers:      cloneMCPServers(mcpServers),
+		MCPServers:      cloneMCPServers(spec.MCPServers),
 		Profile:         profileSelector(prof),
 		AgentProfile:    prof,
 		ProfileComplete: prof.ProfileComplete,
 		Role:            RoleWorker,
 	}
-	worker.SetRuntimeProvision(runtimeCredentials, runtimeInitShell)
+	worker.SourceTemplateRef = spec.sourceTemplateRef
+	worker.workspaceSource = spec.workspaceSource
+	worker.templateWorkspaceDir = spec.templateWorkspaceDir
+	worker.SetRuntimeProvision(spec.RuntimeCredentials, spec.RuntimeInitShell)
 	return worker
 }
 
@@ -2700,7 +2741,10 @@ func (s *Controller) provisionRuntime(ctx context.Context, rt agentruntime.Runti
 
 func (s *Controller) provisionRuntimeForAgent(ctx context.Context, rt agentruntime.Runtime, got Agent, workspaceOverlay string) error {
 	credentials, _ := got.RuntimeProvision()
-	return s.provisionRuntimeForAgentWithPrevious(ctx, rt, got, sortedStringKeys(credentials), workspaceOverlay)
+	if err := s.provisionRuntimeForAgentWithPrevious(ctx, rt, got, sortedStringKeys(credentials), workspaceOverlay); err != nil {
+		return err
+	}
+	return s.finishCredentialMigration(ctx, got)
 }
 
 func (s *Controller) provisionRuntimeForAgentWithPrevious(ctx context.Context, rt agentruntime.Runtime, got Agent, previousCredentials []string, workspaceOverlay string) error {
@@ -2730,6 +2774,9 @@ func (s *Controller) provisionRuntimeForAgentWithPrevious(ctx context.Context, r
 		PreviousCredentials: append([]string(nil), previousCredentials...),
 		InitShell:           initShell,
 		WorkspaceOverlay:    strings.TrimSpace(workspaceOverlay),
+		PrivateCredentials:  got.workspaceSource != "",
+
+		VerifyCredentialWrites: got.credentialMigration != nil,
 	})
 }
 

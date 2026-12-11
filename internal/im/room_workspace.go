@@ -4,7 +4,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 
+	"csgclaw/internal/apitypes"
 	"csgclaw/internal/taskconfig"
 )
 
@@ -27,7 +30,10 @@ func sameCollaborationCreation(room Room, req CreateRoomRequest) bool {
 		return false
 	}
 
-	if room.SourceTeamID != req.SourceTeamID {
+	if !apitypes.SameFlowDefinition(room.Flow, req.Flow) {
+		return false
+	}
+	if room.SourceTeamID != req.SourceTeamID || room.ScionRepository != req.ScionRepository || room.ScionBranch != req.ScionBranch {
 		return false
 	}
 	var savedDrive, requestedDrive string
@@ -40,7 +46,7 @@ func sameCollaborationCreation(room Room, req CreateRoomRequest) bool {
 	if savedDrive != requestedDrive || savedDrive != "" && requestedWorkspaceDir(room.Configuration) != requestedWorkspaceDir(req.Configuration) {
 		return false
 	}
-	if !room.IsOnDemand() && !room.IsAutonomous() {
+	if room.ScionRepository == "" && !room.IsOnDemand() && !room.UsesUnreadNotifications() {
 		return true
 	}
 	requested := requestedWorkspaceDir(req.Configuration)
@@ -71,10 +77,9 @@ func (s *Service) RoomForCreationRequest(creatorID, requestID string) (Room, boo
 
 // Shared outputs belong to the room, not to any member's private workspace.
 // Keep these files when deleting the conversation or removing a member.
-// Only provision directories at creation; loading legacy rooms must preserve
-// their existing per-agent workspaces and saved configuration.
+// Scion uses the same local room root for staging, including in a direct chat.
 func (s *Service) ensureRoomWorkspace(room *Room) error {
-	if (!room.IsOnDemand() && !room.IsAutonomous()) || s.statePath == "" {
+	if (room.ScionRepository == "" && !room.IsOnDemand() && !room.UsesUnreadNotifications()) || s.statePath == "" {
 		return nil
 	}
 	if room.Configuration != nil && room.Configuration.WorkspaceDir != "" {
@@ -90,6 +95,152 @@ func (s *Service) ensureRoomWorkspace(room *Room) error {
 	if err := os.MkdirAll(root, 0700); err != nil {
 		return fmt.Errorf("create collaboration workspace: %w", err)
 	}
-	room.Configuration = &taskconfig.Config{WorkspaceDir: root}
+	if room.Configuration == nil {
+		room.Configuration = &taskconfig.Config{}
+	}
+	room.Configuration.WorkspaceDir = root
 	return nil
+}
+
+// ScionRoomCoordinator also recognizes the entry contact in saved staged rooms.
+func ScionRoomCoordinator(room Room) string {
+	if room.CoordinatorID != "" {
+		return room.CoordinatorID
+	}
+	if room.Flow != nil && len(room.Flow.Stages) > 0 {
+		return room.Flow.Stages[0].Owner
+	}
+	if room.ManagerID != "" {
+		return room.ManagerID
+	}
+	if containsUserIDInRoom(room, ManagerUserID) {
+		return ManagerUserID
+	}
+	return ""
+}
+
+func (s *Service) isScionAgentMemberLocked(members []string, id string) bool {
+	return slices.Contains(members, id) && s.isScionAgentLocked(id)
+}
+
+func (s *Service) isScionAgentLocked(id string) bool {
+	user, ok := s.users[id]
+	role := strings.ToLower(strings.TrimSpace(user.Role))
+	return ok && role != "" && !humanRole(role) && role != "cloud" && !s.isLegacyNotifierLocked(user) && s.agentStateLocked(id) == "" &&
+		!slices.ContainsFunc(user.Participants, func(participant apitypes.Participant) bool {
+			return participant.Type == "notification"
+		})
+}
+
+func (s *Service) IsScionAgent(id string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.isScionAgentLocked(s.resolveRoomUserIDLocked(id))
+}
+
+func (s *Service) IsScionAgentMember(roomID, id string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	room, ok := s.rooms[roomID]
+	return ok && !room.Archived && s.isScionAgentMemberLocked(room.Members, s.resolveRoomUserIDLocked(id))
+}
+
+func (s *Service) defaultScionCoordinatorLocked(room Room, preferred string) string {
+	for _, id := range []string{s.resolveRoomUserIDLocked(preferred), ManagerUserID} {
+		if s.isScionAgentMemberLocked(room.Members, id) {
+			return id
+		}
+	}
+	for _, id := range room.Members {
+		if s.isScionAgentMemberLocked(room.Members, id) {
+			return id
+		}
+	}
+	return ""
+}
+
+func defaultScionCoordinatorInstructions(locale string) string {
+	if normalizeLocale(locale) == "zh" {
+		return "确认目标和验收标准，查看现有 Scion 议题，按需拆分工作并安排负责人。\n\n多项交付先建或复用 Epic，给子议题指定负责人和实际前置依赖。成员先在议题评论里记录交付或验收结果，再用 message_send 在原任务群话题贴议题链接并 @ 下一位，写明下一步。单项任务的讨论、进展和验收都回复在对应议题；跨议题的依赖和排期在关联话题里协调。\n\n队长负责处理成员无法解决的阻塞、需要用户决定的事项和最终验收汇报。给用户的答复在协作空间主屏 @ 对方。队长只执行流程中明确分给自己的阶段。\n\n交付代码时核实 PR 已合入目标分支。仍待审批或受阻时说明原因。最后在主聊天单独 @ 发起人，附上议题、PR 和验证结果。"
+	}
+	return "Confirm the goal and acceptance criteria, check existing Scion issues, and split and delegate work as needed.\n\nGroup multiple deliverables under an epic and assign each executable issue an owner and its prerequisites. Members record delivery or acceptance on the issue, then send its link and next action to the next owner in the original task topic using message_send. The recipient checks Scion and continues once dependencies are satisfied.\n\nHandle blockers members cannot resolve and decisions that need the user. Keep single-task discussions, progress and acceptance on their issue. Coordinate dependencies and scheduling across issues in a related topic.\n\nVerify that delivery PRs landed on the target branch, or identify any approval or blocker. Post the final report in main chat, mentioning the requester and linking the issues, PRs and verification. Execute only stages explicitly assigned to you in the configured flow."
+}
+
+const (
+	scionHandoffGuideZH         = "单项任务的讨论、进展和验收写在议题里。交接分两步：先在完成的议题评论里写明交付路径、提交和验证结果，留空 mention_ids；再用 message_send 在原任务群话题贴出议题，使用 handoff_issue 选择议题、mention_id 点名下一位 Agent，说明下一步。独立就绪的议题分别通知负责人。跨议题依赖与排期在关联话题里协调。回复发起人、请求决定和汇报最终结果时，在主聊天 @ 对方。"
+	scionHandoffGuideEN         = "Keep task discussions, progress and acceptance on the issue. At handoff, record the delivery, commit and verification on the completed issue, leaving mention_ids empty. Then use message_send with handoff_issue and mention_id to link the issue and tell the next Agent what to do in the original task topic. Notify each independent ready owner separately. Coordinate dependencies and scheduling in the related topic. Mention the requester in main chat for a reply, decision or final report."
+	previousScionHandoffGuideZH = "单项任务的提问、进展、交接和验收都发在对应议题评论里。交接时在评论里 @ 接手成员，调用工具时用 mention_ids 指定接收人。多个独立任务同时就绪时，可以在同一条评论通知各自的接手人。跨议题的依赖与排期在关联话题里协调。回复发起人、请求决定和汇报结果时，在主聊天 @ 对方。"
+	previousScionHandoffGuideEN = "Keep each task's questions, progress, handoffs and acceptance in its issue comments. Mention the next owners in the comment. When calling the tool, pass their IDs in mention_ids. When independent tasks are ready together, notify their owners in one comment. Coordinate dependencies and scheduling across issues in a related topic. Mention the requester in main chat when replying, asking for a decision or reporting results."
+	oldScionIssueGuideZH        = "队长回应发起人，创建或复用 Scion 议题并分工。单项任务的提问、进展、交接与验收都在对应议题评论里，交接时 @ 接手成员。跨议题的依赖或排期在关联话题里协调。回复用户、请求决定或汇报结果时，在协作空间主屏 @ 对方。"
+	oldScionIssueGuideEN        = "The coordinator acknowledges the requester, creates or reuses issues and assigns owners. Keep each task's questions, progress, handoffs and acceptance on its issue, mentioning the next owner there. Coordinate dependencies across issues in a related topic. Address users, request decisions and report results in main chat with a mention."
+
+	repositoryGuideZH = "队长确认目标并分工。成员用 Scion 议题记录进展、依赖与交付，优先在议题评论里直接 @ 接手的成员。没有关联议题时可在原话题 @ 交接。需要用户做决定或验收时，在原话题提出具体问题，并附上议题和交付链接。"
+	repositoryGuideEN = "The leader confirms the goal and delegates work. Track progress, dependencies, and deliveries in Scion issues. Mention the next member directly in an issue comment, or in the conversation when there is no linked issue. Ask for decisions or review in the original conversation and link to the issue and deliverables."
+)
+
+// Earlier Scion rooms persisted the generated guide as plain text. Recognize
+// those exact defaults for display and new turns, preserving custom guidance.
+func scionCollaborationGuide(room Room) string {
+	switch room.CollaborationGuide {
+	case oldScionIssueGuideZH, oldScionIssueGuideEN, repositoryGuideZH, repositoryGuideEN,
+		"队长确认目标并分工。成员用 Scion 议题和评论记录进展、依赖与交付，用 @ 通知接手的成员。需要用户做决定或验收时，在原话题提出具体问题，并附上议题和交付链接。",
+		"The leader confirms the goal and delegates work. Record progress, dependencies, and deliveries in Scion issues and comments. Explicitly mention the member handling the next step. Ask for decisions or review in the original conversation and link to the issue and deliverables.":
+		return defaultCollaborationGuide(room)
+	default:
+		for _, entry := range []struct{ locale, current, previous string }{
+			{"zh", scionHandoffGuideZH, previousScionHandoffGuideZH}, {"en", scionHandoffGuideEN, previousScionHandoffGuideEN},
+		} {
+			snapshot := room
+			snapshot.Locale = entry.locale
+			current := defaultCollaborationGuide(snapshot)
+			previous := strings.TrimSuffix(current, entry.current) + entry.previous
+			if room.CollaborationGuide == previous || strings.HasPrefix(room.CollaborationGuide, previous+"\n\n") {
+				return current + strings.TrimPrefix(room.CollaborationGuide, previous)
+			}
+		}
+		return room.CollaborationGuide
+	}
+}
+
+func newScionCollaborationGuide(room Room) string {
+	guide := strings.TrimSpace(scionCollaborationGuide(room))
+	defaultGuide := defaultCollaborationGuide(room)
+	if guide == "" {
+		return defaultGuide
+	}
+	if guide == defaultGuide || strings.HasPrefix(guide, defaultGuide+"\n\n") {
+		return guide
+	}
+	return defaultGuide + "\n\n" + guide
+}
+
+func defaultCollaborationGuide(room Room) string {
+	if room.IsScion() {
+		if strings.HasPrefix(room.Locale, "zh") {
+			return `队长先回应发起人，确认目标与验收条件，再创建或复用 Scion 议题并分工。
+
+开工前用 room_scion_inspect 查看相关议题、评论和前置交付。用 room_scion_work 创建议题、认领、更新进度和提交交付。只认领分给自己且依赖已就绪的议题。可并行的工作分别用独立议题跟进，查询范围、交付路径和验收条件由本次任务约定。
+
+按议题约定交付完整成果。报告类可用 Markdown，交接时附上交付路径和可核验的提交。遇到缺失材料或验证分歧，在议题里记下具体缺口和补查要求。
+
+` + scionHandoffGuideZH
+		}
+		return `The coordinator acknowledges the requester, confirms the goal and acceptance criteria, then creates or reuses Scion issues and assigns owners.
+
+Before starting, use room_scion_inspect to read the relevant issue, comments and prerequisite deliveries. Use room_scion_work to create issues, claim work, record progress and deliver. Claim only work assigned to you whose dependencies are ready. Give independent work separate issues. Set the scope, delivery path and acceptance criteria for each task.
+
+Deliver the complete result in the agreed format. Use Markdown for reports when appropriate. Include the delivery path and a verifiable commit in the handoff. Record missing materials, disagreements and what needs a follow-up on the relevant issue.
+
+` + scionHandoffGuideEN
+	}
+	if strings.HasPrefix(room.Locale, "zh") {
+		if room.ScionRepository != "" {
+			return repositoryGuideZH
+		}
+		return "在房间里确认目标、分工和验收条件。遇到阻塞时说明需要谁处理，完成后在原话题汇报结果和交付物。"
+	}
+	if room.ScionRepository != "" {
+		return repositoryGuideEN
+	}
+	return "Agree on the goal, owners, and acceptance criteria in the room. Raise actionable blockers and report results with links to the deliverables in the original conversation."
 }

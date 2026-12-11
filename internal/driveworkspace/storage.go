@@ -49,7 +49,7 @@ var currentCredentials struct {
 	account account
 }
 
-var iamClient = &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+var driveHTTPClient = &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
 func loadIAM(ctx context.Context, session Session) (account, error) {
 	if session.accessKey == "" {
@@ -96,7 +96,7 @@ func fetchIAM(ctx context.Context, session Session) (account, error) {
 	}
 	req.Header.Set("Authorization", "Bearer "+session.accessKey)
 	req.Header.Set("Accept", "application/json")
-	res, err := iamClient.Do(req)
+	res, err := driveHTTPClient.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
 			return account{}, ctx.Err()

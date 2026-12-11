@@ -12,6 +12,7 @@ import { WorkingTurnControls } from "@/components/business/ConversationPane/Work
 import { workingParticipantForProgress, workingParticipantForTurnMessage } from "@/models/turnWorkingParticipant";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { errorMessage } from "@/api/client";
+import { useOptionalWorkspaceControllerContext } from "@/hooks/workspace";
 import {
   Conversation,
   type ConversationWorkingParticipant,
@@ -28,11 +29,15 @@ import {
   getConversationDescription,
   isDirectConversation,
   isOnDemandConversation,
+  roomType,
   RoomTypes,
+  usesUnreadNotifications,
   userDisplayName,
 } from "@/models/conversations";
 import { RoomTaskDialog, RoomTaskReference } from "../RoomTaskDialog";
 import { RoomTaskPanel } from "../RoomTaskPanel";
+import { Settings } from "lucide-react";
+import { IconButton, Tooltip } from "@/components/ui";
 import { RoomMembersPanel } from "@/components/business/RoomMembersPanel";
 import type { ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -51,6 +56,27 @@ export function ConversationPane(props: ConversationPaneProps) {
   if (!props.conversation.is_direct && isOnDemandConversation(props.conversation)) {
     return <RoomTaskConversation key={props.conversation.id} {...props} />;
   }
+  if (props.conversation.scion_repository)
+    return (
+      <ConversationPaneContent
+        {...props}
+        taskPanel={
+          <RoomTaskPanel
+            key={props.conversation.id}
+            roomID={props.conversation.id}
+            scionRoom={props.conversation}
+            usersById={props.usersById}
+            currentUserID={props.currentUserID}
+            tasks={[]}
+            loading={false}
+            error=""
+            t={props.t}
+            onRefresh={() => {}}
+            onSelectTask={() => {}}
+          />
+        }
+      />
+    );
   return <ConversationPaneContent {...props} />;
 }
 function RoomTaskConversation(props: ConversationPaneProps) {
@@ -100,7 +126,9 @@ function RoomTaskConversation(props: ConversationPaneProps) {
       taskFooter={footer}
       taskPanel={
         <RoomTaskPanel
+          scionRoom={conversation.scion_repository ? conversation : undefined}
           roomID={conversation.id}
+          currentUserID={props.currentUserID}
           tasks={tasks}
           loading={query.isLoading}
           refreshing={query.isFetching}
@@ -117,6 +145,7 @@ function RoomTaskConversation(props: ConversationPaneProps) {
       }
       taskDialog={
         <RoomTaskDialog
+          scionRoom={conversation.scion_repository ? conversation : undefined}
           roomID={conversation.id}
           roomTitle={conversation.title ?? conversation.id}
           taskID={selected}
@@ -245,6 +274,7 @@ function ConversationPaneContent({
   taskDialog,
   taskFooter,
 }: ConversationPaneProps & RoomTaskSlots) {
+  const taskEntry = useOptionalWorkspaceControllerContext()?.taskEntry;
   const description = getConversationDescription(conversation, currentUserID, usersById, locale, t);
   const managerProvider = normalizeAuthProviderName(managerProfile?.provider);
   const tools = useChatTools({
@@ -268,7 +298,8 @@ function ConversationPaneContent({
   const compacting = conversationCompacting(conversation) || compactionSubmission === conversation.id;
   const composerDisabled = Boolean(composerDisabledReason) || compacting;
   const collaboration = usesCollaborationTranscript(conversation);
-  const autonomous = collaboration && conversation.type === RoomTypes.autonomous;
+  const autonomous = collaboration && usesUnreadNotifications(conversation);
+  const hasRoomSettings = collaboration && (autonomous || isOnDemandConversation(conversation));
   const mainMessages = useMemo(
     () => conversation.messages.filter((message) => !message.relates_to),
     [conversation.messages],
@@ -554,12 +585,30 @@ function ConversationPaneContent({
         currentUserID={currentUserID}
         usersById={usersById}
         description={description}
+        roomSettings={
+          hasRoomSettings ? (
+            <Tooltip content={t("collaborationRoomSettings")} contentProps={{ side: "bottom" }}>
+              <IconButton
+                icon={<Settings />}
+                iconSize={18}
+                markClassName="icon-button-mark"
+                className="icon-button"
+                size="lg"
+                variant="secondaryGray"
+                active={Boolean(memberPanelProps)}
+                aria-expanded={Boolean(memberPanelProps)}
+                label={t("collaborationRoomSettings")}
+                onClick={memberPanelProps?.onClose ?? onInviteAction}
+              />
+            </Tooltip>
+          ) : undefined
+        }
         headerAccessory={conversation.cloud_agent ? undefined : tools.toolbar}
         inviteActionLabel={inviteActionLabel}
         selectedMessageCount={selectedMessageCount}
         selectedVisibleMessageCount={visibleMessages.length}
         showChannelTools={!conversation.cloud_agent && showChannelTools}
-        showInviteAction={!isDirectConversation(conversation)}
+        showInviteAction={!hasRoomSettings && !isDirectConversation(conversation)}
         showChannelToolsAction={false}
         memberManagementOpen={Boolean(memberPanelProps)}
         showMemberListAction={false}
@@ -693,7 +742,44 @@ function ConversationPaneContent({
         onWorkingAction={handleOpenActivityPanel}
       />
       {agentDetailPanel}
-      {memberPanelProps ? <RoomMembersPanel {...memberPanelProps} /> : null}
+      {memberPanelProps ? (
+        <RoomMembersPanel
+          key={`members:${conversation.id}`}
+          {...memberPanelProps}
+          collaborationGuide={
+            hasRoomSettings
+              ? {
+                  value: conversation.collaboration_guide ?? "",
+                  onSave:
+                    taskEntry && !conversation.archived
+                      ? (guide) => taskEntry.patch(conversation.id, { collaboration_guide: guide })
+                      : undefined,
+                }
+              : undefined
+          }
+          coordinator={
+            roomType(conversation) === RoomTypes.scion
+              ? {
+                  id: conversation.coordinator_id ?? conversation.flow?.stages[0]?.owner ?? "",
+                  onChange:
+                    taskEntry && !conversation.archived
+                      ? (id) => taskEntry.patch(conversation.id, { coordinator_id: id })
+                      : undefined,
+                  instructions: conversation.coordinator_default_instructions
+                    ? {
+                        value: conversation.coordinator_instructions ?? "",
+                        defaultValue: conversation.coordinator_default_instructions,
+                        onSave:
+                          taskEntry && !conversation.archived
+                            ? (value) => taskEntry.patch(conversation.id, { coordinator_instructions: value })
+                            : undefined,
+                      }
+                    : undefined,
+                }
+              : undefined
+          }
+        />
+      ) : null}
       <ChatSidePanel
         key={conversation.id}
         controller={tools.controller}

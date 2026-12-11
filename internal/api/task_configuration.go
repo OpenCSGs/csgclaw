@@ -47,7 +47,7 @@ func (h *Handler) validateTaskConfiguration(r *http.Request, room apitypes.Room,
 			}
 			return nil, err
 		}
-		if cfg.WorkspaceDir == "" && cfg.DriveID == "" && room.Configuration == nil && h.workspace != nil {
+		if room.ScionRepository == "" && cfg.WorkspaceDir == "" && cfg.DriveID == "" && room.Configuration == nil && h.workspace != nil {
 			if configuration == nil && got.RuntimeOptions["local_workspace_dir"] == nil {
 				return nil, nil
 			}
@@ -61,6 +61,9 @@ func (h *Handler) validateTaskConfiguration(r *http.Request, room apitypes.Room,
 	dir, err := agent.ResolveTaskDrive(cfg, h.localManagementRequestAllowed(r))
 	if err != nil {
 		return nil, err
+	}
+	if room.ScionRepository != "" && dir.DriveID() != "" {
+		return nil, fmt.Errorf("Scion tasks require a local working directory")
 	}
 	cfg.WorkspaceDir, cfg.DriveID = dir.Path, dir.DriveID()
 	if configuration == nil && cfg.DriveID == "" {

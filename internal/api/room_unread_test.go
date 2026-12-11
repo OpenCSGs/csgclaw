@@ -257,3 +257,34 @@ func TestUnreadHTTPBindsAuthenticatedIdentity(t *testing.T) {
 		t.Fatalf("ack=%s", rec.Body.String())
 	}
 }
+
+func TestScionAgentHTTPReplyToHumanLeavesTopic(t *testing.T) {
+	h := newAppTaskTestHandler(t)
+	room, err := h.im.CreateRoom(im.CreateRoomRequest{Title: "work", CreatorID: "admin", MemberIDs: []string{"dev"}, Type: apitypes.RoomTypeScion, ScionRepository: "acme/demo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := h.im.CreateMessage(im.CreateMessageRequest{RoomID: room.ID, SenderID: "admin", Content: "Discuss the next steps"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.participantWork = &managerTestWork{active: []apitypes.ParticipantWorkUpdate{{
+		RoomID: room.ID, RequestID: root.ID, ThreadRootID: root.ID, Kind: apitypes.ParticipantWorkKindAgentTurn,
+	}}}
+	for _, body := range []map[string]any{
+		{"mention_id": h.im.CurrentUserID(), "content": "Please approve"},
+		{"content": "@admin Please approve"},
+	} {
+		body["room_id"] = room.ID
+		body["relates_to"] = map[string]string{"rel_type": im.RelationTypeThread, "event_id": root.ID}
+		raw, _ := json.Marshal(body)
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/channels/csgclaw/messages", strings.NewReader(string(raw)))
+		if !h.authorizeAgentPlatformRoute(req, "agent-dev") {
+			t.Fatal("scoped reply to human was rejected")
+		}
+		payload, ok := platformRequestBody(req)
+		if !ok || payload["relates_to"] != nil || payload["room_id"] != room.ID {
+			t.Fatalf("human reply remained in a topic: %+v", payload)
+		}
+	}
+}

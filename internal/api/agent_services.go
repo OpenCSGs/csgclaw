@@ -5,6 +5,7 @@ import (
 	agent "csgclaw/internal/agentengine/agents"
 	"csgclaw/internal/auth"
 	"csgclaw/internal/config"
+	"csgclaw/internal/driveworkspace"
 	agentruntime "csgclaw/internal/runtime"
 	"csgclaw/internal/taskconfig"
 	hub "csgclaw/internal/template"
@@ -28,7 +29,7 @@ type AgentRecords interface {
 	AuthorizesConnectorCapability(string, string) bool
 }
 type AgentWorkspace interface {
-	DriveFilesRoot(context.Context, string, bool) (*os.Root, error)
+	DriveFilesRoot(context.Context, driveworkspace.Session, string, bool) (*os.Root, error)
 	ChangeAccount(context.Context, auth.Account, func() error) error
 	SkillStatus(context.Context, string, string) (agent.WorkerSkillStatus, error)
 	AgentLayout(string) (agentruntime.Layout, error)

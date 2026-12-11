@@ -11,6 +11,7 @@ const (
 	TurnRoleDirect     TurnRole = "direct"
 	TurnRoleMember     TurnRole = "member"
 	TurnRoleAutonomous TurnRole = "autonomous"
+	TurnRoleScion      TurnRole = "scion"
 
 	ManagerPolicyID = "on-demand-manager/v1"
 	WorkerPolicyID  = "on-demand-worker/v1"
@@ -104,6 +105,8 @@ func TurnPolicyID(role TurnRole) string {
 		return "free-member/v1"
 	case TurnRoleAutonomous:
 		return "autonomous-member/v2"
+	case TurnRoleScion:
+		return "scion-member/v1"
 	case TurnRoleManager:
 		return ManagerPolicyID
 	case TurnRoleWorker:

@@ -8,6 +8,15 @@ import { MemoryRouter, useLocation } from "react-router-dom";
 import { WorkspaceControllerProvider, type WorkspaceController } from "@/hooks/workspace";
 import { useWorkspaceDialogs } from "@/hooks/workspace/useWorkspaceDialogs";
 import { sendMessageRequest } from "@/api/im";
+import {
+  beginScionLogin,
+  createAppResource,
+  fetchAppDefinitions,
+  fetchAppResource,
+  fetchAppResources,
+  type AppInstallation,
+} from "@/api/apps";
+import { scionRepositories } from "@/api/scionRooms";
 import { fetchWorkspaceDirectory } from "@/api/chatFiles";
 import { StartTaskPage } from "@/pages/StartTaskPage/StartTaskPage";
 import type { IMConversation, LocaleCode } from "@/models/conversations";
@@ -29,6 +38,17 @@ afterEach(clearTestComposerDrafts);
 vi.mock("@/api/chatFiles", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/api/chatFiles")>()),
   fetchWorkspaceDirectory: vi.fn().mockResolvedValue({ entries: [] }),
+}));
+vi.mock("@/api/scionRooms", () => ({
+  scionRepositories: vi.fn().mockResolvedValue({ repos: ["acme/demo", "other/project"], truncated: false }),
+}));
+vi.mock("@/api/apps", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/api/apps")>()),
+  beginScionLogin: vi.fn(),
+  createAppResource: vi.fn(),
+  fetchAppDefinitions: vi.fn(),
+  fetchAppResource: vi.fn(),
+  fetchAppResources: vi.fn(),
 }));
 vi.mock("@/api/agentResources", () => ({
   fetchConversationResourceBatch: vi.fn(),
@@ -71,6 +91,7 @@ function setup(
     authenticated?: boolean;
     configuration?: { model_provider_id?: string; model_id?: string; workspace_dir?: string };
     managerDirectory?: string;
+    teamLead?: string;
     managerDisplayName?: string;
     locale?: LocaleCode;
     workerName?: string;
@@ -119,7 +140,9 @@ function setup(
         },
         { id: "u-outsider", name: "Outside team", user_id: "outsider", model_id: model },
       ],
-      teams: [{ id: "team-1", title: "Team", lead_agent_id: "u-manager", member_agent_ids: ["u-worker"] }],
+      teams: [
+        { id: "team-1", title: "Team", lead_agent_id: options.teamLead ?? "u-manager", member_agent_ids: ["u-worker"] },
+      ],
       onCreateAgent,
       onCreateCustomAgent: onCreateAgent,
       onOpenCreateTeam: vi.fn(),
@@ -524,6 +547,130 @@ describe("StartTaskPage task preparation", () => {
     );
     expect(sendMessageRequest).toHaveBeenCalledWith(expect.objectContaining({ room_id: room.id, content: "hi" }));
   });
+  it.each([false, true])("selects Scion with a room workspace (direct=%s)", async (direct) => {
+    vi.mocked(sendMessageRequest).mockResolvedValue({} as never);
+    const { create, open } = setup(direct ? "/new?agent=u-worker" : "/new?team=team-1", "test-model", {
+      authenticated: true,
+      historyState: { configuration: { drive_id: "personal-alice", workspace_dir: "/Users/alice/CSGDrive/account" } },
+    });
+    const user = userEvent.setup();
+    const directoryPicker = screen.getByRole("combobox", { name: "iaWorkdirTitle" });
+    await waitFor(() => expect(directoryPicker).toHaveTextContent("driveCloudDrive · alice"));
+    const chooseRepo = async () => {
+      await user.click(screen.getByRole("option", { name: /scionRepo/ }));
+      await user.type(await screen.findByPlaceholderText("scionSearch"), "demo");
+      await user.click(await screen.findByRole("option", { name: "acme/demo" }));
+    };
+    await user.click(directoryPicker);
+    await chooseRepo();
+    expect(screen.getByRole("combobox", { name: "scionRepo" })).toHaveTextContent("Scion · acme/demo");
+    expect(screen.queryByRole("combobox", { name: "collaborationMode" })).not.toBeInTheDocument();
+    if (!direct) {
+      expect(screen.getByText("scionStartCoordinator")).toBeVisible();
+      expect(screen.queryByRole("combobox", { name: "flowPicker" })).not.toBeInTheDocument();
+      await user.click(screen.getByRole("combobox", { name: "scionRepo" }));
+      await user.click(screen.getByRole("button", { name: "scionLocal" }));
+      expect(screen.getByRole("combobox", { name: "collaborationMode" })).toHaveTextContent("onDemandCollaboration");
+      await chooseRepo();
+    }
+    fireEvent.change(screen.getByRole("textbox", { name: direct ? "taskEntryPrompt" : "inputPlaceholder" }), {
+      target: { value: "hello" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: direct ? "taskEntryStart" : "send" }));
+    await waitFor(() => expect(open).toHaveBeenCalled());
+    const req = create.mock.calls[0]?.[0];
+    expect(req).toMatchObject({
+      type: direct ? "free" : "scion",
+      is_direct: direct,
+      scion_repository: "acme/demo",
+    });
+    expect(req).not.toHaveProperty("scion_branch");
+    expect(req).not.toHaveProperty("flow");
+    expect(req?.configuration?.workspace_dir).toBeFalsy();
+    expect(req?.configuration?.drive_id).toBeUndefined();
+  });
+  it("opens CSGScion authorization and resumes repository selection when connected", async () => {
+    vi.mocked(scionRepositories).mockRejectedValueOnce({ status: 401, code: "scion_account_required" });
+    vi.mocked(fetchAppDefinitions).mockResolvedValue([
+      {
+        kind: "cli",
+        app_id: "scion",
+        name: "Scion",
+        description: "CSGScion",
+        version: "1",
+        interface: {},
+        config_schema: {},
+        auth_methods: [],
+        oauth_supported: false,
+      },
+    ]);
+    const resource: AppInstallation = {
+      kind: "cli",
+      installation_id: "scion-account",
+      agent_id: "",
+      app_id: "scion",
+      name: "Scion",
+      enabled: true,
+      authorized: false,
+      disconnected: true,
+      status: "needs_configuration",
+      config: {},
+      credentials_set: {},
+      tools: [],
+      created_at: "",
+      updated_at: "",
+    };
+    vi.mocked(fetchAppResources).mockResolvedValue([]);
+    vi.mocked(createAppResource).mockResolvedValue(resource);
+    const loginURL = "https://example.test/authorize";
+    vi.mocked(beginScionLogin).mockResolvedValue({ login_url: loginURL });
+    const remoteTab = { opener: window, location: { href: "" } };
+    const openTab = vi.spyOn(window, "open").mockReturnValue(remoteTab as unknown as Window);
+    vi.mocked(fetchAppResource).mockImplementation(async () => {
+      const authorized = remoteTab.location.href === loginURL;
+      return { ...resource, authorized, disconnected: !authorized };
+    });
+    try {
+      const { create } = setup();
+      const user = userEvent.setup();
+      const prompt = screen.getByRole("textbox", { name: "taskEntryPrompt" });
+      await user.type(prompt, "Keep this draft");
+      await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
+      await user.click(screen.getByRole("option", { name: /scionRepo/ }));
+      const dialog = await screen.findByRole("dialog", { name: "CSGScion" });
+      expect(screen.queryByRole("option", { name: "acme/demo" })).not.toBeInTheDocument();
+      await user.click(within(dialog).getByRole("button", { name: "scionCLIConnect" }));
+      await waitFor(() => expect(remoteTab.location.href).toBe(loginURL));
+      expect(beginScionLogin).toHaveBeenCalledWith("scion-account", expect.any(String), { completeInNewTab: true });
+      fireEvent(window, new Event("focus"));
+      await user.click(await screen.findByRole("option", { name: "acme/demo" }));
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(screen.getByRole("textbox", { name: "taskEntryPrompt" })).toHaveValue("Keep this draft");
+      expect(create).not.toHaveBeenCalled();
+    } finally {
+      openTab.mockRestore();
+    }
+  });
+  it.each([
+    ["u-worker", "Please review"],
+    ["u-manager", "@QA Reviewer please review"],
+  ])("checks the Scion recipient's model with team leader %s and prompt %s", async (teamLead, prompt) => {
+    const { create, requireAuth } = setup("/new?team=team-1", "test-model", {
+      provider: "opencsg",
+      authenticated: false,
+      teamLead,
+      workerName: "QA Reviewer",
+    });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
+    await user.click(screen.getByRole("option", { name: /scionRepo/ }));
+    await user.click(await screen.findByRole("option", { name: "acme/demo" }));
+    await user.type(screen.getByRole("textbox", { name: "inputPlaceholder" }), prompt);
+    await user.click(screen.getByRole("button", { name: "send" }));
+    expect(requireAuth).toHaveBeenCalledOnce();
+    expect(create).not.toHaveBeenCalled();
+  });
+
   it.each(["on_demand", "autonomous"])("creates %s collaboration using a team member snapshot", async (mode) => {
     vi.mocked(sendMessageRequest).mockResolvedValue({} as never);
     const { create, open } = setup("/new?team=team-1");

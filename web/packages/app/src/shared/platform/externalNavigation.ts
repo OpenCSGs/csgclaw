@@ -5,7 +5,10 @@ export type ExternalNavigation = {
   open(url: string): Promise<boolean>;
 };
 
-export function prepareOAuthNavigation(purpose: DesktopOAuthPurpose): ExternalNavigation {
+export function prepareOAuthNavigation(
+  purpose: DesktopOAuthPurpose,
+  options?: { newTab: boolean },
+): ExternalNavigation {
   const desktop = getDesktopBridge();
   if (desktop) {
     return {
@@ -15,7 +18,7 @@ export function prepareOAuthNavigation(purpose: DesktopOAuthPurpose): ExternalNa
       },
     };
   }
-  if (purpose === "opencsg-auth") {
+  if (purpose === "opencsg-auth" && !options?.newTab) {
     return {
       close() {},
       async open(url: string) {

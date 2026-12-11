@@ -72,3 +72,13 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.scionBoard {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--surface);
+  container-type: inline-size;
+}

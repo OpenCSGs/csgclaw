@@ -1,4 +1,5 @@
 import { matchAgentSkillShorthand } from "@/api/agentResources";
+import { scionRecipientIDs } from "@/models/scion";
 import { CANONICAL_MANAGER_AGENT_ID } from "@/shared/constants/agents";
 import { usePersistedComposerDraft } from "@/hooks/usePersistedComposerDraft";
 import {
@@ -424,6 +425,21 @@ function outgoingMessageRecipientAgents({
   const senderAgent = conversationAgentForMember(currentUserID, agents, usersById);
   if (isNewConversationMessage(segments)) {
     return conversation.notify_all_agents && !senderAgent ? peers : mentionedAgents;
+  }
+
+  if (conversation.type === RoomTypes.scion) {
+    const members = conversation.members.map((id) => resolveUserByLocalIdentity(id, usersById) ?? { id });
+    const coordinator =
+      conversation.coordinator_id ||
+      conversation.flow?.stages[0]?.owner ||
+      conversation.manager_id ||
+      conversationAgentForMember(CANONICAL_MANAGER_AGENT_ID, peers, usersById)?.id;
+    const addressed = scionRecipientIDs(
+      serializeComposerSegments(segments),
+      members,
+      senderAgent ? undefined : coordinator,
+    );
+    return uniqueAgents(addressed.map((id) => conversationAgentForMember(id, peers, usersById)));
   }
 
   if (conversation.type === RoomTypes.onDemand) {

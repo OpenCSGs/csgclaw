@@ -118,6 +118,6 @@ func (s *WorkspaceService) StartDrivePage(ctx context.Context) {
 	s.driveMounts.StartPage(ctx)
 }
 
-func (s *WorkspaceService) DriveFilesRoot(ctx context.Context, resource string, requireMount bool) (*os.Root, error) {
-	return s.driveMounts.FilesRoot(ctx, resource, requireMount)
+func (s *WorkspaceService) DriveFilesRoot(ctx context.Context, session driveworkspace.Session, resource string, requireMount bool) (*os.Root, error) {
+	return s.driveMounts.FilesRoot(ctx, session, resource, requireMount)
 }

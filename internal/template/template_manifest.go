@@ -2,6 +2,7 @@ package template
 
 import (
 	"fmt"
+	"maps"
 	"regexp"
 	"strings"
 	"time"
@@ -11,6 +12,8 @@ import (
 	"csgclaw/internal/runtime"
 	runtimedsh "csgclaw/internal/runtime/dsh"
 )
+
+const LocalWorkspaceDirOption = "local_workspace_dir"
 
 const currentAgentFileSchemaVersion = "agentfile/v1"
 
@@ -158,6 +161,32 @@ func CanPublishCommunityTemplateRuntime(kind string) bool {
 }
 
 func normalizeTemplateRuntimeOptions(runtimeKind string, raw map[string]any) (map[string]any, error) {
+	value, present := raw[LocalWorkspaceDirOption]
+	if !present {
+		return normalizeTemplateModes(runtimeKind, raw)
+	}
+	dir, ok := value.(string)
+	if !ok {
+		return nil, fmt.Errorf("runtime_options.%s must be a string", LocalWorkspaceDirOption)
+	}
+	dir = strings.TrimSpace(dir)
+	if strings.ContainsRune(dir, 0) {
+		return nil, fmt.Errorf("runtime_options.%s contains NUL", LocalWorkspaceDirOption)
+	}
+	modes := maps.Clone(raw)
+	delete(modes, LocalWorkspaceDirOption)
+	options, err := normalizeTemplateModes(runtimeKind, modes)
+	if err != nil || dir == "" {
+		return options, err
+	}
+	if options == nil {
+		options = make(map[string]any)
+	}
+	options[LocalWorkspaceDirOption] = dir
+	return options, nil
+}
+
+func normalizeTemplateModes(runtimeKind string, raw map[string]any) (map[string]any, error) {
 	if len(raw) == 0 {
 		return nil, nil
 	}
@@ -165,7 +194,7 @@ func normalizeTemplateRuntimeOptions(runtimeKind string, raw map[string]any) (ma
 	if runtimeKind == runtime.KindDSH {
 		for key := range raw {
 			if key != runtimedsh.PermissionModeOptionKey && key != runtimedsh.MemoryModeOptionKey {
-				return nil, fmt.Errorf("DSH runtime_options supports only permission_mode and memory_mode")
+				return nil, fmt.Errorf("DSH runtime_options supports only local_workspace_dir, permission_mode and memory_mode")
 			}
 		}
 		opts, err := runtimedsh.DecodeRuntimeOptions(raw)
@@ -179,7 +208,7 @@ func normalizeTemplateRuntimeOptions(runtimeKind string, raw map[string]any) (ma
 	}
 	for key := range raw {
 		if key != "execution_mode" && key != "memory_mode" {
-			return nil, fmt.Errorf("runtime_options supports only execution_mode and memory_mode")
+			return nil, fmt.Errorf("runtime_options supports only local_workspace_dir, execution_mode and memory_mode")
 		}
 	}
 	out := make(map[string]any, len(raw))

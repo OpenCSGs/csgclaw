@@ -29,7 +29,7 @@ type driveFileOperations interface {
 
 func (h *Handler) openDriveFiles(ctx context.Context, session *driveworkspace.Session, resource string, requireMount bool) (driveFileOperations, error) {
 	if h.workspace != nil {
-		root, err := h.workspace.DriveFilesRoot(ctx, resource, requireMount)
+		root, err := h.workspace.DriveFilesRoot(ctx, *session, resource, requireMount)
 		if err != nil && (requireMount || !errors.Is(err, driveworkspace.ErrMountUnavailable)) {
 			return nil, err
 		}
@@ -213,14 +213,15 @@ func (h *Handler) handleDriveFileOpen(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req drivePathRequest
-	if h.readDriveRequest(w, r, &req) == nil || !req.valid(w, false) {
+	session := h.readDriveRequest(w, r, &req)
+	if session == nil || !req.valid(w, false) {
 		return
 	}
 	if h.workspace == nil {
 		writeCodedAPIError(w, http.StatusServiceUnavailable, "workspace_file_unavailable", "Workspace is unavailable")
 		return
 	}
-	root, err := h.workspace.DriveFilesRoot(r.Context(), req.DriveID, false)
+	root, err := h.workspace.DriveFilesRoot(r.Context(), *session, req.DriveID, false)
 	if err != nil {
 		driveFileError(w, err)
 		return

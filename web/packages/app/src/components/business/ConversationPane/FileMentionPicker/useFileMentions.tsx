@@ -55,7 +55,7 @@ export function useFileMentions({
   const roomID = scope?.roomID;
   const { read: readFiles } = useRoomFileReader(scope);
   const hasQuery = queryText !== undefined;
-  const automaticWorkspace = scope?.automaticWorkspace;
+  const automaticWorkspace = scope?.automaticWorkspace || Boolean(scope?.scionRepository && !scope.workspaceDir);
   const listing = useWorkspaceDirectory(scope, agentID, directory, Boolean(roomID && hasQuery && !automaticWorkspace));
   const entries = listing.data?.entries;
   useEffect(() => {

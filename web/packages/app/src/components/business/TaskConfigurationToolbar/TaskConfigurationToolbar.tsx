@@ -33,6 +33,8 @@ export function TaskConfigurationToolbar({
   personalDrive,
   disabled = false,
   configuration = {},
+  repository,
+  onRepositoryChange,
   directoryLocked = false,
   directoryMode = "agent",
   onChange,
@@ -44,6 +46,8 @@ export function TaskConfigurationToolbar({
   personalDrive?: ReturnType<typeof usePersonalDrive>;
   disabled?: boolean;
   configuration?: TaskConfiguration;
+  repository?: string;
+  onRepositoryChange?: (repo: string) => void;
   directoryLocked?: boolean;
   directoryMode?: "agent" | "collaboration";
   onChange?: (value: TaskConfiguration) => void | Promise<void>;
@@ -145,6 +149,8 @@ export function TaskConfigurationToolbar({
       <div className={styles.root} title={!editable ? t("taskConfigurationUnsupported") : undefined}>
         {showDirectory ? (
           <TaskDirectoryPicker
+            repository={repository}
+            onRepositoryChange={onRepositoryChange}
             value={configuration.workspace_dir || ""}
             cloudDrive={
               personalDrive && editable

@@ -56,6 +56,45 @@
   padding: var(--space-4);
 }
 
+.settingsTabs {
+  padding: var(--space-3) var(--space-4) 0;
+}
+
+.guide {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.guideActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+.appointmentDialog {
+  width: min(27rem, calc(100vw - 2rem));
+}
+
+.appointmentDialog p {
+  margin: 0;
+}
+
+.instructionsDialog {
+  width: min(41rem, calc(100vw - 2rem));
+}
+
+.instructionsDialog [data-csg-field] {
+  margin: 0;
+}
+
+.instructionsDialog textarea {
+  min-height: min(15rem, 35dvh);
+  max-height: 50dvh;
+  font: inherit;
+  line-height: 1.6;
+}
+
 .section + .section {
   margin-top: var(--space-5);
 }
@@ -217,4 +256,27 @@
   max-width: 100%;
   min-width: 0;
   border-left: 0;
+}
+
+.memberName {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: var(--space-2);
+}
+
+.leaderBadge {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--primary) 12%, var(--panel));
+  color: var(--accent-text-strong);
+  font: var(--text-xs-medium);
+}
+
+.leaderBadge svg {
+  fill: color-mix(in srgb, currentColor 24%, transparent);
 }

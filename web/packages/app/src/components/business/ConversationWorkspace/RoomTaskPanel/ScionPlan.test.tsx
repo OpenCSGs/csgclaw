@@ -1,0 +1,654 @@
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { vi } from "vitest";
+import { normalizeTaskList } from "@/models/tasks";
+import { createTranslator } from "@/shared/i18n";
+import {
+  approveFlowStage,
+  approveScion,
+  scionArtifact,
+  openScionReview,
+  roomFlow,
+  scionBoard,
+  scionGraph,
+  scionIssue,
+  postScionIssueComment,
+  updateScionIssue,
+  type ScionIssue,
+} from "@/api/scionRooms";
+import { ScionTasks } from "./ScionTasks";
+import { ScionPlan } from "./ScionPlan";
+
+vi.mock("@/api/scionRooms", () => ({
+  roomFlow: vi.fn(),
+  approveFlowStage: vi.fn(),
+  scionGraph: vi
+    .fn()
+    .mockResolvedValue({ nodes: [{ layer: 0, number: 7, title: "历史交付", board_lane: "ready", state: "open" }] }),
+  scionIssue: vi.fn().mockResolvedValue({
+    title: "历史交付",
+    body: "核对已交付文件",
+    scope_paths: ["demo/a.md"],
+    comment_list: [{ id: 7, author: "dev", body: "Ready for QA" }],
+    progress: [{ commit: "abcdef0123", branch: "task/demo" }],
+  }),
+  scionBrowse: vi.fn().mockResolvedValue({ content: "checkpoint text" }),
+  postScionIssueComment: vi.fn(),
+  updateScionIssue: vi.fn(),
+  scionRefs: vi.fn().mockResolvedValue({
+    default_branch: "trunk",
+    branches: [
+      { name: "trunk", changeset: "base" },
+      { name: "task/a", changeset: "abc" },
+    ],
+  }),
+  openScionReview: vi.fn().mockResolvedValue({ scion_review: 42, scion_review_target: "trunk" }),
+  approveScion: vi.fn().mockResolvedValue([]),
+  scionBoard: vi.fn().mockResolvedValue([{ number: 1, state: "closed", board_lane: "done" }]),
+  scionArtifact: vi.fn().mockResolvedValue({ content: "verified text" }),
+}));
+const room = { id: "r", members: [], messages: [], scion_repository: "acme/demo" };
+const t = createTranslator("zh");
+function show(approved: boolean) {
+  const tasks = normalizeTaskList(
+    [
+      { id: "root", title: "交付" },
+      { id: "a", title: "协议" },
+      { id: "b", title: "接口" },
+      { id: "c", title: "验收", depends_on: ["a", "b"] },
+    ].map((item, i) => ({
+      ...item,
+      room_id: "r",
+      assignment_id: "r",
+      assignment_type: "room",
+      parent_id: i ? "root" : "",
+      scion_path: i ? item.id + ".md" : "",
+      scion_approved: approved,
+      scion_issue: approved ? i : 0,
+      scion_branch: approved ? "task/" + item.id : "",
+      scion_commit: approved && i === 1 ? "c1" + "a".repeat(64) : "",
+      status: approved && i === 1 ? "completed" : "pending",
+    })),
+  );
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ScionPlan room={room} tasks={tasks} t={t} />
+    </QueryClientProvider>,
+  );
+}
+it("collects human approval for a two-stage plan with the exact displayed children", async () => {
+  const user = userEvent.setup();
+  show(false);
+  expect(screen.getByText("阶段 2")).toBeVisible();
+  expect(screen.getByText("依赖 协议 · 接口")).toBeVisible();
+  expect(approveScion).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: t("scionApprove") }));
+  await waitFor(() => expect(approveScion).toHaveBeenCalledWith("r", "root", ["a", "b", "c"]));
+});
+it("previews the recorded version and requests its diff only on demand", async () => {
+  const user = userEvent.setup();
+  show(true);
+  expect(screen.queryByText(t("scionApprove"))).not.toBeInTheDocument();
+  expect(screen.getByText("依赖 #1 · #2")).toBeVisible();
+  expect(scionArtifact).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: t("scionFile") }));
+  expect(await screen.findByText("verified text")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: t("scionDiff") }));
+  await waitFor(() =>
+    expect(scionArtifact).toHaveBeenLastCalledWith("r", "a", "c1" + "a".repeat(64), true, expect.any(AbortSignal)),
+  );
+});
+
+it("opens a review only after confirming the repository target", async () => {
+  const user = userEvent.setup();
+  show(true);
+  expect(screen.getByText("task/a")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: t("scionReview") }));
+  expect(await screen.findByText("trunk")).toBeVisible();
+  expect(openScionReview).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: t("scionReviewConfirm") }));
+  expect(await screen.findByRole("link", { name: "Review #42 → trunk" })).toHaveAttribute(
+    "href",
+    "https://scion.opencsg.com/acme/demo/reviews/42",
+  );
+  expect(openScionReview).toHaveBeenCalledWith("r", "a", "c1" + "a".repeat(64), "trunk");
+});
+it("shows native progress without a delivery file panel in repository issue details", async () => {
+  const user = userEvent.setup();
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ScionTasks room={room} tasks={[]} t={t} onRefresh={() => {}} refreshing={false} loading={false} error="" />
+    </QueryClientProvider>,
+  );
+  await user.click(screen.getByText(t("scionIssues")));
+  const issue = await screen.findByRole("button", { name: "#7 历史交付" });
+  await user.click(issue);
+  expect(await screen.findByRole("region", { name: t("scionComments") })).toHaveTextContent("Ready for QA");
+  expect(screen.queryByRole("button", { name: "demo/a.md" })).not.toBeInTheDocument();
+  expect(screen.queryByText(t("scionDeliveredFiles"))).not.toBeInTheDocument();
+  await user.click(screen.getByText(t("scionIssueProgressHistory")));
+  expect(screen.getByRole("link", { name: "abcdef01" })).toBeVisible();
+});
+
+it("confirms the Scion close reason, shows the activity, and preserves the unsent draft", async () => {
+  let remote: ScionIssue = {
+    number: 7,
+    state: "open",
+    title: "历史交付",
+    body: "核对已交付文件",
+    layer: 0,
+    critical: false,
+    board_lane: "ready",
+    permissions: { edit: true, write: false },
+  };
+  vi.mocked(scionIssue).mockImplementation(async () => remote);
+  vi.mocked(updateScionIssue).mockImplementation(async (_room, _number, changes) => {
+    if (!("state" in changes)) return remote;
+    const previous = remote.timeline ?? [];
+    remote = {
+      ...remote,
+      state: changes.state,
+      close_reason: "close_reason" in changes ? changes.close_reason : undefined,
+      timeline: [
+        ...previous,
+        {
+          kind: changes.state === "closed" ? "closed" : "reopened",
+          actor: "jialu",
+          detail: "close_reason" in changes ? changes.close_reason : undefined,
+          created_at_ms: 1000 + previous.length,
+        },
+      ],
+    };
+    return remote;
+  });
+  const commentsBefore = vi.mocked(postScionIssueComment).mock.calls.length;
+  const user = userEvent.setup();
+  try {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ScionTasks room={room} tasks={[]} t={t} onRefresh={() => {}} refreshing={false} loading={false} error="" />
+      </QueryClientProvider>,
+    );
+    await user.click(screen.getByText(t("scionIssues")));
+    await user.click(await screen.findByRole("button", { name: "#7 历史交付" }));
+    const dialog = within(screen.getByRole("dialog"));
+    const draft = await dialog.findByRole("textbox", { name: t("scionWriteComment") });
+    await user.type(draft, "还没发出的评论");
+    expect(dialog.queryByRole("combobox", { name: t("scionIssueTestStatus") })).not.toBeInTheDocument();
+    const reasons = dialog.getByRole("button", { name: t("scionIssueCloseChoose") });
+    await user.click(reasons);
+    expect(screen.getByRole("menuitemcheckbox", { name: t("scionIssueCompleted") })).toBeChecked();
+    await user.keyboard("{Escape}");
+    expect(reasons).toHaveFocus();
+    await user.click(reasons);
+    await user.click(screen.getByRole("menuitemcheckbox", { name: t("scionIssueNotPlanned") }));
+    expect(updateScionIssue).not.toHaveBeenCalled();
+    await user.click(dialog.getByRole("button", { name: t("scionCloseNotPlanned") }));
+    expect(updateScionIssue).toHaveBeenCalledWith("r", 7, { state: "closed", close_reason: "not_planned" });
+    expect(await dialog.findByText(t("scionIssueNotPlanned"), { exact: true })).toBeVisible();
+    expect(dialog.queryByRole("button", { name: t("scionIssueReopen") })).toBeNull();
+    expect(dialog.getByRole("region", { name: t("scionComments") })).toHaveTextContent(t("scionIssueActivityClosed"));
+    expect(draft).toHaveValue("还没发出的评论");
+    expect(postScionIssueComment).toHaveBeenCalledTimes(commentsBefore);
+  } finally {
+    vi.mocked(scionIssue).mockResolvedValue({
+      number: 7,
+      state: "open",
+      title: "历史交付",
+      body: "核对已交付文件",
+      layer: 0,
+      critical: false,
+      board_lane: "ready",
+      scope_paths: ["demo/a.md"],
+      comment_list: [{ id: 7, author: "dev", body: "Ready for QA" }],
+      progress: [{ commit: "abcdef0123", branch: "task/demo", agent_name: "dev", progress: "" }],
+    });
+    vi.mocked(updateScionIssue).mockReset();
+  }
+});
+
+it("puts claimed issues awaiting independent review in the review group", async () => {
+  vi.mocked(scionGraph).mockResolvedValueOnce({
+    truncated: false,
+    nodes: [
+      {
+        layer: 0,
+        critical: false,
+        number: 17,
+        title: "独立复核",
+        board_lane: "submitted",
+        state: "open",
+        awaiting_independent_review: true,
+        claim: { agent_name: "QA", last_progress: "" },
+      },
+    ],
+  });
+  const user = userEvent.setup();
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ScionTasks room={room} tasks={[]} t={t} onRefresh={() => {}} refreshing={false} loading={false} error="" />
+    </QueryClientProvider>,
+  );
+  await user.click(screen.getByText(t("scionIssues")));
+  const issue = await screen.findByRole("button", { name: "#17 独立复核" });
+  expect(issue.closest("section")).toHaveAttribute("data-lane", "Review");
+});
+
+it("opens issue details and posts a comment, retaining the draft if the request fails", async () => {
+  vi.mocked(postScionIssueComment)
+    .mockRejectedValueOnce(new Error("Scion unavailable"))
+    .mockResolvedValueOnce({ id: 8, author: "jialu", body: "已核对交付" });
+  const user = userEvent.setup();
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ScionTasks room={room} tasks={[]} t={t} onRefresh={() => {}} refreshing={false} loading={false} error="" />
+    </QueryClientProvider>,
+  );
+  await user.click(screen.getByText(t("scionIssues")));
+  const title = await screen.findByRole("button", { name: "#7 历史交付" });
+  await user.click(title);
+  const dialog = within(screen.getByRole("dialog", { name: "历史交付" }));
+  expect(await dialog.findByText("核对已交付文件")).toBeVisible();
+  expect(dialog.queryByText("流程待批准")).not.toBeInTheDocument();
+  expect(dialog.getByText("Ready for QA")).toBeVisible();
+  expect(dialog.getByRole("link", { name: t("scionOpenMenu") })).toHaveAttribute(
+    "href",
+    "https://scion.opencsg.com/acme/demo/issues/7",
+  );
+  const input = dialog.getByRole("textbox", { name: t("scionWriteComment") });
+  const submit = dialog.getByRole("button", { name: t("scionPostComment") });
+  expect(submit).toBeDisabled();
+  await user.type(input, " 已核对交付 ");
+  vi.mocked(scionIssue).mockRejectedValueOnce(new Error("Could not check Scion"));
+  await user.click(submit);
+  expect(await dialog.findByText(t("scionCommentFailed"))).toBeVisible();
+  expect(await dialog.findByText(t("scionIssueLoadFailed"))).toBeVisible();
+  expect(input).toHaveValue(" 已核对交付 ");
+  expect(submit).toBeDisabled();
+  await user.click(dialog.getByRole("button", { name: t("retry") }));
+  await waitFor(() => expect(submit).toBeEnabled());
+  await user.click(submit);
+  expect(await dialog.findByText("已核对交付")).toBeVisible();
+  expect(input).toHaveValue("");
+  expect(postScionIssueComment).toHaveBeenCalledTimes(2);
+  expect(postScionIssueComment).toHaveBeenLastCalledWith("r", 7, "已核对交付");
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.getByRole("button", { name: "#7 历史交付" })).toHaveFocus());
+});
+
+it("uses the current Agent name for delegated Scion issue authors, comments and claims", async () => {
+  const subject = "agent:8ee7b1";
+  const claim = { stage: "test", agent_id: subject, agent_name: "agent-dev", last_progress: "核对格式" };
+  const issue = {
+    number: 23,
+    layer: 0,
+    critical: false,
+    title: "验收",
+    state: "open",
+    board_lane: "in_progress",
+    author: subject,
+    actor_display_names: { [subject]: "协作验收员" },
+    claim,
+  };
+  vi.mocked(scionGraph).mockResolvedValueOnce({ nodes: [issue], truncated: false });
+  const previous = vi.mocked(scionIssue).getMockImplementation();
+  vi.mocked(scionIssue)
+    .mockReset()
+    .mockResolvedValue({
+      ...issue,
+      comment_list: [{ id: 17, body: "验收通过", author: subject }],
+      workspace_attachments: [
+        {
+          id: "data",
+          name: "measurements.csv",
+          kind: "file",
+          media_type: "text/csv",
+          size_bytes: 8,
+          sha256: "sha",
+          created_at: "",
+          download_url: "/api/v1/attachments/data",
+        },
+      ],
+    });
+  const user = userEvent.setup();
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ScionTasks room={room} tasks={[]} t={t} onRefresh={() => {}} refreshing={false} loading={false} error="" />
+    </QueryClientProvider>,
+  );
+  await user.click(screen.getByText(t("scionIssues")));
+  const row = await screen.findByRole("button", { name: "#23 验收" });
+  expect(within(row).getByText("协作验收员")).toBeVisible();
+  await user.click(row);
+  const dialog = await screen.findByRole("dialog", { name: "验收" });
+  const comments = await within(dialog).findByRole("region", { name: t("scionComments") });
+  expect(within(comments).getByText("协作验收员")).toBeVisible();
+  expect(within(dialog).queryByText(subject)).not.toBeInTheDocument();
+  expect(within(dialog).getByRole("link", { name: "measurements.csv" })).toHaveAttribute(
+    "download",
+    "measurements.csv",
+  );
+  vi.mocked(scionIssue).mockReset();
+  if (previous) vi.mocked(scionIssue).mockImplementation(previous);
+});
+
+it.each(["autonomous", "free"])("uses native issue stages and filters in a %s workspace", async (type) => {
+  const issue = {
+    layer: 0,
+    number: 1,
+    critical: false,
+    title: "已提交",
+    board_lane: "ready",
+    state: "open",
+    workspace_commit: "c1",
+  };
+  vi.mocked(scionBoard).mockResolvedValueOnce([
+    issue,
+    {
+      ...issue,
+      number: 2,
+      title: "测试文件",
+      claim: { stage: "test", agent_name: "Alice", last_progress: "核对格式" },
+    },
+    {
+      ...issue,
+      number: 3,
+      layer: 1,
+      title: "等待文件",
+      board_lane: "blocked",
+      relations: [{ kind: "blocked_by", number: 2, state: "open" }],
+    },
+  ]);
+  const user = userEvent.setup();
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ScionTasks
+        room={{ ...room, type: type === "free" ? "free" : "autonomous", is_direct: type === "free" }}
+        tasks={[]}
+        t={t}
+        onRefresh={() => {}}
+        refreshing={false}
+        loading={false}
+        error=""
+      />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByText("测试")).toBeVisible();
+  expect(screen.getByRole("heading", { name: /待验收/ })).toBeVisible();
+  expect(screen.getByRole("button", { name: /全部 3/ })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: /受阻 1/ }));
+  expect(screen.getByText("依赖 #2")).toBeVisible();
+  expect(screen.queryByText("测试文件")).not.toBeInTheDocument();
+});
+
+it("renders the flow DAG, opens stage issue details to comment, and approves a review stage", async () => {
+  const initialFlow = {
+    kind: "pyramid" as const,
+    stages: [
+      {
+        id: "s1",
+        title: "统筹拆解",
+        owner: "u-lead",
+        owner_name: "统筹者",
+        human_review: true,
+        status: "review" as const,
+        issue: 7,
+        path: "plan.md",
+        commit: "abcdef0123",
+      },
+      {
+        id: "s2",
+        title: "前端实现",
+        owner: "u-dev",
+        owner_name: "开发者",
+        depends_on: ["s1"],
+        status: "waiting" as const,
+      },
+      {
+        id: "s3",
+        title: "后端实现",
+        owner: "u-qa",
+        owner_name: "测试员",
+        depends_on: ["s1"],
+        status: "waiting" as const,
+      },
+      {
+        id: "s4",
+        title: "汇总验收",
+        owner: "u-lead",
+        owner_name: "统筹者",
+        depends_on: ["s2", "s3"],
+        human_review: true,
+        status: "waiting" as const,
+      },
+    ],
+  };
+  const approvedFlow = {
+    ...initialFlow,
+    stages: initialFlow.stages.map((stage) =>
+      stage.id === "s1"
+        ? { ...stage, approved: true, status: "done" as const }
+        : stage.id === "s2" || stage.id === "s3"
+          ? { ...stage, status: "ready" as const }
+          : stage,
+    ),
+  };
+  vi.mocked(roomFlow).mockResolvedValue(initialFlow);
+  vi.mocked(approveFlowStage).mockResolvedValueOnce(approvedFlow);
+  vi.mocked(postScionIssueComment).mockResolvedValueOnce({ id: 9, author: "jialu", body: "拆解清晰" });
+
+  const user = userEvent.setup();
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ScionTasks
+        room={{ ...room, type: "scion", flow: initialFlow }}
+        tasks={[]}
+        t={t}
+        onRefresh={() => {}}
+        refreshing={false}
+        loading={false}
+        error=""
+      />
+    </QueryClientProvider>,
+  );
+
+  expect(screen.getByText("0 / 4 个环节已完成")).toBeVisible();
+  expect(screen.getByText(t("flowPyramid"))).toBeVisible();
+
+  // Clicking a DAG node with a linked issue opens the Scion issue & comment dialog.
+  const stageNode = screen.getByRole("button", { name: /统筹拆解.*#7/ });
+  await user.click(stageNode);
+  const dialog = within(screen.getByRole("dialog", { name: "历史交付" }));
+  expect(await dialog.findByText("核对已交付文件")).toBeVisible();
+  expect(dialog.getByRole("status")).toHaveTextContent("流程待批准");
+  expect(dialog.getByRole("status")).toHaveTextContent("「流程」页的「等待您验收」中点击此环节的「批准」");
+  await user.type(dialog.getByRole("textbox", { name: t("scionWriteComment") }), "拆解清晰");
+  await user.click(dialog.getByRole("button", { name: t("scionPostComment") }));
+  expect(await dialog.findByText("拆解清晰")).toBeVisible();
+  await user.keyboard("{Escape}");
+
+  // Preview the delivered file inline and approve the human review gate.
+  await user.click(screen.getByRole("button", { name: t("flowViewDelivery") }));
+  expect(await screen.findByText("checkpoint text")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: t("flowApprove") }));
+  await waitFor(() => expect(approveFlowStage).toHaveBeenCalledWith("r", "s1"));
+  expect(await screen.findByText("1 / 4 个环节已完成")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: /统筹拆解.*#7/ }));
+  expect(within(screen.getByRole("dialog")).queryByText("流程待批准")).not.toBeInTheDocument();
+});
+
+it("keeps flow approval pending when an issue in the repository list is marked accepted", async () => {
+  const issue: ScionIssue = {
+    number: 7,
+    title: "交付草案",
+    state: "open",
+    board_lane: "review",
+    layer: 0,
+    critical: false,
+  };
+  const flow = {
+    kind: "linear" as const,
+    stages: [
+      { id: "draft", title: "草案", owner: "dev", issue: 7, human_review: true, status: "review" as const },
+      { id: "next", title: "下一步", owner: "qa", depends_on: ["draft"], status: "waiting" as const },
+    ],
+  };
+  const accepted = { ...issue, test_status: "done" as const };
+  // The flow tab can have a stale snapshot when the issue dialog opens.
+  const initialFlow = {
+    ...flow,
+    stages: flow.stages.map((stage) => (stage.id === "draft" ? { ...stage, status: "active" as const } : stage)),
+  };
+  vi.mocked(roomFlow).mockResolvedValueOnce(initialFlow).mockResolvedValueOnce(flow).mockResolvedValueOnce(flow);
+  vi.mocked(scionGraph).mockResolvedValueOnce({ nodes: [issue], truncated: false });
+  vi.mocked(scionIssue).mockResolvedValueOnce(issue).mockResolvedValueOnce(accepted);
+  vi.mocked(updateScionIssue).mockResolvedValueOnce(accepted);
+  const approvalsBefore = vi.mocked(approveFlowStage).mock.calls.length;
+  const user = userEvent.setup();
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ScionTasks
+        room={{ ...room, type: "scion", flow: initialFlow }}
+        tasks={[]}
+        t={t}
+        loading={false}
+        refreshing={false}
+        error=""
+        onRefresh={() => {}}
+      />
+    </QueryClientProvider>,
+  );
+  await user.click(screen.getByText(t("scionIssues")));
+  await user.click(await screen.findByRole("button", { name: "#7 交付草案" }));
+  const dialog = within(screen.getByRole("dialog", { name: "交付草案" }));
+  const statusPicker = await dialog.findByRole("combobox", { name: t("scionIssueTestStatus") });
+  expect(await dialog.findByText("流程待批准")).toBeVisible();
+  await user.click(statusPicker);
+  await user.click(screen.getByRole("option", { name: t("scionIssueAccepted") }));
+  await waitFor(() => expect(statusPicker).toHaveTextContent("已验收"));
+  expect(updateScionIssue).toHaveBeenLastCalledWith("r", 7, { test_status: "done" });
+  expect(dialog.getByText("流程待批准")).toBeVisible();
+  expect(approveFlowStage).toHaveBeenCalledTimes(approvalsBefore);
+});
+
+it("previews typed Markdown without submitting or changing the draft", async () => {
+  const user = userEvent.setup();
+  const postsBefore = vi.mocked(postScionIssueComment).mock.calls.length;
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ScionTasks room={room} tasks={[]} t={t} loading={false} refreshing={false} error="" onRefresh={() => {}} />
+    </QueryClientProvider>,
+  );
+  await user.click(screen.getByText(t("scionIssues")));
+  await user.click(await screen.findByRole("button", { name: "#7 历史交付" }));
+  const dialog = within(screen.getByRole("dialog"));
+  const input = await dialog.findByRole("textbox", { name: t("scionWriteComment") });
+  await user.type(input, "**Ready**");
+  await user.click(dialog.getByRole("radio", { name: t("workspacePreviewPreviewTab") }));
+  expect(dialog.getByText("Ready", { selector: "strong" })).toBeVisible();
+  await user.click(dialog.getByRole("radio", { name: t("scionCommentWriteTab") }));
+  expect(input).toHaveValue("**Ready**");
+  expect(postScionIssueComment).toHaveBeenCalledTimes(postsBefore);
+});
+
+it("lets a user quote a comment and explicitly mention a room Agent in the reply", async () => {
+  vi.mocked(postScionIssueComment).mockResolvedValueOnce({ id: 9, author: "me", body: "@QA Please review" });
+  const user = userEvent.setup();
+  const qa = { id: "qa", name: "QA", role: "worker" };
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ScionTasks
+        room={{ ...room, type: "scion", members: ["qa"] }}
+        usersById={new Map([["qa", qa]])}
+        tasks={[]}
+        t={t}
+        onRefresh={() => {}}
+        refreshing={false}
+        loading={false}
+        error=""
+      />
+    </QueryClientProvider>,
+  );
+  await user.click(screen.getByText(t("scionIssues")));
+  await user.click(await screen.findByRole("button", { name: "#7 历史交付" }));
+  const dialog = within(screen.getByRole("dialog", { name: "历史交付" }));
+  const input = await dialog.findByRole("textbox", { name: t("scionWriteComment") });
+  await user.click(dialog.getByRole("button", { name: t("scionQuoteReply", { name: "dev" }) }));
+  expect(dialog.getByText(t("scionReplyingTo", { name: "dev" }))).toBeVisible();
+  expect(input).toHaveFocus();
+  await user.type(input, "@q");
+  expect(await dialog.findByRole("option", { name: /QA/ })).toBeVisible();
+  await user.keyboard("{Enter}");
+  await waitFor(() => expect(input).toHaveValue("@QA "));
+  await user.type(input, "Please review");
+  await user.click(dialog.getByRole("radio", { name: t("workspacePreviewPreviewTab") }));
+  expect(input).not.toBeVisible();
+  expect(dialog.getByText("@QA Please review", { selector: "p" })).toBeVisible();
+  await user.click(dialog.getByRole("radio", { name: t("scionCommentWriteTab") }));
+  expect(input).toHaveValue("@QA Please review");
+  await user.click(dialog.getByRole("button", { name: t("scionPostComment") }));
+  await waitFor(() => expect(postScionIssueComment).toHaveBeenLastCalledWith("r", 7, "@QA Please review", ["qa"], 7));
+  expect(await dialog.findByText("@QA Please review")).toBeVisible();
+});
+
+it("shows the assigned Agent and live status on linked issue cards and retains dependencies while searching", async () => {
+  const user = userEvent.setup();
+  const input: ScionIssue[] = [
+    {
+      number: 11,
+      layer: 0,
+      critical: false,
+      title: "Collect sources",
+      kind: "task",
+      state: "closed",
+      board_lane: "completed",
+      workspace_owner: "Researcher",
+    },
+    {
+      number: 12,
+      layer: 1,
+      critical: false,
+      title: "Verify sources",
+      state: "open",
+      board_lane: "in_progress",
+      kind: "bug",
+      claim: { agent_name: "Verifier", last_progress: "Checking" },
+      relations: [{ kind: "blocked_by", number: 11, state: "closed" }],
+    },
+    {
+      number: 13,
+      layer: 0,
+      critical: false,
+      title: "Separate request",
+      state: "open",
+      board_lane: "ready",
+      parent_number: 11,
+    },
+  ];
+  vi.mocked(scionBoard).mockResolvedValueOnce(input);
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ScionTasks
+        room={{ ...room, type: "scion" }}
+        tasks={[]}
+        t={t}
+        onRefresh={() => {}}
+        refreshing={false}
+        loading={false}
+        error=""
+      />
+    </QueryClientProvider>,
+  );
+  await user.click(await screen.findByText(t("scionDependencyView")));
+  const graph = screen.getByRole("group", { name: t("scionDependencyView") });
+  expect(within(graph).getByRole("button", { name: /Collect sources, Researcher/ })).toBeVisible();
+  const current = within(graph).getByRole("button", { name: /Verify sources, Verifier/ });
+  expect(current).toHaveTextContent(t("scionActive"));
+  expect(graph.querySelectorAll("path[marker-end]")).toHaveLength(1);
+  await user.type(screen.getByRole("textbox", { name: t("scionIssueSearch") }), "#12");
+  expect(within(graph).getAllByRole("button")).toHaveLength(2);
+  expect(graph.querySelectorAll("path[marker-end]")).toHaveLength(1);
+  await user.click(current);
+  expect(await screen.findByRole("dialog")).toBeVisible();
+});

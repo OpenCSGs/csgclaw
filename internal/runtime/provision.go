@@ -31,6 +31,18 @@ type Provisioner interface {
 	Provision(ctx context.Context, req ProvisionRequest) error
 }
 
+// CredentialMigration records the original location and digests of managed files
+// still awaiting cleanup after a worker switches to private provisioning.
+type CredentialMigration struct {
+	ID           string            `json:"id"`
+	WorkspaceDir string            `json:"workspace_dir,omitempty"`
+	FileDigests  map[string]string `json:"file_digests"`
+}
+
+type CredentialMigrationCleaner interface {
+	CleanupMigratedCredentials(ctx context.Context, agentID string, migration CredentialMigration) (remaining map[string]string, err error)
+}
+
 // ProvisionRequest contains the narrow, preparation-oriented inputs that a
 // runtime may need before Runtime.New is called.
 //
@@ -53,4 +65,7 @@ type ProvisionRequest struct {
 	PreviousCredentials  []string
 	InitShell            string
 	WorkspaceOverlay     string
+	// Keep managed credential files and their setup script in the agent home.
+	PrivateCredentials     bool
+	VerifyCredentialWrites bool
 }
