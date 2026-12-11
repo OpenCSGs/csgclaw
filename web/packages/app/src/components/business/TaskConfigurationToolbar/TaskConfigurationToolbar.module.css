@@ -364,12 +364,6 @@
   left: auto;
   right: var(--space-2);
 }
-.directoryOptionArrow {
-  position: absolute;
-  top: 50%;
-  right: var(--space-2);
-  transform: translateY(-50%);
-}
 .menuFooter {
   margin-top: var(--space-1);
   padding: var(--space-1);
@@ -438,6 +432,10 @@
 .directoryRow > svg {
   flex: none;
   color: var(--muted);
+}
+.directoryRow > img {
+  flex: none;
+  object-fit: contain;
 }
 .directoryRow > span {
   min-width: 0;
