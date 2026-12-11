@@ -105,9 +105,18 @@ func refreshTemplateBinding(t *testing.T, kind string) {
 		}
 		archive.Store(mustZipBytes(t, files))
 	}
+	postReplay := func() (int, string) {
+		t.Helper()
+		before := downloads.Load()
+		code, body := post(replay)
+		if count := downloads.Load() - before; count != 1 {
+			t.Fatalf("template downloads per binding = %d, want 1", count)
+		}
+		return code, body
+	}
 	checkReplay := func() {
 		t.Helper()
-		code, body := post(replay)
+		code, body := postReplay()
 		var p apitypes.Participant
 		if err := json.Unmarshal([]byte(body), &p); err != nil || code != http.StatusOK || p.ID != "pt-review" || p.AgentID != "agent-historical" || p.Name != "Reviewer" {
 			t.Fatalf("replay: %d %s", code, body)
@@ -207,12 +216,12 @@ func refreshTemplateBinding(t *testing.T, kind string) {
 	check(filepath.Join(layout.WorkspaceRoot, "AGENTS.md"), "second")
 	check(filepath.Join(skill, "SKILL.md"), "second")
 	setArchive(otherKind, "description='unexpected'", "third", false)
-	if code, body := post(replay); code < 400 || !strings.Contains(body, "differs from worker runtime") {
+	if code, body := postReplay(); code < 400 || !strings.Contains(body, "differs from worker runtime") {
 		t.Fatalf("runtime mismatch: %d %s", code, body)
 	}
 	check(filepath.Join(skill, "SKILL.md"), "second")
 	got, _ = controller.Agent("agent-historical")
-	if got.RuntimeKind != kind || got.Description != "" || downloads.Load() != 5 {
-		t.Fatalf("after mismatch: %s %s %d", got.RuntimeKind, got.Description, downloads.Load())
+	if got.RuntimeKind != kind || got.Description != "" {
+		t.Fatalf("after mismatch: %s %s", got.RuntimeKind, got.Description)
 	}
 }
