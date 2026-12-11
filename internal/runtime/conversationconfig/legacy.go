@@ -7,6 +7,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+
+	"csgclaw/internal/jsonfile"
 )
 
 // ImportLegacy moves the unpublished per-room layout back into the Agent's
@@ -89,11 +91,13 @@ func readObject(path string) (map[string]json.RawMessage, error) {
 		return nil, err
 	}
 	var object map[string]json.RawMessage
-	err = json.Unmarshal(data, &object)
-	if err == nil && object == nil {
-		err = fmt.Errorf("invalid runtime metadata: %s", path)
+	if err := json.Unmarshal(jsonfile.TrimUTF8BOM(data), &object); err != nil {
+		return nil, fmt.Errorf("decode %s: %w", path, err)
 	}
-	return object, err
+	if object == nil {
+		return nil, fmt.Errorf("invalid runtime metadata: %s", path)
+	}
+	return object, nil
 }
 
 func copyNativeFiles(source, destination string) error {

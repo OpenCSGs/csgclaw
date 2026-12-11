@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"csgclaw/internal/jsonfile"
 )
 
 // BootstrapDefaults clears resolved and raw overrides together, preserving all
@@ -55,7 +57,7 @@ func PendingAgents(root string) bool {
 	var state struct {
 		Agents struct{ Items []map[string]json.RawMessage }
 	}
-	if json.Unmarshal(data, &state) != nil {
+	if json.Unmarshal(jsonfile.TrimUTF8BOM(data), &state) != nil {
 		return true
 	}
 	for _, agent := range state.Agents.Items {
