@@ -139,7 +139,13 @@ func (m *Manager) chatWithCallerContext(ctx context.Context, id, connectionID, k
 		probeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		err := c.Request(probeCtx, http.MethodGet, "/v1/agents/"+url.PathEscape(id), "", nil, &live)
 		cancel()
-		if err != nil || live.ID != id || !live.CallerContextAvailable {
+		if err != nil {
+			return Response{}, fmt.Errorf("check Relay caller context: %w", err)
+		}
+		if live.ID != id {
+			return Response{}, fmt.Errorf("Relay caller context probe returned a different agent")
+		}
+		if !live.CallerContextAvailable {
 			caller = nil
 		} else {
 			name, _ := base64.RawURLEncoding.DecodeString(c.callerDeviceHeader)

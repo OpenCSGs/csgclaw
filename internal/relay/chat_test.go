@@ -205,43 +205,71 @@ func TestAttachmentPreflightDeadlineWhileAnotherInvocationWaitsForCatalog(t *tes
 
 func TestPrivateCloudTaskNegotiatesTranscriptAndDeviceMetadata(t *testing.T) {
 	const id = "agt_123456789012345678901234"
-	for _, supported := range []bool{false, true} {
-		var got CallRequest
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			switch r.URL.Path {
-			case "/api/v1/agent/instances":
-				writeTestJSON(w, 200, map[string]any{"data": []CommunityInstance{{
-					ID: 1, Type: "csgclaw", Source: "external", Kind: "runtime", ContentID: id,
-					Relay: &RelayRegistration{AgentID: id},
-				}}})
-			case "/api/v1/relay/v1/agents/" + id:
-				writeTestJSON(w, 200, Agent{ID: id, CallerContextAvailable: supported})
-			case "/api/v1/relay/v1/responses":
-				if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
-					t.Error(err)
+	for _, tc := range []struct {
+		name           string
+		supported      bool
+		failFirstProbe bool
+	}{
+		{name: "unsupported"},
+		{name: "supported", supported: true},
+		{name: "retry after probe failure", supported: true, failFirstProbe: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var failProbe atomic.Bool
+			failProbe.Store(tc.failFirstProbe)
+			var got CallRequest
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/v1/agent/instances":
+					writeTestJSON(w, 200, map[string]any{"data": []CommunityInstance{{
+						ID: 1, Type: "csgclaw", Source: "external", Kind: "runtime", ContentID: id,
+						Relay: &RelayRegistration{AgentID: id},
+					}}})
+				case "/api/v1/relay/v1/agents/" + id:
+					if failProbe.Swap(false) {
+						writeTestJSON(w, http.StatusGatewayTimeout, map[string]any{"error": map[string]string{"code": "probe_timeout"}})
+						return
+					}
+					writeTestJSON(w, 200, Agent{ID: id, CallerContextAvailable: tc.supported})
+				case "/api/v1/relay/v1/responses":
+					if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+						t.Error(err)
+					}
+					writeTestJSON(w, 200, Response{ID: "resp_done", Model: id, Status: "completed"})
+				default:
+					t.Errorf("unexpected route %s", r.URL.Path)
+					w.WriteHeader(404)
 				}
-				writeTestJSON(w, 200, Response{ID: "resp_done", Model: id, Status: "completed"})
-			default:
-				t.Errorf("unexpected route %s", r.URL.Path)
-				w.WriteHeader(404)
+			}))
+			defer server.Close()
+			cred := SiteCredentials{Site: server.URL, Token: "fixture-token", User: "owner"}
+			credentials := func() (SiteCredentials, error) { return cred, nil }
+			m := &Manager{credentials: credentials, community: HubCommunity{Credentials: credentials}}
+			send := func() error {
+				_, err := m.ChatWithTaskResources(t.Context(), id, m.connectionReferenceFor(cred), "task-key", "continue", "", "room-1", "resp_cancelled", nil)
+				return err
 			}
-		}))
-		cred := SiteCredentials{Site: server.URL, Token: "fixture-token", User: "owner"}
-		credentials := func() (SiteCredentials, error) { return cred, nil }
-		m := &Manager{credentials: credentials, community: HubCommunity{Credentials: credentials}}
-		_, err := m.ChatWithTaskResources(t.Context(), id, m.connectionReferenceFor(cred), "task-key", "continue", "", "room-1", "resp_cancelled", nil)
-		server.Close()
-		if err != nil || (got.CallerContext != nil) != supported || got.PreviousResponseID != "" {
-			t.Fatalf("wrong caller context and execution parent for supported=%v: %+v %v", supported, got, err)
-		}
-		if caller := got.CallerContext; caller != nil {
-			hostname, _ := os.Hostname()
-			if len(hostname) > 128 {
-				hostname = ""
+			if tc.failFirstProbe {
+				var relayErr *HTTPError
+				if err := send(); !errors.As(err, &relayErr) || relayErr.Status != http.StatusGatewayTimeout {
+					t.Fatalf("expected a retryable probe error, got %v", err)
+				}
+				if got.Model != "" {
+					t.Fatalf("turn submitted after failed probe: %+v", got)
+				}
 			}
-			if len(caller.ConversationID) != 64 || caller.AnchorResponseID != "resp_cancelled" || caller.DeviceName != hostname {
-				t.Fatalf("wrong task metadata: %+v", caller)
+			if err := send(); err != nil || (got.CallerContext != nil) != tc.supported || got.PreviousResponseID != "" {
+				t.Fatalf("wrong caller context or execution parent: %+v %v", got, err)
 			}
-		}
+			if caller := got.CallerContext; caller != nil {
+				hostname, _ := os.Hostname()
+				if len(hostname) > 128 {
+					hostname = ""
+				}
+				if len(caller.ConversationID) != 64 || caller.AnchorResponseID != "resp_cancelled" || caller.DeviceName != hostname {
+					t.Fatalf("wrong task metadata: %+v", caller)
+				}
+			}
+		})
 	}
 }
