@@ -61,7 +61,7 @@ it("lists and searches repositories for an enabled account, then applies only th
   const user = userEvent.setup();
   render(fixture(onSelect));
   await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
-  await user.click(screen.getByRole("option", { name: "taskScionRepository" }));
+  await user.click(screen.getByRole("option", { name: "iaWorkdirCsgScionEntry" }));
   await user.click(await screen.findByRole("button", { name: "taskScionLoadMore" }));
   await screen.findByRole("button", { name: "team/project/repo" });
   await user.type(screen.getByRole("textbox", { name: "taskScionSearch" }), "project");
@@ -80,7 +80,7 @@ it("requires confirmation before replacing a repository-scoped authorization", a
   const user = userEvent.setup();
   render(fixture());
   await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
-  await user.click(screen.getByRole("option", { name: "taskScionRepository" }));
+  await user.click(screen.getByRole("option", { name: "iaWorkdirCsgScionEntry" }));
   expect(screen.getByRole("heading", { name: "taskScionEnableTitle" })).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "taskScionEnable" }));
   expect(bind).not.toHaveBeenCalled();
@@ -100,7 +100,7 @@ it("offers reconnection when Scion rejects the stored account", async () => {
   const user = userEvent.setup();
   render(fixture());
   await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
-  await user.click(screen.getByRole("option", { name: "taskScionRepository" }));
+  await user.click(screen.getByRole("option", { name: "iaWorkdirCsgScionEntry" }));
   await user.click(screen.getByRole("button", { name: "taskScionEnable" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("errors.scion_account_required");
   expect(screen.getByRole("button", { name: "taskScionReconnect" })).toBeEnabled();
@@ -122,7 +122,7 @@ it("waits for the saved OAuth authorization before refreshing repositories", asy
   const onSelect = vi.fn().mockResolvedValue(undefined);
   const { rerender } = render(fixture(onSelect, client));
   await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
-  await user.click(screen.getByRole("option", { name: "taskScionRepository" }));
+  await user.click(screen.getByRole("option", { name: "iaWorkdirCsgScionEntry" }));
   await user.click(await screen.findByRole("button", { name: "taskScionReconnect" }));
   expect(await screen.findByText("taskScionAwaitingAuthorization")).toBeInTheDocument();
   expect(fetchScionRepositories).toHaveBeenCalledTimes(1);

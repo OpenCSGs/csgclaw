@@ -412,7 +412,7 @@ export function TaskDirectoryPicker({
           ...[
             ...(cloudDrive ? [{ value: "cloud", textValue: t("driveBrowseDirectories"), icon: Cloud }] : []),
             ...(scion || onRepositoryChange
-              ? [{ value: "scion", textValue: t("taskScionRepository"), icon: TaskScionIcon }]
+              ? [{ value: "scion", textValue: t("iaWorkdirCsgScionEntry"), icon: TaskScionIcon }]
               : []),
             ...(cloudDrive
               ? [
@@ -427,7 +427,7 @@ export function TaskDirectoryPicker({
           ].map(({ value, textValue, icon: Icon }) => ({
             value,
             textValue,
-            alwaysVisible: true,
+            alwaysVisible: value !== "scion",
             label: (
               <span className={styles.directoryRow}>
                 <Icon size={16} aria-hidden="true" />

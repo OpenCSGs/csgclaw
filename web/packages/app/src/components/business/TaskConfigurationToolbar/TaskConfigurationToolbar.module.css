@@ -433,6 +433,10 @@
   flex: none;
   color: var(--muted);
 }
+.directoryRow > img {
+  flex: none;
+  object-fit: contain;
+}
 .directoryRow > span {
   min-width: 0;
   overflow: hidden;
