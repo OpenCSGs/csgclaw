@@ -34,10 +34,16 @@ func (r *Runtime) CleanupMigratedCredentials(ctx context.Context, agentID string
 		oldDir = r.Layout(home).WorkspaceRoot
 	}
 	oldDir, err = filepath.EvalSymlinks(oldDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
 	if err != nil {
 		return remaining, fmt.Errorf("resolve previous credential directory: %w", err)
 	}
 	root, err := os.OpenRoot(oldDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
 	if err != nil {
 		return remaining, fmt.Errorf("open previous credential directory: %w", err)
 	}

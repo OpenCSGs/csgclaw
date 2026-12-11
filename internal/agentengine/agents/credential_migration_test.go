@@ -18,6 +18,11 @@ type migrationTestRuntime struct {
 }
 
 func TestCredentialMigrationResumesAfterReload(t *testing.T) {
+	t.Run("existing workspace", func(t *testing.T) { retryCredentialMigrationAfterReload(t, false) })
+	t.Run("removed workspace", func(t *testing.T) { retryCredentialMigrationAfterReload(t, true) })
+}
+
+func retryCredentialMigrationAfterReload(t *testing.T, removeWorkspace bool) {
 	t.Setenv("HOME", t.TempDir())
 	const id = "agent-migrate"
 	home, oldWorkspace := t.TempDir(), t.TempDir()
@@ -89,14 +94,20 @@ func TestCredentialMigrationResumesAfterReload(t *testing.T) {
 	if item.credentialMigration == nil || len(item.credentialMigration.FileDigests) != 1 || item.credentialMigration.FileDigests["0-dir/token"] == "" || item.templateWorkspaceDir != defaultDir {
 		t.Fatal("reload lost migration progress or the masked template default")
 	}
-	if err := os.Remove(blocker); err != nil {
-		t.Fatal(err)
+	if removeWorkspace {
+		if err := os.RemoveAll(oldWorkspace); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		if err := os.Remove(blocker); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(blocker, 0700); err != nil {
+			t.Fatal(err)
+		}
+		write(filepath.Join(blocker, "token"), "last")
+		write(filepath.Join(oldWorkspace, "a-managed"), "recreated by user")
 	}
-	if err := os.Mkdir(blocker, 0700); err != nil {
-		t.Fatal(err)
-	}
-	write(filepath.Join(blocker, "token"), "last")
-	write(filepath.Join(oldWorkspace, "a-managed"), "recreated by user")
 	// Another worker update retries the remaining cleanup using the old directory.
 	empty := map[string]any{}
 	item, err = svc.UpdateRecord(t.Context(), id, UpdateRequest{RuntimeOptions: &empty})
@@ -106,11 +117,17 @@ func TestCredentialMigrationResumesAfterReload(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(blocker, "token")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("retry left the managed file: %v", err)
 	}
-	check(filepath.Join(oldWorkspace, "b-edited"), "user edit")
-	check(filepath.Join(oldWorkspace, "a-managed"), "recreated by user")
+	if !removeWorkspace {
+		check(filepath.Join(oldWorkspace, "b-edited"), "user edit")
+		check(filepath.Join(oldWorkspace, "a-managed"), "recreated by user")
+	}
 	svc = open()
-	item, _ = svc.Agent(id)
+	item, found := svc.Agent(id)
+	if !found {
+		t.Fatal("worker missing after cleanup and reload")
+	}
 	if item.credentialMigration != nil {
 		t.Fatal("successful cleanup left migration pending")
 	}
+	check(filepath.Join(home, ".codex", "runtime-credentials", "0-dir", "token"), "last")
 }
