@@ -292,12 +292,18 @@ const MessageListContent = memo(function MessageListContent({
           if (!user) {
             return null;
           }
+          const relayAccount = message.metadata?.relay_account;
+          const relayAccountName = message.metadata?.relay_account_name;
           const relayDevice = message.metadata?.relay_device;
           const authorName =
             message.metadata?.relay_origin === true
-              ? typeof relayDevice === "string" && relayDevice.trim()
-                ? t("relayMessageDevice", { device: relayDevice })
-                : t("relayMessageRemoteDevice")
+              ? typeof relayAccount === "string" && relayAccount.trim()
+                ? typeof relayAccountName === "string" && relayAccountName.trim()
+                  ? relayAccountName
+                  : relayAccount
+                : typeof relayDevice === "string" && relayDevice.trim()
+                  ? t("relayMessageDevice", { device: relayDevice })
+                  : t("relayMessageRemoteDevice")
               : user.display_name ||
                 (user.role === "cloud" ? userDisplayName(message.sender_id, usersById) : user.name);
           const own = localIdentitiesMatch(message.sender_id, currentUserID);

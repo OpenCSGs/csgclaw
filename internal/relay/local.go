@@ -66,8 +66,12 @@ func (e *LocalExecutor) Execute(ctx context.Context, frame Frame) Frame {
 			transcriptID = fmt.Sprintf("relay-%x", sha256.Sum256([]byte(e.Scope+"\x00"+frame.TranscriptID)))
 		}
 		payload["relay_turn"] = map[string]string{
-			"transcript_id": transcriptID,
-			"response_id":   frame.ResponseID, "execution_mode": e.Personal.ExecutionMode, "caller_device": frame.CallerDevice,
+			"transcript_id":  transcriptID,
+			"response_id":    frame.ResponseID,
+			"execution_mode": e.Personal.ExecutionMode,
+			"caller_device":  frame.CallerDevice,
+			"caller_account": frame.CallerAccount,
+			"caller_name":    frame.CallerName,
 		}
 	}
 	if len(frame.ResourceRefs) > 0 {

@@ -24,6 +24,8 @@ import (
 
 type agentSessionRelayTurn struct {
 	TranscriptID  string `json:"transcript_id,omitempty"`
+	CallerName    string `json:"caller_name,omitempty"`
+	CallerAccount string `json:"caller_account,omitempty"`
 	CallerDevice  string `json:"caller_device,omitempty"`
 	ResponseID    string `json:"response_id"`
 	ExecutionMode string `json:"execution_mode"`
@@ -52,9 +54,18 @@ func (h *Handler) prepareRelaySession(r *http.Request, selected agentengine.Agen
 	if !strings.HasPrefix(transcriptID, "relay-") || !agentSessionIDPattern.MatchString(transcriptID) {
 		return fmt.Errorf("invalid relay transcript ID")
 	}
+	identity := local.Name
+	if account := relayIdentityLabel(input.relayTurn.CallerAccount); account != "" {
+		identity = account
+		if name := relayIdentityLabel(input.relayTurn.CallerName); name != "" {
+			identity = name
+		}
+	} else if device := relayIdentityLabel(input.relayTurn.CallerDevice); device != "" {
+		identity = device
+	}
 	room, err := h.im.CreateRoom(im.CreateRoomRequest{
 		ClientRequestID: transcriptID, CreatorID: im.AdminUserID, MemberIDs: []string{local.UserID},
-		Title: "AgenticHub · " + local.Name, Description: "AgenticHub",
+		Title: "AgenticHub · " + identity, Description: "AgenticHub",
 		IsDirect: true, TaskSession: true, Configuration: configuration,
 	})
 	if err != nil {
@@ -88,8 +99,8 @@ func isRelaySessionTranscript(message im.Message) bool {
 	return ok && agentSessionIDPattern.MatchString(responseID) && (direction == "input" || direction == "output")
 }
 
-func (h *Handler) recordRelaySessionMessage(agentID, sessionID, roomID, senderID, requestID, content string, attachments []im.MessageAttachment, metadata map[string]any) (im.Message, error) {
-	if strings.TrimSpace(content) == "" && len(attachments) == 0 {
+func (h *Handler) recordRelaySessionMessage(agentID, sessionID, roomID, senderID, requestID, content string, attachments []im.MessageAttachment, metadata map[string]any, selection *apitypes.ResourceSelection) (im.Message, error) {
+	if strings.TrimSpace(content) == "" && len(attachments) == 0 && !selection.SingleSkill() {
 		return im.Message{}, nil
 	}
 	uploads := make([]im.MessageAttachmentUpload, 0, len(attachments))
@@ -105,7 +116,7 @@ func (h *Handler) recordRelaySessionMessage(agentID, sessionID, roomID, senderID
 	}
 	message, created, err := h.im.CreateMessageOnce(im.CreateMessageRequest{
 		RoomID: roomID, SenderID: senderID, ClientMessageID: relayTranscriptClientIDPrefix + requestID,
-		Content: content, Attachments: uploads, Metadata: metadata,
+		Content: content, Attachments: uploads, Metadata: metadata, ResourceSelection: selection,
 	})
 	if err == nil && created {
 		h.publishMessageCreated(roomID, message.SenderID, message)
@@ -115,12 +126,24 @@ func (h *Handler) recordRelaySessionMessage(agentID, sessionID, roomID, senderID
 
 func (turn agentSessionRelayTurn) originMetadata() map[string]any {
 	metadata := map[string]any{"relay_origin": true}
-	name := strings.TrimSpace(turn.CallerDevice)
-	if name != "" && len(name) <= 128 && utf8.ValidString(name) &&
-		strings.IndexFunc(name, func(r rune) bool { return unicode.IsControl(r) || unicode.In(r, unicode.Cf) }) == -1 {
-		metadata["relay_device"] = name
+	if account := relayIdentityLabel(turn.CallerAccount); account != "" {
+		metadata["relay_account"] = account
+		if name := relayIdentityLabel(turn.CallerName); name != "" {
+			metadata["relay_account_name"] = name
+		}
+	} else if device := relayIdentityLabel(turn.CallerDevice); device != "" {
+		metadata["relay_device"] = device
 	}
 	return metadata
+}
+
+func relayIdentityLabel(value string) string {
+	value = strings.TrimSpace(value)
+	if len(value) > 128 || !utf8.ValidString(value) ||
+		strings.IndexFunc(value, func(r rune) bool { return unicode.IsControl(r) || unicode.In(r, unicode.Cf) }) != -1 {
+		return ""
+	}
+	return value
 }
 
 type relayTurnController func(context.Context, agentruntime.TurnRef) error

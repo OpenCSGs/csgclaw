@@ -26,6 +26,7 @@ type agentSessionInput struct {
 	relayAgentUserID            string
 	resourceRefs                []apitypes.ResourceReference
 	resourcePrompt              string
+	resourceSelection           *apitypes.ResourceSelection
 	model                       string
 	reasoningEffort             string
 	autoProfile                 string

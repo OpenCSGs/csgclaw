@@ -175,7 +175,8 @@ func (h *Handler) createAgentSessionResponse(w http.ResponseWriter, r *http.Requ
 			}
 			return
 		}
-		if strings.TrimSpace(input.Text) == "" && len(input.Files)+len(input.attachmentIDs) == 0 && !resolved.Snapshot().SingleSkill() {
+		input.resourceSelection = resolved.Snapshot()
+		if strings.TrimSpace(input.Text) == "" && len(input.Files)+len(input.attachmentIDs) == 0 && !input.resourceSelection.SingleSkill() {
 			writeCodedAPIError(w, 400, "invalid_request", "input required for selected resources")
 			return
 		}
@@ -293,7 +294,7 @@ func (h *Handler) runSessionResponse(ctx context.Context, w http.ResponseWriter,
 	var relayRequestID string
 	if input.relayRoom != nil {
 		message, err := h.recordRelaySessionMessage(selected.ID, sessionID, input.relayRoom.ID, im.AdminUserID,
-			input.relayTurn.ResponseID+":input", input.Text, response.InputAttachments, input.relayTurn.originMetadata())
+			input.relayTurn.ResponseID+":input", input.Text, response.InputAttachments, input.relayTurn.originMetadata(), input.resourceSelection)
 		if err != nil {
 			return false, func() {
 				writeAgentSessionError(w, 503, "relay_task_unavailable", "could not record the incoming task message", nil)
@@ -437,7 +438,7 @@ func (h *Handler) writeAgentSessionResult(w http.ResponseWriter, r *http.Request
 	attachmentNote := delivery.OutputFileDeliveryNote(result.Output, rejected, r.Header.Get("Accept-Language"))
 	if input.relayRoom != nil {
 		if _, err := h.recordRelaySessionMessage(selected.ID, sessionID, input.relayRoom.ID, input.relayAgentUserID,
-			input.relayTurn.ResponseID+":output", result.Output+attachmentNote, outputAttachments, nil); err != nil {
+			input.relayTurn.ResponseID+":output", result.Output+attachmentNote, outputAttachments, nil, nil); err != nil {
 			// The runtime has already executed the turn. Preserve its completion
 			// and continuation even when the local transcript cannot be updated.
 			slog.Warn("could not record Relay reply in the local task", "room_id", input.relayRoom.ID, "error", err)

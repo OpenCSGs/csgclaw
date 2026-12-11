@@ -31,7 +31,7 @@ function messageListProps(): ConversationMessageListProps {
   };
 }
 
-it("labels Relay messages with the sending computer while keeping local author names", () => {
+it("labels Relay messages with the remote account or computer while keeping local author names", () => {
   const props = messageListProps();
   const local = { ...props.visibleMessages[0], id: "local", content: "Local" };
   const remote = {
@@ -41,7 +41,17 @@ it("labels Relay messages with the sending computer while keeping local author n
     metadata: { relay_origin: true, relay_device: "Work PC" },
   };
   const unknown = { ...remote, id: "unknown", metadata: { relay_origin: true } };
-  const messages = [local, remote, unknown];
+  const account = {
+    ...remote,
+    id: "account",
+    metadata: {
+      relay_origin: true,
+      relay_account: "user-uuid",
+      relay_account_name: "alice",
+      relay_device: "Ignored PC",
+    },
+  };
+  const messages = [local, remote, unknown, account];
   render(
     <ConversationMessageList
       {...props}
@@ -53,6 +63,7 @@ it("labels Relay messages with the sending computer while keeping local author n
   );
   expect(screen.getByText("来自 Work PC")).toBeVisible();
   expect(screen.getByText("远端设备")).toBeVisible();
+  expect(screen.getByText("alice")).toBeVisible();
   expect(screen.getByText("Manager")).toBeVisible();
 });
 

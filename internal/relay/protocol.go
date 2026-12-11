@@ -137,6 +137,8 @@ type Frame struct {
 	TranscriptID            string                       `json:"transcript_id,omitempty"`
 	ResourceQuery           string                       `json:"resource_query,omitempty"`
 	ResourcePage            json.RawMessage              `json:"resource_page,omitempty"`
+	CallerName              string                       `json:"caller_name,omitempty"`
+	CallerAccount           string                       `json:"caller_account,omitempty"`
 	CallerDevice            string                       `json:"caller_device,omitempty"`
 	ResourceRefs            []apitypes.ResourceReference `json:"resource_refs,omitempty"`
 	Capabilities            []string                     `json:"capabilities,omitempty"`

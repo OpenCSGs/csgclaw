@@ -66,7 +66,7 @@ func TestRelaySessionRecordsRemoteTurnsInOneLocalTask(t *testing.T) {
 		}
 	}
 	room, ok := messages.Room(roomID)
-	if !ok || !room.TaskSession || room.Description != "AgenticHub" || calls != 2 {
+	if !ok || !room.TaskSession || room.Description != "AgenticHub" || room.Title != "AgenticHub · Mac Studio" || calls != 2 {
 		t.Fatalf("unexpected mirrored task: %+v, calls %d", room, calls)
 	}
 	var content []string
@@ -87,6 +87,43 @@ func TestRelaySessionRecordsRemoteTurnsInOneLocalTask(t *testing.T) {
 	if rec.Code != http.StatusUnauthorized || calls != 2 {
 		t.Fatalf("unauthenticated request made a relay turn: %d %s", rec.Code, rec.Body)
 	}
+}
+
+func TestRelaySessionShowsCrossAccountIdentity(t *testing.T) {
+	engine := &fakeSessionEngine{run: func(_ context.Context, _ string, _ agentengine.TurnRequest, _ agentengine.EventSink) agentengine.TurnResult {
+		return agentengine.TurnResult{Status: agentengine.TurnSucceeded, Output: "local reply", Dispatched: true}
+	}}
+	h, messages, _, _ := newAgentSessionTestHandler(t, []agent.Agent{sessionCodexAgent("agent-alpha", "Alpha")}, engine, "")
+	if _, _, err := messages.EnsureAgentUser(im.EnsureAgentUserRequest{ID: "agent-alpha", Name: "Alpha", Role: "worker", SkipDirectRoom: true}); err != nil {
+		t.Fatal(err)
+	}
+	rec := performAgentSessionRequest(t, h, "agent-alpha", "relay-cross-account", map[string]any{
+		"input": "remote input",
+		"relay_turn": map[string]string{
+			"response_id": "resp_cross_account", "execution_mode": "standard",
+			"caller_account": "user-uuid", "caller_name": "alice", "caller_device": "Work PC",
+		},
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("relay response returned %d: %s", rec.Code, rec.Body)
+	}
+	var result agentSessionResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	room, ok := messages.Room(result.Metadata["room_id"])
+	if !ok || room.Title != "AgenticHub · alice" {
+		t.Fatalf("unexpected relay task: %+v", room)
+	}
+	for _, msg := range room.Messages {
+		if msg.Content == "remote input" {
+			if msg.Metadata["relay_account"] != "user-uuid" || msg.Metadata["relay_account_name"] != "alice" || msg.Metadata["relay_device"] != nil {
+				t.Fatalf("unexpected identity metadata: %+v", msg.Metadata)
+			}
+			return
+		}
+	}
+	t.Fatal("missing mirrored remote input")
 }
 
 func TestRelaySessionCanStopFromPublishingWorkspace(t *testing.T) {
