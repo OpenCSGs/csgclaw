@@ -4851,7 +4851,7 @@ func TestUpdateInstructionsPersistsToState(t *testing.T) {
 	}
 	svc.mu.Unlock()
 
-	nextInstructions := "keep responses short"
+	nextInstructions := "## Task Hypotheses\n\nkeep responses short"
 	updated, err := svc.UpdateRecord(context.Background(), "u-alice", UpdateRequest{Instructions: &nextInstructions})
 	if err != nil {
 		t.Fatalf("Update() error = %v", err)

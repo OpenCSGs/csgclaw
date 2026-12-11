@@ -22,10 +22,21 @@ func (s *Service) RequestStop(room, id string) error {
 		a.Root.UpdatedAt = time.Now().UTC()
 		for i := range a.Children {
 			c := &a.Children[i]
+			// A worker waiting for a Manager answer has already ended its turn;
+			// there is no live execution to stop, so a parent stop can cancel it
+			// immediately instead of waiting for a stop confirmation that will
+			// never arrive.
+			if c.Status == taskcore.StatusInProgress && c.WaitingOnManager && !c.RecoveryRequired {
+				c.Status, c.Error, c.WaitingOnTaskID = taskcore.StatusCancelled, "parent stop requested", ""
+				clearWaiting(c)
+				appendEvent(a, taskcore.EventTaskCancelled, c, r.ManagerID, c.Error)
+				continue
+			}
 			if c.Status == taskcore.StatusInProgress || c.RecoveryRequired || Terminal(c.Status) {
 				continue
 			}
 			c.Status, c.Error, c.WaitingOnTaskID = taskcore.StatusCancelled, "parent stop requested", ""
+			clearWaiting(c)
 			appendEvent(a, taskcore.EventTaskCancelled, c, r.ManagerID, c.Error)
 		}
 		feedback(a, r, &a.Root, "Parent stop requested. Do not dispatch more work. Await exact execution stop confirmations and preserve all existing results, then report the parent with outcome stopped.")
@@ -74,7 +85,17 @@ func (s *Service) recoverUnfinished() (map[string]bool, error) {
 	defer s.mu.Unlock()
 	rooms := map[string]bool{}
 	for _, root := range s.List("") {
-		if root.ParentID != "" || Terminal(root.Status) {
+		if root.ParentID != "" {
+			continue
+		}
+		// Delivery state is not persisted per event. After a restart the first
+		// mutation in a room must still replay any undelivered projection, even
+		// if that mutation is a no-op retry of an earlier operation. Bump the
+		// generation as well so a replay already in flight cannot clear this
+		// recovered marker.
+		s.deliveryGeneration[root.RoomID]++
+		s.pendingDelivery[root.RoomID] = true
+		if Terminal(root.Status) {
 			continue
 		}
 		r, err := s.members(root.RoomID)
@@ -98,6 +119,7 @@ func (s *Service) recoverUnfinished() (map[string]bool, error) {
 					continue
 				}
 				c.Status, c.RecoveryRequired = taskcore.StatusBlocked, true
+				clearWaiting(c)
 				c.Error = "service restarted; verify the previous execution and saved artifacts before resuming"
 				c.UpdatedAt = time.Now().UTC()
 				feedback(a, r, c, c.ID+": "+c.Error)
@@ -126,6 +148,7 @@ func (s *Service) ResolveRecovery(room, id string, attempt int, assessment strin
 		c.Error = assessment
 		if a.Root.Status == taskcore.StatusStopping {
 			c.Status = taskcore.StatusCancelled
+			clearWaiting(c)
 		}
 		appendEvent(a, "task.recovered", c, r.ManagerID, assessment)
 		return nil

@@ -22,7 +22,7 @@ Report actual IDs and any separate step that failed.
 - Use `agent update --id ID --model-id MODEL` and optionally `--provider-id PROVIDER` for a model change.
 - Use `--env-json` with a JSON object of changed environment keys and use null to remove a key.
 - Use the application's credential fields for secrets.
-- Use `agent instructions get --id ID` to read effective instructions and `agent instructions set --id ID --text TEXT` to set or clear custom instructions.
+- Use `agent instructions get --id ID` to read effective instructions and `agent instructions set --id ID --text TEXT` to set or clear custom instructions. Keep instructions role-level; put task IDs, current task facts and task-specific assumptions in the room task body, not in standing instructions.
 - Use `agent skill available` and `agent skill list --id ID` to inspect shared or bound skills.
 - Use the skill-installer workflow to find a skill and `skill install-global --remote-path OWNER/NAME` for a Hub skill.
 - Use skill-creator to prepare a new skill, then upload its ZIP with `skill upload --file ZIP`.

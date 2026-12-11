@@ -44,7 +44,10 @@ func (h *Handler) endRoomWorkerTurn(end roomtask.WorkerTurnEnd) error {
 	if end.Stopped {
 		return h.roomTaskSvc.WorkerStopped(end.RoomID, end.TaskID, actor, end.Attempt)
 	}
-	return h.roomTaskSvc.WorkerFailed(end.RoomID, end.TaskID, actor, end.Attempt, end.Failure)
+	if end.Succeeded {
+		return h.roomTaskSvc.WorkerSucceeded(end.RoomID, end.TaskID, actor, end.Attempt, end.Result)
+	}
+	return h.roomTaskSvc.WorkerFailed(end.RoomID, end.TaskID, actor, end.Attempt, end.Result, end.Failure)
 }
 
 func (h *Handler) deliverRoomTaskProjection(p roomtask.Projection) error {
@@ -122,7 +125,8 @@ func (h *Handler) handleRoomTaskMessage(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	effectiveTarget := h.participantBridgeTargetForRoomMember(roster.ManagerID)
-	if actor.matches(roster.ManagerID) {
+	manager := actor.matches(roster.ManagerID)
+	if manager {
 		effectiveTarget = h.participantBridgeTargetForRoomMember(task.AssignedTo)
 	}
 	targetMember := false
@@ -141,8 +145,27 @@ func (h *Handler) handleRoomTaskMessage(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "content and stable message_id are required", http.StatusBadRequest)
 		return
 	}
+	// Mark the worker's question before delivering the room message so a fast
+	// counterpart cannot answer between delivery and the task-state update.
+	// Manager replies do not clear the markers; the resumed worker clears them
+	// when it re-claims the attempt.
+	clearWaiting := false
+	if !manager && actor.matches(task.AssignedTo) {
+		marked, err := h.roomTaskSvc.MarkWorkerQuestion(roomID, id, actor.bridgeID, task.Attempt, req.MessageID)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
+		clearWaiting = marked
+	}
 	message, err := h.im.DeliverMessage(im.DeliverMessageRequest{RoomID: roomID, SenderID: h.resolveCSGClawParticipantUserID(actor.bridgeID), MentionID: h.resolveCSGClawParticipantUserID(effectiveTarget.bridgeID), Content: req.Content, MessageID: req.MessageID, Metadata: taskmeta.Set(nil, id, task.Attempt)})
 	if err != nil {
+		if clearWaiting {
+			if clearErr := h.roomTaskSvc.ClearWorkerQuestion(roomID, id, actor.bridgeID, task.Attempt, req.MessageID); clearErr != nil {
+				slog.Warn("clear worker question after delivery failure", "room_id", roomID, "task_id", id,
+					"attempt", task.Attempt, "error", diagnostics.Redact(clearErr.Error()))
+			}
+		}
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
