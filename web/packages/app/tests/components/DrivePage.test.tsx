@@ -74,11 +74,23 @@ test("displays and sorts remote directory sizes without a mount", async () => {
     directory_bytes: { A: 50, B: 20, Empty: 0 },
   });
   renderDrive(false);
-  expect(await screen.findByText("Used 70 B · Quota Unlimited")).toBeVisible();
+  expect(await screen.findByText("Used 70 B / Unlimited")).toBeVisible();
   const table = within(screen.getByRole("table"));
   await user.click(table.getByRole("button", { name: "Size" }));
   const rows = table.getAllByRole("row").slice(1);
   expect(rows.map((row) => within(row).getAllByRole("cell")[3].textContent)).toEqual(["50 B", "20 B", "0 B", "—"]);
+});
+
+test("formats usage and the current quota together", async () => {
+  vi.mocked(listDriveFiles).mockResolvedValue([]);
+  vi.mocked(getDriveUsage).mockResolvedValue({
+    status: "ready",
+    used_bytes: 10_700_000,
+    quota_bytes: 5_000_000_000,
+    directory_bytes: {},
+  });
+  renderDrive();
+  expect(await screen.findByText("Used 10.7 MB / 5 GB")).toBeVisible();
 });
 
 test("refreshes the file list from the Sync button", async () => {

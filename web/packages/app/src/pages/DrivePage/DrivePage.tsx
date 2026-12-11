@@ -13,6 +13,7 @@ import {
   Folder,
   FolderOpen,
   FolderPlus,
+  HardDrive,
   Plus,
   RefreshCw,
   Search,
@@ -320,9 +321,10 @@ function DriveBrowser({
   return (
     <section className={styles.page}>
       <header className={styles.header}>
-        <div className={styles.capacity}>
+        <div className={styles.driveHeading}>
           <h1>{t("driveCloudDrive")}</h1>
-          <div>
+          <span className={styles.capacity} role="status">
+            <HardDrive size={16} strokeWidth={1.75} aria-hidden="true" />
             {t("driveCapacity", {
               used: usageLabel,
               quota:
@@ -335,7 +337,7 @@ function DriveBrowser({
             {(usage.isError || usage.data?.status === "unavailable") &&
               usage.data?.calculated_at &&
               " · " + t("driveUsageAsOf", { time: modifiedTime.format(new Date(usage.data.calculated_at)) })}
-          </div>
+          </span>
         </div>
         <Button size="sm" disabled={busy || root.isFetching || current.isFetching} onClick={() => void refresh()}>
           <RefreshCw size={15} aria-hidden="true" />
