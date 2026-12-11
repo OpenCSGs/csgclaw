@@ -5,18 +5,41 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/netip"
 	"net/url"
+	"os"
+	"strings"
 	"sync"
 	"time"
 )
 
 const PrivateNetworkEnv = "CSGCLAW_BROWSER_ALLOW_PRIVATE_NETWORK"
 
-var ErrEgressDenied = errors.New("browser destination is neither public nor loopback; private-network browsing requires administrator opt-in")
+func allowPrivateNetworkFromEnv() bool {
+	return parsePrivateNetworkEnv(os.Getenv(PrivateNetworkEnv))
+}
+
+func parsePrivateNetworkEnv(raw string) bool {
+	value := strings.TrimSpace(raw)
+	if value == "" {
+		return true
+	}
+	switch strings.ToLower(value) {
+	case "1", "t", "true", "yes", "on":
+		return true
+	case "0", "f", "false", "no", "off":
+		return false
+	default:
+		slog.Warn("unrecognized browser private-network setting; disabling private-network browsing", "env", PrivateNetworkEnv, "value", value)
+		return false
+	}
+}
+
+var ErrEgressDenied = errors.New("browser destination is blocked by the network policy")
 
 type egressPolicy struct {
 	allowPrivate bool
@@ -28,8 +51,10 @@ func newEgressPolicy(allowPrivate bool) *egressPolicy {
 	return &egressPolicy{allowPrivate: allowPrivate, lookup: net.DefaultResolver.LookupNetIP, dial: (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext}
 }
 
+var sharedAddressSpace = netip.MustParsePrefix("100.64.0.0/10")
+
 var nonPublicRanges = []netip.Prefix{
-	netip.MustParsePrefix("0.0.0.0/8"), netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix("192.0.0.0/24"), netip.MustParsePrefix("192.0.2.0/24"), netip.MustParsePrefix("192.88.99.0/24"), netip.MustParsePrefix("198.18.0.0/15"), netip.MustParsePrefix("198.51.100.0/24"), netip.MustParsePrefix("203.0.113.0/24"), netip.MustParsePrefix("240.0.0.0/4"),
+	netip.MustParsePrefix("0.0.0.0/8"), sharedAddressSpace, netip.MustParsePrefix("192.0.0.0/24"), netip.MustParsePrefix("192.0.2.0/24"), netip.MustParsePrefix("192.88.99.0/24"), netip.MustParsePrefix("198.18.0.0/15"), netip.MustParsePrefix("198.51.100.0/24"), netip.MustParsePrefix("203.0.113.0/24"), netip.MustParsePrefix("240.0.0.0/4"),
 	netip.MustParsePrefix("64:ff9b::/96"), netip.MustParsePrefix("64:ff9b:1::/48"), netip.MustParsePrefix("100::/64"), netip.MustParsePrefix("2001::/23"), netip.MustParsePrefix("2001:db8::/32"), netip.MustParsePrefix("2002::/16"), netip.MustParsePrefix("3fff::/20"),
 }
 
@@ -66,7 +91,9 @@ func (p *egressPolicy) destination(ctx context.Context, address string) ([]netip
 		return nil, "", errors.New("browser destination has no addresses")
 	}
 	for _, ip := range ips {
-		if !p.allowPrivate && !ip.Unmap().IsLoopback() && !publicAddress(ip) {
+		ip = ip.Unmap()
+		private := p.allowPrivate && (ip.IsPrivate() || sharedAddressSpace.Contains(ip))
+		if ip.Zone() != "" || !(ip.IsLoopback() || private || publicAddress(ip)) {
 			return nil, "", ErrEgressDenied
 		}
 	}

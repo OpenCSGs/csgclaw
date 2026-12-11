@@ -336,15 +336,15 @@ func requestOpenAIModels(ctx context.Context, client *http.Client, modelsURL, ap
 }
 
 func CheckResponsesAPI(ctx context.Context, baseURL, apiKey, modelID string, headers map[string]string) error {
-	return CheckResponsesAPIWithClient(ctx, &http.Client{Timeout: 10 * time.Second}, baseURL, apiKey, modelID, headers)
+	return CheckResponsesAPIWithClient(ctx, &http.Client{Timeout: modelProbeTimeout}, baseURL, apiKey, modelID, headers)
 }
 
 func CheckChatCompletionsAPI(ctx context.Context, baseURL, apiKey, modelID string, headers map[string]string) error {
-	return CheckChatCompletionsAPIWithClient(ctx, &http.Client{Timeout: 10 * time.Second}, baseURL, apiKey, modelID, headers)
+	return CheckChatCompletionsAPIWithClient(ctx, &http.Client{Timeout: modelProbeTimeout}, baseURL, apiKey, modelID, headers)
 }
 
 func CheckResponsesOrChatCompletionsAPI(ctx context.Context, baseURL, apiKey, modelID string, headers map[string]string) error {
-	return CheckResponsesOrChatCompletionsAPIWithClient(ctx, &http.Client{Timeout: 10 * time.Second}, baseURL, apiKey, modelID, headers)
+	return CheckResponsesOrChatCompletionsAPIWithClient(ctx, &http.Client{Timeout: modelProbeTimeout}, baseURL, apiKey, modelID, headers)
 }
 
 func CheckResponsesOrChatCompletionsAPIWithClient(ctx context.Context, client *http.Client, baseURL, apiKey, modelID string, headers map[string]string) error {
@@ -371,7 +371,7 @@ func CheckResponsesAPIWithClient(ctx context.Context, client *http.Client, baseU
 		return fmt.Errorf("model ID is required")
 	}
 	if client == nil {
-		client = &http.Client{Timeout: 10 * time.Second}
+		client = &http.Client{Timeout: modelProbeTimeout}
 	}
 
 	payload := map[string]any{
@@ -502,7 +502,7 @@ func CheckChatCompletionsAPIWithClient(ctx context.Context, client *http.Client,
 		return fmt.Errorf("model ID is required")
 	}
 	if client == nil {
-		client = &http.Client{Timeout: 10 * time.Second}
+		client = &http.Client{Timeout: modelProbeTimeout}
 	}
 
 	payload := map[string]any{
