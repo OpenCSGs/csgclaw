@@ -208,14 +208,9 @@ func (h *Handler) handleScionLoginCallback(w http.ResponseWriter, r *http.Reques
 	}
 	credential.Subject = subject
 	previous := h.scionAccountFor(pending.resourceID)
-	if err := h.disconnectScionCredentials(ctx, conn, pending.resourceID, previous); err != nil {
+	if err := h.retireScionAuthorization(ctx, conn, pending.resourceID, previous, subject, access); err != nil {
 		_ = revokeScionAccount(ctx, conn, credential)
 		failure("CSGClaw could not revoke the previous Scion authorization. Try again.")
-		return
-	}
-	if err := h.revokeScionBindings(ctx, conn, pending.resourceID, subject, access); err != nil {
-		_ = revokeScionAccount(ctx, conn, credential)
-		failure("CSGClaw could not revoke the previous Scion repository authorization. Try again.")
 		return
 	}
 	if err := h.apps.SaveScionAccountCredential(pending.resourceID, &credential); err != nil {
@@ -308,6 +303,23 @@ func issueScionCredential(ctx context.Context, conn grpc.ClientConnInterface, ac
 		credential.ExpiresAt = requestedAt.Add(apps.ScionRepositoryCredentialTTL)
 	}
 	return credential, nil
+}
+
+func (h *Handler) retireScionAuthorization(ctx context.Context, conn grpc.ClientConnInterface, resourceID string, previous apps.ScionAccountCredential, subject, access string) error {
+	if previous.Token != "" && previous.Subject == subject {
+		// The new session can revoke the old account token even if it no longer exchanges.
+		// Repository-scoped credentials are independent and remain associated with this subject.
+		if previous.ID != "" {
+			if err := revokeScionToken(ctx, conn, access, previous.ID); err != nil {
+				return err
+			}
+		}
+		return h.apps.InvalidateScionAccountBindings()
+	}
+	if err := h.disconnectScionCredentials(ctx, conn, resourceID, previous); err != nil {
+		return err
+	}
+	return h.revokeScionBindings(ctx, conn, resourceID, subject, access)
 }
 
 func (h *Handler) disconnectScionCredentials(ctx context.Context, conn grpc.ClientConnInterface, resourceID string, credential apps.ScionAccountCredential) error {

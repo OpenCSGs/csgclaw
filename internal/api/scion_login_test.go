@@ -328,6 +328,46 @@ func TestScionLoginPreservesAgentOptInAndRepositoryScope(t *testing.T) {
 	}
 }
 
+func TestScionAccountRotationRevokesOnlyPreviousAccountToken(t *testing.T) {
+	ctx := t.Context()
+	service, err := apps.NewService(filepath.Join(t.TempDir(), "scion.json"), apps.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = service.Close() })
+	resource, err := service.Create(ctx, "", apps.CreateRequest{AppID: "scion", Kind: apps.KindCLI})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := resource.InstallationID
+	previous := apps.ScionAccountCredential{Token: "scn_pat_fixture", ID: "old-account", Subject: "alice"}
+	if err := service.SaveScionAccountCredential(id, &previous); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.RememberScionBindingCredential(id, "scoped-token"); err != nil {
+		t.Fatal(err)
+	}
+	var revoked []string
+	conn := scionRPCFake{invoke: func(ctx context.Context, method string, input []byte) []byte {
+		md, _ := metadata.FromOutgoingContext(ctx)
+		if method != "/scion.v1.AdminService/RevokeToken" || strings.Join(md.Get("authorization"), "") != "Bearer new-access" {
+			t.Fatalf("unexpected Scion revocation request: %s", method)
+		}
+		revoked = append(revoked, scionProtoField(input, 1))
+		return []byte{8, 1}
+	}}
+	h := &Handler{apps: service}
+	if err := h.retireScionAuthorization(ctx, conn, id, previous, "alice", "new-access"); err != nil {
+		t.Fatal(err)
+	}
+	if len(revoked) != 1 || revoked[0] != "old-account" {
+		t.Fatalf("unexpected tokens revoked: %v", revoked)
+	}
+	if ids := service.ScionBindingCredentialIDs(id, "alice"); len(ids) != 1 || ids[0] != "scoped-token" {
+		t.Fatalf("scoped token tracking was lost: %v", ids)
+	}
+}
+
 func TestScionRevokedAccountKeepsSubjectBoundPendingRevocations(t *testing.T) {
 	service, err := apps.NewService(filepath.Join(t.TempDir(), "scion.json"), apps.Options{})
 	if err != nil {

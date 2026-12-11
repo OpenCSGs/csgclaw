@@ -1,16 +1,17 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, expect, it, vi } from "vitest";
 import { beginScionLogin, fetchScionRepositories, type AppInstallation } from "@/api/apps";
 import { TaskDirectoryPicker } from "./TaskDirectoryPicker";
 import { useAgentApps } from "@/components/business/Apps";
+import { prepareOAuthNavigation } from "@/shared/platform/externalNavigation";
 
 vi.mock("@/components/business/Apps", () => ({ useAgentApps: vi.fn() }));
 vi.mock("@/api/apps", () => ({ fetchScionRepositories: vi.fn(), beginScionLogin: vi.fn() }));
 vi.mock("@/shared/platform/externalNavigation", () => ({
-  prepareOAuthNavigation: () => ({ open: async () => true }),
+  prepareOAuthNavigation: vi.fn(() => ({ open: async () => true, close: vi.fn() })),
 }));
 
 const url = "https://scion.opencsg.com/team/project/repo";
@@ -62,9 +63,12 @@ it("lists and searches repositories for an enabled account, then applies only th
   render(fixture(onSelect));
   await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
   await user.click(screen.getByRole("option", { name: "iaWorkdirCsgScionEntry" }));
-  await user.click(await screen.findByRole("button", { name: "taskScionLoadMore" }));
-  await screen.findByRole("button", { name: "team/project/repo" });
+  await screen.findByRole("button", { name: "owner/other" });
   await user.type(screen.getByRole("textbox", { name: "taskScionSearch" }), "project");
+  expect(screen.getByText("taskScionNoMatchLoaded")).toBeVisible();
+  expect(screen.queryByText("taskScionNoMatch")).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "taskScionLoadMore" }));
+  await screen.findByRole("button", { name: "team/project/repo" });
   expect(screen.queryByRole("button", { name: "owner/other" })).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "team/project/repo" }));
   await user.click(screen.getByRole("button", { name: "taskConfigurationApply" }));
@@ -107,13 +111,15 @@ it("offers reconnection when Scion rejects the stored account", async () => {
   expect(screen.queryByText("taskScionAccountConnected")).not.toBeInTheDocument();
   vi.mocked(beginScionLogin).mockResolvedValue({ login_url: "https://scion.opencsg.com/" });
   await user.click(screen.getByRole("button", { name: "taskScionReconnect" }));
-  expect(beginScionLogin).toHaveBeenCalledWith("account", window.location.href);
+  expect(prepareOAuthNavigation).toHaveBeenCalledWith("opencsg-auth", { newTab: true });
+  expect(beginScionLogin).toHaveBeenCalledWith("account", window.location.href, { completeInNewTab: true });
 });
 
 it("waits for the saved OAuth authorization before refreshing repositories", async () => {
   const controller = { items: [account], resources: [account] } as ReturnType<typeof useAgentApps>;
   vi.mocked(useAgentApps).mockReturnValue(controller);
   vi.mocked(fetchScionRepositories)
+    .mockResolvedValueOnce({ items: [{ name: "team/project/repo", url }] })
     .mockRejectedValueOnce({ status: 401, code: "scion_account_required" })
     .mockResolvedValueOnce({ items: [{ name: "team/project/repo", url }] });
   vi.mocked(beginScionLogin).mockResolvedValue({ login_url: "https://scion.opencsg.com/" });
@@ -123,15 +129,19 @@ it("waits for the saved OAuth authorization before refreshing repositories", asy
   const { rerender } = render(fixture(onSelect, client));
   await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
   await user.click(screen.getByRole("option", { name: "iaWorkdirCsgScionEntry" }));
+  await user.click(await screen.findByRole("button", { name: "team/project/repo" }));
+  await user.type(screen.getByRole("textbox", { name: "taskScionSearch" }), "project");
+  await act(() => client.invalidateQueries({ queryKey: ["scion-repositories"] }));
   await user.click(await screen.findByRole("button", { name: "taskScionReconnect" }));
   expect(await screen.findByText("taskScionAwaitingAuthorization")).toBeInTheDocument();
-  expect(fetchScionRepositories).toHaveBeenCalledTimes(1);
+  expect(fetchScionRepositories).toHaveBeenCalledTimes(2);
 
   vi.mocked(useAgentApps).mockReturnValue({
     ...controller,
     resources: [{ ...account, scion_account_authorized_at: "2026-12-11T00:01:00Z" }],
   });
   rerender(fixture(onSelect, client));
-  expect(await screen.findByRole("button", { name: "team/project/repo" })).toBeInTheDocument();
-  expect(fetchScionRepositories).toHaveBeenCalledTimes(2);
+  expect(await screen.findByRole("button", { name: "team/project/repo", pressed: true })).toBeInTheDocument();
+  expect(screen.getByRole("textbox", { name: "taskScionSearch" })).toHaveValue("project");
+  expect(fetchScionRepositories).toHaveBeenCalledTimes(3);
 });

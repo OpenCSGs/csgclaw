@@ -247,13 +247,22 @@ func (s *Service) RefreshScionBinding(ctx context.Context, agentID, bindingID, o
 
 // InvalidateScionBindings waits for any in-flight CLI login before clearing credentials.
 func (s *Service) InvalidateScionBindings() error {
+	return s.invalidateScionBindings(false)
+}
+
+// InvalidateScionAccountBindings clears bindings that use the rotated account credential.
+func (s *Service) InvalidateScionAccountBindings() error {
+	return s.invalidateScionBindings(true)
+}
+
+func (s *Service) invalidateScionBindings(accountOnly bool) error {
 	s.scionWorkMu.Lock()
 	defer s.scionWorkMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.scheduleConnectorWork()
 	for _, e := range s.entries {
-		if e.record.ScionAgent != "" {
+		if e.record.ScionAgent != "" && (!accountOnly || e.record.ScionRepository == "") {
 			if err := s.invalidateScionLocked(e); err != nil {
 				return err
 			}

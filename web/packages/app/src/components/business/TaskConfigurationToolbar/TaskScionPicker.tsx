@@ -124,17 +124,22 @@ export function TaskScionPicker({
 
   async function reconnect() {
     if (!account) return;
+    const navigation = prepareOAuthNavigation("opencsg-auth", { newTab: true });
     setReconnecting(true);
     setError("");
     try {
-      const { login_url } = await beginScionLogin(account.installation_id, window.location.href);
-      if (!login_url || !(await prepareOAuthNavigation("opencsg-auth").open(login_url))) {
+      const { login_url } = await beginScionLogin(account.installation_id, window.location.href, {
+        completeInNewTab: true,
+      });
+      if (!login_url || !(await navigation.open(login_url))) {
+        navigation.close();
         setError(t("csghubLoginFailed"));
         return;
       }
       setReconnectVersion(accountVersion);
       setAccountRejected(false);
     } catch (cause) {
+      navigation.close();
       setError(localizeAPIError(cause, t));
     } finally {
       setReconnecting(false);
@@ -200,7 +205,15 @@ export function TaskScionPicker({
               />
               {repositories.isPending && <p role="status">{t("taskScionLoading")}</p>}
               {repositories.isSuccess && !visible.length && (
-                <p role="status">{t(needle ? "taskScionNoMatch" : "taskScionEmpty")}</p>
+                <p role="status">
+                  {t(
+                    repositories.hasNextPage
+                      ? "taskScionNoMatchLoaded"
+                      : needle
+                        ? "taskScionNoMatch"
+                        : "taskScionEmpty",
+                  )}
+                </p>
               )}
               <div className="max-h-60 overflow-y-auto">
                 {visible.map((item) => (
