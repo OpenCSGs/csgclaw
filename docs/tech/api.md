@@ -1014,7 +1014,7 @@ Call `personal` with `{}` and use its opaque `drive_id` for every subsequent req
 | `files/delete` | `path: string`, `is_dir: boolean` | `204`, empty body, including when the entry is already absent |
 | `files/open` | `path: string` | `204`, empty body |
 
-In the personal Drive response, `user_id` is the signed-in account name and `mount_point` is the expected absolute path on this computer.
+In the personal Drive response, `user_id` is the signed-in account name and `mount_point` is the absolute path under `~/CSGDrive/<hub>/<user_id>`. For example, `alice` on `opencsg-stg.com` mounts at `~/CSGDrive/opencsg-stg/alice`. Existing tasks retain their Drive ID and selected folder.
 
 A list request for `{"drive_id":"personal-example","path":"Reports"}` returns only immediate children. Pass each returned path directly to the next operation. A directory gets its recursive size from `usage.directory_bytes`, keyed by its name. A zero-byte file has `size_bytes: 0`.
 

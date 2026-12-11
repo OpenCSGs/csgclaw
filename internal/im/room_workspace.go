@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"csgclaw/internal/apitypes"
+	"csgclaw/internal/driveworkspace"
 	"csgclaw/internal/taskconfig"
 )
 
@@ -20,6 +21,19 @@ func requestedWorkspaceDir(cfg *taskconfig.Config) string {
 		return ""
 	}
 	return filepath.Clean(path)
+}
+
+// Resolve the stored workspace before presenting a room or comparing its immutable binding.
+func currentDriveRoom(room Room) Room {
+	cfg := driveworkspace.ResolveLegacyTaskDirectory(room.Configuration)
+	if cfg != room.Configuration {
+		if room.CreationWorkspaceDir != nil && *room.CreationWorkspaceDir == room.Configuration.WorkspaceDir {
+			path := cfg.WorkspaceDir
+			room.CreationWorkspaceDir = &path
+		}
+		room.Configuration = cfg
+	}
+	return room
 }
 
 func sameCollaborationCreation(room Room, req CreateRoomRequest) bool {
@@ -36,6 +50,8 @@ func sameCollaborationCreation(room Room, req CreateRoomRequest) bool {
 	if room.SourceTeamID != req.SourceTeamID || room.ScionRepository != req.ScionRepository || room.ScionBranch != req.ScionBranch {
 		return false
 	}
+	room = currentDriveRoom(room)
+	req.Configuration = driveworkspace.ResolveLegacyTaskDirectory(req.Configuration)
 	var savedDrive, requestedDrive string
 	if room.Configuration != nil {
 		savedDrive = room.Configuration.DriveID

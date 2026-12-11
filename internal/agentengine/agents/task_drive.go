@@ -45,6 +45,7 @@ func ResolveTaskDrive(cfg taskconfig.Config, allowDrive bool) (TaskDirectory, er
 	if !allowDrive {
 		return TaskDirectory{}, ErrDriveSelectionDenied
 	}
+	cfg = *driveworkspace.ResolveLegacyTaskDirectory(&cfg)
 	drive, err := driveworkspace.PersonalTaskDrive()
 	if err != nil {
 		return TaskDirectory{}, err

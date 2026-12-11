@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -36,6 +37,40 @@ func login(t *testing.T, user string) {
 	}
 	if err = store.Save(auth.Record{Tokens: auth.Tokens{AccessToken: "test-session"}, Account: auth.Account{UserID: user, Name: "Display Name", UserUUID: testUserUUID, BaseURL: auth.StageCSGHubBaseURL}}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestPersonalMountDirectory(t *testing.T) {
+	login(t, "alice")
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := map[string]bool{}
+	for site, service := range endpointsBySite {
+		u, err := url.Parse(site)
+		if err != nil {
+			t.Fatal(err)
+		}
+		label, _, _ := strings.Cut(u.Hostname(), ".")
+		if service.HubName != label || names[label] {
+			t.Fatalf("Hub %q needs a distinct mount name, got %q", site, service.HubName)
+		}
+		names[label] = true
+		session, err := sessionForAccount(auth.Account{UserID: "alice", BaseURL: site + "/"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		drive, err := session.PersonalDrive()
+		if err != nil || drive.Point != filepath.Join(home, "CSGDrive", label, "alice") {
+			t.Fatalf("mount point %q for %s: %v", drive.Point, site, err)
+		}
+		for _, user := range []string{"", ".", "..", "../alice", "alice/bob", `alice\bob`, "C:alice", "alice."} {
+			session.account.UserID = user
+			if _, err := session.PersonalDrive(); !errors.Is(err, ErrFilePath) {
+				t.Errorf("invalid directory component %q: %v", user, err)
+			}
+		}
 	}
 }
 
@@ -147,7 +182,7 @@ func testDriveService(t *testing.T, s3 string, handler http.Handler) {
 	iam := httptest.NewServer(handler)
 	t.Cleanup(iam.Close)
 	old := endpointsBySite[auth.StageCSGHubBaseURL]
-	endpointsBySite[auth.StageCSGHubBaseURL] = endpoints{IAM: iam.URL, S3: s3}
+	endpointsBySite[auth.StageCSGHubBaseURL] = endpoints{HubName: old.HubName, IAM: iam.URL, S3: s3}
 	t.Cleanup(func() { endpointsBySite[auth.StageCSGHubBaseURL] = old })
 }
 

@@ -3,6 +3,7 @@ package im
 import (
 	"context"
 	"csgclaw/internal/diagnostics"
+	"csgclaw/internal/driveworkspace"
 	"csgclaw/internal/migrations/retiredclaws"
 	"csgclaw/internal/modelcap"
 	"csgclaw/internal/taskconfig"
@@ -1985,7 +1986,10 @@ func (s *Service) UpdateRoom(roomID string, req UpdateRoomRequest) (Room, error)
 			return Room{}, fmt.Errorf("group room delivery is controlled by its type and @mentions")
 		}
 	}
+	next := *room
 	if req.Configuration != nil {
+		next = currentDriveRoom(next)
+		req.Configuration = driveworkspace.ResolveLegacyTaskDirectory(req.Configuration)
 		if !room.IsDirect && !room.IsOnDemand() && !room.UsesUnreadNotifications() {
 			return Room{}, fmt.Errorf("workspace configuration requires a task or collaboration room")
 		}
@@ -1993,11 +1997,10 @@ func (s *Service) UpdateRoom(roomID string, req UpdateRoomRequest) (Room, error)
 			return Room{}, fmt.Errorf("collaboration rooms only share their working directory")
 		}
 		if (room.ScionRepository != "" && (req.Configuration.DriveID != "" || requestedWorkspaceDir(room.Configuration) != requestedWorkspaceDir(req.Configuration))) ||
-			(room.Configuration != nil && (room.Configuration.WorkspaceDir != req.Configuration.WorkspaceDir || room.Configuration.DriveID != req.Configuration.DriveID)) {
+			(next.Configuration != nil && (next.Configuration.WorkspaceDir != req.Configuration.WorkspaceDir || next.Configuration.DriveID != req.Configuration.DriveID)) {
 			return Room{}, fmt.Errorf("the session working directory is locked; start a new task")
 		}
 	}
-	next := *room
 	if req.CollaborationGuide != nil {
 		if room.IsDirect || (!room.IsOnDemand() && !room.UsesUnreadNotifications()) {
 			return Room{}, fmt.Errorf("a collaboration guide requires a group collaboration")
@@ -3564,6 +3567,7 @@ func cloneCloudAgent(ref *apitypes.CloudAgentReference) *apitypes.CloudAgentRefe
 }
 
 func cloneRoom(room Room) Room {
+	room = currentDriveRoom(room)
 	room.ScionWork = slices.Clone(room.ScionWork)
 	room.Flow = apitypes.CloneFlow(room.Flow)
 	room.CloudAgent = cloneCloudAgent(room.CloudAgent)

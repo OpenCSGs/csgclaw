@@ -59,6 +59,22 @@ func TestTaskDriveChecksTheCurrentAccountBeforeMounting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Recorded by the previous mount layout for this account and Hub.
+	const oldID = "personal-8afa62682a6d11eb310825fe406453222bfcf83ab6b031c7db7e75c91569e329"
+	if drive.ID != oldID {
+		t.Fatalf("drive_id changed: %s", drive.ID)
+	}
+	oldRoot := filepath.Join(home, "CSGDrive", "8afa62682a6d11eb310825fe")
+	for _, savedID := range []string{oldID, ""} {
+		for _, subdir := range []string{"", filepath.Join("project", "reports")} {
+			cfg := taskconfig.Config{DriveID: savedID, WorkspaceDir: filepath.Join(oldRoot, subdir)}
+			got, err := ResolveTaskDrive(cfg, true)
+			want := filepath.Join(home, "CSGDrive", "opencsg-stg", "alice", subdir)
+			if err != nil || got.Path != want || got.DriveID() != oldID {
+				t.Fatalf("legacy folder %q resolved to %v, %v", cfg.WorkspaceDir, got, err)
+			}
+		}
+	}
 	folder := filepath.Join(drive.Point, "project")
 	if err := os.MkdirAll(folder, 0700); err != nil {
 		t.Fatal(err)
@@ -80,6 +96,15 @@ func TestTaskDriveChecksTheCurrentAccountBeforeMounting(t *testing.T) {
 	}
 	service := new(WorkspaceService)
 	login(auth.StageCSGHubBaseURL, "bob")
+	for _, tc := range []struct {
+		id   string
+		want error
+	}{{oldID, driveworkspace.ErrAccountChanged}, {"", driveworkspace.ErrFilePath}} {
+		_, err := ResolveTaskDrive(taskconfig.Config{DriveID: tc.id, WorkspaceDir: oldRoot}, true)
+		if !errors.Is(err, tc.want) {
+			t.Fatalf("another account's legacy directory: %v", err)
+		}
+	}
 	if _, err := service.TaskDriveRoot(t.Context(), taskconfig.Config{DriveID: drive.ID}); !errors.Is(err, driveworkspace.ErrAccountChanged) {
 		t.Fatal(err)
 	}

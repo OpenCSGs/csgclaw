@@ -53,7 +53,7 @@ func TestPersonalDriveResolvesFromSignedInAccount(t *testing.T) {
 		}
 		var personal driveworkspace.PersonalDrive
 		fetch(h.handlePersonalDrive, "{}", &personal)
-		if !strings.HasPrefix(personal.ID, "personal-") || personal.ID == previous || personal.User != user || filepath.Dir(filepath.Dir(personal.Point)) != home || filepath.Base(filepath.Dir(personal.Point)) != "CSGDrive" {
+		if !strings.HasPrefix(personal.ID, "personal-") || personal.ID == previous || personal.User != user || personal.Point != filepath.Join(home, "CSGDrive", "opencsg-stg", user) {
 			t.Fatalf("invalid personal drive for %s", user)
 		}
 		after, err := os.ReadFile(statePath)
