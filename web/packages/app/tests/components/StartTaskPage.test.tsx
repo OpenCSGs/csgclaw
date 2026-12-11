@@ -557,11 +557,18 @@ describe("StartTaskPage task preparation", () => {
     const directoryPicker = screen.getByRole("combobox", { name: "iaWorkdirTitle" });
     await waitFor(() => expect(directoryPicker).toHaveTextContent("driveCloudDrive · alice"));
     const chooseRepo = async () => {
-      await user.click(screen.getByRole("option", { name: /scionRepo/ }));
+      await user.click(screen.getByRole("option", { name: "taskScionRepository" }));
+      if (direct) await user.click(screen.getByRole("button", { name: "scionWorkspaceRepository" }));
       await user.type(await screen.findByPlaceholderText("scionSearch"), "demo");
       await user.click(await screen.findByRole("option", { name: "acme/demo" }));
     };
     await user.click(directoryPicker);
+    const options = screen.getAllByRole("option");
+    const cloudOption = screen.getByRole("option", { name: "driveBrowseDirectories" });
+    const scionOption = screen.getByRole("option", { name: "taskScionRepository" });
+    const manualOption = screen.getByRole("option", { name: "driveEnterPath" });
+    expect(options.indexOf(scionOption)).toBe(options.indexOf(cloudOption) + 1);
+    expect(options.indexOf(manualOption)).toBe(options.indexOf(scionOption) + 2);
     await chooseRepo();
     expect(screen.getByRole("combobox", { name: "scionRepo" })).toHaveTextContent("Scion · acme/demo");
     expect(screen.queryByRole("combobox", { name: "collaborationMode" })).not.toBeInTheDocument();
@@ -631,12 +638,13 @@ describe("StartTaskPage task preparation", () => {
       return { ...resource, authorized, disconnected: !authorized };
     });
     try {
-      const { create } = setup();
+      const { create } = setup("/new?agent=u-worker");
       const user = userEvent.setup();
       const prompt = screen.getByRole("textbox", { name: "taskEntryPrompt" });
       await user.type(prompt, "Keep this draft");
       await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
-      await user.click(screen.getByRole("option", { name: /scionRepo/ }));
+      await user.click(screen.getByRole("option", { name: "taskScionRepository" }));
+      await user.click(screen.getByRole("button", { name: "scionWorkspaceRepository" }));
       const dialog = await screen.findByRole("dialog", { name: "CSGScion" });
       expect(screen.queryByRole("option", { name: "acme/demo" })).not.toBeInTheDocument();
       await user.click(within(dialog).getByRole("button", { name: "scionCLIConnect" }));
@@ -663,7 +671,7 @@ describe("StartTaskPage task preparation", () => {
     });
     const user = userEvent.setup();
     await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
-    await user.click(screen.getByRole("option", { name: /scionRepo/ }));
+    await user.click(screen.getByRole("option", { name: "taskScionRepository" }));
     await user.click(await screen.findByRole("option", { name: "acme/demo" }));
     await user.type(screen.getByRole("textbox", { name: "inputPlaceholder" }), prompt);
     await user.click(screen.getByRole("button", { name: "send" }));

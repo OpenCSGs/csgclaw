@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { BookMarked, ChevronRight, Cloud, Folder, House, Pencil } from "lucide-react";
+import { BookMarked, Cloud, Folder, House, Pencil } from "lucide-react";
 import { ScionRepositoryPicker } from "./ScionRepositoryPicker";
 import {
   Button,
@@ -225,6 +225,10 @@ export function TaskDirectoryPicker({
     event.preventDefault();
     trigger.current?.focus();
   }
+  function browseWorkspaceRepositories() {
+    setScionOpen(false);
+    setBrowseRepos(true);
+  }
   const scionName = scion?.repository?.replace(/^https:\/\/scion\.opencsg\.com\//, "");
   const scionDialog = scion && scionOpen && (
     <TaskScionPicker
@@ -234,6 +238,7 @@ export function TaskDirectoryPicker({
       t={t}
       onClose={() => setScionOpen(false)}
       onCloseAutoFocus={restoreTriggerFocus}
+      onBrowseWorkspace={onRepositoryChange ? browseWorkspaceRepositories : undefined}
     />
   );
   if (locked) {
@@ -359,24 +364,6 @@ export function TaskDirectoryPicker({
               </span>
             ),
           },
-          ...(onRepositoryChange
-            ? [
-                {
-                  value: "scion://",
-                  textValue: t("scionRepo"),
-                  label: (
-                    <span className={styles.directoryLabel}>
-                      <BookMarked size={16} aria-hidden="true" />
-                      <span>
-                        {t("scionRepo")}
-                        <small>{t("scionWorkspaceHint")}</small>
-                      </span>
-                      <ChevronRight className={styles.directoryOptionArrow} size={16} aria-hidden="true" />
-                    </span>
-                  ),
-                },
-              ]
-            : []),
           ...(scionName
             ? [
                 {
@@ -424,7 +411,9 @@ export function TaskDirectoryPicker({
           })),
           ...[
             ...(cloudDrive ? [{ value: "cloud", textValue: t("driveBrowseDirectories"), icon: Cloud }] : []),
-            ...(scion ? [{ value: "scion", textValue: t("taskScionRepository"), icon: TaskScionIcon }] : []),
+            ...(scion || onRepositoryChange
+              ? [{ value: "scion", textValue: t("taskScionRepository"), icon: TaskScionIcon }]
+              : []),
             ...(cloudDrive
               ? [
                   {
@@ -448,15 +437,14 @@ export function TaskDirectoryPicker({
           })),
         ]}
         onValueChange={(option) => {
-          if (option === "scion://" && onRepositoryChange) {
-            setOpen(false);
-            setBrowseRepos(true);
-            return;
-          }
           if (option === "scion" || option === "scion-current") {
-            openingDialog.current = true;
             setOpen(false);
-            setScionOpen(true);
+            if (scion) {
+              openingDialog.current = true;
+              setScionOpen(true);
+            } else {
+              browseWorkspaceRepositories();
+            }
             return;
           }
           if (option === "cloud" || option === "manual") return openDirectoryDialog(option);
