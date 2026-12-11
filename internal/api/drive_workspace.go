@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 
 	"csgclaw/internal/driveworkspace"
@@ -37,16 +38,25 @@ func (req drivePathRequest) valid(w http.ResponseWriter, allowRoot bool) bool {
 }
 
 func (h *Handler) authorizeDrive(w http.ResponseWriter, r *http.Request) *driveworkspace.Session {
+	w.Header().Set("Cache-Control", "no-store")
+	var hubToken, ownerUUID string
 	if !h.localManagementRequestAllowed(r) {
-		writeCodedAPIError(w, http.StatusUnauthorized, "unauthorized", "Drive requires local or management access")
-		return nil
+		hubToken = r.Header.Get("X-CSGClaw-Hub-Token")
+		ownerUUID = os.Getenv("CSGHUB_USER_UUID")
+		if hubToken == "" || ownerUUID == "" || workspaceAgentRequest(r) || !h.validateServerAccessToken(r.Header.Get("Authorization")) {
+			writeCodedAPIError(w, http.StatusUnauthorized, driveworkspace.ErrDriveDenied.Error(), "Drive requires access from the signed-in owner")
+			return nil
+		}
 	}
 	session, err := driveworkspace.CurrentSession()
 	if err != nil {
 		writeAgentOperationError(w, err, http.StatusUnauthorized)
 		return nil
 	}
-	w.Header().Set("Cache-Control", "no-store")
+	if hubToken != "" && !session.MatchesHubCaller(r.Context(), ownerUUID, hubToken) {
+		writeAgentOperationError(w, driveworkspace.ErrDriveDenied, http.StatusForbidden)
+		return nil
+	}
 	return &session
 }
 

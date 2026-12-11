@@ -95,6 +95,12 @@ func (s Service) EnsureTokenLogin(ctx context.Context, token string, endpoints E
 	return record.Status(), nil
 }
 
+// AccountTokenMatches checks a caller's Hub identity without changing the saved login.
+func (s Service) AccountTokenMatches(ctx context.Context, account Account, token string) bool {
+	profile, err := s.tokenUserProfile(ctx, account.BaseURL, token)
+	return err == nil && profile.UUID == account.UserUUID
+}
+
 func (s Service) tokenUserProfile(ctx context.Context, hub, token string) (userProfile, error) {
 	if strings.IndexFunc(token, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
 		return userProfile{}, fmt.Errorf("expected one access token")
@@ -105,7 +111,7 @@ func (s Service) tokenUserProfile(ctx context.Context, hub, token string) (userP
 	client := *s.httpClient()
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	s.HTTPClient = &client
-	// Share the client timeout across both identity requests during startup.
+	// Share the client timeout across both identity requests.
 	if client.Timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, client.Timeout)

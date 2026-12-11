@@ -30,9 +30,13 @@ func localWorkspaceClient(r *http.Request) bool {
 	return host == "localhost" || net.ParseIP(strings.Trim(host, "[]")).IsLoopback()
 }
 
+func workspaceAgentRequest(r *http.Request) bool {
+	return appRequestAgentID(r) != "" || r.Header.Get("X-CSGClaw-Caller-Agent") != "" || strings.HasPrefix(r.Header.Get("Authorization"), "Bearer agent.")
+}
+
 // Drive selection accepts a management credential or a same-origin loopback client.
 func (h *Handler) localManagementRequestAllowed(r *http.Request) bool {
-	if appRequestAgentID(r) != "" || r.Header.Get("X-CSGClaw-Caller-Agent") != "" {
+	if workspaceAgentRequest(r) {
 		return false
 	}
 	if header := r.Header.Get("Authorization"); header != "" {
@@ -57,7 +61,7 @@ func (h *Handler) localManagementRequestAllowed(r *http.Request) bool {
 }
 
 func (h *Handler) workspaceOpenTargets(r *http.Request, path string, directory bool) []workspaceOpenTarget {
-	if !localWorkspaceClient(r) || appRequestAgentID(r) != "" || r.Header.Get("X-CSGClaw-Caller-Agent") != "" || strings.HasPrefix(r.Header.Get("Authorization"), "Bearer agent.") {
+	if !localWorkspaceClient(r) || workspaceAgentRequest(r) {
 		return []workspaceOpenTarget{}
 	}
 	if header := r.Header.Get("Authorization"); header != "" && !h.validServerCredential(header) {

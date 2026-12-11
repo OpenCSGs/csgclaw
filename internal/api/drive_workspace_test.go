@@ -3,12 +3,15 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
 	"time"
+
+	"csgclaw/internal/auth"
 )
 
 func TestDriveOperationsRequireLocalManagementAndLogin(t *testing.T) {
@@ -21,11 +24,11 @@ func TestDriveOperationsRequireLocalManagementAndLogin(t *testing.T) {
 		handle http.HandlerFunc
 	}{{"personal", h.handlePersonalDrive}, {"usage", h.handleDriveUsage}, {"files/search", h.handleDriveSearch}, {"missing-directories", h.handleDriveMissingDirectories}, {"files/list", h.handleDriveFileList}, {"files/folder-counts", h.handleDriveChildFolderCounts}, {"files/mkdir", h.handleDriveFileMkdir}, {"files/delete", h.handleDriveFileDelete}, {"files/upload", h.handleDriveFileUpload}} {
 		for _, c := range []struct {
-			name, origin, body string
-			status             int
+			name, origin, body, code string
+			status                   int
 		}{
-			{"foreign origin", "http://example.org", "{}", http.StatusUnauthorized},
-			{"signed out", "http://localhost", `{}`, http.StatusUnauthorized},
+			{"foreign origin", "http://example.org", "{}", "drive_access_denied", http.StatusUnauthorized},
+			{"signed out", "http://localhost", `{}`, "drive_login_required", http.StatusUnauthorized},
 		} {
 			t.Run(op.path+"/"+c.name, func(t *testing.T) {
 				req := httptest.NewRequest(http.MethodPost, "http://localhost/api/v1/local/drive/"+op.path, strings.NewReader(c.body))
@@ -35,6 +38,10 @@ func TestDriveOperationsRequireLocalManagementAndLogin(t *testing.T) {
 				op.handle(w, req)
 				if w.Code != c.status {
 					t.Fatalf("status %d, want %d", w.Code, c.status)
+				}
+				var result struct{ Error struct{ Code string } }
+				if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil || result.Error.Code != c.code {
+					t.Fatalf("got %s, want error code %s", w.Body.String(), c.code)
 				}
 			})
 		}
@@ -141,4 +148,78 @@ func TestDriveFileAPI(t *testing.T) {
 			t.Fatalf("%s: expected a coded error, got %+v (%v)", tc.route, result, err)
 		}
 	}
+}
+
+type driveHubTransport struct{ t *testing.T }
+
+func (hub driveHubTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	hub.t.Helper()
+	if r.URL.Scheme+"://"+r.URL.Host != auth.StageCSGHubBaseURL {
+		hub.t.Fatalf("unexpected identity provider %s", r.URL.Host)
+	}
+	code, body := http.StatusOK, ""
+	switch r.Header.Get("Authorization") {
+	case "Bearer owner-token", "Bearer visitor-token":
+		username := "alice"
+		if r.Header.Get("Authorization") == "Bearer visitor-token" {
+			username = "visitor"
+		}
+		switch r.URL.Path {
+		case "/hf/api/whoami-v2":
+			body = fmt.Sprintf(`{"name":%q}`, username)
+		case "/api/v1/user/" + username:
+			body = fmt.Sprintf(`{"data":{"username":%q,"uuid":%q}}`, username, "uuid-"+username)
+		default:
+			hub.t.Fatalf("unexpected identity request %s", r.URL.Path)
+		}
+	default:
+		code = http.StatusUnauthorized
+	}
+	return &http.Response{StatusCode: code, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+}
+
+func TestHostedDriveRequiresHubOwner(t *testing.T) {
+	signInDriveTestAccount(t)
+	t.Setenv("CSGHUB_USER_UUID", "uuid-alice")
+	client := auth.Default().HTTPClient
+	auth.Default().HTTPClient = &http.Client{Transport: driveHubTransport{t}}
+	t.Cleanup(func() { auth.Default().HTTPClient = client })
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	h := &Handler{serverNoAuth: true, workspace: openDriveWorkspace{root: root}}
+	routes := h.Routes()
+	post := func(path, body, hubToken, caller string, status int) {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodPost, "/api/v1/local/drive/"+path, strings.NewReader(body))
+		r.Header.Set("Authorization", "Bearer runner-credential")
+		r.Header.Set("Origin", "https://gateway.example")
+		if hubToken != "" {
+			r.Header.Set("X-CSGClaw-Hub-Token", hubToken)
+		}
+		r.Header.Set("X-CSGClaw-Caller-Agent", caller)
+		w := httptest.NewRecorder()
+		routes.ServeHTTP(w, r)
+		if w.Code != status {
+			t.Fatalf("%s: got %d, want %d: %s", path, w.Code, status, w.Body.String())
+		}
+	}
+	post("personal", "{}", "", "", http.StatusUnauthorized)
+	post("personal", "{}", "invalid", "", http.StatusForbidden)
+	post("personal", "{}", "visitor-token", "", http.StatusForbidden)
+	post("personal", "{}", "owner-token", "worker", http.StatusUnauthorized)
+	post("personal", "{}", "owner-token", "", http.StatusOK)
+	const upload = "files/upload?drive_id=saved-resource&path=example.txt"
+	post(upload, "visitor upload", "visitor-token", "", http.StatusForbidden)
+	post(upload, "owner upload", "owner-token", "", http.StatusCreated)
+	post("files/list", `{"drive_id":"saved-resource"}`, "owner-token", "", http.StatusOK)
+	if content, err := root.ReadFile("example.txt"); err != nil || string(content) != "owner upload" {
+		t.Fatalf("uploaded content = %q, error = %v", content, err)
+	}
+	t.Setenv("CSGHUB_USER_UUID", "uuid-other")
+	post("personal", "{}", "owner-token", "", http.StatusForbidden)
+	t.Setenv("CSGHUB_USER_UUID", "")
+	post("personal", "{}", "owner-token", "", http.StatusUnauthorized)
 }

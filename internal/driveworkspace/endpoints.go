@@ -1,6 +1,7 @@
 package driveworkspace
 
 import (
+	"context"
 	"errors"
 	"strings"
 
@@ -47,6 +48,11 @@ func CurrentSession() (Session, error) {
 	}
 	session.accessKey = record.Tokens.AccessToken
 	return session, nil
+}
+
+// MatchesHubCaller verifies the visitor against both the provisioned owner and the signed-in Drive account.
+func (s Session) MatchesHubCaller(ctx context.Context, ownerUUID, token string) bool {
+	return ownerUUID != "" && ownerUUID == s.account.UserUUID && auth.Default().AccountTokenMatches(ctx, s.account, token)
 }
 
 func sessionForAccount(account auth.Account) (Session, error) {
