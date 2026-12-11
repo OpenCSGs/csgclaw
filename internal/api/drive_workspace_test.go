@@ -1,9 +1,11 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -45,6 +47,43 @@ func TestDriveOperationsRequireLocalManagementAndLogin(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestSharedAssistantDriveAccess(t *testing.T) {
+	signInDriveTestAccount(t)
+	t.Setenv("CSGCLAW_NAME", "")
+	const socket = "/run/assistant/http.sock"
+	const origin = "http://csgclaw.workspace.branch.localhost:18080"
+	h := &Handler{sharedDriveSocket: socket, advertiseBaseURL: origin}
+	for _, tc := range []struct {
+		name, origin, host, site, authorization string
+		listener                                net.Addr
+		want                                    int
+	}{
+		{"assistant window", origin, "", "same-origin", "", &net.UnixAddr{Name: socket, Net: "unix"}, 200},
+		{"TCP listener", origin, "", "same-origin", "", &net.TCPAddr{}, 401},
+		{"other socket", origin, "", "same-origin", "", &net.UnixAddr{Name: "/other", Net: "unix"}, 401},
+		{"other window", "http://another.localhost", "", "same-origin", "", &net.UnixAddr{Name: socket, Net: "unix"}, 401},
+		{"other host", origin, "other.localhost", "same-origin", "", &net.UnixAddr{Name: socket, Net: "unix"}, 401},
+		{"cross site", origin, "", "cross-site", "", &net.UnixAddr{Name: socket, Net: "unix"}, 401},
+		{"agent credential", origin, "", "same-origin", "Bearer agent.test", &net.UnixAddr{Name: socket, Net: "unix"}, 401},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, origin+"/api/v1/local/drive/personal", strings.NewReader("{}"))
+			req = req.WithContext(context.WithValue(req.Context(), http.LocalAddrContextKey, tc.listener))
+			req.Header.Set("Origin", tc.origin)
+			req.Header.Set("Sec-Fetch-Site", tc.site)
+			req.Header.Set("Authorization", tc.authorization)
+			if tc.host != "" {
+				req.Host = tc.host
+			}
+			w := httptest.NewRecorder()
+			h.Routes().ServeHTTP(w, req)
+			if w.Code != tc.want {
+				t.Fatalf("status %d, want %d: %s", w.Code, tc.want, w.Body.String())
+			}
+		})
 	}
 }
 

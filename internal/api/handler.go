@@ -60,6 +60,7 @@ import (
 )
 
 type Handler struct {
+	sharedDriveSocket            string
 	hostedWorkspace              driveworkspace.HostedWorkspace
 	driveUsage                   driveworkspace.UsageCache
 	modelProviderUsage           modelprovider.AccountUsageCache

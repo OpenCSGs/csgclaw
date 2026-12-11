@@ -159,6 +159,7 @@ func (serveCmd) Summary() string {
 
 func (c serveCmd) Run(ctx context.Context, run *command.Context, args []string, globals command.GlobalOptions) error {
 	fs := run.NewFlagSet("serve", run.Program+" serve [-d|--daemon] [flags]", c.Summary())
+	sharedDriveFD := fs.Int("shared-drive-fd", -1, "inherited Unix listener for authorized sandbox assistant connections")
 	daemon := fs.Bool("daemon", false, "run server in background")
 	fs.BoolVar(daemon, "d", false, "run server in background")
 	browser := fs.Bool("browser", false, "open the browser after startup")
@@ -178,6 +179,18 @@ func (c serveCmd) Run(ctx context.Context, run *command.Context, args []string, 
 	pidPath := fs.String("pid", defaultPIDPath, "pid file path, daemon mode only")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	var sharedDrive *net.UnixListener
+	if *sharedDriveFD != -1 {
+		if *daemon {
+			return errors.New("--shared-drive-fd requires a foreground server")
+		}
+		listener, err := inheritedSharedDriveListener(*sharedDriveFD)
+		if err != nil {
+			return err
+		}
+		defer listener.Close()
+		sharedDrive = listener
 	}
 	if err := validateServeInstallation(); err != nil {
 		return err
@@ -226,8 +239,9 @@ func (c serveCmd) Run(ctx context.Context, run *command.Context, args []string, 
 	}
 
 	serveOpts := serveOptions{
-		OpenBrowser:  *browser && !*noBrowser,
-		NoAuthDetect: *noAuthDetect,
+		SharedDriveListener: sharedDrive,
+		OpenBrowser:         *browser && !*noBrowser,
+		NoAuthDetect:        *noAuthDetect,
 	}
 	if *daemon {
 		if err := instanceLock.Release(); err != nil {
@@ -416,17 +430,40 @@ func officialInstallGuidance(goos string) (string, string) {
 	return "macOS/Linux", "curl -fsSL https://csgclaw.opencsg.com/install.sh | bash"
 }
 
+// Duplicate the supervisor's listener with close-on-exec before starting any child processes.
+func inheritedSharedDriveListener(fd int) (*net.UnixListener, error) {
+	if fd < 3 {
+		return nil, errors.New("invalid shared Drive listener descriptor")
+	}
+	file := os.NewFile(uintptr(fd), "shared Drive listener")
+	if file == nil {
+		return nil, errors.New("invalid shared Drive listener file")
+	}
+	defer file.Close()
+	listener, err := net.FileListener(file)
+	if err != nil {
+		return nil, fmt.Errorf("open shared Drive listener: %w", err)
+	}
+	unix, ok := listener.(*net.UnixListener)
+	if !ok || unix.Addr().Network() != "unix" || unix.Addr().String() == "" {
+		_ = listener.Close()
+		return nil, errors.New("shared Drive listener must be a named Unix stream socket")
+	}
+	return unix, nil
+}
+
 type serveOptions struct {
-	OpenBrowser     bool
-	NoAuthDetect    bool
-	Quiet           bool
-	Distribution    string
-	Listener        net.Listener
-	SandboxListener net.Listener
-	Desktop         *server.DesktopOptions
-	OnListening     func()
-	RendererReady   <-chan struct{}
-	StartupTimer    *startupTimer
+	OpenBrowser         bool
+	NoAuthDetect        bool
+	Quiet               bool
+	Distribution        string
+	Listener            net.Listener
+	SandboxListener     net.Listener
+	SharedDriveListener *net.UnixListener
+	Desktop             *server.DesktopOptions
+	OnListening         func()
+	RendererReady       <-chan struct{}
+	StartupTimer        *startupTimer
 }
 
 // prepareRuntimeListener resolves callback ports before services capture the
@@ -904,42 +941,43 @@ func startServerWithConfigPath(ctx context.Context, run *command.Context, cfg co
 	}
 	timer.begin("http_server")
 	return RunServer(server.Options{
-		ListenAddr:         cfg.Server.ListenAddr,
-		Listener:           serveOpts.Listener,
-		SandboxListener:    serveOpts.SandboxListener,
-		AgentServices:      api.AgentServices{Records: svc, Workspace: svc.Workspace(), Models: svc.Models(), Runtime: svc},
-		Hub:                hubSvc,
-		MCP:                mcpSvc,
-		Participant:        participantSvc,
-		IM:                 imSvc,
-		IMBus:              imBus,
-		WorkReporter:       workRegistry,
-		WorkBus:            workBus,
-		WorkControlBus:     workControlBus,
-		ParticipantBridge:  participantBridge,
-		Feishu:             feishuSvc,
-		LLM:                llmSvc,
-		Team:               teamSvc,
-		AgentTask:          agentTaskSvc,
-		ScheduledTask:      scheduledTaskSvc,
-		Connectors:         connectorSvc,
-		AgentRuntimes:      agentRuntimeSvc,
-		TeamAdapters:       teamAdapters,
-		Upgrade:            upgradeManager,
-		ActivityDecider:    interactionCoordinator,
-		UserInputResponder: interactionCoordinator,
-		AgentEngine:        conversationEngine,
-		ChannelBindings:    channelBindings,
-		SessionBindings:    sessionBindings,
-		ConfigPath:         configPath,
-		AppsStatePath:      legacyStatePath,
-		AccessToken:        cfg.Server.AccessToken,
-		NoAuth:             cfg.Server.NoAuth,
-		AdvertiseBaseURL:   apiURL,
-		InternalBaseURL:    serveInternalBaseURL(cfg.Server, serveOpts),
-		Desktop:            serveOpts.Desktop,
-		Context:            ctx,
-		BeforeShutdown:     beforeShutdown,
+		ListenAddr:          cfg.Server.ListenAddr,
+		Listener:            serveOpts.Listener,
+		SandboxListener:     serveOpts.SandboxListener,
+		AgentServices:       api.AgentServices{Records: svc, Workspace: svc.Workspace(), Models: svc.Models(), Runtime: svc},
+		Hub:                 hubSvc,
+		MCP:                 mcpSvc,
+		Participant:         participantSvc,
+		IM:                  imSvc,
+		IMBus:               imBus,
+		WorkReporter:        workRegistry,
+		WorkBus:             workBus,
+		WorkControlBus:      workControlBus,
+		ParticipantBridge:   participantBridge,
+		Feishu:              feishuSvc,
+		LLM:                 llmSvc,
+		Team:                teamSvc,
+		AgentTask:           agentTaskSvc,
+		ScheduledTask:       scheduledTaskSvc,
+		Connectors:          connectorSvc,
+		AgentRuntimes:       agentRuntimeSvc,
+		TeamAdapters:        teamAdapters,
+		Upgrade:             upgradeManager,
+		ActivityDecider:     interactionCoordinator,
+		UserInputResponder:  interactionCoordinator,
+		AgentEngine:         conversationEngine,
+		ChannelBindings:     channelBindings,
+		SessionBindings:     sessionBindings,
+		ConfigPath:          configPath,
+		AppsStatePath:       legacyStatePath,
+		AccessToken:         cfg.Server.AccessToken,
+		NoAuth:              cfg.Server.NoAuth,
+		SharedDriveListener: serveOpts.SharedDriveListener,
+		AdvertiseBaseURL:    apiURL,
+		InternalBaseURL:     serveInternalBaseURL(cfg.Server, serveOpts),
+		Desktop:             serveOpts.Desktop,
+		Context:             ctx,
+		BeforeShutdown:      beforeShutdown,
 		OnListening: func() {
 			timer.finish()
 			if serveOpts.OnListening != nil {

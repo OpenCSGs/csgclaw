@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"strings"
@@ -38,11 +39,31 @@ func (req drivePathRequest) valid(w http.ResponseWriter, allowRoot bool) bool {
 	return true
 }
 
+// SetSharedDriveSocket identifies the listener reserved for the sandbox's authorized assistant proxy.
+func (h *Handler) SetSharedDriveSocket(path string) {
+	h.sharedDriveSocket = path
+}
+
+func (h *Handler) sharedDriveRequestAllowed(r *http.Request) bool {
+	addr, ok := r.Context().Value(http.LocalAddrContextKey).(*net.UnixAddr)
+	if !ok || h.sharedDriveSocket == "" || addr.Name != h.sharedDriveSocket {
+		return false
+	}
+	if workspaceAgentRequest(r) || r.Header.Get("Authorization") != "" || r.Method != http.MethodPost {
+		return false
+	}
+	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" {
+		return false
+	}
+	origin := r.Header.Get("Origin")
+	return origin == h.advertiseBaseURL && (origin == "http://"+r.Host || origin == "https://"+r.Host)
+}
+
 func (h *Handler) authorizeDrive(w http.ResponseWriter, r *http.Request) *driveworkspace.Session {
 	w.Header().Set("Cache-Control", "no-store")
-	local := h.localManagementRequestAllowed(r)
+	managed := h.localManagementRequestAllowed(r) || h.sharedDriveRequestAllowed(r)
 	name := os.Getenv("CSGCLAW_NAME")
-	if !local && (name == "" || workspaceAgentRequest(r) || localWorkspaceClient(r) || !h.validateServerAccessToken(r.Header.Get("Authorization"))) {
+	if !managed && (name == "" || workspaceAgentRequest(r) || localWorkspaceClient(r) || !h.validateServerAccessToken(r.Header.Get("Authorization"))) {
 		writeCodedAPIError(w, http.StatusUnauthorized, driveworkspace.ErrDriveDenied.Error(), "Drive requires workspace access")
 		return nil
 	}
@@ -51,7 +72,7 @@ func (h *Handler) authorizeDrive(w http.ResponseWriter, r *http.Request) *drivew
 		writeAgentOperationError(w, err, http.StatusUnauthorized)
 		return nil
 	}
-	if !local {
+	if !managed {
 		err := h.hostedWorkspace.Check(r.Context(), session, name, os.Getenv("CSGHUB_USER_UUID"))
 		if errors.Is(err, driveworkspace.ErrDriveDenied) {
 			writeAgentOperationError(w, err, http.StatusForbidden)
