@@ -60,6 +60,7 @@ import (
 )
 
 type Handler struct {
+	driveUsage                   driveworkspace.UsageCache
 	modelProviderUsage           modelprovider.AccountUsageCache
 	desktopOpenCSGCatalogOnce    sync.Once
 	compactionMu                 sync.Mutex

@@ -15,7 +15,7 @@ func TestDriveOperationsRequireLocalManagementAndLogin(t *testing.T) {
 	for _, op := range []struct {
 		path   string
 		handle http.HandlerFunc
-	}{{"personal", h.handlePersonalDrive}, {"missing-directories", h.handleDriveMissingDirectories}, {"files/list", h.handleDriveFileList}, {"files/folder-counts", h.handleDriveChildFolderCounts}, {"files/mkdir", h.handleDriveFileMkdir}, {"files/delete", h.handleDriveFileDelete}, {"files/upload", h.handleDriveFileUpload}} {
+	}{{"personal", h.handlePersonalDrive}, {"usage", h.handleDriveUsage}, {"missing-directories", h.handleDriveMissingDirectories}, {"files/list", h.handleDriveFileList}, {"files/folder-counts", h.handleDriveChildFolderCounts}, {"files/mkdir", h.handleDriveFileMkdir}, {"files/delete", h.handleDriveFileDelete}, {"files/upload", h.handleDriveFileUpload}} {
 		for _, c := range []struct {
 			name, origin, body string
 			status             int

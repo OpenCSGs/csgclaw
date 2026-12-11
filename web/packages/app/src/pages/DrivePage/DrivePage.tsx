@@ -1,6 +1,6 @@
 import { apiErrorCode } from "@/api/client";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
 import {
   ArrowDown,
@@ -42,7 +42,7 @@ import {
 } from "@/components/ui";
 import { useWorkspaceControllerContext, useWorkspaceDialogs } from "@/hooks/workspace";
 import { usePersonalDrive, usePersonalDriveDirectory, personalDriveFilesKey } from "@/hooks/workspace/usePersonalDrive";
-import type { PersonalDrive } from "@/api/driveWorkspace";
+import { getDriveUsage, type PersonalDrive } from "@/api/driveWorkspace";
 import { createDriveDirectory, openDriveEntry, uploadDriveFile, type DriveFile } from "@/api/driveFiles";
 import { DriveBreadcrumb, DriveDialogContent } from "@/components/business/CloudDrive";
 import { FileTypeIcon } from "@/components/business/FileTypeIcon";
@@ -177,11 +177,34 @@ function DriveBrowser({
   const query = search.trim().toLocaleLowerCase();
   const currentDir = query ? "" : dir;
   const current = currentDir ? folder : root;
+  const usageKey = ["drive-usage", resource, currentDir];
+  const usage = useQuery({
+    queryKey: usageKey,
+    queryFn: ({ signal }) => getDriveUsage(resource, currentDir, signal),
+    refetchInterval: (query) => (query.state.data?.status === "calculating" ? 1500 : 60_000),
+    retry: false,
+  });
+  const directorySizes = usage.data?.directory_bytes;
+  const quota = usage.data?.quota_bytes;
+  const used = usage.data?.used_bytes;
+  const usageLabel =
+    used != null
+      ? formatFileSize(used)
+      : !usage.isError && (usage.isPending || usage.data?.status === "calculating")
+        ? t("driveUsageCalculating")
+        : t("driveUsageUnavailable");
   const projects = (root.data ?? []).filter((f) => f.isDir && f.name.toLocaleLowerCase().includes(query));
   const entries = useMemo(() => {
-    const rows = (current.data ?? []).filter((f) => !query || (f.isDir && f.name.toLocaleLowerCase().includes(query)));
+    const rows = (current.data ?? [])
+      .filter((f) => !query || (f.isDir && f.name.toLocaleLowerCase().includes(query)))
+      .map((entry) => {
+        if (!entry.isDir) return entry;
+        const size = directorySizes?.[entry.name];
+        return { ...entry, size: typeof size === "number" ? size : -1 };
+      });
     return rows.sort((a, b) => {
       if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
+      if (sort.key === "size" && a.size < 0 !== b.size < 0) return a.size < 0 ? 1 : -1;
       const by =
         sort.key === "size"
           ? a.size - b.size
@@ -190,7 +213,7 @@ function DriveBrowser({
             : a.name.localeCompare(b.name, locale, { numeric: true });
       return (sort.desc ? -by : by) || a.name.localeCompare(b.name, locale);
     });
-  }, [current.data, query, sort, locale]);
+  }, [current.data, query, sort, locale, directorySizes]);
   const checkedNames = new Set(checked.dir === currentDir ? checked.names : []);
   const selectedEntries = entries.filter((entry) => checkedNames.has(entry.name));
   const names = selectedEntries.map((entry) => entry.name);
@@ -211,7 +234,15 @@ function DriveBrowser({
     setSort((old) => ({ key, desc: old.key === key ? !old.desc : key !== "name" }));
   }
   async function refresh() {
-    await queries.invalidateQueries({ queryKey: key });
+    await Promise.allSettled([
+      queries.invalidateQueries({ queryKey: key }),
+      queries.fetchQuery({
+        queryKey: usageKey,
+        queryFn: ({ signal }) => getDriveUsage(resource, currentDir, signal, true),
+        staleTime: 0,
+        retry: false,
+      }),
+    ]);
   }
   async function create(event: FormEvent) {
     event.preventDefault();
@@ -289,7 +320,23 @@ function DriveBrowser({
   return (
     <section className={styles.page}>
       <header className={styles.header}>
-        <h1>{t("driveCloudDrive")}</h1>
+        <div className={styles.capacity}>
+          <h1>{t("driveCloudDrive")}</h1>
+          <div>
+            {t("driveCapacity", {
+              used: usageLabel,
+              quota:
+                quota == null
+                  ? t("driveUsageUnavailable")
+                  : quota === 0
+                    ? t("driveQuotaUnlimited")
+                    : formatFileSize(quota),
+            })}
+            {(usage.isError || usage.data?.status === "unavailable") &&
+              usage.data?.calculated_at &&
+              " · " + t("driveUsageAsOf", { time: modifiedTime.format(new Date(usage.data.calculated_at)) })}
+          </div>
+        </div>
         <Button size="sm" disabled={busy || root.isFetching || current.isFetching} onClick={() => void refresh()}>
           <RefreshCw size={15} aria-hidden="true" />
           {t("driveSync")}
@@ -552,7 +599,7 @@ function DriveBrowser({
                       )}
                     </td>
                     <td>{fileTypeLabel(f, t)}</td>
-                    <td>{f.isDir ? "—" : formatFileSize(f.size)}</td>
+                    <td>{f.size < 0 ? "—" : formatFileSize(f.size)}</td>
                     <td>
                       <time dateTime={f.modTime}>
                         {Number.isFinite(Date.parse(f.modTime)) ? modifiedTime.format(new Date(f.modTime)) : "—"}

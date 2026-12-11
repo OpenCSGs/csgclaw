@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestCloudFilesAgainstS3(t *testing.T) {
@@ -23,7 +24,7 @@ func TestCloudFilesAgainstS3(t *testing.T) {
 		if r.Header.Get("Authorization") != "Bearer test-session" || r.URL.RawQuery != "user_uuid="+testUserUUID {
 			t.Error("incorrect IAM account")
 		}
-		fmt.Fprintf(w, `{"user_uuid":"%s","bucket":"%s","sts_credentials":{"access_key_id":"test-key","secret_access_key":"test-secret","session_token":"test-token","expiration":"2099-01-01T00:00:00Z"}}`, testUserUUID, testBucket)
+		fmt.Fprintf(w, `{"user_uuid":"%s","bucket":"%s","quota_bytes":256,"sts_credentials":{"access_key_id":"test-key","secret_access_key":"test-secret","session_token":"test-token","expiration":"2099-01-01T00:00:00Z"}}`, testUserUUID, testBucket)
 	}))
 	ctx := t.Context()
 	personal, err := PersonalTaskDrive()
@@ -73,6 +74,47 @@ func TestCloudFilesAgainstS3(t *testing.T) {
 	counts, err = f.ChildFolderCounts(ctx, "Project")
 	if err != nil || len(counts) != 0 {
 		t.Fatalf("project subfolder counts: %v, %v", counts, err)
+	}
+	var cache UsageCache
+	defer cache.Close()
+	usage, err := cache.Read(f, "", false)
+	if err != nil || usage.Status != "calculating" || usage.UsedBytes != nil || usage.QuotaBytes == nil || *usage.QuotaBytes != 256 {
+		t.Fatalf("initial usage: %+v, %v", usage, err)
+	}
+	for deadline := time.Now().Add(15 * time.Second); usage.Status == "calculating" && time.Now().Before(deadline); {
+		time.Sleep(20 * time.Millisecond)
+		usage, err = cache.Read(f, "Project", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if usage.Status != "ready" || usage.UsedBytes == nil || *usage.UsedBytes != 12 || usage.DirectoryBytes["docs"] != 6 {
+		t.Fatalf("remote directory usage: %+v", usage)
+	}
+	rootUsage, err := cache.Read(f, "", false)
+	if err != nil || rootUsage.CalculatedAt != usage.CalculatedAt || rootUsage.DirectoryBytes["folder-upload"] != 6 {
+		t.Fatalf("cached root usage: %+v, %v", rootUsage, err)
+	}
+	offline := *f
+	offline.binary = filepath.Join(t.TempDir(), "missing-rclone")
+	refresh, err := cache.Read(&offline, "", true)
+	if err != nil || refresh.Status != "calculating" || refresh.CalculatedAt != usage.CalculatedAt {
+		t.Fatal(refresh, err)
+	}
+	for deadline := time.Now().Add(5 * time.Second); refresh.Status == "calculating" && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+		refresh, err = cache.Read(&offline, "", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if refresh.Status != "unavailable" || refresh.CalculatedAt != usage.CalculatedAt || *refresh.UsedBytes != 12 {
+		t.Fatalf("lost previous usage on failure: %+v", refresh)
+	}
+	offline.account.owner = "another account"
+	switched, err := cache.Read(&offline, "", false)
+	if err != nil || switched.UsedBytes != nil || switched.DirectoryBytes != nil {
+		t.Fatal(switched, err)
 	}
 	if err = f.Delete(ctx, "Project/docs/a.txt", false); err != nil {
 		t.Fatal(err)

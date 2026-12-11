@@ -70,6 +70,34 @@ func (h *Handler) handleDriveMissingDirectories(w http.ResponseWriter, r *http.R
 	writeJSON(w, http.StatusOK, missing)
 }
 
+func (h *Handler) CloseDriveUsage() { h.driveUsage.Close() }
+
+func (h *Handler) handleDriveUsage(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Resource string `json:"resource"`
+		Path     string `json:"path"`
+		Refresh  bool   `json:"refresh,omitempty"`
+	}
+	if !h.readDriveRequest(w, r, &req) {
+		return
+	}
+	if req.Resource == "" {
+		writeCodedAPIError(w, http.StatusBadRequest, "invalid_request", "Drive resource is required")
+		return
+	}
+	files, err := driveworkspace.OpenFiles(r.Context(), req.Resource)
+	if err != nil {
+		driveFileError(w, err)
+		return
+	}
+	usage, err := h.driveUsage.Read(files, req.Path, req.Refresh)
+	if err != nil {
+		driveFileError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, usage)
+}
+
 func (h *Handler) handlePersonalDrive(w http.ResponseWriter, r *http.Request) {
 	if !h.readDriveRequest(w, r, &struct{}{}) {
 		return

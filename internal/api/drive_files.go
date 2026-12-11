@@ -29,10 +29,10 @@ type driveFileOperations interface {
 func (h *Handler) openDriveFiles(ctx context.Context, resource string, requireMount bool) (driveFileOperations, error) {
 	if h.workspace != nil {
 		root, err := h.workspace.DriveFilesRoot(ctx, resource, requireMount)
-		if err != nil {
+		if err != nil && (requireMount || !errors.Is(err, driveworkspace.ErrMountUnavailable)) {
 			return nil, err
 		}
-		if root != nil {
+		if root != nil && err == nil {
 			return driveworkspace.MountedFiles{Root: root}, nil
 		}
 	}

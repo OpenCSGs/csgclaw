@@ -2,7 +2,7 @@ import { fireEvent, render, screen, within, waitFor } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { deleteDriveEntry, listDriveFiles, openDriveEntry, uploadDriveFile } from "@/api/driveFiles";
-import { getPersonalDrive } from "@/api/driveWorkspace";
+import { getDriveUsage, getPersonalDrive } from "@/api/driveWorkspace";
 import { WorkspaceControllerProvider, type WorkspaceController } from "@/hooks/workspace";
 import { emptyAuthStatus } from "@/models/auth";
 import DrivePage from "@/pages/DrivePage/DrivePage";
@@ -14,8 +14,12 @@ vi.mock("@/api/driveWorkspace");
 
 const drive = { id: "personal-alice", user_id: "alice", mount_point: "/mnt/alice", can_open_locally: true };
 
-function renderDrive() {
-  vi.mocked(getPersonalDrive).mockResolvedValue(drive);
+beforeEach(() => {
+  vi.mocked(getDriveUsage).mockResolvedValue({ status: "ready", used_bytes: 0, directory_bytes: {} });
+});
+
+function renderDrive(canOpen = true) {
+  vi.mocked(getPersonalDrive).mockResolvedValue({ ...drive, can_open_locally: canOpen });
   const t = createTranslator("en");
   const controller = {
     t,
@@ -49,6 +53,32 @@ test("lists project folders in the sidebar and returns to the root through the b
   const breadcrumb = within(screen.getByRole("navigation", { name: "Drive location" }));
   await user.click(breadcrumb.getByRole("button", { name: "All projects" }));
   expect(within(screen.getByRole("table")).getByRole("button", { name: project.name })).toBeVisible();
+});
+
+test("displays and sorts remote directory sizes without a mount", async () => {
+  const user = userEvent.setup();
+  vi.mocked(listDriveFiles).mockResolvedValue(
+    ["A", "B", "Empty", "Local"].map((name) => ({
+      name,
+      path: name,
+      isDir: true,
+      size: -1,
+      modTime: "",
+      mimeType: "inode/directory",
+    })),
+  );
+  vi.mocked(getDriveUsage).mockResolvedValue({
+    status: "ready",
+    used_bytes: 70,
+    quota_bytes: 0,
+    directory_bytes: { A: 50, B: 20, Empty: 0 },
+  });
+  renderDrive(false);
+  expect(await screen.findByText("Used 70 B · Quota Unlimited")).toBeVisible();
+  const table = within(screen.getByRole("table"));
+  await user.click(table.getByRole("button", { name: "Size" }));
+  const rows = table.getAllByRole("row").slice(1);
+  expect(rows.map((row) => within(row).getAllByRole("cell")[3].textContent)).toEqual(["50 B", "20 B", "0 B", "—"]);
 });
 
 test("refreshes the file list from the Sync button", async () => {

@@ -258,6 +258,7 @@ func (h *Handler) registerCoreRoutes(router chi.Router) {
 		r.Post("/local/drive/files/mkdir", h.handleDriveFileMkdir)
 		r.Post("/local/drive/files/delete", h.handleDriveFileDelete)
 		r.Post("/local/drive/files/upload", h.handleDriveFileUpload)
+		r.Post("/local/drive/usage", h.handleDriveUsage)
 		r.Post("/local/drive/personal", h.handlePersonalDrive)
 		r.Post("/local/drive/missing-directories", h.handleDriveMissingDirectories)
 		r.Get("/agents/image-candidates", h.listAgentImageCandidates)

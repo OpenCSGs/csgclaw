@@ -34,6 +34,7 @@ type temporaryCredentials struct {
 type account struct {
 	UserUUID    string               `json:"user_uuid"`
 	Bucket      string               `json:"bucket"`
+	QuotaBytes  *uint64              `json:"quota_bytes,omitempty"`
 	Credentials temporaryCredentials `json:"sts_credentials"`
 	owner       string
 	s3          string
