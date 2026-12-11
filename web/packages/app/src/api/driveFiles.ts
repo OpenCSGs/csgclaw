@@ -1,39 +1,51 @@
 import { post, request } from "./client";
 
-export type DriveFile = { name: string; path: string; isDir: boolean; size: number; modTime: string; mimeType: string };
+import type { DriveScanStatus } from "./driveWorkspace";
+
+export type DriveEntryRef = { path: string; is_dir: boolean };
+export type DriveFile = DriveEntryRef & { name: string; size_bytes?: number; modified_at: string; mime_type: string };
 const base = "api/v1/local/drive/files/";
 
-export type DriveSearchEntry = { path: string; isDir: boolean };
 type DriveSearchResults = {
-  status: "calculating" | "ready" | "unavailable";
-  entries: DriveSearchEntry[];
+  status: DriveScanStatus;
+  entries: DriveEntryRef[];
   next_cursor?: number;
 };
 
-export function searchDriveFiles(resource: string, query: string, cursor: number, signal?: AbortSignal) {
-  return post<DriveSearchResults>(base + "search", { resource, query, cursor }, { signal });
+export function searchDriveFiles(driveID: string, query: string, cursor: number, signal?: AbortSignal) {
+  return post<DriveSearchResults>(base + "search", { drive_id: driveID, query, cursor }, { signal });
 }
 
-export function listDriveFiles(resource: string, path: string, signal?: AbortSignal, requireMount = false) {
-  return post<DriveFile[]>(base + "list", { resource, path, require_mount: requireMount }, { signal });
+export async function listDriveFiles(driveID: string, path: string, signal?: AbortSignal, requireMount = false) {
+  const { entries } = await post<{ entries: DriveFile[] }>(
+    base + "list",
+    { drive_id: driveID, path, require_mount: requireMount },
+    { signal },
+  );
+  return entries;
 }
-export function getDriveChildFolderCounts(resource: string, path: string, signal?: AbortSignal) {
-  return post<Record<string, number>>(base + "folder-counts", { resource, path, require_mount: true }, { signal });
+export async function getDriveChildFolderCounts(driveID: string, path: string, signal?: AbortSignal) {
+  const { folder_counts } = await post<{ folder_counts: Record<string, number> }>(
+    base + "folder-counts",
+    { drive_id: driveID, path, require_mount: true },
+    { signal },
+  );
+  return folder_counts;
 }
-export function createDriveDirectory(resource: string, path: string) {
-  return post<void>(base + "mkdir", { resource, path });
+export function createDriveDirectory(driveID: string, path: string) {
+  return post<void>(base + "mkdir", { drive_id: driveID, path });
 }
-export function deleteDriveEntry(resource: string, path: string, directory: boolean) {
-  return post<void>(base + "delete", { resource, path, directory });
+export function deleteDriveEntry(driveID: string, path: string, isDir: boolean) {
+  return post<void>(base + "delete", { drive_id: driveID, path, is_dir: isDir });
 }
-export function uploadDriveFile(resource: string, path: string, file: File, signal?: AbortSignal) {
-  return request<void>(base + "upload?" + new URLSearchParams({ resource, path }), {
+export function uploadDriveFile(driveID: string, path: string, file: File, signal?: AbortSignal) {
+  return request<void>(base + "upload?" + new URLSearchParams({ drive_id: driveID, path }), {
     method: "POST",
     headers: { "Content-Type": "application/octet-stream" },
     body: file,
     signal,
   });
 }
-export function openDriveEntry(resource: string, path: string) {
-  return post<void>(base + "open", { resource, path });
+export function openDriveEntry(driveID: string, path: string) {
+  return post<void>(base + "open", { drive_id: driveID, path });
 }

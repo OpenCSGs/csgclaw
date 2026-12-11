@@ -204,12 +204,12 @@ function StartTaskForm({
     const drive = personalDrive.data;
     if (
       drive &&
-      draftConfiguration.drive_id === drive.id &&
+      draftConfiguration.drive_id === drive.drive_id &&
       relativeDriveFolder(drive.mount_point, draftConfiguration.workspace_dir ?? "") !== undefined
     ) {
       return draftConfiguration;
     }
-    return { ...draftConfiguration, drive_id: drive?.id, workspace_dir: drive?.mount_point };
+    return { ...draftConfiguration, drive_id: drive?.drive_id, workspace_dir: drive?.mount_point };
   }, [draftConfiguration, personalDrive.data]);
   const resolvingDrive = Boolean(
     draftConfiguration.drive_id &&
@@ -279,7 +279,7 @@ function StartTaskForm({
   const access = workspaceAccess(
     controller.sidebarProps?.authStatus,
     configuration.drive_id ?? draftConfiguration.drive_id,
-    personalDrive.isSuccess ? personalDrive.data.id : undefined,
+    personalDrive.isSuccess ? personalDrive.data.drive_id : undefined,
   );
   const automaticWorkspace = !cloudTarget && !selectedAgent && !workspaceDir;
   const workspaceAgent = cloudTarget || automaticWorkspace ? undefined : (selectedAgent ?? manager);

@@ -16,17 +16,19 @@ import (
 
 type openDriveWorkspace struct {
 	AgentWorkspace
-	root *os.Root
+	root    *os.Root
+	mounted bool
 }
 
 func (ws openDriveWorkspace) DriveFilesRoot(_ context.Context, resource string, requireMount bool) (*os.Root, error) {
-	if resource != "saved-resource" || requireMount {
+	if resource != "saved-resource" || (requireMount && !ws.mounted) {
 		return nil, os.ErrPermission
 	}
 	return ws.root, nil
 }
 
-func TestDriveFileOpen(t *testing.T) {
+func signInDriveTestAccount(t *testing.T) {
+	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
@@ -37,6 +39,10 @@ func TestDriveFileOpen(t *testing.T) {
 	if err := store.Save(auth.Record{Tokens: auth.Tokens{AccessToken: "test-token"}, Account: auth.Account{UserID: "alice", UserUUID: "uuid-alice", BaseURL: auth.StageCSGHubBaseURL}}); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestDriveFileOpen(t *testing.T) {
+	signInDriveTestAccount(t)
 	root := t.TempDir()
 	bounded, err := os.OpenRoot(root)
 	if err != nil {
@@ -70,7 +76,7 @@ func TestDriveFileOpen(t *testing.T) {
 				}
 				return nil
 			}}
-			body, _ := json.Marshal(map[string]string{"resource": "saved-resource", "path": tc.path})
+			body, _ := json.Marshal(map[string]string{"drive_id": "saved-resource", "path": tc.path})
 			r := httptest.NewRequest(http.MethodPost, "http://localhost/api/v1/local/drive/files/open", strings.NewReader(string(body)))
 			r.RemoteAddr = "127.0.0.1:1234"
 			r.Header.Set("Content-Type", "application/json")

@@ -2,11 +2,39 @@ package api
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"strings"
 
 	"csgclaw/internal/driveworkspace"
 )
+
+type drivePathRequest struct {
+	DriveID string `json:"drive_id"`
+	Path    string `json:"path"`
+}
+
+func requireDriveID(w http.ResponseWriter, id string) bool {
+	if id == "" {
+		writeCodedAPIError(w, http.StatusBadRequest, "invalid_request", "drive_id is required")
+		return false
+	}
+	return true
+}
+
+func (req drivePathRequest) valid(w http.ResponseWriter, allowRoot bool) bool {
+	if !requireDriveID(w, req.DriveID) {
+		return false
+	}
+	if req.Path == "" && allowRoot {
+		return true
+	}
+	if !driveworkspace.ValidFilePath(req.Path) {
+		driveFileError(w, driveworkspace.ErrFilePath)
+		return false
+	}
+	return true
+}
 
 func (h *Handler) authorizeDrive(w http.ResponseWriter, r *http.Request) bool {
 	if !h.localManagementRequestAllowed(r) {
@@ -31,7 +59,7 @@ func (h *Handler) readDriveRequestWithLimit(w http.ResponseWriter, r *http.Reque
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(dest); err != nil {
+	if err := dec.Decode(&dest); err != nil || dest == nil || dec.Decode(new(any)) != io.EOF {
 		writeCodedAPIError(w, http.StatusBadRequest, "invalid_request", "Invalid Drive request")
 		return false
 	}
@@ -40,21 +68,21 @@ func (h *Handler) readDriveRequestWithLimit(w http.ResponseWriter, r *http.Reque
 
 func (h *Handler) handleDriveMissingDirectories(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Resource string   `json:"resource"`
-		Paths    []string `json:"paths"`
+		DriveID string   `json:"drive_id"`
+		Paths   []string `json:"paths"`
 	}
-	if !h.readDriveRequestWithLimit(w, r, &req, 1<<20) {
+	if !h.readDriveRequestWithLimit(w, r, &req, 1<<20) || !requireDriveID(w, req.DriveID) {
 		return
 	}
-	if req.Resource == "" || len(req.Paths) > 20 {
-		writeCodedAPIError(w, http.StatusBadRequest, "invalid_request", "Expected a Drive and up to 20 recent directories")
+	if req.Paths == nil || len(req.Paths) > 20 {
+		writeCodedAPIError(w, http.StatusBadRequest, "invalid_request", "paths must be an array of up to 20 directories")
 		return
 	}
 	if h.workspace == nil {
 		driveFileError(w, driveworkspace.ErrMountUnavailable)
 		return
 	}
-	root, err := h.workspace.DriveFilesRoot(r.Context(), req.Resource, true)
+	root, err := h.workspace.DriveFilesRoot(r.Context(), req.DriveID, true)
 	if err != nil {
 		driveFileError(w, err)
 		return
@@ -68,26 +96,28 @@ func (h *Handler) handleDriveMissingDirectories(w http.ResponseWriter, r *http.R
 		driveFileError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, missing)
+	writeJSON(w, http.StatusOK, struct {
+		MissingPaths []string `json:"missing_paths"`
+	}{missing})
 }
 
 func (h *Handler) CloseDriveUsage() { h.driveUsage.Close() }
 
 func (h *Handler) handleDriveSearch(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Resource string `json:"resource"`
-		Query    string `json:"query"`
-		Cursor   int    `json:"cursor"`
+		DriveID string `json:"drive_id"`
+		Query   string `json:"query"`
+		Cursor  int    `json:"cursor"`
 	}
-	if !h.readDriveRequest(w, r, &req) {
+	if !h.readDriveRequest(w, r, &req) || !requireDriveID(w, req.DriveID) {
 		return
 	}
 	req.Query = strings.TrimSpace(req.Query)
-	if req.Resource == "" || req.Query == "" || req.Cursor < 0 {
-		writeCodedAPIError(w, http.StatusBadRequest, "invalid_request", "Expected a Drive resource, search term and nonnegative cursor")
+	if req.Query == "" || req.Cursor < 0 {
+		writeCodedAPIError(w, http.StatusBadRequest, "invalid_request", "query must contain a search term and cursor must be nonnegative")
 		return
 	}
-	files, err := driveworkspace.OpenFiles(r.Context(), req.Resource)
+	files, err := driveworkspace.OpenFiles(r.Context(), req.DriveID)
 	if err != nil {
 		driveFileError(w, err)
 		return
@@ -102,18 +132,13 @@ func (h *Handler) handleDriveSearch(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) handleDriveUsage(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Resource string `json:"resource"`
-		Path     string `json:"path"`
-		Refresh  bool   `json:"refresh,omitempty"`
+		drivePathRequest
+		Refresh bool `json:"refresh,omitempty"`
 	}
-	if !h.readDriveRequest(w, r, &req) {
+	if !h.readDriveRequest(w, r, &req) || !req.valid(w, true) {
 		return
 	}
-	if req.Resource == "" {
-		writeCodedAPIError(w, http.StatusBadRequest, "invalid_request", "Drive resource is required")
-		return
-	}
-	files, err := driveworkspace.OpenFiles(r.Context(), req.Resource)
+	files, err := driveworkspace.OpenFiles(r.Context(), req.DriveID)
 	if err != nil {
 		driveFileError(w, err)
 		return

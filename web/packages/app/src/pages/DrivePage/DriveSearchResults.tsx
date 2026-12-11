@@ -2,22 +2,22 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui";
 import { FileTypeIcon } from "@/components/business/FileTypeIcon";
-import { searchDriveFiles, type DriveSearchEntry } from "@/api/driveFiles";
+import { searchDriveFiles, type DriveEntryRef } from "@/api/driveFiles";
 import type { TranslateFn } from "@/models/conversations";
 import styles from "./DrivePage.module.css";
 
 export default function DriveSearchResults({
-  resource,
+  driveID,
   query,
   calculatedAt,
   t,
   onOpen,
 }: {
-  resource: string;
+  driveID: string;
   query: string;
   calculatedAt?: string;
   t: TranslateFn;
-  onOpen: (entry: DriveSearchEntry) => void;
+  onOpen: (entry: DriveEntryRef) => void;
 }) {
   const [enabled, setEnabled] = useState(false);
   useEffect(() => {
@@ -27,8 +27,8 @@ export default function DriveSearchResults({
   const [cursors, setCursors] = useState([0]);
   const cursor = cursors[cursors.length - 1];
   const search = useQuery({
-    queryKey: ["drive-search", resource, query, cursor, calculatedAt],
-    queryFn: ({ signal }) => searchDriveFiles(resource, query, cursor, signal),
+    queryKey: ["drive-search", driveID, query, cursor, calculatedAt],
+    queryFn: ({ signal }) => searchDriveFiles(driveID, query, cursor, signal),
     enabled,
     refetchInterval: (q) => (q.state.data?.status === "calculating" ? 1500 : false),
     retry: false,
@@ -43,9 +43,9 @@ export default function DriveSearchResults({
       {!entries.length && !unavailable && <p role="status">{t(pending ? "driveSearching" : "driveNoSearchResults")}</p>}
       <ul>
         {entries.map((entry) => (
-          <li key={(entry.isDir ? "d:" : "f:") + entry.path}>
+          <li key={(entry.is_dir ? "d:" : "f:") + entry.path}>
             <button type="button" onClick={() => onOpen(entry)}>
-              <FileTypeIcon name={entry.path} isFolder={entry.isDir} />
+              <FileTypeIcon name={entry.path} isFolder={entry.is_dir} />
               <span className={styles.searchResultPath}>{entry.path}</span>
             </button>
           </li>

@@ -20,13 +20,13 @@ export function usePersonalDrive(account?: AuthStatus | null) {
 }
 
 export function personalDriveFilesKey(drive: PersonalDrive) {
-  return ["drive-files", drive.id];
+  return ["drive-files", drive.drive_id];
 }
 
 export function usePersonalDriveDirectory(drive: PersonalDrive, path: string, enabled = true) {
   return useQuery({
     queryKey: [...personalDriveFilesKey(drive), path],
-    queryFn: ({ signal }) => listDriveFiles(drive.id, path, signal),
+    queryFn: ({ signal }) => listDriveFiles(drive.drive_id, path, signal),
     enabled,
     retry: false,
   });

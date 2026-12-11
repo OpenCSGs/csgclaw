@@ -6,16 +6,17 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path"
 	"runtime"
+	"time"
 
 	"csgclaw/internal/driveworkspace"
 	"csgclaw/internal/utils/filebrowse"
 )
 
 type driveFileRequest struct {
-	RequireMount bool   `json:"require_mount,omitempty"`
-	Resource     string `json:"resource"`
-	Path         string `json:"path"`
+	drivePathRequest
+	RequireMount bool `json:"require_mount,omitempty"`
 }
 
 type driveFileOperations interface {
@@ -63,20 +64,28 @@ func driveFileError(w http.ResponseWriter, err error) {
 	writeCodedAPIError(w, status, err.Error(), err.Error())
 }
 
-func (h *Handler) driveFileRequest(w http.ResponseWriter, r *http.Request) (driveFileOperations, driveFileRequest) {
+func (h *Handler) driveFileRequest(w http.ResponseWriter, r *http.Request, allowRoot bool) (driveFileOperations, driveFileRequest) {
 	var req driveFileRequest
-	if !h.readDriveRequestWithLimit(w, r, &req, 1<<20) {
+	if !h.readDriveRequestWithLimit(w, r, &req, 1<<20) || !req.valid(w, allowRoot) {
 		return nil, req
 	}
-	files, err := h.openDriveFiles(r.Context(), req.Resource, req.RequireMount)
+	files, err := h.openDriveFiles(r.Context(), req.DriveID, req.RequireMount)
 	if err != nil {
 		driveFileError(w, err)
 	}
 	return files, req
 }
 
+type driveListEntry struct {
+	driveworkspace.EntryRef
+	Name       string    `json:"name"`
+	SizeBytes  *int64    `json:"size_bytes,omitempty"`
+	ModifiedAt time.Time `json:"modified_at"`
+	MimeType   string    `json:"mime_type"`
+}
+
 func (h *Handler) handleDriveFileList(w http.ResponseWriter, r *http.Request) {
-	files, req := h.driveFileRequest(w, r)
+	files, req := h.driveFileRequest(w, r, true)
 	if files == nil {
 		return
 	}
@@ -85,11 +94,27 @@ func (h *Handler) handleDriveFileList(w http.ResponseWriter, r *http.Request) {
 		driveFileError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, entries)
+	listed := make([]driveListEntry, 0, len(entries))
+	for i := range entries {
+		entry := &entries[i]
+		item := driveListEntry{
+			EntryRef:   driveworkspace.EntryRef{Path: path.Join(req.Path, entry.Name), IsDir: entry.IsDir},
+			Name:       entry.Name,
+			ModifiedAt: entry.ModTime,
+			MimeType:   entry.MimeType,
+		}
+		if !entry.IsDir && entry.Size >= 0 {
+			item.SizeBytes = &entry.Size
+		}
+		listed = append(listed, item)
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Entries []driveListEntry `json:"entries"`
+	}{listed})
 }
 
 func (h *Handler) handleDriveChildFolderCounts(w http.ResponseWriter, r *http.Request) {
-	files, req := h.driveFileRequest(w, r)
+	files, req := h.driveFileRequest(w, r, true)
 	if files == nil {
 		return
 	}
@@ -98,11 +123,13 @@ func (h *Handler) handleDriveChildFolderCounts(w http.ResponseWriter, r *http.Re
 		driveFileError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, counts)
+	writeJSON(w, http.StatusOK, struct {
+		FolderCounts map[string]int `json:"folder_counts"`
+	}{counts})
 }
 
 func (h *Handler) handleDriveFileMkdir(w http.ResponseWriter, r *http.Request) {
-	files, req := h.driveFileRequest(w, r)
+	files, req := h.driveFileRequest(w, r, false)
 	if files == nil {
 		return
 	}
@@ -115,20 +142,19 @@ func (h *Handler) handleDriveFileMkdir(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) handleDriveFileDelete(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Resource  string `json:"resource"`
-		Path      string `json:"path"`
-		Directory bool   `json:"directory"`
+		drivePathRequest
+		IsDir *bool `json:"is_dir"`
 	}
-	if !h.readDriveRequest(w, r, &req) {
+	if !h.readDriveRequest(w, r, &req) || !req.valid(w, false) {
 		return
 	}
-	if req.Resource == "" {
-		writeCodedAPIError(w, http.StatusBadRequest, "invalid_request", "Drive resource is required")
+	if req.IsDir == nil {
+		writeCodedAPIError(w, http.StatusBadRequest, "invalid_request", "is_dir is required")
 		return
 	}
-	files, err := h.openDriveFiles(r.Context(), req.Resource, false)
+	files, err := h.openDriveFiles(r.Context(), req.DriveID, false)
 	if err == nil {
-		err = files.Delete(r.Context(), req.Path, req.Directory)
+		err = files.Delete(r.Context(), req.Path, *req.IsDir)
 	}
 	if err != nil && !errors.Is(err, driveworkspace.ErrFileMissing) {
 		driveFileError(w, err)
@@ -141,7 +167,12 @@ func (h *Handler) handleDriveFileUpload(w http.ResponseWriter, r *http.Request) 
 	if !h.authorizeDrive(w, r) {
 		return
 	}
-	files, err := h.openDriveFiles(r.Context(), r.URL.Query().Get("resource"), false)
+	query := r.URL.Query()
+	req := drivePathRequest{DriveID: query.Get("drive_id"), Path: query.Get("path")}
+	if !req.valid(w, false) {
+		return
+	}
+	files, err := h.openDriveFiles(r.Context(), req.DriveID, false)
 	if err != nil {
 		driveFileError(w, err)
 		return
@@ -162,7 +193,7 @@ func (h *Handler) handleDriveFileUpload(w http.ResponseWriter, r *http.Request) 
 		driveFileError(w, err)
 		return
 	}
-	if err = files.Upload(r.Context(), r.URL.Query().Get("path"), tmp.Name()); err != nil {
+	if err = files.Upload(r.Context(), req.Path, tmp.Name()); err != nil {
 		driveFileError(w, err)
 		return
 	}
@@ -178,18 +209,15 @@ func (h *Handler) handleDriveFileOpen(w http.ResponseWriter, r *http.Request) {
 		writeCodedAPIError(w, http.StatusForbidden, "workspace_open_denied", "Local file manager is unavailable")
 		return
 	}
-	var req struct {
-		Resource string `json:"resource"`
-		Path     string `json:"path"`
-	}
-	if !h.readDriveRequest(w, r, &req) {
+	var req drivePathRequest
+	if !h.readDriveRequest(w, r, &req) || !req.valid(w, false) {
 		return
 	}
 	if h.workspace == nil {
 		writeCodedAPIError(w, http.StatusServiceUnavailable, "workspace_file_unavailable", "Workspace is unavailable")
 		return
 	}
-	root, err := h.workspace.DriveFilesRoot(r.Context(), req.Resource, false)
+	root, err := h.workspace.DriveFilesRoot(r.Context(), req.DriveID, false)
 	if err != nil {
 		driveFileError(w, err)
 		return

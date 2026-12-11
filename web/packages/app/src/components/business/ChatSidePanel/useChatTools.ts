@@ -63,7 +63,7 @@ export function useChatTools({
   const account = useOptionalWorkspaceControllerContext()?.sidebarProps?.authStatus;
   const savedDriveID = conversation.configuration?.drive_id;
   const drive = usePersonalDrive(savedDriveID ? account : undefined);
-  const activeID = drive.isSuccess ? drive.data.id : undefined;
+  const activeID = drive.isSuccess ? drive.data.drive_id : undefined;
   const fileScope = useMemo(
     () => ({
       roomID: conversation.id,

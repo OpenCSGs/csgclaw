@@ -12,7 +12,7 @@ import { createQueryWrapper } from "../helpers/queryClient";
 vi.mock("@/api/driveFiles");
 vi.mock("@/api/driveWorkspace");
 
-const drive = { id: "personal-alice", user_id: "alice", mount_point: "/mnt/alice", can_open_locally: true };
+const drive = { drive_id: "personal-alice", user_id: "alice", mount_point: "/mnt/alice", can_open_locally: true };
 
 beforeEach(() => {
   vi.mocked(getDriveUsage).mockResolvedValue({ status: "ready", used_bytes: 0, directory_bytes: {} });
@@ -41,7 +41,7 @@ function renderDrive(canOpen = true) {
 
 test("lists project folders in the sidebar and returns to the root through the breadcrumb", async () => {
   const user = userEvent.setup();
-  const project = { name: "Design", path: "Design", isDir: true, size: 0, modTime: "", mimeType: "inode/directory" };
+  const project = { name: "Design", path: "Design", is_dir: true, modified_at: "", mime_type: "inode/directory" };
   vi.mocked(listDriveFiles).mockImplementation(async (_, path) => (path === "" ? [project] : []));
   renderDrive();
 
@@ -61,10 +61,10 @@ test("displays and sorts remote directory sizes without a mount", async () => {
     ["A", "B", "Empty", "Local"].map((name) => ({
       name,
       path: name,
-      isDir: true,
-      size: -1,
-      modTime: "",
-      mimeType: "inode/directory",
+      is_dir: true,
+
+      modified_at: "",
+      mime_type: "inode/directory",
     })),
   );
   vi.mocked(getDriveUsage).mockResolvedValue({
@@ -83,16 +83,16 @@ test("displays and sorts remote directory sizes without a mount", async () => {
 
 test("finds files across projects and reveals the selected file in its own folder", async () => {
   const user = userEvent.setup();
-  const folder = { name: "First", path: "First", isDir: true, size: -1, modTime: "", mimeType: "" };
-  const file = { ...folder, name: "Readme.md", path: "Readme.md", isDir: false, size: 1 };
+  const folder = { name: "First", path: "First", is_dir: true, modified_at: "", mime_type: "" };
+  const file = { ...folder, name: "Readme.md", path: "Other/docs/Readme.md", is_dir: false, size_bytes: 1 };
   vi.mocked(listDriveFiles).mockImplementation(async (_, path) =>
     path === "" ? [folder] : path === "Other/docs" ? [file] : [],
   );
   vi.mocked(searchDriveFiles).mockResolvedValue({
     status: "ready",
     entries: [
-      { path: "First/Readme.md", isDir: false },
-      { path: "Other/docs/Readme.md", isDir: false },
+      { path: "First/Readme.md", is_dir: false },
+      { path: "Other/docs/Readme.md", is_dir: false },
     ],
   });
   renderDrive(false);
@@ -122,7 +122,14 @@ test("formats usage and the current quota together", async () => {
 
 test("refreshes the file list from the Sync button", async () => {
   const user = userEvent.setup();
-  const file = { name: "notes.md", path: "notes.md", isDir: false, size: 24, modTime: "", mimeType: "text/markdown" };
+  const file = {
+    name: "notes.md",
+    path: "notes.md",
+    is_dir: false,
+    size_bytes: 24,
+    modified_at: "",
+    mime_type: "text/markdown",
+  };
   vi.mocked(listDriveFiles).mockResolvedValue([file]);
   renderDrive();
   await screen.findByText(file.name);
@@ -137,7 +144,14 @@ test("reveals a drive file through its actions menu", async () => {
   const user = userEvent.setup();
   const name = "notes.md";
   vi.mocked(listDriveFiles).mockResolvedValue([
-    { name, path: name, isDir: false, size: 24, modTime: "2026-12-01T09:00:00Z", mimeType: "text/markdown" },
+    {
+      name,
+      path: name,
+      is_dir: false,
+      size_bytes: 24,
+      modified_at: "2026-12-01T09:00:00Z",
+      mime_type: "text/markdown",
+    },
   ]);
   renderDrive();
 
@@ -152,7 +166,7 @@ test("reveals a drive file through its actions menu", async () => {
   const menu = within(screen.getByRole("menu"));
   fireEvent.keyDown(menu.getByRole("menuitem", { name: "Open locally" }), { key: "ArrowRight" });
   await user.click(await screen.findByRole("menuitem", { name: "Open containing folder" }));
-  expect(openDriveEntry).toHaveBeenCalledWith(drive.id, name);
+  expect(openDriveEntry).toHaveBeenCalledWith(drive.drive_id, name);
 });
 
 test("shows availability for an unsupported login environment without accessing files", async () => {
@@ -167,7 +181,7 @@ test("shows availability for an unsupported login environment without accessing 
 test("resumes a folder upload at the failed file in its original directory", async () => {
   const user = userEvent.setup();
   vi.mocked(listDriveFiles).mockResolvedValue([
-    { name: "Project", path: "Project", isDir: true, size: 0, modTime: "", mimeType: "" },
+    { name: "Project", path: "Project", is_dir: true, modified_at: "", mime_type: "" },
   ]);
   const upload = vi.mocked(uploadDriveFile).mockReset().mockResolvedValue(undefined);
   upload
@@ -200,15 +214,24 @@ test("resumes a folder upload at the failed file in its original directory", asy
   );
 });
 
-const documentFile = { name: "notes.md", path: "notes.md", isDir: false, size: 24, modTime: "", mimeType: "" };
-const projectFolder = { ...documentFile, name: "Project", path: "Project", isDir: true };
+const documentFile = {
+  name: "notes.md",
+  path: "notes.md",
+  is_dir: false,
+  size_bytes: 24,
+  modified_at: "",
+  mime_type: "",
+};
+const projectFolder = { ...documentFile, name: "Project", path: "Project", is_dir: true };
 
 test("confirms a mixed selection and retries only the entries still to delete", async () => {
   const user = userEvent.setup();
   const directory = "Design";
   let children = [documentFile, projectFolder];
   vi.mocked(listDriveFiles).mockImplementation(async (_, path) =>
-    path === directory ? children : [{ ...projectFolder, name: directory, path: directory }],
+    path === directory
+      ? children.map((entry) => ({ ...entry, path: directory + "/" + entry.name }))
+      : [{ ...projectFolder, name: directory, path: directory }],
   );
   const remove = vi.mocked(deleteDriveEntry).mockReset();
   remove
@@ -240,9 +263,9 @@ test("confirms a mixed selection and retries only the entries still to delete", 
   await user.click(dialog.getByRole("button", { name: "Delete" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(remove.mock.calls).toEqual([
-    [drive.id, "Design/Project", true],
-    [drive.id, "Design/notes.md", false],
-    [drive.id, "Design/notes.md", false],
+    [drive.drive_id, "Design/Project", true],
+    [drive.drive_id, "Design/notes.md", false],
+    [drive.drive_id, "Design/notes.md", false],
   ]);
   expect(await screen.findByText("This directory is empty")).toBeVisible();
 });

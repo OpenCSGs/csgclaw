@@ -735,7 +735,7 @@ test("hides drive entries and open previews when the signed-in account changes",
     configuration: { drive_id: "personal-alice", workspace_dir: "/drive/alice" },
   };
   vi.mocked(getPersonalDrive).mockResolvedValue({
-    id: "personal-alice",
+    drive_id: "personal-alice",
     user_id: "alice",
     mount_point: "/drive/alice",
     can_open_locally: true,
@@ -759,7 +759,7 @@ test("hides drive entries and open previews when the signed-in account changes",
   await user.click(await screen.findByTitle("owner-file.txt"));
   expect(await screen.findByRole("tab", { name: /owner-file.txt/ })).toBeInTheDocument();
   vi.mocked(getPersonalDrive).mockResolvedValue({
-    id: "personal-bob",
+    drive_id: "personal-bob",
     user_id: "bob",
     mount_point: "/drive/bob",
     can_open_locally: true,

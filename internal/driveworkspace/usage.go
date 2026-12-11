@@ -39,7 +39,7 @@ func readUsage(r io.Reader) (*usageSnapshot, error) {
 			IsDir bool
 			Size  int64
 		}
-		if err := dec.Decode(&entry); err != nil || !validFilePath(entry.Path) {
+		if err := dec.Decode(&entry); err != nil || !ValidFilePath(entry.Path) {
 			return nil, ErrFileTransfer
 		}
 		dir, size := entry.Path, int64(0)
@@ -107,7 +107,7 @@ func (c *UsageCache) Close() {
 }
 
 func (c *UsageCache) Read(f *Files, dir string, refresh bool) (Usage, error) {
-	if dir != "" && !validFilePath(dir) {
+	if dir != "" && !ValidFilePath(dir) {
 		return Usage{}, ErrFilePath
 	}
 	s, status := c.snapshot(f, refresh)

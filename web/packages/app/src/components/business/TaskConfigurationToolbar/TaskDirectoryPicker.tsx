@@ -77,7 +77,7 @@ export function TaskDirectoryPicker({
   const drive = cloudDrive?.account?.authenticated ? cloudDrive.personal.data : undefined;
   const storedHistory = drive ? readCloudTaskDirectories(drive) : [];
   async function chooseCloud(choice: CloudTaskDirectory) {
-    if (!cloudDrive?.account?.authenticated || drive?.id !== choice.id) return;
+    if (!cloudDrive?.account?.authenticated || drive?.drive_id !== choice.id) return;
     await cloudDrive.onSelect(choice);
     rememberCloudTaskDirectory(choice);
     setOpen(false);
@@ -119,10 +119,10 @@ export function TaskDirectoryPicker({
         if (!controller.signal.aborted) setRecent({ id, choices: [], error });
       }
     }
-    void checkDirectories(drive.id);
+    void checkDirectories(drive.drive_id);
     return () => controller.abort();
   }, [open, drive, locked, attempt]);
-  const checked = recent?.id === drive?.id ? recent : undefined;
+  const checked = recent?.id === drive?.drive_id ? recent : undefined;
   const cloudHistory = checked?.choices ?? [];
   const checking = storedHistory.length > 0 && !checked;
   const effective = value || defaultDirectory;

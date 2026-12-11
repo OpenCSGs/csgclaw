@@ -48,7 +48,7 @@ export function TaskCloudDrivePicker(props: PickerProps) {
           <DialogTitle>{t("driveChooseDirectory")}</DialogTitle>
         </DialogHeader>
         {signedIn && drive ? (
-          <DriveFolders key={drive.id} {...props} drive={drive} />
+          <DriveFolders key={drive.drive_id} {...props} drive={drive} />
         ) : (
           <>
             <DialogBody>
@@ -93,29 +93,31 @@ export function TaskCloudDrivePicker(props: PickerProps) {
 
 function DriveFolders({ id, value, drive, onSelect, onClose, t }: PickerProps & { drive: PersonalDrive }) {
   const driveLabel = drive.user_id;
-  const [path, setPath] = useState(() => (id === drive.id && relativeDriveFolder(drive.mount_point, value)) || "");
+  const [path, setPath] = useState(
+    () => (id === drive.drive_id && relativeDriveFolder(drive.mount_point, value)) || "",
+  );
   const [search, setSearch] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<unknown>();
   const key = [...personalDriveFilesKey(drive), "workspace", path];
   const query = useQuery({
     queryKey: key,
-    queryFn: ({ signal }) => listDriveFiles(drive.id, path, signal, true),
+    queryFn: ({ signal }) => listDriveFiles(drive.drive_id, path, signal, true),
     refetchOnMount: "always",
     staleTime: 0,
     retry: false,
   });
   const counts = useQuery({
     queryKey: [...key, "folder-counts"],
-    queryFn: ({ signal }) => getDriveChildFolderCounts(drive.id, path, signal),
-    enabled: query.isSuccess && !query.isFetching && Boolean(query.data?.some((entry) => entry.isDir)),
+    queryFn: ({ signal }) => getDriveChildFolderCounts(drive.drive_id, path, signal),
+    enabled: query.isSuccess && !query.isFetching && Boolean(query.data?.some((entry) => entry.is_dir)),
     retry: false,
     staleTime: 30_000,
   });
   const loadError = query.error ?? counts.error;
   const parts = path ? path.split("/") : [];
   const folders = (query.data ?? [])
-    .filter((f) => f.isDir && f.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()))
+    .filter((f) => f.is_dir && f.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()))
     .sort((a, b) => a.name.localeCompare(b.name));
   function navigate(next: string) {
     if (saving) return;
@@ -172,7 +174,7 @@ function DriveFolders({ id, value, drive, onSelect, onClose, t }: PickerProps & 
                   aria-label={folder.name}
                   aria-description={description}
                   disabled={saving}
-                  onClick={() => navigate([...parts, folder.name].join("/"))}
+                  onClick={() => navigate(folder.path)}
                 >
                   <Folder size={16} aria-hidden="true" />
                   <span className={styles.folderName}>{folder.name}</span>

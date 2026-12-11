@@ -45,7 +45,7 @@ export function relativeDriveFolder(mount: string, directory: string): string | 
 
 export function cloudTaskDirectory(drive: PersonalDrive, path: string): CloudTaskDirectory {
   const directory = [drive.mount_point, ...path.split("/").filter(Boolean)].join(separator(drive.mount_point));
-  return { id: drive.id, path, directory };
+  return { id: drive.drive_id, path, directory };
 }
 
 function readCloudFolders(id: string): string[] {
@@ -60,7 +60,7 @@ function readCloudFolders(id: string): string[] {
 }
 
 export function readCloudTaskDirectories(drive: PersonalDrive): CloudTaskDirectory[] {
-  return readCloudFolders(drive.id).map((path) => cloudTaskDirectory(drive, path));
+  return readCloudFolders(drive.drive_id).map((path) => cloudTaskDirectory(drive, path));
 }
 
 export function forgetCloudTaskDirectories(id: string, missing: string[]) {

@@ -21,12 +21,12 @@ func TestDriveSearchAllProjects(t *testing.T) {
 	cache := cachedSearch(s)
 	for _, tc := range []struct {
 		term string
-		want []SearchEntry
+		want []EntryRef
 	}{
-		{"readme", []SearchEntry{{"Alpha/设计/Readme.md", false}, {"Beta/docs/README.md", false}}},
-		{"设计", []SearchEntry{{"Alpha/设计", true}, {"Beta/设计稿", true}}},
-		{"ALPHA", []SearchEntry{{"Alpha", true}}},
-		{"根文件", []SearchEntry{{"根文件.md", false}}},
+		{"readme", []EntryRef{{"Alpha/设计/Readme.md", false}, {"Beta/docs/README.md", false}}},
+		{"设计", []EntryRef{{"Alpha/设计", true}, {"Beta/设计稿", true}}},
+		{"ALPHA", []EntryRef{{"Alpha", true}}},
+		{"根文件", []EntryRef{{"根文件.md", false}}},
 		{"absent", nil},
 	} {
 		got, err := cache.Search(t.Context(), &Files{}, tc.term, 0)
@@ -43,7 +43,7 @@ func TestDriveSearchCursor(t *testing.T) {
 	}
 	cache := cachedSearch(s)
 	cursor := 0
-	var all []SearchEntry
+	var all []EntryRef
 	for {
 		page, err := cache.Search(t.Context(), &Files{}, "REPORT", cursor)
 		if err != nil || len(page.Entries) > searchPageSize {

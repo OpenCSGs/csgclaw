@@ -62,7 +62,8 @@ func OpenFiles(ctx context.Context, resourceID string) (*Files, error) {
 	return &Files{account: account, binary: binary}, nil
 }
 
-func validFilePath(rel string) bool {
+// ValidFilePath reports whether rel names an entry below the Drive root.
+func ValidFilePath(rel string) bool {
 	return rel != "." && fs.ValidPath(rel) && !strings.Contains(rel, "\\") && strings.IndexFunc(rel, unicode.IsControl) < 0
 }
 
@@ -91,7 +92,7 @@ func remoteError(err error) error {
 }
 
 func (f *Files) list(ctx context.Context, rel string, recursive bool, flags ...string) ([]FileEntry, error) {
-	if rel != "" && !validFilePath(rel) {
+	if rel != "" && !ValidFilePath(rel) {
 		return nil, ErrFilePath
 	}
 	args := append([]string{"lsjson", "--retries", "1"}, flags...)
@@ -108,7 +109,7 @@ func (f *Files) list(ctx context.Context, rel string, recursive bool, flags ...s
 		return nil, ErrFileTransfer
 	}
 	for _, entry := range entries {
-		if !validFilePath(entry.Path) || path.Base(entry.Path) != entry.Name || (!recursive && entry.Path != entry.Name) {
+		if !ValidFilePath(entry.Path) || path.Base(entry.Path) != entry.Name || (!recursive && entry.Path != entry.Name) {
 			return nil, ErrFilePath
 		}
 	}
@@ -136,7 +137,7 @@ func (f *Files) ChildFolderCounts(ctx context.Context, dir string) (map[string]i
 }
 
 func (f *Files) stat(ctx context.Context, rel string) (FileEntry, error) {
-	if !validFilePath(rel) {
+	if !ValidFilePath(rel) {
 		return FileEntry{}, ErrFilePath
 	}
 	var data bytes.Buffer
@@ -162,7 +163,7 @@ func decodeFileStat(data []byte) (FileEntry, error) {
 var pendingCreates sync.Map
 
 func (f *Files) create(ctx context.Context, rel string, action func() error) error {
-	if !validFilePath(rel) {
+	if !ValidFilePath(rel) {
 		return ErrFilePath
 	}
 	key := f.account.s3 + "/" + f.account.remote(rel)
@@ -185,7 +186,7 @@ func (f *Files) Mkdir(ctx context.Context, rel string) error {
 }
 
 func (f *Files) Delete(ctx context.Context, rel string, directory bool) error {
-	if !validFilePath(rel) {
+	if !ValidFilePath(rel) {
 		return ErrFilePath
 	}
 	command := "deletefile"
@@ -218,7 +219,7 @@ func (f *Files) ensureDirectory(ctx context.Context, dir string) error {
 }
 
 func (f *Files) Upload(ctx context.Context, rel, localFile string) error {
-	if !validFilePath(rel) {
+	if !ValidFilePath(rel) {
 		return ErrFilePath
 	}
 	if err := f.ensureDirectory(ctx, path.Dir(rel)); err != nil {

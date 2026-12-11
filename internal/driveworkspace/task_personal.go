@@ -16,7 +16,7 @@ var (
 )
 
 type PersonalDrive struct {
-	ID    string `json:"id"`
+	ID    string `json:"drive_id"`
 	User  string `json:"user_id"`
 	Point string `json:"mount_point"`
 }

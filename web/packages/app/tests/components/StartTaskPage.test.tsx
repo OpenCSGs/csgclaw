@@ -40,7 +40,7 @@ vi.mock("@/api/driveWorkspace", async (load) => ({
   getMissingDriveDirectories: vi.fn().mockResolvedValue([]),
   getPersonalDrive: vi
     .fn()
-    .mockResolvedValue({ id: "personal-alice", user_id: "alice", mount_point: "/Users/alice/CSGDrive/account" }),
+    .mockResolvedValue({ drive_id: "personal-alice", user_id: "alice", mount_point: "/Users/alice/CSGDrive/account" }),
 }));
 vi.mock("@/api/relay", () => ({ fetchRelayCatalog: vi.fn().mockResolvedValue([]) }));
 vi.mock("@/api/im", () => ({ sendMessageRequest: vi.fn() }));
@@ -1691,11 +1691,11 @@ it.each(["/new?agent=u-worker", "/new?team=team-1"])(
     await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
     vi.mocked(listDriveFiles).mockImplementation(async (_id, path) => {
       if (path === "Reports")
-        return [{ name: "Archive", path: "Archive", isDir: true, size: 0, mimeType: "", modTime: "" }];
+        return [{ name: "Archive", path: "Reports/Archive", is_dir: true, mime_type: "", modified_at: "" }];
       if (path) return [];
       return [
-        { name: "Reports", path: "Reports", isDir: true, size: 0, mimeType: "", modTime: "" },
-        { name: "note.txt", path: "note.txt", isDir: false, size: 3, mimeType: "text/plain", modTime: "" },
+        { name: "Reports", path: "Reports", is_dir: true, mime_type: "", modified_at: "" },
+        { name: "note.txt", path: "note.txt", is_dir: false, size_bytes: 3, mime_type: "text/plain", modified_at: "" },
       ];
     });
     vi.mocked(getDriveChildFolderCounts).mockResolvedValueOnce({ Reports: 1 });

@@ -7,20 +7,20 @@ import (
 	"strings"
 )
 
-type SearchEntry struct {
+type EntryRef struct {
 	Path  string `json:"path"`
-	IsDir bool   `json:"isDir"`
+	IsDir bool   `json:"is_dir"`
 }
 
 type indexedEntry struct {
-	SearchEntry
+	EntryRef
 	name string
 }
 
 type SearchResults struct {
-	Status     string        `json:"status"`
-	Entries    []SearchEntry `json:"entries"`
-	NextCursor int           `json:"next_cursor,omitempty"`
+	Status     string     `json:"status"`
+	Entries    []EntryRef `json:"entries"`
+	NextCursor int        `json:"next_cursor,omitempty"`
 }
 
 // Only build the name index when a snapshot is searched. Directory totals can
@@ -32,12 +32,12 @@ func (s *usageSnapshot) buildSearchIndex() {
 	}
 	s.index = make([]indexedEntry, 0, count)
 	for _, file := range s.files {
-		s.index = append(s.index, indexedEntry{SearchEntry{Path: file}, strings.ToLower(path.Base(file))})
+		s.index = append(s.index, indexedEntry{EntryRef{Path: file}, strings.ToLower(path.Base(file))})
 	}
 	s.files = nil
 	for parent, children := range s.children {
 		for name := range children {
-			s.index = append(s.index, indexedEntry{SearchEntry{Path: path.Join(parent, name), IsDir: true}, strings.ToLower(name)})
+			s.index = append(s.index, indexedEntry{EntryRef{Path: path.Join(parent, name), IsDir: true}, strings.ToLower(name)})
 		}
 	}
 	slices.SortFunc(s.index, func(a, b indexedEntry) int { return strings.Compare(a.Path, b.Path) })
@@ -47,7 +47,7 @@ const searchPageSize = 100
 
 func (c *UsageCache) Search(ctx context.Context, f *Files, query string, cursor int) (SearchResults, error) {
 	s, status := c.snapshot(f, false)
-	result := SearchResults{Status: status, Entries: []SearchEntry{}}
+	result := SearchResults{Status: status, Entries: []EntryRef{}}
 	if s == nil {
 		return result, nil
 	}
@@ -65,7 +65,7 @@ func (c *UsageCache) Search(ctx context.Context, f *Files, query string, cursor 
 			result.NextCursor = i
 			break
 		}
-		result.Entries = append(result.Entries, entry.SearchEntry)
+		result.Entries = append(result.Entries, entry.EntryRef)
 	}
 	return result, nil
 }

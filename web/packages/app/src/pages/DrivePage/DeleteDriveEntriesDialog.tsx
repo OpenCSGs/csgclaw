@@ -6,15 +6,13 @@ import type { TranslateFn } from "@/models/conversations";
 import { localizeAPIError } from "@/shared/i18n";
 
 export default function DeleteDriveEntriesDialog({
-  resource,
-  directory,
+  driveID,
   entries,
   t,
   onDeleted,
   onClose,
 }: {
-  resource: string;
-  directory: string;
+  driveID: string;
   entries: DriveFile[];
   t: TranslateFn;
   onDeleted: (names: string[]) => void;
@@ -23,7 +21,6 @@ export default function DeleteDriveEntriesDialog({
   const [remaining, setRemaining] = useState(entries);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const path = (entry: DriveFile) => (directory ? directory + "/" + entry.name : entry.name);
   async function confirm() {
     if (busy) return;
     setBusy(true);
@@ -31,7 +28,7 @@ export default function DeleteDriveEntriesDialog({
     const deleted: string[] = [];
     try {
       for (const entry of remaining) {
-        await deleteDriveEntry(resource, path(entry), entry.isDir);
+        await deleteDriveEntry(driveID, entry.path, entry.is_dir);
         deleted.push(entry.name);
       }
       onClose();
@@ -54,7 +51,7 @@ export default function DeleteDriveEntriesDialog({
           <p>{t("driveDeleteConfirm", { count: remaining.length })}</p>
           <ul className="list-disc pl-5 [overflow-wrap:anywhere]">
             {remaining.map((entry) => (
-              <li key={entry.name}>{path(entry)}</li>
+              <li key={entry.name}>{entry.path}</li>
             ))}
           </ul>
           {error && <InlineError role="alert">{error}</InlineError>}

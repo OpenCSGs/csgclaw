@@ -17,7 +17,7 @@ import (
 type MountedFiles struct{ Root *os.Root }
 
 func mountedName(rel string) (string, error) {
-	if !validFilePath(rel) {
+	if !ValidFilePath(rel) {
 		return "", ErrFilePath
 	}
 	name, err := filepath.Localize(rel)
@@ -70,7 +70,7 @@ func (f MountedFiles) List(ctx context.Context, rel string) ([]FileEntry, error)
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if !validFilePath(item.Name()) {
+		if !ValidFilePath(item.Name()) {
 			continue
 		}
 		info, err := f.Root.Lstat(filepath.FromSlash(path.Join(rel, item.Name())))
@@ -135,7 +135,7 @@ func (f MountedFiles) ChildFolderCounts(ctx context.Context, rel string) (map[st
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if !entry.IsDir() || !validFilePath(entry.Name()) {
+		if !entry.IsDir() || !ValidFilePath(entry.Name()) {
 			continue
 		}
 		children, err := f.readDir(path.Join(rel, entry.Name()))
@@ -146,7 +146,7 @@ func (f MountedFiles) ChildFolderCounts(ctx context.Context, rel string) (map[st
 			return nil, err
 		}
 		for _, child := range children {
-			if child.IsDir() && validFilePath(child.Name()) {
+			if child.IsDir() && ValidFilePath(child.Name()) {
 				counts[entry.Name()]++
 			}
 		}

@@ -58,12 +58,12 @@ import styles from "./DrivePage.module.css";
 
 const join = (dir: string, name: string) => (dir ? dir + "/" + name : name);
 function fileTypeLabel(entry: DriveFile, t: TranslateFn) {
-  if (entry.isDir) return t("driveFolder");
-  const language = syntaxLanguageForFile(entry.name, entry.mimeType);
+  if (entry.is_dir) return t("driveFolder");
+  const language = syntaxLanguageForFile(entry.name, entry.mime_type);
   if (language === "csv") return t("driveTypeSpreadsheet");
   if (language === "markdown" || language === "log") return t("driveTypeDocument");
   if (language) return t("driveTypeCode");
-  const kind = documentPreviewKind({ name: entry.name, mediaType: entry.mimeType });
+  const kind = documentPreviewKind({ name: entry.name, mediaType: entry.mime_type });
   switch (kind) {
     case "image":
       return t("driveTypeImage");
@@ -122,9 +122,9 @@ export default function DrivePage() {
   }
   return (
     <DriveBrowser
-      key={personal.data.id}
+      key={personal.data.drive_id}
       drive={personal.data}
-      dir={!params.has("drive") || params.get("drive") === personal.data.id ? params.get("dir") || "" : ""}
+      dir={!params.has("drive") || params.get("drive") === personal.data.drive_id ? params.get("dir") || "" : ""}
       navigate={navigate}
     />
   );
@@ -143,7 +143,7 @@ function DriveBrowser({
 }) {
   const { sidebarProps } = useWorkspaceControllerContext();
   const { t, locale } = sidebarProps!;
-  const resource = drive.id;
+  const driveID = drive.drive_id;
   const modifiedTime = useMemo(
     () =>
       new Intl.DateTimeFormat(locale === "zh" ? "sv-SE" : locale, {
@@ -180,10 +180,10 @@ function DriveBrowser({
   const searching = query.length > 0;
   const revealPath = useRef("");
   const current = currentDir ? folder : root;
-  const usageKey = ["drive-usage", resource, currentDir];
+  const usageKey = ["drive-usage", driveID, currentDir];
   const usage = useQuery({
     queryKey: usageKey,
-    queryFn: ({ signal }) => getDriveUsage(resource, currentDir, signal),
+    queryFn: ({ signal }) => getDriveUsage(driveID, currentDir, signal),
     refetchInterval: (query) => (query.state.data?.status === "calculating" ? 1500 : 60_000),
     retry: false,
   });
@@ -196,22 +196,21 @@ function DriveBrowser({
       : !usage.isError && (usage.isPending || usage.data?.status === "calculating")
         ? t("driveUsageCalculating")
         : t("driveUsageUnavailable");
-  const projects = (root.data ?? []).filter((f) => f.isDir);
+  const projects = (root.data ?? []).filter((f) => f.is_dir);
   const entries = useMemo(() => {
     if (searching) return [];
     const rows = (current.data ?? []).map((entry) => {
-      if (!entry.isDir) return entry;
-      const size = directorySizes?.[entry.name];
+      const size = entry.is_dir ? directorySizes?.[entry.name] : entry.size_bytes;
       return { ...entry, size: typeof size === "number" ? size : -1 };
     });
     return rows.sort((a, b) => {
-      if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
+      if (a.is_dir !== b.is_dir) return a.is_dir ? -1 : 1;
       if (sort.key === "size" && a.size < 0 !== b.size < 0) return a.size < 0 ? 1 : -1;
       const by =
         sort.key === "size"
           ? a.size - b.size
           : sort.key === "modTime"
-            ? Date.parse(a.modTime) - Date.parse(b.modTime)
+            ? Date.parse(a.modified_at) - Date.parse(b.modified_at)
             : a.name.localeCompare(b.name, locale, { numeric: true });
       return (sort.desc ? -by : by) || a.name.localeCompare(b.name, locale);
     });
@@ -240,7 +239,7 @@ function DriveBrowser({
       queries.invalidateQueries({ queryKey: key }),
       queries.fetchQuery({
         queryKey: usageKey,
-        queryFn: ({ signal }) => getDriveUsage(resource, currentDir, signal, true),
+        queryFn: ({ signal }) => getDriveUsage(driveID, currentDir, signal, true),
         staleTime: 0,
         retry: false,
       }),
@@ -258,7 +257,7 @@ function DriveBrowser({
     setPending(t("driveWriting"));
     setError("");
     try {
-      await createDriveDirectory(resource, path);
+      await createDriveDirectory(driveID, path);
       setDialog(null);
       if (dialog === "project") openDir(path);
       await refresh();
@@ -281,7 +280,7 @@ function DriveBrowser({
         const file = batch.files[next];
         setPending(t("driveUploading", { name: file.name, index: next + 1, count: batch.files.length }));
         await uploadDriveFile(
-          resource,
+          driveID,
           join(batch.directory, file.webkitRelativePath || file.name),
           file,
           controller.signal,
@@ -312,7 +311,7 @@ function DriveBrowser({
     setPending(t("driveOpeningLocally"));
     setError("");
     try {
-      await openDriveEntry(resource, path);
+      await openDriveEntry(driveID, path);
     } catch (err) {
       setError(localizeAPIError(err, t));
     } finally {
@@ -389,12 +388,12 @@ function DriveBrowser({
         {searching && (
           <DriveSearchResults
             key={JSON.stringify([query, usage.data?.calculated_at])}
-            resource={resource}
+            driveID={driveID}
             query={query}
             calculatedAt={usage.data?.calculated_at}
             t={t}
-            onOpen={({ path, isDir }) => {
-              if (isDir) {
+            onOpen={({ path, is_dir }) => {
+              if (is_dir) {
                 openDir(path);
                 return;
               }
@@ -586,7 +585,7 @@ function DriveBrowser({
                   <tr
                     key={f.name}
                     ref={(row) => {
-                      if (row && !query && revealPath.current === join(currentDir, f.name)) {
+                      if (row && !query && revealPath.current === f.path) {
                         revealPath.current = "";
                         row.scrollIntoView?.({ block: "nearest" });
                         row.querySelector<HTMLElement>('[role="checkbox"]')?.focus({ preventScroll: true });
@@ -596,7 +595,7 @@ function DriveBrowser({
                     onContextMenu={(event) => {
                       if (!busy) {
                         event.preventDefault();
-                        setMenuEntry(join(currentDir, f.name));
+                        setMenuEntry(f.path);
                       }
                     }}
                   >
@@ -613,12 +612,12 @@ function DriveBrowser({
                       />
                     </td>
                     <td>
-                      {f.isDir ? (
+                      {f.is_dir ? (
                         <button
                           type="button"
                           className={styles.fileName}
                           title={f.name}
-                          onClick={() => openDir(join(currentDir, f.name))}
+                          onClick={() => openDir(f.path)}
                         >
                           <FolderOpen size={16} />
                           <span className={styles.nameText}>{f.name}</span>
@@ -626,7 +625,7 @@ function DriveBrowser({
                       ) : (
                         <span className={styles.fileName} title={f.name}>
                           <span className={styles.fileIcon}>
-                            <FileTypeIcon name={f.name} mediaType={f.mimeType} />
+                            <FileTypeIcon name={f.name} mediaType={f.mime_type} />
                           </span>
                           <span className={styles.nameText}>{f.name}</span>
                         </span>
@@ -635,15 +634,17 @@ function DriveBrowser({
                     <td>{fileTypeLabel(f, t)}</td>
                     <td>{f.size < 0 ? "—" : formatFileSize(f.size)}</td>
                     <td>
-                      <time dateTime={f.modTime}>
-                        {Number.isFinite(Date.parse(f.modTime)) ? modifiedTime.format(new Date(f.modTime)) : "—"}
+                      <time dateTime={f.modified_at}>
+                        {Number.isFinite(Date.parse(f.modified_at))
+                          ? modifiedTime.format(new Date(f.modified_at))
+                          : "—"}
                       </time>
                     </td>
                     <td>
-                      <div className={styles.rowActions} data-open={menuEntry === join(currentDir, f.name)}>
+                      <div className={styles.rowActions} data-open={menuEntry === f.path}>
                         <DropdownMenuRoot
-                          open={menuEntry === join(currentDir, f.name)}
-                          onOpenChange={(open) => setMenuEntry(open ? join(currentDir, f.name) : "")}
+                          open={menuEntry === f.path}
+                          onOpenChange={(open) => setMenuEntry(open ? f.path : "")}
                         >
                           <DropdownMenuTrigger asChild>
                             <button
@@ -664,8 +665,8 @@ function DriveBrowser({
                                   <ChevronRight size={14} />
                                 </DropdownMenuSubTrigger>
                                 <DropdownMenuSubContent collisionPadding={8}>
-                                  <DropdownMenuItem onSelect={() => void openLocally(join(currentDir, f.name))}>
-                                    {t(f.isDir ? "driveOpenDirectory" : "driveRevealFile")}
+                                  <DropdownMenuItem onSelect={() => void openLocally(f.path)}>
+                                    {t(f.is_dir ? "driveOpenDirectory" : "driveRevealFile")}
                                   </DropdownMenuItem>
                                 </DropdownMenuSubContent>
                               </DropdownMenuSub>
@@ -695,8 +696,7 @@ function DriveBrowser({
       </div>
       {deletion && (
         <DeleteDriveEntriesDialog
-          resource={resource}
-          directory={deletion.directory}
+          driveID={driveID}
           entries={deletion.entries}
           t={t}
           onDeleted={(deleted) => {
