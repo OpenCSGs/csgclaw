@@ -108,16 +108,16 @@ test("finds files across projects and reveals the selected file in its own folde
   expect(vi.mocked(searchDriveFiles).mock.calls.map((call) => call[1])).toEqual(["Readme"]);
 });
 
-test("formats usage and the current quota together", async () => {
+test("shows used space and the current quota in binary units", async () => {
   vi.mocked(listDriveFiles).mockResolvedValue([]);
   vi.mocked(getDriveUsage).mockResolvedValue({
     status: "ready",
-    used_bytes: 10_700_000,
-    quota_bytes: 5_000_000_000,
+    used_bytes: 110_545,
+    quota_bytes: 50 * 1024 ** 3,
     directory_bytes: {},
   });
   renderDrive();
-  expect(await screen.findByText("Used 10.7 MB / 5 GB")).toBeVisible();
+  expect(await screen.findByText("Used 108 KiB / 50 GiB")).toBeVisible();
 });
 
 test("refreshes the file list from the Sync button", async () => {

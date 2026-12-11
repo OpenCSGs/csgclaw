@@ -192,7 +192,7 @@ function DriveBrowser({
   const used = usage.data?.used_bytes;
   const usageLabel =
     used != null
-      ? formatFileSize(used)
+      ? formatFileSize(used, "binary")
       : !usage.isError && (usage.isPending || usage.data?.status === "calculating")
         ? t("driveUsageCalculating")
         : t("driveUsageUnavailable");
@@ -332,7 +332,7 @@ function DriveBrowser({
                   ? t("driveUsageUnavailable")
                   : quota === 0
                     ? t("driveQuotaUnlimited")
-                    : formatFileSize(quota),
+                    : formatFileSize(quota, "binary"),
             })}
             {(usage.isError || usage.data?.status === "unavailable") &&
               usage.data?.calculated_at &&
