@@ -29,29 +29,30 @@ func PersonalMountParent() (string, error) {
 	return filepath.Join(home, "CSGDrive"), nil
 }
 
-func (s driveSession) personalDrive() (PersonalDrive, error) {
+// PersonalDrive returns the local mount identity and path for this account.
+func (s Session) PersonalDrive() (PersonalDrive, error) {
 	parent, err := PersonalMountParent()
 	if err != nil {
 		return PersonalDrive{}, err
 	}
 	key := s.accountKey()
-	return PersonalDrive{ID: personalIDPrefix + key, User: s.UserID, Point: filepath.Join(parent, key[:24])}, nil
+	return PersonalDrive{ID: personalIDPrefix + key, User: s.account.UserID, Point: filepath.Join(parent, key[:24])}, nil
 }
 
 const personalIDPrefix = "personal-"
 
-func (s driveSession) driveID() string { return personalIDPrefix + s.accountKey() }
+func (s Session) driveID() string { return personalIDPrefix + s.accountKey() }
 
-func (s driveSession) accountKey() string {
-	identity, _ := json.Marshal([]string{s.BaseURL, s.UserUUID, s.UserID, s.IAM})
+func (s Session) accountKey() string {
+	identity, _ := json.Marshal([]string{s.account.BaseURL, s.account.UserUUID, s.account.UserID, s.endpoints.IAM})
 	sum := sha256.Sum256(identity)
 	return hex.EncodeToString(sum[:])
 }
 
 func PersonalTaskDrive() (PersonalDrive, error) {
-	session, err := currentSession()
+	session, err := CurrentSession()
 	if err != nil {
 		return PersonalDrive{}, err
 	}
-	return session.personalDrive()
+	return session.PersonalDrive()
 }

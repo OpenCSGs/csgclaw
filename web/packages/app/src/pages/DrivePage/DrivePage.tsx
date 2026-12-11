@@ -1,5 +1,5 @@
 import { apiErrorCode } from "@/api/client";
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
 import {
@@ -267,6 +267,11 @@ function DriveBrowser({
       setPending("");
     }
   }
+  function uploadSelection(event: ChangeEvent<HTMLInputElement>) {
+    const input = event.currentTarget;
+    void upload({ files: Array.from(input.files ?? []), directory: currentDir, next: 0, uploaded: 0 });
+    input.value = "";
+  }
   async function upload(batch: UploadBatch) {
     if (!batch.files.length || busy || activeUpload.current) return;
     const controller = new AbortController();
@@ -466,16 +471,7 @@ function DriveBrowser({
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenuRoot>
-              <input
-                hidden
-                multiple
-                type="file"
-                ref={fileInput}
-                onChange={(e) => {
-                  void upload({ files: Array.from(e.target.files ?? []), directory: currentDir, next: 0, uploaded: 0 });
-                  e.target.value = "";
-                }}
-              />
+              <input hidden multiple type="file" ref={fileInput} onChange={uploadSelection} />
               <input
                 hidden
                 multiple
@@ -484,10 +480,7 @@ function DriveBrowser({
                   folderInput.current = node;
                   node?.setAttribute("webkitdirectory", "");
                 }}
-                onChange={(e) => {
-                  void upload({ files: Array.from(e.target.files ?? []), directory: currentDir, next: 0, uploaded: 0 });
-                  e.target.value = "";
-                }}
+                onChange={uploadSelection}
               />
             </div>
           </div>

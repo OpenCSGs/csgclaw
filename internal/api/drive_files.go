@@ -27,7 +27,7 @@ type driveFileOperations interface {
 	Upload(context.Context, string, string) error
 }
 
-func (h *Handler) openDriveFiles(ctx context.Context, resource string, requireMount bool) (driveFileOperations, error) {
+func (h *Handler) openDriveFiles(ctx context.Context, session *driveworkspace.Session, resource string, requireMount bool) (driveFileOperations, error) {
 	if h.workspace != nil {
 		root, err := h.workspace.DriveFilesRoot(ctx, resource, requireMount)
 		if err != nil && (requireMount || !errors.Is(err, driveworkspace.ErrMountUnavailable)) {
@@ -40,7 +40,7 @@ func (h *Handler) openDriveFiles(ctx context.Context, resource string, requireMo
 	if requireMount {
 		return nil, driveworkspace.ErrMountUnavailable
 	}
-	files, err := driveworkspace.OpenFiles(ctx, resource)
+	files, err := session.OpenFiles(ctx, resource)
 	if err != nil {
 		return nil, err
 	}
@@ -66,10 +66,11 @@ func driveFileError(w http.ResponseWriter, err error) {
 
 func (h *Handler) driveFileRequest(w http.ResponseWriter, r *http.Request, allowRoot bool) (driveFileOperations, driveFileRequest) {
 	var req driveFileRequest
-	if !h.readDriveRequestWithLimit(w, r, &req, 1<<20) || !req.valid(w, allowRoot) {
+	session := h.readDriveRequestWithLimit(w, r, &req, 1<<20)
+	if session == nil || !req.valid(w, allowRoot) {
 		return nil, req
 	}
-	files, err := h.openDriveFiles(r.Context(), req.DriveID, req.RequireMount)
+	files, err := h.openDriveFiles(r.Context(), session, req.DriveID, req.RequireMount)
 	if err != nil {
 		driveFileError(w, err)
 	}
@@ -145,14 +146,15 @@ func (h *Handler) handleDriveFileDelete(w http.ResponseWriter, r *http.Request) 
 		drivePathRequest
 		IsDir *bool `json:"is_dir"`
 	}
-	if !h.readDriveRequest(w, r, &req) || !req.valid(w, false) {
+	session := h.readDriveRequest(w, r, &req)
+	if session == nil || !req.valid(w, false) {
 		return
 	}
 	if req.IsDir == nil {
 		writeCodedAPIError(w, http.StatusBadRequest, "invalid_request", "is_dir is required")
 		return
 	}
-	files, err := h.openDriveFiles(r.Context(), req.DriveID, false)
+	files, err := h.openDriveFiles(r.Context(), session, req.DriveID, false)
 	if err == nil {
 		err = files.Delete(r.Context(), req.Path, *req.IsDir)
 	}
@@ -164,7 +166,8 @@ func (h *Handler) handleDriveFileDelete(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *Handler) handleDriveFileUpload(w http.ResponseWriter, r *http.Request) {
-	if !h.authorizeDrive(w, r) {
+	session := h.authorizeDrive(w, r)
+	if session == nil {
 		return
 	}
 	query := r.URL.Query()
@@ -172,7 +175,7 @@ func (h *Handler) handleDriveFileUpload(w http.ResponseWriter, r *http.Request) 
 	if !req.valid(w, false) {
 		return
 	}
-	files, err := h.openDriveFiles(r.Context(), req.DriveID, false)
+	files, err := h.openDriveFiles(r.Context(), session, req.DriveID, false)
 	if err != nil {
 		driveFileError(w, err)
 		return
@@ -210,7 +213,7 @@ func (h *Handler) handleDriveFileOpen(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req drivePathRequest
-	if !h.readDriveRequest(w, r, &req) || !req.valid(w, false) {
+	if h.readDriveRequest(w, r, &req) == nil || !req.valid(w, false) {
 		return
 	}
 	if h.workspace == nil {

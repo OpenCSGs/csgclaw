@@ -51,12 +51,12 @@ var currentCredentials struct {
 
 var iamClient = &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
-func loadIAM(ctx context.Context, session driveSession) (account, error) {
+func loadIAM(ctx context.Context, session Session) (account, error) {
 	if session.accessKey == "" {
 		return account{}, ErrLoginRequired
 	}
 	owner := session.accountKey()
-	key := sha256.Sum256([]byte(strings.Join([]string{owner, session.S3, session.accessKey}, "\x00")))
+	key := sha256.Sum256([]byte(strings.Join([]string{owner, session.endpoints.S3, session.accessKey}, "\x00")))
 	currentCredentials.Lock()
 	defer currentCredentials.Unlock()
 	if err := ctx.Err(); err != nil {
@@ -80,7 +80,7 @@ func loadIAM(ctx context.Context, session driveSession) (account, error) {
 		}
 		return account{}, err
 	}
-	a.s3 = session.S3
+	a.s3 = session.endpoints.S3
 	a.owner = owner
 	currentCredentials.key = key
 	currentCredentials.account = a
@@ -89,8 +89,8 @@ func loadIAM(ctx context.Context, session driveSession) (account, error) {
 
 var errIAMUnavailable = errors.New("drive_iam_unavailable")
 
-func fetchIAM(ctx context.Context, session driveSession) (account, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, session.IAM+"/opencsg/v1/getinfo?"+url.Values{"user_uuid": {session.UserUUID}}.Encode(), nil)
+func fetchIAM(ctx context.Context, session Session) (account, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, session.endpoints.IAM+"/opencsg/v1/getinfo?"+url.Values{"user_uuid": {session.account.UserUUID}}.Encode(), nil)
 	if err != nil {
 		return account{}, err
 	}
@@ -114,7 +114,7 @@ func fetchIAM(ctx context.Context, session driveSession) (account, error) {
 		return account{}, fmt.Errorf("Drive IAM returned HTTP %d", res.StatusCode)
 	}
 	var a account
-	if err = json.NewDecoder(io.LimitReader(res.Body, 4<<20)).Decode(&a); err != nil || a.UserUUID != session.UserUUID || !validBucket(a.Bucket) || a.Credentials.Key == "" || a.Credentials.Secret == "" || a.Credentials.Token == "" || !a.Credentials.Expiration.After(time.Now()) {
+	if err = json.NewDecoder(io.LimitReader(res.Body, 4<<20)).Decode(&a); err != nil || a.UserUUID != session.account.UserUUID || !validBucket(a.Bucket) || a.Credentials.Key == "" || a.Credentials.Secret == "" || a.Credentials.Token == "" || !a.Credentials.Expiration.After(time.Now()) {
 		return account{}, errors.New("invalid Drive IAM account response")
 	}
 	return a, nil

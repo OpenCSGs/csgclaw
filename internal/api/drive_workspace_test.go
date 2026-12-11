@@ -120,6 +120,16 @@ func TestDriveFileAPI(t *testing.T) {
 	post("files/delete", `{"drive_id":"saved-resource","path":"Reports","is_dir":true}`, 204)
 
 	for _, tc := range []struct{ route, body string }{
+		{"files/search", `{"drive_id":"other","query":"report"}`},
+		{"usage", `{"drive_id":"other"}`},
+	} {
+		var result struct{ Error struct{ Code string } }
+		if err := json.Unmarshal([]byte(post(tc.route, tc.body, 403)), &result); err != nil || result.Error.Code != "drive_account_changed" {
+			t.Fatalf("%s: expected drive_account_changed, got %+v (%v)", tc.route, result, err)
+		}
+	}
+
+	for _, tc := range []struct{ route, body string }{
 		{"files/list", `{"resource":"saved-resource"}`}, {"files/list", `{}`},
 		{"files/search", `{"query":"report"}`}, {"usage", `{"path":""}`},
 		{"files/delete", folder}, {"missing-directories", `{"drive_id":"saved-resource"}`},

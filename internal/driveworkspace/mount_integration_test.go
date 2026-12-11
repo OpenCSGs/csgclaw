@@ -110,7 +110,7 @@ func TestWorkspaceMountReadWrite(t *testing.T) {
 		t.Fatalf("duplicate upload: %v", err)
 	}
 	waitTestFile(t, filepath.Join(point, "recreate", "upload.txt"), "from page")
-	session, err := currentSession()
+	session, err := CurrentSession()
 	if err != nil {
 		t.Fatal(err)
 	}

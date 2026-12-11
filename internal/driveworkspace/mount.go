@@ -113,11 +113,11 @@ func (m *Manager) ensureLocked(ctx context.Context, driveID string) error {
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	// Driver installation may have outlived the login that started the mount.
-	session, err := currentSession()
+	session, err := CurrentSession()
 	if err != nil {
 		return err
 	}
-	drive, err := session.personalDrive()
+	drive, err := session.PersonalDrive()
 	if err != nil {
 		return err
 	}
@@ -194,7 +194,7 @@ func (m *Manager) ChangeAccount(ctx context.Context, next auth.Account, commit f
 	// A different login needs its own mount when startup selected mounted files.
 	mountNext := false
 	if pageMounted && keep != "" {
-		current, err := currentSession()
+		current, err := CurrentSession()
 		mountNext = err != nil || current.driveID() != keep
 	}
 	for id := range m.mounts {

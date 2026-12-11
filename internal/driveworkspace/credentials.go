@@ -55,8 +55,8 @@ func (p *credentialProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
-	session, err := currentSession()
-	if err != nil || session.accountKey() != p.owner || session.S3 != p.s3 {
+	session, err := CurrentSession()
+	if err != nil || session.accountKey() != p.owner || session.endpoints.S3 != p.s3 {
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}

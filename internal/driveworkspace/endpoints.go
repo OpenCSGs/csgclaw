@@ -21,23 +21,25 @@ var endpointsBySite = map[string]endpoints{
 	},
 }
 
-type driveSession struct {
-	auth.Account
+// Session holds the Drive account and endpoints verified for one operation.
+type Session struct {
+	account   auth.Account
 	accessKey string
-	endpoints
+	endpoints endpoints
 }
 
-func currentSession() (driveSession, error) {
+// CurrentSession loads the signed-in account for a supported Drive environment.
+func CurrentSession() (Session, error) {
 	store, err := auth.DefaultStore()
 	if err != nil {
-		return driveSession{}, err
+		return Session{}, err
 	}
 	record, found, err := store.Load()
 	if err != nil {
-		return driveSession{}, err
+		return Session{}, err
 	}
 	if !found || !record.Status().Authenticated || record.Account.UserUUID == "" {
-		return driveSession{}, ErrLoginRequired
+		return Session{}, ErrLoginRequired
 	}
 	session, err := sessionForAccount(record.Account)
 	if err != nil {
@@ -47,15 +49,10 @@ func currentSession() (driveSession, error) {
 	return session, nil
 }
 
-func sessionForAccount(account auth.Account) (driveSession, error) {
+func sessionForAccount(account auth.Account) (Session, error) {
 	service, ok := endpointsBySite[strings.TrimRight(account.BaseURL, "/")]
 	if !ok {
-		return driveSession{}, ErrServiceUnavailable
+		return Session{}, ErrServiceUnavailable
 	}
-	return driveSession{Account: account, endpoints: service}, nil
-}
-
-func CheckAvailability() error {
-	_, err := currentSession()
-	return err
+	return Session{account: account, endpoints: service}, nil
 }

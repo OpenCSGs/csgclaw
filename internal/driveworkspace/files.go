@@ -36,20 +36,10 @@ type FileEntry struct {
 	MimeType string    `json:"mimeType"`
 }
 
-// An empty resource ID selects the personal bucket returned by IAM.
-func OpenFiles(ctx context.Context, resourceID string) (*Files, error) {
-	session, err := currentSession()
-	if err != nil {
-		return nil, err
-	}
-	if resourceID != "" {
-		drive, err := session.personalDrive()
-		if err != nil {
-			return nil, err
-		}
-		if drive.ID != resourceID {
-			return nil, ErrAccountChanged
-		}
+// OpenFiles opens remote file operations for the requested Drive.
+func (session Session) OpenFiles(ctx context.Context, driveID string) (*Files, error) {
+	if driveID != session.driveID() {
+		return nil, ErrAccountChanged
 	}
 	account, err := loadIAM(ctx, session)
 	if err != nil {

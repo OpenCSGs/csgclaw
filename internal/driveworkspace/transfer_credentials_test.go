@@ -121,7 +121,11 @@ func TestFileUploadAcrossSessionExpiration(t *testing.T) {
 	proxy := state.proxy(t, backend)
 	defer proxy.Close()
 	testDriveService(t, proxy.URL, http.HandlerFunc(state.getInfo))
-	f, err := OpenFiles(t.Context(), "")
+	session, err := CurrentSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := session.OpenFiles(t.Context(), session.driveID())
 	if err != nil {
 		t.Fatal(err)
 	}

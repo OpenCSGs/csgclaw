@@ -41,7 +41,7 @@ func login(t *testing.T, user string) {
 
 func TestChangeAccountPreservesLoginWhenWritesCannotDrain(t *testing.T) {
 	login(t, "alice")
-	session, err := currentSession()
+	session, err := CurrentSession()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,14 +59,14 @@ func TestChangeAccountPreservesLoginWhenWritesCannotDrain(t *testing.T) {
 	defer server.Close()
 	id := session.driveID()
 	m := Manager{mounts: map[string]*mount{id: {address: server.URL, done: make(chan struct{})}}}
-	for _, next := range []auth.Account{{}, {BaseURL: session.BaseURL, UserID: "bob", UserUUID: "uuid-bob"}} {
+	for _, next := range []auth.Account{{}, {BaseURL: session.account.BaseURL, UserID: "bob", UserUUID: "uuid-bob"}} {
 		err := m.ChangeAccount(t.Context(), next, func() error { t.Fatal("committed login before writes drained"); return nil })
 		if !errors.Is(err, ErrUnmount) || m.mounts[id] == nil {
 			t.Fatalf("change account: %v", err)
 		}
 	}
 	committed := false
-	if err := m.ChangeAccount(t.Context(), session.Account, func() error { committed = true; return nil }); err != nil || !committed || m.mounts[id] == nil {
+	if err := m.ChangeAccount(t.Context(), session.account, func() error { committed = true; return nil }); err != nil || !committed || m.mounts[id] == nil {
 		t.Fatalf("refresh account: %v", err)
 	}
 }
@@ -165,7 +165,7 @@ func TestRefreshPersonalCredentials(t *testing.T) {
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"user_uuid": testUserUUID, "bucket": testBucket, "credentials": map[string]string{"access_key_id": "long-term"}, "sts_credentials": temporaryCredentials{Key: fmt.Sprintf("temp-%d", call), Secret: "secret", Token: "token", Expiration: exp}})
 	}))
-	session, err := currentSession()
+	session, err := CurrentSession()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -277,7 +277,7 @@ func TestRequiresTemporaryDriveCredentials(t *testing.T) {
 		`{"user_uuid":"` + testUserUUID + `","bucket":"` + testBucket + `","sts_credentials":{"access_key_id":"temp","secret_access_key":"temp","session_token":"token","expiration":"2000-01-01T00:00:00Z"}}`,
 	} {
 		testDriveService(t, "http://s3", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, body) }))
-		session, err := currentSession()
+		session, err := CurrentSession()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -297,7 +297,7 @@ func TestIAMRenewalFailure(t *testing.T) {
 		}
 		_ = json.NewEncoder(w).Encode(account{UserUUID: testUserUUID, Bucket: testBucket, Credentials: temporaryCredentials{Key: "temp", Secret: "secret", Token: "token", Expiration: time.Now().Add(2 * time.Minute)}})
 	}))
-	session, err := currentSession()
+	session, err := CurrentSession()
 	if err != nil {
 		t.Fatal(err)
 	}

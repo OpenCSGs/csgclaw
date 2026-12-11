@@ -27,14 +27,14 @@ func TestCloudFilesAgainstS3(t *testing.T) {
 		fmt.Fprintf(w, `{"user_uuid":"%s","bucket":"%s","quota_bytes":256,"sts_credentials":{"access_key_id":"test-key","secret_access_key":"test-secret","session_token":"test-token","expiration":"2099-01-01T00:00:00Z"}}`, testUserUUID, testBucket)
 	}))
 	ctx := t.Context()
-	personal, err := PersonalTaskDrive()
+	session, err := CurrentSession()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := OpenFiles(ctx, personal.ID+"other"); !errors.Is(err, ErrAccountChanged) {
+	if _, err := session.OpenFiles(ctx, session.driveID()+"other"); !errors.Is(err, ErrAccountChanged) {
 		t.Fatal(err)
 	}
-	f, err := OpenFiles(ctx, personal.ID)
+	f, err := session.OpenFiles(ctx, session.driveID())
 	if err != nil {
 		t.Fatal(err)
 	}

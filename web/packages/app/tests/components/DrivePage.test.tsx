@@ -191,6 +191,20 @@ test("shows availability for an unsupported login environment without accessing 
   expect(listDriveFiles).not.toHaveBeenCalled();
 });
 
+test("uploads a selected file to the current directory", async () => {
+  const user = userEvent.setup();
+  vi.mocked(listDriveFiles).mockResolvedValue([projectFolder]);
+  const upload = vi.mocked(uploadDriveFile).mockReset().mockResolvedValue(undefined);
+  const { container } = renderDrive();
+  const sidebar = within(await screen.findByRole("complementary", { name: "All projects" }));
+  await user.click(await sidebar.findByRole("button", { name: "Project" }));
+  const input = container.querySelector<HTMLInputElement>('input[type="file"]:not([webkitdirectory])')!;
+  const file = new File(["example"], "notes.txt");
+  await user.upload(input, file);
+  expect(upload).toHaveBeenCalledWith(drive.drive_id, "Project/notes.txt", file, expect.any(AbortSignal));
+  expect(input).toHaveValue("");
+});
+
 test("resumes a folder upload at the failed file in its original directory", async () => {
   const user = userEvent.setup();
   vi.mocked(listDriveFiles).mockResolvedValue([

@@ -36,34 +36,36 @@ func (req drivePathRequest) valid(w http.ResponseWriter, allowRoot bool) bool {
 	return true
 }
 
-func (h *Handler) authorizeDrive(w http.ResponseWriter, r *http.Request) bool {
+func (h *Handler) authorizeDrive(w http.ResponseWriter, r *http.Request) *driveworkspace.Session {
 	if !h.localManagementRequestAllowed(r) {
 		writeCodedAPIError(w, http.StatusUnauthorized, "unauthorized", "Drive requires local or management access")
-		return false
+		return nil
 	}
-	if err := driveworkspace.CheckAvailability(); err != nil {
+	session, err := driveworkspace.CurrentSession()
+	if err != nil {
 		writeAgentOperationError(w, err, http.StatusUnauthorized)
-		return false
+		return nil
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	return true
+	return &session
 }
 
-func (h *Handler) readDriveRequest(w http.ResponseWriter, r *http.Request, dest any) bool {
+func (h *Handler) readDriveRequest(w http.ResponseWriter, r *http.Request, dest any) *driveworkspace.Session {
 	return h.readDriveRequestWithLimit(w, r, dest, 8192)
 }
 
-func (h *Handler) readDriveRequestWithLimit(w http.ResponseWriter, r *http.Request, dest any, limit int64) bool {
-	if !h.authorizeDrive(w, r) {
-		return false
+func (h *Handler) readDriveRequestWithLimit(w http.ResponseWriter, r *http.Request, dest any, limit int64) *driveworkspace.Session {
+	session := h.authorizeDrive(w, r)
+	if session == nil {
+		return nil
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&dest); err != nil || dest == nil || dec.Decode(new(any)) != io.EOF {
 		writeCodedAPIError(w, http.StatusBadRequest, "invalid_request", "Invalid Drive request")
-		return false
+		return nil
 	}
-	return true
+	return session
 }
 
 func (h *Handler) handleDriveMissingDirectories(w http.ResponseWriter, r *http.Request) {
@@ -71,7 +73,7 @@ func (h *Handler) handleDriveMissingDirectories(w http.ResponseWriter, r *http.R
 		DriveID string   `json:"drive_id"`
 		Paths   []string `json:"paths"`
 	}
-	if !h.readDriveRequestWithLimit(w, r, &req, 1<<20) || !requireDriveID(w, req.DriveID) {
+	if h.readDriveRequestWithLimit(w, r, &req, 1<<20) == nil || !requireDriveID(w, req.DriveID) {
 		return
 	}
 	if req.Paths == nil || len(req.Paths) > 20 {
@@ -109,7 +111,8 @@ func (h *Handler) handleDriveSearch(w http.ResponseWriter, r *http.Request) {
 		Query   string `json:"query"`
 		Cursor  int    `json:"cursor"`
 	}
-	if !h.readDriveRequest(w, r, &req) || !requireDriveID(w, req.DriveID) {
+	session := h.readDriveRequest(w, r, &req)
+	if session == nil || !requireDriveID(w, req.DriveID) {
 		return
 	}
 	req.Query = strings.TrimSpace(req.Query)
@@ -117,7 +120,7 @@ func (h *Handler) handleDriveSearch(w http.ResponseWriter, r *http.Request) {
 		writeCodedAPIError(w, http.StatusBadRequest, "invalid_request", "query must contain a search term and cursor must be nonnegative")
 		return
 	}
-	files, err := driveworkspace.OpenFiles(r.Context(), req.DriveID)
+	files, err := session.OpenFiles(r.Context(), req.DriveID)
 	if err != nil {
 		driveFileError(w, err)
 		return
@@ -135,10 +138,11 @@ func (h *Handler) handleDriveUsage(w http.ResponseWriter, r *http.Request) {
 		drivePathRequest
 		Refresh bool `json:"refresh,omitempty"`
 	}
-	if !h.readDriveRequest(w, r, &req) || !req.valid(w, true) {
+	session := h.readDriveRequest(w, r, &req)
+	if session == nil || !req.valid(w, true) {
 		return
 	}
-	files, err := driveworkspace.OpenFiles(r.Context(), req.DriveID)
+	files, err := session.OpenFiles(r.Context(), req.DriveID)
 	if err != nil {
 		driveFileError(w, err)
 		return
@@ -152,10 +156,11 @@ func (h *Handler) handleDriveUsage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) handlePersonalDrive(w http.ResponseWriter, r *http.Request) {
-	if !h.readDriveRequest(w, r, &struct{}{}) {
+	session := h.readDriveRequest(w, r, &struct{}{})
+	if session == nil {
 		return
 	}
-	drive, err := driveworkspace.PersonalTaskDrive()
+	drive, err := session.PersonalDrive()
 	if err != nil {
 		writeAgentOperationError(w, err, http.StatusBadRequest)
 		return
