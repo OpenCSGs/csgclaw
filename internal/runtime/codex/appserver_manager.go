@@ -1150,7 +1150,7 @@ func appServerOverrides(spec SessionSpec) []string {
 		"--config", `project_doc_max_bytes=0`,
 		"--config", `shell_environment_policy.inherit="none"`,
 	}
-	if workspaceDir := strings.TrimSpace(spec.WorkspaceDir); workspaceDir != "" {
+	if workspaceDir := spec.WorkspaceDir; workspaceDir != "" {
 		overrides = append(overrides,
 			"--config", fmt.Sprintf(`projects={%s={trust_level="untrusted"}}`, tomlQuotedKey(workspaceDir)),
 		)

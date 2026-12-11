@@ -93,7 +93,7 @@ func (s *ModelConfiguration) ValidateTaskConfiguration(agentID string, cfg taskc
 	default:
 		return cfg, fmt.Errorf("invalid reasoning effort")
 	}
-	cfg.WorkspaceDir = strings.TrimSpace(cfg.WorkspaceDir)
+	cfg.WorkspaceDir = taskconfig.NormalizeWorkspaceDir(cfg.WorkspaceDir)
 	if cfg.WorkspaceDir != "" {
 		if !filepath.IsAbs(cfg.WorkspaceDir) {
 			return cfg, fmt.Errorf("working directory must be absolute")

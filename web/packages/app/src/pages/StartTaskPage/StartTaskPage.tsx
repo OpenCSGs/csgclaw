@@ -734,7 +734,7 @@ function StartTaskForm({
       if (modelMissing) throw new Error(t("taskEntryModelMissing"));
       const matchedSkill =
         !empty && slashAgentID && slashShorthandCandidate(draftInput.content)?.name === "use-skill"
-          ? await matchAgentSkillShorthand(draftInput.content, slashAgentID, Boolean(resourceAgentID))
+          ? await matchAgentSkillShorthand(draftInput.content, slashAgentID, Boolean(resourceAgentID)).catch(() => "")
           : "";
       const input = matchedSkill ? messageInput(prompt, matchedSkill) : draftInput;
       if (

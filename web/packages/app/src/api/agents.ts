@@ -381,7 +381,7 @@ export async function pickHostDirectoryRequest(): Promise<HostDirectoryPickResul
       "api/v1/local/directory-picker?local_client=1",
       {},
     );
-    const path = String(response?.path ?? "").trim();
+    const path = String(response?.path ?? "");
     return path ? { status: "selected", path } : { status: "canceled" };
   } catch (error) {
     const status = Number((error as { status?: unknown })?.status ?? 0);

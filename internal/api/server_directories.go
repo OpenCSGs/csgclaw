@@ -24,7 +24,7 @@ func (h *Handler) handleServerDirectories(w http.ResponseWriter, r *http.Request
 		writeCodedAPIError(w, http.StatusUnauthorized, "server_directory_unauthorized", "Browsing server directories requires service authentication")
 		return
 	}
-	path := strings.TrimSpace(r.URL.Query().Get("path"))
+	path := r.URL.Query().Get("path")
 	if path == "" {
 		var err error
 		path, err = os.UserHomeDir()

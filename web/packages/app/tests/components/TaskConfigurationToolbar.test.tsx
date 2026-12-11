@@ -188,11 +188,11 @@ describe("task configuration", () => {
     fireEvent.click(screen.getByRole("option", { name: /backend/ }));
     await waitFor(() => expect(onChange).toHaveBeenCalledWith({ workspace_dir: "/work/backend" }));
   });
-  it("browses server directories in the web app and saves a server path", async () => {
+  it("browses server directories and saves the exact server path", async () => {
     vi.mocked(listServerDirectories).mockImplementation(async (path) =>
-      path === "/srv/project"
+      path === "/srv/project "
         ? { path, parent: "/srv", directories: [] }
-        : { path: "/srv", parent: "/", directories: [{ name: "project", path: "/srv/project" }] },
+        : { path: "/srv", parent: "/", directories: [{ name: "project", path: "/srv/project " }] },
     );
     const { onChange } = setup();
     fireEvent.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
@@ -201,7 +201,7 @@ describe("task configuration", () => {
     fireEvent.click(await screen.findByRole("button", { name: "project" }));
     expect(await screen.findByText("serverDirectoryEmpty")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "taskConfigurationApply" }));
-    await waitFor(() => expect(onChange).toHaveBeenCalledWith({ workspace_dir: "/srv/project" }));
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith({ workspace_dir: "/srv/project " }));
     expect(pickLocalDirectoryPath).not.toHaveBeenCalled();
   });
   it("adds a native directory only after its configuration is saved", async () => {

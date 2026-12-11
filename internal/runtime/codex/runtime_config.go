@@ -349,7 +349,6 @@ func buildMCPServersBlockForExecutionMode(mcpServers map[string]any, workspaceDi
 }
 
 func resolveCodexMCPWorkspaceArgs(args []string, workspaceDir string) []string {
-	workspaceDir = strings.TrimSpace(workspaceDir)
 	if workspaceDir == "" {
 		return args
 	}

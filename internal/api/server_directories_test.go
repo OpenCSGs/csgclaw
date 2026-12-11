@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -41,6 +42,30 @@ func TestServerDirectoriesReturnsOnlyFolders(t *testing.T) {
 	if listing.Path != root || listing.Parent != filepath.Dir(root) ||
 		len(listing.Directories) != 1 || listing.Directories[0] != (serverDirectory{Name: "项目 A", Path: directory}) {
 		t.Fatalf("listing = %+v", listing)
+	}
+}
+
+func TestServerDirectoriesPreservesTrailingSpace(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows normalizes trailing spaces in directory names")
+	}
+	root := t.TempDir()
+	exact := filepath.Join(root, "project ")
+	for _, path := range []string{filepath.Join(root, "project"), exact} {
+		if err := os.Mkdir(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := &Handler{serverNoAuth: true}
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/local/directories?path="+url.QueryEscape(exact), nil)
+	w := httptest.NewRecorder()
+	h.Routes().ServeHTTP(w, req)
+	var listing struct{ Path string }
+	if err := json.Unmarshal(w.Body.Bytes(), &listing); err != nil {
+		t.Fatal(err)
+	}
+	if w.Code != http.StatusOK || listing.Path != exact {
+		t.Fatalf("status = %d, path = %q, want %q", w.Code, listing.Path, exact)
 	}
 }
 

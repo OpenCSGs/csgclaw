@@ -868,8 +868,9 @@ it("StartTask 支持单个 skill 的空正文输入", async () => {
   );
 });
 
-it("sends an unmatched slash path as task text", async () => {
-  vi.mocked(matchAgentSkillShorthand).mockResolvedValueOnce("");
+it.each([false, true])("sends a slash path as task text when lookup failure is %s", async (lookupFails) => {
+  if (lookupFails) vi.mocked(matchAgentSkillShorthand).mockRejectedValueOnce(new Error("Skills unavailable"));
+  else vi.mocked(matchAgentSkillShorthand).mockResolvedValueOnce("");
   vi.mocked(sendMessageRequest)
     .mockReset()
     .mockResolvedValue({} as never);

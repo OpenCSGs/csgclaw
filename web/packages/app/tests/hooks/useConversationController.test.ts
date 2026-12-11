@@ -9,7 +9,8 @@ import {
   slashPickerQueryForDraft,
   useConversationController,
 } from "@/hooks/workspace/useConversationController";
-import type { IMData, LocaleCode, TranslateFn } from "@/models/conversations";
+import type { AgentLike } from "@/models/agents";
+import { RoomTypes, type IMData, type LocaleCode, type TranslateFn } from "@/models/conversations";
 import { WorkspacePaneTypes } from "@/models/routing";
 import { openCSGAuthGuardStub } from "../helpers/openCSGAuthGuard";
 
@@ -51,12 +52,12 @@ const testData: IMData = {
   ],
 };
 
-function useConversationControllerTestHarness() {
-  const [data, setData] = useState<IMData | null>(testData);
+function useConversationControllerTestHarness(initialData = testData, agents: AgentLike[] = []) {
+  const [data, setData] = useState<IMData | null>(initialData);
   return useConversationController({
     activeConversationId: "room-1",
     activePane: { type: WorkspacePaneTypes.conversation, id: "room-1" },
-    agents: [],
+    agents,
     authBusyProvider: "",
     authStatuses: {},
     data,
@@ -301,5 +302,69 @@ describe("useConversationController send errors", () => {
     });
 
     await waitFor(() => expect(result.current.conversationViewProps.composerError).toBe(fullError));
+  });
+});
+
+describe("useConversationController skill shorthand routing", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it.each([
+    { content: "/review check this", skillAvailable: true, outgoing: slashSkillCommandText("review") + " check this" },
+    { content: "/opt/project check this", skillAvailable: false, outgoing: "/opt/project check this" },
+  ])("sends $content to the on-demand manager", async ({ content, skillAvailable, outgoing }) => {
+    const data: IMData = {
+      ...testData,
+      rooms: [
+        {
+          ...testData.rooms[0],
+          is_direct: false,
+          type: RoomTypes.onDemand,
+          manager_id: "u-manager",
+          members: ["u-admin", "u-manager", "u-worker"],
+        },
+      ],
+    };
+    const agents: AgentLike[] = [
+      { id: "u-manager", name: "Manager", role: "manager", status: "running" },
+      { id: "u-worker", name: "Worker", role: "worker", status: "running" },
+    ];
+    const fetchMock = vi.fn<typeof fetch>(async (url, init) => {
+      if (String(url).includes("skill-summaries") && new URL(String(url), location.href).searchParams.get("search")) {
+        return skillAvailable
+          ? Response.json({ items: [{ id: "review", name: "review", enabled: true }] })
+          : new Response("Unavailable", { status: 503 });
+      }
+      if (init?.method === "POST" && String(url).endsWith("/messages")) {
+        return Response.json({ id: "message-1", room_id: "room-1", content: outgoing });
+      }
+      return Response.json({ items: [], messages: [] });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const { result } = renderHook(() => useConversationControllerTestHarness(data, agents), {
+      wrapper: createQueryWrapper().wrapper,
+    });
+    const editor = document.createElement("div");
+    editor.textContent = content;
+    await act(async () => {
+      (result.current.conversationViewProps.editorRef as { current: HTMLDivElement | null }).current = editor;
+      result.current.conversationViewProps.onSyncComposer();
+    });
+    await act(async () => {
+      await result.current.conversationViewProps.onSendMessage();
+    });
+
+    expect(
+      fetchMock.mock.calls.some(
+        ([url]) =>
+          String(url).includes("/agents/u-manager/skill-summaries") &&
+          new URL(String(url), location.href).searchParams.get("search") === content.split(" ")[0].slice(1),
+      ),
+    ).toBe(true);
+    const send = fetchMock.mock.calls.find(
+      ([url, init]) => init?.method === "POST" && String(url).endsWith("/messages"),
+    );
+    expect(JSON.parse(String(send?.[1]?.body))).toMatchObject({ content: outgoing });
   });
 });

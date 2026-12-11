@@ -1,6 +1,7 @@
 package dsh
 
 import (
+	"csgclaw/internal/taskconfig"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -71,7 +72,7 @@ func DecodeRuntimeOptions(raw map[string]any) (RuntimeOptions, error) {
 		if !ok {
 			return RuntimeOptions{}, fmt.Errorf("%s must be a string", localWorkspaceDirOptionKey)
 		}
-		path = strings.TrimSpace(path)
+		path = taskconfig.NormalizeWorkspaceDir(path)
 		if path != "" && !filepath.IsAbs(path) {
 			return RuntimeOptions{}, fmt.Errorf("%s must be an absolute path", localWorkspaceDirOptionKey)
 		}

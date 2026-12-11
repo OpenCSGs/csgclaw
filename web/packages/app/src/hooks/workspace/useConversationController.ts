@@ -1271,16 +1271,21 @@ export function useConversationController({
     });
   }, [activeConversationId, showInvite]);
 
-  async function resolveMessageSkill(content: string, sendKey: string, agentID: string): Promise<string | null> {
+  async function resolveMessageSkill(
+    content: string,
+    sendKey: string,
+    segments: readonly ComposerSegment[],
+  ): Promise<string | null> {
+    const recipients = recipientAgentsForSegments(segments);
+    if (recipients.length !== 1) return "";
+    const agentID = recipients[0].id;
+    if (!agentID) return "";
     if (sendLocksRef.current[sendKey]) return null;
     sendLocksRef.current[sendKey] = true;
     try {
       return await matchAgentSkillShorthand(content, agentID, Boolean(resourceAgentID));
-    } catch (error) {
-      const message = localizeAPIError(error, t, t("agentSkillsLoadFailed"));
-      if (sendKey === activeConversationId) setComposerError(message, sendKey);
-      else setThreadError(message);
-      return null;
+    } catch {
+      return "";
     } finally {
       delete sendLocksRef.current[sendKey];
     }
@@ -1325,10 +1330,9 @@ export function useConversationController({
     if (selectedAttachments.length !== attachmentDrafts.length) return;
     const attachments = selectedAttachments.map((draft) => draft.file);
     const serializedDraft = serializeComposerSegments(draftSegments);
-    const lookupAgent = cloudTask ? "" : activeConversationAgentId;
     const matchedSkill =
-      lookupAgent && slashShorthandCandidate(serializedDraft)?.name === "use-skill"
-        ? await resolveMessageSkill(serializedDraft, roomID, lookupAgent)
+      !cloudTask && slashShorthandCandidate(serializedDraft)?.name === "use-skill"
+        ? await resolveMessageSkill(serializedDraft, roomID, draftSegments)
         : "";
     if (matchedSkill === null) return;
     const { content, resource_refs } =
@@ -1596,10 +1600,9 @@ export function useConversationController({
     }
     const serializedDraft = serializeComposerSegments(activeThreadDraftSegments);
     const threadSendKey = `thread:${activeThreadDraftKey}`;
-    const lookupAgent = cloudTask ? "" : activeConversationAgentId;
     const matchedSkill =
-      lookupAgent && slashShorthandCandidate(serializedDraft)?.name === "use-skill"
-        ? await resolveMessageSkill(serializedDraft, threadSendKey, lookupAgent)
+      !cloudTask && slashShorthandCandidate(serializedDraft)?.name === "use-skill"
+        ? await resolveMessageSkill(serializedDraft, threadSendKey, activeThreadDraftSegments)
         : "";
     if (matchedSkill === null) return;
     const input =

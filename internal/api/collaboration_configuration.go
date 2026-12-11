@@ -17,7 +17,7 @@ func validateCollaborationConfiguration(room apitypes.Room, configuration *taskc
 	if cfg.ModelID != "" || cfg.ModelProviderID != "" || cfg.ReasoningEffort != "" || cfg.ExecutionMode != "" {
 		return nil, fmt.Errorf("collaboration rooms share a working directory; each agent keeps its own model and permissions")
 	}
-	cfg.WorkspaceDir = strings.TrimSpace(cfg.WorkspaceDir)
+	cfg.WorkspaceDir = taskconfig.NormalizeWorkspaceDir(cfg.WorkspaceDir)
 	if cfg.WorkspaceDir != "" {
 		if !filepath.IsAbs(cfg.WorkspaceDir) {
 			return nil, fmt.Errorf("working directory must be absolute")

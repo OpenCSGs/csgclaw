@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -203,5 +204,13 @@ func TestWebNativeDirectoryPickerRequiresLoopback(t *testing.T) {
 	}
 	if calls != 1 {
 		t.Fatalf("native picker called %d times, want 1", calls)
+	}
+}
+
+func TestNormalizePickedDirectoryPreservesTrailingSpace(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "project ")
+	got, err := normalizePickedDirectoryPath(path + "\n")
+	if err != nil || got != path {
+		t.Fatalf("picked path = %q, err = %v, want %q", got, err, path)
 	}
 }
