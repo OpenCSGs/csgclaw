@@ -213,6 +213,15 @@ func TestPersonalRelayRetriesAfterFinalManifestSaveFails(t *testing.T) {
 }
 
 func TestPersonalRelayRecoversPendingPublicationAfterStorageOutage(t *testing.T) {
+	testPersonalRelayPendingWorker(t, false)
+}
+
+func TestPersonalRelayUnpublishStopsPendingWorkerEvenIfRemoteCleanupFails(t *testing.T) {
+	testPersonalRelayPendingWorker(t, true)
+}
+
+func testPersonalRelayPendingWorker(t *testing.T, disconnect bool) {
+	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX directory permissions are required")
 	}
@@ -231,6 +240,9 @@ func TestPersonalRelayRecoversPendingPublicationAfterStorageOutage(t *testing.T)
 					w.WriteHeader(500)
 					return
 				}
+			} else if disconnect {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
 			}
 			writeTestJSON(w, 200, map[string]any{"data": CommunityInstance{
 				ID: 42, Type: "csgclaw", Kind: "runtime", Source: "external", ContentID: testRelayID,
@@ -255,6 +267,10 @@ func TestPersonalRelayRecoversPendingPublicationAfterStorageOutage(t *testing.T)
 			}
 		case r.URL.Path == "/api/v1/agents/local":
 			writeTestJSON(w, 200, map[string]any{})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/agent/instances/42":
+			writeTestJSON(w, 200, map[string]any{"data": CommunityInstance{ID: 42, Type: "csgclaw", Source: "external"}})
+		case r.Method == http.MethodDelete && r.URL.Path == "/api/v1/agent/instances/42":
+			w.WriteHeader(http.StatusServiceUnavailable)
 		default:
 			http.NotFound(w, r)
 		}
@@ -272,21 +288,45 @@ func TestPersonalRelayRecoversPendingPublicationAfterStorageOutage(t *testing.T)
 	if _, err := m.PublishPersonal(t.Context(), req, ""); err == nil {
 		t.Fatal("expected final manifest save to fail")
 	}
-	// Let the executor fail against the unavailable storage before restoring it.
-	time.Sleep(2500 * time.Millisecond)
+	m.mu.Lock()
+	originalWorker := m.running[testRelayID]
+	m.mu.Unlock()
+	if originalWorker == nil {
+		t.Fatal("pending publication has no worker")
+	}
+	// Allow the executor to fail and reach a registration retry before fixing storage.
+	select {
+	case <-originalWorker.done:
+		t.Fatal("pending worker exited while storage was unavailable")
+	case <-time.After(1500 * time.Millisecond):
+	}
 	m.mu.Lock()
 	pending := m.manifest.Pending[testRelayID]
-	running := m.running[testRelayID] != nil
+	ownsRecovery := m.running[testRelayID] == originalWorker && !originalWorker.connected
 	m.mu.Unlock()
-	if !pending {
-		t.Fatal("publication is not pending")
-	}
-	if running {
-		t.Fatal("executor unexpectedly survived an unwritable root")
+	if !pending || !ownsRecovery {
+		t.Fatal("the original worker must still own the pending publication")
 	}
 
 	if err := os.Chmod(root, 0o700); err != nil {
 		t.Fatal(err)
+	}
+	if disconnect {
+		if err := m.Unpublish(t.Context(), req.SourceAgentID); err == nil {
+			t.Fatal("expected remote cleanup failure")
+		}
+		select {
+		case <-originalWorker.done:
+		default:
+			t.Fatal("unpublish returned without joining the pending worker")
+		}
+		m.mu.Lock()
+		worker, removing := m.running[testRelayID], m.manifest.Removing[req.SourceAgentID]
+		m.mu.Unlock()
+		if worker != nil || !removing {
+			t.Fatal("expected pending remote cleanup with no live worker")
+		}
+		return
 	}
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
@@ -302,17 +342,18 @@ func TestPersonalRelayRecoversPendingPublicationAfterStorageOutage(t *testing.T)
 		t.Fatal("pending publication did not recover after storage became writable")
 	}
 	deadline = time.Now().Add(5 * time.Second)
+	connected := false
 	for time.Now().Before(deadline) {
 		m.mu.Lock()
-		running = m.running[testRelayID] != nil
+		connected = m.running[testRelayID] == originalWorker && originalWorker.connected
 		m.mu.Unlock()
-		if running {
+		if connected {
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if !running {
-		t.Fatal("recovered publication did not restart its executor")
+	if !connected {
+		t.Fatal("original worker did not reconnect its executor")
 	}
 	data, err := os.ReadFile(filepath.Join(root, "publications.json"))
 	if err != nil {
