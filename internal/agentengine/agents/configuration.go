@@ -368,6 +368,10 @@ func (s *Controller) applyUpdate(ctx context.Context, id string, req UpdateReque
 			agentProfileUpdated = true
 		}
 	}
+	if req.workspaceSource != "" {
+		current.workspaceSource = req.workspaceSource
+		current.templateWorkspaceDir = req.templateWorkspaceDir
+	}
 	if agentProfileUpdated || runtimeOptionsUpdated || mcpServersUpdated {
 		profile := current.AgentProfile
 		if agentProfileUpdated {
@@ -398,6 +402,14 @@ func (s *Controller) applyUpdate(ctx context.Context, id string, req UpdateReque
 			mergedFlat = utils.CloneAnyMap(patch)
 			if !req.updateToolStates {
 				mergedFlat = preserveToolStates(current.RuntimeOptions, mergedFlat)
+			}
+			if req.workspaceSource == "" {
+				var err error
+				mergedFlat, current.workspaceSource, err = current.updatedWorkspaceOptions(mergedFlat)
+				if err != nil {
+					s.mu.Unlock()
+					return Agent{}, err
+				}
 			}
 			current.RuntimeOptions = utils.CloneAnyMap(mergedFlat)
 		} else {
@@ -467,7 +479,16 @@ func (s *Controller) applyUpdate(ctx context.Context, id string, req UpdateReque
 			}
 		}
 	}
-	if runtimeProvisionUpdated {
+	enterPrivateProvisioning := runtimeKind == RuntimeKindCodex && previous.workspaceSource == "" && current.workspaceSource != ""
+	if enterPrivateProvisioning && len(previous.runtimeCredentials) > 0 {
+		migration, err := newCredentialMigration(previous)
+		if err != nil {
+			s.mu.Unlock()
+			return Agent{}, err
+		}
+		current.credentialMigration = migration
+	}
+	if runtimeProvisionUpdated || enterPrivateProvisioning && (current.credentialMigration != nil || strings.TrimSpace(current.runtimeInitShell) != "") {
 		previousCredentials, _ := previous.RuntimeProvision()
 		runtimeImpl, err := s.runtimeForKind(runtimeKind)
 		if err != nil {
@@ -492,10 +513,16 @@ func (s *Controller) applyUpdate(ctx context.Context, id string, req UpdateReque
 	s.putAgentLocked(key, current)
 	s.syncRuntimeRecordLocked(current)
 	if err := s.saveLocked(); err != nil {
+		s.putAgentLocked(key, previous)
+		s.syncRuntimeRecordLocked(previous)
 		s.mu.Unlock()
 		return Agent{}, err
 	}
 	s.mu.Unlock()
+	if err := s.finishCredentialMigration(ctx, current); err != nil {
+		return Agent{}, err
+	}
+	current.credentialMigration = nil
 	if instructionsUpdated || agentProfileUpdated || runtimeOptionsUpdated && !toolOptionsOnly {
 		if err := s.reconcileRuntimeConfig(ctx, previous, current); err != nil {
 			return Agent{}, err
@@ -1059,6 +1086,9 @@ func (s *Controller) recreate(ctx context.Context, id string, imageFor func(cont
 		Image:     image,
 		Profile:   runtimeProfile,
 	}
+	if err := s.finishCredentialMigration(ctx, got); err != nil {
+		return Agent{}, err
+	}
 	runtimeCredentials, runtimeInitShell := got.RuntimeProvision()
 	provision := func() error {
 		return s.provisionRuntime(ctx, runtimeImpl, runtimeKind, agentruntime.ProvisionRequest{
@@ -1074,6 +1104,7 @@ func (s *Controller) recreate(ctx context.Context, id string, imageFor func(cont
 			Credentials:          runtimeCredentials,
 			PreviousCredentials:  sortedStringKeys(runtimeCredentials),
 			InitShell:            runtimeInitShell,
+			PrivateCredentials:   got.workspaceSource != "",
 		})
 	}
 	deleteHandle := runtimeHandleForAgent(got)

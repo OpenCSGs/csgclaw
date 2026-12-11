@@ -357,7 +357,10 @@ func normalizePublishSpec(spec PublishSpec) (PublishSpec, error) {
 	spec.Version = strings.TrimSpace(spec.Version)
 	spec.Image = strings.TrimSpace(spec.Image)
 	spec.Description = strings.TrimSpace(spec.Description)
-	runtimeOptions, err := normalizeTemplateRuntimeOptions(spec.RuntimeKind, spec.RuntimeOptions)
+	// Published manifests omit machine- and deployment-specific workspace paths.
+	modes := cloneTemplateRuntimeOptions(spec.RuntimeOptions)
+	delete(modes, LocalWorkspaceDirOption)
+	runtimeOptions, err := normalizeTemplateModes(spec.RuntimeKind, modes)
 	if err != nil {
 		return PublishSpec{}, err
 	}

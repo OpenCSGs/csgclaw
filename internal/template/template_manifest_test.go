@@ -120,7 +120,7 @@ func TestNormalizeTemplateRuntimeOptions(t *testing.T) {
 		options     map[string]any
 	}{
 		"non codex":      {runtimeKind: runtime.NameDSH, options: map[string]any{"execution_mode": "read_only"}},
-		"unknown option": {runtimeKind: runtime.KindCodex, options: map[string]any{"local_workspace_dir": "/tmp/project"}},
+		"unknown option": {runtimeKind: runtime.KindCodex, options: map[string]any{"other_option": true}},
 		"invalid mode":   {runtimeKind: runtime.KindCodex, options: map[string]any{"execution_mode": "unsafe"}},
 		"invalid memory": {runtimeKind: runtime.KindCodex, options: map[string]any{"memory_mode": "sometimes"}},
 		"memory type":    {runtimeKind: runtime.KindCodex, options: map[string]any{"memory_mode": true}},
@@ -132,5 +132,37 @@ func TestNormalizeTemplateRuntimeOptions(t *testing.T) {
 				t.Fatal("normalizeTemplateRuntimeOptions() error = nil, want rejection")
 			}
 		})
+	}
+}
+
+func TestTemplateWorkspaceDefault(t *testing.T) {
+	dir := t.TempDir()
+	for _, kind := range []string{runtime.KindCodex, runtime.KindDSH} {
+		for _, test := range []struct {
+			name    string
+			options map[string]any
+			want    string
+			wantErr bool
+		}{
+			{name: "legacy"},
+			{name: "absolute", options: map[string]any{LocalWorkspaceDirOption: " " + dir + " "}, want: dir},
+			{name: "empty", options: map[string]any{LocalWorkspaceDirOption: ""}},
+			{name: "NUL", options: map[string]any{LocalWorkspaceDirOption: "invalid\x00path"}, wantErr: true},
+			{name: "type", options: map[string]any{LocalWorkspaceDirOption: true}, wantErr: true},
+		} {
+			t.Run(kind+"/"+test.name, func(t *testing.T) {
+				options, err := normalizeTemplateRuntimeOptions(kind, test.options)
+				if (err != nil) != test.wantErr {
+					t.Fatalf("options = %v, error = %v", options, err)
+				}
+				value, exists := options[LocalWorkspaceDirOption]
+				if exists != (test.want != "") || exists && value != test.want {
+					t.Fatalf("options = %v, want workspace %q", options, test.want)
+				}
+				if len(options) > 1 {
+					t.Fatalf("workspace introduced unrelated runtime defaults: %v", options)
+				}
+			})
+		}
 	}
 }

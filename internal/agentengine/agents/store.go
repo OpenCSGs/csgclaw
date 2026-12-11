@@ -73,6 +73,10 @@ type legacyWorker struct {
 }
 
 type persistedAgent struct {
+	CredentialMigration  *agentruntime.CredentialMigration `json:"credential_migration,omitempty"`
+	TemplateWorkspaceDir string                            `json:"template_workspace_dir,omitempty"`
+
+	WorkspaceSource    templateWorkspaceSource    `json:"template_workspace_source,omitempty"`
 	SourceTemplateRef  string                     `json:"source_template_ref,omitempty"`
 	CreatedBy          string                     `json:"created_by,omitempty"`
 	NamedBy            string                     `json:"named_by,omitempty"`
@@ -133,6 +137,15 @@ func (a persistedAgent) MarshalJSON() ([]byte, error) {
 		"name":       a.Name,
 		"role":       a.Role,
 		"created_at": a.CreatedAt,
+	}
+	if a.CredentialMigration != nil {
+		out["credential_migration"] = a.CredentialMigration
+	}
+	if a.TemplateWorkspaceDir != "" {
+		out["template_workspace_dir"] = a.TemplateWorkspaceDir
+	}
+	if a.WorkspaceSource != "" {
+		out["template_workspace_source"] = a.WorkspaceSource
 	}
 	if a.SourceTemplateRef != "" {
 		out["source_template_ref"] = a.SourceTemplateRef
@@ -264,6 +277,10 @@ func newPersistedAgent(a Agent) persistedAgent {
 	}
 	return persistedAgent{
 		CreatedBy: a.CreatedBy, NamedBy: a.NamedBy, SourceTemplateRef: a.SourceTemplateRef,
+		WorkspaceSource:      a.workspaceSource,
+		TemplateWorkspaceDir: a.templateWorkspaceDir,
+		CredentialMigration:  a.credentialMigration,
+
 		ID:                 a.ID,
 		Name:               a.Name,
 		DisplayName:        a.DisplayName,
@@ -341,6 +358,10 @@ func (a persistedAgent) toAgent() Agent {
 	runtimeCfg := agentruntime.RuntimeConfigForKind(runtimeKind)
 	ag := Agent{
 		CreatedBy: a.CreatedBy, NamedBy: a.NamedBy, SourceTemplateRef: a.SourceTemplateRef,
+		workspaceSource:      a.WorkspaceSource,
+		templateWorkspaceDir: a.TemplateWorkspaceDir,
+		credentialMigration:  a.CredentialMigration,
+
 		ID:                a.ID,
 		Name:              a.Name,
 		DisplayName:       a.DisplayName,
@@ -368,6 +389,9 @@ func (a persistedAgent) toAgent() Agent {
 		ProfileComplete:   a.ProfileComplete,
 		DetectionResults:  append([]ProfileDetectionResult(nil), a.DetectionResults...),
 		RuntimeExtensions: cloneRawMessages(a.RuntimeExtensions),
+	}
+	if ag.workspaceSource == workspaceFromTemplate && ag.templateWorkspaceDir == "" {
+		ag.templateWorkspaceDir = templateWorkspaceDirectory(rx)
 	}
 	ag.SetRuntimeProvision(a.RuntimeCredentials, a.RuntimeInitShell)
 	return ag

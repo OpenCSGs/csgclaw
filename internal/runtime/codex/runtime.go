@@ -515,17 +515,35 @@ func (r *Runtime) Provision(ctx context.Context, req agentruntime.ProvisionReque
 	if len(req.Credentials) == 0 && len(req.PreviousCredentials) == 0 && strings.TrimSpace(req.InitShell) == "" {
 		return nil
 	}
-	credentialWorkspace, err := ResolveWorkspaceDir(agentHome, req.RuntimeOptions)
+	workerWorkspace, err := ResolveWorkspaceDir(agentHome, req.RuntimeOptions)
 	if err != nil {
 		return fmt.Errorf("resolve Codex workspace for Runtime credentials: %w", err)
 	}
+	credentialWorkspace := workerWorkspace
+	if req.PrivateCredentials {
+		credentialWorkspace = privateCredentialDir(agentHome)
+		if err := r.mkdirAll(credentialWorkspace, 0o700); err != nil {
+			return fmt.Errorf("create private Runtime credential directory: %w", err)
+		}
+	}
 	initEnvironment := buildSessionEnv(SessionSpec{
-		WorkspaceDir: credentialWorkspace,
+		WorkspaceDir: workerWorkspace,
 		HomeDir:      r.hostSessionHomeDir(codexHomeDir),
 		CodexHomeDir: codexHomeDir,
 		Profile:      req.Profile,
 	})
-	if err := r.provisionWorkspaceCredentials(ctx, credentialWorkspace, initEnvironment, req.Credentials, req.PreviousCredentials, req.InitShell); err != nil {
+	if req.PrivateCredentials && strings.TrimSpace(req.InitShell) != "" {
+		absoluteWorkspace, err := filepath.Abs(workerWorkspace)
+		if err != nil {
+			return fmt.Errorf("resolve workspace for initShell: %w", err)
+		}
+		if err := r.mkdirAll(absoluteWorkspace, 0o755); err != nil {
+			return fmt.Errorf("create workspace for initShell: %w", err)
+		}
+		// os/exec uses the last value for duplicate environment keys.
+		initEnvironment = append(initEnvironment, "CSGCLAW_WORKSPACE_DIR="+absoluteWorkspace)
+	}
+	if err := r.provisionWorkspaceCredentials(ctx, credentialWorkspace, initEnvironment, req); err != nil {
 		return err
 	}
 	return nil
