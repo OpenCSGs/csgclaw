@@ -47,9 +47,9 @@
 local_workspace_dir = "/workspace"
 ```
 
-创建请求通过 `runtime.options.local_workspace_dir` 指定的目录优先。请求省略目录时使用模板默认值，两处都省略时使用运行时原有目录。刷新模板会更新继承的目录，并保留 worker 自己指定的目录。模板移除默认目录后，继承该目录的 worker 恢复使用运行时默认目录。已有 worker 保存的自定义目录也会保留。
+创建请求通过 `runtime.options.local_workspace_dir` 指定的目录优先。请求省略目录时使用模板默认值，两处都省略时使用运行时原有目录。刷新模板会更新继承的目录，并保留 worker 自己指定的目录。模板移除默认目录后，继承该目录的 worker 恢复使用运行时默认目录。已有 worker 保存的自定义目录也会保留。清空自定义目录会立即恢复最近一次同步的模板目录。
 
-CSGClaw 保存或发布模板时省略此字段。对于声明了工作目录的模板，Codex 将 Runtime 凭据文件保存在 worker 的私有目录，有凭据文件的 `initShell` 也在该目录执行。
+CSGClaw 保存或发布模板时省略此字段。Codex worker 首次使用声明了工作目录的模板时，将 Runtime 凭据迁移至 worker 私有目录。此后 `initShell` 始终在该私有目录执行，可以通过 `CSGCLAW_WORKSPACE_DIR` 访问生效的工作目录。清理旧凭据时会保留用户修改过的文件并记录提示，中断后会继续处理。历史模板沿用原有初始化目录。
 
 ## 模型默认值
 

@@ -26,11 +26,14 @@ const (
 	templateMemoryModeDisabled    = "disabled"
 )
 
+func templateWorkspaceDirectory(options map[string]any) string {
+	dir, _ := options[hub.LocalWorkspaceDirOption].(string)
+	return strings.TrimSpace(dir)
+}
+
 // A saved directory on a worker created before workspace defaults is an explicit choice.
-func mergeTemplateWorkspace(merged, worker, template map[string]any, source templateWorkspaceSource) (templateWorkspaceSource, error) {
+func mergeTemplateWorkspace(merged, worker map[string]any, dir string, source templateWorkspaceSource) (templateWorkspaceSource, error) {
 	const key = hub.LocalWorkspaceDirOption
-	dir, _ := template[key].(string)
-	dir = strings.TrimSpace(dir)
 	saved, exists := worker[key]
 	if dir == "" {
 		if exists && source != workspaceFromTemplate {

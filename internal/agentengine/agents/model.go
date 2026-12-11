@@ -63,11 +63,13 @@ type Agent struct {
 	RuntimeExtensions map[string]json.RawMessage `json:"-"`
 
 	// SourceTemplateRef records the full template reference used to create the worker.
-	SourceTemplateRef string `json:"-"`
-	workspaceSource   templateWorkspaceSource
+	SourceTemplateRef    string `json:"-"`
+	workspaceSource      templateWorkspaceSource
+	templateWorkspaceDir string
 
-	runtimeCredentials runtimeCredentials
-	runtimeInitShell   string
+	credentialMigration *agentruntime.CredentialMigration
+	runtimeCredentials  runtimeCredentials
+	runtimeInitShell    string
 }
 
 type runtimeCredentials map[string]string
@@ -278,8 +280,9 @@ type CreateAgentSpec struct {
 	RuntimeInitShell     string                        `json:"-"`
 	AgentProfile         AgentProfile                  `json:"agent_profile,omitempty"`
 
-	sourceTemplateRef string
-	workspaceSource   templateWorkspaceSource
+	sourceTemplateRef    string
+	workspaceSource      templateWorkspaceSource
+	templateWorkspaceDir string
 }
 
 func (s CreateAgentSpec) RuntimeConfig() agentruntime.RuntimeConfig {
@@ -490,6 +493,7 @@ type ModelConfigPatch struct {
 
 type UpdateRequest struct {
 	workspaceSource           templateWorkspaceSource
+	templateWorkspaceDir      string
 	updateToolStates          bool
 	ModelConfigPatch          *ModelConfigPatch       `json:"model_config_patch,omitempty"`
 	SkillStates               *map[string]skill.State `json:"-"`

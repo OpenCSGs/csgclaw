@@ -207,6 +207,18 @@ func refreshTemplateBinding(t *testing.T, kind string) {
 		t.Fatal("cross-origin refresh lost the local timeout")
 	}
 	check(filepath.Join(skill, "personal.md"), "keep")
+	// Clearing the override must apply the most recently synced default immediately.
+	// Replace all options here to exercise a nil options map as well.
+	newOptions := map[string]any{}
+	cleared, err := controller.UpdateRecord(t.Context(), first.ID, agent.UpdateRequest{RuntimeOptions: &newOptions})
+	if err != nil || cleared.RuntimeOptions["local_workspace_dir"] != workspace {
+		t.Fatalf("cleared override = %v, %v", cleared.RuntimeOptions, err)
+	}
+	checkReplay()
+	rebound, _ := controller.Agent(first.ID)
+	if rebound.RuntimeOptions["local_workspace_dir"] != workspace {
+		t.Fatalf("workspace after replay = %v", rebound.RuntimeOptions)
+	}
 	archive.Store(mustZipBytes(t, map[string]string{"snapshot/agent.toml": "name='Template'\nruntime_kind='" + kind + "'\ndescription=''"}))
 	checkReplay()
 	got, _ = controller.Agent("agent-historical")

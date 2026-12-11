@@ -6714,6 +6714,11 @@ func TestApplyTemplateDefaultsMergesExplicitRuntimeOptions(t *testing.T) {
 		t.Fatalf("merged RuntimeOptions = %#v", got.RuntimeOptions)
 	}
 
+	same, err := repo.applyTemplateDefaults(CreateAgentSpec{RuntimeOptions: map[string]any{"local_workspace_dir": dir}}, item)
+	if err != nil || same.workspaceSource != workspaceFromWorker || same.templateWorkspaceDir != dir {
+		t.Fatalf("explicit directory equal to default lost its source: %q, %v", same.workspaceSource, err)
+	}
+
 	overridden, err := repo.applyTemplateDefaults(CreateAgentSpec{
 		RuntimeOptions: map[string]any{"execution_mode": "standard"},
 	}, item)

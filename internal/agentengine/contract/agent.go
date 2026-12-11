@@ -147,13 +147,15 @@ type RuntimeSpec struct {
 	Sandboxed bool   `json:"sandboxed,omitempty"`
 	Image     string `json:"image,omitempty"`
 
-	// Credentials maps Runtime-workspace-relative file paths to complete secret
+	// Credentials maps paths relative to the Runtime provisioning directory to secret
 	// file contents. It is write-only on Create and Update: returned Agent values
 	// omit it, and its values must not be logged.
 	Credentials map[string]string `json:"credentials,omitempty"`
 
-	// InitShell is an idempotent shell program run with the Runtime workspace as
-	// its working directory after credentials are materialized.
+	// InitShell is an idempotent script run in the provisioning directory after
+	// credentials are written.
+	// In a private Codex provisioning directory, CSGCLAW_WORKSPACE_DIR identifies
+	// the working directory of the worker.
 	InitShell string `json:"init_shell,omitempty"`
 
 	// Options must contain only JSON-compatible values so the same Spec can cross

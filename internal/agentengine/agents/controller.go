@@ -1236,7 +1236,8 @@ func (s *Repository) applyTemplateDefaults(spec CreateAgentSpec, item hub.Templa
 	if len(item.RuntimeOptions) > 0 {
 		options := utils.CloneAnyMap(item.RuntimeOptions)
 		maps.Copy(options, spec.RuntimeOptions)
-		source, err := mergeTemplateWorkspace(options, spec.RuntimeOptions, item.RuntimeOptions, "")
+		spec.templateWorkspaceDir = templateWorkspaceDirectory(item.RuntimeOptions)
+		source, err := mergeTemplateWorkspace(options, spec.RuntimeOptions, spec.templateWorkspaceDir, "")
 		if err != nil {
 			return CreateAgentSpec{}, err
 		}
@@ -2645,6 +2646,7 @@ func newWorkerAgent(id, name, description, instructions, image, avatar, runtimeK
 	}
 	worker.SourceTemplateRef = spec.sourceTemplateRef
 	worker.workspaceSource = spec.workspaceSource
+	worker.templateWorkspaceDir = spec.templateWorkspaceDir
 	worker.SetRuntimeProvision(spec.RuntimeCredentials, spec.RuntimeInitShell)
 	return worker
 }
@@ -2707,7 +2709,10 @@ func (s *Controller) provisionRuntime(ctx context.Context, rt agentruntime.Runti
 
 func (s *Controller) provisionRuntimeForAgent(ctx context.Context, rt agentruntime.Runtime, got Agent, workspaceOverlay string) error {
 	credentials, _ := got.RuntimeProvision()
-	return s.provisionRuntimeForAgentWithPrevious(ctx, rt, got, sortedStringKeys(credentials), workspaceOverlay)
+	if err := s.provisionRuntimeForAgentWithPrevious(ctx, rt, got, sortedStringKeys(credentials), workspaceOverlay); err != nil {
+		return err
+	}
+	return s.finishCredentialMigration(ctx, got)
 }
 
 func (s *Controller) provisionRuntimeForAgentWithPrevious(ctx context.Context, rt agentruntime.Runtime, got Agent, previousCredentials []string, workspaceOverlay string) error {
@@ -2738,6 +2743,8 @@ func (s *Controller) provisionRuntimeForAgentWithPrevious(ctx context.Context, r
 		InitShell:           initShell,
 		WorkspaceOverlay:    strings.TrimSpace(workspaceOverlay),
 		PrivateCredentials:  got.workspaceSource != "",
+
+		VerifyCredentialWrites: got.credentialMigration != nil,
 	})
 }
 
