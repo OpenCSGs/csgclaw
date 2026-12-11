@@ -1,9 +1,9 @@
 import { useRef, useState } from "react";
-import { ChevronRight, Cloud, Folder } from "lucide-react";
+import { ChevronRight, Cloud, Folder, Plus } from "lucide-react";
 import { Button, DialogBody, DialogFooter, DialogHeader, DialogRoot, DialogTitle, TextInput } from "@/components/ui";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getDriveChildFolderCounts, listDriveFiles } from "@/api/driveFiles";
-import { DriveBreadcrumb, DriveDialogContent } from "@/components/business/CloudDrive";
+import { CreateDriveDirectoryDialog, DriveBreadcrumb, DriveDialogContent } from "@/components/business/CloudDrive";
 import type { TranslateFn } from "@/models/conversations";
 import type { PersonalDrive } from "@/api/driveWorkspace";
 import { personalDriveFilesKey, type usePersonalDrive } from "@/hooks/workspace/usePersonalDrive";
@@ -33,11 +33,13 @@ export function TaskCloudDrivePicker(props: PickerProps) {
   const { openSettings } = useWorkspaceDialogs();
   const signedIn = isAuthenticated(account);
   const openingSettings = useRef(false);
+  const [createDriveID, setCreateDriveID] = useState("");
+  const creating = signedIn && drive?.drive_id === createDriveID;
   return (
     <DialogRoot
       open
       onOpenChange={(open) => {
-        if (!open) onClose();
+        if (!open && !creating) onClose();
       }}
     >
       <DriveDialogContent
@@ -48,7 +50,13 @@ export function TaskCloudDrivePicker(props: PickerProps) {
           <DialogTitle>{t("driveChooseDirectory")}</DialogTitle>
         </DialogHeader>
         {signedIn && drive ? (
-          <DriveFolders key={drive.drive_id} {...props} drive={drive} />
+          <DriveFolders
+            key={drive.drive_id}
+            {...props}
+            drive={drive}
+            creating={creating}
+            setCreating={(open) => setCreateDriveID(open ? drive.drive_id : "")}
+          />
         ) : (
           <>
             <DialogBody>
@@ -91,8 +99,19 @@ export function TaskCloudDrivePicker(props: PickerProps) {
   );
 }
 
-function DriveFolders({ id, value, drive, onSelect, onClose, t }: PickerProps & { drive: PersonalDrive }) {
-  const driveLabel = drive.user_id;
+function DriveFolders({
+  id,
+  value,
+  drive,
+  onSelect,
+  onClose,
+  t,
+  creating,
+  setCreating,
+}: PickerProps & { drive: PersonalDrive; creating: boolean; setCreating: (open: boolean) => void }) {
+  const queries = useQueryClient();
+  const createButton = useRef<HTMLButtonElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
   const [path, setPath] = useState(
     () => (id === drive.drive_id && relativeDriveFolder(drive.mount_point, value)) || "",
   );
@@ -114,8 +133,10 @@ function DriveFolders({ id, value, drive, onSelect, onClose, t }: PickerProps & 
     retry: false,
     staleTime: 30_000,
   });
-  const loadError = query.error ?? counts.error;
   const parts = path ? path.split("/") : [];
+  const createTitle = t(path ? "driveNewFolder" : "driveNewProject");
+  const searching = Boolean(search.trim());
+  const ready = query.isSuccess && !query.isFetching;
   const folders = (query.data ?? [])
     .filter((f) => f.is_dir && f.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()))
     .sort((a, b) => a.name.localeCompare(b.name));
@@ -125,11 +146,11 @@ function DriveFolders({ id, value, drive, onSelect, onClose, t }: PickerProps & 
     setSearch("");
     setError(undefined);
   }
-  async function select() {
+  async function select(directory: string) {
     setSaving(true);
     setError(undefined);
     try {
-      await onSelect(cloudTaskDirectory(drive, path));
+      await onSelect(cloudTaskDirectory(drive, directory));
       onClose();
     } catch (cause) {
       setError(cause);
@@ -141,50 +162,81 @@ function DriveFolders({ id, value, drive, onSelect, onClose, t }: PickerProps & 
     <>
       <DialogBody className={styles.cloudFolders}>
         <TextInput
+          ref={searchInput}
           autoFocus
           aria-label={t("driveSearchFolders")}
           placeholder={t("driveSearchFolders")}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-        <DriveBreadcrumb parts={parts} onNavigate={navigate} t={t} />
+        {!searching && <DriveBreadcrumb parts={parts} onNavigate={navigate} t={t} />}
         <div className={styles.folderList}>
+          {!searching && (
+            <button
+              type="button"
+              ref={createButton}
+              data-csg-control="button"
+              className={styles.createFolderRow}
+              disabled={saving || !ready}
+              onClick={() => setCreating(true)}
+            >
+              <Plus size={16} aria-hidden="true" />
+              {createTitle}
+            </button>
+          )}
           {query.isPending || query.isFetching ? (
             <p className={styles.folderMessage} role="status">
               {t("driveLoading")}
             </p>
-          ) : loadError ? (
+          ) : query.isError ? (
             <p className={styles.folderMessage} role="alert">
-              {localizeAPIError(loadError, t)}{" "}
-              <Button size="sm" onClick={() => void (query.error ? query.refetch() : counts.refetch())}>
+              {localizeAPIError(query.error, t)}{" "}
+              <Button size="sm" onClick={() => void query.refetch()}>
                 {t("driveRetry")}
               </Button>
             </p>
           ) : folders.length ? (
             folders.map((folder) => {
-              const count = counts.data && Object.hasOwn(counts.data, folder.name) ? counts.data[folder.name] : 0;
+              const count =
+                counts.isSuccess && Object.hasOwn(counts.data, folder.name) ? counts.data[folder.name] : undefined;
               const description =
-                count > 0 ? t(count === 1 ? "driveOneSubfolder" : "driveSubfolderCount", { count }) : undefined;
+                count !== undefined && count > 0
+                  ? t(count === 1 ? "driveOneSubfolder" : "driveSubfolderCount", { count })
+                  : undefined;
               return (
-                <button
-                  className={styles.folderRow}
-                  key={folder.name}
-                  type="button"
-                  title={folder.name}
-                  aria-label={folder.name}
-                  aria-description={description}
-                  disabled={saving}
-                  onClick={() => navigate(folder.path)}
-                >
-                  <Folder size={16} aria-hidden="true" />
-                  <span className={styles.folderName}>{folder.name}</span>
-                  {description && <span className={styles.folderCount}>{description}</span>}
-                  {(!counts.data || count > 0) && <ChevronRight size={14} aria-hidden="true" />}
-                </button>
+                <div key={folder.name} className={styles.folderItem}>
+                  <button
+                    data-csg-control="button"
+                    className={styles.folderRow}
+                    type="button"
+                    title={folder.name}
+                    aria-label={folder.name}
+                    aria-description={description}
+                    disabled={saving}
+                    onClick={() => navigate(folder.path)}
+                  >
+                    <Folder size={16} aria-hidden="true" />
+                    <span className={styles.folderName}>{folder.name}</span>
+                    {description && <span className={styles.folderCount}>{description}</span>}
+                    <ChevronRight size={14} aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    data-csg-control="button"
+                    className={styles.useFolder}
+                    disabled={saving}
+                    aria-label={t("driveUseNamedFolder", { name: folder.name })}
+                    onClick={() => void select(folder.path)}
+                  >
+                    {t("driveUseShort")}
+                  </button>
+                </div>
               );
             })
           ) : (
-            <p className={styles.folderMessage}>{t(search.trim() ? "driveNoMatchingFolders" : "driveNoSubfolders")}</p>
+            <p className={styles.folderMessage}>
+              {t(searching ? "driveNoMatchingFolders" : path ? "driveNoSubfolders" : "driveNoProjects")}
+            </p>
           )}
         </div>
         {error != null && (
@@ -194,21 +246,40 @@ function DriveFolders({ id, value, drive, onSelect, onClose, t }: PickerProps & 
         )}
       </DialogBody>
       <DialogFooter className={styles.cloudFooter}>
-        <span className={styles.cloudCurrent} title={[driveLabel, ...parts].join("/")}>
+        <span className={styles.cloudCurrent} title={[t("driveAllProjects"), ...parts].join("/")}>
           <Cloud size={13} />
-          <span>{parts.at(-1) ?? driveLabel}</span>
+          <span>{parts.at(-1) ?? t("driveAllProjects")}</span>
         </span>
         <Button size="sm" onClick={onClose} disabled={saving}>
           {t("cancel")}
         </Button>
-        <Button
-          size="sm"
-          disabled={saving || query.isFetching || !query.isSuccess || Boolean(loadError)}
-          onClick={() => void select()}
-        >
+        <Button size="sm" disabled={saving || !path || searching || !ready} onClick={() => void select(path)}>
           {t("driveUseFolder")}
         </Button>
       </DialogFooter>
+      {creating && (
+        <CreateDriveDirectoryDialog
+          kind={path ? "folder" : "project"}
+          parent={path}
+          driveID={drive.drive_id}
+          requireMount
+          initialName={createTitle}
+          t={t}
+          onClose={() => setCreating(false)}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            const button = createButton.current;
+            if (button && !button.disabled) button.focus();
+            else searchInput.current?.focus();
+          }}
+          onCreated={(directory) => {
+            setCreating(false);
+            navigate(directory);
+            void queries.invalidateQueries({ queryKey: personalDriveFilesKey(drive) });
+            if (path) void select(directory);
+          }}
+        />
+      )}
     </>
   );
 }

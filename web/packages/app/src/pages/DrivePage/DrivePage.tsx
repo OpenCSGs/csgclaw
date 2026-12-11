@@ -1,5 +1,5 @@
 import { apiErrorCode } from "@/api/client";
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
 import {
@@ -23,11 +23,6 @@ import {
 import {
   Checkbox,
   Button,
-  DialogBody,
-  DialogFooter,
-  DialogHeader,
-  DialogRoot,
-  DialogTitle,
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuLabel,
@@ -38,14 +33,18 @@ import {
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
-  Field,
-  TextInput,
 } from "@/components/ui";
 import { useWorkspaceControllerContext, useWorkspaceDialogs } from "@/hooks/workspace";
 import { usePersonalDrive, usePersonalDriveDirectory, personalDriveFilesKey } from "@/hooks/workspace/usePersonalDrive";
 import { getDriveUsage, type PersonalDrive } from "@/api/driveWorkspace";
-import { createDriveDirectory, openDriveEntry, uploadDriveFile, type DriveFile } from "@/api/driveFiles";
-import { DriveBreadcrumb, DriveDialogContent } from "@/components/business/CloudDrive";
+import {
+  downloadDriveEntries,
+  openDriveEntry,
+  uploadDriveFile,
+  type DriveFile,
+  type DriveSelectionEntry,
+} from "@/api/driveFiles";
+import { DriveBreadcrumb, CreateDriveDirectoryDialog } from "@/components/business/CloudDrive";
 import { FileTypeIcon } from "@/components/business/FileTypeIcon";
 import { documentPreviewKind, syntaxLanguageForFile } from "@/components/business/DocumentPreviewPanel";
 import type { TranslateFn } from "@/models/conversations";
@@ -164,16 +163,30 @@ function DriveBrowser({
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: "modTime", desc: true });
   const [dialog, setDialog] = useState<"project" | "folder" | null>(null);
-  const [deletion, setDeletion] = useState<{ directory: string; entries: DriveFile[] } | null>(null);
-  const [newName, setNewName] = useState("");
+  const [deletion, setDeletion] = useState<{
+    directory: string;
+    entries: (DriveSelectionEntry & { path: string })[];
+  } | null>(null);
   const [pending, setPending] = useState("");
   const [error, setError] = useState("");
-  const [checked, setChecked] = useState<{ dir: string; names: string[] }>({ dir: "", names: [] });
+  const [checked, setChecked] = useState<{ dir: string; entries: DriveSelectionEntry[] }>({ dir: "", entries: [] });
+  const [downloadError, setDownloadError] = useState<{
+    selection: typeof checked;
+    message: string;
+    refreshRequired: boolean;
+  } | null>(null);
   const [interrupted, setInterrupted] = useState<{ batch: UploadBatch; message: string; conflict: boolean } | null>(
     null,
   );
   const activeUpload = useRef<AbortController | null>(null);
-  useEffect(() => () => activeUpload.current?.abort(), []);
+  const activeDownload = useRef<AbortController | null>(null);
+  useEffect(
+    () => () => {
+      activeUpload.current?.abort();
+      activeDownload.current?.abort();
+    },
+    [],
+  );
   const fileInput = useRef<HTMLInputElement>(null);
   const folderInput = useRef<HTMLInputElement>(null);
   const query = search.trim();
@@ -215,20 +228,18 @@ function DriveBrowser({
       return (sort.desc ? -by : by) || a.name.localeCompare(b.name, locale);
     });
   }, [current.data, searching, sort, locale, directorySizes]);
-  const checkedNames = new Set(checked.dir === currentDir ? checked.names : []);
-  const selectedEntries = entries.filter((entry) => checkedNames.has(entry.name));
-  const names = selectedEntries.map((entry) => entry.name);
+  const selectedEntries = checked.dir === currentDir ? checked.entries : [];
+  const checkedNames = new Set(selectedEntries.map((entry) => entry.name));
   const busy = !!pending;
   const parts = currentDir ? currentDir.split("/") : [];
   function openDir(path: string) {
     setSearch("");
     setError("");
-    setChecked({ dir: path, names: [] });
+    setChecked({ dir: path, entries: [] });
     navigate(path);
   }
   function showCreate(kind: "project" | "folder") {
     setDialog(kind);
-    setNewName("");
     setError("");
   }
   function changeSort(key: SortKey) {
@@ -244,28 +255,6 @@ function DriveBrowser({
         retry: false,
       }),
     ]);
-  }
-  async function create(event: FormEvent) {
-    event.preventDefault();
-    const name = newName.trim();
-    if (!name || busy) return;
-    if (name === "." || name === ".." || /[\\/]/.test(name)) {
-      setError(t("errors.drive_file_invalid_path"));
-      return;
-    }
-    const path = join(dialog === "project" ? "" : currentDir, name);
-    setPending(t("driveWriting"));
-    setError("");
-    try {
-      await createDriveDirectory(driveID, path);
-      setDialog(null);
-      if (dialog === "project") openDir(path);
-      await refresh();
-    } catch (err) {
-      setError(localizeAPIError(err, t));
-    } finally {
-      setPending("");
-    }
   }
   function uploadSelection(event: ChangeEvent<HTMLInputElement>) {
     const input = event.currentTarget;
@@ -309,6 +298,36 @@ function DriveBrowser({
         setPending("");
       }
       activeUpload.current = null;
+    }
+  }
+  async function downloadSelection() {
+    if (busy || activeDownload.current || !selectedEntries.length) return;
+    const controller = new AbortController();
+    activeDownload.current = controller;
+    setDownloadError(null);
+    setPending(t("driveDownloading"));
+    setError("");
+    try {
+      const { blob, filename } = await downloadDriveEntries(driveID, currentDir, selectedEntries, controller.signal);
+      if (controller.signal.aborted) return;
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = filename;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (err) {
+      if (!controller.signal.aborted) {
+        const code = apiErrorCode(err);
+        setDownloadError({
+          selection: checked,
+          message: localizeAPIError(err, t),
+          refreshRequired: code === "drive_download_type_changed" || code === "drive_file_missing",
+        });
+      }
+    } finally {
+      activeDownload.current = null;
+      if (!controller.signal.aborted) setPending("");
     }
   }
   async function openLocally(path: string) {
@@ -360,7 +379,7 @@ function DriveBrowser({
             value={search}
             onChange={(e) => {
               setSearch(e.target.value);
-              setChecked({ dir: "", names: [] });
+              setChecked({ dir: "", entries: [] });
               setError("");
             }}
           />
@@ -406,7 +425,7 @@ function DriveBrowser({
               const parent = separator < 0 ? "" : path.slice(0, separator);
               revealPath.current = path;
               openDir(parent);
-              setChecked({ dir: parent, names: [path.slice(separator + 1)] });
+              setChecked({ dir: parent, entries: [{ name: path.slice(separator + 1), is_dir }] });
             }}
           />
         )}
@@ -484,19 +503,46 @@ function DriveBrowser({
               />
             </div>
           </div>
-          {names.length > 0 && (
+          {selectedEntries.length > 0 && (
             <div className={styles.selectionBar}>
-              <strong>{t("driveSelectedCount", { count: names.length })}</strong>
+              <strong>{t("driveSelectedCount", { count: selectedEntries.length })}</strong>
+              <Button size="sm" variant="tertiaryGray" disabled={busy} onClick={() => void downloadSelection()}>
+                {t("driveDownload")}
+              </Button>
               <Button
                 size="sm"
-                variant="danger"
+                variant="tertiaryDanger"
                 disabled={busy}
-                onClick={() => setDeletion({ directory: currentDir, entries: selectedEntries })}
+                onClick={() =>
+                  setDeletion({
+                    directory: currentDir,
+                    entries: selectedEntries.map((entry) => ({ ...entry, path: join(currentDir, entry.name) })),
+                  })
+                }
               >
-                <Trash2 size={15} aria-hidden="true" />
                 {t("delete")}
               </Button>
+              <Button size="sm" variant="linkGray" onClick={() => setChecked({ dir: currentDir, entries: [] })}>
+                {t("driveClearSelection")}
+              </Button>
             </div>
+          )}
+          {downloadError?.selection === checked && selectedEntries.length > 0 && (
+            <p role="alert" className={styles.notice}>
+              {downloadError.message}{" "}
+              <Button
+                size="sm"
+                disabled={busy}
+                onClick={() => {
+                  if (downloadError.refreshRequired) {
+                    setChecked({ dir: currentDir, entries: [] });
+                    void refresh();
+                  } else void downloadSelection();
+                }}
+              >
+                {t(downloadError.refreshRequired ? "driveSync" : "driveRetry")}
+              </Button>
+            </p>
           )}
           {pending && (
             <p role="status" className={styles.notice}>
@@ -552,9 +598,16 @@ function DriveBrowser({
                   <th>
                     <Checkbox
                       aria-label={t("driveSelectAll")}
-                      checked={names.length > 0 && (names.length === entries.length || "indeterminate")}
+                      checked={
+                        selectedEntries.length > 0 &&
+                        ((entries.length > 0 && entries.every((entry) => checkedNames.has(entry.name))) ||
+                          "indeterminate")
+                      }
                       onCheckedChange={(checked) =>
-                        setChecked({ dir: currentDir, names: checked === true ? entries.map((f) => f.name) : [] })
+                        setChecked({
+                          dir: currentDir,
+                          entries: checked === true ? entries.map(({ name, is_dir }) => ({ name, is_dir })) : [],
+                        })
                       }
                     />
                   </th>
@@ -599,7 +652,10 @@ function DriveBrowser({
                         onCheckedChange={(checked) =>
                           setChecked({
                             dir: currentDir,
-                            names: checked === true ? [...names, f.name] : names.filter((n) => n !== f.name),
+                            entries:
+                              checked === true
+                                ? [...selectedEntries, { name: f.name, is_dir: f.is_dir }]
+                                : selectedEntries.filter((entry) => entry.name !== f.name),
                           })
                         }
                       />
@@ -696,7 +752,7 @@ function DriveBrowser({
             const removed = new Set(deleted);
             setChecked((previous) =>
               previous.dir === deletion.directory
-                ? { ...previous, names: previous.names.filter((name) => !removed.has(name)) }
+                ? { ...previous, entries: previous.entries.filter((entry) => !removed.has(entry.name)) }
                 : previous,
             );
             void refresh();
@@ -704,52 +760,20 @@ function DriveBrowser({
           onClose={() => setDeletion(null)}
         />
       )}
-      <DialogRoot
-        open={!!dialog}
-        onOpenChange={(v) => {
-          if (!v && !busy) {
+      {dialog && (
+        <CreateDriveDirectoryDialog
+          kind={dialog}
+          parent={dialog === "project" ? "" : currentDir}
+          driveID={driveID}
+          t={t}
+          onClose={() => setDialog(null)}
+          onCreated={(path) => {
             setDialog(null);
-            setError("");
-          }
-        }}
-      >
-        <DriveDialogContent>
-          <form onSubmit={create}>
-            <DialogHeader>
-              <DialogTitle>{t(dialog === "project" ? "driveNewProject" : "driveNewFolder")}</DialogTitle>
-            </DialogHeader>
-            <DialogBody>
-              <Field
-                as="div"
-                className={styles.createField}
-                label={t(dialog === "project" ? "driveProjectName" : "driveFolderName")}
-                hint={t("driveCreateLocation", {
-                  path: [t("driveAllProjects"), ...(dialog === "project" ? [] : parts)].join(" / "),
-                })}
-                error={error}
-              >
-                <TextInput autoFocus required value={newName} onChange={(e) => setNewName(e.target.value)} />
-              </Field>
-            </DialogBody>
-            <DialogFooter>
-              <Button
-                type="button"
-                size="sm"
-                disabled={busy}
-                onClick={() => {
-                  setDialog(null);
-                  setError("");
-                }}
-              >
-                {t("cancel")}
-              </Button>
-              <Button type="submit" size="sm" disabled={busy || !newName.trim()}>
-                {t("create")}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DriveDialogContent>
-      </DialogRoot>
+            if (dialog === "project") openDir(path);
+            void refresh();
+          }}
+        />
+      )}
     </section>
   );
 }

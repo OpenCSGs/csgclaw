@@ -100,7 +100,7 @@ func (f *Files) list(ctx context.Context, rel string, recursive bool, flags ...s
 	}
 	for _, entry := range entries {
 		if !ValidFilePath(entry.Path) || path.Base(entry.Path) != entry.Name || (!recursive && entry.Path != entry.Name) {
-			return nil, ErrFilePath
+			return nil, &EntryError{Path: path.Join(rel, entry.Path), Err: ErrFilePath}
 		}
 	}
 	return entries, nil

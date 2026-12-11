@@ -1,7 +1,14 @@
 import { fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
-import { deleteDriveEntry, listDriveFiles, openDriveEntry, searchDriveFiles, uploadDriveFile } from "@/api/driveFiles";
+import {
+  deleteDriveEntry,
+  downloadDriveEntries,
+  listDriveFiles,
+  openDriveEntry,
+  searchDriveFiles,
+  uploadDriveFile,
+} from "@/api/driveFiles";
 import { getDriveUsage, getPersonalDrive } from "@/api/driveWorkspace";
 import { WorkspaceControllerProvider, type WorkspaceController } from "@/hooks/workspace";
 import { emptyAuthStatus } from "@/models/auth";
@@ -295,4 +302,74 @@ test("confirms a mixed selection and retries only the entries still to delete", 
     [drive.drive_id, "Design/notes.md", false],
   ]);
   expect(await screen.findByText("This directory is empty")).toBeVisible();
+});
+
+test("downloads a mixed selection, retries a failed download and clears the selection", async () => {
+  const user = userEvent.setup();
+  vi.mocked(listDriveFiles).mockResolvedValue([documentFile, projectFolder]);
+  const download = vi
+    .mocked(downloadDriveEntries)
+    .mockReset()
+    .mockRejectedValueOnce({ code: "drive_file_transfer_failed" })
+    .mockResolvedValueOnce({ filename: "drive-download.zip", blob: new Blob(["contents"]) });
+  const clicked: string[] = [];
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+    clicked.push(this.download);
+  });
+  renderDrive(false);
+  await screen.findByText(documentFile.name);
+  await user.click(screen.getByRole("checkbox", { name: "Select all" }));
+  await user.click(screen.getByRole("button", { name: "Download" }));
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Could not access the file");
+  await user.click(within(alert).getByRole("button", { name: "Retry" }));
+  expect(download).toHaveBeenCalledWith(
+    drive.drive_id,
+    "",
+    [
+      { name: projectFolder.name, is_dir: true },
+      { name: documentFile.name, is_dir: false },
+    ],
+    expect.any(AbortSignal),
+  );
+  expect(clicked).toEqual(["drive-download.zip"]);
+  click.mockRestore();
+  await user.click(screen.getByRole("button", { name: "Clear selection" }));
+  expect(screen.queryByRole("button", { name: "Download" })).toBeNull();
+  expect(screen.getAllByRole("checkbox").every((box) => box.getAttribute("aria-checked") === "false")).toBe(true);
+});
+
+test("preserves the checked type across a directory refresh and requires reselection on conflict", async () => {
+  const user = userEvent.setup();
+  let entry = documentFile;
+  vi.mocked(listDriveFiles).mockImplementation(async () => [entry]);
+  const download = vi.mocked(downloadDriveEntries).mockReset().mockRejectedValue({
+    code: "drive_download_type_changed",
+    filePath: documentFile.name,
+  });
+  renderDrive(false);
+  const checkbox = await screen.findByRole("checkbox", { name: "Select notes.md" });
+  await user.click(checkbox);
+  entry = { ...documentFile, is_dir: true };
+  await user.click(screen.getByRole("button", { name: "Sync" }));
+  await within(screen.getByRole("table")).findByRole("button", { name: documentFile.name });
+  await user.click(screen.getByRole("button", { name: "Download" }));
+  expect(download).toHaveBeenCalledWith(
+    drive.drive_id,
+    "",
+    [{ name: documentFile.name, is_dir: false }],
+    expect.any(AbortSignal),
+  );
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("“notes.md” changed type. Refresh and select it again.");
+  await user.click(within(alert).getByRole("button", { name: "Sync" }));
+  expect(screen.queryByRole("button", { name: "Download" })).not.toBeInTheDocument();
+  await user.click(checkbox);
+  await user.click(screen.getByRole("button", { name: "Download" }));
+  expect(download).toHaveBeenLastCalledWith(
+    drive.drive_id,
+    "",
+    [{ name: documentFile.name, is_dir: true }],
+    expect.any(AbortSignal),
+  );
 });

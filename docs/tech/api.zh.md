@@ -958,7 +958,7 @@ DSH Worker 的 `permission_mode` 可选 `workspace-write`、`read-only`、`dange
 
 ## 本地云盘 API
 
-以下 10 个接口均使用 `POST /api/v1/local/drive/<route>`。除上传文件外，请求体均为一个 JSON 对象，使用 `Content-Type: application/json`。调用方需要登录支持云盘的环境，并通过本机同源连接或服务管理凭证访问。打开本地文件管理器还需要本机桌面会话。
+以下接口均使用 `POST /api/v1/local/drive/<route>`。除上传文件外，请求体均为一个 JSON 对象，使用 `Content-Type: application/json`。调用方需要登录支持云盘的环境，并通过本机同源连接或服务管理凭证访问。打开本地文件管理器还需要本机桌面会话。
 
 调用 `personal` 时传入 `{}`。后续请求均使用它返回的 `drive_id`，调用方应当原样传递这个标识。所有 `path` 使用 `/` 分隔，均相对云盘根目录，包括列表和搜索结果中的路径。空字符串表示根目录。创建、上传、删除和打开条目需要非空路径。容量和大小使用整数字节，时间使用 RFC3339。表中的 `?` 表示可选字段，请求参数列仅列出公共参数 `drive_id` 以外的字段。
 
@@ -970,6 +970,7 @@ DSH Worker 的 `permission_mode` 可选 `workspace-write`、`read-only`、`dange
 | `files/search` | `query: string`，`cursor?: integer = 0` | `200 {status, entries: [{path, is_dir}], next_cursor?}` |
 | `files/folder-counts` | `path?: string = ""`，`require_mount?: boolean = false` | `200 {folder_counts: {<子目录名称>: integer}}` |
 | `missing-directories` | `paths: string[]`，最多 20 个 | `200 {missing_paths: string[]}` |
+| `files/download` | `path: string`，`entries: {name: string, is_dir: boolean}[]` | 单个文件返回原文件，目录或多选返回 ZIP。类型变化返回 `409`。条目错误通过 `error.file_path` 给出云盘相对路径，下载失败时返回错误响应。 |
 | `files/mkdir` | `path: string`，`require_mount?: boolean = false` | `201`，响应体为空 |
 | `files/upload` | URL 查询参数为 `drive_id`、`path`，请求体为单个文件的二进制内容，使用 `application/octet-stream` | `201`，响应体为空 |
 | `files/delete` | `path: string`，`is_dir: boolean` | `204`，响应体为空，目标已经删除时也返回成功 |

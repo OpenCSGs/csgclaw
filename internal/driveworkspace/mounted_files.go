@@ -10,6 +10,8 @@ import (
 	"path"
 	"path/filepath"
 	"syscall"
+
+	"csgclaw/internal/utils/filebrowse"
 )
 
 // MountedFiles uses the directory handle acquired when rclone mounted the
@@ -41,14 +43,16 @@ func fileError(err error) error {
 }
 
 func (f MountedFiles) readDir(rel string) ([]fs.DirEntry, error) {
-	name := "."
-	if rel != "" {
-		var err error
-		if name, err = mountedName(rel); err != nil {
-			return nil, err
+	var dir *os.File
+	var err error
+	if rel == "" {
+		dir, err = f.Root.Open(".")
+	} else {
+		if !ValidFilePath(rel) {
+			return nil, ErrFilePath
 		}
+		dir, err = filebrowse.OpenRelativeRootEntry(f.Root, rel)
 	}
-	dir, err := f.Root.Open(name)
 	if err != nil {
 		return nil, fileError(err)
 	}
@@ -209,4 +213,80 @@ func (f MountedFiles) Upload(ctx context.Context, rel, localFile string) error {
 		return fileError(err)
 	}
 	return nil
+}
+
+func (f MountedFiles) stat(_ context.Context, rel string) (FileEntry, error) {
+	name, err := mountedName(rel)
+	if err != nil {
+		return FileEntry{}, ErrDownloadUnsupported
+	}
+	info, err := f.Root.Lstat(name)
+	if err != nil {
+		return FileEntry{}, fileError(err)
+	}
+	if !info.IsDir() && !info.Mode().IsRegular() {
+		return FileEntry{}, ErrDownloadUnsupported
+	}
+	return FileEntry{Name: filepath.Base(name), IsDir: info.IsDir(), ModTime: info.ModTime()}, nil
+}
+
+// Check the type on the open handle so a replaced path cannot change the transfer.
+func (f MountedFiles) openDownloadEntry(ctx context.Context, rel string, wantDir bool) (*os.File, error) {
+	file, err := filebrowse.OpenRelativeRootEntry(f.Root, rel)
+	if err != nil {
+		// The bounded open can reject an entry that changed type during its checks.
+		if entry, statErr := f.stat(ctx, rel); statErr != nil {
+			return nil, statErr
+		} else if entry.IsDir != wantDir {
+			return nil, ErrDownloadTypeChanged
+		}
+		return nil, fileError(err)
+	}
+	info, err := file.Stat()
+	if err != nil {
+		file.Close()
+		return nil, fileError(err)
+	}
+	if info.IsDir() != wantDir {
+		file.Close()
+		return nil, ErrDownloadTypeChanged
+	}
+	return file, nil
+}
+
+func (f MountedFiles) downloadChildren(ctx context.Context, rel string) ([]FileEntry, error) {
+	dir, err := f.openDownloadEntry(ctx, rel, true)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	names, err := dir.Readdirnames(-1)
+	if err != nil {
+		return nil, fileError(err)
+	}
+	children := make([]FileEntry, 0, len(names))
+	for _, name := range names {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		child := path.Join(rel, name)
+		entry, err := f.stat(ctx, child)
+		if err != nil {
+			return nil, &EntryError{Path: child, Err: err}
+		}
+		children = append(children, entry)
+	}
+	return children, nil
+}
+
+func (f MountedFiles) DownloadFile(ctx context.Context, rel string, dst io.Writer) error {
+	file, err := f.openDownloadEntry(ctx, rel, false)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	stop := context.AfterFunc(ctx, func() { file.Close() })
+	defer stop()
+	_, err = io.Copy(dst, file)
+	return fileError(err)
 }

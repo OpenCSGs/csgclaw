@@ -21,7 +21,7 @@ import { fetchWorkspaceDirectory } from "@/api/chatFiles";
 import { StartTaskPage } from "@/pages/StartTaskPage/StartTaskPage";
 import type { IMConversation, LocaleCode } from "@/models/conversations";
 import { createTranslator } from "@/shared/i18n";
-import { getDriveChildFolderCounts, listDriveFiles } from "@/api/driveFiles";
+import { createDriveDirectory, getDriveChildFolderCounts, listDriveFiles } from "@/api/driveFiles";
 import { getMissingDriveDirectories, getPersonalDrive } from "@/api/driveWorkspace";
 import { fetchRelayCatalog } from "@/api/relay";
 import { cloudAgentFixture } from "../helpers/cloudAgentFixture";
@@ -55,6 +55,7 @@ vi.mock("@/api/agentResources", () => ({
   matchAgentSkillShorthand: vi.fn().mockResolvedValue(""),
 }));
 vi.mock("@/api/driveFiles", () => ({
+  createDriveDirectory: vi.fn(),
   listDriveFiles: vi.fn(),
   getDriveChildFolderCounts: vi.fn().mockResolvedValue({}),
 }));
@@ -1858,15 +1859,98 @@ it("checks the mount again when reopening the drive picker and allows retry", as
   };
   vi.mocked(listDriveFiles).mockResolvedValue([]);
   await openPicker();
-  await screen.findByText("driveNoSubfolders");
+  await screen.findByText("driveNoProjects");
   await user.keyboard("{Escape}");
   vi.mocked(listDriveFiles).mockRejectedValueOnce(new Error("Drive mount failed"));
   await openPicker();
   expect(await screen.findByRole("alert")).toHaveTextContent("Drive mount failed");
   expect(screen.getByRole("button", { name: "driveUseFolder" })).toBeDisabled();
   await user.click(screen.getByRole("button", { name: "driveRetry" }));
-  await screen.findByText("driveNoSubfolders");
-  expect(screen.getByRole("button", { name: "driveUseFolder" })).toBeEnabled();
+  await screen.findByText("driveNoProjects");
+  expect(screen.getByRole("button", { name: "driveNewProject" })).toBeEnabled();
+});
+
+it("keeps folder creation, browsing and selection available when counts fail", async () => {
+  setup("/new?agent=u-worker", "test-model", { authenticated: true });
+  const user = userEvent.setup();
+  vi.mocked(listDriveFiles).mockImplementation(async (_, path) => [
+    { name: "Child", path: path ? path + "/Child" : "Child", is_dir: true, mime_type: "", modified_at: "" },
+  ]);
+  const counts = vi.mocked(getDriveChildFolderCounts);
+  counts.mockRejectedValueOnce(new Error("counts unavailable")).mockRejectedValueOnce(new Error("counts unavailable"));
+  await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
+  await user.click(screen.getByRole("option", { name: "driveBrowseDirectories" }));
+  await waitFor(() => expect(counts).toHaveBeenCalledWith("personal-alice", "", expect.any(AbortSignal)));
+  const child = await screen.findByRole("button", { name: "Child" });
+  expect(child).not.toHaveAttribute("aria-description");
+  await user.click(screen.getByRole("button", { name: "driveNewProject" }));
+  expect(await screen.findByRole("textbox", { name: "driveProjectName" })).toBeVisible();
+  await user.keyboard("{Escape}");
+  await user.click(child);
+  await waitFor(() => expect(counts).toHaveBeenCalledWith("personal-alice", "Child", expect.any(AbortSignal)));
+  await user.click(screen.getByRole("button", { name: "driveNewFolder" }));
+  expect(await screen.findByRole("textbox", { name: "driveFolderName" })).toBeVisible();
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "driveUseFolder" }));
+  expect(screen.getByRole("combobox", { name: "iaWorkdirTitle" })).toHaveTextContent("Child");
+});
+
+it("creates a project, then selects its new subfolder for the conversation", async () => {
+  const { create } = setup("/new?agent=u-worker", "test-model", { authenticated: true, locale: "zh" });
+  const t = createTranslator("zh");
+  const user = userEvent.setup();
+  vi.mocked(listDriveFiles).mockResolvedValue([]);
+  vi.mocked(createDriveDirectory).mockReset().mockResolvedValue(undefined);
+  const menu = screen.getByRole("combobox", { name: t("iaWorkdirTitle") });
+  await user.click(menu);
+  await user.click(screen.getByRole("option", { name: t("driveBrowseDirectories") }));
+  const newProject = screen.getByRole("button", { name: "新建项目" });
+  await waitFor(() => expect(newProject).toBeEnabled());
+  expect(screen.getByRole("button", { name: "使用这个目录" })).toBeDisabled();
+  await user.click(newProject);
+  let name = screen.getByRole("textbox", { name: "项目名称" });
+  expect(name).toHaveValue("新建项目");
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(newProject).toHaveFocus());
+  expect(createDriveDirectory).not.toHaveBeenCalled();
+  await user.click(newProject);
+  name = screen.getByRole("textbox", { name: "项目名称" });
+  await user.clear(name);
+  expect(screen.getByRole("button", { name: "创建" })).toBeDisabled();
+  await user.type(name, "bad/name{Enter}");
+  expect(await screen.findByText(t("errors.drive_file_invalid_path"))).toBeVisible();
+  expect(createDriveDirectory).not.toHaveBeenCalled();
+  await user.clear(name);
+  vi.mocked(createDriveDirectory).mockRejectedValueOnce({ code: "drive_file_exists" });
+  await user.type(name, "Reports{Enter}");
+  expect(await screen.findByText(t("errors.drive_file_exists"))).toBeVisible();
+  expect(name).toHaveValue("Reports");
+  await user.clear(name);
+  await user.type(name, "Research{Enter}");
+  expect(createDriveDirectory).toHaveBeenLastCalledWith("personal-alice", "Research", true);
+  const folder = await screen.findByRole("button", { name: "新建文件夹" });
+  await waitFor(() => expect(folder).toBeEnabled());
+  await user.click(folder);
+  name = screen.getByRole("textbox", { name: "文件夹名称" });
+  expect(name).toHaveValue("新建文件夹");
+  expect(screen.getByText(t("driveCreateLocation", { path: "全部项目 / Research" }))).toBeVisible();
+  await user.clear(name);
+  await user.type(name, "Notes{Enter}");
+  expect(createDriveDirectory).toHaveBeenLastCalledWith("personal-alice", "Research/Notes", true);
+  await waitFor(() => expect(menu).toHaveTextContent("Notes"));
+  await user.type(screen.getByRole("textbox", { name: t("taskEntryPrompt") }), "Check files");
+  await user.click(screen.getByRole("button", { name: t("taskEntryStart") }));
+  await waitFor(() =>
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        configuration: expect.objectContaining({
+          drive_id: "personal-alice",
+          workspace_dir: "/Users/alice/CSGDrive/account/Research/Notes",
+        }),
+      }),
+    ),
+  );
 });
 
 it.each(["/new?agent=u-worker", "/new?team=team-1"])(
@@ -1895,7 +1979,7 @@ it.each(["/new?agent=u-worker", "/new?team=team-1"])(
     expect(screen.queryByRole("button", { name: "note.txt" })).toBeNull();
     expect(getPersonalDrive).toHaveBeenCalled();
     expect(listDriveFiles).toHaveBeenCalledWith("personal-alice", "", expect.anything(), true);
-    expect(screen.getByRole("dialog")).toHaveTextContent("alice");
+    expect(screen.getByRole("dialog")).toHaveTextContent("driveAllProjects");
     expect(screen.getByRole("dialog")).not.toHaveTextContent("drive-1");
     await user.click(await screen.findByRole("button", { name: "Reports" }));
     await user.click(await screen.findByRole("button", { name: "Archive" }));

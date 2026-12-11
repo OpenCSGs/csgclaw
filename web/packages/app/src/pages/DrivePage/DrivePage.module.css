@@ -214,16 +214,20 @@
 }
 .selectionBar {
   display: flex;
+  flex: none;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  margin: 10px 20px;
-  padding: 8px 12px;
-  border: 1px solid color-mix(in oklab, var(--primary) 30%, transparent);
+  gap: 10px;
+  margin: 0 20px 8px;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
   border-radius: var(--radius-md);
-  background: var(--primary-soft);
-  color: var(--primary-strong);
-  font: var(--text-xs-normal);
+  background: var(--panel-soft);
+  font-size: 12px;
+}
+.selectionBar strong {
+  color: var(--text);
+  font-weight: 600;
 }
 .sortButton,
 .rowActions button {
@@ -343,8 +347,8 @@ button.fileName:hover .nameText {
   align-items: center;
   justify-content: center;
 }
-.table tr[data-selected="true"] {
-  background: var(--primary-soft);
+.table tbody tr[data-selected="true"] {
+  background: color-mix(in oklab, var(--primary) 12%, transparent);
 }
 .selectionColumn {
   width: 62px;
@@ -360,20 +364,6 @@ button.fileName:hover .nameText {
 }
 .actionsColumn {
   width: 96px;
-}
-.createField[data-csg-field] {
-  --csgclaw-ui-field-label-color: var(--text);
-  --csgclaw-ui-field-label-font-size: 13px;
-  --csgclaw-ui-field-label-line-height: 18px;
-  --csgclaw-ui-field-label-font-weight: 500;
-  gap: 6px;
-  margin: 0;
-}
-.createField :global(.field-hint) {
-  margin-top: 4px;
-  font-size: 12px;
-  line-height: 17px;
-  overflow-wrap: anywhere;
 }
 .notice,
 .empty {

@@ -994,7 +994,7 @@ Notes:
 
 ## Local Drive API
 
-All ten routes use `POST /api/v1/local/drive/<route>`. Send one JSON object with `Content-Type: application/json`, except for binary uploads. The caller needs a signed-in account in a supported Drive environment and either a same-origin loopback connection or a server management credential. Opening the local file manager also requires a local desktop session.
+All routes use `POST /api/v1/local/drive/<route>`. Send one JSON object with `Content-Type: application/json`, except for binary uploads. The caller needs a signed-in account in a supported Drive environment and either a same-origin loopback connection or a server management credential. Opening the local file manager also requires a local desktop session.
 
 Call `personal` with `{}` and use its opaque `drive_id` for every subsequent request. Paths use `/` and are relative to the Drive root, including paths in search and list responses. The empty string identifies the root. File operations that target an entry require a nonempty path. Byte counts are integers and timestamps use RFC3339. In the table, `?` marks an optional field. The request column lists fields in addition to the required `drive_id`.
 
@@ -1006,6 +1006,7 @@ Call `personal` with `{}` and use its opaque `drive_id` for every subsequent req
 | `files/search` | `query: string`, `cursor?: integer = 0` | `200 {status, entries: [{path, is_dir}], next_cursor?}` |
 | `files/folder-counts` | `path?: string = ""`, `require_mount?: boolean = false` | `200 {folder_counts: {<child name>: integer}}` |
 | `missing-directories` | `paths: string[]` (at most 20) | `200 {missing_paths: string[]}` |
+| `files/download` | `path: string`, `entries: {name: string, is_dir: boolean}[]` | Single file or ZIP attachment. A changed type returns `409`. Entry errors include the Drive-relative `error.file_path`; failed requests return no attachment. |
 | `files/mkdir` | `path: string`, `require_mount?: boolean = false` | `201`, empty body |
 | `files/upload` | Query parameters `drive_id`, `path`. Body contains one file as `application/octet-stream` | `201`, empty body |
 | `files/delete` | `path: string`, `is_dir: boolean` | `204`, empty body, including when the entry is already absent |

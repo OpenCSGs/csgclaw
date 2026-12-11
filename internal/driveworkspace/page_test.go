@@ -57,7 +57,7 @@ func TestPageUsesStartupDecisionWhileWorkspaceChecksEachAccess(t *testing.T) {
 				_ = json.NewEncoder(w).Encode(map[string]any{"mountPoints": []map[string]string{{"mountPoint": drive.Point}}})
 			}))
 			defer server.Close()
-			m := Manager{mounts: map[string]*mount{drive.ID: {PersonalDrive: drive, address: server.URL, root: root, done: make(chan struct{})}}}
+			m := Manager{mounts: map[string]*mount{drive.ID: {PersonalDrive: drive, root: root, rcloneControl: rcloneControl{address: server.URL, done: make(chan struct{})}}}}
 			m.StartPage(t.Context())
 			checkPage := func() {
 				t.Helper()

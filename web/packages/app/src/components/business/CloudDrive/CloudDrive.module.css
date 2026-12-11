@@ -24,3 +24,17 @@
 .dialog :global(.csg-dialog-footer) button {
   font-weight: 400;
 }
+.createField[data-csg-field] {
+  --csgclaw-ui-field-label-color: var(--text);
+  --csgclaw-ui-field-label-font-size: 13px;
+  --csgclaw-ui-field-label-line-height: 18px;
+  --csgclaw-ui-field-label-font-weight: 500;
+  gap: 6px;
+  margin: 0;
+}
+.createField :global(.field-hint) {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 17px;
+  overflow-wrap: anywhere;
+}

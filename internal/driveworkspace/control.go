@@ -1,34 +1,111 @@
 package driveworkspace
 
 import (
+	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"sync"
 	"time"
+
+	"csgclaw/internal/processgroup"
 )
 
-var controlClient = &http.Client{Transport: &http.Transport{Proxy: nil}, Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+var controlClient = &http.Client{Transport: &http.Transport{Proxy: nil, DisableCompression: true}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
+type rcloneControl struct {
+	address, password string
+	done              chan struct{}
+	pid               int
+	stopProcess       func()
+}
+
+func startRcloneControl(ctx context.Context, cmd *exec.Cmd, a account, directoryMarkers bool) (*rcloneControl, error) {
+	stopCredentials, err := a.configureRclone(cmd)
+	if err != nil {
+		return nil, err
+	}
+	p := &rcloneControl{password: rand.Text(), done: make(chan struct{})}
+	cmd.Env = append(cmd.Env, "RCLONE_CONFIG_DRIVE_DIRECTORY_MARKERS="+strconv.FormatBool(directoryMarkers), "RCLONE_RC_USER=csgclaw", "RCLONE_RC_PASS="+p.password)
+	// Discover the port actually bound by the child. Never forward its diagnostics or credentials.
+	read, write, err := os.Pipe()
+	if err != nil {
+		stopCredentials()
+		return nil, err
+	}
+	cmd.Stderr = write
+	stopProcess, err := startControlProcess(cmd)
+	if err != nil {
+		stopCredentials()
+		read.Close()
+		write.Close()
+		return nil, err
+	}
+	p.pid = cmd.Process.Pid
+	p.stopProcess = sync.OnceFunc(stopProcess)
+	write.Close()
+	address := make(chan string, 1)
+	go func() {
+		defer read.Close()
+		scanner := bufio.NewScanner(read)
+		for scanner.Scan() {
+			_, raw, ok := strings.Cut(scanner.Text(), "Serving remote control on ")
+			if !ok {
+				continue
+			}
+			u, err := url.Parse(strings.TrimSpace(raw))
+			if err == nil && u.Scheme == "http" && u.Hostname() == "127.0.0.1" && u.Port() != "" {
+				select {
+				case address <- "http://" + u.Host:
+				default:
+				}
+			}
+		}
+	}()
+	go func() {
+		_ = cmd.Wait()
+		p.stopProcess()
+		stopCredentials()
+		close(p.done)
+	}()
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	select {
+	case <-ctx.Done():
+		p.terminate()
+		return nil, ctx.Err()
+	case <-p.done:
+		return nil, errors.New("rclone control service failed to start")
+	case p.address = <-address:
+	}
+	return p, nil
+}
+
+func (p *rcloneControl) terminate() {
+	p.stopProcess()
+	select {
+	case <-p.done:
+	case <-time.After(2 * time.Second):
+		if err := processgroup.Stop(p.pid, true); err == nil {
+			<-p.done
+		}
+	}
+}
 
 func (p *mount) call(ctx context.Context, method string, input map[string]any, out any) error {
-	if input == nil {
-		input = map[string]any{}
-	}
-	data, err := json.Marshal(input)
-	if err != nil {
-		return err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.address+"/"+method, bytes.NewReader(data))
-	if err != nil {
-		return err
-	}
-	req.SetBasicAuth("csgclaw", p.password)
-	req.Header.Set("Content-Type", "application/json")
-	res, err := controlClient.Do(req)
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	res, err := p.post(ctx, method, input)
 	if err != nil {
 		return err
 	}
@@ -41,7 +118,31 @@ func (p *mount) call(ctx context.Context, method string, input map[string]any, o
 	}
 	return nil
 }
-func (p *mount) exited() bool {
+
+func (p *rcloneControl) post(ctx context.Context, method string, input map[string]any) (*http.Response, error) {
+	if input == nil {
+		input = map[string]any{}
+	}
+	data, err := json.Marshal(input)
+	if err != nil {
+		return nil, err
+	}
+	return p.request(ctx, http.MethodPost, method, bytes.NewReader(data))
+}
+
+func (p *rcloneControl) request(ctx context.Context, verb, path string, body io.Reader) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, verb, p.address+(&url.URL{Path: "/" + path}).EscapedPath(), body)
+	if err != nil {
+		return nil, err
+	}
+	req.SetBasicAuth("csgclaw", p.password)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	return controlClient.Do(req)
+}
+
+func (p *rcloneControl) exited() bool {
 	select {
 	case <-p.done:
 		return true
