@@ -13,6 +13,7 @@ import {
   subscribeToComposerDraft,
 } from "@/shared/storage/composerDrafts";
 import { isResourceSnapshot } from "@/models/agentResources";
+import { scionRecipientIDs } from "@/models/scion";
 import { isStoredTaskPromptMention, type TaskPromptMention, withoutTaskPromptFiles } from "./taskPromptMentions";
 import conversationSendButtonStyles from "@/components/business/ConversationPane/ConversationSendButton.module.css";
 import { CloudPrivacyDialog } from "@/components/business/CloudPrivacyDialog";
@@ -72,7 +73,7 @@ import {
 } from "@/models/agents";
 import { modelProviderConfigUsesOpenCSG } from "@/models/modelProviders";
 import { taskConversationTitle } from "@/models/taskConversations";
-import { RoomTypes, type IMConversation } from "@/models/conversations";
+import { localIdentitiesMatch, RoomTypes, type IMConversation } from "@/models/conversations";
 import styles from "./StartTaskPage.module.css";
 import { TargetPicker, SOLO_TEAM_ID } from "./components/TargetPicker";
 import {
@@ -222,7 +223,6 @@ function StartTaskForm({
   const target = targetOverride || location.state?.draftSelection?.target || "";
   const [collaborationMode, setCollaborationMode] = useState<keyof typeof collaborationModes>(RoomTypes.onDemand);
   const [scionRepo, setScionRepo] = useState("");
-  // A flow belongs to the team it was composed for; another team falls back to the roundtable.
   const collaborationModeID = useId();
   const { title: modeTitle, hint: modeHint, icon: ModeIcon } = collaborationModes[collaborationMode];
   const [examplesHidden, setExamplesHidden] = useState(() => {
@@ -457,11 +457,30 @@ function StartTaskForm({
   const readySidebar = sidebar;
   const { t } = sidebar;
   const entry = controller.taskEntry;
-  const recipient = selectedCloud ? undefined : selectedAgent || manager;
-  const selectedProfile = recipient
-    ? effectiveConversationProfile(recipient, selectedAgent ? configuration : undefined, controller.modelProviders)
-    : null;
-  const modelMissing = recipient && (selectedProfile?.profile_complete === false || !selectedProfile?.model_id);
+  function recipientProfiles(prompt: string) {
+    if (selectedCloud) return [];
+    let recipients = [selectedAgent ?? manager];
+    if (scion && !selectedAgent) {
+      const addressed = scionRecipientIDs(
+        promptMentions.serialize(prompt),
+        mentionMembers,
+        resolveAgentChannelUserID(coordinator) || coordinator?.id,
+      );
+      recipients = agents.filter((agent) =>
+        addressed.some(
+          (id) => localIdentitiesMatch(id, resolveAgentChannelUserID(agent)) || localIdentitiesMatch(id, agent.id),
+        ),
+      );
+    }
+    return recipients.flatMap((agent) =>
+      agent
+        ? [effectiveConversationProfile(agent, selectedAgent ? configuration : undefined, controller.modelProviders)]
+        : [],
+    );
+  }
+  const missingModel = (profile: ReturnType<typeof effectiveConversationProfile>) =>
+    profile?.profile_complete === false || !profile?.model_id;
+  const modelMissing = recipientProfiles(draft).some(missingModel);
   const targetName = selectedCloud?.name || selectedAgent?.name || selectedTeam?.title || t("taskEntrySolo");
 
   function resetFilePanel(nextCloud = cloudTarget, clearDrafts = false) {
@@ -738,16 +757,20 @@ function StartTaskForm({
     setError("");
     const releaseDraft = subscribeToComposerDraft(draftKey, () => {});
     try {
-      if (modelMissing) throw new Error(t("taskEntryModelMissing"));
+      const profiles = recipientProfiles(prompt);
+      if (profiles.some(missingModel)) throw new Error(t("taskEntryModelMissing"));
       if (!empty) {
-        if (modelProviderConfigUsesOpenCSG(selectedProfile) && !readySidebar.onRequireOpenCSGAuthentication?.()) return;
-        const provider = normalizeAuthProviderName(selectedProfile?.provider);
+        if (profiles.some(modelProviderConfigUsesOpenCSG) && !readySidebar.onRequireOpenCSGAuthentication?.()) return;
         if (
-          providerNeedsAuth(provider) &&
-          controller.agentViewProps?.authStatuses?.[provider]?.authenticated === false
-        ) {
+          profiles.some((profile) => {
+            const provider = normalizeAuthProviderName(profile?.provider);
+            return (
+              providerNeedsAuth(provider) &&
+              controller.agentViewProps?.authStatuses?.[provider]?.authenticated === false
+            );
+          })
+        )
           throw new Error(t("authRequired"));
-        }
       }
       let room = created.current;
       if (!room) {
@@ -762,7 +785,8 @@ function StartTaskForm({
                   ...agentIDs.map((id) => resolveAgentChannelUserID(agents.find((item) => item.id === id)) || id),
                 ]),
               ).filter(Boolean);
-        if (!selectedCloud && !selectedAgent && !manager) throw new Error(t("taskEntryManagerMissing"));
+        if (!selectedCloud && !selectedAgent && !(scion ? coordinator : manager))
+          throw new Error(t("taskEntryManagerMissing"));
         if (selectedTeam && agentIDs.some((id) => !agents.some((agent) => agent.id === id))) {
           throw new Error(t("taskEntryMembersMissing"));
         }

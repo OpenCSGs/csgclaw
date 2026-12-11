@@ -1600,6 +1600,7 @@ export function mergeRoomMetadataUpdateInData<T extends IMData | null | undefine
           custom_title: Boolean(conversation.custom_title),
           archived: Boolean(conversation.archived),
           pinned: Boolean(conversation.pinned),
+          flow: conversation.flow ?? item.flow,
           coordinator_id: conversation.coordinator_id ?? item.coordinator_id,
           coordinator_instructions: conversation.coordinator_instructions,
           coordinator_default_instructions:

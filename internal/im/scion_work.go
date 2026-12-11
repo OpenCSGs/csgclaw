@@ -174,6 +174,24 @@ func (s *Service) scionReplyMentionLocked(room Room, sender, source string) stri
 		!s.isScionAgentMemberLocked(room.Members, sender) {
 		return ""
 	}
+	i := messageIndexByID(room.Messages, source)
+	if i < 0 {
+		return ""
+	}
+	message := room.Messages[i]
+	id := s.resolveRoomUserIDLocked(message.SenderID)
+	if message.Event != nil || !humanRole(s.users[id].Role) || !containsUserIDInRoom(room, id) {
+		return ""
+	}
+	if room.IsScion() {
+		// Use the same captured recipient as unread admission, including when
+		// the coordinator changes while an earlier turn is still running.
+		if shouldNotifyParticipant(room, s.users[id], message, sender) {
+			return id
+		}
+		return ""
+	}
+	// Repository-backed hosted plans predate the Scion room type.
 	coordinator := room.CoordinatorID
 	if coordinator == "" && room.Flow != nil && len(room.Flow.Stages) > 0 {
 		coordinator = room.Flow.Stages[0].Owner
@@ -181,22 +199,8 @@ func (s *Service) scionReplyMentionLocked(room Room, sender, source string) stri
 	if coordinator == "" {
 		coordinator = room.ManagerID
 	}
-	if room.IsScion() {
-		coordinator = s.defaultScionCoordinatorLocked(room, ScionRoomCoordinator(room))
-	}
-	isCoordinator := s.resolveRoomUserIDLocked(coordinator) == sender
-	for i := len(room.Messages) - 1; i >= 0; i-- {
-		message := room.Messages[i]
-		if message.ID != source {
-			continue
-		}
-		id := s.resolveRoomUserIDLocked(message.SenderID)
-		if message.Event == nil && humanRole(s.users[id].Role) && containsUserIDInRoom(room, id) {
-			if isCoordinator || (room.IsScion() && containsMentionID(message.Mentions, sender)) {
-				return id
-			}
-		}
-		break
+	if s.resolveRoomUserIDLocked(coordinator) == sender {
+		return id
 	}
 	return ""
 }

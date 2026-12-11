@@ -1,3 +1,4 @@
+import { mentionMarkupPattern } from "@/components/business/MessageContent/mentions";
 import type { ScionCloseReason } from "@/api/scionRooms";
 import type { IMUser, TranslateFn } from "@/models/conversations";
 
@@ -44,4 +45,50 @@ export function scionActorName(names: Record<string, string> | undefined, id?: s
 
 export function scionCloseReasonLabel(reason: ScionCloseReason, t: TranslateFn) {
   return t(reason === "not_planned" ? "scionIssueNotPlanned" : "scionIssueCompleted");
+}
+
+const handleStartPattern = /(?<![\p{L}\p{M}\p{N}._-])@/gu;
+const mentionNameDelimiter = /^[@<>"/\\\p{Cc}]$/u;
+const whitespaceCharacter = /^\s$/u;
+const nextNameContinuation = /^[\p{L}\p{M}\p{N}._-]/u;
+const maxMentionNameRunes = 64;
+
+// Match IM's longest known name, including spaces and punctuation within names.
+function longestScionHandle(text: string, start: number, names: ReadonlyMap<string, string>) {
+  let end = start;
+  let size = 0;
+  let match: { id: string; end: number } | undefined;
+  for (const rune of text.slice(start)) {
+    if (size >= maxMentionNameRunes || mentionNameDelimiter.test(rune)) break;
+    size += 1;
+    end += rune.length;
+    if (whitespaceCharacter.test(rune) || nextNameContinuation.test(text.slice(end, end + 2))) continue;
+    const id = names.get(text.slice(start, end).toLowerCase());
+    if (id) match = { id, end };
+  }
+  return match;
+}
+
+export function scionRecipientIDs(
+  content: string,
+  members: readonly { id: string; name?: string | null }[],
+  coordinator: string | null | undefined,
+): string[] {
+  const unquoted = content.replace(/@"(?:[^"\\]|\\.)*"/gu, " ");
+  const recipients = new Set(Array.from(unquoted.matchAll(mentionMarkupPattern), (match) => match[1]));
+  const text = unquoted.replace(mentionMarkupPattern, " ");
+  const names = new Map<string, string>();
+  for (const member of members) {
+    if (member.name) names.set(member.name.toLowerCase(), member.id);
+  }
+  let nameEnd = 0;
+  for (const start of text.matchAll(handleStartPattern)) {
+    if (start.index < nameEnd) continue;
+    const match = longestScionHandle(text, start.index + 1, names);
+    if (match) {
+      nameEnd = match.end;
+      recipients.add(match.id);
+    }
+  }
+  return recipients.size || !coordinator ? [...recipients] : [coordinator];
 }

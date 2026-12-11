@@ -88,6 +88,7 @@ function setup(
     authenticated?: boolean;
     configuration?: { model_provider_id?: string; model_id?: string; workspace_dir?: string };
     managerDirectory?: string;
+    teamLead?: string;
     managerDisplayName?: string;
     locale?: LocaleCode;
     workerName?: string;
@@ -136,7 +137,9 @@ function setup(
         },
         { id: "u-outsider", name: "Outside team", user_id: "outsider", model_id: model },
       ],
-      teams: [{ id: "team-1", title: "Team", lead_agent_id: "u-manager", member_agent_ids: ["u-worker"] }],
+      teams: [
+        { id: "team-1", title: "Team", lead_agent_id: options.teamLead ?? "u-manager", member_agent_ids: ["u-worker"] },
+      ],
       onCreateAgent,
       onCreateCustomAgent: onCreateAgent,
       onOpenCreateTeam: vi.fn(),
@@ -645,6 +648,26 @@ describe("StartTaskPage task preparation", () => {
       openTab.mockRestore();
     }
   });
+  it.each([
+    ["u-worker", "Please review"],
+    ["u-manager", "@QA Reviewer please review"],
+  ])("checks the Scion recipient's model with team leader %s and prompt %s", async (teamLead, prompt) => {
+    const { create, requireAuth } = setup("/new?team=team-1", "test-model", {
+      provider: "opencsg",
+      authenticated: false,
+      teamLead,
+      workerName: "QA Reviewer",
+    });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
+    await user.click(screen.getByRole("option", { name: /scionRepo/ }));
+    await user.click(await screen.findByRole("option", { name: "acme/demo" }));
+    await user.type(screen.getByRole("textbox", { name: "inputPlaceholder" }), prompt);
+    await user.click(screen.getByRole("button", { name: "send" }));
+    expect(requireAuth).toHaveBeenCalledOnce();
+    expect(create).not.toHaveBeenCalled();
+  });
+
   it.each(["on_demand", "autonomous"])("creates %s collaboration using a team member snapshot", async (mode) => {
     vi.mocked(sendMessageRequest).mockResolvedValue({} as never);
     const { create, open } = setup("/new?team=team-1");

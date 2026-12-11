@@ -66,6 +66,7 @@ it("applies Scion leader changes and restored instructions to an open room", () 
       coordinator_id: "qa",
       coordinator_instructions: undefined,
       collaboration_guide: "New guide",
+      flow: { kind: "linear", stages: [{ id: "draft", title: "Draft", owner: "qa", status: "review" }] },
     },
   );
   expect(updated.rooms[0]).toMatchObject({
@@ -73,6 +74,7 @@ it("applies Scion leader changes and restored instructions to an open room", () 
     coordinator_default_instructions: "Default",
     collaboration_guide: "New guide",
   });
+  expect(updated.rooms[0].flow?.stages[0].status).toBe("review");
   expect(updated.rooms[0].coordinator_instructions).toBeUndefined();
   expect(updated.rooms[0].messages).toBe(room.messages);
 });

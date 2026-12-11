@@ -37,6 +37,10 @@ func TestScionCoordinatorReplyMentionsHumanSender(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	next := "qa"
+	if _, err := s.UpdateRoom(room.ID, UpdateRoomRequest{CoordinatorID: &next}); err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		sender, source, want string
 	}{
