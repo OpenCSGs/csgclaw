@@ -119,7 +119,7 @@ describe("task conversation controls", () => {
   });
 });
 
-it("keeps the saved guide out of composer controls and does not carry a shared workspace into a private task", async () => {
+it("does not carry a shared workspace into a private task", async () => {
   const onNewTask = vi.fn();
   render(
     <TaskConversationControls
@@ -136,8 +136,7 @@ it("keeps the saved guide out of composer controls and does not carry a shared w
       onNewTask={onNewTask}
     />,
   );
-  expect(screen.queryByText("teamGuideTab")).not.toBeInTheDocument();
-  expect(screen.queryByText("Original team rules")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "teamGuideTab" })).not.toBeInTheDocument();
   fireEvent.focus(screen.getByLabelText("iaWorkdirTitle"));
   expect(await screen.findByRole("tooltip")).toHaveTextContent("/project");
   fireEvent.click(screen.getByRole("button", { name: "taskEntryNew" }));

@@ -20,7 +20,9 @@ import {
   isOnDemandConversation,
   resolveAgentForUser,
   resolveConversationUser,
+  roomType,
   RoomTypes,
+  usesUnreadNotifications,
 } from "@/models/conversations";
 import { MessagePreviewText } from "@/components/business/MessageContent";
 import { ChevronIcon, ComputerIcon, RoomPlusIcon, RoomsIcon } from "@/components/business/Icons";
@@ -333,10 +335,9 @@ export function WorkspaceConversationRow({
 }) {
   const isDirect = isDirectConversation(conversation);
   const onDemand = !isDirect && isOnDemandConversation(conversation);
-  const messages =
-    !isDirect && conversation.type === RoomTypes.autonomous
-      ? conversation.messages.filter((message) => !isAutonomousCoordinationNotice(message))
-      : conversation.messages;
+  const messages = usesUnreadNotifications(conversation)
+    ? conversation.messages.filter((message) => !isAutonomousCoordinationNotice(message))
+    : conversation.messages;
   const lastMessage = messages.at(-1);
   const displayUser = isDirect ? resolveConversationUser(conversation, currentUserID, usersById) : null;
   const directAgent = isDirect && displayUser ? resolveAgentForUser(agents, displayUser) : null;
@@ -393,14 +394,16 @@ export function WorkspaceConversationRow({
         )}
       </span>
       <span className={styles.conversationTail}>
-        {isDirect ? null : (
+        {isDirect && !conversation.scion_repository ? null : (
           <span className={classNames(styles.roomModeBadge, onDemand && styles.roomModeBadgeOnDemand)}>
             {t(
-              conversation.type === "autonomous"
-                ? "autonomousCollaboration"
-                : onDemand
-                  ? "onDemandCollaborationTag"
-                  : "freeCollaborationTag",
+              conversation.scion_repository || roomType(conversation) === RoomTypes.scion
+                ? "scionMode"
+                : roomType(conversation) === RoomTypes.autonomous
+                  ? "autonomousCollaboration"
+                  : onDemand
+                    ? "onDemandCollaborationTag"
+                    : "freeCollaborationTag",
             )}
           </span>
         )}

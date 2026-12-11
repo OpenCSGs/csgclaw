@@ -14,6 +14,7 @@ export function BrowserTab({
   onPopup,
   onOpenAddress,
   onReload,
+  scionPage = false,
   t,
 }: {
   url: string;
@@ -23,6 +24,7 @@ export function BrowserTab({
   onPopup: (url: string) => void;
   onOpenAddress?: (url: string) => void;
   onReload?: () => void;
+  scionPage?: boolean;
   t: TranslateFn;
 }) {
   const [address, setAddress] = useState(url);
@@ -60,6 +62,25 @@ export function BrowserTab({
     }
   }, [native.available, url]);
   const externalURL = html === undefined ? normalizeBrowserURL(address) || normalizeBrowserURL(url) : "";
+  if (url && !native.available && scionPage) {
+    return (
+      <section className={chatSidePanelStyles["chat-browser-tab"]} aria-label={t("chatBrowser")}>
+        <EmptyState
+          className={chatSidePanelStyles["chat-browser-empty"]}
+          icon={<ExternalLink size={22} />}
+          title={t("scionPageExternalTitle")}
+          description={t("scionPageExternalDescription")}
+          actions={
+            externalURL && (
+              <LinkButton href={externalURL} target="_blank" rel="noopener noreferrer" size="sm">
+                {t("scionOpenMenu")}
+              </LinkButton>
+            )
+          }
+        />
+      </section>
+    );
+  }
   return (
     <section data-chat-browser-tab className={chatSidePanelStyles["chat-browser-tab"]} aria-label={t("chatBrowser")}>
       <form

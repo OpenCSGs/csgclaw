@@ -8,6 +8,7 @@ import (
 
 	"csgclaw/internal/agentengine"
 	"csgclaw/internal/channel"
+	"csgclaw/internal/roomtask"
 	agentruntime "csgclaw/internal/runtime"
 )
 
@@ -58,7 +59,7 @@ func TextInput(binding channel.Binding, event channel.Event) []agentengine.Input
 		input = append(input, agentengine.InputPart{Kind: agentengine.InputPartText, Text: hidden})
 	}
 	if event.NotificationOnly {
-		input = append(input, agentengine.InputPart{Kind: agentengine.InputPartText, Text: "Unread message notification. Read the current scope with messages_read (acknowledge only a page with ack_token), or the companion CLI message read --unread. The unread counts and exact room/member/thread IDs are in the current server context. Decide whether you can act now. If you are waiting on a teammate or have no useful next step, finish with exactly <csgclaw-silent/> as the entire final answer. Later messages will wake you."})
+		input = append(input, agentengine.InputPart{Kind: agentengine.InputPartText, Text: "Unread message notification. Read the current scope with messages_read (acknowledge only a page with ack_token), or the companion CLI message read --unread. The unread counts and exact room/member/thread IDs are in the current server context.\n\n" + roomtask.ReplyInstructions})
 		return input
 	}
 	if text := strings.TrimSpace(event.Text); text != "" {

@@ -127,12 +127,18 @@ func TestScionLoginStartsProductionAuthorizationWhileSignedInToQA(t *testing.T) 
 		return login(r, input)
 	}))
 	h := &Handler{apps: s}
-	req := httptest.NewRequest(http.MethodPost, "http://localhost:18080/", strings.NewReader("{}"))
+	const returnURL = "http://localhost:18080/#/new?team=example"
+	req := httptest.NewRequest(http.MethodPost, "http://localhost:18080/", strings.NewReader(`{"return_url":"`+returnURL+`"}`))
 	req.SetPathValue("resource_id", resource.InstallationID)
 	rec := httptest.NewRecorder()
 	h.handleScionLogin(rec, req)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "https://opencsg.com/sso/login") {
 		t.Fatalf("response status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	for _, attempt := range h.scionLogins {
+		if attempt.returnURL != returnURL {
+			t.Fatalf("unexpected same-tab return URL: %q", attempt.returnURL)
+		}
 	}
 	var response auth.LoginResponse
 	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
@@ -165,6 +171,19 @@ func TestScionLoginStartsProductionAuthorizationWhileSignedInToQA(t *testing.T) 
 	}
 	if !h.withScionAccountStatus(resource).Authorized {
 		t.Fatal("QA workspace login must not invalidate distinct Scion authorization")
+	}
+
+	req = httptest.NewRequest(http.MethodPost, "http://localhost:18080/", strings.NewReader(`{"return_url":"`+returnURL+`","complete_in_new_tab":true}`))
+	req.SetPathValue("resource_id", resource.InstallationID)
+	rec = httptest.NewRecorder()
+	h.handleScionLogin(rec, req)
+	if rec.Code != http.StatusOK || len(h.scionLogins) != 1 {
+		t.Fatalf("expected a pending new-tab login, status = %d", rec.Code)
+	}
+	for _, attempt := range h.scionLogins {
+		if attempt.returnURL != "" {
+			t.Fatalf("new-tab authorization must show the completion page, got redirect to %q", attempt.returnURL)
+		}
 	}
 }
 

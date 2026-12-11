@@ -1744,6 +1744,52 @@ describe("useConversationController", () => {
     expect(openCSGAuthGuard.handleRuntimeAuthenticationError).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["hello", "qa", false],
+    ["@qa please check", "qa", true],
+    ["@dev please check", "qa", false],
+    ["@QA Reviewer (v2) please check", "QA Reviewer (v2)", true],
+    ['@"notes/@qa.txt" please check', "qa", false],
+  ] as const)("checks the Scion recipient for %s", async (content, reviewerName, needsLogin) => {
+    apiMocks.sendMessageRequest.mockResolvedValue(successfulMessage());
+    const guard = { ...openCSGAuthGuardStub(false), requireAuthentication: vi.fn(() => false) };
+    const room: IMConversation = {
+      id: "research",
+      type: RoomTypes.scion,
+      coordinator_id: "u-dev",
+      members: ["u-admin", "u-dev", "u-qa"],
+      messages: [],
+    };
+    const data = groupConversationData(room);
+    data.users = data.users.map((user) => (user.id === "u-qa" ? { ...user, name: reviewerName } : user));
+    const { result } = renderConversationController({
+      activeConversationId: room.id,
+      agents: [
+        { id: "u-dev", name: "dev", role: "worker", status: "running", model_provider_id: "local" },
+        {
+          id: "u-qa",
+          name: reviewerName,
+          role: "worker",
+          status: "running",
+          model_config: { model_provider_id: "opencsg" },
+        },
+      ],
+      data,
+      openCSGAuthGuard: guard,
+    });
+    const editor = document.createElement("div");
+    editor.textContent = content;
+    act(() => {
+      result.current.conversationViewProps.editorRef.current = editor;
+      result.current.conversationViewProps.onSyncComposer();
+    });
+    await act(async () => {
+      await result.current.conversationViewProps.onSendMessage();
+    });
+    expect(guard.requireAuthentication).toHaveBeenCalledTimes(needsLogin ? 1 : 0);
+    expect(apiMocks.sendMessageRequest).toHaveBeenCalledTimes(needsLogin ? 0 : 1);
+  });
+
   it("checks only mentioned agents in a free group", async () => {
     apiMocks.sendMessageRequest.mockResolvedValue(successfulMessage());
     const openCSGAuthGuard = openCSGAuthGuardStub(false);

@@ -95,8 +95,8 @@ func TestAutonomousPolicyCoordinatesWorkThroughPublicMessages(t *testing.T) {
 		}
 		for _, rule := range []string{
 			"use message_send to post one short public message",
-			"end this turn immediately with exactly <csgclaw-silent/>",
-			"Do not send a waiting update",
+			"follow the shared reply and silence rules",
+			"Do not send unsolicited waiting updates",
 			"Batch new unread notices and read them at a natural break",
 			"defer to the first clear commitment in room message order",
 			"yield the overlapping part at the next safe step",
@@ -109,6 +109,26 @@ func TestAutonomousPolicyCoordinatesWorkThroughPublicMessages(t *testing.T) {
 			if strings.Contains(scene, tool) {
 				t.Errorf("%s autonomous policy directs the agent to use %q", role, tool)
 			}
+		}
+	}
+}
+
+func TestConversationInstructionsShareReplyRulesAcrossModes(t *testing.T) {
+	for _, role := range []TurnRole{TurnRoleManager, TurnRoleWorker} {
+		policy := ConversationInstructions(role, "csgclaw-cli")
+		shared, _, _ := strings.Cut(policy, "### Direct conversation")
+		for _, rule := range []string{
+			"Answer a greeting or question addressed to you",
+			"even when it requires no task or tool",
+			"only when no public response is needed or when you have already published the reply successfully",
+			"Never append the silence marker to a reply.",
+		} {
+			if !strings.Contains(shared, rule) {
+				t.Errorf("%s shared reply policy is missing %q", role, rule)
+			}
+		}
+		if strings.Count(policy, AutonomousSilence) != 1 {
+			t.Errorf("%s policy repeats or omits the shared silence instructions", role)
 		}
 	}
 }

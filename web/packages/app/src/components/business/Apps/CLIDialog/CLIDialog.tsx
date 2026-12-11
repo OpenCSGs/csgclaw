@@ -43,9 +43,10 @@ type Props = {
   t: TranslateFn;
   onClose: () => void;
   onChanged: () => Promise<unknown>;
+  onScionConnected?: () => Promise<unknown>;
 };
 
-export function CLIDialog({ definition, existing, t, onClose, onChanged }: Props) {
+export function CLIDialog({ definition, existing, t, onClose, onChanged, onScionConnected }: Props) {
   const feishu = definition.app_id === "feishu";
   const scion = definition.app_id === "scion";
   const [resource, setResource] = useState(existing);
@@ -67,6 +68,9 @@ export function CLIDialog({ definition, existing, t, onClose, onChanged }: Props
         const value = await fetchAppResource(resourceID, abort.signal);
         if (!abort.signal.aborted) {
           setResource(value);
+          if (scion && value.enabled && value.authorized && !value.disconnected && onScionConnected) {
+            await onScionConnected();
+          }
           if (
             cancellingSession &&
             (value.operation?.session_id !== cancellingSession ||
@@ -103,8 +107,12 @@ export function CLIDialog({ definition, existing, t, onClose, onChanged }: Props
       window.removeEventListener("focus", refreshOnReturn);
       document.removeEventListener("visibilitychange", refreshOnReturn);
     };
-  }, [resourceID, cancellingSession, onChanged]);
+  }, [resourceID, cancellingSession, onChanged, onScionConnected, scion]);
   async function run(action: CLIAction) {
+    const scionLogin = scion && (action === "connect" || action === "login");
+    const navigation = scionLogin
+      ? prepareOAuthNavigation("opencsg-auth", { newTab: Boolean(onScionConnected) })
+      : null;
     setBusy(true);
     setError(null);
     try {
@@ -119,11 +127,13 @@ export function CLIDialog({ definition, existing, t, onClose, onChanged }: Props
           connect: false,
         }));
       setResource(current);
-      if (scion && (action === "connect" || action === "login")) {
+      if (navigation) {
         const target = new URL(window.location.href);
-        target.hash = `/connectors/${encodeURIComponent(current.installation_id)}`;
-        const { login_url } = await beginScionLogin(current.installation_id, target.href);
-        if (!login_url || !(await prepareOAuthNavigation("opencsg-auth").open(login_url))) {
+        if (!onScionConnected) target.hash = `/connectors/${encodeURIComponent(current.installation_id)}`;
+        const { login_url } = onScionConnected
+          ? await beginScionLogin(current.installation_id, target.href, { completeInNewTab: true })
+          : await beginScionLogin(current.installation_id, target.href);
+        if (!login_url || !(await navigation.open(login_url))) {
           throw new Error(t("csghubLoginFailed"));
         }
         await onChanged();
@@ -147,6 +157,7 @@ export function CLIDialog({ definition, existing, t, onClose, onChanged }: Props
       setResource({ ...current, operation });
       await onChanged();
     } catch (failure) {
+      navigation?.close();
       setError(failure);
     } finally {
       setBusy(false);

@@ -1,0 +1,99 @@
+package im
+
+import (
+	"crypto/sha256"
+	"fmt"
+	"strings"
+)
+
+// Resolve topics created by older versions without rewriting room history.
+func scionTopicID(source string) string {
+	return fmt.Sprintf("scion-topic-%x", sha256.Sum256([]byte(source)))
+}
+
+func scionTopicForSource(room *Room, source string) string {
+	if !room.IsScion() || source == "" {
+		return ""
+	}
+	i := messageIndexByID(room.Messages, source)
+	if i < 0 {
+		return ""
+	}
+	if thread := threadRootID(room.Messages[i]); thread != "" {
+		return thread
+	}
+	if root := scionTopicID(source); messageIndexByID(room.Messages, root) >= 0 {
+		return root
+	}
+	if IsScionCommentNotice(room.Messages[i]) || threadIndexByRoot(room.Threads, source) >= 0 {
+		return source
+	}
+	for _, work := range room.ScionWork {
+		if work.ThreadRootID == source {
+			return source
+		}
+	}
+	return ""
+}
+
+func (s *Service) ScionReplyTopic(roomID, source string) string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if room := s.rooms[roomID]; room != nil {
+		return scionTopicForSource(room, source)
+	}
+	return ""
+}
+
+// Link new work to an existing conversation message. The coordinator's reply
+// is authored by the coordinator; recording work never sends a chat message.
+func (s *Service) ScionWorkTopic(roomID, source string) (string, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	room := s.rooms[roomID]
+	if room == nil {
+		return "", ErrRoomNotFound
+	}
+	if !room.IsScion() || source == "" {
+		return "", nil
+	}
+	if root := scionTopicForSource(room, source); root != "" {
+		return root, nil
+	}
+	if messageIndexByID(room.Messages, source) < 0 {
+		return "", fmt.Errorf("the task's source message is unavailable")
+	}
+	return source, nil
+}
+
+// Only the current coordinator sends the wrap-up to main chat. Resolve the
+// human from the stored task topic; older room work falls back to its creator.
+func (s *Service) ReportScionResult(roomID, actor, topic, source string, pending bool, body string) (Message, error) {
+	s.mu.RLock()
+	room := s.rooms[roomID]
+	if room == nil || !room.IsScion() || strings.TrimSpace(body) == "" || room.Archived ||
+		s.defaultScionCoordinatorLocked(*room, ScionRoomCoordinator(*room)) != s.resolveRoomUserIDLocked(actor) {
+		s.mu.RUnlock()
+		return Message{}, fmt.Errorf("a Scion coordinator and report body are required")
+	}
+	if topic == "" {
+		topic = scionTopicForSource(room, source)
+		if topic == "" && messageIndexByID(room.Messages, source) >= 0 {
+			topic = source
+		}
+	}
+	user := room.CreatedBy
+	for _, message := range room.Messages {
+		if humanRole(s.users[message.SenderID].Role) && (message.ID == topic || scionTopicID(message.ID) == topic) {
+			user = message.SenderID
+			break
+		}
+	}
+	valid := containsUserIDInRoom(*room, user) && humanRole(s.users[user].Role)
+	s.mu.RUnlock()
+	if !valid || topic == "" {
+		return Message{}, fmt.Errorf("no active human requester or task topic for this report")
+	}
+	reportID := fmt.Sprintf("scion-report-%x", sha256.Sum256([]byte(fmt.Sprintf("%s/%s/%t", topic, actor, pending))))
+	return s.DeliverMessage(DeliverMessageRequest{RoomID: roomID, SenderID: actor, MentionID: user, MessageID: reportID, Content: body})
+}

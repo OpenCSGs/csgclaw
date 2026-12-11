@@ -67,6 +67,8 @@ export function useChatTools({
   const fileScope = useMemo(
     () => ({
       roomID: conversation.id,
+      scionRepository: conversation.scion_repository,
+      workspaceDir: conversation.configuration?.workspace_dir,
       workspaceAccess: workspaceAccess(account, savedDriveID, activeID),
       direct,
       sharedWorkspace: !direct && Boolean(conversation.configuration?.workspace_dir),
@@ -77,6 +79,7 @@ export function useChatTools({
       messages: conversation.messages,
     }),
     [
+      conversation.scion_repository,
       account,
       savedDriveID,
       activeID,
@@ -181,6 +184,7 @@ export function useChatTools({
   }, [patch]);
   const toolbar = createElement(ChatToolsToolbar, {
     controller,
+    scionRepository: conversation.scion_repository,
     onActivity: openActivity,
     hasRoomTasks,
     onOpenTool,

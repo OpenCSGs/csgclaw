@@ -95,6 +95,46 @@ func TestUnreadNotificationDurableAndNoTurnCeiling(t *testing.T) {
 	next := unreadSend(t, s, room.ID, "admin", "Continue", "")
 	unreadAdmit(t, s, room.ID, next.ID, "qa", true)
 }
+
+func TestScionUnreadOnlyIncludesDeliveredEntries(t *testing.T) {
+	s, _, path := unreadFixture(t)
+	room, err := s.CreateRoom(CreateRoomRequest{
+		Title: "Scion", CreatorID: "admin", MemberIDs: []string{"dev", "qa"},
+		Type: apitypes.RoomTypeScion, ScionRepository: "acme/demo", CoordinatorID: "dev",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain := unreadSend(t, s, room.ID, "admin", "Please coordinate", "")
+	handoff := unreadSend(t, s, room.ID, "dev", `<at user_id="qa">QA</at> review #7`, plain.ID)
+	unreadSend(t, s, room.ID, "dev", "Plain update", plain.ID)
+	response := unreadSend(t, s, room.ID, "qa", `<at user_id="dev">Dev</at> review done`, plain.ID)
+	unreadAdmit(t, s, room.ID, plain.ID, "qa", false)
+	unreadAdmit(t, s, room.ID, handoff.ID, "qa", true)
+	if notice := unreadAdmit(t, s, room.ID, plain.ID, "dev", true); notice.Count != 1 {
+		t.Fatalf("leader unread count: %+v", notice)
+	}
+	id := "qa"
+	if _, err := s.UpdateRoom(room.ID, UpdateRoomRequest{CoordinatorID: &id}); err != nil {
+		t.Fatal(err)
+	}
+	s, err = NewServiceFromPath(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	qa := unreadRead(t, s, room.ID, "qa", plain.ID, 50, true)
+	if len(qa.Messages) != 1 || qa.Messages[0].ID != handoff.ID {
+		t.Fatalf("wrong QA unread: %+v", qa.Messages)
+	}
+	dev := unreadRead(t, s, room.ID, "dev", "", 50, true)
+	peerReply := unreadRead(t, s, room.ID, "dev", plain.ID, 50, true)
+	if len(dev.Messages) != 1 || dev.Messages[0].ID != plain.ID || len(peerReply.Messages) != 1 || peerReply.Messages[0].ID != response.ID {
+		t.Fatalf("wrong Dev unread after leadership changed: %+v", dev.Messages)
+	}
+	followUp := unreadSend(t, s, room.ID, "admin", "Follow up", "")
+	unreadAdmit(t, s, room.ID, followUp.ID, "dev", false)
+	unreadAdmit(t, s, room.ID, followUp.ID, "qa", true)
+}
 func TestUnreadPagesOnlyAdvanceOnMatchingAck(t *testing.T) {
 	s, room, path := unreadFixture(t)
 	first := unreadSend(t, s, room.ID, "admin", "One", "")

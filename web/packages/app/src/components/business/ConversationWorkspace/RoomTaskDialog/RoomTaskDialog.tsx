@@ -1,3 +1,5 @@
+import { ScionPlan } from "../RoomTaskPanel/ScionPlan";
+import type { IMConversation } from "@/models/conversations";
 import { ListTodo, CheckCircle2, Circle, Eye } from "lucide-react";
 import {
   Button,
@@ -74,6 +76,7 @@ export function RoomTaskReference({
   );
 }
 type Props = Shared & {
+  scionRoom?: IMConversation;
   roomID: string;
   roomTitle: string;
   taskID: string;
@@ -83,6 +86,7 @@ type Props = Shared & {
   onRestoreFocus: () => void;
 };
 export function RoomTaskDialog({
+  scionRoom,
   roomID,
   roomTitle,
   taskID,
@@ -138,42 +142,46 @@ export function RoomTaskDialog({
           {!loading && !visibleGroups.length ? (
             <p>{t(taskID === "list" ? "roomPlanEmpty" : "roomTaskNotFound")}</p>
           ) : null}
-          {visibleGroups.map((group) => (
-            <section key={group.task.id} className={styles.group} aria-label={group.task.title}>
-              {taskID === "list" ? (
-                <div className={styles.headingRow}>
-                  <span className={styles.taskNumber} title={group.task.id}>
-                    {taskNumber(group.task.id)}
-                  </span>
-                  <h3>{group.task.title}</h3>
-                  <Status task={group.task} tasks={scoped} t={t} />
-                </div>
-              ) : null}
-              {group.children.length ? (
-                <ol className={styles.children} aria-label={t("roomTaskChildren")}>
-                  {group.children.map((child) => (
-                    <li key={child.id} className={styles.row}>
-                      {child.status === "completed" ? (
-                        <CheckCircle2 className={styles.completedIcon} size={18} aria-hidden="true" />
-                      ) : (
-                        <Circle className={styles.pendingIcon} size={16} aria-hidden="true" />
-                      )}
-                      <span className={styles.taskNumber} title={child.id}>
-                        {taskNumber(child.id)}
-                      </span>
-                      <strong>{child.title}</strong>
-                      <span className={styles.assignee}>
-                        {child.assigned_to_agent_name || child.assigned_to || t("taskAssigneeUnassigned")}
-                      </span>
-                      <Status task={child} tasks={scoped} t={t} />
-                    </li>
-                  ))}
-                </ol>
-              ) : (
-                <p>{t("roomPlanWaiting")}</p>
-              )}
-            </section>
-          ))}
+          {scionRoom && visibleGroups.length ? (
+            <ScionPlan room={scionRoom} tasks={scoped} parent={parent?.id} t={t} />
+          ) : (
+            visibleGroups.map((group) => (
+              <section key={group.task.id} className={styles.group} aria-label={group.task.title}>
+                {taskID === "list" ? (
+                  <div className={styles.headingRow}>
+                    <span className={styles.taskNumber} title={group.task.id}>
+                      {taskNumber(group.task.id)}
+                    </span>
+                    <h3>{group.task.title}</h3>
+                    <Status task={group.task} tasks={scoped} t={t} />
+                  </div>
+                ) : null}
+                {group.children.length ? (
+                  <ol className={styles.children} aria-label={t("roomTaskChildren")}>
+                    {group.children.map((child) => (
+                      <li key={child.id} className={styles.row}>
+                        {child.status === "completed" ? (
+                          <CheckCircle2 className={styles.completedIcon} size={18} aria-hidden="true" />
+                        ) : (
+                          <Circle className={styles.pendingIcon} size={16} aria-hidden="true" />
+                        )}
+                        <span className={styles.taskNumber} title={child.id}>
+                          {taskNumber(child.id)}
+                        </span>
+                        <strong>{child.title}</strong>
+                        <span className={styles.assignee}>
+                          {child.assigned_to_agent_name || child.assigned_to || t("taskAssigneeUnassigned")}
+                        </span>
+                        <Status task={child} tasks={scoped} t={t} />
+                      </li>
+                    ))}
+                  </ol>
+                ) : (
+                  <p>{t("roomPlanWaiting")}</p>
+                )}
+              </section>
+            ))
+          )}
         </div>
       </DialogContent>
     </DialogRoot>
