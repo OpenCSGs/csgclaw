@@ -4,7 +4,15 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sync/atomic"
 	"testing"
+	"time"
+
+	"csgclaw/internal/apiclient"
+	"github.com/gorilla/websocket"
 )
 
 func TestPersonalRelayRegistrationStaysPrivate(t *testing.T) {
@@ -55,5 +63,266 @@ func TestPersonalRelayRegistrationStaysPrivate(t *testing.T) {
 				t.Fatalf("unexpected private publication state: %+v", status)
 			}
 		})
+	}
+}
+
+func TestPersonalRelayPreservesPendingPublicationAfterRepublishSaveFails(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/relay/v1/agents" || r.Method != http.MethodPost {
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+			return
+		}
+		writeTestJSON(w, http.StatusCreated, Publication{Agent: Agent{ID: testRelayID, Visibility: "private"}})
+	}))
+	defer server.Close()
+	source := func() (SiteCredentials, error) {
+		return SiteCredentials{Site: server.URL, Token: "test-token", User: "owner"}, nil
+	}
+	root := t.TempDir()
+	m, err := NewManager(t.Context(), root, nil, WithCommunity(HubCommunity{Credentials: source}, source))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	original := PublishRequest{
+		Name: "Original", SourceAgentID: "local", Visibility: "private",
+		Personal: &PersonalSettings{ExecutionMode: ExecutionStandard},
+	}
+	m.manifest.Agents[testRelayID] = original
+	m.manifest.Catalog[testRelayID] = CatalogEntry{Agent: Agent{ID: testRelayID, Name: original.Name}}
+	m.manifest.Pending[testRelayID] = true
+	if err := m.saveLocked(); err != nil {
+		t.Fatal(err)
+	}
+	manifest := filepath.Join(root, "publications.json")
+	if err := os.Rename(manifest, manifest+".pending"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(manifest, 0700); err != nil {
+		t.Fatal(err)
+	}
+	retry := original
+	retry.Name = "Retry"
+	if _, err := m.PublishPersonal(t.Context(), retry, ""); err == nil {
+		t.Fatal("expected manifest save to fail")
+	}
+	if !m.manifest.Pending[testRelayID] {
+		t.Fatal("republish rollback removed the existing pending state")
+	}
+	if m.manifest.Agents[testRelayID].Name != original.Name || m.manifest.Catalog[testRelayID].Agent.Name != original.Name {
+		t.Fatal("republish rollback did not restore the previous publication")
+	}
+}
+
+func TestPersonalRelayRetriesAfterFinalManifestSaveFails(t *testing.T) {
+	manifest := filepath.Join(t.TempDir(), "publications.json")
+	var registrations atomic.Int32
+	upgrade := websocket.Upgrader{Subprotocols: []string{Subprotocol}}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/api/v1/relay/v1/agents" && r.Method == http.MethodPost:
+			writeTestJSON(w, 201, Publication{Agent: Agent{ID: testRelayID, Visibility: "private"}})
+		case r.URL.Path == "/api/v1/agent/instances" && r.Method == http.MethodPost:
+			if registrations.Add(1) == 1 {
+				if err := os.Rename(manifest, manifest+".pending"); err != nil {
+					t.Error(err)
+					w.WriteHeader(500)
+					return
+				}
+				if err := os.Mkdir(manifest, 0700); err != nil {
+					t.Error(err)
+					w.WriteHeader(500)
+					return
+				}
+			}
+			writeTestJSON(w, 200, map[string]any{"data": CommunityInstance{
+				ID: 42, Type: "csgclaw", Kind: "runtime", Source: "external", ContentID: testRelayID,
+				Relay: &RelayRegistration{AgentID: testRelayID},
+			}})
+		case r.URL.Path == "/api/v1/relay/v1/agents/"+testRelayID+"/connect":
+			conn, err := upgrade.Upgrade(w, r, nil)
+			if err != nil {
+				return
+			}
+			defer conn.Close()
+			var hello Frame
+			if conn.ReadJSON(&hello) != nil {
+				return
+			}
+			if conn.WriteJSON(Frame{Type: "hello.ack", HeartbeatIntervalSeconds: 1, HeartbeatTimeoutSeconds: 5}) != nil {
+				return
+			}
+			for {
+				var frame Frame
+				if conn.ReadJSON(&frame) != nil {
+					return
+				}
+			}
+		case r.URL.Path == "/api/v1/agents/local":
+			writeTestJSON(w, 200, map[string]any{})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	source := func() (SiteCredentials, error) {
+		return SiteCredentials{Site: server.URL, Token: "test-token", User: "owner"}, nil
+	}
+	m, err := NewManager(t.Context(), filepath.Dir(manifest), apiclient.New(server.URL, "", server.Client()), WithCommunity(HubCommunity{Credentials: source}, source))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	req := PublishRequest{Name: "Local", SourceAgentID: "local", Personal: &PersonalSettings{ExecutionMode: ExecutionStandard}}
+	if _, err := m.PublishPersonal(t.Context(), req, ""); err == nil {
+		t.Fatal("expected final manifest save to fail")
+	}
+	m.mu.Lock()
+	active := m.running[testRelayID] != nil && m.manifest.Pending[testRelayID]
+	restoreErr := os.Remove(manifest)
+	if restoreErr == nil {
+		restoreErr = os.Rename(manifest+".pending", manifest)
+	}
+	m.mu.Unlock()
+	if !active {
+		t.Fatal("pending publication has no recovery worker")
+	}
+	if restoreErr != nil {
+		t.Fatal(restoreErr)
+	}
+
+	ticker := time.NewTicker(20 * time.Millisecond)
+	defer ticker.Stop()
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
+	for {
+		m.mu.Lock()
+		pending := m.manifest.Pending[testRelayID]
+		instance := m.manifest.Instances[req.SourceAgentID]
+		m.mu.Unlock()
+		if !pending && instance == 42 && registrations.Load() >= 2 {
+			return
+		}
+		select {
+		case <-timer.C:
+			t.Fatal("publication did not recover after manifest storage became writable")
+		case <-ticker.C:
+		}
+	}
+}
+
+func TestPersonalRelayRecoversPendingPublicationAfterStorageOutage(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX directory permissions are required")
+	}
+	root := t.TempDir()
+	defer func() { _ = os.Chmod(root, 0o700) }()
+	var registrations atomic.Int32
+	upgrade := websocket.Upgrader{Subprotocols: []string{Subprotocol}}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/api/v1/relay/v1/agents" && r.Method == http.MethodPost:
+			writeTestJSON(w, 201, Publication{Agent: Agent{ID: testRelayID, Visibility: "private"}})
+		case r.URL.Path == "/api/v1/agent/instances" && r.Method == http.MethodPost:
+			if registrations.Add(1) == 1 {
+				if err := os.Chmod(root, 0o500); err != nil {
+					t.Error(err)
+					w.WriteHeader(500)
+					return
+				}
+			}
+			writeTestJSON(w, 200, map[string]any{"data": CommunityInstance{
+				ID: 42, Type: "csgclaw", Kind: "runtime", Source: "external", ContentID: testRelayID,
+				Relay: &RelayRegistration{AgentID: testRelayID},
+			}})
+		case r.URL.Path == "/api/v1/relay/v1/agents/"+testRelayID+"/connect":
+			conn, err := upgrade.Upgrade(w, r, nil)
+			if err != nil {
+				return
+			}
+			defer conn.Close()
+			var hello Frame
+			if conn.ReadJSON(&hello) != nil {
+				return
+			}
+			_ = conn.WriteJSON(Frame{Type: "hello.ack", HeartbeatIntervalSeconds: 1, HeartbeatTimeoutSeconds: 5})
+			for {
+				var frame Frame
+				if conn.ReadJSON(&frame) != nil {
+					return
+				}
+			}
+		case r.URL.Path == "/api/v1/agents/local":
+			writeTestJSON(w, 200, map[string]any{})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	source := func() (SiteCredentials, error) {
+		return SiteCredentials{Site: server.URL, Token: "test-token", User: "owner"}, nil
+	}
+	m, err := NewManager(t.Context(), root, apiclient.New(server.URL, "", server.Client()), WithCommunity(HubCommunity{Credentials: source}, source))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	req := PublishRequest{Name: "Local", SourceAgentID: "local", Personal: &PersonalSettings{ExecutionMode: ExecutionStandard}}
+	if _, err := m.PublishPersonal(t.Context(), req, ""); err == nil {
+		t.Fatal("expected final manifest save to fail")
+	}
+	// Let the executor fail against the unavailable storage before restoring it.
+	time.Sleep(2500 * time.Millisecond)
+	m.mu.Lock()
+	pending := m.manifest.Pending[testRelayID]
+	running := m.running[testRelayID] != nil
+	m.mu.Unlock()
+	if !pending {
+		t.Fatal("publication is not pending")
+	}
+	if running {
+		t.Fatal("executor unexpectedly survived an unwritable root")
+	}
+
+	if err := os.Chmod(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		m.mu.Lock()
+		pending = m.manifest.Pending[testRelayID]
+		m.mu.Unlock()
+		if !pending {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if pending {
+		t.Fatal("pending publication did not recover after storage became writable")
+	}
+	deadline = time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		m.mu.Lock()
+		running = m.running[testRelayID] != nil
+		m.mu.Unlock()
+		if running {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !running {
+		t.Fatal("recovered publication did not restart its executor")
+	}
+	data, err := os.ReadFile(filepath.Join(root, "publications.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest relayManifest
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := manifest.Agents[testRelayID]; !ok || registrations.Load() < 2 {
+		t.Fatalf("recovered publication was not persisted: agents=%v registrations=%d", manifest.Agents, registrations.Load())
 	}
 }

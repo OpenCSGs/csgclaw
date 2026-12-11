@@ -435,6 +435,7 @@ func (m *Manager) publishLocked(ctx context.Context, req PublishRequest, avatar 
 	}
 	old, exists := m.manifest.Agents[p.Agent.ID]
 	oldEntry, hadEntry := m.manifest.Catalog[p.Agent.ID]
+	wasPending, hadPending := m.manifest.Pending[p.Agent.ID]
 	entry := CatalogEntry{RelayURL: m.manifest.Endpoint, ConnectionID: m.manifest.ConnectionID, Agent: p.Agent, Avatar: oldEntry.Avatar}
 	if len(avatar) > 0 {
 		entry.Avatar = avatar[0]
@@ -445,6 +446,11 @@ func (m *Manager) publishLocked(ctx context.Context, req PublishRequest, avatar 
 		m.manifest.Pending[p.Agent.ID] = true
 	}
 	if err = m.saveLocked(); err != nil {
+		if hadPending {
+			m.manifest.Pending[p.Agent.ID] = wasPending
+		} else {
+			delete(m.manifest.Pending, p.Agent.ID)
+		}
 		if hadEntry {
 			m.manifest.Catalog[p.Agent.ID] = oldEntry
 		} else {
@@ -457,13 +463,19 @@ func (m *Manager) publishLocked(ctx context.Context, req PublishRequest, avatar 
 		}
 		return p, err
 	}
-	if m.community != nil {
-		updated, instance, syncErr := m.syncCommunity(ctx, c, p.Agent.ID, req, target)
-		if syncErr != nil {
-			if req.Personal != nil && m.running[p.Agent.ID] == nil {
+	if req.Personal != nil {
+		// Recovery can start once the pending publication is durable, even
+		// if community sync or the final manifest save fails.
+		defer func() {
+			if m.running[p.Agent.ID] == nil {
 				m.startWithWakeLock(p.Agent.ID, req, wake)
 				wake = nil
 			}
+		}()
+	}
+	if m.community != nil {
+		updated, instance, syncErr := m.syncCommunity(ctx, c, p.Agent.ID, req, target)
+		if syncErr != nil {
 			return p, syncErr
 		}
 		req = updated
@@ -597,13 +609,28 @@ func (m *Manager) startWithWakeLock(id string, req PublishRequest, wake *wakeLoc
 					}
 					m.mu.Lock()
 					pending := m.manifest.Pending[id]
+					current := m.running[id]
 					m.mu.Unlock()
+					// Keep recovering a durable pending publication even after the
+					// executor exits, for example while local storage is down.
+					if current != run && (current != nil || !pending) {
+						return
+					}
 					if pending {
 						register()
 						backoff = min(backoff*2, 15*time.Second)
+						m.mu.Lock()
+						if m.ctx.Err() == nil && !m.manifest.Pending[id] && m.running[id] == nil {
+							if current, desired := m.manifest.Agents[id]; desired && !m.manifest.Removing[current.SourceAgentID] && !m.manifest.Deleted[current.SourceAgentID] {
+								// The publication recovered after its executor exited;
+								// bring the relay connection back without a restart.
+								m.startWithWakeLock(id, current, nil)
+							}
+						}
+						m.mu.Unlock()
 					} else {
 						backoff = time.Second
-						if time.Now().After(nextVisibilityCheck) {
+						if current == run && time.Now().After(nextVisibilityCheck) {
 							m.refreshPlatformVisibility(ctx, c, id)
 							nextVisibilityCheck = time.Now().Add(15 * time.Second)
 						}
@@ -631,18 +658,37 @@ func (m *Manager) startWithWakeLock(id string, req PublishRequest, wake *wakeLoc
 				},
 			}
 			err = e.Run(ctx)
+			if ctx.Err() == nil {
+				m.mu.Lock()
+				pending := m.manifest.Pending[id]
+				replaced := m.running[id] != run
+				if !replaced {
+					delete(m.running, id)
+				}
+				if err != nil && (!pending || errors.Is(err, errExecutorOwnershipUnknown)) {
+					m.failures[id] = "relay executor stopped; unpublish and publish again"
+					if errors.Is(err, errExecutorOwnershipUnknown) {
+						m.failures[id] = errExecutorOwnershipUnknown.Error()
+					}
+				}
+				m.mu.Unlock()
+				if pending && !replaced {
+					// The executor is gone but the publication is still pending;
+					// let the recovery worker clear it before stopping.
+					select {
+					case <-ctx.Done():
+					case <-retryDone:
+					}
+				}
+			}
 			cancel()
 			<-retryDone
 		}
 		m.mu.Lock()
-		defer m.mu.Unlock()
-		if err != nil {
-			m.failures[id] = "relay executor stopped; unpublish and publish again"
-			if errors.Is(err, errExecutorOwnershipUnknown) {
-				m.failures[id] = errExecutorOwnershipUnknown.Error()
-			}
+		if m.running[id] == run {
+			delete(m.running, id)
 		}
-		delete(m.running, id)
+		m.mu.Unlock()
 	}()
 }
 func (m *Manager) Status(ctx context.Context, localID string) PublicationStatus {

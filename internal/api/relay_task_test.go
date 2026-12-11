@@ -568,6 +568,75 @@ func TestCloudTaskSubmissionRetriesKeepIdentity(t *testing.T) {
 	}
 }
 
+func TestCloudTaskRestoresExpiredParentAfterCallerContextProbeFailure(t *testing.T) {
+	const id = "agt_123456789012345678901234"
+	var reconnecting atomic.Bool
+	var rejectedParent atomic.Int32
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/agent/instances":
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": []relay.CommunityInstance{{
+				ID: 1, Type: "csgclaw", Source: "external", Kind: "runtime", ContentID: id, Editable: true,
+				Relay: &relay.RelayRegistration{AgentID: id},
+			}}})
+		case "/api/v1/relay/v1/agents/" + id:
+			agent := relay.Agent{ID: id, Status: "online", CallerContextAvailable: true}
+			if reconnecting.Swap(false) {
+				agent.Status, agent.CallerContextAvailable = "offline", false
+			}
+			_ = json.NewEncoder(w).Encode(agent)
+		case "/api/v1/relay/v1/responses":
+			var req relay.CallRequest
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				t.Error(err)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if req.CallerContext == nil || req.CallerContext.AnchorResponseID != "resp_expired" {
+				t.Errorf("missing transcript anchor: %+v", req.CallerContext)
+			}
+			if req.PreviousResponseID == "resp_expired" {
+				rejectedParent.Add(1)
+				w.WriteHeader(http.StatusNotFound)
+				_ = json.NewEncoder(w).Encode(map[string]any{"error": relay.ProtocolError{Code: "response_not_found"}})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(relay.Response{ID: "resp_restored", Model: id, Status: "completed"})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer remote.Close()
+	source := func() (relay.SiteCredentials, error) {
+		return relay.SiteCredentials{Site: remote.URL, Token: "caller", User: "caller"}, nil
+	}
+	m, err := relay.NewManager(t.Context(), t.TempDir(), nil, relay.WithCommunity(relay.HubCommunity{Credentials: source}, source))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	entries, err := m.Discover(t.Context())
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("discover: %v, entries: %v", err, entries)
+	}
+	reconnecting.Store(true)
+	message := im.Message{ID: "followup", SenderID: im.AdminUserID, Content: "Continue", CreatedAt: time.Now(),
+		Metadata: map[string]any{cloudTaskUnsubmittedKey: true}}
+	room := im.Room{ID: "room", CloudAgent: &apitypes.CloudAgentReference{AgentID: id, ConnectionID: entries[0].ConnectionID, UserID: "cloud"},
+		Messages: []im.Message{
+			{ID: "reply", SenderID: "cloud", Metadata: map[string]any{"relay_response_id": "resp_expired"}},
+			message,
+		}}
+	h := &Handler{im: im.NewServiceFromBootstrap(cloudTaskTestBootstrap(room)), relayManager: m}
+	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+	defer cancel()
+	result, err := h.awaitCloudTask(ctx, room, message, "resp_expired")
+	if err != nil || result.ID != "resp_restored" || rejectedParent.Load() != 1 {
+		t.Fatalf("expected recovery after failed probe and expired parent, got %+v, rejected=%d, error=%v", result, rejectedParent.Load(), err)
+	}
+}
+
 func TestCloudTaskRestoresLostContextInSameRoom(t *testing.T) {
 	const original = "task:room:followup"
 	const recovery = "task-recovery:room:followup"

@@ -496,7 +496,7 @@ func (h *Handler) awaitCloudTask(ctx context.Context, room im.Room, message im.M
 				}
 			}
 			result, err = h.relayManager.ChatWithTaskResources(callCtx, room.CloudAgent.AgentID, room.CloudAgent.ConnectionID, key, input, parent, room.ID, anchorResponseID, refs, relayFiles...)
-			if errors.As(err, &remote) {
+			if !errors.Is(err, relay.ErrNotSubmitted) && errors.As(err, &remote) {
 				if id := remote.PendingResponseID(); id != "" {
 					result.ID, result.Status, err = id, "in_progress", nil
 					remote = nil
@@ -536,6 +536,10 @@ func (h *Handler) awaitCloudTask(ctx context.Context, room im.Room, message im.M
 		case result.ID != "" && result.ID != responseID:
 			delete(metadata, cloudTaskUnsubmittedKey)
 			metadata[cloudTaskResponseKey] = result.ID
+		case knownUnsubmitted && errors.Is(err, relay.ErrNotSubmitted):
+			// This attempt never reached POST. Preserve the proof that there
+			// was no prior submission eligible for an ambiguous replay.
+			metadata[cloudTaskUnsubmittedKey] = true
 		case knownUnsubmitted && remote != nil && remote.Detail.ResponseID == "" &&
 			((remote.Status == http.StatusServiceUnavailable && (remote.Detail.Code == "agent_offline" || remote.Detail.Code == "agent_unhealthy")) ||
 				(remote.Status == http.StatusConflict && remote.Detail.Code == "agent_busy")):

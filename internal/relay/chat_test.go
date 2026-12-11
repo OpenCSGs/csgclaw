@@ -260,6 +260,8 @@ func TestPrivateCloudTaskNegotiatesTranscriptAndDeviceMetadata(t *testing.T) {
 			if tc.firstProbeStatus != 0 || tc.firstAgentStatus != "" {
 				if err := send(); err == nil {
 					t.Fatal("expected a retryable probe error")
+				} else if !errors.Is(err, ErrNotSubmitted) {
+					t.Fatalf("probe failure was not marked unsubmitted: %v", err)
 				} else if tc.firstProbeStatus != 0 {
 					var relayErr *HTTPError
 					if !errors.As(err, &relayErr) || relayErr.Status != tc.firstProbeStatus {
@@ -283,5 +285,36 @@ func TestPrivateCloudTaskNegotiatesTranscriptAndDeviceMetadata(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestChatSubmissionFailureIsNotMarkedUnsubmitted(t *testing.T) {
+	const id = "agt_123456789012345678901234"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/agent/instances":
+			writeTestJSON(w, 200, map[string]any{"data": []CommunityInstance{{
+				ID: 1, Type: "csgclaw", Source: "external", Kind: "runtime", ContentID: id,
+				Relay: &RelayRegistration{AgentID: id},
+			}}})
+		case "/api/v1/relay/v1/agents/" + id:
+			writeTestJSON(w, 200, Agent{ID: id, Status: "online", CallerContextAvailable: true})
+		case "/api/v1/relay/v1/responses":
+			writeTestJSON(w, http.StatusBadGateway, map[string]any{"error": map[string]string{"code": "upstream_failed"}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	cred := SiteCredentials{Site: server.URL, Token: "fixture-token", User: "owner"}
+	credentials := func() (SiteCredentials, error) { return cred, nil }
+	m := &Manager{credentials: credentials, community: HubCommunity{Credentials: credentials}}
+	_, err := m.ChatWithTaskResources(t.Context(), id, m.connectionReferenceFor(cred), "task-key", "continue", "", "room-1", "resp_cancelled", nil)
+	var relayErr *HTTPError
+	if err == nil || !errors.As(err, &relayErr) || relayErr.Status != http.StatusBadGateway {
+		t.Fatalf("submission error = %v", err)
+	}
+	if errors.Is(err, ErrNotSubmitted) {
+		t.Fatal("a POST failure was marked as definitely unsubmitted")
 	}
 }

@@ -20,6 +20,18 @@ import (
 var ErrChatReference = errors.New("published agent or relay connection is no longer available")
 var ErrInvalidChatResponse = errors.New("invalid relay chat response")
 
+// ErrNotSubmitted marks chat failures that occurred before Relay received the
+// POST, so callers can keep treating the attempt as definitely unsubmitted.
+var ErrNotSubmitted = errors.New("relay request was not submitted")
+
+// notSubmittedError preserves the original failure message while matching
+// ErrNotSubmitted, so existing user-facing error text does not change.
+type notSubmittedError struct{ err error }
+
+func (e *notSubmittedError) Error() string        { return e.err.Error() }
+func (e *notSubmittedError) Unwrap() error        { return e.err }
+func (e *notSubmittedError) Is(target error) bool { return target == ErrNotSubmitted }
+
 var ErrExecutorFilesUnsupported = errors.New("update the cloud agent to support attachments")
 
 func (m *Manager) CheckAttachmentSupport(ctx context.Context, id, connectionID string) error {
@@ -132,7 +144,7 @@ func (m *Manager) ChatWithTaskResources(ctx context.Context, id, connectionID, k
 func (m *Manager) chatWithCallerContext(ctx context.Context, id, connectionID, key, input, previous string, caller *CallerContext, refs []apitypes.ResourceReference, attachments ...File) (Response, error) {
 	c, err := m.invocationClient(ctx, id, connectionID)
 	if err != nil {
-		return Response{}, err
+		return Response{}, &notSubmittedError{err: err}
 	}
 	if caller != nil && c.canSendCallerContext {
 		var live Agent
@@ -140,16 +152,16 @@ func (m *Manager) chatWithCallerContext(ctx context.Context, id, connectionID, k
 		err := c.Request(probeCtx, http.MethodGet, "/v1/agents/"+url.PathEscape(id), "", nil, &live)
 		cancel()
 		if err != nil {
-			return Response{}, fmt.Errorf("check Relay caller context: %w", err)
+			return Response{}, &notSubmittedError{err: fmt.Errorf("check Relay caller context: %w", err)}
 		}
 		if live.ID != id {
-			return Response{}, fmt.Errorf("Relay caller context probe returned a different agent")
+			return Response{}, &notSubmittedError{err: errors.New("Relay caller context probe returned a different agent")}
 		}
 		if !live.CallerContextAvailable {
 			// Capabilities describe the current connection. A disconnected
 			// executor may advertise them again before the POST is admitted.
 			if live.Status != "online" {
-				return Response{}, fmt.Errorf("Relay executor is not ready for caller context negotiation")
+				return Response{}, &notSubmittedError{err: errors.New("Relay executor is not ready for caller context negotiation")}
 			}
 			caller = nil
 		} else {
