@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"csgclaw/internal/auth"
+	"csgclaw/internal/driveworkspace"
 )
 
 type openDriveWorkspace struct {
@@ -20,7 +21,7 @@ type openDriveWorkspace struct {
 	mounted bool
 }
 
-func (ws openDriveWorkspace) DriveFilesRoot(_ context.Context, resource string, requireMount bool) (*os.Root, error) {
+func (ws openDriveWorkspace) DriveFilesRoot(_ context.Context, _ driveworkspace.Session, resource string, requireMount bool) (*os.Root, error) {
 	if resource != "saved-resource" || (requireMount && !ws.mounted) {
 		return nil, os.ErrPermission
 	}

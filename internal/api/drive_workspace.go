@@ -2,8 +2,10 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 
 	"csgclaw/internal/driveworkspace"
@@ -37,8 +39,11 @@ func (req drivePathRequest) valid(w http.ResponseWriter, allowRoot bool) bool {
 }
 
 func (h *Handler) authorizeDrive(w http.ResponseWriter, r *http.Request) *driveworkspace.Session {
-	if !h.localManagementRequestAllowed(r) {
-		writeCodedAPIError(w, http.StatusUnauthorized, "unauthorized", "Drive requires local or management access")
+	w.Header().Set("Cache-Control", "no-store")
+	local := h.localManagementRequestAllowed(r)
+	name := os.Getenv("CSGCLAW_NAME")
+	if !local && (name == "" || workspaceAgentRequest(r) || localWorkspaceClient(r) || !h.validateServerAccessToken(r.Header.Get("Authorization"))) {
+		writeCodedAPIError(w, http.StatusUnauthorized, driveworkspace.ErrDriveDenied.Error(), "Drive requires workspace access")
 		return nil
 	}
 	session, err := driveworkspace.CurrentSession()
@@ -46,7 +51,17 @@ func (h *Handler) authorizeDrive(w http.ResponseWriter, r *http.Request) *drivew
 		writeAgentOperationError(w, err, http.StatusUnauthorized)
 		return nil
 	}
-	w.Header().Set("Cache-Control", "no-store")
+	if !local {
+		err := h.hostedWorkspace.Check(r.Context(), session, name, os.Getenv("CSGHUB_USER_UUID"))
+		if errors.Is(err, driveworkspace.ErrDriveDenied) {
+			writeAgentOperationError(w, err, http.StatusForbidden)
+			return nil
+		}
+		if err != nil {
+			writeCodedAPIError(w, http.StatusServiceUnavailable, "resource_service_unavailable", "The Hub workspace catalog is unavailable")
+			return nil
+		}
+	}
 	return &session
 }
 
@@ -73,7 +88,8 @@ func (h *Handler) handleDriveMissingDirectories(w http.ResponseWriter, r *http.R
 		DriveID string   `json:"drive_id"`
 		Paths   []string `json:"paths"`
 	}
-	if h.readDriveRequestWithLimit(w, r, &req, 1<<20) == nil || !requireDriveID(w, req.DriveID) {
+	session := h.readDriveRequestWithLimit(w, r, &req, 1<<20)
+	if session == nil || !requireDriveID(w, req.DriveID) {
 		return
 	}
 	if req.Paths == nil || len(req.Paths) > 20 {
@@ -84,7 +100,7 @@ func (h *Handler) handleDriveMissingDirectories(w http.ResponseWriter, r *http.R
 		driveFileError(w, driveworkspace.ErrMountUnavailable)
 		return
 	}
-	root, err := h.workspace.DriveFilesRoot(r.Context(), req.DriveID, true)
+	root, err := h.workspace.DriveFilesRoot(r.Context(), *session, req.DriveID, true)
 	if err != nil {
 		driveFileError(w, err)
 		return
@@ -167,7 +183,7 @@ func (h *Handler) handlePersonalDrive(w http.ResponseWriter, r *http.Request) {
 	}
 	canOpen := h.canOpenDriveLocally(r) && h.workspace != nil
 	if canOpen {
-		root, err := h.workspace.DriveFilesRoot(r.Context(), drive.ID, false)
+		root, err := h.workspace.DriveFilesRoot(r.Context(), *session, drive.ID, false)
 		canOpen = err == nil && root != nil
 	}
 	writeJSON(w, http.StatusOK, struct {
