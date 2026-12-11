@@ -632,7 +632,7 @@ function DriveBrowser({
                       )}
                     </td>
                     <td>{fileTypeLabel(f, t)}</td>
-                    <td>{f.size < 0 ? "—" : formatFileSize(f.size)}</td>
+                    <td>{f.size < 0 ? "—" : formatFileSize(f.size, "binary")}</td>
                     <td>
                       <time dateTime={f.modified_at}>
                         {Number.isFinite(Date.parse(f.modified_at))

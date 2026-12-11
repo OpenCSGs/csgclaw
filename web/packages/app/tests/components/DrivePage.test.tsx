@@ -108,16 +108,29 @@ test("finds files across projects and reveals the selected file in its own folde
   expect(vi.mocked(searchDriveFiles).mock.calls.map((call) => call[1])).toEqual(["Readme"]);
 });
 
-test("shows used space and the current quota in binary units", async () => {
-  vi.mocked(listDriveFiles).mockResolvedValue([]);
+test("shows file sizes, folder sizes, used space and quota in binary units", async () => {
+  vi.mocked(listDriveFiles).mockResolvedValue([
+    { path: "Reports", name: "Reports", is_dir: true, modified_at: "", mime_type: "inode/directory" },
+    {
+      path: "notes.txt",
+      name: "notes.txt",
+      is_dir: false,
+      size_bytes: 10_244,
+      modified_at: "",
+      mime_type: "text/plain",
+    },
+  ]);
   vi.mocked(getDriveUsage).mockResolvedValue({
     status: "ready",
     used_bytes: 110_545,
     quota_bytes: 50 * 1024 ** 3,
-    directory_bytes: {},
+    directory_bytes: { Reports: 100_301 },
   });
   renderDrive();
   expect(await screen.findByText("Used 108 KiB / 50 GiB")).toBeVisible();
+  const table = within(screen.getByRole("table"));
+  expect(table.getByRole("cell", { name: "98 KiB" })).toBeVisible();
+  expect(table.getByRole("cell", { name: "10 KiB" })).toBeVisible();
 });
 
 test("refreshes the file list from the Sync button", async () => {
