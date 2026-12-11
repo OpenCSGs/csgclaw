@@ -1,19 +1,30 @@
 package api
 
 import (
+	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
+	"sync/atomic"
+	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"csgclaw/internal/agentengine"
 	"csgclaw/internal/agentengine/contract"
+	"csgclaw/internal/apitypes"
 	"csgclaw/internal/im"
 	"csgclaw/internal/relay"
+	agentruntime "csgclaw/internal/runtime"
 	"csgclaw/internal/taskconfig"
+	"csgclaw/internal/worklease"
 )
 
 type agentSessionRelayTurn struct {
+	TranscriptID  string `json:"transcript_id,omitempty"`
+	CallerDevice  string `json:"caller_device,omitempty"`
 	ResponseID    string `json:"response_id"`
 	ExecutionMode string `json:"execution_mode"`
 }
@@ -34,8 +45,15 @@ func (h *Handler) prepareRelaySession(r *http.Request, selected agentengine.Agen
 	if mode == relay.ExecutionReadOnly {
 		configuration = &taskconfig.Config{ExecutionMode: mode}
 	}
+	transcriptID := input.relayTurn.TranscriptID
+	if transcriptID == "" {
+		transcriptID = sessionID
+	}
+	if !strings.HasPrefix(transcriptID, "relay-") || !agentSessionIDPattern.MatchString(transcriptID) {
+		return fmt.Errorf("invalid relay transcript ID")
+	}
 	room, err := h.im.CreateRoom(im.CreateRoomRequest{
-		ClientRequestID: sessionID, CreatorID: im.AdminUserID, MemberIDs: []string{local.UserID},
+		ClientRequestID: transcriptID, CreatorID: im.AdminUserID, MemberIDs: []string{local.UserID},
 		Title: "AgenticHub · " + local.Name, Description: "AgenticHub",
 		IsDirect: true, TaskSession: true, Configuration: configuration,
 	})
@@ -43,6 +61,7 @@ func (h *Handler) prepareRelaySession(r *http.Request, selected agentengine.Agen
 		return err
 	}
 	input.relayRoom, input.relayAgentUserID = &room, local.UserID
+	input.relayParticipantIDs = local.ParticipantIDs
 	return nil
 }
 
@@ -56,24 +75,127 @@ func (input agentSessionInput) relayRoomConfiguration() *contract.RoomConfigurat
 	}
 }
 
-func (h *Handler) recordRelaySessionMessage(agentID, sessionID, roomID, senderID, requestID, content string, attachments []im.MessageAttachment) error {
+const relayTranscriptClientIDPrefix = "relay:"
+
+// Relay already executes these mirrored messages through the Session API.
+// The persisted client ID also recognizes transcripts written by older builds.
+func isRelaySessionTranscript(message im.Message) bool {
+	id, ok := strings.CutPrefix(message.ClientMessageID, relayTranscriptClientIDPrefix)
+	if !ok {
+		return false
+	}
+	responseID, direction, ok := strings.Cut(id, ":")
+	return ok && agentSessionIDPattern.MatchString(responseID) && (direction == "input" || direction == "output")
+}
+
+func (h *Handler) recordRelaySessionMessage(agentID, sessionID, roomID, senderID, requestID, content string, attachments []im.MessageAttachment, metadata map[string]any) (im.Message, error) {
 	if strings.TrimSpace(content) == "" && len(attachments) == 0 {
-		return nil
+		return im.Message{}, nil
 	}
 	uploads := make([]im.MessageAttachmentUpload, 0, len(attachments))
 	for _, a := range attachments {
 		file, err := h.im.SessionAttachmentFile(agentID, sessionID, a.ID)
 		if err != nil {
-			return err
+			return im.Message{}, err
 		}
 		uploads = append(uploads, im.MessageAttachmentUpload{
 			Name: a.Name, MediaType: a.MediaType, SizeBytes: a.SizeBytes,
 			Open: func() (io.ReadCloser, error) { return file.Open() },
 		})
 	}
-	_, _, err := h.im.CreateMessageOnce(im.CreateMessageRequest{
-		RoomID: roomID, SenderID: senderID, ClientMessageID: "relay:" + requestID,
-		Content: content, Attachments: uploads,
+	message, created, err := h.im.CreateMessageOnce(im.CreateMessageRequest{
+		RoomID: roomID, SenderID: senderID, ClientMessageID: relayTranscriptClientIDPrefix + requestID,
+		Content: content, Attachments: uploads, Metadata: metadata,
 	})
-	return err
+	if err == nil && created {
+		h.publishMessageCreated(roomID, message.SenderID, message)
+	}
+	return message, err
+}
+
+func (turn agentSessionRelayTurn) originMetadata() map[string]any {
+	metadata := map[string]any{"relay_origin": true}
+	name := strings.TrimSpace(turn.CallerDevice)
+	if name != "" && len(name) <= 128 && utf8.ValidString(name) &&
+		strings.IndexFunc(name, func(r rune) bool { return unicode.IsControl(r) || unicode.In(r, unicode.Cf) }) == -1 {
+		metadata["relay_device"] = name
+	}
+	return metadata
+}
+
+type relayTurnController func(context.Context, agentruntime.TurnRef) error
+
+func (f relayTurnController) StopTurn(ctx context.Context, ref agentruntime.TurnRef) error {
+	return f(ctx, ref)
+}
+
+func (h *Handler) reportRelayWork(ctx context.Context, turn agentSessionTurn, input agentSessionInput, requestID string) func(bool) {
+	controller, ok := h.participantWork.(interface {
+		worklease.ParticipantWorkController
+		worklease.ParticipantWorkFinisher
+		agentruntime.TurnControllerRegistrar
+	})
+	if !ok || input.relayRoom == nil || requestID == "" {
+		return func(bool) {}
+	}
+	var localStop atomic.Bool
+	lease := worklease.ParticipantWorkLease{
+		LeaseID: worklease.NewID(), RoomID: input.relayRoom.ID, RequestID: requestID,
+		Kind: apitypes.ParticipantWorkKindAgentTurn,
+	}
+	for _, participantID := range input.relayParticipantIDs {
+		lease.ParticipantID = participantID
+		unregister := controller.RegisterTurnController(participantID, relayTurnController(func(stopCtx context.Context, ref agentruntime.TurnRef) error {
+			if ref.LeaseID != lease.LeaseID || ref.RoomID != lease.RoomID || ref.RequestID != lease.RequestID {
+				return agentruntime.ErrTurnNotFound
+			}
+			localStop.Store(true)
+			turn.cancel()
+			return h.agentEngine.Conversations(turn.agentID).Cancel(stopCtx, turn.conversationKey, turn.turnID)
+		}))
+		if _, err := controller.StartOrRenew(ctx, lease); err != nil {
+			unregister()
+			continue
+		}
+		_, _, err := controller.UpdateStatus(ctx, participantID, lease.LeaseID, apitypes.ParticipantWorkStatusPatchRequest{
+			Sequence: 1, Phase: apitypes.ParticipantWorkPhaseWorking,
+			Capabilities: []string{apitypes.ParticipantWorkCapabilityTurnStopV1},
+		})
+		if err != nil {
+			_ = controller.Stop(ctx, participantID, lease.LeaseID)
+			unregister()
+			return func(bool) {}
+		}
+
+		pulseCtx, stopPulse := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			ticker := time.NewTicker(5 * time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-pulseCtx.Done():
+					return
+				case <-ticker.C:
+					if _, err := controller.StartOrRenew(pulseCtx, lease); err != nil {
+						return
+					}
+				}
+			}
+		}()
+		return func(cancelled bool) {
+			stopPulse()
+			<-done
+			defer unregister()
+			outcome := apitypes.ParticipantWorkOutcomeReleased
+			if cancelled && localStop.Load() {
+				outcome = apitypes.ParticipantWorkOutcomeStopped
+			}
+			if err := controller.Finish(context.Background(), participantID, lease.LeaseID, outcome); err != nil {
+				slog.Debug("could not release Relay work lease", "room_id", lease.RoomID, "error", err)
+			}
+		}
+	}
+	return func(bool) {}
 }

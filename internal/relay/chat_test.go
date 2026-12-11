@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -199,5 +200,48 @@ func TestAttachmentPreflightDeadlineWhileAnotherInvocationWaitsForCatalog(t *tes
 	cancel()
 	if err := <-firstDone; !errors.Is(err, context.Canceled) {
 		t.Fatalf("first invocation = %v, want canceled", err)
+	}
+}
+
+func TestPrivateCloudTaskNegotiatesTranscriptAndDeviceMetadata(t *testing.T) {
+	const id = "agt_123456789012345678901234"
+	for _, supported := range []bool{false, true} {
+		var got CallRequest
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/api/v1/agent/instances":
+				writeTestJSON(w, 200, map[string]any{"data": []CommunityInstance{{
+					ID: 1, Type: "csgclaw", Source: "external", Kind: "runtime", ContentID: id,
+					Relay: &RelayRegistration{AgentID: id},
+				}}})
+			case "/api/v1/relay/v1/agents/" + id:
+				writeTestJSON(w, 200, Agent{ID: id, CallerContextAvailable: supported})
+			case "/api/v1/relay/v1/responses":
+				if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+					t.Error(err)
+				}
+				writeTestJSON(w, 200, Response{ID: "resp_done", Model: id, Status: "completed"})
+			default:
+				t.Errorf("unexpected route %s", r.URL.Path)
+				w.WriteHeader(404)
+			}
+		}))
+		cred := SiteCredentials{Site: server.URL, Token: "fixture-token", User: "owner"}
+		credentials := func() (SiteCredentials, error) { return cred, nil }
+		m := &Manager{credentials: credentials, community: HubCommunity{Credentials: credentials}}
+		_, err := m.ChatWithTaskResources(t.Context(), id, m.connectionReferenceFor(cred), "task-key", "continue", "", "room-1", "resp_cancelled", nil)
+		server.Close()
+		if err != nil || (got.CallerContext != nil) != supported || got.PreviousResponseID != "" {
+			t.Fatalf("wrong caller context and execution parent for supported=%v: %+v %v", supported, got, err)
+		}
+		if caller := got.CallerContext; caller != nil {
+			hostname, _ := os.Hostname()
+			if len(hostname) > 128 {
+				hostname = ""
+			}
+			if len(caller.ConversationID) != 64 || caller.AnchorResponseID != "resp_cancelled" || caller.DeviceName != hostname {
+				t.Fatalf("wrong task metadata: %+v", caller)
+			}
+		}
 	}
 }

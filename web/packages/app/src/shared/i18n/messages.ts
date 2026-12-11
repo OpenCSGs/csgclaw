@@ -85,6 +85,8 @@ export const messages = {
     agentPlazaCloudHint: "此智能体在云端运行，由发布端维护运行环境。移除后仍可查看历史会话，重新添加后可继续聊天。",
     taskEntryOverview_cloud: "云端",
 
+    relayMessageDevice: "来自 {device}",
+    relayMessageRemoteDevice: "远端设备",
     relayPublish: "发布到社区",
     relayUnpublishDescription: "下架后，此智能体将停止接收社区请求。重新发布后可恢复。",
     relayCancelPublication: "取消发布并清理",
@@ -3981,6 +3983,8 @@ export const messages = {
       "This agent runs in the cloud, and its publisher maintains the runtime. You can view past conversations after removing it. Add it again to resume chatting.",
     taskEntryOverview_cloud: "Cloud",
 
+    relayMessageDevice: "From {device}",
+    relayMessageRemoteDevice: "Remote device",
     relayPublish: "Publish to community",
     relayUnpublishDescription:
       "Unpublishing stops this agent from receiving community requests. Publish again to resume.",

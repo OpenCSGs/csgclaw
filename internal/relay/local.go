@@ -3,6 +3,7 @@ package relay
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -60,8 +61,13 @@ func (e *LocalExecutor) Execute(ctx context.Context, frame Frame) Frame {
 	path := base + "/responses"
 	payload := map[string]any{"input": text, "stream": false}
 	if e.Personal != nil {
+		transcriptID := session
+		if safeID(frame.TranscriptID) {
+			transcriptID = fmt.Sprintf("relay-%x", sha256.Sum256([]byte(e.Scope+"\x00"+frame.TranscriptID)))
+		}
 		payload["relay_turn"] = map[string]string{
-			"response_id": frame.ResponseID, "execution_mode": e.Personal.ExecutionMode,
+			"transcript_id": transcriptID,
+			"response_id":   frame.ResponseID, "execution_mode": e.Personal.ExecutionMode, "caller_device": frame.CallerDevice,
 		}
 	}
 	if len(frame.ResourceRefs) > 0 {
@@ -108,6 +114,10 @@ func (e *LocalExecutor) Execute(ctx context.Context, frame Frame) Frame {
 		if strings.Contains(err.Error(), "this request contains Responses tool definitions or tool-use history") && strings.Contains(err.Error(), "native Responses tool support") {
 			result.Error = &ProtocolError{Code: "model_protocol_unsupported", Message: "the published agent requires a provider/model with native Responses tool support"}
 		}
+		return result
+	}
+	if response.Status == "cancelled" && e.Personal != nil {
+		result.Type = "response.cancelled"
 		return result
 	}
 	if response.Status != "completed" {
@@ -173,4 +183,48 @@ func (e *LocalExecutor) prepareInputs(ctx context.Context, frame Frame, base str
 		ids = append(ids, id)
 	}
 	return ids, nil
+}
+
+// readResources always targets the agent bound to this executor. Incoming
+// frames supply a list query, never an agent selector, path or credential.
+func (e *LocalExecutor) readResources(ctx context.Context, frame Frame) Frame {
+	result := Frame{Type: "resources.result", ResponseID: frame.ResponseID}
+	values, err := url.ParseQuery(frame.ResourceQuery)
+	kind := apitypes.ResourceType(values.Get("type"))
+	if err != nil || len(frame.ResourceQuery) > 8192 ||
+		(kind != apitypes.ResourceTypeSkill && kind != apitypes.ResourceTypeConnector && kind != apitypes.ResourceTypeKnowledgeBase) {
+		result.Error = &ProtocolError{Code: "invalid_resource_query"}
+		return result
+	}
+	if e.Personal == nil || e.registrationReady != nil && !e.registrationReady() {
+		result.Error = &ProtocolError{Code: "resource_unavailable"}
+		return result
+	}
+	values.Set("enabled", "true")
+	var page ResourcePage
+	path := "/api/v1/agents/" + url.PathEscape(e.AgentID) + "/resources?" + values.Encode()
+	if err := e.Client.DoJSON(ctx, http.MethodGet, path, nil, &page); err != nil {
+		code := "resource_unavailable"
+		var apiError *apiclient.APIError
+		if errors.As(err, &apiError) {
+			switch apiError.Code {
+			case "resource_list_changed", "invalid_resource_query":
+				code = apiError.Code
+			}
+		}
+		result.Error = &ProtocolError{Code: code}
+		return result
+	}
+	for index := range page.Items {
+		// The catalog exposes names and availability; descriptions and
+		// diagnostic reasons can contain machine-local configuration.
+		page.Items[index].Description = ""
+		page.Items[index].UnavailableReason = ""
+	}
+	result.ResourcePage, err = json.Marshal(page)
+	if err != nil || len(result.ResourcePage) > 128<<10 {
+		result.ResourcePage = nil
+		result.Error = &ProtocolError{Code: "resource_unavailable"}
+	}
+	return result
 }

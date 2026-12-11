@@ -96,6 +96,33 @@ func cloudTaskPending(room im.Room) (im.Message, string, bool) {
 	return im.Message{}, previous, false
 }
 
+// The previous successful response controls model continuity. A separate
+// anchor can refer to a cancelled turn and keeps its publishing transcript.
+func cloudTaskTranscriptAnchor(room im.Room, pendingID string) string {
+	byMessage := make(map[string]string)
+	for _, message := range room.Messages {
+		if message.ID == pendingID {
+			break
+		}
+		if id, ok := message.Metadata[cloudTaskResponseKey].(string); ok && id != "" {
+			byMessage["relay-reply:"+message.ID] = id
+		}
+	}
+	for i := len(room.Messages) - 1; i >= 0; i-- {
+		reply := room.Messages[i]
+		if reply.SenderID != room.CloudAgent.UserID {
+			continue
+		}
+		if id := byMessage[reply.ClientMessageID]; id != "" {
+			return id
+		}
+		if id, _ := reply.Metadata["relay_response_id"].(string); id != "" {
+			return id
+		}
+	}
+	return ""
+}
+
 func (h *Handler) runCloudTask(roomID string) {
 	for {
 		h.cloudTaskMu.Lock()
@@ -129,7 +156,10 @@ func (h *Handler) runCloudTask(roomID string) {
 		metadata := map[string]any{}
 		var attachments []im.MessageAttachmentUpload
 		var releaseAttachments func()
-		if err != nil || result.Status != "completed" {
+		if err == nil && result.Status == "cancelled" {
+			content = cloudTaskFailureText(room.Locale, "relay_task_cancelled")
+			metadata["relay_task_cancelled"] = true
+		} else if err != nil || result.Status != "completed" {
 			code := "execution_failed"
 			if result.Error != nil {
 				switch result.Error.Code {
@@ -228,6 +258,9 @@ func retryCloudTaskWrite(ctx context.Context, write func() error) error {
 func cloudTaskFailureText(locale, code string) string {
 	var en, zh string
 	switch code {
+	case "relay_task_cancelled":
+		en = "The cloud agent’s turn was stopped."
+		zh = "云端智能体已停止处理这条消息。"
 	case "resource_not_attached", "resource_disabled", "resource_unavailable", "invalid_resource_reference":
 		en = "A selected resource is no longer available. Remove or reselect the resource before sending the message again."
 		zh = "所选资源已不可用，请移除或重新选择资源后再发送消息。"
@@ -354,6 +387,7 @@ func cloudTaskRejectedBeforeExecution(result relay.Response) bool {
 // Poll known requests by ID and reuse the current key until Relay confirms
 // that the attempt did not execute.
 func (h *Handler) awaitCloudTask(ctx context.Context, room im.Room, message im.Message, previous string) (relay.Response, error) {
+	anchorResponseID := cloudTaskTranscriptAnchor(room, message.ID)
 	metadata := maps.Clone(message.Metadata)
 	if metadata == nil {
 		metadata = map[string]any{}
@@ -461,7 +495,7 @@ func (h *Handler) awaitCloudTask(ctx context.Context, room im.Room, message im.M
 					refs = append(refs, ref.ResourceReference)
 				}
 			}
-			result, err = h.relayManager.ChatWithResources(callCtx, room.CloudAgent.AgentID, room.CloudAgent.ConnectionID, key, input, parent, refs, relayFiles...)
+			result, err = h.relayManager.ChatWithTaskResources(callCtx, room.CloudAgent.AgentID, room.CloudAgent.ConnectionID, key, input, parent, room.ID, anchorResponseID, refs, relayFiles...)
 			if errors.As(err, &remote) {
 				if id := remote.PendingResponseID(); id != "" {
 					result.ID, result.Status, err = id, "in_progress", nil

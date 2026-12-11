@@ -236,6 +236,16 @@ func (e *Executor) serve(ctx context.Context, conn *websocket.Conn, instance str
 		_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
 		return conn.WriteJSON(f)
 	}
+	resourceReader, _ := e.Handler.(*LocalExecutor)
+	canReadResources := !recovering && resourceReader != nil && resourceReader.Personal != nil
+	capabilities := []string{CapabilityInputFiles, CapabilityResourceRefs}
+	if canReadResources {
+		capabilities = append(capabilities, CapabilityResourceQuery, CapabilityCallerContext)
+	}
+	readCtx, stopReads := context.WithCancel(ctx)
+	defer stopReads()
+	resourceResults := make(chan Frame, 1)
+	resourceReadActive := false
 	status := func(typ string) Frame {
 		ready := false
 		if !recovering {
@@ -243,7 +253,7 @@ func (e *Executor) serve(ctx context.Context, conn *websocket.Conn, instance str
 		}
 		e.mu.Lock()
 		defer e.mu.Unlock()
-		return Frame{Type: typ, Capabilities: []string{CapabilityInputFiles, CapabilityResourceRefs}, ProtocolVersion: 1, InstanceID: instance, Ready: ready && e.fatal == nil, Busy: e.activeID != ""}
+		return Frame{Type: typ, Capabilities: capabilities, ProtocolVersion: 1, InstanceID: instance, Ready: ready && e.fatal == nil, Busy: e.activeID != ""}
 	}
 	if err := send(status("hello")); err != nil {
 		return err
@@ -360,8 +370,38 @@ func (e *Executor) serve(ctx context.Context, conn *websocket.Conn, instance str
 			if err := flush(); err != nil {
 				return err
 			}
+		case result := <-resourceResults:
+			resourceReadActive = false
+			if err := send(result); err != nil {
+				return err
+			}
 		case frame := <-incoming:
 			switch frame.Type {
+			case "resources.query":
+				if !safeID(frame.ResponseID) {
+					continue
+				}
+				if !canReadResources || resourceReadActive {
+					code := "executor_resources_unsupported"
+					if resourceReadActive {
+						code = "resource_unavailable"
+					}
+					if err := send(Frame{Type: "resources.result", ResponseID: frame.ResponseID, Error: &ProtocolError{Code: code}}); err != nil {
+						return err
+					}
+					continue
+				}
+				resourceReadActive = true
+				go func() {
+					queryCtx, cancel := context.WithTimeout(readCtx, 4*time.Second)
+					defer cancel()
+					result := resourceReader.readResources(queryCtx, frame)
+					select {
+					case resourceResults <- result:
+					case <-readCtx.Done():
+					}
+				}()
+
 			case "request":
 				if recovering {
 					return fmt.Errorf("relay dispatched new work to a recovery-only connection")

@@ -305,7 +305,9 @@ function StartTaskForm({
     content: { text: draft, resources: storedResources, mentions },
     attachments,
   } = startDraft;
-  const attachmentOnly = selectedCloud ? isCSGClawPublishedAgent(selectedCloud) : false;
+  const attachmentOnly = Boolean(
+    selectedCloud && isCSGClawPublishedAgent(selectedCloud) && !selectedCloud.relayResourceQuery,
+  );
   const resources = attachmentOnly ? [] : storedResources;
   const selectedAttachments = attachments.filter(hasAttachmentFile);
   const missingAttachments = attachments.length !== selectedAttachments.length;

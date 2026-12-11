@@ -33,6 +33,7 @@ export function withCloudAgentAvatars(
 
 export type CloudAgent = {
   cloudReadAvailable?: boolean;
+  relayResourceQuery?: boolean;
   recommended?: boolean;
   id: string;
   relayURL: string;

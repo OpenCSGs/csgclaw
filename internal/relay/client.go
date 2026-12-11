@@ -21,11 +21,13 @@ type HTTPDoer interface {
 }
 
 type Client struct {
-	clientID    string
-	credentials CredentialsSource
-	base        *url.URL
-	token       string
-	http        HTTPDoer
+	callerDeviceHeader   string
+	canSendCallerContext bool
+	clientID             string
+	credentials          CredentialsSource
+	base                 *url.URL
+	token                string
+	http                 HTTPDoer
 }
 
 func NewClient(endpoint, token string, httpClient HTTPDoer) (*Client, error) {
@@ -115,6 +117,9 @@ func (c *Client) request(ctx context.Context, method, path, key string, body any
 		// The caller tracks submission attempts. Prevent net/http from
 		// replaying a POST with an idempotency key after an ambiguous error.
 		req.GetBody = nil
+		if c.callerDeviceHeader != "" {
+			req.Header.Set("X-CSG-Device-Name", c.callerDeviceHeader)
+		}
 	}
 	if err := c.authenticate(req.Header); err != nil {
 		return nil, err

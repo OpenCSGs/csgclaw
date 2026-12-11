@@ -2,11 +2,15 @@ package relay
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"slices"
 	"time"
 
@@ -65,6 +69,12 @@ func (m *Manager) invocationClient(ctx context.Context, id, connectionID string)
 		}
 		for _, item := range instances {
 			if item.relayID() == id {
+				if !item.Public && item.Source == "external" {
+					client.canSendCallerContext = true
+					if name, err := os.Hostname(); err == nil && len(name) <= 128 {
+						client.callerDeviceHeader = base64.RawURLEncoding.EncodeToString([]byte(name))
+					}
+				}
 				return client, nil
 			}
 		}
@@ -108,9 +118,35 @@ func (m *Manager) Chat(ctx context.Context, id, connectionID, key string, input 
 }
 
 func (m *Manager) ChatWithResources(ctx context.Context, id, connectionID, key, input, previous string, refs []apitypes.ResourceReference, attachments ...File) (Response, error) {
+	return m.chatWithCallerContext(ctx, id, connectionID, key, input, previous, nil, refs, attachments...)
+}
+
+func (m *Manager) ChatWithTaskResources(ctx context.Context, id, connectionID, key, input, previous, roomID, anchorResponseID string, refs []apitypes.ResourceReference, attachments ...File) (Response, error) {
+	caller := &CallerContext{
+		ConversationID:   fmt.Sprintf("%x", sha256.Sum256([]byte(roomID))),
+		AnchorResponseID: anchorResponseID,
+	}
+	return m.chatWithCallerContext(ctx, id, connectionID, key, input, previous, caller, refs, attachments...)
+}
+
+func (m *Manager) chatWithCallerContext(ctx context.Context, id, connectionID, key, input, previous string, caller *CallerContext, refs []apitypes.ResourceReference, attachments ...File) (Response, error) {
 	c, err := m.invocationClient(ctx, id, connectionID)
 	if err != nil {
 		return Response{}, err
+	}
+	if caller != nil && c.canSendCallerContext {
+		var live Agent
+		probeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		err := c.Request(probeCtx, http.MethodGet, "/v1/agents/"+url.PathEscape(id), "", nil, &live)
+		cancel()
+		if err != nil || live.ID != id || !live.CallerContextAvailable {
+			caller = nil
+		} else {
+			name, _ := base64.RawURLEncoding.DecodeString(c.callerDeviceHeader)
+			caller.DeviceName = string(name)
+		}
+	} else {
+		caller = nil
 	}
 	var wireInput any = input
 	if len(attachments) > 0 {
@@ -127,7 +163,7 @@ func (m *Manager) ChatWithResources(ctx context.Context, id, connectionID, key, 
 	if err != nil {
 		return Response{}, err
 	}
-	result, err := c.Call(ctx, key, CallRequest{Model: id, Input: raw, PreviousResponseID: previous, ResourceRefs: refs})
+	result, err := c.Call(ctx, key, CallRequest{Model: id, Input: raw, PreviousResponseID: previous, ResourceRefs: refs, CallerContext: caller})
 	if err == nil && result.Model != id {
 		// A successful submission can still be confirmed using its response ID.
 		return Response{}, responseBodyUnavailable(result.ID)

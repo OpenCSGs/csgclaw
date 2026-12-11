@@ -24,6 +24,21 @@ from **My Agents**. Each remote session appears as one task in the publishing
 CSGClaw workspace. Disconnecting removes the remote registrations and preserves the
 local transcript. Organization access is currently unavailable.
 
+Incoming messages and replies update the local transcript in real time. When both
+CSGClaw clients and CSGRelay support device metadata, private calls from the same
+account display the sending computer name. The publishing workspace can stop an
+active remote turn and return a stopped result to the caller.
+
+When both the publishing CSGClaw and Relay support resource queries, the same
+account can discover and select enabled skills, connectors, and knowledge bases.
+Relay queries the publishing device over the existing WebSocket. The response
+contains resource identifiers, names, and availability. Resource files and
+credentials stay on the publishing device, and queries require it to be online.
+
+After stopping a turn, continuing the same task on the sending device appends
+to the original task on the publishing device. A fresh execution session can
+recover model context independently of the task transcript.
+
 Standard mode uses the agent’s configured execution policy. Read-only mode
 applies Codex’s task-level execution restrictions to remote turns. Keep awake
 uses the host OS sleep inhibitor while the connection is enabled. It is available

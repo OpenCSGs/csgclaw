@@ -919,9 +919,9 @@ export function useConversationController({
       (agent) =>
         agent.id === cloudTask.agent_id &&
         agent.connectionID === cloudTask.connection_id &&
-        !isCSGClawPublishedAgent(agent) &&
-        agent.cloudReadAvailable === true &&
-        ["csgclaw", "csgclaw-workspace"].includes(agent.type ?? ""),
+        (isCSGClawPublishedAgent(agent)
+          ? agent.relayResourceQuery === true
+          : agent.cloudReadAvailable === true && ["csgclaw", "csgclaw-workspace"].includes(agent.type ?? "")),
     );
   const resourceAgentID =
     cloudTask && cloudResourceAgent

@@ -286,6 +286,48 @@ func TestCloudTaskInvalidOutputAttachmentsPreserveReplyAndContinue(t *testing.T)
 	}
 }
 
+func TestCloudTaskUsesCancelledResponseAsTranscriptAnchor(t *testing.T) {
+	room := im.Room{CloudAgent: &apitypes.CloudAgentReference{UserID: "cloud"}, Messages: []im.Message{
+		{ID: "user-message", SenderID: im.AdminUserID, Metadata: map[string]any{cloudTaskResponseKey: "resp_cancelled"}},
+		{ID: "agent-message", SenderID: "cloud", ClientMessageID: "relay-reply:user-message", Metadata: map[string]any{"relay_task_cancelled": true}},
+		{ID: "next-message", SenderID: im.AdminUserID, Metadata: map[string]any{cloudTaskResponseKey: "resp_current"}},
+	}}
+	if got := cloudTaskTranscriptAnchor(room, "next-message"); got != "resp_cancelled" {
+		t.Fatalf("transcript anchor = %q, want cancelled response", got)
+	}
+}
+
+func TestCloudTaskReportsStoppedTurnToCaller(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	const roomID = "cloud-task"
+	manager, connectionID := newCloudTaskTestRelay(t, ctx, "agt_cloud", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/v1/responses" {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(relay.Response{ID: "resp_stopped", Model: "agt_cloud", Status: "cancelled"})
+	})
+	svc := newPersistedCloudTaskTestService(t, filepath.Join(t.TempDir(), "state.json"), im.Room{
+		ID: roomID, Locale: "zh",
+		CloudAgent: &apitypes.CloudAgentReference{AgentID: "agt_cloud", UserID: "cloud", ConnectionID: connectionID},
+		Messages: []im.Message{{
+			ID: "pending", SenderID: im.AdminUserID, Content: "Continue", CreatedAt: time.Now(),
+			Metadata: map[string]any{cloudTaskUnsubmittedKey: true},
+		}},
+	})
+	h := &Handler{im: svc, relayManager: manager, relayContext: ctx}
+	h.runCloudTask(roomID)
+	room, _ := svc.Room(roomID)
+	if len(room.Messages) != 2 {
+		t.Fatalf("expected the request and stopped reply, got %+v", room.Messages)
+	}
+	reply := room.Messages[1]
+	if reply.Content != "云端智能体已停止处理这条消息。" || reply.Metadata["relay_task_cancelled"] != true || reply.Metadata["relay_task_failed"] != nil {
+		t.Fatalf("unexpected stopped reply: %+v", reply)
+	}
+}
+
 func TestCloudTaskModelFailureIsActionable(t *testing.T) {
 	for _, locale := range []string{"zh", "en"} {
 		text := cloudTaskFailureText(locale, "model_protocol_unsupported")

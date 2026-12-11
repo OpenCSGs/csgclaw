@@ -13,6 +13,7 @@ import (
 // CatalogEntry is a browser-safe discovery record. ConnectionID is an opaque
 // server/login reference; it never contains credentials.
 type CatalogEntry struct {
+	RelayResourceQuery bool   `json:"relay_resource_query,omitempty"`
 	CloudReadAvailable bool   `json:"cloud_read_available"`
 	Recommended        bool   `json:"recommended"`
 	RelayURL           string `json:"relay_url"`
@@ -138,6 +139,7 @@ func (m *Manager) discover(ctx context.Context, onlyID string, probeIDs []string
 				a.Name, a.Description = item.Name, item.Description
 				entry := CatalogEntry{
 					CloudReadAvailable: readable[item.ID],
+					RelayResourceQuery: item.Source == "external" && item.Editable && !item.Public && a.ResourceQueryAvailable,
 					RelayURL:           c.base.String(), ConnectionID: connection, Agent: a, Avatar: item.Metadata.Avatar,
 					Source: item.Source, Type: item.Type, CreatorName: item.CreatorName, ModelID: item.Metadata.ProvisionRequest.LLM.Model,
 					OwnedByCurrentUser: item.Editable,

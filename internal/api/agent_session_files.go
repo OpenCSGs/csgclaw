@@ -20,6 +20,7 @@ import (
 )
 
 type agentSessionInput struct {
+	relayParticipantIDs         []string
 	relayTurn                   *agentSessionRelayTurn
 	relayRoom                   *im.Room
 	relayAgentUserID            string

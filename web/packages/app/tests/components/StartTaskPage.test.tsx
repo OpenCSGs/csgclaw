@@ -948,9 +948,12 @@ describe("cloud task targets", () => {
     }
   });
 
-  it("selects cloud resources and includes them in the first task message", async () => {
-    localStorage.setItem(CLOUD_AGENTS_STORAGE_KEY, JSON.stringify(cloudAgentFixture));
-    vi.mocked(fetchRelayCatalog).mockResolvedValue([...cloudAgentFixture]);
+  it.each([
+    cloudAgentFixture[0],
+    { ...cloudAgentFixture[0], publisher: "CSGClaw", visibility: "private", relayResourceQuery: true } as const,
+  ])("selects resources from a $publisher agent and includes them in the first task message", async (agent) => {
+    localStorage.setItem(CLOUD_AGENTS_STORAGE_KEY, JSON.stringify([agent]));
+    vi.mocked(fetchRelayCatalog).mockResolvedValue([agent]);
     vi.mocked(fetchConversationResourceBatch).mockResolvedValue({
       items: [{ source: "mcp", id: "search", type: "connector", name: "Cloud Search", enabled: true, available: true }],
       total: 1,

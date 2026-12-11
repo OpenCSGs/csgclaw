@@ -32,6 +32,7 @@ export const unpublishRelayAgent = (id: string): Promise<RelayPublicationStatus>
 
 export type RelayCatalogEntry = {
   cloud_read_available?: boolean;
+  relay_resource_query?: boolean;
   recommended?: boolean;
   type?: string;
   source?: "platform" | "external";
@@ -75,6 +76,7 @@ export async function fetchRelayCatalog(
   return result.data.map((entry) => ({
     id: entry.agent.id,
     cloudReadAvailable: entry.cloud_read_available === true,
+    relayResourceQuery: entry.relay_resource_query || undefined,
     relayURL: entry.relay_url,
     connectionID: entry.connection_id,
     name: entry.agent.name,

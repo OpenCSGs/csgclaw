@@ -7,8 +7,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/gorilla/websocket"
 
 	"csgclaw/internal/apiclient"
 	"csgclaw/internal/apitypes"
@@ -206,5 +210,172 @@ func TestLocalExecutorForwardsResourcesToSessionOnly(t *testing.T) {
 	result := executor.Execute(t.Context(), Frame{ResponseID: "resp", SessionID: "session", Input: json.RawMessage(`""`), ResourceRefs: []apitypes.ResourceReference{{Source: "skill", ID: "review"}}})
 	if calls != 1 || result.Type != "response.completed" {
 		t.Fatalf("execution failed %+v", result)
+	}
+}
+
+func TestPersonalExecutorReadsOnlyBoundAgentResourceSummaries(t *testing.T) {
+	var calls int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if r.Method != http.MethodGet || r.URL.Path != "/api/v1/agents/local-agent/resources" ||
+			r.URL.Query().Get("type") != "skill" || r.URL.Query().Get("search") != "review" {
+			t.Errorf("unexpected resource request %s %s", r.Method, r.URL)
+		}
+		writeTestJSON(w, 200, ResourcePage{Items: []apitypes.AgentResourceSummary{{
+			ResourceSnapshot: apitypes.ResourceSnapshot{
+				ResourceReference: apitypes.ResourceReference{Source: "skill", ID: "review"},
+				Type:              apitypes.ResourceTypeSkill,
+				Name:              "Review",
+			},
+			Description: "/private/home", UnavailableReason: "internal diagnostic",
+			Enabled: true, Available: true,
+		}}})
+	}))
+	defer server.Close()
+	executor := LocalExecutor{
+		Client: apiclient.New(server.URL, "fixture-token", server.Client()), AgentID: "local-agent",
+		Personal: &PersonalSettings{ExecutionMode: ExecutionStandard},
+	}
+	query := Frame{ResponseID: "resource_test", ResourceQuery: "pagination=cursor&type=skill&search=review"}
+	result := executor.readResources(t.Context(), query)
+	if result.Type != "resources.result" || result.ResponseID != query.ResponseID || result.Error != nil {
+		t.Fatalf("unexpected resource response: %+v", result)
+	}
+	if data := string(result.ResourcePage); !strings.Contains(data, `"id":"review"`) || strings.Contains(data, "/private") || strings.Contains(data, "diagnostic") {
+		t.Fatalf("the returned catalog is missing the resource or includes private fields: %s", data)
+	}
+	query.ResourceQuery = "type=environment"
+	if denied := executor.readResources(t.Context(), query); denied.Error == nil || denied.Error.Code != "invalid_resource_query" || calls != 1 {
+		t.Fatalf("invalid resource query reached the local API: %+v", denied)
+	}
+}
+
+func TestPrivateExternalResourceReadRequiresNewRelayAndUsesRelayEndpoint(t *testing.T) {
+	const id = "agt_123456789012345678901234"
+	cases := []struct {
+		name, status      string
+		owner, public     bool
+		serverSupportsRPC bool
+		wantErr           error
+	}{
+		{name: "eligible", status: "online", owner: true, serverSupportsRPC: true},
+		{name: "old relay", status: "online", owner: true, wantErr: ErrResourcesUnsupported},
+		{name: "other user", status: "online", serverSupportsRPC: true, wantErr: ErrCloudEndpointUnavailable},
+		{name: "public", status: "online", owner: true, public: true, serverSupportsRPC: true, wantErr: ErrCloudEndpointUnavailable},
+		{name: "offline", status: "offline", owner: true, serverSupportsRPC: true, wantErr: ErrCloudAgentOffline},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/v1/agent/instances":
+					writeTestJSON(w, 200, map[string]any{"data": []CommunityInstance{{
+						ID: 1, Type: "csgclaw", Kind: "runtime", Source: "external", ContentID: id,
+						Editable: tc.owner, Public: tc.public, Relay: &RelayRegistration{AgentID: id},
+					}}})
+				case "/api/v1/relay/v1/agents/" + id:
+					writeTestJSON(w, 200, Agent{ID: id, Status: tc.status, ResourceQueryAvailable: tc.serverSupportsRPC,
+						Capabilities: []string{CapabilityResourceQuery, CapabilityResourceRefs}})
+				case "/api/v1/relay/v1/agents/" + id + "/resources":
+					if tc.wantErr != nil || r.URL.Query().Get("type") != "skill" || r.Method != http.MethodGet {
+						t.Errorf("unexpected resource request: %s %s", r.Method, r.URL)
+					}
+					writeTestJSON(w, 200, ResourcePage{Items: []apitypes.AgentResourceSummary{{
+						ResourceSnapshot: apitypes.ResourceSnapshot{
+							ResourceReference: apitypes.ResourceReference{Source: "skill", ID: "review"},
+							Type:              apitypes.ResourceTypeSkill, Name: "Review",
+						},
+						Available: true, Enabled: true,
+					}}})
+				default:
+					t.Errorf("unexpected route %s", r.URL.Path)
+					w.WriteHeader(404)
+				}
+			}))
+			defer server.Close()
+			cred := SiteCredentials{Site: server.URL, Token: "fixture-token", User: "owner"}
+			credentials := func() (SiteCredentials, error) { return cred, nil }
+			m := &Manager{credentials: credentials, community: HubCommunity{Credentials: credentials}}
+			connection := m.connectionReferenceFor(cred)
+			page, err := m.CloudResources(t.Context(), id, connection, url.Values{"type": {"skill"}})
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("resource query error = %v, want %v", err, tc.wantErr)
+			}
+			if tc.wantErr == nil {
+				if len(page.Items) != 1 || page.Items[0].ID != "review" {
+					t.Fatalf("unexpected resource page: %+v", page)
+				}
+				_, selection, err := m.ResolveCloudResources(t.Context(), id, connection, "", []apitypes.ResourceReference{{Source: "skill", ID: "review"}})
+				if err != nil || selection == nil || len(selection.Refs) != 1 || selection.Refs[0].Name != "Review" {
+					t.Fatalf("unexpected resolved resource: %+v %v", selection, err)
+				}
+			}
+		})
+	}
+}
+
+func TestPersonalExecutorAnswersResourceQueryOnExistingWebSocket(t *testing.T) {
+	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/agents/local":
+			writeTestJSON(w, 200, map[string]any{"id": "local", "status": "running", "runtime": map[string]string{"name": "codex"}})
+		case "/api/v1/agents/local/resources":
+			writeTestJSON(w, 200, ResourcePage{Items: []apitypes.AgentResourceSummary{}})
+		default:
+			t.Errorf("unexpected local HTTP route %s", r.URL.Path)
+			w.WriteHeader(404)
+		}
+	}))
+	defer local.Close()
+	executor := Executor{Handler: &LocalExecutor{
+		Client: apiclient.New(local.URL, "test", local.Client()), AgentID: "local",
+		Personal: &PersonalSettings{ExecutionMode: ExecutionStandard},
+	}}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	received := make(chan Frame, 1)
+	wsServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upgrader := websocket.Upgrader{}
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer conn.Close()
+		_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+		var hello Frame
+		if err := conn.ReadJSON(&hello); err != nil || !slices.Contains(hello.Capabilities, CapabilityResourceQuery) {
+			t.Errorf("missing query capability: %+v %v", hello, err)
+			return
+		}
+		if err := conn.WriteJSON(Frame{Type: "hello.ack", HeartbeatIntervalSeconds: 15}); err != nil {
+			t.Error(err)
+			return
+		}
+		if err := conn.WriteJSON(Frame{Type: "resources.query", ResponseID: "resource_test", ResourceQuery: "type=skill&pagination=cursor"}); err != nil {
+			t.Error(err)
+			return
+		}
+		var result Frame
+		if err := conn.ReadJSON(&result); err != nil {
+			t.Error(err)
+			return
+		}
+		received <- result
+	}))
+	defer wsServer.Close()
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(wsServer.URL, "http"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_ = executor.serve(ctx, conn, "resource-fixture-instance", false)
+	select {
+	case result := <-received:
+		if result.Type != "resources.result" || result.ResponseID != "resource_test" || result.Error != nil || len(result.ResourcePage) == 0 {
+			t.Fatalf("invalid resource query response: %+v", result)
+		}
+	default:
+		t.Fatal("WebSocket did not receive a resource query response")
 	}
 }

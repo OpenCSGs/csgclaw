@@ -2,11 +2,15 @@ package api
 
 import (
 	"context"
+	"csgclaw/internal/apitypes"
+	"csgclaw/internal/participant"
+	"csgclaw/internal/worklease"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"csgclaw/internal/agentengine"
 	agent "csgclaw/internal/agentengine/agents"
@@ -27,10 +31,13 @@ func TestRelaySessionRecordsRemoteTurnsInOneLocalTask(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	h.imBus = im.NewBus()
+	events, unsubscribe := h.imBus.Subscribe()
+	defer unsubscribe()
 	var roomID string
 	for i, responseID := range []string{"resp_first", "resp_second"} {
 		rec := performAgentSessionRequest(t, h, "agent-alpha", "relay-fixture", map[string]any{
-			"input": "remote input", "relay_turn": map[string]string{"response_id": responseID, "execution_mode": "read_only"},
+			"input": "remote input", "relay_turn": map[string]string{"response_id": responseID, "execution_mode": "read_only", "caller_device": []string{"Mac Studio", "Windows PC"}[i]},
 		})
 		if rec.Code != http.StatusOK {
 			t.Fatalf("turn %d returned %d: %s", i, rec.Code, rec.Body)
@@ -44,6 +51,19 @@ func TestRelaySessionRecordsRemoteTurnsInOneLocalTask(t *testing.T) {
 			t.Fatalf("turn %d uses unexpected room %q (previous %q)", i, got, roomID)
 		}
 		roomID = got
+	}
+	for _, name := range []string{"Mac Studio", "", "Windows PC", ""} {
+		select {
+		case event := <-events:
+			if event.Type != im.EventTypeMessageCreated || event.RoomID != roomID || event.Message == nil {
+				t.Fatalf("invalid message event: %+v", event)
+			}
+			if name != "" && (event.Message.Metadata["relay_origin"] != true || event.Message.Metadata["relay_device"] != name) {
+				t.Fatalf("missing device metadata: %+v", event.Message.Metadata)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("did not broadcast the relay message")
+		}
 	}
 	room, ok := messages.Room(roomID)
 	if !ok || !room.TaskSession || room.Description != "AgenticHub" || calls != 2 {
@@ -66,5 +86,165 @@ func TestRelaySessionRecordsRemoteTurnsInOneLocalTask(t *testing.T) {
 	h.Routes().ServeHTTP(rec, req)
 	if rec.Code != http.StatusUnauthorized || calls != 2 {
 		t.Fatalf("unauthenticated request made a relay turn: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestRelaySessionCanStopFromPublishingWorkspace(t *testing.T) {
+	engine := &fakeSessionEngine{run: func(ctx context.Context, _ string, _ agentengine.TurnRequest, _ agentengine.EventSink) agentengine.TurnResult {
+		select {
+		case <-ctx.Done():
+			return agentengine.TurnResult{Status: agentengine.TurnCanceled, Dispatched: true}
+		case <-time.After(4 * time.Second):
+			return agentengine.TurnResult{Status: agentengine.TurnSucceeded, Output: "Stop was not delivered"}
+		}
+	}}
+	h, messages, _, _ := newAgentSessionTestHandler(t, []agent.Agent{sessionCodexAgent("agent-alpha", "Alpha")}, engine, "")
+	user, _, err := messages.EnsureAgentUser(im.EnsureAgentUserRequest{ID: "agent-alpha", Name: "Alpha", Role: "worker", SkipDirectRoom: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	participants := participant.NewService(participant.NewMemoryStore([]apitypes.Participant{{
+		ID: "pt-alpha", AgentID: "agent-alpha", Channel: participant.ChannelCSGClaw, Type: participant.TypeAgent,
+		ChannelUserRef: user.ID, LifecycleStatus: participant.LifecycleStatusActive,
+	}}))
+	h.SetParticipantService(participants)
+	bus := worklease.NewBus()
+	events, unsubscribe := bus.Subscribe()
+	defer unsubscribe()
+	controlBus := worklease.NewControlBus()
+	registry := worklease.NewRegistry(participants, messages, bus, worklease.WithControlBus(controlBus))
+	h.SetParticipantWorkService(registry, bus, controlBus)
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		done <- performAgentSessionRequest(t, h, "agent-alpha", "relay-stop-test", map[string]any{
+			"input": "remote input", "relay_turn": map[string]string{"response_id": "resp_stop", "execution_mode": "standard"},
+		})
+	}()
+	timer := time.NewTimer(3 * time.Second)
+	defer timer.Stop()
+	for {
+		select {
+		case event := <-events:
+			if event.Work.Reason != apitypes.ParticipantWorkReasonStatusUpdated {
+				continue
+			}
+			work := event.Work
+			response, err := registry.RequestStop(t.Context(), work.ParticipantID, apitypes.ParticipantWorkStopRequest{
+				RoomID: work.RoomID, RequestID: work.RequestID, LeaseID: work.LeaseID,
+			})
+			if err != nil || !response.Accepted {
+				t.Fatalf("could not stop Relay turn: %+v %v", response, err)
+			}
+			select {
+			case rec := <-done:
+				var result agentSessionResponse
+				if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil || rec.Code != http.StatusOK || result.Status != "cancelled" {
+					t.Fatalf("Relay turn did not return cancellation: %d %s", rec.Code, rec.Body)
+				}
+			case <-timer.C:
+				t.Fatal("Relay turn failed to stop")
+			}
+			return
+		case <-timer.C:
+			t.Fatal("missing stoppable Relay work status")
+		}
+	}
+}
+
+func TestRelayTranscriptIsBroadcastWithoutParticipantDispatchOrReplay(t *testing.T) {
+	user := im.User{ID: im.AdminUserID, Name: "Admin"}
+	worker := im.User{ID: "manager", Name: "Manager"}
+	ordinary := im.Message{ID: "msg-local", SenderID: user.ID, Content: "local input", CreatedAt: time.Now()}
+	incoming := im.Message{
+		ID: "msg-relay-input", SenderID: user.ID, Content: "remote input", CreatedAt: time.Now(),
+		ClientMessageID: "relay:resp_legacy:input",
+	}
+	reply := im.Message{
+		ID: "msg-relay-output", SenderID: worker.ID, Content: "remote reply", CreatedAt: time.Now(),
+		ClientMessageID: "relay:resp_legacy:output",
+	}
+	room := im.Room{ID: "room-1", IsDirect: true, Members: []string{user.ID, worker.ID}, Messages: []im.Message{ordinary, incoming, reply}}
+	bridge := im.NewParticipantBridge("")
+	participantEvents, closeParticipant := bridge.Subscribe(worker.ID)
+	defer closeParticipant()
+	uiBus := im.NewBus()
+	uiEvents, closeUI := uiBus.Subscribe()
+	defer closeUI()
+	h := &Handler{
+		im:                im.NewServiceFromBootstrap(im.Bootstrap{CurrentUserID: user.ID, Users: []im.User{user, worker}, Rooms: []im.Room{room}}),
+		participantBridge: bridge, imBus: uiBus,
+	}
+	h.publishMessageCreated(room.ID, user.ID, incoming)
+	select {
+	case event := <-uiEvents:
+		if event.Message == nil || event.Message.ID != incoming.ID {
+			t.Fatalf("unexpected UI event: %+v", event)
+		}
+		h.PublishParticipantEvent(event)
+	case <-time.After(time.Second):
+		t.Fatal("mirror did not reach the UI bus")
+	}
+	select {
+	case event := <-participantEvents:
+		t.Fatalf("Relay input triggered a participant turn: %+v", event)
+	default:
+	}
+	h.replayRecentParticipantMessages(worker.ID, "")
+	select {
+	case event := <-participantEvents:
+		if event.MessageID != ordinary.ID {
+			t.Fatalf("only the local message should be replayed: %+v", event)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Relay reply suppressed replay of an unrelated local message")
+	}
+	select {
+	case event := <-participantEvents:
+		t.Fatalf("Relay transcript was replayed: %+v", event)
+	default:
+	}
+}
+
+func TestRelayTranscriptSurvivesFreshExecutionSessionAfterStop(t *testing.T) {
+	var conversationKeys []agentengine.ConversationKey
+	engine := &fakeSessionEngine{run: func(_ context.Context, _ string, req agentengine.TurnRequest, _ agentengine.EventSink) agentengine.TurnResult {
+		conversationKeys = append(conversationKeys, req.ConversationKey)
+		if len(conversationKeys) == 1 {
+			return agentengine.TurnResult{Status: agentengine.TurnCanceled}
+		}
+		return agentengine.TurnResult{Status: agentengine.TurnSucceeded, Output: "continued"}
+	}}
+	h, messages, _, _ := newAgentSessionTestHandler(t, []agent.Agent{sessionCodexAgent("agent-alpha", "Alpha")}, engine, "")
+	if _, _, err := messages.EnsureAgentUser(im.EnsureAgentUserRequest{ID: "agent-alpha", Name: "Alpha", Role: "worker", SkipDirectRoom: true}); err != nil {
+		t.Fatal(err)
+	}
+	var roomID string
+	for i, session := range []string{"relay-initial", "relay-recovery"} {
+		turn := map[string]string{
+			"response_id":    []string{"resp_stopped", "resp_recovered"}[i],
+			"execution_mode": "standard",
+			"caller_device":  "Windows PC",
+		}
+		if i == 1 {
+			// The legacy initial turn identified its room by execution session.
+			turn["transcript_id"] = "relay-initial"
+		}
+		rec := performAgentSessionRequest(t, h, "agent-alpha", session, map[string]any{"input": "Weather", "relay_turn": turn})
+		var result agentSessionResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil || rec.Code != http.StatusOK {
+			t.Fatalf("unexpected result: %d %s", rec.Code, rec.Body)
+		}
+		id := result.Metadata["room_id"]
+		if id == "" || roomID != "" && id != roomID {
+			t.Fatalf("fresh execution forked the transcript: %q then %q", roomID, id)
+		}
+		roomID = id
+	}
+	if len(conversationKeys) != 2 || conversationKeys[0] == conversationKeys[1] {
+		t.Fatalf("recovery must use fresh runtime context, got %v", conversationKeys)
+	}
+	room, ok := messages.Room(roomID)
+	if !ok || len(room.Messages) != 4 || room.Messages[2].Metadata["relay_device"] != "Windows PC" {
+		t.Fatalf("expected two inputs and one reply in the same task: %+v", room.Messages)
 	}
 }
