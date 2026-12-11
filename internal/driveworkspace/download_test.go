@@ -11,7 +11,7 @@ import (
 
 // Replace or remove an entry after enumeration but before its data is opened.
 type changingDownloadSource struct {
-	MountedFiles
+	downloadReader
 	beforeFile      func(string)
 	beforeDirectory func(string)
 }
@@ -20,13 +20,13 @@ func (f changingDownloadSource) DownloadFile(ctx context.Context, rel string, ds
 	if f.beforeFile != nil {
 		f.beforeFile(rel)
 	}
-	return f.MountedFiles.DownloadFile(ctx, rel, dst)
+	return f.downloadReader.DownloadFile(ctx, rel, dst)
 }
 func (f changingDownloadSource) downloadChildren(ctx context.Context, rel string) ([]FileEntry, error) {
 	if f.beforeDirectory != nil {
 		f.beforeDirectory(rel)
 	}
-	return f.MountedFiles.downloadChildren(ctx, rel)
+	return f.downloadReader.downloadChildren(ctx, rel)
 }
 func TestDownloadChangedChild(t *testing.T) {
 	for _, tc := range []struct {
@@ -57,7 +57,7 @@ func TestDownloadChangedChild(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			source := changingDownloadSource{MountedFiles: MountedFiles{Root: root}}
+			source := changingDownloadSource{downloadReader: MountedFiles{Root: root}}
 			change := func(rel string) {
 				if rel != child {
 					return
@@ -82,7 +82,7 @@ func TestDownloadChangedChild(t *testing.T) {
 				source.beforeFile = change
 			}
 			var staged bytes.Buffer
-			name, kind, err := WriteDownload(t.Context(), source, "", []DownloadEntry{{Name: "Project", IsDir: true}}, &staged)
+			name, kind, err := writeDownload(t.Context(), source, "", []DownloadEntry{{Name: "Project", IsDir: true}}, &staged)
 			var item *EntryError
 			if name != "" || kind != "" || !errors.Is(err, tc.want) || !errors.As(err, &item) || item.Path != child {
 				t.Fatalf("download: %q %q %v", name, kind, err)

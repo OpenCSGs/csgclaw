@@ -54,10 +54,10 @@ func TestCloudFilesAgainstS3(t *testing.T) {
 		t.Fatal(err)
 	}
 	var downloaded bytes.Buffer
-	if err = f.DownloadFile(ctx, "Project/docs/a.txt", &downloaded); err != nil || downloaded.String() != "sample" {
+	if _, _, err = WriteDownload(ctx, f, "Project/docs", []DownloadEntry{{Name: "a.txt"}}, &downloaded); err != nil || downloaded.String() != "sample" {
 		t.Fatalf("remote download: %q, %v", downloaded.Bytes(), err)
 	}
-	if err = f.DownloadFile(ctx, "Project/docs/missing", io.Discard); !errors.Is(err, ErrFileMissing) {
+	if _, _, err = WriteDownload(ctx, f, "Project/docs", []DownloadEntry{{Name: "missing"}}, io.Discard); !errors.Is(err, ErrFileMissing) {
 		t.Fatalf("missing remote download: %v", err)
 	}
 	for _, tc := range []struct {

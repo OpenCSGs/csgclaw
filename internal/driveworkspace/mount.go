@@ -1,14 +1,11 @@
 package driveworkspace
 
 import (
-	"bufio"
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log/slog"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -82,9 +79,8 @@ type Manager struct {
 
 type mount struct {
 	PersonalDrive
-	root              *os.Root
-	address, password string
-	done              chan struct{}
+	rcloneControl
+	root *os.Root
 }
 
 // Ensure mounts the signed-in account's Drive at its assigned local directory.
@@ -301,7 +297,6 @@ func start(ctx context.Context, s PersonalDrive, a account) (*mount, error) {
 	if within(s.Point, cache) || within(cache, s.Point) {
 		return nil, errors.New("mount directory overlaps the rclone cache")
 	}
-	p := &mount{PersonalDrive: s, password: rand.Text(), done: make(chan struct{})}
 	cmd := exec.Command(exe, "rcd", "--rc-addr", "127.0.0.1:0", "--cache-dir", cache,
 		"--transfers", "10",
 		"--s3-upload-cutoff", "32M",
@@ -310,60 +305,13 @@ func start(ctx context.Context, s PersonalDrive, a account) (*mount, error) {
 	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
 		cmd.Args = append(cmd.Args, "--use-server-modtime")
 	}
-	stopCredentials, err := a.configureRclone(cmd)
-	if err != nil {
-		return nil, err
-	}
-	cmd.Env = append(cmd.Env, "RCLONE_CONFIG_DRIVE_DIRECTORY_MARKERS=false", "RCLONE_RC_USER=csgclaw", "RCLONE_RC_PASS="+p.password)
-	// Discover the port actually bound by the child. Never forward its diagnostics or credentials.
-	read, write, err := os.Pipe()
-	if err != nil {
-		stopCredentials()
-		return nil, err
-	}
-	cmd.Stderr = write
-	onExit, err := startControlProcess(cmd)
-	if err != nil {
-		stopCredentials()
-		read.Close()
-		write.Close()
-		return nil, err
-	}
-	write.Close()
-	address := make(chan string, 1)
-	go func() {
-		defer read.Close()
-		scanner := bufio.NewScanner(read)
-		for scanner.Scan() {
-			_, raw, ok := strings.Cut(scanner.Text(), "Serving remote control on ")
-			if !ok {
-				continue
-			}
-			u, err := url.Parse(strings.TrimSpace(raw))
-			if err == nil && u.Scheme == "http" && u.Hostname() == "127.0.0.1" && u.Port() != "" {
-				select {
-				case address <- "http://" + u.Host:
-				default:
-				}
-			}
-		}
-	}()
-	go func() {
-		_ = cmd.Wait()
-		onExit()
-		stopCredentials()
-		close(p.done)
-	}()
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	select {
-	case <-ctx.Done():
-		_ = processgroup.Stop(cmd.Process.Pid, true)
-		return nil, ctx.Err()
-	case <-p.done:
-		return nil, errors.New("rclone control service failed to start")
-	case p.address = <-address:
+	control, err := startRcloneControl(ctx, cmd, a, false)
+	if err != nil {
+		return nil, err
 	}
+	p := &mount{PersonalDrive: s, rcloneControl: *control}
 	mountArgs := map[string]any{"mountType": kind, "mountPoint": s.Point, "fs": a.remote(""), "mountOpt": opts, "vfsOpt": vfs}
 	if err = p.call(ctx, "mount/mount", mountArgs, nil); err != nil {
 		cleanup, cancel := context.WithTimeout(context.Background(), 10*time.Second)

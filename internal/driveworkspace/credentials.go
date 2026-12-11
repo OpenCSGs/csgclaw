@@ -1,6 +1,7 @@
 package driveworkspace
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/json"
@@ -55,12 +56,7 @@ func (p *credentialProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
-	session, err := CurrentSession()
-	if err != nil || session.accountKey() != p.owner || session.endpoints.S3 != p.s3 {
-		w.WriteHeader(http.StatusForbidden)
-		return
-	}
-	home, err := loadIAM(r.Context(), session)
+	c, err := currentDriveCredentials(r.Context(), p.owner, p.bucket, p.s3)
 	if err != nil {
 		if errors.Is(err, ErrDriveDenied) || errors.Is(err, ErrLoginRequired) {
 			w.WriteHeader(http.StatusForbidden)
@@ -69,11 +65,6 @@ func (p *credentialProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if home.Bucket != p.bucket {
-		w.WriteHeader(http.StatusForbidden)
-		return
-	}
-	c := home.Credentials
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(struct {
 		AccessKeyID     string `json:"AccessKeyId"`
@@ -81,4 +72,19 @@ func (p *credentialProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Token           string
 		Expiration      time.Time
 	}{c.Key, c.Secret, c.Token, c.Expiration})
+}
+
+func currentDriveCredentials(ctx context.Context, owner, bucket, s3 string) (temporaryCredentials, error) {
+	session, err := CurrentSession()
+	if err != nil || session.accountKey() != owner || session.endpoints.S3 != s3 {
+		return temporaryCredentials{}, ErrDriveDenied
+	}
+	home, err := loadIAM(ctx, session)
+	if err != nil {
+		return temporaryCredentials{}, err
+	}
+	if home.Bucket != bucket {
+		return temporaryCredentials{}, ErrDriveDenied
+	}
+	return home.Credentials, nil
 }

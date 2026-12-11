@@ -28,8 +28,12 @@ type DownloadEntry struct {
 	IsDir bool
 }
 
-// DownloadSource enumerates the complete directory for an archive, including errors for unreadable entries.
+// DownloadSource opens the reader used for the full selection.
 type DownloadSource interface {
+	openDownload(context.Context) (downloadReader, func(), error)
+}
+
+type downloadReader interface {
 	stat(context.Context, string) (FileEntry, error)
 	downloadChildren(context.Context, string) ([]FileEntry, error)
 	DownloadFile(context.Context, string, io.Writer) error
@@ -47,6 +51,21 @@ func WriteDownload(ctx context.Context, files DownloadSource, dir string, select
 		}
 		seen[item.Name] = true
 	}
+	reader, closeDownload, err := files.openDownload(ctx)
+	if err != nil {
+		return "", "", err
+	}
+	if closeDownload != nil {
+		defer closeDownload()
+	}
+	return writeDownload(ctx, reader, dir, selected, dst)
+}
+
+func (f MountedFiles) openDownload(context.Context) (downloadReader, func(), error) {
+	return f, nil, nil
+}
+
+func writeDownload(ctx context.Context, files downloadReader, dir string, selected []DownloadEntry, dst io.Writer) (filename, mediaType string, err error) {
 	entries := make([]FileEntry, 0, len(selected))
 	for _, item := range selected {
 		rel := path.Join(dir, item.Name)
@@ -81,7 +100,7 @@ func WriteDownload(ctx context.Context, files DownloadSource, dir string, select
 	return filename, "application/zip", archive.Close()
 }
 
-func addDownloadEntry(ctx context.Context, files DownloadSource, archive *zip.Writer, dir, name string, entry FileEntry) error {
+func addDownloadEntry(ctx context.Context, files downloadReader, archive *zip.Writer, dir, name string, entry FileEntry) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
