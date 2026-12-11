@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { BookMarked, ChevronRight, Cloud, Folder, House, Pencil } from "lucide-react";
+import { BookMarked, Cloud, Folder, House, Pencil } from "lucide-react";
 import { ScionRepositoryPicker } from "./ScionRepositoryPicker";
 import {
   Button,
@@ -304,24 +304,6 @@ export function TaskDirectoryPicker({
               </span>
             ),
           },
-          ...(onRepositoryChange
-            ? [
-                {
-                  value: "scion://",
-                  textValue: t("scionRepo"),
-                  label: (
-                    <span className={styles.directoryLabel}>
-                      <BookMarked size={16} aria-hidden="true" />
-                      <span>
-                        {t("scionRepo")}
-                        <small>{t("scionWorkspaceHint")}</small>
-                      </span>
-                      <ChevronRight className={styles.directoryOptionArrow} size={16} aria-hidden="true" />
-                    </span>
-                  ),
-                },
-              ]
-            : []),
           ...cloudHistory.map((choice) => ({
             value: cloudOptionValue(choice.id, choice.directory),
             group: t("driveRecentDirectories"),
@@ -352,27 +334,46 @@ export function TaskDirectoryPicker({
               </span>
             ),
           })),
-          ...(cloudDrive
-            ? [
-                { value: "cloud", textValue: t("driveBrowseDirectories"), icon: Cloud },
-                {
-                  value: "local",
-                  textValue: t(useNativePicker ? "driveChooseLocalFolder" : "serverDirectoryChoose"),
-                  icon: Folder,
-                },
-                { value: "manual", textValue: t("driveEnterPath"), icon: Pencil },
-              ].map(({ value, textValue, icon: Icon }) => ({
-                value,
-                textValue,
-                alwaysVisible: true,
-                label: (
-                  <span className={styles.directoryRow}>
-                    <Icon size={16} aria-hidden="true" />
-                    <span>{textValue}</span>
-                  </span>
-                ),
-              }))
-            : []),
+          ...[
+            ...(cloudDrive
+              ? [
+                  {
+                    value: "cloud",
+                    textValue: t("driveBrowseDirectories"),
+                    icon: <Cloud size={16} aria-hidden="true" />,
+                  },
+                ]
+              : []),
+            ...(onRepositoryChange
+              ? [
+                  {
+                    value: "scion://",
+                    textValue: t("iaWorkdirCsgScionEntry"),
+                    icon: <img src="icons/csgscion.svg" width={16} height={16} alt="" />,
+                  },
+                ]
+              : []),
+            ...(cloudDrive
+              ? [
+                  {
+                    value: "local",
+                    textValue: t(useNativePicker ? "driveChooseLocalFolder" : "serverDirectoryChoose"),
+                    icon: <Folder size={16} aria-hidden="true" />,
+                  },
+                  { value: "manual", textValue: t("driveEnterPath"), icon: <Pencil size={16} aria-hidden="true" /> },
+                ]
+              : []),
+          ].map(({ value, textValue, icon }) => ({
+            value,
+            textValue,
+            alwaysVisible: value !== "scion://",
+            label: (
+              <span className={styles.directoryRow}>
+                {icon}
+                <span>{textValue}</span>
+              </span>
+            ),
+          })),
         ]}
         onValueChange={(option) => {
           if (option === "scion://" && onRepositoryChange) {
