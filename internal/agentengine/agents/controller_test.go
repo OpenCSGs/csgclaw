@@ -2685,6 +2685,95 @@ func TestMergeReplaceSpecRuntimeFieldMaskPreservesMCPServers(t *testing.T) {
 	}
 }
 
+func TestReplaceWorkerPreservesTemplateWorkspace(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	ctx := t.Context()
+	var provision agentruntime.ProvisionRequest
+	service, err := NewController(testModelConfig(), config.ServerConfig{}, "", "",
+		WithRuntime(fakeAgentRuntime{kind: RuntimeKindCodex, provision: func(_ context.Context, req agentruntime.ProvisionRequest) error {
+			provision = req
+			return nil
+		}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	initialDir := t.TempDir()
+	const id = "agent-replace"
+	worker := Agent{
+		ID: id, Name: "review", Role: RoleWorker, RuntimeKind: RuntimeKindCodex, RuntimeName: RuntimeNameCodex,
+		SourceTemplateRef: "local.worker", RuntimeOptions: map[string]any{hub.LocalWorkspaceDirOption: initialDir},
+		workspaceSource: workspaceFromTemplate, templateWorkspaceDir: initialDir,
+	}
+	worker.SetRuntimeProvision(map[string]string{"token": "test"}, "initialize")
+	service.putAgentLocked(id, worker)
+
+	replaced, err := service.CreateRecord(ctx, CreateRequest{
+		Replace: true, FieldMask: []string{"description"},
+		Spec: CreateAgentSpec{ID: id, Description: "updated"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if replaced.SourceTemplateRef != worker.SourceTemplateRef || replaced.workspaceSource != workspaceFromTemplate || replaced.templateWorkspaceDir != initialDir {
+		t.Fatal("description-only replacement lost the inherited workspace")
+	}
+	if !provision.PrivateCredentials || provision.InitShell != "initialize" || provision.Credentials["token"] != "test" {
+		t.Fatal("description-only replacement lost private provisioning")
+	}
+	nextDir := t.TempDir()
+	update, err := service.templateRefreshConfig(ctx, replaced, "local.worker", hub.WorkerOverlay{RuntimeOptions: map[string]any{hub.LocalWorkspaceDirOption: nextDir}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	refreshed, err := service.UpdateRecord(ctx, id, update)
+	if err != nil || refreshed.RuntimeOptions[hub.LocalWorkspaceDirOption] != nextDir {
+		t.Fatalf("workspace after template refresh = %v, %v", refreshed.RuntimeOptions, err)
+	}
+	custom := t.TempDir()
+	for _, test := range []struct {
+		override, want string
+		source         templateWorkspaceSource
+	}{
+		{custom, custom, workspaceFromWorker},
+		{"", nextDir, workspaceFromTemplate},
+	} {
+		item, err := service.CreateRecord(ctx, CreateRequest{
+			Replace: true, FieldMask: []string{"runtime_options"},
+			Spec: CreateAgentSpec{ID: id, RuntimeOptions: map[string]any{hub.LocalWorkspaceDirOption: test.override}},
+		})
+		if err != nil || item.RuntimeOptions[hub.LocalWorkspaceDirOption] != test.want || item.workspaceSource != test.source || !provision.PrivateCredentials {
+			t.Fatalf("replace with workspace %q: got %v, source %q, error %v", test.override, item.RuntimeOptions, item.workspaceSource, err)
+		}
+	}
+}
+
+func TestRecreateWithNewAdapterKeepsTemplateWorkspace(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	service, err := NewController(testModelConfig(), config.ServerConfig{}, "", "",
+		WithRuntime(fakeAgentRuntime{kind: RuntimeKindDSH}), WithRuntime(fakeAgentRuntime{kind: RuntimeKindCodex}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	const id = "agent-switch"
+	service.putAgentLocked(id, Agent{
+		ID: id, Name: "review", Role: RoleWorker, RuntimeKind: RuntimeKindDSH, RuntimeName: RuntimeNameDSH,
+		RuntimeOptions: map[string]any{hub.LocalWorkspaceDirOption: dir}, workspaceSource: workspaceFromTemplate, templateWorkspaceDir: dir,
+	})
+	_, err = service.Recreate(t.Context(), id, contract.AgentRecreateOptions{Update: &contract.AgentUpdateRequest{
+		FieldMask: []string{"runtime.adapter"},
+		Spec:      contract.AgentSpec{Runtime: contract.RuntimeSpec{Adapter: RuntimeNameCodex}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	switched, ok := service.Agent(id)
+	if !ok || switched.RuntimeKind != RuntimeKindCodex || switched.workspaceSource != workspaceFromTemplate ||
+		switched.RuntimeOptions[hub.LocalWorkspaceDirOption] != dir || switched.templateWorkspaceDir != dir {
+		t.Fatal("switching the runtime lost the inherited workspace")
+	}
+}
+
 func TestUpdateFieldMaskClearsRuntimeOptions(t *testing.T) {
 	svc, err := NewController(
 		testModelConfig(),
@@ -6712,6 +6801,13 @@ func TestApplyTemplateDefaultsMergesExplicitRuntimeOptions(t *testing.T) {
 	}
 	if got.RuntimeOptions["execution_mode"] != "read_only" || got.RuntimeOptions["local_workspace_dir"] != "/tmp/project" || got.workspaceSource != workspaceFromWorker {
 		t.Fatalf("merged RuntimeOptions = %#v", got.RuntimeOptions)
+	}
+
+	// Replacing a worker may also apply the system's creation defaults.
+	// Its workspace continues to follow the template already bound to it.
+	replacement, err := repo.applyTemplateDefaults(inherited, hub.Template{RuntimeOptions: map[string]any{"local_workspace_dir": t.TempDir()}})
+	if err != nil || replacement.RuntimeOptions["local_workspace_dir"] != dir || replacement.workspaceSource != workspaceFromTemplate || replacement.templateWorkspaceDir != dir {
+		t.Fatalf("replacement lost its inherited default: %q, %v", replacement.templateWorkspaceDir, err)
 	}
 
 	same, err := repo.applyTemplateDefaults(CreateAgentSpec{RuntimeOptions: map[string]any{"local_workspace_dir": dir}}, item)

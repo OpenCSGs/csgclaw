@@ -1236,8 +1236,10 @@ func (s *Repository) applyTemplateDefaults(spec CreateAgentSpec, item hub.Templa
 	if len(item.RuntimeOptions) > 0 {
 		options := utils.CloneAnyMap(item.RuntimeOptions)
 		maps.Copy(options, spec.RuntimeOptions)
-		spec.templateWorkspaceDir = templateWorkspaceDirectory(item.RuntimeOptions)
-		source, err := mergeTemplateWorkspace(options, spec.RuntimeOptions, spec.templateWorkspaceDir, "")
+		if spec.workspaceSource == "" {
+			spec.templateWorkspaceDir = templateWorkspaceDirectory(item.RuntimeOptions)
+		}
+		source, err := mergeTemplateWorkspace(options, spec.RuntimeOptions, spec.templateWorkspaceDir, spec.workspaceSource)
 		if err != nil {
 			return CreateAgentSpec{}, err
 		}
@@ -1305,6 +1307,11 @@ func (s *Controller) replace(ctx context.Context, req CreateRequest) (Agent, err
 	if id == "" {
 		return Agent{}, fmt.Errorf("agent create --replace requires id")
 	}
+	ctx, release, err := s.acquireAgentLifecycle(ctx, id)
+	if err != nil {
+		return Agent{}, err
+	}
+	defer release()
 
 	s.mu.RLock()
 	existing, _, ok := s.agentByIDLocked(id)
@@ -1357,6 +1364,19 @@ func (s *Controller) replace(ctx context.Context, req CreateRequest) (Agent, err
 	}
 	if shouldCreateWorkerSpec(spec) || strings.EqualFold(existing.Role, RoleWorker) {
 		spec.Role = RoleWorker
+		if existing.workspaceSource != "" {
+			options := maps.Clone(spec.RuntimeOptions)
+			if options == nil && len(req.FieldMask) == 0 {
+				if dir, ok := existing.RuntimeOptions[hub.LocalWorkspaceDirOption]; ok {
+					options = map[string]any{hub.LocalWorkspaceDirOption: dir}
+				}
+			}
+			spec.RuntimeOptions, spec.workspaceSource, err = existing.updatedWorkspaceOptions(options)
+			if err != nil {
+				return Agent{}, err
+			}
+			spec.templateWorkspaceDir = existing.templateWorkspaceDir
+		}
 		if err := s.validateReplaceWorkerSpecBeforeDelete(ctx, spec); err != nil {
 			return Agent{}, err
 		}
@@ -1440,6 +1460,7 @@ func mergeReplaceSpec(existing Agent, next CreateAgentSpec, fieldMask []string) 
 		MCPServers:     cloneMCPServers(existing.MCPServers),
 		AgentProfile:   cloneProfile(existing.AgentProfile),
 	}
+	runtimeReplaced := false
 	for _, field := range fieldMask {
 		switch strings.ToLower(strings.TrimSpace(field)) {
 		case "", "replace":
@@ -1468,10 +1489,12 @@ func mergeReplaceSpec(existing Agent, next CreateAgentSpec, fieldMask []string) 
 			merged.RuntimeKind = next.RuntimeKind
 			merged.SandboxEnabled = next.SandboxEnabled
 		case "runtime":
+			runtimeReplaced = true
 			merged.RuntimeKind = next.RuntimeKind
 			merged.RuntimeName = next.RuntimeName
 			merged.SandboxEnabled = next.SandboxEnabled
 			merged.RuntimeOptions = utils.CloneAnyMap(next.RuntimeOptions)
+			merged.RuntimeCredentials, merged.RuntimeInitShell = maps.Clone(next.RuntimeCredentials), next.RuntimeInitShell
 		case "role":
 			merged.Role = next.Role
 		case "status":
@@ -1500,6 +1523,9 @@ func mergeReplaceSpec(existing Agent, next CreateAgentSpec, fieldMask []string) 
 		return CreateAgentSpec{}, err
 	}
 	merged.SetRuntimeConfig(runtimeCfg)
+	if !runtimeReplaced && runtimeCfg == existing.RuntimeConfig() {
+		merged.RuntimeCredentials, merged.RuntimeInitShell = existing.RuntimeProvision()
+	}
 	return merged, nil
 }
 
@@ -2416,6 +2442,12 @@ func (s *Controller) createWorker(ctx context.Context, spec CreateAgentSpec, rep
 	}
 	runtimeProfile := s.runtimeProfileForKind(runtimeKind, id, name, description, runtimeResolvedProfile)
 	if replacing {
+		if err := s.finishCredentialMigration(ctx, existing); err != nil {
+			return Agent{}, err
+		}
+		if spec.workspaceSource != "" && spec.sourceTemplateRef == "" && runtimeKind == existing.RuntimeKind {
+			spec.sourceTemplateRef = existing.SourceTemplateRef
+		}
 		if err := s.removeAgentRuntime(ctx, existing, true); err != nil {
 			return Agent{}, err
 		}

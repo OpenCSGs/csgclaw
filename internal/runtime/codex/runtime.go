@@ -537,6 +537,9 @@ func (r *Runtime) Provision(ctx context.Context, req agentruntime.ProvisionReque
 		if err != nil {
 			return fmt.Errorf("resolve workspace for initShell: %w", err)
 		}
+		if err := r.mkdirAll(absoluteWorkspace, 0o755); err != nil {
+			return fmt.Errorf("create workspace for initShell: %w", err)
+		}
 		// os/exec uses the last value for duplicate environment keys.
 		initEnvironment = append(initEnvironment, "CSGCLAW_WORKSPACE_DIR="+absoluteWorkspace)
 	}

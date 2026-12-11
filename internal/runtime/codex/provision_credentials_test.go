@@ -198,7 +198,7 @@ func TestTemplateWorkspaceKeepsRuntimeCredentialsPrivate(t *testing.T) {
 
 func TestPrivateInitShellWorkspaceAcrossCredentialUpdates(t *testing.T) {
 	t.Setenv("CSGCLAW_WORKSPACE_DIR", "inherited-value")
-	root, workspace := t.TempDir(), t.TempDir()
+	root, workspace := t.TempDir(), filepath.Join(t.TempDir(), "new-project")
 	rt := newTestCodexRuntime(root, func(agentruntime.Handle) (AgentRef, error) { return AgentRef{}, nil })
 	private := privateCredentialDir(filepath.Join(root, "agent-review"))
 	calls := 0
@@ -207,7 +207,7 @@ func TestPrivateInitShellWorkspaceAcrossCredentialUpdates(t *testing.T) {
 		if dir != private || testEnvironmentMap(env)["CSGCLAW_WORKSPACE_DIR"] != workspace {
 			t.Fatalf("initShell directory = %q, workspace = %q", dir, testEnvironmentMap(env)["CSGCLAW_WORKSPACE_DIR"])
 		}
-		return nil
+		return os.WriteFile(filepath.Join(workspace, "initialized"), []byte("ready"), 0600)
 	}
 	req := agentruntime.ProvisionRequest{AgentID: "agent-review", RuntimeOptions: map[string]any{localWorkspaceDirOptionKey: workspace}, PrivateCredentials: true, InitShell: "initialize"}
 	for _, credentials := range []map[string]string{nil, {"token": "test"}, nil, nil} {

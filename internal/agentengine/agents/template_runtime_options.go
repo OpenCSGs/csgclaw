@@ -3,6 +3,7 @@ package agents
 import (
 	"fmt"
 	"path/filepath"
+	"reflect"
 	"strings"
 
 	runtimedsh "csgclaw/internal/runtime/dsh"
@@ -29,6 +30,20 @@ const (
 func templateWorkspaceDirectory(options map[string]any) string {
 	dir, _ := options[hub.LocalWorkspaceDirOption].(string)
 	return strings.TrimSpace(dir)
+}
+
+// An unchanged effective path keeps its original source. A changed path is a
+// worker override, and clearing it restores the last synchronized default.
+func (a Agent) updatedWorkspaceOptions(options map[string]any) (map[string]any, templateWorkspaceSource, error) {
+	const key = hub.LocalWorkspaceDirOption
+	if a.workspaceSource == "" || reflect.DeepEqual(a.RuntimeOptions[key], options[key]) {
+		return options, a.workspaceSource, nil
+	}
+	if options == nil {
+		options = make(map[string]any)
+	}
+	source, err := mergeTemplateWorkspace(options, options, a.templateWorkspaceDir, workspaceFromWorker)
+	return options, source, err
 }
 
 // A saved directory on a worker created before workspace defaults is an explicit choice.

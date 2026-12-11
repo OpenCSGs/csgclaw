@@ -17,7 +17,6 @@ import (
 	"csgclaw/internal/mcpschema"
 	agentruntime "csgclaw/internal/runtime"
 	"csgclaw/internal/sandbox"
-	hub "csgclaw/internal/template"
 	"csgclaw/internal/utils"
 )
 
@@ -404,17 +403,13 @@ func (s *Controller) applyUpdate(ctx context.Context, id string, req UpdateReque
 			if !req.updateToolStates {
 				mergedFlat = preserveToolStates(current.RuntimeOptions, mergedFlat)
 			}
-			if req.workspaceSource == "" && current.workspaceSource != "" &&
-				!reflect.DeepEqual(current.RuntimeOptions[hub.LocalWorkspaceDirOption], mergedFlat[hub.LocalWorkspaceDirOption]) {
-				if mergedFlat == nil {
-					mergedFlat = make(map[string]any)
-				}
-				source, err := mergeTemplateWorkspace(mergedFlat, mergedFlat, current.templateWorkspaceDir, workspaceFromWorker)
+			if req.workspaceSource == "" {
+				var err error
+				mergedFlat, current.workspaceSource, err = current.updatedWorkspaceOptions(mergedFlat)
 				if err != nil {
 					s.mu.Unlock()
 					return Agent{}, err
 				}
-				current.workspaceSource = source
 			}
 			current.RuntimeOptions = utils.CloneAnyMap(mergedFlat)
 		} else {
