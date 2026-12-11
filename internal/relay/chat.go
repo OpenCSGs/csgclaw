@@ -146,6 +146,11 @@ func (m *Manager) chatWithCallerContext(ctx context.Context, id, connectionID, k
 			return Response{}, fmt.Errorf("Relay caller context probe returned a different agent")
 		}
 		if !live.CallerContextAvailable {
+			// Capabilities describe the current connection. A disconnected
+			// executor may advertise them again before the POST is admitted.
+			if live.Status != "online" {
+				return Response{}, fmt.Errorf("Relay executor is not ready for caller context negotiation")
+			}
 			caller = nil
 		} else {
 			name, _ := base64.RawURLEncoding.DecodeString(c.callerDeviceHeader)

@@ -206,17 +206,19 @@ func TestAttachmentPreflightDeadlineWhileAnotherInvocationWaitsForCatalog(t *tes
 func TestPrivateCloudTaskNegotiatesTranscriptAndDeviceMetadata(t *testing.T) {
 	const id = "agt_123456789012345678901234"
 	for _, tc := range []struct {
-		name           string
-		supported      bool
-		failFirstProbe bool
+		name             string
+		supported        bool
+		firstProbeStatus int
+		firstAgentStatus string
 	}{
 		{name: "unsupported"},
 		{name: "supported", supported: true},
-		{name: "retry after probe failure", supported: true, failFirstProbe: true},
+		{name: "retry after probe failure", supported: true, firstProbeStatus: http.StatusGatewayTimeout},
+		{name: "retry until executor reconnects", supported: true, firstAgentStatus: "offline"},
+		{name: "retry until executor is ready", supported: true, firstAgentStatus: "unhealthy"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var failProbe atomic.Bool
-			failProbe.Store(tc.failFirstProbe)
+			var probeCount atomic.Int32
 			var got CallRequest
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
@@ -226,11 +228,17 @@ func TestPrivateCloudTaskNegotiatesTranscriptAndDeviceMetadata(t *testing.T) {
 						Relay: &RelayRegistration{AgentID: id},
 					}}})
 				case "/api/v1/relay/v1/agents/" + id:
-					if failProbe.Swap(false) {
-						writeTestJSON(w, http.StatusGatewayTimeout, map[string]any{"error": map[string]string{"code": "probe_timeout"}})
-						return
+					if probeCount.Add(1) == 1 {
+						if tc.firstProbeStatus != 0 {
+							writeTestJSON(w, tc.firstProbeStatus, map[string]any{"error": map[string]string{"code": "probe_timeout"}})
+							return
+						}
+						if tc.firstAgentStatus != "" {
+							writeTestJSON(w, 200, Agent{ID: id, Status: tc.firstAgentStatus})
+							return
+						}
 					}
-					writeTestJSON(w, 200, Agent{ID: id, CallerContextAvailable: tc.supported})
+					writeTestJSON(w, 200, Agent{ID: id, Status: "online", CallerContextAvailable: tc.supported})
 				case "/api/v1/relay/v1/responses":
 					if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
 						t.Error(err)
@@ -249,10 +257,14 @@ func TestPrivateCloudTaskNegotiatesTranscriptAndDeviceMetadata(t *testing.T) {
 				_, err := m.ChatWithTaskResources(t.Context(), id, m.connectionReferenceFor(cred), "task-key", "continue", "", "room-1", "resp_cancelled", nil)
 				return err
 			}
-			if tc.failFirstProbe {
-				var relayErr *HTTPError
-				if err := send(); !errors.As(err, &relayErr) || relayErr.Status != http.StatusGatewayTimeout {
-					t.Fatalf("expected a retryable probe error, got %v", err)
+			if tc.firstProbeStatus != 0 || tc.firstAgentStatus != "" {
+				if err := send(); err == nil {
+					t.Fatal("expected a retryable probe error")
+				} else if tc.firstProbeStatus != 0 {
+					var relayErr *HTTPError
+					if !errors.As(err, &relayErr) || relayErr.Status != tc.firstProbeStatus {
+						t.Fatalf("unexpected probe error: %v", err)
+					}
 				}
 				if got.Model != "" {
 					t.Fatalf("turn submitted after failed probe: %+v", got)

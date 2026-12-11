@@ -19,6 +19,8 @@ import (
 	"github.com/gorilla/websocket"
 )
 
+const maxConcurrentResourceReads = 4
+
 type ExecutionHandler interface {
 	Ready(context.Context) bool
 	Execute(context.Context, Frame) Frame
@@ -244,8 +246,8 @@ func (e *Executor) serve(ctx context.Context, conn *websocket.Conn, instance str
 	}
 	readCtx, stopReads := context.WithCancel(ctx)
 	defer stopReads()
-	resourceResults := make(chan Frame, 1)
-	resourceReadActive := false
+	resourceResults := make(chan Frame, maxConcurrentResourceReads)
+	activeResourceReads := 0
 	status := func(typ string) Frame {
 		ready := false
 		if !recovering {
@@ -371,7 +373,7 @@ func (e *Executor) serve(ctx context.Context, conn *websocket.Conn, instance str
 				return err
 			}
 		case result := <-resourceResults:
-			resourceReadActive = false
+			activeResourceReads--
 			if err := send(result); err != nil {
 				return err
 			}
@@ -381,9 +383,9 @@ func (e *Executor) serve(ctx context.Context, conn *websocket.Conn, instance str
 				if !safeID(frame.ResponseID) {
 					continue
 				}
-				if !canReadResources || resourceReadActive {
+				if !canReadResources || activeResourceReads >= maxConcurrentResourceReads {
 					code := "executor_resources_unsupported"
-					if resourceReadActive {
+					if canReadResources {
 						code = "resource_unavailable"
 					}
 					if err := send(Frame{Type: "resources.result", ResponseID: frame.ResponseID, Error: &ProtocolError{Code: code}}); err != nil {
@@ -391,7 +393,7 @@ func (e *Executor) serve(ctx context.Context, conn *websocket.Conn, instance str
 					}
 					continue
 				}
-				resourceReadActive = true
+				activeResourceReads++
 				go func() {
 					queryCtx, cancel := context.WithTimeout(readCtx, 4*time.Second)
 					defer cancel()

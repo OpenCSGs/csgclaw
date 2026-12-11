@@ -314,12 +314,22 @@ func TestPrivateExternalResourceReadRequiresNewRelayAndUsesRelayEndpoint(t *test
 	}
 }
 
-func TestPersonalExecutorAnswersResourceQueryOnExistingWebSocket(t *testing.T) {
+func TestPersonalExecutorAnswersOverlappingResourceQueriesOnExistingWebSocket(t *testing.T) {
+	firstStarted := make(chan struct{})
+	releaseFirst := make(chan struct{})
 	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/v1/agents/local":
 			writeTestJSON(w, 200, map[string]any{"id": "local", "status": "running", "runtime": map[string]string{"name": "codex"}})
 		case "/api/v1/agents/local/resources":
+			if r.URL.Query().Get("search") == "first" {
+				close(firstStarted)
+				select {
+				case <-releaseFirst:
+				case <-r.Context().Done():
+					return
+				}
+			}
 			writeTestJSON(w, 200, ResourcePage{Items: []apitypes.AgentResourceSummary{}})
 		default:
 			t.Errorf("unexpected local HTTP route %s", r.URL.Path)
@@ -333,7 +343,7 @@ func TestPersonalExecutorAnswersResourceQueryOnExistingWebSocket(t *testing.T) {
 	}}
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
-	received := make(chan Frame, 1)
+	received := make(chan Frame, 2)
 	wsServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		upgrader := websocket.Upgrader{}
 		conn, err := upgrader.Upgrade(w, r, nil)
@@ -352,16 +362,34 @@ func TestPersonalExecutorAnswersResourceQueryOnExistingWebSocket(t *testing.T) {
 			t.Error(err)
 			return
 		}
-		if err := conn.WriteJSON(Frame{Type: "resources.query", ResponseID: "resource_test", ResourceQuery: "type=skill&pagination=cursor"}); err != nil {
+		if err := conn.WriteJSON(Frame{Type: "resources.query", ResponseID: "resource_first", ResourceQuery: "type=skill&pagination=cursor&search=first"}); err != nil {
 			t.Error(err)
 			return
 		}
-		var result Frame
-		if err := conn.ReadJSON(&result); err != nil {
+		select {
+		case <-firstStarted:
+		case <-ctx.Done():
+			t.Error("first query did not reach the local API")
+			return
+		}
+		if err := conn.WriteJSON(Frame{Type: "resources.query", ResponseID: "resource_second", ResourceQuery: "type=skill&pagination=cursor&search=second"}); err != nil {
 			t.Error(err)
 			return
 		}
-		received <- result
+		var second Frame
+		err = conn.ReadJSON(&second)
+		close(releaseFirst)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		received <- second
+		var first Frame
+		if err := conn.ReadJSON(&first); err != nil {
+			t.Error(err)
+			return
+		}
+		received <- first
 	}))
 	defer wsServer.Close()
 	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(wsServer.URL, "http"), nil)
@@ -370,12 +398,14 @@ func TestPersonalExecutorAnswersResourceQueryOnExistingWebSocket(t *testing.T) {
 	}
 	defer conn.Close()
 	_ = executor.serve(ctx, conn, "resource-fixture-instance", false)
-	select {
-	case result := <-received:
-		if result.Type != "resources.result" || result.ResponseID != "resource_test" || result.Error != nil || len(result.ResourcePage) == 0 {
-			t.Fatalf("invalid resource query response: %+v", result)
+	for _, id := range []string{"resource_second", "resource_first"} {
+		select {
+		case result := <-received:
+			if result.Type != "resources.result" || result.ResponseID != id || result.Error != nil || len(result.ResourcePage) == 0 {
+				t.Fatalf("invalid resource query response for %s: %+v", id, result)
+			}
+		default:
+			t.Fatalf("WebSocket did not receive response for %s", id)
 		}
-	default:
-		t.Fatal("WebSocket did not receive a resource query response")
 	}
 }
