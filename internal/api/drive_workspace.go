@@ -38,7 +38,9 @@ func (req drivePathRequest) valid(w http.ResponseWriter, allowRoot bool) bool {
 
 func (h *Handler) driveSession(w http.ResponseWriter, r *http.Request) *driveworkspace.Session {
 	w.Header().Set("Cache-Control", "no-store")
-	if !h.authorizeWorkspaceAccess(w, r) {
+	if !h.userWorkspaceAccessAllowed(r) {
+		w.Header().Set("WWW-Authenticate", `Bearer realm="csgclaw"`)
+		writeCodedAPIError(w, http.StatusUnauthorized, "unauthorized", "Workspace access requires authentication")
 		return nil
 	}
 	session, err := driveworkspace.CurrentSession()

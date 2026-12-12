@@ -30,7 +30,7 @@ func (h *Handler) userWorkspaceAccessAllowed(r *http.Request) bool {
 // Authenticate before resolving any path. A configured workspace can alias
 // another directory or contain hard links to files stored in a different room.
 func (h *Handler) authorizeWorkspaceAccess(w http.ResponseWriter, r *http.Request) bool {
-	if appRequestAgentID(r) != "" || h.userWorkspaceAccessAllowed(r) {
+	if appRequestAgentID(r) != "" || h.validateServerAccessToken(r.Header.Get("Authorization")) {
 		return true
 	}
 	w.Header().Set("WWW-Authenticate", `Bearer realm="csgclaw"`)
