@@ -22,10 +22,11 @@ func (h *Handler) createScionWork(ctx context.Context, c scionClient, room apity
 		return nil, errors.New("invalid issue kind for this room")
 	}
 	if room.IsScion() && (epic || room.Flow == nil) && !h.participantBridgeTargetForRoomMember(actor).matches(room.CoordinatorID) {
-		return nil, errors.New("the Scion coordinator creates and assigns task issues; ask them in the task topic")
+		return nil, errors.New("ask the Scion coordinator to create new issues in the task topic")
 	}
 	in.Title = strings.TrimSpace(in.Title)
 	in.Path = strings.TrimSpace(in.Path)
+	in.OwnerID = strings.TrimSpace(in.OwnerID)
 	if in.Title == "" {
 		return nil, errors.New("provide an issue title")
 	}
@@ -33,9 +34,6 @@ func (h *Handler) createScionWork(ctx context.Context, c scionClient, room apity
 		return nil, errors.New("assign file paths and stage owners to the epic's deliverables")
 	}
 	repositoryWork := usesRepositoryScionIssues(room)
-	if repositoryWork && !epic && strings.TrimSpace(in.OwnerID) == "" {
-		return nil, errors.New("choose a room Agent with owner_id before creating a repository task issue")
-	}
 	if !epic && ((!repositoryWork && in.Path == "") || in.Path != "" && checkScionPlan([]roomtask.PlanItem{{ScionPath: in.Path}}, "") != nil) {
 		return nil, errors.New("provide a title and a repository-relative file path")
 	}
@@ -113,8 +111,8 @@ func (h *Handler) createScionWork(ctx context.Context, c scionClient, room apity
 		args["acceptance"] = in.Acceptance
 	}
 	var assignees []string
-	if repositoryWork && !epic {
-		member, subject, err := h.repositoryScionAssignee(ctx, c, room, in.OwnerID)
+	if repositoryWork && !epic && in.OwnerID != "" {
+		member, subject, err := h.repositoryScionAssignee(ctx, c, room, in.OwnerID, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -129,7 +127,7 @@ func (h *Handler) createScionWork(ctx context.Context, c scionClient, room apity
 		if issue.Number <= 0 || issue.State == "" {
 			return nil, errors.New("Scion did not confirm issue creation")
 		}
-		if !epic && !slices.Equal(issue.Assignees, assignees) {
+		if len(assignees) > 0 && !slices.Equal(issue.Assignees, assignees) {
 			return nil, fmt.Errorf("Scion returned issue #%d without the requested assignee; inspect and assign that issue before handing it off", issue.Number)
 		}
 		h.scionIssueEvent(room, actor, issue.Number, "created", "", in.Title, in.OwnerID)

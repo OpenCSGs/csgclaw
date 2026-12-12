@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"reflect"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 
@@ -253,5 +254,34 @@ func TestScionOlderWorkspaceGuideUsesCurrentRouting(t *testing.T) {
 	current, _ := s.Room(room.ID)
 	if current.CollaborationGuide != room.CollaborationGuide {
 		t.Fatal("custom guide changed")
+	}
+}
+
+func TestScionGuideUpgradesOnlyGeneratedAssignmentRules(t *testing.T) {
+	s := NewService()
+	for _, tc := range []struct{ locale, prefix, handoff, oldHandoff, want string }{
+		{"zh", previousScionGuideZH, scionHandoffGuideZH, previousScionHandoffGuideZH, "未指派或已指派给自己"},
+		{"en", previousScionGuideEN, scionHandoffGuideEN, previousScionHandoffGuideEN, "unassigned or assigned to you"},
+	} {
+		room := Room{ID: "existing", Type: apitypes.RoomTypeScion, ScionRepository: "acme/demo", Locale: tc.locale}
+		s.rooms[room.ID] = &room
+		current := defaultCollaborationGuide(room)
+		if !strings.Contains(current, tc.want) {
+			t.Fatalf("missing optional assignment guidance in %s", tc.locale)
+		}
+		for _, handoff := range []string{tc.handoff, tc.oldHandoff} {
+			for _, tail := range []string{"", "\n\nTeam rules.\n\nKeep this text."} {
+				stored := tc.prefix + handoff + tail
+				room.CollaborationGuide = stored
+				got, _ := s.Room(room.ID)
+				if got.CollaborationGuide != current+tail || room.CollaborationGuide != stored {
+					t.Fatalf("incorrect upgrade of %s room guide", tc.locale)
+				}
+			}
+		}
+		room.CollaborationGuide = tc.prefix + "Our custom handoff instructions."
+		if got, _ := s.Room(room.ID); got.CollaborationGuide != room.CollaborationGuide {
+			t.Fatal("partially customized guide was overwritten")
+		}
 	}
 }

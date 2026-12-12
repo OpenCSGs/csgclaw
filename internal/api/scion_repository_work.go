@@ -150,7 +150,7 @@ func (h *Handler) repositoryScionWork(ctx context.Context, c scionClient, room a
 	return scionGet(ctx, c, issue.Number)
 }
 
-func (h *Handler) repositoryScionAssignee(ctx context.Context, c scionClient, room apitypes.Room, owner string) (string, string, error) {
+func (h *Handler) repositoryScionAssignee(ctx context.Context, c scionClient, room apitypes.Room, owner string, current []string) (string, string, error) {
 	member := h.resolveCSGClawParticipantUserID(strings.TrimSpace(owner))
 	if !h.im.IsScionAgentMember(room.ID, member) {
 		return "", "", errors.New("provide the owner_id of an active Agent in this room")
@@ -159,27 +159,43 @@ func (h *Handler) repositoryScionAssignee(ctx context.Context, c scionClient, ro
 		return "", "", errors.New("the coordinator delegates execution; choose another room Agent")
 	}
 	agentID := h.scionRoomAgentID(member)
-	subject := agentID
-	if _, delegated := c.(scionAgentSession); delegated && agentID != "" {
-		h.scionCredentialMu.Lock()
-		identities, err := h.ensureScionRoomIdentities(ctx, room.ScionRepository, []string{agentID})
-		h.scionCredentialMu.Unlock()
-		if err != nil {
-			return "", "", err
-		}
-		subject = identities[agentID].Subject
-	}
-	if subject == "" {
+	if agentID == "" {
 		return "", "", errors.New("Scion assignee identity is unavailable")
 	}
-	return member, subject, nil
+	if _, delegated := c.(scionAgentSession); !delegated {
+		return member, agentID, nil
+	}
+	h.scionCredentialMu.Lock()
+	identities, err := h.ensureScionRoomIdentities(ctx, room.ScionRepository, []string{agentID})
+	h.scionCredentialMu.Unlock()
+	if err != nil {
+		return "", "", err
+	}
+	identity := identities[agentID]
+	if identity.Subject == "" {
+		return "", "", errors.New("Scion assignee identity is unavailable")
+	}
+	// Creating a delegated identity in Core doesn't create a Hub profile.
+	// Hub requires one for new assignees. Sign in with a bounded read as the
+	// target, keeping all issue mutations on the coordinator's session.
+	if !slices.Contains(current, identity.Subject) {
+		target, err := h.openScionAgentSession(ctx, room.ScionRepository, identity)
+		if err != nil {
+			return "", "", fmt.Errorf("connect the Scion assignee: %w", err)
+		}
+		defer target.Close()
+		if err := target.Call(ctx, "issue_list", map[string]any{"limit": 1}, nil); err != nil {
+			return "", "", fmt.Errorf("check the assignee's Scion Hub access: %w", err)
+		}
+	}
+	return member, identity.Subject, nil
 }
 
 func (h *Handler) assignRepositoryScionIssue(ctx context.Context, c scionClient, room apitypes.Room, issue scionIssue, owner string) (scionIssue, error) {
 	if issue.State != "open" || issue.Kind == "epic" {
 		return issue, errors.New("only open execution issues can be assigned")
 	}
-	_, subject, err := h.repositoryScionAssignee(ctx, c, room, owner)
+	_, subject, err := h.repositoryScionAssignee(ctx, c, room, owner, issue.Assignees)
 	if err != nil {
 		return issue, err
 	}
@@ -201,7 +217,10 @@ func (h *Handler) assignRepositoryScionIssue(ctx context.Context, c scionClient,
 }
 
 func (h *Handler) claimRepositoryScionIssue(ctx context.Context, c scionClient, room apitypes.Room, actor string, issue scionIssue, key string) (scionIssue, error) {
-	if issue.State != "open" || issue.Lane != "ready" || issue.Claim != nil {
+	if issue.Claim != nil {
+		return issue, fmt.Errorf("issue #%d already has an active claim. Wait for release or expiry before claiming it", issue.Number)
+	}
+	if issue.State != "open" || issue.Lane != "ready" {
 		return issue, errors.New("issue is not ready for a claim")
 	}
 	agentID := h.scionRoomAgentID(actor)
@@ -209,8 +228,10 @@ func (h *Handler) claimRepositoryScionIssue(ctx context.Context, c scionClient, 
 	if session, ok := c.(scionAgentSession); ok {
 		subject = session.subject
 	}
-	if !slices.Contains(issue.Assignees, subject) {
-		return issue, fmt.Errorf("issue #%d must be assigned to your current Scion identity; ask the coordinator to assign it before you claim it", issue.Number)
+	// An explicit assignment reserves the work. Otherwise Scion arbitrates
+	// concurrent claims without writing an assignee on the issue.
+	if len(issue.Assignees) > 0 && !slices.Contains(issue.Assignees, subject) {
+		return issue, fmt.Errorf("issue #%d is assigned to another Scion identity. Ask the coordinator to check the assignment", issue.Number)
 	}
 	var response struct{ Claim scionLease }
 	if err := c.Call(ctx, "issue_claim", map[string]any{"number": issue.Number, "agent_name": agentID}, &response); err != nil {

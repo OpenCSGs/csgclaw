@@ -114,8 +114,8 @@ func openScionSession(ctx context.Context, repo, token string) (scionClient, err
 
 func (c scionSession) Call(ctx context.Context, name string, args map[string]any, out any) error {
 	result, err := c.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
-	if err != nil || result.IsError {
-		return fmt.Errorf("Scion %s failed. Check permission, branch and issue state before retrying", name)
+	if err != nil || result == nil || result.IsError {
+		return scionCallError(name, result, err)
 	}
 	if out == nil {
 		return nil
@@ -125,6 +125,39 @@ func (c scionSession) Call(ctx context.Context, name string, args map[string]any
 		return fmt.Errorf("invalid Scion %s response", name)
 	}
 	return nil
+}
+
+// MCP errors can echo credentials, lease handles and repository text. Only
+// return locally defined guidance to the caller, never the upstream payload.
+func scionCallError(name string, result *mcp.CallToolResult, err error) error {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("Scion %s timed out. Inspect the current state before retrying", name)
+	}
+	var details string
+	if err != nil {
+		details = err.Error()
+	} else if result != nil {
+		if data, ok := result.StructuredContent.(map[string]any); ok {
+			details = fmt.Sprint(data["reason"], " ", data["code"], " ", data["error"])
+		}
+		for _, part := range result.Content {
+			if text, ok := part.(*mcp.TextContent); ok {
+				details += " " + text.Text
+			}
+		}
+	}
+	details = strings.ToLower(details)
+	switch {
+	case strings.Contains(details, "permission_denied"), strings.Contains(details, "permissiondenied"), strings.Contains(details, "permission denied"):
+		return fmt.Errorf("Scion %s failed. Check the calling identity's repository permissions", name)
+	case (name == "issue_update" || name == "issue_create") && strings.Contains(details, "assignee"):
+		return fmt.Errorf("Scion %s rejected the assignee. Check the target's Hub profile and repository access", name)
+	case strings.Contains(details, "already_claimed"):
+		return fmt.Errorf("Scion %s failed. The issue already has an active claim", name)
+	case strings.Contains(details, "claim_lost"):
+		return fmt.Errorf("Scion %s failed. The lease was lost. Stop work and inspect the issue", name)
+	}
+	return fmt.Errorf("Scion %s failed. Check permission, branch and issue state before retrying", name)
 }
 
 type scionProgress struct {

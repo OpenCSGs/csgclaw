@@ -17,7 +17,27 @@ import (
 	"csgclaw/internal/im"
 	"csgclaw/internal/roomtask"
 	"csgclaw/internal/taskcore"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
+
+func TestScionCallErrorKeepsReasonsPrivate(t *testing.T) {
+	const private = "private-run-do-not-expose"
+	for _, tc := range []struct{ tool, detail, want string }{
+		{"issue_update", "unknown assignee", "Hub profile"},
+		{"issue_create", "PermissionDenied: cannot set assignees", "repository permissions"},
+		{"issue_claim", "ALREADY_CLAIMED", "active claim"},
+		{"issue_claim_heartbeat", "CLAIM_LOST", "Stop work"},
+		{"issue_update", "unexpected failure", "Check permission"},
+	} {
+		result := &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: tc.detail + " " + private}}}
+		structured := &mcp.CallToolResult{IsError: true, StructuredContent: map[string]any{"reason": tc.detail, "error": private}}
+		for _, err := range []error{scionCallError(tc.tool, result, nil), scionCallError(tc.tool, structured, nil), scionCallError(tc.tool, nil, errors.New(tc.detail+" "+private))} {
+			if !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), private) {
+				t.Errorf("unsafe or missing reason for %s: %v", tc.tool, err)
+			}
+		}
+	}
+}
 
 type testScion struct {
 	branches        map[string]string
@@ -191,7 +211,7 @@ func (s *testScion) Call(_ context.Context, name string, args map[string]any, de
 			s.issues[n] = issue
 		}
 		s.claims++
-		reply = map[string]any{"claim": map[string]any{"number": n, "run_id": "private-run", "fencing_token": 123}}
+		reply = map[string]any{"claim": map[string]any{"number": n, "run_id": fmt.Sprintf("private-run-%d", s.claims), "fencing_token": s.claims}}
 	case "commit":
 		branch := args["branch"].(string)
 		parent := s.branches[branch]
@@ -683,7 +703,7 @@ func TestScionConversationWorkspace(t *testing.T) {
 					t.Fatalf("coordinator claim was not denied: %v", err)
 				}
 				_, err = h.scionConversation(ctx, room.ID, "writer", scionWorkInput{Operation: "claim", Number: 1}, false)
-				if err == nil || !strings.Contains(err.Error(), "assigned to your current Scion identity") || remote.claims != 0 {
+				if err == nil || !strings.Contains(err.Error(), "assigned to another Scion identity") || remote.claims != 0 {
 					t.Fatalf("claim by a different worker reached Scion: %v, claims=%d", err, remote.claims)
 				}
 			}
@@ -815,16 +835,29 @@ func TestScionRepositoryIssueLifecycleInNewRoom(t *testing.T) {
 	claim15 := scionWorkInput{Operation: "claim", Number: 15}
 	assign14 := scionWorkInput{Operation: "assign", Number: 14, OwnerID: "dev"}
 	assign15 := scionWorkInput{Operation: "assign", Number: 15, OwnerID: "qa"}
-	deny("manager", scionWorkInput{Operation: "create", Title: "Unassigned work"}, "owner_id")
-	deny("dev", claim14, "assign it before you claim it")
+	deny("manager", claim14, "delegates execution")
+	deny("dev", claim15, "not ready for a claim")
+	deny("qa", scionWorkInput{Operation: "progress", Number: 14, Stage: "plan", Progress: "Starting"}, "claim the repository issue")
+	// A member can start existing, unassigned work without a coordinator write.
+	for range 2 {
+		got := work("dev", claim14)
+		if got.Claim == nil || got.Claim.Agent != h.scionRoomAgentID("dev") || len(got.Assignees) != 0 || remote.claims != 1 {
+			t.Fatalf("claim should reuse one lease without assigning the issue: %+v", got)
+		}
+	}
+	deny("qa", claim14, "active claim")
+	deny("qa", scionWorkInput{Operation: "release", Number: 14}, "claim the repository issue")
+	work("dev", scionWorkInput{Operation: "progress", Number: 14, Stage: "impl", Progress: "Preparing work"})
+	work("dev", scionWorkInput{Operation: "release", Number: 14})
 	deny("dev", assign14, "only the room coordinator")
+	deny("manager", scionWorkInput{Operation: "assign", Number: 14}, "active Agent in this room")
 	deny("manager", scionWorkInput{Operation: "assign", Number: 14, OwnerID: "outsider"}, "active Agent in this room")
 	if got := work("manager", assign15); got.Lane != "blocked" || !slices.Equal(got.Assignees, []string{h.scionRoomAgentID("qa")}) {
 		t.Fatalf("assignment changed a blocked issue's readiness or failed to persist: %+v", got)
 	}
 	deny("qa", claim15, "not ready for a claim")
 	work("manager", assign14)
-	deny("qa", claim14, "assign it before you claim it")
+	deny("qa", claim14, "assigned to another Scion identity")
 	x := work("dev", claim14)
 	if x.Number != 14 || x.Claim == nil || x.Claim.Agent != h.scionRoomAgentID("dev") {
 		t.Fatalf("the original repository issue did not show its claimant: %+v", x)
@@ -846,7 +879,7 @@ func TestScionRepositoryIssueLifecycleInNewRoom(t *testing.T) {
 	if got := work("manager", assign15); got.Claim == nil || got.Claim.Agent != h.scionRoomAgentID("qa") {
 		t.Fatalf("reassignment replaced a live claim: %+v", got)
 	}
-	deny("dev", claim15, "not ready for a claim")
+	deny("dev", claim15, "active claim")
 	work("qa", scionWorkInput{Operation: "release", Number: 15})
 	if got := work("dev", claim15); got.Claim == nil || got.Claim.Agent != h.scionRoomAgentID("dev") {
 		t.Fatalf("replacement assignee could not claim the released issue: %+v", got)
