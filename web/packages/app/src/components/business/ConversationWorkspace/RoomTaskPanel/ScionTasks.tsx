@@ -6,6 +6,7 @@ import { SegmentedControl, TextInput } from "@/components/ui";
 import { scionBoard, scionGraph } from "@/api/scionRooms";
 import { isActiveScionAgent, scionURL } from "@/models/scion";
 import {
+  RoomTypes,
   usesUnreadNotifications,
   type TranslateFn,
   type IMConversation,
@@ -37,10 +38,11 @@ export function ScionTasks({ room, tasks, t, onRefresh, loading, refreshing, err
       : room.members
           .map((id) => usersById?.get(id))
           .filter((user): user is IMUser => Boolean(user && user.id !== currentUserID && isActiveScionAgent(user)));
-  const [view, setView] = useState<"flow" | "plan" | "repo">(room.flow ? "flow" : "plan");
+  const scionRoom = room.type === RoomTypes.scion && !room.is_direct;
+  const [view, setView] = useState<"flow" | "plan" | "repo">(room.flow ? "flow" : scionRoom ? "repo" : "plan");
   const [search, setSearch] = useState("");
-  const repoView = view === "repo";
   const flowView = view === "flow" && !!room.flow;
+  const repoView = view === "repo" || (scionRoom && !flowView);
   const client = useQueryClient();
   const flowFetching = useIsFetching({ queryKey: ["scion-flow", room.id] }) > 0;
   const managed = !room.is_direct && !usesUnreadNotifications(room);
@@ -76,17 +78,19 @@ export function ScionTasks({ room, tasks, t, onRefresh, loading, refreshing, err
         }}
       />
       <div className={styles.switcher}>
-        <SegmentedControl
-          size="sm"
-          label={t("scionTasks")}
-          value={flowView ? "flow" : repoView ? "repo" : "plan"}
-          onChange={(v) => setView(v === "repo" ? "repo" : v === "flow" ? "flow" : "plan")}
-          options={[
-            ...(room.flow ? [{ value: "flow", label: t("flowTab") }] : []),
-            { value: "plan", label: t("scionRoomPlan") },
-            { value: "repo", label: t("scionIssues") },
-          ]}
-        />
+        {(!scionRoom || room.flow) && (
+          <SegmentedControl
+            size="sm"
+            label={t("scionTasks")}
+            value={flowView ? "flow" : repoView ? "repo" : "plan"}
+            onChange={(v) => setView(v === "repo" ? "repo" : v === "flow" ? "flow" : "plan")}
+            options={[
+              ...(room.flow ? [{ value: "flow", label: t("flowTab") }] : []),
+              ...(!scionRoom ? [{ value: "plan", label: t("scionRoomPlan") }] : []),
+              { value: "repo", label: t("scionIssues") },
+            ]}
+          />
+        )}
         {!flowView && (repoView || !managed) && (
           <div className={styles.issueSearch}>
             <Search size={15} aria-hidden="true" />

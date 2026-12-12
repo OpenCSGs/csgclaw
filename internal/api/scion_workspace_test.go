@@ -17,7 +17,27 @@ import (
 	"csgclaw/internal/im"
 	"csgclaw/internal/roomtask"
 	"csgclaw/internal/taskcore"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
+
+func TestScionCallErrorKeepsReasonsPrivate(t *testing.T) {
+	const private = "private-run-do-not-expose"
+	for _, tc := range []struct{ tool, detail, want string }{
+		{"issue_update", "unknown assignee", "Hub profile"},
+		{"issue_create", "PermissionDenied: cannot set assignees", "repository permissions"},
+		{"issue_claim", "ALREADY_CLAIMED", "active claim"},
+		{"issue_claim_heartbeat", "CLAIM_LOST", "Stop work"},
+		{"issue_update", "unexpected failure", "Check permission"},
+	} {
+		result := &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: tc.detail + " " + private}}}
+		structured := &mcp.CallToolResult{IsError: true, StructuredContent: map[string]any{"reason": tc.detail, "error": private}}
+		for _, err := range []error{scionCallError(tc.tool, result, nil), scionCallError(tc.tool, structured, nil), scionCallError(tc.tool, nil, errors.New(tc.detail+" "+private))} {
+			if !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), private) {
+				t.Errorf("unsafe or missing reason for %s: %v", tc.tool, err)
+			}
+		}
+	}
+}
 
 type testScion struct {
 	branches        map[string]string
@@ -35,6 +55,8 @@ type testScion struct {
 	mismatch        bool
 	failRead        bool
 	loseCommitReply bool
+	nativeClaims    bool
+	reviewKey       string
 }
 
 func (*testScion) Close() error { return nil }
@@ -43,6 +65,28 @@ func (s *testScion) Call(_ context.Context, name string, args map[string]any, de
 	var reply any
 	switch name {
 	case "issue_claim_complete", "issue_claim_heartbeat", "issue_claim_release":
+		if s.nativeClaims {
+			issue := s.issues[n]
+			if issue.Claim == nil {
+				return errors.New("no active claim")
+			}
+			switch name {
+			case "issue_claim_heartbeat":
+				issue.Claim.Stage, _ = args["stage"].(string)
+				issue.Claim.Progress, _ = args["progress"].(string)
+				if commit, ok := args["commit"].(string); ok {
+					issue.Progress = append(issue.Progress, scionProgress{
+						Stage: issue.Claim.Stage, Created: int64(len(issue.Progress) + 1),
+						Agent: issue.Claim.Agent, Branch: args["branch"].(string), Commit: commit, Summary: issue.Claim.Progress,
+					})
+				}
+			case "issue_claim_release":
+				issue.Claim, issue.Lane = nil, "ready"
+			case "issue_claim_complete":
+				issue.Claim, issue.Lane = nil, "review"
+			}
+			s.issues[n] = issue
+		}
 		return nil
 	case "log":
 		if dest == nil {
@@ -75,6 +119,12 @@ func (s *testScion) Call(_ context.Context, name string, args map[string]any, de
 		if args["head"] != s.branches[args["source_branch"].(string)] || args["target"] != "trunk" {
 			return errors.New("wrong review source or target")
 		}
+		key, _ := args["request_id"].(string)
+		if s.nativeClaims && key != "" && key == s.reviewKey {
+			reply = s.review
+			break
+		}
+		s.reviewKey = key
 		s.reviews++
 		s.review = scionDeliveryReview{Number: s.reviews, Head: args["head"].(string), Target: args["target"].(string), State: "open"}
 		reply = s.review
@@ -108,10 +158,20 @@ func (s *testScion) Call(_ context.Context, name string, args map[string]any, de
 		kind, _ := args["kind"].(string)
 		parent, _ := args["parent"].(int)
 		title, _ := args["title"].(string)
-		s.issues[n] = scionIssue{Number: n, State: "open", Lane: "ready", Kind: kind, Parent: parent, Title: title}
+		paths, _ := args["scope_paths"].([]string)
+		assignees, _ := args["assignees"].([]string)
+		s.issues[n] = scionIssue{Number: n, State: "open", Lane: "ready", Kind: kind, Parent: parent, Title: title, Paths: paths, Assignees: assignees}
 		reply = s.issues[n]
 	case "issue_graph":
-		reply = map[string]any{"nodes": []scionIssue{s.issues[1]}, "truncated": false}
+		nodes := []scionIssue{s.issues[1]}
+		if s.nativeClaims {
+			nodes = make([]scionIssue, 0, len(s.issues))
+			for _, issue := range s.issues {
+				nodes = append(nodes, issue)
+			}
+			slices.SortFunc(nodes, func(a, b scionIssue) int { return a.Number - b.Number })
+		}
+		reply = map[string]any{"nodes": nodes, "truncated": false}
 	case "issue_get":
 		issue := s.issues[n]
 		if issue.Kind == "epic" {
@@ -141,8 +201,17 @@ func (s *testScion) Call(_ context.Context, name string, args map[string]any, de
 		s.issues[n] = i
 		reply = comment
 	case "issue_claim":
+		if s.nativeClaims {
+			issue, ok := s.issues[n]
+			if !ok || issue.Claim != nil || issue.State != "open" || issue.Lane != "ready" {
+				return errors.New("issue unavailable")
+			}
+			issue.Claim = &scionIssueClaim{Agent: args["agent_name"].(string)}
+			issue.Lane = "fixing"
+			s.issues[n] = issue
+		}
 		s.claims++
-		reply = map[string]any{"claim": map[string]any{"number": n, "run_id": "private-run", "fencing_token": 123}}
+		reply = map[string]any{"claim": map[string]any{"number": n, "run_id": fmt.Sprintf("private-run-%d", s.claims), "fencing_token": s.claims}}
 	case "commit":
 		branch := args["branch"].(string)
 		parent := s.branches[branch]
@@ -204,10 +273,16 @@ func (s *testScion) Call(_ context.Context, name string, args map[string]any, de
 		if status, ok := args["test_status"].(string); ok {
 			i.TestStatus = status
 		}
+		if assignees, ok := args["assignees"].([]string); ok {
+			i.Assignees = slices.Clone(assignees)
+		}
 		s.issues[n] = i
 		reply = i
 	default:
 		return fmt.Errorf("unexpected call %s", name)
+	}
+	if dest == nil {
+		return nil
 	}
 	data, err := json.Marshal(reply)
 	if err != nil {
@@ -569,7 +644,7 @@ func TestScionConversationWorkspace(t *testing.T) {
 		defer close(done)
 		h := &Handler{im: svc, eventStreamShutdown: done, participantBridge: im.NewParticipantBridge("")}
 		base := strings.Repeat("a", 66)
-		remote := &testScion{branches: map[string]string{"trunk": base}, issues: map[int]scionIssue{}, deps: map[int][]int{}, files: map[string]string{base + "/README.md": "remote"}}
+		remote := &testScion{branches: map[string]string{"trunk": base}, issues: map[int]scionIssue{}, deps: map[int][]int{}, files: map[string]string{base + "/README.md": "remote"}, nativeClaims: !direct}
 		h.scionRooms.connect = func(_ context.Context, target apitypes.Room) (scionClient, error) {
 			if target.ScionRepository != "acme/demo" {
 				t.Fatal("wrong repository")
@@ -628,7 +703,7 @@ func TestScionConversationWorkspace(t *testing.T) {
 					t.Fatalf("coordinator claim was not denied: %v", err)
 				}
 				_, err = h.scionConversation(ctx, room.ID, "writer", scionWorkInput{Operation: "claim", Number: 1}, false)
-				if err == nil || !strings.Contains(err.Error(), "assigned to another member") || remote.claims != 0 {
+				if err == nil || !strings.Contains(err.Error(), "assigned to another Scion identity") || remote.claims != 0 {
 					t.Fatalf("claim by a different worker reached Scion: %v, claims=%d", err, remote.claims)
 				}
 			}
@@ -650,12 +725,16 @@ func TestScionConversationWorkspace(t *testing.T) {
 			t.Fatal("comment on unrelated issue")
 		}
 		current, _ := svc.Room(room.ID)
-		if len(current.ScionWork) != 1 || current.ScionWork[0].Commit == "" || remote.closed != 1 || remote.commits != 1 || remote.branches["trunk"] != base {
+		validCheckpoint := len(current.ScionWork) == 1 && current.ScionWork[0].Commit != ""
+		if !direct {
+			validCheckpoint = len(current.ScionWork) == 0 && repositoryScionCheckpoint(details.(scionIssue)).Commit != ""
+		}
+		if !validCheckpoint || remote.closed != 1 || remote.commits != 1 || remote.branches["trunk"] != base {
 			t.Fatal("missing checkpoint or duplicate publication")
 		}
 		if !direct {
 			work := func(actor, op string) (any, error) {
-				return h.scionConversation(ctx, room.ID, actor, scionWorkInput{Number: 1, Operation: op, SourceID: notice.ID, Body: "Delivery merged"}, false)
+				return h.scionConversation(ctx, room.ID, actor, scionWorkInput{Number: 1, ReviewNumber: 1, Operation: op, SourceID: notice.ID, Body: "Delivery merged"}, false)
 			}
 			if _, err := work("qa", "report"); err == nil {
 				t.Fatal("reported completion before PR creation")
@@ -703,6 +782,111 @@ func TestScionConversationWorkspace(t *testing.T) {
 		if err := h.scopeAppPlatformRoomConversation("dev", "room_scion_work", "csgclaw-im:dev:room:"+room.ID, "", args); err == nil {
 			t.Fatal("cross-room operation")
 		}
+	}
+}
+
+func TestScionRepositoryIssueLifecycleInNewRoom(t *testing.T) {
+	h := newAppTaskTestHandler(t)
+	room, err := h.im.CreateRoom(im.CreateRoomRequest{
+		Title: "Existing issue", Type: apitypes.RoomTypeScion, CreatorID: "admin",
+		MemberIDs: []string{"dev", "qa", "manager"}, CoordinatorID: "manager", ScionRepository: "acme/demo",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	commit := strings.Repeat("a", 66)
+	remote := &testScion{
+		nativeClaims: true,
+		branches:     map[string]string{"trunk": strings.Repeat("b", 66), "feature/frontend": commit},
+		issues: map[int]scionIssue{
+			14: {Number: 14, Title: "Existing frontend work", State: "open", Lane: "ready"},
+			15: {Number: 15, Title: "Dependent work", State: "open", Lane: "ready"},
+		},
+		deps: map[int][]int{15: {14}},
+	}
+	h.scionRooms.connect = func(context.Context, apitypes.Room) (scionClient, error) { return remote, nil }
+	work := func(actor string, in scionWorkInput) scionIssue {
+		t.Helper()
+		result, err := h.scionConversation(t.Context(), room.ID, actor, in, false)
+		if err != nil {
+			t.Fatalf("%s #%d: %v", in.Operation, in.Number, err)
+		}
+		return result.(scionIssue)
+	}
+	result, err := h.scionConversation(t.Context(), room.ID, "dev", scionWorkInput{Operation: "issues"}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	graph := result.(struct {
+		Nodes     []scionIssue `json:"nodes"`
+		Truncated bool         `json:"truncated"`
+	})
+	if len(graph.Nodes) != 2 {
+		t.Fatalf("a fresh room must discover existing repository work: %+v", graph.Nodes)
+	}
+	deny := func(actor string, in scionWorkInput, reason string) {
+		t.Helper()
+		_, err := h.scionConversation(t.Context(), room.ID, actor, in, false)
+		if err == nil || !strings.Contains(err.Error(), reason) {
+			t.Fatalf("%s #%d by %s: expected %q, got %v", in.Operation, in.Number, actor, reason, err)
+		}
+	}
+	claim14 := scionWorkInput{Operation: "claim", Number: 14}
+	claim15 := scionWorkInput{Operation: "claim", Number: 15}
+	assign14 := scionWorkInput{Operation: "assign", Number: 14, OwnerID: "dev"}
+	assign15 := scionWorkInput{Operation: "assign", Number: 15, OwnerID: "qa"}
+	deny("manager", claim14, "delegates execution")
+	deny("dev", claim15, "not ready for a claim")
+	deny("qa", scionWorkInput{Operation: "progress", Number: 14, Stage: "plan", Progress: "Starting"}, "claim the repository issue")
+	// A member can start existing, unassigned work without a coordinator write.
+	for range 2 {
+		got := work("dev", claim14)
+		if got.Claim == nil || got.Claim.Agent != h.scionRoomAgentID("dev") || len(got.Assignees) != 0 || remote.claims != 1 {
+			t.Fatalf("claim should reuse one lease without assigning the issue: %+v", got)
+		}
+	}
+	deny("qa", claim14, "active claim")
+	deny("qa", scionWorkInput{Operation: "release", Number: 14}, "claim the repository issue")
+	work("dev", scionWorkInput{Operation: "progress", Number: 14, Stage: "impl", Progress: "Preparing work"})
+	work("dev", scionWorkInput{Operation: "release", Number: 14})
+	deny("dev", assign14, "only the room coordinator")
+	deny("manager", scionWorkInput{Operation: "assign", Number: 14}, "active Agent in this room")
+	deny("manager", scionWorkInput{Operation: "assign", Number: 14, OwnerID: "outsider"}, "active Agent in this room")
+	if got := work("manager", assign15); got.Lane != "blocked" || !slices.Equal(got.Assignees, []string{h.scionRoomAgentID("qa")}) {
+		t.Fatalf("assignment changed a blocked issue's readiness or failed to persist: %+v", got)
+	}
+	deny("qa", claim15, "not ready for a claim")
+	work("manager", assign14)
+	deny("qa", claim14, "assigned to another Scion identity")
+	x := work("dev", claim14)
+	if x.Number != 14 || x.Claim == nil || x.Claim.Agent != h.scionRoomAgentID("dev") {
+		t.Fatalf("the original repository issue did not show its claimant: %+v", x)
+	}
+	delivery := scionWorkInput{Operation: "deliver", Number: 14, Branch: "feature/frontend", Revision: commit}
+	for range 2 {
+		if got := work("dev", delivery); got.Claim != nil || repositoryScionCheckpoint(got).Commit != commit {
+			t.Fatalf("repository did not keep the original delivery: %+v", got)
+		}
+	}
+	if dependent, err := scionGet(t.Context(), remote, 15); err != nil || dependent.Lane != "blocked" {
+		t.Fatalf("delivery alone unlocked a dependency: %+v, %v", dependent, err)
+	}
+	if closed := work("dev", scionWorkInput{Operation: "close", Number: 14}); closed.Reason != "completed" {
+		t.Fatalf("original issue did not close: %+v", closed)
+	}
+	work("qa", claim15)
+	assign15.OwnerID = "dev"
+	if got := work("manager", assign15); got.Claim == nil || got.Claim.Agent != h.scionRoomAgentID("qa") {
+		t.Fatalf("reassignment replaced a live claim: %+v", got)
+	}
+	deny("dev", claim15, "active claim")
+	work("qa", scionWorkInput{Operation: "release", Number: 15})
+	if got := work("dev", claim15); got.Claim == nil || got.Claim.Agent != h.scionRoomAgentID("dev") {
+		t.Fatalf("replacement assignee could not claim the released issue: %+v", got)
+	}
+	saved, _ := h.im.Room(room.ID)
+	if len(saved.ScionWork) != 0 || len(remote.issues) != 2 || remote.commits != 0 {
+		t.Fatalf("repository execution produced room work or a replacement issue: %+v", saved.ScionWork)
 	}
 }
 
@@ -852,7 +1036,7 @@ func TestScionCoordinatorPatchAndIssueMention(t *testing.T) {
 	}
 	bus := im.NewBus()
 	h := &Handler{im: svc, imBus: bus, participantBridge: im.NewParticipantBridge("")}
-	repo := &testScion{issues: map[int]scionIssue{7: {Number: 7, State: "open", Title: "Existing issue", Acceptance: "Verify the fixture"}}}
+	repo := &testScion{nativeClaims: true, issues: map[int]scionIssue{7: {Number: 7, State: "open", Title: "Existing issue", Acceptance: "Verify the fixture"}}}
 	h.scionRooms.connect = func(context.Context, apitypes.Room) (scionClient, error) { return repo, nil }
 	routes := h.Routes()
 	base := "/api/v1/rooms/" + room.ID

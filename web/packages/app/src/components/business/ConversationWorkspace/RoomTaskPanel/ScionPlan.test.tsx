@@ -235,6 +235,30 @@ it("puts claimed issues awaiting independent review in the review group", async 
   expect(issue.closest("section")).toHaveAttribute("data-lane", "Review");
 });
 
+it("opens the repository issue list directly in a Scion room", async () => {
+  vi.mocked(scionGraph).mockResolvedValueOnce({
+    truncated: false,
+    nodes: [{ number: 14, title: "已有议题", state: "open", board_lane: "ready", critical: false, layer: 0 }],
+  });
+  const roomBoard = vi.mocked(scionBoard).mock.calls.length;
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ScionTasks
+        room={{ ...room, type: "scion" }}
+        tasks={[]}
+        t={t}
+        onRefresh={() => {}}
+        refreshing={false}
+        loading={false}
+        error=""
+      />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByRole("button", { name: "#14 已有议题" })).toBeVisible();
+  expect(screen.queryByText(t("scionRoomPlan"))).not.toBeInTheDocument();
+  expect(vi.mocked(scionBoard).mock.calls).toHaveLength(roomBoard);
+});
+
 it("opens issue details and posts a comment, retaining the draft if the request fails", async () => {
   vi.mocked(postScionIssueComment)
     .mockRejectedValueOnce(new Error("Scion unavailable"))
@@ -570,7 +594,6 @@ it("lets a user quote a comment and explicitly mention a room Agent in the reply
       />
     </QueryClientProvider>,
   );
-  await user.click(screen.getByText(t("scionIssues")));
   await user.click(await screen.findByRole("button", { name: "#7 历史交付" }));
   const dialog = within(screen.getByRole("dialog", { name: "历史交付" }));
   const input = await dialog.findByRole("textbox", { name: t("scionWriteComment") });
@@ -626,7 +649,7 @@ it("shows the assigned Agent and live status on linked issue cards and retains d
       parent_number: 11,
     },
   ];
-  vi.mocked(scionBoard).mockResolvedValueOnce(input);
+  vi.mocked(scionGraph).mockResolvedValueOnce({ nodes: input, truncated: false });
   render(
     <QueryClientProvider client={new QueryClient()}>
       <ScionTasks
