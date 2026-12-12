@@ -1989,7 +1989,7 @@ func (s *Service) UpdateRoom(roomID string, req UpdateRoomRequest) (Room, error)
 		if !room.IsDirect && !room.IsOnDemand() && !room.UsesUnreadNotifications() {
 			return Room{}, fmt.Errorf("workspace configuration requires a task or collaboration room")
 		}
-		if !room.IsDirect && (req.Configuration.ModelID != "" || req.Configuration.ModelProviderID != "" || req.Configuration.ReasoningEffort != "" || req.Configuration.ExecutionMode != "") {
+		if !room.IsDirect && (req.Configuration.ModelID != "" || req.Configuration.ModelProviderID != "" || req.Configuration.ReasoningEffort != "" || req.Configuration.ExecutionMode != "" || req.Configuration.ScionRepository != "") {
 			return Room{}, fmt.Errorf("collaboration rooms only share their working directory")
 		}
 		if (room.ScionRepository != "" && (req.Configuration.DriveID != "" || requestedWorkspaceDir(room.Configuration) != requestedWorkspaceDir(req.Configuration))) ||

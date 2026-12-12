@@ -275,7 +275,12 @@ function StartTaskForm({
   const managerDirect = Boolean(manager && selectedAgent?.id === manager.id);
   const selectedTeam = teams.find((team) => selected === `team:${team.id}`);
   const scion = !!scionRepo && !selected.startsWith("cloud:");
-  const scionConfiguration = { ...configuration, workspace_dir: undefined, drive_id: undefined };
+  const scionConfiguration = {
+    ...configuration,
+    workspace_dir: undefined,
+    drive_id: undefined,
+    scion_repository: undefined,
+  };
   const coordinator = agents.find((agent) => agent.id === selectedTeam?.lead_agent_id) ?? manager;
   const groupMode = scion ? RoomTypes.scion : collaborationMode;
   const peerRoom = !selectedAgent && !selectedCloud && groupMode !== RoomTypes.onDemand;
@@ -1286,6 +1291,7 @@ function StartTaskForm({
                               saveComposerDraft(nextKey, { ...emptyStartDraft, text: draft }, []);
                             }
                           }
+                          if (value) setConfiguration((current) => ({ ...current, scion_repository: undefined }));
                           setScionRepo(value);
                           requestID.current = createUUID();
                         }}
@@ -1312,6 +1318,7 @@ function StartTaskForm({
                         agent={selectedAgent || manager}
                         showModel={Boolean(selectedAgent)}
                         showDirectory
+                        showScion={Boolean(selectedAgent)}
                         personalDrive={personalDrive}
                         disabled={busy}
                       />

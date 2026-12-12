@@ -57,6 +57,16 @@ func (h *Handler) validateTaskConfiguration(r *http.Request, room apitypes.Room,
 			}
 		}
 	}
+	if cfg.ScionRepository != "" {
+		if room.ScionRepository != "" {
+			return nil, fmt.Errorf("a session Scion repository cannot be combined with a Scion room workspace")
+		}
+		cfg.ScionRepository = scionTaskRepository(cfg.ScionRepository)
+		if !room.IsDirect || cfg.ScionRepository == "" {
+			return nil, fmt.Errorf("a valid CSGScion repository URL requires a direct task")
+		}
+		cfg.ScionRepository = scionOrigin + "/" + cfg.ScionRepository
+	}
 	selectedPath := cfg.WorkspaceDir
 	dir, err := agent.ResolveTaskDrive(cfg, h.localManagementRequestAllowed(r))
 	if err != nil {
