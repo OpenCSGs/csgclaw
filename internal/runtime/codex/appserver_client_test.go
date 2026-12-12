@@ -413,6 +413,31 @@ func TestAppServerProbeSkipsNonPollableWriter(t *testing.T) {
 	}
 }
 
+func TestAppServerProbeFallsBackWhenDeadlineIsUnsupported(t *testing.T) {
+	writer := &unsupportedDeadlineWriter{}
+	client := newAppServerClient(writer, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+	if _, err := client.probe(ctx, "turn/steer", map[string]any{"expectedTurnId": "turn"}); err != nil {
+		// The request waits for a response that this fake never sends; the write
+		// itself is what matters, so a deadline error is the expected outcome.
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("probe on a deadline-less pipe: %v", err)
+		}
+	}
+	if !strings.Contains(writer.String(), `"method":"turn/steer"`) {
+		t.Fatalf("probe did not write the frame: %q", writer.String())
+	}
+}
+
+type unsupportedDeadlineWriter struct {
+	lockedStringWriter
+}
+
+func (*unsupportedDeadlineWriter) SetWriteDeadline(time.Time) error {
+	return errors.New("file type does not support deadline")
+}
+
 type probePipe struct {
 	net.Conn
 	started chan struct{}

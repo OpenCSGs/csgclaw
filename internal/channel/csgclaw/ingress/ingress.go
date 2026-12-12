@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"csgclaw/internal/agentengine"
+	"csgclaw/internal/agentengine/contract"
 	"csgclaw/internal/channel"
 	"csgclaw/internal/channel/csgclaw/conv"
 	"csgclaw/internal/channel/csgclaw/execution"
@@ -46,7 +47,125 @@ type Worker struct {
 type activeEvent struct {
 	cancel context.CancelFunc
 	unread chan struct{}
+	steer  *steerQueue
 	event  channel.Event
+}
+
+// ErrNoActiveTurn means the participant is not executing a turn that can
+// accept mid-turn guidance. Callers must fall back to the normal queue.
+var ErrNoActiveTurn = contract.ErrNoActiveTurn
+
+// ErrTurnNotSteerable means the running turn itself cannot accept guidance
+// (for example a Codex compaction turn). It is not a retryable transport error.
+var ErrTurnNotSteerable = contract.ErrTurnNotSteerable
+
+// ErrSteerUncertain means the runtime did not confirm whether it accepted the
+// guidance. Callers must report an unknown outcome instead of retrying blindly.
+var ErrSteerUncertain = contract.ErrSteerUncertain
+
+// ErrSteerUnsupported means the runtime has no turn/steer RPC. The guidance was
+// not delivered; callers must fall back to the normal send/queue path.
+var ErrSteerUnsupported = contract.ErrSteerUnsupported
+
+type steerEntry struct {
+	seq  uint64
+	text string
+	done chan error
+}
+
+type steerQueue struct {
+	mu      sync.Mutex
+	seq     uint64
+	entries []steerEntry
+	closed  error
+	once    sync.Once
+}
+
+func newSteerQueue() *steerQueue {
+	return &steerQueue{}
+}
+
+func (q *steerQueue) push(text string) (uint64, <-chan error) {
+	done := make(chan error, 1)
+	if q == nil {
+		done <- ErrNoActiveTurn
+		return 0, done
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.closed != nil {
+		done <- q.closed
+		return q.seq, done
+	}
+	q.seq++
+	q.entries = append(q.entries, steerEntry{seq: q.seq, text: text, done: done})
+	return q.seq, done
+}
+
+func (q *steerQueue) latest(after uint64) (uint64, string) {
+	if q == nil {
+		return 0, ""
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if len(q.entries) == 0 {
+		return q.seq, ""
+	}
+	texts := make([]string, 0, len(q.entries))
+	through := after
+	for _, entry := range q.entries {
+		if entry.seq <= after || entry.text == "" {
+			continue
+		}
+		texts = append(texts, entry.text)
+		through = entry.seq
+	}
+	if len(texts) == 0 {
+		return through, ""
+	}
+	return through, strings.Join(texts, "\n\n")
+}
+
+func (q *steerQueue) ack(through uint64, err error) {
+	if q == nil {
+		return
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	kept := q.entries[:0]
+	for _, entry := range q.entries {
+		// Only entries included in the request that just completed may be
+		// acknowledged. A steer pushed while the request was in flight has a
+		// higher sequence and must stay pending for the next flush.
+		if entry.seq <= through {
+			ackErr := err
+			if ackErr == nil && through == 0 {
+				kept = append(kept, entry)
+				continue
+			}
+			entry.done <- ackErr
+			close(entry.done)
+			continue
+		}
+		kept = append(kept, entry)
+	}
+	q.entries = kept
+}
+
+func (q *steerQueue) close(err error) {
+	if q == nil {
+		return
+	}
+	q.once.Do(func() {
+		q.mu.Lock()
+		defer q.mu.Unlock()
+		q.closed = err
+		for _, entry := range q.entries {
+			entry.done <- err
+			close(entry.done)
+		}
+		q.entries = nil
+	})
 }
 
 type queuedEvent struct {
@@ -109,6 +228,49 @@ func (w *Worker) Submit(event channel.Event) error {
 		w.cancelConversation(item.conversationKey)
 	}
 	return nil
+}
+
+// Steer inserts user guidance into the turn that is already running for the
+// event's conversation scope. It never creates a second turn and never falls
+// back to the queue: callers must use the normal send path when no turn is
+// active. The returned channel receives the runtime's acceptance result.
+func (w *Worker) Steer(event channel.Event) (<-chan error, error) {
+	if w == nil {
+		return nil, fmt.Errorf("binding worker is not running")
+	}
+	text := strings.TrimSpace(event.Text)
+	if text == "" {
+		return nil, fmt.Errorf("steer text is required")
+	}
+	key, err := conv.ConversationKey(w.binding, event)
+	if err != nil {
+		return nil, err
+	}
+	w.mu.Lock()
+	var active activeEvent
+	candidates := 0
+	for _, turn := range w.active[key] {
+		if turn.steer != nil {
+			candidates++
+			if candidates == 1 {
+				active = turn
+			}
+		}
+	}
+	if candidates == 0 || active.steer == nil {
+		w.mu.Unlock()
+		return nil, ErrNoActiveTurn
+	}
+	if candidates > 1 {
+		w.mu.Unlock()
+		// More than one turn owns this conversation scope, so the guidance has
+		// no single target. Reject instead of steering an arbitrary turn.
+		return nil, ErrTurnNotSteerable
+	}
+	_, done := active.steer.push(text)
+	w.mu.Unlock()
+	signalUnread(active)
+	return done, nil
 }
 
 func (w *Worker) Close(ctx context.Context) error {
@@ -223,17 +385,16 @@ func (w *Worker) handle(ctx context.Context, item queuedEvent) {
 		return
 	}
 	turnCtx, cancel := context.WithCancel(diagnostics.WithRecord(ctx, item.diagnostic))
-	turn := activeEvent{cancel: cancel}
-	if item.event.NotificationOnly {
-		turn.unread = make(chan struct{}, 1)
-	}
+	turn := activeEvent{cancel: cancel, unread: make(chan struct{}, 1), steer: newSteerQueue()}
 	if !w.setActive(item, turn) {
+		turn.steer.close(ErrNoActiveTurn)
 		item.diagnostic.Finish("canceled")
 		cancel()
 		return
 	}
 	defer func() {
 		cancel()
+		turn.steer.close(ErrNoActiveTurn)
 		w.clearActive(item.conversationKey, item.dedupeKey)
 	}()
 	start := time.Now()
@@ -246,7 +407,7 @@ func (w *Worker) handle(ctx context.Context, item queuedEvent) {
 	if item.event.TaskID != "" {
 		slog.InfoContext(turnCtx, "room task Agent turn starting", attrs...)
 	}
-	turnCtx = w.adapter.WithUnreadSignal(turnCtx, w.binding, item.event, turn.unread)
+	turnCtx = w.adapter.WithTurnInputs(turnCtx, w.binding, item.event, turn.unread, turn.steer.latest, turn.steer.ack)
 	outcome, err := w.adapter.Handle(turnCtx, w.binding, item.event)
 	attrs = append(attrs, "turn_id", outcome.Turn.TurnID, "duration", time.Since(start), "turn_status", outcome.Result.Status)
 	if item.event.TaskID != "" {
@@ -465,6 +626,7 @@ func (w *Worker) cancelConversation(key agentengine.ConversationKey) {
 	delete(w.active, key)
 	w.mu.Unlock()
 	for _, turn := range turns {
+		turn.steer.close(ErrNoActiveTurn)
 		turn.cancel()
 	}
 }

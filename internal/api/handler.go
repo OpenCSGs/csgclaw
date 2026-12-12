@@ -12,6 +12,7 @@ import (
 	"csgclaw/internal/apps"
 	"csgclaw/internal/auth"
 	"csgclaw/internal/browser"
+	"csgclaw/internal/channel"
 	csgclawchannel "csgclaw/internal/channel/csgclaw"
 	"csgclaw/internal/channel/csgclaw/notification"
 	"csgclaw/internal/channel/feishu"
@@ -137,6 +138,7 @@ type Handler struct {
 	userInputResponder           UserInputResponder
 	agentEngine                  agentengine.Interface
 	channelBindings              ChannelBindingReconciler
+	channelSteers                ChannelSteerer
 	sessionBindings              *agentsession.Store
 	localDirectoryPicker         func(context.Context) (string, error)
 	workspaceOpener              func(context.Context, string, string, bool) error
@@ -160,6 +162,12 @@ type Handler struct {
 
 type ChannelBindingReconciler interface {
 	RefreshAgentChannel(context.Context, agent.Agent, string) error
+}
+
+// ChannelSteerer routes mid-turn guidance to the channel worker that owns the
+// participant. The returned channel carries the runtime's acceptance result.
+type ChannelSteerer interface {
+	SteerParticipant(participantID string, event channel.Event) (<-chan error, error)
 }
 
 const (
@@ -844,6 +852,12 @@ func (h *Handler) SetAgentEngine(engine agentengine.Interface, bindings *agentse
 func (h *Handler) SetChannelBindingReconciler(reconciler ChannelBindingReconciler) {
 	if h != nil {
 		h.channelBindings = reconciler
+	}
+}
+
+func (h *Handler) SetChannelSteerer(steerer ChannelSteerer) {
+	if h != nil {
+		h.channelSteers = steerer
 	}
 }
 

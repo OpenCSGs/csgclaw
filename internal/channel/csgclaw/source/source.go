@@ -40,6 +40,7 @@ type workerManager interface {
 	Ensure(channel.Binding) error
 	Stop(channel.BindingID)
 	Submit(channel.Binding, channel.Event) error
+	Steer(channel.Binding, channel.Event) (<-chan error, error)
 	Close()
 }
 
@@ -108,6 +109,34 @@ func newSource(
 		retryMax:       defaultRetryMax,
 		subscriptions:  make(map[channel.BindingID]*subscription),
 	}, nil
+}
+
+// SteerParticipant routes mid-turn guidance to the binding worker that owns the
+// participant. It returns ErrNoActiveTurn when the agent is not actually
+// executing, so the HTTP layer can tell the user to queue instead.
+func (s *Source) SteerParticipant(participantID string, event channel.Event) (<-chan error, error) {
+	if s == nil {
+		return nil, fmt.Errorf("built-in IM source is not configured")
+	}
+	participantID = strings.TrimSpace(participantID)
+	if participantID == "" {
+		return nil, fmt.Errorf("participant id is required")
+	}
+	s.mu.Lock()
+	var binding channel.Binding
+	found := false
+	for _, sub := range s.subscriptions {
+		if sub != nil && sub.binding.ParticipantID == participantID {
+			binding = sub.binding
+			found = true
+			break
+		}
+	}
+	s.mu.Unlock()
+	if !found {
+		return nil, fmt.Errorf("participant %q is not bound", participantID)
+	}
+	return s.workers.Steer(binding, event)
 }
 
 // Start ensures workers and event subscriptions for persisted host-runtime bindings,

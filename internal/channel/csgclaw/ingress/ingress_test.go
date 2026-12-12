@@ -6,8 +6,10 @@ import (
 	"csgclaw/internal/channel"
 	"csgclaw/internal/channel/csgclaw/execution"
 	"csgclaw/internal/channel/csgclaw/state"
+	"errors"
 	"fmt"
 	"testing"
+	"time"
 )
 
 func testBufferedWorker() *Worker {
@@ -148,3 +150,134 @@ func TestVideoContinuationOnlyRunsWhileItsSourceIsCurrent(t *testing.T) {
 		t.Fatal("stale continuation changed the latest source")
 	}
 }
+
+func TestSteerReachesTheRunningTurnWithoutQueueingANewOne(t *testing.T) {
+	w := testBufferedWorker()
+	w.active = make(map[agentengine.ConversationKey]map[string]activeEvent)
+	item, accepted, err := w.acceptAndEnqueue(channel.Event{RoomID: "r", MessageID: "run", Text: "long task"})
+	if err != nil || !accepted {
+		t.Fatalf("queue running turn: accepted=%t err=%v", accepted, err)
+	}
+	_, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	turn := activeEvent{cancel: cancel, steer: newSteerQueue()}
+	if !w.setActive(item, turn) {
+		t.Fatal("could not register the running turn")
+	}
+	queuedBefore := len(w.queue)
+	receipt, err := w.Steer(channel.Event{RoomID: "r", Text: "focus on the failing test"})
+	if err != nil {
+		t.Fatalf("steer rejected: %v", err)
+	}
+	if len(w.queue) != queuedBefore {
+		t.Fatalf("steer queued a new turn: depth=%d before=%d", len(w.queue), queuedBefore)
+	}
+	through, text := turn.steer.latest(0)
+	if through == 0 || text != "focus on the failing test" {
+		t.Fatalf("steer did not reach the active turn: through=%d text=%q", through, text)
+	}
+	turn.steer.ack(through, nil)
+	select {
+	case err := <-receipt:
+		if err != nil {
+			t.Fatalf("steer receipt failed: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("steer receipt was not acknowledged")
+	}
+}
+
+func TestSteerWithoutActiveTurnDoesNotFallBackToTheQueue(t *testing.T) {
+	w := testBufferedWorker()
+	w.active = make(map[agentengine.ConversationKey]map[string]activeEvent)
+	_, err := w.Steer(channel.Event{RoomID: "r", Text: "too late"})
+	if !errors.Is(err, ErrNoActiveTurn) {
+		t.Fatalf("steer should report no active turn, got %v", err)
+	}
+	if len(w.queue) != 0 {
+		t.Fatalf("steer fell back to the queue: depth=%d", len(w.queue))
+	}
+}
+
+func TestSteerReceiptFailsWhenTheTurnEndsFirst(t *testing.T) {
+	queue := newSteerQueue()
+	_, receipt := queue.push("focus")
+	queue.close(ErrNoActiveTurn)
+	select {
+	case err := <-receipt:
+		if !errors.Is(err, ErrNoActiveTurn) {
+			t.Fatalf("receipt=%v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("closing the turn did not fail the pending steer")
+	}
+}
+
+func TestSteerAckDoesNotConsumeAConcurrentPush(t *testing.T) {
+	queue := newSteerQueue()
+	_, first := queue.push("first")
+	through, text := queue.latest(0)
+	if text != "first" {
+		t.Fatalf("first batch text=%q", text)
+	}
+
+	_, second := queue.push("second")
+	queue.ack(through, nil)
+	select {
+	case err := <-first:
+		if err != nil {
+			t.Fatalf("first receipt=%v", err)
+		}
+	default:
+		t.Fatal("first steer was not acknowledged")
+	}
+	select {
+	case err := <-second:
+		t.Fatalf("second steer was acknowledged before it was sent: %v", err)
+	default:
+	}
+
+	next, text := queue.latest(through)
+	if text != "second" || next <= through {
+		t.Fatalf("second batch through=%d text=%q", next, text)
+	}
+	queue.ack(next, nil)
+	select {
+	case err := <-second:
+		if err != nil {
+			t.Fatalf("second receipt=%v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("second steer was never acknowledged")
+	}
+}
+
+func TestSteerAckFailureDoesNotFailAConcurrentPush(t *testing.T) {
+	queue := newSteerQueue()
+	_, first := queue.push("first")
+	through, _ := queue.latest(0)
+	_, second := queue.push("second")
+
+	rejected := errors.New("steer rejected")
+	queue.ack(through, rejected)
+	select {
+	case err := <-first:
+		if !errors.Is(err, rejected) {
+			t.Fatalf("first receipt=%v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("first steer did not receive the rejection")
+	}
+	select {
+	case err := <-second:
+		t.Fatalf("a steer not included in the failed request was failed: %v", err)
+	default:
+	}
+	next, text := queue.latest(through)
+	if text != "second" {
+		t.Fatalf("second batch text=%q", text)
+	}
+	queue.ack(next, nil)
+}
+
+

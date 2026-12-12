@@ -86,6 +86,13 @@ func (f *fakeWorkers) Submit(value channel.Binding, event channel.Event) error {
 	return f.submitErr
 }
 
+func (f *fakeWorkers) Steer(channel.Binding, channel.Event) (<-chan error, error) {
+	done := make(chan error, 1)
+	done <- nil
+	close(done)
+	return done, nil
+}
+
 func (*fakeWorkers) Close() {}
 
 type mutableParticipants struct {

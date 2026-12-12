@@ -24,6 +24,7 @@ function defaultTranslate(key: string, params?: Record<string, unknown>) {
   if (key === "close") return "关闭";
   if (key === "connectorConnected") return "已连接";
   if (key === "conversationWorkingOpenActivity") return `查看 ${params?.name} 的活动记录`;
+  if (key === "steerCurrentTurn") return "引导当前回合";
   return key;
 }
 
@@ -73,6 +74,44 @@ describe("ConversationComposer working activity", () => {
 
     await user.click(screen.getByRole("button", { name: "关闭" }));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("offers mid-turn guidance only for plain text while an agent is working", async () => {
+    const user = userEvent.setup();
+    const onSteerMessage = vi.fn();
+    const worker: ConversationWorkingParticipant = {
+      id: "u-worker",
+      name: "worker",
+      participantID: "pt-worker",
+    };
+    const { rerenderComposer } = renderConversationComposer({
+      draftText: "先修失败的测试",
+      workingParticipants: [worker],
+      steerParticipants: [worker],
+      onSteerMessage,
+    });
+    await user.click(screen.getByRole("button", { name: "引导当前回合" }));
+    expect(onSteerMessage).toHaveBeenCalledTimes(1);
+
+    rerenderComposer({ draftText: "先修失败的测试", workingParticipants: [worker], steerParticipants: [] });
+    expect(screen.queryByRole("button", { name: "引导当前回合" })).not.toBeInTheDocument();
+
+    rerenderComposer({
+      draftText: "先修失败的测试",
+      workingParticipants: [worker],
+      steerParticipants: [{ ...worker, threadRootID: "thread-1" }],
+    });
+    expect(screen.queryByRole("button", { name: "引导当前回合" })).not.toBeInTheDocument();
+
+    rerenderComposer({
+      draftText: "先修失败的测试",
+      workingParticipants: [worker],
+      steerParticipants: [worker, { ...worker, id: "u-worker-2", name: "worker 2", participantID: "pt-worker-2" }],
+    });
+    expect(screen.queryByRole("button", { name: "引导当前回合" })).not.toBeInTheDocument();
+
+    rerenderComposer({ draftText: "先修失败的测试", workingParticipants: [worker], steerParticipants: [worker], onSteerMessage });
+    expect(screen.getByRole("button", { name: "引导当前回合" })).toBeInTheDocument();
   });
 
   it("shows the latest activity instead of a generic working label and opens that activity", async () => {
