@@ -3,7 +3,6 @@ package im
 import (
 	"bytes"
 	"csgclaw/internal/apitypes"
-	"csgclaw/internal/auth"
 	"csgclaw/internal/taskconfig"
 	"encoding/json"
 	"fmt"
@@ -12,59 +11,6 @@ import (
 	"reflect"
 	"testing"
 )
-
-func TestLegacyDriveRoomKeepsItsFolderAfterSignIn(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	const id = "personal-8afa62682a6d11eb310825fe406453222bfcf83ab6b031c7db7e75c91569e329"
-	old := filepath.Join(home, "CSGDrive", "8afa62682a6d11eb310825fe", "Reports", "June")
-	want := filepath.Join(home, "CSGDrive", "opencsg-stg", "alice", "Reports", "June")
-	path := filepath.Join(home, "im", "state.json")
-	svc, err := NewServiceFromPath(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	req := CreateRoomRequest{CreatorID: "admin", Title: "Reports", Type: apitypes.RoomTypeOnDemand, ClientRequestID: "saved-request", Configuration: &taskconfig.Config{DriveID: id, WorkspaceDir: old}}
-	saved, err := svc.CreateRoom(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	svc, err = NewServiceFromPath(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	store, err := auth.DefaultStore()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Save(auth.Record{Account: auth.Account{BaseURL: auth.StageCSGHubBaseURL, UserID: "alice", UserUUID: "uuid-alice"}, Tokens: auth.Tokens{AccessToken: "test-session"}}); err != nil {
-		t.Fatal(err)
-	}
-	room, ok := svc.Room(saved.ID)
-	if !ok || room.Configuration.WorkspaceDir != want || room.Configuration.DriveID != id {
-		t.Fatalf("displayed room configuration: %+v", room.Configuration)
-	}
-	for _, cfg := range []*taskconfig.Config{req.Configuration, room.Configuration} {
-		retry := req
-		retry.Configuration = cfg
-		got, err := svc.CreateRoom(retry)
-		if err != nil || got.ID != saved.ID {
-			t.Fatalf("creation retry: %s, %v", got.ID, err)
-		}
-	}
-	if _, err := svc.UpdateRoom(saved.ID, UpdateRoomRequest{Configuration: room.Configuration}); err != nil {
-		t.Fatal(err)
-	}
-	svc, err = NewServiceFromPath(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	reloaded, ok := svc.Room(saved.ID)
-	if !ok || *reloaded.CreationWorkspaceDir != want || *reloaded.Configuration != *room.Configuration {
-		t.Fatalf("reloaded room configuration: %+v", reloaded.Configuration)
-	}
-}
 
 func TestLegacyCollaborationKeepsConfigurationAcrossRestart(t *testing.T) {
 	for _, tc := range []struct {

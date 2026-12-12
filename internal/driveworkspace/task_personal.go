@@ -8,8 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-
-	"csgclaw/internal/taskconfig"
 )
 
 var (
@@ -56,37 +54,6 @@ func (s Session) accountKey() string {
 	identity, _ := json.Marshal([]string{s.account.BaseURL, s.account.UserUUID, s.account.UserID, s.endpoints.IAM})
 	sum := sha256.Sum256(identity)
 	return hex.EncodeToString(sum[:])
-}
-
-// ResolveLegacyTaskDirectory maps a saved hash-based path to the current mount.
-// A task may predate drive_id. Its old directory still identifies its account.
-func ResolveLegacyTaskDirectory(cfg *taskconfig.Config) *taskconfig.Config {
-	if cfg == nil || cfg.WorkspaceDir == "" {
-		return cfg
-	}
-	parent, err := PersonalMountParent()
-	if err != nil {
-		return cfg
-	}
-	rel, err := filepath.Rel(parent, cfg.WorkspaceDir)
-	if err != nil || !filepath.IsLocal(rel) {
-		return cfg
-	}
-	key, folder, _ := strings.Cut(rel, string(filepath.Separator))
-	if len(key) != 24 {
-		return cfg
-	}
-	if _, err := hex.DecodeString(key); err != nil {
-		return cfg
-	}
-	drive, err := PersonalTaskDrive()
-	if err != nil || !strings.HasPrefix(drive.ID, personalIDPrefix+key) || (cfg.DriveID != "" && cfg.DriveID != drive.ID) {
-		return cfg
-	}
-	resolved := *cfg
-	resolved.WorkspaceDir = filepath.Join(drive.Point, folder)
-	resolved.DriveID = drive.ID
-	return &resolved
 }
 
 func PersonalTaskDrive() (PersonalDrive, error) {

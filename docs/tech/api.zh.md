@@ -976,7 +976,7 @@ DSH Worker 的 `permission_mode` 可选 `workspace-write`、`read-only`、`dange
 | `files/delete` | `path: string`，`is_dir: boolean` | `204`，响应体为空，目标已经删除时也返回成功 |
 | `files/open` | `path: string` | `204`，响应体为空 |
 
-在个人云盘响应中，`user_id` 为当前登录账户的名称，`mount_point` 为云盘在这台设备上的绝对路径，格式为 `~/CSGDrive/<Hub 简称>/<用户 ID>`。例如，`opencsg-stg.com` 上的 `alice` 使用 `~/CSGDrive/opencsg-stg/alice`。已有任务继续使用原云盘 ID 和所选文件夹。
+在个人云盘响应中，`user_id` 为当前登录账户的名称，`mount_point` 为云盘在这台设备上的绝对路径，格式为 `~/CSGDrive/<Hub 简称>/<用户 ID>`。例如，`opencsg-stg.com` 上的 `alice` 使用 `~/CSGDrive/opencsg-stg/alice`。
 
 例如，向 `files/list` 发送 `{"drive_id":"personal-example","path":"Reports"}` 会返回该目录下的直接子项。后续操作直接使用每个条目的 `path`。目录的递归大小按目录名称从 `usage.directory_bytes` 读取。零字节文件的 `size_bytes` 为 `0`。
 

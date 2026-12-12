@@ -40,7 +40,7 @@ func (s *Service) ClaimTaskTitle(roomID, messageID string) (string, *taskconfig.
 	}
 
 	s.taskTitleClaims[roomID] = messageID
-	return question, taskconfig.Clone(currentDriveRoom(*room).Configuration), true
+	return question, taskconfig.Clone(room.Configuration), true
 }
 
 // ReleaseTaskTitle allows another completed turn to try after a failed attempt.
