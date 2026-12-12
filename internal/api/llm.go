@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -118,6 +119,21 @@ func (h *Handler) handleAgentLLMResponsesByID(w http.ResponseWriter, r *http.Req
 	h.handleBotLLMResponses(w, r, agentID)
 }
 
+// handleAgentLLMMessagesByID serves the Anthropic Messages bridge used by
+// DSH 0.1.7+. DSH authenticates with x-api-key, while every other LLM route
+// keeps accepting only the Authorization header.
+func (h *Handler) handleAgentLLMMessagesByID(w http.ResponseWriter, r *http.Request) {
+	agentID, ok := h.requireAgentLLMIDWithAPIKey(w, r)
+	if !ok {
+		return
+	}
+	r, ok = h.taskLLMContext(w, r, agentID)
+	if !ok {
+		return
+	}
+	h.handleBotLLMMessages(w, r, agentID)
+}
+
 func (h *Handler) handleAgentLLMResponsesWebsocketByID(w http.ResponseWriter, r *http.Request) {
 	agentID, ok := h.requireAgentLLMID(w, r)
 	if !ok {
@@ -141,6 +157,55 @@ func (h *Handler) requireAgentLLMID(w http.ResponseWriter, r *http.Request) (str
 		return "", false
 	}
 	return agentID, true
+}
+
+// requireAgentLLMIDWithAPIKey keeps the existing server credential and Bearer
+// agent token checks, and additionally accepts the Anthropic x-api-key header
+// that DSH 0.1.7+ sends. It is only wired to the Messages routes.
+func (h *Handler) requireAgentLLMIDWithAPIKey(w http.ResponseWriter, r *http.Request) (string, bool) {
+	agentID := strings.TrimSpace(pathValue(r, "id"))
+	if agentID == "" {
+		http.NotFound(w, r)
+		return "", false
+	}
+	authorized := h.validateServerAccessToken(r.Header.Get("Authorization")) || h.authorizesAgentToken(agentID, r.Header.Get("Authorization"))
+	if !authorized {
+		if token := strings.TrimSpace(r.Header.Get("x-api-key")); token != "" {
+			authorized = h.authorizesAgentToken(agentID, "Bearer "+token)
+		}
+	}
+	if !authorized {
+		slog.Warn("llm bridge authorization failed",
+			"agent_id", agentID,
+			"authorization", credentialFingerprint(r.Header.Get("Authorization")),
+			"api_key", credentialFingerprint(r.Header.Get("x-api-key")),
+		)
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return "", false
+	}
+	return agentID, true
+}
+
+// credentialFingerprint describes a credential for diagnostics without
+// leaking it: presence, scheme, length and a short classified prefix.
+func credentialFingerprint(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return "absent"
+	}
+	scheme := "raw"
+	if prefix, rest, found := strings.Cut(value, " "); found && strings.EqualFold(prefix, "bearer") {
+		scheme = "bearer"
+		value = strings.TrimSpace(rest)
+	}
+	kind := "other"
+	switch {
+	case strings.HasPrefix(value, "agent."):
+		kind = "agent"
+	case strings.HasPrefix(value, "sk-"):
+		kind = "sk"
+	}
+	return fmt.Sprintf("%s/%s/len=%d", scheme, kind, len(value))
 }
 
 func (h *Handler) handleBotLLMModels(w http.ResponseWriter, r *http.Request, botID string) {
@@ -200,6 +265,27 @@ func (h *Handler) handleBotLLMResponses(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	resp, callErr := h.llm.Responses(r.Context(), botID, body)
+	if callErr != nil {
+		diagnostics.Capture(r.Context(), "llm.failed_request", map[string]any{"request_id": diagnostics.IngressID(r.Context()), "body": json.RawMessage(body), "error": callErr.Error()})
+		diagnostics.ReportFailure(r.Context(), "llm.forward", callErr, map[string]any{"ingress_request_id": diagnostics.IngressID(r.Context())})
+		writeLLMError(w, callErr)
+		return
+	}
+	defer resp.Body.Close()
+	writeLLMUpstreamResponse(w, resp)
+}
+
+func (h *Handler) handleBotLLMMessages(w http.ResponseWriter, r *http.Request, botID string) {
+	r = h.withLLMDiagnostic(r, botID)
+	if h.llm == nil {
+		http.Error(w, "llm bridge is not configured", http.StatusServiceUnavailable)
+		return
+	}
+	body, ok := readLLMRequestBody(w, r)
+	if !ok || !validateLLMRequestJSON(w, r, body) {
+		return
+	}
+	resp, callErr := h.llm.Messages(r.Context(), botID, body)
 	if callErr != nil {
 		diagnostics.Capture(r.Context(), "llm.failed_request", map[string]any{"request_id": diagnostics.IngressID(r.Context()), "body": json.RawMessage(body), "error": callErr.Error()})
 		diagnostics.ReportFailure(r.Context(), "llm.forward", callErr, map[string]any{"ingress_request_id": diagnostics.IngressID(r.Context())})

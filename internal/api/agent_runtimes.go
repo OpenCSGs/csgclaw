@@ -25,7 +25,7 @@ func (h *Handler) installAgentRuntime(w http.ResponseWriter, r *http.Request) {
 		writeCodedAPIError(w, http.StatusServiceUnavailable, "agent_runtimes_unavailable", "Agent runtime service is not configured")
 		return
 	}
-	installation, err := h.agentRuntimes.StartInstall(strings.TrimSpace(chi.URLParam(r, "name")))
+	installation, err := h.agentRuntimes.StartInstallForce(strings.TrimSpace(chi.URLParam(r, "name")), forceInstallRequested(r))
 	if err != nil {
 		writeAgentRuntimeInstallationError(w, err)
 		return
@@ -49,6 +49,19 @@ func (h *Handler) getAgentRuntimeInstallation(w http.ResponseWriter, r *http.Req
 		return
 	}
 	writeJSON(w, http.StatusOK, installation)
+}
+
+// forceInstallRequested lets the UI reinstall an already installed runtime so
+// an incompatible version can be replaced.
+func forceInstallRequested(r *http.Request) bool {
+	if r == nil {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(r.URL.Query().Get("force"))) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
 }
 
 func writeAgentRuntimeInstallationError(w http.ResponseWriter, err error) {

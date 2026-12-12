@@ -208,6 +208,26 @@ func (s *Service) ChatCompletionsStream(ctx context.Context, botID string, body 
 	return captureRuntimeResponse(ctx, response, callErr)
 }
 
+// Messages bridges Anthropic Messages requests from DSH 0.1.7+ to the model
+// provider's configured wire protocol.
+func (s *Service) Messages(ctx context.Context, botID string, body []byte) (*UpstreamResponse, error) {
+	profile, err := s.resolveProfile(ctx, botID)
+	if err != nil {
+		return nil, err
+	}
+	profile = upstreamModelProfile(profile)
+	if profile.APIProtocol == modelpreset.Responses {
+		return nil, &HTTPError{Status: http.StatusBadGateway, Message: "Anthropic Messages bridge is unavailable for Responses-protocol models"}
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return nil, &HTTPError{Status: http.StatusBadRequest, Message: "invalid Anthropic Messages request body"}
+	}
+	ctx = s.withModelRequestContext(ctx, botID, profile, body)
+	response, callErr := s.forwardProtocol(ctx, profile, payload, "claude")
+	return captureRuntimeResponse(ctx, response, callErr)
+}
+
 func (s *Service) Responses(ctx context.Context, botID string, body []byte) (*UpstreamResponse, error) {
 	profile, err := s.resolveProfile(ctx, botID)
 	if err != nil {

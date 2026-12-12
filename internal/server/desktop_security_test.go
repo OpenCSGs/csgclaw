@@ -359,6 +359,75 @@ func TestDesktopSandboxAuthenticatesScopedAgentsWithoutRelaxingOrigin(t *testing
 	}
 }
 
+func TestDesktopSandboxAcceptsAnthropicAPIKeyAgentTokens(t *testing.T) {
+	calls := 0
+	handler, err := desktopSandboxSecurityHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.WriteHeader(http.StatusNoContent)
+	}), &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 18082}, DesktopOptions{
+		ServerAccessToken: "admin-token", ServerAccessHosts: []string{"127.0.0.1:18082"},
+		ValidateAgentAccessToken: func(token string) bool { return token == "signed-agent" },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name, apiKey string
+		status       int
+		downstream   bool
+	}{
+		{"scoped Agent x-api-key", "signed-agent", 204, true},
+		{"invalid Agent x-api-key", "forged-agent", 401, false},
+		{"missing x-api-key", "", 401, false},
+		{"administrator token is not an Agent token", "admin-token", 401, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			before := calls
+			req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:18082/api/v1/agents/agent-alice/tasks/room-1/llm/v1/messages", nil)
+			req.Host = "127.0.0.1:18082"
+			if test.apiKey != "" {
+				req.Header.Set("x-api-key", test.apiKey)
+			}
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			if rec.Code != test.status || (calls > before) != test.downstream {
+				t.Fatalf("status=%d reached downstream=%v", rec.Code, calls > before)
+			}
+		})
+	}
+	t.Run("x-api-key is confined to Messages endpoints", func(t *testing.T) {
+		for _, path := range []string{
+			"/api/v1/agents/agent-alice/llm/v1/chat/completions",
+			"/api/v1/agents/agent-alice/llm/responses",
+			"/api/v1/admin",
+		} {
+			before := calls
+			req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:18082"+path, nil)
+			req.Host = "127.0.0.1:18082"
+			req.Header.Set("x-api-key", "signed-agent")
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			if rec.Code != 401 || calls > before {
+				t.Fatalf("%s status=%d reached downstream=%v, want 401 without downstream", path, rec.Code, calls > before)
+			}
+		}
+		for _, path := range []string{
+			"/api/v1/agents/agent-alice/llm/messages",
+			"/api/v1/agents/agent-alice/llm/v1/messages",
+		} {
+			before := calls
+			req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:18082"+path, nil)
+			req.Host = "127.0.0.1:18082"
+			req.Header.Set("x-api-key", "signed-agent")
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			if rec.Code != 204 || calls == before {
+				t.Fatalf("%s status=%d reached downstream=%v, want 204 downstream", path, rec.Code, calls > before)
+			}
+		}
+	})
+}
+
 func TestDesktopSandboxAcceptsProjectedMarketplaceMCPBindings(t *testing.T) {
 	const agentID = "agent-weather"
 	const name = "weather"

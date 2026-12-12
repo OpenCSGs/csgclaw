@@ -62,6 +62,9 @@ func (h *Handler) createAgentLLMChatCompletions(w http.ResponseWriter, r *http.R
 func (h *Handler) createAgentLLMResponses(w http.ResponseWriter, r *http.Request) {
 	h.handleAgentLLMResponsesByID(w, r)
 }
+func (h *Handler) createAgentLLMMessages(w http.ResponseWriter, r *http.Request) {
+	h.handleAgentLLMMessagesByID(w, r)
+}
 func (h *Handler) getAgentLLMResponsesWebsocket(w http.ResponseWriter, r *http.Request) {
 	h.handleAgentLLMResponsesWebsocketByID(w, r)
 }

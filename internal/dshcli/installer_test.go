@@ -12,7 +12,7 @@ import (
 )
 
 func TestInstallerUsesUserPrefixDomesticRegistryAndVerifies(t *testing.T) {
-	if DefaultPackage != "@deepseek-ai/dsh@0.1.5-rc.3" {
+	if DefaultPackage != "@deepseek-ai/dsh@"+DefaultVersion {
 		t.Fatalf("DefaultPackage = %q, want pinned DSH release candidate", DefaultPackage)
 	}
 	home := t.TempDir()
@@ -43,7 +43,7 @@ func TestInstallerUsesUserPrefixDomesticRegistryAndVerifies(t *testing.T) {
 				}
 				return []byte("installed"), nil
 			}
-			return []byte("dsh 0.1.5-rc.3"), nil
+			return []byte("dsh " + DefaultVersion), nil
 		},
 	}).InstallWithProgress(context.Background(), func(progress InstallProgress) {
 		stages = append(stages, progress.Stage)
@@ -68,7 +68,7 @@ func TestInstallerUsesUserPrefixDomesticRegistryAndVerifies(t *testing.T) {
 		t.Fatalf("npm args = %q, want %q", npmArgs, wantArgs)
 	}
 	launcher := filepath.Join(home, ".local", "bin", "dsh")
-	if info.Path != launcher || info.Version != "0.1.5-rc.3" {
+	if info.Path != launcher || info.Version != DefaultVersion {
 		t.Fatalf("Install() info = %+v", info)
 	}
 	target, err := os.Readlink(launcher)
@@ -182,7 +182,7 @@ func TestInstallerFallsBackToManagedNode(t *testing.T) {
 						}
 						return []byte("installed"), nil
 					}
-					return []byte("dsh 0.1.5-rc.3"), nil
+					return []byte("dsh " + DefaultVersion), nil
 				},
 			}).InstallWithProgress(context.Background(), func(progress InstallProgress) {
 				stages = append(stages, progress.Stage)
@@ -226,7 +226,7 @@ func TestManagedNodeIsAvailableToNPMInstallScripts(t *testing.T) {
 	if err := os.WriteFile(nodePath, []byte(nodeScript), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	npmScript := "#!/bin/sh\n[ \"$(command -v node)\" = " + shellQuote(nodePath) + " ] || exit 42\nmkdir -p " + shellQuote(filepath.Dir(actualDSH)) + "\nprintf '#!/bin/sh\\necho dsh 0.1.5-rc.3\\n' > " + shellQuote(actualDSH) + "\nchmod +x " + shellQuote(actualDSH) + "\n"
+	npmScript := "#!/bin/sh\n[ \"$(command -v node)\" = " + shellQuote(nodePath) + " ] || exit 42\nmkdir -p " + shellQuote(filepath.Dir(actualDSH)) + "\nprintf '#!/bin/sh\\necho dsh " + DefaultVersion + "\\n' > " + shellQuote(actualDSH) + "\nchmod +x " + shellQuote(actualDSH) + "\n"
 	if err := os.WriteFile(npmCLI, []byte(npmScript), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -299,6 +299,34 @@ func TestSelectNodeReleaseUsesStableNode24Asset(t *testing.T) {
 		if err != nil || release.Version != "24.21.0" || release.Filename != test.filename {
 			t.Fatalf("selectNodeRelease(%s/%s) = %+v, %v", test.goos, test.goarch, release, err)
 		}
+	}
+}
+
+func TestCreateLauncherOverwritesNonManagedLauncherWithBackup(t *testing.T) {
+	root := t.TempDir()
+	actual := filepath.Join(root, "share", "dsh.cmd")
+	launcher := filepath.Join(root, "bin", "dsh.cmd")
+	for _, path := range []string{actual, launcher} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(actual, []byte("test"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(launcher, []byte("custom launcher"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := createLauncher(actual, launcher, "", "windows"); err != nil {
+		t.Fatalf("createLauncher() error = %v", err)
+	}
+	replaced, err := os.ReadFile(launcher)
+	if err != nil || !strings.Contains(string(replaced), actual) {
+		t.Fatalf("launcher = %q, error = %v; want managed launcher for %s", replaced, err, actual)
+	}
+	backup, err := os.ReadFile(launcher + ".csgclaw-backup")
+	if err != nil || string(backup) != "custom launcher" {
+		t.Fatalf("backup = %q, error = %v; want original launcher preserved", backup, err)
 	}
 }
 
