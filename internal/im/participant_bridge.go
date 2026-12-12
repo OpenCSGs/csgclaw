@@ -79,6 +79,8 @@ func (b *ParticipantBridge) ResourceInput(ctx context.Context, agentID, content 
 }
 
 type ParticipantEvent struct {
+	OnStarted         func() error                `json:"-"`
+	OnDropped         func()                      `json:"-"`
 	NotificationOnly  bool                        `json:"notification_only,omitempty"`
 	MemoryUserID      string                      `json:"-"`
 	MemoryText        string                      `json:"-"`
@@ -297,6 +299,61 @@ func (b *ParticipantBridge) EnqueueMessageEventWithText(room Room, sender User, 
 		ensureParticipantMentioned(&evt, participantID)
 	}
 	return b.enqueue(participantID, evt)
+}
+
+// EnqueueMessageEventWithStart is used for an outbox message. The callback runs
+// only when the binding worker actually starts this event, which is the moment
+// the message may become visible in the room transcript.
+func (b *ParticipantBridge) EnqueueMessageEventWithStart(room Room, sender User, message Message, participantID string, start func() error) bool {
+	return b.EnqueueMessageEventWithLifecycle(room, sender, message, participantID, start, nil)
+}
+
+// EnqueueMessageEventWithLifecycle also carries the discard callback. The queue
+// calls it when the pending row can never become a turn, so a withdrawn or
+// reset message cannot remain as an invisible pending row forever.
+func (b *ParticipantBridge) EnqueueMessageEventWithLifecycle(room Room, sender User, message Message, participantID string, start func() error, dropped func()) bool {
+	participantID = canonicalIMParticipantID(participantID)
+	if !shouldNotifyParticipant(room, sender, message, participantID) {
+		return true
+	}
+	evt := messageEventForParticipant(room, sender, message, participantID)
+	evt.OnStarted = start
+	evt.OnDropped = dropped
+	return b.enqueue(participantID, evt)
+}
+
+// WouldNotify reports whether this message would produce a participant event.
+// The API uses it to avoid creating a pending outbox row for a human-only
+// message that no agent is addressed by.
+func (b *ParticipantBridge) WouldNotify(room Room, sender User, message Message, participantID string) bool {
+	return shouldNotifyParticipant(room, sender, message, canonicalIMParticipantID(participantID))
+}
+
+// HasBacklog reports whether the bridge still holds work that the binding
+// worker has not accepted yet. The bridge buffers events after its subscriber
+// channel fills, so this state is invisible to the ingress SnapshotQueue; the
+// API must treat it as busy instead of letting a newer message overtake it.
+func (b *ParticipantBridge) HasBacklog(participantID string) bool {
+	participantID = canonicalIMParticipantID(participantID)
+	if participantID == "" {
+		return false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return len(b.pending[participantID]) > 0 || len(b.inflight[participantID]) > 0
+}
+
+// PendingEvents returns a copy of the ordered bridge backlog for one
+// participant. Inflight events are already owned by the source retry loop and
+// are deliberately excluded to avoid showing the same event twice.
+func (b *ParticipantBridge) PendingEvents(participantID string) []ParticipantEvent {
+	participantID = canonicalIMParticipantID(participantID)
+	if participantID == "" {
+		return nil
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]ParticipantEvent(nil), b.pending[participantID]...)
 }
 
 func (b *ParticipantBridge) enqueue(participantID string, evt ParticipantEvent) bool {

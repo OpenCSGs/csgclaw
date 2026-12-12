@@ -1,5 +1,6 @@
 import {
   type ComposerSegment,
+  composerSegmentsFromMessageContent,
   getComposerMentionState,
   getComposerSlashQueryAtSelection,
   getComposerSlashState,
@@ -30,6 +31,18 @@ function createComposerRoot() {
   document.body.append(root);
   return root;
 }
+
+it("restores serialized mention markup as composer segments", () => {
+  const content = 'look <at user_id="user-1">Alice</at> now';
+  const segments = composerSegmentsFromMessageContent(content, new Map());
+
+  expect(segments).toEqual([
+    { type: "text", text: "look " },
+    { type: "mention", userId: "user-1", userName: "Alice" },
+    { type: "text", text: " now" },
+  ]);
+  expect(serializeComposerSegments(segments)).toBe(content);
+});
 
 it.each([
   { type: "slash", text: "/Create Agent" },

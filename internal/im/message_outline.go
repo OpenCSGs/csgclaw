@@ -25,7 +25,7 @@ func (s *Service) MessageOutline(roomID string) ([]MessageOutlineEntry, error) {
 	entries := make([]MessageOutlineEntry, 0)
 	for i := range room.Messages {
 		m := &room.Messages[i]
-		if m.ID == "" || isThreadReply(*m) || m.Kind == MessageKindEvent || m.Event != nil || IsAutonomousCoordinationNotice(*m) {
+		if m.Pending || m.ID == "" || isThreadReply(*m) || m.Kind == MessageKindEvent || m.Event != nil || IsAutonomousCoordinationNotice(*m) {
 			continue
 		}
 		user, ok := s.userForLocalIDLocked(m.SenderID)

@@ -3,15 +3,46 @@ package ingress
 import (
 	"context"
 	"csgclaw/internal/agentengine"
+	"csgclaw/internal/apitypes"
 	"csgclaw/internal/channel"
 	"csgclaw/internal/channel/csgclaw/execution"
 	"csgclaw/internal/channel/csgclaw/state"
+	"csgclaw/internal/diagnostics"
+	"errors"
 	"fmt"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func testBufferedWorker() *Worker {
-	return &Worker{adapter: &execution.Adapter{}, binding: channel.Binding{ID: "b", AgentID: "a", ParticipantID: "pt-a"}, queue: make(chan queuedEvent, defaultQueueSize), queued: map[string]struct{}{}, notifications: map[agentengine.ConversationKey]string{}, latest: map[string]string{}, seen: state.NewSeenWindow(defaultSeenWindow), processing: map[string]struct{}{}, generation: map[agentengine.ConversationKey]uint64{}}
+	return &Worker{
+		adapter:       &execution.Adapter{},
+		binding:       channel.Binding{ID: "b", AgentID: "a", ParticipantID: "pt-a"},
+		queue:         make(chan queuedEvent, defaultQueueSize),
+		snapshot:      make(chan queueSnapshotRequest),
+		control:       make(chan queueControl),
+		queued:        map[string]struct{}{},
+		notifications: map[agentengine.ConversationKey]string{},
+		latest:        map[string]string{},
+		seen:          state.NewSeenWindow(defaultSeenWindow),
+		processing:    map[string]struct{}{},
+		generation:    map[agentengine.ConversationKey]uint64{},
+	}
+}
+
+func drainQueued(t *testing.T, w *Worker, events ...channel.Event) []queuedEvent {
+	t.Helper()
+	for _, event := range events {
+		if _, accepted, err := w.acceptAndEnqueue(event); err != nil || !accepted {
+			t.Fatalf("enqueue %s: accepted=%t err=%v", event.MessageID, accepted, err)
+		}
+	}
+	items := make([]queuedEvent, 0, len(events))
+	for len(w.queue) > 0 {
+		items = append(items, <-w.queue)
+	}
+	return items
 }
 func TestNotificationsCoalescePerScopeKeepingEarliestSource(t *testing.T) {
 	w := testBufferedWorker()
@@ -113,6 +144,487 @@ func TestTaskTopicSignalsItsRunningRequestAndKeepsQueuedFallback(t *testing.T) {
 	}
 }
 
+func TestSnapshotPreservesOrderAndWithdrawReturnsOriginalPayload(t *testing.T) {
+	w := testBufferedWorker()
+	first := channel.Event{
+		RoomID:      "r",
+		MessageID:   "first",
+		Text:        "keep my draft exactly",
+		Attachments: []channel.MessageAttachment{{ID: "att-1", Name: "a.png"}},
+		Mentions:    []string{"user-1"},
+		ResourceSelection: &apitypes.ResourceSelection{
+			Version: 1,
+			AgentID: "agent-1",
+			Refs:    []apitypes.ResourceSnapshot{{ResourceReference: apitypes.ResourceReference{Source: apitypes.ResourceSourceSkill, ID: "skill-1"}, Type: apitypes.ResourceTypeSkill, Name: "Skill One"}},
+		},
+	}
+	pending := drainQueued(t, w,
+		first,
+		channel.Event{RoomID: "r", MessageID: "second", Text: "second"},
+		channel.Event{RoomID: "r", MessageID: "notice", NotificationOnly: true},
+	)
+	snapshot := w.buildQueueSnapshot(pending, "r", "")
+	if len(snapshot) != 2 || snapshot[0].ID != "first" || snapshot[1].ID != "second" {
+		t.Fatalf("snapshot order = %+v", snapshot)
+	}
+	active := map[agentengine.ConversationKey]queuedEvent{}
+	reserved := w.applyQueueControl(&pending, active, queueControl{action: queueReserve, messageID: "first", roomID: "r"})
+	if reserved.err != nil {
+		t.Fatalf("reserve: %v", reserved.err)
+	}
+	item := reserved.item
+	if item.Text != first.Text || len(item.Attachments) != 1 || item.Attachments[0].ID != "att-1" || len(item.Mentions) != 1 {
+		t.Fatalf("withdraw payload = %+v", item)
+	}
+	if item.ResourceSelection == nil || item.ResourceSelection.AgentID != "agent-1" || len(item.ResourceSelection.Refs) != 1 || item.ResourceSelection.Refs[0].ID != "skill-1" {
+		t.Fatalf("withdraw resource selection = %+v", item.ResourceSelection)
+	}
+	if snapshot := w.buildQueueSnapshot(pending, "r", ""); len(snapshot) != 2 || snapshot[0].State != channel.QueueItemStateWithdrawing {
+		t.Fatalf("reserved snapshot = %+v", snapshot)
+	}
+	committed := w.applyQueueControl(&pending, active, queueControl{action: queueCommit, messageID: "first", outcome: "withdrawn"})
+	if committed.err != nil {
+		t.Fatalf("commit: %v", committed.err)
+	}
+	if snapshot := w.buildQueueSnapshot(pending, "r", ""); len(snapshot) != 1 || snapshot[0].ID != "second" {
+		t.Fatalf("snapshot after withdraw = %+v", snapshot)
+	}
+	if _, accepted, err := w.acceptAndEnqueue(first); err != nil || accepted {
+		t.Fatalf("withdrawn event was accepted again: accepted=%t err=%v", accepted, err)
+	}
+}
+
+func TestSnapshotAndWithdrawAreScopedToRoom(t *testing.T) {
+	w := testBufferedWorker()
+	pending := drainQueued(t, w,
+		channel.Event{RoomID: "room-a", MessageID: "a", Text: "a"},
+		channel.Event{RoomID: "room-b", MessageID: "b", Text: "b"},
+	)
+	if snapshot := w.buildQueueSnapshot(pending, "room-a", ""); len(snapshot) != 1 || snapshot[0].ID != "a" {
+		t.Fatalf("room-a snapshot = %+v", snapshot)
+	}
+	active := map[agentengine.ConversationKey]queuedEvent{}
+	if result := w.applyQueueControl(&pending, active, queueControl{action: queueReserve, messageID: "b", roomID: "room-a"}); !errors.Is(result.err, channel.ErrQueueItemNotFound) {
+		t.Fatalf("cross-room withdraw error = %v, want %v", result.err, channel.ErrQueueItemNotFound)
+	}
+	if snapshot := w.buildQueueSnapshot(pending, "room-b", ""); len(snapshot) != 1 || snapshot[0].ID != "b" {
+		t.Fatalf("room-b snapshot after rejected withdraw = %+v", snapshot)
+	}
+}
+
+func TestSnapshotAndWithdrawAreScopedToThread(t *testing.T) {
+	w := testBufferedWorker()
+	pending := drainQueued(t, w,
+		channel.Event{RoomID: "r", MessageID: "main", Text: "main"},
+		channel.Event{RoomID: "r", ThreadRootID: "root", MessageID: "reply", Text: "reply"},
+	)
+	if snapshot := w.buildQueueSnapshot(pending, "r", ""); len(snapshot) != 1 || snapshot[0].ID != "main" {
+		t.Fatalf("main snapshot = %+v", snapshot)
+	}
+	if snapshot := w.buildQueueSnapshot(pending, "r", "root"); len(snapshot) != 1 || snapshot[0].ID != "reply" {
+		t.Fatalf("thread snapshot = %+v", snapshot)
+	}
+	active := map[agentengine.ConversationKey]queuedEvent{}
+	if result := w.applyQueueControl(&pending, active, queueControl{action: queueReserve, messageID: "reply", roomID: "r"}); !errors.Is(result.err, channel.ErrQueueItemNotFound) {
+		t.Fatalf("cross-thread withdraw error = %v, want %v", result.err, channel.ErrQueueItemNotFound)
+	}
+	result := w.applyQueueControl(&pending, active, queueControl{action: queueReserve, messageID: "reply", roomID: "r", threadRootID: "root"})
+	if result.err != nil || result.item.ID != "reply" {
+		t.Fatalf("thread withdraw = %+v, %v", result.item, result.err)
+	}
+}
+
+func TestWithdrawRejectsStartedItem(t *testing.T) {
+	w := testBufferedWorker()
+	items := drainQueued(t, w, channel.Event{RoomID: "r", MessageID: "active", Text: "working"})
+	w.beginProcessing("active")
+	active := map[agentengine.ConversationKey]queuedEvent{items[0].conversationKey: items[0]}
+	pending := []queuedEvent{}
+	if result := w.applyQueueControl(&pending, active, queueControl{action: queueReserve, messageID: "active", roomID: "r"}); !errors.Is(result.err, channel.ErrQueueItemActive) {
+		t.Fatalf("withdraw error = %v, want %v", result.err, channel.ErrQueueItemActive)
+	}
+}
+
+func TestWithdrawRejectsStartedRelatedThreadOutsideScopeSlot(t *testing.T) {
+	w := testBufferedWorker()
+	items := drainQueued(t, w, channel.Event{RoomID: "r", ThreadRootID: "root", MessageID: "reply", Text: "working"})
+	item := items[0]
+	w.active = map[agentengine.ConversationKey]map[string]activeEvent{
+		item.conversationKey: {item.dedupeKey: {event: item.event}},
+	}
+	pending := []queuedEvent{}
+	// activeScopes intentionally does not contain this conversation slot; the
+	// full active map still has to block a withdraw.
+	if result := w.applyQueueControl(&pending, map[agentengine.ConversationKey]queuedEvent{}, queueControl{action: queueReserve, messageID: "reply", roomID: "r", threadRootID: "root"}); !errors.Is(result.err, channel.ErrQueueItemActive) {
+		t.Fatalf("withdraw error = %v, want %v", result.err, channel.ErrQueueItemActive)
+	}
+}
+
+func TestReserveRejectsPromotedItem(t *testing.T) {
+	w := testBufferedWorker()
+	pending := drainQueued(t, w, channel.Event{RoomID: "r", MessageID: "send-now", Text: "go"})
+	active := map[agentengine.ConversationKey]queuedEvent{}
+	if result := w.applyQueueControl(&pending, active, queueControl{action: queuePromote, messageID: "send-now"}); result.err != nil {
+		t.Fatalf("promote: %v", result.err)
+	}
+	if result := w.applyQueueControl(&pending, active, queueControl{action: queueReserve, messageID: "send-now", roomID: "r"}); !errors.Is(result.err, channel.ErrQueueItemPromoting) {
+		t.Fatalf("reserve after promote = %v, want %v", result.err, channel.ErrQueueItemPromoting)
+	}
+}
+
+func TestPromoteRejectsStaleGeneration(t *testing.T) {
+	w := testBufferedWorker()
+	pending := drainQueued(t, w, channel.Event{RoomID: "r", MessageID: "stale", Text: "old"})
+	w.generation[pending[0].conversationKey]++
+	if result := w.applyQueueControl(&pending, map[agentengine.ConversationKey]queuedEvent{}, queueControl{action: queuePromote, messageID: "stale"}); !errors.Is(result.err, channel.ErrQueueItemStale) {
+		t.Fatalf("promote stale = %v, want %v", result.err, channel.ErrQueueItemStale)
+	}
+}
+
+func TestHeldSendNowItemBlocksEarlierQueuedItemInSameScope(t *testing.T) {
+	w := testBufferedWorker()
+	pending := drainQueued(t, w,
+		channel.Event{RoomID: "r", MessageID: "earlier", Text: "earlier"},
+		channel.Event{RoomID: "r", MessageID: "send-now", Text: "send now"},
+	)
+	// Reserve the later item the way send-now does. dispatch must not start
+	// "earlier" while the later item is held; otherwise send-now can stop the
+	// active turn and let "earlier" win the race before promote.
+	if result := w.applyQueueControl(&pending, map[agentengine.ConversationKey]queuedEvent{}, queueControl{action: queueReserve, messageID: "send-now", roomID: "r"}); result.err != nil {
+		t.Fatalf("reserve: %v", result.err)
+	}
+	if index := nextDispatchable(pending, map[agentengine.ConversationKey]queuedEvent{}); index != -1 {
+		t.Fatalf("dispatch chose index %d while a send-now item is held", index)
+	}
+	if result := w.applyQueueControl(&pending, map[agentengine.ConversationKey]queuedEvent{}, queueControl{action: queuePromote, messageID: "send-now"}); result.err != nil {
+		t.Fatalf("promote: %v", result.err)
+	}
+	if index := nextDispatchable(pending, map[agentengine.ConversationKey]queuedEvent{}); index != 1 {
+		t.Fatalf("dispatch chose index %d, want promoted item index 1", index)
+	}
+}
+
+type blockingWorkerAdapter struct {
+	started chan string
+	release chan struct{}
+}
+
+func (*blockingWorkerAdapter) BeginDiagnostics(channel.Binding, channel.Event) *diagnostics.Record {
+	return nil
+}
+
+func (a *blockingWorkerAdapter) WithUnreadSignal(ctx context.Context, _ channel.Binding, _ channel.Event, _ <-chan struct{}) context.Context {
+	return ctx
+}
+
+func (a *blockingWorkerAdapter) Handle(ctx context.Context, _ channel.Binding, event channel.Event) (channel.Outcome, error) {
+	if event.MessageID == "A" {
+		a.started <- "A"
+		select {
+		case <-a.release:
+		case <-ctx.Done():
+			return channel.Outcome{}, ctx.Err()
+		}
+	}
+	a.started <- event.MessageID
+	return channel.Outcome{}, nil
+}
+
+func TestRunLoopSendNowPromotesCBeforeEarlierB(t *testing.T) {
+	adapter := &blockingWorkerAdapter{started: make(chan string, 8), release: make(chan struct{})}
+	w := newWorker(adapter, channel.Binding{ID: "b", AgentID: "a", ParticipantID: "pt-a"})
+	defer func() {
+		select {
+		case <-adapter.release:
+		default:
+			close(adapter.release)
+		}
+		_ = w.Close(context.Background())
+	}()
+	for _, event := range []channel.Event{
+		{RoomID: "r", MessageID: "A", Text: "A"},
+	} {
+		if err := w.Submit(event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	select {
+	case got := <-adapter.started:
+		if got != "A" {
+			t.Fatalf("first started = %q", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("A did not start")
+	}
+	if err := w.Submit(channel.Event{RoomID: "r", MessageID: "B", Text: "B"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Submit(channel.Event{RoomID: "r", MessageID: "C", Text: "C"}); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		ids := make(map[string]bool)
+		for _, item := range w.Snapshot(context.Background(), "r", "") {
+			ids[item.ID] = true
+		}
+		if ids["B"] && ids["C"] {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("B/C did not reach the queue: %+v", ids)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := w.Promote(context.Background(), "C"); err != nil {
+		t.Fatal(err)
+	}
+	close(adapter.release)
+	order := make([]string, 0, 3)
+	for len(order) < 3 {
+		select {
+		case id := <-adapter.started:
+			order = append(order, id)
+		case <-time.After(2 * time.Second):
+			t.Fatalf("timed out waiting for run loop; order=%v", order)
+		}
+	}
+	if got, want := fmt.Sprint(order), "[A C B]"; got != want {
+		t.Fatalf("execution order = %s, want %s", got, want)
+	}
+}
+
+func TestThreadQueueCommitFindsHeldItemWithoutThreadFilter(t *testing.T) {
+	w := testBufferedWorker()
+	pending := drainQueued(t, w, channel.Event{RoomID: "r", ThreadRootID: "thread-1", MessageID: "thread-msg", Text: "thread"})
+	active := map[agentengine.ConversationKey]queuedEvent{}
+	reserved := w.applyQueueControl(&pending, active, queueControl{
+		action: queueReserve, messageID: "thread-msg", roomID: "r", threadRootID: "thread-1",
+	})
+	if reserved.err != nil {
+		t.Fatalf("reserve: %v", reserved.err)
+	}
+	// The HTTP commit path only carries the message ID. It must still find a
+	// held thread item instead of reporting ErrQueueItemNotFound.
+	committed := w.applyQueueControl(&pending, active, queueControl{action: queueCommit, messageID: "thread-msg", outcome: "withdrawn"})
+	if committed.err != nil {
+		t.Fatalf("commit: %v", committed.err)
+	}
+	if len(pending) != 0 {
+		t.Fatalf("pending after thread commit = %d, want 0", len(pending))
+	}
+}
+
+func TestThreadQueuePromoteFindsItemWithoutThreadFilter(t *testing.T) {
+	w := testBufferedWorker()
+	pending := drainQueued(t, w, channel.Event{RoomID: "r", ThreadRootID: "thread-1", MessageID: "thread-msg", Text: "thread"})
+	active := map[agentengine.ConversationKey]queuedEvent{}
+	reserved := w.applyQueueControl(&pending, active, queueControl{
+		action: queueReserve, messageID: "thread-msg", roomID: "r", threadRootID: "thread-1",
+	})
+	if reserved.err != nil {
+		t.Fatalf("reserve: %v", reserved.err)
+	}
+	promoted := w.applyQueueControl(&pending, active, queueControl{action: queuePromote, messageID: "thread-msg"})
+	if promoted.err != nil {
+		t.Fatalf("promote: %v", promoted.err)
+	}
+	if !pending[0].priority {
+		t.Fatal("thread item was not promoted")
+	}
+}
+
+func TestReservedPromotedItemReportsPromoting(t *testing.T) {
+	w := testBufferedWorker()
+	pending := drainQueued(t, w, channel.Event{RoomID: "r", MessageID: "send-now", Text: "send now"})
+	active := map[agentengine.ConversationKey]queuedEvent{}
+	if result := w.applyQueueControl(&pending, active, queueControl{action: queueReserve, messageID: "send-now", roomID: "r"}); result.err != nil {
+		t.Fatalf("reserve: %v", result.err)
+	}
+	if result := w.applyQueueControl(&pending, active, queueControl{action: queuePromote, messageID: "send-now"}); result.err != nil {
+		t.Fatalf("promote: %v", result.err)
+	}
+	if result := w.applyQueueControl(&pending, active, queueControl{action: queueReserve, messageID: "send-now", roomID: "r"}); !errors.Is(result.err, channel.ErrQueueItemPromoting) {
+		t.Fatalf("reserve promoted item error = %v, want promoting", result.err)
+	}
+}
+
+func TestReservedHeldItemReportsHeld(t *testing.T) {
+	w := testBufferedWorker()
+	pending := drainQueued(t, w, channel.Event{RoomID: "r", MessageID: "held", Text: "held"})
+	active := map[agentengine.ConversationKey]queuedEvent{}
+	if result := w.applyQueueControl(&pending, active, queueControl{action: queueReserve, messageID: "held", roomID: "r"}); result.err != nil {
+		t.Fatalf("reserve: %v", result.err)
+	}
+	if result := w.applyQueueControl(&pending, active, queueControl{action: queueReserve, messageID: "held", roomID: "r"}); !errors.Is(result.err, channel.ErrQueueItemHeld) {
+		t.Fatalf("reserve held item error = %v, want held", result.err)
+	}
+}
+
+func TestClearRoomQueueDropsOnlyThatRoomsItems(t *testing.T) {
+	w := testBufferedWorker()
+	pending := drainQueued(t, w,
+		channel.Event{RoomID: "room-a", MessageID: "a1", Text: "a1"},
+		channel.Event{RoomID: "room-b", MessageID: "b1", Text: "b1"},
+		channel.Event{RoomID: "room-a", MessageID: "a2", Text: "a2"},
+	)
+	result := w.applyQueueControl(&pending, map[agentengine.ConversationKey]queuedEvent{}, queueControl{action: queueClearRoom, roomID: "room-a"})
+	if result.err != nil {
+		t.Fatalf("clear room: %v", result.err)
+	}
+	if len(pending) != 1 || pending[0].event.MessageID != "b1" {
+		t.Fatalf("pending after clear = %+v", pending)
+	}
+	if _, accepted, err := w.acceptAndEnqueue(channel.Event{RoomID: "room-a", MessageID: "a1", Text: "a1"}); err != nil || accepted {
+		t.Fatalf("cleared item was accepted again: accepted=%t err=%v", accepted, err)
+	}
+}
+
+func TestStaleHeldItemIsDropped(t *testing.T) {
+	w := testBufferedWorker()
+	dropped := 0
+	pending := drainQueued(t, w, channel.Event{RoomID: "r", MessageID: "orphan", Text: "orphan", OnDropped: func() { dropped++ }})
+	if result := w.applyQueueControl(&pending, map[agentengine.ConversationKey]queuedEvent{}, queueControl{action: queueReserve, messageID: "orphan", roomID: "r"}); result.err != nil {
+		t.Fatalf("reserve: %v", result.err)
+	}
+	w.releaseStaleHeld(&pending, time.Now().Add(defaultQueueHoldTimeout+time.Second))
+	if len(pending) != 0 {
+		t.Fatalf("stale reservation was not dropped: %+v", pending)
+	}
+	if dropped != 1 {
+		t.Fatalf("dropped callback count = %d, want 1", dropped)
+	}
+	if index := nextDispatchable(pending, map[agentengine.ConversationKey]queuedEvent{}); index != -1 {
+		t.Fatalf("dropped item is dispatchable: index %d", index)
+	}
+}
+
+func TestStaleHeldItemReturnsToQueueWhenMessageStillExists(t *testing.T) {
+	w := testBufferedWorker()
+	w.messageExists = func(_, messageID string) bool { return messageID == "alive" }
+	pending := drainQueued(t, w,
+		channel.Event{RoomID: "r", MessageID: "alive", Text: "alive"},
+		channel.Event{RoomID: "r", MessageID: "gone", Text: "gone"},
+	)
+	active := map[agentengine.ConversationKey]queuedEvent{}
+	for _, id := range []string{"alive", "gone"} {
+		if result := w.applyQueueControl(&pending, active, queueControl{action: queueReserve, messageID: id, roomID: "r"}); result.err != nil {
+			t.Fatalf("reserve %s: %v", id, result.err)
+		}
+	}
+	w.releaseStaleHeld(&pending, time.Now().Add(defaultQueueHoldTimeout+time.Second))
+	if len(pending) != 1 || pending[0].event.MessageID != "alive" || pending[0].held {
+		t.Fatalf("pending after stale recovery = %+v, want released alive item", pending)
+	}
+	if index := nextDispatchable(pending, active); index != 0 {
+		t.Fatalf("released item is not dispatchable: index %d", index)
+	}
+}
+
+func TestMissingPendingMessageIsDroppedBeforeEnqueue(t *testing.T) {
+	w := testBufferedWorker()
+	w.messageExists = func(_, _ string) bool { return false }
+	dropped := 0
+	_, accepted, err := w.acceptAndEnqueue(channel.Event{
+		RoomID:    "r",
+		MessageID: "gone",
+		Text:      "gone",
+		OnStarted: func() error { return nil },
+		OnDropped: func() { dropped++ },
+	})
+	if accepted || !errors.Is(err, channel.ErrQueueItemStale) {
+		t.Fatalf("accepted=%t err=%v, want ErrQueueItemStale", accepted, err)
+	}
+	if dropped != 1 {
+		t.Fatalf("dropped callback count = %d, want 1", dropped)
+	}
+	if len(w.queued) != 0 {
+		t.Fatalf("stale outbox event stayed queued: %+v", w.queued)
+	}
+}
+
+func TestClearRoomQueueRejectsHeldOrPriorityItems(t *testing.T) {
+	w := testBufferedWorker()
+	pending := []queuedEvent{
+		{dedupeKey: "held", event: channel.Event{RoomID: "r", MessageID: "held"}, held: true},
+		{dedupeKey: "priority", event: channel.Event{RoomID: "r", MessageID: "priority"}, priority: true},
+		{dedupeKey: "queued", event: channel.Event{RoomID: "r", MessageID: "queued"}},
+	}
+	result := w.applyQueueControl(&pending, map[agentengine.ConversationKey]queuedEvent{}, queueControl{action: queueClearRoom, roomID: "r"})
+	if !errors.Is(result.err, channel.ErrQueueBusy) {
+		t.Fatalf("clear room error = %v, want ErrQueueBusy", result.err)
+	}
+	if len(pending) != 3 {
+		t.Fatalf("busy clear mutated pending: %+v", pending)
+	}
+}
+
+func TestClearRoomQueueStillDropsPlainQueuedItems(t *testing.T) {
+	w := testBufferedWorker()
+	pending := []queuedEvent{
+		{dedupeKey: "queued", event: channel.Event{RoomID: "r", MessageID: "queued"}},
+	}
+	result := w.applyQueueControl(&pending, map[agentengine.ConversationKey]queuedEvent{}, queueControl{action: queueClearRoom, roomID: "r"})
+	if result.err != nil {
+		t.Fatalf("clear room: %v", result.err)
+	}
+	if len(pending) != 0 {
+		t.Fatalf("plain queued item survived clear: %+v", pending)
+	}
+}
+
+func TestClearRoomQueueRejectsPromotedItemInActiveScope(t *testing.T) {
+	w := testBufferedWorker()
+	pending := []queuedEvent{
+		{dedupeKey: "queued", event: channel.Event{RoomID: "r", MessageID: "queued"}},
+	}
+	active := map[agentengine.ConversationKey]queuedEvent{
+		"scope": {dedupeKey: "promoted", event: channel.Event{RoomID: "r", MessageID: "promoted"}, priority: true},
+	}
+	result := w.applyQueueControl(&pending, active, queueControl{action: queueClearRoom, roomID: "r"})
+	if !errors.Is(result.err, channel.ErrQueueBusy) {
+		t.Fatalf("clear room error = %v, want ErrQueueBusy", result.err)
+	}
+	if len(pending) != 1 || pending[0].dedupeKey != "queued" {
+		t.Fatalf("busy clear mutated pending: %+v", pending)
+	}
+}
+
+func TestClearRoomQueueDropsOutboxRowCallback(t *testing.T) {
+	w := testBufferedWorker()
+	dropped := 0
+	pending := []queuedEvent{
+		{
+			dedupeKey: "outbox",
+			event: channel.Event{
+				RoomID:    "r",
+				MessageID: "outbox",
+				OnStarted: func() error { return nil },
+				OnDropped: func() { dropped++ },
+			},
+		},
+	}
+	result := w.applyQueueControl(&pending, map[agentengine.ConversationKey]queuedEvent{}, queueControl{action: queueClearRoom, roomID: "r"})
+	if result.err != nil {
+		t.Fatalf("clear room: %v", result.err)
+	}
+	if dropped != 1 {
+		t.Fatalf("dropped callback count = %d, want 1", dropped)
+	}
+}
+
+func TestQueueFullReturnsTypedError(t *testing.T) {
+	w := testBufferedWorker()
+	for index := 0; index < defaultQueueSize; index++ {
+		if _, accepted, err := w.acceptAndEnqueue(channel.Event{RoomID: "r", MessageID: fmt.Sprintf("m-%d", index), Text: "queued"}); err != nil || !accepted {
+			t.Fatalf("enqueue %d: accepted=%t err=%v", index, accepted, err)
+		}
+	}
+	if _, accepted, err := w.acceptAndEnqueue(channel.Event{RoomID: "r", MessageID: "overflow", Text: "overflow"}); accepted || !errors.Is(err, channel.ErrQueueFull) {
+		t.Fatalf("overflow: accepted=%t err=%v, want %v", accepted, err, channel.ErrQueueFull)
+	}
+}
+
 func TestVideoContinuationOnlyRunsWhileItsSourceIsCurrent(t *testing.T) {
 	w := testBufferedWorker()
 	w.active = make(map[agentengine.ConversationKey]map[string]activeEvent)
@@ -147,4 +659,59 @@ func TestVideoContinuationOnlyRunsWhileItsSourceIsCurrent(t *testing.T) {
 	if !w.IsCurrent(continuation.conversationKey, "newer") {
 		t.Fatal("stale continuation changed the latest source")
 	}
+}
+
+type outboxRetryAdapter struct {
+	store   *diagnostics.Store
+	handled atomic.Int32
+}
+
+func (a *outboxRetryAdapter) BeginDiagnostics(binding channel.Binding, event channel.Event) *diagnostics.Record {
+	return a.store.Begin(event.RoomID, event.MessageID, event.ThreadRootID, binding.AgentID, "")
+}
+
+func (a *outboxRetryAdapter) WithUnreadSignal(ctx context.Context, _ channel.Binding, _ channel.Event, _ <-chan struct{}) context.Context {
+	return ctx
+}
+
+func (a *outboxRetryAdapter) Handle(context.Context, channel.Binding, channel.Event) (channel.Outcome, error) {
+	a.handled.Add(1)
+	return channel.Outcome{}, nil
+}
+
+func TestOutboxStartFailureKeepsTurnOutOfAgent(t *testing.T) {
+	store := diagnostics.New(t.TempDir())
+	adapter := &outboxRetryAdapter{store: store}
+	w := &Worker{
+		adapter:       adapter,
+		binding:       channel.Binding{ID: "b", AgentID: "a", ParticipantID: "pt-a"},
+		retry:         make(chan queuedEvent, 1),
+		retryDelay:    5 * time.Millisecond,
+		done:          make(chan struct{}),
+		active:        map[agentengine.ConversationKey]map[string]activeEvent{},
+		generation:    map[agentengine.ConversationKey]uint64{},
+		queued:        map[string]struct{}{},
+		processing:    map[string]struct{}{},
+		latest:        map[string]string{},
+		notifications: map[agentengine.ConversationKey]string{},
+	}
+	item := queuedEvent{
+		diagnostic:      store.Begin("r", "m", "", "a", ""),
+		event:           channel.Event{RoomID: "r", MessageID: "m", Text: "hello", OnStarted: func() error { return errors.New("disk full") }},
+		dedupeKey:       "m",
+		conversationKey: "room:m",
+	}
+	w.handle(context.Background(), item)
+	if got := adapter.handled.Load(); got != 0 {
+		t.Fatalf("agent turn ran before the outbox row became visible: %d", got)
+	}
+	select {
+	case retried := <-w.retry:
+		if retried.event.MessageID != "m" || retried.deliveryAttempt != 1 {
+			t.Fatalf("unexpected retry: %+v", retried)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("failed delivery was not requeued")
+	}
+	close(w.done)
 }

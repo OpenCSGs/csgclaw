@@ -32,7 +32,7 @@ func cloneAutonomousState(state *apitypes.AutonomousState) *apitypes.AutonomousS
 }
 func humanRole(role string) bool { return role == "admin" || role == "human" || role == "user" }
 func publicAutonomousMessage(message Message) bool {
-	return message.Event == nil && (message.Kind == MessageKindMessage || message.Kind == "") && !IsAgentActivityMessage(message) &&
+	return !message.Pending && message.Event == nil && (message.Kind == MessageKindMessage || message.Kind == "") && !IsAgentActivityMessage(message) &&
 		(strings.TrimSpace(strings.ReplaceAll(message.Content, "\u200b", "")) != "" || len(message.Attachments) > 0)
 }
 
@@ -129,6 +129,9 @@ func (s *Service) latestAutonomousHuman(room *Room) string {
 func (s *Service) autonomousUnread(room *Room, actor, thread string, after uint64) []Message {
 	messages := []Message{}
 	for _, message := range room.Messages {
+		if message.Pending {
+			continue
+		}
 		if message.RoomSequence > after && autonomousInboxEntry(message) && threadRootID(message) == thread &&
 			canonicalIMUserID(message.SenderID) != canonicalIMUserID(actor) &&
 			(!room.IsScion() || shouldNotifyParticipant(*room, s.users[message.SenderID], message, actor)) {

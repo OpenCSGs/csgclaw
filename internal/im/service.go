@@ -187,6 +187,10 @@ var (
 	ErrSessionRoomConflict        = errors.New("session room mapping is ambiguous")
 	ErrSessionAgentConflict       = errors.New("session is already bound to another agent")
 	ErrSessionRoomMembersConflict = errors.New("session room members do not match admin and agent")
+	ErrMessageNotFound            = errors.New("message not found")
+	ErrMessageNotPending          = errors.New("message is not pending")
+	ErrMessageNotSender           = errors.New("message belongs to another sender")
+	ErrMessageHasThreadReplies    = errors.New("message has thread replies")
 )
 
 type Service struct {
@@ -208,6 +212,7 @@ type Service struct {
 	taskTitleClaims      map[string]string // Room ID to source message ID. Survives Reload.
 	sessionRooms         map[string]string
 	sessionConflicts     map[string]struct{}
+	messageIDSeq         atomic.Uint64
 }
 
 var mentionTagPattern = regexp.MustCompile(`<at\s+user_id="([^"]+)">[^<]*</at>`)
@@ -2088,6 +2093,85 @@ func (s *Service) ClearRoomMessages(roomID string) (Room, error) {
 	return presented, nil
 }
 
+// DeleteMessage removes one message the sender still owns. A thread root with
+// replies is refused: replies carry only the root id, so removing the root would
+// leave them unreachable and would drop the whole thread state.
+func (s *Service) DeleteMessage(roomID, messageID, senderID string) (Message, error) {
+	return s.DeleteMessageContext(context.Background(), roomID, messageID, senderID)
+}
+
+// DeletePendingMessage removes only an undelivered outbox row. A delivered
+// message must never be removed by a stale participant queue cleanup.
+func (s *Service) DeletePendingMessage(roomID, messageID string) (Message, error) {
+	return s.deleteMessageContext(context.Background(), roomID, messageID, "", true)
+}
+
+func (s *Service) DeleteMessageContext(ctx context.Context, roomID, messageID, senderID string) (Message, error) {
+	return s.deleteMessageContext(ctx, roomID, messageID, senderID, false)
+}
+
+func (s *Service) deleteMessageContext(ctx context.Context, roomID, messageID, senderID string, pendingOnly bool) (Message, error) {
+	operation := diagnostics.BeginOperation(ctx, "im.message_delete")
+	defer operation.Finish()
+
+	roomID = strings.TrimSpace(roomID)
+	messageID = strings.TrimSpace(messageID)
+	senderID = strings.TrimSpace(senderID)
+	if roomID == "" {
+		return Message{}, ErrRoomIDRequired
+	}
+	if messageID == "" {
+		return Message{}, ErrMessageNotFound
+	}
+
+	wait := operation.Measure("im.lock_wait")
+	s.mu.Lock()
+	wait()
+	hold := operation.Measure("im.lock_hold")
+	defer func() { hold(); s.mu.Unlock() }()
+
+	room, ok := s.rooms[roomID]
+	if !ok {
+		return Message{}, ErrRoomNotFound
+	}
+	if senderID == "" {
+		senderID = s.currentUserID
+	}
+	senderID = s.resolveUserIDLocked(senderID)
+	index := messageIndexByID(room.Messages, messageID)
+	if index < 0 {
+		return Message{}, ErrMessageNotFound
+	}
+	message := room.Messages[index]
+	if pendingOnly {
+		if !message.Pending {
+			return Message{}, ErrMessageNotPending
+		}
+	} else if message.SenderID != senderID {
+		return Message{}, ErrMessageNotSender
+	}
+	for _, other := range room.Messages {
+		if other.RelatesTo != nil && other.RelatesTo.RelType == RelationTypeThread && other.RelatesTo.EventID == messageID {
+			return Message{}, ErrMessageHasThreadReplies
+		}
+	}
+
+	previousMessages := room.Messages
+	previousThreads := room.Threads
+	room.Messages = append(append([]Message{}, room.Messages[:index]...), room.Messages[index+1:]...)
+	s.rebuildThreadStatesLocked(room)
+	if err := s.saveMessageProjectionLocked(*room, false, operation); err != nil {
+		room.Messages = previousMessages
+		room.Threads = previousThreads
+		return Message{}, err
+	}
+	if s.bus != nil {
+		deleted := Message{ID: message.ID, RoomSequence: message.RoomSequence}
+		s.bus.Publish(Event{Type: EventTypeMessageDeleted, RoomID: roomID, Message: &deleted})
+	}
+	return message, nil
+}
+
 func (s *Service) DeleteUser(userID string) error {
 	userID = strings.TrimSpace(userID)
 	if userID == "" {
@@ -2400,6 +2484,88 @@ func (s *Service) MessageByClientID(roomID, senderID, clientMessageID string) (M
 	return Message{}, false
 }
 
+// PendingOutboxMessage is a persisted outbox row that has not started a turn.
+// RoomID is returned alongside the message because the queue is room-scoped and
+// Message itself intentionally does not carry its room.
+type PendingOutboxMessage struct {
+	RoomID  string
+	Message Message
+}
+
+// PendingOutboxMessages returns every undelivered outbox row in stable room and
+// creation order. Startup uses it to rebuild the process-local queue after a
+// restart instead of dropping messages the user already sent.
+func (s *Service) PendingOutboxMessages() []PendingOutboxMessage {
+	if s == nil {
+		return nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	roomIDs := make([]string, 0, len(s.rooms))
+	for roomID := range s.rooms {
+		roomIDs = append(roomIDs, roomID)
+	}
+	slices.Sort(roomIDs)
+	out := make([]PendingOutboxMessage, 0)
+	for _, roomID := range roomIDs {
+		room := s.rooms[roomID]
+		if room == nil {
+			continue
+		}
+		for _, message := range room.Messages {
+			if message.Pending {
+				out = append(out, PendingOutboxMessage{RoomID: roomID, Message: message})
+			}
+		}
+	}
+	return out
+}
+
+// MessageExists reports whether a room still owns the message id. Queue
+// reservations use it to distinguish an interrupted delete (drop the
+// reservation) from an interrupted dispatch (return the item to the queue).
+func (s *Service) MessageExists(roomID, messageID string) bool {
+	roomID = strings.TrimSpace(roomID)
+	messageID = strings.TrimSpace(messageID)
+	if roomID == "" || messageID == "" {
+		return false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	room, ok := s.rooms[roomID]
+	return ok && messageIndexByID(room.Messages, messageID) >= 0
+}
+
+// MarkMessageDelivered moves a pending outbox message into room history. It is
+// idempotent: only the first caller observes changed=true, so exactly one
+// worker publishes the message.created event when the turn starts.
+func (s *Service) MarkMessageDelivered(roomID, messageID string) (Message, bool, error) {
+	roomID = strings.TrimSpace(roomID)
+	messageID = strings.TrimSpace(messageID)
+	if roomID == "" || messageID == "" {
+		return Message{}, false, ErrRoomIDRequired
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	room, ok := s.rooms[roomID]
+	if !ok {
+		return Message{}, false, ErrRoomNotFound
+	}
+	index := messageIndexByID(room.Messages, messageID)
+	if index < 0 {
+		return Message{}, false, ErrMessageNotFound
+	}
+	if !room.Messages[index].Pending {
+		return s.presentMessageLocked(*room, room.Messages[index], ""), false, nil
+	}
+	room.Messages[index].Pending = false
+	if err := s.saveLocked(); err != nil {
+		room.Messages[index].Pending = true
+		return Message{}, false, err
+	}
+	return s.presentMessageLocked(*room, room.Messages[index], ""), true, nil
+}
+
 func (s *Service) CreateMessage(req CreateMessageRequest) (Message, error) {
 	message, _, err := s.CreateMessageOnce(req)
 	return message, err
@@ -2495,6 +2661,7 @@ func (s *Service) CreateMessageOnce(req CreateMessageRequest) (Message, bool, er
 
 	message := s.newMessage("", senderID, MessageKindMessage, content)
 	message.ClientMessageID = clientMessageID
+	message.Pending = req.DeferDelivery
 	message.RelayTranscript = new(req.RelayTranscript)
 	message.MemoryUserID = req.MemoryUserID
 	message.MemoryExcluded = req.MemoryUserID == ""
@@ -3666,6 +3833,9 @@ func cloneThreadSummary(summary ThreadSummary) ThreadSummary {
 func (s *Service) presentMessagesLocked(room Room, includeThreadReplies bool, locale string) []Message {
 	messages := make([]Message, 0, len(room.Messages))
 	for _, message := range room.Messages {
+		if message.Pending {
+			continue
+		}
 		if !includeThreadReplies && isThreadReply(message) {
 			continue
 		}
@@ -3836,7 +4006,7 @@ func (s *Service) summarizeThreadLocked(room Room, state ThreadState, replies []
 func (s *Service) threadRepliesLocked(room Room, rootMessageID string) []Message {
 	replies := make([]Message, 0)
 	for _, message := range room.Messages {
-		if threadRootID(message) != rootMessageID {
+		if message.Pending || threadRootID(message) != rootMessageID {
 			continue
 		}
 		replies = append(replies, s.presentMessageLocked(room, message, ""))
@@ -4057,7 +4227,9 @@ func isPreviewFenceLanguage(value string) bool {
 
 func (s *Service) newMessage(messageID, senderID, kind, content string) Message {
 	if strings.TrimSpace(messageID) == "" {
-		messageID = fmt.Sprintf("msg-%d", time.Now().UnixNano())
+		// Windows can return the same UnixNano for two sends in one clock tick.
+		// The sequence keeps rapid consecutive outbox rows distinct.
+		messageID = fmt.Sprintf("msg-%d-%d", time.Now().UnixNano(), s.messageIDSeq.Add(1))
 	}
 	if strings.TrimSpace(kind) == "" {
 		kind = MessageKindMessage
@@ -4351,10 +4523,12 @@ func accentHexForID(id string) string {
 }
 
 func latestRoomMessageAt(room Room) time.Time {
-	if len(room.Messages) == 0 {
-		return time.Time{}
+	for i := len(room.Messages) - 1; i >= 0; i-- {
+		if !room.Messages[i].Pending {
+			return room.Messages[i].CreatedAt
+		}
 	}
-	return room.Messages[len(room.Messages)-1].CreatedAt
+	return time.Time{}
 }
 
 func latestMessageAt(conv Conversation) time.Time {

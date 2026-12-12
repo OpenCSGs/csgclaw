@@ -78,6 +78,7 @@ type Record struct {
 	captureMu            sync.Mutex
 	captureSequence      uint64
 	mu                   sync.Mutex
+	finished             bool
 	store                *Store
 	origin               time.Time
 	data                 Snapshot
@@ -435,6 +436,11 @@ func (r *Record) Finish(status string) {
 		return
 	}
 	r.mu.Lock()
+	if r.finished {
+		r.mu.Unlock()
+		return
+	}
+	r.finished = true
 	v := ms(time.Since(r.origin))
 	r.data.TotalMS = v
 	r.data.Status = status

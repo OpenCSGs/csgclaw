@@ -129,6 +129,7 @@ export type IMMessage = {
   kind?: string | null;
   metadata?: Record<string, unknown> | null;
   mentions?: MessageMention[] | null;
+  pending?: boolean;
   relates_to?: MessageRelation | null;
   sender_id?: string | null;
   thread?: ThreadSummary | null;

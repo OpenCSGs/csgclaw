@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -41,6 +42,20 @@ type workerManager interface {
 	Stop(channel.BindingID)
 	Submit(channel.Binding, channel.Event) error
 	Close()
+}
+
+// workerQueue is optional so existing test doubles only need the lifecycle
+// methods they exercise. The production binding manager implements it.
+type workerQueue interface {
+	Snapshot(context.Context, channel.BindingID, string, string) ([]channel.QueueItem, error)
+	Reserve(context.Context, channel.BindingID, string, string, string) (channel.QueueItem, error)
+	CommitWithdraw(context.Context, channel.BindingID, string, string) error
+	CancelWithdraw(context.Context, channel.BindingID, string) error
+	Promote(context.Context, channel.BindingID, string) error
+}
+
+type workerRoomQueue interface {
+	ClearRoomQueue(context.Context, string) error
 }
 
 // Source owns the in-process event subscriptions for built-in IM bindings.
@@ -302,6 +317,121 @@ func (s *Source) stop(bindingID channel.BindingID) {
 	s.workers.Stop(bindingID)
 }
 
+// SnapshotQueue returns the participant's binding backlog. The participant ID
+// is the stable binding ID for built-in IM workers.
+func (s *Source) SnapshotQueue(ctx context.Context, participantID, roomID, threadRootID string) ([]channel.QueueItem, error) {
+	if s == nil {
+		return nil, fmt.Errorf("%w: built-in IM source is not configured", channel.ErrQueueUnavailable)
+	}
+	queue, ok := s.workers.(workerQueue)
+	if !ok {
+		return nil, fmt.Errorf("%w: built-in IM queue controls are not configured", channel.ErrQueueUnavailable)
+	}
+	participantID = strings.TrimSpace(participantID)
+	roomID = strings.TrimSpace(roomID)
+	threadRootID = strings.TrimSpace(threadRootID)
+	if participantID == "" {
+		return nil, fmt.Errorf("participant id is required")
+	}
+	items, err := queue.Snapshot(ctx, channel.BindingID(participantID), roomID, threadRootID)
+	if err != nil {
+		return nil, err
+	}
+	// The binding worker only knows events it admitted. The bridge can still
+	// hold a short, ordered backlog while its subscriber channel is full; show
+	// those entries as read-only so capacity and order match what the user can
+	// actually send next. Deduplicate by message id in case an event moved into
+	// the worker between the two reads.
+	seen := make(map[string]struct{}, len(items))
+	for _, item := range items {
+		seen[item.ID] = struct{}{}
+	}
+	for _, event := range s.bridge.PendingEvents(participantID) {
+		if event.RoomID != roomID || event.ThreadRootID != threadRootID {
+			continue
+		}
+		if _, ok := seen[event.MessageID]; ok {
+			continue
+		}
+		seen[event.MessageID] = struct{}{}
+		items = append(items, queueItemFromBridgeEvent(event))
+	}
+	return items, nil
+}
+
+func queueItemFromBridgeEvent(event im.ParticipantEvent) channel.QueueItem {
+	createdAt := time.Time{}
+	if millis, err := strconv.ParseInt(strings.TrimSpace(event.Timestamp), 10, 64); err == nil {
+		createdAt = time.UnixMilli(millis).UTC()
+	}
+	return channel.QueueItem{
+		ID:                event.MessageID,
+		RoomID:            event.RoomID,
+		ThreadRootID:      event.ThreadRootID,
+		SenderID:          event.SenderID,
+		Locale:            event.Locale,
+		State:             "queued",
+		Text:              event.Text,
+		Attachments:       event.Attachments,
+		Mentions:          event.Mentions,
+		ResourceSelection: event.ResourceSelection,
+		CreatedAt:         createdAt,
+		ReadOnly:          true,
+	}
+}
+
+// ReserveQueueItem holds one waiting event while its room message is deleted.
+func (s *Source) ReserveQueueItem(ctx context.Context, participantID, roomID, threadRootID, messageID string) (channel.QueueItem, error) {
+	if s == nil {
+		return channel.QueueItem{}, fmt.Errorf("%w: built-in IM source is not configured", channel.ErrQueueUnavailable)
+	}
+	queue, ok := s.workers.(workerQueue)
+	if !ok {
+		return channel.QueueItem{}, fmt.Errorf("%w: built-in IM queue controls are not configured", channel.ErrQueueUnavailable)
+	}
+	participantID = strings.TrimSpace(participantID)
+	roomID = strings.TrimSpace(roomID)
+	threadRootID = strings.TrimSpace(threadRootID)
+	messageID = strings.TrimSpace(messageID)
+	if participantID == "" || messageID == "" {
+		return channel.QueueItem{}, fmt.Errorf("participant id and message id are required")
+	}
+	return queue.Reserve(ctx, channel.BindingID(participantID), roomID, threadRootID, messageID)
+}
+
+func (s *Source) CommitQueueWithdraw(ctx context.Context, participantID, messageID, outcome string) error {
+	queue, ok := s.workers.(workerQueue)
+	if !ok {
+		return fmt.Errorf("%w: built-in IM queue controls are not configured", channel.ErrQueueUnavailable)
+	}
+	return queue.CommitWithdraw(ctx, channel.BindingID(strings.TrimSpace(participantID)), strings.TrimSpace(messageID), outcome)
+}
+
+func (s *Source) CancelQueueWithdraw(ctx context.Context, participantID, messageID string) error {
+	queue, ok := s.workers.(workerQueue)
+	if !ok {
+		return fmt.Errorf("%w: built-in IM queue controls are not configured", channel.ErrQueueUnavailable)
+	}
+	return queue.CancelWithdraw(ctx, channel.BindingID(strings.TrimSpace(participantID)), strings.TrimSpace(messageID))
+}
+
+func (s *Source) PromoteQueueItem(ctx context.Context, participantID, messageID string) error {
+	queue, ok := s.workers.(workerQueue)
+	if !ok {
+		return fmt.Errorf("%w: built-in IM queue controls are not configured", channel.ErrQueueUnavailable)
+	}
+	return queue.Promote(ctx, channel.BindingID(strings.TrimSpace(participantID)), strings.TrimSpace(messageID))
+}
+
+// ClearRoomQueue drops the backlog of one room after its messages are cleared.
+func (s *Source) ClearRoomQueue(ctx context.Context, roomID string) error {
+	queue, ok := s.workers.(workerRoomQueue)
+	if !ok {
+		return fmt.Errorf("%w: built-in IM queue controls are not configured", channel.ErrQueueUnavailable)
+	}
+	return queue.ClearRoomQueue(ctx, strings.TrimSpace(roomID))
+}
+
 func (s *Source) forward(ctx context.Context, bindingID channel.BindingID, participantID string, events <-chan im.ParticipantEvent) {
 	defer s.wg.Done()
 	for {
@@ -343,6 +473,17 @@ func (s *Source) submitWithRetry(ctx context.Context, bindingID channel.BindingI
 		value, ok := s.currentBinding(ctx, bindingID)
 		if ok {
 			if err := s.workers.Submit(value, botEvent(value, event)); err == nil {
+				return true
+			} else if errors.Is(err, channel.ErrQueueItemStale) {
+				// The pending row was deleted while this event was buffered.
+				// Retrying can only replay a ghost turn, so let the caller Ack it.
+				slog.Info("dropped stale built-in IM event",
+					"binding_id", bindingID,
+					"message_id", event.MessageID,
+					"phase", "binding_ingress",
+					"participant_id", value.ParticipantID,
+					"room_id", event.RoomID,
+				)
 				return true
 			} else {
 				slog.Warn("submit built-in IM event failed; retrying",
@@ -436,6 +577,8 @@ func usesHostRuntime(selected agentengine.Agent) bool {
 
 func botEvent(value channel.Binding, event im.ParticipantEvent) channel.Event {
 	return channel.Event{
+		OnStarted:         event.OnStarted,
+		OnDropped:         event.OnDropped,
 		NotificationOnly:  event.NotificationOnly,
 		Sender:            &channel.ActorRef{ID: event.Sender.ID, DisplayName: event.Sender.DisplayName, Role: event.Sender.Role, IsBot: event.Sender.Role == "worker" || event.Sender.Role == "manager" || event.Sender.Role == "agent"},
 		ResourceSelection: event.ResourceSelection.Clone(),

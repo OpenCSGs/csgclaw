@@ -191,6 +191,7 @@ func Run(opts Options) error {
 	if err := handler.RecoverVideoGenerations(runCtx); err != nil {
 		return fmt.Errorf("recover video generations: %w", err)
 	}
+	handler.RestorePendingParticipantMessages()
 	router := handler.Routes()
 	router.Handle("/*", uiFallbackHandler())
 
