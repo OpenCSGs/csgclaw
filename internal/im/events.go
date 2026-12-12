@@ -8,6 +8,7 @@ import (
 
 const (
 	EventTypeMessageCreated           = "message.created"
+	EventTypeMessageDeleted           = "message.deleted"
 	EventTypeThreadCreated            = "thread.created"
 	EventTypeThreadUpdated            = "thread.updated"
 	EventTypeRoomCreated              = "room.created"
@@ -55,6 +56,10 @@ type Event struct {
 	Thread           *ThreadView             `json:"thread,omitempty"`
 	Sender           *User                   `json:"sender,omitempty"`
 	Upgrade          *apitypes.UpgradeStatus `json:"upgrade,omitempty"`
+	// SkipParticipantRouting is set when an outbox message becomes visible at
+	// turn start. The worker already consumed the source event, so publishing
+	// must reach transcript subscribers without enqueueing the turn twice.
+	SkipParticipantRouting bool `json:"-"`
 }
 
 type Bus struct {

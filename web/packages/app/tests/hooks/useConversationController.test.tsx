@@ -1076,6 +1076,69 @@ describe("useConversationController", () => {
     expect(result.current.conversationViewProps.activeThreadView).toBeNull();
   });
 
+  it("closes the open thread only when its root message is deleted", async () => {
+    const root: IMMessage = {
+      id: "msg-root",
+      content: "Start here",
+      created_at: "2026-07-14T09:29:00Z",
+      sender_id: "u-admin",
+    };
+    const other: IMMessage = {
+      id: "msg-other",
+      content: "Another root",
+      created_at: "2026-07-14T09:29:01Z",
+      sender_id: "u-admin",
+    };
+    apiMocks.fetchTranscriptPage.mockResolvedValue({ messages: [root, other], has_more: false, etag: "" });
+    apiMocks.fetchThreadRequest.mockResolvedValue({ room_id: "room-1", root, replies: [], summary: null });
+    const { result } = renderConversationController({ data: dataWithMessages([root, other]) });
+
+    await act(async () => {
+      await result.current.conversationViewProps.onOpenThread(root);
+    });
+    expect(result.current.activeThreadRootID).toBe("msg-root");
+
+    act(() => {
+      result.current.handleRealtimeEvent({ type: "message.deleted", room_id: "room-1", message: { id: "msg-other" } });
+    });
+    expect(result.current.activeThreadRootID).toBe("msg-root");
+
+    act(() => {
+      result.current.handleRealtimeEvent({ type: "message.deleted", room_id: "room-1", message: { id: "msg-root" } });
+    });
+    expect(result.current.activeThreadRootID).toBe("");
+    expect(result.current.conversationViewProps.activeThreadView).toBeNull();
+  });
+
+  it("refetches the open thread after a reply is deleted", async () => {
+    const root: IMMessage = {
+      id: "msg-root",
+      content: "Start here",
+      created_at: "2026-07-14T09:29:00Z",
+      sender_id: "u-admin",
+    };
+    const reply: IMMessage = {
+      id: "msg-reply",
+      content: "Reply",
+      created_at: "2026-07-14T09:29:01Z",
+      sender_id: "u-admin",
+      relates_to: { rel_type: "m.thread", event_id: "msg-root" },
+    };
+    apiMocks.fetchTranscriptPage.mockResolvedValue({ messages: [root], has_more: false, etag: "" });
+    apiMocks.fetchThreadRequest.mockResolvedValue({ room_id: "room-1", root, replies: [], summary: null });
+    const { result } = renderConversationController({ data: dataWithMessages([root]) });
+
+    await act(async () => {
+      await result.current.conversationViewProps.onOpenThread(root);
+    });
+    act(() => {
+      result.current.handleRealtimeEvent({ type: "message.deleted", room_id: "room-1", message: { id: reply.id } });
+    });
+    await act(async () => {});
+    expect(apiMocks.fetchThreadRequest).toHaveBeenCalledWith("room-1", "msg-root");
+    expect(result.current.conversationViewProps.activeThreadView?.replies).toEqual([]);
+  });
+
   it("propagates room deletion failures to the confirmation dialog", async () => {
     apiMocks.deleteRoomRequest.mockRejectedValue({
       status: 409,

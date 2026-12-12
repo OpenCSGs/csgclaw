@@ -40,11 +40,13 @@ import (
 	"csgclaw/internal/app/channelwiring"
 	"csgclaw/internal/app/runtimewiring"
 	"csgclaw/internal/auth"
+	"csgclaw/internal/channel"
 	csgclawchannel "csgclaw/internal/channel/csgclaw"
 	"csgclaw/internal/channel/csgclaw/binding"
 	"csgclaw/internal/channel/csgclaw/delivery"
 	"csgclaw/internal/channel/csgclaw/execution"
 	"csgclaw/internal/channel/csgclaw/files"
+	"csgclaw/internal/channel/csgclaw/ingress"
 	csgclawinteraction "csgclaw/internal/channel/csgclaw/interaction"
 	channelrender "csgclaw/internal/channel/csgclaw/render"
 	csgclawsource "csgclaw/internal/channel/csgclaw/source"
@@ -1496,15 +1498,68 @@ type channelBindingReconciler interface {
 // channel manager. Both built-in IM and Feishu bindings are deliberately
 // independent from Agent runtime lifecycle.
 type channelBindingCoordinator struct {
-	csgclaw channelBindingReconciler
-	feishu  channelBindingReconciler
+	csgclaw      channelBindingReconciler
+	csgclawQueue api.ChannelQueue
+	feishu       channelBindingReconciler
 }
+
+// Keep the queue surface checked at build time; a missing method silently
+// disables every queue endpoint through newChannelBindingCoordinator.
+var _ api.ChannelQueue = (*csgclawsource.Source)(nil)
+var _ api.ChannelQueue = (*channelBindingCoordinator)(nil)
+var _ api.ChannelBindingReconciler = (*channelBindingCoordinator)(nil)
 
 func newChannelBindingCoordinator(csgclaw, feishu channelBindingReconciler) api.ChannelBindingReconciler {
 	if csgclaw == nil && feishu == nil {
 		return nil
 	}
-	return &channelBindingCoordinator{csgclaw: csgclaw, feishu: feishu}
+	coordinator := &channelBindingCoordinator{csgclaw: csgclaw, feishu: feishu}
+	if queue, ok := csgclaw.(api.ChannelQueue); ok {
+		coordinator.csgclawQueue = queue
+	}
+	return coordinator
+}
+
+func (a *channelBindingCoordinator) SnapshotQueue(ctx context.Context, participantID, roomID, threadRootID string) ([]channel.QueueItem, error) {
+	if a == nil || a.csgclawQueue == nil {
+		return nil, fmt.Errorf("%w: built-in IM queue controls are not configured", channel.ErrQueueUnavailable)
+	}
+	return a.csgclawQueue.SnapshotQueue(ctx, participantID, roomID, threadRootID)
+}
+
+func (a *channelBindingCoordinator) ReserveQueueItem(ctx context.Context, participantID, roomID, threadRootID, messageID string) (channel.QueueItem, error) {
+	if a == nil || a.csgclawQueue == nil {
+		return channel.QueueItem{}, fmt.Errorf("%w: built-in IM queue controls are not configured", channel.ErrQueueUnavailable)
+	}
+	return a.csgclawQueue.ReserveQueueItem(ctx, participantID, roomID, threadRootID, messageID)
+}
+
+func (a *channelBindingCoordinator) CommitQueueWithdraw(ctx context.Context, participantID, messageID, outcome string) error {
+	if a == nil || a.csgclawQueue == nil {
+		return fmt.Errorf("%w: built-in IM queue controls are not configured", channel.ErrQueueUnavailable)
+	}
+	return a.csgclawQueue.CommitQueueWithdraw(ctx, participantID, messageID, outcome)
+}
+
+func (a *channelBindingCoordinator) CancelQueueWithdraw(ctx context.Context, participantID, messageID string) error {
+	if a == nil || a.csgclawQueue == nil {
+		return fmt.Errorf("%w: built-in IM queue controls are not configured", channel.ErrQueueUnavailable)
+	}
+	return a.csgclawQueue.CancelQueueWithdraw(ctx, participantID, messageID)
+}
+
+func (a *channelBindingCoordinator) PromoteQueueItem(ctx context.Context, participantID, messageID string) error {
+	if a == nil || a.csgclawQueue == nil {
+		return fmt.Errorf("%w: built-in IM queue controls are not configured", channel.ErrQueueUnavailable)
+	}
+	return a.csgclawQueue.PromoteQueueItem(ctx, participantID, messageID)
+}
+
+func (a *channelBindingCoordinator) ClearRoomQueue(ctx context.Context, roomID string) error {
+	if a == nil || a.csgclawQueue == nil {
+		return fmt.Errorf("%w: built-in IM queue controls are not configured", channel.ErrQueueUnavailable)
+	}
+	return a.csgclawQueue.ClearRoomQueue(ctx, roomID)
 }
 
 func (a *channelBindingCoordinator) RefreshAgentChannel(ctx context.Context, _ agent.Agent, channel string) error {
@@ -1600,7 +1655,7 @@ func newCSGClawAdapterSource(
 	if err != nil {
 		return nil, err
 	}
-	manager, err := binding.NewManager(adapter)
+	manager, err := binding.NewManager(adapter, ingress.WithMessageExists(imSvc.MessageExists))
 	if err != nil {
 		return nil, err
 	}

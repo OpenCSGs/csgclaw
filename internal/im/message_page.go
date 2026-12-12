@@ -43,6 +43,9 @@ func (s *Service) ListMessagePage(roomID string, opts MessagePageOptions) (Messa
 	page := MessagePage{Messages: make([]Message, 0, opts.Limit)}
 	publicOnly := opts.PublicAutonomousOnly && room.UsesUnreadNotifications()
 	inScope := func(message Message) bool {
+		if message.Pending {
+			return false
+		}
 		if publicOnly && IsAgentActivityMessage(message) {
 			return false
 		}

@@ -9,6 +9,15 @@ import (
 	"time"
 )
 
+func TestFinishIsIdempotent(t *testing.T) {
+	r := New(t.TempDir()).Begin("room", "message", "", "agent", "turn")
+	r.Finish("withdrawn")
+	r.Finish("succeeded")
+	if status := r.Snapshot().Status; status != "withdrawn" {
+		t.Fatalf("status = %q, want withdrawn", status)
+	}
+}
+
 func TestBoundariesPersistAndIsolate(t *testing.T) {
 	dir := t.TempDir()
 	s := New(dir)

@@ -1,0 +1,184 @@
+.panel {
+  background: var(--panel-soft);
+  border: 0;
+  border-radius: 10px;
+  margin: 0 16px 8px;
+  padding: 10px 12px;
+}
+
+.header {
+  align-items: center;
+  display: flex;
+  justify-content: space-between;
+  padding: 0 2px 8px;
+}
+
+.heading {
+  align-items: baseline;
+  display: flex;
+  gap: 10px;
+  min-width: 0;
+}
+
+.title {
+  color: var(--text);
+  flex-shrink: 0;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.count {
+  color: var(--muted);
+  font-weight: 500;
+  margin-left: 2px;
+}
+
+.hint {
+  color: var(--muted);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.item {
+  align-items: center;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  display: flex;
+  gap: 10px;
+  justify-content: space-between;
+  padding: 8px 10px;
+}
+
+.index {
+  color: var(--muted);
+  flex-shrink: 0;
+  font-size: 12px;
+  min-width: 12px;
+  text-align: right;
+}
+
+.itemBody {
+  flex: 1;
+  min-width: 0;
+}
+
+.actions {
+  align-items: center;
+  display: flex;
+  flex-shrink: 0;
+  gap: 2px;
+}
+
+.text {
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.4;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.meta {
+  color: var(--muted);
+  display: block;
+  font-size: 11px;
+  margin-top: 2px;
+}
+
+.withdraw,
+.send,
+.delete {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  color: var(--muted);
+  cursor: pointer;
+  display: inline-flex;
+  flex-shrink: 0;
+  font-size: 12px;
+  gap: 4px;
+  padding: 4px 8px;
+}
+
+.withdraw:hover:not(:disabled),
+.send:hover:not(:disabled) {
+  background: var(--primary-soft);
+  color: var(--text);
+}
+
+.delete:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  color: var(--danger);
+}
+
+.withdraw:disabled,
+.send:disabled,
+.delete:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.error {
+  color: var(--danger);
+  font-size: 12px;
+  margin: 0 2px 6px;
+}
+
+.confirm {
+  background: color-mix(in srgb, var(--danger) 6%, var(--panel));
+  border: 1px solid color-mix(in srgb, var(--danger) 24%, var(--line));
+  border-radius: 8px;
+  margin-bottom: 6px;
+  padding: 8px 10px;
+}
+
+.confirmText {
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.45;
+  margin: 0 0 6px;
+}
+
+.confirmActions {
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+}
+
+.confirmCancel,
+.confirmPrimary {
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 12px;
+  padding: 4px 9px;
+}
+
+.confirmCancel {
+  background: transparent;
+  color: var(--muted);
+}
+
+.confirmCancel:hover {
+  background: var(--panel-soft);
+  color: var(--text);
+}
+
+.confirmPrimary {
+  background: var(--danger);
+  color: var(--on-danger, #fff);
+}

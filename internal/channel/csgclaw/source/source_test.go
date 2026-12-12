@@ -53,6 +53,7 @@ type fakeWorkers struct {
 	stops     chan channel.BindingID
 	submitErr error
 	submit    func(channel.Binding, channel.Event) error
+	snapshot  []channel.QueueItem
 }
 
 type submittedEvent struct {
@@ -87,6 +88,50 @@ func (f *fakeWorkers) Submit(value channel.Binding, event channel.Event) error {
 }
 
 func (*fakeWorkers) Close() {}
+
+func (f *fakeWorkers) Snapshot(context.Context, channel.BindingID, string, string) ([]channel.QueueItem, error) {
+	return append([]channel.QueueItem(nil), f.snapshot...), nil
+}
+
+func (*fakeWorkers) Reserve(context.Context, channel.BindingID, string, string, string) (channel.QueueItem, error) {
+	return channel.QueueItem{}, nil
+}
+
+func (*fakeWorkers) CommitWithdraw(context.Context, channel.BindingID, string, string) error {
+	return nil
+}
+
+func (*fakeWorkers) CancelWithdraw(context.Context, channel.BindingID, string) error {
+	return nil
+}
+
+func (*fakeWorkers) Promote(context.Context, channel.BindingID, string) error {
+	return nil
+}
+
+func TestSnapshotQueueIncludesBridgeBacklogAsReadOnly(t *testing.T) {
+	bridge := im.NewParticipantBridge("")
+	room := im.Room{ID: "room-queue", IsDirect: true, Members: []string{"user-admin", "user-manager"}}
+	sender := im.User{ID: "user-admin", Name: "admin"}
+	message := im.Message{ID: "msg-bridge", SenderID: "user-admin", Content: "buffered", Kind: im.MessageKindMessage}
+	if bridge.EnqueueMessageEventWithStart(room, sender, message, "pt-manager", func() error { return nil }) {
+		t.Fatal("event unexpectedly reached a subscriber")
+	}
+	source := &Source{
+		bridge:  bridge,
+		workers: &fakeWorkers{snapshot: []channel.QueueItem{{ID: "msg-worker", RoomID: room.ID, State: "queued", Text: "worker"}}},
+	}
+	items, err := source.SnapshotQueue(context.Background(), "pt-manager", room.ID, "")
+	if err != nil {
+		t.Fatalf("SnapshotQueue() error = %v", err)
+	}
+	if len(items) != 2 || items[0].ID != "msg-worker" || items[1].ID != "msg-bridge" {
+		t.Fatalf("SnapshotQueue() = %+v", items)
+	}
+	if !items[1].ReadOnly {
+		t.Fatal("bridge backlog item should be read-only")
+	}
+}
 
 type mutableParticipants struct {
 	mu    sync.Mutex

@@ -10,6 +10,8 @@ type MessageAttachment = apitypes.MessageAttachment
 // Event is the transport-neutral message delivered from a Channel source to a
 // Binding-scoped ingress worker.
 type Event struct {
+	OnStarted         func() error                   `json:"-"`
+	OnDropped         func()                         `json:"-"`
 	ContinuationOf    string                         `json:"-"`
 	VideoRetry        *contract.VideoGenerationRetry `json:"-"`
 	NotificationOnly  bool                           `json:"notification_only,omitempty"`

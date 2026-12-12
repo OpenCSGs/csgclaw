@@ -2,6 +2,7 @@ package binding
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -20,16 +21,17 @@ const workerCloseTimeout = 5 * time.Second
 // not call Ensure or Stop; only Binding create/update/delete should.
 type Manager struct {
 	adapter *execution.Adapter
+	options []ingress.WorkerOption
 
 	mu      sync.Mutex
 	workers map[channel.BindingID]*ingress.Worker
 }
 
-func NewManager(adapter *execution.Adapter) (*Manager, error) {
+func NewManager(adapter *execution.Adapter, options ...ingress.WorkerOption) (*Manager, error) {
 	if adapter == nil {
 		return nil, fmt.Errorf("built-in IM adapter is required")
 	}
-	return &Manager{adapter: adapter, workers: make(map[channel.BindingID]*ingress.Worker)}, nil
+	return &Manager{adapter: adapter, options: append([]ingress.WorkerOption(nil), options...), workers: make(map[channel.BindingID]*ingress.Worker)}, nil
 }
 
 func (m *Manager) Ensure(value channel.Binding) error {
@@ -59,7 +61,7 @@ func (m *Manager) Ensure(value channel.Binding) error {
 			return fmt.Errorf("replace built-in IM binding %q: %w", bindingID, err)
 		}
 	}
-	worker, err := ingress.NewWorker(m.adapter, normalized)
+	worker, err := ingress.NewWorker(m.adapter, normalized, m.options...)
 	if err != nil {
 		return err
 	}
@@ -101,6 +103,32 @@ func (m *Manager) Close() {
 	}
 }
 
+// ClearRoomQueue drops waiting source events for a room across every binding.
+// It is best-effort: one failing binding must not prevent the others from
+// discarding a transcript that is already gone.
+func (m *Manager) ClearRoomQueue(ctx context.Context, roomID string) error {
+	if m == nil {
+		return fmt.Errorf("%w: built-in IM worker manager is not configured", channel.ErrQueueUnavailable)
+	}
+	roomID = strings.TrimSpace(roomID)
+	if roomID == "" {
+		return fmt.Errorf("room id is required")
+	}
+	m.mu.Lock()
+	workers := make([]*ingress.Worker, 0, len(m.workers))
+	for _, worker := range m.workers {
+		workers = append(workers, worker)
+	}
+	m.mu.Unlock()
+	var errs []error
+	for _, worker := range workers {
+		if err := worker.ClearRoomQueue(ctx, roomID); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
 // Submit enqueues an already-routed source event onto the binding worker.
 func (m *Manager) Submit(value channel.Binding, event channel.Event) error {
 	if m == nil {
@@ -114,6 +142,79 @@ func (m *Manager) Submit(value channel.Binding, event channel.Event) error {
 		return fmt.Errorf("binding worker %q is not running", bindingID)
 	}
 	return worker.Submit(event)
+}
+
+// Snapshot returns the binding's waiting source events in acceptance order.
+func (m *Manager) Snapshot(ctx context.Context, bindingID channel.BindingID, roomID, threadRootID string) ([]channel.QueueItem, error) {
+	if m == nil {
+		return nil, fmt.Errorf("%w: built-in IM worker manager is not configured", channel.ErrQueueUnavailable)
+	}
+	bindingID = channel.BindingID(strings.TrimSpace(string(bindingID)))
+	m.mu.Lock()
+	worker := m.workers[bindingID]
+	m.mu.Unlock()
+	if worker == nil {
+		return nil, fmt.Errorf("%w: binding worker %q is not running", channel.ErrQueueUnavailable, bindingID)
+	}
+	return worker.Snapshot(ctx, roomID, threadRootID), nil
+}
+
+// Reserve holds one waiting source event while the caller deletes its room
+// message. A reservation must be committed or cancelled.
+func (m *Manager) Reserve(ctx context.Context, bindingID channel.BindingID, roomID, threadRootID, messageID string) (channel.QueueItem, error) {
+	if m == nil {
+		return channel.QueueItem{}, fmt.Errorf("%w: built-in IM worker manager is not configured", channel.ErrQueueUnavailable)
+	}
+	bindingID = channel.BindingID(strings.TrimSpace(string(bindingID)))
+	m.mu.Lock()
+	worker := m.workers[bindingID]
+	m.mu.Unlock()
+	if worker == nil {
+		return channel.QueueItem{}, fmt.Errorf("%w: binding worker %q is not running", channel.ErrQueueUnavailable, bindingID)
+	}
+	return worker.Reserve(ctx, messageID, roomID, threadRootID)
+}
+
+func (m *Manager) CommitWithdraw(ctx context.Context, bindingID channel.BindingID, messageID, outcome string) error {
+	if m == nil {
+		return fmt.Errorf("%w: built-in IM worker manager is not configured", channel.ErrQueueUnavailable)
+	}
+	bindingID = channel.BindingID(strings.TrimSpace(string(bindingID)))
+	m.mu.Lock()
+	worker := m.workers[bindingID]
+	m.mu.Unlock()
+	if worker == nil {
+		return fmt.Errorf("%w: binding worker %q is not running", channel.ErrQueueUnavailable, bindingID)
+	}
+	return worker.CommitWithdraw(ctx, messageID, outcome)
+}
+
+func (m *Manager) CancelWithdraw(ctx context.Context, bindingID channel.BindingID, messageID string) error {
+	if m == nil {
+		return fmt.Errorf("%w: built-in IM worker manager is not configured", channel.ErrQueueUnavailable)
+	}
+	bindingID = channel.BindingID(strings.TrimSpace(string(bindingID)))
+	m.mu.Lock()
+	worker := m.workers[bindingID]
+	m.mu.Unlock()
+	if worker == nil {
+		return fmt.Errorf("%w: binding worker %q is not running", channel.ErrQueueUnavailable, bindingID)
+	}
+	return worker.CancelWithdraw(ctx, messageID)
+}
+
+func (m *Manager) Promote(ctx context.Context, bindingID channel.BindingID, messageID string) error {
+	if m == nil {
+		return fmt.Errorf("%w: built-in IM worker manager is not configured", channel.ErrQueueUnavailable)
+	}
+	bindingID = channel.BindingID(strings.TrimSpace(string(bindingID)))
+	m.mu.Lock()
+	worker := m.workers[bindingID]
+	m.mu.Unlock()
+	if worker == nil {
+		return fmt.Errorf("%w: binding worker %q is not running", channel.ErrQueueUnavailable, bindingID)
+	}
+	return worker.Promote(ctx, messageID)
 }
 
 // IsCurrent checks detached continuation freshness without changing the

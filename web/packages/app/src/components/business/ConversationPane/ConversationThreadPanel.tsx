@@ -123,6 +123,7 @@ export type ConversationThreadPanelProps = ComposerResourceProps & {
   onCitationSelect?: CitationSelectHandler;
   onRemoveAttachment?: (id: string) => void;
   onSend: () => VoidOrPromise;
+  pendingQueue?: React.ReactNode;
   onSetThreadSlashIndex?: (index: number) => void;
   showToolCalls: boolean;
   t: TranslateFn;
@@ -179,6 +180,7 @@ export function ConversationThreadPanel({
   onRemoveAttachment = () => {},
   mentionableUsers = [],
   onSend,
+  pendingQueue,
 }: ConversationThreadPanelProps) {
   const threadBodyRef = useRef<HTMLDivElement | null>(null);
   const threadEditorRef = useRef<HTMLDivElement | null>(null);
@@ -486,6 +488,7 @@ export function ConversationThreadPanel({
             onSelect={insertThreadMention}
           />
         ) : null}
+        {pendingQueue}
         {status}
         <div className={conversationThreadsStyles["thread-composer-box"]}>
           <AttachmentDraftStrip

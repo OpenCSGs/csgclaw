@@ -7,6 +7,7 @@ import { usesCollaborationTranscript } from "@/models/collaborationTranscript";
 import { localIdentitiesMatch } from "@/models/conversations";
 import { OutputTokenRate } from "@/components/business/ConversationPane/OutputTokenRate";
 import { PendingTurnReplies } from "./PendingTurnReplies";
+import { PendingMessageQueue } from "./PendingMessageQueue/PendingMessageQueue";
 import { TaskConversationControls } from "../TaskConversationControls/TaskConversationControls";
 import { WorkingTurnControls } from "@/components/business/ConversationPane/WorkingTurnControls";
 import { workingParticipantForProgress, workingParticipantForTurnMessage } from "@/models/turnWorkingParticipant";
@@ -246,6 +247,9 @@ function ConversationPaneContent({
   onClearDraft,
   composerError,
   managerDirect,
+  queueParticipantIDs = [],
+  onRestoreQueuedMessage,
+  onBeforeRestoreQueuedMessage,
   onRetrySaveDraft,
   onDismissDraftSaveError,
   messageActionBusy,
@@ -552,6 +556,17 @@ function ConversationPaneContent({
         onPreviewAttachment={handlePreviewAttachment}
         onCitationSelect={handleOpenCitation}
         onSend={onSendThreadReply}
+        pendingQueue={queueParticipantIDs.map((participantID) => (
+          <PendingMessageQueue
+            key={`thread-${participantID}`}
+            participantID={participantID}
+            roomID={conversation.id}
+            threadRootID={activeThreadRootID}
+            t={t}
+            onRestore={onRestoreQueuedMessage}
+            onBeforeRestore={onBeforeRestoreQueuedMessage}
+          />
+        ))}
       />
     ) : null;
   const collaborationStatus = collaboration ? (
@@ -671,6 +686,18 @@ function ConversationPaneContent({
         // rather than showing a button whose result can never leave the page.
         onQuoteSelection={composerDisabled ? undefined : onAddQuote}
       />
+
+      {queueParticipantIDs.map((participantID) => (
+        <PendingMessageQueue
+          key={participantID}
+          participantID={participantID}
+          roomID={conversation.id}
+          threadRootID=""
+          t={t}
+          onRestore={onRestoreQueuedMessage}
+          onBeforeRestore={onBeforeRestoreQueuedMessage}
+        />
+      ))}
 
       <Conversation.Composer
         statusSlot={collaborationStatus}

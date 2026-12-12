@@ -27,6 +27,7 @@ import type {
 import type { SlashPickerCandidate } from "@/models/slashCommands";
 import type { ThemeMode } from "@/shared/theme/theme";
 import type { MessageAction, MessageActionFeedback, MessageLike } from "@/components/business/MessageContent/types";
+import type { ParticipantQueueItem } from "@/api/participantQueue";
 
 export type BooleanStateSetter = Dispatch<SetStateAction<boolean>>;
 export type MentionPickerUser = ComposerMentionUser &
@@ -92,6 +93,9 @@ export type ConversationPaneProps = {
   channelToolsRef: RefObject<HTMLDivElement | null>;
   composerError: string;
   managerDirect?: boolean;
+  queueParticipantIDs?: string[];
+  onRestoreQueuedMessage?: (item: ParticipantQueueItem) => void;
+  onBeforeRestoreQueuedMessage?: (item: ParticipantQueueItem) => boolean;
   conversation: IMConversation;
   conversationMembers: IMUser[];
   currentUserID?: string;
