@@ -34,7 +34,7 @@ func workspaceAgentRequest(r *http.Request) bool {
 	return appRequestAgentID(r) != "" || r.Header.Get("X-CSGClaw-Caller-Agent") != "" || strings.HasPrefix(r.Header.Get("Authorization"), "Bearer agent.")
 }
 
-// Drive selection accepts a management credential or a same-origin loopback client.
+// Local management accepts a server credential or a same-origin loopback client.
 func (h *Handler) localManagementRequestAllowed(r *http.Request) bool {
 	if workspaceAgentRequest(r) {
 		return false

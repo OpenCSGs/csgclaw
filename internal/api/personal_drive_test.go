@@ -23,7 +23,7 @@ func TestPersonalDriveResolvesFromSignedInAccount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := new(Handler)
+	h := &Handler{serverNoAuth: true}
 	fetch := func(handler http.HandlerFunc, body string, out any) {
 		t.Helper()
 		r := httptest.NewRequest(http.MethodPost, "http://localhost/", strings.NewReader(body))
@@ -53,7 +53,7 @@ func TestPersonalDriveResolvesFromSignedInAccount(t *testing.T) {
 		}
 		var personal driveworkspace.PersonalDrive
 		fetch(h.handlePersonalDrive, "{}", &personal)
-		if !strings.HasPrefix(personal.ID, "personal-") || personal.ID == previous || personal.User != user || filepath.Dir(filepath.Dir(personal.Point)) != home || filepath.Base(filepath.Dir(personal.Point)) != "CSGDrive" {
+		if !strings.HasPrefix(personal.ID, "personal-") || personal.ID == previous || personal.User != user || personal.Point != filepath.Join(home, "CSGDrive", "opencsg-stg", user) {
 			t.Fatalf("invalid personal drive for %s", user)
 		}
 		after, err := os.ReadFile(statePath)
@@ -72,7 +72,7 @@ func TestDriveOperationsRejectUnconfiguredEnvironments(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := new(Handler)
+	h := &Handler{serverNoAuth: true}
 	for _, site := range []string{auth.DefaultCSGHubBaseURL, "https://qa.opencsg.com", "https://custom.example.org"} {
 		t.Run(site, func(t *testing.T) {
 			if err := store.Save(auth.Record{Tokens: auth.Tokens{AccessToken: "test-session"}, Account: auth.Account{UserID: "alice", UserUUID: "uuid-alice", BaseURL: site}}); err != nil {

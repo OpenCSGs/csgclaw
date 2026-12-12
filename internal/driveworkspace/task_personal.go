@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 var (
@@ -35,8 +36,14 @@ func (s Session) PersonalDrive() (PersonalDrive, error) {
 	if err != nil {
 		return PersonalDrive{}, err
 	}
-	key := s.accountKey()
-	return PersonalDrive{ID: personalIDPrefix + key, User: s.account.UserID, Point: filepath.Join(parent, key[:24])}, nil
+	user := s.account.UserID
+	if !ValidFilePath(user) || strings.ContainsAny(user, `/:*?"<>|`) || !filepath.IsLocal(user) || strings.HasSuffix(user, ".") || strings.HasSuffix(user, " ") {
+		return PersonalDrive{}, ErrFilePath
+	}
+	if s.endpoints.HubName == "" {
+		return PersonalDrive{}, ErrServiceUnavailable
+	}
+	return PersonalDrive{ID: s.driveID(), User: user, Point: filepath.Join(parent, s.endpoints.HubName, user)}, nil
 }
 
 const personalIDPrefix = "personal-"

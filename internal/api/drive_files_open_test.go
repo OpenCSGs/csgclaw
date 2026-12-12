@@ -70,7 +70,7 @@ func TestDriveFileOpen(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			called := false
-			h := &Handler{workspace: openDriveWorkspace{root: bounded}, workspaceOpener: func(_ context.Context, path, target string, dir bool) error {
+			h := &Handler{serverNoAuth: true, workspace: openDriveWorkspace{root: bounded}, workspaceOpener: func(_ context.Context, path, target string, dir bool) error {
 				called = true
 				if path != filepath.Join(root, tc.path) || target != "system" || dir != tc.dir {
 					t.Errorf("unexpected open %q %q %t", path, target, dir)

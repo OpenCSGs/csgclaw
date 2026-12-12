@@ -59,6 +59,10 @@ func TestTaskDriveChecksTheCurrentAccountBeforeMounting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	const wantID = "personal-8afa62682a6d11eb310825fe406453222bfcf83ab6b031c7db7e75c91569e329"
+	if drive.ID != wantID {
+		t.Fatalf("drive_id changed: %s", drive.ID)
+	}
 	folder := filepath.Join(drive.Point, "project")
 	if err := os.MkdirAll(folder, 0700); err != nil {
 		t.Fatal(err)

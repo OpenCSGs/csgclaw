@@ -62,9 +62,11 @@ vi.mock("@/api/driveFiles", () => ({
 vi.mock("@/api/driveWorkspace", async (load) => ({
   ...(await load<typeof import("@/api/driveWorkspace")>()),
   getMissingDriveDirectories: vi.fn().mockResolvedValue([]),
-  getPersonalDrive: vi
-    .fn()
-    .mockResolvedValue({ drive_id: "personal-alice", user_id: "alice", mount_point: "/Users/alice/CSGDrive/account" }),
+  getPersonalDrive: vi.fn().mockResolvedValue({
+    drive_id: "personal-alice",
+    user_id: "alice",
+    mount_point: "/Users/alice/CSGDrive/opencsg-stg/alice",
+  }),
 }));
 vi.mock("@/api/relay", () => ({ fetchRelayCatalog: vi.fn().mockResolvedValue([]) }));
 vi.mock("@/api/im", () => ({ sendMessageRequest: vi.fn() }));
@@ -555,7 +557,7 @@ describe("StartTaskPage task preparation", () => {
       historyState: {
         configuration: {
           drive_id: "personal-alice",
-          workspace_dir: "/Users/alice/CSGDrive/account",
+          workspace_dir: "/Users/alice/CSGDrive/opencsg-stg/alice",
           scion_repository: direct ? "https://scion.opencsg.com/acme/previous" : undefined,
         },
       },
@@ -1839,7 +1841,10 @@ it("checks full paths on each menu opening and forgets only missing folders in t
   setup("/new?agent=u-worker", "test-model", {
     authenticated: true,
     historyState: {
-      configuration: { drive_id: "personal-alice", workspace_dir: "/Users/alice/CSGDrive/account/one/Archive" },
+      configuration: {
+        drive_id: "personal-alice",
+        workspace_dir: "/Users/alice/CSGDrive/opencsg-stg/alice/one/Archive",
+      },
     },
   });
   const menu = screen.getByRole("combobox", { name: "iaWorkdirTitle" });
@@ -1959,7 +1964,7 @@ it("creates a project, then selects its new subfolder for the conversation", asy
       expect.objectContaining({
         configuration: expect.objectContaining({
           drive_id: "personal-alice",
-          workspace_dir: "/Users/alice/CSGDrive/account/Research/Notes",
+          workspace_dir: "/Users/alice/CSGDrive/opencsg-stg/alice/Research/Notes",
         }),
       }),
     ),
@@ -2007,7 +2012,7 @@ it.each(["/new?agent=u-worker", "/new?team=team-1"])(
       expect(create).toHaveBeenCalledWith(
         expect.objectContaining({
           configuration: expect.objectContaining({
-            workspace_dir: "/Users/alice/CSGDrive/account/Reports/Archive",
+            workspace_dir: "/Users/alice/CSGDrive/opencsg-stg/alice/Reports/Archive",
             drive_id: "personal-alice",
           }),
         }),
@@ -2029,7 +2034,7 @@ it("starts a task at the current mount when a saved workspace is outside it", as
       expect.objectContaining({
         configuration: expect.objectContaining({
           drive_id: "personal-alice",
-          workspace_dir: "/Users/alice/CSGDrive/account",
+          workspace_dir: "/Users/alice/CSGDrive/opencsg-stg/alice",
         }),
       }),
     ),

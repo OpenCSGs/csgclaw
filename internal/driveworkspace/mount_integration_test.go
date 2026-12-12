@@ -74,6 +74,22 @@ func TestWorkspaceMountReadWrite(t *testing.T) {
 	if err != nil || root == nil {
 		t.Fatalf("startup page root: %v, %v", root, err)
 	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(home, "CSGDrive", "opencsg-stg", "alice")
+	if drive.Point != want {
+		t.Fatalf("reported mount point %q, want %q", drive.Point, want)
+	}
+	reported, err := os.Stat(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mounted, err := root.Stat(".")
+	if err != nil || !os.SameFile(reported, mounted) {
+		t.Fatalf("reported path and mounted root differ: %v", err)
+	}
 	files := MountedFiles{Root: root}
 	point := filepath.Join(drive.Point, "project")
 	for range 2 {

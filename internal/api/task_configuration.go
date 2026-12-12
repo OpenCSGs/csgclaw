@@ -68,7 +68,7 @@ func (h *Handler) validateTaskConfiguration(r *http.Request, room apitypes.Room,
 		cfg.ScionRepository = scionOrigin + "/" + cfg.ScionRepository
 	}
 	selectedPath := cfg.WorkspaceDir
-	dir, err := agent.ResolveTaskDrive(cfg, h.localManagementRequestAllowed(r))
+	dir, err := agent.ResolveTaskDrive(cfg, h.userWorkspaceAccessAllowed(r))
 	if err != nil {
 		return nil, err
 	}

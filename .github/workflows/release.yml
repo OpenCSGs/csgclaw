@@ -477,20 +477,30 @@ jobs:
         run: |
           make desktop-package TARGET_OS="${{ matrix.goos }}" TARGET_ARCH="${{ matrix.goarch }}"
 
+      - name: Install NSIS for the Windows website installer
+        if: ${{ matrix.goos == 'windows' }}
+        shell: pwsh
+        run: choco install nsis --version=3.12.0 --yes --no-progress
+
       - name: Package Windows desktop artifacts
         if: ${{ matrix.goos == 'windows' }}
         shell: pwsh
         run: .\scripts\build.ps1 desktop-package
 
-      - name: Verify packaged Windows runtimes
+      - name: Verify the Windows website installer
         if: ${{ matrix.goos == 'windows' }}
         shell: pwsh
+        timeout-minutes: 5
         run: |
-          $bin = "desktop/out/input/windows-amd64/backend/csgclaw/bin"
+          $setup = Get-ChildItem desktop/out/make/squirrel.windows -Recurse -Filter '*-Setup.exe' -File
+          if (@($setup).Count -ne 1) { throw "Expected one Windows desktop installer" }
+          $process = Start-Process $setup.FullName -ArgumentList '--silent' -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Desktop installation failed: $($process.ExitCode)" }
+          $bin = Get-Item "$env:LOCALAPPDATA/csgclaw_desktop/app-*/resources/backend/csgclaw/bin"
           & "$bin/csgclaw.exe" --version
-          if ($LASTEXITCODE -ne 0) { throw "Packaged CSGClaw did not start" }
+          if ($LASTEXITCODE -ne 0) { throw "Installed CSGClaw did not start" }
           & "$bin/codex.exe" --version
-          if ($LASTEXITCODE -ne 0) { throw "Packaged Codex did not start" }
+          if ($LASTEXITCODE -ne 0) { throw "Installed Codex did not start" }
 
       - name: Stage Unix release assets
         if: ${{ matrix.goos != 'windows' }}

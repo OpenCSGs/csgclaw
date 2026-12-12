@@ -123,7 +123,7 @@ Sign in to OpenCSG STG to use your personal cloud drive. Each account has its ow
 
 Open **Cloud drive** in the sidebar to browse the same personal drive. Top-level folders appear in the project list. Within a project you can create folders, upload files or directories, or select files and folders and choose **Delete**. Confirm the selection to permanently delete those items and their contents. On a local Mac or Windows PC, choose **Open locally → Open containing folder** to select the file in Finder or File Explorer.
 
-Packages include rclone. macOS uses the system NFS client, Linux requires FUSE 3, and Windows requires WinFsp. When mounting on Windows, CSGClaw checks for WinFsp. If prompted, confirm and complete the bundled installer. The pending mount continues when setup finishes. If setup requires a restart, restart Windows and open the drive again.
+Packages include rclone. macOS uses the system NFS client, Linux requires FUSE 3, and Windows requires WinFsp. The Windows desktop `Setup.exe` checks for WinFsp during installation. If it is missing, you can install it or skip it. If you skip it, CSGClaw can offer the bundled installer later when a task needs a mounted drive. If setup requires a restart, restart Windows and open the drive again.
 
 ### 4. Start with a specific goal
 
