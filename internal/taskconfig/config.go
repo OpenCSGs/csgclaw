@@ -21,6 +21,7 @@ type Config struct {
 	ReasoningEffort string `json:"reasoning_effort,omitempty"`
 	DriveID         string `json:"drive_id,omitempty"`
 	WorkspaceDir    string `json:"workspace_dir,omitempty"`
+	ScionRepository string `json:"scion_repository,omitempty"`
 	ExecutionMode   string `json:"execution_mode,omitempty"`
 }
 

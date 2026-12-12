@@ -555,24 +555,33 @@ describe("StartTaskPage task preparation", () => {
     const { create, open } = setup(direct ? "/new?agent=u-worker" : "/new?team=team-1", "test-model", {
       authenticated: true,
       historyState: {
-        configuration: { drive_id: "personal-alice", workspace_dir: "/Users/alice/CSGDrive/opencsg-stg/alice" },
+        configuration: {
+          drive_id: "personal-alice",
+          workspace_dir: "/Users/alice/CSGDrive/opencsg-stg/alice",
+          scion_repository: direct ? "https://scion.opencsg.com/acme/previous" : undefined,
+        },
       },
     });
     const user = userEvent.setup();
     const directoryPicker = screen.getByRole("combobox", { name: "iaWorkdirTitle" });
-    await waitFor(() => expect(directoryPicker).toHaveTextContent("driveCloudDrive · alice"));
+    await waitFor(() =>
+      expect(directoryPicker).toHaveTextContent(direct ? "acme/previous" : "driveCloudDrive · alice"),
+    );
     const chooseRepo = async () => {
       await user.click(screen.getByRole("option", { name: "iaWorkdirCsgScionEntry" }));
+      if (direct) await user.click(screen.getByRole("button", { name: "scionWorkspaceRepository" }));
       await user.type(await screen.findByPlaceholderText("scionSearch"), "demo");
       await user.click(await screen.findByRole("option", { name: "acme/demo" }));
     };
     await user.click(directoryPicker);
-    const repositoryOption = screen.getByRole("option", { name: "iaWorkdirCsgScionEntry" });
     const options = screen.getAllByRole("option");
     const cloudOption = screen.getByRole("option", { name: "driveBrowseDirectories" });
-    expect(options[options.indexOf(cloudOption) + 1]).toBe(repositoryOption);
-    expect(repositoryOption).toHaveTextContent(/^iaWorkdirCsgScionEntry$/);
-    expect(repositoryOption.querySelector("img")).toHaveAttribute("src", "icons/csgscion.svg");
+    const scionOption = screen.getByRole("option", { name: "iaWorkdirCsgScionEntry" });
+    const manualOption = screen.getByRole("option", { name: "driveEnterPath" });
+    expect(options.indexOf(scionOption)).toBe(options.indexOf(cloudOption) + 1);
+    expect(options.indexOf(manualOption)).toBe(options.indexOf(scionOption) + 2);
+    expect(scionOption).toHaveTextContent(/^iaWorkdirCsgScionEntry$/);
+    expect(scionOption.querySelector("img")).toHaveAttribute("src", "icons/csgscion.svg");
     await chooseRepo();
     expect(screen.getByRole("combobox", { name: "scionRepo" })).toHaveTextContent("Scion · acme/demo");
     expect(screen.queryByRole("combobox", { name: "collaborationMode" })).not.toBeInTheDocument();
@@ -596,6 +605,7 @@ describe("StartTaskPage task preparation", () => {
       scion_repository: "acme/demo",
     });
     expect(req).not.toHaveProperty("scion_branch");
+    expect(req?.configuration?.scion_repository).toBeUndefined();
     expect(req).not.toHaveProperty("flow");
     expect(req?.configuration?.workspace_dir).toBeFalsy();
     expect(req?.configuration?.drive_id).toBeUndefined();
@@ -642,12 +652,13 @@ describe("StartTaskPage task preparation", () => {
       return { ...resource, authorized, disconnected: !authorized };
     });
     try {
-      const { create } = setup();
+      const { create } = setup("/new?agent=u-worker");
       const user = userEvent.setup();
       const prompt = screen.getByRole("textbox", { name: "taskEntryPrompt" });
       await user.type(prompt, "Keep this draft");
       await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
       await user.click(screen.getByRole("option", { name: "iaWorkdirCsgScionEntry" }));
+      await user.click(screen.getByRole("button", { name: "scionWorkspaceRepository" }));
       const dialog = await screen.findByRole("dialog", { name: "CSGScion" });
       expect(screen.queryByRole("option", { name: "acme/demo" })).not.toBeInTheDocument();
       await user.click(within(dialog).getByRole("button", { name: "scionCLIConnect" }));

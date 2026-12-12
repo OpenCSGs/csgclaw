@@ -30,6 +30,7 @@ import {
 } from "@/shared/storage/taskDirectories";
 import type { TranslateFn } from "@/models/conversations";
 import { TaskCloudDrivePicker, type TaskCloudDriveChoice } from "./TaskCloudDrivePicker";
+import { TaskScionIcon, TaskScionPicker, type TaskScionChoice } from "./TaskScionPicker";
 import styles from "./TaskConfigurationToolbar.module.css";
 
 const localOptionValue = (path: string) => (path ? JSON.stringify([path]) : "");
@@ -66,6 +67,7 @@ export function TaskDirectoryPicker({
   defaultLabel,
   defaultHint,
   cloudDrive,
+  scion,
   locked,
   disabled,
   onChoose,
@@ -78,6 +80,7 @@ export function TaskDirectoryPicker({
   defaultLabel?: string;
   defaultHint?: string;
   cloudDrive?: TaskCloudDriveChoice;
+  scion?: TaskScionChoice;
   locked: boolean;
   disabled: boolean;
   onChoose: (path: string) => Promise<void>;
@@ -98,6 +101,7 @@ export function TaskDirectoryPicker({
   const [open, setOpen] = useState(false);
   const [picking, setPicking] = useState(false);
   const [error, setError] = useState("");
+  const [scionOpen, setScionOpen] = useState(false);
   const [cloudOpen, setCloudOpen] = useState(false);
   const [manualOpen, setManualOpen] = useState(false);
   const [serverOpen, setServerOpen] = useState(false);
@@ -221,14 +225,50 @@ export function TaskDirectoryPicker({
     event.preventDefault();
     trigger.current?.focus();
   }
+  function browseWorkspaceRepositories() {
+    setScionOpen(false);
+    setBrowseRepos(true);
+  }
+  const scionName = scion?.repository?.replace(/^https:\/\/scion\.opencsg\.com\//, "");
+  const scionDialog = scion && scionOpen && (
+    <TaskScionPicker
+      key={scion.agentID}
+      {...scion}
+      disabled={disabled}
+      t={t}
+      onClose={() => setScionOpen(false)}
+      onCloseAutoFocus={restoreTriggerFocus}
+      onBrowseWorkspace={onRepositoryChange ? browseWorkspaceRepositories : undefined}
+    />
+  );
   if (locked) {
     const location = repository ? [repository, value].filter(Boolean).join(" · ") : directoryDescription;
     return (
-      <Tooltip content={`${location} · ${t("iaWorkdirLocked")}`} contentProps={{ side: "top" }}>
-        <span className={styles.lockedDirectory} aria-label={t("iaWorkdirTitle")} tabIndex={0}>
-          {label}
-        </span>
-      </Tooltip>
+      <>
+        <Tooltip content={`${location} · ${t("iaWorkdirLocked")}`} contentProps={{ side: "top" }}>
+          <span className={styles.lockedDirectory} aria-label={t("iaWorkdirTitle")} tabIndex={0}>
+            {label}
+          </span>
+        </Tooltip>
+        {scion && (
+          <Button
+            ref={trigger}
+            size="sm"
+            variant="tertiaryGray"
+            className={styles.directoryTrigger}
+            disabled={disabled}
+            aria-label={t("taskScionRepository")}
+            title={scion.repository}
+            onClick={() => setScionOpen(true)}
+          >
+            <span className={styles.directoryLabel}>
+              <TaskScionIcon />
+              <span>{scionName || t("taskScionRepository")}</span>
+            </span>
+          </Button>
+        )}
+        {scionDialog}
+      </>
     );
   }
   if (onRepositoryChange && (browseRepos || repository))
@@ -253,7 +293,13 @@ export function TaskDirectoryPicker({
   return (
     <>
       <Combobox
-        value={cloudDrive?.id ? cloudOptionValue(cloudDrive.id, value) : localOptionValue(value)}
+        value={
+          scionName
+            ? "scion-current"
+            : cloudDrive?.id
+              ? cloudOptionValue(cloudDrive.id, value)
+              : localOptionValue(value)
+        }
         triggerRef={trigger}
         open={open}
         onOpenChange={(next) => {
@@ -266,10 +312,24 @@ export function TaskDirectoryPicker({
         }}
         disabled={disabled || picking}
         size="sm"
-        selectedLabel={<span className={styles.directoryLabel}>{label}</span>}
+        selectedLabel={
+          <span className={styles.directoryLabel}>
+            {scionName ? (
+              <>
+                <TaskScionIcon />
+                <span>{scionName}</span>
+              </>
+            ) : (
+              label
+            )}
+          </span>
+        }
         triggerClassName={styles.directoryTrigger}
-        triggerProps={{ "aria-label": t("iaWorkdirTitle"), "aria-description": directoryDescription }}
-        triggerTooltip={directoryDescription}
+        triggerProps={{
+          "aria-label": t("iaWorkdirTitle"),
+          "aria-description": scion?.repository || directoryDescription,
+        }}
+        triggerTooltip={scion?.repository || directoryDescription}
         contentClassName={cloudDrive ? `${styles.directoryMenu} ${styles.cloudDirectoryMenu}` : styles.directoryMenu}
         contentProps={{
           side: "top",
@@ -304,6 +364,21 @@ export function TaskDirectoryPicker({
               </span>
             ),
           },
+          ...(scionName
+            ? [
+                {
+                  value: "scion-current",
+                  group: t("driveRecentDirectories"),
+                  textValue: scionName,
+                  label: (
+                    <span className={styles.directoryRow} title={scion?.repository}>
+                      <TaskScionIcon />
+                      <span>{scionName}</span>
+                    </span>
+                  ),
+                },
+              ]
+            : []),
           ...cloudHistory.map((choice) => ({
             value: cloudOptionValue(choice.id, choice.directory),
             group: t("driveRecentDirectories"),
@@ -335,50 +410,41 @@ export function TaskDirectoryPicker({
             ),
           })),
           ...[
-            ...(cloudDrive
-              ? [
-                  {
-                    value: "cloud",
-                    textValue: t("driveBrowseDirectories"),
-                    icon: <Cloud size={16} aria-hidden="true" />,
-                  },
-                ]
-              : []),
-            ...(onRepositoryChange
-              ? [
-                  {
-                    value: "scion://",
-                    textValue: t("iaWorkdirCsgScionEntry"),
-                    icon: <img src="icons/csgscion.svg" width={16} height={16} alt="" />,
-                  },
-                ]
+            ...(cloudDrive ? [{ value: "cloud", textValue: t("driveBrowseDirectories"), icon: Cloud }] : []),
+            ...(scion || onRepositoryChange
+              ? [{ value: "scion", textValue: t("iaWorkdirCsgScionEntry"), icon: TaskScionIcon }]
               : []),
             ...(cloudDrive
               ? [
                   {
                     value: "local",
                     textValue: t(useNativePicker ? "driveChooseLocalFolder" : "serverDirectoryChoose"),
-                    icon: <Folder size={16} aria-hidden="true" />,
+                    icon: Folder,
                   },
-                  { value: "manual", textValue: t("driveEnterPath"), icon: <Pencil size={16} aria-hidden="true" /> },
+                  { value: "manual", textValue: t("driveEnterPath"), icon: Pencil },
                 ]
               : []),
-          ].map(({ value, textValue, icon }) => ({
+          ].map(({ value, textValue, icon: Icon }) => ({
             value,
             textValue,
-            alwaysVisible: value !== "scion://",
+            alwaysVisible: value !== "scion",
             label: (
               <span className={styles.directoryRow}>
-                {icon}
+                <Icon size={16} aria-hidden="true" />
                 <span>{textValue}</span>
               </span>
             ),
           })),
         ]}
         onValueChange={(option) => {
-          if (option === "scion://" && onRepositoryChange) {
+          if (option === "scion" || option === "scion-current") {
             setOpen(false);
-            setBrowseRepos(true);
+            if (scion) {
+              openingDialog.current = true;
+              setScionOpen(true);
+            } else {
+              browseWorkspaceRepositories();
+            }
             return;
           }
           if (option === "cloud" || option === "manual") return openDirectoryDialog(option);
@@ -442,6 +508,7 @@ export function TaskDirectoryPicker({
           )
         }
       />
+      {scionDialog}
       {cloudDrive && cloudOpen && (
         <TaskCloudDrivePicker
           {...cloudDrive}

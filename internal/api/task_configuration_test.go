@@ -193,3 +193,44 @@ func TestScionTaskConfigurationUsesRoomWorkspace(t *testing.T) {
 		}
 	}
 }
+
+func TestTaskConfigurationScionRepository(t *testing.T) {
+	h := &Handler{svc: taskRecordsFixture{}, agentModels: taskModelsFixture{}}
+	r := httptest.NewRequest(http.MethodPatch, "/api/v1/im/rooms/task", nil)
+	directory := t.TempDir()
+	room := apitypes.Room{
+		IsDirect: true, Members: []string{"agent-manager"},
+		Configuration: &taskconfig.Config{WorkspaceDir: directory, ScionRepository: scionOrigin + "/owner/old"},
+	}
+	for _, test := range []struct {
+		name, repository, want string
+		group                  bool
+		roomRepository         string
+	}{
+		{name: "switch", repository: scionOrigin + "/user/owner/new/", want: scionOrigin + "/user/owner/new"},
+		{name: "clear"},
+		{name: "branch path", repository: scionOrigin + "/owner/repo/-/tree/main"},
+		{name: "branch query", repository: scionOrigin + "/owner/repo?branch=main"},
+		{name: "other host", repository: "https://example.com/owner/repo"},
+		{name: "group", repository: scionOrigin + "/owner/repo", group: true},
+		{name: "room workspace", repository: scionOrigin + "/owner/repo", roomRepository: "owner/workspace"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			target := room
+			target.IsDirect = !test.group
+			target.ScionRepository = test.roomRepository
+			cfg, err := h.validateTaskConfiguration(r, target, &taskconfig.Config{
+				WorkspaceDir: directory, ScionRepository: test.repository,
+			})
+			if test.repository != "" && test.want == "" {
+				if err == nil {
+					t.Fatal("invalid repository configuration accepted")
+				}
+				return
+			}
+			if err != nil || cfg.ScionRepository != test.want || cfg.WorkspaceDir != directory {
+				t.Fatalf("configuration = %+v, error = %v", cfg, err)
+			}
+		})
+	}
+}

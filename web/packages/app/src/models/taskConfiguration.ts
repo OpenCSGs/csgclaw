@@ -7,6 +7,7 @@ export type TaskConfiguration = {
   reasoning_effort?: string;
   workspace_dir?: string;
   drive_id?: string;
+  scion_repository?: string;
   execution_mode?: string;
 };
 

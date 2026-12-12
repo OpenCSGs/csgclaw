@@ -58,6 +58,7 @@ func (h *Handler) registerCoreRoutes(router chi.Router) {
 				r.Post("/connectors/gitlab/disconnect", h.handleAgentGitLabConnector)
 				r.Get("/connectors", h.handleAgentConnectors)
 				r.Post("/connectors", h.handleAgentConnectors)
+				r.Get("/connectors/scion/repositories", h.handleAgentScionRepositories)
 				r.Post("/connectors/scion/repository", h.handleScionRepositoryBinding)
 				r.Post("/connectors:probe", h.handleAgentConnectorsProbe)
 				r.Get("/connectors/{installation_id}", h.handleAgentConnectorBinding)
