@@ -120,6 +120,8 @@ GitLab 的 macOS 和 Windows 桌面 job 需要提供并打上 `csgclaw-macos-arm
 原始产物保留一天，应在过期前执行恢复。
 Windows 校验回归检查分别在 Windows PowerShell 和 PowerShell 7 中执行，CI 直接在其 PowerShell 7 宿主中调用打包脚本。
 
+构建 Windows 官网安装程序需要 NSIS 3（`makensis`）。
+
 桌面安装包采用如 `csgclaw-desktop_v0.4.3_darwin_arm64.dmg` 的命名。普通 `desktop-package` 在凭据缺失时仍保持 macOS ad-hoc、Windows 未签名的默认行为；严格本地 macOS target 在 Developer ID 或公证凭据不完整时会直接失败，不会产出半签名包。它复用 CI 已使用的 Forge 打包 target 和产物收集器，但不修改现有 GitHub workflow；只写入 `desktop/out/local/`，绝不上传 OSS。GitHub Release CI 会把桌面更新源配置到相互隔离的 `channels/<channel>/updates/`；桌面端后台检查并下载，只有下载完成后才提示用户安装。
 
 OSS 桌面发布命令的完整说明见 [Electron Desktop OSS 发布](desktop/electron-desktop-oss-release.zh.md)。`desktop-package` 仍是单平台原子构建，OSS 上传只放在聚合命令中，避免并行 runner 使用不完整产物发布。
