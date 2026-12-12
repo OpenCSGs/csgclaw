@@ -21,10 +21,16 @@ var (
 	errDraftDirectoryDenied   = errors.New("draft workspace selection requires local or management access")
 )
 
+var workspaceOriginProtection = http.NewCrossOriginProtection()
+
+func (h *Handler) userWorkspaceAccessAllowed(r *http.Request) bool {
+	return !workspaceAgentRequest(r) && h.validateServerAccessToken(r.Header.Get("Authorization")) && workspaceOriginProtection.Check(r) == nil
+}
+
 // Authenticate before resolving any path. A configured workspace can alias
 // another directory or contain hard links to files stored in a different room.
 func (h *Handler) authorizeWorkspaceAccess(w http.ResponseWriter, r *http.Request) bool {
-	if appRequestAgentID(r) != "" || h.validateServerAccessToken(r.Header.Get("Authorization")) {
+	if appRequestAgentID(r) != "" || h.userWorkspaceAccessAllowed(r) {
 		return true
 	}
 	w.Header().Set("WWW-Authenticate", `Bearer realm="csgclaw"`)
@@ -200,7 +206,7 @@ func (h *Handler) requestWorkspaceRoot(r *http.Request, agentID string) (string,
 	if err != nil {
 		return "", err
 	}
-	canSelect := h.driveSelectionAllowed(r)
+	canSelect := h.userWorkspaceAccessAllowed(r)
 	customDir := dir != ""
 	if customDir {
 		if !canSelect {

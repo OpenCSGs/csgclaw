@@ -958,7 +958,7 @@ DSH Worker 的 `permission_mode` 可选 `workspace-write`、`read-only`、`dange
 
 ## 本地云盘 API
 
-以下接口均使用 `POST /api/v1/local/drive/<route>`。除上传文件外，请求体均为一个 JSON 对象，使用 `Content-Type: application/json`。调用方需要登录支持云盘的环境，并通过本机同源连接或服务管理凭证访问。打开本地文件管理器还需要本机桌面会话。
+以下接口均使用 `POST /api/v1/local/drive/<route>`。除上传文件外，请求体均为一个 JSON 对象，使用 `Content-Type: application/json`。实例登录支持云盘的环境后，能使用该 CSGClaw 工作区的用户都可以读写云盘，并选择挂载目录作为任务的工作目录。打开本地文件管理器还需要本机桌面会话。
 
 调用 `personal` 时传入 `{}`。后续请求均使用它返回的 `drive_id`，调用方应当原样传递这个标识。所有 `path` 使用 `/` 分隔，均相对云盘根目录，包括列表和搜索结果中的路径。空字符串表示根目录。创建、上传、删除和打开条目需要非空路径。容量和大小使用整数字节，时间使用 RFC3339。表中的 `?` 表示可选字段，请求参数列仅列出公共参数 `drive_id` 以外的字段。
 

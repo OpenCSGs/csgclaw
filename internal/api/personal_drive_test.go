@@ -23,7 +23,7 @@ func TestPersonalDriveResolvesFromSignedInAccount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := new(Handler)
+	h := &Handler{serverNoAuth: true}
 	fetch := func(handler http.HandlerFunc, body string, out any) {
 		t.Helper()
 		r := httptest.NewRequest(http.MethodPost, "http://localhost/", strings.NewReader(body))
@@ -72,7 +72,7 @@ func TestDriveOperationsRejectUnconfiguredEnvironments(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := new(Handler)
+	h := &Handler{serverNoAuth: true}
 	for _, site := range []string{auth.DefaultCSGHubBaseURL, "https://qa.opencsg.com", "https://custom.example.org"} {
 		t.Run(site, func(t *testing.T) {
 			if err := store.Save(auth.Record{Tokens: auth.Tokens{AccessToken: "test-session"}, Account: auth.Account{UserID: "alice", UserUUID: "uuid-alice", BaseURL: site}}); err != nil {

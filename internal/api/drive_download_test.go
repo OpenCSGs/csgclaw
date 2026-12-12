@@ -32,7 +32,7 @@ func TestDriveSelectionDownload(t *testing.T) {
 	if err := root.WriteFile("Design/报告/data", []byte{0, 255, 10}, 0600); err != nil {
 		t.Fatal(err)
 	}
-	api := (&Handler{workspace: openDriveWorkspace{root: root, mounted: true}}).Routes()
+	api := (&Handler{serverNoAuth: true, workspace: openDriveWorkspace{root: root, mounted: true}}).Routes()
 	type selection struct {
 		Name  string `json:"name"`
 		IsDir bool   `json:"is_dir"`

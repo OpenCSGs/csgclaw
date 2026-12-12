@@ -994,9 +994,7 @@ Notes:
 
 ## Local Drive API
 
-All routes use `POST /api/v1/local/drive/<route>`. Send one JSON object with `Content-Type: application/json`, except for binary uploads. The caller needs a signed-in account in a supported Drive environment and either a same-origin loopback connection or a server management credential. Opening the local file manager also requires a local desktop session.
-
-A sandbox that shares its assistant can also share the signed-in account's Drive with its assistant users. The supervisor binds a Unix stream socket in a private directory, passes its listening descriptor to CSGClaw with `serve --shared-drive-fd`, and configures the public assistant origin with `--endpoint`. The supervisor checks the requested assistant address and grants access to the sandbox before forwarding traffic to this socket. Users who can open that assistant can read and write Drive files and select a mounted directory for a task using the sandbox account. Each sandbox needs its own socket.
+All routes use `POST /api/v1/local/drive/<route>`. Send one JSON object with `Content-Type: application/json`, except for binary uploads. Users with access to this CSGClaw workspace can read and write the instance’s Drive and select its mounted directories for tasks. The instance must be signed in to a supported Drive environment. Opening the local file manager also requires a local desktop session.
 
 Call `personal` with `{}` and use its opaque `drive_id` for every subsequent request. Paths use `/` and are relative to the Drive root, including paths in search and list responses. The empty string identifies the root. File operations that target an entry require a nonempty path. Byte counts are integers and timestamps use RFC3339. In the table, `?` marks an optional field. The request column lists fields in addition to the required `drive_id`.
 

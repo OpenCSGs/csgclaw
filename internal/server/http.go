@@ -32,43 +32,42 @@ import (
 )
 
 type Options struct {
-	ListenAddr          string
-	Listener            net.Listener
-	SandboxListener     net.Listener
-	SharedDriveListener *net.UnixListener
-	AgentServices       api.AgentServices
-	RuntimeCloser       io.Closer
-	Hub                 *hub.Service
-	MCP                 *mcp.Service
-	Participant         *participant.Service
-	IM                  *im.Service
-	IMBus               *im.Bus
-	WorkReporter        worklease.ParticipantWorkReporter
-	WorkBus             *worklease.Bus
-	WorkControlBus      *worklease.ControlBus
-	ParticipantBridge   *im.ParticipantBridge
-	Feishu              *feishu.Service
-	LLM                 *llm.Service
-	Team                *team.Service
-	AgentTask           *agenttask.Service
-	ScheduledTask       *scheduledtask.Service
-	Connectors          *connectors.Service
-	AgentRuntimes       *runtimecatalog.Service
-	TeamAdapters        *team.AdapterRegistry
-	Upgrade             *upgrade.Manager
-	ActivityDecider     api.ActivityDecider
-	UserInputResponder  api.UserInputResponder
-	AgentEngine         agentengine.Interface
-	ChannelBindings     api.ChannelBindingReconciler
-	SessionBindings     *agentsession.Store
-	ConfigPath          string
-	AppsStatePath       string
-	AccessToken         string
-	NoAuth              bool
-	AdvertiseBaseURL    string
-	InternalBaseURL     string
-	Desktop             *DesktopOptions
-	Context             context.Context
+	ListenAddr         string
+	Listener           net.Listener
+	SandboxListener    net.Listener
+	AgentServices      api.AgentServices
+	RuntimeCloser      io.Closer
+	Hub                *hub.Service
+	MCP                *mcp.Service
+	Participant        *participant.Service
+	IM                 *im.Service
+	IMBus              *im.Bus
+	WorkReporter       worklease.ParticipantWorkReporter
+	WorkBus            *worklease.Bus
+	WorkControlBus     *worklease.ControlBus
+	ParticipantBridge  *im.ParticipantBridge
+	Feishu             *feishu.Service
+	LLM                *llm.Service
+	Team               *team.Service
+	AgentTask          *agenttask.Service
+	ScheduledTask      *scheduledtask.Service
+	Connectors         *connectors.Service
+	AgentRuntimes      *runtimecatalog.Service
+	TeamAdapters       *team.AdapterRegistry
+	Upgrade            *upgrade.Manager
+	ActivityDecider    api.ActivityDecider
+	UserInputResponder api.UserInputResponder
+	AgentEngine        agentengine.Interface
+	ChannelBindings    api.ChannelBindingReconciler
+	SessionBindings    *agentsession.Store
+	ConfigPath         string
+	AppsStatePath      string
+	AccessToken        string
+	NoAuth             bool
+	AdvertiseBaseURL   string
+	InternalBaseURL    string
+	Desktop            *DesktopOptions
+	Context            context.Context
 	// OnListening runs when HTTP endpoints can serve requests, before connector restoration.
 	OnListening func()
 	// OnReady runs after connector restoration so workers can use their restored configuration.
@@ -231,13 +230,6 @@ func Run(opts Options) error {
 		_ = listener.Close()
 		_ = opts.SandboxListener.Close()
 		return fmt.Errorf("sandbox listener requires desktop options")
-	}
-
-	if proxy := opts.SharedDriveListener; proxy != nil {
-		endpoints = append(endpoints, serverEndpoint{
-			server:   newHTTPServer(proxy.Addr().String(), api.SharedAssistantHandler(rootHandler)),
-			listener: proxy,
-		})
 	}
 
 	endpoints = append([]serverEndpoint{{
