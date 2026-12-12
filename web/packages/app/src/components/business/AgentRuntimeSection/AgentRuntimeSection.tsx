@@ -18,7 +18,7 @@ export type AgentRuntimeSectionProps = {
   installProgress?: AgentRuntimeInstallation | null;
   installingRuntime?: string;
   loading?: boolean;
-  onInstallRuntime?: (name: string) => VoidOrPromise;
+  onInstallRuntime?: (name: string, force?: boolean) => VoidOrPromise;
   onRetryLoad?: () => VoidOrPromise;
   refreshing?: boolean;
   runtimes?: AgentRuntime[];
@@ -118,7 +118,7 @@ function RuntimeCard({
   installError: string;
   installation: AgentRuntimeInstallation | null;
   installing: boolean;
-  onInstallRuntime: (name: string) => VoidOrPromise;
+  onInstallRuntime: (name: string, force?: boolean) => VoidOrPromise;
   t: TranslateFn;
 }) {
   const status = installing ? AgentRuntimeStatuses.installing : runtimeStatus(runtime);
@@ -126,6 +126,10 @@ function RuntimeCard({
   const visibleError = runtime.installed
     ? ""
     : installError || (!runtime.installable ? localizedRuntimeMessage(runtime, t) : "");
+  const incompatible = runtime.installed && runtime.compatible === false;
+  const incompatibleMessage = incompatible
+    ? localizedRuntimeMessage(runtime, t) || t("computerRuntimeIncompatibleHint")
+    : "";
   const logo = runtimeLogos[runtime.name];
 
   return (
@@ -172,6 +176,12 @@ function RuntimeCard({
             <code>{runtime.version}</code>
           </div>
         ) : null}
+        {incompatibleMessage ? (
+          <div className={styles.runtimeError} role="alert">
+            <AlertCircle size={16} aria-hidden="true" />
+            <span>{incompatibleMessage}</span>
+          </div>
+        ) : null}
         {installing ? <RuntimeInstallProgress installation={installation} t={t} /> : null}
         {!installing && !runtime.installed && runtime.installable && !visibleError ? (
           <div className={styles.installNotice} role="status">
@@ -201,9 +211,20 @@ function RuntimeCard({
               size="sm"
               loading={installing}
               loadingLabel={t("computerRuntimeInstalling")}
-              onClick={() => void onInstallRuntime(runtime.name)}
+              onClick={() => void onInstallRuntime(runtime.name, false)}
             >
               {t("computerRuntimeInstall")}
+            </Button>
+          ) : null}
+          {runtime.installed && incompatible ? (
+            <Button
+              variant="primary"
+              size="sm"
+              loading={installing}
+              loadingLabel={t("computerRuntimeInstalling")}
+              onClick={() => void onInstallRuntime(runtime.name, true)}
+            >
+              {t("computerRuntimeReinstall")}
             </Button>
           ) : null}
         </span>

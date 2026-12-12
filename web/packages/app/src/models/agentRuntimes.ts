@@ -23,6 +23,8 @@ export type AgentRuntime = {
   docsURL?: string;
   message?: string;
   messageCode?: string;
+  generation?: string;
+  compatible?: boolean;
 };
 
 const runtimeOrder = new Map([
@@ -72,6 +74,8 @@ export function normalizeAgentRuntime(value: unknown): AgentRuntime | null {
     docsURL: stringValue(record.docs_url) || undefined,
     message: stringValue(record.message) || undefined,
     messageCode: stringValue(record.message_code) || undefined,
+    generation: stringValue(record.generation) || undefined,
+    compatible: typeof record.compatible === "boolean" ? record.compatible : undefined,
   };
 }
 

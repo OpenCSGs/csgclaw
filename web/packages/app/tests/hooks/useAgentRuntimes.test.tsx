@@ -91,7 +91,7 @@ describe("useAgentRuntimes", () => {
     await waitFor(() => expect(result.current.runtimes).toHaveLength(1));
     await act(() => result.current.install("dsh"));
 
-    expect(installAgentRuntime).toHaveBeenCalledWith("dsh", expect.any(Function));
+    expect(installAgentRuntime).toHaveBeenCalledWith("dsh", expect.any(Function), { force: false });
     expect(result.current.installProgress).toMatchObject({
       stage: "installing_packages",
       activityCount: 42,
@@ -100,6 +100,38 @@ describe("useAgentRuntimes", () => {
       installed: true,
       path: "/home/test/.local/bin/dsh",
     });
+  });
+
+  it("passes an explicit force flag for reinstalls", async () => {
+    vi.mocked(fetchAgentRuntimes).mockResolvedValue([
+      {
+        name: "dsh",
+        label: "DeepSeek Harness",
+        supported: true,
+        installed: true,
+        installable: true,
+        status: "installed",
+        path: "/home/test/.local/bin/dsh",
+        version: "0.2.2-rc.5",
+      },
+    ]);
+    vi.mocked(installAgentRuntime).mockResolvedValue({
+      name: "dsh",
+      label: "DeepSeek Harness",
+      supported: true,
+      installed: true,
+      installable: true,
+      status: "installed",
+      path: "/home/test/.local/bin/dsh",
+      version: "0.2.2-rc.5",
+    });
+    const { wrapper } = createHarness();
+    const { result } = renderHook(() => useAgentRuntimes(t), { wrapper });
+
+    await waitFor(() => expect(result.current.runtimes).toHaveLength(1));
+    await act(() => result.current.install("dsh", true));
+
+    expect(installAgentRuntime).toHaveBeenCalledWith("dsh", expect.any(Function), { force: true });
   });
 
   it("loads the bundled runtime and refreshes bootstrap readiness", async () => {

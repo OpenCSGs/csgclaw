@@ -182,3 +182,69 @@ func TestServiceListReportsMissingBundledCodex(t *testing.T) {
 		t.Fatal("Codex missing bundle message is empty")
 	}
 }
+
+func TestServiceReportsDSHWireGenerationAndCompatibility(t *testing.T) {
+	for _, test := range []struct {
+		version    string
+		generation string
+		compatible bool
+		code       string
+	}{
+		{version: "0.1.5-rc.3", generation: dshcli.GenerationLegacy, compatible: true},
+		{version: "0.1.4-alpha.1", generation: dshcli.GenerationLegacy, compatible: false, code: "dsh_version_unsupported"},
+		{version: "0.2.2-rc.5", generation: dshcli.GenerationModern, compatible: true},
+		{version: "", generation: "", compatible: false, code: "dsh_version_unknown"},
+	} {
+		service := NewService(WithDSHResolver(fakeDSHResolver{path: "/usr/local/bin/dsh", version: test.version}))
+		got := service.List()[1]
+		if !got.Installed || got.Status != "installed" {
+			t.Fatalf("%q runtime = %+v, want installed", test.version, got)
+		}
+		if got.Generation != test.generation {
+			t.Fatalf("%q generation = %q, want %q", test.version, got.Generation, test.generation)
+		}
+		if got.Compatible == nil || *got.Compatible != test.compatible {
+			t.Fatalf("%q compatible = %v, want %v", test.version, got.Compatible, test.compatible)
+		}
+		if got.MessageCode != test.code {
+			t.Fatalf("%q message code = %q, want %q", test.version, got.MessageCode, test.code)
+		}
+	}
+}
+
+func TestServiceForceReinstallBypassesInstalledShortCircuit(t *testing.T) {
+	resolver := &mutableDSHResolver{info: dshcli.Info{Path: "/home/test/.local/bin/dsh", Version: "0.1.5-rc.3"}}
+	installCalls := 0
+	service := NewService(
+		WithDSHResolver(resolver),
+		WithDSHInstaller(fakeDSHInstaller{install: func() dshcli.Info {
+			installCalls++
+			resolver.info = dshcli.Info{Path: "/home/test/.local/bin/dsh", Version: "0.2.2-rc.5"}
+			return resolver.info
+		}}),
+	)
+	if _, err := service.StartInstall(RuntimeDSH); err != nil {
+		t.Fatal(err)
+	}
+	if installCalls != 0 {
+		t.Fatalf("StartInstall() reinstalled an installed runtime: calls = %d", installCalls)
+	}
+	installation, err := service.StartInstallForce(RuntimeDSH, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for installation.Status == InstallStatusRunning && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+		installation, err = service.Installation(RuntimeDSH)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if installCalls != 1 {
+		t.Fatalf("forced reinstall calls = %d, want 1", installCalls)
+	}
+	if installation.Status != InstallStatusSucceeded || installation.Runtime == nil || installation.Runtime.Version != "0.2.2-rc.5" || installation.Runtime.Generation != dshcli.GenerationModern {
+		t.Fatalf("forced reinstall = %+v, want modern runtime", installation)
+	}
+}
