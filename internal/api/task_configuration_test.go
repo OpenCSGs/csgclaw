@@ -11,9 +11,9 @@ import (
 	"csgclaw/internal/taskconfig"
 	"encoding/json"
 	"errors"
-	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -124,6 +124,30 @@ func (taskDriveWorkspace) OpenTaskDirectory(_ context.Context, dir agent.TaskDir
 	return dir.Path, nil
 }
 
+func (taskDriveWorkspace) ConfiguredWorkspaceRoot(string, map[string]any) (string, error) {
+	return "", nil
+}
+
+func TestSharedAssistantDriveDraftDirectory(t *testing.T) {
+	signInDriveTestAccount(t)
+	drive, err := driveworkspace.PersonalTaskDrive()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &Handler{svc: taskRecordsFixture{}, workspace: taskDriveWorkspace{}}
+	for _, dir := range []string{drive.Point, t.TempDir()} {
+		req := httptest.NewRequest(http.MethodGet, "/?dir="+url.QueryEscape(dir), nil)
+		req = req.WithContext(context.WithValue(req.Context(), sharedAssistantContextKey{}, true))
+		path, err := h.requestWorkspaceRoot(req, "agent-manager")
+		if dir == drive.Point && (err != nil || path != dir) {
+			t.Fatalf("draft Drive directory: %q, %v", path, err)
+		}
+		if dir != drive.Point && err == nil {
+			t.Fatal("draft accepted an unrelated directory")
+		}
+	}
+}
+
 func TestSharedAssistantTaskDrive(t *testing.T) {
 	signInDriveTestAccount(t)
 	drive, err := driveworkspace.PersonalTaskDrive()
@@ -131,15 +155,12 @@ func TestSharedAssistantTaskDrive(t *testing.T) {
 		t.Fatal(err)
 	}
 	const origin = "http://assistant.localhost:18080"
-	const socket = "/run/assistant/http.sock"
-	h := &Handler{sharedDriveSocket: socket, advertiseBaseURL: origin, svc: taskRecordsFixture{}, workspace: taskDriveWorkspace{}, agentModels: taskModelsFixture{}}
+	h := &Handler{svc: taskRecordsFixture{}, workspace: taskDriveWorkspace{}, agentModels: taskModelsFixture{}}
 	selected := taskconfig.Config{DriveID: drive.ID, WorkspaceDir: filepath.Join(drive.Point, "project")}
 	room := apitypes.Room{IsDirect: true, Members: []string{"agent-manager"}}
 	for _, method := range []string{http.MethodPost, http.MethodPatch} {
 		req := httptest.NewRequest(method, origin+"/api/v1/rooms", nil)
-		req = req.WithContext(context.WithValue(req.Context(), http.LocalAddrContextKey, &net.UnixAddr{Name: socket, Net: "unix"}))
-		req.Header.Set("Origin", origin)
-		req.Header.Set("Sec-Fetch-Site", "same-origin")
+		req = req.WithContext(context.WithValue(req.Context(), sharedAssistantContextKey{}, true))
 		cfg, err := h.validateTaskConfiguration(req, room, &selected)
 		if err != nil || cfg == nil || cfg.DriveID != drive.ID || cfg.WorkspaceDir != selected.WorkspaceDir {
 			t.Fatalf("%s selected directory: %+v, %v", method, cfg, err)

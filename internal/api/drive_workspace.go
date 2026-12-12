@@ -1,10 +1,10 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"strings"
@@ -39,31 +39,22 @@ func (req drivePathRequest) valid(w http.ResponseWriter, allowRoot bool) bool {
 	return true
 }
 
-// SetSharedDriveSocket identifies the listener reserved for the sandbox's authorized assistant proxy.
-func (h *Handler) SetSharedDriveSocket(path string) {
-	h.sharedDriveSocket = path
+type sharedAssistantContextKey struct{}
+
+// SharedAssistantHandler serves the private listener fed by the sandbox supervisor
+// after it grants access to the assistant.
+func SharedAssistantHandler(next http.Handler) http.Handler {
+	return http.NewCrossOriginProtection().Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := context.WithValue(r.Context(), sharedAssistantContextKey{}, true)
+		next.ServeHTTP(w, r.WithContext(ctx))
+	}))
 }
 
 func (h *Handler) driveSelectionAllowed(r *http.Request) bool {
-	return h.localManagementRequestAllowed(r) || h.sharedDriveRequestAllowed(r)
-}
-
-func (h *Handler) sharedDriveRequestAllowed(r *http.Request) bool {
-	addr, ok := r.Context().Value(http.LocalAddrContextKey).(*net.UnixAddr)
-	if !ok || h.sharedDriveSocket == "" || addr.Name != h.sharedDriveSocket {
-		return false
+	if shared, _ := r.Context().Value(sharedAssistantContextKey{}).(bool); shared {
+		return !workspaceAgentRequest(r)
 	}
-	if workspaceAgentRequest(r) || r.Header.Get("Authorization") != "" {
-		return false
-	}
-	if r.Method != http.MethodPost && r.Method != http.MethodPatch {
-		return false
-	}
-	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" {
-		return false
-	}
-	origin := r.Header.Get("Origin")
-	return origin == h.advertiseBaseURL && (origin == "http://"+r.Host || origin == "https://"+r.Host)
+	return h.localManagementRequestAllowed(r)
 }
 
 func (h *Handler) authorizeDrive(w http.ResponseWriter, r *http.Request) *driveworkspace.Session {

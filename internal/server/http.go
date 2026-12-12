@@ -234,9 +234,8 @@ func Run(opts Options) error {
 	}
 
 	if proxy := opts.SharedDriveListener; proxy != nil {
-		handler.SetSharedDriveSocket(proxy.Addr().String())
 		endpoints = append(endpoints, serverEndpoint{
-			server:   newHTTPServer(proxy.Addr().String(), rootHandler),
+			server:   newHTTPServer(proxy.Addr().String(), api.SharedAssistantHandler(rootHandler)),
 			listener: proxy,
 		})
 	}

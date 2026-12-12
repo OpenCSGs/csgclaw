@@ -18,6 +18,7 @@ import (
 
 var (
 	errAgentWorkspaceNotFound = errors.New("agent not found")
+	errDraftDirectoryDenied   = errors.New("draft workspace selection requires local or management access")
 )
 
 // Authenticate before resolving any path. A configured workspace can alias
@@ -188,8 +189,7 @@ func (h *Handler) conversationWorkspaceRoot(agentID, roomID string) (string, err
 	return h.workspace.TaskDriveRoot(context.Background(), taskconfig.Config{WorkspaceDir: root})
 }
 
-// A draft can preview a directory before its room exists. Only the management
-// client can select this root; a saved room always uses its locked directory.
+// A draft can preview a selected directory. A saved room uses its bound directory.
 func (h *Handler) requestWorkspaceRoot(r *http.Request, agentID string) (string, error) {
 	query := r.URL.Query()
 	roomID, dir := query.Get("room_id"), strings.TrimSpace(query.Get("dir"))
@@ -200,10 +200,11 @@ func (h *Handler) requestWorkspaceRoot(r *http.Request, agentID string) (string,
 	if err != nil {
 		return "", err
 	}
-	canSelect := h.localManagementRequestAllowed(r)
-	if dir != "" {
+	canSelect := h.driveSelectionAllowed(r)
+	customDir := dir != ""
+	if customDir {
 		if !canSelect {
-			return "", errors.New("draft workspace selection requires local or management access")
+			return "", errDraftDirectoryDenied
 		}
 		if !filepath.IsAbs(dir) {
 			return "", errors.New("working directory must be absolute")
@@ -215,6 +216,9 @@ func (h *Handler) requestWorkspaceRoot(r *http.Request, agentID string) (string,
 	selection, err := agent.ResolveTaskDrive(taskconfig.Config{WorkspaceDir: dir}, canSelect)
 	if err != nil {
 		return "", err
+	}
+	if customDir && selection.DriveID() == "" && !h.localManagementRequestAllowed(r) {
+		return "", errDraftDirectoryDenied
 	}
 	return h.workspace.OpenTaskDirectory(r.Context(), selection)
 }
