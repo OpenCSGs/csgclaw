@@ -44,12 +44,19 @@ func (h *Handler) SetSharedDriveSocket(path string) {
 	h.sharedDriveSocket = path
 }
 
+func (h *Handler) driveSelectionAllowed(r *http.Request) bool {
+	return h.localManagementRequestAllowed(r) || h.sharedDriveRequestAllowed(r)
+}
+
 func (h *Handler) sharedDriveRequestAllowed(r *http.Request) bool {
 	addr, ok := r.Context().Value(http.LocalAddrContextKey).(*net.UnixAddr)
 	if !ok || h.sharedDriveSocket == "" || addr.Name != h.sharedDriveSocket {
 		return false
 	}
-	if workspaceAgentRequest(r) || r.Header.Get("Authorization") != "" || r.Method != http.MethodPost {
+	if workspaceAgentRequest(r) || r.Header.Get("Authorization") != "" {
+		return false
+	}
+	if r.Method != http.MethodPost && r.Method != http.MethodPatch {
 		return false
 	}
 	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" {
@@ -61,7 +68,7 @@ func (h *Handler) sharedDriveRequestAllowed(r *http.Request) bool {
 
 func (h *Handler) authorizeDrive(w http.ResponseWriter, r *http.Request) *driveworkspace.Session {
 	w.Header().Set("Cache-Control", "no-store")
-	managed := h.localManagementRequestAllowed(r) || h.sharedDriveRequestAllowed(r)
+	managed := h.driveSelectionAllowed(r)
 	name := os.Getenv("CSGCLAW_NAME")
 	if !managed && (name == "" || workspaceAgentRequest(r) || localWorkspaceClient(r) || !h.validateServerAccessToken(r.Header.Get("Authorization"))) {
 		writeCodedAPIError(w, http.StatusUnauthorized, driveworkspace.ErrDriveDenied.Error(), "Drive requires workspace access")

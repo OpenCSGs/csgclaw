@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	agent "csgclaw/internal/agentengine/agents"
 	"csgclaw/internal/apitypes"
 	"csgclaw/internal/config"
@@ -10,6 +11,7 @@ import (
 	"csgclaw/internal/taskconfig"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -113,6 +115,40 @@ func TestTaskConfigurationChecksInferredDriveBeforeMounting(t *testing.T) {
 	cfg, err := h.validateTaskConfiguration(r, direct, &taskconfig.Config{WorkspaceDir: local})
 	if err != nil || cfg.DriveID != "" || cfg.WorkspaceDir != local {
 		t.Fatalf("local selection: %v %v", cfg, err)
+	}
+}
+
+type taskDriveWorkspace struct{ AgentWorkspace }
+
+func (taskDriveWorkspace) OpenTaskDirectory(_ context.Context, dir agent.TaskDirectory) (string, error) {
+	return dir.Path, nil
+}
+
+func TestSharedAssistantTaskDrive(t *testing.T) {
+	signInDriveTestAccount(t)
+	drive, err := driveworkspace.PersonalTaskDrive()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const origin = "http://assistant.localhost:18080"
+	const socket = "/run/assistant/http.sock"
+	h := &Handler{sharedDriveSocket: socket, advertiseBaseURL: origin, svc: taskRecordsFixture{}, workspace: taskDriveWorkspace{}, agentModels: taskModelsFixture{}}
+	selected := taskconfig.Config{DriveID: drive.ID, WorkspaceDir: filepath.Join(drive.Point, "project")}
+	room := apitypes.Room{IsDirect: true, Members: []string{"agent-manager"}}
+	for _, method := range []string{http.MethodPost, http.MethodPatch} {
+		req := httptest.NewRequest(method, origin+"/api/v1/rooms", nil)
+		req = req.WithContext(context.WithValue(req.Context(), http.LocalAddrContextKey, &net.UnixAddr{Name: socket, Net: "unix"}))
+		req.Header.Set("Origin", origin)
+		req.Header.Set("Sec-Fetch-Site", "same-origin")
+		cfg, err := h.validateTaskConfiguration(req, room, &selected)
+		if err != nil || cfg == nil || cfg.DriveID != drive.ID || cfg.WorkspaceDir != selected.WorkspaceDir {
+			t.Fatalf("%s selected directory: %+v, %v", method, cfg, err)
+		}
+		room.Configuration = cfg
+		req.Header.Set("X-CSGClaw-Caller-Agent", "agent-manager")
+		if _, err := h.validateTaskConfiguration(req, room, &selected); !errors.Is(err, agent.ErrDriveSelectionDenied) {
+			t.Fatalf("%s agent selection: %v", method, err)
+		}
 	}
 }
 

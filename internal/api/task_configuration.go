@@ -58,7 +58,7 @@ func (h *Handler) validateTaskConfiguration(r *http.Request, room apitypes.Room,
 		}
 	}
 	selectedPath := cfg.WorkspaceDir
-	dir, err := agent.ResolveTaskDrive(cfg, h.localManagementRequestAllowed(r))
+	dir, err := agent.ResolveTaskDrive(cfg, h.driveSelectionAllowed(r))
 	if err != nil {
 		return nil, err
 	}
