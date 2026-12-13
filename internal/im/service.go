@@ -2571,11 +2571,7 @@ func (s *Service) MessageByClientID(roomID, senderID, clientMessageID string) (M
 		return Message{}, false
 	}
 	if room := s.rooms[strings.TrimSpace(roomID)]; room != nil {
-		for _, existing := range room.Messages {
-			if existing.SenderID == senderID && existing.ClientMessageID == strings.TrimSpace(clientMessageID) {
-				return s.presentMessageLocked(*room, existing, ""), true
-			}
-		}
+		return s.messageByClientIDLocked(room, senderID, strings.TrimSpace(clientMessageID))
 	}
 	return Message{}, false
 }
@@ -2773,10 +2769,8 @@ func (s *Service) CreateMessageOnce(req CreateMessageRequest) (Message, bool, er
 		return Message{}, false, err
 	}
 	if clientMessageID != "" {
-		for _, existing := range room.Messages {
-			if existing.SenderID == senderID && existing.ClientMessageID == clientMessageID {
-				return s.presentMessageLocked(*room, existing, ""), false, nil
-			}
+		if prior, ok := s.messageByClientIDLocked(room, senderID, clientMessageID); ok {
+			return prior, false, nil
 		}
 	}
 	previousLocale := room.Locale

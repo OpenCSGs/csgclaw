@@ -123,58 +123,106 @@ func (w *messageWrite) commit(room *Room, edit sessionEdit, transient bool, ops 
 			cursor.clean = edit.at
 			s.cursors[w.id] = cursor
 		}
-	} else {
-		operation.Attribute("persistence", "disk")
-		defer operation.Measure("im.persist")()
-		operation.Observe("im.rooms_saved", 0, 0, 1)
-		snapshot := operation.Measure("im.snapshot")
-		base := filepath.Dir(s.statePath)
-		path := filepath.Join(base, sessionRelativePath(w.id))
-		stamp := s.diskStamp.roomFiles[w.id]
-		index := s.diskStamp.stateFile
-		snapshot()
-		var err error
-		func() {
-			if w.hold != nil {
-				w.hold()
-			}
-			s.mu.RWMutex.Unlock()
-			defer func() {
-				wait := operation.Measure("im.lock_wait")
-				s.mu.RWMutex.Lock()
-				wait()
-				w.hold = operation.Measure("im.lock_hold")
-			}()
-			started := time.Now()
-			if statFileStamp(s.statePath) != index {
-				err = fmt.Errorf("IM index changed externally, reload before writing")
-				return
-			}
-			operation.Observe("im.file_skipped", time.Since(started), index.size, 1)
-			cursor, err = writeSessionEdit(path, w.id, room.Messages, edit, stamp, cursor, ops...)
+		room.Messages = edit.apply(room.Messages)
+		return nil
+	}
+	operation.Attribute("persistence", "disk")
+	defer operation.Measure("im.persist")()
+	operation.Observe("im.rooms_saved", 0, 0, 1)
+	snapshot := operation.Measure("im.snapshot")
+	base := filepath.Dir(s.statePath)
+	path := filepath.Join(base, sessionRelativePath(w.id))
+	stamp := s.diskStamp.roomFiles[w.id]
+	index := s.diskStamp.stateFile
+	snapshot()
+	var err error
+	func() {
+		if w.hold != nil {
+			w.hold()
+		}
+		s.mu.RWMutex.Unlock()
+		defer func() {
+			wait := operation.Measure("im.lock_wait")
+			s.mu.RWMutex.Lock()
+			wait()
+			w.hold = operation.Measure("im.lock_hold")
 		}()
-		if err != nil {
-			return err
+		started := time.Now()
+		if statFileStamp(s.statePath) != index {
+			err = fmt.Errorf("IM index changed externally, reload before writing")
+			return
 		}
-		if s.cursors == nil {
-			s.cursors = make(map[string]sessionCursor)
-		}
-		s.cursors[w.id] = cursor
-		s.diskStamp.roomFiles[w.id] = stampFromInfo(cursor.info)
-		s.diskStamp.sessionsDir = statFileStamp(filepath.Join(base, sessionsDirName))
+		operation.Observe("im.file_skipped", time.Since(started), index.size, 1)
+		cursor, err = writeSessionEdit(path, w.id, room.Messages, edit, stamp, cursor, ops...)
+	}()
+	if err != nil {
+		return err
+	}
+	if s.cursors == nil {
+		s.cursors = make(map[string]sessionCursor)
 	}
 	room.Messages = edit.apply(room.Messages)
+	// Only rows that have left the editable window can enter the
+	// immutable client-ID index. Publish it under the state lock.
+	cursor.clients.extend(room.Messages[:cursor.count-len(cursor.recent)])
+	s.cursors[w.id] = cursor
+	s.diskStamp.roomFiles[w.id] = stampFromInfo(cursor.info)
+	s.diskStamp.sessionsDir = statFileStamp(filepath.Join(base, sessionsDirName))
 	return nil
 }
 
 // Populated lazily by a verified snapshot. Never infer a committed prefix
 // from slice length: progress may exist only in memory, or have moved.
 type sessionCursor struct {
-	info   os.FileInfo
-	count  int // rows on disk
-	clean  int // unchanged prefix, excluding any in-memory edits
-	recent []sessionRow
-	blobs  map[string]int
+	info    os.FileInfo
+	count   int // rows on disk
+	clean   int // unchanged prefix, excluding any in-memory edits
+	recent  []sessionRow
+	blobs   map[string]int
+	clients clientIndex
+}
+
+// Index only client-supplied idempotency keys on the committed prefix.
+// The tail remains a bounded scan and may be edited, moved or transient.
+type clientKey struct{ sender, id string }
+type clientIndex struct {
+	count int
+	first map[clientKey]int
+}
+
+func (x *clientIndex) extend(prefix []Message) {
+	for i := x.count; i < len(prefix); i++ {
+		m := &prefix[i]
+		if m.ClientMessageID == "" {
+			continue
+		}
+		if x.first == nil {
+			x.first = make(map[clientKey]int)
+		}
+		key := clientKey{m.SenderID, m.ClientMessageID}
+		if _, seen := x.first[key]; !seen {
+			x.first[key] = i
+		}
+	}
+	x.count = len(prefix)
+}
+
+func (s *Service) messageByClientIDLocked(room *Room, sender, key string) (Message, bool) {
+	c := s.cursors[room.ID]
+	start := 0
+	if c.clients.count <= c.clean && c.clients.count <= len(room.Messages) {
+		if i, ok := c.clients.first[clientKey{sender, key}]; ok {
+			return s.presentMessageLocked(*room, room.Messages[i], ""), true
+		}
+		start = c.clients.count
+	}
+	for i := start; i < len(room.Messages); i++ {
+		m := &room.Messages[i]
+		if m.SenderID == sender && m.ClientMessageID == key {
+			return s.presentMessageLocked(*room, *m, ""), true
+		}
+	}
+	return Message{}, false
 }
 
 // Concurrent turns can each replace a different recent progress message.

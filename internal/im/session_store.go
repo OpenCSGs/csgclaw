@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -299,6 +300,7 @@ func saveSessionSnapshot(path, roomID string, messages []Message, cursor *sessio
 	keepBlobs := make(map[string]int)
 	if cursor != nil {
 		*cursor = sessionCursor{count: len(messages), clean: len(messages), blobs: keepBlobs, recent: make([]sessionRow, 0, min(len(messages), recentSessionRows))}
+		cursor.clients.extend(messages[:max(0, len(messages)-recentSessionRows)])
 	}
 	for i, message := range messages {
 		line, blobRef, err := encodeSessionMessageLine(sessionsRoot, roomID, message, operations...)
@@ -395,10 +397,53 @@ func appendAndSync(file *os.File, info os.FileInfo, delta []byte, operation *dia
 	}
 	if writeErr != nil {
 		// A retry must start from the last committed prefix after a short write.
-		return errors.Join(writeErr, file.Truncate(info.Size()), file.Sync())
+		return errors.Join(writeErr, rollbackSessionAppend(file, info, delta[:written]))
 	}
 	operation.Observe("im.append", 0, int64(written), 1)
 	return file.Close()
+}
+
+func sessionAppendFlags() int {
+	if runtime.GOOS == "windows" {
+		return os.O_WRONLY | os.O_APPEND
+	}
+	return os.O_RDWR | os.O_APPEND
+}
+
+// Windows append handles lack FILE_WRITE_DATA, which is required to
+// truncate. Keep the original handle open and acquire the extra rights only
+// on failure. Never truncate a replacement file or a different writer's tail.
+func rollbackSessionAppend(file *os.File, before os.FileInfo, written []byte) error {
+	if len(written) == 0 {
+		return nil
+	}
+	repair := file
+	if runtime.GOOS == "windows" {
+		var err error
+		repair, err = os.OpenFile(file.Name(), os.O_RDWR, 0)
+		if err != nil {
+			return fmt.Errorf("open session for rollback: %w", err)
+		}
+		defer repair.Close()
+	}
+	current, err := repair.Stat()
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(before, current) || current.Size() != before.Size()+int64(len(written)) {
+		return fmt.Errorf("session changed before rollback")
+	}
+	tail := make([]byte, len(written))
+	if _, err := repair.ReadAt(tail, before.Size()); err != nil {
+		return err
+	}
+	if !bytes.Equal(tail, written) {
+		return fmt.Errorf("session tail changed before rollback")
+	}
+	if err := repair.Truncate(before.Size()); err != nil {
+		return err
+	}
+	return repair.Sync()
 }
 
 func truncateSessionJSONL(path string, operations ...*diagnostics.Operation) error {

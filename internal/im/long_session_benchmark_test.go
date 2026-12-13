@@ -81,3 +81,33 @@ func BenchmarkFourRoomBatch(b *testing.B) {
 		wg.Wait()
 	}
 }
+
+// The UI supplies a client ID on each send, including first attempts.
+// Time the lookup separately from the durability barrier.
+func BenchmarkLongSessionClientLookup(b *testing.B) {
+	path := filepath.Join(b.TempDir(), "state.json")
+	room := Room{ID: "room", Members: []string{AdminUserID}}
+	for i := range 10000 {
+		room.Messages = append(room.Messages, Message{ID: fmt.Sprintf("msg-%d", i), SenderID: AdminUserID, Content: "history", ClientMessageID: fmt.Sprint("key-", i), CreatedAt: time.Unix(1700000000+int64(i), 0)})
+	}
+	if err := SaveBootstrap(path, Bootstrap{Rooms: []Room{room}}); err != nil {
+		b.Fatal(err)
+	}
+	s, err := NewServiceFromPath(path)
+	if err != nil {
+		b.Fatal(err)
+	}
+	if _, err := s.CreateMessage(CreateMessageRequest{RoomID: room.ID, SenderID: AdminUserID, Content: "warm", ClientMessageID: "warm"}); err != nil {
+		b.Fatal(err)
+	}
+	for _, key := range []string{"new", "key-5000", "warm"} {
+		b.Run(key, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, ok := s.MessageByClientID("room", AdminUserID, key); ok != (key != "new") {
+					b.Fatal("unexpected lookup result")
+				}
+			}
+		})
+	}
+}

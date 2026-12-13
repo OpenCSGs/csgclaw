@@ -351,3 +351,171 @@ func TestSessionCursorBlobsAndWindowBoundary(t *testing.T) {
 		t.Fatalf("live blob count=%d, err=%v", len(blobs), err)
 	}
 }
+
+func TestClientLookupTracksCommittedPrefixAndDirtyHistory(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	room := Room{ID: "room", Members: []string{AdminUserID, ManagerUserID}}
+	for i := range recentSessionRows + 3 {
+		m := Message{ID: fmt.Sprint("m-", i), SenderID: AdminUserID, ClientMessageID: fmt.Sprint("c-", i), Content: "old", CreatedAt: time.Unix(int64(1700000000+i), 0)}
+		if i == 1 {
+			m.SenderID = ManagerUserID
+			m.ClientMessageID = "c-0"
+		}
+		if i == 2 {
+			m.ClientMessageID = "c-0"
+		} // Legacy duplicate: keep first-match semantics.
+		room.Messages = append(room.Messages, m)
+	}
+	if err := SaveBootstrap(path, Bootstrap{Rooms: []Room{room}}); err != nil {
+		t.Fatal(err)
+	}
+	s, err := NewServiceFromPath(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lookup := func(sender, client, id string) {
+		t.Helper()
+		got, found := s.MessageByClientID(room.ID, sender, client)
+		if got.ID != id || found != (id != "") {
+			t.Fatalf("lookup %q/%q returned %q, found %v, want %q", sender, client, got.ID, found, id)
+		}
+	}
+	send := func(key string) Message {
+		t.Helper()
+		m, created, err := s.CreateMessageOnce(CreateMessageRequest{RoomID: room.ID, SenderID: AdminUserID, Content: "new", ClientMessageID: key})
+		if err != nil || !created {
+			t.Fatalf("create %q: created=%v err=%v", key, created, err)
+		}
+		return m
+	}
+	lookup(AdminUserID, "c-0", "m-0")
+	msg := send("new")
+	lookup(AdminUserID, "c-0", "m-0")
+	lookup(ManagerUserID, "c-0", "m-1")
+	lookup(AdminUserID, "c-4", "m-4")
+	lookup(ManagerUserID, "c-4", "")
+	lookup(AdminUserID, "new", msg.ID)
+	send("advance")
+	lookup(AdminUserID, "c-4", "m-4")
+	// A transient move outside the window invalidates offsets before a checkpoint.
+	_, err = s.DeliverMessage(DeliverMessageRequest{RoomID: room.ID, SenderID: AdminUserID, MessageID: "m-0", Content: "draft", Transient: true, RefreshCreatedAt: true, Metadata: map[string]any{"csgclaw": map[string]any{"delivery_kind": "activity"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lookup(AdminUserID, "c-0", "m-2")
+	lookup(ManagerUserID, "c-0", "m-1")
+	send("checkpoint")
+	lookup(AdminUserID, "c-0", "m-2")
+	if _, err := s.ClearRoomMessages(room.ID); err != nil {
+		t.Fatal(err)
+	}
+	lookup(AdminUserID, "c-0", "")
+	send("c-0")
+}
+
+func TestLargeSessionPrefixCopyIsExact(t *testing.T) {
+	prefix := bytes.Repeat([]byte("data"), sessionCopyBytes/2+17)
+	src := bytes.NewReader(append(bytes.Clone(prefix), []byte("old tail")...))
+	var dst bytes.Buffer
+	n, err := copySessionPrefix(&dst, src, int64(len(prefix)))
+	if err != nil || n != int64(len(prefix)) || !bytes.Equal(dst.Bytes(), prefix) {
+		t.Fatalf("prefix size=%d err=%v", n, err)
+	}
+	if _, err := copySessionPrefix(&dst, bytes.NewReader(prefix), int64(len(prefix)+1)); err == nil {
+		t.Fatal("a truncated prefix was accepted")
+	}
+}
+
+func TestLargeSessionReplacementSurvivesReopen(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	r := Room{ID: "large", Members: []string{AdminUserID}}
+	for i := range 188 {
+		r.Messages = append(r.Messages, Message{ID: fmt.Sprint("p-", i), SenderID: AdminUserID, Content: strings.Repeat(fmt.Sprint(i, "."), 4096), CreatedAt: time.Unix(1700000000+int64(i), 0)})
+	}
+	if err := SaveBootstrap(path, Bootstrap{Rooms: []Room{r}}); err != nil {
+		t.Fatal(err)
+	}
+	s, err := NewServiceFromPath(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := DeliverMessageRequest{RoomID: r.ID, SenderID: AdminUserID, MessageID: "update", Content: "old"}
+	if _, err = s.DeliverMessage(req); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(filepath.Dir(path), sessionRelativePath(r.ID))
+	before, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefix := before[:bytes.LastIndexByte(before[:len(before)-1], '\n')+1]
+	record := s.Diagnostics().Begin(r.ID, "source", "", "agent", "turn")
+	req.Content = "new value"
+	if _, err = s.DeliverMessageContext(diagnostics.WithRecord(context.Background(), record), req); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.ReadFile(file)
+	if err != nil || !bytes.HasPrefix(after, prefix) {
+		t.Fatalf("changed prefix: %v", err)
+	}
+	metrics := record.Snapshot().Performance
+	if metrics["im.rename"].Count != 1 || metrics["im.clone"].Bytes+metrics["im.prefix_copy"].Bytes != int64(len(prefix)) {
+		t.Fatalf("unexpected replacement metrics: %+v", metrics)
+	}
+	restarted, err := NewServiceFromPath(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := restarted.ListMessages(r.ID)
+	if err != nil || len(got) != len(r.Messages)+1 || got[len(r.Messages)].Content != req.Content {
+		t.Fatalf("updated tail lost: %v", err)
+	}
+}
+
+func TestAppendRollbackProtectsCommittedPrefix(t *testing.T) {
+	const prefix = "committed\n"
+	for _, tc := range []struct {
+		name, tail string
+		rollback   bool
+	}{
+		{"short write", "part", true},
+		{"sync failure", "partial\n", true},
+		{"another writer", "partial\nlater\n", false},
+		{"changed tail", "other!!!", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "a.jsonl")
+			if err := os.WriteFile(path, []byte(prefix), 0600); err != nil {
+				t.Fatal(err)
+			}
+			f, err := os.OpenFile(path, sessionAppendFlags(), 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			info, err := f.Stat()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = f.WriteString(tc.tail); err != nil {
+				t.Fatal(err)
+			}
+			written := "partial\n"
+			if tc.rollback {
+				written = tc.tail
+			}
+			err = rollbackSessionAppend(f, info, []byte(written))
+			if (err == nil) != tc.rollback {
+				t.Fatalf("rollback error: %v", err)
+			}
+			want := prefix
+			if !tc.rollback {
+				want += tc.tail
+			}
+			got, err := os.ReadFile(path)
+			if err != nil || string(got) != want {
+				t.Fatalf("got %q, %v; want %q", got, err, want)
+			}
+		})
+	}
+}
