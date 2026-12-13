@@ -10,6 +10,7 @@ import (
 	"csgclaw/internal/cliproxy"
 	"csgclaw/internal/codexmodel"
 	"csgclaw/internal/config"
+	"csgclaw/internal/identity"
 	"csgclaw/internal/modelcap"
 	"csgclaw/internal/modelpreset"
 	"csgclaw/internal/modelprovider"
@@ -1537,7 +1538,7 @@ func writeSSE(w io.Writer, event string, payload map[string]any) error {
 func responseID(id string) string {
 	id = strings.TrimSpace(id)
 	if id == "" {
-		return fmt.Sprintf("resp_csgclaw_%d", time.Now().UnixNano())
+		return identity.NewID("resp_csgclaw_")
 	}
 	if strings.HasPrefix(id, "resp_") {
 		return id

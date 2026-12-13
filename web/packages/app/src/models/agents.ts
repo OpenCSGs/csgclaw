@@ -1,3 +1,4 @@
+import { createUUID } from "@/shared/lib/uuid";
 import { localizeRole } from "@/shared/i18n";
 import {
   CLIPROXY_AUTH_PROVIDERS,
@@ -889,15 +890,7 @@ export function ensureNotifierPullSubscriptionDraft<T extends Partial<AgentDraft
 }
 
 export function newNotifierSubscriptionId(): string {
-  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
-    const bytes = new Uint8Array(16);
-    crypto.getRandomValues(bytes);
-    return `sub-${Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")}`;
-  }
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return `sub-${crypto.randomUUID().replace(/-/g, "")}`;
-  }
-  return `sub-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 14)}`;
+  return "sub-" + createUUID().replace(/-/g, "");
 }
 
 export function normalizeBotType(value: unknown): BotType {

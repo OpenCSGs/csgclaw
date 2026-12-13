@@ -1438,9 +1438,7 @@ func slugify(raw string) string {
 
 func randomSuffix() string {
 	var raw [5]byte
-	if _, err := rand.Read(raw[:]); err != nil {
-		return fmt.Sprintf("%d", time.Now().UnixNano())
-	}
+	rand.Read(raw[:])
 	return strings.ToLower(strings.TrimRight(base32.StdEncoding.EncodeToString(raw[:]), "="))[:6]
 }
 

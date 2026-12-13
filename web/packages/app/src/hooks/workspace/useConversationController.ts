@@ -1,6 +1,7 @@
 import { matchAgentSkillShorthand } from "@/api/agentResources";
 import type { QueuedRestoreDraft, QueuedRestorePlan } from "@/components/business/ConversationPane/types";
 import { scionRecipientIDs } from "@/models/scion";
+import { createUUID } from "@/shared/lib/uuid";
 import { CANONICAL_MANAGER_AGENT_ID } from "@/shared/constants/agents";
 import { usePersistedComposerDraft } from "@/hooks/usePersistedComposerDraft";
 import {
@@ -219,13 +220,6 @@ const idleComposerSendState: ComposerSendState = {
   progress: 0,
   status: "idle",
 };
-
-function newClientMessageID(): string {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return crypto.randomUUID();
-  }
-  return `client-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-}
 
 function messageFingerprint(
   content: string,
@@ -767,7 +761,10 @@ export function useConversationController({
         if (!isOpenCSGRuntimeAuthenticationError(message)) {
           return;
         }
-        const key = String(message.id || `${room.id}:${message.created_at || index}`);
+        const key = JSON.stringify([
+          room.id,
+          message.id || message.client_message_id || [message.sender_id, message.created_at, index],
+        ]);
         if (observed.has(key)) {
           return;
         }
@@ -1580,7 +1577,7 @@ export function useConversationController({
     }
     sendLocksRef.current[roomID] = true;
     const pending = pendingClientMessagesRef.current[roomID];
-    const clientMessage = pending?.fingerprint === fingerprint ? pending : { fingerprint, id: newClientMessageID() };
+    const clientMessage = pending?.fingerprint === fingerprint ? pending : { fingerprint, id: createUUID() };
     pendingClientMessagesRef.current[roomID] = clientMessage;
     setComposerError("", roomID);
     const abortController = new AbortController();
@@ -2059,7 +2056,7 @@ export function useConversationController({
       input.resource_refs,
     );
     const pending = pendingClientMessagesRef.current[threadSendKey];
-    const clientMessage = pending?.fingerprint === fingerprint ? pending : { fingerprint, id: newClientMessageID() };
+    const clientMessage = pending?.fingerprint === fingerprint ? pending : { fingerprint, id: createUUID() };
     pendingClientMessagesRef.current[threadSendKey] = clientMessage;
     setThreadError("");
     try {
@@ -2530,7 +2527,7 @@ export function useConversationController({
     if (selection.files.length === 0) {
       return;
     }
-    const nextDrafts = createAttachmentDrafts(selection.files, attachmentDrafts.length);
+    const nextDrafts = createAttachmentDrafts(selection.files);
     updateRoomDraft(roomDraftKey, (current) => ({
       ...current,
       attachments: mergeComposerAttachments(current.attachments, nextDrafts),
@@ -2600,7 +2597,7 @@ export function useConversationController({
     if (selection.files.length === 0) {
       return;
     }
-    const nextDrafts = createAttachmentDrafts(selection.files, activeThreadAttachmentDrafts.length);
+    const nextDrafts = createAttachmentDrafts(selection.files);
     setThreadAttachmentDraftsByKey((current) => {
       const existing = current[activeThreadDraftKey] ?? [];
       return updateAttachmentDrafts(current, activeThreadDraftKey, [...existing, ...nextDrafts]);

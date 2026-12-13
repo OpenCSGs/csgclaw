@@ -274,7 +274,15 @@ function notificationEventKeyForWork(work: NonNullable<IMServerEvent["work"]>): 
 
 function notificationEventKeyForMessage(message: IMMessage, senderID: string): string {
   const requestID = messageRequestID(message);
-  return requestID ? `turn:${requestID}` : `message:${String(message.id || message.created_at || "")}:${senderID}`;
+  if (requestID) return `turn:${requestID}`;
+  if (message.id) return `message:${message.id}:${senderID}`;
+  if (message.client_message_id) return `client:${message.client_message_id}:${senderID}`;
+  // Replayed legacy messages need a stable, bounded key even when two
+  // different replies share a timestamp and lack server-assigned IDs.
+  const fingerprint = buildTurnNotificationTag(
+    JSON.stringify([senderID, message.created_at, message.relates_to?.event_id, message.content]),
+  );
+  return `legacy:${fingerprint}`;
 }
 
 function messageRequestID(message: IMMessage): string {

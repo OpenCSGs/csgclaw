@@ -1,3 +1,4 @@
+import { createUUID } from "@/shared/lib/uuid";
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRelayPublication } from "./useRelayPublication";
@@ -337,7 +338,7 @@ function nextAvailableAgentName(name: string, existingNames: Iterable<string>): 
       return candidate;
     }
   }
-  return `${safeBaseName}-${Date.now()}`;
+  return `${safeBaseName}-${createUUID().replace(/-/g, "").slice(0, 12)}`;
 }
 
 function pruneFeishuPendingRegistrations(

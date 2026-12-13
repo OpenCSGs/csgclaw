@@ -215,7 +215,6 @@ type Service struct {
 	taskTitleClaims      map[string]string // Room ID to source message ID. Survives Reload.
 	sessionRooms         map[string]string
 	sessionConflicts     map[string]struct{}
-	messageIDSeq         atomic.Uint64
 }
 
 var mentionTagPattern = regexp.MustCompile(`<at\s+user_id="([^"]+)">[^<]*</at>`)
@@ -1570,7 +1569,7 @@ func ensureAdminManagerRoom(rooms []Room) []Room {
 
 	now := time.Now().UTC()
 	room := Room{
-		ID:          fmt.Sprintf("room-%d", now.UnixNano()),
+		ID:          identity.NewID("room-"),
 		Title:       "admin & manager",
 		Subtitle:    formatConversationSubtitle(2),
 		Description: "Bootstrap room for admin and manager.",
@@ -1578,7 +1577,7 @@ func ensureAdminManagerRoom(rooms []Room) []Room {
 		Members:     []string{adminUserID, managerParticipantUserID},
 		Messages: []Message{
 			{
-				ID:        fmt.Sprintf("msg-%d", now.UnixNano()+1),
+				ID:        identity.NewID("msg-"),
 				SenderID:  managerParticipantUserID,
 				Content:   "Bootstrap room created for admin and manager.",
 				CreatedAt: now,
@@ -1977,7 +1976,7 @@ func (s *Service) EnsureAgentSessionRoom(req EnsureAgentSessionRoomRequest) (Roo
 	now := time.Now().UTC()
 	title := fmt.Sprintf("Anonymous Session: %s | Agent: %s (%s)", sessionID, agentName, agentID)
 	room := Room{
-		ID:              fmt.Sprintf("room-%d", now.UnixNano()),
+		ID:              s.newRoomIDLocked(),
 		Title:           title,
 		Subtitle:        formatRoomSubtitle(2),
 		Description:     "Created by the anonymous agent session API. Anonymous messages are represented as admin.",
@@ -1986,7 +1985,7 @@ func (s *Service) EnsureAgentSessionRoom(req EnsureAgentSessionRoomRequest) (Roo
 		NotifyAllAgents: true,
 		Members:         []string{adminUserID, agentUserID},
 		Messages: []Message{{
-			ID:       fmt.Sprintf("msg-%d", now.UnixNano()+1),
+			ID:       identity.NewID("msg-"),
 			SenderID: adminUserID,
 			Kind:     MessageKindEvent,
 			Event: &EventPayload{
@@ -3263,6 +3262,15 @@ func publishRoomEvent(bus *Bus, eventType string, room Room) {
 	})
 }
 
+func (s *Service) newRoomIDLocked() string {
+	for {
+		id := identity.NewID("room-")
+		if _, exists := s.rooms[id]; !exists {
+			return id
+		}
+	}
+}
+
 func (s *Service) CreateRoom(req CreateRoomRequest) (Room, error) {
 	req.SourceTeamID = strings.TrimSpace(req.SourceTeamID)
 	req.Type = apitypes.NormalizeRoomType(req.Type)
@@ -3350,7 +3358,7 @@ func (s *Service) CreateRoom(req CreateRoomRequest) (Room, error) {
 	room := Room{
 		Type:               req.Type,
 		ManagerID:          managerID,
-		ID:                 fmt.Sprintf("room-%d", time.Now().UnixNano()),
+		ID:                 s.newRoomIDLocked(),
 		Title:              title,
 		Subtitle:           formatRoomSubtitle(len(members)),
 		Description:        description,
@@ -3372,7 +3380,7 @@ func (s *Service) CreateRoom(req CreateRoomRequest) (Room, error) {
 		Members:            members,
 		Messages: []Message{
 			{
-				ID:       fmt.Sprintf("msg-%d", time.Now().UnixNano()),
+				ID:       identity.NewID("msg-"),
 				SenderID: creatorID,
 				Kind:     MessageKindEvent,
 				Event: &EventPayload{
@@ -3491,7 +3499,7 @@ func (s *Service) AddRoomMembers(req AddRoomMembersRequest) (Room, error) {
 	room.Members = append(room.Members, addedIDs...)
 	room.Subtitle = formatRoomSubtitle(len(room.Members))
 	room.Messages = append(room.Messages, Message{
-		ID:       fmt.Sprintf("msg-%d", time.Now().UnixNano()),
+		ID:       identity.NewID("msg-"),
 		SenderID: inviterID,
 		Kind:     MessageKindEvent,
 		Event: &EventPayload{
@@ -3600,7 +3608,7 @@ func (s *Service) RemoveRoomMembers(req AddRoomMembersRequest) (Room, error) {
 	}
 	room.Subtitle = formatRoomSubtitle(len(room.Members))
 	room.Messages = append(room.Messages, Message{
-		ID:       fmt.Sprintf("msg-%d", time.Now().UnixNano()),
+		ID:       identity.NewID("msg-"),
 		SenderID: inviterID,
 		Kind:     MessageKindEvent,
 		Event: &EventPayload{
@@ -4318,9 +4326,7 @@ func isPreviewFenceLanguage(value string) bool {
 
 func (s *Service) newMessage(messageID, senderID, kind, content string) Message {
 	if strings.TrimSpace(messageID) == "" {
-		// Windows can return the same UnixNano for two sends in one clock tick.
-		// The sequence keeps rapid consecutive outbox rows distinct.
-		messageID = fmt.Sprintf("msg-%d-%d", time.Now().UnixNano(), s.messageIDSeq.Add(1))
+		messageID = identity.NewID("msg-")
 	}
 	if strings.TrimSpace(kind) == "" {
 		kind = MessageKindMessage
@@ -4558,7 +4564,7 @@ func (s *Service) ensureAdminAgentRoomLocked(agentID, agentName string) (*Room, 
 
 	now := time.Now().UTC()
 	room := Room{
-		ID:          fmt.Sprintf("room-%d", now.UnixNano()),
+		ID:          s.newRoomIDLocked(),
 		Title:       agentName,
 		Subtitle:    formatRoomSubtitle(2),
 		Description: fmt.Sprintf("Bootstrap room for admin and %s.", agentName),
@@ -4566,7 +4572,7 @@ func (s *Service) ensureAdminAgentRoomLocked(agentID, agentName string) (*Room, 
 		Members:     []string{adminUserID, agentUserID},
 		Messages: []Message{
 			{
-				ID:        fmt.Sprintf("msg-%d", now.UnixNano()+1),
+				ID:        identity.NewID("msg-"),
 				SenderID:  agentUserID,
 				Content:   fmt.Sprintf("Bootstrap room created for admin and %s.", agentName),
 				CreatedAt: now,

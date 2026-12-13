@@ -13,6 +13,7 @@ import (
 
 	"csgclaw/internal/activity"
 	"csgclaw/internal/diagnostics"
+	"csgclaw/internal/identity"
 )
 
 const (
@@ -648,9 +649,9 @@ func activityEventID(event activity.RuntimeEvent) string {
 	if event.MessageID != "" {
 		parts = append(parts, event.MessageID)
 	}
-	if !event.ReceivedAt.IsZero() {
-		parts = append(parts, fmt.Sprintf("%d", event.ReceivedAt.UnixNano()))
-	}
+	// Question, action and tool updates above have a stable source ID.
+	// Anonymous events can share a message and a receive timestamp.
+	parts = append(parts, identity.NewID(""))
 	return joinActivityIDParts(parts)
 }
 

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
@@ -89,4 +90,29 @@ func TestRequestModelSurvivesLateNativeBinding(t *testing.T) {
 	if len(snapshot.Spans) == 0 || snapshot.Spans[len(snapshot.Spans)-1].Details.HTTPStatus != 400 {
 		t.Fatalf("lost delayed request observation: %+v", snapshot.Spans)
 	}
+}
+
+func TestUnboundRequestsWithSameStartTimeGetSeparateSpans(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		store := New("")
+		r := store.Begin("room", "source", "", "agent", "turn")
+		r.Running()
+		ctx := WithNativeLookup(t.Context(), store, "agent", "session", "native")
+		updateOne, finishOne := ObserveRequest(ctx, "request1")
+		updateTwo, finishTwo := ObserveRequest(ctx, "request2")
+		updateOne(429, nil)
+		updateTwo(200, nil)
+		r.RuntimeRef("session", "native", "")
+		finishOne("failed")
+		finishTwo("completed")
+		requests := map[string]int{}
+		for _, span := range r.Snapshot().Spans {
+			if span.Name == "llm.request" {
+				requests[span.ID] = span.Details.HTTPStatus
+			}
+		}
+		if len(requests) != 2 {
+			t.Fatalf("expected two independent spans: %v", requests)
+		}
+	})
 }

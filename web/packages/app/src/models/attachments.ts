@@ -1,3 +1,4 @@
+import { createUUID } from "@/shared/lib/uuid";
 import type { TranslateFn } from "./conversations";
 import type { ComposerFileReference } from "./fileReferences";
 export type AttachmentKind = "image" | "file";
@@ -5,8 +6,6 @@ export type AttachmentKind = "image" | "file";
 export const MAX_ATTACHMENTS_PER_MESSAGE = 10;
 export const MAX_ATTACHMENT_FILE_BYTES = 1024 * 1024 * 1024;
 export const MAX_ATTACHMENT_MESSAGE_BYTES = 2 * 1024 * 1024 * 1024;
-
-let attachmentDraftSequence = 0;
 
 export type AttachmentDraft = {
   directPath?: boolean;
@@ -74,14 +73,14 @@ export type AttachmentFilenameParts = {
   stem: string;
 };
 
-export function createAttachmentDrafts(files: Iterable<File>, existingCount = 0): AttachmentDraft[] {
+export function createAttachmentDrafts(files: Iterable<File>): AttachmentDraft[] {
   return Array.from(files)
     .filter((file) => file.size > 0)
-    .map((file, index) => {
+    .map((file) => {
       const mediaType = String(file.type || "application/octet-stream").trim() || "application/octet-stream";
       return {
         file,
-        id: `draft-${Date.now()}-${existingCount + index}-${++attachmentDraftSequence}-${sanitizeDraftIDPart(file.name)}`,
+        id: "draft-" + createUUID(),
         kind: attachmentKindFromMediaType(mediaType),
         mediaType,
         name: file.name || "attachment",
@@ -187,15 +186,6 @@ export function formatAttachmentSize(sizeBytes: number | null | undefined): stri
     return `${(size / (1024 * 1024)).toFixed(1)} MiB`;
   }
   return `${(size / (1024 * 1024 * 1024)).toFixed(1)} GiB`;
-}
-
-function sanitizeDraftIDPart(value: string): string {
-  return String(value || "attachment")
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9._-]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 40);
 }
 
 function attachmentSignature(name: string, sizeBytes: number): string {

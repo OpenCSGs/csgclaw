@@ -588,9 +588,10 @@ if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
 }
 
 $timestamp = Get-Date -Format "yyyyMMdd-HHmmss"
-$stagingDirectory = Join-Path ([IO.Path]::GetTempPath()) "csgclaw-diagnostics-$timestamp-$PID"
-$archivePath = Join-Path $OutputDirectory "csgclaw-diagnostics-$timestamp-$PID.zip"
-$temporaryArchivePath = Join-Path $OutputDirectory ".csgclaw-diagnostics-$timestamp-$PID.zip"
+$collectionID = "$timestamp-" + [Guid]::NewGuid().ToString("N")
+$stagingDirectory = Join-Path ([IO.Path]::GetTempPath()) "csgclaw-diagnostics-$collectionID"
+$archivePath = Join-Path $OutputDirectory "csgclaw-diagnostics-$collectionID.zip"
+$temporaryArchivePath = Join-Path $OutputDirectory ".csgclaw-diagnostics-$collectionID.zip"
 $collectedPaths = [Collections.Generic.List[string]]::new()
 $collectionErrors = [Collections.Generic.List[string]]::new()
 $workManifest = [Collections.Generic.List[object]]::new()

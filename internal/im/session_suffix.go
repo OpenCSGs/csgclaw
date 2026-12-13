@@ -9,10 +9,23 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
+	"sync"
 	"time"
 
 	"csgclaw/internal/diagnostics"
 )
+
+const smallSessionBytes = 128 << 10
+
+// Share scratch buffers only for the Windows small-file path. Never keep
+// transcript bytes in the pool or pin one buffer per inactive room.
+var smallSessionBuffers = sync.Pool{New: func() any { return new([smallSessionBytes]byte) }}
+
+func releaseSessionBuffer(buf *[smallSessionBytes]byte, used int64) {
+	clear(buf[:used])
+	smallSessionBuffers.Put(buf)
+}
 
 // The durable format remains a conventional JSONL transcript. Appends have
 // one record per commit; replacements never overwrite a live record in place.
@@ -45,6 +58,7 @@ func (c sessionCursor) writeSuffix(path, id string, start int, messages []Messag
 		data.Write(line)
 		data.WriteByte('\n')
 	}
+	delta := data.Bytes()
 	appendOnly := len(replaced) == 0 && len(messages) == 1
 	flags := os.O_RDONLY
 	if appendOnly {
@@ -67,11 +81,23 @@ func (c sessionCursor) writeSuffix(path, id string, start int, messages []Messag
 		if offset < 0 || offset >= info.Size() || info.Size()-offset > recentSessionRows*(maxSessionJSONLLineBytes+1) {
 			return sessionCursor{}, fmt.Errorf("invalid committed range for session %q", id)
 		}
-		saved := make([]byte, info.Size()-offset)
-		if _, err := file.ReadAt(saved, offset); err != nil {
+		// NTFS uses the streaming fallback. For small files read the
+		// prefix and tail together, then reuse the buffer for one write.
+		readFrom := offset
+		var buf []byte
+		if size := max(info.Size(), offset+int64(len(delta))); runtime.GOOS == "windows" && offset > 0 && size <= smallSessionBytes {
+			scratch := smallSessionBuffers.Get().(*[smallSessionBytes]byte)
+			defer releaseSessionBuffer(scratch, size)
+			buf = scratch[:info.Size()]
+			readFrom = 0
+		} else {
+			buf = make([]byte, info.Size()-offset)
+		}
+		if _, err := file.ReadAt(buf, readFrom); err != nil {
 			return sessionCursor{}, err
 		}
-		operation.Observe("im.compare_read", time.Since(started), int64(len(saved)), 1)
+		operation.Observe("im.compare_read", time.Since(started), int64(len(buf)), 1)
+		saved := buf[offset-readFrom:]
 		end := info.Size()
 		for i := len(replaced) - 1; i >= 0; i-- {
 			row := replaced[i]
@@ -80,15 +106,19 @@ func (c sessionCursor) writeSuffix(path, id string, start int, messages []Messag
 			}
 			end = row.offset
 		}
-		unchanged = bytes.Equal(saved, data.Bytes())
+		unchanged = bytes.Equal(saved, delta)
+		if !unchanged && readFrom < offset {
+			delta = append(buf[:offset], delta...)
+			offset = 0
+		}
 	}
 	switch {
 	case unchanged:
-		operation.Observe("im.file_skipped", 0, int64(data.Len()), 1)
+		operation.Observe("im.file_skipped", 0, int64(len(delta)), 1)
 	case appendOnly:
-		err = appendAndSync(file, info, data.Bytes(), operation)
+		err = appendAndSync(file, info, delta, operation)
 	default:
-		err = replaceSessionSuffix(file, info, offset, data.Bytes(), operation)
+		err = replaceSessionSuffix(file, info, offset, delta, operation)
 	}
 	if err != nil {
 		return sessionCursor{}, fmt.Errorf("write im session: %w", err)
@@ -136,7 +166,7 @@ func replaceSessionSuffix(src *os.File, info os.FileInfo, offset int64, data []b
 	var tmp *os.File
 	var cloned bool
 	var err error
-	if offset < 128<<10 {
+	if offset < smallSessionBytes {
 		tmp, err = newSessionTemp(tmpName)
 	} else {
 		tmp, cloned, err = copySessionFile(src, tmpName)
@@ -144,8 +174,13 @@ func replaceSessionSuffix(src *os.File, info os.FileInfo, offset int64, data []b
 	if err != nil {
 		return err
 	}
-	defer os.Remove(tmpName)
-	defer tmp.Close()
+	published := false
+	defer func() {
+		if !published {
+			_ = tmp.Close()
+			_ = os.Remove(tmpName)
+		}
+	}()
 	if cloned {
 		if err := tmp.Truncate(offset); err != nil {
 			return err
@@ -154,7 +189,7 @@ func replaceSessionSuffix(src *os.File, info os.FileInfo, offset int64, data []b
 			return err
 		}
 		operation.Observe("im.clone", 0, offset, 1)
-	} else {
+	} else if offset > 0 {
 		started := time.Now()
 		n, err := io.CopyN(tmp, src, offset)
 		operation.Observe("im.write", time.Since(started), n, 1)
@@ -172,7 +207,11 @@ func replaceSessionSuffix(src *os.File, info os.FileInfo, offset int64, data []b
 	if err != nil || !sameSessionFile(info, current) {
 		return fmt.Errorf("session changed during replacement")
 	}
-	return os.Rename(tmpName, path)
+	if err := os.Rename(tmpName, path); err != nil {
+		return err
+	}
+	published = true
+	return nil
 }
 
 func newSessionTemp(path string) (*os.File, error) {
