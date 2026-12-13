@@ -41,6 +41,7 @@ type Service struct {
 	modelHeaderTimeout            time.Duration
 	modelIdleTimeout              time.Duration
 	retries                       gatewayRetryQueue
+	scheduler                     gatewayScheduler
 	openCSGCredentialRefreshMu    sync.Mutex
 	responsesCapabilityMu         sync.Mutex
 	responsesUnsupported          map[string]time.Time
@@ -321,7 +322,16 @@ func (s *Service) ResponsesWebsocket(w http.ResponseWriter, r *http.Request, bot
 	}
 	defer upstream.Close()
 
-	return proxyResponsesWebsocket(r.Context(), downstream, upstream, responsesWebsocketClientPayloadRewriter(profile), newWebsocketDiagnostics(r.Context(), profile))
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	var gate *gatewaySocket
+	if isOpenCSGGateway(profile) {
+		target, _ := url.Parse(upstreamURL)
+		meta := modelRequestContext{agent: botID, model: profile.ModelID, provider: profile.ModelProviderID}
+		req := (&http.Request{URL: target, Header: headers}).WithContext(context.WithValue(ctx, modelRequestContextKey{}, meta))
+		gate = &gatewaySocket{scheduler: &s.scheduler, request: req, active: make(map[string]func())}
+	}
+	return proxyResponsesWebsocket(ctx, downstream, upstream, responsesWebsocketClientPayloadRewriter(profile), gate, newWebsocketDiagnostics(ctx, profile))
 }
 
 type taskProfileKey struct{}
@@ -1940,7 +1950,7 @@ func rewriteResponsesWebsocketClientPayload(payload []byte, profile agent.AgentP
 	return rewritten
 }
 
-func proxyResponsesWebsocket(ctx context.Context, downstream, upstream *websocket.Conn, rewriteClientPayload responsesWebsocketPayloadRewriter, diagnosticObservers ...*websocketDiagnostics) error {
+func proxyResponsesWebsocket(ctx context.Context, downstream, upstream *websocket.Conn, rewriteClientPayload responsesWebsocketPayloadRewriter, gate *gatewaySocket, diagnosticObservers ...*websocketDiagnostics) error {
 	errCh := make(chan error, 2)
 	pump := func(dst, src *websocket.Conn, rewrite responsesWebsocketPayloadRewriter, upstreamDirection bool) {
 		for {
@@ -1953,6 +1963,10 @@ func proxyResponsesWebsocket(ctx context.Context, downstream, upstream *websocke
 			original := payload
 			if rewrite != nil {
 				payload = rewrite(messageType, payload)
+			}
+			if err := gate.frame(messageType, payload, upstreamDirection); err != nil {
+				errCh <- err
+				return
 			}
 			for _, observer := range diagnosticObservers {
 				if upstreamDirection {

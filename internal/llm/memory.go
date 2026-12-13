@@ -107,6 +107,7 @@ func (s *Service) memoryText(ctx context.Context, agentID, source, effort string
 	if err != nil {
 		return "", err
 	}
+	ctx = context.WithValue(ctx, memoryRequestKey{}, true)
 	response, err := s.Responses(ctx, agentID, body)
 	if err != nil {
 		return "", err

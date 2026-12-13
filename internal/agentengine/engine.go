@@ -37,6 +37,7 @@ type conversationRuntimeAdapter interface {
 // identity, pending interactions, replay-safe event delivery, and terminal
 // result idempotency.
 type Engine struct {
+	waitForStartup       func(context.Context, string) error
 	lifecycle            *lifecycle.Coordinator
 	memory               atomic.Pointer[agentmemory.Store]
 	generateImage        imageGenerator
@@ -200,6 +201,19 @@ func (c *conversations) Run(ctx context.Context, request TurnRequest, sink Event
 	turn.ctx = diagnostics.WithRecord(turn.ctx, diagnostics.From(ctx))
 
 	turn.agentID = c.agentID
+	// Admit first to preserve ordering, deduplication and cancellation. Do
+	// not hold an execution lease while startup needs its mutation lease.
+	if c.engine.waitForStartup != nil {
+		end := diagnostics.Measure(turn.ctx, "engine.startup_wait", "csgclaw")
+		err := c.engine.waitForStartup(turn.ctx, c.agentID)
+		end()
+		if err != nil {
+			result := resultFromContext(turn.ctx, err)
+			turn.cancel()
+			c.engine.complete(identity, turn, result)
+			return result
+		}
+	}
 	diagnostics.From(turn.ctx).Capture("performance.load", map[string]any{"activity": diagnostics.ActivityFor(turn.ctx), "goroutines": goruntime.NumGoroutine()})
 	diagnostics.From(turn.ctx).Capture("execution.request", request)
 	diagnostics.From(turn.ctx).Capture("execution.room_configuration", request.RoomConfiguration)

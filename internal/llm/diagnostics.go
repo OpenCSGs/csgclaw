@@ -214,6 +214,7 @@ func (b *modelIdleBody) Close() error {
 
 type observedModelBody struct {
 	io.ReadCloser
+	release        func()
 	mu             sync.Mutex
 	stream         bool
 	line           []byte
@@ -274,6 +275,9 @@ func (b *observedModelBody) Read(p []byte) (int, error) {
 func (b *observedModelBody) Close() error {
 	err := b.ReadCloser.Close()
 	b.ended.Do(func() {
+		if b.release != nil {
+			b.release()
+		}
 		status := "interrupted"
 		if err != nil || b.failed() {
 			status = "failed"
@@ -286,6 +290,9 @@ func (b *observedModelBody) Close() error {
 }
 
 func (b *observedModelBody) complete(outcome string, err error) {
+	if b.release != nil {
+		b.release()
+	}
 	if b.finish != nil {
 		b.finish(outcome)
 	}

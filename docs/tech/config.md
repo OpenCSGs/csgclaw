@@ -222,6 +222,30 @@ Auth is also managed locally:
 - `CSGCLAW_CLIPROXY_NO_BROWSER=1` prints OAuth URLs instead of opening a browser.
 - `CSGCLAW_CLIPROXY_DISABLE_KEYCHAIN=1` disables Claude Keychain probing.
 
+### Startup messages and gateway scheduling
+
+The service can accept messages while Agents are starting.
+Each conversation keeps its normal admission and cancellation rules and waits for its target Agent's startup attempt before checking readiness.
+Agents are released independently, and messages do not start explicitly stopped Workers.
+Cancellation and shutdown stop queued execution.
+This queue lives in the running service.
+
+A CSGClaw service shares model request queues by AI Gateway host, port and credentials.
+Each group admits up to four active requests at least 100 milliseconds apart.
+Streams hold their slots until completion, closure or cancellation.
+Interactive work takes priority, favoring Agents with fewer active requests.
+Titles and memory extraction share one background slot and regain normal priority after ten seconds in the queue.
+Account-wide 429s pause every model in that group, while model limits pause only the affected model.
+HTTP queue and retry delays share a 90-second budget subject to the caller's deadline.
+WebSocket scheduling applies per response.create and idle sockets use no slots.
+Separate service instances have separate queues.
+The `engine.startup_wait` and `model.gateway_queue` timings show the two waits in diagnostics.
+
+Diagnostic context and logs batch writes for up to 120 milliseconds, and timeline snapshots coalesce over 400 milliseconds.
+Batch thresholds, diagnostic export and graceful shutdown expedite writes.
+A hard process kill or power loss can lose the last unflushed diagnostic batch.
+Message, interaction and final result persistence is unchanged.
+
 ### Shared Codex process
 
 Each CSGClaw server starts one Codex app-server on demand.

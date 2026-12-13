@@ -46,6 +46,7 @@ type contextStore struct {
 	pending      []captureWrite
 	pendingBytes int
 	writing      bool
+	window       writeWindow
 	submitted    uint64
 	completed    uint64
 	memory       map[string][]byte
@@ -296,7 +297,11 @@ func (c *contextStore) enqueue(item captureWrite) {
 	c.pendingBytes += len(item.data)
 	if !c.writing {
 		c.writing = true
+		c.window.start()
 		go c.writePending()
+	}
+	if c.pendingBytes >= 4<<20 || len(c.pending) >= 256 {
+		c.window.wake()
 	}
 	c.mu.Unlock()
 }
@@ -311,7 +316,12 @@ func (c *contextStore) writePending() {
 			c.mu.Unlock()
 			return
 		}
-		count := min(len(c.pending), 64)
+		if c.dir != "" && c.pendingBytes < 4<<20 && len(c.pending) < 256 {
+			c.mu.Unlock()
+			c.window.wait(120 * time.Millisecond)
+			c.mu.Lock()
+		}
+		count := min(len(c.pending), 256)
 		batch := append([]captureWrite(nil), c.pending[:count]...)
 		clear(c.pending[:count])
 		c.pending = c.pending[count:]
@@ -440,6 +450,9 @@ func (c *contextStore) flush(ctx context.Context) error {
 	for {
 		c.mu.Lock()
 		done := c.completed >= target
+		if !done {
+			c.window.wake()
+		}
 		c.mu.Unlock()
 		if done {
 			return nil
