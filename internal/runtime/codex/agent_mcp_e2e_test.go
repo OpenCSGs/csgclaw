@@ -148,9 +148,11 @@ func testAgentMCPBundledCodex(t *testing.T, model string, refreshDiscoveryDelay 
 	profile.BaseURL = server.URL + "/v1"
 	profile.Env["CSGCLAW_BASE_URL"] = server.URL
 	newRuntime := func() *Runtime {
-		return New(Dependencies{BinaryProvider: fakeBinaryProvider{path: binary}, AgentHome: func(string) (string, error) { return filepath.Join(home, "agent-alice"), nil }, ResolveAgent: func(agentruntime.Handle) (AgentRef, error) {
-			return AgentRef{ID: "agent-alice", Name: "alice", Profile: profile, MCPServers: map[string]any{}, RuntimeOptions: map[string]any{"memory_mode": "disabled"}}, nil
-		}})
+		return New(Dependencies{
+			SharedHome: filepath.Join(home, "codex-shared"), DisableNativeMemory: true,
+			BinaryProvider: fakeBinaryProvider{path: binary}, AgentHome: func(string) (string, error) { return filepath.Join(home, "agent-alice"), nil }, ResolveAgent: func(agentruntime.Handle) (AgentRef, error) {
+				return AgentRef{ID: "agent-alice", Name: "alice", Profile: profile, MCPServers: map[string]any{}, RuntimeOptions: map[string]any{"memory_mode": "disabled"}}, nil
+			}})
 	}
 	rt = newRuntime()
 	rt.SetAgentMCPRevisionSource(func(string) uint64 { return revision.Load() })

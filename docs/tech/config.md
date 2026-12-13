@@ -222,29 +222,37 @@ Auth is also managed locally:
 - `CSGCLAW_CLIPROXY_NO_BROWSER=1` prints OAuth URLs instead of opening a browser.
 - `CSGCLAW_CLIPROXY_DISABLE_KEYCHAIN=1` disables Claude Keychain probing.
 
-When a worker uses the Codex runtime, its local state is stored under `~/.csgclaw/agents/<agent-name>/.codex/`. The workspace lives at `~/.csgclaw/agents/<agent-name>/.codex/workspace`, shell home lives at `~/.csgclaw/agents/<agent-name>/.codex/home`, and Codex-managed files such as `auth.json`, `config.toml`, `stderr.log`, and runtime metadata are stored under `~/.csgclaw/agents/<agent-name>/.codex/home`. Local runtime directories are independent of sandbox providers.
+### Shared Codex process
 
-CSGClaw enables [Codex local memories](https://learn.chatgpt.com/docs/customization/memories) for each Codex runtime, including both memory generation and reuse in later sessions.
-Memories are isolated per Agent under `~/.csgclaw/agents/<agent-name>/.codex/home/memories/` and are not shared with the host Codex installation or another Agent.
-Use the Agent Profile page's Memory tab to enable or disable both memory generation and memory reuse; the default is enabled.
-Treat memory files as generated runtime state and keep required Agent rules in `AGENTS.md` or checked-in documentation.
-Recreating a Codex Runtime preserves durable Codex state, including the workspace, native session history and thread mappings, memory files and indexes, goals, optional authentication, plugins, rules, hooks, and the installation ID.
-Recreation replaces generated configuration and model catalogs, process metadata, queues, logs, temporary files, locks, and shell snapshots.
-Deleting the Agent still removes its complete Agent home, including memory.
+Each CSGClaw server starts one Codex app-server on demand.
+Agents use separate conversation threads, so stopping an Agent leaves the shared process running.
+Shells, browsers and MCP tools may still start child processes.
+Use the shared runtime within a single trust boundary because it does not provide OS-level file or fault isolation.
+
+Agent workspaces, configuration, skills and conversation bindings remain under `~/.csgclaw/agents/<agent-id>/.codex/`.
+CSGClaw manages eligible private chat memory per Agent and user with native Codex memory generation and reuse disabled.
+Use the Memory tab in the Agent profile to manage or disable long-term memory.
+
+Shared runtime state lives under `~/.csgclaw/codex-shared/`.
+On first access to a legacy thread, CSGClaw copies its rollout, preserves the source and records ownership in the Agent's `.codex/shared-threads/` directory.
+Back up both the Agent and shared runtime directories together.
+Before rolling back, back up the entire data directory because older versions cannot see new history in the shared store.
+
+Use server management credentials with `GET /api/v1/server/codex/status` to inspect the PID, version, Agent count, heartbeat, last exit reason and restart count.
+The process log is `~/.csgclaw/codex-shared/stderr.log`.
+CSGClaw probes the RPC connection every 15 seconds with a five-second timeout and stops an unresponsive child after three consecutive failures.
+Unexpected exits trigger restart after 1, 2, 4, 8, 16 and then 32 seconds, with backoff reset after one minute of stable uptime.
+Interrupted work is never replayed automatically.
+Review completed tool actions before continuing.
 
 For complete Codex worker profiles, CSGClaw writes `~/.csgclaw/agents/<agent-name>/.codex/home/config.toml` with an OpenAI-compatible proxy provider and always sets `wire_api = "responses"` because the Codex CLI app-server path uses the Responses API.
 When the profile supplies both the model name and base URL, CSGClaw removes inherited `model_providers` from the Agent's generated configuration before adding its managed proxy provider.
 This also cleans existing Agent configuration when it is regenerated, preventing unused host providers from failing read-only mode's strict configuration checks while leaving the host Codex configuration unchanged.
-When Codex memory is enabled, CSGClaw sets `memories.min_rollout_idle_hours = 1`, the minimum supported idle window, so completed room threads become eligible for background extraction sooner.
-Because Codex skips the currently active thread, CSGClaw forks an invisible checkpoint after a successful room turn, at most once per conversation per hour, without changing the thread that continues serving the room.
-After the checkpoint has been idle for one hour, CSGClaw sends an invisible maintenance turn on the Runtime's private maintenance thread so memory extraction can run even when the user never opens another room.
-Checkpoint and maintenance output is not delivered to the room, but the background extraction and consolidation requests consume model usage and may still be deferred by Codex's rate-limit guard.
-After a successful maintenance trigger, CSGClaw retains the checkpoint for 30 minutes so the asynchronous memory pipeline can finish, then deletes it to keep the Codex thread store bounded.
 The generated provider uses HTTP Responses rather than Responses WebSocket.
 If the upstream provider reports the Responses endpoint as unsupported, or the embedded CLIProxy Codex/ClaudeCode Responses backend returns a 5xx for a text-only request, CSGClaw keeps the Codex-side Responses configuration and falls back to upstream chat completions behind the proxy.
 Runtime validation probes the chat completions fallback when Responses is unsupported, so an invalid base URL cannot pass startup merely because `/responses` returned `404`.
 When an in-use model provider's base URL, API key, or headers change, CSGClaw checks the new transport before saving it and preserves the previous working configuration if the check fails.
-The raw upstream API key is not written to this file; it is injected into the runtime environment through `env_key = "OPENAI_API_KEY"`.
+CSGClaw supplies the local proxy credential for the owning Agent when starting or resuming a thread.
 
 When a worker uses the Codex runtime, CSGClaw launches the Codex CLI bundled next to the CSGClaw executable with `codex app-server --listen stdio://`. It does not use `PATH`, `CSGCLAW_CODEX_PATH`, or `CSGCLAW_CODEX_ACP_PATH`; reinstall CSGClaw if that bundled executable is missing.
 

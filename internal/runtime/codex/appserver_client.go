@@ -111,7 +111,12 @@ func (c *appServerClient) call(ctx context.Context, method string, params any, p
 	if params != nil {
 		msg["params"] = params
 	}
-	diagnostics.From(ctx).Capture("runtime.rpc_request", msg)
+	if method == "thread/start" || method == "thread/resume" {
+		// Thread overrides include per-Agent headers and shell credentials.
+		diagnostics.From(ctx).Capture("runtime.rpc_request", map[string]any{"id": id, "method": method})
+	} else {
+		diagnostics.From(ctx).Capture("runtime.rpc_request", msg)
+	}
 	afterWrite := func() {
 		if initialize != nil {
 			initialize.sent = time.Now()

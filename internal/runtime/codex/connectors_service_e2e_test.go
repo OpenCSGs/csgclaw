@@ -167,9 +167,11 @@ func TestAppsServiceBundledCodexLifecycleE2E(t *testing.T) {
 	platform := httptest.NewServer(mux)
 	defer platform.Close()
 	profile := agentruntime.Profile{Provider: "api", ModelID: "fixture-model", BaseURL: platform.URL + "/v1", APIKey: agentToken, Env: map[string]string{"CSGCLAW_CALLER_AGENT_ID": agentID, "CSGCLAW_BASE_URL": platform.URL, agentAccessTokenEnv: agentToken}}
-	rt := New(Dependencies{BinaryProvider: fakeBinaryProvider{path: binary}, AgentHome: func(string) (string, error) { return filepath.Join(home, agentID), nil }, ResolveAgent: func(agentruntime.Handle) (AgentRef, error) {
-		return AgentRef{ID: agentID, Name: "alice", Profile: profile, MCPServers: map[string]any{}, RuntimeOptions: map[string]any{"memory_mode": "disabled"}}, nil
-	}})
+	rt := New(Dependencies{
+		SharedHome: filepath.Join(home, "codex-shared"), DisableNativeMemory: true,
+		BinaryProvider: fakeBinaryProvider{path: binary}, AgentHome: func(string) (string, error) { return filepath.Join(home, agentID), nil }, ResolveAgent: func(agentruntime.Handle) (AgentRef, error) {
+			return AgentRef{ID: agentID, Name: "alice", Profile: profile, MCPServers: map[string]any{}, RuntimeOptions: map[string]any{"memory_mode": "disabled"}}, nil
+		}})
 	activeRuntime.Store(rt)
 	defer rt.Close()
 	rt.SetAgentMCPRevisionSource(service.Revision)

@@ -139,9 +139,11 @@ func testContextBundledCodex(t *testing.T, mode string) {
 	}
 	profile.BaseURL = server.URL + "/v1"
 	delete(profile.Env, "CSGCLAW_BASE_URL")
-	rt := New(Dependencies{EventSink: NewEventSink(), BinaryProvider: fakeBinaryProvider{path: binary}, AgentHome: func(string) (string, error) { return filepath.Join(home, "agent"), nil }, ResolveAgent: func(agentruntime.Handle) (AgentRef, error) {
-		return AgentRef{ID: "alice", Name: "alice", Profile: profile, RuntimeOptions: map[string]any{"memory_mode": "disabled"}}, nil
-	}})
+	rt := New(Dependencies{
+		SharedHome: filepath.Join(home, "codex-shared"), DisableNativeMemory: true,
+		EventSink: NewEventSink(), BinaryProvider: fakeBinaryProvider{path: binary}, AgentHome: func(string) (string, error) { return filepath.Join(home, "agent"), nil }, ResolveAgent: func(agentruntime.Handle) (AgentRef, error) {
+			return AgentRef{ID: "alice", Name: "alice", Profile: profile, RuntimeOptions: map[string]any{"memory_mode": "disabled"}}, nil
+		}})
 	defer rt.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -202,7 +204,7 @@ func testContextBundledCodex(t *testing.T, mode string) {
 	}
 	if mode == "missing_used_rollout" {
 		manager := rt.SessionManager().(*appServerManager)
-		dir := manager.liveSession(h.RuntimeID).spec.CodexHomeDir
+		dir := manager.shared.home
 		if _, err := rt.Stop(ctx, h); err != nil {
 			t.Fatal(err)
 		}

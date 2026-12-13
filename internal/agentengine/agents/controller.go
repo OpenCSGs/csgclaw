@@ -1964,6 +1964,13 @@ func (s *Controller) removeAgentRuntime(ctx context.Context, existing Agent, pre
 	if err != nil {
 		return err
 	}
+	if cleaner, ok := rt.(interface {
+		DeleteAgentHistory(context.Context, string) error
+	}); ok {
+		if err := cleaner.DeleteAgentHistory(ctx, existing.ID); err != nil {
+			return fmt.Errorf("remove Agent native history: %w", err)
+		}
+	}
 	if err := removeAgentRuntimeHome(agentHome, preserveMemory); err != nil {
 		return fmt.Errorf("%w: %v", ErrHomeCleanup, err)
 	}

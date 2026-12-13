@@ -33,6 +33,8 @@ func processExitMessage(exit *diagnostics.ProcessExit) [2]string {
 		zh, en = "Codex 进程已退出，本轮尚未完成", "Codex exited before this turn finished"
 	case "stop_requested":
 		zh, en = "CSGClaw 已请求关闭 Codex 进程，本轮未完成", "CSGClaw requested a Codex shutdown before this turn finished"
+	case "heartbeat_timeout":
+		zh, en = "Codex 进程连续三次未响应健康检查，CSGClaw 已请求重启", "Codex missed three health checks. CSGClaw requested a restart"
 	case "protocol_closed":
 		zh, en = "CSGClaw 与 Codex 的通信中断，进程已停止", "Communication with Codex was lost and the process stopped"
 	}

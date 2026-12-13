@@ -105,6 +105,7 @@ type SessionHandle struct {
 }
 
 type Session struct {
+	Shared                         bool
 	PreserveSkills                 bool
 	ExtensionDigests               map[string]string
 	RuntimeID                      string
@@ -166,6 +167,9 @@ type BinaryProvider interface {
 }
 
 type Dependencies struct {
+	// SharedHome is owned by this CSGClaw instance. Standalone native clients
+	// without managed identity/memory continue to own their own Codex home.
+	SharedHome            string
 	ModelCatalog          func(agentID string) []codexmodel.Profile
 	DisableNativeMemory   bool
 	ResolveRoomProfile    func(string, string, taskconfig.Config) (agentruntime.Profile, error)
@@ -256,6 +260,9 @@ var (
 )
 
 func New(deps Dependencies) *Runtime {
+	if deps.SharedHome != "" {
+		deps.DisableNativeMemory = true
+	}
 	return &Runtime{deps: deps}
 }
 
@@ -893,6 +900,9 @@ func (r *Runtime) sessionManager() Manager {
 			return writeJSONFile(r.writePrivateFile, filepath.Join(dir, sessionFileName), meta)
 		},
 	})
+	if r.deps.SharedHome != "" {
+		manager.shared = newSharedServer(manager, r.deps.SharedHome)
+	}
 	manager.deps.HydrateSession = func(ctx context.Context, handle SessionHandle) (*Session, error) {
 		return r.hydratePersistedSession(ctx, manager, handle)
 	}
@@ -2401,6 +2411,12 @@ type sessionMetadata struct {
 }
 
 func sessionToRuntimeMetadata(session *Session) runtimeMetadata {
+	// A shared PID must never be treated as the property of an Agent,
+	// including after a crash or by an older binary during rollback.
+	pid := session.ProcessID
+	if session.Shared {
+		pid = 0
+	}
 	return normalizeRuntimeMetadata(runtimeMetadata{
 		PreserveSkills: session.PreserveSkills,
 		RuntimeID:      session.RuntimeID,
@@ -2408,7 +2424,7 @@ func sessionToRuntimeMetadata(session *Session) runtimeMetadata {
 		AgentName:      session.AgentName,
 		BinaryPath:     session.BinaryPath,
 		SessionID:      session.SessionID,
-		ProcessID:      session.ProcessID,
+		ProcessID:      pid,
 		State:          agentruntime.StateRunning,
 		CreatedAt:      session.CreatedAt,
 		StartedAt:      session.StartedAt,
