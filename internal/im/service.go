@@ -202,7 +202,8 @@ type Service struct {
 	legacyNotifier       func(User) bool
 	diagnosticsOnce      sync.Once
 	diagnostics          *diagnostics.Store
-	mu                   sync.RWMutex
+	mu                   serviceMutex
+	cursors              map[string]sessionCursor
 	bus                  *Bus
 	statePath            string
 	diskStamp            imDiskStamp
@@ -525,6 +526,10 @@ func statFileStamp(path string) fileStamp {
 	if err != nil {
 		return fileStamp{}
 	}
+	return stampFromInfo(info)
+}
+
+func stampFromInfo(info os.FileInfo) fileStamp {
 	return fileStamp{
 		exists:          true,
 		size:            info.Size(),
@@ -2748,8 +2753,8 @@ func (s *Service) CreateMessageOnce(req CreateMessageRequest) (Message, bool, er
 	}
 	defer discardPreparedAttachments(prepared)
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	write := s.lockMessage(roomID, req.Locale, len(prepared) > 0 || req.RelatesTo != nil, false)
+	defer write.unlock()
 
 	senderUserID := s.resolveUserIDLocked(senderID)
 	if _, ok := s.users[senderUserID]; !ok {
@@ -2823,16 +2828,22 @@ func (s *Service) CreateMessageOnce(req CreateMessageRequest) (Message, bool, er
 		return Message{}, false, err
 	}
 	message.Attachments = attachments
-	s.assignAutonomousSequence(room, &message)
-	room.Messages = append(room.Messages, message)
-	// Appending a user message changes only this room and the index. Do not
-	// checkpoint another room's transient work or collect its assets here.
-	if err := s.saveMessageProjectionLocked(*room, false); err != nil {
-		rollbackRoom()
-		if rollbackErr := s.saveLocked(); rollbackErr != nil {
-			return Message{}, false, errors.Join(err, fmt.Errorf("restore IM state after failed message save: %w", rollbackErr))
+	if write.id != "" {
+		if err := write.commit(room, sessionEdit{at: -1, message: message}, false); err != nil {
+			return Message{}, false, err
 		}
-		return Message{}, false, err
+	} else {
+		s.assignAutonomousSequence(room, &message)
+		room.Messages = append(room.Messages, message)
+		// Appending a user message changes only this room and the index. Do not
+		// checkpoint another room's transient work or collect its assets here.
+		if err := s.saveMessageProjectionLocked(*room, false); err != nil {
+			rollbackRoom()
+			if rollbackErr := s.saveLocked(); rollbackErr != nil {
+				return Message{}, false, errors.Join(err, fmt.Errorf("restore IM state after failed message save: %w", rollbackErr))
+			}
+			return Message{}, false, err
+		}
 	}
 	if !req.DiagnosticStart.IsZero() {
 		s.Diagnostics().Source(roomID, message.ID, req.DiagnosticStart)
@@ -2875,10 +2886,10 @@ func (s *Service) DeliverMessageContext(ctx context.Context, req DeliverMessageR
 	mentionID, content := strings.TrimSpace(req.MentionID), strings.TrimSpace(req.Content)
 
 	finishWait := operation.Measure("im.lock_wait")
-	s.mu.Lock()
+	write := s.lockMessage(roomID, "", len(prepared) > 0 || strings.TrimSpace(req.ThreadRootID) != "", strings.TrimSpace(req.MessageID) != "")
 	finishWait()
-	finishHold := operation.Measure("im.lock_hold")
-	defer func() { finishHold(); s.mu.Unlock() }()
+	write.hold = operation.Measure("im.lock_hold")
+	defer write.unlock()
 	if senderID == "" {
 		senderID = s.currentUserID
 	}
@@ -2946,6 +2957,7 @@ func (s *Service) DeliverMessageContext(ctx context.Context, req DeliverMessageR
 		return Message{}, err
 	}
 	message.Attachments = attachments
+	operationKind := MessageAppend
 	if replaceIndex >= 0 {
 		previous := room.Messages[replaceIndex]
 		message.RoomSequence = previous.RoomSequence
@@ -2954,34 +2966,32 @@ func (s *Service) DeliverMessageContext(ctx context.Context, req DeliverMessageR
 		if !IsAgentActivityMessage(previous) || IsAgentActivityMessage(message) {
 			message.ScionRecipientID = previous.ScionRecipientID
 		}
-		s.assignAutonomousSequence(room, &message)
-		operationKind := MessageUpdate
+		operationKind = MessageUpdate
 		if req.RefreshCreatedAt {
 			operationKind = MessageMove
-			room.Messages = append(room.Messages[:replaceIndex], room.Messages[replaceIndex+1:]...)
-			room.Messages = append(room.Messages, message)
 		} else {
 			message.CreatedAt = previous.CreatedAt
-			room.Messages[replaceIndex] = message
 		}
-		s.rebuildThreadStatesLocked(room)
+	}
+	edit := sessionEdit{at: replaceIndex, message: message, move: operationKind == MessageMove}
+	if write.id != "" {
+		if err := write.commit(room, edit, req.Transient, operation); err != nil {
+			return Message{}, err
+		}
+	} else {
+		s.assignAutonomousSequence(room, &message)
+		edit.message = message
+		room.Messages = edit.apply(room.Messages)
+		if replaceIndex >= 0 {
+			s.rebuildThreadStatesLocked(room)
+		}
 		if err := s.saveMessageProjectionLocked(*room, req.Transient, operation); err != nil {
 			return Message{}, err
 		}
-		presented := s.presentMessageLocked(*room, message, "")
-		finishPublish := operation.Measure("im.publish")
-		s.publishMessageCreatedLocked(roomID, senderID, presented, operationKind)
-		finishPublish()
-		return presented, nil
-	}
-	s.assignAutonomousSequence(room, &message)
-	room.Messages = append(room.Messages, message)
-	if err := s.saveMessageProjectionLocked(*room, req.Transient, operation); err != nil {
-		return Message{}, err
 	}
 	presented := s.presentMessageLocked(*room, message, "")
 	finishPublish := operation.Measure("im.publish")
-	s.publishMessageCreatedLocked(roomID, senderID, presented, MessageAppend)
+	s.publishMessageCreatedLocked(roomID, senderID, presented, operationKind)
 	finishPublish()
 	return presented, nil
 }
@@ -2996,10 +3006,10 @@ func (s *Service) UpdateDeliveredMessageMetadataContext(ctx context.Context, roo
 	defer operation.Finish()
 
 	wait := operation.Measure("im.lock_wait")
-	s.mu.Lock()
+	write := s.lockMessage(roomID, "", false, true)
 	wait()
-	hold := operation.Measure("im.lock_hold")
-	defer func() { hold(); s.mu.Unlock() }()
+	write.hold = operation.Measure("im.lock_hold")
+	defer write.unlock()
 	room, ok := s.rooms[roomID]
 	if !ok {
 		return Message{}, ErrRoomNotFound
@@ -3012,29 +3022,38 @@ func (s *Service) UpdateDeliveredMessageMetadataContext(ctx context.Context, roo
 		if room.Messages[i].SenderID != senderID {
 			return Message{}, fmt.Errorf("message belongs to another sender")
 		}
-		previousMetadata := room.Messages[i].Metadata
-		previousThreads := room.Threads
-		room.Messages[i].Metadata = utils.CloneAnyMap(metadata)
-		s.rebuildThreadStatesLocked(room)
-		var saveErr error
-		if room.CloudAgent != nil && s.statePath != "" && len(room.Threads) == len(previousThreads) {
-			// Cloud dispatch checkpoints leave the room index intact.
-			saveErr = saveRoomThreadsForState(s.statePath, *room, operation)
-			if saveErr == nil {
-				saveErr = saveRoomMessagesForState(s.statePath, *room, operation)
-			}
-			if saveErr == nil {
-				s.diskStamp = s.snapshotDiskStampLocked()
+		if write.id != "" {
+			updated := room.Messages[i]
+			updated.Metadata = utils.CloneAnyMap(metadata)
+			if err := write.commit(room, sessionEdit{at: i, message: updated}, false, operation); err != nil {
+				return Message{}, err
 			}
 		} else {
-			saveErr = s.saveMessageProjectionLocked(*room, false, operation)
-		}
-		if saveErr != nil {
-			if room.CloudAgent != nil {
-				room.Messages[i].Metadata = previousMetadata
-				room.Threads = previousThreads
+			delete(s.cursors, room.ID)
+			previousMetadata := room.Messages[i].Metadata
+			previousThreads := room.Threads
+			room.Messages[i].Metadata = utils.CloneAnyMap(metadata)
+			s.rebuildThreadStatesLocked(room)
+			var saveErr error
+			if room.CloudAgent != nil && s.statePath != "" && len(room.Threads) == len(previousThreads) {
+				// Cloud dispatch checkpoints leave the room index intact.
+				saveErr = saveRoomThreadsForState(s.statePath, *room, operation)
+				if saveErr == nil {
+					saveErr = saveRoomMessagesForState(s.statePath, *room, operation)
+				}
+				if saveErr == nil {
+					s.recordSessionStampLocked(room.ID)
+				}
+			} else {
+				saveErr = s.saveMessageProjectionLocked(*room, false, operation)
 			}
-			return Message{}, saveErr
+			if saveErr != nil {
+				if room.CloudAgent != nil {
+					room.Messages[i].Metadata = previousMetadata
+					room.Threads = previousThreads
+				}
+				return Message{}, saveErr
+			}
 		}
 		presented := s.presentMessageLocked(*room, room.Messages[i], "")
 		s.publishMessageCreatedLocked(roomID, senderID, presented, MessageUpdate)
@@ -3054,12 +3073,11 @@ func (s *Service) DeliverEvent(req DeliverEventRequest) (Message, error) {
 	if content == "" && req.Event == nil {
 		return Message{}, fmt.Errorf("event content is required")
 	}
+	write := s.lockMessage(roomID, "", false, strings.TrimSpace(req.MessageID) != "")
+	defer write.unlock()
 	if senderID == "" {
 		senderID = s.currentUserID
 	}
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
 
 	senderUserID := s.resolveUserIDLocked(senderID)
 	if _, ok := s.users[senderUserID]; !ok {
@@ -3131,29 +3149,41 @@ func (s *Service) DeliverEvent(req DeliverEventRequest) (Message, error) {
 			if equalDeliveredEventMessage(existing, message) {
 				return s.presentMessageLocked(*room, existing, ""), nil
 			}
-			room.Messages[idx] = message
-			if err := s.saveMessageProjectionLocked(*room, false); err != nil {
-				room.Messages[idx] = existing
-				return Message{}, err
+			if write.id != "" {
+				if err := write.commit(room, sessionEdit{at: idx, message: message}, false); err != nil {
+					return Message{}, err
+				}
+			} else {
+				room.Messages[idx] = message
+				if err := s.saveMessageProjectionLocked(*room, false); err != nil {
+					room.Messages[idx] = existing
+					return Message{}, err
+				}
 			}
 			presented := s.presentMessageLocked(*room, message, "")
 			s.publishMessageCreatedLocked(roomID, senderID, presented, MessageUpdate)
 			return presented, nil
 		}
 	}
-	previousThreads := room.Threads
-	if message.RelatesTo != nil {
-		s.ensureThreadStateLocked(room, message.RelatesTo.EventID)
-	}
-	previousMessages := room.Messages
-	previousAutonomousState := cloneAutonomousState(room.AutonomousState)
-	s.assignAutonomousSequence(room, &message)
-	room.Messages = append(room.Messages, message)
-	if err := s.saveMessageProjectionLocked(*room, false); err != nil {
-		room.Messages = previousMessages
-		room.Threads = previousThreads
-		room.AutonomousState = previousAutonomousState
-		return Message{}, err
+	if write.id != "" {
+		if err := write.commit(room, sessionEdit{at: -1, message: message}, false); err != nil {
+			return Message{}, err
+		}
+	} else {
+		previousThreads := room.Threads
+		if message.RelatesTo != nil {
+			s.ensureThreadStateLocked(room, message.RelatesTo.EventID)
+		}
+		previousMessages := room.Messages
+		previousAutonomousState := cloneAutonomousState(room.AutonomousState)
+		s.assignAutonomousSequence(room, &message)
+		room.Messages = append(room.Messages, message)
+		if err := s.saveMessageProjectionLocked(*room, false); err != nil {
+			room.Messages = previousMessages
+			room.Threads = previousThreads
+			room.AutonomousState = previousAutonomousState
+			return Message{}, err
+		}
 	}
 	presented := s.presentMessageLocked(*room, message, "")
 	s.publishMessageCreatedLocked(roomID, senderID, presented, MessageAppend)
@@ -4401,6 +4431,7 @@ func appendMissingMentions(base, extra []Mention) []Mention {
 }
 
 func (s *Service) saveLocked(operations ...*diagnostics.Operation) error {
+	clear(s.cursors)
 	operation := diagnostics.OperationArg(operations)
 	if s.statePath == "" {
 		operation.Attribute("persistence", "memory_only")
@@ -4418,6 +4449,7 @@ func (s *Service) saveLocked(operations ...*diagnostics.Operation) error {
 }
 
 func (s *Service) saveRoomLocked(room Room) error {
+	delete(s.cursors, room.ID)
 	if s.statePath == "" {
 		return nil
 	}
@@ -4446,6 +4478,7 @@ func (s *Service) saveRoomLocked(room Room) error {
 // installNormalizedLocked takes ownership of a fresh, normalized bootstrap.
 // LoadBootstrap already normalizes disk state, including legacy identities.
 func (s *Service) installNormalizedLocked(state Bootstrap) {
+	clear(s.cursors)
 	users := state.Users
 	rooms := state.Rooms
 
@@ -4595,6 +4628,7 @@ func latestRoomMessageAt(room Room) time.Time {
 }
 
 func (s *Service) saveMessageProjectionLocked(room Room, transient bool, operations ...*diagnostics.Operation) error {
+	delete(s.cursors, room.ID)
 	operation := diagnostics.OperationArg(operations)
 	if transient {
 		operation.Attribute("persistence", "transient")
@@ -4645,12 +4679,20 @@ func (s *Service) commitRoomIndexLocked(changedSession string, operations ...*di
 	}
 	s.diskStamp.stateFile = statFileStamp(s.statePath)
 	if changedSession != "" {
-		base := filepath.Dir(s.statePath)
-		s.diskStamp.roomFiles[changedSession] = statFileStamp(filepath.Join(base, sessionRelativePath(changedSession)))
-		s.diskStamp.sessionsDir = statFileStamp(filepath.Join(base, sessionsDirName))
-		s.diskStamp.threadsDir = statFileStamp(filepath.Join(base, threadsDirName))
+		s.recordSessionStampLocked(changedSession)
 	}
 	return nil
+}
+
+func (s *Service) recordSessionStampLocked(id string) {
+	if !s.diskStamp.initialized {
+		return
+	}
+	delete(s.cursors, id)
+	base := filepath.Dir(s.statePath)
+	s.diskStamp.roomFiles[id] = statFileStamp(filepath.Join(base, sessionRelativePath(id)))
+	s.diskStamp.sessionsDir = statFileStamp(filepath.Join(base, sessionsDirName))
+	s.diskStamp.threadsDir = statFileStamp(filepath.Join(base, threadsDirName))
 }
 
 func sameRoomMembers(a, b []string) bool {
