@@ -33,6 +33,13 @@ func TestWorkspaceMountReadWrite(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(host, testBucket, "project", "existing.txt"), []byte("existing"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	prefix := filepath.Join(host, testBucket, "implicit")
+	if err := os.Mkdir(prefix, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(prefix, "last.txt"), []byte("last"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	addr := serveTestS3(t, host)
 	upstream := httputil.NewSingleHostReverseProxy(&url.URL{Scheme: "http", Host: addr})
 	var uploadedParts atomic.Int32
@@ -91,6 +98,32 @@ func TestWorkspaceMountReadWrite(t *testing.T) {
 		t.Fatalf("reported path and mounted root differ: %v", err)
 	}
 	files := MountedFiles{Root: root}
+	t.Run("recreate after the last object is deleted", func(t *testing.T) {
+		ctx := t.Context()
+		if _, err := root.Lstat("implicit"); err != nil {
+			t.Fatal(err)
+		}
+		if err := files.Delete(ctx, "implicit/last.txt", false); err != nil {
+			t.Fatal(err)
+		}
+		for deadline := time.Now().Add(12 * time.Second); ; {
+			if _, err := root.Lstat("implicit"); errors.Is(err, os.ErrNotExist) {
+				break
+			} else if err != nil || time.Now().After(deadline) {
+				t.Fatalf("expected the empty prefix to disappear: %v", err)
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		if err := files.Mkdir(ctx, "implicit"); err != nil {
+			t.Fatalf("recreate vanished prefix: %v", err)
+		}
+		if err := files.Mkdir(ctx, "implicit"); !errors.Is(err, ErrFileExists) {
+			t.Fatalf("mkdir against an existing folder: %v", err)
+		}
+		if err := files.Mkdir(ctx, "project/existing.txt"); !errors.Is(err, ErrFileExists) {
+			t.Fatalf("mkdir against an existing file: %v", err)
+		}
+	})
 	point := filepath.Join(drive.Point, "project")
 	for range 2 {
 		if err = m.Ensure(t.Context(), drive.ID); err != nil {
