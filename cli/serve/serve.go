@@ -665,7 +665,12 @@ func startServer(ctx context.Context, run *command.Context, cfg config.Config, s
 	return startServerWithConfigPath(ctx, run, cfg, svc, imSvc, imBus, feishuSvc, "", output)
 }
 
-func startServerWithConfigPath(ctx context.Context, run *command.Context, cfg config.Config, svc *agent.Controller, imSvc *im.Service, imBus *im.Bus, feishuSvc *feishu.Service, configPath, output string, opts ...serveOptions) error {
+func startServerWithConfigPath(ctx context.Context, run *command.Context, cfg config.Config, svc *agent.Controller, imSvc *im.Service, imBus *im.Bus, feishuSvc *feishu.Service, configPath, output string, opts ...serveOptions) (resultErr error) {
+	// The channel workers and bindings use the runtime registry while draining.
+	// Close its owner after startServerWithConfigPath has unwound their defers.
+	if svc != nil {
+		defer func() { resultErr = errors.Join(resultErr, svc.Close()) }()
+	}
 	if imSvc != nil {
 		defer func() {
 			flushCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -1004,7 +1009,7 @@ func startServerWithConfigPath(ctx context.Context, run *command.Context, cfg co
 					slog.Warn("some configured agents failed to start", "error", err)
 				}
 			}()
-		}, RuntimeCloser: svc,
+		},
 	})
 }
 

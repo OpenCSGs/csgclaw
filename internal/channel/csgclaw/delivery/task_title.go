@@ -60,7 +60,12 @@ func NewTaskTitleCallback(ctx context.Context, rooms *im.Service, models TaskTit
 				}
 				return
 			}
-			slog.Debug("task title generation failed", "room_id", turn.RoomID)
+			if ctx.Err() == nil {
+				if err := rooms.KeepTaskTitle(turn.RoomID, turn.SourceMessageID); err != nil {
+					slog.Warn("save fallback task title failed", "room_id", turn.RoomID)
+				}
+				slog.Debug("task title generation failed", "room_id", turn.RoomID)
+			}
 		}()
 	}
 }

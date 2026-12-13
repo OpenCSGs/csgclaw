@@ -109,13 +109,13 @@ describe("collaboration status dock", () => {
     expect(onStop.mock.calls).toEqual([[failed, "all"]]);
   });
 
-  it("exposes pending members and failures without expanding anything", () => {
+  it("shows pending members and retires the dock when a failure moves to the transcript", () => {
     const { rerender } = render(
       <CollaborationStatus roomID="room" messages={[]} participants={[participant]} usersById={usersById} t={t} />,
     );
     expect(screen.getByText("Developer")).toBeVisible();
     rerender(<CollaborationStatus roomID="room" messages={[message("failed")]} usersById={usersById} t={t} />);
-    expect(screen.getByText("Provider unavailable")).toBeVisible();
+    expect(screen.queryByText("Provider unavailable")).not.toBeInTheDocument();
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
   });
 

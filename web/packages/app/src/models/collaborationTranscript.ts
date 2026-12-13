@@ -1,7 +1,7 @@
 import { isAutonomousCoordinationNotice, isScionIssueReply, parseAgentActivity } from "./agentActivity";
 import { messageResources } from "./conversationResources";
 import { isDirectConversation, localIdentitiesMatch, type IMConversation, type IMMessage } from "./conversations";
-import { parseTurnProgress, progressActive, type TurnProgress } from "./turnProgress";
+import { parseTurnProgress, progressActive, turnProgressFailed, type TurnProgress } from "./turnProgress";
 import { AgentActivityMsgTypes } from "@/shared/constants/messages";
 
 const silentReply = "<csgclaw-silent/>";
@@ -37,10 +37,18 @@ export function collaborationTranscript(messages: readonly IMMessage[]) {
           content,
           created_at: validTime(progress.ended_at) ? progress.ended_at : message.created_at,
         });
-      } else if (progress.model_request && progress.model_request.state !== "recovered") {
+      } else if (
+        turnProgressFailed(progress) ||
+        (progressActive(progress) && progress.model_request?.state === "retrying")
+      ) {
         // Surface failures and retries without exposing an unfinished or
         // private Agent reply in the collaboration transcript.
-        publicMessages.push({ ...message, content: "\u200b", attachments: [] });
+        publicMessages.push({
+          ...message,
+          content: "\u200b",
+          attachments: [],
+          created_at: validTime(progress.ended_at) ? progress.ended_at : message.created_at,
+        });
       }
       continue;
     }

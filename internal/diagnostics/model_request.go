@@ -25,6 +25,7 @@ type ModelRequestStatus struct {
 	RetryAt               *time.Time `json:"retry_at,omitempty"`
 	RetryAfterSeconds     int64      `json:"retry_after_seconds,omitempty"`
 	RetryWaitLimitSeconds int64      `json:"retry_wait_limit_seconds,omitempty"`
+	RetryBudgetSeconds    int64      `json:"retry_budget_seconds,omitempty"`
 	At                    time.Time  `json:"-"`
 }
 

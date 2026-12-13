@@ -265,6 +265,9 @@ func Run(opts Options) error {
 	if opts.ScheduledTask != nil {
 		go opts.ScheduledTask.Start(opts.Context)
 	}
+	if opts.Team != nil {
+		go opts.Team.RunTimeouts(runCtx)
+	}
 
 	shutdownDone := make(chan struct{})
 	var shutdownErr error

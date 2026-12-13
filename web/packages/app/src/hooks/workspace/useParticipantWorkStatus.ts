@@ -254,8 +254,7 @@ export function useParticipantWorkStatus({ agents, users }: UseParticipantWorkSt
             stopSending: stopRequest?.state === "sending" && !stopRequest.error,
             stopping: Boolean(
               lease.stop_state === "stop_requested" ||
-              (!lease.stop_state && lease.stop_requested_at) ||
-              stopRequest?.state === "accepted",
+              (!lease.stop_state && (lease.stop_requested_at || stopRequest?.state === "accepted")),
             ),
             thinkingText: thinking,
             thinkingTruncated: lease.status?.thinking?.truncated === true,

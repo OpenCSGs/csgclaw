@@ -163,6 +163,7 @@ func readSkillSummary(ctx context.Context, root *os.Root, name string) (SkillSum
 	reader := bufio.NewReader(io.LimitReader(file, maxSkillMetadataBytes+1))
 	line, err := reader.ReadString('\n')
 	if strings.TrimSpace(strings.TrimPrefix(line, "\ufeff")) != "---" {
+		item.Error = "missing_metadata"
 		return item, true
 	}
 	var metadata strings.Builder

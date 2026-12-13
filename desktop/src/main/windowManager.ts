@@ -15,7 +15,7 @@ import { isWindowsDesktop, windowsAppIconPath } from "./platform";
 import { installPermissionPolicy } from "./permissionPolicy";
 import { WindowsTaskbarIcon } from "./windowsTaskbar";
 import { syncWindowsShortcutIcon } from "./windowsShortcuts";
-import { logDesktopError } from "./desktopLogger";
+import { logDesktopError, logDesktopInfo } from "./desktopLogger";
 
 export type WindowManagerOptions = {
   onLoadFailure: (error: Error) => void;
@@ -25,6 +25,7 @@ export type WindowManagerOptions = {
 export class WindowManager {
   private allowedOrigin = "";
   private authToken = "";
+  private starting = false;
   private mainWindow: BrowserWindow | null = null;
   private nativeBrowser: NativeBrowserManager | null = null;
   private readonly windowsTaskbarIcon = new WindowsTaskbarIcon(
@@ -66,15 +67,40 @@ export class WindowManager {
     return this.nativeBrowser;
   }
 
+  showStartup(locale: string): void {
+    if (this.window || this.options.shouldQuit()) return;
+    this.starting = true;
+    const window = this.createWindow();
+    const zh = /^zh(?:[-_]|$)/i.test(locale);
+    const label = zh ? "正在启动 CSGClaw…" : "Starting CSGClaw…";
+    const html = `<!doctype html><html lang="${zh ? "zh" : "en"}">
+      <meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+      <title>CSGClaw</title><style>
+      body{margin:0;display:grid;place-items:center;height:100vh;color-scheme:light dark;
+        background:Canvas;color:CanvasText;font:16px system-ui,sans-serif;-webkit-app-region:drag}
+      main{text-align:center}progress{display:block;margin:16px auto;width:180px;accent-color:#6172f3}
+      </style><main role="status">${label}<progress></progress></main></html>`;
+    void window.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`).catch((error) => {
+      if (this.starting && !window.isDestroyed()) logDesktopError("startup-view-failed", error);
+    });
+  }
+
   async open(): Promise<BrowserWindow> {
-    if (this.mainWindow && !this.mainWindow.isDestroyed()) {
-      this.showAndFocus();
-      return this.mainWindow;
-    }
     if (!this.allowedOrigin || !this.authToken) {
       throw new Error("Desktop backend connection is not configured.");
     }
+    if (this.window && !this.starting) {
+      this.showAndFocus();
+      return this.window;
+    }
+    this.starting = false;
+    const window = this.window ?? this.createWindow();
+    installNavigationPolicy(window, this.allowedOrigin);
+    await window.loadURL(`${this.allowedOrigin}/`);
+    return window;
+  }
 
+  private createWindow(): BrowserWindow {
     const window = new BrowserWindow({
       width: 1440,
       height: 920,
@@ -110,12 +136,23 @@ export class WindowManager {
     // A hidden window has no live taskbar button. Restore the cached presentation
     // when it is shown, including after closing to the tray.
     window.on("show", () => this.windowsTaskbarIcon.apply(window, true));
-    installNavigationPolicy(window, this.allowedOrigin);
 
     window.once("ready-to-show", () => {
       if (!window.isDestroyed()) {
+        if (this.starting) logDesktopInfo("startup-view-ready");
         window.show();
       }
+    });
+    let stalledAt: number | undefined;
+    window.on("unresponsive", () => {
+      if (stalledAt !== undefined) return;
+      stalledAt = Date.now();
+      logDesktopInfo("renderer-unresponsive");
+    });
+    window.on("responsive", () => {
+      if (stalledAt === undefined) return;
+      logDesktopInfo("renderer-responsive", { durationMs: Date.now() - stalledAt });
+      stalledAt = undefined;
     });
     window.on("close", (event) => {
       if (!this.options.shouldQuit()) {
@@ -131,6 +168,7 @@ export class WindowManager {
       }
     });
     window.webContents.on("render-process-gone", (_event, details) => {
+      logDesktopInfo("renderer-exited", { reason: details.reason, exitCode: details.exitCode });
       if (!this.options.shouldQuit()) {
         this.options.onLoadFailure(
           new Error(`Renderer process exited: ${details.reason}`),
@@ -150,17 +188,13 @@ export class WindowManager {
       },
     );
 
-    await window.loadURL(`${this.allowedOrigin}/`);
     return window;
   }
 
   showAndFocus(): void {
-    if (!this.allowedOrigin || !this.authToken) {
-      // AppLifecycle opens the window after the sidecar reports its connection.
-      return;
-    }
     const window = this.mainWindow;
     if (!window || window.isDestroyed()) {
+      if (!this.allowedOrigin || !this.authToken) return;
       void this.open().catch(this.options.onLoadFailure);
       return;
     }
@@ -191,6 +225,7 @@ export class WindowManager {
   }
 
   destroy(): void {
+    this.starting = false;
     if (this.mainWindow && !this.mainWindow.isDestroyed()) {
       this.mainWindow.destroy();
     }

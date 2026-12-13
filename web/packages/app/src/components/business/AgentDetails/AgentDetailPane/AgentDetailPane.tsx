@@ -2737,7 +2737,11 @@ function AgentSkillsPanel({
               <ResourceListCard
                 key={skill.id ?? skill.name}
                 title={skill.id ?? skill.name}
-                description={skillError || skill.description}
+                description={
+                  skill.error === "invalid_metadata"
+                    ? `${skillError} ${t("agentSkillMetadataInvalid")}`
+                    : skillError || skill.description
+                }
                 titleMetadata={skillError ? undefined : skillMetadataLabel(skill, t)}
                 titleBadge={
                   skillError ? (

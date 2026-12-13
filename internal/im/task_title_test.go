@@ -140,5 +140,22 @@ func TestTaskTitleClaimRequiresOptInAndCanBeRetried(t *testing.T) {
 		if _, _, claimed := reloaded.ClaimTaskTitle(room.ID, message.ID); !claimed {
 			t.Fatal("restarting with an active claim blocked a retry")
 		}
+		if err := reloaded.KeepTaskTitle(room.ID, message.ID); err != nil {
+			t.Fatal(err)
+		}
+		restarted, err := NewServiceFromPath(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		followUp, err := restarted.CreateMessage(CreateMessageRequest{RoomID: room.ID, SenderID: AdminUserID, Content: "Follow up"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, claimed := restarted.ClaimTaskTitle(room.ID, followUp.ID); claimed {
+			t.Fatal("an exhausted title request was reissued after restart")
+		}
+		if current, _ := restarted.Room(room.ID); current.Title != room.Title {
+			t.Fatal("lost original task title")
+		}
 	}
 }

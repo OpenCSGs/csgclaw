@@ -2,6 +2,9 @@ import { useEffect, useState, type ReactNode } from "react";
 import type { TranslateFn } from "@/models/conversations";
 import {
   latestModelRetries,
+  progressToolAction,
+  progressToolStatus,
+  succeededProgressTool,
   turnProgressFailed,
   type ModelRequestStatus,
   type ModelRetry,
@@ -13,6 +16,7 @@ const causes: Record<string, string> = {
   connection: "modelRequestConnection",
   rate_limit: "modelRequestRateLimit",
   timeout: "modelRequestTimeout",
+  tls_timeout: "modelRequestTLSTimeout",
   rejected: "modelRequestRejected",
   stream_interrupted: "modelRequestInterrupted",
   server: "modelRequestServerError",
@@ -145,8 +149,53 @@ export function ModelRetryStatus({
   );
 }
 
+function RuntimeExitDetails({ progress, t }: { progress: TurnProgress; t: TranslateFn }) {
+  const exit = progress.runtime_exit;
+  if (!exit || typeof exit.at !== "string" || !Number.isFinite(Date.parse(exit.at))) return null;
+  let last;
+  let completed = 0;
+  let total = 0;
+  for (const item of progress.items) {
+    if (item.kind === "tool" && item.tool) {
+      last = item.tool;
+      total++;
+      if (succeededProgressTool(progressToolStatus(last.status, last.exit_code))) completed++;
+    }
+  }
+  const action = last ? t(`progressAction_${progressToolAction(last)}`) : "";
+  return (
+    <details className={styles.exitDetails}>
+      <summary>{t("runtimeExitDetails")}</summary>
+      <div>
+        <time dateTime={exit.at}>{t("runtimeExitAt", { time: new Date(exit.at).toLocaleString() })}</time>
+        {typeof exit.pid === "number" && exit.pid > 0 ? <span>PID {exit.pid}</span> : null}
+        {typeof exit.version === "string" && /^\d+\.\d+\.\d+$/.test(exit.version) ? (
+          <span>Codex {exit.version}</span>
+        ) : null}
+      </div>
+      {last
+        ? t("runtimeExitLastTool", {
+            completed,
+            total,
+            tool: action.startsWith("progressAction_") ? t("progressAction_tool") : action,
+          })
+        : null}
+    </details>
+  );
+}
+
 export function TurnFailure({ progress, t }: { progress: TurnProgress; t: TranslateFn }) {
   if (!turnProgressFailed(progress)) return null;
+  if (progress.status === "interrupted" || (progress.runtime_exit && progress.error)) {
+    return (
+      <>
+        <p className={styles.modelRequestFailed} role="status">
+          {progress.error || t("progressInterruptedBeforeFinish")}
+        </p>
+        {progress.runtime_exit ? <RuntimeExitDetails progress={progress} t={t} /> : null}
+      </>
+    );
+  }
   const status = progress.model_request;
   const wait = status?.retry_after_seconds;
   const limit = status?.retry_wait_limit_seconds;
@@ -171,6 +220,12 @@ export function TurnFailure({ progress, t }: { progress: TurnProgress; t: Transl
         : progress.error || t("progressStatus_failed")}
       {status?.state === "failed" && wait && limit
         ? ` · ${t("modelRequestRetryWaitLimit", { seconds: wait, limit })}`
+        : null}
+      {status?.state === "failed" && status.retry_budget_seconds
+        ? ` · ${t("modelRequestRetryBudget", { seconds: status.retry_budget_seconds })}`
+        : null}
+      {status?.state === "failed" && status.attempt && status.attempt > 1
+        ? ` · ${t("modelRequestAttempts", { count: status.attempt })}`
         : null}
     </p>
   );

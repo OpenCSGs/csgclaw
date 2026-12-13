@@ -131,7 +131,7 @@ func (a *ConversationAdapter) Run(ctx context.Context, request contract.TurnRequ
 	for {
 		if runtimeDone && promptReturned {
 			if eventStreamClosed {
-				result := failedResult(contract.ErrorRuntimeFailed, "Runtime event stream closed before prompt completion")
+				result := failedResult(contract.ErrorRuntimeInterrupted, "Runtime event stream closed before prompt completion")
 				result.Dispatched = dispatched
 				return result
 			}
@@ -215,19 +215,15 @@ func (a *ConversationAdapter) handleEvent(ctx context.Context, request contract.
 		if message == "" {
 			message = "agent turn ended without a final response"
 		}
-		code := contract.ErrorRuntimeFailed
 		eventErr, _ := event.Payload.(error)
 		if err := output.restoreFailure(ctx, sink, eventErr); err != nil {
 			result := resultFromContext(ctx, err)
 			return &result
 		}
-		if errors.Is(eventErr, errContextCompaction) {
-			code = contract.ErrorCode("context_compaction_failed")
+		if eventErr == nil {
+			eventErr = errors.New(message)
 		}
-		if isContextWindowError(eventErr) || message == (&contextWindowError{}).Error() {
-			code = contract.ErrorCode("context_length_exceeded")
-		}
-		result := failedCodexTurn(code, message)
+		result := resultFromContext(ctx, eventErr)
 		return &result
 	case activity.RuntimeEventActionRequest:
 		return a.handleInteraction(ctx, request.Interaction, permissionInteraction(event), sink)
@@ -746,17 +742,24 @@ func emitTurnEvent(ctx context.Context, sink contract.EventSink, event contract.
 }
 
 func resultFromContext(ctx context.Context, err error) contract.TurnResult {
-	if errors.Is(err, errContextCompaction) {
-		return failedResult(contract.ErrorCode("context_compaction_failed"), err.Error())
-	}
-	if isContextWindowError(err) {
-		return failedResult(contract.ErrorCode("context_length_exceeded"), err.Error())
-	}
 	if err == nil {
 		err = ctx.Err()
 	}
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.Canceled) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+	if ctx.Err() != nil || errors.Is(err, context.Canceled) {
 		return contract.TurnResult{Status: contract.TurnCanceled, Error: &contract.TurnError{Code: contract.ErrorCanceled, Message: err.Error()}}
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return failedResult(contract.ErrorTurnTimeout, err.Error())
+	}
+	var terminal *contract.TurnError
+	if errors.As(err, &terminal) {
+		return contract.TurnResult{Status: contract.TurnFailed, Error: terminal}
+	}
+	if errors.Is(err, errContextCompaction) {
+		return failedResult(contract.ErrorCode("context_compaction_failed"), err.Error())
+	}
+	if isContextWindowError(err) || err.Error() == (&contextWindowError{}).Error() {
+		return failedResult(contract.ErrorCode("context_length_exceeded"), err.Error())
 	}
 	return failedCodexTurn(contract.ErrorRuntimeFailed, err.Error())
 }

@@ -11,6 +11,36 @@ import (
 	"time"
 )
 
+func TestRecoverCorruptGlobalIndexPreservesFilesAndBackup(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(lockFilePath(root), []byte("invalid"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Read(root); !errors.Is(err, ErrInvalidRecords) {
+		t.Fatalf("unclassified invalid index: %v", err)
+	}
+	if err := RecoverInvalidRecords(root); err != nil {
+		t.Fatal(err)
+	}
+	if err := Update(root, "edited", &Record{Source: SourceLocal}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := RecoverInvalidRecords(root); err != nil {
+		t.Fatal(err)
+	}
+	backups, err := filepath.Glob(filepath.Join(root, lockFileName+".invalid-*"))
+	if err != nil || len(backups) != 1 {
+		t.Fatalf("recovery backups: %v %v", backups, err)
+	}
+	if raw, err := os.ReadFile(backups[0]); err != nil || string(raw) != "invalid" {
+		t.Fatal("original index was not preserved")
+	}
+	records, err := Read(root)
+	if err != nil || records["edited"].Source != SourceLocal {
+		t.Fatal("valid index was replaced")
+	}
+}
+
 func TestReadSnapshotKeepsOriginsAndFilesTogether(t *testing.T) {
 	root := t.TempDir()
 	file := filepath.Join(root, "content")

@@ -3,6 +3,7 @@ package agents
 import (
 	"bytes"
 	"context"
+	"csgclaw/internal/testhome"
 	"errors"
 	"os"
 	"path/filepath"
@@ -15,7 +16,7 @@ import (
 )
 
 func TestSkillOriginLifecycleSurvivesControllerReload(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testhome.Set(t, t.TempDir())
 	statePath := filepath.Join(t.TempDir(), "agents.json")
 	open := func() *Controller {
 		t.Helper()
@@ -104,7 +105,7 @@ func TestSkillOriginLifecycleSurvivesControllerReload(t *testing.T) {
 func TestControllerReloadRecoversSkillOriginsAtInterruptionPoints(t *testing.T) {
 	for _, interruption := range []string{"prepared", "copy-journal", "restored", "copy-removed"} {
 		t.Run(interruption, func(t *testing.T) {
-			t.Setenv("HOME", t.TempDir())
+			testhome.Set(t, t.TempDir())
 			statePath := filepath.Join(t.TempDir(), "agents.json")
 			svc, err := NewController(testModelConfig(), config.ServerConfig{}, "", statePath)
 			if err != nil {
@@ -184,7 +185,7 @@ func TestControllerReloadRecoversSkillOriginsAtInterruptionPoints(t *testing.T) 
 }
 
 func TestWorkerOnlySkillReplacementDoesNotReadGlobalOrigins(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testhome.Set(t, t.TempDir())
 	svc, err := NewController(testModelConfig(), config.ServerConfig{}, "", filepath.Join(t.TempDir(), "agents.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -242,7 +243,7 @@ func TestPreparedReplacementPreservesSkillGroup(t *testing.T) {
 }
 
 func TestDefaultSystemSkillsPreserveGroupWithSameName(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testhome.Set(t, t.TempDir())
 	svc, err := NewController(testModelConfig(), config.ServerConfig{}, "", filepath.Join(t.TempDir(), "agents.json"))
 	if err != nil {
 		t.Fatal(err)

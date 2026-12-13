@@ -1182,6 +1182,12 @@ func (s *Service) CompleteTask(input CompleteTaskInput) (TeamTask, error) {
 	if task.Status != TaskStatusInProgress {
 		return TeamTask{}, fmt.Errorf("%w: cannot complete task in status %s", ErrTaskTransitionInvalid, task.Status)
 	}
+	if task.TimeoutAt != nil && !s.now().Before(*task.TimeoutAt) {
+		if err := s.expireTasksLocked(s.now()); err != nil {
+			return TeamTask{}, err
+		}
+		return TeamTask{}, fmt.Errorf("%w: task timed out", ErrTaskTransitionInvalid)
+	}
 	if strings.TrimSpace(task.ParentID) == "" && len(s.taskChildrenLocked(meta.ID, task.ID)) > 0 {
 		return TeamTask{}, fmt.Errorf("%w: parent tasks complete when all child tasks complete", ErrTaskTransitionInvalid)
 	}
@@ -2340,6 +2346,9 @@ func (s *Service) loadStoreState() error {
 		}
 	}
 	s.recoverStartedParentTasksLocked()
+	if err := s.expireTasksLocked(s.now()); err != nil {
+		return err
+	}
 	return s.recoverStaleTasksLocked()
 }
 
@@ -2373,6 +2382,50 @@ func childTaskIndicatesParentStarted(task *TeamTask) bool {
 	default:
 		return false
 	}
+}
+
+// RunTimeouts enforces explicit execution cutoffs even while a worker keeps
+// sending heartbeats. DeadlineAt is the planning due date, not a stop signal.
+func (s *Service) RunTimeouts(ctx context.Context) {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			s.mu.Lock()
+			err := s.expireTasksLocked(s.now())
+			s.mu.Unlock()
+			if err != nil {
+				log.Printf("record team task timeout: %v", err)
+			}
+		}
+	}
+}
+
+func (s *Service) expireTasksLocked(now time.Time) error {
+	for id, meta := range s.teams {
+		var before capturedTeamState
+		eventStart := len(s.events[id])
+		for _, task := range s.tasksForTeamLocked(id) {
+			if task.Status != TaskStatusInProgress || task.TimeoutAt == nil || now.Before(*task.TimeoutAt) {
+				continue
+			}
+			if len(s.events[id]) == eventStart {
+				before = s.captureTeamStateLocked(id)
+			}
+			task.Status, task.Error, task.UpdatedAt = TaskStatusFailed, "task execution timed out", now
+			s.updatePresenceForTaskLocked(meta, task, PresenceStateIdle, "")
+			s.appendEventLocked(id, TeamEvent{RoomID: EventRoomID(meta, task), Type: EventTaskFailed, ActorID: task.ClaimedBy, TaskID: task.ID, Summary: task.Error, CreatedAt: now})
+		}
+		if len(s.events[id]) > eventStart {
+			if err := s.persistMutationLocked(id, before, eventStart); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func (s *Service) recoverStaleTasksLocked() error {

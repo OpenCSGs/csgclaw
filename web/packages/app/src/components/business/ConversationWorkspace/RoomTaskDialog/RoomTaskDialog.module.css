@@ -86,6 +86,10 @@
   border-top: 1px solid var(--line);
   padding: 10px 12px;
 }
+.workerFailure {
+  grid-column: 2 / -1;
+  overflow-wrap: anywhere;
+}
 .row {
   display: grid;
   grid-template-columns: 18px auto minmax(0, 1fr) auto auto;

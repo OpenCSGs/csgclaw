@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"csgclaw/internal/testhome"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -33,8 +34,7 @@ func (r marketplaceAgentRecords) Agent(id string) (agents.Agent, bool) {
 }
 
 func TestAnonymousMarketplaceSSEBindingRunsThroughAgentProxy(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("USERPROFILE", t.TempDir())
+	testhome.Set(t, t.TempDir())
 	upstream := mcpsdk.NewServer(&mcpsdk.Implementation{Name: "weather", Version: "1"}, nil)
 	upstream.AddTool(&mcpsdk.Tool{Name: "weather", InputSchema: map[string]any{"type": "object"}},
 		func(context.Context, *mcpsdk.CallToolRequest) (*mcpsdk.CallToolResult, error) {
@@ -138,8 +138,7 @@ func TestMarketplaceMCPRefreshesAfterInitialNotificationFailure(t *testing.T) {
 }
 
 func testInstalledMarketplaceMCP(t *testing.T, protocol string, blockNotifications, stateless, failInitialNotification bool) {
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("USERPROFILE", t.TempDir())
+	testhome.Set(t, t.TempDir())
 	const agentID = "agent-weather"
 	const otherAgentID = "agent-other"
 	const endpoint = "https://tools.public.opencsg.com/sse"

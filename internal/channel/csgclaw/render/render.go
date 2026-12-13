@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"csgclaw/internal/activity"
+	"csgclaw/internal/diagnostics"
 )
 
 const (
@@ -32,6 +33,9 @@ type TurnRenderer struct {
 	toolSignatures            map[string]string
 	promptError               string
 	promptErrorCode           string
+	exitCode                  *int
+	runtimeExit               *diagnostics.ProcessExit
+	limit                     int64
 	locale                    string
 	userInput                 *activity.RequestUserInputArgs
 	userInputFallback         string
@@ -208,7 +212,13 @@ func (r *TurnRenderer) SetPromptErrorWithCode(code, err string) {
 	if r != nil {
 		r.promptError = strings.TrimSpace(err)
 		r.promptErrorCode = strings.TrimSpace(code)
+		r.exitCode, r.limit, r.runtimeExit = nil, 0, nil
 	}
+}
+
+// Never interpolate raw stderr or a provider's error message into public output.
+func (r *TurnRenderer) SetFailureDetails(exitCode *int, limit int64, exit *diagnostics.ProcessExit) {
+	r.exitCode, r.limit, r.runtimeExit = exitCode, limit, exit
 }
 
 func (r *TurnRenderer) SetLocale(locale string) {
@@ -255,13 +265,19 @@ func (r *TurnRenderer) publicPromptError() PublicPromptError {
 	}
 	// Structured turn failures take precedence over incidental HTTP statuses.
 	switch r.promptErrorCode {
-	case "rate_limit_exceeded", "request_too_large", "context_length_exceeded", "context_compaction_failed", "empty_agent_response", "output_token_limit",
+	case "rate_limit_exceeded", "runtime_exited", "runtime_interrupted", "tool_limit_exceeded", "turn_timeout", "turn_usage_limit",
+		"request_too_large", "context_length_exceeded", "context_compaction_failed", "empty_agent_response", "output_token_limit",
 		"capacity_exceeded", "queue_full", "user_g_rate_limit_exceeded", "user_rate_limit_exceeded", "token_plan_quota_exceeded",
 		"invalid_resource_reference", "resource_not_attached", "resource_disabled", "resource_unavailable", "resource_service_unavailable":
 		code = r.promptErrorCode
 	}
 	zh := strings.HasPrefix(strings.ToLower(strings.TrimSpace(r.locale)), "zh") || strings.TrimSpace(r.locale) == ""
 	messages := map[string][2]string{
+		"runtime_exited":               {"智能体进程在执行中退出。请检查活动记录和已完成的操作，再决定是否重试。", "The agent process exited during this turn. Check activity and completed actions before retrying."},
+		"runtime_interrupted":          {"智能体运行时中断了本轮执行。请在活动记录中查看已完成的步骤。", "The agent runtime interrupted this turn. Check activity for completed steps."},
+		"tool_limit_exceeded":          {"本轮工具调用已达上限，执行已停止。请查看已完成的步骤，缩小任务范围后继续。", "This turn reached its tool call limit. Check completed steps and continue with a smaller task."},
+		"turn_timeout":                 {"本轮执行已超时。请查看已完成的步骤，再决定是否继续。", "This turn timed out. Check completed steps before continuing."},
+		"turn_usage_limit":             {"本轮已达到 token 用量上限，执行已停止。请查看已完成的步骤后继续。", "This turn reached its token limit. Check completed steps before continuing."},
 		"invalid_resource_reference":   {"资源选择无效，请重新选择后发送。", "The resource selection is invalid. Select resources again."},
 		"resource_not_attached":        {"所选资源已经移除，请检查 Agent 资源。", "A selected resource was removed. Check the Agent resources."},
 		"resource_disabled":            {"所选资源已经停用，请检查 Agent 资源。", "A selected resource is disabled. Check the Agent resources."},
@@ -287,6 +303,25 @@ func (r *TurnRenderer) publicPromptError() PublicPromptError {
 		"internal_error":               {"消息处理失败，请稍后重试或前往「活动记录」查看具体原因。", "An error occurred while processing the message. Try again later."},
 	}
 	pair := messages[code]
+	if code == "runtime_exited" && r.runtimeExit != nil {
+		pair = processExitMessage(r.runtimeExit)
+	} else if code == "runtime_exited" && r.exitCode != nil {
+		pair[0] = fmt.Sprintf("智能体进程在执行中退出（退出码 %d）。请检查已完成的操作，再决定是否重试。", *r.exitCode)
+		pair[1] = fmt.Sprintf("The agent exited during this turn (exit code %d). Check completed actions before retrying.", *r.exitCode)
+	}
+	if r.limit > 0 {
+		switch code {
+		case "tool_limit_exceeded":
+			pair[0] = fmt.Sprintf("本轮工具调用已达上限（%d 次）。请查看已完成的步骤，缩小任务范围后继续。", r.limit)
+			pair[1] = fmt.Sprintf("Tool limit reached (%d calls). Check completed steps and continue with a smaller task.", r.limit)
+		case "turn_usage_limit":
+			pair[0] = fmt.Sprintf("本轮已达到 %d token 上限（含缓存输入）。请查看已完成的步骤后继续。", r.limit)
+			pair[1] = fmt.Sprintf("This turn reached its limit of %d tokens including cached input. Check completed steps before continuing.", r.limit)
+		case "turn_timeout":
+			pair[0] = fmt.Sprintf("本轮执行已超时（上限 %d 秒）。请检查已完成的操作，再决定是否继续。", r.limit)
+			pair[1] = fmt.Sprintf("This turn reached its %d-second time limit. Check completed steps before continuing.", r.limit)
+		}
+	}
 	message := pair[1]
 	if zh {
 		message = pair[0]

@@ -66,7 +66,7 @@ export const MessageContent = memo(function MessageContent(props: MessageContent
           ))}
         </div>
       ) : null}
-      {!progress?.model_request || hasAnswer ? <MessageBody {...props} diagnosticText streaming={streaming} /> : null}
+      {!progress || hasAnswer ? <MessageBody {...props} diagnosticText streaming={streaming} /> : null}
     </>
   );
 });

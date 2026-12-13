@@ -189,6 +189,104 @@ describe("TurnProgress", () => {
     );
     expect(screen.getByRole("status").textContent).toBe("连接失败");
   });
+  it("shows the process failure ahead of an old 429 and discloses only safe process and tool details", async () => {
+    const user = userEvent.setup();
+    render(
+      <TurnProgress
+        progress={{
+          ...progress,
+          status: "failed",
+          error: "Codex 进程因非法内存访问退出（退出码 0xC0000005）。",
+          runtime_exit: { at: "2026-12-13T04:08:01Z", reason: "access_violation", pid: 1942, version: "0.167.1" },
+          model_request: {
+            state: "failed",
+            category: "rate_limit",
+            source: "upstream",
+            request_id: "old",
+            http_status: 429,
+          },
+        }}
+        t={t}
+        renderText={renderText}
+      />,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("非法内存访问退出（退出码 0xC0000005）");
+    expect(screen.getByRole("status")).not.toHaveTextContent("429");
+    const summary = screen.getByText("查看进程退出详情");
+    await user.click(summary);
+    expect(screen.getByText("PID 1942")).toBeVisible();
+    expect(screen.getByText("Codex 0.167.1")).toBeVisible();
+    expect(screen.getByText(/已成功完成 1\/1 个工具步骤，最后记录的工具操作为「读取文件」/)).toBeVisible();
+    expect(summary.closest("details")).not.toHaveTextContent("README.md");
+  });
+
+  it("explains why a restored in-flight snapshot stopped and does not blame an old 429", () => {
+    render(
+      <TurnProgress
+        progress={{
+          ...progress,
+          status: "interrupted",
+          model_request: {
+            state: "failed",
+            category: "rate_limit",
+            source: "upstream",
+            request_id: "old",
+            http_status: 429,
+          },
+        }}
+        t={t}
+        renderText={renderText}
+      />,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("上次退出时本轮尚未完成");
+    expect(screen.queryByText(/429/)).toBeNull();
+  });
+
+  it("shows the transport cause and actual number of attempts", () => {
+    render(
+      <TurnProgress
+        progress={{
+          ...progress,
+          status: "failed",
+          model_request: {
+            state: "failed",
+            category: "tls_timeout",
+            source: "client",
+            request_id: "tls",
+            attempt: 5,
+            max_attempts: 5,
+          },
+        }}
+        t={t}
+        renderText={renderText}
+      />,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent(/TLS 握手超时.*已尝试 5 次/);
+  });
+
+  it("distinguishes the cumulative retry budget from a gateway reset time", () => {
+    render(
+      <TurnProgress
+        progress={{
+          ...progress,
+          status: "failed",
+          model_request: {
+            state: "failed",
+            category: "rate_limit",
+            source: "gateway",
+            http_status: 429,
+            request_id: "req-global",
+            retry_budget_seconds: 90,
+          },
+        }}
+        t={t}
+        renderText={renderText}
+      />,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("再次重试将超过累计等待上限（90 秒）");
+    expect(screen.getByRole("status")).not.toHaveTextContent("网关要求等待");
+  });
+
   it("omits non-error HTTP status codes like 200 in user-facing failure feedback", () => {
     render(
       <TurnProgress

@@ -49,6 +49,7 @@ const onDemandManagerInstructions = `You are the Manager for this on-demand room
 
 const onDemandWorkerInstructions = `You are a Worker executing one assigned child task in this on-demand room.
 
+- Keep intermediate deliverables in the task workspace and record what remains as you work. Read only the ranges you need, reuse evidence you already have, and narrow a search if its output was truncated. Report progress and blockers before the turn reaches 80 tool calls, 8 million reported tokens including cached inputs, or 30 minutes.
 - Work only on the supplied child task using its inputs and accepted predecessor deliverables. Do not list or inspect unrelated work.
 - Keep task-specific hypotheses and current task facts in this task, not in standing instructions or memory. If you need a standing-role change, ask the Manager instead of editing it during execution.
 - Before execution, claim the exact task and attempt with ` + policyCLIPlaceholder + ` task claim --task <task_id> --attempt <attempt>. The server derives your participant identity from the runtime caller. If the claim fails, explain the blocker and end the turn without performing untracked work.

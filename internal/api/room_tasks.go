@@ -45,6 +45,11 @@ func (h *Handler) endRoomWorkerTurn(end roomtask.WorkerTurnEnd) error {
 		return h.roomTaskSvc.WorkerStopped(end.RoomID, end.TaskID, actor, end.Attempt)
 	}
 	if end.Succeeded {
+		// A worker can explicitly ask its Manager a question and then end
+		// this turn while waiting for the reply on the same dispatch.
+		if !end.StartedAt.IsZero() && h.im != nil && h.im.HasTaskQuestion(end.RoomID, h.resolveCSGClawParticipantUserID(actor), end.TaskID, end.Attempt, end.StartedAt) {
+			return nil
+		}
 		return h.roomTaskSvc.WorkerSucceeded(end.RoomID, end.TaskID, actor, end.Attempt, end.Result)
 	}
 	return h.roomTaskSvc.WorkerFailed(end.RoomID, end.TaskID, actor, end.Attempt, end.Result, end.Failure)
@@ -158,7 +163,11 @@ func (h *Handler) handleRoomTaskMessage(w http.ResponseWriter, r *http.Request) 
 		}
 		clearWaiting = marked
 	}
-	message, err := h.im.DeliverMessage(im.DeliverMessageRequest{RoomID: roomID, SenderID: h.resolveCSGClawParticipantUserID(actor.bridgeID), MentionID: h.resolveCSGClawParticipantUserID(effectiveTarget.bridgeID), Content: req.Content, MessageID: req.MessageID, Metadata: taskmeta.Set(nil, id, task.Attempt)})
+	metadata := taskmeta.Set(nil, id, task.Attempt)
+	if !actor.matches(roster.ManagerID) {
+		metadata["csgclaw"] = map[string]any{"delivery_kind": "task_question"}
+	}
+	message, err := h.im.DeliverMessage(im.DeliverMessageRequest{RoomID: roomID, SenderID: h.resolveCSGClawParticipantUserID(actor.bridgeID), MentionID: h.resolveCSGClawParticipantUserID(effectiveTarget.bridgeID), Content: req.Content, MessageID: req.MessageID, Metadata: metadata})
 	if err != nil {
 		if clearWaiting {
 			if clearErr := h.roomTaskSvc.ClearWorkerQuestion(roomID, id, actor.bridgeID, task.Attempt, req.MessageID); clearErr != nil {

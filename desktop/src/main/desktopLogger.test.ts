@@ -5,12 +5,31 @@ import path from "node:path";
 import test from "node:test";
 import {
   diagnosticLaunchFlags,
+  desktopTimeline,
   initializeDesktopLogger,
   logDesktopError,
   logDesktopInfo,
   rotateLogFileIfNeeded,
   RotatingLogWriter,
 } from "./desktopLogger";
+
+test("the diagnostic timeline includes only bounded startup and stall data", () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "csgclaw-desktop-log-"));
+  try {
+    initializeDesktopLogger(directory);
+    logDesktopInfo("process-start", { logPath: "private-path" });
+    logDesktopInfo("other-private-event");
+    logDesktopInfo("renderer-responsive", { durationMs: 1250, reason: "private text" });
+    const snapshot = desktopTimeline();
+    assert.deepEqual(snapshot.map((item) => item.event), ["process-start", "renderer-responsive"]);
+    assert.equal(snapshot[1]?.durationMs, 1250);
+    assert.equal(JSON.stringify(snapshot).includes("private"), false);
+    for (let i = 0; i < 155; i++) logDesktopInfo("renderer-unresponsive");
+    assert.equal(desktopTimeline().length, 150);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
 
 test("writes structured startup diagnostics without exposing secrets", () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "csgclaw-desktop-log-"));

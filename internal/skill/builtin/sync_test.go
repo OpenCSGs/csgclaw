@@ -3,12 +3,52 @@ package builtin
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"csgclaw/internal/skill/installstate"
 	"csgclaw/internal/skill/local"
+	"csgclaw/internal/testhome"
 )
+
+func TestSyncLocalPreservesUserContentAfterInvalidIndex(t *testing.T) {
+	home := t.TempDir()
+	testhome.Set(t, home)
+	root, err := local.SkillsRoot()
+	if err != nil || !strings.HasPrefix(root, home+string(os.PathSeparator)) {
+		t.Fatalf("fixture must use a disposable home: %s %v", root, err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "pdf"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	skill := filepath.Join(root, "pdf", "SKILL.md")
+	for path, content := range map[string]string{skill: "user edits", filepath.Join(root, ".skillhub-lock.json"): "invalid"} {
+		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 2 {
+		if err := SyncLocal(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data, err := os.ReadFile(skill)
+	if err != nil || string(data) != "user edits" {
+		t.Fatalf("changed user edits: %q, %v", data, err)
+	}
+	records, err := installstate.Read(root)
+	if _, managed := records["pdf"]; managed || len(records) == 0 || err != nil {
+		t.Fatalf("unexpected recovered catalog: managed=%v count=%d err=%v", managed, len(records), err)
+	}
+	backups, err := filepath.Glob(filepath.Join(root, ".skillhub-lock.json.invalid-*"))
+	if err != nil || len(backups) != 1 {
+		t.Fatalf("backups=%v err=%v", backups, err)
+	}
+	if b, err := os.ReadFile(backups[0]); err != nil || string(b) != "invalid" {
+		t.Fatal("lost original index")
+	}
+}
 
 func TestSyncCatalog(t *testing.T) {
 	root := t.TempDir()

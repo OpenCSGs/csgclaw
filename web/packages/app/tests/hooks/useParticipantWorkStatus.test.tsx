@@ -299,6 +299,35 @@ describe("useParticipantWorkStatus", () => {
       }),
     );
   });
+  it("allows retry after an accepted stop times out on the server", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(startedAt);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("{}", { status: 202 })));
+    const { result } = renderHook(() =>
+      useParticipantWorkStatus({ agents: [], users: [{ id: "user-worker", name: "Worker" }] }),
+    );
+    act(() => result.current.handleRealtimeEvent(workEvent({ capabilities: ["turn_stop_v1"] })));
+    await act(async () => result.current.stopWorkingTurn(result.current.workingParticipantsForRoom("room-1")[0]));
+    expect(result.current.workingParticipantsForRoom("room-1")[0].stopping).toBe(true);
+    act(() =>
+      result.current.handleRealtimeEvent(
+        workEvent({
+          capabilities: ["turn_stop_v1"],
+          revision: 3,
+          reason: "stop_timed_out",
+          stop_state: "stop_timed_out",
+          stop_error: "No confirmation",
+          stop_requested_at: "2026-07-14T12:00:01Z",
+        }),
+      ),
+    );
+    expect(result.current.workingParticipantsForRoom("room-1")[0]).toMatchObject({
+      canStop: true,
+      stopping: false,
+      stopError: "No confirmation",
+    });
+  });
+
   it("keeps an active turn stoppable across ordinary participant updates", () => {
     vi.useFakeTimers();
     vi.setSystemTime(startedAt);

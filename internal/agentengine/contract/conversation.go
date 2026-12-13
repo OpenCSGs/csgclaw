@@ -2,8 +2,10 @@ package contract
 
 import (
 	"context"
+	"csgclaw/internal/diagnostics"
 	"csgclaw/internal/modelcap"
 	"csgclaw/internal/taskconfig"
+	"time"
 )
 
 // ConversationInterface executes conversations for the Agent selected by
@@ -132,9 +134,18 @@ type TurnModel struct {
 	Metadata        modelcap.Resolved
 }
 
+// TurnLimits are selected by the trusted caller. A zero value is unlimited.
+// Token reports are cumulative for this turn and include cached inputs.
+type TurnLimits struct {
+	Tools    int
+	Tokens   int64
+	Duration time.Duration
+}
+
 // TurnRequest contains conversation identity and caller-normalized input.
 type TurnRequest struct {
 	DirectFiles       bool                  `json:"-"`
+	Limits            TurnLimits            `json:"-"`
 	ImageToolGuidance string                `json:"-"`
 	VideoToolGuidance string                `json:"-"`
 	VideoRetry        *VideoGenerationRetry `json:"-"`
@@ -304,6 +315,11 @@ const (
 	ErrorInteractionGone             ErrorCode = "interaction_gone"
 	ErrorCanceled                    ErrorCode = "canceled"
 	ErrorRuntimeFailed               ErrorCode = "runtime_failed"
+	ErrorRuntimeExited               ErrorCode = "runtime_exited"
+	ErrorRuntimeInterrupted          ErrorCode = "runtime_interrupted"
+	ErrorToolLimit                   ErrorCode = "tool_limit_exceeded"
+	ErrorTurnTimeout                 ErrorCode = "turn_timeout"
+	ErrorTurnUsageLimit              ErrorCode = "turn_usage_limit"
 	ErrorUnsupportedRuntimeProvision ErrorCode = "unsupported_runtime_provisioning"
 	ErrorRuntimeExtensionNotFound    ErrorCode = "runtime_extension_not_found"
 	ErrorRuntimeExtensionConflict    ErrorCode = "runtime_extension_conflict"
@@ -311,8 +327,12 @@ const (
 
 // TurnError is a normalized failure returned by Engine operations.
 type TurnError struct {
-	Code    ErrorCode `json:"code"`
-	Message string    `json:"message"`
+	Code        ErrorCode                `json:"code"`
+	Message     string                   `json:"message"`
+	ExitCode    *int                     `json:"exit_code,omitempty"`
+	RuntimeExit *diagnostics.ProcessExit `json:"runtime_exit,omitempty"`
+	// Limit is measured in calls, tokens or seconds according to Code.
+	Limit int64 `json:"limit,omitempty"`
 }
 
 func (e *TurnError) Error() string {

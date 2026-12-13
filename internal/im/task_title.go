@@ -9,6 +9,7 @@ import (
 const (
 	titleSourcePlaceholder = "placeholder"
 	titleSourceGenerated   = "generated"
+	titleSourceFallback    = "fallback"
 	titleSourceManual      = "manual"
 )
 
@@ -71,6 +72,16 @@ func (s *Service) ApplyTaskTitle(roomID, messageID, title string) error {
 	if title == "" {
 		return ErrTitleRequired
 	}
+	return s.finishTaskTitle(roomID, messageID, title)
+}
+
+// KeepTaskTitle retains the initial text after generation exhausts its
+// attempts. A later answer or restart must not start the same work again.
+func (s *Service) KeepTaskTitle(roomID, messageID string) error {
+	return s.finishTaskTitle(roomID, messageID, "")
+}
+
+func (s *Service) finishTaskTitle(roomID, messageID, title string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -79,8 +90,11 @@ func (s *Service) ApplyTaskTitle(roomID, messageID, title string) error {
 	}
 	room := s.rooms[roomID]
 	previous := *room
-	room.Title = title
-	room.TitleSource = titleSourceGenerated
+	room.TitleSource = titleSourceFallback
+	if title != "" {
+		room.Title = title
+		room.TitleSource = titleSourceGenerated
+	}
 	if err := s.saveTitleMetadataLocked(); err != nil {
 		*room = previous
 		return err

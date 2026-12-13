@@ -22,6 +22,8 @@ type liveSession struct {
 	diagnosticObserver    *diagnostics.RuntimeObserver
 	serverInfo            json.RawMessage
 	stopErr               error
+	stopReason            string
+	exitFailure           *contract.TurnError // Published by closing done.
 	telemetry             *nativeTelemetry
 	compactingThreads     map[string]bool
 	compactionUsageReady  map[string]bool

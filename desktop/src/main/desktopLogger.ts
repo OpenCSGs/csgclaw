@@ -10,6 +10,18 @@ let logPath = "";
 let previousLogPath = "";
 let maxLogBytes = DEFAULT_MAX_LOG_BYTES;
 let runId = "";
+const timeline: { timestamp: string; event: string; durationMs?: number }[] = [];
+const milestones = new Set([
+  "process-start", "lifecycle-start", "desktop-shell-ready", "startup-view-ready",
+  "sidecar-ready", "window-opened", "renderer-ready", "renderer-unresponsive",
+  "renderer-responsive", "renderer-exited", "sidecar-restart-started",
+  "sidecar-restart-succeeded", "sidecar-recovery-succeeded", "renderer-recovery-succeeded",
+]);
+
+// Keep the support export independent of raw logs, paths, credentials and chat content.
+export function desktopTimeline() {
+  return timeline.slice();
+}
 
 export function initializeDesktopLogger(
   logDirectory: string,
@@ -19,6 +31,7 @@ export function initializeDesktopLogger(
   previousLogPath = path.join(logDirectory, "main.previous.log");
   maxLogBytes = maximumLogBytes;
   runId = randomUUID();
+  timeline.length = 0;
   return logPath;
 }
 
@@ -42,13 +55,19 @@ function writeDesktopLog(
   if (!logPath) {
     return;
   }
+  const timestamp = new Date().toISOString();
+  if (milestones.has(event)) {
+    const durationMs = typeof details.durationMs === "number" ? details.durationMs : undefined;
+    timeline.push({ timestamp, event, durationMs });
+    if (timeline.length > 150) timeline.shift();
+  }
   try {
     fs.mkdirSync(path.dirname(logPath), { recursive: true, mode: 0o700 });
     rotateDesktopLogIfNeeded();
     fs.appendFileSync(
       logPath,
       `${JSON.stringify({
-        timestamp: new Date().toISOString(),
+        timestamp,
         level,
         event,
         ...details,

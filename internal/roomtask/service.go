@@ -33,6 +33,7 @@ type Projection struct {
 }
 type WorkerTurnEnd struct {
 	RoomID, TaskID, ParticipantID string
+	StartedAt                     time.Time
 	Attempt                       int
 	Stopped                       bool
 	Succeeded                     bool
@@ -764,7 +765,7 @@ func (s *Service) workerTurnEnded(room, id, actor string, attempt int, status, r
 		if t == nil || t.AssignedTo != actor || t.Attempt != attempt || attempt < 1 {
 			return fmt.Errorf("stale worker turn outcome")
 		}
-		if !running(*t) {
+		if !running(*t) || t.RecoveryRequired || Terminal(a.Root.Status) {
 			return nil
 		}
 		if status == taskcore.StatusReview {
@@ -773,9 +774,12 @@ func (s *Service) workerTurnEnded(room, id, actor string, attempt int, status, r
 			if t.WaitingOnManager || len(t.WaitingOnMessageIDs) > 0 {
 				return nil
 			}
+			if !worker(r, actor) {
+				return fmt.Errorf("worker is no longer a room member")
+			}
 			if t.Status != taskcore.StatusInProgress || t.ClaimedBy != actor {
 				status, reason, result = taskcore.StatusFailed, "worker ended the turn before claiming the task", ""
-			} else if strings.TrimSpace(result) == "" {
+			} else if strings.TrimSpace(result) == "" || strings.TrimSpace(result) == AutonomousSilence {
 				status, reason, result = taskcore.StatusFailed, "worker ended the turn without a result", ""
 			}
 		}
