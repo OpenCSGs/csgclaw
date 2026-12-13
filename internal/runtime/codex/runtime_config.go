@@ -268,10 +268,6 @@ func buildMemoryConfigBlock(inMemoriesTable, enabled bool) string {
 	return b.String()
 }
 
-func buildMCPServersBlock(mcpServers map[string]any, workspaceDir string) (string, error) {
-	return buildMCPServersBlockForExecutionMode(mcpServers, workspaceDir, ExecutionModeStandard, false)
-}
-
 func buildMCPServersBlockForExecutionMode(mcpServers map[string]any, workspaceDir, executionMode string, shellDisabled bool) (string, error) {
 	servers, err := mcpschema.NormalizeMCPServers(mcpServers)
 	if err != nil {

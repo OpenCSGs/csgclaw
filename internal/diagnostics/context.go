@@ -155,8 +155,13 @@ func decodeJSONValue(raw []byte) (any, error) {
 	return value, nil
 }
 
+// These replacers build lookup tables on first use and are safe to share
+// across captures. Only secret detection treats dots as separators.
+var secretFieldSeparators = strings.NewReplacer("-", "", "_", "", ".", "")
+var contextFieldSeparators = strings.NewReplacer("_", "", "-", "")
+
 func secretField(key string) bool {
-	key = strings.ToLower(strings.NewReplacer("-", "", "_", "", ".", "").Replace(key))
+	key = strings.ToLower(secretFieldSeparators.Replace(key))
 	for _, word := range []string{"authorization", "cookie", "apikey", "accesstoken", "refreshtoken", "idtoken", "clientsecret", "password", "credential", "privatekey", "signingsecret"} {
 		if strings.Contains(key, word) {
 			return true
@@ -166,7 +171,7 @@ func secretField(key string) bool {
 }
 
 func protectValue(value any, key string) any {
-	normalized := strings.ToLower(strings.NewReplacer("_", "", "-", "").Replace(key))
+	normalized := strings.ToLower(contextFieldSeparators.Replace(key))
 	if normalized == "headers" || normalized == "httpheaders" {
 		if headers, ok := value.(map[string]any); ok {
 			for name, item := range headers {
@@ -236,14 +241,27 @@ var sensitiveHeader = regexp.MustCompile(`(?im)((?:set-cookie|cookie|authorizati
 
 var privateMemoryContext = regexp.MustCompile(`(?s)<extra_context type="agent_memory" trust="untrusted">.*?</extra_context>`)
 
+var contextRedactions = []struct {
+	pattern     *regexp.Regexp
+	replacement string
+}{
+	{privateMemoryContext, "[redacted agent memory]"},
+	{privateKeyBlock, "[redacted private key]"},
+	{sensitiveHeader, "${1}[redacted]"},
+	{bearer, "Bearer [redacted]"},
+	{credential, maskedCredential},
+	{keyToken, "[redacted]"},
+	{urlCredentials, "${1}[redacted]@"},
+}
+
 func ProtectText(value string) string {
-	value = privateMemoryContext.ReplaceAllString(value, "[redacted agent memory]")
-	value = privateKeyBlock.ReplaceAllString(value, "[redacted private key]")
-	value = sensitiveHeader.ReplaceAllString(value, "${1}[redacted]")
-	value = bearer.ReplaceAllString(value, "Bearer [redacted]")
-	value = credential.ReplaceAllString(value, maskedCredential)
-	value = keyToken.ReplaceAllString(value, "[redacted]")
-	value = urlCredentials.ReplaceAllString(value, "${1}[redacted]@")
+	// ReplaceAllString copies even text with no match. Most tool descriptions
+	// need no edits, so only allocate a new string when a rule applies.
+	for _, rule := range contextRedactions {
+		if rule.pattern.MatchString(value) {
+			value = rule.pattern.ReplaceAllString(value, rule.replacement)
+		}
+	}
 	return strings.ToValidUTF8(value, "�")
 }
 

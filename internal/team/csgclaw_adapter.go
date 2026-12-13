@@ -320,13 +320,3 @@ func participantDisplayName(participantID string) string {
 	}
 	return name
 }
-
-func participantHandle(participantID string) string {
-	handle := strings.ToLower(strings.TrimSpace(participantID))
-	handle = strings.TrimPrefix(handle, "pt-")
-	handle = strings.ReplaceAll(handle, "_", "-")
-	if handle == "" {
-		return strings.ToLower(strings.TrimSpace(participantID))
-	}
-	return handle
-}

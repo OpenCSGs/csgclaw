@@ -1353,29 +1353,6 @@ func (s *Service) ensureChannelIdentity(_ context.Context, req normalizedCreateR
 	return err
 }
 
-func csgclawHandleForParticipant(req normalizedCreateRequest) string {
-	for _, value := range []string{req.ChannelUser.Ref, req.ID} {
-		value = strings.TrimSpace(value)
-		for {
-			next := value
-			for _, prefix := range []string{"user-", "pt-", "agent-", "u-"} {
-				if strings.HasPrefix(next, prefix) {
-					next = strings.TrimPrefix(next, prefix)
-					break
-				}
-			}
-			if next == value {
-				break
-			}
-			value = next
-		}
-		if value != "" {
-			return value
-		}
-	}
-	return strings.TrimSpace(req.Name)
-}
-
 func normalizeChannel(channel string) string {
 	switch strings.ToLower(strings.TrimSpace(channel)) {
 	case "", ChannelCSGClaw:

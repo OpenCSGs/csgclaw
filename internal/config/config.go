@@ -214,16 +214,6 @@ func defaultHubRegistries() []HubRegistryConfig {
 	}
 }
 
-func hasHubRegistry(registries []HubRegistryConfig, name string) bool {
-	name = strings.TrimSpace(name)
-	for _, registry := range registries {
-		if strings.TrimSpace(registry.Name) == name {
-			return true
-		}
-	}
-	return false
-}
-
 func hasRemoteHubRegistryURLRewrite(registries []rawHubRegistryConfig) bool {
 	for _, registry := range registries {
 		if registry.RewriteURL {

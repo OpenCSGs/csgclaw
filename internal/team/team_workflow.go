@@ -46,26 +46,6 @@ func uniqueTrimmedStrings(values []string) []string {
 	return out
 }
 
-func uniqueParticipantIDs(values []string) ([]string, error) {
-	seen := make(map[string]struct{}, len(values))
-	out := make([]string, 0, len(values))
-	for _, value := range values {
-		value, err := requireCanonicalParticipantID("participant_id", value)
-		if err != nil {
-			return nil, err
-		}
-		if value == "" {
-			continue
-		}
-		if _, ok := seen[value]; ok {
-			continue
-		}
-		seen[value] = struct{}{}
-		out = append(out, value)
-	}
-	return out, nil
-}
-
 func uniqueAgentIDs(values []string) ([]string, error) {
 	seen := make(map[string]struct{}, len(values))
 	out := make([]string, 0, len(values))

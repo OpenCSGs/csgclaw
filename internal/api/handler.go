@@ -204,13 +204,6 @@ var locateCodexCLI = func() (string, error) {
 	return codexcli.BundledPath()
 }
 
-func detachedCreateContext(ctx context.Context) (context.Context, context.CancelFunc) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	return context.WithTimeout(context.WithoutCancel(ctx), createOperationTimeout)
-}
-
 type imBootstrapResponse struct {
 	CurrentUserID      string    `json:"current_user_id"`
 	Users              []im.User `json:"users"`
@@ -2528,7 +2521,7 @@ func (h *Handler) handleMessages(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if appRequestAgentID(r) != "" && h.im != nil {
-			if room, ok := h.im.Room(roomID); ok && room.UsesUnreadNotifications() {
+			if room, ok := h.im.RoomHeader(roomID); ok && room.UsesUnreadNotifications() {
 				public := messages[:0]
 				for _, message := range messages {
 					if !im.IsAgentActivityMessage(message) {
@@ -2759,7 +2752,7 @@ func (h *Handler) handleLocalRoomByID(w http.ResponseWriter, r *http.Request, id
 		return
 	}
 
-	if room, found := h.im.Room(id); found && room.CloudAgent != nil {
+	if room, found := h.im.RoomHeader(id); found && room.CloudAgent != nil {
 		h.cloudTaskMu.Lock()
 		defer h.cloudTaskMu.Unlock()
 	}
@@ -2876,7 +2869,7 @@ func (h *Handler) handleClearRoomMessages(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	if room, found := h.im.Room(roomID); found && room.CloudAgent != nil {
+	if room, found := h.im.RoomHeader(roomID); found && room.CloudAgent != nil {
 		h.cloudTaskMu.Lock()
 		defer h.cloudTaskMu.Unlock()
 		if !h.allowRoomManagement(w, roomID) {
@@ -2965,7 +2958,7 @@ func (h *Handler) handleRoomMemberDeletePath(w http.ResponseWriter, r *http.Requ
 		Locale:    req.Locale,
 	}
 
-	if room, found := h.im.Room(roomID); found && room.CloudAgent != nil {
+	if room, found := h.im.RoomHeader(roomID); found && room.CloudAgent != nil {
 		writeAgentSessionError(w, 409, "relay_task_text_only", "cloud task members cannot be changed", nil)
 		return
 	}
@@ -2974,7 +2967,7 @@ func (h *Handler) handleRoomMemberDeletePath(w http.ResponseWriter, r *http.Requ
 	}
 
 	if h.im != nil && h.roomTaskSvc != nil {
-		if current, found := h.im.Room(roomID); found && current.IsOnDemand() {
+		if current, found := h.im.RoomHeader(roomID); found && current.IsOnDemand() {
 			for _, member := range serviceReq.UserIDs {
 				if h.participantBridgeTargetForRoomMember(member).matches(current.ManagerID) {
 					http.Error(w, "cannot remove the collaboration manager", http.StatusConflict)
@@ -2992,7 +2985,7 @@ func (h *Handler) handleRoomMemberDeletePath(w http.ResponseWriter, r *http.Requ
 	var room im.Room
 	autonomous := false
 	if h.autonomousTasks != nil && h.im != nil {
-		current, ok := h.im.Room(roomID)
+		current, ok := h.im.RoomHeader(roomID)
 		autonomous = ok && current.UsesUnreadNotifications()
 	}
 	removeMembers := func() error {
@@ -3024,15 +3017,6 @@ func (h *Handler) handleRoomMemberDeletePath(w http.ResponseWriter, r *http.Requ
 		}
 	}
 	writeJSON(w, http.StatusOK, relayViewerFor(r).room(room))
-}
-
-func (h *Handler) handleUserByID(w http.ResponseWriter, r *http.Request) {
-	id := pathValue(r, "id")
-	if id == "" {
-		http.NotFound(w, r)
-		return
-	}
-	h.handleLocalUserByID(w, r, id)
 }
 
 func (h *Handler) handleLocalUserByID(w http.ResponseWriter, r *http.Request, id string) {
@@ -3360,16 +3344,6 @@ func roomHasMemberAlias(svc *im.Service, members []string, id string) bool {
 	return false
 }
 
-func roomHasMember(members []string, id string) bool {
-	id = strings.TrimSpace(id)
-	for _, member := range members {
-		if strings.TrimSpace(member) == id {
-			return true
-		}
-	}
-	return false
-}
-
 // discardUnqueuedPendingMessage removes an outbox row that can no longer be
 // delivered. Callers use it only when they have already established that the
 // message is not visible history, not when one participant merely drops a
@@ -3446,7 +3420,7 @@ func (h *Handler) handleCreateMessage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if h.im != nil {
-		if room, found := h.im.Room(serviceReq.RoomID); found && room.CloudAgent != nil {
+		if room, found := h.im.RoomHeader(serviceReq.RoomID); found && room.CloudAgent != nil {
 			serviceReq.SenderID = h.im.ResolveUserID(serviceReq.SenderID)
 			if len(req.FileReferences) > 0 || serviceReq.RelatesTo != nil || serviceReq.SenderID != room.CreatedBy {
 				writeAgentSessionError(w, 400, "relay_task_text_only", "only the task creator can send messages, and file references and threads are unsupported", nil)
@@ -3487,7 +3461,7 @@ func (h *Handler) handleCreateMessage(w http.ResponseWriter, r *http.Request) {
 			}
 			h.cloudTaskMu.Lock()
 			defer h.cloudTaskMu.Unlock()
-			current, found := h.im.Room(serviceReq.RoomID)
+			current, found := h.im.RoomHeader(serviceReq.RoomID)
 			if !found || current.CloudAgent == nil || current.CreatedBy != room.CreatedBy ||
 				*current.CloudAgent != *room.CloudAgent {
 				writeAgentSessionError(w, http.StatusConflict, "relay_chat_reference_unavailable", "cloud task changed during attachment preflight", nil)
@@ -3702,22 +3676,6 @@ func (h *Handler) handleCreateRoom(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, relayViewerFor(r).room(room))
 }
 
-func (h *Handler) handleIMMessages(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	h.handleCreateMessage(w, r)
-}
-
-func (h *Handler) handleIMRooms(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	h.handleCreateRoom(w, r)
-}
-
 func (h *Handler) handleIMRoomMembers(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -3754,7 +3712,7 @@ func (h *Handler) handleAddRoomMembers(w http.ResponseWriter, r *http.Request, p
 	serviceReq.InviterID = h.resolveCSGClawParticipantUserID(serviceReq.InviterID)
 	serviceReq.UserIDs = h.resolveCSGClawParticipantUserIDs(serviceReq.UserIDs)
 
-	if room, found := h.im.Room(serviceReq.RoomID); found && room.CloudAgent != nil {
+	if room, found := h.im.RoomHeader(serviceReq.RoomID); found && room.CloudAgent != nil {
 		writeAgentSessionError(w, 409, "relay_task_text_only", "cloud task members cannot be changed", nil)
 		return
 	}
@@ -3874,17 +3832,6 @@ func writeJSON(w http.ResponseWriter, status int, data any) {
 	_ = json.NewEncoder(w).Encode(data)
 }
 
-func displayRole(role string) string {
-	switch strings.ToLower(strings.TrimSpace(role)) {
-	case agent.RoleManager:
-		return "manager"
-	case agent.RoleWorker:
-		return "Worker"
-	default:
-		return "Agent"
-	}
-}
-
 func roomIDFromQuery(r *http.Request) (string, error) {
 	roomID := strings.TrimSpace(r.URL.Query().Get("room_id"))
 	if roomID == "" {
@@ -3968,14 +3915,6 @@ func localUserIDFromAny(id string) string {
 		return ""
 	}
 	return "user-" + suffix
-}
-
-func presentAgents(items []agent.Agent) []agentResponse {
-	out := make([]agentResponse, 0, len(items))
-	for _, item := range items {
-		out = append(out, presentAgent(item))
-	}
-	return out
 }
 
 func (h *Handler) presentAgentsForRequest(r *http.Request, items []agent.Agent) []agentResponse {
@@ -4539,7 +4478,7 @@ func (h *Handler) handleTeamRoomCommand(ctx context.Context, roomID string, send
 		return
 	}
 	if h.im != nil {
-		if room, ok := h.im.Room(roomID); ok && room.IsOnDemand() {
+		if room, ok := h.im.RoomHeader(roomID); ok && room.IsOnDemand() {
 			return
 		}
 	}

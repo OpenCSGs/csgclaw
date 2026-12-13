@@ -28,6 +28,27 @@ describe("collaboration work status", () => {
     expect(running[0].participant).toBe(lease);
     expect(collaborationWork("room", [message("succeeded")], [lease])).toEqual([]);
   });
+  it("uses the latest eligible note per sender and start time in transcript order", () => {
+    const at = (time: string, content: string, sender_id = "user-dev") => ({
+      sender_id,
+      created_at: "2026-11-11T" + time + "Z",
+      content,
+    });
+    const later = { ...lease, requestID: "later", activityAfter: "2026-11-11T12:00:05Z" };
+    const work = collaborationWork(
+      "room",
+      [
+        message(),
+        at("12:00:06", "later note"),
+        at("12:00:02", "earlier note"),
+        at("11:59:59", "stale"),
+        at("12:00:08", "other", "peer"),
+        { ...at("12:00:09", "notice"), kind: "event" },
+      ],
+      [lease, later],
+    );
+    expect(work.map(({ note }) => note)).toEqual(["earlier note", "later note"]);
+  });
   it("never lends a later request's stop control to an earlier run", () => {
     const nextLease = { ...lease, requestID: "next" };
     const work = collaborationWork("room", [message()], [nextLease]);

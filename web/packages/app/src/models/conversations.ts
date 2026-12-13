@@ -1314,7 +1314,8 @@ export function mergeConversationMessageSnapshot(
   const room = current.rooms.find((item) => item.id === roomID);
   if (!room) return current;
   const existing = new Map(room.messages.map((message) => [message.id, message]));
-  const beforeRequest = new Map(baseline?.map((message) => [message.id, message]));
+  const beforeRequest =
+    baseline === room.messages ? existing : new Map(baseline?.map((message) => [message.id, message]));
   const seen = new Set<string | undefined>();
   const messages: IMMessage[] = [];
   for (const message of snapshot) {
@@ -1376,6 +1377,7 @@ function mergeMessageIntoTimeline(
 
   const existing = messages[existingIndex];
   const merged = newerConversationMessage(existing, message);
+  if (merged === existing && operation !== "move") return messages;
   const previousTime = Date.parse(existing.created_at || "");
   const nextTime = Date.parse(merged.created_at || "");
   if (
@@ -1384,7 +1386,9 @@ function mergeMessageIntoTimeline(
   ) {
     return [...messages.filter((_, index) => index !== existingIndex), merged];
   }
-  return messages.map((item, index) => (index === existingIndex ? merged : item));
+  const updated = messages.slice();
+  updated[existingIndex] = merged;
+  return updated;
 }
 
 // Workspace navigation needs the latest public preview, thread roots and unanswered questions.

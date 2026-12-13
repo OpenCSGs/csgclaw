@@ -513,6 +513,28 @@ describe("conversation model helpers", () => {
     expect(next.users).toEqual([{ avatar: "avatar/cartoon-4.png", id: "u-alice", name: "alice" }]);
   });
 
+  it("keeps the timeline reference for stale progress but honors explicit moves", () => {
+    const progress = (revision: number) => ({
+      ...message("progress", "2026-05-15T00:00:00Z"),
+      metadata: {
+        csgclaw: {
+          turn_progress: { id: "turn", revision, status: "running", started_at: "2026-05-15T00:00:00Z", items: [] },
+        },
+      },
+    });
+    const latest = progress(2);
+    const confirmation = message("confirmation", "2026-05-15T00:01:00Z");
+    const current = {
+      rooms: [room("general", "", { messages: [latest, confirmation] })],
+      users: [],
+    };
+    expect(appendMessageToData(current, "general", progress(1), "update")).toBe(current);
+    expect(appendMessageToData(current, "general", progress(2))).toBe(current);
+    const moved = appendMessageToData(current, "general", progress(1), "move");
+    expect(moved.rooms[0].messages).toEqual([confirmation, latest]);
+    expect(current.rooms[0].messages).toEqual([latest, confirmation]);
+  });
+
   it("keeps thread replies out of the main timeline", () => {
     const current = {
       rooms: [room("general", "2026-05-15T00:00:00Z")],

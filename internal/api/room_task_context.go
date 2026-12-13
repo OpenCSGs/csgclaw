@@ -23,7 +23,7 @@ func (h *Handler) handleRoomTaskContext(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *Handler) roomContextFacts(meta roomtask.Roster) map[string]any {
-	room, _ := h.im.Room(meta.RoomID)
+	room, _ := h.im.RoomHeader(meta.RoomID)
 	type member struct {
 		ID          string `json:"participant_id"`
 		Name        string `json:"name"`

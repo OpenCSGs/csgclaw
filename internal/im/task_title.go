@@ -95,29 +95,11 @@ func (s *Service) finishTaskTitle(roomID, messageID, title string) error {
 		room.Title = title
 		room.TitleSource = titleSourceGenerated
 	}
-	if err := s.saveTitleMetadataLocked(); err != nil {
+	if err := s.commitRoomIndexLocked(""); err != nil {
 		*room = previous
 		return err
 	}
 	delete(s.taskTitleClaims, roomID)
 	s.publishRoomEventLocked(EventTypeRoomUpdated, s.presentRoomLocked(*room, ""))
 	return nil
-}
-
-func (s *Service) saveTitleMetadataLocked() error {
-	if s.statePath == "" {
-		return nil
-	}
-	state := persistedBootstrap{
-		CurrentUserID: s.currentUserID,
-		Users:         make([]User, 0, len(s.users)),
-		Rooms:         make([]persistedRoom, 0, len(s.rooms)),
-	}
-	for _, user := range s.users {
-		state.Users = append(state.Users, user)
-	}
-	for _, room := range s.rooms {
-		state.Rooms = append(state.Rooms, persistedRoomFromRoom(*room))
-	}
-	return writePersistedBootstrap(s.statePath, state)
 }

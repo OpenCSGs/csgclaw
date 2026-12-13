@@ -55,18 +55,9 @@ func (s *Service) recordContextUsage(roomID, userID string, usage modelcap.Conte
 		room.ContextUsage = make(map[string]modelcap.ContextUsage)
 	}
 	room.ContextUsage[userID] = *modelcap.CloneUsage(&usage)
-	if s.statePath != "" {
-		metadata := persistedBootstrap{CurrentUserID: s.currentUserID}
-		for _, user := range s.users {
-			metadata.Users = append(metadata.Users, user)
-		}
-		for _, current := range s.rooms {
-			metadata.Rooms = append(metadata.Rooms, persistedRoomFromRoom(*current))
-		}
-		if err := writePersistedBootstrap(s.statePath, metadata); err != nil {
-			room.ContextUsage = previous
-			return 0, err
-		}
+	if err := s.commitRoomIndexLocked(""); err != nil {
+		room.ContextUsage = previous
+		return 0, err
 	}
 	if err := s.reconcileCompactionUsageLocked(room, userID, usage); err != nil {
 		return room.ContextUsageEpoch, err

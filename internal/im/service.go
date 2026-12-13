@@ -386,7 +386,7 @@ func NewServiceFromPathWithBus(path string, bus *Bus) (*Service, error) {
 		interruptSavedTurnProgress(state.Rooms[i].Messages)
 		recoveredCompactions = interruptSavedCompactions(state.Rooms[i].Messages) || recoveredCompactions
 	}
-	svc := NewServiceFromBootstrapWithBus(state, bus)
+	svc := newServiceFromNormalized(state, bus)
 	svc.statePath = path
 	updated := recoveredCompactions
 	for _, room := range svc.rooms {
@@ -412,12 +412,15 @@ func NewServiceFromBootstrap(state Bootstrap) *Service {
 }
 
 func NewServiceFromBootstrapWithBus(state Bootstrap, bus *Bus) *Service {
+	return newServiceFromNormalized(normalizeBootstrap(state), bus)
+}
+
+func newServiceFromNormalized(state Bootstrap, bus *Bus) *Service {
 	svc := &Service{
 		bus:             bus,
 		taskTitleClaims: make(map[string]string),
 	}
-	state = normalizeBootstrap(state)
-	svc.replaceState(state)
+	svc.installNormalizedLocked(state)
 	return svc
 }
 
@@ -498,7 +501,7 @@ func (s *Service) Reload() error {
 		return err
 	}
 	s.preserveTurnProgressLocked(&state)
-	s.replaceStateLocked(state)
+	s.installNormalizedLocked(state)
 	s.diskStamp = s.snapshotDiskStampLocked()
 	return nil
 }
@@ -592,12 +595,11 @@ func SaveBootstrap(path string, state Bootstrap, operations ...*diagnostics.Oper
 	if err := migrateLegacySessionAttachments(path); err != nil {
 		return err
 	}
-	persisted := persistedBootstrapFromState(state)
 	rooms, err := savePersistedRooms(path, state.Rooms, operations...)
 	if err != nil {
 		return err
 	}
-	persisted.Rooms = rooms
+	persisted := persistedBootstrap{CurrentUserID: state.CurrentUserID, Users: state.Users, InviteDraftUserIDs: state.InviteDraftUserIDs, Rooms: rooms}
 	if err := writePersistedBootstrap(path, persisted, operations...); err != nil {
 		return err
 	}
@@ -862,21 +864,6 @@ func loadThreadContextFile(statePath, roomID, rootMessageID string) (persistedTh
 	}
 	stored.Context = delivered
 	return stored, true, nil
-}
-
-func persistedBootstrapFromState(state Bootstrap) persistedBootstrap {
-	persisted := persistedBootstrap{
-		CurrentUserID:      state.CurrentUserID,
-		Users:              append([]User(nil), state.Users...),
-		InviteDraftUserIDs: append([]string(nil), state.InviteDraftUserIDs...),
-	}
-	if len(state.Rooms) > 0 {
-		persisted.Rooms = make([]persistedRoom, 0, len(state.Rooms))
-		for _, room := range state.Rooms {
-			persisted.Rooms = append(persisted.Rooms, persistedRoomFromRoom(room))
-		}
-	}
-	return persisted
 }
 
 func savePersistedRooms(statePath string, rooms []Room, operations ...*diagnostics.Operation) ([]persistedRoom, error) {
@@ -1606,19 +1593,6 @@ func containsUserIDInRoom(room Room, userID string) bool {
 	return false
 }
 
-func containsMentionID(mentions []Mention, userID string) bool {
-	for _, mention := range mentions {
-		if mention.ID == userID {
-			return true
-		}
-	}
-	return false
-}
-
-func containsUserIDInConversation(conv Conversation, userID string) bool {
-	return containsUserIDInRoom(conv, userID)
-}
-
 func (s *Service) CurrentUserID() string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -1689,10 +1663,7 @@ func (s *Service) ListUnsortedRooms(opts ListMessagesOptions) []Room {
 		if s.hiddenAgentRoomLocked(*room) {
 			continue
 		}
-		presented := s.presentRoomLocked(*room, locale)
-		if opts.IncludeThreadReplies {
-			presented.Messages = s.presentMessagesLocked(*room, true, locale)
-		}
+		presented := s.presentRoomWithOptionsLocked(*room, locale, opts.IncludeThreadReplies)
 		rooms = append(rooms, presented)
 	}
 	return rooms
@@ -1861,35 +1832,18 @@ func (s *Service) ListThreads(roomID string, opts ThreadListOptions) (ThreadList
 		return ThreadListResponse{}, ErrRoomNotFound
 	}
 
-	views := make([]ThreadView, 0, len(room.Threads))
-	for _, state := range room.Threads {
-		rootID := strings.TrimSpace(state.RootMessageID)
-		if rootID == "" {
-			continue
-		}
-		view, err := s.threadViewLocked(*room, rootID, false)
-		if err != nil {
-			continue
-		}
-		if include == ThreadListIncludeParticipated && !view.Summary.CurrentUserParticipated {
-			continue
-		}
-		views = append(views, view)
-	}
-	slices.SortFunc(views, func(a, b ThreadView) int {
-		return threadLatestAt(b).Compare(threadLatestAt(a))
-	})
-
+	views := s.threadCandidatesLocked(*room, include == ThreadListIncludeParticipated)
 	start := opts.From
 	if start > len(views) {
 		start = len(views)
 	}
 	end := len(views)
-	if opts.Limit > 0 && start+opts.Limit < end {
+	if opts.Limit > 0 && opts.Limit < end-start {
 		end = start + opts.Limit
 	}
-	resp := ThreadListResponse{
-		Threads: append([]ThreadView(nil), views[start:end]...),
+	var resp ThreadListResponse
+	for _, v := range views[start:end] {
+		resp.Threads = append(resp.Threads, v.thread.view(s, *room, false))
 	}
 	if end < len(views) {
 		resp.NextFrom = fmt.Sprintf("%d", end)
@@ -2871,7 +2825,9 @@ func (s *Service) CreateMessageOnce(req CreateMessageRequest) (Message, bool, er
 	message.Attachments = attachments
 	s.assignAutonomousSequence(room, &message)
 	room.Messages = append(room.Messages, message)
-	if err := s.saveLocked(); err != nil {
+	// Appending a user message changes only this room and the index. Do not
+	// checkpoint another room's transient work or collect its assets here.
+	if err := s.saveMessageProjectionLocked(*room, false); err != nil {
 		rollbackRoom()
 		if rollbackErr := s.saveLocked(); rollbackErr != nil {
 			return Message{}, false, errors.Join(err, fmt.Errorf("restore IM state after failed message save: %w", rollbackErr))
@@ -3667,6 +3623,18 @@ func (s *Service) Room(roomID string) (Room, bool) {
 	return s.presentRoomLocked(*room, ""), true
 }
 
+// RoomHeader presents the same membership and configuration as Room, without
+// loading the transcript or thread contexts into the result.
+func (s *Service) RoomHeader(roomID string) (Room, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	room, ok := s.rooms[roomID]
+	if !ok {
+		return Room{}, false
+	}
+	return s.roomHeaderLocked(*room), true
+}
+
 func (s *Service) Conversation(conversationID string) (Conversation, bool) {
 	return s.Room(conversationID)
 }
@@ -3859,6 +3827,18 @@ func sortUsersByDisplayName(users []User) {
 }
 
 func (s *Service) presentRoomLocked(room Room, locale string) Room {
+	return s.presentRoomWithOptionsLocked(room, locale, false)
+}
+
+func (s *Service) presentRoomWithOptionsLocked(room Room, locale string, includeReplies bool) Room {
+	cloned := s.roomHeaderLocked(room)
+	cloned.Messages = s.presentMessagesLocked(room, includeReplies, locale)
+	cloned.Threads = cloneThreadStates(room.Threads)
+	return cloned
+}
+
+func (s *Service) roomHeaderLocked(room Room) Room {
+	room.Messages, room.Threads = nil, nil
 	cloned := cloneRoom(room)
 	if room.IsScion() {
 		cloned.CoordinatorID = s.defaultScionCoordinatorLocked(room, ScionRoomCoordinator(room))
@@ -3876,7 +3856,6 @@ func (s *Service) presentRoomLocked(room Room, locale string) Room {
 	if !room.IsDirect {
 		cloned.Members = slices.DeleteFunc(cloned.Members, func(id string) bool { return s.agentStateLocked(id) != "" })
 	}
-	cloned.Messages = s.presentMessagesLocked(room, false, locale)
 	cloned.MemberNames = s.roomMemberNamesLocked(cloned.Members)
 	if cloned.CustomTitle || !cloned.IsDirect || len(cloned.Members) != 2 {
 		return cloned
@@ -3919,10 +3898,6 @@ func (s *Service) roomMemberNamesLocked(memberIDs []string) []string {
 	return names
 }
 
-func (s *Service) presentConversationLocked(conv Conversation) Conversation {
-	return s.presentRoomLocked(conv, "")
-}
-
 func cloneCloudAgent(ref *apitypes.CloudAgentReference) *apitypes.CloudAgentReference {
 	if ref == nil {
 		return nil
@@ -3949,10 +3924,6 @@ func cloneRoom(room Room) Room {
 	cloned.Messages = cloneMessages(room.Messages)
 	cloned.Threads = cloneThreadStates(room.Threads)
 	return cloned
-}
-
-func cloneConversation(conv Conversation) Conversation {
-	return cloneRoom(conv)
 }
 
 func cloneMessages(messages []Message) []Message {
@@ -4033,20 +4004,22 @@ func cloneThreadSummary(summary ThreadSummary) ThreadSummary {
 }
 
 func (s *Service) presentMessagesLocked(room Room, includeThreadReplies bool, locale string) []Message {
+	threads := indexThreads(room, false)
 	messages := make([]Message, 0, len(room.Messages))
-	for _, message := range room.Messages {
-		if message.Pending {
+	for i := range room.Messages {
+		m := &room.Messages[i]
+		if m.Pending {
 			continue
 		}
-		if !includeThreadReplies && isThreadReply(message) {
+		if !includeThreadReplies && isThreadReply(*m) {
 			continue
 		}
-		messages = append(messages, s.presentMessageLocked(room, message, locale))
+		messages = append(messages, s.presentIndexedMessageLocked(room, *m, locale, threads))
 	}
 	return messages
 }
 
-func (s *Service) presentMessageLocked(room Room, message Message, locale string) Message {
+func (s *Service) presentMessageBodyLocked(message Message, locale string) Message {
 	cloned := cloneMessage(message)
 	if cloned.Kind == MessageKindEvent && cloned.Event != nil {
 		if cloned.Event.Key == ScionIssueMentionEventKey {
@@ -4057,14 +4030,28 @@ func (s *Service) presentMessageLocked(room Room, message Message, locale string
 	}
 	if isThreadReply(cloned) {
 		cloned.Thread = nil
-		return cloned
-	}
-	if threadIndexByRoot(room.Threads, cloned.ID) >= 0 {
-		if summary, ok := s.threadSummaryLocked(room, cloned.ID); ok {
-			cloned.Thread = &summary
-		}
 	}
 	return cloned
+}
+
+func (s *Service) presentIndexedMessageLocked(room Room, message Message, locale string, index roomThreads) Message {
+	cloned := s.presentMessageBodyLocked(message, locale)
+	if t := index[message.ID]; t != nil && t.root != nil && !isThreadReply(message) {
+		summary := t.summary(s, t.visibleReplies(room.UsesUnreadNotifications()), false)
+		cloned.Thread = &summary
+	}
+	return cloned
+}
+
+func (s *Service) presentMessageLocked(room Room, message Message, locale string) Message {
+	if !isThreadReply(message) {
+		if i := threadIndexByRoot(room.Threads, message.ID); i >= 0 {
+			index := roomThreads{message.ID: {root: &message, state: &room.Threads[i]}}
+			index.collect(room.Messages, false)
+			return s.presentIndexedMessageLocked(room, message, locale, index)
+		}
+	}
+	return s.presentMessageBodyLocked(message, locale)
 }
 
 func (s *Service) normalizeMessageRelationLocked(room Room, relation *MessageRelation) (*MessageRelation, error) {
@@ -4110,9 +4097,21 @@ func (s *Service) rebuildThreadStatesLocked(room *Room) {
 	if room == nil || len(room.Threads) == 0 {
 		return
 	}
+	// Progress updates can replace or move a message. Locate all roots once
+	// and rebuild each bounded context window without copying the transcript.
+	roots := make(map[string]int, len(room.Threads))
+	for _, state := range room.Threads {
+		roots[strings.TrimSpace(state.RootMessageID)] = -1
+	}
+	for i := range room.Messages {
+		id := room.Messages[i].ID
+		if id != "" && roots[id] == -1 {
+			roots[id] = i
+		}
+	}
 	rebuilt := make([]ThreadState, 0, len(room.Threads))
 	for _, state := range room.Threads {
-		rootIndex := messageIndexByID(room.Messages, state.RootMessageID)
+		rootIndex := roots[strings.TrimSpace(state.RootMessageID)]
 		if rootIndex < 0 || isThreadReply(room.Messages[rootIndex]) {
 			continue
 		}
@@ -4139,127 +4138,6 @@ func (s *Service) newThreadStateLocked(room Room, rootIndex int) ThreadState {
 			AfterCount:   after,
 		},
 	}
-}
-
-func (s *Service) threadViewLocked(room Room, rootMessageID string, includeContext bool) (ThreadView, error) {
-	rootIndex := messageIndexByID(room.Messages, rootMessageID)
-	if rootIndex < 0 {
-		return ThreadView{}, fmt.Errorf("thread root message not found")
-	}
-	if isThreadReply(room.Messages[rootIndex]) {
-		return ThreadView{}, fmt.Errorf("thread root message is a thread reply")
-	}
-	if threadIndexByRoot(room.Threads, rootMessageID) < 0 {
-		return ThreadView{}, fmt.Errorf("thread not found")
-	}
-	summary, _ := s.threadSummaryLocked(room, rootMessageID)
-	root := s.presentMessageLocked(room, room.Messages[rootIndex], "")
-	root.Thread = &summary
-	view := ThreadView{
-		RoomID:  room.ID,
-		Root:    root,
-		Replies: s.threadRepliesLocked(room, rootMessageID),
-		Summary: summary,
-	}
-	if includeContext {
-		if state, ok := threadStateByRoot(room.Threads, rootMessageID); ok {
-			view.Context = cloneMessages(state.Context)
-		}
-	}
-	return view, nil
-}
-
-func (s *Service) threadSummaryLocked(room Room, rootMessageID string) (ThreadSummary, bool) {
-	state, ok := threadStateByRoot(room.Threads, rootMessageID)
-	if !ok {
-		return ThreadSummary{}, false
-	}
-	replies := s.threadRepliesLocked(room, rootMessageID)
-	if room.UsesUnreadNotifications() {
-		public := make([]Message, 0, len(replies))
-		for _, reply := range replies {
-			if publicAutonomousMessage(reply) && !IsAutonomousCoordinationNotice(reply) {
-				public = append(public, reply)
-			}
-		}
-		replies = public
-	}
-	var latest *Message
-	if len(replies) > 0 {
-		msg := cloneMessage(replies[len(replies)-1])
-		msg.Thread = nil
-		latest = &msg
-	}
-	return s.summarizeThreadLocked(room, state, replies, latest), true
-}
-
-func (s *Service) summarizeThreadLocked(room Room, state ThreadState, replies []Message, latest *Message) ThreadSummary {
-	rootMessageID := state.RootMessageID
-	return ThreadSummary{
-		RootID:                  rootMessageID,
-		ReplyCount:              len(replies),
-		LatestReply:             latest,
-		Participants:            s.threadParticipantsLocked(room, rootMessageID, replies),
-		CurrentUserParticipated: s.threadUserParticipatedLocked(room, rootMessageID, replies, s.currentUserID),
-		Context:                 state.Summary,
-	}
-}
-
-func (s *Service) threadRepliesLocked(room Room, rootMessageID string) []Message {
-	replies := make([]Message, 0)
-	for _, message := range room.Messages {
-		if message.Pending || threadRootID(message) != rootMessageID {
-			continue
-		}
-		replies = append(replies, s.presentMessageLocked(room, message, ""))
-	}
-	slices.SortFunc(replies, func(a, b Message) int {
-		return a.CreatedAt.Compare(b.CreatedAt)
-	})
-	return replies
-}
-
-func (s *Service) threadParticipantsLocked(room Room, rootMessageID string, replies []Message) []Mention {
-	seen := make(map[string]struct{}, len(replies)+1)
-	participants := make([]Mention, 0, len(replies)+1)
-	add := func(userID string) {
-		userID = strings.TrimSpace(userID)
-		if userID == "" {
-			return
-		}
-		if _, ok := seen[userID]; ok {
-			return
-		}
-		seen[userID] = struct{}{}
-		if user, ok := s.userForLocalIDLocked(userID); ok {
-			participants = append(participants, Mention{ID: userID, Name: s.userMentionName(user)})
-			return
-		}
-		participants = append(participants, Mention{ID: userID})
-	}
-	if idx := messageIndexByID(room.Messages, rootMessageID); idx >= 0 {
-		add(room.Messages[idx].SenderID)
-	}
-	for _, reply := range replies {
-		add(reply.SenderID)
-	}
-	return participants
-}
-
-func (s *Service) threadUserParticipatedLocked(room Room, rootMessageID string, replies []Message, userID string) bool {
-	userID = s.resolveRoomUserIDLocked(userID)
-	if userID == "" {
-		return false
-	}
-	if idx := messageIndexByID(room.Messages, rootMessageID); idx >= 0 && room.Messages[idx].SenderID == userID {
-		return true
-	}
-	for _, reply := range replies {
-		if reply.SenderID == userID {
-			return true
-		}
-	}
-	return false
 }
 
 func messageIndexByID(messages []Message, id string) int {
@@ -4307,42 +4185,25 @@ func threadContextWindow(messages []Message, rootIndex int) ([]Message, int, int
 	if rootIndex < 0 || rootIndex >= len(messages) {
 		return nil, 0, 0
 	}
-	topLevel := make([]Message, 0, len(messages))
-	rootTopLevelIndex := -1
-	rootID := messages[rootIndex].ID
-	for _, message := range messages {
-		if isThreadReply(message) {
-			continue
-		}
-		// A pending outbox row has not been dispatched. The snapshot is read back
-		// by the runtime before a turn starts, so unsent input must not travel
-		// through it — including after a clear, which keeps pending rows alive.
-		// A pending root leaves the thread without context rather than quoting
-		// input the user has not sent yet.
-		if message.Pending {
-			continue
-		}
-		if message.ID == rootID {
-			rootTopLevelIndex = len(topLevel)
-		}
-		topLevel = append(topLevel, message)
-	}
-	if rootTopLevelIndex < 0 {
+	if messages[rootIndex].Pending || isThreadReply(messages[rootIndex]) {
 		return nil, 0, 0
 	}
-	start := rootTopLevelIndex - 5
-	if start < 0 {
-		start = 0
+	const beforeLimit, afterLimit = 5, 2
+	window := make([]Message, 0, beforeLimit+1+afterLimit)
+	for i := rootIndex - 1; i >= 0 && len(window) < beforeLimit; i-- {
+		if !messages[i].Pending && !isThreadReply(messages[i]) {
+			window = append(window, cloneMessage(messages[i]))
+		}
 	}
-	end := rootTopLevelIndex + 3
-	if end > len(topLevel) {
-		end = len(topLevel)
+	slices.Reverse(window)
+	before := len(window)
+	window = append(window, cloneMessage(messages[rootIndex]))
+	for i := rootIndex + 1; i < len(messages) && len(window) < before+1+afterLimit; i++ {
+		if !messages[i].Pending && !isThreadReply(messages[i]) {
+			window = append(window, cloneMessage(messages[i]))
+		}
 	}
-	context := cloneMessages(topLevel[start:end])
-	before := rootTopLevelIndex - start
-	after := end - rootTopLevelIndex - 1
-	context, before, after = trimThreadContextToPayloadCap(context, before, after)
-	return context, before, after
+	return trimThreadContextToPayloadCap(window, before, len(window)-before-1)
 }
 
 func trimThreadContextToPayloadCap(context []Message, before, after int) ([]Message, int, int) {
@@ -4370,16 +4231,6 @@ func threadContextPayloadSize(context []Message) int {
 		return 0
 	}
 	return len(data)
-}
-
-func threadLatestAt(view ThreadView) time.Time {
-	if view.Summary.LatestReply != nil && !view.Summary.LatestReply.CreatedAt.IsZero() {
-		return view.Summary.LatestReply.CreatedAt
-	}
-	if !view.Root.CreatedAt.IsZero() {
-		return view.Root.CreatedAt
-	}
-	return time.Time{}
 }
 
 func excerpt(content string, maxRunes int) string {
@@ -4589,21 +4440,12 @@ func (s *Service) saveRoomLocked(room Room) error {
 	if err := cleanupAssetFilesForState(s.statePath, state.Rooms); err != nil {
 		return err
 	}
-	if err := writePersistedBootstrap(s.statePath, persistedBootstrapFromState(state)); err != nil {
-		return err
-	}
-	s.diskStamp = s.snapshotDiskStampLocked()
-	return nil
+	return s.commitRoomIndexLocked(room.ID)
 }
 
-func (s *Service) replaceState(state Bootstrap) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.replaceStateLocked(state)
-}
-
-func (s *Service) replaceStateLocked(state Bootstrap) {
-	state = normalizeBootstrap(state)
+// installNormalizedLocked takes ownership of a fresh, normalized bootstrap.
+// LoadBootstrap already normalizes disk state, including legacy identities.
+func (s *Service) installNormalizedLocked(state Bootstrap) {
 	users := state.Users
 	rooms := state.Rooms
 
@@ -4645,6 +4487,8 @@ func (s *Service) rebuildSessionRoomIndexLocked() {
 	}
 }
 
+// bootstrapLocked is a borrowed view for synchronous persistence and asset
+// reference checks under the IM lock. SaveBootstrap normalizes its own copy.
 func (s *Service) bootstrapLocked() Bootstrap {
 	users := make([]User, 0, len(s.users))
 	for _, user := range s.users {
@@ -4654,7 +4498,7 @@ func (s *Service) bootstrapLocked() Bootstrap {
 
 	rooms := make([]Room, 0, len(s.rooms))
 	for _, room := range s.rooms {
-		rooms = append(rooms, cloneRoom(*room))
+		rooms = append(rooms, *room)
 	}
 	slices.SortFunc(rooms, func(a, b Room) int {
 		return latestRoomMessageAt(b).Compare(latestRoomMessageAt(a))
@@ -4750,15 +4594,6 @@ func latestRoomMessageAt(room Room) time.Time {
 	return time.Time{}
 }
 
-func latestMessageAt(conv Conversation) time.Time {
-	return latestRoomMessageAt(conv)
-}
-
-func seedTime(hour, minute int) time.Time {
-	now := time.Now().UTC()
-	return time.Date(now.Year(), now.Month(), now.Day(), hour, minute, 0, 0, time.UTC)
-}
-
 func (s *Service) saveMessageProjectionLocked(room Room, transient bool, operations ...*diagnostics.Operation) error {
 	operation := diagnostics.OperationArg(operations)
 	if transient {
@@ -4768,6 +4603,9 @@ func (s *Service) saveMessageProjectionLocked(room Room, transient bool, operati
 	if s.statePath == "" {
 		operation.Attribute("persistence", "memory_only")
 		return nil
+	}
+	if !s.diskStamp.initialized || !s.diskStamp.stateFile.exists {
+		return s.saveLocked(operations...)
 	}
 	operation.Attribute("persistence", "disk")
 	defer operation.Measure("im.persist")()
@@ -4781,13 +4619,37 @@ func (s *Service) saveMessageProjectionLocked(room Room, transient bool, operati
 	if err := saveRoomThreadsForState(s.statePath, room, operations...); err != nil {
 		return err
 	}
-	snapshot := operation.Measure("im.snapshot")
-	state := s.bootstrapLocked()
+	return s.commitRoomIndexLocked(room.ID, operations...)
+}
+
+// Persist only metadata and thread references. Recording stamps solely for
+// files we wrote keeps unrelated external changes visible to Reload.
+func (s *Service) commitRoomIndexLocked(changedSession string, operations ...*diagnostics.Operation) error {
+	if s.statePath == "" {
+		return nil
+	}
+	snapshot := diagnostics.OperationArg(operations).Measure("im.snapshot")
+	state := persistedBootstrap{CurrentUserID: s.currentUserID, Users: make([]User, 0, len(s.users)), Rooms: make([]persistedRoom, 0, len(s.rooms))}
+	for _, user := range s.users {
+		state.Users = append(state.Users, user)
+	}
+	for _, room := range s.rooms {
+		state.Rooms = append(state.Rooms, persistedRoomFromRoom(*room))
+	}
 	snapshot()
-	if err := writePersistedBootstrap(s.statePath, persistedBootstrapFromState(state), operations...); err != nil {
+	if err := writePersistedBootstrap(s.statePath, state, operations...); err != nil {
 		return err
 	}
-	s.diskStamp = s.snapshotDiskStampLocked()
+	if !s.diskStamp.initialized {
+		return nil
+	}
+	s.diskStamp.stateFile = statFileStamp(s.statePath)
+	if changedSession != "" {
+		base := filepath.Dir(s.statePath)
+		s.diskStamp.roomFiles[changedSession] = statFileStamp(filepath.Join(base, sessionRelativePath(changedSession)))
+		s.diskStamp.sessionsDir = statFileStamp(filepath.Join(base, sessionsDirName))
+		s.diskStamp.threadsDir = statFileStamp(filepath.Join(base, threadsDirName))
+	}
 	return nil
 }
 
