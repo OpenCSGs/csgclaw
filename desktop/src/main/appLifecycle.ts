@@ -16,6 +16,12 @@ import {
 import { DesktopPlatform } from "../shared/desktopEnvironment";
 import { shouldUseDarkThemeIcon } from "../shared/desktopTheme";
 import { DeferredRelaunch } from "./deferredRelaunch";
+import {
+  translateDesktopMessage,
+  resolveDesktopLocale,
+  type DesktopLocale,
+  type DesktopMessageKey,
+} from "./desktopMessages";
 import { logDesktopError, logDesktopInfo } from "./desktopLogger";
 import {
   readDesktopThemeSourcePreference,
@@ -32,7 +38,7 @@ const desktopThemePreferenceWriteDelayMs = 150;
 const windowsTrayIconSettleDelayMs = 16;
 
 export class AppLifecycle {
-  private locale: "zh" | "en" | undefined;
+  private locale: DesktopLocale | undefined;
   private cleanupIPC: (() => void) | null = null;
   private cleanupThemeIcons: (() => void) | null = null;
   private desktopThemePreferenceWriteTimer: ReturnType<typeof setTimeout> | null = null;
@@ -97,8 +103,9 @@ export class AppLifecycle {
       () => this.show(),
       (theme) => this.setThemeSource(theme),
       (locale) => {
-        this.locale = locale;
+        this.applyLocale(locale);
       },
+      () => this.resolveLocale(),
       () => {
         if (!this.rendererReady) {
           this.rendererReady = true;
@@ -183,14 +190,19 @@ export class AppLifecycle {
     this.windowManager.destroy();
     try {
       while (!this.quitting) {
+        const locale = this.resolveLocale();
         const result = await dialog.showMessageBox({
           type: "error",
-          buttons: ["Retry", "Open Logs", "Quit"],
+          buttons: [
+            translateDesktopMessage(locale, "recoveryRetry"),
+            translateDesktopMessage(locale, "recoveryOpenLogs"),
+            translateDesktopMessage(locale, "recoveryQuit"),
+          ],
           defaultId: 0,
           cancelId: 2,
           noLink: true,
-          title: "CSGClaw could not start",
-          message: error.message || "The local CSGClaw service stopped unexpectedly.",
+          title: translateDesktopMessage(locale, "sidecarRecoveryTitle"),
+          message: error.message || translateDesktopMessage(locale, "sidecarRecoveryUnexpectedStop"),
           detail: this.supervisor.failureSummary,
         });
         if (result.response === 1) {
@@ -229,15 +241,20 @@ export class AppLifecycle {
     this.recoveryActive = true;
     this.windowManager.destroy();
     try {
+      const locale = this.resolveLocale();
       const result = await dialog.showMessageBox({
         type: "error",
-        buttons: ["Reload Window", "Open Logs", "Quit"],
+        buttons: [
+          translateDesktopMessage(locale, "windowRecoveryReload"),
+          translateDesktopMessage(locale, "recoveryOpenLogs"),
+          translateDesktopMessage(locale, "recoveryQuit"),
+        ],
         defaultId: 0,
         cancelId: 2,
         noLink: true,
-        title: "CSGClaw window stopped",
+        title: translateDesktopMessage(locale, "windowRecoveryTitle"),
         message: error.message,
-        detail: "The local service is still running. Reloading only recreates the desktop window.",
+        detail: translateDesktopMessage(locale, "windowRecoveryDetail"),
       });
       if (result.response === 1) {
         logDesktopInfo("renderer-recovery-open-logs");
@@ -303,17 +320,45 @@ export class AppLifecycle {
     }
   }
 
+  // The renderer owns the language preference; until it reports one, the system
+  // locale decides so the tray and pre-window dialogs are never blank.
+  private resolveLocale(): DesktopLocale {
+    return resolveDesktopLocale(this.locale, app.getLocale());
+  }
+
+  private message(key: DesktopMessageKey): string {
+    return translateDesktopMessage(this.resolveLocale(), key);
+  }
+
+  private applyLocale(locale: DesktopLocale): void {
+    const previous = this.resolveLocale();
+    this.locale = locale;
+    if (previous === locale) {
+      return;
+    }
+    logDesktopInfo("desktop-locale-applied", { locale });
+    this.createApplicationMenu();
+    this.refreshTrayMenu();
+  }
+
   private createTray(): void {
     this.tray = new Tray(this.loadTrayIcon());
     this.tray.setToolTip("CSGClaw");
+    this.refreshTrayMenu();
+    this.tray.on("double-click", () => this.show());
+  }
+
+  private refreshTrayMenu(): void {
+    if (!this.tray) {
+      return;
+    }
     this.tray.setContextMenu(
       Menu.buildFromTemplate([
-        { label: "Open CSGClaw", click: () => this.show() },
+        { label: this.message("trayOpen"), click: () => this.show() },
         { type: "separator" },
-        { label: "Quit", click: () => void this.requestQuit(true) },
+        { label: this.message("trayQuit"), click: () => void this.requestQuit(true) },
       ]),
     );
-    this.tray.on("double-click", () => this.show());
   }
 
   private loadTrayIcon(): Electron.NativeImage {
@@ -517,11 +562,11 @@ export class AppLifecycle {
         submenu: [
           { role: "about" },
           { type: "separator" },
-          { label: "Quit CSGClaw", accelerator: "Command+Q", click: () => void this.requestQuit(true) },
+          { label: this.message("appMenuQuit"), accelerator: "Command+Q", click: () => void this.requestQuit(true) },
         ],
       },
       {
-        label: "Edit",
+        label: this.message("appMenuEdit"),
         submenu: [
           { role: "undo" },
           { role: "redo" },
@@ -533,19 +578,19 @@ export class AppLifecycle {
         ],
       },
       {
-        label: "View",
+        label: this.message("appMenuView"),
         submenu: [
           {
-            label: "Reload",
+            label: this.message("appMenuReload"),
             accelerator: "Command+R",
             click: () => this.windowManager?.window?.webContents.reload(),
           },
         ],
       },
       {
-        label: "Window",
+        label: this.message("appMenuWindow"),
         submenu: [
-          { label: "Open CSGClaw", accelerator: "CmdOrCtrl+Shift+O", click: () => this.show() },
+          { label: this.message("appMenuOpen"), accelerator: "CmdOrCtrl+Shift+O", click: () => this.show() },
           { role: "minimize" },
           { role: "close" },
         ],
@@ -555,21 +600,15 @@ export class AppLifecycle {
   }
 
   private async confirmQuit(): Promise<boolean> {
-    const useChinese = this.locale ? this.locale === "zh" : /^zh(?:[-_]|$)/i.test(app.getLocale());
-    const copy = useChinese
-      ? {
-          title: "退出 CSGClaw？",
-          message: "退出后，本地 CSGClaw 服务和所有正在运行的智能体都会停止。",
-          buttons: ["退出 CSGClaw", "继续运行"],
-        }
-      : {
-          title: "Quit CSGClaw?",
-          message: "Quitting stops the local CSGClaw service and any running agents.",
-          buttons: ["Quit CSGClaw", "Keep Running"],
-        };
+    const locale = this.resolveLocale();
     const options: Electron.MessageBoxOptions = {
-      ...copy,
       type: "warning",
+      title: translateDesktopMessage(locale, "quitTitle"),
+      message: translateDesktopMessage(locale, "quitMessage"),
+      buttons: [
+        translateDesktopMessage(locale, "quitConfirm"),
+        translateDesktopMessage(locale, "quitCancel"),
+      ],
       defaultId: 1,
       cancelId: 1,
       noLink: true,

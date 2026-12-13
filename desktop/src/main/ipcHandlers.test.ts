@@ -63,6 +63,7 @@ function createHarness(response = 0) {
     () => {},
     () => {},
     (locale) => locales.push(locale),
+    () => "en",
     () => { rendererReadyCalls++; },
   );
   const event = { sender: contents, senderFrame: frame };
