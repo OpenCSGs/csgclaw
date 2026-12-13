@@ -519,8 +519,17 @@ func (h *Handler) handleScionBoard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var graph struct {
-		Nodes     []scionIssue `json:"nodes"`
-		Truncated bool         `json:"truncated"`
+		Nodes []scionIssue `json:"nodes"`
+		// issue_graph returns dependency edges separately from issue_get relations.
+		Edges []struct {
+			From     int    `json:"from"`
+			FromRepo string `json:"from_repo,omitempty"`
+			To       int    `json:"to"`
+			ToRepo   string `json:"to_repo,omitempty"`
+			Kind     string `json:"kind"`
+			Critical bool   `json:"critical"`
+		} `json:"edges,omitempty"`
+		Truncated bool `json:"truncated"`
 	}
 	if err := c.Call(r.Context(), "issue_graph", map[string]any{"all": true}, &graph); err != nil {
 		roomTaskError(w, err)

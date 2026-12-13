@@ -675,3 +675,46 @@ it("shows the assigned Agent and live status on linked issue cards and retains d
   await user.click(current);
   expect(await screen.findByRole("dialog")).toBeVisible();
 });
+
+it("draws repository edges without per-issue relations and separates unconnected issues", async () => {
+  const user = userEvent.setup();
+  vi.mocked(scionGraph).mockResolvedValueOnce({
+    nodes: [20, 21, 22, 23].map((number) => ({
+      number,
+      title: `Task ${number}`,
+      state: "open",
+      board_lane: "ready",
+      critical: false,
+      layer: number === 21 || number === 22 ? 1 : 0,
+    })),
+    edges: [
+      { from: 20, to: 21, from_repo: "user/acme/demo", kind: "blocked_by", critical: true },
+      { from: 20, to: 22, kind: "blocked_by" },
+    ],
+    truncated: false,
+  });
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ScionTasks
+        room={{ ...room, type: "scion" }}
+        tasks={[]}
+        t={t}
+        onRefresh={() => {}}
+        refreshing={false}
+        loading={false}
+        error=""
+      />
+    </QueryClientProvider>,
+  );
+  await user.click(await screen.findByText(t("scionDependencyView")));
+  const graph = screen.getByRole("group", { name: t("scionDependencyView") });
+  expect(within(graph).getByText(t("scionLayer", { n: 1 }))).toBeVisible();
+  expect(within(graph).getByText(t("scionUnconnectedIssues", { count: 1 }))).toBeVisible();
+  expect(graph.querySelectorAll("path[data-critical]")).toHaveLength(1);
+  await user.hover(within(graph).getByText("#20"));
+  expect(graph.querySelectorAll("path[data-highlighted]")).toHaveLength(2);
+  await user.type(screen.getByRole("textbox", { name: t("scionIssueSearch") }), "#21");
+  expect(within(graph).getAllByRole("button")).toHaveLength(2);
+  expect(within(graph).getByRole("button", { name: /Task 20/ })).toBeVisible();
+  expect(graph.querySelectorAll("path[marker-end]")).toHaveLength(1);
+});

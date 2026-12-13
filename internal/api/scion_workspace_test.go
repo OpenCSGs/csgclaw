@@ -47,6 +47,7 @@ type testScion struct {
 	reviews         int
 	createdByKey    map[string]int
 	issues          map[int]scionIssue
+	graphEdges      []map[string]any
 	deps            map[int][]int
 	files           map[string]string
 	publications    map[string]map[string]any
@@ -171,7 +172,7 @@ func (s *testScion) Call(_ context.Context, name string, args map[string]any, de
 			}
 			slices.SortFunc(nodes, func(a, b scionIssue) int { return a.Number - b.Number })
 		}
-		reply = map[string]any{"nodes": nodes, "truncated": false}
+		reply = map[string]any{"nodes": nodes, "edges": s.graphEdges, "truncated": false}
 	case "issue_get":
 		issue := s.issues[n]
 		if issue.Kind == "epic" {
@@ -525,7 +526,17 @@ func TestScionRemoteRepositoryAndFiles(t *testing.T) {
 		if target.ScionRepository != "" && target.ScionRepository != "acme/demo" {
 			t.Fatal("wrong repository")
 		}
-		return &testScion{issues: map[int]scionIssue{1: {Number: 1, State: "open", Title: "outside plan", Paths: []string{"a.md"}}}, branches: map[string]string{"trunk": rev}, files: map[string]string{rev + "/a.md": "remote content"}}, nil
+		return &testScion{
+			nativeClaims: true,
+			issues: map[int]scionIssue{
+				1: {Number: 1, State: "open", Title: "outside plan", Paths: []string{"a.md"}},
+				2: {Number: 2, State: "open", Layer: 1},
+			},
+			graphEdges: []map[string]any{{
+				"from": 1, "from_repo": "acme/demo", "to": 2, "to_repo": "acme/demo", "kind": "blocked_by", "critical": true,
+			}},
+			branches: map[string]string{"trunk": rev}, files: map[string]string{rev + "/a.md": "remote content"},
+		}, nil
 	}
 	routes := h.Routes()
 	check := func(url, actor string, code int, expected string) {
@@ -543,6 +554,7 @@ func TestScionRemoteRepositoryAndFiles(t *testing.T) {
 	check("connectors/scion/repositories", "", 200, `"repos":["acme/demo"]`)
 	check("connectors/scion/repositories", "agent-dev", 403, "")
 	check("rooms/"+room.ID+"/scion?scope=repository", "", 200, "outside plan")
+	check("rooms/"+room.ID+"/scion?scope=repository", "", 200, `"edges":[{"from":1,"from_repo":"acme/demo","to":2,"to_repo":"acme/demo","kind":"blocked_by","critical":true}]`)
 	check("rooms/"+room.ID+"/scion?issue=1", "", 200, "a.md")
 	check("rooms/"+room.ID+"/scion?scope=repository", "agent-dev", 403, "")
 	endpoint := "rooms/" + room.ID + "/scion/files?operation="

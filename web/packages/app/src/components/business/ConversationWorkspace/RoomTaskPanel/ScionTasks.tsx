@@ -49,7 +49,9 @@ export function ScionTasks({ room, tasks, t, onRefresh, loading, refreshing, err
   const graph = useQuery({
     queryKey: ["scion-graph", room.id, repoView],
     queryFn: async ({ signal }) =>
-      repoView ? scionGraph(room.id, signal) : { nodes: await scionBoard(room.id, signal), truncated: false },
+      repoView
+        ? scionGraph(room.id, signal)
+        : { nodes: await scionBoard(room.id, signal), edges: [], truncated: false },
     enabled: !flowView && (repoView || !managed),
     retry: false,
     refetchInterval: 15000,
@@ -125,6 +127,7 @@ export function ScionTasks({ room, tasks, t, onRefresh, loading, refreshing, err
               search={search}
               room={room}
               nodes={nodes}
+              edges={graph.data?.edges}
               url={url}
               t={t}
               mentionableAgents={mentionableAgents}
