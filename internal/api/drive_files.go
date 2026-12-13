@@ -175,7 +175,7 @@ func (h *Handler) handleDriveFileDelete(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *Handler) handleDriveFileUpload(w http.ResponseWriter, r *http.Request) {
-	session := h.authorizeDrive(w, r)
+	session := h.driveSession(w, r)
 	if session == nil {
 		return
 	}

@@ -958,7 +958,7 @@ DSH Worker 的 `permission_mode` 可选 `workspace-write`、`read-only`、`dange
 
 ## 本地云盘 API
 
-以下接口均使用 `POST /api/v1/local/drive/<route>`。除上传文件外，请求体均为一个 JSON 对象，使用 `Content-Type: application/json`。调用方需要登录支持云盘的环境，并通过本机同源连接或服务管理凭证访问。打开本地文件管理器还需要本机桌面会话。
+以下接口均使用 `POST /api/v1/local/drive/<route>`。除上传文件外，请求体均为一个 JSON 对象，使用 `Content-Type: application/json`。实例登录支持云盘的环境后，能使用该 CSGClaw 工作区的用户都可以读写云盘，并选择挂载目录作为任务的工作目录。打开本地文件管理器还需要本机桌面会话。
 
 调用 `personal` 时传入 `{}`。后续请求均使用它返回的 `drive_id`，调用方应当原样传递这个标识。所有 `path` 使用 `/` 分隔，均相对云盘根目录，包括列表和搜索结果中的路径。空字符串表示根目录。创建、上传、删除和打开条目需要非空路径。容量和大小使用整数字节，时间使用 RFC3339。表中的 `?` 表示可选字段，请求参数列仅列出公共参数 `drive_id` 以外的字段。
 
@@ -976,7 +976,7 @@ DSH Worker 的 `permission_mode` 可选 `workspace-write`、`read-only`、`dange
 | `files/delete` | `path: string`，`is_dir: boolean` | `204`，响应体为空，目标已经删除时也返回成功 |
 | `files/open` | `path: string` | `204`，响应体为空 |
 
-在个人云盘响应中，`user_id` 为当前登录账户的名称，`mount_point` 为云盘在这台设备上的预期绝对路径。
+在个人云盘响应中，`user_id` 为当前登录账户的名称，`mount_point` 为云盘在这台设备上的绝对路径，格式为 `~/CSGDrive/<Hub 简称>/<用户 ID>`。例如，`opencsg-stg.com` 上的 `alice` 使用 `~/CSGDrive/opencsg-stg/alice`。
 
 例如，向 `files/list` 发送 `{"drive_id":"personal-example","path":"Reports"}` 会返回该目录下的直接子项。后续操作直接使用每个条目的 `path`。目录的递归大小按目录名称从 `usage.directory_bytes` 读取。零字节文件的 `size_bytes` 为 `0`。
 

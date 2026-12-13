@@ -994,7 +994,7 @@ Notes:
 
 ## Local Drive API
 
-All routes use `POST /api/v1/local/drive/<route>`. Send one JSON object with `Content-Type: application/json`, except for binary uploads. The caller needs a signed-in account in a supported Drive environment and either a same-origin loopback connection or a server management credential. Opening the local file manager also requires a local desktop session.
+All routes use `POST /api/v1/local/drive/<route>`. Send one JSON object with `Content-Type: application/json`, except for binary uploads. Users with access to this CSGClaw workspace can read and write the instance’s Drive and select its mounted directories for tasks. The instance must be signed in to a supported Drive environment. Opening the local file manager also requires a local desktop session.
 
 Call `personal` with `{}` and use its opaque `drive_id` for every subsequent request. Paths use `/` and are relative to the Drive root, including paths in search and list responses. The empty string identifies the root. File operations that target an entry require a nonempty path. Byte counts are integers and timestamps use RFC3339. In the table, `?` marks an optional field. The request column lists fields in addition to the required `drive_id`.
 
@@ -1012,7 +1012,7 @@ Call `personal` with `{}` and use its opaque `drive_id` for every subsequent req
 | `files/delete` | `path: string`, `is_dir: boolean` | `204`, empty body, including when the entry is already absent |
 | `files/open` | `path: string` | `204`, empty body |
 
-In the personal Drive response, `user_id` is the signed-in account name and `mount_point` is the expected absolute path on this computer.
+In the personal Drive response, `user_id` is the signed-in account name and `mount_point` is the absolute path under `~/CSGDrive/<hub>/<user_id>`. For example, `alice` on `opencsg-stg.com` mounts at `~/CSGDrive/opencsg-stg/alice`.
 
 A list request for `{"drive_id":"personal-example","path":"Reports"}` returns only immediate children. Pass each returned path directly to the next operation. A directory gets its recursive size from `usage.directory_bytes`, keyed by its name. A zero-byte file has `size_bytes: 0`.
 

@@ -10,6 +10,7 @@ import (
 	"path"
 	"path/filepath"
 	"syscall"
+	"time"
 
 	"csgclaw/internal/utils/filebrowse"
 )
@@ -163,7 +164,23 @@ func (f MountedFiles) Mkdir(_ context.Context, rel string) error {
 	if err != nil {
 		return err
 	}
-	if err = f.Root.MkdirAll(filepath.Dir(name), 0700); err != nil {
+	parent := filepath.Dir(name)
+	if err = f.Root.MkdirAll(parent, 0700); err != nil {
+		return fileError(err)
+	}
+	if err = f.Root.Mkdir(name, 0700); !errors.Is(err, fs.ErrExist) {
+		return fileError(err)
+	}
+	_, err = f.Root.Lstat(name)
+	if err == nil {
+		return ErrFileExists
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		return fileError(err)
+	}
+	// NFS can retain the name after the last object under a prefix disappears.
+	// Updating the parent mtime makes the client look up the name again.
+	if err = f.Root.Chtimes(parent, time.Time{}, time.Now()); err != nil {
 		return fileError(err)
 	}
 	return fileError(f.Root.Mkdir(name, 0700))

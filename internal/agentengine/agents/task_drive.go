@@ -61,7 +61,7 @@ func ResolveTaskDrive(cfg taskconfig.Config, allowDrive bool) (TaskDirectory, er
 	return TaskDirectory{Path: cfg.WorkspaceDir, drive: drive}, nil
 }
 
-var ErrDriveSelectionDenied = errors.New("cloud drive selection requires local management access")
+var ErrDriveSelectionDenied = errors.New("cloud drive selection requires Drive access")
 
 func (s *WorkspaceService) TaskDriveRoot(ctx context.Context, cfg taskconfig.Config) (string, error) {
 	dir, err := ResolveTaskDrive(cfg, true)

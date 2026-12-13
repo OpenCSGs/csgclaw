@@ -3,22 +3,19 @@ package api
 import (
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
 	"time"
-
-	"csgclaw/internal/auth"
 )
 
-func TestDriveOperationsRequireLocalManagementAndLogin(t *testing.T) {
+func TestDriveOperationsRequireWorkspaceAccessAndLogin(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
-	h := new(Handler)
+	h := &Handler{serverNoAuth: true}
 	for _, op := range []struct {
 		path   string
 		handle http.HandlerFunc
@@ -27,7 +24,7 @@ func TestDriveOperationsRequireLocalManagementAndLogin(t *testing.T) {
 			name, origin, body, code string
 			status                   int
 		}{
-			{"foreign origin", "http://example.org", "{}", "drive_access_denied", http.StatusUnauthorized},
+			{"foreign origin", "http://example.org", "{}", "unauthorized", http.StatusUnauthorized},
 			{"signed out", "http://localhost", `{}`, "drive_login_required", http.StatusUnauthorized},
 		} {
 			t.Run(op.path+"/"+c.name, func(t *testing.T) {
@@ -48,6 +45,33 @@ func TestDriveOperationsRequireLocalManagementAndLogin(t *testing.T) {
 	}
 }
 
+func TestDriveUsesWorkspaceAccess(t *testing.T) {
+	signInDriveTestAccount(t)
+	for _, tc := range []struct {
+		name, token string
+		noAuth      bool
+		want        int
+	}{
+		{"open workspace", "", true, 200},
+		{"authenticated workspace", "Bearer test-server", false, 200},
+		{"missing workspace credential", "", false, 401},
+		{"invalid workspace credential", "Bearer stale", false, 401},
+		{"scoped agent", "Bearer agent.test", true, 401},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := &Handler{serverNoAuth: tc.noAuth, serverAccessToken: "test-server"}
+			req := httptest.NewRequest(http.MethodPost, "https://assistant.example/api/v1/local/drive/personal", strings.NewReader("{}"))
+			req.Header.Set("Origin", "https://assistant.example")
+			req.Header.Set("Authorization", tc.token)
+			w := httptest.NewRecorder()
+			h.Routes().ServeHTTP(w, req)
+			if w.Code != tc.want {
+				t.Fatalf("status %d, want %d: %s", w.Code, tc.want, w.Body.String())
+			}
+		})
+	}
+}
+
 func TestDriveFileAPI(t *testing.T) {
 	signInDriveTestAccount(t)
 	root, err := os.OpenRoot(t.TempDir())
@@ -55,7 +79,7 @@ func TestDriveFileAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	h := &Handler{workspace: openDriveWorkspace{root: root, mounted: true}}
+	h := &Handler{serverNoAuth: true, workspace: openDriveWorkspace{root: root, mounted: true}}
 	api := h.Routes()
 	post := func(route, body string, status int) string {
 		t.Helper()
@@ -148,87 +172,4 @@ func TestDriveFileAPI(t *testing.T) {
 			t.Fatalf("%s: expected a coded error, got %+v (%v)", tc.route, result, err)
 		}
 	}
-}
-
-type driveHubTransport func(*http.Request) (*http.Response, error)
-
-func (f driveHubTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
-
-func TestHostedDriveUsesServerAccess(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	t.Setenv("CSGHUB_USER_TOKEN", "test-token")
-	t.Setenv("CSGCLAW_NAME", "workspace-a")
-	t.Setenv("CSGHUB_USER_UUID", "uuid-alice")
-	calls := 0
-	starting := true
-	body := `{"total":1,"data":[{"content_id":"workspace-a","editable":true,"kind":"runtime","source":"platform","type":"csgclaw-workspace"}]}`
-	code := http.StatusOK
-	before := http.DefaultTransport
-	http.DefaultTransport = driveHubTransport(func(r *http.Request) (*http.Response, error) {
-		if r.URL.Host != "opencsg-stg.com" || r.Header.Get("Authorization") != "Bearer test-token" {
-			t.Fatal("unexpected Hub host or credential")
-		}
-		response := body
-		switch {
-		case starting && r.URL.Path == "/hf/api/whoami-v2":
-			response = `{"name":"alice"}`
-		case starting && r.URL.Path == "/api/v1/user/alice":
-			response = `{"data":{"username":"alice","uuid":"uuid-alice"}}`
-		case !starting && r.URL.Path == "/api/v1/agent/instances" && r.URL.Query().Get("editable") == "true" && r.URL.Query().Get("type") == "csgclaw-workspace":
-			calls++
-		default:
-			t.Fatalf("unexpected Hub request to %s", r.URL.Path)
-		}
-		return &http.Response{StatusCode: code, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(response))}, nil
-	})
-	t.Cleanup(func() { http.DefaultTransport = before })
-	status, err := (auth.Service{}).EnsureTokenLogin(t.Context(), os.Getenv("CSGHUB_USER_TOKEN"), auth.Environment{CSGHubBaseURL: auth.StageCSGHubBaseURL})
-	if err != nil || !status.Authenticated {
-		t.Fatalf("provisioned token login: %v", err)
-	}
-	starting = false
-	root, err := os.OpenRoot(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer root.Close()
-	h := &Handler{serverNoAuth: true, workspace: openDriveWorkspace{root: root}}
-	routes := h.Routes()
-	post := func(path, data, credential, caller string, status int) {
-		t.Helper()
-		r := httptest.NewRequest(http.MethodPost, "/api/v1/local/drive/"+path, strings.NewReader(data))
-		r.Header.Set("Authorization", "Bearer "+credential)
-		r.Header.Set("Origin", "https://gateway.example")
-		r.Header.Set("X-CSGClaw-Caller-Agent", caller)
-		w := httptest.NewRecorder()
-		routes.ServeHTTP(w, r)
-		if w.Code != status {
-			t.Fatalf("%s: got %d, want %d: %s", path, w.Code, status, w.Body.String())
-		}
-	}
-	post("personal", "{}", "agent.worker", "", http.StatusUnauthorized)
-	post("personal", "{}", "runner-credential", "worker", http.StatusUnauthorized)
-	h.serverNoAuth = false
-	post("personal", "{}", "runner-credential", "", http.StatusUnauthorized)
-	h.serverNoAuth = true
-	post("personal", "{}", "runner-credential", "", http.StatusOK)
-	post("files/upload?drive_id=saved-resource&path=example.txt", "file content", "runner-credential", "", http.StatusCreated)
-	post("files/list", `{"drive_id":"saved-resource"}`, "runner-credential", "", http.StatusOK)
-	if content, err := root.ReadFile("example.txt"); err != nil || string(content) != "file content" {
-		t.Fatalf("uploaded content = %q, error = %v", content, err)
-	}
-	if calls != 1 {
-		t.Fatalf("got %d Hub requests across multiple Drive operations, want 1", calls)
-	}
-	t.Setenv("CSGHUB_USER_UUID", "another-owner")
-	post("personal", "{}", "runner-credential", "", http.StatusForbidden)
-	t.Setenv("CSGHUB_USER_UUID", "uuid-alice")
-	t.Setenv("CSGCLAW_NAME", "shared-runtime")
-	body = `{"total":1,"data":[{"content_id":"shared-runtime","editable":true,"kind":"runtime","source":"platform","type":"csgclaw"}]}`
-	post("personal", "{}", "runner-credential", "", http.StatusForbidden)
-	t.Setenv("CSGCLAW_NAME", "workspace-b")
-	code = http.StatusServiceUnavailable
-	post("personal", "{}", "runner-credential", "", http.StatusServiceUnavailable)
 }

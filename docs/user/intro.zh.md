@@ -122,7 +122,7 @@ csgclaw serve
 
 在左侧导航打开「云盘」即可浏览同一账号的云盘。当前云盘的一级文件夹会显示在项目列表中。进入项目后，可以新建文件夹、上传文件或文件夹，或勾选多个文件和文件夹后点击「删除」。确认后，所选项目及文件夹中的内容将被永久删除。在本机使用 macOS 或 Windows 时，也可以选择「在本地打开 → 打开所在文件夹」，在 Finder 或文件资源管理器中选中该文件。
 
-安装包包含 rclone。macOS 使用系统 NFS 客户端，Linux 需要 FUSE 3，Windows 需要 WinFsp。Windows 首次挂载时会检测 WinFsp。如果缺少驱动，确认提示并完成随包安装程序，CSGClaw 会继续此次挂载。若安装程序要求重启，请重启 Windows 后重新打开云盘。
+安装包包含 rclone。macOS 使用系统 NFS 客户端，Linux 需要 FUSE 3，Windows 需要 WinFsp。Windows 桌面版 `Setup.exe` 在安装 CSGClaw 时检测 WinFsp，缺少驱动时可选择立即安装或跳过。如果跳过，之后使用云盘目录创建任务时仍可按提示安装。若安装程序要求重启，请重启 Windows 后重新打开云盘。
 
 ### 4. 从一个具体目标开始
 

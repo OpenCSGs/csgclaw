@@ -60,7 +60,6 @@ import (
 )
 
 type Handler struct {
-	hostedWorkspace              driveworkspace.HostedWorkspace
 	driveUsage                   driveworkspace.UsageCache
 	modelProviderUsage           modelprovider.AccountUsageCache
 	desktopOpenCSGCatalogOnce    sync.Once

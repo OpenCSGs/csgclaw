@@ -10,14 +10,16 @@ import (
 var ErrServiceUnavailable = errors.New("drive_service_unavailable")
 
 type endpoints struct {
-	IAM string
-	S3  string
+	HubName string
+	IAM     string
+	S3      string
 }
 
 var endpointsBySite = map[string]endpoints{
 	auth.StageCSGHubBaseURL: {
-		IAM: "https://drive-iam.opencsg-stg.com",
-		S3:  "https://drive.opencsg-stg.com",
+		HubName: "opencsg-stg",
+		IAM:     "https://drive-iam.opencsg-stg.com",
+		S3:      "https://drive.opencsg-stg.com",
 	},
 }
 
