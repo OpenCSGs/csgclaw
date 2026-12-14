@@ -18,7 +18,7 @@ import type { SkillContinuation } from "@/models/slashCommands";
 import { WorkingTurnStatus } from "./WorkingTurnStatus";
 import { memo, useId, useMemo, useRef } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, RefObject, ReactNode } from "react";
-import { ArrowUp, Eraser, RotateCcw, Square, Undo2 } from "lucide-react";
+import { ArrowUp, Eraser, Navigation, RotateCcw, Square, Undo2 } from "lucide-react";
 import { CLIProxyAuthControl } from "@/components/business/ProfileControls";
 import { ComposerDraftSaveNotice } from "@/components/business/ComposerDraftSaveNotice";
 import type { DocumentPreviewRequest } from "@/components/business/DocumentPreviewPanel";
@@ -94,6 +94,8 @@ export type ConversationComposerProps = ComposerResourceProps & {
   onRetrySaveDraft?: () => void;
   onDismissDraftSaveError?: () => void;
   onSendMessage: () => VoidOrPromise;
+  onSteerMessage?: () => VoidOrPromise;
+  steerNotice?: string;
   onStopSend?: () => void;
   onUndoRemoveAttachment?: () => void;
   onStopWorkingTurn?: (participant: ConversationWorkingParticipant) => VoidOrPromise;
@@ -108,6 +110,7 @@ export type ConversationComposerProps = ComposerResourceProps & {
   slashPickerOpen: boolean;
   t: TranslateFn;
   workingParticipants?: ConversationWorkingParticipant[];
+  steerTarget?: ConversationWorkingParticipant;
   stoppableParticipant?: ConversationWorkingParticipant;
   toolbar?: ReactNode;
   statusSlot?: ReactNode;
@@ -151,6 +154,7 @@ export const ConversationComposer = memo(function ConversationComposer({
   slashPickerOpen,
   t,
   workingParticipants = [],
+  steerTarget,
   stoppableParticipant,
   toolbar,
   statusSlot,
@@ -167,6 +171,8 @@ export const ConversationComposer = memo(function ConversationComposer({
   onRemoveAttachment = () => {},
   onClearDraft,
   onSendMessage,
+  onSteerMessage,
+  steerNotice = "",
   onStopSend,
   onStopWorkingTurn,
   onSyncComposer,
@@ -201,6 +207,16 @@ export const ConversationComposer = memo(function ConversationComposer({
     disabled: interactionDisabled,
   });
   const canSend = canSendComposer(draftSegments, attachmentDrafts.length);
+  const canSteer =
+    Boolean(onSteerMessage) &&
+    !composerDisabled &&
+    !isSending &&
+    draftText.trim().length > 0 &&
+    attachmentDrafts.length === 0 &&
+    // A file chip carries a reference the steer payload cannot carry, so it
+    // counts as non-text alongside a resource chip.
+    !draftSegments.some((segment) => segment.type === "resource" || segment.type === "file") &&
+    Boolean(steerTarget);
   const needsAttachmentReselection = attachmentDrafts.some((draft) => !draft.file);
   const sendDisabled = interactionDisabled || resourcePicker.active || !canSend || needsAttachmentReselection;
   const stopTarget =
@@ -439,6 +455,11 @@ export const ConversationComposer = memo(function ConversationComposer({
             {t("composerTip")}
           </span>
           <div className={conversationComposerStyles["composer-toolbar-actions"]}>
+            {steerNotice ? (
+              <span className={conversationComposerStyles["composer-send-state"]} role="status" aria-live="polite">
+                {steerNotice}
+              </span>
+            ) : null}
             {isSending ? (
               <span className={conversationComposerStyles["composer-send-state"]} role="status" aria-live="polite">
                 {attachmentDrafts.length > 0
@@ -457,6 +478,20 @@ export const ConversationComposer = memo(function ConversationComposer({
                   onClick={onRetrySend}
                 >
                   <RotateCcw aria-hidden="true" size={16} />
+                </Button>
+              </Tooltip>
+            ) : null}
+            {canSteer ? (
+              <Tooltip content={t("steerCurrentTurn")}>
+                <Button
+                  aria-label={t("steerCurrentTurn")}
+                  className="composer-steer-button"
+                  iconOnly
+                  size="sm"
+                  variant="tertiaryGray"
+                  onClick={() => onSteerMessage?.()}
+                >
+                  <Navigation aria-hidden="true" size={15} />
                 </Button>
               </Tooltip>
             ) : null}

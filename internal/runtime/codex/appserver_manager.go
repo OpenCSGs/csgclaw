@@ -96,6 +96,28 @@ func (m *appServerManager) hasSession(runtimeID string) bool {
 	return m.sessions[strings.TrimSpace(runtimeID)] != nil
 }
 
+// reusableSession returns the running session for runtimeID only while it can
+// still serve a turn. A failed stdin write closes the client but leaves the
+// process to exit on its own, and reusing that session would fail every request
+// until it does.
+func (m *appServerManager) reusableSession(runtimeID string) *Session {
+	runtimeID = strings.TrimSpace(runtimeID)
+	m.mu.RLock()
+	current := m.sessions[runtimeID]
+	m.mu.RUnlock()
+	if current == nil {
+		return nil
+	}
+	session := current.snapshot()
+	if session == nil || !processAlive(session.ProcessID) {
+		return nil
+	}
+	if !current.appClient.openForTurns() {
+		return nil
+	}
+	return session
+}
+
 func (m *appServerManager) Start(ctx context.Context, spec SessionSpec) (*Session, error) {
 	spec.RuntimeID = strings.TrimSpace(spec.RuntimeID)
 	if spec.RuntimeID == "" {
@@ -103,13 +125,8 @@ func (m *appServerManager) Start(ctx context.Context, spec SessionSpec) (*Sessio
 	}
 	spec.Profile = spec.Profile.Normalized()
 
-	m.mu.RLock()
-	current := m.sessions[spec.RuntimeID]
-	m.mu.RUnlock()
-	if current != nil {
-		if session := current.snapshot(); session != nil && processAlive(session.ProcessID) {
-			return session, nil
-		}
+	if session := m.reusableSession(spec.RuntimeID); session != nil {
+		return session, nil
 	}
 
 	startedAt := time.Now()
@@ -240,6 +257,24 @@ func (m *appServerManager) Start(ctx context.Context, spec SessionSpec) (*Sessio
 		return m.handleAppServerServerRequest(spec.RuntimeID, live, req)
 	}
 
+	// The process behind the previous session is still running, but its transport is
+	// closed and it can never serve this runtime again. Retire it before the new
+	// session takes its slot, and retire that exact session: resolving the runtime
+	// id again (as Stop does) could reach a healthy session another Start registered
+	// in the meantime and stop that one instead.
+	m.mu.RLock()
+	previous := m.sessions[spec.RuntimeID]
+	m.mu.RUnlock()
+	if previous != nil && previous.appClient != nil && !previous.appClient.openForTurns() &&
+		previous.cmd != nil && previous.cmd.Process != nil {
+		m.mu.RLock()
+		stillCurrent := m.sessions[spec.RuntimeID] == previous
+		m.mu.RUnlock()
+		if stillCurrent {
+			_ = m.stopSession(context.Background(), spec.RuntimeID, previous)
+		}
+	}
+
 	m.mu.Lock()
 	m.sessions[spec.RuntimeID] = live
 	m.mu.Unlock()
@@ -322,6 +357,14 @@ func (m *appServerManager) Stop(ctx context.Context, handle SessionHandle) error
 	if live == nil {
 		return os.ErrNotExist
 	}
+	return m.stopSession(ctx, runtimeID, live)
+}
+
+// stopSession stops one known session. Stop resolves the runtime first; Start
+// already holds the session it is replacing, and resolving the id again could
+// reach a session another Start registered in the meantime and stop that one
+// instead.
+func (m *appServerManager) stopSession(ctx context.Context, runtimeID string, live *liveSession) error {
 	if m.deps.Permission != nil {
 		m.deps.Permission.CancelSession(runtimeID, "")
 	}
@@ -885,9 +928,15 @@ func (m *appServerManager) ensureLiveSession(ctx context.Context, handle Session
 func (m *appServerManager) liveSession(runtimeID string) *liveSession {
 	runtimeID = strings.TrimSpace(runtimeID)
 	m.mu.RLock()
-	defer m.mu.RUnlock()
 	live := m.sessions[runtimeID]
+	m.mu.RUnlock()
 	if live == nil || live.appClient == nil {
+		return nil
+	}
+	if !live.appClient.openForTurns() {
+		// The transport is closed but the process may still be exiting. Treat it as
+		// absent so the next turn hydrates a fresh session instead of failing on a
+		// client that cannot carry a request.
 		return nil
 	}
 	live.mu.Lock()

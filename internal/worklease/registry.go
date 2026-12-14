@@ -789,6 +789,7 @@ func validateStatusPatch(request apitypes.ParticipantWorkStatusPatchRequest) err
 	for _, capability := range request.Capabilities {
 		if capability != apitypes.ParticipantWorkCapabilityThinkingStatusV1 &&
 			capability != apitypes.ParticipantWorkCapabilityTurnStopV1 &&
+			capability != apitypes.ParticipantWorkCapabilitySteerV1 &&
 			capability != apitypes.ParticipantWorkCapabilityStageV1 {
 			return ErrInvalidStatus
 		}

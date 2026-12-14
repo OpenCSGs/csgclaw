@@ -4696,3 +4696,48 @@ func TestThreadSearchModeMatchesReasoningAndResetsOnResume(t *testing.T) {
 		}
 	}
 }
+
+func TestReusableSessionSkipsAClosedTransport(t *testing.T) {
+	manager := newAppServerManager(managerDeps{})
+	client := newAppServerClient(io.Discard, nil)
+	manager.sessions["rt"] = &liveSession{appClient: client, session: &Session{ProcessID: os.Getpid()}}
+
+	if session := manager.reusableSession("rt"); session == nil {
+		t.Fatal("a running session with an open transport must be reusable")
+	}
+
+	client.closeAllPending(errors.New("codex app-server stdin write failed: broken pipe"))
+	if session := manager.reusableSession("rt"); session != nil {
+		t.Fatalf("reused a session whose transport is already closed: %+v", session)
+	}
+	if live := manager.liveSession("rt"); live != nil {
+		t.Fatalf("treated a session whose transport is already closed as live: %+v", live)
+	}
+}
+
+// Start retires the session it replaced by handle, not by looking the runtime up
+// again: another Start can register a healthy session in between, and a lookup
+// would stop that one instead.
+func TestStopSessionStopsTheGivenSession(t *testing.T) {
+	manager := newAppServerManager(managerDeps{})
+	previousClient := newAppServerClient(io.Discard, nil)
+	replacementClient := newAppServerClient(io.Discard, nil)
+	done := make(chan struct{})
+	close(done)
+	previous := &liveSession{appClient: previousClient, done: done}
+	replacement := &liveSession{appClient: replacementClient, session: &Session{ProcessID: os.Getpid()}}
+	manager.sessions["rt"] = replacement
+
+	if err := manager.stopSession(context.Background(), "rt", previous); err != nil {
+		t.Fatalf("stop replaced session: %v", err)
+	}
+	if previousClient.openForTurns() {
+		t.Fatal("the replaced session kept its transport")
+	}
+	if !replacementClient.openForTurns() {
+		t.Fatal("the session now registered for the runtime was stopped instead")
+	}
+	if manager.sessions["rt"] != replacement {
+		t.Fatal("the registered session was replaced")
+	}
+}

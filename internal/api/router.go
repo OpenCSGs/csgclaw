@@ -356,6 +356,7 @@ func (h *Handler) registerCoreRoutes(router chi.Router) {
 			r.Post("/unread/ack", h.acknowledgeUnreadMessages)
 			r.Get("/", h.listMessages)
 			r.Post("/{message_id}/image-generation/retry", h.retryImageGeneration)
+			r.Post("/steer", h.handleSteerMessage)
 			r.Post("/", h.createMessage)
 		})
 		r.Route("/teams", func(r chi.Router) {
@@ -469,6 +470,7 @@ func (h *Handler) registerChannelRoutes(router chi.Router) {
 			r.Post("/unread/ack", h.acknowledgeUnreadMessages)
 			r.Get("/", h.listMessages)
 			r.Post("/{message_id}/image-generation/retry", h.retryImageGeneration)
+			r.Post("/steer", h.handleSteerMessage)
 			r.Post("/", h.createMessage)
 		})
 

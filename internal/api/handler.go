@@ -144,6 +144,7 @@ type Handler struct {
 	channelBindings              ChannelBindingReconciler
 	channelQueue                 ChannelQueue
 	pendingRestoreOnce           sync.Once
+	channelSteers                ChannelSteerer
 	sessionBindings              *agentsession.Store
 	localDirectoryPicker         func(context.Context) (string, error)
 	workspaceOpener              func(context.Context, string, string, bool) error
@@ -177,6 +178,20 @@ type ChannelQueue interface {
 	CommitQueueWithdraw(ctx context.Context, participantID, messageID, outcome string) error
 	CancelQueueWithdraw(ctx context.Context, participantID, messageID string) error
 	PromoteQueueItem(ctx context.Context, participantID, messageID string) error
+}
+
+// ChannelSteerer routes mid-turn guidance to the channel worker that owns the
+// participant. The returned channel carries the runtime's acceptance result.
+type ChannelSteerer interface {
+	SteerParticipant(participantID string, event channel.Event) (<-chan error, error)
+}
+
+// participantWorkReader is the read side of the work registry a Handler is
+// given: it publishes the turns a participant currently owns. Only the lease
+// registry implements it, so callers assert it rather than widen
+// worklease.ParticipantWorkReporter.
+type participantWorkReader interface {
+	ActiveWorkForParticipant(participantID string) []apitypes.ParticipantWorkUpdate
 }
 
 const (
@@ -883,6 +898,12 @@ func (h *Handler) SetChannelBindingReconciler(reconciler ChannelBindingReconcile
 			slog.Warn("channel binding reconciler does not expose queue controls", "type", fmt.Sprintf("%T", reconciler))
 			h.channelQueue = nil
 		}
+	}
+}
+
+func (h *Handler) SetChannelSteerer(steerer ChannelSteerer) {
+	if h != nil {
+		h.channelSteers = steerer
 	}
 }
 

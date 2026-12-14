@@ -40,6 +40,7 @@ const apiMocks = vi.hoisted(() => ({
   inviteRoomUsersRequest: vi.fn(),
   removeRoomUserRequest: vi.fn(),
   sendMessageRequest: vi.fn(),
+  steerMessageRequest: vi.fn(),
 }));
 
 vi.mock("@/shared/realtime/imEvents", () => ({
@@ -56,6 +57,7 @@ vi.mock("@/api/im", async () => {
     inviteRoomUsersRequest: apiMocks.inviteRoomUsersRequest,
     removeRoomUserRequest: apiMocks.removeRoomUserRequest,
     sendMessageRequest: apiMocks.sendMessageRequest,
+    steerMessageRequest: apiMocks.steerMessageRequest,
   };
 });
 
@@ -2939,5 +2941,270 @@ describe("useConversationController", () => {
     const restored = result.current.conversationViewProps.draftText;
     expect(restored).toContain("queued text");
     expect(restored).toContain("plus more");
+  });
+});
+
+describe("conversation steering target", () => {
+  const worker: ConversationWorkingParticipant = {
+    id: "u-demo",
+    name: "demo",
+    participantID: "pt-demo",
+    leaseID: "lease-demo",
+    canSteer: true,
+    roomID: "room-1",
+  };
+  const manager: ConversationWorkingParticipant = {
+    id: "u-manager",
+    name: "manager",
+    participantID: "pt-manager",
+    leaseID: "lease-manager",
+    canSteer: true,
+    roomID: "room-1",
+  };
+  const managerRoom: IMConversation = { ...directConversation, manager_id: "u-manager", messages: [] };
+  const managerData: IMData = {
+    current_user_id: "u-admin",
+    rooms: [managerRoom],
+    users,
+  };
+
+  function seedSteerDraft(result: ReturnType<typeof renderConversationController>["result"]) {
+    const editor = document.createElement("div");
+    editor.textContent = "change course";
+    act(() => {
+      result.current.conversationViewProps.editorRef.current = editor;
+      result.current.conversationViewProps.onSyncComposer();
+    });
+  }
+
+  async function steer(result: ReturnType<typeof renderConversationController>["result"]) {
+    await act(async () => {
+      await result.current.conversationViewProps.onSteerMessage?.();
+    });
+  }
+
+  it("does not fall back to the only worker while the configured manager is idle", async () => {
+    apiMocks.steerMessageRequest.mockReset();
+    const { result } = renderConversationController({
+      data: managerData,
+      workingParticipantsForRoom: () => [worker],
+    });
+    seedSteerDraft(result);
+
+    await steer(result);
+
+    expect(apiMocks.steerMessageRequest).not.toHaveBeenCalled();
+    expect(result.current.conversationViewProps.composerError).toBe("steerNoActiveTurn");
+  });
+
+  it("steers the manager turn when the manager is working", async () => {
+    apiMocks.steerMessageRequest.mockReset();
+    apiMocks.steerMessageRequest.mockResolvedValue({});
+    const { result } = renderConversationController({
+      data: managerData,
+      workingParticipantsForRoom: () => [worker, manager],
+    });
+    seedSteerDraft(result);
+
+    await steer(result);
+
+    expect(apiMocks.steerMessageRequest).toHaveBeenCalledTimes(1);
+    expect(apiMocks.steerMessageRequest).toHaveBeenCalledWith({
+      room_id: "room-1",
+      participant_id: "pt-manager",
+      content: "change course",
+      lease_id: "lease-manager",
+    });
+  });
+
+  it("does not steer a manager thread turn", async () => {
+    apiMocks.steerMessageRequest.mockReset();
+    const { result } = renderConversationController({
+      data: managerData,
+      workingParticipantsForRoom: () => [worker, { ...manager, threadRootID: "root-1" }],
+    });
+    seedSteerDraft(result);
+
+    await steer(result);
+
+    expect(apiMocks.steerMessageRequest).not.toHaveBeenCalled();
+    expect(result.current.conversationViewProps.composerError).toBe("steerNoActiveTurn");
+  });
+
+  it("keeps the single-worker fallback when the room has no manager", async () => {
+    apiMocks.steerMessageRequest.mockReset();
+    apiMocks.steerMessageRequest.mockResolvedValue({});
+    const { result } = renderConversationController({
+      workingParticipantsForRoom: () => [worker],
+    });
+    seedSteerDraft(result);
+
+    await steer(result);
+
+    expect(apiMocks.steerMessageRequest).toHaveBeenCalledTimes(1);
+    expect(apiMocks.steerMessageRequest).toHaveBeenCalledWith({
+      room_id: "room-1",
+      participant_id: "pt-demo",
+      content: "change course",
+      lease_id: "lease-demo",
+    });
+  });
+
+  it("reports a stale turn instead of claiming the guidance landed", async () => {
+    apiMocks.steerMessageRequest.mockReset();
+    apiMocks.steerMessageRequest.mockRejectedValue({ code: "steer_stale_turn" });
+    const { result } = renderConversationController({
+      data: managerData,
+      workingParticipantsForRoom: () => [manager],
+    });
+    seedSteerDraft(result);
+
+    await steer(result);
+
+    expect(apiMocks.steerMessageRequest).toHaveBeenCalledTimes(1);
+    expect(result.current.conversationViewProps.composerError).toBe("steerStaleTurn");
+  });
+
+  it("does not steer a working row that carries no lease", async () => {
+    apiMocks.steerMessageRequest.mockReset();
+    const { result } = renderConversationController({
+      data: managerData,
+      workingParticipantsForRoom: () => [{ ...manager, leaseID: undefined }],
+    });
+    seedSteerDraft(result);
+
+    await steer(result);
+
+    expect(apiMocks.steerMessageRequest).not.toHaveBeenCalled();
+    expect(result.current.conversationViewProps.composerError).toBe("steerNoActiveTurn");
+  });
+
+  it("does not steer a turn whose runtime does not accept guidance", async () => {
+    apiMocks.steerMessageRequest.mockReset();
+    const { result } = renderConversationController({
+      data: managerData,
+      workingParticipantsForRoom: () => [{ ...manager, canSteer: false }],
+    });
+    seedSteerDraft(result);
+
+    await steer(result);
+
+    expect(apiMocks.steerMessageRequest).not.toHaveBeenCalled();
+    expect(result.current.conversationViewProps.composerError).toBe("steerNoActiveTurn");
+  });
+
+  it("keeps quote chips when guidance is steered", async () => {
+    apiMocks.steerMessageRequest.mockReset();
+    apiMocks.steerMessageRequest.mockResolvedValue({});
+    const { result } = renderConversationController({
+      data: managerData,
+      workingParticipantsForRoom: () => [manager],
+    });
+    seedSteerDraft(result);
+    act(() => {
+      result.current.conversationViewProps.onAddQuote!({ text: "quoted", messageID: "m-src" });
+    });
+    expect(result.current.conversationViewProps.quoteChips).toHaveLength(1);
+
+    await steer(result);
+
+    expect(apiMocks.steerMessageRequest).toHaveBeenCalledTimes(1);
+    // Only the plain text was sent as guidance, so the quote is still the user's.
+    expect(result.current.conversationViewProps.quoteChips).toHaveLength(1);
+  });
+
+  it("leaves a draft the user changed while the guidance was in flight", async () => {
+    apiMocks.steerMessageRequest.mockReset();
+    let finish: () => void = () => {};
+    apiMocks.steerMessageRequest.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({});
+        }),
+    );
+    const { result } = renderConversationController({
+      data: managerData,
+      workingParticipantsForRoom: () => [manager],
+    });
+    seedSteerDraft(result);
+
+    let steering: Promise<void> = Promise.resolve();
+    await act(async () => {
+      steering = result.current.conversationViewProps.onSteerMessage!();
+      await Promise.resolve();
+    });
+    const editor = result.current.conversationViewProps.editorRef.current!;
+    editor.textContent = "next message";
+    act(() => result.current.conversationViewProps.onSyncComposer());
+
+    await act(async () => {
+      finish();
+      await steering;
+    });
+
+    expect(editor.textContent).toBe("next message");
+  });
+
+  it("does not steer a cloud-agent conversation", async () => {
+    apiMocks.steerMessageRequest.mockReset();
+    const { result } = renderConversationController({
+      data: {
+        ...managerData,
+        rooms: [{ ...managerRoom, cloud_agent: { agent_id: "agt_cloud", connection_id: "conn", user_id: "u-demo" } }],
+      },
+      workingParticipantsForRoom: () => [manager],
+    });
+    seedSteerDraft(result);
+
+    await steer(result);
+
+    expect(apiMocks.steerMessageRequest).not.toHaveBeenCalled();
+  });
+
+  it("does not steer a collaboration transcript", async () => {
+    apiMocks.steerMessageRequest.mockReset();
+    const { result } = renderConversationController({
+      data: {
+        ...managerData,
+        rooms: [{ ...managerRoom, is_direct: false, members: ["u-admin", "u-manager"] }],
+      },
+      workingParticipantsForRoom: () => [manager],
+    });
+    seedSteerDraft(result);
+
+    await steer(result);
+
+    expect(apiMocks.steerMessageRequest).not.toHaveBeenCalled();
+  });
+
+  it("does not steer a draft that carries a file reference", async () => {
+    apiMocks.steerMessageRequest.mockReset();
+    const { result } = renderConversationController({
+      data: managerData,
+      workingParticipantsForRoom: () => [manager],
+    });
+    const editor = document.createElement("div");
+    editor.textContent = "review this ";
+    const token = document.createElement("span");
+    token.dataset.composerFile = JSON.stringify({
+      source: "workspace",
+      agent_id: "pt-demo",
+      path: "src/main.ts",
+      name: "main.ts",
+      label: "main.ts",
+    });
+    token.textContent = "@main.ts";
+    editor.append(token);
+    act(() => {
+      result.current.conversationViewProps.editorRef.current = editor;
+      result.current.conversationViewProps.onSyncComposer();
+    });
+
+    await steer(result);
+
+    // The chip's reference has no channel on the steer payload: sending only its
+    // label would drop the file and then clear the chip from the composer.
+    expect(apiMocks.steerMessageRequest).not.toHaveBeenCalled();
+    expect(result.current.conversationViewProps.composerError).toBe("steerTextOnly");
   });
 });

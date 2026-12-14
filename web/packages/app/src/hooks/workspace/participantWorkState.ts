@@ -290,6 +290,18 @@ function updateRoomLifecycle(
   return { ...state, activeByRoom, closedByLease };
 }
 
+type ParticipantWorkCapability = NonNullable<ParticipantWorkUpdate["capabilities"]>[number];
+
+// Every capability the model declares has to be kept here, or the lease state
+// drops it and the UI gate for it never opens. The record type fails the build
+// when a new capability is added to the model but not to this list.
+const knownParticipantWorkCapabilities: Record<ParticipantWorkCapability, true> = {
+  thinking_status_v1: true,
+  turn_stop_v1: true,
+  turn_steer_v1: true,
+  work_stage_v1: true,
+};
+
 function normalizeWorkEvent(work: ParticipantWorkUpdate): ParticipantWorkUpdate | null {
   const registryEpoch = String(work?.registry_epoch || "").trim();
   const leaseID = String(work?.lease_id || "").trim();
@@ -329,10 +341,7 @@ function normalizeWorkEvent(work: ParticipantWorkUpdate): ParticipantWorkUpdate 
     return null;
   }
   const capabilities = Array.isArray(work.capabilities)
-    ? work.capabilities.filter(
-        (value): value is "thinking_status_v1" | "turn_stop_v1" | "work_stage_v1" =>
-          value === "thinking_status_v1" || value === "turn_stop_v1" || value === "work_stage_v1",
-      )
+    ? work.capabilities.filter((value) => knownParticipantWorkCapabilities[value] === true)
     : undefined;
   const status = normalizeParticipantWorkStatus(work.status);
   if (work.status && !status) {

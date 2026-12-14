@@ -312,9 +312,7 @@ func (h *Handler) scopeUnboundAutonomousMessage(agentID, name string, args map[s
 }
 
 func (h *Handler) scopeUnboundAutonomous(agentID string, args map[string]any, requireRoom bool, name string) error {
-	reader, ok := h.participantWork.(interface {
-		ActiveWorkForParticipant(string) []apitypes.ParticipantWorkUpdate
-	})
+	reader, ok := h.participantWork.(participantWorkReader)
 	if !ok || h.im == nil {
 		if requireRoom {
 			return fmt.Errorf("this tool requires an active autonomous room turn")

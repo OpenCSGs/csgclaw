@@ -5,6 +5,7 @@ import { CloudPrivacyDialog } from "@/components/business/CloudPrivacyDialog";
 import { CollaborationStatus } from "@/components/business/ConversationPane/CollaborationStatus";
 import { usesCollaborationTranscript } from "@/models/collaborationTranscript";
 import { localIdentitiesMatch } from "@/models/conversations";
+import { resolveSteerTarget } from "@/models/steerTarget";
 import { OutputTokenRate } from "@/components/business/ConversationPane/OutputTokenRate";
 import { PendingTurnReplies } from "./PendingTurnReplies";
 import { PendingMessageQueue } from "./PendingMessageQueue/PendingMessageQueue";
@@ -238,6 +239,8 @@ function ConversationPaneContent({
   onComposerCompositionStart,
   onComposerCompositionEnd,
   onSendMessage,
+  onSteerMessage,
+  steerNotice,
   cloudSendConfirmation,
   onRetrySend,
   onStopSend,
@@ -381,6 +384,13 @@ function ConversationPaneContent({
     workingParticipantsWithActivity,
   ]);
   const roomTurns = workingParticipantsWithActivity.filter((participant) => !participant.threadRootID);
+  // Steering targets the room manager's active turn. models/steerTarget owns
+  // the rule so the composer, this pane and the controller cannot drift: in a
+  // multi-agent room a worker turn is never silently steered.
+  const steerTarget =
+    conversation.cloud_agent || collaboration
+      ? undefined
+      : resolveSteerTarget(workingParticipantsWithActivity, conversation.manager_id, conversation.id);
   const stoppableParticipant =
     !conversation.cloud_agent &&
     onStopWorkingTurn &&
@@ -746,6 +756,7 @@ function ConversationPaneContent({
         hideWorkingContextUsage
         stoppableParticipant={stoppableParticipant}
         workingParticipants={conversation.cloud_agent || collaboration ? [] : messageControls.composerParticipants}
+        steerTarget={steerTarget}
         onApplyMention={onApplyMention}
         onApplySlashCandidate={onApplySlashCandidate}
         onAddAttachments={onAddAttachments}
@@ -756,6 +767,8 @@ function ConversationPaneContent({
         onPreviewAttachment={handlePreviewAttachment}
         onRetrySend={onRetrySend}
         onSendMessage={onSendMessage}
+        onSteerMessage={onSteerMessage}
+        steerNotice={steerNotice}
         onStopSend={onStopSend}
         onUndoRemoveAttachment={onUndoRemoveAttachment}
         onStopWorkingTurn={onStopWorkingTurn}

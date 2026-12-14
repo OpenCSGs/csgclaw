@@ -33,6 +33,11 @@ const (
 	ParticipantWorkCapabilityThinkingStatusV1 = "thinking_status_v1"
 	ParticipantWorkCapabilityTurnStopV1       = "turn_stop_v1"
 	ParticipantWorkCapabilityStageV1          = "work_stage_v1"
+	// ParticipantWorkCapabilitySteerV1 marks a lease whose turn runs on a
+	// runtime that reads mid-turn guidance from the turn context. Without it
+	// the runtime would never see the guidance, so the API refuses it and the
+	// composer does not offer the action.
+	ParticipantWorkCapabilitySteerV1 = "turn_steer_v1"
 
 	ParticipantWorkPhaseWorking  = "working"
 	ParticipantWorkPhaseThinking = "thinking"

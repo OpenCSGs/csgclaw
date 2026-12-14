@@ -67,6 +67,7 @@ export type ConversationWorkingParticipant = {
   };
   activityAfter?: string;
   canStop?: boolean;
+  canSteer?: boolean;
   id: string;
   leaseID?: string;
   name: string;
@@ -140,6 +141,7 @@ export type ConversationPaneProps = {
   sendError?: string;
   sendProgress?: number;
   sendStatus?: ComposerSendStatus;
+  steerNotice?: string;
   editorRef: RefObject<HTMLDivElement | null>;
   inviteActionLabel: string;
   locale: LocaleCode;
@@ -195,6 +197,7 @@ export type ConversationPaneProps = {
   onRetrySaveDraft?: () => void;
   onDismissDraftSaveError?: () => void;
   onSendMessage: () => VoidOrPromise;
+  onSteerMessage?: () => VoidOrPromise;
   onStopSend?: () => void;
   onUndoRemoveAttachment?: () => void;
   onStopWorkingTurn?: (participant: ConversationWorkingParticipant) => VoidOrPromise;
