@@ -4,13 +4,12 @@ import { ScionHeader } from "@/components/business/ChatSidePanel/ScionHeader";
 import { Search } from "lucide-react";
 import { SegmentedControl, TextInput } from "@/components/ui";
 import { scionBoard, scionGraph } from "@/api/scionRooms";
-import { isActiveScionAgent, scionURL } from "@/models/scion";
+import { scionMentionableAgents, scionURL } from "@/models/scion";
 import {
   RoomTypes,
   usesUnreadNotifications,
   type TranslateFn,
   type IMConversation,
-  type IMUser,
   type UsersById,
 } from "@/models/conversations";
 import type { WorkspaceTask } from "@/models/tasks";
@@ -32,12 +31,7 @@ type Props = {
   error: string;
 };
 export function ScionTasks({ room, tasks, t, onRefresh, loading, refreshing, error, usersById, currentUserID }: Props) {
-  const mentionableAgents =
-    room.type === "on_demand"
-      ? []
-      : room.members
-          .map((id) => usersById?.get(id))
-          .filter((user): user is IMUser => Boolean(user && user.id !== currentUserID && isActiveScionAgent(user)));
+  const mentionableAgents = scionMentionableAgents(room, usersById, currentUserID);
   const scionRoom = room.type === RoomTypes.scion && !room.is_direct;
   const [view, setView] = useState<"flow" | "plan" | "repo">(room.flow ? "flow" : scionRoom ? "repo" : "plan");
   const [search, setSearch] = useState("");

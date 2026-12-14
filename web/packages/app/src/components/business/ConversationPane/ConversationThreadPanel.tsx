@@ -62,6 +62,7 @@ import {
   isToolCallMessage,
   resolveAgentForUser,
   resolveUserByLocalIdentity,
+  type IMConversation,
   type IMMessage,
   type IMUser,
   type LocaleCode,
@@ -97,7 +98,7 @@ type ThreadMentionState = {
 
 export type ConversationThreadPanelProps = ComposerResourceProps & {
   collaboration?: boolean;
-  scionRepository?: string;
+  scionRoom?: IMConversation;
   workingParticipants?: ConversationWorkingParticipant[];
   onOpenCollaborationActivity?: (senderID?: string, turnID?: string, requestID?: string, messageID?: string) => void;
   onStopWorkingTurn?: (participant: ConversationWorkingParticipant) => VoidOrPromise;
@@ -141,7 +142,7 @@ export type ConversationThreadPanelProps = ComposerResourceProps & {
 
 export function ConversationThreadPanel({
   collaboration = false,
-  scionRepository,
+  scionRoom,
   workingParticipants,
   onOpenCollaborationActivity,
   onStopWorkingTurn,
@@ -435,7 +436,8 @@ export function ConversationThreadPanel({
                     locale={locale}
                     usersById={usersById}
                     t={t}
-                    scionRepository={scionRepository}
+                    scionRoom={scionRoom}
+                    currentUserID={currentUserID}
                     inThread
                   />
                 );

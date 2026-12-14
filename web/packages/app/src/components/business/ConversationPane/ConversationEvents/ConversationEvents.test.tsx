@@ -1,11 +1,24 @@
 import { createRef } from "react";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
+import { scionIssue } from "@/api/scionRooms";
 import { createTranslator } from "@/shared/i18n";
 import { createQueryWrapper } from "../../../../../tests/helpers/queryClient";
 import { ConversationMessageList } from "../ConversationMessageList";
 import { ConversationThreadPanel } from "../ConversationThreadPanel";
+import { ConversationEvents } from "./ConversationEvents";
+
+vi.mock("@/api/scionRooms", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/api/scionRooms")>()),
+  scionIssue: vi.fn(async (_room: string, number: number) => ({
+    number,
+    title: "Issue " + number,
+    state: "open",
+    body: "Acceptance criteria",
+    comment_list: [{ id: 1, author: "Dev", body: "Ready for review" }],
+  })),
+}));
 
 const issue = {
   kind: "event",
@@ -17,12 +30,14 @@ const issue = {
 const changes = ["claimed", "impl", "delivered", "closed"].map((action) => ({
   ...issue,
   id: action,
+  event: { ...issue.event, title: action === "claimed" ? "#9" : "#2" },
   metadata: { scion_action: action },
 }));
 const chat = { id: "chat", content: "Hello", sender_id: "dev", created_at: issue.created_at };
 const usersById = new Map([["dev", { id: "dev", name: "Dev" }]]);
 
-it("folds consecutive issue changes, preserves expansion on append, and keeps separate groups independent", async () => {
+it("opens the selected issue and preserves independent event groups across updates and dialog closes", async () => {
+  vi.mocked(scionIssue).mockClear();
   const user = userEvent.setup();
   const list = (count: number, locale: "zh" | "en") => {
     const messages = [
@@ -48,20 +63,38 @@ it("folds consecutive issue changes, preserves expansion on append, and keeps se
       />
     );
   };
-  const { rerender } = render(list(3, "zh"));
+  const { rerender } = render(list(3, "zh"), { wrapper: createQueryWrapper().wrapper });
   const first = screen.getByRole("button", { name: "2 条更新：智能体事件 1 条，任务事件 1 条", expanded: false });
   const second = screen.getByRole("button", { name: "3 条更新：Scion 事件 3 条", expanded: false });
   expect(screen.getByText("Hello")).toBeVisible();
-  expect(screen.queryByRole("link", { name: "在 Scion 打开" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "查看 #9" })).not.toBeInTheDocument();
   await user.click(second);
   expect(first).toHaveAttribute("aria-expanded", "false");
   rerender(list(4, "en"));
   const updated = screen.getByRole("button", { name: "4 updates: Scion (4)", expanded: true });
-  const links = screen.getAllByRole("link", { name: "Open in Scion" });
-  expect(links).toHaveLength(4);
-  expect(links[0]).toHaveAttribute("href", "https://scion.opencsg.com/demo/project/issues/2");
-  expect(links[0].closest(".message-event-row")).toHaveTextContent("19:32");
-  expect(links[3].closest(".message-event-row")).toHaveTextContent("Dev closed #2");
+  const buttons = screen.getAllByRole("button", { name: /^View #/ });
+  expect(buttons).toHaveLength(4);
+  expect(buttons[0].closest(".message-event-row")).toHaveTextContent("19:32");
+  expect(buttons[3].closest(".message-event-row")).toHaveTextContent("Dev closed #2");
+  expect(screen.queryByRole("link", { name: "Open in Scion" })).not.toBeInTheDocument();
+  expect(scionIssue).not.toHaveBeenCalled();
+  for (const [button, number] of [
+    [buttons[0], 9],
+    [buttons[3], 2],
+  ] as const) {
+    await user.click(button);
+    const dialog = await screen.findByRole("dialog", { name: "Issue " + number });
+    expect(scionIssue).toHaveBeenLastCalledWith("room", number, expect.any(AbortSignal));
+    expect(within(dialog).getByText("Acceptance criteria")).toBeVisible();
+    expect(within(dialog).getByText("Ready for review")).toBeVisible();
+    expect(within(dialog).getByRole("link", { name: "Open in Scion" })).toHaveAttribute(
+      "href",
+      "https://scion.opencsg.com/demo/project/issues/" + number,
+    );
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(button).toHaveFocus());
+    expect(updated).toHaveAttribute("aria-expanded", "true");
+  }
   updated.focus();
   await user.keyboard("{Enter}");
   expect(updated).toHaveAttribute("aria-expanded", "false");
@@ -70,7 +103,7 @@ it("folds consecutive issue changes, preserves expansion on append, and keeps se
   expect(screen.queryByText(/private payload/)).not.toBeInTheDocument();
 });
 
-it("applies the disclosure to thread replies while keeping the root and a single notice visible", async () => {
+it("opens a standalone issue mention in an archived thread without enabling comments", async () => {
   const user = userEvent.setup();
   render(
     <ConversationThreadPanel
@@ -87,11 +120,17 @@ it("applies the disclosure to thread replies while keeping the root and a single
       t={createTranslator("zh")}
       theme="light"
       usersById={usersById}
-      scionRepository="demo/project"
+      scionRoom={{ id: "room", scion_repository: "demo/project", members: ["dev"], messages: [], archived: true }}
       thread={{
         room_id: "room",
         root: { ...chat, id: "root", content: "Task" },
-        replies: [...changes, chat, { ...issue, id: "other", event: { key: "other" }, content: "Notice" }],
+        replies: [
+          ...changes,
+          chat,
+          { ...issue, id: "other", event: { key: "other" }, content: "Notice" },
+          { ...chat, id: "next" },
+          { ...issue, id: "mention", event: { key: "scion_issue_mentioned", title: "#14" } },
+        ],
       }}
     />,
     { wrapper: createQueryWrapper().wrapper },
@@ -99,5 +138,30 @@ it("applies the disclosure to thread replies while keeping the root and a single
   expect(screen.getByText("Task", { selector: "[data-message-id=root] *" })).toBeVisible();
   expect(screen.getByText("Notice")).toBeVisible();
   await user.click(screen.getByRole("button", { name: "4 条更新：Scion 事件 4 条", expanded: false }));
-  expect(screen.getAllByRole("link", { name: "在 Scion 打开" })).toHaveLength(4);
+  expect(screen.getAllByRole("button", { name: /^查看 #/ })).toHaveLength(5);
+  const view = screen.getByRole("button", { name: "查看 #14" });
+  expect(view).toHaveTextContent("查看");
+  await user.click(view);
+  const dialog = await screen.findByRole("dialog", { name: "Issue 14" });
+  expect(within(dialog).getByText("Ready for review")).toBeVisible();
+  expect(within(dialog).queryByText("添加评论")).not.toBeInTheDocument();
+});
+
+it.each([
+  ["#9", ""],
+  ["#0", "demo/project"],
+  ["#9 description", "demo/project"],
+  ["#9007199254740993", "demo/project"],
+])("hides issue actions for invalid references (%s, %s)", (title, repository) => {
+  render(
+    <ConversationEvents
+      events={[{ ...issue, event: { ...issue.event, title } }]}
+      locale="zh"
+      usersById={usersById}
+      t={createTranslator("zh")}
+      scionRoom={{ id: "room", scion_repository: repository, members: [], messages: [] }}
+    />,
+  );
+  expect(screen.queryByRole("button")).not.toBeInTheDocument();
+  expect(screen.queryByRole("link")).not.toBeInTheDocument();
 });

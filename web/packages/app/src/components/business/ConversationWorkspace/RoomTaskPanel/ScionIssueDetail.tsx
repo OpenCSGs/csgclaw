@@ -11,7 +11,8 @@ import {
   type ScionIssueUpdate,
 } from "@/api/scionRooms";
 import { resolveRequestPath } from "@/api/client";
-import { MentionPicker, type MentionPickerUser } from "@/components/business/ConversationPane";
+import { MentionPicker } from "@/components/business/ConversationPane/MentionPicker";
+import type { MentionPickerUser } from "@/components/business/ConversationPane/types";
 import {
   Button,
   DialogBody,
@@ -60,7 +61,7 @@ export function ScionIssueDetail({
   room: string;
   repository: string;
   trigger: HTMLButtonElement;
-  issue: ScionIssue;
+  issue: Pick<ScionIssue, "number" | "title"> & Partial<Pick<ScionIssue, "state" | "close_reason">>;
   flow?: CollaborationFlow;
   url: string;
   agents?: IMUser[];
@@ -245,11 +246,13 @@ export function ScionIssueDetail({
               </span>
             </DialogTitle>
             <DialogDescription className={styles.issueTitleMeta}>
-              <span className={styles.status} data-state={shownIssue.state === "closed" ? "completed" : undefined}>
-                {shownIssue.state === "closed" && shownIssue.close_reason
-                  ? scionCloseReasonLabel(shownIssue.close_reason, t)
-                  : t(shownIssue.state === "closed" ? "scionClosed" : "scionOpen")}
-              </span>
+              {shownIssue.state && (
+                <span className={styles.status} data-state={shownIssue.state === "closed" ? "completed" : undefined}>
+                  {shownIssue.state === "closed" && shownIssue.close_reason
+                    ? scionCloseReasonLabel(shownIssue.close_reason, t)
+                    : t(shownIssue.state === "closed" ? "scionClosed" : "scionOpen")}
+                </span>
+              )}
               <span>{repository}</span>
               {data?.awaiting_independent_review && <span>{t("scionIssueIndependentReview")}</span>}
             </DialogDescription>

@@ -287,7 +287,8 @@ const MessageListContent = memo(function MessageListContent({
                   locale={locale}
                   usersById={usersById}
                   t={t}
-                  scionRepository={conversation.scion_repository}
+                  scionRoom={conversation}
+                  currentUserID={currentUserID}
                 />
               </Fragment>
             );

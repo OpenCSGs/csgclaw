@@ -1,6 +1,6 @@
 import { mentionMarkupPattern } from "@/components/business/MessageContent/mentions";
 import type { ScionCloseReason } from "@/api/scionRooms";
-import type { IMUser, TranslateFn } from "@/models/conversations";
+import type { IMConversation, IMUser, TranslateFn, UsersById } from "@/models/conversations";
 
 // Mirrors Scion's web routes. The MCP path for a personal repository omits "user/".
 const reserved = new Set([
@@ -36,6 +36,14 @@ export function isActiveScionAgent(user: IMUser) {
     !user.legacy_notifier &&
     !user.participants?.some((participant) => participant.type === "notification"),
   );
+}
+
+export function scionMentionableAgents(room: IMConversation, usersById?: UsersById, currentUserID?: string) {
+  return room.type === "on_demand"
+    ? []
+    : room.members
+        .map((id) => usersById?.get(id))
+        .filter((user): user is IMUser => Boolean(user && user.id !== currentUserID && isActiveScionAgent(user)));
 }
 
 export function scionActorName(names: Record<string, string> | undefined, id?: string, label?: string): string {

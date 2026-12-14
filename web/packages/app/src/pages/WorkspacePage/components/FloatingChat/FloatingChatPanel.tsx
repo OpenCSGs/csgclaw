@@ -211,6 +211,7 @@ export function FloatingChatPanel({ agentName, chatProps, headerAccessory, onPic
 
   const threadPanel = activeThreadSelection ? (
     <Conversation.ThreadPanel
+      scionRoom={conversation}
       memoryAgentID={conversationMemoryAgent(conversation, agents, currentUserID, usersById)}
       currentUserID={currentUserID}
       resourceAgentID={resourceAgentID}
