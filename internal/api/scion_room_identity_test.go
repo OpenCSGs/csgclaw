@@ -157,6 +157,8 @@ func TestScionRoomIdentityRespectsServerLimits(t *testing.T) {
 	}{
 		{"duration limit", []codes.Code{codes.InvalidArgument}, "land", 30 * 24 * time.Hour},
 		{"permission limit", []codes.Code{codes.PermissionDenied}, "write", scionRoomIdentityTTL},
+		{"read only", []codes.Code{codes.PermissionDenied, codes.PermissionDenied}, "read", scionRoomIdentityTTL},
+		{"read only with duration limit", []codes.Code{codes.PermissionDenied, codes.PermissionDenied, codes.InvalidArgument}, "read", 30 * 24 * time.Hour},
 		{"both limits", []codes.Code{codes.InvalidArgument, codes.PermissionDenied, codes.InvalidArgument}, "write", 30 * 24 * time.Hour},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -182,11 +184,151 @@ func TestScionRoomIdentityRespectsServerLimits(t *testing.T) {
 				info = protowire.AppendVarint(protowire.AppendTag(info, 5, protowire.VarintType), uint64(expiry.UnixMilli()))
 				return scionProtoString(scionProtoString(nil, 1, string(info)), 2, "fixture")
 			}}
-			id, err := issueScionRoomIdentity(t.Context(), conn, "alice", "dev", "alice/demo", "user/alice/demo")
+			issuer := scionRoomIssuer{conn: conn, owner: "alice", repo: "alice/demo", scopeRepo: "user/alice/demo"}
+			id, err := issuer.issue(t.Context(), "dev")
 			if err != nil || id.MaxAction != test.wantAction || !id.ExpiresAt.Equal(expiry) {
 				t.Fatal("did not retain the issued grant", err)
 			}
 		})
+	}
+}
+
+func TestScionRoomIdentityStopsOnFailure(t *testing.T) {
+	for _, tc := range []struct {
+		code codes.Code
+		want int
+	}{
+		{codes.PermissionDenied, 3},
+		{codes.Unauthenticated, 1},
+		{codes.Unavailable, 1},
+		{codes.DeadlineExceeded, 1},
+	} {
+		t.Run(tc.code.String(), func(t *testing.T) {
+			calls := 0
+			conn := scionRPCFake{fail: func(string) error {
+				calls++
+				return status.Error(tc.code, "refused")
+			}}
+			issuer := scionRoomIssuer{conn: conn, owner: "alice", repo: "org/demo", scopeRepo: "org/demo"}
+			id, err := issuer.issue(t.Context(), "dev")
+			if status.Code(err) != tc.code || id.Token != "" || calls != tc.want {
+				t.Fatalf("got %v after %d calls, want %v after %d", err, calls, tc.code, tc.want)
+			}
+		})
+	}
+}
+
+func TestScionRoomIdentityRequiresConnectedAccount(t *testing.T) {
+	h := newAppTaskTestHandler(t)
+	resource, err := h.apps.Create(t.Context(), "", apps.CreateRequest{AppID: "scion", Kind: apps.KindCLI})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.scionRooms.dialIdentity = func() (scionRoomRPC, error) {
+		return scionRoomRPCFake{scionRPCFake{fail: func(method string) error {
+			if method != "/scion.v1.AuthService/ExchangeToken" {
+				t.Fatalf("unexpected method %s", method)
+			}
+			return status.Error(codes.Unauthenticated, "private-details")
+		}}}, nil
+	}
+	routes := h.Routes()
+	for _, account := range []*apps.ScionAccountCredential{nil, {Subject: "alice", Token: "expired-fixture"}} {
+		if err := h.apps.SaveScionAccountCredential(resource.InstallationID, account); err != nil {
+			t.Fatal(err)
+		}
+		body := `{"title":"Inspect","is_direct":true,"member_ids":["dev"],"scion_repository":"org/demo"}`
+		w := httptest.NewRecorder()
+		routes.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/v1/rooms", strings.NewReader(body)))
+		if w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), "scion_account_required") ||
+			strings.Contains(w.Body.String(), "private-details") {
+			t.Fatalf("expected a safe reconnect prompt, got %d %s", w.Code, w.Body.String())
+		}
+	}
+}
+
+func TestScionReadOnlyRoomCanInspectButNotModifyRepository(t *testing.T) {
+	h := newAppTaskTestHandler(t)
+	ctx := t.Context()
+	resource, err := h.apps.Create(ctx, "", apps.CreateRequest{AppID: "scion", Kind: apps.KindCLI})
+	if err != nil {
+		t.Fatal(err)
+	}
+	account := apps.ScionAccountCredential{Token: "scn_pat_fixture", Subject: "alice"}
+	if err := h.apps.SaveScionAccountCredential(resource.InstallationID, &account); err != nil {
+		t.Fatal(err)
+	}
+	expiry := uint64(time.Now().Add(time.Hour).UnixMilli())
+	attempts := 0
+	h.scionRooms.dialIdentity = func() (scionRoomRPC, error) {
+		return scionRoomRPCFake{scionRPCFake{
+			fail: func(method string) error {
+				if method != "/scion.v1.AdminService/CreateAgentIdentity" {
+					return nil
+				}
+				attempts++
+				if attempts <= 2 {
+					return status.Error(codes.PermissionDenied, "read-only repository")
+				}
+				return nil
+			},
+			invoke: func(_ context.Context, method string, input []byte) []byte {
+				switch method {
+				case "/scion.v1.AuthService/ExchangeToken":
+					reply := scionProtoString(scionProtoString(nil, 1, "fixture-access"), 3, "alice")
+					return protowire.AppendVarint(protowire.AppendTag(reply, 2, protowire.VarintType), expiry)
+				case "/scion.v1.RepoService/GetRepo":
+					return scionProtoString(nil, 1, string(scionProtoString(nil, 1, "org/demo")))
+				case "/scion.v1.AdminService/CreateAgentIdentity":
+					scope := []byte(scionProtoField(input, 2))
+					if scionProtoField(scope, 1) != "org/demo" || scionProtoField(scope, 2) != "read" {
+						t.Fatal("expected a read grant scoped to the selected repository")
+					}
+					agentID := scionProtoField(input, 1)
+					info := scionProtoString(scionProtoString(nil, 1, "agent:"+agentID), 3, "alice")
+					info = protowire.AppendVarint(protowire.AppendTag(info, 5, protowire.VarintType), expiry)
+					return scionProtoString(scionProtoString(nil, 1, string(info)), 2, "reader-"+agentID)
+				default:
+					t.Fatalf("unexpected RPC %s", method)
+					return nil
+				}
+			},
+		}}, nil
+	}
+	body := `{"title":"Inspect the repository","type":"scion","member_ids":["manager","dev"],"coordinator_id":"manager","scion_repository":"org/demo"}`
+	w := httptest.NewRecorder()
+	h.Routes().ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/v1/rooms", strings.NewReader(body)))
+	var room apitypes.Room
+	if w.Code != http.StatusCreated || json.Unmarshal(w.Body.Bytes(), &room) != nil || strings.Contains(w.Body.String(), "reader-") {
+		t.Fatalf("create room: %d %s", w.Code, w.Body.String())
+	}
+	revision := strings.Repeat("a", 64)
+	repo := &testScion{
+		branches: map[string]string{"trunk": revision},
+		files:    map[string]string{revision + "/a.md": "hello"},
+		issues:   map[int]scionIssue{}, deps: map[int][]int{},
+	}
+	for _, actor := range []string{"manager", "dev"} {
+		h.scionRooms.agentConnect = func(_ context.Context, name, token string) (scionClient, error) {
+			if name != "org/demo" || token != "reader-"+h.scionRoomAgentID(actor) {
+				t.Fatal("expected the member's delegated read credential")
+			}
+			return repo, nil
+		}
+		for _, input := range []scionWorkInput{{Operation: "repository"}, {Operation: "list"}, {Operation: "read", Path: "a.md"}, {Operation: "issues"}} {
+			if _, err := h.scionConversation(ctx, room.ID, actor, input, true); err != nil {
+				t.Fatalf("%s could not %s: %v", actor, input.Operation, err)
+			}
+		}
+		if actor == "manager" {
+			_, err := h.scionConversation(ctx, room.ID, actor, scionWorkInput{Operation: "create", Title: "Write"}, false)
+			if err == nil || !strings.Contains(err.Error(), "read-only") || len(repo.issues) != 0 {
+				t.Fatalf("read-only grant must block issue creation: %v", err)
+			}
+		}
+	}
+	if attempts != 4 || len(h.apps.ScionRoomIdentities(resource.InstallationID)) != 2 {
+		t.Fatal("expected both members to reuse their read grants without repeating denied scopes")
 	}
 }
 

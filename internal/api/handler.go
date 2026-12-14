@@ -3563,7 +3563,7 @@ func (h *Handler) handleCreateRoom(w http.ResponseWriter, r *http.Request) {
 		h.scionCredentialMu.Lock()
 		defer h.scionCredentialMu.Unlock()
 		if err := h.prepareScionRoomMembers(r.Context(), req.ScionRepository, members); err != nil {
-			scionRoomIdentityError(w)
+			scionRoomIdentityError(w, err)
 			return
 		}
 	}
@@ -3641,7 +3641,7 @@ func (h *Handler) handleAddRoomMembers(w http.ResponseWriter, r *http.Request, p
 		h.scionCredentialMu.Lock()
 		defer h.scionCredentialMu.Unlock()
 		if err := h.prepareScionRoomMembers(r.Context(), room.ScionRepository, serviceReq.UserIDs); err != nil {
-			scionRoomIdentityError(w)
+			scionRoomIdentityError(w, err)
 			return
 		}
 	}
