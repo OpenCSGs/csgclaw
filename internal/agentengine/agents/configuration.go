@@ -313,7 +313,8 @@ func (s *Controller) applyUpdate(ctx context.Context, id string, req UpdateReque
 			s.mu.Unlock()
 			return Agent{}, fmt.Errorf("field_mask includes instructions but request is missing instructions")
 		}
-		current.Instructions = strings.TrimSpace(*req.Instructions)
+		instructions := strings.TrimSpace(*req.Instructions)
+		current.Instructions = instructions
 	}
 	if updateRequested("image", req.Image != nil) {
 		if req.Image == nil {

@@ -164,6 +164,34 @@ func TestRoomStopWaitsForExactAttemptAndPreservesResults(t *testing.T) {
 	}
 }
 
+func TestRoomStopCancelsWorkerWaitingForManager(t *testing.T) {
+	s, _, _, _ := fixture(t)
+	root := rootTask(t, s)
+	if err := s.Plan("room-a", root.ID, "", standardPlan(), true); err != nil {
+		t.Fatal(err)
+	}
+	dev := childFor(t, s, "dev")
+	if err := s.Dispatch("room-a", dev.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpdateExecution("room-a", dev.ID, "dev", taskcore.StatusInProgress, "", "", 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.MarkWorkerQuestion("room-a", dev.ID, "dev", 1, "msg-q1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RequestStop("room-a", root.ID); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.Get("room-a", dev.ID)
+	if got.Status != taskcore.StatusCancelled || got.WaitingOnManager {
+		t.Fatalf("waiting worker was not revoked on stop: %+v", got)
+	}
+	if _, err := s.Report("room-a", root.ID, "stopped", "stopped"); err != nil {
+		t.Fatalf("stopped parent could not close: %v", err)
+	}
+}
+
 func TestRoomRestartReleasesOtherRoomWaitingForInterruptedWorker(t *testing.T) {
 	store, err := taskcore.NewStore(filepath.Join(t.TempDir(), "tasks"))
 	if err != nil {
