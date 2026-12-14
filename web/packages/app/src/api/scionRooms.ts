@@ -130,11 +130,23 @@ export function openScionReview(room: string, task: string, commit: string, targ
   );
 }
 
+export type ScionGraphEdge = {
+  from: number;
+  from_repo?: string;
+  to: number;
+  to_repo?: string;
+  kind: string;
+  critical?: boolean;
+};
+
 export function scionGraph(room: string, signal: AbortSignal) {
-  return get<{ nodes: ScionIssue[] | null; truncated: boolean }>(endpoint(room) + "/scion?scope=repository", {
-    signal,
-    cache: "no-store",
-  });
+  return get<{ nodes: ScionIssue[] | null; edges?: ScionGraphEdge[]; truncated: boolean }>(
+    endpoint(room) + "/scion?scope=repository",
+    {
+      signal,
+      cache: "no-store",
+    },
+  );
 }
 export function scionIssue(room: string, number: number, signal: AbortSignal) {
   return get<ScionIssue>(endpoint(room) + "/scion?issue=" + number, { signal, cache: "no-store" });

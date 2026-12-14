@@ -242,12 +242,15 @@ func (h *Handler) connectScionAsAgent(ctx context.Context, room apitypes.Room, m
 	if err != nil {
 		return nil, err
 	}
-	identity := identities[id]
+	return h.openScionAgentSession(ctx, room.ScionRepository, identities[id])
+}
+
+func (h *Handler) openScionAgentSession(ctx context.Context, repo string, identity apps.ScionRoomIdentity) (scionClient, error) {
 	open := h.scionRooms.agentConnect
 	if open == nil {
 		open = openScionSession
 	}
-	client, err := open(ctx, room.ScionRepository, identity.Token)
+	client, err := open(ctx, repo, identity.Token)
 	if err != nil {
 		return nil, err
 	}

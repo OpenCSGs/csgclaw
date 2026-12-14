@@ -509,6 +509,7 @@ function ConversationPaneContent({
   const threadPanel =
     !conversation.cloud_agent && activeThreadRootID ? (
       <Conversation.ThreadPanel
+        scionRepository={conversation.scion_repository}
         collaboration={collaboration}
         workingParticipants={workingParticipantsWithActivity.filter(
           (participant) => participant.threadRootID === activeThreadRootID,

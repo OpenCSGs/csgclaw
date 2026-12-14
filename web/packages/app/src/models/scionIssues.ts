@@ -1,4 +1,4 @@
-import type { ScionIssue } from "@/api/scionRooms";
+import type { ScionGraphEdge, ScionIssue } from "@/api/scionRooms";
 import type { TranslateFn } from "@/models/conversations";
 import { scionActorName } from "@/models/scion";
 
@@ -52,14 +52,28 @@ export function issueKindLabel(kind: string, t: TranslateFn) {
   return Object.hasOwn(kindKeys, kind) ? t(kindKeys[kind as keyof typeof kindKeys]) : kind;
 }
 
-// Relation rows can describe either end of the same blocking edge.
-export function issueBlockers(nodes: readonly ScionIssue[]) {
+export function issueDependencies(
+  nodes: readonly ScionIssue[],
+  edges: readonly ScionGraphEdge[] = [],
+  repository = "",
+) {
   const blockers = new Map(nodes.map((issue) => [issue.number, new Set<number>()]));
+  const criticalEdges = new Set<string>();
+  const repo = (repository || nodes[0]?.repo || "").replace(/^user\//, "");
+  // Graph edges point from the prerequisite to the dependent, even for "blocked_by".
+  for (const edge of edges) {
+    if (edge.kind !== "blocked_by" || edge.from === edge.to || !blockers.has(edge.from) || !blockers.has(edge.to))
+      continue;
+    if ([edge.from_repo, edge.to_repo].some((name) => name && name.replace(/^user\//, "") !== repo)) continue;
+    blockers.get(edge.to)?.add(edge.from);
+    if (edge.critical) criticalEdges.add(`${edge.from}>${edge.to}`);
+  }
+  // Older responses may describe the same dependency on either issue.
   for (const issue of nodes) {
     for (const relation of issue.relations ?? []) {
       if (relation.kind === "blocked_by") blockers.get(issue.number)?.add(relation.number);
       if (relation.kind === "blocks") blockers.get(relation.number)?.add(issue.number);
     }
   }
-  return blockers;
+  return { blockers, criticalEdges };
 }

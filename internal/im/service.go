@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -271,6 +272,7 @@ type persistedRoom struct {
 
 	Flow                 *apitypes.CollaborationFlow      `json:"flow,omitempty"`
 	ScionWork            []apitypes.ScionWorkItem         `json:"scion_work,omitempty"`
+	ScionIssueLinks      map[int]apitypes.ScionIssueLink  `json:"scion_issue_links,omitempty"`
 	ContextUsageEpoch    uint64                           `json:"context_usage_epoch,omitempty"`
 	ContextUsage         map[string]modelcap.ContextUsage `json:"context_usage,omitempty"`
 	TitleSource          string                           `json:"title_source,omitempty"`
@@ -682,6 +684,7 @@ func loadPersistedRooms(statePath string, rooms []persistedRoom) ([]Room, error)
 			ScionRepository:      room.ScionRepository,
 			ScionBranch:          room.ScionBranch,
 			ScionWork:            slices.Clone(room.ScionWork),
+			ScionIssueLinks:      maps.Clone(room.ScionIssueLinks),
 			Flow:                 apitypes.CloneFlow(room.Flow),
 			SourceTeamID:         room.SourceTeamID,
 			CollaborationGuide:   room.CollaborationGuide,
@@ -907,6 +910,7 @@ func persistedRoomFromRoom(room Room) persistedRoom {
 		ScionRepository:      room.ScionRepository,
 		ScionBranch:          room.ScionBranch,
 		ScionWork:            slices.Clone(room.ScionWork),
+		ScionIssueLinks:      maps.Clone(room.ScionIssueLinks),
 		Flow:                 apitypes.CloneFlow(room.Flow),
 		SourceTeamID:         room.SourceTeamID,
 		CollaborationGuide:   room.CollaborationGuide,
@@ -3565,6 +3569,7 @@ func cloneCloudAgent(ref *apitypes.CloudAgentReference) *apitypes.CloudAgentRefe
 
 func cloneRoom(room Room) Room {
 	room.ScionWork = slices.Clone(room.ScionWork)
+	room.ScionIssueLinks = maps.Clone(room.ScionIssueLinks)
 	room.Flow = apitypes.CloneFlow(room.Flow)
 	room.CloudAgent = cloneCloudAgent(room.CloudAgent)
 	room.AutonomousState = cloneAutonomousState(room.AutonomousState)

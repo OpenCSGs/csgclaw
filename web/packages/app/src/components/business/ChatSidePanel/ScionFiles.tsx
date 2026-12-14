@@ -1,11 +1,12 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ScionHeader } from "./ScionHeader";
 import { ArrowLeft, FileText, Folder, GitBranch, ChevronRight, FileCode2, FileImage, FileJson } from "lucide-react";
-import { Button, Combobox } from "@/components/ui";
+import { Button, Combobox, SegmentedControl } from "@/components/ui";
 import { scionBrowse, scionRefs } from "@/api/scionRooms";
 import type { TranslateFn } from "@/models/conversations";
 import { scionURL } from "@/models/scion";
+import { renderScionMarkdown } from "./scionMarkdown";
 import styles from "./ScionFiles.module.css";
 
 const isDirectory = (kind: string) => ["dir", "directory", "tree"].includes(kind);
@@ -21,9 +22,10 @@ function fileSize(size: number) {
   return (size / 1048576).toFixed(1) + " MB";
 }
 type Props = { room: string; repo: string; t: TranslateFn };
+type Location = { path: string; file: boolean; mode?: "preview" | "source" };
 export function ScionFiles({ room, repo, t }: Props) {
   const [branch, setBranch] = useState("");
-  const [location, setLocation] = useState({ path: "", file: false });
+  const [location, setLocation] = useState<Location>({ path: "", file: false });
   const refs = useQuery({
     queryKey: ["scion-refs", room],
     queryFn: ({ signal }) => scionRefs(room, signal),
@@ -33,7 +35,7 @@ export function ScionFiles({ room, repo, t }: Props) {
   const branches = refs.data?.branches ?? [];
   const active = branch || refs.data?.default_branch || "";
   const revision = branches.find((b) => b.name === active)?.changeset || "";
-  const { path, file } = location;
+  const { path, file, mode = "preview" } = location;
   const op = file ? "read" : "list";
   const data = useQuery({
     queryKey: ["scion-browse", room, revision, path, op],
@@ -49,6 +51,9 @@ export function ScionFiles({ room, repo, t }: Props) {
     (file ? "/blob/" : "/tree/") +
     revision +
     (path ? "/" + path.split("/").map(encodeURIComponent).join("/") : "");
+  const text = file && !data.data?.binary ? data.data?.content : null;
+  const markdown = !!text && /\.(md|markdown)$/i.test(path);
+  const html = useMemo(() => (markdown ? renderScionMarkdown(text, source) : ""), [markdown, text, source]);
   const entries = [...(data.data?.entries ?? [])].sort(
     (a, b) =>
       Number(isDirectory(b.kind)) - Number(isDirectory(a.kind)) ||
@@ -125,6 +130,19 @@ export function ScionFiles({ room, repo, t }: Props) {
           <strong>{parts.at(-1) || t("scionRoot")}</strong>
         </div>
         {!file && data.data && <small>{t("scionDirectory", { count: entries.length })}</small>}
+        {markdown && (
+          <SegmentedControl
+            size="sm"
+            className={styles.mode}
+            label={t("attachmentPreviewViewMode")}
+            value={mode}
+            onChange={(mode) => setLocation({ ...location, mode })}
+            options={[
+              { value: "preview", label: t("workspacePreviewPreviewTab") },
+              { value: "source", label: t("workspacePreviewCodeTab") },
+            ]}
+          />
+        )}
       </div>
       {refs.isError || data.isError ? (
         <p role="alert">{t("scionFailed")}</p>
@@ -133,14 +151,16 @@ export function ScionFiles({ room, repo, t }: Props) {
       ) : !revision ? (
         <p>{t("scionNoBranch")}</p>
       ) : file ? (
-        <div className={styles.content}>
-          {data.data?.binary || data.data?.content == null ? (
+        <div className={styles.content} key={mode}>
+          {data.data?.truncated && <p role="status">{t("scionTruncated")}</p>}
+          {text == null ? (
             <p>{t("scionBinary")}</p>
+          ) : !text ? (
+            <p>{t("resourcesWorkspaceEmptyFile")}</p>
+          ) : markdown && mode === "preview" ? (
+            <article className={styles.markdown} aria-label={path} dangerouslySetInnerHTML={{ __html: html }} />
           ) : (
-            <>
-              {data.data.truncated && <p role="status">{t("scionTruncated")}</p>}
-              <pre>{data.data.content}</pre>
-            </>
+            <pre>{text}</pre>
           )}
         </div>
       ) : (

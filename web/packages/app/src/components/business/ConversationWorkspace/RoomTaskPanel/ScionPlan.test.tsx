@@ -235,6 +235,30 @@ it("puts claimed issues awaiting independent review in the review group", async 
   expect(issue.closest("section")).toHaveAttribute("data-lane", "Review");
 });
 
+it("opens the repository issue list directly in a Scion room", async () => {
+  vi.mocked(scionGraph).mockResolvedValueOnce({
+    truncated: false,
+    nodes: [{ number: 14, title: "已有议题", state: "open", board_lane: "ready", critical: false, layer: 0 }],
+  });
+  const roomBoard = vi.mocked(scionBoard).mock.calls.length;
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ScionTasks
+        room={{ ...room, type: "scion" }}
+        tasks={[]}
+        t={t}
+        onRefresh={() => {}}
+        refreshing={false}
+        loading={false}
+        error=""
+      />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByRole("button", { name: "#14 已有议题" })).toBeVisible();
+  expect(screen.queryByText(t("scionRoomPlan"))).not.toBeInTheDocument();
+  expect(vi.mocked(scionBoard).mock.calls).toHaveLength(roomBoard);
+});
+
 it("opens issue details and posts a comment, retaining the draft if the request fails", async () => {
   vi.mocked(postScionIssueComment)
     .mockRejectedValueOnce(new Error("Scion unavailable"))
@@ -570,7 +594,6 @@ it("lets a user quote a comment and explicitly mention a room Agent in the reply
       />
     </QueryClientProvider>,
   );
-  await user.click(screen.getByText(t("scionIssues")));
   await user.click(await screen.findByRole("button", { name: "#7 历史交付" }));
   const dialog = within(screen.getByRole("dialog", { name: "历史交付" }));
   const input = await dialog.findByRole("textbox", { name: t("scionWriteComment") });
@@ -626,7 +649,7 @@ it("shows the assigned Agent and live status on linked issue cards and retains d
       parent_number: 11,
     },
   ];
-  vi.mocked(scionBoard).mockResolvedValueOnce(input);
+  vi.mocked(scionGraph).mockResolvedValueOnce({ nodes: input, truncated: false });
   render(
     <QueryClientProvider client={new QueryClient()}>
       <ScionTasks
@@ -651,4 +674,47 @@ it("shows the assigned Agent and live status on linked issue cards and retains d
   expect(graph.querySelectorAll("path[marker-end]")).toHaveLength(1);
   await user.click(current);
   expect(await screen.findByRole("dialog")).toBeVisible();
+});
+
+it("draws repository edges without per-issue relations and separates unconnected issues", async () => {
+  const user = userEvent.setup();
+  vi.mocked(scionGraph).mockResolvedValueOnce({
+    nodes: [20, 21, 22, 23].map((number) => ({
+      number,
+      title: `Task ${number}`,
+      state: "open",
+      board_lane: "ready",
+      critical: false,
+      layer: number === 21 || number === 22 ? 1 : 0,
+    })),
+    edges: [
+      { from: 20, to: 21, from_repo: "user/acme/demo", kind: "blocked_by", critical: true },
+      { from: 20, to: 22, kind: "blocked_by" },
+    ],
+    truncated: false,
+  });
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ScionTasks
+        room={{ ...room, type: "scion" }}
+        tasks={[]}
+        t={t}
+        onRefresh={() => {}}
+        refreshing={false}
+        loading={false}
+        error=""
+      />
+    </QueryClientProvider>,
+  );
+  await user.click(await screen.findByText(t("scionDependencyView")));
+  const graph = screen.getByRole("group", { name: t("scionDependencyView") });
+  expect(within(graph).getByText(t("scionLayer", { n: 1 }))).toBeVisible();
+  expect(within(graph).getByText(t("scionUnconnectedIssues", { count: 1 }))).toBeVisible();
+  expect(graph.querySelectorAll("path[data-critical]")).toHaveLength(1);
+  await user.hover(within(graph).getByText("#20"));
+  expect(graph.querySelectorAll("path[data-highlighted]")).toHaveLength(2);
+  await user.type(screen.getByRole("textbox", { name: t("scionIssueSearch") }), "#21");
+  expect(within(graph).getAllByRole("button")).toHaveLength(2);
+  expect(within(graph).getByRole("button", { name: /Task 20/ })).toBeVisible();
+  expect(graph.querySelectorAll("path[marker-end]")).toHaveLength(1);
 });

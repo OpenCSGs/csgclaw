@@ -313,6 +313,13 @@ type CloudAgentReference struct {
 	UserID       string `json:"user_id,omitempty"`
 }
 
+// ScionIssueLink identifies a topic's repository deliveries without copying
+// assignment, claim or delivery state from Scion.
+type ScionIssueLink struct {
+	ThreadRootID string `json:"thread_root_id,omitempty"`
+	Review       int    `json:"review,omitempty"`
+}
+
 // ScionWork records which remote issues this room created. Credentials and leases never persist here.
 type ScionWorkItem struct {
 	Kind    string `json:"kind,omitempty"`
@@ -337,6 +344,7 @@ type ScionWorkItem struct {
 type Room struct {
 	Flow              *CollaborationFlow               `json:"flow,omitempty"`
 	ScionWork         []ScionWorkItem                  `json:"-"`
+	ScionIssueLinks   map[int]ScionIssueLink           `json:"-"`
 	ContextUsageEpoch uint64                           `json:"context_usage_epoch,omitempty"`
 	ContextUsage      map[string]modelcap.ContextUsage `json:"context_usage,omitempty"`
 	CloudAgent        *CloudAgentReference             `json:"cloud_agent,omitempty"`

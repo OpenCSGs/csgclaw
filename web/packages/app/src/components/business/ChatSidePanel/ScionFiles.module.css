@@ -60,19 +60,20 @@
 .entry svg {
   color: var(--muted);
 }
-.panel p {
+.panel > p,
+.content > p {
   color: var(--muted);
   margin: var(--space-4);
 }
 .panel [role="alert"] {
   color: var(--danger);
 }
-.content pre {
+.content > pre {
   margin: 0 var(--space-2);
   background: var(--panel-soft);
   padding: var(--space-3);
   border-radius: var(--radius-lg);
-  font-family: ui-monospace, monospace;
+  font-family: var(--font-mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   user-select: text;
@@ -117,14 +118,20 @@
   color: var(--muted);
 }
 .crumbs {
+  flex-wrap: wrap;
+  flex-shrink: 0;
   font: var(--text-xs-normal);
   color: var(--muted);
   padding: var(--space-3) var(--space-4) var(--space-2);
   min-height: 46px;
 }
 .path {
-  flex: 1;
+  flex: 1 1 160px;
   gap: var(--space-1);
+}
+.mode {
+  flex: none;
+  margin-inline-start: auto;
 }
 .path strong {
   font: var(--text-xs-semibold);
@@ -158,4 +165,114 @@
 .path button:focus-visible {
   outline: 2px solid var(--accent-text-strong);
   outline-offset: -2px;
+}
+
+.markdown {
+  max-width: 54rem;
+  margin-inline: auto;
+  padding: var(--space-3) var(--space-3) var(--space-6);
+  line-height: 1.75;
+  user-select: text;
+}
+.markdown :where(h1, h2, h3, h4, h5, h6) {
+  margin: 1.6em 0 0.65em;
+  font-size: 1em;
+  font-weight: var(--font-weight-semibold);
+  line-height: 1.4;
+  text-wrap: pretty;
+}
+.markdown h1 {
+  font-size: 1.6em;
+  margin-bottom: 0.9em;
+}
+.markdown h2 {
+  font-size: 1.3em;
+  padding-bottom: 0.4em;
+  border-bottom: 1px solid var(--line);
+}
+.markdown h3 {
+  font-size: 1.12em;
+}
+.markdown :where(p, ol, ul, blockquote, div, pre, details) {
+  margin: 0 0 1em;
+}
+.markdown > :first-child {
+  margin-top: 0;
+}
+.markdown :where(li, blockquote) > :last-child {
+  margin-bottom: 0;
+}
+.markdown :where(ol, ul) {
+  padding-inline-start: 1.6em;
+}
+.markdown li + li {
+  margin-top: 0.45em;
+}
+.markdown li::marker {
+  color: var(--accent-text);
+}
+.markdown a {
+  color: var(--accent-text);
+  text-underline-offset: 0.2em;
+}
+.markdown blockquote {
+  padding: var(--space-3) var(--space-4);
+  border-inline-start: 3px solid var(--accent-text);
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+  background: color-mix(in srgb, var(--accent-text) 6%, transparent);
+}
+.markdown :where(code, kbd) {
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+}
+.markdown :not(pre) > :where(code, kbd) {
+  padding: 0.12em 0.32em;
+  border-radius: var(--radius-sm);
+  color: var(--accent-text-strong);
+  background: color-mix(in srgb, var(--accent-text) 10%, transparent);
+  box-decoration-break: clone;
+}
+.markdown div,
+.markdown pre {
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  line-height: 1.6;
+}
+.markdown div::-webkit-scrollbar:horizontal,
+.markdown pre::-webkit-scrollbar:horizontal {
+  display: block;
+}
+.markdown pre {
+  padding: var(--space-3);
+  font-family: var(--font-mono);
+  font-size: inherit;
+  background: var(--panel-soft);
+  tab-size: 2;
+}
+.markdown table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.markdown :where(th, td) {
+  min-width: 6em;
+  padding: var(--space-2) var(--space-3);
+  vertical-align: top;
+}
+.markdown table:has(th:nth-child(3)) :where(th, td) {
+  min-width: 9em;
+}
+.markdown th {
+  background: var(--panel-soft);
+  font-weight: var(--font-weight-semibold);
+}
+.markdown th:not([align]) {
+  text-align: start;
+}
+.markdown :where(th, td) + :where(th, td) {
+  border-inline-start: 1px solid var(--line);
+}
+.markdown td {
+  border-top: 1px solid var(--line);
 }

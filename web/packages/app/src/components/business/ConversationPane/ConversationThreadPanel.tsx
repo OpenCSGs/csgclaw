@@ -83,6 +83,8 @@ import type { MentionPickerUser, VoidOrPromise } from "./types";
 import { InlineAgentQuestion } from "./InlineAgentQuestion";
 import { useQuestionTranscriptVisibility } from "./useQuestionTranscriptVisibility";
 import { VideoGenerationCard } from "./VideoGenerationCard";
+import { buildConversationRows, ConversationEvents } from "./ConversationEvents";
+import { ContextCompactionCard } from "@/components/business/ContextCompactionCard";
 
 type ThreadMentionState = {
   endOffset: number;
@@ -95,6 +97,7 @@ type ThreadMentionState = {
 
 export type ConversationThreadPanelProps = ComposerResourceProps & {
   collaboration?: boolean;
+  scionRepository?: string;
   workingParticipants?: ConversationWorkingParticipant[];
   onOpenCollaborationActivity?: (senderID?: string, turnID?: string, requestID?: string, messageID?: string) => void;
   onStopWorkingTurn?: (participant: ConversationWorkingParticipant) => VoidOrPromise;
@@ -138,6 +141,7 @@ export type ConversationThreadPanelProps = ComposerResourceProps & {
 
 export function ConversationThreadPanel({
   collaboration = false,
+  scionRepository,
   workingParticipants,
   onOpenCollaborationActivity,
   onStopWorkingTurn,
@@ -210,14 +214,17 @@ export function ConversationThreadPanel({
     !rootTranscriptHidden && !emptyCompletedProgress(publicRoot) && (showToolCalls || !isToolCallMessage(publicRoot))
       ? publicRoot
       : null;
-  const visibleReplies = (
-    transcript ? transcript.messages.filter((message) => message.id !== root?.id) : replies
-  ).filter(
-    (message) =>
-      !emptyCompletedProgress(message) &&
-      (showToolCalls || !isToolCallMessage(message)) &&
-      !hideQuestionTranscript(message),
+  const visibleReplies = useMemo(
+    () =>
+      (transcript ? transcript.messages.filter((message) => message.id !== root?.id) : replies).filter(
+        (message) =>
+          !emptyCompletedProgress(message) &&
+          (showToolCalls || !isToolCallMessage(message)) &&
+          !hideQuestionTranscript(message),
+      ),
+    [transcript, root?.id, replies, showToolCalls, hideQuestionTranscript],
   );
+  const replyRows = useMemo(() => buildConversationRows(visibleReplies), [visibleReplies]);
   const mentionableUsersByName = useMemo(() => indexComposerMentionNames(mentionableUsers), [mentionableUsers]);
   const displayDraftSegments = useMemo(() => normalizeComposerSegmentsForDisplay(draftSegments || []), [draftSegments]);
   const threadMentionCandidates = useMemo(() => {
@@ -417,29 +424,47 @@ export function ConversationThreadPanel({
           </div>
         ) : null}
         <div className={conversationThreadsStyles["thread-replies"]}>
-          {visibleReplies.length > 0 ? (
-            visibleReplies.map((message) => (
-              <ThreadMessage
-                key={message.id}
-                message={message}
-                onQuestionSettled={onQuestionSettled}
-                showTurnProgress={!collaboration}
-                onForgetMemory={memory.sourceFor(message) ? () => memory.forget(memory.sourceFor(message)) : undefined}
-                currentUserID={currentUserID}
-                progressControls={renderTurnControls?.(message)}
-                footer={renderMessageFooter?.(message)}
-                agents={agents}
-                usersById={usersById}
-                locale={locale}
-                theme={theme}
-                t={t}
-                onOpenAgentDetail={onOpenAgentDetail}
-                onPreviewUser={onPreviewUser}
-                onPreviewAttachment={onPreviewAttachment}
-                onCitationSelect={onCitationSelect}
-                turnVideos={message.id ? videosByTurn.get(message.id) : undefined}
-              />
-            ))
+          {replyRows.length > 0 ? (
+            replyRows.map(({ message, index, events, compaction }) => {
+              if (compaction) return <ContextCompactionCard key={message.id} operation={compaction} t={t} />;
+              if (events) {
+                return (
+                  <ConversationEvents
+                    key={`${root?.id}:event:${message.id || index}`}
+                    events={events}
+                    locale={locale}
+                    usersById={usersById}
+                    t={t}
+                    scionRepository={scionRepository}
+                    inThread
+                  />
+                );
+              }
+              return (
+                <ThreadMessage
+                  key={message.id}
+                  message={message}
+                  onQuestionSettled={onQuestionSettled}
+                  showTurnProgress={!collaboration}
+                  onForgetMemory={
+                    memory.sourceFor(message) ? () => memory.forget(memory.sourceFor(message)) : undefined
+                  }
+                  currentUserID={currentUserID}
+                  progressControls={renderTurnControls?.(message)}
+                  footer={renderMessageFooter?.(message)}
+                  agents={agents}
+                  usersById={usersById}
+                  locale={locale}
+                  theme={theme}
+                  t={t}
+                  onOpenAgentDetail={onOpenAgentDetail}
+                  onPreviewUser={onPreviewUser}
+                  onPreviewAttachment={onPreviewAttachment}
+                  onCitationSelect={onCitationSelect}
+                  turnVideos={message.id ? videosByTurn.get(message.id) : undefined}
+                />
+              );
+            })
           ) : !transcript?.activities.length ? (
             <div className={conversationThreadsStyles["thread-empty"]}>{t("threadNoReplies")}</div>
           ) : null}

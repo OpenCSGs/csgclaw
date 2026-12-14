@@ -45,7 +45,7 @@ func (h *Handler) scionClosedEvent(room apitypes.Room, actor string, issue scion
 }
 
 func (h *Handler) finishScionRoomIssue(ctx context.Context, c scionClient, room apitypes.Room, actor string, task taskcore.Task) error {
-	closed, err := completeScionIssue(ctx, c, task)
+	closed, err := completeScionIssue(ctx, c, task, usesRepositoryScionIssues(room))
 	if err == nil && closed.Number > 0 {
 		h.scionClosedEvent(room, actor, closed)
 	}

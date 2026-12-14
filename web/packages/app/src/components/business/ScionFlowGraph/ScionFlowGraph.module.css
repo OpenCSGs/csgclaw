@@ -109,3 +109,109 @@ button.node:focus-visible {
 .node[data-status="waiting"] {
   background: var(--panel-soft);
 }
+
+.issues .edge {
+  stroke: color-mix(in srgb, var(--muted) 70%, transparent);
+}
+
+.issues .arrow {
+  fill: var(--muted);
+  fill: context-stroke;
+}
+
+.issues .edge[data-critical] {
+  stroke: var(--accent-text);
+  stroke-width: 2.5;
+}
+
+.issues .edge[data-highlighted] {
+  stroke: var(--text);
+  stroke-width: 2.5;
+}
+
+.layer,
+.critical,
+.separate {
+  color: var(--muted);
+  font: var(--text-xs-medium);
+}
+
+.layer,
+.critical {
+  position: absolute;
+  top: 0;
+}
+
+.critical {
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--accent-text);
+}
+
+.critical::before {
+  content: "";
+  width: 18px;
+  height: 2px;
+  background: currentColor;
+}
+
+.issues .node {
+  --stripe: var(--accent-text);
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto 1fr;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
+  border-inline-start: 3px solid var(--stripe);
+}
+
+.issues .node[data-status="done"] {
+  --stripe: var(--success-text);
+}
+
+.issues .node:is([data-status="waiting"], [data-status="review"]) {
+  --stripe: var(--warning-text);
+}
+
+.issues .head {
+  display: contents;
+}
+
+.issues .title {
+  grid-area: 2 / 1 / 3 / -1;
+}
+
+.issues .issue {
+  color: var(--text);
+}
+
+.issues .status {
+  color: var(--stripe);
+  grid-area: 1 / 2;
+}
+
+.issues .node:has(.owner) {
+  padding-block: var(--space-1);
+  row-gap: 0;
+}
+
+.issues .owner {
+  grid-area: 3 / 1 / 4 / -1;
+}
+
+.separate {
+  margin-block: var(--space-3);
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  gap: var(--space-3);
+}
+
+.grid .node {
+  position: static;
+  min-height: 82px;
+}

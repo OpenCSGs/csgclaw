@@ -193,11 +193,11 @@ func (h *Handler) advanceScion(ctx context.Context, c scionClient, room apitypes
 }
 
 func finishScionIssue(ctx context.Context, c scionClient, t taskcore.Task) error {
-	_, err := completeScionIssue(ctx, c, t)
+	_, err := completeScionIssue(ctx, c, t, false)
 	return err
 }
 
-func completeScionIssue(ctx context.Context, c scionClient, t taskcore.Task) (scionIssue, error) {
+func completeScionIssue(ctx context.Context, c scionClient, t taskcore.Task, repositoryWork bool) (scionIssue, error) {
 	issue, err := scionGet(ctx, c, t.ScionIssue)
 	if err != nil {
 		return scionIssue{}, err
@@ -207,6 +207,10 @@ func completeScionIssue(ctx context.Context, c scionClient, t taskcore.Task) (sc
 	}
 	if issue.State != "open" || issue.Claim != nil || t.ScionCommit == "" {
 		return scionIssue{}, fmt.Errorf("check Scion issue #%d before closing", t.ScionIssue)
+	}
+	// A review lookup can span a release, reopen or replacement delivery.
+	if repositoryWork && repositoryScionCheckpoint(issue).Commit != t.ScionCommit {
+		return scionIssue{}, fmt.Errorf("Scion delivery for issue #%d changed before closing", issue.Number)
 	}
 	var closed scionIssue
 	if err = c.Call(ctx, "issue_update", map[string]any{"number": t.ScionIssue, "state": "closed", "close_reason": "completed"}, &closed); err != nil {

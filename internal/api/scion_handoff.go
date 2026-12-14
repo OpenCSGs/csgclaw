@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strconv"
@@ -9,7 +10,7 @@ import (
 
 // A handoff is a normal, Agent-authored thread message. An issue notice that
 // triggered this turn must not redirect this explicit send back to Scion.
-func (h *Handler) prepareScionHandoff(args map[string]any, actor string) error {
+func (h *Handler) prepareScionHandoff(ctx context.Context, args map[string]any, actor string) error {
 	number, err := strconv.Atoi(fmt.Sprint(args["handoff_issue"]))
 	room, ok := h.im.Room(platformText(args, "room_id"))
 	if err != nil || number <= 0 || !ok || !room.IsScion() || room.Archived {
@@ -24,14 +25,26 @@ func (h *Handler) prepareScionHandoff(args map[string]any, actor string) error {
 		return err
 	}
 	topic := ""
-	for _, work := range room.ScionWork {
-		if work.Number == number {
-			topic = work.ThreadRootID
-			break
+	if usesRepositoryScionIssues(room) {
+		c, err := h.connectScionAsAgent(ctx, room, actor)
+		if err != nil {
+			return err
+		}
+		defer c.Close()
+		if _, err := scionGet(ctx, c, number); err != nil {
+			return err
+		}
+		topic = platformText(args, "thread_root_id")
+	} else {
+		for _, work := range room.ScionWork {
+			if work.Number == number {
+				topic = work.ThreadRootID
+				break
+			}
 		}
 	}
 	if topic == "" {
-		return errors.New("this issue has no recorded task topic in the current room")
+		return errors.New("choose the task's conversation topic with thread_root_id")
 	}
 	target := targets[0].ID
 	dest, _, err := h.im.ScionMessageDestination(room.ID, "", "", topic, target, body)
@@ -59,7 +72,11 @@ func (h *Handler) prepareScionHandoff(args map[string]any, actor string) error {
 		args["content"] = fmt.Sprintf("%s\n\n[#%d](%s)", body, number, link)
 	}
 	if platformText(args, "client_message_id") == "" {
-		args["client_message_id"] = scionKey(room.ID, "handoff\x00"+actor+"\x00"+target+"\x00"+body, number)
+		key := "handoff\x00" + actor + "\x00" + target + "\x00" + body
+		if usesRepositoryScionIssues(room) {
+			key += "\x00" + dest.ThreadRootID
+		}
+		args["client_message_id"] = scionKey(room.ID, key, number)
 	}
 	return nil
 }

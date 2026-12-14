@@ -3,13 +3,66 @@ package im
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"reflect"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 
 	"csgclaw/internal/apitypes"
 )
+
+func TestScionRepositoryLinksSurviveRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	s, err := NewServiceFromPath(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	room, err := s.CreateRoom(CreateRoomRequest{
+		Title: "Repository", Type: apitypes.RoomTypeScion, CreatorID: s.CurrentUserID(), ScionRepository: "acme/demo",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err := s.CreateMessage(CreateMessageRequest{RoomID: room.ID, SenderID: s.CurrentUserID(), Content: "Deliver both"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply, err := s.CreateMessage(CreateMessageRequest{
+		RoomID: room.ID, SenderID: s.CurrentUserID(), Content: "Verify the work",
+		RelatesTo: &MessageRelation{RelType: RelationTypeThread, EventID: task.ID},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.LinkScionIssue(room.ID, 1, task.ID, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.LinkScionIssue(room.ID, 2, reply.ID, 0); err != nil {
+		t.Fatal(err)
+	}
+	other, err := s.CreateMessage(CreateMessageRequest{RoomID: room.ID, SenderID: s.CurrentUserID(), Content: "Another request"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.LinkScionIssue(room.ID, 1, other.ID, 7); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := NewServiceFromPath(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[int]apitypes.ScionIssueLink{1: {ThreadRootID: task.ID, Review: 7}, 2: {ThreadRootID: task.ID}}
+	saved, ok := restored.Room(room.ID)
+	if !ok || !reflect.DeepEqual(saved.ScionIssueLinks, want) || len(saved.ScionWork) != 0 {
+		t.Fatalf("restored links = %+v, work = %+v", saved.ScionIssueLinks, saved.ScionWork)
+	}
+	delete(saved.ScionIssueLinks, 1)
+	if again, _ := restored.Room(room.ID); !reflect.DeepEqual(again.ScionIssueLinks, want) {
+		t.Fatal("room snapshot shares issue links with the service")
+	}
+}
 
 func TestScionCoordinatorReplyMentionsHumanSender(t *testing.T) {
 	s := NewService()
@@ -253,5 +306,34 @@ func TestScionOlderWorkspaceGuideUsesCurrentRouting(t *testing.T) {
 	current, _ := s.Room(room.ID)
 	if current.CollaborationGuide != room.CollaborationGuide {
 		t.Fatal("custom guide changed")
+	}
+}
+
+func TestScionGuideUpgradesOnlyGeneratedAssignmentRules(t *testing.T) {
+	s := NewService()
+	for _, tc := range []struct{ locale, prefix, handoff, oldHandoff, want string }{
+		{"zh", previousScionGuideZH, scionHandoffGuideZH, previousScionHandoffGuideZH, "未指派或已指派给自己"},
+		{"en", previousScionGuideEN, scionHandoffGuideEN, previousScionHandoffGuideEN, "unassigned or assigned to you"},
+	} {
+		room := Room{ID: "existing", Type: apitypes.RoomTypeScion, ScionRepository: "acme/demo", Locale: tc.locale}
+		s.rooms[room.ID] = &room
+		current := defaultCollaborationGuide(room)
+		if !strings.Contains(current, tc.want) {
+			t.Fatalf("missing optional assignment guidance in %s", tc.locale)
+		}
+		for _, handoff := range []string{tc.handoff, tc.oldHandoff} {
+			for _, tail := range []string{"", "\n\nTeam rules.\n\nKeep this text."} {
+				stored := tc.prefix + handoff + tail
+				room.CollaborationGuide = stored
+				got, _ := s.Room(room.ID)
+				if got.CollaborationGuide != current+tail || room.CollaborationGuide != stored {
+					t.Fatalf("incorrect upgrade of %s room guide", tc.locale)
+				}
+			}
+		}
+		room.CollaborationGuide = tc.prefix + "Our custom handoff instructions."
+		if got, _ := s.Room(room.ID); got.CollaborationGuide != room.CollaborationGuide {
+			t.Fatal("partially customized guide was overwritten")
+		}
 	}
 }

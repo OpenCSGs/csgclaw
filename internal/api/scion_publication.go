@@ -29,14 +29,18 @@ func scionContentDigest(content string) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(content)))
 }
 
+// A checkpoint heartbeat survives a failed completion and a subsequent release.
+// Only Scion's post-completion state distinguishes it from a delivered revision.
+func scionDeliveryConfirmed(issue scionIssue) bool {
+	return issue.Claim == nil && (issue.State == "closed" && issue.Reason == "completed" ||
+		issue.State == "open" && (issue.Lane == "review" || issue.Lane == "done"))
+}
+
 func scionPublicationCompleted(issue scionIssue, item apitypes.ScionWorkItem, commit string) bool {
-	if issue.Claim != nil {
+	if !scionDeliveryConfirmed(issue) {
 		return false
 	}
-	if issue.State == "closed" && issue.Reason == "completed" {
-		return true
-	}
-	return issue.State == "open" && (issue.Lane == "review" || issue.Lane == "done") && slices.ContainsFunc(issue.Progress, func(progress scionProgress) bool {
+	return issue.State == "closed" || slices.ContainsFunc(issue.Progress, func(progress scionProgress) bool {
 		return progress.Commit == commit && progress.Branch == item.Branch && progress.Summary == scionDeliveryProgress(item.Path)
 	})
 }

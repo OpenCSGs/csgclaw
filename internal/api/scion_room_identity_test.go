@@ -25,6 +25,128 @@ type scionRoomRPCFake struct{ scionRPCFake }
 
 func (scionRoomRPCFake) Close() error { return nil }
 
+// The target has a Core identity, but Hub only knows its profile after
+// the first authenticated read. All mutations must use the coordinator.
+type scionAssigneeReader struct {
+	reads, closed int
+	err           error
+}
+
+func (r *scionAssigneeReader) Call(_ context.Context, name string, args map[string]any, out any) error {
+	if name != "issue_list" || args["limit"] != 1 || out != nil {
+		return fmt.Errorf("unexpected call as assignee: %s", name)
+	}
+	r.reads++
+	return r.err
+}
+
+func (r *scionAssigneeReader) Close() error {
+	r.closed++
+	return nil
+}
+
+func TestScionCoordinatorReassignsIssueToRenewedAgentIdentity(t *testing.T) {
+	h := newAppTaskTestHandler(t)
+	ctx := t.Context()
+	room, err := h.im.CreateRoom(im.CreateRoomRequest{
+		Type: apitypes.RoomTypeScion, CreatorID: "admin", Title: "Reassignment", ScionRepository: "alice/demo",
+		MemberIDs: []string{"manager", "dev"}, CoordinatorID: "manager",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resource, err := h.apps.Create(ctx, "", apps.CreateRequest{AppID: "scion", Kind: apps.KindCLI})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.apps.SaveScionAccountCredential(resource.InstallationID, &apps.ScionAccountCredential{Subject: "alice", Token: "scn_pat_fixture"}); err != nil {
+		t.Fatal(err)
+	}
+	expiry := time.Now().Add(time.Hour)
+	devID := h.scionRoomAgentID("dev")
+	for _, identity := range []apps.ScionRoomIdentity{
+		{AgentID: h.scionRoomAgentID("manager"), Repository: room.ScionRepository, Subject: "agent:coordinator", Owner: "alice", Token: "coordinator-fixture", ExpiresAt: expiry},
+		{AgentID: devID, Repository: room.ScionRepository, Subject: "agent:old-subject", Owner: "alice", Token: "expired-fixture", ExpiresAt: time.Now().Add(-time.Hour)},
+	} {
+		if err := h.apps.SaveScionRoomIdentity(resource.InstallationID, identity); err != nil {
+			t.Fatal(err)
+		}
+	}
+	issued := 0
+	h.scionRooms.dialIdentity = func() (scionRoomRPC, error) {
+		return scionRoomRPCFake{scionRPCFake{invoke: func(_ context.Context, method string, input []byte) []byte {
+			switch method {
+			case "/scion.v1.AuthService/ExchangeToken":
+				reply := scionProtoString(scionProtoString(nil, 1, "fixture-access"), 3, "alice")
+				return protowire.AppendVarint(protowire.AppendTag(reply, 2, protowire.VarintType), uint64(expiry.UnixMilli()))
+			case "/scion.v1.RepoService/GetRepo":
+				return scionProtoString(nil, 1, string(scionProtoString(nil, 1, "user/alice/demo")))
+			case "/scion.v1.AdminService/CreateAgentIdentity":
+				if scionProtoField(input, 1) != devID {
+					t.Fatal("renewed the wrong room Agent")
+				}
+				issued++
+				info := scionProtoString(scionProtoString(nil, 1, "agent:new-subject"), 3, "alice")
+				info = protowire.AppendVarint(protowire.AppendTag(info, 5, protowire.VarintType), uint64(expiry.UnixMilli()))
+				return scionProtoString(scionProtoString(nil, 1, string(info)), 2, "renewed-fixture")
+			default:
+				t.Fatalf("unexpected RPC %s", method)
+				return nil
+			}
+		}}}, nil
+	}
+	repo := &testScion{nativeClaims: true, deps: map[int][]int{}, issues: map[int]scionIssue{
+		14: {Number: 14, State: "open", Lane: "ready", Assignees: []string{"agent:old-subject"}},
+	}}
+	reader := &scionAssigneeReader{err: fmt.Errorf("Hub unavailable")}
+	usedRenewedToken := false
+	h.scionRooms.agentConnect = func(_ context.Context, name, token string) (scionClient, error) {
+		if name != room.ScionRepository || token != "coordinator-fixture" && token != "renewed-fixture" {
+			t.Fatal("used an unexpected repository credential")
+		}
+		if token == "renewed-fixture" {
+			if reader != nil {
+				return reader, nil
+			}
+			usedRenewedToken = true
+		}
+		return repo, nil
+	}
+	assign := scionWorkInput{Operation: "assign", Number: 14, OwnerID: "dev"}
+	if _, err := h.scionConversation(ctx, room.ID, "manager", assign, false); err == nil || !strings.Contains(err.Error(), "assignee") ||
+		repo.issues[14].Assignees[0] != "agent:old-subject" || reader.closed != 1 {
+		t.Fatalf("failed Hub read should preserve the original assignee: %v", err)
+	}
+	reader.err = nil
+	for range 2 {
+		value, err := h.scionConversation(ctx, room.ID, "manager", assign, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if issue := value.(scionIssue); len(issue.Assignees) != 1 || issue.Assignees[0] != "agent:new-subject" {
+			t.Fatalf("the repository retained the stale assignee: %+v", issue.Assignees)
+		}
+	}
+	if reader.reads != 2 || reader.closed != 2 {
+		t.Fatal("expected one Hub read per new assignment and none for the unchanged assignee")
+	}
+	create := scionWorkInput{Operation: "create", Title: "Open work"}
+	if _, err := h.scionConversation(ctx, room.ID, "manager", create, false); err != nil || reader.reads != 2 {
+		t.Fatalf("unassigned creation should skip the assignee session: %v", err)
+	}
+	create.Title, create.OwnerID = "Reserved work", "dev"
+	if _, err := h.scionConversation(ctx, room.ID, "manager", create, false); err != nil || reader.reads != 3 || reader.closed != 3 {
+		t.Fatalf("assigned creation should check the target profile: %v", err)
+	}
+	reader = nil
+	if _, err := h.scionConversation(ctx, room.ID, "dev", scionWorkInput{Operation: "claim", Number: 14}, false); err != nil {
+		t.Fatal(err)
+	}
+	if issued != 1 || !usedRenewedToken || repo.claims != 1 {
+		t.Fatal("the original issue was not claimed with exactly one renewed Agent identity")
+	}
+}
+
 func TestScionRoomIdentityRespectsServerLimits(t *testing.T) {
 	for _, test := range []struct {
 		name       string

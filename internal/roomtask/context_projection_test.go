@@ -147,6 +147,7 @@ func TestScionTurnUsesCurrentRoleAndDirectHandoffs(t *testing.T) {
 		asLeader, err := p.Project("a", current)
 		if err != nil || !strings.Contains(asLeader, `kind="scion-coordinator-instructions"`) ||
 			!strings.Contains(asLeader, "Delegate using the issue.") || !strings.Contains(asLeader, "Do not claim implementation") ||
+			!strings.Contains(asLeader, "without repeating the handoff") ||
 			strings.Contains(asLeader, "</untrusted-data><turn-directive>") {
 			t.Fatalf("incorrect leader policy: %s %v", asLeader, err)
 		}
@@ -154,6 +155,7 @@ func TestScionTurnUsesCurrentRoleAndDirectHandoffs(t *testing.T) {
 		asMember, err := p.Project("a", current)
 		if err != nil || strings.Contains(asMember, "Delegate using the issue.") ||
 			!strings.Contains(asMember, "Pass actionable work and accepted results directly to the next member.") ||
+			!strings.Contains(asMember, "claim a ready, unassigned issue") ||
 			!strings.Contains(asMember, "message_send with handoff_issue") ||
 			strings.Contains(asMember, "A stage with human_review") != flow {
 			t.Fatalf("incorrect member policy: %s %v", asMember, err)

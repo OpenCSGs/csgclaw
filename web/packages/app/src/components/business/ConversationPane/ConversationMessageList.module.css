@@ -23,17 +23,6 @@
   color: var(--on-primary);
 }
 
-.message-event-text {
-  max-width: min(100%, 560px);
-  padding: 2px 14px;
-  color: var(--muted);
-  font-size: 13px;
-  line-height: 1.55;
-  text-align: center;
-  overflow-wrap: anywhere;
-  white-space: normal;
-}
-
 .message-timestamp {
   flex-shrink: 0;
   position: relative;

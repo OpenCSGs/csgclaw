@@ -1,11 +1,11 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { CircleCheck, CircleDashed, CircleDot, CirclePause, Clock, Layers, ShieldCheck, Users } from "lucide-react";
-import { roomFlow, type ScionIssue } from "@/api/scionRooms";
+import { roomFlow, type ScionGraphEdge, type ScionIssue } from "@/api/scionRooms";
 import { SegmentedControl, SelectContent, SelectItem, SelectRoot, SelectTrigger, SelectValue } from "@/components/ui";
 import { ScionFlowGraph } from "@/components/business/ScionFlowGraph";
 import type { IMConversation, IMUser, TranslateFn } from "@/models/conversations";
-import { issueBlockers, issueOwners, issueStates, lane, stateLabel, type IssueState } from "@/models/scionIssues";
+import { issueDependencies, issueOwners, issueStates, lane, stateLabel, type IssueState } from "@/models/scionIssues";
 import { ScionIssueDetail } from "./ScionIssueDetail";
 import { ScionIssueRow } from "./ScionIssueRow";
 import styles from "./ScionPlan.module.css";
@@ -33,6 +33,7 @@ const groupLabels = { state: "scionByState", agent: "scionByAgent", epic: "scion
 export function ScionIssueBrowser({
   room,
   nodes,
+  edges,
   search,
   t,
   url,
@@ -40,6 +41,7 @@ export function ScionIssueBrowser({
 }: {
   room: IMConversation;
   nodes: ScionIssue[];
+  edges?: ScionGraphEdge[];
   search: string;
   t: TranslateFn;
   url: string;
@@ -88,7 +90,7 @@ export function ScionIssueBrowser({
     }
   }
   const select = (issue: ScionIssue, trigger: HTMLButtonElement) => setSelection({ issue, trigger });
-  const blockers = issueBlockers(nodes);
+  const { blockers, criticalEdges } = issueDependencies(nodes, edges, room.scion_repository);
   const graphNumbers = new Set(matches.map((issue) => issue.number));
   if (query && view === "graph") {
     const matched = new Set(graphNumbers);
@@ -109,8 +111,9 @@ export function ScionIssueBrowser({
             return {
               id: String(issue.number),
               issue: issue.number,
+              layer: issue.layer,
               title: issue.title || `#${issue.number}`,
-              owner: issueOwners(issue).join(", ") || t("scionNoOwner"),
+              owner: issueOwners(issue).join(", "),
               depends_on: dependencies.map(String),
               dependenciesLabel: dependencies.length
                 ? t("scionDepends", { items: dependencies.map((n) => `#${n}`).join(", ") })
@@ -173,6 +176,7 @@ export function ScionIssueBrowser({
       {view === "graph" ? (
         <ScionFlowGraph
           horizontal
+          criticalEdges={criticalEdges}
           stages={graphStages}
           t={t}
           label={t("scionDependencyView")}

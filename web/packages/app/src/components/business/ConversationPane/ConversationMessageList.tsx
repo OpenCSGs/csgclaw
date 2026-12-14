@@ -1,6 +1,6 @@
 import type { MessageOutlineEntry } from "@/models/conversations";
 import { ArrowDown } from "lucide-react";
-import { messageCompaction } from "@/models/contextCompaction";
+import { buildConversationRows, ConversationEvents } from "./ConversationEvents";
 import { ContextCompactionCard } from "@/components/business/ContextCompactionCard";
 import { Button } from "@/components/ui";
 import { useConversationMemory, conversationMemoryAgent } from "./useConversationMemory";
@@ -34,11 +34,9 @@ import type {
 import { IconImage } from "@/components/business/Icons";
 import { isAgentAvailable, resolveAgentAvatarFallback, type AgentLike } from "@/models/agents";
 import {
-  formatEventMessage,
   formatMessageTimestampParts,
   formatThreadReplyCount,
   indexVideoMessagesByTurn,
-  isEventMessage,
   localIdentitiesMatch,
   resolveUserByLocalIdentity,
   threadHasReplies,
@@ -50,7 +48,6 @@ import {
   type TranslateFn,
   type UsersById,
 } from "@/models/conversations";
-import { scionURL } from "@/models/scion";
 import { avatarFallbackText } from "@/shared/avatar";
 import type { ThemeMode } from "@/shared/theme/theme";
 import { MessageTimestamp, MessageTimeDivider } from "./MessageTime";
@@ -181,9 +178,15 @@ const MessageListContent = memo(function MessageListContent({
   const displayMessages = useMemo(
     () =>
       transcript.messages.filter(
-        (message) => !hiddenTranscripts.has(message) || (!conversation.cloud_agent && threadHasReplies(message.thread)),
+        (message) =>
+          !emptyCompletedProgress(message) &&
+          (!hiddenTranscripts.has(message) || (!conversation.cloud_agent && threadHasReplies(message.thread))),
       ),
     [transcript.messages, hiddenTranscripts, conversation.cloud_agent],
+  );
+  const rows = useMemo(
+    () => buildConversationRows(displayMessages, hiddenTranscripts),
+    [displayMessages, hiddenTranscripts],
   );
   const videosByTurn = useMemo(() => indexVideoMessagesByTurn(displayMessages), [displayMessages]);
 
@@ -256,8 +259,7 @@ const MessageListContent = memo(function MessageListContent({
             className={conversationMessageListStyles["emptyCard"]}
           />
         ) : null}
-        {displayMessages.map((message, index) => {
-          if (emptyCompletedProgress(message)) return null;
+        {rows.map(({ message, index, events, compaction }) => {
           const timestampParts = formatMessageTimestampParts(message.created_at, locale, t);
           const previousMessage = displayMessages[index - 1];
           const showDivider = shouldShowMessageDateDivider(previousMessage, message);
@@ -275,36 +277,18 @@ const MessageListContent = memo(function MessageListContent({
             );
           }
 
-          const compaction = messageCompaction(message);
           if (compaction) return <ContextCompactionCard key={message.id} operation={compaction} t={t} />;
-          if (isEventMessage(message)) {
-            const issueChange = message.event?.key === "scion_issue_changed";
-            const issue = issueChange || message.event?.key === "scion_issue_mentioned" ? message.event?.title : "";
-            const issueURL =
-              issue && /^#[1-9]\d*$/.test(issue) && conversation.scion_repository
-                ? scionURL(conversation.scion_repository) + "/issues/" + issue.slice(1)
-                : "";
+          if (events) {
             return (
-              <Fragment key={message.id || `event-${index}`}>
+              <Fragment key={`${conversation.id}:event:${message.id || index}`}>
                 {showDivider ? <MessageTimeDivider parts={timestampParts} /> : null}
-                <div className="message-event-row">
-                  <div className={conversationMessageListStyles["message-event-text"]}>
-                    {issueChange && (
-                      <time dateTime={timestampParts.dateTime} title={timestampParts.tooltip}>
-                        {timestampParts.shortLabel} ·{" "}
-                      </time>
-                    )}
-                    {formatEventMessage(message, usersById, locale)}
-                    {issueURL && (
-                      <>
-                        {" · "}
-                        <a href={issueURL} target="_blank" rel="noreferrer">
-                          {t("scionOpenMenu")}
-                        </a>
-                      </>
-                    )}
-                  </div>
-                </div>
+                <ConversationEvents
+                  events={events}
+                  locale={locale}
+                  usersById={usersById}
+                  t={t}
+                  scionRepository={conversation.scion_repository}
+                />
               </Fragment>
             );
           }
