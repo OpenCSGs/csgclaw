@@ -46,6 +46,8 @@ type liveSession struct {
 	done                   chan struct{}
 	spec                   SessionSpec
 	conversationSessions   map[string]string
+	routesClosed           bool
+	routeBindings          map[string]routeBinding
 	memoryCheckpointLast   map[string]time.Time
 	memoryCheckpointBusy   map[string]bool
 	memoryLastMaintenance  time.Time

@@ -1,0 +1,7 @@
+[
+  {"name":"hello","prompts":["你好"]},
+  {"name":"goal","prompts":["你好"],"tool":"get_goal"},
+  {"name":"continue","prompts":["你好","继续"]},
+  {"name":"collaboration","prompts":["发现协作工具，请同伴检查示例文档。"],"tool":"review_document"},
+  {"name":"browser","prompts":["使用浏览器读取示例页标题。"],"tool":"browser_title"}
+]

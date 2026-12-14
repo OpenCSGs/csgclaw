@@ -3439,7 +3439,7 @@ func TestAppServerManagerHelperProcess(t *testing.T) {
 	}
 	mode := args[len(args)-1]
 	switch mode {
-	case "room-configuration", "resume-during-turn", "missing-rollout", "engine-tool-upgrade":
+	case "memory-toggle", "room-configuration", "resume-during-turn", "missing-rollout", "engine-tool-upgrade":
 		var pendingResume any
 		threads := 0
 		runAppServerHelper(t, func(index int, msg map[string]any) (map[string]any, bool) {
@@ -3448,6 +3448,9 @@ func TestAppServerManagerHelperProcess(t *testing.T) {
 			case "config/read":
 				return rpcResult(msg["id"], map[string]any{"config": map[string]any{}}), true
 			case "thread/start":
+				if mode == "memory-toggle" && !strings.Contains(fmt.Sprint(params["developerInstructions"]), "Use supplied memory") {
+					return rpcError(msg["id"], -32602, "missing initial memory policy"), true
+				}
 				if mode == "engine-tool-upgrade" {
 					tools := string(mustJSONRaw(t, params["dynamicTools"]))
 					if !strings.Contains(tools, `"retry_of":`) {
@@ -3459,6 +3462,12 @@ func TestAppServerManagerHelperProcess(t *testing.T) {
 			case "thread/read":
 				return rpcResult(msg["id"], map[string]any{"thread": map[string]any{"id": params["threadId"]}}), true
 			case "thread/resume":
+				if mode == "memory-toggle" {
+					policy := fmt.Sprint(params["developerInstructions"])
+					if !strings.Contains(policy, "memory is disabled") || strings.Contains(policy, "Use supplied memory") {
+						return rpcError(msg["id"], -32602, "stale memory policy"), true
+					}
+				}
 				if mode == "engine-tool-upgrade" && params["dynamicTools"] != nil {
 					return rpcError(msg["id"], -32602, "cannot replace tools on a saved thread"), true
 				}

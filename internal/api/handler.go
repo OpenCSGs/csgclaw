@@ -102,6 +102,8 @@ type Handler struct {
 	connectors                   *connectors.Service
 	apps                         *apps.Service
 	appPlatformMu                sync.Mutex
+	platformDiscovery            bool
+	platformBatch                []apps.PlatformRegistration // built under appPlatformMu
 	scionLoginMu                 sync.Mutex
 	scionLogins                  map[string]scionLoginAttempt
 	scionCredentialMu            sync.Mutex

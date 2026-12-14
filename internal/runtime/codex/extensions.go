@@ -85,7 +85,7 @@ func (r *Runtime) RenderExtensions(ctx context.Context, agentID string, projecti
 		return err
 	}
 	fragments := agentruntime.ExtensionInstructions(projections)
-	return r.refreshCodexHomeAgentsFileWithFragments(agentruntime.Handle{RuntimeID: "rt-" + canonicalRuntimeAgentID(agentID)}, home, fragments)
+	return r.refreshCodexHomeAgentsFileWithFragments(ctx, agentruntime.Handle{RuntimeID: "rt-" + canonicalRuntimeAgentID(agentID)}, home, fragments)
 }
 
 func (r *Runtime) PrepareExtensionDelete(ctx context.Context, agentID, name string) (agentruntime.PreparedExtension, error) {

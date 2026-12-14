@@ -45,9 +45,8 @@ const (
 	mediaGenerationConfirmationQuestionID = "confirm_generation"
 )
 
-const appServerDeveloperInstructions = `- Base each new turn on the current message or event. Use earlier requests and attachments only when relevant to it.
-- Do not resume unfinished work from earlier turns unless the current message or event asks to continue or clearly depends on that work. An unanswered or failed request does not authorize a retry.
-- For a casual greeting, thanks, or acknowledgment, follow the current conversation policy and keep any reply short. Do not inspect earlier attachments or run unrelated tools.` +
+const appServerDeveloperInstructions = `- Follow the current message or event. Use only relevant history and attachments. Do not resume unfinished work from earlier turns unless requested or clearly required now. Failure or silence never authorizes retry.
+- For greetings, thanks or acknowledgments, follow conversation policy, keep replies short and avoid earlier attachments and unrelated tools.` +
 	"\n" + runtimeinstructions.ImageGenerationPromptPolicy + "\n" + runtimeinstructions.VideoGenerationPromptPolicy
 
 var appServerStopTimeout = 3 * time.Second
@@ -649,6 +648,7 @@ func (m *appServerManager) ensureSession(ctx context.Context, handle SessionHand
 	live.loadedConversations[conversationKey] = true
 	live.filePublishingThreads[threadID] = withFileTools
 	if previous != threadID {
+		live.releaseRouteLocked(previous)
 		delete(live.unusedThreads, previous)
 		live.unusedThreads[threadID] = true
 	}
@@ -763,6 +763,7 @@ func (m *appServerManager) removeConversationBindings(live *liveSession, logical
 			continue
 		}
 		removed = append(removed, binding{key, sessionID, live.loadedConversations[key], live.filePublishingThreads[sessionID]})
+		live.releaseRouteLocked(sessionID)
 		delete(live.conversationSessions, key)
 		delete(live.loadedConversations, key)
 		delete(live.filePublishingThreads, sessionID)
@@ -1090,7 +1091,11 @@ func appServerThreadResumeParams(spec SessionSpec, threadID string) map[string]a
 }
 
 func threadDeveloperInstructions(spec SessionSpec) string {
-	return runtimeinstructions.StandingInstructions(spec.AgentID, spec.AgentName, spec.Profile.Env["CSGCLAW_CLI"]) + "\n\n" + appServerDeveloperInstructions
+	memory := "Long-term memory is disabled. Do not retrieve or save it."
+	if spec.MemoryEnabled {
+		memory = "Use supplied memory only for relevant preferences and recall."
+	}
+	return runtimeinstructions.StandingInstructions(spec.AgentID, spec.AgentName, spec.Profile.Env["CSGCLAW_CLI"]) + "\n\n" + appServerDeveloperInstructions + "\n" + memory
 }
 
 func appServerTurnStartParams(spec SessionSpec, threadID string, prompt string) map[string]any {
@@ -2003,6 +2008,10 @@ func (s *liveSession) appServerTurnContext(threadID, turnID string) (context.Con
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.turnContextLocked(threadID, turnID)
+}
+
+func (s *liveSession) turnContextLocked(threadID, turnID string) (context.Context, bool) {
 	active, ok := s.turnContexts[strings.TrimSpace(threadID)]
 	if !ok || active.waiter == nil || active.ctx == nil || active.waiter.currentTurnID() != strings.TrimSpace(turnID) {
 		return nil, false
@@ -2791,6 +2800,10 @@ func (m *appServerManager) waitAppServerSession(runtimeID string, live *liveSess
 		live.stderr.Drain()
 	}
 	live.mu.Lock()
+	live.routesClosed = true
+	for thread := range live.routeBindings {
+		live.releaseRouteLocked(thread)
+	}
 	live.stopErr = cleanupErr
 	live.mu.Unlock()
 	live.telemetry.close()

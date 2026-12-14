@@ -219,3 +219,16 @@ func TestRuntimeMCPFailureOnlyAffectsMCPReads(t *testing.T) {
 	_, err := s.Resolve(t.Context(), "agent", []apitypes.ResourceReference{{Source: apitypes.ResourceSourceMCP, ID: "search-key"}})
 	assertUnavailable(err)
 }
+
+func TestEmptySelectionWithLegacySkill(t *testing.T) {
+	s, _, _ := resourceFixture()
+	empty := &apitypes.ResourceSelection{Version: 1, AgentID: "agent", Refs: []apitypes.ResourceSnapshot{}}
+	body, prompt, err := s.PrepareInput(t.Context(), "agent", `<slash-command name="use-skill" arg="review"></slash-command> 检查`, empty)
+	if err != nil || body != "检查" || !strings.Contains(prompt, `"id":"review"`) || !strings.Contains(prompt, "SKILL.md") {
+		t.Fatalf("legacy selection missing: %v", err)
+	}
+	_, prompt, err = s.PrepareInput(t.Context(), "agent", "继续", empty)
+	if err != nil || !strings.Contains(prompt, `"resources":[]`) || strings.Contains(prompt, "review") {
+		t.Fatalf("legacy selection persisted: %v", err)
+	}
+}

@@ -163,7 +163,99 @@ func Responses(raw map[string]any) map[string]any {
 	if u == nil {
 		return nil
 	}
-	return map[string]any{"input_tokens": u.Input, "output_tokens": u.Output, "total_tokens": u.Total,
-		"input_tokens_details":  map[string]any{"cached_tokens": u.Cached},
+	result := map[string]any{"input_tokens": u.Input, "output_tokens": u.Output, "total_tokens": u.Total,
 		"output_tokens_details": map[string]any{"reasoning_tokens": u.Reasoning}}
+	// Aggregate Usage cannot distinguish an absent cache counter from zero.
+	var reported Reported
+	reported.Observe(raw, "")
+	if total := reported.InputTotal(); total != nil && *total == u.Input && reported.Cached != nil && reported.Cached.Value <= u.Input {
+		result["input_tokens_details"] = map[string]any{"cached_tokens": reported.Cached.Value}
+	}
+	return result
+}
+
+// Counter preserves reported zeroes and the exact wire field. A nil counter
+// means no measurement. These observations never feed Usage or billing.
+type Counter struct {
+	Value  int64  `json:"value"`
+	Source string `json:"source"`
+}
+
+type Reported struct {
+	// Once both families occur, later snapshots cannot resolve the ambiguity.
+	subset, separate bool
+	additiveInput    bool
+	Input            *Counter `json:"input,omitempty"`
+	Output           *Counter `json:"output,omitempty"`
+	Cached           *Counter `json:"cached,omitempty"`
+	Total            *Counter `json:"total,omitempty"`
+	CacheWrite       *Counter `json:"cache_write,omitempty"`
+}
+
+// Observe merges sparse cumulative snapshots. Messages' message_delta usage
+// is cumulative too, even though its content is incremental.
+func (r *Reported) Observe(raw map[string]any, prefix string) {
+	read := func(dst **Counter, fields map[string]any, path string, keys ...string) string {
+		for _, k := range keys {
+			if n, ok := Number(fields[k]); ok {
+				*dst = &Counter{n, prefix + path + k}
+				return k
+			}
+		}
+		return ""
+	}
+	if key := read(&r.Input, raw, "", "input_tokens", "prompt_tokens", "inputTokens"); key != "" {
+		r.additiveInput = key == "input_tokens" || key == "inputTokens"
+	}
+	read(&r.Output, raw, "", "output_tokens", "completion_tokens", "outputTokens")
+	read(&r.Total, raw, "", "total_tokens", "totalTokens")
+	read(&r.CacheWrite, raw, "", "cache_creation_input_tokens", "cacheWriteTokens", "cacheWriteInputTokens")
+	var subset, separate *Counter
+	for _, key := range []string{"input_tokens_details", "prompt_tokens_details"} {
+		details, _ := raw[key].(map[string]any)
+		if read(&subset, details, key+".", "cached_tokens") != "" {
+			break
+		}
+	}
+	if subset == nil {
+		read(&subset, raw, "", "cached_input_tokens", "cachedInputTokens")
+	}
+	read(&separate, raw, "", "cache_read_input_tokens", "cacheReadTokens", "cacheReadInputTokens")
+	if subset != nil {
+		r.subset, r.Cached = true, subset
+	}
+	if separate != nil {
+		r.separate, r.Cached = true, separate
+	}
+	if r.subset && r.separate {
+		r.Cached = nil
+	}
+}
+
+// InputTotal follows the wire counter family, independent of provider totals.
+func (r Reported) InputTotal() *int64 {
+	if r.Input == nil || (r.subset && r.separate) {
+		return nil
+	}
+	// Chat prompt_tokens may already include separately reported cache counters.
+	if !r.subset && !r.additiveInput && (r.separate || r.CacheWrite != nil) {
+		return nil
+	}
+	n := r.Input.Value
+	if r.Cached != nil && r.separate {
+		n += r.Cached.Value
+	}
+	if r.CacheWrite != nil && !r.subset {
+		n += r.CacheWrite.Value
+	}
+	return &n
+}
+
+func (r Reported) CacheRatio() *float64 {
+	total := r.InputTotal()
+	if total == nil || *total == 0 || r.Cached == nil || r.Cached.Value > *total {
+		return nil
+	}
+	ratio := float64(r.Cached.Value) / float64(*total)
+	return &ratio
 }

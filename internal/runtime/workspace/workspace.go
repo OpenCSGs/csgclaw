@@ -1,13 +1,16 @@
 package workspace
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	pathpkg "path"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	templateembed "csgclaw/internal/template/embed"
 )
@@ -38,7 +41,7 @@ func OverlayWorkspaceTree(srcRoot, dstRoot string) error {
 
 // OverlayWorkspaceSubtree copies a selected directory from a caller-provided filesystem.
 func OverlayWorkspaceSubtree(source fs.FS, dir, dstRoot string) error {
-	return copyWorkspaceFS(source, dir, dstRoot, "workspace", true)
+	return copyWorkspaceFS(source, dir, dstRoot, "workspace", overlayFiles)
 }
 
 func EnsureEmbeddedWorkspace(templateRoot, dstRoot string) error {
@@ -49,7 +52,11 @@ func EnsureEmbeddedWorkspace(templateRoot, dstRoot string) error {
 	if _, err := fs.Stat(templateembed.FS(), templateembed.ManifestPath(templateRoot)); err != nil {
 		return fmt.Errorf("stat embedded runtime template manifest %q: %w", templateRoot, err)
 	}
-	if err := copyWorkspaceFS(templateembed.FS(), pathpkg.Join(templateRoot, templateembed.InstructionsDirName), dstRoot, "embedded instructions", false); err != nil {
+	mode := seedFiles
+	if templateRoot == templateembed.CodexManagerRoot {
+		mode = seedManagerInstructions
+	}
+	if err := copyWorkspaceFS(templateembed.FS(), pathpkg.Join(templateRoot, templateembed.InstructionsDirName), dstRoot, "embedded instructions", mode); err != nil {
 		return err
 	}
 	for _, part := range []struct{ source, target string }{
@@ -66,7 +73,7 @@ func EnsureEmbeddedWorkspace(templateRoot, dstRoot string) error {
 		if part.target != "" {
 			target = filepath.Join(dstRoot, part.target)
 		}
-		if err := copyWorkspaceFS(templateembed.FS(), source, target, "embedded "+part.source, false); err != nil {
+		if err := copyWorkspaceFS(templateembed.FS(), source, target, "embedded "+part.source, seedFiles); err != nil {
 			return err
 		}
 	}
@@ -84,7 +91,50 @@ func EnsureWorkspaceProjectsMountpoint(workspaceRoot string) error {
 	return nil
 }
 
-func copyWorkspaceFS(srcFS fs.FS, root, dstRoot, label string, overwrite bool) error {
+type copyMode uint8
+
+const (
+	seedFiles copyMode = iota
+	seedManagerInstructions
+	overlayFiles
+)
+
+// Bound duplicate suppression in long-running processes with many workspaces.
+var legacyManagerWarnings = struct {
+	sync.Mutex
+	paths map[string]bool
+}{paths: make(map[string]bool)}
+
+func warnLegacyManagerCopy(path string) bool {
+	match := IsLegacyManagerCopy(path)
+	legacyManagerWarnings.Lock()
+	defer legacyManagerWarnings.Unlock()
+	paths := legacyManagerWarnings.paths
+	if !match {
+		delete(paths, path)
+		return false
+	}
+	if paths[path] {
+		return false
+	}
+	if len(paths) >= 1024 {
+		clear(paths)
+	}
+	paths[path] = true
+	return true
+}
+
+// IsLegacyManagerCopy checks the exact shipped bytes, not ownership.
+func IsLegacyManagerCopy(path string) bool {
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() != templateembed.LegacyManagerSize {
+		return false
+	}
+	raw, err := os.ReadFile(path)
+	return err == nil && fmt.Sprintf("%x", sha256.Sum256(raw)) == templateembed.LegacyManagerDigest
+}
+
+func copyWorkspaceFS(srcFS fs.FS, root, dstRoot, label string, operation copyMode) error {
 	if dstRoot == "" {
 		return fmt.Errorf("workspace destination is required")
 	}
@@ -121,6 +171,15 @@ func copyWorkspaceFS(srcFS fs.FS, root, dstRoot, label string, overwrite bool) e
 			}
 			return nil
 		}
+		// Codex loads the Manager template from its home before project rules.
+		// Only omit the embedded source. Overlays and existing files are user-owned.
+		if operation == seedManagerInstructions && rel == "AGENTS.md" {
+			if warnLegacyManagerCopy(dst) {
+				slog.Warn("possible legacy Manager duplicate preserved; verify ownership before offline migration (docs/releases/manager-instructions.zh.md)", "path", dst)
+			}
+			fileCount++
+			return nil
+		}
 		info, err := d.Info()
 		if err != nil {
 			return fmt.Errorf("read workspace file info %q: %w", path, err)
@@ -137,7 +196,7 @@ func copyWorkspaceFS(srcFS fs.FS, root, dstRoot, label string, overwrite bool) e
 			mode = 0o644
 		}
 		mode |= 0o200
-		if !overwrite {
+		if operation != overlayFiles {
 			if _, err := os.Stat(dst); err == nil {
 				fileCount++
 				return nil

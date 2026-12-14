@@ -16,6 +16,13 @@ import (
 
 func TestFilePublicationFailureKeepsExactTurnAndOSCause(t *testing.T) {
 	store := diagnostics.New(t.TempDir())
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := store.Flush(ctx); err != nil {
+			t.Errorf("flush diagnostics: %v", err)
+		}
+	})
 	record := store.Begin("r", "s", "", "a", "turn")
 	record.Running()
 	adapter := &ConversationAdapter{runtimeID: "runtime", runtime: inputLifecycleBackend{workspace: t.TempDir()}}
