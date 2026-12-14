@@ -3,10 +3,10 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, BookMarked, RefreshCw } from "lucide-react";
 import { fetchAppDefinitions, fetchAppResources } from "@/api/apps";
 import { apiErrorCode } from "@/api/client";
-import { scionRepositories } from "@/api/scionRooms";
 import { CLIDialog } from "@/components/business/Apps";
 import { Button, Combobox, TextInput } from "@/components/ui";
 import type { TranslateFn } from "@/models/conversations";
+import { useScionRepositories } from "./useScionRepositories";
 import styles from "./TaskConfigurationToolbar.module.css";
 
 const noConnectorChanges = async () => {};
@@ -29,14 +29,7 @@ export function ScionRepositoryPicker({
   const [open, setOpen] = useState(!value);
   const [prefix, setPrefix] = useState("");
   const [filter, setFilter] = useState("");
-  const repos = useQuery({
-    queryKey: ["scion-repositories", filter],
-    queryFn: ({ signal }) => scionRepositories(signal, filter),
-    enabled: open,
-    refetchOnWindowFocus: false,
-    retry: false,
-    gcTime: 0,
-  });
+  const repos = useScionRepositories({ enabled: open, filter });
   const needsConnection = apiErrorCode(repos.error) === "scion_account_required";
   const connector = useQuery({
     queryKey: ["scion-workspace-connector"],

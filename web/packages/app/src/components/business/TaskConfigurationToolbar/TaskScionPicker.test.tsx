@@ -47,6 +47,35 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 
+it("preloads the agent's first page before opening the dialog and keeps the search on refresh", async () => {
+  vi.mocked(useAgentApps).mockReturnValue({
+    items: [account],
+    resources: [account],
+  } as ReturnType<typeof useAgentApps>);
+  vi.mocked(fetchScionRepositories)
+    .mockResolvedValueOnce({ items: [] })
+    .mockResolvedValueOnce({ items: [{ name: "team/project/repo", url }] });
+  const user = userEvent.setup();
+  render(fixture());
+  expect(fetchScionRepositories).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
+  expect(fetchScionRepositories).toHaveBeenCalledExactlyOnceWith("agent", "account", "", expect.any(AbortSignal));
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  await user.click(screen.getByRole("option", { name: "iaWorkdirCsgScionEntry" }));
+  expect(screen.getByText("taskScionEmpty")).toBeVisible();
+  expect(fetchScionRepositories).toHaveBeenCalledTimes(1);
+  const search = screen.getByRole("textbox", { name: "taskScionSearch" });
+  await user.type(search, "project");
+  await user.click(screen.getByRole("button", { name: "scionRefresh" }));
+  expect(await screen.findByRole("button", { name: "team/project/repo" })).toBeVisible();
+  expect(search).toHaveValue("project");
+  await user.click(screen.getByRole("button", { name: "cancel" }));
+  await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
+  await user.click(screen.getByRole("option", { name: "iaWorkdirCsgScionEntry" }));
+  expect(screen.getByRole("button", { name: "team/project/repo" })).toBeVisible();
+  expect(fetchScionRepositories).toHaveBeenCalledTimes(2);
+});
+
 it("lists and searches repositories for an enabled account, then applies only the selection", async () => {
   const onSelect = vi.fn().mockResolvedValue(undefined);
   vi.mocked(useAgentApps).mockReturnValue({

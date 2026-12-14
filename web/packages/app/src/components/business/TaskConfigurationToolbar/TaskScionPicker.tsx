@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
-import { Check } from "lucide-react";
+import { Check, RefreshCw } from "lucide-react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
   Button,
@@ -36,6 +36,7 @@ export function TaskScionPicker({
   agentID,
   agentName,
   repository,
+  open,
   onSelect,
   onClose,
   onCloseAutoFocus,
@@ -43,13 +44,14 @@ export function TaskScionPicker({
   disabled,
   t,
 }: TaskScionChoice & {
+  open: boolean;
   onClose: () => void;
   onBrowseWorkspace?: () => void;
   onCloseAutoFocus: (event: Event) => void;
   disabled: boolean;
   t: TranslateFn;
 }) {
-  const controller = useAgentApps(agentID, true);
+  const controller = useAgentApps(agentID, true, { poll: open });
   const location = useLocation();
   const navigate = useNavigate();
   const [search, setSearch] = useState("");
@@ -76,15 +78,18 @@ export function TaskScionPicker({
     initialPageParam: "",
     queryFn: ({ pageParam, signal }) => fetchScionRepositories(agentID, resourceID, pageParam, signal),
     getNextPageParam: (page) => page.next_page_token || undefined,
-    gcTime: 0,
+    staleTime: Infinity,
+    gcTime: 60_000,
     retry: false,
   });
+  if (!open) return null;
   const items = repositories.data?.pages.flatMap((page) => page.items) ?? [];
   const needle = search.trim().toLocaleLowerCase();
   const visible = items.filter((item) => item.name.toLocaleLowerCase().includes(needle));
   const needsReconnect =
     awaitingAuthorization || accountRejected || apiErrorCode(repositories.error) === "scion_account_required";
-  const canApply = ready && !needsReconnect && items.some((item) => item.url === selected);
+  const canApply =
+    !repositories.isRefetching && !repositories.isRefetchError && items.some((item) => item.url === selected);
   const name = agentName || agentID;
 
   async function select(value?: string) {
@@ -197,12 +202,26 @@ export function TaskScionPicker({
             <p role="status">{t("taskScionLoading")}</p>
           ) : ready ? (
             <div className="flex min-w-0 flex-col gap-3">
-              <TextInput
-                aria-label={t("taskScionSearch")}
-                placeholder={t("taskScionSearch")}
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-              />
+              <div className="flex items-center gap-2">
+                <TextInput
+                  aria-label={t("taskScionSearch")}
+                  placeholder={t("taskScionSearch")}
+                  value={search}
+                  onChange={(event) => setSearch(event.target.value)}
+                />
+                <Button
+                  size="sm"
+                  variant="tertiaryColor"
+                  className="shrink-0"
+                  disabled={disabled || saving || repositories.isFetching}
+                  loading={repositories.isRefetching}
+                  loadingLabel={t("scionRefresh")}
+                  onClick={() => void repositories.refetch()}
+                >
+                  <RefreshCw size={14} />
+                  {t("scionRefresh")}
+                </Button>
+              </div>
               {repositories.isPending && <p role="status">{t("taskScionLoading")}</p>}
               {repositories.isSuccess && !visible.length && (
                 <p role="status">
@@ -236,6 +255,7 @@ export function TaskScionPicker({
               {repositories.hasNextPage && (
                 <Button
                   size="sm"
+                  disabled={repositories.isFetching}
                   loading={repositories.isFetchingNextPage}
                   onClick={() => void repositories.fetchNextPage()}
                 >
@@ -290,10 +310,6 @@ export function TaskScionPicker({
           ) : !controller.loading && !mounted ? (
             <Button size="sm" variant="primary" disabled={disabled} loading={applying} onClick={() => void enable()}>
               {t(confirmScopeChange ? "taskScionConfirmScope" : "taskScionEnable")}
-            </Button>
-          ) : repositories.isError && !repositories.isFetchNextPageError ? (
-            <Button size="sm" onClick={() => void repositories.refetch()}>
-              {t("driveRetry")}
             </Button>
           ) : ready ? (
             <Button
