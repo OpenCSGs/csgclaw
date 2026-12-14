@@ -31,6 +31,7 @@ import (
 )
 
 type Service struct {
+	autoRoutes                    autoRoutes
 	defaults                      config.ModelConfig
 	agents                        AgentProfileReader
 	client                        *http.Client
