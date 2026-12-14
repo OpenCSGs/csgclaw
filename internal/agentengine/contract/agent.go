@@ -24,6 +24,12 @@ type AgentInterface interface {
 
 	// Recreate rebuilds the Runtime from the Agent's current desired state.
 	Recreate(ctx context.Context, agentID string, options AgentRecreateOptions) (Agent, error)
+
+	// SkillAnomalies reads skill metadata for every listed Agent in one pass and
+	// reports only the skills whose metadata cannot be read. It skips the install
+	// manifest and origin/version recognition, so overview lists pay for
+	// anomalies only instead of full skill summaries.
+	SkillAnomalies(ctx context.Context) (map[string][]SkillAnomaly, error)
 }
 
 // AgentCreateRequest creates one desired Agent resource. Existing-resource
@@ -147,13 +153,15 @@ type RuntimeSpec struct {
 	Sandboxed bool   `json:"sandboxed,omitempty"`
 	Image     string `json:"image,omitempty"`
 
-	// Credentials maps Runtime-workspace-relative file paths to complete secret
+	// Credentials maps paths relative to the Runtime provisioning directory to secret
 	// file contents. It is write-only on Create and Update: returned Agent values
 	// omit it, and its values must not be logged.
 	Credentials map[string]string `json:"credentials,omitempty"`
 
-	// InitShell is an idempotent shell program run with the Runtime workspace as
-	// its working directory after credentials are materialized.
+	// InitShell is an idempotent script run in the provisioning directory after
+	// credentials are written.
+	// In a private Codex provisioning directory, CSGCLAW_WORKSPACE_DIR identifies
+	// the working directory of the worker.
 	InitShell string `json:"init_shell,omitempty"`
 
 	// Options must contain only JSON-compatible values so the same Spec can cross
@@ -220,6 +228,16 @@ type AgentStatus struct {
 	Capabilities   AgentCapabilities       `json:"capabilities,omitempty"`
 	Instructions   *InstructionsStatus     `json:"instructions,omitempty"`
 	Memory         *MemoryStatus           `json:"memory,omitempty"`
+}
+
+// SkillAnomaly is the minimal shape an overview badge needs: which Skill is
+// broken and why. It deliberately carries no enabled/source/version fields,
+// because anomaly detection never resolves them; a zero value would otherwise
+// read as "disabled".
+type SkillAnomaly struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Error string `json:"error"`
 }
 
 // SkillSummary is a read-only projection, independent of desired Skill names.

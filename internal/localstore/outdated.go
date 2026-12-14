@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"csgclaw/internal/jsonfile"
 )
 
 const (
@@ -343,7 +345,7 @@ func readRootJSONMapIfExists(path string) (map[string]any, error) {
 		return nil, err
 	}
 	var out map[string]any
-	if err := json.Unmarshal(data, &out); err != nil {
+	if err := json.Unmarshal(jsonfile.TrimUTF8BOM(data), &out); err != nil {
 		return nil, err
 	}
 	return out, nil

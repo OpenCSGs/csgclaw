@@ -24,6 +24,7 @@ func newAppPlatformAuthFixture(t *testing.T) (*Handler, agent.Agent, agent.Agent
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	svc, err := agent.NewController(config.ModelConfig{Provider: "codex", ModelID: "gpt-5.5"}, config.ServerConfig{ListenAddr: "127.0.0.1:18080", AccessToken: "test-admin-secret"}, "manager:test", filepath.Join(home, "agents.json"), agent.WithRuntime(fakeCompatRuntime{kind: agent.RuntimeKindCodex}))
 	if err != nil {
 		t.Fatal(err)

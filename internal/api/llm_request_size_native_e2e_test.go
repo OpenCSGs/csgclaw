@@ -61,6 +61,7 @@ func testNativeCodexOversizedModelRequest(t *testing.T, binary string, reject ht
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("CODEX_HOME", filepath.Join(home, "host"))
 
 	var calls atomic.Int64

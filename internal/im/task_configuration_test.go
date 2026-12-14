@@ -22,6 +22,7 @@ func TestTaskConfigurationPersistsAndDoesNotLeakBetweenRooms(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg.ModelID = "two"
+	cfg.ScionRepository = "https://scion.opencsg.com/owner/repo"
 	updated, err := svc.UpdateRoom(room.ID, UpdateRoomRequest{Configuration: &cfg})
 	if err != nil {
 		t.Fatal(err)
@@ -37,7 +38,8 @@ func TestTaskConfigurationPersistsAndDoesNotLeakBetweenRooms(t *testing.T) {
 	}
 	got, _ := restored.Room(room.ID)
 	second, _ := restored.Room(other.ID)
-	if got.Configuration == nil || got.Configuration.ModelID != "two" || got.Configuration.WorkspaceDir != "/workspace/one" || second.Configuration != nil {
+	if got.Configuration == nil || got.Configuration.ModelID != "two" || got.Configuration.WorkspaceDir != "/workspace/one" ||
+		got.Configuration.ScionRepository != cfg.ScionRepository || second.Configuration != nil {
 		t.Fatalf("configuration not isolated/persisted: %+v, %+v", got.Configuration, second.Configuration)
 	}
 }

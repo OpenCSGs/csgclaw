@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -68,13 +69,32 @@ func TestCompleteCallbackStoresCredentials(t *testing.T) {
 	}
 
 	returnURL := "http://127.0.0.1:18080/#/dms/room-1"
-	redirectURL, err := service.CompleteCallback(context.Background(), url.Values{
+	values := url.Values{
 		"jwt_token":           []string{testJWT("alice", "user-1")},
 		"return_url":          []string{returnURL},
 		"opencsg_base_url":    []string{"https://opencsg-stg.com"},
 		"csghub_base_url":     []string{api.URL + "/"},
 		"ai_gateway_base_url": []string{"https://aigateway.opencsg-stg.com"},
-	})
+	}
+	if err := store.Save(Record{Tokens: Tokens{AccessToken: "old"}, Account: Account{UserID: "previous", UserUUID: "previous-uuid", BaseURL: api.URL}}); err != nil {
+		t.Fatal(err)
+	}
+	blocked := errors.New("cannot release previous workspace")
+	service.ChangeAccount = func(_ context.Context, next Account, _ func() error) error {
+		if next.UserID != "alice" || next.UserUUID != "user-1" {
+			t.Fatalf("new account identity: %q", next.UserID)
+		}
+		return blocked
+	}
+	if _, err := service.CompleteCallback(t.Context(), values); !errors.Is(err, blocked) {
+		t.Fatalf("callback before unmount: %v", err)
+	}
+	previous, found, err := store.Load()
+	if err != nil || !found || previous.Account.UserID != "previous" || previous.Tokens.AccessToken != "old" {
+		t.Fatal("previous credentials changed", err)
+	}
+	service.ChangeAccount = nil
+	redirectURL, err := service.CompleteCallback(t.Context(), values)
 	if err != nil {
 		t.Fatalf("CompleteCallback() error = %v", err)
 	}
@@ -603,6 +623,15 @@ func TestLogoutDeletesAuth(t *testing.T) {
 	}
 	service := &Service{Store: store}
 
+	unavailable := errors.New("mount busy")
+	service.ChangeAccount = func(context.Context, Account, func() error) error { return unavailable }
+	if _, err := service.Logout(t.Context()); !errors.Is(err, unavailable) {
+		t.Fatal(err)
+	}
+	if _, found, err := store.Load(); err != nil || !found {
+		t.Fatal("login was removed before unmount", err)
+	}
+	service.ChangeAccount = nil
 	status, err := service.Logout(context.Background())
 	if err != nil {
 		t.Fatalf("Logout() error = %v", err)

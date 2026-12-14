@@ -42,7 +42,7 @@ func (a *Adapter) WithUnreadSignal(ctx context.Context, binding channel.Binding,
 				}
 			}
 			if input != "" {
-				input += "Finish your current step before checking these scopes with messages_read. Acknowledge pages with ack_token in the same scope. Continue useful work after reading, or finish with only <csgclaw-silent/> if you are waiting on a teammate. Do not keep checking for more messages."
+				input += "Finish your current step before checking these scopes with messages_read. Acknowledge pages with ack_token in the same scope. Follow the shared reply and silence rules after reading. Do not keep checking for more messages."
 			}
 			return through, input
 		},

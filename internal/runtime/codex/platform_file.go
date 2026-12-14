@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	agentruntime "csgclaw/internal/runtime"
 )
 
 // WithPlatformFile opens one regular workspace file for an authorized active
@@ -20,6 +22,9 @@ func (r *Runtime) WithPlatformFile(ctx context.Context, agentID, threadID, turnI
 	_, live, err := r.activeAgentSession(agentID)
 	if err != nil {
 		return nil, err
+	}
+	if !agentruntime.ToolEnabled(live.spec.ToolOptions, appServerUploadFileToolName) {
+		return nil, fmt.Errorf("file upload is disabled for this agent")
 	}
 	if live.spec.ExecutionMode == ExecutionModeReadOnly {
 		return nil, fmt.Errorf("file upload is unavailable in read-only mode")

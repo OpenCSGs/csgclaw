@@ -29,6 +29,10 @@ func (unavailableAgents) Recreate(context.Context, string, AgentRecreateOptions)
 	return Agent{}, &TurnError{Code: ErrorAgentUnavailable, Message: "agent service is unavailable"}
 }
 
+func (unavailableAgents) SkillAnomalies(context.Context) (map[string][]SkillAnomaly, error) {
+	return nil, &TurnError{Code: ErrorAgentUnavailable, Message: "agent service is unavailable"}
+}
+
 func (unavailableAgents) SetArchived(context.Context, string, bool) (Agent, error) {
 	return Agent{}, &TurnError{Code: ErrorAgentUnavailable, Message: "agent service is unavailable"}
 }

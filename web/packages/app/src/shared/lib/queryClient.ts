@@ -1,4 +1,5 @@
-import { QueryClient } from "@tanstack/react-query";
+import { useContext } from "react";
+import { QueryClient, QueryClientContext } from "@tanstack/react-query";
 
 export const queryClient = new QueryClient({
   defaultOptions: {
@@ -12,3 +13,7 @@ export const queryClient = new QueryClient({
     },
   },
 });
+
+export function useAppQueryClient() {
+  return useContext(QueryClientContext) ?? queryClient;
+}

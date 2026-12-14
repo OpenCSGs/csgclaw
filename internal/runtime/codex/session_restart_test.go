@@ -45,8 +45,24 @@ func TestCodexDefaultThreadAcrossRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	statePath := filepath.Join(stateDir, sessionFileName)
-	legacy := []byte(`{"session_id":"unused","empty_threads":{"unused":true,"idle-room":true},"conversation_sessions":{"new":"idle-room","used":"history"}}`)
+	const invalid = `{"workspace_dir":"C:\Users\sample"}`
+	if err := os.WriteFile(statePath, []byte(invalid), 0600); err != nil {
+		t.Fatal(err)
+	}
+	failed := New(deps)
+	t.Cleanup(func() { _ = failed.Close() })
+	_, err := failed.New(t.Context(), spec)
+	if err == nil || !strings.Contains(err.Error(), "read persisted codex conversations: decode session.json:") {
+		t.Fatalf("start with malformed session metadata = %v", err)
+	}
+	if data, err := os.ReadFile(statePath); err != nil || string(data) != invalid {
+		t.Fatalf("failed start changed session metadata: %q, %v", data, err)
+	}
+	legacy := []byte("\ufeff" + `{"empty_threads":{"unused":true,"idle-room":true},"conversation_sessions":{"new":"idle-room","used":"history"}}`)
 	if err := os.WriteFile(statePath, legacy, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stateDir, runtimeFileName), []byte("\ufeff"+`{"session_id":"unused","binary_path":"C:\\Users\\sample\\codex.exe"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 

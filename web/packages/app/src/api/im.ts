@@ -1,3 +1,4 @@
+import type { CollaborationFlow } from "@/models/scionFlow";
 import type { TaskConfiguration } from "@/models/taskConfiguration";
 import type { FileReference } from "@/models/fileReferences";
 import { trackDiagnosticSubmission } from "@/shared/diagnostics/renderTiming";
@@ -42,6 +43,9 @@ export type StartThreadPayload = {
 
 export type CreateRoomPayload = {
   cloud_agent?: { agent_id: string; connection_id: string };
+  scion_repository?: string;
+  scion_branch?: string;
+  flow?: CollaborationFlow;
   source_team_id?: string;
   configuration?: TaskConfiguration;
   is_direct?: boolean;

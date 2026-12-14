@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"csgclaw/internal/jsonfile"
 	"csgclaw/internal/localstore"
 )
 
@@ -67,7 +68,7 @@ func LoadModels(path string) (LLMConfig, bool, error) {
 		return LLMConfig{}, false, fmt.Errorf("read models config: %w", err)
 	}
 	var file modelProvidersFile
-	if err := json.Unmarshal(data, &file); err != nil {
+	if err := json.Unmarshal(jsonfile.TrimUTF8BOM(data), &file); err != nil {
 		return LLMConfig{}, true, fmt.Errorf("parse models config: %w", err)
 	}
 	cfg := LLMConfig{

@@ -35,6 +35,8 @@ type WorkerTurnEnd struct {
 	RoomID, TaskID, ParticipantID string
 	Attempt                       int
 	Stopped                       bool
+	Succeeded                     bool
+	Result                        string
 	Failure                       string
 }
 
@@ -44,10 +46,25 @@ type Service struct {
 	roster       func(string) (Roster, bool)
 	send         func(Projection) error
 	closingRooms map[string]bool
+	// pendingDelivery marks rooms whose durable events have not been fully
+	// projected yet. A no-op mutation must still retry delivery while this is
+	// set (for example, retrying a report whose first delivery failed), but
+	// must not replay an already-delivered room.
+	pendingDelivery map[string]bool
+	// deliveryGeneration changes whenever an event is added or a delivery
+	// attempt fails. A replay clears pendingDelivery only if the generation it
+	// started with is still current; otherwise a newer failed replay would be
+	// erased by the older successful one.
+	deliveryGeneration map[string]uint64
+	// delivered remembers which projections this process already handed to the
+	// sink, so a new event does not replay the whole room history. The map is
+	// intentionally empty on restart: the first mutation then replays once,
+	// which is how a crash between ledger commit and delivery is repaired.
+	delivered map[string]map[string]bool
 }
 
 func NewService(core *taskcore.Service, roster func(string) (Roster, bool), send func(Projection) error) *Service {
-	return &Service{core: core, roster: roster, send: send, closingRooms: make(map[string]bool)}
+	return &Service{core: core, roster: roster, send: send, closingRooms: make(map[string]bool), pendingDelivery: make(map[string]bool), deliveryGeneration: make(map[string]uint64), delivered: make(map[string]map[string]bool)}
 }
 
 func (s *Service) List(roomID string) []taskcore.Task {
@@ -131,6 +148,7 @@ func (s *Service) Create(room, source, requester, title, body string) (taskcore.
 // The manager supplies the plan it has reasoned about. Planning does not start
 // a second hidden model turn, and never guesses assignees from global agents.
 type PlanItem struct {
+	ScionPath     string   `json:"scion_path,omitempty"`
 	IDRef         string   `json:"id_ref"`
 	Title         string   `json:"title"`
 	Body          string   `json:"body,omitempty"`
@@ -143,8 +161,10 @@ func validatePlan(items []PlanItem, roster Roster, existing ...taskcore.Task) er
 		return fmt.Errorf("tasks must contain at least one concrete worker subtask")
 	}
 	refs := map[string]PlanItem{}
+	paths := map[string]bool{}
 	for _, task := range existing {
 		refs[task.ID] = PlanItem{IDRef: task.ID}
+		paths[task.ScionPath] = true
 	}
 	for _, item := range items {
 		if strings.TrimSpace(item.IDRef) == "" || strings.TrimSpace(item.Title) == "" || !worker(roster, item.AssignedTo) {
@@ -152,6 +172,12 @@ func validatePlan(items []PlanItem, roster Roster, existing ...taskcore.Task) er
 		}
 		if _, exists := refs[item.IDRef]; exists {
 			return fmt.Errorf("duplicate id_ref %q", item.IDRef)
+		}
+		if item.ScionPath != "" {
+			if paths[item.ScionPath] {
+				return fmt.Errorf("duplicate Scion path %q", item.ScionPath)
+			}
+			paths[item.ScionPath] = true
 		}
 		refs[item.IDRef] = item
 	}
@@ -185,10 +211,32 @@ func validatePlan(items []PlanItem, roster Roster, existing ...taskcore.Task) er
 	return nil
 }
 
-// change delivers projections after the durable mutation succeeds.
+// change delivers projections when the durable mutation produced a new event,
+// or when an earlier mutation still has undelivered events. A no-op mutation
+// in a fully delivered room (for example, reporting the same parent result
+// twice) must not trigger a room-wide delivery replay.
 func (s *Service) change(room, id string, fn func(Roster, *taskcore.Snapshot, func() (string, error)) error) error {
-	if err := s.changeState(room, id, fn); err != nil {
+	eventsBefore, eventsAfter := 0, 0
+	err := s.changeState(room, id, func(r Roster, a *taskcore.Snapshot, allocate func() (string, error)) error {
+		eventsBefore = len(a.Events)
+		if err := fn(r, a, allocate); err != nil {
+			return err
+		}
+		eventsAfter = len(a.Events)
+		return nil
+	})
+	if err != nil {
 		return err
+	}
+	s.mu.Lock()
+	if eventsAfter > eventsBefore {
+		s.deliveryGeneration[room]++
+		s.pendingDelivery[room] = true
+	}
+	pending := s.pendingDelivery[room]
+	s.mu.Unlock()
+	if !pending {
+		return nil
 	}
 	return s.RetryDelivery(room)
 }
@@ -269,7 +317,7 @@ func (s *Service) Plan(room, id, summary string, items []PlanItem, autoStart boo
 		}
 		now := time.Now().UTC()
 		for i, item := range items {
-			t := taskcore.Task{ID: ids[item.IDRef], ParentID: id, AssignmentType: a.Root.AssignmentType, AssignmentID: a.Root.AssignmentID, RoomID: room, ExecutionChannel: "csgclaw", Title: strings.TrimSpace(item.Title), Body: item.Body, AssignedTo: item.AssignedTo, CreatedBy: r.ManagerID, Status: taskcore.StatusPending, Priority: len(items) - i, CreatedAt: now, UpdatedAt: now}
+			t := taskcore.Task{ID: ids[item.IDRef], ParentID: id, AssignmentType: a.Root.AssignmentType, AssignmentID: a.Root.AssignmentID, RoomID: room, ExecutionChannel: "csgclaw", Title: strings.TrimSpace(item.Title), Body: item.Body, ScionPath: item.ScionPath, AssignedTo: item.AssignedTo, CreatedBy: r.ManagerID, Status: taskcore.StatusPending, Priority: len(items) - i, CreatedAt: now, UpdatedAt: now}
 			for _, dep := range item.DependsOnRefs {
 				t.DependsOn = append(t.DependsOn, ids[dep])
 			}
@@ -335,6 +383,9 @@ func (s *Service) Dispatch(room, id, assignee string) error {
 		if Terminal(a.Root.Status) || a.Root.Status == taskcore.StatusStopping {
 			return fmt.Errorf("parent task is stopping or has ended")
 		}
+		if t.ScionPath != "" && (!t.ScionApproved || t.ScionIssue == 0) {
+			return fmt.Errorf("confirm the Scion plan in the room first")
+		}
 		if t.RecoveryRequired {
 			return fmt.Errorf("verify the previous execution and resolve recovery before dispatch")
 		}
@@ -361,6 +412,7 @@ func (s *Service) Dispatch(room, id, assignee string) error {
 		t.Attempt++
 		t.DispatchedAt, t.CompletedAt, t.UpdatedAt = &now, nil, now
 		t.Error, t.Review, t.ReviewedBy, t.WaitingOnTaskID = "", "", "", ""
+		clearWaiting(t)
 		a.Root.Status = taskcore.StatusInProgress
 		appendEvent(a, EventDispatched, t, r.ManagerID, t.Title)
 		return nil
@@ -377,6 +429,9 @@ func (s *Service) Update(room, id, actor, status, result, reason string) (taskco
 	return s.UpdateExecution(room, id, actor, status, result, reason, t.Attempt)
 }
 func (s *Service) UpdateExecution(room, id, actor, status, result, reason string, attempt int) (taskcore.Task, error) {
+	return s.UpdateWithCheckpoint(room, id, actor, status, result, reason, attempt, "")
+}
+func (s *Service) UpdateWithCheckpoint(room, id, actor, status, result, reason string, attempt int, commit string) (taskcore.Task, error) {
 	if status == taskcore.StatusCompleted {
 		status = taskcore.StatusReview
 	}
@@ -393,6 +448,13 @@ func (s *Service) UpdateExecution(room, id, actor, status, result, reason string
 			return fmt.Errorf("stale or missing execution attempt")
 		}
 		if (t.Status == status || t.Status == taskcore.StatusCompleted && status == taskcore.StatusReview) && t.Result == result && t.Error == reason {
+			if status == taskcore.StatusInProgress && (t.WaitingOnManager || len(t.WaitingOnMessageIDs) > 0) {
+				// The resumed worker re-claims the same active attempt. Treat
+				// this idempotent claim as the point where the manager's answer
+				// has been received.
+				clearWaiting(t)
+				t.UpdatedAt = time.Now().UTC()
+			}
 			return nil
 		}
 		if Terminal(a.Root.Status) || t.RecoveryRequired {
@@ -403,8 +465,12 @@ func (s *Service) UpdateExecution(room, id, actor, status, result, reason string
 				return fmt.Errorf("only a valid dispatched task with accepted dependencies can be claimed")
 			}
 			t.ClaimedBy = actor
+			// A successful re-claim means the worker received the manager's
+			// answer. Clearing here, not on delivery, keeps a late turn-end from
+			// the previous attempt from being reviewed as the answer.
+			clearWaiting(t)
 		} else {
-			if t.Status != taskcore.StatusInProgress {
+			if t.Status != taskcore.StatusInProgress || t.ClaimedBy != actor {
 				return fmt.Errorf("claim the current dispatch before reporting")
 			}
 			switch status {
@@ -420,7 +486,16 @@ func (s *Service) UpdateExecution(room, id, actor, status, result, reason string
 				return fmt.Errorf("unsupported worker status")
 			}
 		}
+		if status == taskcore.StatusReview && t.ScionPath != "" {
+			if t.ScionIssue == 0 || commit == "" {
+				return fmt.Errorf("Scion checkpoint required")
+			}
+			t.ScionCommit = commit
+		}
 		t.Status, t.Result, t.Error, t.UpdatedAt = status, result, reason, time.Now().UTC()
+		if status != taskcore.StatusInProgress {
+			clearWaiting(t)
+		}
 		appendEvent(a, "task."+status, t, actor, first(result, reason))
 		if status != taskcore.StatusInProgress {
 			feedback(a, r, t, fmt.Sprintf("%s: %s. %s", id, status, first(result, reason)))
@@ -447,6 +522,7 @@ func (s *Service) Review(room, id string, attempt int, accept bool, summary stri
 			return fmt.Errorf("only submitted results can be reviewed")
 		}
 		t.Review, t.ReviewedBy = summary, r.ManagerID
+		clearWaiting(t)
 		now := time.Now().UTC()
 		t.UpdatedAt = now
 		if accept {
@@ -490,6 +566,9 @@ func (s *Service) Report(room, id, outcome, summary string) (taskcore.Task, erro
 			if running(c) || c.RecoveryRequired {
 				return fmt.Errorf("stop or verify previous workers before closing the parent")
 			}
+			if (outcome == "succeeded" || outcome == "issues") && c.ScionPath != "" && !c.ScionClosed {
+				return fmt.Errorf("sync all Scion deliveries before closing the plan")
+			}
 			if (outcome == "succeeded" || outcome == "issues") && c.Status != taskcore.StatusCompleted {
 				return fmt.Errorf("all child tasks must be accepted before closing with succeeded/issues; review submitted work and append repair/regression tasks to this parent while work remains")
 			}
@@ -502,6 +581,7 @@ func (s *Service) Report(room, id, outcome, summary string) (taskcore.Task, erro
 			c := &a.Children[i]
 			if !Terminal(c.Status) {
 				c.Status, c.Error = taskcore.StatusCancelled, "parent closed by manager"
+				clearWaiting(c)
 				appendEvent(a, taskcore.EventTaskCancelled, c, r.ManagerID, c.Error)
 			}
 		}
@@ -531,6 +611,7 @@ func (s *Service) MembersChanged(room string) error {
 				t := &a.Children[i]
 				if memberRemovalBlocks(t.Status) && !worker(r, t.AssignedTo) {
 					t.Status, t.Error = taskcore.StatusBlocked, "assigned worker is no longer a room member"
+					clearWaiting(t)
 					feedback(a, r, t, t.ID+": "+t.Error)
 				}
 			}
@@ -551,14 +632,108 @@ func memberRemovalBlocks(status string) bool {
 	}
 }
 func (s *Service) WorkerStopped(room, id, actor string, attempt int) error {
-	return s.workerTurnEnded(room, id, actor, attempt, taskcore.StatusCancelled, "stopped by user")
+	return s.workerTurnEnded(room, id, actor, attempt, taskcore.StatusCancelled, "", "stopped by user")
 }
 
-func (s *Service) WorkerFailed(room, id, actor string, attempt int, reason string) error {
-	return s.workerTurnEnded(room, id, actor, attempt, taskcore.StatusFailed, reason)
+func (s *Service) WorkerFailed(room, id, actor string, attempt int, result, reason string) error {
+	return s.workerTurnEnded(room, id, actor, attempt, taskcore.StatusFailed, result, reason)
 }
 
-func (s *Service) workerTurnEnded(room, id, actor string, attempt int, status, reason string) error {
+// WorkerSucceeded closes a worker turn that produced a final answer without
+// calling the task report tool. The result is submitted for Manager review,
+// not accepted: a Worker must never self-accept its own work.
+func (s *Service) WorkerSucceeded(room, id, actor string, attempt int, result string) error {
+	return s.workerTurnEnded(room, id, actor, attempt, taskcore.StatusReview, result, "")
+}
+
+// MarkWorkerQuestion records a task-scoped question before the room message is
+// delivered. Keeping the claimed attempt active is what lets ResolveMention
+// route the Manager's answer back to the same Worker. The boolean reports
+// whether this call recorded a new pending question, so a failed delivery
+// removes only the question it added and never one that already reached the
+// room. A message from a task that is not in a claimed attempt is still allowed
+// as ordinary room feedback; it simply does not change task state.
+func (s *Service) MarkWorkerQuestion(room, id, actor string, attempt int, messageID string) (bool, error) {
+	messageID = strings.TrimSpace(messageID)
+	marked := false
+	err := s.changeState(room, id, func(_ Roster, a *taskcore.Snapshot, _ func() (string, error)) error {
+		t := child(a, id)
+		if t == nil || t.AssignedTo != actor || t.Attempt != attempt || attempt < 1 {
+			// Task-scoped messages can still be ordinary feedback before a
+			// dispatch or after a terminal outcome. Only an active claimed
+			// attempt needs the waiting marker.
+			return nil
+		}
+		if t.Status != taskcore.StatusInProgress || t.ClaimedBy != actor || t.RecoveryRequired ||
+			a.Root.Status == taskcore.StatusStopping || Terminal(a.Root.Status) {
+			return nil
+		}
+		if messageID == "" {
+			if t.WaitingOnManager {
+				return nil
+			}
+		} else {
+			for _, pending := range t.WaitingOnMessageIDs {
+				if pending == messageID {
+					// Retrying an already recorded question must not turn a
+					// later delivery error into a rollback of that question.
+					return nil
+				}
+			}
+			t.WaitingOnMessageIDs = append(t.WaitingOnMessageIDs, messageID)
+		}
+		t.WaitingOnManager = true
+		t.UpdatedAt = time.Now().UTC()
+		marked = true
+		return nil
+	})
+	return marked, err
+}
+
+// ClearWorkerQuestion removes one pending question when the message that was
+// about to be delivered failed. A failed second question leaves an earlier
+// question (and the attempt) waiting, which is what the per-message list is
+// for. It is deliberately separate from MarkManagerReply so the API can restore
+// the previous state on a send error.
+func (s *Service) ClearWorkerQuestion(room, id, actor string, attempt int, messageID string) error {
+	messageID = strings.TrimSpace(messageID)
+	return s.changeState(room, id, func(_ Roster, a *taskcore.Snapshot, _ func() (string, error)) error {
+		t := child(a, id)
+		if t == nil || t.AssignedTo != actor || t.Attempt != attempt {
+			return nil
+		}
+		if messageID == "" {
+			if !t.WaitingOnManager && len(t.WaitingOnMessageIDs) == 0 {
+				return nil
+			}
+			clearWaiting(t)
+			t.UpdatedAt = time.Now().UTC()
+			return nil
+		}
+		if len(t.WaitingOnMessageIDs) == 0 {
+			return nil
+		}
+		kept := t.WaitingOnMessageIDs[:0]
+		for _, pending := range t.WaitingOnMessageIDs {
+			if pending != messageID {
+				kept = append(kept, pending)
+			}
+		}
+		t.WaitingOnMessageIDs = kept
+		if len(t.WaitingOnMessageIDs) == 0 {
+			t.WaitingOnManager = false
+		}
+		t.UpdatedAt = time.Now().UTC()
+		return nil
+	})
+}
+
+func clearWaiting(t *taskcore.Task) {
+	t.WaitingOnManager = false
+	t.WaitingOnMessageIDs = nil
+}
+
+func (s *Service) workerTurnEnded(room, id, actor string, attempt int, status, result, reason string) error {
 	if id == "" {
 		return nil
 	}
@@ -570,9 +745,29 @@ func (s *Service) workerTurnEnded(room, id, actor string, attempt int, status, r
 		if !running(*t) {
 			return nil
 		}
-		t.Status, t.Error, t.UpdatedAt = status, reason, time.Now().UTC()
-		appendEvent(a, "task."+status, t, actor, reason)
-		feedback(a, r, t, fmt.Sprintf("%s: %s. %s", id, status, reason))
+		if status == taskcore.StatusReview {
+			// A question is not a deliverable. Keep the attempt alive until the
+			// Manager answers; the reply will clear WaitingOnManager.
+			if t.WaitingOnManager || len(t.WaitingOnMessageIDs) > 0 {
+				return nil
+			}
+			if t.Status != taskcore.StatusInProgress || t.ClaimedBy != actor {
+				status, reason, result = taskcore.StatusFailed, "worker ended the turn before claiming the task", ""
+			} else if strings.TrimSpace(result) == "" {
+				status, reason, result = taskcore.StatusFailed, "worker ended the turn without a result", ""
+			}
+		}
+		if t.Status != taskcore.StatusInProgress || t.ClaimedBy != actor {
+			// The claim check also applies to failed turns. Otherwise a failed
+			// turn before claim can retain a deliverable and Review can accept
+			// an attempt that never claimed the task.
+			result = ""
+		}
+		t.Status, t.Result, t.Error = status, result, reason
+		clearWaiting(t)
+		t.UpdatedAt = time.Now().UTC()
+		appendEvent(a, "task."+status, t, actor, first(result, reason))
+		feedback(a, r, t, fmt.Sprintf("%s: %s. %s", id, status, first(result, reason)))
 		return nil
 	})
 }

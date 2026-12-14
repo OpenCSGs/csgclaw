@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { createTranslator } from "@/shared/i18n";
@@ -165,6 +165,14 @@ it.each(["private", "public"] as const)(
       />,
       { wrapper: createQueryWrapper().wrapper },
     );
+    expect(screen.getByRole("radio", { name: /^全部/ })).toBeChecked();
+    expect(
+      within(screen.getByRole("region", { name: "我发布的" })).getByRole("heading", { name: agent.name }),
+    ).toBeVisible();
+    expect(
+      within(screen.getByRole("region", { name: "他人发布" })).getByRole("heading", { name: shared.name }),
+    ).toBeVisible();
+    expect(screen.getAllByRole("heading", { name: agent.name })).toHaveLength(1);
     await user.click(screen.getByRole("radio", { name: /^我发布的/ }));
     expect(screen.getByRole("heading", { name: agent.name })).toBeVisible();
     expect(screen.queryByRole("heading", { name: shared.name })).not.toBeInTheDocument();

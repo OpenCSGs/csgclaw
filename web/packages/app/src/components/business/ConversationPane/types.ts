@@ -12,6 +12,7 @@ import type { RoomMembersPanelProps } from "@/components/business/RoomMembersPan
 import type { AgentLike, AgentProfileLike } from "@/models/agents";
 import type { AttachmentDraft, ComposerAttachmentDraft } from "@/models/attachments";
 import type { ComposerMentionUser, ComposerSegment } from "@/models/composer";
+import type { QuoteChip, QuoteSource } from "@/models/composerQuotes";
 import type { ComposerFileReference } from "@/models/fileReferences";
 import type {
   IMConversation,
@@ -100,6 +101,10 @@ export type ConversationPaneProps = {
   draftSegments: ComposerSegment[];
   draftText: string;
   attachmentDrafts?: ComposerAttachmentDraft[];
+  quoteChips?: readonly QuoteChip[];
+  /** Attach an excerpt quoted from the transcript to the composer. */
+  onAddQuote?: (source: QuoteSource) => void;
+  onRemoveQuote?: (id: string) => void;
   removedAttachmentCount?: number;
   removedAttachmentName?: string;
   sendError?: string;

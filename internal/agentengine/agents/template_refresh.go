@@ -52,6 +52,10 @@ func (s *Controller) refreshWorkerTemplate(ctx context.Context, id, ref string) 
 	if !strings.EqualFold(current.RuntimeKind, overlay.RuntimeKind) {
 		return contract.Agent{}, fmt.Errorf("template runtime %q differs from worker runtime %q", overlay.RuntimeKind, current.RuntimeKind)
 	}
+	if err := s.finishCredentialMigration(ctx, current); err != nil {
+		return contract.Agent{}, err
+	}
+	current.credentialMigration = nil
 	update, err := s.templateRefreshConfig(ctx, current, ref, overlay)
 	if err != nil {
 		return contract.Agent{}, err
@@ -166,9 +170,21 @@ func (s *Controller) templateRefreshConfig(ctx context.Context, current Agent, r
 		update.FieldMask = append(update.FieldMask, "image")
 	}
 	opts := utils.OverlayAnyMap(maps.Clone(current.RuntimeOptions), overlay.RuntimeOptions)
-	if !reflect.DeepEqual(opts, current.RuntimeOptions) {
-		update.RuntimeOptions = &opts
-		update.FieldMask = append(update.FieldMask, "runtime_options")
+	dir := templateWorkspaceDirectory(overlay.RuntimeOptions)
+	source, err := mergeTemplateWorkspace(opts, current.RuntimeOptions, dir, current.workspaceSource)
+	if err != nil {
+		return UpdateRequest{}, err
+	}
+	optionsChanged := !reflect.DeepEqual(opts, current.RuntimeOptions)
+	if optionsChanged || dir != current.templateWorkspaceDir || source != current.workspaceSource {
+		update.templateWorkspaceDir = dir
+		update.workspaceSource = source
+		if optionsChanged {
+			update.RuntimeOptions = &opts
+			update.FieldMask = append(update.FieldMask, "runtime_options")
+		} else {
+			update.FieldMask = append(update.FieldMask, "template_workspace")
+		}
 	}
 	profile := cloneProfile(current.AgentProfile)
 	if model, tier, ok := s.provisionedTemplateModel(current.ID, ref); ok && profile.ModelProviderID == "remote" {

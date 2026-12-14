@@ -7,6 +7,7 @@ export function ResourceList({ children }: { children: ReactNode }) {
 
 export function ResourceListCard({
   disabled,
+  error,
   title,
   description,
   icon,
@@ -18,6 +19,7 @@ export function ResourceListCard({
   onOpen,
 }: {
   disabled?: boolean;
+  error?: boolean;
   title: string;
   description?: string;
   icon: ReactNode;
@@ -30,7 +32,8 @@ export function ResourceListCard({
 }) {
   return (
     <article
-      className={`${styles.card} ${active ? styles.active : ""} ${titleMetadata ? styles.withTitleMetadata : ""}`}
+      className={`${styles.card} ${active ? styles.active : ""} ${titleMetadata ? styles.withTitleMetadata : ""} ${error ? styles.error : ""}`}
+      data-csg-error={error ? "true" : undefined}
     >
       <button
         type="button"

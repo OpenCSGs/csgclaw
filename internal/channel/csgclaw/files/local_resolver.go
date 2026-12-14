@@ -146,7 +146,6 @@ func (r *LocalResolver) Resolve(
 // process working directory. The resolved file must remain under the managed
 // attachment directory, including when workspace path components are symlinks.
 func resolveManagedAttachmentSourcePath(workspaceRoot, sourcePath string) (string, error) {
-	workspaceRoot = strings.TrimSpace(workspaceRoot)
 	sourcePath = strings.TrimSpace(filepath.FromSlash(sourcePath))
 	if workspaceRoot == "" || sourcePath == "" {
 		return "", fmt.Errorf("workspace root and attachment path are required")
@@ -188,7 +187,6 @@ func pathWithinRoot(root, target string) bool {
 }
 
 func managedAttachmentRelease(workspaceRoot, sourcePath string) func() {
-	workspaceRoot = strings.TrimSpace(workspaceRoot)
 	sourcePath = strings.TrimSpace(filepath.FromSlash(sourcePath))
 	if workspaceRoot == "" || sourcePath == "" {
 		return nil

@@ -1,6 +1,11 @@
 import { RELAY_PUBLICATIONS_CHANGED_EVENT } from "@/shared/constants/relay";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { fetchRelayPublication, publishRelayAgent, unpublishRelayAgent } from "@/api/relay";
+import {
+  fetchRelayPublication,
+  publishRelayAgent,
+  unpublishRelayAgent,
+  type AgenticHubConnectionSettings,
+} from "@/api/relay";
 
 export function useRelayPublication(agentID: string) {
   const client = useQueryClient();
@@ -13,9 +18,9 @@ export function useRelayPublication(agentID: string) {
   });
   const publish = useMutation({
     mutationKey: ["relay-publication", agentID, "publish"],
-    mutationFn: async () => {
+    mutationFn: async (settings?: AgenticHubConnectionSettings) => {
       const id = agentID;
-      return { id, data: await publishRelayAgent(id) };
+      return { id, data: await (settings ? publishRelayAgent(id, settings) : publishRelayAgent(id)) };
     },
     onSuccess: ({ id, data }) => {
       client.setQueryData(["relay-publication", id], data);

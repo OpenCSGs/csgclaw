@@ -627,6 +627,14 @@ func TestDecodeRuntimeOptionsNormalizesLocalWorkspaceDir(t *testing.T) {
 	}
 }
 
+func TestDecodeRuntimeOptionsPreservesAbsoluteWorkspaceDir(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "project ")
+	got, err := DecodeRuntimeOptions(map[string]any{"local_workspace_dir": path})
+	if err != nil || got.LocalWorkspaceDir != path {
+		t.Fatalf("LocalWorkspaceDir = %q, err = %v, want %q", got.LocalWorkspaceDir, err, path)
+	}
+}
+
 func TestDecodeRuntimeOptionsRejectsNonStringLocalWorkspaceDir(t *testing.T) {
 	_, err := DecodeRuntimeOptions(map[string]any{
 		"local_workspace_dir": 42,
@@ -4373,7 +4381,9 @@ func TestRuntimeMetadataKeepsNewerProcessState(t *testing.T) {
 	started := time.Now().UTC()
 	old := runtimeMetadata{StartedAt: started, State: agentruntime.StateExited}
 	current := runtimeMetadata{StartedAt: started.Add(time.Second), State: agentruntime.StateRunning, ProcessID: 42}
-	if err := rt.storeRuntimeMetadata(path, current); err != nil {
+	if err := writeJSONFile(func(path string, data []byte, mode os.FileMode) error {
+		return os.WriteFile(path, append([]byte("\ufeff"), data...), mode)
+	}, path, current); err != nil {
 		t.Fatal(err)
 	}
 	if err := rt.storeRuntimeMetadata(path, old); err != nil {

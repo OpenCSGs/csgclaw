@@ -1261,6 +1261,7 @@ describe("AgentProfileModal", () => {
   it("allows choosing a directory runtime option path", async () => {
     const user = userEvent.setup();
     const onAgentDraftChange = vi.fn();
+    vi.spyOn(directoryPicker, "nativeDirectoryPickerAvailable").mockReturnValueOnce(true);
     vi.spyOn(directoryPicker, "pickLocalDirectoryPath").mockResolvedValue("/tmp/selected");
 
     render(

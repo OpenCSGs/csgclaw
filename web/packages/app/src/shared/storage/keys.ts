@@ -33,3 +33,4 @@ export const CLOUD_CHAT_STORAGE_KEY = "csgclaw.agents.cloud.chat.v1" as const;
 export const PINNED_ENTITIES_STORAGE_KEY = "csgclaw.im.pinnedEntities.v1";
 export const CREATION_DRAFT_STORAGE_PREFIX = "csgclaw.im.creationDraft.v1";
 export const COMPOSER_DRAFT_STORAGE_PREFIX = "csgclaw.im.composerDraft.v1";
+export const COMPOSER_DRAFT_COPY_STORAGE_PREFIX = "csgclaw.im.composerDraftCopy.v1";

@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"csgclaw/internal/taskconfig"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -20,6 +21,7 @@ const (
 )
 
 type RuntimeOptions struct {
+	shellDisabled     bool
 	LocalWorkspaceDir string `json:"local_workspace_dir"`
 	ExecutionMode     string `json:"execution_mode"`
 	MemoryMode        string `json:"memory_mode"`
@@ -30,12 +32,13 @@ func DecodeRuntimeOptions(raw map[string]any) (RuntimeOptions, error) {
 		return RuntimeOptions{}, fmt.Errorf("this Codex runtime does not support disabling automatic context compaction")
 	}
 	opts := defaultRuntimeOptions()
+	opts.shellDisabled = !agentruntime.ToolEnabled(raw, "shell_tool")
 	if value, ok := raw[localWorkspaceDirOptionKey]; ok && value != nil {
 		text, ok := value.(string)
 		if !ok {
 			return RuntimeOptions{}, fmt.Errorf("%s must be a string", localWorkspaceDirOptionKey)
 		}
-		opts.LocalWorkspaceDir = strings.TrimSpace(text)
+		opts.LocalWorkspaceDir = taskconfig.NormalizeWorkspaceDir(text)
 	}
 	// Execution mode is owned by the server process, including restored agents.
 	mode := strings.ToLower(strings.TrimSpace(os.Getenv("CSGCLAW_EXECUTION_MODE")))

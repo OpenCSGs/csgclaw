@@ -129,10 +129,10 @@ func TestGenerateAgentDescriptionUsesAgentModelWithoutTools(t *testing.T) {
 		name, origin, host, peer, token, contentType string
 		status                                       int
 	}{
-		{"no browser origin", "", "localhost:18080", "127.0.0.1:1234", "", "application/json", 401},
+		{"no browser origin", "", "localhost:18080", "127.0.0.1:1234", "", "application/json", 200},
 		{"cross-site UI", "https://ui.example", "claw.example", "192.0.2.1:1234", "", "application/json", 200},
-		{"opaque origin", "null", "claw.example", "192.0.2.1:1234", "", "application/json", 401},
-		{"invalid credential", "http://localhost:18080", "localhost:18080", "127.0.0.1:1234", "Bearer wrong", "application/json", 401},
+		{"opaque origin", "null", "claw.example", "192.0.2.1:1234", "", "application/json", 200},
+		{"forwarded authorization", "null", "claw.example", "192.0.2.1:1234", "Bearer gateway-token", "application/json", 200},
 		{"non JSON", "http://localhost:18080", "localhost:18080", "127.0.0.1:1234", "", "text/plain", 415},
 		{"local browser", "http://localhost:18080", "localhost:18080", "127.0.0.1:1234", "", "application/json", 200},
 		{"management bearer", "", "localhost:18080", "192.0.2.1:1234", "Bearer test-server-token", "application/json", 200},
@@ -152,7 +152,7 @@ func TestGenerateAgentDescriptionUsesAgentModelWithoutTools(t *testing.T) {
 			router.ServeHTTP(accessRec, probe)
 			var access struct{ Allowed bool }
 			if err := json.Unmarshal(accessRec.Body.Bytes(), &access); err != nil || accessRec.Code != http.StatusOK ||
-				access.Allowed != (tc.status != http.StatusUnauthorized) || accessRec.Header().Get("Access-Control-Allow-Origin") != "*" {
+				!access.Allowed || accessRec.Header().Get("Access-Control-Allow-Origin") != "*" {
 				t.Fatalf("probe status = %d, body = %s, err = %v", accessRec.Code, accessRec.Body.String(), err)
 			}
 

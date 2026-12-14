@@ -336,7 +336,6 @@ func (a *ConversationAdapter) authorizeOutputFile(ctx context.Context, request a
 	if err != nil {
 		return nil, a.runtimeFileUnavailable(ctx, request.Path, "resolve_workspace", err)
 	}
-	workspace = strings.TrimSpace(workspace)
 	relativePath, err := cleanRuntimeOutputPath(request.Path)
 	if err != nil {
 		diagnostics.ReportFailure(ctx, "file.publish.validate", err, map[string]any{"runtime_id": a.runtimeID, "path": request.Path})

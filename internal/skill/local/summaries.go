@@ -21,10 +21,17 @@ const maxSkillMetadataBytes = 64 * 1024
 // ListSummaries reads Skill metadata without entering skill bundles. Invalid individual files
 // remain visible with a path-free error; cancellation and root errors fail the read.
 func ListSummaries(ctx context.Context, root string) ([]SkillSummary, error) {
-	return listSummaries(ctx, root, readSkillSummary)
+	return listSummaries(ctx, root, readSkillSummary, true)
 }
 
-func listSummaries(ctx context.Context, root string, read func(context.Context, *os.Root, string) (SkillSummary, bool)) ([]SkillSummary, error) {
+// ListAnomalies reports only the Skills whose metadata cannot be read. It skips
+// the install manifest and origin/version recognition that ListSummaries
+// performs, because anomaly badges never display a source or a version.
+func ListAnomalies(ctx context.Context, root string) ([]SkillSummary, error) {
+	return listSummaries(ctx, root, readSkillSummary, false)
+}
+
+func listSummaries(ctx context.Context, root string, read func(context.Context, *os.Root, string) (SkillSummary, bool), withOrigin bool) ([]SkillSummary, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -72,13 +79,19 @@ enqueue:
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	records, _ := skillinstall.Read(root)
+	var records map[string]skillinstall.Record
+	if withOrigin {
+		records, _ = skillinstall.Read(root)
+	}
 	out := make([]SkillSummary, 0, len(items))
 	for index, item := range items {
-		if present[index] {
-			applySummaryOrigin(&item, records[item.ID])
-			out = append(out, item)
+		if !present[index] {
+			continue
 		}
+		if withOrigin {
+			applySummaryOrigin(&item, records[item.ID])
+		}
+		out = append(out, item)
 	}
 	return out, nil
 }

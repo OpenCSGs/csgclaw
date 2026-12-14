@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"csgclaw/internal/jsonfile"
 	"csgclaw/internal/localstore"
 	"csgclaw/internal/mcpschema"
 	toml "github.com/pelletier/go-toml/v2"
@@ -81,7 +82,7 @@ func cleanupAgentSandboxHomes(ctx context.Context, root string, checkStopped fun
 		return err
 	}
 	var state map[string]any
-	if err := json.Unmarshal(data, &state); err != nil {
+	if err := json.Unmarshal(jsonfile.TrimUTF8BOM(data), &state); err != nil {
 		return fmt.Errorf("read retired home cleanup state: %w", err)
 	}
 	agents, _ := state["agents"].(map[string]any)

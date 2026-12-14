@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"context"
 	"csgclaw/internal/modelprovider"
 	agentruntime "csgclaw/internal/runtime"
 	"csgclaw/internal/taskconfig"
@@ -64,6 +65,13 @@ func (s *Controller) TaskRuntimeProfile(agentID, roomID string, cfg taskconfig.C
 	if err != nil {
 		return agentruntime.Profile{}, err
 	}
+	workspace := s.Workspace()
+	if cfg.WorkspaceDir == "" && cfg.DriveID == "" {
+		cfg.WorkspaceDir, _ = got.RuntimeOptions["local_workspace_dir"].(string)
+	}
+	if _, err := workspace.TaskDriveRoot(context.Background(), cfg); err != nil {
+		return agentruntime.Profile{}, err
+	}
 	resolved := s.runtimeProfileForAgentWithProfile(got, profile)
 	resolved.BaseURL = strings.TrimSuffix(resolved.BaseURL, "/llm") + "/tasks/" + url.PathEscape(roomID) + "/llm"
 	return resolved, nil
@@ -85,7 +93,7 @@ func (s *ModelConfiguration) ValidateTaskConfiguration(agentID string, cfg taskc
 	default:
 		return cfg, fmt.Errorf("invalid reasoning effort")
 	}
-	cfg.WorkspaceDir = strings.TrimSpace(cfg.WorkspaceDir)
+	cfg.WorkspaceDir = taskconfig.NormalizeWorkspaceDir(cfg.WorkspaceDir)
 	if cfg.WorkspaceDir != "" {
 		if !filepath.IsAbs(cfg.WorkspaceDir) {
 			return cfg, fmt.Errorf("working directory must be absolute")

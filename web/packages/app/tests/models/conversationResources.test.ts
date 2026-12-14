@@ -17,12 +17,35 @@ import {
   renderComposerSegments,
   serializeComposerSegments,
 } from "@/models/composer";
-import { normalizeSlashShorthandForPayload } from "@/models/slashCommands";
+import { normalizeSlashShorthandForPayload, startsWithSlashCommand } from "@/models/slashCommands";
 
 const skill: ResourceSnapshot = { source: "skill", id: "review", type: "skill", name: "review" };
 const app: ResourceSnapshot = { source: "app", id: "installation-a", type: "connector", name: "GitLab" };
 
 describe("会话资源选择", () => {
+  it.each([
+    "/Users/local/.csgclaw/hub/templates/agent-demo/.versions/1 把这个目录里的文件提交到仓库",
+    "/Volumes/Work Disk/project 检查这个目录",
+    "/private/tmp/project",
+    "/opt/project 检查内容",
+    "/unknown",
+  ])("preserves unmatched slash text at the start of a message: %s", (content) => {
+    expect(resourceMessageInput([], content)).toEqual({ content, resource_refs: [] });
+    expect(normalizeSlashShorthandForPayload(content)).toBe(content);
+    expect(startsWithSlashCommand(content)).toBe(false);
+  });
+
+  it("prefers an exact skill ID even when it looks like an absolute path", () => {
+    expect(resourceMessageInput([], "/Users/review 检查", "Users/review")).toEqual({
+      content: "检查",
+      resource_refs: [{ source: "skill", id: "Users/review" }],
+    });
+    expect(resourceMessageInput([], "/review 检查", "team/review")).toEqual({
+      content: "/review 检查",
+      resource_refs: [],
+    });
+  });
+
   it.each([
     ["/Create Agent", "/创建智能体"],
     ["/Create Room", "/创建房间"],

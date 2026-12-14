@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -57,6 +58,46 @@ func TestEnsureWorkerUserCreatesUserAndBootstrapRoom(t *testing.T) {
 	}
 	if len(room.Members) != 2 || !containsUserIDInRoom(*room, "admin") || !containsUserIDInRoom(*room, "u-alice") {
 		t.Fatalf("EnsureWorkerUser() room members = %+v, want admin and worker", room.Members)
+	}
+}
+
+func TestAgentNameMentionUsesLongestMatchingName(t *testing.T) {
+	svc, err := NewServiceFromPath(filepath.Join(t.TempDir(), "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	short, _, err := svc.EnsureAgentUser(EnsureAgentUserRequest{ID: "agent-short", Name: "QA"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	long, _, err := svc.EnsureAgentUser(EnsureAgentUserRequest{ID: "agent-long", Name: "QA 团队 (v2) 🚀"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	room, err := svc.CreateRoom(CreateRoomRequest{Title: "QA", CreatorID: AdminUserID, MemberIDs: []string{short.ID, long.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := `@"tests/@QA/notes.txt" @qa 团队 (v2) 🚀，然后 @QA`
+	msg, err := svc.CreateMessage(CreateMessageRequest{RoomID: room.ID, SenderID: AdminUserID, Content: content})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Mention{{ID: long.ID, Name: long.Name}, {ID: short.ID, Name: short.Name}}
+	if !slices.Equal(msg.Mentions, want) {
+		t.Fatalf("mentions = %+v, want %+v", msg.Mentions, want)
+	}
+	for _, user := range []User{short, long} {
+		tagged := textForParticipantEvent(msg, canonicalIMParticipantID(user.ID))
+		plain := "@" + user.Name
+		if user.ID == long.ID {
+			plain = "@qa 团队 (v2) 🚀"
+		}
+		start := strings.LastIndex(content, plain)
+		want := content[:start] + fmt.Sprintf(`<at user_id="%s">%s</at>`, user.ID, user.Name) + content[start+len(plain):]
+		if tagged != want {
+			t.Errorf("event for %s = %q, want %q", user.ID, tagged, want)
+		}
 	}
 }
 

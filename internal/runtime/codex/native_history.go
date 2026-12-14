@@ -1,0 +1,98 @@
+package codex
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+
+	"csgclaw/internal/agentengine/contract"
+)
+
+func (r *Runtime) ReadNativeHistory(ctx context.Context, runtimeID string, key contract.ConversationKey, bound string) (contract.NativeHistory, error) {
+	manager, ok := r.SessionManager().(*appServerManager)
+	if !ok {
+		return contract.NativeHistory{}, errors.New("Codex native history unavailable")
+	}
+	live, err := manager.ensureLiveSession(ctx, SessionHandle{RuntimeID: runtimeID})
+	if err != nil {
+		return contract.NativeHistory{}, err
+	}
+	if bound == "" {
+		live.mu.Lock()
+		bound = live.conversationSessions[string(key)]
+		live.mu.Unlock()
+	}
+	if bound == "" {
+		return contract.NativeHistory{}, nil
+	}
+	raw, err := live.appClient.request(ctx, "thread/read", map[string]any{"threadId": bound, "includeTurns": true})
+	if err != nil {
+		return contract.NativeHistory{}, err
+	}
+	return decodeNativeHistory(raw, bound)
+}
+
+func decodeNativeHistory(raw json.RawMessage, wanted string) (contract.NativeHistory, error) {
+	var result struct {
+		Thread struct {
+			ID    string
+			Turns []struct {
+				ID    string
+				Items []struct {
+					ID      string
+					Type    string
+					Text    string
+					Phase   string
+					Tool    string
+					Status  string
+					Content json.RawMessage
+				}
+			}
+		}
+	}
+	if err := json.Unmarshal(raw, &result); err != nil {
+		return contract.NativeHistory{}, err
+	}
+	if result.Thread.ID != wanted {
+		return contract.NativeHistory{}, errors.New("Codex returned a different thread")
+	}
+	history := contract.NativeHistory{Session: wanted}
+	for _, turn := range result.Thread.Turns {
+		item := contract.NativeTurn{ID: turn.ID}
+		if item.ID == "" {
+			continue
+		}
+		var prompts, replies []string
+		for _, native := range turn.Items {
+			switch native.Type {
+			case "userMessage":
+				var content []struct {
+					Type string
+					Text string
+				}
+				if err := json.Unmarshal(native.Content, &content); err != nil {
+					continue
+				}
+				for _, block := range content {
+					if block.Type == "text" && !isManagedAttachmentNote(block.Text) {
+						prompts = append(prompts, block.Text)
+					}
+				}
+			case "agentMessage":
+				if native.Phase != "commentary" {
+					replies = append(replies, native.Text)
+				}
+			case "mcpToolCall", "commandExecution", "fileChange", "webSearch", "dynamicToolCall":
+				item.Tools = append(item.Tools, contract.NativeTool{ID: native.ID, Kind: native.Type, Name: native.Tool, Status: native.Status})
+			}
+		}
+		item.Input, item.Output = strings.Join(prompts, "\n"), strings.Join(replies, "\n")
+		history.Turns = append(history.Turns, item)
+	}
+	return history, nil
+}
+
+func isManagedAttachmentNote(text string) bool {
+	return strings.HasPrefix(text, "Attached file ") && strings.Contains(text, "temporarily available for this turn at ") && strings.Contains(text, ".csgclaw/engine-inputs/")
+}

@@ -3,6 +3,8 @@ import type { CitationSource } from "./citations";
 import type { ComposerFileReference } from "./fileReferences";
 import { normalizeBrowserURL } from "./fileReferences";
 
+export const SCION_PAGE_TAB_ID = "scion-page";
+
 export type ChatSideTab =
   | { id: string; kind: "new" }
   | { id: string; kind: "files" }

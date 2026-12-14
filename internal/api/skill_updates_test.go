@@ -37,8 +37,21 @@ type skillUpdateFixture struct {
 	unversioned     bool
 }
 
+// isolateHome keeps tests that resolve the skills root away from the operator's
+// real ~/.csgclaw; a corrupt personal lock file must not fail CI, and tests must
+// not write into it either (os.UserHomeDir follows USERPROFILE on Windows).
+func isolateHome(t *testing.T) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+}
+
 func newSkillUpdateFixture(t *testing.T) *skillUpdateFixture {
 	t.Helper()
+	// SkillsRoot resolves the operator's real home; point it at a temp dir so a
+	// local ~/.csgclaw/skills/.skillhub-lock.json can never leak into the test.
+	isolateHome(t)
 	item := completeWorkerAgent("update-agent", "Update Agent")
 	item.RuntimeKind = agent.RuntimeKindCodex
 	item.Status, item.DesiredState = "stopped", "stopped"

@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { AgentActivityMsgTypes, CSGCLAW_AGENT_ACTIVITY_TYPE } from "@/shared/constants/messages";
+import { createTranslator } from "@/shared/i18n";
 import * as memoryAPI from "@/api/agents";
 import * as activitiesAPI from "@/api/agentActivities";
 import { ConversationMessageList, type ConversationMessageListProps } from "./ConversationMessageList";
@@ -29,6 +30,42 @@ function messageListProps(): ConversationMessageListProps {
     onPreviewUser: vi.fn(),
   };
 }
+
+it("labels Relay messages with the remote account or computer while keeping local author names", () => {
+  const props = messageListProps();
+  const local = { ...props.visibleMessages[0], id: "local", content: "Local" };
+  const remote = {
+    ...local,
+    id: "remote",
+    content: "Remote",
+    metadata: { relay_origin: true, relay_device: "Work PC" },
+  };
+  const unknown = { ...remote, id: "unknown", metadata: { relay_origin: true } };
+  const account = {
+    ...remote,
+    id: "account",
+    metadata: {
+      relay_origin: true,
+      relay_account: "user-uuid",
+      relay_account_name: "alice",
+      relay_device: "Ignored PC",
+    },
+  };
+  const messages = [local, remote, unknown, account];
+  render(
+    <ConversationMessageList
+      {...props}
+      conversation={{ ...props.conversation, messages }}
+      visibleMessages={messages}
+      currentUserID="manager"
+      t={createTranslator("zh")}
+    />,
+  );
+  expect(screen.getByText("来自 Work PC")).toBeVisible();
+  expect(screen.getByText("远端设备")).toBeVisible();
+  expect(screen.getByText("alice")).toBeVisible();
+  expect(screen.getByText("Manager")).toBeVisible();
+});
 
 describe("ConversationMessageList render isolation", () => {
   it("offers a back-to-bottom action while reading older messages and prioritizes the new message notice", () => {

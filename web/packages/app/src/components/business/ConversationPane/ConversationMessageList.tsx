@@ -50,11 +50,14 @@ import {
   type TranslateFn,
   type UsersById,
 } from "@/models/conversations";
+import { scionURL } from "@/models/scion";
 import { avatarFallbackText } from "@/shared/avatar";
 import type { ThemeMode } from "@/shared/theme/theme";
 import { MessageTimestamp, MessageTimeDivider } from "./MessageTime";
 import { MessageAttachments } from "./ConversationAttachments";
 import { ConversationMessageActions } from "./ConversationMessageActions";
+import { MessageSelectionMenu, useMessageSelectionMenu } from "./MessageSelectionMenu";
+import type { MessageSelection } from "./MessageSelectionMenu";
 import { shouldShowMessageDateDivider } from "./messageTimeUtils";
 import type { VoidOrPromise } from "./types";
 import { VideoGenerationCard } from "./VideoGenerationCard";
@@ -94,6 +97,7 @@ export type ConversationMessageListProps = {
   onPreviewUser: (user: IMUser, anchor: HTMLElement) => void;
   onPreviewAttachment?: (request: DocumentPreviewRequest) => void;
   onCitationSelect?: CitationSelectHandler;
+  onQuoteSelection?: (selection: MessageSelection) => void;
   t: TranslateFn;
   theme: ThemeMode;
   usersById: UsersById;
@@ -107,6 +111,7 @@ export function ConversationMessageList(props: ConversationMessageListProps) {
   const onOpenAgentDetail = useEventCallback(props.onOpenAgentDetail);
   const onPreviewAttachment = useEventCallback(props.onPreviewAttachment);
   const onCitationSelect = useEventCallback(props.onCitationSelect);
+  const onQuoteSelection = useEventCallback(props.onQuoteSelection);
   return (
     <MessageListContent
       {...props}
@@ -116,6 +121,7 @@ export function ConversationMessageList(props: ConversationMessageListProps) {
       onOpenAgentDetail={props.onOpenAgentDetail ? onOpenAgentDetail : undefined}
       onPreviewAttachment={props.onPreviewAttachment ? onPreviewAttachment : undefined}
       onCitationSelect={props.onCitationSelect ? onCitationSelect : undefined}
+      onQuoteSelection={props.onQuoteSelection ? onQuoteSelection : undefined}
     />
   );
 }
@@ -151,8 +157,11 @@ const MessageListContent = memo(function MessageListContent({
   onPreviewUser,
   onPreviewAttachment,
   onCitationSelect,
+  onQuoteSelection,
 }: ConversationMessageListProps) {
   const lastScrollTop = useRef(0);
+  const selectionMenuRef = useRef<HTMLDivElement | null>(null);
+  const selectionMenu = useMessageSelectionMenu(messageListRef, selectionMenuRef);
   const memory = useConversationMemory(
     conversationMemoryAgent(conversation, agents, currentUserID, usersById),
     conversation.id,
@@ -269,12 +278,31 @@ const MessageListContent = memo(function MessageListContent({
           const compaction = messageCompaction(message);
           if (compaction) return <ContextCompactionCard key={message.id} operation={compaction} t={t} />;
           if (isEventMessage(message)) {
+            const issueChange = message.event?.key === "scion_issue_changed";
+            const issue = issueChange || message.event?.key === "scion_issue_mentioned" ? message.event?.title : "";
+            const issueURL =
+              issue && /^#[1-9]\d*$/.test(issue) && conversation.scion_repository
+                ? scionURL(conversation.scion_repository) + "/issues/" + issue.slice(1)
+                : "";
             return (
               <Fragment key={message.id || `event-${index}`}>
                 {showDivider ? <MessageTimeDivider parts={timestampParts} /> : null}
                 <div className="message-event-row">
                   <div className={conversationMessageListStyles["message-event-text"]}>
+                    {issueChange && (
+                      <time dateTime={timestampParts.dateTime} title={timestampParts.tooltip}>
+                        {timestampParts.shortLabel} ·{" "}
+                      </time>
+                    )}
                     {formatEventMessage(message, usersById, locale)}
+                    {issueURL && (
+                      <>
+                        {" · "}
+                        <a href={issueURL} target="_blank" rel="noreferrer">
+                          {t("scionOpenMenu")}
+                        </a>
+                      </>
+                    )}
                   </div>
                 </div>
               </Fragment>
@@ -284,8 +312,20 @@ const MessageListContent = memo(function MessageListContent({
           if (!user) {
             return null;
           }
+          const relayAccount = message.metadata?.relay_account;
+          const relayAccountName = message.metadata?.relay_account_name;
+          const relayDevice = message.metadata?.relay_device;
           const authorName =
-            user.display_name || (user.role === "cloud" ? userDisplayName(message.sender_id, usersById) : user.name);
+            message.metadata?.relay_origin === true
+              ? typeof relayAccount === "string" && relayAccount.trim()
+                ? typeof relayAccountName === "string" && relayAccountName.trim()
+                  ? relayAccountName
+                  : relayAccount
+                : typeof relayDevice === "string" && relayDevice.trim()
+                  ? t("relayMessageDevice", { device: relayDevice })
+                  : t("relayMessageRemoteDevice")
+              : user.display_name ||
+                (user.role === "cloud" ? userDisplayName(message.sender_id, usersById) : user.name);
           const own = localIdentitiesMatch(message.sender_id, currentUserID);
           const collapsible = own || collaboration;
           const isAdmin = user?.role === "admin";
@@ -309,6 +349,10 @@ const MessageListContent = memo(function MessageListContent({
               <div
                 className={`message-row ${own ? "own" : ""} ${isAdmin ? "admin" : ""}`.trim()}
                 data-message-id={message.id || undefined}
+                // Read by the selection menu so a quote chip can say who said it,
+                // and when, exactly as the row shows it.
+                data-message-author={authorName}
+                data-message-time={timestampParts.shortLabel || undefined}
               >
                 <button
                   type="button"
@@ -454,6 +498,13 @@ const MessageListContent = memo(function MessageListContent({
           );
         })}
         {footerSlot}
+        <MessageSelectionMenu
+          menu={selectionMenu.menu}
+          menuRef={selectionMenuRef}
+          onQuote={onQuoteSelection}
+          onDismiss={selectionMenu.close}
+          t={t}
+        />
       </section>
       {onFollowLatest && (hasNewMessages || isAwayFromBottom) ? (
         <button

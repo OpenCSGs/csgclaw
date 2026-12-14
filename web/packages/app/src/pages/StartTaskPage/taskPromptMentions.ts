@@ -78,11 +78,21 @@ export function taskPromptFileReferences(value: string, mentions: readonly TaskP
   return composerFileReferences(taskPromptSegments(value, mentions, new Set()));
 }
 
+type FileMention = TaskPromptMention & { reference: ComposerFileReference };
+
 export function withoutTaskPromptFiles(value: string, mentions: readonly TaskPromptMention[]) {
   let text = value;
   let remaining = [...mentions];
-  const files = mentions.filter((mention) => "reference" in mention).sort((a, b) => b.start - a.start);
+  const files = mentions
+    .filter((mention): mention is FileMention => "reference" in mention)
+    .sort((a, b) => b.start - a.start);
   for (const file of files) {
+    if (text.slice(file.start, file.end) !== `@${file.reference.label}`) {
+      // The text no longer matches this range. Drop the stale mention, but do
+      // not guess and delete text that may now mean something else.
+      remaining = remaining.filter((mention) => mention !== file);
+      continue;
+    }
     const end = text[file.end] === " " ? file.end + 1 : file.end;
     text = text.slice(0, file.start) + text.slice(end);
     remaining = remaining.flatMap((mention) => {

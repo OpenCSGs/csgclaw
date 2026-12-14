@@ -36,6 +36,15 @@ export function skillMetadataLabel(skill: SkillSummary, t: TranslateFn): string 
   return origin === "builtin" ? source : `${source} · ${version || t("iaSkillsUnversioned")}`;
 }
 
+// The backend reports per-skill read failures as stable codes; surface them on
+// the affected card instead of only in the list-level banner.
+export function skillReadErrorMessage(error: string | undefined, t: TranslateFn): string {
+  if (!error) return "";
+  if (error === "metadata_unavailable") return t("agentSkillMetadataUnavailableDetail");
+  if (error === "invalid_metadata") return t("agentSkillInvalidMetadataDetail");
+  return t("skillCheckErrorDetail", { error });
+}
+
 // A deduplicated skill remains discoverable under every app that installed it,
 // including sources whose version was not selected as the library's winner.
 export function skillLibrarySources(skill: SkillSummary): string[] {

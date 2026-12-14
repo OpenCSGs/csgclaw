@@ -25,6 +25,7 @@ type ProfileDetectionResult = contract.ProfileDetectionResult
 type MCPServerConfig = contract.MCPServerConfig
 type AgentStatus = contract.AgentStatus
 type SkillSummary = contract.SkillSummary
+type SkillAnomaly = contract.SkillAnomaly
 type AgentCapabilities = contract.AgentCapabilities
 type InstructionsStatus = contract.InstructionsStatus
 type MemoryStatus = contract.MemoryStatus

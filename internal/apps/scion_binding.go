@@ -74,10 +74,11 @@ func (s *Service) IsScionBindingResource(id string) bool {
 
 // ScionAccountCredential is persisted only on the private global resource record.
 type ScionAccountCredential struct {
-	Token     string    `json:"token"`
-	ID        string    `json:"id"`
-	Subject   string    `json:"subject"`
-	ExpiresAt time.Time `json:"expires_at,omitempty"`
+	Token        string    `json:"token"`
+	ID           string    `json:"id"`
+	Subject      string    `json:"subject"`
+	ExpiresAt    time.Time `json:"expires_at,omitempty"`
+	AuthorizedAt time.Time `json:"authorized_at,omitempty"`
 }
 
 func (ScionAccountCredential) String() string { return "[redacted]" }
@@ -105,6 +106,9 @@ func (s *Service) SaveScionAccountCredential(id string, credential *ScionAccount
 	next := copyJSON(e.record)
 	migrateScionRevocations(&next)
 	next.ScionAccount = copyJSON(credential)
+	if next.ScionAccount != nil {
+		next.ScionAccount.AuthorizedAt = time.Now().UTC()
+	}
 	if err := s.persistLocked(id, &next); err != nil {
 		return err
 	}
@@ -243,13 +247,22 @@ func (s *Service) RefreshScionBinding(ctx context.Context, agentID, bindingID, o
 
 // InvalidateScionBindings waits for any in-flight CLI login before clearing credentials.
 func (s *Service) InvalidateScionBindings() error {
+	return s.invalidateScionBindings(false)
+}
+
+// InvalidateScionAccountBindings clears bindings that use the rotated account credential.
+func (s *Service) InvalidateScionAccountBindings() error {
+	return s.invalidateScionBindings(true)
+}
+
+func (s *Service) invalidateScionBindings(accountOnly bool) error {
 	s.scionWorkMu.Lock()
 	defer s.scionWorkMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.scheduleConnectorWork()
 	for _, e := range s.entries {
-		if e.record.ScionAgent != "" {
+		if e.record.ScionAgent != "" && (!accountOnly || e.record.ScionRepository == "") {
 			if err := s.invalidateScionLocked(e); err != nil {
 				return err
 			}

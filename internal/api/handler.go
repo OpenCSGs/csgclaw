@@ -20,6 +20,7 @@ import (
 	"csgclaw/internal/config"
 	"csgclaw/internal/connectors"
 	"csgclaw/internal/conversationresource"
+	"csgclaw/internal/driveworkspace"
 	"csgclaw/internal/dshcli"
 	"csgclaw/internal/identity"
 	"csgclaw/internal/im"
@@ -40,6 +41,7 @@ import (
 	"csgclaw/internal/upgrade"
 	"csgclaw/internal/utils"
 	"csgclaw/internal/version"
+	"csgclaw/internal/winfsp"
 	"csgclaw/internal/worklease"
 	"encoding/json"
 	"errors"
@@ -58,7 +60,9 @@ import (
 )
 
 type Handler struct {
+	driveUsage                   driveworkspace.UsageCache
 	modelProviderUsage           modelprovider.AccountUsageCache
+	desktopOpenCSGCatalogOnce    sync.Once
 	compactionMu                 sync.Mutex
 	browserMu                    sync.Mutex
 	browser                      *browser.Service
@@ -101,6 +105,7 @@ type Handler struct {
 	scionLoginMu                 sync.Mutex
 	scionLogins                  map[string]scionLoginAttempt
 	scionCredentialMu            sync.Mutex
+	scionRooms                   scionRooms
 	gitLabConnectorMu            sync.Mutex
 	appPlatformAgents            map[string]string
 	agentRuntimes                *runtimecatalog.Service
@@ -519,6 +524,10 @@ func (h *Handler) handleLocalDirectoryPicker(w http.ResponseWriter, r *http.Requ
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	if r.URL.Query().Get("local_client") == "1" && !localWorkspaceClient(r) {
+		w.WriteHeader(http.StatusNotImplemented)
+		return
+	}
 	picker := h.localDirectoryPicker
 	if picker == nil {
 		picker = selectLocalDirectory
@@ -775,6 +784,9 @@ func NewHandlerWithAuth(svc AgentServices, engine agentengine.Interface, imSvc *
 		serverAccessToken: serverAccessToken,
 		serverNoAuth:      serverNoAuth,
 		upgradeApply:      upgrade.StartApplyHelper, workspace: svc.Workspace, agentModels: svc.Models, agentRuntime: svc.Runtime,
+	}
+	if imSvc != nil {
+		imSvc.SetScionIssueReplyWriter(h.postScionFinal)
 	}
 	h.configureAgentLifecycle()
 	return h
@@ -1859,6 +1871,32 @@ func writeAgentGetError(w http.ResponseWriter, err error) {
 }
 
 func writeAgentOperationErrorWithBillingURL(w http.ResponseWriter, err error, defaultStatus int, billingURL string) {
+	for _, rule := range []struct {
+		err    error
+		status int
+	}{
+		{winfsp.ErrCanceled, http.StatusConflict},
+		{winfsp.ErrRestart, http.StatusConflict},
+		{winfsp.ErrUnavailable, http.StatusServiceUnavailable},
+		{driveworkspace.ErrUnmount, http.StatusConflict},
+		{driveworkspace.ErrLoginRequired, http.StatusUnauthorized},
+		{driveworkspace.ErrServiceUnavailable, http.StatusForbidden},
+		{driveworkspace.ErrAccountChanged, http.StatusForbidden},
+		{driveworkspace.ErrDriveDenied, http.StatusForbidden},
+	} {
+		if errors.Is(err, rule.err) {
+			writeCodedAPIError(w, rule.status, rule.err.Error(), rule.err.Error())
+			return
+		}
+	}
+	if errors.Is(err, driveworkspace.ErrMountParent) {
+		writeCodedAPIError(w, http.StatusBadRequest, "drive_mount_parent_unavailable", err.Error())
+		return
+	}
+	if errors.Is(err, driveworkspace.ErrMountUnavailable) {
+		writeCodedAPIError(w, http.StatusServiceUnavailable, driveworkspace.ErrMountUnavailable.Error(), err.Error())
+		return
+	}
 	if errors.Is(err, im.ErrAgentIdentityDeleted) {
 		writeCodedAPIError(w, http.StatusConflict, "agent_identity_deleted", err.Error())
 		return
@@ -2437,7 +2475,7 @@ func (h *Handler) handleMessages(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if appRequestAgentID(r) != "" && h.im != nil {
-			if room, ok := h.im.Room(roomID); ok && room.IsAutonomous() {
+			if room, ok := h.im.Room(roomID); ok && room.UsesUnreadNotifications() {
 				public := messages[:0]
 				for _, message := range messages {
 					if !im.IsAgentActivityMessage(message) {
@@ -2613,6 +2651,8 @@ func writeAPIError(w http.ResponseWriter, err error, fallbackStatus int) {
 
 func knownAPIError(err error, fallbackStatus int) (string, int) {
 	switch {
+	case errors.Is(err, agent.ErrDriveSelectionDenied):
+		return "forbidden", http.StatusForbidden
 	case errors.Is(err, errFileReference):
 		return "file_reference_unavailable", fallbackStatus
 	case errors.Is(err, im.ErrTitleRequired):
@@ -2675,6 +2715,21 @@ func (h *Handler) handleLocalRoomByID(w http.ResponseWriter, r *http.Request, id
 			http.Error(w, fmt.Sprintf("decode request: %v", err), http.StatusBadRequest)
 			return
 		}
+		if req.CollaborationGuide != nil || req.CoordinatorID != nil || req.CoordinatorInstructions != nil {
+			room, found := h.im.Room(id)
+			if !found {
+				writeCodedAPIError(w, http.StatusNotFound, "room_not_found", im.ErrRoomNotFound.Error())
+				return
+			}
+			if appRequestAgentID(r) != "" || r.Header.Get("X-CSGClaw-Caller-Agent") != "" || room.Archived || !slices.Contains(room.Members, h.im.CurrentUserID()) {
+				http.Error(w, "active room membership required", http.StatusForbidden)
+				return
+			}
+			if req.CoordinatorID != nil {
+				resolved := h.resolveCSGClawParticipantUserID(*req.CoordinatorID)
+				req.CoordinatorID = &resolved
+			}
+		}
 		if req.Archived != nil && *req.Archived && !h.allowRoomManagement(w, id) {
 			return
 		}
@@ -2691,7 +2746,7 @@ func (h *Handler) handleLocalRoomByID(w http.ResponseWriter, r *http.Request, id
 				writeAgentSessionError(w, 400, "relay_task_text_only", "cloud task configuration is managed by its publisher", nil)
 				return
 			}
-			cfg, err := h.validateTaskConfiguration(room, req.Configuration)
+			cfg, err := h.validateTaskConfiguration(r, room, req.Configuration)
 			if err != nil {
 				writeAPIError(w, err, http.StatusBadRequest)
 				return
@@ -2856,6 +2911,9 @@ func (h *Handler) handleRoomMemberDeletePath(w http.ResponseWriter, r *http.Requ
 		writeAgentSessionError(w, 409, "relay_task_text_only", "cloud task members cannot be changed", nil)
 		return
 	}
+	if room, found := h.im.Room(roomID); found && room.Flow != nil {
+		defer h.scionRooms.lock(roomID)()
+	}
 
 	if h.im != nil && h.roomTaskSvc != nil {
 		if current, found := h.im.Room(roomID); found && current.IsOnDemand() {
@@ -2877,7 +2935,7 @@ func (h *Handler) handleRoomMemberDeletePath(w http.ResponseWriter, r *http.Requ
 	autonomous := false
 	if h.autonomousTasks != nil && h.im != nil {
 		current, ok := h.im.Room(roomID)
-		autonomous = ok && current.IsAutonomous()
+		autonomous = ok && current.UsesUnreadNotifications()
 	}
 	removeMembers := func() error {
 		if autonomous {
@@ -2893,6 +2951,10 @@ func (h *Handler) handleRoomMemberDeletePath(w http.ResponseWriter, r *http.Requ
 		return err
 	}
 	err := h.withAutonomousRoomMutation(roomID, removeMembers)
+	if errors.Is(err, im.ErrUnfinishedFlowStageOwner) {
+		writeCodedAPIError(w, http.StatusConflict, "scion_flow_stage_owner_required", err.Error())
+		return
+	}
 	if err != nil {
 		writeAPIError(w, err, http.StatusBadRequest)
 		return
@@ -3278,6 +3340,7 @@ func (h *Handler) handleCreateMessage(w http.ResponseWriter, r *http.Request) {
 	}
 	serviceReq.DiagnosticStart = receivedAt
 	serviceReq = h.resolveCSGClawParticipantMessageRequest(serviceReq)
+	delete(serviceReq.Metadata, im.ScionIssueNoticeKey)
 	if managementSlash(serviceReq.Content) {
 		if h.im == nil {
 			writeCodedAPIError(w, http.StatusServiceUnavailable, "manager_direct_required", "This command is available only in a direct chat with Manager")
@@ -3419,7 +3482,21 @@ func (h *Handler) handleCreateRoom(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("decode request: %v", err), http.StatusBadRequest)
 		return
 	}
+	if (req.ScionRepository != "" || req.ScionBranch != "") && appRequestAgentID(r) != "" {
+		http.Error(w, "only a user may bind a repository", 403)
+		return
+	}
+	if err := validateScionRoom(&req); err != nil {
+		writeCodedAPIError(w, http.StatusBadRequest, "scion_room_invalid", err.Error())
+		return
+	}
 	if req.CloudAgent != nil {
+		if req.Configuration != nil {
+			if _, err := agent.ResolveTaskDrive(*req.Configuration, false); err != nil {
+				writeAPIError(w, err, http.StatusBadRequest)
+				return
+			}
+		}
 		if err := h.prepareCloudTask(r.Context(), &req); err != nil {
 			writeAgentSessionError(w, 409, "relay_chat_reference_unavailable", err.Error(), nil)
 			return
@@ -3431,6 +3508,13 @@ func (h *Handler) handleCreateRoom(w http.ResponseWriter, r *http.Request) {
 	}
 	req.CreatorID = h.resolveCSGClawParticipantUserID(req.CreatorID)
 	req.MemberIDs = h.resolveCSGClawParticipantUserIDs(req.MemberIDs)
+	if req.Flow != nil {
+		flow := apitypes.CloneFlow(req.Flow)
+		for i := range flow.Stages {
+			flow.Stages[i].Owner = h.resolveCSGClawParticipantUserID(flow.Stages[i].Owner)
+		}
+		req.Flow = flow
+	}
 	if apitypes.NormalizeRoomType(req.Type) == apitypes.RoomTypeOnDemand {
 		if req.ManagerID == "" {
 			req.ManagerID = agent.ManagerParticipantID
@@ -3451,13 +3535,27 @@ func (h *Handler) handleCreateRoom(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err, http.StatusBadRequest)
 		return
 	}
-	if req.Configuration != nil {
-		cfg, err := h.validateTaskConfiguration(apitypes.Room{IsDirect: req.IsDirect, Type: req.Type, Members: req.MemberIDs}, req.Configuration)
+	if req.CloudAgent == nil || req.Configuration != nil {
+		cfg, err := h.validateTaskConfiguration(r, apitypes.Room{IsDirect: req.IsDirect, Type: req.Type, Members: req.MemberIDs, ScionRepository: req.ScionRepository}, req.Configuration)
 		if err != nil {
 			writeAPIError(w, err, http.StatusBadRequest)
 			return
 		}
 		req.Configuration = cfg
+	}
+	if scionCollaboration(apitypes.Room{Type: req.Type, IsDirect: req.IsDirect, ScionRepository: req.ScionRepository}) {
+		if appRequestAgentID(r) != "" || r.Header.Get("X-CSGClaw-Caller-Agent") != "" ||
+			h.im.ResolveUserID(req.CreatorID) != h.im.ResolveUserID(h.im.CurrentUserID()) {
+			http.Error(w, "a user must authorize Scion room membership", http.StatusForbidden)
+			return
+		}
+		h.scionCredentialMu.Lock()
+		defer h.scionCredentialMu.Unlock()
+		members := append(slices.Clone(req.MemberIDs), req.ManagerID)
+		if err := h.prepareScionRoomMembers(r.Context(), req.ScionRepository, members); err != nil {
+			scionRoomIdentityError(w)
+			return
+		}
 	}
 	room, err := channel.CreateRoom(req)
 	if err != nil {
@@ -3522,6 +3620,20 @@ func (h *Handler) handleAddRoomMembers(w http.ResponseWriter, r *http.Request, p
 	if room, found := h.im.Room(serviceReq.RoomID); found && room.CloudAgent != nil {
 		writeAgentSessionError(w, 409, "relay_task_text_only", "cloud task members cannot be changed", nil)
 		return
+	}
+	if room, found := h.im.Room(serviceReq.RoomID); found && scionCollaboration(room) {
+		inviter := h.im.ResolveUserID(serviceReq.InviterID)
+		if appRequestAgentID(r) != "" || r.Header.Get("X-CSGClaw-Caller-Agent") != "" ||
+			inviter != h.im.ResolveUserID(h.im.CurrentUserID()) || !slices.Contains(room.Members, inviter) || room.Archived {
+			http.Error(w, "a room user must authorize Scion room membership", http.StatusForbidden)
+			return
+		}
+		h.scionCredentialMu.Lock()
+		defer h.scionCredentialMu.Unlock()
+		if err := h.prepareScionRoomMembers(r.Context(), room.ScionRepository, serviceReq.UserIDs); err != nil {
+			scionRoomIdentityError(w)
+			return
+		}
 	}
 	room, err := channel.AddRoomMembers(serviceReq)
 	if err != nil {

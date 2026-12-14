@@ -22,6 +22,7 @@ func TestConnectingFirstProviderConfiguresManager(t *testing.T) {
 	for _, action := range []string{"create", "check", "login"} {
 		t.Run(action, func(t *testing.T) {
 			t.Setenv("HOME", t.TempDir())
+			t.Setenv("USERPROFILE", t.TempDir())
 			configPath := filepath.Join(t.TempDir(), "config.toml")
 			writeMinimalAPIConfig(t, configPath)
 			providerID := "fresh-models"
@@ -147,6 +148,7 @@ func TestProviderUpdatesPreserveManagerConfigurationAndIntent(t *testing.T) {
 	for _, scenario := range []string{"unconnected", "image_only", "configured", "stopped", "archived"} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Setenv("HOME", t.TempDir())
+			t.Setenv("USERPROFILE", t.TempDir())
 			configPath := filepath.Join(t.TempDir(), "config.toml")
 			writeMinimalAPIConfig(t, configPath)
 			manager := agent.Agent{ID: agent.ManagerUserID, Name: agent.ManagerName, Role: agent.RoleManager, RuntimeKind: agent.RuntimeKindCodex, DesiredState: agent.DesiredStateRunning, Status: "profile_incomplete", AgentProfile: agent.AgentProfile{Name: agent.ManagerName, Provider: agent.ProviderCSGHubLite}}

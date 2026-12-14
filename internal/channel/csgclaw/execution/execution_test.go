@@ -17,6 +17,7 @@ import (
 	"csgclaw/internal/channel/csgclaw/delivery"
 	"csgclaw/internal/roomtask"
 	agentruntime "csgclaw/internal/runtime"
+	"csgclaw/internal/taskconfig"
 	"csgclaw/internal/worklease"
 )
 
@@ -274,6 +275,40 @@ func TestAdapterRunBuildsRuntimeNeutralTurn(t *testing.T) {
 	}
 	if len(renderer.events) != 1 || len(renderer.complete) != 1 {
 		t.Fatalf("renderer events = %#v, complete = %#v", renderer.events, renderer.complete)
+	}
+}
+
+func TestAdapterOverridesPreviousScionRepositoryAfterClearing(t *testing.T) {
+	const repository = "https://scion.opencsg.com/owner/repo"
+	room := apitypes.Room{ID: "room-a", IsDirect: true, Configuration: &taskconfig.Config{ScionRepository: repository}}
+	engine := &fakeEngine{}
+	adapter, err := New(engine, &fakeRenderer{}, WithTaskRooms(func(string) (apitypes.Room, bool) {
+		return room, true
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding := channel.Binding{ID: "worker", ParticipantID: "worker", AgentID: "agent-worker"}
+	run := func(messageID string) (agentengine.ConversationKey, string) {
+		t.Helper()
+		outcome, err := adapter.Run(context.Background(), binding, channel.Event{
+			MessageID: messageID, RoomID: room.ID, ChatType: "direct", Text: "Continue",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		input := engine.request.Input
+		if len(input) < 2 {
+			t.Fatalf("repository context missing from input: %#v", input)
+		}
+		return outcome.Turn.ConversationKey, input[len(input)-1].Text
+	}
+	before, selected := run("message-one")
+	room.Configuration.ScionRepository = ""
+	after, cleared := run("message-two")
+	if before != after || !strings.Contains(selected, repository) ||
+		strings.Contains(cleared, repository) || !strings.Contains(cleared, "Do not carry forward") {
+		t.Fatalf("expected repository selection and clearing on the same thread, got %q and %q", selected, cleared)
 	}
 }
 

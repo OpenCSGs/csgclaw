@@ -256,7 +256,7 @@ build: build-web build-server-bin
 
 build-all: build
 
-build-server-bin: build-codex-cli
+build-server-bin: build-codex-cli build-rclone
 	mkdir -p $(BIN_DIR)
 	@if [ "$(TARGET_OS)" = "windows" ]; then \
 		rm -f "$(BIN_DIR)/csgclaw" "$(BIN_DIR)/csgclaw-cli"; \
@@ -267,6 +267,10 @@ build-server-bin: build-codex-cli
 		$(GO) build -ldflags "$(LDFLAGS)" -o "$(SERVER_BIN)" ./cmd/csgclaw
 	env CGO_ENABLED=$(CGO_ENABLED) GOOS=$(TARGET_OS) GOARCH=$(TARGET_ARCH) \
 		$(GO) build -ldflags "$(CLI_LDFLAGS)" -o "$(HOST_CLI_BIN)" ./cmd/csgclaw-cli
+
+.PHONY: build-rclone
+build-rclone:
+	$(GO) run ./scripts/fetch-rclone "$(TARGET_OS)" "$(TARGET_ARCH)" "$(BIN_DIR)"
 
 build-codex-cli:
 	mkdir -p "$(BIN_DIR)"

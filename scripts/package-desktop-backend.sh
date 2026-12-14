@@ -56,6 +56,8 @@ fi
 test -f "$BACKEND_ROOT/csgclaw/.csgclaw-bundle.json"
 if [ "$GOOS_TARGET" = "windows" ]; then
   test -f "$BACKEND_ROOT/csgclaw/bin/codex.exe"
+  test -f "$BACKEND_ROOT/csgclaw/bin/rclone.exe"
+  test -f "$BACKEND_ROOT/csgclaw/bin/winfsp-2.1.25156.msi"
   (
     cd "$ROOT_DIR"
     env \

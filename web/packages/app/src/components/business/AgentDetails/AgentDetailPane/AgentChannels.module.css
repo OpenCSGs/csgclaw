@@ -117,3 +117,14 @@
   gap: 6px;
   border-radius: var(--radius-lg);
 }
+
+@media (max-width: 520px) {
+  .agentichub-channel-row {
+    grid-template-columns: 36px minmax(0, 1fr);
+  }
+
+  .agentichub-channel-row .agent-channel-actions {
+    grid-column: 1 / -1;
+    flex-wrap: wrap;
+  }
+}

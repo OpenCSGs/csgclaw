@@ -48,6 +48,37 @@ describe("autonomous room metadata", () => {
   });
 });
 
+it("applies Scion leader changes and restored instructions to an open room", () => {
+  const room: IMConversation = {
+    id: "scion",
+    type: "scion",
+    members: [],
+    messages: [{ id: "old", content: "Previous turn" }],
+    coordinator_id: "dev",
+    coordinator_instructions: "Custom",
+    coordinator_default_instructions: "Default",
+  };
+  const updated = mergeRoomMetadataUpdateInData(
+    { rooms: [room], users: [] },
+    {
+      ...room,
+      messages: [],
+      coordinator_id: "qa",
+      coordinator_instructions: undefined,
+      collaboration_guide: "New guide",
+      flow: { kind: "linear", stages: [{ id: "draft", title: "Draft", owner: "qa", status: "review" }] },
+    },
+  );
+  expect(updated.rooms[0]).toMatchObject({
+    coordinator_id: "qa",
+    coordinator_default_instructions: "Default",
+    collaboration_guide: "New guide",
+  });
+  expect(updated.rooms[0].flow?.stages[0].status).toBe("review");
+  expect(updated.rooms[0].coordinator_instructions).toBeUndefined();
+  expect(updated.rooms[0].messages).toBe(room.messages);
+});
+
 it("bounds inactive-room live traffic while preserving an older pending-question badge", () => {
   let data: IMData = { users: [], rooms: [{ id: "r", members: [], messages: [], historyLoaded: false }] };
   const update = (message: IMMessage) => {

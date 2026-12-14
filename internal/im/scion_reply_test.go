@@ -1,0 +1,257 @@
+package im
+
+import (
+	"context"
+	"fmt"
+	"reflect"
+	"strconv"
+	"sync"
+	"testing"
+
+	"csgclaw/internal/apitypes"
+)
+
+func TestScionCoordinatorReplyMentionsHumanSender(t *testing.T) {
+	s := NewService()
+	for _, id := range []string{"dev", "qa"} {
+		if _, _, err := s.EnsureAgentUser(EnsureAgentUserRequest{ID: id, Name: id, Role: "worker"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	room, err := s.CreateRoom(CreateRoomRequest{
+		Title: "Scion", CreatorID: s.CurrentUserID(), Type: apitypes.RoomTypeScion,
+		MemberIDs: []string{"dev", "qa"}, ScionRepository: "acme/demo", CoordinatorID: "dev",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, err := s.CreateMessage(CreateMessageRequest{RoomID: room.ID, SenderID: s.CurrentUserID(), Content: "Review my plan"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer, err := s.CreateMessage(CreateMessageRequest{RoomID: room.ID, SenderID: "qa", Content: "Checked", RelatesTo: &MessageRelation{RelType: RelationTypeThread, EventID: source.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	addressed, err := s.CreateMessage(CreateMessageRequest{RoomID: room.ID, SenderID: s.CurrentUserID(), MentionID: "qa", Content: "Can you confirm?", RelatesTo: &MessageRelation{RelType: RelationTypeThread, EventID: source.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := "qa"
+	if _, err := s.UpdateRoom(room.ID, UpdateRoomRequest{CoordinatorID: &next}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		sender, source, want string
+	}{
+		{"dev", source.ID, s.CurrentUserID()},
+		{"qa", source.ID, ""},
+		{"qa", addressed.ID, s.CurrentUserID()},
+		{"dev", peer.ID, ""},
+		{"dev", "", ""},
+	} {
+		message, err := s.DeliverMessage(DeliverMessageRequest{
+			RoomID: room.ID, SenderID: tc.sender, Content: "Ready for review", ReplySourceID: tc.source,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantTopic := ""
+		if tc.want == "" && tc.source != "" {
+			wantTopic = source.ID
+		}
+		if threadRootID(message) != wantTopic {
+			t.Fatalf("unexpected reply scope: %+v", message.RelatesTo)
+		}
+		if tc.want != "" && (len(message.Mentions) != 1 || message.Mentions[0].ID != tc.want) ||
+			tc.want == "" && len(message.Mentions) != 0 {
+			t.Fatalf("wrong recipients for %s from %s: %+v", tc.sender, tc.source, message.Mentions)
+		}
+	}
+}
+
+func TestScionTaskTopicRoutesIssueNoticesAndFinalReport(t *testing.T) {
+	s := NewService()
+	for _, id := range []string{"lead", "dev"} {
+		if _, _, err := s.EnsureAgentUser(EnsureAgentUserRequest{ID: id, Name: id, Role: "worker"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	room, err := s.CreateRoom(CreateRoomRequest{Title: "Scion", CreatorID: s.CurrentUserID(), Type: apitypes.RoomTypeScion, MemberIDs: []string{"lead", "dev"}, CoordinatorID: "lead", ScionRepository: "acme/demo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := func(text string) Message {
+		m, err := s.CreateMessage(CreateMessageRequest{RoomID: room.ID, SenderID: s.CurrentUserID(), Content: text})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	first, second := input("First task"), input("Second task")
+	before, _ := s.Room(room.ID)
+	topic, err := s.ScionWorkTopic(room.ID, first.ID)
+	if err != nil || topic != first.ID {
+		t.Fatalf("work did not link to the existing request: %q %v", topic, err)
+	}
+	after, _ := s.Room(room.ID)
+	if !reflect.DeepEqual(before.Messages, after.Messages) {
+		t.Fatal("linking work created an artificial chat message")
+	}
+	retry, err := s.ScionWorkTopic(room.ID, first.ID)
+	if err != nil || retry != topic || s.ScionReplyTopic(room.ID, second.ID) == topic {
+		t.Fatal("topic isolation or reuse failed")
+	}
+	item := apitypes.ScionWorkItem{Number: 1, Path: "result", ThreadRootID: topic}
+	if err = s.RecordScionWork(room.ID, room.ScionRepository, item); err != nil {
+		t.Fatal(err)
+	}
+	event, err := s.DeliverEvent(DeliverEventRequest{RoomID: room.ID, SenderID: "lead", Content: "@user-dev @dev Review the evidence, including `@user-dev` in the log.", Metadata: map[string]any{ScionIssueNoticeKey: "1"}, Event: &EventPayload{Key: ScionIssueMentionEventKey, TargetIDs: []string{s.ResolveUserID("dev")}}})
+	if err != nil || threadRootID(event) != topic {
+		t.Fatalf("notice: %v %v", event.RelatesTo, err)
+	}
+	want := `<at user_id="user-dev">dev</at> Review the evidence, including ` + "`@user-dev` in the log."
+	view, err := s.GetThread(room.ID, topic)
+	if err != nil || len(view.Replies) != 1 || view.Replies[0].Content != want ||
+		len(view.Replies[0].Mentions) != 1 || view.Replies[0].Mentions[0].ID != s.ResolveUserID("dev") {
+		t.Fatalf("thread did not display exactly one real recipient: %+v %v", view.Replies, err)
+	}
+	notice, admitted, err := s.AdmitAutonomousNotification(room.ID, event.ID, "dev")
+	if err != nil || !admitted || notice.ThreadRootID != topic {
+		t.Fatalf("thread notice: %+v %v", notice, err)
+	}
+	var comments []string
+	s.SetScionIssueReplyWriter(func(_ context.Context, roomID, actor string, number int, body, target string) error {
+		if roomID != room.ID || number != 1 || actor != s.ResolveUserID("dev") || target != "" {
+			t.Fatalf("wrong issue route %s %s %d %s", roomID, actor, number, target)
+		}
+		comments = append(comments, body)
+		return nil
+	})
+	if !isScionInboxNotice(event) || !IsAutonomousCoordinationNotice(event) {
+		t.Fatal("Scion handoff notification must stay in the inbox")
+	}
+	m, err := s.DeliverMessage(DeliverMessageRequest{RoomID: room.ID, SenderID: "dev", Content: "Checked", ReplySourceID: event.ID})
+	if err != nil || !IsAgentActivityMessage(m) || m.Content == "Checked" || !reflect.DeepEqual(comments, []string{"Checked"}) {
+		t.Fatal("expected a single issue reply and a private activity record", err)
+	}
+	if root, _, err := s.ScionMessageDestination(room.ID, event.ID, topic, second.ID, "dev", "Coordinate two issues"); err != nil || root.ThreadRootID != second.ID {
+		t.Fatalf("could not choose a different existing message: %+v %v", root, err)
+	}
+	if root, _, err := s.ScionMessageDestination(room.ID, event.ID, topic, m.ID, "dev", "Coordinate two issues"); err != nil || root.ThreadRootID != topic {
+		t.Fatalf("selecting a thread reply did not keep its existing topic: %+v %v", root, err)
+	}
+	for _, req := range []DeliverMessageRequest{
+		{RoomID: room.ID, SenderID: "dev", ReplySourceID: event.ID, ThreadRootID: topic, Content: "@admin 请确认"},
+		{RoomID: room.ID, SenderID: "dev", ReplySourceID: event.ID, ThreadRootID: topic, MentionID: s.CurrentUserID(), Content: "Please approve"},
+	} {
+		main, err := s.DeliverMessage(req)
+		if err != nil || main.RelatesTo != nil || len(main.Mentions) != 1 || main.Mentions[0].ID != s.CurrentUserID() || len(comments) != 1 {
+			t.Fatalf("human reply misrouted: %+v %v", main, err)
+		}
+	}
+	if _, err = s.ReportScionResult(room.ID, "dev", topic, event.ID, false, "Done"); err == nil {
+		t.Fatal("member sent coordinator report")
+	}
+	final, err := s.ReportScionResult(room.ID, "lead", topic, event.ID, false, "Done")
+	if err != nil || threadRootID(final) != "" || len(final.Mentions) != 1 || final.Mentions[0].ID != s.CurrentUserID() {
+		t.Fatal("missing requester on final top-level report", err)
+	}
+}
+
+// Six producer/reviewer pairs share one discussion root while each pair works
+// on a different issue. Both the inbox and the automatic answer must preserve
+// that distinction even with simultaneous deliveries and cross-references.
+func TestScionParallelIssueRepliesInSharedTopic(t *testing.T) {
+	s := NewService()
+	members := []string{"lead"}
+	for i := 1; i <= 6; i++ {
+		members = append(members, fmt.Sprintf("research-%d", i), fmt.Sprintf("review-%d", i))
+	}
+	for _, id := range members {
+		if _, _, err := s.EnsureAgentUser(EnsureAgentUserRequest{ID: id, Name: id, Role: "worker"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	room, err := s.CreateRoom(CreateRoomRequest{Title: "Research", CreatorID: s.CurrentUserID(), Type: apitypes.RoomTypeScion, MemberIDs: members, CoordinatorID: "lead", ScionRepository: "acme/demo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request, err := s.CreateMessage(CreateMessageRequest{RoomID: room.ID, SenderID: s.CurrentUserID(), Content: "Compare the observations"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	written := make(chan int, 6)
+	s.SetScionIssueReplyWriter(func(_ context.Context, _ string, actor string, issue int, body, target string) error {
+		if actor != s.ResolveUserID(fmt.Sprintf("research-%d", issue)) || target != s.ResolveUserID(fmt.Sprintf("review-%d", issue)) || body != "Check the evidence against #99." {
+			return fmt.Errorf("incorrect issue handoff: #%d %s %s %q", issue, actor, target, body)
+		}
+		written <- issue
+		return nil
+	})
+	for issue := 1; issue <= 6; issue++ {
+		producer := fmt.Sprintf("research-%d", issue)
+		if err := s.RecordScionWork(room.ID, room.ScionRepository, apitypes.ScionWorkItem{Number: issue, Path: fmt.Sprintf("data/%d", issue), ThreadRootID: request.ID}); err != nil {
+			t.Fatal(err)
+		}
+		event, err := s.DeliverEvent(DeliverEventRequest{RoomID: room.ID, SenderID: "lead", Content: "Check your observations", Metadata: map[string]any{ScionIssueNoticeKey: strconv.Itoa(issue)}, Event: &EventPayload{Key: ScionIssueMentionEventKey, TargetIDs: []string{s.ResolveUserID(producer)}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, admitted, err := s.AdmitAutonomousNotification(room.ID, event.ID, producer); err != nil || !admitted {
+				t.Errorf("missing issue #%d notification: %v", issue, err)
+				return
+			}
+			msg, err := s.DeliverMessage(DeliverMessageRequest{RoomID: room.ID, SenderID: producer, ReplySourceID: event.ID, Content: fmt.Sprintf("@review-%d Check the evidence against #99.", issue)})
+			if err != nil || !IsAgentActivityMessage(msg) {
+				t.Errorf("issue #%d answer leaked to chat: %v", issue, err)
+			}
+		}()
+	}
+	wg.Wait()
+	close(written)
+	seen := map[int]bool{}
+	for issue := range written {
+		seen[issue] = true
+	}
+	if len(seen) != 6 {
+		t.Fatalf("replied to issues %v", seen)
+	}
+}
+
+func TestScionRoutingLeavesOtherRoomModesAlone(t *testing.T) {
+	s := NewService()
+	for _, room := range []Room{
+		{ID: "direct", IsDirect: true, ScionRepository: "acme/demo"},
+		{ID: "on-demand", Type: apitypes.RoomTypeOnDemand, ScionRepository: "acme/demo"},
+		{ID: "roundtable", Type: apitypes.RoomTypeAutonomous},
+		{ID: "old"},
+	} {
+		s.rooms[room.ID] = &room
+		if _, handled, err := s.ScionMessageDestination(room.ID, "", "", "missing", "", ""); handled || err != nil {
+			t.Fatalf("%s unexpectedly uses Scion routing: %v", room.ID, err)
+		}
+	}
+}
+
+func TestScionOlderWorkspaceGuideUsesCurrentRouting(t *testing.T) {
+	s := NewService()
+	room := Room{ID: "existing", Type: apitypes.RoomTypeScion, ScionRepository: "acme/demo", Locale: "zh", CollaborationGuide: repositoryGuideZH}
+	s.rooms[room.ID] = &room
+	for _, older := range []string{repositoryGuideZH, oldScionIssueGuideZH} {
+		room.CollaborationGuide = older
+		current, _ := s.Room(room.ID)
+		if current.CollaborationGuide != defaultCollaborationGuide(room) || room.CollaborationGuide != older {
+			t.Fatal("legacy default guide was stale or persisted differently")
+		}
+	}
+	room.CollaborationGuide = "Use verified observations."
+	current, _ := s.Room(room.ID)
+	if current.CollaborationGuide != room.CollaborationGuide {
+		t.Fatal("custom guide changed")
+	}
+}

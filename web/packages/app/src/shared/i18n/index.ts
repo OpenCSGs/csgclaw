@@ -91,6 +91,11 @@ export function localizeAPIError(error: unknown, t: TranslateFn, fallback = ""):
   if (error && typeof error === "object" && "code" in error) {
     const code = String((error as { code?: unknown }).code || "").trim();
     if (code) {
+      if ("filePath" in error && typeof error.filePath === "string" && error.filePath && code.startsWith("drive_")) {
+        const detailKey = `errors.${code}_detail`;
+        const detail = t(detailKey, { path: error.filePath });
+        if (detail !== detailKey) return detail;
+      }
       if (code === "template_publish_file_too_large") {
         const { filePath, maxFileBytes } = error as { filePath?: unknown; maxFileBytes?: unknown };
         if (typeof filePath === "string" && filePath && typeof maxFileBytes === "number" && maxFileBytes > 0) {

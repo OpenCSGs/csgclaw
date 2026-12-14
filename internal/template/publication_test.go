@@ -9,6 +9,7 @@ import (
 	toml "github.com/pelletier/go-toml/v2"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -25,6 +26,15 @@ func TestPublishLatestUpdatesCloudAndPersistsAssociation(t *testing.T) {
 	first, err := local.SaveAgent(ctx, spec)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// A deployment may have edited the local manifest after the worker was saved.
+	file, err := os.OpenFile(local.manifestPath(first.ID), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = fmt.Fprintf(file, "\n[runtime_options]\nlocal_workspace_dir = %q\n", t.TempDir())
+	if closeErr := file.Close(); err != nil || closeErr != nil {
+		t.Fatalf("edit template: %v, close: %v", err, closeErr)
 	}
 	creates, deletes := 0, 0
 	exists := false
@@ -65,6 +75,9 @@ func TestPublishLatestUpdatesCloudAndPersistsAssociation(t *testing.T) {
 				if err := toml.Unmarshal(data, &manifest); err != nil {
 					t.Error(err)
 					return
+				}
+				if _, exists := manifest.RuntimeOptions[LocalWorkspaceDirOption]; exists {
+					t.Error("published manifest contains the deployment workspace")
 				}
 				if manifest.UID != first.UID || manifest.Version != fmt.Sprintf("V%d", manifest.Revision) {
 					t.Errorf("uploaded version/identity mismatch: %+v", manifest)

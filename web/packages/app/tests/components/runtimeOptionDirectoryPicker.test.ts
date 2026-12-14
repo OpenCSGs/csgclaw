@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { pickHostDirectoryRequest } from "@/api/agents";
 import {
   pickLocalDirectoryPath,
-  rendererDirectoryPickerAvailable,
+  nativeDirectoryPickerAvailable,
 } from "@/components/business/ProfileControls/runtimeOptionDirectoryPicker";
 
 vi.mock("@/api/agents", () => ({
@@ -14,22 +14,30 @@ describe("runtimeOptionDirectoryPicker", () => {
 
   afterEach(() => {
     pickHostDirectoryRequestMock.mockReset();
+    vi.unstubAllGlobals();
     delete (window as Window & { showDirectoryPicker?: unknown }).showDirectoryPicker;
     delete window.csgclawDesktop;
   });
 
-  it("does not report renderer picker availability from the browser File System Access API", () => {
-    expect(rendererDirectoryPickerAvailable()).toBe(false);
+  it("does not offer a native picker on remote web origins", () => {
+    vi.stubGlobal("location", new URL("https://sandbox.example.test"));
+    expect(nativeDirectoryPickerAvailable()).toBe(false);
 
     (window as Window & { showDirectoryPicker?: unknown }).showDirectoryPicker = vi.fn();
 
-    expect(rendererDirectoryPickerAvailable()).toBe(false);
+    expect(nativeDirectoryPickerAvailable()).toBe(false);
   });
 
-  it("reports renderer picker availability in the desktop runtime", () => {
+  it("tries the native picker on loopback URLs", () => {
+    vi.stubGlobal("location", new URL("http://127.0.0.1:18080"));
+    expect(nativeDirectoryPickerAvailable()).toBe(true);
+  });
+
+  it("reports native picker availability in the desktop runtime", () => {
+    vi.stubGlobal("location", new URL("https://sandbox.example.test"));
     window.csgclawDesktop = {} as Window["csgclawDesktop"];
 
-    expect(rendererDirectoryPickerAvailable()).toBe(true);
+    expect(nativeDirectoryPickerAvailable()).toBe(true);
   });
 
   it("returns the path selected by the host picker", async () => {
@@ -47,13 +55,13 @@ describe("runtimeOptionDirectoryPicker", () => {
     expect(showDirectoryPicker).not.toHaveBeenCalled();
   });
 
-  it("falls back to the browser directory picker when the host picker is unavailable", async () => {
+  it("signals that the server directory dialog is needed when the native picker is unavailable", async () => {
     pickHostDirectoryRequestMock.mockResolvedValue({ status: "unavailable" });
     const showDirectoryPicker = vi.fn().mockResolvedValue({ path: "/tmp/browser-project" });
     (window as Window & { showDirectoryPicker?: unknown }).showDirectoryPicker = showDirectoryPicker;
 
-    await expect(pickLocalDirectoryPath()).resolves.toBe("/tmp/browser-project");
-    expect(showDirectoryPicker).toHaveBeenCalledTimes(1);
+    await expect(pickLocalDirectoryPath()).resolves.toBeUndefined();
+    expect(showDirectoryPicker).not.toHaveBeenCalled();
   });
 
   it("does not fall back to the browser picker when the host picker rejects", async () => {

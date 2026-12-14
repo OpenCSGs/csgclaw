@@ -141,6 +141,15 @@ func TestScionCLIConnectAndProjectSkill(t *testing.T) {
 	if !got.Authorized || got.ScionRepository != "" {
 		t.Fatalf("expected account access with no repository selection: %+v", got)
 	}
+	if err := s.InvalidateScionAccountBindings(); err != nil {
+		t.Fatal(err)
+	}
+	if got := waitCLIBinding(t, s, binding.InstallationID, "worker"); got.Authorized {
+		t.Fatal("account token stayed authorized during rotation")
+	}
+	if got := waitCLIBinding(t, s, other.InstallationID, "another-worker"); !got.Authorized || got.ScionRepository != "alice/second" {
+		t.Fatalf("account rotation changed the scoped binding: %+v", got)
+	}
 	if err := s.InvalidateScionBindings(); err != nil {
 		t.Fatal(err)
 	}

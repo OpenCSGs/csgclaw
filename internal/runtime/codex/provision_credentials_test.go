@@ -2,7 +2,9 @@ package codex
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -167,5 +169,102 @@ func TestProvisionWithoutCredentialsOrInitShellSkipsCredentialWorkspace(t *testi
 	})
 	if err != nil {
 		t.Fatalf("empty Runtime provisioning touched credential workspace: %v", err)
+	}
+}
+
+func TestTemplateWorkspaceKeepsRuntimeCredentialsPrivate(t *testing.T) {
+	root, workspace := t.TempDir(), t.TempDir()
+	rt := newTestCodexRuntime(root, func(agentruntime.Handle) (AgentRef, error) { return AgentRef{}, nil })
+	rt.deps.RunInitShell = func(_ context.Context, dir, _ string, _ []string) error {
+		data, err := os.ReadFile(filepath.Join(dir, "token"))
+		if dir == workspace || err != nil || string(data) != "test-token" {
+			t.Fatalf("initShell credential in %s: %q, %v", dir, data, err)
+		}
+		return nil
+	}
+	err := rt.Provision(t.Context(), agentruntime.ProvisionRequest{
+		AgentID: "agent-review", AgentName: "review",
+		RuntimeOptions: map[string]any{localWorkspaceDirOptionKey: workspace},
+		Credentials:    map[string]string{"token": "test-token"},
+		InitShell:      "initialize", PrivateCredentials: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(workspace, "token")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("credential in shared workspace: %v", err)
+	}
+}
+
+func TestPrivateInitShellWorkspaceAcrossCredentialUpdates(t *testing.T) {
+	t.Setenv("CSGCLAW_WORKSPACE_DIR", "inherited-value")
+	root, workspace := t.TempDir(), filepath.Join(t.TempDir(), "new-project")
+	rt := newTestCodexRuntime(root, func(agentruntime.Handle) (AgentRef, error) { return AgentRef{}, nil })
+	private := privateCredentialDir(filepath.Join(root, "agent-review"))
+	calls := 0
+	rt.deps.RunInitShell = func(_ context.Context, dir, _ string, env []string) error {
+		calls++
+		if dir != private || testEnvironmentMap(env)["CSGCLAW_WORKSPACE_DIR"] != workspace {
+			t.Fatalf("initShell directory = %q, workspace = %q", dir, testEnvironmentMap(env)["CSGCLAW_WORKSPACE_DIR"])
+		}
+		return os.WriteFile(filepath.Join(workspace, "initialized"), []byte("ready"), 0600)
+	}
+	req := agentruntime.ProvisionRequest{AgentID: "agent-review", RuntimeOptions: map[string]any{localWorkspaceDirOptionKey: workspace}, PrivateCredentials: true, InitShell: "initialize"}
+	for _, credentials := range []map[string]string{nil, {"token": "test"}, nil, nil} {
+		req.Credentials = credentials
+		if err := rt.Provision(t.Context(), req); err != nil {
+			t.Fatal(err)
+		}
+		req.PreviousCredentials = nil
+		for name := range credentials {
+			req.PreviousCredentials = append(req.PreviousCredentials, name)
+		}
+	}
+	if calls != 4 {
+		t.Fatalf("initializations = %d, want 4", calls)
+	}
+	if _, err := os.Stat(filepath.Join(private, "token")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("removed credential still present: %v", err)
+	}
+}
+
+func TestCredentialCleanupResumesStagedFile(t *testing.T) {
+	const file = "token"
+	const managed = "managed contents"
+	for _, tt := range []struct{ name, staged, replacement, want string }{
+		{"managed", managed, "", ""},
+		{"edited", "changed contents", "", "changed contents"},
+		{"recreated", managed, "new contents", "new contents"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			workspace, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			root, err := os.OpenRoot(workspace)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer root.Close()
+			staged := stagedCredentialName("migration", file)
+			if err := root.WriteFile(staged, []byte(tt.staged), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if tt.replacement != "" {
+				if err := root.WriteFile(file, []byte(tt.replacement), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := cleanMigratedFile(t.Context(), root, t.TempDir(), file, fmt.Sprintf("%x", sha256.Sum256([]byte(managed))), "migration"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := root.Stat(staged); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("staged file after retry: %v", err)
+			}
+			data, err := root.ReadFile(file)
+			if tt.want == "" && !errors.Is(err, os.ErrNotExist) || tt.want != "" && (err != nil || string(data) != tt.want) {
+				t.Fatalf("unexpected original file after retry, read error = %v", err)
+			}
+		})
 	}
 }

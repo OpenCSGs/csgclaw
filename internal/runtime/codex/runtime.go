@@ -26,6 +26,7 @@ import (
 	"csgclaw/internal/agentengine/contract"
 	"csgclaw/internal/codexmodel"
 	"csgclaw/internal/identity"
+	"csgclaw/internal/jsonfile"
 	"csgclaw/internal/opencsgmcp"
 	agentruntime "csgclaw/internal/runtime"
 	runtimeinstructions "csgclaw/internal/runtime/instructions"
@@ -75,6 +76,7 @@ type AgentRef struct {
 }
 
 type SessionSpec struct {
+	ToolOptions                    map[string]any
 	PreserveSkills                 bool
 	MCPCatalogRevision             uint64
 	RuntimeID                      string
@@ -378,7 +380,7 @@ func (r *Runtime) WorkspaceDir(runtimeID string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	workspace := strings.TrimSpace(session.WorkspaceDir)
+	workspace := session.WorkspaceDir
 	if workspace == "" {
 		return "", fmt.Errorf("codex workspace is unavailable")
 	}
@@ -513,17 +515,35 @@ func (r *Runtime) Provision(ctx context.Context, req agentruntime.ProvisionReque
 	if len(req.Credentials) == 0 && len(req.PreviousCredentials) == 0 && strings.TrimSpace(req.InitShell) == "" {
 		return nil
 	}
-	credentialWorkspace, err := ResolveWorkspaceDir(agentHome, req.RuntimeOptions)
+	workerWorkspace, err := ResolveWorkspaceDir(agentHome, req.RuntimeOptions)
 	if err != nil {
 		return fmt.Errorf("resolve Codex workspace for Runtime credentials: %w", err)
 	}
+	credentialWorkspace := workerWorkspace
+	if req.PrivateCredentials {
+		credentialWorkspace = privateCredentialDir(agentHome)
+		if err := r.mkdirAll(credentialWorkspace, 0o700); err != nil {
+			return fmt.Errorf("create private Runtime credential directory: %w", err)
+		}
+	}
 	initEnvironment := buildSessionEnv(SessionSpec{
-		WorkspaceDir: credentialWorkspace,
+		WorkspaceDir: workerWorkspace,
 		HomeDir:      r.hostSessionHomeDir(codexHomeDir),
 		CodexHomeDir: codexHomeDir,
 		Profile:      req.Profile,
 	})
-	if err := r.provisionWorkspaceCredentials(ctx, credentialWorkspace, initEnvironment, req.Credentials, req.PreviousCredentials, req.InitShell); err != nil {
+	if req.PrivateCredentials && strings.TrimSpace(req.InitShell) != "" {
+		absoluteWorkspace, err := filepath.Abs(workerWorkspace)
+		if err != nil {
+			return fmt.Errorf("resolve workspace for initShell: %w", err)
+		}
+		if err := r.mkdirAll(absoluteWorkspace, 0o755); err != nil {
+			return fmt.Errorf("create workspace for initShell: %w", err)
+		}
+		// os/exec uses the last value for duplicate environment keys.
+		initEnvironment = append(initEnvironment, "CSGCLAW_WORKSPACE_DIR="+absoluteWorkspace)
+	}
+	if err := r.provisionWorkspaceCredentials(ctx, credentialWorkspace, initEnvironment, req); err != nil {
 		return err
 	}
 	return nil
@@ -877,6 +897,7 @@ func (r *Runtime) ensureSession(ctx context.Context, spec SessionSpec, copyHostS
 		return nil, err
 	}
 	spec.ExecutionMode = runtimeOptions.ExecutionMode
+	spec.ToolOptions = agentRef.RuntimeOptions
 	spec.UseProfileModelContext = agentRef.RuntimeOptions[conversationProfileOption] == true
 	if agentRef.RuntimeOptions[conversationReadOnlyOption] == true {
 		spec.ExecutionMode = ExecutionModeReadOnly
@@ -1017,6 +1038,7 @@ func (r *Runtime) hydratePersistedSession(ctx context.Context, manager *appServe
 		return nil, err
 	}
 	spec.ExecutionMode = runtimeOptions.ExecutionMode
+	spec.ToolOptions = agentRef.RuntimeOptions
 	spec.UseProfileModelContext = agentRef.RuntimeOptions[conversationProfileOption] == true
 	if agentRef.RuntimeOptions[conversationReadOnlyOption] == true {
 		spec.ExecutionMode = ExecutionModeReadOnly
@@ -1157,6 +1179,16 @@ func (r *Runtime) seedCodexHomeConfig(runtimeCodexHome, workspaceDir string, pro
 		return err
 	}
 
+	// Preserve unmanaged servers when projecting the Node REPL policy, including
+	// on subsequent renders of the resulting managed MCP block.
+	if mcpServers == nil && (options.shellDisabled || options.ExecutionMode == ExecutionModeReadOnly ||
+		strings.Contains(string(configRaw), csgclawMCPBeginMarker)) {
+		mcpServers, err = parseCodexMCPServers(string(configRaw))
+		if err != nil {
+			return err
+		}
+	}
+
 	if profile.BaseURL != "" && profile.ModelID != "" {
 		if err := r.writeModelCatalog(runtimeCodexHome, profile, catalog...); err != nil {
 			return err
@@ -1285,7 +1317,6 @@ func safeSkillEntryName(name string) string {
 }
 
 func (r *Runtime) seedCodexHomeWorkspaceSkills(agentID, workspaceDir, runtimeCodexHome string) error {
-	workspaceDir = strings.TrimSpace(workspaceDir)
 	runtimeCodexHome = strings.TrimSpace(runtimeCodexHome)
 	if workspaceDir == "" || runtimeCodexHome == "" {
 		return nil
@@ -1687,7 +1718,7 @@ func (r *Runtime) readRuntimeMetadataAt(path string) (runtimeMetadata, error) {
 		return runtimeMetadata{}, err
 	}
 	var meta runtimeMetadata
-	if err := json.Unmarshal(data, &meta); err != nil {
+	if err := json.Unmarshal(jsonfile.TrimUTF8BOM(data), &meta); err != nil {
 		return runtimeMetadata{}, runtimeMetadataDecodeError{err: err}
 	}
 	return normalizeRuntimeMetadata(meta), nil
@@ -1779,7 +1810,7 @@ func (r *Runtime) storeRuntimeMetadata(path string, meta runtimeMetadata) error 
 	}
 	var current runtimeMetadata
 	if err == nil {
-		if parseErr := json.Unmarshal(data, &current); parseErr != nil {
+		if parseErr := json.Unmarshal(jsonfile.TrimUTF8BOM(data), &current); parseErr != nil {
 			if err := backupCorruptRuntimeMetadata(path, data, parseErr); err != nil {
 				return err
 			}
@@ -2345,7 +2376,6 @@ func normalizeRuntimeMetadata(meta runtimeMetadata) runtimeMetadata {
 func normalizeSessionMetadata(meta sessionMetadata) sessionMetadata {
 	meta.RuntimeID = strings.TrimSpace(meta.RuntimeID)
 	meta.SessionID = strings.TrimSpace(meta.SessionID)
-	meta.WorkspaceDir = strings.TrimSpace(meta.WorkspaceDir)
 	meta.HomeDir = strings.TrimSpace(meta.HomeDir)
 	meta.CodexHomeDir = strings.TrimSpace(meta.CodexHomeDir)
 	meta.ConversationSessions = cloneConversationSessions(meta.ConversationSessions)
@@ -2428,7 +2458,10 @@ func readJSONFile(readFile func(string) ([]byte, error), path string, dst any) e
 	if err != nil {
 		return err
 	}
-	return json.Unmarshal(data, dst)
+	if err := json.Unmarshal(jsonfile.TrimUTF8BOM(data), dst); err != nil {
+		return fmt.Errorf("decode %s: %w", filepath.Base(path), err)
+	}
+	return nil
 }
 
 func writeJSONFile(writeFile func(string, []byte, os.FileMode) error, path string, payload any) error {

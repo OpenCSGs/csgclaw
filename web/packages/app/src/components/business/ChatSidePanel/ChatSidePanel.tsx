@@ -1,3 +1,4 @@
+import { useWorkspaceDirectory } from "@/hooks/workspace/useWorkspaceDirectory";
 import { SidebarChevronIcon } from "@/components/business/Icons";
 import { requestSidebarAutoCollapse } from "@/shared/layout/sidebarAutoCollapse";
 import chatSidePanelStyles from "./ChatSidePanel.module.css";
@@ -30,6 +31,7 @@ import {
   CHAT_SIDE_MIN_WIDTH,
   CHAT_CONVERSATION_MIN_WIDTH,
   CHAT_OVERLAY_CONTAINER_WIDTH,
+  SCION_PAGE_TAB_ID,
   clampChatSideWidth,
   closeChatSideTab,
   type ChatSideTab,
@@ -42,6 +44,7 @@ import type { AgentLike } from "@/models/agents";
 import type { IMConversation, LocaleCode, TranslateFn, UsersById } from "@/models/conversations";
 import type { CitationSelection } from "@/components/business/MessageContent";
 import { CHAT_SIDE_PANEL_WIDTH_STORAGE_KEY } from "@/shared/storage/keys";
+import { ScionFiles } from "./ScionFiles";
 import { FilesTab } from "./FilesTab";
 import { BrowserTab } from "./BrowserTab";
 import { AgentBrowserTab } from "@/components/business/AgentBrowserTab";
@@ -116,7 +119,23 @@ export function ChatSidePanel({
   const drag = useRef<{ pointerID: number; x: number; width: number } | null>(null);
   const { state: savedState, patch, openTab, closeTab, replaceTab } = controller;
   const savedTasksTab = savedState.tabs.find((tab) => tab.kind === "tasks");
-  const state = savedTasksTab && !kinds.includes("tasks") ? closeChatSideTab(savedState, savedTasksTab.id) : savedState;
+  const withTasks =
+    savedTasksTab && !kinds.includes("tasks") ? closeChatSideTab(savedState, savedTasksTab.id) : savedState;
+  // Older rooms can store a drive path without a drive ID. Confirm access before restoring their previews.
+  const verifySavedPath = Boolean(
+    conversation?.configuration?.workspace_dir &&
+    !conversation.configuration.drive_id &&
+    withTasks.tabs.some((tab) => tab.kind === "file" && tab.reference?.source === "workspace"),
+  );
+  const savedRoot = useWorkspaceDirectory(fileScope, fileScope.defaultAgentID, "", verifySavedPath);
+  const state =
+    fileScope.workspaceAccess?.allowed === false || (verifySavedPath && !savedRoot.data)
+      ? withTasks.tabs.reduce(
+          (current, tab) =>
+            tab.kind === "file" && tab.reference?.source === "workspace" ? closeChatSideTab(current, tab.id) : current,
+          withTasks,
+        )
+      : withTasks;
   const [browserError, setBrowserError] = useState(false);
   const [closingBrowser, setClosingBrowser] = useState(false);
   const browsers = useRoomBrowsers(roomID);
@@ -318,23 +337,25 @@ export function ChatSidePanel({
                     ? Globe
                     : FileText;
   const labelFor = (tab: ChatSideTab) =>
-    tab.kind === "new"
-      ? t("chatSideNewTitle")
-      : tab.kind === "files"
-        ? t("chatFiles")
-        : tab.kind === "activity"
-          ? t("conversationActivityOpen")
-          : tab.kind === "tasks"
-            ? t("roomTasksOpen")
-            : tab.kind === "thread"
-              ? t("threadPanelTitle")
-              : tab.kind === "sources"
-                ? t("citationDrawerTitle")
-                : tab.kind === "file"
-                  ? tab.name
-                  : tab.url
-                    ? new URL(tab.url).hostname
-                    : t("chatBrowser");
+    tab.id === SCION_PAGE_TAB_ID
+      ? "Scion"
+      : tab.kind === "new"
+        ? t("chatSideNewTitle")
+        : tab.kind === "files"
+          ? t(fileScope.scionRepository ? "scionFiles" : "chatFiles")
+          : tab.kind === "activity"
+            ? t("conversationActivityOpen")
+            : tab.kind === "tasks"
+              ? t(fileScope.scionRepository ? "scionTasks" : "roomTasksOpen")
+              : tab.kind === "thread"
+                ? t("threadPanelTitle")
+                : tab.kind === "sources"
+                  ? t("citationDrawerTitle")
+                  : tab.kind === "file"
+                    ? tab.name
+                    : tab.url
+                      ? new URL(tab.url).hostname
+                      : t("chatBrowser");
   return (
     <aside
       ref={panelRef}
@@ -534,11 +555,21 @@ export function ChatSidePanel({
         ) : null}
         {!state.tabs.length ? <WelcomeTab t={t} onSelect={newTab} kinds={kinds} /> : null}
         {state.tabs.map((tab) => (
-          <TabBody key={tab.id} tab={tab} active={tab.id === state.activeID && visible}>
+          <TabBody
+            key={
+              tab.kind === "file" && tab.reference?.source === "workspace"
+                ? JSON.stringify([tab.id, fileScope.workspaceAccess?.accountKey])
+                : tab.id
+            }
+            tab={tab}
+            active={tab.id === state.activeID && visible}
+          >
             {tab.kind === "new" ? (
               <WelcomeTab t={t} onSelect={(kind) => newTab(kind, tab.id)} kinds={kinds} />
             ) : tab.kind === "tasks" ? (
               roomTasksPanel
+            ) : tab.kind === "files" && fileScope.scionRepository ? (
+              <ScionFiles key={roomID} room={roomID} repo={fileScope.scionRepository} t={t} />
             ) : tab.kind === "files" ? (
               <FilesTab
                 key={fileScope.roomID || JSON.stringify([fileScope.defaultAgentID, fileScope.workspaceDir])}
@@ -571,6 +602,7 @@ export function ChatSidePanel({
               ) : (
                 <BrowserTab
                   url={tab.url}
+                  scionPage={tab.id === SCION_PAGE_TAB_ID}
                   active={tab.id === state.activeID && visible}
                   onNavigate={(url) => replaceTab({ ...tab, url })}
                   onPopup={(url) => openTab({ id: createUUID(), kind: "browser", url })}
@@ -814,7 +846,12 @@ function FileTab({
     return (
       <HTMLBrowserTab
         item={current}
-        sourceKey={JSON.stringify([roomID, fileScope.workspaceDir ?? "", current.id])}
+        sourceKey={JSON.stringify([
+          roomID,
+          fileScope.workspaceDir ?? "",
+          fileScope.workspaceAccess?.accountKey,
+          current.id,
+        ])}
         active={active}
         onPopup={onPopup}
         t={t}
@@ -833,6 +870,7 @@ function FileTab({
         tab.reference ? (
           <WorkspacePathActions
             roomID={roomID}
+            accountKey={fileScope.workspaceAccess?.accountKey}
             workspaceDir={fileScope.workspaceDir}
             reference={tab.reference}
             token={resolved ? attachmentCapability(resolved) : ""}

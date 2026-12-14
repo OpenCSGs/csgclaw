@@ -583,6 +583,13 @@ describe("agent overview template market", () => {
     expect(screen.queryByText("正在加载智能体模板…")).not.toBeInTheDocument();
   });
 
+  it("shows refresh progress without an empty state while waiting for templates", () => {
+    vi.mocked(useWorkspaceHubTemplatesQuery).mockReturnValue(queryState({ data: [], isFetching: true }));
+    render(<Page />);
+    expect(screen.getByText("正在刷新模板…")).toBeInTheDocument();
+    expect(screen.queryByText("还没有这一类的模板")).not.toBeInTheDocument();
+  });
+
   it("closes the drawer when a background refresh removes its remote template", async () => {
     const { useWorkspaceHubTemplatesQuery: useActualQuery } = await vi.importActual<
       typeof import("@/hooks/workspace/workspaceQueries")
@@ -609,7 +616,7 @@ describe("agent overview template market", () => {
       expect(await screen.findByRole("region", { name: "Template detail" })).toHaveTextContent(remote.id!);
 
       catalog = [];
-      nowSpy.mockReturnValue(now + 31_000);
+      nowSpy.mockReturnValue(now + 301_000);
       act(() => window.dispatchEvent(new Event("focus")));
       await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
       await waitFor(() => expect(screen.queryByRole("button", { name: /Visit Prep/ })).not.toBeInTheDocument());
@@ -652,7 +659,12 @@ describe("agent overview template market", () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
       expect(fetch).toHaveBeenCalledTimes(2);
 
-      nowSpy.mockReturnValue(now + 31_000);
+      nowSpy.mockReturnValue(now + 299_000);
+      act(() => window.dispatchEvent(new Event("focus")));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(fetch).toHaveBeenCalledTimes(2);
+
+      nowSpy.mockReturnValue(now + 301_000);
       act(() => window.dispatchEvent(new Event("focus")));
       await waitFor(() => expect(fetch).toHaveBeenCalledTimes(4));
     } finally {
@@ -690,7 +702,7 @@ describe("agent overview template market", () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
       expect(fetch).toHaveBeenCalledTimes(2);
 
-      nowSpy.mockReturnValue(now + 31_000);
+      nowSpy.mockReturnValue(now + 301_000);
       act(() => document.dispatchEvent(new Event("visibilitychange")));
       await waitFor(() => expect(fetch).toHaveBeenCalledTimes(4));
     } finally {
@@ -760,11 +772,11 @@ describe("agent overview template market", () => {
       renderView(<Probe />, { wrapper });
       await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
 
-      nowSpy.mockReturnValue(now + 31_000);
+      nowSpy.mockReturnValue(now + 301_000);
       act(() => window.dispatchEvent(new Event("focus")));
       await waitFor(() => expect(fetch).toHaveBeenCalledTimes(4));
 
-      // The local source succeeded at +31s but the community read failed, so only
+      // The local source succeeded at +301s but the community read failed, so only
       // the community source is stale; the next focus retries just that source.
       act(() => window.dispatchEvent(new Event("focus")));
       await waitFor(() => expect(fetch).toHaveBeenCalledTimes(5));

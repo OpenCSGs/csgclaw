@@ -34,7 +34,7 @@ it("keeps a pending publication attached to its original agent after navigation"
     wrapper,
   });
   await waitFor(() => expect(result.current.status.isSuccess).toBe(true));
-  act(() => result.current.publish.mutate());
+  act(() => result.current.publish.mutate(undefined));
   await waitFor(() => expect(publishRelayAgent).toHaveBeenCalledWith("alpha"));
   rerender({ id: "beta" });
   await waitFor(() => expect(result.current.status.isSuccess).toBe(true));

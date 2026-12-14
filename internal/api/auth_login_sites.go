@@ -40,12 +40,28 @@ type loginSiteCatalog struct {
 }
 
 func (h *Handler) handleAuthLoginSites(w http.ResponseWriter, r *http.Request) {
+	// The public catalog can be slow or briefly unreachable. Sign-in must not
+	// depend on it: fall back to the built-in main site so the dialog always
+	// offers a usable login target.
 	catalog, err := fetchLoginSites(r.Context(), loginSitesHTTPClient, auth.DefaultOpenCSGBaseURL)
 	if err != nil {
-		writeCodedAPIError(w, http.StatusBadGateway, "login_sites_unavailable", "OpenCSG login sites are unavailable")
-		return
+		catalog = defaultLoginSiteCatalog()
 	}
 	writeJSON(w, http.StatusOK, catalog)
+}
+
+// defaultLoginSiteCatalog is the offline catalog for the main OpenCSG site.
+// It mirrors the shape of the public catalog so clients need no special case.
+func defaultLoginSiteCatalog() loginSiteCatalog {
+	return loginSiteCatalog{Sites: []loginSite{{
+		ID:   "main",
+		URL:  auth.DefaultOpenCSGBaseURL,
+		Icon: "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0IiBmaWxsPSJub25lIiBzdHJva2U9IiNlNWU3ZWIiIHN0cm9rZS13aWR0aD0iMS42Ij48Y2lyY2xlIGN4PSIxMiIgY3k9IjEyIiByPSI5Ii8+PHBhdGggZD0iTTMgMTJoMThNMTIgM2MzLjIgMy40IDMuMiAxNC42IDAgMThNMTIgM2MtMy4yIDMuNC0zLjIgMTQuNiAwIDE4Ii8+PC9zdmc+",
+		Locales: map[string]loginSiteLocale{
+			"zh": {Title: "OpenCSG 主站", Description: "使用 OpenCSG 账号登录并访问模型与社区服务。"},
+			"en": {Title: "OpenCSG", Description: "Sign in with your OpenCSG account for models and community services."},
+		},
+	}}}
 }
 
 func fetchLoginSites(ctx context.Context, client relay.HTTPDoer, origin string) (loginSiteCatalog, error) {

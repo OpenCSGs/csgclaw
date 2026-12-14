@@ -293,7 +293,7 @@ export function TemplatesMarket({
             <span key={index} className={styles.skeletonCard} />
           ))}
         </div>
-      ) : !shown.length ? (
+      ) : !shown.length && !fetching ? (
         <EmptyState
           title={keyword ? t("workspaceSearchNoResults") : t("templatesMarketEmpty")}
           description={keyword ? t("iaTemplatesSearchHint") : t("templatesMarketEmptyHint")}

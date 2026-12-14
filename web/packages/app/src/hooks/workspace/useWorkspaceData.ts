@@ -73,11 +73,10 @@ export function useWorkspaceData() {
     (value: WorkspaceQueryData<HubTemplate[]>) => {
       // The merged list is derived from the local/remote source caches; route the
       // write through the shared contract so both sources stay consistent.
-      updateHubTemplatesCache(
-        queryClient,
-        (current) => (typeof value === "function" ? value(current ?? []) : value),
-        { createMissing: true, preserveUpdatedAt: false },
-      );
+      updateHubTemplatesCache(queryClient, (current) => (typeof value === "function" ? value(current ?? []) : value), {
+        createMissing: true,
+        preserveUpdatedAt: false,
+      });
     },
     [queryClient],
   );

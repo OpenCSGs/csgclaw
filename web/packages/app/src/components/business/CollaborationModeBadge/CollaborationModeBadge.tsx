@@ -1,4 +1,4 @@
-import { ListTodo, MessagesSquare } from "lucide-react";
+import { BookMarked, ListTodo, MessagesSquare } from "lucide-react";
 import { StatusBadge } from "@/components/ui";
 import {
   RoomTypes,
@@ -10,6 +10,7 @@ import {
 import styles from "./CollaborationModeBadge.module.css";
 
 const modes = {
+  scion: { label: "scionMode", shortLabel: "scionMode", icon: BookMarked },
   [RoomTypes.autonomous]: {
     label: "autonomousCollaboration",
     shortLabel: "autonomousCollaborationTag",
@@ -31,14 +32,20 @@ export function CollaborationModeBadge({
   compact?: boolean;
   t: TranslateFn;
 }) {
-  const type = roomType(conversation);
-  if (isDirectConversation(conversation) || conversation.cloud_agent || type === RoomTypes.free) return null;
+  const type = conversation.scion_repository ? "scion" : roomType(conversation);
+  if (conversation.cloud_agent || type === RoomTypes.free || (type !== "scion" && isDirectConversation(conversation)))
+    return null;
 
   const { label, shortLabel, icon: Icon } = modes[type];
+  const flowLabel = conversation.flow ? t(conversation.flow.kind === "pyramid" ? "flowPyramid" : "flowLinear") : "";
+  const flowShort = conversation.flow
+    ? t(conversation.flow.kind === "pyramid" ? "flowPyramidShort" : "flowLinearShort")
+    : "";
+  const tooltip = flowLabel ? `${t(label)} · ${flowLabel}` : t(label);
   return (
-    <span className={styles.badge} data-mode={type} data-compact={compact || undefined} title={t(label)}>
+    <span className={styles.badge} data-mode={type} data-compact={compact || undefined} title={tooltip}>
       {!compact ? <Icon size={12} aria-hidden="true" /> : null}
-      <span>{t(compact ? shortLabel : label)}</span>
+      <span>{!compact && flowShort ? `Scion · ${flowShort}` : t(compact ? shortLabel : label)}</span>
       {!compact && type === RoomTypes.autonomous ? (
         <>
           {" "}

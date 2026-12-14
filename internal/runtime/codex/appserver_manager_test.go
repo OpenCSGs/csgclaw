@@ -3445,6 +3445,8 @@ func TestAppServerManagerHelperProcess(t *testing.T) {
 		runAppServerHelper(t, func(index int, msg map[string]any) (map[string]any, bool) {
 			params, _ := msg["params"].(map[string]any)
 			switch msg["method"] {
+			case "config/read":
+				return rpcResult(msg["id"], map[string]any{"config": map[string]any{}}), true
 			case "thread/start":
 				if mode == "engine-tool-upgrade" {
 					tools := string(mustJSONRaw(t, params["dynamicTools"]))

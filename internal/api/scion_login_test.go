@@ -127,12 +127,18 @@ func TestScionLoginStartsProductionAuthorizationWhileSignedInToQA(t *testing.T) 
 		return login(r, input)
 	}))
 	h := &Handler{apps: s}
-	req := httptest.NewRequest(http.MethodPost, "http://localhost:18080/", strings.NewReader("{}"))
+	const returnURL = "http://localhost:18080/#/new?team=example"
+	req := httptest.NewRequest(http.MethodPost, "http://localhost:18080/", strings.NewReader(`{"return_url":"`+returnURL+`"}`))
 	req.SetPathValue("resource_id", resource.InstallationID)
 	rec := httptest.NewRecorder()
 	h.handleScionLogin(rec, req)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "https://opencsg.com/sso/login") {
 		t.Fatalf("response status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	for _, attempt := range h.scionLogins {
+		if attempt.returnURL != returnURL {
+			t.Fatalf("unexpected same-tab return URL: %q", attempt.returnURL)
+		}
 	}
 	var response auth.LoginResponse
 	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
@@ -165,6 +171,19 @@ func TestScionLoginStartsProductionAuthorizationWhileSignedInToQA(t *testing.T) 
 	}
 	if !h.withScionAccountStatus(resource).Authorized {
 		t.Fatal("QA workspace login must not invalidate distinct Scion authorization")
+	}
+
+	req = httptest.NewRequest(http.MethodPost, "http://localhost:18080/", strings.NewReader(`{"return_url":"`+returnURL+`","complete_in_new_tab":true}`))
+	req.SetPathValue("resource_id", resource.InstallationID)
+	rec = httptest.NewRecorder()
+	h.handleScionLogin(rec, req)
+	if rec.Code != http.StatusOK || len(h.scionLogins) != 1 {
+		t.Fatalf("expected a pending new-tab login, status = %d", rec.Code)
+	}
+	for _, attempt := range h.scionLogins {
+		if attempt.returnURL != "" {
+			t.Fatalf("new-tab authorization must show the completion page, got redirect to %q", attempt.returnURL)
+		}
 	}
 }
 
@@ -216,12 +235,15 @@ func TestScionAccountViewIgnoresLegacySharedCLIState(t *testing.T) {
 		got.LastErrorCode != "" || !got.CheckedAt.IsZero() || len(got.Bindings) != 1 {
 		t.Fatalf("incorrect Scion account status: %+v", got)
 	}
+	if got.ScionAccountAuthorizedAt == nil || got.ScionAccountAuthorizedAt.IsZero() {
+		t.Fatal("saved Scion authorization has no timestamp")
+	}
 
 	if err := reopened.SaveScionAccountCredential(item.InstallationID, nil); err != nil {
 		t.Fatal(err)
 	}
 	got = h.withScionAccountStatus(legacy)
-	if got.Authorized || !got.Disconnected || got.Status != "needs_configuration" {
+	if got.Authorized || !got.Disconnected || got.Status != "needs_configuration" || got.ScionAccountAuthorizedAt != nil {
 		t.Fatalf("cleared authorization still appeared connected: %+v", got)
 	}
 }
@@ -303,6 +325,46 @@ func TestScionLoginPreservesAgentOptInAndRepositoryScope(t *testing.T) {
 	items, err = service.List(ctx, bob.ID)
 	if err != nil || len(items) != 1 || items[0].ScionRepository != "bob/repo" {
 		t.Fatalf("sign-in changed repository scope: %+v, %v", items, err)
+	}
+}
+
+func TestScionAccountRotationRevokesOnlyPreviousAccountToken(t *testing.T) {
+	ctx := t.Context()
+	service, err := apps.NewService(filepath.Join(t.TempDir(), "scion.json"), apps.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = service.Close() })
+	resource, err := service.Create(ctx, "", apps.CreateRequest{AppID: "scion", Kind: apps.KindCLI})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := resource.InstallationID
+	previous := apps.ScionAccountCredential{Token: "scn_pat_fixture", ID: "old-account", Subject: "alice"}
+	if err := service.SaveScionAccountCredential(id, &previous); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.RememberScionBindingCredential(id, "scoped-token"); err != nil {
+		t.Fatal(err)
+	}
+	var revoked []string
+	conn := scionRPCFake{invoke: func(ctx context.Context, method string, input []byte) []byte {
+		md, _ := metadata.FromOutgoingContext(ctx)
+		if method != "/scion.v1.AdminService/RevokeToken" || strings.Join(md.Get("authorization"), "") != "Bearer new-access" {
+			t.Fatalf("unexpected Scion revocation request: %s", method)
+		}
+		revoked = append(revoked, scionProtoField(input, 1))
+		return []byte{8, 1}
+	}}
+	h := &Handler{apps: service}
+	if err := h.retireScionAuthorization(ctx, conn, id, previous, "alice", "new-access"); err != nil {
+		t.Fatal(err)
+	}
+	if len(revoked) != 1 || revoked[0] != "old-account" {
+		t.Fatalf("unexpected tokens revoked: %v", revoked)
+	}
+	if ids := service.ScionBindingCredentialIDs(id, "alice"); len(ids) != 1 || ids[0] != "scoped-token" {
+		t.Fatalf("scoped token tracking was lost: %v", ids)
 	}
 }
 

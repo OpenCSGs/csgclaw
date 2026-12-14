@@ -1,6 +1,7 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
+import { createTranslator } from "@/shared/i18n";
 import { RoomMembersPanel, type RoomMembersPanelProps } from "./RoomMembersPanel";
 
 const worker = { id: "worker", name: "Worker", avatar: "avatar/3D-2.png" };
@@ -40,7 +41,8 @@ describe("RoomMembersPanel", () => {
     expect(screen.getByText("小管家")).toBeVisible();
     expect(screen.getByText("user-manager")).toBeVisible();
     expect(screen.getByRole("checkbox", { name: "Reviewer" })).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "removeMember 小管家" }));
+    await user.click(screen.getByRole("button", { name: "memberActions" }));
+    await user.click(screen.getByRole("menuitem", { name: "removeMemberTitle" }));
     expect(onRemoveMember).toHaveBeenCalledWith("user-manager");
   });
 
@@ -80,7 +82,7 @@ describe("RoomMembersPanel", () => {
     expect(screen.getByRole("checkbox", { name: "Worker" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "inviteSelectedMembers" })).toBeDisabled();
     expect(screen.getByRole("alert")).toHaveTextContent("Request failed");
-    expect(screen.queryByRole("button", { name: "removeMember Admin" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "memberActions" })).not.toBeInTheDocument();
   });
 
   it("makes the covered chat unavailable while preserving settings dialog Escape handling", async () => {
@@ -108,4 +110,106 @@ describe("RoomMembersPanel", () => {
     unmount();
     expect(chatAction.inert).toBe(false);
   });
+});
+
+it("confirms the appointment before moving the leader badge", async () => {
+  const user = userEvent.setup();
+  const onChange = vi.fn().mockRejectedValueOnce(new Error("Update failed")).mockResolvedValue(undefined);
+  const dev = { id: "dev", name: "Developer", role: "worker" };
+  const qa = { id: "qa", name: "QA", role: "worker" };
+  const t = createTranslator("zh");
+  function Harness() {
+    const [id, setLeader] = useState("dev");
+    return (
+      <RoomMembersPanel
+        {...props({
+          members: [dev, qa],
+          t,
+          coordinator: {
+            id,
+            onChange: async (next) => {
+              await onChange(next);
+              setLeader(next);
+            },
+          },
+        })}
+      />
+    );
+  }
+  render(<Harness />);
+  const badge = () => screen.getByText(t("scionLeader"), { exact: true });
+  expect(badge().parentElement?.parentElement).toHaveTextContent("Developer");
+  expect(screen.getByText(/先在 Scion 议题评论里记录交付结果，再回到原任务话题 @ 下一位接手人/)).toBeVisible();
+  const appoint = async () => {
+    await user.click(screen.getByRole("button", { name: t("memberActions", { name: "QA" }) }));
+    const menu = within(screen.getByRole("menu"));
+    expect(menu.getByRole("menuitem", { name: t("removeMemberTitle") })).toBeVisible();
+    await user.click(menu.getByRole("menuitem", { name: t("scionMakeLeader") }));
+    return within(screen.getByRole("dialog", { name: t("scionLeaderConfirmTitle", { name: "QA" }) }));
+  };
+  let dialog = await appoint();
+  expect(onChange).not.toHaveBeenCalled();
+  await user.click(dialog.getByRole("button", { name: t("cancel") }));
+  expect(onChange).not.toHaveBeenCalled();
+  expect(badge().parentElement?.parentElement).toHaveTextContent("Developer");
+  dialog = await appoint();
+  await user.click(dialog.getByRole("button", { name: t("scionMakeLeader") }));
+  expect(onChange).toHaveBeenCalledWith("qa");
+  expect(dialog.getByRole("alert")).toHaveTextContent(t("scionLeaderSaveFailed"));
+  expect(badge().parentElement?.parentElement).toHaveTextContent("Developer");
+  await user.click(dialog.getByRole("button", { name: t("scionMakeLeader") }));
+  expect(onChange).toHaveBeenCalledTimes(2);
+  expect(badge().parentElement?.parentElement).toHaveTextContent("QA");
+  expect(screen.queryByRole("button", { name: t("memberActions", { name: "QA" }) })).not.toBeInTheDocument();
+});
+
+it("edits the current leader's room instructions and restores the server default", async () => {
+  const user = userEvent.setup();
+  const onSave = vi.fn();
+  const t = createTranslator("zh");
+  const defaultValue = "在议题里直接 @ 接手人。";
+  function Harness() {
+    const [value, setValue] = useState("");
+    return (
+      <RoomMembersPanel
+        {...props({
+          members: [{ id: "dev", name: "Developer", role: "worker" }, worker],
+          t,
+          coordinator: {
+            id: "dev",
+            instructions: {
+              defaultValue,
+              value,
+              onSave: async (next) => {
+                await onSave(next);
+                setValue(next);
+              },
+            },
+          },
+        })}
+      />
+    );
+  }
+  render(<Harness />);
+  expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+  const trigger = screen.getByRole("button", { name: t("memberActions", { name: "Developer" }) });
+  await user.click(trigger);
+  await user.click(screen.getByRole("menuitem", { name: t("scionLeaderInstructions") }));
+  const dialog = screen.getByRole("dialog", { name: t("scionLeaderInstructions") });
+  const editor = within(dialog).getByRole("textbox", { name: t("scionLeaderInstructions") });
+  expect(editor).toHaveValue(defaultValue);
+  await user.clear(editor);
+  await user.type(editor, "汇报通过验收的议题。");
+  const save = within(dialog).getByRole("button", { name: t("save") });
+  await user.click(save);
+  expect(onSave).toHaveBeenCalledWith("汇报通过验收的议题。");
+  expect(await within(dialog).findByRole("status")).toHaveTextContent(t("scionLeaderInstructionsSaved"));
+  await user.click(within(dialog).getByRole("button", { name: t("scionLeaderInstructionsReset") }));
+  expect(editor).toHaveValue(defaultValue);
+  expect(onSave).toHaveBeenCalledTimes(1);
+  await user.click(save);
+  expect(onSave).toHaveBeenLastCalledWith("");
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(trigger).toHaveFocus();
 });

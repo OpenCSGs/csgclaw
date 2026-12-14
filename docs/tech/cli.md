@@ -156,6 +156,8 @@ csgclaw serve --config /path/to/config.toml
 csgclaw --endpoint http://127.0.0.1:18080 serve
 ```
 
+In CSGHub cloud deployments, `serve` can sign in at startup with `CSGHUB_USER_TOKEN` and a Hub or model gateway URL. It reads the Hub API from `CSGHUB_API_BASE_URL`, the public site from `CSGHUB_BASE_URL`, and the gateway from `CSGCLAW_LLM_BASE_URL` or `CSGHUB_AIGATEWAY_URL`. A single recognizable endpoint is enough to derive the others using the site mappings. The first login retrieves the username and UUID from the Hub and refreshes the model catalog. Restarts reuse the saved session and catalog. Startup skips login when the token or a resolvable Hub is missing and continues if verification fails.
+
 ### `csgclaw stop`
 
 Stops the daemonized local server.

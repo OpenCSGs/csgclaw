@@ -278,6 +278,12 @@ export function fetchAgentSkillSummaries(agentID: string, signal?: AbortSignal):
   return get(`api/v1/agents/${encodeURIComponent(agentID)}/skill-summaries`, { signal });
 }
 
+// Batch skill health for the agents overview: one request for every agent,
+// returning only skills whose metadata failed to load.
+export function fetchAgentSkillHealth(signal?: AbortSignal): Promise<Record<string, AgentSkillSummary[]>> {
+  return get("api/v1/agents/skill-health", { signal });
+}
+
 export function fetchAgentSkillsFile(agentID: string, skillsPath: string): Promise<WorkspaceFile> {
   const params = new URLSearchParams({ path: skillsPath });
   return get(`api/v1/agents/${encodeURIComponent(agentID)}/skills/file?${params.toString()}`);
@@ -361,10 +367,21 @@ export async function fetchAgentProfileModels(draft: AgentProfileModelRequest): 
   return post("api/v1/agent-profiles/models", modelPayload(draft));
 }
 
+export function listServerDirectories(path: string, signal?: AbortSignal) {
+  const params = new URLSearchParams({ path });
+  return get<{ path: string; parent: string; directories: { name: string; path: string }[] }>(
+    `api/v1/local/directories?${params}`,
+    { signal },
+  );
+}
+
 export async function pickHostDirectoryRequest(): Promise<HostDirectoryPickResult> {
   try {
-    const response = await post<{ path?: string | null } | undefined>("api/v1/local/directory-picker", {});
-    const path = String(response?.path ?? "").trim();
+    const response = await post<{ path?: string | null } | undefined>(
+      "api/v1/local/directory-picker?local_client=1",
+      {},
+    );
+    const path = String(response?.path ?? "");
     return path ? { status: "selected", path } : { status: "canceled" };
   } catch (error) {
     const status = Number((error as { status?: unknown })?.status ?? 0);
@@ -636,4 +653,39 @@ export function fetchArchivedAgents(): Promise<AgentLike[]> {
 }
 export function permanentlyDeleteAgent(id: string, name: string): Promise<void> {
   return del(`api/v1/agents/${encodeURIComponent(id)}`, { json: { name } });
+}
+
+export type AgentToolControl = {
+  id: string;
+  group: "builtin" | "platform";
+  tools?: string[];
+  enabled: boolean;
+};
+
+export type AgentToolControls = {
+  tools: AgentToolControl[];
+  resource_version: string;
+  restart_required: boolean;
+  restart_retry_available?: boolean;
+};
+
+export async function fetchAgentToolControls(agentID: string, signal?: AbortSignal): Promise<AgentToolControls> {
+  return validateAgentToolControls(await get(`api/v1/agents/${encodeURIComponent(agentID)}/tools`, { signal }));
+}
+
+export async function updateAgentToolControls(
+  agentID: string,
+  resourceVersion: string,
+  states: Record<string, boolean>,
+): Promise<AgentToolControls> {
+  return validateAgentToolControls(
+    await put(`api/v1/agents/${encodeURIComponent(agentID)}/tools`, { resource_version: resourceVersion, states }),
+  );
+}
+
+function validateAgentToolControls(result: AgentToolControls): AgentToolControls {
+  if (!Array.isArray(result?.tools) || typeof result.resource_version !== "string") {
+    throw new Error("Invalid agent tools response");
+  }
+  return result;
 }

@@ -10,14 +10,14 @@ import (
 )
 
 func validateCollaborationConfiguration(room apitypes.Room, configuration *taskconfig.Config) (*taskconfig.Config, error) {
-	if !room.IsOnDemand() && !room.IsAutonomous() {
+	if !room.IsOnDemand() && !room.UsesUnreadNotifications() {
 		return nil, fmt.Errorf("workspace configuration requires a collaboration room")
 	}
 	cfg := *configuration
 	if cfg.ModelID != "" || cfg.ModelProviderID != "" || cfg.ReasoningEffort != "" || cfg.ExecutionMode != "" {
 		return nil, fmt.Errorf("collaboration rooms share a working directory; each agent keeps its own model and permissions")
 	}
-	cfg.WorkspaceDir = strings.TrimSpace(cfg.WorkspaceDir)
+	cfg.WorkspaceDir = taskconfig.NormalizeWorkspaceDir(cfg.WorkspaceDir)
 	if cfg.WorkspaceDir != "" {
 		if !filepath.IsAbs(cfg.WorkspaceDir) {
 			return nil, fmt.Errorf("working directory must be absolute")
@@ -46,7 +46,8 @@ func (h *Handler) applyRoomTeamGuide(req *apitypes.CreateRoomRequest) error {
 	if req.SourceTeamID == "" {
 		return nil
 	}
-	if req.IsDirect || (apitypes.NormalizeRoomType(req.Type) != apitypes.RoomTypeOnDemand && apitypes.NormalizeRoomType(req.Type) != apitypes.RoomTypeAutonomous) {
+	room := apitypes.Room{Type: req.Type, IsDirect: req.IsDirect, ScionRepository: req.ScionRepository}
+	if room.IsDirect || (!room.IsOnDemand() && !room.UsesUnreadNotifications()) {
 		return fmt.Errorf("team guides require a collaboration room")
 	}
 	if h.im != nil {
@@ -55,6 +56,7 @@ func (h *Handler) applyRoomTeamGuide(req *apitypes.CreateRoomRequest) error {
 				return fmt.Errorf("client_request_id already belongs to another conversation")
 			}
 			req.CollaborationGuide = saved.CollaborationGuide
+			req.CoordinatorID = saved.CoordinatorID
 			return nil
 		}
 	}
@@ -66,5 +68,8 @@ func (h *Handler) applyRoomTeamGuide(req *apitypes.CreateRoomRequest) error {
 		return fmt.Errorf("team not found")
 	}
 	req.CollaborationGuide = meta.CollaborationGuide
+	if req.ScionRepository != "" {
+		req.CoordinatorID = h.resolveCSGClawParticipantUserID(meta.LeadAgentID)
+	}
 	return nil
 }

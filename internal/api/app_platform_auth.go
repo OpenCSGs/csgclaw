@@ -202,7 +202,7 @@ func (h *Handler) authorizeAgentPlatformRoute(r *http.Request, agentID string) b
 			if sender != "" && !actor.matches(sender) {
 				return false
 			}
-			target := map[string]any{"room_id": payload["room_id"]}
+			target := map[string]any{"room_id": payload["room_id"], "mention_id": payload["mention_id"], "content": payload["content"]}
 			relation, _ := payload["relates_to"].(map[string]any)
 			if platformText(relation, "rel_type") == im.RelationTypeThread {
 				target["thread_root_id"] = relation["event_id"]
@@ -212,8 +212,13 @@ func (h *Handler) authorizeAgentPlatformRoute(r *http.Request, agentID string) b
 			}
 			roomID := platformText(target, "room_id")
 			payload["room_id"] = roomID
-			if threadRootID := platformText(target, "thread_root_id"); threadRootID != "" && (relation == nil || platformText(relation, "rel_type") == im.RelationTypeThread) {
-				payload["relates_to"] = map[string]string{"rel_type": im.RelationTypeThread, "event_id": threadRootID}
+			if relation == nil || platformText(relation, "rel_type") == im.RelationTypeThread {
+				if thread := platformText(target, "thread_root_id"); thread != "" {
+					payload["relates_to"] = map[string]string{"rel_type": im.RelationTypeThread, "event_id": thread}
+				} else if platformText(relation, "event_id") != "" {
+					// Scion may redirect a valid topic reply to the human in main chat.
+					delete(payload, "relates_to")
+				}
 			}
 			payload["sender_id"] = actor.bridgeID
 			setPlatformRequestBody(r, payload)

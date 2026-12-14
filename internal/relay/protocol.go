@@ -16,31 +16,47 @@ const Subprotocol = "csgrelay.v1"
 
 const CapabilityInputFiles = "input_files"
 const CapabilityResourceRefs = "resource_refs"
+const CapabilityResourceQuery = "resource_query_v1"
+const CapabilityCallerContext = "caller_context_v1"
 
 type Agent struct {
-	Capabilities  []string   `json:"capabilities,omitempty"`
-	ID            string     `json:"id"`
-	Name          string     `json:"name"`
-	Description   string     `json:"description"`
-	OwnerID       string     `json:"owner_id"`
-	PublisherID   string     `json:"publisher_id"`
-	Visibility    string     `json:"visibility"`
-	Executor      string     `json:"executor"`
-	SourceAgentID string     `json:"source_agent_id"`
-	Status        string     `json:"status"`
-	StatusReason  string     `json:"status_reason,omitempty"`
-	Busy          bool       `json:"busy"`
-	LastSeenAt    *time.Time `json:"last_seen_at"`
-	CreatedAt     time.Time  `json:"created_at"`
-	UpdatedAt     time.Time  `json:"updated_at"`
+	CallerContextAvailable bool       `json:"caller_context_available,omitempty"`
+	ResourceQueryAvailable bool       `json:"resource_query_available,omitempty"`
+	Capabilities           []string   `json:"capabilities,omitempty"`
+	ID                     string     `json:"id"`
+	Name                   string     `json:"name"`
+	Description            string     `json:"description"`
+	OwnerID                string     `json:"owner_id"`
+	PublisherID            string     `json:"publisher_id"`
+	Visibility             string     `json:"visibility"`
+	Executor               string     `json:"executor"`
+	SourceAgentID          string     `json:"source_agent_id"`
+	Status                 string     `json:"status"`
+	StatusReason           string     `json:"status_reason,omitempty"`
+	Busy                   bool       `json:"busy"`
+	LastSeenAt             *time.Time `json:"last_seen_at"`
+	CreatedAt              time.Time  `json:"created_at"`
+	UpdatedAt              time.Time  `json:"updated_at"`
 }
 
+const (
+	ExecutionStandard = "standard"
+	ExecutionReadOnly = "read_only"
+)
+
+type PersonalSettings struct {
+	ExecutionMode string `json:"execution_mode"`
+	KeepAwake     bool   `json:"keep_awake"`
+}
+
+// Personal settings are local execution policy and are never sent upstream.
 type PublishRequest struct {
-	Name          string `json:"name"`
-	Description   string `json:"description"`
-	Visibility    string `json:"visibility,omitempty"`
-	Executor      string `json:"executor,omitempty"`
-	SourceAgentID string `json:"source_agent_id"`
+	Personal      *PersonalSettings `json:"personal,omitempty"`
+	Name          string            `json:"name"`
+	Description   string            `json:"description"`
+	Visibility    string            `json:"visibility,omitempty"`
+	Executor      string            `json:"executor,omitempty"`
+	SourceAgentID string            `json:"source_agent_id"`
 }
 
 type Publication struct {
@@ -54,7 +70,14 @@ type AgentList struct {
 	NextCursor *string `json:"next_cursor"`
 }
 
+type CallerContext struct {
+	ConversationID   string `json:"conversation_id"`
+	DeviceName       string `json:"device_name,omitempty"`
+	AnchorResponseID string `json:"anchor_response_id,omitempty"`
+}
+
 type CallRequest struct {
+	CallerContext      *CallerContext               `json:"caller_context,omitempty"`
 	ResourceRefs       []apitypes.ResourceReference `json:"resource_refs,omitempty"`
 	Model              string                       `json:"model"`
 	Input              json.RawMessage              `json:"input"`
@@ -111,6 +134,12 @@ func (r Response) Text() string {
 }
 
 type Frame struct {
+	TranscriptID            string                       `json:"transcript_id,omitempty"`
+	ResourceQuery           string                       `json:"resource_query,omitempty"`
+	ResourcePage            json.RawMessage              `json:"resource_page,omitempty"`
+	CallerName              string                       `json:"caller_name,omitempty"`
+	CallerAccount           string                       `json:"caller_account,omitempty"`
+	CallerDevice            string                       `json:"caller_device,omitempty"`
 	ResourceRefs            []apitypes.ResourceReference `json:"resource_refs,omitempty"`
 	Capabilities            []string                     `json:"capabilities,omitempty"`
 	InputFiles              []File                       `json:"input_files,omitempty"`

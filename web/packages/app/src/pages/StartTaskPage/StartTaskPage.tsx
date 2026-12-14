@@ -1,18 +1,25 @@
+import { matchAgentSkillShorthand } from "@/api/agentResources";
 import { SidebarChevronIcon } from "@/components/business/Icons";
 import { useComposerCompact } from "@/shared/layout/useComposerCompact";
 import { usePersistedComposerDraft } from "@/hooks/usePersistedComposerDraft";
 import { ComposerDraftSaveNotice } from "@/components/business/ComposerDraftSaveNotice";
 import {
+  clearComposerDraftIfMatches,
+  forgetDraftCopy,
   getComposerDraft,
+  linkCopiedDraft,
+  releaseSentDraft,
   saveComposerDraft,
   startTaskDraftKey,
   subscribeToComposerDraft,
 } from "@/shared/storage/composerDrafts";
 import { isResourceSnapshot } from "@/models/agentResources";
-import { isStoredTaskPromptMention, type TaskPromptMention } from "./taskPromptMentions";
+import { scionRecipientIDs } from "@/models/scion";
+import { isStoredTaskPromptMention, type TaskPromptMention, withoutTaskPromptFiles } from "./taskPromptMentions";
 import conversationSendButtonStyles from "@/components/business/ConversationPane/ConversationSendButton.module.css";
 import { CloudPrivacyDialog } from "@/components/business/CloudPrivacyDialog";
 import { useCloudSendConsent } from "@/hooks/workspace/useCloudSendConsent";
+import { usePersonalDrive } from "@/hooks/workspace/usePersonalDrive";
 import { useCloudAgents } from "@/hooks/workspace/useCloudAgents";
 import { createUUID } from "@/shared/lib/uuid";
 import { ResourceTag } from "@/components/business/ResourceTag";
@@ -67,7 +74,7 @@ import {
 } from "@/models/agents";
 import { modelProviderConfigUsesOpenCSG } from "@/models/modelProviders";
 import { taskConversationTitle } from "@/models/taskConversations";
-import { RoomTypes, type IMConversation } from "@/models/conversations";
+import { localIdentitiesMatch, RoomTypes, type IMConversation } from "@/models/conversations";
 import styles from "./StartTaskPage.module.css";
 import { TargetPicker, SOLO_TEAM_ID } from "./components/TargetPicker";
 import {
@@ -95,6 +102,7 @@ import {
   normalizeSlashShorthandForPayload,
   suggestedSlashCommandNames,
   slashCommandLabel,
+  slashShorthandCandidate,
 } from "@/models/slashCommands";
 import {
   buildSlashPickerState,
@@ -103,6 +111,7 @@ import {
 } from "@/hooks/workspace/useConversationController";
 import { useInfiniteAgentSkills } from "@/hooks/workspace/useInfiniteAgentSkills";
 import { useSlashSelection } from "@/hooks/workspace/useSlashSelection";
+import { workspaceAccess } from "@/hooks/workspace/useWorkspaceDirectory";
 import { useTaskPromptMentions } from "./useTaskPromptMentions";
 import { TaskPromptEditor } from "./components/TaskPromptEditor";
 import {
@@ -110,6 +119,7 @@ import {
   useComposerResourcePicker,
 } from "@/components/business/ConversationResourcePicker";
 import { ComposerAddMenu } from "@/components/business/ConversationPane/ComposerAddMenu";
+import { isCSGClawPublishedAgent } from "@/models/cloudAgents";
 import { cloudResourceScope } from "@/models/cloudResourceScope";
 import {
   resourceMessageInput,
@@ -121,6 +131,7 @@ import {
 } from "@/models/conversationResources";
 import { TaskConfigurationToolbar } from "@/components/business/TaskConfigurationToolbar";
 import { useWorkspaceDialogs } from "@/hooks/workspace/useWorkspaceDialogs";
+import { relativeDriveFolder } from "@/shared/storage/taskDirectories";
 import { TASK_EXAMPLES_HIDDEN_STORAGE_KEY } from "@/shared/storage/keys";
 import "@/components/business/ConversationPane/ConversationPane.css";
 
@@ -190,10 +201,30 @@ function StartTaskForm({
   );
   const cloud = useCloudAgents(controller.sidebarProps?.authStatus);
   const { openSettings } = useWorkspaceDialogs();
-  const [configuration, setConfiguration] = useState<TaskConfiguration>(initialConfiguration || {});
+  const personalDrive = usePersonalDrive(controller.sidebarProps?.authStatus);
+  const [draftConfiguration, setConfiguration] = useState<TaskConfiguration>(initialConfiguration || {});
+  const configuration = useMemo(() => {
+    if (!draftConfiguration.drive_id) return draftConfiguration;
+    const drive = personalDrive.data;
+    if (
+      drive &&
+      draftConfiguration.drive_id === drive.drive_id &&
+      relativeDriveFolder(drive.mount_point, draftConfiguration.workspace_dir ?? "") !== undefined
+    ) {
+      return draftConfiguration;
+    }
+    return { ...draftConfiguration, drive_id: drive?.drive_id, workspace_dir: drive?.mount_point };
+  }, [draftConfiguration, personalDrive.data]);
+  const resolvingDrive = Boolean(
+    draftConfiguration.drive_id &&
+    controller.sidebarProps?.authStatus?.authenticated &&
+    !personalDrive.data &&
+    !personalDrive.unavailable,
+  );
   const [{ target: targetOverride, revision }, setTarget] = useState({ target: initialTarget, revision: 0 });
   const target = targetOverride || location.state?.draftSelection?.target || "";
   const [collaborationMode, setCollaborationMode] = useState<keyof typeof collaborationModes>(RoomTypes.onDemand);
+  const [scionRepo, setScionRepo] = useState("");
   const collaborationModeID = useId();
   const { title: modeTitle, hint: modeHint, icon: ModeIcon } = collaborationModes[collaborationMode];
   const [examplesHidden, setExamplesHidden] = useState(() => {
@@ -243,15 +274,29 @@ function StartTaskForm({
   const selectedAgent = agents.find((agent) => selected === `agent:${agent.id}`);
   const managerDirect = Boolean(manager && selectedAgent?.id === manager.id);
   const selectedTeam = teams.find((team) => selected === `team:${team.id}`);
-  const autonomous = !selectedAgent && !selectedCloud && collaborationMode === RoomTypes.autonomous;
+  const scion = !!scionRepo && !selected.startsWith("cloud:");
+  const scionConfiguration = {
+    ...configuration,
+    workspace_dir: undefined,
+    drive_id: undefined,
+    scion_repository: undefined,
+  };
+  const coordinator = agents.find((agent) => agent.id === selectedTeam?.lead_agent_id) ?? manager;
+  const groupMode = scion ? RoomTypes.scion : collaborationMode;
+  const peerRoom = !selectedAgent && !selectedCloud && groupMode !== RoomTypes.onDemand;
   const cloudTarget = selected.startsWith("cloud:");
   const cloudRecipientUnavailable = cloudTarget && !selectedCloud;
   const workspaceDir =
-    !cloudTarget && (!selectedAgent || supportsTaskConfiguration(selectedAgent))
+    !cloudTarget && !scion && (!selectedAgent || supportsTaskConfiguration(selectedAgent))
       ? configuration.workspace_dir
       : undefined;
+  const access = workspaceAccess(
+    controller.sidebarProps?.authStatus,
+    scion ? undefined : (configuration.drive_id ?? draftConfiguration.drive_id),
+    personalDrive.isSuccess ? personalDrive.data.drive_id : undefined,
+  );
   const automaticWorkspace = !cloudTarget && !selectedAgent && !workspaceDir;
-  const workspaceAgent = cloudTarget || automaticWorkspace ? undefined : (selectedAgent ?? manager);
+  const workspaceAgent = cloudTarget || scion || automaticWorkspace ? undefined : (selectedAgent ?? manager);
   const workspaceAgentID = workspaceAgent?.id || "";
   const userID = sidebar?.currentUserID ?? "";
   const awaitingAgent = selected.startsWith("agent:") && !selectedAgent;
@@ -264,8 +309,22 @@ function StartTaskForm({
           userID,
           selected,
           selectedCloud?.connectionID ?? "",
-          workspaceDir || (selectedAgent ? String(agentRuntimeOptions(selectedAgent).local_workspace_dir || "") : ""),
+          scion
+            ? "scion://" + scionRepo
+            : workspaceDir ||
+                (selectedAgent ? String(agentRuntimeOptions(selectedAgent).local_workspace_dir || "") : ""),
         ));
+
+  function draftKeyForWorkspace(dir: string | undefined) {
+    return awaitingAgent
+      ? startTaskDraftKey(userID, `pending:${target || "default"}`, "", dir)
+      : startTaskDraftKey(
+          userID,
+          selected,
+          selectedCloud?.connectionID ?? "",
+          dir || (selectedAgent ? String(agentRuntimeOptions(selectedAgent).local_workspace_dir || "") : ""),
+        );
+  }
   const removedAttachments = removed?.key === draftKey ? removed.attachments : [];
   const {
     draft: startDraft,
@@ -281,19 +340,43 @@ function StartTaskForm({
     const content = readStartDraft(current.content);
     const text = content.text ? `${content.text}\n\n${pending.text}` : pending.text;
     saveComposerDraft(draftKey, { ...content, text }, current.attachments);
-    saveComposerDraft(pendingDraftKey, null, []);
+    // Only drop the draft this tab read; another tab may have saved since.
+    clearComposerDraftIfMatches(pendingDraftKey, getComposerDraft(pendingDraftKey));
     if (!target) rememberSelection(selected, configuration);
   }, [configuration, draftKey, pendingDraftKey, rememberSelection, selected, selectedAgent, target]);
   const {
-    content: { text: draft, resources, mentions },
+    content: { text: draft, resources: storedResources, mentions },
     attachments,
   } = startDraft;
+  const attachmentOnly = Boolean(
+    selectedCloud && isCSGClawPublishedAgent(selectedCloud) && !selectedCloud.relayResourceQuery,
+  );
+  const resources = attachmentOnly ? [] : storedResources;
   const selectedAttachments = attachments.filter(hasAttachmentFile);
   const missingAttachments = attachments.length !== selectedAttachments.length;
 
   function setDraft(text: string, mentions: TaskPromptMention[] = []) {
     updateStartDraft(draftKey, (current) => ({ ...current, content: { ...current.content, text, mentions } }));
     if (text && !target && selectedAgent) rememberSelection(selected, configuration);
+  }
+
+  function carryDraftTo(nextKey: string) {
+    if (!draftKey || !nextKey || nextKey === draftKey) return;
+    const targetDraft = getComposerDraft(nextKey);
+    const existing = readStartDraft(targetDraft.content);
+    if (existing.text || existing.resources.length || targetDraft.attachments.length) return;
+    const sourceDraft = getComposerDraft(draftKey);
+    const source = readStartDraft(sourceDraft.content);
+    if (!source.text && !source.resources.length && !sourceDraft.attachments.length) return;
+    // Text, resources, and uploaded attachments belong to the draft, not the
+    // directory. File mentions are workspace paths, so strip those below.
+    const next = withoutTaskPromptFiles(source.text, source.mentions);
+    saveComposerDraft(
+      nextKey,
+      serializeStartDraft({ text: next.text, resources: source.resources, mentions: next.mentions }),
+      sourceDraft.attachments,
+    );
+    linkCopiedDraft(draftKey, nextKey);
   }
 
   function setResources(change: ResourceSnapshot[] | ((current: ResourceSnapshot[]) => ResourceSnapshot[])) {
@@ -332,7 +415,9 @@ function StartTaskForm({
       );
   }, [agents, selectedAgent, selectedTeam, selected, manager]);
   const resourceAgentID = selectedCloud
-    ? cloudResourceScope(selectedCloud.id, selectedCloud.connectionID)
+    ? attachmentOnly
+      ? undefined
+      : cloudResourceScope(selectedCloud.id, selectedCloud.connectionID)
     : supportsTaskConfiguration(selectedAgent)
       ? selectedAgent?.id || undefined
       : undefined;
@@ -347,6 +432,7 @@ function StartTaskForm({
     value: draft,
     onChange: setDraft,
     chosen: mentions,
+    workspaceAccess: access,
     members: mentionMembers,
     editorRef,
     workspaceAgentID,
@@ -378,11 +464,30 @@ function StartTaskForm({
   const readySidebar = sidebar;
   const { t } = sidebar;
   const entry = controller.taskEntry;
-  const recipient = selectedCloud ? undefined : selectedAgent || manager;
-  const selectedProfile = recipient
-    ? effectiveConversationProfile(recipient, selectedAgent ? configuration : undefined, controller.modelProviders)
-    : null;
-  const modelMissing = recipient && (selectedProfile?.profile_complete === false || !selectedProfile?.model_id);
+  function recipientProfiles(prompt: string) {
+    if (selectedCloud) return [];
+    let recipients = [selectedAgent ?? manager];
+    if (scion && !selectedAgent) {
+      const addressed = scionRecipientIDs(
+        promptMentions.serialize(prompt),
+        mentionMembers,
+        resolveAgentChannelUserID(coordinator) || coordinator?.id,
+      );
+      recipients = agents.filter((agent) =>
+        addressed.some(
+          (id) => localIdentitiesMatch(id, resolveAgentChannelUserID(agent)) || localIdentitiesMatch(id, agent.id),
+        ),
+      );
+    }
+    return recipients.flatMap((agent) =>
+      agent
+        ? [effectiveConversationProfile(agent, selectedAgent ? configuration : undefined, controller.modelProviders)]
+        : [],
+    );
+  }
+  const missingModel = (profile: ReturnType<typeof effectiveConversationProfile>) =>
+    profile?.profile_complete === false || !profile?.model_id;
+  const modelMissing = recipientProfiles(draft).some(missingModel);
   const targetName = selectedCloud?.name || selectedAgent?.name || selectedTeam?.title || t("taskEntrySolo");
 
   function resetFilePanel(nextCloud = cloudTarget, clearDrafts = false) {
@@ -398,7 +503,7 @@ function StartTaskForm({
     });
   }
 
-  function messageInput(prompt: string) {
+  function messageInput(prompt: string, matchedSkill = "") {
     if (selectedCloud && !resources.length) return { content: prompt.trim(), resource_refs: [] };
     if (selectedCloud)
       return resourceMessageInput(
@@ -410,8 +515,9 @@ function StartTaskForm({
       ? resourceMessageInput(
           resources.map((resource) => resourceSegment(resource)),
           content,
+          matchedSkill,
         )
-      : { content: normalizeSlashShorthandForPayload(content), resource_refs: [] };
+      : { content: normalizeSlashShorthandForPayload(content, matchedSkill), resource_refs: [] };
   }
   const actionSuggestions = resourcePicker.active ? [] : composerActionSuggestions(draft, managerDirect);
   const composerHelpId = `${panelID}-composer-help`;
@@ -419,6 +525,7 @@ function StartTaskForm({
   const draftFileCount = promptMentions.fileReferences(draft).length;
   const cloudOffline = Boolean(selectedCloud && selectedCloud.status !== "online");
   const cannotSend =
+    (!scion && resolvingDrive) ||
     busy ||
     (awaitingAgent && !target) ||
     cloudRecipientUnavailable ||
@@ -427,7 +534,7 @@ function StartTaskForm({
     resourcePicker.active ||
     !canSendResources(draftInput.content, draftInput.resource_refs, attachments.length + draftFileCount) ||
     Boolean(modelMissing);
-  const sendLabel = t(uploadProgress !== null ? "stopSending" : autonomous ? "send" : "taskEntryStart");
+  const sendLabel = t(uploadProgress !== null ? "stopSending" : peerRoom ? "send" : "taskEntryStart");
 
   function syncSlash(editor: HTMLTextAreaElement) {
     const query =
@@ -504,6 +611,7 @@ function StartTaskForm({
       setRemoved(null);
       setAttachmentWarning("");
       setUploadFailed(false);
+      setScionRepo("");
       setTarget({ target: managerTarget, revision: targetRevision.current });
       setConfiguration({});
       rememberSelection(managerTarget, {});
@@ -577,8 +685,7 @@ function StartTaskForm({
     return false;
   }
 
-  function clearDraft() {
-    updateStartDraft(draftKey, () => ({ content: emptyStartDraft, attachments: [] }));
+  function resetDraftUI() {
     setRemoved(null);
     setAttachmentWarning("");
     setUploadFailed(false);
@@ -586,6 +693,12 @@ function StartTaskForm({
     setError("");
     promptMentions.reset();
     resetFilePanel(cloudTarget, true);
+  }
+
+  function clearDraft() {
+    forgetDraftCopy(draftKey);
+    updateStartDraft(draftKey, () => ({ content: emptyStartDraft, attachments: [] }));
+    resetDraftUI();
   }
 
   function addAttachments(files: File[]) {
@@ -619,16 +732,17 @@ function StartTaskForm({
       setError(t("slashManagerOnly"));
       return;
     }
-    const input = messageInput(prompt);
+    const draftInput = messageInput(prompt);
     const fileReferences = selectedCloud ? [] : promptMentions.fileReferences(prompt);
     if (
       inFlight.current ||
+      (!scion && resolvingDrive) ||
       (awaitingAgent && !target) ||
       cloudRecipientUnavailable ||
       cloudOffline ||
       (!empty &&
         (missingAttachments ||
-          !canSendResources(input.content, input.resource_refs, attachments.length + fileReferences.length)))
+          !canSendResources(draftInput.content, draftInput.resource_refs, attachments.length + fileReferences.length)))
     )
       return;
     if (!selectedCloud && !selectedAgent && !selectedTeam && selected !== "solo") {
@@ -651,16 +765,32 @@ function StartTaskForm({
     setError("");
     const releaseDraft = subscribeToComposerDraft(draftKey, () => {});
     try {
-      if (modelMissing) throw new Error(t("taskEntryModelMissing"));
+      const profiles = recipientProfiles(prompt);
+      if (profiles.some(missingModel)) throw new Error(t("taskEntryModelMissing"));
+      const matchedSkill =
+        !empty && slashAgentID && slashShorthandCandidate(draftInput.content)?.name === "use-skill"
+          ? await matchAgentSkillShorthand(draftInput.content, slashAgentID, Boolean(resourceAgentID)).catch(() => "")
+          : "";
+      const input = matchedSkill ? messageInput(prompt, matchedSkill) : draftInput;
+      if (
+        matchedSkill &&
+        !canSendResources(input.content, input.resource_refs, attachments.length + fileReferences.length)
+      ) {
+        setError(t("composerResourceMessageInvalid"));
+        return;
+      }
       if (!empty) {
-        if (modelProviderConfigUsesOpenCSG(selectedProfile) && !readySidebar.onRequireOpenCSGAuthentication?.()) return;
-        const provider = normalizeAuthProviderName(selectedProfile?.provider);
+        if (profiles.some(modelProviderConfigUsesOpenCSG) && !readySidebar.onRequireOpenCSGAuthentication?.()) return;
         if (
-          providerNeedsAuth(provider) &&
-          controller.agentViewProps?.authStatuses?.[provider]?.authenticated === false
-        ) {
+          profiles.some((profile) => {
+            const provider = normalizeAuthProviderName(profile?.provider);
+            return (
+              providerNeedsAuth(provider) &&
+              controller.agentViewProps?.authStatuses?.[provider]?.authenticated === false
+            );
+          })
+        )
           throw new Error(t("authRequired"));
-        }
       }
       let room = created.current;
       if (!room) {
@@ -675,7 +805,8 @@ function StartTaskForm({
                   ...agentIDs.map((id) => resolveAgentChannelUserID(agents.find((item) => item.id === id)) || id),
                 ]),
               ).filter(Boolean);
-        if (!selectedCloud && !selectedAgent && !manager) throw new Error(t("taskEntryManagerMissing"));
+        if (!selectedCloud && !selectedAgent && !(scion ? coordinator : manager))
+          throw new Error(t("taskEntryManagerMissing"));
         if (selectedTeam && agentIDs.some((id) => !agents.some((agent) => agent.id === id))) {
           throw new Error(t("taskEntryMembersMissing"));
         }
@@ -686,15 +817,19 @@ function StartTaskForm({
           cloud_agent: selectedCloud
             ? { agent_id: selectedCloud.id, connection_id: selectedCloud.connectionID }
             : undefined,
-          type: selectedAgent || selectedCloud ? RoomTypes.free : collaborationMode,
+          type: selectedAgent || selectedCloud ? RoomTypes.free : groupMode,
+          ...(scion ? { scion_repository: scionRepo } : {}),
           is_direct: Boolean(selectedAgent || selectedCloud),
-          configuration: selectedCloud
-            ? undefined
-            : selectedAgent
-              ? supportsTaskConfiguration(selectedAgent)
-                ? configuration
-                : undefined
-              : { workspace_dir: configuration.workspace_dir },
+          configuration:
+            selectedCloud || (scion && !selectedAgent)
+              ? undefined
+              : selectedAgent
+                ? supportsTaskConfiguration(selectedAgent)
+                  ? scion
+                    ? scionConfiguration
+                    : configuration
+                  : undefined
+                : { workspace_dir: configuration.workspace_dir, drive_id: configuration.drive_id },
           source_team_id: selectedTeam?.id,
           manager_id:
             selectedAgent || selectedCloud ? undefined : resolveAgentChannelUserID(manager) || manager?.id || undefined,
@@ -735,7 +870,11 @@ function StartTaskForm({
         const message = upload.current
           ? await sendMessageRequest(payload, { signal: upload.current.signal, onUploadProgress: setUploadProgress })
           : await sendMessageRequest(payload);
-        if (getComposerDraft(draftKey) === submittedDraft) clearDraft();
+        releaseSentDraft(draftKey, submittedDraft);
+        // The send owns the persistent removal; this is only the local UI reset.
+        // A second unconditional clear here would delete a draft another tab
+        // saved between releaseSentDraft's compare and this line.
+        resetDraftUI();
         entry.onMessage(room.id, message);
       }
       entry.open(room);
@@ -792,7 +931,11 @@ function StartTaskForm({
             <p>
               {selectedAgent || selectedCloud
                 ? t("iaStartSubtitleDirect", { name: manager?.display_name || t("managerRoleBadge") })
-                : t(modeHint)}
+                : scion
+                  ? t("scionStartCoordinator", {
+                      name: coordinator?.display_name || coordinator?.name || t("managerRoleBadge"),
+                    })
+                  : t(modeHint)}
             </p>
           </header>
           <div className={styles.pane}>
@@ -820,6 +963,7 @@ function StartTaskForm({
                 setUploadFailed(false);
                 setSlashQuery(null);
                 const nextTarget = value.id === SOLO_TEAM_ID ? "solo" : `${value.kind}:${value.id}`;
+                setScionRepo("");
                 setTarget({ target: nextTarget, revision: targetRevision.current });
                 rememberSelection(nextTarget, {});
                 setConfiguration({});
@@ -920,7 +1064,7 @@ function StartTaskForm({
                         : null
                     }
                     mentionRanges={promptMentions.mentionRanges}
-                    aria-label={t(autonomous ? "inputPlaceholder" : "taskEntryPrompt")}
+                    aria-label={t(peerRoom ? "inputPlaceholder" : "taskEntryPrompt")}
                     aria-describedby={composerHelpId}
                     placeholder={
                       resources.length || attachments.length || draft.length
@@ -928,7 +1072,7 @@ function StartTaskForm({
                         : t(
                             selectedCloud
                               ? "cloudChatPlaceholder"
-                              : autonomous
+                              : peerRoom
                                 ? "inputPlaceholder"
                                 : "iaStartComposerPlaceholder",
                           )
@@ -1131,12 +1275,34 @@ function StartTaskForm({
                   {!selectedCloud ? (
                     <>
                       <TaskConfigurationToolbar
-                        configuration={configuration}
+                        repository={scionRepo}
+                        onRepositoryChange={(value) => {
+                          if (created.current || inFlight.current) return;
+                          promptMentions.reset();
+                          resetFilePanel(!!value, true);
+                          setRemoved(null);
+                          setAttachmentWarning("");
+                          setUploadFailed(false);
+                          setSlashQuery(null);
+                          if (value && draft.trim() && !draftFileCount) {
+                            const nextKey = startTaskDraftKey(userID, selected, "", "scion://" + value);
+                            const existing = getComposerDraft(nextKey);
+                            if (!readStartDraft(existing.content).text && !existing.attachments.length) {
+                              saveComposerDraft(nextKey, { ...emptyStartDraft, text: draft }, []);
+                            }
+                          }
+                          if (value) setConfiguration((current) => ({ ...current, scion_repository: undefined }));
+                          setScionRepo(value);
+                          requestID.current = createUUID();
+                        }}
+                        configuration={scion && !created.current ? scionConfiguration : configuration}
                         onChange={async (value) => {
                           if (targetRevision.current !== revision || inFlight.current) return;
                           if (created.current) await entry.patch(created.current.id, { configuration: value });
                           else requestID.current = createUUID();
                           if (value.workspace_dir !== configuration.workspace_dir) {
+                            const nextDraftKey = draftKeyForWorkspace(value.workspace_dir);
+                            carryDraftTo(nextDraftKey);
                             promptMentions.reset();
                             resetFilePanel(cloudTarget, true);
                             setRemoved(null);
@@ -1152,9 +1318,11 @@ function StartTaskForm({
                         agent={selectedAgent || manager}
                         showModel={Boolean(selectedAgent)}
                         showDirectory
+                        showScion={Boolean(selectedAgent)}
+                        personalDrive={personalDrive}
                         disabled={busy}
                       />
-                      {!selectedAgent ? (
+                      {!selectedAgent && !scion ? (
                         <SelectRoot
                           value={collaborationMode}
                           disabled={busy || Boolean(created.current)}
@@ -1343,6 +1511,7 @@ function StartTaskForm({
       <ChatSidePanel
         controller={sidePanel}
         fileScope={{
+          workspaceAccess: access,
           roomID: "",
           direct: Boolean(selectedAgent),
           sharedWorkspace: Boolean(workspaceDir && !selectedAgent),
@@ -1356,7 +1525,7 @@ function StartTaskForm({
         usersById={readySidebar.usersById}
         locale={readySidebar.locale}
         t={t}
-        toolKinds={cloudTarget ? ["browser"] : ["files", "browser"]}
+        toolKinds={cloudTarget || scion ? ["browser"] : ["files", "browser"]}
         onPreview={(item) => {
           if (!item.reference) return;
           sidePanel.openTab({

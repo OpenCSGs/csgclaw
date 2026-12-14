@@ -10,7 +10,7 @@ import (
 func IsAutonomousCoordinationNotice(message Message) bool {
 	meta, _ := message.Metadata["csgclaw"].(map[string]any)
 	kind, _ := meta["delivery_kind"].(string)
-	return kind == "autonomous_task_update"
+	return kind == "autonomous_task_update" || isScionInboxNotice(message)
 }
 
 // Activity records are observable data, never conversational wake-up events,

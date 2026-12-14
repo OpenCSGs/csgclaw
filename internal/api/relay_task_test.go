@@ -286,6 +286,48 @@ func TestCloudTaskInvalidOutputAttachmentsPreserveReplyAndContinue(t *testing.T)
 	}
 }
 
+func TestCloudTaskUsesCancelledResponseAsTranscriptAnchor(t *testing.T) {
+	room := im.Room{CloudAgent: &apitypes.CloudAgentReference{UserID: "cloud"}, Messages: []im.Message{
+		{ID: "user-message", SenderID: im.AdminUserID, Metadata: map[string]any{cloudTaskResponseKey: "resp_cancelled"}},
+		{ID: "agent-message", SenderID: "cloud", ClientMessageID: "relay-reply:user-message", Metadata: map[string]any{"relay_task_cancelled": true}},
+		{ID: "next-message", SenderID: im.AdminUserID, Metadata: map[string]any{cloudTaskResponseKey: "resp_current"}},
+	}}
+	if got := cloudTaskTranscriptAnchor(room, "next-message"); got != "resp_cancelled" {
+		t.Fatalf("transcript anchor = %q, want cancelled response", got)
+	}
+}
+
+func TestCloudTaskReportsStoppedTurnToCaller(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	const roomID = "cloud-task"
+	manager, connectionID := newCloudTaskTestRelay(t, ctx, "agt_cloud", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/v1/responses" {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(relay.Response{ID: "resp_stopped", Model: "agt_cloud", Status: "cancelled"})
+	})
+	svc := newPersistedCloudTaskTestService(t, filepath.Join(t.TempDir(), "state.json"), im.Room{
+		ID: roomID, Locale: "zh",
+		CloudAgent: &apitypes.CloudAgentReference{AgentID: "agt_cloud", UserID: "cloud", ConnectionID: connectionID},
+		Messages: []im.Message{{
+			ID: "pending", SenderID: im.AdminUserID, Content: "Continue", CreatedAt: time.Now(),
+			Metadata: map[string]any{cloudTaskUnsubmittedKey: true},
+		}},
+	})
+	h := &Handler{im: svc, relayManager: manager, relayContext: ctx}
+	h.runCloudTask(roomID)
+	room, _ := svc.Room(roomID)
+	if len(room.Messages) != 2 {
+		t.Fatalf("expected the request and stopped reply, got %+v", room.Messages)
+	}
+	reply := room.Messages[1]
+	if reply.Content != "云端智能体已停止处理这条消息。" || reply.Metadata["relay_task_cancelled"] != true || reply.Metadata["relay_task_failed"] != nil {
+		t.Fatalf("unexpected stopped reply: %+v", reply)
+	}
+}
+
 func TestCloudTaskModelFailureIsActionable(t *testing.T) {
 	for _, locale := range []string{"zh", "en"} {
 		text := cloudTaskFailureText(locale, "model_protocol_unsupported")
@@ -523,6 +565,75 @@ func TestCloudTaskSubmissionRetriesKeepIdentity(t *testing.T) {
 	saved, _ := svc.Room(room.ID)
 	if saved.Messages[len(saved.Messages)-2].Metadata[cloudTaskResponseKey] != "resp_existing" {
 		t.Fatal("response identity was not persisted")
+	}
+}
+
+func TestCloudTaskRestoresExpiredParentAfterCallerContextProbeFailure(t *testing.T) {
+	const id = "agt_123456789012345678901234"
+	var reconnecting atomic.Bool
+	var rejectedParent atomic.Int32
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/agent/instances":
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": []relay.CommunityInstance{{
+				ID: 1, Type: "csgclaw", Source: "external", Kind: "runtime", ContentID: id, Editable: true,
+				Relay: &relay.RelayRegistration{AgentID: id},
+			}}})
+		case "/api/v1/relay/v1/agents/" + id:
+			agent := relay.Agent{ID: id, Status: "online", CallerContextAvailable: true}
+			if reconnecting.Swap(false) {
+				agent.Status, agent.CallerContextAvailable = "offline", false
+			}
+			_ = json.NewEncoder(w).Encode(agent)
+		case "/api/v1/relay/v1/responses":
+			var req relay.CallRequest
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				t.Error(err)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if req.CallerContext == nil || req.CallerContext.AnchorResponseID != "resp_expired" {
+				t.Errorf("missing transcript anchor: %+v", req.CallerContext)
+			}
+			if req.PreviousResponseID == "resp_expired" {
+				rejectedParent.Add(1)
+				w.WriteHeader(http.StatusNotFound)
+				_ = json.NewEncoder(w).Encode(map[string]any{"error": relay.ProtocolError{Code: "response_not_found"}})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(relay.Response{ID: "resp_restored", Model: id, Status: "completed"})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer remote.Close()
+	source := func() (relay.SiteCredentials, error) {
+		return relay.SiteCredentials{Site: remote.URL, Token: "caller", User: "caller"}, nil
+	}
+	m, err := relay.NewManager(t.Context(), t.TempDir(), nil, relay.WithCommunity(relay.HubCommunity{Credentials: source}, source))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	entries, err := m.Discover(t.Context())
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("discover: %v, entries: %v", err, entries)
+	}
+	reconnecting.Store(true)
+	message := im.Message{ID: "followup", SenderID: im.AdminUserID, Content: "Continue", CreatedAt: time.Now(),
+		Metadata: map[string]any{cloudTaskUnsubmittedKey: true}}
+	room := im.Room{ID: "room", CloudAgent: &apitypes.CloudAgentReference{AgentID: id, ConnectionID: entries[0].ConnectionID, UserID: "cloud"},
+		Messages: []im.Message{
+			{ID: "reply", SenderID: "cloud", Metadata: map[string]any{"relay_response_id": "resp_expired"}},
+			message,
+		}}
+	h := &Handler{im: im.NewServiceFromBootstrap(cloudTaskTestBootstrap(room)), relayManager: m}
+	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+	defer cancel()
+	result, err := h.awaitCloudTask(ctx, room, message, "resp_expired")
+	if err != nil || result.ID != "resp_restored" || rejectedParent.Load() != 1 {
+		t.Fatalf("expected recovery after failed probe and expired parent, got %+v, rejected=%d, error=%v", result, rejectedParent.Load(), err)
 	}
 }
 

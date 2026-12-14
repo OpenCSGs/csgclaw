@@ -7,10 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,6 +22,8 @@ import (
 	"csgclaw/internal/activity"
 	"csgclaw/internal/agentengine"
 	agent "csgclaw/internal/agentengine/agents"
+	"csgclaw/internal/api"
+	"csgclaw/internal/auth"
 	csgclawchannel "csgclaw/internal/channel/csgclaw"
 	csgclawinteraction "csgclaw/internal/channel/csgclaw/interaction"
 	channelrender "csgclaw/internal/channel/csgclaw/render"
@@ -2245,7 +2251,182 @@ func (m *fakeFeishuBindingManager) Close() {
 	}
 }
 
-func TestRefreshStartupModelProvidersSkipsCSGHub(t *testing.T) {
+func TestRefreshStartupModelProvidersAfterTokenLogin(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		want := "Bearer fixture-token"
+		switch r.URL.Path {
+		case "/hf/api/whoami-v2":
+			fmt.Fprint(w, `{"name":"alice"}`)
+		case "/api/v1/user/alice":
+			fmt.Fprint(w, `{"data":{"username":"alice","uuid":"id-1"}}`)
+		case "/api/v1/namespaces/id-1/apikeys/builtin":
+			if r.URL.Query().Get("current_user") != "alice" {
+				t.Error("wrong current user")
+			}
+			fmt.Fprint(w, `{"data":{"token":"gk_fixture"}}`)
+		case "/aigateway/v1/models":
+			want = "Bearer gk_fixture"
+			if requests.Load() == 4 && r.Header.Get("X-Previous-Connection") != "" {
+				t.Error("new platform login used a previous connection header")
+			}
+			fmt.Fprint(w, `{"data":[{"id":"auto","metadata":{"auto_routing":{"default_profile":"balanced","profiles":[{"id":"balanced"}]}}}]}`)
+		default:
+			t.Errorf("unexpected request to %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+		if r.Header.Get("Authorization") != want {
+			t.Errorf("wrong credential for %s", r.URL.Path)
+		}
+	}))
+	defer server.Close()
+	t.Setenv("TEMPLATE_ID", "official.owner/template")
+	t.Setenv("CSGHUB_USER_TOKEN", "fixture-token")
+	t.Setenv("CSGHUB_USER_NAME", "")
+	t.Setenv("CSGHUB_USER_UUID", "")
+	t.Setenv("CSGHUB_API_BASE_URL", "")
+	t.Setenv("CSGHUB_BASE_URL", "")
+	t.Setenv("CSGCLAW_LLM_BASE_URL", "")
+	t.Setenv("CSGHUB_AIGATEWAY_URL", server.URL+"/aigateway")
+	cfg := config.Config{Server: config.ServerConfig{DeploymentMode: "csghub"},
+		Models: config.LLMConfig{Default: "remote.original", Providers: map[string]config.ProviderConfig{
+			"remote":  {BaseURL: server.URL + "/remote", Models: []string{"original"}},
+			"custom":  {BaseURL: server.URL + "/custom", APIKey: "custom-key"},
+			"opencsg": {Models: []string{"stale"}, Headers: map[string]string{"X-Previous-Connection": "fixture"}},
+		}},
+	}
+	path := filepath.Join(home, ".csgclaw", "config.toml")
+	updated, results, err := refreshStartupModelProviders(t.Context(), cfg, path, nil)
+	if err != nil || len(results) != 1 || results[0].ID != "opencsg" || results[0].Status != agent.ModelProviderStatusConnected {
+		t.Fatalf("refresh results = %+v, error = %v", results, err)
+	}
+	state, _ := config.ModelsPathForConfigPath(path)
+	saved, ok, err := config.LoadModels(state)
+	if err != nil || !ok {
+		t.Fatalf("load saved models: %v, %v", ok, err)
+	}
+	for _, models := range []config.LLMConfig{updated.Models, saved} {
+		if !slices.Equal(models.Providers["opencsg"].Models, []string{"auto", "auto:balanced"}) ||
+			!slices.Equal(models.Providers["remote"].Models, []string{"original"}) || models.Providers["custom"].APIKey != "custom-key" {
+			t.Fatal("unexpected catalog or unrelated provider changed")
+		}
+	}
+	rec := httptest.NewRecorder()
+	(&api.Handler{}).Routes().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/auth/status", nil))
+	var status auth.Status
+	if err := json.NewDecoder(rec.Body).Decode(&status); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Code != http.StatusOK || !status.Authenticated || status.UserID != "alice" || status.UserUUID != "id-1" ||
+		status.OpenCSGBaseURL != server.URL || status.AIGatewayBaseURL != server.URL+"/aigateway/v1" {
+		t.Fatalf("unexpected auth status response: %d, %+v", rec.Code, status)
+	}
+	updated.Models = saved
+	if _, results, err := refreshStartupModelProviders(t.Context(), updated, path, nil); err != nil || len(results) != 0 || requests.Load() != 4 {
+		t.Fatalf("restart repeated login or discovery: %d requests, results %v, error %v", requests.Load(), results, err)
+	}
+	legacy := updated.Models.Providers["opencsg"]
+	legacy.Models = []string{"auto"}
+	updated.Models.Providers["opencsg"] = legacy
+	refreshed, results, err := refreshStartupModelProviders(t.Context(), updated, path, nil)
+	if err != nil || len(results) != 1 || requests.Load() != 5 ||
+		!slices.Equal(refreshed.Models.Providers["opencsg"].Models, []string{"auto", "auto:balanced"}) {
+		t.Fatalf("expected model discovery for unexpanded Auto: %d requests, results %v, error %v", requests.Load(), results, err)
+	}
+	updated = refreshed
+	stale := updated.Models.Providers["opencsg"]
+	stale.LastCheckedAt = "2000-01-01T00:00:00Z"
+	updated.Models.Providers["opencsg"] = stale
+	if _, results, err := refreshStartupModelProviders(t.Context(), updated, path, nil); err != nil || len(results) != 1 || requests.Load() != 6 {
+		t.Fatalf("expected only model discovery for stale cache: %d requests, results %v, error %v", requests.Load(), results, err)
+	}
+}
+
+func TestCSGHubStartupLoginSkipsIneligibleInstances(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected account request to %s", r.URL.Path)
+		http.Error(w, "unexpected request", http.StatusForbidden)
+	}))
+	defer server.Close()
+	t.Setenv("CSGHUB_BASE_URL", "")
+	t.Setenv("CSGHUB_AIGATEWAY_URL", "")
+	t.Setenv("CSGCLAW_LLM_BASE_URL", "")
+	t.Setenv("CSGHUB_USER_TOKEN", "fixture-token")
+	t.Setenv("CSGHUB_USER_NAME", "alice")
+	t.Setenv("CSGHUB_USER_UUID", "id-1")
+	t.Setenv("CSGHUB_API_BASE_URL", server.URL)
+	t.Run("local deployment with platform variables", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		t.Setenv("USERPROFILE", home)
+		// Keep existing local model discovery offline.
+		previous := CheckCatalogModelProvider
+		t.Cleanup(func() { CheckCatalogModelProvider = previous })
+		CheckCatalogModelProvider = func(_ context.Context, in agent.ModelProviderCheckInput) agent.ModelProviderCheckResult {
+			return agent.ModelProviderCheckResult{ID: in.ID, Status: agent.ModelProviderStatusUnknown}
+		}
+		_, _, err := refreshStartupModelProviders(t.Context(), config.Config{}, filepath.Join(home, "config.toml"), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if status, err := auth.Default().Status(t.Context()); err != nil || status.Authenticated {
+			t.Fatal("local deployment attempted hosted login")
+		}
+	})
+	for _, tc := range []struct{ key, value string }{
+		{"CSGHUB_USER_TOKEN", " "}, {"CSGHUB_API_BASE_URL", ""},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			t.Setenv(tc.key, tc.value)
+			// A broken state file makes even a local auth status lookup observable.
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
+			path, err := auth.DefaultPath()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte("{"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if refresh, err := prepareCSGHubStartupAccount(t.Context(), config.ProviderConfig{}); err != nil || refresh {
+				t.Fatalf("refresh = %v, err = %v", refresh, err)
+			}
+		})
+	}
+	t.Run("existing interactive account", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		t.Setenv("USERPROFILE", home)
+		store, err := auth.DefaultStore()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Save(auth.Record{Tokens: auth.Tokens{AccessToken: "existing-token"},
+			Account: auth.Account{UserID: "previous", BaseURL: server.URL}}); err != nil {
+			t.Fatal(err)
+		}
+		if refresh, err := prepareCSGHubStartupAccount(t.Context(), config.ProviderConfig{}); err != nil || refresh {
+			t.Fatalf("refresh = %v, err = %v", refresh, err)
+		}
+		status, err := store.Status()
+		if err != nil || status.UserID != "previous" {
+			t.Fatal("previous account changed")
+		}
+	})
+}
+
+func TestRefreshStartupModelProvidersSkipsSignedOutCSGHub(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", t.TempDir())
+	t.Setenv("CSGHUB_USER_TOKEN", "")
 	previous := CheckCatalogModelProvider
 	t.Cleanup(func() { CheckCatalogModelProvider = previous })
 	CheckCatalogModelProvider = func(context.Context, agent.ModelProviderCheckInput) agent.ModelProviderCheckResult {
@@ -2256,6 +2437,76 @@ func TestRefreshStartupModelProvidersSkipsCSGHub(t *testing.T) {
 	_, results, err := refreshStartupModelProviders(context.Background(), cfg, filepath.Join(t.TempDir(), "missing", "config.toml"), nil)
 	if err != nil || len(results) != 0 {
 		t.Fatalf("results = %v, error = %v", results, err)
+	}
+}
+
+func TestRefreshStartupModelProvidersForLegacyCSGHubCatalog(t *testing.T) {
+	t.Setenv("CSGHUB_USER_TOKEN", "")
+	previous := CheckCatalogModelProvider
+	t.Cleanup(func() { CheckCatalogModelProvider = previous })
+	const id = agent.ModelProviderIDOpenCSG
+	legacy := []string{"auto"}
+	tiers := []string{"auto", "auto:economy", "auto:balanced", "auto:quality"}
+	for _, tc := range []struct {
+		name, status string
+		models, want []string
+	}{
+		{"refreshes the cached catalog", agent.ModelProviderStatusConnected, tiers, tiers},
+		{"keeps the cached catalog on failure", agent.ModelProviderStatusFailed, nil, legacy},
+		{"keeps the cached catalog on an empty response", agent.ModelProviderStatusConnected, nil, legacy},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
+			store, err := auth.DefaultStore()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := store.Save(auth.Record{
+				Tokens:  auth.Tokens{AccessToken: "existing-token"},
+				Account: auth.Account{UserID: "existing-user", BaseURL: "https://hub.example"},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			cfg := config.Config{
+				Server: config.ServerConfig{DeploymentMode: "csghub"},
+				Models: config.LLMConfig{Providers: map[string]config.ProviderConfig{
+					id:       {Models: legacy, Status: agent.ModelProviderStatusConnected},
+					"remote": {BaseURL: "https://gateway.example/v1", Models: []string{"platform-model"}},
+				}},
+			}
+			configPath := filepath.Join(t.TempDir(), "config.toml")
+			if err := cfg.Save(configPath); err != nil {
+				t.Fatal(err)
+			}
+			CheckCatalogModelProvider = func(ctx context.Context, in agent.ModelProviderCheckInput) agent.ModelProviderCheckResult {
+				if in.ID != id {
+					t.Fatalf("startup checked provider %q, want %q", in.ID, id)
+				}
+				if _, ok := ctx.Deadline(); !ok {
+					t.Fatal("cloud catalog refresh has no deadline")
+				}
+				return agent.ModelProviderCheckResult{ID: id, Status: tc.status, Models: tc.models}
+			}
+			refreshed, results, err := refreshStartupModelProviders(t.Context(), cfg, configPath, nil)
+			if err != nil || len(results) != 1 {
+				t.Fatalf("results = %v, error = %v", results, err)
+			}
+			saved, err := config.Load(configPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, models := range []config.LLMConfig{refreshed.Models, saved.Models} {
+				got := models.Providers[id]
+				if !slices.Equal(got.Models, tc.want) || got.Status != agent.ModelProviderStatusConnected {
+					t.Fatalf("OpenCSG catalog = %v (%s), want %v (connected)", got.Models, got.Status, tc.want)
+				}
+				if got := models.Providers["remote"].Models; !slices.Equal(got, []string{"platform-model"}) {
+					t.Fatalf("platform provider models changed to %v", got)
+				}
+			}
+		})
 	}
 }
 

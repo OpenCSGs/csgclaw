@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"csgclaw/internal/channel"
+	"csgclaw/internal/roomtask"
 )
 
 func TestConversationKeySeparatesTopLevelAndThread(t *testing.T) {
@@ -101,5 +102,15 @@ func TestAttachmentContextExplainsPersistenceRecoveryAndDeletion(t *testing.T) {
 	summary := formatAttachmentSummary([]channel.MessageAttachment{{ID: "attachment-1", Name: "video.mkv"}})
 	if !strings.Contains(summary, "attachment_id: attachment-1") {
 		t.Fatalf("missing stable attachment ID: %s", summary)
+	}
+}
+
+func TestUnreadNotificationReusesSharedReplyInstructions(t *testing.T) {
+	input := TextInput(channel.Binding{}, channel.Event{NotificationOnly: true, Text: "read from the room"})
+	got := input[len(input)-1].Text
+	if !strings.Contains(got, "Read the current scope with messages_read") ||
+		!strings.HasSuffix(got, roomtask.ReplyInstructions) ||
+		strings.Contains(got, "no useful next step") {
+		t.Fatalf("unexpected unread prompt: %q", got)
 	}
 }

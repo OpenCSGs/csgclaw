@@ -9,6 +9,7 @@ import (
 
 	"csgclaw/cli/command"
 	"csgclaw/internal/apitypes"
+	"csgclaw/internal/jsonfile"
 	"csgclaw/internal/taskcore"
 )
 
@@ -103,7 +104,7 @@ func (c cmd) runRoomAction(ctx context.Context, run *command.Context, action str
 			if err != nil {
 				return fmt.Errorf("read plan-file: %w", err)
 			}
-			*planJSON = string(data)
+			*planJSON = string(jsonfile.TrimUTF8BOM(data))
 		}
 		var plan apitypes.PlanRoomTaskRequest
 		if err := json.Unmarshal([]byte(*planJSON), &plan); err != nil || len(plan.Tasks) == 0 {

@@ -19,6 +19,7 @@ import {
   normalizeDesktopReleaseVersion,
   numericDesktopAppVersion,
 } from "./src/shared/releaseVersion";
+import { makeWindowsSetup } from "./scripts/make-windows-setup";
 import { WINDOWS_UPDATE_HELPER_RESOURCE_NAME } from "./src/shared/windowsUpdateCoordinator";
 
 const targetGoOS = process.env.CSGCLAW_DESKTOP_GOOS || goOSForDesktopPlatform(process.platform);
@@ -98,6 +99,14 @@ const windowsSign =
         signWithParams: process.env.CSGCLAW_WINDOWS_SIGN_PARAMS,
       }
     : undefined;
+const windowsCertificate =
+  process.env.CSGCLAW_WINDOWS_CERTIFICATE_FILE && process.env.CSGCLAW_WINDOWS_CERTIFICATE_PASSWORD
+    ? {
+        certificateFile: process.env.CSGCLAW_WINDOWS_CERTIFICATE_FILE,
+        certificatePassword: process.env.CSGCLAW_WINDOWS_CERTIFICATE_PASSWORD,
+      }
+    : undefined;
+const windowsSetupName = `CSGClaw-Desktop-${desktopVersion}-${targetElectronArch}-Setup.exe`;
 const windowsPackageChannel = resolveWindowsPackageChannel(
   process.env.CSGCLAW_DESKTOP_WINDOWS_CHANNEL,
 );
@@ -182,18 +191,12 @@ const config: ForgeConfig = {
             name: "csgclaw_desktop",
             iconUrl: windowsIconURL,
             setupIcon: windowsIcon,
-            setupExe: `CSGClaw-Desktop-${desktopVersion}-${targetElectronArch}-Setup.exe`,
+            setupExe: windowsSetupName,
             ...(windowsRemoteReleasesURL
               ? { remoteReleases: windowsRemoteReleasesURL }
               : {}),
             ...(windowsSign ? { windowsSign } : {}),
-            ...(process.env.CSGCLAW_WINDOWS_CERTIFICATE_FILE &&
-            process.env.CSGCLAW_WINDOWS_CERTIFICATE_PASSWORD
-              ? {
-                  certificateFile: process.env.CSGCLAW_WINDOWS_CERTIFICATE_FILE,
-                  certificatePassword: process.env.CSGCLAW_WINDOWS_CERTIFICATE_PASSWORD,
-                }
-              : {}),
+            ...windowsCertificate,
           }),
         ]
       : []),
@@ -254,6 +257,22 @@ const config: ForgeConfig = {
     }),
   ],
   hooks: {
+    postMake: async (_config, results) => {
+      for (const result of results) {
+        const setup = result.artifacts.find((file) => path.basename(file) === windowsSetupName);
+        if (result.platform === "win32" && setup) {
+          await makeWindowsSetup(
+            setup,
+            path.join(backendResources, "csgclaw", "bin", "winfsp-2.1.25156.msi"),
+            windowsIcon,
+            result.arch,
+            desktopAppVersion,
+            windowsSign || windowsCertificate,
+          );
+        }
+      }
+      return results;
+    },
     readPackageJson: async (_forgeConfig, packageJSON) => ({
       ...packageJSON,
       version: desktopVersion,

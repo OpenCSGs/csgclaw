@@ -17,6 +17,16 @@ describe("human-readable file sizes", () => {
     expect(formatFileSize(bytes)).toBe(expected);
   });
 
+  it.each([
+    [1023, "1023 B"],
+    [1024, "1 KiB"],
+    [1536, "1.5 KiB"],
+    [1024 ** 2 - 1, "1 MiB"],
+    [50 * 1024 ** 3, "50 GiB"],
+  ])("formats %s bytes in binary units as %s", (bytes, expected) => {
+    expect(formatFileSize(bytes, "binary")).toBe(expected);
+  });
+
   it.each([null, undefined, -1, Number.NaN, Number.POSITIVE_INFINITY])(
     "handles invalid or missing size %s",
     (bytes) => {

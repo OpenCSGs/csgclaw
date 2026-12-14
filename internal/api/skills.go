@@ -269,6 +269,7 @@ func listSkills(root string) ([]skillsystem.SkillSummary, error) {
 				Install:     item.Install,
 				Name:        item.Name,
 				Description: item.Description,
+				Error:       item.Error,
 				Source:      item.Source,
 				Discovery:   item.Discovery,
 				Directory:   item.Directory,

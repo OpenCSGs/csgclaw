@@ -12,44 +12,23 @@ import (
 )
 
 func (s Store) EnsureAIGatewayCredentials(ctx context.Context, client *http.Client) (baseURL, apiKey string, ok bool, err error) {
-	baseURL = AIGatewayBaseURL("")
-	credentials, found, err := s.LoadCSGHubProviderCredentials()
-	if err != nil {
-		return "", "", false, err
-	}
-	if found {
-		if credentials.AIGatewayBaseURL != "" {
-			baseURL = credentials.AIGatewayBaseURL
-		}
-		apiKey = strings.TrimSpace(credentials.AIGatewayBuiltinAPIKey)
-		if apiKey != "" && isBuiltinAIGatewayAPIKey(apiKey) {
-			return baseURL, apiKey, baseURL != "", nil
-		}
-	}
-	return s.refreshAIGatewayCredentials(ctx, client, baseURL)
+	return s.resolveAIGatewayCredentials(ctx, client, false)
 }
 
 // RefreshAIGatewayCredentials fetches the current built-in API key from
 // OpenCSG even when a previously cached key is available.
 func (s Store) RefreshAIGatewayCredentials(ctx context.Context, client *http.Client) (baseURL, apiKey string, ok bool, err error) {
-	baseURL = AIGatewayBaseURL("")
-	credentials, found, err := s.LoadCSGHubProviderCredentials()
-	if err != nil {
-		return "", "", false, err
-	}
-	if found && credentials.AIGatewayBaseURL != "" {
-		baseURL = credentials.AIGatewayBaseURL
-	}
-	return s.refreshAIGatewayCredentials(ctx, client, baseURL)
+	return s.resolveAIGatewayCredentials(ctx, client, true)
 }
 
-func (s Store) refreshAIGatewayCredentials(ctx context.Context, client *http.Client, baseURL string) (string, string, bool, error) {
-	record, found, err := s.Load()
+func (s Store) resolveAIGatewayCredentials(ctx context.Context, client *http.Client, refresh bool) (string, string, bool, error) {
+	record, cached, err := s.gatewayLogin()
 	if err != nil {
 		return "", "", false, err
 	}
-	if !found {
-		return baseURL, "", false, nil
+	baseURL := firstNonEmpty(cached.AIGatewayBaseURL, AIGatewayBaseURL(""))
+	if !refresh && isBuiltinAIGatewayAPIKey(cached.AIGatewayBuiltinAPIKey) {
+		return baseURL, cached.AIGatewayBuiltinAPIKey, true, nil
 	}
 	if strings.TrimSpace(record.Tokens.AccessToken) == "" {
 		return baseURL, "", false, nil
@@ -68,10 +47,11 @@ func (s Store) refreshAIGatewayCredentials(ctx context.Context, client *http.Cli
 	if err != nil {
 		return baseURL, "", false, err
 	}
-	if err := s.SaveCSGHubProviderCredentials(CSGHubProviderCredentials{
+	saved, err := s.saveGatewayKeyForLogin(record, cached.AIGatewayBaseURL, CSGHubProviderCredentials{
 		AIGatewayBaseURL:       baseURL,
 		AIGatewayBuiltinAPIKey: apiKey,
-	}); err != nil {
+	})
+	if err != nil || !saved {
 		return "", "", false, err
 	}
 	return baseURL, apiKey, baseURL != "" && apiKey != "", nil
@@ -125,7 +105,7 @@ func isBuiltinAIGatewayAPIKey(apiKey string) bool {
 
 func doJSONWithClient(client *http.Client, req *http.Request, out any) error {
 	if client == nil {
-		client = &http.Client{Timeout: 10 * time.Second}
+		client = &http.Client{Timeout: 30 * time.Second}
 	}
 	resp, err := client.Do(req)
 	if err != nil {

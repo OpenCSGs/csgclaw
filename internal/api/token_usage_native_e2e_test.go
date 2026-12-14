@@ -57,6 +57,7 @@ func TestNativeCodexUsageCompletenessThroughBridge(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			home := t.TempDir()
 			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
 			t.Setenv("CODEX_HOME", filepath.Join(home, "host"))
 			var calls atomic.Int64
 			var seed atomic.Bool

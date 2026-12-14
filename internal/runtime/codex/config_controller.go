@@ -348,5 +348,6 @@ func codexRuntimeOptionsChanged(previous, current map[string]any) bool {
 	}
 	return previousOpts.LocalWorkspaceDir != currentOpts.LocalWorkspaceDir ||
 		previousOpts.ExecutionMode != currentOpts.ExecutionMode ||
-		previousOpts.MemoryMode != currentOpts.MemoryMode
+		previousOpts.MemoryMode != currentOpts.MemoryMode ||
+		!reflect.DeepEqual(previous[agentruntime.ToolStatesOption], current[agentruntime.ToolStatesOption])
 }

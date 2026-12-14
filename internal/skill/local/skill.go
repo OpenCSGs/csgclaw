@@ -80,7 +80,20 @@ func List(root string) ([]SkillSummary, error) {
 		}
 		metadata, err := readSkillMetadata(skillPath)
 		if err != nil {
-			return nil, err
+			// A broken manifest should not hide the skill: list it and let the
+			// caller surface the read failure on the affected entry.
+			var brokenOrigin *skillinstall.Record
+			if record, ok := records[entry.Name()]; ok {
+				brokenOrigin = &record
+			}
+			items = append(items, SkillSummary{
+				Install:   brokenOrigin,
+				Name:      entry.Name(),
+				Error:     "invalid_metadata",
+				Source:    records[entry.Name()].SourceKind(),
+				Directory: absoluteSkillDirectory(filepath.Join(root, entry.Name())),
+			})
+			continue
 		}
 		var origin *skillinstall.Record
 		if record, ok := records[entry.Name()]; ok {

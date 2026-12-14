@@ -28,6 +28,7 @@ export type NavigatePaneOptions = {
   replace?: boolean;
   rooms?: IMConversation[];
   search?: string;
+  state?: unknown;
 };
 
 export type UseWorkspaceNavigationArgs = {

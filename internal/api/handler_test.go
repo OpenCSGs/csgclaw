@@ -1486,6 +1486,7 @@ func TestHandleManagerGetIgnoresLocalTemplatePublishedFromManager(t *testing.T) 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv("HOME", t.TempDir())
+			t.Setenv("USERPROFILE", t.TempDir())
 			t.Cleanup(agent.TestOnlySetSandboxProvider(sandboxtest.NewProvider()))
 			statePath := filepath.Join(t.TempDir(), "agents.json")
 			if err := writeSeededAgents(statePath, []agent.Agent{
@@ -1553,6 +1554,7 @@ func TestHandleManagerGetIgnoresLocalTemplatePublishedFromManager(t *testing.T) 
 func TestHandleManagerUpgradeUsesDefaultTemplateVersionWhenLocalImageListIsStale(t *testing.T) {
 	t.Skip("manager is Codex-only; sandbox manager image upgrades are obsolete")
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", t.TempDir())
 	provider := sandboxtest.NewProvider()
 	provider.Images = []string{
 		"opencsg-registry.cn-beijing.cr.aliyuncs.com/opencsghq/codex-manager:0.1.0",
@@ -1940,7 +1942,12 @@ func TestHandleAgentsGetByIDNotFound(t *testing.T) {
 }
 
 func TestHandleAgentStartEnsuresCodexBridge(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	// os.UserHomeDir follows USERPROFILE on Windows and HOME elsewhere; both must
+	// point at the sandbox so a test can never seed or mutate the operator's real
+	// ~/.csgclaw state (agent directories, skills transactions, hub state).
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Cleanup(agent.TestOnlySetSandboxProvider(sandboxtest.NewProvider()))
 
 	statePath := filepath.Join(t.TempDir(), "agents.json")
@@ -2221,7 +2228,12 @@ func TestAgentSubresourceAdministrationUsesOnlyResourceCRUD(t *testing.T) {
 }
 
 func TestHandleAgentsCreateDoesNotProvisionIMUser(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	// os.UserHomeDir follows USERPROFILE on Windows and HOME elsewhere; both must
+	// point at the sandbox so a test can never seed or mutate the operator's real
+	// ~/.csgclaw state (agent directories, skills transactions, hub state).
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Cleanup(agent.TestOnlySetSandboxProvider(sandboxtest.NewProvider()))
 
 	svc := mustNewService(t)
@@ -2253,7 +2265,12 @@ func TestHandleAgentsCreateDoesNotProvisionIMUser(t *testing.T) {
 }
 
 func TestHandleAgentsCreateWorkerUsesRequestedRuntimeKind(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	// os.UserHomeDir follows USERPROFILE on Windows and HOME elsewhere; both must
+	// point at the sandbox so a test can never seed or mutate the operator's real
+	// ~/.csgclaw state (agent directories, skills transactions, hub state).
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Cleanup(agent.TestOnlySetSandboxProvider(sandboxtest.NewProvider()))
 
 	svc, err := agent.NewController(
@@ -2300,7 +2317,12 @@ func TestHandleAgentsCreateWorkerUsesRequestedRuntimeKind(t *testing.T) {
 }
 
 func TestHandleAgentsCreateWorkerSupportsLegacyRuntimeKindRequest(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	// os.UserHomeDir follows USERPROFILE on Windows and HOME elsewhere; both must
+	// point at the sandbox so a test can never seed or mutate the operator's real
+	// ~/.csgclaw state (agent directories, skills transactions, hub state).
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Cleanup(agent.TestOnlySetSandboxProvider(sandboxtest.NewProvider()))
 
 	svc, err := agent.NewController(
@@ -2344,7 +2366,12 @@ func TestHandleAgentsCreateWorkerSupportsLegacyRuntimeKindRequest(t *testing.T) 
 }
 
 func TestHandleAgentsCreateCodexWorkerEnsuresCodexBridge(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	// os.UserHomeDir follows USERPROFILE on Windows and HOME elsewhere; both must
+	// point at the sandbox so a test can never seed or mutate the operator's real
+	// ~/.csgclaw state (agent directories, skills transactions, hub state).
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Cleanup(agent.TestOnlySetSandboxProvider(sandboxtest.NewProvider()))
 
 	svc, err := agent.NewController(
@@ -2848,7 +2875,12 @@ func assertMCPServersSecretsRedacted(t *testing.T, config map[string]any) {
 }
 
 func TestHandleAgentsCreateManagerUsesBootstrapManager(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	// os.UserHomeDir follows USERPROFILE on Windows and HOME elsewhere; both must
+	// point at the sandbox so a test can never seed or mutate the operator's real
+	// ~/.csgclaw state (agent directories, skills transactions, hub state).
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Cleanup(agent.TestOnlySetSandboxProvider(sandboxtest.NewProvider()))
 
 	svc := mustNewService(t)
@@ -2871,7 +2903,12 @@ func TestHandleAgentsCreateManagerUsesBootstrapManager(t *testing.T) {
 }
 
 func TestHandleAgentsCreateManagerRejectsNonCodexRuntime(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	// os.UserHomeDir follows USERPROFILE on Windows and HOME elsewhere; both must
+	// point at the sandbox so a test can never seed or mutate the operator's real
+	// ~/.csgclaw state (agent directories, skills transactions, hub state).
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Cleanup(agent.TestOnlySetSandboxProvider(sandboxtest.NewProvider()))
 
 	svc := mustNewService(t)
@@ -2890,7 +2927,12 @@ func TestHandleAgentsCreateManagerRejectsNonCodexRuntime(t *testing.T) {
 }
 
 func TestHandleAgentsCreateManagerRejectsMCPRuntimeOptions(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	// os.UserHomeDir follows USERPROFILE on Windows and HOME elsewhere; both must
+	// point at the sandbox so a test can never seed or mutate the operator's real
+	// ~/.csgclaw state (agent directories, skills transactions, hub state).
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Cleanup(agent.TestOnlySetSandboxProvider(sandboxtest.NewProvider()))
 
 	for name, body := range map[string]string{
@@ -2916,7 +2958,12 @@ func TestHandleAgentsCreateManagerRejectsMCPRuntimeOptions(t *testing.T) {
 }
 
 func TestHandleAgentsCreateReplaceUsesUnifiedServiceEntry(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	// os.UserHomeDir follows USERPROFILE on Windows and HOME elsewhere; both must
+	// point at the sandbox so a test can never seed or mutate the operator's real
+	// ~/.csgclaw state (agent directories, skills transactions, hub state).
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Cleanup(agent.TestOnlySetSandboxProvider(sandboxtest.NewProvider()))
 
 	svc := mustNewService(t)
@@ -2955,7 +3002,12 @@ func TestHandleAgentsCreateReplaceUsesUnifiedServiceEntry(t *testing.T) {
 }
 
 func TestHandleAgentsCreateReplaceFieldMaskMergesInService(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	// os.UserHomeDir follows USERPROFILE on Windows and HOME elsewhere; both must
+	// point at the sandbox so a test can never seed or mutate the operator's real
+	// ~/.csgclaw state (agent directories, skills transactions, hub state).
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Cleanup(agent.TestOnlySetSandboxProvider(sandboxtest.NewProvider()))
 
 	svc := mustNewService(t)
@@ -3559,7 +3611,12 @@ func TestHandleAgentWorkspaceFileReturnsContent(t *testing.T) {
 }
 
 func TestHandleAgentSkillsReturnsContentFromSkillsRoot(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	// os.UserHomeDir follows USERPROFILE on Windows and HOME elsewhere; both must
+	// point at the sandbox so a test can never seed or mutate the operator's real
+	// ~/.csgclaw state (agent directories, skills transactions, hub state).
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Cleanup(agent.TestOnlySetSandboxProvider(sandboxtest.NewProvider()))
 
 	hubSvc, err := hub.NewService(config.HubConfig{Registries: []config.HubRegistryConfig{{Name: config.DefaultOfficialHubRegistryName, Kind: config.HubRegistryKindRemote, Enabled: false}}}, hub.DefaultStoreFactory)
@@ -3652,6 +3709,7 @@ func TestHandleAgentSkillsReturnsContentFromSkillsRoot(t *testing.T) {
 func TestHandleAgentSkillsBatchAddCopiesGlobalSkillIntoAgentRuntimeRoot(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 
 	globalRoot := filepath.Join(home, ".csgclaw", "skills")
 	if err := os.MkdirAll(filepath.Join(globalRoot, "alpha", "scripts"), 0o755); err != nil {
@@ -3701,6 +3759,7 @@ func TestHandleAgentSkillsBatchAddCopiesGlobalSkillIntoAgentRuntimeRoot(t *testi
 
 func TestHandleAgentSkillsBatchAddReturnsNotFoundWhenGlobalSkillMissing(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", t.TempDir())
 
 	srv, _, created := newAgentSkillManagementTestServer(t)
 
@@ -3716,6 +3775,7 @@ func TestHandleAgentSkillsBatchAddReturnsNotFoundWhenGlobalSkillMissing(t *testi
 func TestHandleAgentSkillsBatchAddReturnsBadRequestWhenGlobalSkillInvalid(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 
 	globalRoot := filepath.Join(home, ".csgclaw", "skills")
 	if err := os.MkdirAll(filepath.Join(globalRoot, "alpha"), 0o755); err != nil {
@@ -3736,6 +3796,7 @@ func TestHandleAgentSkillsBatchAddReturnsBadRequestWhenGlobalSkillInvalid(t *tes
 func TestHandleAgentSkillsBatchAddReturnsConflictWhenSkillAlreadyExists(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 
 	globalRoot := filepath.Join(home, ".csgclaw", "skills")
 	if err := os.MkdirAll(filepath.Join(globalRoot, "alpha"), 0o755); err != nil {
@@ -3769,6 +3830,7 @@ func TestHandleAgentSkillsBatchAddReturnsConflictWhenSkillAlreadyExists(t *testi
 func TestHandleAgentSkillDeleteRemovesOnlyAgentScopedSkill(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 
 	globalRoot := filepath.Join(home, ".csgclaw", "skills")
 	if err := os.MkdirAll(filepath.Join(globalRoot, "alpha"), 0o755); err != nil {
@@ -3807,6 +3869,7 @@ func TestHandleAgentSkillDeleteRemovesOnlyAgentScopedSkill(t *testing.T) {
 
 func TestHandleAgentSkillsMutationsReturnNotFoundForMissingAgent(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", t.TempDir())
 
 	srv, _, _ := newAgentSkillManagementTestServer(t)
 
@@ -4174,7 +4237,12 @@ func TestAgentMCPServersMutationAbortsWhenInitialRuntimeAdoptionFails(t *testing
 
 func newAgentMCPManagementTestServer(t *testing.T) (*Handler, *agent.Controller, agent.Agent) {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	// os.UserHomeDir follows USERPROFILE on Windows and HOME elsewhere; both must
+	// point at the sandbox so a test can never seed or mutate the operator's real
+	// ~/.csgclaw state (agent directories, skills transactions, hub state).
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Cleanup(agent.TestOnlySetSandboxProvider(sandboxtest.NewProvider()))
 
 	hubSvc := mustNewLocalTemplateHubServiceWithoutWorkspace(t, "codex-worker", hub.Template{
@@ -4222,6 +4290,7 @@ func newAgentMCPManagementTestServer(t *testing.T) (*Handler, *agent.Controller,
 
 func TestHandleMCPServersUsesMCPService(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", t.TempDir())
 	srv := &Handler{mcp: mcp.NewService()}
 
 	post := httptest.NewRequest(http.MethodPost, "/api/v1/mcp-servers", strings.NewReader(`{"name":"context7","config":{"command":"uvx","args":["context7-mcp"]}}`))
@@ -4282,6 +4351,7 @@ func mcpServerForTest(t *testing.T, servers map[string]any, name string) map[str
 func TestHandleSkillsListsGlobalSkillsAndBrowsesFiles(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 
 	skillsRoot := filepath.Join(home, ".csgclaw", "skills")
 	if err := os.MkdirAll(filepath.Join(skillsRoot, "alpha", "scripts"), 0o755); err != nil {
@@ -4474,6 +4544,7 @@ func TestHandleSkillsListsGlobalSkillsAndBrowsesFiles(t *testing.T) {
 
 func TestHandleSelfDiagnosisSkillBundle(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", t.TempDir())
 	source, err := skillsystem.ResolveSource("csgclaw-self-diagnosis")
 	if err != nil {
 		t.Fatal(err)
@@ -4509,6 +4580,7 @@ func TestHandleSelfDiagnosisSkillBundle(t *testing.T) {
 func TestHandleSkillsMissingRootUsesEmptyOrNotFound(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 
 	srv := &Handler{}
 
@@ -4568,6 +4640,7 @@ func TestHandleSkillsMissingRootUsesEmptyOrNotFound(t *testing.T) {
 func TestHandleSkillsBrowsesSystemSkillWhenLocalSystemSkillIsMalformed(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	skillsRoot := filepath.Join(home, ".csgclaw", "skills")
 	if err := os.MkdirAll(filepath.Join(skillsRoot, "skill-installer"), 0o755); err != nil {
 		t.Fatalf("MkdirAll(malformed skill-installer) error = %v", err)
@@ -4630,6 +4703,7 @@ func TestHandleSkillsBrowsesSystemSkillWhenLocalSystemSkillIsMalformed(t *testin
 func TestHandleSkillDeleteRejectsSystemSkill(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 
 	srv := &Handler{}
 	req := httptest.NewRequest(http.MethodDelete, "/api/v1/skills/skill-installer", nil)
@@ -4644,6 +4718,7 @@ func TestHandleSkillDeleteRejectsSystemSkill(t *testing.T) {
 func TestHandleSkillDeleteAllowsLocalSkillWithSystemName(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	skillsRoot := filepath.Join(home, ".csgclaw", "skills")
 	if err := os.MkdirAll(filepath.Join(skillsRoot, "skill-installer"), 0o755); err != nil {
 		t.Fatalf("MkdirAll(skill-installer) error = %v", err)
@@ -4668,6 +4743,7 @@ func TestHandleSkillDeleteAllowsLocalSkillWithSystemName(t *testing.T) {
 func TestHandleSkillUpload(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 
 	srv := &Handler{}
 	req := newSkillUploadRequest(t, "alpha.zip", map[string]string{
@@ -4884,6 +4960,7 @@ enabled = true
 func TestHandleSkillInstallFromOfficialHub(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	previousAccessToken := remoteSkillsHubAccessToken
 	remoteSkillsHubAccessToken = func() (string, error) { return "private-skill-token", nil }
 	t.Cleanup(func() { remoteSkillsHubAccessToken = previousAccessToken })
@@ -5038,6 +5115,7 @@ enabled = true
 func TestHandleSkillUploadRejectsDuplicate(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	if err := os.MkdirAll(filepath.Join(home, ".csgclaw", "skills", "alpha"), 0o755); err != nil {
 		t.Fatalf("MkdirAll(alpha) error = %v", err)
 	}
@@ -5060,6 +5138,7 @@ func TestHandleSkillUploadRejectsDuplicate(t *testing.T) {
 func TestHandleSkillDelete(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	skillsRoot := filepath.Join(home, ".csgclaw", "skills")
 	if err := os.MkdirAll(filepath.Join(skillsRoot, "alpha", "scripts"), 0o755); err != nil {
 		t.Fatalf("MkdirAll(alpha) error = %v", err)
@@ -5087,6 +5166,7 @@ func TestHandleSkillDelete(t *testing.T) {
 func TestHandleSkillUploadRejectsInvalidArchive(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 
 	srv := &Handler{}
 	req := newSkillUploadRequest(t, "invalid.zip", map[string]string{
@@ -5680,7 +5760,12 @@ func mustNewLocalTemplateHubServiceWithoutWorkspace(t *testing.T, id string, ite
 }
 
 func TestHandleAgentsCreateReplaceManagerUsesUnifiedServiceEntry(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	// os.UserHomeDir follows USERPROFILE on Windows and HOME elsewhere; both must
+	// point at the sandbox so a test can never seed or mutate the operator's real
+	// ~/.csgclaw state (agent directories, skills transactions, hub state).
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Cleanup(agent.TestOnlySetSandboxProvider(sandboxtest.NewProvider()))
 
 	svc := mustNewService(t)
@@ -5712,7 +5797,12 @@ func TestHandleAgentsCreateReplaceManagerUsesUnifiedServiceEntry(t *testing.T) {
 }
 
 func TestHandleAgentsCreateReplaceManagerRejectsNonCodexRuntime(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	// os.UserHomeDir follows USERPROFILE on Windows and HOME elsewhere; both must
+	// point at the sandbox so a test can never seed or mutate the operator's real
+	// ~/.csgclaw state (agent directories, skills transactions, hub state).
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Cleanup(agent.TestOnlySetSandboxProvider(sandboxtest.NewProvider()))
 
 	svc := mustNewService(t)
@@ -5740,7 +5830,12 @@ func TestHandleAgentsCreateReplaceManagerRejectsNonCodexRuntime(t *testing.T) {
 }
 
 func TestHandleAgentsCreateReplaceManagerRejectsMCPRuntimeOptions(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	// os.UserHomeDir follows USERPROFILE on Windows and HOME elsewhere; both must
+	// point at the sandbox so a test can never seed or mutate the operator's real
+	// ~/.csgclaw state (agent directories, skills transactions, hub state).
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Cleanup(agent.TestOnlySetSandboxProvider(sandboxtest.NewProvider()))
 
 	svc := mustNewService(t)
@@ -5768,7 +5863,12 @@ func TestHandleAgentsCreateReplaceManagerRejectsMCPRuntimeOptions(t *testing.T) 
 }
 
 func TestHandleAgentsPatchManagerRejectsNonCodexRuntime(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	// os.UserHomeDir follows USERPROFILE on Windows and HOME elsewhere; both must
+	// point at the sandbox so a test can never seed or mutate the operator's real
+	// ~/.csgclaw state (agent directories, skills transactions, hub state).
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Cleanup(agent.TestOnlySetSandboxProvider(sandboxtest.NewProvider()))
 
 	svc := mustNewService(t)
@@ -5797,7 +5897,12 @@ func TestHandleAgentsPatchManagerRejectsNonCodexRuntime(t *testing.T) {
 
 func TestHandleAgentsCreateReplaceManagerIgnoresImageAndUsesRuntimeTemplate(t *testing.T) {
 	t.Skip("manager is Codex-only; sandbox manager image replacement is obsolete")
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	// os.UserHomeDir follows USERPROFILE on Windows and HOME elsewhere; both must
+	// point at the sandbox so a test can never seed or mutate the operator's real
+	// ~/.csgclaw state (agent directories, skills transactions, hub state).
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Cleanup(agent.TestOnlySetSandboxProvider(sandboxtest.NewProvider()))
 
 	svc := mustNewService(t)
@@ -6133,7 +6238,12 @@ func TestHandleUsersCreateProvisionsIMUser(t *testing.T) {
 }
 
 func TestHandleUsersCreateWithParticipantServiceCreatesWorkerAgent(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	// os.UserHomeDir follows USERPROFILE on Windows and HOME elsewhere; both must
+	// point at the sandbox so a test can never seed or mutate the operator's real
+	// ~/.csgclaw state (agent directories, skills transactions, hub state).
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Cleanup(agent.TestOnlySetSandboxProvider(sandboxtest.NewProvider()))
 	previousLocateCodexCLI := locateCodexCLI
 	locateCodexCLI = func() (string, error) { return "", errors.New("not installed") }
@@ -7921,6 +8031,7 @@ func TestPublishParticipantEventFreeRoomOnlyRoutesExplicitMentions(t *testing.T)
 
 func TestPublishParticipantEventReensuresRunningWorkerLifecycle(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", t.TempDir())
 	started := make(chan string, 1)
 	recreated := make(chan string, 1)
 	restoreDefault := agent.TestOnlySetDefaultControllerOption(func(s *agent.Controller) error {
@@ -8022,6 +8133,7 @@ func TestPublishParticipantEventReensuresRunningWorkerLifecycle(t *testing.T) {
 
 func TestPublishParticipantEventStartsStoppedWorker(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", t.TempDir())
 	started := make(chan string, 1)
 	restoreDefault := agent.TestOnlySetDefaultControllerOption(func(s *agent.Controller) error {
 		return agent.WithRuntime(fakeCompatRuntime{
@@ -8334,6 +8446,7 @@ func TestReplayRecentBotMessagesReplaysParticipantRoomUsingChannelUserRef(t *tes
 
 func TestReplayRecentBotMessagesUsesNewConversationFlow(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", t.TempDir())
 	restoreDefault := agent.TestOnlySetDefaultControllerOption(func(s *agent.Controller) error {
 		return agent.WithRuntime(fakeCompatRuntime{kind: agent.RuntimeKindCodex})(s)
 	})
@@ -8679,7 +8792,12 @@ func TestHandleBotLLMModelsLegacyRouteReturnsBridgeCatalog(t *testing.T) {
 
 func mustNewService(t *testing.T) *agent.Controller {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	// os.UserHomeDir follows USERPROFILE on Windows and HOME elsewhere; both must
+	// point at the sandbox so a test can never seed or mutate the operator's real
+	// ~/.csgclaw state (agent directories, skills transactions, hub state).
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Cleanup(agent.TestOnlySetSandboxProvider(sandboxtest.NewProvider()))
 
 	hubSvc, err := hub.NewService(config.HubConfig{Registries: []config.HubRegistryConfig{{Name: config.DefaultOfficialHubRegistryName, Kind: config.HubRegistryKindRemote, Enabled: false}}}, hub.DefaultStoreFactory)
@@ -8727,7 +8845,12 @@ func mustNewSeededServiceWithPath(t *testing.T, agents []agent.Agent) (*agent.Co
 
 func mustNewSeededServiceWithPathAndOptions(t *testing.T, agents []agent.Agent, opts ...agent.ControllerOption) (*agent.Controller, string) {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	// os.UserHomeDir follows USERPROFILE on Windows and HOME elsewhere; both must
+	// point at the sandbox so a test can never seed or mutate the operator's real
+	// ~/.csgclaw state (agent directories, skills transactions, hub state).
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Cleanup(agent.TestOnlySetSandboxProvider(sandboxtest.NewProvider()))
 
 	if agents == nil {

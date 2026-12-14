@@ -1,3 +1,5 @@
+import { matchAgentSkillShorthand } from "@/api/agentResources";
+import { scionRecipientIDs } from "@/models/scion";
 import { CANONICAL_MANAGER_AGENT_ID } from "@/shared/constants/agents";
 import { usePersistedComposerDraft } from "@/hooks/usePersistedComposerDraft";
 import {
@@ -8,14 +10,14 @@ import {
 } from "@/shared/storage/composerDrafts";
 import { cloudResourceScope } from "@/models/cloudResourceScope";
 import { useCloudSendConsent } from "./useCloudSendConsent";
-import { withCloudAgentAvatars } from "@/models/cloudAgents";
+import { isCSGClawPublishedAgent, withCloudAgentAvatars } from "@/models/cloudAgents";
 import { useConversationMessageSync } from "./useConversationMessageSync";
 import { useQueryClient } from "@tanstack/react-query";
 import { workspaceQueryKeys } from "./workspaceQueries";
 import {
-  canonicalizeComposerCommand,
   isManagementSlashCommand,
   normalizeSlashShorthandForPayload,
+  slashShorthandCandidate,
 } from "@/models/slashCommands";
 export { normalizeSlashShorthandForPayload, slashSkillCommandText } from "@/models/slashCommands";
 import {
@@ -92,6 +94,16 @@ import {
   serializeComposerSegments,
   updateDrafts,
 } from "@/models/composer";
+import {
+  appendQuoteChip,
+  canQuoteMore,
+  createQuoteChip,
+  quoteContextText,
+  removeQuoteChip,
+  withQuoteContext,
+  type QuoteChip,
+  type QuoteSource,
+} from "@/models/composerQuotes";
 import { WorkspacePaneTypes } from "@/models/routing";
 import {
   agentOfflineReasonLabel,
@@ -123,6 +135,7 @@ import {
   suggestedSlashCommandNames,
   slashCommandLabel,
   parseSlashCommand,
+  startsWithSlashCommand,
   type SlashSkillOption,
 } from "@/models/slashCommands";
 import { localizeAPIError } from "@/shared/i18n";
@@ -153,6 +166,10 @@ function serializeConversationDraft(segments: ComposerSegment[]) {
 }
 type DraftsByThreadKey = Record<string, ComposerSegment[]>;
 type AttachmentDraftsByKey = Record<string, AttachmentDraft[]>;
+type QuoteChipsByConversationId = Record<string, QuoteChip[]>;
+
+/** Stable empty list so a conversation without quotes keeps the same identity. */
+const emptyQuoteChips: QuoteChip[] = [];
 type ComposerErrorsByKey = Record<string, string>;
 type ComposerSendState = {
   error: string;
@@ -198,6 +215,33 @@ function messageFingerprint(
     refs,
     attachments.map(({ file }) => [file.name, file.size, file.lastModified, file.type]),
   ]);
+}
+
+function clearQuotesForConversation(
+  current: QuoteChipsByConversationId,
+  conversationID: string,
+): QuoteChipsByConversationId {
+  if (!current[conversationID]) return current;
+  const { [conversationID]: _quotes, ...rest } = current;
+  return rest;
+}
+
+/**
+ * Remove only the chips whose ids left with one message. Chips added while the
+ * request was in flight are kept; an unchanged list falls back to the original
+ * state so React skips the re-render.
+ */
+function removeQuoteChipIDs(
+  current: QuoteChipsByConversationId,
+  conversationID: string,
+  ids: readonly string[],
+): QuoteChipsByConversationId {
+  const chips = current[conversationID];
+  if (!chips || ids.length === 0) return current;
+  const spent = new Set(ids);
+  const next = chips.filter((chip) => !spent.has(chip.id));
+  if (next.length === chips.length) return current;
+  return { ...current, [conversationID]: next };
 }
 
 function clearThreadDraftsForConversation(current: DraftsByThreadKey, conversationID: string): DraftsByThreadKey {
@@ -383,6 +427,21 @@ function outgoingMessageRecipientAgents({
     return conversation.notify_all_agents && !senderAgent ? peers : mentionedAgents;
   }
 
+  if (conversation.type === RoomTypes.scion) {
+    const members = conversation.members.map((id) => resolveUserByLocalIdentity(id, usersById) ?? { id });
+    const coordinator =
+      conversation.coordinator_id ||
+      conversation.flow?.stages[0]?.owner ||
+      conversation.manager_id ||
+      conversationAgentForMember(CANONICAL_MANAGER_AGENT_ID, peers, usersById)?.id;
+    const addressed = scionRecipientIDs(
+      serializeComposerSegments(segments),
+      members,
+      senderAgent ? undefined : coordinator,
+    );
+    return uniqueAgents(addressed.map((id) => conversationAgentForMember(id, peers, usersById)));
+  }
+
   if (conversation.type === RoomTypes.onDemand) {
     const manager = conversationManagerAgent(conversation, peers, agents, usersById);
     if (!manager) {
@@ -495,6 +554,9 @@ export function useConversationController({
   );
   const [threadDraftsByKey, setThreadDraftsByKey] = useState<DraftsByThreadKey>({});
   const [threadAttachmentDraftsByKey, setThreadAttachmentDraftsByKey] = useState<AttachmentDraftsByKey>({});
+  // Quote chips are composer state, not draft state: they stay in memory and are
+  // never folded into the persisted draft bag owned by #1064.
+  const [quoteChipsByConversationId, setQuoteChipsByConversationId] = useState<QuoteChipsByConversationId>({});
   const [composerSendStatesByConversationId, setComposerSendStatesByConversationId] = useState<ComposerSendStatesByKey>(
     {},
   );
@@ -865,6 +927,7 @@ export function useConversationController({
   const draftSegments = useMemo(() => normalizeComposerSegmentsForDisplay(roomDraft.content), [roomDraft.content]);
   const draftText = useMemo(() => segmentsToPlainText(draftSegments), [draftSegments]);
   const attachmentDrafts = roomDraft.attachments;
+  const quoteChips = quoteChipsByConversationId[activeConversationId] ?? emptyQuoteChips;
   const composerSendState = composerSendStatesByConversationId[activeConversationId] ?? idleComposerSendState;
   const removedAttachment = removedAttachmentsByConversationId[activeConversationId];
   const cloudResourceAgent =
@@ -873,8 +936,9 @@ export function useConversationController({
       (agent) =>
         agent.id === cloudTask.agent_id &&
         agent.connectionID === cloudTask.connection_id &&
-        agent.cloudReadAvailable === true &&
-        ["csgclaw", "csgclaw-workspace"].includes(agent.type ?? ""),
+        (isCSGClawPublishedAgent(agent)
+          ? agent.relayResourceQuery === true
+          : agent.cloudReadAvailable === true && ["csgclaw", "csgclaw-workspace"].includes(agent.type ?? "")),
     );
   const resourceAgentID =
     cloudTask && cloudResourceAgent
@@ -1223,6 +1287,26 @@ export function useConversationController({
     });
   }, [activeConversationId, showInvite]);
 
+  async function resolveMessageSkill(
+    content: string,
+    sendKey: string,
+    segments: readonly ComposerSegment[],
+  ): Promise<string | null> {
+    const recipients = recipientAgentsForSegments(segments);
+    if (recipients.length !== 1) return "";
+    const agentID = recipients[0].id;
+    if (!agentID) return "";
+    if (sendLocksRef.current[sendKey]) return null;
+    sendLocksRef.current[sendKey] = true;
+    try {
+      return await matchAgentSkillShorthand(content, agentID, Boolean(resourceAgentID));
+    } catch {
+      return "";
+    } finally {
+      delete sendLocksRef.current[sendKey];
+    }
+  }
+
   async function sendMessage(confirmed = false): Promise<void> {
     if (!managerDirect && isManagementSlashCommand(draftText)) {
       setComposerError(t("slashManagerOnly"));
@@ -1262,19 +1346,38 @@ export function useConversationController({
     if (selectedAttachments.length !== attachmentDrafts.length) return;
     const attachments = selectedAttachments.map((draft) => draft.file);
     const serializedDraft = serializeComposerSegments(draftSegments);
+    const matchedSkill =
+      !cloudTask && slashShorthandCandidate(serializedDraft)?.name === "use-skill"
+        ? await resolveMessageSkill(serializedDraft, roomID, draftSegments)
+        : "";
+    if (matchedSkill === null) return;
     const { content, resource_refs } =
       cloudTask && !draftSegments.some((segment) => segment.type === "resource")
         ? { content: draftText.trim(), resource_refs: [] }
         : resourceAgentID || draftSegments.some((segment) => segment.type === "resource")
-          ? resourceMessageInput(draftSegments, canonicalizeComposerCommand(serializedDraft))
-          : { content: normalizeSlashShorthandForPayload(serializedDraft), resource_refs: [] };
+          ? resourceMessageInput(draftSegments, serializedDraft, matchedSkill)
+          : { content: normalizeSlashShorthandForPayload(serializedDraft, matchedSkill), resource_refs: [] };
+    if (matchedSkill && !canSendResources(content, resource_refs, attachments.length)) {
+      setComposerError(t("composerResourceMessageInvalid"), roomID);
+      return;
+    }
     if (cloudTask) {
       if (!content && !attachments.length && !canSendResources(content, resource_refs, attachments.length)) return;
       if (!confirmed && cloudConsent.request(() => void sendMessage(true), attachments.length > 0)) return;
     }
+    // A slash command is parsed from the first character, so prepending quotes
+    // would turn `/new` into prose. Refuse loudly instead of losing the command.
+    if ((quoteChipsByConversationId[roomID]?.length ?? 0) > 0 && startsWithSlashCommand(content)) {
+      setComposerError(t("quoteSlashCommandConflict"), roomID);
+      return;
+    }
     const fileReferences = cloudTask ? [] : composerFileReferences(draftSegments);
+    // Quotes ride along with the message text: see quoteContextText for why the
+    // excerpts are still serialized rather than sent as their own payload field.
+    const outgoingContent = withQuoteContext(content, quoteContextText(quoteChips));
+    const outgoingChipIDs = quoteChips.map((chip) => chip.id);
     const fingerprint = messageFingerprint(
-      content + JSON.stringify(fileReferences),
+      outgoingContent + JSON.stringify(fileReferences),
       selectedAttachments,
       resource_refs,
     );
@@ -1299,7 +1402,7 @@ export function useConversationController({
         {
           room_id: roomID,
           sender_id: senderID,
-          content,
+          content: outgoingContent,
           resource_refs,
           file_references: fileReferences,
           client_message_id: clientMessage.id,
@@ -1320,7 +1423,11 @@ export function useConversationController({
         },
       );
       setBootstrapData((current) => appendMessageToData(current, roomID, created));
-      if (getComposerDraft(roomDraftKey) === roomDraftSnapshot) clearComposer(roomID);
+      // Only the chips that left with this message are spent; quotes added
+      // while the request was in flight stay on the composer. The draft text
+      // stays conditional, since the user may have typed on top of it.
+      setQuoteChipsByConversationId((current) => removeQuoteChipIDs(current, roomID, outgoingChipIDs));
+      if (getComposerDraft(roomDraftKey) === roomDraftSnapshot) clearComposer(roomID, false);
       delete pendingClientMessagesRef.current[roomID];
       setComposerSendStatesByConversationId((current) => ({
         ...current,
@@ -1508,10 +1615,16 @@ export function useConversationController({
       return;
     }
     const serializedDraft = serializeComposerSegments(activeThreadDraftSegments);
+    const threadSendKey = `thread:${activeThreadDraftKey}`;
+    const matchedSkill =
+      !cloudTask && slashShorthandCandidate(serializedDraft)?.name === "use-skill"
+        ? await resolveMessageSkill(serializedDraft, threadSendKey, activeThreadDraftSegments)
+        : "";
+    if (matchedSkill === null) return;
     const input =
       resourceAgentID || activeThreadDraftSegments.some((segment) => segment.type === "resource")
-        ? resourceMessageInput(activeThreadDraftSegments, serializedDraft)
-        : { content: normalizeSlashShorthandForPayload(serializedDraft), resource_refs: [] };
+        ? resourceMessageInput(activeThreadDraftSegments, serializedDraft, matchedSkill)
+        : { content: normalizeSlashShorthandForPayload(serializedDraft, matchedSkill), resource_refs: [] };
     const text = input.content;
     const selection = activeThreadSelectionRef.current;
     if (
@@ -1520,9 +1633,12 @@ export function useConversationController({
       !activeThreadRootID ||
       !selection ||
       selection.roomID !== activeConversation.id ||
-      selection.rootID !== activeThreadRootID ||
-      !canSendResources(text, input.resource_refs, activeThreadAttachmentDrafts.length)
+      selection.rootID !== activeThreadRootID
     ) {
+      return;
+    }
+    if (!canSendResources(text, input.resource_refs, activeThreadAttachmentDrafts.length)) {
+      setThreadError(t("composerResourceMessageInvalid"));
       return;
     }
     const messageUsesOpenCSG = outgoingSegmentsUseOpenCSG(activeThreadDraftSegments);
@@ -1535,7 +1651,6 @@ export function useConversationController({
       return;
     }
 
-    const threadSendKey = `thread:${activeThreadDraftKey}`;
     if (sendLocksRef.current[threadSendKey]) {
       return;
     }
@@ -1727,6 +1842,7 @@ export function useConversationController({
     setBootstrapData((current) => upsertConversationInData(current, clearedRoom));
     setThreadDraftsByKey((current) => clearThreadDraftsForConversation(current, roomID));
     setThreadAttachmentDraftsByKey((current) => clearAttachmentDraftsForConversation(current, roomID));
+    setQuoteChipsByConversationId((current) => clearQuotesForConversation(current, roomID));
     setComposerError("", roomID);
     setSubmitError("");
     if (activeConversationId === roomID) {
@@ -1905,7 +2021,7 @@ export function useConversationController({
     setComposerSlashQuery(getComposerSlashQueryAtSelection(editor));
   }
 
-  function clearComposer(conversationID = activeConversationId) {
+  function clearComposer(conversationID = activeConversationId, clearQuotes = true) {
     const editor = editorRef.current;
     if (editor && conversationID === activeRoomIDRef.current) {
       editor.innerHTML = "";
@@ -1925,6 +2041,52 @@ export function useConversationController({
       setComposerMentionState(null);
       setComposerSlashQuery(null);
     }
+    if (conversationID && clearQuotes) {
+      clearComposerQuotes(conversationID);
+    }
+  }
+
+  /**
+   * Drop every quote attached to one composer, leaving the draft alone. This is
+   * the whole-composer clear (room left, explicit clear draft); a send instead
+   * removes only the chips that left with that message, so quotes added while the
+   * request was in flight are not wiped.
+   */
+  function clearComposerQuotes(conversationID: string) {
+    setQuoteChipsByConversationId((current) => clearQuotesForConversation(current, conversationID));
+  }
+
+  /**
+   * Attach a quoted excerpt to the composer. The snapshot is taken here: the
+   * source message may keep streaming afterwards, and the chip must not follow.
+   */
+  function addComposerQuote(source: QuoteSource): void {
+    const conversationID = activeConversationId;
+    const chip = createQuoteChip(source);
+    if (!conversationID || !chip) return;
+    // Over the caps the append is a no-op, which reads as a dead button; say
+    // why instead of dropping the quote on the floor.
+    const chips = quoteChipsByConversationId[conversationID] ?? emptyQuoteChips;
+    if (!canQuoteMore(chips, chip.text)) {
+      setComposerError(t("quoteLimitReached"), conversationID);
+      return;
+    }
+    setQuoteChipsByConversationId((current) => ({
+      ...current,
+      [conversationID]: appendQuoteChip(current[conversationID] ?? emptyQuoteChips, chip),
+    }));
+  }
+
+  function removeComposerQuote(id: string): void {
+    const conversationID = activeConversationId;
+    if (!conversationID) return;
+    setQuoteChipsByConversationId((current) => {
+      const chips = current[conversationID];
+      if (!chips) return current;
+      const next = removeQuoteChip(chips, id);
+      if (next.length === chips.length) return current;
+      return { ...current, [conversationID]: next };
+    });
   }
 
   function addComposerAttachments(files: File[]): void {
@@ -2168,6 +2330,9 @@ export function useConversationController({
       draftSegments,
       draftText,
       attachmentDrafts,
+      quoteChips,
+      onRemoveQuote: removeComposerQuote,
+      onAddQuote: addComposerQuote,
       removedAttachmentCount: removedAttachment?.attachments.length ?? 0,
       removedAttachmentName:
         removedAttachment?.attachments.length === 1 ? (removedAttachment.attachments[0]?.draft.name ?? "") : "",
