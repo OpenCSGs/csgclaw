@@ -222,7 +222,7 @@ function MessageBody({
         ref={rendered.cited.length ? undefined : containerRef}
         data-diagnostic-response-text={diagnosticText || undefined}
         data-streaming-text={streaming || undefined}
-        className="message-content"
+        className={`message-content ${messageContentStyles.markdown}`}
         dangerouslySetInnerHTML={markdownHTML}
       />
     );

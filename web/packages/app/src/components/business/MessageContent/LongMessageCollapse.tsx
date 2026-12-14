@@ -3,6 +3,7 @@ import { Button } from "@/components/ui";
 import { LongMessageCollapseIcon, LongMessageExpandIcon } from "@/components/business/Icons";
 import { classNames } from "@/shared/lib/classNames";
 import type { TranslateFn } from "@/models/conversations";
+import messageContentStyles from "./MessageContent.module.css";
 import { prepareMermaidBlocks, renderMermaidBlocks } from "./mermaid";
 
 const COLLAPSE_MAX_HEIGHT_PX = 200;
@@ -125,7 +126,7 @@ export function LongMessageCollapse({ expanded, html, onExpandedChange, t }: Lon
     return (
       <div
         ref={contentRef}
-        className="message-content long-message-content"
+        className={classNames("message-content long-message-content", messageContentStyles.markdown)}
         dangerouslySetInnerHTML={{ __html: html }}
       />
     );
@@ -161,7 +162,7 @@ export function LongMessageCollapse({ expanded, html, onExpandedChange, t }: Lon
       <div
         ref={contentRef}
         id={contentId}
-        className="message-content long-message-content"
+        className={classNames("message-content long-message-content", messageContentStyles.markdown)}
         style={containerStyle}
         dangerouslySetInnerHTML={{ __html: html }}
       />
