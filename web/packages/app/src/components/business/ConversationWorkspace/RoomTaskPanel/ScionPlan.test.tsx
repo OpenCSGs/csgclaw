@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { vi } from "vitest";
@@ -130,6 +130,69 @@ it("shows native progress without a delivery file panel in repository issue deta
   await user.click(screen.getByText(t("scionIssueProgressHistory")));
   expect(screen.getByRole("link", { name: "abcdef01" })).toBeVisible();
 });
+
+it.each(["zh", "en"] as const)(
+  "announces initial issue loading in %s and preserves content during refresh",
+  async (locale) => {
+    const translate = createTranslator(locale);
+    let resolveIssue!: (issue: ScionIssue) => void;
+    const pending = new Promise<ScionIssue>((resolve) => {
+      resolveIssue = resolve;
+    });
+    vi.mocked(scionIssue).mockReturnValueOnce(pending);
+    const client = new QueryClient();
+    const user = userEvent.setup();
+    render(
+      <QueryClientProvider client={client}>
+        <ScionTasks
+          room={room}
+          tasks={[]}
+          t={translate}
+          onRefresh={() => {}}
+          refreshing={false}
+          loading={false}
+          error=""
+        />
+      </QueryClientProvider>,
+    );
+    await user.click(screen.getByText(translate("scionIssues")));
+    await user.click(await screen.findByRole("button", { name: "#7 历史交付" }));
+    const dialog = within(screen.getByRole("dialog"));
+    expect(dialog.getByRole("status")).toHaveAttribute("aria-busy", "true");
+    expect(dialog.getByRole("status")).toHaveTextContent(translate("scionWorking"));
+    expect(dialog.getByRole("button", { name: translate("close") })).toBeEnabled();
+    expect(dialog.queryByRole("textbox")).not.toBeInTheDocument();
+
+    const issue: ScionIssue = {
+      number: 7,
+      title: "历史交付",
+      body: "核对已交付文件",
+      state: "open",
+      layer: 0,
+      critical: false,
+      board_lane: "ready",
+    };
+    await act(async () => resolveIssue(issue));
+    expect(await dialog.findByText(issue.body!)).toBeVisible();
+    expect(dialog.queryByRole("status")).not.toBeInTheDocument();
+    const draft = dialog.getByRole("textbox", { name: translate("scionWriteComment") });
+    await user.type(draft, "unsent draft");
+
+    let resolveRefresh!: (issue: ScionIssue) => void;
+    vi.mocked(scionIssue).mockReturnValueOnce(
+      new Promise<ScionIssue>((resolve) => {
+        resolveRefresh = resolve;
+      }),
+    );
+    await act(async () => {
+      void client.invalidateQueries({ queryKey: ["scion-issue", "r", 7] });
+    });
+    expect(dialog.getByText(issue.body!)).toBeVisible();
+    expect(draft).toHaveValue("unsent draft");
+    expect(dialog.queryByRole("status")).not.toBeInTheDocument();
+    await act(async () => resolveRefresh(issue));
+  },
+);
 
 it("confirms the Scion close reason, shows the activity, and preserves the unsent draft", async () => {
   let remote: ScionIssue = {

@@ -36,6 +36,31 @@ const changes = ["claimed", "impl", "delivered", "closed"].map((action) => ({
 const chat = { id: "chat", content: "Hello", sender_id: "dev", created_at: issue.created_at };
 const usersById = new Map([["dev", { id: "dev", name: "Dev" }]]);
 
+it.each(["zh", "en"] as const)(
+  "keeps a long issue event available in %s with a separate view action",
+  async (locale) => {
+    const t = createTranslator(locale);
+    const title = "网页版初始化时自动登录所在站点（当前显示未登录 OpenCSG）".repeat(4);
+    const user = userEvent.setup();
+    render(
+      <ConversationEvents
+        events={[{ ...issue, metadata: { scion_action: "created", issue_title: title } }]}
+        locale={locale}
+        usersById={usersById}
+        t={t}
+        scionRoom={{ id: "room", scion_repository: "demo/project", members: [], messages: [] }}
+      />,
+      { wrapper: createQueryWrapper().wrapper },
+    );
+    const text = screen.getByTitle(t("scionEventCreated", { actor: "Dev", issue: "#2 " + title }));
+    expect(text).toHaveTextContent(title);
+    const view = screen.getByRole("button", { name: t("taskEntryView") + " #2" });
+    expect(text).not.toContainElement(view);
+    await user.click(view);
+    expect(await screen.findByRole("dialog", { name: "Issue 2" })).toBeVisible();
+  },
+);
+
 it("opens the selected issue and preserves independent event groups across updates and dialog closes", async () => {
   vi.mocked(scionIssue).mockClear();
   const user = userEvent.setup();
