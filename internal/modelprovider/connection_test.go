@@ -210,6 +210,48 @@ func TestServiceDiscoveryPreservesMetadataAndSelectsConversationModel(t *testing
 	}
 }
 
+func TestCustomProtocolDiscoveryPreservesUnknownModelsAndPrefersDeclaredSupport(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			fmt.Fprint(w, `{"data":[
+				{"id":"glm-unlisted"},
+				{"id":"other","supported_apis":["unrecognized"]},
+				{"id":"legacy","supported_apis":{"responses":true}},
+				{"id":"chat-only","supported_apis":["openai-completions"],"modalities":{"input_modalities":["image"],"output_modalities":["text"]}},
+				{"id":"confirmed","supported_apis":["openai-responses"],"context_window":65536}
+			]}`)
+			return
+		}
+		var probe struct{ Model string }
+		if json.NewDecoder(r.Body).Decode(&probe) != nil || probe.Model != "confirmed" {
+			t.Errorf("unexpected probe for %q", probe.Model)
+		}
+		fmt.Fprint(w, `{"output":[]}`)
+	}))
+	defer upstream.Close()
+	conn := ServiceConnection{BaseURL: upstream.URL, APIKey: "fixture-key", Protocol: modelpreset.Responses}
+	out, err := CheckService(t.Context(), conn, true)
+	if err != nil || !reflect.DeepEqual(out.Models, []string{"confirmed", "glm-unlisted", "other", "legacy"}) ||
+		len(out.VisionModels) != 0 || out.ModelMetadata["confirmed"].ContextWindow != 65536 {
+		t.Fatalf("directory = %+v, error = %v", out, err)
+	}
+}
+
+func TestCustomProtocolMismatchDoesNotProbeCachedModels(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			t.Errorf("unexpected inference request to %s", r.URL.Path)
+		}
+		fmt.Fprint(w, `{"data":[{"id":"chat-only","supported_apis":["openai-completions"]}]}`)
+	}))
+	defer upstream.Close()
+	conn := ServiceConnection{BaseURL: upstream.URL, APIKey: "fixture-key", Preset: "custom", Protocol: modelpreset.Responses, Models: []string{"chat-only"}}
+	out, err := CheckService(t.Context(), conn, true)
+	if ConnectionErrorCode(err) != "unsupported_protocol" || len(out.Models) != 0 {
+		t.Fatalf("directory = %+v, error = %v", out, err)
+	}
+}
+
 func TestArkConnectionUsesEnabledTextModels(t *testing.T) {
 	var probed []string
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -85,6 +85,61 @@ func TestModelProviderConnectIsAtomicAndPersistsProtocol(t *testing.T) {
 	}
 }
 
+func TestCustomProviderConnectUsesSupportedAPIs(t *testing.T) {
+	for _, tc := range []struct {
+		protocol, route, models, response string
+	}{
+		{modelpreset.Responses, "/v1/responses", "deepseek-flash", `{"output":[]}`},
+		{modelpreset.ChatCompletions, "/v1/chat/completions", "claude-haiku-5-5,deepseek-flash", `{"choices":[]}`},
+		{modelpreset.AnthropicMessages, "/v1/messages", "glm-5.3-flashx,claude-haiku-5-5", `{"content":[]}`},
+	} {
+		t.Run(tc.protocol, func(t *testing.T) {
+			probes := 0
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodGet && r.URL.Path == "/v1/models" {
+					fmt.Fprint(w, `{"data":[
+						{"id":"glm-5.3-flashx","supported_apis":["anthropic-messages"]},
+						{"id":"claude-haiku-5-5","api_protocol":"anthropic-messages","supported_apis":["anthropic-messages","openai-completions"]},
+						{"id":"deepseek-flash","supported_apis":["openai-responses","openai-completions"]},
+						{"id":"gemini-3.8-flash","supported_apis":["google-generative-ai"]}
+					]}`)
+					return
+				}
+				probes++
+				var probe struct{ Model string }
+				if r.Method != http.MethodPost || r.URL.Path != tc.route || json.NewDecoder(r.Body).Decode(&probe) != nil ||
+					probe.Model != strings.Split(tc.models, ",")[0] {
+					t.Errorf("unexpected probe %s %s for %q", r.Method, r.URL.Path, probe.Model)
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				fmt.Fprint(w, tc.response)
+			}))
+			defer upstream.Close()
+			path := filepath.Join(t.TempDir(), "config.toml")
+			writeMinimalAPIConfig(t, path)
+			h := newModelProviderTestHandler(t, path, nil)
+			create := fmt.Sprintf(`{"id":"mixed","preset":"custom","api_protocol":%q,"base_url":%q,"api_key":"fixture-key","connect":true}`, tc.protocol, upstream.URL+"/v1")
+			for _, step := range []struct {
+				path, body     string
+				status, probes int
+			}{
+				{"", create, http.StatusCreated, 1},
+				{"/mixed/check", `{"connect":false}`, http.StatusOK, 1},
+				{"/mixed/check", `{"connect":true}`, http.StatusOK, 2},
+			} {
+				rec := httptest.NewRecorder()
+				h.Routes().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/model-providers"+step.path, strings.NewReader(step.body)))
+				var result agents.ModelProviderCheckResult
+				if rec.Code != step.status || json.Unmarshal(rec.Body.Bytes(), &result) != nil || result.Status != "connected" ||
+					strings.Join(result.Models, ",") != tc.models || probes != step.probes {
+					t.Fatalf("response = %d %s, probes = %d", rec.Code, rec.Body, probes)
+				}
+			}
+		})
+	}
+}
+
 func TestArkImageEndpointConnectsAndPersistsForGeneration(t *testing.T) {
 	const endpoint = "ep-private-image"
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
