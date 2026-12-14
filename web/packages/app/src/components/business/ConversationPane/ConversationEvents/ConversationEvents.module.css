@@ -64,24 +64,36 @@
 }
 
 .text {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
   max-width: min(100%, 560px);
   padding: 2px 14px;
   color: var(--muted);
   font-size: 13px;
   line-height: 1.55;
   text-align: center;
-  overflow-wrap: anywhere;
-  white-space: normal;
+}
+
+.eventSummary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ruled .text {
   min-width: 0;
   max-width: 880px;
   padding-inline: 0;
-  text-wrap: balance;
 }
 
 .text time,
 .link {
   white-space: nowrap;
+}
+
+.link {
+  flex: none;
 }

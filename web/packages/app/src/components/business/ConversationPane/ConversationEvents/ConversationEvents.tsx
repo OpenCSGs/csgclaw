@@ -44,15 +44,18 @@ export function ConversationEvents({
     const issue = issueChange || message.event?.key === "scion_issue_mentioned" ? message.event?.title : "";
     const number = issue && /^#[1-9]\d*$/.test(issue) ? Number(issue.slice(1)) : undefined;
     const time = formatMessageTimestampParts(message.created_at, locale, t);
+    const text = formatEventMessage(message, usersById, locale);
     return (
       <div key={message.id || index} className={`message-event-row ${grouped ? styles.ruled : ""}`}>
         <div className={styles.text}>
-          {(grouped || inThread || issueChange) && time.dateTime && (
-            <time dateTime={time.dateTime} title={time.tooltip}>
-              {inThread ? time.label : time.shortLabel} ·{" "}
-            </time>
-          )}
-          {formatEventMessage(message, usersById, locale)}
+          <span className={styles.eventSummary} title={text}>
+            {(grouped || inThread || issueChange) && time.dateTime && (
+              <time dateTime={time.dateTime} title={time.tooltip}>
+                {inThread ? time.label : time.shortLabel} ·{" "}
+              </time>
+            )}
+            {text}
+          </span>
           {scionRoom?.scion_repository && number !== undefined && Number.isSafeInteger(number) && (
             <span className={styles.link}>
               {" · "}

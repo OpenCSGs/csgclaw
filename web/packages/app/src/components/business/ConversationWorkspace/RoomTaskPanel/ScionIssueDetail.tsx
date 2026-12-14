@@ -632,9 +632,44 @@ export function ScionIssueDetail({
               />
             </div>
           )}
-          {!data && details.isFetching && <p role="status">{t("scionWorking")}</p>}
+          {!data && details.isFetching && <ScionIssueSkeleton label={t("scionWorking")} />}
         </DialogBody>
       </DialogContent>
     </DialogRoot>
+  );
+}
+
+function ScionIssueSkeleton({ label }: { label: string }) {
+  return (
+    <div role="status" aria-busy="true">
+      <span className="sr-only">{label}</span>
+      <div className={styles.issueDetailGrid} aria-hidden="true">
+        <div className={styles.issueDetails}>
+          <div className={styles.descriptionRow}>
+            <span className={`${styles.commentAvatar} ${styles.issueSkeleton}`} />
+            <div className={styles.issueDescription}>
+              <div className={styles.commentByline}>
+                <span className={`${styles.issueSkeleton} ${styles.issueSkeletonAuthor}`} />
+              </div>
+              {[0, 1, 2].map((section) => (
+                <div key={section} className={styles.issueSkeletonSection}>
+                  {[0, 1, 2, 3].map((line) => (
+                    <span key={line} className={styles.issueSkeleton} />
+                  ))}
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+        <div className={styles.issueProperties}>
+          {[0, 1, 2, 3].map((field) => (
+            <div key={field} className={styles.issueSkeletonSection}>
+              <span className={styles.issueSkeleton} />
+              <span className={styles.issueSkeleton} />
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
   );
 }
