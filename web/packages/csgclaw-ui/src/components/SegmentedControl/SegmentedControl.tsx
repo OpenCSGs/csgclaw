@@ -28,7 +28,7 @@ export function SegmentedControl<Value extends string>({
   label: string;
   className?: string;
   size?: "sm" | "md";
-  variant?: "default" | "text" | "underline";
+  variant?: "default" | "text" | "underline" | "pill";
   tooltipSide?: TooltipContentProps["side"];
 }) {
   return (

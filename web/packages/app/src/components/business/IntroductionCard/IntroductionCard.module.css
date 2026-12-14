@@ -1,8 +1,5 @@
 .introduction {
   --csgclaw-ui-inline-error-margin-top: 0;
-  --csgclaw-ui-inline-error-border: color-mix(in srgb, var(--danger-text) 32%, var(--line));
-  --csgclaw-ui-inline-error-background: var(--danger-hover-background);
-  --csgclaw-ui-inline-error-color: var(--danger-text);
 
   display: grid;
   grid-template-columns: minmax(0, 1fr);

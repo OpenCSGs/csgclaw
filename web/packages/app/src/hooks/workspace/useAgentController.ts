@@ -2222,7 +2222,7 @@ export function useAgentController({
       if (published?.id) {
         setSelectedHubTemplateId(published.id);
         navigatePane({ type: WorkspacePaneTypes.agent, id: "" }, rooms, {
-          search: agentTemplatesSearch(published.id),
+          search: agentTemplatesSearch(published.id, target === "local" ? "local" : "mine"),
         });
       } else {
         selectHub();
@@ -2253,7 +2253,7 @@ export function useAgentController({
       if (localTemplateID) {
         setSelectedHubTemplateId(localTemplateID);
         navigatePane({ type: WorkspacePaneTypes.agent, id: "" }, rooms, {
-          search: agentTemplatesSearch(localTemplateID),
+          search: agentTemplatesSearch(localTemplateID, "local"),
         });
         showNotice({ message, closeLabel: t("close"), tone: "warning" });
       }
