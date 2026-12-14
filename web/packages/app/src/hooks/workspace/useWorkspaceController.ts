@@ -565,6 +565,7 @@ export function useWorkspaceController(): WorkspaceController {
   const selectedTeamID = activePane.type === WorkspacePaneTypes.team ? String(activePane.id || "") : "";
   const selectedTeam = agent.teams.find((item) => item.id === selectedTeamID) ?? null;
   const selectedTeamTasks = selectedTeam ? task.tasks.filter((item) => item.team_id === selectedTeam.id) : [];
+  const teamTab = new URLSearchParams(location.search).get("team_tab");
   const selectedHumanID =
     new URLSearchParams(location.search).get("dialog") === "profile"
       ? new URLSearchParams(location.search).get("human") || ""
@@ -1156,6 +1157,13 @@ export function useWorkspaceController(): WorkspaceController {
     teamViewProps: {
       t,
       team: selectedTeam,
+      activeTab: teamTab === "records" || teamTab === "guide" ? teamTab : "members",
+      onSelectTab: (tab) => {
+        const search = new URLSearchParams(location.search);
+        if (tab === "members") search.delete("team_tab");
+        else search.set("team_tab", tab);
+        navigate({ search: search.toString() }, { replace: true, state: location.state });
+      },
       teamsLoading: agent.teamsLoading,
       agents,
       usersById: conversation.usersById,
@@ -1169,7 +1177,7 @@ export function useWorkspaceController(): WorkspaceController {
       onDeleteTeam: agent.deleteTeam,
       agentDetailPanelProps: agentViews.detailPanelProps,
       onOpenAgentDetail: openConversationAgentDetailFromAvatar,
-      onSelectTask: selectTasks,
+      onSelectTask: (taskID) => selectTasks(taskID, { state: { fromTeamTaskList: true } }),
     },
     profilePreviewProps: profilePreview.profilePreviewProps,
     createTeamModalProps: agent.createTeamModalProps,
