@@ -14,10 +14,15 @@ export function useComposerCompact(
     const apply = () => {
       // Hidden routes and intermediate layout states have no usable width.
       if (!active || box.clientWidth <= 0 || row.clientWidth <= 0) return;
+      // The scrollable controls reserve space for send/stop even before the observer runs.
+      // Their overflow no longer contributes to the outer row's scrollWidth.
+      const controls = row.querySelector<HTMLElement>("[data-composer-controls]");
+      const fits = () =>
+        row.scrollWidth <= row.clientWidth + 1 && (!controls || controls.scrollWidth <= controls.clientWidth + 1);
       box.removeAttribute("data-compact");
-      if (row.scrollWidth <= row.clientWidth + 1) return;
+      if (fits()) return;
       box.setAttribute("data-compact", "config");
-      if (row.scrollWidth <= row.clientWidth + 1) return;
+      if (fits()) return;
       box.setAttribute("data-compact", "all");
     };
     // Do not defer to rAF: background tabs may never run that callback.
@@ -25,7 +30,12 @@ export function useComposerCompact(
     resize?.observe(box);
     resize?.observe(row);
     const mutation = typeof MutationObserver === "undefined" ? null : new MutationObserver(apply);
-    mutation?.observe(row, { childList: true, characterData: true, subtree: true });
+    mutation?.observe(row, {
+      childList: true,
+      characterData: true,
+      subtree: true,
+      attributeFilter: ["class", "style", "hidden"],
+    });
     window.addEventListener("resize", apply);
     document.addEventListener("visibilitychange", apply);
     document.fonts?.addEventListener("loadingdone", apply);

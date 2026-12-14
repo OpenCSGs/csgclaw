@@ -85,3 +85,33 @@ it("initializes when an asynchronously loaded composer mounts", () => {
   rerender(<Harness width={300} />);
   expect(getByTestId("box")).toHaveAttribute("data-compact", "all");
 });
+
+it("keeps send space reserved while the controls overflow inside a fitted row", async () => {
+  const { getByTestId } = render(<Harness width={800} />);
+  const box = getByTestId("box");
+  const controls = document.createElement("div");
+  controls.setAttribute("data-composer-controls", "");
+  Object.defineProperties(controls, {
+    clientWidth: { value: 300 },
+    scrollWidth: {
+      get: () => {
+        if (controls.hidden) return 0;
+        if (box.dataset.compact === "all") return 250;
+        if (box.dataset.compact === "config") return controls.classList.contains("busy") ? 340 : 300;
+        return 650;
+      },
+    },
+  });
+  await act(async () => {
+    box.firstElementChild!.append(controls);
+  });
+  expect(box).toHaveAttribute("data-compact", "config");
+  await act(async () => {
+    controls.classList.add("busy");
+  });
+  expect(box).toHaveAttribute("data-compact", "all");
+  await act(async () => {
+    controls.hidden = true;
+  });
+  expect(box).not.toHaveAttribute("data-compact");
+});

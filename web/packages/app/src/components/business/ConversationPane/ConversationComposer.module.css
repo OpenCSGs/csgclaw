@@ -141,8 +141,7 @@
   color: var(--gray-400);
 }
 
-.composer-toolbar > *,
-.composer-toolbar-actions {
+.composer-toolbar > :where(:not([data-composer-controls])) {
   flex-shrink: 0;
 }
 [data-compact="all"] .composer-toolbar {
