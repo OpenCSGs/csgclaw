@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	agent "csgclaw/internal/agentengine/agents"
+	"csgclaw/internal/cliproxy"
 	"csgclaw/internal/config"
 )
 
@@ -33,9 +34,14 @@ func TestResponsesPreservesExplicitReasoningAndTools(t *testing.T) {
 		io.WriteString(w, `{"object":"response","status":"completed","output":[]}`)
 	}))
 	defer upstream.Close()
-	old := embeddedCLIProxyProviderBaseURL
+	oldBase, oldAuth := embeddedCLIProxyProviderBaseURL, embeddedCLIProxyAuthStatus
+	t.Cleanup(func() {
+		embeddedCLIProxyProviderBaseURL, embeddedCLIProxyAuthStatus = oldBase, oldAuth
+	})
+	embeddedCLIProxyAuthStatus = func(context.Context, string) (cliproxy.AuthStatus, error) {
+		return cliproxy.AuthStatus{Authenticated: true}, nil
+	}
 	embeddedCLIProxyProviderBaseURL = func(context.Context, string) (string, error) { return upstream.URL, nil }
-	defer func() { embeddedCLIProxyProviderBaseURL = old }()
 	service := NewService(config.ModelConfig{}, nil)
 	response, err := service.forwardRemoteResponses(context.Background(), agent.AgentProfile{Provider: agent.ProviderCodex, ModelID: "gpt-6-luna"}, []byte(`{"input":"OK","reasoning":{"effort":"minimal"},"tools":[{"type":"web_search"},{"type":"function","name":"lookup"}]}`))
 	if err != nil {

@@ -17,6 +17,20 @@ import (
 	"time"
 )
 
+// Across recovery loops in one exchange, credential refresh and replay
+// retry the same endpoint. First use of a fallback protocol is a new
+// attempt but not a retry. Never expose the path in usage diagnostics.
+func (x *modelExchange) nextAttempt(path string) (uint64, int) {
+	x.attemptMu.Lock()
+	defer x.attemptMu.Unlock()
+	if x.paths == nil {
+		x.paths = make(map[string]struct{})
+	}
+	x.paths[path] = struct{}{}
+	n := x.attempt.Add(1)
+	return n, int(n) - len(x.paths)
+}
+
 // Chat and background generation share connection recovery here. Only failures
 // known to precede model execution may be replayed. Once a response stream has
 // been handed to a caller, its failures are never replayed by this layer.
@@ -38,20 +52,10 @@ func (s *Service) modelRequestWithRecovery(client *http.Client, req *http.Reques
 		tracedClient.Transport = s.gatewayClient.Transport
 		client = &tracedClient
 	}
-	var route *autoTurn
-	if exchange != nil && exchange.auto {
-		route = s.autoRoutes.bind(req)
-	}
 	connectionFailed := false
 	var recovery diagnostics.ModelRequestStatus
 	for attempt := 0; ; attempt++ {
-		if route != nil {
-			route.apply(req.Header)
-		}
 		response, err := s.modelRequestAttempt(client, req, stream)
-		if route != nil && err == nil {
-			route.observe(response.Header)
-		}
 		if original.Context().Err() != nil {
 			return response, err
 		}
@@ -228,6 +232,13 @@ func peekModelError(response *http.Response) ([]byte, error) {
 	const limit = 16 << 10
 	body := response.Body
 	prefix, err := io.ReadAll(io.LimitReader(body, limit+1))
+	// A truncated diagnostic must not turn a definitive 413 into a retryable
+	// gateway error. Discard partial data and let the protocol handler map the status.
+	if err != nil && response.StatusCode == http.StatusRequestEntityTooLarge {
+		_ = body.Close()
+		response.Body = http.NoBody
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}

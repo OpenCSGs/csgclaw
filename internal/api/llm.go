@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"csgclaw/internal/diagnostics"
@@ -264,6 +265,7 @@ func (h *Handler) handleBotLLMResponses(w http.ResponseWriter, r *http.Request, 
 		writeLLMError(w, callErr)
 		return
 	}
+	body = h.projectPlatformTools(botID, body)
 	resp, callErr := h.llm.Responses(r.Context(), botID, body)
 	if callErr != nil {
 		diagnostics.Capture(r.Context(), "llm.failed_request", map[string]any{"request_id": diagnostics.IngressID(r.Context()), "body": json.RawMessage(body), "error": callErr.Error()})
@@ -403,16 +405,31 @@ func (h *Handler) withLLMDiagnostic(r *http.Request, agentID string) *http.Reque
 		return h.withDSHTurn(r, agentID)
 	}
 	ctx := llm.WithNativeRequestMetadata(r.Context(), threadID, turnID)
+	var lookup func(string, string, string) (context.Context, string, context.Context)
 	if h.im != nil {
 		ctx = diagnostics.WithNativeLookup(ctx, h.im.Diagnostics(), agentID, threadID, turnID)
 	}
 	if runtime := h.connectorCodexRuntime(); runtime != nil {
+		lookup = runtime.AgentRouteContext
 		ctx = modelusage.WithRequestObserver(ctx, func(usage *modelusage.Usage) {
 			runtime.ObserveModelResponseUsage(agentID, threadID, turnID, usage)
 		})
 	}
+	ctx = h.withAutoRouteScope(ctx, agentID, threadID, turnID, lookup)
 	diagnostics.BindRequestLogScope(r.Context(), ctx)
 	return r.WithContext(ctx)
+}
+
+// Native headers alone cannot authenticate an Agent instance or a live
+// turn. Explicitly disable reuse on lookup failure (including runtimes
+// without a turn resolver), while still forwarding the model request.
+func (h *Handler) withAutoRouteScope(ctx context.Context, agentID, threadID, turnID string,
+	lookup func(string, string, string) (context.Context, string, context.Context)) context.Context {
+	if lookup != nil {
+		turn, conversation, binding := lookup(agentID, threadID, turnID)
+		return llm.WithAutoRouteScope(ctx, turn, conversation, binding)
+	}
+	return llm.WithAutoRouteScope(ctx, nil, "", nil)
 }
 
 func (h *Handler) withLLMTurnModel(r *http.Request, agentID string, body []byte) (*http.Request, error) {

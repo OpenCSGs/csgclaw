@@ -538,3 +538,35 @@ func TestModelRecoveryNeverReplaysAPartiallyReadStream(t *testing.T) {
 		t.Fatalf("partial stream replayed or hidden: calls=%d error=%v", calls.Load(), err)
 	}
 }
+
+func TestTruncatedModelErrorPreservesOversizeStatus(t *testing.T) {
+	for _, status := range []int{http.StatusRequestEntityTooLarge, http.StatusBadRequest} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Length", "512")
+				w.WriteHeader(status)
+				io.WriteString(w, "partial provider detail")
+			}))
+			defer server.Close()
+			profile := agent.AgentProfile{Provider: agent.ProviderAPI, ModelID: "model-test", BaseURL: server.URL, APIKey: "fixture"}
+			svc := NewService(config.ModelConfig{}, protocolProfile{profile})
+			resp, err := svc.Responses(t.Context(), "agent", []byte(`{"input":"hello"}`))
+			if resp != nil {
+				defer resp.Body.Close()
+			}
+			if status != http.StatusRequestEntityTooLarge {
+				if err == nil {
+					t.Fatal("unexpected success for truncated bad request")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, err := io.ReadAll(resp.Body)
+			if err != nil || resp.StatusCode != status || resp.Header.Get("Content-Length") != "" || !strings.Contains(string(body), modelprovider.RequestTooLarge) || strings.Contains(string(body), "partial provider detail") {
+				t.Errorf("expected sanitized 413, got status %d, read error %v", resp.StatusCode, err)
+			}
+		})
+	}
+}

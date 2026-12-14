@@ -25,9 +25,27 @@ func (s *Service) modelRequestAttempt(client *http.Client, req *http.Request, st
 	exchange, _ := req.Context().Value(modelExchangeKey{}).(*modelExchange)
 	managed := exchange != nil && exchange.openCSG
 	var attempt uint64
+	var observation *usageAttempt
 	if exchange != nil {
-		attempt = exchange.attempt.Add(1)
-		fields := map[string]any{"request_id": exchange.id, "attempt": attempt, "method": req.Method, "url": req.URL.String()}
+		var retries int
+		attempt, retries = exchange.nextAttempt(req.URL.Path)
+		if exchange.recorder != nil || (exchange.usageLogger != nil && exchange.usageLogger.Enabled(req.Context(), slog.LevelDebug)) {
+			observation = newUsageAttempt(req, exchange, attempt, retries)
+		}
+	}
+	// Avoid copying and validating the entire input when neither consumer
+	// is enabled. Request summary logging has its own bounded metadata.
+	if observation != nil {
+		endpoint := *req.URL
+		endpoint.User, endpoint.Fragment, endpoint.RawFragment = nil, "", ""
+		query := endpoint.Query()
+		for key := range query {
+			if sensitiveModelQuery(key) {
+				query.Set(key, "[redacted]")
+			}
+		}
+		endpoint.RawQuery = query.Encode()
+		fields := map[string]any{"request_id": exchange.id, "attempt": attempt, "method": req.Method, "url": endpoint.String()}
 		if exchange.openCSG {
 			fields["trace_id"] = modelTraceID(req.Context())
 		}
@@ -37,6 +55,12 @@ func (s *Service) modelRequestAttempt(client *http.Client, req *http.Request, st
 				body.Close()
 				if readErr == nil && json.Valid(raw) {
 					fields["body"] = json.RawMessage(raw)
+					var input struct {
+						Model string `json:"model"`
+					}
+					if json.Unmarshal(raw, &input) == nil {
+						observation.Requested = observation.safeModel(input.Model)
+					}
 				}
 			}
 		}
@@ -53,9 +77,35 @@ func (s *Service) modelRequestAttempt(client *http.Client, req *http.Request, st
 		update, finish = diagnostics.ObserveRequest(req.Context(), operation)
 	}
 	start := time.Now()
+	var route *autoRoute
+	if exchange != nil {
+		if exchange.auto {
+			req = req.Clone(req.Context())
+			req.Header.Del(routerSessionHeader)
+			req.Header.Del(routerTurnHeader)
+		}
+		route = s.autoRoutes.bind(req, exchange)
+		if route != nil {
+			client = routeClient(client, req)
+		}
+	}
 	resp, err := s.doModelRequest(client, req, managed, stream)
+	if observation != nil {
+		// Include route headers and credentials on the transport's final request.
+		observation.collectSecrets(req)
+		if resp != nil && resp.Request != nil && resp.Request != req {
+			observation.collectSecrets(resp.Request)
+		}
+		observation.Requested = observation.safeModel(observation.Requested)
+	}
+	if err == nil && route != nil && (resp.Request == nil || sameRouteOrigin(req, resp.Request)) {
+		s.autoRoutes.learn(req.Context(), route, resp.Header)
+	}
 	observeModelCapture(req.Context(), exchange, attempt, resp, err)
 	if err != nil {
+		if observation != nil {
+			observation.finish("failed")
+		}
 		logModelTransportFailure(req, err)
 		if finish != nil {
 			finish("failed")
@@ -65,7 +115,7 @@ func (s *Service) modelRequestAttempt(client *http.Client, req *http.Request, st
 	if update != nil {
 		update(resp.StatusCode, nil)
 	}
-	observeResponseUsage(resp, stream, modelusage.RequestObserver(req.Context()))
+	observeAttemptUsage(resp, stream, modelusage.RequestObserver(req.Context()), observation)
 	if finish != nil || managed {
 		resp.Body = &observedModelBody{
 			ReadCloser: resp.Body, started: start, status: resp.StatusCode, stream: strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream"),

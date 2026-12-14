@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"csgclaw/internal/diagnostics"
 )
@@ -22,6 +23,7 @@ func TestLLMIngressFailureEvidenceHTTP(t *testing.T) {
 	}{{"invalid_json", "{broken", 0, 400}, {"oversize_header", "", maxLLMRequestBodyBytes + 1, 413}, {"truncated_body", `{"input":`, 64, 400}} {
 		t.Run(test.name, func(t *testing.T) {
 			store := diagnostics.New(t.TempDir())
+			flushDiagnosticsOnCleanup(t, store)
 			record := store.Begin("r", "s", "", "a", "turn")
 			record.Running()
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -83,6 +85,7 @@ func TestLLMIngressFailureEvidenceHTTP(t *testing.T) {
 
 func TestFailedIngressBeforeNativeBindingKeepsExactEvidence(t *testing.T) {
 	store := diagnostics.New(t.TempDir())
+	flushDiagnosticsOnCleanup(t, store)
 	record := store.Begin("r", "s", "", "a", "turn")
 	record.Running()
 	other := store.Begin("r", "other", "", "a", "other-turn")
@@ -126,4 +129,16 @@ func TestFailedIngressBeforeNativeBindingKeepsExactEvidence(t *testing.T) {
 			t.Fatalf("late native failure assigned incorrectly: count=%d want=%d", count, test.want)
 		}
 	}
+}
+
+// Wait for asynchronous snapshots before testing removes the store directory.
+func flushDiagnosticsOnCleanup(t *testing.T, store *diagnostics.Store) {
+	t.Helper()
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := store.Flush(ctx); err != nil {
+			t.Errorf("flush diagnostics: %v", err)
+		}
+	})
 }

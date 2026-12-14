@@ -249,3 +249,39 @@ func TestRoomReadOnlyPreservesAgentSkills(t *testing.T) {
 		t.Fatal("removed skill content", err)
 	}
 }
+
+func TestMemoryToggleAfterReconcile(t *testing.T) {
+	withAppServerHelperCommand(t, "memory-toggle")
+	root := t.TempDir()
+	mode := MemoryModeEnabled
+	rt := New(Dependencies{
+		BinaryProvider: fakeBinaryProvider{path: "/tmp/codex"}, EventSink: NewEventSink(),
+		AgentHome: func(id string) (string, error) { return filepath.Join(root, id), nil },
+		ResolveAgent: func(h agentruntime.Handle) (AgentRef, error) {
+			return AgentRef{ID: h.RuntimeID, Name: "Example", RuntimeID: h.RuntimeID, RuntimeOptions: map[string]any{memoryModeOptionKey: mode}}, nil
+		},
+		ResolveRoomProfile: func(_, _ string, _ taskconfig.Config) (agentruntime.Profile, error) {
+			return agentruntime.Profile{}, nil
+		},
+	})
+	t.Cleanup(func() { _ = rt.Close() })
+	const id = "agent-example"
+	conversation := rt.Conversation(id)
+	run := func(turn contract.TurnID) *liveSession {
+		t.Helper()
+		result := conversation.Run(t.Context(), contract.TurnRequest{ID: turn, ConversationKey: "same", Input: []contract.InputPart{{Kind: contract.InputPartText, Text: "hello"}}}, contract.EventSinkFunc(func(context.Context, contract.TurnEvent) error { return nil }))
+		if result.Status != contract.TurnSucceeded {
+			t.Fatalf("%s: %+v", turn, result)
+		}
+		return rt.liveAppServer(id)
+	}
+	first := run("one")
+	mode = MemoryModeDisabled
+	if err := rt.ReconcileConfig(t.Context(), agentruntime.Handle{RuntimeID: id}, agentruntime.RuntimeConfigChange{}); err != nil {
+		t.Fatal(err)
+	}
+	second := run("two")
+	if first == second || !first.spec.MemoryEnabled || second.spec.MemoryEnabled {
+		t.Fatal("stale process after memory change")
+	}
+}

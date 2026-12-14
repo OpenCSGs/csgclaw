@@ -81,6 +81,7 @@ func (a *App) registerDefaultCommands() {
 	a.AddCommand(
 		servecmd.NewServeCmd(),
 		servecmd.NewStopCmd(),
+		managerInstructionsCmd{},
 		workercmd.NewCmd(),
 		agentcmd.NewCmd(),
 		appscmd.NewCmd(),

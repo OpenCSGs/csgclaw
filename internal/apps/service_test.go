@@ -1104,3 +1104,50 @@ func TestRestoreAllInvalidatesCachedConnectorCredentialsOnRotation(t *testing.T)
 		t.Fatalf("connected entries = %d, want only batch 2 (%d)", connectedCount, agentCount-maxConcurrentAppRestores)
 	}
 }
+
+func TestReplacePlatformToolsAtomic(t *testing.T) {
+	const id = "agent-dev"
+	var s *Service
+	var changes atomic.Int32
+	s = newTestService(t, Options{OnCatalogChanged: func(agentID string, rev uint64) {
+		if agentID != id || s.Revision(id) != rev {
+			t.Error("unexpected revision")
+		}
+		changes.Add(1)
+	}})
+	batch := func(prefix string) []PlatformRegistration {
+		var tools []PlatformRegistration
+		for i := range 24 {
+			tools = append(tools, PlatformRegistration{Tool: &mcp.Tool{Name: fmt.Sprintf("%s%d", prefix, i), InputSchema: map[string]any{"type": "object"}}, Handler: func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) { return nil, nil }})
+		}
+		return tools
+	}
+	a, b := batch("a"), batch("b")
+	before := s.Revision(id)
+	s.ReplacePlatformTools(id, a)()
+	client := gatewayClient(t, s, id)
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for range 50 {
+			s.ReplacePlatformTools(id, b)()
+			s.ReplacePlatformTools(id, a)()
+		}
+	})
+	for range 30 {
+		result, err := client.ListTools(t.Context(), nil)
+		if err != nil || len(result.Tools) != len(a) {
+			t.Errorf("partial list: %v", err)
+			break
+		}
+		for _, tool := range result.Tools {
+			if tool.Name[0] != result.Tools[0].Name[0] {
+				t.Error("mixed generations")
+				break
+			}
+		}
+	}
+	wg.Wait()
+	if s.Revision(id) != before+101 || changes.Load() != 101 {
+		t.Fatal("expected one notification per generation")
+	}
+}

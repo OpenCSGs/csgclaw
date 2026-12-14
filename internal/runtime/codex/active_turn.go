@@ -53,6 +53,66 @@ func (r *Runtime) AgentTurnContext(agentID, threadID, turnID string) (context.Co
 	return nil, "", fmt.Errorf("thread has no Engine conversation binding")
 }
 
+// A binding belongs to one live Agent and native thread. Its Done channel
+// identifies the generation even if a replacement reuses every external ID.
+type routeBinding struct {
+	ctx    context.Context
+	cancel context.CancelFunc
+}
+
+func (s *liveSession) releaseRouteLocked(thread string) {
+	if b, ok := s.routeBindings[thread]; ok {
+		b.cancel()
+		delete(s.routeBindings, thread)
+	}
+}
+
+// AgentRouteContext resolves both lifetimes from the same live session.
+func (r *Runtime) AgentRouteContext(agentID, threadID, turnID string) (context.Context, string, context.Context) {
+	_, live, err := r.activeAgentSession(agentID)
+	if err != nil {
+		return nil, "", nil
+	}
+	return live.routeContext(threadID, turnID)
+}
+
+func (s *liveSession) routeContext(threadID, turnID string) (context.Context, string, context.Context) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.routesClosed || strings.TrimSpace(threadID) == "" || strings.TrimSpace(turnID) == "" {
+		return nil, "", nil
+	}
+	ctx, ok := s.turnContextLocked(threadID, turnID)
+	// Membership identifies managed threads. The value only controls file delivery.
+	if _, managed := s.filePublishingThreads[threadID]; !ok || !managed {
+		return nil, "", nil
+	}
+	var conversation string
+	found := false
+	for key, thread := range s.conversationSessions {
+		if thread != threadID {
+			continue
+		}
+		if found {
+			// Never choose a conversation by map iteration order.
+			return nil, "", nil
+		}
+		conversation, found = contract.LogicalRuntimeSessionKey(key), true
+	}
+	if strings.TrimSpace(conversation) == "" {
+		return nil, "", nil
+	}
+	if s.routeBindings == nil {
+		s.routeBindings = make(map[string]routeBinding)
+	}
+	binding, ok := s.routeBindings[threadID]
+	if !ok {
+		binding.ctx, binding.cancel = context.WithCancel(context.Background())
+		s.routeBindings[threadID] = binding
+	}
+	return ctx, conversation, binding.ctx
+}
+
 func (r *Runtime) activeAgentSession(agentID string) (*appServerManager, *liveSession, error) {
 	manager, ok := r.currentSessionManager().(*appServerManager)
 	if !ok {

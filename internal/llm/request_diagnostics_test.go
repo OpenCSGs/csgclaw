@@ -113,7 +113,8 @@ func TestModelTransportFailureRetainsSafeRequestIdentity(t *testing.T) {
 }
 
 func TestLargeModelRequestLogAttrs(t *testing.T) {
-	body := `{"input":"` + strings.Repeat("x", (10<<20)+1) + `","stream":true,"tools":[{"type":"function","name":"lookup"}],"max_output_tokens":1024}`
+	const namespace = `{"type":"namespace","name":"mcp__csgclaw","tools":[{"type":"function","name":"lookup"},{"type":"function","name":"inspect"}]}`
+	body := `{"input":"` + strings.Repeat("x", (10<<20)+1) + `","stream":true,"tools":[` + namespace + `],"max_output_tokens":1024}`
 	req, err := http.NewRequest(http.MethodPost, "http://fixture.invalid/responses", strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
@@ -125,6 +126,9 @@ func TestLargeModelRequestLogAttrs(t *testing.T) {
 	}
 	if fields["tool_count"] != 1 || fields["stream"] != true || fields["max_output_tokens"] != int64(1024) || fields["tools_sha256"] == nil {
 		t.Fatalf("large request summary missing: %v", fields)
+	}
+	if fields["platform_tool_count"] != 2 || fields["platform_namespace_bytes"] != len(namespace) || fields["tools_bytes"] != len(namespace)+2 {
+		t.Fatal("wrong namespace metrics")
 	}
 	if fields["request_bytes"] != int64(len(body)) {
 		t.Fatalf("request_bytes = %v, want %d", fields["request_bytes"], len(body))

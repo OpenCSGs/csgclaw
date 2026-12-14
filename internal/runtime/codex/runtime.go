@@ -232,6 +232,8 @@ type Runtime struct {
 	conversationSettings     sync.Map
 	deps                     Dependencies
 	managerMu                sync.Mutex
+	managerInstructionsWarn  map[string]string
+	managerInstructionsMu    sync.Mutex
 	runtimeMetadataLocks     sync.Map
 	configMu                 sync.Mutex
 	mcpCatalogMu             sync.RWMutex
@@ -463,6 +465,62 @@ func (r *Runtime) New(ctx context.Context, spec agentruntime.Spec) (agentruntime
 	}, nil
 }
 
+func managerTemplate() ([]byte, error) {
+	return fs.ReadFile(templateembed.FS(), pathpkg.Join(templateembed.CodexManagerRoot, templateembed.InstructionsDirName, "AGENTS.md"))
+}
+
+func (r *Runtime) seedTemplateInstructions(ctx context.Context, agentID, path, instructions string) error {
+	base := strings.TrimSpace(instructions)
+	if base == "" {
+		return nil
+	}
+	data := []byte(base + "\n")
+	if err := r.mkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return fmt.Errorf("create codex home for template instructions: %w", err)
+	}
+	manager := canonicalRuntimeAgentID(agentID) == identity.ManagerAgentID
+	custom := false
+	if manager {
+		target, unlock, err := r.lockManagerInstructions(ctx, path)
+		if err != nil {
+			return err
+		}
+		defer unlock()
+		path = target
+		raw, err := managerTemplate()
+		if err != nil {
+			return fmt.Errorf("read manager codex template: %w", err)
+		}
+		data = []byte(instructions)
+		custom = instructions != string(raw) && instructions != strings.TrimSpace(string(raw))
+		if current, err := r.readFile(path); err == nil {
+			// Suppress warnings only when the configured custom seed still
+			// matches the entire pre-policy prefix on restart.
+			if custom {
+				before, _, found := splitManagerPolicy(string(current))
+				if managerPolicyPrefix(before, found) == managerPolicyPrefix(instructions, false) {
+					r.recordManagerPrefix(path, string(current))
+				}
+			}
+			return nil
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("inspect manager instructions: %w", err)
+		}
+		if instructions == strings.TrimSpace(string(raw)) {
+			data = raw
+		}
+	}
+	if err := r.writeInstructions(path, data, manager); err != nil {
+		return fmt.Errorf("seed codex template instructions: %w", err)
+	}
+	if custom {
+		// A custom seed is already known to be user-owned. Suppress only its
+		// initial warning, using the same prefix as the policy refresh.
+		r.recordManagerPrefix(path, string(data))
+	}
+	return nil
+}
+
 func (r *Runtime) Provision(ctx context.Context, req agentruntime.ProvisionRequest) error {
 	if r == nil {
 		return nil
@@ -479,13 +537,8 @@ func (r *Runtime) Provision(ctx context.Context, req agentruntime.ProvisionReque
 		return err
 	}
 	layout := r.Layout(agentHome)
-	if base := strings.TrimSpace(req.TemplateInstructions); base != "" {
-		if err := r.mkdirAll(filepath.Dir(layout.InstructionsPath), 0o755); err != nil {
-			return fmt.Errorf("create codex home for template instructions: %w", err)
-		}
-		if err := r.writeFile(layout.InstructionsPath, []byte(strings.TrimRight(base, "\n")+"\n"), 0o644); err != nil {
-			return fmt.Errorf("seed codex template instructions: %w", err)
-		}
+	if err := r.seedTemplateInstructions(ctx, agentID, layout.InstructionsPath, req.TemplateInstructions); err != nil {
+		return err
 	}
 	templateRoot := codexWorkspaceTemplateRoot(agentID)
 	if err := runtimeworkspace.EnsureEmbeddedWorkspace(templateRoot, layout.WorkspaceRoot); err != nil {
@@ -559,8 +612,24 @@ func (r *Runtime) start(ctx context.Context, h agentruntime.Handle, model *contr
 		if _, restoreErr := r.sessionManager().Session(SessionHandle{RuntimeID: strings.TrimSpace(h.RuntimeID)}); restoreErr == nil {
 			// Session can hydrate a new process from disk. Check its actual catalog
 			// before granting the turn a shared lease on the process.
-			if live := r.liveAppServer(h.RuntimeID); live == nil || live.supportsTurnModel(model) {
+			live := r.liveAppServer(h.RuntimeID)
+			if live == nil {
 				return current.State, nil
+			}
+			if live.supportsTurnModel(model) {
+				// Reconciliation can clear the applied settings while the old
+				// process still owns threads with the previous memory policy.
+				ref, err := r.resolveAgent(h)
+				if err != nil {
+					return agentruntime.StateUnknown, err
+				}
+				opts, err := conversationRuntimeOptions(ref.RuntimeOptions)
+				if err != nil {
+					return agentruntime.StateUnknown, err
+				}
+				if live.spec.MemoryEnabled == (!r.deps.DisableNativeMemory && opts.MemoryMode != MemoryModeDisabled) {
+					return current.State, nil
+				}
 			}
 		} else {
 			sessionRestoreErr = restoreErr
@@ -934,10 +1003,10 @@ func (r *Runtime) ensureSession(ctx context.Context, spec SessionSpec, copyHostS
 	if err := r.seedAgentWorkspaceSkills(spec); err != nil {
 		return nil, err
 	}
-	if err := r.seedManagerTemplate(spec.AgentID, spec.CodexHomeDir); err != nil {
+	if err := r.syncManagerTemplateSkills(spec.AgentID, spec.CodexHomeDir); err != nil {
 		return nil, err
 	}
-	if err := r.refreshCodexHomeAgentsFile(agentruntime.Handle{RuntimeID: runtimeID}, spec.CodexHomeDir); err != nil {
+	if err := r.refreshCodexHomeAgentsFile(ctx, agentruntime.Handle{RuntimeID: runtimeID}, spec.CodexHomeDir); err != nil {
 		return nil, err
 	}
 	skillStates, err := r.conversationSkillStates(spec.CodexHomeDir, spec.ExecutionMode, agentRef.SkillStates)
@@ -1066,10 +1135,10 @@ func (r *Runtime) hydratePersistedSession(ctx context.Context, manager *appServe
 	if err := r.seedAgentWorkspaceSkills(spec); err != nil {
 		return nil, err
 	}
-	if err := r.seedManagerTemplate(spec.AgentID, spec.CodexHomeDir); err != nil {
+	if err := r.syncManagerTemplateSkills(spec.AgentID, spec.CodexHomeDir); err != nil {
 		return nil, err
 	}
-	if err := r.refreshCodexHomeAgentsFile(agentruntime.Handle{RuntimeID: runtimeID}, spec.CodexHomeDir); err != nil {
+	if err := r.refreshCodexHomeAgentsFile(ctx, agentruntime.Handle{RuntimeID: runtimeID}, spec.CodexHomeDir); err != nil {
 		return nil, err
 	}
 	skillStates, err := r.conversationSkillStates(spec.CodexHomeDir, spec.ExecutionMode, agentRef.SkillStates)
@@ -1375,22 +1444,6 @@ func codexWorkspaceTemplateRoot(agentID string) string {
 	return templateembed.CodexWorkerRoot
 }
 
-func (r *Runtime) seedManagerTemplate(agentID, runtimeCodexHome string) error {
-	if canonicalRuntimeAgentID(agentID) != identity.ManagerAgentID {
-		return nil
-	}
-	runtimeCodexHome = strings.TrimSpace(runtimeCodexHome)
-	if runtimeCodexHome == "" {
-		return fmt.Errorf("codex home dir is required")
-	}
-
-	source := templateembed.FS()
-	if err := r.copyEmbeddedDir(source, pathpkg.Join(templateembed.CodexManagerRoot, templateembed.InstructionsDirName), runtimeCodexHome); err != nil {
-		return fmt.Errorf("seed manager codex template %s: %w", runtimeCodexHome, err)
-	}
-	return r.syncManagerTemplateSkills(agentID, runtimeCodexHome)
-}
-
 // syncManagerTemplateSkills replaces every CSGClaw-owned Manager skill with
 // the version embedded in the running binary. Removing each directory first
 // also drops files that disappeared from newer skill versions while leaving
@@ -1576,7 +1629,7 @@ func (r *Runtime) resolveAgent(h agentruntime.Handle) (AgentRef, error) {
 	return agentRef, nil
 }
 
-func (r *Runtime) RefreshCodexHomeAgentsFile(_ context.Context, h agentruntime.Handle) error {
+func (r *Runtime) RefreshCodexHomeAgentsFile(ctx context.Context, h agentruntime.Handle) error {
 	agentRef, err := r.resolveAgent(h)
 	if err != nil {
 		return err
@@ -1585,7 +1638,7 @@ func (r *Runtime) RefreshCodexHomeAgentsFile(_ context.Context, h agentruntime.H
 	if err != nil {
 		return err
 	}
-	return r.refreshCodexHomeAgentsFile(h, codexHomeDir)
+	return r.refreshCodexHomeAgentsFile(ctx, h, codexHomeDir)
 }
 
 func (r *Runtime) resolveCodexHomeDir(agentID string) (string, error) {
@@ -1596,15 +1649,15 @@ func (r *Runtime) resolveCodexHomeDir(agentID string) (string, error) {
 	return dirs.CodexHome, nil
 }
 
-func (r *Runtime) refreshCodexHomeAgentsFile(h agentruntime.Handle, codexHomeDir string) error {
+func (r *Runtime) refreshCodexHomeAgentsFile(ctx context.Context, h agentruntime.Handle, codexHomeDir string) error {
 	fragments, err := managedExtensionInstructions(codexHomeDir)
 	if err != nil {
 		return err
 	}
-	return r.refreshCodexHomeAgentsFileWithFragments(h, codexHomeDir, fragments)
+	return r.refreshCodexHomeAgentsFileWithFragments(ctx, h, codexHomeDir, fragments)
 }
 
-func (r *Runtime) refreshCodexHomeAgentsFileWithFragments(h agentruntime.Handle, codexHomeDir string, fragments []string) error {
+func (r *Runtime) refreshCodexHomeAgentsFileWithFragments(ctx context.Context, h agentruntime.Handle, codexHomeDir string, fragments []string) error {
 	codexHomeDir = strings.TrimSpace(codexHomeDir)
 	if codexHomeDir == "" {
 		return fmt.Errorf("codex home dir is required")
@@ -1626,15 +1679,39 @@ func (r *Runtime) refreshCodexHomeAgentsFileWithFragments(h agentruntime.Handle,
 		Extensions: fragments,
 		CLIPath:    agentRef.Profile.Env["CSGCLAW_CLI"],
 	})
+	isManager := canonicalRuntimeAgentID(agentRef.ID) == identity.ManagerAgentID
+	if isManager {
+		target, unlock, err := r.lockManagerInstructions(ctx, path)
+		if err != nil {
+			return err
+		}
+		defer unlock()
+		path = target
+	}
 	current, err := r.readFile(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("read codex home AGENTS.md %s: %w", path, err)
 	}
-	merged := mergeAgentsInstructionsBlock(string(current), block)
+	var merged string
+	if isManager {
+		raw, err := managerTemplate()
+		if err != nil {
+			return fmt.Errorf("read manager codex template: %w", err)
+		}
+		var verified bool
+		merged, verified = mergeManagerInstructions(string(current), string(raw), block)
+		if verified {
+			delete(r.managerInstructionsWarn, path)
+		} else if r.recordManagerPrefix(path, merged) {
+			slog.Warn("preserving edited or unverified Manager base instructions; review manually before updating", "path", path)
+		}
+	} else {
+		merged = mergeAgentsInstructionsBlock(string(current), block)
+	}
 	if err == nil && string(current) == merged {
 		return nil
 	}
-	if err := r.writeFile(path, []byte(merged), 0o644); err != nil {
+	if err := r.writeInstructions(path, []byte(merged), isManager); err != nil {
 		return fmt.Errorf("write codex home AGENTS.md %s: %w", path, err)
 	}
 	return nil

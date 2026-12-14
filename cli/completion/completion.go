@@ -77,6 +77,14 @@ func FullSpec() CommandSpec {
 				Flags:   []FlagSpec{{Name: "pid", TakesValue: true}},
 			},
 			{
+				Name:    "manager-rules",
+				Summary: "Migrate or restore a stopped Manager's verified workspace copy",
+				Children: []CommandSpec{
+					{Name: "confirm-platform-copy", Summary: "Back up and remove the verified workspace copy"},
+					{Name: "restore", Summary: "Restore the workspace copy from backup"},
+				},
+			},
+			{
 				Name:    "upgrade",
 				Summary: "Check for a newer CSGClaw release.",
 				Flags: []FlagSpec{

@@ -13,6 +13,7 @@ import (
 	"csgclaw/internal/agentengine"
 	agent "csgclaw/internal/agentengine/agents"
 	"csgclaw/internal/apitypes"
+	"csgclaw/internal/apps"
 	"csgclaw/internal/channel"
 	"csgclaw/internal/participant"
 	agentruntime "csgclaw/internal/runtime"
@@ -25,6 +26,9 @@ import (
 type appPlatformToolHandler func(context.Context, *mcp.CallToolRequest, map[string]any) (any, error)
 
 func (h *Handler) addAppPlatformTool(agentID, name, description string, properties map[string]any, required []string, readOnly bool, handler appPlatformToolHandler) {
+	if h.platformDiscovery && managerOperation(name) && !h.agentPlatformManager(agentID) {
+		return
+	}
 	if properties == nil {
 		properties = map[string]any{}
 	}
@@ -37,7 +41,7 @@ func (h *Handler) addAppPlatformTool(agentID, name, description string, properti
 	_ = json.Unmarshal(raw, &shape)
 	resolved, schemaErr := shape.Resolve(nil)
 	tool := &mcp.Tool{Name: name, Description: description, InputSchema: schema, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: readOnly}}
-	h.apps.RegisterTool(agentID, tool, func(ctx context.Context, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	validated := func(ctx context.Context, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		if !readOnly && h.connectorReadOnlyAgent(agentID) {
 			return platformToolFailure(fmt.Errorf("read-only Agent cannot perform this operation")), nil
 		}
@@ -69,7 +73,12 @@ func (h *Handler) addAppPlatformTool(agentID, name, description string, properti
 			return platformToolFailure(fmt.Errorf("cannot encode tool result")), nil
 		}
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(body)}}, StructuredContent: map[string]any{"result": result}}, nil
-	})
+	}
+	if h.platformBatch != nil {
+		h.platformBatch = append(h.platformBatch, apps.PlatformRegistration{Tool: tool, Handler: validated})
+	} else {
+		h.apps.RegisterTool(agentID, tool, validated)
+	}
 }
 
 func platformToolFailure(err error) *mcp.CallToolResult {
@@ -424,15 +433,29 @@ func (h *Handler) invokeAppPlatformHandler(ctx context.Context, agentID, method 
 
 func (h *Handler) registerAppPlatformTools(agentID string) {
 	h.appPlatformMu.Lock()
-	defer h.appPlatformMu.Unlock()
-	if h.appPlatformAgents[agentID] != "" {
-		return
+	notify := h.rebuildPlatformLocked(agentID)
+	h.appPlatformMu.Unlock()
+	if notify != nil {
+		notify()
 	}
+}
+
+func (h *Handler) rebuildPlatformLocked(agentID string) func() {
 	a, ok := h.svc.Agent(agentID)
+	previous := h.appPlatformAgents[agentID]
 	if !ok {
-		return
+		if previous == "" {
+			return nil
+		}
+		delete(h.appPlatformAgents, agentID)
+		return h.apps.ReplacePlatformTools(agentID, nil)
 	}
-	h.appPlatformAgents[agentID] = a.Role
+	scope := fmt.Sprintf("%s/%s/%t/%t", a.Role, a.RuntimeKind, h.platformDiscovery, h.connectorReadOnlyAgent(agentID))
+	if previous == scope {
+		return nil
+	}
+	h.platformBatch = make([]apps.PlatformRegistration, 0, 72)
+	defer func() { h.platformBatch = nil }()
 	h.registerAppIdentityTools(agentID)
 	h.registerAppRoomTools(agentID)
 	h.registerBrowserTools(agentID)
@@ -440,6 +463,9 @@ func (h *Handler) registerAppPlatformTools(agentID string) {
 	h.registerSkillSearch(agentID)
 	if a.RuntimeKind == agent.RuntimeKindCodex {
 		h.registerAppFileTools(agentID)
+		if h.platformDiscovery {
+			h.registerPlatformDiscovery(agentID)
+		}
 	}
 	if a.Role == agent.RoleWorker && (a.RuntimeKind == agent.RuntimeKindDSH || a.RuntimeKind == agent.RuntimeKindCodex) {
 		h.registerWorkerSkillTool(agentID)
@@ -448,6 +474,13 @@ func (h *Handler) registerAppPlatformTools(agentID string) {
 	if h.agentPlatformManager(agentID) {
 		h.registerAppWorkerTools(agentID)
 	}
+	notify := h.apps.ReplacePlatformTools(agentID, h.platformBatch)
+	h.appPlatformAgents[agentID] = scope
+	// Initial registration is part of session setup, before any cached catalog.
+	if previous == "" {
+		return nil
+	}
+	return notify
 }
 
 func (h *Handler) registerWorkerSkillTool(agentID string) {

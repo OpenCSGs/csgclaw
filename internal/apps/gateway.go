@@ -32,6 +32,17 @@ func (s *Service) gatewayLocked(agentID string) *gateway {
 		return g
 	}
 	server := mcp.NewServer(&mcp.Implementation{Name: "csgclaw", Version: "1.0.0"}, &mcp.ServerOptions{Logger: quietLogger})
+	// The SDK serializes individual mutations. Also serialize tools/list
+	// across an entire replacement, including on existing MCP sessions.
+	server.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if method == "tools/list" {
+				s.mu.Lock()
+				defer s.mu.Unlock()
+			}
+			return next(ctx, method, req)
+		}
+	})
 	g := &gateway{server: server, revision: uint64(time.Now().UnixNano()), readOnly: s.isReadOnly(agentID), platformTools: map[string]platformTool{}}
 	transport := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{JSONResponse: true, SessionTimeout: 30 * time.Minute, Logger: quietLogger})
 	g.handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { s.refreshReadOnly(agentID); transport.ServeHTTP(w, r) })
@@ -56,6 +67,12 @@ func (s *Service) Revision(agentID string) uint64 {
 func (s *Service) RegisterTool(agentID string, tool *mcp.Tool, handler mcp.ToolHandler) {
 	s.mu.Lock()
 	g := s.gatewayLocked(agentID)
+	s.registerToolLocked(g, agentID, tool, handler)
+	g.revision++
+	s.mu.Unlock()
+}
+
+func (s *Service) registerToolLocked(g *gateway, agentID string, tool *mcp.Tool, handler mcp.ToolHandler) {
 	wrapped := func(ctx context.Context, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		if s.isReadOnly(agentID) && !toolReadOnly(tool) {
 			return nil, fmt.Errorf("Agent is read-only")
@@ -66,13 +83,11 @@ func (s *Service) RegisterTool(agentID string, tool *mcp.Tool, handler mcp.ToolH
 	if !g.readOnly || toolReadOnly(tool) {
 		g.server.AddTool(tool, wrapped)
 	}
-	g.revision++
-	s.mu.Unlock()
 }
 
 func (s *Service) refreshReadOnly(agentID string) {
-	readOnly := s.isReadOnly(agentID)
 	s.mu.Lock()
+	readOnly := s.isReadOnly(agentID)
 	g := s.gatewayLocked(agentID)
 	if g.readOnly == readOnly {
 		s.mu.Unlock()
@@ -85,21 +100,26 @@ func (s *Service) refreshReadOnly(agentID string) {
 			g.server.AddTool(platform.tool, platform.handler)
 		}
 	}
-	for _, e := range s.entries {
-		if e.record.AgentID == agentID && e.connection != nil {
-			g.server.RemoveTools(e.connection.toolNames...)
-			e.connection.toolNames = nil
-			if e.record.active() && !e.record.Disconnected {
-				s.attachLocked(e)
-			}
-		}
-	}
-	g.revision++
+	s.refreshAppsLocked(agentID, g)
 	revision := g.revision
 	s.mu.Unlock()
 	// A profile change may be observed during the runtime's own MCP reload.
 	// Do not make that initialization wait on another reload request.
 	go s.notify(agentID, revision)
+}
+
+// Reattach under the same revision as the platform permission change.
+func (s *Service) refreshAppsLocked(agentID string, g *gateway) {
+	for _, e := range s.entries {
+		if e.record.AgentID == agentID && e.connection != nil {
+			g.server.RemoveTools(e.connection.toolNames...)
+			e.connection.toolNames = nil
+			if e.record.active() && !e.record.Disconnected {
+				s.attachToolsLocked(e, g)
+			}
+		}
+	}
+	g.revision++
 }
 
 func (s *Service) notify(agentID string, revision uint64) {
@@ -149,13 +169,19 @@ func (s *Service) attachLocked(e *entry) uint64 {
 		return 0
 	}
 	g := s.gatewayLocked(e.record.AgentID)
+	s.attachToolsLocked(e, g)
+	g.revision++
+	return g.revision
+}
+
+func (s *Service) attachToolsLocked(e *entry, g *gateway) {
+	conn := e.connection
 	conn.toolNames = nil
 	if useGitLabToolSearch(e.record.AppID, conn.tools) {
 		if !g.readOnly || slices.ContainsFunc(conn.tools, toolReadOnly) {
 			s.attachGitLabToolsLocked(e, g)
 		}
-		g.revision++
-		return g.revision
+		return
 	}
 	for _, upstream := range conn.tools {
 		if g.readOnly && !toolReadOnly(upstream) {
@@ -173,8 +199,6 @@ func (s *Service) attachLocked(e *entry) uint64 {
 		})
 		conn.toolNames = append(conn.toolNames, tool.Name)
 	}
-	g.revision++
-	return g.revision
 }
 
 func (s *Service) call(ctx context.Context, agentID, id string, generation uint64, name string, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -346,4 +370,69 @@ func (s *Service) refreshTools(agentID, id string, generation uint64) {
 	}
 	s.mu.Unlock()
 	s.notify(agentID, revision)
+}
+
+// PlatformRegistration pairs an immutable definition with its validated handler.
+type PlatformRegistration struct {
+	Tool    *mcp.Tool
+	Handler mcp.ToolHandler
+}
+
+// ReplacePlatformTools publishes a complete generation. Run the returned
+// notification after releasing the caller's registration lock.
+func (s *Service) ReplacePlatformTools(agentID string, registrations []PlatformRegistration) func() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	g := s.gatewayLocked(agentID)
+	readOnly := s.isReadOnly(agentID)
+	if readOnly != g.readOnly {
+		g.readOnly = readOnly
+		s.refreshAppsLocked(agentID, g)
+	} else {
+		g.revision++
+	}
+	previous := g.platformTools
+	g.platformTools = make(map[string]platformTool, len(registrations))
+	for _, r := range registrations {
+		s.registerToolLocked(g, agentID, r.Tool, r.Handler)
+	}
+	for name := range previous {
+		current, ok := g.platformTools[name]
+		if !ok || readOnly && !toolReadOnly(current.tool) {
+			g.server.RemoveTools(name)
+		}
+	}
+	revision := g.revision
+	return func() { s.notify(agentID, revision) }
+}
+
+// InstalledToolNames uses active installation registrations, never name prefixes.
+func (s *Service) InstalledToolNames(agentID string) map[string]bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	names := map[string]bool{}
+	for _, e := range s.entries {
+		if e.record.AgentID == agentID && e.connection != nil {
+			for _, name := range e.connection.toolNames {
+				names[name] = true
+			}
+		}
+	}
+	return names
+}
+
+// PlatformTools snapshots the current authorized platform catalog. Registered
+// definitions are immutable. Never reuse a snapshot for a later discovery.
+func (s *Service) PlatformTools(agentID string) map[string]*mcp.Tool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	g := s.gatewayLocked(agentID)
+	readOnly := s.isReadOnly(agentID)
+	result := make(map[string]*mcp.Tool, len(g.platformTools))
+	for name, p := range g.platformTools {
+		if !readOnly || toolReadOnly(p.tool) {
+			result[name] = p.tool
+		}
+	}
+	return result
 }
