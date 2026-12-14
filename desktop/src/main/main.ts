@@ -1,6 +1,7 @@
 import { app, crashReporter, dialog } from "electron";
 import electronSquirrelStartup from "electron-squirrel-startup";
 import { AppLifecycle } from "./appLifecycle";
+import { resolveDesktopLocale, translateDesktopMessage } from "./desktopMessages";
 import {
   diagnosticLaunchFlags,
   initializeDesktopLogger,
@@ -106,8 +107,9 @@ if (electronSquirrelStartup) {
       .catch((error: unknown) => {
         logDesktopError("startup-failed", error);
         const message = error instanceof Error ? error.message : String(error);
+        const locale = resolveDesktopLocale(undefined, app.getLocale());
         dialog.showErrorBox(
-          "CSGClaw failed to start",
+          translateDesktopMessage(locale, "startupFailureTitle"),
           `${message}\n\nMain log: ${mainLogPath}\nCrash dumps: ${app.getPath("crashDumps")}`,
         );
         logDesktopInfo("startup-exit", { exitCode: 1 });
