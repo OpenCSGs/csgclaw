@@ -50,6 +50,7 @@ import { formatFileSize } from "@/shared/lib/fileSize";
 import { isAuthenticated } from "@/models/auth";
 import { localizeAPIError } from "@/shared/i18n";
 import DriveSearchResults from "./DriveSearchResults";
+import { DriveFilePreviewDrawer } from "./components/DriveFilePreviewDrawer";
 import { useDriveBrowserData } from "./useDriveBrowserData";
 import DeleteDriveEntriesDialog from "./DeleteDriveEntriesDialog";
 import styles from "./DrivePage.module.css";
@@ -157,6 +158,12 @@ function DriveBrowser({
   const [menuEntry, setMenuEntry] = useState("");
   const { root, current, usage, refreshDirectories, refreshAfterWrite } = useDriveBrowserData(drive, currentDir);
   const [search, setSearch] = useState("");
+  const [preview, setPreview] = useState<{ dir: string; path: string; file?: DriveFile } | null>(null);
+  const previewTrigger = useRef<HTMLElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    setPreview((open) => (open?.dir === currentDir ? open : null));
+  }, [currentDir]);
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: "modTime", desc: true });
   const [dialog, setDialog] = useState<"project" | "folder" | null>(null);
   const [deletion, setDeletion] = useState<{
@@ -220,6 +227,8 @@ function DriveBrowser({
   const busy = !!pending;
   const parts = currentDir ? currentDir.split("/") : [];
   function openDir(path: string) {
+    setPreview(null);
+    revealPath.current = "";
     setSearch("");
     setError("");
     setChecked({ dir: path, entries: [] });
@@ -344,6 +353,7 @@ function DriveBrowser({
         <label className={styles.search}>
           <Search size={15} />
           <input
+            ref={searchInput}
             aria-label={t("driveSearchProjects")}
             placeholder={t("driveSearchProjects")}
             type="search"
@@ -396,8 +406,10 @@ function DriveBrowser({
               }
               const separator = path.lastIndexOf("/");
               const parent = separator < 0 ? "" : path.slice(0, separator);
-              revealPath.current = path;
               openDir(parent);
+              revealPath.current = path;
+              previewTrigger.current = null;
+              setPreview({ dir: parent, path });
               setChecked({ dir: parent, entries: [{ name: path.slice(separator + 1), is_dir }] });
             }}
           />
@@ -596,13 +608,6 @@ function DriveBrowser({
                 {entries.map((f) => (
                   <tr
                     key={f.name}
-                    ref={(row) => {
-                      if (row && !query && revealPath.current === f.path) {
-                        revealPath.current = "";
-                        row.scrollIntoView?.({ block: "nearest" });
-                        row.querySelector<HTMLElement>('[role="checkbox"]')?.focus({ preventScroll: true });
-                      }
-                    }}
                     data-selected={checkedNames.has(f.name)}
                     onContextMenu={(event) => {
                       if (!busy) {
@@ -627,24 +632,36 @@ function DriveBrowser({
                       />
                     </td>
                     <td>
-                      {f.is_dir ? (
-                        <button
-                          type="button"
-                          className={styles.fileName}
-                          title={f.name}
-                          onClick={() => openDir(f.path)}
-                        >
+                      <button
+                        type="button"
+                        className={styles.fileName}
+                        title={f.name}
+                        aria-haspopup={f.is_dir ? undefined : "dialog"}
+                        ref={(button) => {
+                          if (button && revealPath.current === f.path) {
+                            revealPath.current = "";
+                            previewTrigger.current = button;
+                            setPreview((open) => (open?.path === f.path ? { ...open, file: f } : open));
+                            button.scrollIntoView?.({ block: "nearest" });
+                          }
+                        }}
+                        onClick={(event) => {
+                          if (f.is_dir) openDir(f.path);
+                          else {
+                            previewTrigger.current = event.currentTarget;
+                            setPreview({ dir: currentDir, path: f.path, file: f });
+                          }
+                        }}
+                      >
+                        {f.is_dir ? (
                           <FolderOpen size={16} />
-                          <span className={styles.nameText}>{f.name}</span>
-                        </button>
-                      ) : (
-                        <span className={styles.fileName} title={f.name}>
+                        ) : (
                           <span className={styles.fileIcon}>
                             <FileTypeIcon name={f.name} mediaType={f.mime_type} />
                           </span>
-                          <span className={styles.nameText}>{f.name}</span>
-                        </span>
-                      )}
+                        )}
+                        <span className={styles.nameText}>{f.name}</span>
+                      </button>
                     </td>
                     <td>{fileTypeLabel(f, t)}</td>
                     <td>{f.size < 0 ? "—" : formatFileSize(f.size, "binary")}</td>
@@ -709,6 +726,18 @@ function DriveBrowser({
           </div>
         </div>
       </div>
+      {preview && preview.dir === currentDir && (
+        <DriveFilePreviewDrawer
+          driveID={driveID}
+          path={preview.path}
+          file={preview.file ?? current.data?.find((entry) => entry.path === preview.path)}
+          loading={!preview.file && current.isPending}
+          trigger={previewTrigger}
+          fallbackFocus={searchInput}
+          onClose={() => setPreview(null)}
+          t={t}
+        />
+      )}
       {deletion && (
         <DeleteDriveEntriesDialog
           driveID={driveID}

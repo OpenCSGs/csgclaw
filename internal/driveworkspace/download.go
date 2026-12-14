@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net/http"
 	"path"
 	"strings"
 )
@@ -34,9 +35,25 @@ type DownloadSource interface {
 }
 
 type downloadReader interface {
+	serveContent(http.ResponseWriter, *http.Request, string) error
 	stat(context.Context, string) (FileEntry, error)
 	downloadChildren(context.Context, string) ([]FileEntry, error)
 	DownloadFile(context.Context, string, io.Writer) error
+}
+
+// ServeFileContent streams one drive file from the same source used for downloads.
+func ServeFileContent(w http.ResponseWriter, r *http.Request, files DownloadSource, rel string) error {
+	if !ValidFilePath(rel) {
+		return ErrFilePath
+	}
+	reader, closeDownload, err := files.openDownload(r.Context())
+	if err != nil {
+		return err
+	}
+	if closeDownload != nil {
+		defer closeDownload()
+	}
+	return reader.serveContent(w, r, rel)
 }
 
 // WriteDownload preserves a single file verbatim and archives all other selections.

@@ -8,6 +8,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -51,6 +52,38 @@ func TestRemoteDownload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Run("serves file content and ranges without a mount", func(t *testing.T) {
+		const rel = "Batch/报告 +100% #.txt"
+		for _, tc := range []struct {
+			method, byteRange, body, contentRange string
+			status                                int
+		}{
+			{http.MethodGet, "", "00000", "", http.StatusOK},
+			{http.MethodGet, "bytes=1-3", "000", "bytes 1-3/5", http.StatusPartialContent},
+			{http.MethodHead, "", "", "", http.StatusOK},
+		} {
+			req := httptest.NewRequest(tc.method, "/", nil)
+			req.Header.Set("Range", tc.byteRange)
+			res := httptest.NewRecorder()
+			err := ServeFileContent(res, req, files, rel)
+			if err != nil || res.Code != tc.status || res.Body.String() != tc.body || res.Header().Get("Content-Range") != tc.contentRange ||
+				res.Header().Get("Accept-Ranges") != "bytes" || res.Header().Get("Cache-Control") != "no-store" {
+				t.Fatalf("%s %q: %v, %d %v %q", tc.method, tc.byteRange, err, res.Code, res.Header(), res.Body.String())
+			}
+		}
+		for path, want := range map[string]error{"Batch": ErrDownloadTypeChanged, "Batch/missing": ErrFileMissing} {
+			res := httptest.NewRecorder()
+			if err := ServeFileContent(res, httptest.NewRequest(http.MethodGet, "/", nil), files, path); !errors.Is(err, want) || res.Body.Len() != 0 {
+				t.Fatalf("content %q: %v, %q", path, err, res.Body.String())
+			}
+		}
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.Header.Set("Range", "bytes=9-")
+		res := httptest.NewRecorder()
+		if err := ServeFileContent(res, req, files, rel); err != nil || res.Code != http.StatusRequestedRangeNotSatisfiable || res.Header().Get("Content-Range") != "bytes */5" {
+			t.Fatalf("unsatisfiable range: %v, %d %v", err, res.Code, res.Header())
+		}
+	})
 	t.Run("one process per archive", func(t *testing.T) {
 		f := *files
 		logfile := filepath.Join(t.TempDir(), "starts")

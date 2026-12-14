@@ -4,7 +4,7 @@ import type { AttachmentPreviewItem } from "@/models/attachments";
 import type { TranslateFn } from "@/models/conversations";
 import { createUUID } from "@/shared/lib/uuid";
 import { getDesktopBridge } from "@/shared/platform/desktopBridge";
-import { formatPreviewText } from "@/components/business/DocumentPreviewPanel";
+import { formatPreviewText, readPreviewBlob } from "@/components/business/DocumentPreviewPanel";
 import { BrowserTab } from "./BrowserTab";
 import styles from "./ChatSidePanel.module.css";
 
@@ -18,7 +18,7 @@ export function HTMLBrowserTab({
   item: AttachmentPreviewItem;
   sourceKey: string;
   active: boolean;
-  onPopup: (url: string) => void;
+  onPopup?: (url: string) => void;
   t: TranslateFn;
 }) {
   const [url, setURL] = useState("");
@@ -35,16 +35,7 @@ export function HTMLBrowserTab({
     setHTML(undefined);
     setError(false);
     async function load() {
-      const file =
-        item.file ??
-        (await fetch(item.previewURL || item.downloadURL || "", {
-          credentials: "same-origin",
-          signal: controller.signal,
-        }).then((response) => {
-          if (!response.ok) throw new Error(`HTML preview failed with status ${response.status}`);
-          return response.blob();
-        }));
-      if (!file) throw new Error("HTML preview content is unavailable.");
+      const file = await readPreviewBlob(item, controller.signal);
       const text = formatPreviewText(await file.arrayBuffer(), item.mediaType, { contentType: file.type });
       if (disposed) return;
       const next = bridge
@@ -76,7 +67,7 @@ export function HTMLBrowserTab({
       html={url === sourceURL ? html : undefined}
       active={active}
       onNavigate={setURL}
-      onPopup={onPopup}
+      onPopup={onPopup ?? setURL}
       onOpenAddress={onPopup}
       onReload={url === sourceURL ? () => setRevision((value) => value + 1) : undefined}
       t={t}

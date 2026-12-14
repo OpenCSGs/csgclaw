@@ -7,6 +7,10 @@ export type DriveFile = DriveEntryRef & { name: string; size_bytes?: number; mod
 export type DriveSelectionEntry = Pick<DriveFile, "name" | "is_dir">;
 const base = "api/v1/local/drive/files/";
 
+export function driveFileContentURL(driveID: string, path: string) {
+  return resolveRequestPath(base + "content?" + new URLSearchParams({ drive_id: driveID, path }));
+}
+
 type DriveSearchResults = Pick<DriveUsage, "status" | "calculated_at"> & {
   entries: DriveEntryRef[];
   next_cursor?: number;

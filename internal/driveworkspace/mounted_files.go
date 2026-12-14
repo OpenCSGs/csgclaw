@@ -6,6 +6,7 @@ import (
 	"io"
 	"io/fs"
 	"mime"
+	"net/http"
 	"os"
 	"path"
 	"path/filepath"
@@ -306,4 +307,13 @@ func (f MountedFiles) DownloadFile(ctx context.Context, rel string, dst io.Write
 	defer stop()
 	_, err = io.Copy(dst, file)
 	return fileError(err)
+}
+
+func (f MountedFiles) serveContent(w http.ResponseWriter, r *http.Request, rel string) error {
+	file, err := f.openDownloadEntry(r.Context(), rel, false)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	return fileError(filebrowse.ServeContent(w, r, file))
 }

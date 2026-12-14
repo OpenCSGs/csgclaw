@@ -4,6 +4,7 @@ import { MemoryRouter } from "react-router-dom";
 import {
   deleteDriveEntry,
   downloadDriveEntries,
+  driveFileContentURL,
   listDriveFiles,
   openDriveEntry,
   searchDriveFiles,
@@ -21,7 +22,11 @@ vi.mock("@/api/driveWorkspace");
 
 const drive = { drive_id: "personal-alice", user_id: "alice", mount_point: "/mnt/alice", can_open_locally: true };
 
-beforeEach(() => {
+afterEach(() => vi.restoreAllMocks());
+
+beforeEach(async () => {
+  const actual = await vi.importActual<typeof import("@/api/driveFiles")>("@/api/driveFiles");
+  vi.mocked(driveFileContentURL).mockImplementation(actual.driveFileContentURL);
   vi.mocked(getDriveUsage).mockResolvedValue({ status: "ready", used_bytes: 0, directory_bytes: {} });
 });
 
@@ -90,6 +95,7 @@ test("displays and sorts remote directory sizes without a mount", async () => {
 
 test("finds files across projects and reveals the selected file in its own folder", async () => {
   const user = userEvent.setup();
+  const content = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("# Search result"));
   const folder = { name: "First", path: "First", is_dir: true, modified_at: "", mime_type: "" };
   const file = { ...folder, name: "Readme.md", path: "Other/docs/Readme.md", is_dir: false, size_bytes: 1 };
   vi.mocked(listDriveFiles).mockImplementation(async (_, path) =>
@@ -109,6 +115,14 @@ test("finds files across projects and reveals the selected file in its own folde
   await user.type(input, "Readme");
   const results = within(await screen.findByRole("region", { name: "Search results" }));
   await user.click(await results.findByRole("button", { name: "Other/docs/Readme.md" }));
+  const drawer = within(await screen.findByRole("dialog", { name: file.name }));
+  expect(await drawer.findByRole("heading", { name: "Search result" })).toBeVisible();
+  expect(content).toHaveBeenCalledWith(
+    "api/v1/local/drive/files/content?drive_id=personal-alice&path=Other%2Fdocs%2FReadme.md",
+    expect.objectContaining({ signal: expect.any(AbortSignal) }),
+  );
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.getByRole("button", { name: file.name })).toHaveFocus());
   expect(input).toHaveValue("");
   expect(await screen.findByRole("checkbox", { name: "Select Readme.md" })).toBeChecked();
   expect(within(screen.getByRole("navigation", { name: "Drive location" })).getByText("Other")).toBeInTheDocument();
@@ -223,9 +237,10 @@ test("refreshes the current search results page when usage updates", async () =>
   expect(await screen.findByText("No matching files or folders")).toBeVisible();
 });
 
-test("reveals a drive file through its actions menu", async () => {
+test("previews a file in place, keeps the preview during directory refresh, and restores focus on close", async () => {
   const user = userEvent.setup();
-  const name = "notes.md";
+  const name = "notes + 进度#.md";
+  const content = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("# Meeting notes"));
   vi.mocked(listDriveFiles).mockResolvedValue([
     {
       name,
@@ -238,12 +253,23 @@ test("reveals a drive file through its actions menu", async () => {
   ]);
   renderDrive();
 
-  const filename = await screen.findByText(name);
-  await user.click(filename);
-  await user.dblClick(filename);
+  const filename = await screen.findByRole("button", { name });
+  filename.focus();
+  await user.keyboard("{Enter}");
+  const drawer = within(await screen.findByRole("dialog", { name }));
+  expect(await drawer.findByRole("heading", { name: "Meeting notes" })).toBeVisible();
+  expect(drawer.getByRole("link", { name: "download" })).toHaveAttribute(
+    "href",
+    driveFileContentURL(drive.drive_id, name),
+  );
+  const list = vi.mocked(listDriveFiles).mockClear();
+  fireEvent(window, new Event("focus"));
+  await waitFor(() => expect(list).toHaveBeenCalled());
+  expect(content).toHaveBeenCalledTimes(1);
   expect(openDriveEntry).not.toHaveBeenCalled();
+  await user.click(drawer.getByRole("button", { name: "Close" }));
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-  expect(screen.queryByRole("complementary", { name: "Attachment preview" })).not.toBeInTheDocument();
+  await waitFor(() => expect(filename).toHaveFocus());
 
   await user.click(screen.getByRole("button", { name: `More actions for ${name}` }));
   const menu = within(screen.getByRole("menu"));
@@ -251,6 +277,62 @@ test("reveals a drive file through its actions menu", async () => {
   await user.click(await screen.findByRole("menuitem", { name: "Open containing folder" }));
   expect(openDriveEntry).toHaveBeenCalledWith(drive.drive_id, name);
 });
+
+test("uses the Workspace browser for HTML files and retries failed previews", async () => {
+  const user = userEvent.setup();
+  const file = { ...documentFile, name: "page.html", path: "page.html", mime_type: "text/html" };
+  vi.mocked(listDriveFiles).mockResolvedValue([file]);
+  const content = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(new Response(null, { status: 404 }))
+    .mockResolvedValueOnce(new Response("<h1>Drive page</h1>"));
+  renderDrive(false);
+  await user.click(await screen.findByRole("button", { name: file.name }));
+  const drawer = within(await screen.findByRole("dialog", { name: file.name }));
+  await drawer.findByRole("alert");
+  await user.click(drawer.getByRole("button", { name: "Retry" }));
+  expect(await drawer.findByRole("textbox", { name: "Web address" })).toBeVisible();
+  expect(document.querySelector("iframe")).toHaveAttribute("sandbox", "allow-scripts allow-forms");
+  expect(content).toHaveBeenCalledTimes(2);
+  await user.click(drawer.getByRole("button", { name: "Close" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test.each(["source", "video"])(
+  "reads only a prefix to distinguish .ts %s files reported as MPEG transport streams",
+  async (kind) => {
+    const user = userEvent.setup();
+    const file = { ...documentFile, name: "sample.ts", path: "sample.ts", mime_type: "video/MP2T" };
+    vi.mocked(listDriveFiles).mockResolvedValue([file]);
+    const content = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(
+        async () =>
+          new Response(
+            kind === "source" ? "export const value: number = 42;" : new Uint8Array([0x47, 0x00, 0x1f, 0xff]),
+          ),
+      );
+    renderDrive(false);
+    await user.click(await screen.findByRole("button", { name: file.name }));
+    const drawer = await screen.findByRole("dialog", { name: file.name });
+    const url = driveFileContentURL(drive.drive_id, file.path);
+    if (kind === "source") {
+      await waitFor(() =>
+        expect(drawer.querySelector('[data-language="typescript"]')).toHaveTextContent(
+          "export const value: number = 42;",
+        ),
+      );
+    } else {
+      expect(await within(drawer).findByLabelText(file.name, { selector: "video" })).toHaveAttribute("src", url);
+      expect(content).toHaveBeenCalledTimes(1);
+    }
+    expect(content).toHaveBeenNthCalledWith(
+      1,
+      url,
+      expect.objectContaining({ headers: { Range: expect.stringMatching(/^bytes=0-\d+$/) } }),
+    );
+  },
+);
 
 test("shows availability for an unsupported login environment without accessing files", async () => {
   vi.mocked(getPersonalDrive).mockRejectedValueOnce({ code: "drive_service_unavailable" });
