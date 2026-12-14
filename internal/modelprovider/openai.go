@@ -25,6 +25,7 @@ type openAIModelsResponse struct {
 		Tasks           any             `json:"tasks"`
 		Domain          string          `json:"domain"`
 		APISupported    json.RawMessage `json:"api_supported"`
+		SupportedAPIs   json.RawMessage `json:"supported_apis"`
 		Modalities      struct {
 			Input  []string `json:"input_modalities"`
 			Output []string `json:"output_modalities"`

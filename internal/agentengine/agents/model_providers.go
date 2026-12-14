@@ -587,7 +587,10 @@ func providerConfigWithCheckResult(id string, existing config.ProviderConfig, re
 	out.ModelSource = result.ModelSource
 	out.Message = strings.TrimSpace(result.Message)
 	out.LastCheckedAt = strings.TrimSpace(result.LastCheckedAt)
-	if result.Status == ModelProviderStatusConnected {
+	// An empty filtered catalog is authoritative even when verification fails.
+	// A missing inference route also reports unsupported_protocol, but with candidates.
+	noCompatibleModels := result.ModelSource == "upstream" && result.ErrorCode == "unsupported_protocol" && len(result.Models) == 0
+	if result.Status == ModelProviderStatusConnected || noCompatibleModels {
 		if result.ResolvedBaseURL == "" || out.BaseURL == "" || strings.TrimRight(result.ResolvedBaseURL, "/") == out.BaseURL || IsBuiltinModelProviderID(id) {
 			out.ModelMetadata = modelcap.Clone(result.ModelMetadata)
 		}
