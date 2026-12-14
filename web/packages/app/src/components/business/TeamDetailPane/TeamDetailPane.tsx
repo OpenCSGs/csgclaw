@@ -44,8 +44,10 @@ import { TeamGuideEditor } from "./TeamGuideEditor";
 import type { AgentDetailSidePanelProps } from "@/hooks/workspace/types";
 
 type UsersLookup = UsersById | Record<string, IMUser | undefined>;
+type ActiveTeamTab = "members" | "records" | "guide";
 
 export type TeamDetailPaneProps = {
+  activeTab?: ActiveTeamTab;
   agents?: AgentLike[];
   onDeleteTeam?: (team: WorkspaceTeam) => void | Promise<boolean>;
   onStartCollaboration?: (team: WorkspaceTeam) => void;
@@ -55,6 +57,7 @@ export type TeamDetailPaneProps = {
   agentDetailPanelProps?: AgentDetailSidePanelProps | null;
   onOpenAgentDetail?: (agent: AgentLike, trigger: HTMLElement) => void;
   onSelectTask?: (taskID: string) => void;
+  onSelectTab?: (tab: ActiveTeamTab) => void;
   teamActionBusy?: boolean;
   teamActionError?: string;
   tasks?: WorkspaceTask[];
@@ -64,9 +67,8 @@ export type TeamDetailPaneProps = {
   usersById?: UsersLookup;
 };
 
-type ActiveTeamTab = "members" | "records" | "guide";
-
 export function TeamDetailPane({
+  activeTab: selectedTab,
   t = (key) => key,
   team = null,
   teamsLoading = false,
@@ -83,8 +85,11 @@ export function TeamDetailPane({
   agentDetailPanelProps,
   onOpenAgentDetail,
   onSelectTask = () => {},
+  onSelectTab,
 }: TeamDetailPaneProps) {
-  const [activeTab, setActiveTab] = useState<ActiveTeamTab>("members");
+  const [localTab, setLocalTab] = useState<ActiveTeamTab>("members");
+  const activeTab = selectedTab ?? localTab;
+  const setActiveTab = onSelectTab ?? setLocalTab;
   const [guideDraft, setGuideDraft] = useState("");
   const guideTeamRef = useRef(team?.id);
   useEffect(() => {
