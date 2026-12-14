@@ -19,7 +19,7 @@ func TestOnDemandPolicyInstructionsAreRoleSpecific(t *testing.T) {
 			t.Fatalf("manager instructions contain Worker-only rule %q", unwanted)
 		}
 	}
-	for _, want := range []string{"named independent reviewers", "explicit Worker children with dependencies", "Manager acceptance does not replace a guide-required independent review", "not just the children already created", "Do not invent additional mandatory reviews"} {
+	for _, want := range []string{"named independent reviewers", "explicit Worker children with dependencies", "Manager acceptance does not replace a guide-required independent review", "not just the children already created", "Do not invent additional mandatory reviews", "Never write task IDs, current task facts, task-specific hypotheses"} {
 		if !strings.Contains(manager, want) {
 			t.Fatalf("manager guide handling missing %q", want)
 		}
@@ -30,7 +30,7 @@ func TestOnDemandPolicyInstructionsAreRoleSpecific(t *testing.T) {
 		}
 	}
 
-	for _, want := range []string{`room_type="on_demand", role="worker", and policy_id="on-demand-worker/v1"`, "task claim --task", "task update --task", "task message --task", "pending Manager review", "independent review required by the guide is separate Worker work", "csgclaw-cli"} {
+	for _, want := range []string{`room_type="on_demand", role="worker", and policy_id="on-demand-worker/v1"`, "task claim --task", "task update --task", "task message --task", "only for a necessary question that ends this turn", "keeps the claimed attempt active", "pending Manager review", "independent review required by the guide is separate Worker work", "Keep task-specific hypotheses and current task facts in this task", "csgclaw-cli"} {
 		if !strings.Contains(worker, want) {
 			t.Fatalf("worker instructions missing %q", want)
 		}
