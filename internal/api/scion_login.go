@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"encoding/hex"
 	"errors"
+	"html/template"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -29,6 +30,7 @@ var scionRepoPath = regexp.MustCompile(`^(?:[A-Za-z0-9_][A-Za-z0-9_.-]*/)+[A-Za-
 
 type scionLoginAttempt struct {
 	resourceID, returnURL string
+	completeInNewTab      bool
 	expires               time.Time
 }
 
@@ -151,11 +153,12 @@ func (h *Handler) handleScionLogin(w http.ResponseWriter, r *http.Request) {
 			delete(h.scionLogins, key)
 		}
 	}
-	returnURL := ""
-	if !input.CompleteInNewTab {
-		returnURL = auth.CallbackReturnURL(url.Values{"return_url": {input.ReturnURL}}, base)
+	h.scionLogins[state] = scionLoginAttempt{
+		resourceID:       resource.InstallationID,
+		returnURL:        auth.CallbackReturnURL(url.Values{"return_url": {input.ReturnURL}}, base),
+		completeInNewTab: input.CompleteInNewTab,
+		expires:          now.Add(5 * time.Minute),
 	}
-	h.scionLogins[state] = scionLoginAttempt{resourceID: resource.InstallationID, returnURL: returnURL, expires: now.Add(5 * time.Minute)}
 	h.scionLoginMu.Unlock()
 	writeJSON(w, http.StatusOK, result)
 }
@@ -222,9 +225,31 @@ func (h *Handler) handleScionLoginCallback(w http.ResponseWriter, r *http.Reques
 		writeOAuthCompletePage(w, "Scion account connected", "Some enabled agents could not be refreshed automatically. Return to CSGClaw to check their connector status.")
 		return
 	}
-	if pending.returnURL != "" && h.runtimeDistribution != "electron" {
-		http.Redirect(w, r, pending.returnURL, http.StatusFound)
-		return
+	h.finishScionLogin(w, r, pending)
+}
+
+// The original tab keeps the task draft and refreshes the picker on focus.
+// If the browser blocks window.close(), return to the validated start URL.
+var scionLoginTab = template.Must(template.New("scion-login-tab").Parse(`<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Scion authorization complete</title>
+<script>window.close()</script>
+{{if .}}<meta http-equiv="refresh" content="1;url={{.}}">{{end}}
+</head><body><main><h1>Scion authorization complete</h1>
+{{if .}}<a href="{{.}}">Return to CSGClaw</a>{{else}}Return to CSGClaw to check the connection status.{{end}}
+</main></body></html>`))
+
+func (h *Handler) finishScionLogin(w http.ResponseWriter, r *http.Request, pending scionLoginAttempt) {
+	if h.runtimeDistribution != "electron" {
+		if pending.completeInNewTab {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_ = scionLoginTab.Execute(w, pending.returnURL)
+			return
+		}
+		if pending.returnURL != "" {
+			http.Redirect(w, r, pending.returnURL, http.StatusFound)
+			return
+		}
 	}
 	writeOAuthCompletePage(w, "Scion authorization complete", "Return to CSGClaw to check the connection status.")
 }

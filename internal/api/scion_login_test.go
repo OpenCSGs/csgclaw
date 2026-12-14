@@ -127,7 +127,7 @@ func TestScionLoginStartsProductionAuthorizationWhileSignedInToQA(t *testing.T) 
 		return login(r, input)
 	}))
 	h := &Handler{apps: s}
-	const returnURL = "http://localhost:18080/#/new?team=example"
+	const returnURL = "http://localhost:18080/#/new?team=example&agent=dev"
 	req := httptest.NewRequest(http.MethodPost, "http://localhost:18080/", strings.NewReader(`{"return_url":"`+returnURL+`"}`))
 	req.SetPathValue("resource_id", resource.InstallationID)
 	rec := httptest.NewRecorder()
@@ -136,7 +136,7 @@ func TestScionLoginStartsProductionAuthorizationWhileSignedInToQA(t *testing.T) 
 		t.Fatalf("response status = %d, body = %s", rec.Code, rec.Body.String())
 	}
 	for _, attempt := range h.scionLogins {
-		if attempt.returnURL != returnURL {
+		if attempt.completeInNewTab || attempt.returnURL != returnURL {
 			t.Fatalf("unexpected same-tab return URL: %q", attempt.returnURL)
 		}
 	}
@@ -181,9 +181,42 @@ func TestScionLoginStartsProductionAuthorizationWhileSignedInToQA(t *testing.T) 
 		t.Fatalf("expected a pending new-tab login, status = %d", rec.Code)
 	}
 	for _, attempt := range h.scionLogins {
-		if attempt.returnURL != "" {
-			t.Fatalf("new-tab authorization must show the completion page, got redirect to %q", attempt.returnURL)
+		if !attempt.completeInNewTab || attempt.returnURL != returnURL {
+			t.Fatalf("lost the original workspace URL for the new-tab fallback: %q", attempt.returnURL)
 		}
+	}
+	result = httptest.NewRecorder()
+	h.handleAuthCallback(result, callback)
+	if !strings.Contains(result.Body.String(), "expired") || strings.Contains(result.Body.String(), "window.close()") {
+		t.Fatal("a replayed callback must leave the authorization error visible")
+	}
+}
+
+func TestScionLoginCompletionReturnsToWorkspace(t *testing.T) {
+	h := &Handler{}
+	attempt := scionLoginAttempt{returnURL: "http://localhost:18080/#/new?team=example&agent=dev"}
+	callback := httptest.NewRequest(http.MethodGet, "/api/v1/auth/callback?jwt=fixture&return_url=https://other.example", nil)
+	redirect := httptest.NewRecorder()
+	h.finishScionLogin(redirect, callback, attempt)
+	if redirect.Code != http.StatusFound || redirect.Header().Get("Location") != attempt.returnURL {
+		t.Fatal("same-tab login must redirect to the original route")
+	}
+
+	attempt.completeInNewTab = true
+	result := httptest.NewRecorder()
+	h.finishScionLogin(result, callback, attempt)
+	body := result.Body.String()
+	if result.Code != http.StatusOK || !strings.Contains(body, "window.close()") ||
+		!strings.Contains(body, `http-equiv="refresh" content="1;url=http://localhost:18080/#/new?team=example&amp;agent=dev"`) ||
+		strings.Contains(body, "other.example") || strings.Contains(body, "fixture") {
+		t.Fatalf("expected the authorization tab to close with a safe workspace fallback, got %s", body)
+	}
+
+	h.runtimeDistribution = "electron"
+	desktop := httptest.NewRecorder()
+	h.finishScionLogin(desktop, callback, attempt)
+	if desktop.Code != http.StatusOK || strings.Contains(desktop.Body.String(), "window.close()") || strings.Contains(desktop.Body.String(), "localhost") {
+		t.Fatal("the system browser must not navigate to the desktop renderer")
 	}
 }
 
