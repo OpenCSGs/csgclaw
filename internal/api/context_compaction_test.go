@@ -192,6 +192,9 @@ func TestManualSingleThenBatchKeepsContextAfterRefreshAndRestart(t *testing.T) {
 	close(gate)
 	native := &compactAPIConversation{gate: gate}
 	h := &Handler{im: service, agentEngine: &compactAPIEngine{conversation: native}, participant: participant.NewService(participant.NewMemoryStore([]apitypes.Participant{{ID: "p", Channel: "csgclaw", Type: "agent", AgentID: "worker", ChannelUserRef: "user-worker"}, {ID: "q", Channel: "csgclaw", Type: "agent", AgentID: "qa", ChannelUserRef: "user-qa"}}))}
+	h.participantBridge = im.NewParticipantBridge("")
+	var refreshed []string
+	h.participantBridge.SetRoomContextResetter(func(key string) { refreshed = append(refreshed, key) })
 	router := h.Routes()
 	post := func(body string) {
 		t.Helper()
@@ -220,6 +223,9 @@ func TestManualSingleThenBatchKeepsContextAfterRefreshAndRestart(t *testing.T) {
 	wait("single")
 	post(`{"request_id":"batch","agent_ids":["worker","qa"]}`)
 	op := wait("batch")
+	if strings.Join(refreshed, ",") != "csgclaw-im:p:room:r,csgclaw-im:q:room:r" {
+		t.Fatalf("expected a refresh only for each completed conversation, got %v", refreshed)
+	}
 	if op.Targets[0].Status != "unnecessary" || op.Targets[1].Status != "completed" || native.calls.Load() != 2 {
 		t.Fatalf("batch did not skip already-small context: %+v calls=%d", op, native.calls.Load())
 	}

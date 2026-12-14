@@ -13,14 +13,15 @@ import (
 )
 
 type ParticipantBridge struct {
-	resourceInput func(context.Context, string, string, *apitypes.ResourceSelection) (string, string, error)
-	mu            sync.Mutex
-	roomContext   roomtask.TurnContextProvider
-	workerTurnEnd func(roomtask.WorkerTurnEnd) error
-	subscribers   map[string]map[chan ParticipantEvent]struct{}
-	pending       map[string][]ParticipantEvent
-	inflight      map[string]map[string]ParticipantEvent
-	seen          map[string]map[string]struct{}
+	resourceInput    func(context.Context, string, string, *apitypes.ResourceSelection) (string, string, error)
+	mu               sync.Mutex
+	roomContext      roomtask.TurnContextProvider
+	resetRoomContext func(string)
+	workerTurnEnd    func(roomtask.WorkerTurnEnd) error
+	subscribers      map[string]map[chan ParticipantEvent]struct{}
+	pending          map[string][]ParticipantEvent
+	inflight         map[string]map[string]ParticipantEvent
+	seen             map[string]map[string]struct{}
 }
 
 // SetRoomContextProvider installs a server-owned context reader. Read it when
@@ -39,6 +40,22 @@ func (b *ParticipantBridge) RoomContext(request roomtask.TurnContextRequest) (ro
 		return roomtask.PrivateTurnContext{}, nil
 	}
 	return provider(request)
+}
+
+// Manual compaction runs outside the normal turn event stream.
+func (b *ParticipantBridge) SetRoomContextResetter(reset func(string)) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.resetRoomContext = reset
+}
+
+func (b *ParticipantBridge) ResetRoomContext(conversationID string) {
+	b.mu.Lock()
+	reset := b.resetRoomContext
+	b.mu.Unlock()
+	if reset != nil {
+		reset(conversationID)
+	}
 }
 
 func (b *ParticipantBridge) SetWorkerTurnEndHandler(handler func(roomtask.WorkerTurnEnd) error) {

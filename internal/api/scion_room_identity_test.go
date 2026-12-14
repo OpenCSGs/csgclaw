@@ -15,6 +15,7 @@ import (
 	"csgclaw/internal/apitypes"
 	"csgclaw/internal/apps"
 	"csgclaw/internal/im"
+	"csgclaw/internal/roomtask"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
@@ -283,11 +284,55 @@ func TestScionRoomReusesDelegatedIdentitiesAfterRemovalAndReconnect(t *testing.T
 		}
 		return room
 	}
+	devID := h.scionRoomAgentID("dev")
+	call(http.MethodPost, "", `{"title":"Direct","is_direct":true,"member_ids":["dev","qa"],"scion_repository":"alice/demo"}`, 400)
+	if len(issued) != 0 {
+		t.Fatal("invalid direct room must not provision identities")
+	}
+	w := call(http.MethodPost, "", `{"title":"Direct","is_direct":true,"member_ids":["dev"],"scion_repository":"alice/demo"}`, 201)
+	var direct apitypes.Room
+	if err := json.Unmarshal(w.Body.Bytes(), &direct); err != nil || !direct.IsDirect || len(issued) != 1 || issued[devID] == "" {
+		t.Fatal("a direct workspace must provision the selected Agent's repository identity")
+	}
+	checkDirect := func(connected bool) {
+		t.Helper()
+		turn, err := h.roomExecutionContext(roomtask.TurnContextRequest{RoomID: direct.ID, ParticipantID: "dev"})
+		if err != nil || turn.Role != roomtask.TurnRoleDirect || turn.ScionWorkspace != connected ||
+			strings.Contains(turn.ScopeJSON, `"scion_repository":"alice/demo"`) != connected {
+			t.Fatalf("direct workspace context does not reflect connected=%v: %v", connected, err)
+		}
+		if strings.Contains(turn.ScopeJSON, account.Token) || strings.Contains(turn.ScopeJSON, issued[devID]) {
+			t.Fatal("credential leaked into direct context")
+		}
+	}
+	checkDirect(true)
+	call(http.MethodPost, "/"+direct.ID+"/members", fmt.Sprintf(`{"inviter_id":%q,"user_ids":["qa"]}`, messages.CurrentUserID()), 400)
+	if len(issued) != 1 {
+		t.Fatal("adding members to a direct chat must not provision identities")
+	}
+	// A conversation saved before direct chats provisioned Agents has no grant yet.
+	existing, err := messages.CreateRoom(im.CreateRoomRequest{
+		Title: "Existing", CreatorID: messages.CurrentUserID(), MemberIDs: []string{"qa"},
+		IsDirect: true, ScionRepository: "alice/demo",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := &testScion{branches: map[string]string{"trunk": strings.Repeat("a", 64)}, issues: map[int]scionIssue{}}
+	qaID := h.scionRoomAgentID("qa")
+	h.scionRooms.agentConnect = func(_ context.Context, repoName, token string) (scionClient, error) {
+		if repoName != existing.ScionRepository || token == "" || token != issued[qaID] {
+			t.Fatal("existing direct chat did not use the newly issued Agent token")
+		}
+		return repo, nil
+	}
+	if _, err := h.scionConversation(ctx, existing.ID, "qa", scionWorkInput{Operation: "repository"}, true); err != nil || issued[qaID] == "" {
+		t.Fatalf("expected the first inspection to provision an existing direct chat: %v", err)
+	}
 	room, other := create("alice/demo"), create("user/alice/demo")
 	if len(issued) != 2 {
 		t.Fatal("expected exactly one identity per Agent for the repository")
 	}
-	devID := h.scionRoomAgentID("dev")
 	h.svc = appTaskTestRecords{records: map[string]agent.Agent{devID: {ID: devID, Name: "Renamed Dev"}}}
 	issue := scionIssue{Author: "agent:" + devID}
 	issue.addActorNames(h.scionRoomActorNames(ctx, other))
@@ -295,12 +340,19 @@ func TestScionRoomReusesDelegatedIdentitiesAfterRemovalAndReconnect(t *testing.T
 	if issue.ActorNames[issue.Author] != "Renamed Dev" || issue.Author != "agent:"+devID {
 		t.Fatal("expected the current local name without rewriting the Scion subject")
 	}
-	repo := &testScion{branches: map[string]string{"trunk": strings.Repeat("a", 64)}, issues: map[int]scionIssue{}}
 	h.scionRooms.agentConnect = func(_ context.Context, repoName, token string) (scionClient, error) {
 		if repoName != room.ScionRepository || token != issued[devID] || token == account.Token {
 			t.Fatal("Agent's MCP call did not use its own token")
 		}
 		return repo, nil
+	}
+	result, err := h.scionConversation(ctx, direct.ID, "dev", scionWorkInput{Operation: "repository"}, true)
+	info, ok := result.(map[string]string)
+	if err != nil || !ok || info["repository"] != "alice/demo" || info["url"] != scionOrigin+"/alice/demo" || info["default_branch"] != "trunk" {
+		t.Fatalf("direct repository inspection failed: %v", err)
+	}
+	if _, err := h.scionConversation(ctx, direct.ID, "qa", scionWorkInput{Operation: "repository"}, true); err == nil {
+		t.Fatal("an identity for the same repository does not confer direct-chat membership")
 	}
 	if _, err := h.scionConversation(ctx, room.ID, "dev", scionWorkInput{Operation: "issues", Scope: "repository"}, true); err != nil {
 		t.Fatal(err)
@@ -318,6 +370,10 @@ func TestScionRoomReusesDelegatedIdentitiesAfterRemovalAndReconnect(t *testing.T
 	}
 	if err := service.SaveScionAccountCredential(resource.InstallationID, nil); err != nil {
 		t.Fatal(err)
+	}
+	checkDirect(false)
+	if _, err := h.scionConversation(ctx, direct.ID, "dev", scionWorkInput{Operation: "repository"}, true); err == nil {
+		t.Fatal("a disconnected direct chat retained repository access")
 	}
 	if _, err := h.scionConversation(ctx, room.ID, "dev", scionWorkInput{Operation: "issues"}, true); err == nil {
 		t.Fatal("used a retained identity while the account was disconnected")
@@ -341,6 +397,7 @@ func TestScionRoomReusesDelegatedIdentitiesAfterRemovalAndReconnect(t *testing.T
 	if err := reopened.SaveScionAccountCredential(resource.InstallationID, &account); err != nil {
 		t.Fatal(err)
 	}
+	checkDirect(true)
 	room = create("alice/demo")
 	if _, err := h.scionConversation(ctx, room.ID, "dev", scionWorkInput{Operation: "issues"}, true); err != nil {
 		t.Fatal(err)

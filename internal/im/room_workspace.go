@@ -138,6 +138,20 @@ func (s *Service) IsScionAgent(id string) bool {
 	return s.isScionAgentLocked(s.resolveRoomUserIDLocked(id))
 }
 
+// ScionDirectAgent validates the recipient before a remote grant is issued.
+func (s *Service) ScionDirectAgent(creator string, ids []string) (string, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	members, err := s.normalizeMembers(creator, ids)
+	if err != nil {
+		return "", err
+	}
+	if len(members) != 2 || !s.isScionAgentLocked(members[1]) {
+		return "", fmt.Errorf("a direct Scion conversation requires one Agent")
+	}
+	return members[1], nil
+}
+
 func (s *Service) IsScionAgentMember(roomID, id string) bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

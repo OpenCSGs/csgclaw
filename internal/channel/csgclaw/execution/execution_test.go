@@ -312,6 +312,57 @@ func TestAdapterOverridesPreviousScionRepositoryAfterClearing(t *testing.T) {
 	}
 }
 
+func TestDirectScionWorkspaceOnlyRefreshesAfterCompaction(t *testing.T) {
+	engine := &fakeEngine{}
+	room := apitypes.Room{ID: "dm", IsDirect: true, ScionRepository: "acme/demo", Configuration: &taskconfig.Config{WorkspaceDir: "/drafts"}}
+	var inputs []string
+	engine.run = func(ctx context.Context, request agentengine.TurnRequest, sink agentengine.EventSink) agentengine.TurnResult {
+		var input string
+		for _, part := range request.Input {
+			input += part.Text
+		}
+		inputs = append(inputs, input)
+		if len(inputs) == 2 {
+			err := sink.Emit(ctx, agentengine.TurnEvent{Kind: agentengine.TurnEventActivityUpdate, Activity: &agentengine.ActivityUpdate{
+				Kind: "context_usage", Payload: map[string]any{"compacting": true},
+			}})
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		return agentengine.TurnResult{Status: agentengine.TurnSucceeded}
+	}
+	adapter, err := New(engine, &fakeRenderer{}, WithTaskRooms(func(string) (apitypes.Room, bool) { return room, true }),
+		WithRoomContextProvider(func(roomtask.TurnContextRequest) (roomtask.PrivateTurnContext, error) {
+			current := roomtask.PrivateTurnContext{
+				Role: roomtask.TurnRoleDirect, PolicyID: roomtask.TurnPolicyID(roomtask.TurnRoleDirect),
+				ScopeJSON: `{"room_id":"dm"}`, SnapshotJSON: `{}`, TurnJSON: `{}`,
+			}
+			if room.ScionRepository != "" {
+				current.ScionWorkspace = true
+				current.ScopeJSON = `{"room_id":"dm","scion_repository":"acme/demo"}`
+			}
+			return current, nil
+		}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding := channel.Binding{ID: "manager", ParticipantID: "manager", AgentID: "manager"}
+	for i, want := range []bool{true, false, true, false, false} {
+		if i == 4 {
+			room.ScionRepository = ""
+		}
+		_, err := adapter.Run(t.Context(), binding, channel.Event{MessageID: fmt.Sprint(i), RoomID: room.ID, ChatType: "direct", Text: "Which repo?"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(inputs[i], "No conversation-specific") || strings.Contains(inputs[i], "room_scion_inspect") != want ||
+			strings.Contains(inputs[i], "acme/demo") != want || (!want && strings.Contains(inputs[i], "Scion")) {
+			t.Fatalf("unexpected direct turn %d: %s", i, inputs[i])
+		}
+	}
+}
+
 func TestAdapterProjectsRoomContextOnceAndRefreshesAfterReset(t *testing.T) {
 	engine := &fakeEngine{}
 	inputs := []string{}

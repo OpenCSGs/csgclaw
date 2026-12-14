@@ -137,6 +137,31 @@ func TestCollaborationGuideFollowsChangesResetAndRefresh(t *testing.T) {
 	}
 }
 
+func TestDirectScionInstructionsFollowConnectionAndFullRefresh(t *testing.T) {
+	p := NewContextProjector()
+	current := projectedContext(TurnRoleDirect, `{"room_id":"dm"}`, `{}`, `{}`)
+	check := func(want bool) {
+		t.Helper()
+		input, err := p.Project("dm", current)
+		if err != nil || strings.Contains(input, "room_scion_inspect") != want ||
+			strings.Contains(input, "operation=repository") != want || strings.Contains(input, "room_scion_work") != want {
+			t.Fatalf("expected Scion guidance=%v, got %q (%v)", want, input, err)
+		}
+	}
+	check(false)
+	current.ScionWorkspace = true
+	current.ScopeJSON = `{"room_id":"dm","scion_repository":"acme/demo"}`
+	check(true)
+	current.SnapshotJSON = `{"updated":true}`
+	for range defaultPolicyRefreshTurns - 1 {
+		check(false)
+	}
+	check(true)
+	current.ScionWorkspace = false
+	current.ScopeJSON = `{"room_id":"dm"}`
+	check(false)
+}
+
 func TestScionTurnUsesCurrentRoleAndDirectHandoffs(t *testing.T) {
 	for _, flow := range []bool{false, true} {
 		p := NewContextProjector()
