@@ -38,7 +38,7 @@ type FileEntry struct {
 
 // OpenFiles opens remote file operations for the requested Drive.
 func (session Session) OpenFiles(ctx context.Context, driveID string) (*Files, error) {
-	if driveID != session.driveID() {
+	if driveID != session.DriveID() {
 		return nil, ErrAccountChanged
 	}
 	account, err := loadIAM(ctx, session)
@@ -177,6 +177,13 @@ func (f *Files) Mkdir(ctx context.Context, rel string) error {
 
 func (f *Files) Delete(ctx context.Context, rel string, directory bool) error {
 	if !ValidFilePath(rel) {
+		return ErrFilePath
+	}
+	entry, err := f.stat(ctx, rel)
+	if err != nil {
+		return err
+	}
+	if entry.IsDir != directory {
 		return ErrFilePath
 	}
 	command := "deletefile"

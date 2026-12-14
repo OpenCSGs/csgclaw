@@ -18,6 +18,7 @@ type agentToolState struct {
 }
 
 type agentToolsResponse struct {
+	DriveID               string           `json:"drive_id,omitempty"`
 	Tools                 []agentToolState `json:"tools"`
 	ResourceVersion       string           `json:"resource_version"`
 	RestartRequired       bool             `json:"restart_required"`
@@ -35,9 +36,10 @@ func (h *Handler) handleAgentTools(w http.ResponseWriter, r *http.Request) {
 		writeAgentGetError(w, err)
 		return
 	}
-	controls := h.agentRuntime.ToolControls(current.Status.RuntimeKind, current.Status.RuntimeID)
+	controls, driveID := h.agentToolControls(r, current.Status.RuntimeKind, current.Status.RuntimeID, current.Spec.Runtime.Options)
 	if r.Method == http.MethodPut {
 		var request struct {
+			DriveID         string           `json:"drive_id,omitempty"`
 			States          map[string]*bool `json:"states"`
 			ResourceVersion string           `json:"resource_version"`
 		}
@@ -47,7 +49,13 @@ func (h *Handler) handleAgentTools(w http.ResponseWriter, r *http.Request) {
 			writeCodedAPIError(w, http.StatusBadRequest, "invalid_request", "Tool states and resource version are required")
 			return
 		}
-		options, ok := updateAgentToolOptions(current.Spec.Runtime.Options, controls, request.States)
+		for id := range request.States {
+			if isDriveTool(id) && (driveID == "" || request.DriveID != driveID) {
+				writeCodedAPIError(w, http.StatusConflict, "drive_account_changed", "Refresh the tool settings for the current Drive account")
+				return
+			}
+		}
+		options, ok := updateAgentToolOptions(current.Spec.Runtime.Options, controls, request.States, driveID)
 		if !ok {
 			writeCodedAPIError(w, http.StatusUnprocessableEntity, "runtime_capability_unsupported", "Runtime does not support the requested tool control")
 			return
@@ -66,11 +74,15 @@ func (h *Handler) handleAgentTools(w http.ResponseWriter, r *http.Request) {
 			}
 			return
 		}
-		controls = h.agentRuntime.ToolControls(current.Status.RuntimeKind, current.Status.RuntimeID)
+		controls, driveID = h.agentToolControls(r, current.Status.RuntimeKind, current.Status.RuntimeID, current.Spec.Runtime.Options)
+		if h.apps != nil {
+			h.registerAppPlatformTools(current.ID)
+		}
 		h.publishUpdatedAgentUser(serviceAgentFromEngine(current))
 	}
 
 	response := agentToolsResponse{
+		DriveID:         driveID,
 		Tools:           make([]agentToolState, 0, len(controls)),
 		ResourceVersion: current.ResourceVersion,
 		RestartRequired: current.Status.Model.EnvRestartRequired,
@@ -78,12 +90,16 @@ func (h *Handler) handleAgentTools(w http.ResponseWriter, r *http.Request) {
 			current.Spec.DesiredState == agentengine.AgentDesiredStateRunning,
 	}
 	for _, control := range controls {
-		response.Tools = append(response.Tools, agentToolState{ToolControl: control, Enabled: agentruntime.ToolEnabled(current.Spec.Runtime.Options, control.ID)})
+		enabled := agentruntime.ToolEnabled(current.Spec.Runtime.Options, control.ID)
+		if isDriveTool(control.ID) {
+			enabled = driveID != "" && driveToolOwner(current.Spec.Runtime.Options, control.ID) == driveID
+		}
+		response.Tools = append(response.Tools, agentToolState{ToolControl: control, Enabled: enabled})
 	}
 	writeJSON(w, http.StatusOK, response)
 }
 
-func updateAgentToolOptions(options map[string]any, controls []agentruntime.ToolControl, requested map[string]*bool) (map[string]any, bool) {
+func updateAgentToolOptions(options map[string]any, controls []agentruntime.ToolControl, requested map[string]*bool, driveID string) (map[string]any, bool) {
 	allowed := make(map[string]bool, len(controls))
 	for _, control := range controls {
 		allowed[control.ID] = true
@@ -95,7 +111,13 @@ func updateAgentToolOptions(options map[string]any, controls []agentruntime.Tool
 		if !allowed[id] || enabled == nil {
 			return nil, false
 		}
-		if *enabled {
+		if isDriveTool(id) {
+			if *enabled {
+				states[id] = driveID
+			} else {
+				delete(states, id)
+			}
+		} else if *enabled {
 			delete(states, id)
 		} else {
 			states[id] = false
@@ -109,4 +131,21 @@ func updateAgentToolOptions(options map[string]any, controls []agentruntime.Tool
 		next[agentruntime.ToolStatesOption] = states
 	}
 	return next, true
+}
+
+func (h *Handler) agentToolControls(r *http.Request, kind, runtimeID string, options map[string]any) ([]agentruntime.ToolControl, string) {
+	controls := h.agentRuntime.ToolControls(kind, runtimeID)
+	driveID := ""
+	if h.userWorkspaceAccessAllowed(r) && (kind == agents.RuntimeKindCodex || kind == agents.RuntimeKindDSH) {
+		driveID = currentPersonalDriveID()
+	}
+	if driveID != "" {
+		readOnly := readOnlyRuntime(kind, options)
+		for _, tool := range driveTools {
+			if tool.readOnly || !readOnly {
+				controls = append(controls, agentruntime.ToolControl{ID: tool.name, Group: agentruntime.PlatformTools})
+			}
+		}
+	}
+	return controls, driveID
 }

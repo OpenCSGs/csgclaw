@@ -92,7 +92,7 @@ func TestChangeAccountPreservesLoginWhenWritesCannotDrain(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	id := session.driveID()
+	id := session.DriveID()
 	m := Manager{mounts: map[string]*mount{id: {rcloneControl: rcloneControl{address: server.URL, done: make(chan struct{})}}}}
 	for _, next := range []auth.Account{{}, {BaseURL: session.account.BaseURL, UserID: "bob", UserUUID: "uuid-bob"}} {
 		err := m.ChangeAccount(t.Context(), next, func() error { t.Fatal("committed login before writes drained"); return nil })

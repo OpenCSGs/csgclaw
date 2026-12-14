@@ -68,6 +68,6 @@ func prepareWorkspaceImage(ctx context.Context, source *os.File, info os.FileInf
 	if err != nil {
 		return err
 	}
-	_, err = io.CopyN(target, platformFileReader{ctx: ctx, source: source}, info.Size())
+	_, err = io.CopyN(target, workerworkspace.ContextReader{Context: ctx, Reader: source}, info.Size())
 	return errors.Join(err, target.Close())
 }

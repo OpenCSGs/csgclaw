@@ -107,11 +107,9 @@ func (h *Handler) EnableConnectors(statePath string) error {
 	return nil
 }
 
-// Refresh role-specific registrations before Codex checks for a reload.
+// Refresh account- and role-scoped tools before either runtime checks for a reload.
 func (h *Handler) platformCatalogRevision(id string) uint64 {
-	if h.platformDiscovery {
-		h.registerAppPlatformTools(id)
-	}
+	h.registerAppPlatformTools(id)
 	return h.apps.Revision(id)
 }
 

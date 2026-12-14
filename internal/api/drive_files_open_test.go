@@ -17,13 +17,21 @@ import (
 
 type openDriveWorkspace struct {
 	AgentWorkspace
-	root    *os.Root
-	mounted bool
+	root     *os.Root
+	mounted  bool
+	resource string
 }
 
 func (ws openDriveWorkspace) DriveFilesRoot(_ context.Context, _ driveworkspace.Session, resource string, requireMount bool) (*os.Root, error) {
-	if resource != "saved-resource" || (requireMount && !ws.mounted) {
-		return nil, os.ErrPermission
+	expected := ws.resource
+	if expected == "" {
+		expected = "saved-resource"
+	}
+	if resource != expected {
+		return nil, driveworkspace.ErrAccountChanged
+	}
+	if requireMount && !ws.mounted {
+		return nil, driveworkspace.ErrMountUnavailable
 	}
 	return ws.root, nil
 }
@@ -33,6 +41,12 @@ func signInDriveTestAccount(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
+	saveDriveTestAccount(t)
+}
+
+// The caller has already isolated the home directory.
+func saveDriveTestAccount(t *testing.T) {
+	t.Helper()
 	store, err := auth.DefaultStore()
 	if err != nil {
 		t.Fatal(err)

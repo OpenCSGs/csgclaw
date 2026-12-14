@@ -13,6 +13,10 @@ const labels: Record<string, Parameters<TranslateFn>[0]> = {
   dsh_todo: "agentToolPlan",
   dsh_present: "agentToolPresent",
   csgclaw_publish_file: "agentToolPublish",
+  drive_upload: "agentDriveUpload",
+  drive_list: "agentDriveList",
+  drive_search: "agentDriveSearch",
+  drive_delete: "agentDriveDelete",
   csgclaw_upload_file: "agentToolUpload",
   csgclaw_generate_image: "agentToolGenerateImage",
   csgclaw_generate_video: "agentToolGenerateVideo",
@@ -99,7 +103,7 @@ export function AgentToolsPanel({
     setError(undefined);
     setLoadingError(undefined);
     try {
-      applySnapshot(await updateAgentToolControls(agentID, data.resource_version, states));
+      applySnapshot(await updateAgentToolControls(agentID, data.resource_version, states, data.drive_id));
     } catch (cause) {
       setError({ cause, version: data.resource_version, states });
       // A conflict or a failed response can leave the local version stale.

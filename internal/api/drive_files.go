@@ -3,9 +3,7 @@ package api
 import (
 	"context"
 	"errors"
-	"io"
 	"net/http"
-	"os"
 	"path"
 	"runtime"
 	"time"
@@ -21,6 +19,7 @@ type driveFileRequest struct {
 
 type driveFileOperations interface {
 	driveworkspace.DownloadSource
+	Search(context.Context, *driveworkspace.UsageCache, string, int) (driveworkspace.SearchResults, error)
 	List(context.Context, string) ([]driveworkspace.FileEntry, error)
 	ChildFolderCounts(context.Context, string) (map[string]int, error)
 	Mkdir(context.Context, string) error
@@ -117,16 +116,26 @@ func (h *Handler) handleDriveFileList(w http.ResponseWriter, r *http.Request) {
 	if files == nil {
 		return
 	}
-	entries, err := files.List(r.Context(), req.Path)
+	entries, err := listDriveDirectory(r.Context(), files, req.Path)
 	if err != nil {
 		driveFileError(w, err)
 		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Entries []driveListEntry `json:"entries"`
+	}{entries})
+}
+
+func listDriveDirectory(ctx context.Context, files driveFileOperations, directory string) ([]driveListEntry, error) {
+	entries, err := files.List(ctx, directory)
+	if err != nil {
+		return nil, err
 	}
 	listed := make([]driveListEntry, 0, len(entries))
 	for i := range entries {
 		entry := &entries[i]
 		item := driveListEntry{
-			EntryRef:   driveworkspace.EntryRef{Path: path.Join(req.Path, entry.Name), IsDir: entry.IsDir},
+			EntryRef:   driveworkspace.EntryRef{Path: path.Join(directory, entry.Name), IsDir: entry.IsDir},
 			Name:       entry.Name,
 			ModifiedAt: entry.ModTime,
 			MimeType:   entry.MimeType,
@@ -136,9 +145,7 @@ func (h *Handler) handleDriveFileList(w http.ResponseWriter, r *http.Request) {
 		}
 		listed = append(listed, item)
 	}
-	writeJSON(w, http.StatusOK, struct {
-		Entries []driveListEntry `json:"entries"`
-	}{listed})
+	return listed, nil
 }
 
 func (h *Handler) handleDriveChildFolderCounts(w http.ResponseWriter, r *http.Request) {
@@ -183,13 +190,21 @@ func (h *Handler) handleDriveFileDelete(w http.ResponseWriter, r *http.Request) 
 	}
 	files, err := h.openDriveFiles(r.Context(), session, req.DriveID, false)
 	if err == nil {
-		err = files.Delete(r.Context(), req.Path, *req.IsDir)
+		err = deleteDriveEntry(r.Context(), files, driveworkspace.EntryRef{Path: req.Path, IsDir: *req.IsDir})
 	}
-	if err != nil && !errors.Is(err, driveworkspace.ErrFileMissing) {
+	if err != nil {
 		driveFileError(w, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func deleteDriveEntry(ctx context.Context, files driveFileOperations, entry driveworkspace.EntryRef) error {
+	err := files.Delete(ctx, entry.Path, entry.IsDir)
+	if errors.Is(err, driveworkspace.ErrFileMissing) {
+		return nil
+	}
+	return err
 }
 
 func (h *Handler) handleDriveFileUpload(w http.ResponseWriter, r *http.Request) {
@@ -207,23 +222,7 @@ func (h *Handler) handleDriveFileUpload(w http.ResponseWriter, r *http.Request) 
 		driveFileError(w, err)
 		return
 	}
-	tmp, err := os.CreateTemp("", "csgclaw-drive-upload-*")
-	if err != nil {
-		driveFileError(w, err)
-		return
-	}
-	defer os.Remove(tmp.Name())
-	defer tmp.Close()
-	// Stage the complete request before publishing an object to Drive.
-	if _, err = io.Copy(tmp, r.Body); err != nil {
-		driveFileError(w, err)
-		return
-	}
-	if err = tmp.Close(); err != nil {
-		driveFileError(w, err)
-		return
-	}
-	if err = files.Upload(r.Context(), req.Path, tmp.Name()); err != nil {
+	if err := driveworkspace.UploadReader(r.Context(), files, req.Path, r.Body, r.ContentLength); err != nil {
 		driveFileError(w, err)
 		return
 	}

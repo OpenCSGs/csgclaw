@@ -22,6 +22,10 @@ func (r *Runtime) ActiveTurnContext(runtimeID, threadID, turnID string) (context
 	manager.mu.RLock()
 	live := manager.sessions[strings.TrimSpace(runtimeID)]
 	manager.mu.RUnlock()
+	return live.activeTurnContext(threadID, turnID)
+}
+
+func (live *liveSession) activeTurnContext(threadID, turnID string) (context.Context, error) {
 	if live == nil || !live.appServerPublishesFilesForThread(threadID) {
 		return nil, fmt.Errorf("thread is not available for file delivery")
 	}
@@ -39,7 +43,11 @@ func (r *Runtime) AgentTurnContext(agentID, threadID, turnID string) (context.Co
 	if err != nil {
 		return nil, "", err
 	}
-	ctx, err := r.ActiveTurnContext(live.spec.RuntimeID, threadID, turnID)
+	return live.agentTurnContext(threadID, turnID)
+}
+
+func (live *liveSession) agentTurnContext(threadID, turnID string) (context.Context, string, error) {
+	ctx, err := live.activeTurnContext(threadID, turnID)
 	if err != nil {
 		return nil, "", err
 	}
@@ -137,7 +145,7 @@ func (r *Runtime) CallPlatformFileTool(ctx context.Context, agentID, name, threa
 	if err != nil {
 		return nil, err
 	}
-	turnCtx, _, err := r.AgentTurnContext(agentID, threadID, turnID)
+	turnCtx, _, err := live.agentTurnContext(threadID, turnID)
 	if err != nil {
 		return nil, err
 	}

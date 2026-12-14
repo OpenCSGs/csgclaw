@@ -25,10 +25,11 @@ func TestAgentToolsRuntimeCatalogAndVersionedUpdates(t *testing.T) {
 			item.Status, item.DesiredState = "stopped", "stopped"
 			controller := mustNewSeededServiceWithOptions(t, []agents.Agent{item}, runtimewiring.WithDSHRuntime(), runtimewiring.WithCodexRuntime())
 			t.Cleanup(func() { _ = controller.Close() })
+			saveDriveTestAccount(t)
 			if _, err := controller.SetDesiredState(item.ID, agents.DesiredStateStopped, false); err != nil {
 				t.Fatal(err)
 			}
-			h := &Handler{agentEngine: agentengine.New(controller), agentRuntime: controller}
+			h := &Handler{serverNoAuth: true, agentEngine: agentengine.New(controller), agentRuntime: controller}
 			request := func(method string, payload any, status int) agentToolsResponse {
 				t.Helper()
 				var body []byte
@@ -68,6 +69,32 @@ func TestAgentToolsRuntimeCatalogAndVersionedUpdates(t *testing.T) {
 			}
 			initial := request(http.MethodGet, nil, http.StatusOK)
 			assertTools(initial, true)
+			assertDrive := func(response agentToolsResponse, listEnabled bool) {
+				t.Helper()
+				if response.DriveID == "" || response.DriveID != currentPersonalDriveID() {
+					t.Fatal("missing signed-in personal Drive")
+				}
+				found := map[string]bool{}
+				for _, tool := range response.Tools {
+					if isDriveTool(tool.ID) {
+						found[tool.ID] = true
+						if tool.Group != "platform" || tool.Enabled != (tool.ID == driveList && listEnabled) {
+							t.Fatalf("unexpected Drive control: %+v", tool)
+						}
+					}
+				}
+				if len(found) != len(driveTools) {
+					t.Fatal(found)
+				}
+			}
+			assertDrive(initial, false)
+			for _, stale := range []string{"", "previous-account"} {
+				request(http.MethodPut, map[string]any{"resource_version": initial.ResourceVersion, "drive_id": stale, "states": map[string]bool{driveList: true}}, http.StatusConflict)
+			}
+			assertDrive(request(http.MethodGet, nil, http.StatusOK), false)
+			initial = request(http.MethodPut, map[string]any{"resource_version": initial.ResourceVersion, "drive_id": initial.DriveID, "states": map[string]bool{driveList: true}}, http.StatusOK)
+			assertDrive(initial, true)
+			assertDrive(request(http.MethodGet, nil, http.StatusOK), true)
 			request(http.MethodPut, map[string]any{"resource_version": initial.ResourceVersion, "states": map[string]bool{tc.unsupported: false}}, http.StatusUnprocessableEntity)
 			disable := map[string]any{"resource_version": initial.ResourceVersion, "states": map[string]bool{tc.builtin: false, tc.platform: false}}
 			changed := request(http.MethodPut, disable, http.StatusOK)
