@@ -42,6 +42,8 @@ func TestScionCallErrorKeepsReasonsPrivate(t *testing.T) {
 type testScion struct {
 	branches        map[string]string
 	review          scionDeliveryReview
+	otherReviews    map[int]scionDeliveryReview
+	failComplete    bool
 	landDenied      bool
 	failClose       bool
 	reviews         int
@@ -84,6 +86,9 @@ func (s *testScion) Call(_ context.Context, name string, args map[string]any, de
 			case "issue_claim_release":
 				issue.Claim, issue.Lane = nil, "ready"
 			case "issue_claim_complete":
+				if s.failComplete {
+					return errors.New("claim completion unavailable")
+				}
 				issue.Claim, issue.Lane = nil, "review"
 			}
 			s.issues[n] = issue
@@ -130,6 +135,10 @@ func (s *testScion) Call(_ context.Context, name string, args map[string]any, de
 		s.review = scionDeliveryReview{Number: s.reviews, Head: args["head"].(string), Target: args["target"].(string), State: "open"}
 		reply = s.review
 	case "review_get":
+		if review, ok := s.otherReviews[n]; ok {
+			reply = review
+			break
+		}
 		if n != s.review.Number {
 			return errors.New("unknown review")
 		}

@@ -3,6 +3,7 @@ package im
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
@@ -11,6 +12,57 @@ import (
 
 	"csgclaw/internal/apitypes"
 )
+
+func TestScionRepositoryLinksSurviveRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	s, err := NewServiceFromPath(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	room, err := s.CreateRoom(CreateRoomRequest{
+		Title: "Repository", Type: apitypes.RoomTypeScion, CreatorID: s.CurrentUserID(), ScionRepository: "acme/demo",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err := s.CreateMessage(CreateMessageRequest{RoomID: room.ID, SenderID: s.CurrentUserID(), Content: "Deliver both"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply, err := s.CreateMessage(CreateMessageRequest{
+		RoomID: room.ID, SenderID: s.CurrentUserID(), Content: "Verify the work",
+		RelatesTo: &MessageRelation{RelType: RelationTypeThread, EventID: task.ID},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.LinkScionIssue(room.ID, 1, task.ID, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.LinkScionIssue(room.ID, 2, reply.ID, 0); err != nil {
+		t.Fatal(err)
+	}
+	other, err := s.CreateMessage(CreateMessageRequest{RoomID: room.ID, SenderID: s.CurrentUserID(), Content: "Another request"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.LinkScionIssue(room.ID, 1, other.ID, 7); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := NewServiceFromPath(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[int]apitypes.ScionIssueLink{1: {ThreadRootID: task.ID, Review: 7}, 2: {ThreadRootID: task.ID}}
+	saved, ok := restored.Room(room.ID)
+	if !ok || !reflect.DeepEqual(saved.ScionIssueLinks, want) || len(saved.ScionWork) != 0 {
+		t.Fatalf("restored links = %+v, work = %+v", saved.ScionIssueLinks, saved.ScionWork)
+	}
+	delete(saved.ScionIssueLinks, 1)
+	if again, _ := restored.Room(room.ID); !reflect.DeepEqual(again.ScionIssueLinks, want) {
+		t.Fatal("room snapshot shares issue links with the service")
+	}
+}
 
 func TestScionCoordinatorReplyMentionsHumanSender(t *testing.T) {
 	s := NewService()

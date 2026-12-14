@@ -13,6 +13,28 @@ import (
 
 var ErrUnfinishedFlowStageOwner = errors.New("cannot remove an owner of an unfinished collaboration stage")
 
+// A repository can be shared by several rooms. A review can also be reached
+// through a different issue pointing at the same delivery.
+func (s *Service) ScionFlowApprovalPending(repo string, issue int, commit string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	repo = strings.TrimPrefix(repo, "user/")
+	for _, room := range s.rooms {
+		if room.Flow == nil || strings.TrimPrefix(room.ScionRepository, "user/") != repo {
+			continue
+		}
+		for _, item := range room.ScionWork {
+			if item.Number != issue && (commit == "" || item.Commit != commit) {
+				continue
+			}
+			if stage := room.Flow.Stage(item.Stage); stage != nil && stage.HumanReview && !stage.Approved {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // RecordScionWork persists the assignment and its publication state. Scion owns
 // issue state, dependencies, claims and progress.
 func (s *Service) RecordScionWork(id, repo string, item apitypes.ScionWorkItem) error {

@@ -70,12 +70,8 @@ func (h *Handler) scionDeliveryReview(ctx context.Context, c scionClient, room a
 	if review.State != "open" {
 		return review, errors.New("the delivery review is closed")
 	}
-	if room.Flow != nil && item.Stage != "" {
-		for _, stage := range room.Flow.Stages {
-			if stage.ID == item.Stage && stage.HumanReview && !stage.Approved {
-				return review, errors.New("the flow stage is awaiting human approval")
-			}
-		}
+	if h.im.ScionFlowApprovalPending(room.ScionRepository, item.Number, review.Head) {
+		return review, errors.New("the flow stage is awaiting human approval")
 	}
 	if _, delegated := c.(scionAgentSession); delegated {
 		if err = h.upgradeLegacyScionGrant(ctx, room, actor); err != nil {

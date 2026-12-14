@@ -3,7 +3,10 @@ package im
 import (
 	"crypto/sha256"
 	"fmt"
+	"maps"
 	"strings"
+
+	"csgclaw/internal/apitypes"
 )
 
 // Resolve topics created by older versions without rewriting room history.
@@ -57,13 +60,51 @@ func (s *Service) ScionWorkTopic(roomID, source string) (string, error) {
 	if !room.IsScion() || source == "" {
 		return "", nil
 	}
-	if root := scionTopicForSource(room, source); root != "" {
-		return root, nil
-	}
-	if messageIndexByID(room.Messages, source) < 0 {
+	topic := scionWorkTopic(room, source)
+	if topic == "" {
 		return "", fmt.Errorf("the task's source message is unavailable")
 	}
-	return source, nil
+	return topic, nil
+}
+
+func scionWorkTopic(room *Room, source string) string {
+	if root := scionTopicForSource(room, source); root != "" {
+		return root
+	}
+	if source != "" && messageIndexByID(room.Messages, source) >= 0 {
+		return source
+	}
+	return ""
+}
+
+// Record only the first task topic and the last verified review number.
+// Subsequent issue notifications and handoffs must not move work to a new topic.
+func (s *Service) LinkScionIssue(roomID string, number int, source string, review int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	room := s.rooms[roomID]
+	if room == nil || !room.IsScion() || room.Flow != nil || number <= 0 {
+		return fmt.Errorf("invalid Scion repository issue")
+	}
+	previous := room.ScionIssueLinks
+	link := previous[number]
+	if link.ThreadRootID == "" && source != "" {
+		link.ThreadRootID = scionWorkTopic(room, source)
+	}
+	if review > 0 {
+		link.Review = review
+	}
+	if link == previous[number] {
+		return nil
+	}
+	room.ScionIssueLinks = make(map[int]apitypes.ScionIssueLink, len(previous)+1)
+	maps.Copy(room.ScionIssueLinks, previous)
+	room.ScionIssueLinks[number] = link
+	if err := s.saveRoomLocked(*room); err != nil {
+		room.ScionIssueLinks = previous
+		return err
+	}
+	return nil
 }
 
 // Only the current coordinator sends the wrap-up to main chat. Resolve the
@@ -77,10 +118,7 @@ func (s *Service) ReportScionResult(roomID, actor, topic, source string, pending
 		return Message{}, fmt.Errorf("a Scion coordinator and report body are required")
 	}
 	if topic == "" {
-		topic = scionTopicForSource(room, source)
-		if topic == "" && messageIndexByID(room.Messages, source) >= 0 {
-			topic = source
-		}
+		topic = scionWorkTopic(room, source)
 	}
 	user := room.CreatedBy
 	for _, message := range room.Messages {
