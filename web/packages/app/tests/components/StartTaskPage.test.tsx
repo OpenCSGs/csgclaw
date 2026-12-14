@@ -550,6 +550,54 @@ describe("StartTaskPage task preparation", () => {
     );
     expect(sendMessageRequest).toHaveBeenCalledWith(expect.objectContaining({ room_id: room.id, content: "hi" }));
   });
+  it.each(["/new", "/new?team=team-1"])(
+    "opens the preloaded workspace list directly and refreshes on request (%s)",
+    async (path) => {
+      const list = vi.mocked(scionRepositories).mockClear();
+      vi.mocked(fetchAppResources).mockClear();
+      const user = userEvent.setup();
+      setup(path);
+      expect(list).not.toHaveBeenCalled();
+      await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
+      expect(list).toHaveBeenCalledExactlyOnceWith(expect.any(AbortSignal), "");
+      await user.click(screen.getByRole("option", { name: "iaWorkdirCsgScionEntry" }));
+      expect(fetchAppResources).not.toHaveBeenCalled();
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(screen.getByRole("combobox", { name: "scionSearch" })).toHaveFocus();
+      expect(screen.getByRole("option", { name: "acme/demo" })).toBeVisible();
+      await user.click(screen.getByRole("button", { name: "scionLocal" }));
+      await user.click(screen.getByRole("option", { name: "iaWorkdirCsgScionEntry" }));
+      expect(screen.getByRole("option", { name: "acme/demo" })).toBeVisible();
+      expect(list).toHaveBeenCalledTimes(1);
+
+      list.mockResolvedValueOnce({ repos: ["acme/new"], truncated: false });
+      await user.click(screen.getByRole("button", { name: "scionRefresh" }));
+      expect(await screen.findByRole("option", { name: "acme/new" })).toBeVisible();
+      expect(screen.queryByRole("option", { name: "acme/demo" })).not.toBeInTheDocument();
+      expect(list).toHaveBeenCalledTimes(2);
+    },
+  );
+  it("shares an in-flight preload with the repository picker and allows retry after failure", async () => {
+    let fail!: (error: Error) => void;
+    const pending = new Promise<never>((_, reject) => {
+      fail = reject;
+    });
+    const list = vi.mocked(scionRepositories).mockClear().mockReturnValueOnce(pending);
+    const user = userEvent.setup();
+    setup("/new?team=team-1");
+    await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
+    expect(list).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("option", { name: "iaWorkdirCsgScionEntry" }));
+    expect(screen.getByText("scionWorking")).toBeVisible();
+    expect(screen.getByRole("button", { name: "scionRefresh" })).toBeDisabled();
+    expect(list.mock.calls[0][0].aborted).toBe(false);
+    fail(new Error("offline"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("scionRepositoryLoadFailed");
+    expect(list).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("button", { name: "scionRefresh" }));
+    expect(await screen.findByRole("option", { name: "acme/demo" })).toBeVisible();
+    expect(list).toHaveBeenCalledTimes(2);
+  });
   it.each([false, true])("selects Scion with a room workspace (direct=%s)", async (direct) => {
     vi.mocked(sendMessageRequest).mockResolvedValue({} as never);
     const { create, open } = setup(direct ? "/new?agent=u-worker" : "/new?team=team-1", "test-model", {
@@ -569,7 +617,7 @@ describe("StartTaskPage task preparation", () => {
     );
     const chooseRepo = async () => {
       await user.click(screen.getByRole("option", { name: "iaWorkdirCsgScionEntry" }));
-      if (direct) await user.click(screen.getByRole("button", { name: "scionWorkspaceRepository" }));
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
       await user.type(await screen.findByPlaceholderText("scionSearch"), "demo");
       await user.click(await screen.findByRole("option", { name: "acme/demo" }));
     };
@@ -611,7 +659,10 @@ describe("StartTaskPage task preparation", () => {
     expect(req?.configuration?.drive_id).toBeUndefined();
   });
   it("opens CSGScion authorization and resumes repository selection when connected", async () => {
-    vi.mocked(scionRepositories).mockRejectedValueOnce({ status: 401, code: "scion_account_required" });
+    const list = vi
+      .mocked(scionRepositories)
+      .mockClear()
+      .mockRejectedValueOnce({ status: 401, code: "scion_account_required" });
     vi.mocked(fetchAppDefinitions).mockResolvedValue([
       {
         kind: "cli",
@@ -657,9 +708,11 @@ describe("StartTaskPage task preparation", () => {
       const prompt = screen.getByRole("textbox", { name: "taskEntryPrompt" });
       await user.type(prompt, "Keep this draft");
       await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
+      expect(list).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
       await user.click(screen.getByRole("option", { name: "iaWorkdirCsgScionEntry" }));
-      await user.click(screen.getByRole("button", { name: "scionWorkspaceRepository" }));
       const dialog = await screen.findByRole("dialog", { name: "CSGScion" });
+      expect(list).toHaveBeenCalledTimes(1);
       expect(screen.queryByRole("option", { name: "acme/demo" })).not.toBeInTheDocument();
       await user.click(within(dialog).getByRole("button", { name: "scionCLIConnect" }));
       await waitFor(() => expect(remoteTab.location.href).toBe(loginURL));

@@ -85,11 +85,3 @@
 .link {
   white-space: nowrap;
 }
-
-.link a {
-  color: var(--accent-text);
-}
-
-.link a:hover {
-  color: var(--accent-text-strong);
-}

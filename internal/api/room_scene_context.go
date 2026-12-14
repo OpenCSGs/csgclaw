@@ -8,6 +8,7 @@ import (
 	"csgclaw/internal/roomtask"
 	"encoding/json"
 	"fmt"
+	"time"
 )
 
 func (h *Handler) roomSceneContext(room im.Room, request roomtask.TurnContextRequest) (roomtask.PrivateTurnContext, error) {
@@ -43,7 +44,13 @@ func (h *Handler) roomSceneContext(room im.Room, request roomtask.TurnContextReq
 	}
 	scope := h.roomContextFacts(roomtask.Roster{RoomID: room.ID})
 	h.addSceneIdentity(scope, room, request)
-	if room.ScionRepository != "" {
+	scionWorkspace := room.ScionRepository != ""
+	if scionWorkspace && room.IsDirect && h.scionRooms.connect == nil {
+		// Check the local account just as the connector does. Never send credentials to the model.
+		_, account, err := h.activeScionAccount(context.Background())
+		scionWorkspace = err == nil && (account.ExpiresAt.IsZero() || account.ExpiresAt.After(time.Now()))
+	}
+	if scionWorkspace {
 		scope["scion_repository"] = room.ScionRepository
 		scope["room_creator_id"] = room.CreatedBy
 		if room.CoordinatorID != "" {
@@ -87,7 +94,7 @@ func (h *Handler) roomSceneContext(room im.Room, request roomtask.TurnContextReq
 		return roomtask.PrivateTurnContext{}, err
 	}
 	return roomtask.PrivateTurnContext{
-		ScionWorkspace: room.ScionRepository != "", ScionFlow: room.Flow != nil,
+		ScionWorkspace: scionWorkspace, ScionFlow: room.Flow != nil,
 		ScionCoordinator: isScionCoordinator, CoordinatorInstructions: coordinatorInstructions,
 		Notification: notification, Role: role, PolicyID: roomtask.TurnPolicyID(role),
 		ScopeJSON: string(scopeJSON), SnapshotJSON: string(snapshotJSON), TurnJSON: string(turnJSON),

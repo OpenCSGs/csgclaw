@@ -3543,15 +3543,25 @@ func (h *Handler) handleCreateRoom(w http.ResponseWriter, r *http.Request) {
 		}
 		req.Configuration = cfg
 	}
-	if scionCollaboration(apitypes.Room{Type: req.Type, IsDirect: req.IsDirect, ScionRepository: req.ScionRepository}) {
+	if usesScionAgentIdentity(apitypes.Room{Type: req.Type, IsDirect: req.IsDirect, ScionRepository: req.ScionRepository}) {
 		if appRequestAgentID(r) != "" || r.Header.Get("X-CSGClaw-Caller-Agent") != "" ||
 			h.im.ResolveUserID(req.CreatorID) != h.im.ResolveUserID(h.im.CurrentUserID()) {
 			http.Error(w, "a user must authorize Scion room membership", http.StatusForbidden)
 			return
 		}
+		members := req.MemberIDs
+		if req.IsDirect {
+			recipient, err := h.im.ScionDirectAgent(req.CreatorID, members)
+			if err != nil {
+				writeAPIError(w, err, http.StatusBadRequest)
+				return
+			}
+			members = []string{recipient}
+		} else {
+			members = append(slices.Clone(members), req.ManagerID)
+		}
 		h.scionCredentialMu.Lock()
 		defer h.scionCredentialMu.Unlock()
-		members := append(slices.Clone(req.MemberIDs), req.ManagerID)
 		if err := h.prepareScionRoomMembers(r.Context(), req.ScionRepository, members); err != nil {
 			scionRoomIdentityError(w)
 			return
@@ -3621,7 +3631,7 @@ func (h *Handler) handleAddRoomMembers(w http.ResponseWriter, r *http.Request, p
 		writeAgentSessionError(w, 409, "relay_task_text_only", "cloud task members cannot be changed", nil)
 		return
 	}
-	if room, found := h.im.Room(serviceReq.RoomID); found && scionCollaboration(room) {
+	if room, found := h.im.Room(serviceReq.RoomID); found && !room.IsDirect && usesScionAgentIdentity(room) {
 		inviter := h.im.ResolveUserID(serviceReq.InviterID)
 		if appRequestAgentID(r) != "" || r.Header.Get("X-CSGClaw-Caller-Agent") != "" ||
 			inviter != h.im.ResolveUserID(h.im.CurrentUserID()) || !slices.Contains(room.Members, inviter) || room.Archived {

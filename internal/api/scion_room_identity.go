@@ -31,8 +31,8 @@ func (h *Handler) dialScionRoomIdentity() (scionRoomRPC, error) {
 	return newScionClient()
 }
 
-func scionCollaboration(room apitypes.Room) bool {
-	return room.ScionRepository != "" && !room.IsDirect && (room.IsScion() || room.IsOnDemand())
+func usesScionAgentIdentity(room apitypes.Room) bool {
+	return room.ScionRepository != "" && (room.IsDirect || room.IsScion() || room.IsOnDemand())
 }
 
 func scionIdentityRepoKey(repo string) string {
@@ -226,7 +226,7 @@ type scionAgentSession struct {
 }
 
 func (h *Handler) connectScionAsAgent(ctx context.Context, room apitypes.Room, member string) (scionClient, error) {
-	if !scionCollaboration(room) || h.scionRooms.connect != nil {
+	if !usesScionAgentIdentity(room) || h.scionRooms.connect != nil {
 		return h.connectScion(ctx, room)
 	}
 	h.scionCredentialMu.Lock()
@@ -263,7 +263,7 @@ func scionRoomIdentityError(w http.ResponseWriter) {
 
 func (h *Handler) scionRoomActorNames(ctx context.Context, room apitypes.Room) map[string]string {
 	names := map[string]string{}
-	if h.apps == nil || !scionCollaboration(room) {
+	if h.apps == nil || !usesScionAgentIdentity(room) {
 		return names
 	}
 	resources, err := h.apps.List(ctx, "")

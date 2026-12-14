@@ -283,6 +283,9 @@ export type IMServerEvent = {
   work?: ParticipantWorkUpdate | null;
 };
 
+// Each explicit open gets a new selection, even when it targets the same root.
+export type ThreadSelection = { roomID: string; rootID: string };
+
 export type ThreadView = {
   context?: IMMessage[] | null;
   replies?: IMMessage[] | null;

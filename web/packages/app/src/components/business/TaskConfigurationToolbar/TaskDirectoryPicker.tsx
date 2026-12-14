@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { BookMarked, Cloud, Folder, House, Pencil } from "lucide-react";
 import { ScionRepositoryPicker } from "./ScionRepositoryPicker";
+import { useScionRepositories } from "./useScionRepositories";
 import {
   Button,
   Combobox,
@@ -110,6 +111,8 @@ export function TaskDirectoryPicker({
   const [applying, setApplying] = useState(false);
   const [recent, setRecent] = useState<{ id: string; choices: CloudTaskDirectory[]; error?: unknown }>();
   const [attempt, setAttempt] = useState(0);
+  const canChooseWorkspaceRepo = Boolean(onRepositoryChange && !locked);
+  useScionRepositories({ subscribed: canChooseWorkspaceRepo, enabled: open && !disabled });
   const clearMissingSelection = useEffectEvent(async (removed: CloudTaskDirectory[]) => {
     if (!locked && removed.some((item) => item.id === cloudDrive?.id && item.directory === value)) {
       await onChoose("");
@@ -225,20 +228,16 @@ export function TaskDirectoryPicker({
     event.preventDefault();
     trigger.current?.focus();
   }
-  function browseWorkspaceRepositories() {
-    setScionOpen(false);
-    setBrowseRepos(true);
-  }
   const scionName = scion?.repository?.replace(/^https:\/\/scion\.opencsg\.com\//, "");
-  const scionDialog = scion && scionOpen && (
+  const scionDialog = scion && !canChooseWorkspaceRepo && (open || scionOpen) && (
     <TaskScionPicker
       key={scion.agentID}
       {...scion}
+      open={scionOpen}
       disabled={disabled}
       t={t}
       onClose={() => setScionOpen(false)}
       onCloseAutoFocus={restoreTriggerFocus}
-      onBrowseWorkspace={onRepositoryChange ? browseWorkspaceRepositories : undefined}
     />
   );
   if (locked) {
@@ -439,11 +438,11 @@ export function TaskDirectoryPicker({
         onValueChange={(option) => {
           if (option === "scion" || option === "scion-current") {
             setOpen(false);
-            if (scion) {
+            if (canChooseWorkspaceRepo) {
+              setBrowseRepos(true);
+            } else {
               openingDialog.current = true;
               setScionOpen(true);
-            } else {
-              browseWorkspaceRepositories();
             }
             return;
           }

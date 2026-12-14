@@ -36,6 +36,12 @@ vi.mock("@/shared/realtime/imEvents", async (importOriginal) => ({
   subscribeIMEvents: vi.fn(() => () => undefined),
 }));
 
+vi.mock("@/api/scionRooms", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/api/scionRooms")>()),
+  scionGraph: vi.fn(async () => ({ nodes: [], edges: [], truncated: false })),
+  scionRefs: vi.fn(async () => ({ branches: [] })),
+}));
+
 const users: IMUser[] = [
   {
     accent_hex: "#8b1d2c",
@@ -226,6 +232,7 @@ function renderThreadPane({
   agentDetailPanelStateRef,
   usersByIdOverride = usersById,
   statefulThreads = false,
+  initialThreadRootID = "msg-root",
   onRestoreThread = vi.fn(),
   workingParticipants = [],
   onStopWorkingTurn = vi.fn(),
@@ -257,6 +264,7 @@ function renderThreadPane({
   showToolCalls?: boolean;
   usersByIdOverride?: ConversationPaneProps["usersById"];
   statefulThreads?: boolean;
+  initialThreadRootID?: string;
   onRestoreThread?: (rootID: string) => void;
   workingParticipants?: ConversationPaneProps["workingParticipants"];
   onStopWorkingTurn?: ConversationPaneProps["onStopWorkingTurn"];
@@ -291,9 +299,12 @@ function renderThreadPane({
       messages: timelineMessages,
       title: conversationTitle,
       type: conversationType,
+      scion_repository: conversationType === "scion" ? "https://scion.opencsg.com/acme/demo" : undefined,
       cloud_agent: cloudAgent,
     };
-    const [threadRootID, setThreadRootID] = useState(root.id);
+    const [selection, setSelection] = useState(() =>
+      initialThreadRootID ? { roomID: conversation.id, rootID: initialThreadRootID } : null,
+    );
     const restoreCount = useRef(0);
     const [showChannelTools, setShowChannelTools] = useState(false);
     const [showMemberList, setShowMemberList] = useState(false);
@@ -309,8 +320,11 @@ function renderThreadPane({
     }
     return (
       <ConversationPane
-        activeThreadRootID={threadRootID}
-        activeThreadView={{ ...thread, root: timelineMessages.find((message) => message.id === threadRootID) ?? root }}
+        activeThreadSelection={selection}
+        activeThreadView={{
+          ...thread,
+          root: timelineMessages.find((message) => message.id === selection?.rootID) ?? root,
+        }}
         agents={agents}
         workingParticipants={workingParticipants}
         onStopWorkingTurn={onStopWorkingTurn}
@@ -342,7 +356,7 @@ function renderThreadPane({
         onClearRoomMessages={onClearRoomMessages}
         onClearMemberActionError={onClearMemberActionError}
         onCloseThread={() => {
-          if (statefulThreads) setThreadRootID("");
+          if (statefulThreads) setSelection(null);
           onCloseThread();
         }}
         onComposerCompositionEnd={() => {}}
@@ -354,14 +368,14 @@ function renderThreadPane({
         onOpenAgentDetail={onOpenAgentDetail}
         onPreserveMessageAnchor={onPreserveMessageAnchor}
         onOpenThread={(message) => {
-          if (statefulThreads && message.id) setThreadRootID(message.id);
+          if (statefulThreads && message.id) setSelection({ roomID: conversation.id, rootID: message.id });
         }}
         onRestoreThread={
           statefulThreads
             ? (rootID) => {
                 onRestoreThread(rootID);
                 if (++restoreCount.current > 6) throw new Error("Thread roots keep alternating");
-                setThreadRootID(rootID);
+                setSelection({ roomID: conversation.id, rootID });
               }
             : undefined
         }
@@ -411,26 +425,14 @@ function renderThreadPane({
     );
   }
 
-  const view = render(
-    cloudAgent || conversationType === "on_demand" ? (
-      <MemoryRouter>
-        <Harness />
-      </MemoryRouter>
-    ) : (
-      <Harness />
-    ),
-    {
-      wrapper: createQueryWrapper().wrapper,
-    },
-  );
+  const renderContent = (timelineMessages?: IMMessage[]) => {
+    const pane = <Harness timelineMessages={timelineMessages} />;
+    return cloudAgent || conversationType === "on_demand" ? <MemoryRouter>{pane}</MemoryRouter> : pane;
+  };
+  const view = render(renderContent(), { wrapper: createQueryWrapper().wrapper });
   return {
     ...view,
-    rerenderCloudMessages: (timelineMessages: IMMessage[]) =>
-      view.rerender(
-        <MemoryRouter>
-          <Harness timelineMessages={timelineMessages} />
-        </MemoryRouter>,
-      ),
+    rerenderMessages: (timelineMessages: IMMessage[]) => view.rerender(renderContent(timelineMessages)),
   };
 }
 
@@ -503,7 +505,7 @@ describe("ConversationPane", () => {
   it("uses the cloud agent name without its identity suffix for both pending and completed replies", () => {
     const job = { id: "cloud-job", sender_id: "u-admin", content: "Hello" };
     const cloudUser = { ...users[1], name: "manager-cloud-c30d6746", role: "cloud" };
-    const { container, rerenderCloudMessages } = renderThreadPane({
+    const { container, rerenderMessages } = renderThreadPane({
       cloudAgent: { user_id: "u-manager", agent_id: "agt_cloud", connection_id: "connection" },
       isDirect: true,
       messages: [job],
@@ -515,7 +517,7 @@ describe("ConversationPane", () => {
     expect(pending?.querySelector(".avatar")).toBeInTheDocument();
     expect(container.querySelector(".composer")).not.toHaveTextContent(/Preparing a reply|cloudChatWaiting/);
 
-    rerenderCloudMessages([
+    rerenderMessages([
       job,
       { id: "cloud-reply", sender_id: "u-manager", client_message_id: "relay-reply:cloud-job", content: "Cloud reply" },
     ]);
@@ -728,6 +730,48 @@ describe("ConversationPane", () => {
       expect(document.querySelector(`.${testConversationThreadsStyles["thread-root"]}`)).toHaveTextContent("Thread A"),
     );
     expect(onRestoreThread).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["scionTasks", /6 replies/],
+    ["scionFiles", /Latest reply/],
+  ] as const)("reactivates the same thread from %s on a message click", async (tool, button) => {
+    const user = userEvent.setup();
+    const root = {
+      id: "msg-root",
+      sender_id: "u-admin",
+      content: "Review issue #1",
+      thread: {
+        root_id: "msg-root",
+        reply_count: 6,
+        latest_reply: { id: "reply", sender_id: "u-manager", content: "Approved" },
+      },
+    };
+    const props = { isDirect: false, conversationType: "scion" as const, statefulThreads: true, messages: [root] };
+    const view = renderThreadPane(props);
+    const selectedTab = () => screen.getByRole("tab", { selected: true });
+    const clickReply = () => user.click(screen.getByRole("button", { name: button }));
+    expect(selectedTab()).toHaveTextContent("Thread");
+    await user.click(screen.getByRole("button", { name: tool }));
+    view.rerenderMessages([
+      { ...root, thread: { ...root.thread, latest_reply: { ...root.thread.latest_reply, content: "Updated" } } },
+    ]);
+    expect(selectedTab()).toHaveTextContent(tool);
+    await clickReply();
+    expect(selectedTab()).toHaveTextContent("Thread");
+    expect(screen.getByRole("complementary", { name: "Thread" })).toHaveTextContent(root.content);
+
+    await user.click(screen.getByRole("tab", { name: tool }));
+    view.unmount();
+    renderThreadPane({ ...props, initialThreadRootID: "" });
+    expect(selectedTab()).toHaveTextContent(tool);
+    await clickReply();
+    expect(selectedTab()).toHaveTextContent("Thread");
+
+    await user.click(screen.getByRole("button", { name: "chatSideCollapse" }));
+    await clickReply();
+    expect(selectedTab()).toHaveTextContent("Thread");
+    expect(screen.getAllByRole("tab", { name: "Thread" })).toHaveLength(1);
   });
 
   it("opens activity in a tab while retaining the active thread", async () => {
@@ -1441,7 +1485,6 @@ describe("ConversationPane", () => {
 
       return (
         <ConversationPane
-          activeThreadRootID=""
           activeThreadView={null}
           authBusyProvider=""
           authStatuses={{}}
@@ -1547,7 +1590,6 @@ describe("ConversationPane", () => {
 
       return (
         <ConversationPane
-          activeThreadRootID=""
           activeThreadView={null}
           authBusyProvider=""
           authStatuses={{}}

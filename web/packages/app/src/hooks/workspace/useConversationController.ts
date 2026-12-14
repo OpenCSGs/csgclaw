@@ -139,7 +139,14 @@ import {
   type SlashSkillOption,
 } from "@/models/slashCommands";
 import { localizeAPIError } from "@/shared/i18n";
-import type { IMConversation, IMMessage, IMServerEvent, IMUser, ThreadView } from "@/models/conversations";
+import type {
+  IMConversation,
+  IMMessage,
+  IMServerEvent,
+  IMUser,
+  ThreadSelection,
+  ThreadView,
+} from "@/models/conversations";
 import type { SlashPickerCandidate } from "@/models/slashCommands";
 import { useAttachmentWarning } from "./useAttachmentWarning";
 import type { UseConversationControllerArgs } from "./types";
@@ -190,7 +197,6 @@ type RemovedAttachmentBatch = {
   removedAt: number;
 };
 type RemovedAttachmentsByKey = Record<string, RemovedAttachmentBatch>;
-type ThreadSelection = { roomID: string; rootID: string };
 
 const idleComposerSendState: ComposerSendState = {
   error: "",
@@ -563,7 +569,8 @@ export function useConversationController({
   const [removedAttachmentsByConversationId, setRemovedAttachmentsByConversationId] = useState<RemovedAttachmentsByKey>(
     {},
   );
-  const [activeThreadRootID, setActiveThreadRootID] = useState("");
+  const [activeThreadSelection, setActiveThreadSelection] = useState<ThreadSelection | null>(null);
+  const activeThreadRootID = activeThreadSelection?.rootID ?? "";
   const [activeThreadView, setActiveThreadView] = useState<ThreadView | null>(null);
   const [threadLoading, setThreadLoading] = useState(false);
   const [threadError, setThreadError] = useState("");
@@ -610,7 +617,7 @@ export function useConversationController({
 
   const resetThread = useCallback(() => {
     activeThreadSelectionRef.current = null;
-    setActiveThreadRootID("");
+    setActiveThreadSelection(null);
     setActiveThreadView(null);
     setThreadLoading(false);
     setThreadError("");
@@ -1505,7 +1512,7 @@ export function useConversationController({
     const selection = { roomID: conversationID, rootID };
     activeThreadSelectionRef.current = selection;
     setThreadError("");
-    setActiveThreadRootID(rootID);
+    setActiveThreadSelection(selection);
     setActiveThreadView({
       room_id: conversationID,
       root,
@@ -1546,7 +1553,7 @@ export function useConversationController({
     }
     const selection = { roomID: activeConversation.id, rootID };
     activeThreadSelectionRef.current = selection;
-    setActiveThreadRootID(rootID);
+    setActiveThreadSelection(selection);
     setActiveThreadView(null);
     setThreadError("");
     setThreadLoading(true);
@@ -2368,7 +2375,7 @@ export function useConversationController({
       messageActionFeedback,
       onMessageAction,
       onPreserveMessageAnchor: messageListAutoScroll.preserveAnchor,
-      activeThreadRootID,
+      activeThreadSelection: activeThreadSelection?.roomID === activeConversationId ? activeThreadSelection : null,
       activeThreadView,
       threadLoading,
       threadError: threadError || threadAttachmentWarning,

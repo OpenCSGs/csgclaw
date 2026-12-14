@@ -1600,6 +1600,7 @@ func newCSGClawAdapterSource(
 	if err != nil {
 		return nil, err
 	}
+	participantBridge.SetRoomContextResetter(adapter.ResetRoomContext)
 	manager, err := binding.NewManager(adapter)
 	if err != nil {
 		return nil, err

@@ -10,7 +10,7 @@ import {
 import styles from "./CollaborationModeBadge.module.css";
 
 const modes = {
-  scion: { label: "scionMode", shortLabel: "scionMode", icon: BookMarked },
+  scion: { label: "scionMode", shortLabel: "scionModeTag", icon: BookMarked },
   [RoomTypes.autonomous]: {
     label: "autonomousCollaboration",
     shortLabel: "autonomousCollaborationTag",

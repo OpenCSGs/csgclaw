@@ -121,7 +121,7 @@ func (h *Handler) registerScionWorkspaceTools(agentID string) {
 		ops, fields []string
 		read        bool
 	}{
-		{"room_scion_inspect", "Inspect the current Scion workspace. List issues and dependencies (operation=issues; ordinary Scion rooms always use the repository), get issue details and comments by number, or list/read a relative path at the default branch or a specific commit.", []string{"issues", "issue", "list", "read", "flow"}, []string{"path", "revision"}, true},
+		{"room_scion_inspect", "Inspect the current Scion workspace. Use operation=repository to confirm the bound repository, URL and default branch (only this repository is in scope). List issues and dependencies (operation=issues; ordinary Scion rooms always use the repository), get issue details and comments by number, or list/read a relative path at the default branch or a specific commit.", []string{"repository", "issues", "issue", "list", "read", "flow"}, []string{"path", "revision"}, true},
 		{"room_scion_work", "Scion conversations. Create agreed work. For a multi-issue goal, create or reuse a pathless kind=epic first. For each deliverable supply a title, optional body, kind (default task), acceptance, parent (Epic number) and blocked_by (prerequisites). In a configured flow, supply the path and your ready flow_stage. In Scion rooms without a flow, reuse existing issues. The coordinator can create with optional path and owner_id, or use assign with number and owner_id to set or replace an assignee even while blocked. Assignment leaves active claims intact. Members can directly claim ready, unclaimed work that is unassigned or assigned to them. Claiming leaves assignees unchanged. Use number to comment (body; mention_ids for issue questions), claim, progress (stage and progress), deliver (full text content and optional path, or branch and revision for existing code), release, or close an accepted delivery. Use open_review to create a review for a delivered issue. For repository work pass review_number to review_status, merge_review, close, or report when referring to a review. Scion enforces repository permissions. When handing work to another Agent, record evidence with comment, then use message_send with handoff_issue and mention_id to hand off in the original task topic. The coordinator uses report with the final body to notify the requester in main chat.", []string{"create", "assign", "comment", "claim", "progress", "deliver", "release", "close", "open_review", "review_status", "merge_review", "report"}, []string{"title", "path", "body", "content", "progress", "acceptance", "branch", "revision"}, false},
 	} {
 		fields := taskToolFields(op.fields...)
@@ -221,6 +221,16 @@ func (h *Handler) scionConversation(ctx context.Context, id, actor string, in sc
 	defer c.Close()
 	if read {
 		switch in.Operation {
+		case "repository":
+			refs, err := scionBranches(ctx, c)
+			if err != nil {
+				return nil, err
+			}
+			return map[string]string{
+				"repository":     room.ScionRepository,
+				"url":            scionOrigin + "/" + room.ScionRepository,
+				"default_branch": refs.Default,
+			}, nil
 		case "issues":
 			var graph struct {
 				Nodes     []scionIssue `json:"nodes"`
@@ -372,7 +382,7 @@ func (h *Handler) scionConversation(ctx context.Context, id, actor string, in sc
 		}
 		var response struct{ Claim scionLease }
 		name := h.scionRoomAgentID(actor)
-		if u, found := h.im.User(actor); !scionCollaboration(room) && found && u.Name != "" {
+		if u, found := h.im.User(actor); !usesScionAgentIdentity(room) && found && u.Name != "" {
 			name = u.Name
 		}
 		if e = c.Call(ctx, "issue_claim", map[string]any{"number": item.Number, "agent_name": name}, &response); e != nil {

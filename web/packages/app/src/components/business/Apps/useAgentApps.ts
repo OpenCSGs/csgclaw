@@ -1,6 +1,6 @@
 import { QueryClientContext } from "@tanstack/react-query";
 import { workspaceQueryKeys } from "@/hooks/workspace/workspaceQueries";
-import { useContext, useCallback, useEffect, useRef, useState } from "react";
+import { useContext, useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import {
   connectAgentApp,
   ensureFeishuResource,
@@ -16,7 +16,7 @@ import {
   type AppUpdateRequest,
 } from "@/api/apps";
 
-export function useAgentApps(agentID: string, active: boolean) {
+export function useAgentApps(agentID: string, active: boolean, { poll = true } = {}) {
   const queryClient = useContext(QueryClientContext);
   const [snapshot, setSnapshot] = useState<{
     agentID: string;
@@ -70,13 +70,14 @@ export function useAgentApps(agentID: string, active: boolean) {
     [agentID],
   );
 
+  const pollApps = useEffectEvent((signal: AbortSignal) => {
+    if (poll && !document.hidden) void reload(signal, true);
+  });
   useEffect(() => {
     if (!active || !agentID) return;
     const controller = new AbortController();
     void reload(controller.signal);
-    const interval = window.setInterval(() => {
-      if (!document.hidden) void reload(controller.signal, true);
-    }, 2500);
+    const interval = window.setInterval(() => pollApps(controller.signal), 2500);
     return () => {
       controller.abort();
       requestSequence.current += 1;

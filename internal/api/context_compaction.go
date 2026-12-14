@@ -225,6 +225,9 @@ func (h *Handler) runRoomCompaction(ctx context.Context, roomID string, keys map
 			target.Status = result.Status
 			target.Reason = result.Reason
 			target.After = modelcap.CloneUsage(result.Usage)
+			if result.Status == "completed" && h.participantBridge != nil {
+				h.participantBridge.ResetRoomContext(string(request.ConversationKey))
+			}
 		}
 		// Recheck epoch after the asynchronous boundary before saving any counters.
 		if current, exists := h.im.Room(roomID); !exists || current.ContextUsageEpoch != op.Epoch {

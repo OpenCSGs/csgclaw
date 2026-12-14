@@ -95,7 +95,6 @@ function managerChatProps(
   overrides: Partial<ConversationPaneProps> = {},
 ): ConversationPaneProps {
   return {
-    activeThreadRootID: "",
     activeThreadView: null,
     agents: [],
     authBusyProvider: "",

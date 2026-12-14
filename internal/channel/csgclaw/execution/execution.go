@@ -177,6 +177,11 @@ func (a *Adapter) Handle(ctx context.Context, binding channel.Binding, event cha
 	}
 }
 
+// ResetRoomContext refreshes server context on the next turn without resetting the native session.
+func (a *Adapter) ResetRoomContext(conversationID string) {
+	a.projector.Reset(conversationID)
+}
+
 // Reset delegates to the Agent Engine conversation selected by agentID.
 func (a *Adapter) Reset(ctx context.Context, agentID string, key agentengine.ConversationKey) error {
 	conversation, err := a.conversation(agentID)
@@ -354,9 +359,11 @@ func (a *Adapter) Run(ctx context.Context, binding channel.Binding, event channe
 	if a.room != nil {
 		if room, ok := a.room(turn.RoomID); ok && room.Configuration != nil {
 			session = &contract.RoomConfiguration{RoomID: room.ID, Configuration: *room.Configuration}
-			if room.IsDirect {
+			// A bound workspace already has private Scion context. The older
+			// per-session CLI selector is independent and can also be cleared.
+			if room.IsDirect && room.ScionRepository == "" && a.projector.SessionRepositoryChanged(string(turn.ConversationKey), room.Configuration.ScionRepository) {
 				repositoryContext := "No conversation-specific CSGScion repository is selected. Do not carry forward a previous conversation repository selection."
-				if room.ScionRepository == "" && room.Configuration.ScionRepository != "" {
+				if room.Configuration.ScionRepository != "" {
 					repositoryContext = "Current CSGScion repository for this conversation: " + room.Configuration.ScionRepository +
 						". For repository operations, use this explicit repository URL. The session working directory is independent of this selection."
 				}
