@@ -1,6 +1,7 @@
 import type { AttachmentPreviewItem } from "@/models/attachments";
 import type { PreviewKind } from "./types";
 import { decodePreviewText } from "./textEncoding";
+import { syntaxLanguageForFile } from "./syntaxLanguages";
 
 const mediaKinds = new Map<string, PreviewKind>([
   ["application/xhtml+xml", "html"],
@@ -49,6 +50,14 @@ type TextEncoding = "utf-16be" | "utf-16le" | "utf-8";
 
 const textSniffBytes = 64 * 1024;
 
+// Drives and file pickers can label both TypeScript source and MPEG transport streams as video/MP2T.
+export function previewTypeSampleSize(item: Pick<AttachmentPreviewItem, "mediaType" | "name">): number {
+  return item.mediaType.split(";", 1)[0]?.trim().toLowerCase() === "video/mp2t" &&
+    syntaxLanguageForFile(item.name, "") === "typescript"
+    ? textSniffBytes + 1
+    : 0;
+}
+
 export function documentPreviewKind(
   item: Pick<AttachmentPreviewItem, "mediaType" | "name">,
   data?: ArrayBuffer,
@@ -57,7 +66,8 @@ export function documentPreviewKind(
   if (mediaType.startsWith("image/")) {
     return "image";
   }
-  if (mediaType.startsWith("video/")) return "video";
+  if (mediaType.startsWith("video/"))
+    return data && previewTypeSampleSize(item) && detectTextEncoding(data) ? "text" : "video";
   if (mediaType.startsWith("audio/")) return "audio";
   const byMediaType = mediaKinds.get(mediaType);
   if (byMediaType) {

@@ -22,7 +22,8 @@ import {
 } from "lucide-react";
 import { Button, Tooltip } from "@/components/ui";
 import { FolderIcon } from "@/components/business/FileTypeIcon";
-import { DocumentPreviewPanel, documentPreviewKind } from "@/components/business/DocumentPreviewPanel";
+import { documentPreviewKind } from "@/components/business/DocumentPreviewPanel";
+import { FilePreview } from "./FilePreview";
 import { ConversationActivityPanel } from "@/components/business/ConversationActivityPanel";
 import { CitationSources } from "@/components/business/MessageContent";
 import { attachmentCapability, filePreviewItem, transcriptRoomFiles } from "@/api/chatFiles";
@@ -49,7 +50,6 @@ import { FilesTab } from "./FilesTab";
 import { BrowserTab } from "./BrowserTab";
 import { AgentBrowserTab } from "@/components/business/AgentBrowserTab";
 import { closeBrowserSession } from "@/api/browser";
-import { HTMLBrowserTab } from "./HTMLBrowserTab";
 import { useRoomBrowsers } from "./useRoomBrowsers";
 import type { ChatFileScope, ReferenceFile } from "./types";
 import type { ChatSidePanelController } from "./useChatSidePanel";
@@ -842,27 +842,16 @@ function FileTab({
         : candidate,
     );
   }, [candidate]);
-  if (current && documentPreviewKind(current) === "html") {
-    return (
-      <HTMLBrowserTab
-        item={current}
-        sourceKey={JSON.stringify([
-          roomID,
-          fileScope.workspaceDir ?? "",
-          fileScope.workspaceAccess?.accountKey,
-          current.id,
-        ])}
-        active={active}
-        onPopup={onPopup}
-        t={t}
-      />
-    );
-  }
   return current ? (
-    <DocumentPreviewPanel
-      items={[current]}
-      index={0}
-      mode="embedded"
+    <FilePreview
+      item={current}
+      sourceKey={JSON.stringify([
+        roomID,
+        fileScope.workspaceDir ?? "",
+        fileScope.workspaceAccess?.accountKey,
+        current.id,
+      ])}
+      onPopup={onPopup}
       active={active}
       t={t}
       onClose={onClose}
@@ -879,7 +868,6 @@ function FileTab({
           />
         ) : undefined
       }
-      onIndexChange={() => {}}
       onReference={tab.reference ? () => onReference(tab.reference!) : undefined}
     />
   ) : attachment.isLoading ? (

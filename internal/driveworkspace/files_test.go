@@ -104,19 +104,37 @@ func TestCloudFilesAgainstS3(t *testing.T) {
 	if err != nil || usage.Status != "calculating" || usage.UsedBytes != nil || usage.QuotaBytes == nil || *usage.QuotaBytes != 256 {
 		t.Fatalf("initial usage: %+v, %v", usage, err)
 	}
-	for deadline := time.Now().Add(15 * time.Second); usage.Status == "calculating" && time.Now().Before(deadline); {
-		time.Sleep(20 * time.Millisecond)
-		usage, err = cache.Read(f, "Project", false)
-		if err != nil {
-			t.Fatal(err)
+	waitForScan := func(files *Files, dir string, usage Usage) Usage {
+		t.Helper()
+		for deadline := time.Now().Add(15 * time.Second); usage.Status == "calculating" && time.Now().Before(deadline); {
+			time.Sleep(20 * time.Millisecond)
+			var err error
+			usage, err = cache.Read(files, dir, false)
+			if err != nil {
+				t.Fatal(err)
+			}
 		}
+		return usage
 	}
+	usage = waitForScan(f, "Project", usage)
 	if usage.Status != "ready" || usage.UsedBytes == nil || *usage.UsedBytes != 12 || usage.DirectoryBytes["docs"] != 6 {
 		t.Fatalf("remote directory usage: %+v", usage)
 	}
 	rootUsage, err := cache.Read(f, "", false)
-	if err != nil || rootUsage.CalculatedAt != usage.CalculatedAt || rootUsage.DirectoryBytes["folder-upload"] != 6 {
+	if err != nil || usage.CalculatedAt == nil || rootUsage.CalculatedAt != usage.CalculatedAt || rootUsage.DirectoryBytes["folder-upload"] != 6 {
 		t.Fatalf("cached root usage: %+v, %v", rootUsage, err)
+	}
+	if err = f.Upload(ctx, "folder-upload/deep/second.txt", source); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(time.Until(usage.CalculatedAt.Add(3 * time.Second)))
+	usage, err = cache.Read(f, "", false)
+	if err != nil || usage.Status != "calculating" || usage.CalculatedAt != rootUsage.CalculatedAt {
+		t.Fatalf("scheduled usage scan: %+v, %v", usage, err)
+	}
+	usage = waitForScan(f, "", usage)
+	if usage.Status != "ready" || usage.UsedBytes == nil || *usage.UsedBytes != 18 || usage.DirectoryBytes["folder-upload"] != 12 {
+		t.Fatalf("updated root usage: %+v", usage)
 	}
 	offline := *f
 	offline.binary = filepath.Join(t.TempDir(), "missing-rclone")
@@ -124,14 +142,8 @@ func TestCloudFilesAgainstS3(t *testing.T) {
 	if err != nil || refresh.Status != "calculating" || refresh.CalculatedAt != usage.CalculatedAt {
 		t.Fatal(refresh, err)
 	}
-	for deadline := time.Now().Add(5 * time.Second); refresh.Status == "calculating" && time.Now().Before(deadline); {
-		time.Sleep(10 * time.Millisecond)
-		refresh, err = cache.Read(&offline, "", false)
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	if refresh.Status != "unavailable" || refresh.CalculatedAt != usage.CalculatedAt || *refresh.UsedBytes != 12 {
+	refresh = waitForScan(&offline, "", refresh)
+	if refresh.Status != "unavailable" || refresh.CalculatedAt != usage.CalculatedAt || *refresh.UsedBytes != *usage.UsedBytes {
 		t.Fatalf("lost previous usage on failure: %+v", refresh)
 	}
 	offline.account.owner = "another account"

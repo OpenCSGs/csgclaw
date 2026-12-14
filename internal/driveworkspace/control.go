@@ -127,15 +127,18 @@ func (p *rcloneControl) post(ctx context.Context, method string, input map[strin
 	if err != nil {
 		return nil, err
 	}
-	return p.request(ctx, http.MethodPost, method, bytes.NewReader(data))
+	return p.request(ctx, http.MethodPost, method, bytes.NewReader(data), "")
 }
 
-func (p *rcloneControl) request(ctx context.Context, verb, path string, body io.Reader) (*http.Response, error) {
+func (p *rcloneControl) request(ctx context.Context, verb, path string, body io.Reader, byteRange string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, verb, p.address+(&url.URL{Path: "/" + path}).EscapedPath(), body)
 	if err != nil {
 		return nil, err
 	}
 	req.SetBasicAuth("csgclaw", p.password)
+	if byteRange != "" {
+		req.Header.Set("Range", byteRange)
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

@@ -1,0 +1,33 @@
+:global(.csg-dialog-content).previewDrawer {
+  inset: var(--app-overlay-top-inset, 0px) 0 0 auto;
+  width: min(760px, 100%);
+  max-height: none;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-width: 0 0 0 1px;
+  border-radius: 0;
+  transform: none;
+}
+.previewHeader {
+  align-items: center;
+}
+.previewHeader strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .previewDrawer[data-state="open"] {
+    animation: previewSlideIn 180ms ease-out;
+  }
+}
+@keyframes previewSlideIn {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}

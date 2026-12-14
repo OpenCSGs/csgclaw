@@ -1,6 +1,5 @@
 import { apiErrorCode } from "@/api/client";
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
 import {
   ArrowDown,
@@ -15,7 +14,6 @@ import {
   FolderPlus,
   HardDrive,
   Plus,
-  RefreshCw,
   Search,
   Trash2,
   Upload,
@@ -35,8 +33,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui";
 import { useWorkspaceControllerContext, useWorkspaceDialogs } from "@/hooks/workspace";
-import { usePersonalDrive, usePersonalDriveDirectory, personalDriveFilesKey } from "@/hooks/workspace/usePersonalDrive";
-import { getDriveUsage, type PersonalDrive } from "@/api/driveWorkspace";
+import { usePersonalDrive } from "@/hooks/workspace/usePersonalDrive";
+import type { PersonalDrive } from "@/api/driveWorkspace";
 import {
   downloadDriveEntries,
   openDriveEntry,
@@ -52,6 +50,8 @@ import { formatFileSize } from "@/shared/lib/fileSize";
 import { isAuthenticated } from "@/models/auth";
 import { localizeAPIError } from "@/shared/i18n";
 import DriveSearchResults from "./DriveSearchResults";
+import { DriveFilePreviewDrawer } from "./components/DriveFilePreviewDrawer";
+import { useDriveBrowserData } from "./useDriveBrowserData";
 import DeleteDriveEntriesDialog from "./DeleteDriveEntriesDialog";
 import styles from "./DrivePage.module.css";
 
@@ -156,11 +156,14 @@ function DriveBrowser({
     [locale],
   );
   const [menuEntry, setMenuEntry] = useState("");
-  const queries = useQueryClient();
-  const key = personalDriveFilesKey(drive);
-  const root = usePersonalDriveDirectory(drive, "");
-  const folder = usePersonalDriveDirectory(drive, currentDir, !!currentDir);
+  const { root, current, usage, refreshDirectories, refreshAfterWrite } = useDriveBrowserData(drive, currentDir);
   const [search, setSearch] = useState("");
+  const [preview, setPreview] = useState<{ dir: string; path: string; file?: DriveFile } | null>(null);
+  const previewTrigger = useRef<HTMLElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    setPreview((open) => (open?.dir === currentDir ? open : null));
+  }, [currentDir]);
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: "modTime", desc: true });
   const [dialog, setDialog] = useState<"project" | "folder" | null>(null);
   const [deletion, setDeletion] = useState<{
@@ -173,7 +176,6 @@ function DriveBrowser({
   const [downloadError, setDownloadError] = useState<{
     selection: typeof checked;
     message: string;
-    refreshRequired: boolean;
   } | null>(null);
   const [interrupted, setInterrupted] = useState<{ batch: UploadBatch; message: string; conflict: boolean } | null>(
     null,
@@ -192,14 +194,6 @@ function DriveBrowser({
   const query = search.trim();
   const searching = query.length > 0;
   const revealPath = useRef("");
-  const current = currentDir ? folder : root;
-  const usageKey = ["drive-usage", driveID, currentDir];
-  const usage = useQuery({
-    queryKey: usageKey,
-    queryFn: ({ signal }) => getDriveUsage(driveID, currentDir, signal),
-    refetchInterval: (query) => (query.state.data?.status === "calculating" ? 1500 : 60_000),
-    retry: false,
-  });
   const directorySizes = usage.data?.directory_bytes;
   const quota = usage.data?.quota_bytes;
   const used = usage.data?.used_bytes;
@@ -233,6 +227,8 @@ function DriveBrowser({
   const busy = !!pending;
   const parts = currentDir ? currentDir.split("/") : [];
   function openDir(path: string) {
+    setPreview(null);
+    revealPath.current = "";
     setSearch("");
     setError("");
     setChecked({ dir: path, entries: [] });
@@ -244,17 +240,6 @@ function DriveBrowser({
   }
   function changeSort(key: SortKey) {
     setSort((old) => ({ key, desc: old.key === key ? !old.desc : key !== "name" }));
-  }
-  async function refresh() {
-    await Promise.allSettled([
-      queries.invalidateQueries({ queryKey: key }),
-      queries.fetchQuery({
-        queryKey: usageKey,
-        queryFn: ({ signal }) => getDriveUsage(driveID, currentDir, signal, true),
-        staleTime: 0,
-        retry: false,
-      }),
-    ]);
   }
   function uploadSelection(event: ChangeEvent<HTMLInputElement>) {
     const input = event.currentTarget;
@@ -294,7 +279,7 @@ function DriveBrowser({
         });
     } finally {
       if (!controller.signal.aborted) {
-        await refresh();
+        await refreshAfterWrite();
         setPending("");
       }
       activeUpload.current = null;
@@ -319,11 +304,13 @@ function DriveBrowser({
     } catch (err) {
       if (!controller.signal.aborted) {
         const code = apiErrorCode(err);
-        setDownloadError({
-          selection: checked,
-          message: localizeAPIError(err, t),
-          refreshRequired: code === "drive_download_type_changed" || code === "drive_file_missing",
-        });
+        const reselect = code === "drive_download_type_changed" || code === "drive_file_missing";
+        const selection = reselect ? { dir: currentDir, entries: [] } : checked;
+        if (reselect) {
+          setChecked((previous) => (previous === checked ? selection : previous));
+          void refreshDirectories();
+        }
+        setDownloadError({ selection, message: localizeAPIError(err, t) });
       }
     } finally {
       activeDownload.current = null;
@@ -363,13 +350,10 @@ function DriveBrowser({
               " · " + t("driveUsageAsOf", { time: modifiedTime.format(new Date(usage.data.calculated_at)) })}
           </span>
         </div>
-        <Button size="sm" disabled={busy || root.isFetching || current.isFetching} onClick={() => void refresh()}>
-          <RefreshCw size={15} aria-hidden="true" />
-          {t("driveSync")}
-        </Button>
         <label className={styles.search}>
           <Search size={15} />
           <input
+            ref={searchInput}
             aria-label={t("driveSearchProjects")}
             placeholder={t("driveSearchProjects")}
             type="search"
@@ -411,10 +395,9 @@ function DriveBrowser({
         </aside>
         {searching && (
           <DriveSearchResults
-            key={JSON.stringify([query, usage.data?.calculated_at])}
+            key={query}
             driveID={driveID}
             query={query}
-            calculatedAt={usage.data?.calculated_at}
             t={t}
             onOpen={({ path, is_dir }) => {
               if (is_dir) {
@@ -423,8 +406,10 @@ function DriveBrowser({
               }
               const separator = path.lastIndexOf("/");
               const parent = separator < 0 ? "" : path.slice(0, separator);
-              revealPath.current = path;
               openDir(parent);
+              revealPath.current = path;
+              previewTrigger.current = null;
+              setPreview({ dir: parent, path });
               setChecked({ dir: parent, entries: [{ name: path.slice(separator + 1), is_dir }] });
             }}
           />
@@ -527,21 +512,14 @@ function DriveBrowser({
               </Button>
             </div>
           )}
-          {downloadError?.selection === checked && selectedEntries.length > 0 && (
+          {downloadError?.selection === checked && checked.dir === currentDir && (
             <p role="alert" className={styles.notice}>
               {downloadError.message}{" "}
-              <Button
-                size="sm"
-                disabled={busy}
-                onClick={() => {
-                  if (downloadError.refreshRequired) {
-                    setChecked({ dir: currentDir, entries: [] });
-                    void refresh();
-                  } else void downloadSelection();
-                }}
-              >
-                {t(downloadError.refreshRequired ? "driveSync" : "driveRetry")}
-              </Button>
+              {selectedEntries.length > 0 && (
+                <Button size="sm" disabled={busy} onClick={() => void downloadSelection()}>
+                  {t("driveRetry")}
+                </Button>
+              )}
             </p>
           )}
           {pending && (
@@ -576,7 +554,7 @@ function DriveBrowser({
                 size="sm"
                 onClick={() => {
                   setError("");
-                  void refresh();
+                  void refreshDirectories();
                 }}
               >
                 {t("driveRetry")}
@@ -630,13 +608,6 @@ function DriveBrowser({
                 {entries.map((f) => (
                   <tr
                     key={f.name}
-                    ref={(row) => {
-                      if (row && !query && revealPath.current === f.path) {
-                        revealPath.current = "";
-                        row.scrollIntoView?.({ block: "nearest" });
-                        row.querySelector<HTMLElement>('[role="checkbox"]')?.focus({ preventScroll: true });
-                      }
-                    }}
                     data-selected={checkedNames.has(f.name)}
                     onContextMenu={(event) => {
                       if (!busy) {
@@ -661,24 +632,36 @@ function DriveBrowser({
                       />
                     </td>
                     <td>
-                      {f.is_dir ? (
-                        <button
-                          type="button"
-                          className={styles.fileName}
-                          title={f.name}
-                          onClick={() => openDir(f.path)}
-                        >
+                      <button
+                        type="button"
+                        className={styles.fileName}
+                        title={f.name}
+                        aria-haspopup={f.is_dir ? undefined : "dialog"}
+                        ref={(button) => {
+                          if (button && revealPath.current === f.path) {
+                            revealPath.current = "";
+                            previewTrigger.current = button;
+                            setPreview((open) => (open?.path === f.path ? { ...open, file: f } : open));
+                            button.scrollIntoView?.({ block: "nearest" });
+                          }
+                        }}
+                        onClick={(event) => {
+                          if (f.is_dir) openDir(f.path);
+                          else {
+                            previewTrigger.current = event.currentTarget;
+                            setPreview({ dir: currentDir, path: f.path, file: f });
+                          }
+                        }}
+                      >
+                        {f.is_dir ? (
                           <FolderOpen size={16} />
-                          <span className={styles.nameText}>{f.name}</span>
-                        </button>
-                      ) : (
-                        <span className={styles.fileName} title={f.name}>
+                        ) : (
                           <span className={styles.fileIcon}>
                             <FileTypeIcon name={f.name} mediaType={f.mime_type} />
                           </span>
-                          <span className={styles.nameText}>{f.name}</span>
-                        </span>
-                      )}
+                        )}
+                        <span className={styles.nameText}>{f.name}</span>
+                      </button>
                     </td>
                     <td>{fileTypeLabel(f, t)}</td>
                     <td>{f.size < 0 ? "—" : formatFileSize(f.size, "binary")}</td>
@@ -743,6 +726,18 @@ function DriveBrowser({
           </div>
         </div>
       </div>
+      {preview && preview.dir === currentDir && (
+        <DriveFilePreviewDrawer
+          driveID={driveID}
+          path={preview.path}
+          file={preview.file ?? current.data?.find((entry) => entry.path === preview.path)}
+          loading={!preview.file && current.isPending}
+          trigger={previewTrigger}
+          fallbackFocus={searchInput}
+          onClose={() => setPreview(null)}
+          t={t}
+        />
+      )}
       {deletion && (
         <DeleteDriveEntriesDialog
           driveID={driveID}
@@ -755,7 +750,7 @@ function DriveBrowser({
                 ? { ...previous, entries: previous.entries.filter((entry) => !removed.has(entry.name)) }
                 : previous,
             );
-            void refresh();
+            void refreshAfterWrite();
           }}
           onClose={() => setDeletion(null)}
         />
@@ -770,7 +765,7 @@ function DriveBrowser({
           onCreated={(path) => {
             setDialog(null);
             if (dialog === "project") openDir(path);
-            void refresh();
+            void refreshAfterWrite();
           }}
         />
       )}

@@ -94,6 +94,24 @@ type driveListEntry struct {
 	MimeType   string    `json:"mime_type"`
 }
 
+func (h *Handler) handleDriveFileContent(w http.ResponseWriter, r *http.Request) {
+	session := h.driveSession(w, r)
+	query := r.URL.Query()
+	req := drivePathRequest{DriveID: query.Get("drive_id"), Path: query.Get("path")}
+	if session == nil || !req.valid(w, false) {
+		return
+	}
+	files, err := h.openDriveFiles(r.Context(), session, req.DriveID, false)
+	if err != nil {
+		driveFileError(w, err)
+		return
+	}
+	w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
+	if err := driveworkspace.ServeFileContent(w, r, files, req.Path); err != nil {
+		driveFileError(w, err)
+	}
+}
+
 func (h *Handler) handleDriveFileList(w http.ResponseWriter, r *http.Request) {
 	files, req := h.driveFileRequest(w, r, true)
 	if files == nil {

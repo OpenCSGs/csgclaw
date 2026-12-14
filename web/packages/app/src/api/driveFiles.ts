@@ -1,14 +1,17 @@
 import { apiErrorFromText, post, readResponseText, request, resolveRequestPath } from "./client";
 
-import type { DriveScanStatus } from "./driveWorkspace";
+import type { DriveUsage } from "./driveWorkspace";
 
 export type DriveEntryRef = { path: string; is_dir: boolean };
 export type DriveFile = DriveEntryRef & { name: string; size_bytes?: number; modified_at: string; mime_type: string };
 export type DriveSelectionEntry = Pick<DriveFile, "name" | "is_dir">;
 const base = "api/v1/local/drive/files/";
 
-type DriveSearchResults = {
-  status: DriveScanStatus;
+export function driveFileContentURL(driveID: string, path: string) {
+  return resolveRequestPath(base + "content?" + new URLSearchParams({ drive_id: driveID, path }));
+}
+
+type DriveSearchResults = Pick<DriveUsage, "status" | "calculated_at"> & {
   entries: DriveEntryRef[];
   next_cursor?: number;
 };

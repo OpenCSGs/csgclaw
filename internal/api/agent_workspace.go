@@ -5,7 +5,6 @@ import (
 	"csgclaw/internal/taskconfig"
 	"csgclaw/internal/utils/filebrowse"
 	"errors"
-	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -263,23 +262,7 @@ func (h *Handler) handleAgentWorkspaceContent(w http.ResponseWriter, r *http.Req
 		return
 	}
 	defer file.Close()
-	info, err := file.Stat()
-	if err != nil {
+	if err := filebrowse.ServeContent(w, r, file); err != nil {
 		writeCodedAPIError(w, http.StatusBadRequest, "workspace_file_unavailable", "Workspace file is unavailable")
-		return
 	}
-	mediaType := mime.TypeByExtension(filepath.Ext(info.Name()))
-	if mediaType == "" {
-		var prefix [512]byte
-		n, _ := file.Read(prefix[:])
-		mediaType = http.DetectContentType(prefix[:n])
-		_, _ = file.Seek(0, 0)
-	}
-	w.Header().Set("Content-Type", mediaType)
-	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": info.Name()}))
-	w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'; style-src 'unsafe-inline'")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Referrer-Policy", "no-referrer")
-	http.ServeContent(w, r, info.Name(), info.ModTime(), file)
 }

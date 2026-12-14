@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"path"
 	"strings"
+
+	"csgclaw/internal/utils/filebrowse"
 )
 
 // One authenticated rclone process serves metadata and literal object reads for this download.
@@ -101,28 +103,76 @@ func (d *remoteDownload) downloadChildren(ctx context.Context, rel string) ([]Fi
 	return result.List, nil
 }
 
-func (d *remoteDownload) DownloadFile(ctx context.Context, rel string, dst io.Writer) error {
+func (d *remoteDownload) openFile(ctx context.Context, rel, method, byteRange string) (*http.Response, error) {
 	if err := d.checkAccount(ctx); err != nil {
-		return err
+		return nil, err
 	}
 	// The RC file endpoint without a trailing slash opens exactly one object.
-	res, err := d.control.request(ctx, http.MethodGet, "[drive:]/"+d.account.Bucket+"/"+rel, nil)
+	res, err := d.control.request(ctx, method, "[drive:]/"+d.account.Bucket+"/"+rel, nil, byteRange)
 	if err != nil {
-		return downloadRequestError(ctx)
+		return nil, downloadRequestError(ctx)
+	}
+	switch res.StatusCode {
+	case http.StatusOK:
+		return res, nil
+	case http.StatusPartialContent, http.StatusRequestedRangeNotSatisfiable, http.StatusBadRequest:
+		if byteRange != "" {
+			return res, nil
+		}
+	}
+	res.Body.Close()
+	entry, err := d.stat(ctx, rel)
+	if err != nil {
+		return nil, err
+	}
+	if entry.IsDir {
+		return nil, ErrDownloadTypeChanged
+	}
+	return nil, ErrFileTransfer
+}
+
+func (d *remoteDownload) DownloadFile(ctx context.Context, rel string, dst io.Writer) error {
+	res, err := d.openFile(ctx, rel, http.MethodGet, "")
+	if err != nil {
+		return err
 	}
 	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		entry, err := d.stat(ctx, rel)
-		if err != nil {
-			return err
-		}
-		if entry.IsDir {
-			return ErrDownloadTypeChanged
-		}
-		return ErrFileTransfer
-	}
 	if _, err := io.Copy(dst, res.Body); err != nil {
 		return downloadRequestError(ctx)
+	}
+	return nil
+}
+
+func (d *remoteDownload) serveContent(w http.ResponseWriter, r *http.Request, rel string) error {
+	byteRange := r.Header.Get("Range")
+	// rclone serves single ranges. A full response also honors conditional range requests.
+	if strings.Contains(byteRange, ",") || r.Header.Get("If-Range") != "" {
+		byteRange = ""
+	}
+	res, err := d.openFile(r.Context(), rel, r.Method, byteRange)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if value := res.Header.Get("Content-Range"); value != "" {
+		w.Header().Set("Content-Range", value)
+	}
+	if res.StatusCode == http.StatusRequestedRangeNotSatisfiable || res.StatusCode == http.StatusBadRequest {
+		w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+		return nil
+	}
+	for _, field := range []string{"Accept-Ranges", "Content-Length", "Content-Type", "Last-Modified"} {
+		if value := res.Header.Get(field); value != "" {
+			w.Header().Set(field, value)
+		}
+	}
+	filebrowse.SetContentHeaders(w.Header(), path.Base(rel))
+	w.WriteHeader(res.StatusCode)
+	if r.Method == http.MethodHead {
+		return nil
+	}
+	if _, err := io.Copy(w, res.Body); err != nil {
+		panic(http.ErrAbortHandler)
 	}
 	return nil
 }

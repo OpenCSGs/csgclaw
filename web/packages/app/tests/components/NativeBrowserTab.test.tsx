@@ -101,6 +101,29 @@ it("shows a retryable native load error and forwards Escape to the sidebar", asy
   expect(screen.getByRole("textbox", { name: "Web address" })).toHaveFocus();
   window.removeEventListener("keydown", escaped);
 });
+it("shows a native preview inside its own dialog and hides it under another overlay", async () => {
+  const bounds = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 400, 300));
+  try {
+    function view(covered: boolean) {
+      return (
+        <div role="dialog">
+          <Harness />
+          {covered && <div role="menu" />}
+        </div>
+      );
+    }
+    const { rerender } = render(view(false));
+    await waitFor(() =>
+      expect(command).toHaveBeenCalledWith(expect.objectContaining({ action: "sync", visible: true })),
+    );
+    rerender(view(true));
+    await waitFor(() =>
+      expect(command).toHaveBeenLastCalledWith(expect.objectContaining({ action: "sync", visible: false })),
+    );
+  } finally {
+    bounds.mockRestore();
+  }
+});
 it("shows back, forward, and refresh before the address in the web fallback and navigates entered URLs", async () => {
   vi.mocked(getDesktopBridge).mockReturnValue(null);
   const user = userEvent.setup();

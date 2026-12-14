@@ -32,7 +32,7 @@ export function useNativeBrowser({
           ?.closest("[data-chat-browser-tab]")
           ?.querySelector<HTMLInputElement>("input")
           ?.focus({ preventScroll: true });
-        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
         return;
       }
       if (next.popupURL) {
@@ -70,6 +70,7 @@ export function useNativeBrowser({
           '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], .header-popover, [data-radix-popper-content-wrapper]',
         ),
       ).some((node) => {
+        if (node.contains(host)) return false;
         if (
           node.hasAttribute("data-radix-popper-content-wrapper") &&
           !node.querySelector('[data-state="open"]:not([role="tooltip"])')
@@ -121,6 +122,8 @@ export function useNativeBrowser({
       attributeFilter: ["data-state", "hidden", "open", "style", "class"],
     });
     window.addEventListener("resize", schedule);
+    const dialog = hostRef.current?.closest('[role="dialog"]');
+    dialog?.addEventListener("animationend", schedule);
     document.addEventListener("visibilitychange", schedule);
     schedule();
     return () => {
@@ -129,6 +132,7 @@ export function useNativeBrowser({
       resize.disconnect();
       overlays.disconnect();
       window.removeEventListener("resize", schedule);
+      dialog?.removeEventListener("animationend", schedule);
       document.removeEventListener("visibilitychange", schedule);
     };
   }, [bridge, id, url, active, failed]);

@@ -1,21 +1,19 @@
 import { useEffect, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui";
 import { FileTypeIcon } from "@/components/business/FileTypeIcon";
-import { searchDriveFiles, type DriveEntryRef } from "@/api/driveFiles";
+import type { DriveEntryRef } from "@/api/driveFiles";
 import type { TranslateFn } from "@/models/conversations";
+import { useDriveSearch } from "./useDriveBrowserData";
 import styles from "./DrivePage.module.css";
 
 export default function DriveSearchResults({
   driveID,
   query,
-  calculatedAt,
   t,
   onOpen,
 }: {
   driveID: string;
   query: string;
-  calculatedAt?: string;
   t: TranslateFn;
   onOpen: (entry: DriveEntryRef) => void;
 }) {
@@ -26,16 +24,10 @@ export default function DriveSearchResults({
   }, []);
   const [cursors, setCursors] = useState([0]);
   const cursor = cursors[cursors.length - 1];
-  const search = useQuery({
-    queryKey: ["drive-search", driveID, query, cursor, calculatedAt],
-    queryFn: ({ signal }) => searchDriveFiles(driveID, query, cursor, signal),
-    enabled,
-    refetchInterval: (q) => (q.state.data?.status === "calculating" ? 1500 : false),
-    retry: false,
-  });
+  const search = useDriveSearch(driveID, query, cursor, enabled);
   const entries = search.data?.entries ?? [];
   const unavailable = search.isError || search.data?.status === "unavailable";
-  const pending = search.isPending || search.data?.status === "calculating";
+  const pending = search.isPending || (search.data?.status === "calculating" && !search.data.calculated_at);
   return (
     <section aria-label={t("driveSearchResults")} className={styles.searchResults}>
       <h2>{t("driveSearchResults")}</h2>

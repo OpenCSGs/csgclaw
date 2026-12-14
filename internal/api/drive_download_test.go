@@ -9,11 +9,71 @@ import (
 	"mime"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"runtime"
 	"strings"
 	"testing"
 )
+
+func TestDriveFileContent(t *testing.T) {
+	signInDriveTestAccount(t)
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	const dir, name, body = "Design", "图 +100%#.html", "<h1>preview</h1>"
+	if err := root.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := root.WriteFile(dir+"/"+name, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	api := (&Handler{serverAccessToken: "test-server", workspace: openDriveWorkspace{root: root, mounted: true}}).Routes()
+	request := func(method, path, token, byteRange string) *httptest.ResponseRecorder {
+		query := url.Values{"drive_id": {"saved-resource"}, "path": {path}}
+		req := httptest.NewRequest(method, "http://localhost/api/v1/local/drive/files/content?"+query.Encode(), nil)
+		req.Header.Set("Authorization", token)
+		req.Header.Set("Range", byteRange)
+		res := httptest.NewRecorder()
+		api.ServeHTTP(res, req)
+		return res
+	}
+	const token = "Bearer test-server"
+	res := request(http.MethodGet, dir+"/"+name, token, "")
+	header := res.Header()
+	disposition, params, err := mime.ParseMediaType(header.Get("Content-Disposition"))
+	if res.Code != http.StatusOK || res.Body.String() != body || err != nil || disposition != "attachment" || params["filename"] != name ||
+		!strings.HasPrefix(header.Get("Content-Type"), "text/html") || !strings.Contains(header.Get("Content-Security-Policy"), "sandbox") ||
+		header.Get("X-Content-Type-Options") != "nosniff" || header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("file content: %d %v %q", res.Code, header, res.Body.String())
+	}
+	res = request(http.MethodGet, dir+"/"+name, token, "bytes=4-10")
+	if res.Code != http.StatusPartialContent || res.Body.String() != "preview" || res.Header().Get("Content-Range") != "bytes 4-10/16" {
+		t.Fatalf("range: %d %v %q", res.Code, res.Header(), res.Body.String())
+	}
+	res = request(http.MethodHead, dir+"/"+name, token, "")
+	if res.Code != http.StatusOK || res.Body.Len() != 0 || res.Header().Get("Content-Length") != "16" {
+		t.Fatalf("metadata: %d %v %q", res.Code, res.Header(), res.Body.String())
+	}
+	for _, tc := range []struct {
+		path, token string
+		status      int
+	}{
+		{dir + "/" + name, "", http.StatusUnauthorized},
+		{dir + "/" + name, "Bearer agent.test", http.StatusUnauthorized},
+		{"../outside", token, http.StatusBadRequest},
+		{"", token, http.StatusBadRequest},
+		{dir, token, http.StatusConflict},
+		{dir + "/missing", token, http.StatusNotFound},
+	} {
+		res := request(http.MethodGet, tc.path, tc.token, "")
+		if res.Code != tc.status || res.Header().Get("Content-Disposition") != "" {
+			t.Errorf("request %q: %d %v", tc.path, res.Code, res.Header())
+		}
+	}
+}
 
 func TestDriveSelectionDownload(t *testing.T) {
 	signInDriveTestAccount(t)
