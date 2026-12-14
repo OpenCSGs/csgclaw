@@ -140,6 +140,56 @@ func TestCustomProviderConnectUsesSupportedAPIs(t *testing.T) {
 	}
 }
 
+func TestCustomProviderRecheckPersistsProtocolMismatch(t *testing.T) {
+	const compatible = `{"data":[{"id":"saved","supported_apis":["openai-responses"]}]}`
+	catalog := compatible
+	probeStatus := http.StatusOK
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/models" {
+			fmt.Fprint(w, catalog)
+			return
+		}
+		w.WriteHeader(probeStatus)
+		fmt.Fprint(w, `{"output":[]}`)
+	}))
+	defer upstream.Close()
+	path := filepath.Join(t.TempDir(), "config.toml")
+	writeMinimalAPIConfig(t, path)
+	h := newModelProviderTestHandler(t, path, nil)
+	create := fmt.Sprintf(`{"id":"mixed","preset":"custom","api_protocol":"responses","base_url":%q,"api_key":"fixture-key","connect":true}`, upstream.URL+"/v1")
+	rec := httptest.NewRecorder()
+	h.Routes().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/model-providers", strings.NewReader(create)))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create = %d %s", rec.Code, rec.Body)
+	}
+	for _, step := range []struct {
+		catalog             string
+		probeStatus         int
+		status, code, saved string
+	}{
+		// A missing inference route reports the same error but does not invalidate the saved catalog.
+		{`{"data":[{"id":"new","supported_apis":["openai-responses"]}]}`, http.StatusNotFound, "failed", "unsupported_protocol", "saved"},
+		{`{"data":[{"id":"saved","supported_apis":["openai-completions"]}]}`, http.StatusOK, "failed", "unsupported_protocol", ""},
+		{compatible, http.StatusOK, "connected", "", "saved"},
+	} {
+		catalog, probeStatus = step.catalog, step.probeStatus
+		rec = httptest.NewRecorder()
+		h.Routes().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/model-providers/mixed/check", strings.NewReader(`{"connect":true}`)))
+		var result modelProviderCheckResponse
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &result) != nil || result.Status != step.status ||
+			result.ErrorCode != step.code || result.Provider == nil || strings.Join(result.Provider.Models, ",") != step.saved {
+			t.Fatalf("check = %d %s, want saved models %q", rec.Code, rec.Body, step.saved)
+		}
+		cfg, err := config.Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if saved := cfg.Models.Normalized().Providers["mixed"]; saved.Status != step.status || strings.Join(saved.Models, ",") != step.saved {
+			t.Fatalf("saved status = %q, models = %v", saved.Status, saved.Models)
+		}
+	}
+}
+
 func TestArkImageEndpointConnectsAndPersistsForGeneration(t *testing.T) {
 	const endpoint = "ep-private-image"
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -403,6 +403,10 @@ func CheckService(ctx context.Context, c ServiceConnection, verify bool) (Servic
 	attempts := 1
 	if isArk {
 		attempts = min(3, len(candidates))
+	} else if i := slices.IndexFunc(candidates, func(id string) bool { return protocolSupport[id] }); i > 0 {
+		// Use the single probe on the first confirmed match, even if a cached
+		// model with unknown support appears earlier in the preference order.
+		candidates[0], candidates[i] = candidates[i], candidates[0]
 	}
 	for _, model := range candidates[:attempts] {
 		if err := probeServiceModel(ctx, client, c, model, isArk); err != nil {

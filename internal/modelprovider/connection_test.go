@@ -230,10 +230,13 @@ func TestCustomProtocolDiscoveryPreservesUnknownModelsAndPrefersDeclaredSupport(
 	}))
 	defer upstream.Close()
 	conn := ServiceConnection{BaseURL: upstream.URL, APIKey: "fixture-key", Protocol: modelpreset.Responses}
-	out, err := CheckService(t.Context(), conn, true)
-	if err != nil || !reflect.DeepEqual(out.Models, []string{"confirmed", "glm-unlisted", "other", "legacy"}) ||
-		len(out.VisionModels) != 0 || out.ModelMetadata["confirmed"].ContextWindow != 65536 {
-		t.Fatalf("directory = %+v, error = %v", out, err)
+	for _, cached := range [][]string{nil, {"glm-unlisted", "other"}} {
+		conn.Models = cached
+		out, err := CheckService(t.Context(), conn, true)
+		if err != nil || !reflect.DeepEqual(out.Models, []string{"confirmed", "glm-unlisted", "other", "legacy"}) ||
+			len(out.VisionModels) != 0 || out.ModelMetadata["confirmed"].ContextWindow != 65536 {
+			t.Fatalf("cached = %v, directory = %+v, error = %v", cached, out, err)
+		}
 	}
 }
 
