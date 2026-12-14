@@ -230,6 +230,7 @@ func mountOptions(goos string) (string, map[string]any, map[string]any, error) {
 	vfs := map[string]any{"CacheMode": "writes", "WriteBack": "2s", "PollInterval": "0s", "DirCacheTime": "2s"}
 	switch goos {
 	case "darwin":
+		vfs["DirCacheTime"] = "3s"
 		opts["ExtraOptions"] = []string{"locallocks", "actimeo=1", "nonegnamecache"}
 		return "nfsmount", opts, vfs, nil
 	case "linux":
