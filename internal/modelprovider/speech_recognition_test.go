@@ -64,13 +64,13 @@ func TestQwenASRUsesChatCompletionsForRecordedAudio(t *testing.T) {
 			return
 		}
 		part := request.Messages[0].Content[0]
-		if request.Messages[0].Role != "user" || part.Type != "input_audio" || part.Audio.Data != "data:audio/webm;base64,YXVkaW8=" {
+		if request.Messages[0].Role != "user" || part.Type != "input_audio" || part.Audio.Data != "data:audio/mp4;base64,YXVkaW8=" {
 			t.Errorf("unexpected audio content: %+v", part)
 		}
 		_, _ = io.WriteString(w, `{"choices":[{"message":{"content":[{"text":"A "},{"text":"transcript."}]}}]}`)
 	}))
 	defer server.Close()
-	text, err := TranscribeAudio(context.Background(), server.Client(), server.URL+"/v1", "fixture", nil, "Qwen/Qwen3-ASR-Flash", "recording.webm", strings.NewReader("audio"))
+	text, err := TranscribeAudio(context.Background(), server.Client(), server.URL+"/v1", "fixture", nil, "Qwen/Qwen3-ASR-Flash", "recording.m4a", strings.NewReader("audio"))
 	if err != nil || text != "A transcript." {
 		t.Fatalf("got %q, %v", text, err)
 	}

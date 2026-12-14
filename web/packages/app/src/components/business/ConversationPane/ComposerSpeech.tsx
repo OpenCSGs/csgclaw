@@ -57,7 +57,7 @@ export function ComposerSpeech({
     } catch (cause) {
       if (operation.signal.aborted) return;
       setStage("retry");
-      setError(localizeAPIError(cause, t, t("speech_provider_failed")));
+      setError(localizeAPIError(cause, t, t("errors.speech_provider_failed")));
     }
   }
 
@@ -86,7 +86,7 @@ export function ComposerSpeech({
         if (bytes > maxBytes) {
           releaseRecorder();
           setStage("idle");
-          setError(t("speech_audio_too_large"));
+          setError(t("errors.speech_audio_too_large"));
           return;
         }
         chunks.push(data);
@@ -96,7 +96,7 @@ export function ComposerSpeech({
         if (operation.signal.aborted) return;
         if (!bytes) {
           setStage("idle");
-          setError(t("speech_audio_invalid"));
+          setError(t("errors.speech_audio_invalid"));
           return;
         }
         const audio = new Blob(chunks, { type: capture.mimeType });
@@ -112,8 +112,8 @@ export function ComposerSpeech({
       setStage("recording");
     } catch {
       stream?.getTracks().forEach((track) => track.stop());
-      releaseRecorder();
       if (operation.signal.aborted) return;
+      releaseRecorder();
       setStage("idle");
       setError(t("speechRecordingFailed"));
     }

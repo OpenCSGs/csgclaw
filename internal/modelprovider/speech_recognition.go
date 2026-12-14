@@ -50,7 +50,7 @@ var (
 // accepts input_audio on chat completions, including through the OpenCSG gateway.
 func TranscribeAudio(ctx context.Context, client *http.Client, baseURL, key string, headers map[string]string, model, filename string, audio io.Reader) (string, error) {
 	ext := strings.ToLower(filepath.Ext(filename))
-	audioType := mime.TypeByExtension(ext)
+	audioType := "application/octet-stream"
 	switch ext {
 	case ".webm":
 		audioType = "audio/webm"
@@ -58,9 +58,12 @@ func TranscribeAudio(ctx context.Context, client *http.Client, baseURL, key stri
 		audioType = "audio/ogg"
 	case ".wav":
 		audioType = "audio/wav"
-	}
-	if audioType == "" {
-		audioType = "application/octet-stream"
+	case ".m4a", ".mp4":
+		audioType = "audio/mp4"
+	case ".mp3", ".mpga", ".mpeg":
+		audioType = "audio/mpeg"
+	case ".flac":
+		audioType = "audio/flac"
 	}
 	if strings.EqualFold(filepath.Base(model), "qwen3-asr-flash") {
 		return transcribeQwenAudio(ctx, client, baseURL, key, headers, model, audioType, audio)
