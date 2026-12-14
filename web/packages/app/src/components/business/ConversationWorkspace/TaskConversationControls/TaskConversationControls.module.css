@@ -1,6 +1,8 @@
 .controls {
   min-width: 0;
-  flex: 1 0 auto;
+  flex: 1 1 auto;
+  overflow-x: auto;
+  scrollbar-width: none;
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
@@ -39,8 +41,7 @@
   display: none;
 }
 [data-compact="all"] .controls {
-  flex: 1 1 auto;
-  gap: 4px;
+  gap: var(--space-1);
 }
 [data-compact="all"] .configuration {
   flex-shrink: 1;

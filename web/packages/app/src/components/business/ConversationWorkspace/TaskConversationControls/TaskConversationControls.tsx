@@ -48,7 +48,7 @@ export function TaskConversationControls({
   const unreadRoom = usesUnreadNotifications(conversation);
   const cloudPending = hasPendingCloudTask(conversation);
   return (
-    <div className={styles.controls}>
+    <div className={styles.controls} data-composer-controls="">
       {!conversation.cloud_agent ? (
         <div className={styles.configuration}>
           <TaskConfigurationToolbar
