@@ -38,10 +38,20 @@ func (s *Service) modelRequestWithRecovery(client *http.Client, req *http.Reques
 		tracedClient.Transport = s.gatewayClient.Transport
 		client = &tracedClient
 	}
+	var route *autoTurn
+	if exchange != nil && exchange.auto {
+		route = s.autoRoutes.bind(req)
+	}
 	connectionFailed := false
 	var recovery diagnostics.ModelRequestStatus
 	for attempt := 0; ; attempt++ {
+		if route != nil {
+			route.apply(req.Header)
+		}
 		response, err := s.modelRequestAttempt(client, req, stream)
+		if route != nil && err == nil {
+			route.observe(response.Header)
+		}
 		if original.Context().Err() != nil {
 			return response, err
 		}

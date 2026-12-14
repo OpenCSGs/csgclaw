@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	agent "csgclaw/internal/agentengine/agents"
 	"csgclaw/internal/diagnostics"
+	"csgclaw/internal/modelprovider"
 	"csgclaw/internal/version"
 	"encoding/hex"
 	"encoding/json"
@@ -26,6 +27,7 @@ type modelExchange struct {
 	attempt  atomic.Uint64
 	id       string
 	openCSG  bool
+	auto     bool
 	failure  atomic.Pointer[diagnostics.ModelRequestStatus]
 	rootSpan trace.Span
 }
@@ -78,6 +80,7 @@ func (s *Service) withModelRequestContext(ctx context.Context, agentID string, p
 		ctx, rootSpan = s.gatewayTracer.Tracer("csgclaw/llm").Start(ctx, "OpenCSG model request")
 	}
 	exchange := &modelExchange{
+		auto:     profile.ModelID == modelprovider.OpenCSGAutoModel && profile.UsesOpenCSGAIGateway(),
 		recorder: diagnostics.NewRecorder(ctx, secrets...), id: metadata.id,
 		openCSG:  openCSG,
 		rootSpan: rootSpan,

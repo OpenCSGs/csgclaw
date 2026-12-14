@@ -15,6 +15,7 @@ import (
 
 	"csgclaw/internal/agentengine/contract"
 	"csgclaw/internal/config"
+	"csgclaw/internal/identity"
 	agentruntime "csgclaw/internal/runtime"
 )
 
@@ -30,6 +31,25 @@ type conversation struct {
 type sessionResult struct {
 	SessionID     string            `json:"sessionId"`
 	ConfigOptions []json.RawMessage `json:"configOptions"`
+}
+
+// ActiveTurnID matches the session header on a DSH model request to the
+// prompt that owns it. A single Agent may run several sessions concurrently.
+func (r *Runtime) ActiveTurnID(agentID, sessionID string) contract.TurnID {
+	agentID = identity.CanonicalAgentID(agentID)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, proc := range r.processes {
+		proc.mu.Lock()
+		turn := proc.active[sessionID]
+		if turn != nil && proc.meta.AgentID == agentID && turn.ctx.Err() == nil {
+			id := turn.request.ID
+			proc.mu.Unlock()
+			return id
+		}
+		proc.mu.Unlock()
+	}
+	return ""
 }
 
 func (c *conversation) Run(ctx context.Context, request contract.TurnRequest, sink contract.EventSink) contract.TurnResult {

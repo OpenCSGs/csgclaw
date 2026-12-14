@@ -119,19 +119,24 @@ func (h *Handler) scopeAppPlatformRoomTool(agentID, name string, request *mcp.Ca
 	return h.scopeAppPlatformRoomConversation(agentID, name, conversation, source.SourceMessageID, args)
 }
 
-func (h *Handler) scopeDSHAppPlatformRoomTool(agentID, name, token string, args map[string]any) error {
+func (h *Handler) dshRuntime() *runtimedsh.Runtime {
 	owner, ok := h.svc.(interface {
 		Runtime(string) (agentruntime.Runtime, error)
 	})
 	if !ok {
-		return fmt.Errorf("DSH runtime unavailable")
+		return nil
 	}
 	rt, err := owner.Runtime(agent.RuntimeKindDSH)
 	if err != nil {
-		return fmt.Errorf("DSH runtime unavailable")
+		return nil
 	}
-	dsh, ok := rt.(*runtimedsh.Runtime)
-	if !ok {
+	dsh, _ := rt.(*runtimedsh.Runtime)
+	return dsh
+}
+
+func (h *Handler) scopeDSHAppPlatformRoomTool(agentID, name, token string, args map[string]any) error {
+	dsh := h.dshRuntime()
+	if dsh == nil {
 		return fmt.Errorf("DSH runtime unavailable")
 	}
 	ctx, conversation, active := dsh.AgentAppMCPTurnContext(agentID, token)
