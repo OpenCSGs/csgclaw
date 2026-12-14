@@ -138,7 +138,6 @@ func (routes *autoRoutes) bind(req *http.Request, exchange *modelExchange) *auto
 		scope.conversation = native.session
 	}
 	key := routeKey{agent: meta.agent, conversation: scope.conversation, thread: native.session}
-	base := strings.TrimSuffix(strings.TrimSuffix(req.URL.EscapedPath(), "/chat/completions"), "/responses")
 	// Profile and managed gateway requests use a single bearer token.
 	// Unknown schemes and ambiguous credentials cannot safely share state.
 	scheme, auth, found := strings.Cut(req.Header.Get("Authorization"), " ")
@@ -150,7 +149,7 @@ func (routes *autoRoutes) bind(req *http.Request, exchange *modelExchange) *auto
 	}
 	identity := routeIdentity{
 		provider:   meta.provider,
-		gateway:    routeFingerprint(req.URL.Scheme + "://" + req.URL.Host + base + "?" + req.URL.RawQuery),
+		gateway:    routeGateway(req),
 		credential: routeFingerprint(auth),
 	}
 	if scoped && scope.binding != nil {
@@ -296,16 +295,26 @@ func (routes *autoRoutes) learn(ctx context.Context, token *autoRoute, h http.He
 	}
 }
 
-func sameRouteOrigin(a, b *http.Request) bool {
-	return a.URL.Scheme == b.URL.Scheme && a.URL.Host == b.URL.Host
+// Responses and Chat Completions share a gateway only when their base
+// path and query agree. Use the cache identity throughout a redirect.
+func routeGateway(req *http.Request) [sha256.Size]byte {
+	base, ok := strings.CutSuffix(req.URL.EscapedPath(), "/chat/completions")
+	if !ok {
+		base = strings.TrimSuffix(req.URL.EscapedPath(), "/responses")
+	}
+	return routeFingerprint(req.URL.Scheme + "://" + req.URL.Host + base + "?" + req.URL.RawQuery)
+}
+
+func (route *autoRoute) matchesGateway(req *http.Request) bool {
+	return req != nil && req.URL != nil && route.entry.identity.gateway == routeGateway(req)
 }
 
 // net/http copies custom headers across redirects. Keep gateway IDs scoped
-// to the original origin without changing the client's redirect policy.
-func routeClient(client *http.Client, origin *http.Request) *http.Client {
+// to the original gateway without changing the client's redirect policy.
+func (route *autoRoute) redirectClient(client *http.Client) *http.Client {
 	scoped := *client
 	scoped.CheckRedirect = func(next *http.Request, via []*http.Request) error {
-		if !sameRouteOrigin(next, origin) {
+		if !route.matchesGateway(next) {
 			next.Header.Del(routerSessionHeader)
 			next.Header.Del(routerTurnHeader)
 		}

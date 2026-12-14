@@ -37,7 +37,10 @@ func TestNativeDSHAutoRoutingThroughBridge(t *testing.T) {
 	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Model    string
-			Messages []struct{ Role, Content string }
+			Messages []struct {
+				Role    string
+				Content json.RawMessage
+			}
 		}
 		if r.URL.Path != "/v1/chat/completions" {
 			http.NotFound(w, r)
@@ -64,7 +67,7 @@ func TestNativeDSHAutoRoutingThroughBridge(t *testing.T) {
 				return
 			}
 			last := body.Messages[len(body.Messages)-1]
-			if last.Role != "tool" || !strings.Contains(last.Content, "fixture-result") {
+			if last.Role != "tool" || !strings.Contains(string(last.Content), "fixture-result") {
 				t.Errorf("missing read result: %+v", last)
 			}
 		}
@@ -97,7 +100,14 @@ func TestNativeDSHAutoRoutingThroughBridge(t *testing.T) {
 	upstream := agent.AgentProfile{Provider: agent.ProviderAPI, ModelID: "auto:quality", BaseURL: gateway.URL + "/v1", APIKey: "fixture"}
 	h := &Handler{llm: llm.NewService(config.ModelConfig{}, usageProfile{upstream})}
 	bridge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		h.handleBotLLMChatCompletions(w, r, "agent-dev")
+		switch r.URL.Path {
+		case "/v1/messages":
+			h.handleBotLLMMessages(w, r, "agent-dev")
+		case "/v1/chat/completions":
+			h.handleBotLLMChatCompletions(w, r, "agent-dev")
+		default:
+			http.NotFound(w, r)
+		}
 	}))
 	defer bridge.Close()
 	profile := agentruntime.Profile{ModelID: "auto:quality", BaseURL: bridge.URL + "/v1", APIKey: "local"}

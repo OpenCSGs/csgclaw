@@ -209,3 +209,75 @@ func TestAutoRoutingRetryWithoutNativeIDs(t *testing.T) {
 		t.Fatalf("got %d attempts", calls.Load())
 	}
 }
+
+func TestAutoRoutingRedirectEndpoint(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	for _, tc := range []struct {
+		name, location string
+		sameGateway    bool
+	}{
+		{"different base path", "/other/responses", false},
+		{"different query", "/v1/responses?tenant=other", false},
+		{"same gateway chat endpoint", "/v1/chat/completions", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const otherSession = "ses_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+			var requests atomic.Int32
+			gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				s, id := r.Header.Get(routerSessionHeader), r.Header.Get(routerTurnHeader)
+				switch n := requests.Add(1); n {
+				case 1:
+					w.Header().Set(routerSessionHeader, testRouterSession)
+					w.Header().Set(routerTurnHeader, testRouterTurn)
+				case 2:
+					if s != testRouterSession || id != testRouterTurn {
+						t.Error("missing IDs before redirect")
+					}
+					http.Redirect(w, r, tc.location, http.StatusTemporaryRedirect)
+					return
+				case 3:
+					if r.URL.RequestURI() != tc.location {
+						t.Errorf("unexpected redirect target %s", r.URL.RequestURI())
+					}
+					if tc.sameGateway {
+						if s != testRouterSession || id != testRouterTurn {
+							t.Error("lost IDs on same-gateway redirect")
+						}
+					} else if s != "" || id != "" {
+						t.Error("forwarded IDs to a different gateway")
+					}
+					w.Header().Set(routerSessionHeader, otherSession)
+					w.Header().Set(routerTurnHeader, testNextTurn)
+				case 4:
+					wantSession, wantTurn := testRouterSession, testRouterTurn
+					if tc.sameGateway {
+						wantSession, wantTurn = otherSession, testNextTurn
+					}
+					if s != wantSession || id != wantTurn {
+						t.Error("wrong cached route after redirect")
+					}
+				default:
+					t.Errorf("unexpected request %d", n)
+				}
+				io.WriteString(w, "{}")
+			}))
+			defer gateway.Close()
+			base := gateway.URL + "/v1"
+			t.Setenv("CSGHUB_AIGATEWAY_BASE_URL", base)
+			service := NewService(config.ModelConfig{}, protocolProfile{agent.AgentProfile{
+				Provider: agent.ProviderAPI, BaseURL: base, ModelID: "auto", APIKey: "fixture",
+			}})
+			ctx := WithNativeRequestMetadata(t.Context(), "thread", "turn")
+			for range 3 {
+				resp, err := service.Responses(ctx, "alice", []byte(`{"input":"hello"}`))
+				if err != nil {
+					t.Fatal(err)
+				}
+				resp.Body.Close()
+			}
+			if requests.Load() != 4 {
+				t.Fatalf("got %d requests, want 4", requests.Load())
+			}
+		})
+	}
+}

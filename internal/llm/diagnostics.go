@@ -86,7 +86,7 @@ func (s *Service) modelRequestAttempt(client *http.Client, req *http.Request, st
 		}
 		route = s.autoRoutes.bind(req, exchange)
 		if route != nil {
-			client = routeClient(client, req)
+			client = route.redirectClient(client)
 		}
 	}
 	resp, err := s.doModelRequest(client, req, managed, stream)
@@ -98,7 +98,7 @@ func (s *Service) modelRequestAttempt(client *http.Client, req *http.Request, st
 		}
 		observation.Requested = observation.safeModel(observation.Requested)
 	}
-	if err == nil && route != nil && (resp.Request == nil || sameRouteOrigin(req, resp.Request)) {
+	if err == nil && route != nil && route.matchesGateway(resp.Request) {
 		s.autoRoutes.learn(req.Context(), route, resp.Header)
 	}
 	observeModelCapture(req.Context(), exchange, attempt, resp, err)

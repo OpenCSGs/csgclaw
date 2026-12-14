@@ -40,10 +40,15 @@ auto-verify:
       go version
       go build -mod=readonly -o "$tools/csgclaw" ./cmd/csgclaw
       go test -mod=readonly -count=1 ./internal/llm ./internal/runtime/codex
-      go test -mod=readonly -v -count=1 -run '^Test(AutoRouteAPIScope|PlatformDiscoveryStartup)$' ./internal/api > "$tools/auto-tests.log" || { cat "$tools/auto-tests.log"; exit 1; }
-      grep "^--- PASS:" "$tools/auto-tests.log"
-      grep -q '^--- PASS: TestAutoRouteAPIScope ' "$tools/auto-tests.log"
-      grep -q '^--- PASS: TestPlatformDiscoveryStartup ' "$tools/auto-tests.log"
+      bash scripts/fetch-codex-cli.sh "$(go env GOOS)" "$(go env GOARCH)" "$tools/codex/bin"
+      CSGCLAW_TEST_CODEX_BINARY="$tools/codex/bin/codex" go test -mod=readonly -v -count=1 \
+        -run '^Test(AutoRouteAPIScope|PlatformDiscoveryStartup|ManagerInstructionRequest|PlatformDiscoveryNative|PlatformDiscoveryFallbackNative)$' \
+        ./internal/runtime/codex ./internal/api > "$tools/auto-tests.log" 2>&1 || { cat "$tools/auto-tests.log"; exit 1; }
+      # Discovery's parent test can pass even when every native subtest skips.
+      if grep -E '^[[:space:]]*--- SKIP:' "$tools/auto-tests.log"; then exit 1; fi
+      for test in AutoRouteAPIScope PlatformDiscoveryStartup ManagerInstructionRequest PlatformDiscoveryNative PlatformDiscoveryFallbackNative; do
+        grep "^--- PASS: Test$test " "$tools/auto-tests.log" || { echo "Missing pass for Test$test" >&2; exit 1; }
+      done
 
 github-read-check:
   tags: [docker, linux, x86_64]
