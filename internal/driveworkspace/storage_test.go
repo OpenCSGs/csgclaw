@@ -111,7 +111,7 @@ func TestMountOptions(t *testing.T) {
 		os, method, dirCache string
 		opts                 map[string]any
 	}{
-		{"darwin", "nfsmount", "2s", map[string]any{"ExtraOptions": []string{"locallocks", "actimeo=1", "nonegnamecache"}}},
+		{"darwin", "nfsmount", "3s", map[string]any{"ExtraOptions": []string{"locallocks", "actimeo=1", "nonegnamecache"}}},
 		{"linux", "mount2", "250ms", map[string]any{"AttrTimeout": "250ms"}},
 		{"windows", "cmount", "2s", map[string]any{"AttrTimeout": "1s"}},
 	} {
