@@ -2347,6 +2347,15 @@ export const messages = {
     agentOfflineReasonStopped: "智能体未启动",
     agentOfflineReasonUnknown: "状态未知",
     roomCreatedToast: "房间已创建",
+    eventUpdates: {
+      total: "{count} 条更新：",
+      separator: "，",
+      scion: "Scion 事件 {count} 条",
+      task: "任务事件 {count} 条",
+      room: "房间事件 {count} 条",
+      agent: "智能体事件 {count} 条",
+      other: "其他事件 {count} 条",
+    },
     systemEvents: {
       room_created: "{actor} 创建了房间",
       room_members_added: "{actor} 邀请 {targets} 加入了房间",
@@ -6709,6 +6718,15 @@ export const messages = {
     agentOfflineReasonStopped: "agent is not started",
     agentOfflineReasonUnknown: "status unknown",
     roomCreatedToast: "Room created",
+    eventUpdates: {
+      total: "{count} updates: ",
+      separator: ", ",
+      scion: "Scion ({count})",
+      task: "Tasks ({count})",
+      room: "Room ({count})",
+      agent: "Agents ({count})",
+      other: "Other ({count})",
+    },
     systemEvents: {
       room_created: "{actor} created the room",
       room_members_added: "{actor} invited {targets} to join the room",
