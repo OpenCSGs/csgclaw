@@ -147,9 +147,13 @@ func (routes *autoRoutes) bind(req *http.Request, exchange *modelExchange) *auto
 	if meta.provider == "" || !bearer || strings.TrimSpace(auth) == "" || len(req.Header.Values("Authorization")) != 1 {
 		return nil
 	}
+	gateway, ok := routeGateway(req)
+	if !ok {
+		return nil
+	}
 	identity := routeIdentity{
 		provider:   meta.provider,
-		gateway:    routeGateway(req),
+		gateway:    gateway,
 		credential: routeFingerprint(auth),
 	}
 	if scoped && scope.binding != nil {
@@ -297,16 +301,25 @@ func (routes *autoRoutes) learn(ctx context.Context, token *autoRoute, h http.He
 
 // Responses and Chat Completions share a gateway only when their base
 // path and query agree. Use the cache identity throughout a redirect.
-func routeGateway(req *http.Request) [sha256.Size]byte {
-	base, ok := strings.CutSuffix(req.URL.EscapedPath(), "/chat/completions")
-	if !ok {
-		base = strings.TrimSuffix(req.URL.EscapedPath(), "/responses")
+func routeGateway(req *http.Request) ([sha256.Size]byte, bool) {
+	if req == nil || req.URL == nil {
+		return [sha256.Size]byte{}, false
 	}
-	return routeFingerprint(req.URL.Scheme + "://" + req.URL.Host + base + "?" + req.URL.RawQuery)
+	path := req.URL.EscapedPath()
+	base, ok := strings.CutSuffix(path, "/chat/completions")
+	if !ok {
+		base, ok = strings.CutSuffix(path, "/responses")
+	}
+	if !ok {
+		// A redirect to the bare base path must not inherit model route IDs.
+		return [sha256.Size]byte{}, false
+	}
+	return routeFingerprint(req.URL.Scheme + "://" + req.URL.Host + base + "?" + req.URL.RawQuery), true
 }
 
 func (route *autoRoute) matchesGateway(req *http.Request) bool {
-	return req != nil && req.URL != nil && route.entry.identity.gateway == routeGateway(req)
+	gateway, ok := routeGateway(req)
+	return ok && route.entry.identity.gateway == gateway
 }
 
 // net/http copies custom headers across redirects. Keep gateway IDs scoped

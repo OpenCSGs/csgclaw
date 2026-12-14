@@ -216,6 +216,7 @@ func TestAutoRoutingRedirectEndpoint(t *testing.T) {
 		name, location string
 		sameGateway    bool
 	}{
+		{"bare gateway base", "/v1", false},
 		{"different base path", "/other/responses", false},
 		{"different query", "/v1/responses?tenant=other", false},
 		{"same gateway chat endpoint", "/v1/chat/completions", true},
