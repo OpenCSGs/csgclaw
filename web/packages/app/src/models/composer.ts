@@ -468,6 +468,38 @@ export function updateDrafts(
   return { ...current, [conversationID]: normalized };
 }
 
+const messageMentionMarkupPattern = /<at\s+user_id="([^"]+)">([\s\S]*?)<\/at>/g;
+
+// Restore a message's serialized content as composer segments. A queued source
+// event keeps the original content, including <at> tags; treating that markup
+// as plain text would put the tag itself back into the composer.
+export function composerSegmentsFromMessageContent(
+  content: unknown,
+  mentionableUsersByName: ReadonlyMap<string, ComposerMentionUser> | null | undefined,
+): ComposerSegment[] {
+  const text = String(content ?? "");
+  if (!text) return [];
+  const segments: ComposerSegment[] = [];
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  messageMentionMarkupPattern.lastIndex = 0;
+  while ((match = messageMentionMarkupPattern.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      segments.push(...splitTextSegmentByMentions(text.slice(lastIndex, match.index), mentionableUsersByName));
+    }
+    segments.push({
+      type: "mention",
+      userId: match[1],
+      userName: match[2] || match[1],
+    });
+    lastIndex = match.index + match[0].length;
+  }
+  if (lastIndex < text.length) {
+    segments.push(...splitTextSegmentByMentions(text.slice(lastIndex), mentionableUsersByName));
+  }
+  return normalizeComposerSegments(segments);
+}
+
 export function serializeComposerSegments(segments: readonly ComposerSegment[] | null | undefined): string {
   return (segments ?? [])
     .map((segment) => {

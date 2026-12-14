@@ -28,6 +28,7 @@ import type {
 import type { SlashPickerCandidate } from "@/models/slashCommands";
 import type { ThemeMode } from "@/shared/theme/theme";
 import type { MessageAction, MessageActionFeedback, MessageLike } from "@/components/business/MessageContent/types";
+import type { ParticipantQueueItem } from "@/api/participantQueue";
 
 export type BooleanStateSetter = Dispatch<SetStateAction<boolean>>;
 export type MentionPickerUser = ComposerMentionUser &
@@ -81,6 +82,27 @@ export type ConversationWorkingParticipant = {
   workStage?: ParticipantWorkStage;
 };
 
+/** The composer draft as it stood when one withdrawal was confirmed. */
+export type QueuedRestoreDraft = {
+  content: readonly unknown[];
+  attachments: readonly unknown[];
+};
+
+/**
+ * What one withdrawal needs from the composer: whether the panel has to ask
+ * before the withdrawn message replaces a non-empty draft, and the draft that
+ * decision was made against.
+ *
+ * The panel carries `capturedDraft` through the attachment download and the
+ * withdraw request and hands it back to `onRestoreQueuedMessage`. Passing it
+ * along the call keeps two overlapping withdrawals from reading each other's
+ * snapshot, and survives the panel remounting in between.
+ */
+export type QueuedRestorePlan = {
+  needsConfirmation: boolean;
+  capturedDraft: QueuedRestoreDraft | null;
+};
+
 export type ConversationPaneProps = {
   activityActive?: boolean;
   cloudSendConfirmation?: CloudSendConfirmation | null;
@@ -93,6 +115,13 @@ export type ConversationPaneProps = {
   channelToolsRef: RefObject<HTMLDivElement | null>;
   composerError: string;
   managerDirect?: boolean;
+  queueParticipantIDs?: string[];
+  onRestoreQueuedMessage?: (
+    item: ParticipantQueueItem,
+    restoredFiles: File[] | undefined,
+    capturedDraft: QueuedRestoreDraft | null,
+  ) => void;
+  onBeforeRestoreQueuedMessage?: (item: ParticipantQueueItem) => QueuedRestorePlan;
   conversation: IMConversation;
   conversationMembers: IMUser[];
   currentUserID?: string;

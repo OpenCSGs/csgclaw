@@ -2,6 +2,7 @@ package im
 
 import (
 	"csgclaw/internal/modelcap"
+	"fmt"
 	"testing"
 	"time"
 )
@@ -413,6 +414,121 @@ func TestParticipantBridgeRequeueDeliversUnackedEventAgain(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("Subscribe() timed out waiting for requeued event")
+	}
+}
+
+func TestParticipantBridgeOverflowRunsDroppedCallback(t *testing.T) {
+	bridge := NewParticipantBridge("")
+	room := Room{
+		ID:       "room-direct",
+		IsDirect: true,
+		Members:  []string{"u-admin", "u-bot"},
+	}
+	sender := User{ID: "u-admin", Name: "Admin"}
+	dropped := 0
+	for index := 0; index <= maxPendingParticipantEventsPerParticipant; index++ {
+		message := Message{
+			ID:        fmt.Sprintf("msg-%d", index),
+			SenderID:  "u-admin",
+			Content:   "queued",
+			CreatedAt: time.Now().UTC(),
+		}
+		bridge.EnqueueMessageEventWithLifecycle(room, sender, message, "u-bot", nil, func() {
+			dropped++
+		}, nil)
+	}
+	if dropped != 1 {
+		t.Fatalf("dropped callback count = %d, want 1", dropped)
+	}
+	pending := bridge.PendingEvents("u-bot")
+	if len(pending) != maxPendingParticipantEventsPerParticipant {
+		t.Fatalf("pending len = %d, want %d", len(pending), maxPendingParticipantEventsPerParticipant)
+	}
+	if pending[0].MessageID != "msg-1" {
+		t.Fatalf("oldest pending = %q, want msg-1 after dropping msg-0", pending[0].MessageID)
+	}
+}
+
+func TestParticipantBridgeOverflowPrefersOverflowCallback(t *testing.T) {
+	bridge := NewParticipantBridge("")
+	room := Room{
+		ID:       "room-direct",
+		IsDirect: true,
+		Members:  []string{"u-admin", "u-bot"},
+	}
+	sender := User{ID: "u-admin", Name: "Admin"}
+	dropped, overflowed := 0, 0
+	for index := 0; index <= maxPendingParticipantEventsPerParticipant; index++ {
+		message := Message{
+			ID:        fmt.Sprintf("msg-%d", index),
+			SenderID:  "u-admin",
+			Content:   "queued",
+			CreatedAt: time.Now().UTC(),
+		}
+		bridge.EnqueueMessageEventWithLifecycle(room, sender, message, "u-bot", nil, func() {
+			dropped++
+		}, func() {
+			overflowed++
+		})
+	}
+	if overflowed != 1 || dropped != 0 {
+		t.Fatalf("overflow callbacks = %d, dropped callbacks = %d; want 1, 0", overflowed, dropped)
+	}
+}
+
+func TestParticipantBridgeOverflowCallbackRunsAfterUnlock(t *testing.T) {
+	bridge := NewParticipantBridge("")
+	room := Room{
+		ID:       "room-direct",
+		IsDirect: true,
+		Members:  []string{"u-admin", "u-bot"},
+	}
+	sender := User{ID: "u-admin", Name: "Admin"}
+	sawUnlocked := false
+	for index := 0; index <= maxPendingParticipantEventsPerParticipant; index++ {
+		message := Message{
+			ID:        fmt.Sprintf("msg-%d", index),
+			SenderID:  "u-admin",
+			Content:   "queued",
+			CreatedAt: time.Now().UTC(),
+		}
+		bridge.EnqueueMessageEventWithLifecycle(room, sender, message, "u-bot", nil, nil, func() {
+			if bridge.mu.TryLock() {
+				bridge.mu.Unlock()
+				sawUnlocked = true
+			}
+		})
+	}
+	if !sawUnlocked {
+		t.Fatal("overflow callback ran while the bridge mutex was held")
+	}
+}
+
+func TestParticipantBridgeDrainOverflowRunsOverflowCallback(t *testing.T) {
+	bridge := NewParticipantBridge("")
+	participantID := canonicalIMParticipantID("u-bot")
+	blocked := make(chan ParticipantEvent, 1)
+	blocked <- ParticipantEvent{MessageID: "occupied"}
+	bridge.subscribers[participantID] = map[chan ParticipantEvent]struct{}{blocked: {}}
+	bridge.inflight[participantID] = map[string]ParticipantEvent{"occupied": {MessageID: "occupied"}}
+
+	overflowed := 0
+	for index := 0; index <= maxPendingParticipantEventsPerParticipant; index++ {
+		bridge.pending[participantID] = append(bridge.pending[participantID], ParticipantEvent{
+			MessageID: fmt.Sprintf("msg-%d", index),
+			OnOverflow: func() {
+				overflowed++
+			},
+		})
+	}
+
+	bridge.Ack(participantID, "occupied")
+
+	if overflowed != 1 {
+		t.Fatalf("overflow callback count = %d, want 1", overflowed)
+	}
+	if got := len(bridge.PendingEvents("u-bot")); got != maxPendingParticipantEventsPerParticipant {
+		t.Fatalf("pending len = %d, want %d", got, maxPendingParticipantEventsPerParticipant)
 	}
 }
 

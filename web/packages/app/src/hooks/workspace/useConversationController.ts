@@ -1,4 +1,5 @@
 import { matchAgentSkillShorthand } from "@/api/agentResources";
+import type { QueuedRestoreDraft, QueuedRestorePlan } from "@/components/business/ConversationPane/types";
 import { scionRecipientIDs } from "@/models/scion";
 import { CANONICAL_MANAGER_AGENT_ID } from "@/shared/constants/agents";
 import { usePersistedComposerDraft } from "@/hooks/usePersistedComposerDraft";
@@ -31,6 +32,7 @@ import {
   type ResourceSnapshot,
 } from "@/models/conversationResources";
 import { effectiveConversationProfile } from "@/models/taskConfiguration";
+import { isResourceSnapshot } from "@/models/agentResources";
 import { composerFileReferences } from "@/models/composer";
 import { useSlashSelection } from "./useSlashSelection";
 import { useSearchMessageNavigation } from "./useSearchMessageNavigation";
@@ -45,6 +47,8 @@ import {
   removeRoomUserRequest,
   sendMessageRequest,
 } from "@/api/im";
+import { type ParticipantQueueItem } from "@/api/participantQueue";
+import { announcePendingQueueItem } from "@/shared/pendingQueueEvents";
 import { useInfiniteAgentSkills } from "./useInfiniteAgentSkills";
 import {
   agentMatchesUser,
@@ -78,6 +82,7 @@ import {
   getMentionCandidates,
   getComposerMentionState,
   getComposerSlashQueryAtSelection,
+  composerSegmentsFromMessageContent,
   insertComposerLineBreak,
   indexComposerMentionNames,
   isComposerKeyboardEventComposing,
@@ -279,6 +284,63 @@ function clearAttachmentDraftsForConversation(
     next[key] = value;
   }
   return changed ? next : current;
+}
+
+// mergeRestoredDraft decides between replacing the composer draft and keeping
+// both. `captured` is the draft the withdraw was confirmed against. The live
+// draft is re-parsed from storage on its way here, so the two arrays never share
+// an identity even when nothing was touched: compare what they hold instead.
+// Equal content means the user has not touched the draft, and the withdrawn
+// payload replaces it. Anything else means they kept typing while the attachment
+// download and the withdraw request were in flight, so their text has to survive
+// above the restored one instead of being overwritten.
+function sameDraftContent(live: readonly ComposerSegment[], captured: readonly unknown[] | undefined): boolean {
+  if (!captured) {
+    return false;
+  }
+  return areComposerSegmentsEqual(
+    normalizeComposerSegments(live),
+    normalizeComposerSegments(captured as readonly ComposerSegment[]),
+  );
+}
+
+export function mergeRestoredDraft(
+  live: ComposerSegment[],
+  captured: readonly unknown[] | undefined,
+  restored: ComposerSegment[],
+): ComposerSegment[] {
+  if (live.length === 0 || sameDraftContent(live, captured)) {
+    return restored;
+  }
+  return [...live, { type: "text", text: "\n\n" }, ...restored];
+}
+
+function attachmentDraftID(value: unknown): string | undefined {
+  if (!value || typeof value !== "object") {
+    return undefined;
+  }
+  const id = (value as { id?: unknown }).id;
+  return typeof id === "string" ? id : undefined;
+}
+
+// Attachments follow the same rule as the text. They are also re-read from
+// storage, so compare the ids the user is holding rather than array identity.
+function sameDraftAttachments(live: readonly unknown[], captured: readonly unknown[] | undefined): boolean {
+  if (!captured || live.length !== captured.length) {
+    return false;
+  }
+  return live.every((item, index) => attachmentDraftID(item) === attachmentDraftID(captured[index]));
+}
+
+export function mergeRestoredList<T>(
+  live: T[],
+  captured: readonly unknown[] | undefined,
+  restored: T[],
+): T[] {
+  if (live.length === 0 || sameDraftAttachments(live, captured)) {
+    return restored;
+  }
+  return [...live, ...restored];
 }
 
 function updateAttachmentDrafts(
@@ -494,6 +556,29 @@ function runtimeAuthenticationErrorUsesOpenCSG(
     return null;
   }
   return modelProviderConfigUsesOpenCSG(profile);
+}
+
+function pendingQueueItemFromMessage(
+  message: IMMessage,
+  roomID: string,
+  fallbackThreadRootID = "",
+): ParticipantQueueItem | null {
+  const id = String(message.id ?? "").trim();
+  if (!id) return null;
+  return {
+    id,
+    room_id: roomID,
+    thread_root_id: String(message.relates_to?.event_id ?? fallbackThreadRootID).trim(),
+    sender_id: String(message.sender_id ?? "").trim() || undefined,
+    text: message.content,
+    state: "queued",
+    attachments: message.attachments ?? undefined,
+    mentions: (message.mentions ?? []).flatMap((mention) => {
+      const id = typeof mention === "string" ? mention : mention.id;
+      return id ? [id] : [];
+    }),
+    created_at: message.created_at ?? new Date().toISOString(),
+  };
 }
 
 export function useConversationController({
@@ -758,6 +843,27 @@ export function useConversationController({
     [selectedConversationID, workingParticipantsForRoom],
   );
   const workingParticipants = authoritativeWorkingParticipants;
+  // Pending rows are keyed by participant, not by the room. Include the room's
+  // known agent participants so a just-queued row can paint before the active
+  // work snapshot catches up; empty queues render nothing.
+  const queueParticipantIDs = useMemo(() => {
+    const ids = new Set(
+      workingParticipants.map((participant) => String(participant.participantID || "").trim()).filter(Boolean),
+    );
+    const allowed = new Set(
+      (selectedConversation?.members || []).map((member) => participantIDForLocalIdentity(member)).filter(Boolean),
+    );
+    for (const user of data?.users || []) {
+      const localID = participantIDForLocalIdentity(user.id);
+      if (user.agent_id && allowed.has(localID)) ids.add(localID);
+      for (const participant of user.participants || []) {
+        const participantID = participantIDForLocalIdentity(participant.id);
+        if (!participantID || !allowed.has(participantID)) continue;
+        if (participant.agent_id || participant.type === "agent") ids.add(participantID);
+      }
+    }
+    return Array.from(ids);
+  }, [data?.users, selectedConversation, workingParticipants]);
   const logAgent = useMemo(() => {
     if (!selectedConversation || !data?.current_user_id) {
       return null;
@@ -1060,6 +1166,7 @@ export function useConversationController({
       if (payload.type === "user.deleted") invalidateOwnedHistory();
       if (
         payload.type === "room.messages_cleared" ||
+        payload.type === "message.deleted" ||
         payload.type === "room.attachment_deleted" ||
         payload.type === "thread.created" ||
         payload.type === "thread.updated"
@@ -1075,7 +1182,20 @@ export function useConversationController({
         const attachmentID = payload.attachment_id;
         setActiveThreadView((current) => removeAttachmentFromThreadView(current, attachmentID));
       }
-      if (payload.type === "connection.open") {
+      if (
+        payload.type === "connection.open" ||
+        (payload.type === "message.deleted" && payload.room_id === selection.roomID)
+      ) {
+        const deletedMessageID = payload.type === "message.deleted" ? payload.message?.id : "";
+        if (
+          deletedMessageID &&
+          deletedMessageID === selection.rootID &&
+          activeThreadSelectionRef.current?.rootID === selection.rootID &&
+          activeThreadSelectionRef.current?.roomID === selection.roomID
+        ) {
+          resetThread();
+          return;
+        }
         void fetchThreadRequest(selection.roomID, selection.rootID)
           .then((view) => {
             if (
@@ -1083,6 +1203,7 @@ export function useConversationController({
               activeThreadSelectionRef.current?.roomID === selection.roomID
             )
               setActiveThreadView((current) => {
+                if (payload.type === "message.deleted") return view;
                 let merged = view;
                 for (const message of current?.replies || [])
                   merged = appendReplyToThreadView(merged, message) || merged;
@@ -1103,7 +1224,7 @@ export function useConversationController({
         }
       }
     },
-    [invalidateOwnedHistory, refreshOwnedHistory, recordDelivery],
+    [invalidateOwnedHistory, refreshOwnedHistory, recordDelivery, resetThread],
   );
 
   useEffect(() => {
@@ -1429,7 +1550,18 @@ export function useConversationController({
               : undefined,
         },
       );
-      setBootstrapData((current) => appendMessageToData(current, roomID, created));
+      if (created.pending) {
+        // The backend persisted this as an outbox row, not a delivered room
+        // message. Paint the queue row now; the transcript gets the message
+        // only when a worker starts its turn.
+        const queueParticipantID = queueParticipantIDs.find(Boolean);
+        // A main-timeline send is never a thread reply, even while a thread panel
+        // is open; tagging it with that thread would paint it in the wrong queue.
+        const queuedItem = pendingQueueItemFromMessage(created, roomID, "");
+        if (queueParticipantID && queuedItem) announcePendingQueueItem(queueParticipantID, queuedItem);
+      } else {
+        setBootstrapData((current) => appendMessageToData(current, roomID, created));
+      }
       // Only the chips that left with this message are spent; quotes added
       // while the request was in flight stay on the composer. The draft text
       // stays conditional, since the user may have typed on top of it.
@@ -1542,6 +1674,93 @@ export function useConversationController({
       return;
     }
     await openThreadInConversation(activeConversation.id, message);
+  }
+
+  // A withdraw runs after an attachment download and a withdraw request, and the
+  // user keeps typing during both, so the restore cannot decide on its own that
+  // the draft is still the one the confirmation was about. The snapshot travels
+  // with that one withdrawal instead of sitting in a shared slot: a second
+  // confirmation — or the panel remounting — must not change what the first one
+  // compares against.
+  function queuedRestoreHasDraft(item: ParticipantQueueItem): boolean {
+    if (item.thread_root_id) {
+      const key = threadKey(item.room_id, item.thread_root_id);
+      return (threadDraftsByKey[key]?.length ?? 0) > 0 || (threadAttachmentDraftsByKey[key]?.length ?? 0) > 0;
+    }
+    if (item.room_id !== activeConversationId) return false;
+    return roomDraft.content.length > 0 || roomDraft.attachments.length > 0;
+  }
+
+  function planQueuedRestore(item: ParticipantQueueItem): QueuedRestorePlan {
+    // Returning needsConfirmation asks the queue panel to show its inline replace
+    // confirmation. The panel only calls the withdraw API after the user
+    // explicitly accepts, so a cancel leaves the queued row untouched.
+    let capturedDraft: QueuedRestoreDraft | null = null;
+    if (item.thread_root_id) {
+      const key = threadKey(item.room_id, item.thread_root_id);
+      capturedDraft = {
+        content: threadDraftsByKey[key] ?? [],
+        attachments: threadAttachmentDraftsByKey[key] ?? [],
+      };
+    } else if (item.room_id === activeConversationId) {
+      capturedDraft = {
+        content: roomDraft.content,
+        attachments: roomDraft.attachments,
+      };
+    }
+    return { needsConfirmation: queuedRestoreHasDraft(item), capturedDraft };
+  }
+
+  async function restoreQueuedMessage(
+    item: ParticipantQueueItem,
+    restoredFiles: File[] | undefined,
+    capturedDraft: QueuedRestoreDraft | null,
+  ) {
+    if (!item.room_id) {
+      setComposerError(t("pendingMessageRestoreFailed"));
+      return;
+    }
+    const attachmentCount = item.attachments?.length ?? 0;
+    // The queue panel downloads the files before it withdraws the row: the row's
+    // attachment reference is what keeps the blob reachable, so a download that
+    // runs after the delete answers 404 and the draft comes back empty.
+    const restoredDrafts = createAttachmentDrafts(restoredFiles ?? []);
+    const selection = item.resource_selection;
+    const restoredResources =
+      selection?.version === 1 && Array.isArray(selection.refs)
+        ? selection.refs.filter(isResourceSnapshot).map((resource) => resourceSegment(resource, selection.agent_id))
+        : [];
+    const restoredContent = [
+      ...restoredResources,
+      ...composerSegmentsFromMessageContent(item.text, mentionableUsersByName),
+    ];
+    // The caller confirmed that an existing draft may be replaced, but that
+    // confirmation happened before the attachment download and the withdraw
+    // request. If the user kept writing in the meantime, replacing would delete
+    // what they typed, so the captured snapshot decides: unchanged, replace;
+    // changed, keep both.
+    if (item.thread_root_id) {
+      const key = threadKey(item.room_id, item.thread_root_id);
+      setThreadDraftsByKey((current) =>
+        updateDrafts(current, key, mergeRestoredDraft(current[key] ?? [], capturedDraft?.content, restoredContent)),
+      );
+      setThreadAttachmentDraftsByKey((current) =>
+        updateAttachmentDrafts(
+          current,
+          key,
+          mergeRestoredList(current[key] ?? [], capturedDraft?.attachments, restoredDrafts),
+        ),
+      );
+    } else {
+      updateRoomDraft(composerDraftKey(userID, item.room_id), (current) => ({
+        ...current,
+        content: mergeRestoredDraft(current.content, capturedDraft?.content, restoredContent),
+        attachments: mergeRestoredList(current.attachments, capturedDraft?.attachments, restoredDrafts),
+      }));
+    }
+    if (restoredDrafts.length < attachmentCount) {
+      setComposerError(t("pendingMessageAttachmentsNotRestored", { count: attachmentCount - restoredDrafts.length }));
+    }
   }
 
   async function restoreThread(rootID: string) {
@@ -1689,11 +1908,17 @@ export function useConversationController({
       setThreadDraftsByKey((current) => updateDrafts(current, activeThreadDraftKey, []));
       setThreadAttachmentDraftsByKey((current) => updateAttachmentDrafts(current, activeThreadDraftKey, []));
       delete pendingClientMessagesRef.current[threadSendKey];
-      if (activeThreadSelectionRef.current === selection) {
-        setActiveThreadView((current) => appendReplyToThreadView(current, created) ?? null);
+      if (created.pending) {
+        const queueParticipantID = queueParticipantIDs.find(Boolean);
+        const queuedItem = pendingQueueItemFromMessage(created, activeConversation.id, activeThreadRootID);
+        if (queueParticipantID && queuedItem) announcePendingQueueItem(queueParticipantID, queuedItem);
+      } else {
+        if (activeThreadSelectionRef.current === selection) {
+          setActiveThreadView((current) => appendReplyToThreadView(current, created) ?? null);
+        }
+        setBootstrapData((current) => appendMessageToData(current, activeConversation.id, created));
+        await refreshThreadView(selection);
       }
-      setBootstrapData((current) => appendMessageToData(current, activeConversation.id, created));
-      await refreshThreadView(selection);
     } catch (err) {
       if (messageUsesOpenCSG && handleOpenCSGAuthenticationError(err)) {
         if (activeThreadSelectionRef.current === selection) {
@@ -2369,6 +2594,9 @@ export function useConversationController({
       onStopSend: stopSending,
       composerError: (draftSegments.length ? cloudDisabledReason : "") || composerError,
       managerDirect,
+      queueParticipantIDs,
+      onRestoreQueuedMessage: restoreQueuedMessage,
+      onBeforeRestoreQueuedMessage: planQueuedRestore,
       onRetrySaveDraft: retrySaveRoomDraft,
       onDismissDraftSaveError: dismissRoomDraftSaveError,
       messageActionBusy,

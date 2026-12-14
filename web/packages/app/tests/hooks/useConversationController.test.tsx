@@ -1076,6 +1076,69 @@ describe("useConversationController", () => {
     expect(result.current.conversationViewProps.activeThreadView).toBeNull();
   });
 
+  it("closes the open thread only when its root message is deleted", async () => {
+    const root: IMMessage = {
+      id: "msg-root",
+      content: "Start here",
+      created_at: "2026-07-14T09:29:00Z",
+      sender_id: "u-admin",
+    };
+    const other: IMMessage = {
+      id: "msg-other",
+      content: "Another root",
+      created_at: "2026-07-14T09:29:01Z",
+      sender_id: "u-admin",
+    };
+    apiMocks.fetchTranscriptPage.mockResolvedValue({ messages: [root, other], has_more: false, etag: "" });
+    apiMocks.fetchThreadRequest.mockResolvedValue({ room_id: "room-1", root, replies: [], summary: null });
+    const { result } = renderConversationController({ data: dataWithMessages([root, other]) });
+
+    await act(async () => {
+      await result.current.conversationViewProps.onOpenThread(root);
+    });
+    expect(result.current.activeThreadRootID).toBe("msg-root");
+
+    act(() => {
+      result.current.handleRealtimeEvent({ type: "message.deleted", room_id: "room-1", message: { id: "msg-other" } });
+    });
+    expect(result.current.activeThreadRootID).toBe("msg-root");
+
+    act(() => {
+      result.current.handleRealtimeEvent({ type: "message.deleted", room_id: "room-1", message: { id: "msg-root" } });
+    });
+    expect(result.current.activeThreadRootID).toBe("");
+    expect(result.current.conversationViewProps.activeThreadView).toBeNull();
+  });
+
+  it("refetches the open thread after a reply is deleted", async () => {
+    const root: IMMessage = {
+      id: "msg-root",
+      content: "Start here",
+      created_at: "2026-07-14T09:29:00Z",
+      sender_id: "u-admin",
+    };
+    const reply: IMMessage = {
+      id: "msg-reply",
+      content: "Reply",
+      created_at: "2026-07-14T09:29:01Z",
+      sender_id: "u-admin",
+      relates_to: { rel_type: "m.thread", event_id: "msg-root" },
+    };
+    apiMocks.fetchTranscriptPage.mockResolvedValue({ messages: [root], has_more: false, etag: "" });
+    apiMocks.fetchThreadRequest.mockResolvedValue({ room_id: "room-1", root, replies: [], summary: null });
+    const { result } = renderConversationController({ data: dataWithMessages([root]) });
+
+    await act(async () => {
+      await result.current.conversationViewProps.onOpenThread(root);
+    });
+    act(() => {
+      result.current.handleRealtimeEvent({ type: "message.deleted", room_id: "room-1", message: { id: reply.id } });
+    });
+    await act(async () => {});
+    expect(apiMocks.fetchThreadRequest).toHaveBeenCalledWith("room-1", "msg-root");
+    expect(result.current.conversationViewProps.activeThreadView?.replies).toEqual([]);
+  });
+
   it("propagates room deletion failures to the confirmation dialog", async () => {
     apiMocks.deleteRoomRequest.mockRejectedValue({
       status: 409,
@@ -2789,5 +2852,92 @@ describe("useConversationController", () => {
     renderConversationController();
 
     expect(subscribeIMEventsMock).not.toHaveBeenCalled();
+  });
+
+  it("replaces an untouched draft instead of stacking the withdrawn text on it", async () => {
+    const { result } = renderConversationController({ data: dataWithMessages([]) });
+    const editor = document.createElement("div");
+    editor.textContent = "typed before the withdraw";
+    act(() => {
+      result.current.conversationViewProps.editorRef.current = editor;
+      result.current.conversationViewProps.onSyncComposer();
+    });
+
+    const item = {
+      id: "message-untouched",
+      room_id: directConversation.id,
+      text: "queued text",
+      state: "queued" as const,
+      created_at: "2026-01-01T00:00:00Z",
+    };
+    const plan = result.current.conversationViewProps.onBeforeRestoreQueuedMessage!(item);
+    expect(plan.needsConfirmation).toBe(true);
+
+    await act(async () => {
+      await result.current.conversationViewProps.onRestoreQueuedMessage!(item, [], plan.capturedDraft);
+    });
+
+    // The draft is re-parsed from storage inside the update, so the restore has to
+    // recognise its own snapshot by content; comparing array identity would stack
+    // the withdrawn text under a draft the user never touched.
+    expect(result.current.conversationViewProps.draftText).toBe("queued text");
+  });
+
+  it("pins every queued withdrawal to the draft it was confirmed against", async () => {
+    const otherRoom = { ...directConversation, id: "room-other", messages: [] };
+    const data: IMData = { ...dataWithMessages([]), rooms: [{ ...directConversation, messages: [] }, otherRoom] };
+    const { result } = renderConversationController({ data });
+
+    const editor = document.createElement("div");
+    editor.textContent = "typed before the withdraw";
+    act(() => {
+      result.current.conversationViewProps.editorRef.current = editor;
+      result.current.conversationViewProps.onSyncComposer();
+    });
+
+    const item = {
+      id: "message-a",
+      room_id: directConversation.id,
+      text: "queued text",
+      state: "queued" as const,
+      created_at: "2026-01-01T00:00:00Z",
+    };
+    const plan = result.current.conversationViewProps.onBeforeRestoreQueuedMessage!(item);
+    expect(plan.needsConfirmation).toBe(true);
+    expect(plan.capturedDraft?.content).toEqual([{ type: "text", text: "typed before the withdraw" }]);
+
+    // A confirmation for a room that is not on screen captures nothing, and must
+    // not take the first snapshot with it.
+    const elsewhere = result.current.conversationViewProps.onBeforeRestoreQueuedMessage!({
+      ...item,
+      id: "message-b",
+      room_id: otherRoom.id,
+    });
+    expect(elsewhere.capturedDraft).toBeNull();
+    expect(plan.capturedDraft?.content).toEqual([{ type: "text", text: "typed before the withdraw" }]);
+
+    // A second confirmation in the same room captures the newer draft. The first
+    // snapshot has to survive that, or the first restore would compare the live
+    // draft against itself and replace what the user typed.
+    editor.textContent = "typed before the withdraw, plus more";
+    act(() => {
+      result.current.conversationViewProps.onSyncComposer();
+    });
+    const second = result.current.conversationViewProps.onBeforeRestoreQueuedMessage!({
+      ...item,
+      id: "message-c",
+    });
+    expect(second.capturedDraft?.content).toEqual([{ type: "text", text: "typed before the withdraw, plus more" }]);
+    expect(plan.capturedDraft?.content).toEqual([{ type: "text", text: "typed before the withdraw" }]);
+
+    await act(async () => {
+      await result.current.conversationViewProps.onRestoreQueuedMessage!(item, [], plan.capturedDraft);
+    });
+
+    // The snapshot no longer matches the live draft, so the restore keeps what the
+    // user typed and puts the withdrawn text below it instead of replacing it.
+    const restored = result.current.conversationViewProps.draftText;
+    expect(restored).toContain("queued text");
+    expect(restored).toContain("plus more");
   });
 });

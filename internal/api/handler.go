@@ -12,6 +12,7 @@ import (
 	"csgclaw/internal/apps"
 	"csgclaw/internal/auth"
 	"csgclaw/internal/browser"
+	"csgclaw/internal/channel"
 	csgclawchannel "csgclaw/internal/channel/csgclaw"
 	"csgclaw/internal/channel/csgclaw/notification"
 	"csgclaw/internal/channel/feishu"
@@ -47,6 +48,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"net/http"
 	"os"
@@ -140,6 +142,8 @@ type Handler struct {
 	userInputResponder           UserInputResponder
 	agentEngine                  agentengine.Interface
 	channelBindings              ChannelBindingReconciler
+	channelQueue                 ChannelQueue
+	pendingRestoreOnce           sync.Once
 	sessionBindings              *agentsession.Store
 	localDirectoryPicker         func(context.Context) (string, error)
 	workspaceOpener              func(context.Context, string, string, bool) error
@@ -163,6 +167,16 @@ type Handler struct {
 
 type ChannelBindingReconciler interface {
 	RefreshAgentChannel(context.Context, agent.Agent, string) error
+}
+
+// ChannelQueue is the channel-owned backlog for one participant. It is kept
+// separate from Agent Runtime because the worker waits before a turn exists.
+type ChannelQueue interface {
+	SnapshotQueue(ctx context.Context, participantID, roomID, threadRootID string) ([]channel.QueueItem, error)
+	ReserveQueueItem(ctx context.Context, participantID, roomID, threadRootID, messageID string) (channel.QueueItem, error)
+	CommitQueueWithdraw(ctx context.Context, participantID, messageID, outcome string) error
+	CancelQueueWithdraw(ctx context.Context, participantID, messageID string) error
+	PromoteQueueItem(ctx context.Context, participantID, messageID string) error
 }
 
 const (
@@ -854,6 +868,12 @@ func (h *Handler) SetAgentEngine(engine agentengine.Interface, bindings *agentse
 func (h *Handler) SetChannelBindingReconciler(reconciler ChannelBindingReconciler) {
 	if h != nil {
 		h.channelBindings = reconciler
+		if queue, ok := reconciler.(ChannelQueue); ok {
+			h.channelQueue = queue
+		} else {
+			slog.Warn("channel binding reconciler does not expose queue controls", "type", fmt.Sprintf("%T", reconciler))
+			h.channelQueue = nil
+		}
 	}
 }
 
@@ -3314,6 +3334,19 @@ func roomHasMember(members []string, id string) bool {
 	return false
 }
 
+// discardUnqueuedPendingMessage removes an outbox row that can no longer be
+// delivered. Callers use it only when they have already established that the
+// message is not visible history, not when one participant merely drops a
+// shared delivery event.
+func (h *Handler) discardUnqueuedPendingMessage(roomID, messageID string) {
+	if h == nil || h.im == nil {
+		return
+	}
+	if _, err := h.im.DeletePendingMessage(roomID, messageID); err != nil && !errors.Is(err, im.ErrMessageNotFound) && !errors.Is(err, im.ErrMessageNotPending) {
+		slog.Warn("discard unqueued pending message failed", "room_id", roomID, "message_id", messageID, "error", err)
+	}
+}
+
 func (h *Handler) handleCreateMessage(w http.ResponseWriter, r *http.Request) {
 	receivedAt := time.Now()
 	channel, ok := h.requireLocalChannel(w)
@@ -3442,6 +3475,31 @@ func (h *Handler) handleCreateMessage(w http.ResponseWriter, r *http.Request) {
 
 	if h.im != nil {
 		if existing, found := h.im.MessageByClientID(serviceReq.RoomID, serviceReq.SenderID, serviceReq.ClientMessageID); found {
+			if existing.Pending {
+				room, roomFound := h.im.Room(serviceReq.RoomID)
+				sender, senderFound := h.im.User(existing.SenderID)
+				if roomFound && senderFound {
+					addressed, enqueued := h.enqueuePendingParticipantMessage(room, sender, existing)
+					if addressed || enqueued {
+						// enqueue reports false when the bridge buffered the event for a
+						// worker that has not subscribed yet. That is accepted backpressure,
+						// not a rejection: the row must stay for the worker to pick up.
+						writeJSON(w, http.StatusAccepted, existing)
+						return
+					}
+				}
+				delivered, changed, deliverErr := h.im.MarkMessageDelivered(serviceReq.RoomID, existing.ID)
+				if deliverErr != nil {
+					writeAPIError(w, deliverErr, http.StatusInternalServerError)
+					return
+				}
+				if changed {
+					h.publishMessageCreatedEvent(serviceReq.RoomID, delivered.SenderID, delivered, true)
+					h.publishThreadUpdated(serviceReq.RoomID, delivered)
+				}
+				writeJSON(w, http.StatusCreated, delivered)
+				return
+			}
 			writeJSON(w, http.StatusCreated, existing)
 			return
 		}
@@ -3461,9 +3519,37 @@ func (h *Handler) handleCreateMessage(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	serviceReq.DeferDelivery = h.shouldDeferParticipantMessage(serviceReq)
 	message, created, err := channel.SendMessageOnce(serviceReq)
 	if err != nil {
 		writeAPIError(w, err, http.StatusBadRequest)
+		return
+	}
+	if message.Pending {
+		room, roomFound := h.im.Room(serviceReq.RoomID)
+		sender, senderFound := h.im.User(message.SenderID)
+		if roomFound && senderFound {
+			addressed, enqueued := h.enqueuePendingParticipantMessage(room, sender, message)
+			if addressed || enqueued {
+				// False from enqueue means the bridge buffered the event until a
+				// worker subscribes; the message is accepted and will be delivered.
+				writeJSON(w, http.StatusAccepted, message)
+				return
+			}
+		}
+		// No agent is addressed: this was a human-only send. Remove the
+		// outbox state immediately instead of leaving a hidden message.
+		delivered, changed, deliverErr := h.im.MarkMessageDelivered(serviceReq.RoomID, message.ID)
+		if deliverErr != nil {
+			writeAPIError(w, deliverErr, http.StatusInternalServerError)
+			return
+		}
+		message = delivered
+		if changed {
+			h.publishMessageCreatedEvent(serviceReq.RoomID, message.SenderID, message, true)
+			h.publishThreadUpdated(serviceReq.RoomID, message)
+		}
+		writeJSON(w, http.StatusCreated, message)
 		return
 	}
 	if created {
@@ -4385,6 +4471,10 @@ func (h *Handler) reloadIM() error {
 }
 
 func (h *Handler) publishMessageCreated(conversationID, senderID string, message im.Message) {
+	h.publishMessageCreatedEvent(conversationID, senderID, message, false)
+}
+
+func (h *Handler) publishMessageCreatedEvent(conversationID, senderID string, message im.Message, skipParticipantRouting bool) {
 	if h.imBus == nil {
 		return
 	}
@@ -4395,10 +4485,11 @@ func (h *Handler) publishMessageCreated(conversationID, senderID string, message
 	messageCopy := message
 	senderCopy := sender
 	h.imBus.Publish(im.Event{
-		Type:    im.EventTypeMessageCreated,
-		RoomID:  conversationID,
-		Message: &messageCopy,
-		Sender:  &senderCopy,
+		Type:                   im.EventTypeMessageCreated,
+		RoomID:                 conversationID,
+		Message:                &messageCopy,
+		Sender:                 &senderCopy,
+		SkipParticipantRouting: skipParticipantRouting,
 	})
 }
 
