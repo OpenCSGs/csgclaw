@@ -114,6 +114,7 @@ func (h *Handler) registerCoreRoutes(router chi.Router) {
 				r.Post("/mcp-servers:batchDelete", h.handleBatchDeleteAgentMCPServers)
 				r.Get("/mcp-servers/{name}/source", h.handleAgentMCPServerSource)
 				r.Post("/mcp-servers/{name}/source:sync", h.handleAgentMCPServerSource)
+				r.Post("/audio/transcriptions", h.transcribeAgentAudio)
 				r.Route("/profile", func(r chi.Router) {
 					r.Get("/", h.getAgentProfile)
 					r.Put("/", h.updateAgentProfile)

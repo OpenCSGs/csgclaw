@@ -91,6 +91,7 @@ func (s *Controller) EffectiveAgentProfileForUpdate(id string, req UpdateRequest
 			selected.Env = current.AgentProfile.Env
 			selected.ImageGeneration = current.AgentProfile.ImageGeneration
 			selected.VideoGeneration = current.AgentProfile.VideoGeneration
+			selected.SpeechRecognition = current.AgentProfile.SpeechRecognition
 			return selected, nil
 		}
 	}
@@ -365,6 +366,7 @@ func (s *Controller) applyUpdate(ctx context.Context, id string, req UpdateReque
 			selected.Env = current.AgentProfile.Env
 			selected.ImageGeneration = current.AgentProfile.ImageGeneration
 			selected.VideoGeneration = current.AgentProfile.VideoGeneration
+			selected.SpeechRecognition = current.AgentProfile.SpeechRecognition
 			req.AgentProfile = &selected
 			agentProfileUpdated = true
 		}
@@ -1289,6 +1291,7 @@ func (s *Controller) profileForCreateRequest(ctx context.Context, spec *CreateAg
 			}
 			selected.ImageGeneration = profile.ImageGeneration
 			selected.VideoGeneration = profile.VideoGeneration
+			selected.SpeechRecognition = profile.SpeechRecognition
 			selected.EnableFastMode = profile.EnableFastMode
 			selected.RequestOptions = profile.RequestOptions
 			selected.Env = profile.Env

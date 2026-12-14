@@ -3,7 +3,7 @@ import test from "node:test";
 import type { Session, WebContents } from "electron";
 import { installPermissionPolicy } from "./permissionPolicy";
 
-test("allows fullscreen only for the desktop backend origin", () => {
+test("restricts desktop permissions to the app origin and microphone to its main frame", () => {
   const origin = "http://127.0.0.1:18080";
   const externalOrigin = "https://example.com";
   type RequestHandler = NonNullable<
@@ -52,5 +52,16 @@ test("allows fullscreen only for the desktop backend origin", () => {
       }),
       expected,
     );
+  }
+
+  for (const [requestingOrigin, isMainFrame, mediaType, expected] of [
+    [origin, true, "audio", true],
+    [origin, true, "video", false],
+    [origin, false, "audio", false],
+    [externalOrigin, true, "audio", false],
+  ] as const) {
+    const details = { requestingUrl: requestingOrigin, isMainFrame, mediaTypes: [mediaType] };
+    request(webContents, "media", (allowed) => assert.equal(allowed, expected), details);
+    assert.equal(check(webContents, "media", requestingOrigin, { isMainFrame, mediaType }), expected);
   }
 });

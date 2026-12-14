@@ -27,6 +27,7 @@ test("conversation settings are grouped separately and media changes only patch 
             "image-2": { textToImage: false, imageToImage: true },
           },
           videoModels: ["video"],
+          speechModels: ["asr"],
         },
       ]}
       providerID="custom"
@@ -42,6 +43,7 @@ test("conversation settings are grouped separately and media changes only patch 
   expect(conversation.getByRole("combobox", { name: t("profileReasoningEffort") })).toBeInTheDocument();
   await user.click(conversation.getByRole("switch", { name: t("profileFastMode") }));
   expect(onPatch).toHaveBeenLastCalledWith({ enable_fast_mode: !draft.enable_fast_mode });
+  await user.click(screen.getByRole("radio", { name: t("profileImageModelGroup") }));
   const image = within(screen.getByRole("group", { name: t("profileImageModelGroup") }));
   expect(image.queryByRole("checkbox")).not.toBeInTheDocument();
   await user.click(image.getByRole("combobox", { name: t("profileImageModel") }));
@@ -57,9 +59,16 @@ test("conversation settings are grouped separately and media changes only patch 
   ).toBeInTheDocument();
   await user.click(screen.getByRole("option", { name: `image-2 ${t("profileImageCapabilityReference")}` }));
   expect(onPatch).toHaveBeenLastCalledWith({ image_generation: { provider_id: "custom", model_id: "image-2" } });
+  await user.click(screen.getByRole("radio", { name: t("profileVideoModelGroup") }));
   const video = within(screen.getByRole("group", { name: t("profileVideoModelGroup") }));
   expect(video.queryByRole("checkbox")).not.toBeInTheDocument();
   expect(video.getByRole("combobox", { name: t("profileVideoModel") })).toBeDisabled();
+  await user.click(screen.getByRole("radio", { name: t("profileSpeechModelGroup") }));
+  expect(screen.queryByRole("group", { name: t("profileVideoModelGroup") })).not.toBeInTheDocument();
+  const speech = within(screen.getByRole("group", { name: t("profileSpeechModelGroup") }));
+  await user.click(speech.getByRole("combobox", { name: t("profileSpeechModelProvider") }));
+  await user.click(screen.getByRole("option", { name: "Custom" }));
+  expect(onPatch).toHaveBeenLastCalledWith({ speech_recognition: { provider_id: "custom", model_id: "asr" } });
 });
 
 test("conversation reasoning follows the displayed model and changing models clears the old effort", async () => {

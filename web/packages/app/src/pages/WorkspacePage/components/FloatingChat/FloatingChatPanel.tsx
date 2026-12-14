@@ -310,6 +310,7 @@ export function FloatingChatPanel({ agentName, chatProps, headerAccessory, onPic
         onCitationSelect={openSources}
       />
       <Conversation.Composer
+        speechRoomID={conversation.id}
         resourceAgentID={resourceAgentID}
         onPickResources={onPickResources}
         fileScope={tools.fileScope}

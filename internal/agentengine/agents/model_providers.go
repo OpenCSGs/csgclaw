@@ -71,6 +71,7 @@ type ModelProviderSummary struct {
 	ImageModels      []string                            `json:"image_models"`
 	ImageMetadata    map[string]modelcap.ImageGeneration `json:"image_metadata,omitempty"`
 	VideoModels      []string                            `json:"video_models"`
+	SpeechModels     []string                            `json:"speech_models"`
 	VideoMetadata    map[string]modelcap.VideoGeneration `json:"video_metadata,omitempty"`
 	VisionModels     []string                            `json:"vision_models"`
 	ID               string                              `json:"id"`
@@ -99,6 +100,7 @@ type ModelProviderCheckResult struct {
 	ImageModels     []string                            `json:"image_models"`
 	ImageMetadata   map[string]modelcap.ImageGeneration `json:"image_metadata,omitempty"`
 	VideoModels     []string                            `json:"video_models"`
+	SpeechModels    []string                            `json:"speech_models"`
 	VisionModels    []string                            `json:"vision_models"`
 	ID              string                              `json:"id"`
 	ResolvedBaseURL string                              `json:"base_url,omitempty"`
@@ -259,6 +261,7 @@ func builtinModelProviderSummary(id string, provider config.ProviderConfig) Mode
 		ImageModels:    imageModels(id, provider.Models, provider.ImageModels),
 		ImageMetadata:  maps.Clone(provider.ImageMetadata),
 		VideoModels:    videoModels(id, provider.Models, provider.VideoModels),
+		SpeechModels:   sortModelIDs(provider.SpeechModels),
 		VideoMetadata:  modelcap.CloneVideoGeneration(provider.VideoMetadata),
 		VisionModels:   append([]string(nil), provider.VisionModels...),
 		Status:         ModelProviderStatusUnknown,
@@ -344,6 +347,7 @@ func customProviderSummary(id string, provider config.ProviderConfig) ModelProvi
 		ImageModels:      imageModels(id, provider.Models, provider.ImageModels),
 		ImageMetadata:    maps.Clone(provider.ImageMetadata),
 		VideoModels:      videoModels(id, provider.Models, provider.VideoModels),
+		SpeechModels:     sortModelIDs(provider.SpeechModels),
 		VideoMetadata:    modelcap.CloneVideoGeneration(provider.VideoMetadata),
 		VisionModels:     append([]string(nil), provider.VisionModels...),
 		ReasoningEffort:  provider.ReasoningEffort,
@@ -383,6 +387,7 @@ func CheckModelProvider(ctx context.Context, input ModelProviderCheckInput) Mode
 		models  []string
 		images  []string
 		videos  []string
+		speech  []string
 		visions []string
 		err     error
 	)
@@ -400,7 +405,7 @@ func CheckModelProvider(ctx context.Context, input ModelProviderCheckInput) Mode
 		}
 		var directory modelprovider.ModelDiscoveryResult
 		directory, err = modelprovider.ListOpenCSGModelDirectoryWithClient(ctx, client, baseURL, apiKey, input.Headers)
-		models, images, videos, visions = directory.Models, directory.ImageModels, directory.VideoModels, directory.VisionModels
+		models, images, videos, speech, visions = directory.Models, directory.ImageModels, directory.VideoModels, directory.SpeechModels, directory.VisionModels
 		result.ModelMetadata = directory.ModelMetadata
 		result.ImageMetadata = directory.ImageMetadata
 		result.VideoMetadata = directory.VideoMetadata
@@ -430,6 +435,7 @@ func CheckModelProvider(ctx context.Context, input ModelProviderCheckInput) Mode
 		models = discovery.Models
 		images = discovery.ImageModels
 		videos = discovery.VideoModels
+		speech = discovery.SpeechModels
 		visions = discovery.VisionModels
 		result.ModelMetadata = discovery.ModelMetadata
 		result.ImageMetadata = discovery.ImageMetadata
@@ -449,6 +455,7 @@ func CheckModelProvider(ctx context.Context, input ModelProviderCheckInput) Mode
 			result.Models = prioritizeOpenCSGAutoModel(id, baseURL, checked.Models)
 			result.ImageModels = checked.ImageModels
 			result.VideoModels = checked.VideoModels
+			result.SpeechModels = checked.SpeechModels
 			result.VisionModels = checked.VisionModels
 			result.ModelMetadata = checked.ModelMetadata
 			result.ImageMetadata = checked.ImageMetadata
@@ -469,7 +476,7 @@ func CheckModelProvider(ctx context.Context, input ModelProviderCheckInput) Mode
 			listDirectory = modelprovider.ListOpenCSGModelDirectoryWithClient
 		}
 		directory, err = listDirectory(ctx, &http.Client{Timeout: 3 * time.Second}, baseURL, apiKey, input.Headers)
-		models, images, videos, visions = directory.Models, directory.ImageModels, directory.VideoModels, directory.VisionModels
+		models, images, videos, speech, visions = directory.Models, directory.ImageModels, directory.VideoModels, directory.SpeechModels, directory.VisionModels
 		result.ModelMetadata = directory.ModelMetadata
 		result.ImageMetadata = directory.ImageMetadata
 		result.VideoMetadata = directory.VideoMetadata
@@ -483,6 +490,7 @@ func CheckModelProvider(ctx context.Context, input ModelProviderCheckInput) Mode
 	result.Models = prioritizeOpenCSGAutoModel(id, result.ResolvedBaseURL, sortModelIDs(models))
 	result.ImageModels = imageModels(id, models, images)
 	result.VideoModels = videoModels(id, models, videos)
+	result.SpeechModels = sortModelIDs(speech)
 	result.VisionModels = sortModelIDs(visions)
 	result.Message = "connected"
 	return result
@@ -563,7 +571,7 @@ func ClearModelProviderCachedState(llm config.LLMConfig, id string) (config.LLMC
 		return llm, false
 	}
 	_, profileExists := cfg.Profiles[id]
-	if len(existing.Models) == 0 && len(existing.ImageModels) == 0 && len(existing.VideoModels) == 0 && len(existing.VisionModels) == 0 && existing.Status == "" && existing.Message == "" && existing.LastCheckedAt == "" && !profileExists {
+	if len(existing.Models) == 0 && len(existing.ImageModels) == 0 && len(existing.VideoModels) == 0 && len(existing.SpeechModels) == 0 && len(existing.VisionModels) == 0 && existing.Status == "" && existing.Message == "" && existing.LastCheckedAt == "" && !profileExists {
 		return llm, false
 	}
 	existing.ModelMetadata = nil
@@ -571,6 +579,7 @@ func ClearModelProviderCachedState(llm config.LLMConfig, id string) (config.LLMC
 	existing.ImageModels = nil
 	existing.ImageMetadata = nil
 	existing.VideoModels = nil
+	existing.SpeechModels = nil
 	existing.VideoMetadata = nil
 	existing.VisionModels = nil
 	existing.Status = ""
@@ -597,6 +606,7 @@ func providerConfigWithCheckResult(id string, existing config.ProviderConfig, re
 		out.Models = append([]string(nil), result.Models...)
 		out.ImageModels = append([]string(nil), result.ImageModels...)
 		out.VideoModels = append([]string(nil), result.VideoModels...)
+		out.SpeechModels = append([]string(nil), result.SpeechModels...)
 		out.ImageMetadata = maps.Clone(result.ImageMetadata)
 		out.VideoMetadata = modelcap.CloneVideoGeneration(result.VideoMetadata)
 		out.VisionModels = append([]string(nil), result.VisionModels...)
@@ -631,7 +641,7 @@ func providerConfigsEqual(left, right config.ProviderConfig) bool {
 		left.Message != right.Message ||
 		left.LastCheckedAt != right.LastCheckedAt ||
 		!stringMapsEqual(left.Headers, right.Headers) ||
-		len(left.Models) != len(right.Models) || !sameStringSlice(left.ImageModels, right.ImageModels) || !sameStringSlice(left.VideoModels, right.VideoModels) ||
+		len(left.Models) != len(right.Models) || !sameStringSlice(left.ImageModels, right.ImageModels) || !sameStringSlice(left.VideoModels, right.VideoModels) || !sameStringSlice(left.SpeechModels, right.SpeechModels) ||
 		!sameStringSlice(left.VisionModels, right.VisionModels) {
 		return false
 	}
@@ -996,7 +1006,7 @@ func videoModels(providerID string, models, declared []string) []string {
 }
 
 func isMediaGenerationModel(provider config.ProviderConfig, model string) bool {
-	return modelprovider.IsImageGenerationModel(model) || containsModelID(provider.ImageModels, model) || containsModelID(provider.VideoModels, model)
+	return modelprovider.IsImageGenerationModel(model) || containsModelID(provider.ImageModels, model) || containsModelID(provider.VideoModels, model) || containsModelID(provider.SpeechModels, model)
 }
 
 func resolvedProviderMetadata(id string, provider config.ProviderConfig) map[string]modelcap.Resolved {

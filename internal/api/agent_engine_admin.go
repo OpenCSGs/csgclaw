@@ -204,22 +204,23 @@ func serviceAgentFromEngine(item agentengine.Agent) agent.Agent {
 
 func engineModelFromProfile(profile agent.AgentProfile) agentengine.ModelSpec {
 	return agentengine.ModelSpec{
-		Name:            profile.Name,
-		ImageGeneration: profile.ImageGeneration,
-		VideoGeneration: profile.VideoGeneration,
-		Description:     profile.Description,
-		Provider:        profile.Provider,
-		ProviderID:      profile.ModelProviderID,
-		APIProtocol:     profile.APIProtocol,
-		BaseURL:         profile.BaseURL,
-		APIKey:          profile.APIKey,
-		Headers:         maps.Clone(profile.Headers),
-		ModelID:         profile.ModelID,
-		AutoProfile:     profile.AutoProfile,
-		ReasoningEffort: profile.ReasoningEffort,
-		FastMode:        profile.EnableFastMode,
-		Options:         utils.CloneAnyMap(profile.RequestOptions),
-		Env:             maps.Clone(profile.Env),
+		Name:              profile.Name,
+		ImageGeneration:   profile.ImageGeneration,
+		VideoGeneration:   profile.VideoGeneration,
+		SpeechRecognition: profile.SpeechRecognition,
+		Description:       profile.Description,
+		Provider:          profile.Provider,
+		ProviderID:        profile.ModelProviderID,
+		APIProtocol:       profile.APIProtocol,
+		BaseURL:           profile.BaseURL,
+		APIKey:            profile.APIKey,
+		Headers:           maps.Clone(profile.Headers),
+		ModelID:           profile.ModelID,
+		AutoProfile:       profile.AutoProfile,
+		ReasoningEffort:   profile.ReasoningEffort,
+		FastMode:          profile.EnableFastMode,
+		Options:           utils.CloneAnyMap(profile.RequestOptions),
+		Env:               maps.Clone(profile.Env),
 	}
 }
 
@@ -228,6 +229,7 @@ func serviceProfileFromEngine(view agentengine.ModelView) agent.AgentProfile {
 		Name:                 view.Name,
 		ImageGeneration:      view.ImageGeneration,
 		VideoGeneration:      view.VideoGeneration,
+		SpeechRecognition:    view.SpeechRecognition,
 		Description:          view.Description,
 		Provider:             view.Provider,
 		ModelProviderID:      view.ProviderID,
@@ -256,6 +258,7 @@ func serviceProfileFromEngine(view agentengine.ModelView) agent.AgentProfile {
 func serviceProfileViewFromEngine(view agentengine.ModelView) agent.AgentProfileView {
 	return agent.AgentProfileView{
 		Name:                 view.Name,
+		SpeechRecognition:    view.SpeechRecognition,
 		ImageGeneration:      view.ImageGeneration,
 		Description:          view.Description,
 		Provider:             view.Provider,

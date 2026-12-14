@@ -9,6 +9,7 @@ import {
   useComposerResourcePicker,
   type ComposerResourceProps,
 } from "@/components/business/ConversationResourcePicker";
+import { ComposerSpeech } from "./ComposerSpeech";
 import { ComposerAddMenu } from "./ComposerAddMenu";
 import { canSendComposer, selectedResources } from "@/models/conversationResources";
 import type { ChatFileScope } from "@/components/business/ChatSidePanel/types";
@@ -30,6 +31,7 @@ import { providerNeedsAuth } from "@/models/agents";
 import {
   insertComposerSegmentsAtSelection,
   insertPlainTextAtSelection,
+  placeCaretAtEnd,
   normalizeTextMentions,
   removeComposerResourceToken,
   type ComposerMentionUser,
@@ -56,6 +58,7 @@ import {
 
 export type ConversationComposerProps = ComposerResourceProps & {
   textOnly?: boolean;
+  speechRoomID?: string;
   fileScope?: ChatFileScope;
   authBusyProvider: string;
   authStatuses: CLIProxyAuthStatusMap;
@@ -113,6 +116,7 @@ export type ConversationComposerProps = ComposerResourceProps & {
 
 export const ConversationComposer = memo(function ConversationComposer({
   textOnly = false,
+  speechRoomID,
   resourceAgentID,
   onPickResources,
   fileScope,
@@ -307,9 +311,7 @@ export const ConversationComposer = memo(function ConversationComposer({
           onPreviewAttachment={onPreviewAttachment}
           onRemove={onRemoveAttachment}
         />
-        {quoteChips && onRemoveQuote ? (
-          <ComposerQuoteChips chips={quoteChips} onRemove={onRemoveQuote} t={t} />
-        ) : null}
+        {quoteChips && onRemoveQuote ? <ComposerQuoteChips chips={quoteChips} onRemove={onRemoveQuote} t={t} /> : null}
         {resourcePicker.pickerProps ? (
           <ConversationResourcePicker
             key={`${resourceAgentID}:${resourcePicker.pickerProps.kind}`}
@@ -416,6 +418,21 @@ export const ConversationComposer = memo(function ConversationComposer({
                 }}
               />
             </>
+          ) : null}
+          {!textOnly && speechRoomID && resourceAgentID ? (
+            <ComposerSpeech
+              key={JSON.stringify([speechRoomID, resourceAgentID])}
+              agentID={resourceAgentID}
+              disabled={interactionDisabled || resourcePicker.active}
+              onInsert={(text) => {
+                const editor = editorRef.current;
+                if (!editor) return;
+                placeCaretAtEnd(editor);
+                insertPlainTextAtSelection(`${editor.textContent?.trim() ? "\n" : ""}${text}`);
+                sync();
+              }}
+              t={t}
+            />
           ) : null}
           {toolbar}
           <span id={composerHelpId} className="sr-only">
