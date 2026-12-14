@@ -84,40 +84,54 @@ func scionIdentityRepository(ctx context.Context, conn grpc.ClientConnInterface,
 	return name, nil
 }
 
-// The delegated subject and its opaque token are issued together by Scion.
-// The local Agent ID is used as a stable label and is never an auth subject.
-func issueScionRoomIdentity(ctx context.Context, conn grpc.ClientConnInterface, owner, agentID, repo, scopeRepo string) (apps.ScionRoomIdentity, error) {
-	create := func(action string, ttl time.Duration) ([]byte, error) {
-		scope := scionProtoString(scionProtoString(nil, 1, scopeRepo), 2, action)
+// All members in a single authorization request share the owner and repository.
+// Remember the permitted scope for this batch so a read-only team doesn't
+// repeat two rejected RPCs per member. Each Agent still gets its own token.
+type scionRoomIssuer struct {
+	conn                   grpc.ClientConnInterface
+	owner, repo, scopeRepo string
+	action                 string
+}
+
+func (s *scionRoomIssuer) issue(ctx context.Context, agentID string) (apps.ScionRoomIdentity, error) {
+	create := func(ttl time.Duration) ([]byte, error) {
+		scope := scionProtoString(scionProtoString(nil, 1, s.scopeRepo), 2, s.action)
 		req := scionProtoString(nil, 1, agentID)
 		req = protowire.AppendBytes(protowire.AppendTag(req, 2, protowire.BytesType), scope)
 		req = protowire.AppendVarint(protowire.AppendTag(req, 3, protowire.VarintType), uint64(ttl/time.Second))
-		return scionRPC(ctx, conn, "/scion.v1.AdminService/CreateAgentIdentity", req)
+		return scionRPC(ctx, s.conn, "/scion.v1.AdminService/CreateAgentIdentity", req)
 	}
-	issue := func(action string) ([]byte, error) {
-		reply, err := create(action, scionRoomIdentityTTL)
+	if s.action == "" {
+		s.action = "land"
+	}
+	var reply []byte
+	var err error
+	for {
+		reply, err = create(scionRoomIdentityTTL)
 		if status.Code(err) == codes.InvalidArgument {
 			// Older Scion servers cap delegated identities at 30 days.
-			return create(action, 30*24*time.Hour)
+			reply, err = create(30 * 24 * time.Hour)
 		}
-		return reply, err
+		if err == nil {
+			break
+		}
+		if status.Code(err) != codes.PermissionDenied || s.action == "read" {
+			return apps.ScionRoomIdentity{}, err
+		}
+		if s.action == "land" {
+			s.action = "write"
+		} else {
+			s.action = "read"
+		}
 	}
-	action := "land"
-	reply, err := issue(action)
-	if status.Code(err) == codes.PermissionDenied {
-		action = "write"
-		reply, err = issue(action)
-	}
-	if err != nil {
-		return apps.ScionRoomIdentity{}, err
-	}
+	// The local Agent ID is only a label. Scion issues the subject and token.
 	info := []byte(scionProtoField(reply, 1))
 	id := apps.ScionRoomIdentity{
 		Subject: scionProtoField(info, 1), Owner: scionProtoField(info, 3),
 		Token: scionProtoField(reply, 2), ExpiresAt: time.UnixMilli(int64(scionProtoNumber(info, 5))),
-		AgentID: agentID, Repository: repo, MaxAction: action,
+		AgentID: agentID, Repository: s.repo, MaxAction: s.action,
 	}
-	if !strings.HasPrefix(id.Subject, "agent:") || id.Subject == "agent:" || id.Owner != owner ||
+	if !strings.HasPrefix(id.Subject, "agent:") || id.Subject == "agent:" || id.Owner != s.owner ||
 		id.Token == "" || !id.ExpiresAt.After(time.Now()) || scionProtoNumber(info, 6) != 0 {
 		return apps.ScionRoomIdentity{}, errors.New("Scion did not return an active delegated Agent identity")
 	}
@@ -175,17 +189,18 @@ func (h *Handler) ensureScionRoomIdentities(ctx context.Context, repo string, ag
 	defer conn.Close()
 	access, _, err := exchangeScionAccount(ctx, conn, account.Token, account.Subject)
 	if err != nil {
-		return nil, errScionRoomIdentity
+		return nil, scionRoomAuthorizationError(err)
 	}
 	ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+access)
 	scopeRepo, err := scionIdentityRepository(ctx, conn, repo)
 	if err != nil {
-		return nil, errScionRoomIdentity
+		return nil, scionRoomAuthorizationError(err)
 	}
+	issuer := scionRoomIssuer{conn: conn, owner: account.Subject, repo: repo, scopeRepo: scopeRepo}
 	for _, agentID := range missing {
-		id, err := issueScionRoomIdentity(ctx, conn, account.Subject, agentID, repo, scopeRepo)
+		id, err := issuer.issue(ctx, agentID)
 		if err != nil {
-			return nil, errScionRoomIdentity
+			return nil, scionRoomAuthorizationError(err)
 		}
 		if err := h.apps.SaveScionRoomIdentity(resourceID, id); err != nil {
 			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -198,7 +213,15 @@ func (h *Handler) ensureScionRoomIdentities(ctx context.Context, repo string, ag
 	return active, nil
 }
 
-var errScionRoomIdentity = errors.New("Scion could not authorize a room Agent. Check the connected account and its repository write access")
+var errScionRoomIdentity = errors.New("Could not authorize the selected Agent. Check your Scion connection and repository access, then try again")
+
+// Keep upstream diagnostics private while preserving the reconnect action.
+func scionRoomAuthorizationError(err error) error {
+	if status.Code(err) == codes.Unauthenticated {
+		return errScionAccountRequired
+	}
+	return errScionRoomIdentity
+}
 
 func (h *Handler) prepareScionRoomMembers(ctx context.Context, repo string, members []string) error {
 	if h.scionRooms.connect != nil {
@@ -222,7 +245,19 @@ func (h *Handler) prepareScionRoomMembers(ctx context.Context, repo string, memb
 
 type scionAgentSession struct {
 	scionClient
-	subject string
+	subject  string
+	readOnly bool
+}
+
+func (s scionAgentSession) Call(ctx context.Context, name string, args map[string]any, out any) error {
+	if s.readOnly {
+		switch name {
+		case "ref_list", "list_dir", "read_file", "log", "diff", "issue_list", "issue_graph", "issue_get", "review_get":
+		default:
+			return errors.New("this Agent has read-only access to the Scion repository. Use room_scion_inspect for queries")
+		}
+	}
+	return s.scionClient.Call(ctx, name, args, out)
 }
 
 func (h *Handler) connectScionAsAgent(ctx context.Context, room apitypes.Room, member string) (scionClient, error) {
@@ -254,10 +289,14 @@ func (h *Handler) openScionAgentSession(ctx context.Context, repo string, identi
 	if err != nil {
 		return nil, err
 	}
-	return scionAgentSession{client, identity.Subject}, nil
+	return scionAgentSession{scionClient: client, subject: identity.Subject, readOnly: identity.MaxAction == "read"}, nil
 }
 
-func scionRoomIdentityError(w http.ResponseWriter) {
+func scionRoomIdentityError(w http.ResponseWriter, err error) {
+	if errors.Is(err, errScionAccountRequired) {
+		writeScionRepositoryError(w, err)
+		return
+	}
 	writeCodedAPIError(w, http.StatusConflict, "scion_room_identity_unavailable", errScionRoomIdentity.Error())
 }
 

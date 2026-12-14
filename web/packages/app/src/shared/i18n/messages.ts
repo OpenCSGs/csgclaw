@@ -4115,7 +4115,7 @@ export const messages = {
       scion_issue_changed: "议题状态已变化，已重新加载详情。",
       scion_flow_stage_owner_required: "该成员负责尚未完成的协作阶段，请在阶段完成后再移除。",
       scion_flow_stage_owner_missing: "请先把阶段负责人加回会话，再重新打开议题。",
-      scion_room_identity_unavailable: "无法授权房间内的 Agent。请确认已连接 Scion，且账号对当前仓库有写入权限。",
+      scion_room_identity_unavailable: "无法为选中的 Agent 授权。请检查 Scion 连接和当前账号的仓库访问权限后重试。",
       scion_comment_reply_invalid: "原评论已不可用，或引用后的回复超出长度限制。",
       drive_unmount_failed: "云盘卸载失败，当前账号已保留。请检查云盘写入状态后重试。",
       drive_login_required: "请先登录 OpenCSG。",
@@ -8627,7 +8627,7 @@ export const messages = {
       scion_flow_stage_owner_required: "This member owns an unfinished stage. Remove them after the stage is complete.",
       scion_flow_stage_owner_missing: "Add the stage owner back to the conversation before reopening the issue.",
       scion_room_identity_unavailable:
-        "Could not authorize a room Agent. Check your Scion connection and repository write access.",
+        "Could not authorize the selected Agent. Check your Scion connection and repository access, then try again.",
       scion_comment_reply_invalid: "The original comment is unavailable, or the reply with its quote is too long.",
       drive_unmount_failed:
         "The drive could not be unmounted. Your account is still signed in. Check pending writes and retry.",
