@@ -429,7 +429,7 @@ func (s *Service) forwardRemoteResponses(ctx context.Context, profile agent.Agen
 	}
 	mergeResponsesPayload(payload, profile)
 	applySessionReasoningEffort(ctx, payload, true)
-	openCSG := isOpenCSGGateway(profile)
+	openCSG := usesOpenCSGProtocol(profile)
 	if !openCSG && profile.APIProtocol != "" && profile.APIProtocol != modelpreset.Responses {
 		return s.forwardProtocol(ctx, profile, payload, "openai-response")
 	}
@@ -473,7 +473,7 @@ func (s *Service) forwardRemoteResponses(ctx context.Context, profile agent.Agen
 type responsesRequestSender func([]byte) (*http.Response, error)
 
 func (s *Service) handleRemoteResponsesResult(ctx context.Context, profile agent.AgentProfile, payload map[string]any, baseURL, apiKey string, resp *http.Response, allowReasoningRetry bool, sendResponses responsesRequestSender) (*UpstreamResponse, error) {
-	openCSG := isOpenCSGGateway(profile)
+	openCSG := usesOpenCSGProtocol(profile)
 	if resp.StatusCode == http.StatusOK && modelprovider.IsZhipuResponsesURL(baseURL) &&
 		strings.Contains(resp.Header.Get("Content-Type"), "application/json") {
 		body, err := peekModelError(resp)
@@ -1826,6 +1826,9 @@ func csghubAIGatewayTarget(ctx context.Context, client *http.Client) (string, st
 		return "", "", &HTTPError{Status: http.StatusBadGateway, Message: fmt.Sprintf("csghub auth unavailable: %v", err)}
 	}
 	baseURL, apiKey, ok, err := store.EnsureAIGatewayCredentials(ctx, client)
+	if errors.Is(err, auth.ErrGatewayLoginRequired) {
+		return "", "", &HTTPError{Status: http.StatusUnauthorized, Message: auth.ErrGatewayLoginRequired.Error()}
+	}
 	if err != nil {
 		return "", "", &HTTPError{Status: http.StatusBadGateway, Message: fmt.Sprintf("csghub auth unavailable: %v", err)}
 	}

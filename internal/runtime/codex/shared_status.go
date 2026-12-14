@@ -9,6 +9,7 @@ type AppServerStatus struct {
 	PID              int        `json:"pid,omitempty"`
 	Version          string     `json:"version,omitempty"`
 	Agents           int        `json:"agents"`
+	PendingAgents    int        `json:"pending_agents"`
 	Restarts         int        `json:"restarts"`
 	MissedHeartbeats int        `json:"missed_heartbeats"`
 	StartedAt        *time.Time `json:"started_at,omitempty"`
@@ -28,7 +29,9 @@ func (r *Runtime) AppServerStatus() AppServerStatus {
 	status := s.status
 	s.statusMu.Unlock()
 	m.mu.RLock()
-	status.Agents = len(m.sessions)
+	if status.PID != 0 {
+		status.Agents = len(m.sessions)
+	}
 	m.mu.RUnlock()
 	return status
 }
@@ -38,9 +41,13 @@ func (s *sharedServer) setState(state string, p *sharedProcess) {
 	defer s.statusMu.Unlock()
 	h := &s.status
 	h.State = state
+	h.PendingAgents = len(s.pending)
 	h.NextRestart = nil
 	switch state {
 	case "ready":
+		if h.PendingAgents > 0 {
+			h.State = "degraded"
+		}
 		if h.StartedAt != nil {
 			h.Restarts++
 		}
@@ -76,5 +83,9 @@ func (p *sharedProcess) heartbeat(misses int) {
 	}
 	now := time.Now().UTC()
 	s.status.LastHeartbeat = &now
-	s.status.State = "ready"
+	if s.status.PendingAgents == 0 {
+		s.status.State = "ready"
+	} else {
+		s.status.State = "degraded"
+	}
 }

@@ -1006,7 +1006,7 @@ func startServerWithConfigPath(ctx context.Context, run *command.Context, cfg co
 					slog.Info("desktop background manager setup finished")
 				}
 				if ctx.Err() == nil {
-					handler.ReplayPendingRoomTaskDeliveries()
+					handler.RetryStartupDeliveries(ctx)
 				}
 			}()
 			go func() {
@@ -1023,7 +1023,12 @@ func reconcileInterruptedUserInputMessages(imSvc *im.Service) error {
 		return nil
 	}
 	now := time.Now().UTC()
-	for _, room := range imSvc.ListRoomsWithOptions(im.ListMessagesOptions{IncludeThreadReplies: true}) {
+	for _, req := range imSvc.MissingDeliveryReceipts() {
+		if _, err := imSvc.DeliverMessage(req); err != nil {
+			slog.Warn("unable to mark unconfirmed delivery", "room_id", req.RoomID, "error", err)
+		}
+	}
+	for _, room := range imSvc.ActivityCandidates() {
 		for _, message := range room.Messages {
 			content, metadata, changed := channelrender.InterruptPendingQuestionActivity(message.Content, message.Metadata, now)
 			if !changed {

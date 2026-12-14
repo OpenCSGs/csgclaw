@@ -2812,7 +2812,11 @@ func (s *Service) CreateMessageOnce(req CreateMessageRequest) (Message, bool, er
 		if message.Metadata == nil {
 			message.Metadata = map[string]any{}
 		}
-		message.Metadata["diagnostics"] = map[string]any{"source_id": message.ID, "room_id": roomID}
+		receipt := map[string]any{"source_id": message.ID, "room_id": roomID}
+		if targets := s.deliveryTargetsLocked(room, message); len(targets) > 0 {
+			receipt["delivery_targets"] = targets
+		}
+		message.Metadata["diagnostics"] = receipt
 	}
 	message.RelatesTo = relatesTo
 	attachments, err := s.storeMessageAttachmentsLocked(roomID, message.ID, senderID, prepared)

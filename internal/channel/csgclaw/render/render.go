@@ -266,7 +266,7 @@ func (r *TurnRenderer) publicPromptError() PublicPromptError {
 	}
 	// Structured turn failures take precedence over incidental HTTP statuses.
 	switch r.promptErrorCode {
-	case "rate_limit_exceeded", "runtime_exited", "runtime_interrupted", "tool_limit_exceeded", "turn_timeout", "turn_usage_limit",
+	case "rate_limit_exceeded", "task_budget_exceeded", "runtime_exited", "runtime_interrupted", "tool_limit_exceeded", "turn_timeout", "turn_usage_limit",
 		"request_too_large", "context_length_exceeded", "context_compaction_failed", "empty_agent_response", "output_token_limit",
 		"capacity_exceeded", "queue_full", "user_g_rate_limit_exceeded", "user_rate_limit_exceeded", "token_plan_quota_exceeded",
 		"invalid_resource_reference", "resource_not_attached", "resource_disabled", "resource_unavailable", "resource_service_unavailable":
@@ -274,6 +274,7 @@ func (r *TurnRenderer) publicPromptError() PublicPromptError {
 	}
 	zh := strings.HasPrefix(strings.ToLower(strings.TrimSpace(r.locale)), "zh") || strings.TrimSpace(r.locale) == ""
 	messages := map[string][2]string{
+		"task_budget_exceeded":         {"父任务的累计执行预算已用完。请核对已保存的进度，将剩余工作拆成新任务。", "This task has reached its cumulative budget. Review saved progress and start a new task for the remaining work."},
 		"runtime_exited":               {"智能体进程在执行中退出。请检查活动记录和已完成的操作，再决定是否重试。", "The agent process exited during this turn. Check activity and completed actions before retrying."},
 		"runtime_interrupted":          {"智能体运行时中断了本轮执行。请在活动记录中查看已完成的步骤。", "The agent runtime interrupted this turn. Check activity for completed steps."},
 		"tool_limit_exceeded":          {"本轮工具调用已达上限，执行已停止。请查看已完成的步骤，缩小任务范围后继续。", "This turn reached its tool call limit. Check completed steps and continue with a smaller task."},

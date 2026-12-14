@@ -44,7 +44,10 @@ func (h *Handler) PublishParticipantEvent(evt im.Event) {
 	if evt.Type != im.EventTypeMessageCreated || evt.Message == nil || evt.Sender == nil {
 		return
 	}
-	room, ok := h.im.Room(evt.RoomID)
+	room, ok := h.im.RoomHeader(evt.RoomID)
+	if ok && evt.Message.RelatesTo != nil {
+		room, ok = h.im.Room(evt.RoomID)
+	}
 	if !ok || isRelaySessionTranscript(room, *evt.Message) {
 		return
 	}
@@ -426,6 +429,9 @@ func (h *Handler) enqueueParticipantMessageEventForBridgeTargetWithLifecycle(roo
 			}
 			var valid bool
 			taskID, valid = h.roomTaskSvc.ResolveProjection(room.ID, message.ID, message.Event.Key, target.bridgeID)
+			if valid && h.im != nil && h.im.HasTurnReceipt(room.ID, message.ID, h.resolveCSGClawParticipantUserID(target.bridgeID)) {
+				return true
+			}
 			if !valid {
 				return true
 			}
@@ -455,6 +461,9 @@ func (h *Handler) enqueueParticipantMessageEventForBridgeTargetWithLifecycle(roo
 		attempt := 0
 		if h.roomTaskSvc != nil && taskID != "" {
 			if task, ok := h.roomTaskSvc.Get(room.ID, taskID); ok {
+				if prior := taskmeta.Attempt(message.Metadata); prior > 0 && prior != task.Attempt && !feedback {
+					return true
+				}
 				attempt = task.Attempt
 			}
 		}

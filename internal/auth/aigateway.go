@@ -2,14 +2,20 @@ package auth
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"golang.org/x/sync/singleflight"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
 )
+
+var gatewayKeys singleflight.Group
+var ErrGatewayLoginRequired = errors.New("OpenCSG login expired; sign in again")
 
 func (s Store) EnsureAIGatewayCredentials(ctx context.Context, client *http.Client) (baseURL, apiKey string, ok bool, err error) {
 	return s.resolveAIGatewayCredentials(ctx, client, gatewayRefresh{})
@@ -81,9 +87,25 @@ func (s Store) resolveAIGatewayCredentials(ctx context.Context, client *http.Cli
 		return baseURL, "", false, fmt.Errorf("csghub user uuid is required to fetch aigateway api key")
 	}
 
-	apiKey, err := FetchBuiltinAPIKey(ctx, client, record.Account.BaseURL, record.Tokens.AccessToken, record.Account.UserID, record.Account.UserUUID)
-	if err != nil {
+	if err := ctx.Err(); err != nil {
 		return baseURL, "", false, err
+	}
+	identity, _ := json.Marshal([]string{s.path, s.csgHubProviderAuthPath, record.Account.BaseURL, record.Account.UserID, record.Account.UserUUID, record.Tokens.AccessToken, baseURL, cached.AIGatewayBuiltinAPIKey})
+	key := sha256.Sum256(identity)
+	result := gatewayKeys.DoChan(string(key[:]), func() (any, error) {
+		shared, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		return FetchBuiltinAPIKey(shared, client, record.Account.BaseURL, record.Tokens.AccessToken, record.Account.UserID, record.Account.UserUUID)
+	})
+	var apiKey string
+	select {
+	case <-ctx.Done():
+		return baseURL, "", false, ctx.Err()
+	case r := <-result:
+		if r.Err != nil {
+			return baseURL, "", false, r.Err
+		}
+		apiKey = r.Val.(string)
 	}
 	saved, err := s.saveGatewayKeyForLogin(record, cached.AIGatewayBaseURL, CSGHubProviderCredentials{
 		AIGatewayBaseURL:       baseURL,
@@ -150,6 +172,10 @@ func FetchBuiltinAPIKey(ctx context.Context, client *http.Client, baseURL, authT
 		} `json:"data"`
 	}
 	if err := doJSONWithClient(client, req, &resp); err != nil {
+		var status *responseError
+		if errors.As(err, &status) && status.status == http.StatusUnauthorized {
+			return "", ErrGatewayLoginRequired
+		}
 		return "", fmt.Errorf("get csghub ai gateway builtin api key: %w", err)
 	}
 	token := strings.TrimSpace(resp.Data.Token)
@@ -162,6 +188,13 @@ func FetchBuiltinAPIKey(ctx context.Context, client *http.Client, baseURL, authT
 func isBuiltinAIGatewayAPIKey(apiKey string) bool {
 	return strings.HasPrefix(strings.TrimSpace(apiKey), "gk_")
 }
+
+type responseError struct {
+	status  int
+	message string
+}
+
+func (e *responseError) Error() string { return fmt.Sprintf("http %d: %s", e.status, e.message) }
 
 func doJSONWithClient(client *http.Client, req *http.Request, out any) error {
 	if client == nil {
@@ -178,7 +211,7 @@ func doJSONWithClient(client *http.Client, req *http.Request, out any) error {
 		if msg == "" {
 			msg = resp.Status
 		}
-		return fmt.Errorf("http %d: %s", resp.StatusCode, msg)
+		return &responseError{resp.StatusCode, msg}
 	}
 	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
 		return fmt.Errorf("decode response: %w", err)

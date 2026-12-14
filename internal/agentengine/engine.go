@@ -201,6 +201,12 @@ func (c *conversations) Run(ctx context.Context, request TurnRequest, sink Event
 			return result
 		}
 	}
+	if request.Current != nil && !request.Current() {
+		result := TurnResult{Status: TurnCanceled}
+		turn.cancel()
+		c.engine.complete(identity, turn, result)
+		return result
+	}
 	diagnostics.From(turn.ctx).Capture("performance.load", map[string]any{"activity": diagnostics.ActivityFor(turn.ctx), "goroutines": goruntime.NumGoroutine()})
 	diagnostics.From(turn.ctx).Capture("execution.request", request)
 	diagnostics.From(turn.ctx).Capture("execution.room_configuration", request.RoomConfiguration)

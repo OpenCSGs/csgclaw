@@ -10,6 +10,7 @@ import {
 import type { WorkspaceTask, WorkspaceTeam, WorkspaceTeamEvent } from "@/models/tasks";
 
 export type CreateTeamPayload = {
+  request_id?: string;
   description?: string;
   collaboration_guide?: string;
   lead_agent_id?: string;
@@ -92,6 +93,7 @@ export async function createTeamRequest(payload: CreateTeamPayload): Promise<Wor
   const request: Record<string, unknown> = {
     title: payload.title,
   };
+  if (payload.request_id) request.request_id = payload.request_id;
   if (payload.collaboration_guide !== undefined) request.collaboration_guide = payload.collaboration_guide;
   if (payload.description !== undefined) {
     request.description = payload.description;

@@ -289,7 +289,7 @@ func (a *Adapter) Run(ctx context.Context, binding channel.Binding, event channe
 	if a.roomContext != nil {
 		request := roomtask.TurnContextRequest{
 			ConversationID: string(turn.ConversationKey), RoomID: event.RoomID,
-			ParticipantID: binding.ParticipantID, SourceID: event.MessageID, TaskID: event.TaskID,
+			ParticipantID: binding.ParticipantID, SourceID: event.MessageID, TaskID: event.TaskID, TaskAttempt: event.TaskAttempt,
 		}
 		if event.VideoRetry != nil && event.ContinuationOf != "" {
 			request.SourceID = event.ContinuationOf
@@ -307,6 +307,9 @@ func (a *Adapter) Run(ctx context.Context, binding channel.Binding, event channe
 		}
 		if current.Skip {
 			return channel.Outcome{Turn: turn, Result: agentengine.TurnResult{Status: agentengine.TurnSucceeded}}, nil
+		}
+		if current.Worker != nil {
+			turn.TaskAttempt = current.Worker.Attempt()
 		}
 		turn.Autonomous = current.Role == roomtask.TurnRoleAutonomous || current.Role == roomtask.TurnRoleScion
 	}
@@ -388,10 +391,17 @@ func (a *Adapter) Run(ctx context.Context, binding channel.Binding, event channe
 	}
 	var limits contract.TurnLimits
 	if current.Role == roomtask.TurnRoleWorker && turn.TaskID != "" {
-		limits = contract.TurnLimits{Tools: 80, Tokens: 8_000_000, Duration: 30 * time.Minute}
+		limits = contract.TurnLimits{Tools: roomtask.WorkerToolsPerTurn, Tokens: roomtask.WorkerTokensPerTurn, Duration: 30 * time.Minute}
+	}
+	var checkpoint func(contract.WorkerCheckpoint, bool) *contract.TurnError
+	var currentDispatch func() bool
+	if current.Worker != nil {
+		currentDispatch = current.Worker.Current
+		checkpoint = current.Worker.Checkpoint
 	}
 	result := conversation.Run(ctx, agentengine.TurnRequest{
-		DirectFiles:            event.DirectFiles,
+		DirectFiles: event.DirectFiles,
+		Current:     currentDispatch, Checkpoint: checkpoint,
 		Limits:                 limits,
 		MemorySource:           memorySource,
 		RoomConfiguration:      session,

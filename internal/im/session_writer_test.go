@@ -30,6 +30,13 @@ func newSessionFixture(t *testing.T) (*Service, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := s.Diagnostics().Flush(ctx); err != nil {
+			t.Errorf("flush fixture diagnostics: %v", err)
+		}
+	})
 	for _, id := range []string{"a", "b"} {
 		if _, err := s.DeliverMessage(DeliverMessageRequest{RoomID: id, SenderID: AdminUserID, MessageID: "first", Content: "first"}); err != nil {
 			t.Fatal(err)

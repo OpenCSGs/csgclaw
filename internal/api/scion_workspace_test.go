@@ -539,6 +539,9 @@ func testScionJoin(t *testing.T, fixed string) {
 		if err != nil || !ctx.ScionWorkspace || !strings.Contains(ctx.SnapshotJSON, dev.ScionBranch) || !strings.Contains(ctx.SnapshotJSON, get("docs").ScionCommit) {
 			t.Fatal("missing predecessor versions", err)
 		}
+		if !ctx.Skip {
+			t.Fatal("completed QA task was eligible for execution")
+		}
 	} else if len(remote.branches) != 2 || get("dev").ScionBranch != fixed {
 		t.Fatal("legacy branch changed")
 	}

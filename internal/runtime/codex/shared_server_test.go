@@ -376,3 +376,54 @@ func TestSharedNativeFirstPromptAfterCatalogRegistration(t *testing.T) {
 		t.Fatal("pending catalog refresh was not applied")
 	}
 }
+
+func TestSharedNativePartialRecovery(t *testing.T) {
+	f := newSharedFixture(t)
+	rt := f.runtime(true)
+	s := rt.sessionManager().(*appServerManager).shared
+	s.probeEvery = 200 * time.Millisecond
+	names := make([]string, 13)
+	for i := range names {
+		names[i] = fmt.Sprintf("test%d", i)
+	}
+	f.start(rt, names...)
+	s.mu.Lock()
+	live := s.manager.liveSession("rt-test0")
+	file := filepath.Join(live.spec.RuntimeDir, sessionFileName)
+	proc := s.current.host.cmd.Process
+	s.mu.Unlock()
+	if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := proc.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	wait := func(state string, agents, pending int) {
+		t.Helper()
+		until := time.Now().Add(12 * time.Second)
+		for {
+			status := rt.AppServerStatus()
+			if status.State == state && status.Agents == agents && status.PendingAgents == pending && status.Restarts == 1 && status.LastHeartbeat != nil {
+				return
+			}
+			if time.Now().After(until) {
+				t.Fatalf("status: %+v", status)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	wait("degraded", 12, 1)
+	result := f.run(f.ctx, rt, "test1", "hello")
+	call := f.next(result)
+	close(call.release)
+	if res := <-result; res.Error != nil {
+		t.Fatal(res.Error)
+	}
+	if err := os.WriteFile(file, []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	wait("ready", 13, 0)
+}

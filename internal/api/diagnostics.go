@@ -137,7 +137,7 @@ func (h *Handler) diagnosticSource(roomID, sourceID string, recorded bool) *diag
 			content = []rune(message.Attachments[0].Name)
 		}
 		primary := ""
-		if room, ok := h.im.Room(roomID); ok && room.IsOnDemand() {
+		if room, ok := h.im.RoomHeader(roomID); ok && room.IsOnDemand() {
 			primary = h.runtimeAgentIDForBridgeID(room.ManagerID)
 		}
 		return &diagnosticSource{ID: sourceID, SenderName: name, Content: string(content), CreatedAt: message.CreatedAt, State: state, PrimaryAgentID: primary}

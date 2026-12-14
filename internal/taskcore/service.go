@@ -531,6 +531,18 @@ func (s *Service) ListByAssignment(assignmentType, assignmentID string) []Task {
 	return out
 }
 
+// Event looks up an immutable committed event without cloning the entire history.
+func (s *Service) Event(rootID string, seq int64) (TaskEvent, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	events := s.events[rootID]
+	i := sort.Search(len(events), func(i int) bool { return events[i].Seq >= seq })
+	if i < len(events) && events[i].Seq == seq {
+		return events[i], true
+	}
+	return TaskEvent{}, false
+}
+
 func (s *Service) Events(rootID string) []TaskEvent {
 	s.mu.Lock()
 	defer s.mu.Unlock()
