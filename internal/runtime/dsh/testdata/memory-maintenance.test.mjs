@@ -72,6 +72,7 @@ test('ordinary completed chat is captured immediately and distilled only after t
   assert.ok(f.store.read().content.includes('Chinese'));
   assert.equal(f.state().pending.length, 0);
   assert.equal(f.calls[0].provider, 'configured-provider');
+  for (const call of f.calls) assert.equal(call.sessionId, undefined);
   assert.ok(JSON.parse(f.calls[0].messages[0].content[0].text).conversation.includes('我的工作文档'));
 });
 

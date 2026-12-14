@@ -92,10 +92,12 @@ export function startMemoryMaintenance(ctx, store, config, clock = {}) {
     const generate = async () => {
       const blocks = new Map();
       let finish;
+      // A background job can overlap a new prompt in the source session.
+      // Keep its model requests outside the active turn's Auto routing context.
       for await (const chunk of ctx.llm.stream({
         provider: config.model ? 'deepseek-official' : job.route.provider,
         model: config.model || job.route.model, signal: abort.signal,
-        maxTokens: system === extractionPolicy ? 8192 : 32768, tools: [], sessionId: job.sessionId, system,
+        maxTokens: system === extractionPolicy ? 8192 : 32768, tools: [], system,
         messages: [{id: crypto.randomUUID(), role: 'user', source: {kind: 'plugin', plugin: 'csgclaw-memory'}, content: [{type: 'text', text: redactMemory(JSON.stringify(input))}]}],
       })) {
         abort.signal.throwIfAborted();

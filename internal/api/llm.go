@@ -290,13 +290,31 @@ func writeLLMError(w http.ResponseWriter, err error) {
 	http.Error(w, err.Error(), http.StatusInternalServerError)
 }
 
+// DSH sends the ACP session ID on every Chat Completions request, including
+// tool follow-ups. Only a live prompt can supply the corresponding turn ID.
+func (h *Handler) withDSHTurn(r *http.Request, agentID string) *http.Request {
+	session := r.Header.Get("X-DeepSeek-Harness-Session-Id")
+	if session == "" || len(session) > 256 || r.Header.Get("X-DeepSeek-Harness-Compact") != "" {
+		return r
+	}
+	rt := h.dshRuntime()
+	if rt == nil {
+		return r
+	}
+	turn := rt.ActiveTurnID(agentID, session)
+	if turn == "" {
+		return r
+	}
+	return r.WithContext(llm.WithNativeRequestMetadata(r.Context(), session, string(turn)))
+}
+
 // Codex includes stable session and turn IDs on each HTTP model request.
 // Bind diagnostics and usage completeness only with that exact identity.
 // Requests without it are never assigned by Agent identity alone.
 func (h *Handler) withLLMDiagnostic(r *http.Request, agentID string) *http.Request {
 	threadID, turnID := nativeLLMRequestIDs(r)
 	if threadID == "" || turnID == "" {
-		return r
+		return h.withDSHTurn(r, agentID)
 	}
 	ctx := llm.WithNativeRequestMetadata(r.Context(), threadID, turnID)
 	if h.im != nil {
