@@ -30,7 +30,7 @@ func TestDriveSearchAllProjects(t *testing.T) {
 		{"absent", nil},
 	} {
 		got, err := cache.Search(t.Context(), &Files{}, tc.term, 0)
-		if err != nil || !slices.Equal(got.Entries, tc.want) || got.NextCursor != 0 {
+		if err != nil || got.CalculatedAt == nil || !got.CalculatedAt.Equal(s.at) || !slices.Equal(got.Entries, tc.want) || got.NextCursor != 0 {
 			t.Fatalf("%s: %+v, %v", tc.term, got, err)
 		}
 	}

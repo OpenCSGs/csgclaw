@@ -1,7 +1,6 @@
 import { useAppQueryClient } from "@/shared/lib/queryClient";
 import { useQuery } from "@tanstack/react-query";
 import { getPersonalDrive, type PersonalDrive } from "@/api/driveWorkspace";
-import { listDriveFiles } from "@/api/driveFiles";
 import { isAuthenticated, type AuthStatus } from "@/models/auth";
 
 export function usePersonalDrive(account?: AuthStatus | null) {
@@ -19,15 +18,10 @@ export function usePersonalDrive(account?: AuthStatus | null) {
   return { ...query, unavailable };
 }
 
-export function personalDriveFilesKey(drive: PersonalDrive) {
-  return ["drive-files", drive.drive_id];
+export function personalDriveKey(driveID: string) {
+  return ["drive", driveID] as const;
 }
 
-export function usePersonalDriveDirectory(drive: PersonalDrive, path: string, enabled = true) {
-  return useQuery({
-    queryKey: [...personalDriveFilesKey(drive), path],
-    queryFn: ({ signal }) => listDriveFiles(drive.drive_id, path, signal),
-    enabled,
-    retry: false,
-  });
+export function personalDriveFilesKey(drive: PersonalDrive) {
+  return [...personalDriveKey(drive.drive_id), "files"] as const;
 }

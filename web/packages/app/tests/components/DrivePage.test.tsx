@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import {
@@ -25,7 +25,7 @@ beforeEach(() => {
   vi.mocked(getDriveUsage).mockResolvedValue({ status: "ready", used_bytes: 0, directory_bytes: {} });
 });
 
-function renderDrive(canOpen = true) {
+function renderDrive(canOpen = true, route = "/drive") {
   vi.mocked(getPersonalDrive).mockResolvedValue({ ...drive, can_open_locally: canOpen });
   const t = createTranslator("en");
   const controller = {
@@ -37,7 +37,7 @@ function renderDrive(canOpen = true) {
     },
   } as WorkspaceController;
   return render(
-    <MemoryRouter initialEntries={["/drive"]}>
+    <MemoryRouter initialEntries={[route]}>
       <WorkspaceControllerProvider controller={controller}>
         <DrivePage />
       </WorkspaceControllerProvider>
@@ -140,24 +140,87 @@ test("shows file sizes, folder sizes, used space and quota in binary units", asy
   expect(table.getByRole("cell", { name: "10 KiB" })).toBeVisible();
 });
 
-test("refreshes the file list from the Sync button", async () => {
-  const user = userEvent.setup();
-  const file = {
-    name: "notes.md",
-    path: "notes.md",
-    is_dir: false,
-    size_bytes: 24,
-    modified_at: "",
-    mime_type: "text/markdown",
-  };
-  vi.mocked(listDriveFiles).mockResolvedValue([file]);
-  renderDrive();
-  await screen.findByText(file.name);
+test("refreshes both visible directories and usage every three seconds and immediately on return", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  const list = vi.mocked(listDriveFiles).mockClear();
+  const usage = vi.mocked(getDriveUsage).mockClear();
+  list.mockImplementation(async (_, path) => (path ? [documentFile] : [projectFolder]));
+  usage.mockResolvedValue({ status: "calculating", directory_bytes: null });
+  const view = renderDrive(true, "/drive?dir=Project");
+  try {
+    await screen.findByText(documentFile.name);
+    expect(screen.queryByRole("button", { name: "Sync" })).toBeNull();
+    expect(list.mock.calls.map(([, path]) => path)).toEqual(["", "Project"]);
+    expect(usage).toHaveBeenCalledTimes(1);
 
-  vi.mocked(listDriveFiles).mockResolvedValue([{ ...file, name: "updated.md", path: "updated.md" }]);
-  await user.click(screen.getByRole("button", { name: "Sync" }));
-  expect(await screen.findByText("updated.md")).toBeVisible();
-  expect(screen.getByRole("button", { name: "Sync" })).toHaveTextContent("Sync");
+    list.mockImplementation(async (_, path) =>
+      path
+        ? [{ ...documentFile, name: "updated.md" }]
+        : [projectFolder, { ...projectFolder, name: "New project folder" }],
+    );
+    usage.mockResolvedValue({ status: "ready", used_bytes: 24, quota_bytes: 0, directory_bytes: {} });
+    await act(() => vi.advanceTimersByTimeAsync(2_999));
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(usage).toHaveBeenCalledTimes(1);
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(await screen.findByText("updated.md")).toBeVisible();
+    expect(screen.getByRole("button", { name: "New project folder" })).toBeVisible();
+    expect(screen.getByText("Used 24 B / Unlimited")).toBeVisible();
+
+    list.mockClear();
+    usage.mockClear();
+    visibility.mockReturnValue("hidden");
+    fireEvent(document, new Event("visibilitychange", { bubbles: true }));
+    await act(() => vi.advanceTimersByTimeAsync(9_000));
+    expect(list).not.toHaveBeenCalled();
+    expect(usage).not.toHaveBeenCalled();
+
+    list.mockImplementation(async (_, path) => (path ? [{ ...documentFile, name: "returned.md" }] : [projectFolder]));
+    visibility.mockReturnValue("visible");
+    fireEvent(document, new Event("visibilitychange", { bubbles: true }));
+    expect(await screen.findByText("returned.md")).toBeVisible();
+    expect(list.mock.calls.map(([, path]) => path)).toEqual(["", "Project"]);
+    expect(usage).toHaveBeenCalledTimes(1);
+    await act(() => vi.advanceTimersByTimeAsync(3_000));
+    expect(usage).toHaveBeenCalledTimes(2);
+  } finally {
+    view.unmount();
+    visibility.mockRestore();
+    vi.useRealTimers();
+  }
+});
+
+test("refreshes the current search results page when usage updates", async () => {
+  const user = userEvent.setup();
+  let name = "page-two.md";
+  vi.mocked(listDriveFiles).mockResolvedValue([]);
+  vi.mocked(searchDriveFiles).mockImplementation(async (_, __, cursor) =>
+    cursor
+      ? { status: "ready", entries: [{ path: name, is_dir: false }] }
+      : { status: "ready", entries: [], next_cursor: 100 },
+  );
+  renderDrive();
+  await user.type(await screen.findByRole("searchbox"), "page");
+  await user.click(await screen.findByRole("button", { name: "Next page" }));
+  expect(await screen.findByRole("button", { name })).toBeVisible();
+
+  name = "updated-page-two.md";
+  vi.mocked(getDriveUsage).mockResolvedValue({
+    status: "ready",
+    directory_bytes: {},
+    calculated_at: "2026-12-14T01:00:00Z",
+  });
+  fireEvent(window, new Event("focus"));
+  expect(await screen.findByRole("button", { name })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Previous page" })).toBeEnabled();
+  vi.mocked(searchDriveFiles).mockResolvedValue({
+    status: "calculating",
+    calculated_at: "2026-12-14T01:00:03Z",
+    entries: [],
+  });
+  fireEvent(window, new Event("focus"));
+  expect(await screen.findByText("No matching files or folders")).toBeVisible();
 });
 
 test("reveals a drive file through its actions menu", async () => {
@@ -351,8 +414,9 @@ test("preserves the checked type across a directory refresh and requires reselec
   const checkbox = await screen.findByRole("checkbox", { name: "Select notes.md" });
   await user.click(checkbox);
   entry = { ...documentFile, is_dir: true };
-  await user.click(screen.getByRole("button", { name: "Sync" }));
+  fireEvent(document, new Event("visibilitychange", { bubbles: true }));
   await within(screen.getByRole("table")).findByRole("button", { name: documentFile.name });
+  vi.mocked(listDriveFiles).mockClear();
   await user.click(screen.getByRole("button", { name: "Download" }));
   expect(download).toHaveBeenCalledWith(
     drive.drive_id,
@@ -361,8 +425,9 @@ test("preserves the checked type across a directory refresh and requires reselec
     expect.any(AbortSignal),
   );
   const alert = await screen.findByRole("alert");
-  expect(alert).toHaveTextContent("“notes.md” changed type. Refresh and select it again.");
-  await user.click(within(alert).getByRole("button", { name: "Sync" }));
+  expect(alert).toHaveTextContent("“notes.md” changed type. Select it again.");
+  expect(within(alert).queryByRole("button")).toBeNull();
+  expect(listDriveFiles).toHaveBeenCalledWith(drive.drive_id, "", expect.any(AbortSignal));
   expect(screen.queryByRole("button", { name: "Download" })).not.toBeInTheDocument();
   await user.click(checkbox);
   await user.click(screen.getByRole("button", { name: "Download" }));

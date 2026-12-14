@@ -5,6 +5,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"time"
 )
 
 type EntryRef struct {
@@ -18,9 +19,10 @@ type indexedEntry struct {
 }
 
 type SearchResults struct {
-	Status     string     `json:"status"`
-	Entries    []EntryRef `json:"entries"`
-	NextCursor int        `json:"next_cursor,omitempty"`
+	Status       string     `json:"status"`
+	CalculatedAt *time.Time `json:"calculated_at,omitempty"`
+	Entries      []EntryRef `json:"entries"`
+	NextCursor   int        `json:"next_cursor,omitempty"`
 }
 
 // Only build the name index when a snapshot is searched. Directory totals can
@@ -51,6 +53,7 @@ func (c *UsageCache) Search(ctx context.Context, f *Files, query string, cursor 
 	if s == nil {
 		return result, nil
 	}
+	result.CalculatedAt = &s.at
 	s.searchOnce.Do(s.buildSearchIndex)
 	query = strings.ToLower(query)
 	for i := cursor; i < len(s.index); i++ {

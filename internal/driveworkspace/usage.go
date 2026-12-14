@@ -91,6 +91,8 @@ type usageEntry struct {
 	cancel                  context.CancelFunc
 }
 
+const usageRefreshInterval = 3 * time.Second
+
 // UsageCache keeps the signed-in account's directory totals between page requests.
 type UsageCache struct {
 	mu    sync.Mutex
@@ -134,8 +136,11 @@ func (c *UsageCache) snapshot(f *Files, refresh bool) (*usageSnapshot, string) {
 		e = &usageEntry{owner: a.owner, endpoint: a.s3, bucket: a.Bucket}
 		c.entry = e
 	}
-	if e.cancel == nil && (refresh || !time.Now().Before(e.retryAt)) {
+	now := time.Now()
+	if e.cancel == nil && (refresh || !now.Before(e.retryAt)) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		// Measure from the start so a completed scan is eligible at the next page poll.
+		e.retryAt = now.Add(usageRefreshInterval)
 		e.status, e.cancel = "calculating", cancel
 		go func() {
 			defer cancel()
@@ -147,7 +152,7 @@ func (c *UsageCache) snapshot(f *Files, refresh bool) (*usageSnapshot, string) {
 				e.status, e.retryAt = "unavailable", time.Now().Add(30*time.Second)
 				return
 			}
-			e.snapshot, e.status, e.retryAt = s, "ready", s.at.Add(time.Minute)
+			e.snapshot, e.status = s, "ready"
 		}()
 	}
 	return e.snapshot, e.status
