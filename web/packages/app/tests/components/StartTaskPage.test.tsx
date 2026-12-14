@@ -550,26 +550,33 @@ describe("StartTaskPage task preparation", () => {
     );
     expect(sendMessageRequest).toHaveBeenCalledWith(expect.objectContaining({ room_id: room.id, content: "hi" }));
   });
-  it("preloads workspace repositories once and refreshes them on request", async () => {
-    const list = vi.mocked(scionRepositories).mockClear();
-    const user = userEvent.setup();
-    setup("/new?team=team-1");
-    expect(list).not.toHaveBeenCalled();
-    await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
-    expect(list).toHaveBeenCalledExactlyOnceWith(expect.any(AbortSignal), "");
-    await user.click(screen.getByRole("option", { name: "iaWorkdirCsgScionEntry" }));
-    expect(screen.getByRole("option", { name: "acme/demo" })).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "scionLocal" }));
-    await user.click(screen.getByRole("option", { name: "iaWorkdirCsgScionEntry" }));
-    expect(screen.getByRole("option", { name: "acme/demo" })).toBeVisible();
-    expect(list).toHaveBeenCalledTimes(1);
+  it.each(["/new", "/new?team=team-1"])(
+    "opens the preloaded workspace list directly and refreshes on request (%s)",
+    async (path) => {
+      const list = vi.mocked(scionRepositories).mockClear();
+      vi.mocked(fetchAppResources).mockClear();
+      const user = userEvent.setup();
+      setup(path);
+      expect(list).not.toHaveBeenCalled();
+      await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
+      expect(list).toHaveBeenCalledExactlyOnceWith(expect.any(AbortSignal), "");
+      await user.click(screen.getByRole("option", { name: "iaWorkdirCsgScionEntry" }));
+      expect(fetchAppResources).not.toHaveBeenCalled();
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(screen.getByRole("combobox", { name: "scionSearch" })).toHaveFocus();
+      expect(screen.getByRole("option", { name: "acme/demo" })).toBeVisible();
+      await user.click(screen.getByRole("button", { name: "scionLocal" }));
+      await user.click(screen.getByRole("option", { name: "iaWorkdirCsgScionEntry" }));
+      expect(screen.getByRole("option", { name: "acme/demo" })).toBeVisible();
+      expect(list).toHaveBeenCalledTimes(1);
 
-    list.mockResolvedValueOnce({ repos: ["acme/new"], truncated: false });
-    await user.click(screen.getByRole("button", { name: "scionRefresh" }));
-    expect(await screen.findByRole("option", { name: "acme/new" })).toBeVisible();
-    expect(screen.queryByRole("option", { name: "acme/demo" })).not.toBeInTheDocument();
-    expect(list).toHaveBeenCalledTimes(2);
-  });
+      list.mockResolvedValueOnce({ repos: ["acme/new"], truncated: false });
+      await user.click(screen.getByRole("button", { name: "scionRefresh" }));
+      expect(await screen.findByRole("option", { name: "acme/new" })).toBeVisible();
+      expect(screen.queryByRole("option", { name: "acme/demo" })).not.toBeInTheDocument();
+      expect(list).toHaveBeenCalledTimes(2);
+    },
+  );
   it("shares an in-flight preload with the repository picker and allows retry after failure", async () => {
     let fail!: (error: Error) => void;
     const pending = new Promise<never>((_, reject) => {
@@ -610,7 +617,7 @@ describe("StartTaskPage task preparation", () => {
     );
     const chooseRepo = async () => {
       await user.click(screen.getByRole("option", { name: "iaWorkdirCsgScionEntry" }));
-      if (direct) await user.click(screen.getByRole("button", { name: "scionWorkspaceRepository" }));
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
       await user.type(await screen.findByPlaceholderText("scionSearch"), "demo");
       await user.click(await screen.findByRole("option", { name: "acme/demo" }));
     };
@@ -701,11 +708,9 @@ describe("StartTaskPage task preparation", () => {
       const prompt = screen.getByRole("textbox", { name: "taskEntryPrompt" });
       await user.type(prompt, "Keep this draft");
       await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
-      expect(list).not.toHaveBeenCalled();
-      await user.click(screen.getByRole("option", { name: "iaWorkdirCsgScionEntry" }));
       expect(list).toHaveBeenCalledTimes(1);
-      expect(screen.queryByRole("dialog", { name: "CSGScion" })).not.toBeInTheDocument();
-      await user.click(screen.getByRole("button", { name: "scionWorkspaceRepository" }));
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      await user.click(screen.getByRole("option", { name: "iaWorkdirCsgScionEntry" }));
       const dialog = await screen.findByRole("dialog", { name: "CSGScion" });
       expect(list).toHaveBeenCalledTimes(1);
       expect(screen.queryByRole("option", { name: "acme/demo" })).not.toBeInTheDocument();

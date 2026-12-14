@@ -40,13 +40,11 @@ export function TaskScionPicker({
   onSelect,
   onClose,
   onCloseAutoFocus,
-  onBrowseWorkspace,
   disabled,
   t,
 }: TaskScionChoice & {
   open: boolean;
   onClose: () => void;
-  onBrowseWorkspace?: () => void;
   onCloseAutoFocus: (event: Event) => void;
   disabled: boolean;
   t: TranslateFn;
@@ -186,14 +184,6 @@ export function TaskScionPicker({
           </div>
         </DialogHeader>
         <DialogBody>
-          {onBrowseWorkspace && (
-            <div className="mb-4 flex flex-col items-start gap-1">
-              <Button size="sm" disabled={disabled || saving} onClick={onBrowseWorkspace}>
-                {t("scionWorkspaceRepository")}
-              </Button>
-              <p className="text-sm text-[var(--muted)]">{t("scionWorkspaceHint")}</p>
-            </div>
-          )}
           {awaitingAuthorization ? (
             <p role="status">{t("taskScionAwaitingAuthorization")}</p>
           ) : needsReconnect ? (
