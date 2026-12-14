@@ -20,6 +20,7 @@ import type {
   IMUser,
   LocaleCode,
   ParticipantWorkStage,
+  ThreadSelection,
   ThreadView,
   TranslateFn,
   UsersById,
@@ -84,7 +85,7 @@ export type ConversationPaneProps = {
   activityActive?: boolean;
   cloudSendConfirmation?: CloudSendConfirmation | null;
   memberPanelProps?: RoomMembersPanelProps | null;
-  activeThreadRootID?: string;
+  activeThreadSelection?: ThreadSelection | null;
   activeThreadView?: ThreadView | null;
   agents?: AgentLike[];
   authBusyProvider: string;

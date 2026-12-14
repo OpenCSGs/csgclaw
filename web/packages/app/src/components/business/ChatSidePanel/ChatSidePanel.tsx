@@ -42,7 +42,7 @@ import { fetchMessagePageRequest } from "@/api/im";
 import { usesCollaborationTranscript } from "@/models/collaborationTranscript";
 import type { AttachmentPreviewItem } from "@/models/attachments";
 import type { AgentLike } from "@/models/agents";
-import type { IMConversation, LocaleCode, TranslateFn, UsersById } from "@/models/conversations";
+import type { IMConversation, LocaleCode, ThreadSelection, TranslateFn, UsersById } from "@/models/conversations";
 import type { CitationSelection } from "@/components/business/MessageContent";
 import { CHAT_SIDE_PANEL_WIDTH_STORAGE_KEY } from "@/shared/storage/keys";
 import { ScionFiles } from "./ScionFiles";
@@ -67,7 +67,7 @@ export type ChatSidePanelProps = {
   onPreview: (item: AttachmentPreviewItem) => void;
   onSources?: (selection: CitationSelection) => void;
   onCollapse: () => void;
-  activeThreadRootID?: string;
+  activeThreadSelection?: ThreadSelection | null;
   threadPanel?: ReactNode;
   roomTasksPanel?: ReactNode;
   activityActive?: boolean;
@@ -101,7 +101,7 @@ export function ChatSidePanel({
   onPreview,
   onSources,
   onCollapse,
-  activeThreadRootID,
+  activeThreadSelection,
   threadPanel,
   roomTasksPanel,
   activityActive = true,
@@ -220,6 +220,13 @@ export function ChatSidePanel({
       window.removeEventListener("resize", measure);
     };
   }, []);
+  // Follow explicit selections only. Tab changes and live reply updates must not take focus back.
+  useEffect(() => {
+    if (activeThreadSelection?.roomID === roomID)
+      openTab({ id: "thread", kind: "thread", rootID: activeThreadSelection.rootID });
+  }, [activeThreadSelection, openTab, roomID]);
+
+  const activeThreadRootID = activeThreadSelection?.rootID;
   const threadRoot = active?.kind === "thread" ? active.rootID : "";
   const threadActivation = useRef<{ roomID: string; rootID: string } | null>(null);
   useEffect(() => {

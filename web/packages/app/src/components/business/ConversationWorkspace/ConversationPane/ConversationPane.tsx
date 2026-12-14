@@ -253,7 +253,7 @@ function ConversationPaneContent({
   onMessageAction,
   onPreserveMessageAnchor = () => {},
   onOpenAgentDetail,
-  activeThreadRootID,
+  activeThreadSelection,
   activeThreadView,
   threadLoading,
   threadError,
@@ -289,7 +289,8 @@ function ConversationPaneContent({
     suspended: Boolean(memberPanelProps),
   });
   const { openPreview, openActivity, openSources } = tools;
-  const { openTab, closeTab, state: sideState } = tools.controller;
+  const { closeTab } = tools.controller;
+  const activeThreadRootID = activeThreadSelection?.rootID;
   const [clearMessagesDialogOpen, setClearMessagesDialogOpen] = useState(false);
   const [deleteRoomDialogOpen, setDeleteRoomDialogOpen] = useState(false);
   const [deleteRoomBusy, setDeleteRoomBusy] = useState(false);
@@ -457,14 +458,6 @@ function ConversationPaneContent({
     },
     [agentDetailPanelProps, onPreserveMessageAnchor, onToggleChannelTools, openPreview, memberPanelProps],
   );
-
-  const previousThreadRoot = useRef<string | undefined>(undefined);
-  useEffect(() => {
-    if (previousThreadRoot.current === activeThreadRootID) return;
-    previousThreadRoot.current = activeThreadRootID;
-    if (activeThreadRootID && !sideState.tabs.some((tab) => tab.kind === "thread" && tab.rootID === activeThreadRootID))
-      openTab({ id: "thread", kind: "thread", rootID: activeThreadRootID });
-  }, [activeThreadRootID, sideState.tabs, openTab]);
 
   const handleCloseThread = useCallback(() => {
     closeTab("thread");
@@ -794,7 +787,7 @@ function ConversationPaneContent({
         onPreview={(item) => handlePreviewAttachment({ items: [item], index: 0 }, "files")}
         onSources={handleOpenCitation}
         onCollapse={tools.collapse}
-        activeThreadRootID={activeThreadRootID}
+        activeThreadSelection={activeThreadSelection}
         threadPanel={threadPanel}
         roomTasksPanel={taskPanel}
         activityActive={activityActive}
