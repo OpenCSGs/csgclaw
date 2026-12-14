@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 )
 
@@ -18,6 +19,16 @@ const (
 )
 
 var versionPattern = regexp.MustCompile(`(?i)(?:^|[^0-9])v?(\d+)\.(\d+)\.(\d+)(?:-([0-9a-z.-]+))?`)
+
+// DSH wire generations. The 0.1.7 release switched the DeepSeek provider from
+// OpenAI chat completions to Anthropic Messages and replaced the
+// DSH_PERMISSION_MODE environment variable with permission presets. Both
+// generations are supported; callers use the generation to select the right
+// bridge routes and configuration shape.
+const (
+	GenerationLegacy = "legacy"
+	GenerationModern = "modern"
+)
 
 type CommandRunner func(context.Context, string, ...string) ([]byte, error)
 
@@ -62,6 +73,46 @@ func (p Provider) Resolve(ctx context.Context) (Info, error) {
 		info.Version = version
 	}
 	return info, nil
+}
+
+// Generation classifies a parsed DSH version into its configuration/wire
+// generation. Unknown version strings return an empty generation so callers
+// keep the legacy behavior.
+func Generation(version string) string {
+	match := versionPattern.FindStringSubmatch(strings.TrimSpace(version))
+	if len(match) < 4 {
+		return ""
+	}
+	major, majorErr := strconv.Atoi(match[1])
+	minor, minorErr := strconv.Atoi(match[2])
+	patch, patchErr := strconv.Atoi(match[3])
+	if majorErr != nil || minorErr != nil || patchErr != nil {
+		return ""
+	}
+	if major > 0 || minor > 1 || (minor == 1 && patch >= 7) {
+		return GenerationModern
+	}
+	return GenerationLegacy
+}
+
+// IsSupported reports whether the version falls inside the range this
+// integration has validated (>=0.1.5). Versions older than 0.1.5 are treated
+// as incompatible instead of being silently mapped onto the legacy generation.
+func IsSupported(version string) bool {
+	match := versionPattern.FindStringSubmatch(strings.TrimSpace(version))
+	if len(match) < 4 {
+		return true
+	}
+	major, majorErr := strconv.Atoi(match[1])
+	minor, minorErr := strconv.Atoi(match[2])
+	patch, patchErr := strconv.Atoi(match[3])
+	if majorErr != nil || minorErr != nil || patchErr != nil {
+		return true
+	}
+	if major != 0 {
+		return true
+	}
+	return minor > 1 || (minor == 1 && patch >= 5)
 }
 
 func (p Provider) resolvePath() (string, error) {

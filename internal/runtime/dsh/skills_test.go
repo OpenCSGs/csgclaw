@@ -25,7 +25,7 @@ func TestSkillProjectionPreservesFilesAndPermissions(t *testing.T) {
 		}
 	}
 	for _, enabled := range []bool{false, true, false} {
-		if err := writeRuntimePatch(filepath.Join(root, patchFileName), agentruntime.Profile{}, nil); err != nil {
+		if err := writeRuntimePatch(filepath.Join(root, patchFileName), agentruntime.Profile{}, nil, "", "", ""); err != nil {
 			t.Fatal(err)
 		}
 		if err := projectSkills(root, source, map[string]skill.State{"reviewer": {Enabled: enabled}, "team/reviewer": {Enabled: enabled}}); err != nil {

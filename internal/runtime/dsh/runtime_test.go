@@ -503,7 +503,7 @@ func TestBuildEnvironmentSeparatesBridgeAndWebSearchCredentials(t *testing.T) {
 				APIKey:  "bridge-key",
 				ModelID: "test-model",
 				Env:     test.profileEnv,
-			}, "/isolated/dsh-home", PermissionModeReadOnly))
+			}, "/isolated/dsh-home", PermissionModeReadOnly, ""))
 
 			if got := env[llmAPIKeyEnvName]; got != "bridge-key" {
 				t.Fatalf("%s = %q, want bridge credential", llmAPIKeyEnvName, got)
@@ -659,7 +659,7 @@ func TestRuntimeConfigChangeDropsPersistedSessionMappings(t *testing.T) {
 		Sessions:       map[string]string{"room-1": "session-1"},
 	}
 
-	unchanged, changed := sessionsForRuntimeConfig(persisted, PermissionModeWorkspaceWrite, defaultWorkspace, defaultWorkspace)
+	unchanged, changed := sessionsForRuntimeConfig(persisted, "", PermissionModeWorkspaceWrite, defaultWorkspace, defaultWorkspace)
 	if changed || unchanged["room-1"] != "session-1" {
 		t.Fatalf("unchanged permission sessions = %v, changed = %v", unchanged, changed)
 	}
@@ -668,21 +668,21 @@ func TestRuntimeConfigChangeDropsPersistedSessionMappings(t *testing.T) {
 		t.Fatal("sessionsForRuntimeConfig() aliased persisted session metadata")
 	}
 
-	reset, changed := sessionsForRuntimeConfig(persisted, PermissionModeReadOnly, defaultWorkspace, defaultWorkspace)
+	reset, changed := sessionsForRuntimeConfig(persisted, "", PermissionModeReadOnly, defaultWorkspace, defaultWorkspace)
 	if !changed || len(reset) != 0 {
 		t.Fatalf("changed permission sessions = %v, changed = %v; want empty reset", reset, changed)
 	}
 
 	legacy := runtimeMetadata{Sessions: map[string]string{"room-legacy": "session-legacy"}}
-	legacySessions, changed := sessionsForRuntimeConfig(legacy, PermissionModeWorkspaceWrite, defaultWorkspace, defaultWorkspace)
+	legacySessions, changed := sessionsForRuntimeConfig(legacy, "", PermissionModeWorkspaceWrite, defaultWorkspace, defaultWorkspace)
 	if changed || legacySessions["room-legacy"] != "session-legacy" {
 		t.Fatalf("legacy default permission sessions = %v, changed = %v", legacySessions, changed)
 	}
-	reset, changed = sessionsForRuntimeConfig(legacy, PermissionModeDangerFullAccess, defaultWorkspace, defaultWorkspace)
+	reset, changed = sessionsForRuntimeConfig(legacy, "", PermissionModeDangerFullAccess, defaultWorkspace, defaultWorkspace)
 	if !changed || len(reset) != 0 {
 		t.Fatalf("legacy sessions after enabling full access = %v, changed = %v; want empty reset", reset, changed)
 	}
-	reset, changed = sessionsForRuntimeConfig(persisted, PermissionModeWorkspaceWrite, otherWorkspace, defaultWorkspace)
+	reset, changed = sessionsForRuntimeConfig(persisted, "", PermissionModeWorkspaceWrite, otherWorkspace, defaultWorkspace)
 	if !changed || len(reset) != 0 {
 		t.Fatalf("changed workspace sessions = %v, changed = %v; want empty reset", reset, changed)
 	}
@@ -1655,7 +1655,7 @@ func TestEnvironmentReplacesInheritedCallbackURL(t *testing.T) {
 	t.Setenv("csgclaw_base_url", "http://host.docker.internal:63423")
 	env, _, err := buildEnvironmentWithExtensions(agentruntime.Profile{
 		Env: map[string]string{"CSGCLAW_BASE_URL": "http://127.0.0.1:19091"},
-	}, t.TempDir(), PermissionModeReadOnly, nil)
+	}, t.TempDir(), PermissionModeReadOnly, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1719,5 +1719,134 @@ func TestOversizedEditedWorkspaceImageUsesPath(t *testing.T) {
 	defer cleanup()
 	if turnErr != nil || len(blocks) != 1 || blocks[0].Type != "text" || !strings.Contains(blocks[0].Text, "edited.png") {
 		t.Fatalf("oversized edited image blocks = %+v, error = %v", blocks, turnErr)
+	}
+}
+
+func TestDSHProviderSettingsOmitsLegacyProtocol(t *testing.T) {
+	settings := dshProviderSettings(agentruntime.Profile{BaseURL: "http://127.0.0.1:1/llm", APIKey: "key", ModelID: "model"})
+	if _, found := settings["protocol"]; found {
+		t.Fatalf("settings still pin a wire protocol: %#v", settings)
+	}
+	if settings["baseURL"] != "http://127.0.0.1:1/llm" {
+		t.Fatalf("baseURL = %v", settings["baseURL"])
+	}
+}
+
+func TestPermissionPatchMatchesRuntimeGeneration(t *testing.T) {
+	if got := permissionPatch(dshcli.GenerationLegacy, PermissionModeReadOnly, "/workspace"); got != "" {
+		t.Fatalf("legacy permission patch = %q, want empty", got)
+	}
+	for _, test := range []struct {
+		mode     string
+		sandbox  string
+		approval string
+	}{
+		{mode: PermissionModeReadOnly, sandbox: "read-only", approval: "ask"},
+		{mode: PermissionModeWorkspaceWrite, sandbox: "workspace-write", approval: "ask"},
+		{mode: PermissionModeDangerFullAccess, sandbox: "danger-full-access", approval: "never"},
+	} {
+		patch := permissionPatch(dshcli.GenerationModern, test.mode, "/work space")
+		for _, want := range []string{
+			"- id: sandbox-policy",
+			`mode: "` + test.sandbox + `"`,
+			`workspaceRoot: "/work space"`,
+			"- id: approval",
+			`policy: "` + test.approval + `"`,
+			"- id: permission",
+		} {
+			if !strings.Contains(patch, want) {
+				t.Fatalf("permission patch for %s missing %q:\n%s", test.mode, want, patch)
+			}
+		}
+	}
+}
+
+func TestBuildEnvironmentPermissionModeFollowsGeneration(t *testing.T) {
+	profile := agentruntime.Profile{BaseURL: "http://127.0.0.1:1/llm", APIKey: "key", ModelID: "model", Env: map[string]string{permissionModeEnvName: PermissionModeReadOnly}}
+	legacy := environmentMap(buildEnvironment(profile, "/home", PermissionModeDangerFullAccess, dshcli.GenerationLegacy))
+	if legacy[permissionModeEnvName] != PermissionModeDangerFullAccess {
+		t.Fatalf("legacy permission env = %q", legacy[permissionModeEnvName])
+	}
+	modern := environmentMap(buildEnvironment(profile, "/home", PermissionModeDangerFullAccess, dshcli.GenerationModern))
+	if _, found := modern[permissionModeEnvName]; found {
+		t.Fatalf("modern runtime inherited %s", permissionModeEnvName)
+	}
+}
+
+func TestSessionsForRuntimeConfigResetsAcrossGenerations(t *testing.T) {
+	workspace := filepath.Join(t.TempDir(), "workspace")
+	persisted := runtimeMetadata{
+		Version:        "0.2.2-rc.5",
+		Generation:     dshcli.GenerationModern,
+		PermissionMode: PermissionModeWorkspaceWrite,
+		Sessions:       map[string]string{"room": "session"},
+	}
+	sessions, changed := sessionsForRuntimeConfig(persisted, dshcli.GenerationModern, PermissionModeWorkspaceWrite, workspace, workspace)
+	if changed || sessions["room"] != "session" {
+		t.Fatalf("same generation sessions = %v, changed = %v", sessions, changed)
+	}
+	sessions, changed = sessionsForRuntimeConfig(persisted, dshcli.GenerationLegacy, PermissionModeWorkspaceWrite, workspace, workspace)
+	if !changed || len(sessions) != 0 {
+		t.Fatalf("generation change sessions = %v, changed = %v; want empty reset", sessions, changed)
+	}
+	// Metadata written before the generation field existed still infers it from
+	// the recorded executable version.
+	legacy := runtimeMetadata{Version: "0.1.5-rc.3", PermissionMode: PermissionModeWorkspaceWrite, Sessions: map[string]string{"room": "session"}}
+	sessions, changed = sessionsForRuntimeConfig(legacy, dshcli.GenerationLegacy, PermissionModeWorkspaceWrite, workspace, workspace)
+	if changed || sessions["room"] != "session" {
+		t.Fatalf("inferred legacy generation sessions = %v, changed = %v", sessions, changed)
+	}
+	sessions, changed = sessionsForRuntimeConfig(legacy, dshcli.GenerationModern, PermissionModeWorkspaceWrite, workspace, workspace)
+	if !changed || len(sessions) != 0 {
+		t.Fatalf("inferred generation upgrade sessions = %v, changed = %v; want empty reset", sessions, changed)
+	}
+}
+
+func TestWriteRuntimePatchOnlyAddsPermissionEntriesForModernGeneration(t *testing.T) {
+	root := t.TempDir()
+	if err := writeRuntimePatch(filepath.Join(root, patchFileName), agentruntime.Profile{ModelID: "model"}, nil, dshcli.GenerationLegacy, PermissionModeReadOnly, "/workspace"); err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := os.ReadFile(filepath.Join(root, contextPatchFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(legacy), "sandbox-policy") {
+		t.Fatalf("legacy context patch contains permission overrides:\n%s", legacy)
+	}
+	if err := writeRuntimePatch(filepath.Join(root, patchFileName), agentruntime.Profile{ModelID: "model"}, nil, dshcli.GenerationModern, PermissionModeReadOnly, "/workspace"); err != nil {
+		t.Fatal(err)
+	}
+	modern, err := os.ReadFile(filepath.Join(root, contextPatchFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"- id: sandbox-policy", `mode: "read-only"`, "- id: approval", "- id: permission"} {
+		if !strings.Contains(string(modern), want) {
+			t.Fatalf("modern context patch missing %q:\n%s", want, modern)
+		}
+	}
+}
+
+func TestDSHActivationErrorReportsFailedLLMProvider(t *testing.T) {
+	root := t.TempDir()
+	logPath := filepath.Join(root, stderrFileName)
+	failure := "dsh: warning: 1 entry did not activate\nllm-deepseek (@deepseek-ai/dsh-llm-deepseek-api-key): Error: llm-deepseek: protocol is not configurable\n"
+	if err := os.WriteFile(logPath, []byte(failure), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := dshActivationError(logPath, 0)
+	if err == nil || !strings.Contains(err.Error(), "protocol is not configurable") {
+		t.Fatalf("dshActivationError() = %v, want activation failure", err)
+	}
+	if err := dshActivationError(logPath, int64(len(failure))); err != nil {
+		t.Fatalf("dshActivationError() after offset = %v, want nil", err)
+	}
+	unrelated := filepath.Join(root, "unrelated.log")
+	if err := os.WriteFile(unrelated, []byte("dsh: warning: 1 entry did not activate\nsome-tool: Error: optional plugin missing\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := dshActivationError(unrelated, 0); err != nil {
+		t.Fatalf("dshActivationError() for optional entry = %v, want nil", err)
 	}
 }

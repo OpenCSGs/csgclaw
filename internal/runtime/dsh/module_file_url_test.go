@@ -20,7 +20,7 @@ func TestManagedDSHModulesLoadFromPatchURLs(t *testing.T) {
 	if err := os.MkdirAll(root, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeRuntimePatch(filepath.Join(root, patchFileName), agentruntime.Profile{}, nil); err != nil {
+	if err := writeRuntimePatch(filepath.Join(root, patchFileName), agentruntime.Profile{}, nil, "", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := writeMemoryPatch(root, nil, agentruntime.Profile{}); err != nil {

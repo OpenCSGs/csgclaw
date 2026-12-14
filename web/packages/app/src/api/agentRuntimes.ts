@@ -19,9 +19,14 @@ export function fetchAgentRuntimes(): Promise<unknown> {
   return get(ApiEndpoints.agentRuntimes, { cache: "no-store" });
 }
 
-export async function installAgentRuntime(name: string, onProgress?: AgentRuntimeInstallProgress): Promise<unknown> {
+export async function installAgentRuntime(
+  name: string,
+  onProgress?: AgentRuntimeInstallProgress,
+  options?: { force?: boolean },
+): Promise<unknown> {
+  const force = options?.force ? "?force=true" : "";
   let installation = normalizeInstallation(
-    await post(`${ApiEndpoints.agentRuntimes}/${encodeURIComponent(name)}/install`),
+    await post(`${ApiEndpoints.agentRuntimes}/${encodeURIComponent(name)}/install${force}`),
   );
   onProgress?.(installation);
   while (installation.status === "running") {

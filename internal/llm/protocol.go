@@ -27,7 +27,7 @@ func (s *Service) forwardProtocol(ctx context.Context, profile agent.AgentProfil
 	case modelpreset.AnthropicMessages:
 		to, path = translator.FormatClaude, "/messages"
 	}
-	if !translator.HasRequestTransformer(from, to) {
+	if from != to && !translator.HasRequestTransformer(from, to) {
 		return nil, &HTTPError{Status: 502, Message: "Unsupported model protocol conversion"}
 	}
 	original, err := json.Marshal(payload)
@@ -35,8 +35,11 @@ func (s *Service) forwardProtocol(ctx context.Context, profile agent.AgentProfil
 		return nil, err
 	}
 	stream := payloadBool(payload["stream"])
+	encoded := original
 	// Claude translators aggregate SSE for non-streaming callers as well.
-	encoded := translator.TranslateRequest(from, to, profile.ModelID, original, stream || to == translator.FormatClaude)
+	if from != to {
+		encoded = translator.TranslateRequest(from, to, profile.ModelID, original, stream || to == translator.FormatClaude)
+	}
 	if stream && to == translator.FormatOpenAI {
 		var translated map[string]any
 		if err := json.Unmarshal(encoded, &translated); err != nil {
@@ -63,6 +66,21 @@ func (s *Service) forwardProtocol(ctx context.Context, profile agent.AgentProfil
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return compactUpstreamErrorStream(resp, OpenCSGBillingURL(profile))
+	}
+	// Same-protocol pass-through: the caller already speaks the upstream wire
+	// format, so forwarding the body unchanged (including Anthropic SSE event
+	// lines) keeps every delta intact and avoids a lossy translator round trip.
+	if from == to {
+		header := make(http.Header)
+		contentType := resp.Header.Get("Content-Type")
+		if contentType == "" {
+			contentType = "application/json"
+			if stream {
+				contentType = "text/event-stream"
+			}
+		}
+		header.Set("Content-Type", contentType)
+		return &UpstreamResponse{StatusCode: resp.StatusCode, Header: header, Body: resp.Body}, nil
 	}
 	header := make(http.Header)
 	if !stream {

@@ -109,7 +109,7 @@ func TestLarkCLIExtensionProjectsIntoDSHRuntime(t *testing.T) {
 	}
 
 	home := filepath.Join(agentHome, hostStateDirName, homeDirName)
-	environment, digests, err := buildEnvironmentWithExtensions(agentruntime.Profile{}, home, defaultPermissionMode, projections)
+	environment, digests, err := buildEnvironmentWithExtensions(agentruntime.Profile{}, home, defaultPermissionMode, "", projections)
 	if err != nil {
 		t.Fatal(err)
 	}

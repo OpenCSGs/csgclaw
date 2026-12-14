@@ -14,7 +14,7 @@ import (
 
 const (
 	DefaultRegistry   = "https://registry.npmmirror.com"
-	DefaultVersion    = "0.1.5-rc.3"
+	DefaultVersion    = "0.2.2-rc.5"
 	DefaultPackage    = "@deepseek-ai/dsh@" + DefaultVersion
 	InstallRootEnv    = "CSGCLAW_DSH_INSTALL_ROOT"
 	InstallPackageEnv = "CSGCLAW_DSH_PACKAGE"
@@ -317,13 +317,11 @@ func createLauncher(actualPath, launcherPath, nodeBinDir, goos string) error {
 	if info, err := os.Lstat(launcherPath); err == nil {
 		if info.Mode()&os.ModeSymlink != 0 {
 			target, readErr := os.Readlink(launcherPath)
-			if readErr == nil && filepath.Clean(target) == filepath.Clean(actualPath) {
-				if len(contents) == 0 {
-					return nil
-				}
-				if removeErr := os.Remove(launcherPath); removeErr != nil {
-					return fmt.Errorf("%w: replace managed launcher: %v", ErrInstallFailed, removeErr)
-				}
+			if readErr == nil && filepath.Clean(target) == filepath.Clean(actualPath) && len(contents) == 0 {
+				return nil
+			}
+			if removeErr := os.Remove(launcherPath); removeErr != nil {
+				return fmt.Errorf("%w: replace launcher: %v", ErrInstallFailed, removeErr)
 			}
 		} else if existing, readErr := os.ReadFile(launcherPath); readErr == nil && strings.Contains(string(existing), managedLauncherMarker) {
 			if len(contents) == 0 {
@@ -339,9 +337,26 @@ func createLauncher(actualPath, launcherPath, nodeBinDir, goos string) error {
 				}
 				return nil
 			}
-		}
-		if _, statErr := os.Lstat(launcherPath); statErr == nil {
-			return fmt.Errorf("%w: launcher already exists at %s", ErrInstallFailed, launcherPath)
+		} else {
+			if readErr != nil {
+				return fmt.Errorf("%w: inspect launcher: %v", ErrInstallFailed, readErr)
+			}
+			// A hand-written or npm-generated shim may be present. Keep one
+			// backup for the user, then replace it instead of failing the
+			// install forever.
+			backupPath := launcherPath + ".csgclaw-backup"
+			if _, statErr := os.Lstat(backupPath); errors.Is(statErr, os.ErrNotExist) {
+				_ = os.WriteFile(backupPath, existing, info.Mode().Perm())
+			}
+			if len(contents) > 0 {
+				if writeErr := os.WriteFile(launcherPath, contents, 0o755); writeErr != nil {
+					return fmt.Errorf("%w: replace launcher: %v", ErrInstallFailed, writeErr)
+				}
+				return nil
+			}
+			if removeErr := os.Remove(launcherPath); removeErr != nil {
+				return fmt.Errorf("%w: replace launcher: %v", ErrInstallFailed, removeErr)
+			}
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("%w: inspect launcher: %v", ErrInstallFailed, err)

@@ -39,6 +39,8 @@ type Runtime struct {
 	Status      string `json:"status"`
 	Path        string `json:"path,omitempty"`
 	Version     string `json:"version,omitempty"`
+	Generation  string `json:"generation,omitempty"`
+	Compatible  *bool  `json:"compatible,omitempty"`
 	OS          string `json:"os"`
 	Arch        string `json:"arch"`
 	DocsURL     string `json:"docs_url,omitempty"`
@@ -140,12 +142,22 @@ func (s *Service) List() []Runtime {
 }
 
 func (s *Service) Install(ctx context.Context, name string) (Runtime, error) {
+	return s.install(ctx, name, false)
+}
+
+// InstallForce reinstalls DSH even when the resolver currently reports it as
+// installed, so an incompatible version can be replaced.
+func (s *Service) InstallForce(ctx context.Context, name string) (Runtime, error) {
+	return s.install(ctx, name, true)
+}
+
+func (s *Service) install(ctx context.Context, name string, force bool) (Runtime, error) {
 	if s == nil || strings.TrimSpace(name) != RuntimeDSH || s.dshInstaller == nil {
 		return Runtime{}, fmt.Errorf("%w: %s", ErrRuntimeNotInstallable, strings.TrimSpace(name))
 	}
 	s.installMu.Lock()
 	defer s.installMu.Unlock()
-	if current := s.dshRuntime(); current.Installed {
+	if current := s.dshRuntime(); current.Installed && !force {
 		return current, nil
 	}
 	if _, err := s.dshInstaller.Install(ctx); err != nil {
@@ -159,11 +171,17 @@ func (s *Service) Install(ctx context.Context, name string) (Runtime, error) {
 }
 
 func (s *Service) StartInstall(name string) (Installation, error) {
+	return s.StartInstallForce(name, false)
+}
+
+// StartInstallForce starts an installation and bypasses the installed
+// short-circuit when force is set.
+func (s *Service) StartInstallForce(name string, force bool) (Installation, error) {
 	name = strings.TrimSpace(name)
 	if s == nil || name != RuntimeDSH || s.dshInstaller == nil {
 		return Installation{}, fmt.Errorf("%w: %s", ErrRuntimeNotInstallable, name)
 	}
-	if current := s.dshRuntime(); current.Installed {
+	if current := s.dshRuntime(); current.Installed && !force {
 		return s.storeCompletedInstallation(name, current), nil
 	}
 
@@ -183,7 +201,7 @@ func (s *Service) StartInstall(name string) (Installation, error) {
 	s.installations[name] = installation
 	s.installationMu.Unlock()
 
-	go s.runInstallation(name)
+	go s.runInstallation(name, force)
 	return installation, nil
 }
 
@@ -204,11 +222,11 @@ func (s *Service) Installation(name string) (Installation, error) {
 	return Installation{Name: name, Status: InstallStatusIdle}, nil
 }
 
-func (s *Service) runInstallation(name string) {
+func (s *Service) runInstallation(name string, force bool) {
 	s.installMu.Lock()
 	defer s.installMu.Unlock()
 
-	if current := s.dshRuntime(); current.Installed {
+	if current := s.dshRuntime(); current.Installed && !force {
 		s.storeCompletedInstallation(name, current)
 		return
 	}
@@ -331,6 +349,22 @@ func (s *Service) dshRuntime() Runtime {
 	runtimeInfo.Status = "installed"
 	runtimeInfo.Path = path
 	runtimeInfo.Version = version
+	generation := dshcli.Generation(version)
+	runtimeInfo.Generation = generation
+	if generation == "" {
+		compatible := false
+		runtimeInfo.Compatible = &compatible
+		runtimeInfo.MessageCode = "dsh_version_unknown"
+		runtimeInfo.Message = "DSH version could not be determined; the runtime may use an unsupported protocol generation"
+	} else if !dshcli.IsSupported(version) {
+		compatible := false
+		runtimeInfo.Compatible = &compatible
+		runtimeInfo.MessageCode = "dsh_version_unsupported"
+		runtimeInfo.Message = fmt.Sprintf("DSH %s is older than the minimum supported version 0.1.5; upgrade the runtime", version)
+	} else {
+		compatible := true
+		runtimeInfo.Compatible = &compatible
+	}
 	return runtimeInfo
 }
 
