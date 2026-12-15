@@ -1082,6 +1082,7 @@ func modelViewFromService(view AgentProfileView) contract.ModelView {
 			Description:       view.Description,
 			Provider:          view.Provider,
 			ProviderID:        view.ModelProviderID,
+			APIProtocol:       view.APIProtocol,
 			BaseURL:           view.BaseURL,
 			Headers:           maps.Clone(view.Headers),
 			ModelID:           view.ModelID,

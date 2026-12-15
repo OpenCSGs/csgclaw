@@ -23,6 +23,7 @@ import (
 	"csgclaw/internal/apitypes"
 	"csgclaw/internal/dshcli"
 	"csgclaw/internal/modelcap"
+	"csgclaw/internal/modelpreset"
 	agentruntime "csgclaw/internal/runtime"
 	larkextension "csgclaw/internal/runtimeextension/larkcli"
 )
@@ -1848,5 +1849,72 @@ func TestDSHActivationErrorReportsFailedLLMProvider(t *testing.T) {
 	}
 	if err := dshActivationError(unrelated, 0); err != nil {
 		t.Fatalf("dshActivationError() for optional entry = %v, want nil", err)
+	}
+}
+
+func TestValidateConfigRejectsResponsesProtocolForMessagesGeneration(t *testing.T) {
+	rt := New(Dependencies{
+		ResolveBinary: func(context.Context) (dshcli.Info, error) {
+			return dshcli.Info{Path: "/test/dsh", Version: "0.2.2-rc.5"}, nil
+		},
+	})
+	err := rt.ValidateConfig(context.Background(), agentruntime.RuntimeConfigSnapshot{
+		Profile: agentruntime.RuntimeProfileConfig{
+			Provider:    "api",
+			BaseURL:     "https://api.example/v1",
+			APIKey:      "secret",
+			ModelID:     "gpt-5",
+			APIProtocol: modelpreset.Responses,
+		},
+	})
+	if err == nil {
+		t.Fatal("ValidateConfig() error = nil, want a readable protocol error")
+	}
+	for _, want := range []string{"Anthropic Messages", modelpreset.Responses, modelpreset.ChatCompletions, modelpreset.AnthropicMessages} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("ValidateConfig() error %q does not mention %q", err.Error(), want)
+		}
+	}
+}
+
+func TestValidateConfigAcceptsTranslateableProtocolsForMessagesGeneration(t *testing.T) {
+	rt := New(Dependencies{
+		ResolveBinary: func(context.Context) (dshcli.Info, error) {
+			return dshcli.Info{Path: "/test/dsh", Version: "0.2.2-rc.5"}, nil
+		},
+	})
+	for _, protocol := range []string{modelpreset.ChatCompletions, modelpreset.AnthropicMessages} {
+		err := rt.ValidateConfig(context.Background(), agentruntime.RuntimeConfigSnapshot{
+			Profile: agentruntime.RuntimeProfileConfig{
+				Provider:    "api",
+				BaseURL:     "https://api.example/v1",
+				APIKey:      "secret",
+				ModelID:     "gpt-5",
+				APIProtocol: protocol,
+			},
+		})
+		if err != nil {
+			t.Fatalf("ValidateConfig() for %q error = %v, want nil", protocol, err)
+		}
+	}
+}
+
+func TestValidateConfigAllowsResponsesProtocolForLegacyGeneration(t *testing.T) {
+	rt := New(Dependencies{
+		ResolveBinary: func(context.Context) (dshcli.Info, error) {
+			return dshcli.Info{Path: "/test/dsh", Version: "0.1.5-rc.3"}, nil
+		},
+	})
+	err := rt.ValidateConfig(context.Background(), agentruntime.RuntimeConfigSnapshot{
+		Profile: agentruntime.RuntimeProfileConfig{
+			Provider:    "api",
+			BaseURL:     "https://api.example/v1",
+			APIKey:      "secret",
+			ModelID:     "gpt-5",
+			APIProtocol: modelpreset.Responses,
+		},
+	})
+	if err != nil {
+		t.Fatalf("ValidateConfig() for legacy DSH error = %v, want nil", err)
 	}
 }

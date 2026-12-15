@@ -162,7 +162,7 @@ func (p Provider) fallbackPaths() []string {
 			paths = append(paths, filepath.Join(appData, "npm", binaryName))
 		}
 		if installRoot != "" {
-			paths = append(paths, filepath.Join(installRoot, binaryName))
+			paths = append(paths, filepath.Join(installRoot, "bin", binaryName), filepath.Join(installRoot, binaryName))
 		}
 		return paths
 	}

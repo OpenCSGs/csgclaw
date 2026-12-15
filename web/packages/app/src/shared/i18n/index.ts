@@ -108,6 +108,31 @@ export function localizeAPIError(error: unknown, t: TranslateFn, fallback = ""):
       const key = `errors.${code}`;
       const localized = t(key);
       const codeFallback = localized !== key ? localized : defaultFallback;
+      if (code === "dsh_path_conflict" && "message" in error) {
+        const detail = String((error as { message?: unknown }).message ?? "")
+          .trim()
+          .replace(/^dsh_path_conflict:\s*/, "");
+        if (detail) {
+          const conflict = detail.match(
+            /^PATH resolves a different DSH installation: agents would start "([^"]+)" \((.+?)\) instead of the newly installed launcher "([^"]+)" \((.+?)\); remove the other DSH from PATH or put "([^"]+)" first in PATH$/,
+          );
+          if (conflict) {
+            const [, activePath, activeVersion, launcherPath, launcherVersion, binDir] = conflict;
+            const structured = t("errors.dsh_path_conflict_paths", {
+              activePath,
+              activeVersion,
+              launcherPath,
+              launcherVersion,
+              binDir,
+            });
+            if (structured !== "errors.dsh_path_conflict_paths") {
+              return structured;
+            }
+          }
+          const template = t("errors.dsh_path_conflict_detail", { detail });
+          return template !== "errors.dsh_path_conflict_detail" ? template : detail;
+        }
+      }
       if (code === "template_publish_failed" && "message" in error) {
         const message = localizeUnknownError((error as { message?: unknown }).message, t, codeFallback);
         if (message) {

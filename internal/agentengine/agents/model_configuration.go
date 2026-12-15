@@ -13,14 +13,14 @@ import (
 
 func (s *ModelConfiguration) resolveModelProfile(profile string) (string, config.ModelConfig, error) {
 	if strings.TrimSpace(profile) != "" {
-		name, cfg, err := s.llm.Resolve(profile)
+		name, cfg, err := s.catalog().Resolve(profile)
 		if err != nil {
 			return "", config.ModelConfig{}, err
 		}
 		return name, cfg, nil
 	}
 
-	name, cfg, err := s.llm.Resolve("")
+	name, cfg, err := s.catalog().Resolve("")
 	if err != nil {
 		return "", config.ModelConfig{}, err
 	}
@@ -29,12 +29,12 @@ func (s *ModelConfiguration) resolveModelProfile(profile string) (string, config
 
 func (s *ModelConfiguration) inferProfileForAgent(got Agent) string {
 	if profile := strings.TrimSpace(got.Profile); profile != "" {
-		if _, _, err := s.llm.Resolve(profile); err == nil {
+		if _, _, err := s.catalog().Resolve(profile); err == nil {
 			return profile
 		}
 	}
 	if strings.TrimSpace(got.AgentProfile.Provider) != "" || strings.TrimSpace(got.AgentProfile.ModelID) != "" {
-		if name, _, ok := s.llm.MatchProfile(config.ModelConfig{
+		if name, _, ok := s.catalog().MatchProfile(config.ModelConfig{
 			Provider:        got.AgentProfile.Provider,
 			ModelID:         got.AgentProfile.ModelID,
 			ReasoningEffort: got.AgentProfile.ReasoningEffort,
@@ -42,7 +42,7 @@ func (s *ModelConfiguration) inferProfileForAgent(got Agent) string {
 			return name
 		}
 	}
-	name, _, err := s.llm.Resolve("")
+	name, _, err := s.catalog().Resolve("")
 	if err != nil {
 		return ""
 	}
@@ -59,7 +59,7 @@ func (s *ModelConfiguration) modelConfigForAgent(got Agent) (string, config.Mode
 	if profile == "" {
 		return "", config.ModelConfig{}, fmt.Errorf("no llm profile could be resolved for agent %q", strings.TrimSpace(got.ID))
 	}
-	name, cfg, err := s.llm.Resolve(profile)
+	name, cfg, err := s.catalog().Resolve(profile)
 	if err != nil {
 		return "", config.ModelConfig{}, err
 	}
@@ -91,7 +91,7 @@ func (s *ModelConfiguration) SetLLMConfig(llmCfg config.LLMConfig) {
 		if a.RuntimeKind != RuntimeKindCodex && a.RuntimeKind != RuntimeKindDSH {
 			continue
 		}
-		before, _ := ModelProviderConfigForProfile(s.llm, a.AgentProfile)
+		before, _ := ModelProviderConfigForProfile(s.catalog(), a.AgentProfile)
 		after, _ := ModelProviderConfigForProfile(llmCfg, a.AgentProfile)
 		id := a.AgentProfile.ModelID
 		if modelcap.Resolve(a.AgentProfile.ModelProviderID, before.BaseURL, id, before.ModelMetadata[id], before.ModelOverrides[id]) != modelcap.Resolve(a.AgentProfile.ModelProviderID, after.BaseURL, id, after.ModelMetadata[id], after.ModelOverrides[id]) {
@@ -101,7 +101,9 @@ func (s *ModelConfiguration) SetLLMConfig(llmCfg config.LLMConfig) {
 			changed = append(changed, a.ID)
 		}
 	}
+	s.catalogMu.Lock()
 	s.llm = llmCfg
+	s.catalogMu.Unlock()
 	s.normalizeProfileReference = profileCatalogNormalizer(llmCfg)
 	if err == nil {
 		s.model = defaultModel
@@ -185,6 +187,78 @@ func (s *ModelConfiguration) ListModelsForRequest(ctx context.Context, req Profi
 	return models, nil
 }
 
+// RefreshCatalogFromState merges model providers persisted in the state file
+// into the in-memory catalog. The controller keeps a boot-time snapshot, and
+// provider mutations performed through the API only update the state file; the
+// create/save paths call this so a provider added moments earlier is visible to
+// profile resolution and the runtime protocol gate.
+func (s *ModelConfiguration) RefreshCatalogFromState(statePath string) {
+	if s == nil || strings.TrimSpace(statePath) == "" {
+		return
+	}
+	llmCfg, ok, err := config.LoadModels(statePath)
+	if err != nil || !ok {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.catalogMu.Lock()
+	defer s.catalogMu.Unlock()
+	providers := make(map[string]config.ProviderConfig, len(s.llm.Providers)+len(llmCfg.Providers))
+	for id, provider := range s.llm.Providers {
+		providers[id] = provider
+	}
+	profiles := make(map[string]config.ModelConfig, len(s.llm.Profiles)+len(llmCfg.Profiles))
+	for id, profile := range s.llm.Profiles {
+		profiles[id] = profile
+	}
+	for id, provider := range llmCfg.Providers {
+		if _, exists := providers[id]; exists {
+			continue
+		}
+		providers[id] = provider
+		if profile, hasProfile := llmCfg.Profiles[id]; hasProfile {
+			profiles[id] = profile
+		}
+	}
+	next := s.llm
+	next.Providers = providers
+	next.Profiles = profiles
+	s.llm = next
+}
+
+// resolveAPIProtocolForProfile fills the wire protocol from the provider
+// catalog without materializing provider credentials into the stored profile.
+// It takes the catalog read lock, so callers that already hold s.mu must use
+// resolveAPIProtocolForProfileLocked instead: sync.RWMutex is not reentrant
+// and locking it again from the same goroutine deadlocks.
+func (s *ModelConfiguration) resolveAPIProtocolForProfile(profile AgentProfile) AgentProfile {
+	if s == nil {
+		return profile
+	}
+	s.mu.RLock()
+	out := s.resolveAPIProtocolForProfileLocked(profile)
+	s.mu.RUnlock()
+	return out
+}
+
+// resolveAPIProtocolForProfileLocked is resolveAPIProtocolForProfile for
+// callers that already hold s.mu.
+func (s *ModelConfiguration) resolveAPIProtocolForProfileLocked(profile AgentProfile) AgentProfile {
+	if s == nil || strings.TrimSpace(profile.APIProtocol) != "" {
+		return profile
+	}
+	if NormalizeModelProviderID(profile.ModelProviderID) == "" {
+		return profile
+	}
+	provider, ok := ModelProviderConfigForProfile(s.catalog(), profile)
+	if !ok || strings.TrimSpace(provider.APIProtocol) == "" {
+		return profile
+	}
+	profile.APIProtocol = provider.APIProtocol
+	return profile
+}
+
 func (s *ModelConfiguration) hydrateProfileFromCatalog(profile AgentProfile) AgentProfile {
 	if s == nil {
 		return profile
@@ -207,7 +281,7 @@ func (s *ModelConfiguration) hydrateProfileFromCatalogLocked(profile AgentProfil
 	}
 	out.ModelProviderID = providerID
 	out.Provider = ProfileProviderForModelProviderID(providerID)
-	if provider, ok := ModelProviderConfigForProfile(s.llm, out); ok {
+	if provider, ok := ModelProviderConfigForProfile(s.catalog(), out); ok {
 		return hydrateProfileFromProvider(out, provider)
 	}
 	out.ProfileComplete = profileIsComplete(out)
@@ -259,7 +333,7 @@ func (s *ModelConfiguration) inheritModelProviderReference(profile AgentProfile,
 			return profile
 		}
 	}
-	if referenced, ok := CatalogReferenceProfile(s.llm, current.AgentProfile); ok {
+	if referenced, ok := CatalogReferenceProfile(s.catalog(), current.AgentProfile); ok {
 		if id := NormalizeModelProviderID(referenced.ModelProviderID); id != "" {
 			profile.ModelProviderID = id
 		}

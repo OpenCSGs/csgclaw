@@ -20,8 +20,10 @@ import (
 )
 
 const (
-	DefaultNodeMirrorURL   = "https://npmmirror.com/mirrors/node/latest-v24.x"
-	OfficialNodeReleaseURL = "https://nodejs.org/dist/latest-v24.x"
+	NodeMirrorBaseURL      = "https://npmmirror.com/mirrors/node"
+	OfficialNodeDistURL    = "https://nodejs.org/dist"
+	DefaultNodeMirrorURL   = NodeMirrorBaseURL + "/latest-v24.x"
+	OfficialNodeReleaseURL = OfficialNodeDistURL + "/latest-v24.x"
 	maxNodeManifestBytes   = 4 << 20
 	maxNodeArchiveBytes    = 512 << 20
 	maxNodeExtractedBytes  = 1 << 30
@@ -55,12 +57,12 @@ func (runtime nodeRuntime) npmCommand() (string, []string) {
 	return runtime.NPMPath, nil
 }
 
-func (i Installer) resolveNodeRuntime(ctx context.Context, installRoot string, report ProgressReporter) (nodeRuntime, error) {
-	system, systemErr := i.systemNodeRuntime(ctx)
+func (i Installer) resolveNodeRuntime(ctx context.Context, installRoot string, report ProgressReporter, requirements nodeRange) (nodeRuntime, error) {
+	system, systemErr := i.systemNodeRuntime(ctx, requirements)
 	if systemErr == nil {
 		return system, nil
 	}
-	if managed, ok := i.findManagedNodeRuntime(ctx, installRoot); ok {
+	if managed, ok := i.findManagedNodeRuntime(ctx, installRoot, requirements); ok {
 		return managed, nil
 	}
 	reportProgress(report, InstallStageNode, 0)
@@ -72,13 +74,13 @@ func (i Installer) resolveNodeRuntime(ctx context.Context, installRoot string, r
 	if err != nil {
 		return nodeRuntime{}, fmt.Errorf("%w: %v (system Node.js unavailable: %v)", ErrNodeInstallFailed, err, systemErr)
 	}
-	if err := i.validateNodeRuntime(ctx, managed); err != nil {
+	if err := i.validateNodeRuntime(ctx, managed, requirements); err != nil {
 		return nodeRuntime{}, fmt.Errorf("%w: %v", ErrNodeInstallFailed, err)
 	}
 	return managed, nil
 }
 
-func (i Installer) systemNodeRuntime(ctx context.Context) (nodeRuntime, error) {
+func (i Installer) systemNodeRuntime(ctx context.Context, requirements nodeRange) (nodeRuntime, error) {
 	lookPath := i.LookPath
 	if lookPath == nil {
 		lookPath = exec.LookPath
@@ -91,8 +93,8 @@ func (i Installer) systemNodeRuntime(ctx context.Context) (nodeRuntime, error) {
 	if err != nil {
 		return nodeRuntime{}, fmt.Errorf("%w: run node --version: %v%s", ErrNodeUnsupported, err, commandOutputSuffix(versionOutput))
 	}
-	if !supportedNodeVersion(string(versionOutput)) {
-		return nodeRuntime{}, fmt.Errorf("%w: found %s", ErrNodeUnsupported, strings.TrimSpace(string(versionOutput)))
+	if !requirements.allowsVersion(string(versionOutput)) {
+		return nodeRuntime{}, fmt.Errorf("%w: found %s, DSH requires %s", ErrNodeUnsupported, strings.TrimSpace(string(versionOutput)), requirements.String())
 	}
 	npmPath, err := lookPath("npm")
 	if err != nil {
@@ -101,7 +103,7 @@ func (i Installer) systemNodeRuntime(ctx context.Context) (nodeRuntime, error) {
 	return nodeRuntime{NodePath: nodePath, NPMPath: npmPath, Version: strings.TrimSpace(string(versionOutput))}, nil
 }
 
-func (i Installer) findManagedNodeRuntime(ctx context.Context, installRoot string) (nodeRuntime, bool) {
+func (i Installer) findManagedNodeRuntime(ctx context.Context, installRoot string, requirements nodeRange) (nodeRuntime, bool) {
 	entries, err := os.ReadDir(installRoot)
 	if err != nil {
 		return nodeRuntime{}, false
@@ -115,14 +117,14 @@ func (i Installer) findManagedNodeRuntime(ctx context.Context, installRoot strin
 	sort.Sort(sort.Reverse(sort.StringSlice(roots)))
 	for _, root := range roots {
 		candidate := managedNodeRuntimeAt(root, i.resolvedGOOS())
-		if i.validateNodeRuntime(ctx, candidate) == nil {
+		if i.validateNodeRuntime(ctx, candidate, requirements) == nil {
 			return candidate, true
 		}
 	}
 	return nodeRuntime{}, false
 }
 
-func (i Installer) validateNodeRuntime(ctx context.Context, candidate nodeRuntime) error {
+func (i Installer) validateNodeRuntime(ctx context.Context, candidate nodeRuntime, requirements nodeRange) error {
 	if candidate.NodePath == "" || candidate.NPMCLI == "" {
 		return errors.New("managed Node.js runtime is incomplete")
 	}
@@ -135,8 +137,8 @@ func (i Installer) validateNodeRuntime(ctx context.Context, candidate nodeRuntim
 	if err != nil {
 		return fmt.Errorf("run managed node --version: %w%s", err, commandOutputSuffix(output))
 	}
-	if !supportedNodeVersion(string(output)) {
-		return fmt.Errorf("managed Node.js version %q is unsupported", strings.TrimSpace(string(output)))
+	if !requirements.allowsVersion(string(output)) {
+		return fmt.Errorf("managed Node.js version %q does not satisfy %s", strings.TrimSpace(string(output)), requirements.String())
 	}
 	candidate.Version = strings.TrimSpace(string(output))
 	return nil
@@ -158,7 +160,18 @@ func (i Installer) nodeReleaseURLs() []string {
 	if baseURL := strings.TrimRight(strings.TrimSpace(i.NodeReleaseURL), "/"); baseURL != "" {
 		return []string{baseURL}
 	}
-	return []string{DefaultNodeMirrorURL, OfficialNodeReleaseURL}
+	majors := i.nodeRangeRequirement().majors()
+	if len(majors) == 0 {
+		majors = []int{24}
+	}
+	urls := make([]string, 0, len(majors)*2)
+	for _, major := range majors {
+		urls = append(urls, fmt.Sprintf("%s/latest-v%d.x", NodeMirrorBaseURL, major))
+	}
+	for _, major := range majors {
+		urls = append(urls, fmt.Sprintf("%s/latest-v%d.x", OfficialNodeDistURL, major))
+	}
+	return urls
 }
 
 func (i Installer) installManagedNodeFromURL(ctx context.Context, installRoot, baseURL string) (nodeRuntime, error) {
@@ -167,12 +180,12 @@ func (i Installer) installManagedNodeFromURL(ctx context.Context, installRoot, b
 	if err != nil {
 		return nodeRuntime{}, fmt.Errorf("download Node.js checksums: %w", err)
 	}
-	release, err := selectNodeRelease(string(manifest), goos, goarch)
+	release, err := selectNodeRelease(string(manifest), goos, goarch, i.nodeRangeRequirement())
 	if err != nil {
 		return nodeRuntime{}, err
 	}
 	targetRoot := filepath.Join(installRoot, "node-v"+release.Version+"-"+goos+"-"+goarch)
-	if candidate := managedNodeRuntimeAt(targetRoot, goos); i.validateNodeRuntime(ctx, candidate) == nil {
+	if candidate := managedNodeRuntimeAt(targetRoot, goos); i.validateNodeRuntime(ctx, candidate, i.nodeRangeRequirement()) == nil {
 		return candidate, nil
 	}
 	tempRoot, err := os.MkdirTemp(installRoot, ".node-install-")
@@ -192,7 +205,7 @@ func (i Installer) installManagedNodeFromURL(ctx context.Context, installRoot, b
 		return nodeRuntime{}, err
 	}
 	staged := managedNodeRuntimeAt(stagedRoot, goos)
-	if err := i.validateNodeRuntime(ctx, staged); err != nil {
+	if err := i.validateNodeRuntime(ctx, staged, i.nodeRangeRequirement()); err != nil {
 		return nodeRuntime{}, err
 	}
 	if _, err := os.Stat(targetRoot); err == nil {
@@ -272,16 +285,37 @@ func (i Installer) downloadNodeArchive(ctx context.Context, url, destination str
 	return nil
 }
 
-func selectNodeRelease(manifest, goos, goarch string) (nodeRelease, error) {
-	platform, err := nodePlatform(goos, goarch)
+// selectNodeRelease picks the newest release in one SHASUMS256 manifest that
+// satisfies the package's engines.node requirement.
+func selectNodeRelease(manifest, goos, goarch string, requirement nodeRange) (nodeRelease, error) {
+	releases, err := parseNodeReleases(manifest, goos, goarch)
 	if err != nil {
 		return nodeRelease{}, err
+	}
+	var available []string
+	for _, release := range releases {
+		available = append(available, release.Version)
+		if requirement.allowsVersion("v" + release.Version) {
+			return release, nil
+		}
+	}
+	if len(available) == 0 {
+		return nodeRelease{}, fmt.Errorf("Node.js is unavailable for %s/%s", goos, goarch)
+	}
+	return nodeRelease{}, fmt.Errorf("no Node.js release for %s/%s satisfies %s (available: %s)", goos, goarch, requirement.String(), strings.Join(available, ", "))
+}
+
+func parseNodeReleases(manifest, goos, goarch string) ([]nodeRelease, error) {
+	platform, err := nodePlatform(goos, goarch)
+	if err != nil {
+		return nil, err
 	}
 	extension := ".tar.gz"
 	if goos == "windows" {
 		extension = ".zip"
 	}
 	suffix := "-" + platform + extension
+	var releases []nodeRelease
 	for _, line := range strings.Split(manifest, "\n") {
 		fields := strings.Fields(line)
 		if len(fields) != 2 || !strings.HasPrefix(fields[1], "node-v") || !strings.HasSuffix(fields[1], suffix) {
@@ -289,17 +323,25 @@ func selectNodeRelease(manifest, goos, goarch string) (nodeRelease, error) {
 		}
 		digest, decodeErr := hex.DecodeString(fields[0])
 		if decodeErr != nil || len(digest) != sha256.Size {
-			return nodeRelease{}, errors.New("invalid Node.js checksum manifest")
+			return nil, errors.New("invalid Node.js checksum manifest")
 		}
 		version := strings.TrimSuffix(strings.TrimPrefix(fields[1], "node-v"), suffix)
-		if version == "" || !strings.HasPrefix(version, "24.") {
-			return nodeRelease{}, errors.New("invalid Node.js release filename")
+		if _, ok := parseNodeVersion(version); !ok {
+			return nil, errors.New("invalid Node.js release filename")
 		}
 		var checksum [sha256.Size]byte
 		copy(checksum[:], digest)
-		return nodeRelease{Version: version, Filename: fields[1], Checksum: checksum}, nil
+		releases = append(releases, nodeRelease{Version: version, Filename: fields[1], Checksum: checksum})
 	}
-	return nodeRelease{}, fmt.Errorf("Node.js 24 LTS is unavailable for %s/%s", goos, goarch)
+	sort.SliceStable(releases, func(a, b int) bool {
+		left, leftOK := parseNodeVersion(releases[a].Version)
+		right, rightOK := parseNodeVersion(releases[b].Version)
+		if !leftOK || !rightOK {
+			return releases[a].Version > releases[b].Version
+		}
+		return compareNodeVersion(left, right) > 0
+	})
+	return releases, nil
 }
 
 func nodePlatform(goos, goarch string) (string, error) {

@@ -25,6 +25,7 @@ import (
 	"csgclaw/internal/agentengine/contract"
 	"csgclaw/internal/dshcli"
 	"csgclaw/internal/identity"
+	"csgclaw/internal/modelpreset"
 	agentruntime "csgclaw/internal/runtime"
 	runtimeinstructions "csgclaw/internal/runtime/instructions"
 	runtimeworkspace "csgclaw/internal/runtime/workspace"
@@ -418,6 +419,12 @@ func (r *Runtime) start(ctx context.Context, h agentruntime.Handle, spec *agentr
 	}
 	binary, err := r.deps.ResolveBinary(ctx)
 	if err != nil {
+		return agentruntime.StateUnknown, err
+	}
+	// The effective profile may come from a room or task override applied while
+	// the previous process was running, so the public start path has to re-check
+	// the protocol against the binary it is about to launch.
+	if err := ensureAgentProfileProtocolSupported(ref.Profile, binary.Version); err != nil {
 		return agentruntime.StateUnknown, err
 	}
 	generation := dshcli.Generation(binary.Version)
@@ -1052,8 +1059,56 @@ func (r *Runtime) ValidateConfig(ctx context.Context, current agentruntime.Runti
 	if _, err := DecodeRuntimeOptions(current.Options); err != nil {
 		return err
 	}
-	_, err := r.deps.ResolveBinary(ctx)
-	return err
+	info, err := r.deps.ResolveBinary(ctx)
+	if err != nil {
+		return err
+	}
+	if err := ensureModelProtocolSupported(profile, info.Version); err != nil {
+		return err
+	}
+	return nil
+}
+
+// ensureModelProtocolSupported rejects model profiles whose wire protocol the
+// resolved DSH release cannot consume. DSH 0.1.7 and later send Anthropic
+// Messages requests; the Responses protocol has no Claude translator in
+// CLIProxyAPI, so such an agent would be created successfully and then fail on
+// its first message with an opaque 502.
+func ensureModelProtocolSupported(profile agentruntime.RuntimeProfileConfig, version string) error {
+	return ensureProtocolSupported(profile.APIProtocol, profile.ModelID, version)
+}
+
+// ensureAgentProfileProtocolSupported is the runtime.Profile variant used on the
+// start path, where the effective profile can be overridden per room.
+func ensureAgentProfileProtocolSupported(profile agentruntime.Profile, version string) error {
+	return ensureProtocolSupported(profile.APIProtocol, profile.ModelID, version)
+}
+
+func ensureProtocolSupported(apiProtocol, modelID, version string) error {
+	protocol := strings.ToLower(strings.TrimSpace(apiProtocol))
+	if protocol != modelpreset.Responses {
+		return nil
+	}
+	switch dshcli.Generation(version) {
+	case dshcli.GenerationModern:
+		return fmt.Errorf(
+			"DSH %s sends Anthropic Messages requests, so model %q cannot use the %q protocol (no request translator is available); choose a model that uses %q or %q",
+			strings.TrimSpace(version),
+			modelID,
+			modelpreset.Responses,
+			modelpreset.ChatCompletions,
+			modelpreset.AnthropicMessages,
+		)
+	case dshcli.GenerationLegacy:
+		return nil
+	default:
+		return fmt.Errorf(
+			"cannot determine the installed DeepSeek Harness version (%q), so model %q cannot be checked against the %q protocol; reinstall or upgrade DeepSeek Harness and retry",
+			strings.TrimSpace(version),
+			modelID,
+			modelpreset.Responses,
+		)
+	}
 }
 
 func (r *Runtime) RestartRequired(change agentruntime.RuntimeConfigChange) (bool, error) {

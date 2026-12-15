@@ -3,6 +3,7 @@ package runtimecatalog
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -246,5 +247,18 @@ func TestServiceForceReinstallBypassesInstalledShortCircuit(t *testing.T) {
 	}
 	if installation.Status != InstallStatusSucceeded || installation.Runtime == nil || installation.Runtime.Version != "0.2.2-rc.5" || installation.Runtime.Generation != dshcli.GenerationModern {
 		t.Fatalf("forced reinstall = %+v, want modern runtime", installation)
+	}
+}
+
+func TestRuntimeInstallErrorCodeMapsPathConflict(t *testing.T) {
+	wrapped := fmt.Errorf("install: %w", dshcli.ErrPathConflict)
+	if got := runtimeInstallErrorCode(wrapped); got != "dsh_path_conflict" {
+		t.Fatalf("runtimeInstallErrorCode(path conflict) = %q, want dsh_path_conflict", got)
+	}
+	if got := runtimeInstallErrorCode(dshcli.ErrNodeNotFound); got != "dsh_node_required" {
+		t.Fatalf("runtimeInstallErrorCode(node missing) = %q, want dsh_node_required", got)
+	}
+	if got := runtimeInstallErrorCode(dshcli.ErrNodeUnsupported); got != "dsh_node_version_unsupported" {
+		t.Fatalf("runtimeInstallErrorCode(node unsupported) = %q, want dsh_node_version_unsupported", got)
 	}
 }

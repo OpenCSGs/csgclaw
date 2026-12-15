@@ -101,6 +101,7 @@ export type ModelProviderOption = {
 type ImageModelCapabilities = { textToImage: boolean; imageToImage: boolean };
 
 export type ModelProviderSelectOption = {
+  apiProtocol?: string;
   balance?: ModelProviderBalance;
   modelQuotas?: ReadonlyMap<string, ModelProviderBalance>;
   base_url?: string;
@@ -527,6 +528,7 @@ export function modelProviderSelectOptionsFromCatalog(
     if (provider.status !== "connected") continue;
     providers.set(provider.id, {
       avatar: modelProviderAvatarPath(provider),
+      ...(provider.api_protocol ? { apiProtocol: provider.api_protocol } : {}),
       ...(provider.base_url ? { base_url: provider.base_url } : {}),
       brandName: provider.brand_name,
       ...(provider.balance ? { balance: provider.balance } : {}),

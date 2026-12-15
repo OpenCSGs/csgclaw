@@ -28,7 +28,10 @@ func (s *Service) forwardProtocol(ctx context.Context, profile agent.AgentProfil
 		to, path = translator.FormatClaude, "/messages"
 	}
 	if from != to && !translator.HasRequestTransformer(from, to) {
-		return nil, &HTTPError{Status: 502, Message: "Unsupported model protocol conversion"}
+		return nil, &HTTPError{
+			Status:  http.StatusBadGateway,
+			Message: fmt.Sprintf("unsupported model protocol conversion: %s -> %s (no request translator is registered in this build)", from, to),
+		}
 	}
 	original, err := json.Marshal(payload)
 	if err != nil {

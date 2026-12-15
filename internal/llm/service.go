@@ -218,7 +218,16 @@ func (s *Service) Messages(ctx context.Context, botID string, body []byte) (*Ups
 	}
 	profile = upstreamModelProfile(profile)
 	if profile.APIProtocol == modelpreset.Responses {
-		return nil, &HTTPError{Status: http.StatusBadGateway, Message: "Anthropic Messages bridge is unavailable for Responses-protocol models"}
+		return nil, &HTTPError{
+			Status: http.StatusBadGateway,
+			Message: fmt.Sprintf(
+				"model %q uses the %q protocol, which cannot be translated into the Anthropic Messages requests sent by DSH 0.1.7+; switch the model API protocol to %q or %q",
+				profile.ModelID,
+				modelpreset.Responses,
+				modelpreset.ChatCompletions,
+				modelpreset.AnthropicMessages,
+			),
+		}
 	}
 	var payload map[string]any
 	if err := json.Unmarshal(body, &payload); err != nil {

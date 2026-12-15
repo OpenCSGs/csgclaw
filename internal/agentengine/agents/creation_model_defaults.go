@@ -113,7 +113,7 @@ func resolveCreationDefaults(preferred *CreationModelDefaults, catalog ModelProv
 }
 
 func (s *ModelConfiguration) creationDefaultsViewLocked() AgentProfileView {
-	profile := resolveCreationDefaults(s.creationDefaults, ModelProviderCatalogFromLLM(s.llm))
+	profile := resolveCreationDefaults(s.creationDefaults, ModelProviderCatalogFromLLM(s.catalog()))
 	profile.ReasoningEffort = s.profileDefaults.ReasoningEffort
 	profile.EnableFastMode = s.profileDefaults.EnableFastMode
 	profile.ProfileComplete = profile.ModelID != ""
@@ -136,7 +136,7 @@ func (s *ModelConfiguration) resolveCreateModelReference(profile AgentProfile) (
 		return profile, nil
 	}
 	s.mu.RLock()
-	catalog := ModelProviderCatalogFromLLM(s.llm)
+	catalog := ModelProviderCatalogFromLLM(s.catalog())
 	preferred := resolveCreationDefaults(s.creationDefaults, catalog)
 	choices := creationModelChoices(catalog)[0]
 	s.mu.RUnlock()
@@ -187,7 +187,7 @@ func (s *ModelConfiguration) SetCreationDefault(request CreationModelDefaultRequ
 	ref := ModelDefaultRef{ProviderID: NormalizeModelProviderID(request.ProviderID), ModelID: strings.TrimSpace(request.ModelID)}
 	if ref.ProviderID != "" || ref.ModelID != "" {
 		found := false
-		for _, choice := range creationModelChoices(ModelProviderCatalogFromLLM(s.llm))[index] {
+		for _, choice := range creationModelChoices(ModelProviderCatalogFromLLM(s.catalog()))[index] {
 			if choice == ref {
 				found = true
 				break

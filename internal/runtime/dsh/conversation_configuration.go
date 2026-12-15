@@ -3,8 +3,10 @@ package dsh
 import (
 	"context"
 	"maps"
+	"strings"
 
 	"csgclaw/internal/agentengine/contract"
+	"csgclaw/internal/modelpreset"
 	agentruntime "csgclaw/internal/runtime"
 	"csgclaw/internal/runtime/conversationconfig"
 )
@@ -57,6 +59,9 @@ func (r *Runtime) configuredConversation(runtimeID string) contract.RuntimeConve
 				options["permission_mode"] = room.Configuration.ExecutionMode
 			}
 		}
+		if err := r.validateTurnProtocol(ctx, ref.Profile); err != nil {
+			return err
+		}
 		desired := conversationconfig.Settings{Profile: ref.Profile.Normalized(), Options: options}
 		_, applied := state.Current()
 		if !state.Matches(desired) {
@@ -70,4 +75,21 @@ func (r *Runtime) configuredConversation(runtimeID string) contract.RuntimeConve
 		_, err = r.Start(ctx, h)
 		return err
 	}}
+}
+
+// validateTurnProtocol rejects a room-level profile override that the installed
+// DSH release cannot consume. It runs before the previous process is stopped so
+// a room switch to an incompatible model never takes a working agent down.
+func (r *Runtime) validateTurnProtocol(ctx context.Context, profile agentruntime.Profile) error {
+	if strings.ToLower(strings.TrimSpace(profile.APIProtocol)) != modelpreset.Responses {
+		return nil
+	}
+	if r.deps.ResolveBinary == nil {
+		return ensureAgentProfileProtocolSupported(profile, "")
+	}
+	info, err := r.deps.ResolveBinary(ctx)
+	if err != nil {
+		return err
+	}
+	return ensureAgentProfileProtocolSupported(profile, info.Version)
 }

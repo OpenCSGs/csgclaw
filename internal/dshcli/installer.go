@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 )
@@ -35,6 +34,7 @@ var (
 	ErrNodeInstallFailed  = errors.New("managed Node.js installation failed")
 	ErrInstallFailed      = errors.New("DSH installation failed")
 	ErrVerificationFailed = errors.New("DSH installation verification failed")
+	ErrPathConflict       = errors.New("PATH resolves a different DSH installation")
 )
 
 type InstallProgress struct {
@@ -55,6 +55,10 @@ type Installer struct {
 	NodeReleaseURL     string
 	GOOS               string
 	GOARCH             string
+
+	// nodeRequirements is the engines.node range of the package being installed.
+	// It is resolved once per installation and reused while validating runtimes.
+	nodeRequirements nodeRange
 }
 
 func (i Installer) Install(ctx context.Context) (Info, error) {
@@ -82,10 +86,6 @@ func (i Installer) InstallWithProgress(ctx context.Context, report ProgressRepor
 	if err := os.MkdirAll(installRoot, 0o755); err != nil {
 		return Info{}, fmt.Errorf("%w: prepare install directory: %v", ErrInstallFailed, err)
 	}
-	nodeRuntime, err := i.resolveNodeRuntime(ctx, installRoot, report)
-	if err != nil {
-		return Info{}, err
-	}
 	packageName := strings.TrimSpace(os.Getenv(InstallPackageEnv))
 	if packageName == "" {
 		packageName = DefaultPackage
@@ -93,6 +93,15 @@ func (i Installer) InstallWithProgress(ctx context.Context, report ProgressRepor
 	registry := strings.TrimSpace(os.Getenv("NPM_CONFIG_REGISTRY"))
 	if registry == "" {
 		registry = DefaultRegistry
+	}
+	nodeRequirements, err := i.resolveNodeEnginesRange(ctx, packageName, registry)
+	if err != nil {
+		return Info{}, err
+	}
+	i.nodeRequirements = nodeRequirements
+	nodeRuntime, err := i.resolveNodeRuntime(ctx, installRoot, report, nodeRequirements)
+	if err != nil {
+		return Info{}, err
 	}
 
 	reportProgress(report, InstallStageInstalling, 0)
@@ -143,6 +152,11 @@ func (i Installer) InstallWithProgress(ctx context.Context, report ProgressRepor
 		return Info{}, fmt.Errorf("%w: run dsh --version: %v%s", ErrVerificationFailed, err, commandOutputSuffix(versionOut))
 	}
 	version, _ := ParseVersion(string(versionOut))
+	// Agents resolve DSH through PATH first, so verifying the freshly created
+	// launcher alone can report success while another installation keeps winning.
+	if err := i.verifyActiveLauncher(ctx, launcherPath, version); err != nil {
+		return Info{}, err
+	}
 	reportProgress(report, InstallStageConfiguring, 0)
 	// The managed launcher is resolved directly by CSGClaw, so a read-only shell
 	// profile must not turn a verified installation into a failure.
@@ -151,17 +165,59 @@ func (i Installer) InstallWithProgress(ctx context.Context, report ProgressRepor
 	return Info{Path: launcherPath, Version: version}, nil
 }
 
-func supportedNodeVersion(raw string) bool {
-	parts := strings.Split(strings.TrimPrefix(strings.TrimSpace(raw), "v"), ".")
-	if len(parts) < 2 {
+// verifyActiveLauncher re-resolves DSH exactly like the agent runtime does at
+// start time (PATH first, then the per-user fallbacks) and fails when the
+// freshly installed launcher is not the executable agents would actually use.
+func (i Installer) verifyActiveLauncher(ctx context.Context, launcherPath, version string) error {
+	provider := Provider{
+		LookPath:    i.LookPath,
+		Run:         i.Run,
+		UserHomeDir: i.UserHomeDir,
+		GOOS:        i.GOOS,
+	}
+	active, err := provider.Resolve(ctx)
+	if err != nil {
+		return fmt.Errorf("%w: resolve the DSH executable agents will start: %v", ErrVerificationFailed, err)
+	}
+	if !sameExecutablePath(active.Path, launcherPath, i.resolvedGOOS()) {
+		return fmt.Errorf("%w: agents would start \"%s\" (%s) instead of the newly installed launcher \"%s\" (%s); remove the other DSH from PATH or put \"%s\" first in PATH",
+			ErrPathConflict,
+			filepath.Clean(active.Path),
+			describeDSHVersion(active.Version),
+			filepath.Clean(launcherPath),
+			describeDSHVersion(version),
+			filepath.Dir(filepath.Clean(launcherPath)),
+		)
+	}
+	if strings.TrimSpace(active.Version) != strings.TrimSpace(version) {
+		return fmt.Errorf("%w: %q reports %s but the launcher reports %s",
+			ErrVerificationFailed,
+			launcherPath,
+			describeDSHVersion(active.Version),
+			describeDSHVersion(version),
+		)
+	}
+	if !IsSupported(version) {
+		return fmt.Errorf("%w: DSH %s is older than the minimum supported version 0.1.5", ErrVerificationFailed, describeDSHVersion(version))
+	}
+	return nil
+}
+
+func sameExecutablePath(activePath, launcherPath, goos string) bool {
+	if strings.TrimSpace(activePath) == "" {
 		return false
 	}
-	major, majorErr := strconv.Atoi(parts[0])
-	minor, minorErr := strconv.Atoi(parts[1])
-	if majorErr != nil || minorErr != nil {
-		return false
+	if goos == "windows" {
+		return strings.EqualFold(filepath.Clean(activePath), filepath.Clean(launcherPath))
 	}
-	return major > 24 || major == 24 || (major == 22 && minor >= 19)
+	return filepath.Clean(activePath) == filepath.Clean(launcherPath)
+}
+
+func describeDSHVersion(version string) string {
+	if strings.TrimSpace(version) == "" {
+		return "unknown version"
+	}
+	return version
 }
 
 func reportProgress(report ProgressReporter, stage string, activityCount int) {

@@ -1518,3 +1518,75 @@ it.each(["template", "custom"] as const)(
     );
   },
 );
+
+function renderProtocolCompatibilityCase(apiProtocol: string) {
+  const { baseElement: container } = render(
+    <AgentProfileModal
+      t={t}
+      agentModalMode="create"
+      agentCreateMode="custom"
+      agentCreateBotKind="worker"
+      onAgentCreateBotKindChange={vi.fn()}
+      editingAgent={null}
+      agentDraft={{
+        ...agentToDraft({ name: "New worker", runtime_kind: "dsh", runtime_name: "dsh" }),
+        model_provider_id: "fixture",
+        model_id: "chosen",
+      }}
+      onAgentDraftChange={vi.fn()}
+      onAgentModelsReset={vi.fn()}
+      hubTemplates={[]}
+      modelProviders={normalizeModelProviderCatalog({
+        providers: [
+          {
+            id: "fixture",
+            display_name: "Fixture",
+            status: "connected",
+            models: ["chosen"],
+            api_protocol: apiProtocol,
+          },
+        ],
+      })}
+      bootstrapConfig={{
+        worker_runtime_choices: [
+          {
+            name: "dsh",
+            sandbox_enabled: false,
+            installed: true,
+            label: "DeepSeek Harness",
+            version: "0.2.2-rc.5",
+            generation: "modern",
+          },
+        ],
+      }}
+      managerAgent={null}
+      agentModels={[]}
+      agentModelBusy={false}
+      locale="en"
+      authStatuses={{}}
+      authBusyProvider=""
+      notifierWebhookPublicOrigin="http://127.0.0.1:18080"
+      onProviderLogin={vi.fn()}
+      agentError=""
+      agentProgress={null}
+      agentBusy={false}
+      onClose={vi.fn()}
+      onSave={vi.fn()}
+    />,
+  );
+  return container;
+}
+
+it("blocks DSH agents whose model protocol cannot be translated to Messages", () => {
+  const container = renderProtocolCompatibilityCase("responses");
+
+  expect(container.querySelector('[data-model-protocol-incompatible="true"]')).not.toBeNull();
+  expect(screen.getByRole("button", { name: "Create" })).toBeDisabled();
+});
+
+it("allows DSH agents whose model protocol is supported by Messages runtimes", () => {
+  const container = renderProtocolCompatibilityCase("chat_completions");
+
+  expect(container.querySelector('[data-model-protocol-incompatible="true"]')).toBeNull();
+  expect(screen.getByRole("button", { name: "Create" })).toBeEnabled();
+});

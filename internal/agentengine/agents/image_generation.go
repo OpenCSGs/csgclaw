@@ -63,7 +63,7 @@ func (s *ModelConfiguration) ImageGenerationModes(ref *modelprovider.ImageGenera
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	provider := s.llm.Providers[NormalizeModelProviderID(ref.ProviderID)]
+	provider := s.catalog().Providers[NormalizeModelProviderID(ref.ProviderID)]
 	if modes, ok := provider.ImageMetadata[ref.ModelID]; ok && modes != (modelcap.ImageGeneration{}) {
 		return modes
 	}

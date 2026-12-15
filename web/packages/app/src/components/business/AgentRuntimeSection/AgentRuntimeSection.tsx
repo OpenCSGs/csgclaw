@@ -123,11 +123,13 @@ function RuntimeCard({
 }) {
   const status = installing ? AgentRuntimeStatuses.installing : runtimeStatus(runtime);
   const statusMeta = runtimeStatusMeta(status, t);
-  const visibleError = runtime.installed
-    ? ""
-    : installError || (!runtime.installable ? localizedRuntimeMessage(runtime, t) : "");
+  // A failed reinstall still leaves the old runtime installed (for example an
+  // older DSH that keeps winning on PATH), so install errors must stay visible
+  // even when runtime.installed is true.
+  const visibleError =
+    installError || (runtime.installed ? "" : !runtime.installable ? localizedRuntimeMessage(runtime, t) : "");
   const incompatible = runtime.installed && runtime.compatible === false;
-  const incompatibleMessage = incompatible
+  const incompatibleMessage = incompatible && !visibleError
     ? localizedRuntimeMessage(runtime, t) || t("computerRuntimeIncompatibleHint")
     : "";
   const logo = runtimeLogos[runtime.name];

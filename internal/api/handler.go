@@ -231,6 +231,9 @@ type workerRuntimeChoiceResponse struct {
 	Installable    bool   `json:"installable,omitempty"`
 	Message        string `json:"message,omitempty"`
 	MessageCode    string `json:"message_code,omitempty"`
+	Version        string `json:"version,omitempty"`
+	Generation     string `json:"generation,omitempty"`
+	Compatible     *bool  `json:"compatible,omitempty"`
 }
 
 type managerRuntimeResponse struct {
@@ -676,12 +679,16 @@ func workerRuntimeChoices(ctx context.Context) []workerRuntimeChoiceResponse {
 		choices[0].Message = "Bundled Codex CLI is unavailable"
 		choices[0].MessageCode = "bundled_codex_unavailable"
 	}
-	if _, err := (dshcli.Provider{}).Ensure(ctx); err != nil {
+	if info, err := (dshcli.Provider{}).Resolve(ctx); err != nil {
 		choices[1].Installed = false
 		choices[1].Message = "DeepSeek Harness is not installed"
 		choices[1].MessageCode = "dsh_not_installed"
 	} else {
 		choices[1].Installed = true
+		choices[1].Version = info.Version
+		choices[1].Generation = dshcli.Generation(info.Version)
+		compatible := dshcli.IsSupported(info.Version)
+		choices[1].Compatible = &compatible
 	}
 
 	return choices
@@ -4298,6 +4305,7 @@ func profileResponseFromAgentView(view agent.AgentProfileView) apitypes.AgentPro
 		VideoGeneration:      modelprovider.CloneVideoGeneration(view.VideoGeneration),
 		SpeechRecognition:    modelprovider.CloneSpeechRecognition(view.SpeechRecognition),
 		ModelProviderID:      view.ModelProviderID,
+		APIProtocol:          view.APIProtocol,
 		BaseURL:              view.BaseURL,
 		APIKeySet:            view.APIKeySet,
 		APIKeyPreview:        view.APIKeyPreview,
