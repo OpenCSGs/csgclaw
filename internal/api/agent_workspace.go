@@ -33,7 +33,7 @@ func (h *Handler) authorizeWorkspaceAccess(w http.ResponseWriter, r *http.Reques
 		return true
 	}
 	w.Header().Set("WWW-Authenticate", `Bearer realm="csgclaw"`)
-	writeCodedAPIError(w, http.StatusUnauthorized, "unauthorized", "Workspace access requires authentication")
+	writeCodedAPIError(w, http.StatusUnauthorized, "workspace_unauthorized", "Workspace access requires authentication")
 	return false
 }
 

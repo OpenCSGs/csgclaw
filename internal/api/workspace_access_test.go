@@ -68,6 +68,14 @@ func TestSessionWorkspaceAccessUsesConfiguredRootAndCredentials(t *testing.T) {
 		if rec.Code != http.StatusUnauthorized || strings.Contains(rec.Body.String(), "private.txt") {
 			t.Fatalf("anonymous %s: %d %s", target, rec.Code, rec.Body.String())
 		}
+		var response struct {
+			Error struct {
+				Code string `json:"code"`
+			} `json:"error"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil || response.Error.Code != "workspace_unauthorized" {
+			t.Fatalf("anonymous %s: expected workspace authentication error, got %s (%v)", target, rec.Body.String(), err)
+		}
 	}
 	for _, token := range []string{h.serverAccessToken, h.desktopSessionToken} {
 		req := httptest.NewRequest("GET", base+"/content"+fileQuery, nil)
