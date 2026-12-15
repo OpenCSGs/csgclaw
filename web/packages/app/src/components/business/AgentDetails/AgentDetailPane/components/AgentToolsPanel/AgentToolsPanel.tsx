@@ -31,6 +31,7 @@ const groups = [
   { id: "platform", label: "agentToolsPlatform" },
 ] as const;
 
+type ToolChange = { states: Record<string, boolean>; singleID?: string; authorized?: boolean };
 type ToolSaveError = { cause: unknown; version: string; states: Record<string, boolean> };
 
 function toolChangeApplied(error: ToolSaveError, data: AgentToolControls) {
@@ -58,21 +59,29 @@ export function AgentToolsPanel({
   const [error, setError] = useState<ToolSaveError>();
   const [loadingError, setLoadingError] = useState<{ cause: unknown }>();
   const [grant, setGrant] = useState<{ id: string; version: string }>();
-  const [saving, setSaving] = useState(false);
+  const [pending, setPending] = useState<ToolChange[]>([]);
+  const saving = pending.length > 0;
+  const bulkSaving = saving && !pending[0].singleID;
   const [attempt, setAttempt] = useState(0);
-  const savingRef = useRef(false);
+  const queue = useRef<ToolChange[]>([]);
   const pendingRead = useRef<AbortController | null>(null);
 
-  const applySnapshot = useCallback((result: AgentToolControls) => {
+  const applySnapshot = useCallback((result: AgentToolControls, localWrite = false) => {
     setData(result);
-    setGrant((previous) => (previous?.version === result.resource_version ? previous : undefined));
+    setGrant((previous) => {
+      if (!previous || previous.version === result.resource_version) return previous;
+      if (localWrite && result.tools.some((tool) => tool.id === previous.id && !tool.enabled)) {
+        return { ...previous, version: result.resource_version };
+      }
+      return undefined;
+    });
     setLoadingError(undefined);
     setError((previous) => (previous && toolChangeApplied(previous, result) ? undefined : previous));
   }, []);
 
   useEffect(() => {
     function refresh() {
-      if (savingRef.current || document.visibilityState === "hidden" || pendingRead.current) return;
+      if (queue.current.length || document.visibilityState === "hidden" || pendingRead.current) return;
       const controller = new AbortController();
       pendingRead.current = controller;
       void fetchAgentToolControls(agentID, controller.signal)
@@ -102,29 +111,47 @@ export function AgentToolsPanel({
     };
   }, [agentID, agentRevision, applySnapshot, attempt]);
 
-  async function save(states: Record<string, boolean>, authorize?: string) {
-    if (!data || savingRef.current) return;
+  async function save(states: Record<string, boolean>, singleID?: string, authorized?: boolean) {
+    if (!data) return;
+    const changes = queue.current;
+    if (changes.length && (!singleID || changes.some((change) => !change.singleID || change.singleID === singleID)))
+      return;
     setGrant(undefined);
-    savingRef.current = true;
+    changes.push({ states, singleID, authorized });
+    setPending([...changes]);
+    if (changes.length > 1) return;
+
     pendingRead.current?.abort();
     pendingRead.current = null;
-    setSaving(true);
     setError(undefined);
     setLoadingError(undefined);
-    try {
-      const args = [agentID, data.resource_version, states, data.drive_id] as const;
-      applySnapshot(await (authorize ? updateAgentToolControls(...args, authorize) : updateAgentToolControls(...args)));
-    } catch (cause) {
-      setError({ cause, version: data.resource_version, states });
-      // A conflict or a failed response can leave the local version stale.
+    // Every write needs the version returned by the previous one. Keep the original Drive scope.
+    let current = data;
+    while (changes.length) {
+      const change = changes[0];
+      const args = [agentID, current.resource_version, change.states, data.drive_id] as const;
       try {
-        applySnapshot(await fetchAgentToolControls(agentID));
-      } catch {
-        setData(undefined);
+        current = await (change.authorized && change.singleID
+          ? updateAgentToolControls(...args, change.singleID)
+          : updateAgentToolControls(...args));
+        applySnapshot(current, data.drive_id === current.drive_id);
+      } catch (cause) {
+        // Reconcile an uncertain write before processing independent changes. Never retry it automatically.
+        setError({ cause, version: current.resource_version, states: change.states });
+        changes[0] = { singleID: change.singleID, states: {} };
+        setPending([...changes]);
+        try {
+          current = await fetchAgentToolControls(agentID);
+          applySnapshot(current);
+        } catch {
+          changes.length = 0;
+          setPending([]);
+          setData(undefined);
+          return;
+        }
       }
-    } finally {
-      savingRef.current = false;
-      setSaving(false);
+      changes.shift();
+      setPending([...changes]);
     }
   }
 
@@ -230,6 +257,7 @@ export function AgentToolsPanel({
                 <ul className="m-0 list-none pr-3 pl-[34px]">
                   {rows.map((tool) => {
                     const { id, enabled, tools } = tool;
+                    const change = pending.find((item) => item.singleID === id);
                     const highRisk = needsGrant(tool);
                     const linked = (tools?.length ?? 0) > 1;
                     const confirming = grant?.id === id && grant.version === data.resource_version;
@@ -268,14 +296,15 @@ export function AgentToolsPanel({
                             size="sm"
                             aria-label={name}
                             aria-describedby={labels[id] ? `tool-hint-${id}` : undefined}
-                            checked={enabled}
-                            disabled={saving}
+                            checked={change?.states[id] ?? enabled}
+                            aria-busy={change ? true : undefined}
+                            disabled={bulkSaving || !!change}
                             onCheckedChange={(checked) => {
                               if (checked && highRisk) {
                                 setGrant(confirming ? undefined : { id, version: data.resource_version });
                                 return;
                               }
-                              void save({ [id]: checked });
+                              void save({ [id]: checked }, id);
                             }}
                           />
                         </div>
@@ -288,7 +317,7 @@ export function AgentToolsPanel({
                               <Button size="sm" variant="secondaryGray" onClick={() => setGrant(undefined)}>
                                 {t("cancel")}
                               </Button>
-                              <Button size="sm" onClick={() => void save({ [id]: true }, id)}>
+                              <Button size="sm" onClick={() => void save({ [id]: true }, id, true)}>
                                 {t("agentToolsGrant")}
                               </Button>
                             </div>

@@ -89,6 +89,66 @@ describe("AgentToolsPanel", () => {
     expect(control).not.toBeChecked();
   });
 
+  it("updates only pending switches and serializes rapid edits against fresh versions", async () => {
+    const catalog: AgentToolControls = {
+      resource_version: "v1",
+      restart_required: false,
+      tools: [
+        { id: "view_image", group: "builtin", enabled: true },
+        { id: "csgclaw_upload_file", group: "platform", enabled: false },
+        { id: "shell_tool", group: "builtin", enabled: false },
+      ],
+    };
+    const updated = {
+      ...catalog,
+      resource_version: "v2",
+      tools: catalog.tools.map((tool) => ({ ...tool, enabled: false })),
+    };
+    let finish!: (result: AgentToolControls) => void;
+    vi.mocked(fetchAgentToolControls).mockResolvedValue(catalog);
+    vi.mocked(updateAgentToolControls)
+      .mockReturnValueOnce(new Promise((resolve) => (finish = resolve)))
+      .mockResolvedValueOnce({
+        ...updated,
+        resource_version: "v3",
+        tools: updated.tools.map((tool) => ({ ...tool, enabled: tool.id === "csgclaw_upload_file" })),
+      });
+    render(<AgentToolsPanel agentID="agent" t={t} />);
+    const image = await screen.findByRole("switch", { name: "View images" });
+    const shell = screen.getByRole("switch", { name: "Run shell commands" });
+    const upload = screen.getByRole("switch", { name: "Upload files" });
+    await userEvent.click(image);
+    expect(image).not.toBeChecked();
+    expect(image).toBeDisabled();
+    expect(upload).toBeEnabled();
+    await userEvent.click(upload);
+    expect(upload).toBeChecked();
+    expect(upload).toBeDisabled();
+    expect(shell).toBeEnabled();
+    expect(updateAgentToolControls).toHaveBeenCalledTimes(1);
+    finish(updated);
+    await waitFor(() => expect(upload).toBeEnabled());
+    expect(updateAgentToolControls).toHaveBeenLastCalledWith("agent", "v2", { csgclaw_upload_file: true }, undefined);
+    expect(image).not.toBeChecked();
+    expect(upload).toBeChecked();
+  });
+
+  it("rolls back a rejected change using the refreshed server state", async () => {
+    const catalog: AgentToolControls = {
+      resource_version: "v1",
+      restart_required: false,
+      tools: [{ id: "view_image", group: "builtin", enabled: true }],
+    };
+    vi.mocked(fetchAgentToolControls).mockResolvedValue(catalog);
+    vi.mocked(updateAgentToolControls).mockRejectedValueOnce(new Error("conflict"));
+    render(<AgentToolsPanel agentID="agent" t={t} />);
+    const image = await screen.findByRole("switch");
+    await userEvent.click(image);
+    expect(await screen.findByRole("alert")).toBeVisible();
+    expect(image).toBeChecked();
+    expect(image).toBeEnabled();
+  });
+
   it("can allow Drive uploads while keeping deletion disabled", async () => {
     const catalog: AgentToolControls = {
       drive_id: "personal-alice",
