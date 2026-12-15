@@ -431,11 +431,11 @@ func (r *Runtime) New(ctx context.Context, spec agentruntime.Spec) (agentruntime
 		return agentruntime.Handle{}, err
 	}
 	// 服务启动时也会调用 New 恢复 manager；已有运行记录保持当前技能集合。
-	copyHostSkills := false
+	initializeSkills := false
 	_, err := r.readRuntimeMetadata(strings.TrimSpace(spec.RuntimeID))
 	corrupt := invalidRuntimeMetadata(err)
 	if errors.Is(err, os.ErrNotExist) {
-		copyHostSkills = true
+		initializeSkills = true
 	} else if err != nil && !corrupt {
 		return agentruntime.Handle{}, fmt.Errorf("read codex runtime metadata: %w", err)
 	}
@@ -455,7 +455,7 @@ func (r *Runtime) New(ctx context.Context, spec agentruntime.Spec) (agentruntime
 		Profile:                     spec.Profile,
 		ConversationSessions:        conversationSessions,
 		FilePublishingConversations: filePublishingConversations,
-	}, copyHostSkills)
+	}, initializeSkills)
 	if err != nil {
 		return agentruntime.Handle{}, err
 	}
@@ -924,7 +924,7 @@ func (r *Runtime) userInputBroker() UserInputBroker {
 	return r.deps.UserInput
 }
 
-func (r *Runtime) ensureSession(ctx context.Context, spec SessionSpec, copyHostSkills bool) (*Session, error) {
+func (r *Runtime) ensureSession(ctx context.Context, spec SessionSpec, initializeSkills bool) (*Session, error) {
 	runtimeID := strings.TrimSpace(spec.RuntimeID)
 	if runtimeID == "" {
 		return nil, fmt.Errorf("runtime id is required")
@@ -995,13 +995,15 @@ func (r *Runtime) ensureSession(ctx context.Context, spec SessionSpec, copyHostS
 	if err := r.seedCodexHomeConfig(spec.CodexHomeDir, spec.WorkspaceDir, spec.Profile, agentRef.RuntimeOptions, spec.MCPServers, spec.ModelCatalog...); err != nil {
 		return nil, err
 	}
-	if !spec.PreserveSkills && (copyHostSkills || (spec.ExecutionMode == ExecutionModeReadOnly && r.deps.ResolveRoomProfile == nil)) {
+	if !spec.PreserveSkills && (initializeSkills || (spec.ExecutionMode == ExecutionModeReadOnly && r.deps.ResolveRoomProfile == nil)) {
 		if err := r.seedCodexHomeSkillsForExecutionMode(spec.CodexHomeDir, spec.ExecutionMode); err != nil {
 			return nil, err
 		}
 	}
-	if err := r.seedAgentWorkspaceSkills(spec); err != nil {
-		return nil, err
+	if initializeSkills {
+		if err := r.seedAgentWorkspaceSkills(spec); err != nil {
+			return nil, err
+		}
 	}
 	if err := r.syncManagerTemplateSkills(spec.AgentID, spec.CodexHomeDir); err != nil {
 		return nil, err
@@ -1131,9 +1133,6 @@ func (r *Runtime) hydratePersistedSession(ctx context.Context, manager *appServe
 		if err := r.seedCodexHomeSkillsForExecutionMode(spec.CodexHomeDir, spec.ExecutionMode); err != nil {
 			return nil, err
 		}
-	}
-	if err := r.seedAgentWorkspaceSkills(spec); err != nil {
-		return nil, err
 	}
 	if err := r.syncManagerTemplateSkills(spec.AgentID, spec.CodexHomeDir); err != nil {
 		return nil, err

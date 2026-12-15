@@ -78,6 +78,18 @@ describe("i18n messages", () => {
   });
 
   it.each([
+    ["zh", "访问工作区需要 CSGClaw 服务认证，请检查服务访问凭证。"],
+    ["en", "Workspace access requires CSGClaw service authentication. Check your service credentials."],
+  ] as const)("localizes workspace authentication failures in %s", (locale, expected) => {
+    const error = {
+      status: 401,
+      code: "workspace_unauthorized",
+      message: "Workspace access requires authentication",
+    };
+    expect(localizeAPIError(error, createTranslator(locale))).toBe(expected);
+  });
+
+  it.each([
     ["zh", "file_reference_unavailable", "引用文件不可用，请检查文件是否存在以及来源 Agent 是否仍在会话中。"],
     [
       "en",

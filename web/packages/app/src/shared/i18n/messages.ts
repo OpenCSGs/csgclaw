@@ -4214,6 +4214,7 @@ export const messages = {
       invalid_token: "连接凭据无效，请检查授权或连接配置。",
 
       server_directory_unauthorized: "没有浏览服务端目录的权限，请检查 CSGClaw 服务认证。",
+      workspace_unauthorized: "访问工作区需要 CSGClaw 服务认证，请检查服务访问凭证。",
       server_directory_unavailable: "无法读取服务端目录。请重试，或返回主目录。",
       invalid_resource_reference: "资源选择无效，请重新选择",
       resource_not_attached: "所选资源未挂载到当前 Agent",
@@ -8785,6 +8786,8 @@ export const messages = {
       invalid_token: "The connection credentials are invalid. Check authorization or connection settings.",
 
       server_directory_unauthorized: "Browsing server directories requires CSGClaw service authentication.",
+      workspace_unauthorized:
+        "Workspace access requires CSGClaw service authentication. Check your service credentials.",
       server_directory_unavailable: "Unable to read the server directory. Retry or return to the home directory.",
       invalid_resource_reference: "The resource selection is invalid. Select resources again.",
       resource_not_attached: "A selected resource is not attached to the current Agent.",
