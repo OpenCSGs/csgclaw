@@ -177,13 +177,19 @@ func TestMountNeverHidesFiles(t *testing.T) {
 	}
 }
 
-func TestQADriveEndpoints(t *testing.T) {
-	session, err := sessionForAccount(auth.Account{BaseURL: "https://qa.opencsg.com/"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := session.endpoints; got.IAM != "https://drive-iam.qa.opencsg.com" || got.S3 != "https://drive.qa.opencsg.com" {
-		t.Fatalf("unexpected QA Drive endpoints: %+v", got)
+func TestDriveEndpointsBySite(t *testing.T) {
+	for _, tc := range []struct{ site, iam, s3 string }{
+		{"https://hub.opencsg.com/", "https://drive-iam.opencsg.com", "https://drive.opencsg.com"},
+		{"https://opencsg-stg.com/", "https://drive-iam.opencsg-stg.com", "https://drive.opencsg-stg.com"},
+		{"https://qa.opencsg.com/", "https://drive-iam.qa.opencsg.com", "https://drive.qa.opencsg.com"},
+	} {
+		session, err := sessionForAccount(auth.Account{BaseURL: tc.site})
+		if err != nil {
+			t.Fatalf("%s: %v", tc.site, err)
+		}
+		if got := session.endpoints; got.IAM != tc.iam || got.S3 != tc.s3 {
+			t.Errorf("unexpected Drive endpoints for %s: %+v", tc.site, got)
+		}
 	}
 }
 
