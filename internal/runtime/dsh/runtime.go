@@ -239,15 +239,16 @@ func (r *Runtime) Provision(ctx context.Context, req agentruntime.ProvisionReque
 	if err := runtimeworkspace.EnsureEmbeddedWorkspace(templateembed.DSHWorkerRoot, layout.WorkspaceRoot); err != nil {
 		return fmt.Errorf("seed DSH worker workspace: %w", err)
 	}
-	if overlay := strings.TrimSpace(req.WorkspaceOverlay); overlay != "" {
+	overlay := strings.TrimSpace(req.WorkspaceOverlay)
+	if overlay != "" {
 		if err := runtimeworkspace.OverlayWorkspaceTree(overlay, layout.WorkspaceRoot); err != nil {
 			return fmt.Errorf("overlay DSH worker workspace: %w", err)
 		}
 	}
-	if !agentruntime.KeepInstalledSkills(ctx) {
-		workspaceSkills := filepath.Join(layout.WorkspaceRoot, "skills")
-		if info, statErr := os.Stat(workspaceSkills); statErr == nil && info.IsDir() {
-			if err := runtimeworkspace.OverlayWorkspaceTree(workspaceSkills, layout.SkillsRoot); err != nil {
+	if overlay != "" && !agentruntime.KeepInstalledSkills(ctx) {
+		templateSkills := filepath.Join(overlay, "skills")
+		if info, statErr := os.Stat(templateSkills); statErr == nil && info.IsDir() {
+			if err := runtimeworkspace.OverlayWorkspaceTree(templateSkills, layout.SkillsRoot); err != nil {
 				return fmt.Errorf("install DSH template skills: %w", err)
 			}
 		} else if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {

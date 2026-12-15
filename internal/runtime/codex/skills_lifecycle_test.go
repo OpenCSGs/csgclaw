@@ -9,9 +9,10 @@ import (
 
 	agent "csgclaw/internal/agentengine/agents"
 	agentruntime "csgclaw/internal/runtime"
+	skill "csgclaw/internal/skill/state"
 )
 
-func TestRuntimeRestartPreservesHostSkillSnapshot(t *testing.T) {
+func TestRuntimeRestartPreservesSkillSnapshot(t *testing.T) {
 	for _, agentID := range []string{"agent-alice", agent.ManagerUserID} {
 		for _, operation := range []string{"start", "restore", "bootstrap"} {
 			name := agentID + "/" + operation
@@ -32,33 +33,46 @@ func TestRuntimeRestartPreservesHostSkillSnapshot(t *testing.T) {
 				}
 				writeSkill(hostSkills, "removed", "host original\n")
 				writeSkill(hostSkills, "edited", "host original\n")
+				overlay := t.TempDir()
+				writeSkill(filepath.Join(overlay, "skills"), "template-removed", "template original\n")
+				writeSkill(filepath.Join(overlay, "skills"), "template-disabled", "template original\n")
 				root := t.TempDir()
+				states := map[string]skill.State{}
 				deps := Dependencies{
 					BinaryProvider: fakeBinaryProvider{path: "/tmp/codex"},
 					AgentHome:      func(id string) (string, error) { return filepath.Join(root, id), nil },
 					ResolveAgent: func(h agentruntime.Handle) (AgentRef, error) {
-						return AgentRef{ID: agentID, Name: "alice", RuntimeID: h.RuntimeID}, nil
+						return AgentRef{ID: agentID, Name: "alice", RuntimeID: h.RuntimeID, SkillStates: states}, nil
 					},
 				}
 				rt := New(deps)
 				t.Cleanup(func() { _ = rt.Close() })
-				req := agentruntime.ProvisionRequest{AgentID: agentID, AgentName: "alice"}
+				req := agentruntime.ProvisionRequest{AgentID: agentID, AgentName: "alice", WorkspaceOverlay: overlay}
 				if err := rt.Provision(context.Background(), req); err != nil {
 					t.Fatal(err)
 				}
+				req.WorkspaceOverlay = ""
 				spec := agentruntime.Spec{AgentID: agentID, AgentName: "alice", RuntimeID: "rt-" + agentID}
 				handle, err := rt.New(context.Background(), spec)
 				if err != nil {
 					t.Fatal(err)
 				}
-				skills := rt.Layout(filepath.Join(root, agentID)).SkillsRoot
+				layout := rt.Layout(filepath.Join(root, agentID))
+				skills := layout.SkillsRoot
 				assertRuntimeSkillFile(t, filepath.Join(skills, "removed", "SKILL.md"), "host original\n", 0o644)
+				assertRuntimeSkillFile(t, filepath.Join(skills, "template-removed", "SKILL.md"), "template original\n", 0o644)
+				assertRuntimeSkillFile(t, filepath.Join(skills, "template-disabled", "SKILL.md"), "template original\n", 0o644)
 				if _, err := rt.Stop(context.Background(), handle); err != nil {
 					t.Fatal(err)
 				}
 				if err := os.RemoveAll(filepath.Join(skills, "removed")); err != nil {
 					t.Fatal(err)
 				}
+				if err := os.RemoveAll(filepath.Join(skills, "template-removed")); err != nil {
+					t.Fatal(err)
+				}
+				states["template-disabled"] = skill.State{Enabled: false}
+				writeSkill(skills, "template-disabled", "agent edit\n")
 				writeSkill(skills, "edited", "agent edit\n")
 				writeSkill(skills, "custom", "agent custom\n")
 				writeSkill(hostSkills, "edited", "host update\n")
@@ -87,10 +101,14 @@ func TestRuntimeRestartPreservesHostSkillSnapshot(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				for _, name := range []string{"removed", "new-host"} {
+				for _, name := range []string{"removed", "new-host", "template-removed"} {
 					if _, err := os.Stat(filepath.Join(skills, name)); !errors.Is(err, os.ErrNotExist) {
-						t.Fatalf("重启后出现 host 技能 %q：%v", name, err)
+						t.Fatalf("重启后出现技能 %q：%v", name, err)
 					}
+				}
+				assertRuntimeSkillFile(t, filepath.Join(skills, "template-disabled", "SKILL.md"), "agent edit\n", 0o644)
+				if status, err := rt.SkillDiskSync(layout, "template-disabled", false, nil); err != nil || status != "in_sync" {
+					t.Fatalf("重启后关闭状态未同步：%s，%v", status, err)
 				}
 				assertRuntimeSkillFile(t, filepath.Join(skills, "edited", "SKILL.md"), "agent edit\n", 0o644)
 				assertRuntimeSkillFile(t, filepath.Join(skills, "custom", "SKILL.md"), "agent custom\n", 0o644)
