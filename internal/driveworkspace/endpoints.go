@@ -22,7 +22,7 @@ var endpointsBySite = map[string]endpoints{
 		S3:      "https://drive.opencsg-stg.com",
 	},
 	auth.QACSGHubBaseURL: {
-		HubName: "opencsg-qa",
+		HubName: "qa",
 		IAM:     "https://drive-iam.qa.opencsg.com",
 		S3:      "https://drive.qa.opencsg.com",
 	},

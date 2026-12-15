@@ -46,7 +46,7 @@ func TestPersonalDriveResolvesFromSignedInAccount(t *testing.T) {
 	for _, tc := range []struct{ user, site, hub string }{
 		{"alice", auth.StageCSGHubBaseURL, "opencsg-stg"},
 		{"bob", auth.StageCSGHubBaseURL, "opencsg-stg"},
-		{"bob", auth.QACSGHubBaseURL, "opencsg-qa"},
+		{"bob", auth.QACSGHubBaseURL, "qa"},
 	} {
 		account := auth.Account{UserID: tc.user, UserUUID: "uuid-" + tc.user, Name: "Display name", BaseURL: tc.site}
 		if err := store.Save(auth.Record{Tokens: auth.Tokens{AccessToken: "test-session"}, Account: account}); err != nil {
