@@ -21,6 +21,11 @@ var endpointsBySite = map[string]endpoints{
 		IAM:     "https://drive-iam.opencsg-stg.com",
 		S3:      "https://drive.opencsg-stg.com",
 	},
+	auth.QACSGHubBaseURL: {
+		HubName: "opencsg-qa",
+		IAM:     "https://drive-iam.qa.opencsg.com",
+		S3:      "https://drive.qa.opencsg.com",
+	},
 }
 
 // Session holds the Drive account and endpoints verified for one operation.

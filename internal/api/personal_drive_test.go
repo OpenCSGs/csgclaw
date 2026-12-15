@@ -43,8 +43,13 @@ func TestPersonalDriveResolvesFromSignedInAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	previous := ""
-	for _, user := range []string{"alice", "bob"} {
-		if err := store.Save(auth.Record{Tokens: auth.Tokens{AccessToken: "test-session"}, Account: auth.Account{UserID: user, UserUUID: "uuid-" + user, Name: "Display name", BaseURL: auth.StageCSGHubBaseURL}}); err != nil {
+	for _, tc := range []struct{ user, site, hub string }{
+		{"alice", auth.StageCSGHubBaseURL, "opencsg-stg"},
+		{"bob", auth.StageCSGHubBaseURL, "opencsg-stg"},
+		{"bob", auth.QACSGHubBaseURL, "opencsg-qa"},
+	} {
+		account := auth.Account{UserID: tc.user, UserUUID: "uuid-" + tc.user, Name: "Display name", BaseURL: tc.site}
+		if err := store.Save(auth.Record{Tokens: auth.Tokens{AccessToken: "test-session"}, Account: account}); err != nil {
 			t.Fatal(err)
 		}
 		before, err := os.ReadFile(statePath)
@@ -53,8 +58,8 @@ func TestPersonalDriveResolvesFromSignedInAccount(t *testing.T) {
 		}
 		var personal driveworkspace.PersonalDrive
 		fetch(h.handlePersonalDrive, "{}", &personal)
-		if !strings.HasPrefix(personal.ID, "personal-") || personal.ID == previous || personal.User != user || personal.Point != filepath.Join(home, "CSGDrive", "opencsg-stg", user) {
-			t.Fatalf("invalid personal drive for %s", user)
+		if !strings.HasPrefix(personal.ID, "personal-") || personal.ID == previous || personal.User != tc.user || personal.Point != filepath.Join(home, "CSGDrive", tc.hub, tc.user) {
+			t.Fatalf("invalid personal drive for %s on %s: %+v", tc.user, tc.site, personal)
 		}
 		after, err := os.ReadFile(statePath)
 		if err != nil || !bytes.Equal(before, after) {
@@ -73,7 +78,7 @@ func TestDriveOperationsRejectUnconfiguredEnvironments(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := &Handler{serverNoAuth: true}
-	for _, site := range []string{auth.DefaultCSGHubBaseURL, "https://qa.opencsg.com", "https://custom.example.org"} {
+	for _, site := range []string{auth.DefaultCSGHubBaseURL, "https://custom.example.org"} {
 		t.Run(site, func(t *testing.T) {
 			if err := store.Save(auth.Record{Tokens: auth.Tokens{AccessToken: "test-session"}, Account: auth.Account{UserID: "alice", UserUUID: "uuid-alice", BaseURL: site}}); err != nil {
 				t.Fatal(err)
