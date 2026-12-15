@@ -331,8 +331,8 @@ export function AgentToolsPanel({
             );
           })}
           {fixed.length > 0 && (
-            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-3 py-2 text-xs text-[var(--muted)]">
-              <h4 className="inline-flex items-center gap-1 font-medium">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2.5 text-xs text-[var(--muted)]">
+              <h4 className="m-0 inline-flex items-center gap-1 font-medium">
                 <LockKeyhole size={13} aria-hidden="true" />
                 {t("agentToolsFixed")}
               </h4>
