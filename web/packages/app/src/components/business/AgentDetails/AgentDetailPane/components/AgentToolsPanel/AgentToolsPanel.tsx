@@ -332,12 +332,12 @@ export function AgentToolsPanel({
           })}
           {fixed.length > 0 && (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2.5 text-xs text-[var(--muted)]">
-              <h4 className="m-0 inline-flex items-center gap-1 font-medium">
-                <LockKeyhole size={13} aria-hidden="true" />
+              <h4 className="m-0 inline-flex items-center gap-2 font-medium">
+                <LockKeyhole size={14} aria-hidden="true" />
                 {t("agentToolsFixed")}
               </h4>
               {fixed.map((id) => (
-                <span key={id} className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+                <span key={id} className="flex min-w-0 flex-wrap items-center gap-x-2">
                   {id === "request_user_input" && t("agentToolsAsk")}
                   <code className="break-all">{id}</code>
                 </span>
