@@ -50,7 +50,6 @@ import { useTaskController } from "./useTaskController";
 import { useWorkspaceRealtime } from "./useWorkspaceRealtime";
 import { useParticipantWorkStatus } from "./useParticipantWorkStatus";
 import { useAgentTurnNotifications } from "./useAgentTurnNotifications";
-import type { CreateTeamPayload } from "@/api/tasks";
 import type { AgentLike } from "@/models/agents";
 import type { HubTemplate } from "@/models/hubWorkspace";
 import type { MCPServer, MCPServerPayload } from "@/models/mcp";
@@ -1022,9 +1021,7 @@ export function useWorkspaceController(): WorkspaceController {
       onCreateCustomAgent: agent.openCreateCustomAgentModal,
       onCreateModelProvider: modelProviderCreation.open,
       onCreateNotificationParticipant: agent.openCreateNotificationParticipantModal,
-      onCreateTeam: async (payload: CreateTeamPayload) => {
-        await agent.agentViewProps.onCreateTeam?.(payload);
-      },
+      onCreateTeam: agent.agentViewProps.onCreateTeam,
       teamActionBusy: agent.agentViewProps.teamActionBusy,
       teamActionError: agent.agentViewProps.teamActionError,
       onOpenCreateTeam: agent.openCreateTeamModal,

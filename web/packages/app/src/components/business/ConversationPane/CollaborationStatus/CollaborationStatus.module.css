@@ -12,7 +12,31 @@
   padding: 0 4px;
   font-size: 12px;
 }
+.memberRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.memberRow > .stopAll {
+  flex: none;
+  gap: 5px;
+  padding: 0 10px;
+  border: 1px solid color-mix(in oklab, var(--danger) 22%, var(--line));
+  border-radius: var(--radius-md);
+  background: color-mix(in oklab, var(--danger) 4%, transparent);
+  color: var(--danger-text);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.memberRow > .stopAll:hover:not(:disabled) {
+  border-color: color-mix(in oklab, var(--danger) 38%, var(--line));
+  background: color-mix(in oklab, var(--danger) 10%, transparent);
+  color: var(--danger-text-strong);
+}
 .members {
+  flex: 1 1 auto;
+  min-width: 0;
   display: flex;
   gap: 6px;
   overflow-x: auto;

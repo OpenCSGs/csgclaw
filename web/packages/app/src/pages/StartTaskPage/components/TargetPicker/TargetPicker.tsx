@@ -1,27 +1,26 @@
-import type { CloudAgent } from "@/models/cloudAgents";
-import { useMemo, useRef, useState, type ReactNode } from "react";
-import { Check, ChevronDown, Plus, Search } from "lucide-react";
-import { Button, TextInput, PopoverContent, PopoverRoot, PopoverTrigger } from "@/components/ui";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ChevronDown, Search, Users } from "lucide-react";
+import type { CreateTeamPayload } from "@/api/tasks";
 import { AgentAvatarContent } from "@/components/business/AgentAvatar";
-import { EntityPinHeading, EntityPinRow } from "@/components/business/EntityPinRow";
-import { entityPinKey, partitionPinned, usePinnedEntities } from "@/hooks/workspace/usePinnedEntities";
 import { RoomAvatar } from "@/components/business/RoomAvatar";
-import { agentRoleLabel, isManagerAgent as isManagerAgentItem } from "@/models/agents";
-import { resolveTeamAvatarMembers } from "@/models/tasks";
+import { PopoverContent, PopoverRoot, PopoverTrigger, TextInput } from "@/components/ui";
+import {
+  agentProfileConfig,
+  agentRoleLabel,
+  isManagerAgent,
+  resolveAgentAvatarSource,
+  type AgentLike,
+} from "@/models/agents";
+import type { CloudAgent } from "@/models/cloudAgents";
+import { resolveUserByLocalIdentity, type TranslateFn, type UsersById } from "@/models/conversations";
+import { resolveTeamAvatarMembers, type WorkspaceTeam } from "@/models/tasks";
 import { classNames } from "@/shared/lib/classNames";
+import type { TaskTarget } from "../../taskTarget";
+import { SquadPicker } from "./SquadPicker";
+import { TargetList, type TargetFilter } from "./TargetList";
 import styles from "./TargetPicker.module.css";
-import type { AgentLike } from "@/models/agents";
-import type { TranslateFn, UsersById } from "@/models/conversations";
-import type { WorkspaceTeam } from "@/models/tasks";
 
-export type TargetKind = "agent" | "team" | "cloud";
-
-export const SOLO_TEAM_ID = "__solo__";
-
-export type Target = {
-  kind: TargetKind;
-  id: string;
-};
+export type LocalAgent = { id: string; name: string; avatar?: string | null; agent: AgentLike };
 
 export type TargetPickerProps = {
   agents: readonly AgentLike[];
@@ -29,13 +28,13 @@ export type TargetPickerProps = {
   teams: readonly WorkspaceTeam[];
   currentUserID?: string;
   usersById?: UsersById | null;
-  value: Target;
-
+  value: TaskTarget;
   locked?: boolean;
   t: TranslateFn;
-  onChange: (next: Target) => void;
-
+  onChange: (next: TaskTarget, savedTeam?: WorkspaceTeam) => void;
   onCreateWithManager: (kind: "agent" | "team") => boolean;
+  onCreateTeam: (payload: CreateTeamPayload) => Promise<WorkspaceTeam | undefined>;
+  teamActionBusy: boolean;
 };
 
 export function TargetPicker({
@@ -49,228 +48,163 @@ export function TargetPicker({
   t,
   onChange,
   onCreateWithManager,
+  onCreateTeam,
+  teamActionBusy,
 }: TargetPickerProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const [pinnedExpanded, setPinnedExpanded] = useState(true);
-  const pins = usePinnedEntities(currentUserID);
-  const searchRef = useRef<HTMLInputElement | null>(null);
+  const [filter, setFilter] = useState<TargetFilter>("all");
+  const [mode, setMode] = useState<"targets" | "squad" | "name">("targets");
+  const searchRef = useRef<HTMLInputElement>(null);
   const focusComposerOnClose = useRef(false);
 
-  const managerAgent = useMemo(() => agents.find((item) => isManagerAgentItem(item)) ?? agents[0] ?? null, [agents]);
+  useLayoutEffect(() => {
+    if (mode !== "name") searchRef.current?.focus();
+  }, [mode]);
 
-  const isSolo = value.kind === "team" && value.id === SOLO_TEAM_ID;
-  const selectedAgent = value.kind === "agent" ? (agents.find((item) => item.id === value.id) ?? null) : null;
-  const selectedCloud = value.kind === "cloud" ? cloudAgents.find((item) => item.id === value.id) : null;
-  const selectedTeam = value.kind === "team" && !isSolo ? (teams.find((item) => item.id === value.id) ?? null) : null;
-
-  const fallbackAgent = agents[0] ?? null;
-  const soloName = t("iaStartRoomSolo", { name: managerAgent?.display_name || t("managerRoleBadge") });
-  const triggerName = isSolo
-    ? soloName
-    : selectedCloud?.name ||
-      selectedAgent?.display_name ||
-      selectedAgent?.name ||
-      selectedTeam?.title ||
-      fallbackAgent?.display_name ||
-      fallbackAgent?.name ||
-      "";
-
-  const needle = query.trim().toLocaleLowerCase();
-  const visibleAgents = useMemo(() => {
-    if (!needle) {
-      return agents;
-    }
-    return agents.filter((item) =>
-      [item.display_name, item.name].some((name) => name?.toLocaleLowerCase().includes(needle)),
-    );
-  }, [agents, needle]);
-  const visibleCloud = cloudAgents.filter((item) => !needle || item.name.toLocaleLowerCase().includes(needle));
-  const visibleTeams = useMemo(() => {
-    if (!needle) {
-      return teams;
-    }
-    return teams.filter((team) =>
-      String(team.title ?? "")
-        .toLocaleLowerCase()
-        .includes(needle),
-    );
-  }, [teams, needle]);
+  const local = useMemo<LocalAgent[]>(
+    () =>
+      agents.flatMap((agent) => {
+        if (!agent.id) return [];
+        const name = agent.display_name || agent.name || agent.id;
+        return [
+          {
+            id: agent.id,
+            name,
+            avatar: resolveAgentAvatarSource(agent, usersById) || agent.avatar,
+            agent,
+          },
+        ];
+      }),
+    [agents, usersById],
+  );
+  const manager = local.find((item) => isManagerAgent(item.agent));
+  const selectedAgent = value.kind === "agent" ? local.find((item) => item.id === value.id) : undefined;
+  const selectedCloud = value.kind === "cloud" ? cloudAgents.find((item) => item.id === value.id) : undefined;
+  const selectedTeam = value.kind === "team" ? teams.find((item) => item.id === value.id) : undefined;
+  const self = usersById && currentUserID ? resolveUserByLocalIdentity(currentUserID, usersById) : undefined;
+  const soloMembers = [
+    { id: currentUserID || "self", name: self?.name || "", avatar: self?.avatar, accent_hex: self?.accent_hex },
+    ...(manager ? [manager] : []),
+  ];
+  const soloName = t("iaStartRoomSolo", { name: manager?.name || t("managerRoleBadge") });
+  const triggerName =
+    value.kind === "solo"
+      ? soloName
+      : value.kind === "squad"
+        ? t("iaSquadChip", { count: value.members.length + 1 })
+        : selectedCloud?.name || selectedAgent?.name || selectedTeam?.title;
+  const triggerLabel = !triggerName
+    ? t(local.length ? "taskEntryMissingTarget" : "iaTargetEmptyAll")
+    : value.kind === "squad" || value.kind === "solo"
+      ? triggerName
+      : t(selectedTeam ? "iaTargetTeamChip" : "iaTargetAgentChip", { name: triggerName });
 
   function close() {
     setOpen(false);
     setQuery("");
+    setFilter("all");
+    setMode("targets");
   }
 
-  function createWithManager(kind: "agent" | "team") {
-    focusComposerOnClose.current = onCreateWithManager(kind);
+  function pick(next: TaskTarget, savedTeam?: WorkspaceTeam) {
+    onChange(next, savedTeam);
     close();
   }
 
-  function pick(next: Target) {
-    onChange(next);
-    close();
+  function switchView(view: "targets" | "squad") {
+    setQuery("");
+    setMode(view);
   }
 
-  type Row = Target & { name: string; content: ReactNode };
-  const rows: Row[] = [
-    ...visibleAgents.flatMap((item): Row[] => {
-      const id = item.id || "";
-      if (!id) return [];
-      const active = value.kind === "agent" && value.id === id;
-      const name = item.display_name || item.name || id;
-      return [
-        {
-          kind: "agent",
-          id,
+  const needle = query.trim().toLocaleLowerCase();
+  const matches = (...fields: unknown[]) =>
+    !needle || fields.some((field) => typeof field === "string" && field.toLocaleLowerCase().includes(needle));
+  const visibleAgents = !needle
+    ? local
+    : local.filter(({ agent, name }) =>
+        matches(
           name,
-          content: (
-            <button
-              type="button"
-              aria-current={active ? "true" : undefined}
-              className={styles.row}
-              onClick={() => pick({ kind: "agent", id })}
-            >
-              {active ? <Check aria-hidden="true" className={styles.rowCheck} size={15} strokeWidth={2.4} /> : null}
-              <span className={classNames("iaAvatarFrame", styles.rowIcon)} aria-hidden="true">
-                <AgentAvatarContent avatar={item.avatar} fallback={name.slice(0, 1)} />
-              </span>
-              <span className={styles.rowText}>
-                <span className={styles.rowName}>{name}</span>
-              </span>
-              {}
-              <span className={styles.rowBadge}>{agentRoleLabel(item, t)}</span>
-            </button>
-          ),
-        },
-      ];
-    }),
-    ...visibleCloud.map(
-      (item): Row => ({
-        kind: "cloud",
-        id: item.id,
-        name: item.name,
-        content: (
-          <button
-            type="button"
-            disabled={item.status !== "online"}
-            title={item.status !== "online" ? t("cloudChatOffline") : item.description}
-            aria-current={value.kind === "cloud" && value.id === item.id ? "true" : undefined}
-            className={styles.row}
-            onClick={() => pick({ kind: "cloud", id: item.id })}
-          >
-            {value.kind === "cloud" && value.id === item.id ? (
-              <Check aria-hidden="true" className={styles.rowCheck} size={15} />
-            ) : null}
-            <span className={classNames("iaAvatarFrame", styles.rowIcon)} aria-hidden="true">
-              <AgentAvatarContent avatar={item.avatar} fallback={item.name.slice(0, 1)} />
-            </span>
-            <span className={styles.rowText}>
-              <span className={styles.rowName}>{item.name}</span>
-            </span>
-            <span className={styles.rowBadge}>
-              {t("agentPlazaCloud")} · {t(item.status === "online" ? "agentPlazaOnline" : "agentPlazaOffline")}
-            </span>
-          </button>
+          agent.name,
+          agent.description,
+          agent.agent_profile?.description,
+          agentProfileConfig(agent)?.description,
+          agent.role,
+          agentRoleLabel(agent, t),
         ),
-      }),
-    ),
-    ...visibleTeams.map((team): Row => {
-      const active = value.kind === "team" && value.id === team.id;
-      return {
-        kind: "team",
-        id: team.id,
-        name: team.title,
-        content: (
-          <button
-            type="button"
-            aria-current={active ? "true" : undefined}
-            className={styles.row}
-            onClick={() => pick({ kind: "team", id: team.id })}
-          >
-            {active ? <Check aria-hidden="true" className={styles.rowCheck} size={15} strokeWidth={2.4} /> : null}
-            <span className={classNames("iaAvatarFrame", styles.rowIcon)} aria-hidden="true">
-              <RoomAvatar
-                count={team.member_agent_ids.length}
-                members={resolveTeamAvatarMembers(team, agents, usersById)}
-                showCountBadge={false}
-                size={22}
-              />
-            </span>
-            <span className={styles.rowText}>
-              <span className={styles.rowName}>{team.title}</span>
-            </span>
-            <span className={styles.rowBadge}>{t("iaTargetTeamMembers", { count: team.member_agent_ids.length })}</span>
-          </button>
-        ),
-      };
-    }),
-  ];
-  const { pinned, rest } = partitionPinned(rows, pins.order);
-  const groups = [
-    { key: "pinned", label: t("iaPinned"), rows: pinned, solo: false },
-    { key: "agent", label: t("iaTargetGroupAgents"), rows: rest.filter((row) => row.kind === "agent"), solo: false },
-    { key: "cloud", label: t("agentPlazaCloud"), rows: rest.filter((row) => row.kind === "cloud"), solo: false },
-    { key: "team", label: t("iaTargetGroupTeams"), rows: rest.filter((row) => row.kind === "team"), solo: !needle },
-  ];
+      );
+  const searchField = (
+    <div className={styles.searchField}>
+      <Search aria-hidden="true" size={14} strokeWidth={2} />
+      <TextInput
+        variant="plain"
+        ref={searchRef}
+        aria-label={t("iaTargetSearch")}
+        className={styles.searchInput}
+        placeholder={t("iaTargetSearch")}
+        type="text"
+        value={query}
+        onChange={(event) => setQuery(event.currentTarget.value)}
+      />
+    </div>
+  );
 
   return (
     <PopoverRoot
       open={open}
       onOpenChange={(next) => {
-        if (locked && next) {
-          return;
-        }
-        setOpen(next);
-        if (!next) {
-          setQuery("");
-        }
+        if (!next) close();
+        else if (!locked) setOpen(true);
       }}
     >
       <PopoverTrigger asChild>
         <button
           type="button"
+          data-csg-control="button"
           aria-haspopup="dialog"
           aria-expanded={open}
-          aria-label={`${t("iaTargetLabel")}：${triggerName}`}
+          aria-label={`${t("iaTargetLabel")}：${triggerName || triggerLabel}`}
           className={styles.trigger}
           disabled={locked}
           title={locked ? t("iaTargetLocked") : t("iaTargetChange")}
         >
           <span className={classNames("iaAvatarFrame", styles.triggerAvatar)} aria-hidden="true">
-            {isSolo ? (
-              <AgentAvatarContent avatar={managerAgent?.avatar} fallback={triggerName.slice(0, 1)} />
+            {value.kind === "solo" || value.kind === "squad" ? (
+              <RoomAvatar
+                members={
+                  value.kind === "solo"
+                    ? soloMembers
+                    : [...soloMembers, ...local.filter((item) => value.members.includes(item.id))]
+                }
+                showCountBadge={false}
+                size={22}
+              />
             ) : selectedTeam ? (
               <RoomAvatar
-                count={selectedTeam.member_agent_ids.length}
                 members={resolveTeamAvatarMembers(selectedTeam, agents, usersById)}
                 showCountBadge={false}
                 size={22}
               />
-            ) : (
+            ) : triggerName ? (
               <AgentAvatarContent
-                avatar={selectedCloud?.avatar ?? selectedAgent?.avatar ?? fallbackAgent?.avatar}
+                avatar={selectedCloud?.avatar ?? selectedAgent?.avatar}
                 fallback={triggerName.slice(0, 1)}
               />
+            ) : (
+              <Users size={15} />
             )}
           </span>
-          <span className={styles.triggerLabel}>
-            {}
-            {isSolo
-              ? triggerName
-              : selectedTeam
-                ? t("iaTargetTeamChip", { name: triggerName })
-                : t("iaTargetAgentChip", { name: triggerName })}
-          </span>
+          <span className={styles.triggerLabel}>{triggerLabel}</span>
           {selectedCloud ? <span className={styles.rowBadge}>{t("agentPlazaCloud")}</span> : null}
           <ChevronDown aria-hidden="true" className={styles.triggerChevron} size={14} strokeWidth={2.2} />
         </button>
       </PopoverTrigger>
-
       <PopoverContent
         align="start"
         className={styles.popover}
+        data-mode={mode}
         side="bottom"
+        aria-label={t(mode === "targets" ? "iaTargetLabel" : "iaSquadEntry")}
         onCloseAutoFocus={(event) => {
           if (focusComposerOnClose.current) event.preventDefault();
           focusComposerOnClose.current = false;
@@ -279,117 +213,60 @@ export function TargetPicker({
           event.preventDefault();
           searchRef.current?.focus();
         }}
+        onEscapeKeyDown={(event) => {
+          if (mode === "name") {
+            event.preventDefault();
+            if (!teamActionBusy) setMode("squad");
+          }
+        }}
       >
-        <div className={styles.searchField}>
-          <Search aria-hidden="true" size={14} strokeWidth={2} />
-          <TextInput
-            variant="plain"
-            ref={searchRef}
-            aria-label={t("iaTargetSearch")}
-            className={styles.searchInput}
-            placeholder={t("iaTargetSearch")}
-            type="text"
-            value={query}
-            onChange={(event) => {
-              const nextQuery = event.currentTarget.value;
-              if (nextQuery.trim()) setPinnedExpanded(true);
-              setQuery(nextQuery);
-            }}
-          />
-        </div>
-
-        <div className={styles.list}>
-          {visibleAgents.length === 0 && visibleTeams.length === 0 && visibleCloud.length === 0 ? (
-            <p className={styles.empty}>{t("iaTargetEmpty")}</p>
-          ) : null}
-
-          <ul className={styles.items}>
-            {groups.flatMap((group) => {
-              const isPinned = group.key === "pinned";
-              const visibleRows = isPinned && !pinnedExpanded ? [] : group.rows;
-              return group.rows.length || group.solo
-                ? [
-                    <li key={group.key} className={isPinned ? undefined : styles.groupLabel}>
-                      {isPinned ? (
-                        <EntityPinHeading
-                          expanded={pinnedExpanded}
-                          onToggle={() => setPinnedExpanded((expanded) => !expanded)}
-                          t={t}
-                        />
-                      ) : (
-                        group.label
-                      )}
-                    </li>,
-                    ...(group.solo
-                      ? [
-                          <li key={SOLO_TEAM_ID}>
-                            <button
-                              type="button"
-                              className={classNames(
-                                styles.row,
-                                styles.soloRow,
-                                value.kind === "team" && value.id === SOLO_TEAM_ID && styles.rowActive,
-                              )}
-                              onClick={() => pick({ kind: "team", id: SOLO_TEAM_ID })}
-                            >
-                              {value.kind === "team" && value.id === SOLO_TEAM_ID ? (
-                                <Check aria-hidden="true" className={styles.rowCheck} size={15} strokeWidth={2.4} />
-                              ) : null}
-                              <span className={classNames("iaAvatarFrame", styles.rowIcon)} aria-hidden="true">
-                                <AgentAvatarContent
-                                  avatar={managerAgent?.avatar}
-                                  fallback={String(managerAgent?.name || "M").slice(0, 1)}
-                                />
-                              </span>
-                              <span className={styles.rowText}>
-                                <span className={styles.rowName}>{soloName}</span>
-                              </span>
-                            </button>
-                          </li>,
-                        ]
-                      : []),
-                    ...visibleRows.map((row) => (
-                      <EntityPinRow
-                        as="li"
-                        key={entityPinKey(row)}
-                        name={row.name}
-                        pinned={isPinned}
-                        t={t}
-                        onToggle={() => {
-                          if (!isPinned) setPinnedExpanded(true);
-                          pins.toggle(row);
-                        }}
-                      >
-                        {row.content}
-                      </EntityPinRow>
-                    )),
-                  ]
-                : [];
-            })}
-          </ul>
-        </div>
-
-        {}
-        <div className={styles.footer}>
-          <Button
-            variant="tertiaryColor"
-            size="sm"
-            className={styles.footerButton}
-            onClick={() => createWithManager("agent")}
+        {mode !== "targets" && manager ? (
+          <SquadPicker
+            key={manager.id}
+            manager={manager}
+            agents={local}
+            visibleAgents={visibleAgents}
+            initialMembers={value.kind === "squad" ? value.members : []}
+            onBack={() => switchView("targets")}
+            naming={mode === "name"}
+            onNamingChange={(next) => setMode(next ? "name" : "squad")}
+            onChange={pick}
+            onCreateTeam={onCreateTeam}
+            teamActionBusy={teamActionBusy}
+            t={t}
           >
-            <Plus aria-hidden="true" size={15} strokeWidth={1.9} />
-            <span>{t("iaTargetCreateAgent")}</span>
-          </Button>
-          <Button
-            variant="tertiaryColor"
-            size="sm"
-            className={styles.footerButton}
-            onClick={() => createWithManager("team")}
-          >
-            <Plus aria-hidden="true" size={15} strokeWidth={1.9} />
-            <span>{t("iaTargetCreateTeam")}</span>
-          </Button>
-        </div>
+            {searchField}
+          </SquadPicker>
+        ) : (
+          <>
+            {searchField}
+            <TargetList
+              key={needle}
+              agents={agents}
+              visibleAgents={visibleAgents}
+              cloudAgents={cloudAgents.filter((item) =>
+                matches(item.name, item.description, item.owner, item.publisher, item.creatorName),
+              )}
+              teams={manager ? teams.filter((team) => matches(team.title, team.description)) : []}
+              usersById={usersById}
+              currentUserID={currentUserID}
+              value={value}
+              query={needle}
+              filter={filter}
+              onFilter={setFilter}
+              soloName={soloName}
+              soloMembers={soloMembers}
+              showShortcuts={!!manager && !needle}
+              onSquad={() => switchView("squad")}
+              onChange={pick}
+              onCreate={(kind) => {
+                focusComposerOnClose.current = onCreateWithManager(kind);
+                close();
+              }}
+              t={t}
+            />
+          </>
+        )}
       </PopoverContent>
     </PopoverRoot>
   );

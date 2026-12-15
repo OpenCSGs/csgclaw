@@ -66,7 +66,7 @@ export type WorkspaceSidebarProps = {
   onCreateModelProvider?: (
     options?: import("../useModelProviderCreation").ModelProviderCreationOptions,
   ) => void | Promise<void>;
-  onCreateTeam: (payload: CreateTeamPayload) => Promise<void>;
+  onCreateTeam: (payload: CreateTeamPayload) => Promise<WorkspaceTeam | undefined>;
   onOpenCreateTeam: () => void | Promise<void>;
   onOpenCreateTask: () => void | Promise<void>;
   onOpenCreateScheduledTask?: () => void | Promise<void>;
