@@ -6,6 +6,7 @@ import (
 	"csgclaw/internal/auth"
 	"csgclaw/internal/config"
 	"csgclaw/internal/driveworkspace"
+	"csgclaw/internal/modelprovider"
 	agentruntime "csgclaw/internal/runtime"
 	"csgclaw/internal/taskconfig"
 	hub "csgclaw/internal/template"
@@ -48,6 +49,7 @@ type AgentModels interface {
 	CreationDefaultsView() agent.AgentProfileView
 	SetCreationDefault(agent.CreationModelDefaultRequest) (agent.AgentProfileView, error)
 	SetLLMConfig(config.LLMConfig)
+	TranscribeSpeech(context.Context, *modelprovider.SpeechRecognitionConfig, string, io.Reader) (string, error)
 }
 type AgentRuntimeSupport interface {
 	WithAgentLifecycle(context.Context, string, func(context.Context) error) error

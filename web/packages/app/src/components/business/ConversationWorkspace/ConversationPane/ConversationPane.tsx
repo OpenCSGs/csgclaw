@@ -667,6 +667,7 @@ function ConversationPaneContent({
       />
 
       <Conversation.Composer
+        speechRoomID={conversation.id}
         statusSlot={collaborationStatus}
         textOnly={Boolean(conversation.cloud_agent)}
         resourceAgentID={resourceAgentID}

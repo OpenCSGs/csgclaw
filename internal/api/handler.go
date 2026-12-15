@@ -391,6 +391,7 @@ func (r *agentResponse) UnmarshalJSON(data []byte) error {
 
 func agentProfileViewFromAPI(profile apitypes.AgentProfile) agent.AgentProfileView {
 	return agent.AgentProfileView{
+		SpeechRecognition:    modelprovider.CloneSpeechRecognition(profile.SpeechRecognition),
 		ModelProviderID:      profile.ModelProviderID,
 		BaseURL:              profile.BaseURL,
 		APIKeySet:            profile.APIKeySet,
@@ -409,7 +410,8 @@ func agentProfileViewFromAPI(profile apitypes.AgentProfile) agent.AgentProfileVi
 }
 
 func agentProfileViewEmpty(profile agent.AgentProfileView) bool {
-	return strings.TrimSpace(profile.ModelProviderID) == "" &&
+	return profile.SpeechRecognition == nil &&
+		strings.TrimSpace(profile.ModelProviderID) == "" &&
 		strings.TrimSpace(profile.BaseURL) == "" &&
 		!profile.APIKeySet &&
 		strings.TrimSpace(profile.APIKeyPreview) == "" &&
@@ -2357,18 +2359,19 @@ func agentProfileFromAPI(req *apitypes.CreateAgentProfile) agent.AgentProfile {
 		return agent.AgentProfile{}
 	}
 	return agent.AgentProfile{
-		ImageGeneration: modelprovider.CloneImageGeneration(req.ImageGeneration),
-		VideoGeneration: modelprovider.CloneVideoGeneration(req.VideoGeneration),
-		ModelProviderID: req.ModelProviderID,
-		BaseURL:         req.BaseURL,
-		APIKey:          req.APIKey,
-		Headers:         req.Headers,
-		ModelID:         req.ModelID,
-		AutoProfile:     req.AutoProfile,
-		ReasoningEffort: req.ReasoningEffort,
-		EnableFastMode:  req.EnableFastMode,
-		RequestOptions:  req.RequestOptions,
-		Env:             req.Env,
+		ImageGeneration:   modelprovider.CloneImageGeneration(req.ImageGeneration),
+		VideoGeneration:   modelprovider.CloneVideoGeneration(req.VideoGeneration),
+		SpeechRecognition: modelprovider.CloneSpeechRecognition(req.SpeechRecognition),
+		ModelProviderID:   req.ModelProviderID,
+		BaseURL:           req.BaseURL,
+		APIKey:            req.APIKey,
+		Headers:           req.Headers,
+		ModelID:           req.ModelID,
+		AutoProfile:       req.AutoProfile,
+		ReasoningEffort:   req.ReasoningEffort,
+		EnableFastMode:    req.EnableFastMode,
+		RequestOptions:    req.RequestOptions,
+		Env:               req.Env,
 	}
 }
 
@@ -4293,6 +4296,7 @@ func profileResponseFromAgentView(view agent.AgentProfileView) apitypes.AgentPro
 	return apitypes.AgentProfile{
 		ImageGeneration:      modelprovider.CloneImageGeneration(view.ImageGeneration),
 		VideoGeneration:      modelprovider.CloneVideoGeneration(view.VideoGeneration),
+		SpeechRecognition:    modelprovider.CloneSpeechRecognition(view.SpeechRecognition),
 		ModelProviderID:      view.ModelProviderID,
 		BaseURL:              view.BaseURL,
 		APIKeySet:            view.APIKeySet,

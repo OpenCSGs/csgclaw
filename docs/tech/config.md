@@ -180,6 +180,8 @@ In a web conversation, attach one or more images and ask the Agent to edit them 
 ### Video generation models
 
 An Agent can select a video generation provider and model separately from its chat model. Provider-declared `text-to-video` and `image-to-video` models are cached in `video_models`.
+
+Agents can select a speech recognition provider and model separately. The provider directory caches transcription models in `speech_models`, and Agent profiles store their selection in `speech_recognition`. In a direct conversation with a local Agent, the composer can record microphone audio and insert the returned transcript into the draft. The backend sends audio to the selected provider’s OpenAI-compatible `/audio/transcriptions` endpoint. Qwen3-ASR-Flash uses `input_audio` on `/chat/completions`.
 The video adapter uses AIGateway's OpenAI-compatible asynchronous API: `POST /v1/videos` creates a task, `GET /v1/videos/{id}` reads its status, and `GET /v1/videos/{id}/content` downloads the result. For image-to-video, attach one image and ask the Agent to use it as the first frame. The adapter sends the reference image as multipart `input_reference` and falls back to JSON `input_reference.image_url` when the gateway explicitly rejects multipart references. The Codex Runtime exposes this through `csgclaw_generate_video`; completed videos are stored and delivered as conversation attachments.
 
 Reference uploads support PNG, JPEG, and WebP, with a combined limit of 32 MiB per request. Image edits accept up to 16 images.

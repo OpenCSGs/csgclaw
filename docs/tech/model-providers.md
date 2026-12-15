@@ -69,7 +69,7 @@ The model provider catalog includes an optional `balance` or `quota` when accoun
 
 ## Agent creation defaults
 
-The model settings page provides conversation, image-generation, and video-generation defaults for new Agents.
+The model settings page provides conversation, image-generation, video-generation, and speech recognition defaults for new Agents.
 Only connected services contribute selectable models, and image and video choices use the corresponding advertised capabilities.
 Without an explicit choice, conversation defaults prefer OpenCSG's `auto` model; image and video defaults prefer the first advertised OpenCSG model for that capability.
 If OpenCSG is unavailable, the first available model is used; categories without available models display **Unspecified**.

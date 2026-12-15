@@ -13,7 +13,7 @@ import (
 func TestCreationModelDefaultsAPI(t *testing.T) {
 	service, _ := mustNewSeededServiceWithPath(t, nil)
 	service.Models().SetLLMConfig(config.LLMConfig{Providers: map[string]config.ProviderConfig{
-		"opencsg": {Status: "connected", Models: []string{"chat", "auto"}, ImageModels: []string{"image"}, VideoModels: []string{"video"}},
+		"opencsg": {Status: "connected", Models: []string{"chat", "auto"}, ImageModels: []string{"image"}, VideoModels: []string{"video"}, SpeechModels: []string{"speech"}},
 		"other":   {Status: "connected", Models: []string{"other-chat"}},
 		"failed":  {Status: "failed", Models: []string{"stale"}},
 	}})
@@ -31,6 +31,7 @@ func TestCreationModelDefaultsAPI(t *testing.T) {
 	for _, body := range []string{
 		`{"kind":"agent","provider_id":"failed","model_id":"stale"}`,
 		`{"kind":"image","provider_id":"opencsg","model_id":"chat"}`,
+		`{"kind":"speech","provider_id":"opencsg","model_id":"chat"}`,
 		`{"kind":"agent","provider_id":"opencsg","model_id":"auto","api_key":"rejected"}`,
 		`{"model_id":`,
 	} {
@@ -46,11 +47,17 @@ func TestCreationModelDefaultsAPI(t *testing.T) {
 	if got := request(http.MethodPatch, `{"kind":"video"}`); got.Code != http.StatusOK {
 		t.Fatalf("clear video = %s", got.Body)
 	}
+	if got := request(http.MethodPatch, `{"kind":"speech","provider_id":"opencsg","model_id":"speech"}`); got.Code != http.StatusOK || !strings.Contains(got.Body.String(), `"speech_recognition":{"provider_id":"opencsg","model_id":"speech"}`) {
+		t.Fatalf("select speech = %d %s", got.Code, got.Body)
+	}
+	if got := request(http.MethodPatch, `{"kind":"speech"}`); got.Code != http.StatusOK {
+		t.Fatalf("clear speech = %s", got.Body)
+	}
 	var defaults map[string]any
 	if err := json.Unmarshal(request(http.MethodGet, "").Body.Bytes(), &defaults); err != nil {
 		t.Fatal(err)
 	}
-	if defaults["model_id"] != "other-chat" || defaults["video_generation"] != nil {
+	if defaults["model_id"] != "other-chat" || defaults["video_generation"] != nil || defaults["speech_recognition"] != nil {
 		t.Fatalf("saved defaults = %+v", defaults)
 	}
 	if got := request(http.MethodPatch, `{"kind":"agent"}`); got.Code != http.StatusOK {

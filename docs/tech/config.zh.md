@@ -180,6 +180,8 @@ Agent 可以在档案中单独选择可选的图片生成服务商和模型，�
 ### 视频生成模型
 
 Agent 可以在档案中单独选择视频生成服务商和模型。服务商声明的 `text-to-video` 或 `image-to-video` 模型缓存在 `video_models` 中。
+
+Agent 可以单独选择语音识别服务商和模型。服务商目录把转写模型缓存在 `speech_models`，Agent 档案将所选模型存入 `speech_recognition`。在本地 Agent 的单聊中，可以通过消息输入框录制麦克风音频，并将转写结果插入草稿。后端将音频发往所选服务商兼容 OpenAI 的 `/audio/transcriptions` 接口。Qwen3-ASR-Flash 使用 `/chat/completions` 的 `input_audio` 格式。
 视频适配器使用 AIGateway 的 OpenAI-compatible 异步接口：`POST /v1/videos` 创建任务，`GET /v1/videos/{id}` 查询状态，完成后通过 `GET /v1/videos/{id}/content` 获取视频。图生视频时，在对话中上传一张图片并要求 Agent 将其用作首帧。适配器通过 multipart `input_reference` 上传参考图。网关明确拒绝此格式时，改用 JSON 的 `input_reference.image_url`。Codex Runtime 通过 `csgclaw_generate_video` 工具调用该能力；生成结果作为会话视频附件保存和投递。
 
 参考图支持 PNG、JPEG 和 WebP。每次请求的参考图合计最多 32 MiB，图生图最多可传入 16 张。

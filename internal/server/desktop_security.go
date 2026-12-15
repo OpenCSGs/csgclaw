@@ -201,7 +201,7 @@ func setDesktopSecurityHeaders(header http.Header) {
 		"form-action 'self' https:",
 	}, "; "))
 	header.Set("Cross-Origin-Opener-Policy", "same-origin")
-	header.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), display-capture=(), usb=(), serial=(), hid=()")
+	header.Set("Permissions-Policy", "camera=(), microphone=(self), geolocation=(), display-capture=(), usb=(), serial=(), hid=()")
 	header.Set("Referrer-Policy", "no-referrer")
 	header.Set("X-Content-Type-Options", "nosniff")
 	header.Set("X-Frame-Options", "DENY")

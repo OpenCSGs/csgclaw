@@ -230,6 +230,7 @@ func (h *Handler) createModelProvider(w http.ResponseWriter, r *http.Request) {
 		provider.ImageModels = checked.ImageModels
 		provider.ImageMetadata = checked.ImageMetadata
 		provider.VideoModels = checked.VideoModels
+		provider.SpeechModels = checked.SpeechModels
 		provider.VisionModels = checked.VisionModels
 		provider.ModelSource = checked.ModelSource
 	}
@@ -621,6 +622,9 @@ func (h *Handler) modelProviderInUse(llm config.LLMConfig, id string) bool {
 			return true
 		}
 		if ref := item.Spec.Model.VideoGeneration; ref != nil && agent.NormalizeModelProviderID(ref.ProviderID) == id {
+			return true
+		}
+		if ref := item.Spec.Model.SpeechRecognition; ref != nil && agent.NormalizeModelProviderID(ref.ProviderID) == id {
 			return true
 		}
 		if agent.NormalizeModelProviderID(item.Spec.Model.ProviderID) == id {

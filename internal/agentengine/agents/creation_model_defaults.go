@@ -16,9 +16,10 @@ type ModelDefaultRef struct {
 }
 
 type CreationModelDefaults struct {
-	Agent *ModelDefaultRef `json:"agent,omitempty"`
-	Image *ModelDefaultRef `json:"image,omitempty"`
-	Video *ModelDefaultRef `json:"video,omitempty"`
+	Agent  *ModelDefaultRef `json:"agent,omitempty"`
+	Image  *ModelDefaultRef `json:"image,omitempty"`
+	Video  *ModelDefaultRef `json:"video,omitempty"`
+	Speech *ModelDefaultRef `json:"speech,omitempty"`
 }
 
 type CreationModelDefaultRequest struct {
@@ -38,11 +39,11 @@ func cloneCreationDefaults(defaults *CreationModelDefaults) *CreationModelDefaul
 		out := *ref
 		return &out
 	}
-	return &CreationModelDefaults{Agent: clone(defaults.Agent), Image: clone(defaults.Image), Video: clone(defaults.Video)}
+	return &CreationModelDefaults{Agent: clone(defaults.Agent), Image: clone(defaults.Image), Video: clone(defaults.Video), Speech: clone(defaults.Speech)}
 }
 
-func creationModelChoices(catalog ModelProviderCatalog) [3][]ModelDefaultRef {
-	var choices [3][]ModelDefaultRef
+func creationModelChoices(catalog ModelProviderCatalog) [4][]ModelDefaultRef {
+	var choices [4][]ModelDefaultRef
 	// Keep catalog order, with the official service first.
 	for _, official := range []bool{true, false} {
 		for _, provider := range catalog.Providers {
@@ -50,7 +51,7 @@ func creationModelChoices(catalog ModelProviderCatalog) [3][]ModelDefaultRef {
 				continue
 			}
 			for _, model := range prioritizeOpenCSGAutoModel(provider.ID, provider.BaseURL, provider.Models) {
-				if containsModelID(provider.ImageModels, model) || containsModelID(provider.VideoModels, model) {
+				if containsModelID(provider.ImageModels, model) || containsModelID(provider.VideoModels, model) || containsModelID(provider.SpeechModels, model) {
 					continue
 				}
 				choices[0] = append(choices[0], ModelDefaultRef{provider.ID, model})
@@ -60,6 +61,9 @@ func creationModelChoices(catalog ModelProviderCatalog) [3][]ModelDefaultRef {
 			}
 			for _, model := range provider.VideoModels {
 				choices[2] = append(choices[2], ModelDefaultRef{provider.ID, model})
+			}
+			for _, model := range provider.SpeechModels {
+				choices[3] = append(choices[3], ModelDefaultRef{provider.ID, model})
 			}
 		}
 	}
@@ -85,9 +89,9 @@ func preferredCreationChoice(preferred *ModelDefaultRef, choices []ModelDefaultR
 
 func resolveCreationDefaults(preferred *CreationModelDefaults, catalog ModelProviderCatalog) AgentProfile {
 	choices := creationModelChoices(catalog)
-	var refs [3]*ModelDefaultRef
+	var refs [4]*ModelDefaultRef
 	if preferred != nil {
-		refs = [3]*ModelDefaultRef{preferred.Agent, preferred.Image, preferred.Video}
+		refs = [4]*ModelDefaultRef{preferred.Agent, preferred.Image, preferred.Video, preferred.Speech}
 	}
 	chat := preferredCreationChoice(refs[0], choices[0])
 	image := preferredCreationChoice(refs[1], choices[1])
@@ -101,6 +105,9 @@ func resolveCreationDefaults(preferred *CreationModelDefaults, catalog ModelProv
 	}
 	if video.ModelID != "" {
 		profile.VideoGeneration = &modelprovider.VideoGenerationConfig{ProviderID: video.ProviderID, ModelID: video.ModelID}
+	}
+	if speech := preferredCreationChoice(refs[3], choices[3]); speech.ModelID != "" {
+		profile.SpeechRecognition = &modelprovider.SpeechRecognitionConfig{ProviderID: speech.ProviderID, ModelID: speech.ModelID}
 	}
 	return profile
 }
@@ -172,8 +179,10 @@ func (s *ModelConfiguration) SetCreationDefault(request CreationModelDefaultRequ
 		index = 1
 	case "video":
 		index = 2
+	case "speech":
+		index = 3
 	default:
-		return AgentProfileView{}, &config.ModelValidationError{Message: "default model kind must be agent, image or video"}
+		return AgentProfileView{}, &config.ModelValidationError{Message: "default model kind must be agent, image, video or speech"}
 	}
 	ref := ModelDefaultRef{ProviderID: NormalizeModelProviderID(request.ProviderID), ModelID: strings.TrimSpace(request.ModelID)}
 	if ref.ProviderID != "" || ref.ModelID != "" {
@@ -199,6 +208,8 @@ func (s *ModelConfiguration) SetCreationDefault(request CreationModelDefaultRequ
 		next.Image = &ref
 	case "video":
 		next.Video = &ref
+	case "speech":
+		next.Speech = &ref
 	}
 	previous := s.creationDefaults
 	s.creationDefaults = next

@@ -27,6 +27,7 @@ type ModelDiscoveryResult struct {
 	ImageModels     []string
 	ImageMetadata   map[string]modelcap.ImageGeneration
 	VideoModels     []string
+	SpeechModels    []string
 	VisionModels    []string
 }
 
@@ -77,6 +78,7 @@ func ListCSGHubLiteModelsWithClient(
 				ImageModels:     directory.ImageModels,
 				ImageMetadata:   directory.ImageMetadata,
 				VideoModels:     directory.VideoModels,
+				SpeechModels:    directory.SpeechModels,
 				VideoMetadata:   directory.VideoMetadata,
 				VisionModels:    directory.VisionModels,
 			}, nil

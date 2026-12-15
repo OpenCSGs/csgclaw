@@ -81,11 +81,13 @@ export type ImageEnvContract = {
 
 export type ImageGenerationConfig = { provider_id: string; model_id: string };
 export type VideoGenerationConfig = { provider_id: string; model_id: string };
+export type SpeechRecognitionConfig = { provider_id: string; model_id: string };
 
 export type AgentProfileLike = {
   auto_profile?: string | null;
   image_generation?: ImageGenerationConfig | null;
   video_generation?: VideoGenerationConfig | null;
+  speech_recognition?: SpeechRecognitionConfig | null;
   api_key_preview?: string | null;
   api_key_set?: boolean | null;
   base_url?: string | null;
@@ -428,6 +430,7 @@ export type AgentDraft = {
   model_id: string;
   image_generation?: ImageGenerationConfig | null;
   video_generation?: VideoGenerationConfig | null;
+  speech_recognition?: SpeechRecognitionConfig | null;
   model_provider_id?: string;
   name?: string;
   notifier_delivery_complete?: boolean;
@@ -1424,6 +1427,7 @@ export function profileToDraft(profile: AgentProfileLike | null | undefined, age
     auto_profile: profile?.model_id === "auto" ? profile.auto_profile || undefined : undefined,
     image_generation: profile?.image_generation ? { ...profile.image_generation } : null,
     video_generation: profile?.video_generation ? { ...profile.video_generation } : null,
+    speech_recognition: profile?.speech_recognition ? { ...profile.speech_recognition } : null,
     reasoning_effort: normalizeReasoningEffort(profile?.reasoning_effort),
     enable_fast_mode: Boolean(profile?.enable_fast_mode),
     headersText: stringifyJSON(profile?.headers || {}),
@@ -1655,6 +1659,7 @@ export function draftToProfile(draft: AgentDraft, options: DraftProfileOptions =
     ...(draft.model_id === "auto" && draft.auto_profile ? { auto_profile: draft.auto_profile } : {}),
     image_generation: draft.image_generation ?? null,
     video_generation: draft.video_generation ?? null,
+    speech_recognition: draft.speech_recognition ?? null,
     reasoning_effort: normalizeReasoningEffort(draft.reasoning_effort),
     enable_fast_mode: Boolean(draft.enable_fast_mode),
     headers: {},
@@ -1675,6 +1680,7 @@ export function draftToProfileComparePayload(draft: AgentDraft, options: DraftPr
     ...(draft.model_id === "auto" && draft.auto_profile ? { auto_profile: draft.auto_profile } : {}),
     image_generation: draft.image_generation ?? null,
     video_generation: draft.video_generation ?? null,
+    speech_recognition: draft.speech_recognition ?? null,
     reasoning_effort: normalizeReasoningEffort(draft.reasoning_effort),
     enable_fast_mode: Boolean(draft.enable_fast_mode),
     headers: {},
@@ -2052,6 +2058,7 @@ export function llmProfilePayloadForCompare(draft: AgentDraft | null | undefined
     auto_profile: profile.auto_profile,
     image_generation: profile.image_generation ?? null,
     video_generation: profile.video_generation ?? null,
+    speech_recognition: profile.speech_recognition ?? null,
     reasoning_effort: profile.reasoning_effort,
     enable_fast_mode: profile.enable_fast_mode,
     headers: profile.headers,

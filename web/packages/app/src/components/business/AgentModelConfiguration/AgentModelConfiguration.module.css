@@ -1,7 +1,7 @@
 .root {
   container-type: inline-size;
   display: grid;
-  gap: var(--space-5);
+  gap: var(--space-3);
   min-width: 0;
 }
 
@@ -12,22 +12,45 @@
   border: 0;
 }
 
-.root > fieldset + fieldset {
-  padding-top: var(--space-5);
-  border-top: 1px solid var(--line);
+.root .groups {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
-.root > fieldset > legend {
-  float: left;
-  width: 100%;
-  margin-bottom: var(--space-3);
-  padding: 0;
+.groups :global([data-csg-control="segmented-control"]) {
+  min-width: 0;
+  min-height: 30px;
+  padding: var(--space-1) var(--space-2);
+  font: var(--text-xs-normal);
+  text-align: center;
+}
+
+.groupLabel {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+}
+
+.groupLabel::before {
+  flex: 0 0 6px;
+  height: 6px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  opacity: 0.6;
+  content: "";
+}
+
+.groups :global([data-csg-control="segmented-control"][aria-checked="true"]) {
+  border-color: var(--line);
   color: var(--text);
-  font: var(--text-sm-semibold);
+  font-weight: 600;
 }
 
-.root > fieldset > legend + * {
-  clear: both;
+.groupLabel[data-configured="true"]::before {
+  border-color: var(--csgclaw-ui-primary);
+  background: var(--csgclaw-ui-primary);
+  opacity: 1;
 }
 
 .fields {
@@ -54,6 +77,10 @@
 }
 
 @container (max-width: 460px) {
+  .root .groups {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .fields {
     grid-template-columns: minmax(0, 1fr);
   }

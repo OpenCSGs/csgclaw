@@ -130,6 +130,7 @@ const config: ForgeConfig = {
     ...(isMacTarget
       ? {
           extendInfo: {
+            NSMicrophoneUsageDescription: "CSGClaw uses the microphone to record audio for transcription.",
             NSAppTransportSecurity: {
               NSAllowsLocalNetworking: true,
             },

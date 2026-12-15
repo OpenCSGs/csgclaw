@@ -32,7 +32,7 @@ func (s *ModelConfiguration) resolveTaskProfile(agentID string, cfg taskconfig.C
 		s.mu.RUnlock()
 		available := false
 		for _, provider := range catalog.Providers {
-			if provider.ID == cfg.ModelProviderID && containsModelID(provider.Models, cfg.ModelID) && !containsModelID(provider.ImageModels, cfg.ModelID) && !containsModelID(provider.VideoModels, cfg.ModelID) {
+			if provider.ID == cfg.ModelProviderID && containsModelID(provider.Models, cfg.ModelID) && !containsModelID(provider.ImageModels, cfg.ModelID) && !containsModelID(provider.VideoModels, cfg.ModelID) && !containsModelID(provider.SpeechModels, cfg.ModelID) {
 				available = true
 				break
 			}

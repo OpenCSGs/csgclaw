@@ -75,6 +75,7 @@ export type ModelProvider = {
   imageModels?: string[];
   imageMetadata?: Record<string, ImageModelCapabilities>;
   videoModels?: string[];
+  speechModels?: string[];
   reasoning_effort?: string;
   status: ModelProviderStatus;
   message?: string;
@@ -116,6 +117,7 @@ export type ModelProviderSelectOption = {
   imageModels?: string[];
   imageMetadata?: Record<string, ImageModelCapabilities>;
   videoModels?: string[];
+  speechModels?: string[];
   value: string;
 };
 
@@ -137,9 +139,10 @@ export function mergeModelProviderModelIDs(
   models: readonly string[],
   imageModels: readonly string[] = [],
   videoModels: readonly string[] = [],
+  speechModels: readonly string[] = [],
 ): string[] {
-  const generativeModels = new Set([...imageModels, ...videoModels]);
-  return Array.from(new Set([...models, ...imageModels, ...videoModels])).sort(
+  const generativeModels = new Set([...imageModels, ...videoModels, ...speechModels]);
+  return Array.from(new Set([...models, ...imageModels, ...videoModels, ...speechModels])).sort(
     (a, b) => Number(generativeModels.has(a)) - Number(generativeModels.has(b)),
   );
 }
@@ -306,6 +309,7 @@ export function normalizeModelProvider(raw: unknown): ModelProvider {
     imageModels: normalizeModelIDs(record.image_models),
     imageMetadata: normalizeImageMetadata(record.image_metadata),
     videoModels: normalizeModelIDs(record.video_models),
+    speechModels: normalizeModelIDs(record.speech_models),
     model_metadata: normalizeModelMetadataMap(record.model_metadata),
     reasoning_efforts: normalizeReasoningEfforts(record.reasoning_efforts),
     model_defaults: normalizeModelMetadataMap(record.model_defaults),
@@ -426,7 +430,12 @@ export function modelProviderOptionsFromCatalog(
     if (provider.status !== "connected") continue;
     const providerAvatar = modelProviderAvatarPath(provider);
     for (const modelID of provider.models) {
-      if (provider.imageModels?.includes(modelID) || provider.videoModels?.includes(modelID)) continue;
+      if (
+        provider.imageModels?.includes(modelID) ||
+        provider.videoModels?.includes(modelID) ||
+        provider.speechModels?.includes(modelID)
+      )
+        continue;
       const value = selectorForProviderModel(provider.id, modelID);
       if (!value || seen.has(value)) {
         continue;
@@ -532,6 +541,7 @@ export function modelProviderSelectOptionsFromCatalog(
       imageModels: provider.imageModels ?? [],
       ...(provider.imageMetadata ? { imageMetadata: provider.imageMetadata } : {}),
       videoModels: provider.videoModels ?? [],
+      speechModels: provider.speechModels ?? [],
       value: provider.id,
     });
   }

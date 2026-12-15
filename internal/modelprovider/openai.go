@@ -160,6 +160,7 @@ func openAIModelDirectoryFromResponse(payload openAIModelsResponse, baseURL stri
 	imageModels := []string{}
 	imageMetadata := make(map[string]modelcap.ImageGeneration)
 	videoModels := []string{}
+	speechModels := []string{}
 	videoMetadata := make(map[string]modelcap.VideoGeneration)
 	visionModels := []string{}
 	seen := make(map[string]struct{}, len(payload.Data))
@@ -230,6 +231,10 @@ func openAIModelDirectoryFromResponse(payload openAIModelsResponse, baseURL stri
 		if taskSupportsVisionInput(declaredTasks) || hasModality(item.Modalities.Input, "image") && hasModality(item.Modalities.Output, "text") {
 			visionModels = append(visionModels, id)
 		}
+		if isSpeechRecognitionModel(id, imageTasks) || hasModality(item.Modalities.Input, "audio") && !hasModality(item.Modalities.Input, "text") && hasModality(item.Modalities.Output, "text") {
+			speechModels = append(speechModels, id)
+			continue
+		}
 		chatTasks := declaredTasks
 		if isImage {
 			chatTasks = imageTasks
@@ -246,7 +251,7 @@ func openAIModelDirectoryFromResponse(payload openAIModelsResponse, baseURL stri
 	if payload.Data == nil || (len(payload.Data) > 0 && !hasModelID) {
 		return ModelDiscoveryResult{}, &UpstreamRequestError{Operation: "decode models response", BaseURL: baseURL, Err: errors.New("no models returned")}
 	}
-	return ModelDiscoveryResult{ResolvedBaseURL: baseURL, Models: autoRouting.addModels(models, metadata), ImageModels: imageModels, ImageMetadata: imageMetadata, VideoModels: videoModels, VisionModels: visionModels, ModelMetadata: metadata, VideoMetadata: videoMetadata}, nil
+	return ModelDiscoveryResult{ResolvedBaseURL: baseURL, Models: autoRouting.addModels(models, metadata), ImageModels: imageModels, ImageMetadata: imageMetadata, VideoModels: videoModels, SpeechModels: speechModels, VisionModels: visionModels, ModelMetadata: metadata, VideoMetadata: videoMetadata}, nil
 }
 
 func hasModality(modalities []string, want string) bool {

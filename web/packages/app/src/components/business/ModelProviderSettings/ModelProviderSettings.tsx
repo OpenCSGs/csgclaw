@@ -341,12 +341,14 @@ export function ModelProviderSettings({ embedded = false }: { embedded?: boolean
   const providerSubtitle = isBuiltinCLI ? provider.kind : provider.base_url || draft.baseURL || provider.kind;
   const imageModels = new Set(provider.imageModels || []);
   const videoModels = new Set(provider.videoModels || []);
+  const speechModels = new Set(provider.speechModels || []);
   const modelList = modelIDsForPicker(
     provider,
     mergeModelProviderModelIDs(
       isOpenCSG || isBuiltinCLI ? provider.models : parseModelProviderModelsText(draft.modelsText),
       provider.imageModels,
       provider.videoModels,
+      provider.speechModels,
     ),
   );
   const dirty =
@@ -491,7 +493,12 @@ export function ModelProviderSettings({ embedded = false }: { embedded?: boolean
                 ? t("csghubNotSignedIn")
                 : modelProviderStatusLabel(itemStatus, item, t);
               const active = (!embedded || detailOpen) && item.id === provider.id;
-              const itemModelCount = mergeModelProviderModelIDs(item.models, item.imageModels, item.videoModels).length;
+              const itemModelCount = mergeModelProviderModelIDs(
+                item.models,
+                item.imageModels,
+                item.videoModels,
+                item.speechModels,
+              ).length;
               const itemMetaParts = [
                 itemModelCount ? t("modelProviderModelCount", { count: itemModelCount }) : t("modelProviderNoModels"),
               ].filter(Boolean);
@@ -790,7 +797,8 @@ export function ModelProviderSettings({ embedded = false }: { embedded?: boolean
                   renderDetails={(model) => {
                     const imageModel = imageModels.has(model);
                     const videoModel = videoModels.has(model);
-                    if (imageModel || videoModel) {
+                    const speechModel = speechModels.has(model);
+                    if (imageModel || videoModel || speechModel) {
                       return (
                         <span className={modelProviderSettingsStyles["model-provider-model-kinds"]}>
                           {imageModel ? (
@@ -808,6 +816,9 @@ export function ModelProviderSettings({ embedded = false }: { embedded?: boolean
                                 {t("modelContextVideo")}
                               </span>
                             </Tooltip>
+                          ) : null}
+                          {speechModel ? (
+                            <span className="model-image-kind">{t("profileSpeechModelGroup")}</span>
                           ) : null}
                         </span>
                       );

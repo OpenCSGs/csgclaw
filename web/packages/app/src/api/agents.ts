@@ -344,7 +344,7 @@ export function fetchAgentProfileDefaults(): Promise<AgentProfileLike> {
 }
 
 export function updateAgentProfileDefaults(payload: {
-  kind: "agent" | "image" | "video";
+  kind: "agent" | "image" | "video" | "speech";
   provider_id: string;
   model_id: string;
 }): Promise<AgentProfileLike> {

@@ -329,7 +329,7 @@ func CheckService(ctx context.Context, c ServiceConnection, verify bool) (Servic
 	// An authenticated directory can describe a valid generation-only service.
 	// Do not replace its media catalog with chat presets or issue a paid image/
 	// video generation request merely to verify the connection.
-	if len(out.Models) == 0 && (!isArk || len(c.Models) == 0) && (len(out.ImageModels) > 0 || len(out.VideoModels) > 0) {
+	if len(out.Models) == 0 && (!isArk || len(c.Models) == 0) && (len(out.ImageModels) > 0 || len(out.VideoModels) > 0 || len(out.SpeechModels) > 0) {
 		return out, nil
 	}
 	// A read-only discovery check should reflect an authoritative empty catalog.
