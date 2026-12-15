@@ -107,6 +107,7 @@ function setup(
   const open = vi.fn();
   const onMessage = vi.fn();
   const onCreateAgent = vi.fn();
+  const onCreateTeam = vi.fn();
   const requireAuth = vi.fn(() => options.authenticated ?? true);
   const t = options.locale ? createTranslator(options.locale) : (key: string) => key;
   const controller = {
@@ -136,6 +137,8 @@ function setup(
         {
           id: "u-worker",
           name: options.workerName || "Worker",
+          role: "worker",
+          description: "Database maintenance",
           user_id: "worker",
           model_id: model,
           model_provider_id: options.provider,
@@ -148,6 +151,7 @@ function setup(
       ],
       onCreateAgent,
       onCreateCustomAgent: onCreateAgent,
+      onCreateTeam,
       onOpenCreateTeam: vi.fn(),
       onSelectAgent: vi.fn(),
     },
@@ -191,6 +195,7 @@ function setup(
     open,
     onMessage,
     onCreateAgent,
+    onCreateTeam,
     requireAuth,
     unmount: view.unmount,
     container: view.container,
@@ -1316,6 +1321,25 @@ describe("cloud task targets", () => {
     expect(localStorage.getItem(CLOUD_ATTACHMENT_CONSENT_STORAGE_KEY)).toBe("true");
   });
 
+  it("finds a cloud agent by publisher and description but excludes it from local squads", async () => {
+    localStorage.setItem(CLOUD_AGENTS_STORAGE_KEY, JSON.stringify(cloudAgentFixture));
+    vi.mocked(fetchRelayCatalog).mockResolvedValue([...cloudAgentFixture]);
+    setup();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /iaTargetLabel/ }));
+    await user.click(await screen.findByRole("radio", { name: "agentPlazaCloud 1" }));
+    const search = screen.getByRole("textbox", { name: "iaTargetSearch" });
+    for (const term of ["agentichub", "风险等级", "OpenCSG"]) {
+      fireEvent.change(search, { target: { value: term } });
+      expect(screen.getByRole("button", { name: /合同条款审阅/ })).toBeVisible();
+    }
+    await user.clear(search);
+    await user.click(screen.getByRole("radio", { name: /iaTargetGroupTeams/ }));
+    await user.click(screen.getByRole("button", { name: "iaSquadEntry" }));
+    expect(screen.queryByText("合同条款审阅")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("checkbox")).toHaveLength(2);
+  });
+
   it("keeps an offline cloud agent visible and unavailable for selection", async () => {
     const offline = { ...cloudAgentFixture[0], status: "offline" as const };
     localStorage.setItem(CLOUD_AGENTS_STORAGE_KEY, JSON.stringify([offline]));
@@ -1630,6 +1654,149 @@ describe("start task draft copies", () => {
     await waitFor(() => expect(sendMessageRequest).toHaveBeenCalled());
     expect(localStorage.getItem(projectA)).toBe(savedInAnotherTab);
     await waitFor(() => expect(prompt).toHaveValue("newer draft"));
+  });
+});
+
+describe("start task targets", () => {
+  const openPicker = (user: ReturnType<typeof userEvent.setup>) =>
+    user.click(screen.getByRole("button", { name: /iaTargetLabel/ }));
+
+  async function openSquad(user: ReturnType<typeof userEvent.setup>) {
+    await openPicker(user);
+    await user.click(screen.getByRole("button", { name: "iaSquadEntry" }));
+  }
+
+  it("filters real targets, counts the lead once and offers team shortcuts above saved teams", async () => {
+    const user = userEvent.setup();
+    setup("/new", "test-model", { locale: "zh", managerDisplayName: "Atlas" });
+    await user.click(screen.getByRole("button", { name: /这件事交给谁/ }));
+    await user.click(screen.getByRole("radio", { name: "智能体 3" }));
+    expect(screen.queryByText("Team")).not.toBeInTheDocument();
+    const search = screen.getByRole("textbox", { name: "搜索名字、简介或角色" });
+    for (const query of ["DATA", "领域"]) {
+      fireEvent.change(search, { target: { value: query } });
+      expect(screen.getByRole("radio", { name: "全部 1" })).toBeVisible();
+      expect(screen.getByText("Worker")).toBeVisible();
+      expect(screen.queryByText("Atlas")).not.toBeInTheDocument();
+    }
+    await user.clear(search);
+    await user.click(screen.getByRole("radio", { name: "团队 1" }));
+    expect(screen.queryByText("Worker")).not.toBeInTheDocument();
+    const team = screen.getByRole("button", { name: "Team 2 位成员" });
+    const squad = screen.getByRole("button", { name: "临时组队" });
+    expect(squad.compareDocumentPosition(team) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "协作空间 · 仅 Atlas 1 位成员" }));
+    expect(screen.getByRole("button", { name: /这件事交给谁.*仅 Atlas/ })).toBeVisible();
+  });
+
+  it("does not show team shortcuts or stale teams until the agents arrive", async () => {
+    const user = userEvent.setup();
+    const { loadAgents } = setup("/new", "test-model", { delayAgents: true });
+    expect(screen.getByRole("button", { name: /iaTargetLabel.*iaTargetEmptyAll/ })).toBeVisible();
+    await openPicker(user);
+    expect(screen.getByRole("dialog")).toHaveTextContent("iaTargetEmptyAll");
+    expect(screen.queryByText("Team")).not.toBeInTheDocument();
+    expect(screen.queryByText("iaSquadEntry")).not.toBeInTheDocument();
+    expect(screen.queryByText("iaStartRoomSolo")).not.toBeInTheDocument();
+    loadAgents();
+    expect(screen.getByText("iaSquadEntry")).toBeVisible();
+  });
+
+  it("restores an ad-hoc group and sends only to its members without creating a team", async () => {
+    const user = userEvent.setup();
+    let historyState: unknown;
+    const first = setup("/new", "test-model", {
+      onHistoryState: (state) => {
+        historyState = state;
+      },
+    });
+    await openSquad(user);
+    expect(screen.getByText("iaSquadHost")).toBeVisible();
+    expect(screen.queryByRole("checkbox", { name: "Manager" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "iaSquadStart" })).toBeDisabled();
+    await user.click(screen.getByRole("checkbox", { name: "Worker" }));
+    expect(screen.getByRole("img", { name: "Worker" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "iaSquadStart" }));
+    expect(screen.getByRole("button", { name: /iaTargetLabel.*iaSquadChip/ })).toBeVisible();
+    expect(first.onCreateTeam).not.toHaveBeenCalled();
+    const editor = screen.getByRole("textbox", { name: "taskEntryPrompt" });
+    expect(editor).toHaveAttribute("placeholder", "iaStartPlaceholderTeam");
+    await user.type(editor, "review");
+    window.dispatchEvent(new Event("pagehide"));
+    first.unmount();
+
+    const { create, open, onCreateTeam } = setup("/new", "test-model", { historyState });
+    vi.mocked(sendMessageRequest).mockResolvedValue({} as never);
+    await openSquad(user);
+    expect(screen.getByRole("checkbox", { name: "Worker" })).toBeChecked();
+    await user.click(screen.getByRole("button", { name: "iaSquadBack" }));
+    await user.keyboard("{Escape}");
+    const restored = screen.getByRole("textbox", { name: "taskEntryPrompt" });
+    expect(restored).toHaveValue("review");
+    await user.type(restored, " @Wor");
+    await user.keyboard("{Enter}");
+    expect(restored).toHaveValue("review @Worker ");
+    await user.click(screen.getByRole("button", { name: "taskEntryStart" }));
+    await waitFor(() => expect(open).toHaveBeenCalledWith(room));
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        is_direct: false,
+        type: "on_demand",
+        manager_id: "manager",
+        member_ids: ["manager", "worker"],
+        source_team_id: undefined,
+      }),
+    );
+    expect(onCreateTeam).not.toHaveBeenCalled();
+    expect(sendMessageRequest).toHaveBeenCalledWith(
+      expect.objectContaining({ content: 'review <at user_id="worker">Worker</at>' }),
+    );
+  });
+
+  it("does not silently drop missing members when reopening a group draft", async () => {
+    const user = userEvent.setup();
+    const { create } = setup("/new", "test-model", {
+      historyState: { draftSelection: { target: 'squad:["u-worker","u-missing"]' } },
+    });
+    await user.click(screen.getByRole("button", { name: "taskEntryEmptyRoom" }));
+    expect(await screen.findByText("iaSquadMembersMissing")).toBeVisible();
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("retains edits on save failure, then selects the created team before the list refreshes", async () => {
+    const user = userEvent.setup();
+    const { onCreateTeam, create } = setup();
+    onCreateTeam.mockRejectedValueOnce(new Error("Try again")).mockResolvedValueOnce({
+      id: "team-new",
+      title: "Review",
+      lead_agent_id: "u-manager",
+      member_agent_ids: ["u-worker"],
+    });
+    await openSquad(user);
+    await user.click(screen.getByRole("checkbox", { name: "Worker" }));
+    await user.click(screen.getByRole("button", { name: "iaSquadSaveTeam" }));
+    const name = screen.getByRole("textbox", { name: "teamNameLabel" });
+    await user.type(name, "  ");
+    expect(screen.getByRole("button", { name: "save" })).toBeDisabled();
+    await user.type(name, "Review");
+    fireEvent.keyDown(name, { key: "Enter", isComposing: true });
+    expect(onCreateTeam).not.toHaveBeenCalled();
+    await user.keyboard("{Enter}");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Try again");
+    expect(name).toHaveValue("  Review");
+    expect(screen.getByRole("checkbox", { name: "Worker" })).toBeChecked();
+    await user.click(screen.getByRole("button", { name: "save" }));
+    expect(onCreateTeam).toHaveBeenLastCalledWith({
+      title: "Review",
+      lead_agent_id: "u-manager",
+      member_agent_ids: ["u-manager", "u-worker"],
+    });
+    expect(await screen.findByRole("button", { name: /iaTargetLabel.*Review/ })).toBeVisible();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "taskEntryEmptyRoom" }));
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({ member_ids: ["manager", "worker"], source_team_id: "team-new" }),
+    );
   });
 });
 

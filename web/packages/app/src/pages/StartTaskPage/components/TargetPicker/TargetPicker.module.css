@@ -55,27 +55,32 @@
 }
 
 .popover {
-  width: min(320px, calc(100vw - 20px));
-
+  --tp-surface: var(--popover-background, var(--panel));
+  width: min(336px, calc(100vw - 24px));
   max-height: var(--radix-popover-content-available-height, calc(100dvh - 24px));
   padding: 0;
-  overflow: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
+  background: var(--tp-surface);
 }
 
 .searchField {
   display: flex;
   align-items: center;
-  gap: 7px;
-  margin: 6px 6px 2px;
-  padding: 0 9px;
-  height: 30px;
+  gap: 8px;
+  margin: 8px 8px 2px;
+  padding: 0 10px;
+  height: 34px;
   border: 1px solid var(--line);
-  border-radius: 7px;
+  border-radius: 9px;
   background: var(--field);
   color: var(--muted);
   flex: 0 0 auto;
+  transition:
+    border-color 140ms ease,
+    box-shadow 140ms ease;
 }
 
 .searchField:focus-within {
@@ -89,7 +94,7 @@
 .popover .searchField .searchInput:focus-visible {
   width: 100%;
   min-width: 0;
-  height: 28px;
+  height: 32px;
   min-height: 0;
   padding: 0;
   border: 0;
@@ -98,7 +103,7 @@
   box-shadow: none;
   color: var(--text);
   font: inherit;
-  font-size: 12px;
+  font-size: 12.5px;
   outline: none;
 }
 
@@ -107,30 +112,62 @@
   opacity: 1;
 }
 
-.list {
-  flex: 1 1 auto;
-  min-height: 0;
-
-  max-height: 340px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding: 2px;
-  font-size: 12px;
+.popover .tabs {
+  flex: none;
+  justify-content: space-around;
+  gap: 2px;
+  margin: 6px 8px 0;
 }
 
-.groupLabel {
-  padding: 6px 8px 2px 31px;
-  color: var(--muted);
-  font-size: 10px;
-  font-weight: 600;
-  line-height: 14px;
-  letter-spacing: 0.02em;
+.tabs > [role="radio"] {
+  flex: 1 1 auto;
+  white-space: nowrap;
+}
+
+.tabCount {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.list {
+  flex: 1 1 auto;
+  min-height: 76px;
+  max-height: 340px;
+  scroll-padding-top: 32px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px 4px 6px;
+  font-size: 12px;
 }
 
 .items {
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+.groupLabel {
+  position: sticky;
+  top: -4px;
+  z-index: 1;
+  margin: 0;
+  padding: 12px 12px 4px 31px;
+  background: var(--tp-surface);
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 14px;
+  letter-spacing: 0.04em;
+}
+
+.groupLabel .pinToggle {
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+}
+
+.pinToggle[aria-expanded="false"] svg {
+  transform: rotate(-90deg);
 }
 
 .row {
@@ -140,30 +177,47 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 5px 8px 5px 31px;
+  padding: 6px 8px 6px 31px;
   border: 0;
-  border-radius: 7px;
+  border-radius: 8px;
   background: transparent;
   color: var(--text);
   font: inherit;
   text-align: left;
   cursor: pointer;
+  transition: background 120ms ease;
 }
 
-.soloRow:hover,
-.soloRow:focus-visible {
-  outline: none;
-  background: var(--field);
+.shortcut:hover,
+.squadRow:hover,
+.row:focus-visible {
+  background: color-mix(in srgb, var(--panel-soft) 65%, transparent);
 }
 
-.rowActive {
+.row:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+
+.row:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.shortcut[aria-current="true"],
+.squadRow:has([aria-checked="true"]) {
   background: var(--primary-soft);
 }
 
+.shortcut {
+  /* Match the pin slot (28px button and 4px inset) plus the normal row padding. */
+  padding-right: 40px;
+}
+
 .rowIcon {
-  flex: 0 0 22px;
-  width: 22px;
-  height: 22px;
+  flex: 0 0 24px;
+  width: 24px;
+  height: 24px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -172,14 +226,9 @@
   color: var(--muted);
 }
 
-.rowText {
+.rowName {
   flex: 1 1 auto;
   min-width: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-.rowName {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -188,11 +237,35 @@
   line-height: 17px;
 }
 
+.shortcut .rowName {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .rowBadge {
   flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   color: var(--muted);
-  font-size: 10.5px;
+  max-width: 42%;
+  overflow-wrap: anywhere;
+  font-size: 11px;
   line-height: 14px;
+}
+
+.statusDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+}
+
+.statusDot[data-online="true"] {
+  background: var(--success-500);
+}
+
+.statusDot[data-online="false"] {
+  background: var(--muted);
 }
 
 .rowCheck {
@@ -203,29 +276,167 @@
 
 .empty {
   margin: 0;
-  padding: 14px 8px 16px;
+  padding: 18px 8px 20px;
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 17px;
   text-align: center;
 }
 
 .footer {
   flex: 0 0 auto;
-  padding: 4px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px;
+  padding: 6px;
   border-top: 1px solid var(--line);
   background: color-mix(in srgb, var(--panel) 92%, var(--panel-strong) 8%);
 }
 
 .footerButton {
   width: 100%;
+  min-width: 0;
   justify-content: flex-start;
 }
 
-.avatar :global(.agent-avatar-image),
 .triggerAvatar :global(.agent-avatar-image),
-.rowIcon :global(.agent-avatar-image) {
+.rowIcon :global(.agent-avatar-image),
+.squadAvatar :global(.agent-avatar-image) {
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+
+.squadHead {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 6px 0;
+  flex: none;
+  font-size: 13px;
+}
+
+.squadEntryIcon {
+  background: color-mix(in srgb, var(--primary) 14%, transparent);
+  color: var(--primary);
+}
+
+.squadRow {
+  gap: 7px;
+  padding-left: 8px;
+}
+
+.squadHostRow {
+  cursor: default;
+}
+
+.squadRow:focus-within {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+
+.squadFooter {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  border-top: 1px solid var(--line);
+  background: color-mix(in srgb, var(--panel) 92%, var(--panel-strong) 8%);
+}
+
+.squadSummary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  white-space: nowrap;
+  padding: 0 2px;
+  font-size: 11.5px;
+  line-height: 16px;
+  color: var(--muted);
+}
+
+.squadAvatars {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  padding-left: 2px;
+  overflow: hidden;
+}
+
+.squadAvatar {
+  flex: 0 0 20px;
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  overflow: hidden;
+  box-shadow: 0 0 0 1.5px var(--tp-surface);
+  background: var(--panel-soft);
+}
+
+.squadAvatar + .squadAvatar {
+  margin-left: -5px;
+}
+
+.squadMore {
+  flex: 0 0 auto;
+  margin-left: 6px;
+  font-size: 11px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.squadActions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+}
+
+.squadActions > button {
+  height: auto;
+  min-height: 34px;
+  padding: 4px 6px;
+  white-space: normal;
+}
+
+.squadFooter .teamName {
+  margin: 0;
+}
+
+@media (max-height: 520px) {
+  .list {
+    min-height: 44px;
+    scroll-padding-top: 0;
+  }
+
+  .groupLabel {
+    position: static;
+  }
+
+  .popover[data-mode="squad"] .squadHead {
+    position: absolute;
+    inset: 11px auto auto 6px;
+    padding: 0;
+  }
+
+  .popover[data-mode="squad"] .squadHead strong,
+  .popover[data-mode="name"] .searchField,
+  .popover[data-mode="name"] .list {
+    display: none;
+  }
+
+  .popover[data-mode="squad"] .searchField {
+    margin-left: 38px;
+  }
+
+  .footer,
+  .squadFooter {
+    padding-block: 4px;
+  }
 }
