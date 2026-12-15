@@ -17,6 +17,7 @@ const (
 	StageOpenCSGBaseURL     = "https://opencsg-stg.com"
 	StageCSGHubBaseURL      = "https://opencsg-stg.com"
 	StageAIGatewayBaseURL   = "https://opencsg-stg.com/aigateway/v1"
+	QACSGHubBaseURL         = "https://qa.opencsg.com"
 	callbackAuthStateParam  = "auth_state"
 	scionLoginStateParam    = "scion_state"
 	customAIGatewayPathName = "/aigateway"

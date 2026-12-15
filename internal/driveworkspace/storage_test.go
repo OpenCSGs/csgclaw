@@ -177,6 +177,16 @@ func TestMountNeverHidesFiles(t *testing.T) {
 	}
 }
 
+func TestQADriveEndpoints(t *testing.T) {
+	session, err := sessionForAccount(auth.Account{BaseURL: "https://qa.opencsg.com/"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := session.endpoints; got.IAM != "https://drive-iam.qa.opencsg.com" || got.S3 != "https://drive.qa.opencsg.com" {
+		t.Fatalf("unexpected QA Drive endpoints: %+v", got)
+	}
+}
+
 func testDriveService(t *testing.T, s3 string, handler http.Handler) {
 	t.Helper()
 	iam := httptest.NewServer(handler)
