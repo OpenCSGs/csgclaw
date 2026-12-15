@@ -65,6 +65,30 @@ describe("AgentToolsPanel", () => {
     );
   });
 
+  it("reuses the count status while a switch update is pending", async () => {
+    const catalog: AgentToolControls = {
+      resource_version: "v1",
+      restart_required: false,
+      tools: [{ id: "view_image", group: "builtin", enabled: true }],
+    };
+    let finish!: (result: AgentToolControls) => void;
+    vi.mocked(fetchAgentToolControls).mockResolvedValue(catalog);
+    vi.mocked(updateAgentToolControls).mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+    render(<AgentToolsPanel agentID="agent" t={t} />);
+    const control = await screen.findByRole("switch");
+    const status = screen.getByRole("status");
+    expect(status).toHaveTextContent("1 of 1 controls enabled");
+    await userEvent.click(control);
+    expect(screen.getByRole("status")).toBe(status);
+    expect(status).toHaveTextContent(t("agentToolsSaving"));
+    expect(control).toBeDisabled();
+    finish({ ...catalog, resource_version: "v2", tools: [{ ...catalog.tools[0], enabled: false }] });
+    await waitFor(() => expect(control).toBeEnabled());
+    expect(screen.getByRole("status")).toBe(status);
+    expect(status).toHaveTextContent("0 of 1 controls enabled");
+    expect(control).not.toBeChecked();
+  });
+
   it("can allow Drive uploads while keeping deletion disabled", async () => {
     const catalog: AgentToolControls = {
       drive_id: "personal-alice",

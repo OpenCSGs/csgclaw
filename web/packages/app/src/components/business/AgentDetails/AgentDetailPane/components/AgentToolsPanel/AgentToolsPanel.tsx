@@ -141,8 +141,11 @@ export function AgentToolsPanel({
         <div className="flex flex-wrap items-baseline gap-x-2">
           <h3 className="text-base font-semibold">{t("agentToolsTitle")}</h3>
           {tools.length > 0 && (
-            <span className="text-xs tabular-nums text-[var(--muted)]">
-              {t("agentToolsCount", { count: tools.length, enabled: tools.length - disabledCount })}
+            <span role="status" className="grid text-xs tabular-nums text-[var(--muted)]">
+              <span className={`col-start-1 row-start-1 ${saving ? "invisible" : ""}`}>
+                {t("agentToolsCount", { count: tools.length, enabled: tools.length - disabledCount })}
+              </span>
+              <span className={`col-start-1 row-start-1 ${saving ? "" : "invisible"}`}>{t("agentToolsSaving")}</span>
             </span>
           )}
         </div>
@@ -186,25 +189,20 @@ export function AgentToolsPanel({
         </InlineError>
       ) : null}
       {!data && !displayedError ? <p role="status">{t("agentToolsLoading")}</p> : null}
-      {data && tools.length > 0 ? (
-        <>
-          {saving ? <p role="status">{t("agentToolsSaving")}</p> : null}
-          {data.restart_required ? (
-            <div className="flex flex-wrap items-center gap-2">
-              <p role="status">{t("agentToolsRestart")}</p>
-              {data.restart_retry_available ? (
-                <Button
-                  variant="secondaryGray"
-                  size="sm"
-                  disabled={saving}
-                  onClick={() => void save(Object.fromEntries(tools.map(({ id, enabled }) => [id, enabled])))}
-                >
-                  {t("agentToolsRetryRestart")}
-                </Button>
-              ) : null}
-            </div>
+      {data?.restart_required && tools.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <p role="status">{t("agentToolsRestart")}</p>
+          {data.restart_retry_available ? (
+            <Button
+              variant="secondaryGray"
+              size="sm"
+              disabled={saving}
+              onClick={() => void save(Object.fromEntries(tools.map(({ id, enabled }) => [id, enabled])))}
+            >
+              {t("agentToolsRetryRestart")}
+            </Button>
           ) : null}
-        </>
+        </div>
       ) : null}
       {data && (tools.length > 0 || fixed.length > 0) && (
         <div className="min-w-0 overflow-hidden rounded-lg border border-[var(--line)]">
