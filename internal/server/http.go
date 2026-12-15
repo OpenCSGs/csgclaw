@@ -59,6 +59,7 @@ type Options struct {
 	UserInputResponder api.UserInputResponder
 	AgentEngine        agentengine.Interface
 	ChannelBindings    api.ChannelBindingReconciler
+	ChannelSteers      api.ChannelSteerer
 	SessionBindings    *agentsession.Store
 	ConfigPath         string
 	AppsStatePath      string
@@ -97,6 +98,7 @@ func newHandler(opts Options) *api.Handler {
 	handler.SetUserInputResponder(opts.UserInputResponder)
 	handler.SetAgentEngine(opts.AgentEngine, opts.SessionBindings)
 	handler.SetChannelBindingReconciler(opts.ChannelBindings)
+	handler.SetChannelSteerer(opts.ChannelSteers)
 	handler.SetUpgradeConfigPath(opts.ConfigPath)
 	handler.SetConfigPath(opts.ConfigPath)
 	handler.SetAdvertiseBaseURL(opts.AdvertiseBaseURL)

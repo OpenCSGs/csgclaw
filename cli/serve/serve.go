@@ -748,6 +748,10 @@ func startServerWithConfigPath(ctx context.Context, run *command.Context, cfg co
 		return err
 	}
 	channelBindings := newChannelBindingCoordinator(imAdapterSource, feishuBindingMgr)
+	var channelSteers api.ChannelSteerer
+	if steerer, ok := imAdapterSource.(api.ChannelSteerer); ok {
+		channelSteers = steerer
+	}
 	timer.begin("im_adapter_start")
 	if imAdapterSource != nil {
 		defer imAdapterSource.Close()
@@ -932,6 +936,7 @@ func startServerWithConfigPath(ctx context.Context, run *command.Context, cfg co
 		UserInputResponder: interactionCoordinator,
 		AgentEngine:        conversationEngine,
 		ChannelBindings:    channelBindings,
+		ChannelSteers:      channelSteers,
 		SessionBindings:    sessionBindings,
 		ConfigPath:         configPath,
 		AppsStatePath:      legacyStatePath,

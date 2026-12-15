@@ -274,6 +274,26 @@ export function retryImageGenerationRequest(
   return post(`api/v1/messages/${encodeURIComponent(messageID)}/image-generation/retry`, { room_id: roomID });
 }
 
+export type SteerMessagePayload = {
+  room_id: string;
+  participant_id: string;
+  content: string;
+  thread_root_id?: string;
+  // The work lease the composer was rendering. The server refuses to steer any
+  // other turn, so guidance cannot land in a turn the user never saw.
+  lease_id: string;
+};
+
+export type SteerMessageResponse = {
+  room_id: string;
+  participant_id: string;
+  thread_root_id?: string;
+};
+
+export function steerMessageRequest(payload: SteerMessagePayload): Promise<SteerMessageResponse> {
+  return post("api/v1/messages/steer", payload);
+}
+
 export async function sendMessageRequest(
   payload: SendMessagePayload,
   options: SendMessageRequestOptions = {},

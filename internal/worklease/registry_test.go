@@ -500,3 +500,47 @@ func assertNoWorkEvent(t *testing.T, events <-chan Event) {
 	default:
 	}
 }
+
+// The capability list is a whitelist. A patch that carries turn_steer_v1 has to
+// pass validation, or the whole status update is rejected and the lease never
+// advertises guidance: the composer hides the button and every steer request
+// answers 409 without any test going red.
+func TestRegistryAcceptsTheSteerCapabilityInAStatusPatch(t *testing.T) {
+	now := time.Date(2026, 7, 20, 3, 0, 0, 0, time.UTC)
+	registry, _ := newTestRegistry(t, &now)
+	lease := testLease(NewID())
+	if _, err := registry.StartOrRenew(context.Background(), lease); err != nil {
+		t.Fatal(err)
+	}
+
+	status, accepted, err := registry.UpdateStatus(context.Background(), "worker", lease.LeaseID, apitypes.ParticipantWorkStatusPatchRequest{
+		Capabilities: []string{
+			apitypes.ParticipantWorkCapabilityTurnStopV1,
+			apitypes.ParticipantWorkCapabilitySteerV1,
+		},
+		Sequence: 1,
+		Phase:    apitypes.ParticipantWorkPhaseWorking,
+	})
+	if err != nil || !accepted {
+		t.Fatalf("steer capability rejected: accepted=%v err=%v", accepted, err)
+	}
+	advertised := false
+	for _, capability := range status.Capabilities {
+		if capability == apitypes.ParticipantWorkCapabilitySteerV1 {
+			advertised = true
+		}
+	}
+	if !advertised {
+		t.Fatalf("lease does not advertise steer: %#v", status.Capabilities)
+	}
+	// The other half of the contract: a capability outside the whitelist rejects
+	// the whole patch instead of being stored, which is what makes `turn_steer_v1`
+	// an explicit value rather than a free-form string.
+	if _, _, err := registry.UpdateStatus(context.Background(), "worker", lease.LeaseID, apitypes.ParticipantWorkStatusPatchRequest{
+		Capabilities: []string{"turn_steer_v2"},
+		Sequence:     2,
+		Phase:        apitypes.ParticipantWorkPhaseWorking,
+	}); !errors.Is(err, ErrInvalidStatus) {
+		t.Fatalf("unknown capability: err=%v, want ErrInvalidStatus", err)
+	}
+}

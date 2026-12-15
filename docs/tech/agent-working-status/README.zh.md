@@ -93,6 +93,8 @@ POST   /api/v1/channels/csgclaw/participants/{participant_id}/work:stop
 
 停止能力通过 `turn_stop_v1` capability 协商。`POST work:stop` 只先持久化 `stop_requested`，再由 `TurnControlDispatcher` 调用 Runtime 的可选 `TurnController`：Codex bridge 取消对应 Prompt context，并由 app-server 执行 `turn/interrupt`。投递失败和超时分别上报 `stop_failed`、`stop_timed_out`，不会伪装成已经停止。
 
+回合中引导能力通过 `turn_steer_v1` capability 协商：租约是否携带它按 Agent 的 Runtime 类型判定（当前只有 Codex app-server 会从回合上下文读取中途输入；新增会读取中途输入的 Runtime 时必须同步加入该判定）。判定失败（Agent 查询出错）时不携带该 capability，本回合不提供引导入口。`POST /api/v1/messages/steer` 对没有该 capability 的 `lease_id` 直接返回 `409 steer_unsupported`，Web 也不为这类租约显示“引导当前回合”。app-server 本身不支持 `turn/steer`（`-32601`）时，同一回合内后续的引导同样立即以 `steer_unsupported` 结束，不会等到回执超时。
+
 Runtime 结束租约时，`DELETE` 可提交 `{"outcome":"released"}`、`{"outcome":"stopped"}` 或 `{"outcome":"stop_timed_out"}`。只有 Runtime 在处理停止请求后显式确认 `stopped`，服务端才发布 `stopped`；旧 Runtime 省略请求体时按普通 `released` 处理。
 
 Runtime 显式确认 `stopped` 后，服务端会用对应 Agent 的用户身份在原房间（有话题时在原话题）写入一条 “Conversation interrupted” 记录。仅投递停止请求、投递失败或停止超时都不会写入该记录。同一 `lease_id` 使用固定消息 ID，重复完成请求不会产生重复记录；该内部控制记录只进入会话历史和 Web 实时流，不会再次分发给任何 Agent。

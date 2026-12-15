@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -951,3 +952,75 @@ func TestRoomGuideIsRefreshedAfterNativeCompaction(t *testing.T) {
 		t.Fatal(inputs)
 	}
 }
+
+// The steer capability follows the runtime: only an agent whose runtime reads
+// the turn input updates may advertise that guidance will reach its turn.
+type fakeEngineWithAgents struct {
+	fakeEngine
+	runtimeKind string
+}
+
+func (f *fakeEngineWithAgents) Agents() agentengine.AgentInterface {
+	return fakeAgents{AgentInterface: nil, runtimeKind: f.runtimeKind}
+}
+
+type fakeAgents struct {
+	agentengine.AgentInterface
+	runtimeKind string
+}
+
+func (f fakeAgents) Get(context.Context, string, agentengine.AgentGetOptions) (agentengine.Agent, error) {
+	return agentengine.Agent{Status: agentengine.AgentStatus{RuntimeKind: f.runtimeKind}}, nil
+}
+
+func TestAdapterRunAdvertisesSteerOnlyForARuntimeThatReadsTurnInputs(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		kind string
+		want bool
+	}{
+		{name: "codex", kind: agentruntime.KindCodex, want: true},
+		{name: "dsh", kind: agentruntime.KindDSH, want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reporter := newRecordingWorkReporter()
+			adapter, err := New(
+				&fakeEngineWithAgents{runtimeKind: tc.kind},
+				&fakeRenderer{},
+				WithParticipantWorkReporter(reporter),
+				WithTurnIDGenerator(func() (agentengine.TurnID, error) { return "turn-steer", nil }),
+			)
+			if err != nil {
+				t.Fatalf("New() error = %v", err)
+			}
+			if _, err := adapter.Run(context.Background(), channel.Binding{
+				ParticipantID: "pt-worker", AgentID: "agent-worker",
+			}, channel.Event{MessageID: "message-steer", RoomID: "room-steer", Text: "handle this"}); err != nil {
+				t.Fatalf("Run() error = %v", err)
+			}
+			_, statuses, _, _, _ := reporter.snapshot()
+			if len(statuses) != 1 {
+				t.Fatalf("status updates = %#v", statuses)
+			}
+			if got := slices.Contains(statuses[0].Capabilities, apitypes.ParticipantWorkCapabilitySteerV1); got != tc.want {
+				t.Fatalf("steer capability advertised = %v for runtime %q, capabilities = %#v", got, tc.kind, statuses[0].Capabilities)
+			}
+		})
+	}
+}
+
+// The closing sentence of the unread notice is shared with #1083. Rewriting this
+// file during a merge dropped it once already, so it is asserted here.
+func TestUnreadNoticeKeepsTheSharedReplyAndSilenceRule(t *testing.T) {
+	adapter := &Adapter{
+		unreadUpdates: func(string, string, string, uint64) (apitypes.UnreadNotification, bool) {
+			return apitypes.UnreadNotification{Through: 1, Count: 2}, true
+		},
+	}
+
+	_, input := adapter.unreadLatest(channel.Binding{ParticipantID: "pt-worker"}, channel.Event{RoomID: "room-1", MessageID: "message-1"})(0)
+	if !strings.Contains(input, "Follow the shared reply and silence rules after reading.") {
+		t.Fatalf("notice lost the shared rule sentence: %q", input)
+	}
+}
+

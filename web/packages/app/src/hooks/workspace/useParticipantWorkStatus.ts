@@ -242,6 +242,7 @@ export function useParticipantWorkStatus({ agents, users }: UseParticipantWorkSt
               agentRuntimeKind(agent) === "dsh" ||
               Boolean(lease.status?.context_usage),
             canStop: lease.capabilities?.includes("turn_stop_v1") === true,
+            canSteer: lease.capabilities?.includes("turn_steer_v1") === true,
             id,
             leaseID: lease.lease_id,
             name,

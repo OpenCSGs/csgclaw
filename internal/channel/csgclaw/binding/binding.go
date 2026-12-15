@@ -117,6 +117,22 @@ func (m *Manager) Submit(value channel.Binding, event channel.Event) error {
 	return worker.Submit(event)
 }
 
+// Steer inserts text into the running turn for this binding. It never enqueues
+// a new turn; the returned channel reports whether the runtime accepted it.
+func (m *Manager) Steer(value channel.Binding, event channel.Event) (<-chan error, error) {
+	if m == nil {
+		return nil, fmt.Errorf("built-in IM worker manager is not configured")
+	}
+	bindingID := value.StableID()
+	m.mu.Lock()
+	worker := m.workers[bindingID]
+	m.mu.Unlock()
+	if worker == nil {
+		return nil, fmt.Errorf("binding worker %q is not running", bindingID)
+	}
+	return worker.Steer(event)
+}
+
 // Snapshot returns the binding's waiting source events in acceptance order.
 func (m *Manager) Snapshot(ctx context.Context, bindingID channel.BindingID, roomID, threadRootID string) ([]channel.QueueItem, error) {
 	if m == nil {

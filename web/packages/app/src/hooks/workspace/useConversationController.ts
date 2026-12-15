@@ -10,6 +10,8 @@ import {
   subscribeToComposerDraft,
 } from "@/shared/storage/composerDrafts";
 import { cloudResourceScope } from "@/models/cloudResourceScope";
+import { usesCollaborationTranscript } from "@/models/collaborationTranscript";
+import { resolveSteerTarget } from "@/models/steerTarget";
 import { useCloudSendConsent } from "./useCloudSendConsent";
 import { isCSGClawPublishedAgent, withCloudAgentAvatars } from "@/models/cloudAgents";
 import { useConversationMessageSync } from "./useConversationMessageSync";
@@ -46,6 +48,7 @@ import {
   inviteRoomUsersRequest,
   removeRoomUserRequest,
   sendMessageRequest,
+  steerMessageRequest,
 } from "@/api/im";
 import { type ParticipantQueueItem } from "@/api/participantQueue";
 import { announcePendingQueueItem } from "@/shared/pendingQueueEvents";
@@ -684,6 +687,9 @@ export function useConversationController({
   const [memberActionBusyID, setMemberActionBusyID] = useState("");
   const [memberActionError, setMemberActionError] = useState("");
   const [composerErrorsByConversationId, setComposerErrorsByConversationId] = useState<ComposerErrorsByKey>({});
+  const [steerNoticesByConversationId, setSteerNoticesByConversationId] = useState<Record<string, string>>({});
+  const steerNoticeTimersRef = useRef<Record<string, number>>({});
+  const steerLocksRef = useRef<Record<string, boolean>>({});
   const [attachmentWarning, setAttachmentWarning] = useAttachmentWarning(activeConversationId);
   const editorRef = useRef<HTMLDivElement | null>(null);
   const sendAbortControllersRef = useRef<Record<string, AbortController>>({});
@@ -727,6 +733,14 @@ export function useConversationController({
     [activeConversationId],
   );
   const composerError = composerErrorsByConversationId[activeConversationId] ?? attachmentWarning;
+  useEffect(() => {
+    const timers = steerNoticeTimersRef.current;
+    return () => {
+      for (const timer of Object.values(timers)) {
+        window.clearTimeout(timer);
+      }
+    };
+  }, []);
 
   const managerDisplayName = agents.find((agent) => agent.id === CANONICAL_MANAGER_AGENT_ID)?.display_name;
   const displayUsers = useMemo(() => {
@@ -1596,6 +1610,90 @@ export function useConversationController({
     }
   }
 
+  async function steerMessage(): Promise<void> {
+    const roomID = activeConversationId;
+    if (
+      !roomID ||
+      !activeConversation ||
+      cloudTask ||
+      usesCollaborationTranscript(activeConversation) ||
+      draftSegments.length === 0
+    ) {
+      return;
+    }
+    // Guidance is plain text. A file chip carries a `FileReference` that the
+    // normal send path resolves into message attachments, and steering has no
+    // attachment channel, so the chip would arrive as bare display text and
+    // then be cleared from the composer.
+    if (
+      attachmentDrafts.length > 0 ||
+      draftSegments.some((segment) => segment.type === "resource" || segment.type === "file")
+    ) {
+      setComposerError(t("steerTextOnly"), roomID);
+      return;
+    }
+    const content = draftText.trim();
+    if (!content) {
+      return;
+    }
+    // A room can have several working turns. The shared selector steers the
+    // manager's turn and never falls back to a worker once a manager identity
+    // is configured; see models/steerTarget.
+    const target = resolveSteerTarget(workingParticipants, activeConversation.manager_id, roomID);
+    // A working row without a lease cannot name its turn, and the server now
+    // refuses guidance that does not name one.
+    if (!target?.participantID || !target.leaseID) {
+      setComposerError(t("steerNoActiveTurn"), roomID);
+      return;
+    }
+    if (steerLocksRef.current[roomID]) {
+      return;
+    }
+    steerLocksRef.current[roomID] = true;
+    setComposerError("", roomID);
+    try {
+      await steerMessageRequest({
+        room_id: roomID,
+        participant_id: target.participantID,
+        content,
+        lease_id: target.leaseID,
+      });
+      // Only the text was sent as guidance. Quote chips stay for the next
+      // message, and the side effects below only run for the draft that was
+      // actually steered.
+      clearComposer(roomID, false, content);
+      const previous = steerNoticeTimersRef.current[roomID];
+      if (previous) window.clearTimeout(previous);
+      setSteerNoticesByConversationId((current) => ({ ...current, [roomID]: t("steerSent") }));
+      steerNoticeTimersRef.current[roomID] = window.setTimeout(() => {
+        delete steerNoticeTimersRef.current[roomID];
+        setSteerNoticesByConversationId((current) => {
+          if (current[roomID] !== t("steerSent")) return current;
+          const { [roomID]: _cleared, ...rest } = current;
+          return rest;
+        });
+      }, 4000);
+    } catch (err) {
+      const code = apiErrorCode(err);
+      setComposerError(
+        code === "no_active_turn"
+          ? t("steerNoActiveTurn")
+          : code === "steer_stale_turn"
+            ? t("steerStaleTurn")
+            : code === "turn_not_steerable"
+              ? t("steerNotSteerable")
+              : code === "steer_unsupported"
+                ? t("steerUnsupported")
+                : code === "steer_timeout"
+                  ? t("steerTimeout")
+                  : errorMessage(err, t("steerFailed")),
+        roomID,
+      );
+    } finally {
+      delete steerLocksRef.current[roomID];
+    }
+  }
+
   function stopSending(): void {
     if (!activeConversationId) {
       return;
@@ -2253,23 +2351,52 @@ export function useConversationController({
     setComposerSlashQuery(getComposerSlashQueryAtSelection(editor));
   }
 
-  function clearComposer(conversationID = activeConversationId, clearQuotes = true) {
+  function clearComposer(conversationID = activeConversationId, clearQuotes = true, expectedContent?: string) {
     const editor = editorRef.current;
-    if (editor && conversationID === activeRoomIDRef.current) {
+    const draftKey = conversationID ? composerDraftKey(userID, conversationID) : "";
+    const draft = draftKey ? getComposerDraft(draftKey) : null;
+    const expectedDraftMatches =
+      expectedContent === undefined ||
+      (draft !== null &&
+        draft.attachments.length === 0 &&
+        segmentsToPlainText(readConversationDraft(draft.content)).trim() === expectedContent);
+    const editorMatches =
+      expectedContent === undefined ||
+      (expectedDraftMatches && (editor?.textContent ?? "").trim() === expectedContent);
+    if (editor && conversationID === activeRoomIDRef.current && editorMatches) {
       editor.innerHTML = "";
       editor.focus();
     }
     if (conversationID) {
-      updateRoomDraft(composerDraftKey(userID, conversationID), () => ({ content: [], attachments: [] }));
-      setRemovedAttachmentsByConversationId((current) => {
-        if (!current[conversationID]) {
+      updateRoomDraft(draftKey, (current) => {
+        // A steer response can land after the user started typing the next
+        // message or attached a file. Only clear the exact text-only draft
+        // that was actually steered; never discard work done while the
+        // request was in flight.
+        if (
+          expectedContent !== undefined &&
+          (current.attachments.length > 0 ||
+            segmentsToPlainText(current.content).trim() !== expectedContent)
+        ) {
           return current;
         }
-        const { [conversationID]: _removed, ...rest } = current;
-        return rest;
+        return { content: [], attachments: [] };
       });
+      // Removed-attachment bookkeeping belongs to the draft being cleared.
+      // A draft the user changed while the request was in flight keeps its own.
+      if (expectedDraftMatches) {
+        setRemovedAttachmentsByConversationId((current) => {
+          if (!current[conversationID]) {
+            return current;
+          }
+          const { [conversationID]: _removed, ...rest } = current;
+          return rest;
+        });
+      }
     }
-    if (conversationID === activeRoomIDRef.current) {
+    // An open mention or slash picker belongs to what the user is typing now,
+    // not to the text that was just sent.
+    if (conversationID === activeRoomIDRef.current && expectedDraftMatches) {
       setComposerMentionState(null);
       setComposerSlashQuery(null);
     }
@@ -2590,6 +2717,8 @@ export function useConversationController({
       onComposerCompositionEnd,
       cloudSendConfirmation: cloudConsent.dialog,
       onSendMessage: () => sendMessage(),
+      onSteerMessage: () => steerMessage(),
+      steerNotice: steerNoticesByConversationId[activeConversationId] ?? "",
       onRetrySend: () => sendMessage(),
       onStopSend: stopSending,
       composerError: (draftSegments.length ? cloudDisabledReason : "") || composerError,

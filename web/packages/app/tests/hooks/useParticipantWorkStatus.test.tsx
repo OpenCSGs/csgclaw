@@ -330,4 +330,30 @@ describe("useParticipantWorkStatus", () => {
     expect(result.current.workingParticipantsForRoom("room-1")).toEqual([]);
     expect(result.current.hasObservedWorkLease("pt-worker")).toBe(false);
   });
+
+  it("advertises steer only for a lease that carries the capability", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(startedAt);
+    const { result } = renderHook(() =>
+      useParticipantWorkStatus({ agents: [], users: [{ id: "user-worker", name: "Worker" }] }),
+    );
+
+    act(() => result.current.handleRealtimeEvent(workEvent({ capabilities: ["turn_stop_v1"] })));
+    expect(result.current.workingParticipantsForRoom("room-1")[0]).toEqual(
+      expect.objectContaining({ canSteer: false }),
+    );
+
+    act(() =>
+      result.current.handleRealtimeEvent(
+        workEvent({
+          capabilities: ["turn_stop_v1", "turn_steer_v1"],
+          reason: "status_updated",
+          revision: 2,
+        }),
+      ),
+    );
+    expect(result.current.workingParticipantsForRoom("room-1")[0]).toEqual(
+      expect.objectContaining({ canSteer: true }),
+    );
+  });
 });

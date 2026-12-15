@@ -50,9 +50,7 @@ func (h *Handler) managerDirectRoom(room im.Room, humanID string) bool {
 }
 
 func (h *Handler) activeManagerDirectWork(agentID string) (apitypes.ParticipantWorkUpdate, bool) {
-	reader, ok := h.participantWork.(interface {
-		ActiveWorkForParticipant(string) []apitypes.ParticipantWorkUpdate
-	})
+	reader, ok := h.participantWork.(participantWorkReader)
 	if !ok || h.im == nil {
 		return apitypes.ParticipantWorkUpdate{}, false
 	}

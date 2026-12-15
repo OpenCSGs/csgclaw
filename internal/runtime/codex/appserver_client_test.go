@@ -6,10 +6,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net"
+	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -413,6 +416,31 @@ func TestAppServerProbeSkipsNonPollableWriter(t *testing.T) {
 	}
 }
 
+func TestAppServerProbeFallsBackWhenDeadlineIsUnsupported(t *testing.T) {
+	writer := &unsupportedDeadlineWriter{}
+	client := newAppServerClient(writer, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+	if _, err := client.probe(ctx, "turn/steer", map[string]any{"expectedTurnId": "turn"}); err != nil {
+		// The request waits for a response that this fake never sends; the write
+		// itself is what matters, so a deadline error is the expected outcome.
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("probe on a deadline-less pipe: %v", err)
+		}
+	}
+	if !strings.Contains(writer.String(), `"method":"turn/steer"`) {
+		t.Fatalf("probe did not write the frame: %q", writer.String())
+	}
+}
+
+type unsupportedDeadlineWriter struct {
+	lockedStringWriter
+}
+
+func (*unsupportedDeadlineWriter) SetWriteDeadline(time.Time) error {
+	return errors.New("file type does not support deadline")
+}
+
 type probePipe struct {
 	net.Conn
 	started chan struct{}
@@ -467,6 +495,16 @@ func (w *blockingWriter) unblock() {
 	w.releaseOnce.Do(func() { close(w.release) })
 }
 
+type closeRecorder struct {
+	net.Conn
+	closed atomic.Bool
+}
+
+func (c *closeRecorder) Close() error {
+	c.closed.Store(true)
+	return c.Conn.Close()
+}
+
 func (w *lockedStringWriter) Write(p []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -503,4 +541,301 @@ func appServerPendingLen(client *appServerClient) int {
 	client.mu.Lock()
 	defer client.mu.Unlock()
 	return len(client.pending)
+}
+
+// A user-authored guidance frame can be kilobytes. If the app-server stops
+// reading stdin, the ordinary request path must give up at the caller's
+// deadline instead of pinning the shared write mutex for every other RPC.
+func TestAppServerRequestWriteIsBoundedByTheRequestDeadline(t *testing.T) {
+	stdin, remote := net.Pipe()
+	defer stdin.Close()
+	defer remote.Close()
+	client := newAppServerClient(stdin, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err := client.request(ctx, "turn/steer", map[string]any{"input": strings.Repeat("x", 4096)})
+	if err == nil {
+		t.Fatal("request to a stalled app-server reported success")
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("request stayed blocked for %v", elapsed)
+	}
+}
+
+type shortWriter struct {
+	calls int
+}
+
+func (w *shortWriter) Write(p []byte) (int, error) {
+	w.calls++
+	if w.calls == 1 {
+		return len(p) / 2, nil
+	}
+	return len(p), nil
+}
+
+// Half a frame on the pipe shifts every later message, so the client has to
+// report the short write and refuse further RPCs.
+func TestAppServerShortWriteFailsTheStream(t *testing.T) {
+	client := newAppServerClient(&shortWriter{}, nil)
+	if err := client.notify("initialized"); !errors.Is(err, io.ErrShortWrite) {
+		t.Fatalf("notify error = %v, want io.ErrShortWrite", err)
+	}
+	if _, err := client.request(context.Background(), "turn/steer", nil); err == nil {
+		t.Fatal("client accepted a request after a partial frame")
+	}
+}
+
+type closingShortWriter struct {
+	shortWriter
+	closed bool
+}
+
+func (w *closingShortWriter) Close() error {
+	w.closed = true
+	return nil
+}
+
+// The process on the other end only exits when it sees EOF. A partial frame on a
+// deadline-capable pipe therefore has to close stdin as well: otherwise the
+// session keeps failing every later turn until someone restarts the agent.
+func TestAppServerShortWriteClosesStdin(t *testing.T) {
+	writer := &closingShortWriter{}
+	client := newAppServerClient(writer, nil)
+	if err := client.notify("initialized"); !errors.Is(err, io.ErrShortWrite) {
+		t.Fatalf("notify error = %v, want io.ErrShortWrite", err)
+	}
+	if !writer.closed {
+		t.Fatal("stdin stayed open after a partial frame")
+	}
+}
+
+// A control frame carries no caller deadline, but it must still give up. Without
+// a bound, a stalled app-server keeps one goroutine holding writeMu for the life
+// of the process: every later RPC times out behind it and stdin stays open, so
+// the manager never detaches a session that is already dead.
+func TestAppServerControlWriteIsBounded(t *testing.T) {
+	previous := appServerControlWriteTimeout
+	appServerControlWriteTimeout = 20 * time.Millisecond
+	defer func() { appServerControlWriteTimeout = previous }()
+
+	writer := newBlockingWriter()
+	client := newAppServerClient(writer, nil)
+	errCh := make(chan error, 1)
+	go func() { errCh <- client.notify("initialized") }()
+	<-writer.started
+	select {
+	case err := <-errCh:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("notify error = %v, want context.DeadlineExceeded", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("control write outlived its bound")
+	}
+	close(writer.release)
+	// The bound already closed the session, so the next control frame fails
+	// immediately instead of queueing behind the same stall.
+	if err := client.notify("initialized"); err == nil {
+		t.Fatal("session still accepts control frames after the bound fired")
+	}
+}
+
+// A pollable pipe (StdinPipe on macOS and Linux, net.Pipe here) reports a
+// deadline that fired before a single byte moved, so the ordinary write path
+// hands the error back to its caller instead of failing the stream. A control
+// frame has no caller watching that error — dispatchServerRequest drops it — so
+// the bound itself has to close the session, or the app-server waits forever for
+// an answer that was never written.
+func TestAppServerControlWriteTimeoutClosesStdinOnAPollablePipe(t *testing.T) {
+	previous := appServerControlWriteTimeout
+	appServerControlWriteTimeout = 20 * time.Millisecond
+	defer func() { appServerControlWriteTimeout = previous }()
+
+	server, pipe := net.Pipe()
+	defer server.Close()
+	recorder := &closeRecorder{Conn: pipe}
+	client := newAppServerClient(recorder, nil)
+
+	if err := client.notify("initialized"); err == nil {
+		t.Fatal("control write outlived the pipe deadline")
+	}
+	if !recorder.closed.Load() {
+		t.Fatal("timed-out control write left stdin open")
+	}
+	if client.openForTurns() {
+		t.Fatal("timed-out control write left the transport open")
+	}
+}
+
+// A write that moved zero bytes left the pipe clean. A guidance frame whose
+// deadline fires before the pipe accepts anything must fail only its own call:
+// failing the stream there would take down every RPC on the session.
+type deadlineThenOKWriter struct {
+	calls int
+}
+
+func (w *deadlineThenOKWriter) Write(p []byte) (int, error) {
+	w.calls++
+	if w.calls == 1 {
+		return 0, context.DeadlineExceeded
+	}
+	return len(p), nil
+}
+
+func (w *deadlineThenOKWriter) SetWriteDeadline(time.Time) error { return nil }
+
+func TestAppServerRequestWriteTimeoutKeepsTheStreamAlive(t *testing.T) {
+	writer := &deadlineThenOKWriter{}
+	client := newAppServerClient(writer, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+
+	if _, err := client.request(ctx, "turn/steer", map[string]any{"input": "x"}); err == nil {
+		t.Fatal("stalled write reported success")
+	}
+	if err := client.notify("initialized"); err != nil {
+		t.Fatalf("a zero-byte write failed the stream: %v", err)
+	}
+}
+
+// Windows anonymous pipes accept SetWriteDeadline and then reject it. The write
+// must stay bounded by the caller's context anyway: an unbounded write here holds
+// the shared write mutex and every RPC queued behind it for as long as the
+// app-server stays stalled.
+type stalledDeadlineRejectingPipe struct {
+	started   chan struct{}
+	closed    chan struct{}
+	startOnce sync.Once
+	closeOnce sync.Once
+}
+
+func newStalledDeadlineRejectingPipe() *stalledDeadlineRejectingPipe {
+	return &stalledDeadlineRejectingPipe{
+		started: make(chan struct{}),
+		closed:  make(chan struct{}),
+	}
+}
+
+func (p *stalledDeadlineRejectingPipe) Write(data []byte) (int, error) {
+	p.startOnce.Do(func() { close(p.started) })
+	<-p.closed
+	return 0, errors.New("write on closed pipe")
+}
+
+func (p *stalledDeadlineRejectingPipe) SetWriteDeadline(time.Time) error {
+	return errors.New("file type does not support deadline")
+}
+
+func (p *stalledDeadlineRejectingPipe) Close() error {
+	p.closeOnce.Do(func() { close(p.closed) })
+	return nil
+}
+
+func TestAppServerWriteWithoutDeadlineSupportIsBoundedByTheContext(t *testing.T) {
+	pipe := newStalledDeadlineRejectingPipe()
+	client := newAppServerClient(pipe, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
+	defer cancel()
+
+	started := time.Now()
+	_, err := client.request(ctx, "turn/steer", map[string]any{"input": "x"})
+	if err == nil {
+		t.Fatal("a stalled write reported success")
+	}
+	if elapsed := time.Since(started); elapsed > 5*time.Second {
+		t.Fatalf("the write was not bounded by the context: %s", elapsed)
+	}
+	select {
+	case <-pipe.started:
+	case <-time.After(time.Second):
+		t.Fatal("the write never reached the pipe")
+	}
+	// The abandoned frame may have been written in part, so the session must not
+	// carry another message.
+	if notifyErr := client.notify("initialized"); notifyErr == nil {
+		t.Fatal("client accepted a notification after abandoning a frame")
+	}
+	// And the blocked write has to be released rather than leak a goroutine.
+	select {
+	case <-pipe.closed:
+	case <-time.After(time.Second):
+		t.Fatal("the stalled write was never released")
+	}
+}
+
+// One stalled write is bounded; several at once are the case that leaks. Every
+// abandoned writer has to be released by the session close, otherwise a turn
+// loop that keeps steering piles up one wedged goroutine per attempt. The
+// single-call test above cannot show that, because it never holds more than one
+// write at a time.
+func TestAppServerConcurrentStalledWritesDoNotLeakGoroutines(t *testing.T) {
+	before := runtime.NumGoroutine()
+	for round := 0; round < 20; round++ {
+		pipe := newStalledDeadlineRejectingPipe()
+		client := newAppServerClient(pipe, nil)
+		var wg sync.WaitGroup
+		for i := 0; i < 8; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+				defer cancel()
+				_, _ = client.request(ctx, "turn/steer", map[string]any{"input": "x"})
+			}()
+		}
+		done := make(chan struct{})
+		go func() { wg.Wait(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Fatalf("round %d deadlocked with %d goroutines", round, runtime.NumGoroutine())
+		}
+	}
+	// The abandoned writers need a moment to observe the closed pipe.
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if runtime.NumGoroutine() <= before+4 {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("goroutines leaked: before=%d now=%d", before, runtime.NumGoroutine())
+}
+
+// The probe takes the same branch as a request when the pipe rejects the
+// deadline: without the shared bounded write it falls back to a raw write while
+// holding writeMu, so an unread notice stalls the turn loop past the caller's
+// deadline. The existing probe test only covers the writer that supports a
+// deadline.
+func TestAppServerProbeWithoutDeadlineSupportIsBoundedByTheContext(t *testing.T) {
+	pipe := newStalledDeadlineRejectingPipe()
+	client := newAppServerClient(pipe, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
+	defer cancel()
+
+	started := time.Now()
+	if _, err := client.probe(ctx, "thread/read", map[string]any{"threadId": "thread-1"}); err == nil {
+		t.Fatal("a stalled probe reported success")
+	}
+	if elapsed := time.Since(started); elapsed > 5*time.Second {
+		t.Fatalf("the probe write was not bounded by the context: %s", elapsed)
+	}
+	select {
+	case <-pipe.started:
+	case <-time.After(time.Second):
+		t.Fatal("the probe never reached the pipe")
+	}
+	// The abandoned frame may have been written in part, so the session must not
+	// carry another message.
+	if notifyErr := client.notify("initialized"); notifyErr == nil {
+		t.Fatal("client accepted a notification after abandoning a probe frame")
+	}
+	// And the blocked write has to be released rather than stay wedged for the
+	// life of the process.
+	select {
+	case <-pipe.closed:
+	case <-time.After(time.Second):
+		t.Fatal("the stalled probe write was never released")
+	}
 }

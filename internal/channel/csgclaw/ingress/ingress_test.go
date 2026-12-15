@@ -317,6 +317,17 @@ func (a *blockingWorkerAdapter) WithUnreadSignal(ctx context.Context, _ channel.
 	return ctx
 }
 
+func (a *blockingWorkerAdapter) WithTurnInputs(
+	ctx context.Context,
+	_ channel.Binding,
+	_ channel.Event,
+	_ <-chan struct{},
+	_ func(uint64) (uint64, string),
+	_ func(uint64, error),
+) context.Context {
+	return ctx
+}
+
 func (a *blockingWorkerAdapter) Handle(ctx context.Context, _ channel.Binding, event channel.Event) (channel.Outcome, error) {
 	if event.MessageID == "A" {
 		a.started <- "A"
@@ -585,6 +596,17 @@ func (a *outboxRetryAdapter) WithUnreadSignal(ctx context.Context, _ channel.Bin
 	return ctx
 }
 
+func (a *outboxRetryAdapter) WithTurnInputs(
+	ctx context.Context,
+	_ channel.Binding,
+	_ channel.Event,
+	_ <-chan struct{},
+	_ func(uint64) (uint64, string),
+	_ func(uint64, error),
+) context.Context {
+	return ctx
+}
+
 func (a *outboxRetryAdapter) Handle(context.Context, channel.Binding, channel.Event) (channel.Outcome, error) {
 	a.handled.Add(1)
 	return channel.Outcome{}, nil
@@ -625,4 +647,214 @@ func TestOutboxStartFailureKeepsTurnOutOfAgent(t *testing.T) {
 		t.Fatal("failed delivery was not requeued")
 	}
 	close(w.done)
+}
+
+func TestSteerReachesTheRunningTurnWithoutQueueingANewOne(t *testing.T) {
+	w := testBufferedWorker()
+	w.active = make(map[agentengine.ConversationKey]map[string]activeEvent)
+	item, accepted, err := w.acceptAndEnqueue(channel.Event{RoomID: "r", MessageID: "run", Text: "long task"})
+	if err != nil || !accepted {
+		t.Fatalf("queue running turn: accepted=%t err=%v", accepted, err)
+	}
+	_, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	turn := activeEvent{cancel: cancel, steer: newSteerQueue()}
+	if !w.setActive(item, turn) {
+		t.Fatal("could not register the running turn")
+	}
+	queuedBefore := len(w.queue)
+	receipt, err := w.Steer(channel.Event{RoomID: "r", Text: "focus on the failing test"})
+	if err != nil {
+		t.Fatalf("steer rejected: %v", err)
+	}
+	if len(w.queue) != queuedBefore {
+		t.Fatalf("steer queued a new turn: depth=%d before=%d", len(w.queue), queuedBefore)
+	}
+	through, text := turn.steer.latest(0)
+	if through == 0 || text != "focus on the failing test" {
+		t.Fatalf("steer did not reach the active turn: through=%d text=%q", through, text)
+	}
+	turn.steer.ack(through, nil)
+	select {
+	case err := <-receipt:
+		if err != nil {
+			t.Fatalf("steer receipt failed: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("steer receipt was not acknowledged")
+	}
+}
+
+// A request can reach the server after the turn the user answered ended and the
+// next one started. Naming the observed turn is the only thing that keeps the
+// guidance out of the turn the user never saw.
+func TestSteerRefusesATurnTheCallerNoLongerSees(t *testing.T) {
+	w := testBufferedWorker()
+	w.active = make(map[agentengine.ConversationKey]map[string]activeEvent)
+	item, accepted, err := w.acceptAndEnqueue(channel.Event{RoomID: "r", MessageID: "turn-b", Text: "second task"})
+	if err != nil || !accepted {
+		t.Fatalf("queue running turn: accepted=%t err=%v", accepted, err)
+	}
+	_, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	turn := activeEvent{cancel: cancel, steer: newSteerQueue()}
+	if !w.setActive(item, turn) {
+		t.Fatal("could not register the running turn")
+	}
+
+	if _, err := w.Steer(channel.Event{RoomID: "r", MessageID: "turn-a", Text: "for the turn I saw"}); !errors.Is(err, ErrStaleTurn) {
+		t.Fatalf("steer for a finished turn = %v, want ErrStaleTurn", err)
+	}
+	if through, text := turn.steer.latest(0); text != "" || through != 0 {
+		t.Fatalf("stale guidance reached the running turn: through=%d text=%q", through, text)
+	}
+
+	receipt, err := w.Steer(channel.Event{RoomID: "r", MessageID: "turn-b", Text: "for the running turn"})
+	if err != nil {
+		t.Fatalf("steer for the named running turn was rejected: %v", err)
+	}
+	through, text := turn.steer.latest(0)
+	if text != "for the running turn" {
+		t.Fatalf("named guidance did not reach the turn: through=%d text=%q", through, text)
+	}
+	turn.steer.ack(through, nil)
+	select {
+	case err := <-receipt:
+		if err != nil {
+			t.Fatalf("steer receipt failed: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("steer receipt was not acknowledged")
+	}
+}
+
+// A task turn is registered under a conversation key that contains its task.
+// Guidance naming the turn but dropping the task looks in the room scope and
+// finds nothing, which is why the API forwards the task from the validated lease.
+func TestSteerReachesATaskTurnOnlyWithItsTaskScope(t *testing.T) {
+	w := testBufferedWorker()
+	w.active = make(map[agentengine.ConversationKey]map[string]activeEvent)
+	item, accepted, err := w.acceptAndEnqueue(channel.Event{RoomID: "r", MessageID: "run", TaskID: "task-7", Text: "long task"})
+	if err != nil || !accepted {
+		t.Fatalf("queue running turn: accepted=%t err=%v", accepted, err)
+	}
+	_, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	turn := activeEvent{cancel: cancel, steer: newSteerQueue()}
+	if !w.setActive(item, turn) {
+		t.Fatal("could not register the running turn")
+	}
+	if _, err := w.Steer(channel.Event{RoomID: "r", MessageID: "run", Text: "without the task scope"}); !errors.Is(err, ErrStaleTurn) {
+		t.Fatalf("steer without the task scope = %v, want ErrStaleTurn", err)
+	}
+	receipt, err := w.Steer(channel.Event{RoomID: "r", MessageID: "run", TaskID: "task-7", Text: "focus on the failing test"})
+	if err != nil {
+		t.Fatalf("steer for the active task turn was rejected: %v", err)
+	}
+	through, text := turn.steer.latest(0)
+	if text != "focus on the failing test" {
+		t.Fatalf("guidance did not reach the task turn: through=%d text=%q", through, text)
+	}
+	turn.steer.ack(through, nil)
+	select {
+	case err := <-receipt:
+		if err != nil {
+			t.Fatalf("steer receipt failed: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("steer receipt was not acknowledged")
+	}
+}
+
+func TestSteerWithoutActiveTurnDoesNotFallBackToTheQueue(t *testing.T) {
+	w := testBufferedWorker()
+	w.active = make(map[agentengine.ConversationKey]map[string]activeEvent)
+	_, err := w.Steer(channel.Event{RoomID: "r", Text: "too late"})
+	if !errors.Is(err, ErrNoActiveTurn) {
+		t.Fatalf("steer should report no active turn, got %v", err)
+	}
+	if len(w.queue) != 0 {
+		t.Fatalf("steer fell back to the queue: depth=%d", len(w.queue))
+	}
+}
+
+func TestSteerReceiptFailsWhenTheTurnEndsFirst(t *testing.T) {
+	queue := newSteerQueue()
+	_, receipt := queue.push("focus")
+	queue.close(ErrNoActiveTurn)
+	select {
+	case err := <-receipt:
+		if !errors.Is(err, ErrNoActiveTurn) {
+			t.Fatalf("receipt=%v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("closing the turn did not fail the pending steer")
+	}
+}
+
+func TestSteerAckDoesNotConsumeAConcurrentPush(t *testing.T) {
+	queue := newSteerQueue()
+	_, first := queue.push("first")
+	through, text := queue.latest(0)
+	if text != "first" {
+		t.Fatalf("first batch text=%q", text)
+	}
+
+	_, second := queue.push("second")
+	queue.ack(through, nil)
+	select {
+	case err := <-first:
+		if err != nil {
+			t.Fatalf("first receipt=%v", err)
+		}
+	default:
+		t.Fatal("first steer was not acknowledged")
+	}
+	select {
+	case err := <-second:
+		t.Fatalf("second steer was acknowledged before it was sent: %v", err)
+	default:
+	}
+
+	next, text := queue.latest(through)
+	if text != "second" || next <= through {
+		t.Fatalf("second batch through=%d text=%q", next, text)
+	}
+	queue.ack(next, nil)
+	select {
+	case err := <-second:
+		if err != nil {
+			t.Fatalf("second receipt=%v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("second steer was never acknowledged")
+	}
+}
+
+func TestSteerAckFailureDoesNotFailAConcurrentPush(t *testing.T) {
+	queue := newSteerQueue()
+	_, first := queue.push("first")
+	through, _ := queue.latest(0)
+	_, second := queue.push("second")
+
+	rejected := errors.New("steer rejected")
+	queue.ack(through, rejected)
+	select {
+	case err := <-first:
+		if !errors.Is(err, rejected) {
+			t.Fatalf("first receipt=%v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("first steer did not receive the rejection")
+	}
+	select {
+	case err := <-second:
+		t.Fatalf("a steer not included in the failed request was failed: %v", err)
+	default:
+	}
+	next, text := queue.latest(through)
+	if text != "second" {
+		t.Fatalf("second batch text=%q", text)
+	}
+	queue.ack(next, nil)
 }

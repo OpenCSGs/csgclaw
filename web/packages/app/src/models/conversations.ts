@@ -226,7 +226,7 @@ export type ParticipantWorkStage = "preparing_reply" | "thinking" | "running_too
 
 export type ParticipantWorkUpdate = {
   server_time_ms?: number;
-  capabilities?: Array<"thinking_status_v1" | "turn_stop_v1" | "work_stage_v1"> | null;
+  capabilities?: Array<"thinking_status_v1" | "turn_stop_v1" | "work_stage_v1" | "turn_steer_v1"> | null;
   expires_at: string;
   kind: "agent_turn";
   lease_id: string;
