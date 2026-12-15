@@ -306,10 +306,17 @@ func agentResourceSpec(group string) CommandSpec {
 }
 
 func agentSpec() CommandSpec {
+	conversationFlags := managementFlags("agent", "session-id", "model", "reasoning-effort", "timeout")
+	execFlags := append(managementFlags("prompt", "output-last-message"), conversationFlags...)
+	execFlags = append(execFlags, FlagSpec{Name: "stdin"}, FlagSpec{Name: "json"}, FlagSpec{Name: "stream"},
+		FlagSpec{Name: "format", TakesValue: true, Values: []string{"text", "json", "jsonl"}})
 	return CommandSpec{
 		Name:    "agent",
 		Summary: "Manage agents.",
 		Children: []CommandSpec{
+			{Name: "chat", Summary: "Chat with an agent", Flags: conversationFlags},
+			{Name: "exec", Summary: "Execute one turn", Flags: execFlags, Children: []CommandSpec{{Name: "resume", Flags: execFlags}}},
+			{Name: "run", Summary: "Execute one turn", Flags: execFlags, Children: []CommandSpec{{Name: "resume", Flags: execFlags}}},
 			{
 				Name:    "list",
 				Summary: "List agents",

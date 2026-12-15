@@ -42,6 +42,8 @@ func (c cmd) Run(ctx context.Context, run *command.Context, args []string, globa
 	}
 
 	switch args[0] {
+	case "chat", "exec", "run":
+		return c.runConversation(ctx, run, args[0], args[1:], globals)
 	case "list":
 		return c.runList(ctx, run, args[1:], globals)
 	case "create":
@@ -66,6 +68,8 @@ func (c cmd) Run(ctx context.Context, run *command.Context, args []string, globa
 
 func (c cmd) usage(run *command.Context) {
 	run.UsageCommandGroup(c, run.Program+" agent <subcommand> [flags]", []string{
+		"chat --agent ID    Chat with an agent",
+		"exec --agent ID    Execute one turn (alias: run)",
 		"list               List agents",
 		"create             Create an agent",
 		"get --id ID        Show an agent",
