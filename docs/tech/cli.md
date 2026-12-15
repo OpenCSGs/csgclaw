@@ -273,6 +273,28 @@ Subcommands:
 - `stop`
 - `delete`
 - `logs`
+- `chat`
+- `exec` / `run`
+
+#### Chat with an agent or execute one turn
+
+Both `csgclaw` and `csgclaw-cli` accept the following commands against a running CSGClaw server. Use an Agent ID or unique name with `--agent`.
+
+```bash
+csgclaw agent chat --agent reviewer
+csgclaw agent chat --agent reviewer --session-id review-42
+csgclaw agent exec --agent reviewer "Summarize the changes"
+csgclaw agent exec resume --agent reviewer review-42 "Expand the second point"
+cat prompt.txt | csgclaw-cli agent exec --agent reviewer --json -
+csgclaw-cli agent run --agent reviewer --prompt "Summarize the changes"
+```
+
+`chat` streams replies and keeps the same session for each line of input. Use `/exit` or EOF to leave. `exec` (also available as `run`) processes one turn. It creates a fresh session unless you pass `--session-id` or use `exec resume`. The Session API creates a new session if the supplied ID has no binding for that Agent. Save the session ID from stderr or the JSONL `thread.started` event to continue later.
+
+- Default stdout contains the final answer. Progress and diagnostics go to stderr. Use `--stream` for live text, `--format json` for one final JSON result, or `--json` (equivalent to `--format jsonl`) for JSONL events.
+- JSONL emits `thread.started`, `turn.started`, and either `item.completed` followed by `turn.completed`, or `turn.failed`. Add `--stream` to also receive CSGClaw `item.delta` events with `item_id` and text `delta`. A failed, interrupted, or incomplete turn exits nonzero.
+- Pass `-` or `--stdin` to read the full prompt from stdin. Piped text alongside a positional prompt is passed as additional context. `--prompt` provides a direct flag for process launchers such as Scion workers.
+- `-o` or `--output-last-message` writes the final answer to a file after a successful turn. `--timeout` accepts a duration such as `5m`. `--model` and `--reasoning-effort` apply to Codex agents. Tool execution uses the selected Agent's server-side permissions.
 
 #### `csgclaw agent list`
 
