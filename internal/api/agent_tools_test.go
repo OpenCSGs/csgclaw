@@ -94,6 +94,26 @@ func TestAgentToolsRuntimeCatalogAndVersionedUpdates(t *testing.T) {
 			assertDrive(request(http.MethodGet, nil, http.StatusOK), false)
 			initial = request(http.MethodPut, map[string]any{"resource_version": initial.ResourceVersion, "drive_id": initial.DriveID, "states": map[string]bool{driveList: true}}, http.StatusOK)
 			assertDrive(initial, true)
+			if tc.kind == agents.RuntimeKindCodex && (len(initial.FixedTools) != 1 || initial.FixedTools[0] != "request_user_input") {
+				t.Fatal("missing fixed tool")
+			}
+			initial = request(http.MethodPut, map[string]any{"resource_version": initial.ResourceVersion, "states": map[string]bool{"shell_tool": false}}, http.StatusOK)
+			grant := map[string]any{"resource_version": initial.ResourceVersion, "states": map[string]bool{"shell_tool": true}}
+			request(http.MethodPut, grant, http.StatusForbidden)
+			grant["authorize"] = "shell_tool"
+			grant["states"] = map[string]bool{"shell_tool": true, tc.builtin: true}
+			request(http.MethodPut, grant, http.StatusForbidden)
+			grant["states"] = map[string]bool{"shell_tool": true}
+			initial = request(http.MethodPut, grant, http.StatusOK)
+			var granted bool
+			for _, tool := range initial.Tools {
+				if tool.ID == "shell_tool" {
+					granted = tool.Enabled && tool.RequiresAuthorization
+				}
+			}
+			if !granted {
+				t.Fatal("explicit grant did not enable Shell")
+			}
 			assertDrive(request(http.MethodGet, nil, http.StatusOK), true)
 			request(http.MethodPut, map[string]any{"resource_version": initial.ResourceVersion, "states": map[string]bool{tc.unsupported: false}}, http.StatusUnprocessableEntity)
 			disable := map[string]any{"resource_version": initial.ResourceVersion, "states": map[string]bool{tc.builtin: false, tc.platform: false}}

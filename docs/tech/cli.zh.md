@@ -267,33 +267,12 @@ csgclaw agent <subcommand> [flags]
 子命令：
 
 - `list`
+- `tool`
 - `create`
 - `start`
 - `stop`
 - `delete`
 - `logs`
-- `chat`
-- `exec` / `run`
-
-#### 与 Agent 聊天或执行单轮任务
-
-`csgclaw` 和 `csgclaw-cli` 都支持下面的命令，通过 `--agent` 指定运行中实例里的 Agent ID 或唯一名称。
-
-```bash
-csgclaw agent chat --agent reviewer
-csgclaw agent chat --agent reviewer --session-id review-42
-csgclaw agent exec --agent reviewer "总结当前变更"
-csgclaw agent exec resume --agent reviewer review-42 "展开第二点"
-cat prompt.txt | csgclaw-cli agent exec --agent reviewer --json -
-csgclaw-cli agent run --agent reviewer --prompt "总结当前变更"
-```
-
-`chat` 实时显示回复，每行输入沿用同一会话。输入 `/exit` 或发送 EOF 即可离开。`exec` 及别名 `run` 执行一轮。默认创建会话，可用 `--session-id` 或 `exec resume` 继续指定会话。如果该 Agent 下没有这个会话 ID，Session API 会创建新会话。会话 ID 可从 stderr 或 JSONL 的 `thread.started` 事件取得。
-
-- 默认 stdout 输出最终回复，进度和诊断输出到 stderr。`--stream` 实时输出正文，`--format json` 输出一个最终 JSON 结果，`--json` 等同于 `--format jsonl`。
-- JSONL 输出 `thread.started`、`turn.started`。成功时输出 `item.completed` 和 `turn.completed`，失败时输出 `turn.failed`。同时启用 `--stream` 时，CSGClaw 额外输出带 `item_id` 和正文 `delta` 的 `item.delta` 事件。失败、中断或流未正常完成时返回非零退出码。
-- `-` 或 `--stdin` 从 stdin 读取完整提示词。位置参数和管道输入同时提供时，管道内容作为附加上下文。`--prompt` 便于 Scion Worker 一类的进程调度工具直接传参。
-- `-o` 或 `--output-last-message` 在执行成功后把最终回复写入文件。`--timeout` 接受 `5m` 等时长。`--model` 和 `--reasoning-effort` 适用于 Codex Agent。工具执行权限由所选 Agent 的服务端配置决定。
 
 #### `csgclaw agent list`
 
@@ -306,6 +285,19 @@ csgclaw agent list [flags]
 参数：
 
 - `--filter string`：按 Agent 状态过滤列表结果。
+
+#### `csgclaw agent tool`
+
+使用 `csgclaw` 或 `csgclaw-cli` 查询和修改工具。请使用返回的控制项 ID。一个开关下的多个工具会一起变更，例如 `shell_tool` 同时控制 Codex 的 `exec_command` 与 `write_stdin`。`fixed_tools` 中的能力由运行时提供，只能查询。
+
+新智能体默认关闭 Shell，已有智能体沿用原配置。开启 Shell 或个人云盘删除权限需要用户身份及 `--authorize`。智能体自身不能授予这些权限。若 `restart_required` 为 true，返回的是已保存的配置，重启后再核对。
+
+```bash
+csgclaw agent tool list --id agent-alice
+csgclaw agent tool show --id agent-alice --name shell_tool
+csgclaw agent tool disable --id agent-alice --name view_image
+csgclaw agent tool enable --id agent-alice --name view_image
+```
 
 #### `csgclaw agent create`
 

@@ -1272,6 +1272,7 @@ export const AgentDetailPane = forwardRef<AgentDetailPaneHandle, AgentDetailPane
                 </IntroductionCard>
                 {!isNotifierDraft && item.id ? (
                   <AgentToolsPanel
+                    agentName={item.name ?? undefined}
                     key={`${item.id}:${agentRuntimeKind(item)}`}
                     agentID={String(item.id)}
                     agentRevision={`${item.updated_at ?? ""}:${item.runtime?.state ?? item.status ?? ""}`}

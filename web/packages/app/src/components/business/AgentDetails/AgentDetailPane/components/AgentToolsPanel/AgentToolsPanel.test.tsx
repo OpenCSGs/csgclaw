@@ -16,6 +16,55 @@ const t = createTranslator("en");
 afterEach(() => vi.resetAllMocks());
 
 describe("AgentToolsPanel", () => {
+  it("keeps linked, fixed and sensitive tools out of standard grants", async () => {
+    const user = userEvent.setup();
+    const catalog: AgentToolControls = {
+      resource_version: "v1",
+      restart_required: false,
+      fixed_tools: ["request_user_input"],
+      tools: [
+        {
+          id: "shell_tool",
+          group: "builtin",
+          tools: ["exec_command", "write_stdin"],
+          enabled: false,
+          requires_authorization: true,
+        },
+        { id: "view_image", group: "builtin", enabled: false },
+        { id: "drive_delete", group: "platform", enabled: false },
+      ],
+    };
+    vi.mocked(fetchAgentToolControls).mockResolvedValue(catalog);
+    vi.mocked(updateAgentToolControls).mockResolvedValue(catalog);
+    render(<AgentToolsPanel agentID="agent" agentName="Alice" t={t} />);
+    const shell = await screen.findByRole("switch", { name: "Run shell commands" });
+    expect(shell).toHaveAccessibleDescription(/sending input/);
+    expect(screen.getByText("request_user_input")).toBeInTheDocument();
+    const switches = screen.getAllByRole("switch");
+    expect(switches).toHaveLength(3);
+    for (const control of switches) expect(control).toHaveAttribute("data-size", "sm");
+    const builtin = screen.getByText("Runtime built-ins");
+    await user.click(builtin);
+    expect(builtin.closest("details")).not.toHaveAttribute("open");
+    await user.click(builtin);
+    expect(builtin.closest("details")).toHaveAttribute("open");
+    await user.click(shell);
+    expect(screen.getByRole("alert")).toHaveTextContent("Alice");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(updateAgentToolControls).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Enable standard tools" }));
+    expect(updateAgentToolControls).toHaveBeenCalledWith("agent", "v1", { view_image: true }, undefined);
+    await user.click(shell);
+    await user.click(screen.getByRole("button", { name: "Allow and enable" }));
+    expect(updateAgentToolControls).toHaveBeenLastCalledWith(
+      "agent",
+      "v1",
+      { shell_tool: true },
+      undefined,
+      "shell_tool",
+    );
+  });
+
   it("can allow Drive uploads while keeping deletion disabled", async () => {
     const catalog: AgentToolControls = {
       drive_id: "personal-alice",
@@ -58,7 +107,7 @@ describe("AgentToolsPanel", () => {
     expect(await screen.findByRole("switch", { name: "Run shell commands" })).toBeChecked();
     expect(screen.getByRole("switch", { name: "future_platform_tool" })).toBeChecked();
     expect(screen.getAllByRole("switch")).toHaveLength(2);
-    await userEvent.click(screen.getByRole("button", { name: "Disable all" }));
+    await userEvent.click(screen.getByRole("button", { name: "Disable configurable tools" }));
     expect(updateAgentToolControls).toHaveBeenCalledWith(
       "agent",
       "v1",
@@ -69,7 +118,7 @@ describe("AgentToolsPanel", () => {
       undefined,
     );
     await waitFor(() => expect(screen.getByRole("switch", { name: "Run shell commands" })).not.toBeChecked());
-    expect(screen.getByRole("button", { name: "Disable all" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Disable configurable tools" })).toBeDisabled();
   });
 
   it("retries applying saved states using the refreshed resource version", async () => {
