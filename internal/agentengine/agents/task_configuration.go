@@ -27,8 +27,8 @@ func (s *ModelConfiguration) resolveTaskProfile(agentID string, cfg taskconfig.C
 			return AgentProfile{}, fmt.Errorf("model and provider must be selected together")
 		}
 		s.mu.RLock()
-		catalog := ModelProviderCatalogFromLLM(s.llm)
-		selected, ok := CatalogProviderModelConfig(s.llm, cfg.ModelProviderID+"."+cfg.ModelID)
+		catalog := ModelProviderCatalogFromLLM(s.catalog())
+		selected, ok := CatalogProviderModelConfig(s.catalog(), cfg.ModelProviderID+"."+cfg.ModelID)
 		s.mu.RUnlock()
 		available := false
 		for _, provider := range catalog.Providers {

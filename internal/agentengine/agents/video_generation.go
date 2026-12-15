@@ -52,7 +52,7 @@ func (s *ModelConfiguration) videoCatalogEntry(ref *modelprovider.VideoGeneratio
 		return config.ProviderConfig{}, fmt.Errorf("video_model_not_configured")
 	}
 	s.mu.RLock()
-	provider, ok := s.llm.Providers[NormalizeModelProviderID(ref.ProviderID)]
+	provider, ok := s.catalog().Providers[NormalizeModelProviderID(ref.ProviderID)]
 	s.mu.RUnlock()
 	if !ok || !containsString(provider.VideoModels, ref.ModelID) {
 		return config.ProviderConfig{}, fmt.Errorf("video_model_unavailable")

@@ -81,7 +81,7 @@ func (s *Controller) EffectiveAgentProfileForUpdate(id string, req UpdateRequest
 		if req.Profile != nil {
 			selector = strings.TrimSpace(*req.Profile)
 		}
-		if selected, found := CatalogProviderModelConfig(s.llm, selector); found {
+		if selected, found := CatalogProviderModelConfig(s.catalog(), selector); found {
 			selected.Name = current.AgentProfile.Name
 			selected.Description = current.AgentProfile.Description
 			selected.AutoProfile = current.AgentProfile.AutoProfile
@@ -110,6 +110,7 @@ func (s *Controller) UpdateAgentProfile(id string, profile AgentProfile) (AgentP
 		return AgentProfileView{}, fmt.Errorf("agent service is required")
 	}
 
+	s.RefreshCatalogFromState(s.state)
 	s.mu.Lock()
 	current, key, ok := s.agentByIDLocked(id)
 	if !ok {
@@ -146,7 +147,7 @@ func (s *Controller) UpdateAgentProfile(id string, profile AgentProfile) (AgentP
 		return AgentProfileView{}, fmt.Errorf("agent %q not found", id)
 	}
 	normalized.EnvRestartRequired = restartRequired
-	current.AgentProfile = normalized
+	current.AgentProfile = s.resolveAPIProtocolForProfileLocked(normalized)
 	current.ProfileComplete = normalized.ProfileComplete
 	current.Profile = profileSelector(normalized)
 	current.DetectionResults = nil
@@ -356,7 +357,7 @@ func (s *Controller) applyUpdate(ctx context.Context, id string, req UpdateReque
 	}
 	agentProfileUpdated := updateRequested("agent_profile", req.AgentProfile != nil)
 	if !hasFieldMask && !agentProfileUpdated && strings.TrimSpace(current.Profile) != "" {
-		if selected, ok := CatalogProviderModelConfig(s.llm, current.Profile); ok {
+		if selected, ok := CatalogProviderModelConfig(s.catalog(), current.Profile); ok {
 			selected.Name = current.AgentProfile.Name
 			selected.Description = current.AgentProfile.Description
 			selected.AutoProfile = current.AgentProfile.AutoProfile
@@ -1276,7 +1277,7 @@ func (s *Controller) profileForCreateRequest(ctx context.Context, spec *CreateAg
 
 	profile := spec.AgentProfile
 	if strings.TrimSpace(spec.Profile) != "" {
-		if selected, ok := CatalogProviderModelConfig(s.llm, spec.Profile); ok {
+		if selected, ok := CatalogProviderModelConfig(s.catalog(), spec.Profile); ok {
 			selected.Name = profile.Name
 			selected.Description = profile.Description
 			if strings.TrimSpace(selected.Name) == "" {
@@ -1377,7 +1378,7 @@ func (s *Controller) applyTemplateModelDefaults(profile AgentProfile, spec Creat
 		return profile
 	}
 	s.mu.RLock()
-	if referenced, ok := CatalogReferenceProfile(s.llm, profile); ok {
+	if referenced, ok := CatalogReferenceProfile(s.catalog(), profile); ok {
 		profile = referenced
 	}
 	s.mu.RUnlock()

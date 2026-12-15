@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -157,9 +158,16 @@ func TestIsSupportedRejectsUnvalidatedLegacyVersions(t *testing.T) {
 	}
 }
 
+func testBinaryName() string {
+	if runtime.GOOS == "windows" {
+		return "dsh.cmd"
+	}
+	return BinaryName
+}
+
 func TestProviderResolveFindsManagedUserInstallOutsidePATH(t *testing.T) {
 	home := t.TempDir()
-	path := filepath.Join(home, ".local", "share", "deepseek-harness", "bin", "dsh")
+	path := filepath.Join(home, ".local", "share", "deepseek-harness", "bin", testBinaryName())
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -184,8 +192,8 @@ func TestProviderResolveFindsManagedUserInstallOutsidePATH(t *testing.T) {
 
 func TestProviderResolvePrefersCommonUserBinBeforeManagedInstall(t *testing.T) {
 	home := t.TempDir()
-	common := filepath.Join(home, "bin", "dsh")
-	managed := filepath.Join(home, ".local", "share", "deepseek-harness", "bin", "dsh")
+	common := filepath.Join(home, "bin", testBinaryName())
+	managed := filepath.Join(home, ".local", "share", "deepseek-harness", "bin", testBinaryName())
 	for _, path := range []string{common, managed} {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)

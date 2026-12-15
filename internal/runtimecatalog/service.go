@@ -306,6 +306,8 @@ func runtimeInstallErrorCode(err error) string {
 		return "dsh_node_required"
 	case errors.Is(err, dshcli.ErrNodeUnsupported):
 		return "dsh_node_version_unsupported"
+	case errors.Is(err, dshcli.ErrPathConflict):
+		return "dsh_path_conflict"
 	case errors.Is(err, dshcli.ErrNodeInstallFailed), errors.Is(err, dshcli.ErrInstallFailed), errors.Is(err, dshcli.ErrVerificationFailed):
 		return "dsh_install_failed"
 	default:

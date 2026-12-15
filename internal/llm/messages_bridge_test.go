@@ -12,6 +12,8 @@ import (
 	agent "csgclaw/internal/agentengine/agents"
 	"csgclaw/internal/config"
 	"csgclaw/internal/modelpreset"
+
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
 )
 
 func TestMessagesForwardsAnthropicStream(t *testing.T) {
@@ -73,5 +75,29 @@ func TestMessagesRejectsProfileWithoutClaudeTransformer(t *testing.T) {
 	httpErr, ok := err.(*HTTPError)
 	if !ok || httpErr.Status != http.StatusBadGateway {
 		t.Fatalf("Messages() error = %v, want 502 HTTPError", err)
+	}
+}
+
+func TestMessagesRejectsResponsesProtocolWithReadableError(t *testing.T) {
+	p := agent.AgentProfile{Provider: agent.ProviderAPI, ModelID: "gpt-5", APIKey: "agent-key", BaseURL: "http://127.0.0.1:1/v1", APIProtocol: modelpreset.Responses, ProfileComplete: true}
+	svc := NewService(config.ModelConfig{}, protocolProfile{p})
+	_, err := svc.Messages(context.Background(), "agent", []byte(`{"model":"gpt-5","messages":[{"role":"user","content":"hi"}]}`))
+	httpErr, ok := err.(*HTTPError)
+	if !ok || httpErr.Status != http.StatusBadGateway {
+		t.Fatalf("Messages() error = %v, want 502 HTTPError", err)
+	}
+	for _, want := range []string{"cannot be translated", modelpreset.Responses, modelpreset.ChatCompletions, modelpreset.AnthropicMessages} {
+		if !strings.Contains(httpErr.Message, want) {
+			t.Fatalf("Messages() error %q does not mention %q", httpErr.Message, want)
+		}
+	}
+}
+
+func TestClaudeToResponsesRequestTranslatorIsUnavailable(t *testing.T) {
+	if translator.HasRequestTransformer(translator.FormatClaude, translator.FormatOpenAIResponse) {
+		t.Fatal("Claude -> OpenAI Responses request translator unexpectedly exists; the Responses protocol may be supported by Messages bridging")
+	}
+	if !translator.HasRequestTransformer(translator.FormatClaude, translator.FormatOpenAI) {
+		t.Fatal("Claude -> OpenAI chat translator is missing; Messages bridging for chat_completions would break")
 	}
 }

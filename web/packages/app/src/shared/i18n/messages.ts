@@ -2947,6 +2947,8 @@ export const messages = {
     runtimeInstallRequiredTitle: "需要安装 DeepSeek Harness",
     runtimeInstallRequiredDescription: "安装 DeepSeek Harness（DSH）0.2.2-rc.5 后，即可继续创建智能体。",
     runtimeInstallFailed: "DeepSeek Harness 安装失败，请稍后重试。",
+    agentModelProtocolIncompatible:
+      "当前 DeepSeek Harness 只会发送 Anthropic Messages 请求，所选模型使用 Responses 协议，DSH 0.1.7 及以上版本无法转换。请改用 chat_completions 或 anthropic_messages 协议的模型后再保存。",
     dshNodeRequiredTitle: "请先安装 Node.js",
     dshNodeUnsupportedTitle: "请升级 Node.js",
     managerCodexMissingWarning: "安装包中未找到 Codex CLI，请重新安装 CSGClaw。",
@@ -4246,6 +4248,10 @@ export const messages = {
       dsh_node_required: "安装 DSH 前，请先安装 Node.js 24 LTS（内含 npm），安装完成后重试。",
       dsh_node_version_unsupported: "当前 Node.js 版本不兼容，请升级到 Node.js 24 LTS 后重试。",
       dsh_install_failed: "DeepSeek Harness 安装失败，请检查网络或 npm 配置后重试。",
+      dsh_path_conflict: "安装完成但 PATH 中仍有旧版 DSH 优先生效，请移除旧版或调整 PATH 顺序后重试。",
+      dsh_path_conflict_detail: "DSH 安装未生效：{detail}",
+      dsh_path_conflict_paths:
+        "DSH 安装未生效：PATH 上有另一份 DSH 优先，智能体会启动 {activePath}（{activeVersion}），而不是刚安装的启动器 {launcherPath}（{launcherVersion}）；请从 PATH 移除另一份 DSH，或把 {binDir} 放到 PATH 最前。",
       bundled_codex_unavailable: "安装包中未找到 Codex CLI，请重新安装 CSGClaw。",
       claude_code_coming_soon: "Claude Code 运行时支持将在后续版本提供。",
       runtime_install_result_invalid: "运行时安装结果异常，请重试。",
@@ -7433,6 +7439,8 @@ export const messages = {
     runtimeInstallRequiredTitle: "DeepSeek Harness is required",
     runtimeInstallRequiredDescription: "Install DeepSeek Harness (DSH) 0.2.2-rc.5 to continue creating the agent.",
     runtimeInstallFailed: "Failed to install DeepSeek Harness. Please try again.",
+    agentModelProtocolIncompatible:
+      "This DeepSeek Harness release sends Anthropic Messages requests only. The selected model uses the Responses protocol, which DSH 0.1.7+ cannot translate. Choose a model that uses chat_completions or anthropic_messages before saving.",
     dshNodeRequiredTitle: "Install Node.js first",
     dshNodeUnsupportedTitle: "Upgrade Node.js",
     managerCodexMissingWarning: "Codex CLI is missing from this CSGClaw bundle. Reinstall CSGClaw.",
@@ -8822,6 +8830,10 @@ export const messages = {
       dsh_node_required: "Install Node.js 24 LTS, which includes npm, before installing DSH, then try again.",
       dsh_node_version_unsupported: "This Node.js version is not compatible. Upgrade to Node.js 24 LTS and try again.",
       dsh_install_failed: "Failed to install DeepSeek Harness. Check your network or npm configuration and retry.",
+      dsh_path_conflict: "DSH was installed but an older version in PATH still takes precedence. Remove the old DSH or reorder PATH, then retry.",
+      dsh_path_conflict_detail: "DSH installation did not take effect: {detail}",
+      dsh_path_conflict_paths:
+        "DSH installation did not take effect: agents would start {activePath} ({activeVersion}) instead of the newly installed launcher {launcherPath} ({launcherVersion}); remove the other DSH from PATH or put {binDir} first in PATH.",
       bundled_codex_unavailable: "Codex CLI is missing from this CSGClaw bundle. Reinstall CSGClaw.",
       claude_code_coming_soon: "Claude Code runtime support is coming soon.",
       runtime_install_result_invalid: "The runtime installation returned an invalid result. Try again.",

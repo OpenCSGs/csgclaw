@@ -50,6 +50,7 @@ type AgentProfile struct {
 	VideoGeneration      *modelprovider.VideoGenerationConfig   `json:"video_generation,omitempty"`
 	SpeechRecognition    *modelprovider.SpeechRecognitionConfig `json:"speech_recognition,omitempty"`
 	ModelProviderID      string                                 `json:"model_provider_id,omitempty"`
+	APIProtocol          string                                 `json:"api_protocol,omitempty"`
 	BaseURL              string                                 `json:"base_url,omitempty"`
 	APIKey               string                                 `json:"api_key,omitempty"`
 	APIKeySet            bool                                   `json:"api_key_set,omitempty"`

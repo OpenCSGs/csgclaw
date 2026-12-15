@@ -2,10 +2,13 @@ package dsh
 
 import (
 	"context"
+	"strings"
 
 	"csgclaw/internal/agentengine/contract"
 	"csgclaw/internal/dshcli"
+	"csgclaw/internal/modelpreset"
 	agentruntime "csgclaw/internal/runtime"
+	"csgclaw/internal/runtime/conversationconfig"
 	"csgclaw/internal/taskconfig"
 	"encoding/json"
 
@@ -105,5 +108,78 @@ func TestRoomConfigurationDSHPersistsAndIsolatesPermissionAndDirectory(t *testin
 	}
 	if ref.RuntimeOptions != nil || ref.Profile.ModelID != "test-model" {
 		t.Fatal("changed agent defaults")
+	}
+}
+
+func TestRoomProfileResponsesOverrideIsRejectedBeforeRestart(t *testing.T) {
+	root := t.TempDir()
+	agentProfile := agentruntime.Profile{Provider: "custom", BaseURL: "https://gateway.example/v1", APIKey: "test-key", ModelID: "chat-model", APIProtocol: modelpreset.ChatCompletions}
+	roomProfile := agentProfile
+	roomProfile.ModelID = "responses-model"
+	roomProfile.APIProtocol = modelpreset.Responses
+	ref := AgentRef{ID: "agent-test", Name: "test", RuntimeID: "rt-agent-test", Profile: agentProfile}
+	rt := New(Dependencies{
+		ResolveBinary: func(context.Context) (dshcli.Info, error) {
+			return dshcli.Info{Path: filepath.Join(root, "dsh"), Version: "0.2.2-rc.5"}, nil
+		},
+		ResolveAgent: func(agentruntime.Handle) (AgentRef, error) { return ref, nil },
+		AgentHome:    func(string) (string, error) { return filepath.Join(root, "home"), nil },
+		ResolveRoomProfile: func(string, string, taskconfig.Config) (agentruntime.Profile, error) {
+			return roomProfile, nil
+		},
+	})
+	t.Cleanup(func() { _ = rt.Close() })
+	running := &process{done: make(chan struct{})}
+	rt.mu.Lock()
+	rt.processes[ref.RuntimeID] = running
+	rt.mu.Unlock()
+	t.Cleanup(func() {
+		// Drop the stub so the runtime cleanup does not try to stop it.
+		rt.mu.Lock()
+		delete(rt.processes, ref.RuntimeID)
+		rt.mu.Unlock()
+	})
+	adapter, ok := rt.Conversation(ref.RuntimeID).(*conversationconfig.Adapter)
+	if !ok {
+		t.Fatal("room-aware conversation adapter was not installed")
+	}
+	request := contract.TurnRequest{RoomConfiguration: &contract.RoomConfiguration{RoomID: "room-four"}}
+	err := adapter.Prepare(context.Background(), request)
+	if err == nil || !strings.Contains(err.Error(), modelpreset.Responses) || !strings.Contains(err.Error(), "Anthropic Messages") {
+		t.Fatalf("room override error = %v, want a readable protocol rejection", err)
+	}
+	rt.mu.Lock()
+	kept := rt.processes[ref.RuntimeID] == running
+	rt.mu.Unlock()
+	if !kept {
+		t.Fatal("the running process was stopped before the override was validated")
+	}
+	if _, applied := rt.conversationState(ref.RuntimeID).Current(); applied {
+		t.Fatal("the incompatible room profile was applied")
+	}
+}
+
+func TestStartRejectsResponsesProfileFromConversationState(t *testing.T) {
+	root := t.TempDir()
+	profile := agentruntime.Profile{Provider: "custom", BaseURL: "https://gateway.example/v1", APIKey: "test-key", ModelID: "responses-model", APIProtocol: modelpreset.Responses}
+	ref := AgentRef{ID: "agent-test", Name: "test", RuntimeID: "rt-agent-test", Profile: profile}
+	rt := New(Dependencies{
+		ResolveBinary: func(context.Context) (dshcli.Info, error) {
+			return dshcli.Info{Path: filepath.Join(root, "dsh"), Version: "0.2.2-rc.5"}, nil
+		},
+		ResolveAgent: func(agentruntime.Handle) (AgentRef, error) { return ref, nil },
+		AgentHome:    func(string) (string, error) { return filepath.Join(root, "home"), nil },
+	})
+	t.Cleanup(func() { _ = rt.Close() })
+	rt.conversationState(ref.RuntimeID).Set(conversationconfig.Settings{Profile: profile})
+	_, err := rt.Start(context.Background(), agentruntime.Handle{RuntimeID: ref.RuntimeID})
+	if err == nil || !strings.Contains(err.Error(), modelpreset.Responses) {
+		t.Fatalf("Start error = %v, want a protocol rejection", err)
+	}
+	rt.mu.Lock()
+	launched := rt.processes[ref.RuntimeID] != nil
+	rt.mu.Unlock()
+	if launched {
+		t.Fatal("Start launched a process for an incompatible profile")
 	}
 }

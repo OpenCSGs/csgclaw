@@ -17,7 +17,7 @@ func (s *ModelConfiguration) TranscribeSpeech(ctx context.Context, ref *modelpro
 	}
 	id := NormalizeModelProviderID(ref.ProviderID)
 	s.mu.RLock()
-	provider, ok := s.llm.Providers[id]
+	provider, ok := s.catalog().Providers[id]
 	profile := s.hydrateProfileFromCatalogLocked(AgentProfile{ModelProviderID: id, ModelID: ref.ModelID})
 	s.mu.RUnlock()
 	if !ok || !containsModelID(provider.SpeechModels, ref.ModelID) {

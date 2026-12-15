@@ -897,7 +897,7 @@ func (s *Controller) managerStartupProfile(ctx context.Context) (AgentProfile, [
 		s.mu.RUnlock()
 		return normalizeProfile(AgentProfile{Name: ManagerName, Provider: ProviderCSGHubLite}, ManagerName, ""), nil
 	}
-	llm := s.llm
+	llm := s.catalog()
 	recommended := resolveCreationDefaults(s.creationDefaults, ModelProviderCatalogFromLLM(llm))
 	s.mu.RUnlock()
 	if s != nil {
@@ -2446,6 +2446,7 @@ func (s *Controller) createWorker(ctx context.Context, spec CreateAgentSpec, rep
 	if err != nil {
 		return Agent{}, err
 	}
+	s.RefreshCatalogFromState(s.state)
 	resolvedProfile, err := s.profileForCreateRequest(ctx, &spec)
 	if err != nil {
 		return Agent{}, err
@@ -2458,6 +2459,10 @@ func (s *Controller) createWorker(ctx context.Context, spec CreateAgentSpec, rep
 		}
 	}
 	runtimeResolvedProfile := s.hydrateProfileFromCatalog(resolvedProfile)
+	// Persist only the wire protocol resolved from the provider catalog; the
+	// provider credentials stay in the catalog so built-in providers never leak
+	// their upstream secrets into agents.json.
+	storedProfile := s.resolveAPIProtocolForProfile(resolvedProfile)
 	if err := s.validateTemplateRuntimeConfig(ctx, spec.FromTemplate, runtimeKind, runtimeConfigSnapshotForAgent(runtimeResolvedProfile, spec.RuntimeOptions)); err != nil {
 		return Agent{}, err
 	}
@@ -2475,7 +2480,7 @@ func (s *Controller) createWorker(ctx context.Context, spec CreateAgentSpec, rep
 		if err := s.removeAgentRuntime(ctx, existing, true); err != nil {
 			return Agent{}, err
 		}
-		if err := s.persistStartingWorker(ctx, id, name, description, instructions, image, avatar, runtimeKind, runtimeName, sandboxed, resolvedProfile, spec, true); err != nil {
+		if err := s.persistStartingWorker(ctx, id, name, description, instructions, image, avatar, runtimeKind, runtimeName, sandboxed, storedProfile, spec, true); err != nil {
 			return Agent{}, err
 		}
 		defer func() {
@@ -2508,7 +2513,7 @@ func (s *Controller) createWorker(ctx context.Context, spec CreateAgentSpec, rep
 	}
 
 	if !sandboxed && !replacing {
-		if err := s.persistStartingWorker(ctx, id, name, description, instructions, image, avatar, runtimeKind, runtimeName, sandboxed, resolvedProfile, spec, false); err != nil {
+		if err := s.persistStartingWorker(ctx, id, name, description, instructions, image, avatar, runtimeKind, runtimeName, sandboxed, storedProfile, spec, false); err != nil {
 			return Agent{}, err
 		}
 		defer func() {
@@ -2552,7 +2557,7 @@ func (s *Controller) createWorker(ctx context.Context, spec CreateAgentSpec, rep
 		CreatedAt: time.Now().UTC(),
 	}
 
-	return s.persistCreatedWorker(ctx, id, name, description, instructions, image, avatar, runtimeKind, runtimeName, sandboxed, resolvedProfile, spec, info)
+	return s.persistCreatedWorker(ctx, id, name, description, instructions, image, avatar, runtimeKind, runtimeName, sandboxed, storedProfile, spec, info)
 }
 
 func (s *Controller) persistStartingWorker(ctx context.Context, id, name, description, instructions, image, avatar, runtimeKind, runtimeName string, sandboxEnabled bool, profile AgentProfile, spec CreateAgentSpec, replacing bool) error {

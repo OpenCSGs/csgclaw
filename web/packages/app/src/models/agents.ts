@@ -534,6 +534,9 @@ export type RuntimeChoiceLike = {
   sandbox_enabled?: boolean | null;
   installed?: boolean | null;
   installable?: boolean | null;
+  version?: string | null;
+  generation?: string | null;
+  compatible?: boolean | null;
   message?: string | null;
   message_code?: string | null;
 };

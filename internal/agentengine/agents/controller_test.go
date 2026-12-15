@@ -1671,6 +1671,84 @@ func TestUpdateAgentProfileCodexRuntimeInfersCatalogProviderIDFromStoredSelector
 	}
 }
 
+// UpdateAgentProfile holds s.mu while storing the profile and used to call the
+// catalog protocol resolver in that section; the resolver took the same
+// RWMutex again. sync.RWMutex is not reentrant, so any profile whose protocol
+// had to be resolved from a provider without a stored api_protocol deadlocked
+// the controller and every later request. Guard: the update must finish quickly.
+func TestUpdateAgentProfileDoesNotDeadlockWhenCatalogResolvesProtocol(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
+	svc, err := NewControllerWithLLM(
+		config.LLMConfig{
+			Providers: map[string]config.ProviderConfig{
+				"legacy-provider": {
+					BaseURL: "https://legacy.example/v1",
+					APIKey:  "legacy-key",
+					Models:  []string{"legacy-model"},
+				},
+			},
+		},
+		config.ServerConfig{
+			ListenAddr:       "0.0.0.0:18080",
+			AdvertiseBaseURL: "http://127.0.0.1:18080",
+			AccessToken:      "shared-token",
+		},
+		"manager-image:test",
+		"",
+		WithRuntime(fakeAgentRuntime{kind: RuntimeKindCodex}),
+	)
+	if err != nil {
+		t.Fatalf("NewService() error = %v", err)
+	}
+	svc.agents["u-legacy"] = Agent{
+		ID:          "u-legacy",
+		Name:        "legacy",
+		RuntimeID:   "rt-u-legacy",
+		RuntimeKind: RuntimeKindCodex,
+		Role:        RoleWorker,
+		Status:      string(agentruntime.StateStopped),
+		Profile:     "legacy-provider.legacy-model",
+		AgentProfile: AgentProfile{
+			Name:            "legacy",
+			Provider:        ProviderAPI,
+			ModelProviderID: "legacy-provider",
+			ModelID:         "legacy-model",
+			ProfileComplete: true,
+		},
+		ProfileComplete: true,
+		CreatedAt:       time.Date(2026, 7, 4, 9, 0, 0, 0, time.UTC),
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := svc.UpdateAgentProfile("u-legacy", AgentProfile{
+			ModelID:         "legacy-model",
+			ReasoningEffort: "high",
+		})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("UpdateAgentProfile() error = %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("UpdateAgentProfile deadlocked while resolving the provider protocol")
+	}
+
+	got, ok := svc.Agent("u-legacy")
+	if !ok {
+		t.Fatal("Agent(u-legacy) = missing")
+	}
+	if got.AgentProfile.APIProtocol != "" {
+		t.Fatalf("stored api protocol = %q, want empty when the provider has none", got.AgentProfile.APIProtocol)
+	}
+	if got.AgentProfile.ReasoningEffort != "high" {
+		t.Fatalf("stored reasoning effort = %q, want high", got.AgentProfile.ReasoningEffort)
+	}
+}
+
 func TestUpdateInstructionsRefreshesCodexWorkspaceAgentsFile(t *testing.T) {
 	var reconcileCalls []struct {
 		handle agentruntime.Handle
