@@ -1,0 +1,4 @@
+interface:
+  display_name: "CSGClaw Control Plane"
+  short_description: "CSGClaw 控制面：团队房间任务、GUI 可见性、任务控制、固定 DAG、agent chat/exec、agent tool 工具授权、大数据量轮询、进展监控、云端派单确认"
+  default_prompt: "先确认 CSGClaw 已启动（外部 Agent 用 bootstrap）；团队协作走绑定团队的 on_demand 房间 + 房间任务，Team Task 只做历史兼容；任务创建后做 verify-task 可见性自检；用户改/停/终止先走任务控制协议；固定 DAG 优先原生房间任务并确认计划+hash；临时问本地 Agent 一轮用 agent exec（不建任务），运行时工具用 agent tool 管理（需显式授权的控制项由用户确认）；room list 可能近百 MB，先用 rooms 缓存、聊天/轮询用 chat 增量；长任务按阶段发进展；云端 Agent 先确认数据出域、稳定性和非流式限制。"
