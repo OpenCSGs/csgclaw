@@ -188,6 +188,10 @@ var (
 	ErrSessionRoomConflict        = errors.New("session room mapping is ambiguous")
 	ErrSessionAgentConflict       = errors.New("session is already bound to another agent")
 	ErrSessionRoomMembersConflict = errors.New("session room members do not match admin and agent")
+	ErrMessageNotFound            = errors.New("message not found")
+	ErrMessageNotPending          = errors.New("message is not pending")
+	ErrMessageNotSender           = errors.New("message belongs to another sender")
+	ErrMessageHasThreadReplies    = errors.New("message has thread replies")
 )
 
 type Service struct {
@@ -209,6 +213,7 @@ type Service struct {
 	taskTitleClaims      map[string]string // Room ID to source message ID. Survives Reload.
 	sessionRooms         map[string]string
 	sessionConflicts     map[string]struct{}
+	messageIDSeq         atomic.Uint64
 }
 
 var mentionTagPattern = regexp.MustCompile(`<at\s+user_id="([^"]+)">[^<]*</at>`)
@@ -821,6 +826,18 @@ func loadThreadContextFile(statePath, roomID, rootMessageID string) (persistedTh
 	if strings.TrimSpace(stored.RootMessageID) == "" {
 		stored.RootMessageID = rootMessageID
 	}
+	// The writer leaves pending outbox rows out of the window, but a snapshot
+	// written by an older build (or edited by hand) can still carry one. Thread
+	// context must never hand an undelivered message to a turn, so drop them on
+	// the way in as well. The rows themselves live in the room message log.
+	delivered := make([]Message, 0, len(stored.Context))
+	for _, message := range stored.Context {
+		if message.Pending {
+			continue
+		}
+		delivered = append(delivered, message)
+	}
+	stored.Context = delivered
 	return stored, true, nil
 }
 
@@ -1082,6 +1099,43 @@ func sessionRelativePath(roomID string) string {
 
 func threadContextPath(statePath, roomID, rootMessageID string) string {
 	return filepath.Join(filepath.Dir(statePath), threadsDirName, roomID, rootMessageID+".json")
+}
+
+// cleanupRoomThreadFiles removes the snapshot files of roots the room no longer
+// has. saveRoomThreadsForState only writes roots that still exist, so a root
+// dropped by a clear would otherwise keep its last context on disk and bring
+// the cleared messages back after a restart.
+func cleanupRoomThreadFiles(statePath string, room Room) error {
+	roomID := strings.TrimSpace(room.ID)
+	if roomID == "" {
+		return nil
+	}
+	roomDir := filepath.Join(filepath.Dir(statePath), threadsDirName, roomID)
+	entries, err := os.ReadDir(roomDir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("read im thread room dir: %w", err)
+	}
+	keep := make(map[string]struct{}, len(room.Threads))
+	for _, thread := range room.Threads {
+		if rootID := strings.TrimSpace(thread.RootMessageID); rootID != "" {
+			keep[rootID+".json"] = struct{}{}
+		}
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		if _, ok := keep[entry.Name()]; ok {
+			continue
+		}
+		if err := os.Remove(filepath.Join(roomDir, entry.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("remove stale im thread context: %w", err)
+		}
+	}
+	return nil
 }
 
 func threadContextSummaryEmpty(summary ThreadContextSummary) bool {
@@ -2074,9 +2128,17 @@ func (s *Service) ClearRoomMessages(roomID string) (Room, error) {
 		s.mu.Unlock()
 		return Room{}, ErrRoomNotFound
 	}
-	room.Messages = []Message{}
+	retained := clearRetainedMessages(room.Messages)
+	room.Messages = retained
 	room.AutonomousState = nil
-	room.Threads = []ThreadState{}
+	// Thread scopes follow the rows that survived: a state whose root was cleared
+	// is dropped, and a deferred reply keeps a usable thread scope.
+	s.rebuildThreadStatesLocked(room)
+	for _, message := range retained {
+		if message.RelatesTo != nil && message.RelatesTo.RelType == RelationTypeThread {
+			s.ensureThreadStateLocked(room, message.RelatesTo.EventID)
+		}
+	}
 	room.ContextUsage = nil
 	room.ContextUsageEpoch++
 	if err := s.saveRoomLocked(*room); err != nil {
@@ -2090,6 +2152,119 @@ func (s *Service) ClearRoomMessages(roomID string) (Room, error) {
 	s.Diagnostics().DeleteRoom(roomID)
 	publishRoomEvent(bus, EventTypeRoomMessagesCleared, presented)
 	return presented, nil
+}
+
+// clearRetainedMessages returns the rows a transcript clear must keep: pending
+// outbox rows plus the thread roots their replies point at. A pending row is
+// user input that has not started a turn yet, so clearing it would silently
+// drop the message the user already sent. Its thread root has to survive for
+// the same reason: a reply without its root cannot be delivered into the thread
+// scope, and the runtime reads the root back when the turn starts.
+func clearRetainedMessages(messages []Message) []Message {
+	retainedRoots := make(map[string]struct{})
+	keep := false
+	for _, message := range messages {
+		if !message.Pending {
+			continue
+		}
+		keep = true
+		if message.RelatesTo != nil && message.RelatesTo.RelType == RelationTypeThread {
+			retainedRoots[message.RelatesTo.EventID] = struct{}{}
+		}
+	}
+	if !keep {
+		return nil
+	}
+	var retained []Message
+	for _, message := range messages {
+		if message.Pending {
+			retained = append(retained, message)
+			continue
+		}
+		if _, ok := retainedRoots[message.ID]; ok {
+			retained = append(retained, message)
+		}
+	}
+	return retained
+}
+
+// DeleteMessage removes one message the sender still owns. A thread root with
+// replies is refused: replies carry only the root id, so removing the root would
+// leave them unreachable and would drop the whole thread state.
+func (s *Service) DeleteMessage(roomID, messageID, senderID string) (Message, error) {
+	return s.DeleteMessageContext(context.Background(), roomID, messageID, senderID)
+}
+
+// DeletePendingMessage removes only an undelivered outbox row. A delivered
+// message must never be removed by a stale participant queue cleanup.
+func (s *Service) DeletePendingMessage(roomID, messageID string) (Message, error) {
+	return s.deleteMessageContext(context.Background(), roomID, messageID, "", true)
+}
+
+func (s *Service) DeleteMessageContext(ctx context.Context, roomID, messageID, senderID string) (Message, error) {
+	return s.deleteMessageContext(ctx, roomID, messageID, senderID, false)
+}
+
+func (s *Service) deleteMessageContext(ctx context.Context, roomID, messageID, senderID string, pendingOnly bool) (Message, error) {
+	operation := diagnostics.BeginOperation(ctx, "im.message_delete")
+	defer operation.Finish()
+
+	roomID = strings.TrimSpace(roomID)
+	messageID = strings.TrimSpace(messageID)
+	senderID = strings.TrimSpace(senderID)
+	if roomID == "" {
+		return Message{}, ErrRoomIDRequired
+	}
+	if messageID == "" {
+		return Message{}, ErrMessageNotFound
+	}
+
+	wait := operation.Measure("im.lock_wait")
+	s.mu.Lock()
+	wait()
+	hold := operation.Measure("im.lock_hold")
+	defer func() { hold(); s.mu.Unlock() }()
+
+	room, ok := s.rooms[roomID]
+	if !ok {
+		return Message{}, ErrRoomNotFound
+	}
+	if senderID == "" {
+		senderID = s.currentUserID
+	}
+	senderID = s.resolveUserIDLocked(senderID)
+	index := messageIndexByID(room.Messages, messageID)
+	if index < 0 {
+		return Message{}, ErrMessageNotFound
+	}
+	message := room.Messages[index]
+	if pendingOnly {
+		if !message.Pending {
+			return Message{}, ErrMessageNotPending
+		}
+	} else if message.SenderID != senderID {
+		return Message{}, ErrMessageNotSender
+	}
+	for _, other := range room.Messages {
+		if other.RelatesTo != nil && other.RelatesTo.RelType == RelationTypeThread && other.RelatesTo.EventID == messageID {
+			return Message{}, ErrMessageHasThreadReplies
+		}
+	}
+
+	previousMessages := room.Messages
+	previousThreads := room.Threads
+	room.Messages = append(append([]Message{}, room.Messages[:index]...), room.Messages[index+1:]...)
+	s.rebuildThreadStatesLocked(room)
+	if err := s.saveMessageProjectionLocked(*room, false, operation); err != nil {
+		room.Messages = previousMessages
+		room.Threads = previousThreads
+		return Message{}, err
+	}
+	if s.bus != nil {
+		deleted := Message{ID: message.ID, RoomSequence: message.RoomSequence}
+		s.bus.Publish(Event{Type: EventTypeMessageDeleted, RoomID: roomID, Message: &deleted})
+	}
+	return message, nil
 }
 
 func (s *Service) DeleteUser(userID string) error {
@@ -2404,6 +2579,137 @@ func (s *Service) MessageByClientID(roomID, senderID, clientMessageID string) (M
 	return Message{}, false
 }
 
+// PendingOutboxMessage is a persisted outbox row that has not started a turn.
+// RoomID is returned alongside the message because the queue is room-scoped and
+// Message itself intentionally does not carry its room.
+type PendingOutboxMessage struct {
+	RoomID  string
+	Message Message
+}
+
+// PendingOutboxMessages returns every undelivered outbox row in stable room and
+// creation order. Startup uses it to rebuild the process-local queue after a
+// restart instead of dropping messages the user already sent.
+func (s *Service) PendingOutboxMessages() []PendingOutboxMessage {
+	if s == nil {
+		return nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	roomIDs := make([]string, 0, len(s.rooms))
+	for roomID := range s.rooms {
+		roomIDs = append(roomIDs, roomID)
+	}
+	slices.Sort(roomIDs)
+	out := make([]PendingOutboxMessage, 0)
+	for _, roomID := range roomIDs {
+		room := s.rooms[roomID]
+		if room == nil {
+			continue
+		}
+		for _, message := range room.Messages {
+			if message.Pending {
+				out = append(out, PendingOutboxMessage{RoomID: roomID, Message: message})
+			}
+		}
+	}
+	return out
+}
+
+// MessageExists reports whether a room still owns the message id. Queue
+// reservations use it to distinguish an interrupted delete (drop the
+// reservation) from an interrupted dispatch (return the item to the queue).
+func (s *Service) MessageExists(roomID, messageID string) bool {
+	roomID = strings.TrimSpace(roomID)
+	messageID = strings.TrimSpace(messageID)
+	if roomID == "" || messageID == "" {
+		return false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	room, ok := s.rooms[roomID]
+	return ok && messageIndexByID(room.Messages, messageID) >= 0
+}
+
+// MessageIsPending reports whether the room still holds the message as an
+// undelivered outbox row. Queue mutations use it as a guard: only a pending row
+// may be withdrawn or sent now, because a published message is ordinary room
+// history that every addressee already shares.
+func (s *Service) MessageIsPending(roomID, messageID string) bool {
+	roomID = strings.TrimSpace(roomID)
+	messageID = strings.TrimSpace(messageID)
+	if roomID == "" || messageID == "" {
+		return false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	room, ok := s.rooms[roomID]
+	if !ok {
+		return false
+	}
+	index := messageIndexByID(room.Messages, messageID)
+	return index >= 0 && room.Messages[index].Pending
+}
+
+// MessageIsPublished reports whether the room already holds the message as
+// ordinary history. The participant queue lists only work the agent has not
+// received, so a published message must not appear there at all.
+func (s *Service) MessageIsPublished(roomID, messageID string) bool {
+	roomID = strings.TrimSpace(roomID)
+	messageID = strings.TrimSpace(messageID)
+	if roomID == "" || messageID == "" {
+		return false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	room, ok := s.rooms[roomID]
+	if !ok {
+		return false
+	}
+	index := messageIndexByID(room.Messages, messageID)
+	return index >= 0 && !room.Messages[index].Pending
+}
+
+// MarkMessageDelivered moves a pending outbox message into room history. It is
+// idempotent: only the first caller observes changed=true, so exactly one
+// worker publishes the message.created event when the turn starts.
+func (s *Service) MarkMessageDelivered(roomID, messageID string) (Message, bool, error) {
+	roomID = strings.TrimSpace(roomID)
+	messageID = strings.TrimSpace(messageID)
+	if roomID == "" || messageID == "" {
+		return Message{}, false, ErrRoomIDRequired
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	room, ok := s.rooms[roomID]
+	if !ok {
+		return Message{}, false, ErrRoomNotFound
+	}
+	index := messageIndexByID(room.Messages, messageID)
+	if index < 0 {
+		return Message{}, false, ErrMessageNotFound
+	}
+	if !room.Messages[index].Pending {
+		return s.presentMessageLocked(*room, room.Messages[index], ""), false, nil
+	}
+	original := room.Messages[index]
+	delivered := original
+	delivered.Pending = false
+	// The row becomes visible when the turn starts, not where the user typed
+	// it. Readers order by slice position or by CreatedAt, so both have to move
+	// together or a reload would sort the message back above the reply it
+	// waited for.
+	delivered.CreatedAt = time.Now().UTC()
+	room.Messages = slices.Delete(room.Messages, index, index+1)
+	room.Messages = append(room.Messages, delivered)
+	if err := s.saveLocked(); err != nil {
+		room.Messages = slices.Delete(room.Messages, len(room.Messages)-1, len(room.Messages))
+		room.Messages = slices.Insert(room.Messages, index, original)
+		return Message{}, false, err
+	}
+	return s.presentMessageLocked(*room, delivered, ""), true, nil
+}
+
 func (s *Service) CreateMessage(req CreateMessageRequest) (Message, error) {
 	message, _, err := s.CreateMessageOnce(req)
 	return message, err
@@ -2499,6 +2805,7 @@ func (s *Service) CreateMessageOnce(req CreateMessageRequest) (Message, bool, er
 
 	message := s.newMessage("", senderID, MessageKindMessage, content)
 	message.ClientMessageID = clientMessageID
+	message.Pending = req.DeferDelivery
 	message.RelayTranscript = new(req.RelayTranscript)
 	message.MemoryUserID = req.MemoryUserID
 	message.MemoryExcluded = req.MemoryUserID == ""
@@ -3671,6 +3978,9 @@ func cloneThreadSummary(summary ThreadSummary) ThreadSummary {
 func (s *Service) presentMessagesLocked(room Room, includeThreadReplies bool, locale string) []Message {
 	messages := make([]Message, 0, len(room.Messages))
 	for _, message := range room.Messages {
+		if message.Pending {
+			continue
+		}
 		if !includeThreadReplies && isThreadReply(message) {
 			continue
 		}
@@ -3841,7 +4151,7 @@ func (s *Service) summarizeThreadLocked(room Room, state ThreadState, replies []
 func (s *Service) threadRepliesLocked(room Room, rootMessageID string) []Message {
 	replies := make([]Message, 0)
 	for _, message := range room.Messages {
-		if threadRootID(message) != rootMessageID {
+		if message.Pending || threadRootID(message) != rootMessageID {
 			continue
 		}
 		replies = append(replies, s.presentMessageLocked(room, message, ""))
@@ -3945,6 +4255,14 @@ func threadContextWindow(messages []Message, rootIndex int) ([]Message, int, int
 	rootID := messages[rootIndex].ID
 	for _, message := range messages {
 		if isThreadReply(message) {
+			continue
+		}
+		// A pending outbox row has not been dispatched. The snapshot is read back
+		// by the runtime before a turn starts, so unsent input must not travel
+		// through it — including after a clear, which keeps pending rows alive.
+		// A pending root leaves the thread without context rather than quoting
+		// input the user has not sent yet.
+		if message.Pending {
 			continue
 		}
 		if message.ID == rootID {
@@ -4062,7 +4380,9 @@ func isPreviewFenceLanguage(value string) bool {
 
 func (s *Service) newMessage(messageID, senderID, kind, content string) Message {
 	if strings.TrimSpace(messageID) == "" {
-		messageID = fmt.Sprintf("msg-%d", time.Now().UnixNano())
+		// Windows can return the same UnixNano for two sends in one clock tick.
+		// The sequence keeps rapid consecutive outbox rows distinct.
+		messageID = fmt.Sprintf("msg-%d-%d", time.Now().UnixNano(), s.messageIDSeq.Add(1))
 	}
 	if strings.TrimSpace(kind) == "" {
 		kind = MessageKindMessage
@@ -4197,6 +4517,15 @@ func (s *Service) saveRoomLocked(room Room) error {
 		return err
 	}
 	if err := saveRoomMessagesForState(s.statePath, room); err != nil {
+		return err
+	}
+	// Thread snapshots live beside the transcript. A clear rebuilds them in
+	// memory; without this write the stale file would restore the cleared
+	// context after a restart, and a dropped root would keep its last file.
+	if err := saveRoomThreadsForState(s.statePath, room); err != nil {
+		return err
+	}
+	if err := cleanupRoomThreadFiles(s.statePath, room); err != nil {
 		return err
 	}
 	state := s.bootstrapLocked()
@@ -4356,10 +4685,12 @@ func accentHexForID(id string) string {
 }
 
 func latestRoomMessageAt(room Room) time.Time {
-	if len(room.Messages) == 0 {
-		return time.Time{}
+	for i := len(room.Messages) - 1; i >= 0; i-- {
+		if !room.Messages[i].Pending {
+			return room.Messages[i].CreatedAt
+		}
 	}
-	return room.Messages[len(room.Messages)-1].CreatedAt
+	return time.Time{}
 }
 
 func latestMessageAt(conv Conversation) time.Time {

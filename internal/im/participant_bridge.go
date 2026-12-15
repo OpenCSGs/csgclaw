@@ -22,6 +22,7 @@ type ParticipantBridge struct {
 	pending          map[string][]ParticipantEvent
 	inflight         map[string]map[string]ParticipantEvent
 	seen             map[string]map[string]struct{}
+	overflowed       []ParticipantEvent
 }
 
 // SetRoomContextProvider installs a server-owned context reader. Read it when
@@ -96,6 +97,9 @@ func (b *ParticipantBridge) ResourceInput(ctx context.Context, agentID, content 
 }
 
 type ParticipantEvent struct {
+	OnStarted         func() error                `json:"-"`
+	OnDropped         func()                      `json:"-"`
+	OnOverflow        func()                      `json:"-"`
 	NotificationOnly  bool                        `json:"notification_only,omitempty"`
 	MemoryUserID      string                      `json:"-"`
 	MemoryText        string                      `json:"-"`
@@ -215,6 +219,10 @@ func (b *ParticipantBridge) Subscribe(participantID string) (<-chan ParticipantE
 	ch := make(chan ParticipantEvent, 16)
 
 	b.mu.Lock()
+	defer func() {
+		b.mu.Unlock()
+		b.flushOverflowCallbacks()
+	}()
 	if b.subscribers[participantID] == nil {
 		b.subscribers[participantID] = make(map[chan ParticipantEvent]struct{})
 	}
@@ -230,7 +238,6 @@ func (b *ParticipantBridge) Subscribe(participantID string) (<-chan ParticipantE
 			b.addPendingLocked(participantID, evt)
 		}
 	}
-	b.mu.Unlock()
 
 	var cancelOnce sync.Once
 	cancel := func() {
@@ -316,10 +323,87 @@ func (b *ParticipantBridge) EnqueueMessageEventWithText(room Room, sender User, 
 	return b.enqueue(participantID, evt)
 }
 
+// EnqueueMessageEventWithStart is used for an outbox message. The callback runs
+// only when the binding worker actually starts this event, which is the moment
+// the message may become visible in the room transcript.
+func (b *ParticipantBridge) EnqueueMessageEventWithStart(room Room, sender User, message Message, participantID string, start func() error) bool {
+	return b.EnqueueMessageEventWithLifecycle(room, sender, message, participantID, start, nil, nil)
+}
+
+// EnqueueMessageEventWithLifecycle also carries the lifecycle callbacks. The
+// ingress calls dropped when the pending row can never become a turn (withdrawn,
+// reset, or deleted message). Bridge overflow is different: it is backpressure,
+// not invalidation, so it calls overflow and leaves the shared outbox row alone.
+func (b *ParticipantBridge) EnqueueMessageEventWithLifecycle(room Room, sender User, message Message, participantID string, start func() error, dropped func(), overflow func()) bool {
+	participantID = canonicalIMParticipantID(participantID)
+	if !shouldNotifyParticipant(room, sender, message, participantID) {
+		return true
+	}
+	evt := messageEventForParticipant(room, sender, message, participantID)
+	evt.OnStarted = start
+	evt.OnDropped = dropped
+	evt.OnOverflow = overflow
+	return b.enqueue(participantID, evt)
+}
+
+// WouldNotify reports whether this message would produce a participant event.
+// The API uses it to avoid creating a pending outbox row for a human-only
+// message that no agent is addressed by.
+func (b *ParticipantBridge) WouldNotify(room Room, sender User, message Message, participantID string) bool {
+	return shouldNotifyParticipant(room, sender, message, canonicalIMParticipantID(participantID))
+}
+
+// HasBacklogFor reports whether the bridge still holds an undelivered event for
+// this participant in this conversation. The bridge buffers events after its
+// subscriber channel fills, so this state is invisible to the ingress
+// SnapshotQueue; the API must treat it as busy instead of letting a newer
+// message overtake it.
+//
+// The room and thread are part of the question, not an optimisation:
+// conversations run concurrently, so a buffered event in another room or thread
+// must not park a message here — the worker will start that turn in its own
+// conversation, and deferring would hide a message it is free to receive.
+//
+// Only undelivered events count. An inflight event has already been handed to a
+// subscriber, so the run loop owns it; once it starts, the lease covers the turn
+// and the active-work check takes over. Counting it here would park every later
+// message in the room behind an event the worker already holds, and a subscriber
+// that delays its acknowledgement would stall the conversation indefinitely.
+func (b *ParticipantBridge) HasBacklogFor(participantID, roomID, threadRootID string) bool {
+	participantID = canonicalIMParticipantID(participantID)
+	if participantID == "" {
+		return false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, evt := range b.pending[participantID] {
+		if evt.RoomID == roomID && evt.ThreadRootID == threadRootID {
+			return true
+		}
+	}
+	return false
+}
+
+// PendingEvents returns a copy of the ordered bridge backlog for one
+// participant. Inflight events are already owned by the source retry loop and
+// are deliberately excluded to avoid showing the same event twice.
+func (b *ParticipantBridge) PendingEvents(participantID string) []ParticipantEvent {
+	participantID = canonicalIMParticipantID(participantID)
+	if participantID == "" {
+		return nil
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]ParticipantEvent(nil), b.pending[participantID]...)
+}
+
 func (b *ParticipantBridge) enqueue(participantID string, evt ParticipantEvent) bool {
 	participantID = canonicalIMParticipantID(participantID)
 	b.mu.Lock()
-	defer b.mu.Unlock()
+	defer func() {
+		b.mu.Unlock()
+		b.flushOverflowCallbacks()
+	}()
 	if b.hasSeenOrInflightLocked(participantID, evt.MessageID) {
 		return true
 	}
@@ -352,7 +436,10 @@ func (b *ParticipantBridge) Ack(participantID, messageID string) {
 		return
 	}
 	b.mu.Lock()
-	defer b.mu.Unlock()
+	defer func() {
+		b.mu.Unlock()
+		b.flushOverflowCallbacks()
+	}()
 	if inflight := b.inflight[participantID]; inflight != nil {
 		delete(inflight, messageID)
 		if len(inflight) == 0 {
@@ -402,7 +489,10 @@ func (b *ParticipantBridge) Requeue(participantID string, evt ParticipantEvent) 
 		return
 	}
 	b.mu.Lock()
-	defer b.mu.Unlock()
+	defer func() {
+		b.mu.Unlock()
+		b.flushOverflowCallbacks()
+	}()
 	if messageID := strings.TrimSpace(evt.MessageID); messageID != "" {
 		if inflight := b.inflight[participantID]; inflight != nil {
 			delete(inflight, messageID)
@@ -419,10 +509,42 @@ func (b *ParticipantBridge) addPendingLocked(participantID string, evt Participa
 		return
 	}
 	pending := append(b.pending[participantID], evt)
-	if len(pending) > maxPendingParticipantEventsPerParticipant {
-		pending = pending[len(pending)-maxPendingParticipantEventsPerParticipant:]
+	if overflow := len(pending) - maxPendingParticipantEventsPerParticipant; overflow > 0 {
+		// The bridge is the last in-process buffer before the binding worker.
+		// Keep the overflowed events on the bridge; every caller unlocks through
+		// flushOverflowCallbacks, which runs their lifecycle callbacks outside
+		// the mutex. A void return makes it impossible to silently discard the
+		// overflow slice at a new call site.
+		b.overflowed = append(b.overflowed, pending[:overflow]...)
+		pending = pending[overflow:]
 	}
 	b.pending[participantID] = pending
+}
+
+// flushOverflowCallbacks runs overflow callbacks after the bridge mutex has been
+// released. It re-locks only to detach the current batch, so callbacks may
+// safely call back into the bridge or persist the outbox transition.
+func (b *ParticipantBridge) flushOverflowCallbacks() {
+	b.mu.Lock()
+	overflowed := b.overflowed
+	b.overflowed = nil
+	b.mu.Unlock()
+	runOverflowCallbacks(overflowed)
+}
+
+// runOverflowCallbacks prefers the overflow-specific callback. OnDropped remains
+// a fallback for callers that only supplied the older lifecycle callback; the
+// outbox path always sets OnOverflow, so overflow never deletes a shared row.
+func runOverflowCallbacks(events []ParticipantEvent) {
+	for _, evt := range events {
+		if evt.OnOverflow != nil {
+			evt.OnOverflow()
+			continue
+		}
+		if evt.OnDropped != nil {
+			evt.OnDropped()
+		}
+	}
 }
 
 func (b *ParticipantBridge) markInflightLocked(participantID string, evt ParticipantEvent) {

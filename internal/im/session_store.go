@@ -35,6 +35,7 @@ type sessionMessageLine struct {
 	SenderID         string              `json:"sender_id"`
 	Kind             string              `json:"kind,omitempty"`
 	Content          string              `json:"content"`
+	Pending          bool                `json:"pending,omitempty"`
 	Event            *EventPayload       `json:"event,omitempty"`
 	Metadata         map[string]any      `json:"metadata,omitempty"`
 	CreatedAt        string              `json:"created_at"`
@@ -64,6 +65,7 @@ func messageToSessionLine(message Message) sessionMessageLine {
 		SenderID:         message.SenderID,
 		Kind:             message.Kind,
 		Content:          message.Content,
+		Pending:          message.Pending,
 		Event:            message.Event,
 		Metadata:         message.Metadata,
 		CreatedAt:        message.CreatedAt.UTC().Format(timeRFC3339Nano),
@@ -89,6 +91,7 @@ func sessionLineToMessage(line sessionMessageLine) (Message, error) {
 		SenderID:         line.SenderID,
 		Kind:             line.Kind,
 		Content:          line.Content,
+		Pending:          line.Pending,
 		Event:            line.Event,
 		Metadata:         retiredclaws.MessageMetadata(line.Metadata),
 		CreatedAt:        createdAt,

@@ -73,22 +73,26 @@ type Message struct {
 	// Nil identifies records written before the server tracked Relay provenance.
 	RelayTranscript *bool `json:"-"`
 	// Set by trusted ingress; prevents ineligible messages entering history learning.
-	MemoryExcluded   bool                `json:"-"`
-	ScionRecipientID string              `json:"-"` // Implicit recipient captured when a Scion room message was sent.
-	RoomSequence     uint64              `json:"room_sequence,omitempty"`
-	MemoryUserID     string              `json:"-"`
-	ID               string              `json:"id"`
-	ClientMessageID  string              `json:"client_message_id,omitempty"`
-	SenderID         string              `json:"sender_id"`
-	Kind             string              `json:"kind,omitempty"`
-	Content          string              `json:"content"`
-	Event            *EventPayload       `json:"event,omitempty"`
-	Metadata         map[string]any      `json:"metadata,omitempty"`
-	CreatedAt        time.Time           `json:"created_at"`
-	Mentions         []Mention           `json:"mentions"`
-	RelatesTo        *MessageRelation    `json:"relates_to,omitempty"`
-	Thread           *ThreadSummary      `json:"thread,omitempty"`
-	Attachments      []MessageAttachment `json:"attachments,omitempty"`
+	MemoryExcluded   bool   `json:"-"`
+	ScionRecipientID string `json:"-"` // Implicit recipient captured when a Scion room message was sent.
+	// Pending messages are outbox entries: persisted so attachments and
+	// idempotency survive, but not visible in room history until a binding
+	// worker starts the turn that consumes them.
+	Pending         bool                `json:"pending,omitempty"`
+	RoomSequence    uint64              `json:"room_sequence,omitempty"`
+	MemoryUserID    string              `json:"-"`
+	ID              string              `json:"id"`
+	ClientMessageID string              `json:"client_message_id,omitempty"`
+	SenderID        string              `json:"sender_id"`
+	Kind            string              `json:"kind,omitempty"`
+	Content         string              `json:"content"`
+	Event           *EventPayload       `json:"event,omitempty"`
+	Metadata        map[string]any      `json:"metadata,omitempty"`
+	CreatedAt       time.Time           `json:"created_at"`
+	Mentions        []Mention           `json:"mentions"`
+	RelatesTo       *MessageRelation    `json:"relates_to,omitempty"`
+	Thread          *ThreadSummary      `json:"thread,omitempty"`
+	Attachments     []MessageAttachment `json:"attachments,omitempty"`
 }
 
 const MaxAttachmentFileBytes = 1 << 30
@@ -127,15 +131,19 @@ type CreateMessageRequest struct {
 	// ResolveAttachments lazily opens referenced files after completed-send deduplication.
 	ResolveAttachments func() ([]MessageAttachmentUpload, error) `json:"-"`
 	DiagnosticStart    time.Time                                 `json:"-"`
-	RoomID             string                                    `json:"room_id"`
-	ClientMessageID    string                                    `json:"client_message_id,omitempty"`
-	SenderID           string                                    `json:"sender_id"`
-	Content            string                                    `json:"content"`
-	Locale             string                                    `json:"locale,omitempty"`
-	MentionID          string                                    `json:"mention_id,omitempty"`
-	Metadata           map[string]any                            `json:"metadata,omitempty"`
-	RelatesTo          *MessageRelation                          `json:"relates_to,omitempty"`
-	Attachments        []MessageAttachmentUpload                 `json:"attachments,omitempty"`
+	// DeferDelivery keeps this message out of room history and message.created
+	// fanout until the binding worker starts consuming it. The API uses this
+	// for user input that must wait behind a running agent turn.
+	DeferDelivery   bool                      `json:"-"`
+	RoomID          string                    `json:"room_id"`
+	ClientMessageID string                    `json:"client_message_id,omitempty"`
+	SenderID        string                    `json:"sender_id"`
+	Content         string                    `json:"content"`
+	Locale          string                    `json:"locale,omitempty"`
+	MentionID       string                    `json:"mention_id,omitempty"`
+	Metadata        map[string]any            `json:"metadata,omitempty"`
+	RelatesTo       *MessageRelation          `json:"relates_to,omitempty"`
+	Attachments     []MessageAttachmentUpload `json:"attachments,omitempty"`
 }
 
 type MessageRelation struct {
