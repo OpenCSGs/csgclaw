@@ -148,11 +148,11 @@ func (h *Handler) scopeDSHAppPlatformRoomTool(agentID, name, token string, args 
 	if dsh == nil {
 		return fmt.Errorf("DSH runtime unavailable")
 	}
-	ctx, conversation, active := dsh.AgentAppMCPTurnContext(agentID, token)
+	turn, conversation, active := dsh.AgentAppMCPTurnContext(agentID, token)
 	if !active {
 		return fmt.Errorf("DSH MCP session has no active turn for this Agent")
 	}
-	source, _ := channel.TurnContextFrom(ctx)
+	source, _ := channel.TurnContextFrom(turn.Context)
 	if !source.Autonomous && !strings.HasPrefix(name, "autonomous_task") && !strings.HasPrefix(name, "room_scion_") {
 		return nil
 	}
@@ -450,13 +450,22 @@ func (h *Handler) rebuildPlatformLocked(agentID string) func() {
 		delete(h.appPlatformAgents, agentID)
 		return h.apps.ReplacePlatformTools(agentID, nil)
 	}
-	scope := fmt.Sprintf("%s/%s/%t/%t", a.Role, a.RuntimeKind, h.platformDiscovery, h.connectorReadOnlyAgent(agentID))
+	readOnly := readOnlyRuntime(a.RuntimeKind, a.RuntimeOptions)
+	drive := enabledDriveTools(a, readOnly)
+	var driveNames []string
+	for _, tool := range drive {
+		driveNames = append(driveNames, tool.name)
+	}
+	scope := fmt.Sprintf("%s/%s/%t/%t/%s", a.Role, a.RuntimeKind, h.platformDiscovery, readOnly, strings.Join(driveNames, ","))
 	if previous == scope {
 		return nil
 	}
 	h.platformBatch = make([]apps.PlatformRegistration, 0, 72)
 	defer func() { h.platformBatch = nil }()
 	h.registerAppIdentityTools(agentID)
+	for _, tool := range drive {
+		h.registerDriveTool(agentID, tool)
+	}
 	h.registerAppRoomTools(agentID)
 	h.registerBrowserTools(agentID)
 	h.registerAppPlatformTaskTools(agentID)

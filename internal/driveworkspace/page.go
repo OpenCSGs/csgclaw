@@ -15,7 +15,7 @@ type pageStartup struct {
 	mounted bool // immutable after ready is closed
 }
 
-// StartPage selects the file browser backend once, without delaying server startup.
+// StartPage attempts the initial mount without delaying server startup.
 func (m *Manager) StartPage(ctx context.Context) {
 	ctx, cancel := context.WithCancel(ctx)
 	startup := &pageStartup{ready: make(chan struct{}), cancel: cancel}
@@ -44,7 +44,7 @@ func (m *Manager) StartPage(ctx context.Context) {
 // FilesRoot returns a borrowed, bounded root. A nil root selects remote file
 // operations for the page. A workspace request always requires a live mount.
 func (m *Manager) FilesRoot(ctx context.Context, session Session, resource string, requireMount bool) (*os.Root, error) {
-	driveID := session.driveID()
+	driveID := session.DriveID()
 	if resource != "" && driveID != resource {
 		return nil, ErrAccountChanged
 	}
@@ -52,19 +52,19 @@ func (m *Manager) FilesRoot(ctx context.Context, session Session, resource strin
 		if err := m.Ensure(ctx, driveID); err != nil {
 			return nil, errors.Join(ErrMountUnavailable, err)
 		}
-	} else {
-		mounted, err := m.pageUsesMount(ctx)
-		if err != nil || !mounted {
-			return nil, err
-		}
+	} else if _, err := m.pageUsesMount(ctx); err != nil {
+		return nil, err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	p := m.mounts[driveID]
-	if p == nil || p.root == nil || p.exited() {
+	if p != nil && p.root != nil && !p.unavailable && !p.exited() {
+		return p.root, nil
+	}
+	if requireMount {
 		return nil, ErrMountUnavailable
 	}
-	return p.root, nil
+	return nil, nil
 }
 
 func (m *Manager) pageUsesMount(ctx context.Context) (bool, error) {

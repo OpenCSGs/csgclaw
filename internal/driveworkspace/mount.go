@@ -80,7 +80,8 @@ type Manager struct {
 type mount struct {
 	PersonalDrive
 	rcloneControl
-	root *os.Root
+	root        *os.Root
+	unavailable bool // set when the most recent readiness check failed
 }
 
 // Ensure mounts the signed-in account's Drive at its assigned local directory.
@@ -127,7 +128,9 @@ func (m *Manager) ensureLocked(ctx context.Context, driveID string) error {
 	if p := m.mounts[drive.ID]; p != nil && p.exited() {
 		p.closeRoot()
 	} else if p != nil {
-		if err := p.ready(ctx); !errors.Is(err, errDetached) {
+		err := p.ready(ctx)
+		p.unavailable = err != nil
+		if !errors.Is(err, errDetached) {
 			if err == nil && p.root == nil {
 				p.root, err = os.OpenRoot(p.Point)
 			}
@@ -185,13 +188,13 @@ func (m *Manager) ChangeAccount(ctx context.Context, next auth.Account, commit f
 	defer m.mu.Unlock()
 	var keep string
 	if session, err := sessionForAccount(next); err == nil && next.UserUUID != "" {
-		keep = session.driveID()
+		keep = session.DriveID()
 	}
 	// A different login needs its own mount when startup selected mounted files.
 	mountNext := false
 	if pageMounted && keep != "" {
 		current, err := CurrentSession()
-		mountNext = err != nil || current.driveID() != keep
+		mountNext = err != nil || current.DriveID() != keep
 	}
 	for id := range m.mounts {
 		if id != keep {

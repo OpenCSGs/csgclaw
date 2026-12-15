@@ -33,10 +33,10 @@ func TestCloudFilesAgainstS3(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := session.OpenFiles(ctx, session.driveID()+"other"); !errors.Is(err, ErrAccountChanged) {
+	if _, err := session.OpenFiles(ctx, session.DriveID()+"other"); !errors.Is(err, ErrAccountChanged) {
 		t.Fatal(err)
 	}
-	f, err := session.OpenFiles(ctx, session.driveID())
+	f, err := session.OpenFiles(ctx, session.DriveID())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,6 +89,12 @@ func TestCloudFilesAgainstS3(t *testing.T) {
 	}
 	if err = f.Upload(ctx, "folder-upload/deep/note.txt", source); err != nil {
 		t.Fatalf("nested upload: %v", err)
+	}
+	if err := f.Delete(ctx, "folder-upload", false); !errors.Is(err, ErrFilePath) {
+		t.Fatalf("delete directory as file: %v", err)
+	}
+	if err := f.Delete(ctx, "Project/docs/a.txt", true); !errors.Is(err, ErrFilePath) {
+		t.Fatalf("delete file as directory: %v", err)
 	}
 	counts, err := f.ChildFolderCounts(ctx, "")
 	if err != nil || len(counts) != 2 || counts["Project"] != 1 || counts["folder-upload"] != 1 {

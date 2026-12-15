@@ -48,7 +48,7 @@ func TestRemoteDownload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	files, err := session.OpenFiles(ctx, session.driveID())
+	files, err := session.OpenFiles(ctx, session.DriveID())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -13,7 +13,7 @@ import (
 	"testing"
 )
 
-func TestPageUsesStartupDecisionWhileWorkspaceChecksEachAccess(t *testing.T) {
+func TestFilesRootUsesLatestMountWithoutRepeatingReadinessChecks(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("workspace Ensure uses the installed WinFsp driver on Windows")
 	}
@@ -59,16 +59,16 @@ func TestPageUsesStartupDecisionWhileWorkspaceChecksEachAccess(t *testing.T) {
 			defer server.Close()
 			m := Manager{mounts: map[string]*mount{drive.ID: {PersonalDrive: drive, root: root, rcloneControl: rcloneControl{address: server.URL, done: make(chan struct{})}}}}
 			m.StartPage(t.Context())
-			checkPage := func() {
+			checkPage := func(wantMounted bool) {
 				t.Helper()
 				got, err := m.FilesRoot(t.Context(), session, drive.ID, false)
-				if err != nil || (got == root) != startupOK {
+				if err != nil || (got == root) != wantMounted {
 					t.Fatalf("page root=%v, err=%v", got, err)
 				}
 			}
-			checkPage()
+			checkPage(startupOK)
 			m.StartPage(t.Context())
-			checkPage()
+			checkPage(startupOK)
 			if n := checks.Load(); n != 1 {
 				t.Fatalf("startup and page made %d checks", n)
 			}
@@ -76,6 +76,7 @@ func TestPageUsesStartupDecisionWhileWorkspaceChecksEachAccess(t *testing.T) {
 			if _, err := m.FilesRoot(t.Context(), session, drive.ID, true); !errors.Is(err, ErrMountUnavailable) {
 				t.Fatalf("workspace error=%v", err)
 			}
+			checkPage(false)
 			healthy.Store(true)
 			for range 2 {
 				got, err := m.FilesRoot(t.Context(), session, drive.ID, true)
@@ -83,7 +84,7 @@ func TestPageUsesStartupDecisionWhileWorkspaceChecksEachAccess(t *testing.T) {
 					t.Fatalf("workspace root=%v, err=%v", got, err)
 				}
 			}
-			checkPage()
+			checkPage(true)
 			if n := checks.Load(); n != 4 {
 				t.Fatalf("got %d total checks", n)
 			}

@@ -187,3 +187,23 @@ func assertDSHSessionWorkspaceAndApp(t *testing.T, record map[string]any, worksp
 	}
 	t.Fatalf("App MCP server missing from DSH session: %#v", servers)
 }
+
+func TestDriveUploadUsesWorkspaceOfBoundActiveSession(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	proc := &process{meta: runtimeMetadata{AgentID: "agent-alice"}, workspace: t.TempDir(), active: map[string]*activeTurn{"session": {ctx: ctx}}, appMCPSessionTokens: map[string]string{"session": "bound"}}
+	rt := &Runtime{processes: map[string]*process{"runtime": proc}}
+	turn, _, ok := rt.AgentAppMCPTurnContext("agent-alice", "bound")
+	if !ok || turn.Context != ctx || turn.Directory != proc.workspace {
+		t.Fatal("incorrect active workspace")
+	}
+	for _, tc := range [][2]string{{"agent-bob", "bound"}, {"agent-alice", "other"}, {"agent-alice", ""}} {
+		if _, _, ok := rt.AgentAppMCPTurnContext(tc[0], tc[1]); ok {
+			t.Fatalf("unexpected binding for %v", tc)
+		}
+	}
+	cancel()
+	if _, _, ok := rt.AgentAppMCPTurnContext("agent-alice", "bound"); ok {
+		t.Fatal("expired turn still active")
+	}
+}

@@ -2,6 +2,7 @@ package driveworkspace
 
 import (
 	"context"
+	"io/fs"
 	"path"
 	"slices"
 	"strings"
@@ -61,14 +62,60 @@ func (c *UsageCache) Search(ctx context.Context, f *Files, query string, cursor 
 			return SearchResults{}, ctx.Err()
 		}
 		entry := &s.index[i]
-		if !strings.Contains(entry.name, query) {
-			continue
-		}
-		if len(result.Entries) == searchPageSize {
-			result.NextCursor = i
+		if result.match(entry.EntryRef, entry.name, query, i) {
 			break
 		}
-		result.Entries = append(result.Entries, entry.EntryRef)
+	}
+	return result, nil
+}
+
+func (r *SearchResults) match(entry EntryRef, name, query string, index int) bool {
+	if !strings.Contains(name, query) {
+		return false
+	}
+	if len(r.Entries) == searchPageSize {
+		r.NextCursor = index
+		return true
+	}
+	r.Entries = append(r.Entries, entry)
+	return false
+}
+
+func (f *Files) Search(ctx context.Context, cache *UsageCache, query string, cursor int) (SearchResults, error) {
+	return cache.Search(ctx, f, query, cursor)
+}
+
+func (f MountedFiles) Search(ctx context.Context, _ *UsageCache, query string, cursor int) (SearchResults, error) {
+	result := SearchResults{Status: "ready", Entries: []EntryRef{}}
+	query = strings.ToLower(query)
+	index := 0
+	err := fs.WalkDir(f.Root.FS(), ".", func(rel string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return fileError(err)
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if rel == "." {
+			return nil
+		}
+		if !ValidFilePath(rel) {
+			if entry.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if !entry.IsDir() && !entry.Type().IsRegular() {
+			return nil
+		}
+		if index >= cursor && result.match(EntryRef{Path: rel, IsDir: entry.IsDir()}, strings.ToLower(entry.Name()), query, index) {
+			return fs.SkipAll
+		}
+		index++
+		return nil
+	})
+	if err != nil {
+		return SearchResults{}, err
 	}
 	return result, nil
 }

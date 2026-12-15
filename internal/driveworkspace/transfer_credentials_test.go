@@ -125,7 +125,7 @@ func TestFileUploadAcrossSessionExpiration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f, err := session.OpenFiles(t.Context(), session.driveID())
+	f, err := session.OpenFiles(t.Context(), session.DriveID())
 	if err != nil {
 		t.Fatal(err)
 	}

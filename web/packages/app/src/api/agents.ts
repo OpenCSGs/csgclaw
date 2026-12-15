@@ -663,6 +663,7 @@ export type AgentToolControl = {
 };
 
 export type AgentToolControls = {
+  drive_id?: string;
   tools: AgentToolControl[];
   resource_version: string;
   restart_required: boolean;
@@ -677,9 +678,14 @@ export async function updateAgentToolControls(
   agentID: string,
   resourceVersion: string,
   states: Record<string, boolean>,
+  driveID?: string,
 ): Promise<AgentToolControls> {
   return validateAgentToolControls(
-    await put(`api/v1/agents/${encodeURIComponent(agentID)}/tools`, { resource_version: resourceVersion, states }),
+    await put(`api/v1/agents/${encodeURIComponent(agentID)}/tools`, {
+      resource_version: resourceVersion,
+      states,
+      drive_id: driveID,
+    }),
   );
 }
 

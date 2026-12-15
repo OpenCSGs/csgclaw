@@ -16,6 +16,28 @@ const t = createTranslator("en");
 afterEach(() => vi.resetAllMocks());
 
 describe("AgentToolsPanel", () => {
+  it("can allow Drive uploads while keeping deletion disabled", async () => {
+    const catalog: AgentToolControls = {
+      drive_id: "personal-alice",
+      resource_version: "v1",
+      restart_required: false,
+      tools: [
+        { id: "drive_upload", group: "platform", enabled: false },
+        { id: "drive_delete", group: "platform", enabled: false },
+      ],
+    };
+    vi.mocked(fetchAgentToolControls).mockResolvedValue(catalog);
+    vi.mocked(updateAgentToolControls).mockResolvedValue({
+      ...catalog,
+      resource_version: "v2",
+      tools: catalog.tools.map((tool) => ({ ...tool, enabled: tool.id === "drive_upload" })),
+    });
+    render(<AgentToolsPanel agentID="agent" t={t} />);
+    await userEvent.click(await screen.findByRole("switch", { name: "Upload to personal Drive" }));
+    expect(updateAgentToolControls).toHaveBeenCalledWith("agent", "v1", { drive_upload: true }, "personal-alice");
+    expect(screen.getByRole("switch", { name: "Delete Drive files and directories" })).not.toBeChecked();
+  });
+
   it("uses the runtime list and saves all visible controls in one write", async () => {
     const catalog: AgentToolControls = {
       resource_version: "v1",
@@ -37,10 +59,15 @@ describe("AgentToolsPanel", () => {
     expect(screen.getByRole("switch", { name: "future_platform_tool" })).toBeChecked();
     expect(screen.getAllByRole("switch")).toHaveLength(2);
     await userEvent.click(screen.getByRole("button", { name: "Disable all" }));
-    expect(updateAgentToolControls).toHaveBeenCalledWith("agent", "v1", {
-      shell_tool: false,
-      future_platform_tool: false,
-    });
+    expect(updateAgentToolControls).toHaveBeenCalledWith(
+      "agent",
+      "v1",
+      {
+        shell_tool: false,
+        future_platform_tool: false,
+      },
+      undefined,
+    );
     await waitFor(() => expect(screen.getByRole("switch", { name: "Run shell commands" })).not.toBeChecked());
     expect(screen.getByRole("button", { name: "Disable all" })).toBeDisabled();
   });
@@ -72,7 +99,7 @@ describe("AgentToolsPanel", () => {
     const retry = await screen.findByRole("button", { name: "Retry applying settings" });
     expect(screen.getByRole("switch", { name: "Run shell commands" })).not.toBeChecked();
     await userEvent.click(retry);
-    expect(updateAgentToolControls).toHaveBeenLastCalledWith("agent", "v2", { shell_tool: false });
+    expect(updateAgentToolControls).toHaveBeenLastCalledWith("agent", "v2", { shell_tool: false }, undefined);
     await waitFor(() => expect(retry).not.toBeInTheDocument());
   });
 

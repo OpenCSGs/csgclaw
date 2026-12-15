@@ -8,6 +8,7 @@ import (
 	"csgclaw/internal/modelcap"
 	"csgclaw/internal/modelprovider"
 	"csgclaw/internal/modelusage"
+	"csgclaw/internal/runtime/workspace"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -41,7 +42,6 @@ const (
 	appServerPublishFileToolName          = "csgclaw_publish_file"
 	appServerUploadFileToolName           = "csgclaw_upload_file"
 	appServerMaxPublishedFileNameBytes    = 255
-	appServerMaxUploadBytes               = 50 << 20
 	mediaGenerationConfirmationQuestionID = "confirm_generation"
 )
 
@@ -1556,7 +1556,7 @@ func uploadAppServerWorkspaceFile(ctx context.Context, spec SessionSpec, args ap
 	if err != nil || target.Scheme != base.Scheme || !strings.EqualFold(target.Host, base.Host) || target.User != nil {
 		return fmt.Errorf("upload URI must be same-origin with MCP server %q", strings.TrimSpace(args.Server))
 	}
-	return withAppServerUploadFile(spec, cleaned, func(file *os.File, size int64) error {
+	return workspace.WithUploadFile(spec.WorkspaceDir, cleaned, func(file *os.File, size int64) error {
 		request, err := newAppServerUploadRequest(ctx, target.String(), file, size)
 		if err != nil {
 			return fmt.Errorf("create upload request: %w", err)

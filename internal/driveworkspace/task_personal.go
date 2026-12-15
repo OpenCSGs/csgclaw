@@ -43,12 +43,12 @@ func (s Session) PersonalDrive() (PersonalDrive, error) {
 	if s.endpoints.HubName == "" {
 		return PersonalDrive{}, ErrServiceUnavailable
 	}
-	return PersonalDrive{ID: s.driveID(), User: user, Point: filepath.Join(parent, s.endpoints.HubName, user)}, nil
+	return PersonalDrive{ID: s.DriveID(), User: user, Point: filepath.Join(parent, s.endpoints.HubName, user)}, nil
 }
 
 const personalIDPrefix = "personal-"
 
-func (s Session) driveID() string { return personalIDPrefix + s.accountKey() }
+func (s Session) DriveID() string { return personalIDPrefix + s.accountKey() }
 
 func (s Session) accountKey() string {
 	identity, _ := json.Marshal([]string{s.account.BaseURL, s.account.UserUUID, s.account.UserID, s.endpoints.IAM})
