@@ -1,4 +1,4 @@
-import { Wrench } from "lucide-react";
+import { ChevronDown, LockKeyhole, ShieldAlert } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fetchAgentToolControls, updateAgentToolControls, type AgentToolControls } from "@/api/agents";
 import { Button, InlineError, Switch } from "@/components/ui";
@@ -22,11 +22,16 @@ const labels: Record<string, Parameters<TranslateFn>[0]> = {
   csgclaw_generate_video: "agentToolGenerateVideo",
 };
 
+function needsGrant(tool: AgentToolControls["tools"][number]) {
+  return tool.requires_authorization || tool.id === "shell_tool" || tool.id === "drive_delete";
+}
+
 const groups = [
   { id: "builtin", label: "agentToolsBuiltin" },
   { id: "platform", label: "agentToolsPlatform" },
 ] as const;
 
+type ToolChange = { states: Record<string, boolean>; singleID?: string; authorized?: boolean };
 type ToolSaveError = { cause: unknown; version: string; states: Record<string, boolean> };
 
 function toolChangeApplied(error: ToolSaveError, data: AgentToolControls) {
@@ -41,30 +46,42 @@ function toolChangeApplied(error: ToolSaveError, data: AgentToolControls) {
 
 export function AgentToolsPanel({
   agentID,
+  agentName,
   agentRevision,
   t,
 }: {
   agentID: string;
+  agentName?: string;
   agentRevision?: string;
   t: TranslateFn;
 }) {
   const [data, setData] = useState<AgentToolControls>();
   const [error, setError] = useState<ToolSaveError>();
   const [loadingError, setLoadingError] = useState<{ cause: unknown }>();
-  const [saving, setSaving] = useState(false);
+  const [grant, setGrant] = useState<{ id: string; version: string }>();
+  const [pending, setPending] = useState<ToolChange[]>([]);
+  const saving = pending.length > 0;
+  const bulkSaving = saving && !pending[0].singleID;
   const [attempt, setAttempt] = useState(0);
-  const savingRef = useRef(false);
+  const queue = useRef<ToolChange[]>([]);
   const pendingRead = useRef<AbortController | null>(null);
 
-  const applySnapshot = useCallback((result: AgentToolControls) => {
+  const applySnapshot = useCallback((result: AgentToolControls, localWrite = false) => {
     setData(result);
+    setGrant((previous) => {
+      if (!previous || previous.version === result.resource_version) return previous;
+      if (localWrite && result.tools.some((tool) => tool.id === previous.id && !tool.enabled)) {
+        return { ...previous, version: result.resource_version };
+      }
+      return undefined;
+    });
     setLoadingError(undefined);
     setError((previous) => (previous && toolChangeApplied(previous, result) ? undefined : previous));
   }, []);
 
   useEffect(() => {
     function refresh() {
-      if (savingRef.current || document.visibilityState === "hidden" || pendingRead.current) return;
+      if (queue.current.length || document.visibilityState === "hidden" || pendingRead.current) return;
       const controller = new AbortController();
       pendingRead.current = controller;
       void fetchAgentToolControls(agentID, controller.signal)
@@ -94,40 +111,91 @@ export function AgentToolsPanel({
     };
   }, [agentID, agentRevision, applySnapshot, attempt]);
 
-  async function save(states: Record<string, boolean>) {
-    if (!data || savingRef.current) return;
-    savingRef.current = true;
+  async function save(states: Record<string, boolean>, singleID?: string, authorized?: boolean) {
+    if (!data) return;
+    const changes = queue.current;
+    if (changes.length && (!singleID || changes.some((change) => !change.singleID || change.singleID === singleID)))
+      return;
+    setGrant(undefined);
+    changes.push({ states, singleID, authorized });
+    setPending([...changes]);
+    if (changes.length > 1) return;
+
     pendingRead.current?.abort();
     pendingRead.current = null;
-    setSaving(true);
     setError(undefined);
     setLoadingError(undefined);
-    try {
-      applySnapshot(await updateAgentToolControls(agentID, data.resource_version, states, data.drive_id));
-    } catch (cause) {
-      setError({ cause, version: data.resource_version, states });
-      // A conflict or a failed response can leave the local version stale.
+    // Every write needs the version returned by the previous one. Keep the original Drive scope.
+    let current = data;
+    while (changes.length) {
+      const change = changes[0];
+      const args = [agentID, current.resource_version, change.states, data.drive_id] as const;
       try {
-        applySnapshot(await fetchAgentToolControls(agentID));
-      } catch {
-        setData(undefined);
+        current = await (change.authorized && change.singleID
+          ? updateAgentToolControls(...args, change.singleID)
+          : updateAgentToolControls(...args));
+        applySnapshot(current, data.drive_id === current.drive_id);
+      } catch (cause) {
+        // Reconcile an uncertain write before processing independent changes. Never retry it automatically.
+        setError({ cause, version: current.resource_version, states: change.states });
+        changes[0] = { singleID: change.singleID, states: {} };
+        setPending([...changes]);
+        try {
+          current = await fetchAgentToolControls(agentID);
+          applySnapshot(current);
+        } catch {
+          changes.length = 0;
+          setPending([]);
+          setData(undefined);
+          return;
+        }
       }
-    } finally {
-      savingRef.current = false;
-      setSaving(false);
+      changes.shift();
+      setPending([...changes]);
     }
   }
 
   const displayedError = error ?? loadingError;
-  if (data?.tools.length === 0 && !displayedError) return null;
+  if (data?.tools.length === 0 && !data.fixed_tools?.length && !displayedError) return null;
   const tools = data?.tools ?? [];
+  const standard = tools.filter((tool) => !needsGrant(tool));
+  const fixed = data?.fixed_tools ?? [];
   const disabledCount = tools.filter((tool) => !tool.enabled).length;
 
   return (
-    <section aria-label={t("agentToolsTitle")} className="grid min-w-0 gap-3">
-      <div>
-        <h3 className="text-base font-semibold">{t("agentToolsTitle")}</h3>
-        <p className="text-sm text-[var(--muted)]">{t("agentToolsHint")}</p>
+    <section aria-label={t("agentToolsTitle")} className="grid min-w-0 gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <div className="flex flex-wrap items-baseline gap-x-2">
+          <h3 className="text-base font-semibold">{t("agentToolsTitle")}</h3>
+          {tools.length > 0 && (
+            <span role="status" className="grid text-xs tabular-nums text-[var(--muted)]">
+              <span className={`col-start-1 row-start-1 ${saving ? "invisible" : ""}`}>
+                {t("agentToolsCount", { count: tools.length, enabled: tools.length - disabledCount })}
+              </span>
+              <span className={`col-start-1 row-start-1 ${saving ? "" : "invisible"}`}>{t("agentToolsSaving")}</span>
+            </span>
+          )}
+        </div>
+        {tools.length > 0 && (
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="secondaryGray"
+              size="sm"
+              disabled={saving || !standard.some((tool) => !tool.enabled)}
+              onClick={() => void save(Object.fromEntries(standard.map(({ id }) => [id, true])))}
+            >
+              {t("agentToolsEnableAll")}
+            </Button>
+            <Button
+              variant="secondaryGray"
+              size="sm"
+              disabled={saving || disabledCount === tools.length}
+              onClick={() => void save(Object.fromEntries(tools.map(({ id }) => [id, false])))}
+            >
+              {t("agentToolsDisableAll")}
+            </Button>
+          </div>
+        )}
       </div>
       {displayedError ? (
         <InlineError role="alert">
@@ -148,82 +216,137 @@ export function AgentToolsPanel({
         </InlineError>
       ) : null}
       {!data && !displayedError ? <p role="status">{t("agentToolsLoading")}</p> : null}
-      {data && tools.length > 0 ? (
-        <div className="grid gap-3 rounded-lg border border-[var(--line)] p-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-sm">{t("agentToolsCount", { count: tools.length, disabled: disabledCount })}</span>
-            <div className="flex flex-wrap gap-2">
-              <Button
-                variant="secondaryGray"
-                size="sm"
-                disabled={saving || disabledCount === 0}
-                onClick={() => void save(Object.fromEntries(tools.map(({ id }) => [id, true])))}
-              >
-                {t("agentToolsEnableAll")}
-              </Button>
-              <Button
-                variant="secondaryGray"
-                size="sm"
-                disabled={saving || disabledCount === tools.length}
-                onClick={() => void save(Object.fromEntries(tools.map(({ id }) => [id, false])))}
-              >
-                {t("agentToolsDisableAll")}
-              </Button>
-            </div>
-          </div>
-          {saving ? <p role="status">{t("agentToolsSaving")}</p> : null}
-          {data.restart_required ? (
-            <div className="flex flex-wrap items-center gap-2">
-              <p role="status">{t("agentToolsRestart")}</p>
-              {data.restart_retry_available ? (
-                <Button
-                  variant="secondaryGray"
-                  size="sm"
-                  disabled={saving}
-                  onClick={() => void save(Object.fromEntries(tools.map(({ id, enabled }) => [id, enabled])))}
-                >
-                  {t("agentToolsRetryRestart")}
-                </Button>
-              ) : null}
-            </div>
+      {data?.restart_required && tools.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <p role="status">{t("agentToolsRestart")}</p>
+          {data.restart_retry_available ? (
+            <Button
+              variant="secondaryGray"
+              size="sm"
+              disabled={saving}
+              onClick={() => void save(Object.fromEntries(tools.map(({ id, enabled }) => [id, enabled])))}
+            >
+              {t("agentToolsRetryRestart")}
+            </Button>
           ) : null}
+        </div>
+      ) : null}
+      {data && (tools.length > 0 || fixed.length > 0) && (
+        <div className="min-w-0 overflow-hidden rounded-lg border border-[var(--line)]">
           {groups.map((group) => {
             const rows = tools.filter((tool) => tool.group === group.id);
             if (!rows.length) return null;
             return (
-              <div key={group.id} className="grid gap-1">
-                <h4 className="text-sm font-medium">{t(group.label)}</h4>
-                <ul className="m-0 list-none overflow-hidden rounded-md border border-[var(--line)] p-0">
-                  {rows.map(({ id, enabled, tools }) => {
+              <details
+                key={group.id}
+                open
+                className="group border-b border-[var(--line)] last:border-b-0"
+                onToggle={(event) => {
+                  if (!event.currentTarget.open && rows.some((row) => row.id === grant?.id)) setGrant(undefined);
+                }}
+              >
+                <summary className="flex cursor-pointer list-none items-center gap-2 bg-[var(--panel-soft)] px-3 py-1.5 text-xs focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--primary)] [&::-webkit-details-marker]:hidden">
+                  <ChevronDown
+                    aria-hidden="true"
+                    size={14}
+                    className="shrink-0 -rotate-90 text-[var(--muted)] group-open:rotate-0"
+                  />
+                  <span className="font-semibold">{t(group.label)}</span>
+                  <span className="text-[var(--muted)]">{rows.length}</span>
+                </summary>
+                <ul className="m-0 list-none pr-3 pl-[34px]">
+                  {rows.map((tool) => {
+                    const { id, enabled, tools } = tool;
+                    const change = pending.find((item) => item.singleID === id);
+                    const highRisk = needsGrant(tool);
+                    const linked = (tools?.length ?? 0) > 1;
+                    const confirming = grant?.id === id && grant.version === data.resource_version;
+
                     const name = labels[id] ? t(labels[id]) : id;
                     const nativeNames = tools?.join(", ") || id;
                     return (
-                      <li
-                        key={id}
-                        className="flex items-center gap-3 border-b border-[var(--line)] px-3 py-2 last:border-b-0"
-                      >
-                        <Wrench size={15} className="shrink-0" aria-hidden="true" />
-                        <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
-                          <span className="text-sm font-medium">{name}</span>
-                          {name !== nativeNames ? (
-                            <code className="break-all text-xs text-[var(--muted)]">{nativeNames}</code>
-                          ) : null}
+                      <li key={id} className="grid min-w-0 gap-2 border-b border-[var(--line)] py-2 last:border-b-0">
+                        <div className="flex min-w-0 items-center gap-3">
+                          <div className="grid min-w-0 flex-1 gap-0.5">
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                              <span className="break-words text-sm font-medium">{name}</span>
+                              {highRisk && (
+                                <span className="inline-flex items-center gap-1 text-xs font-medium text-[var(--danger)]">
+                                  <ShieldAlert size={13} aria-hidden="true" />
+                                  {t("agentToolsRisk")}
+                                </span>
+                              )}
+                              {linked && (
+                                <span className="text-xs text-[var(--muted)]">
+                                  {t("agentToolsLinked", { count: tools?.length ?? 0 })}
+                                </span>
+                              )}
+                              {name !== nativeNames && (
+                                <code className="break-all text-xs text-[var(--muted)]">{nativeNames}</code>
+                              )}
+                            </div>
+                            {labels[id] && (
+                              <span id={`tool-hint-${id}`} className="text-xs leading-4 text-[var(--muted)]">
+                                {t(`${labels[id]}Hint`)}
+                                {id === "shell_tool" && linked ? " " + t("agentToolShellLinked") : ""}
+                              </span>
+                            )}
+                          </div>
+                          <Switch
+                            size="sm"
+                            aria-label={name}
+                            aria-describedby={labels[id] ? `tool-hint-${id}` : undefined}
+                            checked={change?.states[id] ?? enabled}
+                            aria-busy={change ? true : undefined}
+                            disabled={bulkSaving || !!change}
+                            onCheckedChange={(checked) => {
+                              if (checked && highRisk) {
+                                setGrant(confirming ? undefined : { id, version: data.resource_version });
+                                return;
+                              }
+                              void save({ [id]: checked }, id);
+                            }}
+                          />
                         </div>
-                        <Switch
-                          aria-label={name}
-                          checked={enabled}
-                          disabled={saving}
-                          onCheckedChange={(checked) => void save({ [id]: checked })}
-                        />
+                        {confirming && (
+                          <div className="grid gap-2 rounded-md border border-[var(--line)] p-3">
+                            <p role="alert" className="break-words text-sm">
+                              {t("agentToolsConfirm", { agent: agentName || agentID, tool: name })}
+                            </p>
+                            <div className="flex flex-wrap justify-end gap-2">
+                              <Button size="sm" variant="secondaryGray" onClick={() => setGrant(undefined)}>
+                                {t("cancel")}
+                              </Button>
+                              <Button size="sm" onClick={() => void save({ [id]: true }, id, true)}>
+                                {t("agentToolsGrant")}
+                              </Button>
+                            </div>
+                          </div>
+                        )}
                       </li>
                     );
                   })}
                 </ul>
-              </div>
+              </details>
             );
           })}
+          {fixed.length > 0 && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2.5 text-xs text-[var(--muted)]">
+              <h4 className="m-0 inline-flex items-center gap-2 font-medium">
+                <LockKeyhole size={14} aria-hidden="true" />
+                {t("agentToolsFixed")}
+              </h4>
+              {fixed.map((id) => (
+                <span key={id} className="flex min-w-0 flex-wrap items-center gap-x-2">
+                  {id === "request_user_input" && t("agentToolsAsk")}
+                  <code className="break-all">{id}</code>
+                </span>
+              ))}
+              <span>{t("agentToolsFixedNote")}</span>
+            </div>
+          )}
         </div>
-      ) : null}
+      )}
     </section>
   );
 }

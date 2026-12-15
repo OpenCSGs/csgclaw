@@ -1395,7 +1395,7 @@ describe("agent action visibility", () => {
       />,
     );
 
-    expect(screen.getByRole("status")).toHaveTextContent("Saved");
+    expect(screen.getByText("Saved", { selector: '[role="status"]' })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Save changes" })).not.toBeInTheDocument();
   });
 
@@ -1591,7 +1591,7 @@ describe("agent action visibility", () => {
     );
 
     expect(screen.getByRole("button", { name: "Save changes" })).toBeInTheDocument();
-    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(screen.queryByText("Saved", { selector: '[role="status"]' })).not.toBeInTheDocument();
   });
 
   it("checks deletion dependencies and offers team editing instead of deletion", async () => {

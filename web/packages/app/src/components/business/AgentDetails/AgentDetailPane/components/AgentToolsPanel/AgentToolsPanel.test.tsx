@@ -16,6 +16,139 @@ const t = createTranslator("en");
 afterEach(() => vi.resetAllMocks());
 
 describe("AgentToolsPanel", () => {
+  it("keeps linked, fixed and sensitive tools out of standard grants", async () => {
+    const user = userEvent.setup();
+    const catalog: AgentToolControls = {
+      resource_version: "v1",
+      restart_required: false,
+      fixed_tools: ["request_user_input"],
+      tools: [
+        {
+          id: "shell_tool",
+          group: "builtin",
+          tools: ["exec_command", "write_stdin"],
+          enabled: false,
+          requires_authorization: true,
+        },
+        { id: "view_image", group: "builtin", enabled: false },
+        { id: "drive_delete", group: "platform", enabled: false },
+      ],
+    };
+    vi.mocked(fetchAgentToolControls).mockResolvedValue(catalog);
+    vi.mocked(updateAgentToolControls).mockResolvedValue(catalog);
+    render(<AgentToolsPanel agentID="agent" agentName="Alice" t={t} />);
+    const shell = await screen.findByRole("switch", { name: "Run shell commands" });
+    expect(shell).toHaveAccessibleDescription(/sending input/);
+    expect(screen.getByText("request_user_input")).toBeInTheDocument();
+    const switches = screen.getAllByRole("switch");
+    expect(switches).toHaveLength(3);
+    for (const control of switches) expect(control).toHaveAttribute("data-size", "sm");
+    const builtin = screen.getByText("Runtime built-ins");
+    await user.click(builtin);
+    expect(builtin.closest("details")).not.toHaveAttribute("open");
+    await user.click(builtin);
+    expect(builtin.closest("details")).toHaveAttribute("open");
+    await user.click(shell);
+    expect(screen.getByRole("alert")).toHaveTextContent("Alice");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(updateAgentToolControls).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Enable standard tools" }));
+    expect(updateAgentToolControls).toHaveBeenCalledWith("agent", "v1", { view_image: true }, undefined);
+    await user.click(shell);
+    await user.click(screen.getByRole("button", { name: "Allow and enable" }));
+    expect(updateAgentToolControls).toHaveBeenLastCalledWith(
+      "agent",
+      "v1",
+      { shell_tool: true },
+      undefined,
+      "shell_tool",
+    );
+  });
+
+  it("reuses the count status while a switch update is pending", async () => {
+    const catalog: AgentToolControls = {
+      resource_version: "v1",
+      restart_required: false,
+      tools: [{ id: "view_image", group: "builtin", enabled: true }],
+    };
+    let finish!: (result: AgentToolControls) => void;
+    vi.mocked(fetchAgentToolControls).mockResolvedValue(catalog);
+    vi.mocked(updateAgentToolControls).mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+    render(<AgentToolsPanel agentID="agent" t={t} />);
+    const control = await screen.findByRole("switch");
+    const status = screen.getByRole("status");
+    expect(status).toHaveTextContent("1 of 1 controls enabled");
+    await userEvent.click(control);
+    expect(screen.getByRole("status")).toBe(status);
+    expect(status).toHaveTextContent(t("agentToolsSaving"));
+    expect(control).toBeDisabled();
+    finish({ ...catalog, resource_version: "v2", tools: [{ ...catalog.tools[0], enabled: false }] });
+    await waitFor(() => expect(control).toBeEnabled());
+    expect(screen.getByRole("status")).toBe(status);
+    expect(status).toHaveTextContent("0 of 1 controls enabled");
+    expect(control).not.toBeChecked();
+  });
+
+  it("updates only pending switches and serializes rapid edits against fresh versions", async () => {
+    const catalog: AgentToolControls = {
+      resource_version: "v1",
+      restart_required: false,
+      tools: [
+        { id: "view_image", group: "builtin", enabled: true },
+        { id: "csgclaw_upload_file", group: "platform", enabled: false },
+        { id: "shell_tool", group: "builtin", enabled: false },
+      ],
+    };
+    const updated = {
+      ...catalog,
+      resource_version: "v2",
+      tools: catalog.tools.map((tool) => ({ ...tool, enabled: false })),
+    };
+    let finish!: (result: AgentToolControls) => void;
+    vi.mocked(fetchAgentToolControls).mockResolvedValue(catalog);
+    vi.mocked(updateAgentToolControls)
+      .mockReturnValueOnce(new Promise((resolve) => (finish = resolve)))
+      .mockResolvedValueOnce({
+        ...updated,
+        resource_version: "v3",
+        tools: updated.tools.map((tool) => ({ ...tool, enabled: tool.id === "csgclaw_upload_file" })),
+      });
+    render(<AgentToolsPanel agentID="agent" t={t} />);
+    const image = await screen.findByRole("switch", { name: "View images" });
+    const shell = screen.getByRole("switch", { name: "Run shell commands" });
+    const upload = screen.getByRole("switch", { name: "Upload files" });
+    await userEvent.click(image);
+    expect(image).not.toBeChecked();
+    expect(image).toBeDisabled();
+    expect(upload).toBeEnabled();
+    await userEvent.click(upload);
+    expect(upload).toBeChecked();
+    expect(upload).toBeDisabled();
+    expect(shell).toBeEnabled();
+    expect(updateAgentToolControls).toHaveBeenCalledTimes(1);
+    finish(updated);
+    await waitFor(() => expect(upload).toBeEnabled());
+    expect(updateAgentToolControls).toHaveBeenLastCalledWith("agent", "v2", { csgclaw_upload_file: true }, undefined);
+    expect(image).not.toBeChecked();
+    expect(upload).toBeChecked();
+  });
+
+  it("rolls back a rejected change using the refreshed server state", async () => {
+    const catalog: AgentToolControls = {
+      resource_version: "v1",
+      restart_required: false,
+      tools: [{ id: "view_image", group: "builtin", enabled: true }],
+    };
+    vi.mocked(fetchAgentToolControls).mockResolvedValue(catalog);
+    vi.mocked(updateAgentToolControls).mockRejectedValueOnce(new Error("conflict"));
+    render(<AgentToolsPanel agentID="agent" t={t} />);
+    const image = await screen.findByRole("switch");
+    await userEvent.click(image);
+    expect(await screen.findByRole("alert")).toBeVisible();
+    expect(image).toBeChecked();
+    expect(image).toBeEnabled();
+  });
+
   it("can allow Drive uploads while keeping deletion disabled", async () => {
     const catalog: AgentToolControls = {
       drive_id: "personal-alice",
@@ -58,7 +191,7 @@ describe("AgentToolsPanel", () => {
     expect(await screen.findByRole("switch", { name: "Run shell commands" })).toBeChecked();
     expect(screen.getByRole("switch", { name: "future_platform_tool" })).toBeChecked();
     expect(screen.getAllByRole("switch")).toHaveLength(2);
-    await userEvent.click(screen.getByRole("button", { name: "Disable all" }));
+    await userEvent.click(screen.getByRole("button", { name: "Disable configurable tools" }));
     expect(updateAgentToolControls).toHaveBeenCalledWith(
       "agent",
       "v1",
@@ -69,7 +202,7 @@ describe("AgentToolsPanel", () => {
       undefined,
     );
     await waitFor(() => expect(screen.getByRole("switch", { name: "Run shell commands" })).not.toBeChecked());
-    expect(screen.getByRole("button", { name: "Disable all" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Disable configurable tools" })).toBeDisabled();
   });
 
   it("retries applying saved states using the refreshed resource version", async () => {

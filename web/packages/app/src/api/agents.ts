@@ -656,6 +656,7 @@ export function permanentlyDeleteAgent(id: string, name: string): Promise<void> 
 }
 
 export type AgentToolControl = {
+  requires_authorization?: boolean;
   id: string;
   group: "builtin" | "platform";
   tools?: string[];
@@ -663,6 +664,7 @@ export type AgentToolControl = {
 };
 
 export type AgentToolControls = {
+  fixed_tools?: string[];
   drive_id?: string;
   tools: AgentToolControl[];
   resource_version: string;
@@ -679,12 +681,14 @@ export async function updateAgentToolControls(
   resourceVersion: string,
   states: Record<string, boolean>,
   driveID?: string,
+  authorize?: string,
 ): Promise<AgentToolControls> {
   return validateAgentToolControls(
     await put(`api/v1/agents/${encodeURIComponent(agentID)}/tools`, {
       resource_version: resourceVersion,
       states,
       drive_id: driveID,
+      authorize,
     }),
   );
 }

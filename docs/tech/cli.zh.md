@@ -267,6 +267,7 @@ csgclaw agent <subcommand> [flags]
 子命令：
 
 - `list`
+- `tool`
 - `create`
 - `start`
 - `stop`
@@ -306,6 +307,19 @@ csgclaw agent list [flags]
 参数：
 
 - `--filter string`：按 Agent 状态过滤列表结果。
+
+#### `csgclaw agent tool`
+
+使用 `csgclaw` 或 `csgclaw-cli` 查询和修改工具。请使用返回的控制项 ID。一个开关下的多个工具会一起变更，例如 `shell_tool` 同时控制 Codex 的 `exec_command` 与 `write_stdin`。`fixed_tools` 中的能力由运行时提供，只能查询。
+
+新智能体默认关闭 Shell，已有智能体沿用原配置。开启 Shell 或个人云盘删除权限需要用户身份及 `--authorize`。智能体自身不能授予这些权限。若 `restart_required` 为 true，返回的是已保存的配置，重启后再核对。
+
+```bash
+csgclaw agent tool list --id agent-alice
+csgclaw agent tool show --id agent-alice --name shell_tool
+csgclaw agent tool disable --id agent-alice --name view_image
+csgclaw agent tool enable --id agent-alice --name view_image
+```
 
 #### `csgclaw agent create`
 

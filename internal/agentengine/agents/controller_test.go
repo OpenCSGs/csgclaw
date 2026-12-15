@@ -981,6 +981,9 @@ func TestCreateWorkerUsesCodexRuntimeWhenRequested(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateWorker() error = %v", err)
 	}
+	if agentruntime.ToolEnabled(got.RuntimeOptions, "shell_tool") {
+		t.Fatal("new worker must not run shell commands before authorization")
+	}
 	if got.RuntimeKind != RuntimeKindCodex {
 		t.Fatalf("CreateWorker().RuntimeKind = %q, want %q", got.RuntimeKind, RuntimeKindCodex)
 	}

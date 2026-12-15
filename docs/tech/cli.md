@@ -267,6 +267,7 @@ csgclaw agent <subcommand> [flags]
 Subcommands:
 
 - `list`
+- `tool`
 - `create`
 - `start`
 - `stop`
@@ -306,6 +307,19 @@ csgclaw agent list [flags]
 Flags:
 
 - `--filter string`: filter by agent state after listing.
+
+#### `csgclaw agent tool`
+
+Both `csgclaw` and `csgclaw-cli` accept the control IDs returned by `list`. Linked tools change together. For example, `shell_tool` controls both `exec_command` and `write_stdin` in Codex. Entries in `fixed_tools` can only be queried.
+
+New agents start with Shell disabled. Existing agents retain their settings. Enabling Shell or personal Drive deletion requires a user credential and `--authorize`. Agents cannot grant themselves these capabilities. When `restart_required` is true, check the saved settings again after restart.
+
+```bash
+csgclaw agent tool list --id agent-alice
+csgclaw agent tool show --id agent-alice --name shell_tool
+csgclaw agent tool disable --id agent-alice --name view_image
+csgclaw agent tool enable --id agent-alice --name view_image
+```
 
 #### `csgclaw agent create`
 

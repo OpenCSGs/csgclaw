@@ -14,11 +14,13 @@ import (
 
 type agentToolState struct {
 	agentruntime.ToolControl
-	Enabled bool `json:"enabled"`
+	RequiresAuthorization bool `json:"requires_authorization,omitempty"`
+	Enabled               bool `json:"enabled"`
 }
 
 type agentToolsResponse struct {
 	DriveID               string           `json:"drive_id,omitempty"`
+	FixedTools            []string         `json:"fixed_tools,omitempty"`
 	Tools                 []agentToolState `json:"tools"`
 	ResourceVersion       string           `json:"resource_version"`
 	RestartRequired       bool             `json:"restart_required"`
@@ -39,6 +41,7 @@ func (h *Handler) handleAgentTools(w http.ResponseWriter, r *http.Request) {
 	controls, driveID := h.agentToolControls(r, current.Status.RuntimeKind, current.Status.RuntimeID, current.Spec.Runtime.Options)
 	if r.Method == http.MethodPut {
 		var request struct {
+			Authorize       string           `json:"authorize,omitempty"`
 			DriveID         string           `json:"drive_id,omitempty"`
 			States          map[string]*bool `json:"states"`
 			ResourceVersion string           `json:"resource_version"`
@@ -49,7 +52,13 @@ func (h *Handler) handleAgentTools(w http.ResponseWriter, r *http.Request) {
 			writeCodedAPIError(w, http.StatusBadRequest, "invalid_request", "Tool states and resource version are required")
 			return
 		}
-		for id := range request.States {
+		for id, value := range request.States {
+			if value != nil && *value && requiresToolAuthorization(id) && !toolControlEnabled(current.Spec.Runtime.Options, id, driveID) {
+				if len(request.States) != 1 || request.Authorize != id || !h.userWorkspaceAccessAllowed(r) {
+					writeCodedAPIError(w, http.StatusForbidden, "tool_authorization_required", "Enable this tool separately with explicit user authorization")
+					return
+				}
+			}
 			if isDriveTool(id) && (driveID == "" || request.DriveID != driveID) {
 				writeCodedAPIError(w, http.StatusConflict, "drive_account_changed", "Refresh the tool settings for the current Drive account")
 				return
@@ -89,14 +98,24 @@ func (h *Handler) handleAgentTools(w http.ResponseWriter, r *http.Request) {
 		RestartRetryAvailable: current.Status.Model.EnvRestartRequired && current.Status.Model.ProfileComplete &&
 			current.Spec.DesiredState == agentengine.AgentDesiredStateRunning,
 	}
+	if current.Status.RuntimeKind == agents.RuntimeKindCodex {
+		response.FixedTools = []string{"request_user_input"}
+	}
 	for _, control := range controls {
-		enabled := agentruntime.ToolEnabled(current.Spec.Runtime.Options, control.ID)
-		if isDriveTool(control.ID) {
-			enabled = driveID != "" && driveToolOwner(current.Spec.Runtime.Options, control.ID) == driveID
-		}
-		response.Tools = append(response.Tools, agentToolState{ToolControl: control, Enabled: enabled})
+		response.Tools = append(response.Tools, agentToolState{ToolControl: control, Enabled: toolControlEnabled(current.Spec.Runtime.Options, control.ID, driveID), RequiresAuthorization: requiresToolAuthorization(control.ID)})
 	}
 	writeJSON(w, http.StatusOK, response)
+}
+
+func requiresToolAuthorization(id string) bool {
+	return id == "shell_tool" || id == driveDelete
+}
+
+func toolControlEnabled(options map[string]any, id, driveID string) bool {
+	if isDriveTool(id) {
+		return driveID != "" && driveToolOwner(options, id) == driveID
+	}
+	return agentruntime.ToolEnabled(options, id)
 }
 
 func updateAgentToolOptions(options map[string]any, controls []agentruntime.ToolControl, requested map[string]*bool, driveID string) (map[string]any, bool) {
