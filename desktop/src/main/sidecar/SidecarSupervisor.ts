@@ -122,6 +122,7 @@ export class SidecarSupervisor extends EventEmitter {
       instance_id: instanceID,
       session_token: sessionToken,
       wait_for_renderer: true,
+      log_directory: path.dirname(this.logPath),
     };
     child.stdin.write(`${JSON.stringify(bootstrap)}\n`);
 

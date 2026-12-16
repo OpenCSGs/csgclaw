@@ -72,6 +72,12 @@ csgclaw serve
 默认情况下，CSGClaw 会打印 IM 工作区地址，但不会自动打开浏览器。
 如需在启动后自动打开，请使用 `csgclaw serve --browser`。
 
+### 查找日志
+
+启动桌面端或 `csgclaw serve` 后，打开 `~/.csgclaw/logs.json`（Windows 为 `%USERPROFILE%\.csgclaw\logs.json`）查看日志位置。
+桌面端和命令行分别保留最近一次启动的记录，退出后仍可查看。
+前台服务的输出在启动终端或服务管理器中，后台服务的 `server.log` 字段会显示实际文件路径，包括通过 `--log` 指定的路径。
+
 ## 配置
 
 `csgclaw serve` 会使用本地配置中的 server、bootstrap 和 channel 设置，并在首次运行时自动补齐缺失的 bootstrap 状态。Agent 模型/provider profile 存储在 agent 状态中，并通过 Web UI 管理。运行环境、旧配置迁移和 Agent profile 详情见 [docs/tech/config.zh.md](docs/tech/config.zh.md)。

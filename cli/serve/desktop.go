@@ -84,6 +84,7 @@ func (desktopServeCmd) Run(parent context.Context, run *command.Context, args []
 	if err := resetOutdatedLocalStore(timer); err != nil {
 		return err
 	}
+	recordLogLocations(logLocations{desktopDir: bootstrap.LogDirectory})
 
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
