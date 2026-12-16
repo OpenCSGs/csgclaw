@@ -15,6 +15,7 @@ import { canSendComposer, selectedResources } from "@/models/conversationResourc
 import type { ChatFileScope } from "@/components/business/ChatSidePanel/types";
 import { useFileMentions } from "./FileMentionPicker";
 import type { SkillContinuation } from "@/models/slashCommands";
+import { scionFailure } from "@/models/scionProgress";
 import { emptyCompletedProgress } from "@/models/turnProgress";
 import { collaborationTranscript } from "@/models/collaborationTranscript";
 import { CollaborationStatus } from "./CollaborationStatus";
@@ -60,6 +61,7 @@ import {
   formatMessageTimestampParts,
   indexVideoMessagesByTurn,
   isToolCallMessage,
+  localIdentitiesMatch,
   resolveAgentForUser,
   resolveUserByLocalIdentity,
   type IMConversation,
@@ -227,6 +229,30 @@ export function ConversationThreadPanel({
       ),
     [transcript, root?.id, replies, showToolCalls, hideQuestionTranscript],
   );
+  const failure = scionRoom?.scion_repository ? scionFailure(visibleReplies) : undefined;
+  const rateLimit = failure?.key === "scionRatePause" ? failure : undefined;
+  const retryUser = rateLimit && resolveUserByLocalIdentity(rateLimit.sender, usersById);
+  const canDraftRetry =
+    retryUser &&
+    !disabled &&
+    !scionRoom?.archived &&
+    !draftSegments.length &&
+    !attachmentDrafts.length &&
+    !retryUser.agent_state &&
+    scionRoom?.members.some((id) => localIdentitiesMatch(id, retryUser.id));
+
+  function draftRetry() {
+    const editor = threadEditorRef.current;
+    if (!editor || !canDraftRetry || !retryUser || parseComposerSegments(editor).length) return;
+    renderComposerSegments(editor, [
+      { type: "mention", userId: retryUser.id, userName: retryUser.name || retryUser.id },
+      { type: "text", text: " " + t("scionResumeStep") },
+    ]);
+    editor.focus();
+    placeCaretAtEnd(editor);
+    syncThreadDraft(editor);
+  }
+
   const replyRows = useMemo(() => buildConversationRows(visibleReplies), [visibleReplies]);
   const mentionableUsersByName = useMemo(() => indexComposerMentionNames(mentionableUsers), [mentionableUsers]);
   const displayDraftSegments = useMemo(() => normalizeComposerSegmentsForDisplay(draftSegments || []), [draftSegments]);
@@ -447,6 +473,8 @@ export function ConversationThreadPanel({
               return (
                 <ThreadMessage
                   key={message.id}
+                  rateLimited={Boolean(rateLimit?.id && message.id === rateLimit.id)}
+                  onDraftRetry={canDraftRetry ? draftRetry : undefined}
                   message={message}
                   onQuestionSettled={onQuestionSettled}
                   showTurnProgress={!collaboration}
@@ -688,6 +716,8 @@ export function ConversationThreadPanel({
 }
 
 type ThreadMessageProps = {
+  rateLimited?: boolean;
+  onDraftRetry?: () => void;
   footer?: React.ReactNode;
   showTurnProgress?: boolean;
   currentUserID?: string;
@@ -709,6 +739,8 @@ type ThreadMessageProps = {
 };
 
 function ThreadMessage({
+  rateLimited,
+  onDraftRetry,
   footer,
   showTurnProgress = true,
   currentUserID,
@@ -792,6 +824,25 @@ function ThreadMessage({
             </div>
           </InlineAgentQuestion>
         ) : null}
+        {rateLimited && (
+          <div className="mt-2 flex flex-wrap items-center gap-1 text-xs text-[var(--muted)]">
+            <span>{t("scionThreadRateHelp")}</span>
+            {onDraftRetry && (
+              <Button size="sm" variant="secondaryGray" onClick={onDraftRetry}>
+                {t("scionRetryDraft")}
+              </Button>
+            )}
+            {messageAgent && onOpenAgentDetail && (
+              <Button
+                size="sm"
+                variant="tertiaryColor"
+                onClick={(event) => onOpenAgentDetail(messageAgent, event.currentTarget)}
+              >
+                {t("agentDetailPanel")}
+              </Button>
+            )}
+          </div>
+        )}
         <DiagnosticMessageAction metadata={message.metadata} t={t} />
         {isVideoGeneration && message.metadata?.image_generation ? (
           <ImageGenerationStatus message={message} t={t} />

@@ -645,6 +645,7 @@ export function formatEventMessage(
     const owner = typeof data?.issue_assignee === "string" ? userDisplayName(data.issue_assignee, usersById) : "";
     const action = String(data?.scion_action || "");
     const actions = {
+      creation_unconfirmed: "scionCreationUnconfirmed",
       created: owner ? "scionEventAssigned" : "scionEventCreated",
       claimed: "scionEventClaimed",
       released: "scionEventReleased",

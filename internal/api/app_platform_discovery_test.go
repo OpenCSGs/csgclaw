@@ -254,3 +254,15 @@ func TestPlatformDiscoveryStartup(t *testing.T) {
 		}
 	}
 }
+
+func TestScionPreloadRespectsCatalog(t *testing.T) {
+	input := json.RawMessage(`[{"role":"user","content":"请在本次 Scion 仓库协作"}]`)
+	tools := map[string]*mcp.Tool{"room_scion_inspect": {}, "room_task_create": {}}
+	if got := turnPlatformTools(input, tools); !slices.Equal(got, []string{"room_scion_inspect"}) {
+		t.Fatal(got)
+	}
+	tools["room_scion_work"] = &mcp.Tool{}
+	if got := turnPlatformTools(input, tools); !slices.Equal(got, []string{"room_scion_inspect", "room_scion_work"}) {
+		t.Fatal(got)
+	}
+}

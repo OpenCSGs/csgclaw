@@ -246,6 +246,10 @@ func (h *Handler) claimRepositoryScionIssue(ctx context.Context, c scionClient, 
 	if len(issue.Assignees) > 0 && !slices.Contains(issue.Assignees, subject) {
 		return issue, fmt.Errorf("issue #%d is assigned to another Scion identity. Ask the coordinator to check the assignment", issue.Number)
 	}
+	inputs, err := repositoryInputVersions(ctx, c, issue)
+	if err != nil {
+		return issue, err
+	}
 	var response struct{ Claim scionLease }
 	if err := c.Call(ctx, "issue_claim", map[string]any{"number": issue.Number, "agent_name": agentID}, &response); err != nil {
 		return issue, err
@@ -254,14 +258,45 @@ func (h *Handler) claimRepositoryScionIssue(ctx context.Context, c scionClient, 
 	if lease.Number != issue.Number || lease.Run == "" || lease.Fence <= 0 {
 		return issue, errors.New("invalid Scion claim")
 	}
-	held := &conversationLease{owner: actor, lease: lease, touched: time.Now()}
+	held := &conversationLease{owner: actor, lease: lease, touched: time.Now(), inputs: inputs}
 	h.scionRooms.leases.Store(key, held)
 	h.scionIssueEvent(room, actor, issue.Number, "claimed", lease.Run, issue.Title, "")
 	go h.renewConversationLease(room, key, held)
 	return scionGet(ctx, c, issue.Number)
 }
 
+// A review or downstream deliverable is valid only for the prerequisite
+// revisions seen at claim time. Non-file prerequisites can have no commit.
+func repositoryInputVersions(ctx context.Context, c scionClient, issue scionIssue) (map[int]string, error) {
+	inputs := make(map[int]string)
+	for _, r := range issue.Relations {
+		if r.Kind != "blocked_by" {
+			continue
+		}
+		source, err := scionGet(ctx, c, r.Number)
+		if err != nil {
+			return nil, err
+		}
+		if source.Number != r.Number || source.State != "closed" || source.Reason != "completed" || source.Claim != nil {
+			return nil, fmt.Errorf("prerequisite #%d is not completed", r.Number)
+		}
+		revision := repositoryScionCheckpoint(source).Commit
+		if len(source.Paths) > 0 && revision == "" {
+			return nil, fmt.Errorf("prerequisite #%d has no confirmed file revision", r.Number)
+		}
+		inputs[r.Number] = revision
+	}
+	return inputs, nil
+}
+
 func (h *Handler) deliverRepositoryScionIssue(ctx context.Context, c scionClient, repo string, issue scionIssue, held *conversationLease, in scionWorkInput) (string, error) {
+	inputs, err := repositoryInputVersions(ctx, c, issue)
+	if err != nil {
+		return "", err
+	}
+	if !maps.Equal(held.inputs, inputs) {
+		return "", errors.New("prerequisite versions changed; release, reclaim and review the latest revisions before delivery")
+	}
 	lease := &held.lease
 	refs, err := scionBranches(ctx, c)
 	if err != nil {
@@ -417,7 +452,11 @@ func (h *Handler) reportRepositoryScionDelivery(ctx context.Context, c scionClie
 				return nil, fmt.Errorf("verify issue #%d: %w", n, err)
 			}
 		}
-	case "needs_attention", "branch_only":
+	case "branch_only":
+		if repositoryScionCheckpoint(issue).Commit == "" {
+			return nil, errors.New("confirm the delivered revision before reporting a branch result")
+		}
+	case "needs_attention":
 	default:
 		return nil, errors.New("invalid report outcome")
 	}

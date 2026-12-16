@@ -64,6 +64,7 @@ export function TaskDirectoryPicker({
   value,
   repository,
   onRepositoryChange,
+  showTeamRepository = false,
   defaultDirectory,
   defaultLabel,
   defaultHint,
@@ -76,6 +77,7 @@ export function TaskDirectoryPicker({
 }: {
   value: string;
   repository?: string;
+  showTeamRepository?: boolean;
   onRepositoryChange?: (repo: string) => void;
   defaultDirectory: string;
   defaultLabel?: string;
@@ -507,6 +509,21 @@ export function TaskDirectoryPicker({
           )
         }
       />
+      {canChooseWorkspaceRepo && showTeamRepository && (
+        <Button
+          size="sm"
+          variant="tertiaryGray"
+          disabled={disabled}
+          aria-haspopup="listbox"
+          onClick={() => {
+            setOpen(false);
+            setBrowseRepos(true);
+          }}
+        >
+          <TaskScionIcon />
+          {t("scionTeamEntry")}
+        </Button>
+      )}
       {scionDialog}
       {cloudDrive && cloudOpen && (
         <TaskCloudDrivePicker

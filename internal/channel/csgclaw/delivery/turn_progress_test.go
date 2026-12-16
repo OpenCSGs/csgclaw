@@ -1117,3 +1117,63 @@ func TestCollaborationDetailProtectsEmbeddedCredentialsWithoutLosingLongResults(
 		t.Fatal("credential protection or full detail preservation failed")
 	}
 }
+
+func TestScionTurnProgressNotifiesFinalAddressee(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		progress   bool
+		persist    bool
+		answer     string
+		wantNotify bool
+	}{
+		{"direct reply", false, false, "@qa please review", true},
+		{"transient progress", true, false, "@qa please review", true},
+		{"persisted progress", true, true, "@qa please review", true},
+		{"incidental mention", true, true, "Later @qa will check", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := im.NewService()
+			for _, id := range []string{"dev", "qa"} {
+				if _, _, err := s.EnsureAgentUser(im.EnsureAgentUserRequest{ID: id, Name: id, Role: "worker"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			room, err := s.CreateRoom(im.CreateRoomRequest{
+				Title: "Scion", CreatorID: s.CurrentUserID(), Type: apitypes.RoomTypeScion,
+				MemberIDs: []string{"dev", "qa"}, ScionRepository: "acme/demo", CoordinatorID: "dev",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			root, err := s.CreateMessage(im.CreateMessageRequest{RoomID: room.ID, SenderID: s.CurrentUserID(), Content: "Review"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			store, err := NewIMTranscriptStore(s, fixedParticipantResolver{item: apitypes.Participant{ID: "participant", ChannelUserRef: "dev"}}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			turn := channel.TurnContext{
+				AgentID: "dev", RoomID: room.ID, ParticipantID: "participant", TurnID: "turn-scion-review",
+				ConversationKey: "room", SourceMessageID: root.ID, ThreadRootID: root.ID, Autonomous: true,
+			}
+			progress := activity.TurnProgress{ID: string(turn.TurnID), Status: "running", Items: []activity.ProgressItem{}}
+			if tc.progress {
+				if err := store.DeliverTurnProgress(t.Context(), turn, progress, "", tc.persist, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			progress.Status = "succeeded"
+			if err := store.DeliverTurnProgress(t.Context(), turn, progress, tc.answer, true, nil); err != nil {
+				t.Fatal(err)
+			}
+			_, notify, err := s.AdmitAutonomousNotification(room.ID, finalMessageID(turn), "qa")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if notify != tc.wantNotify {
+				t.Fatalf("notify qa = %t, want %t", notify, tc.wantNotify)
+			}
+		})
+	}
+}

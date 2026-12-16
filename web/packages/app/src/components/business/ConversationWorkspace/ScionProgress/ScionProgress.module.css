@@ -1,0 +1,72 @@
+.card {
+  flex: none;
+  min-width: 0;
+  margin: var(--space-2) var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xl);
+  background: var(--surface);
+  color: var(--text);
+  font: var(--text-sm-normal);
+  overflow-wrap: anywhere;
+  max-height: 32vh;
+  overflow: auto;
+}
+.bar,
+.row,
+.failure,
+.details summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.bar {
+  align-items: flex-start;
+  padding: var(--space-1) var(--space-2);
+}
+.details {
+  min-width: 0;
+  flex: 1;
+}
+.details summary {
+  cursor: pointer;
+  min-height: var(--space-8);
+  list-style: none;
+  flex-wrap: wrap;
+  padding-inline: var(--space-1);
+}
+.details summary::-webkit-details-marker {
+  display: none;
+}
+.details summary span,
+.meta,
+.state small {
+  color: var(--muted);
+  font: var(--text-xs-normal);
+}
+.details summary span {
+  flex: 1 1 var(--space-40);
+}
+.details[open] summary svg:last-child {
+  transform: rotate(180deg);
+}
+.row,
+.failure {
+  padding: var(--space-2) var(--space-1);
+  border-top: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+.state {
+  display: grid;
+  justify-items: end;
+}
+.failure,
+.blocked {
+  color: var(--danger-text);
+}
+.failure {
+  padding-inline: var(--space-3);
+  font: var(--text-xs-medium);
+}
+.rows p {
+  margin: var(--space-1);
+}

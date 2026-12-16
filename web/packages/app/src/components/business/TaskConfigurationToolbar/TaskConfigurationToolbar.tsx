@@ -152,6 +152,7 @@ export function TaskConfigurationToolbar({
       <div className={styles.root} title={!editable ? t("taskConfigurationUnsupported") : undefined}>
         {showDirectory ? (
           <TaskDirectoryPicker
+            showTeamRepository={directoryMode === "collaboration"}
             repository={repository}
             onRepositoryChange={onRepositoryChange}
             value={configuration.workspace_dir || ""}

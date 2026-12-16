@@ -222,7 +222,7 @@ type PublicPromptError struct {
 	Message string
 }
 
-var promptErrorHTTPStatusPattern = regexp.MustCompile(`(?i)\bunexpected\s+status\s+(\d{3})\b`)
+var promptErrorHTTPStatusPattern = regexp.MustCompile(`(?i)\b(?:unexpected\s+status|http(?:/\d(?:\.\d)?)?(?:\s+status)?|status\s+code)[:=]?\s+(\d{3})\b`)
 
 func (r *TurnRenderer) PromptError() PublicPromptError {
 	if r == nil || r.promptError == "" {
@@ -255,7 +255,7 @@ func (r *TurnRenderer) publicPromptError() PublicPromptError {
 	}
 	// Structured turn failures take precedence over incidental HTTP statuses.
 	switch r.promptErrorCode {
-	case "request_too_large", "context_length_exceeded", "context_compaction_failed", "empty_agent_response", "output_token_limit",
+	case "rate_limit_exceeded", "request_too_large", "context_length_exceeded", "context_compaction_failed", "empty_agent_response", "output_token_limit",
 		"capacity_exceeded", "queue_full", "user_g_rate_limit_exceeded", "user_rate_limit_exceeded", "token_plan_quota_exceeded",
 		"invalid_resource_reference", "resource_not_attached", "resource_disabled", "resource_unavailable", "resource_service_unavailable":
 		code = r.promptErrorCode

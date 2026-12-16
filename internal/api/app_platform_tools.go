@@ -699,7 +699,7 @@ func (h *Handler) registerAppRoomTools(agentID string) {
 		return map[string]bool{"acknowledged": err == nil}, err
 	})
 	messageFields := platformTextFields("room_id", "content", "mention_id", "client_message_id", "thread_root_id")
-	messageFields["handoff_issue"] = map[string]any{"type": "integer", "minimum": 1, "description": "Scion handoff: link this repository issue in the task topic and notify the Agent in mention_id. Put the next action in content."}
+	messageFields["handoff_issue"] = map[string]any{"type": "integer", "minimum": 1, "description": "Scion handoff: link this repository issue in the task topic and notify the Agent in mention_id. Put the next action in content. For separate follow-ups to the same recipient on one delivery, use distinct client_message_id values and reuse each ID on retries."}
 	h.addAppPlatformTool(agentID, "message_send", "Send a message as yourself to a room you belong to. Mentions follow the room's routing policy. In an on-demand room, message mentions do not dispatch work; use room_task_dispatch to start a Worker and room_task_message for task-scoped communication.", messageFields, []string{"room_id", "content"}, false, func(ctx context.Context, req *mcp.CallToolRequest, args map[string]any) (any, error) {
 		if err := h.requirePlatformRoom(agentID, platformText(args, "room_id")); err != nil {
 			return nil, err

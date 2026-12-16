@@ -463,6 +463,16 @@ func scionPostComment(ctx context.Context, c scionClient, number int, body strin
 	return comment, nil
 }
 
+// A repository issue can be linked without an inbox mention. Do not use
+// an arbitrary progress commit (or a review number) as proof of delivery.
+func decorateRepositoryProgress(room apitypes.Room, issue *scionIssue) {
+	link, linked := room.ScionIssueLinks[issue.Number]
+	issue.Linked = issue.Linked || linked
+	issue.WorkspaceOwner = ""
+	issue.WorkspaceReview = link.Review
+	issue.WorkspaceCommit = repositoryScionCheckpoint(*issue).Commit
+}
+
 func (h *Handler) handleScionBoard(w http.ResponseWriter, r *http.Request) {
 	room, ok := h.scionRoomForUser(w, r)
 	if !ok {
@@ -491,6 +501,11 @@ func (h *Handler) handleScionBoard(w http.ResponseWriter, r *http.Request) {
 	decorate := func(issue *scionIssue) {
 		item, tracked := workByNumber[issue.Number]
 		issue.Linked = tracked || linkedByDiscussion[issue.Number]
+		if repositoryWork {
+			decorateRepositoryProgress(room, issue)
+			issue.addActorNames(names)
+			return
+		}
 		issue.WorkspaceCommit, issue.WorkspaceReview = item.Commit, item.Review
 		if item.OwnerID != "" {
 			issue.WorkspaceOwner = h.flowOwnerName(item.OwnerID)

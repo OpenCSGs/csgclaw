@@ -2806,6 +2806,9 @@ func (s *Service) CreateMessageOnce(req CreateMessageRequest) (Message, bool, er
 	message := s.newMessage("", senderID, MessageKindMessage, content)
 	message.ClientMessageID = clientMessageID
 	message.Pending = req.DeferDelivery
+	if room.IsScion() && room.Flow == nil && !humanRole(s.users[senderID].Role) {
+		message.ScionRecipientID = s.scionAddresseeLocked(room, req.MentionID, content)
+	}
 	message.RelayTranscript = new(req.RelayTranscript)
 	message.MemoryUserID = req.MemoryUserID
 	message.MemoryExcluded = req.MemoryUserID == ""
@@ -2918,6 +2921,9 @@ func (s *Service) DeliverMessageContext(ctx context.Context, req DeliverMessageR
 	}
 
 	message := s.newMessage(req.MessageID, senderID, MessageKindMessage, content)
+	if room.IsScion() && room.Flow == nil && !humanRole(s.users[senderID].Role) {
+		message.ScionRecipientID = s.scionAddresseeLocked(room, mentionID, content)
+	}
 	message.Metadata = utils.CloneAnyMap(req.Metadata)
 	if req.Transient && (!IsAgentActivityMessage(message) || len(req.Attachments) > 0 || len(req.AttachmentSources) > 0) {
 		return Message{}, fmt.Errorf("transient delivery requires activity without attachments")
@@ -2944,7 +2950,11 @@ func (s *Service) DeliverMessageContext(ctx context.Context, req DeliverMessageR
 	if replaceIndex >= 0 {
 		previous := room.Messages[replaceIndex]
 		message.RoomSequence = previous.RoomSequence
-		message.ScionRecipientID = previous.ScionRecipientID
+		// A progress placeholder has no public addressee. Keep the recipient
+		// resolved from the final reply when it replaces that placeholder.
+		if !IsAgentActivityMessage(previous) || IsAgentActivityMessage(message) {
+			message.ScionRecipientID = previous.ScionRecipientID
+		}
 		s.assignAutonomousSequence(room, &message)
 		operationKind := MessageUpdate
 		if req.RefreshCreatedAt {

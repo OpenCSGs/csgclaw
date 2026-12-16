@@ -1,3 +1,4 @@
+import { scionSummaryText } from "@/models/scionProgress";
 import type { MessageOutlineEntry } from "@/models/conversations";
 import { ArrowDown } from "lucide-react";
 import { buildConversationRows, ConversationEvents } from "./ConversationEvents";
@@ -72,6 +73,7 @@ export type ConversationMessageListProps = {
   conversation: IMConversation;
   currentUserID?: string;
   emptyStateSlot?: ReactNode;
+  progressSlot?: ReactNode;
   headerSlot?: ReactNode;
   footerSlot?: ReactNode;
   hasNewMessages?: boolean;
@@ -128,6 +130,7 @@ const MessageListContent = memo(function MessageListContent({
   conversation,
   currentUserID = "",
   emptyStateSlot,
+  progressSlot,
   headerSlot,
   footerSlot,
   hasNewMessages,
@@ -202,7 +205,11 @@ const MessageListContent = memo(function MessageListContent({
   }, [displayMessages, hiddenTranscripts, agents, usersById, messageOutline, conversation.messages, t]);
 
   return (
-    <div className={`conversation-message-area ${timelineStyles.area}`}>
+    <div
+      className={`conversation-message-area ${timelineStyles.area}`}
+      style={progressSlot ? { gridTemplateRows: "auto minmax(0, 1fr)" } : undefined}
+    >
+      {progressSlot}
       <section
         ref={messageListRef}
         className={`messages ${messageLayoutStyles["messages"]}`}
@@ -385,7 +392,11 @@ const MessageListContent = memo(function MessageListContent({
                       <div className={`message-bubble ${messageLayoutStyles["message-bubble"]}`}>
                         <MessageContent
                           key={`${message.id}:${theme}`}
-                          content={message.content}
+                          content={
+                            conversation.scion_repository && messageAgent
+                              ? scionSummaryText(message.content)
+                              : message.content
+                          }
                           message={message}
                           allowLegacyToolFormat={Boolean(messageAgent)}
                           showTurnProgress={!collaboration}

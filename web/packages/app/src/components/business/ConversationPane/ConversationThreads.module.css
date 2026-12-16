@@ -24,9 +24,9 @@
   padding: 0 9px;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  font-weight: 650;
+  gap: calc(var(--space-1) + var(--space-0-5));
+  font-size: var(--text-xs-size);
+  font-weight: var(--font-weight-semibold);
 }
 
 .thread-action-button :global(.svg-icon) {
@@ -37,12 +37,12 @@
 .thread-latest-reply {
   min-width: 0;
   min-height: 30px;
-  max-width: min(320px, 100%);
+  max-width: min(var(--space-80), 100%);
   padding: 0 9px;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  font-size: 12px;
+  gap: calc(var(--space-1) + var(--space-0-5));
+  font-size: var(--text-xs-size);
 }
 
 .thread-latest-reply span {
@@ -52,28 +52,28 @@
 
 .thread-latest-reply strong {
   min-width: 0;
-  font-weight: 650;
+  font-weight: var(--font-weight-semibold);
 }
 
 .thread-panel-header {
   min-width: 0;
-  padding: 16px;
+  padding: var(--space-4);
   border-bottom: 1px solid var(--line);
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: 12px;
+  gap: var(--space-3);
   align-items: center;
 }
 
 .thread-panel-kicker {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--text-xs-size);
   font-weight: 700;
   letter-spacing: 0;
 }
 
 .thread-panel-title {
-  margin-top: 4px;
+  margin-top: var(--space-1);
   font-size: 15px;
   font-weight: 700;
 }
@@ -81,7 +81,7 @@
 .thread-root,
 .thread-replies {
   display: grid;
-  gap: 20px;
+  gap: var(--space-5);
 }
 
 .thread-message-actions {
@@ -92,7 +92,7 @@
   right: 0;
   bottom: auto;
   z-index: 2;
-  padding-top: 8px;
+  padding-top: var(--space-2);
   opacity: 0;
   pointer-events: none;
   transition: opacity 140ms ease;

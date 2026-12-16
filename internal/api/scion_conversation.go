@@ -155,6 +155,13 @@ func (h *Handler) registerScionWorkspaceTools(agentID string) {
 				return nil, errors.New("invalid workspace operation")
 			}
 			result, err := h.scionConversation(ctx, id, h.agentPlatformParticipant(agentID), input, op.read)
+			if err != nil && !op.read && input.Operation == "create" {
+				if room, ok := h.im.Room(id); ok && usesRepositoryScionIssues(room) && h.participantBridgeTargetForRoomMember(h.agentPlatformParticipant(agentID)).matches(room.CoordinatorID) {
+					// An RPC failure may follow a successful remote write. Do not
+					// retry blindly or expose the upstream error in chat.
+					h.scionIssueEvent(room, h.agentPlatformParticipant(agentID), 0, "creation_unconfirmed", input.SourceID+"\x00"+input.Title+"\x00"+input.Path, input.Title, "")
+				}
+			}
 			if err == nil && (input.Operation == "deliver" || input.Operation == "close") {
 				if room, ok := h.im.Room(id); ok && room.IsScion() {
 					const hint = "If another Agent must continue, first record the result, commit/path and verification in a comment on this issue without mention_ids. Then call message_send with this issue number in handoff_issue, the next Agent in mention_id and the next action in content. A failed message can be retried independently."
@@ -178,6 +185,7 @@ func (h *Handler) registerScionWorkspaceTools(agentID string) {
 }
 
 type conversationLease struct {
+	inputs       map[int]string
 	owner        string
 	lease        scionLease
 	touched      time.Time

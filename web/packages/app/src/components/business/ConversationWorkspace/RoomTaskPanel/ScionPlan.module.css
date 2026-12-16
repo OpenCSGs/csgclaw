@@ -19,7 +19,7 @@
   text-decoration: underline;
 }
 .plan [role="alert"] {
-  color: var(--danger);
+  color: var(--danger-text);
 }
 .group,
 .stage,
@@ -42,7 +42,7 @@
 }
 .nodes {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 255px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--space-64)), 1fr));
   gap: var(--space-3);
 }
 .node {
@@ -100,7 +100,7 @@
 .issue pre {
   padding: var(--space-3);
   background: var(--panel-soft);
-  max-height: 320px;
+  max-height: var(--space-80);
   overflow: auto;
   font-size: var(--text-xs-size);
   white-space: pre-wrap;
@@ -133,7 +133,7 @@
 .progress {
   display: block;
   width: 100%;
-  height: 5px;
+  height: var(--space-1);
   border: 0;
   border-radius: var(--radius-md);
   appearance: none;
@@ -162,12 +162,12 @@
   background: transparent;
   color: var(--muted);
   font: var(--text-xs-medium);
-  padding: 5px 7px;
+  padding: var(--space-1) var(--space-2);
   cursor: pointer;
   border-radius: var(--radius-md);
 }
 .filters button b {
-  font-weight: 500;
+  font-weight: var(--font-weight-medium);
   font-variant-numeric: tabular-nums;
 }
 .filters button:hover,
@@ -177,7 +177,7 @@
 }
 .issue {
   display: grid;
-  grid-template-columns: 18px minmax(0, 1fr);
+  grid-template-columns: var(--space-5) minmax(0, 1fr);
   align-items: start;
   gap: var(--space-2);
   padding: var(--space-3) 0;
@@ -196,7 +196,7 @@
   grid-template-columns: minmax(0, 1fr);
 }
 .marker {
-  margin-top: 2px;
+  margin-top: var(--space-0-5);
   color: var(--muted);
 }
 .number {
@@ -214,16 +214,16 @@
   cursor: pointer;
   font: var(--text-sm-semibold);
   color: var(--text);
-  line-height: 1.55;
+  line-height: var(--text-sm-line-height);
 }
 .plan .issueTitle:hover {
   color: var(--accent-text-strong);
   text-decoration: underline;
 }
 .issueModal[data-scroll-body] {
-  width: min(68rem, calc(100vw - 24px));
+  width: min(68rem, calc(100vw - var(--space-6)));
   height: 54rem;
-  max-height: min(54rem, calc(100dvh - var(--app-overlay-top-inset, 0px) - 32px));
+  max-height: min(54rem, calc(100dvh - var(--app-overlay-top-inset, 0px) - var(--space-8)));
   border-radius: var(--radius-xl);
   overflow-wrap: anywhere;
   container-type: inline-size;
@@ -241,7 +241,6 @@
 .issueDetailHeading h2 {
   margin: 0 0 var(--space-2);
   font: var(--text-lg-semibold);
-  line-height: 1.4;
 }
 .issueDetailHeading h2:focus {
   outline: none;
@@ -274,13 +273,13 @@
 }
 
 .commentAvatar.issueSkeleton {
-  height: 26px;
+  height: var(--space-6);
   border-radius: var(--radius-full);
   background-color: var(--line);
 }
 
 .issueSkeletonAuthor {
-  width: 12rem;
+  width: var(--space-48);
   max-width: 65%;
 }
 
@@ -356,7 +355,7 @@
   gap: 0;
 }
 .commentHeader .commentTabs[data-variant] [role="radio"] {
-  min-height: 36px;
+  min-height: calc(var(--space-8) + var(--space-1));
   margin-bottom: -1px;
   padding: 0 var(--space-3);
   border: 1px solid transparent;
@@ -375,7 +374,7 @@
   border-top-left-radius: var(--radius-md);
 }
 .commentHeader .commentTabs [role="radio"]:focus-visible {
-  outline: 2px solid var(--accent-text-strong);
+  outline: var(--space-0-5) solid var(--accent-text-strong);
   outline-offset: -3px;
 }
 .issueComposer,
@@ -415,7 +414,7 @@
   color: var(--muted);
 }
 .commentForm .commentActions {
-  --issue-action-height: 2rem;
+  --issue-action-height: var(--space-8);
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: var(--space-2);
@@ -477,9 +476,9 @@
 .status {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--space-1);
   border-radius: var(--radius-md);
-  padding: 2px 7px;
+  padding: var(--space-0-5) var(--space-2);
   background: color-mix(in srgb, currentColor 8%, transparent);
 }
 [data-lane="Blocked"] :is(.marker, .status) {
@@ -507,7 +506,6 @@
 .note {
   background: var(--panel-soft);
   font: var(--text-xs-normal);
-  line-height: 1.65;
   color: var(--text);
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-md);
@@ -521,7 +519,6 @@
 .empty {
   padding: var(--space-5) var(--space-2);
   font: var(--text-sm-normal);
-  line-height: 1.6;
   color: var(--muted);
 }
 .disclose {
@@ -531,7 +528,7 @@
   transform: rotate(90deg);
 }
 .issue [aria-expanded] {
-  margin-inline-start: -8px;
+  margin-inline-start: calc(-1 * var(--space-2));
   color: var(--muted);
   font: var(--text-xs-medium);
 }
@@ -550,7 +547,7 @@
 }
 @container (max-width:330px) {
   .filters button {
-    padding: 4px 5px;
+    padding: var(--space-1);
   }
   .plan {
     padding: var(--space-3);
@@ -624,7 +621,7 @@
 .issueRow {
   display: flex;
   width: 100%;
-  min-height: 46px;
+  min-height: var(--space-12);
   min-width: 0;
   align-items: center;
   gap: var(--space-2);
@@ -650,7 +647,7 @@
   flex: 1;
   min-width: 0;
   display: grid;
-  gap: 3px;
+  gap: var(--space-1);
 }
 
 .issueMain > strong,
@@ -668,7 +665,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 3px var(--space-2);
+  gap: var(--space-1) var(--space-2);
   min-width: 0;
   font: var(--text-xs-normal);
   color: var(--muted);
@@ -682,7 +679,7 @@
 }
 
 .issueLabel {
-  padding: 0 5px;
+  padding: 0 var(--space-1);
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
 }
@@ -746,7 +743,7 @@
 }
 .titleNumber {
   color: var(--muted);
-  font-weight: 400;
+  font-weight: var(--font-weight-normal);
 }
 .issueDescription,
 .commentBody {
@@ -757,7 +754,6 @@
   padding: var(--space-3);
   background: var(--panel);
   font: var(--text-sm-normal);
-  line-height: 1.6;
 }
 .issueAcceptance {
   border-top: 1px solid var(--line);
@@ -827,7 +823,7 @@
   position: relative;
 }
 .issueComments > h3 {
-  margin-inline-start: 34px;
+  margin-inline-start: var(--space-8);
 }
 .issueComments > ol {
   position: relative;
@@ -835,7 +831,7 @@
 .issueComments > ol::before {
   content: "";
   position: absolute;
-  inset: 0 auto 0 12px;
+  inset: 0 auto 0 var(--space-3);
   width: 1px;
   background: var(--line);
 }
@@ -845,10 +841,11 @@
 .issueEvent::before {
   content: "";
   position: absolute;
-  inset: 0.4em auto auto 9px;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
+  inset: 0.4em auto auto var(--space-3);
+  transform: translateX(-50%);
+  width: var(--space-2);
+  height: var(--space-2);
+  border-radius: var(--radius-full);
   background: var(--muted);
 }
 
@@ -868,7 +865,7 @@
 }
 
 .issueEvent {
-  padding-inline-start: 34px;
+  padding-inline-start: var(--space-8);
   color: var(--muted);
   font: var(--text-xs-normal);
   overflow-wrap: anywhere;
@@ -880,8 +877,8 @@
 
 .commentAvatar {
   display: grid;
-  flex: 0 0 26px;
-  height: 26px;
+  flex: 0 0 var(--space-6);
+  height: var(--space-6);
   place-items: center;
   border-radius: var(--radius-full);
   background: var(--avatar-default-bg);
@@ -897,12 +894,12 @@
 .commentByline {
   display: flex;
   flex-wrap: wrap;
-  gap: 2px var(--space-2);
+  gap: var(--space-0-5) var(--space-2);
   align-items: center;
   font: var(--text-xs-normal);
   margin: calc(-1 * var(--space-3)) calc(-1 * var(--space-3)) var(--space-2);
   padding: var(--space-1) var(--space-3);
-  min-height: 2rem;
+  min-height: var(--space-8);
   border-bottom: 1px solid var(--line);
 }
 

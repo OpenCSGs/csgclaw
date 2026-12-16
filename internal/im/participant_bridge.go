@@ -889,6 +889,11 @@ func shouldNotifyParticipant(room Room, sender User, message Message, participan
 		if room.Archived || !autonomousInboxEntry(message) {
 			return false
 		}
+		// Agent prose can refer to future owners without addressing them.
+		// Keep explicit issue notices and human-directed requests unchanged.
+		if room.Flow == nil && !humanRole(strings.ToLower(strings.TrimSpace(sender.Role))) && !IsScionCommentNotice(message) && message.Event == nil {
+			return message.ScionRecipientID != "" && canonicalIMUserID(message.ScionRecipientID) == userID
+		}
 		if len(message.Mentions) > 0 || IsScionCommentNotice(message) {
 			return messageMentionsParticipant(message, participantID)
 		}

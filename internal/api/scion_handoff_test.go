@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -128,7 +129,11 @@ func TestScionHandoffFromIssueCommentPostsOnceInOriginalTaskTopic(t *testing.T) 
 	}
 	var sent, retry im.Message
 	callTaskTool(t, client, "message_send", args, &sent)
+	args["content"] = "Reworded request for the same version."
 	callTaskTool(t, client, "message_send", args, &retry)
+	if !strings.Contains(sent.Content, "/commit/") {
+		t.Fatal("missing version permalink")
+	}
 	if sent.ID == "" || sent.ID != retry.ID || sent.RelatesTo == nil || sent.RelatesTo.EventID != original.ID || !h.participantBridgeTargetForRoomMember("dev").matches(sent.SenderID) || !strings.Contains(sent.Content, "[#2](https://scion.opencsg.com/acme/demo/issues/2)") {
 		t.Fatalf("bad visible handoff: %+v %+v", sent, retry)
 	}
@@ -151,6 +156,42 @@ func TestScionHandoffFromIssueCommentPostsOnceInOriginalTaskTopic(t *testing.T) 
 			t.Fatalf("recipient %s: %v %v", id, admitted, err)
 		}
 	}
+	t.Run("distinct downstream tasks retry independently", func(t *testing.T) {
+		seen := map[string]bool{sent.ID: true}
+		for _, id := range []string{"review-13", "verify-14"} {
+			args["client_message_id"] = id
+			args["content"] = "Please handle " + id
+			var first, repeat im.Message
+			callTaskTool(t, client, "message_send", args, &first)
+			callTaskTool(t, client, "message_send", args, &repeat)
+			if first.ID == "" || seen[first.ID] || first.ID != repeat.ID || !strings.Contains(first.Content, id) {
+				t.Fatalf("unexpected handoff for %s: %q retry %q", id, first.ID, repeat.ID)
+			}
+			seen[first.ID] = true
+		}
+	})
+	delete(args, "client_message_id")
+	t.Run("assignment requires confirmed prerequisite files", func(t *testing.T) {
+		source, assignment := remote.issues[item.Number], remote.issues[next.Number]
+		defer func() { remote.issues[item.Number], remote.issues[next.Number] = source, assignment }()
+		ready := assignment
+		ready.Lane = "ready"
+		if err := json.Unmarshal([]byte(`{"relations":[{"kind":"blocked_by","number":2,"state":"closed","close_reason":"completed"}]}`), &ready); err != nil {
+			t.Fatal(err)
+		}
+		remote.issues[next.Number] = ready
+		initial := map[string]any{"room_id": room.ID, "thread_root_id": original.ID, "handoff_issue": next.Number, "mention_id": "qa", "content": "Please verify"}
+		missing := source
+		missing.Progress = nil
+		remote.issues[item.Number] = missing
+		if err := h.prepareScionHandoff(context.Background(), initial, "dev"); err == nil || !strings.Contains(err.Error(), "no confirmed file revision") {
+			t.Fatalf("expected revision error, got %v", err)
+		}
+		remote.issues[item.Number] = source
+		if err := h.prepareScionHandoff(context.Background(), initial, "dev"); err != nil {
+			t.Fatal(err)
+		}
+	})
 	args["thread_root_id"] = other.ID
 	if err := h.bindAutonomousRoomMessage(args, "message_send", room.ID, original.ID, event.ID); err == nil {
 		t.Fatal("handoff escaped the current task topic")
@@ -173,5 +214,32 @@ func TestScionHandoffFromIssueCommentPostsOnceInOriginalTaskTopic(t *testing.T) 
 	closed := work("manager", scionWorkInput{Operation: "close", Number: epic.Number}).(scionIssue)
 	if closed.State != "closed" || closed.Reason != "completed" {
 		t.Fatalf("completed epic stayed open: %+v", closed)
+	}
+}
+
+func TestScionRoomProgressAndHandoff(t *testing.T) {
+	room := apitypes.Room{ScionIssueLinks: map[int]apitypes.ScionIssueLink{1: {ThreadRootID: "topic"}}}
+	commit := strings.Repeat("a", 66)
+	issue := scionIssue{Number: 1, State: "open", Lane: "blocked", Progress: []scionProgress{{Commit: commit, Branch: "feature"}}}
+	decorateRepositoryProgress(room, &issue)
+	if !issue.Linked || issue.WorkspaceCommit != "" {
+		t.Fatal("unconfirmed progress is not delivery")
+	}
+	if _, err := handoffRevision(issue); err == nil {
+		t.Fatal("blocked handoff")
+	}
+	issue.Lane = "ready"
+	if c, err := handoffRevision(issue); err != nil || c != "" {
+		t.Fatal("initial assignment", err)
+	}
+	issue.Lane = "review"
+	decorateRepositoryProgress(room, &issue)
+	if c, err := handoffRevision(issue); err != nil || c != commit || issue.WorkspaceCommit != commit {
+		t.Fatal("missing revision", err)
+	}
+	issue.Progress = append(issue.Progress, scionProgress{Branch: "feature", Commit: strings.Repeat("b", 66), Created: 123})
+	decorateRepositoryProgress(room, &issue)
+	if issue.WorkspaceCommit == commit {
+		t.Fatal("stale review")
 	}
 }

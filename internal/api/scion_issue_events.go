@@ -19,6 +19,9 @@ func (h *Handler) scionIssueEvent(room apitypes.Room, actor string, issue int, a
 	}
 	actor = h.resolveCSGClawParticipantUserID(actor)
 	label := fmt.Sprintf("#%d", issue)
+	if issue == 0 {
+		label = "Scion"
+	}
 	data := map[string]any{"scion_action": action}
 	if title != "" {
 		data["issue_title"] = title

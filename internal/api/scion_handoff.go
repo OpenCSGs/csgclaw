@@ -25,14 +25,29 @@ func (h *Handler) prepareScionHandoff(ctx context.Context, args map[string]any, 
 		return err
 	}
 	topic := ""
+	revision := ""
 	if usesRepositoryScionIssues(room) {
 		c, err := h.connectScionAsAgent(ctx, room, actor)
 		if err != nil {
 			return err
 		}
 		defer c.Close()
-		if _, err := scionGet(ctx, c, number); err != nil {
+		issue, err := scionGet(ctx, c, number)
+		if err != nil {
 			return err
+		}
+		revision, err = handoffRevision(issue)
+		if err != nil {
+			return err
+		}
+		if revision == "" {
+			// Do not notify a worker about an assignment it cannot claim.
+			if _, err := repositoryInputVersions(ctx, c, issue); err != nil {
+				return err
+			}
+		}
+		if linked := room.ScionIssueLinks[number].ThreadRootID; linked != "" && linked != platformText(args, "thread_root_id") {
+			return errors.New("send this handoff in the issue's original task topic")
 		}
 		topic = platformText(args, "thread_root_id")
 	} else {
@@ -71,7 +86,18 @@ func (h *Handler) prepareScionHandoff(ctx context.Context, args map[string]any, 
 	if !strings.Contains(body, fmt.Sprintf("[#%d](%s)", number, link)) {
 		args["content"] = fmt.Sprintf("%s\n\n[#%d](%s)", body, number, link)
 	}
-	if platformText(args, "client_message_id") == "" {
+	if revision != "" {
+		// A delivery can trigger multiple tasks for the same recipient.
+		// Fall back to revision-based deduplication for callers without an ID.
+		if platformText(args, "client_message_id") == "" {
+			key := "delivery-handoff\x00" + target + "\x00" + revision
+			args["client_message_id"] = scionKey(room.ID, key, number)
+		}
+		versionURL := fmt.Sprintf("%s%s%s/commit/%s", scionOrigin, prefix, strings.Join(parts, "/"), revision)
+		if !strings.Contains(body, versionURL) {
+			args["content"] = fmt.Sprintf("%s · [%s](%s)", args["content"], revision[:8], versionURL)
+		}
+	} else if platformText(args, "client_message_id") == "" {
 		key := "handoff\x00" + actor + "\x00" + target + "\x00" + body
 		if usesRepositoryScionIssues(room) {
 			key += "\x00" + dest.ThreadRootID
@@ -79,4 +105,22 @@ func (h *Handler) prepareScionHandoff(ctx context.Context, args map[string]any, 
 		args["client_message_id"] = scionKey(room.ID, key, number)
 	}
 	return nil
+}
+
+func handoffRevision(issue scionIssue) (string, error) {
+	for _, r := range issue.Relations {
+		if r.Kind == "blocked_by" && (r.State != "closed" || r.Reason == "not_planned") {
+			return "", fmt.Errorf("resolve prerequisite #%d before handoff", r.Number)
+		}
+	}
+	if issue.BlockedTriage || issue.EffectiveLane == "blocked" || issue.Lane == "blocked" {
+		return "", errors.New("resolve the blocked issue before handoff")
+	}
+	if issue.State == "open" && issue.Lane == "ready" && issue.Claim == nil {
+		return "", nil
+	}
+	if revision := repositoryScionCheckpoint(issue).Commit; revision != "" {
+		return revision, nil
+	}
+	return "", errors.New("hand off a ready assignment or a confirmed delivery with a revision")
 }
