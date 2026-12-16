@@ -81,6 +81,7 @@ type PublicationStatus struct {
 	Published          bool              `json:"published"`
 	Agent              *Agent            `json:"agent,omitempty"`
 	Error              string            `json:"error,omitempty"`
+	ReconnectRequired  bool              `json:"reconnect_required,omitempty"`
 }
 
 type ManagerOption func(*Manager)
@@ -508,6 +509,8 @@ func (m *Manager) startLocked(id string, req PublishRequest) {
 	m.startWithWakeLock(id, req, nil)
 }
 
+const executorStoppedMessage = "relay executor stopped; unpublish and publish again"
+
 func (m *Manager) startWithWakeLock(id string, req PublishRequest, wake *wakeLock) {
 	ctx, cancel := context.WithCancel(m.ctx)
 	run := &managedExecutor{cancel: cancel, done: make(chan struct{}), wake: wake, personal: req.Personal}
@@ -685,7 +688,7 @@ func (m *Manager) startWithWakeLock(id string, req PublishRequest, wake *wakeLoc
 				ownershipUnknown := errors.Is(err, errExecutorOwnershipUnknown)
 				canRecover := err != nil && !ownershipUnknown && (pending || startedPending)
 				if err != nil && !canRecover && ctx.Err() == nil {
-					m.failures[id] = "relay executor stopped; unpublish and publish again"
+					m.failures[id] = executorStoppedMessage
 					if ownershipUnknown {
 						m.failures[id] = errExecutorOwnershipUnknown.Error()
 					}
@@ -742,6 +745,7 @@ func (m *Manager) Status(ctx context.Context, localID string) PublicationStatus 
 	}
 	pending := m.manifest.Pending[id]
 	s.Pending, s.Removing = pending, m.manifest.Removing[localID]
+	s.ReconnectRequired = s.Error == executorStoppedMessage && !pending && !s.Removing
 	_, hasInstance := m.manifest.Instances[localID]
 	s.CanUnpublish = publishing || id != "" || hasInstance || s.Removing
 	c, clientErr := m.client(s.Endpoint, token)

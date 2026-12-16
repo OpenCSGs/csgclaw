@@ -182,6 +182,7 @@ export const messages = {
     relayOnline: "在线",
     relayOffline: "离线",
     relayBusy: "处理中",
+    agenticHubReconnectRequired: "执行器已停止，请断开连接后重新连接 AgenticHub。",
     relayStatusError: "暂时无法获取智能体状态，请稍后重试。",
     relayEndpoint: "服务地址",
     relayDescription:
@@ -4693,6 +4694,7 @@ export const messages = {
     relayOnline: "Online",
     relayOffline: "Offline",
     relayBusy: "Processing",
+    agenticHubReconnectRequired: "The executor has stopped. Disconnect and reconnect to AgenticHub.",
     relayStatusError: "Unable to retrieve the agent's status. Try again later.",
     relayEndpoint: "Service URL",
     relayDescription:

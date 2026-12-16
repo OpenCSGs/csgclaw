@@ -22,6 +22,7 @@ export function useRelayPublication(agentID: string, onLogout?: () => Promise<bo
   });
   const publish = useMutation({
     mutationKey: ["relay-publication", agentID, "publish"],
+    onMutate: () => client.cancelQueries({ queryKey, exact: true }),
     mutationFn: async (settings?: AgenticHubConnectionSettings) => {
       const id = agentID;
       return { id, data: await (settings ? publishRelayAgent(id, settings) : publishRelayAgent(id)) };
@@ -33,6 +34,7 @@ export function useRelayPublication(agentID: string, onLogout?: () => Promise<bo
   });
   const unpublish = useMutation({
     mutationKey: ["relay-publication", agentID, "unpublish"],
+    onMutate: () => client.cancelQueries({ queryKey, exact: true }),
     mutationFn: async () => {
       const id = agentID;
       return { id, data: await unpublishRelayAgent(id) };
@@ -44,6 +46,7 @@ export function useRelayPublication(agentID: string, onLogout?: () => Promise<bo
   });
   const update = useMutation({
     mutationKey: ["relay-publication", agentID, "settings"],
+    onMutate: () => client.cancelQueries({ queryKey, exact: true }),
     mutationFn: async (changes: Partial<AgenticHubConnectionSettings>) => ({
       id: agentID,
       personal: await updateRelaySettings(agentID, changes),

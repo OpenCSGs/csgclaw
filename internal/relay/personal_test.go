@@ -434,3 +434,15 @@ func TestPersonalModeChangesBetweenTurns(t *testing.T) {
 		}
 	}
 }
+
+func TestPersonalStoppedExecutorRequiresReconnect(t *testing.T) {
+	m := &Manager{failures: map[string]string{testRelayID: executorStoppedMessage}}
+	m.manifest.Agents = map[string]PublishRequest{testRelayID: {SourceAgentID: "local"}}
+	if !m.Status(t.Context(), "local").ReconnectRequired {
+		t.Fatal("lost terminal failure during status lookup")
+	}
+	delete(m.failures, testRelayID)
+	if m.Status(t.Context(), "local").ReconnectRequired {
+		t.Fatal("status lookup failure should not require reconnect")
+	}
+}

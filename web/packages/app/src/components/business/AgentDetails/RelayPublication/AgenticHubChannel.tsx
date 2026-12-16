@@ -71,15 +71,18 @@ export function AgenticHubChannel({
   const [dialog, setDialog] = useState<"manage" | "disconnect" | "logout" | null>(null);
   const modeGroup = useId();
   const keepAwakeHintId = useId();
-  const [settings, setSettings] = useState<AgenticHubConnectionSettings>({
-    execution_mode: "standard",
-    keep_awake: false,
-  });
+  const [edits, setSettings] = useState<Partial<AgenticHubConnectionSettings>>({});
   const publication = status.data;
   const connected = Boolean(publication?.published && !publication.removing);
   const hasRegistration = connected || Boolean(publication?.can_unpublish);
   const online = publication?.agent?.status === "online";
   const personal = publication?.personal;
+  const settings: AgenticHubConnectionSettings = {
+    execution_mode: "standard",
+    keep_awake: Boolean(publication?.keep_awake_supported),
+    ...personal,
+    ...edits,
+  };
   const [loggingOut, setLoggingOut] = useState(false);
   const [logoutFailed, setLogoutFailed] = useState(false);
   const busy = update.isPending || publish.isPending || unpublish.isPending || loggingOut;
@@ -123,7 +126,9 @@ export function AgenticHubChannel({
     client.setQueryData(relayLoginKey, null);
     saveRelayLogin(null);
     setSettings(
-      personal ?? { ...draft.settings, keep_awake: draft.settings.keep_awake && !!publication?.keep_awake_supported },
+      personal
+        ? {}
+        : { ...draft.settings, keep_awake: draft.settings.keep_awake && !!publication?.keep_awake_supported },
     );
     setSignedIn(true);
     setDialog("manage");
@@ -133,10 +138,12 @@ export function AgenticHubChannel({
     setSignedIn(false);
     setDialog(null);
   };
-  const editable = connected && !!personal && !needsLogin && !mismatch;
+  const reconnectRequired =
+    publication?.reconnect_required ?? publication?.error === "relay executor stopped; unpublish and publish again";
+  const editable = !reconnectRequired && connected && !!personal && !needsLogin && !mismatch;
   const modeChanged = editable && settings.execution_mode !== personal.execution_mode;
   const locked = busy || (hasRegistration && !editable);
-  const unavailable = status.isError || Boolean(publication?.error);
+  const unavailable = reconnectRequired || status.isError || Boolean(publication?.error);
   const canConnect =
     !mismatch &&
     !needsLogin &&
@@ -149,11 +156,13 @@ export function AgenticHubChannel({
       ? t("agenticHubSignedOut")
       : mismatch
         ? t(otherSite ? "agenticHubWrongSite" : "agenticHubWrongAccount")
-        : unavailable
-          ? t("relayStatusError")
-          : status.isPending
-            ? t("agenticHubChannelLoading")
-            : label;
+        : reconnectRequired
+          ? t("agenticHubReconnectRequired")
+          : unavailable
+            ? t("relayStatusError")
+            : status.isPending
+              ? t("agenticHubChannelLoading")
+              : label;
   const statusView =
     (needsLogin && hasRegistration) || mismatch || unavailable || status.isPending ? (
       <span role="status" className={styles["agent-channel-detail"]}>
@@ -174,12 +183,14 @@ export function AgenticHubChannel({
     update.reset();
     publish.reset();
     unpublish.reset();
-    setSettings(
-      personal ?? {
-        execution_mode: "standard",
-        keep_awake: Boolean(publication?.keep_awake_supported),
-      },
-    );
+    setSettings({});
+    if (
+      mode === "manage" &&
+      !needsLogin &&
+      (hasRegistration || unavailable || publication?.pending || publication?.publishing)
+    ) {
+      void status.refetch({ cancelRefetch: false });
+    }
     setDialog(mode);
   };
 
@@ -324,7 +335,7 @@ export function AgenticHubChannel({
                         checked={settings.execution_mode === "standard"}
                         onChange={() => {
                           update.reset();
-                          setSettings({ ...settings, execution_mode: "standard" });
+                          setSettings({ ...edits, execution_mode: "standard" });
                         }}
                       />
                       <ConnectionOption
@@ -337,7 +348,7 @@ export function AgenticHubChannel({
                         disabled={!readOnlySupported}
                         onChange={() => {
                           update.reset();
-                          setSettings({ ...settings, execution_mode: "read_only" });
+                          setSettings({ ...edits, execution_mode: "read_only" });
                         }}
                       />
                     </fieldset>
@@ -362,16 +373,10 @@ export function AgenticHubChannel({
                         disabled={locked || (!publication?.keep_awake_supported && !settings.keep_awake)}
                         onCheckedChange={(keep_awake) => {
                           if (!editable) {
-                            setSettings({ ...settings, keep_awake });
+                            setSettings({ ...edits, keep_awake });
                             return;
                           }
-                          update.mutate(
-                            { keep_awake },
-                            {
-                              onSuccess: ({ personal }) =>
-                                setSettings((prev) => ({ ...prev, keep_awake: personal.keep_awake })),
-                            },
-                          );
+                          update.mutate({ keep_awake });
                         }}
                       />
                     </label>

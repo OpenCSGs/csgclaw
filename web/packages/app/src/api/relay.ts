@@ -10,6 +10,7 @@ export type AgenticHubConnectionSettings = {
 export type RelayPublicationStatus = {
   configured: boolean;
   binding_mismatch?: boolean;
+  reconnect_required?: boolean;
   personal?: AgenticHubConnectionSettings;
   keep_awake_supported?: boolean;
   keep_awake_active?: boolean;

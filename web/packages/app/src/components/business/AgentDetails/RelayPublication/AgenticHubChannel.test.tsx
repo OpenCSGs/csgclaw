@@ -72,6 +72,7 @@ it("uses the signed-in account, disables organizations and submits the real conn
   await user.click(screen.getByRole("radio", { name: "agenticHubReadOnlyMode" }));
   await user.click(screen.getByRole("button", { name: "agenticHubConnectAction" }));
   expect(publishRelayAgent).toHaveBeenCalledWith("agent-alpha", settings);
+  vi.mocked(fetchRelayPublication).mockResolvedValue(await vi.mocked(publishRelayAgent).mock.results[0].value);
 
   await user.click(await screen.findByRole("button", { name: "agenticHubManageConnection" }));
   expect(screen.getAllByText("relayConnectedOnline").length).toBeGreaterThan(0);
@@ -272,7 +273,7 @@ it("can sign out when status is unavailable without removing the binding", async
   expect(await screen.findByRole("button", { name: "relayLoginAction" })).toBeEnabled();
   expect(logoutAuth).toHaveBeenCalledTimes(1);
   expect(unpublishRelayAgent).not.toHaveBeenCalled();
-  expect(fetchRelayPublication).toHaveBeenCalledTimes(1);
+  expect(fetchRelayPublication).toHaveBeenCalledTimes(2);
 });
 
 it("saves mode separately from immediate wake changes on the same registration", async () => {
@@ -322,4 +323,34 @@ it("rolls back the wake switch on failure and keeps the saved mode on cancel", a
   await user.click(screen.getByRole("button", { name: "cancel" }));
   await user.click(screen.getByRole("button", { name: "agenticHubManageConnection" }));
   expect(screen.getByRole("radio", { name: "agenticHubReadOnlyMode" })).toBeChecked();
+});
+
+it("explains how to recover a stopped executor", async () => {
+  vi.mocked(fetchRelayPublication).mockResolvedValue({
+    ...initial,
+    published: true,
+    personal: settings,
+    reconnect_required: true,
+    error: "relay status unavailable",
+  });
+  renderSignedIn();
+  expect(await screen.findByText("agenticHubReconnectRequired")).toBeVisible();
+  expect(screen.queryByText("relayStatusError")).toBeNull();
+  expect(screen.getByRole("button", { name: "agenticHubDisconnect" })).toBeEnabled();
+});
+
+it("reconciles a pending connection once when opening management", async () => {
+  vi.mocked(fetchRelayPublication)
+    .mockResolvedValueOnce({ ...initial, pending: true, can_unpublish: true })
+    .mockResolvedValue({
+      ...initial,
+      published: true,
+      personal: settings,
+      agent: { id: "a", status: "online", busy: false },
+    });
+  renderSignedIn();
+  await userEvent.click(await screen.findByRole("button", { name: "agenticHubManageConnection" }));
+  expect((await screen.findAllByText("relayConnectedOnline")).length).toBeGreaterThan(0);
+  expect(screen.getByRole("radio", { name: "agenticHubReadOnlyMode" })).toBeChecked();
+  expect(fetchRelayPublication).toHaveBeenCalledTimes(2);
 });
