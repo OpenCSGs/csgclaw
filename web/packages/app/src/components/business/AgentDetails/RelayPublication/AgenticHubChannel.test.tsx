@@ -6,13 +6,14 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
-import { fetchRelayPublication, publishRelayAgent, unpublishRelayAgent } from "@/api/relay";
+import { updateRelaySettings, fetchRelayPublication, publishRelayAgent, unpublishRelayAgent } from "@/api/relay";
 import { useRelayPublication } from "@/hooks/workspace/useRelayPublication";
 import { workspaceQueryKeys } from "@/hooks/workspace/workspaceQueries";
 import type { TranslateFn } from "@/models/conversations";
 import { AgenticHubChannel } from "./AgenticHubChannel";
 
 vi.mock("@/api/relay", () => ({
+  updateRelaySettings: vi.fn(),
   fetchRelayPublication: vi.fn(),
   publishRelayAgent: vi.fn(),
   unpublishRelayAgent: vi.fn(),
@@ -274,21 +275,51 @@ it("can sign out when status is unavailable without removing the binding", async
   expect(fetchRelayPublication).toHaveBeenCalledTimes(1);
 });
 
-it("disconnects only after confirmation and retains choices for editing", async () => {
+it("saves mode separately from immediate wake changes on the same registration", async () => {
   vi.mocked(fetchRelayPublication).mockResolvedValue({
     ...initial,
     personal: settings,
     published: true,
     error: "offline",
   });
+  vi.mocked(updateRelaySettings)
+    .mockResolvedValueOnce({ ...settings, keep_awake: false })
+    .mockResolvedValueOnce({ execution_mode: "standard", keep_awake: false });
   renderSignedIn();
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: "agenticHubManageConnection" }));
-  await user.click(screen.getByRole("button", { name: "agenticHubEdit" }));
+  const save = screen.getByRole("button", { name: "agenticHubSave" });
+  expect(save).toBeDisabled();
+  await user.click(screen.getByRole("radio", { name: "agenticHubStandardMode" }));
+  expect(save).toBeEnabled();
+  expect(updateRelaySettings).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("switch"));
+  expect(await screen.findByText("agenticHubWakeUpdated")).toBeVisible();
+  expect(updateRelaySettings).toHaveBeenCalledWith("agent-alpha", { keep_awake: false });
+  expect(save).toBeEnabled();
+  await user.click(save);
+  expect(await screen.findByText("agenticHubSettingsUpdated")).toBeVisible();
+  expect(updateRelaySettings).toHaveBeenLastCalledWith("agent-alpha", { execution_mode: "standard" });
+  expect(save).toBeDisabled();
+  expect(screen.getByRole("switch")).not.toBeChecked();
   expect(unpublishRelayAgent).not.toHaveBeenCalled();
-  await user.click(screen.getByRole("button", { name: "agenticHubDisconnectEdit" }));
-  expect(await screen.findByRole("radio", { name: "agenticHubReadOnlyMode" })).toBeChecked();
-  expect(screen.getByRole("switch")).toBeEnabled();
-  expect(unpublishRelayAgent).toHaveBeenCalledTimes(1);
   expect(publishRelayAgent).not.toHaveBeenCalled();
+  expect(logoutAuth).not.toHaveBeenCalled();
+});
+
+it("rolls back the wake switch on failure and keeps the saved mode on cancel", async () => {
+  vi.mocked(fetchRelayPublication).mockResolvedValue({ ...initial, personal: settings, published: true });
+  vi.mocked(updateRelaySettings).mockRejectedValue(new Error("failed"));
+  renderSignedIn();
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "agenticHubManageConnection" }));
+  await user.click(screen.getByRole("switch"));
+  expect(await screen.findByText("agenticHubSaveFailed")).toBeVisible();
+  expect(screen.getByRole("switch")).toBeChecked();
+  await user.click(screen.getByRole("radio", { name: "agenticHubStandardMode" }));
+  await user.click(screen.getByRole("button", { name: "agenticHubSave" }));
+  expect(await screen.findByText("agenticHubSaveFailed")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "cancel" }));
+  await user.click(screen.getByRole("button", { name: "agenticHubManageConnection" }));
+  expect(screen.getByRole("radio", { name: "agenticHubReadOnlyMode" })).toBeChecked();
 });

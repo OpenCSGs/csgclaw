@@ -76,6 +76,7 @@ func (h *Handler) registerCoreRoutes(router chi.Router) {
 				r.Get("/archive-impact", h.handleAgentArchiveImpact)
 				r.Get("/relay", h.handleAgentRelay)
 				r.Post("/relay", h.handleAgentRelay)
+				r.Patch("/relay", h.handleAgentRelay)
 				r.Delete("/relay", h.handleAgentRelay)
 				r.Post("/start", h.startAgent)
 				r.Post("/stop", h.stopAgent)

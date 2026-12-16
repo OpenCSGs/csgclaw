@@ -42,8 +42,10 @@ recover model context independently of the task transcript.
 Standard mode uses the agent’s configured execution policy. Read-only mode
 applies Codex’s task-level execution restrictions to remote turns. Keep awake
 uses the host OS sleep inhibitor while the connection is enabled. It is available
-on macOS, Windows, and Linux hosts with working systemd-logind. View the active
-settings under Manage connection. Disconnect and reconnect to change them.
+on macOS, Windows, and Linux hosts with working systemd-logind. In Manage connection,
+save a new security mode for the next request without interrupting active work.
+Keep awake applies immediately and independently. Both settings use
+`PATCH /api/v1/agents/{id}/relay` and preserve the existing connection.
 
 The channel sends `{"audience":"self","execution_mode":"standard","keep_awake":true}`
 to the existing agent Relay publication endpoint.

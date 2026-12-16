@@ -26,6 +26,7 @@ type LocalExecutor struct {
 	AgentID           string
 	Scope             string
 	Personal          *PersonalSettings
+	currentPolicy     func() *PersonalSettings
 	registrationReady func() bool
 	stopUnconfirmed   atomic.Bool
 }
@@ -53,9 +54,16 @@ func (e *LocalExecutor) Execute(ctx context.Context, frame Frame) Frame {
 		result.Error = &ProtocolError{Code: "invalid_request", Message: err.Error()}
 		return result
 	}
+	// Snapshot mode once per turn so session, transcript and execution agree
+	// even if settings change while this request is running.
+	policy, scope := e.Personal, e.Scope
+	if e.currentPolicy != nil {
+		policy = e.currentPolicy()
+		scope += "\x00" + policy.ExecutionMode
+	}
 	// Hash the relay origin, published agent and session to avoid collisions with
 	// interactive sessions and sessions belonging to other relay instances.
-	session := fmt.Sprintf("relay-%x", sha256.Sum256([]byte(e.Scope+"\x00"+frame.SessionID)))
+	session := fmt.Sprintf("relay-%x", sha256.Sum256([]byte(scope+"\x00"+frame.SessionID)))
 	var response Response
 	base := "/api/v1/agents/" + url.PathEscape(e.AgentID) + "/sessions/" + session
 	path := base + "/responses"
@@ -63,12 +71,12 @@ func (e *LocalExecutor) Execute(ctx context.Context, frame Frame) Frame {
 	if e.Personal != nil {
 		transcriptID := session
 		if safeID(frame.TranscriptID) {
-			transcriptID = fmt.Sprintf("relay-%x", sha256.Sum256([]byte(e.Scope+"\x00"+frame.TranscriptID)))
+			transcriptID = fmt.Sprintf("relay-%x", sha256.Sum256([]byte(scope+"\x00"+frame.TranscriptID)))
 		}
 		payload["relay_turn"] = map[string]string{
 			"transcript_id":  transcriptID,
 			"response_id":    frame.ResponseID,
-			"execution_mode": e.Personal.ExecutionMode,
+			"execution_mode": policy.ExecutionMode,
 			"caller_device":  frame.CallerDevice,
 			"caller_account": frame.CallerAccount,
 			"caller_name":    frame.CallerName,

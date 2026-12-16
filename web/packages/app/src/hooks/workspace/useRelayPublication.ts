@@ -4,6 +4,8 @@ import {
   fetchRelayPublication,
   publishRelayAgent,
   unpublishRelayAgent,
+  updateRelaySettings,
+  type RelayPublicationStatus,
   type AgenticHubConnectionSettings,
 } from "@/api/relay";
 
@@ -40,7 +42,25 @@ export function useRelayPublication(agentID: string, onLogout?: () => Promise<bo
       window.dispatchEvent(new Event(RELAY_PUBLICATIONS_CHANGED_EVENT));
     },
   });
-  return { agentID, onLogout, status, publish, unpublish };
+  const update = useMutation({
+    mutationKey: ["relay-publication", agentID, "settings"],
+    mutationFn: async (changes: Partial<AgenticHubConnectionSettings>) => ({
+      id: agentID,
+      personal: await updateRelaySettings(agentID, changes),
+    }),
+    onSuccess: ({ id, personal }, changes) => {
+      client.setQueryData<RelayPublicationStatus>(
+        ["relay-publication", id],
+        (current) =>
+          current && {
+            ...current,
+            personal,
+            keep_awake_active: changes.keep_awake ?? current.keep_awake_active,
+          },
+      );
+    },
+  });
+  return { agentID, onLogout, status, publish, unpublish, update };
 }
 
 export type RelayPublicationController = ReturnType<typeof useRelayPublication>;

@@ -39,10 +39,11 @@ type Manager struct {
 	credentials          CredentialsSource
 }
 type managedExecutor struct {
-	cancel     context.CancelFunc
-	done       chan struct{}
-	connected  bool
-	wakeActive bool
+	cancel    context.CancelFunc
+	done      chan struct{}
+	connected bool
+	wake      *wakeLock
+	personal  *PersonalSettings
 }
 
 // Deleted IDs are permanent: local agent IDs cannot be reused after deletion.
@@ -509,7 +510,7 @@ func (m *Manager) startLocked(id string, req PublishRequest) {
 
 func (m *Manager) startWithWakeLock(id string, req PublishRequest, wake *wakeLock) {
 	ctx, cancel := context.WithCancel(m.ctx)
-	run := &managedExecutor{cancel: cancel, done: make(chan struct{}), wakeActive: wake != nil}
+	run := &managedExecutor{cancel: cancel, done: make(chan struct{}), wake: wake, personal: req.Personal}
 	m.running[id] = run
 	endpoint, token := m.manifest.Endpoint, m.manifest.Token
 	m.wg.Add(1)
@@ -520,27 +521,21 @@ func (m *Manager) startWithWakeLock(id string, req PublishRequest, wake *wakeLoc
 			if m.running[id] == run {
 				delete(m.running, id)
 			}
+			if run.wake != nil {
+				run.wake.release()
+				run.wake = nil
+			}
 			close(run.done)
 			m.mu.Unlock()
 		}()
 		defer cancel()
 		var c *Client
 		var err error
-		if wake == nil && req.Personal != nil && req.Personal.KeepAwake {
-			wake, err = acquireWakeLock(ctx)
-			m.mu.Lock()
-			run.wakeActive = wake != nil
-			m.mu.Unlock()
+		m.mu.Lock()
+		if run.wake == nil && run.personal != nil && run.personal.KeepAwake {
+			run.wake, _ = acquireWakeLock(ctx)
 		}
-		if wake != nil {
-			defer wake.release()
-			go func() {
-				<-wake.done
-				m.mu.Lock()
-				run.wakeActive = false
-				m.mu.Unlock()
-			}()
-		}
+		m.mu.Unlock()
 		backoff := time.Second
 		for ctx.Err() == nil {
 			m.mu.Lock()
@@ -653,7 +648,11 @@ func (m *Manager) startWithWakeLock(id string, req PublishRequest, wake *wakeLoc
 			state := filepath.Join(m.root, fmt.Sprintf("%x.json", sha256.Sum256([]byte(endpoint+"\x00"+id))))
 			handler := &LocalExecutor{Client: m.local, AgentID: req.SourceAgentID, Scope: endpoint + "\x00" + id, Personal: req.Personal}
 			if req.Personal != nil {
-				handler.Scope += "\x00" + req.Personal.ExecutionMode
+				handler.currentPolicy = func() *PersonalSettings {
+					m.mu.Lock()
+					defer m.mu.Unlock()
+					return run.personal
+				}
 				handler.registrationReady = func() bool {
 					m.mu.Lock()
 					defer m.mu.Unlock()
@@ -736,7 +735,7 @@ func (m *Manager) Status(ctx context.Context, localID string) PublicationStatus 
 	}
 	token := m.manifest.Token
 	connected := m.running[id] != nil && m.running[id].connected
-	s.KeepAwakeActive = m.running[id] != nil && m.running[id].wakeActive
+	s.KeepAwakeActive = m.running[id].awake()
 	s.Error = m.failures[id]
 	if m.manifest.Removing[localID] {
 		s.Error = "unpublish cleanup pending; retry unpublishing"

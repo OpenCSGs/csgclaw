@@ -64,7 +64,7 @@
 .details {
   display: grid;
   grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
-  align-items: baseline;
+  align-items: center;
   gap: var(--space-1) var(--space-4);
   margin: 0;
   font: var(--text-xs-normal);
@@ -160,7 +160,8 @@
 
 .account {
   display: flex;
-  align-items: baseline;
+  justify-content: space-between;
+  align-items: center;
   flex-wrap: wrap;
   gap: var(--space-1) var(--space-2);
 }

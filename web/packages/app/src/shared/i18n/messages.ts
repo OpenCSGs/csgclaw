@@ -3319,9 +3319,10 @@ export const messages = {
     agenticHubLogout: "退出 OpenCSG",
     agenticHubLogoutHint:
       "退出后，本机将停止使用当前 OpenCSG 账号，已有的 AgenticHub 绑定会保留。要更换绑定，请先断开连接。",
-    agenticHubEdit: "修改设置",
-    agenticHubDisconnectEdit: "断开并修改设置",
-    agenticHubEditHint: "修改设置前需要断开当前连接。已选设置会保留，确认新设置并重新连接后，智能体才能继续接收请求。",
+    agenticHubSave: "保存设置",
+    agenticHubSettingsUpdated: "设置已更新，安全模式从下一次请求生效。",
+    agenticHubWakeUpdated: "防休眠设置已更新。",
+    agenticHubSaveFailed: "未能保存设置，请检查连接状态后重试。",
     agenticHubSignedOut: "已退出登录，请登录原账号管理连接。",
     relayRemote: "远端",
     relayAccountID: "账号 ID",
@@ -7934,10 +7935,10 @@ export const messages = {
     agenticHubLogout: "Sign out of OpenCSG",
     agenticHubLogoutHint:
       "Signing out affects OpenCSG across this app. Existing AgenticHub bindings will be kept. To change the binding, disconnect first.",
-    agenticHubEdit: "Edit settings",
-    agenticHubDisconnectEdit: "Disconnect and edit",
-    agenticHubEditHint:
-      "Editing requires disconnecting first. Your choices will be kept. Confirm the new settings and reconnect to resume receiving requests.",
+    agenticHubSave: "Save settings",
+    agenticHubSettingsUpdated: "Settings updated. The new mode applies to the next request.",
+    agenticHubWakeUpdated: "Keep-awake setting updated.",
+    agenticHubSaveFailed: "Could not save settings. Check the connection and try again.",
     agenticHubSignedOut: "Signed out. Sign in with the original account to manage this connection.",
     relayRemote: "Remote",
     relayAccountID: "Account ID",
