@@ -26,7 +26,9 @@ func TestConversationRequiresVisibleOutput(t *testing.T) {
 		{name: "whitespace is not an answer", stop: "end_turn", text: " \n", wantCode: "empty_agent_response"},
 		{name: "context error masked by end turn", stop: "end_turn", update: "context_error", wantCode: "context_length_exceeded"},
 		{name: "answer", stop: "end_turn", text: "Here is the answer."},
-		{name: "partial answer", stop: "max_tokens", text: "Partial answer"},
+		{name: "partial answer", stop: "max_tokens", text: "Partial answer", wantCode: "output_token_limit"},
+		{name: "preamble before native truncation", stop: "end_turn", update: "native_max_tokens", text: "I'll write the program.", wantCode: "output_token_limit"},
+		{name: "file delivered before truncation", stop: "max_tokens", present: true},
 		{name: "file without text", stop: "end_turn", present: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
