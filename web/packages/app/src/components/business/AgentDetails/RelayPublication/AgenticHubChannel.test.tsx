@@ -387,3 +387,54 @@ it("allows a status-only refresh if opening management still returns pending", a
   expect(unpublishRelayAgent).not.toHaveBeenCalled();
   expect(updateRelaySettings).not.toHaveBeenCalled();
 });
+
+it("reconciles a failed connect before allowing another attempt", async () => {
+  let finish!: (data: typeof initial & { pending: boolean; can_unpublish: boolean }) => void;
+  vi.mocked(fetchRelayPublication)
+    .mockResolvedValueOnce(initial)
+    .mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+  vi.mocked(publishRelayAgent).mockRejectedValueOnce(new Error("community sync failed"));
+  renderSignedIn();
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "agenticHubConnect" }));
+  const connect = screen.getByRole("button", { name: "agenticHubConnectAction" });
+  await user.click(connect);
+  expect(fetchRelayPublication).toHaveBeenCalledTimes(2);
+  expect(connect).toBeDisabled();
+  finish({ ...initial, pending: true, can_unpublish: true });
+  expect(await screen.findByRole("button", { name: "agenticHubRefreshStatus" })).toBeEnabled();
+  expect(screen.queryByRole("button", { name: "agenticHubConnectAction" })).toBeNull();
+  await user.keyboard("{Escape}");
+  expect(screen.getByRole("button", { name: "agenticHubDisconnect" })).toBeEnabled();
+  expect(publishRelayAgent).toHaveBeenCalledTimes(1);
+});
+
+it("recovers in the open dialog when both initial status lookups fail without cached data", async () => {
+  vi.mocked(fetchRelayPublication)
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockRejectedValueOnce(new Error("still offline"))
+    .mockResolvedValueOnce({
+      ...initial,
+      published: true,
+      personal: settings,
+      agent: { id: "a", status: "online", busy: false },
+    });
+  renderSignedIn();
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "agenticHubManageConnection" }));
+  const retry = await screen.findByRole("button", { name: "agenticHubRefreshStatus" });
+  expect(fetchRelayPublication).toHaveBeenCalledTimes(2);
+  expect(screen.getByRole("button", { name: "agenticHubConnectAction" })).toBeDisabled();
+  await user.click(retry);
+  expect(await screen.findByRole("button", { name: "agenticHubSave" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "agenticHubRefreshStatus" })).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(fetchRelayPublication).toHaveBeenCalledTimes(3);
+  expect(publishRelayAgent).not.toHaveBeenCalled();
+  expect(unpublishRelayAgent).not.toHaveBeenCalled();
+  expect(updateRelaySettings).not.toHaveBeenCalled();
+});

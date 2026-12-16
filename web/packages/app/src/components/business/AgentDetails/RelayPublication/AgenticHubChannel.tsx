@@ -103,7 +103,7 @@ export function AgenticHubChannel({
       setLoggingOut(false);
     }
   };
-  const error = publish.error || unpublish.error || status.error;
+  const error = status.error || (!hasRegistration && !pendingConnection && publish.error) || unpublish.error;
   const label = t(
     connected
       ? online
@@ -145,6 +145,11 @@ export function AgenticHubChannel({
   const modeChanged = editable && settings.execution_mode !== personal.execution_mode;
   const locked = busy || (hasRegistration && !editable);
   const unavailable = reconnectRequired || status.isError || Boolean(publication?.error && !pendingConnection);
+  const canRefreshStatus =
+    !needsLogin &&
+    !mismatch &&
+    !reconnectRequired &&
+    (pendingConnection || status.isError || publication?.error === "relay status unavailable");
   const canConnect =
     !mismatch &&
     !needsLogin &&
@@ -271,7 +276,7 @@ export function AgenticHubChannel({
                   <DialogDescription className={dialogStyles.subject}>
                     <strong>{agentName}</strong>
                     {statusView}
-                    {dialog === "manage" && pendingConnection && !needsLogin && !mismatch && (
+                    {dialog === "manage" && canRefreshStatus && (
                       <Button
                         size="sm"
                         variant="secondaryGray"
@@ -464,7 +469,7 @@ export function AgenticHubChannel({
                 size="sm"
                 loading={busy}
                 loadingLabel={t(disconnecting ? "agenticHubDisconnect" : "agenticHubConnecting")}
-                disabled={busy || needsLogin || mismatch || (!disconnecting && !canConnect)}
+                disabled={busy || needsLogin || mismatch || (disconnecting ? !hasRegistration : !canConnect)}
                 onClick={() => {
                   const operation = disconnecting ? unpublish.mutateAsync() : publish.mutateAsync(settings);
                   void operation.then(close).catch(() => {});

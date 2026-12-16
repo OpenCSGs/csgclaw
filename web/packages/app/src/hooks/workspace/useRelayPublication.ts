@@ -20,8 +20,12 @@ export function useRelayPublication(agentID: string, onLogout?: () => Promise<bo
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   });
+  // A failed response can follow a persisted registration. Keep the mutation
+  // pending until the original agent's status has been reconciled.
+  const reconcileOnError = () => client.invalidateQueries({ queryKey, exact: true, refetchType: "all" });
   const publish = useMutation({
     mutationKey: ["relay-publication", agentID, "publish"],
+    onError: reconcileOnError,
     onMutate: () => client.cancelQueries({ queryKey, exact: true }),
     mutationFn: async (settings?: AgenticHubConnectionSettings) => {
       const id = agentID;
@@ -34,6 +38,7 @@ export function useRelayPublication(agentID: string, onLogout?: () => Promise<bo
   });
   const unpublish = useMutation({
     mutationKey: ["relay-publication", agentID, "unpublish"],
+    onError: reconcileOnError,
     onMutate: () => client.cancelQueries({ queryKey, exact: true }),
     mutationFn: async () => {
       const id = agentID;
@@ -46,6 +51,7 @@ export function useRelayPublication(agentID: string, onLogout?: () => Promise<bo
   });
   const update = useMutation({
     mutationKey: ["relay-publication", agentID, "settings"],
+    onError: reconcileOnError,
     onMutate: () => client.cancelQueries({ queryKey, exact: true }),
     mutationFn: async (changes: Partial<AgenticHubConnectionSettings>) => ({
       id: agentID,
