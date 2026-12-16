@@ -230,46 +230,14 @@ export function TaskDirectoryPicker({
     event.preventDefault();
     trigger.current?.focus();
   }
-  const scionName = scion?.repository?.replace(/^https:\/\/scion\.opencsg\.com\//, "");
-  const scionDialog = scion && !canChooseWorkspaceRepo && (open || scionOpen) && (
-    <TaskScionPicker
-      key={scion.agentID}
-      {...scion}
-      open={scionOpen}
-      disabled={disabled}
-      t={t}
-      onClose={() => setScionOpen(false)}
-      onCloseAutoFocus={restoreTriggerFocus}
-    />
-  );
   if (locked) {
     const location = repository ? [repository, value].filter(Boolean).join(" · ") : directoryDescription;
     return (
-      <>
-        <Tooltip content={`${location} · ${t("iaWorkdirLocked")}`} contentProps={{ side: "top" }}>
-          <span className={styles.lockedDirectory} aria-label={t("iaWorkdirTitle")} tabIndex={0}>
-            {label}
-          </span>
-        </Tooltip>
-        {scion && (
-          <Button
-            ref={trigger}
-            size="sm"
-            variant="tertiaryGray"
-            className={styles.directoryTrigger}
-            disabled={disabled}
-            aria-label={t("taskScionRepository")}
-            title={scion.repository}
-            onClick={() => setScionOpen(true)}
-          >
-            <span className={styles.directoryLabel}>
-              <TaskScionIcon />
-              <span>{scionName || t("taskScionRepository")}</span>
-            </span>
-          </Button>
-        )}
-        {scionDialog}
-      </>
+      <Tooltip content={`${location} · ${t("iaWorkdirLocked")}`} contentProps={{ side: "top" }}>
+        <span className={styles.lockedDirectory} aria-label={t("iaWorkdirTitle")} tabIndex={0}>
+          {label}
+        </span>
+      </Tooltip>
     );
   }
   if (onRepositoryChange && (browseRepos || repository))
@@ -290,6 +258,7 @@ export function TaskDirectoryPicker({
         }}
       />
     );
+  const scionName = scion?.repository?.replace(/^https:\/\/scion\.opencsg\.com\//, "");
   const directories = [...new Set([cloudDrive?.id ? "" : value, defaultDirectory, ...paths].filter(Boolean))];
   return (
     <>
@@ -524,7 +493,17 @@ export function TaskDirectoryPicker({
           {t("scionTeamEntry")}
         </Button>
       )}
-      {scionDialog}
+      {scion && !canChooseWorkspaceRepo && (open || scionOpen) && (
+        <TaskScionPicker
+          key={scion.agentID}
+          {...scion}
+          open={scionOpen}
+          disabled={disabled}
+          t={t}
+          onClose={() => setScionOpen(false)}
+          onCloseAutoFocus={restoreTriggerFocus}
+        />
+      )}
       {cloudDrive && cloudOpen && (
         <TaskCloudDrivePicker
           {...cloudDrive}

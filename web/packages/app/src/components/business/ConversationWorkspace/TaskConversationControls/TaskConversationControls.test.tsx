@@ -2,6 +2,7 @@ import { MemoryRouter, useLocation } from "react-router-dom";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { TaskConversationControls } from "./TaskConversationControls";
+import { WorkspaceControllerProvider, type WorkspaceController } from "@/hooks/workspace";
 import type { IMConversation, IMMessage } from "@/models/conversations";
 
 const conversation: IMConversation = {
@@ -15,6 +16,30 @@ const agent = { id: "agent-dev", user_id: "u-dev", name: "Developer", runtime_ki
 const t = (key: string) => key;
 
 describe("task conversation controls", () => {
+  it.each([
+    { repository: undefined, label: "project" },
+    { repository: "acme/demo", label: "Scion · acme/demo" },
+  ])("shows the direct chat workspace without a repository picker ($label)", ({ repository, label }) => {
+    const controller = {
+      ready: true,
+      sidebarProps: {},
+      taskEntry: { isWorking: () => false },
+    } as unknown as WorkspaceController;
+    render(
+      <WorkspaceControllerProvider controller={controller}>
+        <TaskConversationControls
+          conversation={{ ...conversation, scion_repository: repository }}
+          agents={[agent]}
+          participants={[]}
+          t={t}
+        />
+      </WorkspaceControllerProvider>,
+    );
+    expect(screen.getByLabelText("iaWorkdirTitle")).toHaveTextContent(label);
+    expect(screen.queryByRole("button", { name: "taskScionRepository" })).not.toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "iaModelTitle" })).toBeEnabled();
+  });
+
   it("shows the new task icon and focus hint after context, and carries the agent and configuration", async () => {
     const onNewTask = vi.fn();
     const props = { agents: [agent], participants: [], t, onNewTask };

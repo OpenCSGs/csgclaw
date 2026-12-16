@@ -147,7 +147,7 @@ export function ScionIssueBrowser({
               <SelectTrigger aria-label={t("scionIssueGroup")} size="sm">
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent>
+              <SelectContent align="end" collisionPadding={12} className={styles.issueGroupMenu}>
                 {Object.entries(groupLabels).map(([key, label]) => (
                   <SelectItem value={key} key={key}>
                     {t(label)}
