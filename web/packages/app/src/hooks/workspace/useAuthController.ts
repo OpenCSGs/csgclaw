@@ -253,9 +253,13 @@ export function useAuthController(t: TranslateFn): AuthController {
     if (environmentFingerprintRef.current === fingerprint) {
       return;
     }
+    // A new signed-in identity may have different publication bindings.
+    if (environmentFingerprintRef.current && status.authenticated) {
+      void queryClient.invalidateQueries({ queryKey: ["relay-publication"] });
+    }
     environmentFingerprintRef.current = fingerprint;
     void resetEnvironmentQueries();
-  }, [resetEnvironmentQueries, status, statusQuery.isFetched]);
+  }, [queryClient, resetEnvironmentQueries, status, statusQuery.isFetched]);
 
   useEffect(() => {
     if (!loginPending) {

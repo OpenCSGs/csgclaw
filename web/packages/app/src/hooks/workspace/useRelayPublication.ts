@@ -7,14 +7,16 @@ import {
   type AgenticHubConnectionSettings,
 } from "@/api/relay";
 
-export function useRelayPublication(agentID: string) {
+export function useRelayPublication(agentID: string, onLogout?: () => Promise<boolean>) {
   const client = useQueryClient();
   const queryKey = ["relay-publication", agentID];
   const status = useQuery({
     queryKey,
     enabled: Boolean(agentID),
     queryFn: () => fetchRelayPublication(agentID),
-    refetchInterval: 5000,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
   });
   const publish = useMutation({
     mutationKey: ["relay-publication", agentID, "publish"],
@@ -38,7 +40,7 @@ export function useRelayPublication(agentID: string) {
       window.dispatchEvent(new Event(RELAY_PUBLICATIONS_CHANGED_EVENT));
     },
   });
-  return { agentID, status, publish, unpublish };
+  return { agentID, onLogout, status, publish, unpublish };
 }
 
 export type RelayPublicationController = ReturnType<typeof useRelayPublication>;

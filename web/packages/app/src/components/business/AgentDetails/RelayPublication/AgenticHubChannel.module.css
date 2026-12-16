@@ -157,3 +157,13 @@
   border-radius: var(--radius-full);
   background: currentColor;
 }
+
+.account {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+}
+.dialog .footer {
+  flex-wrap: wrap;
+}

@@ -260,6 +260,7 @@ export type UseConversationControllerArgs = {
 };
 
 export type UseAgentControllerArgs = {
+  onOpenCSGLogout?: () => Promise<boolean>;
   activePathname: string;
   workingParticipantsForRoom?: ParticipantWorkStatus["workingParticipantsForRoom"];
   activeConversationId: string;

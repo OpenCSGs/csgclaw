@@ -1,4 +1,4 @@
-import { fetchAuthStatus, beginAuthLogin } from "@/api/auth";
+import { fetchAuthStatus, beginAuthLogin, logoutAuth } from "@/api/auth";
 import { useAuthController } from "@/hooks/workspace/useAuthController";
 import { saveRelayLogin, takeRelayLogin } from "@/shared/storage/relayLogin";
 import { RELAY_LOGIN_DRAFT_KEY } from "@/shared/storage/keys";
@@ -102,7 +102,7 @@ it("keeps the selected options after sign-in and waits for explicit confirmation
   expect(publishRelayAgent).not.toHaveBeenCalled();
 });
 
-it("retries only the status query after a failure", async () => {
+it("keeps account controls available without retrying a failed status query", async () => {
   const user = userEvent.setup();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   vi.mocked(fetchRelayPublication).mockRejectedValueOnce(new Error("offline"));
@@ -111,10 +111,11 @@ it("retries only the status query after a failure", async () => {
       <Harness />
     </QueryClientProvider>,
   );
-  expect(await screen.findByText("relayAutoRetry")).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "relayRefresh" }));
-  expect(await screen.findByText("agenticHubDisconnected")).toBeVisible();
-  expect(fetchRelayPublication).toHaveBeenCalledTimes(2);
+  expect(await screen.findByText("relayStatusError")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "relayRefresh" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "agenticHubManageConnection" }));
+  expect(screen.getByRole("button", { name: "relayLoginAction" })).toBeEnabled();
+  expect(fetchRelayPublication).toHaveBeenCalledTimes(1);
   expect(publishRelayAgent).not.toHaveBeenCalled();
   expect(unpublishRelayAgent).not.toHaveBeenCalled();
 });
@@ -163,7 +164,7 @@ function LoginHarness() {
   const auth = useAuthController(translate);
   return (
     <AgenticHubChannel
-      controller={useRelayPublication("agent-alpha")}
+      controller={useRelayPublication("agent-alpha", auth.logout)}
       agentName="Alpha"
       readOnlySupported
       t={translate}
@@ -249,5 +250,45 @@ it("discards expired drafts and never applies another agent's choices", async ()
   await userEvent.click(await screen.findByRole("button", { name: "agenticHubConnect" }));
   expect(screen.queryByText("agenticHubLoginSuccess")).toBeNull();
   expect(screen.getByRole("radio", { name: "agenticHubStandardMode" })).toBeChecked();
+  expect(publishRelayAgent).not.toHaveBeenCalled();
+});
+
+it("can sign out when status is unavailable without removing the binding", async () => {
+  vi.mocked(fetchAuthStatus).mockResolvedValue({ authenticated: true, user_id: "alice" });
+  vi.mocked(logoutAuth).mockResolvedValue({ authenticated: false });
+  vi.mocked(fetchRelayPublication).mockResolvedValue({
+    ...initial,
+    personal: settings,
+    published: true,
+    error: "offline",
+  });
+  const user = userEvent.setup();
+  renderLogin();
+  await user.click(await screen.findByRole("button", { name: "agenticHubManageConnection" }));
+  await user.click(await screen.findByRole("button", { name: "agenticHubLogout" }));
+  expect(logoutAuth).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "agenticHubLogout" }));
+  expect(await screen.findByRole("button", { name: "relayLoginAction" })).toBeEnabled();
+  expect(logoutAuth).toHaveBeenCalledTimes(1);
+  expect(unpublishRelayAgent).not.toHaveBeenCalled();
+  expect(fetchRelayPublication).toHaveBeenCalledTimes(1);
+});
+
+it("disconnects only after confirmation and retains choices for editing", async () => {
+  vi.mocked(fetchRelayPublication).mockResolvedValue({
+    ...initial,
+    personal: settings,
+    published: true,
+    error: "offline",
+  });
+  renderSignedIn();
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "agenticHubManageConnection" }));
+  await user.click(screen.getByRole("button", { name: "agenticHubEdit" }));
+  expect(unpublishRelayAgent).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "agenticHubDisconnectEdit" }));
+  expect(await screen.findByRole("radio", { name: "agenticHubReadOnlyMode" })).toBeChecked();
+  expect(screen.getByRole("switch")).toBeEnabled();
+  expect(unpublishRelayAgent).toHaveBeenCalledTimes(1);
   expect(publishRelayAgent).not.toHaveBeenCalled();
 });
