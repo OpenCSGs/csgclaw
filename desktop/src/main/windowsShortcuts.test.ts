@@ -43,7 +43,11 @@ function fixture(t: TestContext) {
       },
       writeShortcutLink(file, operation, fields) {
         assert.equal(operation, "update");
-        assert.deepEqual(Object.keys(fields).sort(), ["icon", "iconIndex"]);
+        assert.ok(
+          Object.keys(fields).every((field) =>
+            ["icon", "iconIndex", "cwd"].includes(field),
+          ),
+        );
         writes.push({ file, fields });
         shortcuts.set(file, { ...shortcuts.get(file)!, ...fields });
         return true;
@@ -226,4 +230,44 @@ test("checks Windows paths case-insensitively and rejects ambiguous launch comma
       false,
     );
   }
+});
+
+test("repairs stale working directories before removing only verified Start menu duplicates", (t) => {
+  const f = fixture(t);
+  const programs = path.join(
+    f.options.appData,
+    "Microsoft",
+    "Windows",
+    "Start Menu",
+    "Programs",
+  );
+  const publisher = path.join(programs, "OpenCSG");
+  const legacy = {
+    cwd: path.join(f.installRoot, "app-0.10.0"),
+    target: path.join(f.installRoot, "CSGClaw.exe"),
+    args: "",
+  };
+  const duplicate = f.add(programs, "CSGClaw.lnk", legacy);
+  const canonical = f.add(publisher, "CSGClaw.lnk", legacy);
+  const desktop = f.add(f.options.desktop, "CSGClaw.lnk", legacy);
+  const custom = f.add(programs, "CSGClaw (2).lnk", {
+    ...legacy,
+    args: "--custom",
+  });
+  const writes = f.options.shell.writeShortcutLink;
+  f.options.shell.writeShortcutLink = (file, operation, details) =>
+    file !== canonical && writes(file, operation, details);
+  syncWindowsShortcutIcon(f.options);
+  assert.equal(fs.existsSync(duplicate), true);
+  assert.equal(f.errors.length, 1);
+  f.options.shell.writeShortcutLink = writes;
+  syncWindowsShortcutIcon(f.options);
+  assert.equal(fs.existsSync(duplicate), false);
+  for (const file of [canonical, desktop]) {
+    assert.equal(fs.existsSync(file), true);
+    assert.equal(f.shortcuts.get(file)?.cwd, f.installRoot);
+    assert.equal(f.shortcuts.get(file)?.target, legacy.target);
+  }
+  assert.equal(fs.existsSync(custom), true);
+  assert.equal(f.shortcuts.get(custom)?.cwd, legacy.cwd);
 });

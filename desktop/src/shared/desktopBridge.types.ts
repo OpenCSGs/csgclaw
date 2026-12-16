@@ -13,6 +13,8 @@ export const DesktopIPC = {
   browserState: "csgclaw:desktop:browser-state",
   checkForUpdates: "csgclaw:desktop:check-for-updates",
   getRuntimeInfo: "csgclaw:desktop:get-runtime-info",
+  getUpdateStorage: "csgclaw:desktop:get-update-storage",
+  cleanUpdateStorage: "csgclaw:desktop:clean-update-storage",
   installDownloadedUpdate: "csgclaw:desktop:install-downloaded-update",
   openOAuth: "csgclaw:desktop:open-oauth",
   restoreFocusAfterDialog: "csgclaw:desktop:restore-focus-after-dialog",
@@ -58,6 +60,13 @@ export type DesktopUpdateState =
   | "error"
   | "unsupported";
 
+export type DesktopUpdateStorage = {
+  currentBytes: number;
+  versions: { version: string; bytes: number }[];
+  cacheBytes: number;
+  reservedBytes: number;
+};
+
 export type DesktopUpdateStatus = {
   state: DesktopUpdateState;
   /** Installed channel derived from currentVersion, never a pending switch target. */
@@ -88,7 +97,9 @@ export type DesktopBridge = {
   openOAuth(input: DesktopOAuthInput): Promise<{ opened: boolean }>;
   restoreFocusAfterDialog(): Promise<void>;
   checkForUpdates(): Promise<DesktopUpdateStatus>;
-  installDownloadedUpdate(): Promise<void>;
+  getUpdateStorage(): Promise<DesktopUpdateStorage | null>;
+  cleanUpdateStorage(kind: "versions" | "cache"): Promise<void>;
+  installDownloadedUpdate(keepPrevious?: boolean): Promise<void>;
   restartSidecar(): Promise<void>;
   notifyRendererReady(): Promise<void>;
   showWindow(): Promise<void>;

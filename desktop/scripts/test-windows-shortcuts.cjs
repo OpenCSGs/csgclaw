@@ -53,6 +53,27 @@ app
         shell,
         onError: (error) => errors.push(error),
       };
+      const programs = path.join(
+        options.appData,
+        "Microsoft",
+        "Windows",
+        "Start Menu",
+        "Programs",
+      );
+      const publisher = path.join(programs, "OpenCSG");
+      fs.mkdirSync(publisher, { recursive: true });
+      const canonical = path.join(publisher, "CSGClaw.lnk");
+      const duplicate = path.join(programs, "CSGClaw.lnk");
+      const staleDirectory = path.join(installRoot, "app-0.10.0");
+      fs.mkdirSync(staleDirectory);
+      for (const file of [canonical, duplicate]) {
+        assert.ok(
+          shell.writeShortcutLink(file, "create", {
+            ...original,
+            cwd: staleDirectory,
+          }),
+        );
+      }
       const savedIcons = [];
       for (const [version, theme] of [
         ["1.0.0", "light"],
@@ -86,6 +107,8 @@ app
           nativeImage.createFromPath(persistentIcon).isEmpty(),
           false,
         );
+        assert.equal(fs.existsSync(duplicate), false);
+        assert.equal(shell.readShortcutLink(canonical).cwd, installRoot);
         savedIcons.push(persistentIcon);
       }
       assert.notEqual(savedIcons[0], savedIcons[1]);

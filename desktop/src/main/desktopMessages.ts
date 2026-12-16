@@ -30,6 +30,7 @@ export type DesktopMessageKey =
   | "oauthMessage"
   | "oauthGitLabDetail"
   | "oauthGenericDetail"
+  | "updateCleanupUnavailable"
   | "quitTitle"
   | "quitMessage"
   | "quitConfirm"
@@ -62,6 +63,7 @@ const zh: Readonly<Record<DesktopMessageKey, string>> = {
   oauthMessage: "CSGClaw 希望在浏览器中打开 {hostname}。",
   oauthGitLabDetail: "仅当你确认这是自己配置的 GitLab 实例时才继续。",
   oauthGenericDetail: "仅当你确认这是你选择的 OpenCSG 环境时才继续。",
+  updateCleanupUnavailable: "更新将继续。无法安排自动清理，重启后可在设置的“版本与更新”中手动清理。",
   quitTitle: "退出 CSGClaw？",
   quitMessage: "退出后，本地 CSGClaw 服务和所有正在运行的智能体都会停止。",
   quitConfirm: "退出 CSGClaw",
@@ -93,6 +95,8 @@ const en: Readonly<Record<DesktopMessageKey, string>> = {
   oauthMessage: "CSGClaw wants to open {hostname} in your browser.",
   oauthGitLabDetail: "Only continue if this is the GitLab instance you configured.",
   oauthGenericDetail: "Only continue if this is the OpenCSG environment you selected.",
+  updateCleanupUnavailable:
+    "The update will continue without automatic cleanup. After restarting, open Version & updates in Settings to clean up manually.",
   quitTitle: "Quit CSGClaw?",
   quitMessage: "Quitting stops the local CSGClaw service and any running agents.",
   quitConfirm: "Quit CSGClaw",

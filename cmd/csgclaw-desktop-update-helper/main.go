@@ -69,6 +69,20 @@ func main() {
 }
 
 func realMain(args []string) int {
+	if len(args) > 0 && args[0] == "--check-unused" {
+		if len(args) < 2 {
+			return exitInvalidArguments
+		}
+		for _, dir := range args[1:] {
+			if !filepath.IsAbs(dir) {
+				return exitInvalidArguments
+			}
+		}
+		if err := checkUnusedDirectories(args[1:]); err != nil {
+			return exitPreflightFailed
+		}
+		return 0
+	}
 	options, err := parseCoordinatorOptions(args)
 	if err != nil {
 		return exitInvalidArguments

@@ -24,13 +24,13 @@ export async function fetchPlatformUpgradeStatus(): Promise<UpgradeStatus> {
   return cachedDesktopStatus;
 }
 
-export async function applyPlatformUpgrade(): Promise<UpgradeApplyMode> {
+export async function applyPlatformUpgrade(keepPrevious = true): Promise<UpgradeApplyMode> {
   const bridge = getDesktopBridge();
   if (!bridge) {
     await applyUpgradeRequest();
     return "browser-daemon";
   }
-  await bridge.installDownloadedUpdate();
+  await bridge.installDownloadedUpdate(keepPrevious);
   return "desktop-app";
 }
 

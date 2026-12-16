@@ -23,6 +23,8 @@ const DesktopIPC = {
   browserState: "csgclaw:desktop:browser-state",
   checkForUpdates: "csgclaw:desktop:check-for-updates",
   getRuntimeInfo: "csgclaw:desktop:get-runtime-info",
+  getUpdateStorage: "csgclaw:desktop:get-update-storage",
+  cleanUpdateStorage: "csgclaw:desktop:clean-update-storage",
   installDownloadedUpdate: "csgclaw:desktop:install-downloaded-update",
   openOAuth: "csgclaw:desktop:open-oauth",
   restoreFocusAfterDialog: "csgclaw:desktop:restore-focus-after-dialog",
@@ -64,8 +66,11 @@ const bridge: DesktopBridge = Object.freeze({
   restoreFocusAfterDialog: () =>
     ipcRenderer.invoke(DesktopIPC.restoreFocusAfterDialog),
   checkForUpdates: () => ipcRenderer.invoke(DesktopIPC.checkForUpdates),
-  installDownloadedUpdate: () =>
-    ipcRenderer.invoke(DesktopIPC.installDownloadedUpdate),
+  getUpdateStorage: () => ipcRenderer.invoke(DesktopIPC.getUpdateStorage),
+  cleanUpdateStorage: (kind: "versions" | "cache") =>
+    ipcRenderer.invoke(DesktopIPC.cleanUpdateStorage, kind),
+  installDownloadedUpdate: (keepPrevious = true) =>
+    ipcRenderer.invoke(DesktopIPC.installDownloadedUpdate, keepPrevious),
   restartSidecar: () => ipcRenderer.invoke(DesktopIPC.restartSidecar),
   notifyRendererReady: () => ipcRenderer.invoke(DesktopIPC.notifyRendererReady),
   showWindow: () => ipcRenderer.invoke(DesktopIPC.showWindow),

@@ -163,69 +163,72 @@ export function useUpgradeController({
     ],
   );
 
-  const applyUpgrade = useCallback(async () => {
-    if (upgradeBusy || upgradeChannelBusy || upgradeStatus?.checking || upgradeStatus?.upgrading) {
-      return;
-    }
-    if (upgradeStatus?.update_available && upgradeStatus.auto_upgrade_supported === false) {
-      setUpgradeBusy(false);
-      setUpgradeFailure(null);
-      setUpgradePhase("idle");
-      setShowUpgradeModal(true);
-      return;
-    }
-
-    setUpgradeBusy(true);
-    setUpgradeFailure(null);
-    setUpgradePhase("starting");
-    setShowUpgradeModal(true);
-    try {
-      const applyMode = await applyPlatformUpgrade();
-      setUpgradePhase("restarting");
-      setUpgradeStatusData((current) => ({
-        auto_upgrade_supported: current?.auto_upgrade_supported ?? upgradeStatus?.auto_upgrade_supported ?? true,
-        auto_upgrade_unsupported_reason:
-          current?.auto_upgrade_unsupported_reason ?? upgradeStatus?.auto_upgrade_unsupported_reason ?? "",
-        channel: current?.channel ?? upgradeStatus?.channel ?? "release",
-        current_version: current?.current_version || appVersion,
-        downloaded: current?.downloaded ?? upgradeStatus?.downloaded ?? false,
-        latest_version: current?.latest_version || upgradeStatus?.latest_version || "",
-        update_available: current?.update_available ?? Boolean(upgradeStatus?.update_available),
-        checking: current?.checking ?? false,
-        last_checked_at: current?.last_checked_at ?? "",
-        manual_restart_required: false,
-        upgrading: true,
-        last_error: "",
-        last_error_kind: "",
-        last_error_log_path: "",
-      }));
-      if (applyMode === "browser-daemon") {
-        startUpgradeReconnectPoll(upgradeStatus?.latest_version);
-      }
-      setShowUpgradeModal(false);
-    } catch (err: unknown) {
-      const latest = await refreshUpgradeStatus();
-      if (latest?.upgrading || latest?.manual_restart_required) {
-        if (latest.upgrading && !getDesktopBridge()) {
-          startUpgradeReconnectPoll(latest.latest_version);
-        }
+  const applyUpgrade = useCallback(
+    async (keepPrevious = true) => {
+      if (upgradeBusy || upgradeChannelBusy || upgradeStatus?.checking || upgradeStatus?.upgrading) {
         return;
       }
-      setUpgradeBusy(false);
-      setUpgradePhase("error");
-      setUpgradeFailure(
-        latest && hasUpgradeStatusError(latest) ? latest : requestUpgradeErrorKey(err, "upgradeApplyFailed"),
-      );
-    }
-  }, [
-    appVersion,
-    refreshUpgradeStatus,
-    setUpgradeStatusData,
-    startUpgradeReconnectPoll,
-    upgradeBusy,
-    upgradeChannelBusy,
-    upgradeStatus,
-  ]);
+      if (upgradeStatus?.update_available && upgradeStatus.auto_upgrade_supported === false) {
+        setUpgradeBusy(false);
+        setUpgradeFailure(null);
+        setUpgradePhase("idle");
+        setShowUpgradeModal(true);
+        return;
+      }
+
+      setUpgradeBusy(true);
+      setUpgradeFailure(null);
+      setUpgradePhase("starting");
+      setShowUpgradeModal(true);
+      try {
+        const applyMode = await applyPlatformUpgrade(keepPrevious);
+        setUpgradePhase("restarting");
+        setUpgradeStatusData((current) => ({
+          auto_upgrade_supported: current?.auto_upgrade_supported ?? upgradeStatus?.auto_upgrade_supported ?? true,
+          auto_upgrade_unsupported_reason:
+            current?.auto_upgrade_unsupported_reason ?? upgradeStatus?.auto_upgrade_unsupported_reason ?? "",
+          channel: current?.channel ?? upgradeStatus?.channel ?? "release",
+          current_version: current?.current_version || appVersion,
+          downloaded: current?.downloaded ?? upgradeStatus?.downloaded ?? false,
+          latest_version: current?.latest_version || upgradeStatus?.latest_version || "",
+          update_available: current?.update_available ?? Boolean(upgradeStatus?.update_available),
+          checking: current?.checking ?? false,
+          last_checked_at: current?.last_checked_at ?? "",
+          manual_restart_required: false,
+          upgrading: true,
+          last_error: "",
+          last_error_kind: "",
+          last_error_log_path: "",
+        }));
+        if (applyMode === "browser-daemon") {
+          startUpgradeReconnectPoll(upgradeStatus?.latest_version);
+        }
+        setShowUpgradeModal(false);
+      } catch (err: unknown) {
+        const latest = await refreshUpgradeStatus();
+        if (latest?.upgrading || latest?.manual_restart_required) {
+          if (latest.upgrading && !getDesktopBridge()) {
+            startUpgradeReconnectPoll(latest.latest_version);
+          }
+          return;
+        }
+        setUpgradeBusy(false);
+        setUpgradePhase("error");
+        setUpgradeFailure(
+          latest && hasUpgradeStatusError(latest) ? latest : requestUpgradeErrorKey(err, "upgradeApplyFailed"),
+        );
+      }
+    },
+    [
+      appVersion,
+      refreshUpgradeStatus,
+      setUpgradeStatusData,
+      startUpgradeReconnectPoll,
+      upgradeBusy,
+      upgradeChannelBusy,
+      upgradeStatus,
+    ],
+  );
 
   const changeUpgradeChannel = useCallback(
     async (channel: UpgradeChannel) => {

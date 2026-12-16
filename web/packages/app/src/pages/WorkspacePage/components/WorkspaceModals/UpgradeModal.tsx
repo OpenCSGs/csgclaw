@@ -1,7 +1,10 @@
-import { useRef } from "react";
+import { useDesktopUpdateStorage } from "@/hooks/useDesktopUpdateStorage";
+import { formatFileSize } from "@/shared/lib/fileSize";
+import { useRef, useState } from "react";
 import { OperationStatus } from "./OperationStatus";
 import {
   Button,
+  Checkbox,
   DialogRoot,
   DialogContent,
   DialogHeader,
@@ -23,7 +26,7 @@ import { getDesktopBridge } from "@/shared/platform/desktopBridge";
 
 export type UpgradeModalProps = {
   appVersion?: string;
-  onApply: () => void | Promise<void>;
+  onApply: (keepPrevious?: boolean) => void | Promise<void>;
   onClose: () => void;
   t: TranslateFn;
   upgradeBusy?: boolean;
@@ -54,6 +57,8 @@ export function UpgradeModal({
       ? t("upgradeStatusManualUpgrade")
       : upgradeStatusLabel(visibleError ? "error" : upgradePhase, t);
   const subtitle = manualUpgradeRequired ? t("upgradeManualUpgradeSubtitle") : t("upgradeSubtitle");
+  const { storage } = useDesktopUpdateStorage();
+  const [keepPrevious, setKeepPrevious] = useState(true);
   const desktopApp = Boolean(getDesktopBridge());
   return (
     <DialogRoot
@@ -63,6 +68,7 @@ export function UpgradeModal({
       }}
     >
       <DialogContent
+        scrollBody
         className="upgrade-modal"
         onOpenAutoFocus={() => {
           const trigger = document.activeElement;
@@ -83,6 +89,19 @@ export function UpgradeModal({
           <DialogCloseButton label={t("close")} />
         </DialogHeader>
         <DialogBody className="flex flex-col gap-3">
+          {storage && upgradeStatus?.update_available && !manualUpgradeRequired && upgradePhase !== "done" ? (
+            <label className="flex items-start gap-2 text-sm">
+              <Checkbox
+                checked={keepPrevious}
+                disabled={upgradeBusy || upgradeStatus.upgrading}
+                onCheckedChange={(value) => setKeepPrevious(value === true)}
+              />
+              <span>
+                <strong>{t("keepPreviousVersion", { size: formatFileSize(storage.currentBytes, "binary") })}</strong>
+                <span className="block">{t("keepPreviousVersionHint")}</span>
+              </span>
+            </label>
+          ) : null}
           <div className="upgrade-summary">
             <div className="upgrade-summary-row">
               <span>{t("upgradeCurrentVersion")}</span>
@@ -142,7 +161,7 @@ export function UpgradeModal({
                 variant="primary"
                 size="md"
                 disabled={upgradeBusy || upgradeStatus?.upgrading || !upgradeStatus?.update_available}
-                onClick={onApply}
+                onClick={() => onApply(keepPrevious)}
               >
                 {upgradeBusy || upgradeStatus?.upgrading
                   ? t("upgradeActionBusy")
