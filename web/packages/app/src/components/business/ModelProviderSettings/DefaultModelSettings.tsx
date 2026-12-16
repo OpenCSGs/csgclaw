@@ -9,9 +9,8 @@ import { modelQuotaRemainingLabel } from "@/models/modelProviderBalance";
 import type { TranslateFn } from "@/models/conversations";
 import {
   modelProviderAvatarPath,
-  isRecommendedOpenCSGModel,
+  chatModelOption,
   modelIDsForPicker,
-  modelPickerHint,
   modelPickerLabel,
   modelPickerValue,
   type ModelProviderCatalog,
@@ -117,8 +116,11 @@ export function DefaultModelSettings({ catalog, t }: { catalog: ModelProviderCat
             return models.map((model) => {
               const isAgent = kind === "agent";
               const label = isAgent ? modelPickerLabel(t, provider.id, model, provider.openCSGGateway) : model;
-              const tooltip = isAgent ? modelPickerHint(t, provider.id, model, provider.openCSGGateway) : undefined;
+              const { disabled, tooltip, qualifier } = isAgent
+                ? chatModelOption(t, provider, model)
+                : { disabled: false, tooltip: undefined, qualifier: undefined };
               return {
+                disabled,
                 value: encode(provider.id, model),
                 label: (
                   <ModelOptionLabel
@@ -126,9 +128,7 @@ export function DefaultModelSettings({ catalog, t }: { catalog: ModelProviderCat
                     model={label}
                     title={tooltip ? "" : undefined}
                     badge={modelQuotaRemainingLabel(provider.modelQuotas?.get(model), t)}
-                    qualifier={
-                      isAgent && isRecommendedOpenCSGModel(provider, model) ? t("modelRecommended") : undefined
-                    }
+                    qualifier={qualifier}
                     provider={provider.display_name}
                   />
                 ),

@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"csgclaw/internal/config"
+	"csgclaw/internal/modelcap"
 	"csgclaw/internal/modelprovider"
 )
 
@@ -42,6 +43,35 @@ func cloneCreationDefaults(defaults *CreationModelDefaults) *CreationModelDefaul
 	return &CreationModelDefaults{Agent: clone(defaults.Agent), Image: clone(defaults.Image), Video: clone(defaults.Video), Speech: clone(defaults.Speech)}
 }
 
+// Keep undeclared models eligible, even when the reference catalog has a smaller
+// window. Local budget overrides cannot change the deployment's capacity.
+const minimumChatContext = 100_000
+
+func insufficientChatContext(capacity modelcap.Resolved) bool {
+	return capacity.ContextSource == "provider" && capacity.ContextWindow > 0 && capacity.ContextWindow < minimumChatContext
+}
+
+func validateCreationModelContext(llm config.LLMConfig, profile AgentProfile) error {
+	// Global defaults can carry inline credentials instead of a provider ID.
+	ref, ok := CatalogReferenceProfile(llm, profile)
+	if !ok {
+		return nil
+	}
+	provider, ok := ModelProviderConfigForProfile(llm, ref)
+	if !ok {
+		return nil
+	}
+	capacity := modelcap.Resolve(ref.ModelProviderID, provider.BaseURL, ref.ModelID,
+		provider.ModelMetadata[ref.ModelID], modelcap.Metadata{})
+	if insufficientChatContext(capacity) {
+		return &config.ModelValidationError{Message: fmt.Sprintf(
+			"model %q supports %d context tokens. Choose a model with at least %d tokens",
+			ref.ModelID, capacity.ContextWindow, minimumChatContext,
+		)}
+	}
+	return nil
+}
+
 func creationModelChoices(catalog ModelProviderCatalog) [4][]ModelDefaultRef {
 	var choices [4][]ModelDefaultRef
 	// Keep catalog order, with the official service first.
@@ -52,6 +82,9 @@ func creationModelChoices(catalog ModelProviderCatalog) [4][]ModelDefaultRef {
 			}
 			for _, model := range prioritizeOpenCSGAutoModel(provider.ID, provider.BaseURL, provider.Models) {
 				if containsModelID(provider.ImageModels, model) || containsModelID(provider.VideoModels, model) || containsModelID(provider.SpeechModels, model) {
+					continue
+				}
+				if insufficientChatContext(provider.ModelDefaults[model]) {
 					continue
 				}
 				choices[0] = append(choices[0], ModelDefaultRef{provider.ID, model})

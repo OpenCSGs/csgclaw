@@ -89,3 +89,23 @@ it("prefers the OpenCSG auto route when selecting its initial chat model", () =>
     model_id: "auto",
   });
 });
+
+it("skips remembered undersized models and leaves the selection empty when all are too small", () => {
+  const draft = agentToDraft({ agent_profile: { model_provider_id: "custom", model_id: "small" } });
+  const select = (models: string[]) =>
+    agentDraftWithAvailableModels(
+      draft,
+      normalizeModelProviderCatalog({
+        providers: [
+          {
+            id: "custom",
+            status: "connected",
+            models,
+            model_defaults: { small: { context_source: "provider", context_window: 32768 } },
+          },
+        ],
+      }),
+    );
+  expect(select(["small", "unknown"]).model_id).toBe("unknown");
+  expect(select(["small"]).model_id).toBe("");
+});

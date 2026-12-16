@@ -178,6 +178,11 @@
   pointer-events: none;
 }
 
+.csg-select-item[data-disabled][data-csg-tooltip-trigger] {
+  cursor: not-allowed;
+  pointer-events: auto;
+}
+
 .csg-select-item[data-highlighted] {
   background: var(--csgclaw-ui-control-hover-background);
   color: var(--csgclaw-ui-text);

@@ -1363,6 +1363,9 @@ func (s *Controller) profileForCreateRequest(ctx context.Context, spec *CreateAg
 		spec.RuntimeOptions = utils.CloneAnyMap(runtimeOptionsAfterPatch)
 	}
 	profile = s.applyTemplateModelDefaults(profile, *spec)
+	if err := validateCreationModelContext(s.catalog(), profile); err != nil {
+		return AgentProfile{}, err
+	}
 	if spec.AgentProfile.AutoProfile != "" {
 		profile.AutoProfile = spec.AgentProfile.AutoProfile
 	}

@@ -8,9 +8,9 @@ import {
 import { ModelOptionLabel } from "@/components/business/ProfileControls";
 import { useOptionalWorkspaceControllerContext } from "@/hooks/workspace";
 import {
-  isRecommendedOpenCSGModel,
+  chatModelOption,
   modelIDsForPicker,
-  modelPickerHint,
+  modelContextHint,
   modelPickerLabel,
   modelPickerValue,
   type ModelProviderSelectOption,
@@ -47,6 +47,7 @@ export function TaskModelPicker({
   const [error, setError] = useState("");
   const current = providers.find((provider) => provider.id === providerID);
   const agentProvider = providers.find((provider) => provider.id === agentProviderID);
+  const followHint = modelContextHint(t, agentProvider, agentModelID);
   const selectedModelLabel = modelPickerLabel(t, providerID, modelID, current?.openCSGGateway) || t("iaModelUnset");
   const encode = (id: string, model: string) => JSON.stringify([id, model]);
   const directories = providers
@@ -91,10 +92,13 @@ export function TaskModelPicker({
         {
           value: "",
           alwaysVisible: true,
+          disabled: Boolean(followHint),
+          tooltip: followHint,
           textValue: t("iaModelFollowAgent"),
           label: (
             <ModelOptionLabel
               avatar={agentProvider?.avatar}
+              title={followHint ? "" : undefined}
               model={t("iaModelFollowAgent")}
               provider={
                 modelPickerLabel(t, agentProviderID, agentModelID, agentProvider?.openCSGGateway) ||
@@ -105,10 +109,11 @@ export function TaskModelPicker({
         },
         ...directories.flatMap(({ provider, models, groupDescription }) =>
           models.map((model) => {
-            const recommended = isRecommendedOpenCSGModel(provider, model);
+            const { disabled, tooltip, qualifier } = chatModelOption(t, provider, model);
             const label = modelPickerLabel(t, provider.id, model, provider.openCSGGateway);
-            const tooltip = modelPickerHint(t, provider.id, model, provider.openCSGGateway);
+
             return {
+              disabled,
               value: encode(provider.id, model),
               group: provider.displayName,
               groupKey: provider.id,
@@ -122,7 +127,7 @@ export function TaskModelPicker({
                   model={label}
                   title={tooltip ? "" : undefined}
                   badge={modelQuotaRemainingLabel(provider.modelQuotas?.get(model), t)}
-                  qualifier={recommended ? t("modelRecommended") : undefined}
+                  qualifier={qualifier}
                 />
               ),
             };

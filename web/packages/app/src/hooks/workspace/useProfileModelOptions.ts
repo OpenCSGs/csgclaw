@@ -3,11 +3,12 @@ import { useQueryClient } from "@tanstack/react-query";
 import type { Dispatch, SetStateAction } from "react";
 import { isNotifierRuntimeDraft, modelRequestKey } from "@/models/agents";
 import type { AgentDraft } from "@/models/agents";
-import { defaultModelIDForProvider } from "@/models/modelProviders";
+import { defaultModelIDForProvider, type ModelProviderCatalog } from "@/models/modelProviders";
 import { useWorkspaceAgentProfileModelsQuery, workspaceQueryKeys } from "./workspaceQueries";
 
 export type UseProfileModelOptionsArgs = {
   draft: AgentDraft | null;
+  catalog?: ModelProviderCatalog | null;
   enabled?: boolean;
   onDraftChange?: Dispatch<SetStateAction<AgentDraft | null>>;
 };
@@ -24,7 +25,7 @@ function modelProbeReady(draft: AgentDraft | null): boolean {
   return hasBaseURL && hasAPIKey;
 }
 
-export function useProfileModelOptions({ draft, enabled = true, onDraftChange }: UseProfileModelOptionsArgs) {
+export function useProfileModelOptions({ draft, catalog, enabled = true, onDraftChange }: UseProfileModelOptionsArgs) {
   const queryClient = useQueryClient();
   const [requestDraft, setRequestDraft] = useState<AgentDraft | null>(null);
   const draftRequestKey = modelRequestKey(draft);
@@ -64,12 +65,11 @@ export function useProfileModelOptions({ draft, enabled = true, onDraftChange }:
       if (!current || modelRequestKey(current) !== requestKey || current.model_id) {
         return current;
       }
-      return {
-        ...current,
-        model_id: defaultModelIDForProvider(current.model_provider_id || "", models),
-      };
+      const provider = catalog?.providers.find((item) => item.id === current.model_provider_id);
+      const model = defaultModelIDForProvider(current.model_provider_id || "", models, provider);
+      return model ? { ...current, model_id: model } : current;
     });
-  }, [draft, draftRequestKey, models, onDraftChange, query.isFetching, requestKey]);
+  }, [catalog, draft, draftRequestKey, models, onDraftChange, query.isFetching, requestKey]);
 
   const resetModels = useCallback(() => {
     const key = requestKey || draftRequestKey;

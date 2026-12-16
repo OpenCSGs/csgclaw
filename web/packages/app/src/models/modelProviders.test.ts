@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   defaultModelIDForProvider,
+  insufficientModelContext,
   mergeModelProviderModelIDs,
   modelIDsForPicker,
   modelIDsForProviderSelection,
@@ -23,6 +24,33 @@ describe("mergeModelProviderModelIDs", () => {
   });
 });
 
+describe("chat model context requirements", () => {
+  it.each([
+    ["provider", 8192, true],
+    ["provider", 99999, true],
+    ["provider", 100000, false],
+    ["provider", 128000, false],
+    ["provider", 0, false],
+    ["user", 8192, false],
+    ["catalog", 8192, false],
+    ["default", 8192, false],
+  ] as const)("checks %s capacity %i", (context_source, context_window, blocked) => {
+    const provider = { model_defaults: { chat: { context_window, context_source } } };
+    expect(insufficientModelContext(provider, "chat")).toBe(blocked ? context_window : undefined);
+  });
+
+  it("skips small deployments and media while retaining undeclared models", () => {
+    const provider = {
+      model_defaults: { short: { context_window: 8192, context_source: "provider" } },
+      model_metadata: { short: { context_window: 200000, context_source: "user" } },
+      imageModels: ["image"],
+      speechModels: ["speech"],
+    };
+    expect(defaultModelIDForProvider("custom", ["short", "image", "speech", "unknown"], provider)).toBe("unknown");
+    expect(defaultModelIDForProvider("custom", ["short", "image"], provider)).toBe("");
+  });
+});
+
 describe("OpenCSG auto model selection", () => {
   it("puts auto first and selects it by default without changing its model ID", () => {
     const models = modelIDsForProviderSelection("opencsg", ["qwen3", "auto", "deepseek"]);
@@ -39,7 +67,7 @@ describe("OpenCSG auto model selection", () => {
       "auto:quality",
       "other",
     ]);
-    expect(defaultModelIDForProvider("staging", models, true)).toBe("auto:balanced");
+    expect(defaultModelIDForProvider("staging", models, { openCSGGateway: true })).toBe("auto:balanced");
     expect(modelPickerLabel(createTranslator("zh"), "staging", "auto:economy", true)).toBe("Auto · 经济");
     expect(modelIDsForPicker({ id: "custom" }, models)).toEqual(models);
     expect(modelPickerLabel(createTranslator("zh"), "staging", "auto", true)).toBe("Auto · 均衡");
