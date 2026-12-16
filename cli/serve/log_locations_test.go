@@ -6,7 +6,10 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strings"
 	"testing"
+
+	"csgclaw/cli/command"
 )
 
 func TestLogIndexAcrossLaunchers(t *testing.T) {
@@ -70,17 +73,96 @@ func TestLogIndexRecovery(t *testing.T) {
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte(`{"server":`), 0600); err != nil {
+	for _, original := range []string{"historical log\n", `{"server":`, `{"message":"event"}`, "null", "{}"} {
+		if err := os.WriteFile(path, []byte(original), 0600); err != nil {
+			t.Fatal(err)
+		}
+		for _, current := range []logLocations{{foreground: true}, {desktopDir: root}, {daemonLog: filepath.Join(root, "server.log")}} {
+			if err := writeLogIndex(root, current); err == nil {
+				t.Fatal("expected unrecognized file to be preserved")
+			}
+			if data, err := os.ReadFile(path); err != nil || string(data) != original {
+				t.Fatalf("unexpected change to %q: %q, %v", original, data, err)
+			}
+		}
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeLogIndex(root, logLocations{foreground: true}); err != nil {
 		t.Fatal(err)
 	}
 	if err := writeLogIndex(root, logLocations{daemonLog: path}); err == nil {
 		t.Fatal("index must not replace the daemon's own log")
 	}
+}
+
+func TestDaemonRejectsIndexPathsBeforeWriting(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Chdir(home)
+	root := filepath.Join(home, ".csgclaw")
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	index := filepath.Join(root, "logs.json")
+	for _, existing := range []bool{false, true} {
+		var original []byte
+		if existing {
+			if err := writeLogIndex(root, logLocations{desktopDir: home}); err != nil {
+				t.Fatal(err)
+			}
+			var err error
+			original, err = os.ReadFile(index)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, flag := range []string{"--pid", "--log"} {
+			args := []string{flag, filepath.Join(".csgclaw", "logs.json")}
+			// A directory as config stops startup safely if validation regresses.
+			globals := command.GlobalOptions{Config: root}
+			err := NewServeCmd().Run(t.Context(), testContext(), append(args, "--daemon"), globals)
+			if err == nil || !strings.Contains(err.Error(), flag) {
+				t.Fatalf("launcher %s: %v", flag, err)
+			}
+			err = NewInternalServeCmd().Run(t.Context(), testContext(), args, globals)
+			if err == nil || !strings.Contains(err.Error(), flag) {
+				t.Fatalf("child %s: %v", flag, err)
+			}
+			got, err := os.ReadFile(index)
+			if !existing && os.IsNotExist(err) {
+				continue
+			}
+			if !existing || err != nil || string(got) != string(original) {
+				t.Fatalf("%s changed index (existing=%v): %q, %v", flag, existing, got, err)
+			}
+		}
+	}
+}
+
+func TestLogIndexAliases(t *testing.T) {
+	root := t.TempDir()
+	index := filepath.Join(root, "logs.json")
+	link := filepath.Join(root, "alias.log")
+	if err := os.Symlink("logs.json", link); err != nil {
+		t.Skip(err)
+	}
+	if !isLogIndexPath(index, link) {
+		t.Fatal("missed a dangling link to the future index")
+	}
 	if err := writeLogIndex(root, logLocations{foreground: true}); err != nil {
 		t.Fatal(err)
 	}
-	data, err := os.ReadFile(path)
-	if err != nil || !json.Valid(data) {
-		t.Fatalf("rebuilding a broken index: %q, %v", data, err)
+	hard := filepath.Join(root, "hard.log")
+	if err := os.Link(index, hard); err != nil {
+		t.Fatal(err)
+	}
+	if !isLogIndexPath(index, link) || !isLogIndexPath(index, hard) {
+		t.Fatal("missed an existing index alias")
+	}
+	if isLogIndexPath(index, filepath.Join(t.TempDir(), "logs.json")) {
+		t.Fatal("rejected a separate file with the same name")
 	}
 }

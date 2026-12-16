@@ -1,18 +1,24 @@
 package serve
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 
 	"csgclaw/internal/config"
 	"csgclaw/internal/jsonfile"
 )
 
-const diagnosticLogsDir = "diagnostic-logs"
+const (
+	diagnosticLogsDir = "diagnostic-logs"
+	logIndexName      = "logs.json"
+)
 
 type logLocations struct {
 	desktopDir string
@@ -52,8 +58,54 @@ func recordLogLocations(current logLocations) {
 	}
 }
 
+// Check both the launcher (before opening the log) and the daemon (before
+// publishing the index or writing a PID that shutdown will later remove).
+func validateDaemonPaths(logPath, pidPath string) error {
+	root, err := config.DefaultDir()
+	if err != nil {
+		return err
+	}
+	index := filepath.Join(root, logIndexName)
+	for _, output := range []struct{ flag, path string }{{"--log", logPath}, {"--pid", pidPath}} {
+		if output.path != "" && isLogIndexPath(index, output.path) {
+			return fmt.Errorf("%s cannot point to the log index %s", output.flag, index)
+		}
+	}
+	return nil
+}
+
+func isLogIndexPath(index, path string) bool {
+	// Existing files may be aliases through either hard links or symlinks.
+	if info, err := os.Stat(path); err == nil {
+		target, err := os.Stat(index)
+		return err == nil && os.SameFile(info, target)
+	}
+	// Before first launch the index may not exist. Resolve dangling links
+	// and compare the parent directories by identity, including aliases.
+	for range 40 {
+		dest, err := os.Readlink(path)
+		if err != nil {
+			break
+		}
+		if !filepath.IsAbs(dest) {
+			dest = filepath.Join(filepath.Dir(path), dest)
+		}
+		path = dest
+	}
+	name := filepath.Base(path)
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+		name = strings.ToLower(name)
+	}
+	if name != logIndexName {
+		return false
+	}
+	dir, err := os.Stat(filepath.Dir(path))
+	root, rootErr := os.Stat(filepath.Dir(index))
+	return err == nil && rootErr == nil && os.SameFile(dir, root)
+}
+
 func writeLogIndex(root string, current logLocations) error {
-	path := filepath.Join(root, "logs.json")
+	path := filepath.Join(root, logIndexName)
 	var index logIndex
 	info, err := os.Lstat(path)
 	switch {
@@ -63,18 +115,25 @@ func writeLogIndex(root string, current logLocations) error {
 	case !info.Mode().IsRegular():
 		return fmt.Errorf("%s is not a regular file", path)
 	default:
-		if current.daemonLog != "" {
-			if logInfo, err := os.Stat(current.daemonLog); err == nil && os.SameFile(info, logInfo) {
-				return errors.New("daemon log and index paths coincide")
-			}
+		if current.daemonLog != "" && isLogIndexPath(path, current.daemonLog) {
+			return errors.New("daemon log and index paths coincide")
+		}
+		// A historical --log file can be arbitrarily large. A path-only
+		// index fits comfortably within this limit even with long paths.
+		if info.Size() > 1<<20 {
+			return fmt.Errorf("preserving oversized file at %s", path)
 		}
 		data, err := os.ReadFile(path)
 		if err != nil {
 			return err
 		}
-		if json.Unmarshal(jsonfile.TrimUTF8BOM(data), &index) != nil {
-			// The index is derived data. Rebuild it after a truncated or invalid file.
-			index = logIndex{}
+		// Every index we publish includes this directory. Never replace
+		// unrelated JSON, multiple log records, or a damaged file.
+		data = jsonfile.TrimUTF8BOM(data)
+		decoder := json.NewDecoder(bytes.NewReader(data))
+		decoder.DisallowUnknownFields()
+		if !json.Valid(data) || decoder.Decode(&index) != nil || index.Diagnostics.Directory != filepath.Join(root, diagnosticLogsDir) {
+			return fmt.Errorf("preserving unrecognized file at %s", path)
 		}
 	}
 

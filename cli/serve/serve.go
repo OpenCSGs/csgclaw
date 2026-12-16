@@ -205,7 +205,11 @@ func (c serveCmd) Run(ctx context.Context, run *command.Context, args []string, 
 	if err := resetOutdatedLocalStore(nil); err != nil {
 		return err
 	}
-	if !*daemon {
+	if *daemon {
+		if err := validateDaemonPaths(*logPath, *pidPath); err != nil {
+			return err
+		}
+	} else {
 		recordLogLocations(logLocations{foreground: true})
 	}
 	if err := migrateLocalStore(ctx, globals.Config, nil); err != nil {
@@ -341,6 +345,9 @@ func (c internalServeCmd) Run(ctx context.Context, run *command.Context, args []
 	defer timer.stop()
 
 	if err := resetOutdatedLocalStore(timer); err != nil {
+		return err
+	}
+	if err := validateDaemonPaths(*logPath, *pidPath); err != nil {
 		return err
 	}
 	recordLogLocations(logLocations{daemonLog: *logPath})
