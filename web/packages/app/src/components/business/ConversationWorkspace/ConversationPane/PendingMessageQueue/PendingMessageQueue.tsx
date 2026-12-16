@@ -1,5 +1,16 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowUp, RotateCcw, Trash2 } from "lucide-react";
+import {
+  Button,
+  DialogRoot,
+  DialogTrigger,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogClose,
+  DialogFooter,
+} from "@/components/ui";
+import { ArrowUp, ChevronRight, RotateCcw, Trash2 } from "lucide-react";
 
 import {
   deleteParticipantQueueItem,
@@ -48,6 +59,7 @@ export function PendingMessageQueue({
   onBeforeRestore?: (item: ParticipantQueueItem) => QueuedRestorePlan;
 }) {
   const [items, setItems] = useState<ParticipantQueueItem[]>([]);
+  const [timedOutIDs, setTimedOutIDs] = useState<string[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState<{ id: string; action: QueueAction } | null>(null);
   // The draft snapshot belongs to this one withdrawal. Keeping it in component
@@ -61,6 +73,7 @@ export function PendingMessageQueue({
 
   useEffect(() => {
     setItems([]);
+    setTimedOutIDs([]);
     setError("");
     setBusy(null);
     setConfirmRestore(null);
@@ -111,6 +124,14 @@ export function PendingMessageQueue({
     });
   }, [participantID, roomID, threadRootID]);
 
+  // Polling reconciles the queue, but a successful read does not undo a failed send.
+  useEffect(() => {
+    setTimedOutIDs((previous) => {
+      const retained = previous.filter((id) => items.some((item) => item.id === id));
+      return retained.length === previous.length ? previous : retained;
+    });
+  }, [items]);
+
   const refresh = async () => {
     if (!participantID) return;
     const sequence = ++requestSequence.current;
@@ -147,7 +168,9 @@ export function PendingMessageQueue({
       await refresh();
       return;
     }
-    if (status === 403) {
+    if (action === "send" && (code === "turn_stop_timed_out" || status === 504)) {
+      setTimedOutIDs((previous) => [...previous, item.id]);
+    } else if (status === 403) {
       setError(t("pendingMessageNotSender"));
     } else if (code === "queue_item_stale") {
       setError(t("pendingMessageStale"));
@@ -230,6 +253,7 @@ export function PendingMessageQueue({
   const sendNow = async (item: ParticipantQueueItem) => {
     if (!participantID || busy) return;
     requestSequence.current += 1;
+    setTimedOutIDs((previous) => previous.filter((id) => id !== item.id));
     setBusy({ id: item.id, action: "send" });
     try {
       await sendParticipantQueueItemNow(participantID, roomID, threadRootID, item.id);
@@ -245,9 +269,7 @@ export function PendingMessageQueue({
   const visibleItems = items.filter((item) => item.room_id === roomID && (item.thread_root_id ?? "") === threadRootID);
   if (!participantID || (!visibleItems.length && !error)) return null;
 
-  const panelClassName = inThread
-    ? `${styles.panel} ${styles.threadPanel}`
-    : `${styles.panel} ${styles.mainPanel}`;
+  const panelClassName = inThread ? `${styles.panel} ${styles.threadPanel}` : `${styles.panel} ${styles.mainPanel}`;
 
   return (
     <section className={panelClassName} aria-label={t("pendingMessages")}>
@@ -259,7 +281,11 @@ export function PendingMessageQueue({
           <span className={styles.hint}>{t("pendingMessagesHint")}</span>
         </div>
       </div>
-      {error ? <p className={styles.error}>{error}</p> : null}
+      {error ? (
+        <p role="alert" className={styles.error}>
+          {error}
+        </p>
+      ) : null}
       {confirmRestore ? (
         <div className={styles.confirm} role="alertdialog" aria-label={t("pendingMessageReplaceDraftConfirm")}>
           <p className={styles.confirmText}>{t("pendingMessageReplaceDraftConfirm")}</p>
@@ -283,16 +309,26 @@ export function PendingMessageQueue({
       ) : null}
       <ul className={styles.list}>
         {visibleItems.map((item, index) => {
+          const timedOut = timedOutIDs.includes(item.id);
           const busyAction = busy?.id === item.id ? busy.action : "";
           const disabled = Boolean(busy) || item.state !== "queued" || Boolean(item.read_only);
           const text = previewText(item.text).trim();
+          const preview = text || t("pendingMessageAttachmentCount", { count: item.attachments?.length ?? 0 });
           return (
             <li className={styles.item} key={item.id}>
               <span className={styles.index}>{index + 1}</span>
               <div className={styles.itemBody}>
-                <p className={styles.text}>
-                  {text || t("pendingMessageAttachmentCount", { count: item.attachments?.length ?? 0 })}
-                </p>
+                <details className={styles.preview}>
+                  <summary>
+                    <ChevronRight size={14} aria-hidden />
+                    <span className={styles.text}>{preview}</span>
+                  </summary>
+                </details>
+                {timedOut && (
+                  <p role="alert" className={styles.error}>
+                    {t("pendingMessageStopTimedOut")}
+                  </p>
+                )}
                 {item.attachments?.length ? (
                   <span className={styles.meta}>
                     {t("pendingMessageAttachmentCount", { count: item.attachments.length })}
@@ -314,10 +350,41 @@ export function PendingMessageQueue({
                   <Trash2 aria-hidden size={12} />
                   {busyAction === "delete" ? t("deletingPendingMessage") : t("deletePendingMessage")}
                 </button>
-                <button className={styles.send} disabled={disabled} type="button" onClick={() => void sendNow(item)}>
-                  <ArrowUp aria-hidden size={12} />
-                  {busyAction === "send" ? t("sendingPendingMessage") : t("sendPendingMessageNow")}
-                </button>
+                <DialogRoot>
+                  <DialogTrigger asChild>
+                    <button className={styles.send} disabled={disabled} type="button">
+                      <ArrowUp aria-hidden size={12} />
+                      {busyAction === "send"
+                        ? t("sendingPendingMessage")
+                        : timedOut
+                          ? t("pendingRetrySend")
+                          : t("sendPendingMessageNow")}
+                    </button>
+                  </DialogTrigger>
+                  <DialogContent className={styles.sendDialog}>
+                    <DialogHeader>
+                      <div>
+                        <DialogTitle>{t("pendingSendTitle")}</DialogTitle>
+                        <DialogDescription>{t("pendingSendImpact")}</DialogDescription>
+                      </div>
+                    </DialogHeader>
+                    <div className={styles.fullText} tabIndex={0}>
+                      {preview}
+                    </div>
+                    <DialogFooter>
+                      <DialogClose asChild>
+                        <Button size="sm" variant="secondaryGray">
+                          {t("cancel")}
+                        </Button>
+                      </DialogClose>
+                      <DialogClose asChild>
+                        <Button size="sm" variant="danger" disabled={disabled} onClick={() => void sendNow(item)}>
+                          {t("pendingInterruptSend")}
+                        </Button>
+                      </DialogClose>
+                    </DialogFooter>
+                  </DialogContent>
+                </DialogRoot>
               </div>
             </li>
           );

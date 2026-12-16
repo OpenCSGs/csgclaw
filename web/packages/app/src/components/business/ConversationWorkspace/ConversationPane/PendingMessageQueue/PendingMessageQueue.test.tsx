@@ -31,14 +31,15 @@ const item = {
 
 function translate(key: string, params?: Record<string, string | number>) {
   if (key === "pendingMessagesCount") return `待发送 ${params?.count ?? 0}`;
-  if (key === "pendingMessagesHint") return "上一轮结束后自动发出，也可以逐条处理";
+  if (key === "pendingMessagesHint") return "当前任务结束后按顺序发送";
   if (key === "withdrawPendingMessage") return "撤回";
   if (key === "withdrawingPendingMessage") return "撤回中…";
   if (key === "deletePendingMessage") return "删除";
   if (key === "deletingPendingMessage") return "删除中…";
   if (key === "sendPendingMessageNow") return "立即发送";
   if (key === "sendingPendingMessage") return "发送中…";
-  if (key === "pendingMessageReplaceDraftConfirm") return "输入框已有内容（包括已添加的附件）。撤回后将用它替换当前草稿和附件，是否继续？";
+  if (key === "pendingMessageReplaceDraftConfirm")
+    return "输入框已有内容（包括已添加的附件）。撤回后将用它替换当前草稿和附件，是否继续？";
   if (key === "pendingMessageReplaceDraftAction") return "替换并撤回";
   if (key === "cancel") return "取消";
   if (key === "pendingMessageBuffered") return "等待智能体接入，暂不可操作";
@@ -107,12 +108,7 @@ describe("PendingMessageQueue", () => {
     const onBeforeRestore = vi.fn(() => ({ needsConfirmation: true, capturedDraft: null }));
     const user = userEvent.setup();
     render(
-      <PendingMessageQueue
-        participantID="pt-1"
-        roomID="room-1"
-        t={translate}
-        onBeforeRestore={onBeforeRestore}
-      />,
+      <PendingMessageQueue participantID="pt-1" roomID="room-1" t={translate} onBeforeRestore={onBeforeRestore} />,
     );
 
     expect(await screen.findByText(item.text)).toBeTruthy();
@@ -120,9 +116,13 @@ describe("PendingMessageQueue", () => {
 
     expect(onBeforeRestore).toHaveBeenCalledWith(item);
     expect(withdrawParticipantQueueItem).not.toHaveBeenCalled();
-    expect(screen.getByText("输入框已有内容（包括已添加的附件）。撤回后将用它替换当前草稿和附件，是否继续？")).toBeTruthy();
+    expect(
+      screen.getByText("输入框已有内容（包括已添加的附件）。撤回后将用它替换当前草稿和附件，是否继续？"),
+    ).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "取消" }));
-    expect(screen.queryByText("输入框已有内容（包括已添加的附件）。撤回后将用它替换当前草稿和附件，是否继续？")).toBeNull();
+    expect(
+      screen.queryByText("输入框已有内容（包括已添加的附件）。撤回后将用它替换当前草稿和附件，是否继续？"),
+    ).toBeNull();
     expect(screen.getByText(item.text)).toBeTruthy();
   });
 
@@ -133,7 +133,13 @@ describe("PendingMessageQueue", () => {
     const onRestore = vi.fn();
     const user = userEvent.setup();
     render(
-      <PendingMessageQueue participantID="pt-1" roomID="room-1" t={translate} onRestore={onRestore} onBeforeRestore={() => ({ needsConfirmation: true, capturedDraft: null })} />,
+      <PendingMessageQueue
+        participantID="pt-1"
+        roomID="room-1"
+        t={translate}
+        onRestore={onRestore}
+        onBeforeRestore={() => ({ needsConfirmation: true, capturedDraft: null })}
+      />,
     );
 
     expect(await screen.findByText(item.text)).toBeTruthy();
@@ -141,9 +147,7 @@ describe("PendingMessageQueue", () => {
     expect(withdrawParticipantQueueItem).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "替换并撤回" }));
 
-    await waitFor(() =>
-      expect(withdrawParticipantQueueItem).toHaveBeenCalledWith("pt-1", "room-1", "", "message-1"),
-    );
+    await waitFor(() => expect(withdrawParticipantQueueItem).toHaveBeenCalledWith("pt-1", "room-1", "", "message-1"));
     await waitFor(() => expect(onRestore).toHaveBeenCalledWith(item, [], null));
   });
 
@@ -318,9 +322,52 @@ describe("PendingMessageQueue", () => {
     expect(await screen.findByText(item.text)).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "立即发送" }));
 
+    expect(screen.getByText("pendingSendImpact")).toBeTruthy();
+    expect(sendParticipantQueueItemNow).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "取消" }));
+    expect(sendParticipantQueueItemNow).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "立即发送" }));
+    await user.click(screen.getByRole("button", { name: "pendingInterruptSend" }));
     await waitFor(() => expect(sendParticipantQueueItemNow).toHaveBeenCalledWith("pt-1", "room-1", "", "message-1"));
     expect(screen.queryByText(item.text)).toBeNull();
     expect(onRestore).not.toHaveBeenCalled();
+  });
+
+  it("keeps timeout feedback on the selected long message across polls and retries only that row", async () => {
+    const prefix = "same beginning ".repeat(100);
+    const first = { ...item, text: prefix + "A" };
+    const second = { ...item, id: "message-2", text: prefix + "B" };
+    const load = vi.mocked(getParticipantQueue).mockResolvedValue({ participant_id: "pt-1", items: [first, second] });
+    const send = vi
+      .mocked(sendParticipantQueueItemNow)
+      .mockClear()
+      .mockRejectedValueOnce({ status: 504, message: "turn_stop_timed_out" })
+      .mockResolvedValueOnce({ item: second });
+    const user = userEvent.setup();
+    const interval = vi.spyOn(window, "setInterval");
+    render(<PendingMessageQueue participantID="pt-1" roomID="room-1" t={translate} />);
+    const poll = interval.mock.calls.find(([, ms]) => ms === 2000)?.[0];
+    interval.mockRestore();
+    if (typeof poll !== "function") throw new Error("Missing queue poll");
+    const row = await screen.findByText(second.text);
+    await user.click(row);
+    expect(row.closest("details")?.open).toBe(true);
+    await user.click(screen.getAllByRole("button", { name: "立即发送" })[1]);
+    expect(screen.getByRole("dialog").textContent).toContain(second.text);
+    await user.click(screen.getByRole("button", { name: "pendingInterruptSend" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("pendingMessageStopTimedOut");
+    load.mockClear();
+    await act(async () => {
+      poll();
+    });
+    expect(load).toHaveBeenCalled();
+    expect(screen.getByRole("alert").textContent).toBe("pendingMessageStopTimedOut");
+    await user.click(screen.getByRole("button", { name: "pendingRetrySend" }));
+    await user.click(screen.getByRole("button", { name: "pendingInterruptSend" }));
+    expect(send.mock.calls.map((call) => call[3])).toEqual([second.id, second.id]);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByText(second.text)).toBeNull();
+    expect(screen.getByText(first.text)).toBeTruthy();
   });
 
   it("deletes queued work without restoring a draft", async () => {
@@ -350,7 +397,7 @@ describe("PendingMessageQueue", () => {
     });
 
     expect(await screen.findByText("fresh outbox row")).toBeTruthy();
-    expect(screen.getByText("上一轮结束后自动发出，也可以逐条处理")).toBeTruthy();
+    expect(screen.getByText("当前任务结束后按顺序发送")).toBeTruthy();
     expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["撤回", "删除", "立即发送"]);
   });
 
@@ -365,7 +412,7 @@ describe("PendingMessageQueue", () => {
     });
 
     await screen.findByText("second outbox row");
-    expect(screen.getAllByRole("listitem").map((row) => row.querySelector("p")?.textContent)).toEqual([
+    expect(screen.getAllByRole("listitem").map((row) => row.querySelector("summary")?.textContent)).toEqual([
       "first outbox row",
       "second outbox row",
     ]);
