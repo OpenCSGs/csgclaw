@@ -56,6 +56,10 @@ it("shows a scoped retry and links only the confirmed revision in a personal rep
   );
   await user.click(await screen.findByText("Collaboration"));
   await screen.findByRole("button", { name: "#12" });
+  const refresh = screen.getByRole("button", { name: "Refresh collaboration progress" });
+  await user.hover(refresh);
+  expect(await screen.findByRole("tooltip", {}, { timeout: 2000 })).toHaveTextContent("Refresh collaboration progress");
+  await user.unhover(refresh);
   expect(screen.getAllByRole("link").map((el) => el.getAttribute("href"))).toEqual(
     expect.arrayContaining([
       "https://scion.opencsg.com/acme/demo/blob/" + revision + "/docs/Intro%20A.md",

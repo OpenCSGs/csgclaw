@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, ExternalLink, ListChecks, RefreshCw } from "lucide-react";
-import { Button, IconButton, LinkButton } from "@/components/ui";
+import { Button, IconButton, LinkButton, Tooltip } from "@/components/ui";
 import { scionGraph, type ScionIssue } from "@/api/scionRooms";
 import { type IMConversation, type TranslateFn, type UsersById, userDisplayName } from "@/models/conversations";
 import { scionURL, scionMentionableAgents } from "@/models/scion";
@@ -137,20 +137,24 @@ export function ScionProgress({ room, t, users, currentUserID, activity, prepare
             })}
             {rows.length > 0 && <p className={styles.meta}>{t("scionVersionHint")}</p>}
             <LinkButton size="sm" variant="tertiaryGray" href={url + "/issues"} target="_blank" rel="noreferrer">
-              <span className="truncate">{repo}</span>
-              <ExternalLink size={14} aria-hidden="true" className="shrink-0" />
+              <span className="inline-flex min-w-0 items-center gap-1.5">
+                <span className="truncate">{repo}</span>
+                <ExternalLink size={14} aria-hidden="true" className="shrink-0" />
+              </span>
             </LinkButton>
           </div>
         </details>
-        <IconButton
-          label={t("scionRefresh")}
-          icon={<RefreshCw />}
-          iconSize={16}
-          size="sm"
-          variant="tertiaryGray"
-          disabled={graph.isFetching}
-          onClick={() => void refetch()}
-        />
+        <Tooltip content={t("scionRefreshProgress")} contentProps={{ side: "bottom" }}>
+          <IconButton
+            label={t("scionRefreshProgress")}
+            icon={<RefreshCw />}
+            iconSize={16}
+            size="sm"
+            variant="tertiaryGray"
+            disabled={graph.isFetching}
+            onClick={() => void refetch()}
+          />
+        </Tooltip>
       </div>
       {failure && (
         <div role="alert" className={styles.failure}>
