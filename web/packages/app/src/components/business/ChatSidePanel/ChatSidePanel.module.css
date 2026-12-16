@@ -488,7 +488,7 @@
   filter: brightness(1.85);
 }
 .scionMenu {
-  width: min(258px, calc(100vw - 24px));
+  width: min(var(--space-64), calc(100vw - var(--space-6)));
 }
 .scionRepo {
   overflow: hidden;
@@ -513,16 +513,16 @@
     display: none;
   }
   .chat-tools-actions .scionTrigger {
-    width: 40px;
-    min-width: 40px;
+    width: var(--space-10);
+    min-width: var(--space-10);
     padding: 0;
   }
 }
 @media (max-width: 680px) {
   .chat-tools-actions .scionTrigger {
-    width: 30px;
-    min-width: 30px;
-    height: 30px;
-    min-height: 30px;
+    width: var(--space-8);
+    min-width: var(--space-8);
+    height: var(--space-8);
+    min-height: var(--space-8);
   }
 }

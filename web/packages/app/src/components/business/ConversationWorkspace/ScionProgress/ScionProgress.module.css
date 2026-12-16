@@ -3,7 +3,7 @@
   min-width: 0;
   margin: var(--space-2) var(--space-4);
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-xl);
   background: var(--surface);
   color: var(--text);
   font: var(--text-sm-normal);
@@ -29,7 +29,7 @@
 }
 .details summary {
   cursor: pointer;
-  min-height: 32px;
+  min-height: var(--space-8);
   list-style: none;
   flex-wrap: wrap;
   padding-inline: var(--space-1);
@@ -44,7 +44,7 @@
   font: var(--text-xs-normal);
 }
 .details summary span {
-  flex: 1 1 160px;
+  flex: 1 1 var(--space-40);
 }
 .details[open] summary svg:last-child {
   transform: rotate(180deg);
@@ -61,7 +61,7 @@
 }
 .failure,
 .blocked {
-  color: var(--danger);
+  color: var(--danger-text);
 }
 .failure {
   padding-inline: var(--space-3);

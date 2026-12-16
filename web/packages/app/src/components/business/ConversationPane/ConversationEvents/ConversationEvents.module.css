@@ -15,18 +15,18 @@
 .ruled::before,
 .ruled::after {
   content: "";
-  flex: 1 0 12px;
+  flex: 1 0 var(--space-3);
   height: 1px;
   background: var(--line);
 }
 
 .group .toggle {
   width: 100%;
-  min-height: 32px;
+  min-height: var(--space-8);
   white-space: normal;
   overflow-wrap: anywhere;
   color: var(--muted);
-  font-weight: 400;
+  font-weight: var(--font-weight-normal);
 }
 
 .group .toggle:hover,
@@ -68,8 +68,8 @@
   align-items: center;
   justify-content: center;
   min-width: 0;
-  max-width: min(100%, 560px);
-  padding: 2px 14px;
+  max-width: min(100%, var(--space-140));
+  padding: var(--space-0-5) calc(var(--space-3) + var(--space-0-5));
   color: var(--muted);
   font-size: 13px;
   line-height: 1.55;

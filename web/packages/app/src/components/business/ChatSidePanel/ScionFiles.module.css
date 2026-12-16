@@ -66,7 +66,7 @@
   margin: var(--space-4);
 }
 .panel [role="alert"] {
-  color: var(--danger);
+  color: var(--danger-text);
 }
 .content > pre {
   margin: 0 var(--space-2);
@@ -78,7 +78,7 @@
   overflow-wrap: anywhere;
   user-select: text;
   font-size: var(--text-xs-size);
-  line-height: 1.65;
+  line-height: var(--text-xs-line-height);
 }
 .header,
 .repository,
@@ -123,10 +123,10 @@
   font: var(--text-xs-normal);
   color: var(--muted);
   padding: var(--space-3) var(--space-4) var(--space-2);
-  min-height: 46px;
+  min-height: var(--space-12);
 }
 .path {
-  flex: 1 1 160px;
+  flex: 1 1 var(--space-40);
   gap: var(--space-1);
 }
 .mode {
@@ -163,8 +163,8 @@
 }
 .entry:focus-visible,
 .path button:focus-visible {
-  outline: 2px solid var(--accent-text-strong);
-  outline-offset: -2px;
+  outline: var(--space-0-5) solid var(--accent-text-strong);
+  outline-offset: calc(-1 * var(--space-0-5));
 }
 
 .markdown {
@@ -182,16 +182,16 @@
   text-wrap: pretty;
 }
 .markdown h1 {
-  font-size: 1.6em;
+  font-size: var(--text-xl-size);
   margin-bottom: 0.9em;
 }
 .markdown h2 {
-  font-size: 1.3em;
+  font-size: var(--text-lg-size);
   padding-bottom: 0.4em;
   border-bottom: 1px solid var(--line);
 }
 .markdown h3 {
-  font-size: 1.12em;
+  font-size: var(--text-md-size);
 }
 .markdown :where(p, ol, ul, blockquote, div, pre, details) {
   margin: 0 0 1em;

@@ -3,7 +3,7 @@
   width: 100%;
   max-width: 100%;
   overflow-x: auto;
-  padding: var(--space-2) 2px var(--space-3);
+  padding: var(--space-2) var(--space-0-5) var(--space-3);
   box-sizing: border-box;
 }
 .graph {
@@ -19,18 +19,18 @@
 }
 .edge {
   fill: none;
-  stroke: var(--line-strong, var(--line));
+  stroke: var(--line);
   stroke-width: 1.5;
 }
 .arrow {
-  fill: var(--line-strong, var(--line));
+  fill: var(--line);
 }
 .node {
   position: absolute;
   box-sizing: border-box;
   display: grid;
   align-content: space-between;
-  gap: 2px;
+  gap: var(--space-0-5);
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
@@ -47,8 +47,8 @@ button.node:hover {
   background: var(--panel-soft);
 }
 button.node:focus-visible {
-  outline: 2px solid var(--accent-text-strong);
-  outline-offset: 2px;
+  outline: var(--space-0-5) solid var(--accent-text-strong);
+  outline-offset: var(--space-0-5);
 }
 .head {
   display: flex;
@@ -58,8 +58,7 @@ button.node:focus-visible {
   min-width: 0;
 }
 .title {
-  font: var(--text-sm-semibold, var(--text-sm-normal));
-  line-height: 1.25;
+  font: var(--text-sm-semibold);
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -152,8 +151,8 @@ button.node:focus-visible {
 
 .critical::before {
   content: "";
-  width: 18px;
-  height: 2px;
+  width: var(--space-4);
+  height: var(--space-0-5);
   background: currentColor;
 }
 
@@ -213,5 +212,5 @@ button.node:focus-visible {
 
 .grid .node {
   position: static;
-  min-height: 82px;
+  min-height: var(--space-20);
 }

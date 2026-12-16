@@ -206,7 +206,7 @@
 }
 .scionDialog,
 .settingsDialog {
-  width: min(640px, calc(100vw - 32px));
+  width: min(var(--space-160), calc(100vw - var(--space-8)));
 }
 .settingsDialog {
   height: min(640px, calc(100vh - 32px));
