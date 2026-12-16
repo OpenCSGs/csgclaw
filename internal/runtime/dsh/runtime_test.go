@@ -175,10 +175,20 @@ func TestReconcileConfigUsesResolvedExecutionProfile(t *testing.T) {
 func TestDSHProviderSettingsOutputBudget(t *testing.T) {
 	for _, tc := range []struct {
 		modelID       string
+		openCSG       bool
 		contextWindow int64
 		outputLimit   int64
 		want          int64
 	}{
+		{modelID: "auto", openCSG: true, contextWindow: 200_000, want: 16_384},
+		{modelID: "auto:balanced", openCSG: true, contextWindow: 200_000, want: 16_384},
+		{modelID: "auto:quality", openCSG: true, contextWindow: 200_000, want: 16_384},
+		{modelID: "auto:economy", openCSG: true, contextWindow: 200_000, want: 16_384},
+		{modelID: "auto", openCSG: true, contextWindow: 200_000, outputLimit: 4096, want: 4096},
+		{modelID: "auto", openCSG: true, contextWindow: 200_000, outputLimit: 32_768, want: 32_768},
+		{modelID: "auto", openCSG: true, contextWindow: 16_384, want: 4096},
+		{modelID: "auto", contextWindow: 200_000, want: 8192},
+		{modelID: "custom-model", openCSG: true, contextWindow: 200_000, want: 8192},
 		{modelID: "deepseek-flash", contextWindow: 1_048_576, want: 65_536},
 		{modelID: "deepseek-v4.1-flash", contextWindow: 1_000_000, want: 65_536},
 		{modelID: "deepseek-v4.1-flash-1017", contextWindow: 1_000_000, want: 65_536},
@@ -192,8 +202,9 @@ func TestDSHProviderSettingsOutputBudget(t *testing.T) {
 	} {
 		t.Run(fmt.Sprintf("%s/%d/%d", tc.modelID, tc.contextWindow, tc.outputLimit), func(t *testing.T) {
 			settings := dshProviderSettings(agentruntime.Profile{
-				ModelID:       tc.modelID,
-				ModelMetadata: modelcap.Resolve("api", "", tc.modelID, modelcap.Metadata{ContextWindow: tc.contextWindow, MaxOutputTokens: tc.outputLimit}, modelcap.Metadata{}),
+				ModelID:        tc.modelID,
+				OpenCSGGateway: tc.openCSG,
+				ModelMetadata:  modelcap.Resolve("api", "", tc.modelID, modelcap.Metadata{ContextWindow: tc.contextWindow, MaxOutputTokens: tc.outputLimit}, modelcap.Metadata{}),
 			})
 			got := settings["models"].([]map[string]any)[0]["maxTokens"]
 			if got != tc.want {

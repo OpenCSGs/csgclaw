@@ -569,6 +569,26 @@ func TestProgressFailureRetainsDiagnosticMetadata(t *testing.T) {
 	}
 }
 
+func TestOutputLimitKeepsPartialTextOutOfFinalReplies(t *testing.T) {
+	renderer, service, turn := progressFixture(t)
+	turn.Locale = "zh-CN"
+	const partial = "下面我来写一个学生信息管理系统。"
+	if err := renderer.Emit(t.Context(), turn, agentengine.TurnEvent{Kind: agentengine.TurnEventTextDelta, Text: partial}); err != nil {
+		t.Fatal(err)
+	}
+	if err := renderer.Complete(t.Context(), turn, agentengine.TurnResult{
+		Status: agentengine.TurnFailed,
+		Output: partial,
+		Error:  &agentengine.TurnError{Code: "output_token_limit", Message: "output truncated"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	msg, progress := progressMessage(t, service)
+	if progress.Status != "failed" || !strings.Contains(progress.Error, "回答未完成") || !im.IsAgentActivityMessage(msg) || msg.Content != partial {
+		t.Fatalf("expected partial text in a failed activity, got %q with progress %+v", msg.Content, progress)
+	}
+}
+
 func TestProgressPreservesStructuredFailures(t *testing.T) {
 	for _, tc := range []struct {
 		code   agentengine.ErrorCode
@@ -577,7 +597,7 @@ func TestProgressPreservesStructuredFailures(t *testing.T) {
 		{"context_length_exceeded", "本次内容超过模型容量，请拆分输入、检查模型容量设置或选择容量更大的模型。已有对话已保留。", "This request exceeds the model context capacity."},
 		{"context_compaction_failed", "暂时无法整理对话，已有记录已保留。请重试或选择容量更大的模型。", "The conversation could not be compacted."},
 		{"empty_agent_response", "智能体没有返回回答。", "The agent did not return an answer."},
-		{"output_token_limit", "模型达到输出上限，未能生成回答。", "The model reached its output limit before generating an answer."},
+		{"output_token_limit", "模型达到输出上限，回答未完成。", "The model reached its output limit before completing the answer."},
 	} {
 		for _, locale := range []string{"zh-CN", "en"} {
 			for _, raw := range []string{"unexpected status 400: provider diagnostic", ""} {

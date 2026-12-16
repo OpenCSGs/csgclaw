@@ -26,6 +26,7 @@ import (
 	"csgclaw/internal/dshcli"
 	"csgclaw/internal/identity"
 	"csgclaw/internal/modelpreset"
+	"csgclaw/internal/modelprovider"
 	agentruntime "csgclaw/internal/runtime"
 	runtimeinstructions "csgclaw/internal/runtime/instructions"
 	runtimeworkspace "csgclaw/internal/runtime/workspace"
@@ -1126,6 +1127,7 @@ func (r *Runtime) ReconcileConfig(ctx context.Context, h agentruntime.Handle, ch
 	}
 	profile := agentruntime.Profile{
 		Provider:        change.Current.Profile.Provider,
+		OpenCSGGateway:  change.Current.Profile.OpenCSGGateway,
 		BaseURL:         change.Current.Profile.BaseURL,
 		APIKey:          change.Current.Profile.APIKey,
 		ModelID:         change.Current.Profile.ModelID,
@@ -1248,10 +1250,16 @@ func dshProviderSettings(profile agentruntime.Profile) map[string]any {
 	}
 	metadata := profile.ModelMetadata.Normalized()
 	const defaultOutputBudget = 8 * 1024
+	const autoOutputBudget = 16 * 1024
 	const maxOutputBudget = 64 * 1024
 	outputBudget := metadata.MaxOutputTokens
 	if outputBudget <= 0 {
 		outputBudget = defaultOutputBudget
+		// Auto selects the upstream after DSH has budgeted the request.
+		// Leave room for a full tool call as well as reasoning.
+		if profile.OpenCSGGateway && (profile.ModelID == modelprovider.OpenCSGAutoModel || modelprovider.OpenCSGAutoProfileForModel(profile.ModelID) != "") {
+			outputBudget = autoOutputBudget
+		}
 	}
 	outputBudget = max(1, min(outputBudget, maxOutputBudget, metadata.ContextWindow/4))
 	return map[string]any{

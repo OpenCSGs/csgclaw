@@ -194,15 +194,15 @@ func (c *conversation) Run(ctx context.Context, request contract.TurnRequest, si
 		if fileErr != nil {
 			return contract.TurnResult{Status: contract.TurnFailed, Output: output, Dispatched: dispatched, Error: fileErr}
 		}
-		// ACP can report end_turn even when DSH failed to produce a reply.
-		// Thoughts and tool activity alone are not a deliverable.
-		if strings.TrimSpace(output) != "" || len(files) > 0 {
+		// Text accumulates across steps and may only be a preamble to a
+		// truncated tool call. Keep files already presented to the user.
+		if len(files) > 0 || (stopReason == "end_turn" && strings.TrimSpace(output) != "") {
 			return contract.TurnResult{Status: contract.TurnSucceeded, Output: output, Dispatched: dispatched, RuntimeFiles: files}
 		}
 		turnErr := contextErr
 		if turnErr == nil {
 			if stopReason == "max_tokens" {
-				turnErr = &contract.TurnError{Code: "output_token_limit", Message: "DSH reached the output token limit before returning an answer."}
+				turnErr = &contract.TurnError{Code: "output_token_limit", Message: "DSH reached the output token limit before completing the answer."}
 			} else {
 				turnErr = &contract.TurnError{Code: "empty_agent_response", Message: "DSH ended the turn without returning an answer."}
 			}

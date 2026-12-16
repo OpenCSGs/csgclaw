@@ -3,7 +3,6 @@ package dsh
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -32,15 +31,17 @@ func TestReasoningEffortNativeDSHE2E(t *testing.T) {
 	} {
 		t.Run(test.effort, func(t *testing.T) {
 			type modelRequest struct {
-				Model           string `json:"model"`
-				ReasoningEffort string `json:"reasoning_effort"`
-				Thinking        struct {
+				Model        string `json:"model"`
+				OutputConfig struct {
+					Effort string `json:"effort"`
+				} `json:"output_config"`
+				Thinking struct {
 					Type string `json:"type"`
 				} `json:"thinking"`
 			}
 			requests := make(chan modelRequest, 4)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path != "/v1/chat/completions" {
+				if r.URL.Path != "/v1/messages" {
 					http.NotFound(w, r)
 					return
 				}
@@ -51,10 +52,7 @@ func TestReasoningEffortNativeDSHE2E(t *testing.T) {
 					return
 				}
 				requests <- body
-				w.Header().Set("Content-Type", "text/event-stream")
-				fmt.Fprint(w, "data: {\"id\":\"r1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"done\"},\"finish_reason\":null}]}\n\n")
-				fmt.Fprint(w, "data: {\"id\":\"r1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":1,\"total_tokens\":101}}\n\n")
-				fmt.Fprint(w, "data: [DONE]\n\n")
+				writeDSHMessageStream(w, body.Model, "done", "end_turn")
 			}))
 			defer server.Close()
 			home := filepath.Join(t.TempDir(), "agent")
@@ -97,7 +95,7 @@ func TestReasoningEffortNativeDSHE2E(t *testing.T) {
 				}
 				select {
 				case body := <-requests:
-					if body.Model != profile.ModelID || body.ReasoningEffort != test.want || body.Thinking.Type != test.thinking {
+					if body.Model != profile.ModelID || body.OutputConfig.Effort != test.want || body.Thinking.Type != test.thinking {
 						t.Fatalf("%s model request = %+v; want effort %q, thinking %q", phase, body, test.want, test.thinking)
 					}
 				default:
