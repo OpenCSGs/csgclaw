@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowUp, ChevronRight, RotateCcw, Trash2 } from "lucide-react";
 
 import {
@@ -24,6 +24,55 @@ type QueueAction = "withdraw" | "delete" | "send";
 
 function previewText(text: string): string {
   return text.replace(/<at\s+user_id="[^"]+">([\s\S]*?)<\/at>/g, "$1");
+}
+
+function QueuePreview({ text }: { text: string }) {
+  const container = useRef<HTMLDivElement>(null);
+  const label = useRef<HTMLSpanElement>(null);
+  const [truncated, setTruncated] = useState(false);
+
+  useLayoutEffect(() => {
+    const host = container.current;
+    if (!host) return;
+    // Compare against the full row without the chevron, even while expanded.
+    const measure = () => {
+      const line = label.current;
+      if (!line || !host.clientWidth) return;
+      const expanded = line.closest("details[open]");
+      if (expanded) line.style.whiteSpace = "nowrap";
+      const overflow = line.scrollWidth > host.clientWidth;
+      if (expanded) line.style.removeProperty("white-space");
+      setTruncated(overflow);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(host);
+    document.fonts?.addEventListener("loadingdone", measure);
+    return () => {
+      observer.disconnect();
+      document.fonts?.removeEventListener("loadingdone", measure);
+    };
+  }, [text]);
+
+  const content = (
+    <span ref={label} className={styles.text}>
+      {text}
+    </span>
+  );
+  return (
+    <div ref={container}>
+      {truncated ? (
+        <details className={styles.preview}>
+          <summary>
+            <ChevronRight size="var(--text-sm-size)" aria-hidden />
+            {content}
+          </summary>
+        </details>
+      ) : (
+        content
+      )}
+    </div>
+  );
 }
 
 export function PendingMessageQueue({
@@ -307,12 +356,7 @@ export function PendingMessageQueue({
             <li className={styles.item} key={item.id}>
               <span className={styles.index}>{index + 1}</span>
               <div className={styles.itemBody}>
-                <details className={styles.preview}>
-                  <summary>
-                    <ChevronRight size={14} aria-hidden />
-                    <span className={styles.text}>{preview}</span>
-                  </summary>
-                </details>
+                <QueuePreview text={preview} />
                 {timedOut && (
                   <p role="alert" className={styles.error}>
                     {t("pendingMessageStopTimedOut")}
@@ -332,15 +376,15 @@ export function PendingMessageQueue({
                   type="button"
                   onClick={() => void withdraw(item)}
                 >
-                  <RotateCcw aria-hidden size={12} />
+                  <RotateCcw aria-hidden size="var(--text-xs-size)" />
                   {busyAction === "withdraw" ? t("withdrawingPendingMessage") : t("withdrawPendingMessage")}
                 </button>
                 <button className={styles.delete} disabled={disabled} type="button" onClick={() => void remove(item)}>
-                  <Trash2 aria-hidden size={12} />
+                  <Trash2 aria-hidden size="var(--text-xs-size)" />
                   {busyAction === "delete" ? t("deletingPendingMessage") : t("deletePendingMessage")}
                 </button>
                 <button className={styles.send} disabled={disabled} type="button" onClick={() => void sendNow(item)}>
-                  <ArrowUp aria-hidden size={12} />
+                  <ArrowUp aria-hidden size="var(--text-xs-size)" />
                   {busyAction === "send"
                     ? t("sendingPendingMessage")
                     : timedOut

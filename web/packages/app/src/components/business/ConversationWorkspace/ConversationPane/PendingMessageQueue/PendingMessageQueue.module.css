@@ -3,12 +3,12 @@
   min-width: 0;
   background: var(--panel-soft);
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   box-sizing: border-box;
   isolation: isolate;
   justify-self: stretch;
-  margin: 0 0 8px;
-  padding: 10px 12px;
+  margin: 0 0 var(--space-2);
+  padding: var(--space-2) var(--space-3);
   position: relative;
   width: 100%;
   z-index: 1;
@@ -33,32 +33,31 @@
   align-items: center;
   display: flex;
   justify-content: space-between;
-  padding: 0 2px 8px;
+  padding: 0 var(--space-0-5) var(--space-2);
 }
 
 .heading {
   align-items: baseline;
   display: flex;
-  gap: 10px;
+  gap: var(--space-2);
   min-width: 0;
 }
 
 .title {
   color: var(--text);
   flex-shrink: 0;
-  font-size: 12px;
-  font-weight: 600;
+  font: var(--text-xs-semibold);
 }
 
 .count {
   color: var(--muted);
-  font-weight: 500;
-  margin-left: 2px;
+  font-weight: var(--font-weight-medium);
+  margin-left: var(--space-0-5);
 }
 
 .hint {
   color: var(--muted);
-  font-size: 12px;
+  font: var(--text-xs-normal);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -69,7 +68,7 @@
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--space-2);
   list-style: none;
   margin: 0;
   padding: 0;
@@ -79,18 +78,18 @@
   align-items: center;
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   display: flex;
-  gap: 10px;
+  gap: var(--space-2);
   justify-content: space-between;
-  padding: 8px 10px;
+  padding: var(--space-2) var(--space-3);
 }
 
 .index {
   color: var(--muted);
   flex-shrink: 0;
-  font-size: 12px;
-  min-width: 12px;
+  font: var(--text-xs-normal);
+  min-width: var(--space-3);
   text-align: right;
 }
 
@@ -103,13 +102,14 @@
   align-items: center;
   display: flex;
   flex-shrink: 0;
-  gap: 2px;
+  gap: var(--space-0-5);
 }
 
 .text {
+  display: block;
+  min-width: 0;
   color: var(--text);
-  font-size: 13px;
-  line-height: 1.4;
+  font: var(--text-sm-normal);
   margin: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -119,8 +119,8 @@
 .meta {
   color: var(--muted);
   display: block;
-  font-size: 11px;
-  margin-top: 2px;
+  font: var(--text-xs-normal);
+  margin-top: var(--space-0-5);
 }
 
 .withdraw,
@@ -129,68 +129,67 @@
   align-items: center;
   background: transparent;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-base);
   color: var(--muted);
   cursor: pointer;
   display: inline-flex;
   flex-shrink: 0;
-  font-size: 12px;
-  gap: 4px;
-  padding: 4px 8px;
+  font: var(--text-xs-normal);
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-2);
 }
 
 .withdraw:hover:not(:disabled),
 .send:hover:not(:disabled) {
-  background: var(--primary-soft);
+  background: var(--control-hover-background);
   color: var(--text);
 }
 
 .delete:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--danger) 10%, transparent);
-  color: var(--danger);
+  background: var(--danger-hover-background);
+  color: var(--danger-text);
 }
 
 .withdraw:disabled,
 .send:disabled,
 .delete:disabled {
   cursor: default;
-  opacity: 0.5;
+  color: var(--button-disabled-text);
 }
 
 .error {
-  color: var(--danger);
-  font-size: 12px;
-  margin: 0 2px 6px;
+  color: var(--danger-text);
+  font: var(--text-xs-normal);
+  margin: 0 var(--space-0-5) var(--space-2);
 }
 
 .confirm {
-  background: color-mix(in srgb, var(--danger) 6%, var(--panel));
-  border: 1px solid color-mix(in srgb, var(--danger) 24%, var(--line));
-  border-radius: 8px;
-  margin-bottom: 6px;
-  padding: 8px 10px;
+  background: var(--button-danger-outline-background);
+  border: 1px solid var(--button-danger-outline-border);
+  border-radius: var(--radius-md);
+  margin-bottom: var(--space-2);
+  padding: var(--space-2) var(--space-3);
 }
 
 .confirmText {
   color: var(--text);
-  font-size: 12px;
-  line-height: 1.45;
-  margin: 0 0 6px;
+  font: var(--text-xs-normal);
+  margin: 0 0 var(--space-2);
 }
 
 .confirmActions {
   display: flex;
-  gap: 6px;
+  gap: var(--space-2);
   justify-content: flex-end;
 }
 
 .confirmCancel,
 .confirmPrimary {
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-base);
   cursor: pointer;
-  font-size: 12px;
-  padding: 4px 9px;
+  font: var(--text-xs-normal);
+  padding: var(--space-1) var(--space-2);
 }
 
 .confirmCancel {
@@ -204,17 +203,25 @@
 }
 
 .confirmPrimary {
-  background: var(--danger);
-  color: var(--on-danger, #fff);
+  background: var(--button-danger-background);
+  color: var(--white);
 }
 
 .preview summary {
+  border-radius: var(--radius-sm);
   display: flex;
   align-items: center;
   cursor: pointer;
   gap: var(--space-1);
   list-style: none;
 }
+.preview summary:focus-visible,
+.actions button:focus-visible,
+.confirmActions button:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
 .preview summary::-webkit-details-marker {
   display: none;
 }

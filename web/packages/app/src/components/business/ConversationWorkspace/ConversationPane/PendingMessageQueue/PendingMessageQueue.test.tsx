@@ -330,6 +330,60 @@ describe("PendingMessageQueue", () => {
   });
 
   it.each(["", "thread-1"])(
+    "only offers expansion when the text exceeds the available width (thread=%s)",
+    async (threadRootID) => {
+      const user = userEvent.setup();
+      const entry = { ...item, thread_root_id: threadRootID, text: "Review the report" };
+      vi.mocked(getParticipantQueue).mockResolvedValue({ participant_id: "pt-1", items: [entry] });
+      let resize = () => {};
+      vi.stubGlobal(
+        "ResizeObserver",
+        class {
+          constructor(callback: () => void) {
+            resize = callback;
+          }
+          observe() {}
+          disconnect() {}
+        },
+      );
+      try {
+        render(
+          <PendingMessageQueue
+            participantID="pt-1"
+            roomID="room-1"
+            threadRootID={threadRootID}
+            inThread={Boolean(threadRootID)}
+            t={translate}
+          />,
+        );
+        const label = await screen.findByText(entry.text);
+        const host = label.parentElement!;
+        let width = 120;
+        Object.defineProperty(host, "clientWidth", { get: () => width });
+        const measure = () => {
+          Object.defineProperty(screen.getByText(entry.text), "scrollWidth", { configurable: true, value: 120 });
+          act(() => resize());
+        };
+        measure();
+        expect(host.querySelector("summary,svg")).toBeNull();
+        await user.click(label);
+        expect(host.querySelector("details")).toBeNull();
+        width = 80;
+        measure();
+        await user.click(screen.getByText(entry.text));
+        expect(host.querySelector("details")?.open).toBe(true);
+        measure();
+        expect(host.querySelector("details")?.open).toBe(true);
+        width = 120;
+        measure();
+        expect(host.querySelector("summary,svg")).toBeNull();
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    },
+  );
+
+  it.each(["", "thread-1"])(
     "sends and retries the selected long message in one click per action (thread=%s)",
     async (threadRootID) => {
       const prefix = "same beginning ".repeat(100);
@@ -355,9 +409,7 @@ describe("PendingMessageQueue", () => {
       const poll = interval.mock.calls.find(([, ms]) => ms === 2000)?.[0];
       interval.mockRestore();
       if (typeof poll !== "function") throw new Error("Missing queue poll");
-      const row = await screen.findByText(second.text);
-      await user.click(row);
-      expect(row.closest("details")?.open).toBe(true);
+      await screen.findByText(second.text);
       await user.click(screen.getAllByRole("button", { name: "立即发送" })[1]);
       expect(send).toHaveBeenCalledWith("pt-1", "room-1", threadRootID, second.id);
       expect(screen.queryByRole("dialog")).toBeNull();
@@ -419,7 +471,7 @@ describe("PendingMessageQueue", () => {
     });
 
     await screen.findByText("second outbox row");
-    expect(screen.getAllByRole("listitem").map((row) => row.querySelector("summary")?.textContent)).toEqual([
+    expect(screen.getAllByRole("listitem").map((row) => row.querySelector(`.${styles.text}`)?.textContent)).toEqual([
       "first outbox row",
       "second outbox row",
     ]);
