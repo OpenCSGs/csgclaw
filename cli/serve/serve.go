@@ -206,7 +206,7 @@ func (c serveCmd) Run(ctx context.Context, run *command.Context, args []string, 
 		return err
 	}
 	if *daemon {
-		if err := validateDaemonPaths(*logPath, *pidPath); err != nil {
+		if err := prepareDaemonPaths(*logPath, *pidPath); err != nil {
 			return err
 		}
 	} else {
@@ -347,7 +347,7 @@ func (c internalServeCmd) Run(ctx context.Context, run *command.Context, args []
 	if err := resetOutdatedLocalStore(timer); err != nil {
 		return err
 	}
-	if err := validateDaemonPaths(*logPath, *pidPath); err != nil {
+	if err := prepareDaemonPaths(*logPath, *pidPath); err != nil {
 		return err
 	}
 	recordLogLocations(logLocations{daemonLog: *logPath})
@@ -531,9 +531,6 @@ func serveBackground(run *command.Context, cfg config.Config, globals command.Gl
 	exe, err := os.Executable()
 	if err != nil {
 		return fmt.Errorf("resolve executable: %w", err)
-	}
-	if err := os.MkdirAll(filepath.Dir(logPath), 0o755); err != nil {
-		return fmt.Errorf("create log dir: %w", err)
 	}
 	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
@@ -1187,9 +1184,6 @@ func defaultServerPIDPath() (string, error) {
 }
 
 func writePIDFile(path string, pid int) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return fmt.Errorf("create pid dir: %w", err)
-	}
 	if err := os.WriteFile(path, []byte(strconv.Itoa(pid)+"\n"), 0o644); err != nil {
 		return fmt.Errorf("write pid file: %w", err)
 	}

@@ -60,18 +60,36 @@ func recordLogLocations(current logLocations) {
 
 // Check both the launcher (before opening the log) and the daemon (before
 // publishing the index or writing a PID that shutdown will later remove).
-func validateDaemonPaths(logPath, pidPath string) error {
+func prepareDaemonPaths(logPath, pidPath string) error {
 	root, err := config.DefaultDir()
 	if err != nil {
 		return err
 	}
 	index := filepath.Join(root, logIndexName)
 	for _, output := range []struct{ flag, path string }{{"--log", logPath}, {"--pid", pidPath}} {
-		if output.path != "" && isLogIndexPath(index, output.path) {
+		if output.path == "" {
+			continue
+		}
+		// A parent such as missing/.. can only be compared by identity
+		// after the directories needed for the write exist.
+		if err := os.MkdirAll(daemonOutputDir(output.path), 0o755); err != nil {
+			return fmt.Errorf("create directory for %s: %w", output.flag, err)
+		}
+		if isLogIndexPath(index, output.path) {
 			return fmt.Errorf("%s cannot point to the log index %s", output.flag, index)
 		}
 	}
 	return nil
+}
+
+// Split preserves symlink/.. for the filesystem to traverse. Dir and Join
+// would remove those two components before the filesystem sees the link.
+func daemonOutputDir(path string) string {
+	dir, _ := filepath.Split(path)
+	if dir == "" {
+		return "."
+	}
+	return dir
 }
 
 func isLogIndexPath(index, path string) bool {
@@ -88,7 +106,8 @@ func isLogIndexPath(index, path string) bool {
 			break
 		}
 		if !filepath.IsAbs(dest) {
-			dest = filepath.Join(filepath.Dir(path), dest)
+			parent, _ := filepath.Split(path)
+			dest = parent + dest
 		}
 		path = dest
 	}
@@ -99,8 +118,8 @@ func isLogIndexPath(index, path string) bool {
 	if name != logIndexName {
 		return false
 	}
-	dir, err := os.Stat(filepath.Dir(path))
-	root, rootErr := os.Stat(filepath.Dir(index))
+	dir, err := os.Stat(daemonOutputDir(path))
+	root, rootErr := os.Stat(daemonOutputDir(index))
 	return err == nil && rootErr == nil && os.SameFile(dir, root)
 }
 
@@ -145,7 +164,16 @@ func writeLogIndex(root string, current logLocations) error {
 	case current.foreground:
 		index.Server = &serverLogs{Mode: "foreground", Output: "stdout/stderr"}
 	case current.daemonLog != "":
-		logPath, err := filepath.Abs(current.daemonLog)
+		// The launcher has already opened the log. On Unix, resolve links
+		// before Abs can collapse a parent traversal across a symlink.
+		logPath := current.daemonLog
+		if runtime.GOOS != "windows" && strings.Contains(logPath, "../") {
+			logPath, err = filepath.EvalSymlinks(logPath)
+			if err != nil {
+				return err
+			}
+		}
+		logPath, err = filepath.Abs(logPath)
 		if err != nil {
 			return err
 		}

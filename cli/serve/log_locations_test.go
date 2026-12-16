@@ -166,3 +166,63 @@ func TestLogIndexAliases(t *testing.T) {
 		t.Fatal("rejected a separate file with the same name")
 	}
 }
+
+func TestDaemonPathsTraverseSymlinkBeforeParent(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Win32 normalizes parent components before following directory links")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Chdir(home)
+	root := filepath.Join(home, ".csgclaw")
+	nested := filepath.Join(root, "nested")
+	if err := os.MkdirAll(nested, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(nested, "alias"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Keep the raw path: filepath.Join would remove alias/.. before the test.
+	target := "alias/../logs.json"
+	if err := os.Symlink(target, "indirect"); err != nil {
+		t.Fatal(err)
+	}
+	index := filepath.Join(root, "logs.json")
+	for _, path := range []string{home + "/" + target, target, "indirect", "alias/../missing/../logs.json"} {
+		for _, flag := range []string{"--pid", "--log"} {
+			err := NewServeCmd().Run(t.Context(), testContext(), []string{"--daemon", flag, path}, command.GlobalOptions{Config: root})
+			if err == nil || !strings.Contains(err.Error(), flag) {
+				t.Errorf("expected %s %q to conflict with the missing index, got %v", flag, path, err)
+			}
+			if _, err := os.Lstat(index); !os.IsNotExist(err) {
+				t.Fatalf("index created before rejecting %s %q: %v", flag, path, err)
+			}
+		}
+	}
+
+	logPath := "alias/../custom.log"
+	if err := os.WriteFile(logPath, []byte("daemon output"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeLogIndex(root, logLocations{daemonLog: logPath}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got logIndex
+	if err := json.Unmarshal(data, &got); err != nil || got.Server == nil {
+		t.Fatalf("invalid index: %s, %v", data, err)
+	}
+	actual, err := os.Stat(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	indexed, err := os.Stat(got.Server.Log)
+	if err != nil || !filepath.IsAbs(got.Server.Log) || !os.SameFile(actual, indexed) {
+		t.Errorf("indexed path %q does not point to the daemon log: %v", got.Server.Log, err)
+	}
+}
