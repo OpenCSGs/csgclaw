@@ -358,3 +358,59 @@ func TestRelayIdentityDeviceVisibility(t *testing.T) {
 		})
 	}
 }
+
+func TestRelayStoredDeviceVisibility(t *testing.T) {
+	var viewer auth.Status
+	restore := stubAuthStatus(func(*http.Request) (auth.Status, error) { return viewer, nil })
+	defer restore()
+	stored := im.Message{ID: "old", SenderID: "u-admin", Content: "hello", Metadata: map[string]any{"relay_origin": true, "relay_account": "owner", "relay_account_name": "Alice", "relay_device": "Private Laptop"}}
+	h := &Handler{im: im.NewServiceFromBootstrap(im.Bootstrap{CurrentUserID: "u-admin", Users: []im.User{{ID: "u-admin"}}, Rooms: []im.Room{{ID: "room-1", Members: []string{"u-admin"}, Messages: []im.Message{stored}}}})}
+	routes := h.Routes()
+	var tag string
+	for _, tc := range []struct {
+		name, uuid        string
+		signedIn, visible bool
+	}{
+		{"legacy cross-account", "other", true, false},
+		{"owner", "owner", true, true},
+		{"signed out", "owner", false, false},
+		{"signed in again", "owner", true, true},
+		{"switched", "other", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			viewer = auth.Status{Authenticated: tc.signedIn, UserUUID: tc.uuid}
+			for _, query := range []string{"", "&limit=10&validate=true&refresh_id=old"} {
+				req := httptest.NewRequest("GET", "/api/v1/messages?room_id=room-1"+query, nil)
+				if query != "" && tag != "" {
+					req.Header.Set("If-None-Match", tag)
+				}
+				rec := httptest.NewRecorder()
+				routes.ServeHTTP(rec, req)
+				body := rec.Body.String()
+				if rec.Code != 200 || !strings.Contains(body, "Alice") || strings.Contains(body, "Private Laptop") != tc.visible {
+					t.Fatalf("unexpected response %d %s", rec.Code, body)
+				}
+				if query != "" {
+					tag = rec.Header().Get("ETag")
+					if tag == "" {
+						t.Fatal("missing ETag")
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestRelayStoredDeviceNestedCopies(t *testing.T) {
+	m := im.Message{Metadata: map[string]any{"relay_origin": true, "relay_account": "owner", "relay_device": "Private Laptop"}}
+	root := im.Message{Thread: &im.ThreadSummary{LatestReply: &m}}
+	event := imEventResponse{Message: &root, Thread: &im.ThreadView{Root: m, Context: []im.Message{m}, Replies: []im.Message{m}, Summary: *root.Thread}, Room: &im.Room{SidebarMessages: []im.Message{m}, Messages: []im.Message{root}}}
+	hidden := relayViewer(func() string { return "other" }).event(event)
+	body, err := json.Marshal(hidden)
+	if err != nil || strings.Contains(string(body), "relay_device") {
+		t.Fatalf("nested device: %s, %v", body, err)
+	}
+	if event.Thread.Context[0].Metadata["relay_device"] != "Private Laptop" || root.Thread.LatestReply.Metadata["relay_device"] != "Private Laptop" {
+		t.Fatal("redaction mutated source")
+	}
+}

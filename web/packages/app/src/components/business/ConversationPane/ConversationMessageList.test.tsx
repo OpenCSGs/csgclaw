@@ -1,3 +1,5 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { workspaceQueryKeys } from "@/hooks/workspace/workspaceQueries";
 import { createRef } from "react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -52,14 +54,19 @@ it("labels Relay messages with the remote account or computer while keeping loca
     },
   };
   const messages = [local, remote, unknown, account];
+  const client = new QueryClient();
+  const key = workspaceQueryKeys.authStatus();
+  client.setQueryData(key, { authenticated: true, user_uuid: "user-uuid" });
   render(
-    <ConversationMessageList
-      {...props}
-      conversation={{ ...props.conversation, messages }}
-      visibleMessages={messages}
-      currentUserID="manager"
-      t={createTranslator("zh")}
-    />,
+    <QueryClientProvider client={client}>
+      <ConversationMessageList
+        {...props}
+        conversation={{ ...props.conversation, messages }}
+        visibleMessages={messages}
+        currentUserID="manager"
+        t={createTranslator("zh")}
+      />
+    </QueryClientProvider>,
   );
   expect(screen.getByText("来自 Work PC")).toBeVisible();
   expect(screen.getByText("远端设备")).toBeVisible();
@@ -72,6 +79,13 @@ it("labels Relay messages with the remote account or computer while keeping loca
   const card = await screen.findByRole("dialog", { name: "详情预览 alice" });
   expect(card).toHaveTextContent("user-uuid");
   expect(card).toHaveTextContent("来自 Home PC");
+  client.setQueryData(key, { authenticated: false, user_uuid: "user-uuid" });
+  await waitFor(() => expect(document.body).not.toHaveTextContent("Home PC"));
+  client.setQueryData(key, { authenticated: true, user_uuid: "user-uuid" });
+  await waitFor(() => expect(card).toHaveTextContent("来自 Home PC"));
+  client.setQueryData(key, { authenticated: true, user_uuid: "other" });
+  await waitFor(() => expect(document.body).not.toHaveTextContent("Home PC"));
+  expect(card).toHaveTextContent("alice");
   expect(props.onPreviewUser).not.toHaveBeenCalled();
 });
 

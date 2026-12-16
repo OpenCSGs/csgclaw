@@ -185,6 +185,7 @@ func (h *Handler) listTaskConversations(w http.ResponseWriter, r *http.Request) 
 		offset = total
 	}
 	end := offset + min(limit, total-offset)
+	viewer := relayViewerFor(r)
 	page := make([]taskConversationRoom, 0, end-offset)
 	for _, storedRoom := range rooms[offset:end] {
 		room := storedRoom
@@ -193,7 +194,7 @@ func (h *Handler) listTaskConversations(w http.ResponseWriter, r *http.Request) 
 			room.Messages = room.Messages[len(room.Messages)-1:]
 		}
 		room.Threads = nil
-		page = append(page, taskConversationRoom{Room: room, SearchMatch: match})
+		page = append(page, taskConversationRoom{Room: viewer.room(room), SearchMatch: viewer.messagePtr(match)})
 	}
 	writeJSON(w, http.StatusOK, taskConversationPage{Rooms: page, Total: total, HasMore: end < total})
 }

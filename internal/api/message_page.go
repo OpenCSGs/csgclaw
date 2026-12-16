@@ -38,6 +38,11 @@ func (h *Handler) writeMessagePage(w http.ResponseWriter, r *http.Request, chann
 		writeIMError(w, err)
 		return
 	}
+	// Redact before hashing so an account change invalidates the previous ETag.
+	viewer := relayViewerFor(r)
+	page.Messages = viewer.messages(page.Messages)
+	page.Refreshed = viewer.messages(page.Refreshed)
+	page.Sources = viewer.messages(page.Sources)
 	if query.Get("validate") == "true" {
 		// Hash only this requested page. Includes changes to existing messages, thread
 		// summaries and attachment removals, even for updates loaded from disk.

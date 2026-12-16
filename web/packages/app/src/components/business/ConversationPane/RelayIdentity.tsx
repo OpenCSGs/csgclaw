@@ -1,3 +1,6 @@
+import { skipToken, useQuery } from "@tanstack/react-query";
+import { workspaceQueryKeys } from "@/hooks/workspace/workspaceQueries";
+import type { AuthStatus } from "@/models/auth";
 import type { relayIdentity } from "./relayAuthor";
 import { useState } from "react";
 import { Monitor } from "lucide-react";
@@ -8,8 +11,21 @@ import styles from "./RelayIdentity.module.css";
 
 type Identity = NonNullable<ReturnType<typeof relayIdentity>>;
 
+// Cached messages can outlive the login that fetched them.
+function AccountDevice({ identity, t, card = false }: { identity: Identity; t: TranslateFn; card?: boolean }) {
+  const { data: auth } = useQuery<AuthStatus>({ queryKey: workspaceQueryKeys.authStatus(), queryFn: skipToken });
+  const visible = auth?.authenticated && auth.user_uuid === identity.account;
+  if (card) return visible ? identity.source : t("relayMessageRemoteDevice");
+  return visible ? (
+    <>
+      {" "}
+      · <bdi>{identity.device}</bdi>
+    </>
+  ) : null;
+}
+
 export function RelayAvatar({ identity, className, t }: { identity: Identity; className: string; t: TranslateFn }) {
-  const { account, name, source } = identity;
+  const { account, name } = identity;
   const [copied, setCopied] = useState<boolean | null>(null);
   const title = t("profilePreview") + " " + name;
   return (
@@ -19,7 +35,9 @@ export function RelayAvatar({ identity, className, t }: { identity: Identity; cl
       </PopoverTrigger>
       <PopoverContent className={styles.card} aria-label={title}>
         <strong>{name}</strong>
-        <span className={styles.origin}>AgenticHub · {account ? source : t("relayRemote")}</span>
+        <span className={styles.origin}>
+          AgenticHub · {account ? <AccountDevice identity={identity} t={t} card /> : t("relayRemote")}
+        </span>
         {account && (
           <>
             <div>
@@ -45,12 +63,7 @@ export function RelaySource({ identity, t }: { identity: Identity; t: TranslateF
     <small className={styles.origin}>
       {" "}
       · {t("relayRemote")}
-      {identity.account && identity.device ? (
-        <>
-          {" "}
-          · <bdi>{identity.device}</bdi>
-        </>
-      ) : null}
+      {identity.account && identity.device && <AccountDevice identity={identity} t={t} />}
     </small>
   );
 }
