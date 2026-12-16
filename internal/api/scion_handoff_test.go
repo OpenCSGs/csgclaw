@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -155,6 +156,42 @@ func TestScionHandoffFromIssueCommentPostsOnceInOriginalTaskTopic(t *testing.T) 
 			t.Fatalf("recipient %s: %v %v", id, admitted, err)
 		}
 	}
+	t.Run("distinct downstream tasks retry independently", func(t *testing.T) {
+		seen := map[string]bool{sent.ID: true}
+		for _, id := range []string{"review-13", "verify-14"} {
+			args["client_message_id"] = id
+			args["content"] = "Please handle " + id
+			var first, repeat im.Message
+			callTaskTool(t, client, "message_send", args, &first)
+			callTaskTool(t, client, "message_send", args, &repeat)
+			if first.ID == "" || seen[first.ID] || first.ID != repeat.ID || !strings.Contains(first.Content, id) {
+				t.Fatalf("unexpected handoff for %s: %q retry %q", id, first.ID, repeat.ID)
+			}
+			seen[first.ID] = true
+		}
+	})
+	delete(args, "client_message_id")
+	t.Run("assignment requires confirmed prerequisite files", func(t *testing.T) {
+		source, assignment := remote.issues[item.Number], remote.issues[next.Number]
+		defer func() { remote.issues[item.Number], remote.issues[next.Number] = source, assignment }()
+		ready := assignment
+		ready.Lane = "ready"
+		if err := json.Unmarshal([]byte(`{"relations":[{"kind":"blocked_by","number":2,"state":"closed","close_reason":"completed"}]}`), &ready); err != nil {
+			t.Fatal(err)
+		}
+		remote.issues[next.Number] = ready
+		initial := map[string]any{"room_id": room.ID, "thread_root_id": original.ID, "handoff_issue": next.Number, "mention_id": "qa", "content": "Please verify"}
+		missing := source
+		missing.Progress = nil
+		remote.issues[item.Number] = missing
+		if err := h.prepareScionHandoff(context.Background(), initial, "dev"); err == nil || !strings.Contains(err.Error(), "no confirmed file revision") {
+			t.Fatalf("expected revision error, got %v", err)
+		}
+		remote.issues[item.Number] = source
+		if err := h.prepareScionHandoff(context.Background(), initial, "dev"); err != nil {
+			t.Fatal(err)
+		}
+	})
 	args["thread_root_id"] = other.ID
 	if err := h.bindAutonomousRoomMessage(args, "message_send", room.ID, original.ID, event.ID); err == nil {
 		t.Fatal("handoff escaped the current task topic")

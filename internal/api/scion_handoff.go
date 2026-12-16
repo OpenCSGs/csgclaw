@@ -40,6 +40,12 @@ func (h *Handler) prepareScionHandoff(ctx context.Context, args map[string]any, 
 		if err != nil {
 			return err
 		}
+		if revision == "" {
+			// Do not notify a worker about an assignment it cannot claim.
+			if _, err := repositoryInputVersions(ctx, c, issue); err != nil {
+				return err
+			}
+		}
 		if linked := room.ScionIssueLinks[number].ThreadRootID; linked != "" && linked != platformText(args, "thread_root_id") {
 			return errors.New("send this handoff in the issue's original task topic")
 		}
@@ -81,9 +87,12 @@ func (h *Handler) prepareScionHandoff(ctx context.Context, args map[string]any, 
 		args["content"] = fmt.Sprintf("%s\n\n[#%d](%s)", body, number, link)
 	}
 	if revision != "" {
-		// Rewording or retrying a handoff must not wake the same recipient twice.
-		key := "delivery-handoff\x00" + target + "\x00" + revision
-		args["client_message_id"] = scionKey(room.ID, key, number)
+		// A delivery can trigger multiple tasks for the same recipient.
+		// Fall back to revision-based deduplication for callers without an ID.
+		if platformText(args, "client_message_id") == "" {
+			key := "delivery-handoff\x00" + target + "\x00" + revision
+			args["client_message_id"] = scionKey(room.ID, key, number)
+		}
 		versionURL := fmt.Sprintf("%s%s%s/commit/%s", scionOrigin, prefix, strings.Join(parts, "/"), revision)
 		if !strings.Contains(body, versionURL) {
 			args["content"] = fmt.Sprintf("%s · [%s](%s)", args["content"], revision[:8], versionURL)
