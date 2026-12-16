@@ -36,27 +36,11 @@ func (m *outputRateMeter) setModel(model string) {
 	m.reset()
 	m.model = model
 	modelName := model[strings.LastIndex(model, "/")+1:]
-	// The gateway's auto route can stream before it identifies the underlying
-	// model. Use the multilingual tokenizer for the live estimate.
-	if modelName == "auto" {
-		m.codec, _ = tokenizer.Get(tokenizer.O200kBase)
-		return
-	}
 	m.codec, _ = tokenizer.ForModel(tokenizer.Model(modelName))
-	if m.codec != nil {
-		return
-	}
-	// Use a multilingual vocabulary for live estimates when the model's
-	// native tokenizer is unavailable.
-	for _, family := range []string{
-		"gpt-5.", "gpt-5-", "gpt-6.", "gpt-6-", "qwen", "glm-", "glm5",
-		"mimo-", "deepseek-", "kimi-", "k3", "minimax-", "doubao-", "ark-code-",
-		"claude-", "gemini-",
-	} {
-		if strings.HasPrefix(modelName, family) {
-			m.codec, _ = tokenizer.Get(tokenizer.O200kBase)
-			break
-		}
+	if m.codec == nil {
+		// Estimate live rates with a multilingual vocabulary when the model's
+		// native tokenizer is unavailable, including for Auto routes.
+		m.codec, _ = tokenizer.Get(tokenizer.O200kBase)
 	}
 }
 
