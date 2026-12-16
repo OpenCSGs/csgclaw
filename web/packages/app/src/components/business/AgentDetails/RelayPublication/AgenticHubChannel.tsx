@@ -19,7 +19,7 @@ import { workspaceQueryKeys } from "@/hooks/workspace/workspaceQueries";
 import type { AuthStatus } from "@/models/auth";
 import type { TranslateFn } from "@/models/conversations";
 import { localizeAPIErrorWithDiagnostics } from "@/shared/i18n";
-import { AgenticHubPlazaMark } from "./AgenticHubPlazaMark";
+import agenticHubLogo from "./agentichub.svg";
 import dialogStyles from "./AgenticHubChannel.module.css";
 import styles from "../AgentDetailPane/AgentChannels.module.css";
 
@@ -123,7 +123,7 @@ export function AgenticHubChannel({
     <>
       <div className={`${styles["agent-channel-row"]} ${styles["agentichub-channel-row"]}`}>
         <span className={styles["agent-channel-icon"]} aria-hidden="true">
-          <AgenticHubPlazaMark size={28} />
+          <img className={dialogStyles.logo} src={agenticHubLogo} alt="" width={34} height={34} />
         </span>
         <span className={styles["agent-channel-main"]}>
           <span className={styles["agent-channel-name"]}>AgenticHub</span>
@@ -172,7 +172,7 @@ export function AgenticHubChannel({
                 t("agenticHubDisconnect")
               ) : (
                 <>
-                  <AgenticHubPlazaMark size={22} />
+                  <img className={dialogStyles.logo} src={agenticHubLogo} alt="" width={28} height={28} />
                   AgenticHub
                 </>
               )}
@@ -195,7 +195,7 @@ export function AgenticHubChannel({
                     <h3>{t("agenticHubRegistrationSite")}</h3>
                   </div>
                   <div className={dialogStyles.siteRow}>
-                    <AgenticHubPlazaMark size={26} />
+                    <img className={dialogStyles.logo} src={agenticHubLogo} alt="" width={32} height={32} />
                     <div className={dialogStyles.siteCopy}>
                       <strong>{site || t(needsLogin ? "relay_login_required" : "relaySiteMissing")}</strong>
                       {auth?.authenticated && account ? (

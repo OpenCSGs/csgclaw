@@ -67,8 +67,12 @@
   padding: var(--space-3);
 }
 
-.siteRow > svg {
+.logo {
   flex: none;
+}
+
+:global(:root[data-theme="dark"]) .logo {
+  filter: brightness(1.65);
 }
 
 .siteCopy,
