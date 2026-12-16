@@ -147,14 +147,13 @@
   flex: none;
 }
 
-.check {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  color: var(--muted);
-  font: var(--text-xs-normal);
+.signedIn {
+  color: var(--success-700);
+  font: var(--text-sm-medium);
 }
-.check button {
-  flex: none;
+.dot {
+  width: var(--space-2);
+  height: var(--space-2);
+  border-radius: var(--radius-full);
+  background: currentColor;
 }

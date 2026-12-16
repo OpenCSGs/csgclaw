@@ -23,15 +23,8 @@ export type RelayPublicationStatus = {
   agent?: { id: string; status: string; busy: boolean };
   error?: string;
 };
-export type RelaySiteCheck = {
-  site?: string;
-  result: "available" | "missing" | "login" | "denied" | "unknown";
-};
 export const fetchRelayBinding = (signal: AbortSignal): Promise<{ bound: boolean }> =>
-  get("api/v1/relay/site-check?binding_only=true", { signal });
-
-export const checkRelaySite = (signal: AbortSignal): Promise<RelaySiteCheck> =>
-  get("api/v1/relay/site-check", { signal });
+  get("api/v1/relay/binding", { signal });
 
 const path = (id: string) => `api/v1/agents/${encodeURIComponent(id)}/relay`;
 export const fetchRelayPublication = (id: string): Promise<RelayPublicationStatus> => get(path(id));

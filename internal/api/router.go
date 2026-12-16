@@ -26,7 +26,7 @@ func (h *Handler) registerCoreRoutes(router chi.Router) {
 		r.Options("/description-access", descriptionPreflight)
 		r.Get("/relay/favorites", h.handleCloudFavorites)
 		r.Put("/relay/favorites", h.handleCloudFavorites)
-		r.Get("/relay/site-check", h.handleRelaySiteCheck)
+		r.Get("/relay/binding", h.handleRelayBinding)
 		r.Get("/relay/agents", h.handleRelayCatalog)
 		r.Get("/relay/agents/{id}/template", h.handleRelayAgentTemplate)
 		r.Get("/relay/agents/{id}/profile", h.handleCloudProfile)

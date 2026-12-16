@@ -1,7 +1,7 @@
-import { skipToken, useQuery } from "@tanstack/react-query";
+import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 import { LockKeyhole, Link2, LogIn, Unlink2 } from "lucide-react";
-import { useId, useState, type ComponentProps } from "react";
-import { checkRelaySite, type AgenticHubConnectionSettings } from "@/api/relay";
+import { useEffect, useId, useState, type ComponentProps } from "react";
+import type { AgenticHubConnectionSettings } from "@/api/relay";
 import {
   Button,
   DialogBody,
@@ -21,6 +21,7 @@ import { workspaceQueryKeys } from "@/hooks/workspace/workspaceQueries";
 import type { AuthStatus } from "@/models/auth";
 import type { TranslateFn } from "@/models/conversations";
 import { localizeAPIErrorWithDiagnostics } from "@/shared/i18n";
+import { relayLoginKey, saveRelayLogin, type RelayLoginDraft } from "@/shared/storage/relayLogin";
 import agenticHubLogo from "./agentichub.svg";
 import dialogStyles from "./AgenticHubChannel.module.css";
 import styles from "../AgentDetailPane/AgentChannels.module.css";
@@ -62,7 +63,10 @@ export function AgenticHubChannel({
   readOnlySupported: boolean;
   t: TranslateFn;
 }) {
-  const { status, publish, unpublish } = controller;
+  const { agentID, status, publish, unpublish } = controller;
+  const client = useQueryClient();
+  const { data: draft } = useQuery<RelayLoginDraft | null>({ queryKey: relayLoginKey, queryFn: skipToken });
+  const [signedIn, setSignedIn] = useState(false);
   const { data: auth } = useQuery<AuthStatus>({ queryKey: workspaceQueryKeys.authStatus(), queryFn: skipToken });
   const [dialog, setDialog] = useState<"manage" | "disconnect" | null>(null);
   const modeGroup = useId();
@@ -90,50 +94,42 @@ export function AgenticHubChannel({
   const loginSite = auth?.opencsg_base_url || auth?.base_url || publication?.site;
   const mismatch = Boolean(auth?.authenticated && publication?.binding_mismatch);
   const otherSite = mismatch && auth?.base_url && publication?.site !== auth.base_url;
-  const shouldCheck =
-    dialog === "manage" &&
-    !!auth?.authenticated &&
-    !!publication?.configured &&
-    !hasRegistration &&
-    !status.isError &&
-    !mismatch;
-  const check = useQuery({
-    queryKey: ["relay-site-check", auth?.base_url, auth?.user_uuid, auth?.logged_in_at],
-    queryFn: ({ signal }) => checkRelaySite(signal),
-    enabled: shouldCheck,
-    retry: false,
-    refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
-  });
-  const result = !shouldCheck
-    ? null
-    : check.isFetching
-      ? "checking"
-      : check.isError || !check.data?.result
-        ? "unknown"
-        : check.data.site && auth?.base_url && check.data.site !== auth.base_url
-          ? "changed"
-          : check.data.result;
-  const checkMessages = {
-    checking: "agenticHubChecking",
-    available: "agenticHubAvailable",
-    unknown: "agenticHubUnverified",
-    missing: "agenticHubMissing",
-    login: "agenticHubLoginExpired",
-    denied: "agenticHubDenied",
-    changed: "agenticHubChanged",
-  } as const;
-  const blocked = result && result !== "available" && result !== "unknown";
   const account = auth?.user_id
     ? auth.name && auth.name !== auth.user_id
       ? `${auth.name} (@${auth.user_id})`
       : `@${auth.user_id}`
     : auth?.name;
   const needsLogin = !auth?.authenticated;
+  useEffect(() => {
+    if (!draft || draft.agentID !== agentID || needsLogin || status.isPending) return;
+    client.setQueryData(relayLoginKey, null);
+    saveRelayLogin(null);
+    setSettings(
+      personal ?? { ...draft.settings, keep_awake: draft.settings.keep_awake && !!publication?.keep_awake_supported },
+    );
+    setSignedIn(true);
+    setDialog("manage");
+    if (!publication?.configured && !mismatch)
+      void client.invalidateQueries({ queryKey: ["relay-publication", agentID] });
+  }, [
+    agentID,
+    client,
+    draft,
+    needsLogin,
+    status.isPending,
+    personal,
+    publication?.configured,
+    publication?.keep_awake_supported,
+    mismatch,
+  ]);
+  const close = () => {
+    if (draft?.agentID === agentID) client.setQueryData(relayLoginKey, null);
+    setSignedIn(false);
+    setDialog(null);
+  };
   const unavailable = status.isError || Boolean(publication?.error);
   const canConnect =
     !mismatch &&
-    !blocked &&
     !needsLogin &&
     publication?.configured &&
     !unavailable &&
@@ -155,8 +151,9 @@ export function AgenticHubChannel({
       <StatusBadge
         role="status"
         className={styles["agent-channel-status"]}
-        tone={connected && online ? "positive" : hasRegistration ? "warning" : "neutral"}
+        tone={connected ? (online ? "positive" : "neutral") : hasRegistration ? "warning" : "neutral"}
       >
+        {connected && <span aria-hidden="true" className={dialogStyles.dot} />}
         {statusText}
       </StatusBadge>
     );
@@ -228,7 +225,7 @@ export function AgenticHubChannel({
           ) : null}
         </span>
       </div>
-      <DialogRoot open={dialog !== null} onOpenChange={(value) => !value && !busy && setDialog(null)}>
+      <DialogRoot open={dialog !== null} onOpenChange={(value) => !value && !busy && close()}>
         <DialogContent className={dialogStyles.dialog} scrollBody>
           <DialogHeader className={dialogStyles.header}>
             <DialogTitle className={dialogStyles.title}>
@@ -248,6 +245,11 @@ export function AgenticHubChannel({
               <DialogDescription>{t("agenticHubDisconnectDescription")}</DialogDescription>
             ) : (
               <>
+                {signedIn && !needsLogin && !hasRegistration && !mismatch && (
+                  <div role="status" className={dialogStyles.signedIn}>
+                    {t("agenticHubLoginSuccess")}
+                  </div>
+                )}
                 <div className={dialogStyles.summary}>
                   <DialogDescription className={dialogStyles.subject}>
                     <strong>{agentName}</strong>
@@ -284,16 +286,6 @@ export function AgenticHubChannel({
                   ) : (
                     !needsLogin &&
                     !publication?.configured && <InlineError role="alert">{t("relaySiteMissing")}</InlineError>
-                  )}
-                  {result && (
-                    <div className={dialogStyles.check} role="status">
-                      <span>{t(checkMessages[result])}</span>
-                      {result !== "checking" && result !== "available" && (
-                        <Button variant="secondaryGray" size="sm" disabled={busy} onClick={() => void check.refetch()}>
-                          {t("agenticHubRecheck")}
-                        </Button>
-                      )}
-                    </div>
                   )}
                 </div>
                 {!hasRegistration || personal ? (
@@ -350,11 +342,19 @@ export function AgenticHubChannel({
             {(unavailable || mismatch) && dialog === "manage" ? <div>{refresh}</div> : null}
           </DialogBody>
           <DialogFooter className={dialogStyles.footer}>
-            <Button variant="secondaryGray" size="sm" disabled={busy} onClick={() => setDialog(null)}>
+            <Button variant="secondaryGray" size="sm" disabled={busy} onClick={close}>
               {t(dialog === "manage" && hasRegistration ? "done" : "cancel")}
             </Button>
             {dialog === "manage" && needsLogin && !status.isError ? (
-              <Button size="sm" variant="primary" onClick={onLogin} disabled={busy}>
+              <Button
+                size="sm"
+                variant="primary"
+                onClick={() => {
+                  client.setQueryData(relayLoginKey, { agentID, settings });
+                  onLogin();
+                }}
+                disabled={busy}
+              >
                 <LogIn size="var(--space-4)" aria-hidden="true" />
                 {t("relayLoginAction")}
               </Button>
@@ -367,7 +367,7 @@ export function AgenticHubChannel({
                 disabled={busy || needsLogin || mismatch || (dialog !== "disconnect" && !canConnect)}
                 onClick={() => {
                   const operation = dialog === "disconnect" ? unpublish.mutateAsync() : publish.mutateAsync(settings);
-                  void operation.then(() => setDialog(null)).catch(() => {});
+                  void operation.then(close).catch(() => {});
                 }}
               >
                 {dialog === "disconnect" ? null : <Link2 size="var(--space-4)" aria-hidden="true" />}

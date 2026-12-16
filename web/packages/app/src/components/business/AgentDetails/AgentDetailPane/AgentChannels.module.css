@@ -34,22 +34,27 @@
 }
 .agent-channel-main {
   min-width: 0;
-  display: grid;
-  justify-items: start;
-  gap: var(--space-1);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
   overflow-wrap: anywhere;
 }
 .agent-channel-name {
   color: var(--text);
   font: var(--text-sm-semibold);
 }
-.agent-channel-status {
+.agent-channel-status[data-kind="status"] {
+  min-height: var(--space-5);
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
   max-width: 100%;
   font: var(--text-xs-medium);
-  padding: var(--space-0-5) var(--space-2);
+  padding: var(--space-0) var(--space-2);
+}
+.agent-channel-main > .agent-channel-detail {
+  flex-basis: 100%;
 }
 .agent-channel-detail {
   color: var(--muted);

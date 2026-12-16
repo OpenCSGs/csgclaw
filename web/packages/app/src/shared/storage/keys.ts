@@ -34,3 +34,4 @@ export const PINNED_ENTITIES_STORAGE_KEY = "csgclaw.im.pinnedEntities.v1";
 export const CREATION_DRAFT_STORAGE_PREFIX = "csgclaw.im.creationDraft.v1";
 export const COMPOSER_DRAFT_STORAGE_PREFIX = "csgclaw.im.composerDraft.v1";
 export const COMPOSER_DRAFT_COPY_STORAGE_PREFIX = "csgclaw.im.composerDraftCopy.v1";
+export const RELAY_LOGIN_DRAFT_KEY = "csgclaw.relay.loginDraft.v1" as const;

@@ -997,3 +997,10 @@ func syncRelayVisibility(ctx context.Context, c *Client, id string, req PublishR
 	}
 	return req, nil
 }
+
+// HasSiteBinding checks the local registration without contacting either site.
+func (m *Manager) HasSiteBinding() bool {
+	m.identityMu.Lock()
+	defer m.identityMu.Unlock()
+	return m.boundSite != ""
+}

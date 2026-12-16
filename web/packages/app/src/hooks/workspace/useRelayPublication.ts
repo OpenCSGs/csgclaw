@@ -38,7 +38,7 @@ export function useRelayPublication(agentID: string) {
       window.dispatchEvent(new Event(RELAY_PUBLICATIONS_CHANGED_EVENT));
     },
   });
-  return { status, publish, unpublish };
+  return { agentID, status, publish, unpublish };
 }
 
 export type RelayPublicationController = ReturnType<typeof useRelayPublication>;

@@ -1,8 +1,12 @@
+import { fetchAuthStatus, beginAuthLogin } from "@/api/auth";
+import { useAuthController } from "@/hooks/workspace/useAuthController";
+import { saveRelayLogin, takeRelayLogin } from "@/shared/storage/relayLogin";
+import { RELAY_LOGIN_DRAFT_KEY } from "@/shared/storage/keys";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
-import { checkRelaySite, fetchRelayPublication, publishRelayAgent, unpublishRelayAgent } from "@/api/relay";
+import { fetchRelayPublication, publishRelayAgent, unpublishRelayAgent } from "@/api/relay";
 import { useRelayPublication } from "@/hooks/workspace/useRelayPublication";
 import { workspaceQueryKeys } from "@/hooks/workspace/workspaceQueries";
 import type { TranslateFn } from "@/models/conversations";
@@ -10,7 +14,6 @@ import { AgenticHubChannel } from "./AgenticHubChannel";
 
 vi.mock("@/api/relay", () => ({
   fetchRelayPublication: vi.fn(),
-  checkRelaySite: vi.fn(),
   publishRelayAgent: vi.fn(),
   unpublishRelayAgent: vi.fn(),
 }));
@@ -39,7 +42,6 @@ function Harness() {
 
 beforeEach(() => {
   vi.resetAllMocks();
-  vi.mocked(checkRelaySite).mockResolvedValue({ result: "available" });
   vi.mocked(fetchRelayPublication).mockResolvedValue(initial);
   vi.mocked(publishRelayAgent).mockResolvedValue({
     ...initial,
@@ -94,7 +96,7 @@ it("keeps the selected options after sign-in and waits for explicit confirmation
   expect(login).toHaveBeenCalledOnce();
   client.setQueryData(workspaceQueryKeys.authStatus(), { authenticated: true, user_id: "bob" });
   expect(await screen.findByText(/@bob/)).toBeVisible();
-  expect(await screen.findByText("agenticHubAvailable")).toBeVisible();
+  expect(await screen.findByText("agenticHubLoginSuccess")).toBeVisible();
   expect(screen.getByRole("radio", { name: "agenticHubReadOnlyMode" })).toBeChecked();
   expect(screen.getByRole("button", { name: "agenticHubConnectAction" })).toBeEnabled();
   expect(publishRelayAgent).not.toHaveBeenCalled();
@@ -132,30 +134,6 @@ function renderSignedIn() {
   );
 }
 
-it("checks the current site only when opening and allows a read-only retry", async () => {
-  const user = userEvent.setup();
-  vi.mocked(checkRelaySite).mockResolvedValueOnce({ result: "missing" });
-  renderSignedIn();
-  const open = await screen.findByRole("button", { name: "agenticHubConnect" });
-  expect(checkRelaySite).not.toHaveBeenCalled();
-  await user.click(open);
-  expect(await screen.findByText("agenticHubMissing")).toBeVisible();
-  expect(screen.getByText("login.test")).toBeVisible();
-  expect(screen.getByRole("button", { name: "agenticHubConnectAction" })).toBeDisabled();
-  await user.click(screen.getByRole("button", { name: "agenticHubRecheck" }));
-  expect(await screen.findByText("agenticHubAvailable")).toBeVisible();
-  expect(screen.getByRole("button", { name: "agenticHubConnectAction" })).toBeEnabled();
-  expect(publishRelayAgent).not.toHaveBeenCalled();
-});
-
-it("allows an explicit connection when discovery is inconclusive", async () => {
-  vi.mocked(checkRelaySite).mockRejectedValueOnce(new Error("timeout"));
-  renderSignedIn();
-  await userEvent.click(await screen.findByRole("button", { name: "agenticHubConnect" }));
-  expect(await screen.findByText("agenticHubUnverified")).toBeVisible();
-  expect(screen.getByRole("button", { name: "agenticHubConnectAction" })).toBeEnabled();
-});
-
 it.each([
   ["https://example.test", "agenticHubWrongAccount"],
   ["https://previous.test", "agenticHubWrongSite"],
@@ -174,5 +152,102 @@ it.each([
   await userEvent.click(screen.getByRole("button", { name: "agenticHubManageConnection" }));
   expect(screen.getByText("agenticHubRestoreBinding")).toBeVisible();
   expect(screen.getByText(site)).toBeVisible();
-  expect(checkRelaySite).not.toHaveBeenCalled();
+});
+
+vi.mock("@/api/auth", () => ({ fetchAuthStatus: vi.fn(), beginAuthLogin: vi.fn(), logoutAuth: vi.fn() }));
+vi.mock("@/shared/platform/externalNavigation", () => ({
+  prepareOAuthNavigation: () => ({ open: async () => true, close: vi.fn() }),
+}));
+const translate = ((key: string) => key) as TranslateFn;
+function LoginHarness() {
+  const auth = useAuthController(translate);
+  return (
+    <AgenticHubChannel
+      controller={useRelayPublication("agent-alpha")}
+      agentName="Alpha"
+      readOnlySupported
+      t={translate}
+      onLogin={() => {
+        void auth.login();
+        return false;
+      }}
+    />
+  );
+}
+function renderLogin() {
+  return render(
+    <QueryClientProvider client={new QueryClient()}>
+      <LoginHarness />
+    </QueryClientProvider>,
+  );
+}
+it("restores the same channel after a full OAuth navigation without auto-connecting", async () => {
+  const user = userEvent.setup();
+  vi.mocked(fetchAuthStatus).mockResolvedValue({ authenticated: false });
+  vi.mocked(beginAuthLogin).mockResolvedValue({ login_url: "https://example.test/login" });
+  const first = renderLogin();
+  await user.click(await screen.findByRole("button", { name: "agenticHubConnect" }));
+  await user.click(screen.getByRole("radio", { name: "agenticHubReadOnlyMode" }));
+  await user.click(screen.getByRole("switch"));
+  await user.click(screen.getByRole("button", { name: "relayLoginAction" }));
+
+  expect(sessionStorage.getItem(RELAY_LOGIN_DRAFT_KEY)).toBeTruthy();
+  first.unmount();
+  window.history.replaceState(null, "", "/#/agents/agent-alpha?auth_result=success&tab=channels");
+  vi.mocked(fetchAuthStatus).mockResolvedValue({ authenticated: true, user_id: "alice" });
+  renderLogin();
+  expect(await screen.findByText("agenticHubLoginSuccess")).toBeVisible();
+  expect(screen.getByRole("radio", { name: "agenticHubReadOnlyMode" })).toBeChecked();
+  expect(screen.getByRole("switch")).not.toBeChecked();
+  expect(screen.getByRole("button", { name: "agenticHubConnectAction" })).toBeEnabled();
+  expect(publishRelayAgent).not.toHaveBeenCalled();
+  expect(takeRelayLogin()).toBeNull();
+  expect(location.hash).toBe("#/agents/agent-alpha?tab=channels");
+  await user.keyboard("{Escape}");
+  await user.click(await screen.findByRole("button", { name: "agenticHubConnect" }));
+  expect(screen.queryByText("agenticHubLoginSuccess")).toBeNull();
+});
+
+it("does not restore a failed login", async () => {
+  saveRelayLogin({ agentID: "agent-alpha", settings });
+  window.history.replaceState(null, "", "/#/agents/agent-alpha?auth_result=failed&tab=channels");
+  vi.mocked(fetchAuthStatus).mockResolvedValue({ authenticated: false });
+  renderLogin();
+  expect(await screen.findByRole("button", { name: "agenticHubConnect" })).toBeVisible();
+  expect(takeRelayLogin()).toBeNull();
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("does not reopen a cancelled dialog on a later sign-in", async () => {
+  const user = userEvent.setup();
+  const client = new QueryClient();
+  client.setQueryData(workspaceQueryKeys.authStatus(), { authenticated: false });
+  render(
+    <QueryClientProvider client={client}>
+      <Harness />
+    </QueryClientProvider>,
+  );
+  await user.click(await screen.findByRole("button", { name: "agenticHubConnect" }));
+  await user.click(screen.getByRole("button", { name: "relayLoginAction" }));
+  await user.click(screen.getByRole("button", { name: "cancel" }));
+  client.setQueryData(workspaceQueryKeys.authStatus(), { authenticated: true, user_id: "alice" });
+  await user.click(await screen.findByRole("button", { name: "agenticHubConnect" }));
+  expect(screen.queryByText("agenticHubLoginSuccess")).toBeNull();
+  expect(publishRelayAgent).not.toHaveBeenCalled();
+});
+
+it("discards expired drafts and never applies another agent's choices", async () => {
+  sessionStorage.setItem(
+    RELAY_LOGIN_DRAFT_KEY,
+    JSON.stringify({ agentID: "agent-alpha", settings, savedAt: Date.now() - 11 * 60_000 }),
+  );
+  expect(takeRelayLogin()).toBeNull();
+  saveRelayLogin({ agentID: "agent-beta", settings });
+  window.history.replaceState(null, "", "/#/agents/agent-alpha?auth_result=success&tab=channels");
+  vi.mocked(fetchAuthStatus).mockResolvedValue({ authenticated: true, user_id: "alice" });
+  renderLogin();
+  await userEvent.click(await screen.findByRole("button", { name: "agenticHubConnect" }));
+  expect(screen.queryByText("agenticHubLoginSuccess")).toBeNull();
+  expect(screen.getByRole("radio", { name: "agenticHubStandardMode" })).toBeChecked();
+  expect(publishRelayAgent).not.toHaveBeenCalled();
 });

@@ -14,6 +14,7 @@ import {
 import type { AuthEnvironmentDraft } from "@/models/authEnvironment";
 import type { TranslateFn } from "@/models/conversations";
 import { avatarFallbackText } from "@/shared/avatar";
+import { relayLoginKey, saveRelayLogin, takeRelayLogin, type RelayLoginDraft } from "@/shared/storage/relayLogin";
 import { prepareOAuthNavigation } from "@/shared/platform/externalNavigation";
 import { readStoredAuthEnvironmentDraft, writeStoredAuthEnvironmentDraft } from "@/shared/storage/authEnvironment";
 import { workspaceQueryKeys } from "./workspaceQueries";
@@ -148,6 +149,7 @@ export function useAuthController(t: TranslateFn): AuthController {
         if (!loginResp.login_url) {
           throw new Error(t("csghubLoginURLMissing"));
         }
+        saveRelayLogin(queryClient.getQueryData<RelayLoginDraft | null>(relayLoginKey));
         markPendingAuthLogin();
         setLoginPending(true);
         if (!(await navigation.open(loginResp.login_url))) {
@@ -155,6 +157,7 @@ export function useAuthController(t: TranslateFn): AuthController {
         }
       } catch (err) {
         navigation.close();
+        saveRelayLogin(null);
         clearPendingAuthLogin();
         setLoginPending(false);
         setAuthError(authErrorMessage(err, t("csghubLoginFailed")));
@@ -162,7 +165,7 @@ export function useAuthController(t: TranslateFn): AuthController {
         setBusyAction("");
       }
     },
-    [busyAction, environment, status.logged_in_at, t],
+    [busyAction, environment, queryClient, status.logged_in_at, t],
   );
 
   const logout = useCallback(async () => {
@@ -214,6 +217,8 @@ export function useAuthController(t: TranslateFn): AuthController {
 
     const callbackResult = consumeAuthCallbackResult();
     if (callbackResult.result === "success") {
+      const draft = takeRelayLogin();
+      if (draft) queryClient.setQueryData(relayLoginKey, draft);
       markPendingAuthLogin();
       setLoginPending(false);
       return;
@@ -221,6 +226,7 @@ export function useAuthController(t: TranslateFn): AuthController {
     if (callbackResult.result !== "failed") {
       return;
     }
+    saveRelayLogin(null);
     clearPendingAuthLogin();
     setLoginPending(false);
     setAuthError(
@@ -230,7 +236,7 @@ export function useAuthController(t: TranslateFn): AuthController {
           ? t("csghubCallbackInvalid")
           : t("csghubCallbackUnavailable"),
     );
-  }, [t]);
+  }, [queryClient, t]);
 
   useEffect(() => {
     if (!statusQuery.isFetched) {

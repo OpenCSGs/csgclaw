@@ -302,18 +302,7 @@ func (h *Handler) queueAgentPublication(id string, startup bool) error {
 	return h.relayManager.QueuePublication(request, target)
 }
 
-func (h *Handler) handleRelaySiteCheck(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) handleRelayBinding(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if r.URL.Query().Get("binding_only") == "true" {
-		writeJSON(w, 200, map[string]bool{"bound": h.relayManager != nil && h.relayManager.HasSiteBinding()})
-		return
-	}
-	cred, err := relay.CurrentSiteCredentials()
-	if err != nil {
-		writeJSON(w, 200, map[string]string{"result": "login"})
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
-	defer cancel()
-	writeJSON(w, 200, map[string]string{"result": relay.CheckPersonalSite(ctx, cred), "site": cred.Site})
+	writeJSON(w, 200, map[string]bool{"bound": h.relayManager != nil && h.relayManager.HasSiteBinding()})
 }
