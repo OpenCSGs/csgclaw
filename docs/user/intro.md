@@ -119,7 +119,7 @@ Use `csgclaw serve --browser` to open it automatically after startup.
 
 In the WebUI, follow the on-screen guidance to check your model settings and adjust the Manager and Workers for your needs. You do not need a large team on day one. Starting with one Manager and a few Workers with clear responsibilities makes the collaboration model easier to understand.
 
-Sign in to OpenCSG STG to use your personal cloud drive. Each account has its own local mount directory under `~/CSGDrive`. Other environments display a service availability message. When starting a conversation, choose **Cloud directories…** from the working directory menu and select a folder.
+Sign in to an OpenCSG site that provides Drive to use your personal cloud drive. Each account has its own local mount directory under `~/CSGDrive`. When starting a conversation, choose **Cloud directories…** from the working directory menu and select a folder.
 
 To give a Codex or DSH Agent access to your personal Drive, open its details and choose **Tools → CSGClaw platform**. Upload, list, search and delete each have a separate switch, disabled by default. The switches apply to the signed-in Drive account. In a conversation with a local working directory, you can ask the Agent to upload a file of up to 50 MiB to a Drive folder such as `Reports/June`. The upload creates missing folders, keeps the filename and reports a conflict if the destination exists. Deleting a folder removes its contents. The tools use the active mount when available and the Drive service otherwise.
 
