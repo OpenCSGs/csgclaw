@@ -742,7 +742,7 @@ func TestTeamRoutesPlanStartDispatchesWithManagerLLM(t *testing.T) {
 	if !strings.Contains(taskRoom.Title, parent.ID) {
 		t.Fatalf("task room title = %q, want to contain parent task id %q", taskRoom.Title, parent.ID)
 	}
-	if !roomContainsMention(taskRoom, "dispatched "+plannedChildren[0].ID, "user-writer") || !roomContains(taskRoom, "claim --team "+created.ID+" --task "+plannedChildren[0].ID+" --participant-id pt-writer") {
+	if !roomContainsMention(taskRoom, "dispatched "+plannedChildren[0].ID, "user-writer") || !roomContains(taskRoom, "task claim --task "+plannedChildren[0].ID+" --actor-id pt-writer") {
 		t.Fatalf("task room messages missing first dispatch: %+v", taskRoom.Messages)
 	}
 	if roomContains(taskRoom, "started assigning tasks") {

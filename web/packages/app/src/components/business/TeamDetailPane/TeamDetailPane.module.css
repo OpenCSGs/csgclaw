@@ -97,8 +97,7 @@ header:global(.entity-header) > .teamDetailAvatar:global(.entity-avatar) {
 
 .teamProfileBlock h2,
 .teamDetailPanelHead h2,
-.teamMemberMain strong,
-.teamTaskMain strong {
+.teamMemberMain strong {
   margin: 0;
   color: var(--text);
 }
@@ -278,8 +277,7 @@ header:global(.entity-header) > .teamDetailAvatar:global(.entity-avatar) {
   cursor: pointer;
 }
 
-.teamMemberRow:not(.teamMemberStatic):hover,
-.teamTaskRow:hover {
+.teamMemberRow:not(.teamMemberStatic):hover {
   border-color: color-mix(in srgb, var(--blue-600) 32%, var(--line));
   background: color-mix(in srgb, var(--blue-600) 5%, var(--surface));
   transform: translateY(-1px);
@@ -349,52 +347,6 @@ header:global(.entity-header) > .teamDetailAvatar:global(.entity-avatar) {
   line-height: 20px;
 }
 
-.teamTaskMain {
-  display: grid;
-  gap: 2px;
-}
-
-.teamTaskTitleLine {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  width: 100%;
-  min-width: 0;
-  max-width: 100%;
-}
-
-.teamTaskMain strong {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 14px;
-  font-weight: 500;
-  line-height: 20px;
-}
-
-.teamTaskMain > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--gray-600);
-  font-size: 12px;
-  line-height: 18px;
-}
-
-.teamTaskRow {
-  grid-template-columns: 10px minmax(0, 1fr);
-  gap: 12px;
-  padding: 14px 16px;
-  cursor: pointer;
-}
-
-.teamTaskStatus {
-  margin-top: 0;
-}
-
 :root[data-theme="dark"] .teamDetailPane {
   background: var(--bg);
 }
@@ -410,7 +362,6 @@ header:global(.entity-header) > .teamDetailAvatar:global(.entity-avatar) {
 :root[data-theme="dark"] .teamProfileBlock p,
 :root[data-theme="dark"] .teamDetailPanelHead p,
 :root[data-theme="dark"] .teamMemberMain > span:last-child,
-:root[data-theme="dark"] .teamTaskMain > span,
 :root[data-theme="dark"] .teamDetailFields .teamDetailField .teamDetailLabel {
   color: var(--muted);
 }
@@ -431,8 +382,7 @@ header:global(.entity-header) > .teamDetailAvatar:global(.entity-avatar) {
   }
 
   .teamProfileBlock,
-  .teamMemberRow,
-  .teamTaskRow {
+  .teamMemberRow {
     grid-template-columns: 1fr;
   }
 }

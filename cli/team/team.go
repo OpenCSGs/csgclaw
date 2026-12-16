@@ -7,12 +7,10 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 
 	"csgclaw/cli/command"
 	"csgclaw/internal/apitypes"
-	teampkg "csgclaw/internal/team"
 )
 
 type cmd struct{}
@@ -46,8 +44,6 @@ func (c cmd) Run(ctx context.Context, run *command.Context, args []string, globa
 		return c.runCreate(ctx, run, args[1:], globals)
 	case "get", "update", "delete":
 		return c.runManage(ctx, run, args[0], args[1:], globals)
-	case "task":
-		return c.runTask(ctx, run, args[1:], globals)
 	case "approval":
 		return c.runApproval(ctx, run, args[1:], globals)
 	default:
@@ -63,12 +59,6 @@ func (c cmd) usage(run *command.Context) {
 		"get --id ID                 Show a team",
 		"update --id ID              Update team details or membership",
 		"delete --id ID              Delete a team after confirmation",
-		"task list                   List tasks for a team",
-		"task create-batch           Create tasks from JSON or direct flags",
-		"task plan                   Plan child tasks for a parent task",
-		"task start                  Start a parent task and dispatch ready subtasks",
-		"task claim-next             Claim the next available task",
-		"task update                 Update a task status",
 		"approval list               List approvals for a team",
 		"approval create             Create an approval request",
 		"approval resolve            Resolve an approval request",
@@ -118,253 +108,6 @@ func (c cmd) runCreate(ctx context.Context, run *command.Context, args []string,
 		return err
 	}
 	return command.RenderTeams(globals.Output, run.Stdout, []apitypes.Team{item})
-}
-
-func (c cmd) runTask(ctx context.Context, run *command.Context, args []string, globals command.GlobalOptions) error {
-	if len(args) == 0 || command.IsHelpArg(args[0]) {
-		run.UsageCommandGroup(subcommandGroup("team task", "Manage team tasks."), run.Program+" team task <subcommand> [flags]", []string{
-			"list                        List tasks for a team",
-			"create-batch                Create tasks from JSON or direct flags",
-			"plan                        Plan child tasks for a parent task",
-			"start                       Start a parent task and dispatch ready subtasks",
-			"assign                      Reassign a task to a worker",
-			"claim                       Claim a specific task",
-			"claim-next                  Claim the next available task",
-			"update                      Update a task status",
-		})
-		return flag.ErrHelp
-	}
-	switch args[0] {
-	case "list":
-		return c.runTaskList(ctx, run, args[1:], globals)
-	case "create-batch":
-		return c.runTaskCreateBatch(ctx, run, args[1:], globals)
-	case "plan":
-		return c.runTaskPlan(ctx, run, args[1:], globals)
-	case "start":
-		return c.runTaskStart(ctx, run, args[1:], globals)
-	case "assign":
-		return c.runTaskAssign(ctx, run, args[1:], globals)
-	case "claim":
-		return c.runTaskClaim(ctx, run, args[1:], globals)
-	case "claim-next":
-		return c.runTaskClaimNext(ctx, run, args[1:], globals)
-	case "update":
-		return c.runTaskUpdate(ctx, run, args[1:], globals)
-	default:
-		return fmt.Errorf("unknown team task subcommand %q", args[0])
-	}
-}
-
-func (c cmd) runTaskList(ctx context.Context, run *command.Context, args []string, globals command.GlobalOptions) error {
-	fs := run.NewFlagSet("team task list", run.Program+" team task list --team <id>", "List tasks for a team.")
-	teamID := fs.String("team", "", "team id")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if len(fs.Args()) != 0 {
-		return fmt.Errorf("team task list does not accept positional arguments")
-	}
-	if *teamID == "" {
-		return fmt.Errorf("team is required")
-	}
-	items, err := run.APIClient(globals).ListTeamTasks(ctx, *teamID)
-	if err != nil {
-		return err
-	}
-	return command.RenderTeamTasks(globals.Output, run.Stdout, items)
-}
-
-func (c cmd) runTaskCreateBatch(ctx context.Context, run *command.Context, args []string, globals command.GlobalOptions) error {
-	fs := run.NewFlagSet("team task create-batch", run.Program+" team task create-batch --team <id> --created-by <participant> (--file <tasks.json> | --title <title>)", "Create tasks from a JSON file or direct single-task flags.")
-	teamID := fs.String("team", "", "team id")
-	createdBy := fs.String("created-by", "", "creator participant id")
-	executionChannel := fs.String("execution-channel", teampkg.DefaultExecutionChannel, "execution channel: csgclaw or feishu")
-	filePath := fs.String("file", "", "path to tasks JSON file")
-	idRef := fs.String("id-ref", "", "single task id_ref")
-	title := fs.String("title", "", "single task title")
-	body := fs.String("body", "", "single task body")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if len(fs.Args()) != 0 {
-		return fmt.Errorf("team task create-batch does not accept positional arguments")
-	}
-	if *teamID == "" {
-		return fmt.Errorf("team is required")
-	}
-	if *createdBy == "" {
-		return fmt.Errorf("created_by is required")
-	}
-	var req apitypes.CreateTeamTasksBatchRequest
-	if *filePath != "" {
-		if *idRef != "" || *title != "" || *body != "" {
-			return fmt.Errorf("file cannot be combined with id-ref, title, or body")
-		}
-		data, err := os.ReadFile(*filePath)
-		if err != nil {
-			return err
-		}
-		if err := json.Unmarshal(data, &req); err != nil {
-			return fmt.Errorf("decode batch file: %w", err)
-		}
-	} else {
-		if *title == "" {
-			return fmt.Errorf("file or title is required")
-		}
-		req.Tasks = []apitypes.CreateTeamBatchTaskRequest{{
-			IDRef: *idRef,
-			Title: *title,
-			Body:  *body,
-		}}
-	}
-	req.CreatedBy = *createdBy
-	req.ExecutionChannel = *executionChannel
-	resp, err := run.APIClient(globals).CreateTeamTasksBatch(ctx, *teamID, req)
-	if err != nil {
-		return err
-	}
-	return command.RenderTeamTasks(globals.Output, run.Stdout, resp.Tasks)
-}
-
-func (c cmd) runTaskPlan(ctx context.Context, run *command.Context, args []string, globals command.GlobalOptions) error {
-	fs := run.NewFlagSet("team task plan", run.Program+" team task plan --team <id> --task <id> [--start]", "Plan child tasks for a parent task.")
-	teamID := fs.String("team", "", "team id")
-	taskID := fs.String("task", "", "parent task id")
-	autoStart := fs.Bool("start", false, "start the parent task after planning")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if len(fs.Args()) != 0 {
-		return fmt.Errorf("team task plan does not accept positional arguments")
-	}
-	if *teamID == "" || *taskID == "" {
-		return fmt.Errorf("team and task are required")
-	}
-	resp, err := run.APIClient(globals).PlanTeamTask(ctx, *teamID, *taskID, "", *autoStart)
-	if err != nil {
-		return err
-	}
-	tasks := make([]apitypes.TeamTask, 0, 1+len(resp.CreatedTasks))
-	tasks = append(tasks, resp.Task)
-	tasks = append(tasks, resp.CreatedTasks...)
-	return command.RenderTeamTasks(globals.Output, run.Stdout, tasks)
-}
-
-func (c cmd) runTaskStart(ctx context.Context, run *command.Context, args []string, globals command.GlobalOptions) error {
-	fs := run.NewFlagSet("team task start", run.Program+" team task start --team <id> --task <id>", "Start a parent task and dispatch ready subtasks.")
-	teamID := fs.String("team", "", "team id")
-	taskID := fs.String("task", "", "parent task id")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if len(fs.Args()) != 0 {
-		return fmt.Errorf("team task start does not accept positional arguments")
-	}
-	if *teamID == "" || *taskID == "" {
-		return fmt.Errorf("team and task are required")
-	}
-	resp, err := run.APIClient(globals).StartTeamTask(ctx, *teamID, *taskID, "")
-	if err != nil {
-		return err
-	}
-	return command.RenderTeamTasks(globals.Output, run.Stdout, []apitypes.TeamTask{resp.Task})
-}
-
-func (c cmd) runTaskClaim(ctx context.Context, run *command.Context, args []string, globals command.GlobalOptions) error {
-	fs := run.NewFlagSet("team task claim", run.Program+" team task claim --team <id> --task <id> --participant-id <participant>", "Claim a specific task.")
-	teamID := fs.String("team", "", "team id")
-	taskID := fs.String("task", "", "task id")
-	participantID := fs.String("participant-id", "", "worker participant id")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if len(fs.Args()) != 0 {
-		return fmt.Errorf("team task claim does not accept positional arguments")
-	}
-	if *teamID == "" || *taskID == "" || *participantID == "" {
-		return fmt.Errorf("team, task, and participant_id are required")
-	}
-	item, err := run.APIClient(globals).ClaimTeamTask(ctx, *teamID, *taskID, *participantID)
-	if err != nil {
-		return err
-	}
-	return command.RenderTeamTasks(globals.Output, run.Stdout, []apitypes.TeamTask{item})
-}
-
-func (c cmd) runTaskClaimNext(ctx context.Context, run *command.Context, args []string, globals command.GlobalOptions) error {
-	fs := run.NewFlagSet("team task claim-next", run.Program+" team task claim-next [flags]", "Claim the next available task.")
-	teamID := fs.String("team", "", "team id")
-	participantID := fs.String("participant-id", "", "worker participant id")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if len(fs.Args()) != 0 {
-		return fmt.Errorf("team task claim-next does not accept positional arguments")
-	}
-	if *participantID == "" {
-		return fmt.Errorf("participant_id is required")
-	}
-	item, err := run.APIClient(globals).ClaimNextTeamTask(ctx, apitypes.ClaimNextTeamTaskRequest{
-		TeamID:        *teamID,
-		ParticipantID: *participantID,
-	})
-	if err != nil {
-		return err
-	}
-	return command.RenderTeamTasks(globals.Output, run.Stdout, []apitypes.TeamTask{item})
-}
-
-func (c cmd) runTaskAssign(ctx context.Context, run *command.Context, args []string, globals command.GlobalOptions) error {
-	fs := run.NewFlagSet("team task assign", run.Program+" team task assign --team <id> --task <id> --participant-id <participant> --actor-id <actor>", "Assign a team task to a worker.")
-	teamID := fs.String("team", "", "team id")
-	taskID := fs.String("task", "", "task id")
-	participantID := fs.String("participant-id", "", "worker participant id")
-	actorID := fs.String("actor-id", "", "actor id")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if len(fs.Args()) != 0 {
-		return fmt.Errorf("team task assign does not accept positional arguments")
-	}
-	if *teamID == "" || *taskID == "" || *participantID == "" || *actorID == "" {
-		return fmt.Errorf("team, task, participant_id, and actor_id are required")
-	}
-	item, err := run.APIClient(globals).AssignTeamTask(ctx, *teamID, *taskID, *actorID, *participantID)
-	if err != nil {
-		return err
-	}
-	return command.RenderTeamTasks(globals.Output, run.Stdout, []apitypes.TeamTask{item})
-}
-
-func (c cmd) runTaskUpdate(ctx context.Context, run *command.Context, args []string, globals command.GlobalOptions) error {
-	fs := run.NewFlagSet("team task update", run.Program+" team task update --team <id> --task <id> --actor-id <participant> --status <status>", "Update a team task status.")
-	teamID := fs.String("team", "", "team id")
-	taskID := fs.String("task", "", "task id")
-	actorID := fs.String("actor-id", "", "actor participant id")
-	status := fs.String("status", "", "new status: blocked, completed, or failed")
-	result := fs.String("result", "", "task result text")
-	errorText := fs.String("error", "", "task error text")
-	reason := fs.String("reason", "", "blocking reason")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if len(fs.Args()) != 0 {
-		return fmt.Errorf("team task update does not accept positional arguments")
-	}
-	if *teamID == "" || *taskID == "" || *actorID == "" || *status == "" {
-		return fmt.Errorf("team, task, actor_id, and status are required")
-	}
-	item, err := run.APIClient(globals).UpdateTeamTask(ctx, *teamID, *taskID, *actorID, apitypes.PatchTeamTaskRequest{
-		Status: *status,
-		Result: *result,
-		Error:  *errorText,
-		Reason: *reason,
-	})
-	if err != nil {
-		return err
-	}
-	return command.RenderTeamTasks(globals.Output, run.Stdout, []apitypes.TeamTask{item})
 }
 
 func (c cmd) runApproval(ctx context.Context, run *command.Context, args []string, globals command.GlobalOptions) error {

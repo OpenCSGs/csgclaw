@@ -109,21 +109,16 @@ Worker 是执行者。它收到明确派发后，需要先领取任务，再执�
 
 Web 创建 Team 时只选择成员，不创建房间。
 
-Web 创建主任务时选择执行通道，默认是 `csgclaw`。提交后：
+团队详情展示成员和协作指南，并提供创建协作空间的入口。
 
-1. `POST /api/v1/teams/{team_id}/tasks/batch` 携带 `execution_channel`。
-2. 服务端创建主任务。
-3. 服务端按 `execution_channel` 创建执行房间。
-4. 服务端把 `execution_channel + room_id` 绑定到主任务。
+### 3.2 Manager / API
 
-### 3.2 Manager / 内置 skill
+Manager 通过 `team_tasks_create` 创建团队任务时，根据当前会话设置 `execution_channel`：
 
-manager 触发主任务时应读取当前 channel context：
+- CSGClaw 内建 IM 使用 `csgclaw`。
+- Feishu 使用 `feishu`。
 
-- 当前在 CSGClaw 内建 IM 中：传 `--execution-channel csgclaw`。
-- 当前在 Feishu 中：传 `--execution-channel feishu`。
-
-不要把 channel 写到 Team 上，也不要复用某个旧 Team 房间。
+服务端通过 `POST /api/v1/teams/{team_id}/tasks/batch` 创建主任务和执行房间，并把 `execution_channel` 和 `room_id` 绑定到主任务。
 
 ### 3.3 CLI
 
@@ -135,18 +130,6 @@ csgclaw-cli team create \
   --lead-agent-id u-manager \
   --member-agent-ids u-worker-a,u-worker-b
 ```
-
-创建主任务：
-
-```bash
-csgclaw-cli team task create-batch \
-  --team-id team_xxx \
-  --execution-channel csgclaw \
-  --created-by manager \
-  --task 'A|Prepare rollout|worker-a|8'
-```
-
-`--execution-channel` 默认为 `csgclaw`。从 Feishu 上下文触发时应显式传 `feishu`。
 
 ---
 
@@ -241,7 +224,7 @@ Team 页面展示成员池：
 - Team 名称和状态。
 - Lead agent。
 - Member agents。
-- Team 下的主任务。
+- 协作指南。
 
 Team 页面不展示固定房间，也不通过添加 room member 修改 Team。后续如果需要编辑成员，应走 Team 成员 API，而不是 room member API。
 
@@ -284,8 +267,8 @@ Tasks 页面第一层是主任务列表和主任务看板。
 这版功能至少应该满足：
 
 1. 创建 Team 不新增房间。
-2. Web 创建主任务默认创建 CSGClaw 执行房间。
-3. CLI/manager 能通过 `execution_channel` 指定 `csgclaw` 或 `feishu`。
+2. 团队详情提供成员和协作指南标签。
+3. Manager 能通过 `execution_channel` 指定 `csgclaw` 或 `feishu`。
 4. Feishu 上下文创建主任务时创建 Feishu 群。
 5. 子任务继承父任务的执行通道和执行房间。
 6. 任务派发、领取、完成、阻塞、审批事件投影到主任务执行房间。

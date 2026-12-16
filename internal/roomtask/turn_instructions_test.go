@@ -73,7 +73,7 @@ func TestOnDemandPolicyInstructionsDoNotEnableOtherCoordinationScopes(t *testing
 func TestConversationInstructionsScopeTeamTasksToWorkerDispatch(t *testing.T) {
 	manager := ConversationInstructions(TurnRoleManager, "csgclaw-cli")
 	worker := ConversationInstructions(TurnRoleWorker, "csgclaw-cli")
-	for _, want := range []string{"addressed server task_assigned event", `source_message_id starts with "team:"`, "team task claim --team", "team task update --team"} {
+	for _, want := range []string{"addressed server task_assigned event", `source_message_id starts with "team:"`, "Claim the supplied task with", "Record the outcome for the same team and task"} {
 		if !strings.Contains(worker, want) || strings.Contains(manager, want) {
 			t.Errorf("Team workflow scope for %q is incorrect", want)
 		}
