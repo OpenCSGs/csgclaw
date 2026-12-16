@@ -15,7 +15,7 @@ export function RelayAvatar({ identity, className, t }: { identity: Identity; cl
   return (
     <PopoverRoot onOpenChange={() => setCopied(null)}>
       <PopoverTrigger className={className} aria-label={title}>
-        {account ? Array.from(name)[0]?.toUpperCase() : <Monitor size={16} aria-hidden="true" />}
+        {account ? Array.from(name)[0]?.toUpperCase() : <Monitor size="var(--space-4)" aria-hidden="true" />}
       </PopoverTrigger>
       <PopoverContent className={styles.card} aria-label={title}>
         <strong>{name}</strong>

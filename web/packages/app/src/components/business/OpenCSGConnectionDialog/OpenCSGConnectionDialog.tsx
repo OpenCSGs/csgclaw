@@ -248,7 +248,7 @@ export function OpenCSGConnectionDialog({
 
   return (
     <DialogRoot open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className={styles.dialog} onCloseAutoFocus={onCloseAutoFocus}>
+      <DialogContent scrollBody className={styles.dialog} onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader className={styles.header}>
           <div className={styles.copy}>
             <DialogTitle>{t(editingURL ? "csghubSiteEdit" : loginTitle)}</DialogTitle>
@@ -447,13 +447,13 @@ export function OpenCSGConnectionDialog({
           {sameSite ? <p className={styles.returnHint}>{t("csghubSiteAlreadyConnected")}</p> : null}
           {typeof probe === "number" ? (
             <p role="status" className={`${styles.probeResult} ${styles.probeSuccess}`}>
-              <CircleCheck size={16} aria-hidden="true" />
+              <CircleCheck size="var(--space-4)" aria-hidden="true" />
               <span>{t("csghubSiteTestPassed", { latency: String(probe) })}</span>
             </p>
           ) : null}
           {probe === "failed" ? (
             <p role="alert" className={`${styles.probeResult} ${styles.probeFailure}`}>
-              <CircleX size={16} aria-hidden="true" />
+              <CircleX size="var(--space-4)" aria-hidden="true" />
               <span>{t("csghubSiteTestFailed")}</span>
             </p>
           ) : null}
@@ -565,7 +565,7 @@ export function OpenCSGSwitchDialog({
         if (!busy) onOpenChange(next);
       }}
     >
-      <DialogContent className={styles.dialog}>
+      <DialogContent scrollBody className={styles.dialog}>
         <DialogHeader className={styles.header}>
           <div className={styles.copy}>
             <DialogTitle>{t("csghubSwitchConfirmTitle")}</DialogTitle>

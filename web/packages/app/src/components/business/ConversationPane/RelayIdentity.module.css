@@ -3,18 +3,20 @@
   justify-items: start;
   gap: var(--space-2);
   padding: var(--space-4);
-  max-width: min(20rem, calc(100vw - var(--space-8)));
+  max-width: min(var(--space-80), calc(100vw - var(--space-8)));
   max-height: var(--radix-popover-content-available-height);
   overflow: auto;
   overflow-wrap: anywhere;
-  font-size: var(--text-sm-size);
+  font: var(--text-sm-normal);
+}
+.card strong {
+  font: var(--text-sm-semibold);
 }
 .id {
   user-select: all;
 }
 .origin {
-  font-size: var(--text-xs-size);
-  font-weight: var(--font-weight-medium);
+  font: var(--text-xs-medium);
   overflow-wrap: anywhere;
 }
 

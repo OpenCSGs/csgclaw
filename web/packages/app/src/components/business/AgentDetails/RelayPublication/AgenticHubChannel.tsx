@@ -1,5 +1,5 @@
 import { skipToken, useQuery } from "@tanstack/react-query";
-import { Bell, Link2, LogIn, Unlink2 } from "lucide-react";
+import { LockKeyhole, Link2, LogIn, Unlink2 } from "lucide-react";
 import { useId, useState, type ComponentProps } from "react";
 import type { AgenticHubConnectionSettings } from "@/api/relay";
 import {
@@ -13,6 +13,8 @@ import {
   DialogRoot,
   DialogTitle,
   Switch,
+  InlineError,
+  StatusBadge,
 } from "@/components/ui";
 import type { RelayPublicationController } from "@/hooks/workspace/useRelayPublication";
 import { workspaceQueryKeys } from "@/hooks/workspace/workspaceQueries";
@@ -96,6 +98,20 @@ export function AgenticHubChannel({
   const canConnect =
     !needsLogin && publication?.configured && !unavailable && !publication.pending && !publication.publishing;
   const statusText = unavailable ? t("relayAutoRetry") : status.isPending ? t("agenticHubChannelLoading") : label;
+  const statusView =
+    unavailable || status.isPending ? (
+      <span role="status" className={styles["agent-channel-detail"]}>
+        {statusText}
+      </span>
+    ) : (
+      <StatusBadge
+        role="status"
+        className={styles["agent-channel-status"]}
+        tone={connected && online ? "positive" : hasRegistration ? "warning" : "neutral"}
+      >
+        {statusText}
+      </StatusBadge>
+    );
   const refresh = (
     <Button
       size="sm"
@@ -121,18 +137,13 @@ export function AgenticHubChannel({
 
   return (
     <>
-      <div className={`${styles["agent-channel-row"]} ${styles["agentichub-channel-row"]}`}>
+      <div className={styles["agent-channel-row"]}>
         <span className={styles["agent-channel-icon"]} aria-hidden="true">
-          <img className={dialogStyles.logo} src={agenticHubLogo} alt="" width={34} height={34} />
+          <img className={dialogStyles.logo} src={agenticHubLogo} alt="" />
         </span>
         <span className={styles["agent-channel-main"]}>
           <span className={styles["agent-channel-name"]}>AgenticHub</span>
-          <span
-            className={`${styles["agent-channel-status"]}${online && !unavailable ? " connected" : ""}`}
-            role="status"
-          >
-            {statusText}
-          </span>
+          {statusView}
           {connected && personal ? (
             <span className={styles["agent-channel-detail"]}>
               {t("agenticHubOnlyMyAccount")} ·{" "}
@@ -152,68 +163,68 @@ export function AgenticHubChannel({
               disabled={busy || status.isPending}
               onClick={() => open("manage")}
             >
-              <Link2 aria-hidden="true" size={15} />
+              <Link2 aria-hidden="true" size="var(--space-4)" />
               {t(hasRegistration ? "agenticHubManageConnection" : "agenticHubConnect")}
             </Button>
           ) : null}
           {hasRegistration && !status.isError ? (
             <Button variant="outlineDanger" size="sm" disabled={busy} onClick={() => open("disconnect")}>
-              <Unlink2 aria-hidden="true" size={15} />
+              <Unlink2 aria-hidden="true" size="var(--space-4)" />
               {t("agenticHubDisconnect")}
             </Button>
           ) : null}
         </span>
       </div>
       <DialogRoot open={dialog !== null} onOpenChange={(value) => !value && !busy && setDialog(null)}>
-        <DialogContent className={dialog === "manage" ? dialogStyles.dialog : undefined} scrollBody>
-          <DialogHeader>
+        <DialogContent className={dialogStyles.dialog} scrollBody>
+          <DialogHeader className={dialogStyles.header}>
             <DialogTitle className={dialogStyles.title}>
               {dialog === "disconnect" ? (
                 t("agenticHubDisconnect")
               ) : (
                 <>
-                  <img className={dialogStyles.logo} src={agenticHubLogo} alt="" width={28} height={28} />
-                  AgenticHub
+                  <img className={dialogStyles.logo} src={agenticHubLogo} alt="" />
+                  {t(hasRegistration ? "agenticHubManageTitle" : "agenticHubConnect")}
                 </>
               )}
             </DialogTitle>
-            <DialogCloseButton label={t("close")} variant="tertiaryGray" size="sm" iconSize={16} disabled={busy} />
+            <DialogCloseButton label={t("close")} variant="tertiaryGray" size="sm" disabled={busy} />
           </DialogHeader>
           <DialogBody className={dialogStyles.body}>
             {dialog === "disconnect" ? (
               <DialogDescription>{t("agenticHubDisconnectDescription")}</DialogDescription>
             ) : (
               <>
-                <DialogDescription className={dialogStyles.subject}>
-                  <strong>{agentName}</strong>
-                  <span className={styles["agent-channel-status"]} role="status">
-                    {statusText}
-                  </span>
-                </DialogDescription>
-                <section className={dialogStyles.section}>
-                  <div className={dialogStyles.sectionHead}>
-                    <h3>{t("agenticHubRegistrationSite")}</h3>
-                  </div>
-                  <div className={dialogStyles.siteRow}>
-                    <img className={dialogStyles.logo} src={agenticHubLogo} alt="" width={32} height={32} />
-                    <div className={dialogStyles.siteCopy}>
-                      <strong>{site || t(needsLogin ? "relay_login_required" : "relaySiteMissing")}</strong>
-                      {auth?.authenticated && account ? (
-                        <span>
-                          {t("agenticHubSiteBound")} · {account}
-                        </span>
-                      ) : null}
-                      {!needsLogin && !publication?.configured && site ? <span>{t("relaySiteMissing")}</span> : null}
-                    </div>
-                  </div>
-                </section>
+                <div className={dialogStyles.summary}>
+                  <DialogDescription className={dialogStyles.subject}>
+                    <strong>{agentName}</strong>
+                    {statusView}
+                  </DialogDescription>
+                  <dl className={dialogStyles.details}>
+                    {site && (
+                      <>
+                        <dt>{t("agenticHubRegistrationSite")}</dt>
+                        <dd>{site}</dd>
+                      </>
+                    )}
+                    <dt>{t("agenticHubSiteBound")}</dt>
+                    <dd>{needsLogin ? t("csghubNotSignedIn") : account || auth?.user_uuid || t("csghubSignedIn")}</dd>
+                    {(!hasRegistration || personal) && (
+                      <>
+                        <dt>{t("agenticHubAudience")}</dt>
+                        <dd className={dialogStyles.audience}>
+                          <LockKeyhole aria-hidden="true" size="var(--space-3)" />
+                          {t("agenticHubOnlyMyAccount")}
+                        </dd>
+                      </>
+                    )}
+                  </dl>
+                  {!needsLogin && !publication?.configured && (
+                    <InlineError role="alert">{t("relaySiteMissing")}</InlineError>
+                  )}
+                </div>
                 {!hasRegistration || personal ? (
                   <>
-                    <fieldset className={dialogStyles.options}>
-                      <legend>{t("agenticHubAudience")}</legend>
-                      <ConnectionOption label={t("agenticHubOnlyMyAccount")} checked readOnly />
-                      <ConnectionOption label={t("agenticHubOrganizationUnavailable")} disabled />
-                    </fieldset>
                     <fieldset className={dialogStyles.options} disabled={busy || hasRegistration}>
                       <legend>{t("agenticHubExecutionMode")}</legend>
                       <ConnectionOption
@@ -235,9 +246,6 @@ export function AgenticHubChannel({
                       />
                     </fieldset>
                     <label className={dialogStyles.keepAwakeRow}>
-                      <span className={dialogStyles.keepAwakeIcon}>
-                        <Bell size={15} aria-hidden="true" />
-                      </span>
                       <span className={dialogStyles.optionCopy}>
                         <strong>{t("agenticHubKeepAwake")}</strong>
                         <span id={keepAwakeHintId}>
@@ -262,16 +270,16 @@ export function AgenticHubChannel({
                 {connected && personal ? <p>{t("agenticHubPersonalUsage")}</p> : null}
               </>
             )}
-            {error ? <p role="alert">{localizeAPIErrorWithDiagnostics(error, t)}</p> : null}
+            {error ? <InlineError role="alert">{localizeAPIErrorWithDiagnostics(error, t)}</InlineError> : null}
             {unavailable && dialog === "manage" ? <div>{refresh}</div> : null}
           </DialogBody>
-          <DialogFooter>
+          <DialogFooter className={dialogStyles.footer}>
             <Button variant="secondaryGray" size="sm" disabled={busy} onClick={() => setDialog(null)}>
-              {t("cancel")}
+              {t(dialog === "manage" && hasRegistration ? "done" : "cancel")}
             </Button>
             {dialog === "manage" && needsLogin && !status.isError ? (
               <Button size="sm" variant="primary" onClick={onLogin} disabled={busy}>
-                <LogIn size={15} aria-hidden="true" />
+                <LogIn size="var(--space-4)" aria-hidden="true" />
                 {t("relayLoginAction")}
               </Button>
             ) : dialog === "disconnect" || !hasRegistration ? (
@@ -286,7 +294,7 @@ export function AgenticHubChannel({
                   void operation.then(() => setDialog(null)).catch(() => {});
                 }}
               >
-                {dialog === "disconnect" ? null : <Link2 size={15} aria-hidden="true" />}
+                {dialog === "disconnect" ? null : <Link2 size="var(--space-4)" aria-hidden="true" />}
                 {t(dialog === "disconnect" ? "agenticHubDisconnect" : "agenticHubConnectAction")}
               </Button>
             ) : null}

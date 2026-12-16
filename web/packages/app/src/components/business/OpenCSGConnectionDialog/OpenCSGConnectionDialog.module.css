@@ -1,5 +1,5 @@
 .dialog {
-  width: min(440px, calc(100vw - 40px));
+  width: min(var(--space-120), calc(100vw - var(--space-10)));
 }
 
 .header {
@@ -12,22 +12,22 @@
 }
 
 .dialog :global(.csg-dialog-description) {
-  max-width: 440px;
-  margin-top: 6px;
+  max-width: var(--space-120);
+  margin-top: var(--space-1);
   font-size: var(--text-sm-size);
-  line-height: 1.5;
+  line-height: var(--text-sm-line-height);
 }
 
 .body {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 18px;
+  gap: var(--space-4);
 }
 
 .actions {
   flex-wrap: wrap;
   gap: var(--space-2);
-  padding: 16px 22px 22px;
+  padding: var(--space-4) var(--space-5) var(--space-5);
 }
 
 .feedbackAction {
@@ -55,8 +55,8 @@
 }
 
 .siteOption img {
-  width: 24px;
-  height: 24px;
+  width: var(--space-6);
+  height: var(--space-6);
   flex: none;
   object-fit: contain;
 }
@@ -67,75 +67,34 @@
 }
 
 .siteCopy small {
-  color: var(--gray-500);
+  color: var(--muted);
   font-size: var(--text-sm-size);
 }
 
 .customField {
   display: grid;
-  gap: 6px;
-  color: var(--gray-700);
-  font-size: 14px;
-  line-height: 20px;
-}
-
-.customField input {
-  width: 100%;
-  height: 40px;
-  padding: 0 12px;
-  border: 1px solid var(--gray-300);
-  border-radius: 8px;
-  background: var(--white);
-  color: var(--gray-800);
-  font: inherit;
-  outline: none;
-}
-
-.customField input:focus {
-  border-color: var(--brand-300);
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--brand-500) 16%, transparent);
-}
-
-.customField input[aria-invalid="true"] {
-  border-color: var(--error-400);
+  gap: var(--space-1);
+  color: var(--field-label-color);
+  font: var(--text-sm-medium);
 }
 
 .fieldError {
-  color: var(--error-600);
-  font-size: 13px;
-  line-height: 18px;
+  color: var(--danger-text);
+  font: var(--text-xs-normal);
 }
 
 .returnHint {
   min-width: 0;
   overflow-wrap: anywhere;
   margin: 0;
-  color: var(--gray-500);
-  font-size: 13px;
-  line-height: 20px;
+  color: var(--muted);
+  font: var(--text-xs-normal);
 }
 
 .switchNote {
   margin: 0;
-  color: var(--gray-600);
-  font-size: 14px;
-  line-height: 22px;
-}
-
-:root[data-theme="dark"] .customField {
-  color: var(--gray-100);
-}
-
-:root[data-theme="dark"] .siteCopy small,
-:root[data-theme="dark"] .returnHint,
-:root[data-theme="dark"] .switchNote {
-  color: var(--gray-400);
-}
-
-:root[data-theme="dark"] .customField input {
-  border-color: var(--gray-700);
-  background: var(--surface);
-  color: var(--gray-100);
+  color: var(--muted);
+  font: var(--text-sm-normal);
 }
 
 .siteActions {
@@ -151,13 +110,13 @@
   gap: var(--space-2);
   margin: 0;
   font-size: var(--text-sm-size);
-  line-height: 20px;
+  line-height: var(--text-sm-line-height);
   overflow-wrap: anywhere;
 }
 
 .probeResult svg {
   flex: none;
-  margin-top: 2px;
+  margin-top: var(--space-0-5);
 }
 
 .probeSuccess {
