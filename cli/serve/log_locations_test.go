@@ -226,3 +226,26 @@ func TestDaemonPathsTraverseSymlinkBeforeParent(t *testing.T) {
 		t.Errorf("indexed path %q does not point to the daemon log: %v", got.Server.Log, err)
 	}
 }
+
+func TestPIDDirectoryMakesLogLinkResolveToIndex(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	root := filepath.Join(home, ".csgclaw")
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	logPath := filepath.Join(root, "daemon.log")
+	// Keep missing/.. intact: creating the PID directory changes link resolution.
+	if err := os.Symlink(filepath.FromSlash("missing/../logs.json"), logPath); err != nil {
+		t.Skip(err)
+	}
+	pidPath := filepath.Join(root, "missing", "server.pid")
+	err := prepareDaemonPaths(logPath, pidPath)
+	if err == nil || !strings.Contains(err.Error(), "--log") {
+		t.Fatalf("expected a log index conflict after creating the PID directory, got %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(root, "logs.json")); !os.IsNotExist(err) {
+		t.Fatalf("index created before conflict was rejected: %v", err)
+	}
+}

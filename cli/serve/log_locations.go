@@ -66,16 +66,19 @@ func prepareDaemonPaths(logPath, pidPath string) error {
 		return err
 	}
 	index := filepath.Join(root, logIndexName)
-	for _, output := range []struct{ flag, path string }{{"--log", logPath}, {"--pid", pidPath}} {
+	outputs := []struct{ flag, path string }{{"--log", logPath}, {"--pid", pidPath}}
+	// Creating either parent can make a dangling link in the other path
+	// resolve to the index. Finish both directories before checking either path.
+	for _, output := range outputs {
 		if output.path == "" {
 			continue
 		}
-		// A parent such as missing/.. can only be compared by identity
-		// after the directories needed for the write exist.
 		if err := os.MkdirAll(daemonOutputDir(output.path), 0o755); err != nil {
 			return fmt.Errorf("create directory for %s: %w", output.flag, err)
 		}
-		if isLogIndexPath(index, output.path) {
+	}
+	for _, output := range outputs {
+		if output.path != "" && isLogIndexPath(index, output.path) {
 			return fmt.Errorf("%s cannot point to the log index %s", output.flag, index)
 		}
 	}
