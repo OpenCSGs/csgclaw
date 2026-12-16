@@ -90,9 +90,20 @@ export function registerIPCHandlers(
     await updater.checkForUpdates();
     return updater.currentStatus();
   });
-  ipcMain.handle(DesktopIPC.installDownloadedUpdate, async (event) => {
+  ipcMain.handle(DesktopIPC.getUpdateStorage, (event) => {
     assertSender(event);
-    await updater.installDownloadedUpdate();
+    return updater.getUpdateStorage();
+  });
+  ipcMain.handle(DesktopIPC.cleanUpdateStorage, async (event, kind: unknown) => {
+    assertSender(event);
+    if (kind !== "versions" && kind !== "cache") {
+      throw new Error("Unknown desktop cleanup category.");
+    }
+    await updater.cleanUpdateStorage(kind);
+  });
+  ipcMain.handle(DesktopIPC.installDownloadedUpdate, async (event, keepPrevious: unknown) => {
+    assertSender(event);
+    await updater.installDownloadedUpdate(keepPrevious !== false);
   });
   ipcMain.handle(DesktopIPC.restartSidecar, async (event) => {
     assertSender(event);
@@ -134,6 +145,8 @@ export function registerIPCHandlers(
     ipcMain.removeHandler(DesktopIPC.openOAuth);
     ipcMain.removeHandler(DesktopIPC.restoreFocusAfterDialog);
     ipcMain.removeHandler(DesktopIPC.checkForUpdates);
+    ipcMain.removeHandler(DesktopIPC.getUpdateStorage);
+    ipcMain.removeHandler(DesktopIPC.cleanUpdateStorage);
     ipcMain.removeHandler(DesktopIPC.installDownloadedUpdate);
     ipcMain.removeHandler(DesktopIPC.restartSidecar);
     ipcMain.removeHandler(DesktopIPC.notifyRendererReady);

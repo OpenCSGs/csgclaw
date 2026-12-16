@@ -5,6 +5,7 @@ import {
   Menu,
   nativeImage,
   nativeTheme,
+  Notification,
   shell,
   Tray,
 } from "electron";
@@ -92,6 +93,14 @@ export class AppLifecycle {
         this.shutdownComplete = true;
         logDesktopInfo("update-install-shutdown-complete");
       },
+      () => {
+        if (Notification.isSupported()) {
+          new Notification({
+            title: app.getName(),
+            body: this.message("updateCleanupUnavailable"),
+          }).show();
+        }
+      },
     );
     this.updater.startBackgroundChecks();
     this.cleanupIPC = registerIPCHandlers(
@@ -111,6 +120,7 @@ export class AppLifecycle {
           this.rendererReady = true;
           logDesktopInfo("renderer-ready");
           this.supervisor?.notifyRendererReady();
+          this.updater?.onRendererReady();
         }
       },
     );

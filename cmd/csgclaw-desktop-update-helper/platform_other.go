@@ -25,3 +25,7 @@ func platformDependencies() coordinatorDependencies {
 		sleep: time.Sleep,
 	}
 }
+
+func checkUnusedDirectories([]string) error {
+	return fmt.Errorf("desktop cleanup is only supported on Windows")
+}

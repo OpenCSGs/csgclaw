@@ -33,10 +33,11 @@ CSGClaw AppUserModelID and this installation's stable launcher are eligible.
 Custom links, other installations and version-directory launch targets are left
 alone. Missing or unwritable links are logged without preventing window updates.
 
-The update changes only `icon` and `iconIndex` using Electron's `update`
-operation. It preserves the shortcut's target, arguments, working directory,
-AppUserModelID and other metadata. Electron delegates to Chromium's shortcut
-writer, which notifies Explorer with `SHChangeNotify(SHCNE_UPDATEITEM)`.
+The update preserves the shortcut target, arguments and AppUserModelID.
+For standard Squirrel links with a working directory inside this installation at `app-<version>`, it replaces that directory with the stable installation root.
+It removes duplicate standard Start Menu links only after successfully synchronizing `Programs/OpenCSG/CSGClaw.lnk`.
+Desktop links, pins, custom arguments and custom working directories are excluded from deduplication.
+Electron delegates to Chromium's shortcut writer, which notifies Explorer with `SHChangeNotify(SHCNE_UPDATEITEM)`.
 Content-addressed ICO files under the desktop user-data `taskbar-icons` directory
 remain available after Squirrel removes old `app-<version>` directories.
 
@@ -56,9 +57,8 @@ node --test dist/main/windowsTaskbar.test.js dist/main/windowsShortcuts.test.js 
 pnpm exec electron scripts/test-windows-shortcuts.cjs
 ```
 
-The native Windows test creates shortcuts only in a temporary fixture. It checks
-real light/dark/light ICO updates, all retained launch fields, and icon persistence
-across two simulated version-directory changes. It does not prove Explorer's
+The native Windows test creates shortcuts only in a temporary fixture.
+It checks light/dark/light ICO updates, launch fields, working directory migration, Start Menu deduplication and icon persistence across two simulated version changes. It does not prove Explorer's
 visible taskbar rendering or exercise actual Squirrel upgrades.
 
 Before release, verify an installed Squirrel build with and without an existing

@@ -109,7 +109,7 @@ export type UseWorkspaceHubControllerArgs = {
 
 export type UpgradeModalControllerProps = {
   appVersion: string;
-  onApply: () => Promise<void>;
+  onApply: (keepPrevious?: boolean) => Promise<void>;
   onClose: () => void;
   t: TranslateFn;
   upgradeBusy: boolean;

@@ -29,7 +29,9 @@ import {
   startMacChannelUpdateFeed,
   type LocalUpdateFeed,
 } from "./channelSwitchUpdate";
-import { logDesktopInfo } from "./desktopLogger";
+import { squirrelInstallRoot } from "./squirrelInstall";
+import { WindowsUpdateStorage } from "./windowsUpdateStorage";
+import { logDesktopError, logDesktopInfo } from "./desktopLogger";
 import {
   isSquirrelUpdateLockError,
   shouldInstallDesktopVersion,
@@ -43,6 +45,10 @@ const SQUIRREL_LOCK_RETRY_INTERVAL_MS = 30_000;
 const SQUIRREL_LOCK_RETRY_WINDOW_MS = 15 * 60 * 1000;
 
 export class DesktopUpdater {
+  private readonly storage?: WindowsUpdateStorage;
+  private cleanup: Promise<void> | null = null;
+  private keepPrevious = true;
+  private rendererReady = false;
   private readonly channel: DesktopUpdateChannel;
   private targetChannel: DesktopUpdateChannel | null = null;
   private checkActive = false;
@@ -64,7 +70,27 @@ export class DesktopUpdater {
   constructor(
     private readonly publishStatus: (status: DesktopUpdateStatus) => void,
     private readonly beforeInstall: () => Promise<void>,
+    private readonly notifyCleanupUnavailable: () => void,
   ) {
+    const root = squirrelInstallRoot({
+      executablePath: process.execPath,
+      platform: process.platform,
+      windowsStore: process.windowsStore,
+      packaged: app.isPackaged,
+    });
+    if (root) {
+      const storage = new WindowsUpdateStorage(
+        root,
+        app.getPath("userData"),
+        app.getVersion(),
+      );
+      if (
+        path.basename(path.dirname(process.execPath)) ===
+        "app-" + storage.current
+      ) {
+        this.storage = storage;
+      }
+    }
     this.channel = inferDesktopUpdateChannel(app.getVersion());
     const startedAt = Date.now();
     const firstRunDelay = squirrelFirstRunUpdateDelay(
@@ -83,11 +109,51 @@ export class DesktopUpdater {
     this.bindEvents();
   }
 
+  onRendererReady(): void {
+    if (!this.storage || this.rendererReady) return;
+    this.rendererReady = true;
+    this.cleanup = this.storage
+      .afterStartup()
+      .catch((error) =>
+        logDesktopError("desktop-post-update-cleanup-failed", error),
+      )
+      .finally(() => {
+        this.cleanup = null;
+      });
+    this.startBackgroundChecks();
+  }
+
+  async getUpdateStorage() {
+    await this.cleanup;
+    return this.storage?.inspect() ?? null;
+  }
+
+  async cleanUpdateStorage(kind: "versions" | "cache") {
+    if (
+      !this.storage ||
+      !this.rendererReady ||
+      this.cleanup ||
+      this.checkActive ||
+      this.installing ||
+      this.windowsChannelInstallerPath
+    ) {
+      throw new Error("Desktop cleanup is unavailable during updates.");
+    }
+    this.cleanup = this.storage.clean(kind);
+    try {
+      await this.cleanup;
+    } finally {
+      this.cleanup = null;
+    }
+  }
+
   currentStatus(): DesktopUpdateStatus {
     return { ...this.status };
   }
 
   startBackgroundChecks(): void {
+    // A slow sidecar must not let a background check race startup cleanup.
+    if (this.storage && !this.rendererReady) return;
     if (this.startupTimer === null) {
       this.startupTimer = setTimeout(() => {
         this.startupTimer = null;
@@ -192,6 +258,7 @@ export class DesktopUpdater {
       return;
     }
     await this.waitForUpdateChecksReady();
+    await this.cleanup?.catch(() => undefined);
     if (this.downloaded) {
       this.publishStatus({ ...this.status });
       return;
@@ -285,7 +352,8 @@ export class DesktopUpdater {
     }
   }
 
-  async installDownloadedUpdate(): Promise<void> {
+  async installDownloadedUpdate(keepPrevious = true): Promise<void> {
+    this.keepPrevious = keepPrevious;
     if (this.downloaded) {
       await this.installUpdateNow();
       return;
@@ -431,7 +499,25 @@ export class DesktopUpdater {
       throw new Error("No desktop update has been downloaded.");
     }
     this.installing = true;
+    await this.cleanup?.catch(() => undefined);
     const wasChannelSwitch = this.channelSwitchActive;
+    // A full or read-only profile must not prevent an already downloaded
+    // update from installing. The same condition can also prevent logging.
+    try {
+      await this.storage?.schedule(
+        this.expectedVersion,
+        wasChannelSwitch || this.keepPrevious,
+      );
+    } catch (error) {
+      logDesktopError("desktop-update-cleanup-schedule-failed", error, {
+        targetVersion: this.expectedVersion,
+      });
+      try {
+        this.notifyCleanupUnavailable();
+      } catch (noticeError) {
+        logDesktopError("desktop-update-cleanup-notice-failed", noticeError);
+      }
+    }
     try {
       await this.beforeInstall();
       if (
@@ -462,6 +548,12 @@ export class DesktopUpdater {
       }
       autoUpdater.quitAndInstall();
     } catch (error) {
+      this.keepPrevious = true;
+      await this.storage
+        ?.cancelCleanup()
+        .catch((error) =>
+          logDesktopError("desktop-cleanup-cancel-failed", error),
+        );
       this.installing = false;
       this.installWhenDownloaded = false;
       if (wasChannelSwitch) {

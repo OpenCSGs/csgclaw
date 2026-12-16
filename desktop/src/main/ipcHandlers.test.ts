@@ -9,6 +9,8 @@ import type { registerIPCHandlers } from "./ipcHandlers";
 function createHarness(response = 0) {
   const handlers = new Map<string, (...args: unknown[]) => unknown>();
   const opened: string[] = [];
+  const cleanup: string[] = [];
+  const retention: boolean[] = [];
   const locales: string[] = [];
   let rendererReadyCalls = 0;
   const confirmations: unknown[] = [];
@@ -58,7 +60,10 @@ function createHarness(response = 0) {
     () => window as never,
     () => origin,
     {} as never,
-    {} as never,
+    {
+      cleanUpdateStorage: async (kind: string) => { cleanup.push(kind); },
+      installDownloadedUpdate: async (keep: boolean) => { retention.push(keep); },
+    } as never,
     async () => {},
     () => {},
     () => {},
@@ -74,7 +79,7 @@ function createHarness(response = 0) {
   ) => handlers.get(channel)!(sender, input);
   const invoke = async (input: unknown, sender: unknown = event) =>
     invokeChannel(DesktopIPC.openOAuth, input, sender);
-  return { invoke, invokeChannel, opened, confirmations, locales, rendererReadyCalls: () => rendererReadyCalls };
+  return { invoke, invokeChannel, cleanup, retention, opened, confirmations, locales, rendererReadyCalls: () => rendererReadyCalls };
 }
 
 test("locale IPC accepts supported locales only from the trusted main frame", async () => {
@@ -186,4 +191,16 @@ test("renderer readiness is accepted only from the trusted main frame", async ()
   assert.equal(rendererReadyCalls(), 0);
   await invokeChannel(DesktopIPC.notifyRendererReady);
   assert.equal(rendererReadyCalls(), 1);
+});
+
+test("only trusted update commands can opt out or clean fixed categories", async () => {
+  const { invokeChannel, cleanup, retention } = createHarness();
+  await assert.rejects(invokeChannel(DesktopIPC.cleanUpdateStorage, "versions", {}), /sender was rejected/);
+  await assert.rejects(invokeChannel(DesktopIPC.cleanUpdateStorage, "../app-0.11.0"), /category/);
+  await invokeChannel(DesktopIPC.cleanUpdateStorage, "cache");
+  assert.deepEqual(cleanup, ["cache"]);
+  for (const choice of [undefined, "false", true, false]) {
+    await invokeChannel(DesktopIPC.installDownloadedUpdate, choice);
+  }
+  assert.deepEqual(retention, [true, true, true, false]);
 });
