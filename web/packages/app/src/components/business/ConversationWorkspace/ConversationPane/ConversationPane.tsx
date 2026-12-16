@@ -1,3 +1,5 @@
+import { parseComposerSegments, placeCaretAtEnd, renderComposerSegments } from "@/models/composer";
+import { ScionProgress } from "../ScionProgress";
 import { parseTurnProgress } from "@/models/turnProgress";
 import { conversationCompacting } from "@/models/contextCompaction";
 import { conversationMemoryAgent } from "@/components/business/ConversationPane/useConversationMemory";
@@ -643,6 +645,42 @@ function ConversationPaneContent({
       />
 
       <Conversation.MessageList
+        progressSlot={
+          roomType(conversation) === RoomTypes.scion &&
+          conversation.scion_repository &&
+          !conversation.is_direct &&
+          !conversation.flow && (
+            <ScionProgress
+              key={`scion-progress-${conversation.id}`}
+              room={conversation}
+              users={usersById}
+              currentUserID={currentUserID}
+              t={t}
+              activity={openCollaborationActivity}
+              prepareRetry={
+                conversation.archived || composerDisabled || draftSegments.length || !usersById
+                  ? undefined
+                  : (sender) => {
+                      const editor = editorRef.current;
+                      const user = usersById.get(sender);
+                      if (
+                        !editor ||
+                        !user ||
+                        !conversation.members.includes(sender) ||
+                        parseComposerSegments(editor).length
+                      )
+                        return;
+                      renderComposerSegments(editor, [
+                        { type: "mention", userId: sender, userName: user.name || sender },
+                        { type: "text", text: " " + t("scionResumeStep") },
+                      ]);
+                      placeCaretAtEnd(editor);
+                      onSyncComposer();
+                    }
+              }
+            />
+          )
+        }
         footerSlot={
           !collaboration && (pendingCloudReply || messageControls.pendingReplies.length) ? (
             <PendingTurnReplies

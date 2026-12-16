@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -191,5 +192,30 @@ func TestScionRepositoryRespectsFlowApprovalAcrossRooms(t *testing.T) {
 	}
 	if err := work("close", 5); err != nil || remote.closed != 1 {
 		t.Fatalf("approved close: %v", err)
+	}
+}
+
+func TestScionReviewRejectsChangedInput(t *testing.T) {
+	h, room, remote := repositoryTestRoom(t)
+	source := scionIssue{Number: 1, State: "closed", Reason: "completed", Paths: []string{"quickstart.md"}}
+	remote.issues[1] = source
+	var review scionIssue
+	if err := json.Unmarshal([]byte(`{"number":2,"state":"open","board_lane":"ready","relations":[{"kind":"blocked_by","number":1,"state":"closed","close_reason":"completed"}]}`), &review); err != nil {
+		t.Fatal(err)
+	}
+	remote.issues[2] = review
+	if _, err := repositoryInputVersions(t.Context(), remote, review); err == nil {
+		t.Fatal("accepted local-only input")
+	}
+	source.Progress = []scionProgress{{Branch: "test", Commit: strings.Repeat("a", 66)}}
+	remote.issues[1] = source
+	inputs, err := repositoryInputVersions(t.Context(), remote, review)
+	if err != nil || inputs[1] != source.Progress[0].Commit {
+		t.Fatal(inputs, err)
+	}
+	source.Progress[0].Commit = strings.Repeat("b", 66)
+	remote.issues[1] = source
+	if _, err := h.deliverRepositoryScionIssue(t.Context(), remote, room.ScionRepository, review, &conversationLease{inputs: inputs}, scionWorkInput{}); err == nil || !strings.Contains(err.Error(), "versions changed") {
+		t.Fatal(err)
 	}
 }

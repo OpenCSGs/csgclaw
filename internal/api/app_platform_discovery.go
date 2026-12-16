@@ -169,6 +169,9 @@ func turnPlatformTools(raw json.RawMessage, catalog map[string]*mcp.Tool) []stri
 			for _, word := range strings.FieldsFunc(text, func(r rune) bool { return r != '_' && !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
 				hints[word] = true
 			}
+			if strings.Contains(text, "scion") {
+				hints["room_scion_inspect"], hints["room_scion_work"] = true, true
+			}
 			if strings.Contains(text, "云盘") {
 				hints["drive"] = true
 			}

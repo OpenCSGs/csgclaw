@@ -127,13 +127,15 @@ func (h *Handler) createScionWork(ctx context.Context, c scionClient, room apity
 		if issue.Number <= 0 || issue.State == "" {
 			return nil, errors.New("Scion did not confirm issue creation")
 		}
-		if len(assignees) > 0 && !slices.Equal(issue.Assignees, assignees) {
-			return nil, fmt.Errorf("Scion returned issue #%d without the requested assignee; inspect and assign that issue before handing it off", issue.Number)
-		}
+		// Preserve a confirmed issue even when assignment failed. A retry must
+		// recover the existing number instead of presenting an empty room.
 		if !epic && topic != "" {
 			if err := h.im.LinkScionIssue(room.ID, issue.Number, topic, 0); err != nil {
 				return nil, err
 			}
+		}
+		if len(assignees) > 0 && !slices.Equal(issue.Assignees, assignees) {
+			return nil, fmt.Errorf("Scion returned issue #%d without the requested assignee; inspect and assign that issue before handing it off", issue.Number)
 		}
 		h.scionIssueEvent(room, actor, issue.Number, "created", "", in.Title, in.OwnerID)
 		return issue, nil

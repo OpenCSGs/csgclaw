@@ -128,7 +128,11 @@ func TestScionHandoffFromIssueCommentPostsOnceInOriginalTaskTopic(t *testing.T) 
 	}
 	var sent, retry im.Message
 	callTaskTool(t, client, "message_send", args, &sent)
+	args["content"] = "Reworded request for the same version."
 	callTaskTool(t, client, "message_send", args, &retry)
+	if !strings.Contains(sent.Content, "/commit/") {
+		t.Fatal("missing version permalink")
+	}
 	if sent.ID == "" || sent.ID != retry.ID || sent.RelatesTo == nil || sent.RelatesTo.EventID != original.ID || !h.participantBridgeTargetForRoomMember("dev").matches(sent.SenderID) || !strings.Contains(sent.Content, "[#2](https://scion.opencsg.com/acme/demo/issues/2)") {
 		t.Fatalf("bad visible handoff: %+v %+v", sent, retry)
 	}
@@ -173,5 +177,32 @@ func TestScionHandoffFromIssueCommentPostsOnceInOriginalTaskTopic(t *testing.T) 
 	closed := work("manager", scionWorkInput{Operation: "close", Number: epic.Number}).(scionIssue)
 	if closed.State != "closed" || closed.Reason != "completed" {
 		t.Fatalf("completed epic stayed open: %+v", closed)
+	}
+}
+
+func TestScionRoomProgressAndHandoff(t *testing.T) {
+	room := apitypes.Room{ScionIssueLinks: map[int]apitypes.ScionIssueLink{1: {ThreadRootID: "topic"}}}
+	commit := strings.Repeat("a", 66)
+	issue := scionIssue{Number: 1, State: "open", Lane: "blocked", Progress: []scionProgress{{Commit: commit, Branch: "feature"}}}
+	decorateRepositoryProgress(room, &issue)
+	if !issue.Linked || issue.WorkspaceCommit != "" {
+		t.Fatal("unconfirmed progress is not delivery")
+	}
+	if _, err := handoffRevision(issue); err == nil {
+		t.Fatal("blocked handoff")
+	}
+	issue.Lane = "ready"
+	if c, err := handoffRevision(issue); err != nil || c != "" {
+		t.Fatal("initial assignment", err)
+	}
+	issue.Lane = "review"
+	decorateRepositoryProgress(room, &issue)
+	if c, err := handoffRevision(issue); err != nil || c != commit || issue.WorkspaceCommit != commit {
+		t.Fatal("missing revision", err)
+	}
+	issue.Progress = append(issue.Progress, scionProgress{Branch: "feature", Commit: strings.Repeat("b", 66), Created: 123})
+	decorateRepositoryProgress(room, &issue)
+	if issue.WorkspaceCommit == commit {
+		t.Fatal("stale review")
 	}
 }

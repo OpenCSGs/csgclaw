@@ -731,6 +731,15 @@ describe("StartTaskPage task preparation", () => {
       openTab.mockRestore();
     }
   });
+  it("offers team Scion collaboration directly without opening the directory picker", async () => {
+    setup("/new?team=team-1", "test-model");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "scionTeamEntry" }));
+    await user.click(await screen.findByRole("option", { name: "acme/demo" }));
+    expect(screen.getByRole("combobox", { name: "scionRepo" })).toHaveTextContent("acme/demo");
+    expect(screen.queryByRole("combobox", { name: "collaborationMode" })).not.toBeInTheDocument();
+  });
+
   it.each([
     ["u-worker", "Please review"],
     ["u-manager", "@QA Reviewer please review"],

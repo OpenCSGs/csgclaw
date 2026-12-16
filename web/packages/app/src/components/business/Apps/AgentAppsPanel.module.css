@@ -204,8 +204,11 @@
 .catalogManageAction :global(.btn-content) {
   gap: 6px;
 }
+.scionDialog,
 .settingsDialog {
   width: min(640px, calc(100vw - 32px));
+}
+.settingsDialog {
   height: min(640px, calc(100vh - 32px));
   display: flex;
   flex-direction: column;

@@ -215,7 +215,7 @@ export function CLIDialog({ definition, existing, t, onClose, onChanged, onScion
         if (!open) onClose();
       }}
     >
-      <DialogContent className={styles.settingsDialog}>
+      <DialogContent className={scion ? styles.scionDialog : styles.settingsDialog} scrollBody={scion}>
         <DialogHeader>
           <div>
             <DialogTitle>{connectorDisplayName(definition)}</DialogTitle>

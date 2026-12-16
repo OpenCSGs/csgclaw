@@ -337,3 +337,32 @@ func TestScionGuideUpgradesOnlyGeneratedAssignmentRules(t *testing.T) {
 		}
 	}
 }
+
+func TestScionAgentReferenceDoesNotDispatch(t *testing.T) {
+	s := NewService()
+	for _, id := range []string{"dev", "qa"} {
+		if _, _, err := s.EnsureAgentUser(EnsureAgentUserRequest{ID: id, Name: id, Role: "worker"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	room, err := s.CreateRoom(CreateRoomRequest{Title: "Scion", CreatorID: s.CurrentUserID(), Type: apitypes.RoomTypeScion, MemberIDs: []string{"dev", "qa"}, ScionRepository: "acme/demo", CoordinatorID: "dev"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := s.CreateMessage(CreateMessageRequest{RoomID: room.ID, SenderID: s.CurrentUserID(), Content: "Review"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		content, target string
+		wake            bool
+	}{{"Thanks @qa", "", false}, {"Later @qa will check", "", false}, {"Check this", "qa", true}, {"@qa please check", "", true}} {
+		msg, err := s.CreateMessage(CreateMessageRequest{RoomID: room.ID, SenderID: "dev", MentionID: tc.target, Content: tc.content, RelatesTo: &MessageRelation{RelType: RelationTypeThread, EventID: root.ID}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok, err := s.AdmitAutonomousNotification(room.ID, msg.ID, "qa"); err != nil || ok != tc.wake {
+			t.Fatalf("%q: %v %v", tc.content, ok, err)
+		}
+	}
+}
