@@ -136,3 +136,12 @@
   max-width: 100%;
   margin-inline-start: auto;
 }
+
+.bindingWarning {
+  margin: var(--space-3) 0 0;
+  padding: var(--space-3);
+  border-radius: var(--radius-lg);
+  background: var(--panel-soft);
+  color: var(--text);
+  font: var(--text-sm-normal);
+}

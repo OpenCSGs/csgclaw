@@ -66,6 +66,7 @@ type relayManifest struct {
 	Agents                      map[string]PublishRequest  `json:"agents"`
 }
 type PublicationStatus struct {
+	BindingMismatch    bool              `json:"binding_mismatch,omitempty"`
 	Personal           *PersonalSettings `json:"personal,omitempty"`
 	KeepAwakeActive    bool              `json:"keep_awake_active,omitempty"`
 	KeepAwakeSupported bool              `json:"keep_awake_supported,omitempty"`
@@ -162,6 +163,9 @@ func (m *Manager) consumerConnection() (*Client, Community, string, error) {
 func (m *Manager) connectionReferenceFor(cred SiteCredentials) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(m.manifest.ConnectionID+"\x00"+cred.Site+"\x00"+cred.User)))
 }
+
+var errBindingMismatch = errors.New("sign in to the original publication account and site")
+
 func (m *Manager) boundCredentials() (SiteCredentials, error) {
 	cred, err := m.credentials()
 	if err != nil {
@@ -170,7 +174,7 @@ func (m *Manager) boundCredentials() (SiteCredentials, error) {
 	m.identityMu.Lock()
 	defer m.identityMu.Unlock()
 	if m.boundSite != "" && (cred.Site != m.boundSite || cred.User != m.boundUser) {
-		return SiteCredentials{}, fmt.Errorf("sign in to the original publication account and site")
+		return SiteCredentials{}, errBindingMismatch
 	}
 	return cred, nil
 }
@@ -715,6 +719,7 @@ func (m *Manager) Status(ctx context.Context, localID string) PublicationStatus 
 	s := PublicationStatus{Publishing: publishing, Configured: m.manifest.Token != "", Endpoint: m.manifest.Endpoint, KeepAwakeSupported: wakeLockSupported(), Site: m.manifest.Site}
 	if m.credentials != nil {
 		cred, err := m.boundCredentials()
+		s.BindingMismatch = errors.Is(err, errBindingMismatch)
 		s.Configured = err == nil
 		if err == nil {
 			s.Endpoint = ResolveRelayProxy(cred.Site)

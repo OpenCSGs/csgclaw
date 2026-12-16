@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
-import { fetchRelayPublication, publishRelayAgent, unpublishRelayAgent } from "@/api/relay";
+import { checkRelaySite, fetchRelayPublication, publishRelayAgent, unpublishRelayAgent } from "@/api/relay";
 import { useRelayPublication } from "@/hooks/workspace/useRelayPublication";
 import { workspaceQueryKeys } from "@/hooks/workspace/workspaceQueries";
 import type { TranslateFn } from "@/models/conversations";
@@ -10,6 +10,7 @@ import { AgenticHubChannel } from "./AgenticHubChannel";
 
 vi.mock("@/api/relay", () => ({
   fetchRelayPublication: vi.fn(),
+  checkRelaySite: vi.fn(),
   publishRelayAgent: vi.fn(),
   unpublishRelayAgent: vi.fn(),
 }));
@@ -38,6 +39,7 @@ function Harness() {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  vi.mocked(checkRelaySite).mockResolvedValue({ result: "available" });
   vi.mocked(fetchRelayPublication).mockResolvedValue(initial);
   vi.mocked(publishRelayAgent).mockResolvedValue({
     ...initial,
@@ -92,6 +94,7 @@ it("keeps the selected options after sign-in and waits for explicit confirmation
   expect(login).toHaveBeenCalledOnce();
   client.setQueryData(workspaceQueryKeys.authStatus(), { authenticated: true, user_id: "bob" });
   expect(await screen.findByText(/@bob/)).toBeVisible();
+  expect(await screen.findByText("agenticHubAvailable")).toBeVisible();
   expect(screen.getByRole("radio", { name: "agenticHubReadOnlyMode" })).toBeChecked();
   expect(screen.getByRole("button", { name: "agenticHubConnectAction" })).toBeEnabled();
   expect(publishRelayAgent).not.toHaveBeenCalled();
@@ -112,4 +115,64 @@ it("retries only the status query after a failure", async () => {
   expect(fetchRelayPublication).toHaveBeenCalledTimes(2);
   expect(publishRelayAgent).not.toHaveBeenCalled();
   expect(unpublishRelayAgent).not.toHaveBeenCalled();
+});
+
+function renderSignedIn() {
+  const client = new QueryClient();
+  client.setQueryData(workspaceQueryKeys.authStatus(), {
+    authenticated: true,
+    user_id: "bob",
+    opencsg_base_url: "https://login.test",
+    base_url: "https://example.test",
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <Harness />
+    </QueryClientProvider>,
+  );
+}
+
+it("checks the current site only when opening and allows a read-only retry", async () => {
+  const user = userEvent.setup();
+  vi.mocked(checkRelaySite).mockResolvedValueOnce({ result: "missing" });
+  renderSignedIn();
+  const open = await screen.findByRole("button", { name: "agenticHubConnect" });
+  expect(checkRelaySite).not.toHaveBeenCalled();
+  await user.click(open);
+  expect(await screen.findByText("agenticHubMissing")).toBeVisible();
+  expect(screen.getByText("login.test")).toBeVisible();
+  expect(screen.getByRole("button", { name: "agenticHubConnectAction" })).toBeDisabled();
+  await user.click(screen.getByRole("button", { name: "agenticHubRecheck" }));
+  expect(await screen.findByText("agenticHubAvailable")).toBeVisible();
+  expect(screen.getByRole("button", { name: "agenticHubConnectAction" })).toBeEnabled();
+  expect(publishRelayAgent).not.toHaveBeenCalled();
+});
+
+it("allows an explicit connection when discovery is inconclusive", async () => {
+  vi.mocked(checkRelaySite).mockRejectedValueOnce(new Error("timeout"));
+  renderSignedIn();
+  await userEvent.click(await screen.findByRole("button", { name: "agenticHubConnect" }));
+  expect(await screen.findByText("agenticHubUnverified")).toBeVisible();
+  expect(screen.getByRole("button", { name: "agenticHubConnectAction" })).toBeEnabled();
+});
+
+it.each([
+  ["https://example.test", "agenticHubWrongAccount"],
+  ["https://previous.test", "agenticHubWrongSite"],
+])("protects existing registrations on %s", async (site, label) => {
+  vi.mocked(fetchRelayPublication).mockResolvedValue({
+    ...initial,
+    site,
+    configured: false,
+    binding_mismatch: true,
+    published: true,
+    error: "relay status unavailable",
+  });
+  renderSignedIn();
+  expect(await screen.findByText(label)).toBeVisible();
+  expect(screen.getByRole("button", { name: "agenticHubDisconnect" })).toBeDisabled();
+  await userEvent.click(screen.getByRole("button", { name: "agenticHubManageConnection" }));
+  expect(screen.getByText("agenticHubRestoreBinding")).toBeVisible();
+  expect(screen.getByText(site)).toBeVisible();
+  expect(checkRelaySite).not.toHaveBeenCalled();
 });

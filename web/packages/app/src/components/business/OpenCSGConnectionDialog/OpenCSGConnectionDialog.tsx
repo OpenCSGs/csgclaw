@@ -1,3 +1,4 @@
+import { fetchRelayBinding } from "@/api/relay";
 import { CircleCheck, CircleX } from "lucide-react";
 import { checkAuthSite, fetchAuthLoginSites } from "@/api/auth";
 import type { AuthLoginSite } from "@/api/auth";
@@ -558,6 +559,22 @@ export function OpenCSGSwitchDialog({
   onConfirm,
   onOpenChange,
 }: OpenCSGSwitchDialogProps) {
+  // Keep the conditional warning visible if the local binding cannot be read.
+  const [showWarning, setShowWarning] = useState(true);
+  useEffect(() => {
+    if (!open) return;
+    const request = new AbortController();
+    void fetchRelayBinding(request.signal)
+      .then(({ bound }) => {
+        if (!request.signal.aborted) setShowWarning(bound !== false);
+      })
+      .catch(() => {});
+    return () => {
+      request.abort();
+      setShowWarning(true);
+    };
+  }, [open]);
+
   return (
     <DialogRoot
       open={open}
@@ -581,6 +598,11 @@ export function OpenCSGSwitchDialog({
         </DialogHeader>
         <DialogBody>
           <p className={styles.switchNote}>{t("csghubSwitchConfirmNote")}</p>
+          {showWarning && (
+            <p role="status" className={styles.bindingWarning}>
+              {t("agenticHubSwitchWarning")}
+            </p>
+          )}
           {error ? <InlineError>{error}</InlineError> : null}
         </DialogBody>
         <DialogFooter className={styles.actions}>

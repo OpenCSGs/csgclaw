@@ -1,7 +1,7 @@
 import { skipToken, useQuery } from "@tanstack/react-query";
 import { LockKeyhole, Link2, LogIn, Unlink2 } from "lucide-react";
 import { useId, useState, type ComponentProps } from "react";
-import type { AgenticHubConnectionSettings } from "@/api/relay";
+import { checkRelaySite, type AgenticHubConnectionSettings } from "@/api/relay";
 import {
   Button,
   DialogBody,
@@ -87,7 +87,43 @@ export function AgenticHubChannel({
         ? "agenticHubConnectionPending"
         : "agenticHubDisconnected",
   );
-  const site = publication?.site?.replace(/^https?:\/\//i, "").replace(/\/$/, "");
+  const loginSite = auth?.opencsg_base_url || auth?.base_url || publication?.site;
+  const mismatch = Boolean(auth?.authenticated && publication?.binding_mismatch);
+  const otherSite = mismatch && auth?.base_url && publication?.site !== auth.base_url;
+  const shouldCheck =
+    dialog === "manage" &&
+    !!auth?.authenticated &&
+    !!publication?.configured &&
+    !hasRegistration &&
+    !status.isError &&
+    !mismatch;
+  const check = useQuery({
+    queryKey: ["relay-site-check", auth?.base_url, auth?.user_uuid, auth?.logged_in_at],
+    queryFn: ({ signal }) => checkRelaySite(signal),
+    enabled: shouldCheck,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  });
+  const result = !shouldCheck
+    ? null
+    : check.isFetching
+      ? "checking"
+      : check.isError || !check.data?.result
+        ? "unknown"
+        : check.data.site && auth?.base_url && check.data.site !== auth.base_url
+          ? "changed"
+          : check.data.result;
+  const checkMessages = {
+    checking: "agenticHubChecking",
+    available: "agenticHubAvailable",
+    unknown: "agenticHubUnverified",
+    missing: "agenticHubMissing",
+    login: "agenticHubLoginExpired",
+    denied: "agenticHubDenied",
+    changed: "agenticHubChanged",
+  } as const;
+  const blocked = result && result !== "available" && result !== "unknown";
   const account = auth?.user_id
     ? auth.name && auth.name !== auth.user_id
       ? `${auth.name} (@${auth.user_id})`
@@ -96,10 +132,22 @@ export function AgenticHubChannel({
   const needsLogin = !auth?.authenticated;
   const unavailable = status.isError || Boolean(publication?.error);
   const canConnect =
-    !needsLogin && publication?.configured && !unavailable && !publication.pending && !publication.publishing;
-  const statusText = unavailable ? t("relayAutoRetry") : status.isPending ? t("agenticHubChannelLoading") : label;
+    !mismatch &&
+    !blocked &&
+    !needsLogin &&
+    publication?.configured &&
+    !unavailable &&
+    !publication.pending &&
+    !publication.publishing;
+  const statusText = mismatch
+    ? t(otherSite ? "agenticHubWrongSite" : "agenticHubWrongAccount")
+    : unavailable
+      ? t("relayAutoRetry")
+      : status.isPending
+        ? t("agenticHubChannelLoading")
+        : label;
   const statusView =
-    unavailable || status.isPending ? (
+    mismatch || unavailable || status.isPending ? (
       <span role="status" className={styles["agent-channel-detail"]}>
         {statusText}
       </span>
@@ -155,7 +203,7 @@ export function AgenticHubChannel({
           ) : null}
         </span>
         <span className={styles["agent-channel-actions"]}>
-          {unavailable ? refresh : null}
+          {unavailable || mismatch ? refresh : null}
           {!status.isError ? (
             <Button
               variant={hasRegistration ? "secondaryGray" : "primary"}
@@ -168,7 +216,12 @@ export function AgenticHubChannel({
             </Button>
           ) : null}
           {hasRegistration && !status.isError ? (
-            <Button variant="outlineDanger" size="sm" disabled={busy} onClick={() => open("disconnect")}>
+            <Button
+              variant="outlineDanger"
+              size="sm"
+              disabled={busy || mismatch || needsLogin}
+              onClick={() => open("disconnect")}
+            >
               <Unlink2 aria-hidden="true" size="var(--space-4)" />
               {t("agenticHubDisconnect")}
             </Button>
@@ -201,14 +254,21 @@ export function AgenticHubChannel({
                     {statusView}
                   </DialogDescription>
                   <dl className={dialogStyles.details}>
-                    {site && (
+                    {!needsLogin && loginSite && (
                       <>
-                        <dt>{t("agenticHubRegistrationSite")}</dt>
-                        <dd>{site}</dd>
+                        <dt>{t("agenticHubLoginSite")}</dt>
+                        <dd>{loginSite.replace(/^https?:\/\//i, "").replace(/\/$/, "")}</dd>
                       </>
                     )}
                     <dt>{t("agenticHubSiteBound")}</dt>
                     <dd>{needsLogin ? t("csghubNotSignedIn") : account || auth?.user_uuid || t("csghubSignedIn")}</dd>
+                    {publication?.site &&
+                      (mismatch || needsLogin || (hasRegistration && loginSite !== publication.site)) && (
+                        <>
+                          <dt>{t("agenticHubRegistrationSite")}</dt>
+                          <dd>{publication.site}</dd>
+                        </>
+                      )}
                     {(!hasRegistration || personal) && (
                       <>
                         <dt>{t("agenticHubAudience")}</dt>
@@ -219,8 +279,21 @@ export function AgenticHubChannel({
                       </>
                     )}
                   </dl>
-                  {!needsLogin && !publication?.configured && (
-                    <InlineError role="alert">{t("relaySiteMissing")}</InlineError>
+                  {mismatch ? (
+                    <InlineError role="alert">{t("agenticHubRestoreBinding")}</InlineError>
+                  ) : (
+                    !needsLogin &&
+                    !publication?.configured && <InlineError role="alert">{t("relaySiteMissing")}</InlineError>
+                  )}
+                  {result && (
+                    <div className={dialogStyles.check} role="status">
+                      <span>{t(checkMessages[result])}</span>
+                      {result !== "checking" && result !== "available" && (
+                        <Button variant="secondaryGray" size="sm" disabled={busy} onClick={() => void check.refetch()}>
+                          {t("agenticHubRecheck")}
+                        </Button>
+                      )}
+                    </div>
                   )}
                 </div>
                 {!hasRegistration || personal ? (
@@ -271,7 +344,10 @@ export function AgenticHubChannel({
               </>
             )}
             {error ? <InlineError role="alert">{localizeAPIErrorWithDiagnostics(error, t)}</InlineError> : null}
-            {unavailable && dialog === "manage" ? <div>{refresh}</div> : null}
+            {dialog === "disconnect" && (mismatch || needsLogin) && (
+              <InlineError role="alert">{t("agenticHubRestoreBinding")}</InlineError>
+            )}
+            {(unavailable || mismatch) && dialog === "manage" ? <div>{refresh}</div> : null}
           </DialogBody>
           <DialogFooter className={dialogStyles.footer}>
             <Button variant="secondaryGray" size="sm" disabled={busy} onClick={() => setDialog(null)}>
@@ -288,7 +364,7 @@ export function AgenticHubChannel({
                 size="sm"
                 loading={busy}
                 loadingLabel={t(dialog === "disconnect" ? "agenticHubDisconnect" : "agenticHubConnecting")}
-                disabled={busy || (dialog !== "disconnect" && !canConnect)}
+                disabled={busy || needsLogin || mismatch || (dialog !== "disconnect" && !canConnect)}
                 onClick={() => {
                   const operation = dialog === "disconnect" ? unpublish.mutateAsync() : publish.mutateAsync(settings);
                   void operation.then(() => setDialog(null)).catch(() => {});
