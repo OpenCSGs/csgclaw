@@ -9,6 +9,8 @@ import (
 	"csgclaw/internal/agentengine"
 	"csgclaw/internal/apitypes"
 	"csgclaw/internal/modelcap"
+
+	"github.com/tiktoken-go/tokenizer"
 )
 
 func TestOutputRateMeterCountsAcrossChunksAndResets(t *testing.T) {
@@ -28,35 +30,46 @@ func TestOutputRateMeterCountsAcrossChunksAndResets(t *testing.T) {
 	if !meter.observe(now.Add(3*time.Second), "new output") || meter.rate != 0 || meter.at != 0 {
 		t.Fatal("a generation pause must invalidate the previous window")
 	}
-	meter.setModel("unrecognized-model")
-	if meter.observe(now, "hello") {
-		t.Fatal("an unknown model must not produce token estimates")
+}
+
+func TestFallbackOutputRateReachesWorkStatusAndClearsOnTool(t *testing.T) {
+	for _, model := range []string{"auto", "auto:economy", "auto:balanced", "auto:quality", "custom/unrecognized-model"} {
+		t.Run(model, func(t *testing.T) {
+			reporter := newRecordingWorkReporter()
+			turn := &activeWorkTurn{statusReporter: reporter, statusStage: apitypes.ParticipantWorkStagePreparingReply}
+			ctx := context.Background()
+			turn.observeEvent(ctx, agentengine.TurnEvent{Kind: agentengine.TurnEventActivityUpdate, Activity: &agentengine.ActivityUpdate{
+				Kind:    modelcap.ContextUsageKind,
+				Payload: modelcap.ContextUsage{ModelID: model, ContextWindow: 128000, ContextSource: "catalog"},
+			}})
+			turn.observeEvent(ctx, agentengine.TurnEvent{Kind: agentengine.TurnEventTextDelta, Text: "hello"})
+			if len(turn.outputRate.samples) != 1 {
+				t.Fatal("first text delta did not establish a rate baseline")
+			}
+			ageRateBaseline(&turn.outputRate)
+			turn.observeEvent(ctx, agentengine.TurnEvent{Kind: agentengine.TurnEventTextDelta, Text: " world"})
+			turn.observeEvent(ctx, agentengine.TurnEvent{Kind: agentengine.TurnEventToolCallStart})
+			_, updates, _, _, _ := reporter.snapshot()
+			if len(updates) != 4 {
+				t.Fatalf("updates = %+v", updates)
+			}
+			if sample := updates[2]; sample.Stage != apitypes.ParticipantWorkStageGeneratingReply ||
+				sample.OutputTokensPerSecond <= 0 || sample.OutputRateSampledAt <= 0 {
+				t.Fatalf("unexpected rate update: %+v", sample)
+			}
+			if cleared := updates[3]; cleared.Stage != apitypes.ParticipantWorkStageRunningTool ||
+				cleared.OutputTokensPerSecond != 0 || cleared.OutputRateSampledAt != 0 {
+				t.Fatalf("tool should clear the previous sample: %+v", cleared)
+			}
+		})
 	}
 }
 
-func TestAutoOutputRateReachesWorkStatusAndClearsOnTool(t *testing.T) {
-	reporter := newRecordingWorkReporter()
-	turn := &activeWorkTurn{statusReporter: reporter, statusStage: apitypes.ParticipantWorkStagePreparingReply}
-	ctx := context.Background()
-	turn.observeEvent(ctx, agentengine.TurnEvent{Kind: agentengine.TurnEventActivityUpdate, Activity: &agentengine.ActivityUpdate{
-		Kind:    modelcap.ContextUsageKind,
-		Payload: modelcap.ContextUsage{ModelID: "auto", ContextWindow: 128000, ContextSource: "catalog"},
-	}})
-	turn.observeEvent(ctx, agentengine.TurnEvent{Kind: agentengine.TurnEventTextDelta, Text: "hello"})
-	ageRateBaseline(&turn.outputRate)
-	turn.observeEvent(ctx, agentengine.TurnEvent{Kind: agentengine.TurnEventTextDelta, Text: " world"})
-	turn.observeEvent(ctx, agentengine.TurnEvent{Kind: agentengine.TurnEventToolCallStart})
-	_, updates, _, _, _ := reporter.snapshot()
-	if len(updates) != 4 {
-		t.Fatalf("updates = %+v", updates)
-	}
-	if sample := updates[2]; sample.Stage != apitypes.ParticipantWorkStageGeneratingReply ||
-		sample.OutputTokensPerSecond <= 0 || sample.OutputRateSampledAt <= 0 {
-		t.Fatalf("unexpected rate update: %+v", sample)
-	}
-	if cleared := updates[3]; cleared.Stage != apitypes.ParticipantWorkStageRunningTool ||
-		cleared.OutputTokensPerSecond != 0 || cleared.OutputRateSampledAt != 0 {
-		t.Fatalf("tool should clear the previous sample: %+v", cleared)
+func TestOutputRateMeterUsesRecognizedModelTokenizer(t *testing.T) {
+	var meter outputRateMeter
+	meter.setModel("OpenCSG/GPT-4")
+	if meter.codec == nil || meter.codec.GetName() != string(tokenizer.Cl100kBase) {
+		t.Fatalf("gpt-4 should use %s, got %v", tokenizer.Cl100kBase, meter.codec)
 	}
 }
 
