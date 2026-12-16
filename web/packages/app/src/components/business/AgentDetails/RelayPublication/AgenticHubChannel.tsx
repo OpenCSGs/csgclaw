@@ -1,5 +1,5 @@
-import { useQueryClient } from "@tanstack/react-query";
-import { Bell, Link2, ShieldCheck, Unlink2 } from "lucide-react";
+import { skipToken, useQuery } from "@tanstack/react-query";
+import { Bell, Link2, LogIn, Unlink2 } from "lucide-react";
 import { useId, useState, type ComponentProps } from "react";
 import type { AgenticHubConnectionSettings } from "@/api/relay";
 import {
@@ -48,18 +48,20 @@ function ConnectionOption({
 }
 
 export function AgenticHubChannel({
+  onLogin,
   agentName,
   controller,
   readOnlySupported,
   t,
 }: {
+  onLogin: () => boolean;
   agentName: string;
   controller: RelayPublicationController;
   readOnlySupported: boolean;
   t: TranslateFn;
 }) {
   const { status, publish, unpublish } = controller;
-  const auth = useQueryClient().getQueryData<AuthStatus>(workspaceQueryKeys.authStatus());
+  const { data: auth } = useQuery<AuthStatus>({ queryKey: workspaceQueryKeys.authStatus(), queryFn: skipToken });
   const [dialog, setDialog] = useState<"manage" | "disconnect" | null>(null);
   const modeGroup = useId();
   const keepAwakeHintId = useId();
@@ -77,9 +79,9 @@ export function AgenticHubChannel({
   const label = t(
     connected
       ? online
-        ? "relayOnline"
-        : "relayOffline"
-      : hasRegistration
+        ? "relayConnectedOnline"
+        : "relayConnectedOffline"
+      : hasRegistration || publication?.pending || publication?.publishing
         ? "agenticHubConnectionPending"
         : "agenticHubDisconnected",
   );
@@ -89,7 +91,22 @@ export function AgenticHubChannel({
       ? `${auth.name} (@${auth.user_id})`
       : `@${auth.user_id}`
     : auth?.name;
-  const canConnect = Boolean(auth?.authenticated && publication?.configured);
+  const needsLogin = !auth?.authenticated;
+  const unavailable = status.isError || Boolean(publication?.error);
+  const canConnect =
+    !needsLogin && publication?.configured && !unavailable && !publication.pending && !publication.publishing;
+  const statusText = unavailable ? t("relayAutoRetry") : status.isPending ? t("agenticHubChannelLoading") : label;
+  const refresh = (
+    <Button
+      size="sm"
+      variant="secondaryGray"
+      loading={status.isFetching}
+      disabled={status.isFetching || busy}
+      onClick={() => void status.refetch({ cancelRefetch: false })}
+    >
+      {t("relayRefresh")}
+    </Button>
+  );
   const open = (mode: "manage" | "disconnect") => {
     publish.reset();
     unpublish.reset();
@@ -110,8 +127,11 @@ export function AgenticHubChannel({
         </span>
         <span className={styles["agent-channel-main"]}>
           <span className={styles["agent-channel-name"]}>AgenticHub</span>
-          <span className={`${styles["agent-channel-status"]}${online ? " connected" : ""}`} role="status">
-            {status.isError ? t("relayStatusError") : status.isPending ? t("agenticHubChannelLoading") : label}
+          <span
+            className={`${styles["agent-channel-status"]}${online && !unavailable ? " connected" : ""}`}
+            role="status"
+          >
+            {statusText}
           </span>
           {connected && personal ? (
             <span className={styles["agent-channel-detail"]}>
@@ -124,16 +144,19 @@ export function AgenticHubChannel({
           ) : null}
         </span>
         <span className={styles["agent-channel-actions"]}>
-          <Button
-            variant={hasRegistration ? "secondaryGray" : "primary"}
-            size="sm"
-            disabled={busy || status.isPending || status.isError}
-            onClick={() => open("manage")}
-          >
-            <Link2 aria-hidden="true" size={15} />
-            {t(hasRegistration ? "agenticHubManageConnection" : "agenticHubConnect")}
-          </Button>
-          {hasRegistration ? (
+          {unavailable ? refresh : null}
+          {!status.isError ? (
+            <Button
+              variant={hasRegistration ? "secondaryGray" : "primary"}
+              size="sm"
+              disabled={busy || status.isPending}
+              onClick={() => open("manage")}
+            >
+              <Link2 aria-hidden="true" size={15} />
+              {t(hasRegistration ? "agenticHubManageConnection" : "agenticHubConnect")}
+            </Button>
+          ) : null}
+          {hasRegistration && !status.isError ? (
             <Button variant="outlineDanger" size="sm" disabled={busy} onClick={() => open("disconnect")}>
               <Unlink2 aria-hidden="true" size={15} />
               {t("agenticHubDisconnect")}
@@ -162,23 +185,25 @@ export function AgenticHubChannel({
             ) : (
               <>
                 <DialogDescription className={dialogStyles.subject}>
-                  {t("agenticHubSubjectPrefix")} <strong>{agentName}</strong>
+                  <strong>{agentName}</strong>
+                  <span className={styles["agent-channel-status"]} role="status">
+                    {statusText}
+                  </span>
                 </DialogDescription>
                 <section className={dialogStyles.section}>
                   <div className={dialogStyles.sectionHead}>
                     <h3>{t("agenticHubRegistrationSite")}</h3>
-                    {canConnect ? (
-                      <span className={dialogStyles.boundTag}>
-                        <ShieldCheck size={12} aria-hidden="true" />
-                        {t("agenticHubSiteBound")}
-                      </span>
-                    ) : null}
                   </div>
                   <div className={dialogStyles.siteRow}>
                     <AgenticHubPlazaMark size={26} />
                     <div className={dialogStyles.siteCopy}>
-                      <strong>{site || t("relay_login_required")}</strong>
-                      {canConnect && account ? <span>{account}</span> : null}
+                      <strong>{site || t(needsLogin ? "relay_login_required" : "relaySiteMissing")}</strong>
+                      {auth?.authenticated && account ? (
+                        <span>
+                          {t("agenticHubSiteBound")} · {account}
+                        </span>
+                      ) : null}
+                      {!needsLogin && !publication?.configured && site ? <span>{t("relaySiteMissing")}</span> : null}
                     </div>
                   </div>
                 </section>
@@ -186,12 +211,7 @@ export function AgenticHubChannel({
                   <>
                     <fieldset className={dialogStyles.options}>
                       <legend>{t("agenticHubAudience")}</legend>
-                      <ConnectionOption
-                        label={t("agenticHubOnlyMyAccount")}
-                        description={canConnect ? account : undefined}
-                        checked
-                        readOnly
-                      />
+                      <ConnectionOption label={t("agenticHubOnlyMyAccount")} checked readOnly />
                       <ConnectionOption label={t("agenticHubOrganizationUnavailable")} disabled />
                     </fieldset>
                     <fieldset className={dialogStyles.options} disabled={busy || hasRegistration}>
@@ -240,17 +260,21 @@ export function AgenticHubChannel({
                   </>
                 ) : null}
                 {connected && personal ? <p>{t("agenticHubPersonalUsage")}</p> : null}
-                {!hasRegistration && !canConnect && site ? <p>{t("relay_login_required")}</p> : null}
               </>
             )}
             {error ? <p role="alert">{localizeAPIErrorWithDiagnostics(error, t)}</p> : null}
-            {publication?.error ? <p role="alert">{t("relayStatusError")}</p> : null}
+            {unavailable && dialog === "manage" ? <div>{refresh}</div> : null}
           </DialogBody>
           <DialogFooter>
             <Button variant="secondaryGray" size="sm" disabled={busy} onClick={() => setDialog(null)}>
               {t("cancel")}
             </Button>
-            {dialog === "disconnect" || !hasRegistration ? (
+            {dialog === "manage" && needsLogin && !status.isError ? (
+              <Button size="sm" variant="primary" onClick={onLogin} disabled={busy}>
+                <LogIn size={15} aria-hidden="true" />
+                {t("relayLoginAction")}
+              </Button>
+            ) : dialog === "disconnect" || !hasRegistration ? (
               <Button
                 variant={dialog === "disconnect" ? "danger" : "primary"}
                 size="sm"

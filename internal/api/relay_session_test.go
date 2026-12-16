@@ -12,6 +12,7 @@ import (
 	"csgclaw/internal/agentengine"
 	agent "csgclaw/internal/agentengine/agents"
 	"csgclaw/internal/apitypes"
+	"csgclaw/internal/auth"
 	"csgclaw/internal/im"
 	"csgclaw/internal/participant"
 	"csgclaw/internal/worklease"
@@ -332,5 +333,28 @@ func TestRelayTranscriptSurvivesFreshExecutionSessionAfterStop(t *testing.T) {
 	room, ok := messages.Room(roomID)
 	if !ok || len(room.Messages) != 4 || room.Messages[2].Metadata["relay_device"] != "Windows PC" {
 		t.Fatalf("expected two inputs and one reply in the same task: %+v", room.Messages)
+	}
+}
+
+func TestRelayIdentityDeviceVisibility(t *testing.T) {
+	for _, tc := range []struct {
+		name, uuid          string
+		authenticated, want bool
+	}{
+		{"same account", "user-uuid", true, true},
+		{"different account", "other", true, false},
+		{"signed out", "user-uuid", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			restore := stubAuthStatus(func(*http.Request) (auth.Status, error) {
+				return auth.Status{Authenticated: tc.authenticated, UserUUID: tc.uuid}, nil
+			})
+			defer restore()
+			turn := agentSessionRelayTurn{CallerAccount: "user-uuid", CallerName: "alice", CallerDevice: "Work PC"}
+			m := turn.originMetadata(httptest.NewRequest(http.MethodPost, "/", nil))
+			if (m["relay_device"] == "Work PC") != tc.want || m["relay_account_name"] != "alice" {
+				t.Fatalf("unexpected metadata: %v", m)
+			}
+		})
 	}
 }

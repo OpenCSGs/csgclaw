@@ -134,12 +134,19 @@ func (h *Handler) recordRelaySessionMessage(agentID, sessionID, roomID, senderID
 	return message, err
 }
 
-func (turn agentSessionRelayTurn) originMetadata() map[string]any {
+func (turn agentSessionRelayTurn) originMetadata(r *http.Request) map[string]any {
 	metadata := map[string]any{"relay_origin": true}
 	if account := relayIdentityLabel(turn.CallerAccount); account != "" {
 		metadata["relay_account"] = account
 		if name := relayIdentityLabel(turn.CallerName); name != "" {
 			metadata["relay_account_name"] = name
+		}
+		// Device names are private across accounts. Never infer identity from a display name.
+		if device := relayIdentityLabel(turn.CallerDevice); device != "" {
+			status, err := appAuthStatus(r)
+			if err == nil && status.Authenticated && status.UserUUID == account {
+				metadata["relay_device"] = device
+			}
 		}
 	} else if device := relayIdentityLabel(turn.CallerDevice); device != "" {
 		metadata["relay_device"] = device

@@ -23,9 +23,11 @@ const initial = {
   keep_awake_supported: true,
 };
 
+const login = vi.fn();
 function Harness() {
   return (
     <AgenticHubChannel
+      onLogin={login}
       controller={useRelayPublication("agent-alpha")}
       agentName="Alpha"
       readOnlySupported
@@ -58,7 +60,7 @@ it("uses the signed-in account, disables organizations and submits the real conn
   );
   await user.click(await screen.findByRole("button", { name: "agenticHubConnect" }));
   expect(screen.getByText("example.test")).toBeInTheDocument();
-  expect(screen.getByText("agenticHubSiteBound")).toBeInTheDocument();
+  expect(screen.getByText(/agenticHubSiteBound.*@alice/)).toBeInTheDocument();
   expect(screen.getByRole("radio", { name: "agenticHubOnlyMyAccount" })).toBeChecked();
   expect(screen.getByRole("radio", { name: "agenticHubOrganizationUnavailable" })).toBeDisabled();
   expect(screen.getByRole("switch")).toBeChecked();
@@ -67,9 +69,47 @@ it("uses the signed-in account, disables organizations and submits the real conn
   expect(publishRelayAgent).toHaveBeenCalledWith("agent-alpha", settings);
 
   await user.click(await screen.findByRole("button", { name: "agenticHubManageConnection" }));
+  expect(screen.getAllByText("relayConnectedOnline").length).toBeGreaterThan(0);
   expect(screen.getByText("agenticHubPersonalUsage")).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "cancel" }));
   await user.click(screen.getByRole("button", { name: "agenticHubDisconnect" }));
   await user.click(screen.getByRole("button", { name: "agenticHubDisconnect" }));
   expect(unpublishRelayAgent).toHaveBeenCalledWith("agent-alpha");
+});
+
+it("keeps the selected options after sign-in and waits for explicit confirmation", async () => {
+  const user = userEvent.setup();
+  const client = new QueryClient();
+  client.setQueryData(workspaceQueryKeys.authStatus(), { authenticated: false });
+  render(
+    <QueryClientProvider client={client}>
+      <Harness />
+    </QueryClientProvider>,
+  );
+  await user.click(await screen.findByRole("button", { name: "agenticHubConnect" }));
+  await user.click(screen.getByRole("radio", { name: "agenticHubReadOnlyMode" }));
+  await user.click(screen.getByRole("button", { name: "relayLoginAction" }));
+  expect(login).toHaveBeenCalledOnce();
+  client.setQueryData(workspaceQueryKeys.authStatus(), { authenticated: true, user_id: "bob" });
+  expect(await screen.findByText(/@bob/)).toBeVisible();
+  expect(screen.getByRole("radio", { name: "agenticHubReadOnlyMode" })).toBeChecked();
+  expect(screen.getByRole("button", { name: "agenticHubConnectAction" })).toBeEnabled();
+  expect(publishRelayAgent).not.toHaveBeenCalled();
+});
+
+it("retries only the status query after a failure", async () => {
+  const user = userEvent.setup();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  vi.mocked(fetchRelayPublication).mockRejectedValueOnce(new Error("offline"));
+  render(
+    <QueryClientProvider client={client}>
+      <Harness />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByText("relayAutoRetry")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "relayRefresh" }));
+  expect(await screen.findByText("agenticHubDisconnected")).toBeVisible();
+  expect(fetchRelayPublication).toHaveBeenCalledTimes(2);
+  expect(publishRelayAgent).not.toHaveBeenCalled();
+  expect(unpublishRelayAgent).not.toHaveBeenCalled();
 });

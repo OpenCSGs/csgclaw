@@ -1,3 +1,6 @@
+import relayStyles from "./RelayIdentity.module.css";
+import { relayIdentity } from "./relayAuthor";
+import { RelayAvatar, RelaySource } from "./RelayIdentity";
 import { scionSummaryText } from "@/models/scionProgress";
 import type { MessageOutlineEntry } from "@/models/conversations";
 import { ArrowDown } from "lucide-react";
@@ -304,24 +307,15 @@ const MessageListContent = memo(function MessageListContent({
           if (!user) {
             return null;
           }
-          const relayAccount = message.metadata?.relay_account;
-          const relayAccountName = message.metadata?.relay_account_name;
-          const relayDevice = message.metadata?.relay_device;
+          const relay = relayIdentity(message, t);
           const authorName =
-            message.metadata?.relay_origin === true
-              ? typeof relayAccount === "string" && relayAccount.trim()
-                ? typeof relayAccountName === "string" && relayAccountName.trim()
-                  ? relayAccountName
-                  : relayAccount
-                : typeof relayDevice === "string" && relayDevice.trim()
-                  ? t("relayMessageDevice", { device: relayDevice })
-                  : t("relayMessageRemoteDevice")
-              : user.display_name ||
-                (user.role === "cloud" ? userDisplayName(message.sender_id, usersById) : user.name);
+            relay?.name ||
+            user.display_name ||
+            (user.role === "cloud" ? userDisplayName(message.sender_id, usersById) : user.name);
           const own = localIdentitiesMatch(message.sender_id, currentUserID);
           const collapsible = own || collaboration;
-          const isAdmin = user?.role === "admin";
-          const messageAgent = resolveMessageAgent(agents, user, message.sender_id);
+          const isAdmin = !relay && user?.role === "admin";
+          const messageAgent = relay ? undefined : resolveMessageAgent(agents, user, message.sender_id);
           const messageAgentRunning = isAgentAvailable(messageAgent);
           const messageAvatar = user.avatar || messageAgent?.avatar;
           const messageAvatarFallback = messageAgent
@@ -346,31 +340,48 @@ const MessageListContent = memo(function MessageListContent({
                 data-message-author={authorName}
                 data-message-time={timestampParts.shortLabel || undefined}
               >
-                <button
-                  type="button"
-                  className={`avatar ${avatarLayoutStyles["avatar"]} avatar-button ${avatarLayoutStyles["avatar-button"]}`}
-                  aria-label={`${t(messageAgent ? "agentDetailPanel" : "profilePreview")} ${authorName}`}
-                  onClick={(event) => {
-                    if (messageAgent && onOpenAgentDetail) {
-                      onOpenAgentDetail(messageAgent, event.currentTarget);
-                      return;
-                    }
-                    onPreviewUser(user, event.currentTarget);
-                  }}
-                >
-                  <AgentAvatarContent avatar={messageAvatar} fallback={messageAvatarFallback} />
-                  {messageAgent ? (
-                    <span
-                      className={`message-avatar-status ${messageAgentRunning ? "online" : ""}`}
-                      aria-hidden="true"
-                    />
-                  ) : null}
-                </button>
+                {relay ? (
+                  <RelayAvatar
+                    identity={relay}
+                    t={t}
+                    className={`avatar ${avatarLayoutStyles["avatar"]} avatar-button ${avatarLayoutStyles["avatar-button"]}`}
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    className={`avatar ${avatarLayoutStyles["avatar"]} avatar-button ${avatarLayoutStyles["avatar-button"]}`}
+                    aria-label={`${t(messageAgent ? "agentDetailPanel" : "profilePreview")} ${authorName}`}
+                    onClick={(event) => {
+                      if (messageAgent && onOpenAgentDetail) {
+                        onOpenAgentDetail(messageAgent, event.currentTarget);
+                        return;
+                      }
+                      onPreviewUser(user, event.currentTarget);
+                    }}
+                  >
+                    <AgentAvatarContent avatar={messageAvatar} fallback={messageAvatarFallback} />
+                    {messageAgent ? (
+                      <span
+                        className={`message-avatar-status ${messageAgentRunning ? "online" : ""}`}
+                        aria-hidden="true"
+                      />
+                    ) : null}
+                  </button>
+                )}
                 <div className={`message-card ${messageLayoutStyles["message-card"]}`}>
                   <div className={`message-meta ${messageLayoutStyles["message-meta"]}`}>
-                    <span className={`message-author ${messageLayoutStyles["message-author"]}`}>
-                      {authorName}
-                      {user.agent_state && (
+                    <span
+                      className={`message-author ${messageLayoutStyles["message-author"]} ${relay ? relayStyles.author : ""}`}
+                    >
+                      {relay ? (
+                        <>
+                          <bdi>{authorName}</bdi>
+                          <RelaySource identity={relay} t={t} />
+                        </>
+                      ) : (
+                        authorName
+                      )}
+                      {!relay && user.agent_state && (
                         <small>
                           {" "}
                           · {t(user.agent_state === "archived" ? "agentStateArchived" : "agentStateDeleted")}

@@ -23,7 +23,14 @@
   font-size: var(--text-xs-size);
 }
 
+.subject {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
 .subject strong {
+  font-size: var(--text-sm-size);
   color: var(--text);
 }
 
@@ -49,25 +56,6 @@
   font-weight: var(--font-weight-semibold);
 }
 
-.boundTag {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  border: 1px solid color-mix(in oklab, var(--success-700) 26%, var(--line));
-  border-radius: var(--radius-full);
-  background: var(--success-50);
-  padding: 2px 8px;
-  color: var(--success-700);
-  font-size: 11px;
-  font-weight: var(--font-weight-semibold);
-}
-
-:global(:root[data-theme="dark"]) .boundTag {
-  border-color: color-mix(in oklab, var(--success-500) 34%, var(--line));
-  background: color-mix(in oklab, var(--success-500) 14%, transparent);
-  color: color-mix(in oklab, var(--success-500) 86%, var(--text));
-}
-
 .siteRow,
 .keepAwakeRow {
   display: flex;
@@ -76,7 +64,7 @@
   border: 1px solid var(--line);
   border-radius: var(--radius-xl);
   background: var(--field);
-  padding: 10px var(--space-3);
+  padding: var(--space-3);
 }
 
 .siteRow > svg {

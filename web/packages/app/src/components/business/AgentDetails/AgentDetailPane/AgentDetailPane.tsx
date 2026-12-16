@@ -1320,6 +1320,7 @@ export const AgentDetailPane = forwardRef<AgentDetailPaneHandle, AgentDetailPane
             ) : null}
             {visibleActiveProfileTab === "channels" && !isNotificationBotAgent(item) ? (
               <AgentChannelsSection
+                onLogin={onRequireOpenCSGAuth}
                 item={item}
                 t={t}
                 busyKey={feishuConnectBusy.startsWith(`${item.id}:`) ? feishuConnectBusy : ""}
@@ -2826,6 +2827,7 @@ function AgentAdvancedPanel({ draft, item, t, updateDraft }: AgentAdvancedPanelP
 }
 
 type AgentChannelsSectionProps = {
+  onLogin: () => boolean;
   busyKey: string;
   readOnlyRelaySupported: boolean;
   item: AgentLike;
@@ -2837,6 +2839,7 @@ type AgentChannelsSectionProps = {
 };
 
 function AgentChannelsSection({
+  onLogin,
   item,
   t,
   busyKey,
@@ -2943,6 +2946,7 @@ function AgentChannelsSection({
       </div>
       {relayPublication ? (
         <AgenticHubChannel
+          onLogin={onLogin}
           key={String(item.id)}
           agentName={String(item.name || "")}
           controller={relayPublication}

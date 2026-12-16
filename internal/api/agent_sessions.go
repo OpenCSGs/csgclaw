@@ -294,7 +294,7 @@ func (h *Handler) runSessionResponse(ctx context.Context, w http.ResponseWriter,
 	var relayRequestID string
 	if input.relayRoom != nil {
 		message, err := h.recordRelaySessionMessage(selected.ID, sessionID, input.relayRoom.ID, im.AdminUserID,
-			input.relayTurn.ResponseID+":input", input.Text, response.InputAttachments, input.relayTurn.originMetadata(), input.resourceSelection)
+			input.relayTurn.ResponseID+":input", input.Text, response.InputAttachments, input.relayTurn.originMetadata(r), input.resourceSelection)
 		if err != nil {
 			return false, func() {
 				writeAgentSessionError(w, 503, "relay_task_unavailable", "could not record the incoming task message", nil)

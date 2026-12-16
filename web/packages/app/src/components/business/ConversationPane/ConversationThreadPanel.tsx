@@ -1,3 +1,6 @@
+import relayStyles from "./RelayIdentity.module.css";
+import { relayIdentity } from "./relayAuthor";
+import { RelayAvatar, RelaySource } from "./RelayIdentity";
 import composerTokenStyles from "./ComposerTokens.module.css";
 import avatarLayoutStyles from "@/components/business/AgentAvatar/AvatarLayout.module.css";
 import messageLayoutStyles from "@/components/business/ConversationPane/MessageLayout.module.css";
@@ -761,7 +764,8 @@ function ThreadMessage({
   turnVideos = [],
 }: ThreadMessageProps) {
   const user = resolveUserByLocalIdentity(message.sender_id, usersById);
-  const messageAgent = user ? resolveThreadMessageAgent(agents, user, message.sender_id) : null;
+  const relay = relayIdentity(message, t);
+  const messageAgent = user && !relay ? resolveThreadMessageAgent(agents, user, message.sender_id) : null;
   const fallbackName = message.sender_id || "";
   const fallbackAvatar = fallbackName.slice(0, 1).toUpperCase();
   const avatar = user?.avatar || messageAgent?.avatar || fallbackAvatar;
@@ -769,7 +773,7 @@ function ThreadMessage({
   const fallback = messageAgent
     ? resolveAgentAvatarFallback(messageAgent, usersById)
     : avatarFallbackText(avatar, user?.name, user?.id);
-  const name = user?.display_name || user?.name || fallbackName;
+  const name = relay?.name || user?.display_name || user?.name || fallbackName;
   const timestampParts = formatMessageTimestampParts(message.created_at, locale, t);
   const isVideoGeneration = Boolean(message.metadata?.video_generation);
 
@@ -778,7 +782,13 @@ function ThreadMessage({
       className={`thread-message ${own ? "own" : ""} ${compact ? "compact" : ""}`.trim()}
       data-message-id={message.id || undefined}
     >
-      {user ? (
+      {relay ? (
+        <RelayAvatar
+          identity={relay}
+          t={t}
+          className={`thread-message-avatar ${avatarLayoutStyles["thread-message-avatar"]}`}
+        />
+      ) : user ? (
         <button
           type="button"
           className={`thread-message-avatar ${avatarLayoutStyles["thread-message-avatar"]}`}
@@ -800,7 +810,18 @@ function ThreadMessage({
       )}
       <div className="thread-message-main">
         <div className={`message-meta ${messageLayoutStyles["message-meta"]}`}>
-          <span className={`message-author ${messageLayoutStyles["message-author"]}`}>{name}</span>
+          <span
+            className={`message-author ${messageLayoutStyles["message-author"]} ${relay ? relayStyles.author : ""}`}
+          >
+            {relay ? (
+              <>
+                <bdi>{name}</bdi>
+                <RelaySource identity={relay} t={t} />
+              </>
+            ) : (
+              name
+            )}
+          </span>
           {progressControls?.messageMeta}
           <MessageTimestamp parts={timestampParts} />
         </div>

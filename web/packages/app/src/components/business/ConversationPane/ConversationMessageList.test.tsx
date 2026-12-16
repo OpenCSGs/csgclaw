@@ -31,7 +31,7 @@ function messageListProps(): ConversationMessageListProps {
   };
 }
 
-it("labels Relay messages with the remote account or computer while keeping local author names", () => {
+it("labels Relay messages with the remote account or computer while keeping local author names", async () => {
   const props = messageListProps();
   const local = { ...props.visibleMessages[0], id: "local", content: "Local" };
   const remote = {
@@ -48,7 +48,7 @@ it("labels Relay messages with the remote account or computer while keeping loca
       relay_origin: true,
       relay_account: "user-uuid",
       relay_account_name: "alice",
-      relay_device: "Ignored PC",
+      relay_device: "Home PC",
     },
   };
   const messages = [local, remote, unknown, account];
@@ -65,6 +65,14 @@ it("labels Relay messages with the remote account or computer while keeping loca
   expect(screen.getByText("远端设备")).toBeVisible();
   expect(screen.getByText("alice")).toBeVisible();
   expect(screen.getByText("Manager")).toBeVisible();
+  const avatar = screen.getByRole("button", { name: "详情预览 alice" });
+  expect(avatar).toHaveTextContent("A");
+  expect(screen.getByText("Home PC")).toBeVisible();
+  await userEvent.click(avatar);
+  const card = await screen.findByRole("dialog", { name: "详情预览 alice" });
+  expect(card).toHaveTextContent("user-uuid");
+  expect(card).toHaveTextContent("来自 Home PC");
+  expect(props.onPreviewUser).not.toHaveBeenCalled();
 });
 
 describe("ConversationMessageList render isolation", () => {
