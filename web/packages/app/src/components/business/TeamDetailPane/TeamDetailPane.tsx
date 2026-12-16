@@ -3,8 +3,7 @@ import { EntityField, EntityAvatar, EntityPane } from "@/components/business/Ent
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { AgentAvatarContent, RoomAvatar } from "@/components/business";
-import { Edit3, ListChecks, MessageSquarePlus, Trash2, UserPlus, Users } from "lucide-react";
-import { TaskSubtaskIndicator } from "@/components/business";
+import { Edit3, MessageSquarePlus, Trash2, UserPlus, Users } from "lucide-react";
 import { AgentDetailSidePanel, AgentProfileHeader } from "@/components/business/AgentDetails";
 import {
   StatusBadge,
@@ -29,13 +28,10 @@ import {
   displayTeam,
   formatTaskUpdatedAt,
   resolveTeamAvatarMembers,
-  resolveTaskSidebarPhase,
-  rootTasks,
-  taskChildren,
   teamMemberIDs,
   teamStatusLabel,
 } from "@/models/tasks";
-import type { WorkspaceTask, WorkspaceTeam } from "@/models/tasks";
+import type { WorkspaceTeam } from "@/models/tasks";
 import { avatarFallbackText } from "@/shared/avatar";
 import { classNames } from "@/shared/lib/classNames";
 import styles from "./TeamDetailPane.module.css";
@@ -44,7 +40,7 @@ import { TeamGuideEditor } from "./TeamGuideEditor";
 import type { AgentDetailSidePanelProps } from "@/hooks/workspace/types";
 
 type UsersLookup = UsersById | Record<string, IMUser | undefined>;
-type ActiveTeamTab = "members" | "records" | "guide";
+type ActiveTeamTab = "members" | "guide";
 
 export type TeamDetailPaneProps = {
   activeTab?: ActiveTeamTab;
@@ -56,11 +52,9 @@ export type TeamDetailPaneProps = {
   onUpdateDescription?: (team: WorkspaceTeam, description: string) => Promise<boolean>;
   agentDetailPanelProps?: AgentDetailSidePanelProps | null;
   onOpenAgentDetail?: (agent: AgentLike, trigger: HTMLElement) => void;
-  onSelectTask?: (taskID: string) => void;
   onSelectTab?: (tab: ActiveTeamTab) => void;
   teamActionBusy?: boolean;
   teamActionError?: string;
-  tasks?: WorkspaceTask[];
   team?: WorkspaceTeam | null;
   teamsLoading?: boolean;
   t?: TranslateFn;
@@ -74,7 +68,6 @@ export function TeamDetailPane({
   teamsLoading = false,
   agents = [],
   usersById = new Map<string, IMUser>(),
-  tasks = [],
   teamActionBusy = false,
   teamActionError = "",
   onStartCollaboration,
@@ -84,7 +77,6 @@ export function TeamDetailPane({
   onUpdateGuide,
   agentDetailPanelProps,
   onOpenAgentDetail,
-  onSelectTask = () => {},
   onSelectTab,
 }: TeamDetailPaneProps) {
   const [localTab, setLocalTab] = useState<ActiveTeamTab>("members");
@@ -143,7 +135,6 @@ export function TeamDetailPane({
   const memberIDs = teamMemberIDs(team);
   const members = memberIDs.map((memberID) => memberDisplay(memberID, agents, usersById, team.lead_agent_id));
   const avatarMembers = resolveTeamAvatarMembers(team, agents, usersById instanceof Map ? usersById : null);
-  const parentTasks = rootTasks(tasks);
   const locale = document.documentElement.lang || "en";
 
   return (
@@ -335,18 +326,6 @@ export function TeamDetailPane({
             >
               {t("teamGuideTab")}
             </button>
-            <button
-              type="button"
-              className={activeTab === "records" ? styles.active : ""}
-              role="tab"
-              id="team-detail-tab-records"
-              aria-controls="team-detail-panel-records"
-              aria-selected={activeTab === "records"}
-              onClick={() => setActiveTab("records")}
-            >
-              <ListChecks size={15} aria-hidden="true" />
-              {t("teamRecordsTab")}
-            </button>
           </div>
           <div className={styles.teamDetailPanels}>
             {activeTab === "guide" ? (
@@ -404,58 +383,6 @@ export function TeamDetailPane({
                   ) : (
                     <div className="workspace-empty px-2.5 py-2 text-[13px] text-[var(--muted)]">
                       {t("teamNoMembers")}
-                    </div>
-                  )}
-                </div>
-              </section>
-            ) : null}
-
-            {activeTab === "records" ? (
-              <section
-                className={classNames(styles.panelSurface, styles.teamDetailPanel)}
-                role="tabpanel"
-                id="team-detail-panel-records"
-                aria-labelledby="team-detail-tab-records"
-              >
-                <div className={styles.teamDetailPanelHead}>
-                  <div>
-                    <h2>{t("teamRecordsTab")}</h2>
-                    <p>{t("teamTaskRecordsCount", { count: parentTasks.length })}</p>
-                  </div>
-                </div>
-                <div className={classNames(styles.itemList, styles.teamTaskList)}>
-                  {parentTasks.length ? (
-                    parentTasks.map((task) => {
-                      const children = taskChildren(tasks, task.id);
-                      const phase = resolveTaskSidebarPhase(task, children);
-                      return (
-                        <button
-                          key={task.id}
-                          type="button"
-                          className={classNames(styles.listRow, styles.teamTaskRow)}
-                          onClick={() => onSelectTask?.(task.id)}
-                        >
-                          <span
-                            className={classNames(
-                              "task-sidebar-status",
-                              `task-sidebar-status-${task.status}`,
-                              styles.teamTaskStatus,
-                            )}
-                            aria-hidden="true"
-                          />
-                          <span className={classNames(styles.rowMain, styles.teamTaskMain)}>
-                            <span className={styles.teamTaskTitleLine}>
-                              <strong>{task.title}</strong>
-                              <TaskSubtaskIndicator subtasks={children} phase={phase} t={t} compact />
-                            </span>
-                            <span>{task.id}</span>
-                          </span>
-                        </button>
-                      );
-                    })
-                  ) : (
-                    <div className="workspace-empty px-2.5 py-2 text-[13px] text-[var(--muted)]">
-                      {t("teamNoTasks")}
                     </div>
                   )}
                 </div>

@@ -4449,7 +4449,7 @@ func TestDeveloperInstructionsApplyToStartedAndResumedThreads(t *testing.T) {
 			"Any member can take the lead",
 			"end this turn immediately with exactly <csgclaw-silent/>",
 			"on-demand-worker/v1",
-			"team task claim --team",
+			"task claim --task <task_id> --actor-id",
 			"use a self-contained image description unchanged",
 			"Expand creative details only when the user explicitly asks",
 			"Preserve the requested subjects",

@@ -49,16 +49,9 @@ func TestCompleteSubcommandsAndFlags(t *testing.T) {
 	got = Complete(FullSpec(), "csgclaw", []string{"csgclaw", "template", "publish", "--"})
 	assertContainsAll(t, got, "--agent", "--registry", "--name", "--description", "--include-memory")
 
-	got = Complete(FullSpec(), "csgclaw", []string{"csgclaw", "team", "task", ""})
-	assertContainsAll(t, got, "list", "create-batch", "plan", "start", "assign", "claim", "claim-next", "update", "--help")
-
-	got = Complete(FullSpec(), "csgclaw", []string{"csgclaw", "team", "task", "plan", "--"})
-	assertContainsAll(t, got, "--team", "--task", "--start")
-	assertContainsNone(t, got, "--actor-id")
-
-	got = Complete(FullSpec(), "csgclaw", []string{"csgclaw", "team", "task", "start", "--"})
-	assertContainsAll(t, got, "--team", "--task")
-	assertContainsNone(t, got, "--actor-id")
+	got = Complete(FullSpec(), "csgclaw", []string{"csgclaw", "team", ""})
+	assertContainsAll(t, got, "list", "create", "approval")
+	assertContainsNone(t, got, "task")
 
 	got = Complete(FullSpec(), "csgclaw", []string{"csgclaw", "task", ""})
 	assertContainsAll(t, got, "list", "create", "claim", "update", "--help")

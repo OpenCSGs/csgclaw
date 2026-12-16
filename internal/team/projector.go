@@ -323,7 +323,7 @@ func renderPlainTargetSuffix(targetID string, renderer projectionRenderer) strin
 
 func renderTaskDispatched(event TeamEvent, renderer projectionRenderer, meta TeamMeta) string {
 	taskLabel := renderTaskLabel(event.TaskID)
-	claim := fmt.Sprintf("csgclaw-cli team task claim --team %s --task %s --participant-id %s", event.TeamID, event.TaskID, event.TargetID)
+	claim := fmt.Sprintf("csgclaw-cli task claim --task %s --actor-id %s", event.TaskID, event.TargetID)
 	if isExecutionRoom(meta, event.RoomID) {
 		// Mention prefix is added by IM delivery; keep body focused on task assignment.
 		return fmt.Sprintf("dispatched %s. Claim: %s", taskLabel, claim)
