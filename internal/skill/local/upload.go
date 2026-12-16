@@ -181,7 +181,7 @@ func extractArchive(archive []byte, dstDir string) error {
 		if file == nil {
 			continue
 		}
-		if file.UncompressedSize64 > uint64(maxArchiveBytes)-total || len(reader.File) > 10000 {
+		if file.UncompressedSize64 > uint64(maxArchiveBytes)-total || len(reader.File) > 20000 {
 			return fmt.Errorf("%w: skill archive is too large", ErrSkillArchiveInvalid)
 		}
 		total += file.UncompressedSize64
