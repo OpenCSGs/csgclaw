@@ -225,22 +225,11 @@
 .preview[open] svg {
   transform: rotate(90deg);
 }
-.preview[open] .text,
-.fullText {
+.preview[open] .text {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.sendDialog {
-  width: min(28rem, calc(100vw - var(--space-8)));
-}
-.fullText {
-  max-height: 35dvh;
-  overflow: auto;
-  background: var(--panel-soft);
-  color: var(--text);
-  padding: var(--space-3);
-  border-radius: var(--space-2);
-}
+
 @container (max-width: 30rem) {
   .item {
     flex-wrap: wrap;

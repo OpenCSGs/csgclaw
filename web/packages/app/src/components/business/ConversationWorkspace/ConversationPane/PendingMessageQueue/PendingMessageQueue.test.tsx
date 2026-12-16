@@ -322,53 +322,60 @@ describe("PendingMessageQueue", () => {
     expect(await screen.findByText(item.text)).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "立即发送" }));
 
-    expect(screen.getByText("pendingSendImpact")).toBeTruthy();
-    expect(sendParticipantQueueItemNow).not.toHaveBeenCalled();
-    await user.click(screen.getByRole("button", { name: "取消" }));
-    expect(sendParticipantQueueItemNow).not.toHaveBeenCalled();
-    await user.click(screen.getByRole("button", { name: "立即发送" }));
-    await user.click(screen.getByRole("button", { name: "pendingInterruptSend" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(sendParticipantQueueItemNow).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(sendParticipantQueueItemNow).toHaveBeenCalledWith("pt-1", "room-1", "", "message-1"));
     expect(screen.queryByText(item.text)).toBeNull();
     expect(onRestore).not.toHaveBeenCalled();
   });
 
-  it("keeps timeout feedback on the selected long message across polls and retries only that row", async () => {
-    const prefix = "same beginning ".repeat(100);
-    const first = { ...item, text: prefix + "A" };
-    const second = { ...item, id: "message-2", text: prefix + "B" };
-    const load = vi.mocked(getParticipantQueue).mockResolvedValue({ participant_id: "pt-1", items: [first, second] });
-    const send = vi
-      .mocked(sendParticipantQueueItemNow)
-      .mockClear()
-      .mockRejectedValueOnce({ status: 504, message: "turn_stop_timed_out" })
-      .mockResolvedValueOnce({ item: second });
-    const user = userEvent.setup();
-    const interval = vi.spyOn(window, "setInterval");
-    render(<PendingMessageQueue participantID="pt-1" roomID="room-1" t={translate} />);
-    const poll = interval.mock.calls.find(([, ms]) => ms === 2000)?.[0];
-    interval.mockRestore();
-    if (typeof poll !== "function") throw new Error("Missing queue poll");
-    const row = await screen.findByText(second.text);
-    await user.click(row);
-    expect(row.closest("details")?.open).toBe(true);
-    await user.click(screen.getAllByRole("button", { name: "立即发送" })[1]);
-    expect(screen.getByRole("dialog").textContent).toContain(second.text);
-    await user.click(screen.getByRole("button", { name: "pendingInterruptSend" }));
-    expect((await screen.findByRole("alert")).textContent).toBe("pendingMessageStopTimedOut");
-    load.mockClear();
-    await act(async () => {
-      poll();
-    });
-    expect(load).toHaveBeenCalled();
-    expect(screen.getByRole("alert").textContent).toBe("pendingMessageStopTimedOut");
-    await user.click(screen.getByRole("button", { name: "pendingRetrySend" }));
-    await user.click(screen.getByRole("button", { name: "pendingInterruptSend" }));
-    expect(send.mock.calls.map((call) => call[3])).toEqual([second.id, second.id]);
-    expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.queryByText(second.text)).toBeNull();
-    expect(screen.getByText(first.text)).toBeTruthy();
-  });
+  it.each(["", "thread-1"])(
+    "sends and retries the selected long message in one click per action (thread=%s)",
+    async (threadRootID) => {
+      const prefix = "same beginning ".repeat(100);
+      const first = { ...item, thread_root_id: threadRootID, text: prefix + "A" };
+      const second = { ...item, thread_root_id: threadRootID, id: "message-2", text: prefix + "B" };
+      const load = vi.mocked(getParticipantQueue).mockResolvedValue({ participant_id: "pt-1", items: [first, second] });
+      const send = vi
+        .mocked(sendParticipantQueueItemNow)
+        .mockClear()
+        .mockRejectedValueOnce({ status: 504, message: "turn_stop_timed_out" })
+        .mockResolvedValueOnce({ item: second });
+      const user = userEvent.setup();
+      const interval = vi.spyOn(window, "setInterval");
+      render(
+        <PendingMessageQueue
+          participantID="pt-1"
+          roomID="room-1"
+          threadRootID={threadRootID}
+          inThread={Boolean(threadRootID)}
+          t={translate}
+        />,
+      );
+      const poll = interval.mock.calls.find(([, ms]) => ms === 2000)?.[0];
+      interval.mockRestore();
+      if (typeof poll !== "function") throw new Error("Missing queue poll");
+      const row = await screen.findByText(second.text);
+      await user.click(row);
+      expect(row.closest("details")?.open).toBe(true);
+      await user.click(screen.getAllByRole("button", { name: "立即发送" })[1]);
+      expect(send).toHaveBeenCalledWith("pt-1", "room-1", threadRootID, second.id);
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect((await screen.findByRole("alert")).textContent).toBe("pendingMessageStopTimedOut");
+      load.mockClear();
+      await act(async () => {
+        poll();
+      });
+      expect(load).toHaveBeenCalled();
+      expect(screen.getByRole("alert").textContent).toBe("pendingMessageStopTimedOut");
+      await user.click(screen.getByRole("button", { name: "pendingRetrySend" }));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(send.mock.calls).toEqual(Array(2).fill(["pt-1", "room-1", threadRootID, second.id]));
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(screen.queryByText(second.text)).toBeNull();
+      expect(screen.getByText(first.text)).toBeTruthy();
+    },
+  );
 
   it("deletes queued work without restoring a draft", async () => {
     vi.mocked(getParticipantQueue).mockResolvedValue({ participant_id: "pt-1", items: [item] });

@@ -1,15 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import {
-  Button,
-  DialogRoot,
-  DialogTrigger,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-  DialogClose,
-  DialogFooter,
-} from "@/components/ui";
 import { ArrowUp, ChevronRight, RotateCcw, Trash2 } from "lucide-react";
 
 import {
@@ -350,41 +339,14 @@ export function PendingMessageQueue({
                   <Trash2 aria-hidden size={12} />
                   {busyAction === "delete" ? t("deletingPendingMessage") : t("deletePendingMessage")}
                 </button>
-                <DialogRoot>
-                  <DialogTrigger asChild>
-                    <button className={styles.send} disabled={disabled} type="button">
-                      <ArrowUp aria-hidden size={12} />
-                      {busyAction === "send"
-                        ? t("sendingPendingMessage")
-                        : timedOut
-                          ? t("pendingRetrySend")
-                          : t("sendPendingMessageNow")}
-                    </button>
-                  </DialogTrigger>
-                  <DialogContent className={styles.sendDialog}>
-                    <DialogHeader>
-                      <div>
-                        <DialogTitle>{t("pendingSendTitle")}</DialogTitle>
-                        <DialogDescription>{t("pendingSendImpact")}</DialogDescription>
-                      </div>
-                    </DialogHeader>
-                    <div className={styles.fullText} tabIndex={0}>
-                      {preview}
-                    </div>
-                    <DialogFooter>
-                      <DialogClose asChild>
-                        <Button size="sm" variant="secondaryGray">
-                          {t("cancel")}
-                        </Button>
-                      </DialogClose>
-                      <DialogClose asChild>
-                        <Button size="sm" variant="danger" disabled={disabled} onClick={() => void sendNow(item)}>
-                          {t("pendingInterruptSend")}
-                        </Button>
-                      </DialogClose>
-                    </DialogFooter>
-                  </DialogContent>
-                </DialogRoot>
+                <button className={styles.send} disabled={disabled} type="button" onClick={() => void sendNow(item)}>
+                  <ArrowUp aria-hidden size={12} />
+                  {busyAction === "send"
+                    ? t("sendingPendingMessage")
+                    : timedOut
+                      ? t("pendingRetrySend")
+                      : t("sendPendingMessageNow")}
+                </button>
               </div>
             </li>
           );
