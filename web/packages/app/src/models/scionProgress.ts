@@ -1,4 +1,5 @@
 import type { ScionGraphEdge, ScionIssue } from "@/api/scionRooms";
+import { parseTurnProgress } from "./turnProgress";
 import type { IMMessage } from "./conversations";
 import { issueDependencies, lane } from "./scionIssues";
 
@@ -41,16 +42,24 @@ export function scionFailure(messages: IMMessage[]) {
     const m = messages[i];
     if (!m.sender_id || m.event || seen.has(m.sender_id)) continue;
     const meta = m.metadata?.csgclaw as { runtime_error?: boolean; error_code?: string; phase?: string } | undefined;
-    if (!meta?.runtime_error) {
+    const request = parseTurnProgress(m)?.model_request;
+    if (request && request.state !== "failed") {
+      seen.add(m.sender_id);
+      continue;
+    }
+    if (!meta?.runtime_error && !request) {
       if (m.content.trim() && !meta?.phase?.includes("progress")) seen.add(m.sender_id);
       continue;
     }
-    const code = meta.error_code ?? "";
-    const key = ["rate_limit_exceeded", "user_rate_limit_exceeded", "user_g_rate_limit_exceeded"].includes(code)
-      ? "scionRatePause"
-      : ["authentication_error", "forbidden", "agent_access_denied"].includes(code)
-        ? "scionAccessPause"
-        : "scionStepFailed";
+    const code = request?.code || meta?.error_code || "";
+    const key =
+      request?.category === "rate_limit" ||
+      request?.http_status === 429 ||
+      ["rate_limit_exceeded", "user_rate_limit_exceeded", "user_g_rate_limit_exceeded"].includes(code)
+        ? "scionRatePause"
+        : ["authentication_error", "forbidden", "agent_access_denied"].includes(code)
+          ? "scionAccessPause"
+          : "scionStepFailed";
     return { sender: m.sender_id, id: m.id, key } as const;
   }
 }

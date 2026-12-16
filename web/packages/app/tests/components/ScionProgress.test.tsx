@@ -1,3 +1,4 @@
+import { ConversationThreadPanel } from "@/components/business/ConversationPane/ConversationThreadPanel";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createQueryWrapper } from "../helpers/queryClient";
@@ -70,4 +71,65 @@ it("shows a scoped retry and links only the confirmed revision in a personal rep
   expect(prepareRetry).toHaveBeenCalledWith("dev");
   await user.click(screen.getByRole("button", { name: "View activity" }));
   expect(activity).toHaveBeenCalledWith("dev", undefined, undefined, "failed");
+});
+
+it("drafts a thread-only retry for upstream 429 without resending or replacing an existing draft", async () => {
+  const user = userEvent.setup();
+  const onSend = vi.fn();
+  const onDraftChange = vi.fn();
+  const props = {
+    disabled: false,
+    error: "",
+    loading: false,
+    locale: "zh" as const,
+    theme: "light" as const,
+    onClose: vi.fn(),
+    onPreviewUser: vi.fn(),
+    onSend,
+    onDraftChange,
+    collaboration: true,
+    t: createTranslator("zh"),
+    showToolCalls: false,
+    usersById: new Map([["dev", { id: "dev", name: "Dev" }]]),
+    scionRoom: { id: "room", scion_repository: "owner/repo", members: ["dev"], messages: [] },
+    thread: {
+      room_id: "room",
+      root: { id: "root", sender_id: "human", content: "Task" },
+      replies: [
+        {
+          id: "failed",
+          sender_id: "dev",
+          content: "\u200b",
+          metadata: {
+            csgclaw: {
+              runtime_error: true,
+              error_code: "internal_error",
+              turn_progress: {
+                id: "turn",
+                revision: 1,
+                items: [],
+                started_at: "2026-12-15T00:00:00Z",
+                status: "failed",
+                model_request: { state: "failed", category: "rate_limit", source: "upstream", http_status: 429 },
+              },
+            },
+          },
+        },
+      ],
+    },
+  };
+  const { rerender } = render(<ConversationThreadPanel {...props} draftSegments={[]} />, {
+    wrapper: createQueryWrapper().wrapper,
+  });
+  const retry = { name: "填写重试请求" };
+  await user.click(screen.getByRole("button", retry));
+  expect(onDraftChange).toHaveBeenCalledWith([
+    { type: "mention", userId: "dev", userName: "Dev" },
+    { type: "text", text: " " + props.t("scionResumeStep") },
+  ]);
+  expect(onSend).not.toHaveBeenCalled();
+  rerender(<ConversationThreadPanel {...props} draftSegments={[{ type: "text", text: "existing" }]} />);
+  expect(screen.queryByRole("button", retry)).not.toBeInTheDocument();
+  rerender(<ConversationThreadPanel {...props} draftSegments={[]} scionRoom={undefined} />);
+  expect(screen.queryByRole("button", retry)).not.toBeInTheDocument();
 });

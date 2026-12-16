@@ -4083,6 +4083,7 @@ export const messages = {
     scionNotReady: "Scion 暂未就绪",
     scionReady: "就绪",
     scionCreationUnconfirmed: "{actor} 未能确认建单结果（{issue}），请先核对仓库议题，避免重复创建。",
+    scionThreadRateHelp: "稍后可重试失败的步骤。若持续限流，请在智能体详情中检查模型配置。",
     scionRetryDraft: "填写重试请求",
     scionResumeStep:
       "请先核对刚才中断的步骤和 Scion 议题状态，仅继续因限流失败的步骤。不要重复建单、提交或交接。无法确认时请先向我说明。",
@@ -8713,6 +8714,7 @@ export const messages = {
     scionReady: "Ready",
     scionCreationUnconfirmed:
       "{actor} could not confirm issue creation ({issue}). Check the repository before retrying.",
+    scionThreadRateHelp: "Retry the failed step later. If rate limits persist, check the model settings in Agent details.",
     scionRetryDraft: "Draft retry request",
     scionResumeStep:
       "Check the interrupted step and current Scion issues first. Resume only the rate-limited step. Do not duplicate issues, commits or handoffs. Report uncertainty before proceeding.",

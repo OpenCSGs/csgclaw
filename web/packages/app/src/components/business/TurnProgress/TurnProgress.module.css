@@ -419,6 +419,10 @@
   color: var(--danger-text);
 }
 
+:global(.thread-message-bubble) > .modelRequestFailed:first-child {
+  margin-block-start: 0;
+}
+
 .modelRetryHistory {
   margin-block: var(--space-2);
   color: var(--muted);
