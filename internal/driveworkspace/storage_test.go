@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -46,18 +45,13 @@ func TestPersonalMountDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	names := map[string]bool{}
-	for site, service := range endpointsBySite {
-		u, err := url.Parse(site)
-		if err != nil {
-			t.Fatal(err)
-		}
-		label, _, _ := strings.Cut(u.Hostname(), ".")
-		if service.HubName != label || names[label] {
-			t.Fatalf("Hub %q needs a distinct mount name, got %q", site, service.HubName)
-		}
-		names[label] = true
-		session, err := sessionForAccount(auth.Account{UserID: "alice", BaseURL: site + "/"})
+	for site, label := range map[string]string{
+		auth.DefaultOpenCSGBaseURL: "hub",
+		auth.StageOpenCSGBaseURL:   "opencsg-stg",
+		auth.QACSGHubBaseURL:       "qa",
+		"https://qa.example.org":   "qa.example.org",
+	} {
+		session, err := sessionForAccount(auth.Account{UserID: "alice", OpenCSGBaseURL: site + "/"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -177,13 +171,69 @@ func TestMountNeverHidesFiles(t *testing.T) {
 	}
 }
 
-func TestQADriveEndpoints(t *testing.T) {
-	session, err := sessionForAccount(auth.Account{BaseURL: "https://qa.opencsg.com/"})
+func TestDriveEndpointsBySite(t *testing.T) {
+	for _, tc := range []struct{ site, domain string }{
+		{auth.DefaultOpenCSGBaseURL, "opencsg.com"},
+		{auth.StageOpenCSGBaseURL, "opencsg-stg.com"},
+		{auth.QACSGHubBaseURL, "qa.opencsg.com"},
+		{"https://yan.opencsg.com", "yan.opencsg.com"},
+		{"https://openeast.opencsg.com", "openeast.opencsg.com"},
+		{"https://aihub.gxzs.top", "aihub.gxzs.top"},
+		{"https://opencsg.io", "opencsg.io"},
+		{"https://Site.Example.org:8443/platform", "site.example.org"},
+	} {
+		env := auth.EnvironmentForOpenCSGBaseURL(tc.site)
+		session, err := sessionForAccount(auth.Account{OpenCSGBaseURL: tc.site + "/", BaseURL: env.CSGHubBaseURL})
+		if err != nil {
+			t.Fatalf("%s: %v", tc.site, err)
+		}
+		if got := session.endpoints; got.IAM != "https://drive-iam."+tc.domain || got.S3 != "https://drive."+tc.domain {
+			t.Errorf("unexpected Drive endpoints for %s: %+v", tc.site, got)
+		}
+	}
+}
+
+func TestDriveUsesPublicSiteWithInternalHub(t *testing.T) {
+	account := auth.Account{LoginMethod: auth.LoginMethodToken, BaseURL: "http://hub.internal", OpenCSGBaseURL: "https://yan.opencsg.com"}
+	session, err := sessionForAccount(account)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := session.endpoints; got.IAM != "https://drive-iam.qa.opencsg.com" || got.S3 != "https://drive.qa.opencsg.com" {
-		t.Fatalf("unexpected QA Drive endpoints: %+v", got)
+	if got := session.endpoints; got.IAM != "https://drive-iam.yan.opencsg.com" || got.S3 != "https://drive.yan.opencsg.com" {
+		t.Fatalf("unexpected Drive endpoints: %+v", got)
+	}
+}
+
+func TestLegacyDriveIdentity(t *testing.T) {
+	for _, hub := range []string{auth.DefaultCSGHubBaseURL, auth.StageCSGHubBaseURL, auth.QACSGHubBaseURL} {
+		account := auth.Account{UserID: "alice", UserUUID: testUserUUID, BaseURL: hub + "/"}
+		legacy, err := sessionForAccount(account)
+		if err != nil {
+			t.Fatal(err)
+		}
+		account.OpenCSGBaseURL = auth.EnvironmentForHubBaseURL(hub).OpenCSGBaseURL
+		current, err := sessionForAccount(account)
+		if err != nil || current.endpoints != legacy.endpoints || current.DriveID() != legacy.DriveID() {
+			t.Errorf("Drive identity changed for %s: %+v, %+v, %v", hub, legacy.endpoints, current.endpoints, err)
+		}
+	}
+}
+
+func TestDriveRejectsInvalidSite(t *testing.T) {
+	for _, site := range []string{
+		"", "invalid", "file:///tmp", "http://site.example", "https://", "https://localhost", "https://127.0.0.1", "https://[::1]",
+		"https://user@site.example", "https://site.example?query", "https://site.example#fragment", "https://bad..example",
+	} {
+		if _, err := sessionForAccount(auth.Account{OpenCSGBaseURL: site}); !errors.Is(err, ErrServiceUnavailable) {
+			t.Errorf("invalid site %q: %v", site, err)
+		}
+	}
+}
+
+func TestDriveRejectsMismatchedLoginSite(t *testing.T) {
+	account := auth.Account{BaseURL: auth.DefaultCSGHubBaseURL, OpenCSGBaseURL: "https://opencsg.com.example.org"}
+	if _, err := sessionForAccount(account); !errors.Is(err, ErrServiceUnavailable) {
+		t.Fatalf("mismatched login site: %v", err)
 	}
 }
 
@@ -191,9 +241,9 @@ func testDriveService(t *testing.T, s3 string, handler http.Handler) {
 	t.Helper()
 	iam := httptest.NewServer(handler)
 	t.Cleanup(iam.Close)
-	old := endpointsBySite[auth.StageCSGHubBaseURL]
-	endpointsBySite[auth.StageCSGHubBaseURL] = endpoints{HubName: old.HubName, IAM: iam.URL, S3: s3}
-	t.Cleanup(func() { endpointsBySite[auth.StageCSGHubBaseURL] = old })
+	original := driveURLs
+	driveURLs = func(string) (string, string) { return iam.URL, s3 }
+	t.Cleanup(func() { driveURLs = original })
 }
 
 func TestRefreshPersonalCredentials(t *testing.T) {

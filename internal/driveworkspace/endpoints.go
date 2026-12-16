@@ -2,9 +2,13 @@ package driveworkspace
 
 import (
 	"errors"
+	"net"
+	"net/url"
 	"strings"
 
 	"csgclaw/internal/auth"
+
+	"golang.org/x/net/idna"
 )
 
 var ErrServiceUnavailable = errors.New("drive_service_unavailable")
@@ -15,17 +19,16 @@ type endpoints struct {
 	S3      string
 }
 
-var endpointsBySite = map[string]endpoints{
-	auth.StageCSGHubBaseURL: {
-		HubName: "opencsg-stg",
-		IAM:     "https://drive-iam.opencsg-stg.com",
-		S3:      "https://drive.opencsg-stg.com",
-	},
-	auth.QACSGHubBaseURL: {
-		HubName: "qa",
-		IAM:     "https://drive-iam.qa.opencsg.com",
-		S3:      "https://drive.qa.opencsg.com",
-	},
+// Keep existing workspace paths. New sites use the full hostname so sites
+// with the same first DNS label have separate mount directories.
+var legacyMountNames = map[string]string{
+	auth.DefaultOpenCSGBaseURL: "hub",
+	auth.StageOpenCSGBaseURL:   "opencsg-stg",
+	auth.QACSGHubBaseURL:       "qa",
+}
+
+var driveURLs = func(host string) (iam, s3 string) {
+	return "https://drive-iam." + host, "https://drive." + host
 }
 
 // Session holds the Drive account and endpoints verified for one operation.
@@ -57,9 +60,33 @@ func CurrentSession() (Session, error) {
 }
 
 func sessionForAccount(account auth.Account) (Session, error) {
-	service, ok := endpointsBySite[strings.TrimRight(account.BaseURL, "/")]
-	if !ok {
+	site := strings.TrimRight(strings.TrimSpace(account.OpenCSGBaseURL), "/")
+	hub := strings.TrimRight(strings.TrimSpace(account.BaseURL), "/")
+	if site == "" && hub != "" {
+		// Older logins only recorded the Hub. Recover the public site for
+		// accounts that already supported Drive.
+		site = auth.EnvironmentForHubBaseURL(hub).OpenCSGBaseURL
+		if legacyMountNames[site] == "" {
+			return Session{}, ErrServiceUnavailable
+		}
+	}
+	u, err := url.Parse(site)
+	if err != nil || u.Scheme != "https" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
 		return Session{}, ErrServiceUnavailable
 	}
-	return Session{account: account, endpoints: service}, nil
+	host, err := idna.Registration.ToASCII(strings.ToLower(strings.TrimSuffix(u.Hostname(), ".")))
+	if err != nil || !strings.Contains(host, ".") || net.ParseIP(host) != nil {
+		return Session{}, ErrServiceUnavailable
+	}
+	// The personal access key belongs to the signed-in Hub. Only a managed
+	// token login can supply a separate internal Hub address.
+	if hub != "" && account.LoginMethod != auth.LoginMethodToken && !strings.EqualFold(hub, auth.EnvironmentForOpenCSGBaseURL(site).CSGHubBaseURL) {
+		return Session{}, ErrServiceUnavailable
+	}
+	name := legacyMountNames["https://"+host]
+	if name == "" {
+		name = host
+	}
+	iam, s3 := driveURLs(host)
+	return Session{account: account, endpoints: endpoints{HubName: name, IAM: iam, S3: s3}}, nil
 }

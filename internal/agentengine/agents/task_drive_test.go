@@ -83,14 +83,19 @@ func TestTaskDriveChecksTheCurrentAccountBeforeMounting(t *testing.T) {
 		}
 	}
 	service := new(WorkspaceService)
-	login(auth.StageCSGHubBaseURL, "bob")
-	if _, err := service.TaskDriveRoot(t.Context(), taskconfig.Config{DriveID: drive.ID}); !errors.Is(err, driveworkspace.ErrAccountChanged) {
-		t.Fatal(err)
+	for _, account := range []struct{ site, user string }{
+		{auth.StageCSGHubBaseURL, "bob"},
+		{auth.DefaultCSGHubBaseURL, "alice"},
+	} {
+		login(account.site, account.user)
+		if _, err := service.TaskDriveRoot(t.Context(), taskconfig.Config{DriveID: drive.ID}); !errors.Is(err, driveworkspace.ErrAccountChanged) {
+			t.Fatalf("%s on %s: %v", account.user, account.site, err)
+		}
+		if _, err := service.TaskDriveRoot(t.Context(), taskconfig.Config{WorkspaceDir: drive.Point}); !errors.Is(err, driveworkspace.ErrFilePath) {
+			t.Fatalf("%s on %s: %v", account.user, account.site, err)
+		}
 	}
-	if _, err := service.TaskDriveRoot(t.Context(), taskconfig.Config{WorkspaceDir: drive.Point}); !errors.Is(err, driveworkspace.ErrFilePath) {
-		t.Fatal(err)
-	}
-	login(auth.DefaultCSGHubBaseURL, "alice")
+	login("https://custom.example.org", "alice")
 	for _, cfg := range []taskconfig.Config{{DriveID: drive.ID}, {WorkspaceDir: drive.Point}} {
 		if _, err := service.TaskDriveRoot(t.Context(), cfg); !errors.Is(err, driveworkspace.ErrServiceUnavailable) {
 			t.Fatal(err)
