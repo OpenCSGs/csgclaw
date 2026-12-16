@@ -887,6 +887,7 @@ export function useAgentController({
     modelError: agentPageModelError,
     retryModels: retryAgentPageModels,
   } = useProfileModelOptions({
+    catalog: agentModelProviders,
     draft: agentPageDraft,
     enabled: Boolean(selectedAgentForPage),
     onDraftChange: setAgentPageDraft,

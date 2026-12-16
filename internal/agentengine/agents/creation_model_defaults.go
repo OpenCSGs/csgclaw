@@ -42,6 +42,10 @@ func cloneCreationDefaults(defaults *CreationModelDefaults) *CreationModelDefaul
 	return &CreationModelDefaults{Agent: clone(defaults.Agent), Image: clone(defaults.Image), Video: clone(defaults.Video), Speech: clone(defaults.Speech)}
 }
 
+// Keep undeclared models eligible, even when the reference catalog has a smaller
+// window. Local budget overrides cannot change the deployment's capacity.
+const minimumChatContext = 100_000
+
 func creationModelChoices(catalog ModelProviderCatalog) [4][]ModelDefaultRef {
 	var choices [4][]ModelDefaultRef
 	// Keep catalog order, with the official service first.
@@ -52,6 +56,10 @@ func creationModelChoices(catalog ModelProviderCatalog) [4][]ModelDefaultRef {
 			}
 			for _, model := range prioritizeOpenCSGAutoModel(provider.ID, provider.BaseURL, provider.Models) {
 				if containsModelID(provider.ImageModels, model) || containsModelID(provider.VideoModels, model) || containsModelID(provider.SpeechModels, model) {
+					continue
+				}
+				capacity := provider.ModelDefaults[model]
+				if capacity.ContextSource == "provider" && capacity.ContextWindow > 0 && capacity.ContextWindow < minimumChatContext {
 					continue
 				}
 				choices[0] = append(choices[0], ModelDefaultRef{provider.ID, model})

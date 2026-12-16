@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"csgclaw/internal/config"
+	"csgclaw/internal/modelcap"
 )
 
 func TestRecommendedCreationDefaults(t *testing.T) {
@@ -165,5 +166,30 @@ func TestCreationDefaultCategoriesRemainIndependent(t *testing.T) {
 	}
 	if got := service.CreationDefaultsView(); got.VideoGeneration == nil {
 		t.Fatal("failed save changed default")
+	}
+}
+
+func TestCreationDefaultsRequireDeclaredChatCapacity(t *testing.T) {
+	provider := config.ProviderConfig{
+		Status: "connected", Models: []string{"a-small", "b-boundary", "qwen3-0.6b"}, ImageModels: []string{"image"},
+		ModelMetadata:  map[string]modelcap.Metadata{"a-small": {ContextWindow: 99999}, "b-boundary": {ContextWindow: 100000}, "image": {ContextWindow: 8192}},
+		ModelOverrides: map[string]modelcap.Metadata{"a-small": {ContextWindow: 200000}, "b-boundary": {ContextWindow: 8192}},
+	}
+	service := &ModelConfiguration{Repository: &Repository{}, llm: config.LLMConfig{Providers: map[string]config.ProviderConfig{"custom": provider}}}
+	if got := service.CreationDefaultsView(); got.ModelID != "b-boundary" || got.ImageGeneration == nil || got.ImageGeneration.ModelID != "image" {
+		t.Fatalf("defaults = %+v", got)
+	}
+	if _, err := service.SetCreationDefault(CreationModelDefaultRequest{Kind: "agent", ProviderID: "custom", ModelID: "a-small"}); err == nil {
+		t.Fatal("allowed undersized default")
+	}
+	provider.Models = []string{"a-small", "qwen3-0.6b"}
+	service.llm.Providers["custom"] = provider
+	if got := service.CreationDefaultsView(); got.ModelID != "qwen3-0.6b" {
+		t.Fatalf("undeclared model unavailable: %+v", got)
+	}
+	provider.Models = []string{"a-small"}
+	service.llm.Providers["custom"] = provider
+	if got := service.CreationDefaultsView(); got.ModelID != "" {
+		t.Fatalf("should not select an undersized model: %+v", got)
 	}
 }

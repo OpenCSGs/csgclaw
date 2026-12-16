@@ -45,10 +45,9 @@ import { useWorkspaceControllerContext } from "@/hooks/workspace";
 import { isAuthenticated } from "@/models/auth";
 import {
   MODEL_PROVIDER_IDS,
-  isRecommendedOpenCSGModel,
+  chatModelOption,
   mergeModelProviderModelIDs,
   modelIDsForPicker,
-  modelPickerHint,
   modelPickerLabel,
   modelProviderMessageLabel,
   modelProviderStatusLabel,
@@ -790,9 +789,10 @@ export function ModelProviderSettings({ embedded = false }: { embedded?: boolean
                 </div>
                 <ModelProviderModelList
                   labelForModel={(model) => modelPickerLabel(t, provider.id, model, provider.openCSGGateway)}
-                  hintForModel={(model) => modelPickerHint(t, provider.id, model, provider.openCSGGateway)}
-                  qualifierForModel={(model) =>
-                    isRecommendedOpenCSGModel(provider, model) ? t("modelRecommended") : undefined
+                  optionForModel={(model) =>
+                    imageModels.has(model) || videoModels.has(model) || speechModels.has(model)
+                      ? undefined
+                      : chatModelOption(t, provider, model)
                   }
                   renderDetails={(model) => {
                     const imageModel = imageModels.has(model);

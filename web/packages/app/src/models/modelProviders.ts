@@ -100,7 +100,9 @@ export type ModelProviderOption = {
 
 type ImageModelCapabilities = { textToImage: boolean; imageToImage: boolean };
 
-export type ModelProviderSelectOption = {
+type ModelCapacity = Pick<ModelProvider, "model_defaults" | "model_metadata">;
+
+export type ModelProviderSelectOption = ModelCapacity & {
   apiProtocol?: string;
   balance?: ModelProviderBalance;
   modelQuotas?: ReadonlyMap<string, ModelProviderBalance>;
@@ -168,6 +170,33 @@ export function modelPickerHint(t: TranslateFn, providerID: string, modelID: str
   return tier ? t(`modelProviderAutoHint${tier}`) : undefined;
 }
 
+const minimumChatContext = 100_000;
+
+// Only the provider can declare the deployment limit. A local override changes
+// the context budget, while the unmodified metadata retains the original limit.
+export function insufficientModelContext(provider: ModelCapacity | undefined, model: string) {
+  const metadata = provider?.model_defaults?.[model] ?? provider?.model_metadata?.[model];
+  return metadata?.context_source === "provider" &&
+    metadata.context_window > 0 &&
+    metadata.context_window < minimumChatContext
+    ? metadata.context_window
+    : undefined;
+}
+
+export function modelContextHint(t: TranslateFn, provider: ModelCapacity | undefined, model: string) {
+  const capacity = insufficientModelContext(provider, model);
+  return capacity ? t("modelContextTooSmall", { count: capacity.toLocaleString("en-US") }) : undefined;
+}
+
+export function chatModelOption(t: TranslateFn, provider: ModelPickerProvider & ModelCapacity, model: string) {
+  const reason = modelContextHint(t, provider, model);
+  return {
+    disabled: Boolean(reason),
+    tooltip: reason ?? modelPickerHint(t, provider.id, model, provider.openCSGGateway),
+    qualifier: !reason && isRecommendedOpenCSGModel(provider, model) ? t("modelRecommended") : undefined,
+  };
+}
+
 const openCSGRecommendedModels = ["qwen3.8-flash", "deepseek-v4.1-flash-1017", "glm-5.3-flash"];
 const openCSGQARecommendedModels = [...openCSGRecommendedModels, "glm-5.2", "deepseek-v4.1-flash", "deepseek-v4-pro"];
 type ModelPickerProvider = Pick<ModelProvider, "id" | "base_url" | "openCSGGateway">;
@@ -228,9 +257,17 @@ export function modelIDsForProviderSelection(
 export function defaultModelIDForProvider(
   providerID: string,
   modelIDs: readonly string[],
-  openCSGGateway = false,
+  provider?: ModelCapacity & Pick<ModelProvider, "openCSGGateway" | "imageModels" | "videoModels" | "speechModels">,
 ): string {
-  const defaultModel = modelIDsForProviderSelection(providerID, modelIDs, openCSGGateway)[0] || "";
+  const openCSGGateway = provider?.openCSGGateway;
+  const defaultModel =
+    modelIDsForProviderSelection(providerID, modelIDs, openCSGGateway).find(
+      (model) =>
+        !provider?.imageModels?.includes(model) &&
+        !provider?.videoModels?.includes(model) &&
+        !provider?.speechModels?.includes(model) &&
+        !insufficientModelContext(provider, model),
+    ) || "";
   return modelPickerValue({ id: providerID, models: modelIDs, openCSGGateway }, defaultModel);
 }
 
@@ -531,6 +568,8 @@ export function modelProviderSelectOptionsFromCatalog(
       ...(provider.api_protocol ? { apiProtocol: provider.api_protocol } : {}),
       ...(provider.base_url ? { base_url: provider.base_url } : {}),
       brandName: provider.brand_name,
+      model_defaults: provider.model_defaults,
+      model_metadata: provider.model_metadata,
       ...(provider.balance ? { balance: provider.balance } : {}),
       ...(provider.modelQuotas ? { modelQuotas: provider.modelQuotas } : {}),
       builtin: provider.builtin || undefined,

@@ -82,11 +82,13 @@ export type ComboboxProps = {
 function ComboboxOptionTooltip({
   children,
   content,
+  disabled,
   keyboardActive,
   onEscape,
 }: {
   children: ReactElement;
   content: string;
+  disabled?: boolean;
   keyboardActive: boolean;
   onEscape: () => void;
 }) {
@@ -97,7 +99,7 @@ function ComboboxOptionTooltip({
       open={keyboardActive || hovered}
       onOpenChange={setHovered}
       disableHoverableContent
-      contentProps={{ onEscapeKeyDown: onEscape }}
+      contentProps={{ side: disabled ? "top" : "right", onEscapeKeyDown: onEscape }}
     >
       {children}
     </Tooltip>
@@ -553,6 +555,7 @@ export function Combobox({
                         <>
                           <ComboboxOptionTooltip
                             content={option.tooltip}
+                            disabled={option.disabled}
                             keyboardActive={
                               keyboardHighlight && option.value === activeValue
                             }

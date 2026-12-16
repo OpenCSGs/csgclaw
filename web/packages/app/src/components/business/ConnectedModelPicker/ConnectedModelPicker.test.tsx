@@ -414,3 +414,55 @@ it.each(["profile", "task toolbar"] as const)(
     expect(screen.getByRole("option", { name: /^other-model/ })).not.toHaveTextContent("% left");
   },
 );
+
+it.each(["task", "agent"])("keeps undersized models visible but unselectable in the %s picker", async (surface) => {
+  const user = userEvent.setup();
+  const providers = modelProviderSelectOptionsFromCatalog(
+    normalizeModelProviderCatalog({
+      providers: [
+        {
+          id: "opencsg",
+          status: "connected",
+          models: ["small", "boundary", "unknown"],
+          model_defaults: {
+            small: { context_window: 8192, context_source: "provider" },
+            boundary: { context_window: 100000, context_source: "provider" },
+          },
+          model_metadata: { small: { context_window: 200000, context_source: "user" } },
+        },
+      ],
+    }),
+  );
+  const onChoose = vi.fn().mockResolvedValue(undefined);
+  const props = { providers, providerID: "opencsg", modelID: "unknown", onChoose, t };
+  render(
+    surface === "task" ? (
+      <TaskModelPicker
+        {...props}
+        agentProviderID="opencsg"
+        agentModelID="small"
+        followDefault={false}
+        disabled={false}
+        onFollowDefault={vi.fn()}
+      />
+    ) : (
+      <ConnectedModelPicker {...props} />
+    ),
+  );
+  await user.click(screen.getByRole("combobox", { name: "Model" }));
+  const row = screen.getByRole("option", { name: /^small/ });
+  expect(row).toHaveAttribute("aria-disabled", "true");
+  expect(row).toHaveAccessibleDescription(/8,192.*100K/);
+  if (surface === "task")
+    expect(screen.getByRole("option", { name: /Follow the agent/ })).toHaveAttribute("aria-disabled", "true");
+  expect(screen.getByRole("option", { name: /unknown/ })).not.toHaveAttribute("aria-disabled", "true");
+  await user.hover(row);
+  expect(await screen.findByRole("tooltip")).toHaveTextContent(/8,192.*100K/);
+  await user.click(row);
+  const search = screen.getByRole("combobox", { name: "Search models" });
+  await user.type(search, "small{Enter}");
+  expect(onChoose).not.toHaveBeenCalled();
+  await user.clear(search);
+  await user.type(search, "boundary{Enter}");
+  expect(onChoose).toHaveBeenCalledWith("opencsg", "boundary");
+});

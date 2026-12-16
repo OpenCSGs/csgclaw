@@ -13,9 +13,10 @@ import { useOptionalWorkspaceControllerContext } from "@/hooks/workspace";
 import { useModelProviderPresets } from "@/hooks/useModelProviderPresets";
 import { localizeAPIError } from "@/shared/i18n";
 import {
-  isRecommendedOpenCSGModel,
+  chatModelOption,
+  defaultModelIDForProvider,
   modelIDsForPicker,
-  modelPickerHint,
+  modelContextHint,
   modelPickerLabel,
   modelPickerValue,
   modelProviderMessageLabel,
@@ -106,10 +107,11 @@ export function ConnectedModelPicker({
   const options: ComboboxOption[] = directories.flatMap(
     ({ group, provider, models, separateAccounts, groupDescription }) =>
       models.map((model) => {
-        const recommended = isRecommendedOpenCSGModel(provider, model);
+        const { disabled, tooltip, qualifier } = chatModelOption(t, provider, model);
         const label = modelPickerLabel(t, provider.id, model, provider.openCSGGateway);
-        const tooltip = modelPickerHint(t, provider.id, model, provider.openCSGGateway);
+
         return {
+          disabled,
           value: encode(provider.id, model),
           group: separateAccounts ? detail(provider) : group,
           groupKey: separateAccounts ? provider.id : undefined,
@@ -124,12 +126,13 @@ export function ConnectedModelPicker({
               title={tooltip ? "" : undefined}
               provider={detail(provider)}
               badge={modelQuotaRemainingLabel(provider.modelQuotas?.get(model), t)}
-              qualifier={recommended ? t("modelRecommended") : undefined}
+              qualifier={qualifier}
             />
           ),
         };
       }),
   );
+  const followHint = modelContextHint(t, current, modelID);
   if (onFollowDefault)
     options.unshift({
       value: "",
@@ -137,11 +140,13 @@ export function ConnectedModelPicker({
       label: (
         <ModelOptionLabel
           avatar={current?.avatar}
+          title={followHint ? "" : undefined}
           model={t("iaModelFollowAgent")}
           provider={modelPickerLabel(t, providerID, modelID, current?.openCSGGateway)}
         />
       ),
-      disabled: false,
+      disabled: Boolean(followHint),
+      tooltip: followHint,
     });
   const selected = followDefault || !modelID ? "" : encode(providerID, modelPickerValue(current, modelID));
   async function choose(value: string) {
@@ -267,10 +272,7 @@ export function ConnectedModelPicker({
                                   preset: preset.id,
                                   focusFallback: triggerRef.current,
                                   onConnected: (provider) => {
-                                    const model = provider.models.find(
-                                      (id) =>
-                                        !provider.imageModels?.includes(id) && !provider.videoModels?.includes(id),
-                                    );
+                                    const model = defaultModelIDForProvider(provider.id, provider.models, provider);
                                     if (model) void choose(encode(provider.id, model));
                                   },
                                 });

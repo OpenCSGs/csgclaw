@@ -3264,6 +3264,8 @@ export const messages = {
     turnTokenUsageDetails:
       "输入：{input} tokens；输出：{output} tokens；其中缓存输入：{cached}，推理输出：{reasoning}。缓存和推理已计入总量。",
     modelRecommended: "推荐",
+    modelContextTooSmall:
+      "该模型的上下文长度为 {count} 个 token，低于 CSGClaw 要求的 100K。请切换模型或调高实例的上下文长度。",
     modelProviderSearchPlaceholder: "搜索模型提供方名称、地址或说明",
     modelProviderShowSecret: "显示",
     modelProviderHideSecret: "隐藏",
@@ -7845,6 +7847,8 @@ export const messages = {
     turnTokenUsageDetails:
       "Input: {input} tokens; output: {output} tokens; cached input: {cached}; reasoning output: {reasoning}. Cache and reasoning are included in the total.",
     modelRecommended: "Recommended",
+    modelContextTooSmall:
+      "This model supports {count} tokens. CSGClaw requires at least 100K. Choose another model or increase the context window.",
     modelProviderSearchPlaceholder: "Search providers by name, URL, or description",
     modelProviderShowSecret: "Show",
     modelProviderHideSecret: "Hide",

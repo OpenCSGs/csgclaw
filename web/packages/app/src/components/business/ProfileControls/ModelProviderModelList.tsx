@@ -7,8 +7,7 @@ import styles from "./ProfileControls.module.css";
 
 export type ModelProviderModelListProps = {
   labelForModel?: (model: string) => string;
-  hintForModel?: (model: string) => string | undefined;
-  qualifierForModel?: (model: string) => string | undefined;
+  optionForModel?: (model: string) => { disabled: boolean; tooltip?: string; qualifier?: string } | undefined;
   renderDetails?: (model: string) => ReactNode;
   className?: string;
   emptyLabel: string;
@@ -20,8 +19,7 @@ export type ModelProviderModelListProps = {
 export function ModelProviderModelList({
   className,
   labelForModel,
-  hintForModel,
-  qualifierForModel,
+  optionForModel,
   renderDetails,
   emptyLabel,
   modelListLabel,
@@ -55,8 +53,7 @@ export function ModelProviderModelList({
       {visibleModels.length ? (
         <div className="model-provider-model-grid" role="list" aria-label={modelListLabel}>
           {visibleModels.map(({ index, model, label }) => {
-            const qualifier = qualifierForModel?.(model);
-            const hint = hintForModel?.(model);
+            const { disabled, tooltip: hint, qualifier } = optionForModel?.(model) ?? {};
             return (
               <div
                 className={classNames("model-provider-model-card", styles["model-list-card"])}
@@ -64,9 +61,10 @@ export function ModelProviderModelList({
                 key={`${model}-${index}`}
               >
                 <span className={styles["model-list-label"]}>
-                  <Tooltip content={hint}>
+                  <Tooltip content={hint} contentProps={{ side: disabled ? "top" : "right" }}>
                     <span
                       className={styles["model-list-name"]}
+                      aria-disabled={disabled || undefined}
                       title={hint ? undefined : model}
                       tabIndex={hint ? 0 : undefined}
                     >

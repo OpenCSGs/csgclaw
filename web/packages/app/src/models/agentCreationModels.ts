@@ -1,5 +1,6 @@
 import type { AgentDraft } from "@/models/agents";
 import {
+  insufficientModelContext,
   modelIDsForProviderSelection,
   providerNameForProviderID,
   type ModelProviderCatalog,
@@ -40,7 +41,8 @@ export function agentDraftWithAvailableModels(
         (model) =>
           !provider.imageModels?.includes(model) &&
           !provider.videoModels?.includes(model) &&
-          !provider.speechModels?.includes(model),
+          !provider.speechModels?.includes(model) &&
+          !insufficientModelContext(provider, model),
       ),
     ).map((model) => ({ provider_id: provider.id, model_id: model })),
   );
