@@ -26,6 +26,14 @@ func (h *Handler) prepareScionHandoff(ctx context.Context, args map[string]any, 
 	}
 	topic := ""
 	revision := ""
+	target := targets[0].ID
+	next := 0
+	if raw, ok := args["next_issue"]; ok {
+		next, err = strconv.Atoi(fmt.Sprint(raw))
+		if err != nil || next <= 0 || next == number || !usesRepositoryScionIssues(room) {
+			return errors.New("next_issue must identify a different repository task")
+		}
+	}
 	if usesRepositoryScionIssues(room) {
 		c, err := h.connectScionAsAgent(ctx, room, actor)
 		if err != nil {
@@ -36,21 +44,54 @@ func (h *Handler) prepareScionHandoff(ctx context.Context, args map[string]any, 
 		if err != nil {
 			return err
 		}
+		topic = h.im.ScionIssueTopic(room.ID, number)
+		if requested := platformText(args, "thread_root_id"); requested != "" {
+			if topic != "" && topic != requested {
+				return errors.New("send this handoff in the issue's original task topic")
+			}
+			topic = requested
+		}
 		revision, err = handoffRevision(issue)
 		if err != nil {
 			return err
 		}
-		if revision == "" {
-			// Do not notify a worker about an assignment it cannot claim.
-			if _, err := repositoryInputVersions(ctx, c, issue); err != nil {
+		if p := linkedScionCheckpoint(issue, room.ScionIssueLinks[number]); p.Commit != "" {
+			revision = p.Commit
+		}
+		if revision == "" && latestScionProgress(issue).Commit != "" && !h.participantBridgeTargetForRoomMember(actor).matches(room.CoordinatorID) {
+			return fmt.Errorf("issue #%d has an unconfirmed file. Verify it and deliver the existing branch before handing it off", number)
+		}
+		if next > 0 {
+			if issue.State != "closed" || issue.Reason != "completed" || revision == "" {
+				return fmt.Errorf("finish review and close #%d before assigning #%d", number, next)
+			}
+			if linked := h.im.ScionIssueTopic(room.ID, next); linked != "" && linked != topic {
+				return errors.New("the next issue belongs to another task topic")
+			}
+			issue, err = scionGet(ctx, c, next)
+			if err != nil {
 				return err
 			}
 		}
-		if linked := room.ScionIssueLinks[number].ThreadRootID; linked != "" && linked != platformText(args, "thread_root_id") {
-			return errors.New("send this handoff in the issue's original task topic")
+		if revision == "" || next > 0 {
+			if issue.Kind == "epic" || issue.Lane != "ready" || issue.State != "open" || issue.Claim != nil || issue.Submission != nil || issue.BlockedTriage || issue.EffectiveLane == "blocked" || linkedScionCheckpoint(issue, room.ScionIssueLinks[issue.Number]).Commit != "" {
+				return fmt.Errorf("issue #%d is not ready for assignment", issue.Number)
+			}
+			if _, err := repositoryInputVersions(ctx, c, issue); err != nil {
+				return err
+			}
+		} else if issue.State == "open" && target != room.CoordinatorID {
+			return fmt.Errorf("send #%d to the coordinator for acceptance. Wait for closure before notifying downstream owners", number)
 		}
-		topic = platformText(args, "thread_root_id")
 	} else {
+		c, err := h.connectScionAsAgent(ctx, room, actor)
+		if err != nil {
+			return err
+		}
+		defer c.Close()
+		if err := checkScionWorkNotCancelled(ctx, c, number); err != nil {
+			return err
+		}
 		for _, work := range room.ScionWork {
 			if work.Number == number {
 				topic = work.ThreadRootID
@@ -61,7 +102,6 @@ func (h *Handler) prepareScionHandoff(ctx context.Context, args map[string]any, 
 	if topic == "" {
 		return errors.New("choose the task's conversation topic with thread_root_id")
 	}
-	target := targets[0].ID
 	dest, _, err := h.im.ScionMessageDestination(room.ID, "", "", topic, target, body)
 	if err != nil {
 		return err
@@ -91,6 +131,9 @@ func (h *Handler) prepareScionHandoff(ctx context.Context, args map[string]any, 
 		// Fall back to revision-based deduplication for callers without an ID.
 		if platformText(args, "client_message_id") == "" {
 			key := "delivery-handoff\x00" + target + "\x00" + revision
+			if next > 0 {
+				key += "\x00" + strconv.Itoa(next)
+			}
 			args["client_message_id"] = scionKey(room.ID, key, number)
 		}
 		versionURL := fmt.Sprintf("%s%s%s/commit/%s", scionOrigin, prefix, strings.Join(parts, "/"), revision)

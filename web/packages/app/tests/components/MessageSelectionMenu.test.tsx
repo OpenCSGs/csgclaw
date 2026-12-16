@@ -8,22 +8,41 @@ import {
   useMessageSelectionMenu,
 } from "@/components/business/ConversationPane/MessageSelectionMenu";
 import type { MessageSelection } from "@/components/business/ConversationPane/MessageSelectionMenu";
+import { MessageContent } from "@/components/business/MessageContent";
 
 vi.mock("@/shared/lib/clipboard", () => ({ writeTextToClipboard: vi.fn(async () => true) }));
 
 const t = createTranslator("en");
 
-function Harness({ onQuote, repeated }: { onQuote?: (selection: MessageSelection) => void; repeated?: boolean }) {
+function Harness({
+  onQuote,
+  repeated,
+  longMessage,
+}: {
+  onQuote?: (selection: MessageSelection) => void;
+  repeated?: boolean;
+  longMessage?: boolean;
+}) {
   const listRef = useRef<HTMLElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const { menu, close } = useMessageSelectionMenu(listRef, menuRef);
   return (
     <section ref={listRef} data-testid="list">
       <div data-message-id="m1" data-message-author="Manager" data-message-time="22:02">
-        <div className="message-content">
-          <p>alpha beta</p>
-          {repeated ? <p>alpha beta</p> : null}
-        </div>
+        {longMessage ? (
+          <MessageContent
+            content={"alpha beta\n\ndelta epsilon"}
+            enableLongMessageCollapse
+            longMessageExpanded
+            onLongMessageExpandedChange={() => undefined}
+            t={t}
+          />
+        ) : (
+          <div className="message-content">
+            <p>alpha beta</p>
+            {repeated ? <p>alpha beta</p> : null}
+          </div>
+        )}
       </div>
       <div data-message-id="m2">
         <div className="message-content">
@@ -109,6 +128,25 @@ describe("MessageSelectionMenu", () => {
     // Placed in the list's content coordinate space, not with fixed positioning.
     expect(menu.style.transform).toBe("translate(200px, 192px)");
     expect(menu.style.position).toBe("");
+  });
+
+  it("preserves the selected text when opening the menu on an expanded long message", () => {
+    const height = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(480);
+    try {
+      render(<Harness longMessage onQuote={() => true} />);
+      expect(screen.getByRole("button", { expanded: true })).toBeTruthy();
+      const paragraph = screen.getByText("alpha beta");
+      fireEvent.pointerDown(paragraph);
+      selectText(paragraph);
+      fireEvent.pointerUp(paragraph);
+      fireEvent(document, new Event("selectionchange"));
+
+      expect(window.getSelection()?.toString()).toBe("alpha beta");
+      expect(screen.getByRole("button", { name: /^quote$/i })).toBeTruthy();
+      expect(screen.getByRole("button", { name: /^copy$/i })).toBeTruthy();
+    } finally {
+      height.mockRestore();
+    }
   });
 
   it("keeps the menu in place while the list scrolls", () => {

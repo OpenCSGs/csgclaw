@@ -204,6 +204,7 @@ func (h *Handler) handleScionWorkerBrowse(w http.ResponseWriter, r *http.Request
 		return
 	}
 	var input struct {
+		scionReadRange
 		Attempt         int
 		Operation, Path string
 	}
@@ -227,7 +228,7 @@ func (h *Handler) handleScionWorkerBrowse(w http.ResponseWriter, r *http.Request
 		return
 	}
 	defer c.Close()
-	data, err := browseScion(r.Context(), c, input.Operation, t.ScionBase, input.Path)
+	data, err := browseScionForAgent(r.Context(), c, input.Operation, t.ScionBase, input.Path, input.scionReadRange)
 	if err != nil {
 		roomTaskError(w, err)
 		return

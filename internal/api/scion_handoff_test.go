@@ -86,7 +86,7 @@ func TestScionHandoffFromIssueCommentPostsOnceInOriginalTaskTopic(t *testing.T) 
 		t.Fatal("closed epic before children were accepted")
 	}
 	for _, op := range []string{"claim", "claim", "progress", "progress", "deliver", "deliver", "close", "close"} {
-		work("dev", scionWorkInput{Operation: op, Number: item.Number, Stage: "test", Progress: "Verified", Content: "Evidence"})
+		work("dev", scionWorkInput{Operation: op, Number: item.Number, Stage: "test", Progress: "Verified", Content: "Evidence", Outcome: "branch_only"})
 	}
 	saved, _ := h.im.Room(room.ID)
 	if len(saved.ScionWork) != 0 {
@@ -206,7 +206,7 @@ func TestScionHandoffFromIssueCommentPostsOnceInOriginalTaskTopic(t *testing.T) 
 	denyTaskTool(t, client, "message_send", args)
 
 	for _, op := range []string{"claim", "deliver", "close"} {
-		got := work("qa", scionWorkInput{Operation: op, Number: next.Number, Content: "Accepted"}).(scionIssue)
+		got := work("qa", scionWorkInput{Operation: op, Number: next.Number, Content: "Accepted", Outcome: "branch_only"}).(scionIssue)
 		if len(got.Assignees) != 0 {
 			t.Fatalf("%s implicitly assigned work during a handoff", op)
 		}
@@ -241,5 +241,51 @@ func TestScionRoomProgressAndHandoff(t *testing.T) {
 	decorateRepositoryProgress(room, &issue)
 	if issue.WorkspaceCommit == commit {
 		t.Fatal("stale review")
+	}
+}
+
+func TestScionCreateFromNoticeUsesOriginalRequest(t *testing.T) {
+	h, room, remote := repositoryTestRoom(t)
+	request, err := h.im.CreateMessage(im.CreateMessageRequest{RoomID: room.ID, SenderID: "admin", Content: "Build my blog"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for n := 1; n <= 23; n++ {
+		remote.issues[n] = scionIssue{Number: n, State: "open", Lane: "ready"}
+	}
+	if err := h.im.LinkScionIssue(room.ID, 18, request.ID, 0); err != nil {
+		t.Fatal(err)
+	}
+	notice, err := h.im.DeliverEvent(im.DeliverEventRequest{RoomID: room.ID, SenderID: "dev", Content: "Review spec", Metadata: map[string]any{im.ScionIssueNoticeKey: "18"}, Event: &im.EventPayload{Key: im.ScionIssueMentionEventKey, TargetIDs: []string{h.im.ResolveUserID("manager")}}})
+	if err != nil || notice.RelatesTo == nil || notice.RelatesTo.EventID != request.ID {
+		t.Fatal("notice did not join task topic", err)
+	}
+	for _, source := range []string{notice.ID, request.ID} {
+		got, err := h.scionConversation(t.Context(), room.ID, "manager", scionWorkInput{Operation: "create", Title: "Frontend", SourceID: source}, false)
+		if err != nil || got.(scionIssue).Number != 24 {
+			t.Fatalf("duplicate task after notice: %v %v", got, err)
+		}
+	}
+	if topic := h.im.ScionIssueTopic(room.ID, 24); topic != request.ID {
+		t.Fatalf("wrong topic %s", topic)
+	}
+	for _, explicit := range []bool{true, false} {
+		args := map[string]any{"mention_id": "qa", "content": "Check #24"}
+		if explicit {
+			args["handoff_issue"] = 24
+		}
+		if err = h.bindAutonomousRoomMessage(args, "message_send", room.ID, "", notice.ID); err != nil {
+			t.Fatal(err)
+		}
+		if explicit {
+			if err = h.prepareScionHandoff(t.Context(), args, "manager"); err != nil {
+				t.Fatal(err)
+			}
+		} else if _, handled, err := h.sendScionIssueReply(t.Context(), "manager", args); err != nil || handled {
+			t.Fatal("cross-task message was sent to issue", err)
+		}
+		if args["thread_root_id"] != request.ID || len(remote.issues[18].Comments) > 0 {
+			t.Fatal("frontend discussion polluted #18")
+		}
 	}
 }

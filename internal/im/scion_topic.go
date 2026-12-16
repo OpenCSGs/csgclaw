@@ -28,13 +28,46 @@ func scionTopicForSource(room *Room, source string) string {
 	if root := scionTopicID(source); messageIndexByID(room.Messages, root) >= 0 {
 		return root
 	}
-	if IsScionCommentNotice(room.Messages[i]) || threadIndexByRoot(room.Threads, source) >= 0 {
+	if IsScionCommentNotice(room.Messages[i]) {
+		return scionLinkedTopic(room, ScionIssueNoticeNumber(room.Messages[i]))
+	}
+	if threadIndexByRoot(room.Threads, source) >= 0 {
 		return source
 	}
 	for _, work := range room.ScionWork {
 		if work.ThreadRootID == source {
 			return source
 		}
+	}
+	return ""
+}
+
+// Older rooms could link work created from a comment to the private inbox
+// event itself. Follow those links to the visible request, even across retries.
+func scionLinkedTopic(room *Room, number int) string {
+	for remaining := len(room.ScionIssueLinks); remaining > 0; remaining-- {
+		root := room.ScionIssueLinks[number].ThreadRootID
+		if root == "" {
+			return ""
+		}
+		i := messageIndexByID(room.Messages, root)
+		if i < 0 {
+			return ""
+		}
+		m := room.Messages[i]
+		if !IsScionCommentNotice(m) {
+			return root
+		}
+		number = ScionIssueNoticeNumber(m)
+	}
+	return ""
+}
+
+func (s *Service) ScionIssueTopic(roomID string, number int) string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if room := s.rooms[roomID]; room != nil {
+		return scionLinkedTopic(room, number)
 	}
 	return ""
 }
@@ -71,7 +104,7 @@ func scionWorkTopic(room *Room, source string) string {
 	if root := scionTopicForSource(room, source); root != "" {
 		return root
 	}
-	if source != "" && messageIndexByID(room.Messages, source) >= 0 {
+	if i := messageIndexByID(room.Messages, source); source != "" && i >= 0 && !IsScionCommentNotice(room.Messages[i]) {
 		return source
 	}
 	return ""
@@ -80,6 +113,16 @@ func scionWorkTopic(room *Room, source string) string {
 // Record only the first task topic and the last verified review number.
 // Subsequent issue notifications and handoffs must not move work to a new topic.
 func (s *Service) LinkScionIssue(roomID string, number int, source string, review int) error {
+	return s.updateScionLink(roomID, number, source, review, nil)
+}
+
+// RecordScionReceipt replaces the reference for one delivery. A new attempt
+// clears both references without forgetting the original task topic.
+func (s *Service) RecordScionReceipt(roomID string, number int, review int, receipt string) error {
+	return s.updateScionLink(roomID, number, "", review, &receipt)
+}
+
+func (s *Service) updateScionLink(roomID string, number int, source string, review int, receipt *string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	room := s.rooms[roomID]
@@ -91,7 +134,9 @@ func (s *Service) LinkScionIssue(roomID string, number int, source string, revie
 	if link.ThreadRootID == "" && source != "" {
 		link.ThreadRootID = scionWorkTopic(room, source)
 	}
-	if review > 0 {
+	if receipt != nil {
+		link.Receipt, link.Review = *receipt, review
+	} else if review > 0 {
 		link.Review = review
 	}
 	if link == previous[number] {

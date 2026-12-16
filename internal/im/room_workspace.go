@@ -182,6 +182,22 @@ func defaultScionCoordinatorInstructions(locale string) string {
 
 const (
 	// Frozen prefixes used with both generations of the handoff guidance.
+	scionGuideZH = `队长先回应发起人，确认目标与验收条件，再创建或复用 Scion 议题并分工。
+
+开工前用 room_scion_inspect 查看相关议题、评论和前置交付。用 room_scion_work 创建议题、认领、更新进度和提交交付。无预设流程时，成员收到明确的执行请求或在约定范围内选定任务后，可直接认领已就绪且无人认领的议题，前提是议题未指派或已指派给自己。已有有效认领时由持有人继续执行。有预设流程时仅由对应阶段负责人认领。可并行的工作分别用独立议题跟进，查询范围、交付路径和验收条件由本次任务约定。
+
+按议题约定交付完整成果。报告类可用 Markdown，交接时附上交付路径和可核验的提交。遇到缺失材料或验证分歧，在议题里记下具体缺口和补查要求。
+
+`
+
+	scionGuideEN = `The coordinator acknowledges the requester, confirms the goal and acceptance criteria, then creates or reuses Scion issues and delegates work.
+
+Before starting, use room_scion_inspect to read the relevant issue, comments and prerequisite deliveries. Use room_scion_work to create issues, claim work, record progress and deliver. Without a configured flow, directly claim ready, unclaimed work within your agreed scope when it is unassigned or assigned to you. The current claimant continues work under an active lease. In a flow, only the stage owner can claim it. Give independent work separate issues. Set the scope, delivery path and acceptance criteria for each task.
+
+Deliver the complete result in the agreed format. Use Markdown for reports when appropriate. Include the delivery path and a verifiable commit in the handoff. Record missing materials, disagreements and what needs a follow-up on the relevant issue.
+
+`
+
 	previousScionGuideZH = `队长先回应发起人，确认目标与验收条件，再创建或复用 Scion 议题并分工。
 
 开工前用 room_scion_inspect 查看相关议题、评论和前置交付。用 room_scion_work 创建议题、认领、更新进度和提交交付。只认领分给自己且依赖已就绪的议题。可并行的工作分别用独立议题跟进，查询范围、交付路径和验收条件由本次任务约定。
@@ -197,12 +213,14 @@ Deliver the complete result in the agreed format. Use Markdown for reports when 
 
 `
 
-	scionHandoffGuideZH         = "单项任务的讨论、进展和验收写在议题里。交接分两步：先在完成的议题评论里写明交付路径、提交和验证结果，留空 mention_ids；再用 message_send 在原任务群话题贴出议题，使用 handoff_issue 选择议题、mention_id 点名下一位 Agent，说明下一步。独立就绪的议题分别通知负责人。跨议题依赖与排期在关联话题里协调。回复发起人、请求决定和汇报最终结果时，在主聊天 @ 对方。"
-	scionHandoffGuideEN         = "Keep task discussions, progress and acceptance on the issue. At handoff, record the delivery, commit and verification on the completed issue, leaving mention_ids empty. Then use message_send with handoff_issue and mention_id to link the issue and tell the next Agent what to do in the original task topic. Notify each independent ready owner separately. Coordinate dependencies and scheduling in the related topic. Mention the requester in main chat for a reply, decision or final report."
-	previousScionHandoffGuideZH = "单项任务的提问、进展、交接和验收都发在对应议题评论里。交接时在评论里 @ 接手成员，调用工具时用 mention_ids 指定接收人。多个独立任务同时就绪时，可以在同一条评论通知各自的接手人。跨议题的依赖与排期在关联话题里协调。回复发起人、请求决定和汇报结果时，在主聊天 @ 对方。"
-	previousScionHandoffGuideEN = "Keep each task's questions, progress, handoffs and acceptance in its issue comments. Mention the next owners in the comment. When calling the tool, pass their IDs in mention_ids. When independent tasks are ready together, notify their owners in one comment. Coordinate dependencies and scheduling across issues in a related topic. Mention the requester in main chat when replying, asking for a decision or reporting results."
-	oldScionIssueGuideZH        = "队长回应发起人，创建或复用 Scion 议题并分工。单项任务的提问、进展、交接与验收都在对应议题评论里，交接时 @ 接手成员。跨议题的依赖或排期在关联话题里协调。回复用户、请求决定或汇报结果时，在协作空间主屏 @ 对方。"
-	oldScionIssueGuideEN        = "The coordinator acknowledges the requester, creates or reuses issues and assigns owners. Keep each task's questions, progress, handoffs and acceptance on its issue, mentioning the next owner there. Coordinate dependencies across issues in a related topic. Address users, request decisions and report results in main chat with a mention."
+	scionHandoffGuideZH            = "在实际负责的议题里讨论和记录结果。交付或验收时，先留下路径、提交与验证结果，留空 mention_ids。同一人对同一版本的同一个结论只记录一次。无预设流程时，交付后先通知队长验收，按要求完成评审和合入。确认前置已完成、后续任务可认领，再在原任务群话题用 message_send、handoff_issue 和 mention_id 分别通知就绪的负责人。跨议题讨论留在关联话题。出现阻塞时复用原议题，避免重复催办或另建任务绕过依赖。需要发起人决定或汇报结果时，在主聊天 @ 对方。"
+	scionHandoffGuideEN            = "Discuss and record results on the issue you are working on. Record the path, commit and verification once per person, revision and verdict, leaving mention_ids empty. Without a configured flow, notify the coordinator for acceptance first and complete the required review and integration. Once prerequisites are complete, use message_send with handoff_issue and mention_id in the original task topic for each ready owner. Keep cross-issue discussions there. Reuse blocked issues without repeating reminders or bypassing dependencies. Mention the requester in main chat for decisions and results."
+	unversionedScionHandoffGuideZH = "单项任务的讨论、进展和验收写在议题里。交接分两步：先在完成的议题评论里写明交付路径、提交和验证结果，留空 mention_ids；再用 message_send 在原任务群话题贴出议题，使用 handoff_issue 选择议题、mention_id 点名下一位 Agent，说明下一步。独立就绪的议题分别通知负责人。跨议题依赖与排期在关联话题里协调。回复发起人、请求决定和汇报最终结果时，在主聊天 @ 对方。"
+	unversionedScionHandoffGuideEN = "Keep task discussions, progress and acceptance on the issue. At handoff, record the delivery, commit and verification on the completed issue, leaving mention_ids empty. Then use message_send with handoff_issue and mention_id to link the issue and tell the next Agent what to do in the original task topic. Notify each independent ready owner separately. Coordinate dependencies and scheduling in the related topic. Mention the requester in main chat for a reply, decision or final report."
+	previousScionHandoffGuideZH    = "单项任务的提问、进展、交接和验收都发在对应议题评论里。交接时在评论里 @ 接手成员，调用工具时用 mention_ids 指定接收人。多个独立任务同时就绪时，可以在同一条评论通知各自的接手人。跨议题的依赖与排期在关联话题里协调。回复发起人、请求决定和汇报结果时，在主聊天 @ 对方。"
+	previousScionHandoffGuideEN    = "Keep each task's questions, progress, handoffs and acceptance in its issue comments. Mention the next owners in the comment. When calling the tool, pass their IDs in mention_ids. When independent tasks are ready together, notify their owners in one comment. Coordinate dependencies and scheduling across issues in a related topic. Mention the requester in main chat when replying, asking for a decision or reporting results."
+	oldScionIssueGuideZH           = "队长回应发起人，创建或复用 Scion 议题并分工。单项任务的提问、进展、交接与验收都在对应议题评论里，交接时 @ 接手成员。跨议题的依赖或排期在关联话题里协调。回复用户、请求决定或汇报结果时，在协作空间主屏 @ 对方。"
+	oldScionIssueGuideEN           = "The coordinator acknowledges the requester, creates or reuses issues and assigns owners. Keep each task's questions, progress, handoffs and acceptance on its issue, mentioning the next owner there. Coordinate dependencies across issues in a related topic. Address users, request decisions and report results in main chat with a mention."
 
 	repositoryGuideZH = "队长确认目标并分工。成员用 Scion 议题记录进展、依赖与交付，优先在议题评论里直接 @ 接手的成员。没有关联议题时可在原话题 @ 交接。需要用户做决定或验收时，在原话题提出具体问题，并附上议题和交付链接。"
 	repositoryGuideEN = "The leader confirms the goal and delegates work. Track progress, dependencies, and deliveries in Scion issues. Mention the next member directly in an issue comment, or in the conversation when there is no linked issue. Ask for decisions or review in the original conversation and link to the issue and deliverables."
@@ -219,8 +237,12 @@ func scionCollaborationGuide(room Room) string {
 	default:
 		for _, entry := range []struct{ locale, guide string }{
 			{"zh", previousScionGuideZH + scionHandoffGuideZH},
+			{"zh", previousScionGuideZH + unversionedScionHandoffGuideZH},
+			{"zh", scionGuideZH + unversionedScionHandoffGuideZH},
 			{"zh", previousScionGuideZH + previousScionHandoffGuideZH},
 			{"en", previousScionGuideEN + scionHandoffGuideEN},
+			{"en", previousScionGuideEN + unversionedScionHandoffGuideEN},
+			{"en", scionGuideEN + unversionedScionHandoffGuideEN},
 			{"en", previousScionGuideEN + previousScionHandoffGuideEN},
 		} {
 			tail, found := strings.CutPrefix(room.CollaborationGuide, entry.guide)
@@ -248,21 +270,9 @@ func newScionCollaborationGuide(room Room) string {
 func defaultCollaborationGuide(room Room) string {
 	if room.IsScion() {
 		if strings.HasPrefix(room.Locale, "zh") {
-			return `队长先回应发起人，确认目标与验收条件，再创建或复用 Scion 议题并分工。
-
-开工前用 room_scion_inspect 查看相关议题、评论和前置交付。用 room_scion_work 创建议题、认领、更新进度和提交交付。无预设流程时，成员收到明确的执行请求或在约定范围内选定任务后，可直接认领已就绪且无人认领的议题，前提是议题未指派或已指派给自己。已有有效认领时由持有人继续执行。有预设流程时仅由对应阶段负责人认领。可并行的工作分别用独立议题跟进，查询范围、交付路径和验收条件由本次任务约定。
-
-按议题约定交付完整成果。报告类可用 Markdown，交接时附上交付路径和可核验的提交。遇到缺失材料或验证分歧，在议题里记下具体缺口和补查要求。
-
-` + scionHandoffGuideZH
+			return scionGuideZH + scionHandoffGuideZH
 		}
-		return `The coordinator acknowledges the requester, confirms the goal and acceptance criteria, then creates or reuses Scion issues and delegates work.
-
-Before starting, use room_scion_inspect to read the relevant issue, comments and prerequisite deliveries. Use room_scion_work to create issues, claim work, record progress and deliver. Without a configured flow, directly claim ready, unclaimed work within your agreed scope when it is unassigned or assigned to you. The current claimant continues work under an active lease. In a flow, only the stage owner can claim it. Give independent work separate issues. Set the scope, delivery path and acceptance criteria for each task.
-
-Deliver the complete result in the agreed format. Use Markdown for reports when appropriate. Include the delivery path and a verifiable commit in the handoff. Record missing materials, disagreements and what needs a follow-up on the relevant issue.
-
-` + scionHandoffGuideEN
+		return scionGuideEN + scionHandoffGuideEN
 	}
 	if strings.HasPrefix(room.Locale, "zh") {
 		if room.ScionRepository != "" {

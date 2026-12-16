@@ -321,11 +321,13 @@ type CloudAgentReference struct {
 	UserID       string `json:"user_id,omitempty"`
 }
 
-// ScionIssueLink identifies a topic's repository deliveries without copying
-// assignment, claim or delivery state from Scion.
+// ScionIssueLink retains references only. Never persist private claim handles.
 type ScionIssueLink struct {
 	ThreadRootID string `json:"thread_root_id,omitempty"`
 	Review       int    `json:"review,omitempty"`
+	// Receipt identifies the exact checkpoint acknowledged by Scion. A released
+	// claim and a completed claim can both return to the ready queue.
+	Receipt string `json:"receipt,omitempty"`
 }
 
 // ScionWork records which remote issues this room created. Credentials and leases never persist here.

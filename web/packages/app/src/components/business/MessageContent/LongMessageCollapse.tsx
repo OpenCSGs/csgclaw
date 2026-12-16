@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useId, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui";
 import { LongMessageCollapseIcon, LongMessageExpandIcon } from "@/components/business/Icons";
 import { classNames } from "@/shared/lib/classNames";
@@ -24,6 +24,8 @@ type LongMessageMetrics = {
 
 export function LongMessageCollapse({ expanded, html, onExpandedChange, t }: LongMessageCollapseProps) {
   const contentRef = useRef<HTMLDivElement | null>(null);
+  // Keep the text nodes intact while the selection menu or layout re-renders.
+  const markdownHTML = useMemo(() => ({ __html: html }), [html]);
   const [internalExpanded, setInternalExpanded] = useState(false);
   const [metrics, setMetrics] = useState<LongMessageMetrics | null>(null);
   const [renderPass, setRenderPass] = useState(0);
@@ -127,7 +129,7 @@ export function LongMessageCollapse({ expanded, html, onExpandedChange, t }: Lon
       <div
         ref={contentRef}
         className={classNames("message-content long-message-content", messageContentStyles.markdown)}
-        dangerouslySetInnerHTML={{ __html: html }}
+        dangerouslySetInnerHTML={markdownHTML}
       />
     );
   }
@@ -164,7 +166,7 @@ export function LongMessageCollapse({ expanded, html, onExpandedChange, t }: Lon
         id={contentId}
         className={classNames("message-content long-message-content", messageContentStyles.markdown)}
         style={containerStyle}
-        dangerouslySetInnerHTML={{ __html: html }}
+        dangerouslySetInnerHTML={markdownHTML}
       />
       <div className="long-message-actions">
         <Button

@@ -700,11 +700,15 @@ func (h *Handler) registerAppRoomTools(agentID string) {
 	})
 	messageFields := platformTextFields("room_id", "content", "mention_id", "client_message_id", "thread_root_id")
 	messageFields["handoff_issue"] = map[string]any{"type": "integer", "minimum": 1, "description": "Scion handoff: link this repository issue in the task topic and notify the Agent in mention_id. Put the next action in content. For separate follow-ups to the same recipient on one delivery, use distinct client_message_id values and reuse each ID on retries."}
+	messageFields["next_issue"] = map[string]any{"type": "integer", "minimum": 1, "description": "For a repository handoff from a completed issue to another task, supply that task number so readiness can be checked before notifying its owner."}
 	h.addAppPlatformTool(agentID, "message_send", "Send a message as yourself to a room you belong to. Mentions follow the room's routing policy. In an on-demand room, message mentions do not dispatch work; use room_task_dispatch to start a Worker and room_task_message for task-scoped communication.", messageFields, []string{"room_id", "content"}, false, func(ctx context.Context, req *mcp.CallToolRequest, args map[string]any) (any, error) {
 		if err := h.requirePlatformRoom(agentID, platformText(args, "room_id")); err != nil {
 			return nil, err
 		}
 		actor := h.agentPlatformParticipant(agentID)
+		if _, next := args["next_issue"]; next && args["handoff_issue"] == nil {
+			return nil, fmt.Errorf("next_issue requires handoff_issue")
+		}
 		if _, handoff := args["handoff_issue"]; handoff {
 			if err := h.prepareScionHandoff(ctx, args, actor); err != nil {
 				return nil, err
@@ -722,6 +726,7 @@ func (h *Handler) registerAppRoomTools(agentID string) {
 		}
 		delete(payload, "thread_root_id")
 		delete(payload, "handoff_issue")
+		delete(payload, "next_issue")
 		return h.invokeAppPlatformHandler(ctx, agentID, http.MethodPost, nil, nil, payload, h.handleCreateMessage)
 	})
 	if !h.agentPlatformManager(agentID) {
