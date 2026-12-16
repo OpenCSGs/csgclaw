@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"csgclaw/internal/config"
+	"csgclaw/internal/modelcap"
 	"csgclaw/internal/modelprovider"
 )
 
@@ -46,6 +47,31 @@ func cloneCreationDefaults(defaults *CreationModelDefaults) *CreationModelDefaul
 // window. Local budget overrides cannot change the deployment's capacity.
 const minimumChatContext = 100_000
 
+func insufficientChatContext(capacity modelcap.Resolved) bool {
+	return capacity.ContextSource == "provider" && capacity.ContextWindow > 0 && capacity.ContextWindow < minimumChatContext
+}
+
+func validateCreationFallback(llm config.LLMConfig, profile AgentProfile) error {
+	// Global defaults can carry inline credentials instead of a provider ID.
+	ref, ok := CatalogReferenceProfile(llm, profile)
+	if !ok {
+		return nil
+	}
+	provider, ok := ModelProviderConfigForProfile(llm, ref)
+	if !ok {
+		return nil
+	}
+	capacity := modelcap.Resolve(ref.ModelProviderID, provider.BaseURL, ref.ModelID,
+		provider.ModelMetadata[ref.ModelID], modelcap.Metadata{})
+	if insufficientChatContext(capacity) {
+		return &config.ModelValidationError{Message: fmt.Sprintf(
+			"default model %q supports %d context tokens. Choose a model with at least %d tokens",
+			ref.ModelID, capacity.ContextWindow, minimumChatContext,
+		)}
+	}
+	return nil
+}
+
 func creationModelChoices(catalog ModelProviderCatalog) [4][]ModelDefaultRef {
 	var choices [4][]ModelDefaultRef
 	// Keep catalog order, with the official service first.
@@ -58,8 +84,7 @@ func creationModelChoices(catalog ModelProviderCatalog) [4][]ModelDefaultRef {
 				if containsModelID(provider.ImageModels, model) || containsModelID(provider.VideoModels, model) || containsModelID(provider.SpeechModels, model) {
 					continue
 				}
-				capacity := provider.ModelDefaults[model]
-				if capacity.ContextSource == "provider" && capacity.ContextWindow > 0 && capacity.ContextWindow < minimumChatContext {
+				if insufficientChatContext(provider.ModelDefaults[model]) {
 					continue
 				}
 				choices[0] = append(choices[0], ModelDefaultRef{provider.ID, model})

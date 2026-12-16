@@ -2,9 +2,11 @@ package agents
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"csgclaw/internal/config"
+	"csgclaw/internal/modelcap"
 )
 
 func TestCreateModelOnlyUsesConnectedProvider(t *testing.T) {
@@ -80,5 +82,55 @@ func TestCreateWithoutModelUsesConnectedDefault(t *testing.T) {
 	}
 	if got.ModelProviderID != "opencsg" || got.ModelID != "auto" {
 		t.Fatalf("wrong default provider=%q model=%q", got.ModelProviderID, got.ModelID)
+	}
+}
+
+func TestCreateWithoutModelChecksDetectedDefaultContext(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	const model = "qwen3-0.6b"
+	for _, tc := range []struct {
+		name    string
+		window  int64
+		blocked bool
+	}{
+		{"undersized", 8192, true},
+		{"boundary", 100000, false},
+		{"undeclared", 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			service, err := NewControllerWithLLM(config.LLMConfig{
+				Default: config.ModelSelector("remote", model),
+				Providers: map[string]config.ProviderConfig{
+					"remote": {
+						Status: "connected", BaseURL: "https://remote.example/v1", APIKey: "fixture",
+						Models:         []string{model},
+						ModelMetadata:  map[string]modelcap.Metadata{model: {ContextWindow: tc.window}},
+						ModelOverrides: map[string]modelcap.Metadata{model: {ContextWindow: 200000}},
+					},
+				},
+			}, config.ServerConfig{}, "", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer service.Close()
+			if !tc.blocked {
+				// Force eligible models through detection too, instead of the catalog recommendation.
+				service.creationDefaults = &CreationModelDefaults{Agent: &ModelDefaultRef{}}
+			}
+			if service.CreationDefaultsView().ModelID != "" {
+				t.Fatal("expected no creation default before detection")
+			}
+			got, err := service.profileForCreateRequest(t.Context(), &CreateAgentSpec{Name: "worker", RuntimeKind: RuntimeKindCodex})
+			if tc.blocked {
+				var validation *config.ModelValidationError
+				if !errors.As(err, &validation) || got.ModelID != "" {
+					t.Fatalf("expected a validation error, got model %q and error %v", got.ModelID, err)
+				}
+				return
+			}
+			if err != nil || got.ModelID != model {
+				t.Fatalf("model = %q, err = %v", got.ModelID, err)
+			}
+		})
 	}
 }

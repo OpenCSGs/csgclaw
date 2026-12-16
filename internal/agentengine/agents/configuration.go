@@ -1346,7 +1346,8 @@ func (s *Controller) profileForCreateRequest(ctx context.Context, spec *CreateAg
 	profile.EnvRestartRequired = false
 	profile.ImageUpgradeRequired = false
 	runtimeProfile := s.hydrateProfileFromCatalog(profile)
-	if !profile.ProfileComplete {
+	useDetectedDefault := !profile.ProfileComplete
+	if useDetectedDefault {
 		detected, _ := s.DetectDefaultProfile(ctx)
 		if !detected.ProfileComplete {
 			return AgentProfile{}, fmt.Errorf("agent profile is incomplete")
@@ -1363,6 +1364,11 @@ func (s *Controller) profileForCreateRequest(ctx context.Context, spec *CreateAg
 		spec.RuntimeOptions = utils.CloneAnyMap(runtimeOptionsAfterPatch)
 	}
 	profile = s.applyTemplateModelDefaults(profile, *spec)
+	if useDetectedDefault {
+		if err := validateCreationFallback(s.catalog(), profile); err != nil {
+			return AgentProfile{}, err
+		}
+	}
 	if spec.AgentProfile.AutoProfile != "" {
 		profile.AutoProfile = spec.AgentProfile.AutoProfile
 	}
