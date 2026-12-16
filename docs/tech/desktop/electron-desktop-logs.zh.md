@@ -2,6 +2,24 @@
 
 本文用于排查 CSGClaw Desktop 首次启动闪退、窗口消失、sidecar 启动失败以及 Renderer/GPU 进程异常。
 
+## 先查看日志索引
+
+macOS 和 Linux 打开 `~/.csgclaw/logs.json`，Windows 在资源管理器地址栏输入 `%USERPROFILE%\.csgclaw\logs.json`。
+也可以在桌面端托盘菜单中选择「诊断 → 打开桌面日志」。
+
+| 索引字段 | 含义 |
+| --- | --- |
+| `desktop.directory` | Electron 提供的桌面日志目录 |
+| `desktop.main`、`desktop.backend` | 桌面主进程和后端日志的绝对路径 |
+| `server.mode` | 最近一次独立运行 `csgclaw serve` 的方式 |
+| `server.log` | 后台模式（`daemon`）的实际日志路径，支持 `--log` |
+| `server.output` | 前台模式（`foreground`）的标准输出及错误输出，由终端或服务管理器接收 |
+| `diagnostics.directory` | 后端诊断日志目录 |
+
+索引由 Go 后端在取得实例锁后更新，仅包含已记录的启动方式，退出后仍保留。
+如果桌面端在后端启动前就退出，索引中可能没有桌面记录，或仍显示上一次的位置。
+此时请按下方步骤查找日志并核对文件时间。
+
 桌面端主要生成以下诊断文件：
 
 | 文件 | 内容 |

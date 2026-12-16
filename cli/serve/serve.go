@@ -205,6 +205,9 @@ func (c serveCmd) Run(ctx context.Context, run *command.Context, args []string, 
 	if err := resetOutdatedLocalStore(nil); err != nil {
 		return err
 	}
+	if !*daemon {
+		recordLogLocations(logLocations{foreground: true})
+	}
 	if err := migrateLocalStore(ctx, globals.Config, nil); err != nil {
 		return err
 	}
@@ -305,6 +308,7 @@ func (internalServeCmd) Hidden() bool {
 func (c internalServeCmd) Run(ctx context.Context, run *command.Context, args []string, globals command.GlobalOptions) error {
 	fs := run.NewFlagSet("_serve", run.Program+" _serve [flags]", c.Summary())
 	pidPath := fs.String("pid", "", "pid file path")
+	logPath := fs.String("log", "", "inherited daemon log file path")
 	configPathFlag := fs.String("config", globals.Config, "config file path")
 	logLevel := fs.String("log-level", "info", "log level: debug, info, warn, error")
 	browser := fs.Bool("browser", false, "open the browser after startup")
@@ -339,6 +343,7 @@ func (c internalServeCmd) Run(ctx context.Context, run *command.Context, args []
 	if err := resetOutdatedLocalStore(timer); err != nil {
 		return err
 	}
+	recordLogLocations(logLocations{daemonLog: *logPath})
 
 	if *pidPath != "" {
 		if err := writePIDFile(*pidPath, os.Getpid()); err != nil {
@@ -529,7 +534,7 @@ func serveBackground(run *command.Context, cfg config.Config, globals command.Gl
 	}
 	defer logFile.Close()
 
-	childArgs := backgroundServeArgs(globals.Config, pidPath, logLevel, opts)
+	childArgs := backgroundServeArgs(globals.Config, pidPath, logPath, logLevel, opts)
 	cmd := exec.Command(exe, childArgs...)
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
@@ -567,8 +572,8 @@ func serveBackground(run *command.Context, cfg config.Config, globals command.Gl
 	return nil
 }
 
-func backgroundServeArgs(configPath, pidPath, logLevel string, opts serveOptions) []string {
-	args := []string{"_serve", "--pid", pidPath}
+func backgroundServeArgs(configPath, pidPath, logPath, logLevel string, opts serveOptions) []string {
+	args := []string{"_serve", "--pid", pidPath, "--log", logPath}
 	if configPath != "" {
 		args = append(args, "--config", configPath)
 	}
@@ -623,7 +628,7 @@ func configureServeLogger(w io.Writer, level string) (func(), error) {
 	}
 
 	prev := slog.Default()
-	logDir, _ := config.DefaultDomainDir("diagnostic-logs")
+	logDir, _ := config.DefaultDomainDir(diagnosticLogsDir)
 	journal := diagnostics.NewLogJournal(logDir)
 	restoreJournal := diagnostics.SetCurrentLogs(journal)
 	logger := slog.New(diagnostics.NewServerLogHandler(w, parsedLevel, journal))
