@@ -3097,8 +3097,12 @@ func (s *Service) DeliverEvent(req DeliverEventRequest) (Message, error) {
 
 	message := s.newMessage(req.MessageID, senderID, MessageKindEvent, content)
 	if room.IsScion() && req.Event != nil && req.Event.Key == ScionIssueMentionEventKey {
+		number := ScionIssueNoticeNumber(Message{Metadata: req.Metadata})
+		if topic := scionLinkedTopic(room, number); topic != "" {
+			message.RelatesTo = &MessageRelation{RelType: RelationTypeThread, EventID: topic}
+		}
 		for _, work := range room.ScionWork {
-			if work.Number == ScionIssueNoticeNumber(Message{Metadata: req.Metadata}) && work.ThreadRootID != "" && messageIndexByID(room.Messages, work.ThreadRootID) >= 0 {
+			if work.Number == number && work.ThreadRootID != "" && messageIndexByID(room.Messages, work.ThreadRootID) >= 0 {
 				message.RelatesTo = &MessageRelation{RelType: RelationTypeThread, EventID: work.ThreadRootID}
 				break
 			}

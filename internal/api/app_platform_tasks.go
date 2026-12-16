@@ -72,8 +72,12 @@ func (h *Handler) registerAppRoomTaskTools(agentID string) {
 	recoverFields["attempt"] = claim["attempt"]
 	report := taskToolFields("outcome", "summary")
 	report["outcome"] = map[string]any{"type": "string", "enum": []string{"succeeded", "issues", "failed", "stopped"}}
+	browse := taskToolFields("path")
+	browse["attempt"] = claim["attempt"]
+	browse["operation"] = map[string]any{"type": "string", "enum": []string{"list", "read"}}
+	addScionReadFields(browse)
 	ops := []operation{
-		{"room_scion_browse", "Read the pinned Scion repository baseline for your active, approved room task. Use operation list (path optional) or read (relative file path).", http.MethodPost, map[string]any{"attempt": claim["attempt"], "path": map[string]any{"type": "string"}, "operation": map[string]any{"type": "string", "enum": []string{"list", "read"}}}, []string{"task_id", "attempt", "operation"}, false, true, h.handleScionWorkerBrowse},
+		{"room_scion_browse", "Read the pinned Scion repository baseline for your active, approved room task. Use operation list (path optional) or read (relative file path). While has_more is true, repeat with next_start_line as start_line and next_start_column as start_column if present.", http.MethodPost, browse, []string{"task_id", "attempt", "operation"}, false, true, h.handleScionWorkerBrowse},
 		{"room_tasks_list", "List tasks in a collaboration room you belong to.", http.MethodGet, nil, nil, false, true, h.handleListRoomTasks},
 		{"room_task_get", "Read a task in a collaboration room you belong to.", http.MethodGet, nil, []string{"task_id"}, false, true, h.handleGetRoomTask},
 		{"room_task_create", "Create a parent task from a user message or stable Manager request; room Manager only.", http.MethodPost, taskToolFields("source_message_id", "title", "body"), []string{"source_message_id", "title"}, true, false, h.handleCreateRoomTask},

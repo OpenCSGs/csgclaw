@@ -44,6 +44,9 @@ type testScion struct {
 	review          scionDeliveryReview
 	otherReviews    map[int]scionDeliveryReview
 	failComplete    bool
+	failSubmit      bool
+	failReviewRead  bool
+	loseSubmitReply bool
 	landDenied      bool
 	failClose       bool
 	reviews         int
@@ -67,7 +70,7 @@ func (s *testScion) Call(_ context.Context, name string, args map[string]any, de
 	n, _ := args["number"].(int)
 	var reply any
 	switch name {
-	case "issue_claim_complete", "issue_claim_heartbeat", "issue_claim_release":
+	case "issue_claim_complete", "issue_claim_heartbeat", "issue_claim_release", "issue_claim_submit":
 		if s.nativeClaims {
 			issue := s.issues[n]
 			if issue.Claim == nil {
@@ -89,11 +92,24 @@ func (s *testScion) Call(_ context.Context, name string, args map[string]any, de
 				if s.failComplete {
 					return errors.New("claim completion unavailable")
 				}
-				issue.Claim, issue.Lane = nil, "review"
+				issue.Claim, issue.Lane = nil, "ready"
+			case "issue_claim_submit":
+				if s.failSubmit || args["review"] != s.review.Number || s.review.State != "open" || len(issue.Progress) == 0 || issue.Progress[len(issue.Progress)-1].Commit != s.review.Head {
+					return errors.New("submission unavailable")
+				}
+				issue.Claim, issue.Lane = nil, "verifying"
+				issue.Submission = &scionSubmission{Review: s.review.Number, Phase: "submitted"}
+				s.issues[n] = issue
+				if s.loseSubmitReply {
+					return errors.New("submission response lost")
+				}
+				reply = map[string]any{"issue": issue, "submission": map[string]any{"number": n, "run_id": "private-submission", "fencing_token": 9, "review": s.review.Number, "head": s.review.Head}}
 			}
 			s.issues[n] = issue
 		}
-		return nil
+		if reply == nil {
+			return nil
+		}
 	case "log":
 		if dest == nil {
 			return nil
@@ -135,6 +151,9 @@ func (s *testScion) Call(_ context.Context, name string, args map[string]any, de
 		s.review = scionDeliveryReview{Number: s.reviews, Head: args["head"].(string), Target: args["target"].(string), State: "open"}
 		reply = s.review
 	case "review_get":
+		if s.failReviewRead {
+			return errors.New("review read unavailable")
+		}
 		if review, ok := s.otherReviews[n]; ok {
 			reply = review
 			break
@@ -150,6 +169,12 @@ func (s *testScion) Call(_ context.Context, name string, args map[string]any, de
 		s.review.State = "landed"
 		s.review.Landed = s.review.Head
 		s.branches[s.review.Target] = s.review.Head
+		for id, issue := range s.issues {
+			if issue.Submission != nil && issue.Submission.Review == n {
+				issue.Submission, issue.Lane = nil, "ready"
+				s.issues[id] = issue
+			}
+		}
 		reply = map[string]any{"action": "landed", "number": n, "tip": s.review.Head}
 	case "list_dir":
 		reply = map[string]any{"entries": []map[string]string{{"name": "a.md", "kind": "file"}}}
@@ -210,7 +235,15 @@ func (s *testScion) Call(_ context.Context, name string, args map[string]any, de
 		i.Comments = append(i.Comments, comment)
 		s.issues[n] = i
 		reply = comment
-	case "issue_claim":
+	case "issue_claim_resume", "issue_claim":
+		if name == "issue_claim_resume" {
+			i := s.issues[n]
+			if i.Submission == nil || args["run_id"] != "private-submission" || args["fencing_token"] != int64(9) {
+				return errors.New("wrong submission handle")
+			}
+			i.Submission, i.Lane = nil, "ready"
+			s.issues[n] = i
+		}
 		if s.nativeClaims {
 			issue, ok := s.issues[n]
 			if !ok || issue.Claim != nil || issue.State != "open" || issue.Lane != "ready" {
@@ -714,7 +747,7 @@ func TestScionConversationWorkspace(t *testing.T) {
 				}
 				actor = "qa"
 			}
-			result, err := h.scionConversation(ctx, room.ID, actor, scionWorkInput{Operation: op, Title: "Document feature", Body: "Check the API response", Number: 1, Path: "a.md", Stage: "test", Progress: "Testing", Content: "Done", OwnerID: "dev"}, false)
+			result, err := h.scionConversation(ctx, room.ID, actor, scionWorkInput{Operation: op, Title: "Document feature", Body: "Check the API response", Number: 1, Path: "a.md", Stage: "test", Progress: "Testing", Content: "Done", OwnerID: "dev", Outcome: "branch_only"}, false)
 			if err != nil {
 				t.Fatalf("%s %s: %v", kind, op, err)
 			}
@@ -891,6 +924,10 @@ func TestScionRepositoryIssueLifecycleInNewRoom(t *testing.T) {
 	}
 	if dependent, err := scionGet(t.Context(), remote, 15); err != nil || dependent.Lane != "blocked" {
 		t.Fatalf("delivery alone unlocked a dependency: %+v, %v", dependent, err)
+	}
+	deny("dev", scionWorkInput{Operation: "close", Number: 14}, "review is open")
+	if _, err := h.scionConversation(t.Context(), room.ID, "manager", scionWorkInput{Operation: "merge_review", Number: 14}, false); err != nil {
+		t.Fatal(err)
 	}
 	if closed := work("dev", scionWorkInput{Operation: "close", Number: 14}); closed.Reason != "completed" {
 		t.Fatalf("original issue did not close: %+v", closed)

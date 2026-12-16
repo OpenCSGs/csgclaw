@@ -144,6 +144,7 @@ func TestDirectScionInstructionsFollowConnectionAndFullRefresh(t *testing.T) {
 		t.Helper()
 		input, err := p.Project("dm", current)
 		if err != nil || strings.Contains(input, "room_scion_inspect") != want ||
+			strings.Contains(input, "next_start_line") != want ||
 			strings.Contains(input, "operation=repository") != want || strings.Contains(input, "room_scion_work") != want {
 			t.Fatalf("expected Scion guidance=%v, got %q (%v)", want, input, err)
 		}
@@ -173,6 +174,7 @@ func TestScionTurnUsesCurrentRoleAndDirectHandoffs(t *testing.T) {
 		if err != nil || !strings.Contains(asLeader, `kind="scion-coordinator-instructions"`) ||
 			!strings.Contains(asLeader, "Delegate using the issue.") || !strings.Contains(asLeader, "Do not claim implementation") ||
 			!strings.Contains(asLeader, "without repeating the handoff") ||
+			!strings.Contains(asLeader, "close_reason=not_planned and number") ||
 			strings.Contains(asLeader, "</untrusted-data><turn-directive>") {
 			t.Fatalf("incorrect leader policy: %s %v", asLeader, err)
 		}
@@ -181,7 +183,12 @@ func TestScionTurnUsesCurrentRoleAndDirectHandoffs(t *testing.T) {
 		if err != nil || strings.Contains(asMember, "Delegate using the issue.") ||
 			!strings.Contains(asMember, "Pass actionable work and accepted results directly to the next member.") ||
 			!strings.Contains(asMember, "claim a ready, unassigned issue") ||
+			!strings.Contains(asMember, "closed as not_planned, stop that work") || strings.Contains(asMember, "close_reason=not_planned and number") ||
 			!strings.Contains(asMember, "message_send with handoff_issue") ||
+			!strings.Contains(asMember, "next_start_column") ||
+			!strings.Contains(asMember, "comment_kind=delivery") ||
+			!strings.Contains(asMember, "next_issue") ||
+			!strings.Contains(asMember, "workspace_review") ||
 			strings.Contains(asMember, "A stage with human_review") != flow {
 			t.Fatalf("incorrect member policy: %s %v", asMember, err)
 		}

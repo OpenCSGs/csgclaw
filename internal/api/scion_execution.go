@@ -153,6 +153,23 @@ func (h *Handler) updateScionWorker(w http.ResponseWriter, r *http.Request, room
 }
 
 func publishScionFile(ctx context.Context, c scionClient, l *scionLease, room apitypes.Room, t taskcore.Task, key, content, expectedBase string) error {
+	if l.finished {
+		if l.content != "" && l.content != content {
+			return errors.New("retry this publication with the original file content")
+		}
+		return nil
+	}
+	if err := checkpointScionFile(ctx, c, l, room, t, key, content, expectedBase); err != nil {
+		return err
+	}
+	if err := c.Call(ctx, "issue_claim_complete", l.args(), nil); err != nil {
+		return err
+	}
+	l.finished = true
+	return nil
+}
+
+func checkpointScionFile(ctx context.Context, c scionClient, l *scionLease, room apitypes.Room, t taskcore.Task, key, content, expectedBase string) error {
 	branch := t.ScionBranch
 	if branch == "" {
 		branch = room.ScionBranch
@@ -162,9 +179,6 @@ func publishScionFile(ctx context.Context, c scionClient, l *scionLease, room ap
 	}
 	if l.content != "" && content != l.content {
 		return errors.New("retry this publication with the original file content")
-	}
-	if l.finished {
-		return nil
 	}
 	if err := c.Call(ctx, "issue_claim_heartbeat", l.args(), nil); err != nil {
 		return err
@@ -207,9 +221,5 @@ func publishScionFile(ctx context.Context, c scionClient, l *scionLease, room ap
 		}
 		l.checkpointed = true
 	}
-	if err = c.Call(ctx, "issue_claim_complete", l.args(), nil); err != nil {
-		return err
-	}
-	l.finished = true
 	return nil
 }

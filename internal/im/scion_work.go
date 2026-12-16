@@ -153,6 +153,38 @@ func IsScionCommentNotice(message Message) bool {
 
 var scionHandoffMentionPrefix = regexp.MustCompile(`^(?:<at\s+user_id="([^"]+)">[^<]*</at>|@([\pL\pM\pN._-]+))([ \t]+|\r?\n|$)`)
 
+// ScionCoordinatorRequest resolves the current human request from the turn's
+// stored source. A comment, handoff or quoted instruction cannot authorize
+// cancellation. A newer human message in this discussion supersedes it.
+func (s *Service) ScionCoordinatorRequest(roomID, coordinator, source string) (Message, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	room := s.rooms[roomID]
+	if room == nil || !room.IsScion() || room.Archived || room.CoordinatorID != coordinator || source == "" {
+		return Message{}, false
+	}
+	i := messageIndexByID(room.Messages, source)
+	if i < 0 {
+		return Message{}, false
+	}
+	m := room.Messages[i]
+	user := s.users[m.SenderID]
+	if !humanRole(user.Role) || !containsUserIDInRoom(*room, user.ID) || !publicAutonomousMessage(m) ||
+		!shouldNotifyParticipant(*room, user, m, coordinator) {
+		return Message{}, false
+	}
+	for _, newer := range room.Messages[i+1:] {
+		if threadRootID(newer) == threadRootID(m) && publicAutonomousMessage(newer) && humanRole(s.users[newer.SenderID].Role) {
+			return Message{}, false
+		}
+	}
+	m = cloneMessage(m)
+	if len(m.Mentions) == 1 {
+		m.Content = scionHandoffMentionPrefix.ReplaceAllString(m.Content, "")
+	}
+	return m, true
+}
+
 // The recipients in the event determine routing. Normalize only the
 // addressing at the start of the displayed comment, leaving the Scion
 // comment and mentions inside its prose or code intact.

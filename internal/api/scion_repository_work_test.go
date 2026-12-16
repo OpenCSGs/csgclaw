@@ -36,7 +36,7 @@ func TestScionRepositoryIncompleteDelivery(t *testing.T) {
 	remote.deps[2] = []int{1}
 	work := func(op string) error {
 		_, err := h.scionConversation(t.Context(), room.ID, "dev", scionWorkInput{
-			Operation: op, Number: 1, Branch: "work", Revision: remote.branches["work"],
+			Operation: op, Number: 1, Branch: "work", Revision: remote.branches["work"], Outcome: "branch_only",
 		}, false)
 		return err
 	}

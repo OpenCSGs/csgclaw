@@ -366,3 +366,57 @@ func TestScionAgentReferenceDoesNotDispatch(t *testing.T) {
 		}
 	}
 }
+
+func TestScionRepositoryNoticeUsesVisibleTopicAndCoalescesReminders(t *testing.T) {
+	s, _, path := unreadFixture(t)
+	room, err := s.CreateRoom(CreateRoomRequest{Title: "Blog", CreatorID: "admin", Type: apitypes.RoomTypeScion, MemberIDs: []string{"dev", "qa"}, CoordinatorID: "dev", ScionRepository: "acme/demo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := unreadSend(t, s, room.ID, "admin", "Build a blog", "")
+	for _, n := range []int{18, 19, 20} {
+		if err := s.LinkScionIssue(room.ID, n, root.ID, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.RecordScionReceipt(room.ID, 18, 5, "proof"); err != nil {
+		t.Fatal(err)
+	}
+	notify := func(n int) Message {
+		m, err := s.DeliverEvent(DeliverEventRequest{RoomID: room.ID, SenderID: "qa", Content: "Check the spec", Metadata: map[string]any{ScionIssueNoticeKey: strconv.Itoa(n)}, Event: &EventPayload{Key: ScionIssueMentionEventKey, TargetIDs: []string{s.ResolveUserID("dev")}}})
+		if err != nil || threadRootID(m) != root.ID {
+			t.Fatal("wrong conversation", err)
+		}
+		return m
+	}
+	first, second := notify(19), notify(20)
+	n := unreadAdmit(t, s, room.ID, first.ID, "dev", true)
+	if n.ThreadRootID != root.ID || len(n.ScionMentions) != 2 {
+		t.Fatalf("expected both reminders on one notification: %+v", n)
+	}
+	unreadAdmit(t, s, room.ID, second.ID, "dev", false)
+	restored, err := NewServiceFromPath(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := restored.Room(room.ID)
+	if got.ScionIssueLinks[18].Receipt != "proof" || got.ScionIssueLinks[18].Review != 5 {
+		t.Fatal("lost delivery proof after restart")
+	}
+}
+
+func TestScionLegacyTopicLinksAndGuide(t *testing.T) {
+	room := Room{ID: "legacy", Type: apitypes.RoomTypeScion, Locale: "zh", ScionRepository: "acme/demo", ScionIssueLinks: map[int]apitypes.ScionIssueLink{18: {ThreadRootID: "request"}, 24: {ThreadRootID: "notice"}, 26: {ThreadRootID: "next"}}}
+	room.Messages = []Message{{ID: "request"}, {ID: "notice", Metadata: map[string]any{ScionIssueNoticeKey: "18"}}, {ID: "next", Metadata: map[string]any{ScionIssueNoticeKey: "24"}}}
+	if got := scionLinkedTopic(&room, 26); got != "request" {
+		t.Fatal("failed to recover legacy comment chain", got)
+	}
+	room.ScionIssueLinks[18] = apitypes.ScionIssueLink{ThreadRootID: "next"}
+	if got := scionWorkTopic(&room, "notice"); got != "" {
+		t.Fatal("cycle selected an inbox notice as a visible topic")
+	}
+	room.CollaborationGuide = scionGuideZH + unversionedScionHandoffGuideZH + "\n\nTeam instructions."
+	if scionCollaborationGuide(room) != defaultCollaborationGuide(room)+"\n\nTeam instructions." {
+		t.Fatal("lost team-specific guidance")
+	}
+}

@@ -191,6 +191,11 @@ type scionIssueClaim struct {
 	Progress  string `json:"last_progress"`
 }
 
+type scionSubmission struct {
+	Review int    `json:"review"`
+	Phase  string `json:"phase"`
+}
+
 type scionIssue struct {
 	Repository        string                 `json:"repo,omitempty"`
 	Permissions       *scionIssuePermissions `json:"permissions,omitempty"`
@@ -227,21 +232,18 @@ type scionIssue struct {
 	BlockedTriage     bool                   `json:"blocked_triage,omitempty"`
 	Timeline          []scionIssueEvent      `json:"timeline,omitempty"`
 	ChildSummary      *scionChildSummary     `json:"child_summary,omitempty"`
-	Submission        *struct {
-		Review int    `json:"review"`
-		Phase  string `json:"phase"`
-	} `json:"submission,omitempty"`
-	Layer     int              `json:"layer"`
-	Critical  bool             `json:"critical"`
-	Paths     []string         `json:"scope_paths,omitempty"`
-	Number    int              `json:"number"`
-	Title     string           `json:"title"`
-	State     string           `json:"state"`
-	Lane      string           `json:"board_lane"`
-	Reason    string           `json:"close_reason"`
-	Claim     *scionIssueClaim `json:"claim,omitempty"`
-	Progress  []scionProgress  `json:"progress,omitempty"`
-	Relations []struct {
+	Submission        *scionSubmission       `json:"submission,omitempty"`
+	Layer             int                    `json:"layer"`
+	Critical          bool                   `json:"critical"`
+	Paths             []string               `json:"scope_paths,omitempty"`
+	Number            int                    `json:"number"`
+	Title             string                 `json:"title"`
+	State             string                 `json:"state"`
+	Lane              string                 `json:"board_lane"`
+	Reason            string                 `json:"close_reason"`
+	Claim             *scionIssueClaim       `json:"claim,omitempty"`
+	Progress          []scionProgress        `json:"progress,omitempty"`
+	Relations         []struct {
 		Kind   string `json:"kind"`
 		Number int    `json:"number"`
 		State  string `json:"state"`
@@ -470,7 +472,10 @@ func decorateRepositoryProgress(room apitypes.Room, issue *scionIssue) {
 	issue.Linked = issue.Linked || linked
 	issue.WorkspaceOwner = ""
 	issue.WorkspaceReview = link.Review
-	issue.WorkspaceCommit = repositoryScionCheckpoint(*issue).Commit
+	if issue.Submission != nil {
+		issue.WorkspaceReview = issue.Submission.Review
+	}
+	issue.WorkspaceCommit = linkedScionCheckpoint(*issue, link).Commit
 }
 
 func (h *Handler) handleScionBoard(w http.ResponseWriter, r *http.Request) {

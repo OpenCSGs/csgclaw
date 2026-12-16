@@ -199,6 +199,12 @@ func (h *Handler) handleScionIssueUpdate(w http.ResponseWriter, r *http.Request)
 		h.scionRooms.leases.Delete(scionKey(room.ID, "issue", number))
 	}
 	if reopening && updated.State == "open" {
+		if transitioned && usesRepositoryScionIssues(room) {
+			if err := h.im.RecordScionReceipt(room.ID, number, 0, ""); err != nil {
+				roomTaskError(w, err)
+				return
+			}
+		}
 		if err := h.im.ReopenFlowDelivery(room.ID, number, transitioned); err != nil {
 			roomTaskError(w, err)
 			return
