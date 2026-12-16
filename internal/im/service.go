@@ -2950,7 +2950,11 @@ func (s *Service) DeliverMessageContext(ctx context.Context, req DeliverMessageR
 	if replaceIndex >= 0 {
 		previous := room.Messages[replaceIndex]
 		message.RoomSequence = previous.RoomSequence
-		message.ScionRecipientID = previous.ScionRecipientID
+		// A progress placeholder has no public addressee. Keep the recipient
+		// resolved from the final reply when it replaces that placeholder.
+		if !IsAgentActivityMessage(previous) || IsAgentActivityMessage(message) {
+			message.ScionRecipientID = previous.ScionRecipientID
+		}
 		s.assignAutonomousSequence(room, &message)
 		operationKind := MessageUpdate
 		if req.RefreshCreatedAt {
