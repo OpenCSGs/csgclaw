@@ -1,5 +1,5 @@
 import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
-import { LockKeyhole, Link2, LogIn, LogOut, Unlink2 } from "lucide-react";
+import { LockKeyhole, Link2, LogIn, LogOut, RefreshCw, Unlink2 } from "lucide-react";
 import { useEffect, useId, useState, type ComponentProps } from "react";
 import type { AgenticHubConnectionSettings } from "@/api/relay";
 import {
@@ -73,7 +73,8 @@ export function AgenticHubChannel({
   const keepAwakeHintId = useId();
   const [edits, setSettings] = useState<Partial<AgenticHubConnectionSettings>>({});
   const publication = status.data;
-  const connected = Boolean(publication?.published && !publication.removing);
+  const pendingConnection = publication?.pending || publication?.publishing;
+  const connected = Boolean(publication?.published && !publication.removing && !pendingConnection);
   const hasRegistration = connected || Boolean(publication?.can_unpublish);
   const online = publication?.agent?.status === "online";
   const personal = publication?.personal;
@@ -108,7 +109,7 @@ export function AgenticHubChannel({
       ? online
         ? "relayConnectedOnline"
         : "relayConnectedOffline"
-      : hasRegistration || publication?.pending || publication?.publishing
+      : hasRegistration || pendingConnection
         ? "agenticHubConnectionPending"
         : "agenticHubDisconnected",
   );
@@ -143,7 +144,7 @@ export function AgenticHubChannel({
   const editable = !reconnectRequired && connected && !!personal && !needsLogin && !mismatch;
   const modeChanged = editable && settings.execution_mode !== personal.execution_mode;
   const locked = busy || (hasRegistration && !editable);
-  const unavailable = reconnectRequired || status.isError || Boolean(publication?.error);
+  const unavailable = reconnectRequired || status.isError || Boolean(publication?.error && !pendingConnection);
   const canConnect =
     !mismatch &&
     !needsLogin &&
@@ -184,11 +185,7 @@ export function AgenticHubChannel({
     publish.reset();
     unpublish.reset();
     setSettings({});
-    if (
-      mode === "manage" &&
-      !needsLogin &&
-      (hasRegistration || unavailable || publication?.pending || publication?.publishing)
-    ) {
+    if (mode === "manage" && !needsLogin && (hasRegistration || unavailable || pendingConnection)) {
       void status.refetch({ cancelRefetch: false });
     }
     setDialog(mode);
@@ -215,13 +212,15 @@ export function AgenticHubChannel({
         </span>
         <span className={styles["agent-channel-actions"]}>
           <Button
-            variant={hasRegistration || unavailable ? "secondaryGray" : "primary"}
+            variant={hasRegistration || pendingConnection || unavailable ? "secondaryGray" : "primary"}
             size="sm"
             disabled={busy}
             onClick={() => open("manage")}
           >
             <Link2 aria-hidden="true" size="var(--space-4)" />
-            {t(hasRegistration || unavailable ? "agenticHubManageConnection" : "agenticHubConnect")}
+            {t(
+              hasRegistration || pendingConnection || unavailable ? "agenticHubManageConnection" : "agenticHubConnect",
+            )}
           </Button>
           {hasRegistration ? (
             <Button
@@ -272,6 +271,18 @@ export function AgenticHubChannel({
                   <DialogDescription className={dialogStyles.subject}>
                     <strong>{agentName}</strong>
                     {statusView}
+                    {dialog === "manage" && pendingConnection && !needsLogin && !mismatch && (
+                      <Button
+                        size="sm"
+                        variant="secondaryGray"
+                        disabled={busy || status.isFetching}
+                        loading={status.isFetching}
+                        onClick={() => void status.refetch({ cancelRefetch: false })}
+                      >
+                        <RefreshCw aria-hidden="true" size="var(--space-4)" />
+                        {t("agenticHubRefreshStatus")}
+                      </Button>
+                    )}
                   </DialogDescription>
                   <dl className={dialogStyles.details}>
                     {!needsLogin && loginSite && (

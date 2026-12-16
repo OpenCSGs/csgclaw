@@ -354,3 +354,36 @@ it("reconciles a pending connection once when opening management", async () => {
   expect(screen.getByRole("radio", { name: "agenticHubReadOnlyMode" })).toBeChecked();
   expect(fetchRelayPublication).toHaveBeenCalledTimes(2);
 });
+
+it("allows a status-only refresh if opening management still returns pending", async () => {
+  const pending = {
+    ...initial,
+    pending: true,
+    can_unpublish: true,
+    personal: settings,
+    error: "community subscription update pending; retry publishing",
+  };
+  vi.mocked(fetchRelayPublication)
+    .mockResolvedValueOnce(pending)
+    .mockResolvedValueOnce(pending)
+    .mockResolvedValue({
+      ...initial,
+      published: true,
+      personal: settings,
+      agent: { id: "a", status: "online", busy: false },
+    });
+  renderSignedIn();
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "agenticHubManageConnection" }));
+  const refresh = await screen.findByRole("button", { name: "agenticHubRefreshStatus" });
+  expect(screen.getAllByText("agenticHubConnectionPending").length).toBeGreaterThan(0);
+  expect(fetchRelayPublication).toHaveBeenCalledTimes(2);
+  await user.click(refresh);
+  expect((await screen.findAllByText("relayConnectedOnline")).length).toBeGreaterThan(0);
+  expect(screen.queryByRole("button", { name: "agenticHubRefreshStatus" })).toBeNull();
+  expect(screen.getByRole("radio", { name: "agenticHubStandardMode" })).toBeEnabled();
+  expect(fetchRelayPublication).toHaveBeenCalledTimes(3);
+  expect(publishRelayAgent).not.toHaveBeenCalled();
+  expect(unpublishRelayAgent).not.toHaveBeenCalled();
+  expect(updateRelaySettings).not.toHaveBeenCalled();
+});
