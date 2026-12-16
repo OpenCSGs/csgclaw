@@ -570,6 +570,9 @@
 .viewControls > button {
   width: auto;
 }
+.issueGroupMenu[role="listbox"] {
+  width: max-content;
+}
 .issueSearch {
   flex: 1 1 10rem;
   min-width: 0;

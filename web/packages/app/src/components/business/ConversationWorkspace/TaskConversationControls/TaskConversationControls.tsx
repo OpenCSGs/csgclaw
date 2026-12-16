@@ -63,7 +63,6 @@ export function TaskConversationControls({
               ((isOnDemandConversation(conversation) || unreadRoom) && conversation.configuration?.workspace_dir),
             )}
             configuration={conversation.configuration}
-            showScion={Boolean(conversation.is_direct && entry)}
             directoryLocked
             disabled={
               conversationCompacting(conversation) ||
