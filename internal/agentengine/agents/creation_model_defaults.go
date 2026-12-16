@@ -51,7 +51,7 @@ func insufficientChatContext(capacity modelcap.Resolved) bool {
 	return capacity.ContextSource == "provider" && capacity.ContextWindow > 0 && capacity.ContextWindow < minimumChatContext
 }
 
-func validateCreationFallback(llm config.LLMConfig, profile AgentProfile) error {
+func validateCreationModelContext(llm config.LLMConfig, profile AgentProfile) error {
 	// Global defaults can carry inline credentials instead of a provider ID.
 	ref, ok := CatalogReferenceProfile(llm, profile)
 	if !ok {
@@ -65,7 +65,7 @@ func validateCreationFallback(llm config.LLMConfig, profile AgentProfile) error 
 		provider.ModelMetadata[ref.ModelID], modelcap.Metadata{})
 	if insufficientChatContext(capacity) {
 		return &config.ModelValidationError{Message: fmt.Sprintf(
-			"default model %q supports %d context tokens. Choose a model with at least %d tokens",
+			"model %q supports %d context tokens. Choose a model with at least %d tokens",
 			ref.ModelID, capacity.ContextWindow, minimumChatContext,
 		)}
 	}
