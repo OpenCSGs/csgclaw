@@ -180,10 +180,12 @@ func TestDSHProviderSettingsOutputBudget(t *testing.T) {
 		outputLimit   int64
 		want          int64
 	}{
-		{modelID: "auto", openCSG: true, contextWindow: 200_000, want: 16_384},
-		{modelID: "auto:balanced", openCSG: true, contextWindow: 200_000, want: 16_384},
-		{modelID: "auto:quality", openCSG: true, contextWindow: 200_000, want: 16_384},
-		{modelID: "auto:economy", openCSG: true, contextWindow: 200_000, want: 16_384},
+		{modelID: "auto", openCSG: true, contextWindow: 200_000, want: 50_000},
+		{modelID: "auto", openCSG: true, contextWindow: 262_143, want: 65_535},
+		{modelID: "auto", openCSG: true, contextWindow: 262_144, want: 65_536},
+		{modelID: "auto:balanced", openCSG: true, contextWindow: 1_000_000, want: 65_536},
+		{modelID: "auto:quality", openCSG: true, contextWindow: 1_000_000, want: 65_536},
+		{modelID: "auto:economy", openCSG: true, contextWindow: 1_000_000, want: 65_536},
 		{modelID: "auto", openCSG: true, contextWindow: 200_000, outputLimit: 4096, want: 4096},
 		{modelID: "auto", openCSG: true, contextWindow: 200_000, outputLimit: 32_768, want: 32_768},
 		{modelID: "auto", openCSG: true, contextWindow: 16_384, want: 4096},

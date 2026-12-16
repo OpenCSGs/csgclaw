@@ -24,19 +24,21 @@ func TestOutputLimitNativeDSHE2E(t *testing.T) {
 		t.Skip("set CSGCLAW_TEST_DSH_BINARY to exercise native output limits")
 	}
 	for _, tc := range []struct {
-		name, model string
-		advertised  int64
-		wantBudget  int
-		partial     bool
-		openCSG     bool
+		name, model   string
+		advertised    int64
+		contextWindow int64
+		wantBudget    int
+		partial       bool
+		openCSG       bool
 	}{
 		{name: "QA Flash alias", model: "deepseek-v4.1-flash", wantBudget: 65536},
 		{name: "official Flash alias", model: "deepseek-flash", wantBudget: 65536},
 		{name: "1017 snapshot", model: "deepseek-v4.1-flash-1017", wantBudget: 65536},
 		{name: "smaller deployment limit", model: "deepseek-v4.1-flash", advertised: 4096, wantBudget: 4096},
 		{name: "unknown model", model: "custom-model", wantBudget: 8192},
-		{name: "OpenCSG Auto", model: "auto", openCSG: true, wantBudget: 16384},
-		{name: "partial answer", model: "auto", openCSG: true, wantBudget: 16384, partial: true},
+		{name: "OpenCSG Auto default context", model: "auto", openCSG: true, wantBudget: 50_000},
+		{name: "OpenCSG Auto smaller provider limit", model: "auto", openCSG: true, advertised: 8192, wantBudget: 8192},
+		{name: "partial answer", model: "auto", openCSG: true, contextWindow: 262_144, wantBudget: 65_536, partial: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var mu sync.Mutex
@@ -70,7 +72,7 @@ func TestOutputLimitNativeDSHE2E(t *testing.T) {
 			defer server.Close()
 			home := filepath.Join(t.TempDir(), "agent")
 			profile := agentruntime.Profile{BaseURL: server.URL + "/v1", APIKey: "fixture-key", ModelID: tc.model, ReasoningEffort: "auto", OpenCSGGateway: tc.openCSG,
-				ModelMetadata: modelcap.Resolve("api", server.URL, tc.model, modelcap.Metadata{MaxOutputTokens: tc.advertised}, modelcap.Metadata{}),
+				ModelMetadata: modelcap.Resolve("api", server.URL, tc.model, modelcap.Metadata{ContextWindow: tc.contextWindow, MaxOutputTokens: tc.advertised}, modelcap.Metadata{}),
 			}
 			rt := New(Dependencies{
 				ResolveBinary: func(context.Context) (dshcli.Info, error) {

@@ -38,8 +38,10 @@ A turn ends on native completion or failure, caller cancellation, or runtime pro
 
 DSH receives `contextWindow` through its native model settings.
 DSH caps each request's output at the smallest of the provider's advertised output limit, 65,536 tokens, and one quarter of the resolved context window.
-When neither discovery nor the local catalog provides an output limit, DSH budgets 16,384 tokens for OpenCSG Auto and its routing presets and 8,192 tokens for other models.
+When neither discovery nor the local catalog provides an output limit, DSH budgets 65,536 tokens for OpenCSG Auto and its routing presets and 8,192 tokens for other models.
 Both defaults remain bounded by one quarter of the context window.
+With the default 200,000-token context window, Auto gets 50,000 output tokens per request.
+The full 65,536-token budget requires a context window of at least 262,144 tokens.
 For the known DeepSeek entries, the local output capacity raises DSH's initial budget to 65,536 tokens when the context window allows it, without changing its reasoning effort.
 When DSH reaches the output limit without a presented file, the turn fails with `output_token_limit` even if the model has already streamed partial text.
 Files already presented by DSH remain available if the final explanation is cut short.

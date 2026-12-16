@@ -1250,15 +1250,14 @@ func dshProviderSettings(profile agentruntime.Profile) map[string]any {
 	}
 	metadata := profile.ModelMetadata.Normalized()
 	const defaultOutputBudget = 8 * 1024
-	const autoOutputBudget = 16 * 1024
 	const maxOutputBudget = 64 * 1024
 	outputBudget := metadata.MaxOutputTokens
 	if outputBudget <= 0 {
 		outputBudget = defaultOutputBudget
 		// Auto selects the upstream after DSH has budgeted the request.
-		// Leave room for a full tool call as well as reasoning.
+		// Use the DSH ceiling, subject to the context limit below.
 		if profile.OpenCSGGateway && (profile.ModelID == modelprovider.OpenCSGAutoModel || modelprovider.OpenCSGAutoProfileForModel(profile.ModelID) != "") {
-			outputBudget = autoOutputBudget
+			outputBudget = maxOutputBudget
 		}
 	}
 	outputBudget = max(1, min(outputBudget, maxOutputBudget, metadata.ContextWindow/4))
