@@ -432,6 +432,7 @@ export function useAgentController({
   modelProviders = null,
   modelProvidersLoaded = false,
   openCSGAuthGuard,
+  onOpenCSGLogout,
   onAgentDeleted,
   onBrowseTemplates,
   onTemplatePublished,
@@ -735,7 +736,7 @@ export function useAgentController({
     }
     return agentItems.find((item) => item.id === selectedAgentID) ?? null;
   }, [agentItems, activePane.id, activePane.type, profileDetailAgentID]);
-  const relayPublication = useRelayPublication(String(selectedAgentForPage?.id || ""));
+  const relayPublication = useRelayPublication(String(selectedAgentForPage?.id || ""), onOpenCSGLogout);
   const selectedAgentForPageDraftSignature = useMemo(() => {
     if (!selectedAgentForPage) {
       return "";

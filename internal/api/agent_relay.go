@@ -106,6 +106,10 @@ func (h *Handler) handleAgentRelay(w http.ResponseWriter, r *http.Request) {
 		writeAgentSessionError(w, 400, "invalid_request", "execution settings require a personal connection", nil)
 		return
 	}
+	if r.Method == http.MethodPatch && (body.Audience != "self" || (body.ExecutionMode == "" && body.KeepAwake == nil)) {
+		writeAgentSessionError(w, 400, "invalid_request", "expected personal connection settings", nil)
+		return
+	}
 	if body.AutoPublish {
 		if body.Endpoint != "" || body.Token != "" {
 			writeAgentSessionError(w, 400, "invalid_request", "automatic publication uses the current community credentials", nil)
@@ -147,7 +151,8 @@ func (h *Handler) handleAgentRelay(w http.ResponseWriter, r *http.Request) {
 	}
 	publication := relay.PublishRequest{Name: a.Name, Description: a.Description, Visibility: "public", Executor: "csgclaw", SourceAgentID: string(selected.ID)}
 	if body.Audience == "self" {
-		if _, loginErr := relay.CurrentSiteCredentials(); loginErr != nil {
+		owner, loginErr := relay.CurrentSiteCredentials()
+		if loginErr != nil {
 			writeAgentSessionError(w, 401, "relay_login_required", relay.ErrSiteLoginRequired.Error(), nil)
 			return
 		}
@@ -157,6 +162,17 @@ func (h *Handler) handleAgentRelay(w http.ResponseWriter, r *http.Request) {
 		}
 		if mode != relay.ExecutionStandard && (mode != relay.ExecutionReadOnly || selected.Spec.Runtime.Adapter != "codex") {
 			writeAgentSessionError(w, 400, "relay_execution_mode_unsupported", "this runtime does not support the selected remote execution mode", nil)
+			return
+		}
+		if r.Method == http.MethodPatch {
+			updated, updateErr := h.relayManager.UpdatePersonalSettings(string(selected.ID), owner, body.ExecutionMode, body.KeepAwake)
+			if errors.Is(updateErr, relay.ErrKeepAwakeUnavailable) {
+				writeAgentSessionError(w, 409, "relay_keep_awake_unavailable", updateErr.Error(), nil)
+			} else if updateErr != nil {
+				writeAgentSessionError(w, 409, "relay_settings_failed", "could not update personal connection settings", nil)
+			} else {
+				writeJSON(w, 200, updated)
+			}
 			return
 		}
 		publication.Personal = &relay.PersonalSettings{ExecutionMode: mode, KeepAwake: body.KeepAwake != nil && *body.KeepAwake}
@@ -300,4 +316,9 @@ func (h *Handler) queueAgentPublication(id string, startup bool) error {
 		return h.relayManager.QueueStartupPublication(request, target)
 	}
 	return h.relayManager.QueuePublication(request, target)
+}
+
+func (h *Handler) handleRelayBinding(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, map[string]bool{"bound": h.relayManager != nil && h.relayManager.HasSiteBinding()})
 }

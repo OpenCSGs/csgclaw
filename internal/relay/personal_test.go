@@ -367,3 +367,82 @@ func testPersonalRelayPendingWorker(t *testing.T, disconnect bool) {
 		t.Fatalf("recovered publication was not persisted: agents=%v registrations=%d", manifest.Agents, registrations.Load())
 	}
 }
+
+func TestUpdatePersonalSettingsInPlace(t *testing.T) {
+	owner := SiteCredentials{Site: "https://example.test", User: "alice"}
+	original := &PersonalSettings{ExecutionMode: ExecutionStandard, KeepAwake: true}
+	done := make(chan struct{})
+	run := &managedExecutor{personal: original, connected: true, wake: &wakeLock{done: done, cancel: func() { close(done) }}}
+	m := &Manager{ctx: t.Context(), root: t.TempDir(), boundSite: owner.Site, boundUser: owner.User, running: map[string]*managedExecutor{testRelayID: run}}
+	m.manifest.Agents = map[string]PublishRequest{testRelayID: {SourceAgentID: "local", Personal: original}}
+	if _, err := m.UpdatePersonalSettings("local", SiteCredentials{Site: owner.Site, User: "other"}, ExecutionReadOnly, nil); err == nil {
+		t.Fatal("accepted different account")
+	}
+	next, err := m.UpdatePersonalSettings("local", owner, ExecutionReadOnly, nil)
+	if err != nil || !next.KeepAwake || !run.awake() || run.personal.ExecutionMode != ExecutionReadOnly || original.ExecutionMode != ExecutionStandard {
+		t.Fatalf("mode update failed: %+v %v", next, err)
+	}
+	off := false
+	root := m.root
+	m.root = filepath.Join(root, "publications.json")
+	if _, err = m.UpdatePersonalSettings("local", owner, "", &off); err == nil || !run.awake() || !run.personal.KeepAwake || !m.manifest.Agents[testRelayID].Personal.KeepAwake {
+		t.Fatal("failed save changed policy")
+	}
+	m.root = root
+	next, err = m.UpdatePersonalSettings("local", owner, "", &off)
+	if err != nil || next.ExecutionMode != ExecutionReadOnly || next.KeepAwake || run.awake() || m.running[testRelayID] != run || !run.connected {
+		t.Fatalf("wake update failed: %+v %v", next, err)
+	}
+	data, err := os.ReadFile(filepath.Join(root, "publications.json"))
+	var persisted relayManifest
+	if err != nil || json.Unmarshal(data, &persisted) != nil || *persisted.Agents[testRelayID].Personal != next {
+		t.Fatal("settings not persisted")
+	}
+}
+
+func TestPersonalModeChangesBetweenTurns(t *testing.T) {
+	type turn struct {
+		Path  string
+		Relay map[string]string `json:"relay_turn"`
+	}
+	calls := make(chan turn, 2)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var c turn
+		if err := json.NewDecoder(r.Body).Decode(&c); err != nil {
+			t.Error(err)
+		}
+		c.Path = r.URL.Path
+		calls <- c
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"completed"}`))
+	}))
+	defer server.Close()
+	policy := &PersonalSettings{ExecutionMode: ExecutionStandard}
+	e := &LocalExecutor{Client: apiclient.New(server.URL, "", server.Client()), Scope: "scope", AgentID: "local", Personal: policy, currentPolicy: func() *PersonalSettings { return policy }}
+	var previous turn
+	for _, mode := range []string{ExecutionStandard, ExecutionReadOnly} {
+		policy = &PersonalSettings{ExecutionMode: mode}
+		result := e.Execute(t.Context(), Frame{SessionID: "same", TranscriptID: "same", ResponseID: "resp_test", Input: json.RawMessage(`"hi"`)})
+		select {
+		case got := <-calls:
+			if got.Relay["execution_mode"] != mode || got.Path == previous.Path || got.Relay["transcript_id"] == previous.Relay["transcript_id"] {
+				t.Fatalf("unexpected turn: %+v", got)
+			}
+			previous = got
+		default:
+			t.Fatalf("missing request: %+v", result.Error)
+		}
+	}
+}
+
+func TestPersonalStoppedExecutorRequiresReconnect(t *testing.T) {
+	m := &Manager{failures: map[string]string{testRelayID: executorStoppedMessage}}
+	m.manifest.Agents = map[string]PublishRequest{testRelayID: {SourceAgentID: "local"}}
+	if !m.Status(t.Context(), "local").ReconnectRequired {
+		t.Fatal("lost terminal failure during status lookup")
+	}
+	delete(m.failures, testRelayID)
+	if m.Status(t.Context(), "local").ReconnectRequired {
+		t.Fatal("status lookup failure should not require reconnect")
+	}
+}

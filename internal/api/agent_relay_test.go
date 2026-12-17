@@ -517,3 +517,12 @@ func TestRelayPublicationEndToEnd(t *testing.T) {
 		t.Fatalf("unexpected execution counts: %v", calls)
 	}
 }
+
+func TestRelayBindingWithoutManager(t *testing.T) {
+	h := &Handler{}
+	w := httptest.NewRecorder()
+	h.handleRelayBinding(w, httptest.NewRequest(http.MethodGet, "/api/v1/relay/binding", nil))
+	if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" || strings.TrimSpace(w.Body.String()) != `{"bound":false}` {
+		t.Errorf("unexpected binding response: %d", w.Code)
+	}
+}

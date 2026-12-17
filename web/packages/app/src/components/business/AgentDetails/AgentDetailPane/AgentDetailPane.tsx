@@ -1320,6 +1320,7 @@ export const AgentDetailPane = forwardRef<AgentDetailPaneHandle, AgentDetailPane
             ) : null}
             {visibleActiveProfileTab === "channels" && !isNotificationBotAgent(item) ? (
               <AgentChannelsSection
+                onLogin={onRequireOpenCSGAuth}
                 item={item}
                 t={t}
                 busyKey={feishuConnectBusy.startsWith(`${item.id}:`) ? feishuConnectBusy : ""}
@@ -2826,6 +2827,7 @@ function AgentAdvancedPanel({ draft, item, t, updateDraft }: AgentAdvancedPanelP
 }
 
 type AgentChannelsSectionProps = {
+  onLogin: () => boolean;
   busyKey: string;
   readOnlyRelaySupported: boolean;
   item: AgentLike;
@@ -2837,6 +2839,7 @@ type AgentChannelsSectionProps = {
 };
 
 function AgentChannelsSection({
+  onLogin,
   item,
   t,
   busyKey,
@@ -2853,11 +2856,11 @@ function AgentChannelsSection({
   const disconnectBusy = busyKey.endsWith(":feishu:disconnect");
   const statusLabel = connected ? t("feishuConnected") : pending ? t("feishuPending") : t("feishuDisconnected");
   const statusIcon = connected ? (
-    <CheckCircle2 aria-hidden="true" size={16} strokeWidth={2.2} />
+    <CheckCircle2 aria-hidden="true" size="var(--space-4)" />
   ) : pending ? (
-    <CircleDashed aria-hidden="true" size={16} strokeWidth={2.2} />
+    <CircleDashed aria-hidden="true" size="var(--space-4)" />
   ) : (
-    <Link2 aria-hidden="true" size={16} strokeWidth={2.2} />
+    <Link2 aria-hidden="true" size="var(--space-4)" />
   );
   const connectLabel = connected ? t("feishuReconnect") : t("feishuConnect");
   const canStart = Boolean(onStartFeishuConnect);
@@ -2886,12 +2889,13 @@ function AgentChannelsSection({
         </span>
         <span className={agentChannelsStyles["agent-channel-main"]}>
           <span className={agentChannelsStyles["agent-channel-name"]}>{t("feishuChannelName")}</span>
-          <span
+          <StatusBadge
             className={`${agentChannelsStyles["agent-channel-status"]} ${connected ? "connected" : pending ? "pending" : ""}`.trim()}
+            tone={connected ? "positive" : pending ? "warning" : "neutral"}
           >
             {statusIcon}
             {statusLabel}
-          </span>
+          </StatusBadge>
           {pending ? (
             <span className={agentChannelsStyles["agent-channel-detail"]}>{t("feishuPendingDetail")}</span>
           ) : null}
@@ -2905,7 +2909,7 @@ function AgentChannelsSection({
               disabled={actionBusy}
               onClick={() => window.open(connectURL, "_blank", "noopener,noreferrer")}
             >
-              <ExternalLink aria-hidden="true" size={15} strokeWidth={2} />
+              <ExternalLink aria-hidden="true" size="var(--space-4)" />
               {t("feishuOpenConnection")}
             </Button>
           ) : null}
@@ -2919,9 +2923,9 @@ function AgentChannelsSection({
             onClick={() => onStartFeishuConnect?.(item)}
           >
             {connected ? (
-              <RefreshCw aria-hidden="true" size={15} strokeWidth={2} />
+              <RefreshCw aria-hidden="true" size="var(--space-4)" />
             ) : (
-              <Link2 aria-hidden="true" size={15} strokeWidth={2} />
+              <Link2 aria-hidden="true" size="var(--space-4)" />
             )}
             {connectLabel}
           </Button>
@@ -2935,7 +2939,7 @@ function AgentChannelsSection({
               disabled={!canDisconnect || actionBusy}
               onClick={() => onDisconnectFeishu?.(item)}
             >
-              <Unlink2 aria-hidden="true" size={15} strokeWidth={2} />
+              <Unlink2 aria-hidden="true" size="var(--space-4)" />
               {disconnectLabel}
             </Button>
           ) : null}
@@ -2943,6 +2947,7 @@ function AgentChannelsSection({
       </div>
       {relayPublication ? (
         <AgenticHubChannel
+          onLogin={onLogin}
           key={String(item.id)}
           agentName={String(item.name || "")}
           controller={relayPublication}

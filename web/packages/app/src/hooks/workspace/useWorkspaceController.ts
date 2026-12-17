@@ -276,6 +276,7 @@ export function useWorkspaceController(): WorkspaceController {
   });
   const participantWork = useParticipantWorkStatus({ agents, users: displayData?.users ?? [] });
   const agent = useAgentController({
+    onOpenCSGLogout: auth.logout,
     workingParticipantsForRoom: participantWork.workingParticipantsForRoom,
     redirectToIncompleteManagerProfile: false,
     activePathname: location.pathname,

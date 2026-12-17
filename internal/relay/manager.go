@@ -39,10 +39,11 @@ type Manager struct {
 	credentials          CredentialsSource
 }
 type managedExecutor struct {
-	cancel     context.CancelFunc
-	done       chan struct{}
-	connected  bool
-	wakeActive bool
+	cancel    context.CancelFunc
+	done      chan struct{}
+	connected bool
+	wake      *wakeLock
+	personal  *PersonalSettings
 }
 
 // Deleted IDs are permanent: local agent IDs cannot be reused after deletion.
@@ -66,6 +67,7 @@ type relayManifest struct {
 	Agents                      map[string]PublishRequest  `json:"agents"`
 }
 type PublicationStatus struct {
+	BindingMismatch    bool              `json:"binding_mismatch,omitempty"`
 	Personal           *PersonalSettings `json:"personal,omitempty"`
 	KeepAwakeActive    bool              `json:"keep_awake_active,omitempty"`
 	KeepAwakeSupported bool              `json:"keep_awake_supported,omitempty"`
@@ -79,6 +81,7 @@ type PublicationStatus struct {
 	Published          bool              `json:"published"`
 	Agent              *Agent            `json:"agent,omitempty"`
 	Error              string            `json:"error,omitempty"`
+	ReconnectRequired  bool              `json:"reconnect_required,omitempty"`
 }
 
 type ManagerOption func(*Manager)
@@ -162,6 +165,9 @@ func (m *Manager) consumerConnection() (*Client, Community, string, error) {
 func (m *Manager) connectionReferenceFor(cred SiteCredentials) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(m.manifest.ConnectionID+"\x00"+cred.Site+"\x00"+cred.User)))
 }
+
+var errBindingMismatch = errors.New("sign in to the original publication account and site")
+
 func (m *Manager) boundCredentials() (SiteCredentials, error) {
 	cred, err := m.credentials()
 	if err != nil {
@@ -170,7 +176,7 @@ func (m *Manager) boundCredentials() (SiteCredentials, error) {
 	m.identityMu.Lock()
 	defer m.identityMu.Unlock()
 	if m.boundSite != "" && (cred.Site != m.boundSite || cred.User != m.boundUser) {
-		return SiteCredentials{}, fmt.Errorf("sign in to the original publication account and site")
+		return SiteCredentials{}, errBindingMismatch
 	}
 	return cred, nil
 }
@@ -503,9 +509,11 @@ func (m *Manager) startLocked(id string, req PublishRequest) {
 	m.startWithWakeLock(id, req, nil)
 }
 
+const executorStoppedMessage = "relay executor stopped; unpublish and publish again"
+
 func (m *Manager) startWithWakeLock(id string, req PublishRequest, wake *wakeLock) {
 	ctx, cancel := context.WithCancel(m.ctx)
-	run := &managedExecutor{cancel: cancel, done: make(chan struct{}), wakeActive: wake != nil}
+	run := &managedExecutor{cancel: cancel, done: make(chan struct{}), wake: wake, personal: req.Personal}
 	m.running[id] = run
 	endpoint, token := m.manifest.Endpoint, m.manifest.Token
 	m.wg.Add(1)
@@ -516,27 +524,21 @@ func (m *Manager) startWithWakeLock(id string, req PublishRequest, wake *wakeLoc
 			if m.running[id] == run {
 				delete(m.running, id)
 			}
+			if run.wake != nil {
+				run.wake.release()
+				run.wake = nil
+			}
 			close(run.done)
 			m.mu.Unlock()
 		}()
 		defer cancel()
 		var c *Client
 		var err error
-		if wake == nil && req.Personal != nil && req.Personal.KeepAwake {
-			wake, err = acquireWakeLock(ctx)
-			m.mu.Lock()
-			run.wakeActive = wake != nil
-			m.mu.Unlock()
+		m.mu.Lock()
+		if run.wake == nil && run.personal != nil && run.personal.KeepAwake {
+			run.wake, _ = acquireWakeLock(ctx)
 		}
-		if wake != nil {
-			defer wake.release()
-			go func() {
-				<-wake.done
-				m.mu.Lock()
-				run.wakeActive = false
-				m.mu.Unlock()
-			}()
-		}
+		m.mu.Unlock()
 		backoff := time.Second
 		for ctx.Err() == nil {
 			m.mu.Lock()
@@ -649,7 +651,11 @@ func (m *Manager) startWithWakeLock(id string, req PublishRequest, wake *wakeLoc
 			state := filepath.Join(m.root, fmt.Sprintf("%x.json", sha256.Sum256([]byte(endpoint+"\x00"+id))))
 			handler := &LocalExecutor{Client: m.local, AgentID: req.SourceAgentID, Scope: endpoint + "\x00" + id, Personal: req.Personal}
 			if req.Personal != nil {
-				handler.Scope += "\x00" + req.Personal.ExecutionMode
+				handler.currentPolicy = func() *PersonalSettings {
+					m.mu.Lock()
+					defer m.mu.Unlock()
+					return run.personal
+				}
 				handler.registrationReady = func() bool {
 					m.mu.Lock()
 					defer m.mu.Unlock()
@@ -682,7 +688,7 @@ func (m *Manager) startWithWakeLock(id string, req PublishRequest, wake *wakeLoc
 				ownershipUnknown := errors.Is(err, errExecutorOwnershipUnknown)
 				canRecover := err != nil && !ownershipUnknown && (pending || startedPending)
 				if err != nil && !canRecover && ctx.Err() == nil {
-					m.failures[id] = "relay executor stopped; unpublish and publish again"
+					m.failures[id] = executorStoppedMessage
 					if ownershipUnknown {
 						m.failures[id] = errExecutorOwnershipUnknown.Error()
 					}
@@ -715,6 +721,7 @@ func (m *Manager) Status(ctx context.Context, localID string) PublicationStatus 
 	s := PublicationStatus{Publishing: publishing, Configured: m.manifest.Token != "", Endpoint: m.manifest.Endpoint, KeepAwakeSupported: wakeLockSupported(), Site: m.manifest.Site}
 	if m.credentials != nil {
 		cred, err := m.boundCredentials()
+		s.BindingMismatch = errors.Is(err, errBindingMismatch)
 		s.Configured = err == nil
 		if err == nil {
 			s.Endpoint = ResolveRelayProxy(cred.Site)
@@ -731,13 +738,14 @@ func (m *Manager) Status(ctx context.Context, localID string) PublicationStatus 
 	}
 	token := m.manifest.Token
 	connected := m.running[id] != nil && m.running[id].connected
-	s.KeepAwakeActive = m.running[id] != nil && m.running[id].wakeActive
+	s.KeepAwakeActive = m.running[id].awake()
 	s.Error = m.failures[id]
 	if m.manifest.Removing[localID] {
 		s.Error = "unpublish cleanup pending; retry unpublishing"
 	}
 	pending := m.manifest.Pending[id]
 	s.Pending, s.Removing = pending, m.manifest.Removing[localID]
+	s.ReconnectRequired = s.Error == executorStoppedMessage && !pending && !s.Removing
 	_, hasInstance := m.manifest.Instances[localID]
 	s.CanUnpublish = publishing || id != "" || hasInstance || s.Removing
 	c, clientErr := m.client(s.Endpoint, token)
@@ -991,4 +999,11 @@ func syncRelayVisibility(ctx context.Context, c *Client, id string, req PublishR
 		}
 	}
 	return req, nil
+}
+
+// HasSiteBinding checks the local registration without contacting either site.
+func (m *Manager) HasSiteBinding() bool {
+	m.identityMu.Lock()
+	defer m.identityMu.Unlock()
+	return m.boundSite != ""
 }

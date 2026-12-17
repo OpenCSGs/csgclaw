@@ -207,7 +207,9 @@ describe("legacy UI contract", () => {
     );
     expect(source).toContain("className={classNames(styles.statusDot, directAgentRunning && styles.online)}");
     expect(source).toMatch(/visibleDirectMessages\.map[\s\S]*agents=\{agentItems\}/);
-    expect(source).toContain("const messageAgent = resolveMessageAgent(agents, user, message.sender_id);");
+    expect(source).toContain(
+      "const messageAgent = relay ? undefined : resolveMessageAgent(agents, user, message.sender_id);",
+    );
     expect(source).toContain("return resolveAgentForUser(agents, user, alternateUser ? [alternateUser] : []);");
     expect(source).toContain('className={`message-avatar-status ${messageAgentRunning ? "online" : ""}`}');
     expect(source).toContain("agents: agent.agentItems,");

@@ -2443,10 +2443,10 @@ func (h *Handler) handleIMBootstrap(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.URL.Query().Get("view") == "summary" {
-		writeJSON(w, http.StatusOK, h.presentBootstrap(h.im.WorkspaceBootstrap()))
+		writeJSON(w, http.StatusOK, h.presentBootstrap(r, h.im.WorkspaceBootstrap()))
 		return
 	}
-	writeJSON(w, http.StatusOK, h.presentBootstrap(h.im.Bootstrap()))
+	writeJSON(w, http.StatusOK, h.presentBootstrap(r, h.im.Bootstrap()))
 }
 
 func (h *Handler) handleRooms(w http.ResponseWriter, r *http.Request) {
@@ -2460,7 +2460,7 @@ func (h *Handler) handleRooms(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		writeJSON(w, http.StatusOK, channel.ListRooms())
+		writeJSON(w, http.StatusOK, relayViewerFor(r).rooms(channel.ListRooms()))
 	case http.MethodPost:
 		h.handleCreateRoom(w, r)
 	default:
@@ -2548,7 +2548,7 @@ func (h *Handler) handleMessages(w http.ResponseWriter, r *http.Request) {
 			messages = filtered
 		}
 
-		writeJSON(w, http.StatusOK, messages)
+		writeJSON(w, http.StatusOK, relayViewerFor(r).messages(messages))
 	case http.MethodPost:
 		h.handleCreateMessage(w, r)
 	default:
@@ -2583,6 +2583,10 @@ func (h *Handler) handleThreadsByRoomID(w http.ResponseWriter, r *http.Request) 
 			writeIMError(w, err)
 			return
 		}
+		viewer := relayViewerFor(r)
+		for i := range threads.Threads {
+			threads.Threads[i] = viewer.thread(threads.Threads[i])
+		}
 		writeJSON(w, http.StatusOK, threads)
 	case http.MethodPost:
 		var req im.StartThreadRequest
@@ -2598,10 +2602,10 @@ func (h *Handler) handleThreadsByRoomID(w http.ResponseWriter, r *http.Request) 
 		}
 		if created {
 			h.publishThreadEvent(im.EventTypeThreadCreated, thread)
-			writeJSON(w, http.StatusCreated, thread)
+			writeJSON(w, http.StatusCreated, relayViewerFor(r).thread(thread))
 			return
 		}
-		writeJSON(w, http.StatusOK, thread)
+		writeJSON(w, http.StatusOK, relayViewerFor(r).thread(thread))
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
@@ -2631,7 +2635,7 @@ func (h *Handler) handleThreadByID(w http.ResponseWriter, r *http.Request) {
 		writeIMError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, thread)
+	writeJSON(w, http.StatusOK, relayViewerFor(r).thread(thread))
 }
 
 func (h *Handler) handleThreadRelationsByID(w http.ResponseWriter, r *http.Request) {
@@ -2658,6 +2662,7 @@ func (h *Handler) handleThreadRelationsByID(w http.ResponseWriter, r *http.Reque
 		writeIMError(w, err)
 		return
 	}
+	relations.Chunk = relayViewerFor(r).messages(relations.Chunk)
 	writeJSON(w, http.StatusOK, relations)
 }
 
@@ -2815,7 +2820,7 @@ func (h *Handler) handleLocalRoomByID(w http.ResponseWriter, r *http.Request, id
 			writeAPIError(w, err, http.StatusBadRequest)
 			return
 		}
-		writeJSON(w, http.StatusOK, room)
+		writeJSON(w, http.StatusOK, relayViewerFor(r).room(room))
 	case http.MethodDelete:
 		if !h.allowRoomManagement(w, id) {
 			return
@@ -2893,7 +2898,7 @@ func (h *Handler) handleClearRoomMessages(w http.ResponseWriter, r *http.Request
 		writeAPIError(w, err, http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, http.StatusOK, room)
+	writeJSON(w, http.StatusOK, relayViewerFor(r).room(room))
 }
 
 func (h *Handler) handleRoomMembersByIDPath(w http.ResponseWriter, r *http.Request) {
@@ -3018,7 +3023,7 @@ func (h *Handler) handleRoomMemberDeletePath(w http.ResponseWriter, r *http.Requ
 			return
 		}
 	}
-	writeJSON(w, http.StatusOK, room)
+	writeJSON(w, http.StatusOK, relayViewerFor(r).room(room))
 }
 
 func (h *Handler) handleUserByID(w http.ResponseWriter, r *http.Request) {
@@ -3499,7 +3504,7 @@ func (h *Handler) handleCreateMessage(w http.ResponseWriter, r *http.Request) {
 				h.publishMessageCreated(room.ID, message.SenderID, message)
 			}
 			h.startCloudTaskLocked(room.ID)
-			writeJSON(w, http.StatusCreated, message)
+			writeJSON(w, http.StatusCreated, relayViewerFor(r).message(message))
 			return
 		}
 	}
@@ -3564,7 +3569,7 @@ func (h *Handler) handleCreateMessage(w http.ResponseWriter, r *http.Request) {
 			if addressed || enqueued {
 				// False from enqueue means the bridge buffered the event until a
 				// worker subscribes; the message is accepted and will be delivered.
-				writeJSON(w, http.StatusAccepted, message)
+				writeJSON(w, http.StatusAccepted, relayViewerFor(r).message(message))
 				return
 			}
 		}
@@ -3580,7 +3585,7 @@ func (h *Handler) handleCreateMessage(w http.ResponseWriter, r *http.Request) {
 			h.publishMessageCreatedEvent(serviceReq.RoomID, message.SenderID, message, true)
 			h.publishThreadUpdated(serviceReq.RoomID, message)
 		}
-		writeJSON(w, http.StatusCreated, message)
+		writeJSON(w, http.StatusCreated, relayViewerFor(r).message(message))
 		return
 	}
 	if created {
@@ -3588,7 +3593,7 @@ func (h *Handler) handleCreateMessage(w http.ResponseWriter, r *http.Request) {
 		h.publishThreadUpdated(serviceReq.RoomID, message)
 		h.handleTeamRoomCommand(r.Context(), serviceReq.RoomID, message.SenderID, message.Content)
 	}
-	writeJSON(w, http.StatusCreated, message)
+	writeJSON(w, http.StatusCreated, relayViewerFor(r).message(message))
 }
 
 func (h *Handler) handleCreateRoom(w http.ResponseWriter, r *http.Request) {
@@ -3691,7 +3696,7 @@ func (h *Handler) handleCreateRoom(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err, http.StatusBadRequest)
 		return
 	}
-	writeJSON(w, http.StatusCreated, room)
+	writeJSON(w, http.StatusCreated, relayViewerFor(r).room(room))
 }
 
 func (h *Handler) handleIMMessages(w http.ResponseWriter, r *http.Request) {
@@ -3769,7 +3774,7 @@ func (h *Handler) handleAddRoomMembers(w http.ResponseWriter, r *http.Request, p
 		writeAPIError(w, err, http.StatusBadRequest)
 		return
 	}
-	writeJSON(w, http.StatusOK, room)
+	writeJSON(w, http.StatusOK, relayViewerFor(r).room(room))
 }
 
 func (h *Handler) handleIMEvents(w http.ResponseWriter, r *http.Request) {
@@ -3826,7 +3831,7 @@ func (h *Handler) handleIMEvents(w http.ResponseWriter, r *http.Request) {
 				imEvents = nil
 				continue
 			}
-			if !writeSSEEvent(w, flusher, presentEvent(evt)) {
+			if !writeSSEEvent(w, flusher, relayViewerFor(r).event(presentEvent(evt))) {
 				return
 			}
 		case evt, ok := <-workEvents:
@@ -3885,11 +3890,11 @@ func roomIDFromQuery(r *http.Request) (string, error) {
 	return roomID, nil
 }
 
-func (h *Handler) presentBootstrap(state im.Bootstrap) imBootstrapResponse {
+func (h *Handler) presentBootstrap(r *http.Request, state im.Bootstrap) imBootstrapResponse {
 	return imBootstrapResponse{
 		CurrentUserID:      state.CurrentUserID,
 		Users:              h.presentUsers(state.Users),
-		Rooms:              state.Rooms,
+		Rooms:              relayViewerFor(r).rooms(state.Rooms),
 		InviteDraftUserIDs: state.InviteDraftUserIDs,
 	}
 }
