@@ -11,11 +11,22 @@ import (
 	"time"
 )
 
-func TestDriveOperationsRequireWorkspaceAccessAndLogin(t *testing.T) {
+func testDriveAuthModes(t *testing.T, run func(*testing.T, bool)) {
+	t.Helper()
+	for _, noAuth := range []bool{false, true} {
+		t.Run(fmt.Sprintf("no_auth=%t", noAuth), func(t *testing.T) { run(t, noAuth) })
+	}
+}
+
+func TestDriveOperationsRequireLogin(t *testing.T) {
+	testDriveAuthModes(t, testDriveOperationsRequireLogin)
+}
+
+func testDriveOperationsRequireLogin(t *testing.T, noAuth bool) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
-	h := &Handler{serverNoAuth: true}
+	h := &Handler{serverNoAuth: noAuth}
 	for _, op := range []struct {
 		path   string
 		handle http.HandlerFunc
@@ -45,41 +56,89 @@ func TestDriveOperationsRequireWorkspaceAccessAndLogin(t *testing.T) {
 	}
 }
 
-func TestDriveUsesWorkspaceAccess(t *testing.T) {
+func TestDriveAccessIndependentOfNoAuth(t *testing.T) {
+	t.Setenv("CSGCLAW_NAME", "")
+	t.Setenv("CSGHUB_USER_UUID", "")
 	signInDriveTestAccount(t)
-	for _, tc := range []struct {
-		name, token string
-		noAuth      bool
-		want        int
-	}{
-		{"open workspace", "", true, 200},
-		{"authenticated workspace", "Bearer test-server", false, 200},
-		{"missing workspace credential", "", false, 401},
-		{"invalid workspace credential", "Bearer stale", false, 401},
-		{"scoped agent", "Bearer agent.test", true, 401},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			h := &Handler{serverNoAuth: tc.noAuth, serverAccessToken: "test-server"}
-			req := httptest.NewRequest(http.MethodPost, "https://assistant.example/api/v1/local/drive/personal", strings.NewReader("{}"))
-			req.Header.Set("Origin", "https://assistant.example")
-			req.Header.Set("Authorization", tc.token)
+	testDriveAuthModes(t, func(t *testing.T, noAuth bool) {
+		h := &Handler{serverNoAuth: noAuth, serverAccessToken: "test-server", desktopSessionToken: "test-desktop"}
+		api := h.Routes()
+		for _, tc := range []struct {
+			name, token string
+			local       bool
+			want        int
+		}{
+			{"local browser", "", true, 200},
+			{"desktop", "Bearer test-desktop", true, 200},
+			{"remote management", "Bearer test-server", false, 200},
+			{"remote desktop credential", "Bearer test-desktop", false, 401},
+			{"remote missing credential", "", false, 401},
+			{"remote invalid credential", "Bearer stale", false, 401},
+			{"local invalid credential", "Bearer stale", true, 401},
+			{"scoped agent", "Bearer agent.test", true, 401},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				origin := "https://assistant.example"
+				if tc.local {
+					origin = "http://localhost"
+				}
+				req := httptest.NewRequest(http.MethodPost, origin+"/api/v1/local/drive/personal", strings.NewReader("{}"))
+				if tc.local {
+					req.RemoteAddr = "127.0.0.1:1234"
+				}
+				req.Header.Set("Origin", origin)
+				req.Header.Set("Authorization", tc.token)
+				w := httptest.NewRecorder()
+				api.ServeHTTP(w, req)
+				if w.Code != tc.want {
+					t.Fatalf("status %d, want %d: %s", w.Code, tc.want, w.Body.String())
+				}
+			})
+		}
+	})
+}
+
+func TestHostedDriveIndependentOfNoAuth(t *testing.T) {
+	signInDriveTestAccount(t)
+	t.Setenv("CSGCLAW_NAME", "personal-workspace")
+	testDriveAuthModes(t, func(t *testing.T, noAuth bool) {
+		api := (&Handler{serverNoAuth: noAuth, serverAccessToken: "test-server"}).Routes()
+		for _, tc := range []struct {
+			owner, token, site string
+			want               int
+		}{
+			{"uuid-alice", "Bearer gateway", "same-origin", 200},
+			{"uuid-alice", "", "same-origin", 200},
+			{"uuid-alice", "Bearer agent.test", "same-origin", 401},
+			{"uuid-alice", "Bearer gateway", "cross-site", 401},
+			{"uuid-bob", "Bearer gateway", "same-origin", 403},
+		} {
+			t.Setenv("CSGHUB_USER_UUID", tc.owner)
+			r := httptest.NewRequest(http.MethodPost, "http://instance.internal/api/v1/local/drive/personal", strings.NewReader("{}"))
+			r.Header.Set("Authorization", tc.token)
+			r.Header.Set("Origin", "https://gateway.example")
+			r.Header.Set("Sec-Fetch-Site", tc.site)
 			w := httptest.NewRecorder()
-			h.Routes().ServeHTTP(w, req)
-			if w.Code != tc.want {
-				t.Fatalf("status %d, want %d: %s", w.Code, tc.want, w.Body.String())
+			api.ServeHTTP(w, r)
+			if w.Code != tc.want || (tc.want == 403 && !strings.Contains(w.Body.String(), "drive_access_denied")) {
+				t.Fatalf("owner %s, site %s: got %d, want %d: %s", tc.owner, tc.site, w.Code, tc.want, w.Body)
 			}
-		})
-	}
+		}
+	})
 }
 
 func TestDriveFileAPI(t *testing.T) {
+	testDriveAuthModes(t, testDriveFileAPI)
+}
+
+func testDriveFileAPI(t *testing.T, noAuth bool) {
 	signInDriveTestAccount(t)
 	root, err := os.OpenRoot(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	h := &Handler{serverNoAuth: true, workspace: openDriveWorkspace{root: root, mounted: true}}
+	h := &Handler{serverNoAuth: noAuth, workspace: openDriveWorkspace{root: root, mounted: true}}
 	api := h.Routes()
 	post := func(route, body string, status int) string {
 		t.Helper()

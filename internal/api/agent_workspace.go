@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"csgclaw/internal/taskconfig"
 	"csgclaw/internal/utils/filebrowse"
 	"errors"
@@ -16,6 +15,7 @@ import (
 )
 
 var (
+	errWorkspaceUnauthorized  = errors.New("workspace access requires authentication")
 	errAgentWorkspaceNotFound = errors.New("agent not found")
 	errDraftDirectoryDenied   = errors.New("draft workspace selection requires local or management access")
 )
@@ -26,65 +26,33 @@ func (h *Handler) userWorkspaceAccessAllowed(r *http.Request) bool {
 	return !workspaceAgentRequest(r) && h.validateServerAccessToken(r.Header.Get("Authorization")) && workspaceOriginProtection.Check(r) == nil
 }
 
-// Authenticate before resolving any path. A configured workspace can alias
-// another directory or contain hard links to files stored in a different room.
-func (h *Handler) authorizeWorkspaceAccess(w http.ResponseWriter, r *http.Request) bool {
-	if appRequestAgentID(r) != "" || h.validateServerAccessToken(r.Header.Get("Authorization")) {
-		return true
-	}
-	w.Header().Set("WWW-Authenticate", `Bearer realm="csgclaw"`)
-	writeCodedAPIError(w, http.StatusUnauthorized, "workspace_unauthorized", "Workspace access requires authentication")
-	return false
+func (h *Handler) workspaceAccessAllowed(r *http.Request) bool {
+	return appRequestAgentID(r) != "" || h.validateServerAccessToken(r.Header.Get("Authorization"))
 }
 
-func (h *Handler) requireWorkspaceAccess(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+// Resolve an authorized root once for each listing, preview or local open.
+func (h *Handler) workspaceHandler(resolve func(*http.Request, string) (string, error), serve func(http.ResponseWriter, *http.Request, string)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "private, no-store")
-		if h.authorizeWorkspaceAccess(w, r) {
-			next.ServeHTTP(w, r)
+		if h.svc == nil || h.workspace == nil {
+			http.Error(w, "agent workspace service is unavailable", http.StatusServiceUnavailable)
+			return
 		}
-	})
-}
-
-func (h *Handler) handleAgentWorkspace(w http.ResponseWriter, r *http.Request) {
-	h.handleAgentWorkspaceListing(w, r, func(id string) (string, error) {
-		return h.requestWorkspaceRoot(r, id)
-	})
-}
-
-func (h *Handler) handleAgentWorkspaceFile(w http.ResponseWriter, r *http.Request) {
-	h.handleAgentWorkspaceFileRead(w, r, func(id string) (string, error) {
-		return h.requestWorkspaceRoot(r, id)
-	})
-}
-
-func (h *Handler) handleAgentSkills(w http.ResponseWriter, r *http.Request) {
-	h.handleAgentWorkspaceListing(w, r, h.agentSkillsRoot)
-}
-
-func (h *Handler) handleAgentSkillsFile(w http.ResponseWriter, r *http.Request) {
-	h.handleAgentWorkspaceFileRead(w, r, h.agentSkillsRoot)
-}
-
-func (h *Handler) handleAgentWorkspaceListing(w http.ResponseWriter, r *http.Request, resolveRoot func(string) (string, error)) {
-	if r.Method != http.MethodGet {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
+		id := strings.TrimSpace(pathValue(r, "id"))
+		if id == "" {
+			http.NotFound(w, r)
+			return
+		}
+		root, err := resolve(r, id)
+		if err != nil {
+			writeAgentWorkspaceError(w, err)
+			return
+		}
+		serve(w, r, root)
 	}
-	if h.svc == nil {
-		http.Error(w, "agent service is not configured", http.StatusServiceUnavailable)
-		return
-	}
-	id := strings.TrimSpace(pathValue(r, "id"))
-	if id == "" {
-		http.NotFound(w, r)
-		return
-	}
-	root, err := resolveRoot(id)
-	if err != nil {
-		writeAgentWorkspaceError(w, err)
-		return
-	}
+}
+
+func (h *Handler) handleAgentWorkspaceListing(w http.ResponseWriter, r *http.Request, root string) {
 	list := agentworkspace.List
 	if r.URL.Query().Get("depth") == "1" {
 		list = agentworkspace.ListDirectory
@@ -110,25 +78,7 @@ func (h *Handler) handleAgentWorkspaceListing(w http.ResponseWriter, r *http.Req
 	}{listing, absolutePath, h.workspaceOpenTargets(r, absolutePath, true)})
 }
 
-func (h *Handler) handleAgentWorkspaceFileRead(w http.ResponseWriter, r *http.Request, resolveRoot func(string) (string, error)) {
-	if r.Method != http.MethodGet {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	if h.svc == nil {
-		http.Error(w, "agent service is not configured", http.StatusServiceUnavailable)
-		return
-	}
-	id := strings.TrimSpace(pathValue(r, "id"))
-	if id == "" {
-		http.NotFound(w, r)
-		return
-	}
-	root, err := resolveRoot(id)
-	if err != nil {
-		writeAgentWorkspaceError(w, err)
-		return
-	}
+func (h *Handler) handleAgentWorkspaceFileRead(w http.ResponseWriter, r *http.Request, root string) {
 	file, err := agentworkspace.ReadFile(root, r.URL.Query().Get("path"))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -166,69 +116,73 @@ func (h *Handler) agentWorkspaceRoot(id string) (string, error) {
 }
 
 // Room configuration locks the same root used by task execution, preview, and sharing.
-func (h *Handler) conversationWorkspaceRoot(agentID, roomID string) (string, error) {
+func (h *Handler) conversationWorkspaceConfig(agentID, roomID string) (taskconfig.Config, error) {
+	if h.svc == nil || h.workspace == nil {
+		return taskconfig.Config{}, errors.New("agent workspace service is unavailable")
+	}
 	root, err := h.agentWorkspaceRoot(agentID)
-	if err != nil || strings.TrimSpace(roomID) == "" {
-		return root, err
+	cfg := taskconfig.Config{WorkspaceDir: root}
+	if err != nil || roomID == "" {
+		return cfg, err
 	}
 	if h.im == nil {
-		return "", errors.New("conversation is unavailable")
+		return cfg, errors.New("conversation is unavailable")
 	}
-	room, ok := h.im.Room(strings.TrimSpace(roomID))
+	room, ok := h.im.Room(roomID)
 	if !ok {
-		return "", errors.New("conversation is unavailable")
+		return cfg, errors.New("conversation is unavailable")
 	}
-	member := false
 	for _, id := range room.Members {
 		if h.participantBridgeTargetForRoomMember(id).matches(agentID) {
-			member = true
-			break
+			if room.Configuration != nil && (room.Configuration.WorkspaceDir != "" || room.Configuration.DriveID != "") {
+				return *room.Configuration, nil
+			}
+			return cfg, nil
 		}
 	}
-	if !member {
-		return "", errors.New("agent is not a conversation member")
-	}
-	if room.Configuration != nil && (room.Configuration.WorkspaceDir != "" || room.Configuration.DriveID != "") {
-		return h.workspace.TaskDriveRoot(context.Background(), *room.Configuration)
-	}
-	return h.workspace.TaskDriveRoot(context.Background(), taskconfig.Config{WorkspaceDir: root})
+	return cfg, errors.New("agent is not a conversation member")
 }
 
-// A draft can preview a selected directory. A saved room uses its bound directory.
+// A saved room always selects its bound directory. A draft may select a
+// Drive directory or, with local management access, another local directory.
+func (h *Handler) workspaceDirectory(r *http.Request, agentID, roomID, draft string) (agent.TaskDirectory, error) {
+	cfg, err := h.conversationWorkspaceConfig(agentID, roomID)
+	if err != nil {
+		return agent.TaskDirectory{}, err
+	}
+	custom := roomID == "" && draft != ""
+	if custom {
+		if !filepath.IsAbs(draft) {
+			return agent.TaskDirectory{}, errors.New("working directory must be absolute")
+		}
+		cfg.WorkspaceDir = filepath.Clean(draft)
+	}
+	dir, err := agent.ResolveTaskDrive(cfg, h.driveRequestAllowed(r))
+	if err != nil || dir.DriveID() != "" {
+		return dir, err
+	}
+	if !h.workspaceAccessAllowed(r) {
+		return agent.TaskDirectory{}, errWorkspaceUnauthorized
+	}
+	if custom && (!h.localManagementRequestAllowed(r) || workspaceOriginProtection.Check(r) != nil) {
+		return agent.TaskDirectory{}, errDraftDirectoryDenied
+	}
+	return dir, nil
+}
+
 func (h *Handler) requestWorkspaceRoot(r *http.Request, agentID string) (string, error) {
 	query := r.URL.Query()
-	roomID, dir := query.Get("room_id"), strings.TrimSpace(query.Get("dir"))
-	if strings.TrimSpace(roomID) != "" {
-		return h.conversationWorkspaceRoot(agentID, roomID)
-	}
-	root, err := h.agentWorkspaceRoot(agentID)
+	dir, err := h.workspaceDirectory(r, agentID, strings.TrimSpace(query.Get("room_id")), strings.TrimSpace(query.Get("dir")))
 	if err != nil {
 		return "", err
 	}
-	canSelect := h.userWorkspaceAccessAllowed(r)
-	customDir := dir != ""
-	if customDir {
-		if !canSelect {
-			return "", errDraftDirectoryDenied
-		}
-		if !filepath.IsAbs(dir) {
-			return "", errors.New("working directory must be absolute")
-		}
-		dir = filepath.Clean(dir)
-	} else {
-		dir = root
-	}
-	selection, err := agent.ResolveTaskDrive(taskconfig.Config{WorkspaceDir: dir}, canSelect)
-	if err != nil {
-		return "", err
-	}
-	if customDir && selection.DriveID() == "" && !h.localManagementRequestAllowed(r) {
-		return "", errDraftDirectoryDenied
-	}
-	return h.workspace.OpenTaskDirectory(r.Context(), selection)
+	return h.workspace.OpenTaskDirectory(r.Context(), dir)
 }
 
-func (h *Handler) agentSkillsRoot(id string) (string, error) {
+func (h *Handler) agentSkillsRoot(r *http.Request, id string) (string, error) {
+	if !h.workspaceAccessAllowed(r) {
+		return "", errWorkspaceUnauthorized
+	}
 	item, ok := h.svc.Agent(id)
 	if !ok {
 		return "", errAgentWorkspaceNotFound
@@ -238,6 +192,9 @@ func (h *Handler) agentSkillsRoot(id string) (string, error) {
 
 func writeAgentWorkspaceError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, errWorkspaceUnauthorized), errors.Is(err, agent.ErrDriveSelectionDenied):
+		w.Header().Set("WWW-Authenticate", `Bearer realm="csgclaw"`)
+		writeCodedAPIError(w, http.StatusUnauthorized, "workspace_unauthorized", "Workspace access requires authentication")
 	case errors.Is(err, errAgentWorkspaceNotFound):
 		http.Error(w, err.Error(), http.StatusNotFound)
 	default:
@@ -246,16 +203,7 @@ func writeAgentWorkspaceError(w http.ResponseWriter, err error) {
 }
 
 // handleAgentWorkspaceContent streams bytes without converting media into JSON.
-func (h *Handler) handleAgentWorkspaceContent(w http.ResponseWriter, r *http.Request) {
-	if h.svc == nil || h.workspace == nil {
-		writeCodedAPIError(w, http.StatusServiceUnavailable, "workspace_file_unavailable", "Workspace is unavailable")
-		return
-	}
-	root, err := h.requestWorkspaceRoot(r, strings.TrimSpace(pathValue(r, "id")))
-	if err != nil {
-		writeCodedAPIError(w, http.StatusNotFound, "workspace_file_unavailable", "Workspace is unavailable")
-		return
-	}
+func (h *Handler) handleAgentWorkspaceContent(w http.ResponseWriter, r *http.Request, root string) {
 	file, err := filebrowse.OpenFile(root, r.URL.Query().Get("path"))
 	if err != nil {
 		writeCodedAPIError(w, http.StatusBadRequest, "workspace_file_unavailable", "Workspace file is unavailable")

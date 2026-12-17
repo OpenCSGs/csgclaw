@@ -17,6 +17,10 @@ import (
 )
 
 func TestDriveFileContent(t *testing.T) {
+	testDriveAuthModes(t, testDriveFileContent)
+}
+
+func testDriveFileContent(t *testing.T, noAuth bool) {
 	signInDriveTestAccount(t)
 	root, err := os.OpenRoot(t.TempDir())
 	if err != nil {
@@ -30,7 +34,7 @@ func TestDriveFileContent(t *testing.T) {
 	if err := root.WriteFile(dir+"/"+name, []byte(body), 0600); err != nil {
 		t.Fatal(err)
 	}
-	api := (&Handler{serverAccessToken: "test-server", workspace: openDriveWorkspace{root: root, mounted: true}}).Routes()
+	api := (&Handler{serverNoAuth: noAuth, serverAccessToken: "test-server", workspace: openDriveWorkspace{root: root, mounted: true}}).Routes()
 	request := func(method, path, token, byteRange string) *httptest.ResponseRecorder {
 		query := url.Values{"drive_id": {"saved-resource"}, "path": {path}}
 		req := httptest.NewRequest(method, "http://localhost/api/v1/local/drive/files/content?"+query.Encode(), nil)
@@ -76,6 +80,10 @@ func TestDriveFileContent(t *testing.T) {
 }
 
 func TestDriveSelectionDownload(t *testing.T) {
+	testDriveAuthModes(t, testDriveSelectionDownload)
+}
+
+func testDriveSelectionDownload(t *testing.T, noAuth bool) {
 	signInDriveTestAccount(t)
 	root, err := os.OpenRoot(t.TempDir())
 	if err != nil {
@@ -92,7 +100,7 @@ func TestDriveSelectionDownload(t *testing.T) {
 	if err := root.WriteFile("Design/报告/data", []byte{0, 255, 10}, 0600); err != nil {
 		t.Fatal(err)
 	}
-	api := (&Handler{serverNoAuth: true, workspace: openDriveWorkspace{root: root, mounted: true}}).Routes()
+	api := (&Handler{serverNoAuth: noAuth, workspace: openDriveWorkspace{root: root, mounted: true}}).Routes()
 	type selection struct {
 		Name  string `json:"name"`
 		IsDir bool   `json:"is_dir"`

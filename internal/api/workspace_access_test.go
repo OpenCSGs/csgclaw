@@ -14,6 +14,7 @@ import (
 
 	"csgclaw/internal/agentengine"
 	agent "csgclaw/internal/agentengine/agents"
+	"csgclaw/internal/driveworkspace"
 	"csgclaw/internal/im"
 	agentruntime "csgclaw/internal/runtime"
 	"csgclaw/internal/taskconfig"
@@ -154,5 +155,73 @@ func TestSessionWorkspaceAccessUsesConfiguredRootAndCredentials(t *testing.T) {
 	app = appAuthRequest(t, h, "GET", base+"/content"+fileQuery, "", profile.APIKey, nil)
 	if app.Code != http.StatusForbidden {
 		t.Fatalf("room credential authorized general workspace browsing: %d", app.Code)
+	}
+}
+
+func TestDriveWorkspaceRoutesIndependentOfNoAuth(t *testing.T) {
+	h, localRoom, agentID, localRoot, _ := referenceTestHandler(t)
+	saveDriveTestAccount(t)
+	drive, err := driveworkspace.PersonalTaskDrive()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(drive.Point, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for dir, content := range map[string]string{drive.Point: "Drive", localRoot: "Local"} {
+		if err := os.WriteFile(filepath.Join(dir, "file.md"), []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.workspace = taskDriveWorkspace{AgentWorkspace: h.workspace}
+	routes := h.Routes()
+	for _, id := range []string{drive.ID, ""} {
+		room, err := h.im.CreateRoom(im.CreateRoomRequest{
+			Title: "Drive task", CreatorID: "admin", MemberIDs: []string{agentID},
+			Configuration: &taskconfig.Config{DriveID: id, WorkspaceDir: drive.Point},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		testDriveAuthModes(t, func(t *testing.T, noAuth bool) {
+			h.serverNoAuth = noAuth
+			send := func(route, body string, local bool, want int) string {
+				t.Helper()
+				method := http.MethodGet
+				if body != "" {
+					method = http.MethodPost
+				}
+				r := httptest.NewRequest(method, "http://localhost/api/v1/"+route, strings.NewReader(body))
+				if local {
+					r.RemoteAddr = "127.0.0.1:1234"
+				}
+				r.Header.Set("Origin", "http://localhost")
+				r.Header.Set("Content-Type", "application/json")
+				w := httptest.NewRecorder()
+				routes.ServeHTTP(w, r)
+				if w.Code != want {
+					t.Fatalf("%s: %d, want %d: %s", route, w.Code, want, w.Body)
+				}
+				return w.Body.String()
+			}
+			base := "agents/" + agentID
+			for _, route := range []string{
+				base + "/workspace/content?path=file.md&room_id=" + room.ID,
+				base + "/draft-workspace/content?path=file.md&dir=" + url.QueryEscape(drive.Point),
+			} {
+				if got := send(route, "", true, 200); got != "Drive" {
+					t.Fatalf("wrong preview: %q", got)
+				}
+				send(route, "", false, 401)
+			}
+			payload, _ := json.Marshal(map[string]any{"room_id": room.ID, "sender_id": "admin", "content": "share", "file_references": []FileReference{{Source: "workspace", AgentID: agentID, Path: "file.md"}}})
+			send("messages", string(payload), false, 401)
+			send("messages", string(payload), true, 201)
+			localStatus := http.StatusUnauthorized
+			if noAuth {
+				localStatus = http.StatusOK
+			}
+			send(base+"/workspace/content?path=file.md&room_id="+localRoom+"&drive_id="+drive.ID, "", true, localStatus)
+		})
 	}
 }

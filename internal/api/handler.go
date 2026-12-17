@@ -3396,12 +3396,15 @@ func (h *Handler) handleCreateMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	for _, ref := range req.FileReferences {
+	for i := range req.FileReferences {
+		ref := &req.FileReferences[i]
 		if ref.Source == "workspace" {
-			if !h.authorizeWorkspaceAccess(w, r) {
+			dir, err := h.workspaceDirectory(r, ref.AgentID, strings.TrimSpace(req.RoomID), "")
+			if err != nil {
+				writeAgentWorkspaceError(w, err)
 				return
 			}
-			break
+			ref.workspace = &dir
 		}
 	}
 	serviceReq, err := req.toServiceRequest()

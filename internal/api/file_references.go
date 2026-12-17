@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -9,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	agent "csgclaw/internal/agentengine/agents"
 	"csgclaw/internal/im"
 	"csgclaw/internal/utils/filebrowse"
 )
@@ -21,6 +23,7 @@ type FileReference struct {
 	AgentID      string `json:"agent_id,omitempty"`
 	Path         string `json:"path,omitempty"`
 	AttachmentID string `json:"attachment_id,omitempty"`
+	workspace    *agent.TaskDirectory
 }
 
 // Referenced sources are resolved after the IM idempotency check. The request
@@ -85,7 +88,10 @@ func (h *Handler) resolveFileReferences(roomID, callerAgentID string, refs []Fil
 			if !member {
 				return fail(fmt.Errorf("source agent is not a room member"))
 			}
-			root, rootErr := h.conversationWorkspaceRoot(item.ID, roomID)
+			if ref.workspace == nil {
+				return fail(errWorkspaceUnauthorized)
+			}
+			root, rootErr := h.workspace.OpenTaskDirectory(context.Background(), *ref.workspace)
 			if rootErr != nil {
 				return fail(rootErr)
 			}

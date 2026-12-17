@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 
 	"csgclaw/internal/driveworkspace"
@@ -36,9 +37,28 @@ func (req drivePathRequest) valid(w http.ResponseWriter, allowRoot bool) bool {
 	return true
 }
 
+func (h *Handler) driveRequestAllowed(r *http.Request) bool {
+	if workspaceAgentRequest(r) || workspaceOriginProtection.Check(r) != nil {
+		return false
+	}
+	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" {
+		return false
+	}
+	// The gateway controls access to the personal workspace. CurrentSession
+	// checks its owner against the signed-in OpenCSG account.
+	if strings.TrimSpace(os.Getenv("CSGCLAW_NAME")) != "" && strings.TrimSpace(os.Getenv("CSGHUB_USER_UUID")) != "" {
+		return !localWorkspaceClient(r)
+	}
+	if !localWorkspaceClient(r) {
+		token := strings.TrimSpace(h.serverAccessToken)
+		return token != "" && r.Header.Get("Authorization") == "Bearer "+token
+	}
+	return h.localManagementRequestAllowed(r)
+}
+
 func (h *Handler) driveSession(w http.ResponseWriter, r *http.Request) *driveworkspace.Session {
 	w.Header().Set("Cache-Control", "no-store")
-	if !h.userWorkspaceAccessAllowed(r) {
+	if !h.driveRequestAllowed(r) {
 		w.Header().Set("WWW-Authenticate", `Bearer realm="csgclaw"`)
 		writeCodedAPIError(w, http.StatusUnauthorized, "unauthorized", "Workspace access requires authentication")
 		return nil

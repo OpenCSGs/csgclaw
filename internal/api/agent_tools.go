@@ -54,7 +54,7 @@ func (h *Handler) handleAgentTools(w http.ResponseWriter, r *http.Request) {
 		}
 		for id, value := range request.States {
 			if value != nil && *value && requiresToolAuthorization(id) && !toolControlEnabled(current.Spec.Runtime.Options, id, driveID) {
-				if len(request.States) != 1 || request.Authorize != id || !h.userWorkspaceAccessAllowed(r) {
+				if len(request.States) != 1 || request.Authorize != id || (!isDriveTool(id) && !h.userWorkspaceAccessAllowed(r)) {
 					writeCodedAPIError(w, http.StatusForbidden, "tool_authorization_required", "Enable this tool separately with explicit user authorization")
 					return
 				}
@@ -155,7 +155,7 @@ func updateAgentToolOptions(options map[string]any, controls []agentruntime.Tool
 func (h *Handler) agentToolControls(r *http.Request, kind, runtimeID string, options map[string]any) ([]agentruntime.ToolControl, string) {
 	controls := h.agentRuntime.ToolControls(kind, runtimeID)
 	driveID := ""
-	if h.userWorkspaceAccessAllowed(r) && (kind == agents.RuntimeKindCodex || kind == agents.RuntimeKindDSH) {
+	if (kind == agents.RuntimeKindCodex || kind == agents.RuntimeKindDSH) && h.driveRequestAllowed(r) {
 		driveID = currentPersonalDriveID()
 	}
 	if driveID != "" {
