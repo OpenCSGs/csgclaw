@@ -958,7 +958,9 @@ DSH Worker 的 `permission_mode` 可选 `workspace-write`、`read-only`、`dange
 
 ## 本地云盘 API
 
-以下接口均使用 `POST /api/v1/local/drive/<route>`。除上传文件外，请求体均为一个 JSON 对象，使用 `Content-Type: application/json`。实例登录支持云盘的环境后，能使用该 CSGClaw 工作区的用户都可以读写云盘，并选择挂载目录作为任务的工作目录。打开本地文件管理器还需要本机桌面会话。
+云盘使用当前登录的 OpenCSG 账号，文件操作、任务目录和 Agent 云盘工具均不受 `server.no_auth` 影响。托管个人工作空间由网关限制为本人访问，CSGClaw 核对登录账号与实例所有者。自建服务允许本机同源网页和桌面会话访问，远程客户端需要服务器令牌。
+
+下表中的接口使用 `POST /api/v1/local/drive/<route>`。除上传文件外，请求体均为一个 JSON 对象，使用 `Content-Type: application/json`。打开本地文件管理器还需要本机桌面会话。
 
 调用 `personal` 时传入 `{}`。后续请求均使用它返回的 `drive_id`，调用方应当原样传递这个标识。所有 `path` 使用 `/` 分隔，均相对云盘根目录，包括列表和搜索结果中的路径。空字符串表示根目录。创建、上传、删除和打开条目需要非空路径。容量和大小使用整数字节，时间使用 RFC3339。表中的 `?` 表示可选字段，请求参数列仅列出公共参数 `drive_id` 以外的字段。
 

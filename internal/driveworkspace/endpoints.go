@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net"
 	"net/url"
+	"os"
 	"strings"
 
 	"csgclaw/internal/auth"
@@ -50,6 +51,9 @@ func CurrentSession() (Session, error) {
 	}
 	if !found || !record.Status().Authenticated || record.Account.UserUUID == "" {
 		return Session{}, ErrLoginRequired
+	}
+	if owner := strings.TrimSpace(os.Getenv("CSGHUB_USER_UUID")); owner != "" && owner != record.Account.UserUUID {
+		return Session{}, ErrDriveDenied
 	}
 	session, err := sessionForAccount(record.Account)
 	if err != nil {

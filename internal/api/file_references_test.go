@@ -133,7 +133,7 @@ func TestTaskWorkspaceListingPreviewAndReferenceUseLockedDirectory(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.conversationWorkspaceRoot(alice, other.ID); err == nil {
+	if _, err := h.conversationWorkspaceConfig(alice, other.ID); err == nil {
 		t.Fatal("nonmember accessed a task workspace")
 	}
 }
@@ -202,7 +202,7 @@ func TestCollaborationWorkspaceListingPreviewAndReferenceUseSharedDirectory(t *t
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.conversationWorkspaceRoot(alice, other.ID); err == nil {
+	if _, err := h.conversationWorkspaceConfig(alice, other.ID); err == nil {
 		t.Fatal("nonmember accessed a task workspace")
 	}
 }

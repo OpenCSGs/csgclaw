@@ -36,7 +36,9 @@ func TestAgentToolsRuntimeCatalogAndVersionedUpdates(t *testing.T) {
 				if payload != nil {
 					body, _ = json.Marshal(payload)
 				}
-				r := httptest.NewRequest(method, "/api/v1/agents/"+item.ID+"/tools", bytes.NewReader(body))
+				r := httptest.NewRequest(method, "http://localhost/api/v1/agents/"+item.ID+"/tools", bytes.NewReader(body))
+				r.RemoteAddr = "127.0.0.1:1234"
+				r.Header.Set("Origin", "http://localhost")
 				r.SetPathValue("id", item.ID)
 				w := httptest.NewRecorder()
 				h.handleAgentTools(w, r)
@@ -67,6 +69,7 @@ func TestAgentToolsRuntimeCatalogAndVersionedUpdates(t *testing.T) {
 					t.Errorf("unsupported tool %q exposed", tc.unsupported)
 				}
 			}
+			h.serverNoAuth = false
 			initial := request(http.MethodGet, nil, http.StatusOK)
 			assertTools(initial, true)
 			assertDrive := func(response agentToolsResponse, listEnabled bool) {
@@ -104,6 +107,8 @@ func TestAgentToolsRuntimeCatalogAndVersionedUpdates(t *testing.T) {
 			grant["states"] = map[string]bool{"shell_tool": true, tc.builtin: true}
 			request(http.MethodPut, grant, http.StatusForbidden)
 			grant["states"] = map[string]bool{"shell_tool": true}
+			request(http.MethodPut, grant, http.StatusForbidden)
+			h.serverNoAuth = true
 			initial = request(http.MethodPut, grant, http.StatusOK)
 			var granted bool
 			for _, tool := range initial.Tools {
@@ -115,6 +120,14 @@ func TestAgentToolsRuntimeCatalogAndVersionedUpdates(t *testing.T) {
 				t.Fatal("explicit grant did not enable Shell")
 			}
 			assertDrive(request(http.MethodGet, nil, http.StatusOK), true)
+			for _, noAuth := range []bool{false, true} {
+				h.serverNoAuth = noAuth
+				deleteGrant := map[string]any{"resource_version": initial.ResourceVersion, "drive_id": initial.DriveID, "states": map[string]bool{driveDelete: true}}
+				request(http.MethodPut, deleteGrant, http.StatusForbidden)
+				deleteGrant["authorize"] = driveDelete
+				initial = request(http.MethodPut, deleteGrant, http.StatusOK)
+				initial = request(http.MethodPut, map[string]any{"resource_version": initial.ResourceVersion, "drive_id": initial.DriveID, "states": map[string]bool{driveDelete: false}}, http.StatusOK)
+			}
 			request(http.MethodPut, map[string]any{"resource_version": initial.ResourceVersion, "states": map[string]bool{tc.unsupported: false}}, http.StatusUnprocessableEntity)
 			disable := map[string]any{"resource_version": initial.ResourceVersion, "states": map[string]bool{tc.builtin: false, tc.platform: false}}
 			changed := request(http.MethodPut, disable, http.StatusOK)

@@ -994,7 +994,9 @@ Notes:
 
 ## Local Drive API
 
-All routes use `POST /api/v1/local/drive/<route>`. Send one JSON object with `Content-Type: application/json`, except for binary uploads. Users with access to this CSGClaw workspace can read and write the instance’s Drive and select its mounted directories for tasks. The instance must be signed in to a supported Drive environment. Opening the local file manager also requires a local desktop session.
+Drive uses the signed-in OpenCSG account. File operations, task directories on Drive, and Agent Drive tools are independent of `server.no_auth`. Hosted personal workspaces rely on the gateway to admit only the owner. CSGClaw checks that the signed-in account matches that owner. Self-hosted servers accept same-origin loopback requests and local desktop sessions. Remote clients need the server token.
+
+The routes in the table use `POST /api/v1/local/drive/<route>`. Send one JSON object with `Content-Type: application/json`, except for binary uploads. Opening the local file manager also requires a local desktop session.
 
 Call `personal` with `{}` and use its opaque `drive_id` for every subsequent request. Paths use `/` and are relative to the Drive root, including paths in search and list responses. The empty string identifies the root. File operations that target an entry require a nonempty path. Byte counts are integers and timestamps use RFC3339. In the table, `?` marks an optional field. The request column lists fields in addition to the required `drive_id`.
 

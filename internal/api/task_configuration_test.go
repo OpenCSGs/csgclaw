@@ -124,7 +124,10 @@ func (taskDriveWorkspace) OpenTaskDirectory(_ context.Context, dir agent.TaskDir
 	return dir.Path, nil
 }
 
-func (taskDriveWorkspace) ConfiguredWorkspaceRoot(string, map[string]any) (string, error) {
+func (ws taskDriveWorkspace) ConfiguredWorkspaceRoot(id string, options map[string]any) (string, error) {
+	if ws.AgentWorkspace != nil {
+		return ws.AgentWorkspace.ConfiguredWorkspaceRoot(id, options)
+	}
 	return "", nil
 }
 
@@ -134,9 +137,11 @@ func TestWorkspaceUserDriveDraftDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := &Handler{serverNoAuth: true, svc: taskRecordsFixture{}, workspace: taskDriveWorkspace{}}
+	h := &Handler{svc: taskRecordsFixture{}, workspace: taskDriveWorkspace{}}
 	for _, dir := range []string{drive.Point, t.TempDir()} {
-		req := httptest.NewRequest(http.MethodGet, "/?dir="+url.QueryEscape(dir), nil)
+		req := httptest.NewRequest(http.MethodGet, "http://localhost/?dir="+url.QueryEscape(dir), nil)
+		req.RemoteAddr = "127.0.0.1:1234"
+		req.Header.Set("Sec-Fetch-Site", "same-origin")
 		path, err := h.requestWorkspaceRoot(req, "agent-manager")
 		if dir == drive.Point && (err != nil || path != dir) {
 			t.Fatalf("draft Drive directory: %q, %v", path, err)
@@ -148,17 +153,23 @@ func TestWorkspaceUserDriveDraftDirectory(t *testing.T) {
 }
 
 func TestWorkspaceUserTaskDrive(t *testing.T) {
+	testDriveAuthModes(t, testWorkspaceUserTaskDrive)
+}
+
+func testWorkspaceUserTaskDrive(t *testing.T, noAuth bool) {
 	signInDriveTestAccount(t)
 	drive, err := driveworkspace.PersonalTaskDrive()
 	if err != nil {
 		t.Fatal(err)
 	}
-	const origin = "http://assistant.localhost:18080"
-	h := &Handler{serverNoAuth: true, svc: taskRecordsFixture{}, workspace: taskDriveWorkspace{}, agentModels: taskModelsFixture{}}
+	const origin = "http://localhost:18080"
+	h := &Handler{serverNoAuth: noAuth, svc: taskRecordsFixture{}, workspace: taskDriveWorkspace{}, agentModels: taskModelsFixture{}}
 	selected := taskconfig.Config{DriveID: drive.ID, WorkspaceDir: filepath.Join(drive.Point, "project")}
 	room := apitypes.Room{IsDirect: true, Members: []string{"agent-manager"}}
 	for _, method := range []string{http.MethodPost, http.MethodPatch} {
 		req := httptest.NewRequest(method, origin+"/api/v1/rooms", nil)
+		req.RemoteAddr = "127.0.0.1:1234"
+		req.Header.Set("Origin", origin)
 		cfg, err := h.validateTaskConfiguration(req, room, &selected)
 		if err != nil || cfg == nil || cfg.DriveID != drive.ID || cfg.WorkspaceDir != selected.WorkspaceDir {
 			t.Fatalf("%s selected directory: %+v, %v", method, cfg, err)

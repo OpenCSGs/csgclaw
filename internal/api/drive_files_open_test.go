@@ -57,6 +57,10 @@ func saveDriveTestAccount(t *testing.T) {
 }
 
 func TestDriveFileOpen(t *testing.T) {
+	testDriveAuthModes(t, testDriveFileOpen)
+}
+
+func testDriveFileOpen(t *testing.T, noAuth bool) {
 	signInDriveTestAccount(t)
 	root := t.TempDir()
 	bounded, err := os.OpenRoot(root)
@@ -84,7 +88,7 @@ func TestDriveFileOpen(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			called := false
-			h := &Handler{serverNoAuth: true, workspace: openDriveWorkspace{root: bounded}, workspaceOpener: func(_ context.Context, path, target string, dir bool) error {
+			h := &Handler{serverNoAuth: noAuth, workspace: openDriveWorkspace{root: bounded}, workspaceOpener: func(_ context.Context, path, target string, dir bool) error {
 				called = true
 				if path != filepath.Join(root, tc.path) || target != "system" || dir != tc.dir {
 					t.Errorf("unexpected open %q %q %t", path, target, dir)
