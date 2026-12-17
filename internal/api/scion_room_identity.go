@@ -252,7 +252,7 @@ type scionAgentSession struct {
 func (s scionAgentSession) Call(ctx context.Context, name string, args map[string]any, out any) error {
 	if s.readOnly {
 		switch name {
-		case "ref_list", "list_dir", "read_file", "log", "diff", "issue_list", "issue_graph", "issue_get", "review_get":
+		case "ref_list", "list_dir", "read_file", "log", "diff", "merge_base", "issue_list", "issue_graph", "issue_get", "review_get":
 		default:
 			return errors.New("this Agent has read-only access to the Scion repository. Use room_scion_inspect for queries")
 		}

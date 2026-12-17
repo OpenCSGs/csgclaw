@@ -113,16 +113,20 @@ func scionWorkTopic(room *Room, source string) string {
 // Record only the first task topic and the last verified review number.
 // Subsequent issue notifications and handoffs must not move work to a new topic.
 func (s *Service) LinkScionIssue(roomID string, number int, source string, review int) error {
-	return s.updateScionLink(roomID, number, source, review, nil)
+	return s.updateScionLink(roomID, number, source, review, nil, nil)
 }
 
 // RecordScionReceipt replaces the reference for one delivery. A new attempt
 // clears both references without forgetting the original task topic.
 func (s *Service) RecordScionReceipt(roomID string, number int, review int, receipt string) error {
-	return s.updateScionLink(roomID, number, "", review, &receipt)
+	return s.updateScionLink(roomID, number, "", review, &apitypes.ScionIssueLink{Receipt: receipt}, nil)
 }
 
-func (s *Service) updateScionLink(roomID string, number int, source string, review int, receipt *string) error {
+func (s *Service) RecordScionLandedHead(roomID string, number int, previous apitypes.ScionIssueLink, receipt, head string) error {
+	return s.updateScionLink(roomID, number, "", previous.Review, &apitypes.ScionIssueLink{Receipt: receipt, LandedHead: head}, &previous)
+}
+
+func (s *Service) updateScionLink(roomID string, number int, source string, review int, receipt, expected *apitypes.ScionIssueLink) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	room := s.rooms[roomID]
@@ -131,12 +135,18 @@ func (s *Service) updateScionLink(roomID string, number int, source string, revi
 	}
 	previous := room.ScionIssueLinks
 	link := previous[number]
+	if expected != nil && *expected != link {
+		return fmt.Errorf("Scion delivery changed while verifying the landed review")
+	}
 	if link.ThreadRootID == "" && source != "" {
 		link.ThreadRootID = scionWorkTopic(room, source)
 	}
 	if receipt != nil {
-		link.Receipt, link.Review = *receipt, review
+		link.Receipt, link.Review, link.LandedHead = receipt.Receipt, review, receipt.LandedHead
 	} else if review > 0 {
+		if review != link.Review {
+			link.LandedHead = ""
+		}
 		link.Review = review
 	}
 	if link == previous[number] {

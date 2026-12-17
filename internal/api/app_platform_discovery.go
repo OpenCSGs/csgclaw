@@ -58,9 +58,11 @@ func selectPlatformTools(tools map[string]*mcp.Tool, query string) []string {
 		return []string{query}
 	}
 	var names []string
-	group := query == "base" || query == "browser" || query == "drive" || query == "collaboration"
+	group := query == "base" || query == "browser" || query == "drive" || query == "collaboration" || query == "scion"
 	for name, tool := range tools {
-		if query == platformGroup(name) || !group && (strings.Contains(name, query) || strings.Contains(strings.ToLower(tool.Description), query)) {
+		if query == platformGroup(name) ||
+			query == "scion" && strings.HasPrefix(name, "room_scion_") ||
+			!group && (strings.Contains(name, query) || strings.Contains(strings.ToLower(tool.Description), query)) {
 			names = append(names, name)
 		}
 	}
@@ -72,10 +74,10 @@ func selectPlatformTools(tools map[string]*mcp.Tool, query string) []string {
 }
 
 func (h *Handler) registerPlatformDiscovery(id string) {
-	h.addAppPlatformTool(id, discoverPlatform, "Load authorized tools for this turn by exact name, description substring (up to 8) or group (browser, drive, collaboration, base). Call the returned names directly.", platformTextFields("query"), []string{"query"}, true, func(_ context.Context, _ *mcp.CallToolRequest, args map[string]any) (any, error) {
+	h.addAppPlatformTool(id, discoverPlatform, "Load authorized tools for this turn by exact name, description substring (up to 8) or group (browser, drive, collaboration, scion, base). Use room_scion_tools for the full upstream Scion catalog. Call the returned names directly.", platformTextFields("query"), []string{"query"}, true, func(_ context.Context, _ *mcp.CallToolRequest, args map[string]any) (any, error) {
 		names := selectPlatformTools(h.platformCatalog(id), platformText(args, "query"))
 		if len(names) == 0 {
-			return nil, fmt.Errorf("no authorized match; try browser, drive, collaboration or base")
+			return nil, fmt.Errorf("no authorized match; try browser, drive, collaboration, scion or base")
 		}
 		return names, nil
 	})
@@ -170,7 +172,7 @@ func turnPlatformTools(raw json.RawMessage, catalog map[string]*mcp.Tool) []stri
 				hints[word] = true
 			}
 			if strings.Contains(text, "scion") {
-				hints["room_scion_inspect"], hints["room_scion_work"] = true, true
+				hints["scion"] = true
 			}
 			if strings.Contains(text, "云盘") {
 				hints["drive"] = true
@@ -183,7 +185,9 @@ func turnPlatformTools(raw json.RawMessage, catalog map[string]*mcp.Tool) []stri
 			}
 		}
 		for name := range catalog {
-			if hints[name] || hints["drive"] && isDriveTool(name) || hints["browser"] && platformGroup(name) == "browser" || (hints["task"] || hints["tasks"]) && strings.HasPrefix(name, "room_task") {
+			if hints[name] || hints["scion"] && strings.HasPrefix(name, "room_scion_") ||
+				hints["drive"] && isDriveTool(name) || hints["browser"] && platformGroup(name) == "browser" ||
+				(hints["task"] || hints["tasks"]) && strings.HasPrefix(name, "room_task") {
 				loaded = append(loaded, name)
 			}
 		}

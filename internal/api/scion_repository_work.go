@@ -57,7 +57,7 @@ func (h *Handler) repositoryScionWork(ctx context.Context, c scionClient, room a
 	if in.Operation == "deliver" && in.Outcome != "" && in.Outcome != "branch_only" {
 		return nil, errors.New("omit outcome for review or use branch_only for an explicitly unreviewed delivery")
 	}
-	if (in.Operation == "open_review" || in.Operation == "close") && issue.State == "open" && issue.Lane == "ready" && issue.Claim == nil && checkpoint.Commit == "" && latestScionProgress(issue).Commit != "" {
+	if (in.Operation == "open_review" || in.Operation == "close") && issue.State == "open" && issue.Lane == "ready" && issue.Claim == nil && checkpoint.Commit == "" && latestScionProgress(issue).Commit != "" && (link.Review == 0 || link.Receipt == "") {
 		return nil, fmt.Errorf("issue #%d has file progress but no confirmed delivery. Ask its owner to verify the existing file, claim this issue and deliver with the existing branch and full revision", issue.Number)
 	}
 	switch in.Operation {
@@ -77,8 +77,24 @@ func (h *Handler) repositoryScionWork(ctx context.Context, c scionClient, room a
 		return h.reportRepositoryScionDelivery(ctx, c, room, actor, issue, in)
 	case "close":
 		if in.ReviewNumber != 0 || issue.Submission != nil || link.Review > 0 {
-			if _, err := h.requireLandedScionReview(ctx, c, room, actor, issue, checkpoint, in.ReviewNumber); err != nil {
+			review, err := h.requireLandedScionReview(ctx, c, room, actor, issue, checkpoint, in.ReviewNumber)
+			if err != nil {
 				return nil, err
+			}
+			if in.Revision != "" && in.Revision != review.Head {
+				return nil, errors.New("inspect the latest review head before closing this issue")
+			}
+			if review.Head != checkpoint.Commit {
+				// Review verification can repair a pre-existing room. Reuse that
+				// receipt for the final issue read instead of the stale snapshot.
+				room, err = h.scionConversationRoom(room.ID, actor, false)
+				if err != nil {
+					return nil, err
+				}
+				checkpoint = linkedScionCheckpoint(issue, room.ScionIssueLinks[issue.Number])
+				if checkpoint.Commit != review.Head {
+					return nil, errors.New("Scion delivery changed before closing")
+				}
 			}
 		}
 		if issue.State == "closed" && issue.Reason == "completed" {
@@ -138,6 +154,26 @@ func (h *Handler) repositoryScionWork(ctx context.Context, c scionClient, room a
 		if in.Operation == "deliver" && issue.Claim == nil && checkpoint.Commit != "" {
 			decorateRepositoryProgress(room, &issue)
 			same := in.Content == "" && in.Revision == checkpoint.Commit && in.Branch == checkpoint.Branch
+			if len(in.WorkspaceFiles) != 0 {
+				if checkpoint.Agent != h.scionRoomAgentID(actor) {
+					return nil, errors.New("only the submitter can retry a workspace_files delivery")
+				}
+				files, err := readScionWorkspaceFiles(room, issue, in)
+				if err != nil {
+					return nil, err
+				}
+				digest, err := scionWorkspaceDigest(files)
+				if err != nil {
+					return nil, err
+				}
+				if err := verifyScionPublication(ctx, c, checkpoint.Commit, in.Revision, checkpoint.Branch, scionWorkspaceTrailer(digest)); err != nil {
+					return nil, err
+				}
+				if err := verifyScionWorkspaceFiles(ctx, c, checkpoint.Commit, files); err != nil {
+					return nil, err
+				}
+				same = true
+			}
 			if in.Content != "" {
 				path, err := repositoryScionDeliveryPath(issue, in.Path)
 				if err != nil {
@@ -280,7 +316,7 @@ func (h *Handler) claimRepositoryScionIssue(ctx context.Context, c scionClient, 
 }
 
 func (h *Handler) startRepositoryClaim(ctx context.Context, c scionClient, room apitypes.Room, actor string, issue scionIssue, key, sourceID, operation string, args map[string]any) (scionIssue, error) {
-	inputs, err := repositoryInputVersions(ctx, c, issue)
+	inputs, err := repositoryInputVersions(ctx, c, room, issue)
 	if err != nil {
 		return issue, err
 	}
@@ -304,7 +340,7 @@ func (h *Handler) startRepositoryClaim(ctx context.Context, c scionClient, room 
 
 // A review or downstream deliverable is valid only for the prerequisite
 // revisions seen at claim time. Non-file prerequisites can have no commit.
-func repositoryInputVersions(ctx context.Context, c scionClient, issue scionIssue) (map[int]string, error) {
+func repositoryInputVersions(ctx context.Context, c scionClient, room apitypes.Room, issue scionIssue) (map[int]string, error) {
 	inputs := make(map[int]string)
 	for _, r := range issue.Relations {
 		if r.Kind != "blocked_by" {
@@ -317,7 +353,7 @@ func repositoryInputVersions(ctx context.Context, c scionClient, issue scionIssu
 		if source.Number != r.Number || source.State != "closed" || source.Reason != "completed" || source.Claim != nil {
 			return nil, fmt.Errorf("prerequisite #%d is not completed", r.Number)
 		}
-		revision := repositoryScionCheckpoint(source).Commit
+		revision := linkedScionCheckpoint(source, room.ScionIssueLinks[r.Number]).Commit
 		if len(source.Paths) > 0 && revision == "" {
 			return nil, fmt.Errorf("prerequisite #%d has no confirmed file revision", r.Number)
 		}
@@ -326,8 +362,8 @@ func repositoryInputVersions(ctx context.Context, c scionClient, issue scionIssu
 	return inputs, nil
 }
 
-func (h *Handler) deliverRepositoryScionIssue(ctx context.Context, c scionClient, repo string, issue scionIssue, held *conversationLease, in scionWorkInput) (string, error) {
-	inputs, err := repositoryInputVersions(ctx, c, issue)
+func (h *Handler) deliverRepositoryScionIssue(ctx context.Context, c scionClient, room apitypes.Room, issue scionIssue, held *conversationLease, in scionWorkInput) (string, error) {
+	inputs, err := repositoryInputVersions(ctx, c, room, issue)
 	if err != nil {
 		return "", err
 	}
@@ -338,6 +374,18 @@ func (h *Handler) deliverRepositoryScionIssue(ctx context.Context, c scionClient
 	refs, err := scionBranches(ctx, c)
 	if err != nil {
 		return "", err
+	}
+	if len(in.WorkspaceFiles) != 0 {
+		if err := publishScionWorkspaceFiles(ctx, c, room, issue, held, refs, in); err != nil {
+			return "", err
+		}
+		in.Branch, in.Revision = held.branch, lease.commit
+		refs, err = scionBranches(ctx, c)
+		if err != nil {
+			return "", err
+		}
+	} else if held.workspaceDigest != "" && !lease.checkpointed {
+		return "", errors.New("retry with the original workspace_files and base revision to verify the publication")
 	}
 	if in.Content == "" {
 		if held.path != "" || in.Branch == "" || !scionRevision.MatchString(in.Revision) || refs.tip(in.Branch) != in.Revision {
@@ -374,7 +422,7 @@ func (h *Handler) deliverRepositoryScionIssue(ctx context.Context, c scionClient
 	if held.base == "" {
 		held.base, held.path = refs.tip(refs.Default), path
 	}
-	publicationScope := repo + "/" + lease.Run
+	publicationScope := room.ScionRepository + "/" + lease.Run
 	item := apitypes.ScionWorkItem{Number: issue.Number, Path: path, Base: held.base}
 	key := scionPublicationKey(publicationScope, item)
 	item.Branch = "task/" + key[:28]
@@ -405,7 +453,7 @@ func repositoryScionDeliveryPath(issue scionIssue, path string) (string, error) 
 		path = issue.Paths[0]
 	}
 	if path == "" || (len(issue.Paths) > 0 && !slices.Contains(issue.Paths, path)) ||
-		checkScionPlan([]roomtask.PlanItem{{ScionPath: path}}, "") != nil {
+		path != ".gitignore" && checkScionPlan([]roomtask.PlanItem{{ScionPath: path}}, "") != nil {
 		return "", errors.New("choose an allowed repository-relative file path for this issue")
 	}
 	return path, nil
@@ -508,16 +556,17 @@ func (h *Handler) reportRepositoryScionDelivery(ctx context.Context, c scionClie
 	return h.im.ReportScionResult(room.ID, actor, topic, in.SourceID, in.Outcome == "needs_attention", in.Body)
 }
 
-func (h *Handler) repositoryScionReview(ctx context.Context, c scionClient, room apitypes.Room, actor string, issue scionIssue, checkpoint scionProgress, in scionWorkInput) (scionDeliveryReview, error) {
+func lookupRepositoryReview(ctx context.Context, c scionClient, room apitypes.Room, issue scionIssue, checkpoint scionProgress, in scionWorkInput) (scionDeliveryReview, error) {
 	var review scionDeliveryReview
-	if checkpoint.Commit == "" || issue.Claim != nil {
+	link := room.ScionIssueLinks[issue.Number]
+	if issue.Claim != nil || checkpoint.Commit == "" && (issue.State != "open" || issue.Lane != "ready" || link.Review == 0 || link.Receipt == "") {
 		return review, errors.New("complete a repository delivery before reviewing it")
 	}
 	refs, err := scionBranches(ctx, c)
 	if err != nil {
 		return review, err
 	}
-	number := room.ScionIssueLinks[issue.Number].Review
+	number := link.Review
 	if issue.Submission != nil {
 		number = issue.Submission.Review
 	}
@@ -541,23 +590,52 @@ func (h *Handler) repositoryScionReview(ctx context.Context, c scionClient, room
 	if err != nil {
 		return review, err
 	}
-	if review.Number <= 0 || review.Head != checkpoint.Commit || review.Target != refs.Default {
+	if review.Number <= 0 || !scionRevision.MatchString(review.Head) || refs.Default == "" || review.Target != refs.Default ||
+		review.SourceBranch != "" && checkpoint.Branch != "" && review.SourceBranch != checkpoint.Branch ||
+		review.SourceRepo != "" && scionIdentityRepoKey(review.SourceRepo) != scionIdentityRepoKey(room.ScionRepository) {
 		return review, errors.New("the review does not match this issue's delivery and target")
 	}
-	// A recovery turn can see a tracked submission after the original
-	// delivery lost its response. Save the verified reference before landing
-	// retires that submission and the board goes back to ready.
-	if issue.Submission != nil && issue.Submission.Review == review.Number && checkpoint.Created > 0 && (review.State == "open" || review.State == "landed") {
-		if err := h.im.RecordScionReceipt(room.ID, issue.Number, review.Number, scionReceipt(checkpoint)); err != nil {
+	if review.Head != checkpoint.Commit {
+		if err := verifyScionReviewUpdate(ctx, c, room, issue, review, refs); err != nil {
 			return review, err
 		}
 	}
 	review.URL = fmt.Sprintf("%s/%s/reviews/%d", scionOrigin, strings.TrimPrefix(room.ScionRepository, "user/"), review.Number)
+	return review, nil
+}
+
+func (h *Handler) repositoryScionReview(ctx context.Context, c scionClient, room apitypes.Room, actor string, issue scionIssue, checkpoint scionProgress, in scionWorkInput) (scionDeliveryReview, error) {
+	review, err := lookupRepositoryReview(ctx, c, room, issue, checkpoint, in)
+	if err != nil {
+		return review, err
+	}
+	if review.Head != checkpoint.Commit {
+		if review.State == "landed" {
+			link := room.ScionIssueLinks[issue.Number]
+			if err := h.im.RecordScionLandedHead(room.ID, issue.Number, link, scionReceipt(latestScionProgress(issue)), review.Head); err != nil {
+				return review, err
+			}
+		}
+		if in.Operation == "merge_review" && review.State == "open" && in.Revision != review.Head {
+			return review, fmt.Errorf("review #%d advanced. Inspect and test head %s, then pass that full revision to merge_review", review.Number, review.Head)
+		}
+	}
+	// A recovery turn can see a tracked submission after the original
+	// delivery lost its response. Save the verified reference before landing
+	// retires that submission and the board goes back to ready.
+	if review.Head == checkpoint.Commit && issue.Submission != nil && issue.Submission.Review == review.Number && checkpoint.Created > 0 && (review.State == "open" || review.State == "landed") {
+		if err := h.im.RecordScionReceipt(room.ID, issue.Number, review.Number, scionReceipt(checkpoint)); err != nil {
+			return review, err
+		}
+	}
 	if in.Operation != "merge_review" || review.State == "landed" {
 		return review, nil
 	}
 	if review.State != "open" {
 		return review, errors.New("the delivery review is closed")
+	}
+	if in.Revision != "" && in.Revision != review.Head {
+		return review, errors.New("inspect the current review head before merging")
 	}
 	if h.im.ScionFlowApprovalPending(room.ScionRepository, issue.Number, review.Head) {
 		return review, errors.New("the flow stage is awaiting human approval")

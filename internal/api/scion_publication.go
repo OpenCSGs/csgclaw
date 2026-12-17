@@ -65,18 +65,8 @@ func recoverScionPublication(ctx context.Context, c scionClient, room string, it
 	if !scionRevision.MatchString(tip) {
 		return "", "", errors.New("invalid Scion publication revision")
 	}
-	var log struct {
-		Entries []struct {
-			ID, Message string
-			Parents     []string
-		}
-	}
-	if err := c.Call(ctx, "log", map[string]any{"revision": tip, "max_count": 1}, &log); err != nil {
+	if err := verifyScionPublication(ctx, c, tip, item.Base, item.Branch, scionPublicationTrailer(scionPublicationKey(room, item))); err != nil {
 		return "", "", err
-	}
-	if len(log.Entries) != 1 || log.Entries[0].ID != tip || !slices.Equal(log.Entries[0].Parents, []string{item.Base}) ||
-		!slices.Contains(strings.Split(log.Entries[0].Message, "\n"), scionPublicationTrailer(scionPublicationKey(room, item))) {
-		return "", "", fmt.Errorf("Scion branch %s has moved. Check the latest checkpoint", item.Branch)
 	}
 	content, err = scionRead(ctx, c, tip, item.Path)
 	if err != nil {
@@ -86,6 +76,23 @@ func recoverScionPublication(ctx context.Context, c scionClient, room string, it
 		return "", "", errors.New("published Scion file differs from the submitted text")
 	}
 	return tip, content, nil
+}
+
+func verifyScionPublication(ctx context.Context, c scionClient, tip, base, branch, trailer string) error {
+	var log struct {
+		Entries []struct {
+			ID, Message string
+			Parents     []string
+		}
+	}
+	if err := c.Call(ctx, "log", map[string]any{"revision": tip, "max_count": 1}, &log); err != nil {
+		return err
+	}
+	if len(log.Entries) != 1 || log.Entries[0].ID != tip || !slices.Equal(log.Entries[0].Parents, []string{base}) ||
+		!slices.Contains(strings.Split(log.Entries[0].Message, "\n"), trailer) {
+		return fmt.Errorf("Scion branch %s has moved. Check the latest checkpoint", branch)
+	}
+	return nil
 }
 
 func (h *Handler) recordScionPublication(ctx context.Context, c scionClient, room apitypes.Room, actor string, item apitypes.ScionWorkItem, commit string) (apitypes.ScionWorkItem, error) {

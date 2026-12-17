@@ -244,3 +244,159 @@ func TestScionReadyNeedsExactCompletionReceipt(t *testing.T) {
 		t.Fatal("verifying without submission")
 	}
 }
+
+func TestScionReviewFollowupCommit(t *testing.T) {
+	for _, mode := range []string{"room merge", "already landed", "landed then native heartbeat"} {
+		t.Run(mode, func(t *testing.T) {
+			h, room, remote := repositoryTestRoom(t)
+			remote.issues[3] = scionIssue{Number: 3, State: "open", Lane: "ready"}
+			request, err := h.im.CreateMessage(im.CreateMessageRequest{RoomID: room.ID, SenderID: "admin", Content: "Build the portal"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := h.im.LinkScionIssue(room.ID, 3, request.ID, 0); err != nil {
+				t.Fatal(err)
+			}
+			var next scionIssue
+			if err := json.Unmarshal([]byte(`{"number":4,"state":"open","board_lane":"ready","relations":[{"kind":"blocked_by","number":3}]}`), &next); err != nil {
+				t.Fatal(err)
+			}
+			remote.issues[4] = next
+			remote.deps[4] = []int{3}
+			work := func(actor, op string, in scionWorkInput) any {
+				t.Helper()
+				in.Number, in.Operation = 3, op
+				got, err := h.scionConversation(t.Context(), room.ID, actor, in, false)
+				if err != nil {
+					t.Fatal(op, err)
+				}
+				return got
+			}
+			old, head := remote.branches["work"], strings.Repeat("c", 66)
+			inspect := func() scionIssue {
+				t.Helper()
+				got, err := h.scionConversation(t.Context(), room.ID, "dev", scionWorkInput{Number: 3, Operation: "issue"}, true)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return got.(scionIssue)
+			}
+			handoff := func(target string, next int) {
+				t.Helper()
+				args := map[string]any{"room_id": room.ID, "handoff_issue": 3, "mention_id": target, "content": "Verify the latest changes"}
+				if next > 0 {
+					args["next_issue"] = next
+				}
+				if err := h.prepareScionHandoff(t.Context(), args, "dev"); err != nil || !strings.Contains(args["content"].(string), "/commit/"+head) {
+					t.Fatal(err, args)
+				}
+			}
+			work("dev", "claim", scionWorkInput{})
+			work("dev", "deliver", scionWorkInput{Branch: "work", Revision: old})
+			remote.branches["work"], remote.mergeBase = head, old
+			remote.review.Head, remote.review.SourceBranch = head, "work"
+			remote.review.Revisions = []scionReviewRevision{{Revision: 1, Head: old}, {Revision: 2, Head: head}}
+			if mode == "room merge" {
+				remote.failReviewRead = true
+				if got := inspect(); got.Number != 3 || got.WorkspaceCommit != "" || got.ReviewError == "" {
+					t.Fatal("exposed an unverified revision", got)
+				}
+				remote.failReviewRead = false
+				if got := inspect(); got.WorkspaceCommit != head {
+					t.Fatal("still reporting the first delivery", got)
+				}
+				work("dev", "comment", scionWorkInput{Revision: head, CommentKind: "delivery", Body: "Added .gitignore"})
+				if got := work("manager", "review_status", scionWorkInput{}).(scionDeliveryReview); got.Head != head {
+					t.Fatal(got)
+				}
+				v2 := head
+				head = strings.Repeat("d", 66)
+				remote.branches["work"], remote.review.Head = head, head
+				remote.review.Revisions = append(remote.review.Revisions, scionReviewRevision{Revision: 3, Head: head})
+				handoff("manager", 0)
+				if _, err := h.scionConversation(t.Context(), room.ID, "dev", scionWorkInput{Operation: "comment", Number: 3, CommentKind: "delivery", Body: "Stale", Revision: old}, false); err == nil {
+					t.Fatal("recorded evidence against a stale revision")
+				}
+				for _, rev := range []string{"", old, v2} {
+					if _, err := h.scionConversation(t.Context(), room.ID, "manager", scionWorkInput{Operation: "merge_review", Number: 3, Revision: rev}, false); err == nil || remote.review.State != "open" {
+						t.Fatal("merged without checking the updated head")
+					}
+				}
+				work("manager", "merge_review", scionWorkInput{Revision: head})
+			} else {
+				// A native review_land retires the submission before the room sees it.
+				issue := remote.issues[3]
+				issue.Lane, issue.Submission = "ready", nil
+				if mode == "landed then native heartbeat" {
+					issue.Progress = append(issue.Progress, scionProgress{Created: 2, Commit: head, Branch: "work", Agent: "manager"})
+				}
+				remote.issues[3] = issue
+				remote.branches["trunk"], remote.review.State, remote.review.Landed = head, "landed", head
+				if got := inspect(); got.WorkspaceCommit != head {
+					t.Fatalf("inspection missed a native landing: %+v", got)
+				}
+				if mode == "already landed" {
+					work("manager", "review_status", scionWorkInput{})
+				}
+			}
+			if remote.closed != 0 {
+				t.Fatal("review lookup closed an issue")
+			}
+			for range 2 {
+				work("manager", "close", scionWorkInput{ReviewNumber: 1, Revision: head})
+			}
+			work("manager", "comment", scionWorkInput{Revision: head, CommentKind: "accepted", Body: "Verified final version"})
+			if got := inspect(); got.WorkspaceCommit != head || remote.closed != 1 || remote.reviews != 1 || remote.claims != 1 {
+				t.Fatalf("unexpected recovery: %+v", got)
+			}
+			handoff("qa", 4)
+			updated, _ := h.im.Room(room.ID)
+			if inputs, err := repositoryInputVersions(t.Context(), remote, updated, next); err != nil || inputs[3] != head {
+				t.Fatalf("wrong downstream input: %v %v", inputs, err)
+			}
+			if _, err := h.scionConversation(t.Context(), room.ID, "qa", scionWorkInput{Number: 4, Operation: "claim"}, false); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestScionReviewFollowupRejectsUnverifiedChanges(t *testing.T) {
+	h, room, remote := repositoryTestRoom(t)
+	old, head := remote.branches["work"], strings.Repeat("c", 66)
+	p := scionProgress{Created: 1, Branch: "work", Commit: old}
+	issue := scionIssue{Number: 3, Lane: "ready", State: "open", Progress: []scionProgress{p}}
+	if err := h.im.RecordScionReceipt(room.ID, 3, 2, scionReceipt(p)); err != nil {
+		t.Fatal(err)
+	}
+	review := scionDeliveryReview{Number: 2, Head: head, State: "landed", Landed: head, SourceBranch: "work", Target: "trunk", Revisions: []scionReviewRevision{{Revision: 1, Head: old}, {Revision: 2, Head: head}}}
+	reject := func() {
+		t.Helper()
+		if _, err := h.scionConversation(t.Context(), room.ID, "manager", scionWorkInput{Number: 3, Operation: "close"}, false); err == nil || remote.closed != 0 {
+			t.Fatal("closed unverified review")
+		}
+	}
+	remote.issues[3], remote.review = issue, review
+	remote.mergeBase = remote.branches["trunk"]
+	reject()
+	remote.mergeBase = old
+	remote.review.SourceRepo = "other/demo"
+	reject()
+	remote.review = review
+	remote.review.SourceBranch = "unrelated"
+	reject()
+	remote.review = review
+	remote.review.Revisions = nil
+	reject()
+	remote.review = review
+	remote.review.Target = "other"
+	reject()
+	remote.review = review
+	issue.Timeline = []scionIssueEvent{{Kind: "reopened", Created: 2}}
+	remote.issues[3] = issue
+	reject()
+	issue.Timeline = nil
+	issue.Progress = append(issue.Progress, scionProgress{Created: 3, Commit: remote.branches["trunk"], Branch: "work"})
+	remote.issues[3] = issue
+	reject()
+}

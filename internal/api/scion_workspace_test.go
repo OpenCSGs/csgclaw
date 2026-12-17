@@ -42,6 +42,7 @@ func TestScionCallErrorKeepsReasonsPrivate(t *testing.T) {
 type testScion struct {
 	branches        map[string]string
 	review          scionDeliveryReview
+	mergeBase       string
 	otherReviews    map[int]scionDeliveryReview
 	failComplete    bool
 	failSubmit      bool
@@ -110,6 +111,11 @@ func (s *testScion) Call(_ context.Context, name string, args map[string]any, de
 		if reply == nil {
 			return nil
 		}
+	case "merge_base":
+		if args["b"] != s.review.Head || len(s.review.Revisions) == 0 || args["a"] != s.review.Revisions[0].Head {
+			return errors.New("unexpected ancestry query")
+		}
+		reply = map[string]any{"bases": []string{s.mergeBase}}
 	case "log":
 		if dest == nil {
 			return nil
@@ -267,9 +273,10 @@ func (s *testScion) Call(_ context.Context, name string, args map[string]any, de
 			return errors.New("unexpected publication branch")
 		}
 		s.commits++
-		file := args["files"].([]map[string]string)[0]
 		revision := fmt.Sprintf("%066x", s.commits)
-		s.files[revision+"/"+file["path"]] = file["content"]
+		for _, file := range args["files"].([]map[string]string) {
+			s.files[revision+"/"+file["path"]] = file["content"]
+		}
 		s.branches[branch] = revision
 		if s.publications == nil {
 			s.publications = make(map[string]map[string]any)
