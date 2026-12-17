@@ -31,7 +31,7 @@ type Props = {
   usersById: UsersById;
   t: TranslateFn;
   onOpenActivity?: (senderID?: string, turnID?: string, requestID?: string, messageID?: string) => void;
-  onStop?: (participant: ConversationWorkingParticipant) => VoidOrPromise;
+  onStop?: (participant: ConversationWorkingParticipant, scope?: "all") => VoidOrPromise;
 };
 const noParticipants: readonly ConversationWorkingParticipant[] = [];
 const noAgents: AgentLike[] = [];
@@ -91,7 +91,7 @@ export function CollaborationStatus({
             size="sm"
             disabled={!pending.length}
             onClick={() => {
-              for (const member of pending) void onStop(member);
+              for (const member of pending) void onStop(member, "all");
             }}
           >
             <Square aria-hidden="true" size={9} fill="currentColor" />

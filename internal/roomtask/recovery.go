@@ -8,6 +8,33 @@ import (
 	"time"
 )
 
+// PauseByUser suspends scheduling without closing the goal or discarding results.
+// Manager turns coordinate the room. Worker turns must match the exact dispatch.
+func (s *Service) PauseByUser(room, id, actor string, attempt int) error {
+	return s.changeState(room, id, func(r Roster, a *taskcore.Snapshot, _ func() (string, error)) error {
+		if a.Root.ID == id {
+			if actor != r.ManagerID {
+				return fmt.Errorf("invalid room manager")
+			}
+		} else if c := child(a, id); c == nil || c.AssignedTo != actor || attempt < 1 || c.Attempt != attempt || !running(*c) {
+			return nil
+		}
+		if Terminal(a.Root.Status) || a.Root.Status == taskcore.StatusStopping || a.Root.UserPaused {
+			return nil
+		}
+		now := time.Now().UTC()
+		a.Root.UserPaused, a.Root.LastUserPauseAt, a.Root.UpdatedAt = true, now, now
+		// Revoke unclaimed assignments. A fresh dispatch must allocate a new attempt.
+		for i := range a.Children {
+			c := &a.Children[i]
+			if c.Status == taskcore.StatusAssigned && c.DispatchedAt != nil {
+				c.Status, c.DispatchedAt, c.UpdatedAt = taskcore.StatusPending, nil, now
+			}
+		}
+		return nil
+	})
+}
+
 // RequestStop revokes work not yet claimed. Running work remains running until
 // the execution controller confirms its exact attempt stopped (or it reports).
 func (s *Service) RequestStop(room, id string) error {
@@ -18,6 +45,7 @@ func (s *Service) RequestStop(room, id string) error {
 		if Terminal(a.Root.Status) || a.Root.Status == taskcore.StatusStopping {
 			return nil
 		}
+		a.Root.UserPaused = false
 		a.Root.Status = taskcore.StatusStopping
 		a.Root.UpdatedAt = time.Now().UTC()
 		for i := range a.Children {

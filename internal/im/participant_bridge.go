@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 )
 
 type ParticipantBridge struct {
@@ -854,6 +855,22 @@ func (e ParticipantEvent) MarshalJSONLine() ([]byte, error) {
 		return nil, err
 	}
 	return data, nil
+}
+
+// LatestOnDemandHuman identifies the last published user instruction, including
+// thread replies. Task events and Agent messages cannot authorize a restart.
+func (s *Service) LatestOnDemandHuman(roomID string) (string, time.Time) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if room := s.rooms[roomID]; room != nil {
+		for i := len(room.Messages) - 1; i >= 0; i-- {
+			m := room.Messages[i]
+			if !m.Pending && onDemandHumanMessage(*room, s.users[m.SenderID], m) {
+				return m.ID, m.CreatedAt
+			}
+		}
+	}
+	return "", time.Time{}
 }
 
 // Human intake is separate from agent-to-agent notifications. Unknown roles

@@ -59,6 +59,8 @@ type Task struct {
 	// wait for a first question that already reached the room.
 	WaitingOnMessageIDs []string   `json:"waiting_on_message_ids,omitempty"`
 	RecoveryRequired    bool       `json:"recovery_required,omitempty"`
+	UserPaused          bool       `json:"user_paused,omitempty"`
+	LastUserPauseAt     time.Time  `json:"last_user_pause_at,omitzero"`
 	Attempt             int        `json:"attempt,omitempty"`
 	Review              string     `json:"review,omitempty"`
 	ReviewedBy          string     `json:"reviewed_by,omitempty"`

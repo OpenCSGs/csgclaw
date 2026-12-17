@@ -55,6 +55,7 @@ export function roomTaskParent(tasks: readonly WorkspaceTask[], id: string): Wor
 export function roomTaskState(task: WorkspaceTask, tasks: readonly WorkspaceTask[]): string {
   if (!task.parent_id && task.status === "completed" && task.goal_outcome === "issues") return "issues";
   if (task.recovery_required) return "recovery";
+  if (task.user_paused) return "user_paused";
   if (task.waiting_on_task_id && task.status === "blocked") return "waiting_resource";
   if (
     task.parent_id &&

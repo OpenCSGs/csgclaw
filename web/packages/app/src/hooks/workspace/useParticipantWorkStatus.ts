@@ -25,7 +25,7 @@ type UseParticipantWorkStatusArgs = {
 export type ParticipantWorkStatus = {
   handleRealtimeEvent: (event: IMServerEvent) => void;
   hasObservedWorkLease: (participantID: string | null | undefined) => boolean;
-  stopWorkingTurn: (participant: ConversationWorkingParticipant) => Promise<void>;
+  stopWorkingTurn: (participant: ConversationWorkingParticipant, scope?: "all") => Promise<void>;
   workingParticipantsForRoom: (roomID: string | null | undefined) => ConversationWorkingParticipant[];
 };
 
@@ -180,7 +180,7 @@ export function useParticipantWorkStatus({ agents, users }: UseParticipantWorkSt
     });
   }, [state.activeByRoom, stopRequests]);
 
-  const stopWorkingTurn = useCallback(async (participant: ConversationWorkingParticipant) => {
+  const stopWorkingTurn = useCallback(async (participant: ConversationWorkingParticipant, scope?: "all") => {
     const participantID = String(participant.participantID || "").trim();
     const leaseID = String(participant.leaseID || "").trim();
     const roomID = String(participant.roomID || "").trim();
@@ -190,11 +190,11 @@ export function useParticipantWorkStatus({ agents, users }: UseParticipantWorkSt
     }
     setStopRequests((current) => ({ ...current, [leaseID]: { state: "sending" } }));
     try {
-      await stopParticipantWorkRequest(participantID, {
-        lease_id: leaseID,
-        request_id: requestID,
-        room_id: roomID,
-      });
+      await stopParticipantWorkRequest(
+        participantID,
+        { lease_id: leaseID, request_id: requestID, room_id: roomID },
+        scope,
+      );
       setStopRequests((current) => ({ ...current, [leaseID]: { state: "accepted" } }));
     } catch (error) {
       setStopRequests((current) => ({

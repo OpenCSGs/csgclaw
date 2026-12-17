@@ -127,6 +127,50 @@ func TestRecoveryReleasesLegacyRoomQueueAndSameWorkerWait(t *testing.T) {
 	}
 }
 
+func TestUserStopOnlyAffectsCurrentWorkerAttempt(t *testing.T) {
+	s, _, _, _ := fixture(t)
+	root := rootTask(t, s)
+	if err := s.Plan("room-a", root.ID, "", standardPlan(), true); err != nil {
+		t.Fatal(err)
+	}
+	dev := childFor(t, s, "dev")
+	if err := s.Dispatch("room-a", dev.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	mustUpdate(t, s, dev.ID, "dev", taskcore.StatusInProgress, "", "")
+	if err := s.PauseByUser("room-a", dev.ID, "dev", 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PauseByUser("room-a", dev.ID, "manager", 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WorkerStopped("room-a", dev.ID, "dev", 1); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Get("room-a", root.ID); got.UserPaused || got.Status != taskcore.StatusInProgress {
+		t.Fatalf("single stop cancelled the goal: %+v", got)
+	}
+	if err := s.Dispatch("room-a", dev.ID, "qa"); err != nil {
+		t.Fatal(err)
+	}
+	// A lease can be active before the new assignee calls claim.
+	if err := s.PauseByUser("room-a", dev.ID, "qa", 2); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Get("room-a", root.ID); !got.UserPaused {
+		t.Fatal("active attempt did not pause the goal")
+	}
+	if err := s.Start("room-a", root.ID); err == nil {
+		t.Fatal("resumed without human input")
+	}
+	if err := s.Dispatch("room-a", dev.ID, ""); err == nil {
+		t.Fatal("dispatched while paused")
+	}
+	if _, err := s.UpdateExecution("room-a", dev.ID, "qa", taskcore.StatusInProgress, "", "", 2); err == nil {
+		t.Fatal("late claim after pause")
+	}
+}
+
 func TestRoomStopWaitsForExactAttemptAndPreservesResults(t *testing.T) {
 	s, _, _, _ := fixture(t)
 	root := rootTask(t, s)

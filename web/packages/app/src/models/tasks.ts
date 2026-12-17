@@ -12,6 +12,7 @@ export type WorkspaceTask = {
   scion_approved?: boolean;
   waiting_on_task_id?: string;
   recovery_required?: boolean;
+  user_paused?: boolean;
   attempt?: number;
   review?: string;
   reviewed_by?: string;
@@ -198,6 +199,7 @@ export function normalizeTask(input: unknown): WorkspaceTask | null {
           attempt: numberValue(item.attempt),
           waiting_on_task_id: text(item.waiting_on_task_id),
           recovery_required: item.recovery_required === true,
+          user_paused: item.user_paused === true,
           review: text(item.review),
           reviewed_by: text(item.reviewed_by),
           source_message_id: text(item.source_message_id),

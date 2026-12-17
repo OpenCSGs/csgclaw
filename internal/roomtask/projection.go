@@ -46,13 +46,17 @@ func (s *Service) projection(root taskcore.Task, e taskcore.TaskEvent, r Roster)
 	p := Projection{ID: eventID(root.ID, e.Seq), RoomID: r.RoomID, TaskID: e.TaskID, SenderID: r.ManagerID, TargetID: e.TargetID, Title: e.Summary, Content: e.Summary, Attempt: e.Attempt}
 	switch e.Type {
 	case EventDispatched:
-		if t.Status != taskcore.StatusAssigned || t.DispatchedAt == nil || e.Attempt != t.Attempt || !worker(r, t.AssignedTo) {
+		if root.UserPaused || t.Status != taskcore.StatusAssigned || t.DispatchedAt == nil || e.Attempt != t.Attempt || !worker(r, t.AssignedTo) {
 			return p, false
 		}
 		p.Kind = "task_assigned"
 		p.Title = t.ID + " · " + t.Title
 		p.Content = "已分配任务：" + t.Title
 	case EventFeedback:
+		// A resumed task must not replay feedback from before its pause.
+		if root.UserPaused || !e.CreatedAt.After(root.LastUserPauseAt) {
+			return p, false
+		}
 		if root.ReportStatus == "delivered" || (t.ParentID != "" && (t.Attempt != e.Attempt || t.Status == taskcore.StatusCompleted)) {
 			return p, false
 		}

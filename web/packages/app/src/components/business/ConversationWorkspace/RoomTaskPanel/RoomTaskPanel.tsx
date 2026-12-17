@@ -98,7 +98,9 @@ export function RoomTaskPanel({
             locale={locale}
             t={t}
             renderTaskStatus={(task) =>
-              roomTaskState(task, scopedTasks) === "issues" ? (
+              task.user_paused ? (
+                <span>{t("roomTaskStates.user_paused")}</span>
+              ) : roomTaskState(task, scopedTasks) === "issues" ? (
                 <span className={styles.issuesStatus}>
                   <TriangleAlert size={12} aria-hidden="true" />
                   <span>{t("roomTaskStates.issues")}</span>
