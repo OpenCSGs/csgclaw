@@ -1,24 +1,22 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { CircleCheck, CircleDashed, CircleDot, CirclePause, Clock, Layers, ShieldCheck, Users } from "lucide-react";
-import { roomFlow, type ScionGraphEdge, type ScionIssue } from "@/api/scionRooms";
-import { SegmentedControl, SelectContent, SelectItem, SelectRoot, SelectTrigger, SelectValue } from "@/components/ui";
+import { ArrowDownWideNarrow, CircleCheck, CircleDot, List, Layers } from "lucide-react";
+import { roomFlow, searchScionIssues, type ScionGraphEdge, type ScionIssue } from "@/api/scionRooms";
+import { Button, SegmentedControl, Select } from "@/components/ui";
 import { ScionFlowGraph } from "@/components/business/ScionFlowGraph";
 import type { IMConversation, IMUser, TranslateFn } from "@/models/conversations";
-import { issueDependencies, issueOwners, issueStates, lane, stateLabel, type IssueState } from "@/models/scionIssues";
+import { issueDependencies, issueOwners, issueStates, lane, stateLabel } from "@/models/scionIssues";
+import { compareIssues, issueSorts, matchesIssueFilters, type IssueFilters } from "@/models/scionIssueFilters";
+import { ScionIssueFilters } from "./ScionIssueFilters";
 import { ScionIssueDetail } from "./ScionIssueDetail";
-import { ScionIssueRow } from "./ScionIssueRow";
+import { ScionIssueList } from "./ScionIssueList";
 import styles from "./ScionPlan.module.css";
 
-const icons = {
-  Review: ShieldCheck,
-  Blocked: CirclePause,
-  Deferred: Clock,
-  Active: CircleDot,
-  Ready: CircleDashed,
-  Open: CircleDot,
-  Done: CircleCheck,
-};
+const filters = [
+  { value: "open", label: "scionFilterOpen", Icon: CircleDot },
+  { value: "closed", label: "scionFilterClosed", Icon: CircleCheck },
+  { value: "all", label: "scionAll", Icon: List },
+] as const;
 const tones = {
   Review: "review",
   Blocked: "waiting",
@@ -28,13 +26,17 @@ const tones = {
   Open: "ready",
   Done: "done",
 } as const;
-const groupLabels = { state: "scionByState", agent: "scionByAgent", epic: "scionByEpic" } as const;
+const groupLabels = {
+  state: "scionByState",
+  agent: "scionByAgent",
+  epic: "scionByEpic",
+  none: "scionUngrouped",
+} as const;
 
 export function ScionIssueBrowser({
   room,
   nodes,
   edges,
-  search,
   t,
   url,
   mentionableAgents,
@@ -42,14 +44,16 @@ export function ScionIssueBrowser({
   room: IMConversation;
   nodes: ScionIssue[];
   edges?: ScionGraphEdge[];
-  search: string;
   t: TranslateFn;
   url: string;
   mentionableAgents: IMUser[];
 }) {
+  const [search, setSearch] = useState("");
+  const [criteria, setCriteria] = useState<IssueFilters>({});
+  const [sort, setSort] = useState<keyof typeof issueSorts>("newest");
   const [view, setView] = useState("list");
   const [group, setGroup] = useState<keyof typeof groupLabels>("state");
-  const [filter, setFilter] = useState<IssueState | "All">("All");
+  const [filter, setFilter] = useState<(typeof filters)[number]["value"]>("open");
   const [selection, setSelection] = useState<{ issue: ScionIssue; trigger: HTMLButtonElement }>();
   const flow = useQuery({
     queryKey: ["scion-flow", room.id],
@@ -61,16 +65,41 @@ export function ScionIssueBrowser({
   });
   const byNumber = new Map(nodes.map((issue) => [issue.number, issue]));
   const query = search.trim().toLowerCase();
+  const [term, setTerm] = useState("");
+  // Number lookups are local. Wait for typing to pause before asking Scion to search bodies.
+  const searchText = /^#\d*$/.test(query) ? "" : query;
+  useEffect(() => {
+    const timer = window.setTimeout(() => setTerm(searchText), 300);
+    return () => window.clearTimeout(timer);
+  }, [searchText]);
+  const fullText = useQuery({
+    queryKey: ["scion-issue-search", room.id, searchText],
+    queryFn: ({ signal }) => searchScionIssues(room.id, searchText, signal),
+    enabled: !!searchText && term === searchText,
+    retry: false,
+    refetchInterval: 15000,
+  });
+  const searching = !!searchText && fullText.isPending;
+  const numbers = new Set(fullText.isError ? [] : fullText.data?.issues?.map((issue) => issue.number));
   const matches = nodes.filter(
-    (issue) => !query || [issue.title, `#${issue.number}`].some((s) => s?.toLowerCase().includes(query)),
+    (issue) =>
+      matchesIssueFilters(issue, criteria) &&
+      (!query ||
+        numbers.has(issue.number) ||
+        [issue.title, issue.body, `#${issue.number}`].some((s) => s?.toLowerCase().includes(query))),
   );
-  const counts = new Map(issueStates.map((state) => [state, matches.filter((issue) => lane(issue) === state).length]));
-  const issues = filter === "All" ? matches : matches.filter((issue) => lane(issue) === filter);
+  const results = {
+    open: matches.filter((issue) => issue.state !== "closed"),
+    closed: matches.filter((issue) => issue.state === "closed"),
+    all: matches,
+  };
+  const issues = results[filter].sort((a, b) => compareIssues(a, b, sort));
   const groups = new Map<string, ScionIssue[]>();
   if (group === "state") for (const state of issueStates) groups.set(state, []);
   for (const issue of issues) {
     let keys: string[];
-    if (group === "state") keys = [lane(issue)];
+    if (group === "none") keys = ["none"];
+    else if (group === "state") keys = [lane(issue)];
     else if (group === "agent") {
       keys = issueOwners(issue);
       if (!keys.length) keys = [t("scionNoOwner")];
@@ -92,7 +121,7 @@ export function ScionIssueBrowser({
   const select = (issue: ScionIssue, trigger: HTMLButtonElement) => setSelection({ issue, trigger });
   const { blockers, criticalEdges } = issueDependencies(nodes, edges, room.scion_repository);
   const graphNumbers = new Set(matches.map((issue) => issue.number));
-  if (query && view === "graph") {
+  if (view === "graph" && matches.length < nodes.length) {
     const matched = new Set(graphNumbers);
     for (const [dependent, prerequisites] of blockers) {
       for (const prerequisite of prerequisites) {
@@ -126,6 +155,14 @@ export function ScionIssueBrowser({
   return (
     <>
       <div className={styles.issueToolbar}>
+        <ScionIssueFilters
+          nodes={nodes}
+          filters={criteria}
+          onChange={setCriteria}
+          search={search}
+          onSearch={setSearch}
+          t={t}
+        />
         <div className={styles.viewControls}>
           <SegmentedControl
             size="sm"
@@ -138,41 +175,98 @@ export function ScionIssueBrowser({
             ]}
           />
           {view === "list" && (
-            <SelectRoot
-              value={group}
-              onValueChange={(v) => {
-                if (Object.hasOwn(groupLabels, v)) setGroup(v as keyof typeof groupLabels);
-              }}
-            >
-              <SelectTrigger aria-label={t("scionIssueGroup")} size="sm">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent align="end" collisionPadding={12} className={styles.issueGroupMenu}>
-                {Object.entries(groupLabels).map(([key, label]) => (
-                  <SelectItem value={key} key={key}>
-                    {t(label)}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </SelectRoot>
+            <div className={styles.displayOptions}>
+              <Select
+                size="sm"
+                value={sort}
+                onValueChange={(value) => setSort(value as keyof typeof issueSorts)}
+                triggerProps={{ "aria-label": t("scionIssueSort"), title: t(issueSorts[sort]) }}
+                selectedLabel={
+                  <span className={styles.optionLabel}>
+                    <ArrowDownWideNarrow size={15} />
+                    <span>{t(issueSorts[sort])}</span>
+                  </span>
+                }
+                contentProps={{ align: "end" }}
+                contentClassName={styles.issueGroupMenu}
+                options={Object.entries(issueSorts).map(([value, label]) => ({ value, label: t(label) }))}
+              />
+              <Select
+                size="sm"
+                value={group}
+                onValueChange={(value) => setGroup(value as keyof typeof groupLabels)}
+                triggerProps={{ "aria-label": t("scionIssueGroup"), title: t(groupLabels[group]) }}
+                selectedLabel={
+                  <span className={styles.optionLabel}>
+                    <Layers size={15} />
+                    <span>{t(groupLabels[group])}</span>
+                  </span>
+                }
+                contentProps={{ align: "end" }}
+                contentClassName={styles.issueGroupMenu}
+                options={Object.entries(groupLabels).map(([value, label]) => ({ value, label: t(label) }))}
+              />
+            </div>
           )}
         </div>
         {view === "list" && (
-          <div className={styles.filters}>
-            <button type="button" aria-pressed={filter === "All"} onClick={() => setFilter("All")}>
-              {t("scionAll")} <b>{matches.length}</b>
-            </button>
-            {issueStates
-              .filter((state) => counts.get(state) || filter === state)
-              .map((state) => (
-                <button key={state} type="button" aria-pressed={filter === state} onClick={() => setFilter(state)}>
-                  {t(stateLabel[state])} <b>{counts.get(state)}</b>
-                </button>
-              ))}
+          <div className={styles.filters} role="group" aria-label={t("scionIssueStatusFilter")}>
+            {filters.map(({ value, label, Icon }) => (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={filter === value}
+                data-state={value}
+                onClick={() => setFilter(value)}
+              >
+                <Icon size={15} aria-hidden="true" />
+                {t(label)} <b>{results[value].length}</b>
+              </button>
+            ))}
           </div>
         )}
       </div>
-      {(view === "graph" ? !matches.length : !issues.length) && <p className={styles.empty}>{t("scionNoMatch")}</p>}
+      {searching && (
+        <p role="status" className={styles.searchNotice}>
+          {t("scionSearching")}
+        </p>
+      )}
+      {fullText.isError && (
+        <p role="alert">
+          {t("scionSearchFailed")}{" "}
+          <Button size="sm" variant="linkColor" onClick={() => void fullText.refetch()}>
+            {t("retry")}
+          </Button>
+        </p>
+      )}
+      {fullText.data?.truncated && (
+        <a href={url + "/issues"} target="_blank" rel="noreferrer">
+          {t("scionPartial")}
+        </a>
+      )}
+      {!searching &&
+        (!fullText.isError || matches.length > 0) &&
+        (view === "graph" ? !matches.length : !issues.length) && (
+          <div className={styles.empty}>
+            <p>{t("scionNoMatch")}</p>
+            {matches.length ? (
+              <Button size="sm" variant="linkColor" onClick={() => setFilter("all")}>
+                {t("scionSeeAllMatches", { count: matches.length })}
+              </Button>
+            ) : (
+              <Button
+                size="sm"
+                variant="linkColor"
+                onClick={() => {
+                  setCriteria({});
+                  setSearch("");
+                }}
+              >
+                {t("scionResetSearch")}
+              </Button>
+            )}
+          </div>
+        )}
       {view === "graph" ? (
         <ScionFlowGraph
           horizontal
@@ -186,29 +280,13 @@ export function ScionIssueBrowser({
           }}
         />
       ) : (
-        [...groups]
-          .filter(([, items]) => items.length)
-          .map(([key, items]) => {
-            const Icon = group === "state" ? icons[key as IssueState] : group === "agent" ? Users : Layers;
-            return (
-              <section className={styles.issueGroup} key={key} data-lane={group === "state" ? key : undefined}>
-                <h3>
-                  <Icon size={15} aria-hidden="true" />
-                  {group === "state" ? t(stateLabel[key as IssueState]) : key}
-                  <span>{items.length}</span>
-                </h3>
-                {items.map((issue) => (
-                  <ScionIssueRow
-                    key={issue.number}
-                    issue={issue}
-                    showState={group !== "state"}
-                    t={t}
-                    onSelect={select}
-                  />
-                ))}
-              </section>
-            );
-          })
+        <ScionIssueList
+          key={JSON.stringify([room.id, query, filter, group, sort, criteria])}
+          groups={groups}
+          group={group}
+          t={t}
+          onSelect={select}
+        />
       )}
       {selection && (
         <ScionIssueDetail

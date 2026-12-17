@@ -1,8 +1,7 @@
 import { useState } from "react";
 import { useIsFetching, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ScionHeader } from "@/components/business/ChatSidePanel/ScionHeader";
-import { Search } from "lucide-react";
-import { SegmentedControl, TextInput } from "@/components/ui";
+import { SegmentedControl } from "@/components/ui";
 import { scionBoard, scionGraph } from "@/api/scionRooms";
 import { scionMentionableAgents, scionURL } from "@/models/scion";
 import {
@@ -34,7 +33,6 @@ export function ScionTasks({ room, tasks, t, onRefresh, loading, refreshing, err
   const mentionableAgents = scionMentionableAgents(room, usersById, currentUserID);
   const scionRoom = room.type === RoomTypes.scion && !room.is_direct;
   const [view, setView] = useState<"flow" | "plan" | "repo">(room.flow ? "flow" : scionRoom ? "repo" : "plan");
-  const [search, setSearch] = useState("");
   const flowView = view === "flow" && !!room.flow;
   const repoView = view === "repo" || (scionRoom && !flowView);
   const client = useQueryClient();
@@ -66,6 +64,7 @@ export function ScionTasks({ room, tasks, t, onRefresh, loading, refreshing, err
             void client.invalidateQueries({ queryKey: ["scion-issue", room.id] });
           } else if (repoView || !managed) {
             void graph.refetch();
+            void client.invalidateQueries({ queryKey: ["scion-issue-search", room.id] });
             void client.invalidateQueries({ queryKey: ["scion-issue", room.id] });
           } else {
             onRefresh();
@@ -73,8 +72,8 @@ export function ScionTasks({ room, tasks, t, onRefresh, loading, refreshing, err
           }
         }}
       />
-      <div className={styles.switcher}>
-        {(!scionRoom || room.flow) && (
+      {(!scionRoom || room.flow) && (
+        <div className={styles.switcher}>
           <SegmentedControl
             size="sm"
             label={t("scionTasks")}
@@ -86,20 +85,8 @@ export function ScionTasks({ room, tasks, t, onRefresh, loading, refreshing, err
               { value: "repo", label: t("scionIssues") },
             ]}
           />
-        )}
-        {!flowView && (repoView || !managed) && (
-          <div className={styles.issueSearch}>
-            <Search size={15} aria-hidden="true" />
-            <TextInput
-              size="sm"
-              value={search}
-              aria-label={t("scionIssueSearch")}
-              placeholder={t("scionIssueSearch")}
-              onChange={(event) => setSearch(event.target.value)}
-            />
-          </div>
-        )}
-      </div>
+        </div>
+      )}
       {flowView ? (
         <ScionFlowView room={room} t={t} mentionableAgents={mentionableAgents} />
       ) : repoView || !managed ? (
@@ -118,7 +105,7 @@ export function ScionTasks({ room, tasks, t, onRefresh, loading, refreshing, err
           )}
           {nodes.length > 0 && (
             <ScionIssueBrowser
-              search={search}
+              key={room.id}
               room={room}
               nodes={nodes}
               edges={graph.data?.edges}

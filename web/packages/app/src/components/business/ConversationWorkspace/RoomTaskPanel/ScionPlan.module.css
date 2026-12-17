@@ -152,12 +152,12 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-1);
-  margin-top: var(--space-2);
 }
 .filters button {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
+  white-space: nowrap;
   border: 0;
   background: transparent;
   color: var(--muted);
@@ -165,6 +165,16 @@
   padding: var(--space-1) var(--space-2);
   cursor: pointer;
   border-radius: var(--radius-md);
+}
+.filters button[data-state="open"] svg {
+  color: var(--success-text);
+}
+.filters button[data-state="closed"] svg,
+.issueGroup[data-lane="Done"] > h3 > svg {
+  color: var(--violet-500);
+}
+.filters button:focus-visible {
+  outline: 2px solid var(--accent-text);
 }
 .filters button b {
   font-weight: var(--font-weight-medium);
@@ -174,6 +184,9 @@
 .filters button[aria-pressed="true"] {
   background: var(--panel-soft);
   color: var(--text);
+}
+.filters button[aria-pressed="true"] {
+  font-weight: var(--font-weight-semibold);
 }
 .issue {
   display: grid;
@@ -554,12 +567,116 @@
   }
 }
 
+.plan:has(> .issueList) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  padding-bottom: 0;
+}
+.issueList {
+  flex: 1;
+  min-height: var(--space-12);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.issuePages,
+.pageNumbers,
+.pageSummary,
+.pageJump,
+.displayOptions,
+.optionLabel,
+.issueSearch,
+.searchField,
+.filterHeading,
+.filterFooter,
+.filterFooter label,
+.filterSummary,
+.filterSummary > div {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.issuePages {
+  flex: none;
+  justify-content: space-between;
+  font: var(--text-xs-medium);
+  color: var(--muted);
+  border-top: 1px solid var(--line);
+  padding: var(--space-1) 0;
+  font-variant-numeric: tabular-nums;
+}
+.pageNumbers {
+  flex: 1;
+  gap: var(--space-0-5);
+  justify-content: center;
+}
+@container (min-width: 350px) {
+  .pageNumbers {
+    padding-left: calc(var(--space-8) + var(--space-1));
+  }
+}
+@container (max-width: 310px) {
+  .pageNumbers {
+    gap: 0;
+  }
+}
+@container (max-width: 288px) {
+  .pageNumbers [data-distant],
+  .pageGap {
+    display: none;
+  }
+}
+.pageGap:not(:hover, :focus-visible) svg,
+.pageGap:is(:hover, :focus-visible) .dots {
+  display: none;
+}
+.pagePanel {
+  display: grid;
+  gap: var(--space-2);
+  min-width: min(14rem, var(--radix-popover-content-available-width));
+  max-height: var(--radix-popover-content-available-height);
+  overflow: auto;
+  padding: var(--space-3);
+  font: var(--text-xs-medium);
+  font-variant-numeric: tabular-nums;
+}
+.pagePanel [data-csg-control="segmented-control"] {
+  flex: 1;
+}
+.pageSummary,
+.pageJump {
+  justify-content: space-between;
+}
+.pageSummary span,
+.pageJump span {
+  color: var(--muted);
+}
+.pageJump {
+  border-top: 1px solid var(--line);
+  padding-top: var(--space-2);
+}
+.pageJump label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  white-space: nowrap;
+}
+.pageJump input[data-csg-control] {
+  width: 4.25rem;
+  text-align: center;
+  appearance: textfield;
+}
+.pageJump input::-webkit-inner-spin-button,
+.pageJump input::-webkit-outer-spin-button {
+  appearance: none;
+}
 .issueToolbar {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-2);
   margin-bottom: var(--space-3);
 }
-
 .viewControls {
   display: flex;
   align-items: center;
@@ -567,30 +684,145 @@
   flex-wrap: wrap;
   gap: var(--space-2);
 }
-.viewControls > button {
+.displayOptions > button {
   width: auto;
+  padding-inline: var(--space-2);
+  font: var(--text-xs-medium);
+  gap: var(--space-1);
+}
+.optionLabel {
+  gap: var(--space-1);
+}
+.optionLabel > span {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.optionLabel > svg {
+  flex: none;
+}
+@container (max-width: 450px) {
+  .displayOptions .optionLabel svg {
+    display: none;
+  }
+  .displayOptions > button {
+    max-width: 7rem;
+  }
+}
+@container (max-width: 390px) {
+  .displayOptions .optionLabel span {
+    display: none;
+  }
+  .displayOptions .optionLabel svg {
+    display: block;
+  }
+}
+@container (min-width: 680px) {
+  .issueToolbar {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+  }
+  .viewControls {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .filterSummary,
+  .filters {
+    grid-column: 1/-1;
+  }
 }
 .issueGroupMenu[role="listbox"] {
   width: max-content;
 }
-.issueSearch {
-  flex: 1 1 10rem;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
+.searchField {
+  position: relative;
+  flex: 1;
   color: var(--muted);
 }
-
-.issueSearch > svg {
-  flex: none;
+.searchField > svg {
+  position: absolute;
+  left: var(--space-3);
+  pointer-events: none;
 }
-
-.issueSearch > :last-child {
-  flex: 1;
+.searchField > input[data-csg-control] {
+  padding-inline: var(--space-8) var(--space-2);
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+.searchField:has(button) > input[data-csg-control] {
+  padding-right: var(--space-8);
+}
+.searchField > button {
+  position: absolute;
+  right: var(--space-1);
+}
+.searchNotice {
+  color: var(--muted);
+  font: var(--text-xs-medium);
+}
+.filterPanel {
+  width: min(22rem, var(--radix-popover-content-available-width));
+  max-height: var(--radix-popover-content-available-height);
+  box-sizing: border-box;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-3);
+  font: var(--text-sm-normal);
+}
+.filterHeading,
+.filterFooter,
+.filterSummary {
+  justify-content: space-between;
+}
+.filterGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+  padding: var(--space-3) 0;
+}
+.filterGrid > div {
+  min-width: 0;
+  display: grid;
+  gap: var(--space-1);
+  grid-template-columns: minmax(0, 1fr);
+}
+.filterGrid > div > span {
+  font: var(--text-xs-medium);
+  color: var(--muted);
+}
+.filterFooter {
+  border-top: 1px solid var(--line);
+  padding-top: var(--space-3);
+  font: var(--text-xs-medium);
+}
+.filterFooter label {
+  cursor: pointer;
+}
+.filterSummary > div {
+  flex-wrap: wrap;
+  max-height: 4.25rem;
+  overflow: auto;
+  gap: var(--space-1);
+}
+.filterSummary > div > button {
+  max-width: 100%;
+  height: calc(var(--space-6) + var(--space-1));
+  padding-inline: var(--space-2);
+  gap: var(--space-1);
+  font: var(--text-xs-medium);
+}
+.filterSummary > div > button > span {
   min-width: 0;
 }
-
+.chipText {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.filterSummary > button {
+  flex: none;
+  font: var(--text-xs-medium);
+}
 .issueGroup {
   overflow: hidden;
   margin-bottom: var(--space-3);
@@ -615,10 +847,6 @@
 .issueGroup[data-lane="Review"] > h3 > svg,
 .issueGroup[data-lane="Blocked"] > h3 > svg {
   color: var(--warning-text);
-}
-
-.issueGroup[data-lane="Done"] > h3 > svg {
-  color: var(--success-text);
 }
 
 .issueRow {

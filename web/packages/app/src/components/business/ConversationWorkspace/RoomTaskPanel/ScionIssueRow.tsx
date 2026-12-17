@@ -44,7 +44,9 @@ export function ScionIssueRow({
       <span className={styles.issueNumber}>#{issue.number}</span>
       <span className={styles.issueMain}>
         <strong title={title}>{title}</strong>
-        {issue.kind ||
+        {showState ||
+        issue.is_handoff ||
+        issue.kind ||
         owner ||
         stage ||
         blocked ||
@@ -54,6 +56,7 @@ export function ScionIssueRow({
         issue.labels?.length ? (
           <span className={styles.issueMeta}>
             {issue.kind && <span className={styles.issueLabel}>{issueKindLabel(issue.kind, t)}</span>}
+            {issue.is_handoff && <span className={styles.issueLabel}>{t("scionHandoff")}</span>}
             {showState && <span>{t(stateLabel[lane(issue)])}</span>}
             {owner && <span>{owner}</span>}
             {stage && <span>{stage}</span>}

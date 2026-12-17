@@ -1,4 +1,8 @@
-import { SIDEBAR_COLLAPSED_STORAGE_KEY, WORKSPACE_GROUPS_COLLAPSED_STORAGE_KEY } from "./keys";
+import {
+  SCION_PAGE_SIZE_STORAGE_KEY,
+  SIDEBAR_COLLAPSED_STORAGE_KEY,
+  WORKSPACE_GROUPS_COLLAPSED_STORAGE_KEY,
+} from "./keys";
 import type { CollapsedWorkspaceGroups } from "@/models/routing";
 
 const DEFAULT_COLLAPSED_WORKSPACE_GROUPS: CollapsedWorkspaceGroups = {
@@ -35,4 +39,16 @@ export function writeWorkspacePreference(key: string, value: string): void {
   } catch {
     // Preferences still apply in memory when browser storage is unavailable.
   }
+}
+
+export const scionPageSizes = [10, 30, 50, 100];
+
+export function readScionPageSize(): number {
+  try {
+    const saved = Number(window.localStorage.getItem(SCION_PAGE_SIZE_STORAGE_KEY));
+    if (scionPageSizes.includes(saved)) return saved;
+  } catch {
+    // Storage can be disabled in an embedded browser.
+  }
+  return 30;
 }

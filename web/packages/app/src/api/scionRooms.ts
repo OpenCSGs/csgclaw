@@ -24,6 +24,8 @@ export type ScionIssue = {
   comments?: number;
   labels?: string[];
   milestone?: number;
+  milestone_title?: string;
+  is_handoff?: boolean;
   difficulty?: string;
   parent_repo?: string;
   linked_to_room?: boolean;
@@ -148,6 +150,13 @@ export function scionGraph(room: string, signal: AbortSignal) {
     },
   );
 }
+export function searchScionIssues(room: string, query: string, signal: AbortSignal) {
+  return get<{ issues: { number: number }[] | null; truncated: boolean }>(
+    endpoint(room) + "/scion?" + new URLSearchParams({ scope: "search", query }),
+    { signal, cache: "no-store" },
+  );
+}
+
 export function scionIssue(room: string, number: number, signal: AbortSignal) {
   return get<ScionIssue>(endpoint(room) + "/scion?issue=" + number, { signal, cache: "no-store" });
 }

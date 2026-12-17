@@ -197,6 +197,11 @@ func (s *testScion) Call(_ context.Context, name string, args map[string]any, de
 		assignees, _ := args["assignees"].([]string)
 		s.issues[n] = scionIssue{Number: n, State: "open", Lane: "ready", Kind: kind, Parent: parent, Title: title, Paths: paths, Assignees: assignees}
 		reply = s.issues[n]
+	case "issue_list":
+		if args["query"] != "body text" || args["state"] != "all" || args["limit"] != 2000 {
+			return fmt.Errorf("unexpected search arguments: %v", args)
+		}
+		reply = map[string]any{"issues": []scionIssue{{Number: 2, Body: "body text"}}, "truncated": true}
 	case "issue_graph":
 		nodes := []scionIssue{s.issues[1]}
 		if s.nativeClaims {
@@ -572,7 +577,7 @@ func TestScionRemoteRepositoryAndFiles(t *testing.T) {
 			nativeClaims: true,
 			issues: map[int]scionIssue{
 				1: {Number: 1, State: "open", Title: "outside plan", Paths: []string{"a.md"}},
-				2: {Number: 2, State: "open", Layer: 1},
+				2: {Number: 2, State: "open", Layer: 1, IsHandoff: true, MilestoneTitle: "Beta"},
 			},
 			graphEdges: []map[string]any{{
 				"from": 1, "from_repo": "acme/demo", "to": 2, "to_repo": "acme/demo", "kind": "blocked_by", "critical": true,
@@ -596,6 +601,10 @@ func TestScionRemoteRepositoryAndFiles(t *testing.T) {
 	check("connectors/scion/repositories", "", 200, `"repos":["acme/demo"]`)
 	check("connectors/scion/repositories", "agent-dev", 403, "")
 	check("rooms/"+room.ID+"/scion?scope=repository", "", 200, "outside plan")
+	check("rooms/"+room.ID+"/scion?scope=repository", "", 200, `"milestone_title":"Beta","is_handoff":true`)
+	check("rooms/"+room.ID+"/scion?scope=search&query=body+text", "", 200, `{"issues":[{"number":2}],"truncated":true}`)
+	check("rooms/"+room.ID+"/scion?scope=search&query=+", "", 400, "")
+	check("rooms/"+room.ID+"/scion?scope=search&query=body", "agent-dev", 403, "")
 	check("rooms/"+room.ID+"/scion?scope=repository", "", 200, `"edges":[{"from":1,"from_repo":"acme/demo","to":2,"to_repo":"acme/demo","kind":"blocked_by","critical":true}]`)
 	check("rooms/"+room.ID+"/scion?issue=1", "", 200, "a.md")
 	check("rooms/"+room.ID+"/scion?scope=repository", "agent-dev", 403, "")

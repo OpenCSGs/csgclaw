@@ -205,6 +205,8 @@ type scionIssue struct {
 	IndependentReview bool                   `json:"awaiting_independent_review,omitempty"`
 	Acceptance        string                 `json:"acceptance,omitempty"`
 	Milestone         int                    `json:"milestone,omitempty"`
+	MilestoneTitle    string                 `json:"milestone_title,omitempty"`
+	IsHandoff         bool                   `json:"is_handoff,omitempty"`
 	Difficulty        string                 `json:"difficulty,omitempty"`
 	ParentRepo        string                 `json:"parent_repo,omitempty"`
 	CommentCount      int                    `json:"comments,omitempty"`
@@ -489,6 +491,28 @@ func (h *Handler) handleScionBoard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer c.Close()
+	// issue_graph omits bodies. Search them in Scion and return only the
+	// matching numbers for intersection with the current room or graph.
+	if r.URL.Query().Get("scope") == "search" {
+		query := strings.TrimSpace(r.URL.Query().Get("query"))
+		if query == "" {
+			http.Error(w, "missing issue query", http.StatusBadRequest)
+			return
+		}
+		var matches struct {
+			Issues []struct {
+				Number int `json:"number"`
+			} `json:"issues"`
+			Truncated bool `json:"truncated"`
+		}
+		args := map[string]any{"query": query, "state": "all", "limit": 2000}
+		if err := c.Call(r.Context(), "issue_list", args, &matches); err != nil {
+			roomTaskError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, matches)
+		return
+	}
 	names := h.scionRoomActorNames(r.Context(), room)
 	linkedByDiscussion := map[int]bool{}
 	for _, message := range room.Messages {
