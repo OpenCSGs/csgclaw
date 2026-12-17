@@ -540,9 +540,6 @@ func (s *Controller) ensureCodexManager(ctx context.Context, forceRecreate bool)
 	existing, _ := s.Agent(ManagerUserID)
 	managerCredentials, managerInitShell := existing.RuntimeProvision()
 	managerRuntimeOptions := utils.CloneAnyMap(existing.RuntimeOptions)
-	if existing.ID == "" {
-		managerRuntimeOptions = newAgentToolDefaults(nil)
-	}
 	if err := s.validateMCPServers(ctx, RuntimeKindCodex, mcpServersSnapshotForAgent(managerMCPServers)); err != nil {
 		return Agent{}, err
 	}
@@ -823,9 +820,6 @@ func (s *Controller) persistManagerAgent(ctx context.Context, manager Agent, run
 
 	s.mu.Lock()
 	existing, exists := s.agents[ManagerUserID]
-	if !exists && manager.RuntimeOptions == nil {
-		manager.RuntimeOptions = newAgentToolDefaults(nil)
-	}
 	if exists {
 		manager.DisplayName = existing.DisplayName
 		if manager.RuntimeOptions == nil {
@@ -2329,10 +2323,7 @@ func isRuntimeRunning(a Agent) bool {
 // Existing records keep their effective settings until explicitly changed.
 func newAgentToolDefaults(options map[string]any) map[string]any {
 	next := maps.Clone(options)
-	if next == nil {
-		next = make(map[string]any)
-	}
-	next[agentruntime.ToolStatesOption] = map[string]any{"shell_tool": false}
+	delete(next, agentruntime.ToolStatesOption)
 	return next
 }
 
