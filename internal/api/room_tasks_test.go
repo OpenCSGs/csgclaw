@@ -461,6 +461,148 @@ func TestRoomManagerActionsRejectWorkerAndCreateOwnParent(t *testing.T) {
 	}
 }
 
+func TestModeratedManualPauseAndResume(t *testing.T) {
+	for _, action := range []string{"all", "manager"} {
+		t.Run(action, func(t *testing.T) {
+			messages := im.NewService()
+			for _, id := range []string{"dev", "qa"} {
+				if _, _, err := messages.EnsureAgentUser(im.EnsureAgentUserRequest{ID: id, Name: id, Role: "worker"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			room, err := messages.CreateRoom(im.CreateRoomRequest{Title: "Room", CreatorID: "admin", MemberIDs: []string{"dev", "qa"}, Type: apitypes.RoomTypeOnDemand, Locale: "zh"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			control := &roomStopControl{}
+			h := &Handler{im: messages, participantBridge: im.NewParticipantBridge(""), participantWork: control}
+			h.SetRoomTaskCore(taskcore.NewService())
+			manager, closeManager := h.participantBridge.Subscribe("manager")
+			defer closeManager()
+			s := h.roomTaskSvc
+			original, err := messages.CreateMessage(im.CreateMessageRequest{RoomID: room.ID, SenderID: "admin", Content: "Build and test"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			parent, err := s.Create(room.ID, original.ID, "admin", "Build and test", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			plan := []roomtask.PlanItem{{IDRef: "dev", Title: "Build", AssignedTo: "pt-dev"}, {IDRef: "qa", Title: "Test", AssignedTo: "pt-qa"}}
+			if err := s.Plan(room.ID, parent.ID, "", plan, true); err != nil {
+				t.Fatal(err)
+			}
+			for _, c := range s.List(room.ID) {
+				if c.ParentID != parent.ID {
+					continue
+				}
+				if err := s.Dispatch(room.ID, c.ID, ""); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := s.UpdateExecution(room.ID, c.ID, c.AssignedTo, taskcore.StatusInProgress, "", "", 1); err != nil {
+					t.Fatal(err)
+				}
+				control.leases = append(control.leases, apitypes.ParticipantWorkUpdate{
+					ParticipantID: c.AssignedTo, RoomID: room.ID, TaskID: c.ID, TaskAttempt: 1, LeaseID: worklease.NewID(),
+					RequestID: "turn-" + c.ID, Capabilities: []string{apitypes.ParticipantWorkCapabilityTurnStopV1},
+				})
+			}
+
+			stop := func(l apitypes.ParticipantWorkUpdate, query string) {
+				t.Helper()
+				path := "/api/v1/channels/csgclaw/participants/" + l.ParticipantID + "/work:stop" + query
+				out := performParticipantWorkRequest(t, h, http.MethodPost, path, apitypes.ParticipantWorkStopRequest{RoomID: room.ID, LeaseID: l.LeaseID, RequestID: l.RequestID})
+				if out.Code != http.StatusAccepted {
+					t.Fatal(out.Code, out.Body.String())
+				}
+			}
+			worker := control.leases[0]
+			if action == "all" {
+				for _, l := range control.leases {
+					control.confirm = func() {
+						if err := h.endRoomWorkerTurn(roomtask.WorkerTurnEnd{RoomID: room.ID, TaskID: l.TaskID, ParticipantID: l.ParticipantID, Attempt: 1, Stopped: true}); err != nil {
+							t.Fatal(err)
+						}
+					}
+					stop(l, "?stop_all=true")
+				}
+			} else {
+				managerTurn := apitypes.ParticipantWorkUpdate{ParticipantID: "pt-manager", RoomID: room.ID, LeaseID: worklease.NewID(), RequestID: original.ID, Capabilities: worker.Capabilities}
+				control.leases = append(control.leases, managerTurn)
+				control.confirm = func() {}
+				stop(managerTurn, "")
+				if err := s.WorkerSucceeded(room.ID, worker.TaskID, worker.ParticipantID, 1, "saved work"); err != nil {
+					t.Fatal(err)
+				}
+				if len(control.stops) != 1 {
+					t.Fatal("manager stop interrupted workers")
+				}
+			}
+			if len(manager) != 0 {
+				t.Fatal("worker feedback woke paused Manager")
+			}
+			if got, _ := s.Get(room.ID, parent.ID); !got.UserPaused || got.Report != "" || roomtask.Terminal(got.Status) {
+				t.Fatalf("goal not paused: %+v", got)
+			}
+			queued, err := h.roomExecutionContext(roomtask.TurnContextRequest{RoomID: room.ID, ParticipantID: "pt-manager", TaskID: worker.TaskID, SourceID: "old-event"})
+			if err != nil || !queued.Skip {
+				t.Fatal("queued feedback admitted", err)
+			}
+			start := func(source string) int {
+				return performParticipantWorkRequest(t, h, http.MethodPost, "/api/v1/rooms/"+room.ID+"/tasks/"+parent.ID+"/start", map[string]string{"source_message_id": source}).Code
+			}
+			if start(original.ID) != 409 || start("") != 409 {
+				t.Fatal("stale or missing source resumed work")
+			}
+			send := func(content string) string {
+				t.Helper()
+				msg, err := messages.CreateMessage(im.CreateMessageRequest{RoomID: room.ID, SenderID: "admin", Content: content})
+				if err != nil {
+					t.Fatal(err)
+				}
+				sender, _ := messages.User(msg.SenderID)
+				h.PublishParticipantEvent(im.Event{Type: im.EventTypeMessageCreated, RoomID: room.ID, Message: &msg, Sender: &sender})
+				select {
+				case event := <-manager:
+					ctx, err := h.roomExecutionContext(roomtask.TurnContextRequest{RoomID: room.ID, ParticipantID: "pt-manager", SourceID: event.MessageID})
+					if event.MessageID != msg.ID || err != nil || ctx.Skip || !strings.Contains(ctx.SnapshotJSON, `"user_paused":true`) {
+						t.Fatalf("missing paused goal: %+v %v", ctx, err)
+					}
+				default:
+					t.Fatal("user did not wake Manager")
+				}
+				return msg.ID
+			}
+			status := send("进度怎么样？")
+			if s.Dispatch(room.ID, worker.TaskID, "") == nil || start("") != 409 {
+				t.Fatal("progress query resumed work")
+			}
+			resume := send("继续")
+			if start(status) != 409 || start(resume) != 200 {
+				t.Fatal("only the latest user instruction can resume")
+			}
+			if got, _ := s.Get(room.ID, parent.ID); got.UserPaused {
+				t.Fatal("goal stayed paused")
+			}
+			if action == "manager" {
+				if result, _ := s.Get(room.ID, worker.TaskID); result.Status != taskcore.StatusReview || result.Result != "saved work" {
+					t.Fatal("lost the worker result")
+				}
+				return
+			}
+			if err := s.Dispatch(room.ID, worker.TaskID, ""); err != nil {
+				t.Fatal(err)
+			}
+			if task, _ := s.Get(room.ID, worker.TaskID); task.Attempt != 2 || task.ParentID != parent.ID {
+				t.Fatal("original plan was not reused")
+			}
+			if len(manager) != 0 {
+				t.Fatal("replayed old feedback")
+			}
+		})
+	}
+}
+
 func TestRoomParentStopTargetsOnlyItsCurrentExecution(t *testing.T) {
 	messages := im.NewService()
 	if _, _, err := messages.EnsureAgentUser(im.EnsureAgentUserRequest{ID: "dev", Name: "Dev", Role: "worker"}); err != nil {

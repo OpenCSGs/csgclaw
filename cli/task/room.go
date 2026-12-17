@@ -124,7 +124,7 @@ func (c cmd) runRoomAction(ctx context.Context, run *command.Context, action str
 		}
 		items = append([]apitypes.RoomTask{got.Task}, got.CreatedTasks...)
 	case "start":
-		got, err := client.StartRoomTask(ctx, resolvedRoomID, *taskID)
+		got, err := client.StartRoomTaskFromMessage(ctx, resolvedRoomID, *taskID, *sourceID)
 		if err != nil {
 			return err
 		}

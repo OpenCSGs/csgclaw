@@ -38,7 +38,7 @@ func (s *Service) AppendPlan(room, id, requestID, summary string, items []PlanIt
 				return nil
 			}
 		}
-		if Terminal(a.Root.Status) || a.Root.Status == taskcore.StatusStopping || len(a.Children) == 0 {
+		if a.Root.UserPaused || Terminal(a.Root.Status) || a.Root.Status == taskcore.StatusStopping || len(a.Children) == 0 {
 			return fmt.Errorf("append requires an unfinished, already planned parent")
 		}
 		if err := validatePlan(items, r, a.Children...); err != nil {

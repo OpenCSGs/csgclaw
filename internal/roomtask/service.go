@@ -298,7 +298,7 @@ func (s *Service) BeginRoomDeletion(room string) (func(), error) {
 
 func (s *Service) Plan(room, id, summary string, items []PlanItem, autoStart bool) error {
 	return s.change(room, id, func(r Roster, a *taskcore.Snapshot, allocate func() (string, error)) error {
-		if a.Root.ID != id || Terminal(a.Root.Status) || a.Root.Status == taskcore.StatusStopping {
+		if a.Root.UserPaused || a.Root.ID != id || Terminal(a.Root.Status) || a.Root.Status == taskcore.StatusStopping {
 			return fmt.Errorf("only a manager parent task can be planned")
 		}
 		if err := validatePlan(items, r); err != nil {
@@ -335,7 +335,20 @@ func (s *Service) Plan(room, id, summary string, items []PlanItem, autoStart boo
 
 // Start activates a planned parent. Only explicit Manager Dispatch starts workers.
 func (s *Service) Start(room, id string) error {
+	return s.StartFromMessage(room, id, time.Time{})
+}
+
+// StartFromMessage requires a newer human instruction to resume a paused goal.
+// The caller resolves the timestamp from the room, never from the Manager.
+func (s *Service) StartFromMessage(room, id string, sourceAt time.Time) error {
 	return s.change(room, id, func(r Roster, a *taskcore.Snapshot, _ func() (string, error)) error {
+		if a.Root.UserPaused && a.Root.ID == id {
+			if !sourceAt.After(a.Root.LastUserPauseAt) {
+				return fmt.Errorf("task paused by user; resume with the latest explicit user instruction as source_message_id")
+			}
+			a.Root.UserPaused, a.Root.UpdatedAt = false, time.Now().UTC()
+			return nil
+		}
 		if a.Root.ID != id || Terminal(a.Root.Status) || a.Root.Status == taskcore.StatusStopping || len(a.Children) == 0 {
 			return fmt.Errorf("a planned parent is required")
 		}
@@ -350,6 +363,9 @@ func appendEvent(a *taskcore.Snapshot, kind string, t *taskcore.Task, actor, sum
 	a.Events = append(a.Events, taskcore.TaskEvent{Type: kind, TaskID: t.ID, TargetID: t.AssignedTo, ActorID: actor, Summary: summary, Attempt: t.Attempt, CreatedAt: time.Now().UTC()})
 }
 func feedback(a *taskcore.Snapshot, r Roster, t *taskcore.Task, summary string) {
+	if a.Root.UserPaused {
+		return
+	}
 	a.Events = append(a.Events, taskcore.TaskEvent{Type: EventFeedback, TaskID: t.ID, TargetID: r.ManagerID, ActorID: t.AssignedTo, Summary: summary, Attempt: t.Attempt, CreatedAt: time.Now().UTC()})
 }
 func child(a *taskcore.Snapshot, id string) *taskcore.Task {
@@ -379,6 +395,9 @@ func (s *Service) Dispatch(room, id, assignee string) error {
 		t := child(a, id)
 		if t == nil || t.ParentID != a.Root.ID {
 			return fmt.Errorf("first-version dispatch requires a direct worker child")
+		}
+		if a.Root.UserPaused {
+			return fmt.Errorf("task paused by user; wait for explicit permission to resume with room_task_start")
 		}
 		if Terminal(a.Root.Status) || a.Root.Status == taskcore.StatusStopping {
 			return fmt.Errorf("parent task is stopping or has ended")
@@ -461,7 +480,7 @@ func (s *Service) UpdateWithCheckpoint(room, id, actor, status, result, reason s
 			return fmt.Errorf("parent execution has ended or execution requires recovery")
 		}
 		if status == taskcore.StatusInProgress {
-			if a.Root.Status == taskcore.StatusStopping || t.Status != taskcore.StatusAssigned || t.DispatchedAt == nil || !dependenciesReady(a, t) {
+			if a.Root.UserPaused || a.Root.Status == taskcore.StatusStopping || t.Status != taskcore.StatusAssigned || t.DispatchedAt == nil || !dependenciesReady(a, t) {
 				return fmt.Errorf("only a valid dispatched task with accepted dependencies can be claimed")
 			}
 			t.ClaimedBy = actor
@@ -518,7 +537,7 @@ func (s *Service) Review(room, id string, attempt int, accept bool, summary stri
 		// A Worker may classify failing tests as failed even though it delivered
 		// a complete defect report. Manager can explicitly accept that work.
 		reportedFailure := t.Status == taskcore.StatusFailed && strings.TrimSpace(t.Result) != ""
-		if Terminal(a.Root.Status) || a.Root.Status == taskcore.StatusStopping || t.RecoveryRequired || (t.Status != taskcore.StatusReview && !reportedFailure) {
+		if a.Root.UserPaused || Terminal(a.Root.Status) || a.Root.Status == taskcore.StatusStopping || t.RecoveryRequired || (t.Status != taskcore.StatusReview && !reportedFailure) {
 			return fmt.Errorf("only submitted results can be reviewed")
 		}
 		t.Review, t.ReviewedBy = summary, r.ManagerID
@@ -553,6 +572,9 @@ func (s *Service) Report(room, id, outcome, summary string) (taskcore.Task, erro
 				return fmt.Errorf("parent already has a different final report")
 			}
 			return nil
+		}
+		if a.Root.UserPaused {
+			return fmt.Errorf("task paused by user; resume or explicitly stop before reporting")
 		}
 		if a.Root.Status == taskcore.StatusStopping && outcome != "stopped" {
 			return fmt.Errorf("stopping parent requires a stopped outcome")

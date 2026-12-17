@@ -83,8 +83,14 @@ func (c *Client) ReviewRoomTask(ctx context.Context, roomID, taskID string, req 
 	return result, err
 }
 func (c *Client) StartRoomTask(ctx context.Context, roomID, taskID string) (apitypes.StartRoomTaskResponse, error) {
+	return c.StartRoomTaskFromMessage(ctx, roomID, taskID, "")
+}
+func (c *Client) StartRoomTaskFromMessage(ctx context.Context, roomID, taskID, sourceID string) (apitypes.StartRoomTaskResponse, error) {
 	var result apitypes.StartRoomTaskResponse
-	err := c.DoJSON(ctx, http.MethodPost, roomTasksPath(roomID)+"/"+url.PathEscape(taskID)+"/start", struct{}{}, &result)
+	req := struct {
+		SourceMessageID string `json:"source_message_id,omitempty"`
+	}{sourceID}
+	err := c.DoJSON(ctx, http.MethodPost, roomTasksPath(roomID)+"/"+url.PathEscape(taskID)+"/start", req, &result)
 	return result, err
 }
 

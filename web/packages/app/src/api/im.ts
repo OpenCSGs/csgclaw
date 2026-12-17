@@ -263,8 +263,10 @@ export function createUserRequest(payload: CreateUserPayload): Promise<IMUser> {
 export function stopParticipantWorkRequest(
   participantID: ParticipantWorkUpdate["participant_id"],
   payload: StopParticipantWorkPayload,
+  scope?: "all",
 ): Promise<StopParticipantWorkResponse> {
-  return post(`api/v1/channels/csgclaw/participants/${encodeURIComponent(participantID)}/work:stop`, payload);
+  const query = scope === "all" ? "?stop_all=true" : "";
+  return post(`api/v1/channels/csgclaw/participants/${encodeURIComponent(participantID)}/work:stop${query}`, payload);
 }
 
 export function retryImageGenerationRequest(

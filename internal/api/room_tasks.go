@@ -328,7 +328,25 @@ func (h *Handler) handleStartRoomTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	room, id := pathValue(r, "id"), pathValue(r, "task_id")
-	if err := h.roomTaskSvc.Start(room, id); err != nil {
+	var req struct {
+		SourceMessageID string `json:"source_message_id"`
+	}
+	if r.ContentLength != 0 {
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
+	var sourceAt time.Time
+	if req.SourceMessageID != "" {
+		latest, at := h.im.LatestOnDemandHuman(room)
+		if latest != req.SourceMessageID {
+			http.Error(w, "resume requires the latest user message in this room", http.StatusConflict)
+			return
+		}
+		sourceAt = at
+	}
+	if err := h.roomTaskSvc.StartFromMessage(room, id, sourceAt); err != nil {
 		roomTaskError(w, err)
 		return
 	}

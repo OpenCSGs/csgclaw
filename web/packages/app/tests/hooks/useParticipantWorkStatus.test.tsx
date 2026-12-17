@@ -253,7 +253,7 @@ describe("useParticipantWorkStatus", () => {
     expect(result.current.workingParticipantsForRoom("room-1")).toEqual([]);
   });
 
-  it("posts a stop request for the exact participant lease", async () => {
+  it.each([undefined, "all"] as const)("posts an exact lease stop with scope %s", async (scope) => {
     const fetchMock = vi.fn(
       async () =>
         new Response(
@@ -274,18 +274,21 @@ describe("useParticipantWorkStatus", () => {
     const { result } = renderHook(() => useParticipantWorkStatus({ agents: [], users: [] }));
 
     await act(async () => {
-      await result.current.stopWorkingTurn({
-        id: "user-worker",
-        leaseID: "lease-2",
-        name: "Worker",
-        participantID: "pt-worker",
-        requestID: "message-2",
-        roomID: "room-1",
-      });
+      await result.current.stopWorkingTurn(
+        {
+          id: "user-worker",
+          leaseID: "lease-2",
+          name: "Worker",
+          participantID: "pt-worker",
+          requestID: "message-2",
+          roomID: "room-1",
+        },
+        scope,
+      );
     });
 
     expect(fetchMock).toHaveBeenCalledWith(
-      "api/v1/channels/csgclaw/participants/pt-worker/work:stop",
+      "api/v1/channels/csgclaw/participants/pt-worker/work:stop" + (scope ? "?stop_all=true" : ""),
       expect.objectContaining({
         body: JSON.stringify({
           lease_id: "lease-2",
@@ -352,8 +355,6 @@ describe("useParticipantWorkStatus", () => {
         }),
       ),
     );
-    expect(result.current.workingParticipantsForRoom("room-1")[0]).toEqual(
-      expect.objectContaining({ canSteer: true }),
-    );
+    expect(result.current.workingParticipantsForRoom("room-1")[0]).toEqual(expect.objectContaining({ canSteer: true }));
   });
 });

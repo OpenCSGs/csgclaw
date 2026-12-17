@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 )
 
@@ -108,6 +109,45 @@ func (h *Handler) handleRoomTaskRecover(w http.ResponseWriter, r *http.Request) 
 	t, _ := h.roomTaskSvc.Get(room, id)
 	writeJSON(w, http.StatusOK, h.apiRoomTask(t))
 }
+
+// Pause before runtime cancellation can synchronously publish a worker outcome.
+// A Manager turn can be unscoped or carry the ID of a worker's feedback.
+func (h *Handler) pauseParticipantGoals(participantID string, req apitypes.ParticipantWorkStopRequest, all bool) error {
+	reader, ok := h.participantWork.(roomWorkReader)
+	if !ok {
+		return nil
+	}
+	roster, ok := h.roomSchedulingContext(req.RoomID)
+	if !ok {
+		return nil
+	}
+	manager := h.participantBridgeTargetForRoomMember(roster.ManagerID).matches(participantID)
+	if !manager && !all {
+		return nil
+	}
+	for _, work := range reader.ActiveWork(req.RoomID) {
+		if work.RoomID != req.RoomID || work.ParticipantID != participantID || work.LeaseID != req.LeaseID ||
+			work.RequestID != req.RequestID || !slices.Contains(work.Capabilities, apitypes.ParticipantWorkCapabilityTurnStopV1) {
+			continue
+		}
+		if manager {
+			for _, t := range h.roomTaskSvc.List(req.RoomID) {
+				if t.ParentID == "" && !roomtask.Terminal(t.Status) && !t.UserPaused {
+					if err := h.roomTaskSvc.PauseByUser(req.RoomID, t.ID, roster.ManagerID, 0); err != nil {
+						return err
+					}
+				}
+			}
+			return nil
+		}
+		task, found := h.roomTaskSvc.Get(req.RoomID, h.roomTaskIdentityForWork(req.RoomID, work))
+		if found && task.ParentID != "" && h.roomTaskExecutionMatches(req.RoomID, task, task.Attempt, work) {
+			return h.roomTaskSvc.PauseByUser(req.RoomID, task.ID, task.AssignedTo, task.Attempt)
+		}
+	}
+	return nil
+}
+
 func (h *Handler) handleRoomTaskStop(w http.ResponseWriter, r *http.Request) {
 	if !h.requireRoomManager(w, r) {
 		return

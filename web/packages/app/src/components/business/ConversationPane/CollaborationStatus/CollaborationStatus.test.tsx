@@ -95,7 +95,10 @@ describe("collaboration status dock", () => {
     expect(screen.queryByRole("button", { name: "Stop all" })).not.toBeInTheDocument();
     rerender(<CollaborationStatus {...props} participants={[participant, qa, viewer]} />);
     await user.click(screen.getByRole("button", { name: "Stop all" }));
-    expect(onStop.mock.calls).toEqual([[participant], [qa]]);
+    expect(onStop.mock.calls).toEqual([
+      [participant, "all"],
+      [qa, "all"],
+    ]);
     onStop.mockClear();
     const stopping = { ...participant, stopping: true };
     rerender(<CollaborationStatus {...props} participants={[stopping, { ...qa, stopSending: true }]} />);
@@ -103,7 +106,7 @@ describe("collaboration status dock", () => {
     const failed = { ...qa, stopError: "Retry" };
     rerender(<CollaborationStatus {...props} participants={[stopping, failed]} />);
     await user.click(screen.getByRole("button", { name: "Stop all" }));
-    expect(onStop.mock.calls).toEqual([[failed]]);
+    expect(onStop.mock.calls).toEqual([[failed, "all"]]);
   });
 
   it("exposes pending members and failures without expanding anything", () => {
