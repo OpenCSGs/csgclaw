@@ -180,6 +180,14 @@ func TestScionTurnUsesCurrentRoleAndDirectHandoffs(t *testing.T) {
 		}
 		current.ScionCoordinator = false
 		asMember, err := p.Project("a", current)
+		for _, rules := range []string{asMember, asLeader} {
+			if !strings.Contains(rules, "room_scion_tools") || !strings.Contains(rules, "room_scion_call") {
+				t.Fatal("missing native Scion MCP guidance")
+			}
+			if !strings.Contains(rules, "Never search Keychain") || !strings.Contains(rules, "Never run scn") || strings.Contains(rules, "workspace_files") != !flow {
+				t.Fatal("missing delegated identity guidance or inappropriate delivery mode")
+			}
+		}
 		if err != nil || strings.Contains(asMember, "Delegate using the issue.") ||
 			!strings.Contains(asMember, "Pass actionable work and accepted results directly to the next member.") ||
 			!strings.Contains(asMember, "claim a ready, unassigned issue") ||

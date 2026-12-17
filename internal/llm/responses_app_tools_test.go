@@ -17,6 +17,36 @@ import (
 	"csgclaw/internal/config"
 )
 
+func TestScionReplayDuplicateRoomID(t *testing.T) {
+	const original = `{"room_id":"r","number":38,"operation":"comment","body":"hello","room_id":"r"}`
+	const clean = `{"body":"hello","number":38,"operation":"comment","room_id":"r"}`
+	profile := agent.AgentProfile{Provider: agent.ProviderOpenCSG}
+	call := map[string]any{"type": "function_call", "name": "room_scion_work", "arguments": original}
+	other := map[string]any{"type": "function_call", "name": "other", "arguments": original}
+	result := map[string]any{"type": "function_call_output", "output": original}
+	native := map[string]any{"type": "function_call", "name": "room_scion_call", "arguments": `{"room_id":"r","name":"commit","arguments":{"id":9007199254740993},"room_id":"r"}`}
+	payload := map[string]any{"input": []any{call, native, other, result}}
+	frame, err := json.Marshal(map[string]any{"type": "response.create", "response": payload})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mergeResponsesPayload(payload, agent.AgentProfile{Provider: agent.ProviderAPI})
+	if call["arguments"] != original {
+		t.Fatal("changed history outside the gateway")
+	}
+	mergeResponsesPayload(payload, profile)
+	if native["arguments"] != `{"arguments":{"id":9007199254740993},"name":"commit","room_id":"r"}` {
+		t.Fatal("native arguments changed during replay")
+	}
+	if call["arguments"] != clean || other["arguments"] != original || result["output"] != original {
+		t.Fatal("unexpected change to replay history")
+	}
+	quoted, _ := json.Marshal(clean)
+	if !strings.Contains(string(rewriteResponsesWebsocketClientPayload(frame, profile)), string(quoted)) {
+		t.Fatal("websocket replay was not normalized")
+	}
+}
+
 func appToolsResponseService(t *testing.T, baseURL string) *Service {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())

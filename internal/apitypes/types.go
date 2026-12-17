@@ -328,6 +328,8 @@ type ScionIssueLink struct {
 	// Receipt identifies the exact checkpoint acknowledged by Scion. A released
 	// claim and a completed claim can both return to the ready queue.
 	Receipt string `json:"receipt,omitempty"`
+	// The verified head of the same review after a follow-up commit landed.
+	LandedHead string `json:"landed_head,omitempty"`
 }
 
 // ScionWork records which remote issues this room created. Credentials and leases never persist here.

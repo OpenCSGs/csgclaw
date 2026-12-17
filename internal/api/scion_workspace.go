@@ -217,6 +217,7 @@ type scionIssue struct {
 	Body              string                 `json:"body,omitempty"`
 	Comments          []scionComment         `json:"comment_list,omitempty"`
 	WorkspaceReview   int                    `json:"workspace_review,omitempty"`
+	ReviewError       string                 `json:"workspace_review_error,omitempty"`
 	WorkspaceOwner    string                 `json:"workspace_owner,omitempty"`
 	WorkspaceCommit   string                 `json:"workspace_commit,omitempty"`
 	Kind              string                 `json:"kind,omitempty"`
@@ -480,6 +481,16 @@ func decorateRepositoryProgress(room apitypes.Room, issue *scionIssue) {
 	issue.WorkspaceCommit = linkedScionCheckpoint(*issue, link).Commit
 }
 
+// Single-issue views can check the live review. Keep the board's bulk path
+// local, and leave issue details readable if a review lookup fails.
+func refreshRepositoryRevision(ctx context.Context, c scionClient, room apitypes.Room, issue *scionIssue) {
+	revision, err := repositoryDeliveryRevision(ctx, c, room, *issue)
+	issue.WorkspaceCommit = revision
+	if err != nil {
+		issue.ReviewError = "Cannot verify this delivery. Check review_status before retrying."
+	}
+}
+
 func (h *Handler) handleScionBoard(w http.ResponseWriter, r *http.Request) {
 	room, ok := h.scionRoomForUser(w, r)
 	if !ok {
@@ -555,6 +566,9 @@ func (h *Handler) handleScionBoard(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		decorate(&issue)
+		if repositoryWork {
+			refreshRepositoryRevision(r.Context(), c, room, &issue)
+		}
 		issue.Permissions = h.scionPermissionsForIssue(r.Context(), room, issue)
 		writeJSON(w, 200, struct {
 			scionIssue

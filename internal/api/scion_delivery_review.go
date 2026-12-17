@@ -10,15 +10,23 @@ import (
 )
 
 type scionDeliveryReview struct {
-	Number    int            `json:"number"`
-	State     string         `json:"state"`
-	Head      string         `json:"head"`
-	Target    string         `json:"target"`
-	Landed    string         `json:"landed,omitempty"`
-	URL       string         `json:"url"`
-	Checks    string         `json:"checks_state,omitempty"`
-	Readiness map[string]any `json:"readiness,omitempty"`
-	Queued    bool           `json:"queued,omitempty"`
+	SourceBranch string                `json:"source_branch,omitempty"`
+	SourceRepo   string                `json:"source_repo,omitempty"`
+	Revisions    []scionReviewRevision `json:"revisions,omitempty"`
+	Number       int                   `json:"number"`
+	State        string                `json:"state"`
+	Head         string                `json:"head"`
+	Target       string                `json:"target"`
+	Landed       string                `json:"landed,omitempty"`
+	URL          string                `json:"url"`
+	Checks       string                `json:"checks_state,omitempty"`
+	Readiness    map[string]any        `json:"readiness,omitempty"`
+	Queued       bool                  `json:"queued,omitempty"`
+}
+
+type scionReviewRevision struct {
+	Revision int    `json:"revision"`
+	Head     string `json:"head"`
 }
 
 func (h *Handler) scionDeliveryReview(ctx context.Context, c scionClient, room apitypes.Room, actor string, item apitypes.ScionWorkItem, op string) (scionDeliveryReview, error) {

@@ -180,6 +180,9 @@ func (p *ContextProjector) Project(conversationID string, current PrivateTurnCon
 		out.WriteString(scionInstructions(current.Role))
 		out.WriteString(scionFileReadInstructions)
 		if current.Role == TurnRoleScion {
+			if !current.ScionFlow {
+				out.WriteString(scionRepositoryDeliveryInstructions)
+			}
 			if current.ScionCoordinator {
 				out.WriteString(scionCoordinatorInstructions)
 				instructions, _ := json.Marshal(current.CoordinatorInstructions)

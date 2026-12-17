@@ -1636,8 +1636,35 @@ func mergeProfilePayload(payload map[string]any, profile agent.AgentProfile) {
 	}
 }
 
+// Codex can replay an already executed Scion call with two room_id fields.
+// The gateway rejects the entire turn. Keep the last value as the tool did,
+// without changing live calls, tool results or unrelated histories.
+func normalizeScionReplay(payload map[string]any) {
+	input, _ := payload["input"].([]any)
+	for _, raw := range input {
+		item, _ := raw.(map[string]any)
+		name, _ := item["name"].(string)
+		if item["type"] != "function_call" || !strings.HasPrefix(strings.TrimPrefix(name, "mcp__csgclaw__"), "room_scion_") {
+			continue
+		}
+		args, _ := item["arguments"].(string)
+		if strings.Count(args, `"room_id"`) < 2 {
+			continue
+		}
+		var fields map[string]json.RawMessage
+		if json.Unmarshal([]byte(args), &fields) == nil && fields["room_id"] != nil {
+			if fixed, err := json.Marshal(fields); err == nil {
+				item["arguments"] = string(fixed)
+			}
+		}
+	}
+}
+
 func mergeResponsesPayload(payload map[string]any, profile agent.AgentProfile) {
 	payload["model"] = strings.TrimSpace(profile.ModelID)
+	if isOpenCSGGateway(profile) {
+		normalizeScionReplay(payload)
+	}
 	for key, value := range profile.RequestOptions {
 		key = strings.TrimSpace(key)
 		if key == "" || strings.EqualFold(key, "model") || strings.EqualFold(key, "reasoning_effort") {

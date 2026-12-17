@@ -265,7 +265,7 @@ func TestScionCancellationStopsMatchingTurnWithoutDelivery(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"relations":[{"kind":"blocked_by","number":18,"state":"closed","close_reason":"not_planned"}]}`), &successor); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := repositoryInputVersions(t.Context(), remote, successor); err == nil {
+	if _, err := repositoryInputVersions(t.Context(), remote, room, successor); err == nil {
 		t.Fatal("cancelled prerequisite unblocked work")
 	}
 }

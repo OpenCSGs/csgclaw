@@ -51,12 +51,12 @@ func (h *Handler) prepareScionHandoff(ctx context.Context, args map[string]any, 
 			}
 			topic = requested
 		}
-		revision, err = handoffRevision(issue)
-		if err != nil {
+		if _, err := handoffRevision(issue); err != nil {
 			return err
 		}
-		if p := linkedScionCheckpoint(issue, room.ScionIssueLinks[number]); p.Commit != "" {
-			revision = p.Commit
+		revision, err = repositoryDeliveryRevision(ctx, c, room, issue)
+		if err != nil {
+			return err
 		}
 		if revision == "" && latestScionProgress(issue).Commit != "" && !h.participantBridgeTargetForRoomMember(actor).matches(room.CoordinatorID) {
 			return fmt.Errorf("issue #%d has an unconfirmed file. Verify it and deliver the existing branch before handing it off", number)
@@ -77,7 +77,7 @@ func (h *Handler) prepareScionHandoff(ctx context.Context, args map[string]any, 
 			if issue.Kind == "epic" || issue.Lane != "ready" || issue.State != "open" || issue.Claim != nil || issue.Submission != nil || issue.BlockedTriage || issue.EffectiveLane == "blocked" || linkedScionCheckpoint(issue, room.ScionIssueLinks[issue.Number]).Commit != "" {
 				return fmt.Errorf("issue #%d is not ready for assignment", issue.Number)
 			}
-			if _, err := repositoryInputVersions(ctx, c, issue); err != nil {
+			if _, err := repositoryInputVersions(ctx, c, room, issue); err != nil {
 				return err
 			}
 		} else if issue.State == "open" && target != room.CoordinatorID {

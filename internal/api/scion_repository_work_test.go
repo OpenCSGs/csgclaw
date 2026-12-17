@@ -204,18 +204,18 @@ func TestScionReviewRejectsChangedInput(t *testing.T) {
 		t.Fatal(err)
 	}
 	remote.issues[2] = review
-	if _, err := repositoryInputVersions(t.Context(), remote, review); err == nil {
+	if _, err := repositoryInputVersions(t.Context(), remote, room, review); err == nil {
 		t.Fatal("accepted local-only input")
 	}
 	source.Progress = []scionProgress{{Branch: "test", Commit: strings.Repeat("a", 66)}}
 	remote.issues[1] = source
-	inputs, err := repositoryInputVersions(t.Context(), remote, review)
+	inputs, err := repositoryInputVersions(t.Context(), remote, room, review)
 	if err != nil || inputs[1] != source.Progress[0].Commit {
 		t.Fatal(inputs, err)
 	}
 	source.Progress[0].Commit = strings.Repeat("b", 66)
 	remote.issues[1] = source
-	if _, err := h.deliverRepositoryScionIssue(t.Context(), remote, room.ScionRepository, review, &conversationLease{inputs: inputs}, scionWorkInput{}); err == nil || !strings.Contains(err.Error(), "versions changed") {
+	if _, err := h.deliverRepositoryScionIssue(t.Context(), remote, room, review, &conversationLease{inputs: inputs}, scionWorkInput{}); err == nil || !strings.Contains(err.Error(), "versions changed") {
 		t.Fatal(err)
 	}
 }
