@@ -981,8 +981,8 @@ func TestCreateWorkerUsesCodexRuntimeWhenRequested(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateWorker() error = %v", err)
 	}
-	if agentruntime.ToolEnabled(got.RuntimeOptions, "shell_tool") {
-		t.Fatal("new worker must not run shell commands before authorization")
+	if !agentruntime.ToolEnabled(got.RuntimeOptions, "shell_tool") {
+		t.Fatal("new worker must have Shell enabled by default")
 	}
 	if got.RuntimeKind != RuntimeKindCodex {
 		t.Fatalf("CreateWorker().RuntimeKind = %q, want %q", got.RuntimeKind, RuntimeKindCodex)
@@ -1077,6 +1077,9 @@ func TestCreateWorkerUsesDSHRuntimeAndPersistsBeforeNew(t *testing.T) {
 				}
 				if persisted.RuntimeKind != RuntimeKindDSH || persisted.RuntimeName != RuntimeNameDSH || persisted.SandboxEnabled {
 					t.Fatalf("persisted DSH selection = %q/%q/%t", persisted.RuntimeKind, persisted.RuntimeName, persisted.SandboxEnabled)
+				}
+				if !agentruntime.ToolEnabled(persisted.RuntimeOptions, "shell_tool") {
+					t.Fatal("new DSH runtime must start with Shell enabled")
 				}
 				if got, want := spec.Profile.BaseURL, "http://127.0.0.1:18080/api/v1/agents/agent-dsh/llm"; got != want {
 					t.Fatalf("DSH profile base URL = %q, want %q", got, want)
