@@ -1,7 +1,8 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { vi } from "vitest";
+import { afterEach, vi } from "vitest";
+import { SCION_PAGE_SIZE_STORAGE_KEY } from "@/shared/storage/keys";
 import { normalizeTaskList } from "@/models/tasks";
 import { createTranslator } from "@/shared/i18n";
 import {
@@ -12,6 +13,7 @@ import {
   roomFlow,
   scionBoard,
   scionGraph,
+  searchScionIssues,
   scionIssue,
   postScionIssueComment,
   updateScionIssue,
@@ -22,6 +24,7 @@ import { ScionPlan } from "./ScionPlan";
 
 vi.mock("@/api/scionRooms", () => ({
   roomFlow: vi.fn(),
+  searchScionIssues: vi.fn().mockResolvedValue({ issues: [], truncated: false }),
   approveFlowStage: vi.fn(),
   scionGraph: vi
     .fn()
@@ -322,6 +325,242 @@ it("opens the repository issue list directly in a Scion room", async () => {
   expect(vi.mocked(scionBoard).mock.calls).toHaveLength(roomBoard);
 });
 
+afterEach(() => window.localStorage.removeItem(SCION_PAGE_SIZE_STORAGE_KEY));
+
+function showIssueList(nodes: ScionIssue[], pageSize?: number) {
+  if (pageSize) window.localStorage.setItem(SCION_PAGE_SIZE_STORAGE_KEY, String(pageSize));
+  const client = new QueryClient();
+  const key = ["scion-graph", room.id, true];
+  const update = (items: ScionIssue[]) => client.setQueryData(key, { nodes: items, truncated: false });
+  update(nodes);
+  client.setQueryDefaults(key, { staleTime: Infinity });
+  render(
+    <QueryClientProvider client={client}>
+      <ScionTasks
+        room={{ ...room, type: "scion" }}
+        tasks={[]}
+        t={t}
+        onRefresh={() => {}}
+        refreshing={false}
+        loading={false}
+        error=""
+      />
+    </QueryClientProvider>,
+  );
+  return update;
+}
+
+function issueRows() {
+  return screen.getAllByRole("button", { name: /^#\d+ / }).map((row) => row.getAttribute("aria-label"));
+}
+
+const issueSample = Array.from(
+  { length: 29 },
+  (_, i): ScionIssue => ({
+    number: i + 1,
+    title: `Task ${i + 1}`,
+    state: i < 16 ? "open" : "closed",
+    board_lane: i < 7 ? "blocked" : i < 16 ? "ready" : "done",
+    close_reason: i === 28 ? "not_planned" : undefined,
+    critical: false,
+    layer: 0,
+  }),
+);
+
+it("filters the full list by closure and pages across status groups without losing issues", async () => {
+  const user = userEvent.setup();
+  showIssueList(issueSample, 10);
+  const status = within(screen.getByRole("group", { name: "议题状态" }));
+  expect(status.getAllByRole("button").map((button) => button.textContent)).toEqual([
+    "未关闭 16",
+    "已关闭 13",
+    "全部 29",
+  ]);
+  expect(status.getByRole("button", { name: "未关闭 16", pressed: true })).toBeVisible();
+  const pager = within(screen.getByRole("navigation", { name: "议题分页" }));
+  expect(pager.getByRole("button", { name: "上一页" })).toBeDisabled();
+  const first = issueRows();
+  expect(first).toHaveLength(10);
+  expect(screen.getByRole("heading", { name: "受阻 7" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "就绪 9" })).toBeVisible();
+  await user.click(pager.getByRole("button", { name: "下一页" }));
+  expect(pager.getByRole("button", { name: "下一页" })).toBeDisabled();
+  expect([...first, ...issueRows()]).toEqual(issueSample.slice(0, 16).map((i) => `#${i.number} ${i.title}`));
+  await user.click(status.getByRole("button", { name: "已关闭 13" }));
+  expect(issueRows()[0]).toBe("#17 Task 17");
+  await user.click(screen.getByRole("button", { name: "第 2 页" }));
+  expect(issueRows()).toEqual(["#27 Task 27", "#28 Task 28", "#29 Task 29"]);
+  await user.click(status.getByRole("button", { name: "全部 29" }));
+  expect(issueRows()[0]).toBe("#1 Task 1");
+  await user.click(screen.getByRole("button", { name: "第 3 页" }));
+  expect(issueRows()).toHaveLength(9);
+  await user.click(screen.getByRole("button", { name: "上一页" }));
+  expect(issueRows()[0]).toBe("#11 Task 11");
+});
+
+it("resets the page on search and clamps it when a refresh closes the last visible issue", async () => {
+  const user = userEvent.setup();
+  const update = showIssueList(issueSample, 10);
+  const search = screen.getByRole("textbox", { name: t("scionIssueSearch") });
+  await user.click(screen.getByRole("button", { name: "下一页" }));
+  await user.type(search, "#1");
+  expect(screen.getByRole("button", { name: "未关闭 8" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "已关闭 3" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "全部 11" })).toBeVisible();
+  expect(screen.queryByRole("navigation")).not.toBeInTheDocument();
+  await user.clear(search);
+  expect(issueRows()[0]).toBe("#1 Task 1");
+  await user.click(screen.getByRole("button", { name: "下一页" }));
+  act(() => {
+    update(issueSample.map((issue) => (issue.number > 10 ? { ...issue, state: "closed" } : issue)));
+  });
+  await waitFor(() => expect(screen.queryByRole("navigation")).not.toBeInTheDocument());
+  expect(issueRows()).toHaveLength(10);
+  act(() => {
+    update(issueSample);
+  });
+  expect(await screen.findByRole("button", { name: "上一页" })).toBeDisabled();
+});
+
+it("keeps the first and last pages reachable and resets pagination when regrouping", async () => {
+  const user = userEvent.setup();
+  showIssueList(
+    Array.from({ length: 81 }, (_, i) => ({
+      ...issueSample[0],
+      number: i + 1,
+      title: `Task ${i + 1}`,
+      assignees: i === 0 ? ["Alice", "Bob"] : ["Alice"],
+    })),
+    10,
+  );
+  const page = (n: number) => screen.getByRole("button", { name: `第 ${n} 页` });
+  await user.click(page(3));
+  await user.click(screen.getByRole("button", { name: "下一页" }));
+  expect(page(4)).toHaveAttribute("aria-current", "page");
+  await user.click(page(9));
+  expect(issueRows()).toEqual(["#81 Task 81"]);
+  await user.click(screen.getByRole("combobox", { name: t("scionIssueGroup") }));
+  await user.click(screen.getByRole("option", { name: t("scionByAgent") }));
+  expect(page(1)).toHaveAttribute("aria-current", "page");
+  expect(new Set(issueRows()).size).toBe(10);
+  expect(screen.getByRole("heading", { name: "Bob 1" })).toBeVisible();
+  await user.click(page(2));
+  expect(issueRows()[0]).toBe("#11 Task 11");
+  expect(screen.queryByRole("heading", { name: "Bob 1" })).not.toBeInTheDocument();
+});
+
+it("slides page numbers in both directions, jumps by five or directly, and remembers the chosen size", async () => {
+  const user = userEvent.setup();
+  showIssueList(Array.from({ length: 404 }, (_, i) => ({ ...issueSample[0], number: i + 1, title: "Task" })));
+  const nav = within(screen.getByRole("navigation"));
+  const numbers = () =>
+    nav
+      .getAllByRole("button")
+      .map((b) => b.textContent)
+      .filter(Boolean);
+  expect(issueRows()).toHaveLength(30);
+  expect(numbers()).toEqual(["1", "2", "3", "4", "5", "…", "14"]);
+  await user.click(nav.getByRole("button", { name: "跳至第 6 页" }));
+  expect(numbers()).toEqual(["1", "…", "5", "6", "7", "…", "14"]);
+  expect(screen.getByText("151–180 / 404 条")).toBeVisible();
+  await user.click(nav.getByRole("button", { name: "下一页" }));
+  expect(numbers()).toEqual(["1", "…", "6", "7", "8", "…", "14"]);
+  await user.click(nav.getByRole("button", { name: "上一页" }));
+  expect(nav.getByRole("button", { name: "第 6 页" })).toHaveAttribute("aria-current", "page");
+  const settings = screen.getByRole("button", { name: "分页设置" });
+  expect(screen.queryByRole("spinbutton")).not.toBeInTheDocument();
+  await user.click(settings);
+  const jump = screen.getByRole("spinbutton");
+  await user.type(jump, "15{Enter}");
+  expect(jump).toBeInvalid();
+  await user.clear(jump);
+  await user.type(jump, "14{Enter}");
+  expect(numbers()).toEqual(["1", "…", "10", "11", "12", "13", "14"]);
+  expect(issueRows()).toHaveLength(14);
+  expect(screen.queryByRole("spinbutton")).not.toBeInTheDocument();
+  await user.click(settings);
+  await user.click(screen.getByRole("radio", { name: "50" }));
+  expect(screen.getByText("1–50 / 404 条")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "全部 404" }));
+  expect(issueRows()).toHaveLength(50);
+  expect(window.localStorage.getItem(SCION_PAGE_SIZE_STORAGE_KEY)).toBe("50");
+});
+
+it("combines issue filters by IDs and actual handoffs, clears individual conditions, and sorts across groups", async () => {
+  const user = userEvent.setup();
+  const shared = {
+    author: "a1",
+    actor_display_names: { a1: "小明", u1: "小红" },
+    assignees: ["u1", "u2"],
+    labels: ["UI", "all"],
+    milestone: 3,
+    milestone_title: "Beta",
+    priority: "high",
+    difficulty: "easy",
+  };
+  showIssueList([
+    { ...issueSample[0], ...shared, created_at_ms: 20, comments: 3 },
+    { ...issueSample[1], ...shared, is_handoff: true, created_at_ms: 10, comments: 5 },
+    { ...issueSample[2], author: "a2", is_handoff: true, created_at_ms: 30 },
+    { ...issueSample[16], ...shared, is_handoff: true },
+  ]);
+  const choose = async (label: string, value: string) => {
+    await user.click(screen.getByRole("combobox", { name: label }));
+    await user.click(screen.getByRole("option", { name: value }));
+  };
+  expect(issueRows()[0]).toBe("#3 Task 3");
+  await user.click(screen.getByRole("button", { name: "筛选" }));
+  await choose("作者", "小明");
+  await choose("负责人", "小红");
+  await choose("标记", "all");
+  await choose("里程碑", "Beta");
+  await choose("优先级", "高");
+  await choose("难度", "简单");
+  await user.click(screen.getByRole("switch", { name: "仅交接单" }));
+  await user.keyboard("{Escape}");
+  expect(issueRows()).toEqual(["#2 Task 2"]);
+  expect(screen.getByRole("button", { name: "已关闭 1" })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "移除仅交接单" }));
+  expect(issueRows()).toEqual(["#1 Task 1", "#2 Task 2"]);
+  await choose("议题排序", "评论最多");
+  expect(issueRows()[0]).toBe("#2 Task 2");
+  await user.click(screen.getByRole("button", { name: "清除筛选" }));
+  await choose("议题分组", "不分组");
+  expect(issueRows()).toHaveLength(3);
+  expect(screen.queryByRole("heading")).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "筛选" }));
+  await choose("难度", "无");
+  await user.keyboard("{Escape}");
+  expect(issueRows()).toEqual(["#3 Task 3"]);
+});
+
+it("searches issue bodies across states and limits results to the current board", async () => {
+  const user = userEvent.setup();
+  vi.mocked(searchScionIssues).mockResolvedValueOnce({ issues: [{ number: 29 }, { number: 123 }], truncated: false });
+  showIssueList(issueSample);
+  await user.type(screen.getByRole("textbox", { name: t("scionIssueSearch") }), "正文");
+  await user.click(await screen.findByRole("button", { name: "查看全部 1 条匹配议题" }));
+  expect(issueRows()).toEqual(["#29 Task 29"]);
+  await user.click(screen.getByRole("button", { name: "清除搜索" }));
+  expect(issueRows()).toHaveLength(29);
+});
+
+it("keeps title matches and the query when body search fails, and retries in place", async () => {
+  const user = userEvent.setup();
+  vi.mocked(searchScionIssues)
+    .mockRejectedValueOnce(new Error("Offline"))
+    .mockResolvedValueOnce({ issues: [{ number: 2 }], truncated: false });
+  showIssueList(issueSample.slice(0, 3));
+  const input = screen.getByRole("textbox", { name: t("scionIssueSearch") });
+  await user.type(input, "Task 1");
+  expect(await screen.findByRole("alert")).toHaveTextContent(t("scionSearchFailed"));
+  expect(issueRows()).toEqual(["#1 Task 1"]);
+  await user.click(screen.getByRole("button", { name: t("retry") }));
+  expect(await screen.findByRole("button", { name: "#2 Task 2" })).toBeVisible();
+  expect(input).toHaveValue("Task 1");
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
 it("opens issue details and posts a comment, retaining the draft if the request fails", async () => {
   vi.mocked(postScionIssueComment)
     .mockRejectedValueOnce(new Error("Scion unavailable"))
@@ -464,9 +703,14 @@ it.each(["autonomous", "free"])("uses native issue stages and filters in a %s wo
   expect(await screen.findByText("测试")).toBeVisible();
   expect(screen.getByRole("heading", { name: /待验收/ })).toBeVisible();
   expect(screen.getByRole("button", { name: /全部 3/ })).toBeVisible();
-  await user.click(screen.getByRole("button", { name: /受阻 1/ }));
+  expect(screen.getByRole("button", { name: "未关闭 3", pressed: true })).toBeVisible();
+  expect(screen.getByRole("heading", { name: /受阻 1/ })).toBeVisible();
   expect(screen.getByText("依赖 #2")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "已关闭 0" }));
   expect(screen.queryByText("测试文件")).not.toBeInTheDocument();
+  expect(screen.getByText(t("scionNoMatch"))).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "全部 3" }));
+  expect(screen.getByText("测试文件")).toBeVisible();
 });
 
 it("renders the flow DAG, opens stage issue details to comment, and approves a review stage", async () => {
