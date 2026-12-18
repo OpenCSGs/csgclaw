@@ -9,6 +9,7 @@ import {
   ChevronRight,
   MoreHorizontal,
   Cloud,
+  Download,
   Folder,
   FolderOpen,
   FolderPlus,
@@ -37,6 +38,7 @@ import { usePersonalDrive } from "@/hooks/workspace/usePersonalDrive";
 import type { PersonalDrive } from "@/api/driveWorkspace";
 import {
   downloadDriveEntries,
+  driveFileContentURL,
   openDriveEntry,
   uploadDriveFile,
   type DriveFile,
@@ -688,7 +690,7 @@ function DriveBrowser({
                               <MoreHorizontal size={16} />
                             </button>
                           </DropdownMenuTrigger>
-                          <DropdownMenuContent align="end">
+                          <DropdownMenuContent align="end" sticky="always" collisionPadding={8}>
                             {drive.can_open_locally && (
                               <DropdownMenuSub>
                                 <DropdownMenuSubTrigger>
@@ -702,6 +704,14 @@ function DriveBrowser({
                                   </DropdownMenuItem>
                                 </DropdownMenuSubContent>
                               </DropdownMenuSub>
+                            )}
+                            {!f.is_dir && (
+                              <DropdownMenuItem asChild className="no-underline">
+                                <a href={driveFileContentURL(driveID, f.path)} download={f.name}>
+                                  <Download size={16} aria-hidden="true" />
+                                  {t("driveDownload")}
+                                </a>
+                              </DropdownMenuItem>
                             )}
                             <DropdownMenuItem
                               danger
