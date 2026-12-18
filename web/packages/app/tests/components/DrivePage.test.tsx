@@ -449,6 +449,27 @@ test("confirms a mixed selection and retries only the entries still to delete", 
   expect(await screen.findByText("This directory is empty")).toBeVisible();
 });
 
+test("offers a direct download for the file row independently of the checked items", async () => {
+  const user = userEvent.setup();
+  const name = "notes + 进度#.md";
+  const file = { ...documentFile, name, path: `Design/${name}` };
+  const folder = { ...projectFolder, path: "Design/Project" };
+  vi.mocked(listDriveFiles).mockImplementation(async (_, path) => (path === "Design" ? [file, folder] : []));
+  renderDrive(false, "/drive?dir=Design");
+
+  await user.click(await screen.findByRole("checkbox", { name: "Select Project" }));
+  await user.click(screen.getByRole("button", { name: `More actions for ${name}` }));
+  const download = screen.getByRole("menuitem", { name: "Download" });
+  expect(download).toHaveAttribute("href", driveFileContentURL(drive.drive_id, file.path));
+  expect(download).toHaveAttribute("download", name);
+  await user.keyboard("{Escape}");
+  expect(screen.getByRole("checkbox", { name: "Select Project" })).toBeChecked();
+
+  await user.click(screen.getByRole("button", { name: "More actions for Project" }));
+  expect(screen.queryByRole("menuitem", { name: "Download" })).toBeNull();
+  expect(screen.getByRole("menuitem", { name: "Delete" })).toBeVisible();
+});
+
 test("downloads a mixed selection, retries a failed download and clears the selection", async () => {
   const user = userEvent.setup();
   vi.mocked(listDriveFiles).mockResolvedValue([documentFile, projectFolder]);
