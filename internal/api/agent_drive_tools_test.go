@@ -14,6 +14,17 @@ import (
 	"csgclaw/internal/runtime/workspace"
 )
 
+func TestAgentPersonalDriveToolsRequireValidAccountAndSettings(t *testing.T) {
+	if toolControlEnabled(nil, driveDelete, "") {
+		t.Fatal("Drive deletion enabled without a signed-in account")
+	}
+	for _, states := range []any{"invalid", map[string]any{driveDelete: "other-account"}, map[string]any{driveDelete: false}} {
+		if toolControlEnabled(map[string]any{agentruntime.ToolStatesOption: states}, driveDelete, "current-account") {
+			t.Fatalf("unexpected Drive deletion access for %v", states)
+		}
+	}
+}
+
 func TestAgentPersonalDriveTools(t *testing.T) {
 	signInDriveTestAccount(t)
 	driveID := currentPersonalDriveID()
@@ -31,18 +42,6 @@ func TestAgentPersonalDriveTools(t *testing.T) {
 	records := h.svc.(appTaskTestRecords).records
 	worker := records["agent-dev"]
 	worker.RuntimeKind = agent.RuntimeKindCodex
-	records[worker.ID] = worker
-	h.registerAppPlatformTools(worker.ID)
-	if len(enabledDriveTools(worker, false)) != 0 {
-		t.Fatal("Drive available without grants")
-	}
-	controls := make([]agentruntime.ToolControl, 0, len(driveTools))
-	grants := map[string]*bool{}
-	for _, tool := range driveTools {
-		controls = append(controls, agentruntime.ToolControl{ID: tool.name})
-		grants[tool.name] = new(true)
-	}
-	worker.RuntimeOptions, _ = updateAgentToolOptions(nil, controls, grants, driveID)
 	records[worker.ID] = worker
 	h.registerAppPlatformTools(worker.ID)
 	catalog := h.apps.PlatformTools(worker.ID)
@@ -110,13 +109,14 @@ func TestAgentPersonalDriveTools(t *testing.T) {
 	denyTaskTool(t, client, driveDelete, map[string]any{"path": "", "is_dir": true})
 	denyTaskTool(t, client, driveDelete, map[string]any{"path": "projects", "is_dir": false})
 	// An already-connected MCP client cannot use a revoked or foreign grant.
+	controls := []agentruntime.ToolControl{{ID: driveDelete}}
 	worker.RuntimeOptions, _ = updateAgentToolOptions(worker.RuntimeOptions, controls, map[string]*bool{driveDelete: new(false)}, driveID)
 	records[worker.ID] = worker
 	denyTaskTool(t, client, driveDelete, map[string]any{"path": "projects", "is_dir": true})
 	worker.RuntimeOptions, _ = updateAgentToolOptions(worker.RuntimeOptions, controls, map[string]*bool{driveDelete: new(true)}, "another-account")
 	records[worker.ID] = worker
 	denyTaskTool(t, client, driveDelete, map[string]any{"path": "projects", "is_dir": true})
-	worker.RuntimeOptions, _ = updateAgentToolOptions(worker.RuntimeOptions, controls, grants, driveID)
+	worker.RuntimeOptions, _ = updateAgentToolOptions(worker.RuntimeOptions, controls, map[string]*bool{driveDelete: new(true)}, driveID)
 	records[worker.ID] = worker
 	callTaskTool(t, client, driveDelete, map[string]any{"path": "projects", "is_dir": true}, nil)
 	if _, err := root.Stat(target.Path); !errors.Is(err, os.ErrNotExist) {

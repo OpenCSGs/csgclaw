@@ -113,7 +113,7 @@ func requiresToolAuthorization(id string) bool {
 
 func toolControlEnabled(options map[string]any, id, driveID string) bool {
 	if isDriveTool(id) {
-		return driveID != "" && driveToolOwner(options, id) == driveID
+		return checkDriveToolAccess(options, id, driveID) == nil
 	}
 	return agentruntime.ToolEnabled(options, id)
 }
@@ -134,7 +134,7 @@ func updateAgentToolOptions(options map[string]any, controls []agentruntime.Tool
 			if *enabled {
 				states[id] = driveID
 			} else {
-				delete(states, id)
+				states[id] = false
 			}
 		} else if *enabled {
 			delete(states, id)

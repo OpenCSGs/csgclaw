@@ -73,12 +73,29 @@ func isDriveTool(name string) bool {
 	return false
 }
 
-// A grant names the personal Drive that the workspace owner enabled for this Agent.
-// Missing entries and tool settings from before personal Drive tools grant no access.
-func driveToolOwner(options map[string]any, name string) string {
-	states, _ := options[agentruntime.ToolStatesOption].(map[string]any)
-	id, _ := states[name].(string)
-	return id
+// Unset tools use the signed-in Drive. A saved false disables the tool,
+// and an explicit grant remains scoped to the selected Drive.
+func checkDriveToolAccess(options map[string]any, name, driveID string) error {
+	if driveID == "" {
+		return driveworkspace.ErrDriveDenied
+	}
+	raw, saved := options[agentruntime.ToolStatesOption]
+	states, ok := raw.(map[string]any)
+	if saved && !ok {
+		return driveworkspace.ErrDriveDenied
+	}
+	value, configured := states[name]
+	if !configured {
+		return nil
+	}
+	grant, _ := value.(string)
+	if grant == "" {
+		return driveworkspace.ErrDriveDenied
+	}
+	if grant != driveID {
+		return driveworkspace.ErrAccountChanged
+	}
+	return nil
 }
 
 func currentPersonalDriveID() string {
@@ -93,20 +110,13 @@ func enabledDriveTools(a agent.Agent, readOnly bool) []driveTool {
 	if a.RuntimeKind != agent.RuntimeKindCodex && a.RuntimeKind != agent.RuntimeKindDSH {
 		return nil
 	}
+	driveID := currentPersonalDriveID()
 	var enabled []driveTool
-	var driveID string
 	for _, tool := range driveTools {
-		grant := driveToolOwner(a.RuntimeOptions, tool.name)
-		if grant == "" || (readOnly && !tool.readOnly) {
+		if readOnly && !tool.readOnly {
 			continue
 		}
-		if driveID == "" {
-			driveID = currentPersonalDriveID()
-			if driveID == "" {
-				break
-			}
-		}
-		if grant == driveID {
+		if checkDriveToolAccess(a.RuntimeOptions, tool.name, driveID) == nil {
 			enabled = append(enabled, tool)
 		}
 	}
@@ -118,18 +128,15 @@ func (h *Handler) agentDriveFiles(ctx context.Context, agentID, tool string) (dr
 	if !ok {
 		return nil, driveworkspace.ErrDriveDenied
 	}
-	grant := driveToolOwner(a.RuntimeOptions, tool)
-	if grant == "" {
-		return nil, driveworkspace.ErrDriveDenied
-	}
 	session, err := driveworkspace.CurrentSession()
 	if err != nil {
 		return nil, err
 	}
-	if grant != session.DriveID() {
-		return nil, driveworkspace.ErrAccountChanged
+	driveID := session.DriveID()
+	if err := checkDriveToolAccess(a.RuntimeOptions, tool, driveID); err != nil {
+		return nil, err
 	}
-	return h.openDriveFiles(ctx, &session, grant, false)
+	return h.openDriveFiles(ctx, &session, driveID, false)
 }
 
 func (h *Handler) registerDriveTool(agentID string, tool driveTool) {
