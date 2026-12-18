@@ -15,6 +15,7 @@ import (
 	"csgclaw/internal/apitypes"
 	"csgclaw/internal/apps"
 	"csgclaw/internal/im"
+	agentruntime "csgclaw/internal/runtime"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -270,5 +271,60 @@ func TestScionPreloadRespectsCatalog(t *testing.T) {
 	}
 	if got := selectPlatformTools(tools, "scion"); !slices.Equal(got, want) {
 		t.Fatal(got)
+	}
+}
+
+func TestDisabledBrowserAndNativeToolsAreHidden(t *testing.T) {
+	h := newAppTaskTestHandler(t)
+	h.platformDiscovery = true
+	h.appPlatformAgents = map[string]string{}
+	const id = "agent-dev"
+	records := h.svc.(appTaskTestRecords).records
+	a := records[id]
+	a.RuntimeKind = agent.RuntimeKindCodex
+	records[id] = a
+	h.registerAppPlatformTools(id)
+	client := taskMCPClient(t, h, id)
+	var names []string
+	query := map[string]any{"query": "browser"}
+	callTaskTool(t, client, discoverPlatform, query, &names)
+	if !slices.Contains(names, "browser_list") {
+		t.Fatal(names)
+	}
+
+	a.RuntimeOptions = map[string]any{agentruntime.ToolStatesOption: map[string]any{
+		browserToolControl: false, "csgclaw_generate_image": false, "csgclaw_upload_file": false,
+	}}
+	records[id] = a
+	h.registerAppPlatformTools(id)
+	denyTaskTool(t, client, discoverPlatform, query)
+	listed, err := client.ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range listed.Tools {
+		if platformGroup(tool.Name) == "browser" || tool.Name == "csgclaw_upload_file" {
+			t.Fatalf("disabled tool listed: %s", tool.Name)
+		}
+	}
+	body := []byte(`{"tools":[{"type":"tool_search"},{"type":"function","name":"csgclaw_generate_image"},{"type":"function","name":"csgclaw_publish_file"},{"type":"namespace","name":"mcp__csgclaw","tools":[{"name":"browser_list"},{"name":"csgclaw_upload_file"},{"name":"self_get"}]}]}`)
+	filtered := string(h.filterDisabledResponseTools(id, body))
+	for _, disabled := range []string{"browser_list", "csgclaw_generate_image", "csgclaw_upload_file"} {
+		if strings.Contains(filtered, disabled) {
+			t.Fatalf("disabled tool in model request: %s", filtered)
+		}
+	}
+	for _, enabled := range []string{"tool_search", "csgclaw_publish_file", "self_get"} {
+		if !strings.Contains(filtered, enabled) {
+			t.Fatalf("enabled tool missing: %s", filtered)
+		}
+	}
+
+	a.RuntimeOptions = nil
+	records[id] = a
+	h.registerAppPlatformTools(id)
+	callTaskTool(t, client, discoverPlatform, query, &names)
+	if !slices.Contains(names, "browser_list") || string(h.filterDisabledResponseTools(id, body)) != string(body) {
+		t.Fatal("re-enabled tools must be discoverable again")
 	}
 }

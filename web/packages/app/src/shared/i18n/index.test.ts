@@ -1,3 +1,4 @@
+import { apiErrorFromText } from "@/api/client";
 import { describe, expect, it } from "vitest";
 import { createTranslator, localizeAPIError } from "@/shared/i18n";
 
@@ -5,6 +6,30 @@ const conflictMessage =
   'dsh_path_conflict: PATH resolves a different DSH installation: agents would start "C:\\old\\dsh.cmd" (0.1.7) instead of the newly installed launcher "C:\\new\\dsh.cmd" (0.3.0); remove the other DSH from PATH or put "C:\\new\\dsh.cmd" first in PATH';
 
 describe("localizeAPIError", () => {
+  it("names duplicate skill uploads in both locales", () => {
+    const error = apiErrorFromText(
+      409,
+      JSON.stringify({ error: { code: "skill_already_exists", skill_name: "alpha" } }),
+    );
+    expect(localizeAPIError(error, createTranslator("zh"))).toBe("已存在名为“alpha”的技能，请勿重复导入。");
+    expect(localizeAPIError(error, createTranslator("en"))).toBe(
+      "A skill named “alpha” already exists. Do not import it again.",
+    );
+  });
+
+  it("explains the skill archive size limit in both locales", () => {
+    const error = apiErrorFromText(413, JSON.stringify({ error: { code: "skill_archive_too_large" } }));
+    for (const locale of ["zh", "en"] as const) {
+      expect(localizeAPIError(error, createTranslator(locale))).toContain("64 MiB");
+    }
+  });
+
+  it("explains how to correct an invalid skill archive", () => {
+    const error = apiErrorFromText(400, JSON.stringify({ error: { code: "skill_archive_invalid" } }));
+    expect(localizeAPIError(error, createTranslator("zh"))).toMatch(/SKILL\.md.*YAML.*技能名称和描述/);
+    expect(localizeAPIError(error, createTranslator("en"))).toMatch(/SKILL\.md.*name and description.*YAML/);
+  });
+
   it("surfaces the conflict paths and versions returned by the backend for zh", () => {
     const text = localizeAPIError({ code: "dsh_path_conflict", message: conflictMessage }, createTranslator("zh"));
     expect(text).toContain("C:\\old\\dsh.cmd");
@@ -26,7 +51,10 @@ describe("localizeAPIError", () => {
 
   it("keeps the detail when the backend message has an unknown shape", () => {
     const text = localizeAPIError(
-      { code: "dsh_path_conflict", message: "dsh_path_conflict: PATH resolves a different DSH installation: unexpected layout" },
+      {
+        code: "dsh_path_conflict",
+        message: "dsh_path_conflict: PATH resolves a different DSH installation: unexpected layout",
+      },
       createTranslator("zh"),
     );
     expect(text).toBe("DSH 安装未生效：PATH resolves a different DSH installation: unexpected layout");

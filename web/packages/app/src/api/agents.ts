@@ -658,7 +658,7 @@ export function permanentlyDeleteAgent(id: string, name: string): Promise<void> 
 export type AgentToolControl = {
   requires_authorization?: boolean;
   id: string;
-  group: "builtin" | "platform";
+  group: "builtin" | "platform" | "browser";
   tools?: string[];
   enabled: boolean;
 };

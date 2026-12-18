@@ -1,8 +1,11 @@
 package api
 
 import (
+	"archive/zip"
+	"compress/flate"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -63,14 +66,29 @@ func (h *Handler) handleSkillUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	item, err := skilllocal.InstallArchive(root, header.Filename, archive)
 	if err != nil {
+		var duplicate *skilllocal.SkillAlreadyExistsError
+		var corruptZip flate.CorruptInputError
 		switch {
+		case errors.As(err, &duplicate):
+			writeJSON(w, http.StatusConflict, map[string]any{"error": map[string]any{
+				"code":       "skill_already_exists",
+				"message":    fmt.Sprintf("A skill named %q already exists. Do not import it again.", duplicate.Name),
+				"skill_name": duplicate.Name,
+			}})
 		case errors.Is(err, skilllocal.ErrSkillAlreadyExists):
-			http.Error(w, err.Error(), http.StatusConflict)
+			writeCodedAPIError(w, http.StatusConflict, "skill_already_exists", "A skill with this name already exists. Do not import it again.")
+		case errors.Is(err, skilllocal.ErrSkillArchiveTooLarge):
+			writeCodedAPIError(w, http.StatusRequestEntityTooLarge, "skill_archive_too_large", "The ZIP file and its extracted contents must each be at most 64 MiB.")
 		case errors.Is(err, skilllocal.ErrSkillArchiveEmpty),
 			errors.Is(err, skilllocal.ErrSkillArchiveUnsafe),
 			errors.Is(err, skilllocal.ErrSkillArchiveInvalid),
-			errors.Is(err, skilllocal.ErrSKILLMDMissing):
-			http.Error(w, err.Error(), http.StatusBadRequest)
+			errors.Is(err, skilllocal.ErrSKILLMDMissing),
+			errors.Is(err, zip.ErrChecksum),
+			errors.Is(err, zip.ErrAlgorithm),
+			errors.Is(err, io.ErrUnexpectedEOF),
+			errors.As(err, &corruptZip):
+			writeCodedAPIError(w, http.StatusBadRequest, "skill_archive_invalid",
+				"Upload failed. Make sure the ZIP contains one skill with a SKILL.md file that includes a name and description in YAML frontmatter, then try again.")
 		default:
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 		}

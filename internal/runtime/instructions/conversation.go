@@ -13,7 +13,7 @@ func StandingInstructions(agentID, name, cliPath string) string {
 	if identity.CanonicalAgentID(agentID) == identity.ManagerAgentID {
 		role = roomtask.TurnRoleManager
 	}
-	return AgentIdentity(agentID, name) + "\n\n" + roomtask.ConversationInstructions(role, companionCLICommand(cliPath))
+	return AgentIdentity(agentID, name) + "\n\n" + roomtask.ConversationInstructions(role, companionCLICommand(cliPath)) + "\n\nUse tools from the current tool list or authorized discovery results. If a tool is unavailable, continue with available tools or briefly report the limitation. Do not call it from history, try to enable or repair it, or use a workaround to invoke it."
 }
 
 func companionCLICommand(path string) string {

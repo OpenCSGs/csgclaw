@@ -9,6 +9,8 @@ import (
 	"strings"
 	"unicode"
 
+	agentruntime "csgclaw/internal/runtime"
+
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -21,6 +23,13 @@ func managerOperation(name string) bool {
 		return true
 	}
 	return false
+}
+
+func platformToolControlID(name string) string {
+	if platformGroup(name) == "browser" {
+		return browserToolControl
+	}
+	return name
 }
 
 func platformGroup(name string) string {
@@ -74,13 +83,95 @@ func selectPlatformTools(tools map[string]*mcp.Tool, query string) []string {
 }
 
 func (h *Handler) registerPlatformDiscovery(id string) {
-	h.addAppPlatformTool(id, discoverPlatform, "Load authorized tools for this turn by exact name, description substring (up to 8) or group (browser, drive, collaboration, scion, base). Use room_scion_tools for the full upstream Scion catalog. Call the returned names directly.", platformTextFields("query"), []string{"query"}, true, func(_ context.Context, _ *mcp.CallToolRequest, args map[string]any) (any, error) {
+	h.addAppPlatformTool(id, discoverPlatform, "Load authorized tools for this turn by exact name, description substring (up to 8) or capability group. Use room_scion_tools for the full upstream Scion catalog. Call the returned names directly.", platformTextFields("query"), []string{"query"}, true, func(_ context.Context, _ *mcp.CallToolRequest, args map[string]any) (any, error) {
 		names := selectPlatformTools(h.platformCatalog(id), platformText(args, "query"))
 		if len(names) == 0 {
-			return nil, fmt.Errorf("no authorized match; try browser, drive, collaboration, scion or base")
+			return nil, fmt.Errorf("No matching tools are available. Continue with the current toolset.")
 		}
 		return names, nil
 	})
+}
+
+// Resumed Codex threads can retain native dynamic tool definitions, and an
+// existing MCP client can still have a stale catalog. Filter both at model ingress.
+func (h *Handler) filterDisabledResponseTools(id string, body []byte) []byte {
+	if h.svc == nil {
+		return body
+	}
+	agent, ok := h.svc.Agent(id)
+	if !ok {
+		return body
+	}
+	states, _ := agent.RuntimeOptions[agentruntime.ToolStatesOption].(map[string]any)
+	hasDriveTools := bytes.Contains(body, []byte("drive_"))
+	if len(states) == 0 && !hasDriveTools {
+		return body
+	}
+	var driveNames map[string]bool
+	if hasDriveTools {
+		driveNames = make(map[string]bool)
+		for _, tool := range enabledDriveTools(agent, readOnlyRuntime(agent.RuntimeKind, agent.RuntimeOptions)) {
+			driveNames[tool.name] = true
+		}
+	}
+	var payload map[string]json.RawMessage
+	var tools []json.RawMessage
+	if json.Unmarshal(body, &payload) != nil || json.Unmarshal(payload["tools"], &tools) != nil {
+		return body
+	}
+	allowed := func(name string) bool {
+		if isDriveTool(name) {
+			return driveNames[name]
+		}
+		return agentruntime.ToolEnabled(agent.RuntimeOptions, platformToolControlID(name))
+	}
+	changed := false
+	kept := tools[:0]
+	for _, raw := range tools {
+		var def struct {
+			Name, Type string
+			Tools      []json.RawMessage
+		}
+		if json.Unmarshal(raw, &def) != nil {
+			return body
+		}
+		switch {
+		case def.Type == "namespace" && def.Name == "mcp__csgclaw":
+			enabled := slices.DeleteFunc(def.Tools, func(raw json.RawMessage) bool {
+				var tool struct{ Name string }
+				return json.Unmarshal(raw, &tool) == nil && !allowed(tool.Name)
+			})
+			if len(enabled) != len(def.Tools) {
+				changed = true
+				if len(enabled) == 0 {
+					continue
+				}
+				var namespace map[string]json.RawMessage
+				_ = json.Unmarshal(raw, &namespace)
+				namespace["tools"], _ = json.Marshal(enabled)
+				raw, _ = json.Marshal(namespace)
+			}
+		case def.Type == "function":
+			if name, found := strings.CutPrefix(def.Name, "mcp__csgclaw__"); found && !allowed(name) {
+				changed = true
+				continue
+			}
+			switch def.Name {
+			case "csgclaw_publish_file", "csgclaw_upload_file", "csgclaw_generate_image", "csgclaw_generate_video":
+				if !allowed(def.Name) {
+					changed = true
+					continue
+				}
+			}
+		}
+		kept = append(kept, raw)
+	}
+	if !changed {
+		return body
+	}
+	payload["tools"], _ = json.Marshal(kept)
+	filtered, _ := json.Marshal(payload)
+	return filtered
 }
 
 // Keep the complete registry in Codex for native validation, approvals and

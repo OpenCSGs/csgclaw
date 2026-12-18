@@ -4,6 +4,7 @@ import (
 	"context"
 	agent "csgclaw/internal/agentengine/agents"
 	"csgclaw/internal/auth"
+	"csgclaw/internal/relay"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -333,6 +334,67 @@ func TestHandleAuthLogout(t *testing.T) {
 	}
 	if got.Authenticated {
 		t.Fatalf("response = %+v, want unauthenticated", got)
+	}
+}
+
+func TestHandleAuthLogoutReleasesAgenticHubBeforeClearingLogin(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	store, err := auth.DefaultStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	deleted := make(chan struct{}, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodDelete {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer test-token" {
+			t.Error("relay unpublish did not use the signed-in credentials")
+		}
+		if status, err := store.Status(); err != nil || !status.Authenticated {
+			t.Errorf("expected credentials to still be present during unpublish: %v", err)
+		}
+		deleted <- struct{}{}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	account := auth.Account{UserID: "alice", UserUUID: "alice-uuid", BaseURL: server.URL}
+	if err := store.Save(auth.Record{Account: account, Tokens: auth.Tokens{AccessToken: "test-token"}}); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	data, err := json.Marshal(map[string]any{
+		"site": server.URL, "user": account.UserUUID,
+		"agents":  map[string]relay.PublishRequest{"agt_0123456789abcdef01234567": {SourceAgentID: "agent-alpha"}},
+		"targets": map[string]relay.CommunityTarget{"agent-alpha": {Type: "csgclaw", ContentID: "test"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(root, "publications.json"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	manager, err := relay.NewManager(t.Context(), root, nil, relay.WithCommunity(relay.HubCommunity{}, relay.CurrentSiteCredentials))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer manager.Close()
+	handler := &Handler{relayManager: manager}
+	rec := httptest.NewRecorder()
+	handler.Routes().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/auth/logout", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("logout failed: %d %s", rec.Code, rec.Body)
+	}
+	select {
+	case <-deleted:
+	default:
+		t.Fatal("logout did not disconnect AgenticHub")
+	}
+	if status, err := store.Status(); err != nil || status.Authenticated || manager.HasSiteBinding() {
+		t.Fatalf("logout left a login or a site binding: authenticated=%v, err=%v", status.Authenticated, err)
 	}
 }
 

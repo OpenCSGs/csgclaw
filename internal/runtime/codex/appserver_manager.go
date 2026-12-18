@@ -46,8 +46,7 @@ const (
 )
 
 const appServerDeveloperInstructions = `- Follow the current message or event. Use only relevant history and attachments. Do not resume unfinished work from earlier turns unless requested or clearly required now. Failure or silence never authorizes retry.
-- For greetings, thanks or acknowledgments, follow conversation policy, keep replies short and avoid earlier attachments and unrelated tools.` +
-	"\n" + runtimeinstructions.ImageGenerationPromptPolicy + "\n" + runtimeinstructions.VideoGenerationPromptPolicy
+- For greetings, thanks or acknowledgments, follow conversation policy, keep replies short and avoid earlier attachments and unrelated tools.`
 
 var appServerStopTimeout = 3 * time.Second
 
@@ -1060,7 +1059,8 @@ func appServerThreadStartParams(spec SessionSpec, publishFiles bool) map[string]
 		"developerInstructions":  threadDeveloperInstructions(spec),
 	}
 	if publishFiles {
-		// Native tools are immutable on resume; enforce the current mode in the call handler.
+		// Keep persisted thread registrations stable across settings changes.
+		// The model bridge filters disabled definitions and dispatch checks the current options.
 		params["dynamicTools"] = []map[string]any{appServerPublishFileToolSpec(), appServerGenerateImageToolSpec(), appServerGenerateVideoToolSpec(), appServerUploadFileToolSpec()}
 	}
 	if spec.Profile.ModelID != "" {
@@ -1144,7 +1144,16 @@ func threadDeveloperInstructions(spec SessionSpec) string {
 	if spec.MemoryEnabled {
 		memory = "Use supplied memory only for relevant preferences and recall."
 	}
-	return runtimeinstructions.StandingInstructions(spec.AgentID, spec.AgentName, spec.Profile.Env["CSGCLAW_CLI"]) + "\n\n" + appServerDeveloperInstructions + "\n" + memory
+	instructions := runtimeinstructions.StandingInstructions(spec.AgentID, spec.AgentName, spec.Profile.Env["CSGCLAW_CLI"]) + "\n\n" + appServerDeveloperInstructions
+	if spec.ExecutionMode != ExecutionModeReadOnly {
+		if agentruntime.ToolEnabled(spec.ToolOptions, "csgclaw_generate_image") {
+			instructions += "\n" + runtimeinstructions.ImageGenerationPromptPolicy
+		}
+		if agentruntime.ToolEnabled(spec.ToolOptions, "csgclaw_generate_video") {
+			instructions += "\n" + runtimeinstructions.VideoGenerationPromptPolicy
+		}
+	}
+	return instructions + "\n" + memory
 }
 
 func appServerTurnStartParams(spec SessionSpec, threadID string, prompt string) map[string]any {

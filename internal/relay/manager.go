@@ -50,6 +50,7 @@ type managedExecutor struct {
 var ErrLocalAgentDeleted = errors.New("local agent has been deleted; create a new agent")
 
 type relayManifest struct {
+	DeferredCleanup             []accountCleanup           `json:"deferred_cleanup,omitempty"`
 	StartupPublicationCancelled map[string]bool            `json:"startup_publication_cancelled,omitempty"`
 	Deleted                     map[string]bool            `json:"deleted,omitempty"`
 	Targets                     map[string]CommunityTarget `json:"targets,omitempty"`
@@ -392,6 +393,9 @@ func (m *Manager) publishLocked(ctx context.Context, req PublishRequest, avatar 
 		if err != nil {
 			return Publication{}, err
 		}
+	}
+	if err := m.retryCleanupLocked(ctx, identity, req.SourceAgentID); err != nil {
+		return Publication{}, fmt.Errorf("finish previous registration cleanup: %w", err)
 	}
 	if m.manifest.Removing[req.SourceAgentID] {
 		return Publication{}, fmt.Errorf("finish unpublishing this agent before publishing again")
@@ -776,6 +780,11 @@ func (m *Manager) Status(ctx context.Context, localID string) PublicationStatus 
 func (m *Manager) Unpublish(ctx context.Context, localID string) error {
 	m.opMu.Lock()
 	defer m.opMu.Unlock()
+	return m.unpublish(ctx, localID)
+}
+
+// The caller holds opMu across unpublishing and any credential change.
+func (m *Manager) unpublish(ctx context.Context, localID string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	// Record an explicit unpublish before cleaning up any remote state.
@@ -825,40 +834,17 @@ func (m *Manager) Unpublish(ctx context.Context, localID string) error {
 		if req.SourceAgentID != localID {
 			continue
 		}
-		if run := m.running[id]; run != nil {
-			run.cancel()
-			m.mu.Unlock()
-			<-run.done
-			m.mu.Lock()
+		if err := m.stopPublicationLocked(ctx, id); err != nil {
+			return err
 		}
 	}
-	if m.community != nil && m.publicationTargetLocked(localID) == nil {
-		if instance, exists := m.manifest.Instances[localID]; exists {
-			if err := m.community.Delete(ctx, instance); err != nil {
-				return err
-			}
-		} else {
-			// A remote commit may have succeeded even if its response was lost.
-			for id, req := range m.manifest.Agents {
-				if req.SourceAgentID == localID {
-					if err := m.community.DeleteExternalRegistration(ctx, id); err != nil {
-						return err
-					}
-				}
-			}
-		}
+	cleanup := m.registrationLocked(localID)
+	if err := m.deleteCommunityLocked(ctx, cleanup); err != nil {
+		return err
 	}
-
-	for id, req := range m.manifest.Agents {
-		if req.SourceAgentID != localID {
-			continue
-		}
-		c, err := m.client(m.manifest.Endpoint, m.manifest.Token)
-		if err == nil {
-			err = c.Request(ctx, http.MethodDelete, "/v1/agents/"+url.PathEscape(id), "", nil, nil)
-		}
-		var httpErr *HTTPError
-		if err != nil && !(errors.As(err, &httpErr) && httpErr.Status == 404) {
+	for _, id := range cleanup.RelayIDs {
+		req := m.manifest.Agents[id]
+		if err := m.deleteRelayLocked(ctx, id); err != nil {
 			if m.community == nil {
 				m.startLocked(id, req)
 			}
@@ -868,7 +854,7 @@ func (m *Manager) Unpublish(ctx context.Context, localID string) error {
 		delete(m.manifest.Catalog, id)
 		delete(m.manifest.Agents, id)
 		delete(m.manifest.Pending, id)
-		if err = m.saveLocked(); err != nil {
+		if err := m.saveLocked(); err != nil {
 			m.manifest.Agents[id] = req
 			if hadEntry {
 				m.manifest.Catalog[id] = entry

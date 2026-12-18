@@ -5,6 +5,7 @@ import (
 	agent "csgclaw/internal/agentengine/agents"
 	"csgclaw/internal/auth"
 	"csgclaw/internal/driveworkspace"
+	"csgclaw/internal/relay"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 )
 
 const authCallbackPath = "/api/v1/auth/callback"
@@ -47,8 +49,21 @@ var appAuthLogin = func(r *http.Request, req authLoginRequest) (auth.LoginRespon
 
 func (h *Handler) accountService() *auth.Service {
 	svc := *auth.Default()
-	if h.workspace != nil {
-		svc.ChangeAccount = h.workspace.ChangeAccount
+	if h.workspace != nil || h.relayManager != nil {
+		svc.ChangeAccount = func(ctx context.Context, next auth.Account, commit func() error) error {
+			change := commit
+			if h.relayManager != nil {
+				change = func() error {
+					ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+					defer cancel()
+					return h.relayManager.ChangeAccount(ctx, next.BaseURL, next.UserUUID, commit)
+				}
+			}
+			if h.workspace != nil {
+				return h.workspace.ChangeAccount(ctx, next, change)
+			}
+			return change()
+		}
 	}
 	return &svc
 }
@@ -105,6 +120,10 @@ func (h *Handler) handleAuthCallback(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, driveworkspace.ErrUnmount) {
 			status, reason = http.StatusConflict, "drive_unmount_failed"
 		}
+		if errors.Is(err, relay.ErrDisconnectForAccountChange) {
+			status, reason = http.StatusBadGateway, "relay_disconnect_before_account_change_failed"
+			slog.Warn("disconnect AgenticHub before OpenCSG login change failed", "error", err)
+		}
 		if returnURL := auth.CallbackReturnURL(r.URL.Query(), advertiseBaseURL); returnURL != "" {
 			setNoStoreHeaders(w)
 			http.Redirect(w, r, authCallbackResultRedirectURL(returnURL, "failed", reason), http.StatusFound)
@@ -112,6 +131,10 @@ func (h *Handler) handleAuthCallback(w http.ResponseWriter, r *http.Request) {
 		}
 		if errors.Is(err, driveworkspace.ErrUnmount) {
 			writeAgentOperationError(w, err, status)
+			return
+		}
+		if errors.Is(err, relay.ErrDisconnectForAccountChange) {
+			writeCodedAPIError(w, status, reason, "Could not disconnect AgenticHub channels. Please retry.")
 			return
 		}
 		http.Error(w, "OpenCSG sign-in failed", status)
@@ -251,6 +274,12 @@ func (h *Handler) handleAuthLogout(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		if errors.Is(err, driveworkspace.ErrUnmount) {
 			writeAgentOperationError(w, err, http.StatusConflict)
+			return
+		}
+		if errors.Is(err, relay.ErrDisconnectForAccountChange) {
+			slog.Warn("disconnect AgenticHub before OpenCSG logout failed", "error", err)
+			writeCodedAPIError(w, http.StatusBadGateway, "relay_disconnect_before_account_change_failed",
+				"Could not disconnect AgenticHub channels. Please retry signing out.")
 			return
 		}
 		http.Error(w, err.Error(), http.StatusInternalServerError)

@@ -65,6 +65,9 @@ func TestAgentToolsRuntimeCatalogAndVersionedUpdates(t *testing.T) {
 				if platform := found[tc.platform]; platform.Group != "platform" || platform.Enabled != enabled {
 					t.Errorf("platform = %+v", platform)
 				}
+				if browser := found[browserToolControl]; browser.Group != "browser" || browser.Enabled != enabled {
+					t.Errorf("browser = %+v", browser)
+				}
 				if _, ok := found[tc.unsupported]; ok {
 					t.Errorf("unsupported tool %q exposed", tc.unsupported)
 				}
@@ -103,23 +106,11 @@ func TestAgentToolsRuntimeCatalogAndVersionedUpdates(t *testing.T) {
 				t.Fatal("missing fixed tool")
 			}
 			initial = request(http.MethodPut, map[string]any{"resource_version": initial.ResourceVersion, "states": map[string]bool{"shell_tool": false}}, http.StatusOK)
-			grant := map[string]any{"resource_version": initial.ResourceVersion, "states": map[string]bool{"shell_tool": true}}
-			request(http.MethodPut, grant, http.StatusForbidden)
-			grant["authorize"] = "shell_tool"
-			grant["states"] = map[string]bool{"shell_tool": true, tc.builtin: true}
-			request(http.MethodPut, grant, http.StatusForbidden)
-			grant["states"] = map[string]bool{"shell_tool": true}
-			request(http.MethodPut, grant, http.StatusForbidden)
-			h.serverNoAuth = true
-			initial = request(http.MethodPut, grant, http.StatusOK)
-			var granted bool
+			initial = request(http.MethodPut, map[string]any{"resource_version": initial.ResourceVersion, "states": map[string]bool{"shell_tool": true, tc.builtin: true}}, http.StatusOK)
 			for _, tool := range initial.Tools {
-				if tool.ID == "shell_tool" {
-					granted = tool.Enabled && tool.RequiresAuthorization
+				if tool.ID == "shell_tool" && (!tool.Enabled || tool.RequiresAuthorization) {
+					t.Fatalf("unexpected Shell control: %+v", tool)
 				}
-			}
-			if !granted {
-				t.Fatal("explicit grant did not enable Shell")
 			}
 			assertDrive(request(http.MethodGet, nil, http.StatusOK), "")
 			for _, noAuth := range []bool{false, true} {
@@ -133,12 +124,12 @@ func TestAgentToolsRuntimeCatalogAndVersionedUpdates(t *testing.T) {
 				assertDrive(initial, "")
 			}
 			request(http.MethodPut, map[string]any{"resource_version": initial.ResourceVersion, "states": map[string]bool{tc.unsupported: false}}, http.StatusUnprocessableEntity)
-			disable := map[string]any{"resource_version": initial.ResourceVersion, "states": map[string]bool{tc.builtin: false, tc.platform: false}}
+			disable := map[string]any{"resource_version": initial.ResourceVersion, "states": map[string]bool{tc.builtin: false, tc.platform: false, browserToolControl: false}}
 			changed := request(http.MethodPut, disable, http.StatusOK)
 			assertTools(changed, false)
 			assertTools(request(http.MethodGet, nil, http.StatusOK), false)
 			request(http.MethodPut, disable, http.StatusConflict)
-			assertTools(request(http.MethodPut, map[string]any{"resource_version": changed.ResourceVersion, "states": map[string]bool{tc.builtin: true, tc.platform: true}}, http.StatusOK), true)
+			assertTools(request(http.MethodPut, map[string]any{"resource_version": changed.ResourceVersion, "states": map[string]bool{tc.builtin: true, tc.platform: true, browserToolControl: true}}, http.StatusOK), true)
 		})
 	}
 }
@@ -165,7 +156,7 @@ func TestAgentToolsReadOnlyCatalogRejectsUnavailableControls(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
 		t.Fatal(err)
 	}
-	if len(result.Tools) != 1 || result.Tools[0].ID != "csgclaw_publish_file" {
+	if len(result.Tools) != 2 || result.Tools[0].ID != "csgclaw_publish_file" || result.Tools[1].ID != browserToolControl {
 		t.Fatalf("read-only tools = %+v", result.Tools)
 	}
 	for _, id := range []string{"shell_tool", "view_image", "csgclaw_upload_file", "csgclaw_generate_image", "csgclaw_generate_video"} {

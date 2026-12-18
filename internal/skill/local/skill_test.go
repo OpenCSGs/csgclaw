@@ -13,7 +13,7 @@ import (
 
 func TestListReturnsSkillDirectoriesWithDescriptions(t *testing.T) {
 	root := t.TempDir()
-	mustWriteFile(t, filepath.Join(root, "alpha", "SKILL.md"), "---\ndescription: First skill\n---\n# Alpha\n")
+	mustWriteFile(t, filepath.Join(root, "alpha", "SKILL.md"), "---\nname: alpha\ndescription: First skill\n---\n# Alpha\n")
 	mustWriteFile(t, filepath.Join(root, "beta", "SKILL.md"), "# Beta\n")
 	mustWriteFile(t, filepath.Join(root, "notes.md"), "ignore")
 	if err := os.MkdirAll(filepath.Join(root, "gamma"), 0o755); err != nil {
@@ -103,7 +103,7 @@ func TestInstallArchive(t *testing.T) {
 	root := t.TempDir()
 
 	got, err := InstallArchive(root, "alpha.zip", mustZip(t, map[string]string{
-		"alpha/SKILL.md":       "---\ndescription: First skill\n---\n# Alpha\n",
+		"alpha/SKILL.md":       "---\nname: alpha\ndescription: First skill\n---\n# Alpha\n",
 		"alpha/scripts/run.sh": "#!/bin/sh\necho hi\n",
 	}))
 	if err != nil {
@@ -221,12 +221,30 @@ func TestInstallDoesNotChangeFilesWhenRecordsCannotBeRead(t *testing.T) {
 	}
 }
 
+func TestUploadUsesDeclaredName(t *testing.T) {
+	root := t.TempDir()
+	const content = "---\nname: alpha\ndescription: Alpha\n---\n"
+	item, err := InstallArchive(root, "renamed.zip", mustZip(t, map[string]string{"SKILL.md": content}))
+	if err != nil || item.Name != "alpha" {
+		t.Fatalf("upload = %+v, %v", item, err)
+	}
+	_, err = InstallArchive(root, "other.zip", mustZip(t, map[string]string{"other/SKILL.md": content}))
+	var duplicate *SkillAlreadyExistsError
+	if !errors.As(err, &duplicate) || duplicate.Name != "alpha" {
+		t.Fatalf("duplicate = %v", err)
+	}
+	_, err = InstallArchive(root, "other.zip", mustZip(t, map[string]string{"SKILL.md": "---\nname: ../other\ndescription: Other\n---\n"}))
+	if !errors.Is(err, ErrSkillArchiveInvalid) {
+		t.Fatalf("invalid name = %v", err)
+	}
+}
+
 func TestInstallArchiveRejectsDuplicate(t *testing.T) {
 	root := t.TempDir()
 	mustWriteFile(t, filepath.Join(root, "alpha", "SKILL.md"), "# Alpha\n")
 
 	_, err := InstallArchive(root, "alpha.zip", mustZip(t, map[string]string{
-		"alpha/SKILL.md": "# Alpha\n",
+		"alpha/SKILL.md": "---\nname: alpha\ndescription: Alpha\n---\n",
 	}))
 	if !errors.Is(err, ErrSkillAlreadyExists) {
 		t.Fatalf("InstallArchive() error = %v, want ErrSkillAlreadyExists", err)
@@ -273,7 +291,7 @@ func TestInstallArchiveRejectsSystemSkillName(t *testing.T) {
 	root := t.TempDir()
 
 	_, err := InstallArchive(root, "skill-installer.zip", mustZip(t, map[string]string{
-		"skill-installer/SKILL.md": "# Skill Installer\n",
+		"skill-installer/SKILL.md": "---\nname: skill-installer\ndescription: Skill Installer\n---\n",
 	}))
 	if !errors.Is(err, ErrSkillAlreadyExists) {
 		t.Fatalf("InstallArchive() error = %v, want ErrSkillAlreadyExists", err)

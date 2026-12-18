@@ -121,6 +121,7 @@ import {
   ConversationResourcePicker,
   useComposerResourcePicker,
 } from "@/components/business/ConversationResourcePicker";
+import { ComposerSpeech } from "@/components/business/ConversationPane/ComposerSpeech";
 import { ComposerAddMenu } from "@/components/business/ConversationPane/ComposerAddMenu";
 import { isCSGClawPublishedAgent } from "@/models/cloudAgents";
 import { cloudResourceScope } from "@/models/cloudResourceScope";
@@ -301,6 +302,7 @@ function StartTaskForm({
   const groupMode = scion ? RoomTypes.scion : collaborationMode;
   const peerRoom = !selectedAgent && !selectedCloud && groupMode !== RoomTypes.onDemand;
   const cloudTarget = selected.startsWith("cloud:");
+  const speechAgentID = cloudTarget ? "" : (selectedAgent ?? coordinator)?.id || "";
   const cloudRecipientUnavailable = cloudTarget && !selectedCloud;
   const workspaceDir =
     !cloudTarget && !scion && (!selectedAgent || supportsTaskConfiguration(selectedAgent))
@@ -433,6 +435,7 @@ function StartTaskForm({
     : supportsTaskConfiguration(selectedAgent)
       ? selectedAgent?.id || undefined
       : undefined;
+  const [speechActive, setSpeechActive] = useState(false);
   const resourcePicker = useComposerResourcePicker({
     resourceAgentID,
     onPickResources: (items) => setResources((current) => uniqueResources([...current, ...items])),
@@ -541,6 +544,7 @@ function StartTaskForm({
   const draftFileCount = promptMentions.fileReferences(draft).length;
   const cloudOffline = Boolean(selectedCloud && selectedCloud.status !== "online");
   const cannotSend =
+    speechActive ||
     (!scion && resolvingDrive) ||
     busy ||
     (awaitingAgent && !target) ||
@@ -744,6 +748,7 @@ function StartTaskForm({
   }
 
   async function start(empty = false, prompt = draft, confirmed = false, submittedDraft = getComposerDraft(draftKey)) {
+    if (speechActive) return;
     if (!empty && !managerDirect && isManagementSlashCommand(prompt)) {
       setError(t("slashManagerOnly"));
       return;
@@ -1281,6 +1286,7 @@ function StartTaskForm({
                     }}
                   />
                   <ComposerAddMenu
+                    resourcesDisabled={speechActive}
                     onOpenResourcePicker={resourcePicker.open}
                     disabled={busy || awaitingAgent || cloudRecipientUnavailable}
                     t={t}
@@ -1416,6 +1422,26 @@ function StartTaskForm({
                       </Button>
                     </Tooltip>
                   ) : null}
+                  {speechAgentID ? (
+                    <ComposerSpeech
+                      key={JSON.stringify([draftKey, speechAgentID])}
+                      onActiveChange={setSpeechActive}
+                      agentID={speechAgentID}
+                      disabled={busy || awaitingAgent || resourcePicker.active}
+                      onInsert={(text) => {
+                        updateStartDraft(draftKey, (current) => ({
+                          ...current,
+                          content: {
+                            ...current.content,
+                            text: current.content.text.trim() ? `${current.content.text}\n${text}` : text,
+                          },
+                        }));
+                        if (!target && selectedAgent) rememberSelection(selected, configuration);
+                        editorRef.current?.focus();
+                      }}
+                      t={t}
+                    />
+                  ) : null}
                   <Tooltip content={sendLabel}>
                     <span>
                       <Button
@@ -1475,7 +1501,12 @@ function StartTaskForm({
             ) : null}
             {!selectedAgent && !selectedCloud ? (
               <div className={styles.emptyRoom}>
-                <Button variant="linkGray" size="sm" disabled={busy || !manager} onClick={() => void start(true)}>
+                <Button
+                  variant="linkGray"
+                  size="sm"
+                  disabled={busy || speechActive || !manager}
+                  onClick={() => void start(true)}
+                >
                   {t("taskEntryEmptyRoom")}
                 </Button>
                 <span className={styles.emptyRoomHint}>{t("taskEntryEmptyRoomHint")}</span>

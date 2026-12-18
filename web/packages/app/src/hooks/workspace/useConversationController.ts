@@ -335,11 +335,7 @@ function sameDraftAttachments(live: readonly unknown[], captured: readonly unkno
   return live.every((item, index) => attachmentDraftID(item) === attachmentDraftID(captured[index]));
 }
 
-export function mergeRestoredList<T>(
-  live: T[],
-  captured: readonly unknown[] | undefined,
-  restored: T[],
-): T[] {
+export function mergeRestoredList<T>(live: T[], captured: readonly unknown[] | undefined, restored: T[]): T[] {
   if (live.length === 0 || sameDraftAttachments(live, captured)) {
     return restored;
   }
@@ -2252,7 +2248,7 @@ export function useConversationController({
     onCommit(parseComposerSegments(editor));
   }
 
-  function onComposerKeyDown(event: ReactKeyboardEvent<HTMLElement>) {
+  function onComposerKeyDown(event: ReactKeyboardEvent<HTMLElement>, blockSend = false) {
     if (
       isComposerKeyboardEventComposing(event) ||
       composerIsComposingRef.current ||
@@ -2313,7 +2309,7 @@ export function useConversationController({
 
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
-      sendMessage();
+      if (!blockSend) sendMessage();
       return;
     }
 
@@ -2361,8 +2357,7 @@ export function useConversationController({
         draft.attachments.length === 0 &&
         segmentsToPlainText(readConversationDraft(draft.content)).trim() === expectedContent);
     const editorMatches =
-      expectedContent === undefined ||
-      (expectedDraftMatches && (editor?.textContent ?? "").trim() === expectedContent);
+      expectedContent === undefined || (expectedDraftMatches && (editor?.textContent ?? "").trim() === expectedContent);
     if (editor && conversationID === activeRoomIDRef.current && editorMatches) {
       editor.innerHTML = "";
       editor.focus();
@@ -2375,8 +2370,7 @@ export function useConversationController({
         // request was in flight.
         if (
           expectedContent !== undefined &&
-          (current.attachments.length > 0 ||
-            segmentsToPlainText(current.content).trim() !== expectedContent)
+          (current.attachments.length > 0 || segmentsToPlainText(current.content).trim() !== expectedContent)
         ) {
           return current;
         }

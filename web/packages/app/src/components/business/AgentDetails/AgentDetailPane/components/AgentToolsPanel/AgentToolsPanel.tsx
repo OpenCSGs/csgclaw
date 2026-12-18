@@ -6,6 +6,7 @@ import { localizeAPIError } from "@/shared/i18n";
 import type { TranslateFn } from "@/models/conversations";
 
 const labels: Record<string, Parameters<TranslateFn>[0]> = {
+  browser_use: "agentToolBrowserUse",
   shell_tool: "agentToolShell",
   view_image: "agentToolImage",
   dsh_files: "agentToolFiles",
@@ -23,12 +24,13 @@ const labels: Record<string, Parameters<TranslateFn>[0]> = {
 };
 
 function needsGrant(tool: AgentToolControls["tools"][number]) {
-  return tool.requires_authorization || tool.id === "shell_tool" || tool.id === "drive_delete";
+  return tool.requires_authorization || tool.id === "drive_delete";
 }
 
 const groups = [
   { id: "builtin", label: "agentToolsBuiltin" },
   { id: "platform", label: "agentToolsPlatform" },
+  { id: "browser", label: "agentToolsBrowser" },
 ] as const;
 
 type ToolChange = { states: Record<string, boolean>; singleID?: string; authorized?: boolean };
