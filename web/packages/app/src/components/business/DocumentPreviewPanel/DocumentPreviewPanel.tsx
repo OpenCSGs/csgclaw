@@ -56,6 +56,7 @@ export function DocumentPreviewPanel({
   items,
   mode = "panel",
   onClose,
+  onDownload,
   onReference,
   active = true,
   toolbarAccessory,
@@ -378,6 +379,13 @@ export function DocumentPreviewPanel({
                 className={documentPreviewPanelStyles["document-preview-icon-link"]}
                 href={downloadURL}
                 download={item.name}
+                onClick={
+                  onDownload &&
+                  ((event) => {
+                    event.preventDefault();
+                    onDownload();
+                  })
+                }
                 aria-label={t("downloadAttachment")}
                 size="sm"
                 variant="tertiaryGray"

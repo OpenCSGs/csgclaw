@@ -1,4 +1,3 @@
-import { apiErrorCode } from "@/api/client";
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
@@ -36,14 +35,8 @@ import {
 import { useWorkspaceControllerContext, useWorkspaceDialogs } from "@/hooks/workspace";
 import { usePersonalDrive } from "@/hooks/workspace/usePersonalDrive";
 import type { PersonalDrive } from "@/api/driveWorkspace";
-import {
-  downloadDriveEntries,
-  driveFileContentURL,
-  openDriveEntry,
-  uploadDriveFile,
-  type DriveFile,
-  type DriveSelectionEntry,
-} from "@/api/driveFiles";
+import { openDriveEntry, type DriveFile, type DriveSelectionEntry } from "@/api/driveFiles";
+import { useDriveTransfers } from "@/components/business/DriveTransfers";
 import { DriveBreadcrumb, CreateDriveDirectoryDialog } from "@/components/business/CloudDrive";
 import { FileTypeIcon } from "@/components/business/FileTypeIcon";
 import { documentPreviewKind, syntaxLanguageForFile } from "@/components/business/DocumentPreviewPanel";
@@ -131,8 +124,6 @@ export default function DrivePage() {
   );
 }
 
-type UploadBatch = { files: File[]; directory: string; next: number; uploaded: number };
-
 function DriveBrowser({
   drive,
   dir: currentDir,
@@ -175,21 +166,18 @@ function DriveBrowser({
   const [pending, setPending] = useState("");
   const [error, setError] = useState("");
   const [checked, setChecked] = useState<{ dir: string; entries: DriveSelectionEntry[] }>({ dir: "", entries: [] });
-  const [downloadError, setDownloadError] = useState<{
-    selection: typeof checked;
-    message: string;
-  } | null>(null);
-  const [interrupted, setInterrupted] = useState<{ batch: UploadBatch; message: string; conflict: boolean } | null>(
-    null,
-  );
-  const activeUpload = useRef<AbortController | null>(null);
-  const activeDownload = useRef<AbortController | null>(null);
-  useEffect(
-    () => () => {
-      activeUpload.current?.abort();
-      activeDownload.current?.abort();
+  const transfers = useDriveTransfers(
+    { driveID, refreshAfterWrite },
+    {
+      onStaleEntry(directory, name) {
+        setChecked((previous) =>
+          previous.dir === directory
+            ? { ...previous, entries: previous.entries.filter((entry) => entry.name !== name) }
+            : previous,
+        );
+        void refreshDirectories();
+      },
     },
-    [],
   );
   const fileInput = useRef<HTMLInputElement>(null);
   const folderInput = useRef<HTMLInputElement>(null);
@@ -245,79 +233,8 @@ function DriveBrowser({
   }
   function uploadSelection(event: ChangeEvent<HTMLInputElement>) {
     const input = event.currentTarget;
-    void upload({ files: Array.from(input.files ?? []), directory: currentDir, next: 0, uploaded: 0 });
+    transfers.upload(currentDir, Array.from(input.files ?? []));
     input.value = "";
-  }
-  async function upload(batch: UploadBatch) {
-    if (!batch.files.length || busy || activeUpload.current) return;
-    const controller = new AbortController();
-    activeUpload.current = controller;
-    setInterrupted(null);
-    setError("");
-    let { next, uploaded } = batch;
-    try {
-      for (; next < batch.files.length; next++) {
-        controller.signal.throwIfAborted();
-        const file = batch.files[next];
-        setPending(t("driveUploading", { name: file.name, index: next + 1, count: batch.files.length }));
-        await uploadDriveFile(
-          driveID,
-          join(batch.directory, file.webkitRelativePath || file.name),
-          file,
-          controller.signal,
-        );
-        uploaded++;
-      }
-    } catch (err) {
-      if (!controller.signal.aborted)
-        setInterrupted({
-          batch: { ...batch, next, uploaded },
-          message: t("driveUploadError", {
-            name: batch.files[next].webkitRelativePath || batch.files[next].name,
-            count: uploaded,
-            error: localizeAPIError(err, t),
-          }),
-          conflict: apiErrorCode(err) === "drive_file_exists",
-        });
-    } finally {
-      if (!controller.signal.aborted) {
-        await refreshAfterWrite();
-        setPending("");
-      }
-      activeUpload.current = null;
-    }
-  }
-  async function downloadSelection() {
-    if (busy || activeDownload.current || !selectedEntries.length) return;
-    const controller = new AbortController();
-    activeDownload.current = controller;
-    setDownloadError(null);
-    setPending(t("driveDownloading"));
-    setError("");
-    try {
-      const { blob, filename } = await downloadDriveEntries(driveID, currentDir, selectedEntries, controller.signal);
-      if (controller.signal.aborted) return;
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = filename;
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-    } catch (err) {
-      if (!controller.signal.aborted) {
-        const code = apiErrorCode(err);
-        const reselect = code === "drive_download_type_changed" || code === "drive_file_missing";
-        const selection = reselect ? { dir: currentDir, entries: [] } : checked;
-        if (reselect) {
-          setChecked((previous) => (previous === checked ? selection : previous));
-          void refreshDirectories();
-        }
-        setDownloadError({ selection, message: localizeAPIError(err, t) });
-      }
-    } finally {
-      activeDownload.current = null;
-      if (!controller.signal.aborted) setPending("");
-    }
   }
   async function openLocally(path: string) {
     if (busy) return;
@@ -460,7 +377,7 @@ function DriveBrowser({
               </Button>
               <DropdownMenuRoot>
                 <DropdownMenuTrigger asChild>
-                  <Button size="sm" variant="primary" disabled={busy || !!interrupted || !current.isSuccess}>
+                  <Button size="sm" variant="primary" disabled={busy || !current.isSuccess}>
                     <Upload size={14} />
                     {t("driveUpload")}
                     <ChevronDown size={13} />
@@ -493,7 +410,12 @@ function DriveBrowser({
           {selectedEntries.length > 0 && (
             <div className={styles.selectionBar}>
               <strong>{t("driveSelectedCount", { count: selectedEntries.length })}</strong>
-              <Button size="sm" variant="tertiaryGray" disabled={busy} onClick={() => void downloadSelection()}>
+              <Button
+                size="sm"
+                variant="tertiaryGray"
+                disabled={busy}
+                onClick={() => transfers.download(currentDir, selectedEntries)}
+              >
                 {t("driveDownload")}
               </Button>
               <Button
@@ -514,40 +436,10 @@ function DriveBrowser({
               </Button>
             </div>
           )}
-          {downloadError?.selection === checked && checked.dir === currentDir && (
-            <p role="alert" className={styles.notice}>
-              {downloadError.message}{" "}
-              {selectedEntries.length > 0 && (
-                <Button size="sm" disabled={busy} onClick={() => void downloadSelection()}>
-                  {t("driveRetry")}
-                </Button>
-              )}
-            </p>
-          )}
           {pending && (
             <p role="status" className={styles.notice}>
               {pending}
             </p>
-          )}
-          {interrupted && (
-            <div role="alert" className={styles.notice}>
-              {interrupted.message}{" "}
-              <Button size="sm" disabled={busy} onClick={() => void upload(interrupted.batch)}>
-                {t("driveRetry")}
-              </Button>
-              {interrupted.conflict && (
-                <Button
-                  size="sm"
-                  disabled={busy}
-                  onClick={() => void upload({ ...interrupted.batch, next: interrupted.batch.next + 1 })}
-                >
-                  {t("driveSkipFile")}
-                </Button>
-              )}
-              <Button size="sm" disabled={busy} onClick={() => setInterrupted(null)}>
-                {t("cancel")}
-              </Button>
-            </div>
           )}
           {(current.error || root.error || (!dialog && error)) && (
             <p role="alert" className={styles.notice}>
@@ -706,11 +598,9 @@ function DriveBrowser({
                               </DropdownMenuSub>
                             )}
                             {!f.is_dir && (
-                              <DropdownMenuItem asChild className="no-underline">
-                                <a href={driveFileContentURL(driveID, f.path)} download={f.name}>
-                                  <Download size={16} aria-hidden="true" />
-                                  {t("driveDownload")}
-                                </a>
+                              <DropdownMenuItem onSelect={() => transfers.download(currentDir, [f])}>
+                                <Download size={16} aria-hidden="true" />
+                                {t("driveDownload")}
                               </DropdownMenuItem>
                             )}
                             <DropdownMenuItem
@@ -745,6 +635,8 @@ function DriveBrowser({
           trigger={previewTrigger}
           fallbackFocus={searchInput}
           onClose={() => setPreview(null)}
+          onDownload={(name) => transfers.download(currentDir, [{ name, is_dir: false }])}
+          panelHost={transfers.setPreview}
           t={t}
         />
       )}

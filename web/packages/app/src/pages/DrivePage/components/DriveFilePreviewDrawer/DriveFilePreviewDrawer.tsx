@@ -1,4 +1,4 @@
-import { useMemo, type RefObject } from "react";
+import { useMemo, type Ref, type RefObject } from "react";
 import { driveFileContentURL, type DriveFile } from "@/api/driveFiles";
 import { FilePreview } from "@/components/business/ChatSidePanel";
 import { DialogCloseButton, DialogContent, DialogHeader, DialogRoot, DialogTitle } from "@/components/ui";
@@ -13,6 +13,8 @@ export default function DriveFilePreviewDrawer({
   trigger,
   fallbackFocus,
   onClose,
+  onDownload,
+  panelHost,
   t,
 }: {
   driveID: string;
@@ -22,6 +24,8 @@ export default function DriveFilePreviewDrawer({
   trigger: RefObject<HTMLElement | null>;
   fallbackFocus: RefObject<HTMLElement | null>;
   onClose: () => void;
+  onDownload: (name: string) => void;
+  panelHost: Ref<HTMLDivElement>;
   t: TranslateFn;
 }) {
   const name = path.slice(path.lastIndexOf("/") + 1);
@@ -45,6 +49,7 @@ export default function DriveFilePreviewDrawer({
       }}
     >
       <DialogContent
+        ref={panelHost}
         className={styles.previewDrawer}
         aria-describedby={undefined}
         onCloseAutoFocus={(event) => {
@@ -59,7 +64,14 @@ export default function DriveFilePreviewDrawer({
             <p role="status">{t("attachmentPreviewLoading")}</p>
           </>
         ) : (
-          <FilePreview item={item} sourceKey={item.id} onClose={onClose} t={t} browserHeader={header} />
+          <FilePreview
+            item={item}
+            sourceKey={item.id}
+            onClose={onClose}
+            onDownload={() => onDownload(name)}
+            t={t}
+            browserHeader={header}
+          />
         )}
       </DialogContent>
     </DialogRoot>

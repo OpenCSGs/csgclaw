@@ -24,7 +24,7 @@ type driveFileOperations interface {
 	ChildFolderCounts(context.Context, string) (map[string]int, error)
 	Mkdir(context.Context, string) error
 	Delete(context.Context, string, bool) error
-	Upload(context.Context, string, string) error
+	driveworkspace.UploadTarget
 }
 
 func (h *Handler) openDriveFiles(ctx context.Context, session *driveworkspace.Session, resource string, requireMount bool) (driveFileOperations, error) {
@@ -58,7 +58,7 @@ func driveFileError(w http.ResponseWriter, err error) {
 		status = http.StatusBadRequest
 	case errors.Is(err, driveworkspace.ErrFileMissing):
 		status = http.StatusNotFound
-	case errors.Is(err, driveworkspace.ErrFileExists), errors.Is(err, driveworkspace.ErrDownloadTypeChanged):
+	case errors.Is(err, driveworkspace.ErrFileExists), errors.Is(err, driveworkspace.ErrUploadFolderExists), errors.Is(err, driveworkspace.ErrDownloadTypeChanged):
 		status = http.StatusConflict
 	case errors.Is(err, driveworkspace.ErrFileTransfer):
 	default:
@@ -222,8 +222,13 @@ func (h *Handler) handleDriveFileUpload(w http.ResponseWriter, r *http.Request) 
 		driveFileError(w, err)
 		return
 	}
-	if err := driveworkspace.UploadReader(r.Context(), files, req.Path, r.Body, r.ContentLength); err != nil {
+	saved, err := driveworkspace.UploadWithConflict(r.Context(), files, req.Path, r.Body, r.ContentLength, query.Get("conflict"))
+	if err != nil {
 		driveFileError(w, err)
+		return
+	}
+	if saved != req.Path {
+		writeJSON(w, http.StatusCreated, map[string]string{"name": path.Base(saved)})
 		return
 	}
 	w.WriteHeader(http.StatusCreated)

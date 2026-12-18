@@ -163,6 +163,11 @@ func TestWorkspaceMountReadWrite(t *testing.T) {
 		t.Fatalf("duplicate upload: %v", err)
 	}
 	waitTestFile(t, filepath.Join(point, "recreate", "upload.txt"), "from page")
+	if _, err := UploadWithConflict(t.Context(), files, "project/existing.txt", strings.NewReader("replaced"), 8, "overwrite"); err != nil {
+		t.Fatal(err)
+	}
+	waitTestFile(t, filepath.Join(host, testBucket, "project", "existing.txt"), "replaced")
+	waitTestFile(t, filepath.Join(point, "existing.txt"), "replaced")
 	a, err := loadIAM(t.Context(), session)
 	if err != nil {
 		t.Fatal(err)

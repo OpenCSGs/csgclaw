@@ -1010,9 +1010,11 @@ Call `personal` with `{}` and use its opaque `drive_id` for every subsequent req
 | `missing-directories` | `paths: string[]` (at most 20) | `200 {missing_paths: string[]}` |
 | `files/download` | `path: string`, `entries: {name: string, is_dir: boolean}[]` | Single file or ZIP attachment. A changed type returns `409`. Entry errors include the Drive-relative `error.file_path`; failed requests return no attachment. |
 | `files/mkdir` | `path: string`, `require_mount?: boolean = false` | `201`, empty body |
-| `files/upload` | Query parameters `drive_id`, `path`. Body contains one file as `application/octet-stream` | `201`, empty body |
+| `files/upload` | Query parameters `drive_id`, `path`, optional `conflict` (`overwrite` or `rename`). Body contains one file as `application/octet-stream` | `201`, empty body or `{"name":"report (1).pdf"}` after a rename |
 | `files/delete` | `path: string`, `is_dir: boolean` | `204`, empty body, including when the entry is already absent |
 | `files/open` | `path: string` | `204`, empty body |
+
+Uploads return `409` by default if the name is taken. Retry that file with `conflict=overwrite` to replace a file or `conflict=rename` to use the first available numbered name. A directory with the same name returns `409 drive_upload_folder_exists` unless renaming. Skipping requires no request.
 
 In the personal Drive response, `user_id` is the signed-in account name and `mount_point` is the absolute path to `~/CSGDrive/<site>/<user_id>`. Production, STG, and QA retain the directory names `hub`, `opencsg-stg`, and `qa`, respectively. Other sites use the full hostname, such as `~/CSGDrive/yan.opencsg.com/alice`.
 

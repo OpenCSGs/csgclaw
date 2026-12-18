@@ -149,10 +149,10 @@ func decodeFileStat(data []byte) (FileEntry, error) {
 	return *entry, nil
 }
 
-// Serialize competing creates at the same destination in this server.
+// Serialize competing writes at the same destination in this server.
 var pendingCreates sync.Map
 
-func (f *Files) create(ctx context.Context, rel string, action func() error) error {
+func (f *Files) write(ctx context.Context, rel string, overwrite bool, action func() error) error {
 	if !ValidFilePath(rel) {
 		return ErrFilePath
 	}
@@ -161,18 +161,18 @@ func (f *Files) create(ctx context.Context, rel string, action func() error) err
 		return ErrFileExists
 	}
 	defer pendingCreates.Delete(key)
-	_, err := f.stat(ctx, rel)
-	if err == nil {
+	entry, err := f.stat(ctx, rel)
+	if err == nil && (!overwrite || entry.IsDir) {
 		return ErrFileExists
 	}
-	if !errors.Is(err, ErrFileMissing) {
+	if err != nil && !errors.Is(err, ErrFileMissing) {
 		return err
 	}
 	return remoteError(action())
 }
 
 func (f *Files) Mkdir(ctx context.Context, rel string) error {
-	return f.create(ctx, rel, func() error { return f.run(ctx, nil, "mkdir", f.account.remote(rel)) })
+	return f.write(ctx, rel, false, func() error { return f.run(ctx, nil, "mkdir", f.account.remote(rel)) })
 }
 
 func (f *Files) Delete(ctx context.Context, rel string, directory bool) error {
@@ -202,7 +202,7 @@ func (f *Files) ensureDirectory(ctx context.Context, dir string) error {
 	entry, err := f.stat(ctx, dir)
 	if err == nil {
 		if !entry.IsDir {
-			return ErrFileExists
+			return ErrFilePath
 		}
 		return nil
 	}
@@ -216,13 +216,25 @@ func (f *Files) ensureDirectory(ctx context.Context, dir string) error {
 }
 
 func (f *Files) Upload(ctx context.Context, rel, localFile string) error {
+	return f.upload(ctx, rel, localFile, false)
+}
+
+func (f *Files) Overwrite(ctx context.Context, rel, localFile string) error {
+	return f.upload(ctx, rel, localFile, true)
+}
+
+func (f *Files) upload(ctx context.Context, rel, localFile string, overwrite bool) error {
 	if !ValidFilePath(rel) {
 		return ErrFilePath
 	}
 	if err := f.ensureDirectory(ctx, path.Dir(rel)); err != nil {
 		return err
 	}
-	return f.create(ctx, rel, func() error {
-		return f.run(ctx, nil, "copyto", "--immutable", "--no-traverse", localFile, f.account.remote(rel))
+	return f.write(ctx, rel, overwrite, func() error {
+		flag := "--immutable"
+		if overwrite {
+			flag = "--ignore-times"
+		}
+		return f.run(ctx, nil, "copyto", flag, "--no-traverse", localFile, f.account.remote(rel))
 	})
 }

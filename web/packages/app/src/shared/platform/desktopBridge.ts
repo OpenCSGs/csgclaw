@@ -54,6 +54,9 @@ export type DesktopBridge = {
   onWindowState(listener: (state: DesktopWindowState) => void): () => void;
   browserCommand(input: DesktopBrowserRequest): Promise<DesktopBrowserState | null>;
   onBrowserState(listener: (state: DesktopBrowserState) => void): () => void;
+  driveDownload?(
+    request: { action: "save"; url: string; filename: string } | { action: "cancel"; url: string },
+  ): Promise<void>;
   getRuntimeInfo(): Promise<DesktopRuntimeInfo>;
   openOAuth(input: { purpose: DesktopOAuthPurpose; url: string }): Promise<{ opened: boolean }>;
   // Optional so newer Web UIs remain compatible with older desktop shells.

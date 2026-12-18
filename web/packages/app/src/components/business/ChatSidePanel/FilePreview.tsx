@@ -9,7 +9,7 @@ import type { AttachmentPreviewItem } from "@/models/attachments";
 
 type FilePreviewProps = Pick<
   DocumentPreviewPanelProps,
-  "active" | "onClose" | "onReference" | "toolbarAccessory" | "t"
+  "active" | "onClose" | "onDownload" | "onReference" | "toolbarAccessory" | "t"
 > & {
   item: AttachmentPreviewItem;
   sourceKey: string;

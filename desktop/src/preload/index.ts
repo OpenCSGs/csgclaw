@@ -5,6 +5,7 @@ import type {
 import { contextBridge, ipcRenderer } from "electron";
 import type {
   DesktopBridge,
+  DesktopDriveDownload,
   DesktopTurnNotification,
   DesktopWindowState,
   DesktopOAuthInput,
@@ -21,6 +22,7 @@ const DesktopIPC = {
   windowState: "csgclaw:desktop:window-state",
   browserCommand: "csgclaw:desktop:browser-command",
   browserState: "csgclaw:desktop:browser-state",
+  driveDownload: "csgclaw:desktop:drive-download",
   checkForUpdates: "csgclaw:desktop:check-for-updates",
   getRuntimeInfo: "csgclaw:desktop:get-runtime-info",
   getUpdateStorage: "csgclaw:desktop:get-update-storage",
@@ -52,6 +54,8 @@ const bridge: DesktopBridge = Object.freeze({
   },
   browserCommand: (input: DesktopBrowserRequest) =>
     ipcRenderer.invoke(DesktopIPC.browserCommand, input),
+  driveDownload: (request: DesktopDriveDownload) =>
+    ipcRenderer.invoke(DesktopIPC.driveDownload, request),
   onBrowserState: (listener: (state: DesktopBrowserState) => void) => {
     const handler = (
       _event: Electron.IpcRendererEvent,
