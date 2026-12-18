@@ -221,6 +221,24 @@ func TestInstallDoesNotChangeFilesWhenRecordsCannotBeRead(t *testing.T) {
 	}
 }
 
+func TestUploadUsesDeclaredName(t *testing.T) {
+	root := t.TempDir()
+	const content = "---\nname: alpha\ndescription: Alpha\n---\n"
+	item, err := InstallArchive(root, "renamed.zip", mustZip(t, map[string]string{"SKILL.md": content}))
+	if err != nil || item.Name != "alpha" {
+		t.Fatalf("upload = %+v, %v", item, err)
+	}
+	_, err = InstallArchive(root, "other.zip", mustZip(t, map[string]string{"other/SKILL.md": content}))
+	var duplicate *SkillAlreadyExistsError
+	if !errors.As(err, &duplicate) || duplicate.Name != "alpha" {
+		t.Fatalf("duplicate = %v", err)
+	}
+	_, err = InstallArchive(root, "other.zip", mustZip(t, map[string]string{"SKILL.md": "---\nname: ../other\ndescription: Other\n---\n"}))
+	if !errors.Is(err, ErrSkillArchiveInvalid) {
+		t.Fatalf("invalid name = %v", err)
+	}
+}
+
 func TestInstallArchiveRejectsDuplicate(t *testing.T) {
 	root := t.TempDir()
 	mustWriteFile(t, filepath.Join(root, "alpha", "SKILL.md"), "# Alpha\n")

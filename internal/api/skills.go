@@ -77,6 +77,8 @@ func (h *Handler) handleSkillUpload(w http.ResponseWriter, r *http.Request) {
 			}})
 		case errors.Is(err, skilllocal.ErrSkillAlreadyExists):
 			writeCodedAPIError(w, http.StatusConflict, "skill_already_exists", "A skill with this name already exists. Do not import it again.")
+		case errors.Is(err, skilllocal.ErrSkillArchiveTooLarge):
+			writeCodedAPIError(w, http.StatusRequestEntityTooLarge, "skill_archive_too_large", "The ZIP file and its extracted contents must each be at most 64 MiB.")
 		case errors.Is(err, skilllocal.ErrSkillArchiveEmpty),
 			errors.Is(err, skilllocal.ErrSkillArchiveUnsafe),
 			errors.Is(err, skilllocal.ErrSkillArchiveInvalid),

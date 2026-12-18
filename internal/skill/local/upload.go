@@ -18,11 +18,12 @@ import (
 const maxArchiveBytes int64 = 64 << 20
 
 var (
-	ErrSkillArchiveEmpty   = errors.New("skill archive is empty")
-	ErrSkillArchiveUnsafe  = errors.New("skill archive path is unsafe")
-	ErrSkillAlreadyExists  = errors.New("skill already exists")
-	ErrSkillArchiveInvalid = errors.New("skill archive must contain exactly one skill")
-	ErrSKILLMDMissing      = errors.New("skill archive must contain SKILL.md")
+	ErrSkillArchiveTooLarge = errors.New("skill archive exceeds 64 MiB")
+	ErrSkillArchiveEmpty    = errors.New("skill archive is empty")
+	ErrSkillArchiveUnsafe   = errors.New("skill archive path is unsafe")
+	ErrSkillAlreadyExists   = errors.New("skill already exists")
+	ErrSkillArchiveInvalid  = errors.New("skill archive must contain exactly one skill")
+	ErrSKILLMDMissing       = errors.New("skill archive must contain SKILL.md")
 )
 
 type SkillAlreadyExistsError struct {
@@ -58,7 +59,7 @@ func installArchive(root, filename string, archive []byte, options InstallArchiv
 	}
 	root = filepath.Clean(root)
 	if int64(len(archive)) > maxArchiveBytes {
-		return SkillSummary{}, fmt.Errorf("%w: skill archive exceeds %d bytes", ErrSkillArchiveInvalid, maxArchiveBytes)
+		return SkillSummary{}, ErrSkillArchiveTooLarge
 	}
 	if len(archive) == 0 {
 		return SkillSummary{}, ErrSkillArchiveEmpty
@@ -195,7 +196,10 @@ func extractArchive(archive []byte, dstDir string) error {
 		if file == nil {
 			continue
 		}
-		if file.UncompressedSize64 > uint64(maxArchiveBytes)-total || len(reader.File) > 20000 {
+		if file.UncompressedSize64 > uint64(maxArchiveBytes)-total {
+			return ErrSkillArchiveTooLarge
+		}
+		if len(reader.File) > 20000 {
 			return fmt.Errorf("%w: skill archive is too large", ErrSkillArchiveInvalid)
 		}
 		total += file.UncompressedSize64
@@ -305,6 +309,13 @@ func summarizeSkillDir(skillDir, skillName string, requireMetadata bool) (SkillS
 	}
 	if requireMetadata && (metadata.Name == "" || metadata.Description == "") {
 		return SkillSummary{}, fmt.Errorf("%w: SKILL.md requires YAML name and description", ErrSkillArchiveInvalid)
+	}
+	if requireMetadata {
+		// Uploaded archives may be renamed by the browser. Registry installs retain their expected directory identity.
+		if !skillpath.Valid(metadata.Name) || strings.Contains(metadata.Name, "/") || strings.HasPrefix(metadata.Name, ".") {
+			return SkillSummary{}, fmt.Errorf("%w: invalid skill name", ErrSkillArchiveInvalid)
+		}
+		skillName = metadata.Name
 	}
 	return SkillSummary{
 		Name:        skillName,

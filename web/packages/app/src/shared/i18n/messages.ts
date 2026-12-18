@@ -4302,6 +4302,7 @@ export const messages = {
     errors: {
       skill_already_exists: "已存在同名技能，请勿重复导入。",
       skill_already_exists_detail: "已存在名为“{name}”的技能，请勿重复导入。",
+      skill_archive_too_large: "ZIP 文件及其解压后的总大小均不能超过 64 MiB。请减小文件后重试。",
       skill_archive_invalid:
         "上传失败：请确认 ZIP 文件中只包含一个技能，其 SKILL.md 中有 YAML 格式的技能名称和描述，然后重新上传。",
       relay_disconnect_before_account_change_failed: "未能断开 AgenticHub 通道。请检查网络连接后重试。",
@@ -9031,6 +9032,8 @@ export const messages = {
     errors: {
       skill_already_exists: "A skill with this name already exists. Do not import it again.",
       skill_already_exists_detail: "A skill named “{name}” already exists. Do not import it again.",
+      skill_archive_too_large:
+        "The ZIP file and its extracted contents must each be at most 64 MiB. Reduce the size and try again.",
       skill_archive_invalid:
         "Upload failed. Make sure the ZIP contains one skill with a SKILL.md file that includes a name and description in YAML frontmatter, then try again.",
       relay_disconnect_before_account_change_failed:

@@ -9152,3 +9152,25 @@ func TestHandleHubTemplatesRejectsNameOwnedByAnotherAgent(t *testing.T) {
 		t.Fatalf("repeat template=%+v", item)
 	}
 }
+
+func TestHandleSkillUploadTooLarge(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", t.TempDir())
+	req := newSkillUploadRequest(t, "alpha.zip", map[string]string{"SKILL.md": "small"})
+	// Set the declared uncompressed size without allocating a 64 MiB fixture.
+	data, err := io.ReadAll(req.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := bytes.Index(data, []byte("PK\x01\x02"))
+	if i < 0 {
+		t.Fatal("missing central directory")
+	}
+	copy(data[i+24:], []byte{1, 0, 0, 4})
+	req.Body = io.NopCloser(bytes.NewReader(data))
+	rec := httptest.NewRecorder()
+	(&Handler{}).Routes().ServeHTTP(rec, req)
+	if rec.Code != http.StatusRequestEntityTooLarge || !strings.Contains(rec.Body.String(), "skill_archive_too_large") {
+		t.Fatalf("got %d %s", rec.Code, rec.Body.String())
+	}
+}

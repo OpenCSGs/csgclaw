@@ -17,6 +17,13 @@ describe("localizeAPIError", () => {
     );
   });
 
+  it("explains the skill archive size limit in both locales", () => {
+    const error = apiErrorFromText(413, JSON.stringify({ error: { code: "skill_archive_too_large" } }));
+    for (const locale of ["zh", "en"] as const) {
+      expect(localizeAPIError(error, createTranslator(locale))).toContain("64 MiB");
+    }
+  });
+
   it("explains how to correct an invalid skill archive", () => {
     const error = apiErrorFromText(400, JSON.stringify({ error: { code: "skill_archive_invalid" } }));
     expect(localizeAPIError(error, createTranslator("zh"))).toMatch(/SKILL\.md.*YAML.*技能名称和描述/);
