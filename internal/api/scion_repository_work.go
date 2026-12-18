@@ -229,7 +229,7 @@ func (h *Handler) repositoryScionWork(ctx context.Context, c scionClient, room a
 func (h *Handler) repositoryScionAssignee(ctx context.Context, c scionClient, room apitypes.Room, owner string, current []string) (string, string, error) {
 	member := h.resolveCSGClawParticipantUserID(strings.TrimSpace(owner))
 	if !h.im.IsScionAgentMember(room.ID, member) {
-		return "", "", errors.New("provide the owner_id of an active Agent in this room")
+		return "", "", errors.New("provide the owner_id of an active Agent in this room. For a human colleague, resolve the Scion account with room_scion_people and use native issue_update through room_scion_call")
 	}
 	if h.participantBridgeTargetForRoomMember(member).matches(room.CoordinatorID) {
 		return "", "", errors.New("the coordinator delegates execution; choose another room Agent")

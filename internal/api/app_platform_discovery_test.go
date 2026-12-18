@@ -265,7 +265,8 @@ func TestScionPreloadRespectsCatalog(t *testing.T) {
 	tools["room_scion_work"] = &mcp.Tool{}
 	tools["room_scion_tools"] = &mcp.Tool{}
 	tools["room_scion_call"] = &mcp.Tool{}
-	want := []string{"room_scion_call", "room_scion_inspect", "room_scion_tools", "room_scion_work"}
+	tools["room_scion_people"] = &mcp.Tool{}
+	want := []string{"room_scion_call", "room_scion_inspect", "room_scion_people", "room_scion_tools", "room_scion_work"}
 	if got := turnPlatformTools(input, tools); !slices.Equal(got, want) {
 		t.Fatal(got)
 	}

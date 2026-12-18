@@ -16,13 +16,24 @@ import (
 )
 
 func TestScionMCPNativeTools(t *testing.T) {
+	for _, direct := range []bool{false, true} {
+		t.Run(fmt.Sprintf("direct=%v", direct), func(t *testing.T) { testScionMCPNativeTools(t, direct) })
+	}
+}
+
+func testScionMCPNativeTools(t *testing.T, direct bool) {
 	h := newAppTaskTestHandler(t)
 	ctx := t.Context()
 	const agentID = "agent-dev"
-	room, err := h.im.CreateRoom(im.CreateRoomRequest{
+	req := im.CreateRoomRequest{
 		Type: apitypes.RoomTypeScion, CreatorID: "admin", Title: "MCP", ScionRepository: "alice/demo",
 		MemberIDs: []string{"manager", "dev"}, CoordinatorID: "manager",
-	})
+	}
+	if direct {
+		req.Type, req.IsDirect, req.TaskSession = apitypes.RoomTypeFree, true, true
+		req.MemberIDs, req.CoordinatorID = []string{"dev"}, ""
+	}
+	room, err := h.im.CreateRoom(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,12 +57,41 @@ func TestScionMCPNativeTools(t *testing.T) {
 
 	// Deliberately small pages, and tools unknown to CSGClaw.
 	server := mcp.NewServer(&mcp.Implementation{Name: "scion", Version: "1"}, &mcp.ServerOptions{PageSize: 3})
+	assignees := []string{}
+	var ignoreWrite, failRead, denyWrite bool
+	var writes, reads int
 	add := func(name string, read bool) {
 		server.AddTool(&mcp.Tool{Name: name, Description: "Native operation", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: read},
 			InputSchema: map[string]any{"type": "object", "properties": map[string]any{"files": map[string]any{"type": "array"}}},
 		}, func(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			if name == "failure" {
 				return platformToolFailure(fmt.Errorf("permission_denied dev-fixture")), nil
+			}
+			if name == "issue_update" || name == "issue_get" {
+				var args struct {
+					Number    int64
+					Assignees []string
+				}
+				if err := json.Unmarshal(req.Params.Arguments, &args); err != nil || args.Number != 9007199254740993 {
+					t.Fatalf("lost issue number precision: %s", req.Params.Arguments)
+				}
+				if name == "issue_update" {
+					if denyWrite {
+						return platformToolFailure(fmt.Errorf("permission_denied dev-fixture")), nil
+					}
+					writes++
+					if !ignoreWrite {
+						assignees = args.Assignees
+					}
+				} else {
+					reads++
+					if failRead {
+						return platformToolFailure(fmt.Errorf("dev-fixture unavailable")), nil
+					}
+				}
+				people := slices.Clone(assignees)
+				slices.Reverse(people) // Scion may return a different order.
+				return &mcp.CallToolResult{StructuredContent: map[string]any{"assignees": people}}, nil
 			}
 			if name == "commit" {
 				var args struct {
@@ -70,6 +110,7 @@ func TestScionMCPNativeTools(t *testing.T) {
 	add("commit", false)
 	add("failure", false)
 	add("issue_update", false)
+	add("issue_get", true)
 	for i := range 12 {
 		add(fmt.Sprintf("new_read_%02d", i), true)
 	}
@@ -95,7 +136,7 @@ func TestScionMCPNativeTools(t *testing.T) {
 		}
 		return got
 	}
-	if got := run(scionMCPRequest{}).([]string); len(got) != 15 || !slices.IsSorted(got) {
+	if got := run(scionMCPRequest{}).([]string); len(got) != 16 || !slices.IsSorted(got) {
 		t.Fatal(got)
 	}
 	if got := run(scionMCPRequest{query: "NEW_READ"}).([]string); len(got) != 12 {
@@ -109,6 +150,30 @@ func TestScionMCPNativeTools(t *testing.T) {
 	if result.Content[0].(*mcp.TextContent).Text != "commit" || result.StructuredContent.(map[string]any)["tool"] != "commit" {
 		t.Fatal(result)
 	}
+	// Human colleagues need not be room members. Replacement, addition,
+	// removal and clearing all preserve the exact list sent to Scion.
+	for _, people := range [][]string{{"alice"}, {"bob"}, {"bob", "carol"}, {"carol"}, {}} {
+		raw, _ := json.Marshal(map[string]any{"number": int64(9007199254740993), "assignees": people})
+		run(scionMCPRequest{name: "issue_update", arguments: raw})
+		if !slices.Equal(assignees, people) || reads != writes {
+			t.Fatalf("unverified assignment: people=%v, reads=%d writes=%d", assignees, reads, writes)
+		}
+	}
+	update := scionMCPRequest{name: "issue_update", arguments: json.RawMessage(`{"number":9007199254740993,"assignees":["bob"]}`)}
+	for _, failedRead := range []bool{false, true} {
+		ignoreWrite, failRead = !failedRead, failedRead
+		before := writes
+		if _, err := h.scionMCP(ctx, agentID, room.ID, update); err == nil || !strings.Contains(err.Error(), "not confirmed") || strings.Contains(err.Error(), "dev-fixture") || writes != before+1 {
+			t.Fatalf("unconfirmed write was accepted or retried: %v, writes=%d", err, writes-before)
+		}
+	}
+	ignoreWrite, failRead = false, false
+	denyWrite = true
+	beforeWrites, beforeReads := writes, reads
+	if _, err := h.scionMCP(ctx, agentID, room.ID, update); err == nil || !strings.Contains(err.Error(), "permissions") || strings.Contains(err.Error(), "dev-fixture") || writes != beforeWrites || reads != beforeReads {
+		t.Fatal("permission denial was retried, bypassed or leaked", err)
+	}
+	denyWrite = false
 	if _, err := h.scionMCP(ctx, agentID, room.ID, scionMCPRequest{name: "failure", arguments: json.RawMessage("{}")}); err == nil || strings.Contains(err.Error(), "dev-fixture") {
 		t.Fatalf("unfiltered error %v", err)
 	}
@@ -119,8 +184,12 @@ func TestScionMCPNativeTools(t *testing.T) {
 		t.Fatal("outsider obtained catalog")
 	}
 	grant("read")
-	if got := run(scionMCPRequest{}).([]string); len(got) != 12 || slices.Contains(got, "commit") {
+	if got := run(scionMCPRequest{}).([]string); len(got) != 13 || slices.Contains(got, "commit") {
 		t.Fatal(got)
+	}
+	before := writes
+	if _, err := h.scionMCP(ctx, agentID, room.ID, update); err == nil || writes != before {
+		t.Fatal("read-only Agent changed assignees", err)
 	}
 	if _, err := h.scionMCP(ctx, agentID, room.ID, commit); err == nil {
 		t.Fatal("stale write access")
@@ -131,7 +200,7 @@ func TestScionMCPNativeTools(t *testing.T) {
 func TestScionMCPBoundConversationRequired(t *testing.T) {
 	h := newAppTaskTestHandler(t)
 	client := taskMCPClient(t, h, "agent-dev")
-	for _, name := range []string{"room_scion_call", "room_scion_tools"} {
+	for _, name := range []string{"room_scion_call", "room_scion_tools", "room_scion_people"} {
 		if h.apps.PlatformTools("agent-dev")[name] == nil {
 			t.Fatal("missing tool", name)
 		}

@@ -179,6 +179,9 @@ func (p *ContextProjector) Project(conversationID string, current PrivateTurnCon
 	if current.ScionWorkspace && (current.Role != TurnRoleDirect || forceFull) {
 		out.WriteString(scionInstructions(current.Role))
 		out.WriteString(scionFileReadInstructions)
+		if current.Role == TurnRoleDirect || current.Role == TurnRoleScion {
+			out.WriteString(scionIssueManagementInstructions)
+		}
 		if current.Role == TurnRoleScion {
 			if !current.ScionFlow {
 				out.WriteString(scionRepositoryDeliveryInstructions)

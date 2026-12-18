@@ -19,6 +19,7 @@ type scionMCPRequest struct {
 // The platform registry is shared by all of an Agent's conversations. Resolve
 // Scion's catalog and credentials only after the runtime has bound the turn.
 func (h *Handler) registerScionMCPTools(agentID string) {
+	h.registerScionPeopleTool(agentID)
 	h.addAppPlatformTool(agentID, "room_scion_tools",
 		"Discover the current repository's native Scion MCP tools. Omit filters for every available name, use query to search names and descriptions, or name for one tool's full schema. Call it with room_scion_call.",
 		platformTextFields("room_id", "name", "query"), nil, true,
@@ -32,7 +33,7 @@ func (h *Handler) registerScionMCPTools(agentID string) {
 	fields := platformTextFields("room_id", "name")
 	fields["arguments"] = map[string]any{"type": "object", "additionalProperties": true, "description": "The native arguments object from room_scion_tools, or {} for no arguments."}
 	h.addAppPlatformTool(agentID, "room_scion_call",
-		"Call a native Scion MCP tool by its exact name and arguments in the current repository as the current Agent. Get its schema with room_scion_tools. Keep room claims, handoffs and delivery in room_scion_work.",
+		"Call a native Scion MCP tool by its exact name and arguments in the current repository as the current Agent, in direct chats or Scion rooms. Get its schema with room_scion_tools. Use issue_update for agreed issue metadata changes, including human assignees resolved with room_scion_people. Assignees replaces the whole list; read the issue before adding or removing people. CSGClaw verifies assignee updates by reading the issue back. Keep room Agent assignments, claims, handoffs, delivery and closure in room_scion_work.",
 		fields, []string{"name", "arguments"}, readOnly,
 		func(ctx context.Context, req *mcp.CallToolRequest, args map[string]any) (any, error) {
 			// Preserve nested arguments and integers beyond float64 precision.
@@ -117,5 +118,52 @@ func (in scionMCPRequest) call(ctx context.Context, session scionSession) (*mcp.
 	if err != nil || result == nil || result.IsError {
 		return nil, scionCallError(in.name, result, err)
 	}
+	if in.name == "issue_update" {
+		if err := in.verifyAssignees(ctx, session); err != nil {
+			return nil, err
+		}
+	}
 	return result, nil
+}
+
+// Native issue_update replaces the whole assignee list. Verify the persisted
+// result independently: a successful RPC alone must not become a success report.
+func (in scionMCPRequest) verifyAssignees(ctx context.Context, session scionSession) error {
+	var args map[string]json.RawMessage
+	if json.Unmarshal(in.arguments, &args) != nil {
+		return errors.New("invalid Scion issue update arguments")
+	}
+	raw, changed := args["assignees"]
+	if !changed {
+		return nil
+	}
+	const unconfirmed = "Scion issue_update was accepted but the requested assignees were not confirmed. Inspect issue_get before retrying; do not repeat the write blindly"
+	var expected []string
+	if json.Unmarshal(raw, &expected) != nil {
+		return errors.New(unconfirmed)
+	}
+	read := map[string]json.RawMessage{"number": args["number"]}
+	if org, ok := args["org"]; ok {
+		read["org"] = org
+	}
+	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "issue_get", Arguments: read})
+	if err != nil || result == nil || result.IsError {
+		return errors.New(unconfirmed)
+	}
+	data, err := json.Marshal(result.StructuredContent)
+	var actual struct {
+		Assignees *[]string `json:"assignees"`
+	}
+	if err != nil || json.Unmarshal(data, &actual) != nil || actual.Assignees == nil {
+		return errors.New(unconfirmed)
+	}
+	// Order is irrelevant; adding/removing people must preserve every other
+	// assignee in the list the caller constructed from the current issue.
+	want, got := slices.Clone(expected), slices.Clone(*actual.Assignees)
+	slices.Sort(want)
+	slices.Sort(got)
+	if !slices.Equal(slices.Compact(want), slices.Compact(got)) {
+		return errors.New(unconfirmed)
+	}
+	return nil
 }

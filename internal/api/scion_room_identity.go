@@ -264,20 +264,33 @@ func (h *Handler) connectScionAsAgent(ctx context.Context, room apitypes.Room, m
 	if !usesScionAgentIdentity(room) || h.scionRooms.connect != nil {
 		return h.connectScion(ctx, room)
 	}
-	h.scionCredentialMu.Lock()
-	defer h.scionCredentialMu.Unlock()
-	if !h.im.IsScionAgentMember(room.ID, h.resolveCSGClawParticipantUserID(member)) {
-		return nil, errors.New("active Scion room Agent required")
-	}
-	id := h.scionRoomAgentID(member)
-	if id == "" {
-		return nil, errScionRoomIdentity
-	}
-	identities, err := h.ensureScionRoomIdentities(ctx, room.ScionRepository, []string{id})
+	identity, err := h.scionRoomAgentIdentity(ctx, room, member)
 	if err != nil {
 		return nil, err
 	}
-	return h.openScionAgentSession(ctx, room.ScionRepository, identities[id])
+	return h.openScionAgentSession(ctx, room.ScionRepository, identity)
+}
+
+// Reuse the room's delegated identity for MCP and bounded Hub RPCs without
+// opening an unrelated MCP connection just to look up a person.
+func (h *Handler) scionRoomAgentIdentity(ctx context.Context, room apitypes.Room, member string) (apps.ScionRoomIdentity, error) {
+	if !usesScionAgentIdentity(room) {
+		return apps.ScionRoomIdentity{}, errScionRoomIdentity
+	}
+	h.scionCredentialMu.Lock()
+	defer h.scionCredentialMu.Unlock()
+	if !h.im.IsScionAgentMember(room.ID, h.resolveCSGClawParticipantUserID(member)) {
+		return apps.ScionRoomIdentity{}, errors.New("active Scion room Agent required")
+	}
+	id := h.scionRoomAgentID(member)
+	if id == "" {
+		return apps.ScionRoomIdentity{}, errScionRoomIdentity
+	}
+	identities, err := h.ensureScionRoomIdentities(ctx, room.ScionRepository, []string{id})
+	if err != nil {
+		return apps.ScionRoomIdentity{}, err
+	}
+	return identities[id], nil
 }
 
 func (h *Handler) openScionAgentSession(ctx context.Context, repo string, identity apps.ScionRoomIdentity) (scionClient, error) {

@@ -127,6 +127,14 @@ func (h *Handler) addSceneIdentity(scope map[string]any, room im.Room, request r
 		scope["room_type"] = "direct"
 	}
 	scope["reply_target"] = map[string]any{"room_id": room.ID}
+	delete(scope, "scion_account")
+	if room.ScionRepository != "" {
+		if _, account, err := h.activeScionAccount(context.Background()); err == nil && account.Subject != "" && (account.ExpiresAt.IsZero() || account.ExpiresAt.After(time.Now())) {
+			// This mapping belongs only to the local signed-in human, not
+			// every human sender or the Agent's delegated Scion identity.
+			scope["scion_account"] = map[string]any{"participant_id": h.im.CurrentUserID(), "subject": account.Subject}
+		}
+	}
 	delete(scope, "collaboration_guide")
 }
 
