@@ -150,6 +150,12 @@ export function scionGraph(room: string, signal: AbortSignal) {
     },
   );
 }
+export function scionEpics(room: string, signal: AbortSignal) {
+  return get<{ issues: Pick<ScionIssue, "number" | "title">[] | null; truncated: boolean }>(
+    endpoint(room) + "/scion?scope=epics",
+    { signal, cache: "no-store" },
+  );
+}
 export function searchScionIssues(room: string, query: string, signal: AbortSignal) {
   return get<{ issues: { number: number }[] | null; truncated: boolean }>(
     endpoint(room) + "/scion?" + new URLSearchParams({ scope: "search", query }),

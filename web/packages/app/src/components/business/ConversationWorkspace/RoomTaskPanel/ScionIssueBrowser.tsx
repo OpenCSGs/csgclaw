@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowDownWideNarrow, CircleCheck, CircleDot, List, Layers } from "lucide-react";
-import { roomFlow, searchScionIssues, type ScionGraphEdge, type ScionIssue } from "@/api/scionRooms";
+import { roomFlow, scionEpics, searchScionIssues, type ScionGraphEdge, type ScionIssue } from "@/api/scionRooms";
 import { Button, SegmentedControl, Select } from "@/components/ui";
 import { ScionFlowGraph } from "@/components/business/ScionFlowGraph";
 import type { IMConversation, IMUser, TranslateFn } from "@/models/conversations";
@@ -95,6 +95,8 @@ export function ScionIssueBrowser({
   };
   const issues = results[filter].sort((a, b) => compareIssues(a, b, sort));
   const groups = new Map<string, ScionIssue[]>();
+  const epicTitles = new Map<string, string>();
+  const missingEpics = new Set<number>();
   if (group === "state") for (const state of issueStates) groups.set(state, []);
   for (const issue of issues) {
     let keys: string[];
@@ -109,14 +111,30 @@ export function ScionIssueBrowser({
         issue.parent_repo &&
         issue.parent_repo !== issue.repo &&
         issue.parent_repo.replace(/^user\//, "") !== room.scion_repository?.replace(/^user\//, "");
-      const title = external ? issue.parent_repo : byNumber.get(parent)?.title;
-      keys = [parent ? [`#${parent}`, title].filter(Boolean).join(" ") : t("scionNoEpic")];
+      const key = parent ? `#${parent}` : t("scionNoEpic");
+      keys = [external && parent ? `${key} ${issue.parent_repo}` : key];
+      if (parent && !external) {
+        const title = byNumber.get(parent)?.title?.trim();
+        if (title) epicTitles.set(key, title);
+        else missingEpics.add(parent);
+      }
     }
     for (const key of keys) {
       const bucket = groups.get(key) ?? [];
       bucket.push(issue);
       groups.set(key, bucket);
     }
+  }
+  const epics = useQuery({
+    queryKey: ["scion-issue", room.id, "epics"],
+    queryFn: ({ signal }) => scionEpics(room.id, signal),
+    enabled: view === "list" && missingEpics.size > 0,
+    staleTime: 60000,
+    refetchInterval: 60000,
+    retry: false,
+  });
+  for (const epic of epics.data?.issues ?? []) {
+    if (missingEpics.has(epic.number) && epic.title.trim()) epicTitles.set(`#${epic.number}`, epic.title.trim());
   }
   const select = (issue: ScionIssue, trigger: HTMLButtonElement) => setSelection({ issue, trigger });
   const { blockers, criticalEdges } = issueDependencies(nodes, edges, room.scion_repository);
@@ -239,7 +257,7 @@ export function ScionIssueBrowser({
           </Button>
         </p>
       )}
-      {fullText.data?.truncated && (
+      {(fullText.data?.truncated || (view === "list" && missingEpics.size > 0 && epics.data?.truncated)) && (
         <a href={url + "/issues"} target="_blank" rel="noreferrer">
           {t("scionPartial")}
         </a>
@@ -283,6 +301,7 @@ export function ScionIssueBrowser({
         <ScionIssueList
           key={JSON.stringify([room.id, query, filter, group, sort, criteria])}
           groups={groups}
+          epicTitles={epicTitles}
           group={group}
           t={t}
           onSelect={select}

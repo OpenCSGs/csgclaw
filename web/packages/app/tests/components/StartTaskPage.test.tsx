@@ -30,6 +30,7 @@ import {
   CLOUD_ATTACHMENT_CONSENT_STORAGE_KEY,
   CLOUD_SEND_CONSENT_STORAGE_KEY,
   PINNED_ENTITIES_STORAGE_KEY,
+  TASK_DIRECTORIES_STORAGE_KEY,
   TASK_EXAMPLES_HIDDEN_STORAGE_KEY,
 } from "@/shared/storage/keys";
 
@@ -2051,6 +2052,30 @@ describe("start composer drafts", () => {
     );
     expect(localStorage.getItem(key)).toBeNull();
   });
+});
+
+it("searches beyond the first five recent directories and keeps the default and actions available", async ({
+  onTestFinished,
+}) => {
+  const user = userEvent.setup();
+  const paths = Array.from({ length: 8 }, (_, i) => `/projects/folder-${i + 1}`);
+  localStorage.setItem(TASK_DIRECTORIES_STORAGE_KEY, JSON.stringify(paths));
+  onTestFinished(() => localStorage.removeItem(TASK_DIRECTORIES_STORAGE_KEY));
+  setup();
+  await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
+  const menu = within(screen.getByRole("listbox", { name: "iaWorkdirTitle" }));
+  const recent = menu.getByRole("group", { name: "driveRecentDirectories" });
+  expect(within(recent).getAllByRole("option")).toHaveLength(paths.length);
+  const search = screen.getByRole("combobox", { name: "iaWorkdirSearch" });
+  await user.type(search, "folder-8");
+  expect(within(recent).getAllByRole("option")).toHaveLength(1);
+  expect(within(recent).getByRole("option", { name: "folder-8" })).toBeVisible();
+  await user.type(search, "x");
+  expect(menu.queryByRole("group", { name: "driveRecentDirectories" })).toBeNull();
+  for (const name of ["iaWorkdirDefault", "driveBrowseDirectories", "iaWorkdirCsgScionEntry", "driveEnterPath"]) {
+    expect(menu.getByRole("option", { name })).toBeVisible();
+  }
+  expect(menu.getAllByRole("option")).toHaveLength(5);
 });
 
 it("checks full paths on each menu opening and forgets only missing folders in the current drive", async ({

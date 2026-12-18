@@ -21,11 +21,13 @@ const icons = {
 
 export function ScionIssueList({
   groups,
+  epicTitles,
   group,
   t,
   onSelect,
 }: {
   groups: Map<string, ScionIssue[]>;
+  epicTitles: ReadonlyMap<string, string>;
   group: "state" | "agent" | "epic" | "none";
   t: TranslateFn;
   onSelect: (issue: ScionIssue, trigger: HTMLButtonElement) => void;
@@ -46,12 +48,22 @@ export function ScionIssueList({
           const rows = items.filter((issue) => visible.has(issue));
           if (!rows.length) return null;
           const Icon = group === "state" ? icons[key as IssueState] : group === "agent" ? Users : Layers;
+          const epicTitle = epicTitles.get(key);
+          const label = group === "state" ? t(stateLabel[key as IssueState]) : epicTitle || key;
           return (
             <section className={styles.issueGroup} key={key} data-lane={group === "state" ? key : undefined}>
               {group !== "none" && (
                 <h3>
                   <Icon size={15} aria-hidden="true" />
-                  {group === "state" ? t(stateLabel[key as IssueState]) : key} <span>{items.length}</span>
+                  {epicTitle && <span className="shrink-0">{key}</span>}{" "}
+                  {group === "epic" ? (
+                    <span className={styles.epicTitle} title={label}>
+                      {label}
+                    </span>
+                  ) : (
+                    label
+                  )}{" "}
+                  <span>{items.length}</span>
                 </h3>
               )}
               {rows.map((issue) => (

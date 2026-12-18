@@ -397,7 +397,7 @@ export function TaskDirectoryPicker({
           ].map(({ value, textValue, icon: Icon }) => ({
             value,
             textValue,
-            alwaysVisible: value !== "scion",
+            alwaysVisible: true,
             label: (
               <span className={styles.directoryRow}>
                 <Icon size={16} aria-hidden="true" />
