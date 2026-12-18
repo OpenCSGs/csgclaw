@@ -391,70 +391,104 @@ test("uploads a selected file to the current directory", async () => {
   expect(input).toHaveValue("");
 });
 
-test("resumes a folder upload at the failed file in its original directory", async () => {
+test("uploads up to ten files across batches and fills a free slot without waiting for earlier files", async () => {
+  const user = userEvent.setup();
+  vi.mocked(listDriveFiles).mockResolvedValue([]);
+  const finish: (() => void)[] = [];
+  const upload = vi
+    .mocked(uploadDriveFile)
+    .mockReset()
+    .mockImplementation(() => new Promise<void>((resolve) => finish.push(resolve)));
+  const { container } = renderDrive(false);
+  await screen.findByText("This directory is empty");
+  const input = container.querySelector<HTMLInputElement>('input[type="file"]:not([webkitdirectory])')!;
+  const files = Array.from({ length: 12 }, (_, i) => new File(["a"], i + ".txt"));
+  await user.upload(input, files.slice(0, 6));
+  await user.upload(input, files.slice(6));
+  expect(upload).toHaveBeenCalledTimes(10);
+  expect(screen.getAllByText("Queued")).toHaveLength(2);
+  await user.click(screen.getByRole("link", { name: "Agents" }));
+  await act(async () => finish[8]());
+  expect(upload).toHaveBeenCalledTimes(11);
+  expect(upload.mock.calls[10][1]).toBe("10.txt");
+  await act(async () => finish[2]());
+  expect(upload).toHaveBeenCalledTimes(12);
+  await act(async () => finish.forEach((resolve) => resolve()));
+  expect(screen.getByText("Upload 12/12")).toBeVisible();
+});
+
+test("retries failed and unstarted files from a parallel folder upload in its original directory", async () => {
   const user = userEvent.setup();
   vi.mocked(listDriveFiles).mockResolvedValue([
     { name: "Project", path: "Project", is_dir: true, modified_at: "", mime_type: "" },
   ]);
-  const upload = vi.mocked(uploadDriveFile).mockReset().mockResolvedValue(undefined);
-  upload
-    .mockResolvedValueOnce(undefined)
+  const upload = vi
+    .mocked(uploadDriveFile)
+    .mockReset()
     .mockRejectedValueOnce(new Error("interrupted"))
-    .mockRejectedValueOnce({ code: "drive_file_exists" });
+    .mockImplementation(async (_, path) => {
+      if (path === "Project/folder/c") throw { code: "drive_file_exists" };
+    });
   const { container } = renderDrive();
   const nav = within(await screen.findByRole("complementary", { name: "All projects" }));
   await user.click(await nav.findByRole("button", { name: "Project" }));
-  const files = ["a", "b", "c"].map((name) => {
+  const files = Array.from("abcdefghijkl", (name) => {
     const file = new File([name], name);
     Object.defineProperty(file, "webkitRelativePath", { value: "folder/" + name });
     return file;
   });
   fireEvent.change(container.querySelector("input[webkitdirectory]")!, { target: { files } });
-  expect(await screen.findByRole("alert")).toHaveTextContent("folder/b");
+  expect(await screen.findByRole("alert")).toHaveTextContent("folder/a");
+  expect(upload).toHaveBeenCalledTimes(10);
   expect(screen.getAllByRole("progressbar")).toHaveLength(1);
-  expect(screen.getByRole("progressbar", { name: "folder" })).toHaveAttribute("aria-valuenow", "33");
+  expect(screen.getByRole("progressbar", { name: "folder" })).toHaveAttribute("aria-valuenow", "66");
   expect(screen.queryByRole("button", { name: "Skip this file" })).toBeNull();
   await user.click(
     within(screen.getByRole("navigation", { name: "Drive location" })).getByRole("button", { name: "All projects" }),
   );
   await user.click(screen.getByRole("button", { name: "Retry" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("folder/c");
   await user.click(await screen.findByRole("button", { name: "Skip this file" }));
-  await waitFor(() =>
-    expect(upload.mock.calls.map(([, path]) => path)).toEqual([
-      "Project/folder/a",
-      "Project/folder/b",
-      "Project/folder/b",
-      "Project/folder/c",
-    ]),
-  );
+  expect(await screen.findByText("Skipped 1")).toBeVisible();
+  expect(upload.mock.calls.slice(10).map(([, path]) => path)).toEqual([
+    "Project/folder/a",
+    "Project/folder/c",
+    "Project/folder/k",
+    "Project/folder/l",
+  ]);
 });
 
 test("cancels the current folder including its remaining files and continues other uploads", async () => {
   const user = userEvent.setup();
   vi.mocked(listDriveFiles).mockResolvedValue([]);
   const upload = vi.mocked(uploadDriveFile).mockReset().mockResolvedValue(undefined);
-  upload.mockResolvedValueOnce(undefined).mockImplementationOnce((_drive, _path, _file, signal, progress) => {
+  upload.mockImplementation((_drive, path, _file, signal, progress) => {
+    if (path === "keep.md") return Promise.resolve();
     progress(1);
     return new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
   });
   const { container } = renderDrive(false);
   await screen.findByText("This directory is empty");
-  const files = ["a", "sub/b", "sub/c"].map((path) => {
-    const file = new File(["aa"], path.split("/").pop()!);
-    Object.defineProperty(file, "webkitRelativePath", { value: "Design/" + path });
+  const files = Array.from({ length: 12 }, (_, i) => {
+    const file = new File(["aa"], i + ".txt");
+    Object.defineProperty(file, "webkitRelativePath", { value: "Design/sub/" + file.name });
     return file;
   });
   fireEvent.change(container.querySelector("input[webkitdirectory]")!, { target: { files } });
   await waitFor(() =>
-    expect(screen.getByRole("progressbar", { name: "Design" })).toHaveAttribute("aria-valuenow", "50"),
+    expect(screen.getByRole("progressbar", { name: "Design" })).toHaveAttribute("aria-valuenow", "41"),
   );
   const input = container.querySelector<HTMLInputElement>('input[type="file"]:not([webkitdirectory])')!;
   await user.upload(input, [new File(["x"], "skip.md"), new File(["y"], "keep.md")]);
   expect(screen.getAllByRole("progressbar")).toHaveLength(3);
+  expect(upload).toHaveBeenCalledTimes(10);
   await user.click(screen.getByRole("button", { name: "Cancel transfer of skip.md" }));
   await user.click(screen.getByRole("button", { name: "Cancel transfer of Design" }));
-  expect(upload.mock.calls[1][3].aborted).toBe(true);
-  expect(upload.mock.calls.map(([, path]) => path)).toEqual(["Design/a", "Design/sub/b", "keep.md"]);
+  expect(upload.mock.calls.slice(0, 10).every(([, , , signal]) => signal.aborted)).toBe(true);
+  expect(upload.mock.calls.map(([, path]) => path)).toEqual([
+    ...files.slice(0, 10).map((f) => f.webkitRelativePath),
+    "keep.md",
+  ]);
   expect(await screen.findByText("Upload 1/3")).toBeVisible();
   expect(screen.getAllByText("Canceled")).toHaveLength(2);
   expect(screen.queryByRole("alert")).toBeNull();
@@ -512,7 +546,7 @@ test("continues both queues outside Drive and opens the original folder with its
   await user.click(panel.getByRole("button", { name: "Expand transfers" }));
   act(() => download.mock.calls[0][4](5, 10));
   expect(panel.getByRole("progressbar", { name: file.name })).toHaveAttribute("aria-valuenow", "50");
-  await user.click(panel.getByText("Upload 0/2"));
+  await user.click(panel.getByText("Upload 1/2"));
   act(() => upload.mock.calls[0][4](1, 4));
   expect(panel.getByRole("progressbar", { name: "first.txt" })).toHaveAttribute("aria-valuenow", "25");
   await act(async () => {
