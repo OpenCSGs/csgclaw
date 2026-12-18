@@ -84,15 +84,23 @@ async function transfer(
   return xhr;
 }
 
+export type UploadConflictAction = "overwrite" | "rename";
+
 export async function uploadDriveFile(
   driveID: string,
   path: string,
   file: File,
   signal: AbortSignal,
   progress: TransferProgress,
-) {
-  const url = resolveRequestPath(base + "upload?" + new URLSearchParams({ drive_id: driveID, path }));
-  await transfer(url, file, signal, progress);
+  conflict?: UploadConflictAction,
+): Promise<string | void> {
+  const query = new URLSearchParams({ drive_id: driveID, path });
+  if (conflict) query.set("conflict", conflict);
+  const xhr = await transfer(resolveRequestPath(base + "upload?" + query), file, signal, progress);
+  if (conflict === "rename") {
+    const saved = JSON.parse(await xhr.response.text()) as { name: string };
+    return saved.name;
+  }
 }
 
 export async function downloadDriveEntries(

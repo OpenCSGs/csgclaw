@@ -2,6 +2,7 @@ package driveworkspace
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"io"
 	"io/fs"
@@ -231,6 +232,34 @@ func (f MountedFiles) Upload(ctx context.Context, rel, localFile string) error {
 		return fileError(err)
 	}
 	return nil
+}
+
+func (f MountedFiles) Overwrite(ctx context.Context, rel, localFile string) error {
+	name, err := mountedName(rel)
+	if err != nil {
+		return err
+	}
+	info, err := f.Root.Lstat(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return f.Upload(ctx, rel, localFile)
+	}
+	if err != nil {
+		return fileError(err)
+	}
+	if !info.Mode().IsRegular() {
+		return ErrFileExists
+	}
+	// Keep the original intact until the replacement has been written and closed.
+	tmp := path.Join(path.Dir(rel), ".csgclaw-upload-"+rand.Text())
+	if err := f.Upload(ctx, tmp, localFile); err != nil {
+		return err
+	}
+	tmpName := filepath.FromSlash(tmp)
+	defer f.Root.Remove(tmpName)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return fileError(f.Root.Rename(tmpName, name))
 }
 
 func (f MountedFiles) stat(_ context.Context, rel string) (FileEntry, error) {

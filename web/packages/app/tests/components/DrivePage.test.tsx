@@ -386,9 +386,85 @@ test("uploads a selected file to the current directory", async () => {
     file,
     expect.any(AbortSignal),
     expect.any(Function),
+    undefined,
   );
   expect(await screen.findByText("Upload 1/1")).toBeVisible();
   expect(input).toHaveValue("");
+});
+
+test.each(["Overwrite", "Auto-rename", "Skip"])("resolves a single upload conflict with %s", async (choice) => {
+  const user = userEvent.setup();
+  vi.mocked(listDriveFiles).mockResolvedValue([documentFile]);
+  const upload = vi
+    .mocked(uploadDriveFile)
+    .mockReset()
+    .mockRejectedValueOnce({ code: "drive_file_exists" })
+    .mockResolvedValue(choice === "Auto-rename" ? "notes (2).md" : undefined);
+  const { container } = renderDrive();
+  await screen.findByText(documentFile.name);
+  const file = new File(["new"], documentFile.name);
+  await user.upload(container.querySelector<HTMLInputElement>('input[type="file"]:not([webkitdirectory])')!, file);
+  const panel = within(await screen.findByRole("region", { name: "Transfers" }));
+  expect(await panel.findByText("Action needed")).toBeVisible();
+  expect(panel.queryByRole("button", { name: "Retry" })).toBeNull();
+  expect(upload).toHaveBeenCalledTimes(1);
+  await user.click(panel.getByRole("button", { name: choice }));
+  expect(await panel.findByText(choice === "Skip" ? "Skipped" : "Completed")).toBeVisible();
+  expect(panel.queryByRole("alert")).toBeNull();
+  expect(upload).toHaveBeenCalledTimes(choice === "Skip" ? 1 : 2);
+  if (choice !== "Skip") {
+    expect(upload.mock.calls[1][1]).toBe(file.name);
+    expect(upload.mock.calls[1][5]).toBe(choice === "Overwrite" ? "overwrite" : "rename");
+    expect(panel.getByText(choice === "Overwrite" ? file.name : "notes (2).md")).toBeVisible();
+  }
+});
+
+test("offers only auto-rename and skip when a folder has the same name", async () => {
+  const user = userEvent.setup();
+  vi.mocked(listDriveFiles).mockResolvedValue([]);
+  vi.mocked(uploadDriveFile).mockReset().mockRejectedValueOnce({ code: "drive_upload_folder_exists" });
+  const { container } = renderDrive();
+  await screen.findByText("This directory is empty");
+  const input = container.querySelector<HTMLInputElement>('input[type="file"]:not([webkitdirectory])')!;
+  await user.upload(input, new File(["new"], "reports"));
+  expect(await screen.findByRole("alert")).toHaveTextContent("“reports” is a folder");
+  expect(screen.queryByRole("button", { name: "Overwrite" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Auto-rename" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Skip" })).toBeVisible();
+});
+
+test("resolves concurrent conflicts in one folder individually without resending other files", async () => {
+  const user = userEvent.setup();
+  vi.mocked(listDriveFiles).mockResolvedValue([]);
+  const upload = vi
+    .mocked(uploadDriveFile)
+    .mockReset()
+    .mockImplementation(async (_, path, _file, _signal, _progress, action) => {
+      if (!action && !path.endsWith("ok.txt")) throw { code: "drive_file_exists" };
+      if (action === "rename") return "second (1).txt";
+    });
+  const { container } = renderDrive();
+  await screen.findByText("This directory is empty");
+  const files = ["first.txt", "second.txt", "third.txt", "ok.txt"].map((name) => {
+    const file = new File(["new"], name);
+    Object.defineProperty(file, "webkitRelativePath", { value: "folder/sub/" + name });
+    return file;
+  });
+  fireEvent.change(container.querySelector("input[webkitdirectory]")!, { target: { files } });
+  expect(await screen.findByRole("alert")).toHaveTextContent("folder/sub/first.txt");
+  await user.click(screen.getByRole("link", { name: "Agents" }));
+  await user.click(screen.getByRole("button", { name: "Overwrite" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("folder/sub/second.txt");
+  await user.click(screen.getByRole("button", { name: "Auto-rename" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("folder/sub/third.txt");
+  await user.click(screen.getByRole("button", { name: "Skip" }));
+  expect(await screen.findByText("Skipped 1")).toBeVisible();
+  expect(screen.getAllByRole("progressbar")).toHaveLength(1);
+  expect(screen.getByRole("progressbar", { name: "folder" })).toHaveAttribute("aria-valuenow", "100");
+  expect(upload.mock.calls.slice(4).map((call) => [call[1], call[5]])).toEqual([
+    ["folder/sub/first.txt", "overwrite"],
+    ["folder/sub/second.txt", "rename"],
+  ]);
 });
 
 test("uploads up to ten files across batches and fills a free slot without waiting for earlier files", async () => {
@@ -426,6 +502,7 @@ test("retries failed and unstarted files from a parallel folder upload in its or
     .mocked(uploadDriveFile)
     .mockReset()
     .mockRejectedValueOnce(new Error("interrupted"))
+    .mockRejectedValueOnce(new Error("interrupted"))
     .mockImplementation(async (_, path) => {
       if (path === "Project/folder/c") throw { code: "drive_file_exists" };
     });
@@ -441,18 +518,18 @@ test("retries failed and unstarted files from a parallel folder upload in its or
   expect(await screen.findByRole("alert")).toHaveTextContent("folder/a");
   expect(upload).toHaveBeenCalledTimes(10);
   expect(screen.getAllByRole("progressbar")).toHaveLength(1);
-  expect(screen.getByRole("progressbar", { name: "folder" })).toHaveAttribute("aria-valuenow", "66");
-  expect(screen.queryByRole("button", { name: "Skip this file" })).toBeNull();
+  expect(screen.getByRole("progressbar", { name: "folder" })).toHaveAttribute("aria-valuenow", "58");
+  expect(screen.queryByRole("button", { name: "Skip" })).toBeNull();
   await user.click(
     within(screen.getByRole("navigation", { name: "Drive location" })).getByRole("button", { name: "All projects" }),
   );
   await user.click(screen.getByRole("button", { name: "Retry" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("folder/c");
-  await user.click(await screen.findByRole("button", { name: "Skip this file" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Project/folder/c");
+  await user.click(await screen.findByRole("button", { name: "Skip" }));
   expect(await screen.findByText("Skipped 1")).toBeVisible();
   expect(upload.mock.calls.slice(10).map(([, path]) => path)).toEqual([
     "Project/folder/a",
-    "Project/folder/c",
+    "Project/folder/b",
     "Project/folder/k",
     "Project/folder/l",
   ]);

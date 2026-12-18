@@ -1,10 +1,9 @@
 import { ArrowDownUp, ChevronDown, ChevronUp, CircleX, File, Folder, FolderOpen, X } from "lucide-react";
-import { apiErrorCode } from "@/api/client";
 import { Button, IconButton, SegmentedControl } from "@/components/ui";
 import type { TranslateFn } from "@/models/conversations";
 import { localizeAPIError } from "@/shared/i18n";
 import { formatFileSize } from "@/shared/lib/fileSize";
-import type { DriveTransfer, useDriveTransferQueue } from "./useDriveTransfers";
+import { uploadConflict, type DriveTransfer, type useDriveTransferQueue } from "./useDriveTransfers";
 import styles from "./DriveTransferPanel.module.css";
 
 type Props = {
@@ -46,7 +45,8 @@ function TransferRow({ row, transfers, openDir, t }: Props & { row: DriveTransfe
         : 0;
   const unknown = status === "running" && total === undefined;
   const action = t(isActive(row) ? "driveTransferCancel" : "driveTransferRemove", { name });
-  const statusText = transferStatus(row, percent, t);
+  const conflict = direction === "upload" && uploadConflict(failure?.error);
+  const statusText = conflict ? t("driveAwaitingChoice") : transferStatus(row, percent, t);
   const Icon = row.is_dir ? Folder : File;
   return (
     <li className={styles.row} data-status={status}>
@@ -96,7 +96,27 @@ function TransferRow({ row, transfers, openDir, t }: Props & { row: DriveTransfe
           </span>
         )}
       </div>
-      {failure && (
+      {failure && conflict && (
+        <div role="alert" className={styles.conflict}>
+          {t(conflict === "folder" ? "driveUploadFolderConflict" : "driveUploadConflict", {
+            name: [row.directory, failure.path || name].filter(Boolean).join("/"),
+          })}
+          <div className="flex flex-wrap gap-x-4 gap-y-1">
+            {conflict === "file" && (
+              <Button size="sm" variant="linkDanger" onClick={() => transfers.retry(id, "overwrite")}>
+                {t("driveOverwriteFile")}
+              </Button>
+            )}
+            <Button size="sm" variant="linkColor" onClick={() => transfers.retry(id, "rename")}>
+              {t("driveAutoRename")}
+            </Button>
+            <Button size="sm" variant="linkGray" onClick={() => transfers.retry(id, "skip")}>
+              {t("driveSkipFile")}
+            </Button>
+          </div>
+        </div>
+      )}
+      {failure && !conflict && (
         <div role="alert" className={styles.failure}>
           {failure.path
             ? t("driveUploadError", {
@@ -106,15 +126,10 @@ function TransferRow({ row, transfers, openDir, t }: Props & { row: DriveTransfe
               })
             : localizeAPIError(failure.error, t)}
           {failure.retryable && (
-            <div className="flex gap-3">
+            <div>
               <Button size="sm" variant="linkColor" onClick={() => transfers.retry(id)}>
                 {t("driveRetry")}
               </Button>
-              {apiErrorCode(failure.error) === "drive_file_exists" && (
-                <Button size="sm" variant="linkGray" onClick={() => transfers.retry(id, true)}>
-                  {t("driveSkipFile")}
-                </Button>
-              )}
             </div>
           )}
         </div>

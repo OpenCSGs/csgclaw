@@ -974,9 +974,11 @@ DSH Worker 的 `permission_mode` 可选 `workspace-write`、`read-only`、`dange
 | `missing-directories` | `paths: string[]`，最多 20 个 | `200 {missing_paths: string[]}` |
 | `files/download` | `path: string`，`entries: {name: string, is_dir: boolean}[]` | 单个文件返回原文件，目录或多选返回 ZIP。类型变化返回 `409`。条目错误通过 `error.file_path` 给出云盘相对路径，下载失败时返回错误响应。 |
 | `files/mkdir` | `path: string`，`require_mount?: boolean = false` | `201`，响应体为空 |
-| `files/upload` | URL 查询参数为 `drive_id`、`path`，请求体为单个文件的二进制内容，使用 `application/octet-stream` | `201`，响应体为空 |
+| `files/upload` | URL 查询参数为 `drive_id`、`path`，可选参数 `conflict` 取值为 `overwrite` 或 `rename`。请求体为单个文件的二进制内容，使用 `application/octet-stream` | `201`，响应体为空，自动重命名时返回 `{"name":"report (1).pdf"}` |
 | `files/delete` | `path: string`，`is_dir: boolean` | `204`，响应体为空，目标已经删除时也返回成功 |
 | `files/open` | `path: string` | `204`，响应体为空 |
+
+上传时遇到同名文件默认返回 `409`。重新上传当前文件时，`conflict=overwrite` 覆盖原文件，`conflict=rename` 从 1 开始依次编号，使用首个可用的文件名。遇到同名目录时，只有自动重命名可以继续上传，其他操作返回 `409 drive_upload_folder_exists`。跳过文件无需发送请求。
 
 在个人云盘响应中，`user_id` 为当前登录账号的名称，`mount_point` 为云盘在这台设备上的绝对路径，格式为 `~/CSGDrive/<站点目录>/<用户 ID>`。生产环境、STG 和 QA 分别沿用 `hub`、`opencsg-stg` 和 `qa` 作为目录名。其他站点使用完整域名，例如 `~/CSGDrive/yan.opencsg.com/alice`。
 

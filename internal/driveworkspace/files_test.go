@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -157,6 +158,18 @@ func TestCloudFilesAgainstS3(t *testing.T) {
 	if err != nil || switched.UsedBytes != nil || switched.DirectoryBytes != nil {
 		t.Fatal(switched, err)
 	}
+	if _, err = UploadWithConflict(ctx, f, "Project/docs", strings.NewReader("data"), 4, "overwrite"); !errors.Is(err, ErrUploadFolderExists) {
+		t.Fatalf("overwrite directory: %v", err)
+	}
+	if _, err = UploadWithConflict(ctx, f, "Project/docs/a.txt", strings.NewReader("edited"), 6, "overwrite"); err != nil {
+		t.Fatal(err)
+	}
+	waitTestFile(t, filepath.Join(host, testBucket, "Project/docs/a.txt"), "edited")
+	saved, err := UploadWithConflict(ctx, f, "folder-upload/deep/note.txt", strings.NewReader("copy"), 4, "rename")
+	if err != nil || saved != "folder-upload/deep/note (1).txt" {
+		t.Fatalf("rename: %s, %v", saved, err)
+	}
+	waitTestFile(t, filepath.Join(host, testBucket, saved), "copy")
 	if err = f.Delete(ctx, "Project/docs/a.txt", false); err != nil {
 		t.Fatal(err)
 	}

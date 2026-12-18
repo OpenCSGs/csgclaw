@@ -121,10 +121,20 @@
   background: var(--danger);
 }
 
+.conflict,
 .failure {
-  color: var(--danger);
   overflow-wrap: anywhere;
   line-height: 20px;
+}
+
+.failure {
+  color: var(--danger);
+}
+
+.conflict {
+  display: grid;
+  gap: 4px;
+  margin-top: 4px;
 }
 
 .empty {
