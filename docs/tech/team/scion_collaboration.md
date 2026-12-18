@@ -2,6 +2,16 @@
 
 在绑定 Scion 仓库的协作空间里，用户可以请队长分工，也可以直接 @ 成员处理已有议题。成员在 Scion 议题里认领、更新状态并留下交付记录，在原任务群话题点名下一位接手人。用户在主屏收到需要自己处理的事项和最终结果。
 
+## 单聊和协作空间中的议题管理
+
+绑定 Scion 仓库后，单聊和协作空间都能按当前 Agent 的仓库权限修改已有议题的负责人、标题、标签、优先级等字段。例如「把 #417 分给我」「改派给张三」「加上李四一起负责」「移除张三」分别对应指派当前用户、替换、追加和移除负责人；同事不需要先加入当前房间。
+
+Agent 用 `room_scion_people` 查询账号或姓名，使用 Scion 返回的真实 `subject`。姓名重名时请用户选择，找不到或结果被截断时请用户提供更明确的账号。运行上下文中的 `scion_account` 只映射本机已连接账号与本机用户，不能把其他发言者的「我」或 Agent 自身身份当成这个账号。
+
+普通议题字段通过 `room_scion_tools` 查询原生参数，再用 `room_scion_call` 调用 `issue_update`。负责人和标签的数组是整体替换，追加、移除时先读取现有值，保留未要求修改的人或标签；只有明确要求清空时才传空数组。CSGClaw 会独立回读核对负责人更新，其余字段也应读取议题确认后再报告成功。写入或核验失败时先检查现状，避免重复写入。
+
+房间内的 Agent 派工仍由队长使用 `room_scion_work assign`，目标是房间 Agent 的 `owner_id`。修改人类负责人不会认领任务、转移执行租约或改变预设流程的阶段负责人。
+
 ## 直接认领已有议题
 
 没有预设流程时，用户可以直接说「@前端工程师 请从产品经理的角度完成 #1」。成员核对议题、评论和依赖后，如果议题开放、已就绪、无人认领，且未指派或已指派给自己，就能直接认领原议题。成员也可以在约定的工作范围内主动选取符合条件的议题。
@@ -108,7 +118,9 @@ A 在 `#31` 留下交付和验证记录，通知队长验收。队长核对评�
 | --- | --- |
 | 查仓库议题、某张议题及其评论 | `room_scion_inspect`，用 `issues` 或 `issue` |
 | 创建议题 | `room_scion_work create`，按需填写 `kind`、`parent`、`blocked_by`。无预设流程的执行议题可选填 `owner_id` 和 `path`。有预设流程时指定 `flow_stage` 和 `path`，由阶段决定负责人 |
-| 指派或更换已有议题的负责人 | 无预设流程时，队长用 `room_scion_work assign`，填写原议题的 `number` 和房间 Agent 的 `owner_id`。队长可提前指派受阻议题。委托身份到期后，重新指派会写入当前身份。 |
+| 查询同事的 Scion 账号 | `room_scion_people`，`subject` 核对准确账号，或 `query` 搜索账号和显示名称的前缀；重名时保留候选供用户选择 |
+| 修改人类负责人、标题、标签等字段 | 单聊和协作空间均可用 `room_scion_tools` 查询参数，再通过 `room_scion_call` 调用原生 `issue_update`，回读确认结果 |
+| 指派或更换房间 Agent 负责人 | 无预设流程时，队长用 `room_scion_work assign`，填写原议题的 `number` 和房间 Agent 的 `owner_id`。队长可提前指派受阻议题。委托身份到期后，重新指派会写入当前身份。 |
 | 认领、更新进度、提交交付 | `room_scion_work`，依次用 `claim`、`progress`、`deliver` |
 | 无预设流程时跟进交付 | `deliver` 默认提交评审。只有明确要求只交分支时才传 `outcome=branch_only`。用 `review_status` 查状态，`merge_review` 合入，确认已合入后用 `close` 关闭议题 |
 | 在议题里记录交付证据 | `room_scion_work comment` 填本议题编号和正文。无预设流程时用 `comment_kind` 标记交付、通过或要求修改（`delivery`、`accepted`、`changes_requested`），`revision` 填完整提交号，留空 `mention_ids`。同一成员对同一版本的同类结论只保留一次。新问题省略 `comment_kind`，可用 `mention_ids` 提问 |

@@ -145,7 +145,9 @@ func TestDirectScionInstructionsFollowConnectionAndFullRefresh(t *testing.T) {
 		input, err := p.Project("dm", current)
 		if err != nil || strings.Contains(input, "room_scion_inspect") != want ||
 			strings.Contains(input, "next_start_line") != want ||
-			strings.Contains(input, "operation=repository") != want || strings.Contains(input, "room_scion_work") != want {
+			strings.Contains(input, "operation=repository") != want || strings.Contains(input, "room_scion_work") != want ||
+			strings.Contains(input, "room_scion_people") != want || strings.Contains(input, "scion_account") != want ||
+			strings.Contains(input, "Use room_scion_work for agreed changes.") {
 			t.Fatalf("expected Scion guidance=%v, got %q (%v)", want, input, err)
 		}
 	}
@@ -181,7 +183,8 @@ func TestScionTurnUsesCurrentRoleAndDirectHandoffs(t *testing.T) {
 		current.ScionCoordinator = false
 		asMember, err := p.Project("a", current)
 		for _, rules := range []string{asMember, asLeader} {
-			if !strings.Contains(rules, "room_scion_tools") || !strings.Contains(rules, "room_scion_call") {
+			if !strings.Contains(rules, "room_scion_tools") || !strings.Contains(rules, "room_scion_call") ||
+				!strings.Contains(rules, "room_scion_people") || !strings.Contains(rules, "preserve other assignees") {
 				t.Fatal("missing native Scion MCP guidance")
 			}
 			if !flow && !strings.Contains(rules, "report.docx") {

@@ -158,7 +158,7 @@ func (h *Handler) registerScionWorkspaceTools(agentID string) {
 			fields["review_number"] = map[string]any{"type": "integer", "minimum": 1}
 			fields["source_message_id"] = map[string]any{"type": "string", "description": "Supplied by the active turn."}
 			fields["kind"] = map[string]any{"type": "string", "enum": scionIssueKinds}
-			fields["owner_id"] = map[string]any{"type": "string", "description": "Active room Agent to assign. Required for assign, optional when creating a repository task without a flow. Omit for epics."}
+			fields["owner_id"] = map[string]any{"type": "string", "description": "Active room Agent to assign, never a human Scion username. Required for assign, optional when creating a repository task without a flow. For human assignees use room_scion_people and native issue_update via room_scion_call. Omit for epics."}
 			fields["parent"] = map[string]any{"type": "integer", "minimum": 1}
 			fields["mention_ids"] = map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "uniqueItems": true}
 			fields["reply_to_comment_id"] = map[string]any{"type": "integer", "minimum": 1, "description": "Quote a comment from this issue by its ID."}
@@ -283,7 +283,7 @@ func (h *Handler) scionConversation(ctx context.Context, id, actor string, in sc
 		return h.reportScionDelivery(ctx, room, actor, in)
 	}
 	if !read && in.Operation == "assign" && !usesRepositoryScionIssues(room) {
-		return nil, errors.New("assign requires a Scion room without a configured flow")
+		return nil, errors.New("room_scion_work assign requires a Scion room without a configured flow and only assigns room Agents. For human issue assignees in direct chats or Scion rooms, resolve the account with room_scion_people, then use native issue_update through room_scion_call. Do not retry assign in this conversation")
 	}
 	c, err := h.connectScionAsAgent(ctx, room, actor)
 	if err != nil {
