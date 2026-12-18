@@ -130,7 +130,6 @@ csgclaw-cli room create \
   --creator-id <human-participant-id> \
   --type on_demand \
   --team <team-id> \
-  --member-ids <pt-manager>,<pt-worker-a>,<pt-reviewer> \
   --request-id "<team-id>-collab-v1"
 
 # 回读：CLI 没有 room get，用 rooms 索引刷新一次再按 id 看
@@ -142,7 +141,7 @@ python3 "<本技能目录>/scripts/csgclaw_cli.py" rooms --refresh --id <room-id
 - `room.type=on_demand`；
 - `room.task_session=true`；
 - `room.source_team_id=<team-id>`；
-- `room.members` 包含 lead + 全部团队成员的 **user_id**（如 `user-news-briefing`）；注意 `--member-ids` 创建时用 participant ID，`room list.members` 回读是 user_id；
+- `room.members` 包含 lead + 全部团队成员的 **user_id**（如 `user-news-briefing`）；额外参与者建房后用 `member create` 添加；
 - 房间不是 `free`、不是 `is_direct=true`；
 - 房间在 GUI 协作空间/任务列表可见。
 
@@ -231,6 +230,8 @@ csgclaw-cli message read \
 `--limit` 默认 50、范围 1–100。
 
 ### 6.1 脚本化聊天与增量轮询（P0）
+
+`chat` 收到失败或取消的终态时返回退出码 1，摘要中 `ok=false`、`timed_out=false`，具体原因见 `final.status`。正常完成返回退出码 0。
 
 外部脚本/Agent 想“发一句 → 跟到回复结束”，不要自己写全量轮询；用 `chat` helper：
 

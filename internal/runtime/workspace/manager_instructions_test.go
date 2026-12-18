@@ -23,7 +23,7 @@ func TestEmbeddedCodexInstructions(t *testing.T) {
 				if !os.IsNotExist(err) {
 					t.Fatalf("expected no Manager workspace instructions, got %v", err)
 				}
-				if _, err := os.Stat(filepath.Join(dst, "skills", "agent-creator", "SKILL.md")); err != nil {
+				if _, err := os.Stat(filepath.Join(dst, "skills", "feishu", "SKILL.md")); err != nil {
 					t.Fatal(err)
 				}
 			} else {

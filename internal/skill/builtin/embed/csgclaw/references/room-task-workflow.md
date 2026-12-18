@@ -79,7 +79,7 @@ csgclaw-cli task context --room <room-id>
 
 - 房间是 on-demand，且有 Manager。
 - `type=on_demand`、`is_direct=false`；`task_session` 只对私聊任务会话和团队房间有意义，普通协作房间可为 false。
-- 如果是团队房间：`source_team_id=<team-id>`、`task_session=true`，lead + 全部团队成员对应的 user_id 都在 `members` 中（创建时 `--member-ids` 用 participant ID）。
+- 如果是团队房间：`source_team_id=<team-id>`、`task_session=true`，lead + 全部团队成员对应的 user_id 都在 `members` 中。
 - 成员/参与者齐全，角色不重复。
 - 没有遗留的父任务或未完成任务。
 - 每个成员的状态与能力匹配任务。
@@ -108,7 +108,6 @@ csgclaw-cli room create \
   --creator-id <human-participant-id> \
   --type on_demand \
   --team <team-id> \
-  --member-ids <pt-ids> \
   --request-id "<team-id>-collab-v1"
 ```
 

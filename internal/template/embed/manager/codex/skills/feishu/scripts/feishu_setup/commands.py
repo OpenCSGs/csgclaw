@@ -140,8 +140,8 @@ def resolve_worker_agent_reference(args: argparse.Namespace, agent_ref: str) -> 
         )
     raise RuntimeError(
         f"target worker agent {agent_ref!r} was not found by exact runtime Agent ID or display name. "
-        "For a request like 'create dev worker and connect Feishu', run the agent-creator skill first "
-        "to create the worker with `csgclaw-cli participant create --type agent --bind create --from-template ...`, "
+        "For a request like 'create dev worker and connect Feishu', run the csgclaw skill first "
+        "to create and verify the worker, "
         "then return to the Feishu skill and start registration for this existing agent."
     )
 

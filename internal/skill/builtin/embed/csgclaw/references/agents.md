@@ -4,6 +4,8 @@
 
 一句话：**你是 Super Agent 的主入口之一，可以修改其他智能体，但必须先判断“改谁、改什么、会不会重启”；创建时先做能力画像，模板优先、技能补齐，最后必须验收。**
 
+> **内置 Manager**：以下通用命令受当前身份限制。新建只走 §3.4 的参与者流程；验收用 `agent get`，跳过 `agent logs` 并注明未核验日志。不要调用 Worker 的 `agent tool`、`agent delete` 或 `agent create --replace`。权限不足即停止，不切换凭证。
+
 ## 0. 六条硬规则（每次执行前先读）
 
 1. **配置变更可能触发重启**：`agent update`、`agent instructions set`、`agent skill/mcp add/remove`、`agent create --replace` 可能让智能体重启；`agent skill/mcp enable/disable` 等通常是热更新。命令返回成功不等于已经可用；以响应里的 `restart_required` / `runtime_state` 和 `agent get` 的 `runtime.state=running` 为准。
@@ -122,6 +124,20 @@ csgclaw-cli -o json template get <template-id-or-namespace/name>
 > `skill-installer` / `skill-creator` 是能力发现与创作层；`references/skills.md` 是 CSGClaw CLI 的安装/导入执行层。两者是联动关系，不是二选一。
 
 ### 3.4 创建
+
+**内置 Manager 专用流程**（新建智能体、团队补员和飞书建人均适用）：
+
+1. 先用 `agent list` 和 `participant list --channel csgclaw` 核对现有对象。重名先澄清；仅在用户明确要求新建时执行。
+2. 按 §3.2 查询并核对模板，使用返回的原始模板 ID。用户明确要求从零创建时省略 `--from-template`。
+
+```bash
+csgclaw-cli -o json participant create --channel csgclaw --type agent --bind create --role worker \
+  --name "<用户指定名称>" --from-template <template-id>
+```
+
+3. 回读参与者绑定的 `agent_id`，用 `agent get --id <agent-id>` 验证状态。失败或结果不明时先核对是否已创建，不要重复建人。到此结束创建流程。
+
+**以下创建和替换示例仅限具备相应权限的外部 CLI**：
 
 ```bash
 csgclaw-cli agent create \
@@ -346,7 +362,7 @@ csgclaw-cli agent exec --agent <id-or-name> --output-last-message out.txt "总�
 - 输入：位置参数、`--prompt`、`--stdin` 或 `-`；位置参数与管道同时提供时，管道内容作为附加上下文。
 - 输出：默认 stdout 只输出最终文本，进度/诊断在 stderr；`--stream` 实时输出正文；`--format json` 输出最终 JSON；`--json` 等价 `--format jsonl`（`thread.started` / `turn.started` / `item.completed` / `turn.completed` / `turn.failed`）。
 - `--model` / `-m`、`--reasoning-effort` 仅适用于 Codex Agent；`--timeout` 接受 `5m` 等时长。
-- `-o` / `--output-last-message` 只写最终回复到文件，**不是全局输出格式**；要 JSON 输出请把全局 `-o json` 放在 `agent` 前，或用 `--format json`。
+- `-o` / `--output-last-message` 只写最终回复到文件，**不是全局输出格式**；用 `--format json` 输出 JSON，或用 `--json` 输出 JSONL。
 - **边界**：`agent chat/exec` 走 Agent Session API，不创建 room/message/task，不进入 GUI 任务列表，也不能用 `monitor-task`。适合单轮问答、脚本调用、内部辅助调用；需要交付追踪、GUI 可见性、多角色协作或异步执行时仍用 `task create` / 房间任务。
 - 失败、中断或流未正常完成时返回非零退出码；记录错误并向用户说明。
 

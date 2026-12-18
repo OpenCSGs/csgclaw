@@ -78,7 +78,7 @@ func TestRuntimeRestartPreservesSkillSnapshot(t *testing.T) {
 				writeSkill(hostSkills, "edited", "host update\n")
 				writeSkill(hostSkills, "new-host", "host added\n")
 				if agentID == agent.ManagerUserID {
-					if err := os.RemoveAll(filepath.Join(skills, "agent-creator")); err != nil {
+					if err := os.RemoveAll(filepath.Join(skills, "feishu")); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -113,7 +113,7 @@ func TestRuntimeRestartPreservesSkillSnapshot(t *testing.T) {
 				assertRuntimeSkillFile(t, filepath.Join(skills, "edited", "SKILL.md"), "agent edit\n", 0o644)
 				assertRuntimeSkillFile(t, filepath.Join(skills, "custom", "SKILL.md"), "agent custom\n", 0o644)
 				if agentID == agent.ManagerUserID {
-					if _, err := os.Stat(filepath.Join(skills, "agent-creator", "SKILL.md")); err != nil {
+					if _, err := os.Stat(filepath.Join(skills, "feishu", "SKILL.md")); err != nil {
 						t.Fatalf("模板技能未同步：%v", err)
 					}
 				}

@@ -58,7 +58,7 @@ python3 "<本技能目录>/scripts/csgclaw_cli.py" rooms --refresh --id <room-id
 - [ ] 房间任务：`room.type=on_demand`；
 - [ ] 房间任务：`room.is_direct=false`（`task_session` 只对私聊任务会话和 `--team` 团队房间有意义；普通 on-demand 协作房间可以是 `false`，不影响可见性）；
 - [ ] 团队房间：`room.source_team_id=<team-id>`、`room.task_session=true`；
-- [ ] 团队房间：lead + 团队成员对应的 user_id 都在 `room.members` 中（创建时 `--member-ids` 用 participant ID）；
+- [ ] 团队房间：lead + 团队成员对应的 user_id 都在 `room.members` 中；
 - [ ] 房间不是 `free`、不是 `is_direct=true`；
 - [ ] 任务卡片有任务 ID、标题、负责人、状态、时间、结果/交付物入口。
 

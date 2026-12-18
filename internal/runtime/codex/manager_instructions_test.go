@@ -15,6 +15,8 @@ import (
 	agent "csgclaw/internal/agentengine/agents"
 	agentruntime "csgclaw/internal/runtime"
 	runtimeinstructions "csgclaw/internal/runtime/instructions"
+	"csgclaw/internal/skill/builtin"
+	skill "csgclaw/internal/skill/state"
 	templateembed "csgclaw/internal/template/embed"
 )
 
@@ -129,6 +131,20 @@ func TestManagerInstructionSources(t *testing.T) {
 		start(2, text)
 		if read(project) != text || read(layout.InstructionsPath) != home {
 			t.Fatal("changed unowned workspace or home instructions")
+		}
+	}
+}
+
+func TestManagerManagementCommandsUseCSGClaw(t *testing.T) {
+	base := managerTemplateText(t)
+	for _, want := range []string{"participant create --channel csgclaw --type agent --bind create --role worker", "through `csgclaw`", "/创建智能体` or `/Create Agent`", "/创建智能体团队` or `/Create Agent Team`", "/创建房间` or `/Create Room`", "--request-confirmation"} {
+		if !strings.Contains(base, want) {
+			t.Errorf("missing Manager routing rule %q", want)
+		}
+	}
+	for _, retired := range []string{"agent-creator", "agent-management", "skills/"} {
+		if strings.Contains(base, retired) {
+			t.Errorf("obsolete Manager reference: %s", retired)
 		}
 	}
 }
@@ -397,5 +413,109 @@ func TestManagerFallbackLock(t *testing.T) {
 			t.Fatalf("second acquire: %v", err)
 		}
 		release()
+	}
+}
+
+func TestManagerControlPlaneAvailability(t *testing.T) {
+	home := t.TempDir()
+	root := filepath.Join(home, "skills")
+	states := map[string]skill.State{}
+	rt := New(Dependencies{ResolveAgent: func(agentruntime.Handle) (AgentRef, error) {
+		return AgentRef{ID: agent.ManagerUserID, Name: agent.ManagerName, SkillStates: states}, nil
+	}})
+	defer rt.Close()
+	check := func(want string) {
+		t.Helper()
+		if err := rt.refreshCodexHomeAgentsFile(t.Context(), agentruntime.Handle{}, home); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(filepath.Join(home, "AGENTS.md"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(data), "Do not run its management workflows") != (want != "") || !strings.Contains(string(data), want) {
+			t.Fatalf("unexpected availability policy, want %q", want)
+		}
+	}
+	check("missing, modified or incomplete")
+	if err := builtin.Sync(root); err != nil {
+		t.Fatal(err)
+	}
+	check("")
+	states["csgclaw"] = skill.State{Enabled: false}
+	check("disabled or restricted")
+	delete(states, "csgclaw")
+	if err := rt.writeSkillStates(home, map[string]skill.State{"csgclaw": {Enabled: false}}); err != nil {
+		t.Fatal(err)
+	}
+	check("disabled or restricted")
+	if err := rt.writeSkillStates(home, nil); err != nil {
+		t.Fatal(err)
+	}
+	check("")
+	ref := filepath.Join(root, "csgclaw", "references", "agents.md")
+	if err := os.WriteFile(ref, []byte("custom"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	check("missing, modified or incomplete")
+	if raw, err := os.ReadFile(ref); err != nil || string(raw) != "custom" {
+		t.Fatal("overwrote custom instructions")
+	}
+}
+
+func TestManagerLegacySkillRedirect(t *testing.T) {
+	root := filepath.Join(t.TempDir(), ".codex")
+	home := filepath.Join(root, "home")
+	project := filepath.Join(root, "workspace", "AGENTS.md")
+	path := filepath.Join(home, "AGENTS.md")
+	if err := builtin.Sync(filepath.Join(home, "skills")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(project), 0700); err != nil {
+		t.Fatal(err)
+	}
+	var instructions string
+	rt := New(Dependencies{ResolveAgent: func(agentruntime.Handle) (AgentRef, error) {
+		return AgentRef{ID: agent.ManagerUserID, Name: agent.ManagerName, Instructions: instructions}, nil
+	}})
+	defer rt.Close()
+	check := func(want int) string {
+		t.Helper()
+		if err := rt.refreshCodexHomeAgentsFile(t.Context(), agentruntime.Handle{}, home); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Count(string(data), managerSkillRedirect) != want {
+			t.Fatalf("expected %d redirects", want)
+		}
+		return string(data)
+	}
+	check(0)
+	const rule = "My custom rule: read skills/agent-creator/SKILL.md\n"
+	if err := os.WriteFile(project, []byte(rule), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if first := check(1); first != check(1) {
+		t.Fatal("repeated refresh changed instructions")
+	}
+	if data, err := os.ReadFile(project); err != nil || string(data) != rule {
+		t.Fatal("changed custom workspace instructions")
+	}
+	if err := os.Remove(project); err != nil {
+		t.Fatal(err)
+	}
+	check(0)
+	instructions = "Use agent-management"
+	check(1)
+	instructions = ""
+	check(0)
+	if err := os.WriteFile(path, []byte(rule), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(check(1), rule) {
+		t.Fatal("changed user home rule")
 	}
 }

@@ -360,7 +360,7 @@ python3 "<本技能目录>/scripts/csgclaw_cli.py" chat --room <room-id> --after
 
 1. `team get` 拿 lead/member；
 2. `participant list` 把 agent 映射成 participant；
-3. `room create --type on_demand --team <team-id> --member-ids ...`；
+3. `room create --type on_demand --team <team-id>`；
 4. `rooms --refresh --id <room-id>` 回读 `type=on_demand`、`task_session=true`、`source_team_id=<team-id>`、成员齐全；
 5. 再在房间内 `task submit → plan → dispatch`。
 
@@ -492,7 +492,7 @@ csgclaw-cli task review \
 
 不通过时去掉 `--accept`，并写清需要补什么。`attempt` 必须与提交时一致。
 
-### 7.8 任务内沟通
+### 7.8 任务内沟通（仅房间任务）
 
 ```bash
 csgclaw-cli task message \
@@ -599,7 +599,7 @@ python3 <csgclaw-skill-dir>/scripts/csgclaw_cli.py monitor-task \
 - 缺能力：用 `references/skills.md`，优先 `skill-installer` 找现成技能，没有再 `skill-creator`。
 - 还没有协作房间：先用 `references/conversations.md` 建 on-demand 房间。
 - 需要团队/审批：建团队、团队房间和房间任务用 `references/teams.md`；Team Task 只做历史兼容。
-- 需要在房间里通知：用 `references/conversations.md` 的 `message create`；任务内沟通用 `task message`。
+- 需要在房间里通知：用 `references/conversations.md` 的 `message create`；仅房间任务可用 `task message`。
 
 ## 12. 安全与质量
 

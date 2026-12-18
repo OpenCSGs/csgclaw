@@ -117,7 +117,7 @@ Ask for the target when it is not explicit.
 
 If the user asks to **create/provision/add a new worker and connect it to Feishu** in one request, do this as a two-phase workflow:
 
-1. Use `agent-creator` first to create the worker. That skill must run `template list`, `template get`, then `csgclaw-cli participant create --type agent --bind create --from-template ...`.
+1. Use `csgclaw` first to create the worker. Follow its agent creation guide and verify the returned Agent ID.
 2. Only after the worker agent exists, return to this Feishu skill and run the QR/manual credential flow for that existing agent.
 
 Do not run Feishu `start`, `finalize`, or `participant bind --feishu-kind bot` for a worker that does not exist yet. `participant bind` only attaches Feishu credentials to an existing agent; it does not create the worker.
@@ -127,8 +127,8 @@ Resolve target:
 1. If input is `manager`, `u-manager`, or `agent-manager`, treat as manager flow.
 2. Otherwise, treat input as a worker **Agent reference**. Pass it unchanged to `start --agent`; it calls `GET /api/v1/agents` once, then matches an exact runtime Agent ID or display name in that registry.
 3. Use the canonical `agent_id` returned by `start` for the rest of the flow. Never manufacture an ID by adding `u-` to a name.
-4. `participant list --channel csgclaw` and `participant list --channel feishu` only list channel participants. Their absence does **not** prove that a worker Agent is missing, so never invoke `agent-creator` solely because those lists do not contain the worker.
-5. Invoke `agent-creator` only when `start` reports that the Agent was not found. If the input matches multiple Agents (including an ID/name collision), ask for the runtime Agent ID instead.
+4. `participant list --channel csgclaw` and `participant list --channel feishu` only list channel participants. Their absence does **not** prove that a worker Agent is missing, so never invoke `csgclaw` solely because those lists do not contain the worker.
+5. If `start` reports a missing Agent, use `csgclaw` to create it only on explicit request. If the input matches multiple Agents (including an ID/name collision), ask for the runtime Agent ID instead.
 6. If only role was inferred as manager, stop using recreate path and force the manager binding activation flow.
 
 Examples:
@@ -139,7 +139,7 @@ Examples:
 - `agent-manager` -> manager
 
 For worker flow, `finalize` calls `csgclaw-cli participant bind --feishu-kind bot` with the resolved runtime Agent ID. The bind command saves the Feishu participant config and recreates the worker unless the skill helper was run with `finalize --recreate none` or `finalize --recreate manager`.
-If the target worker is missing, `start` fails before creating a Feishu app and points back to `agent-creator`.
+If the target worker is missing, `start` fails before creating a Feishu app and points back to `csgclaw`.
 
 ## Primary QR/Launcher Flow
 

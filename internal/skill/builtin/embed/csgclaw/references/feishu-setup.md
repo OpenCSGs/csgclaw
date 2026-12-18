@@ -21,12 +21,12 @@ csgclaw-cli participant bind \
   --restart
 ```
 
-## 绑定 human
+## 绑定飞书管理员（human 当前仅支持管理员）
 
 ```bash
 csgclaw-cli participant bind \
   --channel feishu \
-  --feishu-kind human \
+  --feishu-kind human --admin \
   --open-id <open-id> \
   --name "<name>"
 ```

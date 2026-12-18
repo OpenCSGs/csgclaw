@@ -186,7 +186,7 @@ python3 "<本技能目录>/scripts/csgclaw_cli.py" preflight-agent --team <team-
 
 ### 6.1 先把 agent 映射到 participant
 
-创建房间时 `--member-ids` 使用 participant ID，不是 agent ID；回读 `room list.members` 时显示的是 user_id：
+团队建房时 `--team` 自动解析成员；回读 `room list.members` 时显示的是 user_id：
 
 ```bash
 csgclaw-cli -o json team get --id <team-id>
@@ -195,7 +195,7 @@ csgclaw-cli -o json participant list
 
 对每个 `lead_agent_id` / `member_agent_ids`，在 `participant list` 中找到 `agent_id` 相同、`type=agent`、`lifecycle_status=active` 的：
 
-- `id`：participant ID（如 `pt-manager`），用于 `room create --member-ids`、`member create --user-id`、`task plan.assigned_to`；
+- `id`：participant ID（如 `pt-manager`），用于 `member create --user-id`、`task plan.assigned_to`；
 - `user_id`：user ID（如 `user-manager`），用于和 `room list.members` 比对。
 
 人类创建者也要用 participant ID（如 `pt-admin`），不要用 `user-admin`。
@@ -209,7 +209,6 @@ csgclaw-cli room create \
   --creator-id <human-participant-id> \
   --type on_demand \
   --team <team-id> \
-  --member-ids <pt-manager>,<pt-worker-a>,<pt-reviewer> \
   --request-id "<team-id>-collab-v1"
 ```
 
@@ -217,7 +216,7 @@ csgclaw-cli room create \
 
 - `--type on_demand`：有 Manager 调度，房间任务可用；
 - `--team <team-id>`：绑定团队，`room list` 中应出现 `source_team_id=<team-id>`；
-- `--member-ids`：默认包含 lead + 团队成员；外部角色按 §7 添加；
+- 不要同时传 `--member-ids`，`--team` 自动加入 lead 和团队成员；外部角色按 §7 添加；
 - `--request-id`：幂等键，重试复用，避免重复建房；
 - 房间标题/描述默认继承团队；当前 CLI **没有 `room update --guide`**，房间级覆盖用 `--description` + 房间首条说明 + 父任务 body 表达，不要编造命令。
 
@@ -235,7 +234,7 @@ python3 "<本技能目录>/scripts/csgclaw_cli.py" rooms --refresh --id <room-id
 - `room.type=on_demand`；
 - `room.task_session=true`（`room create --team` 会写入；为 false 说明不是用 `--team` 建的）；
 - `room.source_team_id=<team-id>`；
-- `room.members` 包含 lead + 全部团队成员的 **user_id**（如 `user-news-briefing`）；创建时 `--member-ids` 用 participant ID，回读时用 user_id 校验；
+- `room.members` 包含 lead + 全部团队成员的 **user_id**（如 `user-news-briefing`）；
 - 房间不是 `free`、不是 `is_direct=true`；
 - 房间出现在 GUI 协作空间/任务列表。
 
@@ -449,7 +448,7 @@ csgclaw-cli team delete --id <team-id> --request-confirmation --confirmation-loc
 csgclaw-cli team delete --id <team-id> --confirmation-id <interaction-id>
 ```
 
-只有在用户明确说“跳过确认/直接删”时，才使用：
+内置 Manager 必须等待确认卡的结构化答复，不能用 `--confirm` 跳过确认。仅在外部终端、用户明确说“跳过确认/直接删”时，才使用：
 
 ```bash
 csgclaw-cli team delete --id <team-id> --confirm <team-id>

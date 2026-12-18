@@ -109,3 +109,83 @@ func TestManagerMigration(t *testing.T) {
 		})
 	}
 }
+
+func TestBackupRetiredManagerRules(t *testing.T) {
+	raw, err := os.ReadFile("testdata/manager-v0.12.0.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	project := filepath.Join(root, "AGENTS.md")
+	backup := filepath.Join(root, "manager-workspace-"+managerDigest(string(raw))+".md.bak")
+	write := func(path, text string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(path, text string) {
+		t.Helper()
+		if data, err := os.ReadFile(path); err != nil || string(data) != text {
+			t.Fatalf("changed %s: %v", path, err)
+		}
+	}
+	custom := string(raw) + "custom project rules"
+	write(project, custom)
+	if err := backupRetiredManagerRules(project, root); err != nil {
+		t.Fatal(err)
+	}
+	check(project, custom)
+	write(project, string(raw))
+	if err := backupRetiredManagerRules(project, root); err != nil {
+		t.Fatal(err)
+	}
+	check(backup, string(raw))
+	if _, err := os.Lstat(project); !os.IsNotExist(err) {
+		t.Fatal("retired instructions still active")
+	}
+	write(project, string(raw))
+	write(backup, "other backup")
+	if err := backupRetiredManagerRules(project, root); err == nil {
+		t.Fatal("ignored existing backup")
+	}
+	check(project, string(raw))
+	check(backup, "other backup")
+}
+
+func TestBackupRetiredManagerRulesResumesAfterLink(t *testing.T) {
+	raw, err := os.ReadFile("testdata/manager-v0.12.0.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	project := filepath.Join(root, "AGENTS.md")
+	backup := filepath.Join(root, "manager-workspace-"+managerDigest(string(raw))+".md.bak")
+	if err := os.WriteFile(project, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(project, backup); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := backupRetiredManagerRules(project, root); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := os.Lstat(project); !os.IsNotExist(err) {
+		t.Fatal("retired rules still active")
+	}
+	if data, err := os.ReadFile(backup); err != nil || string(data) != string(raw) {
+		t.Fatal("backup changed")
+	}
+	// A separate file with identical bytes is still a conflict.
+	if err := os.WriteFile(project, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := backupRetiredManagerRules(project, root); err == nil {
+		t.Fatal("unexpectedly reused independent backup")
+	}
+	if _, err := os.Stat(project); err != nil {
+		t.Fatal(err)
+	}
+}

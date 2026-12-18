@@ -219,7 +219,6 @@ csgclaw-cli team create \
 # 5) 建协作空间（references/conversations.md）
 csgclaw-cli room create \
   --title "合同审阅协作" \
-  --member-ids pt-manager,pt-extractor,pt-reviewer,pt-writer \
   --creator-id <creator-participant-id> \
   --type on_demand \
   --team <team-id>
@@ -450,7 +449,6 @@ csgclaw-cli room create \
   --creator-id <human-participant-id> \
   --type on_demand \
   --team <team-id> \
-  --member-ids <pt-manager>,<pt-worker-a>,<pt-reviewer> \
   --request-id "<team-id>-collab-v1"
 
 # 3) 回读（刷新一次索引再按 id 查），确认 type=on_demand、task_session=true、source_team_id、members（--team 会写入后两者）

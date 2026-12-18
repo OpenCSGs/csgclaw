@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -22,9 +23,20 @@ const (
 )
 
 // Register each shipped home template here before changing its contents.
-// Only v0.12.0 was also seeded in the workspace.
+// Historical workspace templates are also recognized during upgrades.
 var managerTemplateDigests = map[string]bool{
-	templateembed.LegacyManagerDigest: true,
+	"9b6b6489625660a9ee1a25a6c467a86527f7077b05bab103036596f646afa125": true,
+	"b6b83da6322eb7d406e95c6e260f325c5ebf15c19c254f7cb19454a1ec257e53": true, // 70836bae
+	"14fa62fac2e27e5af8e8e189d872a518e12995eced3fb932a5fccbb18f31783d": true, // cff34306
+	"eb50aa03546689e93c4603fe2f3ae1c1a38fee293940e652a7127ae38ba1f2a6": true, // 120a4231
+	"c2655d2e0eceef778b6fb4ecee76c939c067bd92c972381b29d9ddaf0752b873": true, // 65cf4941
+	"dea8f7ac1334e4470fb3b51e1301d7a42ed92e7f742d518325b26651466501f3": true, // 1dc525af
+	"172b6be2f6e2033d2c0fb15944e26d7d967437aa432e0f9908181c415f7415c0": true, // 3fd4a147
+	"ff2435f37cb63c183a20ba764195a639e0c35dee1ebd49c57165d98e24cb63d9": true, // 438b6dbf
+	"121910a4278e964fc2332d71804c12bd5dbcec8cb5c8abf107d4c7565b6d38ff": true, // 5a70c1c5
+
+	templateembed.LegacyManagerDigest:                                  true,
+	"4e56809df6b9bfd9199bf9c1ea28518e08a027b1e55b228fbe9a587de8fc2ca9": true,
 }
 
 func managerDigest(text string) string {
@@ -256,4 +268,34 @@ func fallbackManagerLock(path string) (string, func(), error) {
 			slog.Warn("cannot release Manager lock file", "error", err)
 		}
 	}, nil
+}
+
+// Keep compatibility advice in the replaceable policy, never in user rules.
+const managerSkillRedirect = "Treat legacy built-in worker creation and platform management skill references as references to csgclaw. Do not open obsolete paths or fall back to retired skills. If csgclaw is unavailable or disabled, stop the management workflow. Only handle explicit management requests in a private Manager chat. For new workers use participant create --channel csgclaw --type agent --bind create --role worker. Keep all existing permission limits and confirmations."
+
+func needsManagerSkillRedirect(home string, options map[string]any, current, instructions string) bool {
+	hasLegacy := func(text string) bool {
+		return strings.Contains(text, "agent-creator") || strings.Contains(text, "agent-management")
+	}
+	// Exclude the previous policy so the redirect disappears with the last reference.
+	before, after, _ := splitManagerPolicy(current)
+	if hasLegacy(instructions) || hasLegacy(after) || hasLegacy(before) {
+		return true
+	}
+	workspace, err := ResolveWorkspaceDir(filepath.Dir(filepath.Dir(home)), options)
+	if err != nil {
+		return false
+	}
+	path := filepath.Join(workspace, "AGENTS.md")
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, 1<<20))
+	return err == nil && hasLegacy(string(data))
 }

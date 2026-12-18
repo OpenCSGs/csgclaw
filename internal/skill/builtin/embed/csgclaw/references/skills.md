@@ -127,9 +127,7 @@ csgclaw-cli skill import ./my-skill --source-url "<url>"
 
 ```bash
 csgclaw-cli skill upload --file ./my-skill.zip
-csgclaw-cli skill upload --file ./my-skill.zip --remote-path owner/my-skill --ref <version-or-ref>
 csgclaw-cli skill install-global --remote-path owner/my-skill --ref <version-or-ref>
-csgclaw-cli skill install-global --file ./my-skill.zip
 ```
 
 - ZIP 必须包含根级 `SKILL.md`。

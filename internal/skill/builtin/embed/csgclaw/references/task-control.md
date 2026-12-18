@@ -105,12 +105,13 @@ csgclaw-cli task report \
 
 1. **协作式停止**（先试）：
    ```bash
-   csgclaw-cli task message \
-     --task <task-id> \
-     --message-id "<task-id>-stop-1" \
-     --body "用户要求停止当前工作。请立即停止写入，保留已有产物，回复当前进度和未完成项。"
+   csgclaw-cli message create \
+     --room-id <task.room_id> \
+     --sender-id <participant-id> \
+     --client-message-id "<task-id>-stop-1" \
+     --content "用户要求停止当前工作。请立即停止写入，保留已有产物，回复当前进度和未完成项。"
    ```
-   这只是请求，不保证 Agent 立即停。
+   从 `task get` 读取 `room_id`。`task message` 仅适用于房间任务。这只是请求，不保证 Agent 立即停。
 
 2. **标记阻塞/失败**（需要用户确认语义）：
    ```bash

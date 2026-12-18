@@ -3,9 +3,11 @@ package codex
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	runtimeworkspace "csgclaw/internal/runtime/workspace"
 )
@@ -66,19 +68,19 @@ func MoveLegacyManagerInstructions(ctx context.Context, agentHome string, restor
 			return "", fmt.Errorf("unverified Manager home instructions; workspace preserved")
 		}
 	}
-	if err := moveLegacyCopy(src, dst); err != nil {
+	if err := moveLegacyCopy(src, dst, runtimeworkspace.IsLegacyManagerCopy); err != nil {
 		return "", err
 	}
 	return backup, nil
 }
 
-// A hard link preserves permissions and fails if the destination already
-// exists. Persist and verify the second name before unlinking the first.
-func moveLegacyCopy(src, dst string) error {
-	if !runtimeworkspace.IsLegacyManagerCopy(src) {
-		return fmt.Errorf("expected unmodified v0.12.0 Manager copy at %q", src)
+// After interruption the destination may already be the second hard link.
+// Resume only after verifying the inode and the shipped contents again.
+func moveLegacyCopy(src, dst string, matches func(string) bool) error {
+	if !matches(src) {
+		return fmt.Errorf("expected unmodified Manager copy at %q", src)
 	}
-	if err := os.Link(src, dst); err != nil {
+	if err := os.Link(src, dst); err != nil && !errors.Is(err, os.ErrExist) {
 		return err
 	}
 	if err := syncManagerDirectory(filepath.Dir(dst)); err != nil {
@@ -92,11 +94,76 @@ func moveLegacyCopy(src, dst string) error {
 	if err != nil {
 		return err
 	}
-	if !os.SameFile(a, b) || !runtimeworkspace.IsLegacyManagerCopy(dst) {
+	if !os.SameFile(a, b) || !matches(dst) {
 		return fmt.Errorf("Manager copy changed during migration; inspect both files")
 	}
 	if err := os.Remove(src); err != nil {
 		return err
 	}
 	return syncManagerDirectory(filepath.Dir(src))
+}
+
+// Migrate only the default Manager workspace with corroborating shipped skills.
+// Unrecognized project rules (including appended text) stay in place.
+func migrateManagerWorkspace(home string) error {
+	root := filepath.Dir(home)
+	if filepath.Base(root) != hostStateDirName || filepath.Base(home) != homeDirName {
+		return nil
+	}
+	workspace := filepath.Join(root, workspaceDirName)
+	for _, dir := range []string{root, home, workspace} {
+		info, err := os.Lstat(dir)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() {
+			return nil
+		}
+	}
+	skills := filepath.Join(workspace, "skills")
+	if len(runtimeworkspace.RetiredManagerSkillNames(skills)) == 0 {
+		return nil
+	}
+	if err := backupRetiredManagerRules(filepath.Join(workspace, "AGENTS.md"), root); err != nil {
+		return err
+	}
+	return runtimeworkspace.RemoveRetiredManagerSkills(skills)
+}
+
+func retiredManagerDigest(path string) (string, error) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() || info.Size() > 16<<10 {
+		return "", nil
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	text := string(raw)
+	digest := managerDigest(text)
+	if !managerTemplateDigests[digest] || !(strings.Contains(text, "agent-creator") || strings.Contains(text, "agent-management")) {
+		return "", nil
+	}
+	return digest, nil
+}
+
+func backupRetiredManagerRules(project, root string) error {
+	digest, err := retiredManagerDigest(project)
+	if err != nil || digest == "" {
+		return err
+	}
+	backup := filepath.Join(root, "manager-workspace-"+digest+".md.bak")
+	return moveLegacyCopy(project, backup, func(path string) bool {
+		got, err := retiredManagerDigest(path)
+		return err == nil && got == digest
+	})
 }
