@@ -1,4 +1,4 @@
-import { apiErrorFromText, post, readResponseText, request, resolveRequestPath } from "./client";
+import { apiErrorFromText, post, resolveRequestPath } from "./client";
 
 import type { DriveUsage } from "./driveWorkspace";
 
@@ -42,16 +42,57 @@ export function createDriveDirectory(driveID: string, path: string, requireMount
 export function deleteDriveEntry(driveID: string, path: string, isDir: boolean) {
   return post<void>(base + "delete", { drive_id: driveID, path, is_dir: isDir });
 }
-export function uploadDriveFile(driveID: string, path: string, file: File, signal?: AbortSignal) {
-  return request<void>(base + "upload?" + new URLSearchParams({ drive_id: driveID, path }), {
-    method: "POST",
-    headers: { "Content-Type": "application/octet-stream" },
-    body: file,
-    signal,
-  });
-}
 export function openDriveEntry(driveID: string, path: string) {
   return post<void>(base + "open", { drive_id: driveID, path });
+}
+
+type TransferProgress = (loaded: number, total?: number) => void;
+
+// XHR reports bytes in both directions, including uploads of a single large file.
+async function transfer(
+  url: string,
+  body: File | string | null,
+  signal: AbortSignal,
+  progress: TransferProgress,
+  filePath?: string,
+) {
+  signal.throwIfAborted();
+  const xhr = new XMLHttpRequest();
+  xhr.open(body === null ? "GET" : "POST", url);
+  xhr.responseType = "blob";
+  if (body !== null)
+    xhr.setRequestHeader("Content-Type", typeof body === "string" ? "application/json" : "application/octet-stream");
+  const source = body instanceof File ? xhr.upload : xhr;
+  source.onprogress = (event) => progress(event.loaded, event.lengthComputable ? event.total : undefined);
+  const abort = () => xhr.abort();
+  signal.addEventListener("abort", abort, { once: true });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      xhr.onload = () => resolve();
+      xhr.onabort = () => reject(new DOMException("Aborted", "AbortError"));
+      xhr.onerror = () => reject({ code: "drive_file_transfer_failed" });
+      xhr.send(body);
+    });
+  } finally {
+    signal.removeEventListener("abort", abort);
+  }
+  if (xhr.status < 200 || xhr.status >= 300) {
+    const error = apiErrorFromText(xhr.status, (await xhr.response?.text()) || xhr.statusText);
+    error.filePath ??= filePath;
+    throw error;
+  }
+  return xhr;
+}
+
+export async function uploadDriveFile(
+  driveID: string,
+  path: string,
+  file: File,
+  signal: AbortSignal,
+  progress: TransferProgress,
+) {
+  const url = resolveRequestPath(base + "upload?" + new URLSearchParams({ drive_id: driveID, path }));
+  await transfer(url, file, signal, progress);
 }
 
 export async function downloadDriveEntries(
@@ -59,17 +100,17 @@ export async function downloadDriveEntries(
   path: string,
   entries: DriveSelectionEntry[],
   signal: AbortSignal,
+  progress: TransferProgress,
 ) {
-  const response = await fetch(resolveRequestPath(base + "download"), {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ drive_id: driveID, path, entries }),
-    signal,
-  });
-  if (!response.ok) {
-    throw apiErrorFromText(response.status, (await readResponseText(response)) || response.statusText);
+  if (entries.length === 1 && !entries[0].is_dir) {
+    const filename = entries[0].name;
+    const filePath = path ? path + "/" + filename : filename;
+    const xhr = await transfer(driveFileContentURL(driveID, filePath), null, signal, progress, filePath);
+    return { filename, blob: xhr.response as Blob };
   }
-  const filename = response.headers.get("Content-Disposition")?.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
+  const body = JSON.stringify({ drive_id: driveID, path, entries });
+  const xhr = await transfer(resolveRequestPath(base + "download"), body, signal, progress);
+  const filename = xhr.getResponseHeader("Content-Disposition")?.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
   if (!filename) throw { code: "drive_file_transfer_failed" };
-  return { filename: decodeURIComponent(filename), blob: await response.blob() };
+  return { filename: decodeURIComponent(filename), blob: xhr.response as Blob };
 }

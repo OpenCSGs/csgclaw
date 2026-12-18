@@ -11,6 +11,7 @@ export const DesktopIPC = {
   windowState: "csgclaw:desktop:window-state",
   browserCommand: "csgclaw:desktop:browser-command",
   browserState: "csgclaw:desktop:browser-state",
+  driveDownload: "csgclaw:desktop:drive-download",
   checkForUpdates: "csgclaw:desktop:check-for-updates",
   getRuntimeInfo: "csgclaw:desktop:get-runtime-info",
   getUpdateStorage: "csgclaw:desktop:get-update-storage",
@@ -86,6 +87,10 @@ export type DesktopTurnNotification = {
 
 export type DesktopWindowState = { focused: boolean; fullscreen: boolean };
 
+export type DesktopDriveDownload =
+  | { action: "save"; url: string; filename: string }
+  | { action: "cancel"; url: string };
+
 export type DesktopBridge = {
   getWindowState(): Promise<DesktopWindowState>;
   onWindowState(listener: (state: DesktopWindowState) => void): () => void;
@@ -93,6 +98,7 @@ export type DesktopBridge = {
     input: DesktopBrowserRequest,
   ): Promise<DesktopBrowserState | null>;
   onBrowserState(listener: (state: DesktopBrowserState) => void): () => void;
+  driveDownload(request: DesktopDriveDownload): Promise<void>;
   getRuntimeInfo(): Promise<DesktopRuntimeInfo>;
   openOAuth(input: DesktopOAuthInput): Promise<{ opened: boolean }>;
   restoreFocusAfterDialog(): Promise<void>;

@@ -24,6 +24,7 @@ import type { SidecarSupervisor } from "./sidecar/SidecarSupervisor";
 import type { DesktopUpdater } from "./updater";
 import { TurnNotifications } from "./turnNotifications";
 import { restoreWindowFocusAfterDialog } from "./focusRecovery";
+import { DriveDownloads } from "./driveDownloads";
 
 const confirmedCustomOAuthHosts = new Set<string>();
 
@@ -39,6 +40,7 @@ export function registerIPCHandlers(
   getLocale: () => DesktopLocale,
   notifyRendererReady: () => void,
 ): () => void {
+  const driveDownloads = new DriveDownloads();
   const notifications = new TurnNotifications((roomID) => {
     showWindow();
     getWindow()?.webContents.send(DesktopIPC.turnNotificationClick, roomID);
@@ -56,6 +58,10 @@ export function registerIPCHandlers(
     }
   };
 
+  ipcMain.handle(DesktopIPC.driveDownload, (event, request) => {
+    assertSender(event);
+    return driveDownloads.handle(event.sender, getAllowedOrigin(), app.getPath("downloads"), request);
+  });
   ipcMain.handle(DesktopIPC.getRuntimeInfo, (event) => {
     assertSender(event);
     return {
@@ -139,6 +145,8 @@ export function registerIPCHandlers(
   });
 
   return () => {
+    driveDownloads.dispose();
+    ipcMain.removeHandler(DesktopIPC.driveDownload);
     notifications.dispose();
     ipcMain.removeHandler(DesktopIPC.showTurnNotification);
     ipcMain.removeHandler(DesktopIPC.getRuntimeInfo);

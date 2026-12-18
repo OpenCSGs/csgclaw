@@ -10,6 +10,7 @@ export type DocumentPreviewRequest = {
 export type DocumentPreviewPanelProps = DocumentPreviewRequest & {
   mode?: "overlay" | "panel" | "embedded";
   onClose: () => void;
+  onDownload?: () => void;
   onReference?: () => void;
   active?: boolean;
   toolbarAccessory?: ReactNode;
