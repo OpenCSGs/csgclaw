@@ -16,6 +16,7 @@ import (
 func TestChangeAccountDisconnectsEveryPublicationBeforeCommit(t *testing.T) {
 	const secondRelayID = "agt_1123456789abcdef01234567"
 	var credential atomic.Value
+	var denyAlpha atomic.Bool
 	var remoteFailure atomic.Bool
 	remoteFailure.Store(true)
 	var mu sync.Mutex
@@ -30,6 +31,10 @@ func TestChangeAccountDisconnectsEveryPublicationBeforeCommit(t *testing.T) {
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/v1/agent/instances/"):
 			writeTestJSON(w, 200, map[string]any{"data": CommunityInstance{Type: "csgclaw", Source: "external"}})
 		case r.Method == http.MethodDelete:
+			if denyAlpha.Load() && r.URL.Path == "/api/v1/agent/instances/41" {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
 			if remoteFailure.Load() {
 				w.WriteHeader(http.StatusServiceUnavailable)
 				return
@@ -92,6 +97,17 @@ func TestChangeAccountDisconnectsEveryPublicationBeforeCommit(t *testing.T) {
 		t.Fatalf("same-account reauthorization changed binding: %v", err)
 	}
 	remoteFailure.Store(false)
+	denyAlpha.Store(true)
+	if err := m.ChangeAccount(t.Context(), next.URL, "bob", commit); !errors.Is(err, ErrDisconnectForAccountChange) {
+		t.Fatalf("expected retry after forbidden deletion, got %v", err)
+	}
+	mu.Lock()
+	cleanedBeta := removed["/api/v1/relay/v1/agents/"+secondRelayID]
+	mu.Unlock()
+	if !cleanedBeta || !m.HasSiteBinding() {
+		t.Fatal("expected beta removed and alpha retained for retry")
+	}
+	denyAlpha.Store(false)
 	if err := m.ChangeAccount(t.Context(), next.URL, "bob", commit); err != nil {
 		t.Fatal(err)
 	}
@@ -147,5 +163,71 @@ func writeAccountTestManifest(t *testing.T, root string, manifest relayManifest)
 	}
 	if err := os.WriteFile(filepath.Join(root, "publications.json"), data, 0600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestUnauthorizedCleanupWaitsForOriginalLogin(t *testing.T) {
+	var deletes atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Header.Get("Authorization") {
+		case "Bearer expired":
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		case "Bearer refreshed":
+		default:
+			t.Error("cleanup used unrelated login")
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		if r.Method == http.MethodGet {
+			writeTestJSON(w, 200, map[string]any{"data": CommunityInstance{Type: "csgclaw", Source: "external"}})
+			return
+		}
+		if r.Method == http.MethodDelete {
+			deletes.Add(1)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	root := t.TempDir()
+	writeAccountTestManifest(t, root, relayManifest{Site: server.URL, User: "alice", Instances: map[string]int64{"alpha": 42}, Agents: map[string]PublishRequest{testRelayID: {SourceAgentID: "alpha"}}, Removing: map[string]bool{"alpha": true}})
+	var login atomic.Value
+	login.Store(SiteCredentials{Site: server.URL, User: "alice", Token: "expired"})
+	source := func() (SiteCredentials, error) {
+		c := login.Load().(SiteCredentials)
+		if c.User == "" {
+			return c, ErrSiteLoginRequired
+		}
+		return c, nil
+	}
+	open := func() *Manager {
+		m, err := NewManager(t.Context(), root, nil, WithCommunity(HubCommunity{}, source))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	m := open()
+	change := func(next SiteCredentials) {
+		t.Helper()
+		if err := m.ChangeAccount(t.Context(), next.Site, next.User, func() error { login.Store(next); return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	change(SiteCredentials{})
+	m.Close()
+	m = open()
+	defer m.Close()
+	if m.HasSiteBinding() || len(m.manifest.DeferredCleanup) != 1 {
+		t.Fatal("expected only a deferred cleanup after restart")
+	}
+	change(SiteCredentials{Site: server.URL, User: "bob", Token: "other"})
+	change(SiteCredentials{Site: "https://other.test", User: "alice", Token: "other"})
+	if deletes.Load() != 0 || len(m.manifest.DeferredCleanup) != 1 {
+		t.Fatal("unrelated login consumed cleanup")
+	}
+	change(SiteCredentials{Site: server.URL, User: "alice", Token: "refreshed"})
+	if deletes.Load() != 2 || len(m.manifest.DeferredCleanup) != 0 {
+		t.Fatalf("cleanup incomplete, deletes=%d", deletes.Load())
 	}
 }
