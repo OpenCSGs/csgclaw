@@ -1,4 +1,4 @@
-import { ArrowDownUp, ChevronDown, ChevronUp, CircleX, File, Folder, FolderOpen, X } from "lucide-react";
+import { ArrowDownUp, ChevronDown, ChevronUp, CircleX, File, Folder, X } from "lucide-react";
 import { Button, IconButton, SegmentedControl } from "@/components/ui";
 import type { TranslateFn } from "@/models/conversations";
 import { localizeAPIError } from "@/shared/i18n";
@@ -8,7 +8,6 @@ import styles from "./DriveTransferPanel.module.css";
 
 type Props = {
   transfers: ReturnType<typeof useDriveTransferQueue>;
-  openDir: (directory: string) => void;
   t: TranslateFn;
 };
 
@@ -34,7 +33,7 @@ function isActive({ status }: DriveTransfer) {
   return status === "queued" || status === "running";
 }
 
-function TransferRow({ row, transfers, openDir, t }: Props & { row: DriveTransfer }) {
+function TransferRow({ row, transfers, t }: Props & { row: DriveTransfer }) {
   const { id, name, direction, status, failure, loaded, total } = row;
   const complete = status === "completed";
   const percent =
@@ -56,17 +55,6 @@ function TransferRow({ row, transfers, openDir, t }: Props & { row: DriveTransfe
           {name}
         </span>
         <span className={styles.status}>{statusText}</span>
-        {complete && direction === "download" && (
-          <Button
-            size="sm"
-            variant="linkGray"
-            title={t("driveTransferLocation", { name })}
-            onClick={() => openDir(row.directory)}
-          >
-            <FolderOpen size={15} aria-hidden="true" />
-            {t("driveTransferFolder")}
-          </Button>
-        )}
         <IconButton
           size="sm"
           variant="tertiaryGray"

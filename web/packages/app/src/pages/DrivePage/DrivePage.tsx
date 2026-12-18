@@ -169,7 +169,6 @@ function DriveBrowser({
   const transfers = useDriveTransfers(
     { driveID, refreshAfterWrite },
     {
-      openDir,
       onStaleEntry(directory, name) {
         setChecked((previous) =>
           previous.dir === directory

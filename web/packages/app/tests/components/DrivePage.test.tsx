@@ -581,7 +581,7 @@ const documentFile = {
 };
 const projectFolder = { ...documentFile, name: "Project", path: "Project", is_dir: true };
 
-test("continues both queues outside Drive and opens the original folder with its transfer history", async () => {
+test("continues both queues outside Drive and keeps completed transfers removable across pages", async () => {
   const user = userEvent.setup();
   const directory = "Project & docs";
   const file = { ...documentFile, path: directory + "/notes.md" };
@@ -635,10 +635,13 @@ test("continues both queues outside Drive and opens the original folder with its
   expect(panel.getByText("Upload 2/2")).toBeVisible();
   expect(panel.queryByRole("button", { name: "Open folder" })).toBeNull();
   await user.click(panel.getByText("Download 1/1"));
-  await user.click(panel.getByRole("button", { name: "Open folder" }));
-  expect(await screen.findByRole("button", { name: file.name })).toBeVisible();
+  expect(panel.queryByRole("button", { name: "Open folder" })).toBeNull();
+  await user.click(screen.getByRole("link", { name: "Drive" }));
   expect(panel.getByText("Completed")).toBeVisible();
   expect(screen.getAllByRole("region", { name: "Transfers" })).toHaveLength(1);
+  await user.click(panel.getByRole("button", { name: `Remove ${file.name} from transfers` }));
+  expect(panel.getByText("Download 0/0")).toBeVisible();
+  expect(panel.getByText("Upload 2/2")).toBeVisible();
 });
 
 test("closing downloads outside Drive cancels active and queued downloads and keeps uploads", async () => {
@@ -830,6 +833,8 @@ test("downloads a folder as one ZIP and retries just the failed item in a mixed 
   ]);
   expect(clicked).toEqual(["notes.md", "Project.zip"]);
   expect(screen.getByText("Download 2/2")).toBeVisible();
+  const panel = within(screen.getByRole("region", { name: "Transfers" }));
+  expect(panel.queryByRole("button", { name: "Open folder" })).toBeNull();
   click.mockRestore();
   await user.click(screen.getByRole("button", { name: "Clear selection" }));
   expect(screen.queryByRole("button", { name: "Download" })).toBeNull();

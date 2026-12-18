@@ -168,7 +168,6 @@ async function saveDownload(blob: Blob, filename: string, signal: AbortSignal) {
 }
 
 type DriveView = {
-  openDir: (directory: string) => void;
   onStaleEntry: (directory: string, name: string) => void;
 };
 
