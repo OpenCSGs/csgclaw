@@ -95,10 +95,11 @@ func (h *Handler) scopeAppPlatformRoomTool(agentID, name string, request *mcp.Ca
 	autonomousTask := strings.HasPrefix(name, "autonomous_task")
 	autonomousMessage := name == "message_send" || name == "messages_read" || name == "messages_ack"
 	scion := strings.HasPrefix(name, "room_scion_")
-	if !scion && !autonomousTask && !autonomousMessage && name != "agent_task_create" && name != "messages_list" && !strings.HasPrefix(name, "room_task") && !strings.HasPrefix(name, "browser_") {
+	desktop := name == "computer_use"
+	if !desktop && !scion && !autonomousTask && !autonomousMessage && name != "agent_task_create" && name != "messages_list" && !strings.HasPrefix(name, "room_task") && !strings.HasPrefix(name, "browser_") {
 		return nil
 	}
-	if (scion || autonomousTask || autonomousMessage || name == "messages_list") && request.Extra != nil {
+	if (desktop || scion || autonomousTask || autonomousMessage || name == "messages_list") && request.Extra != nil {
 		if token := request.Extra.Header.Get(runtimedsh.AppMCPSessionHeader); token != "" {
 			return h.scopeDSHAppPlatformRoomTool(agentID, name, token, args)
 		}
@@ -157,7 +158,7 @@ func (h *Handler) scopeDSHAppPlatformRoomTool(agentID, name, token string, args 
 		return fmt.Errorf("DSH MCP session has no active turn for this Agent")
 	}
 	source, _ := channel.TurnContextFrom(turn.Context)
-	if !source.Autonomous && !strings.HasPrefix(name, "autonomous_task") && !strings.HasPrefix(name, "room_scion_") {
+	if name != "computer_use" && !source.Autonomous && !strings.HasPrefix(name, "autonomous_task") && !strings.HasPrefix(name, "room_scion_") {
 		return nil
 	}
 	return h.scopeAppPlatformRoomConversation(agentID, name, conversation, source.SourceMessageID, args)
@@ -199,7 +200,7 @@ func (h *Handler) scopeAppPlatformRoomConversation(agentID, name, conversation, 
 		}
 		return nil
 	}
-	if strings.HasPrefix(name, "browser_") {
+	if name == "computer_use" || strings.HasPrefix(name, "browser_") {
 		args["room_id"] = roomID
 		if name == "browser_screenshot" {
 			args["thread_root_id"] = ""
@@ -458,6 +459,9 @@ func (h *Handler) rebuildPlatformLocked(agentID string) func() {
 	for _, tool := range drive {
 		driveNames = append(driveNames, tool.name)
 	}
+	// Desktop computer use registers automatically once the server session exists;
+	// a stored per-agent tool state records an explicit user opt-out.
+	computerUse := !readOnly && h.computerUse() != nil && agentruntime.ToolEnabled(a.RuntimeOptions, computerUseToolName)
 	browserUse := agentruntime.ToolEnabled(a.RuntimeOptions, browserToolControl)
 	fileTools := make([]string, 0, 2)
 	for _, name := range []string{"csgclaw_publish_file", "csgclaw_upload_file"} {
@@ -465,7 +469,7 @@ func (h *Handler) rebuildPlatformLocked(agentID string) func() {
 			fileTools = append(fileTools, name)
 		}
 	}
-	scope := fmt.Sprintf("%s/%s/%t/%t/%t/%s/%s", a.Role, a.RuntimeKind, h.platformDiscovery, readOnly, browserUse, strings.Join(driveNames, ","), strings.Join(fileTools, ","))
+	scope := fmt.Sprintf("%s/%s/%t/%t/%t/%t/%s/%s", a.Role, a.RuntimeKind, h.platformDiscovery, readOnly, browserUse, computerUse, strings.Join(driveNames, ","), strings.Join(fileTools, ","))
 	if previous == scope {
 		return nil
 	}
@@ -478,6 +482,9 @@ func (h *Handler) rebuildPlatformLocked(agentID string) func() {
 	h.registerAppRoomTools(agentID)
 	if browserUse {
 		h.registerBrowserTools(agentID)
+	}
+	if computerUse {
+		h.registerComputerUseTools(agentID)
 	}
 	h.registerAppPlatformTaskTools(agentID)
 	h.registerSkillSearch(agentID)

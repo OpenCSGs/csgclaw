@@ -16,6 +16,9 @@ export function ActionCard({ data, message, busyKey, feedback, onAction }: Actio
   const actionFeedback = data.actions?.some((action) => `${message?.id || "message"}:${action.id}` === feedback?.key)
     ? feedback
     : null;
+  // A completed request is spent: a second click must not restart the share or
+  // answer a request the agent is no longer waiting for.
+  const consumed = Boolean(actionFeedback && actionFeedback.tone === "success");
 
   return (
     <div className="structured-message action-card">
@@ -32,7 +35,7 @@ export function ActionCard({ data, message, busyKey, feedback, onAction }: Actio
                 key={action.id}
                 variant={danger ? "outlineDanger" : "secondaryGray"}
                 className="structured-message-action-button"
-                disabled={busy || !onAction}
+                disabled={busy || consumed || !onAction}
                 onClick={() => onAction?.(action, message)}
               >
                 {busy ? "..." : action.label}

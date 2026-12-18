@@ -18,6 +18,7 @@ import (
 	"csgclaw/internal/channel/feishu"
 	feishularkcli "csgclaw/internal/channel/feishu/larkcli"
 	"csgclaw/internal/codexcli"
+	"csgclaw/internal/computeruse"
 	"csgclaw/internal/config"
 	"csgclaw/internal/connectors"
 	"csgclaw/internal/conversationresource"
@@ -66,6 +67,9 @@ type Handler struct {
 	modelProviderUsage           modelprovider.AccountUsageCache
 	desktopOpenCSGCatalogOnce    sync.Once
 	compactionMu                 sync.Mutex
+	computerUseOnce              sync.Once
+	computerUseSession           *computeruse.Session
+	computerUseApprovals         computerUseApprovalStore
 	browserMu                    sync.Mutex
 	browser                      *browser.Service
 	agentArchiveMu               sync.Mutex
@@ -2840,7 +2844,9 @@ func (h *Handler) handleLocalRoomByID(w http.ResponseWriter, r *http.Request, id
 			}
 		}
 		defer releaseRoomDeletion()
-		if err := h.withAutonomousRoomMutation(id, func() error { return channel.DeleteRoom(id) }); err != nil {
+		if err := h.withAutonomousRoomMutation(id, func() error {
+			return h.deleteComputerUseRoom(id, func() error { return channel.DeleteRoom(id) })
+		}); err != nil {
 			if errors.Is(err, im.ErrRoomNotFound) {
 				writeCodedAPIError(w, http.StatusNotFound, "room_not_found", im.ErrRoomNotFound.Error())
 				return

@@ -1,0 +1,33 @@
+.dialog {
+  width: min(64rem, calc(100vw - 2rem));
+  max-width: none;
+  max-height: calc(100dvh - 2rem);
+  overflow: auto;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.field {
+  display: grid;
+  gap: 0.375rem;
+}
+
+.viewport img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.windowPicker {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.windowPicker select {
+  min-width: 0;
+  max-width: 100%;
+}

@@ -1,6 +1,7 @@
 import chatSidePanelStyles from "./ChatSidePanel.module.css";
 import { createUUID } from "@/shared/lib/uuid";
 import type { RefObject } from "react";
+import { ComputerUseDialog } from "./ComputerUseDialog";
 import { ScionMenu } from "./ScionMenu";
 import { Activity, FolderGit2, Globe, ListTodo } from "lucide-react";
 import { FolderIcon } from "@/components/business/FileTypeIcon";
@@ -12,6 +13,7 @@ import { isDesktopRuntime } from "@/shared/platform/runtime";
 
 export function ChatToolsToolbar({
   controller,
+  roomID,
   onActivity,
   hasRoomTasks,
   scionRepository,
@@ -21,6 +23,7 @@ export function ChatToolsToolbar({
   t,
 }: {
   controller: ReturnType<typeof useChatSidePanel>;
+  roomID?: string;
   onActivity: () => void;
   hasRoomTasks?: boolean;
   scionRepository?: string;
@@ -82,6 +85,7 @@ export function ChatToolsToolbar({
           </Tooltip>
         );
       })}
+      {roomID && !suspended ? <ComputerUseDialog key={roomID} room={roomID} t={t} /> : null}
       {scionRepository && (
         <ScionMenu
           repo={scionRepository}

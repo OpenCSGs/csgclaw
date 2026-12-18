@@ -142,6 +142,10 @@ func updateAgentToolOptions(options map[string]any, controls []agentruntime.Tool
 func (h *Handler) agentToolControls(r *http.Request, kind, runtimeID string, options map[string]any) ([]agentruntime.ToolControl, string) {
 	controls := h.agentRuntime.ToolControls(kind, runtimeID)
 	driveID := ""
+	readOnly := readOnlyRuntime(kind, options)
+	if h.computerUse() != nil && !readOnly {
+		controls = append(controls, agentruntime.ToolControl{ID: computerUseToolName, Group: agentruntime.PlatformTools})
+	}
 	if kind == agents.RuntimeKindCodex || kind == agents.RuntimeKindDSH {
 		controls = append(controls, agentruntime.ToolControl{ID: browserToolControl, Group: "browser"})
 	}
@@ -149,7 +153,6 @@ func (h *Handler) agentToolControls(r *http.Request, kind, runtimeID string, opt
 		driveID = currentPersonalDriveID()
 	}
 	if driveID != "" {
-		readOnly := readOnlyRuntime(kind, options)
 		for _, tool := range driveTools {
 			if tool.readOnly || !readOnly {
 				controls = append(controls, agentruntime.ToolControl{ID: tool.name, Group: agentruntime.PlatformTools})

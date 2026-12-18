@@ -300,6 +300,8 @@ func (h *Handler) registerCoreRoutes(router chi.Router) {
 				r.Patch("/", h.updateRoom)
 				r.Delete("/", h.deleteRoom)
 				r.Post("/context:compact", h.compactRoomContext)
+				r.Get("/computer-use", h.handleComputerUse)
+				r.Post("/computer-use", h.handleComputerUse)
 				r.Get("/browsers", h.handleRoomBrowsers)
 				r.Post("/browsers", h.handleRoomBrowsers)
 				r.Get("/browsers/{browser_id}", h.handleRoomBrowsers)

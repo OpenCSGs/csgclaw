@@ -172,7 +172,7 @@ export async function readResponseText(response: Response | null | undefined): P
   }
 }
 
-async function apiErrorFromResponse(response: Response): Promise<ApiError> {
+export async function apiErrorFromResponse(response: Response): Promise<ApiError> {
   const raw = (await readResponseText(response)) || response.statusText;
   return apiErrorFromText(response.status, raw);
 }

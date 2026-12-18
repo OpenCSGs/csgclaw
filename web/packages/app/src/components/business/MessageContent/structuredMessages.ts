@@ -1,4 +1,6 @@
 import {
+  ACTION_CONFIRM_COMPUTER_USE,
+  ACTION_DENY_COMPUTER_USE,
   ACTION_REBUILD_MANAGER,
   CSGCLAW_ACTION_CARD_TYPE,
   CSGCLAW_NOTIFY_CARD_TYPE,
@@ -187,17 +189,40 @@ export function buildActionCardPayload(value: UnknownRecord & { actions: unknown
   };
 }
 
+const DEFAULT_ACTION_LABELS: Record<string, string> = {
+  [ACTION_REBUILD_MANAGER]: "重建 Manager",
+  [ACTION_CONFIRM_COMPUTER_USE]: "Share desktop",
+  [ACTION_DENY_COMPUTER_USE]: "Decline",
+};
+
+const SUPPORTED_ACTION_IDS = new Set([
+  ACTION_REBUILD_MANAGER,
+  ACTION_CONFIRM_COMPUTER_USE,
+  ACTION_DENY_COMPUTER_USE,
+]);
+
+// A card drives exactly one flow. The desktop request renders its share and
+// decline buttons together; every other card keeps a single action, so a card
+// cannot mix a desktop approval with, say, a manager rebuild.
+function actionCardFamily(id: string): "computer-use" | "other" {
+  return id === ACTION_CONFIRM_COMPUTER_USE || id === ACTION_DENY_COMPUTER_USE ? "computer-use" : "other";
+}
+
 export function normalizeActionCardActions(actions: unknown[]): MessageAction[] {
-  return (actions ?? [])
+  const supported = (actions ?? [])
     .filter((action): action is UnknownRecord =>
       Boolean(action && typeof action === "object" && !Array.isArray(action)),
     )
-    .filter((action) => action.id === ACTION_REBUILD_MANAGER)
-    .slice(0, 1)
+    .filter((action) => SUPPORTED_ACTION_IDS.has(String(action.id)));
+  const family = supported.length ? actionCardFamily(String(supported[0].id)) : "other";
+  const limit = family === "computer-use" ? 2 : 1;
+  return supported
+    .filter((action) => actionCardFamily(String(action.id)) === family)
+    .slice(0, limit)
     .map((action) => ({
       confirm: firstNonEmptyString(action.confirm),
-      id: ACTION_REBUILD_MANAGER,
-      label: firstNonEmptyString(action.label, "重建 Manager"),
+      id: String(action.id),
+      label: firstNonEmptyString(action.label, DEFAULT_ACTION_LABELS[String(action.id)] || ""),
       style: action.style === "danger" ? "danger" : "default",
     }));
 }

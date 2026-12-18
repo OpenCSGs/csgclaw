@@ -2,6 +2,7 @@ import { fetchAgentSkillBatch, fetchAgentMCPBatch } from "@/api/agentResources";
 import type { AgentMCPServersView } from "@/api/agents";
 import { mcpServersFromMap, mcpManagedKnowledgeBaseSource } from "@/models/mcp";
 vi.mock("@/api/agentResources", () => ({ fetchAgentSkillBatch: vi.fn(), fetchAgentMCPBatch: vi.fn() }));
+vi.mock("@/api/computerUse", () => ({ desktopCommand: vi.fn() }));
 function setMCPView(view: AgentMCPServersView) {
   vi.mocked(fetchAgentMCPServers).mockResolvedValue(view);
   const items = mcpServersFromMap(view.servers);
@@ -65,7 +66,12 @@ import type { ModelProviderCatalog } from "@/models/modelProviders";
 import type { WorkspaceTeam } from "@/models/tasks";
 import type { ApiError } from "@/api/client";
 import { AGENT_AVATAR_OPTIONS } from "@/shared/avatarOptions";
-import { ACTION_REBUILD_MANAGER } from "@/shared/constants/messages";
+import {
+  ACTION_CONFIRM_COMPUTER_USE,
+  ACTION_DENY_COMPUTER_USE,
+  ACTION_REBUILD_MANAGER,
+} from "@/shared/constants/messages";
+import { desktopCommand } from "@/api/computerUse";
 import { createTranslator } from "@/shared/i18n";
 
 const navigationBlockerMock = vi.hoisted(() => ({
@@ -380,6 +386,7 @@ describe("useAgentController", () => {
       list_revision: "test",
     });
 
+    vi.mocked(desktopCommand).mockReset();
     vi.mocked(batchAddAgentMCPServersRequest).mockReset();
     vi.mocked(batchDeleteAgentMCPServersRequest).mockReset();
     vi.mocked(fetchAgent).mockReset();
@@ -1075,6 +1082,93 @@ describe("useAgentController", () => {
 
     expect(result.current.agentViewProps.saveError).toBe("Insufficient balance\nHTTP 402 · insufficient_balance");
     expect(result.current.agentViewProps.saveBillingURL).toBe("https://opencsg-stg.com/settings/billing");
+  });
+
+  it("approves desktop sharing from the chat action card", async () => {
+    vi.mocked(desktopCommand).mockResolvedValue({ shared: true, controlled: false });
+    const { result } = renderHook(() => useAgentControllerHarness({}).controller, { wrapper: createWrapper() });
+    const message = {
+      id: "message-1",
+      metadata: { csgclaw: { computer_use_request: { request_id: "approval-1", room_id: "room-1" } } },
+    };
+
+    let approval!: Promise<void>;
+    act(() => {
+      approval = result.current.handleMessageAction(
+        { id: ACTION_CONFIRM_COMPUTER_USE, label: "Share desktop" },
+        message,
+      );
+    });
+
+    await waitFor(() => expect(result.current.messageActionBusy).toBe(`message-1:${ACTION_CONFIRM_COMPUTER_USE}`));
+    expect(desktopCommand).toHaveBeenCalledWith("room-1", { action: "share", approval_id: "approval-1" });
+
+    await act(async () => {
+      await approval;
+    });
+
+    expect(result.current.messageActionBusy).toBe("");
+    expect(result.current.messageActionFeedback).toEqual({
+      key: `message-1:${ACTION_CONFIRM_COMPUTER_USE}`,
+      message: "computerUse.shareCardApproved",
+      tone: "success",
+    });
+  });
+
+  it("reports desktop sharing failures from the chat action card", async () => {
+    vi.mocked(desktopCommand).mockRejectedValue(new Error("Desktop unavailable"));
+    const { result } = renderHook(() => useAgentControllerHarness({}).controller, { wrapper: createWrapper() });
+
+    await act(async () => {
+      await result.current.handleMessageAction(
+        { id: ACTION_CONFIRM_COMPUTER_USE, label: "Share desktop" },
+        { id: "message-1", metadata: { csgclaw: { computer_use_request: { request_id: "approval-1", room_id: "room-1" } } } },
+      );
+    });
+
+    expect(desktopCommand).toHaveBeenCalledWith("room-1", { action: "share", approval_id: "approval-1" });
+    expect(result.current.messageActionFeedback).toEqual({
+      key: `message-1:${ACTION_CONFIRM_COMPUTER_USE}`,
+      message: "Desktop unavailable",
+      tone: "error",
+    });
+  });
+
+  it("declines a desktop request from the chat action card", async () => {
+    vi.mocked(desktopCommand).mockResolvedValue({ status: "declined" });
+    const { result } = renderHook(() => useAgentControllerHarness({}).controller, { wrapper: createWrapper() });
+
+    await act(async () => {
+      await result.current.handleMessageAction(
+        { id: ACTION_DENY_COMPUTER_USE, label: "Decline" },
+        { id: "message-1", metadata: { csgclaw: { computer_use_request: { request_id: "approval-1", room_id: "room-1" } } } },
+      );
+    });
+
+    expect(desktopCommand).toHaveBeenCalledWith("room-1", { action: "deny", approval_id: "approval-1" });
+    expect(result.current.messageActionFeedback).toEqual({
+      key: `message-1:${ACTION_DENY_COMPUTER_USE}`,
+      message: "computerUse.shareCardDeclined",
+      tone: "success",
+    });
+  });
+
+  it("refuses to answer a desktop card without the server request id", async () => {
+    const { result } = renderHook(() => useAgentControllerHarness({}).controller, { wrapper: createWrapper() });
+
+    await act(async () => {
+      await result.current.handleMessageAction(
+        { id: ACTION_CONFIRM_COMPUTER_USE, label: "Share desktop" },
+        { id: "message-1", metadata: { csgclaw: { computer_use_request: { room_id: "room-1" } } } },
+      );
+    });
+
+    expect(desktopCommand).not.toHaveBeenCalled();
+    expect(result.current.messageActionFeedback).toEqual({
+      key: `message-1:${ACTION_CONFIRM_COMPUTER_USE}`,
+      message: "computerUse.shareCardMissingRequest",
+      tone: "error",
+    });
   });
 
   it("recreates the manager directly from a chat action card and keeps card busy feedback", async () => {

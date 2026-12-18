@@ -184,6 +184,7 @@ export function useChatTools({
   }, [patch]);
   const toolbar = createElement(ChatToolsToolbar, {
     controller,
+    roomID: conversation.id,
     scionRepository: conversation.scion_repository,
     onActivity: openActivity,
     hasRoomTasks,

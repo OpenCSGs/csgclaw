@@ -174,6 +174,7 @@ func Run(opts Options) error {
 	defer handler.CloseRelay()
 	defer handler.CloseDriveUsage()
 	defer handler.CloseBrowser()
+	defer handler.CloseComputerUse()
 	if opts.AppsStatePath != "" {
 		if err := handler.EnableConnectors(opts.AppsStatePath); err != nil {
 			_ = listener.Close()

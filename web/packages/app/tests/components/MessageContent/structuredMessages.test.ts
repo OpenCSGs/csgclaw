@@ -1,4 +1,6 @@
 import {
+  ACTION_CONFIRM_COMPUTER_USE,
+  ACTION_DENY_COMPUTER_USE,
   ACTION_REBUILD_MANAGER,
   CSGCLAW_ACTION_CARD_TYPE,
   CSGCLAW_NOTIFY_CARD_TYPE,
@@ -34,6 +36,48 @@ describe("structured message helpers", () => {
       badge: "Action required",
       kind: "action_card",
       title: "Manager unavailable",
+    });
+  });
+
+  it("keeps the desktop approval action separate from manager rebuild", () => {
+    const parsed = parseStructuredMessage(
+      JSON.stringify({
+        type: CSGCLAW_ACTION_CARD_TYPE,
+        title: "Desktop access request",
+        summary: "Approve to share the desktop with this chat.",
+        actions: [
+          { id: ACTION_CONFIRM_COMPUTER_USE, label: "Share desktop" },
+          { id: ACTION_REBUILD_MANAGER, label: "Rebuild manager" },
+        ],
+      }),
+    );
+
+    expect(parsed).toMatchObject({
+      actions: [{ id: ACTION_CONFIRM_COMPUTER_USE, label: "Share desktop" }],
+      kind: "action_card",
+      title: "Desktop access request",
+    });
+  });
+
+  it("keeps the share and decline buttons of a desktop request together", () => {
+    const parsed = parseStructuredMessage(
+      JSON.stringify({
+        type: CSGCLAW_ACTION_CARD_TYPE,
+        title: "Desktop access request",
+        actions: [
+          { id: ACTION_CONFIRM_COMPUTER_USE, label: "Share desktop" },
+          { id: ACTION_DENY_COMPUTER_USE, label: "Decline", style: "danger" },
+          { id: "arbitrary-action", label: "Ignore me" },
+        ],
+      }),
+    );
+
+    expect(parsed).toMatchObject({
+      actions: [
+        { id: ACTION_CONFIRM_COMPUTER_USE, label: "Share desktop", style: "default" },
+        { id: ACTION_DENY_COMPUTER_USE, label: "Decline", style: "danger" },
+      ],
+      kind: "action_card",
     });
   });
 

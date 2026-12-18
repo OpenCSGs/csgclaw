@@ -21,6 +21,7 @@ const labels: Record<string, Parameters<TranslateFn>[0]> = {
   csgclaw_upload_file: "agentToolUpload",
   csgclaw_generate_image: "agentToolGenerateImage",
   csgclaw_generate_video: "agentToolGenerateVideo",
+  computer_use: "agentToolComputerUse",
 };
 
 function needsGrant(tool: AgentToolControls["tools"][number]) {

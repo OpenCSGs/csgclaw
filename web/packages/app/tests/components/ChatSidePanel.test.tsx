@@ -403,11 +403,11 @@ describe("shared chat sidebar", () => {
     vi.mocked(fetchWorkspaceDirectory).mockResolvedValue({
       entries: [{ path: "game.html", name: "game.html", type: "file", size: 100 }],
     });
-    const fetchMock = vi
-      .spyOn(globalThis, "fetch")
-      .mockResolvedValue(
-        new Response("<canvas></canvas><script>startGame()</script>", { headers: { "Content-Type": "text/html" } }),
-      );
+    let html = "<canvas></canvas><script>startGame()</script>";
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (resource) => {
+      if (String(resource).endsWith("/computer-use")) return new Response(null, { status: 404 });
+      return new Response(html, { headers: { "Content-Type": "text/html" } });
+    });
     const previewURL = new URL("html-preview.html", document.baseURI).href;
     const view = render(<Harness />, { wrapper: createQueryWrapper().wrapper });
     try {
@@ -421,7 +421,7 @@ describe("shared chat sidebar", () => {
         expect.stringContaining("workspace/content?path=game.html"),
         expect.objectContaining({ credentials: "same-origin" }),
       );
-      fetchMock.mockResolvedValue(new Response("<h1>Updated</h1>", { headers: { "Content-Type": "text/html" } }));
+      html = "<h1>Updated</h1>";
       await user.click(screen.getByRole("button", { name: "Refresh" }));
       await waitFor(() => expect(screen.getByTitle("Browser")).not.toBe(initialFrame));
       const refreshed = screen.getByTitle<HTMLIFrameElement>("Browser");

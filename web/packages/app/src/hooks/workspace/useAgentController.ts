@@ -66,7 +66,12 @@ import {
   MANAGER_AGENT_ROLE,
   WORKER_AGENT_ROLE,
 } from "@/shared/constants/agents";
-import { ACTION_REBUILD_MANAGER } from "@/shared/constants/messages";
+import {
+  ACTION_CONFIRM_COMPUTER_USE,
+  ACTION_DENY_COMPUTER_USE,
+  ACTION_REBUILD_MANAGER,
+} from "@/shared/constants/messages";
+import { desktopCommand } from "@/api/computerUse";
 import { selectUnusedAgentAvatar } from "@/shared/avatarOptions";
 import { AGENT_CREATION_WARNINGS_STORAGE_KEY, FEISHU_REGISTRATIONS_STORAGE_KEY } from "@/shared/storage/keys";
 import { localizeAPIError, localizeAPIErrorWithDiagnostics } from "@/shared/i18n";
@@ -1364,7 +1369,14 @@ export function useAgentController({
   }
 
   async function handleMessageAction(action: MessageAction | null | undefined, message?: MessageLike | null) {
-    if (!action || action.id !== ACTION_REBUILD_MANAGER) {
+    if (!action) {
+      return;
+    }
+    if (action.id === ACTION_CONFIRM_COMPUTER_USE || action.id === ACTION_DENY_COMPUTER_USE) {
+      await respondToComputerUseCard(action.id, message);
+      return;
+    }
+    if (action.id !== ACTION_REBUILD_MANAGER) {
       return;
     }
     if (modelProviderConfigUsesOpenCSG(managerProfile) && !requireOpenCSGAuthentication()) {
@@ -1392,6 +1404,61 @@ export function useAgentController({
       }
     } finally {
       releaseAgentAction(managerActionAgentID, busyKey);
+      setMessageActionBusy("");
+    }
+  }
+
+  // The server stamps every desktop card with its own request id. Only that id
+  // can answer the request, so a hand-written card in the chat grants nothing.
+  function computerUseRequestRef(message?: MessageLike | null): { requestID: string; roomID: string } {
+    const empty = { requestID: "", roomID: "" };
+    const metadata = message?.metadata;
+    if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) return empty;
+    const csgclaw = metadata.csgclaw;
+    if (!csgclaw || typeof csgclaw !== "object" || Array.isArray(csgclaw)) return empty;
+    const request = (csgclaw as Record<string, unknown>).computer_use_request;
+    if (!request || typeof request !== "object" || Array.isArray(request)) return empty;
+    const record = request as Record<string, unknown>;
+    return {
+      requestID: String(record.request_id || "").trim(),
+      roomID: String(record.room_id || "").trim(),
+    };
+  }
+
+  async function respondToComputerUseCard(actionID: string, message?: MessageLike | null) {
+    const declining = actionID === ACTION_DENY_COMPUTER_USE;
+    const key = `${message?.id || "message"}:${actionID}`;
+    const { requestID, roomID } = computerUseRequestRef(message);
+    if (!roomID) {
+      setMessageActionFeedback({ key, message: t("computerUse.shareCardMissingRoom"), tone: "error" });
+      return;
+    }
+    if (!requestID) {
+      setMessageActionFeedback({ key, message: t("computerUse.shareCardMissingRequest"), tone: "error" });
+      return;
+    }
+    if (messageActionBusy) {
+      return;
+    }
+    setMessageActionBusy(key);
+    setMessageActionFeedback({
+      key,
+      message: t(declining ? "computerUse.shareCardDeclining" : "computerUse.shareCardInProgress"),
+      tone: "info",
+    });
+    try {
+      await desktopCommand(roomID, {
+        action: declining ? "deny" : "share",
+        approval_id: requestID,
+      });
+      setMessageActionFeedback({
+        key,
+        message: t(declining ? "computerUse.shareCardDeclined" : "computerUse.shareCardApproved"),
+        tone: "success",
+      });
+    } catch (err) {
+      setMessageActionFeedback({ key, message: errorMessage(err, t("computerUse.shareCardFailed")), tone: "error" });
+    } finally {
       setMessageActionBusy("");
     }
   }
