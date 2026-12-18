@@ -556,6 +556,7 @@ test("continues both queues outside Drive and opens the original folder with its
   expect(upload.mock.calls.map(([, path]) => path)).toEqual([directory + "/first.txt", directory + "/next.txt"]);
   expect(click).toHaveBeenCalledTimes(1);
   expect(panel.getByText("Upload 2/2")).toBeVisible();
+  expect(panel.queryByRole("button", { name: "Open folder" })).toBeNull();
   await user.click(panel.getByText("Download 1/1"));
   await user.click(panel.getByRole("button", { name: "Open folder" }));
   expect(await screen.findByRole("button", { name: file.name })).toBeVisible();

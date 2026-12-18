@@ -56,7 +56,7 @@ function TransferRow({ row, transfers, openDir, t }: Props & { row: DriveTransfe
           {name}
         </span>
         <span className={styles.status}>{statusText}</span>
-        {complete && (
+        {complete && direction === "download" && (
           <Button
             size="sm"
             variant="linkGray"
