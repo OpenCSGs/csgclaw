@@ -16,12 +16,14 @@ export function ComposerAddMenu({
   disabled,
   t,
   onAddFiles,
+  resourcesDisabled,
   onOpenResourcePicker,
   buttonClassName = "composer-add-button",
 }: {
   disabled: boolean;
   t: TranslateFn;
   onAddFiles: () => void;
+  resourcesDisabled?: boolean;
   onOpenResourcePicker?: (kind: TaskResourceKind) => void;
   buttonClassName?: string;
 }) {
@@ -75,6 +77,7 @@ export function ComposerAddMenu({
             {resourceKinds.map(({ kind: resourceKind, icon: Icon, label: resourceLabel }) => (
               <Button
                 key={resourceKind}
+                disabled={resourcesDisabled}
                 variant="tertiaryGray"
                 size="sm"
                 className={composerAddMenuStyles["composer-add-menu-item"]}

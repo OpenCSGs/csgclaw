@@ -2227,6 +2227,24 @@ describe("useConversationController", () => {
     expect(result.current.conversationViewProps.workingParticipants).toEqual([]);
   });
 
+  it("keeps the chat draft when Enter is pressed during dictation", () => {
+    const { result } = renderConversationController();
+    const editor = document.createElement("div");
+    editor.textContent = "Existing draft";
+    result.current.conversationViewProps.editorRef.current = editor;
+    act(() => result.current.conversationViewProps.onSyncComposer());
+    const preventDefault = vi.fn();
+    act(() =>
+      result.current.conversationViewProps.onComposerKeyDown(
+        { key: "Enter", preventDefault } as unknown as ReactKeyboardEvent<HTMLElement>,
+        true,
+      ),
+    );
+    expect(preventDefault).toHaveBeenCalledOnce();
+    expect(apiMocks.sendMessageRequest).not.toHaveBeenCalled();
+    expect(result.current.conversationViewProps.draftText).toBe("Existing draft");
+  });
+
   it.each(["", "Next message"])("preserves only new edits after Enter sends a draft (%j)", async (nextDraft) => {
     const key = composerDraftKey("u-admin", directConversation.id);
     let completeSend!: (message: IMMessage) => void;

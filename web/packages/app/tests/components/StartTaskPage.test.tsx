@@ -343,10 +343,21 @@ describe("StartTaskPage task preparation", () => {
       await user.click(speech);
       expect(getUserMedia).toHaveBeenCalledWith({ audio: true });
       expect(transcribeAgentAudio).not.toHaveBeenCalled();
+      const add = screen.getByRole("button", { name: "添加内容" });
+      await user.click(add);
+      expect(screen.getByRole("button", { name: "技能" })).toBeDisabled();
+      expect(stopTrack).not.toHaveBeenCalled();
+      expect(send).toBeDisabled();
+      fireEvent.keyDown(prompt, { key: "Enter" });
+      expect(create).not.toHaveBeenCalled();
+      await user.keyboard("{Escape}");
       await user.click(await screen.findByRole("button", { name: "完成录音并转写" }));
       await waitFor(() => expect(prompt).toHaveValue("原有草稿\n整理会议纪要"));
       expect(transcribeAgentAudio).toHaveBeenCalledWith("u-manager", expect.any(Blob), expect.any(AbortSignal));
       expect(stopTrack).toHaveBeenCalledOnce();
+      expect(send).toBeEnabled();
+      await user.click(add);
+      expect(screen.getByRole("button", { name: "技能" })).toBeEnabled();
       expect(create).not.toHaveBeenCalled();
       expect(sendMessageRequest).not.toHaveBeenCalled();
     } finally {

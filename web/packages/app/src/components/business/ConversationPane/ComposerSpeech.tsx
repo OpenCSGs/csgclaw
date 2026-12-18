@@ -12,11 +12,13 @@ const maxBytes = 25 * 1024 * 1024;
 export function ComposerSpeech({
   agentID,
   disabled,
+  onActiveChange,
   onInsert,
   t,
 }: {
   agentID: string;
   disabled: boolean;
+  onActiveChange: (active: boolean) => void;
   onInsert: (text: string) => void;
   t: TranslateFn;
 }) {
@@ -26,6 +28,13 @@ export function ComposerSpeech({
   const active = useRef<AbortController | null>(null);
   const recorder = useRef<MediaRecorder | null>(null);
   const recording = useRef<Blob | null>(null);
+
+  const hasAudioOperation = stage !== "idle";
+  useLayoutEffect(() => {
+    if (!hasAudioOperation) return;
+    onActiveChange(true);
+    return () => onActiveChange(false);
+  }, [hasAudioOperation, onActiveChange]);
 
   const releaseRecorder = useCallback(() => {
     const current = recorder.current;
