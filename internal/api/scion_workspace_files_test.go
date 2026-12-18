@@ -120,24 +120,23 @@ func TestScionWorkspaceFilesReview(t *testing.T) {
 func TestScionWorkspaceFilesStayInScope(t *testing.T) {
 	root := t.TempDir()
 	room := apitypes.Room{Configuration: &taskconfig.Config{WorkspaceDir: root}}
-	for name, content := range map[string]string{".env": "secret", ".gitignore": "dist/", "file": "text", "other": "not in scope", "binary": "a\x00b", "invalid": "\xff", "oversized": strings.Repeat("a", scionWorkspaceReadLimit+1)} {
+	for name, content := range map[string]string{".env": "secret", ".gitignore": "dist/", "file": "text", "other": "not in scope", "binary": "a\x00b", "invalid": "\xff"} {
 		if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	var escaped []map[string]string
-	for _, path := range []string{"a", "b", "c"} {
-		escaped = append(escaped, map[string]string{"path": path, "content": strings.Repeat("<", scionWorkspaceReadLimit)})
-	}
-	if _, err := scionWorkspaceDigest(escaped); err == nil {
-		t.Fatal("accepted a payload that exceeds the encoded request limit")
+	for _, name := range []string{"binary", "invalid"} {
+		snapshot, err := readScionWorkspaceFiles(room, scionIssue{}, scionWorkInput{WorkspaceFiles: []string{name}})
+		if err != nil || len(snapshot.blobs) != 1 || snapshot.text != nil {
+			t.Fatalf("%q should use the binary channel: %v", name, err)
+		}
 	}
 	if err := os.Symlink(filepath.Join(root, "file"), filepath.Join(root, "link")); err == nil {
 		if _, err := readScionWorkspaceFiles(room, scionIssue{}, scionWorkInput{WorkspaceFiles: []string{"link"}}); err == nil {
 			t.Fatal("followed symlink")
 		}
 	}
-	for _, file := range []string{"../file", "/file", "file/../file", ".env", ".git/config", "file ", "binary", "invalid", "oversized", ""} {
+	for _, file := range []string{"../file", "/file", "file/../file", ".env", ".git/config", "file ", ""} {
 		if _, err := readScionWorkspaceFiles(room, scionIssue{}, scionWorkInput{WorkspaceFiles: []string{file}}); err == nil {
 			t.Errorf("accepted %q", file)
 		}
@@ -145,12 +144,74 @@ func TestScionWorkspaceFilesStayInScope(t *testing.T) {
 	for _, input := range []scionWorkInput{
 		{WorkspaceFiles: []string{"file", "file"}},
 		{WorkspaceFiles: []string{"file", "other"}},
+		{WorkspaceFiles: []string{"file", "binary"}},
 		{WorkspaceFiles: []string{".gitignore"}},
 		{WorkspaceFiles: []string{"file"}, WorkspaceSubdir: "../" + filepath.Base(root)},
 		{WorkspaceFiles: make([]string, scionWorkspaceFileLimit+1)},
 	} {
 		if _, err := readScionWorkspaceFiles(room, scionIssue{Paths: []string{"file"}}, input); err == nil {
 			t.Errorf("accepted %+v", input)
+		}
+	}
+}
+
+func TestScionWorkspaceTransport(t *testing.T) {
+	root := t.TempDir()
+	room := apitypes.Room{Configuration: &taskconfig.Config{WorkspaceDir: root}}
+	for _, tc := range []struct {
+		name, content string
+		files         []string
+		text          bool
+	}{
+		{"small text", strings.Repeat("a", scionTextFileBytes), []string{"a"}, true},
+		{"large text", strings.Repeat("a", scionTextFileBytes+1), []string{"a"}, false},
+		{"JSON expansion", strings.Repeat("<", scionTextFileBytes), []string{"a", "b", "c"}, false},
+		{"raw total exceeds MCP", strings.Repeat("a", scionTextFileBytes), strings.Fields("a b c d e f g h i j k l m n o p"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, name := range tc.files {
+				if err := os.WriteFile(filepath.Join(root, name), []byte(tc.content), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			files, err := readScionWorkspaceFiles(room, scionIssue{}, scionWorkInput{WorkspaceFiles: tc.files})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer files.close()
+			if (files.text != nil) != tc.text || len(files.blobs)+len(files.text) != len(tc.files) {
+				t.Fatal("unexpected workspace transport or batch size")
+			}
+		})
+	}
+}
+
+func TestScionWorkspaceBinarySizeLimits(t *testing.T) {
+	root := t.TempDir()
+	f, err := os.Create(filepath.Join(root, "file"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	for _, tc := range []struct {
+		size, prior int64
+		want        string
+	}{
+		{100<<20 + 1, 0, "100 MiB per file"},
+		{1, 256 << 20, "256 MiB total"},
+		{1, (256 << 20) - 1, ""},
+	} {
+		if err := f.Truncate(tc.size); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.Seek(0, 0); err != nil {
+			t.Fatal(err)
+		}
+		var files scionWorkspaceSnapshot
+		_, _, err := files.captureFile(f, "file", tc.prior)
+		files.close()
+		if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+			t.Fatalf("size %d, prior %d: got %v, want %q", tc.size, tc.prior, err, tc.want)
 		}
 	}
 }

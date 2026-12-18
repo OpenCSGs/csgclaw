@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"slices"
 	"strings"
@@ -137,7 +138,7 @@ func (h *Handler) registerScionWorkspaceTools(agentID string) {
 		read        bool
 	}{
 		{"room_scion_inspect", "Inspect the current Scion workspace. Use operation=repository to confirm the bound repository, URL, default branch and revision. Supply branch to check an existing branch and get its full revision (only this repository is in scope). List issues and dependencies (operation=issues; ordinary Scion rooms always use the repository), get issue details and comments by number, or list/read a relative path at the default branch or a specific commit. For read, while has_more is true, repeat with the returned revision, next_start_line as start_line and next_start_column as start_column if present.", []string{"repository", "issues", "issue", "list", "read", "flow"}, []string{"path", "revision", "branch"}, true},
-		{"room_scion_work", "Scion conversations. Create agreed work. For a multi-issue goal, create or reuse a pathless kind=epic first. For each deliverable supply a title, optional body, kind (default task), acceptance, parent (Epic number) and blocked_by (prerequisites). In a configured flow, supply the path and your ready flow_stage. In Scion rooms without a flow, reuse existing issues. The coordinator can create with optional path and owner_id, or use assign with number and owner_id to set or replace an assignee even while blocked. Assignment leaves active claims intact. Members can directly claim ready, unclaimed work that is unassigned or assigned to them. Claiming leaves assignees unchanged. Use number to comment (body; mention_ids for issue questions), claim, progress (stage and progress), deliver (workspace_files and base revision for local code without a flow, path and content for a single text file, or branch and revision for already published code), release, or close an accepted delivery. Only the Scion coordinator can use close_reason=not_planned for a human cancellation, with number for one issue or all=true for the requested set. Without a configured flow, deliver opens and submits a review unless outcome=branch_only. Check workspace_commit and workspace_review. The original submitter can resume a tracked review for requested changes. Use open_review to retrieve it or open a missing review for a confirmed delivery. Pass review_number to review_status, merge_review, close or report. If the head advanced, verify it and pass its full revision to merge_review. For a landed review, refresh with review_status and close after acceptance without reclaiming. CSGClaw handles Scion credentials. Never run scn, git push, login, or look for tokens or Keychain entries. When handing work to another Agent, record evidence with comment, then use message_send with handoff_issue and mention_id to hand off in the original task topic. The coordinator uses report with the final body to notify the requester in main chat.", []string{"create", "assign", "comment", "claim", "resume", "progress", "deliver", "release", "close", "open_review", "review_status", "merge_review", "report"}, []string{"title", "path", "body", "content", "progress", "acceptance", "branch", "revision"}, false},
+		{"room_scion_work", "Scion conversations. Create agreed work. For a multi-issue goal, create or reuse a pathless kind=epic first. For each deliverable supply a title, optional body, kind (default task), acceptance, parent (Epic number) and blocked_by (prerequisites). In a configured flow, supply the path and your ready flow_stage. In Scion rooms without a flow, reuse existing issues. The coordinator can create with optional path and owner_id, or use assign with number and owner_id to set or replace an assignee even while blocked. Assignment leaves active claims intact. Members can directly claim ready, unclaimed work that is unassigned or assigned to them. Claiming leaves assignees unchanged. Use number to comment (body; mention_ids for issue questions), claim, progress (stage and progress), deliver (workspace_files and base revision for local text or binary files without a flow, path and content for a single text file, or branch and revision for already published code), release, or close an accepted delivery. Only the Scion coordinator can use close_reason=not_planned for a human cancellation, with number for one issue or all=true for the requested set. Without a configured flow, deliver opens and submits a review unless outcome=branch_only. Check workspace_commit and workspace_review. The original submitter can resume a tracked review for requested changes. Use open_review to retrieve it or open a missing review for a confirmed delivery. Pass review_number to review_status, merge_review, close or report. If the head advanced, verify it and pass its full revision to merge_review. For a landed review, refresh with review_status and close after acceptance without reclaiming. CSGClaw handles Scion credentials. Never run scn, git push, login, or look for tokens or Keychain entries. When handing work to another Agent, record evidence with comment, then use message_send with handoff_issue and mention_id to hand off in the original task topic. The coordinator uses report with the final body to notify the requester in main chat.", []string{"create", "assign", "comment", "claim", "resume", "progress", "deliver", "release", "close", "open_review", "review_status", "merge_review", "report"}, []string{"title", "path", "body", "content", "progress", "acceptance", "branch", "revision"}, false},
 	} {
 		fields := taskToolFields(op.fields...)
 		fields["room_id"] = map[string]any{"type": "string"}
@@ -148,7 +149,7 @@ func (h *Handler) registerScionWorkspaceTools(agentID string) {
 			fields["scope"] = map[string]any{"type": "string", "enum": []string{"room", "repository"}}
 		}
 		if !op.read {
-			fields["workspace_files"] = map[string]any{"type": "array", "minItems": 1, "maxItems": scionWorkspaceFileLimit, "uniqueItems": true, "items": map[string]any{"type": "string"}, "description": "Deliver local code without a flow. List exact visible repository-relative UTF-8 source file paths beneath workspace_dir or its workspace_subdir (256 KiB per file, under 4 MiB encoded total). Include the root .gitignore when needed. Exclude other hidden files and binaries. Provide the base revision from inspect repository. CSGClaw publishes these files together on a task branch. Omit branch, content and path."}
+			fields["workspace_files"] = map[string]any{"type": "array", "minItems": 1, "maxItems": scionWorkspaceFileLimit, "uniqueItems": true, "items": map[string]any{"type": "string"}, "description": "Deliver local files without a flow. List exact visible repository-relative paths beneath workspace_dir or its workspace_subdir. Text and binary files (e.g. DOCX, PDF, images) can be mixed. Limit 100 MiB per file and 256 MiB total. CSGClaw uploads large files in chunks. Include the root .gitignore when needed. Exclude other hidden files, secrets and build outputs. Provide the base revision from inspect repository. CSGClaw publishes these files together on a task branch. Omit branch, content and path."}
 			fields["workspace_subdir"] = map[string]any{"type": "string", "description": "Optional relative folder under workspace_dir containing the repository root for workspace_files. Omit when working at workspace_dir."}
 			fields["close_reason"] = map[string]any{"type": "string", "enum": []string{"completed", "not_planned"}, "description": "For close only. completed (default) requires accepted work. Only the current Scion coordinator can cancel by using not_planned on an explicit human request. Use number for one issue, or all=true for the requested set. No review or handoff for cancellations."}
 			fields["all"] = map[string]any{"type": "boolean", "description": "Only with close and close_reason=not_planned. Omit number. The server derives the set from the human request, limited to the current discussion or room unless the user explicitly names the repository scope."}
@@ -225,7 +226,9 @@ type conversationLease struct {
 	base         string
 	path         string
 
-	workspaceDigest string
+	workspaceDigest    string
+	workspaceChangeID  uuid.UUID
+	workspaceChangeset string
 }
 
 func (h *Handler) scionConversationRoom(id, actor string, read bool) (apitypes.Room, error) {
@@ -571,7 +574,7 @@ func (h *Handler) commentScionIssue(ctx context.Context, c scionClient, room api
 		body += marker
 	}
 	for _, comment := range issue.Comments {
-		if (comment.Body == body || marker != "" && strings.HasSuffix(comment.Body, marker)) && (!delegated || comment.Author == session.subject) {
+		if (comment.Body == body || marker != "" && strings.HasSuffix(comment.Body, marker)) && (!delegated || comment.Author == session.identity.Subject) {
 			comment.ReplyTo = in.ReplyTo
 			comment.NoticeFailed = h.sendScionCommentNotice(room, h.im.ResolveUserID(actor), in.Number, comment, targets) != nil
 			return comment, nil
