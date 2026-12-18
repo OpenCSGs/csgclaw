@@ -121,6 +121,7 @@ import {
   ConversationResourcePicker,
   useComposerResourcePicker,
 } from "@/components/business/ConversationResourcePicker";
+import { ComposerSpeech } from "@/components/business/ConversationPane/ComposerSpeech";
 import { ComposerAddMenu } from "@/components/business/ConversationPane/ComposerAddMenu";
 import { isCSGClawPublishedAgent } from "@/models/cloudAgents";
 import { cloudResourceScope } from "@/models/cloudResourceScope";
@@ -301,6 +302,7 @@ function StartTaskForm({
   const groupMode = scion ? RoomTypes.scion : collaborationMode;
   const peerRoom = !selectedAgent && !selectedCloud && groupMode !== RoomTypes.onDemand;
   const cloudTarget = selected.startsWith("cloud:");
+  const speechAgentID = cloudTarget ? "" : (selectedAgent ?? coordinator)?.id || "";
   const cloudRecipientUnavailable = cloudTarget && !selectedCloud;
   const workspaceDir =
     !cloudTarget && !scion && (!selectedAgent || supportsTaskConfiguration(selectedAgent))
@@ -1415,6 +1417,25 @@ function StartTaskForm({
                         <Eraser aria-hidden="true" size={16} />
                       </Button>
                     </Tooltip>
+                  ) : null}
+                  {speechAgentID ? (
+                    <ComposerSpeech
+                      key={JSON.stringify([draftKey, speechAgentID])}
+                      agentID={speechAgentID}
+                      disabled={busy || awaitingAgent || resourcePicker.active}
+                      onInsert={(text) => {
+                        updateStartDraft(draftKey, (current) => ({
+                          ...current,
+                          content: {
+                            ...current.content,
+                            text: current.content.text.trim() ? `${current.content.text}\n${text}` : text,
+                          },
+                        }));
+                        if (!target && selectedAgent) rememberSelection(selected, configuration);
+                        editorRef.current?.focus();
+                      }}
+                      t={t}
+                    />
                   ) : null}
                   <Tooltip content={sendLabel}>
                     <span>

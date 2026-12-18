@@ -1,12 +1,12 @@
-import { useEffect, useRef, useState } from "react";
-import { Mic, Pause, Play, Square } from "lucide-react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { Mic, RotateCcw, Square, X } from "lucide-react";
 import { transcribeAgentAudio } from "@/api/speechRecognition";
 import { Button, Tooltip } from "@/components/ui";
 import type { TranslateFn } from "@/models/conversations";
 import { localizeAPIError } from "@/shared/i18n";
 import styles from "./ComposerSpeech.module.css";
 
-type Stage = "idle" | "requesting" | "recording" | "paused" | "transcribing" | "retry" | "ready";
+type Stage = "idle" | "requesting" | "recording" | "transcribing" | "retry";
 const maxBytes = 25 * 1024 * 1024;
 
 export function ComposerSpeech({
@@ -22,26 +22,43 @@ export function ComposerSpeech({
 }) {
   const [stage, setStage] = useState<Stage>("idle");
   const [error, setError] = useState("");
-  const [transcript, setTranscript] = useState("");
+  const insert = useRef(onInsert);
   const active = useRef<AbortController | null>(null);
   const recorder = useRef<MediaRecorder | null>(null);
   const recording = useRef<Blob | null>(null);
 
-  function releaseRecorder() {
+  const releaseRecorder = useCallback(() => {
     const current = recorder.current;
     recorder.current = null;
     if (!current) return;
     current.ondataavailable = current.onstop = current.onerror = null;
     if (current.state !== "inactive") current.stop();
     current.stream.getTracks().forEach((track) => track.stop());
-  }
+  }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    insert.current = onInsert;
+  }, [onInsert]);
+
+  const cancel = useCallback(() => {
+    active.current?.abort();
+    active.current = null;
+    releaseRecorder();
+    recording.current = null;
+    setStage("idle");
+    setError("");
+  }, [releaseRecorder]);
+
+  useLayoutEffect(() => {
+    if (disabled && active.current) cancel();
+  }, [cancel, disabled]);
+
+  useLayoutEffect(() => {
     return () => {
       active.current?.abort();
       releaseRecorder();
     };
-  }, []);
+  }, [releaseRecorder]);
 
   async function transcribe(audio: Blob, operation: AbortController) {
     setStage("transcribing");
@@ -49,11 +66,12 @@ export function ComposerSpeech({
     try {
       const result = await transcribeAgentAudio(agentID, audio, operation.signal);
       if (operation.signal.aborted) return;
+      active.current = null;
       recording.current = null;
       const text = result.text.trim();
-      setTranscript(text);
-      setStage(text ? "ready" : "idle");
-      if (!text) setError(t("speechNoText"));
+      setStage("idle");
+      if (text) insert.current(text);
+      else setError(t("speechNoText"));
     } catch (cause) {
       if (operation.signal.aborted) return;
       setStage("retry");
@@ -62,6 +80,7 @@ export function ComposerSpeech({
   }
 
   async function start() {
+    if (active.current) return;
     const operation = new AbortController();
     active.current = operation;
     setStage("requesting");
@@ -84,8 +103,7 @@ export function ComposerSpeech({
         if (!data.size) return;
         bytes += data.size;
         if (bytes > maxBytes) {
-          releaseRecorder();
-          setStage("idle");
+          cancel();
           setError(t("errors.speech_audio_too_large"));
           return;
         }
@@ -95,7 +113,7 @@ export function ComposerSpeech({
         releaseRecorder();
         if (operation.signal.aborted) return;
         if (!bytes) {
-          setStage("idle");
+          cancel();
           setError(t("errors.speech_audio_invalid"));
           return;
         }
@@ -104,8 +122,7 @@ export function ComposerSpeech({
         void transcribe(audio, operation);
       };
       capture.onerror = () => {
-        releaseRecorder();
-        setStage("idle");
+        cancel();
         setError(t("speechRecordingFailed"));
       };
       capture.start(1000);
@@ -113,122 +130,71 @@ export function ComposerSpeech({
     } catch {
       stream?.getTracks().forEach((track) => track.stop());
       if (operation.signal.aborted) return;
-      releaseRecorder();
-      setStage("idle");
+      cancel();
       setError(t("speechRecordingFailed"));
     }
   }
 
-  function cancel() {
-    active.current?.abort();
-    releaseRecorder();
-    recording.current = null;
-    setStage("idle");
-    setError("");
-    setTranscript("");
-  }
-
   const supported =
     typeof navigator.mediaDevices?.getUserMedia === "function" && typeof globalThis.MediaRecorder === "function";
-  const capturing = stage === "recording" || stage === "paused";
-  const pauseLabel = t(stage === "paused" ? "speechResume" : "speechPause");
+  const pending = stage === "requesting" || stage === "transcribing";
+  const label = t(
+    stage === "recording"
+      ? "speechFinish"
+      : stage === "requesting"
+        ? "speechRequesting"
+        : stage === "transcribing"
+          ? "speechTranscribing"
+          : stage === "retry"
+            ? "retry"
+            : "speechStart",
+  );
+  const Icon = stage === "recording" ? Square : stage === "retry" ? RotateCcw : Mic;
+
+  function handleClick() {
+    if (stage === "recording" && recorder.current?.state === "recording") {
+      setStage("transcribing");
+      recorder.current.stop();
+    } else if (stage === "retry" && recording.current && active.current) {
+      void transcribe(recording.current, active.current);
+    } else if (stage === "idle") {
+      void start();
+    }
+  }
 
   return (
     <div className={styles.root}>
-      {stage === "idle" ? (
-        <Tooltip content={t(supported ? "speechStart" : "speechUnsupported")}>
-          <Button
-            type="button"
-            variant="tertiaryGray"
-            size="sm"
-            iconOnly
-            aria-label={t("speechStart")}
-            disabled={disabled || !supported}
-            onClick={() => void start()}
-          >
-            <Mic size={16} aria-hidden="true" />
-          </Button>
-        </Tooltip>
-      ) : null}
-      {capturing ? (
-        <>
-          <span role="status">{t(stage === "paused" ? "speechPaused" : "speechRecording")}</span>
-          <Button
-            type="button"
-            variant="tertiaryGray"
-            size="sm"
-            iconOnly
-            aria-label={pauseLabel}
-            title={pauseLabel}
-            onClick={() => {
-              const capture = recorder.current;
-              if (capture?.state === "recording") {
-                capture.pause();
-                setStage("paused");
-              } else if (capture?.state === "paused") {
-                capture.resume();
-                setStage("recording");
-              }
-            }}
-          >
-            {stage === "paused" ? <Play size={15} aria-hidden="true" /> : <Pause size={15} aria-hidden="true" />}
-          </Button>
-          <Button
-            type="button"
-            variant="tertiaryGray"
-            size="sm"
-            iconOnly
-            aria-label={t("speechFinish")}
-            title={t("speechFinish")}
-            onClick={() => {
-              const capture = recorder.current;
-              if (capture && capture.state !== "inactive") capture.stop();
-            }}
-          >
-            <Square size={15} aria-hidden="true" />
-          </Button>
-        </>
-      ) : null}
-      {stage === "requesting" || stage === "transcribing" ? (
-        <span role="status">{t(stage === "requesting" ? "speechRequesting" : "speechTranscribing")}</span>
-      ) : null}
-      {stage === "ready" ? (
-        <Button
-          type="button"
-          variant="tertiaryGray"
-          size="sm"
-          disabled={disabled}
-          onClick={() => {
-            onInsert(transcript);
-            cancel();
-          }}
-        >
-          {t("speechInsert")}
-        </Button>
-      ) : null}
-      {stage === "retry" ? (
-        <Button
-          type="button"
-          variant="tertiaryGray"
-          size="sm"
-          disabled={disabled}
-          onClick={() => {
-            if (recording.current && active.current) void transcribe(recording.current, active.current);
-          }}
-        >
-          {t("retry")}
-        </Button>
-      ) : null}
-      {stage !== "idle" ? (
-        <Button type="button" variant="tertiaryGray" size="sm" onClick={cancel}>
-          {t("cancel")}
-        </Button>
+      {pending || stage === "recording" ? (
+        <span className="sr-only" role="status">
+          {stage === "recording" ? t("speechRecording") : label}
+        </span>
       ) : null}
       {error ? (
         <span className={styles.error} role="alert">
           {error}
         </span>
       ) : null}
+      {stage === "retry" ? (
+        <Button type="button" variant="tertiaryGray" size="sm" iconOnly aria-label={t("cancel")} onClick={cancel}>
+          <X size={15} aria-hidden="true" />
+        </Button>
+      ) : null}
+      <Tooltip content={supported ? label : t("speechUnsupported")} contentProps={{ side: "top" }}>
+        <span>
+          <Button
+            type="button"
+            variant={stage === "recording" ? "danger" : "tertiaryGray"}
+            size="sm"
+            iconOnly
+            aria-label={label}
+            loading={pending}
+            disabled={disabled || !supported || pending}
+            onClick={handleClick}
+          >
+            <Icon size={16} aria-hidden="true" />
+          </Button>
+        </span>
+      </Tooltip>
     </div>
   );
 }

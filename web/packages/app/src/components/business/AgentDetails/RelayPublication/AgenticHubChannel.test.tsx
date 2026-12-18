@@ -3,7 +3,7 @@ import { useAuthController } from "@/hooks/workspace/useAuthController";
 import { saveRelayLogin, takeRelayLogin } from "@/shared/storage/relayLogin";
 import { RELAY_LOGIN_DRAFT_KEY } from "@/shared/storage/keys";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
 import { updateRelaySettings, fetchRelayPublication, publishRelayAgent, unpublishRelayAgent } from "@/api/relay";
@@ -255,9 +255,12 @@ it("discards expired drafts and never applies another agent's choices", async ()
   expect(publishRelayAgent).not.toHaveBeenCalled();
 });
 
-it("can sign out when status is unavailable without removing the binding", async () => {
+it("warns before signing out and refreshes after server-side disconnection", async () => {
   vi.mocked(fetchAuthStatus).mockResolvedValue({ authenticated: true, user_id: "alice" });
-  vi.mocked(logoutAuth).mockResolvedValue({ authenticated: false });
+  vi.mocked(logoutAuth).mockImplementationOnce(async () => {
+    vi.mocked(fetchRelayPublication).mockResolvedValue(initial);
+    return { authenticated: false };
+  });
   vi.mocked(fetchRelayPublication).mockResolvedValue({
     ...initial,
     personal: settings,
@@ -268,12 +271,14 @@ it("can sign out when status is unavailable without removing the binding", async
   renderLogin();
   await user.click(await screen.findByRole("button", { name: "agenticHubManageConnection" }));
   await user.click(await screen.findByRole("button", { name: "agenticHubLogout" }));
+  expect(screen.getByRole("dialog")).toHaveTextContent("agenticHubLogoutHint");
   expect(logoutAuth).not.toHaveBeenCalled();
+  const readsBeforeLogout = vi.mocked(fetchRelayPublication).mock.calls.length;
   await user.click(screen.getByRole("button", { name: "agenticHubLogout" }));
   expect(await screen.findByRole("button", { name: "relayLoginAction" })).toBeEnabled();
   expect(logoutAuth).toHaveBeenCalledTimes(1);
   expect(unpublishRelayAgent).not.toHaveBeenCalled();
-  expect(fetchRelayPublication).toHaveBeenCalledTimes(2);
+  await waitFor(() => expect(vi.mocked(fetchRelayPublication).mock.calls.length).toBeGreaterThan(readsBeforeLogout));
 });
 
 it("saves mode separately from immediate wake changes on the same registration", async () => {

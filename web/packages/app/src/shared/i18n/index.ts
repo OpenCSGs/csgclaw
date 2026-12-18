@@ -96,6 +96,14 @@ export function localizeAPIError(error: unknown, t: TranslateFn, fallback = ""):
         const detail = t(detailKey, { path: error.filePath });
         if (detail !== detailKey) return detail;
       }
+      if (
+        code === "skill_already_exists" &&
+        "skillName" in error &&
+        typeof error.skillName === "string" &&
+        error.skillName
+      ) {
+        return t("errors.skill_already_exists_detail", { name: error.skillName });
+      }
       if (code === "template_publish_file_too_large") {
         const { filePath, maxFileBytes } = error as { filePath?: unknown; maxFileBytes?: unknown };
         if (typeof filePath === "string" && filePath && typeof maxFileBytes === "number" && maxFileBytes > 0) {

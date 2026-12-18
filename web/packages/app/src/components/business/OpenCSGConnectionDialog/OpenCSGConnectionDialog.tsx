@@ -617,3 +617,44 @@ export function OpenCSGSwitchDialog({
     </DialogRoot>
   );
 }
+
+export function OpenCSGLogoutDialog({
+  open,
+  busy,
+  error,
+  t,
+  onConfirm,
+  onOpenChange,
+}: Pick<OpenCSGSwitchDialogProps, "open" | "busy" | "error" | "t" | "onConfirm" | "onOpenChange">) {
+  return (
+    <DialogRoot
+      open={open}
+      onOpenChange={(next) => {
+        if (!busy) onOpenChange(next);
+      }}
+    >
+      <DialogContent className={styles.dialog}>
+        <DialogHeader className={styles.header}>
+          <div className={styles.copy}>
+            <DialogTitle>{t("csghubSignOut")}</DialogTitle>
+            <DialogDescription>{t("agenticHubLogoutHint")}</DialogDescription>
+          </div>
+          <DialogCloseButton label={t("close")} size="sm" variant="tertiaryGray" iconOnly disabled={busy} />
+        </DialogHeader>
+        {error ? (
+          <DialogBody>
+            <InlineError role="alert">{error}</InlineError>
+          </DialogBody>
+        ) : null}
+        <DialogFooter className={styles.actions}>
+          <Button variant="secondaryGray" size="md" disabled={busy} onClick={() => onOpenChange(false)}>
+            {t("cancel")}
+          </Button>
+          <Button variant="primary" size="md" loading={busy} loadingLabel={t("csghubSigningOut")} onClick={onConfirm}>
+            {t("csghubSignOut")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </DialogRoot>
+  );
+}

@@ -16,7 +16,7 @@ const t = createTranslator("en");
 afterEach(() => vi.resetAllMocks());
 
 describe("AgentToolsPanel", () => {
-  it("keeps linked, fixed and sensitive tools out of standard grants", async () => {
+  it("lists Browser use separately and includes Shell in standard tools", async () => {
     const user = userEvent.setup();
     const catalog: AgentToolControls = {
       resource_version: "v1",
@@ -28,10 +28,10 @@ describe("AgentToolsPanel", () => {
           group: "builtin",
           tools: ["exec_command", "write_stdin"],
           enabled: false,
-          requires_authorization: true,
         },
         { id: "view_image", group: "builtin", enabled: false },
         { id: "drive_delete", group: "platform", enabled: false },
+        { id: "browser_use", group: "browser", enabled: true },
       ],
     };
     vi.mocked(fetchAgentToolControls).mockResolvedValue(catalog);
@@ -41,28 +41,31 @@ describe("AgentToolsPanel", () => {
     expect(shell).toHaveAccessibleDescription(/sending input/);
     expect(screen.getByText("request_user_input")).toBeInTheDocument();
     const switches = screen.getAllByRole("switch");
-    expect(switches).toHaveLength(3);
+    expect(switches).toHaveLength(4);
+    const browser = screen.getByRole("switch", { name: "Browser use" });
+    expect(browser).toBeChecked();
+    expect(browser.closest("details")?.querySelector("summary")).toHaveTextContent("Browser");
+    expect(shell.closest("li")).not.toHaveTextContent("High risk");
     for (const control of switches) expect(control).toHaveAttribute("data-size", "sm");
     const builtin = screen.getByText("Runtime built-ins");
     await user.click(builtin);
     expect(builtin.closest("details")).not.toHaveAttribute("open");
     await user.click(builtin);
     expect(builtin.closest("details")).toHaveAttribute("open");
-    await user.click(shell);
+    const deleteDrive = screen.getByRole("switch", { name: "Delete Drive files and directories" });
+    await user.click(deleteDrive);
     expect(screen.getByRole("alert")).toHaveTextContent("Alice");
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(updateAgentToolControls).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "Enable standard tools" }));
-    expect(updateAgentToolControls).toHaveBeenCalledWith("agent", "v1", { view_image: true }, undefined);
-    await user.click(shell);
-    await user.click(screen.getByRole("button", { name: "Allow and enable" }));
-    expect(updateAgentToolControls).toHaveBeenLastCalledWith(
+    expect(updateAgentToolControls).toHaveBeenCalledWith(
       "agent",
       "v1",
-      { shell_tool: true },
+      { shell_tool: true, view_image: true, browser_use: true },
       undefined,
-      "shell_tool",
     );
+    await user.click(browser);
+    expect(updateAgentToolControls).toHaveBeenLastCalledWith("agent", "v1", { browser_use: false }, undefined);
   });
 
   it("reuses the count status while a switch update is pending", async () => {

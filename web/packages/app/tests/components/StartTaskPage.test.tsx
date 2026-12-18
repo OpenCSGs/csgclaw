@@ -8,6 +8,7 @@ import { MemoryRouter, useLocation } from "react-router-dom";
 import { WorkspaceControllerProvider, type WorkspaceController } from "@/hooks/workspace";
 import { useWorkspaceDialogs } from "@/hooks/workspace/useWorkspaceDialogs";
 import { sendMessageRequest } from "@/api/im";
+import { transcribeAgentAudio } from "@/api/speechRecognition";
 import {
   beginScionLogin,
   createAppResource,
@@ -71,6 +72,7 @@ vi.mock("@/api/driveWorkspace", async (load) => ({
 }));
 vi.mock("@/api/relay", () => ({ fetchRelayCatalog: vi.fn().mockResolvedValue([]) }));
 vi.mock("@/api/im", () => ({ sendMessageRequest: vi.fn() }));
+vi.mock("@/api/speechRecognition", () => ({ transcribeAgentAudio: vi.fn() }));
 const room: IMConversation = {
   id: "task-1",
   title: "Task",
@@ -302,6 +304,59 @@ describe("task presets", () => {
 
 describe("StartTaskPage task preparation", () => {
   beforeEach(() => vi.mocked(sendMessageRequest).mockReset());
+  it("records and inserts speech in two clicks without sending the task", async () => {
+    const stopTrack = vi.fn();
+    const stream = { getTracks: () => [{ stop: stopTrack }] };
+    const getUserMedia = vi.fn().mockResolvedValue(stream);
+    vi.stubGlobal(
+      "MediaRecorder",
+      class {
+        static isTypeSupported() {
+          return true;
+        }
+        mimeType = "audio/webm";
+        stream = stream;
+        state = "inactive";
+        ondataavailable: ((event: { data: Blob }) => void) | null = null;
+        onstop: (() => void) | null = null;
+        start() {
+          this.state = "recording";
+        }
+        stop() {
+          this.state = "inactive";
+          this.ondataavailable?.({ data: new Blob(["recording"]) });
+          this.onstop?.();
+        }
+      },
+    );
+    const mediaDevices = Object.getOwnPropertyDescriptor(navigator, "mediaDevices");
+    Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia } });
+    vi.mocked(transcribeAgentAudio).mockResolvedValue({ text: "整理会议纪要" });
+    const { create, unmount } = setup("/new", "test-model", { locale: "zh" });
+    try {
+      const user = userEvent.setup();
+      const prompt = screen.getByRole("textbox", { name: /描述任务/ });
+      fireEvent.change(prompt, { target: { value: "原有草稿" } });
+      const speech = screen.getByRole("button", { name: "开始录音" });
+      const send = screen.getByRole("button", { name: "开始任务" });
+      expect(speech.closest("div")?.nextElementSibling).toContainElement(send);
+      await user.click(speech);
+      expect(getUserMedia).toHaveBeenCalledWith({ audio: true });
+      expect(transcribeAgentAudio).not.toHaveBeenCalled();
+      await user.click(await screen.findByRole("button", { name: "完成录音并转写" }));
+      await waitFor(() => expect(prompt).toHaveValue("原有草稿\n整理会议纪要"));
+      expect(transcribeAgentAudio).toHaveBeenCalledWith("u-manager", expect.any(Blob), expect.any(AbortSignal));
+      expect(stopTrack).toHaveBeenCalledOnce();
+      expect(create).not.toHaveBeenCalled();
+      expect(sendMessageRequest).not.toHaveBeenCalled();
+    } finally {
+      unmount();
+      vi.unstubAllGlobals();
+      if (mediaDevices) Object.defineProperty(navigator, "mediaDevices", mediaDevices);
+      else Reflect.deleteProperty(navigator, "mediaDevices");
+    }
+  });
+
   it("adds a suggested command before the original draft and waits for explicit send", async () => {
     vi.mocked(sendMessageRequest).mockResolvedValue({} as never);
     const { create } = setup("/new", "test-model", { locale: "zh" });

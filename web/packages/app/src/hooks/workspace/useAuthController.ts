@@ -13,6 +13,7 @@ import {
 } from "@/models/authEnvironment";
 import type { AuthEnvironmentDraft } from "@/models/authEnvironment";
 import type { TranslateFn } from "@/models/conversations";
+import { RELAY_PUBLICATIONS_CHANGED_EVENT } from "@/shared/constants/relay";
 import { avatarFallbackText } from "@/shared/avatar";
 import { relayLoginKey, saveRelayLogin, takeRelayLogin, type RelayLoginDraft } from "@/shared/storage/relayLogin";
 import { prepareOAuthNavigation } from "@/shared/platform/externalNavigation";
@@ -168,6 +169,11 @@ export function useAuthController(t: TranslateFn): AuthController {
     [busyAction, environment, queryClient, status.logged_in_at, t],
   );
 
+  const refreshRelayPublications = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: ["relay-publication"] });
+    window.dispatchEvent(new Event(RELAY_PUBLICATIONS_CHANGED_EVENT));
+  }, [queryClient]);
+
   const logout = useCallback(async () => {
     if (busyAction) {
       return false;
@@ -197,13 +203,25 @@ export function useAuthController(t: TranslateFn): AuthController {
       setAuthError(
         apiErrorCode(err) === "drive_unmount_failed"
           ? t("errors.drive_unmount_failed")
-          : errorMessage(err, t("csghubLogoutFailed")),
+          : apiErrorCode(err) === "relay_disconnect_before_account_change_failed"
+            ? t("errors.relay_disconnect_before_account_change_failed")
+            : errorMessage(err, t("csghubLogoutFailed")),
       );
+      refreshRelayPublications();
       return false;
     } finally {
       setBusyAction("");
     }
-  }, [busyAction, resetEnvironmentQueries, setStatus, status.user_id, status.user_uuid, status.avatar, t]);
+  }, [
+    busyAction,
+    refreshRelayPublications,
+    resetEnvironmentQueries,
+    setStatus,
+    status.user_id,
+    status.user_uuid,
+    status.avatar,
+    t,
+  ]);
 
   useEffect(() => {
     writeStoredAuthEnvironmentDraft(environment);
@@ -232,9 +250,11 @@ export function useAuthController(t: TranslateFn): AuthController {
     setAuthError(
       callbackResult.reason === "drive_unmount_failed"
         ? t("errors.drive_unmount_failed")
-        : callbackResult.reason === "invalid_callback"
-          ? t("csghubCallbackInvalid")
-          : t("csghubCallbackUnavailable"),
+        : callbackResult.reason === "relay_disconnect_before_account_change_failed"
+          ? t("errors.relay_disconnect_before_account_change_failed")
+          : callbackResult.reason === "invalid_callback"
+            ? t("csghubCallbackInvalid")
+            : t("csghubCallbackUnavailable"),
     );
   }, [queryClient, t]);
 
@@ -253,13 +273,10 @@ export function useAuthController(t: TranslateFn): AuthController {
     if (environmentFingerprintRef.current === fingerprint) {
       return;
     }
-    // A new signed-in identity may have different publication bindings.
-    if (environmentFingerprintRef.current && status.authenticated) {
-      void queryClient.invalidateQueries({ queryKey: ["relay-publication"] });
-    }
+    if (environmentFingerprintRef.current) refreshRelayPublications();
     environmentFingerprintRef.current = fingerprint;
     void resetEnvironmentQueries();
-  }, [queryClient, resetEnvironmentQueries, status, statusQuery.isFetched]);
+  }, [refreshRelayPublications, resetEnvironmentQueries, status, statusQuery.isFetched]);
 
   useEffect(() => {
     if (!loginPending) {

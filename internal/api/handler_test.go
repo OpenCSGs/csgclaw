@@ -3715,7 +3715,7 @@ func TestHandleAgentSkillsBatchAddCopiesGlobalSkillIntoAgentRuntimeRoot(t *testi
 	if err := os.MkdirAll(filepath.Join(globalRoot, "alpha", "scripts"), 0o755); err != nil {
 		t.Fatalf("MkdirAll(global alpha) error = %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(globalRoot, "alpha", "SKILL.md"), []byte("---\ndescription: Alpha skill\n---\n# Alpha\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(globalRoot, "alpha", "SKILL.md"), []byte("---\nname: alpha\ndescription: Alpha skill\n---\n# Alpha\n"), 0o644); err != nil {
 		t.Fatalf("WriteFile(global SKILL.md) error = %v", err)
 	}
 	if err := os.WriteFile(filepath.Join(globalRoot, "alpha", "scripts", "run.sh"), []byte("echo alpha\n"), 0o755); err != nil {
@@ -4357,7 +4357,7 @@ func TestHandleSkillsListsGlobalSkillsAndBrowsesFiles(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(skillsRoot, "alpha", "scripts"), 0o755); err != nil {
 		t.Fatalf("MkdirAll(skills) error = %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(skillsRoot, "alpha", "SKILL.md"), []byte("---\ndescription: Alpha skill\n---\n# Alpha\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(skillsRoot, "alpha", "SKILL.md"), []byte("---\nname: alpha\ndescription: Alpha skill\n---\n# Alpha\n"), 0o644); err != nil {
 		t.Fatalf("WriteFile(alpha SKILL.md) error = %v", err)
 	}
 	if err := os.WriteFile(filepath.Join(skillsRoot, "alpha", "scripts", "run.sh"), []byte("echo hi\n"), 0o644); err != nil {
@@ -4747,7 +4747,7 @@ func TestHandleSkillUpload(t *testing.T) {
 
 	srv := &Handler{}
 	req := newSkillUploadRequest(t, "alpha.zip", map[string]string{
-		"alpha/SKILL.md":       "---\ndescription: Alpha skill\n---\n# Alpha\n",
+		"alpha/SKILL.md":       "---\nname: alpha\ndescription: Alpha skill\n---\n# Alpha\n",
 		"alpha/scripts/run.sh": "#!/bin/sh\necho hi\n",
 	})
 	rec := httptest.NewRecorder()
@@ -5124,14 +5124,27 @@ func TestHandleSkillUploadRejectsDuplicate(t *testing.T) {
 	}
 
 	srv := &Handler{}
-	req := newSkillUploadRequest(t, "alpha.zip", map[string]string{
-		"alpha/SKILL.md": "# Alpha\n",
+	req := newSkillUploadRequest(t, "renamed.zip", map[string]string{
+		"alpha/SKILL.md": "---\nname: alpha\ndescription: Imported alpha\n---\n# Alpha\n",
 	})
 	rec := httptest.NewRecorder()
 	srv.Routes().ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("upload status = %d, want %d; body=%s", rec.Code, http.StatusConflict, rec.Body.String())
+	}
+	var response struct {
+		Error struct {
+			Code      string `json:"code"`
+			SkillName string `json:"skill_name"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil || response.Error.Code != "skill_already_exists" || response.Error.SkillName != "alpha" {
+		t.Fatalf("unexpected duplicate error: %s", rec.Body)
+	}
+	data, err := os.ReadFile(filepath.Join(home, ".csgclaw", "skills", "alpha", "SKILL.md"))
+	if err != nil || string(data) != "# Alpha\n" {
+		t.Fatalf("existing skill changed: %q, %v", data, err)
 	}
 }
 
@@ -5168,16 +5181,28 @@ func TestHandleSkillUploadRejectsInvalidArchive(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 
-	srv := &Handler{}
-	req := newSkillUploadRequest(t, "invalid.zip", map[string]string{
-		"alpha/SKILL.md": "# Alpha\n",
-		"beta/SKILL.md":  "# Beta\n",
-	})
-	rec := httptest.NewRecorder()
-	srv.Routes().ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("upload status = %d, want %d; body=%s", rec.Code, http.StatusBadRequest, rec.Body.String())
+	for _, tc := range []struct {
+		name  string
+		files map[string]string
+	}{
+		{"multiple skills", map[string]string{"alpha/SKILL.md": "# Alpha", "beta/SKILL.md": "# Beta"}},
+		{"missing manifest", map[string]string{"alpha/README.md": "# Alpha"}},
+		{"missing YAML", map[string]string{"SKILL.md": "# Alpha"}},
+		{"malformed YAML", map[string]string{"SKILL.md": "---\nname: [alpha\ndescription: Alpha\n---\n"}},
+		{"missing name", map[string]string{"SKILL.md": "---\ndescription: Alpha\n---\n"}},
+		{"blank description", map[string]string{"SKILL.md": "---\nname: alpha\ndescription: '  '\n---\n"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := newSkillUploadRequest(t, "invalid.zip", tc.files)
+			rec := httptest.NewRecorder()
+			(&Handler{}).Routes().ServeHTTP(rec, req)
+			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"code":"skill_archive_invalid"`) {
+				t.Fatalf("expected a coded invalid-archive error, got %d %s", rec.Code, rec.Body)
+			}
+			if _, err := os.Stat(filepath.Join(home, ".csgclaw", "skills", "invalid")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("invalid package installed: %v", err)
+			}
+		})
 	}
 }
 

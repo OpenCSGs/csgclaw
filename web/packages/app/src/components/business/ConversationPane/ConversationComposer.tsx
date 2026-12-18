@@ -435,21 +435,6 @@ export const ConversationComposer = memo(function ConversationComposer({
               />
             </>
           ) : null}
-          {!textOnly && speechRoomID && resourceAgentID ? (
-            <ComposerSpeech
-              key={JSON.stringify([speechRoomID, resourceAgentID])}
-              agentID={resourceAgentID}
-              disabled={interactionDisabled || resourcePicker.active}
-              onInsert={(text) => {
-                const editor = editorRef.current;
-                if (!editor) return;
-                placeCaretAtEnd(editor);
-                insertPlainTextAtSelection(`${editor.textContent?.trim() ? "\n" : ""}${text}`);
-                sync();
-              }}
-              t={t}
-            />
-          ) : null}
           {toolbar}
           <span id={composerHelpId} className="sr-only">
             {t("composerTip")}
@@ -508,6 +493,21 @@ export const ConversationComposer = memo(function ConversationComposer({
                   <Eraser aria-hidden="true" size={16} />
                 </Button>
               </Tooltip>
+            ) : null}
+            {!textOnly && speechRoomID && resourceAgentID ? (
+              <ComposerSpeech
+                key={JSON.stringify([speechRoomID, resourceAgentID])}
+                agentID={resourceAgentID}
+                disabled={interactionDisabled || resourcePicker.active}
+                onInsert={(text) => {
+                  const editor = editorRef.current;
+                  if (!editor) return;
+                  placeCaretAtEnd(editor);
+                  insertPlainTextAtSelection(`${editor.textContent?.trim() ? "\n" : ""}${text}`);
+                  sync();
+                }}
+                t={t}
+              />
             ) : null}
             <Tooltip content={actionTooltip} contentProps={{ side: "top" }}>
               <span>

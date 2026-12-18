@@ -21,6 +21,8 @@ const skillFileName = "SKILL.md"
 
 var ErrSkillInvalid = errors.New("skill directory must contain SKILL.md")
 
+var errSkillMetadataInvalid = errors.New("invalid skill metadata")
+
 type SkillSummary struct {
 	ID          string               `json:"id,omitempty"`
 	Name        string               `json:"name"`
@@ -219,6 +221,7 @@ func resolveInstalledDir(root, cleanName string) (string, error) {
 }
 
 type skillMetadata struct {
+	Name        string `yaml:"name"`
 	Description string `yaml:"description"`
 	Version     string `yaml:"version"`
 	Metadata    struct {
@@ -237,7 +240,7 @@ func readSkillMetadata(path string) (skillMetadata, error) {
 	}
 	metadata, err := parseSkillMetadata(frontmatter)
 	if err != nil {
-		return skillMetadata{}, fmt.Errorf("parse skill frontmatter %q: %w", path, err)
+		return skillMetadata{}, fmt.Errorf("%w: parse skill frontmatter %q: %w", errSkillMetadataInvalid, path, err)
 	}
 	return metadata, nil
 }
@@ -247,6 +250,7 @@ func parseSkillMetadata(frontmatter []byte) (skillMetadata, error) {
 	if err := yaml.Unmarshal(frontmatter, &meta); err != nil {
 		return skillMetadata{}, err
 	}
+	meta.Name = strings.TrimSpace(meta.Name)
 	meta.Description = strings.TrimSpace(meta.Description)
 	meta.Version = strings.TrimSpace(meta.Version)
 	if meta.Version == "" {
@@ -263,6 +267,9 @@ func extractFrontmatter(data []byte) ([]byte, bool) {
 	}
 	rest := data[len("---\n"):]
 	end := bytes.Index(rest, []byte("\n---\n"))
+	if end < 0 && bytes.HasSuffix(rest, []byte("\n---")) {
+		end = len(rest) - len("\n---")
+	}
 	if end < 0 {
 		return nil, false
 	}

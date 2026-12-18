@@ -3,7 +3,6 @@ package local
 import (
 	"archive/zip"
 	"bytes"
-	"csgclaw/internal/skill/skillpath"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +11,7 @@ import (
 	"strings"
 
 	skillinstall "csgclaw/internal/skill/installstate"
+	"csgclaw/internal/skill/skillpath"
 	skillsystem "csgclaw/internal/skill/system"
 )
 
@@ -25,6 +25,16 @@ var (
 	ErrSKILLMDMissing      = errors.New("skill archive must contain SKILL.md")
 )
 
+type SkillAlreadyExistsError struct {
+	Name string
+}
+
+func (e *SkillAlreadyExistsError) Error() string {
+	return fmt.Sprintf("%s: %s", ErrSkillAlreadyExists, e.Name)
+}
+
+func (e *SkillAlreadyExistsError) Unwrap() error { return ErrSkillAlreadyExists }
+
 type InstallArchiveOptions struct {
 	Worker        *skillinstall.WorkerInstall
 	Replace       bool
@@ -34,17 +44,21 @@ type InstallArchiveOptions struct {
 }
 
 func InstallArchive(root, filename string, archive []byte) (SkillSummary, error) {
-	return InstallArchiveWithOptions(root, filename, archive, InstallArchiveOptions{})
+	return installArchive(root, filename, archive, InstallArchiveOptions{}, true)
 }
 
 func InstallArchiveWithOptions(root, filename string, archive []byte, options InstallArchiveOptions) (SkillSummary, error) {
+	return installArchive(root, filename, archive, options, false)
+}
+
+func installArchive(root, filename string, archive []byte, options InstallArchiveOptions, requireMetadata bool) (SkillSummary, error) {
 	root = strings.TrimSpace(root)
 	if root == "" {
 		return SkillSummary{}, fmt.Errorf("skills root is required")
 	}
 	root = filepath.Clean(root)
 	if int64(len(archive)) > maxArchiveBytes {
-		return SkillSummary{}, fmt.Errorf("skill archive exceeds %d bytes", maxArchiveBytes)
+		return SkillSummary{}, fmt.Errorf("%w: skill archive exceeds %d bytes", ErrSkillArchiveInvalid, maxArchiveBytes)
 	}
 	if len(archive) == 0 {
 		return SkillSummary{}, ErrSkillArchiveEmpty
@@ -67,7 +81,7 @@ func InstallArchiveWithOptions(root, filename string, archive []byte, options In
 	if err != nil {
 		return SkillSummary{}, err
 	}
-	summary, err := summarizeSkillDir(skillDir, skillName)
+	summary, err := summarizeSkillDir(skillDir, skillName, requireMetadata)
 	if err != nil {
 		return SkillSummary{}, err
 	}
@@ -75,7 +89,7 @@ func InstallArchiveWithOptions(root, filename string, archive []byte, options In
 		return SkillSummary{}, fmt.Errorf("%w: archive skill name changed", ErrSkillArchiveInvalid)
 	}
 	if skillsystem.IsName(summary.Name) {
-		return SkillSummary{}, fmt.Errorf("%w: %s", ErrSkillAlreadyExists, summary.Name)
+		return SkillSummary{}, &SkillAlreadyExistsError{Name: summary.Name}
 	}
 	record := options.Origin
 	if record.Source != skillinstall.SourceMarket {
@@ -98,7 +112,7 @@ func InstallArchiveWithOptions(root, filename string, archive []byte, options In
 				return ErrSkillArchiveUnsafe
 			}
 			if !options.Replace {
-				return fmt.Errorf("%w: %s", ErrSkillAlreadyExists, summary.Name)
+				return &SkillAlreadyExistsError{Name: summary.Name}
 			}
 			if err := skillpath.CheckReplacement(destDir); err != nil {
 				if errors.Is(err, os.ErrExist) {
@@ -170,7 +184,7 @@ func replaceDir(srcDir, dstDir, root string) error {
 func extractArchive(archive []byte, dstDir string) error {
 	reader, err := zip.NewReader(bytes.NewReader(archive), int64(len(archive)))
 	if err != nil {
-		return fmt.Errorf("open skill zip: %w", err)
+		return fmt.Errorf("%w: open skill zip: %w", ErrSkillArchiveInvalid, err)
 	}
 	if len(reader.File) == 0 {
 		return ErrSkillArchiveEmpty
@@ -266,7 +280,7 @@ func resolveExtractedSkillDir(tempDir, filename string) (string, string, error) 
 	return skillDir, dirs[0].Name(), nil
 }
 
-func summarizeSkillDir(skillDir, skillName string) (SkillSummary, error) {
+func summarizeSkillDir(skillDir, skillName string, requireMetadata bool) (SkillSummary, error) {
 	skillName = strings.TrimSpace(skillName)
 	if skillName == "" || skillName == "." {
 		return SkillSummary{}, ErrSkillArchiveInvalid
@@ -284,7 +298,13 @@ func summarizeSkillDir(skillDir, skillName string) (SkillSummary, error) {
 	}
 	metadata, err := readSkillMetadata(skillFile)
 	if err != nil {
+		if errors.Is(err, errSkillMetadataInvalid) {
+			return SkillSummary{}, fmt.Errorf("%w: %w", ErrSkillArchiveInvalid, err)
+		}
 		return SkillSummary{}, err
+	}
+	if requireMetadata && (metadata.Name == "" || metadata.Description == "") {
+		return SkillSummary{}, fmt.Errorf("%w: SKILL.md requires YAML name and description", ErrSkillArchiveInvalid)
 	}
 	return SkillSummary{
 		Name:        skillName,

@@ -108,7 +108,7 @@ func (h *Handler) handleAgentTools(w http.ResponseWriter, r *http.Request) {
 }
 
 func requiresToolAuthorization(id string) bool {
-	return id == "shell_tool" || id == driveDelete
+	return id == driveDelete
 }
 
 func updateAgentToolOptions(options map[string]any, controls []agentruntime.ToolControl, requested map[string]*bool) (map[string]any, bool) {
@@ -142,6 +142,9 @@ func updateAgentToolOptions(options map[string]any, controls []agentruntime.Tool
 func (h *Handler) agentToolControls(r *http.Request, kind, runtimeID string, options map[string]any) ([]agentruntime.ToolControl, string) {
 	controls := h.agentRuntime.ToolControls(kind, runtimeID)
 	driveID := ""
+	if kind == agents.RuntimeKindCodex || kind == agents.RuntimeKindDSH {
+		controls = append(controls, agentruntime.ToolControl{ID: browserToolControl, Group: "browser"})
+	}
 	if (kind == agents.RuntimeKindCodex || kind == agents.RuntimeKindDSH) && h.driveRequestAllowed(r) {
 		driveID = currentPersonalDriveID()
 	}

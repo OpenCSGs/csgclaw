@@ -62,3 +62,23 @@ it("keeps the current session until a target is confirmed and signs in only afte
   await user.click(confirm);
   await waitFor(() => expect(onLogin).toHaveBeenCalledWith(authEnvironmentDraftFromPreset("east")));
 });
+
+it("warns that signing out disconnects AgenticHub and waits for confirmation", async () => {
+  onLogout.mockClear().mockResolvedValue(true);
+  const user = userEvent.setup();
+  render(
+    <TooltipProvider>
+      <AccountSection />
+    </TooltipProvider>,
+  );
+
+  const signOut = screen.getByRole("button", { name: "csghubSignOut" });
+  await user.click(signOut);
+  expect(screen.getByRole("dialog")).toHaveTextContent("agenticHubLogoutHint");
+  expect(onLogout).not.toHaveBeenCalled();
+  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "cancel" }));
+  expect(onLogout).not.toHaveBeenCalled();
+  await user.click(signOut);
+  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "csghubSignOut" }));
+  expect(onLogout).toHaveBeenCalledOnce();
+});

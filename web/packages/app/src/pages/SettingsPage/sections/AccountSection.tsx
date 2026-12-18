@@ -1,5 +1,9 @@
 import { useState } from "react";
-import { OpenCSGConnectionDialog, OpenCSGSwitchDialog } from "@/components/business/OpenCSGConnectionDialog";
+import {
+  OpenCSGConnectionDialog,
+  OpenCSGLogoutDialog,
+  OpenCSGSwitchDialog,
+} from "@/components/business/OpenCSGConnectionDialog";
 import { Button } from "@/components/ui";
 import { useWorkspaceControllerContext } from "@/hooks/workspace";
 import { isAuthenticated } from "@/models/auth";
@@ -17,6 +21,7 @@ import accountSectionStyles from "./AccountSection.module.css";
 export function AccountSection() {
   const controller = useWorkspaceControllerContext();
   const sidebar = controller.sidebarProps;
+  const [logoutOpen, setLogoutOpen] = useState(false);
   const [switchOpen, setSwitchOpen] = useState(false);
   const [switchTarget, setSwitchTarget] = useState<AuthEnvironmentDraft | null>(null);
   const { loginDialog, openLoginDialog } = useAuthLoginDialog();
@@ -83,7 +88,7 @@ export function AccountSection() {
                   disabled={sidebar.authBusy}
                   loading={sidebar.authLoggingOut}
                   loadingLabel={t("csghubSigningOut")}
-                  onClick={() => void sidebar.onLogout()}
+                  onClick={() => setLogoutOpen(true)}
                 >
                   {t("csghubSignOut")}
                 </Button>
@@ -113,6 +118,16 @@ export function AccountSection() {
       </SettingsRow>
 
       {loginDialog}
+      <OpenCSGLogoutDialog
+        busy={sidebar.authBusy}
+        error={sidebar.authError}
+        open={logoutOpen && signedIn}
+        t={t}
+        onConfirm={async () => {
+          if (await sidebar.onLogout()) setLogoutOpen(false);
+        }}
+        onOpenChange={setLogoutOpen}
+      />
       <OpenCSGConnectionDialog
         busy={sidebar.authBusy}
         environment={activeAuthEnvironmentDraft}

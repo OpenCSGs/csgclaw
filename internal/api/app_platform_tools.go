@@ -45,8 +45,12 @@ func (h *Handler) addAppPlatformTool(agentID, name, description string, properti
 		if !readOnly && h.connectorReadOnlyAgent(agentID) {
 			return platformToolFailure(fmt.Errorf("read-only Agent cannot perform this operation")), nil
 		}
-		if _, ok := h.svc.Agent(agentID); !ok {
+		agent, ok := h.svc.Agent(agentID)
+		if !ok {
 			return platformToolFailure(fmt.Errorf("Agent is unavailable")), nil
+		}
+		if !agentruntime.ToolEnabled(agent.RuntimeOptions, platformToolControlID(name)) {
+			return platformToolFailure(fmt.Errorf("tool unavailable for this agent")), nil
 		}
 		args := map[string]any{}
 		if request.Params == nil {
@@ -454,7 +458,14 @@ func (h *Handler) rebuildPlatformLocked(agentID string) func() {
 	for _, tool := range drive {
 		driveNames = append(driveNames, tool.name)
 	}
-	scope := fmt.Sprintf("%s/%s/%t/%t/%s", a.Role, a.RuntimeKind, h.platformDiscovery, readOnly, strings.Join(driveNames, ","))
+	browserUse := agentruntime.ToolEnabled(a.RuntimeOptions, browserToolControl)
+	fileTools := make([]string, 0, 2)
+	for _, name := range []string{"csgclaw_publish_file", "csgclaw_upload_file"} {
+		if agentruntime.ToolEnabled(a.RuntimeOptions, name) {
+			fileTools = append(fileTools, name)
+		}
+	}
+	scope := fmt.Sprintf("%s/%s/%t/%t/%t/%s/%s", a.Role, a.RuntimeKind, h.platformDiscovery, readOnly, browserUse, strings.Join(driveNames, ","), strings.Join(fileTools, ","))
 	if previous == scope {
 		return nil
 	}
@@ -465,11 +476,13 @@ func (h *Handler) rebuildPlatformLocked(agentID string) func() {
 		h.registerDriveTool(agentID, tool)
 	}
 	h.registerAppRoomTools(agentID)
-	h.registerBrowserTools(agentID)
+	if browserUse {
+		h.registerBrowserTools(agentID)
+	}
 	h.registerAppPlatformTaskTools(agentID)
 	h.registerSkillSearch(agentID)
 	if a.RuntimeKind == agent.RuntimeKindCodex {
-		h.registerAppFileTools(agentID)
+		h.registerAppFileTools(agentID, fileTools)
 		if h.platformDiscovery {
 			h.registerPlatformDiscovery(agentID)
 		}
@@ -803,8 +816,8 @@ func appNativeTurnIDs(req *mcp.CallToolRequest) (string, string, error) {
 	return thread, turn, nil
 }
 
-func (h *Handler) registerAppFileTools(agentID string) {
-	for _, name := range []string{"csgclaw_publish_file", "csgclaw_upload_file"} {
+func (h *Handler) registerAppFileTools(agentID string, names []string) {
+	for _, name := range names {
 		props := platformTextFields("path", "name", "mimeType")
 		required := []string{"path"}
 		if name == "csgclaw_upload_file" {

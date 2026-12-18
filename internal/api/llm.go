@@ -265,7 +265,7 @@ func (h *Handler) handleBotLLMResponses(w http.ResponseWriter, r *http.Request, 
 		writeLLMError(w, callErr)
 		return
 	}
-	body = h.projectPlatformTools(botID, body)
+	body = h.projectPlatformTools(botID, h.filterDisabledResponseTools(botID, body))
 	resp, callErr := h.llm.Responses(r.Context(), botID, body)
 	if callErr != nil {
 		diagnostics.Capture(r.Context(), "llm.failed_request", map[string]any{"request_id": diagnostics.IngressID(r.Context()), "body": json.RawMessage(body), "error": callErr.Error()})

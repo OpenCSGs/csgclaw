@@ -13,7 +13,7 @@ import (
 
 func TestListReturnsSkillDirectoriesWithDescriptions(t *testing.T) {
 	root := t.TempDir()
-	mustWriteFile(t, filepath.Join(root, "alpha", "SKILL.md"), "---\ndescription: First skill\n---\n# Alpha\n")
+	mustWriteFile(t, filepath.Join(root, "alpha", "SKILL.md"), "---\nname: alpha\ndescription: First skill\n---\n# Alpha\n")
 	mustWriteFile(t, filepath.Join(root, "beta", "SKILL.md"), "# Beta\n")
 	mustWriteFile(t, filepath.Join(root, "notes.md"), "ignore")
 	if err := os.MkdirAll(filepath.Join(root, "gamma"), 0o755); err != nil {
@@ -103,7 +103,7 @@ func TestInstallArchive(t *testing.T) {
 	root := t.TempDir()
 
 	got, err := InstallArchive(root, "alpha.zip", mustZip(t, map[string]string{
-		"alpha/SKILL.md":       "---\ndescription: First skill\n---\n# Alpha\n",
+		"alpha/SKILL.md":       "---\nname: alpha\ndescription: First skill\n---\n# Alpha\n",
 		"alpha/scripts/run.sh": "#!/bin/sh\necho hi\n",
 	}))
 	if err != nil {
@@ -226,7 +226,7 @@ func TestInstallArchiveRejectsDuplicate(t *testing.T) {
 	mustWriteFile(t, filepath.Join(root, "alpha", "SKILL.md"), "# Alpha\n")
 
 	_, err := InstallArchive(root, "alpha.zip", mustZip(t, map[string]string{
-		"alpha/SKILL.md": "# Alpha\n",
+		"alpha/SKILL.md": "---\nname: alpha\ndescription: Alpha\n---\n",
 	}))
 	if !errors.Is(err, ErrSkillAlreadyExists) {
 		t.Fatalf("InstallArchive() error = %v, want ErrSkillAlreadyExists", err)
@@ -273,7 +273,7 @@ func TestInstallArchiveRejectsSystemSkillName(t *testing.T) {
 	root := t.TempDir()
 
 	_, err := InstallArchive(root, "skill-installer.zip", mustZip(t, map[string]string{
-		"skill-installer/SKILL.md": "# Skill Installer\n",
+		"skill-installer/SKILL.md": "---\nname: skill-installer\ndescription: Skill Installer\n---\n",
 	}))
 	if !errors.Is(err, ErrSkillAlreadyExists) {
 		t.Fatalf("InstallArchive() error = %v, want ErrSkillAlreadyExists", err)

@@ -776,6 +776,11 @@ func (m *Manager) Status(ctx context.Context, localID string) PublicationStatus 
 func (m *Manager) Unpublish(ctx context.Context, localID string) error {
 	m.opMu.Lock()
 	defer m.opMu.Unlock()
+	return m.unpublish(ctx, localID)
+}
+
+// The caller holds opMu across unpublishing and any credential change.
+func (m *Manager) unpublish(ctx context.Context, localID string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	// Record an explicit unpublish before cleaning up any remote state.
@@ -825,11 +830,8 @@ func (m *Manager) Unpublish(ctx context.Context, localID string) error {
 		if req.SourceAgentID != localID {
 			continue
 		}
-		if run := m.running[id]; run != nil {
-			run.cancel()
-			m.mu.Unlock()
-			<-run.done
-			m.mu.Lock()
+		if err := m.stopPublicationLocked(ctx, id); err != nil {
+			return err
 		}
 	}
 	if m.community != nil && m.publicationTargetLocked(localID) == nil {
