@@ -72,7 +72,7 @@ func TestAgentToolsRuntimeCatalogAndVersionedUpdates(t *testing.T) {
 			h.serverNoAuth = false
 			initial := request(http.MethodGet, nil, http.StatusOK)
 			assertTools(initial, true)
-			assertDrive := func(response agentToolsResponse, listEnabled bool) {
+			assertDrive := func(response agentToolsResponse, disabled string) {
 				t.Helper()
 				if response.DriveID == "" || response.DriveID != currentPersonalDriveID() {
 					t.Fatal("missing signed-in personal Drive")
@@ -81,7 +81,7 @@ func TestAgentToolsRuntimeCatalogAndVersionedUpdates(t *testing.T) {
 				for _, tool := range response.Tools {
 					if isDriveTool(tool.ID) {
 						found[tool.ID] = true
-						if tool.Group != "platform" || tool.Enabled != (tool.ID == driveList && listEnabled) {
+						if tool.Group != "platform" || tool.Enabled != (tool.ID != disabled) {
 							t.Fatalf("unexpected Drive control: %+v", tool)
 						}
 					}
@@ -90,13 +90,15 @@ func TestAgentToolsRuntimeCatalogAndVersionedUpdates(t *testing.T) {
 					t.Fatal(found)
 				}
 			}
-			assertDrive(initial, false)
+			assertDrive(initial, "")
 			for _, stale := range []string{"", "previous-account"} {
-				request(http.MethodPut, map[string]any{"resource_version": initial.ResourceVersion, "drive_id": stale, "states": map[string]bool{driveList: true}}, http.StatusConflict)
+				request(http.MethodPut, map[string]any{"resource_version": initial.ResourceVersion, "drive_id": stale, "states": map[string]bool{driveList: false}}, http.StatusConflict)
 			}
-			assertDrive(request(http.MethodGet, nil, http.StatusOK), false)
+			assertDrive(request(http.MethodGet, nil, http.StatusOK), "")
+			initial = request(http.MethodPut, map[string]any{"resource_version": initial.ResourceVersion, "drive_id": initial.DriveID, "states": map[string]bool{driveList: false}}, http.StatusOK)
+			assertDrive(request(http.MethodGet, nil, http.StatusOK), driveList)
 			initial = request(http.MethodPut, map[string]any{"resource_version": initial.ResourceVersion, "drive_id": initial.DriveID, "states": map[string]bool{driveList: true}}, http.StatusOK)
-			assertDrive(initial, true)
+			assertDrive(initial, "")
 			if tc.kind == agents.RuntimeKindCodex && (len(initial.FixedTools) != 1 || initial.FixedTools[0] != "request_user_input") {
 				t.Fatal("missing fixed tool")
 			}
@@ -119,14 +121,16 @@ func TestAgentToolsRuntimeCatalogAndVersionedUpdates(t *testing.T) {
 			if !granted {
 				t.Fatal("explicit grant did not enable Shell")
 			}
-			assertDrive(request(http.MethodGet, nil, http.StatusOK), true)
+			assertDrive(request(http.MethodGet, nil, http.StatusOK), "")
 			for _, noAuth := range []bool{false, true} {
 				h.serverNoAuth = noAuth
+				initial = request(http.MethodPut, map[string]any{"resource_version": initial.ResourceVersion, "drive_id": initial.DriveID, "states": map[string]bool{driveDelete: false}}, http.StatusOK)
+				assertDrive(initial, driveDelete)
 				deleteGrant := map[string]any{"resource_version": initial.ResourceVersion, "drive_id": initial.DriveID, "states": map[string]bool{driveDelete: true}}
 				request(http.MethodPut, deleteGrant, http.StatusForbidden)
 				deleteGrant["authorize"] = driveDelete
 				initial = request(http.MethodPut, deleteGrant, http.StatusOK)
-				initial = request(http.MethodPut, map[string]any{"resource_version": initial.ResourceVersion, "drive_id": initial.DriveID, "states": map[string]bool{driveDelete: false}}, http.StatusOK)
+				assertDrive(initial, "")
 			}
 			request(http.MethodPut, map[string]any{"resource_version": initial.ResourceVersion, "states": map[string]bool{tc.unsupported: false}}, http.StatusUnprocessableEntity)
 			disable := map[string]any{"resource_version": initial.ResourceVersion, "states": map[string]bool{tc.builtin: false, tc.platform: false}}

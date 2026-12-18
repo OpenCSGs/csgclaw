@@ -73,14 +73,6 @@ func isDriveTool(name string) bool {
 	return false
 }
 
-// A grant names the personal Drive that the workspace owner enabled for this Agent.
-// Missing entries and tool settings from before personal Drive tools grant no access.
-func driveToolOwner(options map[string]any, name string) string {
-	states, _ := options[agentruntime.ToolStatesOption].(map[string]any)
-	id, _ := states[name].(string)
-	return id
-}
-
 func currentPersonalDriveID() string {
 	s, err := driveworkspace.CurrentSession()
 	if err != nil {
@@ -93,20 +85,15 @@ func enabledDriveTools(a agent.Agent, readOnly bool) []driveTool {
 	if a.RuntimeKind != agent.RuntimeKindCodex && a.RuntimeKind != agent.RuntimeKindDSH {
 		return nil
 	}
+	if currentPersonalDriveID() == "" {
+		return nil
+	}
 	var enabled []driveTool
-	var driveID string
 	for _, tool := range driveTools {
-		grant := driveToolOwner(a.RuntimeOptions, tool.name)
-		if grant == "" || (readOnly && !tool.readOnly) {
+		if readOnly && !tool.readOnly {
 			continue
 		}
-		if driveID == "" {
-			driveID = currentPersonalDriveID()
-			if driveID == "" {
-				break
-			}
-		}
-		if grant == driveID {
+		if agentruntime.ToolEnabled(a.RuntimeOptions, tool.name) {
 			enabled = append(enabled, tool)
 		}
 	}
@@ -115,21 +102,14 @@ func enabledDriveTools(a agent.Agent, readOnly bool) []driveTool {
 
 func (h *Handler) agentDriveFiles(ctx context.Context, agentID, tool string) (driveFileOperations, error) {
 	a, ok := h.svc.Agent(agentID)
-	if !ok {
-		return nil, driveworkspace.ErrDriveDenied
-	}
-	grant := driveToolOwner(a.RuntimeOptions, tool)
-	if grant == "" {
+	if !ok || !agentruntime.ToolEnabled(a.RuntimeOptions, tool) {
 		return nil, driveworkspace.ErrDriveDenied
 	}
 	session, err := driveworkspace.CurrentSession()
 	if err != nil {
 		return nil, err
 	}
-	if grant != session.DriveID() {
-		return nil, driveworkspace.ErrAccountChanged
-	}
-	return h.openDriveFiles(ctx, &session, grant, false)
+	return h.openDriveFiles(ctx, &session, session.DriveID(), false)
 }
 
 func (h *Handler) registerDriveTool(agentID string, tool driveTool) {
