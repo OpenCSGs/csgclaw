@@ -9,19 +9,49 @@ import (
 	"testing"
 
 	agent "csgclaw/internal/agentengine/agents"
+	"csgclaw/internal/auth"
 	"csgclaw/internal/driveworkspace"
 	agentruntime "csgclaw/internal/runtime"
 	"csgclaw/internal/runtime/workspace"
 )
 
-func TestAgentPersonalDriveToolsRequireValidAccountAndSettings(t *testing.T) {
-	if toolControlEnabled(nil, driveDelete, "") {
-		t.Fatal("Drive deletion enabled without a signed-in account")
+func TestAgentDriveToolsFollowCurrentAccount(t *testing.T) {
+	signInDriveTestAccount(t)
+	previousID := currentPersonalDriveID()
+	worker := agent.Agent{ID: "agent-dev", RuntimeKind: agent.RuntimeKindCodex}
+	// Older versions stored the signed-in Drive ID for enabled tools.
+	worker.RuntimeOptions = map[string]any{agentruntime.ToolStatesOption: map[string]any{driveList: previousID, driveDelete: false}}
+	store, err := auth.DefaultStore()
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, states := range []any{"invalid", map[string]any{driveDelete: "other-account"}, map[string]any{driveDelete: false}} {
-		if toolControlEnabled(map[string]any{agentruntime.ToolStatesOption: states}, driveDelete, "current-account") {
-			t.Fatalf("unexpected Drive deletion access for %v", states)
-		}
+	if err := store.Delete(); err != nil {
+		t.Fatal(err)
+	}
+	if len(enabledDriveTools(worker, false)) != 0 {
+		t.Fatal("Drive tools available while signed out")
+	}
+	account := auth.Account{UserID: "bob", UserUUID: "uuid-bob", BaseURL: auth.StageCSGHubBaseURL}
+	if err := store.Save(auth.Record{Tokens: auth.Tokens{AccessToken: "test-token"}, Account: account}); err != nil {
+		t.Fatal(err)
+	}
+	currentID := currentPersonalDriveID()
+	if currentID == "" || currentID == previousID {
+		t.Fatal("expected a different signed-in Drive")
+	}
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	h := newAppTaskTestHandler(t)
+	h.svc.(appTaskTestRecords).records[worker.ID] = worker
+	h.workspace = openDriveWorkspace{root: root, mounted: true, resource: currentID}
+	if _, err := h.agentDriveFiles(t.Context(), worker.ID, driveList); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.agentDriveFiles(t.Context(), worker.ID, driveDelete); !errors.Is(err, driveworkspace.ErrDriveDenied) {
+		t.Fatalf("disabled delete after account switch: %v", err)
 	}
 }
 
@@ -108,15 +138,15 @@ func TestAgentPersonalDriveTools(t *testing.T) {
 	}
 	denyTaskTool(t, client, driveDelete, map[string]any{"path": "", "is_dir": true})
 	denyTaskTool(t, client, driveDelete, map[string]any{"path": "projects", "is_dir": false})
-	// An already-connected MCP client cannot use a revoked or foreign grant.
+	// An already-connected MCP client must respect tool changes.
 	controls := []agentruntime.ToolControl{{ID: driveDelete}}
-	worker.RuntimeOptions, _ = updateAgentToolOptions(worker.RuntimeOptions, controls, map[string]*bool{driveDelete: new(false)}, driveID)
+	worker.RuntimeOptions, _ = updateAgentToolOptions(worker.RuntimeOptions, controls, map[string]*bool{driveDelete: new(false)})
 	records[worker.ID] = worker
 	denyTaskTool(t, client, driveDelete, map[string]any{"path": "projects", "is_dir": true})
-	worker.RuntimeOptions, _ = updateAgentToolOptions(worker.RuntimeOptions, controls, map[string]*bool{driveDelete: new(true)}, "another-account")
-	records[worker.ID] = worker
-	denyTaskTool(t, client, driveDelete, map[string]any{"path": "projects", "is_dir": true})
-	worker.RuntimeOptions, _ = updateAgentToolOptions(worker.RuntimeOptions, controls, map[string]*bool{driveDelete: new(true)}, driveID)
+	worker.RuntimeOptions, _ = updateAgentToolOptions(worker.RuntimeOptions, controls, map[string]*bool{driveDelete: new(true)})
+	if _, saved := worker.RuntimeOptions[agentruntime.ToolStatesOption]; saved {
+		t.Fatal("re-enabling the only disabled tool should restore the default settings")
+	}
 	records[worker.ID] = worker
 	callTaskTool(t, client, driveDelete, map[string]any{"path": "projects", "is_dir": true}, nil)
 	if _, err := root.Stat(target.Path); !errors.Is(err, os.ErrNotExist) {

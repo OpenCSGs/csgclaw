@@ -53,7 +53,7 @@ func (h *Handler) handleAgentTools(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		for id, value := range request.States {
-			if value != nil && *value && requiresToolAuthorization(id) && !toolControlEnabled(current.Spec.Runtime.Options, id, driveID) {
+			if value != nil && *value && requiresToolAuthorization(id) && !agentruntime.ToolEnabled(current.Spec.Runtime.Options, id) {
 				if len(request.States) != 1 || request.Authorize != id || (!isDriveTool(id) && !h.userWorkspaceAccessAllowed(r)) {
 					writeCodedAPIError(w, http.StatusForbidden, "tool_authorization_required", "Enable this tool separately with explicit user authorization")
 					return
@@ -64,7 +64,7 @@ func (h *Handler) handleAgentTools(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		options, ok := updateAgentToolOptions(current.Spec.Runtime.Options, controls, request.States, driveID)
+		options, ok := updateAgentToolOptions(current.Spec.Runtime.Options, controls, request.States)
 		if !ok {
 			writeCodedAPIError(w, http.StatusUnprocessableEntity, "runtime_capability_unsupported", "Runtime does not support the requested tool control")
 			return
@@ -102,7 +102,7 @@ func (h *Handler) handleAgentTools(w http.ResponseWriter, r *http.Request) {
 		response.FixedTools = []string{"request_user_input"}
 	}
 	for _, control := range controls {
-		response.Tools = append(response.Tools, agentToolState{ToolControl: control, Enabled: toolControlEnabled(current.Spec.Runtime.Options, control.ID, driveID), RequiresAuthorization: requiresToolAuthorization(control.ID)})
+		response.Tools = append(response.Tools, agentToolState{ToolControl: control, Enabled: agentruntime.ToolEnabled(current.Spec.Runtime.Options, control.ID), RequiresAuthorization: requiresToolAuthorization(control.ID)})
 	}
 	writeJSON(w, http.StatusOK, response)
 }
@@ -111,14 +111,7 @@ func requiresToolAuthorization(id string) bool {
 	return id == "shell_tool" || id == driveDelete
 }
 
-func toolControlEnabled(options map[string]any, id, driveID string) bool {
-	if isDriveTool(id) {
-		return checkDriveToolAccess(options, id, driveID) == nil
-	}
-	return agentruntime.ToolEnabled(options, id)
-}
-
-func updateAgentToolOptions(options map[string]any, controls []agentruntime.ToolControl, requested map[string]*bool, driveID string) (map[string]any, bool) {
+func updateAgentToolOptions(options map[string]any, controls []agentruntime.ToolControl, requested map[string]*bool) (map[string]any, bool) {
 	allowed := make(map[string]bool, len(controls))
 	for _, control := range controls {
 		allowed[control.ID] = true
@@ -130,13 +123,7 @@ func updateAgentToolOptions(options map[string]any, controls []agentruntime.Tool
 		if !allowed[id] || enabled == nil {
 			return nil, false
 		}
-		if isDriveTool(id) {
-			if *enabled {
-				states[id] = driveID
-			} else {
-				states[id] = false
-			}
-		} else if *enabled {
+		if *enabled {
 			delete(states, id)
 		} else {
 			states[id] = false
