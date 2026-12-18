@@ -204,6 +204,10 @@ func (s *testScion) Call(_ context.Context, name string, args map[string]any, de
 		s.issues[n] = scionIssue{Number: n, State: "open", Lane: "ready", Kind: kind, Parent: parent, Title: title, Paths: paths, Assignees: assignees}
 		reply = s.issues[n]
 	case "issue_list":
+		if args["kind"] == "epic" && args["state"] == "all" && args["limit"] == 2000 {
+			reply = map[string]any{"issues": []scionIssue{{Number: 16, Title: "Search", Body: "private", State: "closed"}}}
+			break
+		}
 		if args["query"] != "body text" || args["state"] != "all" || args["limit"] != 2000 {
 			return fmt.Errorf("unexpected search arguments: %v", args)
 		}
@@ -609,6 +613,8 @@ func TestScionRemoteRepositoryAndFiles(t *testing.T) {
 	check("connectors/scion/repositories", "agent-dev", 403, "")
 	check("rooms/"+room.ID+"/scion?scope=repository", "", 200, "outside plan")
 	check("rooms/"+room.ID+"/scion?scope=repository", "", 200, `"milestone_title":"Beta","is_handoff":true`)
+	check("rooms/"+room.ID+"/scion?scope=epics", "", 200, `{"issues":[{"number":16,"title":"Search"}],"truncated":false}`)
+	check("rooms/"+room.ID+"/scion?scope=epics", "agent-dev", 403, "")
 	check("rooms/"+room.ID+"/scion?scope=search&query=body+text", "", 200, `{"issues":[{"number":2}],"truncated":true}`)
 	check("rooms/"+room.ID+"/scion?scope=search&query=+", "", 400, "")
 	check("rooms/"+room.ID+"/scion?scope=search&query=body", "agent-dev", 403, "")

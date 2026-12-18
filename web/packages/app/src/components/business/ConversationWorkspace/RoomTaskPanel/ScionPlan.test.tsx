@@ -12,6 +12,7 @@ import {
   openScionReview,
   roomFlow,
   scionBoard,
+  scionEpics,
   scionGraph,
   searchScionIssues,
   scionIssue,
@@ -24,6 +25,7 @@ import { ScionPlan } from "./ScionPlan";
 
 vi.mock("@/api/scionRooms", () => ({
   roomFlow: vi.fn(),
+  scionEpics: vi.fn(),
   searchScionIssues: vi.fn().mockResolvedValue({ issues: [], truncated: false }),
   approveFlowStage: vi.fn(),
   scionGraph: vi
@@ -366,6 +368,62 @@ const issueSample = Array.from(
     layer: 0,
   }),
 );
+
+it("loads missing Epic titles in one request and keeps identically named groups distinct", async () => {
+  const user = userEvent.setup();
+  const title = "搜索功能交付";
+  const load = vi
+    .mocked(scionEpics)
+    .mockClear()
+    .mockResolvedValueOnce({
+      issues: [
+        { number: 16, title },
+        { number: 31, title },
+      ],
+      truncated: false,
+    });
+  showIssueList([
+    { ...issueSample[0], parent_number: 16 },
+    { ...issueSample[1], parent_number: 16 },
+    { ...issueSample[2], parent_number: 31 },
+    { ...issueSample[3], parent_number: 16, parent_repo: "other/demo" },
+    issueSample[4],
+  ]);
+  expect(load).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("combobox", { name: t("scionIssueGroup") }));
+  await user.click(screen.getByRole("option", { name: t("scionByEpic") }));
+  const heading = await screen.findByRole("heading", { name: `#16 ${title} 2` });
+  expect(within(heading).getByText("#16")).toBeVisible();
+  expect(within(heading).getByTitle(title)).toHaveTextContent(title);
+  expect(screen.getByRole("heading", { name: `#31 ${title} 1` })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "#16 other/demo 1" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: t("scionNoEpic") + " 1" })).toBeVisible();
+  expect(issueRows()).toHaveLength(5);
+  expect(load).toHaveBeenCalledExactlyOnceWith(room.id, expect.any(AbortSignal));
+});
+
+it("uses titles already in the graph even when the Epic is filtered out", async () => {
+  const user = userEvent.setup();
+  const load = vi.mocked(scionEpics).mockClear();
+  showIssueList([
+    { ...issueSample[0], parent_number: 17 },
+    { ...issueSample[16], kind: "epic", title: "Closed Epic" },
+  ]);
+  await user.click(screen.getByRole("combobox", { name: t("scionIssueGroup") }));
+  await user.click(screen.getByRole("option", { name: t("scionByEpic") }));
+  expect(screen.getByRole("heading", { name: "#17 Closed Epic 1" })).toBeVisible();
+  expect(load).not.toHaveBeenCalled();
+});
+
+it("keeps the Epic number and issue rows available if title lookup fails", async () => {
+  const user = userEvent.setup();
+  vi.mocked(scionEpics).mockRejectedValueOnce(new Error("unavailable"));
+  showIssueList([{ ...issueSample[0], parent_number: 16 }]);
+  await user.click(screen.getByRole("combobox", { name: t("scionIssueGroup") }));
+  await user.click(screen.getByRole("option", { name: t("scionByEpic") }));
+  expect(screen.getByRole("heading", { name: "#16 1" })).toBeVisible();
+  expect(issueRows()).toEqual(["#1 Task 1"]);
+});
 
 it("filters the full list by closure and pages across status groups without losing issues", async () => {
   const user = userEvent.setup();

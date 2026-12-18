@@ -413,14 +413,34 @@
   width: 28px;
 }
 .cloudDirectoryMenu [role="listbox"] {
-  max-height: min(440px, calc(var(--radix-popover-content-available-height, 480px) - 52px));
+  --directory-row-height: 34px;
+  display: flex;
+  flex-direction: column;
+  max-height: none;
+}
+.cloudDirectoryMenu [role="listbox"] > [role="presentation"] {
+  flex: none;
+}
+@media (max-height: 480px) {
+  .cloudDirectoryMenu [role="listbox"] > [role="presentation"] {
+    padding-block: 0;
+  }
+}
+.cloudDirectoryMenu [role="listbox"] > [role="group"] {
+  min-height: var(--directory-row-height);
+  max-height: calc(5 * var(--directory-row-height));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin-top: 0;
+  border-top: 0;
+  padding-block: 0;
 }
 .cloudDirectoryMenu [role="option"] {
-  min-height: 34px;
+  min-height: var(--directory-row-height);
   padding-block: 4px;
 }
 .cloudDirectoryMenu [role="group"] > div:first-child {
-  padding-inline-start: 8px;
+  display: none;
 }
 .directoryRow {
   display: flex;

@@ -840,7 +840,8 @@
   font: var(--text-xs-semibold);
 }
 
-.issueGroup > h3 > :is(svg, span) {
+.issueGroup > h3 > :is(svg, span:last-child) {
+  flex: none;
   color: var(--muted);
 }
 
@@ -881,6 +882,7 @@
   gap: var(--space-1);
 }
 
+.epicTitle,
 .issueMain > strong,
 .issueProgress {
   overflow: hidden;
