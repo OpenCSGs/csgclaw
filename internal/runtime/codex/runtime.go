@@ -32,6 +32,7 @@ import (
 	runtimeinstructions "csgclaw/internal/runtime/instructions"
 	runtimeworkspace "csgclaw/internal/runtime/workspace"
 	"csgclaw/internal/sandbox"
+	skillbuiltin "csgclaw/internal/skill/builtin"
 	templateembed "csgclaw/internal/template/embed"
 )
 
@@ -761,14 +762,18 @@ func (r *Runtime) Delete(ctx context.Context, h agentruntime.Handle) error {
 	if _, err := r.Stop(ctx, h); err != nil && !errors.Is(err, sandbox.ErrNotFound) && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("stop runtime before delete: %w", err)
 	}
-	dir, err := r.runtimeDirForHandle(h)
+	ref, err := r.resolveAgent(h)
+	if err != nil {
+		return err
+	}
+	dir, err := r.runtimeDirForAgent(ref.ID)
 	if err != nil {
 		return err
 	}
 	if err := r.stopUntrackedRuntimeProcesses(ctx, runtimeID, dir, false); err != nil {
 		return err
 	}
-	preservedState, err := preserveRuntimeState(dir)
+	preservedState, err := preserveRuntimeState(dir, ref.ID == identity.ManagerAgentID)
 	if err != nil {
 		return err
 	}
@@ -996,11 +1001,11 @@ func (r *Runtime) ensureSession(ctx context.Context, spec SessionSpec, initializ
 		return nil, err
 	}
 	if !spec.PreserveSkills && (initializeSkills || (spec.ExecutionMode == ExecutionModeReadOnly && r.deps.ResolveRoomProfile == nil)) {
-		if err := r.seedCodexHomeSkillsForExecutionMode(spec.CodexHomeDir, spec.ExecutionMode); err != nil {
+		if err := r.seedCodexHomeSkillsForExecutionMode(spec.AgentID, spec.CodexHomeDir, spec.ExecutionMode); err != nil {
 			return nil, err
 		}
 	}
-	if initializeSkills {
+	if initializeSkills && spec.ExecutionMode != ExecutionModeReadOnly {
 		if err := r.seedAgentWorkspaceSkills(spec); err != nil {
 			return nil, err
 		}
@@ -1008,14 +1013,14 @@ func (r *Runtime) ensureSession(ctx context.Context, spec SessionSpec, initializ
 	if err := r.syncManagerTemplateSkills(spec.AgentID, spec.CodexHomeDir); err != nil {
 		return nil, err
 	}
-	if err := r.refreshCodexHomeAgentsFile(ctx, agentruntime.Handle{RuntimeID: runtimeID}, spec.CodexHomeDir); err != nil {
-		return nil, err
-	}
 	skillStates, err := r.conversationSkillStates(spec.CodexHomeDir, spec.ExecutionMode, agentRef.SkillStates)
 	if err != nil {
 		return nil, err
 	}
 	if err := r.writeSkillStates(spec.CodexHomeDir, skillStates); err != nil {
+		return nil, err
+	}
+	if err := r.refreshCodexHomeAgentsFile(ctx, agentruntime.Handle{RuntimeID: runtimeID}, spec.CodexHomeDir); err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(spec.BinaryPath) == "" {
@@ -1130,14 +1135,11 @@ func (r *Runtime) hydratePersistedSession(ctx context.Context, manager *appServe
 		return nil, err
 	}
 	if !spec.PreserveSkills && spec.ExecutionMode == ExecutionModeReadOnly && r.deps.ResolveRoomProfile == nil {
-		if err := r.seedCodexHomeSkillsForExecutionMode(spec.CodexHomeDir, spec.ExecutionMode); err != nil {
+		if err := r.seedCodexHomeSkillsForExecutionMode(spec.AgentID, spec.CodexHomeDir, spec.ExecutionMode); err != nil {
 			return nil, err
 		}
 	}
 	if err := r.syncManagerTemplateSkills(spec.AgentID, spec.CodexHomeDir); err != nil {
-		return nil, err
-	}
-	if err := r.refreshCodexHomeAgentsFile(ctx, agentruntime.Handle{RuntimeID: runtimeID}, spec.CodexHomeDir); err != nil {
 		return nil, err
 	}
 	skillStates, err := r.conversationSkillStates(spec.CodexHomeDir, spec.ExecutionMode, agentRef.SkillStates)
@@ -1145,6 +1147,9 @@ func (r *Runtime) hydratePersistedSession(ctx context.Context, manager *appServe
 		return nil, err
 	}
 	if err := r.writeSkillStates(spec.CodexHomeDir, skillStates); err != nil {
+		return nil, err
+	}
+	if err := r.refreshCodexHomeAgentsFile(ctx, agentruntime.Handle{RuntimeID: runtimeID}, spec.CodexHomeDir); err != nil {
 		return nil, err
 	}
 	if ctx == nil {
@@ -1274,10 +1279,10 @@ func (r *Runtime) seedCodexHomeConfig(runtimeCodexHome, workspaceDir string, pro
 }
 
 func (r *Runtime) seedCodexHomeSkills(runtimeCodexHome string) error {
-	return r.seedCodexHomeSkillsForExecutionMode(runtimeCodexHome, ExecutionModeStandard)
+	return r.seedCodexHomeSkillsForExecutionMode("", runtimeCodexHome, ExecutionModeStandard)
 }
 
-func (r *Runtime) seedCodexHomeSkillsForExecutionMode(runtimeCodexHome, executionMode string) error {
+func (r *Runtime) seedCodexHomeSkillsForExecutionMode(agentID, runtimeCodexHome, executionMode string) error {
 	runtimeCodexHome = strings.TrimSpace(runtimeCodexHome)
 	if runtimeCodexHome == "" {
 		return fmt.Errorf("codex home dir is required")
@@ -1285,9 +1290,8 @@ func (r *Runtime) seedCodexHomeSkillsForExecutionMode(runtimeCodexHome, executio
 
 	targetRoot := filepath.Join(runtimeCodexHome, "skills")
 	if executionMode == ExecutionModeReadOnly {
-		if err := r.removeAll(targetRoot); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("reset read-only runtime codex skills %s: %w", targetRoot, err)
-		}
+		// Keep user files intact. conversationSkillStates disables installed
+		// skills before launch, and the app server disables system skills.
 		if err := r.mkdirAll(targetRoot, 0o755); err != nil {
 			return fmt.Errorf("create read-only runtime codex skills %s: %w", targetRoot, err)
 		}
@@ -1310,9 +1314,14 @@ func (r *Runtime) seedCodexHomeSkillsForExecutionMode(runtimeCodexHome, executio
 		entries = nil
 	}
 
+	// Protect both installed copies and names left in a previous host manifest.
+	manager := canonicalRuntimeAgentID(agentID) == identity.ManagerAgentID
+	protected := func(name string) bool {
+		return manager && managerControlSkill(name)
+	}
 	currentHostSkills := make([]string, 0, len(entries))
 	for _, entry := range entries {
-		if name := safeSkillEntryName(entry.Name()); name != "" {
+		if name := safeSkillEntryName(entry.Name()); name != "" && !protected(name) {
 			currentHostSkills = append(currentHostSkills, name)
 		}
 	}
@@ -1321,6 +1330,9 @@ func (r *Runtime) seedCodexHomeSkillsForExecutionMode(runtimeCodexHome, executio
 		return fmt.Errorf("create runtime codex skills %s: %w", targetRoot, err)
 	}
 	for _, name := range previousHostSkills {
+		if protected(name) {
+			continue
+		}
 		if err := r.removeAll(filepath.Join(targetRoot, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("remove previously managed host codex skill %q: %w", name, err)
 		}
@@ -1332,7 +1344,7 @@ func (r *Runtime) seedCodexHomeSkillsForExecutionMode(runtimeCodexHome, executio
 	}
 
 	if len(entries) > 0 {
-		if err := r.copyDir(sourceRoot, targetRoot); err != nil {
+		if err := r.copyDirExcept(sourceRoot, targetRoot, protected); err != nil {
 			return fmt.Errorf("seed runtime codex skills %s: %w", targetRoot, err)
 		}
 	}
@@ -1376,6 +1388,14 @@ func (r *Runtime) readHostSkillsManifest(runtimeCodexHome string) ([]string, err
 	return names, nil
 }
 
+func managerControlSkill(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "csgclaw", "agent-creator", "agent-management":
+		return true
+	}
+	return false
+}
+
 func safeSkillEntryName(name string) string {
 	name = strings.TrimSpace(name)
 	if name == "" || name == "." || name == ".." || filepath.Base(name) != name {
@@ -1398,12 +1418,12 @@ func (r *Runtime) seedCodexHomeWorkspaceSkills(agentID, workspaceDir, runtimeCod
 		return fmt.Errorf("read codex workspace skills %s: %w", sourceRoot, err)
 	}
 	managerSkills := map[string]struct{}{}
-	if canonicalRuntimeAgentID(agentID) == identity.ManagerAgentID {
+	manager := canonicalRuntimeAgentID(agentID) == identity.ManagerAgentID
+	if manager {
 		names, err := managerTemplateSkillNames()
 		if err != nil {
 			return err
 		}
-		managerSkills = make(map[string]struct{}, len(names))
 		for _, name := range names {
 			managerSkills[name] = struct{}{}
 		}
@@ -1419,7 +1439,7 @@ func (r *Runtime) seedCodexHomeWorkspaceSkills(agentID, workspaceDir, runtimeCod
 		}
 		source := filepath.Join(sourceRoot, name)
 		target := filepath.Join(targetRoot, name)
-		if _, isManagerSkill := managerSkills[name]; isManagerSkill {
+		if _, isManagerSkill := managerSkills[name]; isManagerSkill || (manager && managerControlSkill(name)) {
 			if _, err := r.stat(target); err == nil {
 				continue
 			} else if !errors.Is(err, os.ErrNotExist) {
@@ -1463,6 +1483,9 @@ func (r *Runtime) syncManagerTemplateSkills(agentID, runtimeCodexHome string) er
 	source := templateembed.FS()
 	sourceRoot := pathpkg.Join(templateembed.CodexManagerRoot, templateembed.SkillsDirName)
 	targetRoot := filepath.Join(runtimeCodexHome, "skills")
+	if err := runtimeworkspace.RemoveRetiredManagerSkills(targetRoot); err != nil {
+		return err
+	}
 	for _, name := range []string{"basics", "agent-teams"} {
 		if err := r.removeAll(filepath.Join(targetRoot, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("remove legacy manager codex skill %q: %w", name, err)
@@ -1673,12 +1696,21 @@ func (r *Runtime) refreshCodexHomeAgentsFileWithFragments(ctx context.Context, h
 	if opts, err := conversationRuntimeOptions(agentRef.RuntimeOptions); err == nil && opts.ExecutionMode == ExecutionModeReadOnly {
 		instructions = strings.TrimSpace(instructions + "\n\n" + readOnlyRuntimeInstructions)
 	}
-	block := runtimeinstructions.RenderRuntimeAgentsInstructionsBlockWithOptions(agentRef.ID, instructions, runtimeinstructions.RuntimeManagedInstructionsOptions{
-		AgentMCP:   strings.TrimSpace(agentRef.Profile.Env[agentAccessTokenEnv]) != "",
-		Extensions: fragments,
-		CLIPath:    agentRef.Profile.Env["CSGCLAW_CLI"],
-	})
 	isManager := canonicalRuntimeAgentID(agentRef.ID) == identity.ManagerAgentID
+	if isManager {
+		reason := ""
+		layout := agentruntime.Layout{SkillsRoot: filepath.Join(codexHomeDir, "skills")}
+		state, err := r.SkillDiskSync(layout, "csgclaw", true, agentRef.RuntimeOptions)
+		if err != nil || state != "in_sync" || !skill.Enabled(agentRef.SkillStates, "csgclaw") {
+			reason = "disabled or restricted by runtime configuration"
+		} else if err := skillbuiltin.CheckManagerSkill(layout.SkillsRoot); err != nil {
+			reason = "missing, modified or incomplete"
+		}
+		if reason != "" {
+			fragments = append(fragments, "The bundled csgclaw skill is "+reason+". Do not run its management workflows or slash commands. Explain the limitation and ask the user to check the skill configuration or restore an official copy after backing up edits. Continue unrelated work.")
+		}
+	}
+	verified := false
 	if isManager {
 		target, unlock, err := r.lockManagerInstructions(ctx, path)
 		if err != nil {
@@ -1691,13 +1723,20 @@ func (r *Runtime) refreshCodexHomeAgentsFileWithFragments(ctx context.Context, h
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("read codex home AGENTS.md %s: %w", path, err)
 	}
+	if isManager && needsManagerSkillRedirect(codexHomeDir, agentRef.RuntimeOptions, string(current), instructions) {
+		fragments = append(fragments, managerSkillRedirect)
+	}
+	block := runtimeinstructions.RenderRuntimeAgentsInstructionsBlockWithOptions(agentRef.ID, instructions, runtimeinstructions.RuntimeManagedInstructionsOptions{
+		AgentMCP:   strings.TrimSpace(agentRef.Profile.Env[agentAccessTokenEnv]) != "",
+		Extensions: fragments,
+		CLIPath:    agentRef.Profile.Env["CSGCLAW_CLI"],
+	})
 	var merged string
 	if isManager {
 		raw, err := managerTemplate()
 		if err != nil {
 			return fmt.Errorf("read manager codex template: %w", err)
 		}
-		var verified bool
 		merged, verified = mergeManagerInstructions(string(current), string(raw), block)
 		if verified {
 			delete(r.managerInstructionsWarn, path)
@@ -1707,11 +1746,15 @@ func (r *Runtime) refreshCodexHomeAgentsFileWithFragments(ctx context.Context, h
 	} else {
 		merged = mergeAgentsInstructionsBlock(string(current), block)
 	}
-	if err == nil && string(current) == merged {
-		return nil
+	if err != nil || string(current) != merged {
+		if err := r.writeInstructions(path, []byte(merged), isManager); err != nil {
+			return fmt.Errorf("write codex home AGENTS.md %s: %w", path, err)
+		}
 	}
-	if err := r.writeInstructions(path, []byte(merged), isManager); err != nil {
-		return fmt.Errorf("write codex home AGENTS.md %s: %w", path, err)
+	if verified && path == filepath.Join(codexHomeDir, "AGENTS.md") {
+		if err := migrateManagerWorkspace(codexHomeDir); err != nil {
+			slog.Warn("preserving legacy Manager workspace after migration failure", "error", err)
+		}
 	}
 	return nil
 }
@@ -2192,6 +2235,10 @@ func (r *Runtime) openFile(path string, flag int, mode os.FileMode) (*os.File, e
 }
 
 func (r *Runtime) copyDir(srcRoot, dstRoot string) error {
+	return r.copyDirExcept(srcRoot, dstRoot, nil)
+}
+
+func (r *Runtime) copyDirExcept(srcRoot, dstRoot string, skipTopLevel func(string) bool) error {
 	srcRoot = strings.TrimSpace(srcRoot)
 	dstRoot = strings.TrimSpace(dstRoot)
 	if srcRoot == "" || dstRoot == "" {
@@ -2207,6 +2254,12 @@ func (r *Runtime) copyDir(srcRoot, dstRoot string) error {
 		}
 		if rel == "." {
 			return r.mkdirAll(dstRoot, 0o755)
+		}
+		if skipTopLevel != nil && skipTopLevel(rel) {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
 		}
 		dstPath := filepath.Join(dstRoot, rel)
 		info, err := d.Info()

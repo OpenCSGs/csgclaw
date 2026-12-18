@@ -658,6 +658,14 @@ func (s *Controller) ensureCodexManager(ctx context.Context, forceRecreate bool)
 	// Restore user skills before filling optional defaults. The preservation
 	// transaction must retain their original contents and installation origins.
 	s.syncManagerBundledSkills()
+	// Re-evaluate availability after restored skills replace the initial set.
+	if refresher, ok := runtimeImpl.(interface {
+		RefreshCodexHomeAgentsFile(context.Context, agentruntime.Handle) error
+	}); ok && (skillsPreservation != nil || s.deferBundledSkills) {
+		if err := refresher.RefreshCodexHomeAgentsFile(ctx, handle); err != nil {
+			return Agent{}, fmt.Errorf("refresh restored Manager instructions: %w", err)
+		}
+	}
 	if err := s.observeStartedExtensions(ctx, ManagerUserID); err != nil {
 		return Agent{}, err
 	}

@@ -96,7 +96,7 @@ csgclaw-cli template delete --id <local-template-id> --request-confirmation --co
 csgclaw-cli template delete --id <local-template-id> --confirmation-id <interaction-id>
 ```
 
-只有在用户明确说“跳过确认/直接删”时，才使用：
+内置 Manager 必须等待确认卡的结构化答复，不能用 `--confirm` 跳过确认。仅在外部终端、用户明确说“跳过确认/直接删”时，才使用：
 
 ```bash
 csgclaw-cli template delete --id <local-template-id> --confirm <local-template-id>

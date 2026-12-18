@@ -7388,12 +7388,12 @@ func TestRecreateRefreshesBuiltInSkillsAndPreservesUserSkills(t *testing.T) {
 	if err != nil {
 		t.Fatalf("agentWorkspaceRoot() error = %v", err)
 	}
-	builtInSkillPath := filepath.Join(workspaceRoot, "skills", "agent-creator", "SKILL.md")
+	builtInSkillPath := filepath.Join(workspaceRoot, "skills", "feishu", "SKILL.md")
 	if err := os.MkdirAll(filepath.Dir(builtInSkillPath), 0o755); err != nil {
-		t.Fatalf("MkdirAll(agent-creator) error = %v", err)
+		t.Fatalf("MkdirAll(feishu) error = %v", err)
 	}
-	if err := os.WriteFile(builtInSkillPath, []byte("# Locally Edited Agent Creator\n"), 0o644); err != nil {
-		t.Fatalf("WriteFile(agent-creator) error = %v", err)
+	if err := os.WriteFile(builtInSkillPath, []byte("# Locally Edited Feishu\n"), 0o644); err != nil {
+		t.Fatalf("WriteFile(feishu) error = %v", err)
 	}
 	userSkillPath := filepath.Join(workspaceRoot, "skills", "impeccable", "SKILL.md")
 	if err := os.MkdirAll(filepath.Dir(userSkillPath), 0o755); err != nil {
@@ -7411,23 +7411,23 @@ func TestRecreateRefreshesBuiltInSkillsAndPreservesUserSkills(t *testing.T) {
 		t.Fatal("Recreate().AgentProfile.EnvRestartRequired = true, want false")
 	}
 
-	wantBuiltIn, err := templateembed.FS().Open(templateembed.CodexManagerRoot + "/skills/agent-creator/SKILL.md")
+	wantBuiltIn, err := templateembed.FS().Open(templateembed.CodexManagerRoot + "/skills/feishu/SKILL.md")
 	if err != nil {
-		t.Fatalf("open embedded agent-creator skill: %v", err)
+		t.Fatalf("open embedded feishu skill: %v", err)
 	}
 	defer func() {
 		_ = wantBuiltIn.Close()
 	}()
 	wantBuiltInData, err := io.ReadAll(wantBuiltIn)
 	if err != nil {
-		t.Fatalf("read embedded agent-creator skill: %v", err)
+		t.Fatalf("read embedded feishu skill: %v", err)
 	}
 	gotBuiltInData, err := os.ReadFile(builtInSkillPath)
 	if err != nil {
-		t.Fatalf("ReadFile(agent-creator) error = %v", err)
+		t.Fatalf("ReadFile(feishu) error = %v", err)
 	}
 	if string(gotBuiltInData) != string(wantBuiltInData) {
-		t.Fatalf("agent-creator after recreate = %q, want embedded template content", string(gotBuiltInData))
+		t.Fatalf("feishu after recreate = %q, want embedded template content", string(gotBuiltInData))
 	}
 	userData, err := os.ReadFile(userSkillPath)
 	if err != nil || string(userData) != "# Impeccable\n" {

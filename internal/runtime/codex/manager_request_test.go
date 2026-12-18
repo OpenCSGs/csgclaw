@@ -64,6 +64,10 @@ func TestManagerInstructionRequest(t *testing.T) {
 	}
 	t.Logf("request verification with %s", strings.TrimSpace(string(output)))
 	rawTemplate := managerTemplateText(t)
+	legacy, err := os.ReadFile("testdata/manager-v0.12.0.md")
+	if err != nil {
+		t.Fatal(err)
+	}
 	template := strings.TrimSpace(rawTemplate)
 	const prompt = "Reply OK to synthetic request."
 	const policy = "Synthetic managed restriction"
@@ -114,6 +118,11 @@ func TestManagerInstructionRequest(t *testing.T) {
 			text := strings.Join(parts, "\n")
 			if strings.Contains(text, prompt) && captured.CompareAndSwap(false, true) {
 				count := strings.Count(text, template)
+				if sc.name == "restore" || sc.name == "migrate" {
+					if strings.Contains(text, strings.TrimSpace(string(legacy))) != (sc.name == "restore") {
+						t.Error("unexpected legacy Manager workspace instructions")
+					}
+				}
 				tokens, err := codec.Count(text)
 				if err != nil {
 					t.Error(err)
@@ -259,8 +268,8 @@ data: {"type":"response.completed","response":{"id":"test","usage":{"input_token
 		{"restart", "", 1, 1},
 		{"restart-again", "", 1, 2},
 		{"unverified-copy", rawTemplate, 2, 0},
-		{"migrate", rawTemplate, 1, 1},
-		{"restore", rawTemplate, 2, 1},
+		{"migrate", string(legacy), 1, 1},
+		{"restore", string(legacy), 1, 1},
 		{"project", projectRule, 1, 0},
 		{"custom-home", projectRule, 0, 0},
 		{"legacy-with-project-addition", rawTemplate + "\n" + projectRule, 2, 0},

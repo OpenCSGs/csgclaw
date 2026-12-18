@@ -96,12 +96,12 @@ csgclaw-cli participant bind \
 - `--agent` 支持名称或 ID。
 - 不要把 App Secret 写进聊天、日志、文档。
 
-## 5. 绑定飞书用户
+## 5. 绑定飞书管理员（当前仅支持管理员）
 
 ```bash
 csgclaw-cli participant bind \
   --channel feishu \
-  --feishu-kind human \
+  --feishu-kind human --admin \
   --open-id ou_xxxxxxxxxxxx \
   --name "张三"
 ```

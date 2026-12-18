@@ -67,7 +67,7 @@ csgclaw-cli --endpoint <url> agent list     # ✅
 csgclaw-cli agent list -o json              # ❌ flag provided but not defined
 ```
 
-> `agent exec` / `agent run` 的本地 `-o` 是 `--output-last-message`，不是输出格式；要 JSON 输出请把全局 `-o json` 放在 `agent` 前，或用 `--format json` / `--json`。
+> `agent exec` / `agent run` 的本地 `-o` 是 `--output-last-message`，不是输出格式；用 `--format json` 输出 JSON，或用 `--json` 输出 JSONL。
 
 ## 4. 输出格式
 
@@ -126,15 +126,15 @@ python3 <skill-dir>/scripts/csgclaw_cli.py monitor-task --task <task-id> --timeo
 - 禁止在循环里调用；每次调用都重复传同样历史，无法缓存。
 
 ```bash
-# 用 helper：只拉一次，原始 JSON 落盘，输出轻量摘要
+# 用 helper：只拉一次，只保存轻量摘要
 python3 "<本技能目录>/scripts/csgclaw_cli.py" rooms --refresh
 python3 "<本技能目录>/scripts/csgclaw_cli.py" rooms --query "协作空间" --direct false
 python3 "<本技能目录>/scripts/csgclaw_cli.py" rooms --id room-xxxxx
 ```
 
-- 缓存位置由 `CSGCLAW_SKILL_STATE_DIR` 决定（默认是各平台缓存目录）：`rooms.json` 是原始大对象（实测约 97 MB），`rooms-index.json` 是轻量索引（约 220 KB）；日常查询只读索引，`--refresh` 才重新拉取原始数据。
+- 缓存位置由 `CSGCLAW_SKILL_STATE_DIR` 决定（默认是各平台缓存目录）：只保存轻量索引，不保存原始聊天记录。`rooms-index-<摘要>.json` 是轻量索引（约 220 KB）；日常查询只读索引，`--refresh` 才重新拉取原始数据。
 - 摘要字段：`id/title/type/is_direct/task_session/source_team_id/member_names/last_message_at/message_count`；`last_message_at` 和 `message_count` 由 helper 从 `messages[]` 计算。
-- 需要原始字段时直接读缓存文件，**不要**再次裸跑 `room list`。
+- 房间索引和状态缓存按服务地址、访问令牌和调用方 ID 隔离。查询时沿用刷新时的参数或环境变量。升级后首次使用请运行 `rooms --refresh`，空列表也是有效缓存。旧版共享缓存不会自动读取或删除。若多个身份共用相同地址且没有独立凭证，请分别设置 `CSGCLAW_SKILL_STATE_DIR`。
 - `verify-task` 默认复用该索引；目标房间不在缓存时自动刷新一次，`--refresh-rooms` 可强制刷新。
 
 #### `message list`：按 message id 增量

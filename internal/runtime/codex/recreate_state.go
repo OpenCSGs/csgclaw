@@ -35,8 +35,8 @@ type preservedRuntimeEntry struct {
 	restored bool
 }
 
-func preserveRuntimeState(runtimeDir string) (*preservedRuntimeState, error) {
-	relativePaths, err := recreatePersistentPaths(runtimeDir)
+func preserveRuntimeState(runtimeDir string, manager bool) (*preservedRuntimeState, error) {
+	relativePaths, err := recreatePersistentPaths(runtimeDir, manager)
 	if err != nil {
 		return nil, err
 	}
@@ -64,9 +64,13 @@ func preserveRuntimeState(runtimeDir string) (*preservedRuntimeState, error) {
 	return preserved, nil
 }
 
-func recreatePersistentPaths(runtimeDir string) ([]string, error) {
+func recreatePersistentPaths(runtimeDir string, manager bool) ([]string, error) {
 	seen := make(map[string]struct{})
-	for _, pattern := range recreatePersistentPathPatterns {
+	patterns := recreatePersistentPathPatterns
+	if manager {
+		patterns = append(patterns, filepath.Join(homeDirName, "AGENTS.md"), "manager-v0.12.0.md.bak", "manager-workspace-*.md.bak")
+	}
+	for _, pattern := range patterns {
 		matches, err := filepath.Glob(filepath.Join(runtimeDir, pattern))
 		if err != nil {
 			return nil, fmt.Errorf("resolve Codex recreate state pattern %q: %w", pattern, err)

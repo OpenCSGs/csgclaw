@@ -51,6 +51,8 @@ python3 "<本技能目录>/scripts/csgclaw_cli.py" monitor-task \
 
 输出包含：`status`、`classification.kind`、`classification.action`、`classification.transient`、`events`、`task` 摘要。不要只把原始 JSON 丢给用户。
 
+`terminal` 表示任务是否已到达本手册定义的终态。查询被拒绝、任务不可见或连续四次临时读取失败时，本次监控停止，返回 `status=unreachable`、`terminal=false`。不要据此重新派单。总超时时间包括每次读取和退避等待。
+
 ## 2.1 本地任务与云端私聊的监控差异
 
 | 执行者 | 监控方式 | 终态 | 失败恢复 |

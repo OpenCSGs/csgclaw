@@ -100,6 +100,11 @@ func TestManagerDirectManagementAndDeletionConfirmation(t *testing.T) {
 	request(profile.APIKey, http.MethodPost, publicationPath, map[string]any{"endpoint": "https://relay.example"}, 403)
 	request(profile.APIKey, http.MethodDelete, publicationPath, nil, 403)
 	agentPath := "/api/v1/agents/" + alice.ID
+	// The bundled skill must use participant creation and scoped worker reads.
+	request(profile.APIKey, http.MethodPost, "/api/v1/agents", nil, http.StatusForbidden)
+	request(profile.APIKey, http.MethodGet, agentPath+"/logs", nil, http.StatusForbidden)
+	request(profile.APIKey, http.MethodGet, agentPath+"/tools", nil, http.StatusForbidden)
+	request(profile.APIKey, http.MethodDelete, agentPath, nil, http.StatusForbidden)
 	repoPath := agentPath + "/connectors/scion/repository"
 	repoPayload := map[string]string{"resource_id": "scion", "repository": "https://scion.opencsg.com/alice/repo"}
 	if data := request(profile.APIKey, http.MethodPost, repoPath, repoPayload, http.StatusUnauthorized); !strings.Contains(string(data), "scion_account_required") {

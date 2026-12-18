@@ -23,7 +23,7 @@ import (
 
 func TestWorkspaceSkillSummariesRecognizeEmbeddedSources(t *testing.T) {
 	workspace, agent, root := newSkillSourceWorkspace(t, RuntimeKindCodex, RoleManager)
-	const name = "agent-creator"
+	const name = "feishu"
 	copySkillSourceFixture(t, root, name, skillsystem.SkillSource{
 		FS: templateembed.FS(), RootPath: path.Join(templateembed.CodexManagerRoot, "skills", name),
 	})
@@ -132,10 +132,10 @@ func TestWorkspaceSkillSummariesRequireCompleteBuiltinContent(t *testing.T) {
 
 func TestWorkspaceSkillSummariesUseCurrentRuntimeTemplate(t *testing.T) {
 	workspace, agent, root := newSkillSourceWorkspace(t, RuntimeKindDSH, RoleWorker)
-	copySkillSourceFixture(t, root, "agent-creator", skillsystem.SkillSource{
-		FS: templateembed.FS(), RootPath: path.Join(templateembed.CodexManagerRoot, "skills", "agent-creator"),
+	copySkillSourceFixture(t, root, "feishu", skillsystem.SkillSource{
+		FS: templateembed.FS(), RootPath: path.Join(templateembed.CodexManagerRoot, "skills", "feishu"),
 	})
-	assertSkillSourceSummaries(t, workspace, agent.ID, map[string]string{"agent-creator": skillinstall.SourceUnknown})
+	assertSkillSourceSummaries(t, workspace, agent.ID, map[string]string{"feishu": skillinstall.SourceUnknown})
 }
 
 func TestWorkspaceSkillSummariesHandleDamagedRecordsAndCancellation(t *testing.T) {
@@ -242,7 +242,7 @@ func assertSkillSourceSummaries(t *testing.T, workspace *WorkspaceService, agent
 func TestWorkspaceSkillSourceUnavailableFilesRemainUnknown(t *testing.T) {
 	root := t.TempDir()
 	agent := Agent{RuntimeKind: RuntimeKindDSH, Role: RoleWorker}
-	items := []skilllocal.SkillSummary{{Name: "agent-creator", Source: skillinstall.SourceUnknown}}
+	items := []skilllocal.SkillSummary{{Name: "feishu", Source: skillinstall.SourceUnknown}}
 	summaries, err := workspaceSkillSummaries(context.Background(), root, agent, items)
 	if err != nil || len(summaries) != 1 || summaries[0].Source != skillinstall.SourceUnknown {
 		t.Fatalf("missing bundle summary = %+v, %v", summaries, err)

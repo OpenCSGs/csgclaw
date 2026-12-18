@@ -13,6 +13,13 @@ metadata:
 >
 > **默认姿态**：能自己处理的就自己处理；只有异步、长任务、独立交付、专业分工、跟踪/验收/审批或隔离上下文时才工单化；不要默认多智能体。
 
+## 内置 Manager 的权限边界（优先于下面的通用示例）
+
+- 只有在用户与 Manager 私聊中明确要求管理资源时才执行管理操作。按当前身份调用 CLI，不能改用外部账号或切换凭证。遇到权限拒绝，停止该操作并说明限制。
+- 新建 Worker（包括团队补员、创建并绑定飞书智能体）只用 `participant create --channel csgclaw --type agent --bind create --role worker`，详见 agents.md §3.4。不要执行 `agent create` 或替换已有智能体。
+- 用 `agent list` 和 `agent get --id <id>` 核对 Worker。不可查看 Worker 日志、切换工具权限或永久删除 Worker；不能用归档代替删除。说明未验证项，交由用户在有权限的界面或外部 CLI 处理。
+- 本文及各参考手册中的外部 CLI 示例不授予 Manager 额外权限。只读会话不执行写操作。
+
 ## 1. 十二条硬约束
 
 1. **自己优先**：当前 Agent 能在一轮内完成 → 直接做，不建任务。
@@ -105,10 +112,10 @@ Team（角色模板）→ room create --type on_demand --team <team-id>
     → task submit → plan → dispatch → claim / update / review / report
 ```
 
-`room create --team` 要带 `--creator-id <人类 participant>`、`--member-ids <pt-manager>,<pt-worker>,...`、`--request-id <team-id>-collab-v1`；建完 `rooms --refresh --id <room-id>` 并确认：
+`room create --team` 要带 `--creator-id <人类 participant>`、`--request-id <team-id>-collab-v1`；团队负责人和成员由 `--team` 自动加入，额外参与者建房后用 `member create` 添加。建完 `rooms --refresh --id <room-id>` 并确认：
 
 - `type=on_demand`、`task_session=true`、`source_team_id=<team-id>`（`--team` 会同时写入后两者）；
-- 团队成员的 **user_id** 都在 `room.members`（创建用 participant ID，回读是 user_id）；
+- 团队成员的 **user_id** 都在 `room.members`；
 - `team get` 没有可靠的 `room_id`，用房间的 `source_team_id` 反查；
 - 外部角色用 `member create` 加入，并在房间首条说明/父任务 body 写清负责、不负责、可访问、禁止、退出/保留策略；
 - CLI 没有 `room get`、房间级 guide 更新、移除成员命令，走 GUI；
@@ -118,7 +125,7 @@ Team（角色模板）→ room create --type on_demand --team <team-id>
 
 - “停/改/取消/全部终止” → 先读 `task-control.md`：盘点活跃任务，先停派发再停执行；停止请求不等于已停止。
 - 房间父任务：`task stop` → 等运行中子任务确认 → `task report --outcome stopped`（`409 stop saved` 表示还有执行未确认）。
-- 单 Agent 任务：没有原生 cancel；先 `task message` 协作式停止，必要时标 `blocked/failed`；停整个 Agent 前先确认影响。
+- 单 Agent 任务：没有原生 cancel；先向任务所在房间发送 `message create --room-id <task.room_id> --sender-id <participant-id> --content "<停止请求>"` 协作式停止，必要时标 `blocked/failed`；停整个 Agent 前先确认影响。
 - 固定 DAG：优先原生房间任务 `depends_on_refs`；确认节点/依赖/验收/失败策略并记录 plan hash；只 dispatch ready 节点，不自动 append/换人/扩范围；多层或跨单 Agent 才用固定 Runner（`dag-mode.md`）。
 
 ## 5. 创建后必须做可见性自检（P0）
@@ -157,7 +164,7 @@ python3 "<本技能目录>/scripts/csgclaw_cli.py" verify-task --task <task-id> 
 ## 7. 修改其他 Agent 与安全
 
 - Super Agent **可以**改其他 Agent 的人设、技能、模型/provider：先读后写、留改前快照、一次只改一类、说明影响、改完等 `running` 并做最小调用。
-- 工具控制单独走 `agent tool list/show/enable/disable`；`requires_authorization` 的控制项由用户确认/授权；`restart_required=true` 重启后回读。
+- 有权限的外部 CLI 用户可通过 `agent tool list/show/enable/disable` 管理工具；`requires_authorization` 的控制项由用户确认/授权；`restart_required=true` 重启后回读。
 - 目标是自己时：不 stop/start 自己（对话可能中断）；命令中断先 `agent get` 看是否已写入，不盲目重复。**任何 Agent 不得 archive/delete 自己。**
 - 删除/归档/覆盖/发布/批量拉人/绑定连接器/改权限：先确认；不默认 `--force`；重试幂等；不打印密钥/token。
 - 云端 Agent：派单前确认数据出域、稳定性、非流式；没有本地 task 对象，不用 `task create --agent-id`/`monitor-task`，用 `message list --room-id` 有界轮询。

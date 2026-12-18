@@ -20,7 +20,7 @@
 | `bootstrap` 找不到桌面版 | 安装路径非默认或未安装 | 让用户确认 `CSGCLAW_APP`；macOS 常见 `/Applications/CSGClaw.app`，Windows 常见 `%LOCALAPPDATA%\Programs\CSGClaw\CSGClaw.exe` |
 | `bootstrap` 启动了但服务仍不可达 | 未登录/启动慢/endpoint 错 | 等 30–60 秒后 `bootstrap --no-launch`；检查登录与 `doctor`；不要让用户猜端口 |
 | 外部 Agent 收不到房间/任务更新 | 外部模式没有实时事件 | 用 `message list` / `task get` / `monitor-task` 主动轮询；不要假装收到推送 |
-| `flag provided but not defined: -o` | 全局参数放在子命令后，或把 `agent exec -o` 当成输出格式 | 全局 `-o json` 放在 `agent` 前；`agent exec` 内 `-o` 是 `--output-last-message`，JSON 用 `--format json` 或 `--json` |
+| `flag provided but not defined: -o` | 全局参数放在子命令后，或把 `agent exec -o` 当成输出格式 | 普通命令将全局 `-o json` 放在子命令前；`agent exec` 内 `-o` 是 `--output-last-message`，JSON 用 `--format json` 或 `--json` |
 | `unknown agent subcommand` / 新命令不存在 | 用了旧版 CLI（PATH 上的 CLI 与运行服务版本不一致；`agent chat/exec/tool` 需要 2026-12-15 之后的构建，桌面版 v0.13.0-beta.5 还没有） | 用 `CSGCLAW_CLI` 指向与运行服务匹配的 CLI，再 `init --refresh`；没有新 CLI 就退回 `task create --agent-id` / `agent update` 等既有命令 |
 | `connection refused` | 服务未启动或 endpoint 错 | 先确认服务与用户 endpoint；不要猜端口；`doctor --refresh` 看 `endpoint_source` |
 | `401 Unauthorized` | token 缺失/过期 | 检查 `CSGCLAW_ACCESS_TOKEN` 或 `--token`；不要在回复中打印 |
@@ -95,7 +95,7 @@
 
 | 现象 | 原因 | 处理 |
 | --- | --- | --- |
-| `room list` 输出近百 MB、`json.load` 报 `Expecting value` | 每个 room 内联完整 `messages[]`/`context_usage[]`；`| head`/`| jq` 提前截断会破坏 JSON | 用 `scripts/csgclaw_cli.py rooms --refresh` 落盘一次（`rooms.json` + 轻量 `rooms-index.json`），之后 `rooms --query/--id` 查索引；不要循环裸跑 |
+| `room list` 输出近百 MB、`json.load` 报 `Expecting value` | 每个 room 内联完整 `messages[]`/`context_usage[]`；`| head`/`| jq` 提前截断会破坏 JSON | 用 `scripts/csgclaw_cli.py rooms --refresh` 生成轻量索引 `rooms-index-<摘要>.json`，之后 `rooms --query/--id` 查索引；不要循环裸跑 |
 | 轮询 `message list` 越来越慢、内存上涨 | 每条消息 `turn_progress` 几十 KB，且每轮全量重拉 | 用 `scripts/csgclaw_cli.py chat --room <id>` 按 message id 增量 |
 | 生成中消息 `content` 空白但 `!= ""`、客户端提前判定“回复结束” | 零宽字符 `\u200b` 占位、内容原地增长；完成状态在 `-final` 后缀或 `metadata.csgclaw` 里 | 清洗 `\u200b/\ufeff/\u200c/\u200d`；完成判定看 `-final` → `delivery_kind=final` → `turn_progress.status` 终态；用 `chat` helper |
 | `sender_name/sender_type` 为 null | CLI 不回填发送者信息 | 用 `room.member_names` 建一次 id→名称映射 |

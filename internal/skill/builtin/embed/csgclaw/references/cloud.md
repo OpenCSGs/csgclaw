@@ -108,7 +108,7 @@ csgclaw-cli cloud unpublish --agent <local-agent-id> --request-confirmation --co
 csgclaw-cli cloud unpublish --agent <local-agent-id> --confirmation-id <interaction-id>
 ```
 
-只有在用户明确说“跳过确认/直接撤回”时，才使用：
+内置 Manager 必须等待确认卡的结构化答复，不能用 `--confirm` 跳过确认。仅在外部终端、用户明确说“跳过确认/直接撤回”时，才使用：
 
 ```bash
 csgclaw-cli cloud unpublish --agent <local-agent-id> --confirm <local-agent-id>

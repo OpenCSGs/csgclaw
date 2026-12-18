@@ -9,9 +9,11 @@ import (
 	"os"
 	pathpkg "path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
+	"csgclaw/internal/skill/installstate"
 	templateembed "csgclaw/internal/template/embed"
 )
 
@@ -75,6 +77,61 @@ func EnsureEmbeddedWorkspace(templateRoot, dstRoot string) error {
 		}
 		if err := copyWorkspaceFS(templateembed.FS(), source, target, "embedded "+part.source, seedFiles); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// RetiredManagerSkillNames identifies unchanged shipped copies in the old
+// workspace or Codex home. Preserve custom skills even if their names match.
+func RetiredManagerSkillNames(root string) []string {
+	info, err := os.Lstat(root)
+	if err != nil || !info.IsDir() {
+		return nil
+	}
+	var names []string
+	for name, digests := range map[string][]string{
+		"agent-creator": {
+			"19c80a8aa7dd680da33eb4b34906d21c159946382787da0feb4088c54591c26c", // 70836bae
+			"767a3cc084991f142e6f5b1bde3691fb977c646d65928316cd52c435dc039066", // 120a4231
+			"33d65e8963e22d5111df5c2f6041d136aff41bf75110548da00c422cfb33736c", // 65cf4941
+			"78f35a30e67af4ae2b91029ee4241d5f47cf3d9d729a6f2b9133097bdcd6fb78", // 5a70c1c5
+		},
+		"agent-management": {
+			"f3301361493456c769bee4fed722ef4687889791e01f9e01bfb7701dcc081efe", // ad85a5b3
+			"e7bb9d6d44ffb97500dea98d64dc0322f5095f17b56841b14c26e61da2eb88eb", // 4a1eeeab
+			"be0385c0fbef16d26e24e0b69036ae218b262bd354dbcc73c05e2453bb44b7e5", // d46d2731
+			"ed864a9fa063a5f54a0ec3087762bf6577f2b962d27ca30a9371952c020b3460", // 9c2a57e5
+		},
+	} {
+		dir := filepath.Join(root, name)
+		// Don't read links or special files in a user-owned directory.
+		err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if entry.IsDir() && path != dir && !(name == "agent-creator" && path == filepath.Join(dir, "agents")) {
+				return fs.ErrInvalid
+			}
+			if !entry.IsDir() && !entry.Type().IsRegular() {
+				return fs.ErrInvalid
+			}
+			return nil
+		})
+		if err != nil {
+			continue
+		}
+		if hash, err := installstate.BundleSHA256(dir); err == nil && slices.Contains(digests, hash) {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+func RemoveRetiredManagerSkills(root string) error {
+	for _, name := range RetiredManagerSkillNames(root) {
+		if err := os.RemoveAll(filepath.Join(root, name)); err != nil {
+			return fmt.Errorf("remove retired manager skill %q: %w", name, err)
 		}
 	}
 	return nil

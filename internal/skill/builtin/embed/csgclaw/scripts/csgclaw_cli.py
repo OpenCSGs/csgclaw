@@ -22,6 +22,7 @@ never prints tokens, and does not assume a specific user home or endpoint.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -67,8 +68,17 @@ def state_dir() -> Path:
     return (Path(xdg).expanduser() if xdg else home / ".cache") / "csgclaw-skill"
 
 
-def state_path() -> Path:
-    return state_dir() / "state.json"
+def cache_path(name: str, endpoint: str | None, token: str | None) -> Path:
+    # Mirror CLI argument precedence. Never reuse a legacy unscoped cache.
+    scope = [endpoint or os.environ.get("CSGCLAW_BASE_URL", ""),
+             token or os.environ.get("CSGCLAW_ACCESS_TOKEN", ""),
+             os.environ.get("CSGCLAW_CALLER_AGENT_ID", "")]
+    key = hashlib.sha256(json.dumps(scope).encode()).hexdigest()
+    return state_dir() / f"{name}-{key}.json"
+
+
+def state_path(endpoint: str | None = None, token: str | None = None) -> Path:
+    return cache_path("state", endpoint, token)
 
 
 def ttl_seconds() -> int:
@@ -81,8 +91,8 @@ def ttl_seconds() -> int:
         return DEFAULT_TTL_SECONDS
 
 
-def read_state() -> dict[str, Any] | None:
-    path = state_path()
+def read_state(endpoint: str | None = None, token: str | None = None) -> dict[str, Any] | None:
+    path = state_path(endpoint, token)
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
@@ -90,19 +100,22 @@ def read_state() -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
-def write_state(state: dict[str, Any]) -> None:
-    path = state_path()
+def write_private_json(path: Path, data: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".state-", suffix=".json", dir=str(path.parent))
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(prefix=".state-", suffix=".json", dir=str(path.parent))
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                json.dump(state, handle, ensure_ascii=False, indent=2)
-                handle.write("\n")
-            os.replace(tmp, path)
-        finally:
-            if os.path.exists(tmp):
-                os.unlink(tmp)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(data, handle, ensure_ascii=False, indent=2)
+            handle.write("\n")
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def write_state(state: dict[str, Any], endpoint: str | None, token: str | None) -> None:
+    try:
+        write_private_json(state_path(endpoint, token), state)
     except OSError:
         # A read-only home must not break the actual command.
         pass
@@ -175,7 +188,7 @@ def cli_candidates() -> list[str]:
     return candidates
 
 
-def find_cli_optional(use_cache: bool = True) -> str | None:
+def find_cli_optional(use_cache: bool = True, *, endpoint: str | None = None, token: str | None = None) -> str | None:
     """Return an executable CLI path, or None when nothing is found.
 
     An explicit ``CSGCLAW_CLI`` always wins over the cached path, so a newer
@@ -187,7 +200,7 @@ def find_cli_optional(use_cache: bool = True) -> str | None:
         if executable_ok(path):
             return str(path)
     if use_cache:
-        state = read_state()
+        state = read_state(endpoint, token)
         if state and state.get("schema") == SCHEMA:
             cached = state.get("cli")
             if isinstance(cached, str) and cached:
@@ -203,9 +216,9 @@ def find_cli_optional(use_cache: bool = True) -> str | None:
     return None
 
 
-def find_cli(use_cache: bool = True) -> str:
+def find_cli(use_cache: bool = True, *, endpoint: str | None = None, token: str | None = None) -> str:
     """Return an executable CLI path; CSGCLAW_CLI wins, then cached, then candidates."""
-    path = find_cli_optional(use_cache)
+    path = find_cli_optional(use_cache, endpoint=endpoint, token=token)
     if path:
         return path
     die(
@@ -288,12 +301,10 @@ def try_launch_app(path: str) -> str | None:
         return str(exc)
 
 
-def base_command(cli: str, args: list[str], output: str | None, endpoint: str | None, token: str | None) -> list[str]:
+def base_command(cli: str, args: list[str], output: str | None, endpoint: str | None) -> list[str]:
     command = [cli]
     if endpoint:
         command += ["--endpoint", endpoint]
-    if token:
-        command += ["--token", token]
     if output:
         command += ["-o", output]
     command += args
@@ -306,11 +317,15 @@ def run_cli(
     output: str | None = "json",
     endpoint: str | None = None,
     token: str | None = None,
-    timeout: int = 120,
+    timeout: float = 120,
+    raise_timeout: bool = False,
     cli: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    executable = cli or find_cli()
-    command = base_command(executable, args, output, endpoint, token)
+    executable = cli or find_cli(endpoint=endpoint, token=token)
+    command = base_command(executable, args, output, endpoint)
+    env = os.environ.copy()
+    if token:
+        env["CSGCLAW_ACCESS_TOKEN"] = token
     try:
         return subprocess.run(
             command,
@@ -319,10 +334,12 @@ def run_cli(
             errors="replace",
             capture_output=True,
             timeout=timeout,
-            env=os.environ.copy(),
+            env=env,
             shell=False,
         )
     except subprocess.TimeoutExpired:
+        if raise_timeout:
+            raise
         die(f"命令超时（{timeout}s）：{' '.join(args)}", 3)
     except OSError as exc:
         die(f"无法执行 csgclaw-cli：{exc}", 3)
@@ -384,7 +401,7 @@ def build_state(
         "checked_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "checked_at_epoch": time.time(),
         "ttl_seconds": ttl_seconds(),
-        "state_path": str(state_path()),
+        "state_path": str(state_path(endpoint, token)),
     }
     version = run_cli(["--version"], output=None, cli=cli, timeout=30)
     state["cli_version"] = (version.stdout or version.stderr).strip()
@@ -407,8 +424,8 @@ def build_state(
             return state
     state.update(counts)
     # Room totals come from the `rooms` index cache when it exists (cheap); never from a fresh `room list`.
-    cached_rooms, _room_meta = load_room_index()
-    if cached_rooms:
+    cached_rooms, room_meta = load_room_index(endpoint, token)
+    if room_meta:
         state["room_count"] = len(cached_rooms)
         state["room_count_source"] = "rooms-index-cache"
     else:
@@ -420,7 +437,7 @@ def build_state(
 def ensure_state(refresh: bool, endpoint: str | None, token: str | None, from_arg: bool = False) -> tuple[dict[str, Any], bool]:
     """Return (state, cached). Rebuild when stale, missing, mismatched or forced."""
     if not refresh:
-        state = read_state()
+        state = read_state(endpoint, token)
         age = state_age_seconds(state) if state else None
         if (
             state
@@ -445,7 +462,7 @@ def ensure_state(refresh: bool, endpoint: str | None, token: str | None, from_ar
                 ):
                     return state, True
     state = build_state(endpoint, token, from_arg=from_arg)
-    write_state(state)
+    write_state(state, endpoint, token)
     return state, False
 
 
@@ -519,7 +536,7 @@ def cmd_bootstrap(args: argparse.Namespace) -> int:
     elif not state.get("service_ok") and launched:
         state = wait_for_service(cli, args.endpoint, args.token, args.wait)
 
-    write_state(state)
+    write_state(state, args.endpoint, args.token)
     payload = {
         "ok": bool(state.get("service_ok")),
         "launched": launched,
@@ -541,9 +558,9 @@ def cmd_bootstrap(args: argparse.Namespace) -> int:
 
 
 def cmd_state(args: argparse.Namespace) -> int:
-    state = read_state()
+    state = read_state(args.endpoint, args.token)
     if not state:
-        print_json({"ok": False, "hint": "尚未初始化：运行 scripts/csgclaw_cli.py init", "state_path": str(state_path())})
+        print_json({"ok": False, "hint": "尚未初始化：运行 scripts/csgclaw_cli.py init", "state_path": str(state_path(args.endpoint, args.token))})
         return 1
     age = state_age_seconds(state)
     payload = {"ok": True, "cached": True, "age_seconds": round(age, 1) if age is not None else None, "ttl_seconds": ttl_seconds(), **state}
@@ -587,8 +604,8 @@ def match_score(item: dict[str, Any], query: str) -> tuple[int, str]:
 
 def cmd_resolve(args: argparse.Namespace) -> int:
     if args.kind == "room":
-        items, _meta = load_room_index()
-        if args.refresh or not items:
+        items, meta = load_room_index(args.endpoint, args.token)
+        if args.refresh or not meta:
             items, _fetched_at, error = refresh_room_index(args.endpoint, args.token, 180)
             if error:
                 print_json({"ok": False, "kind": "room", "error": error})
@@ -671,7 +688,7 @@ def cmd_wait_agent(args: argparse.Namespace) -> int:
                 print_json(last)
                 return 0
         if time.monotonic() >= deadline:
-            last["message"] = "等待超时：未达到 running/期望配置。请检查 agent logs，不要无限重试或连续重复修改。"
+            last["message"] = "等待超时：未达到 running/期望配置。请核对 agent get 返回的状态，不要无限重试或连续重复修改。"
             print_json(last)
             return 1
         time.sleep(args.interval)
@@ -740,16 +757,19 @@ def cmd_preflight_agent(args: argparse.Namespace) -> int:
         provider_id = model_config.get("model_provider_id") or ""
 
         log_lines: list[str] = []
-        log_proc = run_cli(["agent", "logs", aid, "-n", str(args.logs)], endpoint=args.endpoint, token=args.token, timeout=30)
-        if log_proc.returncode == 0:
-            try:
-                log_data = parse_json(log_proc.stdout)
-                log_text = log_data.get("logs", "") if isinstance(log_data, dict) else ""
-            except json.JSONDecodeError:
-                log_text = log_proc.stdout or ""
-            for line in str(log_text).splitlines():
-                if re.search(r"level=(ERROR|FATAL)|panic", line, re.IGNORECASE):
-                    log_lines.append(line.strip()[:300])
+        logs_checked = False
+        if os.environ.get("CSGCLAW_CALLER_AGENT_ID") not in {"agent-manager", "u-manager", "manager"}:
+            log_proc = run_cli(["agent", "logs", aid, "-n", str(args.logs)], endpoint=args.endpoint, token=args.token, timeout=30)
+            if log_proc.returncode == 0:
+                logs_checked = True
+                try:
+                    log_data = parse_json(log_proc.stdout)
+                    log_text = log_data.get("logs", "") if isinstance(log_data, dict) else ""
+                except json.JSONDecodeError:
+                    log_text = log_proc.stdout or ""
+                for line in str(log_text).splitlines():
+                    if re.search(r"level=(ERROR|FATAL)|panic", line, re.IGNORECASE):
+                        log_lines.append(line.strip()[:300])
         critical_logs = [
             line for line in log_lines
             if re.search(r"(model|provider).*(not found|unavailable|invalid|unknown|failed)|panic|fatal", line, re.IGNORECASE)
@@ -761,7 +781,8 @@ def cmd_preflight_agent(args: argparse.Namespace) -> int:
             "runtime_name": bool(runtime_name),
             "model_id": bool(model_id),
             "model_provider_id": bool(provider_id),
-            "fatal_or_model_log_error": not critical_logs,
+            "logs_checked": logs_checked,
+            "fatal_or_model_log_error": not critical_logs if logs_checked else None,
         }
         issues: list[str] = []
         if not checks["running"]:
@@ -826,12 +847,9 @@ def classify_task(status: str, text: str) -> dict[str, Any]:
     """Classify a task state and error text into an operator action."""
     low = text.lower()
     terminal = status in {"completed", "failed", "blocked", "cancelled"}
-    if re.search(r"task.*not found|unknown task|no such task|任务.*不存在", low):
-        return {"kind": "task_not_found", "transient": False, "terminal": True,
+    if status == "unreachable" and re.search(r"task.*not found|unknown task|no such task|任务.*不存在", low):
+        return {"kind": "task_not_found", "transient": False, "terminal": False,
                 "action": "fix_task_id", "reason": "任务 ID 不存在或不可见，检查 task list/get"}
-    if status == "unreachable":
-        return {"kind": "cli_unreachable", "transient": False, "terminal": True,
-                "action": "fix_cli_or_endpoint", "reason": "无法读取任务，先检查 CLI、连接和服务"}
     if status == "completed":
         return {"kind": "completed", "transient": False, "terminal": True,
                 "action": "deliver_result", "reason": "任务已完成，核对交付物并向用户汇报"}
@@ -841,12 +859,18 @@ def classify_task(status: str, text: str) -> dict[str, Any]:
     if re.search(r"\b429\b|too many requests|rate[ -]?limit|quota|限流", low):
         return {"kind": "rate_limited", "transient": True, "terminal": terminal,
                 "action": "retry_with_backoff", "reason": "模型/服务端限流，属于可重试错误"}
-    if re.search(r"\b(500|502|503|504)\b|bad gateway|service unavailable|gateway timeout|internal server error|兼容|compatib", low):
+    if re.search(r"\b5\d{2}\b|bad gateway|service unavailable|gateway timeout|internal server error|兼容|compatib", low):
         return {"kind": "provider_5xx", "transient": True, "terminal": terminal,
                 "action": "retry_with_backoff", "reason": "模型服务或上游兼容性错误，先退避重试"}
     if re.search(r"timeout|timed out|deadline exceeded|context canceled|超时", low):
         return {"kind": "timeout", "transient": True, "terminal": terminal,
                 "action": "retry_with_backoff", "reason": "调用超时，先确认原任务状态，避免重复执行"}
+    if status == "unreachable" and re.search(r"connection (reset|refused|aborted)|unexpected eof|network is unreachable|temporary failure", low):
+        return {"kind": "network_error", "transient": True, "terminal": False,
+                "action": "retry_with_backoff", "reason": "连接暂时中断，退避重试"}
+    if status == "unreachable":
+        return {"kind": "cli_unreachable", "transient": False, "terminal": False,
+                "action": "fix_cli_or_endpoint", "reason": "无法读取任务，先检查 CLI、连接和服务"}
     if re.search(r"model.*(not found|invalid|unavailable|unknown)|provider.*(not found|invalid|unavailable|unknown)|模型.*(不存在|不可用|无效)", low):
         return {"kind": "model_config", "transient": False, "terminal": terminal,
                 "action": "fix_model_or_provider", "reason": "模型或 provider 配置错误，重试无效"}
@@ -872,26 +896,36 @@ def cmd_monitor_task(args: argparse.Namespace) -> int:
     interval = max(1.0, args.interval)
     max_interval = max(interval, args.max_interval)
     attempts = 0
+    poll_failures = 0
     last_status = ""
     unchanged = 0
     events: list[dict[str, Any]] = []
 
-    while True:
+    status = "unreachable"
+    item: dict[str, Any] = {}
+    cli = find_cli(endpoint=args.endpoint, token=args.token)
+    while (remaining := deadline - time.monotonic()) > 0:
         attempts += 1
-        proc = run_cli(["task", "get", "--task", args.task], endpoint=args.endpoint, token=args.token, timeout=45)
-        item: dict[str, Any] = {}
+        item = {}
         error = ""
-        if proc.returncode != 0:
-            error = (proc.stderr or proc.stdout).strip()
-        else:
-            try:
+        try:
+            proc = run_cli(["task", "get", "--task", args.task], endpoint=args.endpoint,
+                           token=args.token, cli=cli, timeout=min(45, remaining), raise_timeout=True)
+            if proc.returncode != 0:
+                error = (proc.stderr or proc.stdout).strip()
+            else:
                 values = normalize_items(parse_json(proc.stdout))
                 item = values[0] if values else {}
-            except json.JSONDecodeError:
-                error = "task get 返回了非 JSON"
+        except subprocess.TimeoutExpired:
+            error = "task get timeout"
+        except json.JSONDecodeError:
+            error = "task get 返回了非 JSON"
         status = str(item.get("status") or "unreachable")
-        text = "\n".join(str(item.get(key) or "") for key in ("error", "reason", "last_error", "result")) + "\n" + error
+        text = "\n".join(str(item.get(key) or "") for key in ("error", "reason", "last_error")) + "\n" + error
         classification = classify_task(status, text)
+        poll_failures = poll_failures + 1 if status == "unreachable" and classification["transient"] else 0
+        if poll_failures >= 4:
+            classification.update(action="continue_monitoring", reason="连续四次读取失败，任务状态未知，请稍后恢复监控")
         changed = status != last_status
         if not changed:
             unchanged += 1
@@ -908,39 +942,33 @@ def cmd_monitor_task(args: argparse.Namespace) -> int:
             **({"task": compact_task(item)} if item and (changed or attempts == 1) else {}),
             **({"error": error[:800]} if error else {}),
         }
-        if unchanged >= max(1, args.stale_after) and not classification["terminal"]:
+        if status != "unreachable" and unchanged >= max(1, args.stale_after) and not classification["terminal"]:
             event["warning"] = "stalled"
-            event["next_action"] = "检查 agent logs 和任务事件；必要时退避后重试或切换执行者"
+            event["next_action"] = "检查 agent get 和任务事件；必要时退避后重试或切换执行者"
         events.append(event)
-        if classification["terminal"]:
-            print_json({
-                "ok": status == "completed",
-                "task_id": args.task,
-                "terminal": True,
-                "status": status,
-                "attempts": attempts,
-                "elapsed_seconds": round(time.monotonic() - started, 1),
-                "classification": classification,
-                "task": compact_task(item),
-                "events": events,
-            })
-            return 0 if status == "completed" else 1
-        if time.monotonic() >= deadline:
-            print_json({
-                "ok": False,
-                "task_id": args.task,
-                "terminal": False,
-                "status": status,
-                "attempts": attempts,
-                "elapsed_seconds": round(time.monotonic() - started, 1),
-                "classification": {"kind": "monitoring_timeout", "transient": True, "terminal": False,
-                                   "action": "continue_monitoring", "reason": "本次监控窗口结束，任务仍未终态；不要重复派单"},
-                "task": compact_task(item),
-                "events": events,
-            })
-            return 1
-        time.sleep(interval)
+        stop_polling = status == "unreachable" and (not classification["transient"] or poll_failures >= 4)
+        if classification["terminal"] or stop_polling:
+            break
+        remaining = deadline - time.monotonic()
+        if remaining > 0:
+            time.sleep(min(interval, remaining))
         interval = min(max_interval, interval * 1.5)
+    else:
+        classification = {"kind": "monitoring_timeout", "transient": True, "terminal": False,
+                          "action": "continue_monitoring", "reason": "监控超时，未确认任务结束；不要重复派单"}
+
+    print_json({
+        "ok": status == "completed",
+        "task_id": args.task,
+        "terminal": classification["terminal"],
+        "status": status,
+        "attempts": attempts,
+        "elapsed_seconds": round(time.monotonic() - started, 1),
+        "classification": classification,
+        "task": compact_task(item),
+        "events": events,
+    })
+    return 0 if status == "completed" else 1
 
 
 def task_stage(item: dict[str, Any]) -> str:
@@ -1018,7 +1046,7 @@ def cmd_verify_task(args: argparse.Namespace) -> int:
 
     room: dict[str, Any] | None = None
     if room_id:
-        rooms, _meta = load_room_index()
+        rooms, _meta = load_room_index(args.endpoint, args.token)
         room = next((item for item in rooms if str(item.get("id") or "") == room_id), None)
         # The cache may predate a just-created room; refresh once on a miss or when forced.
         if room is None or args.refresh_rooms:
@@ -1147,7 +1175,8 @@ def cmd_verify_task(args: argparse.Namespace) -> int:
 # --------------------------------------------------------------------------
 ZERO_WIDTH = "\u200b\u200c\u200d\ufeff"
 ZERO_WIDTH_RE = re.compile("[" + ZERO_WIDTH + "]")
-TERMINAL_TURN_STATUS = {"succeeded", "failed", "canceled", "cancelled", "completed", "error"}
+FAILED_TURN_STATUS = {"failed", "canceled", "cancelled", "error"}
+TERMINAL_TURN_STATUS = FAILED_TURN_STATUS | {"succeeded", "completed"}
 
 
 def clean_text(value: Any) -> str:
@@ -1156,12 +1185,8 @@ def clean_text(value: Any) -> str:
     return ZERO_WIDTH_RE.sub("", str(value)).strip()
 
 
-def rooms_raw_path() -> Path:
-    return state_dir() / "rooms.json"
-
-
-def rooms_index_path() -> Path:
-    return state_dir() / "rooms-index.json"
+def rooms_index_path(endpoint: str | None = None, token: str | None = None) -> Path:
+    return cache_path("rooms-index", endpoint, token)
 
 
 def summarize_room(room: dict[str, Any]) -> dict[str, Any]:
@@ -1174,7 +1199,7 @@ def summarize_room(room: dict[str, Any]) -> dict[str, Any]:
             break
     return {
         "id": room.get("id"),
-        "title": room.get("title") or room.get("custom_title") or "",
+        "title": room.get("title") or "",
         "type": room.get("type") or "",
         "is_direct": bool(room.get("is_direct")),
         "task_session": bool(room.get("task_session")),
@@ -1189,14 +1214,16 @@ def summarize_room(room: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def load_room_index() -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    path = rooms_index_path()
+def load_room_index(endpoint: str | None = None, token: str | None = None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    path = rooms_index_path(endpoint, token)
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return [], {}
     items = data.get("rooms") if isinstance(data, dict) else None
-    return (items if isinstance(items, list) else []), (data if isinstance(data, dict) else {})
+    if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+        return [], {}
+    return items, data
 
 
 def refresh_room_index(
@@ -1216,12 +1243,7 @@ def refresh_room_index(
     summaries = [summarize_room(item) for item in rooms]
     fetched_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
     try:
-        state_dir().mkdir(parents=True, exist_ok=True)
-        rooms_raw_path().write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
-        rooms_index_path().write_text(
-            json.dumps({"fetched_at": fetched_at, "rooms": summaries}, ensure_ascii=False),
-            encoding="utf-8",
-        )
+        write_private_json(rooms_index_path(endpoint, token), {"fetched_at": fetched_at, "rooms": summaries})
     except OSError as exc:
         return summaries, fetched_at, f"写入房间缓存失败：{exc}"
     return summaries, fetched_at, ""
@@ -1233,9 +1255,9 @@ def cmd_rooms(args: argparse.Namespace) -> int:
         if error:
             die(error, 3)
     else:
-        summaries, meta = load_room_index()
+        summaries, meta = load_room_index(args.endpoint, args.token)
         fetched_at = str(meta.get("fetched_at") or "")
-        if not summaries:
+        if not meta:
             die("没有房间缓存；先运行：csgclaw_cli.py rooms --refresh", 2)
 
     items = summaries
@@ -1268,7 +1290,7 @@ def cmd_rooms(args: argparse.Namespace) -> int:
     print_json({
         "ok": True,
         "fetched_at": fetched_at,
-        "cache": str(rooms_index_path()),
+        "cache": str(rooms_index_path(args.endpoint, args.token)),
         "total": total,
         "returned": len(items),
         "rooms": items,
@@ -1299,16 +1321,18 @@ def message_status(message: dict[str, Any]) -> str:
     if isinstance(metadata, dict):
         csg = metadata.get("csgclaw")
         if isinstance(csg, dict):
+            progress = csg.get("turn_progress")
+            if isinstance(progress, dict) and progress.get("status") in TERMINAL_TURN_STATUS:
+                return str(progress["status"])
             if csg.get("delivery_kind"):
                 return str(csg.get("delivery_kind"))
-            progress = csg.get("turn_progress")
             if isinstance(progress, dict) and progress.get("status"):
                 return str(progress.get("status"))
     return "progress"
 
 
-def room_sender_names(room_id: str) -> dict[str, str]:
-    items, _ = load_room_index()
+def room_sender_names(room_id: str, endpoint: str | None, token: str | None) -> dict[str, str]:
+    items, _ = load_room_index(endpoint, token)
     for room in items:
         if str(room.get("id")) != room_id:
             continue
@@ -1347,22 +1371,19 @@ def cmd_chat(args: argparse.Namespace) -> int:
     baseline, error = fetch_messages()
     if error:
         die(error, 3)
-    seen: dict[str, str] = {}
-    if args.after_id:
-        found = False
-        for message in baseline:
-            msg_id = str(message.get("id") or "")
-            seen[msg_id] = clean_text(message.get("content"))
-            if msg_id == args.after_id:
-                found = True
-                break
-        if not found:
-            seen = {str(m.get("id") or ""): clean_text(m.get("content")) for m in baseline}
-    else:
-        seen = {str(m.get("id") or ""): clean_text(m.get("content")) for m in baseline}
+
+    def snapshot(message: dict[str, Any]) -> tuple[str, bool, str]:
+        return clean_text(message.get("content")), message_final(message), message_status(message)
+
+    seen: dict[str, tuple[str, bool, str]] = {}
+    for message in baseline:
+        msg_id = str(message.get("id") or "")
+        seen[msg_id] = snapshot(message)
+        if args.after_id and msg_id == args.after_id:
+            break
     printed_final: set[str] = set()
     printed_progress: set[str] = set()
-    names = room_sender_names(args.room)
+    names = room_sender_names(args.room, args.endpoint, args.token)
 
     sent: dict[str, Any] = {}
     if content:
@@ -1384,7 +1405,7 @@ def cmd_chat(args: argparse.Namespace) -> int:
         # Do not echo our own message back as a progress line on the next poll.
         sent_id = str(sent.get("id") or sent.get("message_id") or "")
         if sent_id:
-            seen.setdefault(sent_id, content)
+            seen.setdefault(sent_id, (content, False, "progress"))
             printed_progress.add(sent_id)
 
     polls = 0
@@ -1404,14 +1425,13 @@ def cmd_chat(args: argparse.Namespace) -> int:
             msg_id = str(message.get("id") or "")
             if not msg_id:
                 continue
-            text = clean_text(message.get("content"))
-            previous = seen.get(msg_id, "")
-            is_new = msg_id not in seen
-            changed = text != previous
-            seen[msg_id] = text
-            if (is_new or changed) and message_final(message):
-                status = message_status(message)
-                if not text and status not in {"failed", "canceled", "cancelled", "error"}:
+            current = snapshot(message)
+            if current == seen.get(msg_id):
+                continue
+            seen[msg_id] = current
+            text, final, status = current
+            if final:
+                if not text and status not in FAILED_TURN_STATUS:
                     continue
                 if msg_id not in printed_final:
                     printed_final.add(msg_id)
@@ -1423,8 +1443,8 @@ def cmd_chat(args: argparse.Namespace) -> int:
                                           "content": text}, ensure_ascii=False))
                     elif text:
                         print(text, flush=True)
-            elif text and (is_new or changed):
-                if is_new and msg_id not in printed_progress:
+            elif text:
+                if msg_id not in printed_progress:
                     printed_progress.add(msg_id)
                     if args.json:
                         print(json.dumps({"type": "progress", "id": msg_id,
@@ -1436,8 +1456,9 @@ def cmd_chat(args: argparse.Namespace) -> int:
                         who = names.get(str(message.get("sender_id")), str(message.get("sender_id") or ""))
                         print(f"[{who or msg_id}] {text}", flush=True)
         if final_message is not None:
+            final_status = message_status(final_message)
             result = {
-                "ok": True,
+                "ok": final_status not in FAILED_TURN_STATUS,
                 "timed_out": False,
                 "room_id": args.room,
                 "polls": polls,
@@ -1447,12 +1468,12 @@ def cmd_chat(args: argparse.Namespace) -> int:
                     "id": final_message.get("id"),
                     "sender_id": final_message.get("sender_id"),
                     "sender_name": names.get(str(final_message.get("sender_id")), ""),
-                    "status": message_status(final_message),
+                    "status": final_status,
                     "content": clean_text(final_message.get("content")),
                 },
             }
             print_json(result)
-            return 0
+            return 0 if result["ok"] else 1
         if time.monotonic() >= deadline:
             print_json({
                 "ok": False,
@@ -1508,6 +1529,8 @@ def main() -> int:
     p_init.set_defaults(func=cmd_init)
 
     p_state = sub.add_parser("state", help="print the cached state without probing")
+    p_state.add_argument("--endpoint")
+    p_state.add_argument("--token")
     p_state.set_defaults(func=cmd_state)
 
     p_doctor = sub.add_parser("doctor", help="health check using the cache")

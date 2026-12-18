@@ -285,3 +285,45 @@ func TestMemoryToggleAfterReconcile(t *testing.T) {
 		t.Fatal("stale process after memory change")
 	}
 }
+
+func TestReadOnlyWithoutRoomProfilePreservesSkills(t *testing.T) {
+	home := t.TempDir()
+	rt := New(Dependencies{})
+	defer rt.Close()
+	root := filepath.Join(home, "skills")
+	for _, name := range []string{"custom", "team/assigned", "disabled"} {
+		dir := filepath.Join(root, name)
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("local content"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	saved := map[string]skill.State{"disabled": {Enabled: false}}
+	for _, mode := range []string{ExecutionModeReadOnly, ExecutionModeReadOnly, ExecutionModeStandard} {
+		if mode == ExecutionModeReadOnly {
+			if err := rt.seedCodexHomeSkillsForExecutionMode("agent-manager", home, mode); err != nil {
+				t.Fatal(err)
+			}
+		}
+		states, err := rt.conversationSkillStates(home, mode, saved)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := rt.writeSkillStates(home, states); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"custom", "team/assigned", "disabled"} {
+			enabled := mode == ExecutionModeStandard && name != "disabled"
+			status, err := rt.SkillDiskSync(agentruntime.Layout{SkillsRoot: root}, name, enabled, nil)
+			if err != nil || status != "in_sync" {
+				t.Fatalf("%s %s: %s %v", mode, name, status, err)
+			}
+			data, err := os.ReadFile(filepath.Join(root, name, "SKILL.md"))
+			if err != nil || string(data) != "local content" {
+				t.Fatalf("changed %s: %v", name, err)
+			}
+		}
+	}
+}
