@@ -184,6 +184,9 @@ func TestScionTurnUsesCurrentRoleAndDirectHandoffs(t *testing.T) {
 			if !strings.Contains(rules, "room_scion_tools") || !strings.Contains(rules, "room_scion_call") {
 				t.Fatal("missing native Scion MCP guidance")
 			}
+			if !flow && !strings.Contains(rules, "report.docx") {
+				t.Fatal("missing binary delivery guidance")
+			}
 			if !strings.Contains(rules, "Never search Keychain") || !strings.Contains(rules, "Never run scn") || strings.Contains(rules, "workspace_files") != !flow {
 				t.Fatal("missing delegated identity guidance or inappropriate delivery mode")
 			}

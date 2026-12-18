@@ -162,11 +162,8 @@ func (h *Handler) repositoryScionWork(ctx context.Context, c scionClient, room a
 				if err != nil {
 					return nil, err
 				}
-				digest, err := scionWorkspaceDigest(files)
-				if err != nil {
-					return nil, err
-				}
-				if err := verifyScionPublication(ctx, c, checkpoint.Commit, in.Revision, checkpoint.Branch, scionWorkspaceTrailer(digest)); err != nil {
+				defer files.close()
+				if err := verifyScionPublication(ctx, c, checkpoint.Commit, in.Revision, checkpoint.Branch, scionWorkspaceTrailer(files.digest)); err != nil {
 					return nil, err
 				}
 				if err := verifyScionWorkspaceFiles(ctx, c, checkpoint.Commit, files); err != nil {
@@ -305,7 +302,7 @@ func (h *Handler) claimRepositoryScionIssue(ctx context.Context, c scionClient, 
 	agentID := h.scionRoomAgentID(actor)
 	subject := agentID
 	if session, ok := c.(scionAgentSession); ok {
-		subject = session.subject
+		subject = session.identity.Subject
 	}
 	// An explicit assignment reserves the work. Otherwise Scion arbitrates
 	// concurrent claims without writing an assignee on the issue.
@@ -376,7 +373,7 @@ func (h *Handler) deliverRepositoryScionIssue(ctx context.Context, c scionClient
 		return "", err
 	}
 	if len(in.WorkspaceFiles) != 0 {
-		if err := publishScionWorkspaceFiles(ctx, c, room, issue, held, refs, in); err != nil {
+		if err := h.publishScionWorkspaceFiles(ctx, c, room, issue, held, refs, in); err != nil {
 			return "", err
 		}
 		in.Branch, in.Revision = held.branch, lease.commit

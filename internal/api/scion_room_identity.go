@@ -245,7 +245,7 @@ func (h *Handler) prepareScionRoomMembers(ctx context.Context, repo string, memb
 
 type scionAgentSession struct {
 	scionClient
-	subject  string
+	identity apps.ScionRoomIdentity
 	readOnly bool
 }
 
@@ -289,7 +289,7 @@ func (h *Handler) openScionAgentSession(ctx context.Context, repo string, identi
 	if err != nil {
 		return nil, err
 	}
-	return scionAgentSession{scionClient: client, subject: identity.Subject, readOnly: identity.MaxAction == "read"}, nil
+	return scionAgentSession{scionClient: client, identity: identity, readOnly: identity.MaxAction == "read"}, nil
 }
 
 func scionRoomIdentityError(w http.ResponseWriter, err error) {
