@@ -754,3 +754,21 @@ func setProfileDetectionURLs(t *testing.T, csgHubLiteURL, cliProxyURL string, cl
 		listCLIProxyModelChoices = oldListCLIProxyModelChoices
 	}
 }
+
+func TestSandboxEgressKeyScopedToManagedGateway(t *testing.T) {
+	t.Setenv("OPENCSG_SANDBOX_TYPE", "csgclaw")
+	t.Setenv("CSGHUB_USER_TOKEN", "csghub-egress-injected")
+	t.Setenv("CSGCLAW_LLM_BASE_URL", "https://gateway.example/v1/")
+	t.Setenv("CSGCLAW_LLM_API_KEY", "csghub-egress-injected")
+	for _, tc := range []struct{ provider, endpoint, want string }{
+		{"remote", "https://gateway.example/v1", "csghub-egress-injected"},
+		{"remote", "https://gateway.example/other", "configured"},
+		{"remote", "https://other.example/v1", "configured"},
+		{"custom", "https://gateway.example/v1", "configured"},
+	} {
+		profile := AgentProfile{Provider: ProviderAPI, ModelProviderID: tc.provider, BaseURL: tc.endpoint, APIKey: "configured"}
+		if profileAPIKey(profile) != tc.want {
+			t.Errorf("unexpected credential for %s at %s", tc.provider, tc.endpoint)
+		}
+	}
+}

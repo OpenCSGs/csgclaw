@@ -115,6 +115,10 @@ func (s *Service) managedGatewayRequest(req *http.Request, stream bool) (*http.R
 	client := *s.client
 	// Both credentials are scoped to the platform endpoints above.
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	if auth.UsesSandboxEgress() {
+		// The remote profile already carries the proxy's bearer value.
+		return s.modelRequestWithRecovery(&client, req, stream)
+	}
 	key := s.managedGateway.cachedKey()
 	if key == "" {
 		if configured, ok := strings.CutPrefix(req.Header.Get("Authorization"), "Bearer "); ok {

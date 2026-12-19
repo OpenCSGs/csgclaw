@@ -706,7 +706,7 @@ func startServerWithConfigPath(ctx context.Context, run *command.Context, cfg co
 	}
 	timer.begin("model_provider_refresh")
 	refreshConfigPath := configPath
-	if serveOpts.Distribution == "electron" || (serveOpts.NoAuthDetect && cfg.IsCSGHubDeployment()) {
+	if serveOpts.Distribution == "electron" || (serveOpts.NoAuthDetect && cfg.IsCSGHubDeployment() && !auth.UsesSandboxEgress()) {
 		refreshConfigPath = ""
 	}
 	if refreshed, results, err := refreshStartupModelProviders(ctx, cfg, refreshConfigPath, svc); err != nil {
@@ -1833,6 +1833,11 @@ func defaultParticipantsPath() (string, error) {
 
 // prepareCSGHubStartupAccount runs only for CSGHub deployments.
 func prepareCSGHubStartupAccount(ctx context.Context, cached config.ProviderConfig) (bool, error) {
+	if auth.UsesSandboxEgress() {
+		// The gateway catalog belongs to this sandbox even when home was reused.
+		status, err := auth.Default().Status(ctx)
+		return status.Authenticated, err
+	}
 	gateway := strings.TrimSpace(os.Getenv("CSGCLAW_LLM_BASE_URL"))
 	if gateway == "" {
 		gateway = os.Getenv("CSGHUB_AIGATEWAY_URL")

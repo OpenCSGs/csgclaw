@@ -465,18 +465,24 @@ func (profile AgentProfile) UsesOpenCSGAIGateway() bool {
 	if profile.Provider != ProviderAPI {
 		return false
 	}
-	baseURL := profileBaseURL(profile)
-	if isOpenCSGAIGatewayURL(baseURL) {
-		return true
+	return isOpenCSGAIGatewayURL(profileBaseURL(profile)) || profile.usesManagedGateway()
+}
+
+// Managed instances register their gateway as an API provider named remote.
+func (profile AgentProfile) usesManagedGateway() bool {
+	if profile.ModelProviderID != "remote" || os.Getenv("OPENCSG_SANDBOX_TYPE") != "csgclaw" {
+		return false
 	}
-	// Managed instances register their gateway as an API provider named remote.
 	managed := normalizedGatewayEndpoint(os.Getenv("CSGCLAW_LLM_BASE_URL"))
-	return profile.ModelProviderID == "remote" && os.Getenv("OPENCSG_SANDBOX_TYPE") == "csgclaw" && managed != "" && normalizedGatewayEndpoint(baseURL) == managed
+	return managed != "" && normalizedGatewayEndpoint(profileBaseURL(profile)) == managed
 }
 
 func profileAPIKey(profile AgentProfile) string {
 	switch normalizeProfileProvider(profile.Provider) {
 	case ProviderAPI:
+		if auth.UsesSandboxEgress() && profile.usesManagedGateway() {
+			return strings.TrimSpace(os.Getenv("CSGCLAW_LLM_API_KEY"))
+		}
 		return strings.TrimSpace(profile.APIKey)
 	case ProviderCSGHubLite:
 		if NormalizeModelProviderID(profile.ModelProviderID) == ModelProviderIDCSGHubLite {
