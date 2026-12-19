@@ -151,6 +151,9 @@ func (s Store) CSGHubProviderPath() (string, error) {
 }
 
 func (s Store) Load() (Record, bool, error) {
+	if s.usesSandboxEgress() {
+		return sandboxAccount()
+	}
 	path, err := s.Path()
 	if err != nil {
 		return Record{}, false, err
@@ -270,6 +273,10 @@ func (s Store) Status() (Status, error) {
 		return Status{}, nil
 	}
 	status := record.Status()
+	if s.usesSandboxEgress() {
+		status.AIGatewayBaseURL, _, err = sandboxGateway()
+		return status, err
+	}
 	credentials, found, err := s.LoadCSGHubProviderCredentials()
 	if err != nil {
 		return Status{}, err
@@ -420,6 +427,10 @@ func (s Store) saveGatewayKeyForLogin(login Record, previousURL string, credenti
 }
 
 func (s Store) AIGatewayCredentials() (baseURL, apiKey string, ok bool, err error) {
+	if s.usesSandboxEgress() {
+		baseURL, apiKey, err = sandboxGateway()
+		return baseURL, apiKey, err == nil, err
+	}
 	baseURL = AIGatewayBaseURL("")
 	credentials, found, err := s.LoadCSGHubProviderCredentials()
 	if err != nil {

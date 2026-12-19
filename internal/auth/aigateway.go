@@ -22,6 +22,9 @@ func (s Store) RefreshAIGatewayCredentials(ctx context.Context, client *http.Cli
 }
 
 func (s Store) resolveAIGatewayCredentials(ctx context.Context, client *http.Client, refresh bool) (string, string, bool, error) {
+	if s.usesSandboxEgress() {
+		return s.AIGatewayCredentials()
+	}
 	record, cached, err := s.gatewayLogin()
 	if err != nil {
 		return "", "", false, err
