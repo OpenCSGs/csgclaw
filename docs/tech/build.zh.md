@@ -4,7 +4,7 @@
 
 ## 内置 Codex 版本
 
-CSGClaw 在 `scripts/codex-cli-version.txt` 中固定内置 Codex CLI 为 `0.177.4`。
+CSGClaw 在 `scripts/codex-cli-version.txt` 中固定内置 Codex CLI 为 `0.179.0`。
 Shell、PowerShell、Docker 和发布构建均从 `/codex-cli/v<version>/<filename>` 下载同一版本，并在替换可执行文件前校验 `scripts/codex-cli-checksums.txt`。
 `CODEX_CLI_DOWNLOAD_BASE_URL` 只覆盖镜像根地址，默认是 `https://csgclaw.opencsg.com/codex-cli`，不覆盖版本或校验值。
 升级时，先将六个平台的官方完整包上传至镜像的 `v<version>/` 目录，核对上游发布的 SHA-256，再同时更新仓库内的版本和校验文件。
