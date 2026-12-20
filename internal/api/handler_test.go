@@ -4778,7 +4778,7 @@ func TestHandleRemoteSkillsUsesEffectiveOfficialHub(t *testing.T) {
 	})
 	defer restore()
 	previousAccessToken := remoteSkillsHubAccessToken
-	remoteSkillsHubAccessToken = func() (string, error) { return "private-skill-token", nil }
+	remoteSkillsHubAccessToken = func(*http.Request, string) (string, error) { return "private-skill-token", nil }
 	t.Cleanup(func() { remoteSkillsHubAccessToken = previousAccessToken })
 
 	officialHub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -4962,7 +4962,7 @@ func TestHandleSkillInstallFromOfficialHub(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	previousAccessToken := remoteSkillsHubAccessToken
-	remoteSkillsHubAccessToken = func() (string, error) { return "private-skill-token", nil }
+	remoteSkillsHubAccessToken = func(*http.Request, string) (string, error) { return "private-skill-token", nil }
 	t.Cleanup(func() { remoteSkillsHubAccessToken = previousAccessToken })
 
 	archiveRequests := 0

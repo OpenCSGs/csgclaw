@@ -23,7 +23,7 @@ func loadOpenCSGCredentials(ctx context.Context) (OpenCSGCredentials, error) {
 	if err != nil {
 		return OpenCSGCredentials{}, connectionError("app_opencsg_login_required", "Cannot read the OpenCSG login. Sign in from Settings and reconnect the App.", 0, true)
 	}
-	record, ok, err := store.Load()
+	record, ok, err := store.ValidRecord(ctx, nil, "")
 	if err != nil || !ok || !record.Status().Authenticated {
 		return OpenCSGCredentials{}, connectionError("app_opencsg_login_required", "OpenCSG is not signed in or its login has expired. Sign in from Settings and reconnect the App.", 0, true)
 	}

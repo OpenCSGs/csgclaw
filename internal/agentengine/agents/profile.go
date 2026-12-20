@@ -587,7 +587,7 @@ func ListModelsForProfile(ctx context.Context, profile AgentProfile) ([]string, 
 		if !ok {
 			return nil, fmt.Errorf("csghub login is required")
 		}
-		return listOpenCSGProfileModels(ctx, client, ModelProviderIDOpenCSG, baseURL, apiKey, profile.Headers)
+		return listOpenCSGProfileModels(ctx, auth.AIGatewayClient(client, baseURL), ModelProviderIDOpenCSG, baseURL, apiKey, profile.Headers)
 	}
 	baseURL := profileBaseURL(profile)
 	if strings.TrimSpace(baseURL) == "" {

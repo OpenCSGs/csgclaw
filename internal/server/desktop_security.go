@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strings"
 
+	"csgclaw/internal/auth"
 	"csgclaw/internal/mcp"
 	"csgclaw/internal/opencsgmcp"
 )
@@ -62,7 +63,8 @@ func desktopRendererSecurityHandler(next http.Handler, listenerAddr net.Addr, op
 			http.Error(w, "invalid host", http.StatusBadRequest)
 			return
 		}
-		if origin != "" && origin != expectedOrigin {
+		oauthCallback := r.Method == http.MethodGet && r.URL.EscapedPath() == auth.OAuthCallbackPath && auth.IsOAuthOrigin(origin)
+		if origin != "" && origin != expectedOrigin && !oauthCallback {
 			http.Error(w, "invalid origin", http.StatusForbidden)
 			return
 		}

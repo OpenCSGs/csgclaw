@@ -26,7 +26,7 @@ func (h *Handler) feedbackAccount(w http.ResponseWriter, r *http.Request) (auth.
 		writeCodedAPIError(w, http.StatusUnauthorized, "feedback_access_denied", "Feedback access requires a local same-origin browser or a valid server credential")
 		return auth.Record{}, false
 	}
-	record, found, err := auth.Default().Store.Load()
+	record, found, err := auth.Default().Store.ValidRecord(r.Context(), nil, "")
 	status := record.Status()
 	if err != nil || !found || !status.Authenticated {
 		writeCodedAPIError(w, http.StatusUnauthorized, "feedback_login_required", "OpenCSG sign-in is required")

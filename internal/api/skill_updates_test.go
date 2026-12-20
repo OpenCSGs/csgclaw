@@ -100,7 +100,7 @@ func newSkillUpdateFixture(t *testing.T) *skillUpdateFixture {
 		return auth.Status{Authenticated: true, OpenCSGBaseURL: server.URL, BaseURL: server.URL}, nil
 	}))
 	previousToken := remoteSkillsHubAccessToken
-	remoteSkillsHubAccessToken = func() (string, error) { return "fixture-token", nil }
+	remoteSkillsHubAccessToken = func(*http.Request, string) (string, error) { return "fixture-token", nil }
 	t.Cleanup(func() { remoteSkillsHubAccessToken = previousToken })
 	for _, name := range []string{"writer", "research"} {
 		for _, dir := range []string{root, layout.SkillsRoot} {

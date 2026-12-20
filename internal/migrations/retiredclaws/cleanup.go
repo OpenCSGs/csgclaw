@@ -45,7 +45,9 @@ type cleanupReference struct {
 func CleanupAgentSandboxHomes(ctx context.Context, root string, checkStopped func(context.Context, string) error, configPaths ...string) error {
 	ctx, cancel := context.WithTimeout(ctx, cleanupTimeout)
 	defer cancel()
-	return localstore.WithRootStateLock(func() error { return cleanupAgentSandboxHomes(ctx, root, checkStopped, configPaths) })
+	return localstore.WithRootStateLock(ctx, root, func() error {
+		return cleanupAgentSandboxHomes(ctx, root, checkStopped, configPaths)
+	})
 }
 
 func cleanupAgentSandboxHomes(ctx context.Context, root string, checkStopped func(context.Context, string) error, configPaths []string) error {

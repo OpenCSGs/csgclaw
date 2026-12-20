@@ -404,7 +404,7 @@ func CheckModelProvider(ctx context.Context, input ModelProviderCheckInput) Mode
 			return result
 		}
 		var directory modelprovider.ModelDiscoveryResult
-		directory, err = modelprovider.ListOpenCSGModelDirectoryWithClient(ctx, client, baseURL, apiKey, input.Headers)
+		directory, err = modelprovider.ListOpenCSGModelDirectoryWithClient(ctx, auth.AIGatewayClient(client, baseURL), baseURL, apiKey, input.Headers)
 		models, images, videos, speech, visions = directory.Models, directory.ImageModels, directory.VideoModels, directory.SpeechModels, directory.VisionModels
 		result.ModelMetadata = directory.ModelMetadata
 		result.ImageMetadata = directory.ImageMetadata

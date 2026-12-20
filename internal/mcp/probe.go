@@ -111,7 +111,7 @@ func setProbeBearerToken(config map[string]any, accessToken string) {
 }
 
 func loadMarketplaceLogin() (auth.Record, bool, error) {
-	record, found, err := auth.Default().Store.Load()
+	record, found, err := auth.Default().Store.ValidRecord(context.Background(), nil, "")
 	if err != nil {
 		return auth.Record{}, false, fmt.Errorf("read OpenCSG authentication: %w", err)
 	}

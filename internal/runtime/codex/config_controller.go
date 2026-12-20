@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 
 	"csgclaw/internal/auth"
 	"csgclaw/internal/mcpschema"
@@ -20,7 +21,10 @@ import (
 )
 
 var checkResponsesAPIForProvider = modelprovider.CheckResponsesOrChatCompletionsAPI
-var checkOpenCSGResponsesAPI = modelprovider.CheckResponsesAPI
+var checkOpenCSGResponsesAPI = func(ctx context.Context, baseURL, apiKey, modelID string, headers map[string]string) error {
+	client := auth.AIGatewayClient(&http.Client{Timeout: 30 * time.Second}, baseURL)
+	return modelprovider.CheckResponsesAPIWithClient(ctx, client, baseURL, apiKey, modelID, headers)
+}
 var codexMCPServerNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 var openCSGCredentialsForResponsesProbe = func(ctx context.Context) (string, string, bool, error) {
 	store, err := auth.DefaultStore()
