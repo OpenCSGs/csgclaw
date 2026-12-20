@@ -17,6 +17,18 @@ import (
 	skill "csgclaw/internal/skill/state"
 )
 
+func TestFeishuSkillsUsePinnedGitHubArchive(t *testing.T) {
+	packages, err := loadPackages()
+	if err != nil {
+		t.Fatal(err)
+	}
+	skills := packages["feishu"].CLI.Install.Skills
+	want := "https://codeload.github.com/larksuite/cli/tar.gz/" + skills.Version
+	if skills.URL != want {
+		t.Fatalf("Feishu skills URL = %q, want %q", skills.URL, want)
+	}
+}
+
 func TestFeishuWindowsPackagesUseVerifiedDomesticMirror(t *testing.T) {
 	packages, err := loadPackages()
 	if err != nil {
