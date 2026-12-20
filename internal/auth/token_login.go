@@ -65,7 +65,7 @@ func (s Service) EnsureTokenLogin(ctx context.Context, token string, endpoints E
 	if err != nil {
 		return Status{}, err
 	}
-	record, _, err := store.Load()
+	record, _, err := store.ValidRecord(ctx, s.HTTPClient, "")
 	if err != nil {
 		return Status{}, err
 	}

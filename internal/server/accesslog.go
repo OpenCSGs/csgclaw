@@ -3,6 +3,7 @@ package server
 import (
 	"bufio"
 	"context"
+	"csgclaw/internal/auth"
 	"csgclaw/internal/diagnostics"
 	"fmt"
 	"io"
@@ -145,6 +146,11 @@ func accessLogRedactURL(raw string) string {
 
 func redactURLQuery(u *url.URL) {
 	if u == nil || u.RawQuery == "" {
+		return
+	}
+	if strings.HasSuffix(u.Path, auth.OAuthCallbackPath) {
+		u.RawQuery = ""
+		u.Fragment = ""
 		return
 	}
 	query := u.Query()

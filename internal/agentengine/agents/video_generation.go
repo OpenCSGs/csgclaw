@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"csgclaw/internal/auth"
 	"csgclaw/internal/config"
 	"csgclaw/internal/modelcap"
 	"csgclaw/internal/modelprovider"
@@ -18,6 +19,9 @@ func (s *ModelConfiguration) GenerateVideo(ctx context.Context, ref *modelprovid
 		return modelprovider.GeneratedVideo{}, err
 	}
 	client := videoHTTPClient(30*time.Minute, profile.Headers, options.Reference != nil)
+	if profile.Provider == ProviderCSGHub {
+		client = auth.AIGatewayClient(client, baseURL)
+	}
 	if !options.ParametersConfirmed {
 		capabilities := provider.VideoMetadata[ref.ModelID]
 		if len(capabilities.Sizes) == 0 && len(capabilities.Seconds) == 0 {
@@ -87,7 +91,7 @@ func (s *ModelConfiguration) refreshVideoCapabilities(ctx context.Context, ref *
 	var directory modelprovider.ModelDiscoveryResult
 	var err error
 	if NormalizeModelProviderID(ref.ProviderID) == ModelProviderIDOpenCSG {
-		directory, err = modelprovider.ListOpenCSGModelDirectoryWithClient(ctx, client, baseURL, key, profile.Headers)
+		directory, err = modelprovider.ListOpenCSGModelDirectoryWithClient(ctx, auth.AIGatewayClient(client, baseURL), baseURL, key, profile.Headers)
 	} else {
 		directory, err = modelprovider.ListOpenAIModelDirectoryWithClient(ctx, client, baseURL, key, profile.Headers)
 	}

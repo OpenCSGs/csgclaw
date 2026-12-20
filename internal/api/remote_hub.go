@@ -48,7 +48,7 @@ func (h *Handler) remoteMCPHubConnection(r *http.Request) (string, string, error
 	if token != "" {
 		return baseURL, token, nil
 	}
-	token, err = remoteMCPHubAccessToken()
+	token, err = remoteMCPHubAccessToken(r, baseURL)
 	if err != nil {
 		return "", "", err
 	}
@@ -58,13 +58,16 @@ func (h *Handler) remoteMCPHubConnection(r *http.Request) (string, string, error
 	return baseURL, token, nil
 }
 
-func currentOpenCSGAccessToken() (string, error) {
-	record, found, err := auth.Default().Store.Load()
+func currentOpenCSGAccessToken(r *http.Request, baseURL string) (string, error) {
+	record, found, err := auth.Default().Store.ValidRecord(r.Context(), nil, "")
 	if err != nil {
 		return "", fmt.Errorf("read OpenCSG authentication: %w", err)
 	}
-	if !found {
+	if !found || !record.Status().Authenticated {
 		return "", nil
+	}
+	if record.OAuth != nil && strings.TrimRight(baseURL, "/") != record.Account.BaseURL {
+		return "", fmt.Errorf("OAuth account does not match the requested Hub")
 	}
 	return strings.TrimSpace(record.Tokens.AccessToken), nil
 }

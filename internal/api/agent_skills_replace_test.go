@@ -67,7 +67,7 @@ func TestHandleAgentSkillsBatchReplaceInstallsAndEnables(t *testing.T) {
 	t.Cleanup(hub.Close)
 	t.Setenv("CSGHUB_API_BASE_URL", hub.URL)
 	previousToken := remoteSkillsHubAccessToken
-	remoteSkillsHubAccessToken = func() (string, error) { return "test-token", nil }
+	remoteSkillsHubAccessToken = func(*http.Request, string) (string, error) { return "test-token", nil }
 	t.Cleanup(func() { remoteSkillsHubAccessToken = previousToken })
 	t.Cleanup(stubAuthStatus(func(*http.Request) (auth.Status, error) {
 		return auth.Status{Authenticated: true, OpenCSGBaseURL: hub.URL, BaseURL: hub.URL}, nil

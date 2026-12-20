@@ -3,6 +3,7 @@ package llm
 import (
 	"bytes"
 	"context"
+	agent "csgclaw/internal/agentengine/agents"
 	"csgclaw/internal/diagnostics"
 	"encoding/json"
 	"errors"
@@ -29,6 +30,23 @@ func (x *modelExchange) nextAttempt(path string) (uint64, int) {
 	x.paths[path] = struct{}{}
 	n := x.attempt.Add(1)
 	return n, int(n) - len(x.paths)
+}
+
+func (s *Service) profileModelRequest(req *http.Request, stream bool, provider, baseURL string) (*http.Response, error) {
+	if provider != agent.ProviderCSGHub {
+		return s.modelRequest(req, stream)
+	}
+	// Anthropic-compatible requests normally carry an X-API-Key. The
+	// built-in gateway authenticates the same account across protocols.
+	if key := req.Header.Get("X-API-Key"); key != "" && req.Header.Get("Authorization") == "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
+	req.Header.Del("X-API-Key")
+	client := *s.client
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return s.sendGatewayRequest(&client, req, stream, func(rejected string) (string, error) {
+		return s.retryOpenCSGKey(req.Context(), baseURL, rejected)
+	})
 }
 
 // Chat and background generation share connection recovery here. Only failures

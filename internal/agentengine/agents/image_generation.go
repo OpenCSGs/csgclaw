@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"csgclaw/internal/auth"
 	"csgclaw/internal/cliproxy"
 	"csgclaw/internal/modelcap"
 	"csgclaw/internal/modelprovider"
@@ -53,7 +54,11 @@ func (s *ModelConfiguration) GenerateImage(ctx context.Context, ref *modelprovid
 	if strings.TrimSpace(baseURL) == "" {
 		return empty, fmt.Errorf("image_model_unavailable")
 	}
-	return modelprovider.GenerateImageWithOptions(ctx, &http.Client{Timeout: 8 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, baseURL, key, profile.Headers, ref.ModelID, prompt, options, references...)
+	client := &http.Client{Timeout: 8 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	if profile.Provider == ProviderCSGHub {
+		client = auth.AIGatewayClient(client, baseURL)
+	}
+	return modelprovider.GenerateImageWithOptions(ctx, client, baseURL, key, profile.Headers, ref.ModelID, prompt, options, references...)
 }
 
 // ImageGenerationModes returns the operations available to the runtime.

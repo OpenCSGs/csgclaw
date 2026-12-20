@@ -63,7 +63,7 @@ func (s *Service) forwardProtocol(ctx context.Context, profile agent.AgentProfil
 	if err != nil {
 		return nil, err
 	}
-	resp, err := s.modelRequest(req, stream || to == translator.FormatClaude)
+	resp, err := s.profileModelRequest(req, stream || to == translator.FormatClaude, profile.Provider, base)
 	if err != nil {
 		return nil, &HTTPError{Status: 502, Message: "Cannot reach the model service"}
 	}

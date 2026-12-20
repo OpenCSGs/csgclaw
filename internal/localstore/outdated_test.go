@@ -116,8 +116,9 @@ func TestResetOutdatedStoreResumesAfterCrashFollowingFirstMove(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, RootStateFileName), []byte(`{"version":1}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, runtimeLockFileName), []byte("12345\n"), 0o600); err != nil {
-		t.Fatal(err)
+	locks := []string{runtimeLockFileName, "state.json.lock", "state.json.auth.lock", "state.json.refresh.lock"}
+	for _, name := range locks {
+		writeFile(t, filepath.Join(root, name), "12345\n")
 	}
 	if err := writeOutdatedResetJournal(root, outdatedResetJournal{
 		BackupPath: backupPath,
@@ -149,8 +150,11 @@ func TestResetOutdatedStoreResumesAfterCrashFollowingFirstMove(t *testing.T) {
 			t.Fatalf("expected %s to be gone from root after resume, err=%v", rel, err)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(root, runtimeLockFileName)); err != nil {
-		t.Fatalf("runtime.lock should stay in root: %v", err)
+	for _, name := range locks {
+		if _, err := os.Stat(filepath.Join(root, name)); err != nil {
+			t.Fatalf("%s should stay in root: %v", name, err)
+		}
+		assertMissing(t, filepath.Join(backupPath, name))
 	}
 	gotNotice, err := ReadOutdatedDataNotice(root)
 	if err != nil || gotNotice == nil || gotNotice.BackupPath != backupPath {

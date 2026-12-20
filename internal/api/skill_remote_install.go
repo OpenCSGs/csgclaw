@@ -208,7 +208,7 @@ func (h *Handler) remoteSkillsHubConnection(r *http.Request) (string, string, er
 	if !status.Authenticated || !hubRegistryMatchesAuthenticatedEnvironment(registry, status) {
 		return baseURL, "", nil
 	}
-	token, err := remoteSkillsHubAccessToken()
+	token, err := remoteSkillsHubAccessToken(r, baseURL)
 	if err != nil {
 		return "", "", err
 	}

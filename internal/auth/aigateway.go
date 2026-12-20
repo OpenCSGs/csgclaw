@@ -12,16 +12,42 @@ import (
 )
 
 func (s Store) EnsureAIGatewayCredentials(ctx context.Context, client *http.Client) (baseURL, apiKey string, ok bool, err error) {
-	return s.resolveAIGatewayCredentials(ctx, client, false)
+	return s.resolveAIGatewayCredentials(ctx, client, gatewayRefresh{})
 }
 
-// RefreshAIGatewayCredentials fetches the current built-in API key from
-// OpenCSG even when a previously cached key is available.
+// RefreshAIGatewayCredentials forces lookup even when credentials are cached.
 func (s Store) RefreshAIGatewayCredentials(ctx context.Context, client *http.Client) (baseURL, apiKey string, ok bool, err error) {
-	return s.resolveAIGatewayCredentials(ctx, client, true)
+	return s.resolveAIGatewayCredentials(ctx, client, gatewayRefresh{force: true})
 }
 
-func (s Store) resolveAIGatewayCredentials(ctx context.Context, client *http.Client, refresh bool) (string, string, bool, error) {
+type gatewayRefresh struct {
+	force             bool
+	baseURL, rejected string
+}
+
+// RetryAIGatewayKey returns a replacement only for the original gateway. A
+// concurrent rotation may already have replaced the rejected credential.
+func (s Store) RetryAIGatewayKey(ctx context.Context, client *http.Client, baseURL, rejected string) (string, error) {
+	if baseURL == "" || rejected == "" || s.usesSandboxEgress() {
+		return "", nil
+	}
+	_, key, ok, err := s.resolveAIGatewayCredentials(ctx, client, gatewayRefresh{baseURL: baseURL, rejected: rejected})
+	if err != nil || !ok || key == rejected {
+		return "", err
+	}
+	return key, nil
+}
+
+func gatewayBaseURL(record Record, cached CSGHubProviderCredentials) string {
+	if record.Account.LoginMethod == LoginMethodOAuth {
+		// Send a Hub bearer only to the gateway associated with the login
+		// site. Legacy provider overrides may belong to another account.
+		return EnvironmentForHubBaseURL(record.Account.BaseURL).AIGatewayBaseURL
+	}
+	return firstNonEmpty(cached.AIGatewayBaseURL, AIGatewayBaseURL(""))
+}
+
+func (s Store) resolveAIGatewayCredentials(ctx context.Context, client *http.Client, refresh gatewayRefresh) (string, string, bool, error) {
 	if s.usesSandboxEgress() {
 		return s.AIGatewayCredentials()
 	}
@@ -29,8 +55,17 @@ func (s Store) resolveAIGatewayCredentials(ctx context.Context, client *http.Cli
 	if err != nil {
 		return "", "", false, err
 	}
-	baseURL := firstNonEmpty(cached.AIGatewayBaseURL, AIGatewayBaseURL(""))
-	if !refresh && isBuiltinAIGatewayAPIKey(cached.AIGatewayBuiltinAPIKey) {
+	baseURL := gatewayBaseURL(record, cached)
+	if refresh.baseURL != "" && refresh.baseURL != baseURL {
+		return "", "", false, nil
+	}
+	if record.Account.LoginMethod == LoginMethodOAuth {
+		return s.oauthGatewayCredentials(ctx, client, record, baseURL, refresh)
+	}
+	if refresh.rejected != "" && !isBuiltinAIGatewayAPIKey(refresh.rejected) {
+		return "", "", false, nil
+	}
+	if !refresh.force && cached.AIGatewayBuiltinAPIKey != refresh.rejected && isBuiltinAIGatewayAPIKey(cached.AIGatewayBuiltinAPIKey) {
 		return baseURL, cached.AIGatewayBuiltinAPIKey, true, nil
 	}
 	if strings.TrimSpace(record.Tokens.AccessToken) == "" {
@@ -58,6 +93,28 @@ func (s Store) resolveAIGatewayCredentials(ctx context.Context, client *http.Cli
 		return "", "", false, err
 	}
 	return baseURL, apiKey, baseURL != "" && apiKey != "", nil
+}
+
+func (s Store) oauthGatewayCredentials(ctx context.Context, client *http.Client, login Record, baseURL string, refresh gatewayRefresh) (string, string, bool, error) {
+	rejected := refresh.rejected
+	if refresh.force {
+		rejected = login.Tokens.AccessToken
+	}
+	if rejected != "" && rejected != login.Tokens.AccessToken {
+		// An old request must not be replayed with credentials from a new
+		// login. The JWT fields are only a concurrency check on two tokens
+		// obtained from the Hub, never a source of account identity.
+		prior, _ := JWTClaims(rejected)
+		active, _ := JWTClaims(login.Tokens.AccessToken)
+		if sid := stringClaim(prior, "sid"); sid == "" || sid != stringClaim(active, "sid") || stringClaim(prior, "iss") != stringClaim(active, "iss") {
+			return "", "", false, nil
+		}
+	}
+	current, found, err := s.ValidRecord(ctx, client, rejected)
+	if err != nil || !found || !login.SameLogin(current) {
+		return "", "", false, err
+	}
+	return baseURL, current.Tokens.AccessToken, baseURL != "" && current.Tokens.AccessToken != "", nil
 }
 
 // FetchBuiltinAPIKey obtains the current AI Gateway key using a CSGHub credential.
@@ -96,7 +153,7 @@ func FetchBuiltinAPIKey(ctx context.Context, client *http.Client, baseURL, authT
 		return "", fmt.Errorf("get csghub ai gateway builtin api key: %w", err)
 	}
 	token := strings.TrimSpace(resp.Data.Token)
-	if token == "" {
+	if token == "" || strings.Contains(token, "********") {
 		return "", fmt.Errorf("get csghub ai gateway builtin api key: token not found")
 	}
 	return token, nil

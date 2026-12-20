@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strings"
 
+	"csgclaw/internal/auth"
 	"csgclaw/internal/mcp"
 
 	"github.com/go-chi/chi/v5"
@@ -13,6 +14,7 @@ func (h *Handler) Routes() chi.Router {
 	h.EnableConversationResources()
 	router := chi.NewRouter()
 	router.Use(h.authorizeAppPlatformRequests)
+	router.Use(h.withSessionExpiry)
 	h.registerCoreRoutes(router)
 	h.registerChannelRoutes(router)
 	return router
@@ -20,6 +22,7 @@ func (h *Handler) Routes() chi.Router {
 
 func (h *Handler) registerCoreRoutes(router chi.Router) {
 	router.Get("/healthz", h.handleHealthz)
+	router.Get(auth.OAuthCallbackPath, h.handleAuthCallback)
 	router.Route("/api/v1", func(r chi.Router) {
 		r.Get("/version", h.getVersion)
 		r.Post("/description-access", h.getDescriptionAccess)

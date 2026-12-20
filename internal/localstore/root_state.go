@@ -1,6 +1,7 @@
 package localstore
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,11 +17,24 @@ const RootStateFileName = "state.json"
 
 var rootStateMu sync.Mutex
 
-// WithRootStateLock serializes a startup migration with section updates.
-// The callback must not call section readers or writers that take the same lock.
-func WithRootStateLock(update func() error) error {
+// WithRootStateLock serializes startup migrations with section writes across
+// processes. A missing store needs no migration. The callback must not call
+// section readers or writers that take the same lock.
+func WithRootStateLock(ctx context.Context, root string, update func() error) error {
+	if _, err := os.Stat(root); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return withRootStateWriteLock(ctx, root, update)
+}
+
+func withRootStateWriteLock(ctx context.Context, root string, update func() error) error {
 	rootStateMu.Lock()
 	defer rootStateMu.Unlock()
+	lock, err := lockRootState(ctx, root)
+	if err != nil {
+		return fmt.Errorf("lock root state: %w", err)
+	}
+	defer lock.Close()
 	return update()
 }
 
@@ -94,9 +108,6 @@ func UpdateObjectSection(path, section string, update func(map[string]json.RawMe
 }
 
 func updateSection(path, section string, update func(json.RawMessage) (json.RawMessage, error)) error {
-	rootStateMu.Lock()
-	defer rootStateMu.Unlock()
-
 	path = strings.TrimSpace(path)
 	section = strings.TrimSpace(section)
 	if path == "" {
@@ -106,6 +117,16 @@ func updateSection(path, section string, update func(json.RawMessage) (json.RawM
 		return fmt.Errorf("root state section is required")
 	}
 
+	root := filepath.Dir(path)
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		return fmt.Errorf("create root state dir: %w", err)
+	}
+	return withRootStateWriteLock(context.Background(), root, func() error {
+		return updateSectionLocked(path, section, update)
+	})
+}
+
+func updateSectionLocked(path, section string, update func(json.RawMessage) (json.RawMessage, error)) error {
 	state := make(map[string]json.RawMessage)
 	if data, err := os.ReadFile(path); err == nil && len(strings.TrimSpace(string(data))) > 0 {
 		if err := json.Unmarshal(jsonfile.TrimUTF8BOM(data), &state); err != nil {
@@ -131,9 +152,6 @@ func updateSection(path, section string, update func(json.RawMessage) (json.RawM
 	data, err := json.MarshalIndent(state, "", "  ")
 	if err != nil {
 		return fmt.Errorf("encode root state: %w", err)
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return fmt.Errorf("create root state dir: %w", err)
 	}
 	// Readers outside this process must see either the previous complete state or
 	// the next complete state, including when the process exits while writing.

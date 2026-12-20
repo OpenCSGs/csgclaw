@@ -107,7 +107,7 @@ func (h *Handler) refreshDesktopOpenCSGCatalog(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	login, found, err := store.Load()
+	login, found, err := store.ValidRecord(ctx, nil, "")
 	if err != nil || !found || !login.Status().Authenticated {
 		return err
 	}
@@ -140,7 +140,7 @@ func (h *Handler) addModelProviderUsage(ctx context.Context, summary *agent.Mode
 	var usage *modelprovider.AccountUsage
 	switch summary.ID {
 	case agent.ModelProviderIDOpenCSG:
-		record, found, err := auth.Default().Store.Load()
+		record, found, err := auth.Default().Store.ValidRecord(ctx, nil, "")
 		if err != nil || !found {
 			return
 		}

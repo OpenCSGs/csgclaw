@@ -57,7 +57,7 @@ func TestHandleRemoteMCPServersUsesConfiguredOfficialHub(t *testing.T) {
 	t.Setenv("CSGHUB_API_BASE_URL", remote.URL)
 	t.Setenv("CSGHUB_USER_TOKEN", "hub-token")
 	previousToken := remoteMCPHubAccessToken
-	remoteMCPHubAccessToken = func() (string, error) { return "hub-token", nil }
+	remoteMCPHubAccessToken = func(*http.Request, string) (string, error) { return "hub-token", nil }
 	t.Cleanup(func() { remoteMCPHubAccessToken = previousToken })
 	t.Cleanup(stubAuthStatus(func(*http.Request) (auth.Status, error) { return auth.Status{}, nil }))
 
@@ -114,7 +114,7 @@ func TestHandleRemoteMCPServersKeepsPagingAfterFilteringMalformedSummaries(t *te
 	t.Setenv("CSGHUB_API_BASE_URL", remote.URL)
 	t.Setenv("CSGHUB_USER_TOKEN", "hub-token")
 	previousToken := remoteMCPHubAccessToken
-	remoteMCPHubAccessToken = func() (string, error) { return "hub-token", nil }
+	remoteMCPHubAccessToken = func(*http.Request, string) (string, error) { return "hub-token", nil }
 	t.Cleanup(func() { remoteMCPHubAccessToken = previousToken })
 	t.Cleanup(stubAuthStatus(func(*http.Request) (auth.Status, error) { return auth.Status{}, nil }))
 
@@ -160,7 +160,7 @@ func TestHandleRemoteMCPServersMapsUpstreamUnauthorizedToLoginRequired(t *testin
 	t.Cleanup(remote.Close)
 	t.Setenv("CSGHUB_API_BASE_URL", remote.URL)
 	previousToken := remoteMCPHubAccessToken
-	remoteMCPHubAccessToken = func() (string, error) { return "expired-token", nil }
+	remoteMCPHubAccessToken = func(*http.Request, string) (string, error) { return "expired-token", nil }
 	t.Cleanup(func() { remoteMCPHubAccessToken = previousToken })
 	t.Cleanup(stubAuthStatus(func(*http.Request) (auth.Status, error) { return auth.Status{}, nil }))
 
@@ -193,7 +193,7 @@ func TestHandleInstallRemoteMCPServerResolvesDetailsServerSide(t *testing.T) {
 	t.Setenv("CSGHUB_API_BASE_URL", remote.URL)
 	t.Setenv("CSGHUB_USER_TOKEN", "hub-token")
 	previousToken := remoteMCPHubAccessToken
-	remoteMCPHubAccessToken = func() (string, error) { return "hub-token", nil }
+	remoteMCPHubAccessToken = func(*http.Request, string) (string, error) { return "hub-token", nil }
 	t.Cleanup(func() { remoteMCPHubAccessToken = previousToken })
 	t.Cleanup(stubAuthStatus(func(*http.Request) (auth.Status, error) { return auth.Status{}, nil }))
 
@@ -252,7 +252,7 @@ func TestHandleInstallRemoteMCPServerTimesOutEntireInstallation(t *testing.T) {
 	t.Cleanup(remote.Close)
 	t.Setenv("CSGHUB_API_BASE_URL", remote.URL)
 	previousToken := remoteMCPHubAccessToken
-	remoteMCPHubAccessToken = func() (string, error) { return "hub-token", nil }
+	remoteMCPHubAccessToken = func(*http.Request, string) (string, error) { return "hub-token", nil }
 	t.Cleanup(func() { remoteMCPHubAccessToken = previousToken })
 	previousTimeout := remoteMCPInstallTimeout
 	remoteMCPInstallTimeout = 50 * time.Millisecond
@@ -285,7 +285,7 @@ func TestHandleInstallRemoteMCPServerHardDeadlineRejectsLateProbe(t *testing.T) 
 	t.Cleanup(remote.Close)
 	t.Setenv("CSGHUB_API_BASE_URL", remote.URL)
 	previousToken := remoteMCPHubAccessToken
-	remoteMCPHubAccessToken = func() (string, error) { return "hub-token", nil }
+	remoteMCPHubAccessToken = func(*http.Request, string) (string, error) { return "hub-token", nil }
 	t.Cleanup(func() { remoteMCPHubAccessToken = previousToken })
 	previousTimeout := remoteMCPInstallTimeout
 	remoteMCPInstallTimeout = 50 * time.Millisecond

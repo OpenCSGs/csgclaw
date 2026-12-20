@@ -76,8 +76,13 @@ func TestConcurrentSectionUpdatesAndUnlockedReads(t *testing.T) {
 		t.Fatalf("other section lost: %+v, %v", auth, err)
 	}
 	files, err := os.ReadDir(filepath.Dir(path))
-	if err != nil || len(files) != 1 {
-		t.Fatalf("temporary state files leaked: %v", err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range files {
+		if file.Name() != RootStateFileName && file.Name() != RootStateFileName+".lock" {
+			t.Fatalf("temporary state file leaked: %s", file.Name())
+		}
 	}
 	info, err := os.Stat(path)
 	if err != nil || info.Mode().Perm() != 0o600 {

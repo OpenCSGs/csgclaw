@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"csgclaw/internal/auth"
 	"csgclaw/internal/modelprovider"
 )
 
@@ -41,6 +42,9 @@ func (s *ModelConfiguration) TranscribeSpeech(ctx context.Context, ref *modelpro
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
+	}
+	if id == ModelProviderIDOpenCSG {
+		client = auth.AIGatewayClient(client, baseURL)
 	}
 	return modelprovider.TranscribeAudio(ctx, client, baseURL, key, profile.Headers, ref.ModelID, filename, audio)
 }

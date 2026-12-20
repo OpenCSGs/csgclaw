@@ -30,7 +30,9 @@ func isRetiredRuntimeKind(kind string) bool {
 // model settings, resources, conversations and workspace files remain intact.
 // Migrated Agents request running so the normal startup pass starts Codex.
 func MigrateAgents(ctx context.Context, root string, openSandbox func(context.Context, string) (sandbox.Runtime, error)) error {
-	return localstore.WithRootStateLock(func() error { return migrateAgents(ctx, root, openSandbox) })
+	return localstore.WithRootStateLock(ctx, root, func() error {
+		return migrateAgents(ctx, root, openSandbox)
+	})
 }
 
 func migrateAgents(ctx context.Context, root string, openSandbox func(context.Context, string) (sandbox.Runtime, error)) error {
