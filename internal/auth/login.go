@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/oauth2"
@@ -47,13 +48,14 @@ type CallbackOptions struct {
 type AccountChange func(ctx context.Context, next Account, commit func() error) error
 
 type Service struct {
-	ChangeAccount  AccountChange
-	Store          Store
-	HTTPClient     *http.Client
-	OpenCSGBaseURL string
-	CSGHubBaseURL  string
-	Now            func() time.Time
-	callback       *browserLogin
+	ChangeAccount    AccountChange
+	Store            Store
+	HTTPClient       *http.Client
+	OpenCSGBaseURL   string
+	CSGHubBaseURL    string
+	Now              func() time.Time
+	callback         *browserLogin
+	startupDiscovery *atomic.Pointer[siteDiscovery]
 }
 
 type Environment struct {
@@ -114,7 +116,7 @@ func EnvironmentFromStatus(status Status) Environment {
 	return env
 }
 
-var defaultService = &Service{}
+var defaultService = &Service{startupDiscovery: new(atomic.Pointer[siteDiscovery])}
 
 func Default() *Service {
 	return defaultService
@@ -784,8 +786,8 @@ func normalizeAuthBaseURL(raw, name string) (string, error) {
 		return "", fmt.Errorf("%s is required", name)
 	}
 	u, err := url.Parse(raw)
-	if err != nil || u.Scheme == "" || u.Host == "" {
-		return "", fmt.Errorf("%s must be an absolute http(s) URL", name)
+	if err != nil || u.Scheme == "" || u.Host == "" || u.User != nil {
+		return "", fmt.Errorf("%s must be an absolute http(s) URL without embedded credentials", name)
 	}
 	scheme := strings.ToLower(u.Scheme)
 	if scheme != "http" && scheme != "https" {

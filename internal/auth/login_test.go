@@ -230,6 +230,7 @@ func TestCallbackEnvironmentDerivesStageBaseURLFromAIGatewayPath(t *testing.T) {
 
 func TestLoginUsesOpenCSGSSOCallbackURL(t *testing.T) {
 	service := &Service{
+		HTTPClient:     loginClient(http.NotFound),
 		OpenCSGBaseURL: "https://opencsg.example.test",
 	}
 
@@ -283,7 +284,7 @@ func TestLoginUsesOpenCSGSSOCallbackURL(t *testing.T) {
 }
 
 func TestLoginUsesAdvertisedCallbackAndReturnURLs(t *testing.T) {
-	service := &Service{}
+	service := &Service{HTTPClient: loginClient(http.NotFound)}
 	advertiseBaseURL := "https://custom.example.test/aigateway/v1/sandboxes/jared-1784118727"
 	returnURL := advertiseBaseURL + "/#/workspace"
 	callbackURL := advertiseBaseURL + "/api/v1/auth/callback"

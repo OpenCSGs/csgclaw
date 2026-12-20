@@ -22,6 +22,7 @@ import (
 const authCallbackPath = auth.SSOCallbackPath
 
 type authLoginRequest struct {
+	discoveryClient  *http.Client
 	ReturnURL        string `json:"return_url,omitempty"`
 	OpenCSGBaseURL   string `json:"opencsg_base_url,omitempty"`
 	CSGHubBaseURL    string `json:"csghub_base_url,omitempty"`
@@ -36,7 +37,11 @@ var appAuthStatus = func(r *http.Request) (auth.Status, error) {
 }
 
 var appAuthLogin = func(r *http.Request, req authLoginRequest) (auth.LoginResponse, error) {
-	return auth.Default().Login(r.Context(), auth.LoginOptions{
+	svc := *auth.Default()
+	if req.discoveryClient != nil {
+		svc.HTTPClient = req.discoveryClient
+	}
+	return svc.Login(r.Context(), auth.LoginOptions{
 		ReturnURL:        req.ReturnURL,
 		ScionState:       req.ScionState,
 		CallbackURL:      req.CallbackURL,
@@ -242,6 +247,11 @@ func (h *Handler) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	setNoStoreHeaders(w)
+	// Apply the same network policy to custom site discovery and connection tests.
+	if site := strings.TrimRight(strings.TrimSpace(req.OpenCSGBaseURL), "/"); site != "" && site != auth.DefaultOpenCSGBaseURL && site != auth.StageOpenCSGBaseURL && site != auth.QACSGHubBaseURL {
+		req.discoveryClient = h.authSiteClient(r)
+		defer req.discoveryClient.CloseIdleConnections()
+	}
 	resp, err := appAuthLogin(r, req)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
