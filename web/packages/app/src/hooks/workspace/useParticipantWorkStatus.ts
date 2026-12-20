@@ -101,24 +101,30 @@ export function useParticipantWorkStatus({ agents, users }: UseParticipantWorkSt
 
   const handleRealtimeEvent = useCallback(
     (event: IMServerEvent) => {
-      if (event?.type === "participant.work.updated" && event.work) {
-        [event.work.participant_id, event.work.user_id].forEach((value) => {
-          const id = String(value || "").trim();
-          if (id) {
-            observedLeaseIdentitiesRef.current.add(id);
+      const snapshot = event?.type === "participant.work.snapshot" && Array.isArray(event.active_work);
+      if (snapshot || (event?.type === "participant.work.updated" && event.work)) {
+        if (snapshot) {
+          pendingWork.current.clear();
+          dispatch({ type: "reset" });
+        }
+        for (const work of snapshot ? event.active_work! : [event.work!]) {
+          [work.participant_id, work.user_id].forEach((value) => {
+            const id = String(value || "").trim();
+            if (id) {
+              observedLeaseIdentitiesRef.current.add(id);
+            }
+          });
+          const pending = pendingWork.current;
+          const key = JSON.stringify([work.registry_epoch, work.participant_id, work.lease_id]);
+          const previous = pending.get(key);
+          if (awaitingInitialClock.current && (work.server_time_ms || previous)) {
+            if (!previous || work.revision > previous.revision) {
+              pending.delete(key);
+              pending.set(key, work);
+            }
+          } else {
+            applyWork(work);
           }
-        });
-        const work = event.work;
-        const pending = pendingWork.current;
-        const key = JSON.stringify([work.registry_epoch, work.lease_id]);
-        const previous = pending.get(key);
-        if (awaitingInitialClock.current && (work.server_time_ms || previous)) {
-          if (!previous || work.revision > previous.revision) {
-            pending.delete(key);
-            pending.set(key, work);
-          }
-        } else {
-          applyWork(work);
         }
         return;
       }

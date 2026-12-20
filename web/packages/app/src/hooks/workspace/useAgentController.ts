@@ -76,6 +76,7 @@ import {
   applyTemplateToDraft,
   advanceAgentProgress,
   agentOfflineReasonLabel,
+  agentRecoveryMessage,
   agentProfileConfig,
   agentRuntimeKind,
   agentRuntimeState,
@@ -649,7 +650,8 @@ export function useAgentController({
             bootstrapConfig?.manager_runtime?.install_guidance ||
             t("managerCodexMissingWarning"),
         )
-      : t("runtimeSandboxUnavailable", {
+      : agentRecoveryMessage(managerProfile, t) ||
+        t("runtimeSandboxUnavailable", {
           reason: agentOfflineReasonLabel(agentRuntimeState(managerProfile), t),
         })
     : "";

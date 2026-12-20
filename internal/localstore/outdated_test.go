@@ -207,3 +207,33 @@ func TestResetOutdatedStoreResumePreservesConflictingBackupEntries(t *testing.T)
 		t.Fatalf("root state.json should be moved out, err=%v", err)
 	}
 }
+
+func TestStrayModelFileCannotResetProfilesOrServerSettings(t *testing.T) {
+	root := filepath.Join(t.TempDir(), ".csgclaw")
+	files := map[string]string{"models.json": "legacy", "config.toml": "[server]\nlisten_addr = \"127.0.0.1:12345\"\n", RootStateFileName: `{"version":1,"agents":{"items":[{"id":"agent-qa","runtime":{"kind":"codex"}}]}}`, "im/sessions/room.jsonl": "keep", "agents/agent-qa/skills/a/SKILL.md": "keep"}
+	for name, content := range files {
+		path := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	n, err := ResetOutdatedStore(root, nil)
+	if err != nil || n == nil || !n.ModelsOnly {
+		t.Fatal(n, err)
+	}
+	for name, want := range files {
+		dir := root
+		if name == "models.json" {
+			dir = n.BackupPath
+		}
+		if data, err := os.ReadFile(filepath.Join(dir, name)); err != nil || string(data) != want {
+			t.Fatal(name, err)
+		}
+	}
+	if n, err := ResetOutdatedStore(root, nil); n != nil || err != nil {
+		t.Fatal(n, err)
+	}
+}

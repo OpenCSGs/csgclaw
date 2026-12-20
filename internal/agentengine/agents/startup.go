@@ -33,6 +33,9 @@ func (s *Controller) finishBootAgent(id string) {
 // WaitForStartup waits for the attempt, not for an indefinitely healthy Agent.
 // The normal runtime inspection after this wait reports failed starts.
 func (s *Controller) WaitForStartup(ctx context.Context, id string) error {
+	if err := s.checkSkillRecovery(id); err != nil {
+		return err
+	}
 	s.mu.RLock()
 	done := s.startingAtBoot[CanonicalID(id)]
 	s.mu.RUnlock()

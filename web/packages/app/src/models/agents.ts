@@ -352,11 +352,26 @@ export function isAgentGatewayAvailabilityUnknown(item: AgentLike | null | undef
   return agentSandboxEnabled(item) && agentRuntimeAvailabilityState(item) === "unknown";
 }
 
+export function agentRecoveryMessage(item: AgentLike | null | undefined, t: TranslateFn): string {
+  switch (item?.runtime?.availability?.reason) {
+    case "codex_incompatible":
+      return t("agentCodexMismatch");
+    case "skills_recovery_required":
+      return t("agentSkillsRecoveryRequired");
+    default:
+      return "";
+  }
+}
+
 export function agentGatewayUnavailableLabel(item: AgentLike | null | undefined, t: TranslateFn): string {
   const reason = String(item?.runtime?.availability?.reason || "")
     .trim()
     .toLowerCase();
   switch (reason) {
+    case "codex_incompatible":
+      return t("agentCodexMismatchLabel");
+    case "skills_recovery_required":
+      return t("agentSkillsRecoveryLabel");
     case "control_plane_unavailable":
       return t("agentRuntimeDockerUnavailable");
     case "probe_timed_out":
@@ -495,6 +510,7 @@ export type ManagerTemplateVariant = {
 };
 
 export type OutdatedDataNotice = {
+  models_only?: boolean;
   backup_path?: string | null;
   detected_at?: string | null;
   reason?: string | null;
@@ -1989,6 +2005,7 @@ export function isAgentLifecycleRunning(item: AgentLike | null | undefined): boo
 }
 
 export function canStartAgent(item: AgentLike | null | undefined): boolean {
+  if (item?.runtime?.availability?.reason === "codex_incompatible") return false;
   if (
     !item?.id ||
     isNotificationBotAgent(item) ||

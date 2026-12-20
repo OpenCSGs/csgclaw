@@ -14,6 +14,9 @@ import styles from "./TurnProgress.module.css";
 
 const causes: Record<string, string> = {
   connection: "modelRequestConnection",
+  dns: "modelRequestDNS",
+  refused: "modelRequestRefused",
+  local_refused: "modelRequestLocalRefused",
   rate_limit: "modelRequestRateLimit",
   timeout: "modelRequestTimeout",
   tls_timeout: "modelRequestTLSTimeout",
@@ -58,6 +61,8 @@ function requestReason(
       : undefined;
   const rateLimit =
     status.category === "rate_limit" ? (gatewayRateLimit ?? rateLimitSources[status.source]) : undefined;
+  if (status.http_status === 401) return t("modelRequestAuth");
+  if (status.http_status === 402) return t("modelRequestBalance");
   const reason = rateLimit
     ? t(rateLimit)
     : `${t(sources[status.source] ?? "modelRequestSourceGateway")} · ${t(
@@ -133,6 +138,13 @@ export function ModelRetryStatus({
     const timer = window.setInterval(() => setNow(Date.now()), 250);
     return () => window.clearInterval(timer);
   }, [retryAt]);
+  if (status.state === "queued")
+    return (
+      <div className={styles.modelRetryStatus}>
+        <span role="status">{t("modelRequestQueueHint")}</span>
+        {controls}
+      </div>
+    );
   const seconds = Number.isFinite(retryAt) ? Math.max(0, Math.ceil((retryAt - Math.max(now, Date.now())) / 1000)) : 0;
   return (
     <div className={styles.modelRetryStatus}>
@@ -197,6 +209,15 @@ export function TurnFailure({ progress, t }: { progress: TurnProgress; t: Transl
     );
   }
   const status = progress.model_request;
+  // Older histories may have only Codex's terminal HTTP text. It identifies
+  // the status, but does not identify who enforced the limit.
+  if (!status && /exceeded retry limit, last status:\s*429\b/i.test(progress.error ?? "")) {
+    return (
+      <p role="status" className={styles.modelRequestFailed} title={progress.error}>
+        {t("modelRequestRateLimit")} (429) · {t("modelRequestRateLimitUnknown")}
+      </p>
+    );
+  }
   const wait = status?.retry_after_seconds;
   const limit = status?.retry_wait_limit_seconds;
   const directFeedback =

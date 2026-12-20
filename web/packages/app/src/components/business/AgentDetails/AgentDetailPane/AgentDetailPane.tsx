@@ -1,3 +1,4 @@
+import { saveDiagnosticArchive } from "@/shared/diagnostics/saveDiagnosticArchive";
 import { CANONICAL_MANAGER_AGENT_ID } from "@/shared/constants/agents";
 import { useDescriptionAccess } from "@/hooks/useDescriptionAccess";
 import { IntroductionCard, IntroductionMarkdown } from "@/components/business/IntroductionCard";
@@ -81,6 +82,7 @@ import {
   agentProfileConfig,
   agentAvailabilityStatusLabel,
   agentGatewayUnavailableLabel,
+  agentRecoveryMessage,
   agentRuntimeStatusDetailLabel,
   agentRuntimeKind,
   agentSandboxEnabled,
@@ -471,6 +473,23 @@ export const AgentDetailPane = forwardRef<AgentDetailPaneHandle, AgentDetailPane
   const gatewayDegraded = isAgentGatewayDegraded(item);
   const statusLabel = agentAvailabilityStatusLabel(item, t);
   const runtimeStatusDetail = agentRuntimeStatusDetailLabel(item, t);
+  const recoveryMessage = agentRecoveryMessage(item, t);
+  const recoveryReason = item.runtime?.availability?.reason;
+  const exportRecovery = () => {
+    // Never include the Agent profile, workspace, credentials or chat content.
+    const summary = {
+      captured_at: new Date().toISOString(),
+      agent_id: item.id,
+      runtime: item.runtime?.kind,
+      state: item.runtime?.state,
+      reason: recoveryReason,
+      guidance: recoveryMessage,
+    };
+    saveDiagnosticArchive({
+      blob: new Blob([JSON.stringify(summary, null, 2)], { type: "application/json" }),
+      filename: "csgclaw-agent-recovery.json",
+    });
+  };
   const draftBelongsToItem = Boolean(draft) && String(draft?.agent_id ?? "").trim() === String(item?.id ?? "").trim();
   const incomplete = isAgentIncomplete(item, draftBelongsToItem ? draft : undefined);
   const restartNeeded = isAgentRestartNeeded(item);
@@ -953,10 +972,21 @@ export const AgentDetailPane = forwardRef<AgentDetailPaneHandle, AgentDetailPane
             </>
           }
           description={
-            !draft && item.description ? <div className="entity-description-text">{item.description}</div> : null
+            recoveryMessage ? (
+              <div role="status" className="entity-description-text">
+                {recoveryMessage}
+              </div>
+            ) : !draft && item.description ? (
+              <div className="entity-description-text">{item.description}</div>
+            ) : null
           }
           actions={
             <>
+              {recoveryMessage ? (
+                <Button variant="secondaryGray" size="md" onClick={exportRecovery}>
+                  {t("diagExport")}
+                </Button>
+              ) : null}
               {canStartAgent(item) ? (
                 <Button
                   variant="secondaryGray"
@@ -965,7 +995,7 @@ export const AgentDetailPane = forwardRef<AgentDetailPaneHandle, AgentDetailPane
                   onClick={() => onStart(item)}
                 >
                   <Play aria-hidden="true" size={16} strokeWidth={2} />
-                  {t("agentStart")}
+                  {t(recoveryReason === "skills_recovery_required" ? "agentRecoverAndStart" : "agentStart")}
                 </Button>
               ) : null}
               <Button

@@ -1,4 +1,5 @@
 import { ApiEndpoints, IM_EVENTS_SHARED_WORKER_PATH } from "@/shared/constants/api";
+import { streamTextDecoder } from "./streamText";
 import type { IMServerEvent } from "@/models/conversations";
 
 let connected = true;
@@ -20,10 +21,13 @@ function updateConnection(value: boolean) {
 const sharedWorkerURL = import.meta.env.DEV ? "/src/shared/realtime/sseSharedWorker.ts" : IM_EVENTS_SHARED_WORKER_PATH;
 
 function createSharedWorker() {
+  // Older tabs cannot decode suffixes. A separate name prevents switching
+  // their existing worker to the incremental endpoint during an upgrade.
+  const name = "csgclaw-im-text-v1";
   if (import.meta.env.DEV) {
-    return new SharedWorker(sharedWorkerURL, { type: "module" });
+    return new SharedWorker(sharedWorkerURL, { name, type: "module" });
   }
-  return new SharedWorker(sharedWorkerURL);
+  return new SharedWorker(sharedWorkerURL, { name });
 }
 
 type SharedWorkerEnvelope = {
@@ -45,7 +49,18 @@ export function resolveIMEventsEndpoint(baseURI: string): string {
 }
 
 export function subscribeIMEvents(onEvent: (payload: IMServerEvent) => void): () => void {
-  const endpoint = resolveIMEventsEndpoint(document.baseURI);
+  const endpoint = resolveIMEventsEndpoint(document.baseURI) + "?text_delta=1";
+  const decode = streamTextDecoder();
+  function receive(raw: string) {
+    const parsed = safeParseEventData(raw);
+    const full = decode(parsed ?? { type: "connection.open" });
+    if (full) onEvent(full);
+  }
+  function opened() {
+    updateConnection(true);
+    decode({ type: "connection.open" });
+    onEvent({ type: "connection.open" });
+  }
 
   if (typeof window.SharedWorker === "function") {
     try {
@@ -53,8 +68,7 @@ export function subscribeIMEvents(onEvent: (payload: IMServerEvent) => void): ()
       const port = worker.port;
       const handleMessage = ({ data }: MessageEvent<SharedWorkerEnvelope>) => {
         if (data?.type === "open") {
-          updateConnection(true);
-          onEvent({ type: "connection.open" });
+          opened();
           return;
         }
         if (data?.type === "error") {
@@ -64,10 +78,7 @@ export function subscribeIMEvents(onEvent: (payload: IMServerEvent) => void): ()
         if (!data || data.type !== "message") {
           return;
         }
-        const payload = safeParseEventData(String(data.data ?? ""));
-        if (payload) {
-          onEvent(payload);
-        }
+        receive(String(data.data ?? ""));
       };
 
       port.addEventListener("message", handleMessage);
@@ -85,17 +96,9 @@ export function subscribeIMEvents(onEvent: (payload: IMServerEvent) => void): ()
   }
 
   const source = new EventSource(endpoint);
-  source.onopen = () => {
-    updateConnection(true);
-    onEvent({ type: "connection.open" });
-  };
+  source.onopen = opened;
   source.onerror = () => updateConnection(false);
-  source.onmessage = (event) => {
-    const payload = safeParseEventData(event.data);
-    if (payload) {
-      onEvent(payload);
-    }
-  };
+  source.onmessage = (event) => receive(event.data);
 
   return () => source.close();
 }

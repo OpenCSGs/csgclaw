@@ -83,11 +83,17 @@ func TestActiveRoomsExcludeExpiredLeasesBeforeSweep(t *testing.T) {
 	if _, err := registry.StartOrRenew(context.Background(), lease); err != nil {
 		t.Fatal(err)
 	}
+	if got := registry.ActiveWorkSnapshot(); len(got) != 1 || got[0].LeaseID != lease.LeaseID || len(registry.ActiveWork("")) != 0 {
+		t.Fatalf("invalid snapshot %+v", got)
+	}
 	rooms := registry.ActiveRooms("worker")
 	if len(rooms) != 1 || rooms[0] != lease.RoomID {
 		t.Fatalf("active rooms = %v", rooms)
 	}
 	now = now.Add(time.Minute)
+	if got := registry.ActiveWorkSnapshot(); len(got) != 0 || got == nil {
+		t.Fatalf("expired snapshot %+v", got)
+	}
 	if rooms := registry.ActiveRooms("worker"); len(rooms) != 0 {
 		t.Fatalf("stale scope survived: %v", rooms)
 	}

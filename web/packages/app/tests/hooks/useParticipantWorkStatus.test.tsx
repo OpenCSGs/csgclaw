@@ -32,6 +32,26 @@ afterEach(() => {
 });
 
 describe("useParticipantWorkStatus", () => {
+  it("replaces stale work and stop controls on authoritative snapshots", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(startedAt);
+    const { result } = renderHook(() =>
+      useParticipantWorkStatus({ agents: [], users: [{ id: "user-worker", name: "Worker" }] }),
+    );
+    await act(async () => {});
+    act(() => result.current.handleRealtimeEvent(workEvent()));
+    expect(result.current.workingParticipantsForRoom("room-1")).toHaveLength(1);
+    act(() =>
+      result.current.handleRealtimeEvent({
+        type: "participant.work.snapshot",
+        active_work: [workEvent({ lease_id: "other", room_id: "room-2" }).work!],
+      }),
+    );
+    expect(result.current.workingParticipantsForRoom("room-1")).toHaveLength(0);
+    expect(result.current.workingParticipantsForRoom("room-2")[0]?.leaseID).toBe("other");
+    act(() => result.current.handleRealtimeEvent({ type: "participant.work.snapshot", active_work: [] }));
+    expect(result.current.workingParticipantsForRoom("room-2")).toHaveLength(0);
+  });
   it("projects active lease state and expires it through one deadline timer", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(startedAt);

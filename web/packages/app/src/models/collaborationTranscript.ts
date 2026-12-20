@@ -39,7 +39,8 @@ export function collaborationTranscript(messages: readonly IMMessage[]) {
         });
       } else if (
         turnProgressFailed(progress) ||
-        (progressActive(progress) && progress.model_request?.state === "retrying")
+        (progressActive(progress) &&
+          (progress.model_request?.state === "retrying" || progress.model_request?.state === "queued"))
       ) {
         // Surface failures and retries without exposing an unfinished or
         // private Agent reply in the collaboration transcript.

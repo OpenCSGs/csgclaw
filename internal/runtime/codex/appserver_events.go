@@ -245,9 +245,10 @@ func (m *appServerManager) handleRawTurnCompleted(runtimeID string, live *liveSe
 	default:
 		errMsg := appServerNestedString(params, "turn", "error", "message")
 		if errMsg == "" {
-			errMsg = "codex turn failed"
+			result.err = errMissingCodexTurnDetail
+		} else {
+			result.err = fmt.Errorf("%s", errMsg)
 		}
-		result.err = fmt.Errorf("%s", errMsg)
 		if wasCompacting {
 			result.err = errContextCompaction
 		} else if turn, _ := params["turn"].(map[string]any); turn != nil {
@@ -320,6 +321,9 @@ func (m *appServerManager) handleRawErrorNotification(runtimeID string, live *li
 			errMsg = "codex app-server error"
 		}
 		result.err = fmt.Errorf("%s", errMsg)
+		if live.deferNativeError(threadID, result) {
+			return
+		}
 	}
 	if !live.notifyAppServerTurn(threadID, result) && result.err != nil {
 		m.publishAppServerEvent(SessionEvent{

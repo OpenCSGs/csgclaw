@@ -523,6 +523,14 @@ func (h *Handler) resolveSessionAgent(selector string) (agentengine.Agent, error
 		return agentengine.Agent{}, fmt.Errorf("%w: %v", errSessionAgentUnavailable, err)
 	}
 	if selected.Status.State != agentengine.AgentStateRunning || strings.TrimSpace(selected.Status.RuntimeID) == "" {
+		if availability := selected.Status.Availability; availability != nil {
+			switch availability.Reason {
+			case "skills_recovery_required":
+				return agentengine.Agent{}, fmt.Errorf("%w: skill recovery incomplete for %q, keep the original files and restart after repair", errSessionAgentUnavailable, selected.ID)
+			case "codex_incompatible":
+				return agentengine.Agent{}, fmt.Errorf("%w: incompatible shared Codex, reinstall the bundled runtime and restart CSGClaw", errSessionAgentUnavailable)
+			}
+		}
 		return agentengine.Agent{}, fmt.Errorf("%w: agent %q is not running", errSessionAgentUnavailable, selected.ID)
 	}
 	return selected, nil

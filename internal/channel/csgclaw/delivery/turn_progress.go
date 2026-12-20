@@ -107,6 +107,14 @@ func (p *progressState) observeModelRequest(status diagnostics.ModelRequestStatu
 		return
 	}
 	current := p.snapshot.ModelRequest
+	// A retry countdown already explains this wait. Never replace it with
+	// an unrelated request or clear a newer error when the slot is granted.
+	if status.State == "queued" && current != nil && current.State == "retrying" {
+		return
+	}
+	if status.State == "dispatched" && (current == nil || current.State != "queued" || current.RequestID != status.RequestID) {
+		return
+	}
 	if current != nil && current.RequestID == status.RequestID && !current.At.Before(status.At) {
 		return
 	}
@@ -121,7 +129,11 @@ func (p *progressState) observeModelRequest(status diagnostics.ModelRequestStatu
 		return
 	}
 	if updateCurrent {
-		p.snapshot.ModelRequest = &status
+		if status.State == "dispatched" {
+			p.snapshot.ModelRequest = nil
+		} else {
+			p.snapshot.ModelRequest = &status
+		}
 	}
 	if updateCurrent && status.State == "retrying" && status.RetryAt != nil && !status.At.IsZero() {
 		p.snapshot.ModelRetries = append(p.snapshot.ModelRetries, activity.ModelRetry{

@@ -42,8 +42,12 @@ func (s *Service) workspaceRoomLocked(room Room) Room {
 }
 
 func workspaceMessagePreview(m Message) Message {
+	return navigationPreview(m, excerpt(m.Content, 200))
+}
+
+func navigationPreview(m Message, content string) Message {
 	preview := Message{ID: m.ID, SenderID: m.SenderID, CreatedAt: m.CreatedAt, Kind: m.Kind,
-		Content: excerpt(m.Content, 200), Event: cloneEventPayload(m.Event), ClientMessageID: m.ClientMessageID}
+		Content: content, Event: cloneEventPayload(m.Event), ClientMessageID: m.ClientMessageID}
 	if isPendingWorkspaceQuestion(m) {
 		preview.Metadata = map[string]any{"csgclaw": map[string]any{"agent_activity": map[string]any{
 			"type": "com.opencsg.csgclaw.agent.activity", "content": map[string]any{

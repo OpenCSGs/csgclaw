@@ -38,6 +38,9 @@ export function useConversationMemory(agentID: string, roomID: string) {
     if (!agentID) return;
     let disposed = false;
     let inFlight = false;
+    let timer: ReturnType<typeof setTimeout>;
+    let delay = 2000;
+    let revision: number | undefined;
     const apply = (marks: AgentMemoryMarks) => {
       if (disposed) return;
       setSnapshot((current) => {
@@ -49,14 +52,18 @@ export function useConversationMemory(agentID: string, roomID: string) {
     };
     const refresh = async () => {
       if (disposed || inFlight || document.hidden) return;
+      clearTimeout(timer);
       inFlight = true;
       try {
         const marks = await fetchAgentMemoryMarks(agentID);
         apply(marks);
+        delay = marks.enabled && marks.revision !== revision ? 2000 : Math.min(delay * 2, 30000);
+        revision = marks.revision;
       } catch {
-        if (!disposed) setSnapshot(null);
+        delay = Math.min(delay * 2, 30000);
       } finally {
         inFlight = false;
+        if (!disposed && !document.hidden) timer = setTimeout(() => void refresh(), delay);
       }
     };
     const onChange = (event: Event) => {
@@ -71,16 +78,16 @@ export function useConversationMemory(agentID: string, roomID: string) {
       }
     };
     void refresh();
-    const timer = marks?.enabled ? window.setInterval(() => void refresh(), 2000) : undefined;
+
     window.addEventListener(agentMemoryChangedEvent, onChange);
     document.addEventListener("visibilitychange", refresh);
     return () => {
       disposed = true;
-      if (timer !== undefined) window.clearInterval(timer);
+      clearTimeout(timer);
       window.removeEventListener(agentMemoryChangedEvent, onChange);
       document.removeEventListener("visibilitychange", refresh);
     };
-  }, [agentID, marks?.enabled]);
+  }, [agentID, roomID]);
   const messages = new Set(
     (marks?.sources || []).filter((source) => source.room_id === roomID).map((s) => s.message_id),
   );

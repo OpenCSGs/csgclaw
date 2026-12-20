@@ -96,14 +96,32 @@ func (q *gatewayScheduler) acquire(req *http.Request, budget time.Duration) (fun
 		timer := time.NewTimer(budget)
 		defer timer.Stop()
 		defer finish()
-		select {
-		case <-ticket.ready:
-		case <-ctx.Done():
-			release()
-			return nil, ctx.Err()
-		case <-timer.C:
-			release()
-			return nil, context.DeadlineExceeded
+		// Do not turn normal spacing or background refreshes into UI events.
+		var slow <-chan time.Time
+		if !ticket.background && meta.id != "" && diagnostics.Enabled(ctx) {
+			notice := time.NewTimer(time.Second)
+			defer notice.Stop()
+			slow = notice.C
+		}
+	waiting:
+		for {
+			select {
+			case <-ticket.ready:
+				break waiting
+			case <-slow:
+				slow = nil
+				report := func(state string) {
+					diagnostics.ReportModelRequest(ctx, diagnostics.ModelRequestStatus{State: state, Category: "gateway_queue", Source: "client", RequestID: meta.id})
+				}
+				report("queued")
+				defer report("dispatched")
+			case <-ctx.Done():
+				release()
+				return nil, ctx.Err()
+			case <-timer.C:
+				release()
+				return nil, context.DeadlineExceeded
+			}
 		}
 	}
 	if err := ctx.Err(); err != nil {

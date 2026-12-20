@@ -255,14 +255,43 @@ var contextRedactions = []struct {
 }
 
 func ProtectText(value string) string {
-	// ReplaceAllString copies even text with no match. Most tool descriptions
-	// need no edits, so only allocate a new string when a rule applies.
+	// Large prompts and tool schemas otherwise run every regexp on every
+	// request. Only skip rules missing a required literal. Preserve regexp's
+	// Unicode case folding for long s and Kelvin sign.
+	var lower string
+	if len(value) >= 16 && !strings.Contains(value, "ſ") && !strings.Contains(value, "K") {
+		lower = strings.ToLower(value)
+	}
 	for _, rule := range contextRedactions {
+		if lower != "" && !possibleContextMatch(rule.pattern, lower) {
+			continue
+		}
 		if rule.pattern.MatchString(value) {
 			value = rule.pattern.ReplaceAllString(value, rule.replacement)
 		}
 	}
 	return strings.ToValidUTF8(value, "�")
+}
+
+func possibleContextMatch(pattern *regexp.Regexp, lower string) bool {
+	switch pattern {
+	case privateMemoryContext:
+		return strings.Contains(lower, "<extra_context")
+	case privateKeyBlock:
+		return strings.Contains(lower, "-----begin ")
+	case sensitiveHeader:
+		return strings.Contains(lower, "cookie") || strings.Contains(lower, "authorization")
+	case bearer:
+		return strings.Contains(lower, "bearer")
+	case credential:
+		return strings.ContainsAny(lower, ":=") && (strings.Contains(lower, "token") || strings.Contains(lower, "api") || strings.Contains(lower, "authorization") || strings.Contains(lower, "password") || strings.Contains(lower, "secret"))
+	case keyToken:
+		return strings.Contains(lower, "sk-") || strings.Contains(lower, "ghp_") || strings.Contains(lower, "github_pat_")
+	case urlCredentials:
+		return strings.Contains(lower, "@")
+	default:
+		return true
+	}
 }
 
 func (r *Record) Issue(reason string) {
@@ -286,9 +315,18 @@ func (r *Record) captureAt(kind string, value any, at time.Time) {
 	if r == nil || r.store == nil {
 		return
 	}
+	r.captureProtectedAt(kind, Protect(value), at)
+}
+
+// Only accept output of Protect. The body recorder already performed this
+// traversal before replacing configured secrets and buffering early events.
+func (r *Record) captureProtectedAt(kind string, protected json.RawMessage, at time.Time) {
+	if r == nil || r.store == nil {
+		return
+	}
 	r.captureMu.Lock()
 	r.captureSequence++
-	entry := ContextEntry{At: at, Sequence: r.captureSequence, Kind: kind, Data: Protect(value)}
+	entry := ContextEntry{At: at, Sequence: r.captureSequence, Kind: kind, Data: protected}
 	raw, err := json.Marshal(entry)
 	if err != nil {
 		r.captureMu.Unlock()

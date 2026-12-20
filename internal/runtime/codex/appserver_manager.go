@@ -2033,6 +2033,8 @@ type appServerTurnWaiter struct {
 	textOnlyUserInput        bool
 }
 
+var errMissingCodexTurnDetail = errors.New("codex turn failed")
+
 type appServerTurnResult struct {
 	storedTurn map[string]any
 	success    bool
@@ -2162,6 +2164,10 @@ func (s *liveSession) turnContextLocked(threadID, turnID string) (context.Contex
 }
 
 type appServerTrackedTurn struct {
+	// Guarded by liveSession.mu. Terminal errors can arrive one notification
+	// before completion. Their ownership outlives the waiter registration.
+	pendingError      *appServerTurnResult
+	errorSettled      bool
 	threadID          string
 	recovered         bool
 	successorFinished bool
@@ -2343,6 +2349,48 @@ func (s *liveSession) beginTurnNotification(threadID, turnID, itemID string, isI
 	return threadID, turnID
 }
 
+// Wait for the authoritative turn/completed before releasing the thread.
+// Older servers may only emit error. In that case settle the exact original
+// waiter after a brief grace period, without interrupting or replaying a turn.
+func (s *liveSession) deferNativeError(threadID string, result appServerTurnResult) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	waiter := s.turnWaiters[threadID]
+	if result.turnID == "" && waiter != nil {
+		result.turnID = waiter.currentTurnID()
+	}
+	if result.turnID == "" {
+		return false
+	}
+	id := result.turnID
+	tracked := s.turnThreads[id]
+	if tracked.errorSettled || tracked.pendingError != nil || !s.acceptsTurnNotificationLocked(threadID, id) {
+		return true
+	}
+	if waiter == nil {
+		return false
+	}
+	s.trackAppServerTurnLocked(threadID, id, false)
+	tracked = s.turnThreads[id]
+	tracked.pendingError = &result
+	s.turnThreads[id] = tracked
+	time.AfterFunc(time.Second, func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		old := s.turnThreads[id]
+		if old.pendingError != &result {
+			return
+		}
+		old.pendingError = nil
+		old.errorSettled = true
+		s.turnThreads[id] = old
+		if s.turnWaiters[threadID] == waiter && waiter.apply(&result) {
+			waiter.wake(result)
+		}
+	})
+	return true
+}
+
 // Claim the terminal event before waking a waiter or publishing to subscribers.
 // A notification can arrive after a native history check has settled this turn.
 func (s *liveSession) recordNativeCompletion(threadID string, result *appServerTurnResult, quietVersion *uint64, turn map[string]any) (*appServerTurnWaiter, bool) {
@@ -2354,6 +2402,11 @@ func (s *liveSession) recordNativeCompletion(threadID string, result *appServerT
 	waiter := s.turnWaiters[threadID]
 	if result.turnID == "" && waiter != nil {
 		result.turnID = waiter.currentTurnID()
+	}
+	if old := s.turnThreads[result.turnID]; old.errorSettled {
+		return nil, false
+	} else if old.pendingError != nil && result.err == errMissingCodexTurnDetail {
+		result.err = old.pendingError.err
 	}
 	if quietVersion != nil || (waiter != nil && waiter.missingItems && appServerString(turn, "id") == result.turnID && appServerString(turn, "itemsView") == "full") {
 		result.storedTurn = turn
@@ -2367,8 +2420,12 @@ func (s *liveSession) recordNativeCompletion(threadID string, result *appServerT
 	}
 	if result.turnID != "" {
 		s.trackAppServerTurnLocked(threadID, result.turnID, quietVersion != nil)
+		old := s.turnThreads[result.turnID]
+		// Only the error + completion pair needs deduplication. Some legacy
+		// transports reuse an ID for successive successful memory turns.
+		old.errorSettled = old.pendingError != nil
+		old.pendingError = nil
 		if quietVersion != nil {
-			old := s.turnThreads[result.turnID]
 			old.recoveredItems = make(map[string]struct{})
 			for id, turn := range waiter.itemTurns {
 				if turn == result.turnID {
@@ -2382,8 +2439,8 @@ func (s *liveSession) recordNativeCompletion(threadID string, result *appServerT
 					old.recoveredItems[id] = struct{}{}
 				}
 			}
-			s.turnThreads[result.turnID] = old
 		}
+		s.turnThreads[result.turnID] = old
 	}
 	return waiter, true
 }
