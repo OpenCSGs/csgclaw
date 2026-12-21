@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"csgclaw/internal/agentengine"
@@ -1405,6 +1406,30 @@ func TestDesktopConcurrentApprovalLifetime(t *testing.T) {
 	}
 }
 
+func TestDesktopApprovalBeforeDeadline(t *testing.T) {
+	t.Setenv("CSGCLAW_COMPUTER_USE_SHARE_WAIT", "100ms")
+	synctest.Test(t, func(t *testing.T) {
+		h := &Handler{}
+		store := &h.computerUseApprovals
+		session := computeruse.New(&computerUseTestDriver{})
+		defer session.Close()
+		w, _, _, err := store.openRequest(session, "room", "a", 100*time.Millisecond)
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() {
+			time.Sleep(99 * time.Millisecond)
+			if err := store.share(t.Context(), session, "room", 0, w.ID, "", nil); err != nil {
+				t.Error(err)
+			}
+		}()
+		id, err := h.waitForComputerUseShare(t.Context(), w)
+		if err != nil || id == "" || id != session.State("room").ShareID {
+			t.Fatalf("approval lost at deadline: %q, %v", id, err)
+		}
+	})
+}
+
 func TestDesktopStopIsScopedToLease(t *testing.T) {
 	var s computerUseApprovalStore
 	session := computeruse.New(&computerUseTestDriver{})
@@ -1423,6 +1448,12 @@ func TestDesktopStopIsScopedToLease(t *testing.T) {
 	}
 	if err := s.stop(session, "room", session.State("room").ShareID); err != nil {
 		t.Fatal(err)
+	}
+	if _, _, _, err := s.openRequest(session, "room", "a", time.Minute); !errors.Is(err, errDesktopStopped) {
+		t.Fatalf("ambiguous turn after stop: %v", err)
+	}
+	if _, _, _, err := s.openRequest(session, "room", "b", time.Minute); err != nil {
+		t.Fatalf("unrelated agent blocked: %v", err)
 	}
 	if _, err := request("b", "1"); err != nil {
 		t.Fatal(err)

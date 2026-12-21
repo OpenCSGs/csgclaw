@@ -92,6 +92,13 @@ func (s *computerUseApprovalStore) openTurnRequest(session *computeruse.Session,
 			return nil, false, "", errDesktopStopped
 		}
 		key = turn.key
+	} else {
+		// Concurrent turns can make a previously identified caller ambiguous.
+		for stopped, active := range s.stopped {
+			if stopped.room == room && stopped.agent == agentID && stopped.lease != "" && active() {
+				return nil, false, "", errDesktopStopped
+			}
+		}
 	}
 	if active := s.stopped[key]; active != nil {
 		if active() {
@@ -461,6 +468,7 @@ func (h *Handler) waitForComputerUseShare(ctx context.Context, record *computerU
 	defer deadline.Stop()
 	tick := time.NewTicker(150 * time.Millisecond)
 	defer tick.Stop()
+	timedOut := false
 	for {
 		if record.turn != nil && !record.turn.active() {
 			return "", errDesktopStopped
@@ -474,11 +482,15 @@ func (h *Handler) waitForComputerUseShare(ctx context.Context, record *computerU
 		case computerUseApprovalAbandoned:
 			return "", errors.New("the desktop sharing request is no longer active")
 		}
+		if timedOut {
+			return "", errors.New("waiting for desktop sharing approval")
+		}
 		select {
 		case <-ctx.Done():
 			return "", ctx.Err()
 		case <-deadline.C:
-			return "", errors.New("waiting for desktop sharing approval")
+			// A decision may have landed between the last poll and the deadline.
+			timedOut = true
 		case <-tick.C:
 		}
 	}
