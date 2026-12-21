@@ -16,6 +16,7 @@ import (
 	"csgclaw/cli/command"
 	agent "csgclaw/internal/agentengine/agents"
 	appbootstrap "csgclaw/internal/app"
+	"csgclaw/internal/auth"
 	"csgclaw/internal/config"
 	"csgclaw/internal/desktop"
 	internalonboard "csgclaw/internal/onboard"
@@ -134,6 +135,12 @@ func (desktopServeCmd) Run(parent context.Context, run *command.Context, args []
 	if err != nil {
 		return err
 	}
+
+	go func() {
+		if err := auth.Default().PrepareDesktopLogin(ctx); err != nil && ctx.Err() == nil {
+			slog.Warn("desktop sign-in discovery failed", "error", err)
+		}
+	}()
 
 	return serveForegroundWithConfigPath(ctx, run, cfg, configPath, "", serveOptions{
 		Quiet:           true,

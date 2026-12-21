@@ -64,6 +64,17 @@ func (h *Handler) handleAuthSiteCheck(w http.ResponseWriter, r *http.Request) {
 		writeCodedAPIError(w, http.StatusBadRequest, "invalid_auth_site_url", "Invalid site address")
 		return
 	}
+	client := h.authSiteClient(r)
+	defer client.CloseIdleConnections()
+	latency, err := probeAuthSite(r.Context(), client, input.BaseURL)
+	if err != nil {
+		writeCodedAPIError(w, http.StatusBadGateway, "auth_site_unreachable", "Could not reach the site login endpoint")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]int64{"latency_ms": latency.Milliseconds()})
+}
+
+func (h *Handler) authSiteClient(r *http.Request) *http.Client {
 	// Private deployments can be checked only from the local management session.
 	// In the usual no-auth local mode, browser requests have no explicit bearer
 	// token, so validateServerAccessToken intentionally accepts that mode.
@@ -74,18 +85,11 @@ func (h *Handler) handleAuthSiteCheck(w http.ResponseWriter, r *http.Request) {
 		},
 		MaxResponseHeaderBytes: 64 << 10,
 	}
-	defer transport.CloseIdleConnections()
-	client := &http.Client{
+	return &http.Client{
 		Transport:     transport,
 		Timeout:       5 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	latency, err := probeAuthSite(r.Context(), client, input.BaseURL)
-	if err != nil {
-		writeCodedAPIError(w, http.StatusBadGateway, "auth_site_unreachable", "Could not reach the site login endpoint")
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]int64{"latency_ms": latency.Milliseconds()})
 }
 
 func probeAuthSite(ctx context.Context, client *http.Client, baseURL string) (time.Duration, error) {
