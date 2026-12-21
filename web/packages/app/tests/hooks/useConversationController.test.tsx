@@ -28,11 +28,15 @@ import type { AgentLike } from "@/models/agents";
 import type { AgentProfileLike } from "@/models/agents";
 import type { ConversationWorkingParticipant } from "@/components/business/ConversationPane";
 import type { SendMessageRequestOptions } from "@/api/im";
-import type { OpenCSGAuthGuard } from "@/hooks/workspace/useOpenCSGAuthGuard";
+import { type OpenCSGAuthGuard, useOpenCSGAuthGuard } from "@/hooks/workspace/useOpenCSGAuthGuard";
+import { emptyAuthStatus } from "@/models/auth";
+import { fetchAuthStatus } from "@/api/auth";
 
 afterEach(clearTestComposerDrafts);
 
 const subscribeIMEventsMock = vi.fn();
+vi.mock("@/api/auth", () => ({ fetchAuthStatus: vi.fn() }));
+
 const apiMocks = vi.hoisted(() => ({
   deleteRoomRequest: vi.fn(),
   fetchThreadRequest: vi.fn(),
@@ -1745,6 +1749,70 @@ describe("useConversationController", () => {
 
     expect(openCSGAuthGuard.requireAuthentication).toHaveBeenCalledOnce();
     expect(apiMocks.sendMessageRequest).not.toHaveBeenCalled();
+  });
+
+  it("keeps the draft and allows retry when a model 401 leaves the OpenCSG login valid", async () => {
+    const error = { status: 401, code: "authentication_error", message: "Model service authentication failed." };
+    apiMocks.sendMessageRequest.mockReset().mockRejectedValueOnce(error).mockResolvedValueOnce(successfulMessage());
+    const guard = openCSGAuthGuardStub();
+    guard.handleAuthenticationError = vi.fn(async () => false);
+    const { result } = renderConversationController({
+      agents: [{ id: "u-demo", name: "demo", role: "worker", status: "running", model_provider_id: "opencsg" }],
+      openCSGAuthGuard: guard,
+    });
+    const editor = document.createElement("div");
+    editor.textContent = "hello";
+    act(() => {
+      result.current.conversationViewProps.editorRef.current = editor;
+      result.current.conversationViewProps.onSyncComposer();
+    });
+
+    await act(async () => result.current.conversationViewProps.onSendMessage());
+    expect(guard.handleAuthenticationError).toHaveBeenCalledWith(error, {
+      signal: apiMocks.sendMessageRequest.mock.calls[0][1].signal,
+    });
+    expect(result.current.conversationViewProps.sendError).toBe(error.message);
+    expect(editor.textContent).toBe("hello");
+
+    await act(async () => result.current.conversationViewProps.onSendMessage());
+    expect(apiMocks.sendMessageRequest).toHaveBeenCalledTimes(2);
+    expect(result.current.conversationViewProps.sendError).toBe("");
+  });
+
+  it("stops a send during a 401 status check and retries before the check returns", async () => {
+    const check = deferred<unknown>();
+    vi.mocked(fetchAuthStatus).mockReturnValueOnce(check.promise);
+    apiMocks.sendMessageRequest
+      .mockReset()
+      .mockRejectedValueOnce({ status: 401 })
+      .mockResolvedValueOnce(successfulMessage());
+    const status = { ...emptyAuthStatus(), authenticated: true, logged_in_at: "2026-09-16T08:05:00Z" };
+    const { result: guard } = renderHook(() => useOpenCSGAuthGuard({ login: vi.fn(), status }));
+    const { result } = renderConversationController({
+      agents: [{ id: "u-demo", name: "demo", role: "worker", status: "running", model_provider_id: "opencsg" }],
+      openCSGAuthGuard: guard.current,
+    });
+    const editor = document.createElement("div");
+    editor.textContent = "hello";
+    act(() => {
+      result.current.conversationViewProps.editorRef.current = editor;
+      result.current.conversationViewProps.onSyncComposer();
+    });
+    await act(async () => {
+      void result.current.conversationViewProps.onSendMessage();
+    });
+    expect(fetchAuthStatus).toHaveBeenCalledOnce();
+    expect(result.current.conversationViewProps.sendStatus).toBe("sending");
+    await act(async () => result.current.conversationViewProps.onStopSend?.());
+    expect(result.current.conversationViewProps.sendError).toBe("sendStopped");
+    expect(editor.textContent).toBe("hello");
+
+    await act(async () => result.current.conversationViewProps.onSendMessage());
+    expect(apiMocks.sendMessageRequest).toHaveBeenCalledTimes(2);
+    expect(result.current.conversationViewProps.sendError).toBe("");
+    await act(async () => check.resolve({ authenticated: false }));
+    expect(guard.current.dialogOpen).toBe(false);
+    expect(guard.current.authenticated).toBe(true);
   });
 
   it("handles an unresolved OpenCSG runtime authentication failure already present when the room loads", async () => {
