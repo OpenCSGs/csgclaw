@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"runtime"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -26,7 +27,7 @@ func (d blockingDriver) Execute(ctx context.Context, cmd Command) ([]byte, error
 	}
 }
 
-func TestComputerUseTakeoverDrainsActiveInput(t *testing.T) {
+func TestComputerUseStopDrainsActiveInput(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	driver := blockingDriver{started: make(chan struct{}), finish: make(chan struct{})}
@@ -34,12 +35,13 @@ func TestComputerUseTakeoverDrainsActiveInput(t *testing.T) {
 	if err := s.Share(ctx, "room", 0); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Execute(ctx, "room", "", "agent", Command{Action: "screenshot"}); err != nil {
+	if _, err := s.Execute(ctx, "room", "agent", Command{Action: "screenshot"}); err != nil {
 		t.Fatal(err)
 	}
+	state := s.State("room")
 	input := make(chan error, 1)
 	go func() {
-		_, err := s.Execute(ctx, "room", "", "agent", Command{Action: "key", Keys: []string{"tab"}})
+		_, err := s.Execute(ctx, "room", "agent", Command{Action: "key", Keys: []string{"tab"}})
 		input <- err
 	}()
 	select {
@@ -48,10 +50,13 @@ func TestComputerUseTakeoverDrainsActiveInput(t *testing.T) {
 		t.Fatal(ctx.Err())
 	}
 
-	takeover := make(chan error, 1)
+	if p, err := s.AgentView("room", state.ShareID, 0); err != nil || p.Running == nil || p.Running.Action != "key" || state.ExpiresAt <= time.Now().UnixMilli() {
+		t.Fatalf("missing active action or expiry: %v", err)
+	}
+	stop := make(chan error, 1)
 	go func() {
-		_, err := s.Take("room", "")
-		takeover <- err
+		err := s.Stop("room", "")
+		stop <- err
 	}()
 	for s.transition.Load() == 0 && ctx.Err() == nil {
 		runtime.Gosched()
@@ -60,22 +65,22 @@ func TestComputerUseTakeoverDrainsActiveInput(t *testing.T) {
 		t.Fatal(ctx.Err())
 	}
 	select {
-	case <-takeover:
-		t.Fatal("takeover completed while input was still running")
+	case <-stop:
+		t.Fatal("stop completed while input was still running")
 	default:
 	}
-	if _, err := s.Execute(ctx, "room", "", "agent", Command{Action: "screenshot"}); !errors.Is(err, ErrHandoff) {
-		t.Fatalf("execution during takeover: %v", err)
+	if _, err := s.Execute(ctx, "room", "agent", Command{Action: "screenshot"}); !errors.Is(err, ErrHandoff) {
+		t.Fatalf("execution during stop: %v", err)
 	}
 	close(driver.finish)
 	if err := <-input; err != nil {
 		t.Fatal(err)
 	}
-	if err := <-takeover; err != nil {
+	if err := <-stop; err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Execute(ctx, "room", "", "agent", Command{Action: "screenshot"}); !errors.Is(err, ErrControl) {
-		t.Fatalf("agent execution after takeover: %v", err)
+	if _, err := s.Execute(ctx, "room", "agent", Command{Action: "screenshot"}); !errors.Is(err, ErrInactive) {
+		t.Fatalf("agent execution after stop: %v", err)
 	}
 }
 
@@ -97,7 +102,7 @@ func TestComputerUseFrameRevisionTracksObservedImage(t *testing.T) {
 	}
 	capture := func(agent string) uint64 {
 		t.Helper()
-		frame, err := s.Execute(ctx, "room", "", agent, Command{Action: "screenshot"})
+		frame, err := s.Execute(ctx, "room", agent, Command{Action: "screenshot"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -107,7 +112,7 @@ func TestComputerUseFrameRevisionTracksObservedImage(t *testing.T) {
 	if old == 0 || capture("agent") != old {
 		t.Fatal("unmodified frames should keep their revision")
 	}
-	if capture("") != 0 {
+	if _, err := s.Execute(ctx, "room", "", Command{Action: "screenshot"}); !errors.Is(err, ErrScope) {
 		t.Fatal("a viewer must not receive a revision usable for input")
 	}
 	driver.png = "new frame"
@@ -116,14 +121,14 @@ func TestComputerUseFrameRevisionTracksObservedImage(t *testing.T) {
 		t.Fatal("a changed frame must have a new revision")
 	}
 	click := Command{Action: "click", FrameRevision: old}
-	if _, err := s.Execute(ctx, "room", "", "agent", click); !errors.Is(err, ErrFrame) {
+	if _, err := s.Execute(ctx, "room", "agent", click); !errors.Is(err, ErrFrame) {
 		t.Fatalf("click on an old frame: %v", err)
 	}
 	click.FrameRevision = fresh
-	if _, err := s.Execute(ctx, "room", "", "other", click); !errors.Is(err, ErrFrame) {
+	if _, err := s.Execute(ctx, "room", "other", click); !errors.Is(err, ErrFrame) {
 		t.Fatalf("click on another agent's frame: %v", err)
 	}
-	if _, err := s.Execute(ctx, "room", "", "agent", click); err != nil {
+	if _, err := s.Execute(ctx, "room", "agent", click); err != nil {
 		t.Fatalf("click on the latest frame: %v", err)
 	}
 }
@@ -135,6 +140,9 @@ type windowDriver struct {
 
 func (d *windowDriver) Execute(_ context.Context, command Command) ([]byte, error) {
 	d.last = command
+	if command.appName != nil {
+		*command.appName = "备忘录"
+	}
 	if d.gone && command.WindowID != 0 {
 		return nil, ErrWindowGone
 	}
@@ -152,7 +160,7 @@ func TestComputerUseWindowObservationBindsPointer(t *testing.T) {
 		t.Fatal(err)
 	}
 	execute := func(command Command) (Result, error) {
-		return session.Execute(ctx, "room", "", "agent", command)
+		return session.Execute(ctx, "room", "agent", command)
 	}
 	frame, err := execute(Command{Action: "screenshot", WindowID: 42})
 	if err != nil || frame.FrameRevision == 0 || string(frame.Data) != "image" {
@@ -186,23 +194,26 @@ func TestComputerUseClosedWindowRevokesShare(t *testing.T) {
 	if err := session.Share(ctx, "room", 42); err != nil {
 		t.Fatal(err)
 	}
+	if session.State("room").App != "备忘录" {
+		t.Fatal("missing application name")
+	}
 	binding := driver.last.windowBinding
 	if driver.last.Action != "bind_window" || binding == "" {
 		t.Fatal("sharing must bind the window instance")
 	}
-	observation, err := session.Execute(ctx, "room", "", "", Command{Action: "screenshot"})
+	observation, err := session.Execute(ctx, "room", "agent", Command{Action: "screenshot", WindowID: 42})
 	if err != nil || string(observation.Data) != "image" || driver.last.WindowID != 42 || driver.last.windowBinding != binding {
-		t.Fatalf("scoped operator preview: %+v %v", observation, err)
+		t.Fatalf("scoped agent preview: %+v %v", observation, err)
 	}
 	driver.gone = true
-	if _, err := session.Execute(ctx, "room", "", "agent", Command{Action: "screenshot", WindowID: 42}); !errors.Is(err, ErrWindowGone) {
+	if _, err := session.Execute(ctx, "room", "agent", Command{Action: "screenshot", WindowID: 42}); !errors.Is(err, ErrWindowGone) {
 		t.Fatalf("closed window: %v", err)
 	}
 	driver.gone = false
 	if session.State("room").Shared {
 		t.Fatal("closed window share was retained")
 	}
-	if _, err := session.Execute(ctx, "room", "", "agent", Command{Action: "screenshot", WindowID: 42}); !errors.Is(err, ErrInactive) {
+	if _, err := session.Execute(ctx, "room", "agent", Command{Action: "screenshot", WindowID: 42}); !errors.Is(err, ErrInactive) {
 		t.Fatalf("replaced window inherited access: %v", err)
 	}
 }
@@ -214,33 +225,7 @@ func TestComputerUseReconnectCannotFollowReplacementShare(t *testing.T) {
 		t.Fatal(err)
 	}
 	share := s.State("room").ShareID
-	token, err := s.Take("room", share)
-	if err != nil || share == "" {
-		t.Fatalf("take control: %v", err)
-	}
 	cmd := Command{Action: "screenshot", ExpectedShare: share}
-	for range 2 {
-		frame, err := s.Execute(ctx, "room", token, "", cmd)
-		if err != nil || !frame.UserControlled || frame.FrameRevision == 0 {
-			t.Fatalf("controller should be able to reconnect: %+v %v", frame, err)
-		}
-	}
-	viewer, err := s.Execute(ctx, "room", "", "", cmd)
-	if err != nil || !viewer.UserControlled || viewer.FrameRevision != 0 {
-		t.Fatalf("watcher should see control ownership without gaining input: %+v %v", viewer, err)
-	}
-
-	s.mu.Lock()
-	s.controlUntil = time.Now().Add(-time.Second)
-	s.mu.Unlock()
-	if _, err := s.Execute(ctx, "room", token, "", cmd); !errors.Is(err, ErrControl) {
-		t.Fatalf("expired lease should require takeover: %v", err)
-	}
-	viewer, err = s.Execute(ctx, "room", "", "", cmd)
-	if err != nil || viewer.UserControlled {
-		t.Fatalf("expired lease should leave the same share available to watch: %+v %v", viewer, err)
-	}
-
 	if err := s.Share(ctx, "room", 0); err != nil || s.State("room").ShareID != share {
 		t.Fatalf("duplicate share should preserve its ID: %v", err)
 	}
@@ -250,15 +235,13 @@ func TestComputerUseReconnectCannotFollowReplacementShare(t *testing.T) {
 	if err := s.Share(ctx, "room", 0); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Execute(ctx, "room", "", "", cmd); !errors.Is(err, ErrShareChanged) {
+	if _, err := s.Execute(ctx, "room", "", cmd); !errors.Is(err, ErrShareChanged) {
 		t.Fatalf("old watcher followed a replacement share: %v", err)
 	}
 	if err := s.Stop("room", share); !errors.Is(err, ErrShareChanged) || !s.State("room").Shared {
 		t.Fatalf("an old watcher stopped a replacement share: %v", err)
 	}
-	if _, err := s.Take("room", share); !errors.Is(err, ErrShareChanged) {
-		t.Fatalf("an old watcher took a replacement share: %v", err)
-	}
+
 }
 
 type lifecycleDriver struct {
@@ -315,7 +298,7 @@ func TestComputerUseRechecksAuthorizationInsideSessionLock(t *testing.T) {
 	}
 	revoked := errors.New("desktop access revoked")
 	cmd := Command{Action: "screenshot"}
-	result, err := s.ExecuteAuthorized(ctx, "room", "", "agent", cmd, func() error {
+	result, err := s.ExecuteAuthorized(ctx, "room", "agent", cmd, func() error {
 		if s.mu.TryLock() {
 			s.mu.Unlock()
 			t.Fatal("authorization ran before acquiring the session lock")
@@ -337,14 +320,14 @@ func TestComputerUseAgentsCanUseTheSameUnchangedFrame(t *testing.T) {
 	}
 	capture := func(agent string) uint64 {
 		t.Helper()
-		frame, err := s.Execute(ctx, "room", "", agent, Command{Action: "screenshot"})
+		frame, err := s.Execute(ctx, "room", agent, Command{Action: "screenshot"})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return frame.FrameRevision
 	}
 	click := func(agent string, revision uint64) error {
-		_, err := s.Execute(ctx, "room", "", agent, Command{Action: "click", FrameRevision: revision})
+		_, err := s.Execute(ctx, "room", agent, Command{Action: "click", FrameRevision: revision})
 		return err
 	}
 
@@ -379,49 +362,156 @@ func TestComputerUseAgentsCanUseTheSameUnchangedFrame(t *testing.T) {
 	}
 }
 
-func TestComputerUseControlRenewalPreservesObservedFrame(t *testing.T) {
+func TestAgentViewIsScopedAndDoesNotCaptureViewer(t *testing.T) {
+	s := New(blockingDriver{})
+	defer s.Close()
 	ctx := t.Context()
-	driver := &windowDriver{}
-	session := New(driver)
-	t.Cleanup(session.Close)
-	if err := session.Share(ctx, "room", 42); err != nil {
-		t.Fatal(err)
-	}
-	shareID := session.State("room").ShareID
-	token, err := session.Take("room", shareID)
+	id, err := s.ShareSelected(ctx, "room", 0, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	frame, err := session.Execute(ctx, "room", token, "", Command{Action: "screenshot"})
+	if p, err := s.AgentView("room", id, 0); err != nil || len(p.Image) != 0 {
+		t.Fatal("share check leaked into preview")
+	}
+	frame, err := s.Execute(ctx, "room", "agent", Command{Action: "screenshot"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	session.mu.Lock()
-	originalExpiry := time.Now().Add(5 * time.Second)
-	session.controlUntil = originalExpiry
-	session.mu.Unlock()
-	if err := session.RenewControl("room", token, "old-share"); !errors.Is(err, ErrShareChanged) {
-		t.Fatalf("renewed another share: %v", err)
+	if _, err = s.Execute(ctx, "room", "agent", Command{Action: "click", X: 10, Y: 20, FrameRevision: frame.FrameRevision}); err != nil {
+		t.Fatal(err)
 	}
-	if err := session.RenewControl("room", "wrong-token", shareID); !errors.Is(err, ErrControl) {
-		t.Fatalf("renewed another operator: %v", err)
+	p, err := s.AgentView("room", id, 0)
+	if err != nil || string(p.Image) != "frame" || len(p.Actions) != 2 || p.Actions[1].Point == nil || *p.Actions[1].Point != [2]int{10, 20} {
+		t.Fatalf("unexpected preview: %+v %v", p, err)
 	}
-	if !session.controlUntil.Equal(originalExpiry) {
-		t.Fatal("invalid renewal extended the lease")
+	if p, err := s.AgentView("room", id, p.Revision); err != nil || p.Image != nil || len(p.Actions) != 2 {
+		t.Fatal("unchanged frame should only send actions")
 	}
-	if err := session.RenewControl("room", token, shareID); err != nil {
-		t.Fatalf("valid renewal failed: %v", err)
+	if _, err = s.AgentView("other", id, 0); !errors.Is(err, ErrInactive) {
+		t.Fatal("wrong room")
 	}
-	if !session.controlUntil.After(originalExpiry) || driver.last.Action != "screenshot" {
-		t.Fatal("renewal did not extend the lease, or captured an extra frame")
+	if _, err = s.AgentView("room", "stale", 0); !errors.Is(err, ErrShareChanged) {
+		t.Fatal("wrong share")
 	}
-	if _, err := session.Execute(ctx, "room", token, "", Command{Action: "drag", FrameRevision: frame.FrameRevision, ToX: 10, ToY: 10}); err != nil {
-		t.Fatalf("renewal invalidated the frame used by drag: %v", err)
+	if err = s.Stop("room", id); err != nil {
+		t.Fatal(err)
 	}
-	session.mu.Lock()
-	session.controlUntil = time.Now().Add(-time.Second)
-	session.mu.Unlock()
-	if err := session.RenewControl("room", token, shareID); !errors.Is(err, ErrControl) {
-		t.Fatalf("renewal resurrected an expired lease: %v", err)
+	if _, err = s.AgentView("room", id, 0); !errors.Is(err, ErrInactive) {
+		t.Fatal("stopped preview accessible")
+	}
+}
+
+type failureDriver struct{ calls int }
+
+func (d *failureDriver) Execute(_ context.Context, c Command) ([]byte, error) {
+	if c.Action == "type" {
+		d.calls++
+		return nil, ErrInputPermission
+	}
+	return []byte("image"), nil
+}
+func TestComputerUseFailureFeedback(t *testing.T) {
+	d := &failureDriver{}
+	s := New(d)
+	defer s.Close()
+	ctx := t.Context()
+	id, err := s.ShareSelected(ctx, "room", 0, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 4 {
+		if _, err := s.Execute(ctx, "room", "agent", Command{Action: "screenshot"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Execute(ctx, "room", "agent", Command{Action: "type", Text: "private"}); err == nil {
+			t.Fatal("expected rejection")
+		}
+	}
+	p, err := s.AgentView("room", id, 0)
+	if err != nil || len(p.Actions) != 5 || d.calls != 3 || p.Actions[2].Failure != "input" || p.Actions[4].Failure != "paused" {
+		t.Fatalf("unexpected history: %+v %v", p.Actions, err)
+	}
+	s.failures.until = time.Now().Add(-time.Second)
+	if _, err := s.Execute(ctx, "room", "agent", Command{Action: "type", Text: "private"}); !errors.Is(err, ErrInputPermission) || d.calls != 4 {
+		t.Fatal("cooldown did not expire")
+	}
+}
+
+func TestDesktopProgressChecksImageAfterClick(t *testing.T) {
+	d := &frameDriver{png: "first"}
+	s := New(d)
+	defer s.Close()
+	ctx := t.Context()
+	share, err := s.ShareSelected(ctx, "room", 0, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(c Command) Result {
+		t.Helper()
+		r, err := s.Execute(ctx, "room", "agent", c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	shot := Command{Action: "screenshot"}
+	for i := 1; i <= 3; i++ {
+		if got := run(shot).Hint; (got != "") != (i == 3) {
+			t.Fatalf("frame %d: %s", i, got)
+		}
+	}
+	d.png = "next"
+	frame := run(shot)
+	if frame.Hint != "" {
+		t.Fatal("changed frame was flagged")
+	}
+	for i := 1; i <= 3; i++ {
+		run(Command{Action: "click", FrameRevision: frame.FrameRevision, X: 2, Y: 3})
+		frame = run(shot)
+		p, err := s.AgentView("room", share, 0)
+		if err != nil || p.Marker == nil || *p.Marker.Point != [2]int{2, 3} || (p.Warning == "click") != (i == 3) {
+			t.Fatalf("click %d: %+v", i, p)
+		}
+	}
+	d.png = "changed"
+	run(shot)
+	if p, _ := s.AgentView("room", share, 0); p.Marker != nil || p.Warning != "" {
+		t.Fatal("stale marker or warning")
+	}
+}
+
+func TestAgentViewRejectsEndedTurnDuringInput(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	driver := blockingDriver{started: make(chan struct{}), finish: make(chan struct{})}
+	s := New(driver)
+	defer s.Close()
+	defer close(driver.finish)
+	id, err := s.ShareSelected(ctx, "room", 0, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ended atomic.Bool
+	if err := s.BindTurn("room", id, func() bool { return !ended.Load() }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Execute(ctx, "room", "agent", Command{Action: "screenshot"}); err != nil {
+		t.Fatal(err)
+	}
+	go func() { _, _ = s.Execute(ctx, "room", "agent", Command{Action: "key", Keys: []string{"tab"}}) }()
+	select {
+	case <-driver.started:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if p, err := s.AgentView("room", id, 0); err != nil || len(p.Image) == 0 {
+		t.Fatalf("missing live preview: %v", err)
+	}
+	ended.Store(true)
+	if p, err := s.AgentView("room", id, 0); !errors.Is(err, ErrInactive) || len(p.Image) != 0 || p.Running != nil {
+		t.Fatalf("preview after turn ended: %v, %d bytes", err, len(p.Image))
+	}
+	if ctx.Err() != nil {
+		t.Fatal("preview blocked behind driver")
 	}
 }

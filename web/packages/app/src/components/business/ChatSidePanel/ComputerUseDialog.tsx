@@ -1,32 +1,34 @@
-import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { Monitor } from "lucide-react";
+import { DesktopPermissionHelp } from "@/components/business/DesktopPermissionHelp/DesktopPermissionHelp";
+import { useEffect, useId, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { AppWindow, Square, Monitor, RefreshCw } from "lucide-react";
 import {
   Button,
+  Combobox,
+  DialogBody,
+  DialogFooter,
+  DialogCloseButton,
+  Field,
   DialogRoot,
   DialogContent,
   DialogDescription,
   DialogHeader,
   DialogTitle,
   DialogTrigger,
-  TextArea,
 } from "@/components/ui";
 import {
   desktopAvailable,
+  desktopAgentView,
+  type AgentPreview,
   desktopCommand,
-  desktopFrame,
   type DesktopCommand,
   type DesktopWindow,
+  type DesktopState,
 } from "@/api/computerUse";
 import type { TranslateFn } from "@/models/conversations";
 import styles from "./ComputerUseDialog.module.css";
 
-const controlRenewInterval = 10_000;
-
 const desktopErrors = new Set([
-  "desktop_frame_stale",
-  "desktop_clipboard_format",
-  "desktop_clipboard_changed",
   "desktop_share_changed",
   "desktop_window_changed",
   "desktop_window_selection_changed",
@@ -51,277 +53,270 @@ function isDesktopTransportFailure(error: unknown) {
   return typeof status === "number" && (status === 408 || status === 429 || status >= 500);
 }
 
-const specialKeys: Record<string, string> = {
-  Enter: "enter",
-  Escape: "esc",
-  Backspace: "backspace",
-  Delete: "delete",
-  Home: "home",
-  End: "end",
-  PageUp: "pageup",
-  PageDown: "pagedown",
-  ArrowUp: "up",
-  ArrowDown: "down",
-  ArrowLeft: "left",
-  ArrowRight: "right",
-  " ": "space",
-};
-
-function desktopPoint(event: PointerEvent<HTMLImageElement>) {
-  const image = event.currentTarget;
-  const bounds = image.getBoundingClientRect();
-  const scale = (offset: number, shown: number, original: number) =>
-    Math.max(0, Math.min(original - 1, Math.floor((offset * original) / shown)));
-  return {
-    x: scale(event.clientX - bounds.left, bounds.width, image.naturalWidth),
-    y: scale(event.clientY - bounds.top, bounds.height, image.naturalHeight),
-  };
+type Props = { room: string; t: TranslateFn };
+const shareKey = (room: string) => ["computer-use-available", room];
+function Countdown({ until, t }: { until: number; t: TranslateFn }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  const left = Math.max(0, Math.ceil((until - now) / 1000));
+  const label = String(Math.floor(left / 60)).padStart(2, "0") + ":" + String(left % 60).padStart(2, "0");
+  return (
+    <time
+      className={styles.timer}
+      title={t("computerUse.remaining")}
+      aria-label={t("computerUse.remaining") + " " + label}
+    >
+      {label}
+    </time>
+  );
 }
 
-function desktopKeys(event: KeyboardEvent) {
-  const key = specialKeys[event.key] ?? (/^[!-~]$/.test(event.key) ? event.key.toLowerCase() : "");
-  if (!key || event.nativeEvent.isComposing) return [];
-  return [
-    ...(event.ctrlKey ? ["ctrl"] : []),
-    ...(event.altKey ? ["alt"] : []),
-    ...(event.shiftKey && (event.key === " " || key.length > 1 || /^[a-z]$/.test(key)) ? ["shift"] : []),
-    ...(event.metaKey ? ["win"] : []),
-    key,
-  ];
-}
-
-export function ComputerUseDialog({ room, t }: { room: string; t: TranslateFn }) {
+export function ComputerUseDialog({ room, t }: Props) {
   const [open, setOpen] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const [stopError, setStopError] = useState("");
+  const client = useQueryClient();
   const available = useQuery({
-    queryKey: ["computer-use-available", room],
+    queryKey: shareKey(room),
     queryFn: ({ signal }) => desktopAvailable(room, signal),
     enabled: Boolean(room),
-    staleTime: 60_000,
     retry: false,
+    refetchInterval: (query) => (!query.state.data?.enabled ? false : query.state.data.state?.shared ? 4000 : 20000),
   });
   if (!available.data?.enabled) return null;
+  const state = available.data.state;
+  const id = state?.shared ? state.share_id : undefined;
+  async function stop() {
+    if (!id || stopping) return;
+    setStopping(true);
+    setStopError("");
+    try {
+      const next = await desktopCommand(room, { action: "stop" }, id);
+      await client.cancelQueries({ queryKey: shareKey(room) });
+      client.setQueryData(shareKey(room), { enabled: true, state: next });
+    } catch (err) {
+      setStopError(desktopErrorCode(err) === "desktop_share_changed" ? "desktop_share_changed" : "stopFailed");
+      setOpen(true);
+      void available.refetch();
+    } finally {
+      setStopping(false);
+    }
+  }
+  const label = t(id ? "computerUse.sharing" : "computerUse.title");
   return (
-    <DialogRoot open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        <Button
-          iconOnly
-          size="lg"
-          variant="secondaryGray"
-          aria-label={t("computerUse.title")}
-          title={t("computerUse.title")}
-        >
-          <Monitor size={19} />
-        </Button>
-      </DialogTrigger>
-      {open ? <Desktop room={room} t={t} /> : null}
+    <DialogRoot
+      open={open}
+      onOpenChange={(value) => {
+        setOpen(value);
+        setStopError("");
+        if (value) void available.refetch();
+      }}
+    >
+      <div className={styles.tools}>
+        <DialogTrigger asChild>
+          <Button iconOnly={!id} size="lg" variant="secondaryGray" aria-label={label} title={label}>
+            <Monitor size={19} aria-hidden="true" />
+            {id ? (
+              <>
+                <span className={styles.sharing}>{label}</span>
+                {state?.expires_at ? <Countdown until={state.expires_at} t={t} /> : null}
+              </>
+            ) : null}
+          </Button>
+        </DialogTrigger>
+        {id && !open ? (
+          <Button
+            iconOnly
+            size="lg"
+            variant="outlineDanger"
+            disabled={stopping}
+            title={t("computerUse.stop")}
+            aria-label={t("computerUse.stop")}
+            onClick={() => void stop()}
+          >
+            <Square size={14} fill="currentColor" aria-hidden="true" />
+          </Button>
+        ) : null}
+      </div>
+      {open ? (
+        <Desktop
+          key={id ?? "setup"}
+          room={room}
+          t={t}
+          state={state}
+          stopping={stopping}
+          stopError={stopError}
+          stop={stop}
+        />
+      ) : null}
     </DialogRoot>
   );
 }
 
-function Desktop({ room, t }: { room: string; t: TranslateFn }) {
-  const [frame, setFrame] = useState<{ url: string; revision: number; owner: string } | null>(null);
-  const [shareId, setShareId] = useState("");
-  const activeShare = useRef("");
-  const [shared, setShared] = useState(false);
-  const windowPickerId = useId();
+export function WindowApproval({ room, t, requestID, disabled }: Props & { requestID: string; disabled: boolean }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <DialogRoot open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button disabled={disabled} variant="secondaryGray">
+          {t("computerUse.chooseWindow")}
+        </Button>
+      </DialogTrigger>
+      {open ? <Desktop room={room} t={t} requestID={requestID} onShared={() => setOpen(false)} /> : null}
+    </DialogRoot>
+  );
+}
+
+function formatTime(timestamp: number) {
+  return new Date(timestamp).toLocaleTimeString(undefined, { hour12: false });
+}
+
+function Desktop({
+  room,
+  t,
+  state,
+  stop,
+  stopping,
+  stopError,
+  requestID,
+  onShared,
+}: Props & {
+  state?: DesktopState;
+  stop?: () => Promise<void>;
+  stopping?: boolean;
+  stopError?: string;
+  requestID?: string;
+  onShared?: () => void;
+}) {
+  const client = useQueryClient();
+  const shareId = state?.shared ? (state.share_id ?? "") : "";
+  const sharedWindow = state?.window_id;
+  const [frame, setFrame] = useState("");
+  const [preview, setPreview] = useState<AgentPreview | null>(null);
+  const [size, setSize] = useState<{ url: string; width: number; height: number } | null>(null);
+
+  const shared = Boolean(shareId);
+  const scopeName = useId();
+  const [scope, setScope] = useState<"desktop" | "window" | null>(requestID ? "window" : null);
   const [windows, setWindows] = useState<DesktopWindow[] | null>(null);
   const [selectedWindow, setSelectedWindow] = useState(0);
-  const [sharedWindow, setSharedWindow] = useState(0);
-  const [token, setToken] = useState("");
-  const [text, setText] = useState("");
+
   const [busy, setBusy] = useState(false);
   const [reconnecting, setReconnecting] = useState(false);
-  const [frameUpdating, setFrameUpdating] = useState(false);
-  const [userControlled, setUserControlled] = useState(false);
   const [error, setError] = useState("");
   const active = useRef(true);
   const pending = useRef(false);
-  const inputQueue = useRef<Promise<void>>(Promise.resolve());
-  const pointer = useRef<{ id: number; button: string; x: number; y: number; revision: number } | null>(null);
-  const control = useRef("");
-  const inputEpoch = useRef(0);
-  const inputReady = useRef(false);
-  const framePending = useRef(false);
-  const frameInputPending = useRef(false);
-
-  function invalidateFrame() {
-    inputReady.current = false;
-    setFrame((previous) => previous && { ...previous, revision: 0 });
-  }
-
-  const clearInput = useCallback(() => {
-    inputEpoch.current++;
-    inputReady.current = false;
-    pointer.current = null;
-    setFrameUpdating(false);
-    setFrame(null);
-  }, []);
-
-  const reconnect = useCallback(() => {
-    clearInput();
-    setReconnecting(true);
-  }, [clearInput]);
-
+  useEffect(() => {
+    if (!requestID) return;
+    let current = true;
+    setBusy(true);
+    desktopCommand<DesktopWindow[]>(room, { action: "list_windows" })
+      .then(
+        (rows) => {
+          if (current) setWindows(rows);
+        },
+        (err) => {
+          if (current) setError(desktopErrors.has(desktopErrorCode(err)) ? desktopErrorCode(err) : "operationFailed");
+        },
+      )
+      .finally(() => {
+        if (current) setBusy(false);
+      });
+    return () => {
+      current = false;
+    };
+  }, [requestID, room]);
   useEffect(() => {
     active.current = true;
     return () => {
       active.current = false;
-      if (control.current) {
-        void desktopCommand(room, { action: "release" }, control.current, activeShare.current).catch(() => {});
-        control.current = "";
-      }
     };
-  }, [room]);
+  }, []);
 
   useEffect(() => {
-    if (!shared) return;
+    if (!shareId) return;
     const controller = new AbortController();
     let url = "";
+    let since = 0;
     let timer: ReturnType<typeof setTimeout>;
-    let retryDelay = 600;
-    let polling = false;
-    let slowFrame: ReturnType<typeof setTimeout>;
-    let lastControlRenewal = Date.now();
-    function next(delay: number) {
-      if (!controller.signal.aborted) timer = setTimeout(() => void poll(), delay);
+    let delay = 600;
+    function clearFrame() {
+      if (url) URL.revokeObjectURL(url);
+      url = "";
+      since = 0;
+      setFrame("");
+      setSize(null);
+      setPreview(null);
     }
     async function poll() {
-      if (frameInputPending.current || (pointer.current && Date.now() - lastControlRenewal < controlRenewInterval)) {
-        next(600);
-        return;
-      }
-      polling = true;
       try {
-        if (pointer.current) {
-          await desktopCommand(room, { action: "renew_control" }, token, shareId);
-          lastControlRenewal = Date.now();
-          next(600);
-          return;
+        const { preview, image } = await desktopAgentView(room, shareId, since, controller.signal);
+        if (controller.signal.aborted) return;
+        if (image || !preview.revision) {
+          clearFrame();
+          if (image) {
+            url = URL.createObjectURL(image);
+            setFrame(url);
+          }
         }
-        framePending.current = true;
-        if (token) slowFrame = setTimeout(() => setFrameUpdating(true), 250);
-        const epoch = inputEpoch.current;
-        const { blob, revision, userControlled } = await desktopFrame(room, token, shareId, controller.signal);
-        if (controller.signal.aborted || control.current !== token || activeShare.current !== shareId) return;
-        if (epoch !== inputEpoch.current) {
-          next(0);
-          return;
-        }
-        if (url) URL.revokeObjectURL(url);
-        url = URL.createObjectURL(blob);
-        setFrame({ url, revision, owner: token });
-        inputReady.current = Boolean(token && revision > 0);
-        if (token) lastControlRenewal = Date.now();
-        setUserControlled(userControlled);
+        since = preview.revision;
+        setPreview(preview);
         setReconnecting(false);
-        setError((previous) => (previous === "desktop_window_changed" ? "" : previous));
-        retryDelay = 600;
-        next(600);
+        delay = 600;
       } catch (err) {
-        if (controller.signal.aborted || control.current !== token || activeShare.current !== shareId) return;
+        if (controller.signal.aborted) return;
+        clearFrame();
         const code = desktopErrorCode(err);
-        if (isDesktopTransportFailure(err) || code === "desktop_handoff") {
-          reconnect();
-          next(retryDelay);
-          retryDelay = Math.min(4000, retryDelay * 2);
+        if (!isDesktopTransportFailure(err) && code !== "desktop_handoff") {
+          setReconnecting(false);
+          void client.invalidateQueries({ queryKey: shareKey(room) });
+          setError(desktopErrors.has(code) ? code : code === "desktop_inactive" ? "inactive" : "frameFailed");
           return;
         }
-        clearInput();
-        setReconnecting(false);
-        if (code === "desktop_window_changed") {
-          setError(code);
-          next(600);
-          return;
-        }
-        if (token && code === "desktop_control_required") {
-          control.current = "";
-          setToken("");
-          setError("controlLost");
-          return;
-        }
-        control.current = "";
-        setToken("");
-        setSharedWindow(0);
-        setUserControlled(false);
-        setError(desktopErrors.has(code) ? code : code === "desktop_inactive" ? "inactive" : "frameFailed");
-        activeShare.current = "";
-        setShareId("");
-        setShared(false);
-      } finally {
-        polling = false;
-        clearTimeout(slowFrame);
-        if (!controller.signal.aborted) framePending.current = false;
+        setReconnecting(true);
+        delay = Math.min(4000, delay * 2);
       }
+      timer = setTimeout(() => void poll(), delay);
     }
-    function online() {
-      retryDelay = 600;
-      if (!polling) {
-        clearTimeout(timer);
-        void poll();
-      }
-    }
-    window.addEventListener("offline", reconnect);
-    window.addEventListener("online", online);
     void poll();
     return () => {
-      window.removeEventListener("offline", reconnect);
-      window.removeEventListener("online", online);
       controller.abort();
-      framePending.current = false;
       clearTimeout(timer);
-      clearTimeout(slowFrame);
       if (url) URL.revokeObjectURL(url);
     };
-  }, [room, shared, token, shareId, clearInput, reconnect]);
+  }, [room, shareId, client]);
 
   async function run(command: DesktopCommand) {
     if (pending.current) return;
     pending.current = true;
     setBusy(true);
     setError("");
-    if (command.action === "release" || command.action === "stop") clearInput();
     try {
-      if (command.action === "list_windows") {
+      if (command.action === "recheck_input") {
+        const result = await desktopCommand(room, command, shareId);
+        await client.invalidateQueries({ queryKey: shareKey(room) });
+        if (active.current && result.share_id === shareId && result.input_allowed === false)
+          setError("desktop_input_permission");
+      } else if (command.action === "list_windows") {
         const result = await desktopCommand<DesktopWindow[]>(room, command);
         if (!active.current) return;
         setWindows(result);
-        setSelectedWindow(result[0]?.id ?? 0);
-      } else if (command.action === "takeover") {
-        const result = await desktopCommand<{ token: string }>(room, command, "", shareId);
-        if (!active.current) {
-          await desktopCommand(room, { action: "release" }, result.token, shareId);
-          return;
-        }
-        clearInput();
-        control.current = result.token;
-        setToken(result.token);
-      } else if (command.action === "clipboard_read") {
-        const result = await desktopCommand<{ text: string }>(room, command, token, shareId);
-        if (active.current) setText(result.text);
+        setSelectedWindow(0);
       } else {
-        const state = await desktopCommand(room, command, token, shareId);
-        if (!active.current) return;
-        activeShare.current = state.share_id ?? "";
-        setShareId(activeShare.current);
-        setShared(state.shared);
-        setSharedWindow(state.window_id ?? 0);
-        setUserControlled(state.controlled);
-        if (command.action === "share") setWindows(null);
-        if (!state.controlled || command.action === "release") {
-          clearInput();
-          control.current = "";
-          setToken("");
-        }
-        if (command.action === "release" && state.shared) setError("controlReturned");
-        if (command.action === "status" && !state.shared) setError("inactive");
-        if (!state.shared) setReconnecting(false);
+        const result = await desktopCommand(room, requestID ? { ...command, approval_id: requestID } : command);
+        await client.cancelQueries({ queryKey: shareKey(room) });
+        client.setQueryData(shareKey(room), { enabled: true, state: result });
+        if (active.current && result.shared) onShared?.();
       }
     } catch (err) {
       if (active.current) {
         const status = typeof err === "object" && err !== null && "status" in err ? err.status : undefined;
         const code = desktopErrorCode(err);
         if (code === "desktop_window_selection_changed") setWindows(null);
-        if (shared && isDesktopTransportFailure(err)) reconnect();
+
         setError(
           desktopErrors.has(code)
             ? code
@@ -340,239 +335,216 @@ function Desktop({ room, t }: { room: string; t: TranslateFn }) {
     }
   }
 
-  function sendInput(command: DesktopCommand) {
-    if (pointer.current) return;
-    const owner = token;
-    const epoch = inputEpoch.current;
-    const usesFrame =
-      command.action === "click" || command.action === "drag" || (command.action === "key" && sharedWindow !== 0);
-    if (usesFrame && (framePending.current || frameInputPending.current)) {
-      setFrameUpdating(true);
-      return;
-    }
-    if (usesFrame) frameInputPending.current = true;
-    inputQueue.current = inputQueue.current.then(async () => {
-      try {
-        if (
-          !active.current ||
-          !owner ||
-          control.current !== owner ||
-          pending.current ||
-          !inputReady.current ||
-          inputEpoch.current !== epoch
-        )
-          return;
-        await desktopCommand(room, command, owner, shareId);
-        if (usesFrame && active.current && inputEpoch.current === epoch) invalidateFrame();
-      } catch (err) {
-        if (active.current && control.current === owner) {
-          const code = desktopErrorCode(err);
-          if (isDesktopTransportFailure(err)) {
-            reconnect();
-            setError("operationUnconfirmed");
-          } else {
-            if (usesFrame && inputEpoch.current === epoch) invalidateFrame();
-            setError(desktopErrors.has(code) ? code : "operationFailed");
-          }
-        }
-      } finally {
-        if (usesFrame) frameInputPending.current = false;
-      }
-    });
-  }
-
-  const ready = Boolean(!reconnecting && token && frame?.owner === token && frame.revision > 0);
+  const last = preview?.actions?.at(-1);
+  const history = preview?.actions ?? [];
+  const inputMissing = shared && state?.input_allowed === false;
+  const notice = stopError || error || (inputMissing ? "desktop_input_permission" : "");
+  const marker = preview?.marker ?? (last?.point ? last : undefined);
+  const point = marker?.point;
   const selection = windows?.find((window) => window.id === selectedWindow);
   const tr = (label: string) => t(`computerUse.${label}`);
   return (
-    <DialogContent className={styles.dialog}>
+    <DialogContent scrollBody className={shared ? styles.dialog : undefined}>
       <DialogHeader>
-        <DialogTitle>{tr("title")}</DialogTitle>
-        <DialogDescription>{tr("description")}</DialogDescription>
+        <div>
+          <DialogTitle>{tr("title")}</DialogTitle>
+          <DialogDescription>{shared ? tr("watchHelp") : tr("description")}</DialogDescription>
+        </div>
+        <DialogCloseButton label={t("close")} variant="tertiaryGray" iconOnly size="sm" />
       </DialogHeader>
-      {!shared ? (
-        <>
-          <div className={styles.actions}>
-            <Button disabled={busy} onClick={() => void run({ action: "status" })}>
-              {tr("watch")}
-            </Button>
-            <Button disabled={busy} onClick={() => void run({ action: "share" })}>
-              {tr("share")}
-            </Button>
-            <Button disabled={busy} onClick={() => void run({ action: "list_windows" })}>
-              {tr("chooseWindow")}
-            </Button>
-          </div>
-          {windows &&
-            (windows.length ? (
-              <div className={styles.actions}>
-                <div className={`${styles.field} ${styles.windowPicker}`}>
-                  <label htmlFor={windowPickerId}>{tr("window")}</label>
-                  <select
-                    id={windowPickerId}
-                    value={selectedWindow}
-                    disabled={busy}
-                    onChange={(event) => setSelectedWindow(Number(event.target.value))}
-                  >
-                    {windows.map((window) => (
-                      <option key={window.id} value={window.id}>
-                        {window.title || tr("untitledWindow")} ({window.id})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <Button
-                  disabled={!selection?.selection || busy}
-                  onClick={() =>
-                    selection &&
-                    void run({ action: "share", window_id: selection.id, window_selection: selection.selection })
-                  }
-                >
-                  {tr("shareWindow")}
-                </Button>
-              </div>
-            ) : (
-              <p role="status">{tr("noWindows")}</p>
-            ))}
-        </>
-      ) : (
-        <>
-          <div className={styles.actions}>
-            <Button
-              disabled={busy || reconnecting || (!token && userControlled)}
-              onClick={() => void run({ action: token ? "release" : "takeover" })}
-            >
-              {tr(token ? "release" : "takeover")}
-            </Button>
-            {token && sharedWindow ? (
-              <Button disabled={busy || reconnecting} onClick={() => void run({ action: "activate_window" })}>
-                {tr("activateWindow")}
-              </Button>
-            ) : null}
-            <Button disabled={busy} onClick={() => void run({ action: "stop" })}>
-              {tr("stop")}
-            </Button>
-          </div>
-          <p role="status">
-            {tr(
-              reconnecting
-                ? "reconnecting"
-                : token
-                  ? frameUpdating
-                    ? "frameUpdating"
-                    : "youControl"
-                  : userControlled
-                    ? "otherControls"
-                    : "agentMayControl",
-            )}
-          </p>
-          {sharedWindow ? <p>{t("computerUse.sharedWindow", { id: sharedWindow })}</p> : null}
-          {frame ? (
-            <div
-              className={styles.viewport}
-              role={token ? "application" : undefined}
-              tabIndex={token ? 0 : undefined}
-              aria-label={tr("screen")}
-              aria-busy={frameUpdating}
-              onKeyDown={(event) => {
-                if (!ready) return;
-                const keys = desktopKeys(event);
-                if (
-                  !keys.length ||
-                  (sharedWindow && keys.some((key) => key === "ctrl" || key === "alt" || key === "win"))
-                )
-                  return;
-                event.preventDefault();
-                event.stopPropagation();
-                sendInput({ action: "key", keys, frame_revision: frame.revision });
-              }}
-              onWheel={(event) => {
-                if (ready && !sharedWindow && event.deltaY)
-                  sendInput({ action: "scroll", y: event.deltaY > 0 ? -3 : 3 });
-              }}
-            >
-              <img
-                src={frame.url}
-                alt={tr("screen")}
-                draggable={false}
-                onLoad={() => {
-                  if (!framePending.current) setFrameUpdating(false);
-                }}
-                onContextMenu={(event) => event.preventDefault()}
-                onPointerDown={(event) => {
-                  if (!token || reconnecting || pointer.current) return;
-                  if (
-                    !ready ||
-                    framePending.current ||
-                    frameInputPending.current ||
-                    !event.currentTarget.complete ||
-                    !event.currentTarget.naturalWidth
-                  ) {
-                    setFrameUpdating(true);
-                    return;
-                  }
-                  event.preventDefault();
-                  event.currentTarget.parentElement?.focus();
-                  event.currentTarget.setPointerCapture(event.pointerId);
-                  pointer.current = {
-                    ...desktopPoint(event),
-                    id: event.pointerId,
-                    revision: frame.revision,
-                    button: ["left", "middle", "right"][event.button] ?? "left",
-                  };
-                }}
-                onLostPointerCapture={(event) => {
-                  if (pointer.current?.id === event.pointerId) pointer.current = null;
-                }}
-                onPointerCancel={(event) => {
-                  if (pointer.current?.id === event.pointerId) pointer.current = null;
-                }}
-                onPointerUp={(event) => {
-                  const start = pointer.current;
-                  pointer.current = null;
-                  if (!ready || start?.id !== event.pointerId || !event.currentTarget.complete) return;
-                  const end = desktopPoint(event);
-                  const { x, y, button } = start;
-                  const dragged = Math.abs(x - end.x) + Math.abs(y - end.y) > 5;
-                  sendInput(
-                    dragged
-                      ? { action: "drag", x, y, button, frame_revision: start.revision, to_x: end.x, to_y: end.y }
-                      : { action: "click", x, y, button, frame_revision: start.revision },
+      <DialogBody className={styles.body}>
+        {!shared ? (
+          <>
+            {!requestID ? (
+              <fieldset className={styles.scopes} disabled={busy}>
+                <legend>{tr("scope")}</legend>
+                {(["window", "desktop"] as const).map((value) => {
+                  const Icon = value === "desktop" ? Monitor : AppWindow;
+                  const label = tr(value === "desktop" ? "entireDesktop" : "singleWindow");
+                  return (
+                    <label key={value} className={styles.choice}>
+                      <Icon size={20} aria-hidden="true" />
+                      <input
+                        type="radio"
+                        name={scopeName}
+                        value={value}
+                        aria-label={label}
+                        checked={scope === value}
+                        onChange={() => {
+                          setScope(value);
+                          setError("");
+                          setWindows(null);
+                          setSelectedWindow(0);
+                          if (value === "window") void run({ action: "list_windows" });
+                        }}
+                      />
+                      <strong>{label}</strong>
+                      <span>{tr(value === "desktop" ? "desktopHint" : "windowHint")}</span>
+                    </label>
                   );
-                }}
-              />
+                })}
+              </fieldset>
+            ) : null}
+            {scope === "window" ? (
+              <Field
+                as="div"
+                label={tr("window")}
+                labelAction={
+                  <Button
+                    size="sm"
+                    variant="tertiaryGray"
+                    disabled={busy}
+                    onClick={() => void run({ action: "list_windows" })}
+                  >
+                    <RefreshCw size={14} aria-hidden="true" />
+                    {tr("refreshWindows")}
+                  </Button>
+                }
+              >
+                <Combobox
+                  value={selection ? String(selection.id) : ""}
+                  onValueChange={(value) => {
+                    setSelectedWindow(Number(value));
+                    setError("");
+                  }}
+                  disabled={busy || !windows?.length}
+                  placeholder={
+                    busy && !windows
+                      ? tr("loadingWindows")
+                      : windows?.length === 0
+                        ? tr("noWindows")
+                        : tr("chooseWindow")
+                  }
+                  searchPlaceholder={tr("searchWindows")}
+                  emptyLabel={tr("noMatch")}
+                  options={(windows ?? []).map((w) => ({
+                    value: String(w.id),
+                    label:
+                      ([w.app, w.title !== w.app ? w.title : ""].filter(Boolean).join(" · ") || tr("untitledWindow")) +
+                      " (" +
+                      w.id +
+                      ")",
+                    disabled: !w.selection,
+                  }))}
+                />
+              </Field>
+            ) : null}
+          </>
+        ) : (
+          <>
+            <div className={styles.observation}>
+              <strong>
+                {sharedWindow
+                  ? state?.app
+                    ? t("computerUse.sharedApp", { app: state.app })
+                    : t("computerUse.sharedWindow", { id: sharedWindow })
+                  : tr("entireDesktop")}
+              </strong>
+              {state?.expires_at ? (
+                <span>
+                  {tr("remaining")} <Countdown until={state.expires_at} t={t} />
+                </span>
+              ) : null}
+              {!sharedWindow && preview?.windowID && preview.app ? (
+                <span>{t("computerUse.observedApp", { app: preview.app })}</span>
+              ) : null}
+              {preview?.capturedAt ? (
+                <span>
+                  {tr("lastCapture")} {formatTime(preview.capturedAt)}
+                </span>
+              ) : null}
             </div>
-          ) : (
-            <p>{tr("loading")}</p>
-          )}
-          {token && !sharedWindow ? (
-            <>
-              <label className={styles.field}>
-                {tr("text")}
-                <TextArea value={text} maxLength={8192} onChange={(event) => setText(event.target.value)} />
-              </label>
-              <div className={styles.actions}>
-                <Button disabled={busy || !ready} onClick={() => void run({ action: "type", text })}>
-                  {tr("type")}
-                </Button>
-                <Button disabled={busy || !ready} onClick={() => void run({ action: "clipboard_read" })}>
-                  {tr("readClipboard")}
-                </Button>
-                <Button disabled={busy || !ready} onClick={() => void run({ action: "clipboard_write", text })}>
-                  {tr("writeClipboard")}
-                </Button>
-                <Button disabled={busy || !ready} onClick={() => void run({ action: "window_next" })}>
-                  {tr("nextWindow")}
-                </Button>
-                <Button disabled={busy || !ready} onClick={() => void run({ action: "window_previous" })}>
-                  {tr("previousWindow")}
-                </Button>
+            {state?.input_allowed !== undefined ? (
+              <div role="status">
+                {tr(inputMissing ? "inputMissing" : "inputReady")}
+                {inputMissing ? (
+                  <Button
+                    size="sm"
+                    variant="tertiaryGray"
+                    disabled={busy}
+                    onClick={() => void run({ action: "recheck_input" })}
+                  >
+                    {tr("checkInput")}
+                  </Button>
+                ) : null}
               </div>
-            </>
-          ) : null}
-        </>
+            ) : null}
+            {frame ? (
+              <div className={styles.viewport}>
+                <img
+                  src={frame}
+                  alt={tr("screen")}
+                  draggable={false}
+                  onLoad={({ currentTarget }) =>
+                    setSize({ url: frame, width: currentTarget.naturalWidth, height: currentTarget.naturalHeight })
+                  }
+                />
+                {point && size?.url === frame && size.width > 0 && size.height > 0 ? (
+                  <span
+                    aria-hidden="true"
+                    key={marker?.at}
+                    className={styles.marker}
+                    style={{ left: (point[0] / size.width) * 100 + "%", top: (point[1] / size.height) * 100 + "%" }}
+                  />
+                ) : null}
+              </div>
+            ) : !preview?.running && !last?.failure ? (
+              <p role="status">{tr(reconnecting ? "reconnecting" : preview ? "waitingCapture" : "loading")}</p>
+            ) : null}
+            {preview?.running ? (
+              <p role="status">
+                {tr("running")} · {tr("activity." + preview.running.action)}
+              </p>
+            ) : null}
+            {preview?.warning ? (
+              <p role="status">{tr(preview.warning === "screen" ? "unchanged" : "repeatClick")}</p>
+            ) : null}
+            {history.length ? (
+              <ol aria-label={tr("recentAction")} className={styles.history}>
+                {history
+                  .slice(-3)
+                  .reverse()
+                  .map((item, i) => (
+                    <li key={item.at + "-" + i}>
+                      <time>{formatTime(item.at)}</time>
+                      <span>
+                        {tr("activity." + item.action)}
+                        {!sharedWindow && item.windowID ? " · " + tr("window") + " " + item.windowID : ""}
+                      </span>
+                      {item.failure ? <strong>{tr("failure." + item.failure)}</strong> : null}
+                    </li>
+                  ))}
+              </ol>
+            ) : null}
+          </>
+        )}
+        {notice === "desktop_screen_permission" || notice === "desktop_input_permission" ? (
+          <DesktopPermissionHelp key={room + ":" + notice} room={room} code={notice} t={t} />
+        ) : notice ? (
+          <p role="alert">{tr(notice)}</p>
+        ) : null}
+      </DialogBody>
+      {shared ? (
+        <DialogFooter>
+          <Button variant="outlineDanger" disabled={stopping} onClick={() => void stop?.()}>
+            {tr("stop")}
+          </Button>
+        </DialogFooter>
+      ) : (
+        <DialogFooter>
+          <Button
+            variant="primary"
+            disabled={busy || (scope !== "desktop" && !selection?.selection)}
+            onClick={() => {
+              if (scope === "desktop") void run({ action: "share" });
+              else if (scope === "window" && selection?.selection)
+                void run({ action: "share", window_id: selection.id, window_selection: selection.selection });
+            }}
+          >
+            {tr(scope === "window" ? "shareWindow" : scope === "desktop" ? "share" : "startSharing")}
+          </Button>
+        </DialogFooter>
       )}
-      {error ? <p role={error === "controlReturned" ? "status" : "alert"}>{tr(error)}</p> : null}
     </DialogContent>
   );
 }

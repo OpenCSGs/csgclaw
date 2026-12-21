@@ -1085,7 +1085,7 @@ describe("useAgentController", () => {
   });
 
   it("approves desktop sharing from the chat action card", async () => {
-    vi.mocked(desktopCommand).mockResolvedValue({ shared: true, controlled: false });
+    vi.mocked(desktopCommand).mockResolvedValue({ shared: true, share_id: "active" });
     const { result } = renderHook(() => useAgentControllerHarness({}).controller, { wrapper: createWrapper() });
     const message = {
       id: "message-1",
@@ -1115,21 +1115,32 @@ describe("useAgentController", () => {
     });
   });
 
-  it("reports desktop sharing failures from the chat action card", async () => {
-    vi.mocked(desktopCommand).mockRejectedValue(new Error("Desktop unavailable"));
+  it.each([
+    [new Error("Desktop unavailable"), "Desktop unavailable"],
+    [{ status: 422, code: "desktop_dependency_missing" }, "computerUse.desktop_dependency_missing"],
+    [{ status: 422, code: "desktop_screen_permission" }, "computerUse.desktop_screen_permission"],
+  ] as const)("reports desktop sharing failures from the chat action card: %s", async (error, message) => {
+    vi.mocked(desktopCommand).mockRejectedValue(error);
     const { result } = renderHook(() => useAgentControllerHarness({}).controller, { wrapper: createWrapper() });
 
     await act(async () => {
       await result.current.handleMessageAction(
         { id: ACTION_CONFIRM_COMPUTER_USE, label: "Share desktop" },
-        { id: "message-1", metadata: { csgclaw: { computer_use_request: { request_id: "approval-1", room_id: "room-1" } } } },
+        {
+          id: "message-1",
+          metadata: { csgclaw: { computer_use_request: { request_id: "approval-1", room_id: "room-1" } } },
+        },
       );
     });
 
     expect(desktopCommand).toHaveBeenCalledWith("room-1", { action: "share", approval_id: "approval-1" });
     expect(result.current.messageActionFeedback).toEqual({
       key: `message-1:${ACTION_CONFIRM_COMPUTER_USE}`,
-      message: "Desktop unavailable",
+      message,
+      desktopPermission:
+        message === "computerUse.desktop_screen_permission"
+          ? { room: "room-1", code: "desktop_screen_permission" }
+          : undefined,
       tone: "error",
     });
   });
@@ -1141,7 +1152,10 @@ describe("useAgentController", () => {
     await act(async () => {
       await result.current.handleMessageAction(
         { id: ACTION_DENY_COMPUTER_USE, label: "Decline" },
-        { id: "message-1", metadata: { csgclaw: { computer_use_request: { request_id: "approval-1", room_id: "room-1" } } } },
+        {
+          id: "message-1",
+          metadata: { csgclaw: { computer_use_request: { request_id: "approval-1", room_id: "room-1" } } },
+        },
       );
     });
 

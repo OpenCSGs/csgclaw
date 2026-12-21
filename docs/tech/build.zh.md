@@ -87,6 +87,9 @@ csgclaw/
     csgclaw[.exe]
     csgclaw-cli[.exe]            # release 宿主平台的伴生 CLI
     codex[.exe]                  # release 宿主平台的 bundled Codex CLI
+    cua-driver[.exe]             # Cua Driver (MCP)
+    cua-cursor-theme[.exe]
+    cua-driver-uia.exe           # Windows
 ```
 
 CSGClaw 平台到 Codex artifact 的统一映射维护在

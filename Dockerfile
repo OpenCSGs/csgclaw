@@ -93,9 +93,10 @@ CMD ["--help"]
 
 # The upstream Linux driver links against glibc. The regular server image
 # continues to use the Alpine runtime above.
-FROM debian:trixie-slim AS computer-use
+FROM build AS cua-bundle
+RUN go run ./scripts/fetch-cua-driver linux "$TARGETARCH" /cua
 
-ARG TARGETARCH
+FROM debian:trixie-slim AS computer-use
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates tzdata curl xvfb xauth x11-utils dbus at-spi2-core \
@@ -104,10 +105,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     rm -rf /var/lib/apt/lists/*
 
 COPY --from=build /out/ /opt/csgclaw/
-COPY scripts/fetch-cua-driver-linux.sh /tmp/fetch-cua-driver-linux.sh
+COPY --from=cua-bundle /cua/ /opt/csgclaw/bin/
 COPY scripts/computer-use-desktop.sh /opt/csgclaw/bin/computer-use-desktop
-RUN sh /tmp/fetch-cua-driver-linux.sh "$TARGETARCH" /opt/csgclaw/bin && \
-    /opt/csgclaw/bin/cua-driver --version && /opt/csgclaw/bin/codex --version && \
+RUN /opt/csgclaw/bin/cua-driver --version && /opt/csgclaw/bin/codex --version && \
     chmod 755 /opt/csgclaw/bin/computer-use-desktop && \
     mkdir -p /tmp/.X11-unix && chmod 1777 /tmp/.X11-unix && \
     printf '%s\n' '{"app":"csgclaw","layout":"official-bundle"}' > /opt/csgclaw/.csgclaw-bundle.json && \

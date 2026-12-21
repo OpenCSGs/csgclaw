@@ -1,52 +1,63 @@
 import { apiErrorFromResponse, request, resolveRequestPath } from "./client";
 
-export type DesktopState = { shared: boolean; controlled: boolean; share_id?: string; window_id?: number };
-export type DesktopWindow = { id: number; title: string; selection: string };
+export type DesktopState = {
+  shared: boolean;
+  input_allowed?: boolean;
+  app?: string;
+  expires_at?: number;
+  share_id?: string;
+  window_id?: number;
+};
+export type DesktopWindow = { id: number; title: string; app?: string; selection: string };
 export type DesktopCommand = {
   // approval_id ties an in-chat card click to the request the server issued.
   approval_id?: string;
   action: string;
   window_id?: number;
   window_selection?: string;
-  frame_revision?: number;
-  x?: number;
-  y?: number;
-  to_x?: number;
-  to_y?: number;
-  button?: string;
-  keys?: string[];
-  text?: string;
 };
 
 const path = (room: string) => `/api/v1/rooms/${encodeURIComponent(room)}/computer-use`;
 
-function headers(token = "", share = "") {
-  return { "X-CSGClaw-Desktop-Control": token, "X-CSGClaw-Desktop-Share": share };
+function headers(share = "") {
+  return { "X-CSGClaw-Desktop-Share": share };
 }
 
 export function desktopAvailable(room: string, signal: AbortSignal) {
-  return request<{ enabled: boolean }>(path(room), { signal });
+  return request<{ enabled: boolean; state?: DesktopState }>(path(room), { signal });
 }
 
-export function desktopCommand<T = DesktopState>(room: string, command: DesktopCommand, token = "", share = "") {
+export function desktopCommand<T = DesktopState>(room: string, command: DesktopCommand, share = "") {
   return request<T>(path(room), {
     method: "POST",
-    headers: headers(token, share),
+    headers: headers(share),
     json: command,
     signal: AbortSignal.timeout(12_000),
   });
 }
 
-export async function desktopFrame(room: string, token: string, share: string, signal: AbortSignal) {
-  const frame = await fetch(resolveRequestPath(path(room) + "?frame=1"), {
-    headers: headers(token, share),
+type DesktopAction = { action: string; at: number; windowID?: number; point?: [number, number]; failure?: string };
+export type AgentPreview = {
+  revision: number;
+  capturedAt: number;
+  windowID: number;
+  app?: string;
+  warning?: "screen" | "click";
+  marker?: DesktopAction;
+  running?: DesktopAction;
+  actions: DesktopAction[] | null;
+};
+
+export async function desktopAgentView(room: string, share: string, since: number, signal: AbortSignal) {
+  const response = await fetch(resolveRequestPath(path(room) + "?frame=1&view=agent&since=" + since), {
+    headers: headers(share),
     cache: "no-store",
     signal: AbortSignal.any([signal, AbortSignal.timeout(12_000)]),
   });
-  if (!frame.ok) throw await apiErrorFromResponse(frame);
-  return {
-    blob: await frame.blob(),
-    revision: Number(frame.headers.get("X-CSGClaw-Desktop-Frame")),
-    userControlled: frame.headers.get("X-CSGClaw-Desktop-User-Controlled") === "true",
-  };
+  if (!response.ok) throw await apiErrorFromResponse(response);
+  const metadata = response.headers.get("X-CSGClaw-Agent-Preview");
+  if (!metadata) throw new Error("Missing agent preview");
+  const preview = JSON.parse(metadata) as AgentPreview;
+  if (preview.app) preview.app = decodeURIComponent(preview.app);
+  return { preview, image: response.status === 204 ? null : await response.blob() };
 }

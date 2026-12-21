@@ -12,19 +12,40 @@ import (
 	"os"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"csgclaw/internal/agentengine"
 	agent "csgclaw/internal/agentengine/agents"
+	"csgclaw/internal/apitypes"
 	"csgclaw/internal/app/runtimewiring"
 	"csgclaw/internal/computeruse"
 	"csgclaw/internal/im"
 	agentruntime "csgclaw/internal/runtime"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
+
+func screenshotRevision(t *testing.T, result *mcp.CallToolResult, windowID uint32) uint64 {
+	t.Helper()
+	if result.StructuredContent != nil || len(result.Content) != 2 {
+		t.Fatal("screenshot must deliver both PNG and metadata through MCP content")
+	}
+	image, ok := result.Content[0].(*mcp.ImageContent)
+	if !ok || image.MIMEType != "image/png" || len(image.Data) == 0 {
+		t.Fatal("missing screenshot")
+	}
+	var frame map[string]uint64
+	text, ok := result.Content[1].(*mcp.TextContent)
+	if !ok || json.Unmarshal([]byte(text.Text), &frame) != nil || frame["frame_revision"] == 0 {
+		t.Fatal("missing frame revision")
+	}
+	if id, present := frame["window_id"]; present != (windowID != 0) || id != uint64(windowID) {
+		t.Fatal("unexpected screenshot window id")
+	}
+	return frame["frame_revision"]
+}
 
 func TestComputerUseManagedDesktopWithCuaDriver(t *testing.T) {
 	if runtime.GOOS != "linux" {
@@ -54,7 +75,7 @@ const computerUseTestWindowShare = `{"action":"share","window_id":42,"window_sel
 func (d *computerUseTestDriver) Execute(_ context.Context, cmd computeruse.Command) ([]byte, error) {
 	d.commands = append(d.commands, cmd)
 	if cmd.Action == "list_windows" {
-		return []byte(`[{"id":42,"title":"Test window","selection":"` + computerUseTestSelection + `"}]`), nil
+		return []byte(`[{"id":42,"title":"Test window","app":"Editor","bounds":[10,20,300,200],"frontmost":true,"app_active":true,"selection":"` + computerUseTestSelection + `"}]`), nil
 	}
 	if cmd.Action == "bind_window" && d.replacedWindow {
 		return nil, computeruse.ErrWindowGone
@@ -80,7 +101,7 @@ func newDesktopOperatorRequest(method, url, body string) *http.Request {
 	return r
 }
 
-func TestComputerUseRoomTakeover(t *testing.T) {
+func TestComputerUseRoomPreview(t *testing.T) {
 	h := newAppTaskTestHandler(t)
 	h.serverNoAuth = true
 	driver := &computerUseTestDriver{}
@@ -94,10 +115,10 @@ func TestComputerUseRoomTakeover(t *testing.T) {
 	}
 	router := h.Routes()
 	path := "/api/v1/rooms/" + room.ID + "/computer-use"
-	send := func(method, suffix, body, token string, status int) *httptest.ResponseRecorder {
+	send := func(method, suffix, body, share string, status int) *httptest.ResponseRecorder {
 		t.Helper()
 		r := newDesktopOperatorRequest(method, path+suffix, body)
-		r.Header.Set(desktopControlHeader, token)
+		r.Header.Set(desktopShareHeader, share)
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, r)
 		if w.Code != status {
@@ -127,54 +148,66 @@ func TestComputerUseRoomTakeover(t *testing.T) {
 		t.Fatalf("unexpected screenshot content: %+v", result.Content)
 	}
 
-	send(http.MethodGet, "?frame=1", "", "", 200)
-	frame := send(http.MethodGet, "?frame=1", "", "", 200)
-	if frame.Header().Get("Content-Type") != "image/png" {
-		t.Fatal("expected PNG frame")
+	count := len(driver.commands)
+	agentView := func(share, since string) *httptest.ResponseRecorder {
+		r := newDesktopOperatorRequest(http.MethodGet, path+"?frame=1&view=agent&since="+since, "")
+		r.Header.Set(desktopShareHeader, share)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, r)
+		return w
+	}
+	shareID := h.computerUseSession.State(room.ID).ShareID
+	view := agentView(shareID, "0")
+	var meta computeruse.AgentPreview
+	if view.Code != 200 || view.Body.String() != "test screenshot" || json.Unmarshal([]byte(view.Header().Get("X-CSGClaw-Agent-Preview")), &meta) != nil || meta.Revision == 0 || len(meta.Actions) != 1 {
+		t.Fatal("expected agent screenshot and activity")
+	}
+	if agentView(shareID, fmt.Sprint(meta.Revision)).Code != 204 || agentView("stale", "0").Code != 409 || len(driver.commands) != count {
+		t.Fatal("unexpected agent preview refresh or desktop capture")
 	}
 
-	response := send(http.MethodPost, "", `{"action":"takeover"}`, "", 200)
-	var lease struct{ Token string }
-	if err := json.Unmarshal(response.Body.Bytes(), &lease); err != nil || lease.Token == "" {
-		t.Fatal("takeover did not grant a control token")
+	send(http.MethodGet, "?frame=1", "", shareID, 400)
+	for _, action := range []string{"takeover", "renew_control", "release", "click", "type", "clipboard_read"} {
+		send(http.MethodPost, "", fmt.Sprintf(`{"action":%q}`, action), shareID, 400)
 	}
-	renew := newDesktopOperatorRequest(http.MethodPost, path, `{"action":"renew_control"}`)
-	renew.Header.Set(desktopControlHeader, lease.Token)
-	renew.Header.Set(desktopShareHeader, h.computerUseSession.State(room.ID).ShareID)
-	beforeRenew := len(driver.commands)
-	renewed := httptest.NewRecorder()
-	router.ServeHTTP(renewed, renew)
-	if renewed.Code != http.StatusNoContent || len(driver.commands) != beforeRenew {
-		t.Fatalf("control renewal should succeed without calling the driver: %d %s", renewed.Code, renewed.Body)
+	if len(driver.commands) != count {
+		t.Fatal("operator input reached driver")
+	}
+	var unchanged map[string]any
+	callTaskTool(t, client, "computer_use", map[string]any{"room_id": room.ID, "action": "screenshot", "frame_revision": meta.Revision}, &unchanged)
+	if unchanged["unchanged"] != true || unchanged["image_bytes"] != float64(0) {
+		t.Fatalf("repeated screenshot: %v", unchanged)
+	}
+	var windows []map[string]any
+	callTaskTool(t, client, "computer_use", map[string]any{"room_id": room.ID, "action": "list_windows"}, &windows)
+	if len(windows) != 1 || windows[0]["app"] != "Editor" || windows[0]["frontmost"] != true || windows[0]["app_active"] != true || windows[0]["bounds"] == nil || windows[0]["selection"] != nil {
+		t.Fatalf("unexpected agent window metadata: %v", windows)
 	}
 	args["action"] = "click"
-	args["frame_revision"] = result.StructuredContent.(map[string]any)["frame_revision"]
-	denyTaskTool(t, client, "computer_use", args)
-	send(http.MethodPost, "", `{"action":"click","x":20,"y":40}`, "", 409)
-	send(http.MethodPost, "", `{"action":"click","x":20,"y":40}`, lease.Token, 409)
-	controlledFrame := send(http.MethodGet, "?frame=1", "", lease.Token, 200)
-	revision, err := strconv.ParseUint(controlledFrame.Header().Get(desktopFrameHeader), 10, 64)
-	if err != nil || revision == 0 {
-		t.Fatal("controller must receive a frame revision")
-	}
-	click := fmt.Sprintf(`{"action":"click","x":20,"y":40,"frame_revision":%d}`, revision)
-	send(http.MethodPost, "", click, lease.Token, 200)
-	send(http.MethodPost, "", click, lease.Token, 409)
-	if cmd := driver.commands[len(driver.commands)-1]; cmd.Action != "click" || cmd.X != 20 || cmd.Y != 40 {
-		t.Fatalf("unexpected input: %+v", cmd)
-	}
-	send(http.MethodPost, "", `{"action":"release"}`, lease.Token, 200)
-	denyTaskTool(t, client, "computer_use", args)
-	observation, err := client.CallTool(t.Context(), &mcp.CallToolParams{
-		Name: "computer_use", Arguments: map[string]any{"room_id": room.ID, "action": "screenshot"},
-	})
-	if err != nil || observation.IsError {
-		t.Fatalf("fresh screenshot: result=%+v err=%v", observation, err)
+	args["x"], args["y"] = 10, 10
+	args["frame_revision"] = screenshotRevision(t, result, 0)
+	var outcome map[string]any
+	callTaskTool(t, client, "computer_use", args, &outcome)
+	if outcome["effect"] != "dispatched" || outcome["verified"] != false || outcome["ok"] != nil {
+		t.Fatalf("unverified click reported success: %v", outcome)
 	}
 	denyTaskTool(t, client, "computer_use", args)
-	args["frame_revision"] = observation.StructuredContent.(map[string]any)["frame_revision"]
-	callTaskTool(t, client, "computer_use", args, nil)
-	send(http.MethodPost, "", `{"action":"stop"}`, "", 200)
+	send(http.MethodPost, "", `{"action":"recheck_input"}`, "stale", 409)
+	frame, err := client.CallTool(t.Context(), &mcp.CallToolParams{Name: "computer_use", Arguments: map[string]any{"room_id": room.ID, "action": "screenshot"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	scroll := map[string]any{"room_id": room.ID, "action": "scroll", "delta_y": -4, "frame_revision": screenshotRevision(t, frame, 0)}
+	denyTaskTool(t, client, "computer_use", scroll)
+	scroll["x"], scroll["y"] = 10, 150
+	callTaskTool(t, client, "computer_use", scroll, nil)
+	last := driver.commands[len(driver.commands)-1]
+	if last.DeltaY == nil || *last.DeltaY != -4 || last.X != 10 || last.Y != 150 {
+		t.Fatal("lost scroll amount or coordinates")
+	}
+	denyTaskTool(t, client, "computer_use", scroll)
+	send(http.MethodPost, "", `{"action":"stop"}`, "", 409)
+	send(http.MethodPost, "", `{"action":"stop"}`, shareID, 200)
 	denyTaskTool(t, client, "computer_use", args)
 }
 
@@ -243,6 +276,9 @@ func TestComputerUseShareRequestCard(t *testing.T) {
 	request, ok := csgclaw["computer_use_request"].(map[string]any)
 	if !ok {
 		t.Fatal("desktop approval card is missing desktop request metadata")
+	}
+	if request["status"] != "expired" {
+		t.Fatalf("expected expired card: %v", request)
 	}
 	requestID, _ := request["request_id"].(string)
 	if requestID == "" {
@@ -360,6 +396,7 @@ func TestComputerUseDeclineFlow(t *testing.T) {
 		t.Fatalf("a declined request reached the desktop driver: %+v", driver.commands)
 	}
 
+	assertDesktopCardStatus(t, h, room.ID, "rejected")
 	// The declined card cannot be approved afterwards.
 	w = httptest.NewRecorder()
 	h.Routes().ServeHTTP(w, newDesktopOperatorRequest(http.MethodPost, url, `{"action":"share","approval_id":"`+requestID+`"}`))
@@ -502,6 +539,9 @@ func TestComputerUseWindowShareAuthorization(t *testing.T) {
 	send := func(method, suffix, body string, status int) *httptest.ResponseRecorder {
 		t.Helper()
 		r := newDesktopOperatorRequest(method, url+suffix, body)
+		if body == `{"action":"stop"}` {
+			r.Header.Set(desktopShareHeader, h.computerUseSession.State(room.ID).ShareID)
+		}
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, r)
 		if w.Code != status {
@@ -524,10 +564,7 @@ func TestComputerUseWindowShareAuthorization(t *testing.T) {
 	driver.replacedWindow = false
 	send(http.MethodPost, "", `{"action":"list_windows"}`, 200)
 	send(http.MethodPost, "", computerUseTestWindowShare, 200)
-	frame := send(http.MethodGet, "?frame=1", "", 200)
-	if frame.Body.String() != "test screenshot" || driver.commands[len(driver.commands)-1].WindowID != 42 {
-		t.Fatal("operator preview must contain only the shared window PNG")
-	}
+	send(http.MethodGet, "?frame=1", "", 400)
 	start := len(driver.commands)
 	for _, args := range []map[string]any{
 		{"action": "screenshot"}, {"action": "screenshot", "window_id": 43}, {"action": "list_windows"},
@@ -545,7 +582,8 @@ func TestComputerUseWindowShareAuthorization(t *testing.T) {
 		t.Fatalf("shared screenshot: %+v %v", result, err)
 	}
 	args["action"] = "click"
-	args["frame_revision"] = result.StructuredContent.(map[string]any)["frame_revision"]
+	args["x"], args["y"] = 10, 10
+	args["frame_revision"] = screenshotRevision(t, result, 42)
 	callTaskTool(t, client, "computer_use", args, nil)
 	send(http.MethodPost, "", `{"action":"stop"}`, 200)
 	denyTaskTool(t, client, "computer_use", args)
@@ -713,8 +751,18 @@ func TestComputerUseOperatorAuthorization(t *testing.T) {
 	send(http.MethodGet, "", "", http.StatusForbidden)
 	send(http.MethodGet, "", "Bearer invalid", http.StatusForbidden)
 	send(http.MethodPost, `{"action":"share"}`, "Bearer test-server-operator", http.StatusOK)
-	if frame := send(http.MethodGet, "", "Bearer test-server-operator", http.StatusOK); frame.Header().Get("Content-Type") != "image/png" {
-		t.Fatal("operator frame expected")
+	send(http.MethodGet, "", "Bearer test-server-operator", 400)
+}
+
+func assertDesktopCardStatus(t *testing.T, h *Handler, roomID, want string) {
+	t.Helper()
+	messages, err := h.im.ListMessages(roomID)
+	if err != nil || len(messages) != 2 {
+		t.Fatalf("expected original card, got %d messages: %v", len(messages), err)
+	}
+	meta := messages[1].Metadata["csgclaw"].(map[string]any)
+	if got := meta["computer_use_request"].(map[string]any)["status"]; got != want {
+		t.Fatalf("card status %v, want %s", got, want)
 	}
 }
 
@@ -736,6 +784,9 @@ func TestComputerUseManualShareRetiresApproval(t *testing.T) {
 	send := func(body string, status int) *httptest.ResponseRecorder {
 		t.Helper()
 		r := newDesktopOperatorRequest(http.MethodPost, "/api/v1/rooms/"+room.ID+"/computer-use", body)
+		if body == `{"action":"stop"}` {
+			r.Header.Set(desktopShareHeader, h.computerUseSession.State(room.ID).ShareID)
+		}
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, r)
 		if w.Code != status {
@@ -744,6 +795,10 @@ func TestComputerUseManualShareRetiresApproval(t *testing.T) {
 		return w
 	}
 	send(computerUseTestWindowShare, http.StatusOK)
+	if _, err := h.waitForComputerUseShare(t.Context(), approval); err != nil {
+		t.Fatal(err)
+	}
+	assertDesktopCardStatus(t, h, room.ID, "allowed")
 	send(`{"action":"share"}`, http.StatusConflict)
 	card := fmt.Sprintf(`{"action":"share","approval_id":%q}`, approval.ID)
 	if w := send(card, http.StatusConflict); apiErrorCode(t, w.Body.String()) != "desktop_approval_invalid" {
@@ -820,7 +875,7 @@ func TestComputerUseApprovalSurvivesOneWaiterCancellation(t *testing.T) {
 		t.Fatal(err)
 	}
 	second, created, _, err := store.openRequest(session, "room", "agent-qa", time.Minute)
-	if err != nil || created || second != first {
+	if err != nil || created || second.computerUseApproval != first.computerUseApproval {
 		t.Fatalf("expected a shared approval: %+v, created=%t, err=%v", second, created, err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
@@ -901,7 +956,7 @@ func TestComputerUseApprovalBindsExactShare(t *testing.T) {
 				t.Fatalf("approval resolved to %q, want original %q, replacement %q, err: %v", got, original, replacement, err)
 			}
 			before := len(driver.commands)
-			if _, err := session.Execute(ctx, "room", "", "agent-dev", computeruse.Command{
+			if _, err := session.Execute(ctx, "room", "agent-dev", computeruse.Command{
 				Action: "screenshot", ExpectedShare: got,
 			}); !errors.Is(err, computeruse.ErrShareChanged) {
 				t.Fatalf("old request could access replacement share: %v", err)
@@ -988,7 +1043,7 @@ func TestComputerUseRoomDeletionRejectsShareThatPassedInitialAuthorization(t *te
 				t.Fatal(err)
 			}
 			body := `{"action":"share"}`
-			var approval *computerUseApproval
+			var approval *computerUseWaiter
 			if mode == "card" {
 				approval, _, err = h.requestComputerUseShare(room.ID, "agent-dev")
 				if err != nil {
@@ -1082,7 +1137,7 @@ func TestComputerUseDeletingUnrelatedRoomDoesNotStartHandoff(t *testing.T) {
 	shareID := session.State("active").ShareID
 	first := make(chan error, 1)
 	go func() {
-		_, err := session.Execute(ctx, "active", "", "agent", computeruse.Command{
+		_, err := session.Execute(ctx, "active", "agent", computeruse.Command{
 			Action: "screenshot", ExpectedShare: shareID,
 		})
 		first <- err
@@ -1104,7 +1159,7 @@ func TestComputerUseDeletingUnrelatedRoomDoesNotStartHandoff(t *testing.T) {
 
 	next := make(chan error, 1)
 	go func() {
-		_, err := session.Execute(ctx, "active", "", "agent", computeruse.Command{
+		_, err := session.Execute(ctx, "active", "agent", computeruse.Command{
 			Action: "screenshot", ExpectedShare: shareID,
 		})
 		next <- err
@@ -1128,5 +1183,319 @@ func TestComputerUseDeletingUnrelatedRoomDoesNotStartHandoff(t *testing.T) {
 	}
 	if state := session.State("active"); state.ShareID != shareID {
 		t.Fatalf("unrelated room deletion affected the share: %+v", state)
+	}
+}
+
+func TestComputerUsePermissionHelp(t *testing.T) {
+	h := newAppTaskTestHandler(t)
+	h.serverNoAuth = true
+	driver := &computerUseTestDriver{}
+	h.computerUseOnce.Do(func() { h.computerUseSession = computeruse.New(driver) })
+	room, err := h.im.CreateRoom(im.CreateRoomRequest{Title: "Desktop", CreatorID: "admin", MemberIDs: []string{"dev"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TERM_PROGRAM", "iTerm.app")
+	router := h.Routes()
+	send := func(action, peer, forwarded string) *httptest.ResponseRecorder {
+		r := newDesktopOperatorRequest(http.MethodPost, "/api/v1/rooms/"+room.ID+"/computer-use", `{"action":"`+action+`"}`)
+		r.RemoteAddr = peer
+		r.Header.Set("X-Forwarded-For", forwarded)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, r)
+		return w
+	}
+	for _, tc := range []struct {
+		peer, forwarded string
+		local           bool
+	}{
+		{"127.0.0.1:1234", "", runtime.GOOS == "darwin"},
+		{"192.0.2.2:1234", "", false},
+		{"127.0.0.1:1234", "192.0.2.2", false},
+	} {
+		w := send("permission_help", tc.peer, tc.forwarded)
+		var help struct {
+			CanOpen bool   `json:"can_open"`
+			Host    string `json:"host"`
+		}
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &help) != nil || help.CanOpen != tc.local || (tc.local && help.Host != "iTerm2") || (!tc.local && help.Host != "") {
+			t.Fatalf("bad permission guidance: %d %s", w.Code, w.Body)
+		}
+		if !tc.local {
+			for _, action := range []string{"open_screen_settings", "open_input_settings"} {
+				if w := send(action, tc.peer, tc.forwarded); w.Code != 403 {
+					t.Fatalf("unexpected settings access: %d", w.Code)
+				}
+			}
+		}
+	}
+	if desktopSettingsURL("https://example.org") != "" || !strings.HasSuffix(desktopSettingsURL("open_screen_settings"), "?Privacy_ScreenCapture") || !strings.HasSuffix(desktopSettingsURL("open_input_settings"), "?Privacy_Accessibility") {
+		t.Fatal("unexpected settings target")
+	}
+	if len(driver.commands) != 0 || h.computerUse().State(room.ID).Shared {
+		t.Fatal("permission guidance must not access or share the desktop")
+	}
+}
+
+func TestComputerUseWindowApprovalNarrowsWaitingScreenshot(t *testing.T) {
+	h := newAppTaskTestHandler(t)
+	h.serverNoAuth = true
+	driver := &computerUseTestDriver{}
+	session := computeruse.New(driver)
+	t.Cleanup(session.Close)
+	h.computerUseOnce.Do(func() { h.computerUseSession = session })
+	room, err := h.im.CreateRoom(im.CreateRoomRequest{Title: "Window approval", CreatorID: im.AdminUserID, MemberIDs: []string{"dev"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.registerComputerUseTools("agent-dev")
+	client := taskMCPClient(t, h, "agent-dev")
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	done := make(chan *mcp.CallToolResult, 1)
+	go func() {
+		result, err := client.CallTool(ctx, &mcp.CallToolParams{Name: "computer_use", Arguments: map[string]any{"room_id": room.ID, "action": "screenshot"}})
+		if err != nil {
+			done <- nil
+			return
+		}
+		done <- result
+	}()
+	id := waitForDesktopRequestID(t, h, room.ID)
+	body := strings.TrimSuffix(computerUseTestWindowShare, "}") + fmt.Sprintf(`,"approval_id":%q}`, id)
+	req := newDesktopOperatorRequest(http.MethodPost, "/api/v1/rooms/"+room.ID+"/computer-use", body)
+	w := httptest.NewRecorder()
+	h.Routes().ServeHTTP(w, req)
+	if w.Code != 200 {
+		t.Fatalf("approve window: %d %s", w.Code, w.Body)
+	}
+	result := <-done
+	if result == nil || result.IsError {
+		t.Fatal("waiting screenshot failed")
+	}
+	screenshotRevision(t, result, 42)
+	for _, cmd := range driver.commands {
+		if cmd.Action == "screenshot" && cmd.WindowID != 42 {
+			t.Fatal("captured outside the approved window")
+		}
+	}
+}
+
+func TestDesktopShareBoundToWork(t *testing.T) {
+	h := newAppTaskTestHandler(t)
+	session := computeruse.New(&computerUseTestDriver{})
+	defer session.Close()
+	h.computerUseOnce.Do(func() { h.computerUseSession = session })
+	participant := h.agentPlatformParticipant("agent-dev")
+	work := &scopeTestWork{work: map[string][]apitypes.ParticipantWorkUpdate{participant: {{RoomID: "room", LeaseID: "first"}, {RoomID: "other", LeaseID: "unrelated"}}}}
+	h.participantWork = work
+	store := &h.computerUseApprovals
+	request := func() (*computerUseWaiter, error) {
+		rec, _, _, err := store.openTurnRequest(session, "room", "agent-dev", time.Minute, h.desktopTurn("room", "agent-dev"))
+		return rec, err
+	}
+	approve := func() string {
+		t.Helper()
+		rec, err := request()
+		if err != nil || rec == nil || rec.turn == nil {
+			t.Fatalf("missing turn: %v", err)
+		}
+		if err := store.share(t.Context(), session, "room", 0, rec.ID, "", nil); err != nil {
+			t.Fatal(err)
+		}
+		return session.State("room").ShareID
+	}
+	id := approve()
+	if err := store.stop(session, "room", id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := request(); !errors.Is(err, errDesktopStopped) {
+		t.Fatalf("stopped turn requested approval: %v", err)
+	}
+	work.work[participant][0].LeaseID = "second"
+	approve()
+	work.work[participant][0].StopState = apitypes.ParticipantWorkStopStateRequested
+	if session.State("room").Shared {
+		t.Fatal("stop did not revoke sharing")
+	}
+	work.work[participant][0] = apitypes.ParticipantWorkUpdate{RoomID: "room", LeaseID: "third"}
+	approve()
+	work.work[participant][0].LeaseID = "fourth"
+	if session.State("room").Shared {
+		t.Fatal("next turn inherited sharing")
+	}
+}
+
+func TestDesktopStopWithoutWorkNeedsFreshManualShare(t *testing.T) {
+	session := computeruse.New(&computerUseTestDriver{})
+	defer session.Close()
+	var store computerUseApprovalStore
+	share := func() {
+		t.Helper()
+		if err := store.share(t.Context(), session, "room", 0, "", "", nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	share()
+	id := session.State("room").ShareID
+	if err := store.stop(session, "room", id); err != nil {
+		t.Fatal(err)
+	}
+	if record, _, _, err := store.openRequest(session, "room", "agent", time.Minute); record != nil || !errors.Is(err, errDesktopStopped) {
+		t.Fatal("stopped room prompted again")
+	}
+	share()
+	if err := store.stop(session, "room", id); !errors.Is(err, computeruse.ErrShareChanged) || !session.State("room").Shared {
+		t.Fatal("old stop affected the new share")
+	}
+}
+
+func TestDesktopAmbiguousWorkDoesNotChooseAThread(t *testing.T) {
+	h := newAppTaskTestHandler(t)
+	participant := h.agentPlatformParticipant("agent-dev")
+	h.participantWork = &scopeTestWork{work: map[string][]apitypes.ParticipantWorkUpdate{participant: {{RoomID: "room", LeaseID: "one"}, {RoomID: "room", LeaseID: "two"}}}}
+	if h.desktopTurn("room", "agent-dev") != nil {
+		t.Fatal("inferred a lease from ambiguous turns")
+	}
+}
+
+func TestDesktopConcurrentApprovalLifetime(t *testing.T) {
+	for _, mode := range []string{"ended before approval", "ended after approval", "canceled waiter"} {
+		t.Run(mode, func(t *testing.T) {
+			h := new(Handler)
+			s := &h.computerUseApprovals
+			session := computeruse.New(&computerUseTestDriver{})
+			defer session.Close()
+			var aDone, bDone atomic.Bool
+			request := func(agent string, done *atomic.Bool) *computerUseWaiter {
+				turn := &desktopLease{desktopTurnKey{"room", agent, "lease"}, func() bool { return !done.Load() }}
+				w, _, _, err := s.openTurnRequest(session, "room", agent, time.Minute, turn)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return w
+			}
+			a, b := request("a", &aDone), request("b", &bDone)
+			if a.ID != b.ID {
+				t.Fatal("expected one approval")
+			}
+			switch mode {
+			case "ended before approval":
+				aDone.Store(true)
+			case "canceled waiter":
+				h.releaseComputerUseWaiter(a, true)
+			}
+			if err := s.share(t.Context(), session, "room", 0, b.ID, "", nil); err != nil {
+				t.Fatal(err)
+			}
+			if mode != "canceled waiter" {
+				aDone.Store(true)
+				if _, err := h.waitForComputerUseShare(t.Context(), a); err == nil {
+					t.Fatal("ended turn received share")
+				}
+			}
+			if id, err := h.waitForComputerUseShare(t.Context(), b); err != nil || id == "" || id != session.State("room").ShareID {
+				t.Fatalf("remaining waiter lost share: %v", err)
+			}
+			bDone.Store(true)
+			if session.State("room").Shared {
+				t.Fatal("share outlived remaining waiter")
+			}
+		})
+	}
+}
+
+func TestDesktopStopIsScopedToLease(t *testing.T) {
+	var s computerUseApprovalStore
+	session := computeruse.New(&computerUseTestDriver{})
+	defer session.Close()
+	request := func(agent, lease string) (*computerUseWaiter, error) {
+		turn := &desktopLease{desktopTurnKey{"room", agent, lease}, func() bool { return true }}
+		w, _, _, err := s.openTurnRequest(session, "room", agent, time.Minute, turn)
+		return w, err
+	}
+	a, err := request("a", "1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.share(t.Context(), session, "room", 0, a.ID, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.stop(session, "room", session.State("room").ShareID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := request("b", "1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := request("a", "2"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := request("a", "1"); !errors.Is(err, errDesktopStopped) {
+		t.Fatal("stopped turn joined another approval")
+	}
+}
+
+func TestDesktopManualShareDiscardsStaleApproval(t *testing.T) {
+	var s computerUseApprovalStore
+	session := computeruse.New(&computerUseTestDriver{})
+	defer session.Close()
+	active := true
+	turn := &desktopLease{desktopTurnKey{"room", "a", "1"}, func() bool { return active }}
+	w, _, _, err := s.openTurnRequest(session, "room", "a", time.Minute, turn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	active = false
+	if err := s.share(t.Context(), session, "room", 0, "", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if status, _ := s.decision(w.ID); status != computerUseApprovalAbandoned || !session.State("room").Shared {
+		t.Fatal("manual share consumed stale card or failed to start")
+	}
+}
+
+func TestDesktopMixedStop(t *testing.T) {
+	for _, late := range []bool{false, true} {
+		t.Run(fmt.Sprintf("lateBinding=%t", late), func(t *testing.T) {
+			var s computerUseApprovalStore
+			session := computeruse.New(&computerUseTestDriver{})
+			defer session.Close()
+			w, _, _, err := s.openRequest(session, "room", "unknown", time.Minute)
+			if err != nil {
+				t.Fatal(err)
+			}
+			turn := &desktopLease{desktopTurnKey{"room", "a", "1"}, func() bool { return true }}
+			if !late {
+				joined, _, _, err := s.openTurnRequest(session, "room", "a", time.Minute, turn)
+				if err != nil || joined.ID != w.ID {
+					t.Fatalf("join: %v", err)
+				}
+			}
+			if err := s.share(t.Context(), session, "room", 0, w.ID, "", nil); err != nil {
+				t.Fatal(err)
+			}
+			id := session.State("room").ShareID
+			if late {
+				s.mu.Lock()
+				err = s.bindLocked(session, "room", id, turn)
+				s.mu.Unlock()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := s.stop(session, "room", id); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, _, err := s.openRequest(session, "room", "unknown", time.Minute); !errors.Is(err, errDesktopStopped) {
+				t.Fatalf("unidentified request after stop: %v", err)
+			}
+			if _, _, _, err := s.openTurnRequest(session, "room", "a", time.Minute, turn); !errors.Is(err, errDesktopStopped) {
+				t.Fatalf("bound turn after stop: %v", err)
+			}
+			other := &desktopLease{desktopTurnKey{"room", "b", "2"}, func() bool { return true }}
+			if _, created, _, err := s.openTurnRequest(session, "room", "b", time.Minute, other); err != nil || !created {
+				t.Fatalf("unrelated turn blocked: %v", err)
+			}
+		})
 	}
 }

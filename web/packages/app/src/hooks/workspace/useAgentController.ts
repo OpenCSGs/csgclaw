@@ -1,3 +1,4 @@
+import { desktopApproval } from "@/models/agentActivity";
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRelayPublication } from "./useRelayPublication";
@@ -1408,27 +1409,10 @@ export function useAgentController({
     }
   }
 
-  // The server stamps every desktop card with its own request id. Only that id
-  // can answer the request, so a hand-written card in the chat grants nothing.
-  function computerUseRequestRef(message?: MessageLike | null): { requestID: string; roomID: string } {
-    const empty = { requestID: "", roomID: "" };
-    const metadata = message?.metadata;
-    if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) return empty;
-    const csgclaw = metadata.csgclaw;
-    if (!csgclaw || typeof csgclaw !== "object" || Array.isArray(csgclaw)) return empty;
-    const request = (csgclaw as Record<string, unknown>).computer_use_request;
-    if (!request || typeof request !== "object" || Array.isArray(request)) return empty;
-    const record = request as Record<string, unknown>;
-    return {
-      requestID: String(record.request_id || "").trim(),
-      roomID: String(record.room_id || "").trim(),
-    };
-  }
-
   async function respondToComputerUseCard(actionID: string, message?: MessageLike | null) {
     const declining = actionID === ACTION_DENY_COMPUTER_USE;
     const key = `${message?.id || "message"}:${actionID}`;
-    const { requestID, roomID } = computerUseRequestRef(message);
+    const { requestID, roomID } = desktopApproval(message?.metadata);
     if (!roomID) {
       setMessageActionFeedback({ key, message: t("computerUse.shareCardMissingRoom"), tone: "error" });
       return;
@@ -1451,13 +1435,31 @@ export function useAgentController({
         action: declining ? "deny" : "share",
         approval_id: requestID,
       });
+      if (!declining) void queryClient.invalidateQueries({ queryKey: ["computer-use-available", roomID] });
       setMessageActionFeedback({
         key,
         message: t(declining ? "computerUse.shareCardDeclined" : "computerUse.shareCardApproved"),
         tone: "success",
       });
     } catch (err) {
-      setMessageActionFeedback({ key, message: errorMessage(err, t("computerUse.shareCardFailed")), tone: "error" });
+      const code = apiErrorCode(err);
+      const message = [
+        "desktop_screen_permission",
+        "desktop_input_permission",
+        "desktop_display_unavailable",
+        "desktop_dependency_missing",
+      ].includes(code)
+        ? t(`computerUse.${code}`)
+        : errorMessage(err, t("computerUse.shareCardFailed"));
+      setMessageActionFeedback({
+        key,
+        message,
+        tone: "error",
+        desktopPermission:
+          code === "desktop_screen_permission" || code === "desktop_input_permission"
+            ? { room: roomID, code }
+            : undefined,
+      });
     } finally {
       setMessageActionBusy("");
     }

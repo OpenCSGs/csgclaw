@@ -22,13 +22,20 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+type cuaCapture struct {
+	width, height int
+	id            string
+	front         cuaWindowKey
+}
+
 type CuaDriver struct {
+	input       *bool
 	path        string
 	environment []string
 	session     *mcp.ClientSession
 	windowIDs   map[cuaWindowKey]uint32
 	windows     map[uint32]cuaWindow
-	captures    map[uint32][2]int
+	captures    map[uint32]cuaCapture
 	nextID      uint32
 }
 
@@ -39,6 +46,7 @@ type cuaWindowKey struct {
 
 type cuaWindow struct {
 	cuaWindowKey
+	Z        *int   `json:"z_index"`
 	Title    string `json:"title"`
 	App      string `json:"app_name"`
 	Kind     string `json:"kind"`
@@ -80,7 +88,7 @@ func FindCuaDriver(path string) *CuaDriver {
 }
 
 func (d *CuaDriver) Close() error {
-	d.windowIDs, d.windows, d.captures = nil, nil, nil
+	d.windowIDs, d.windows, d.captures, d.input = nil, nil, nil, nil
 	if d.session == nil {
 		return nil
 	}
@@ -91,7 +99,13 @@ func (d *CuaDriver) Close() error {
 
 func (d *CuaDriver) call(ctx context.Context, name string, args map[string]any) (*mcp.CallToolResult, error) {
 	if d.session == nil {
-		cmd := exec.Command(d.path, "mcp")
+		launchArgs := []string{"mcp"}
+		if runtime.GOOS == "darwin" {
+			// Bare mcp proxies to /Applications/CuaDriver.app on macOS.
+			// The bundled binary must own its runtime and use the host's grants.
+			launchArgs = append(launchArgs, "--direct")
+		}
+		cmd := exec.Command(d.path, launchArgs...)
 		cmd.Env = d.environment
 		if cmd.Env == nil {
 			cmd.Env = desktopEnvironment()
@@ -107,7 +121,18 @@ func (d *CuaDriver) call(ctx context.Context, name string, args map[string]any) 
 			return nil, ErrDesktopDependency
 		}
 		d.session = session
+		if runtime.GOOS == "darwin" && name != "check_permissions" {
+			// Report missing host permissions before attempting the first capture.
+			if err := d.checkPermissions(ctx); err != nil {
+				_ = d.Close()
+				return nil, err
+			}
+		}
 	}
+	return d.invoke(ctx, name, args)
+}
+
+func (d *CuaDriver) invoke(ctx context.Context, name string, args map[string]any) (*mcp.CallToolResult, error) {
 	result, err := d.session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
 	if err != nil {
 		_ = d.Close()
@@ -116,13 +141,11 @@ func (d *CuaDriver) call(ctx context.Context, name string, args map[string]any) 
 		}
 		return nil, ErrDisplayUnavailable
 	}
-	var status struct {
-		Code   string `json:"code"`
-		Effect string `json:"effect"`
-	}
-	_ = cuaDecode(result, &status)
-	if result.IsError || status.Effect == "refused" || status.Effect == "failed" {
-		return nil, cuaError(status.Code)
+	if _, err := readStatus(result); err != nil {
+		// Older drivers can return a bare image. Never discard a refusal.
+		if !errors.Is(err, ErrUnconfirmed) || (name != "get_desktop_state" && name != "get_window_state") || result.StructuredContent != nil {
+			return nil, err
+		}
 	}
 	return result, nil
 }
@@ -147,8 +170,14 @@ func cuaError(code string) error {
 	switch code {
 	case "window_id_not_found", "window_owner_pid_mismatch", "window_not_found", "pid_not_found":
 		return ErrWindowGone
-	case "stale_revision", "screenshot_context_missing", "px_frame_mismatch":
+	case "capture_id_stale", "stale_capture", "capture_mismatch", "stale_revision", "screenshot_context_missing", "px_frame_mismatch":
 		return ErrWindowChanged
+	case "security_prompt_protected":
+		return ErrProtectedPrompt
+	case "target_focus_unconfirmed", "window_not_focused", "no_focused_element", "focus_required":
+		return ErrWindowFocus
+	case "window_targeting_unsupported", "unsupported_target", "unsupported_operation":
+		return ErrWindowUnsupported
 	case "accessibility_permission_denied", "accessibility_not_trusted":
 		return ErrInputPermission
 	case "screen_capture_permission_denied", "screen_recording_permission_denied":
@@ -156,7 +185,7 @@ func cuaError(code string) error {
 	case "display_unavailable", "no_display":
 		return ErrDisplayUnavailable
 	default:
-		return ErrWindowUnsupported
+		return unknownDriverError(code)
 	}
 }
 
@@ -171,18 +200,26 @@ func (d *CuaDriver) list(ctx context.Context) error {
 	if err := cuaDecode(result, &state); err != nil {
 		return err
 	}
-	ids := make(map[cuaWindowKey]uint32, len(state.Windows))
-	windows := make(map[uint32]cuaWindow, len(state.Windows))
-	for _, window := range state.Windows {
+	return d.updateWindows(state.Windows)
+}
+
+func (d *CuaDriver) updateWindows(rows []cuaWindow) error {
+	ids := make(map[cuaWindowKey]uint32, len(rows))
+	windows := make(map[uint32]cuaWindow, len(rows))
+	for _, window := range rows {
 		if window.ID == 0 || window.PID == 0 || window.Kind == "window_sharing_indicator" ||
 			(window.OnScreen != nil && !*window.OnScreen) {
 			continue
 		}
 		id := d.windowIDs[window.cuaWindowKey]
 		old := d.windows[id]
-		if id == 0 || old.App != window.App || old.Title != window.Title {
+		// Keep a stable locator for title changes, but invalidate the grant
+		// and any frame taken under the previous title.
+		if id == 0 || old.App != window.App {
 			d.nextID++
 			id = d.nextID
+		}
+		if old.selection == "" || old.App != window.App || old.Title != window.Title {
 			var token [32]byte
 			if _, err := rand.Read(token[:]); err != nil {
 				return err
@@ -194,10 +231,10 @@ func (d *CuaDriver) list(ctx context.Context) error {
 		ids[window.cuaWindowKey], windows[id] = id, window
 	}
 	if d.captures == nil {
-		d.captures = make(map[uint32][2]int)
+		d.captures = make(map[uint32]cuaCapture)
 	}
 	for id := range d.captures {
-		if _, exists := windows[id]; !exists {
+		if w, exists := windows[id]; id != 0 && (!exists || w.selection != d.windows[id].selection) {
 			delete(d.captures, id)
 		}
 	}
@@ -231,14 +268,35 @@ func (d *CuaDriver) execute(ctx, request context.Context, cmd Command) ([]byte, 
 		}
 	}
 	if cmd.Action == "list_windows" {
+		front := d.frontWindow()
+		var active uint32
+		if runtime.GOOS == "darwin" && cmd.windowSelection == "" {
+			var err error
+			active, err = d.activePID(ctx)
+			if err != nil {
+				return nil, err
+			}
+		}
 		type entry struct {
+			AppActive *bool  `json:"app_active,omitempty"`
+			Bounds    [4]int `json:"bounds"`
+			Frontmost *bool  `json:"frontmost,omitempty"`
 			ID        uint32 `json:"id"`
 			Title     string `json:"title"`
+			App       string `json:"app,omitempty"`
 			Selection string `json:"selection,omitempty"`
 		}
 		entries := make([]entry, 0, len(d.windows))
 		for id, candidate := range d.windows {
-			item := entry{ID: id, Title: candidate.Title}
+			item := entry{ID: id, Title: candidate.Title, App: candidate.App, Bounds: candidate.bounds()}
+			if active != 0 {
+				v := active == candidate.PID
+				item.AppActive = &v
+			}
+			if front.ID != 0 && candidate.Z != nil {
+				v := candidate.cuaWindowKey == front
+				item.Frontmost = &v
+			}
 			if cmd.windowSelection != "" {
 				item.Selection = candidate.selection
 			}
@@ -253,30 +311,53 @@ func (d *CuaDriver) execute(ctx, request context.Context, cmd Command) ([]byte, 
 			(cmd.windowSelection != "" && cmd.windowSelection != window.selection) {
 			return nil, ErrWindowGone
 		}
-		if cmd.windowBounds != nil && *cmd.windowBounds != window.bounds() {
+		if cmd.appName != nil {
+			*cmd.appName = window.App
+		}
+		if cmd.windowBounds != nil && (*cmd.windowBounds != window.bounds() || d.captures[cmd.WindowID].width == 0) {
 			return nil, ErrWindowChanged
 		}
 	}
 	switch cmd.Action {
 	case "screenshot", "bind_window":
-		image, err := d.screenshot(ctx, cmd.WindowID, window)
+		image, err := d.screenshot(ctx, cmd.WindowID, window, cmd.NativeResolution)
 		if err != nil {
 			return nil, err
 		}
 		if cmd.Action == "bind_window" {
 			return []byte(window.selection), nil
 		}
+		if cmd.frameIdentity != nil {
+			// A new title or front window must invalidate old agent observations
+			// even when the PNG and geometry happen to be identical.
+			if cmd.WindowID != 0 {
+				*cmd.frameIdentity = window.selection
+			} else if front := d.captures[0].front; front.ID != 0 {
+				*cmd.frameIdentity = d.windows[d.windowIDs[front]].selection
+			}
+		}
 		return image, nil
 	}
 	if err := request.Err(); err != nil {
 		return nil, err
 	}
-	return d.action(ctx, cmd, window)
+	return d.action(ctx, request, cmd, window)
 }
 
-func (d *CuaDriver) screenshot(ctx context.Context, id uint32, window cuaWindow) ([]byte, error) {
+func (d *CuaDriver) screenshot(ctx context.Context, id uint32, window cuaWindow, native bool) ([]byte, error) {
 	name := "get_desktop_state"
-	args := map[string]any{"max_image_dimension": 0}
+	limit := 0
+	if !native {
+		limit = 1440
+	}
+	args := map[string]any{"max_image_dimension": limit}
+	var before cuaWindowKey
+	if runtime.GOOS == "darwin" && id == 0 {
+		if err := d.list(ctx); err != nil {
+			return nil, err
+		}
+		before = d.frontWindow()
+	}
 	if id != 0 {
 		name = "get_window_state"
 		args["pid"], args["window_id"] = window.PID, window.ID
@@ -295,6 +376,25 @@ func (d *CuaDriver) screenshot(ctx context.Context, id uint32, window cuaWindow)
 		if err != nil || size.Width <= 0 || size.Height <= 0 {
 			return nil, errors.New("Cua Driver returned an invalid screenshot")
 		}
+		var meta struct {
+			ID     string `json:"capture_id"`
+			Width  int    `json:"screenshot_width"`
+			Height int    `json:"screenshot_height"`
+		}
+		_ = cuaDecode(result, &meta)
+		if (meta.Width != 0 && meta.Width != size.Width) || (meta.Height != 0 && meta.Height != size.Height) {
+			return nil, ErrWindowChanged
+		}
+		capture := cuaCapture{width: size.Width, height: size.Height, id: meta.ID}
+		if runtime.GOOS == "darwin" && id == 0 {
+			if err := d.list(ctx); err != nil {
+				return nil, err
+			}
+			// Do not authorize typing if the front window changed during capture.
+			if before == d.frontWindow() {
+				capture.front = before
+			}
+		}
 		if id != 0 {
 			bounds := window.bounds()
 			if bounds[2] <= 0 || bounds[3] <= 0 {
@@ -307,29 +407,38 @@ func (d *CuaDriver) screenshot(ctx context.Context, id uint32, window cuaWindow)
 				return nil, ErrWindowChanged
 			}
 			header, _ := json.Marshal(bounds)
-			d.captures[id] = [2]int{size.Width, size.Height}
+			d.captures[id] = capture
 			return append(append(header, '\n'), image.Data...), nil
 		}
 		if d.captures == nil {
-			d.captures = make(map[uint32][2]int)
+			d.captures = make(map[uint32]cuaCapture)
 		}
-		d.captures[0] = [2]int{size.Width, size.Height}
+		d.captures[0] = capture
 		return image.Data, nil
 	}
 	return nil, errors.New("Cua Driver returned no PNG screenshot")
 }
 
-func (d *CuaDriver) action(ctx context.Context, cmd Command, window cuaWindow) ([]byte, error) {
+func (d *CuaDriver) action(ctx, request context.Context, cmd Command, window cuaWindow) ([]byte, error) {
 	target := map[string]any{"kind": "desktop", "display_id": "primary"}
 	mode := "foreground"
 	if cmd.WindowID != 0 {
 		target = map[string]any{"kind": "window", "pid": window.PID, "window_id": window.ID}
 		mode = "background"
+		if cmd.Action == "type" && runtime.GOOS != "darwin" {
+			return nil, ErrWindowUnsupported
+		}
+		if cmd.Foreground || (runtime.GOOS == "darwin" && preferForeground(cmd, window, d.frontWindow())) {
+			if runtime.GOOS != "darwin" {
+				return nil, ErrWindowUnsupported
+			}
+			mode = "foreground"
+		}
 	}
 	name := cmd.Action
 	args := map[string]any{"target": target, "delivery_mode": mode}
 	size := d.captures[cmd.WindowID]
-	inside := func(x, y int) bool { return x >= 0 && y >= 0 && x < size[0] && y < size[1] }
+	inside := func(x, y int) bool { return x >= 0 && y >= 0 && x < size.width && y < size.height }
 	switch cmd.Action {
 	case "click", "double_click", "move", "drag":
 		if !inside(cmd.X, cmd.Y) || (cmd.Action == "drag" && !inside(cmd.ToX, cmd.ToY)) {
@@ -348,6 +457,9 @@ func (d *CuaDriver) action(ctx context.Context, cmd Command, window cuaWindow) (
 			args["x"], args["y"] = cmd.X, cmd.Y
 		default:
 			name = "click"
+			if size.id != "" && runtime.GOOS == "darwin" {
+				args["capture_id"] = size.id
+			}
 			args["x"], args["y"], args["button"] = cmd.X, cmd.Y, button
 			if cmd.Action == "double_click" {
 				args["count"] = 2
@@ -385,10 +497,19 @@ func (d *CuaDriver) action(ctx context.Context, cmd Command, window cuaWindow) (
 			name, args["keys"] = "hotkey", keys
 		}
 	case "scroll":
-		if cmd.Y == 0 {
-			return nil, nil
-		}
 		amount, direction := cmd.Y, "up"
+		if cmd.DeltaY != nil {
+			if !inside(cmd.X, cmd.Y) {
+				return nil, ErrFrame
+			}
+			args["x"], args["y"] = cmd.X, cmd.Y
+			amount = *cmd.DeltaY
+		} else if runtime.GOOS == "darwin" {
+			if size.width == 0 || size.height == 0 {
+				return nil, ErrFrame
+			}
+			args["x"], args["y"] = size.width/2, size.height/2
+		}
 		if amount < 0 {
 			amount, direction = -amount, "down"
 		}
@@ -402,8 +523,59 @@ func (d *CuaDriver) action(ctx context.Context, cmd Command, window cuaWindow) (
 	default:
 		return nil, fmt.Errorf("invalid desktop action %s", cmd.Action)
 	}
+	if runtime.GOOS == "darwin" && cmd.Action != "clipboard_read" && cmd.Action != "clipboard_write" {
+		if d.session == nil {
+			return nil, ErrFrame
+		}
+		if err := d.checkPermissions(ctx); err != nil {
+			return nil, err
+		}
+		if !*d.input {
+			return nil, ErrInputPermission
+		}
+		if cmd.Action == "type" || cmd.Action == "key" || (cmd.WindowID != 0 && mode == "foreground") {
+			targetWindow := window.cuaWindowKey
+			if cmd.WindowID == 0 {
+				targetWindow = size.front
+			}
+			active, err := d.activePID(ctx)
+			if err != nil {
+				return nil, err
+			}
+			if active == 0 {
+				return nil, fmt.Errorf("%w; macOS could not identify the active app. Ask the user to focus the target application", ErrWindowFocus)
+			}
+			if active != targetWindow.PID {
+				return nil, ErrWindowFocus
+			}
+			if err := d.list(ctx); err != nil {
+				return nil, err
+			}
+			if targetWindow.ID == 0 || d.frontWindow() != targetWindow {
+				return nil, ErrWindowFocus
+			}
+			if cmd.WindowID != 0 {
+				if w := d.windows[cmd.WindowID]; w.selection != window.selection || w.bounds() != window.bounds() {
+					return nil, ErrWindowChanged
+				}
+			}
+		}
+	}
+	if err := request.Err(); err != nil {
+		return nil, err
+	}
 	result, err := d.call(ctx, name, args)
-	if err != nil || cmd.Action != "clipboard_read" {
+	if err != nil {
+		if errors.Is(err, ErrWindowUnsupported) && cmd.WindowID != 0 && mode == "background" && cmd.windowBinding == "" && runtime.GOOS == "darwin" && supportsForeground(cmd.Action) {
+			return nil, fmt.Errorf("%w; check the result, activate window %d, capture it again and use foreground=true only if needed", err, cmd.WindowID)
+		}
+		return nil, err
+	}
+	if cmd.Action != "clipboard_read" {
+		effect, err := actionEffect(name, result)
+		if cmd.effect != nil {
+			*cmd.effect = effect
+		}
 		return nil, err
 	}
 	var clipboard struct {
@@ -413,4 +585,56 @@ func (d *CuaDriver) action(ctx context.Context, cmd Command, window cuaWindow) (
 		return nil, err
 	}
 	return []byte(clipboard.Text), nil
+}
+
+// Only use the documented stacking order. Map iteration order is arbitrary.
+func (d *CuaDriver) frontWindow() cuaWindowKey {
+	var top cuaWindow
+	for _, w := range d.windows {
+		if w.Z != nil && (top.Z == nil || *w.Z > *top.Z) {
+			top = w
+		}
+	}
+	return top.cuaWindowKey
+}
+
+// Decide once, before dispatch. Never replay an input based on an uncertain result.
+func preferForeground(c Command, w cuaWindow, front cuaWindowKey) bool {
+	if c.windowBinding != "" || c.WindowID == 0 || !supportsForeground(c.Action) || front.ID == 0 || front != w.cuaWindowKey {
+		return false
+	}
+	switch strings.ToLower(w.App) {
+	case "google chrome", "chromium", "microsoft edge", "brave browser", "electron", "visual studio code", "slack", "feishu", "lark", "飞书", "csgclaw":
+		return true
+	}
+	return false
+}
+
+// An always-on-top window can belong to an inactive process. Check both
+// signals before keyboard input and discard all unrelated app metadata.
+func (d *CuaDriver) activePID(ctx context.Context) (uint32, error) {
+	r, err := d.call(ctx, "list_apps", map[string]any{})
+	if err != nil {
+		return 0, err
+	}
+	var state struct {
+		Apps []struct {
+			PID    uint32
+			Active bool
+		}
+	}
+	if err := cuaDecode(r, &state); err != nil {
+		return 0, err
+	}
+	var active uint32
+	for _, app := range state.Apps {
+		if !app.Active {
+			continue
+		}
+		if active != 0 && active != app.PID {
+			return 0, nil
+		}
+		active = app.PID
+	}
+	return active, nil
 }

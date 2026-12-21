@@ -5,10 +5,10 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"image/png"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -18,59 +18,80 @@ import (
 var (
 	ErrBusy         = errors.New("desktop is already shared; stop the active share first")
 	ErrInactive     = errors.New("share the desktop from the Web UI first")
-	ErrHandoff      = errors.New("desktop control is changing; try again after the handoff")
+	ErrHandoff      = errors.New("desktop sharing is ending; wait for new approval")
 	ErrShareChanged = errors.New("desktop sharing changed; reopen the current share explicitly")
 	ErrScope        = errors.New("this action is outside the shared window")
 	ErrFrame        = errors.New("desktop frame is stale; capture a fresh screenshot")
-	ErrControl      = errors.New("desktop input is currently reserved for its controller")
 )
 
-const (
-	controlTTL = 30 * time.Second
-	shareTTL   = 30 * time.Minute
-)
+const shareTTL = 30 * time.Minute
 
 type State struct {
-	ShareID    string `json:"share_id,omitempty"`
-	Shared     bool   `json:"shared"`
-	Controlled bool   `json:"controlled"`
-	WindowID   uint32 `json:"window_id,omitempty"`
+	Input     *bool  `json:"input_allowed,omitempty"`
+	ShareID   string `json:"share_id,omitempty"`
+	Shared    bool   `json:"shared"`
+	ExpiresAt int64  `json:"expires_at"`
+	WindowID  uint32 `json:"window_id,omitempty"`
+	App       string `json:"app,omitempty"`
 }
 
 type Session struct {
-	driver         Driver
-	sharedWindow   uint32
-	windowBinding  string
-	windowIdentity string
-	mu             sync.Mutex
-	room           string
-	shareID        string
-	cleanupTimer   *time.Timer
-	closed         bool
-	sharedUntil    time.Time
-	token          string
-	controlUntil   time.Time
-	transition     atomic.Int32
-	epoch          atomic.Uint64
-	frameObservers map[string]struct{}
-	frameDigest    [sha256.Size]byte
-	frameRevision  uint64
-	frameWindow    uint32
-	frameBounds    [4]int
-	nextRevision   uint64
+	frameIdentity           string
+	driver                  Driver
+	sharedWindow            uint32
+	windowBinding           string
+	windowIdentity          string
+	mu                      sync.Mutex
+	room                    string
+	shareID                 string
+	cleanupTimer            *time.Timer
+	turnActive              func() bool
+	closed                  bool
+	sharedUntil             time.Time
+	transition              atomic.Int32
+	epoch                   atomic.Uint64
+	frameObservers          map[string]struct{}
+	frameDigest             [sha256.Size]byte
+	frameRevision           uint64
+	frameWindow             uint32
+	frameBounds             [4]int
+	frameWidth, frameHeight int
+	nextRevision            uint64
+	preview                 AgentPreview
+	running                 atomic.Pointer[runningAction]
+	failures                driverFailures
+	progress                observationProgress
+	sharedApp               string
 }
 
 func New(driver Driver) *Session { return &Session{driver: driver} }
 
 func (s *Session) expire() {
 	now := time.Now()
-	if s.room != "" && !now.Before(s.sharedUntil) {
+	if s.room != "" && (!now.Before(s.sharedUntil) || (s.turnActive != nil && !s.turnActive())) {
 		s.revoke()
 	}
-	if s.token != "" && !now.Before(s.controlUntil) {
-		s.invalidateObservation()
-		s.token = ""
+}
+
+// BindTurn shortens an existing share to the issuing turn. The callback
+// may run concurrently for previews. It must be thread-safe and must not re-enter this session.
+func (s *Session) BindTurn(room, share string, active func() bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.expire()
+	if share == "" || s.shareID != share || s.room != room {
+		return ErrShareChanged
 	}
+	if s.turnActive != nil || active == nil {
+		return nil
+	}
+	if !active() {
+		s.revoke()
+		return ErrInactive
+	}
+	s.turnActive = active
+	s.cleanupAfter(time.Second)
+	return nil
 }
 
 func (s *Session) cleanupAfter(delay time.Duration) {
@@ -82,6 +103,10 @@ func (s *Session) cleanupAfter(delay time.Duration) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if s.cleanupTimer == timer {
+			if s.turnActive != nil && time.Now().Before(s.sharedUntil) && s.turnActive() {
+				s.cleanupAfter(min(time.Second, time.Until(s.sharedUntil)))
+				return
+			}
 			s.revoke()
 		}
 	})
@@ -96,6 +121,7 @@ func (s *Session) Close() {
 }
 
 func (s *Session) revoke() {
+	s.turnActive = nil
 	if s.cleanupTimer != nil {
 		s.cleanupTimer.Stop()
 		s.cleanupTimer = nil
@@ -104,10 +130,15 @@ func (s *Session) revoke() {
 		_ = driver.Close()
 	}
 	s.invalidateObservation()
-	s.room, s.token, s.windowBinding, s.windowIdentity, s.shareID, s.sharedWindow = "", "", "", "", "", 0
+	s.room, s.windowBinding, s.windowIdentity, s.shareID, s.sharedWindow = "", "", "", "", 0
 }
 
 func (s *Session) invalidateObservation() {
+	s.preview = AgentPreview{}
+	s.frameIdentity = ""
+	s.progress = observationProgress{}
+	s.sharedApp = ""
+	s.failures = driverFailures{}
 	s.epoch.Add(1)
 	clear(s.frameObservers)
 	s.frameRevision = 0
@@ -117,10 +148,14 @@ func (s *Session) State(room string) State {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.expire()
-	if s.room != room {
+	if room == "" || s.room != room {
 		return State{}
 	}
-	return State{Shared: true, Controlled: s.token != "", WindowID: s.sharedWindow, ShareID: s.shareID}
+	var input *bool
+	if d, ok := s.driver.(*CuaDriver); ok {
+		input = d.input
+	}
+	return State{Input: input, Shared: true, ExpiresAt: s.sharedUntil.UnixMilli(), WindowID: s.sharedWindow, App: s.sharedApp, ShareID: s.shareID}
 }
 
 func (s *Session) ListWindows(ctx context.Context) ([]byte, error) {
@@ -164,13 +199,14 @@ func (s *Session) ShareSelected(ctx context.Context, room string, windowID uint3
 	if _, err := rand.Read(generation[:]); err != nil {
 		return "", err
 	}
+	var app string
 	cmd := Command{Action: "screenshot"}
 	if windowID != 0 {
 		var nonce [32]byte
 		if _, err := rand.Read(nonce[:]); err != nil {
 			return "", err
 		}
-		cmd = Command{Action: "bind_window", WindowID: windowID, windowBinding: hex.EncodeToString(nonce[:]), windowSelection: selection}
+		cmd = Command{Action: "bind_window", appName: &app, WindowID: windowID, windowBinding: hex.EncodeToString(nonce[:]), windowSelection: selection}
 	}
 	data, err := s.driver.Execute(ctx, cmd)
 	if err != nil {
@@ -180,9 +216,10 @@ func (s *Session) ShareSelected(ctx context.Context, room string, windowID uint3
 		return "", err
 	}
 	s.invalidateObservation()
-	s.room, s.token, s.shareID = room, "", hex.EncodeToString(generation[:])
+	s.room, s.shareID = room, hex.EncodeToString(generation[:])
 	s.sharedWindow, s.windowBinding, s.windowIdentity = windowID, cmd.windowBinding, ""
 	if windowID != 0 {
+		s.sharedApp = app
 		s.windowIdentity = strings.TrimSpace(string(data))
 	}
 	s.sharedUntil = time.Now().Add(shareTTL)
@@ -196,97 +233,33 @@ func (s *Session) Stop(room, expectedShare string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.expire()
+	if expectedShare != "" && (s.room != room || s.shareID != expectedShare) {
+		return ErrShareChanged
+	}
 	if s.room == room {
-		if expectedShare != "" && s.shareID != expectedShare {
-			return ErrShareChanged
-		}
 		s.revoke()
 	}
 	return nil
 }
 
-func (s *Session) Take(room, expectedShare string) (string, error) {
-	s.transition.Add(1)
-	defer s.transition.Add(-1)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.expire()
-	if s.room != room {
-		return "", ErrInactive
-	}
-	if expectedShare != "" && s.shareID != expectedShare {
-		return "", ErrShareChanged
-	}
-	if s.token != "" {
-		return "", ErrControl
-	}
-	var secret [32]byte
-	if _, err := rand.Read(secret[:]); err != nil {
-		return "", err
-	}
-	s.invalidateObservation()
-	s.token = hex.EncodeToString(secret[:])
-	s.controlUntil = time.Now().Add(controlTTL)
-	return s.token, nil
-}
-
-// RenewControl keeps an existing takeover alive without capturing a new frame.
-func (s *Session) RenewControl(room, token, expectedShare string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.transition.Load() != 0 {
-		return ErrHandoff
-	}
-	s.expire()
-	if s.room != room {
-		return ErrInactive
-	}
-	if expectedShare != s.shareID {
-		return ErrShareChanged
-	}
-	if !s.ownsControl(token) {
-		return ErrControl
-	}
-	s.controlUntil = time.Now().Add(controlTTL)
-	return nil
-}
-
-func (s *Session) Release(room, token, expectedShare string) error {
-	s.transition.Add(1)
-	defer s.transition.Add(-1)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.expire()
-	if s.room == room && expectedShare != "" && s.shareID != expectedShare {
-		return ErrShareChanged
-	}
-	if s.room != room || !s.ownsControl(token) {
-		return ErrControl
-	}
-	s.invalidateObservation()
-	s.token = ""
-	return nil
-}
-
-func (s *Session) ownsControl(token string) bool {
-	return s.token != "" && subtle.ConstantTimeCompare([]byte(token), []byte(s.token)) == 1
-}
-
 type Result struct {
-	Data           []byte
-	FrameRevision  uint64
-	UserControlled bool
+	Width, Height int
+	Unchanged     bool
+	Effect        string
+	Hint          string
+	Data          []byte
+	FrameRevision uint64
 }
 
-// Execute serializes desktop work. A handoff drains the active operation and
-// rejects requests still waiting for the previous ownership epoch.
-func (s *Session) Execute(ctx context.Context, room, token, agentID string, cmd Command) (Result, error) {
-	return s.ExecuteAuthorized(ctx, room, token, agentID, cmd, nil)
+// Execute serializes desktop work. Stopping sharing drains the active operation and
+// rejects requests still waiting for the previous share.
+func (s *Session) Execute(ctx context.Context, room, agentID string, cmd Command) (Result, error) {
+	return s.ExecuteAuthorized(ctx, room, agentID, cmd, nil)
 }
 
 // ExecuteAuthorized rechecks caller permissions after reaching the front of the
 // desktop queue. authorize must not call back into the session.
-func (s *Session) ExecuteAuthorized(ctx context.Context, room, token, agentID string, cmd Command, authorize func() error) (Result, error) {
+func (s *Session) ExecuteAuthorized(ctx context.Context, room, agentID string, cmd Command, authorize func() error) (Result, error) {
 	epoch := s.epoch.Load()
 	if s.transition.Load() != 0 {
 		return Result{}, ErrHandoff
@@ -311,10 +284,8 @@ func (s *Session) ExecuteAuthorized(ctx context.Context, room, token, agentID st
 	}
 	if s.sharedWindow != 0 {
 		switch cmd.Action {
-		case "screenshot", "click", "move", "drag", "key", "activate_window":
-			if agentID == "" {
-				cmd.WindowID = s.sharedWindow
-			} else if cmd.WindowID != s.sharedWindow {
+		case "screenshot", "click", "double_click", "type", "move", "drag", "key", "scroll", "activate_window":
+			if cmd.Foreground || cmd.WindowID != s.sharedWindow {
 				return Result{}, ErrScope
 			}
 		default:
@@ -326,28 +297,20 @@ func (s *Session) ExecuteAuthorized(ctx context.Context, room, token, agentID st
 		return Result{}, err
 	}
 
-	owner := ""
-	if agentID != "" {
-		owner = "agent:" + agentID
-		if s.token != "" {
-			return Result{}, ErrControl
-		}
-	} else if cmd.Action != "screenshot" || token != "" {
-		if !s.ownsControl(token) {
-			return Result{}, ErrControl
-		}
-		owner = token
-		s.controlUntil = time.Now().Add(controlTTL)
+	if agentID == "" {
+		return Result{}, ErrScope
 	}
-	operatorActivation := agentID == "" && s.sharedWindow != 0 && cmd.Action == "activate_window"
-	_, observed := s.frameObservers[owner]
-	if cmd.Action != "screenshot" && cmd.Action != "list_windows" && !observed && !operatorActivation {
+	_, observed := s.frameObservers[agentID]
+	if cmd.Action != "screenshot" && cmd.Action != "list_windows" && !observed {
 		return Result{}, ErrFrame
 	}
 	switch {
 	case cmd.RequiresFrameRevision():
 		if s.frameRevision == 0 || cmd.FrameRevision != s.frameRevision || cmd.WindowID != s.frameWindow {
 			return Result{}, ErrFrame
+		}
+		if err := cmd.resolvePoint(s.frameWidth, s.frameHeight); err != nil {
+			return Result{}, err
 		}
 		if cmd.WindowID != 0 {
 			bounds := s.frameBounds
@@ -363,37 +326,69 @@ func (s *Session) ExecuteAuthorized(ctx context.Context, room, token, agentID st
 			return Result{}, err
 		}
 	}
+	if s.failures.matches(agentID, cmd) && s.failures.count >= 3 && time.Now().Before(s.failures.until) {
+		s.recordPreview(cmd, Result{}, "paused")
+		return Result{}, errors.New("desktop action failed repeatedly; stop retrying and ask the user to check permissions or the target window")
+	}
 	if cmd.Action != "screenshot" && cmd.Action != "clipboard_read" && cmd.Action != "list_windows" {
 		s.frameRevision = 0
 		clear(s.frameObservers)
 		if observed {
 			// The caller can continue global keyboard input, but other Agents
 			// must observe the desktop again after a mutation.
-			s.frameObservers[owner] = struct{}{}
+			s.frameObservers[agentID] = struct{}{}
 		}
 	}
+	s.running.Store(&runningAction{
+		room: room, share: s.shareID, until: s.sharedUntil, turnActive: s.turnActive,
+		preview: s.preview,
+		action:  PreviewAction{Action: cmd.Action, WindowID: cmd.WindowID, At: time.Now().UnixMilli()},
+	})
+	defer s.running.Store(nil)
+	var app string
+	if cmd.WindowID != 0 {
+		cmd.appName = &app
+	}
+	var identity string
+	if cmd.Action == "screenshot" {
+		cmd.frameIdentity = &identity
+	}
+	var effect string
+	cmd.effect = &effect
 	data, err := s.driver.Execute(ctx, cmd)
 	if err != nil {
+		if ctx.Err() == nil {
+			s.progress = observationProgress{}
+			s.preview.Marker = nil
+			s.preview.Warning = ""
+			s.recordPreview(cmd, Result{}, previewFailure(err))
+			s.failures.record(agentID, cmd)
+		}
 		if errors.Is(err, ErrWindowGone) && s.sharedWindow != 0 {
 			s.revoke()
 		}
 		return Result{}, err
 	}
-	result := Result{Data: data, UserControlled: s.token != ""}
+	if s.failures.matches(agentID, cmd) {
+		s.failures = driverFailures{}
+	}
+	result := Result{Data: data, Effect: effect}
 	if cmd.Action == "screenshot" {
 		var bounds [4]int
 		if cmd.WindowID != 0 {
-			header, png, ok := bytes.Cut(data, []byte{'\n'})
-			if !ok || json.Unmarshal(header, &bounds) != nil || bounds[2] <= 0 || bounds[3] <= 0 || len(png) == 0 {
+			header, imageData, ok := bytes.Cut(data, []byte{'\n'})
+			if !ok || json.Unmarshal(header, &bounds) != nil || bounds[2] <= 0 || bounds[3] <= 0 || len(imageData) == 0 {
 				return Result{}, errors.New("desktop driver returned an invalid window screenshot")
 			}
-			result.Data = png
+			result.Data = imageData
 		}
-		if owner == "" {
-			return result, nil
+		if cfg, err := png.DecodeConfig(bytes.NewReader(result.Data)); err == nil {
+			result.Width, result.Height = cfg.Width, cfg.Height
 		}
+		s.frameWidth, s.frameHeight = result.Width, result.Height
 		digest := sha256.Sum256(data)
-		if s.frameRevision == 0 || s.frameWindow != cmd.WindowID || s.frameDigest != digest {
+		if s.frameRevision == 0 || s.frameWindow != cmd.WindowID || s.frameDigest != digest || s.frameIdentity != identity {
+			s.frameIdentity = identity
 			s.nextRevision++
 			s.frameRevision = s.nextRevision
 			clear(s.frameObservers)
@@ -404,8 +399,36 @@ func (s *Session) ExecuteAuthorized(ctx context.Context, room, token, agentID st
 		if s.frameObservers == nil {
 			s.frameObservers = make(map[string]struct{})
 		}
-		s.frameObservers[owner] = struct{}{}
+		s.frameObservers[agentID] = struct{}{}
 		result.FrameRevision = s.frameRevision
+		// Only omit an image when this caller explicitly references its own prior observation.
+		result.Unchanged = observed && cmd.FrameRevision != 0 && cmd.FrameRevision == s.frameRevision
 	}
+	if cmd.Action == "screenshot" {
+		s.preview.App = app
+	}
+	s.observeProgress(agentID, cmd, &result)
+	s.recordPreview(cmd, result, "")
 	return result, nil
+}
+
+// Recheck the same responsible process without capturing or sending input.
+func (s *Session) RecheckInput(ctx context.Context, room, share string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.expire()
+	if s.room != room || share == "" || share != s.shareID {
+		return ErrShareChanged
+	}
+	d, ok := s.driver.(*CuaDriver)
+	if !ok || d.input == nil || d.session == nil {
+		return ErrDesktopDependency
+	}
+	if err := d.checkPermissions(ctx); err != nil {
+		return err
+	}
+	if !*d.input {
+		return ErrInputPermission
+	}
+	return nil
 }

@@ -1,6 +1,6 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { ComputerUseDialog } from "@/components/business/ChatSidePanel/ComputerUseDialog";
+import { ComputerUseDialog, WindowApproval } from "@/components/business/ChatSidePanel/ComputerUseDialog";
 import { createTranslator } from "@/shared/i18n";
 import { createQueryWrapper } from "../helpers/queryClient";
 
@@ -15,7 +15,7 @@ it("lets an operator stop sharing while screenshot requests are reconnecting", a
       expect(new Headers(options.headers).get("X-CSGClaw-Desktop-Share")).toBe("active-share");
       return Response.json({ shared: false, controlled: false });
     }
-    if (String(input).endsWith("?frame=1")) return new Response(null, { status: 503 });
+    if (String(input).includes("?frame=1")) return new Response(null, { status: 503 });
     return Response.json({ enabled: true });
   });
   vi.stubGlobal("fetch", fetchDesktop);
@@ -26,31 +26,43 @@ it("lets an operator stop sharing while screenshot requests are reconnecting", a
 
     await user.click(await screen.findByRole("button", { name: "Computer Use" }));
     const dialog = within(screen.getByRole("dialog"));
-    await user.click(dialog.getByRole("button", { name: "Share desktop" }));
-    await dialog.findByText("Connection interrupted. Reconnecting to the desktop…");
-    await user.click(dialog.getByRole("button", { name: "Stop sharing" }));
-    expect(await dialog.findByRole("button", { name: "Share desktop" })).toBeEnabled();
+    await user.click(dialog.getByRole("radio", { name: /Entire desktop/ }));
+    await user.click(dialog.getByRole("button", { name: "Share entire desktop" }));
+    await screen.findByText("Connection interrupted. Reconnecting to the desktop…");
+    await user.click(screen.getByRole("button", { name: "Stop sharing" }));
+    expect(await screen.findByRole("button", { name: "Start sharing" })).toBeDisabled();
   } finally {
     vi.unstubAllGlobals();
   }
 });
 
-it("shows when a slow frame update is blocking desktop input", async () => {
-  let finishFrame: (response: Response) => void = () => {};
-  const pendingFrame = new Promise<Response>((resolve) => {
-    finishFrame = resolve;
-  });
+it("keeps the preview read-only, closes without stopping and stops the existing share explicitly", async () => {
+  const actions: string[] = [];
   const fetchDesktop = vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
     if (options?.method === "POST") {
-      const command = JSON.parse(String(options.body));
-      if (command.action === "takeover") return Response.json({ token: "operator" });
-      return Response.json({ shared: true, controlled: false, share_id: "active-share" });
+      const { action } = JSON.parse(String(options.body));
+      actions.push(action);
+      return Response.json({ shared: action !== "stop", controlled: false, share_id: "active-share" });
     }
-    if (String(input).endsWith("?frame=1")) {
-      if (new Headers(options?.headers).get("X-CSGClaw-Desktop-Control")) return pendingFrame;
-      return new Response("preview", { headers: { "X-CSGClaw-Desktop-Frame": "0" } });
+    if (String(input).includes("?frame=1")) {
+      expect(String(input)).toContain("view=agent");
+      return new Response("preview", {
+        headers: {
+          "X-CSGClaw-Agent-Preview": JSON.stringify({
+            revision: 1,
+            app: encodeURIComponent("备忘录"),
+            windowID: 8,
+            warning: "click",
+            actions: [{ action: "click", at: 1000, windowID: 8, point: [1, 2] }],
+            controlled: false,
+          }),
+        },
+      });
     }
-    return Response.json({ enabled: true });
+    return Response.json({
+      enabled: true,
+      state: actions.at(-1) === "share" ? { shared: true, share_id: "active-share" } : undefined,
+    });
   });
   const originalCreateURL = URL.createObjectURL;
   const originalRevokeURL = URL.revokeObjectURL;
@@ -64,17 +76,187 @@ it("shows when a slow frame update is blocking desktop input", async () => {
     render(<ComputerUseDialog room="room" t={createTranslator("en")} />, { wrapper });
     await user.click(await screen.findByRole("button", { name: "Computer Use" }));
     const dialog = within(screen.getByRole("dialog"));
-    await user.click(dialog.getByRole("button", { name: "Share desktop" }));
-    await dialog.findByRole("img");
-    await user.click(dialog.getByRole("button", { name: "Take control" }));
-    await dialog.findByText("Updating the desktop image. Wait for the new frame before interacting.");
-    finishFrame(new Response("new preview", { headers: { "X-CSGClaw-Desktop-Frame": "1" } }));
-    const frame = await dialog.findByRole("img");
-    fireEvent.load(frame);
-    expect(dialog.getByText("You control the desktop.")).toBeVisible();
+    await user.click(dialog.getByRole("radio", { name: /Entire desktop/ }));
+    await user.click(dialog.getByRole("button", { name: "Share entire desktop" }));
+    await user.click(await screen.findByRole("img"));
+    expect(screen.getByText("Screenshot from 备忘录")).toBeVisible();
+    expect(screen.getByText(/Repeated clicks/)).toBeVisible();
+    expect(screen.getByText(/Click · Window 8/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Take control|Live view/ })).toBeNull();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    await user.keyboard("{Escape}");
+    expect(actions).toEqual(["share"]);
+    await user.click(await screen.findByRole("button", { name: "Sharing screen" }));
+    await screen.findByRole("img");
+    await user.click(screen.getByRole("button", { name: "Stop sharing" }));
+    await screen.findByRole("button", { name: "Start sharing" });
+    expect(screen.queryByRole("img")).toBeNull();
+    expect(actions).toEqual(["share", "stop"]);
   } finally {
     URL.createObjectURL = originalCreateURL;
     URL.revokeObjectURL = originalRevokeURL;
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each([
+  ["desktop_screen_permission", "Open Screen Recording settings", "open_screen_settings"],
+  ["desktop_input_permission", "Open Accessibility settings", "open_input_settings"],
+])("only opens local settings on explicit click for %s", async (code, label, action) => {
+  const actions: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (_url: RequestInfo | URL, options?: RequestInit) => {
+      if (options?.method !== "POST") return Response.json({ enabled: true });
+      const cmd = JSON.parse(String(options.body)).action;
+      actions.push(cmd);
+      if (cmd === "permission_help") return Response.json({ can_open: true, host: "iTerm2" });
+      if (cmd === action) return Response.json({ opened: true });
+      return Response.json({ error: { code, message: "permission denied" } }, { status: 422 });
+    }),
+  );
+  try {
+    const { wrapper } = createQueryWrapper();
+    const user = userEvent.setup();
+    render(<ComputerUseDialog room="room" t={createTranslator("en")} />, { wrapper });
+    await user.click(await screen.findByRole("button", { name: "Computer Use" }));
+    await user.click(await screen.findByRole("radio", { name: /Entire desktop/ }));
+    await user.click(screen.getByRole("button", { name: "Share entire desktop" }));
+    const button = await screen.findByRole("button", { name: label });
+    expect(screen.getByRole("alert")).toHaveTextContent("iTerm2");
+    expect(actions).toEqual(["share", "permission_help"]);
+    await user.click(button);
+    await screen.findByText(/Grant access in System Settings/);
+    expect(actions).toEqual(["share", "permission_help", action]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each(["window", "desktop"])(
+  "confirms the chosen %s scope without silently sharing another window",
+  async (scope) => {
+    const commands: unknown[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: RequestInfo | URL, options?: RequestInit) => {
+        if (options?.method !== "POST") return Response.json({ enabled: true });
+        const command = JSON.parse(String(options.body));
+        commands.push(command);
+        if (command.action === "list_windows")
+          return Response.json([
+            { id: 1, title: "Browser", selection: "one" },
+            { id: 2, title: "Notes", selection: "two" },
+          ]);
+        return Response.json({ shared: false, controlled: false });
+      }),
+    );
+    try {
+      const { wrapper } = createQueryWrapper();
+      const user = userEvent.setup();
+      render(<ComputerUseDialog room="room" t={createTranslator("zh")} />, { wrapper });
+      await user.click(await screen.findByRole("button", { name: "电脑操作" }));
+      expect(screen.getByRole("button", { name: "开始共享" })).toBeDisabled();
+      await user.click(screen.getByRole("radio", { name: "单个窗口" }));
+      expect(screen.getByRole("button", { name: "共享指定窗口" })).toBeDisabled();
+      await user.click(screen.getByRole("combobox"));
+      await user.click(await screen.findByRole("option", { name: /Notes/ }));
+      expect(commands).toEqual([{ action: "list_windows" }]);
+      if (scope === "desktop") {
+        await user.click(screen.getByRole("radio", { name: /全部窗口/ }));
+        expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+        await user.click(screen.getByRole("button", { name: "共享整个桌面" }));
+        expect(commands[1]).toEqual({ action: "share" });
+      } else {
+        await user.click(screen.getByRole("button", { name: "共享指定窗口" }));
+        expect(commands[1]).toEqual({ action: "share", window_id: 2, window_selection: "two" });
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  },
+);
+
+it("shows an active share on the toolbar and stops it without fetching the screen", async () => {
+  const calls: string[] = [];
+  vi.stubGlobal("fetch", async (url: RequestInfo | URL, options?: RequestInit) => {
+    if (options?.method === "POST") {
+      calls.push(JSON.parse(String(options.body)).action);
+      expect(new Headers(options.headers).get("X-CSGClaw-Desktop-Share")).toBe("active");
+      return Response.json({ shared: false });
+    }
+    expect(String(url)).not.toContain("frame=");
+    return Response.json({
+      enabled: true,
+      state: { shared: true, share_id: "active", expires_at: Date.now() + 600000 },
+    });
+  });
+  try {
+    const { wrapper } = createQueryWrapper();
+    render(<ComputerUseDialog room="room" t={createTranslator("en")} />, { wrapper });
+    await screen.findByRole("button", { name: "Sharing screen" });
+    expect(screen.getByTitle("Time left")).toHaveTextContent(/(10:00|09:59)/);
+    await userEvent.click(screen.getByRole("button", { name: "Stop sharing" }));
+    await screen.findByRole("button", { name: "Computer Use" });
+    expect(calls).toEqual(["stop"]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+it("binds the requested window to the original approval and never grants the full desktop", async () => {
+  const calls: unknown[] = [];
+  vi.stubGlobal("fetch", async (_: RequestInfo | URL, options?: RequestInit) => {
+    const command = JSON.parse(String(options?.body));
+    calls.push(command);
+    if (command.action === "list_windows") return Response.json([{ id: 8, title: "Notes", selection: "selection" }]);
+    return Response.json({ shared: true, share_id: "active", window_id: 8 });
+  });
+  try {
+    const { wrapper } = createQueryWrapper();
+    const user = userEvent.setup();
+    render(<WindowApproval room="room" t={createTranslator("zh")} requestID="card" disabled={false} />, { wrapper });
+    await user.click(screen.getByRole("button", { name: "选择窗口" }));
+    expect(screen.queryByRole("radio")).toBeNull();
+    await user.click(await screen.findByRole("combobox"));
+    await user.click(await screen.findByRole("option", { name: /Notes/ }));
+    await user.click(screen.getByRole("button", { name: "共享指定窗口" }));
+    expect(calls).toEqual([
+      { action: "list_windows" },
+      { action: "share", window_id: 8, window_selection: "selection", approval_id: "card" },
+    ]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("rechecks input access on the active share without granting permission or starting a share", async () => {
+  let allowed = false;
+  vi.stubGlobal("fetch", async (url: RequestInfo | URL, options?: RequestInit) => {
+    if (String(url).includes("?frame=1"))
+      return new Response(null, {
+        status: 204,
+        headers: { "X-CSGClaw-Agent-Preview": JSON.stringify({ revision: 0, actions: [] }) },
+      });
+    const state = () => ({ shared: true, share_id: "current", input_allowed: allowed });
+    if (options?.method === "POST") {
+      const { action } = JSON.parse(String(options.body));
+      if (action === "permission_help") return Response.json({ can_open: true });
+      expect(action).toBe("recheck_input");
+      expect(new Headers(options.headers).get("X-CSGClaw-Desktop-Share")).toBe("current");
+      allowed = true;
+      return Response.json(state());
+    }
+    return Response.json({ enabled: true, state: state() });
+  });
+  try {
+    const { wrapper } = createQueryWrapper();
+    const user = userEvent.setup();
+    render(<ComputerUseDialog room="room" t={createTranslator("en")} />, { wrapper });
+    await user.click(await screen.findByRole("button", { name: "Sharing screen" }));
+    await user.click(await screen.findByRole("button", { name: "Check permissions again" }));
+    expect(await screen.findByText("Mouse and keyboard access granted")).toBeVisible();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  } finally {
     vi.unstubAllGlobals();
   }
 });

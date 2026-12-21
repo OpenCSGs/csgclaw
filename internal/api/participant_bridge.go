@@ -44,6 +44,13 @@ func (h *Handler) PublishParticipantEvent(evt im.Event) {
 	if evt.Type != im.EventTypeMessageCreated || evt.Message == nil || evt.Sender == nil {
 		return
 	}
+	// Settling an in-chat desktop request updates the original message only.
+	if evt.MessageOperation == im.MessageUpdate {
+		metadata, _ := evt.Message.Metadata["csgclaw"].(map[string]any)
+		if metadata["delivery_kind"] == "computer_use_request" {
+			return
+		}
+	}
 	room, ok := h.im.Room(evt.RoomID)
 	if !ok || isRelaySessionTranscript(room, *evt.Message) {
 		return
