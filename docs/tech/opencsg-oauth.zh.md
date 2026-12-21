@@ -18,7 +18,7 @@
 | --- | --- | --- |
 | STG | 已启用 `csgclaw`。桌面端完成浏览器登录、获取模型列表、使用 `deepseek-v4-flash` 聊天、刷新令牌并继续聊天。 | 保持当前登记和网关配置。 |
 | QA | `/api/v1/oauth/metadata` 可用，桌面端授权请求返回 `invalid_client`。当前测试账号无权管理 OAuth 应用。 | 请 [QA 平台管理员](https://qa.opencsg.com/admin_panel/oauth_clients) 按下方配置登记或启用应用，并确认客户端 ID 为 `csgclaw`。仍需验证登录和聊天。 |
-| PROD | Hub 的发现地址分别返回未找到页面和 HTTP 404。 | 确认 OAuth 上线时间、签发方、网关域名、客户端登记和测试账号。上线前本版本无法登录生产站点，请选择 STG 联调。 |
+| PROD | `https://opencsg.com/api/v1/oauth/metadata` 返回 HTTP 200。使用客户端 ID `csgclaw` 发起授权时，重定向地址包含 `error_code=invalid_client`。 | 生产环境更新后，重新验证桌面端授权、登录和聊天。 |
 
 ## 平台管理员登记
 
