@@ -1583,7 +1583,7 @@ export function useConversationController({
         [roomID]: idleComposerSendState,
       }));
     } catch (err) {
-      if (messageUsesOpenCSG && handleOpenCSGAuthenticationError(err)) {
+      if (messageUsesOpenCSG && (await handleOpenCSGAuthenticationError(err))) {
         setComposerError("", roomID);
         setComposerSendStatesByConversationId((current) => ({
           ...current,
@@ -2014,7 +2014,7 @@ export function useConversationController({
         await refreshThreadView(selection);
       }
     } catch (err) {
-      if (messageUsesOpenCSG && handleOpenCSGAuthenticationError(err)) {
+      if (messageUsesOpenCSG && (await handleOpenCSGAuthenticationError(err))) {
         if (activeThreadSelectionRef.current === selection) {
           setThreadError("");
         }

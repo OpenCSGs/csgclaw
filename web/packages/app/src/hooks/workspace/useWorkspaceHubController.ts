@@ -350,7 +350,7 @@ export function useWorkspaceHubController({
         setPublishedTemplate(published);
         return { status: "success", template: published };
       } catch (err) {
-        if (handleOpenCSGAuthenticationError(err)) {
+        if (await handleOpenCSGAuthenticationError(err)) {
           return null;
         }
         const message = localizeAPIErrorWithDiagnostics(err, t, t("resourcesPublishCommunityFailed"));
@@ -432,7 +432,7 @@ export function useWorkspaceHubController({
         setSelectedHubSkillPath("");
         return installed;
       } catch (err) {
-        if (!handleOpenCSGAuthenticationError(err)) {
+        if (!(await handleOpenCSGAuthenticationError(err))) {
           setResourcesRemoteInstallError(errorMessage(err, t("resourcesSkillRemoteInstallFailed")));
         }
         return null;

@@ -48,7 +48,7 @@ describe("remote MCP installation feedback", () => {
 
   it("keeps a visible scoped error even when the auth guard handles a 401", async () => {
     const auth = openCSGAuthGuardStub();
-    auth.handleAuthenticationError = vi.fn(() => true);
+    auth.handleAuthenticationError = vi.fn(async () => true);
     vi.mocked(installRemoteMCPServerRequest).mockRejectedValueOnce({ status: 401, message: "Sign in required" });
     const { result, client } = setup(auth);
     await act(async () => expect(await result.current.installRemoteMCPServer(item)).toBe(false));

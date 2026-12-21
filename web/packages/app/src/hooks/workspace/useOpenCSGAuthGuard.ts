@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { fetchAuthStatus } from "@/api/auth";
 import type { AuthStatus } from "@/models/auth";
 import { isAuthenticated } from "@/models/auth";
 import type { AuthEnvironmentDraft } from "@/models/authEnvironment";
 
 const OPENCSG_AUTH_ERROR_CODES = new Set(["authentication_error", "auth_required", "invalid_api_key", "unauthorized"]);
 
-type MarkAuthenticationExpiredOptions = {
+type AuthenticationErrorOptions = {
   openDialog?: boolean;
 };
 
@@ -13,10 +14,9 @@ export type OpenCSGAuthGuard = {
   authenticated: boolean;
   closeDialog: () => void;
   dialogOpen: boolean;
-  handleAuthenticationError: (error: unknown, options?: MarkAuthenticationExpiredOptions) => boolean;
-  handleRuntimeAuthenticationError: (message: unknown, options?: MarkAuthenticationExpiredOptions) => boolean;
+  handleAuthenticationError: (error: unknown, options?: AuthenticationErrorOptions) => Promise<boolean>;
+  handleRuntimeAuthenticationError: (message: unknown) => void;
   login: (environment?: AuthEnvironmentDraft) => Promise<void>;
-  markAuthenticationExpired: (options?: MarkAuthenticationExpiredOptions) => void;
   requireAuthentication: () => boolean;
 };
 
@@ -25,85 +25,74 @@ export type UseOpenCSGAuthGuardArgs = {
   status: AuthStatus;
 };
 
+async function confirmSignedOut(): Promise<boolean> {
+  try {
+    const status = await fetchAuthStatus();
+    return typeof status === "object" && status !== null && "authenticated" in status && status.authenticated === false;
+  } catch {
+    return false;
+  }
+}
+
 export function useOpenCSGAuthGuard({ login, status }: UseOpenCSGAuthGuardArgs): OpenCSGAuthGuard {
   const [dialogOpen, setDialogOpen] = useState(false);
-  const [authenticationExpired, setAuthenticationExpired] = useState(false);
+  const [expiredLoginAt, setExpiredLoginAt] = useState<string | null>(null);
   const handledAuthenticationErrorsRef = useRef(new WeakSet<object>());
-  const invalidatedLoginAtRef = useRef("");
-  const loggedInAtRef = useRef(status.logged_in_at);
-  loggedInAtRef.current = status.logged_in_at;
-  const authenticated = useMemo(
-    () => isAuthenticated(status) && !authenticationExpired,
-    [authenticationExpired, status],
-  );
+  const pendingCheck = useRef<Promise<boolean> | null>(null);
+  const loggedInAt = isAuthenticated(status) ? status.logged_in_at : null;
+  const loggedInAtRef = useRef(loggedInAt);
+  loggedInAtRef.current = loggedInAt;
+  const authenticated = loggedInAt !== null && loggedInAt !== expiredLoginAt;
 
   const closeDialog = useCallback(() => {
     handledAuthenticationErrorsRef.current = new WeakSet<object>();
     setDialogOpen(false);
   }, []);
 
-  const markAuthenticationExpired = useCallback((options: MarkAuthenticationExpiredOptions = {}) => {
-    invalidatedLoginAtRef.current = loggedInAtRef.current;
-    setAuthenticationExpired(true);
-    if (options.openDialog !== false) {
-      setDialogOpen(true);
-    }
-  }, []);
+  useEffect(() => {
+    pendingCheck.current = null;
+    setExpiredLoginAt(null);
+    if (loggedInAt !== null) setDialogOpen(false);
+  }, [loggedInAt]);
+
+  // A gateway or a model provider can reject a request while the OpenCSG login is still valid.
+  const checkSessionExpired = useCallback(async () => {
+    if (loggedInAtRef.current !== loggedInAt) return false;
+    if (!authenticated) return true;
+    const check = (pendingCheck.current ??= confirmSignedOut());
+    const signedOut = await check;
+    if (pendingCheck.current === check) pendingCheck.current = null;
+    if (!signedOut || loggedInAtRef.current !== loggedInAt) return false;
+    setExpiredLoginAt(loggedInAt);
+    return true;
+  }, [authenticated, loggedInAt]);
 
   const handleAuthenticationError = useCallback(
-    (error: unknown, options?: MarkAuthenticationExpiredOptions) => {
-      if (!isOpenCSGAuthenticationError(error)) {
-        return false;
-      }
-      const errorObject = error as object;
-      if (handledAuthenticationErrorsRef.current.has(errorObject)) {
-        if (authenticationExpired && options?.openDialog !== false) {
-          setDialogOpen(true);
-        }
-        return true;
-      }
-      handledAuthenticationErrorsRef.current.add(errorObject);
-      markAuthenticationExpired(options);
+    async (error: unknown, { openDialog = true }: AuthenticationErrorOptions = {}) => {
+      if (!isOpenCSGAuthenticationError(error)) return false;
+      if (authenticated && handledAuthenticationErrorsRef.current.has(error)) return false;
+      handledAuthenticationErrorsRef.current.add(error);
+      if (!(await checkSessionExpired())) return false;
+      if (openDialog) setDialogOpen(true);
       return true;
     },
-    [authenticationExpired, markAuthenticationExpired],
+    [authenticated, checkSessionExpired],
   );
 
   const handleRuntimeAuthenticationError = useCallback(
-    (message: unknown, options?: MarkAuthenticationExpiredOptions) => {
-      if (!isUnresolvedOpenCSGRuntimeAuthenticationError(message, status)) {
-        return false;
+    (message: unknown) => {
+      if (isUnresolvedOpenCSGRuntimeAuthenticationError(message, status)) {
+        void checkSessionExpired();
       }
-      markAuthenticationExpired({ openDialog: options?.openDialog ?? false });
-      return true;
     },
-    [markAuthenticationExpired, status],
+    [status, checkSessionExpired],
   );
 
   const requireAuthentication = useCallback(() => {
-    if (authenticated) {
-      return true;
-    }
+    if (authenticated) return true;
     setDialogOpen(true);
     return false;
   }, [authenticated]);
-
-  useEffect(() => {
-    if (!isAuthenticated(status)) {
-      return;
-    }
-    if (!authenticationExpired) {
-      setDialogOpen(false);
-      return;
-    }
-    const loggedInAt = status.logged_in_at;
-    if (!loggedInAt || loggedInAt === invalidatedLoginAtRef.current) {
-      return;
-    }
-    invalidatedLoginAtRef.current = "";
-    setAuthenticationExpired(false);
-    setDialogOpen(false);
-  }, [authenticationExpired, status]);
 
   return useMemo(
     () => ({
@@ -113,7 +102,6 @@ export function useOpenCSGAuthGuard({ login, status }: UseOpenCSGAuthGuardArgs):
       handleAuthenticationError,
       handleRuntimeAuthenticationError,
       login,
-      markAuthenticationExpired,
       requireAuthentication,
     }),
     [
@@ -123,13 +111,12 @@ export function useOpenCSGAuthGuard({ login, status }: UseOpenCSGAuthGuardArgs):
       handleAuthenticationError,
       handleRuntimeAuthenticationError,
       login,
-      markAuthenticationExpired,
       requireAuthentication,
     ],
   );
 }
 
-export function isOpenCSGAuthenticationError(error: unknown): boolean {
+export function isOpenCSGAuthenticationError(error: unknown): error is object {
   if (!error || typeof error !== "object") {
     return false;
   }
