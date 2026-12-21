@@ -1583,7 +1583,8 @@ export function useConversationController({
         [roomID]: idleComposerSendState,
       }));
     } catch (err) {
-      if (messageUsesOpenCSG && (await handleOpenCSGAuthenticationError(err))) {
+      const { signal } = abortController;
+      if (messageUsesOpenCSG && (await handleOpenCSGAuthenticationError(err, { signal }))) {
         setComposerError("", roomID);
         setComposerSendStatesByConversationId((current) => ({
           ...current,
@@ -1591,7 +1592,7 @@ export function useConversationController({
         }));
         return;
       }
-      const message = isAbortError(err) ? t("sendStopped") : messageSendFailure(err);
+      const message = signal.aborted || isAbortError(err) ? t("sendStopped") : messageSendFailure(err);
       setComposerError(message, roomID);
       setComposerSendStatesByConversationId((current) => ({
         ...current,

@@ -208,6 +208,74 @@ describe("useOpenCSGAuthGuard", () => {
     expect(result.current.dialogOpen).toBe(false);
   });
 
+  it("times out a stalled check, keeps the login and checks again on a new failure", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(fetchAuthStatus)
+        .mockImplementationOnce(
+          (signal) =>
+            new Promise((_, reject) => {
+              signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+            }),
+        )
+        .mockResolvedValueOnce({ authenticated: false });
+      const status = authenticatedStatus("2026-09-16T08:05:00Z");
+      const { result } = renderHook(() => useOpenCSGAuthGuard({ login: vi.fn(), status }));
+      const pending = result.current.handleAuthenticationError({ status: 401 });
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(await pending).toBe(false);
+      expect(result.current.authenticated).toBe(true);
+      expect(result.current.dialogOpen).toBe(false);
+
+      await act(async () => {
+        expect(await result.current.handleAuthenticationError({ status: 401 })).toBe(true);
+      });
+      expect(fetchAuthStatus).toHaveBeenCalledTimes(2);
+      expect(result.current.dialogOpen).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops waiting for a cancelled send while a background check continues silently", async () => {
+    let resolve!: (status: unknown) => void;
+    vi.mocked(fetchAuthStatus).mockReturnValueOnce(new Promise((done) => (resolve = done)));
+    const status = authenticatedStatus("2026-09-16T08:05:00Z");
+    const { result } = renderHook(() => useOpenCSGAuthGuard({ login: vi.fn(), status }));
+    const controller = new AbortController();
+    const pending = result.current.handleAuthenticationError({ status: 401 }, { signal: controller.signal });
+    result.current.handleRuntimeAuthenticationError(runtimeError);
+    controller.abort();
+    expect(await pending).toBe(false);
+    expect(result.current.authenticated).toBe(true);
+
+    await act(async () => resolve({ authenticated: false }));
+    expect(fetchAuthStatus).toHaveBeenCalledOnce();
+    expect(result.current.authenticated).toBe(false);
+    expect(result.current.dialogOpen).toBe(false);
+  });
+
+  it("ignores a previously checked 401 after the user signs out", async () => {
+    vi.mocked(fetchAuthStatus).mockResolvedValue({ authenticated: true });
+    const error = { status: 401 };
+    const { result, rerender } = renderHook((status) => useOpenCSGAuthGuard({ login: vi.fn(), status }), {
+      initialProps: authenticatedStatus("2026-09-16T08:05:00Z"),
+    });
+    await act(async () => {
+      expect(await result.current.handleAuthenticationError(error)).toBe(false);
+    });
+    rerender(emptyAuthStatus());
+    await act(async () => {
+      expect(await result.current.handleAuthenticationError(error)).toBe(false);
+    });
+    expect(result.current.dialogOpen).toBe(false);
+    expect(fetchAuthStatus).toHaveBeenCalledOnce();
+    act(() => {
+      expect(result.current.requireAuthentication()).toBe(false);
+    });
+    expect(result.current.dialogOpen).toBe(true);
+  });
+
   it("checks concurrent runtime errors once and prompts on the next action after confirmed sign-out", async () => {
     vi.mocked(fetchAuthStatus).mockResolvedValue({ authenticated: false });
     const status = authenticatedStatus("2026-09-16T08:05:00Z");

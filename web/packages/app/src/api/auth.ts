@@ -2,8 +2,8 @@ import { get, post } from "@/api/client";
 import type { AuthEnvironmentLoginPayload } from "@/models/authEnvironment";
 import { ApiEndpoints } from "@/shared/constants/api";
 
-export function fetchAuthStatus(): Promise<unknown> {
-  return get(ApiEndpoints.authStatus, { cache: "no-store" });
+export function fetchAuthStatus(signal?: AbortSignal): Promise<unknown> {
+  return get(ApiEndpoints.authStatus, { cache: "no-store", signal });
 }
 
 export function beginAuthLogin(returnURL = "", environment?: AuthEnvironmentLoginPayload): Promise<unknown> {
