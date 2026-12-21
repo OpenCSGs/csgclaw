@@ -1,16 +1,18 @@
 import { useQuery } from "@tanstack/react-query";
 import { fetchWorkspaceDirectory } from "@/api/chatFiles";
+import type { PersonalDrive } from "@/api/driveWorkspace";
 import { apiErrorCode } from "@/api/client";
 import { useAppQueryClient } from "@/shared/lib/queryClient";
 import type { AuthStatus } from "@/models/auth";
 import { isAuthenticated } from "@/models/auth";
+import { matchesTaskDrive } from "@/models/taskConfiguration";
 
-export function workspaceAccess(account?: AuthStatus | null, savedDriveID?: string, currentDriveID?: string) {
+export function workspaceAccess(account?: AuthStatus | null, savedDriveID?: string, drive?: PersonalDrive) {
   return {
     accountKey: isAuthenticated(account)
       ? JSON.stringify([account?.base_url, account?.user_uuid, account?.user_id])
       : "",
-    allowed: !savedDriveID || (isAuthenticated(account) && savedDriveID === currentDriveID),
+    allowed: !savedDriveID || (isAuthenticated(account) && !!drive && matchesTaskDrive(drive, savedDriveID)),
   };
 }
 

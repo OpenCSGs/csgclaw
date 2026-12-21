@@ -63,13 +63,13 @@ export function useChatTools({
   const account = useOptionalWorkspaceControllerContext()?.sidebarProps?.authStatus;
   const savedDriveID = conversation.configuration?.drive_id;
   const drive = usePersonalDrive(savedDriveID ? account : undefined);
-  const activeID = drive.isSuccess ? drive.data.drive_id : undefined;
+  const activeDrive = drive.isSuccess ? drive.data : undefined;
   const fileScope = useMemo(
     () => ({
       roomID: conversation.id,
       scionRepository: conversation.scion_repository,
       workspaceDir: conversation.configuration?.workspace_dir,
-      workspaceAccess: workspaceAccess(account, savedDriveID, activeID),
+      workspaceAccess: workspaceAccess(account, savedDriveID, activeDrive),
       direct,
       sharedWorkspace: !direct && Boolean(conversation.configuration?.workspace_dir),
       userID: currentUserID,
@@ -82,7 +82,7 @@ export function useChatTools({
       conversation.scion_repository,
       account,
       savedDriveID,
-      activeID,
+      activeDrive,
       conversation.configuration?.workspace_dir,
       conversation.id,
       conversation.threads,

@@ -1,6 +1,12 @@
 import { post } from "@/api/client";
 
-export type PersonalDrive = { drive_id: string; user_id: string; mount_point: string; can_open_locally: boolean };
+export type PersonalDrive = {
+  drive_id: string;
+  legacy_drive_ids?: string[];
+  user_id: string;
+  mount_point: string;
+  can_open_locally: boolean;
+};
 export type DriveScanStatus = "calculating" | "ready" | "unavailable";
 
 export type DriveUsage = {

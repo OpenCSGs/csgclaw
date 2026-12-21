@@ -42,7 +42,7 @@ func TestPersonalDriveResolvesFromSignedInAccount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	previous := ""
+	ids := make(map[string]string)
 	for _, tc := range []struct{ user, site, directory string }{
 		{"alice", auth.StageOpenCSGBaseURL, "opencsg-stg"},
 		{"bob", auth.StageOpenCSGBaseURL, "opencsg-stg"},
@@ -65,14 +65,20 @@ func TestPersonalDriveResolvesFromSignedInAccount(t *testing.T) {
 		}
 		var personal driveworkspace.PersonalDrive
 		fetch(h.handlePersonalDrive, "{}", &personal)
-		if !strings.HasPrefix(personal.ID, "personal-") || personal.ID == previous || personal.User != tc.user || personal.Point != filepath.Join(home, "CSGDrive", tc.directory, tc.user) {
+		if !strings.HasPrefix(personal.ID, "personal-") || personal.User != tc.user || personal.Point != filepath.Join(home, "CSGDrive", tc.directory, tc.user) {
 			t.Fatalf("invalid personal drive for %s on %s: %+v", tc.user, tc.site, personal)
 		}
+		if id, ok := ids[tc.user]; ok && id != personal.ID {
+			t.Fatalf("Drive ID changed for %s on %s", tc.user, tc.site)
+		}
+		ids[tc.user] = personal.ID
 		after, err := os.ReadFile(statePath)
 		if err != nil || !bytes.Equal(before, after) {
 			t.Fatal("Drive lookup changed local state", err)
 		}
-		previous = personal.ID
+	}
+	if ids["alice"] == ids["bob"] {
+		t.Fatal("different users shared a Drive ID")
 	}
 }
 
