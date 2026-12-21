@@ -95,7 +95,7 @@ func TestAuthEnvironmentSwitchTemplateCreation(t *testing.T) {
 	defer svc.Close()
 	h := &Handler{svc: svc, agentEngine: agentengine.New(svc), workspace: svc.Workspace(), agentModels: svc.Models(), agentRuntime: svc}
 	h.SetConfigPath(configPath)
-	t.Cleanup(stubAuthCallback(func(*http.Request, string) (string, error) { login(); return "/", nil }))
+	t.Cleanup(stubAuthCallback(func(*http.Request) (string, error) { login(); return "/", nil }))
 	request := func(method, path, body string) *httptest.ResponseRecorder {
 		t.Helper()
 		rec := httptest.NewRecorder()
@@ -104,7 +104,7 @@ func TestAuthEnvironmentSwitchTemplateCreation(t *testing.T) {
 	}
 	for i, current := range []string{"production-model", "staging-model"} {
 		model = current
-		rec := request(http.MethodGet, "/api/v1/auth/callback", "")
+		rec := request(http.MethodGet, "/oauth/callback?state=test&code=test", "")
 		if rec.Code != http.StatusFound {
 			t.Fatalf("callback: %d %s", rec.Code, rec.Body.String())
 		}

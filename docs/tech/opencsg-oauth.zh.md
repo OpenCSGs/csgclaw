@@ -17,8 +17,8 @@
 | 环境 | 验证结果 | 需要协调的事项 |
 | --- | --- | --- |
 | STG | 已启用 `csgclaw`。桌面端完成浏览器登录、获取模型列表、使用 `deepseek-v4-flash` 聊天、刷新令牌并继续聊天。 | 保持当前登记和网关配置。 |
-| QA | `/api/v1/oauth/metadata` 可用，桌面端授权请求返回 `invalid_client`。当前测试账号无权管理 OAuth 应用。 | 请 [QA 平台管理员](https://qa.opencsg.com/admin_panel/oauth_clients) 按下方配置登记或启用应用。仍需验证登录和聊天。 |
-| PROD | 需要在 `https://opencsg.com` 验证 OAuth 发现接口。 | 确认 OAuth 上线时间、签发方、网关域名、客户端登记和测试账号。上线前使用原有 SSO。 |
+| QA | `/api/v1/oauth/metadata` 可用，桌面端授权请求返回 `invalid_client`。当前测试账号无权管理 OAuth 应用。 | 请 [QA 平台管理员](https://qa.opencsg.com/admin_panel/oauth_clients) 按下方配置登记或启用应用，并确认客户端 ID 为 `csgclaw`。仍需验证登录和聊天。 |
+| PROD | Hub 的发现地址分别返回未找到页面和 HTTP 404。 | 确认 OAuth 上线时间、签发方、网关域名、客户端登记和测试账号。上线前本版本无法登录生产站点，请选择 STG 联调。 |
 
 ## 平台管理员登记
 
@@ -35,12 +35,12 @@
 }
 ```
 
-三个环境均登记 `http://127.0.0.1/oauth/callback`，省略端口。客户端授权和交换授权码时使用相同的完整回调地址，包含本地服务实际监听的端口，例如 `http://127.0.0.1:30301/oauth/callback`。原有 SSO 和 Scion 继续使用 `/api/v1/auth/callback`。应用通过 PKCE S256 交换授权码。授权范围 `*` 允许访问和操作账号的业务资源，并支持刷新登录状态。平台管理权限由服务端单独限制。
+三个环境均登记 `http://127.0.0.1/oauth/callback`，省略端口。客户端授权和交换授权码时使用相同的完整回调地址，包含本地服务实际监听的端口，例如 `http://127.0.0.1:30301/oauth/callback`。仅独立的 Scion 连接使用 `/api/v1/auth/callback`。应用通过 PKCE S256 交换授权码。授权范围 `*` 允许访问和操作账号的业务资源，并支持刷新登录状态。平台管理权限由服务端单独限制。
 
 ## 每个环境需要确认的内容
 
 1. 平台同事确认站点、Hub、AI Gateway 域名及证书，提供已启用的 Client ID，核对应用类型、回调和权限范围。应用未启用或不存在时，浏览器会显示 `invalid_client`。回调地址不匹配时显示 `invalid_redirect_uri`。
-2. StarHub 同事确认 API、用户服务和授权页面均已发布。Hub 的 `/.well-known/oauth-authorization-server` 或 `/api/v1/oauth/metadata` 应提供授权、换取令牌和撤销地址，支持 S256 和回调参数 `iss`。签发方须匹配所选 Hub 或站点，三个端点须与签发方同源。所有站点（包括自定义站点）的两个发现地址均明确返回未找到时，使用原有 SSO。遇到网络错误、无效配置或应用未登记时，登录会提示错误。
+2. StarHub 同事确认 API、用户服务和授权页面均已发布。Hub 的 `/.well-known/oauth-authorization-server` 或 `/api/v1/oauth/metadata` 应提供授权、换取令牌和撤销地址，支持 S256 和回调参数 `iss`。签发方须匹配所选 Hub 或站点，三个端点须与签发方同源。所有站点均要求 OAuth 可用，发现失败时停止登录。
 3. 用户服务需接受 OAuth Bearer，支持 `GET /hf/api/whoami-v2` 及 `GET /api/v1/user/{username}`，返回匹配的用户名和非空 UUID。
 4. 网关同事确认 AI Gateway 接受该环境的 OAuth Bearer，提供有可用额度的测试账号和至少一个可聊天的模型。检查 `GET /models` 及所选模型使用的 `POST /chat/completions` 或 `POST /responses`。
 5. 在桌面端登录后，确认设置中的站点、模型列表和聊天回复。切换站点时重新授权。退出登录后检查本地账号状态已清除。
@@ -50,3 +50,8 @@
 - `internal/auth` 管理站点映射、发现、PKCE、回调校验、账号核验、令牌刷新与撤销。默认凭据保存在 `~/.csgclaw/state.json` 的 `auth.opencsg`，刷新时通过文件锁协调多个进程。请勿分享该文件。
 - `internal/api` 负责桌面登录入口、回调页面和账号变更通知。登录状态接口不返回令牌。
 - `internal/llm` 和模型服务通过 `internal/auth` 获取网关凭据。内置模型请求收到 HTTP 401 后，最多使用更新的凭据重试一次。已经开始返回的聊天内容不会重新发送。
+
+
+## STG 授权入口检查
+
+运行 `CSGCLAW_TEST_OAUTH_STG=1 go test ./internal/auth -run '^TestOAuthSTGAuthorization$' -count=1`，验证真实的元数据、客户端登记和授权页重定向。测试不会打开浏览器或完成用户授权。完整联调仍需在 STG 同意授权后验证账号、模型、刷新和退出。

@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -9,21 +10,13 @@ import (
 	"testing"
 )
 
-func TestAuthSiteCheckProbesLocalLoginWithoutFollowingRedirect(t *testing.T) {
+func TestAuthSiteCheckProbesLocalOAuthMetadata(t *testing.T) {
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/tenant/.well-known/oauth-authorization-server" || r.URL.Path == "/tenant/api/v1/oauth/metadata" {
-			http.NotFound(w, r)
-			return
+		if r.Method != "GET" || r.URL.Path != "/tenant/.well-known/oauth-authorization-server" || r.URL.RawQuery != "" || r.Header.Get("Authorization") != "" {
+			t.Errorf("unexpected probe: %s", r.URL)
 		}
-		query := r.URL.Query()
-		if r.Method != http.MethodGet || r.URL.Path != "/tenant/sso/login" || r.Header.Get("Authorization") != "" {
-			t.Errorf("unexpected probe request: %s", r.URL)
-		}
-		if len(query) != 1 || query.Get("redirect_url") != "http://127.0.0.1"+authCallbackPath {
-			http.Error(w, "invalid redirect_url", http.StatusBadRequest)
-			return
-		}
-		http.Redirect(w, r, "/do-not-follow", http.StatusFound)
+		base := "http://" + r.Host + "/tenant"
+		json.NewEncoder(w).Encode(map[string]any{"issuer": base, "authorization_endpoint": base + "/authorize", "token_endpoint": base + "/token", "revocation_endpoint": base + "/revoke", "code_challenge_methods_supported": []string{"S256"}, "authorization_response_iss_parameter_supported": true})
 	}))
 	t.Cleanup(target.Close)
 

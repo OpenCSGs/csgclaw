@@ -115,9 +115,9 @@ func (h *Handler) handleScionLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	base := h.authAdvertiseBaseURL()
-	callbackURL := authAdvertisedCallbackURL(base)
+	callbackURL := authAdvertisedCallbackURL(base, auth.ScionCallbackPath)
 	if isLocalReturnURL(input.ReturnURL) || callbackURL == "" {
-		if local := authLocalCallbackURL(r); local != "" {
+		if local := authLocalCallbackURL(r, auth.ScionCallbackPath); local != "" {
 			callbackURL = local
 		}
 	}

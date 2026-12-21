@@ -377,3 +377,20 @@ func TestDeferredModelCheckStillValidatesRuntimeOptions(t *testing.T) {
 		t.Fatal("invalid runtime options accepted")
 	}
 }
+
+func TestOpenCSGModelProbeSubscriptionFailure(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/responses" || r.Header.Get("Authorization") != "Bearer test" {
+			t.Error("unexpected model probe")
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"error":{"code":"401","message":"Access denied due to invalid subscription key or wrong API endpoint."}}`))
+	}))
+	defer server.Close()
+	cache := modelProbeCache{}
+	err := cache.validate(t.Context(), modelProbeTargetConfig{provider: "csghub", openCSGGateway: true, baseURL: server.URL + "/v1", apiKey: "test", modelID: "gpt-5.4-nano"})
+	status, code, _, ok := modelprovider.UserFacingUpstreamError(err)
+	if !ok || status != http.StatusBadGateway || code != "model_unavailable" {
+		t.Fatalf("probe error = %v, got %d %s", err, status, code)
+	}
+}

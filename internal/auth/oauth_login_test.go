@@ -28,7 +28,7 @@ func loginClient(handler http.HandlerFunc) *http.Client {
 	})}
 }
 
-const testLoginCallback = "http://localhost:30971/api/v1/auth/callback"
+const testLoginCallback = "http://localhost:30971/oauth/callback"
 const testReturnURL = "http://localhost:30971/#/workspace"
 
 func loginMetadata(site string) oauthMetadata {
@@ -143,7 +143,7 @@ func TestDesktopStartupDiscoversLoginWithoutChangingAccount(t *testing.T) {
 		path     string
 	}{
 		{"OAuth", http.StatusOK, "/api/v1/oauth/authorize"},
-		{"SSO", http.StatusNotFound, "/sso/login"},
+		{"missing", http.StatusNotFound, ""},
 		{"offline", http.StatusServiceUnavailable, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -195,9 +195,10 @@ func TestDesktopStartupDiscoversLoginWithoutChangingAccount(t *testing.T) {
 func TestOAuthRedirectURI(t *testing.T) {
 	meta := loginMetadata(StageOpenCSGBaseURL)
 	for _, tc := range []struct{ input, want string }{
-		{"http://localhost/api/v1/auth/callback", "http://127.0.0.1/oauth/callback"},
+		{"http://localhost/oauth/callback", "http://127.0.0.1/oauth/callback"},
 		{"http://127.0.0.1:30971/oauth/callback", "http://127.0.0.1:30971/oauth/callback"},
-		{"https://app.example/tenant/api/v1/auth/callback", "https://app.example/tenant/oauth/callback"},
+		{"https://app.example/tenant/oauth/callback", "https://app.example/tenant/oauth/callback"},
+		{"http://localhost/api/v1/auth/callback", ""},
 		{"https://app.example/tenant/other", ""},
 	} {
 		login := browserLogin{environment: EnvironmentForOpenCSGBaseURL(StageOpenCSGBaseURL)}
@@ -259,7 +260,7 @@ func TestOAuthMetadataTrust(t *testing.T) {
 				test.change(&m)
 				writeJSON(t, w, m)
 			})
-			if ok, err := ProbeOAuthSite(t.Context(), client, DefaultOpenCSGBaseURL); err == nil || ok {
+			if err := ProbeOAuthSite(t.Context(), client, DefaultOpenCSGBaseURL); err == nil {
 				t.Fatal("accepted untrusted metadata")
 			}
 		})
@@ -273,12 +274,8 @@ func TestOAuthMetadataTrust(t *testing.T) {
 				w.WriteHeader(status)
 			})}
 			for _, site := range []string{DefaultOpenCSGBaseURL, StageOpenCSGBaseURL, QACSGHubBaseURL, "https://custom.example.test"} {
-				if status == 500 {
-					if ok, err := ProbeOAuthSite(t.Context(), s.HTTPClient, site); ok || err == nil {
-						t.Fatalf("%s accepted unavailable metadata", site)
-					}
-				} else if u := beginLogin(t, s, site); u.Path != "/sso/login" {
-					t.Fatalf("%s did not use SSO", site)
+				if err := ProbeOAuthSite(t.Context(), s.HTTPClient, site); err == nil {
+					t.Fatalf("%s accepted unavailable metadata", site)
 				}
 			}
 		})
@@ -299,9 +296,9 @@ func TestOAuthDiscoveryUsesSecondEndpoint(t *testing.T) {
 				t.Fatalf("unexpected discovery path %s", r.URL.Path)
 			}
 		})
-		ok, err := ProbeOAuthSite(t.Context(), client, site)
-		if ok != (status == http.StatusOK) || (err != nil) != (status != http.StatusOK) {
-			t.Fatalf("second endpoint returned %d: OAuth = %t, error = %v", status, ok, err)
+		err := ProbeOAuthSite(t.Context(), client, site)
+		if (err != nil) != (status != http.StatusOK) {
+			t.Fatalf("second endpoint returned %d: error = %v", status, err)
 		}
 	}
 }
@@ -377,35 +374,6 @@ func TestBrowserLoginSupersededDuringIdentityCheck(t *testing.T) {
 	decline := url.Values{"iss": {QACSGHubBaseURL}, "state": {next.Query().Get("state")}, "error": {"access_denied"}}
 	if got, err := s.CompleteCallback(t.Context(), decline); !IsCallbackValidationError(err) || got != testReturnURL {
 		t.Fatal("lost pending login for QA")
-	}
-}
-
-func TestLegacyBrowserLoginBoundToSite(t *testing.T) {
-	const site = "https://custom.example.test"
-	s := &Service{Store: newTestStore(t), HTTPClient: loginClient(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Host != "custom.example.test" {
-			t.Fatal("sent credentials to a different site")
-		}
-		if r.URL.Path == "/api/v1/user/alice/tokens" {
-			writeJSON(t, w, map[string]any{"data": []map[string]string{{"token": "git-access"}}})
-			return
-		}
-		w.WriteHeader(http.StatusNotFound)
-	})}
-	u := beginLogin(t, s, site)
-	cb, err := url.Parse(u.Query().Get("redirect_url"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	values := cb.Query()
-	values.Set("jwt_token", testJWT("alice", "u1"))
-	values.Set("csghub_base_url", "https://other.example")
-	values.Set("return_url", "http://localhost:2345")
-	if got, err := s.CompleteCallback(t.Context(), values); err != nil || got != testReturnURL {
-		t.Fatalf("legacy callback failed: %v", err)
-	}
-	if _, err := s.CompleteCallback(t.Context(), values); !IsCallbackValidationError(err) {
-		t.Fatal("accepted replayed SSO callback")
 	}
 }
 

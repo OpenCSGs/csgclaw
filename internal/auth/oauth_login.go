@@ -21,7 +21,7 @@ import (
 const (
 	oauthClientID     = "csgclaw"
 	OAuthCallbackPath = "/oauth/callback"
-	SSOCallbackPath   = "/api/v1/auth/callback"
+	ScionCallbackPath = "/api/v1/auth/callback"
 )
 
 // IsOAuthOrigin accepts the built-in origins and the issuer of the pending
@@ -54,15 +54,17 @@ type oauthMetadata struct {
 	SupportsIssuer bool     `json:"authorization_response_iss_parameter_supported"`
 }
 
-// ProbeOAuthSite uses the same discovery and trust rules as Login. A false
-// result without an error means the site uses the legacy SSO endpoint.
-func ProbeOAuthSite(ctx context.Context, client *http.Client, baseURL string) (bool, error) {
-	meta, err := discoverOAuth(ctx, client, EnvironmentForOpenCSGBaseURL(baseURL))
-	return meta != nil, err
+// ProbeOAuthSite validates the same metadata required for sign-in.
+func ProbeOAuthSite(ctx context.Context, client *http.Client, baseURL string) error {
+	_, err := discoverOAuth(ctx, client, EnvironmentForOpenCSGBaseURL(baseURL))
+	return err
 }
 
 func discoverOAuth(ctx context.Context, client *http.Client, env Environment) (*oauthMetadata, error) {
 	site := EnvironmentForOpenCSGBaseURL(env.OpenCSGBaseURL)
+	if parseOAuthIssuer(site.CSGHubBaseURL) == nil {
+		return nil, errors.New("OAuth requires HTTPS or loopback HTTP")
+	}
 	if env.CSGHubBaseURL != site.CSGHubBaseURL || (env.AIGatewayBaseURL != "" && env.AIGatewayBaseURL != site.AIGatewayBaseURL) {
 		return nil, errors.New("OAuth Hub or AI Gateway does not match the selected site")
 	}
@@ -86,7 +88,7 @@ func discoverOAuth(ctx context.Context, client *http.Client, env Environment) (*
 		}
 		return meta, nil
 	}
-	return nil, nil
+	return nil, errors.New("OAuth is unavailable on the selected site")
 }
 
 func fetchOAuthMetadata(ctx context.Context, client *http.Client, endpoint string) (*oauthMetadata, error) {
@@ -196,25 +198,13 @@ func (s *Service) beginBrowserLogin(ctx context.Context, env Environment, callba
 		delete(browserLogins.pending, s.Store.path)
 		return LoginResponse{}, err
 	}
-	loginURL, err := s.browserLoginURL(login, meta, callbackURL)
+	loginURL, err := login.authorizationURL(meta, callbackURL)
 	if err != nil {
 		delete(browserLogins.pending, s.Store.path)
 		return LoginResponse{}, err
 	}
 	login.expiresAt = s.now().Add(15 * time.Minute)
 	return LoginResponse{LoginURL: loginURL}, nil
-}
-
-func (s *Service) browserLoginURL(login *browserLogin, meta *oauthMetadata, callbackURL string) (string, error) {
-	if meta != nil {
-		return login.authorizationURL(meta, callbackURL)
-	}
-	u, err := url.Parse(callbackURLWithAuthState(callbackURL, login.environment, login.returnURL, ""))
-	if err != nil {
-		return "", errors.New("invalid SSO callback URL")
-	}
-	login.state = u.Query().Get(callbackAuthStateParam)
-	return s.buildLoginURL(u.String(), login.environment.OpenCSGBaseURL), nil
 }
 
 func (login *browserLogin) authorizationURL(meta *oauthMetadata, callbackURL string) (string, error) {
@@ -231,11 +221,7 @@ func (login *browserLogin) authorizationURL(meta *oauthMetadata, callbackURL str
 	} else if u.Scheme != "https" {
 		return "", errors.New("remote OAuth callback requires HTTPS")
 	}
-	// Keep the public server prefix when the callback goes through a reverse proxy.
-	if prefix, ok := strings.CutSuffix(u.Path, SSOCallbackPath); ok {
-		u.Path = prefix + OAuthCallbackPath
-		u.RawPath = ""
-	} else if !strings.HasSuffix(u.Path, OAuthCallbackPath) {
+	if !strings.HasSuffix(u.Path, OAuthCallbackPath) {
 		return "", errors.New("invalid OAuth callback path")
 	}
 	login.redirectURI = u.String()
@@ -253,7 +239,7 @@ func (login *browserLogin) authorizationURL(meta *oauthMetadata, callbackURL str
 	return cfg.AuthCodeURL(login.state, oauth2.S256ChallengeOption(login.verifier)), nil
 }
 
-// IsOAuthCallback identifies success and failure responses before legacy SSO handling.
+// IsOAuthCallback identifies success and failure responses on the OAuth callback route.
 func IsOAuthCallback(values url.Values) bool {
 	return values.Has("code") || values.Has("state") || values.Has("iss") || values.Has("error")
 }
@@ -272,17 +258,11 @@ func (s *Service) takeBrowserLogin(values url.Values) (*browserLogin, error) {
 	if login.claimed {
 		return nil, callbackValidationError("login callback already used")
 	}
-	key := callbackAuthStateParam
-	if login.oauth != nil {
-		key = "state"
-		if len(values["iss"]) != 1 || values.Get("iss") != login.oauth.Issuer ||
-			values.Has("jwt") || values.Has("jwt_token") || values.Has(callbackAuthStateParam) {
-			return nil, callbackValidationError("invalid OAuth callback")
-		}
-	} else if IsOAuthCallback(values) {
-		return nil, callbackValidationError("unexpected OAuth callback")
+	if len(values["iss"]) != 1 || values.Get("iss") != login.oauth.Issuer ||
+		values.Has("jwt") || values.Has("jwt_token") || values.Has(callbackAuthStateParam) {
+		return nil, callbackValidationError("invalid OAuth callback")
 	}
-	if len(values[key]) != 1 || subtle.ConstantTimeCompare([]byte(login.state), []byte(values.Get(key))) != 1 {
+	if len(values["state"]) != 1 || subtle.ConstantTimeCompare([]byte(login.state), []byte(values.Get("state"))) != 1 {
 		return nil, callbackValidationError("invalid login state")
 	}
 	// Consume before exchange. A second request with the same code would

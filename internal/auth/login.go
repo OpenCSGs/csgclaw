@@ -12,8 +12,6 @@ import (
 	"time"
 
 	"csgclaw/internal/config"
-
-	"golang.org/x/oauth2"
 )
 
 const (
@@ -40,10 +38,6 @@ type LoginOptions struct {
 	OpenCSGBaseURL   string
 	CSGHubBaseURL    string
 	AIGatewayBaseURL string
-}
-
-type CallbackOptions struct {
-	AdvertiseBaseURL string
 }
 
 // AccountChange serializes a credential update with consumers of the previous login.
@@ -140,8 +134,8 @@ func (s *Service) Login(ctx context.Context, opts ...LoginOptions) (LoginRespons
 	if opt.ScionState == "" {
 		return s.beginBrowserLogin(ctx, env, callbackURL, returnURL)
 	}
-	callbackURL = callbackURLWithAuthState(callbackURL, env, returnURL, opt.ScionState)
-	return LoginResponse{LoginURL: s.buildLoginURL(callbackURL, env.OpenCSGBaseURL)}, nil
+	callbackURL = scionCallbackURL(callbackURL, env, returnURL, opt.ScionState)
+	return LoginResponse{LoginURL: s.buildScionLoginURL(callbackURL, env.OpenCSGBaseURL)}, nil
 }
 
 func (s *Service) commitAccount(ctx context.Context, next Account, commit func() error) error {
@@ -196,115 +190,17 @@ func (s *Service) Logout(ctx context.Context) (Status, error) {
 	return Status{}, nil
 }
 
-func (s Service) CompleteCallback(ctx context.Context, values url.Values, opts ...CallbackOptions) (string, error) {
-	advertiseBaseURL := ""
-	if len(opts) > 0 {
-		advertiseBaseURL = opts[0].AdvertiseBaseURL
-	}
+func (s Service) CompleteCallback(ctx context.Context, values url.Values) (string, error) {
 	login, err := s.takeBrowserLogin(values)
 	if err != nil {
 		return "", err
 	}
 	s.callback = login
 	defer s.finishBrowserLogin()
-	if login.oauth != nil {
-		if err := s.completeOAuth(ctx, login, values); err != nil {
-			return login.returnURL, err
-		}
-		return firstNonEmpty(login.returnURL, login.environment.OpenCSGBaseURL), nil
+	if err := s.completeOAuth(ctx, login, values); err != nil {
+		return login.returnURL, err
 	}
-	// The browser may supply credentials, but never override the selected
-	// site, gateway or return URL bound to this login.
-	return s.completeCallbackWithAdvertiseBaseURL(ctx, url.Values{
-		callbackAuthStateParam: {login.state},
-		"jwt_token":            {firstNonEmpty(values.Get("jwt_token"), values.Get("jwt"))},
-		"portal_url":           {values.Get("portal_url")},
-	}, advertiseBaseURL)
-}
-
-func (s *Service) completeCallback(ctx context.Context, values url.Values) (string, error) {
-	return s.completeCallbackWithAdvertiseBaseURL(ctx, values, "")
-}
-
-func (s *Service) completeCallbackWithAdvertiseBaseURL(ctx context.Context, values url.Values, advertiseBaseURL string) (string, error) {
-	values = callbackValuesWithAuthState(values)
-	jwtToken := strings.TrimSpace(values.Get("jwt_token"))
-	if jwtToken == "" {
-		jwtToken = strings.TrimSpace(values.Get("jwt"))
-	}
-	portalURL := strings.TrimSpace(values.Get("portal_url"))
-	if jwtToken == "" {
-		return "", callbackValidationError("jwt is required")
-	}
-
-	claims, err := JWTClaims(jwtToken)
-	if err != nil {
-		return "", callbackValidationError(err.Error())
-	}
-	userID := strings.TrimSpace(stringClaim(claims, "current_user"))
-	if userID == "" {
-		return "", callbackValidationError("jwt current_user is required")
-	}
-	userUUID := strings.TrimSpace(stringClaim(claims, "uuid"))
-	if userUUID == "" {
-		return "", callbackValidationError("jwt uuid is required")
-	}
-
-	env, err := s.callbackEnvironment(values)
-	if err != nil {
-		return "", callbackValidationError(err.Error())
-	}
-	csgHubBaseURL := env.CSGHubBaseURL
-	if portalURL != "" {
-		portalURL = sanitizePortalURL(portalURL, csgHubBaseURL)
-		if portalURL == "" {
-			return "", callbackValidationError("portal_url must match csghub base url")
-		}
-	}
-	accessToken, builtinAPIKey, profile, err := s.fetchAuthDetails(ctx, csgHubBaseURL, jwtToken, userID, userUUID)
-	if err != nil {
-		return "", err
-	}
-
-	store, err := s.store()
-	if err != nil {
-		return "", err
-	}
-	now := s.now().UTC()
-	record := Record{
-		Tokens: Tokens{
-			AccessToken: accessToken,
-		},
-		Account: Account{
-			UserID:         userID,
-			UserUUID:       userUUID,
-			Name:           profile.Name,
-			Avatar:         profile.Avatar,
-			OpenCSGBaseURL: env.OpenCSGBaseURL,
-			BaseURL:        csgHubBaseURL,
-			PortalURL:      portalURL,
-			LoggedInAt:     now,
-		},
-		LastRefresh: now,
-	}
-	var gateway *CSGHubProviderCredentials
-	if builtinAPIKey != "" || env.AIGatewayBaseURL != "" {
-		gateway = &CSGHubProviderCredentials{
-			AIGatewayBaseURL:       env.AIGatewayBaseURL,
-			AIGatewayBuiltinAPIKey: builtinAPIKey,
-		}
-	}
-	if err := s.saveAccount(ctx, store, record, gateway); err != nil {
-		return "", err
-	}
-
-	if returnURL := callbackReturnURL(values, advertiseBaseURL); returnURL != "" {
-		return returnURL, nil
-	}
-	if portalURL == "" {
-		return csgHubBaseURL, nil
-	}
-	return portalRedirectURL(portalURL, jwtToken), nil
+	return firstNonEmpty(login.returnURL, login.environment.OpenCSGBaseURL), nil
 }
 
 type userProfile struct {
@@ -312,55 +208,6 @@ type userProfile struct {
 	Username string
 	Name     string
 	Avatar   string
-}
-
-func (s *Service) fetchAuthDetails(ctx context.Context, baseURL, jwtToken, userID, userUUID string) (string, string, userProfile, error) {
-	token, err := s.fetchUserAccessToken(ctx, baseURL, jwtToken, userID)
-	if err != nil {
-		return "", "", userProfile{}, err
-	}
-	profile, err := s.fetchUserProfile(ctx, baseURL, userID, "")
-	if err != nil {
-		profile = userProfile{}
-	}
-	apiKey, err := s.fetchBuiltinAPIKey(ctx, baseURL, jwtToken, userID, userUUID)
-	if err != nil {
-		apiKey = ""
-	}
-	return token, apiKey, profile, nil
-}
-
-func (s *Service) fetchUserAccessToken(ctx context.Context, baseURL, jwtToken, userID string) (string, error) {
-	endpoint, err := joinAPIPath(baseURL, "/api/v1/user/"+url.PathEscape(userID)+"/tokens")
-	if err != nil {
-		return "", err
-	}
-	q := endpoint.Query()
-	q.Set("app", "git")
-	endpoint.RawQuery = q.Encode()
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint.String(), nil)
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Authorization", "Bearer "+jwtToken)
-
-	var resp struct {
-		Msg  string `json:"msg"`
-		Data []struct {
-			Token string `json:"token"`
-		} `json:"data"`
-	}
-	if err := s.doJSON(req, &resp); err != nil {
-		return "", fmt.Errorf("get csghub user access token: %w", err)
-	}
-	for _, item := range resp.Data {
-		if token := strings.TrimSpace(item.Token); token != "" && !strings.Contains(token, "*") {
-			return token, nil
-		}
-	}
-	return "", fmt.Errorf("get csghub user access token: token not found")
 }
 
 func (s *Service) fetchUserProfile(ctx context.Context, baseURL, userID, token string) (userProfile, error) {
@@ -399,15 +246,11 @@ func (s *Service) fetchUserProfile(ctx context.Context, baseURL, userID, token s
 	}, nil
 }
 
-func (s *Service) fetchBuiltinAPIKey(ctx context.Context, baseURL, authToken, userID, namespaceUUID string) (string, error) {
-	return FetchBuiltinAPIKey(ctx, s.httpClient(), baseURL, authToken, userID, namespaceUUID)
-}
-
 func (s *Service) doJSON(req *http.Request, out any) error {
 	return doJSONWithClient(s.httpClient(), req, out)
 }
 
-func (s *Service) buildLoginURL(callbackURL string, baseURLs ...string) string {
+func (s *Service) buildScionLoginURL(callbackURL string, baseURLs ...string) string {
 	callbackURL = strings.TrimSpace(callbackURL)
 	base := s.opencsgBaseURL()
 	if len(baseURLs) > 0 && strings.TrimSpace(baseURLs[0]) != "" {
@@ -496,59 +339,6 @@ func (s *Service) loginEnvironment(opts LoginOptions) (Environment, error) {
 	return env, nil
 }
 
-func (s *Service) callbackEnvironment(values url.Values) (Environment, error) {
-	env := Environment{
-		OpenCSGBaseURL: s.opencsgBaseURL(),
-		CSGHubBaseURL:  s.csghubBaseURL(),
-	}
-	hasOpenCSGBaseURL := false
-	hasCSGHubBaseURL := false
-	if raw := strings.TrimSpace(values.Get("opencsg_base_url")); raw != "" {
-		baseURL, err := normalizeAuthBaseURL(raw, "opencsg base url")
-		if err != nil {
-			return Environment{}, err
-		}
-		env.OpenCSGBaseURL = baseURL
-		hasOpenCSGBaseURL = true
-	}
-	if raw := strings.TrimSpace(values.Get("csghub_base_url")); raw != "" {
-		baseURL, err := normalizeAuthBaseURL(raw, "csghub base url")
-		if err != nil {
-			return Environment{}, err
-		}
-		env.CSGHubBaseURL = baseURL
-		hasCSGHubBaseURL = true
-	}
-	rawAIGatewayBaseURL := strings.TrimSpace(values.Get("ai_gateway_base_url"))
-	if rawAIGatewayBaseURL == "" {
-		rawAIGatewayBaseURL = strings.TrimSpace(values.Get("aigateway_base_url"))
-	}
-	if raw := rawAIGatewayBaseURL; raw != "" {
-		baseURL, err := normalizeAuthAIGatewayBaseURL(raw)
-		if err != nil {
-			return Environment{}, err
-		}
-		env.AIGatewayBaseURL = baseURL
-		if derivedBaseURL := authBaseURLFromAIGatewayBaseURL(baseURL); derivedBaseURL != "" {
-			if !hasCSGHubBaseURL {
-				env.CSGHubBaseURL = derivedBaseURL
-			}
-			if !hasOpenCSGBaseURL {
-				env.OpenCSGBaseURL = derivedBaseURL
-			}
-		}
-	}
-	if hasOpenCSGBaseURL {
-		if !hasCSGHubBaseURL {
-			env.CSGHubBaseURL = env.OpenCSGBaseURL
-		}
-		if env.AIGatewayBaseURL == "" {
-			env.AIGatewayBaseURL = authAIGatewayBaseURLForOpenCSGBaseURL(env.OpenCSGBaseURL)
-		}
-	}
-	return env, nil
-}
-
 func (s *Service) now() time.Time {
 	if s.Now != nil {
 		return s.Now()
@@ -590,34 +380,6 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
-}
-
-func portalRedirectURL(portalURL, jwtToken string) string {
-	u, err := url.Parse(strings.TrimSpace(portalURL))
-	if err != nil || u.Scheme == "" || u.Host == "" {
-		return portalURL
-	}
-	q := u.Query()
-	q.Set("type", "ide")
-	q.Set("jwt", jwtToken)
-	u.RawQuery = q.Encode()
-	return u.String()
-}
-
-func sanitizePortalURL(raw, baseURL string) string {
-	portal, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || !strings.EqualFold(portal.Scheme, "https") || portal.Host == "" {
-		return ""
-	}
-	base, err := url.Parse(strings.TrimRight(strings.TrimSpace(baseURL), "/"))
-	if err != nil || !strings.EqualFold(base.Scheme, "https") || base.Host == "" {
-		return ""
-	}
-
-	if !strings.EqualFold(portal.Hostname(), base.Hostname()) {
-		return ""
-	}
-	return portal.String()
 }
 
 func joinAPIPath(baseURL, apiPath string) (*url.URL, error) {
@@ -688,17 +450,13 @@ func urlWithinBase(candidate *url.URL, rawBaseURL string) bool {
 	return basePath == "" || candidatePath == basePath || strings.HasPrefix(candidatePath, basePath+"/")
 }
 
-func callbackURLWithAuthState(callbackURL string, env Environment, returnURL, scionState string) string {
+func scionCallbackURL(callbackURL string, env Environment, returnURL, scionState string) string {
 	u, err := url.Parse(callbackURL)
 	if err != nil || u.Scheme == "" || u.Host == "" {
 		return ""
 	}
 	state := url.Values{}
-	if scionState != "" {
-		state.Set(scionLoginStateParam, scionState)
-	} else {
-		state.Set("login_nonce", oauth2.GenerateVerifier())
-	}
+	state.Set(scionLoginStateParam, scionState)
 	if returnURL != "" {
 		state.Set("return_url", returnURL)
 	}

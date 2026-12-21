@@ -5,12 +5,10 @@ import (
 	agent "csgclaw/internal/agentengine/agents"
 	"csgclaw/internal/auth"
 	"csgclaw/internal/relay"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -85,7 +83,7 @@ func TestHandleAuthLogin(t *testing.T) {
 	if gotReturnURL != "http://127.0.0.1:18080/#/dms/room-1" {
 		t.Fatalf("return_url = %q", gotReturnURL)
 	}
-	if gotCallbackURL != "http://127.0.0.1:18080/api/v1/auth/callback" {
+	if gotCallbackURL != "http://127.0.0.1:18080/oauth/callback" {
 		t.Fatalf("callback_url = %q", gotCallbackURL)
 	}
 	if gotOpenCSGBaseURL != "https://opencsg-stg.com" || gotCSGHubBaseURL != "https://opencsg-stg.com" {
@@ -111,7 +109,7 @@ advertise_base_url = "${CSGCLAW_ADVERTISE_BASE_URL}"
 	var got authLoginRequest
 	restore := stubAuthLogin(func(_ *http.Request, req authLoginRequest) (auth.LoginResponse, error) {
 		got = req
-		return auth.LoginResponse{LoginURL: "https://opencsg-stg.com/sso/login"}, nil
+		return auth.LoginResponse{LoginURL: "https://opencsg-stg.com/api/v1/oauth/authorize"}, nil
 	})
 	defer restore()
 
@@ -129,7 +127,7 @@ advertise_base_url = "${CSGCLAW_ADVERTISE_BASE_URL}"
 	if got.AdvertiseBaseURL != advertiseBaseURL {
 		t.Fatalf("advertise_base_url = %q, want %q", got.AdvertiseBaseURL, advertiseBaseURL)
 	}
-	if want := advertiseBaseURL + authCallbackPath; got.CallbackURL != want {
+	if want := advertiseBaseURL + auth.OAuthCallbackPath; got.CallbackURL != want {
 		t.Fatalf("callback_url = %q, want %q", got.CallbackURL, want)
 	}
 }
@@ -139,7 +137,7 @@ func TestHandleAuthLoginPrefersLocalCallbackOverAdvertiseBaseURL(t *testing.T) {
 	var got authLoginRequest
 	restore := stubAuthLogin(func(_ *http.Request, req authLoginRequest) (auth.LoginResponse, error) {
 		got = req
-		return auth.LoginResponse{LoginURL: "https://opencsg.com/sso/login"}, nil
+		return auth.LoginResponse{LoginURL: "https://opencsg.com/api/v1/oauth/authorize"}, nil
 	})
 	defer restore()
 
@@ -157,21 +155,21 @@ func TestHandleAuthLoginPrefersLocalCallbackOverAdvertiseBaseURL(t *testing.T) {
 	if got.AdvertiseBaseURL != advertiseBaseURL {
 		t.Fatalf("advertise_base_url = %q, want %q", got.AdvertiseBaseURL, advertiseBaseURL)
 	}
-	if want := "http://127.0.0.1:5174" + authCallbackPath; got.CallbackURL != want {
+	if want := "http://127.0.0.1:5174" + auth.OAuthCallbackPath; got.CallbackURL != want {
 		t.Fatalf("callback_url = %q, want %q", got.CallbackURL, want)
 	}
 }
 
 func TestHandleAuthCallback(t *testing.T) {
-	var gotToken string
-	restore := stubAuthCallback(func(r *http.Request, _ string) (string, error) {
-		gotToken = r.URL.Query().Get("jwt_token")
+	var gotCode string
+	restore := stubAuthCallback(func(r *http.Request) (string, error) {
+		gotCode = r.URL.Query().Get("code")
 		return "http://127.0.0.1:18080/#/workspace", nil
 	})
 	defer restore()
 
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/auth/callback?jwt_token=jwt-value", nil)
+	req := httptest.NewRequest(http.MethodGet, "/oauth/callback?state=test&code=test", nil)
 	(&Handler{}).Routes().ServeHTTP(rec, req)
 	if rec.Code != http.StatusFound {
 		t.Fatalf("status = %d, want %d; body=%s", rec.Code, http.StatusFound, rec.Body.String())
@@ -179,21 +177,19 @@ func TestHandleAuthCallback(t *testing.T) {
 	if got := rec.Header().Get("Location"); got != "http://127.0.0.1:18080/#/workspace?auth_result=success" {
 		t.Fatalf("Location = %q", got)
 	}
-	if gotToken != "jwt-value" {
-		t.Fatalf("jwt_token = %q", gotToken)
+	if gotCode != "test" {
+		t.Fatalf("code = %q", gotCode)
 	}
 }
 
 func TestHandleAuthCallbackReturnsFailureToSettings(t *testing.T) {
-	restore := stubAuthCallback(func(*http.Request, string) (string, error) {
-		return "", errors.New("sensitive callback detail")
+	restore := stubAuthCallback(func(*http.Request) (string, error) {
+		return "http://127.0.0.1:18080/#/settings", errors.New("sensitive callback detail")
 	})
 	defer restore()
 
-	state := url.Values{"return_url": []string{"http://127.0.0.1:18080/#/settings"}}.Encode()
-	authState := base64.RawURLEncoding.EncodeToString([]byte(state))
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/auth/callback?auth_state="+url.QueryEscape(authState), nil)
+	req := httptest.NewRequest(http.MethodGet, "/oauth/callback?state=test&code=test", nil)
 	(&Handler{}).Routes().ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusFound {
@@ -213,7 +209,7 @@ func TestHandleAuthCallbackReturnsFailureToSettings(t *testing.T) {
 func TestHandleAuthCallbackRefreshesOpenCSGModels(t *testing.T) {
 	configPath := filepath.Join(t.TempDir(), "config.toml")
 	writeMinimalAPIConfig(t, configPath)
-	restoreCallback := stubAuthCallback(func(*http.Request, string) (string, error) {
+	restoreCallback := stubAuthCallback(func(*http.Request) (string, error) {
 		return "http://127.0.0.1:18080/#/settings", nil
 	})
 	defer restoreCallback()
@@ -234,7 +230,7 @@ func TestHandleAuthCallbackRefreshesOpenCSGModels(t *testing.T) {
 	handler.SetConfigPath(configPath)
 
 	callbackRec := httptest.NewRecorder()
-	handler.Routes().ServeHTTP(callbackRec, httptest.NewRequest(http.MethodGet, "/api/v1/auth/callback?jwt_token=jwt-value", nil))
+	handler.Routes().ServeHTTP(callbackRec, httptest.NewRequest(http.MethodGet, "/oauth/callback?state=test&code=test", nil))
 	if callbackRec.Code != http.StatusFound {
 		t.Fatalf("callback status = %d, want %d; body=%s", callbackRec.Code, http.StatusFound, callbackRec.Body.String())
 	}
@@ -289,7 +285,7 @@ func TestHandleAuthCallbackClearsStaleOpenCSGModels(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			configPath := filepath.Join(t.TempDir(), "config.toml")
 			writeCachedOpenCSGModelsConfig(t, configPath)
-			restoreCallback := stubAuthCallback(func(*http.Request, string) (string, error) {
+			restoreCallback := stubAuthCallback(func(*http.Request) (string, error) {
 				return "http://127.0.0.1:18080/#/settings", nil
 			})
 			defer restoreCallback()
@@ -301,7 +297,7 @@ func TestHandleAuthCallbackClearsStaleOpenCSGModels(t *testing.T) {
 			handler.SetConfigPath(configPath)
 
 			callbackRec := httptest.NewRecorder()
-			handler.Routes().ServeHTTP(callbackRec, httptest.NewRequest(http.MethodGet, "/api/v1/auth/callback?jwt_token=jwt-value", nil))
+			handler.Routes().ServeHTTP(callbackRec, httptest.NewRequest(http.MethodGet, "/oauth/callback?state=test&code=test", nil))
 			if callbackRec.Code != http.StatusFound {
 				t.Fatalf("callback status = %d, want %d; body=%s", callbackRec.Code, http.StatusFound, callbackRec.Body.String())
 			}
@@ -533,9 +529,9 @@ func stubAuthLogin(fn func(*http.Request, authLoginRequest) (auth.LoginResponse,
 	return func() { appAuthLogin = previous }
 }
 
-func stubAuthCallback(fn func(*http.Request, string) (string, error)) func() {
+func stubAuthCallback(fn func(*http.Request) (string, error)) func() {
 	previous := appAuthCallback
-	appAuthCallback = func(_ *auth.Service, r *http.Request, base string) (string, error) { return fn(r, base) }
+	appAuthCallback = func(_ *auth.Service, r *http.Request) (string, error) { return fn(r) }
 	return func() { appAuthCallback = previous }
 }
 

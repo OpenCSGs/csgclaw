@@ -36,10 +36,18 @@ func (s *OAuthSession) validFor(account Account) bool {
 		validOAuthEndpoint(s.Issuer, s.TokenEndpoint) && validOAuthEndpoint(s.Issuer, s.RevocationEndpoint)
 }
 
-func validOAuthEndpoint(issuer, endpoint string) bool {
+func parseOAuthIssuer(issuer string) *url.URL {
 	base, err := url.Parse(issuer)
 	if err != nil || base.Hostname() == "" || base.User != nil || base.RawQuery != "" || base.Fragment != "" ||
 		(base.Scheme != "https" && !(base.Scheme == "http" && isLocalHostname(base.Hostname()))) {
+		return nil
+	}
+	return base
+}
+
+func validOAuthEndpoint(issuer, endpoint string) bool {
+	base := parseOAuthIssuer(issuer)
+	if base == nil {
 		return false
 	}
 	u, err := url.Parse(endpoint)

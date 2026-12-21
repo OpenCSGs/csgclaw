@@ -99,24 +99,6 @@ func probeAuthSite(ctx context.Context, client *http.Client, baseURL string) (ti
 	}
 	target.RawQuery, target.Fragment, target.ForceQuery = "", "", false
 	started := time.Now()
-	if ok, err := auth.ProbeOAuthSite(ctx, client, strings.TrimRight(target.String(), "/")); err != nil || ok {
-		return time.Since(started), err
-	}
-	target = target.JoinPath("sso/login")
-	// Supply the required SSO parameter without sending the workspace's callback
-	// URL or login state to a site that is only being probed.
-	target.RawQuery = url.Values{"redirect_url": {"http://127.0.0.1" + authCallbackPath}}.Encode()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
-	if err != nil {
-		return 0, err
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return 0, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 400 {
-		return 0, errors.New("login endpoint returned an unsuccessful status")
-	}
-	return time.Since(started), nil
+	err = auth.ProbeOAuthSite(ctx, client, strings.TrimRight(target.String(), "/"))
+	return time.Since(started), err
 }

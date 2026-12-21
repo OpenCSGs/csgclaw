@@ -84,7 +84,7 @@ func TestDesktopOAuthCallback(t *testing.T) {
 	}
 	q := login()
 	q.Set("code", "one-time-code")
-	for _, path := range []string{"/api/v1/auth/callback?" + q.Encode(), "/oauth/callback?jwt_token=legacy&auth_state=fake"} {
+	for _, path := range []string{"/api/v1/auth/callback?jwt_token=legacy&auth_state=fake", "/api/v1/auth/callback?" + q.Encode(), "/oauth/callback?jwt_token=legacy&auth_state=fake"} {
 		w := httptest.NewRecorder()
 		routes.ServeHTTP(w, httptest.NewRequest(http.MethodGet, local+path, nil))
 		if w.Code != http.StatusBadRequest || w.Header().Get("Referrer-Policy") != "no-referrer" {

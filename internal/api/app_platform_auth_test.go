@@ -335,7 +335,7 @@ func TestAppNoAuthAllowsCrossSiteOpenCSGCallbacks(t *testing.T) {
 		t.Run(origin, func(t *testing.T) {
 			send := func() *http.Response {
 				t.Helper()
-				req, err := http.NewRequest(http.MethodGet, server.URL+authCallbackPath+"?auth_state=invalid-repro", nil)
+				req, err := http.NewRequest(http.MethodGet, server.URL+"/oauth/callback?state=invalid-repro", nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -356,7 +356,7 @@ func TestAppNoAuthAllowsCrossSiteOpenCSGCallbacks(t *testing.T) {
 				t.Fatalf("invalid callback status = %d, want 400", resp.StatusCode)
 			}
 			// Successful authentication must preserve the settings redirect.
-			restore := stubAuthCallback(func(*http.Request, string) (string, error) {
+			restore := stubAuthCallback(func(*http.Request) (string, error) {
 				return server.URL + "/#/settings", nil
 			})
 			defer restore()

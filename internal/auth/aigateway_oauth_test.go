@@ -119,3 +119,42 @@ func TestOAuthAIGatewayClientRetriesUnauthorizedOnce(t *testing.T) {
 		t.Fatal("OAuth bearer persisted as an API key")
 	}
 }
+
+func TestGatewaySubscriptionFailureDoesNotInvalidateLogin(t *testing.T) {
+	const rejected = `{"error":{"code":"401","message":"Access denied due to invalid subscription key or wrong API endpoint. Internal diagnostic."}}`
+	for _, tc := range []struct {
+		name, body            string
+		wantStatus, refreshes int
+	}{
+		{"subscription", rejected, 502, 0},
+		{"expired bearer", `{"error":{"code":"authentication_error"}}`, 401, 1},
+		{"large error", strings.Repeat("x", 5000), 401, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req, err := http.NewRequest("POST", "https://gateway.example/v1/responses", strings.NewReader("{}"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Authorization", "Bearer test")
+			n := 0
+			resp, err := DoAIGatewayRequest(req, func(*http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: 401, ContentLength: -1, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
+			}, func(string) (string, error) { n++; return "", nil })
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			data, err := io.ReadAll(resp.Body)
+			if err != nil || resp.StatusCode != tc.wantStatus || n != tc.refreshes {
+				t.Fatalf("status=%d refreshes=%d err=%v", resp.StatusCode, n, err)
+			}
+			if tc.wantStatus == 502 {
+				if !strings.Contains(string(data), "model_unavailable") || strings.Contains(string(data), "Internal diagnostic") {
+					t.Fatal("expected safe model error")
+				}
+			} else if string(data) != tc.body {
+				t.Fatal("changed unrelated 401 response")
+			}
+		})
+	}
+}

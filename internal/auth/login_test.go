@@ -6,229 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
-	"time"
 )
 
-func TestCompleteCallbackStoresCredentials(t *testing.T) {
-	var sawTokenAuth bool
-	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/api/v1/user/alice/tokens":
-			if got := r.URL.Query().Get("app"); got != "git" {
-				t.Fatalf("app query = %q, want git", got)
-			}
-			if got := r.Header.Get("Authorization"); got != "Bearer "+testJWT("alice", "user-1") {
-				t.Fatalf("Authorization = %q", got)
-			}
-			sawTokenAuth = true
-			writeJSON(t, w, map[string]any{
-				"msg": "OK",
-				"data": []map[string]any{{
-					"token": "access-token",
-				}},
-			})
-		case "/api/v1/user/alice":
-			writeJSON(t, w, map[string]any{
-				"msg": "OK",
-				"data": map[string]any{
-					"username": "alice",
-					"nickname": "Alice Zhang",
-					"avatar":   "https://example.test/avatar.png",
-				},
-			})
-		case "/api/v1/namespaces/user-1/apikeys/builtin":
-			if got := r.URL.Query().Get("current_user"); got != "alice" {
-				t.Fatalf("builtin current_user = %q, want alice", got)
-			}
-			if got := r.Header.Get("Authorization"); got != "Bearer "+testJWT("alice", "user-1") {
-				t.Fatalf("builtin Authorization = %q", got)
-			}
-			writeJSON(t, w, map[string]any{
-				"msg": "OK",
-				"data": map[string]any{
-					"token": "gk_aigateway-key",
-				},
-			})
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	t.Cleanup(api.Close)
-
-	store := newTestStore(t)
-	now := time.Date(2026, 6, 22, 9, 0, 0, 0, time.UTC)
-	service := &Service{
-		Store:         store,
-		CSGHubBaseURL: api.URL,
-		HTTPClient:    api.Client(),
-		Now:           func() time.Time { return now },
-	}
-
-	returnURL := "http://127.0.0.1:18080/#/dms/room-1"
-	values := url.Values{
-		"jwt_token":           []string{testJWT("alice", "user-1")},
-		"return_url":          []string{returnURL},
-		"opencsg_base_url":    []string{"https://opencsg-stg.com"},
-		"csghub_base_url":     []string{api.URL + "/"},
-		"ai_gateway_base_url": []string{"https://aigateway.opencsg-stg.com"},
-	}
-	if err := store.Save(Record{Tokens: Tokens{AccessToken: "old"}, Account: Account{UserID: "previous", UserUUID: "previous-uuid", BaseURL: api.URL}}); err != nil {
-		t.Fatal(err)
-	}
-	blocked := errors.New("cannot release previous workspace")
-	service.ChangeAccount = func(_ context.Context, next Account, _ func() error) error {
-		if next.UserID != "alice" || next.UserUUID != "user-1" {
-			t.Fatalf("new account identity: %q", next.UserID)
-		}
-		return blocked
-	}
-	if _, err := service.completeCallback(t.Context(), values); !errors.Is(err, blocked) {
-		t.Fatalf("callback before unmount: %v", err)
-	}
-	previous, found, err := store.Load()
-	if err != nil || !found || previous.Account.UserID != "previous" || previous.Tokens.AccessToken != "old" {
-		t.Fatal("previous credentials changed", err)
-	}
-	service.ChangeAccount = nil
-	redirectURL, err := service.completeCallback(t.Context(), values)
-	if err != nil {
-		t.Fatalf("CompleteCallback() error = %v", err)
-	}
-	if redirectURL != returnURL {
-		t.Fatalf("callback redirect = %q", redirectURL)
-	}
-	if !sawTokenAuth {
-		t.Fatal("token endpoint was not called")
-	}
-
-	record, ok, err := store.Load()
-	if err != nil {
-		t.Fatalf("Load() error = %v", err)
-	}
-	if !ok {
-		t.Fatal("auth record not saved")
-	}
-	if record.Tokens.AccessToken != "access-token" {
-		t.Fatalf("record = %+v, want saved access token", record)
-	}
-	if record.Account.UserID != "alice" || record.Account.UserUUID != "user-1" {
-		t.Fatalf("record user = %q/%q", record.Account.UserID, record.Account.UserUUID)
-	}
-	if record.Account.Name != "Alice Zhang" {
-		t.Fatalf("record user name = %q", record.Account.Name)
-	}
-	if record.Account.BaseURL != api.URL {
-		t.Fatalf("record BaseURL = %q, want %q", record.Account.BaseURL, api.URL)
-	}
-	if record.Account.OpenCSGBaseURL != "https://opencsg-stg.com" {
-		t.Fatalf("record OpenCSGBaseURL = %q", record.Account.OpenCSGBaseURL)
-	}
-	if !record.Account.LoggedInAt.Equal(now) {
-		t.Fatalf("LoggedInAt = %s, want %s", record.Account.LoggedInAt, now)
-	}
-	if !record.LastRefresh.Equal(now) {
-		t.Fatalf("LastRefresh = %s, want %s", record.LastRefresh, now)
-	}
-	credentials, ok, err := store.LoadCSGHubProviderCredentials()
-	if err != nil || !ok {
-		t.Fatalf("LoadCSGHubProviderCredentials() = %+v, %v, %v", credentials, ok, err)
-	}
-	if credentials.AIGatewayBuiltinAPIKey != "gk_aigateway-key" {
-		t.Fatalf("AIGatewayBuiltinAPIKey = %q, want gk_aigateway-key", credentials.AIGatewayBuiltinAPIKey)
-	}
-	if credentials.AIGatewayBaseURL != "https://opencsg-stg.com/aigateway/v1" {
-		t.Fatalf("AIGatewayBaseURL = %q", credentials.AIGatewayBaseURL)
-	}
-}
-
-func TestCompleteCallbackDerivesEnvironmentFromSiteAIGatewayBaseURL(t *testing.T) {
-	var sawTokenRequest bool
-	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/api/v1/user/alice/tokens":
-			sawTokenRequest = true
-			writeJSON(t, w, map[string]any{
-				"msg":  "OK",
-				"data": []map[string]any{{"token": "access-token"}},
-			})
-		case "/api/v1/user/alice":
-			writeJSON(t, w, map[string]any{
-				"msg": "OK",
-				"data": map[string]any{
-					"username": "alice",
-					"nickname": "Alice Zhang",
-				},
-			})
-		case "/api/v1/namespaces/user-1/apikeys/builtin":
-			http.Error(w, "not available", http.StatusNotFound)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	t.Cleanup(api.Close)
-
-	store := newTestStore(t)
-	service := &Service{Store: store, HTTPClient: api.Client()}
-	redirectURL, err := service.completeCallback(context.Background(), url.Values{
-		"jwt_token":           []string{testJWT("alice", "user-1")},
-		"ai_gateway_base_url": []string{api.URL + "/aigateway/v1"},
-	})
-	if err != nil {
-		t.Fatalf("CompleteCallback() error = %v", err)
-	}
-	if redirectURL != api.URL {
-		t.Fatalf("callback redirect = %q, want %q", redirectURL, api.URL)
-	}
-	if !sawTokenRequest {
-		t.Fatal("token endpoint was not called on the derived csghub base url")
-	}
-
-	record, ok, err := store.Load()
-	if err != nil || !ok {
-		t.Fatalf("Load() = %+v, %v, %v", record, ok, err)
-	}
-	if record.Account.BaseURL != api.URL {
-		t.Fatalf("record BaseURL = %q, want %q", record.Account.BaseURL, api.URL)
-	}
-	if record.Account.OpenCSGBaseURL != api.URL {
-		t.Fatalf("record OpenCSGBaseURL = %q, want %q", record.Account.OpenCSGBaseURL, api.URL)
-	}
-	if record.Account.Name != "Alice Zhang" {
-		t.Fatalf("record user name = %q", record.Account.Name)
-	}
-	credentials, ok, err := store.LoadCSGHubProviderCredentials()
-	if err != nil || !ok {
-		t.Fatalf("LoadCSGHubProviderCredentials() = %+v, %v, %v", credentials, ok, err)
-	}
-	if credentials.AIGatewayBaseURL != api.URL+"/aigateway/v1" {
-		t.Fatalf("AIGatewayBaseURL = %q", credentials.AIGatewayBaseURL)
-	}
-}
-
-func TestCallbackEnvironmentDerivesStageBaseURLFromAIGatewayPath(t *testing.T) {
-	service := &Service{}
-	env, err := service.callbackEnvironment(url.Values{
-		"ai_gateway_base_url": []string{"https://opencsg-stg.com/aigateway/v1"},
-	})
-	if err != nil {
-		t.Fatalf("callbackEnvironment() error = %v", err)
-	}
-	if env.OpenCSGBaseURL != "https://opencsg-stg.com" {
-		t.Fatalf("OpenCSGBaseURL = %q, want stg site", env.OpenCSGBaseURL)
-	}
-	if env.CSGHubBaseURL != "https://opencsg-stg.com" {
-		t.Fatalf("CSGHubBaseURL = %q, want stg hub", env.CSGHubBaseURL)
-	}
-	if env.AIGatewayBaseURL != "https://opencsg-stg.com/aigateway/v1" {
-		t.Fatalf("AIGatewayBaseURL = %q, want stg gateway", env.AIGatewayBaseURL)
-	}
-}
-
-func TestLoginUsesOpenCSGSSOCallbackURL(t *testing.T) {
+func TestScionLoginUsesOpenCSGSSOCallbackURL(t *testing.T) {
 	service := &Service{
 		HTTPClient:     loginClient(http.NotFound),
 		OpenCSGBaseURL: "https://opencsg.example.test",
@@ -236,7 +19,7 @@ func TestLoginUsesOpenCSGSSOCallbackURL(t *testing.T) {
 
 	returnURL := "http://127.0.0.1:18080/#/dms/room-1"
 	callbackURL := "http://127.0.0.1:18080/api/v1/auth/callback"
-	login, err := service.Login(context.Background(), LoginOptions{
+	login, err := service.Login(context.Background(), LoginOptions{ScionState: "scion",
 		ReturnURL:        returnURL,
 		CallbackURL:      callbackURL,
 		OpenCSGBaseURL:   "https://custom.example.test",
@@ -283,13 +66,13 @@ func TestLoginUsesOpenCSGSSOCallbackURL(t *testing.T) {
 	}
 }
 
-func TestLoginUsesAdvertisedCallbackAndReturnURLs(t *testing.T) {
-	service := &Service{HTTPClient: loginClient(http.NotFound)}
+func TestScionLoginUsesAdvertisedCallbackAndReturnURLs(t *testing.T) {
+	service := &Service{}
 	advertiseBaseURL := "https://custom.example.test/aigateway/v1/sandboxes/jared-1784118727"
 	returnURL := advertiseBaseURL + "/#/workspace"
 	callbackURL := advertiseBaseURL + "/api/v1/auth/callback"
 
-	login, err := service.Login(context.Background(), LoginOptions{
+	login, err := service.Login(context.Background(), LoginOptions{ScionState: "scion",
 		ReturnURL:        returnURL,
 		CallbackURL:      callbackURL,
 		AdvertiseBaseURL: advertiseBaseURL,
@@ -316,11 +99,11 @@ func TestLoginUsesAdvertisedCallbackAndReturnURLs(t *testing.T) {
 
 func TestCallbackReadsPackedAuthState(t *testing.T) {
 	returnURL := "http://127.0.0.1:18080/#/dms/room-1783408363036922000"
-	callbackURL := callbackURLWithAuthState("http://127.0.0.1:18080/api/v1/auth/callback", Environment{
+	callbackURL := scionCallbackURL("http://127.0.0.1:18080/api/v1/auth/callback", Environment{
 		OpenCSGBaseURL:   "https://opencsg-stg.com",
 		CSGHubBaseURL:    "https://opencsg-stg.com",
 		AIGatewayBaseURL: "https://opencsg-stg.com/aigateway/v1",
-	}, returnURL, "")
+	}, returnURL, "scion")
 	parsedCallback, err := url.Parse(callbackURL)
 	if err != nil {
 		t.Fatalf("parse callback URL: %v", err)
@@ -332,25 +115,15 @@ func TestCallbackReadsPackedAuthState(t *testing.T) {
 	if got := callbackReturnURL(values, ""); got != returnURL {
 		t.Fatalf("callbackReturnURL() = %q, want %q", got, returnURL)
 	}
-	env, err := (&Service{}).callbackEnvironment(values)
-	if err != nil {
-		t.Fatalf("callbackEnvironment() error = %v", err)
-	}
-	if env.OpenCSGBaseURL != "https://opencsg-stg.com" || env.CSGHubBaseURL != "https://opencsg-stg.com" {
-		t.Fatalf("callback environment base URLs = %q/%q", env.OpenCSGBaseURL, env.CSGHubBaseURL)
-	}
-	if env.AIGatewayBaseURL != "https://opencsg-stg.com/aigateway/v1" {
-		t.Fatalf("AIGatewayBaseURL = %q", env.AIGatewayBaseURL)
-	}
 }
 
 func TestPackedAuthStateSurvivesUnescapedOAuthState(t *testing.T) {
 	returnURL := "http://127.0.0.1:18080/#/tasks"
-	callbackURL := callbackURLWithAuthState("http://127.0.0.1:18080/api/v1/auth/callback", Environment{
+	callbackURL := scionCallbackURL("http://127.0.0.1:18080/api/v1/auth/callback", Environment{
 		OpenCSGBaseURL:   "https://opencsg-stg.com",
 		CSGHubBaseURL:    "https://opencsg-stg.com",
 		AIGatewayBaseURL: "https://opencsg-stg.com/aigateway/v1",
-	}, returnURL, "")
+	}, returnURL, "scion")
 	opencsgCallback, err := url.Parse("https://opencsg-stg.com/api/v1/callback/casdoor?code=oauth-code&state=" + callbackURL)
 	if err != nil {
 		t.Fatalf("parse OpenCSG callback URL: %v", err)
@@ -372,7 +145,7 @@ func TestPackedAuthStateSurvivesUnescapedOAuthState(t *testing.T) {
 	}
 }
 
-func TestProductionLoginAndCallbackUseSiteForHub(t *testing.T) {
+func TestProductionLoginUseSiteForHub(t *testing.T) {
 	const site = "https://opencsg.com"
 	want := Environment{site, site, DefaultAIGatewayBaseURL}
 	if got := DefaultEnvironment(); got != want {
@@ -382,15 +155,12 @@ func TestProductionLoginAndCallbackUseSiteForHub(t *testing.T) {
 	if got, err := s.loginEnvironment(LoginOptions{OpenCSGBaseURL: site + "/"}); err != nil || got != want {
 		t.Fatalf("login environment = %+v, %v, want %+v", got, err, want)
 	}
-	if got, err := s.callbackEnvironment(url.Values{"opencsg_base_url": {site}}); err != nil || got != want {
-		t.Fatalf("callback environment = %+v, %v, want %+v", got, err, want)
-	}
 }
 
-func TestLoginDerivesCustomEnvironmentFromOpenCSGBaseURL(t *testing.T) {
+func TestScionLoginDerivesCustomEnvironmentFromOpenCSGBaseURL(t *testing.T) {
 	service := &Service{}
 
-	login, err := service.Login(context.Background(), LoginOptions{
+	login, err := service.Login(context.Background(), LoginOptions{ScionState: "scion",
 		CallbackURL:    "http://127.0.0.1:18080/api/v1/auth/callback",
 		OpenCSGBaseURL: "https://openeast.opencsg.com/",
 	})
@@ -406,74 +176,6 @@ func TestLoginDerivesCustomEnvironmentFromOpenCSGBaseURL(t *testing.T) {
 	}
 	if got := values.Get("ai_gateway_base_url"); got != "https://openeast.opencsg.com/aigateway/v1" {
 		t.Fatalf("ai_gateway_base_url = %q", got)
-	}
-}
-
-func TestCallbackRejectsMissingParams(t *testing.T) {
-	service := &Service{}
-	_, err := service.completeCallback(context.Background(), url.Values{})
-	if err == nil || !isCallbackValidationError(err) {
-		t.Fatalf("completeCallback() error = %v, want validation error", err)
-	}
-}
-
-func TestCallbackRejectsInvalidJWT(t *testing.T) {
-	service := &Service{}
-	_, err := service.completeCallback(context.Background(), url.Values{
-		"jwt_token": []string{"not-a-jwt"},
-	})
-	if err == nil || !isCallbackValidationError(err) {
-		t.Fatalf("completeCallback() error = %v, want validation error", err)
-	}
-}
-
-func TestCallbackAllowsMissingBuiltinAPIKey(t *testing.T) {
-	var sawBuiltin bool
-	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/api/v1/user/alice/tokens":
-			writeJSON(t, w, map[string]any{
-				"msg":  "OK",
-				"data": []map[string]any{{"token": "access-token"}},
-			})
-		case "/api/v1/user/alice":
-			writeJSON(t, w, map[string]any{"msg": "OK", "data": map[string]any{}})
-		case "/api/v1/namespaces/user-1/apikeys/builtin":
-			if got := r.URL.Query().Get("current_user"); got != "alice" {
-				t.Fatalf("builtin current_user = %q, want alice", got)
-			}
-			sawBuiltin = true
-			http.Error(w, "not available", http.StatusNotFound)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	t.Cleanup(api.Close)
-
-	store := newTestStore(t)
-	service := &Service{Store: store, CSGHubBaseURL: api.URL, HTTPClient: api.Client()}
-	redirect, err := service.completeCallback(context.Background(), url.Values{
-		"jwt_token": []string{testJWT("alice", "user-1")},
-	})
-	if err != nil {
-		t.Fatalf("completeCallback() error = %v", err)
-	}
-	if redirect != api.URL {
-		t.Fatalf("redirect = %q", redirect)
-	}
-	if !sawBuiltin {
-		t.Fatal("builtin endpoint was not attempted")
-	}
-	record, ok, err := store.Load()
-	if err != nil || !ok {
-		t.Fatalf("Load() = %+v, %v, %v", record, ok, err)
-	}
-	_, ok, err = store.LoadCSGHubProviderCredentials()
-	if err != nil {
-		t.Fatalf("LoadCSGHubProviderCredentials() error = %v", err)
-	}
-	if ok {
-		t.Fatal("provider credentials saved when builtin fetch fails")
 	}
 }
 
@@ -506,104 +208,6 @@ func TestCallbackReturnURLAcceptsAdvertisedPathOnly(t *testing.T) {
 	otherSandbox := "https://opencsg-stg.com/aigateway/v1/sandboxes/other/#/workspace"
 	if got := callbackReturnURL(url.Values{"return_url": []string{otherSandbox}}, advertiseBaseURL); got != "" {
 		t.Fatalf("callbackReturnURL() = %q, want empty for another sandbox", got)
-	}
-}
-
-func TestCompleteCallbackRedirectsToTrustedPortalURL(t *testing.T) {
-	api := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/api/v1/user/alice/tokens":
-			writeJSON(t, w, map[string]any{
-				"msg":  "OK",
-				"data": []map[string]any{{"token": "access-token"}},
-			})
-		case "/api/v1/user/alice":
-			writeJSON(t, w, map[string]any{"msg": "OK", "data": map[string]any{}})
-		case "/api/v1/namespaces/user-1/apikeys/builtin":
-			http.Error(w, "not available", http.StatusNotFound)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	t.Cleanup(api.Close)
-
-	store := newTestStore(t)
-	service := &Service{Store: store, CSGHubBaseURL: api.URL, HTTPClient: api.Client()}
-	jwtToken := testJWT("alice", "user-1")
-	portalURL := api.URL + "/portal?next=workspace"
-
-	redirect, err := service.completeCallback(context.Background(), url.Values{
-		"jwt_token":  []string{jwtToken},
-		"portal_url": []string{portalURL},
-	})
-	if err != nil {
-		t.Fatalf("completeCallback() error = %v", err)
-	}
-	want := portalRedirectURL(portalURL, jwtToken)
-	if redirect != want {
-		t.Fatalf("redirect = %q, want %q", redirect, want)
-	}
-	record, ok, err := store.Load()
-	if err != nil || !ok {
-		t.Fatalf("Load() = %+v, %v, %v", record, ok, err)
-	}
-	if record.Account.PortalURL != portalURL {
-		t.Fatalf("PortalURL = %q, want %q", record.Account.PortalURL, portalURL)
-	}
-}
-
-func TestCallbackRejectsUntrustedPortalURL(t *testing.T) {
-	service := &Service{CSGHubBaseURL: "https://hub.opencsg.com"}
-	_, err := service.completeCallback(context.Background(), url.Values{
-		"jwt_token":  []string{testJWT("alice", "user-1")},
-		"portal_url": []string{"https://evil.example.test/callback"},
-	})
-	if err == nil || !isCallbackValidationError(err) {
-		t.Fatalf("completeCallback() error = %v, want validation error", err)
-	}
-}
-
-func TestSanitizePortalURLRequiresSameOrigin(t *testing.T) {
-	baseURL := "https://hub.opencsg.com"
-	tests := []struct {
-		name string
-		raw  string
-		want string
-	}{
-		{
-			name: "same origin",
-			raw:  "https://hub.opencsg.com/portal?next=workspace",
-			want: "https://hub.opencsg.com/portal?next=workspace",
-		},
-		{
-			name: "default port",
-			raw:  "https://hub.opencsg.com:443/portal",
-			want: "https://hub.opencsg.com:443/portal",
-		},
-		{
-			name: "external host",
-			raw:  "https://evil.example.test/portal",
-		},
-		{
-			name: "lookalike host",
-			raw:  "https://hub.opencsg.com.evil.example/portal",
-		},
-		{
-			name: "different scheme",
-			raw:  "http://hub.opencsg.com/portal",
-		},
-		{
-			name: "relative URL",
-			raw:  "/portal",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := sanitizePortalURL(tt.raw, baseURL); got != tt.want {
-				t.Fatalf("sanitizePortalURL() = %q, want %q", got, tt.want)
-			}
-		})
 	}
 }
 

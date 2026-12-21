@@ -32,7 +32,7 @@ func TestConnectingFirstProviderConfiguresManager(t *testing.T) {
 			defer stubModelProviderCheck(func(context.Context, agent.ModelProviderCheckInput) agent.ModelProviderCheckResult {
 				return agent.ModelProviderCheckResult{ID: providerID, Status: agent.ModelProviderStatusConnected, Models: []string{"chat", "auto"}, LastCheckedAt: "2026-11-02T00:00:00Z"}
 			})()
-			defer stubAuthCallback(func(*http.Request, string) (string, error) { return "http://127.0.0.1:18080/", nil })()
+			defer stubAuthCallback(func(*http.Request) (string, error) { return "http://127.0.0.1:18080/", nil })()
 			handler, runtime := newManagerOnboardingHandler(t, configPath, agent.Agent{
 				ID: agent.ManagerUserID, Name: agent.ManagerName, Role: agent.RoleManager,
 				RuntimeKind: agent.RuntimeKindCodex, Status: "profile_incomplete", DesiredState: agent.DesiredStateRunning,
@@ -60,7 +60,7 @@ func TestConnectingFirstProviderConfiguresManager(t *testing.T) {
 				}
 			case "login":
 				rec := httptest.NewRecorder()
-				routes.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/auth/callback", nil))
+				routes.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/oauth/callback?state=test&code=test", nil))
 				if rec.Code != http.StatusFound {
 					t.Fatalf("login: %d %s", rec.Code, rec.Body.String())
 				}

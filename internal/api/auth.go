@@ -19,8 +19,6 @@ import (
 	"time"
 )
 
-const authCallbackPath = auth.SSOCallbackPath
-
 type authLoginRequest struct {
 	discoveryClient  *http.Client
 	ReturnURL        string `json:"return_url,omitempty"`
@@ -77,17 +75,8 @@ var appAuthLogout = func(svc *auth.Service, r *http.Request) (auth.Status, error
 	return svc.Logout(r.Context())
 }
 
-var appAuthCallback = func(svc *auth.Service, r *http.Request, advertiseBaseURL string) (string, error) {
-	values := r.URL.Query()
-	if !auth.IsOAuthCallback(values) && values.Get("jwt_token") == "" {
-		if token := bearerToken(r.Header.Get("Authorization")); token != "" {
-			values = cloneURLValues(values)
-			values.Set("jwt_token", token)
-		}
-	}
-	return svc.CompleteCallback(r.Context(), values, auth.CallbackOptions{
-		AdvertiseBaseURL: advertiseBaseURL,
-	})
+var appAuthCallback = func(svc *auth.Service, r *http.Request) (string, error) {
+	return svc.CompleteCallback(r.Context(), r.URL.Query())
 }
 
 func (h *Handler) withSessionExpiry(next http.Handler) http.Handler {
@@ -131,16 +120,17 @@ func (h *Handler) handleAuthCallback(w http.ResponseWriter, r *http.Request) {
 	setNoStoreHeaders(w)
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	values := r.URL.Query()
-	if (r.URL.Path == auth.OAuthCallbackPath) != auth.IsOAuthCallback(values) {
+	if r.URL.Path == auth.ScionCallbackPath && !auth.IsOAuthCallback(values) {
+		if state := auth.CallbackScionState(values); state != "" {
+			h.handleScionLoginCallback(w, r, state)
+			return
+		}
+	}
+	if r.URL.Path != auth.OAuthCallbackPath || !auth.IsOAuthCallback(values) {
 		http.Error(w, "Invalid callback", http.StatusBadRequest)
 		return
 	}
-	if state := auth.CallbackScionState(values); state != "" && !auth.IsOAuthCallback(values) {
-		h.handleScionLoginCallback(w, r, state)
-		return
-	}
-	advertiseBaseURL := h.authAdvertiseBaseURL()
-	redirectURL, err := appAuthCallback(h.accountService(), r, advertiseBaseURL)
+	redirectURL, err := appAuthCallback(h.accountService(), r)
 	if err != nil {
 		status := http.StatusBadRequest
 		reason := "invalid_callback"
@@ -154,9 +144,6 @@ func (h *Handler) handleAuthCallback(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, relay.ErrDisconnectForAccountChange) {
 			status, reason = http.StatusBadGateway, "relay_disconnect_before_account_change_failed"
 			slog.Warn("disconnect AgenticHub before OpenCSG login change failed", "error", err)
-		}
-		if redirectURL == "" && !auth.IsOAuthCallback(values) {
-			redirectURL = auth.CallbackReturnURL(values, advertiseBaseURL)
 		}
 		if redirectURL != "" {
 			http.Redirect(w, r, authCallbackResultRedirectURL(redirectURL, "failed", reason), http.StatusFound)
@@ -240,10 +227,10 @@ func (h *Handler) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 	req.AdvertiseBaseURL = h.authAdvertiseBaseURL()
 	if req.CallbackURL == "" {
 		if isLocalReturnURL(req.ReturnURL) {
-			req.CallbackURL = authLocalCallbackURL(r)
+			req.CallbackURL = authLocalCallbackURL(r, auth.OAuthCallbackPath)
 		}
 		if req.CallbackURL == "" {
-			req.CallbackURL = authAdvertisedCallbackURL(req.AdvertiseBaseURL)
+			req.CallbackURL = authAdvertisedCallbackURL(req.AdvertiseBaseURL, auth.OAuthCallbackPath)
 		}
 	}
 	setNoStoreHeaders(w)
@@ -286,7 +273,7 @@ func writeOAuthCompletePage(w http.ResponseWriter, title, message string) {
 	)
 }
 
-func authAdvertisedCallbackURL(advertiseBaseURL string) string {
+func authAdvertisedCallbackURL(advertiseBaseURL, path string) string {
 	u, err := url.Parse(strings.TrimRight(strings.TrimSpace(advertiseBaseURL), "/"))
 	if err != nil || u.Scheme == "" || u.Host == "" || u.User != nil {
 		return ""
@@ -296,7 +283,7 @@ func authAdvertisedCallbackURL(advertiseBaseURL string) string {
 	default:
 		return ""
 	}
-	u.Path = strings.TrimRight(u.Path, "/") + authCallbackPath
+	u.Path = strings.TrimRight(u.Path, "/") + path
 	u.RawPath = ""
 	u.RawQuery = ""
 	u.Fragment = ""
@@ -382,7 +369,7 @@ func (h *Handler) clearOpenCSGModelProviderCache(ctx context.Context) error {
 	return h.saveModelProvidersConfig(ctx, path, cfg)
 }
 
-func authLocalCallbackURL(r *http.Request) string {
+func authLocalCallbackURL(r *http.Request, path string) string {
 	if r == nil {
 		return ""
 	}
@@ -400,7 +387,7 @@ func authLocalCallbackURL(r *http.Request) string {
 	u := url.URL{
 		Scheme: scheme,
 		Host:   host,
-		Path:   authCallbackPath,
+		Path:   path,
 	}
 	return u.String()
 }
@@ -442,12 +429,4 @@ func bearerToken(authHeader string) string {
 		return ""
 	}
 	return strings.TrimSpace(authHeader[len(prefix):])
-}
-
-func cloneURLValues(values url.Values) url.Values {
-	cloned := make(url.Values, len(values))
-	for key, list := range values {
-		cloned[key] = append([]string(nil), list...)
-	}
-	return cloned
 }

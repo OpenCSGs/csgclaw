@@ -2147,10 +2147,14 @@ export function useAgentController({
           modelID: draftToSave.model_id,
           message: errorMessage(err, t("agentActionFailed")),
         });
-        void queryClient.invalidateQueries({
-          queryKey: workspaceQueryKeys.agentProfileModels(requestKey),
-          exact: true,
-        });
+        // A failed gateway probe does not mean the selected model was removed.
+        const notFound = typeof err === "object" && err !== null && "status" in err && err.status === 404;
+        if (notFound || code === "model_not_found" || code === "cluster_not_found") {
+          void queryClient.invalidateQueries({
+            queryKey: workspaceQueryKeys.agentProfileModels(requestKey),
+            exact: true,
+          });
+        }
       } else if (!(modelProviderConfigUsesOpenCSG(draftToSave) && handleOpenCSGAuthenticationError(err))) {
         setAgentPageSaveError(errorMessage(err, t("agentActionFailed")), apiErrorBillingURL(err));
       }
