@@ -158,7 +158,7 @@ describe("OpenCSGConnectionDialog", () => {
       expect(onConnect).toHaveBeenCalledTimes(1);
       expect(authEnvironmentLoginPayload(onConnect.mock.calls[0][0])).toEqual({
         opencsg_base_url: "https://opencsg.com",
-        csghub_base_url: "https://hub.opencsg.com",
+        csghub_base_url: "https://opencsg.com",
         ai_gateway_base_url: "https://ai.space.opencsg.com/v1",
       });
     };

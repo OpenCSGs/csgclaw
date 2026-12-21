@@ -277,7 +277,7 @@ Native runtime handles are preserved when obsolete `sandbox_enabled` metadata is
 
 CSGClaw reads templates from the built-in, local, and official registries. Only built-in and local registries are configurable in `config.toml`; the official remote registry is managed by the application.
 
-When `[hub]` is omitted, CSGClaw enables `builtin` (read-only), `local` (writable publish target at `~/.csgclaw/hub`), and the application-managed `official` remote. The official remote is always resolved from the current OpenCSG login environment at request time: production uses `https://hub.opencsg.com`, and staging uses `https://opencsg-stg.com`.
+When `[hub]` is omitted, CSGClaw enables `builtin` (read-only), `local` (writable publish target at `~/.csgclaw/hub`), and the application-managed `official` remote. The official registry uses the sign-in site for its Hub API. Production uses `https://opencsg.com` and staging uses `https://opencsg-stg.com`.
 
 ```toml
 [hub]
@@ -306,7 +306,7 @@ Field behavior:
 
 The built-in registry is read-only; `local` is the configurable writable target. The Web UI publishes to the application-managed `official` registry for the currently signed-in OpenCSG site and disables that flow when no OpenCSG account is signed in. Remote entries in `[[hub.registries]]` are ignored and removed the next time CSGClaw saves `config.toml`.
 
-When signed in, the current login site and access token select and authorize the official registry, even when managed environment variables are present. Without an interactive login, `CSGHUB_API_BASE_URL` selects the official registry and `CSGHUB_USER_TOKEN` authorizes private template reads; when the base URL is omitted, CSGClaw falls back to the production registry. `TEMPLATE_ID` should contain the template repository path in `<namespace>/<name>` form.
+In a managed sandbox, CSGClaw uses the Hub API URL supplied by the server in `CSGHUB_API_BASE_URL`. The public site in `CSGHUB_BASE_URL` can have a different address. When enabled, the egress proxy replaces the `CSGHUB_USER_TOKEN` placeholder on requests to configured hosts. Interactive logins use the selected site and its access token. Without a login or a configured Hub API URL, CSGClaw uses the production registry. `TEMPLATE_ID` should contain the template repository path in `<namespace>/<name>` form.
 
 The old template Hub URL `https://csgclaw.opencsg.com` and custom remote registry URLs in `config.toml` are no longer used. The official registry follows the login environment.
 
@@ -321,7 +321,7 @@ The old template Hub URL `https://csgclaw.opencsg.com` and custom remote registr
 
 Use `--registry opencsg` or `--registry clawhub` on `get` / `install` to target one registry. Omit it to try opencsg first, then clawhub.
 
-The Web UI requests the remote Skill catalog through the local CSGClaw Server. The server resolves the OpenCSG Hub from the active login environment: production uses `https://hub.opencsg.com`, and staging uses `https://opencsg-stg.com`; an explicitly configured official Hub URL is preserved. The CLI `csgclaw skill` registry remains separate and uses `https://claw.opencsg.com` for both production and staging logins.
+The Web UI requests the remote Skill catalog through the local CSGClaw Server, which uses the same Hub API as the official template registry. The CLI `csgclaw skill` registry uses `https://claw.opencsg.com` for both production and staging logins.
 
 Supported registry APIs:
 

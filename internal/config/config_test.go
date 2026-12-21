@@ -465,7 +465,7 @@ models = ["minimax-m2.7"]
 	if got, want := officialRegistry.Kind, HubRegistryKindRemote; got != want {
 		t.Fatalf("cfg.Hub.Registries[2].Kind = %q, want %q", got, want)
 	}
-	if got, want := officialRegistry.URL, DefaultOfficialHubRegistryURL; got != want {
+	if got, want := officialRegistry.URL, "https://opencsg.com"; got != want {
 		t.Fatalf("cfg.Hub.Registries[2].URL = %q, want %q", got, want)
 	}
 	if !officialRegistry.Enabled {

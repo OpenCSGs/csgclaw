@@ -547,6 +547,12 @@ func normalizeRecord(record Record) Record {
 	record.Account.Avatar = strings.TrimSpace(record.Account.Avatar)
 	record.Account.OpenCSGBaseURL = strings.TrimRight(strings.TrimSpace(record.Account.OpenCSGBaseURL), "/")
 	record.Account.BaseURL = strings.TrimRight(strings.TrimSpace(record.Account.BaseURL), "/")
+	// Older production sign-ins saved a separate Hub URL. Managed token logins
+	// keep the API endpoint supplied by the server.
+	if record.Account.LoginMethod != LoginMethodToken && record.Account.BaseURL == "https://hub.opencsg.com" &&
+		(record.Account.OpenCSGBaseURL == "" || record.Account.OpenCSGBaseURL == DefaultOpenCSGBaseURL) {
+		record.Account.BaseURL = DefaultCSGHubBaseURL
+	}
 	record.Account.PortalURL = strings.TrimSpace(record.Account.PortalURL)
 	if record.LastRefresh.IsZero() {
 		record.LastRefresh = record.Account.LoggedInAt

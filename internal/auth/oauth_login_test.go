@@ -63,8 +63,8 @@ func TestOAuthBrowserLogin(t *testing.T) {
 			posted := 0
 			service.HTTPClient = loginClient(func(w http.ResponseWriter, r *http.Request) {
 				origin := r.URL.Scheme + "://" + r.URL.Host
-				if origin != env.CSGHubBaseURL {
-					t.Fatal("contacted a different site")
+				if origin != site {
+					t.Fatalf("request origin = %q, want login site %q", origin, site)
 				}
 				switch r.URL.Path {
 				case "/.well-known/oauth-authorization-server":

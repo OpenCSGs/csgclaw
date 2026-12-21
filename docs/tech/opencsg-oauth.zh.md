@@ -8,7 +8,7 @@
 | --- | --- | --- | --- |
 | STG | https://opencsg-stg.com | https://opencsg-stg.com | https://opencsg-stg.com/aigateway/v1 |
 | QA | https://qa.opencsg.com | https://qa.opencsg.com | https://qa.opencsg.com/aigateway/v1 |
-| PROD | https://opencsg.com | https://hub.opencsg.com | https://ai.space.opencsg.com/v1 |
+| PROD | https://opencsg.com | https://opencsg.com | https://ai.space.opencsg.com/v1 |
 
 所有支持 OAuth 的站点均使用固定的 Client ID `csgclaw` 登记应用。桌面端每次启动都会在后台检查已保存账号的站点。没有账号时检查主站。检查不会更改当前会话或打开浏览器。不同站点共用同一套授权与刷新逻辑。切换站点后，模型请求只使用该站点的网关和登录凭据。
 
@@ -18,7 +18,7 @@
 | --- | --- | --- |
 | STG | 已启用 `csgclaw`。桌面端完成浏览器登录、获取模型列表、使用 `deepseek-v4-flash` 聊天、刷新令牌并继续聊天。 | 保持当前登记和网关配置。 |
 | QA | `/api/v1/oauth/metadata` 可用，桌面端授权请求返回 `invalid_client`。当前测试账号无权管理 OAuth 应用。 | 请 [QA 平台管理员](https://qa.opencsg.com/admin_panel/oauth_clients) 按下方配置登记或启用应用。仍需验证登录和聊天。 |
-| PROD | Hub 的发现地址分别返回未找到页面和 HTTP 404。 | 确认 OAuth 上线时间、签发方、网关域名、客户端登记和测试账号。上线前使用原有 SSO。 |
+| PROD | 需要在 `https://opencsg.com` 验证 OAuth 发现接口。 | 确认 OAuth 上线时间、签发方、网关域名、客户端登记和测试账号。上线前使用原有 SSO。 |
 
 ## 平台管理员登记
 
