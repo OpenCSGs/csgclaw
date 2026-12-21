@@ -25,6 +25,7 @@ import { createUUID } from "@/shared/lib/uuid";
 import { ResourceTag } from "@/components/business/ResourceTag";
 import {
   effectiveConversationProfile,
+  matchesTaskDrive,
   supportsTaskConfiguration,
   type TaskConfiguration,
 } from "@/models/taskConfiguration";
@@ -212,10 +213,10 @@ function StartTaskForm({
     const drive = personalDrive.data;
     if (
       drive &&
-      draftConfiguration.drive_id === drive.drive_id &&
+      matchesTaskDrive(drive, draftConfiguration.drive_id) &&
       relativeDriveFolder(drive.mount_point, draftConfiguration.workspace_dir ?? "") !== undefined
     ) {
-      return draftConfiguration;
+      return { ...draftConfiguration, drive_id: drive.drive_id };
     }
     return { ...draftConfiguration, drive_id: drive?.drive_id, workspace_dir: drive?.mount_point };
   }, [draftConfiguration, personalDrive.data]);
@@ -311,7 +312,7 @@ function StartTaskForm({
   const access = workspaceAccess(
     controller.sidebarProps?.authStatus,
     scion ? undefined : (configuration.drive_id ?? draftConfiguration.drive_id),
-    personalDrive.isSuccess ? personalDrive.data.drive_id : undefined,
+    personalDrive.isSuccess ? personalDrive.data : undefined,
   );
   const automaticWorkspace = !cloudTarget && !selectedAgent && !workspaceDir;
   const workspaceAgent = cloudTarget || scion || automaticWorkspace ? undefined : (selectedAgent ?? manager);

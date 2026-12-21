@@ -59,7 +59,7 @@ func TestTaskDriveChecksTheCurrentAccountBeforeMounting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const wantID = "personal-8afa62682a6d11eb310825fe406453222bfcf83ab6b031c7db7e75c91569e329"
+	const wantID = "personal-4f7d16cf226f0872050578b5a0d37e9d2e2b8fab7b9c994d85ec310f800f132d"
 	if drive.ID != wantID {
 		t.Fatalf("drive_id changed: %s", drive.ID)
 	}
@@ -83,17 +83,12 @@ func TestTaskDriveChecksTheCurrentAccountBeforeMounting(t *testing.T) {
 		}
 	}
 	service := new(WorkspaceService)
-	for _, account := range []struct{ site, user string }{
-		{auth.StageCSGHubBaseURL, "bob"},
-		{auth.DefaultCSGHubBaseURL, "alice"},
-	} {
-		login(account.site, account.user)
-		if _, err := service.TaskDriveRoot(t.Context(), taskconfig.Config{DriveID: drive.ID}); !errors.Is(err, driveworkspace.ErrAccountChanged) {
-			t.Fatalf("%s on %s: %v", account.user, account.site, err)
-		}
-		if _, err := service.TaskDriveRoot(t.Context(), taskconfig.Config{WorkspaceDir: drive.Point}); !errors.Is(err, driveworkspace.ErrFilePath) {
-			t.Fatalf("%s on %s: %v", account.user, account.site, err)
-		}
+	login(auth.StageCSGHubBaseURL, "bob")
+	if _, err := service.TaskDriveRoot(t.Context(), taskconfig.Config{DriveID: drive.ID}); !errors.Is(err, driveworkspace.ErrAccountChanged) {
+		t.Fatalf("another account used the saved Drive ID: %v", err)
+	}
+	if _, err := service.TaskDriveRoot(t.Context(), taskconfig.Config{WorkspaceDir: drive.Point}); !errors.Is(err, driveworkspace.ErrFilePath) {
+		t.Fatalf("another account used the saved directory: %v", err)
 	}
 	login("https://custom.example.org", "alice")
 	for _, cfg := range []taskconfig.Config{{DriveID: drive.ID}, {WorkspaceDir: drive.Point}} {
@@ -104,5 +99,33 @@ func TestTaskDriveChecksTheCurrentAccountBeforeMounting(t *testing.T) {
 	local := t.TempDir()
 	if got, err := service.TaskDriveRoot(t.Context(), taskconfig.Config{WorkspaceDir: local}); err != nil || got != local {
 		t.Fatal(got, err)
+	}
+}
+
+func TestTaskDriveAcceptsExistingProductionBindings(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	store, err := auth.DefaultStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	account := auth.Account{BaseURL: auth.DefaultCSGHubBaseURL, UserID: "alice", UserUUID: "uuid-alice"}
+	if err := store.Save(auth.Record{Account: account, Tokens: auth.Tokens{AccessToken: "test-token"}}); err != nil {
+		t.Fatal(err)
+	}
+	drive, err := driveworkspace.PersonalTaskDrive()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{
+		"personal-9ceb36c0851e24dbd5d709f49a6dc7643be215ff07c0ce03d46e0eb864a3c376",
+		"personal-beff069cee9e95b140fceb77656aa7ea288d7cd13e4c80a6d733832463d95364",
+	} {
+		cfg := taskconfig.Config{WorkspaceDir: filepath.Join(drive.Point, "project"), DriveID: id}
+		dir, err := ResolveTaskDrive(cfg, true)
+		if err != nil || dir.DriveID() != drive.ID || dir.Path != cfg.WorkspaceDir {
+			t.Errorf("resolve saved directory for %s: %q, %v", id, dir.Path, err)
+		}
 	}
 }

@@ -727,15 +727,16 @@ it.each(["refreshed", "messages", "missing"] as const)(
   },
 );
 
-test("hides drive entries and open previews when the signed-in account changes", async () => {
+test.each(["personal-alice", "legacy-alice"])("hides %s files and previews on account change", async (id) => {
   const user = userEvent.setup();
   const room = {
     ...conversation,
-    id: "drive-owner-switch",
-    configuration: { drive_id: "personal-alice", workspace_dir: "/drive/alice" },
+    id: `drive-owner-switch-${id}`,
+    configuration: { drive_id: id, workspace_dir: "/drive/alice" },
   };
   vi.mocked(getPersonalDrive).mockResolvedValue({
     drive_id: "personal-alice",
+    legacy_drive_ids: ["legacy-alice"],
     user_id: "alice",
     mount_point: "/drive/alice",
     can_open_locally: true,

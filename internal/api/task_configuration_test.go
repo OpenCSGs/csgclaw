@@ -182,6 +182,31 @@ func testWorkspaceUserTaskDrive(t *testing.T, noAuth bool) {
 	}
 }
 
+func TestTaskConfigurationKeepsSavedDriveBinding(t *testing.T) {
+	signInDriveTestAccount(t)
+	drive, err := driveworkspace.PersonalTaskDrive()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const previous = "personal-8afa62682a6d11eb310825fe406453222bfcf83ab6b031c7db7e75c91569e329"
+	saved := taskconfig.Config{DriveID: previous, WorkspaceDir: filepath.Join(drive.Point, "project")}
+	room := apitypes.Room{IsDirect: true, Members: []string{"agent-manager"}, Configuration: &saved}
+	h := &Handler{serverNoAuth: true, svc: taskRecordsFixture{}, workspace: taskDriveWorkspace{}, agentModels: taskModelsFixture{}}
+	r := httptest.NewRequest(http.MethodPatch, "http://localhost/api/v1/rooms", nil)
+	r.RemoteAddr = "127.0.0.1:1234"
+	r.Header.Set("Origin", "http://localhost")
+	for _, id := range []string{previous, drive.ID} {
+		cfg, err := h.validateTaskConfiguration(r, room, &taskconfig.Config{DriveID: id, WorkspaceDir: saved.WorkspaceDir})
+		if err != nil || cfg == nil || cfg.DriveID != previous || cfg.WorkspaceDir != saved.WorkspaceDir {
+			t.Fatalf("saved Drive binding for %s: %+v, %v", id, cfg, err)
+		}
+	}
+	saved.DriveID = "personal-other-account"
+	if _, err := h.validateTaskConfiguration(r, room, &taskconfig.Config{DriveID: drive.ID, WorkspaceDir: saved.WorkspaceDir}); err == nil {
+		t.Fatal("accepted a workspace bound to another user")
+	}
+}
+
 func TestScionTaskConfigurationUsesRoomWorkspace(t *testing.T) {
 	signInDriveTestAccount(t)
 	drive, err := driveworkspace.PersonalTaskDrive()

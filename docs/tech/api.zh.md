@@ -962,11 +962,13 @@ DSH Worker 的 `permission_mode` 可选 `workspace-write`、`read-only`、`dange
 
 下表中的接口使用 `POST /api/v1/local/drive/<route>`。除上传文件外，请求体均为一个 JSON 对象，使用 `Content-Type: application/json`。打开本地文件管理器还需要本机桌面会话。
 
-调用 `personal` 时传入 `{}`。后续请求均使用它返回的 `drive_id`，调用方应当原样传递这个标识。所有 `path` 使用 `/` 分隔，均相对云盘根目录，包括列表和搜索结果中的路径。空字符串表示根目录。创建、上传、删除和打开条目需要非空路径。容量和大小使用整数字节，时间使用 RFC3339。表中的 `?` 表示可选字段，请求参数列仅列出公共参数 `drive_id` 以外的字段。
+调用 `personal` 时传入 `{}`。后续请求均使用它返回的 `drive_id`，调用方应当原样传递这个标识。`drive_id` 仅由用户的 UUID 和用户名生成。客户端可以使用可选的 `legacy_drive_ids` 数组识别旧版任务保存的云盘标识。
+
+所有 `path` 使用 `/` 分隔，均相对云盘根目录，包括列表和搜索结果中的路径。空字符串表示根目录。创建、上传、删除和打开条目需要非空路径。容量和大小使用整数字节，时间使用 RFC3339。表中的 `?` 表示可选字段，请求参数列仅列出公共参数 `drive_id` 以外的字段。
 
 | 路由 | 请求参数 | 成功响应 |
 | --- | --- | --- |
-| `personal` | 空对象 | `200 {drive_id, user_id, mount_point, can_open_locally}` |
+| `personal` | 空对象 | `200 {drive_id, legacy_drive_ids?, user_id, mount_point, can_open_locally}` |
 | `usage` | `path?: string = ""`，`refresh?: boolean = false` | `200 {status, quota_bytes?, used_bytes?, directory_bytes, calculated_at?}` |
 | `files/list` | `path?: string = ""`，`require_mount?: boolean = false` | `200 {entries: [{path, is_dir, name, size_bytes?, modified_at, mime_type}]}` |
 | `files/search` | `query: string`，`cursor?: integer = 0` | `200 {status, entries: [{path, is_dir}], next_cursor?}` |

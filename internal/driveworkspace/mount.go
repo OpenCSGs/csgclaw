@@ -125,7 +125,8 @@ func (m *Manager) ensureLocked(ctx context.Context, driveID string) error {
 	if err != nil {
 		return err
 	}
-	if p := m.mounts[drive.ID]; p != nil && p.exited() {
+	owner := session.accountKey()
+	if p := m.mounts[owner]; p != nil && p.exited() {
 		p.closeRoot()
 	} else if p != nil {
 		err := p.ready(ctx)
@@ -151,7 +152,7 @@ func (m *Manager) ensureLocked(ctx context.Context, driveID string) error {
 	if m.mounts == nil {
 		m.mounts = make(map[string]*mount)
 	}
-	m.mounts[drive.ID] = p
+	m.mounts[owner] = p
 	return nil
 }
 
@@ -187,14 +188,15 @@ func (m *Manager) ChangeAccount(ctx context.Context, next auth.Account, commit f
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var keep string
-	if session, err := sessionForAccount(next); err == nil && next.UserUUID != "" {
-		keep = session.DriveID()
+	session, err := sessionForAccount(next)
+	if err == nil && next.UserUUID != "" {
+		keep = session.accountKey()
 	}
 	// A different login needs its own mount when startup selected mounted files.
 	mountNext := false
 	if pageMounted && keep != "" {
 		current, err := CurrentSession()
-		mountNext = err != nil || current.DriveID() != keep
+		mountNext = err != nil || current.accountKey() != keep
 	}
 	for id := range m.mounts {
 		if id != keep {
@@ -207,7 +209,7 @@ func (m *Manager) ChangeAccount(ctx context.Context, next auth.Account, commit f
 		return err
 	}
 	if mountNext {
-		if err := m.ensureLocked(ctx, keep); err != nil {
+		if err := m.ensureLocked(ctx, session.DriveID()); err != nil {
 			slog.Warn("Could not mount Drive for the new account", "error", err)
 		}
 	}

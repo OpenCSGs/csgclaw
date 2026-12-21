@@ -80,7 +80,7 @@ func (h *Handler) validateTaskConfiguration(r *http.Request, room apitypes.Room,
 		return nil, nil
 	}
 	if saved := room.Configuration; saved != nil {
-		if saved.DriveID != "" && saved.DriveID != cfg.DriveID {
+		if saved.DriveID != "" && !dir.MatchesDriveID(saved.DriveID) {
 			return nil, fmt.Errorf("cloud drive is locked; start a new task")
 		}
 		if selectedPath != saved.WorkspaceDir && cfg.WorkspaceDir != saved.WorkspaceDir {

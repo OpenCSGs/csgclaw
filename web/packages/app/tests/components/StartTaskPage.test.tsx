@@ -66,6 +66,7 @@ vi.mock("@/api/driveWorkspace", async (load) => ({
   getMissingDriveDirectories: vi.fn().mockResolvedValue([]),
   getPersonalDrive: vi.fn().mockResolvedValue({
     drive_id: "personal-alice",
+    legacy_drive_ids: ["legacy-alice"],
     user_id: "alice",
     mount_point: "/Users/alice/CSGDrive/opencsg-stg/alice",
   }),
@@ -2340,6 +2341,24 @@ it.each(["/new?agent=u-worker", "/new?team=team-1"])(
     );
   },
 );
+
+it("keeps a draft folder and uses the current Drive ID after an upgrade", async () => {
+  const folder = "/Users/alice/CSGDrive/opencsg-stg/alice/Reports";
+  const { create } = setup("/new?agent=u-worker", "test-model", {
+    authenticated: true,
+    historyState: { configuration: { drive_id: "legacy-alice", workspace_dir: folder } },
+  });
+  const user = userEvent.setup();
+  await user.type(screen.getByRole("textbox", { name: "taskEntryPrompt" }), "Check files");
+  await user.click(screen.getByRole("button", { name: "taskEntryStart" }));
+  await waitFor(() =>
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        configuration: expect.objectContaining({ drive_id: "personal-alice", workspace_dir: folder }),
+      }),
+    ),
+  );
+});
 
 it("starts a task at the current mount when a saved workspace is outside it", async () => {
   const { create } = setup("/new?agent=u-worker", "test-model", {

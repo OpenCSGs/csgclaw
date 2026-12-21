@@ -998,11 +998,13 @@ Drive uses the signed-in OpenCSG account. File operations, task directories on D
 
 The routes in the table use `POST /api/v1/local/drive/<route>`. Send one JSON object with `Content-Type: application/json`, except for binary uploads. Opening the local file manager also requires a local desktop session.
 
-Call `personal` with `{}` and use its opaque `drive_id` for every subsequent request. Paths use `/` and are relative to the Drive root, including paths in search and list responses. The empty string identifies the root. File operations that target an entry require a nonempty path. Byte counts are integers and timestamps use RFC3339. In the table, `?` marks an optional field. The request column lists fields in addition to the required `drive_id`.
+Call `personal` with `{}` and use its opaque `drive_id` for every subsequent request. This ID depends only on the user's UUID and username. The optional `legacy_drive_ids` array lets clients recognize tasks saved with earlier IDs.
+
+Paths use `/` and are relative to the Drive root, including paths in search and list responses. The empty string identifies the root. File operations that target an entry require a nonempty path. Byte counts are integers and timestamps use RFC3339. In the table, `?` marks an optional field. The request column lists fields in addition to the required `drive_id`.
 
 | Route | Request fields | Success response |
 | --- | --- | --- |
-| `personal` | Empty object | `200 {drive_id, user_id, mount_point, can_open_locally}` |
+| `personal` | Empty object | `200 {drive_id, legacy_drive_ids?, user_id, mount_point, can_open_locally}` |
 | `usage` | `path?: string = ""`, `refresh?: boolean = false` | `200 {status, quota_bytes?, used_bytes?, directory_bytes, calculated_at?}` |
 | `files/list` | `path?: string = ""`, `require_mount?: boolean = false` | `200 {entries: [{path, is_dir, name, size_bytes?, modified_at, mime_type}]}` |
 | `files/search` | `query: string`, `cursor?: integer = 0` | `200 {status, entries: [{path, is_dir}], next_cursor?}` |

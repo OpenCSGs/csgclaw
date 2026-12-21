@@ -86,9 +86,13 @@ func TestChangeAccountPreservesLoginWhenWritesCannotDrain(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	id := session.DriveID()
+	id := session.accountKey()
 	m := Manager{mounts: map[string]*mount{id: {rcloneControl: rcloneControl{address: server.URL, done: make(chan struct{})}}}}
-	for _, next := range []auth.Account{{}, {BaseURL: session.account.BaseURL, UserID: "bob", UserUUID: "uuid-bob"}} {
+	changedEndpoint := session.account
+	changedEndpoint.LoginMethod = auth.LoginMethodToken
+	changedEndpoint.OpenCSGBaseURL = auth.StageOpenCSGBaseURL
+	changedEndpoint.BaseURL = "https://api.example.org"
+	for _, next := range []auth.Account{{}, changedEndpoint, {BaseURL: session.account.BaseURL, UserID: "bob", UserUUID: "uuid-bob"}} {
 		err := m.ChangeAccount(t.Context(), next, func() error { t.Fatal("committed login before writes drained"); return nil })
 		if !errors.Is(err, ErrUnmount) || m.mounts[id] == nil {
 			t.Fatalf("change account: %v", err)
@@ -201,6 +205,27 @@ func TestDriveUsesPublicSiteWithInternalHub(t *testing.T) {
 	}
 	if got := session.endpoints; got.IAM != "https://drive-iam.yan.opencsg.com" || got.S3 != "https://drive.yan.opencsg.com" {
 		t.Fatalf("unexpected Drive endpoints: %+v", got)
+	}
+}
+
+func TestDriveIDUsesOnlyUserUUIDAndUserID(t *testing.T) {
+	s := Session{
+		account:   auth.Account{BaseURL: "https://example.org", UserUUID: "uuid-alice", UserID: "alice"},
+		endpoints: endpoints{IAM: "https://drive-iam.example.org"},
+	}
+	want := s.DriveID()
+	s.account.BaseURL = "https://api.example.org"
+	s.endpoints.IAM = "https://iam.example.org"
+	if s.DriveID() != want {
+		t.Fatal("endpoint changes must preserve the Drive ID")
+	}
+	s.account.UserUUID = "another-uuid"
+	if s.DriveID() == want {
+		t.Fatal("different UUIDs shared a Drive ID")
+	}
+	s.account.UserUUID, s.account.UserID = "uuid-alice", "bob"
+	if s.DriveID() == want {
+		t.Fatal("different usernames shared a Drive ID")
 	}
 }
 
