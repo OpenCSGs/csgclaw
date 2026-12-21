@@ -277,7 +277,7 @@ Agent 身份、模型设置、工作文件、记忆、Skills 和聊天记录都�
 
 CSGClaw 从内置、本地和官方 registry 读取 agent 模板。`config.toml` 只允许配置内置和本地 registry；官方远端 registry 由应用管理。
 
-即使省略 `[hub]`，CSGClaw 也会启用 `builtin`（内置只读）、`local`（本地发布）和应用管理的 `official` 远端。官方远端始终在请求时根据当前 OpenCSG 登录环境解析：生产环境使用 `https://hub.opencsg.com`，stg 环境使用 `https://opencsg-stg.com`。
+即使省略 `[hub]`，CSGClaw 也会启用 `builtin`（内置只读）、`local`（本地发布）和应用管理的 `official` 远端。官方远端使用登录站点的 Hub API。生产环境使用 `https://opencsg.com`，STG 环境使用 `https://opencsg-stg.com`。
 
 ```toml
 [hub]
@@ -306,7 +306,7 @@ enabled = true
 
 内置 `builtin` registry 是只读的；`local` 是可配置的写入目标。Web UI 会发布到应用管理、与当前 OpenCSG 登录站点对应的 `official` registry。`config.toml` 中的 remote registry 条目会被忽略，并在 CSGClaw 下次保存配置时移除。
 
-已登录时，始终优先使用当前登录站点及其 access token 选择并访问 official registry，即使环境变量已经存在。未登录时，`CSGHUB_API_BASE_URL` 用于选择 official registry，`CSGHUB_USER_TOKEN` 用于鉴权并读取私有模板；未设置 base URL 时回退到生产 registry。`TEMPLATE_ID` 应使用 `<namespace>/<name>` 格式的模板仓库路径。
+托管沙箱直接使用 server 通过 `CSGHUB_API_BASE_URL` 注入的 Hub API 地址，公开站点地址 `CSGHUB_BASE_URL` 可以与它不同。启用出口代理时，代理会为匹配域名的请求替换 `CSGHUB_USER_TOKEN` 占位符。交互登录使用所选站点和对应的 access token。未登录且没有配置 Hub API 地址时，CSGClaw 使用生产环境的官方仓库。`TEMPLATE_ID` 应使用 `<namespace>/<name>` 格式的模板仓库路径。
 
 旧模板 Hub 地址 `https://csgclaw.opencsg.com` 和 `config.toml` 中的自定义远端地址不再使用；official registry 始终跟随登录环境。
 
@@ -321,7 +321,7 @@ enabled = true
 
 `get` / `install` 可用 `--registry opencsg` 或 `--registry clawhub` 指定；省略时先查 opencsg，再查 clawhub。
 
-Web UI 通过本地 CSGClaw Server 请求远端 Skill catalog。Server 仍按当前登录环境解析 OpenCSG Hub：生产环境使用 `https://hub.opencsg.com`，stg 环境使用 `https://opencsg-stg.com`；显式配置的 official Hub URL 会保持不变。CLI `csgclaw skill` registry 与此独立，无论生产或 stg 登录环境都使用 `https://claw.opencsg.com`。
+Web UI 通过本地 CSGClaw Server 请求远端 Skill catalog，与官方模板仓库使用相同的 Hub API。CLI `csgclaw skill` 在生产和 STG 环境均使用 `https://claw.opencsg.com`。
 
 当前 registry 支持的 API：
 

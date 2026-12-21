@@ -2,6 +2,28 @@ package auth
 
 import "testing"
 
+func TestSandboxEgressUsesInjectedHubURL(t *testing.T) {
+	t.Setenv("OPENCSG_SANDBOX_TYPE", "csgclaw")
+	t.Setenv("CSGHUB_USER_TOKEN", "csghub-egress-injected")
+	t.Setenv("CSGHUB_USER_NAME", "alice")
+	t.Setenv("CSGHUB_USER_UUID", "id-1")
+	t.Setenv("CSGHUB_BASE_URL", "https://opencsg.com")
+	t.Setenv("CSGCLAW_LLM_BASE_URL", "https://gateway.example/v1")
+	t.Setenv("CSGCLAW_LLM_API_KEY", "csghub-egress-injected")
+
+	for _, hub := range []string{"https://opencsg.com", "https://api.example/platform"} {
+		t.Setenv("CSGHUB_API_BASE_URL", hub+"/")
+		status, err := (Store{}).Status()
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := Environment{"https://opencsg.com", hub, "https://gateway.example/v1"}
+		if got := EnvironmentFromStatus(status); got != want {
+			t.Errorf("CSGHUB_API_BASE_URL=%s: got %+v, want %+v", hub, got, want)
+		}
+	}
+}
+
 func TestSandboxEgressDoesNotReuseOrReplaceStoredLogin(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

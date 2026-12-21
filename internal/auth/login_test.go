@@ -372,6 +372,21 @@ func TestPackedAuthStateSurvivesUnescapedOAuthState(t *testing.T) {
 	}
 }
 
+func TestProductionLoginAndCallbackUseSiteForHub(t *testing.T) {
+	const site = "https://opencsg.com"
+	want := Environment{site, site, DefaultAIGatewayBaseURL}
+	if got := DefaultEnvironment(); got != want {
+		t.Fatalf("default environment = %+v, want %+v", got, want)
+	}
+	s := &Service{}
+	if got, err := s.loginEnvironment(LoginOptions{OpenCSGBaseURL: site + "/"}); err != nil || got != want {
+		t.Fatalf("login environment = %+v, %v, want %+v", got, err, want)
+	}
+	if got, err := s.callbackEnvironment(url.Values{"opencsg_base_url": {site}}); err != nil || got != want {
+		t.Fatalf("callback environment = %+v, %v, want %+v", got, err, want)
+	}
+}
+
 func TestLoginDerivesCustomEnvironmentFromOpenCSGBaseURL(t *testing.T) {
 	service := &Service{}
 

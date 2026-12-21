@@ -11,14 +11,16 @@ import (
 	"sync/atomic"
 	"time"
 
+	"csgclaw/internal/config"
+
 	"golang.org/x/oauth2"
 )
 
 const (
-	DefaultOpenCSGBaseURL   = "https://opencsg.com"
-	DefaultCSGHubBaseURL    = "https://hub.opencsg.com"
+	DefaultOpenCSGBaseURL   = config.DefaultOpenCSGBaseURL
+	DefaultCSGHubBaseURL    = DefaultOpenCSGBaseURL
 	StageOpenCSGBaseURL     = "https://opencsg-stg.com"
-	StageCSGHubBaseURL      = "https://opencsg-stg.com"
+	StageCSGHubBaseURL      = StageOpenCSGBaseURL
 	StageAIGatewayBaseURL   = "https://opencsg-stg.com/aigateway/v1"
 	QACSGHubBaseURL         = "https://qa.opencsg.com"
 	callbackAuthStateParam  = "auth_state"
@@ -79,34 +81,22 @@ func EnvironmentForOpenCSGBaseURL(openCSGBaseURL string) Environment {
 	}
 	return Environment{
 		OpenCSGBaseURL:   openCSGBaseURL,
-		CSGHubBaseURL:    authCSGHubBaseURLForOpenCSGBaseURL(openCSGBaseURL),
+		CSGHubBaseURL:    openCSGBaseURL,
 		AIGatewayBaseURL: authAIGatewayBaseURLForOpenCSGBaseURL(openCSGBaseURL),
 	}
 }
 
 // EnvironmentForHubBaseURL resolves the public site and gateway for a known Hub.
 func EnvironmentForHubBaseURL(hubURL string) Environment {
-	hubURL = strings.TrimRight(strings.TrimSpace(hubURL), "/")
-	if hubURL == DefaultCSGHubBaseURL {
-		return DefaultEnvironment()
-	}
 	return EnvironmentForOpenCSGBaseURL(hubURL)
 }
 
 // EnvironmentFromStatus resolves the login environment, including legacy login records.
 func EnvironmentFromStatus(status Status) Environment {
-	env := DefaultEnvironment()
 	if !status.Authenticated {
-		return env
+		return DefaultEnvironment()
 	}
-	if openCSGBaseURL := strings.TrimRight(strings.TrimSpace(status.OpenCSGBaseURL), "/"); openCSGBaseURL != "" {
-		env = EnvironmentForOpenCSGBaseURL(openCSGBaseURL)
-	} else if csgHubBaseURL := strings.TrimRight(strings.TrimSpace(status.BaseURL), "/"); csgHubBaseURL != "" {
-		// Login records created before OpenCSGBaseURL was persisted only contain
-		// the Hub API URL. Recover the matching public site for known environments.
-		env = EnvironmentForHubBaseURL(csgHubBaseURL)
-		env.CSGHubBaseURL = csgHubBaseURL
-	}
+	env := EnvironmentForOpenCSGBaseURL(firstNonEmpty(status.OpenCSGBaseURL, status.BaseURL))
 	if status.LoginMethod == LoginMethodToken && status.BaseURL != "" {
 		env.CSGHubBaseURL = status.BaseURL
 	}
@@ -497,7 +487,7 @@ func (s *Service) loginEnvironment(opts LoginOptions) (Environment, error) {
 	}
 	if hasOpenCSGBaseURL {
 		if !hasCSGHubBaseURL {
-			env.CSGHubBaseURL = authCSGHubBaseURLForOpenCSGBaseURL(env.OpenCSGBaseURL)
+			env.CSGHubBaseURL = env.OpenCSGBaseURL
 		}
 		if !hasAIGatewayBaseURL {
 			env.AIGatewayBaseURL = authAIGatewayBaseURLForOpenCSGBaseURL(env.OpenCSGBaseURL)
@@ -541,7 +531,7 @@ func (s *Service) callbackEnvironment(values url.Values) (Environment, error) {
 		env.AIGatewayBaseURL = baseURL
 		if derivedBaseURL := authBaseURLFromAIGatewayBaseURL(baseURL); derivedBaseURL != "" {
 			if !hasCSGHubBaseURL {
-				env.CSGHubBaseURL = authCSGHubBaseURLForOpenCSGBaseURL(derivedBaseURL)
+				env.CSGHubBaseURL = derivedBaseURL
 			}
 			if !hasOpenCSGBaseURL {
 				env.OpenCSGBaseURL = derivedBaseURL
@@ -550,7 +540,7 @@ func (s *Service) callbackEnvironment(values url.Values) (Environment, error) {
 	}
 	if hasOpenCSGBaseURL {
 		if !hasCSGHubBaseURL {
-			env.CSGHubBaseURL = authCSGHubBaseURLForOpenCSGBaseURL(env.OpenCSGBaseURL)
+			env.CSGHubBaseURL = env.OpenCSGBaseURL
 		}
 		if env.AIGatewayBaseURL == "" {
 			env.AIGatewayBaseURL = authAIGatewayBaseURLForOpenCSGBaseURL(env.OpenCSGBaseURL)
@@ -834,17 +824,6 @@ func authBaseURLFromAIGatewayBaseURL(raw string) string {
 	u.RawQuery = ""
 	u.Fragment = ""
 	return strings.TrimRight(u.String(), "/")
-}
-
-func authCSGHubBaseURLForOpenCSGBaseURL(openCSGBaseURL string) string {
-	switch normalizeKnownAuthBaseURL(openCSGBaseURL) {
-	case DefaultOpenCSGBaseURL:
-		return DefaultCSGHubBaseURL
-	case StageOpenCSGBaseURL:
-		return StageCSGHubBaseURL
-	default:
-		return strings.TrimRight(strings.TrimSpace(openCSGBaseURL), "/")
-	}
 }
 
 func authAIGatewayBaseURLForOpenCSGBaseURL(openCSGBaseURL string) string {

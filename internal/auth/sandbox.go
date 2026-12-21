@@ -41,8 +41,11 @@ func sandboxAccount() (Record, bool, error) {
 		return Record{}, false, fmt.Errorf("missing sandbox Hub URL or user identity")
 	}
 	return Record{
-		Tokens:  Tokens{AccessToken: strings.TrimSpace(os.Getenv("CSGHUB_USER_TOKEN"))},
-		Account: Account{UserID: name, UserUUID: uuid, BaseURL: hub, OpenCSGBaseURL: firstNonEmpty(site, hub)},
+		Tokens: Tokens{AccessToken: strings.TrimSpace(os.Getenv("CSGHUB_USER_TOKEN"))},
+		Account: Account{
+			LoginMethod: LoginMethodToken, UserID: name, UserUUID: uuid,
+			BaseURL: hub, OpenCSGBaseURL: firstNonEmpty(site, hub),
+		},
 	}, true, nil
 }
 

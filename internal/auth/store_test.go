@@ -45,6 +45,37 @@ func testJWTWithExpiration(t *testing.T, expiration time.Time) string {
 	return "header." + base64.RawURLEncoding.EncodeToString(payload) + ".signature"
 }
 
+func TestStoredProductionHubURL(t *testing.T) {
+	const previous = "https://hub.opencsg.com"
+	for _, tc := range []struct{ method, site, want string }{
+		{"", DefaultOpenCSGBaseURL, DefaultOpenCSGBaseURL},
+		{"", "", DefaultOpenCSGBaseURL},
+		{"", "https://custom.example", previous},
+		{LoginMethodOAuth, DefaultOpenCSGBaseURL, DefaultOpenCSGBaseURL},
+		{LoginMethodToken, DefaultOpenCSGBaseURL, previous},
+	} {
+		store := newTestStore(t)
+		record := Record{
+			Account: Account{LoginMethod: tc.method, OpenCSGBaseURL: tc.site, BaseURL: previous + "/"},
+			Tokens:  Tokens{AccessToken: "test-token"},
+		}
+		if tc.method == LoginMethodOAuth {
+			record.OAuth = testOAuthGrant(tc.site).OAuth
+			record.OAuth.ExpiresAt = time.Now().Add(time.Hour)
+		}
+		data, err := json.Marshal(record)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(store.path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if got, _, ok, err := store.Credentials(); err != nil || !ok || got != tc.want {
+			t.Errorf("method %q, site %q: got %q, %v, want %q", tc.method, tc.site, got, err, tc.want)
+		}
+	}
+}
+
 func TestStoreSaveLoadStatusAndDelete(t *testing.T) {
 	store := newTestStore(t)
 	loggedInAt := time.Date(2026, 6, 22, 8, 30, 0, 0, time.UTC)

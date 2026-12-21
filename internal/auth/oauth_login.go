@@ -28,7 +28,7 @@ const (
 // desktop login. Browser Origin headers contain no path, even for tenant sites.
 func IsOAuthOrigin(origin string) bool {
 	switch origin {
-	case DefaultCSGHubBaseURL, DefaultOpenCSGBaseURL, StageOpenCSGBaseURL, QACSGHubBaseURL:
+	case DefaultOpenCSGBaseURL, StageOpenCSGBaseURL, QACSGHubBaseURL:
 		return true
 	}
 	return Default().pendingOAuthOrigin(origin)
@@ -77,7 +77,7 @@ func discoverOAuth(ctx context.Context, client *http.Client, env Environment) (*
 		if meta == nil {
 			continue
 		}
-		if (meta.Issuer != site.CSGHubBaseURL && meta.Issuer != site.OpenCSGBaseURL) ||
+		if meta.Issuer != site.OpenCSGBaseURL ||
 			!validOAuthEndpoint(meta.Issuer, meta.Authorize) ||
 			!validOAuthEndpoint(meta.Issuer, meta.Token) ||
 			!validOAuthEndpoint(meta.Issuer, meta.Revoke) ||

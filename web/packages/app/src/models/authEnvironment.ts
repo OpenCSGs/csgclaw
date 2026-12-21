@@ -29,7 +29,7 @@ const PRODUCTION_AUTH_ENVIRONMENT_PRESET: AuthEnvironmentPreset = {
   id: "prod",
   label: "opencsg.com",
   opencsgBaseURL: "https://opencsg.com",
-  csgHubBaseURL: "https://hub.opencsg.com",
+  csgHubBaseURL: "https://opencsg.com",
   aiGatewayBaseURL: "https://ai.space.opencsg.com/v1",
 };
 
