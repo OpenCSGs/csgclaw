@@ -408,3 +408,56 @@ func TestWorkerHeartbeatsExpireHalfOpenSocketWithoutCancellingRun(t *testing.T) 
 		t.Fatal("expired socket should clear readiness and leave the run available for reconnection")
 	}
 }
+
+func TestWorkerRejectsDigestChangeWithinGeneration(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	peers := make(chan *websocket.Conn, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upgrade := websocket.Upgrader{}
+		if peer, err := upgrade.Upgrade(w, r, nil); err == nil {
+			peers <- peer
+		}
+	}))
+	defer srv.Close()
+	conn, _, err := websocket.DefaultDialer.DialContext(ctx, "ws"+strings.TrimPrefix(srv.URL, "http"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer := <-peers
+	defer peer.Close()
+	if err := peer.SetReadDeadline(time.Now().Add(4 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	exec := executor{engine: workerTestEngine{agents: workerTestAgentCollection{adapter: "codex"}}, start: func(context.Context, string) error { return nil }}
+	done := make(chan error, 1)
+	go func() { done <- exec.connect(ctx, conn, 5*time.Second) }()
+	spec := agentSpec{ID: "agent_1", Adapter: "codex", Generation: 1}
+	send := func() {
+		t.Helper()
+		if err := peer.WriteJSON(frame{Type: "agent.apply", Agent: spec.ID, Spec: &spec}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 2 {
+		send()
+		var reply frame
+		if err := peer.ReadJSON(&reply); err != nil || reply.Type != "applied" || reply.Generation != spec.Generation || reply.TemplateDigest != "" {
+			t.Fatalf("replay: %+v %v", reply, err)
+		}
+	}
+	spec.TemplateDigest = strings.Repeat("a", 64)
+	send()
+	var reply frame
+	if err := peer.ReadJSON(&reply); err == nil {
+		t.Fatalf("acknowledged unapplied digest: %+v", reply)
+	}
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "digest") {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+}

@@ -16,38 +16,41 @@ import (
 	"time"
 
 	"csgclaw/internal/agentengine/contract"
+	runtimeworkspace "csgclaw/internal/runtime/workspace"
 	"github.com/gorilla/websocket"
 )
 
 type agentSpec struct {
-	ID           string `json:"agent_id"`
-	Name         string `json:"name"`
-	Adapter      string `json:"adapter"`
-	Instructions string `json:"instructions"`
-	Generation   int64  `json:"generation"`
+	TemplateDigest string `json:"template_sha256,omitempty"`
+	ID             string `json:"agent_id"`
+	Name           string `json:"name"`
+	Adapter        string `json:"adapter"`
+	Instructions   string `json:"instructions"`
+	Generation     int64  `json:"generation"`
 }
 
 type frame struct {
-	NativeSession string          `json:"native_session,omitempty"`
-	NativeTurn    string          `json:"native_turn,omitempty"`
-	View          string          `json:"view,omitempty"`
-	Before        string          `json:"before,omitempty"`
-	Limit         int             `json:"limit,omitempty"`
-	Type          string          `json:"type"`
-	Agent         string          `json:"agent_id,omitempty"`
-	Session       string          `json:"session_id,omitempty"`
-	Run           string          `json:"response_id,omitempty"`
-	Interaction   string          `json:"interaction_id,omitempty"`
-	Request       string          `json:"request_id,omitempty"`
-	Generation    int64           `json:"generation,omitempty"`
-	Sequence      uint64          `json:"sequence,omitempty"`
-	Status        string          `json:"status,omitempty"`
-	ErrorCode     string          `json:"error_code,omitempty"`
-	Deadline      *time.Time      `json:"deadline,omitempty"`
-	Files         []string        `json:"attachment_ids,omitempty"`
-	Input         string          `json:"input,omitempty"`
-	Spec          *agentSpec      `json:"spec,omitempty"`
-	Body          json.RawMessage `json:"body,omitempty"`
+	TemplateDigest string          `json:"template_sha256,omitempty"`
+	NativeSession  string          `json:"native_session,omitempty"`
+	NativeTurn     string          `json:"native_turn,omitempty"`
+	View           string          `json:"view,omitempty"`
+	Before         string          `json:"before,omitempty"`
+	Limit          int             `json:"limit,omitempty"`
+	Type           string          `json:"type"`
+	Agent          string          `json:"agent_id,omitempty"`
+	Session        string          `json:"session_id,omitempty"`
+	Run            string          `json:"response_id,omitempty"`
+	Interaction    string          `json:"interaction_id,omitempty"`
+	Request        string          `json:"request_id,omitempty"`
+	Generation     int64           `json:"generation,omitempty"`
+	Sequence       uint64          `json:"sequence,omitempty"`
+	Status         string          `json:"status,omitempty"`
+	ErrorCode      string          `json:"error_code,omitempty"`
+	Deadline       *time.Time      `json:"deadline,omitempty"`
+	Files          []string        `json:"attachment_ids,omitempty"`
+	Input          string          `json:"input,omitempty"`
+	Spec           *agentSpec      `json:"spec,omitempty"`
+	Body           json.RawMessage `json:"body,omitempty"`
 }
 
 var safeID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,96}$`)
@@ -66,6 +69,7 @@ type executor struct {
 	assigned    string
 	adapter     string
 	generation  int64
+	digest      string
 	answers     map[string][32]byte
 	answerOrder []string
 }
@@ -95,6 +99,9 @@ var errWorkerAdapterChange = errors.New("Worker cannot change the runtime adapte
 func (s *executor) apply(ctx context.Context, spec agentSpec) error {
 	if !safeID.MatchString(spec.ID) || (spec.Adapter != "codex" && spec.Adapter != "dsh") {
 		return errors.New("invalid assigned Agent")
+	}
+	if spec.TemplateDigest != "" {
+		return s.applyTemplate(ctx, spec)
 	}
 	collection := s.engine.Agents()
 	existing, err := collection.Get(ctx, spec.ID, contract.AgentGetOptions{})
@@ -225,6 +232,33 @@ func (s *executor) acknowledge(f frame) {
 	}
 }
 
+// The same generation can be replayed after reconnect, but a different
+// digest must never be acknowledged against the previously installed files.
+func (s *executor) applyAssignment(ctx context.Context, spec agentSpec) error {
+	if s.assigned != "" && s.assigned == spec.ID && s.generation == spec.Generation {
+		if s.digest != spec.TemplateDigest {
+			return errors.New("template digest changed within the same generation")
+		}
+		if s.adapter == spec.Adapter {
+			return nil
+		}
+	}
+	if spec.TemplateDigest != "" {
+		ctx = runtimeworkspace.WithManagedInstructions(ctx)
+	}
+	if err := s.apply(ctx, spec); err != nil {
+		if errors.Is(err, errWorkerAdapterChange) {
+			return err
+		}
+		return errors.New("Agent configuration could not be applied")
+	}
+	if err := s.start(ctx, spec.ID); err != nil {
+		return errors.New("Assigned Agent runtime could not start")
+	}
+	s.assigned, s.adapter, s.generation, s.digest = spec.ID, spec.Adapter, spec.Generation, spec.TemplateDigest
+	return nil
+}
+
 func (s *executor) connect(ctx context.Context, conn *websocket.Conn, readTimeout time.Duration) error {
 	linkCtx, stop := context.WithCancel(ctx)
 	defer stop()
@@ -301,19 +335,10 @@ func (s *executor) connect(ctx context.Context, conn *websocket.Conn, readTimeou
 				if f.Spec == nil || f.Spec.ID != f.Agent || s.lastRun() != "" {
 					return errors.New("invalid Agent configuration")
 				}
-				if s.generation != f.Spec.Generation || s.assigned != f.Agent || s.adapter != f.Spec.Adapter {
-					if err := s.apply(ctx, *f.Spec); err != nil {
-						if errors.Is(err, errWorkerAdapterChange) {
-							return err
-						}
-						return errors.New("Agent configuration could not be applied")
-					}
-					if err := s.start(ctx, f.Agent); err != nil {
-						return errors.New("Assigned Agent runtime could not start")
-					}
-					s.assigned, s.adapter, s.generation = f.Agent, f.Spec.Adapter, f.Spec.Generation
+				if err := s.applyAssignment(ctx, *f.Spec); err != nil {
+					return err
 				}
-				if err := send(frame{Type: "applied", Agent: s.assigned, Generation: s.generation}); err != nil {
+				if err := send(frame{Type: "applied", Agent: s.assigned, Generation: s.generation, TemplateDigest: s.digest}); err != nil {
 					return err
 				}
 				s.ready.Store(true)
