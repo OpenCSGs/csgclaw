@@ -494,12 +494,9 @@ func (c *appServerClient) writeFrameOnce(data []byte) error {
 	}
 }
 
-// writeFrameWithoutDeadline bounds a write on a pipe that cannot carry a
-// deadline. The write runs on its own goroutine and the context decides. When the
-// context fires we cannot tell how much of the frame reached the pipe, so the
-// frame may be split: the session is closed instead of reused, which is also what
-// releases the blocked write. Without that close the goroutine would stay wedged
-// for the life of the process.
+// The caller holds writeMu. On Windows, the reader can receive a whole
+// frame before the writer returns. A canceled turn should not tear down the
+// other agents' transport if that write completes. Never extend a deadline.
 func (c *appServerClient) writeFrameWithoutDeadline(ctx context.Context, data []byte) error {
 	done := make(chan error, 1)
 	go func() { done <- c.writeFrameOnce(data) }()
@@ -507,10 +504,28 @@ func (c *appServerClient) writeFrameWithoutDeadline(ctx context.Context, data []
 	case err := <-done:
 		return err
 	case <-ctx.Done():
-		c.closeAllPending(fmt.Errorf("codex app-server stdin write failed: %w", ctx.Err()))
-		c.closeStdin()
-		return ctx.Err()
 	}
+
+	// First prefer a completed write even if Done and the result raced.
+	select {
+	case err := <-done:
+		return err
+	default:
+	}
+	if deadline, ok := ctx.Deadline(); ok && ctx.Err() == context.Canceled {
+		const cancelWriteGrace = 100 * time.Millisecond
+		if wait := min(cancelWriteGrace, time.Until(deadline)); wait > 0 {
+			timer := time.NewTimer(wait)
+			defer timer.Stop()
+			select {
+			case err := <-done:
+				return err
+			case <-timer.C:
+			}
+		}
+	}
+	// The pipe may contain a partial frame. Closing it also releases the writer.
+	return c.failStream(ctx.Err())
 }
 
 // closeStdin releases a writer blocked on a pipe we had to abandon. The session is
