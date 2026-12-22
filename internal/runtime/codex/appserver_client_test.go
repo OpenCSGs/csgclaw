@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"csgclaw/internal/diagnostics"
@@ -838,4 +839,68 @@ func TestAppServerProbeWithoutDeadlineSupportIsBoundedByTheContext(t *testing.T)
 	case <-time.After(time.Second):
 		t.Fatal("the stalled probe write was never released")
 	}
+}
+
+func TestSharedCallerCanceledDuringSuccessfulWrite(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		writer := newBlockingWriter()
+		client := newAppServerClient(writer, nil)
+		thread := make(chan string, 1)
+		client.onAbandonedThread = func(id string) { thread <- id }
+		parent, stop := context.WithTimeout(t.Context(), time.Minute)
+		defer stop()
+		ctx, cancel := context.WithCancel(parent)
+		result := make(chan error, 1)
+		go func() { _, err := client.startupRequest(ctx, "thread/start", nil); result <- err }()
+		<-writer.started
+		// The peer has received the frame. Cancellation wins the race with the
+		// pipe returning to Go, before the reply reaches the read loop.
+		cancel()
+		synctest.Wait()
+		writer.unblock()
+		if err := <-result; !errors.Is(err, context.Canceled) {
+			t.Fatalf("start: %v", err)
+		}
+		if !client.openForTurns() {
+			t.Fatal("one canceled caller closed the shared transport")
+		}
+		client.handleResponse(appServerWireMessage{ID: json.RawMessage("1"), Result: json.RawMessage(`{"thread":{"id":"late"}}`)})
+		synctest.Wait()
+		select {
+		case id := <-thread:
+			if id != "late" {
+				t.Fatal("wrong thread")
+			}
+		default:
+			t.Fatal("no cleanup for the late reply")
+		}
+		if err := client.notify("initialized"); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestCanceledStalledWriteStillClosesByDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		pipe := newStalledDeadlineRejectingPipe()
+		client := newAppServerClient(pipe, nil)
+		const limit = 15 * time.Millisecond
+		ctx, cancel := context.WithTimeout(t.Context(), limit)
+		started := time.Now()
+		done := make(chan error, 1)
+		go func() { done <- client.writeFrameWithoutDeadline(ctx, []byte("frame")) }()
+		<-pipe.started
+		cancel()
+		if err := <-done; !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
+		if time.Since(started) > limit || client.openForTurns() {
+			t.Fatal("stalled pipe survived cancellation or exceeded its deadline")
+		}
+		select {
+		case <-pipe.closed:
+		default:
+			t.Fatal("writer still blocked")
+		}
+	})
 }
