@@ -94,6 +94,7 @@ CMD ["--help"]
 # The upstream Linux driver links against glibc. The regular server image
 # continues to use the Alpine runtime above.
 FROM build AS cua-bundle
+ARG TARGETARCH
 RUN go run ./scripts/fetch-cua-driver linux "$TARGETARCH" /cua
 
 FROM debian:trixie-slim AS computer-use

@@ -6,7 +6,6 @@ scratch=$1
 export HOME="$scratch/home"
 mkdir -p "$HOME"
 cookie=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
-printf '%s\n' "$cookie" > "$scratch/cookie"
 touch "$XAUTHORITY"
 xauth add "$DISPLAY" MIT-MAGIC-COOKIE-1 "$cookie"
 
