@@ -141,7 +141,7 @@ func (m *Manager) ensureLocked(ctx context.Context, driveID string) error {
 			return err
 		}
 	}
-	a, err := loadIAM(ctx, session)
+	a, err := loadDriveAccount(ctx, session)
 	if err != nil {
 		return err
 	}
@@ -298,7 +298,7 @@ func start(ctx context.Context, s PersonalDrive, a account) (*mount, error) {
 	if err != nil {
 		return nil, err
 	}
-	digest := sha256.Sum256([]byte(strings.Join([]string{s.ID, a.s3, a.Bucket, s.Point}, "\x00")))
+	digest := sha256.Sum256([]byte(strings.Join([]string{s.ID, a.S3Endpoint, a.Bucket, s.Point}, "\x00")))
 	cache = filepath.Join(cache, "csgclaw", "drive", fmt.Sprintf("%x", digest[:16]))
 	if within(s.Point, cache) || within(cache, s.Point) {
 		return nil, errors.New("mount directory overlaps the rclone cache")

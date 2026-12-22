@@ -70,8 +70,9 @@ func (s Session) DriveID() string {
 func (s Session) legacyDriveIDs() []string {
 	// Earlier tasks included the Hub and IAM URLs. Production used both Hub addresses.
 	const previousHub = "https://hub.opencsg.com"
+	legacyIAM := "https://drive-iam." + s.endpoints.SiteHost
 	legacyID := func(hub string) string {
-		return personalIDPrefix + identityHash(hub, s.account.UserUUID, s.account.UserID, s.endpoints.IAM)
+		return personalIDPrefix + identityHash(hub, s.account.UserUUID, s.account.UserID, legacyIAM)
 	}
 	if s.account.BaseURL == previousHub || s.account.BaseURL == auth.DefaultOpenCSGBaseURL {
 		return []string{legacyID(previousHub), legacyID(auth.DefaultOpenCSGBaseURL)}
@@ -81,7 +82,7 @@ func (s Session) legacyDriveIDs() []string {
 
 // Mounts and temporary credentials are bound to a specific connection.
 func (s Session) accountKey() string {
-	return identityHash(s.account.BaseURL, s.account.UserUUID, s.account.UserID, s.endpoints.IAM)
+	return identityHash(s.endpoints.HubURL, s.account.UserUUID, s.account.UserID, s.endpoints.SiteHost)
 }
 
 func identityHash(fields ...string) string {

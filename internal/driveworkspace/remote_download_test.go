@@ -40,9 +40,7 @@ func TestRemoteDownload(t *testing.T) {
 		want["Batch/"+name] = data
 	}
 	addr := serveTestS3(t, host)
-	testDriveService(t, "http://"+addr, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprintf(w, `{"user_uuid":"%s","bucket":"%s","sts_credentials":{"access_key_id":"test-key","secret_access_key":"test-secret","session_token":"test-token","expiration":"2099-01-01T00:00:00Z"}}`, testUserUUID, testBucket)
-	}))
+	serveDriveInfo(t, "http://"+addr)
 	ctx := t.Context()
 	session, err := CurrentSession()
 	if err != nil {

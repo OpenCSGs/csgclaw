@@ -21,6 +21,7 @@ import (
 // The first session expires while an upload part is in flight.
 // The S3 fixture accepts its replacement only with the matching signed access key.
 type transferRotation struct {
+	s3Endpoint string
 	mu         sync.Mutex
 	expiration time.Time
 	started    bool
@@ -29,7 +30,7 @@ type transferRotation struct {
 }
 
 func (s *transferRotation) getInfo(w http.ResponseWriter, r *http.Request) {
-	if r.Header.Get("Authorization") != "Bearer test-session" || r.URL.RawQuery != "user_uuid="+testUserUUID {
+	if r.Header.Get("Authorization") != "Bearer test-session" {
 		w.WriteHeader(403)
 		return
 	}
@@ -42,7 +43,7 @@ func (s *transferRotation) getInfo(w http.ResponseWriter, r *http.Request) {
 	if s.started && !time.Now().Before(s.expiration) {
 		c = temporaryCredentials{Key: "new-key", Secret: "new-secret", Token: "new-token", Expiration: time.Now().Add(time.Hour)}
 	}
-	_ = json.NewEncoder(w).Encode(map[string]any{"user_uuid": testUserUUID, "bucket": testBucket, "sts_credentials": c})
+	_ = json.NewEncoder(w).Encode(map[string]any{"data": testDriveInfo(s.s3Endpoint, c)})
 }
 
 func (s *transferRotation) proxy(t *testing.T, upstream string) *httptest.Server {
@@ -120,7 +121,8 @@ func TestFileUploadAcrossSessionExpiration(t *testing.T) {
 	backend := serveTestS3(t, host, "old-key,old-secret", "new-key,new-secret")
 	proxy := state.proxy(t, backend)
 	defer proxy.Close()
-	testDriveService(t, proxy.URL, http.HandlerFunc(state.getInfo))
+	state.s3Endpoint = proxy.URL
+	testDriveService(t, state.getInfo)
 	session, err := CurrentSession()
 	if err != nil {
 		t.Fatal(err)

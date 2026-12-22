@@ -64,7 +64,7 @@ chmod -R a+rX /opt/csgclaw/connector-packages
 独立升级 CSGClaw 后，需要镜像提供新的匹配包才能继续离线安装。
 该目录应由部署管理员提供，包含可信的可执行文件；复制流程拒绝符号链接和特殊文件。
 
-CSGClaw uses the hostname from the signed-in account’s `OpenCSGBaseURL` to build the Drive IAM URL `https://drive-iam.<hostname>` and S3 URL `https://drive.<hostname>`. Both services use HTTPS on the default port, regardless of the site’s path or port. For example, signing in at `https://qa.opencsg.com` selects `https://drive-iam.qa.opencsg.com` and `https://drive.qa.opencsg.com`. CSGClaw calls `getinfo?user_uuid=<uuid>` with the signed-in user's personal Access Key, verifies the returned UUID, and uses the bucket from Drive. Mounts and file operations use the same renewable S3 credentials. Each rclone process reads them from an authenticated loopback AWS credentials endpoint. When an S3 request needs signing within five minutes of expiration, rclone requests credentials again. All transfers and mounts share the result. Idle mounts do not refresh credentials.
+CSGClaw requests temporary S3 credentials from the signed-in Hub with `GET /api/v1/drive/iam/get-info` and the user's Bearer token. The Hub identifies the caller from the login. CSGClaw verifies the returned user UUID and personal bucket, then uses the S3 endpoint, region and STS credentials in `data` for file operations and mounts. Each rclone process requests credentials from an authenticated loopback endpoint. Within five minutes of expiry, the next request renews the shared session. Idle mounts do not trigger renewal.
 
 ## Windows without make
 
