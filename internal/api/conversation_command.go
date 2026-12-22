@@ -102,10 +102,3 @@ func messageMentions(message im.Message, userID string) bool {
 	}
 	return im.HasMentionTagForUser(message.Content, userID)
 }
-
-func conversationThreadRootID(message im.Message) string {
-	if message.RelatesTo == nil || strings.TrimSpace(message.RelatesTo.RelType) != im.RelationTypeThread {
-		return ""
-	}
-	return strings.TrimSpace(message.RelatesTo.EventID)
-}

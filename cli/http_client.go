@@ -91,26 +91,6 @@ func (c *APIClient) DeleteUser(ctx context.Context, channel, id string) error {
 	return c.Client.DeleteUser(ctx, channel, id)
 }
 
-func extractAPIError(resp *http.Response) error {
-	return apiclient.ExtractAPIError(resp)
-}
-
-func extractAPIErrorMessage(body []byte) string {
-	return apiclient.ExtractAPIErrorMessage(body)
-}
-
-func writeJSON(w io.Writer, v any) error {
-	return command.WriteJSON(w, v)
-}
-
 func renderAgentsTable(w io.Writer, agents []apitypes.Agent) error {
 	return command.RenderAgentsTable(w, agents)
-}
-
-func renderRoomsTable(w io.Writer, rooms []apitypes.Room) error {
-	return command.RenderRoomsTable(w, rooms)
-}
-
-func renderUsersTable(w io.Writer, users []apitypes.User) error {
-	return command.RenderUsersTable(w, users)
 }

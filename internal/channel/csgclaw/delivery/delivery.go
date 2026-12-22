@@ -620,18 +620,6 @@ func requestUserInputArgs(value any) (activity.RequestUserInputArgs, bool) {
 	return activity.RequestUserInputArgs{}, false
 }
 
-func userInputSnapshot(value any) (activity.UserInputSnapshot, bool) {
-	switch typed := value.(type) {
-	case activity.UserInputSnapshot:
-		return typed, true
-	case *activity.UserInputSnapshot:
-		if typed != nil {
-			return *typed, true
-		}
-	}
-	return activity.UserInputSnapshot{}, false
-}
-
 func cloneRequestUserInputArgs(input *activity.RequestUserInputArgs) *activity.RequestUserInputArgs {
 	if input == nil {
 		return nil

@@ -1951,30 +1951,6 @@ func appServerThreadIDFromResult(raw json.RawMessage) (string, error) {
 	return "", fmt.Errorf("thread result missing thread id")
 }
 
-func appServerPromptText(req PromptRequest) (string, error) {
-	if len(req.Prompt) == 0 {
-		return "", fmt.Errorf("prompt text is required")
-	}
-	parts := make([]string, 0, len(req.Prompt))
-	for _, block := range req.Prompt {
-		switch {
-		case block.Text != nil:
-			parts = append(parts, block.Text.Text)
-		case block.ResourceLink != nil || block.Resource != nil:
-			if text := textFromPromptBlock(block); strings.TrimSpace(text) != "" {
-				parts = append(parts, text)
-			}
-		default:
-			return "", fmt.Errorf("unsupported prompt content block for codex app-server")
-		}
-	}
-	text := strings.TrimSpace(strings.Join(parts, "\n\n"))
-	if text == "" {
-		return "", fmt.Errorf("prompt text is required")
-	}
-	return text, nil
-}
-
 func appServerPromptInput(req PromptRequest) ([]map[string]any, error) {
 	if len(req.Prompt) == 0 {
 		return nil, fmt.Errorf("prompt input is required")

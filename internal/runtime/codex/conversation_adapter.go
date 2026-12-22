@@ -2,14 +2,11 @@ package codex
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/sha256"
 	"csgclaw/internal/activity"
 	"csgclaw/internal/agentengine/contract"
 	"csgclaw/internal/diagnostics"
 	"csgclaw/internal/modelprovider"
 	workerworkspace "csgclaw/internal/runtime/workspace"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -18,7 +15,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -569,8 +565,6 @@ func runtimeEventPhase(event activity.RuntimeEvent) string {
 	return strings.TrimSpace(strings.ToLower(phase))
 }
 
-var safeInputNamePattern = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
-
 func (a *ConversationAdapter) prepareInput(ctx context.Context, turnID contract.TurnID, input []contract.InputPart) ([]PromptContentBlock, func(), *contract.TurnError) {
 	needsWorkspace, needsCopies := false, false
 	for _, part := range input {
@@ -609,7 +603,7 @@ func (a *ConversationAdapter) prepareInput(ctx context.Context, turnID contract.
 			cleanup()
 			return nil, cleanup, a.runtimeInputFileUnavailable("prepare_input_root", err)
 		}
-		turnDir, err = makeRootTempDir(workspaceRoot, inputRoot, safeInputName(string(turnID))+"-")
+		turnDir, err = workerworkspace.MakeInputDir(workspaceRoot, inputRoot, turnID)
 		if err != nil {
 			cleanup()
 			return nil, cleanup, a.runtimeInputFileUnavailable("prepare_turn_directory", err)
@@ -639,7 +633,7 @@ func (a *ConversationAdapter) prepareInput(ctx context.Context, turnID contract.
 			return nil, func() {}, a.runtimeInputFileUnavailable("resolve_input", fmt.Errorf("input file is unresolved"))
 		}
 		mediaType := strings.ToLower(strings.TrimSpace(part.File.Resolved.MediaType))
-		path, err := copyVerifiedInput(ctx, workspaceRoot, workspace, turnDir, index, *part.File)
+		path, err := workerworkspace.CopyVerifiedInput(ctx, workspaceRoot, workspace, turnDir, index, *part.File)
 		if err != nil {
 			cleanup()
 			return nil, func() {}, a.runtimeInputFileUnavailable("copy_input", err)
@@ -657,81 +651,6 @@ func (a *ConversationAdapter) prepareInput(ctx context.Context, turnID contract.
 func (a *ConversationAdapter) runtimeInputFileUnavailable(stage string, err error) *contract.TurnError {
 	slog.Warn("Runtime input file unavailable", "runtime_id", strings.TrimSpace(a.runtimeID), "stage", stage, "error", err)
 	return &contract.TurnError{Code: contract.ErrorFileUnavailable, Message: "Runtime input file is unavailable"}
-}
-
-func copyVerifiedInput(ctx context.Context, root *os.Root, workspace, turnDir string, index int, input contract.InputFile) (string, error) {
-	if input.Resolved == nil {
-		return "", fmt.Errorf("input file %q is unresolved", input.ID)
-	}
-	source, err := input.Resolved.Open(ctx)
-	if err != nil {
-		return "", fmt.Errorf("open input file %q: %w", input.Resolved.Name, err)
-	}
-	defer source.Close()
-	name := fmt.Sprintf("%03d-%s-%s", index, safeInputName(input.ID), safeInputName(filepath.Base(input.Resolved.Name)))
-	destination := filepath.Join(turnDir, name)
-	suffix, err := randomInputSuffix()
-	if err != nil {
-		return "", fmt.Errorf("create Runtime-local input name %q: %w", input.Resolved.Name, err)
-	}
-	temporary := destination + ".tmp-" + suffix
-	target, err := root.OpenFile(temporary, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
-		return "", fmt.Errorf("create Runtime-local input %q: %w", input.Resolved.Name, err)
-	}
-	hash := sha256.New()
-	_, copyErr := io.Copy(io.MultiWriter(target, hash), source)
-	closeErr := target.Close()
-	if copyErr != nil || closeErr != nil {
-		_ = root.Remove(temporary)
-		return "", fmt.Errorf("copy input file %q: %v", input.Resolved.Name, errors.Join(copyErr, closeErr))
-	}
-	actualHash := fmt.Sprintf("%x", hash.Sum(nil))
-	if !strings.EqualFold(actualHash, strings.TrimSpace(input.Resolved.SHA256)) {
-		_ = root.Remove(temporary)
-		return "", fmt.Errorf("input file %q SHA-256 does not match", input.Resolved.Name)
-	}
-	if err := root.Rename(temporary, destination); err != nil {
-		_ = root.Remove(temporary)
-		return "", fmt.Errorf("activate Runtime-local input %q: %w", input.Resolved.Name, err)
-	}
-	return filepath.Join(workspace, destination), nil
-}
-
-func makeRootTempDir(root *os.Root, parent, prefix string) (string, error) {
-	for range 100 {
-		suffix, err := randomInputSuffix()
-		if err != nil {
-			return "", err
-		}
-		name := filepath.Join(parent, prefix+suffix)
-		if err := root.Mkdir(name, 0o700); err == nil {
-			return name, nil
-		} else if !errors.Is(err, os.ErrExist) {
-			return "", err
-		}
-	}
-	return "", fmt.Errorf("create unique Runtime-local input directory")
-}
-
-func randomInputSuffix() (string, error) {
-	value := make([]byte, 8)
-	if _, err := rand.Read(value); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(value), nil
-}
-
-func safeInputName(value string) string {
-	value = safeInputNamePattern.ReplaceAllString(strings.TrimSpace(value), "_")
-	value = strings.Trim(value, "._-")
-	if value == "" {
-		return "input"
-	}
-	if len(value) > 80 {
-		return value[:80]
-	}
-	return value
 }
 
 func emitTurnEvent(ctx context.Context, sink contract.EventSink, event contract.TurnEvent) error {

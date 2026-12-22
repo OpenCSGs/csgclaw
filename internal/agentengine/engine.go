@@ -72,18 +72,6 @@ type conversationControl struct {
 	done   chan struct{}
 }
 
-type interactionState uint8
-
-const (
-	interactionPending interactionState = iota
-	interactionResolving
-)
-
-type pendingInteraction struct {
-	request InteractionRequest
-	state   interactionState
-}
-
 type activeTurn struct {
 	emitMu              sync.Mutex
 	agentID             string
@@ -93,7 +81,6 @@ type activeTurn struct {
 	cancel              context.CancelFunc
 	done                chan struct{}
 	runtime             conversationRuntimeAdapter
-	interactions        map[string]*pendingInteraction
 	sequence            uint64
 	events              []TurnEvent
 	result              TurnResult
@@ -622,11 +609,10 @@ func (e *Engine) admit(ctx context.Context, identity conversationIdentity, reque
 func newActiveTurn(ctx context.Context, request TurnRequest) *activeTurn {
 	runCtx, cancel := context.WithCancel(ctx)
 	return &activeTurn{
-		request:      cloneTurnRequest(request),
-		ctx:          runCtx,
-		cancel:       cancel,
-		done:         make(chan struct{}),
-		interactions: make(map[string]*pendingInteraction),
+		request: cloneTurnRequest(request),
+		ctx:     runCtx,
+		cancel:  cancel,
+		done:    make(chan struct{}),
 	}
 }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { workingParticipantForProgress } from "./turnWorkingParticipant";
+import { turnParticipantBinding } from "./turnWorkingParticipant";
 import type { IMMessage } from "./conversations";
 import type { ConversationWorkingParticipant } from "@/components/business/ConversationPane/types";
 const message: IMMessage = {
@@ -31,8 +31,8 @@ describe("turn control binding", () => {
       { ...participant, roomID: "other" },
       { ...participant, threadRootID: "thread" },
     ];
-    expect(workingParticipantForProgress(message, "room", others)).toBeUndefined();
-    expect(workingParticipantForProgress(message, "room", [...others, participant])).toBe(participant);
+    expect(turnParticipantBinding(message, "room", others)).toBeUndefined();
+    expect(turnParticipantBinding(message, "room", [...others, participant])?.control).toBe(participant);
   });
   it("never attaches a new turn's stop control to a completed message", () => {
     const ended = {
@@ -50,19 +50,19 @@ describe("turn control binding", () => {
         },
       },
     };
-    expect(workingParticipantForProgress(ended, "room", [participant])).toBeUndefined();
+    const binding = turnParticipantBinding(ended, "room", [participant]);
+    expect(binding?.participant).toBe(participant);
+    expect(binding?.control).toBeUndefined();
   });
   it("matches thread replies and declines ambiguous or unidentified requests", () => {
     const reply = { ...message, relates_to: { rel_type: "m.thread", event_id: "thread" } };
     const threadParticipant = { ...participant, threadRootID: "thread" };
-    expect(workingParticipantForProgress(reply, "room", [participant, threadParticipant])).toBe(threadParticipant);
+    expect(turnParticipantBinding(reply, "room", [participant, threadParticipant])?.control).toBe(threadParticipant);
     expect(
-      workingParticipantForProgress(message, "room", [participant, { ...participant, leaseID: "second" }]),
+      turnParticipantBinding(message, "room", [participant, { ...participant, leaseID: "second" }]),
     ).toBeUndefined();
     expect(
-      workingParticipantForProgress({ ...message, metadata: { csgclaw: message.metadata?.csgclaw } }, "room", [
-        participant,
-      ]),
+      turnParticipantBinding({ ...message, metadata: { csgclaw: message.metadata?.csgclaw } }, "room", [participant]),
     ).toBeUndefined();
   });
 });

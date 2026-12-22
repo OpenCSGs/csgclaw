@@ -13,7 +13,7 @@ import { PendingTurnReplies } from "./PendingTurnReplies";
 import { PendingMessageQueue } from "./PendingMessageQueue/PendingMessageQueue";
 import { TaskConversationControls } from "../TaskConversationControls/TaskConversationControls";
 import { WorkingTurnControls } from "@/components/business/ConversationPane/WorkingTurnControls";
-import { workingParticipantForProgress, workingParticipantForTurnMessage } from "@/models/turnWorkingParticipant";
+import { turnParticipantBinding } from "@/models/turnWorkingParticipant";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { errorMessage } from "@/api/client";
 import { useOptionalWorkspaceControllerContext } from "@/hooks/workspace";
@@ -359,18 +359,22 @@ function ConversationPaneContent({
       tools.controller.state.activeID === "thread";
     const threadMessages =
       threadVisible && activeThreadView?.root ? [activeThreadView.root, ...(activeThreadView.replies ?? [])] : [];
-    for (const message of [...visibleMessages, ...threadMessages]) {
-      const represented = workingParticipantForTurnMessage(message, conversation.id, workingParticipantsWithActivity);
-      if (represented) moved.add(represented);
-      const participant = workingParticipantForProgress(message, conversation.id, workingParticipantsWithActivity);
-      if (!message.id || !participant) continue;
-      if (
-        participant.outputTokensPerSecond ||
-        participant.showContextUsage ||
-        participant.contextUsage ||
-        (participant.canStop && onStopWorkingTurn)
-      ) {
-        byMessage.set(message.id, participant);
+    for (const messages of [visibleMessages, threadMessages]) {
+      if (!workingParticipantsWithActivity.length) break;
+      for (const message of messages) {
+        const binding = turnParticipantBinding(message, conversation.id, workingParticipantsWithActivity);
+        if (!binding) continue;
+        moved.add(binding.participant);
+        const participant = binding.control;
+        if (!message.id || !participant) continue;
+        if (
+          participant.outputTokensPerSecond ||
+          participant.showContextUsage ||
+          participant.contextUsage ||
+          (participant.canStop && onStopWorkingTurn)
+        ) {
+          byMessage.set(message.id, participant);
+        }
       }
     }
     return {

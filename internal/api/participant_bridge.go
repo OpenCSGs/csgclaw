@@ -1039,19 +1039,6 @@ func (h *Handler) runtimeAgentIDForBridgeID(id string) string {
 	}
 }
 
-func hasLaterMessageFrom(messages []im.Message, senderID string) bool {
-	senderID = strings.TrimSpace(senderID)
-	if senderID == "" {
-		return false
-	}
-	for _, message := range messages {
-		if message.SenderID == senderID {
-			return true
-		}
-	}
-	return false
-}
-
 func (h *Handler) handleParticipantSendMessage(w http.ResponseWriter, r *http.Request, participantID string) {
 	if h.im == nil {
 		http.Error(w, "im service is not configured", http.StatusServiceUnavailable)
@@ -1099,28 +1086,6 @@ func (h *Handler) handleParticipantSendMessage(w http.ResponseWriter, r *http.Re
 	writeJSON(w, http.StatusOK, map[string]string{"message_id": message.ID})
 }
 
-func (h *Handler) ensureParticipantActivityTurnRoot(roomID, participantID string) (string, error) {
-	if rootID, ok := h.participantActivityTurnRoot(roomID, participantID); ok {
-		h.setParticipantActivityTurnRoot(roomID, participantID, rootID)
-		return rootID, nil
-	}
-	message, err := h.im.DeliverMessage(im.DeliverMessageRequest{
-		RoomID:   roomID,
-		SenderID: participantID,
-		Content:  participantActivityTurnPlaceholderText,
-	})
-	if err != nil {
-		return "", err
-	}
-	rootID := strings.TrimSpace(message.ID)
-	if rootID == "" {
-		return "", fmt.Errorf("create participant activity turn root: empty message id")
-	}
-	h.setParticipantActivityTurnRoot(roomID, participantID, rootID)
-	h.publishMessageCreated(roomID, participantID, message)
-	return rootID, nil
-}
-
 func (h *Handler) participantActivityTurnRoot(roomID, participantID string) (string, bool) {
 	key := participantActivityTurnKey(roomID, participantID)
 	if key == "" {
@@ -1140,24 +1105,6 @@ func (h *Handler) participantActivityTurnRoot(roomID, participantID string) (str
 		return "", false
 	}
 	return turn.rootMessageID, true
-}
-
-func (h *Handler) setParticipantActivityTurnRoot(roomID, participantID, rootMessageID string) {
-	key := participantActivityTurnKey(roomID, participantID)
-	rootMessageID = strings.TrimSpace(rootMessageID)
-	if key == "" || rootMessageID == "" {
-		return
-	}
-
-	h.participantActivityTurnsMu.Lock()
-	defer h.participantActivityTurnsMu.Unlock()
-	if h.participantActivityTurns == nil {
-		h.participantActivityTurns = make(map[string]participantActivityTurn)
-	}
-	h.participantActivityTurns[key] = participantActivityTurn{
-		rootMessageID: rootMessageID,
-		updatedAt:     time.Now(),
-	}
 }
 
 func (h *Handler) clearParticipantActivityTurnRoot(roomID, participantID string) {
