@@ -26,6 +26,12 @@ import (
 type appPlatformToolHandler func(context.Context, *mcp.CallToolRequest, map[string]any) (any, error)
 
 func (h *Handler) addAppPlatformTool(agentID, name, description string, properties map[string]any, required []string, readOnly bool, handler appPlatformToolHandler) {
+	h.addScopedPlatformTool(h.scopeAppPlatformRoomTool, agentID, name, description, properties, required, readOnly, handler)
+}
+
+type platformRoomScope func(string, string, *mcp.CallToolRequest, map[string]any) error
+
+func (h *Handler) addScopedPlatformTool(scope platformRoomScope, agentID, name, description string, properties map[string]any, required []string, readOnly bool, handler appPlatformToolHandler) {
 	if h.platformDiscovery && managerOperation(name) && !h.agentPlatformManager(agentID) {
 		return
 	}
@@ -59,7 +65,7 @@ func (h *Handler) addAppPlatformTool(agentID, name, description string, properti
 		if len(request.Params.Arguments) > 0 && (json.Unmarshal(request.Params.Arguments, &args) != nil || args == nil) {
 			return platformToolFailure(fmt.Errorf("invalid tool arguments")), nil
 		}
-		if err := h.scopeAppPlatformRoomTool(agentID, name, request, args); err != nil {
+		if err := scope(agentID, name, request, args); err != nil {
 			return platformToolFailure(err), nil
 		}
 		if name == computerUseToolName {
@@ -110,6 +116,9 @@ func (h *Handler) scopeAppPlatformRoomTool(agentID, name string, request *mcp.Ca
 		}
 	}
 	if request.Params.Meta["x-codex-turn-metadata"] == nil {
+		if desktop {
+			return fmt.Errorf("active desktop room turn required")
+		}
 		if scion {
 			return fmt.Errorf("active Scion conversation required")
 		}
@@ -171,17 +180,12 @@ func (h *Handler) scopeDSHAppPlatformRoomTool(agentID, name, token string, args 
 
 func (h *Handler) scopeAppPlatformRoomConversation(agentID, name, conversation, sourceID string, args map[string]any) error {
 	autonomousTask := strings.HasPrefix(name, "autonomous_task")
-	if !strings.HasPrefix(conversation, "csgclaw-im:") {
-		if strings.HasPrefix(name, "room_scion_") {
-			return fmt.Errorf("active Scion conversation required")
+	prefix, scope, ok := strings.Cut(conversation, ":room:")
+	if !strings.HasPrefix(prefix, "csgclaw-im:") || !ok {
+		if name == computerUseToolName {
+			return fmt.Errorf("active desktop room turn required")
 		}
-		if autonomousTask {
-			return fmt.Errorf("this tool requires an active autonomous room turn")
-		}
-		return nil
-	}
-	_, scope, ok := strings.Cut(conversation, ":room:")
-	if !ok {
+
 		if strings.HasPrefix(name, "room_scion_") {
 			return fmt.Errorf("active Scion conversation required")
 		}
@@ -205,7 +209,10 @@ func (h *Handler) scopeAppPlatformRoomConversation(agentID, name, conversation, 
 		}
 		return nil
 	}
-	if name == "computer_use" || strings.HasPrefix(name, "browser_") {
+	if name == computerUseToolName && (prefix == "csgclaw-im:" || strings.TrimSpace(roomID) == "") {
+		return fmt.Errorf("invalid desktop room binding")
+	}
+	if name == computerUseToolName || strings.HasPrefix(name, "browser_") {
 		args["room_id"] = roomID
 		if name == "browser_screenshot" {
 			args["thread_root_id"] = ""

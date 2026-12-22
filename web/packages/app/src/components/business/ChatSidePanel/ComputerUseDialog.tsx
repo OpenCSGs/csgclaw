@@ -88,7 +88,11 @@ export function ComputerUseDialog({ room, t }: Props) {
     try {
       const next = await desktopCommand(room, { action: "stop" }, id);
       await client.cancelQueries({ queryKey: shareKey(room) });
-      client.setQueryData(shareKey(room), { enabled: true, state: next });
+      client.setQueryData<Awaited<ReturnType<typeof desktopAvailable>>>(shareKey(room), (prev) => ({
+        ...prev,
+        enabled: true,
+        state: next,
+      }));
     } catch (err) {
       setStopError(desktopErrorCode(err) === "desktop_share_changed" ? "desktop_share_changed" : "stopFailed");
       setOpen(true);
@@ -147,7 +151,13 @@ export function ComputerUseDialog({ room, t }: Props) {
   );
 }
 
-export function WindowApproval({ room, t, requestID, disabled }: Props & { requestID: string; disabled: boolean }) {
+export function WindowApproval({
+  room,
+  t,
+  requestID,
+  disabled,
+  app,
+}: Props & { requestID: string; disabled: boolean; app?: string }) {
   const [open, setOpen] = useState(false);
   return (
     <DialogRoot open={open} onOpenChange={setOpen}>
@@ -156,7 +166,7 @@ export function WindowApproval({ room, t, requestID, disabled }: Props & { reque
           {t("computerUse.chooseWindow")}
         </Button>
       </DialogTrigger>
-      {open ? <Desktop room={room} t={t} requestID={requestID} onShared={() => setOpen(false)} /> : null}
+      {open ? <Desktop room={room} t={t} requestID={requestID} app={app} onShared={() => setOpen(false)} /> : null}
     </DialogRoot>
   );
 }
@@ -173,6 +183,7 @@ function Desktop({
   stopping,
   stopError,
   requestID,
+  app,
   onShared,
 }: Props & {
   state?: DesktopState;
@@ -180,6 +191,7 @@ function Desktop({
   stopping?: boolean;
   stopError?: string;
   requestID?: string;
+  app?: string;
   onShared?: () => void;
 }) {
   const client = useQueryClient();
@@ -308,7 +320,11 @@ function Desktop({
       } else {
         const result = await desktopCommand(room, requestID ? { ...command, approval_id: requestID } : command);
         await client.cancelQueries({ queryKey: shareKey(room) });
-        client.setQueryData(shareKey(room), { enabled: true, state: result });
+        client.setQueryData<Awaited<ReturnType<typeof desktopAvailable>>>(shareKey(room), (prev) => ({
+          ...prev,
+          enabled: true,
+          state: result,
+        }));
         if (active.current && result.shared) onShared?.();
       }
     } catch (err) {
@@ -341,7 +357,8 @@ function Desktop({
   const notice = stopError || error || (inputMissing ? "desktop_input_permission" : "");
   const marker = preview?.marker ?? (last?.point ? last : undefined);
   const point = marker?.point;
-  const selection = windows?.find((window) => window.id === selectedWindow);
+  const choices = app ? windows?.filter((window) => window.app === app) : windows;
+  const selection = choices?.find((window) => window.id === selectedWindow);
   const tr = (label: string) => t(`computerUse.${label}`);
   return (
     <DialogContent scrollBody className={shared ? styles.dialog : undefined}>
@@ -375,7 +392,6 @@ function Desktop({
                           setScope(value);
                           setError("");
                           setWindows(null);
-                          setPermission("once");
                           setSelectedWindow(0);
                           if (value === "window") void run({ action: "list_windows" });
                         }}
@@ -410,17 +426,17 @@ function Desktop({
                     setSelectedWindow(Number(value));
                     setError("");
                   }}
-                  disabled={busy || !windows?.length}
+                  disabled={busy || !choices?.length}
                   placeholder={
                     busy && !windows
                       ? tr("loadingWindows")
-                      : windows?.length === 0
+                      : choices?.length === 0
                         ? tr("noWindows")
                         : tr("chooseWindow")
                   }
                   searchPlaceholder={tr("searchWindows")}
                   emptyLabel={tr("noMatch")}
-                  options={(windows ?? []).map((w) => ({
+                  options={(choices ?? []).map((w) => ({
                     value: String(w.id),
                     label:
                       ([w.app, w.title !== w.app ? w.title : ""].filter(Boolean).join(" · ") || tr("untitledWindow")) +

@@ -63,7 +63,7 @@ func TestDesktopRoundTripBenchmark(t *testing.T) {
 			if err = s.Share(t.Context(), room.ID, 42); err != nil {
 				t.Fatal(err)
 			}
-			h.registerComputerUseTools("agent-dev")
+			registerDesktopFixture(h, room.ID, "agent-dev")
 			client := taskMCPClient(t, h, "agent-dev")
 			var calls, images, imageBytes int
 			var revision any

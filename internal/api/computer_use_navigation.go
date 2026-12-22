@@ -132,7 +132,10 @@ func navigateDesktop(ctx context.Context, e computeruse.Executor, window uint32,
 		}
 		input := computeruse.Command{Action: "scroll", WindowID: window, FrameRevision: frame.FrameRevision, CoordinateSpace: "normalized", X: 500, Y: 500, DeltaY: &delta}
 		action, err := e.Do(ctx, input)
-		if err != nil || action.Effect == "partial" {
+		if err != nil {
+			return nil, err
+		}
+		if action.Effect == "partial" {
 			return map[string]any{"reason": "input_uncertain", "scrolls": len(history), "next": "Inspect the window before continuing."}, nil
 		}
 		history = append(history, direction)

@@ -28,6 +28,13 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+// Supply the fixture room in place of a live Codex or DSH session.
+func registerDesktopFixture(h *Handler, room, agent string) {
+	h.registerDesktopTool(agent, func(id, name string, _ *mcp.CallToolRequest, args map[string]any) error {
+		return h.scopeAppPlatformRoomConversation(id, name, "csgclaw-im:fixture:room:"+room, "", args)
+	})
+}
+
 func screenshotRevision(t *testing.T, result *mcp.CallToolResult, windowID uint32) uint64 {
 	t.Helper()
 	if result.StructuredContent != nil || len(result.Content) != 2 {
@@ -135,8 +142,8 @@ func TestComputerUseRoomPreview(t *testing.T) {
 		return w
 	}
 
-	h.registerComputerUseTools("agent-dev")
-	h.registerComputerUseTools("agent-outsider")
+	registerDesktopFixture(h, room.ID, "agent-dev")
+	registerDesktopFixture(h, room.ID, "agent-outsider")
 	client := taskMCPClient(t, h, "agent-dev")
 	outsider := taskMCPClient(t, h, "agent-outsider")
 	args := map[string]any{"room_id": room.ID, "action": "screenshot"}
@@ -270,7 +277,7 @@ func TestComputerUseShareRequestCard(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("CSGCLAW_COMPUTER_USE_SHARE_WAIT", "1ms")
-	h.registerComputerUseTools("agent-dev")
+	registerDesktopFixture(h, room.ID, "agent-dev")
 	client := taskMCPClient(t, h, "agent-dev")
 	denyTaskTool(t, client, "computer_use", map[string]any{"room_id": room.ID, "action": "screenshot"})
 
@@ -396,7 +403,7 @@ func TestComputerUseDeclineFlow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.registerComputerUseTools("agent-dev")
+	registerDesktopFixture(h, room.ID, "agent-dev")
 	client := taskMCPClient(t, h, "agent-dev")
 	args := map[string]any{"room_id": room.ID, "action": "screenshot"}
 
@@ -457,7 +464,7 @@ func TestComputerUseExpiredApproval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.registerComputerUseTools("agent-dev")
+	registerDesktopFixture(h, room.ID, "agent-dev")
 	client := taskMCPClient(t, h, "agent-dev")
 	denyTaskTool(t, client, "computer_use", map[string]any{"room_id": room.ID, "action": "screenshot"})
 
@@ -587,7 +594,7 @@ func TestComputerUseWindowShareAuthorization(t *testing.T) {
 		}
 		return w
 	}
-	h.registerComputerUseTools("agent-dev")
+	registerDesktopFixture(h, room.ID, "agent-dev")
 	client := taskMCPClient(t, h, "agent-dev")
 	send(http.MethodPost, "", `{"action":"share","window_id":42}`, 400)
 	send(http.MethodPost, "", `{"action":"list_windows"}`, 200)
@@ -861,7 +868,7 @@ func TestComputerUseApprovalRechecksAgentToolState(t *testing.T) {
 		t.Fatal(err)
 	}
 	const agentID = "agent-dev"
-	h.registerComputerUseTools(agentID)
+	registerDesktopFixture(h, room.ID, agentID)
 	client := taskMCPClient(t, h, agentID)
 	toolDone := make(chan error, 1)
 	go func() {
@@ -1025,7 +1032,7 @@ func TestComputerUseInvalidCommandsDoNotRequestApproval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.registerComputerUseTools("agent-dev")
+	registerDesktopFixture(h, room.ID, "agent-dev")
 	client := taskMCPClient(t, h, "agent-dev")
 	before, err := h.im.ListMessages(room.ID)
 	if err != nil {
@@ -1290,7 +1297,7 @@ func TestComputerUseWindowApprovalNarrowsWaitingScreenshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.registerComputerUseTools("agent-dev")
+	registerDesktopFixture(h, room.ID, "agent-dev")
 	client := taskMCPClient(t, h, "agent-dev")
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
@@ -1569,5 +1576,93 @@ func TestDesktopMixedStop(t *testing.T) {
 				t.Fatalf("unrelated turn blocked: %v", err)
 			}
 		})
+	}
+}
+
+func TestComputerUseRequiresBoundRoom(t *testing.T) {
+	h := newAppTaskTestHandler(t)
+	args := map[string]any{"room_id": "supplied"}
+	for _, conversation := range []string{"", "feishu:room:foreign", "csgclaw-im:binding", "csgclaw-im:binding:room:", "csgclaw-im::room:other"} {
+		if err := h.scopeAppPlatformRoomConversation("agent-dev", computerUseToolName, conversation, "", args); err == nil {
+			t.Fatalf("accepted %q", conversation)
+		}
+	}
+	if err := h.scopeAppPlatformRoomConversation("agent-dev", computerUseToolName, "csgclaw-im:binding:room:bound:thread:thread", "", args); err != nil || args["room_id"] != "bound" {
+		t.Fatalf("binding: %v %v", args, err)
+	}
+	req := &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{}}
+	if err := h.scopeAppPlatformRoomTool("agent-dev", computerUseToolName, req, args); err == nil {
+		t.Fatal("accepted unbound MCP request")
+	}
+}
+
+type pendingDesktopDriver struct{ entered, release chan struct{} }
+
+func (d pendingDesktopDriver) Execute(ctx context.Context, c computeruse.Command) ([]byte, error) {
+	close(d.entered)
+	select {
+	case <-d.release:
+		return []byte("frame"), nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+func TestDesktopPendingGrantDoesNotBlockDenial(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	d := pendingDesktopDriver{make(chan struct{}), make(chan struct{})}
+	session := computeruse.New(d)
+	defer session.Close()
+	defer cancel()
+	var s computerUseApprovalStore
+	a, _, _, err := s.openRequest(session, "a", "agent", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- s.share(ctx, session, "a", 0, a.ID, "", nil) }()
+	select {
+	case <-d.entered:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	b, _, _, err := s.openRequest(session, "b", "agent", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.deny(b.ID, "b"); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.deny(a.ID, "a"); err != nil {
+		t.Fatal(err)
+	}
+	close(d.release)
+	if err = <-done; !errors.Is(err, errComputerUseApprovalUnknown) || session.State("a").Shared {
+		t.Fatalf("invalidated approval survived: %v", err)
+	}
+}
+
+func TestDesktopAppRequestRejectsFullShare(t *testing.T) {
+	h := newAppTaskTestHandler(t)
+	d := &computerUseTestDriver{}
+	session := computeruse.New(d)
+	defer session.Close()
+	h.computerUseOnce.Do(func() { h.computerUseSession = session })
+	room, err := h.im.CreateRoom(im.CreateRoomRequest{Title: "App", CreatorID: "admin", MemberIDs: []string{"dev"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, _, err := h.requestDesktop(t.Context(), room.ID, "agent-dev", true, "Editor", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	messages, err := h.im.ListMessages(room.ID)
+	if err != nil || len(messages) == 0 || !strings.Contains(messages[len(messages)-1].Content, "Editor") {
+		t.Fatalf("missing application: %v", err)
+	}
+	if err = h.computerUseApprovals.share(t.Context(), session, room.ID, 0, w.ID, "", nil); !errors.Is(err, computeruse.ErrScope) || len(d.commands) > 0 || session.State(room.ID).Shared {
+		t.Fatalf("broadened app request: %v", err)
+	}
+	if _, _, err = h.requestDesktop(t.Context(), room.ID, "agent-dev", false, "", ""); !errors.Is(err, computeruse.ErrBusy) {
+		t.Fatalf("merged different scopes: %v", err)
 	}
 }

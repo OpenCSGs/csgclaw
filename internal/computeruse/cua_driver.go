@@ -327,7 +327,7 @@ func (d *CuaDriver) execute(ctx, request context.Context, cmd Command) ([]byte, 
 		}
 		if g := cmd.grant; g != nil {
 			key := WindowKey(window.Title)
-			if g.WindowKey != "" && g.WindowKey != key {
+			if (g.ExpectedApp != "" && g.ExpectedApp != window.App) || (g.WindowKey != "" && g.WindowKey != key) {
 				return nil, ErrWindowGone
 			}
 			if g.Remember {
@@ -385,6 +385,20 @@ func (d *CuaDriver) execute(ctx, request context.Context, cmd Command) ([]byte, 
 		return nil, err
 	}
 	return d.action(ctx, request, cmd, window)
+}
+
+// Recheck the window after get_window_state, which can race with a close.
+func (w cuaWindow) checkCapture(current cuaWindow) error {
+	switch {
+	case current.ID == 0:
+		return errWindowClosed
+	case current.selection != w.selection:
+		return ErrWindowGone
+	case current.bounds() != w.bounds():
+		return ErrWindowChanged
+	default:
+		return nil
+	}
 }
 
 func (d *CuaDriver) screenshot(ctx context.Context, id uint32, window cuaWindow, native bool, controls *[]Element) ([]byte, error) {
@@ -452,8 +466,8 @@ func (d *CuaDriver) screenshot(ctx context.Context, id uint32, window cuaWindow,
 			if err := d.list(ctx); err != nil {
 				return nil, err
 			}
-			if current := d.windows[id]; current.selection != window.selection || current.bounds() != bounds {
-				return nil, ErrWindowChanged
+			if err := window.checkCapture(d.windows[id]); err != nil {
+				return nil, err
 			}
 			if controls != nil {
 				var tree windowTree

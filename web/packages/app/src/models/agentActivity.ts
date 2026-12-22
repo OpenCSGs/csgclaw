@@ -407,6 +407,7 @@ export function desktopApproval(metadata: IMMessage["metadata"] | undefined) {
   const request = recordValue(recordValue(metadata?.csgclaw)?.computer_use_request);
   return {
     requestID: stringValue(request?.request_id),
+    app: stringValue(request?.app),
     roomID: stringValue(request?.room_id),
     status: stringValue(request?.status),
   };

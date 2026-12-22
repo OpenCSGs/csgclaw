@@ -81,7 +81,12 @@ func parseDesktopPlan(args map[string]any, base computeruse.Command, windowOnly 
 				return nil, computeruse.ErrScope
 			}
 			check := step.Command
-			if step.Condition == "screen_changed" && i > 0 && check.FrameRevision == 0 {
+			if step.Condition == "screen_changed" && i > 0 {
+				prev := steps[i-1]
+				if prev.Condition == "window_opened" || prev.Condition == "window_closed" || prev.Action == "activate_window" && base.FrameRevision == 0 {
+					return nil, computeruse.ErrFrame
+				}
+				// Every other preceding step produces a frame or a comparison baseline.
 				check.FrameRevision = 1
 			}
 			if err := step.Wait.Validate(check); err != nil {
@@ -209,6 +214,7 @@ func runDesktopPlan(ctx context.Context, exec computeruse.Executor, steps []desk
 			}
 			var matched bool
 			frame, matched, err = exec.WaitFor(ctx, cmd, step.Wait)
+			followUp = computeruse.Command{}
 			if err == nil {
 				meta["matched"] = matched
 			}

@@ -45,6 +45,7 @@ func applicationID(ctx context.Context, pid uint32) string {
 
 // Grant is internal to the operator and never decoded from an MCP command.
 type Grant struct {
+	ExpectedApp string
 	verified    bool
 	WindowKey   string
 	Agent       string

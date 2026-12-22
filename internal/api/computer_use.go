@@ -58,6 +58,7 @@ type computerUseApproval struct {
 	ID        string
 	RoomID    string
 	AgentID   string
+	target    desktopTarget
 	ExpiresAt time.Time
 	messageID string
 	senderID  string
@@ -66,7 +67,11 @@ type computerUseApproval struct {
 	shareID   string
 }
 
+type desktopTarget struct{ app, title string }
+
 type computerUseApprovalStore struct {
+	opening *desktopOpening
+
 	stopped             map[desktopTurnKey]func() bool
 	boundID             string
 	unidentifiedShareID string
@@ -74,6 +79,34 @@ type computerUseApprovalStore struct {
 	mu                  sync.Mutex
 	byID                map[string]*computerUseApproval
 	activePermission    desktopPermission
+}
+
+// Only one driver can open a share. Reserve it while dropping the approval
+// lock for IPC. No tool may consume the new share until the opener commits.
+type desktopOpening struct {
+	room       string
+	permission *desktopPermission
+	cancel     context.CancelFunc
+}
+
+func (s *computerUseApprovalStore) driverLocked(ctx context.Context, room string, p *desktopPermission, run func(context.Context) error) (err error) {
+	if s.opening != nil {
+		return computeruse.ErrBusy
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	s.opening = &desktopOpening{room: room, permission: p, cancel: cancel}
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.opening = nil
+		// A delete or revoke that won the lock must also invalidate a late
+		// driver success, even when the driver ignored cancellation.
+		if ctx.Err() != nil {
+			err = ctx.Err()
+		}
+	}()
+	return run(ctx)
 }
 
 // openRequest returns the active share or joins an approval. Check for a share
@@ -84,10 +117,10 @@ func (s *computerUseApprovalStore) openRequest(session *computeruse.Session, roo
 }
 
 func (s *computerUseApprovalStore) openTurnRequest(session *computeruse.Session, room, agentID string, ttl time.Duration, turn *desktopLease) (*computerUseWaiter, bool, string, error) {
-	return s.openWithPermission(session, room, agentID, ttl, turn, nil)
+	return s.openWithPermission(session, room, agentID, ttl, turn, desktopTarget{}, nil)
 }
 
-func (s *computerUseApprovalStore) openWithPermission(session *computeruse.Session, room, agentID string, ttl time.Duration, turn *desktopLease, restore func() (string, error)) (*computerUseWaiter, bool, string, error) {
+func (s *computerUseApprovalStore) openWithPermission(session *computeruse.Session, room, agentID string, ttl time.Duration, turn *desktopLease, target desktopTarget, restore func() (string, error)) (*computerUseWaiter, bool, string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -111,11 +144,17 @@ func (s *computerUseApprovalStore) openWithPermission(session *computeruse.Sessi
 		}
 		delete(s.stopped, key)
 	}
-	if current := session.State(room); current.Shared {
-		if current.Owner != "" && current.Owner != agentID {
-			return nil, false, "", computeruse.ErrBusy
+	if s.opening != nil && s.opening.room == room {
+		return nil, false, "", computeruse.ErrBusy
+	}
+	if session.SharingRoom(room) {
+		current := session.State(room)
+		if current.Shared {
+			if current.Owner != "" && current.Owner != agentID {
+				return nil, false, "", computeruse.ErrBusy
+			}
+			return nil, false, current.ShareID, nil
 		}
-		return nil, false, current.ShareID, nil
 	}
 	if s.byID == nil {
 		s.byID = make(map[string]*computerUseApproval)
@@ -130,6 +169,9 @@ func (s *computerUseApprovalStore) openWithPermission(session *computeruse.Sessi
 			continue
 		}
 		if turns, unknown := record.liveTurns(); unknown || len(turns) > 0 {
+			if record.target != target {
+				return nil, false, "", computeruse.ErrBusy
+			}
 			record.ExpiresAt = now.Add(ttl)
 			return record.join(turn), false, "", nil
 		}
@@ -144,7 +186,7 @@ func (s *computerUseApprovalStore) openWithPermission(session *computeruse.Sessi
 	if _, err := rand.Read(seed); err != nil {
 		return nil, false, "", err
 	}
-	record := &computerUseApproval{ID: hex.EncodeToString(seed), RoomID: room, AgentID: agentID, ExpiresAt: now.Add(ttl), waiters: make(map[*computerUseWaiter]struct{})}
+	record := &computerUseApproval{target: target, ID: hex.EncodeToString(seed), RoomID: room, AgentID: agentID, ExpiresAt: now.Add(ttl), waiters: make(map[*computerUseWaiter]struct{})}
 	s.byID[record.ID] = record
 
 	return record.join(turn), true, "", nil
@@ -229,12 +271,38 @@ func (s *computerUseApprovalStore) shareWithPermission(ctx context.Context, sess
 	grant := computeruse.Grant{Remember: save != nil}
 	if approval != nil {
 		grant.Agent = approval.AgentID
+		if approval.target.app != "" {
+			if windowID == 0 {
+				return computeruse.ErrScope
+			}
+			grant.ExpectedApp = approval.target.app
+			grant.WindowKey = computeruse.WindowKey(approval.target.title)
+		}
 	}
 	if save != nil && (approvalID == "" || windowID == 0 || approval == nil) {
 		return errComputerUseApprovalUnknown
 	}
-	shareID, err := session.ShareGrant(ctx, room, windowID, selection, &grant)
+	var shareID string
+	err := s.driverLocked(ctx, room, nil, func(ctx context.Context) error {
+		var err error
+		shareID, err = session.ShareGrant(ctx, room, windowID, selection, &grant)
+		return err
+	})
+	if err == nil && authorize != nil && !authorize() {
+		err = errComputerUseOperatorDenied
+	}
+	if err == nil && approval != nil {
+		if _, err = s.pendingLocked(approval.ID, room); err == nil {
+			turns, unknown = approval.liveTurns()
+			if !unknown && len(turns) == 0 {
+				err = errComputerUseApprovalExpired
+			}
+		}
+	}
 	if err != nil {
+		if shareID != "" {
+			_ = session.Stop(room, shareID)
+		}
 		return err
 	}
 	if approvalID == "" {
@@ -283,19 +351,20 @@ func (h *Handler) deleteComputerUseRoom(room string, deleteRoom func() error) er
 			store.finishLocked(record, computerUseApprovalAbandoned)
 		}
 	}
-	if desktop := h.computerUse(); desktop != nil {
-		if shareID := desktop.State(room).ShareID; shareID != "" {
-			if err := desktop.Stop(room, shareID); err != nil {
-				return err
-			}
-		}
+	if opening := store.opening; opening != nil && opening.room == room {
+		opening.cancel()
 	}
-	if entries, err := h.desktopPermissionsLocked(); err == nil {
+	if desktop := h.computerUse(); desktop != nil && desktop.SharingRoom(room) {
+		_ = desktop.Stop(room, "")
+	}
+	if entries, err := h.desktopPermissionsLocked(); err != nil {
+		slog.Warn("read desktop permissions after room deletion", "room", room, "error", err)
+	} else {
 		before := len(entries)
 		entries = slices.DeleteFunc(entries, func(p desktopPermission) bool { return p.Room == room })
 		if len(entries) != before {
 			if err := h.writeDesktopPermissionsLocked(entries); err != nil {
-				return err
+				slog.Warn("prune desktop permissions after room deletion", "room", room, "error", err)
 			}
 		}
 	}
@@ -358,7 +427,7 @@ func (h *Handler) releaseComputerUseWaiter(waiter *computerUseWaiter, canceled b
 func (record *computerUseApproval) metadata(status string) map[string]any {
 	return map[string]any{"csgclaw": map[string]any{
 		"delivery_kind":        "computer_use_request",
-		"computer_use_request": map[string]any{"room_id": record.RoomID, "agent_id": record.AgentID, "request_id": record.ID, "status": status},
+		"computer_use_request": map[string]any{"room_id": record.RoomID, "agent_id": record.AgentID, "request_id": record.ID, "status": status, "app": record.target.app},
 	}}
 }
 
@@ -439,11 +508,11 @@ func (h *Handler) requestDesktop(ctx context.Context, room, agentID string, canR
 	if canRestore && turn != nil && app != "" {
 		restore = func() (string, error) { return h.restoreDesktopLocked(ctx, room, agentID, app, title, turn) }
 	}
-	record, created, shareID, err := h.computerUseApprovals.openWithPermission(h.computerUse(), room, agentID, h.computerUseShareWait(), turn, restore)
+	record, created, shareID, err := h.computerUseApprovals.openWithPermission(h.computerUse(), room, agentID, h.computerUseShareWait(), turn, desktopTarget{app, title}, restore)
 	if err != nil || !created {
 		return record, shareID, err
 	}
-	content, err := json.Marshal(computerUseShareCard(selected.Locale, h.desktopRequesterName(agentID)))
+	content, err := json.Marshal(computerUseShareCard(selected.Locale, h.desktopRequesterName(agentID), app))
 	if err != nil {
 		h.computerUseApprovals.abandon(record.ID)
 		return nil, "", err
@@ -486,7 +555,7 @@ func (h *Handler) desktopRequesterName(agentID string) string {
 	return ""
 }
 
-func computerUseShareCard(locale, requester string) map[string]any {
+func computerUseShareCard(locale, requester, app string) map[string]any {
 	zh := strings.HasPrefix(strings.ToLower(strings.TrimSpace(locale)), "zh")
 	who := requester
 	var title, summary, share, decline string
@@ -508,6 +577,12 @@ func computerUseShareCard(locale, requester string) map[string]any {
 		title = "Desktop access request"
 		summary = who + " requests computer access. Sharing the entire desktop lets this agent switch windows and read or write clipboard text. Sharing ends after 10 minutes of inactivity."
 		share, decline = "Share desktop", "Decline"
+	}
+	if app != "" {
+		summary = fmt.Sprintf("%s requests access to %q. Choose a window of this app to share.", who, app)
+		if zh {
+			summary = fmt.Sprintf("%s 请求操作「%s」。请选择该应用的一个窗口进行共享。", who, app)
+		}
 	}
 	return map[string]any{
 		"type":    "csgclaw.action_card",
@@ -566,6 +641,9 @@ func (h *Handler) requireComputerUseAgent(agentID, room string) error {
 }
 
 func (h *Handler) registerComputerUseTools(agentID string) {
+	h.registerDesktopTool(agentID, h.scopeAppPlatformRoomTool)
+}
+func (h *Handler) registerDesktopTool(agentID string, scope platformRoomScope) {
 	session := h.computerUse()
 	if session == nil {
 		return
@@ -599,7 +677,7 @@ Use type with text or key with lowercase keys. Confirm field focus. Window type 
 		props["goal"] = map[string]any{"type": "string", "maxLength": 1024}
 		guidance += " For delegated visual search only, execute_task with window_id and goal asks the configured desktop model to find a visible item using at most five scrolls. Check the returned frame."
 	}
-	h.addAppPlatformTool(agentID, computerUseToolName, guidance, props, []string{"room_id", "action"}, false,
+	h.addScopedPlatformTool(scope, agentID, computerUseToolName, guidance, props, []string{"room_id", "action"}, false,
 		func(ctx context.Context, _ *mcp.CallToolRequest, args map[string]any) (any, error) {
 			room := platformText(args, "room_id")
 			if err := h.requireComputerUseAgent(agentID, room); err != nil {
@@ -613,7 +691,17 @@ Use type with text or key with lowercase keys. Confirm field focus. Window type 
 			if err := json.Unmarshal(data, &cmd); err != nil {
 				return nil, err
 			}
-			state := session.State(room)
+			var state computeruse.State
+			if session.SharingRoom(room) {
+				state = session.State(room)
+			}
+			store := &h.computerUseApprovals
+			store.mu.Lock()
+			opening := store.opening != nil && store.opening.room == room
+			store.mu.Unlock()
+			if opening {
+				return nil, computeruse.ErrBusy
+			}
 			if state.Owner != "" && state.Owner != agentID {
 				return nil, computeruse.ErrBusy
 			}

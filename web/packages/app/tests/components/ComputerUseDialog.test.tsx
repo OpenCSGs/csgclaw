@@ -215,17 +215,24 @@ it.each([
     const command = JSON.parse(String(options?.body));
     calls.push(command);
     if (command.action === "list_windows")
-      return Response.json([{ id: 8, title: "Notes", app: "Notes", selection: "selection" }]);
+      return Response.json([
+        { id: 8, title: "Notes", app: "Notes", selection: "selection" },
+        { id: 9, title: "Other", app: "Other", selection: "other" },
+      ]);
     return Response.json({ shared: true, share_id: "active", window_id: 8 });
   });
   try {
-    const { wrapper } = createQueryWrapper();
+    const { wrapper, client } = createQueryWrapper();
     const user = userEvent.setup();
-    render(<WindowApproval room="room" t={createTranslator("zh")} requestID="card" disabled={false} />, { wrapper });
+    render(<WindowApproval app="Notes" room="room" t={createTranslator("zh")} requestID="card" disabled={false} />, {
+      wrapper,
+    });
     await user.click(screen.getByRole("button", { name: "选择窗口" }));
     expect(screen.queryByRole("radio")).toBeNull();
     await user.click(await screen.findByRole("combobox"));
-    await user.click(await screen.findByRole("option", { name: /Notes/ }));
+    const notes = await screen.findByRole("option", { name: /Notes/ });
+    expect(screen.queryByRole("option", { name: /Other/ })).toBeNull();
+    await user.click(notes);
     const checkbox = await screen.findByRole("checkbox", { name: /Notes/ });
     expect(checkbox).not.toBeChecked();
     if (remember) {
@@ -235,6 +242,10 @@ it.each([
       if (match) await user.click(matchBox);
     }
     await user.click(screen.getByRole("button", { name: "共享指定窗口" }));
+    expect(client.getQueryData(["computer-use-available", "room"])).toMatchObject({
+      can_remember: true,
+      state: { shared: true },
+    });
     expect(calls).toEqual([
       { action: "list_windows" },
       {

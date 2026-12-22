@@ -89,7 +89,8 @@ func TestCuaWindowLocatorAndGrant(t *testing.T) {
 		return d.windowIDs[w.cuaWindowKey]
 	}
 	id := update(w)
-	token := d.windows[id].selection
+	before := d.windows[id]
+	token := before.selection
 	d.captures[id] = cuaCapture{width: 200, height: 100}
 	other := w
 	other.ID++
@@ -100,11 +101,17 @@ func TestCuaWindowLocatorAndGrant(t *testing.T) {
 	if update(w) != id || d.windows[id].selection == token || d.captures[id].width != 0 {
 		t.Fatal("title change must preserve locator but invalidate grant and capture")
 	}
+	if err := before.checkCapture(d.windows[id]); err != ErrWindowGone {
+		t.Fatalf("replacement: %v", err)
+	}
 	w.Title = "Tab A"
 	if update(w) != id || d.windows[id].selection == token {
 		t.Fatal("old grant revived")
 	}
 	update()
+	if err := before.checkCapture(d.windows[id]); err != errWindowClosed {
+		t.Fatalf("mid-capture close: %v", err)
+	}
 	if update(w) == id {
 		t.Fatal("reopened window reused locator")
 	}

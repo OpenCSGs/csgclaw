@@ -59,6 +59,7 @@ type Session struct {
 	windowBinding           string
 	windowIdentity          string
 	mu                      sync.Mutex
+	activeRoom              atomic.Pointer[string]
 	room                    string
 	shareID                 string
 	cleanupTimer            *time.Timer
@@ -179,6 +180,7 @@ func (s *Session) revoke() {
 		_ = driver.Close()
 	}
 	s.invalidateObservation()
+	s.activeRoom.Store(nil)
 	s.room, s.windowBinding, s.windowIdentity, s.shareID, s.sharedWindow = "", "", "", "", 0
 }
 
@@ -191,6 +193,13 @@ func (s *Session) invalidateObservation() {
 	s.epoch.Add(1)
 	clear(s.frameObservers)
 	s.frameRevision = 0
+}
+
+// SharingRoom skips unrelated rooms without waiting on driver IPC.
+// Always recheck the actual grant under mu before using it.
+func (s *Session) SharingRoom(room string) bool {
+	active := s.activeRoom.Load()
+	return active != nil && *active == room
 }
 
 func (s *Session) State(room string) State {
@@ -268,7 +277,7 @@ func (s *Session) ShareGrant(ctx context.Context, room string, windowID uint32, 
 	}
 	s.expire()
 	if s.room != "" {
-		if s.room == room && s.sharedWindow == windowID && s.owner == g.Agent && !g.Remember {
+		if s.room == room && s.sharedWindow == windowID && s.owner == g.Agent && !g.Remember && g.ExpectedApp == "" {
 			return s.shareID, nil
 		}
 		return "", ErrBusy
@@ -277,6 +286,7 @@ func (s *Session) ShareGrant(ctx context.Context, room string, windowID uint32, 
 	if _, err := rand.Read(generation[:]); err != nil {
 		return "", err
 	}
+	expectedKey := g.WindowKey
 	var app string
 	cmd := Command{Action: "screenshot"}
 	if windowID != 0 {
@@ -288,6 +298,9 @@ func (s *Session) ShareGrant(ctx context.Context, room string, windowID uint32, 
 		cmd = Command{Action: "bind_window", grant: g, appName: &app, WindowID: windowID, windowBinding: hex.EncodeToString(nonce[:]), windowSelection: selection}
 	}
 	data, err := s.driver.Execute(ctx, cmd)
+	if err == nil {
+		err = ctx.Err()
+	}
 	if err != nil {
 		if s.room == "" && s.cleanupTimer == nil {
 			s.revoke()
@@ -299,10 +312,15 @@ func (s *Session) ShareGrant(ctx context.Context, room string, windowID uint32, 
 		s.revoke()
 		return "", ErrScope
 	}
+	if g.ExpectedApp != "" && (g.ExpectedApp != app || expectedKey != "" && expectedKey != g.WindowKey) {
+		s.revoke()
+		return "", ErrScope
+	}
 	s.windowKey = g.WindowKey
 	s.owner, s.lastAgent, s.saved = g.Agent, g.Agent, g.Remember
 	s.shareDone = make(chan struct{})
 	s.room, s.shareID = room, hex.EncodeToString(generation[:])
+	s.activeRoom.Store(&room)
 	s.sharedWindow, s.windowBinding, s.windowIdentity = windowID, cmd.windowBinding, ""
 	if windowID != 0 {
 		s.sharedApp = app

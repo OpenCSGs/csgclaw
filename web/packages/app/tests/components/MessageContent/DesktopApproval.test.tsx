@@ -46,3 +46,23 @@ it("keeps failed shares retryable and collapses a successful decision before the
   expect(screen.getByRole("status")).toHaveTextContent("已允许");
   expect(screen.queryByRole("button")).not.toBeInTheDocument();
 });
+
+it("only offers window sharing for application requests", () => {
+  const request = message("pending");
+  render(
+    <ActionCard
+      data={data}
+      t={t}
+      message={{
+        ...request,
+        metadata: {
+          csgclaw: { computer_use_request: { ...request.metadata.csgclaw.computer_use_request, app: "Notes" } },
+        },
+      }}
+      onAction={vi.fn()}
+    />,
+  );
+  expect(screen.queryByRole("button", { name: "共享桌面" })).toBeNull();
+  expect(screen.getByRole("button", { name: "选择窗口" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "拒绝" })).toBeEnabled();
+});

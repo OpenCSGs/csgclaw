@@ -52,6 +52,7 @@ export function ActionCard({ data, message, busyKey, feedback, onAction, t }: Ac
       {data.actions?.length ? (
         <div className="structured-message-actions">
           {data.actions.map((action) => {
+            if (approval.app && action.id === ACTION_CONFIRM_COMPUTER_USE) return null;
             const key = `${message?.id || "message"}:${action.id}`;
             const busy = busyKey === key;
             const danger = action.style === "danger";
@@ -76,6 +77,7 @@ export function ActionCard({ data, message, busyKey, feedback, onAction, t }: Ac
               room={approval.roomID}
               t={t}
               requestID={approval.requestID}
+              app={approval.app}
               disabled={!!busyKey || !onAction || actionFeedback?.tone === "info"}
             />
           ) : null}

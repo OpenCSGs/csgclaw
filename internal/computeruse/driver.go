@@ -64,6 +64,8 @@ type Command struct {
 // RequiresFrameRevision reports whether input must reference a captured frame.
 func (c Command) RequiresFrameRevision() bool {
 	switch c.Action {
+	case "activate_window":
+		return c.FrameRevision != 0
 	case "click", "double_click", "move", "drag":
 		return true
 	case "scroll":

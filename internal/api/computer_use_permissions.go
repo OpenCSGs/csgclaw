@@ -98,7 +98,13 @@ func (h *Handler) restoreDesktopLocked(ctx context.Context, room, agent, app, ti
 		return "", nil
 	}
 	session := h.computerUse()
-	data, err := session.ListWindows(ctx)
+	store := &h.computerUseApprovals
+	var data []byte
+	err = store.driverLocked(ctx, room, &selected, func(ctx context.Context) error {
+		var err error
+		data, err = session.ListWindows(ctx)
+		return err
+	})
 	if err != nil {
 		return "", err
 	}
@@ -116,14 +122,21 @@ func (h *Handler) restoreDesktopLocked(ctx context.Context, room, agent, app, ti
 	if err := h.requireComputerUseAgent(agent, room); err != nil {
 		return "", err
 	}
-	share, err := session.ShareGrant(ctx, room, target.ID, target.Selection, &computeruse.Grant{Agent: agent, Remember: true, Application: selected.Identity, WindowKey: key})
+	var share string
+	err = store.driverLocked(ctx, room, &selected, func(ctx context.Context) error {
+		var err error
+		share, err = session.ShareGrant(ctx, room, target.ID, target.Selection, &computeruse.Grant{Agent: agent, ExpectedApp: app, Remember: true, Application: selected.Identity, WindowKey: key})
+		return err
+	})
+	if err != nil && share != "" {
+		_ = session.Stop(room, share)
+	}
 	if errors.Is(err, computeruse.ErrWindowGone) || errors.Is(err, computeruse.ErrScope) {
 		return "", nil
 	}
 	if err != nil {
 		return "", err
 	}
-	store := &h.computerUseApprovals
 	if err := store.bindLocked(session, room, share, turn); err != nil {
 		_ = session.Stop(room, share)
 		return "", err
@@ -163,6 +176,9 @@ func (h *Handler) handleDesktopPermissions(w http.ResponseWriter, r *http.Reques
 		if err := h.writeDesktopPermissionsLocked(entries); err != nil {
 			writeCodedAPIError(w, 500, "desktop_permissions_failed", "Could not revoke permission")
 			return
+		}
+		if op := store.opening; op != nil && op.permission != nil && matches(*op.permission) {
+			op.cancel()
 		}
 		if p := store.activePermission; matches(p) && p.share != "" {
 			if session := h.computerUse(); session != nil {

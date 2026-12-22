@@ -62,7 +62,7 @@ func TestDesktopSavedPermission(t *testing.T) {
 	if err := s.stop(session, room.ID, share); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, err := s.openWithPermission(session, room.ID, agent, time.Minute, turn, func() (string, error) { t.Fatal("restored stopped turn"); return "", nil }); !errors.Is(err, errDesktopStopped) {
+	if _, _, _, err := s.openWithPermission(session, room.ID, agent, time.Minute, turn, desktopTarget{}, func() (string, error) { t.Fatal("restored stopped turn"); return "", nil }); !errors.Is(err, errDesktopStopped) {
 		t.Fatal(err)
 	}
 	turn = &desktopLease{desktopTurnKey{room.ID, agent, "two"}, func() bool { return true }}
@@ -71,15 +71,17 @@ func TestDesktopSavedPermission(t *testing.T) {
 			t.Fatalf("wrong scope: %v %s", err, id)
 		}
 	}
+	s.mu.Lock()
 	d.identity = "replacement"
 	if id, err := h.restoreDesktopLocked(ctx, room.ID, agent, "Editor", "", turn); err != nil || id != "" {
 		t.Fatal("accepted replacement")
 	}
+	s.mu.Unlock()
 	d.identity = "real-editor"
 	participant := h.agentPlatformParticipant(agent)
 	h.participantWork = &scopeTestWork{work: map[string][]apitypes.ParticipantWorkUpdate{participant: {{RoomID: room.ID, LeaseID: "two"}}}}
 	t.Setenv("CSGCLAW_COMPUTER_USE_SHARE_WAIT", "100ms")
-	h.registerComputerUseTools(agent)
+	registerDesktopFixture(h, room.ID, agent)
 	client := taskMCPClient(t, h, agent)
 	var frame map[string]any
 	callTaskTool(t, client, "computer_use", map[string]any{"action": "run", "app": "Editor", "room_id": room.ID, "steps": []any{map[string]any{"action": "observe"}, map[string]any{"action": "key", "keys": []string{"down"}}}}, &frame)
@@ -145,7 +147,7 @@ func TestDesktopDeniedTurnCannotRestore(t *testing.T) {
 	if err = s.deny(w.ID, "room"); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, err = s.openWithPermission(session, "room", "agent", time.Minute, turn, func() (string, error) { t.Fatal("restored denied permission"); return "", nil }); !errors.Is(err, errDesktopStopped) {
+	if _, _, _, err = s.openWithPermission(session, "room", "agent", time.Minute, turn, desktopTarget{}, func() (string, error) { t.Fatal("restored denied permission"); return "", nil }); !errors.Is(err, errDesktopStopped) {
 		t.Fatal(err)
 	}
 	next := &desktopLease{desktopTurnKey{"room", "agent", "next"}, func() bool { return true }}
@@ -174,5 +176,45 @@ func TestDesktopFailedRoomDeletionPreservesPermission(t *testing.T) {
 	}
 	if entries, err := h.desktopPermissionsLocked(); err != nil || len(entries) != 0 {
 		t.Fatalf("stale permission: %v %v", entries, err)
+	}
+}
+
+func TestDesktopRevokeDuringRestore(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("local macOS permission management")
+	}
+	h := newAppTaskTestHandler(t)
+	h.serverNoAuth = true
+	h.configPath = t.TempDir() + "/config.toml"
+	d := pendingDesktopDriver{make(chan struct{}), make(chan struct{})}
+	session := computeruse.New(d)
+	defer session.Close()
+	h.computerUseOnce.Do(func() { h.computerUseSession = session })
+	p := desktopPermission{Room: "room", Agent: "agent-dev", App: "Editor", Identity: "editor"}
+	if err := h.saveDesktopPermissionLocked(&p); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		s := &h.computerUseApprovals
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		_, err := h.restoreDesktopLocked(ctx, p.Room, p.Agent, p.App, "", &desktopLease{active: func() bool { return true }})
+		done <- err
+	}()
+	select {
+	case <-d.entered:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	w := httptest.NewRecorder()
+	h.Routes().ServeHTTP(w, newDesktopOperatorRequest("POST", "/api/v1/agents/agent-dev/desktop-permissions", `{"room":"room","app":"Editor"}`))
+	if w.Code != 200 {
+		t.Fatalf("revoke: %d", w.Code)
+	}
+	if err := <-done; !errors.Is(err, context.Canceled) || session.State(p.Room).Shared {
+		t.Fatalf("restore after revoke: %v", err)
 	}
 }

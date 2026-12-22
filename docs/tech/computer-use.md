@@ -24,13 +24,15 @@ The server stores approvals per local account next to the configuration file in 
 
 ## In-chat approval
 
+Only an active IM room turn can use the desktop. The runtime supplies the room binding. A request naming an app offers only windows of that app and cannot be approved for the entire desktop.
+
 When an Agent in a chat calls `computer_use` and no active or saved permission applies, the server first posts a confirmation card carrying a one-time `request_id` it issued itself. The user can:
 
 - Click **Share desktop**: the server starts the share and consumes the approval once the share succeeds. The waiting screenshot or window-list request continues against the share that was approved. Input requires a fresh screenshot from that share. If the share fails to start, the user can retry while the card is active.
 - Choose **Choose window** to restrict approval to a single window. Sharing starts only after confirmation.
 - Click **Decline**: the waiting tool call returns "the user declined the desktop sharing request" immediately. The driver is never invoked and the desktop is not touched. The declined turn cannot request access again. For unidentified turns, further unidentified requests from that Agent in this chat pause for 30 minutes.
 
-A card can be answered once. After a share starts or the request is declined, another click returns `desktop_approval_invalid`. The wait is 30 seconds by default and can be changed with `CSGCLAW_COMPUTER_USE_SHARE_WAIT`. Concurrent calls from the same Agent in the same chat reuse one live card. The card expires when the last waiting call times out or ends. The card is posted as the requesting Agent, so the user can see who is asking. Sharing can be stopped from the Computer Use panel in the chat sidebar. The Agent's `computer_use` tool can be switched off in its **Tools** settings.
+A card can be answered once. After a share starts or the request is declined, another click returns `desktop_approval_invalid`. The wait is 30 seconds by default and can be changed with `CSGCLAW_COMPUTER_USE_SHARE_WAIT`. Concurrent calls from the same Agent in the same chat reuse a live card only when the requested app and window title match. The card expires when the last waiting call times out or ends. The card is posted as the requesting Agent, so the user can see who is asking. Sharing can be stopped from the Computer Use panel in the chat sidebar. The Agent's `computer_use` tool can be switched off in its **Tools** settings.
 
 After the request ends, the card shows only its title and decision (allowed, rejected, canceled or expired). Check the Computer Use panel for the current sharing state.
 
@@ -151,7 +153,7 @@ Compare MCP requests, local captures, returned image bytes and elapsed time for 
 go test -count=1 -v ./internal/api -run '^TestDesktopRoundTripBenchmark$'
 ```
 
-Standard images over 384 KiB use JPEG when it saves over 20% without resizing. Native detail and previews retain PNG. Responses replay omits older desktop images in groups with a roughly 6 MiB inline image budget. The latest frame always survives. Text, revisions, stored history and user attachments remain intact.
+Standard images over 384 KiB use JPEG when it saves over 20% without resizing. Native detail and previews retain PNG. When replaying Responses and Chat Completions requests, the proxy omits older desktop images in groups with a roughly 6 MiB inline image budget. The latest frame always survives. Text, revisions, stored history and user attachments remain intact.
 
 ### Optional routing and diagnostics
 

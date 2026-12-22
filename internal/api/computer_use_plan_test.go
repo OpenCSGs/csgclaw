@@ -34,7 +34,7 @@ func TestDesktopPlanMCP(t *testing.T) {
 	if err = s.Share(t.Context(), room.ID, 0); err != nil {
 		t.Fatal(err)
 	}
-	h.registerComputerUseTools("agent-dev")
+	registerDesktopFixture(h, room.ID, "agent-dev")
 	client := taskMCPClient(t, h, "agent-dev")
 	args := map[string]any{"action": "observe", "room_id": room.ID, "window_id": 42}
 	var result map[string]any
@@ -198,7 +198,7 @@ func TestDesktopPlanConditions(t *testing.T) {
 	if err = s.Share(t.Context(), room.ID, 42); err != nil {
 		t.Fatal(err)
 	}
-	h.registerComputerUseTools("agent-dev")
+	registerDesktopFixture(h, room.ID, "agent-dev")
 	client := taskMCPClient(t, h, "agent-dev")
 	type step = map[string]any
 	key := step{"action": "key", "keys": []string{"down"}}
@@ -237,5 +237,46 @@ func TestDesktopPlanPreflightWindowOpened(t *testing.T) {
 	}
 	if _, err := parseDesktopPlan(args, base, false); err != nil {
 		t.Fatalf("full share: %v", err)
+	}
+}
+
+func TestDesktopPlanRequiresChangeBaseline(t *testing.T) {
+	type step = map[string]any
+	changed := step{"action": "wait_for", "condition": "screen_changed"}
+	activate := step{"action": "activate_window"}
+	for _, steps := range [][]any{{activate, changed}, {activate, step{"action": "wait_for", "condition": "window_opened", "label": "Editor"}, changed}} {
+		if _, err := parseDesktopPlan(step{"steps": steps}, computeruse.Command{WindowID: 42}, false); !errors.Is(err, computeruse.ErrFrame) {
+			t.Fatal("missing baseline", err)
+		}
+	}
+	if _, err := parseDesktopPlan(step{"steps": []any{activate, changed}}, computeruse.Command{WindowID: 42, FrameRevision: 1}, false); err != nil {
+		t.Fatal(err)
+	}
+}
+
+type protectedNavigationDriver struct{ computerUseTestDriver }
+
+func (d *protectedNavigationDriver) Execute(ctx context.Context, c computeruse.Command) ([]byte, error) {
+	if c.Action == "screenshot" {
+		var b bytes.Buffer
+		b.WriteString("[0,0,32,32]\n")
+		err := png.Encode(&b, image.NewRGBA(image.Rect(0, 0, 32, 32)))
+		return b.Bytes(), err
+	}
+	if c.Action == "scroll" {
+		return nil, computeruse.ErrProtectedPrompt
+	}
+	return d.computerUseTestDriver.Execute(ctx, c)
+}
+func TestDesktopNavigationPropagatesInputFailure(t *testing.T) {
+	s := computeruse.New(&protectedNavigationDriver{})
+	defer s.Close()
+	if err := s.Share(t.Context(), "room", 42); err != nil {
+		t.Fatal(err)
+	}
+	e := computeruse.Executor{Session: s, Room: "room", Share: s.State("room").ShareID, Agent: "agent"}
+	_, err := navigateDesktop(t.Context(), e.Guarded(), 42, "heading", func(context.Context, string, computeruse.Result, []string) (string, error) { return "down", nil })
+	if !errors.Is(err, computeruse.ErrProtectedPrompt) {
+		t.Fatal(err)
 	}
 }
