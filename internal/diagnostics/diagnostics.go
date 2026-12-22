@@ -104,6 +104,7 @@ type Store struct {
 	records             map[string]*Record
 	sources             map[string]source
 	dirty               map[string]*Record
+	window              writeWindow
 	writing             bool
 	lastWarning         time.Time
 	lastPrune           time.Time
@@ -595,65 +596,69 @@ func (s *Store) schedule(r *Record) {
 	s.dirty[r.data.ID] = r
 	if !s.writing {
 		s.writing = true
+		s.window.start()
 		go s.writePending()
 	}
 	s.mu.Unlock()
 }
 func (s *Store) writePending() {
-	// Coalesce bursts without running a permanent goroutine per Store.
-	time.Sleep(50 * time.Millisecond)
+	// Take at most one snapshot of each dirty turn per window. Events
+	// arriving during I/O go into the next batch without holding the disk lock.
 	for {
+		s.window.wait(400 * time.Millisecond)
 		s.mu.Lock()
-		var id string
-		var r *Record
-		for k, v := range s.dirty {
-			id = k
-			r = v
-			delete(s.dirty, k)
-			break
+		batch := s.dirty
+		s.dirty = make(map[string]*Record)
+		s.mu.Unlock()
+		for id, r := range batch {
+			s.writeSnapshot(id, r)
 		}
-		if r == nil {
+		s.prune()
+		s.mu.Lock()
+		if len(s.dirty) == 0 {
 			s.writing = false
 			s.mu.Unlock()
 			return
 		}
 		s.mu.Unlock()
-		s.diskMu.Lock()
-		s.mu.Lock()
-		present := s.records[id] == r
-		s.mu.Unlock()
-		if present {
-			data, err := json.Marshal(r.Snapshot())
+	}
+}
+func (s *Store) writeSnapshot(id string, r *Record) {
+	s.diskMu.Lock()
+	s.mu.Lock()
+	present := s.records[id] == r
+	s.mu.Unlock()
+	if present {
+		data, err := json.Marshal(r.Snapshot())
+		if err == nil {
+			err = os.MkdirAll(s.dir, 0700)
+		}
+		if err == nil {
+			err = os.WriteFile(filepath.Join(s.dir, id+".tmp"), data, 0600)
+		}
+		if err == nil {
+			err = os.Rename(filepath.Join(s.dir, id+".tmp"), filepath.Join(s.dir, id+".json"))
 			if err == nil {
-				err = os.MkdirAll(s.dir, 0700)
-			}
-			if err == nil {
-				err = os.WriteFile(filepath.Join(s.dir, id+".tmp"), data, 0600)
-			}
-			if err == nil {
-				err = os.Rename(filepath.Join(s.dir, id+".tmp"), filepath.Join(s.dir, id+".json"))
-				if err == nil {
-					s.mu.Lock()
-					s.bytes += int64(len(data)) - s.sizes[id]
-					s.sizes[id] = int64(len(data))
-					s.mu.Unlock()
-				}
-			}
-			if err != nil {
-				r.mu.Lock()
-				r.data.Incomplete = true
-				r.mu.Unlock()
 				s.mu.Lock()
-				if time.Since(s.lastWarning) > time.Minute {
-					slog.Warn("turn diagnostics could not be persisted")
-					s.lastWarning = time.Now()
-				}
+				s.bytes += int64(len(data)) - s.sizes[id]
+				s.sizes[id] = int64(len(data))
 				s.mu.Unlock()
 			}
 		}
-		s.diskMu.Unlock()
-		s.prune()
+		if err != nil {
+			r.mu.Lock()
+			r.data.Incomplete = true
+			r.mu.Unlock()
+			s.mu.Lock()
+			if time.Since(s.lastWarning) > time.Minute {
+				slog.Warn("turn diagnostics could not be persisted")
+				s.lastWarning = time.Now()
+			}
+			s.mu.Unlock()
+		}
 	}
+	s.diskMu.Unlock()
+
 }
 func (s *Store) prune() {
 	s.mu.Lock()
@@ -729,6 +734,9 @@ func (s *Store) Flush(ctx context.Context) error {
 	for {
 		s.mu.Lock()
 		done := !s.writing
+		if !done {
+			s.window.wake()
+		}
 		s.mu.Unlock()
 		if done {
 			return nil

@@ -40,6 +40,7 @@ type LogJournal struct {
 	pending        []LogEntry
 	pendingBytes   int
 	writing        bool
+	window         writeWindow
 	submitted      uint64
 	completed      uint64
 	active         map[string]bool
@@ -120,7 +121,11 @@ func (j *LogJournal) Add(entry LogEntry) {
 	j.submitted++
 	if !j.writing {
 		j.writing = true
+		j.window.start()
 		go j.writePending()
+	}
+	if j.pendingBytes >= 1<<20 || len(j.pending) >= 256 {
+		j.window.wake()
 	}
 	j.mu.Unlock()
 }
@@ -132,7 +137,12 @@ func (j *LogJournal) writePending() {
 			j.mu.Unlock()
 			return
 		}
-		count := min(len(j.pending), 64)
+		if j.dir != "" && j.pendingBytes < 1<<20 && len(j.pending) < 256 {
+			j.mu.Unlock()
+			j.window.wait(120 * time.Millisecond)
+			j.mu.Lock()
+		}
+		count := min(len(j.pending), 256)
 		batch := append([]LogEntry(nil), j.pending[:count]...)
 		for _, entry := range batch {
 			j.pendingBytes -= entry.bytes
@@ -254,6 +264,9 @@ func (j *LogJournal) Flush(ctx context.Context) error {
 	for {
 		j.mu.Lock()
 		done := j.completed >= target
+		if !done {
+			j.window.wake()
+		}
 		j.mu.Unlock()
 		if done {
 			j.checkpointCoverage()

@@ -725,6 +725,12 @@ func startServerWithConfigPath(ctx context.Context, run *command.Context, cfg co
 		return err
 	}
 	timer.begin("channel_services")
+	// Install the per-Agent gates before either the IM source or HTTP can
+	// deliver work. Manager and Workers finish independently.
+	if svc != nil {
+		svc.PrepareConfiguredAgentsStartup()
+		svc.PrepareManagerStartup()
+	}
 	// One Engine instance owns Agent administration, admission for HTTP
 	// sessions, and direct channel execution.
 	conversationEngine := agentengine.New(svc)
@@ -917,10 +923,6 @@ func startServerWithConfigPath(ctx context.Context, run *command.Context, cfg co
 	}
 	if svc != nil {
 		svc.Workspace().StartDrivePage(ctx)
-		// RunServer begins accepting requests before OnReady schedules the
-		// background restore pass. Mark that short interval so the roster UI
-		// does not stop its startup refresh after only the manager is running.
-		svc.PrepareConfiguredAgentsStartup()
 	}
 	timer.begin("http_server")
 	return RunServer(server.Options{
@@ -986,6 +988,9 @@ func startServerWithConfigPath(ctx context.Context, run *command.Context, cfg co
 				}()
 			}
 			go func() {
+				if svc != nil {
+					defer svc.FinishManagerStartup()
+				}
 				if serveOpts.RendererReady != nil && !waitForDesktopRenderer(ctx, serveOpts.RendererReady) {
 					return
 				}

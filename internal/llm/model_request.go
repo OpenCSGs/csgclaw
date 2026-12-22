@@ -71,6 +71,7 @@ func (s *Service) modelRequestWithRecovery(client *http.Client, req *http.Reques
 	original := req
 	exchange, _ := req.Context().Value(modelExchangeKey{}).(*modelExchange)
 	managed := exchange != nil && exchange.openCSG
+	scheduled := managed || s.managedGateway.matches(req)
 	if managed {
 		// Preserve client policies, including the CSGHub gateway redirect guard.
 		tracedClient := *client
@@ -81,11 +82,36 @@ func (s *Service) modelRequestWithRecovery(client *http.Client, req *http.Reques
 	var waited time.Duration
 	var recovery diagnostics.ModelRequestStatus
 	for attempt := 0; ; attempt++ {
+		var release func()
+		if scheduled {
+			start := time.Now()
+			var err error
+			release, err = s.scheduler.acquire(req, gatewayRetryBudget-waited)
+			if err != nil {
+				if req.Body != nil {
+					_ = req.Body.Close()
+				}
+				if exchange != nil && original.Context().Err() == nil {
+					failure := modelRequestFailure(original.Context(), nil, nil, err)
+					failure.Attempt, failure.MaxAttempts = attempt, attempts
+					failure.RetryBudgetSeconds = int64(gatewayRetryBudget / time.Second)
+					exchange.failure.Store(&failure)
+				}
+				return nil, err
+			}
+			waited += time.Since(start)
+		}
 		response, err := s.modelRequestAttempt(client, req, stream)
 		if original.Context().Err() != nil {
+			if release != nil {
+				release()
+			}
 			return response, err
 		}
 		if err == nil && response.StatusCode < 400 {
+			if release != nil {
+				s.scheduler.trackResponse(req, response, release)
+			}
 			if recovery.State != "" {
 				recovery.State, recovery.RetryAt = "recovered", nil
 				recovery.GatewayRequestID = upstreamRequestID(response.Header)
@@ -110,6 +136,9 @@ func (s *Service) modelRequestWithRecovery(client *http.Client, req *http.Reques
 			var readErr error
 			body, readErr = peekModelError(response)
 			if readErr != nil {
+				if release != nil {
+					release()
+				}
 				if exchange != nil {
 					failure := modelRequestFailure(original.Context(), response, nil, readErr)
 					exchange.failure.Store(&failure)
@@ -126,18 +155,24 @@ func (s *Service) modelRequestWithRecovery(client *http.Client, req *http.Reques
 				} `json:"error"`
 			}
 			decodeErr := json.Unmarshal(body, &failure)
-			if canReplay && response.StatusCode == http.StatusTooManyRequests {
+			if response.StatusCode == http.StatusTooManyRequests {
 				retryAfter = modelRetryAfter(response.Header.Get("Retry-After"), failure.Error.ResetSeconds, failure.Error.Message, time.Now())
-				if managed && !permanentRateLimit(failure.Error.Code) {
+				if scheduled {
+					s.scheduler.cooldown(req, failure.Error.Code, max(time.Second<<attempt, retryAfter))
+				}
+				if canReplay && managed && !permanentRateLimit(failure.Error.Code) {
 					delay, retry = s.retries.schedule(req, failure.Error.Code, attempt, retryAfter, gatewayRetryBudget-waited)
 					waitLimitExceeded = !retry
-				} else if decodeErr == nil && failure.Error.Code == "model_cooldown" && (connectionFailed || transientTLSFailure(failure.Error.LastUpstreamError)) {
+				} else if canReplay && decodeErr == nil && failure.Error.Code == "model_cooldown" && (connectionFailed || transientTLSFailure(failure.Error.LastUpstreamError)) {
 					delay = max(delay, retryAfter)
 					retry = delay <= 30*time.Second
 				}
 			} else if canReplay && response.StatusCode >= 500 && decodeErr == nil {
 				retry = transientTLSFailure(failure.Error.Message)
 			}
+		}
+		if release != nil {
+			release()
 		}
 		status := modelRequestFailure(original.Context(), response, body, err)
 		if !retry {

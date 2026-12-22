@@ -1514,3 +1514,35 @@ func TestArchiveInterruptsActiveTurnAndRejectsNewExecution(t *testing.T) {
 		}
 	}
 }
+
+func TestCancelDuringStartupDoesNotDispatch(t *testing.T) {
+	rt := &fakeConversationRuntime{}
+	controller := newTestAgentService(t, []agent.Agent{{ID: "agent-a", Name: "A", Role: agent.RoleWorker, RuntimeKind: agent.RuntimeKindCodex, RuntimeID: "runtime-a", Status: string(runtime.StateRunning)}}, rt)
+	e := New(controller)
+	waiting := make(chan struct{})
+	e.waitForStartup = func(ctx context.Context, id string) error {
+		close(waiting)
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	var calls atomic.Int32
+	rt.prompt = func(context.Context, string, string, string) error { calls.Add(1); return nil }
+	conv := e.Conversations("agent-a")
+	done := make(chan TurnResult, 1)
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	go func() {
+		done <- conv.Run(ctx, TurnRequest{ID: "boot", ConversationKey: "room", Input: textInput("question")}, nil)
+	}()
+	select {
+	case <-waiting:
+	case <-ctx.Done():
+		t.Fatal("did not enter startup wait")
+	}
+	if err := conv.Cancel(ctx, "room", "boot"); err != nil {
+		t.Fatal(err)
+	}
+	if r := <-done; r.Status != TurnCanceled || r.Dispatched || calls.Load() != 0 {
+		t.Fatalf("unexpected result %+v, prompts=%d", r, calls.Load())
+	}
+}
