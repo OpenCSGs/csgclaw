@@ -73,8 +73,11 @@ export class SidecarSupervisor extends EventEmitter {
         return await this.start();
       } catch (error) {
         lastError = error;
+        logDesktopError("sidecar-start-attempt-failed", error, { attempt, sidecarPid: this.child?.pid });
         await this.stopOwnedProcess();
-        if (attempt >= maxAttempts) {
+        // A kill request does not guarantee exit. Keep ownership and the
+        // startup diagnostic instead of retrying against a live process.
+        if (this.child || attempt >= maxAttempts) {
           break;
         }
         this.setState("retrying");
@@ -124,8 +127,6 @@ export class SidecarSupervisor extends EventEmitter {
       wait_for_renderer: true,
       log_directory: path.dirname(this.logPath),
     };
-    child.stdin.write(`${JSON.stringify(bootstrap)}\n`);
-
     return new Promise<SidecarConnection>((resolve, reject) => {
       let startupSettled = false;
       const output = readline.createInterface({ input: child.stdout, crlfDelay: Infinity });
@@ -168,10 +169,27 @@ export class SidecarSupervisor extends EventEmitter {
         }
       });
 
-      child.once("error", (error) => {
-        failStartup(new Error(`Failed to launch Go sidecar: ${error.message}`));
+      // A writable pipe can break between the check and any control write,
+      // including shutdown. Keep the listener until the stream is gone.
+      child.stdin.on("error", (error) => {
+        logDesktopError("sidecar-stdin-failed", error, { sidecarPid: child.pid });
+        failStartup(new Error(`Go sidecar control pipe failed: ${error.message}`));
+      });
+      child.on("error", (error) => {
+        // A failed spawn has no PID and may emit close without ever emitting exit.
+        if (child.pid === undefined && this.child === child) {
+          this.child = null;
+        }
+        if (startupSettled) {
+          logDesktopError("sidecar-process-failed", error, { sidecarPid: child.pid });
+        } else {
+          failStartup(new Error(`Failed to launch Go sidecar: ${error.message}`));
+        }
       });
       child.once("exit", (code, signal) => {
+        if (this.child !== child) {
+          return;
+        }
         const wasReady = this.connectionValue !== null;
         const wasExpected = this.expectedStop;
         this.child = null;
@@ -193,6 +211,9 @@ export class SidecarSupervisor extends EventEmitter {
           this.emit("crashed", new Error(this.failureSummary));
         }
       });
+      if (child.pid !== undefined) {
+        child.stdin.write(`${JSON.stringify(bootstrap)}\n`);
+      }
     });
   }
 
@@ -211,19 +232,18 @@ export class SidecarSupervisor extends EventEmitter {
     }
     this.expectedStop = true;
     this.setState("stopping");
-    const exitPromise = waitForExit(child);
     if (child.stdin.writable) {
       child.stdin.write(`${JSON.stringify({ type: DesktopMessageType.shutdown, reason })}\n`);
     }
-    if (await resolvesWithin(exitPromise, GRACEFUL_SHUTDOWN_TIMEOUT_MS)) {
+    if (await waitForExit(child, GRACEFUL_SHUTDOWN_TIMEOUT_MS)) {
       return;
     }
     child.kill("SIGTERM");
-    if (await resolvesWithin(exitPromise, TERMINATE_TIMEOUT_MS)) {
+    if (await waitForExit(child, TERMINATE_TIMEOUT_MS)) {
       return;
     }
     child.kill("SIGKILL");
-    await resolvesWithin(exitPromise, TERMINATE_TIMEOUT_MS);
+    await waitForExit(child, TERMINATE_TIMEOUT_MS);
   }
 
   async restart(reason = "desktop-restart"): Promise<SidecarConnection> {
@@ -277,18 +297,22 @@ export class SidecarSupervisor extends EventEmitter {
   }
 }
 
-function waitForExit(child: ChildProcessWithoutNullStreams): Promise<void> {
+function waitForExit(child: ChildProcessWithoutNullStreams, timeoutMS: number): Promise<boolean> {
   return new Promise((resolve) => {
     if (child.exitCode !== null || child.signalCode !== null) {
-      resolve();
+      resolve(true);
       return;
     }
-    child.once("exit", () => resolve());
+    const onExit = () => {
+      clearTimeout(timeout);
+      resolve(true);
+    };
+    const timeout = setTimeout(() => {
+      child.off("exit", onExit);
+      resolve(false);
+    }, timeoutMS);
+    child.once("exit", onExit);
   });
-}
-
-async function resolvesWithin(promise: Promise<void>, timeoutMS: number): Promise<boolean> {
-  return Promise.race([promise.then(() => true), delay(timeoutMS).then(() => false)]);
 }
 
 function delay(milliseconds: number): Promise<void> {

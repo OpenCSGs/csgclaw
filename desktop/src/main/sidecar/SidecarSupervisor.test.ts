@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawn as spawnProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
@@ -10,7 +11,7 @@ import test, { type TestContext } from "node:test";
 import { runInNewContext } from "node:vm";
 import type { SidecarSupervisor } from "./SidecarSupervisor";
 
-function harness(t: TestContext) {
+function harness(t: TestContext, missingFirstExecutable = false) {
   const root = fs.mkdtempSync(
     path.join(os.tmpdir(), "csgclaw-sidecar-startup-"),
   );
@@ -24,24 +25,41 @@ function harness(t: TestContext) {
     );
     fs.rmSync(root, { recursive: true, force: true });
   });
-  const child = Object.assign(new EventEmitter(), {
-    pid: 12345,
-    stdin: new PassThrough(),
-    stdout: new PassThrough(),
-    stderr: new PassThrough(),
+  const createWriteStream = fs.createWriteStream;
+  t.mock.method(fs, "createWriteStream", (...args: Parameters<typeof fs.createWriteStream>) => {
+    const log = createWriteStream(...args);
+    logs.push(log);
+    return log;
   });
   let bootstrap = "";
-  child.stdin.on("data", (chunk: Buffer) => {
-    bootstrap += chunk.toString();
-  });
+  let attempts = 0;
+  const signals: string[] = [];
+  function spawnFixture() {
+    bootstrap = "";
+    const next = Object.assign(new EventEmitter(), {
+      pid: 12344 + attempts,
+      exitCode: null,
+      signalCode: null,
+      stdin: new PassThrough(),
+      stdout: new PassThrough(),
+      stderr: new PassThrough(),
+      kill: (signal: string) => signals.push(signal),
+    });
+    next.stdin.on("data", (chunk: Buffer) => {
+      bootstrap += chunk.toString();
+    });
+    child = next;
+    return next;
+  }
+  let child: ReturnType<typeof spawnFixture>;
   const stubs: Record<string, unknown> = {
-    "node:child_process": { spawn: () => child },
-    "node:fs": {
-      ...fs,
-      createWriteStream: (...args: Parameters<typeof fs.createWriteStream>) => {
-        const log = fs.createWriteStream(...args);
-        logs.push(log);
-        return log;
+    "node:child_process": {
+      spawn() {
+        attempts++;
+        if (missingFirstExecutable && attempts === 1) {
+          return spawnProcess(path.join(root, "missing-backend.exe"));
+        }
+        return spawnFixture();
       },
     },
     electron: {
@@ -72,7 +90,9 @@ function harness(t: TestContext) {
   const supervisor = new loaded.exports.SidecarSupervisor();
   return {
     supervisor,
-    child,
+    get child() { return child; },
+    get attempts() { return attempts; },
+    signals,
     sentMessages: () => bootstrap.trim().split("\n").map((line) => JSON.parse(line)),
     ready() {
       const sent = JSON.parse(bootstrap.trim());
@@ -135,7 +155,6 @@ test("still bounds a backend that never reports ready", async (t) => {
   h.child.emit("exit", 1, null);
 });
 
-
 test("the startup handshake opts in and sends renderer readiness after backend readiness", async (t) => {
   const h = harness(t);
   const connected = h.supervisor.start();
@@ -149,5 +168,98 @@ test("the startup handshake opts in and sends renderer readiness after backend r
   await connected;
   h.supervisor.notifyRendererReady();
   assert.deepEqual(h.sentMessages()[1], { type: "csgclaw.desktop.renderer-ready" });
+  h.child.emit("exit", 0, null);
+});
+
+function brokenPipe() {
+  return Object.assign(new Error("write EPIPE"), { code: "EPIPE" });
+}
+
+test("a broken shutdown pipe during failed startup still allows a fresh handshake", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const h = harness(t);
+  const connected = h.supervisor.startWithRetry();
+  await setImmediate();
+  const first = h.child;
+  first.stdout.write("{invalid\n");
+  await setImmediate();
+  assert.equal(h.sentMessages()[1].reason, "startup-failed");
+  first.stdin.emit("error", brokenPipe());
+  first.emit("exit", 1, null);
+  await setImmediate();
+  assert.equal(h.supervisor.state, "retrying");
+  t.mock.timers.tick(250);
+  await setImmediate();
+  assert.equal(h.attempts, 2);
+  h.ready();
+  assert.equal((await connected).ready.pid, h.child.pid);
+  first.emit("close", 1, null);
+  assert.equal(h.supervisor.state, "ready");
+  h.child.emit("exit", 0, null);
+});
+
+test("a spawn error without exit releases the failed attempt for retry", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const h = harness(t, true);
+  const connected = h.supervisor.startWithRetry();
+  await setImmediate();
+  assert.equal(h.supervisor.state, "retrying");
+  t.mock.timers.tick(250);
+  await setImmediate();
+  assert.equal(h.attempts, 2);
+  h.ready();
+  await connected;
+  assert.equal(h.supervisor.state, "ready");
+  h.child.emit("exit", 0, null);
+});
+
+test("bootstrap pipe errors fail promptly", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const h = harness(t);
+  const failed = assert.rejects(h.supervisor.start(), /write EPIPE/);
+  await setImmediate();
+  h.child.stdin.emit("error", brokenPipe());
+  await failed;
+  h.child.emit("exit", 1, null);
+});
+
+test("renderer pipe errors leave crash reporting to exit", async (t) => {
+  const h = harness(t);
+  const connected = h.supervisor.start();
+  await setImmediate();
+  h.ready();
+  await connected;
+  let crashes = 0;
+  h.supervisor.on("crashed", () => crashes++);
+  h.supervisor.notifyRendererReady();
+  h.child.stdin.emit("error", brokenPipe());
+  h.child.emit("exit", 1, null);
+  assert.equal(crashes, 1);
+  assert.equal(h.supervisor.state, "crashed");
+});
+
+test("keeps the startup error and process ownership when termination times out", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const h = harness(t);
+  const failed = assert.rejects(h.supervisor.startWithRetry(), /invalid ready message/);
+  await setImmediate();
+  h.child.stdout.write("{invalid\n");
+  for (const ms of [45_000, 2_000, 2_000]) {
+    await setImmediate();
+    t.mock.timers.tick(ms);
+  }
+  await setImmediate();
+  assert.equal(h.supervisor.state, "failed");
+  await failed;
+  assert.deepEqual(h.signals, ["SIGTERM", "SIGKILL"]);
+  assert.equal(h.attempts, 1);
+  await assert.rejects(h.supervisor.start(), /Cannot start/);
+  h.child.emit("exit", 1, null);
+
+  const recovered = h.supervisor.startWithRetry();
+  await setImmediate();
+  h.ready();
+  await recovered;
+  assert.equal(h.attempts, 2);
   h.child.emit("exit", 0, null);
 });
