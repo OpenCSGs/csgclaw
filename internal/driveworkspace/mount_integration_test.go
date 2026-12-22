@@ -2,7 +2,6 @@ package driveworkspace
 
 import (
 	"errors"
-	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -58,9 +57,7 @@ func TestWorkspaceMountReadWrite(t *testing.T) {
 		upstream.ServeHTTP(w, r)
 	}))
 	defer proxy.Close()
-	testDriveService(t, proxy.URL, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprintf(w, `{"user_uuid":"%s","bucket":"%s","sts_credentials":{"access_key_id":"test-key","secret_access_key":"test-secret","session_token":"test-token","expiration":"2099-01-01T00:00:00Z"}}`, testUserUUID, testBucket)
-	}))
+	serveDriveInfo(t, proxy.URL)
 
 	session, err := CurrentSession()
 	if err != nil {
@@ -168,7 +165,7 @@ func TestWorkspaceMountReadWrite(t *testing.T) {
 	}
 	waitTestFile(t, filepath.Join(host, testBucket, "project", "existing.txt"), "replaced")
 	waitTestFile(t, filepath.Join(point, "existing.txt"), "replaced")
-	a, err := loadIAM(t.Context(), session)
+	a, err := loadDriveAccount(t.Context(), session)
 	if err != nil {
 		t.Fatal(err)
 	}

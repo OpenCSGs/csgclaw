@@ -40,7 +40,7 @@ make
 | `make test` | 运行 `go test ./...` |
 
 
-CSGClaw 从当前登录账号的 `OpenCSGBaseURL` 提取域名，生成 Drive IAM 地址 `https://drive-iam.<域名>` 和 S3 地址 `https://drive.<域名>`。两个服务都使用 HTTPS 默认端口，站点的路径和端口不影响生成的地址。例如，登录 `https://qa.opencsg.com` 时，两个地址分别为 `https://drive-iam.qa.opencsg.com` 和 `https://drive.qa.opencsg.com`。CSGClaw 使用当前登录账号的个人 Access Key 调用 `getinfo?user_uuid=<uuid>`，校验响应中的 UUID，并使用 Drive 返回的桶名。挂载和文件操作共用 STS 凭据续期逻辑。每个 rclone 进程通过本机的 AWS 凭据接口读取临时凭据。进入到期前五分钟后，rclone 在下一次 S3 请求签名时领取凭据。所有传输和挂载共用续期结果，空闲挂载不触发续期。
+CSGClaw 使用当前账号的 Bearer Token 请求登录站点的 `GET /api/v1/drive/iam/get-info`。StarHub 根据登录身份确定用户。CSGClaw 校验返回的用户 UUID 和个人存储桶，使用 `data` 中的 S3 地址、区域和 STS 临时凭据进行文件操作和挂载。每个 rclone 进程通过需要认证的本机接口获取凭据。凭据到期前五分钟内，下一次凭据请求会触发续期。文件传输和挂载共用续期结果，空闲挂载不会触发续期。
 
 ## Windows 无 make 时
 
