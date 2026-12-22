@@ -20,3 +20,18 @@
   overflow-y: auto;
   overflow-wrap: anywhere;
 }
+.row {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  gap: 4px;
+}
+
+.anchor {
+  position: fixed;
+  width: 1px;
+  height: 1px;
+  pointer-events: none;
+  opacity: 0;
+}

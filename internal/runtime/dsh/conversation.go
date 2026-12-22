@@ -190,14 +190,22 @@ func (c *conversation) Run(ctx context.Context, request contract.TurnRequest, si
 	}
 	switch stopReason {
 	case "end_turn", "max_tokens":
+		var paths []string
+		if request.DirectFiles {
+			var err error
+			paths, presentedFiles, err = localPresentedFiles(proc.workspace, presentedFiles)
+			if err != nil {
+				return contract.TurnResult{Status: contract.TurnFailed, Output: output, Dispatched: dispatched, Error: dshOutputFileUnavailable(c.runtimeID, "local_path", err)}
+			}
+		}
 		files, fileErr := authorizePresentedFiles(ctx, c.runtimeID, proc.workspace, presentedFiles)
 		if fileErr != nil {
 			return contract.TurnResult{Status: contract.TurnFailed, Output: output, Dispatched: dispatched, Error: fileErr}
 		}
 		// Text accumulates across steps and may only be a preamble to a
 		// truncated tool call. Keep files already presented to the user.
-		if len(files) > 0 || (stopReason == "end_turn" && strings.TrimSpace(output) != "") {
-			return contract.TurnResult{Status: contract.TurnSucceeded, Output: output, Dispatched: dispatched, RuntimeFiles: files}
+		if len(paths) > 0 || len(files) > 0 || (stopReason == "end_turn" && strings.TrimSpace(output) != "") {
+			return contract.TurnResult{Status: contract.TurnSucceeded, Output: output, Dispatched: dispatched, RuntimeFiles: files, WorkspacePaths: paths}
 		}
 		turnErr := contextErr
 		if turnErr == nil {

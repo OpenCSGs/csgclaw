@@ -9,6 +9,7 @@ export const MAX_ATTACHMENT_MESSAGE_BYTES = 2 * 1024 * 1024 * 1024;
 let attachmentDraftSequence = 0;
 
 export type AttachmentDraft = {
+  directPath?: boolean;
   file: File;
   id: string;
   kind: AttachmentKind;
@@ -155,6 +156,10 @@ export function attachmentKindFromMediaType(mediaType: string | null | undefined
     .startsWith("image/")
     ? "image"
     : "file";
+}
+
+export function isFileCard(attachment: MessageAttachment): boolean {
+  return !isImageAttachment(attachment) && !String(attachment.media_type || "").startsWith("video/");
 }
 
 export function isImageAttachment(attachment: {

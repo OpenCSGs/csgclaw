@@ -3,6 +3,9 @@ package delivery
 import (
 	"context"
 	"fmt"
+	"html"
+	"net/url"
+	"path"
 	"strings"
 	"sync"
 	"time"
@@ -309,6 +312,7 @@ func (r *TranscriptRenderer) Complete(ctx context.Context, turn channel.TurnCont
 	if endsSilently(turn, text) {
 		text = ""
 	}
+	text = withWorkspaceLinks(text, result.WorkspacePaths)
 	if state.progress != nil {
 		if err := state.progress.finish(ctx, result, text, true); err != nil {
 			return err
@@ -346,6 +350,22 @@ func (r *TranscriptRenderer) Complete(ctx context.Context, turn channel.TurnCont
 		r.taskTitle(turn, answer)
 	}
 	return nil
+}
+
+// Add verified outputs after reconciling streamed text, including file-only replies.
+func withWorkspaceLinks(text string, files []string) string {
+	for _, file := range files {
+		href := "./" + (&url.URL{Path: file}).EscapedPath()
+		if strings.Contains(text, "("+href+")") {
+			continue
+		}
+		label := strings.NewReplacer("[", "\\[", "]", "\\]", "*", "\\*", "_", "\\_", "`", "\\`").Replace(html.EscapeString(path.Base(file)))
+		if text != "" {
+			text += "\n\n"
+		}
+		text += "[" + label + "](" + href + ")"
+	}
+	return text
 }
 
 func endsSilently(turn channel.TurnContext, text string) bool {

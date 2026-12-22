@@ -8,6 +8,7 @@ import { FileTypeIcon } from "@/components/business/FileTypeIcon";
 import { Button, Tooltip } from "@/components/ui";
 import {
   formatAttachmentSize,
+  isFileCard,
   isImageAttachment,
   splitAttachmentFilename,
   type ComposerAttachmentDraft,
@@ -201,7 +202,11 @@ function AttachmentDraftItem({
           <FileTypeIcon name={draft.name} mediaType={draft.mediaType} />
         </span>
       )}
-      <AttachmentMeta name={draft.name} size={draft.file ? size : t("attachmentReselect")} filename={filename} />
+      <AttachmentMeta
+        name={draft.name}
+        size={draft.directPath ? t("directFilePath") : draft.file ? size : t("attachmentReselect")}
+        filename={filename}
+      />
     </>
   );
   const previewClass = conversationAttachmentsStyles["attachment-draft-preview-link"];
@@ -268,9 +273,7 @@ export function MessageAttachments({
   const indexed = attachments.map((attachment, index) => ({ attachment, index }));
   const images = indexed.filter(({ attachment }) => isImageAttachment(attachment));
   const videos = indexed.filter(({ attachment }) => String(attachment.media_type || "").startsWith("video/"));
-  const files = indexed.filter(
-    ({ attachment }) => !isImageAttachment(attachment) && !String(attachment.media_type || "").startsWith("video/"),
-  );
+  const files = indexed.filter(({ attachment }) => isFileCard(attachment));
   return (
     <div
       className={conversationPaneStyles["message-attachments"]}

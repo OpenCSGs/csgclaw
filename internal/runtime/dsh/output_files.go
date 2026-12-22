@@ -13,7 +13,29 @@ import (
 	"strings"
 
 	"csgclaw/internal/agentengine/contract"
+	workerworkspace "csgclaw/internal/runtime/workspace"
 )
+
+func localPresentedFiles(root string, requests []presentedFile) ([]string, []presentedFile, error) {
+	var paths []string
+	var snapshots []presentedFile
+	for _, request := range requests {
+		relative, err := presentedFileRelativePath(root, request.Path)
+		if err != nil {
+			return nil, nil, err
+		}
+		path, err := workerworkspace.LocalOutput(root, relative)
+		if err != nil {
+			return nil, nil, err
+		}
+		if path == "" {
+			snapshots = append(snapshots, request)
+		} else {
+			paths = append(paths, path)
+		}
+	}
+	return paths, snapshots, nil
+}
 
 func authorizePresentedFiles(ctx context.Context, runtimeID, workspace string, requests []presentedFile) ([]*contract.OutputFile, *contract.TurnError) {
 	if len(requests) == 0 {

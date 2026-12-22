@@ -1931,3 +1931,33 @@ func TestValidateConfigAllowsResponsesProtocolForLegacyGeneration(t *testing.T) 
 		t.Fatalf("ValidateConfig() for legacy DSH error = %v, want nil", err)
 	}
 }
+
+func TestDesktopPresentedFilesKeepImagesAndLinkLocalDocuments(t *testing.T) {
+	root := t.TempDir()
+	name := filepath.Join(root, "notes.txt")
+	if err := os.WriteFile(name, []byte("hi"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	paths, images, err := localPresentedFiles(root, []presentedFile{{Path: name}, {Path: "image.png"}})
+	if err != nil || len(paths) != 1 || paths[0] != "notes.txt" || len(images) != 1 || images[0].Path != "image.png" {
+		t.Fatalf("paths=%v images=%v error=%v", paths, images, err)
+	}
+	if _, _, err := localPresentedFiles(root, []presentedFile{{Path: "../secret"}}); err == nil {
+		t.Fatal("accepted path outside workspace")
+	}
+}
+
+func TestLocalPresentedFileWithColonUsesSnapshot(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("colon is not a valid Windows filename character")
+	}
+	root := t.TempDir()
+	const name = "report-10:30.pdf"
+	if err := os.WriteFile(filepath.Join(root, name), []byte("%PDF-1.7\nreport"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	paths, snapshots, err := localPresentedFiles(root, []presentedFile{{Path: name}})
+	if err != nil || len(paths) != 0 || len(snapshots) != 1 || snapshots[0].Path != name {
+		t.Fatalf("paths=%v snapshots=%v error=%v", paths, snapshots, err)
+	}
+}

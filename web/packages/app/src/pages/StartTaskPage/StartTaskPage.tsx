@@ -98,6 +98,7 @@ import {
   mergeComposerAttachments,
   type ComposerAttachmentDraft,
 } from "@/models/attachments";
+import { localFileResolver, markDirectFiles, prepareDirectFiles } from "@/models/directFiles";
 import {
   builtinSlashCommandNames,
   composerActionSuggestions,
@@ -372,6 +373,16 @@ function StartTaskForm({
   );
   const resources = attachmentOnly ? [] : storedResources;
   const selectedAttachments = attachments.filter(hasAttachmentFile);
+  const resolvePath = localFileResolver(
+    window.csgclawDesktop?.getFilePath,
+    cloudTarget,
+    selectedAgent
+      ? [selectedAgent]
+      : isGroup
+        ? [manager, ...groupAgentIDs.map((id) => agents.find((item) => item.id === id))]
+        : [],
+  );
+  const directFiles = Boolean(resolvePath);
   const missingAttachments = attachments.length !== selectedAttachments.length;
 
   function setDraft(text: string, mentions: TaskPromptMention[] = []) {
@@ -445,6 +456,7 @@ function StartTaskForm({
     disabled: busy,
   });
   const promptMentions = useTaskPromptMentions({
+    directFiles,
     value: draft,
     onChange: setDraft,
     chosen: mentions,
@@ -787,6 +799,11 @@ function StartTaskForm({
     setError("");
     const releaseDraft = subscribeToComposerDraft(draftKey, () => {});
     try {
+      const files = prepareDirectFiles(
+        selectedAttachments.map(({ file }) => file),
+        resolvePath,
+      );
+      if (!empty && !files) throw new Error(t("attachmentReselect"));
       const profiles = recipientProfiles(prompt);
       if (profiles.some(missingModel)) throw new Error(t("taskEntryModelMissing"));
       const matchedSkill =
@@ -867,19 +884,21 @@ function StartTaskForm({
           setConfiguration(room.configuration);
         }
       }
-      if (!empty) {
+      if (!empty && files) {
+        const content = files.content(input.content);
         const fingerprint = JSON.stringify([
-          input.content,
+          content,
           input.resource_refs,
           fileReferences,
           selectedAttachments.map(({ file }) => [file.name, file.size, file.lastModified]),
         ]);
         if (sendID.current.fingerprint !== fingerprint) sendID.current = { fingerprint, id: createUUID() };
-        const messageFiles = selectedAttachments.map(({ file }) => file);
+        const messageFiles = files.attachments;
         const payload = {
           room_id: room.id,
           sender_id: readySidebar.currentUserID,
-          content: input.content,
+          content,
+          metadata: files.metadata,
           resource_refs: input.resource_refs,
           ...(fileReferences.length ? { file_references: fileReferences } : {}),
           attachments: messageFiles,
@@ -1034,7 +1053,7 @@ function StartTaskForm({
                 }}
               >
                 <AttachmentDraftStrip
-                  drafts={attachments}
+                  drafts={markDirectFiles(attachments, directFiles)}
                   progress={uploadProgress ?? 0}
                   status={uploadProgress !== null ? "uploading" : uploadFailed ? "failed" : "idle"}
                   t={t}

@@ -17,6 +17,7 @@ import type {
 import type { ResourceReference } from "@/models/conversationResources";
 
 export type SendMessagePayload = {
+  metadata?: { local_file_paths: true };
   resource_refs?: ResourceReference[];
   file_references?: FileReference[];
   attachments?: File[];

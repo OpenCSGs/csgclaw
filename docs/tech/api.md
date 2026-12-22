@@ -2098,6 +2098,21 @@ HTML is delivered with a sandbox policy; the Web UI renders it through the exist
 
 ### Referencing files in `POST /api/v1/messages`
 
+In desktop chats where all other members are local Codex or DSH agents, choosing or dropping a document adds its absolute path to the message.
+Workspace selections retain their source agent and path until send, when the desktop checks the current room membership.
+For local direct chats and shared workspaces, the message uses a quoted relative path such as `"./docs/first draft.docx"`.
+When group members have separate workspaces, the desktop resolves the absolute path from the source agent’s workspace and stops the send if the directory is unavailable.
+Group output links remain available while the author’s workspace is accessible, even if new messages require uploads.
+These paths stay in chat history and may reach the model along with content read by tools.
+The desktop sets `metadata.local_file_paths: true` without attaching those files or adding them to `file_references`.
+The runtime retains its existing filesystem permissions.
+Documents presented by the runtime remain in the workspace and appear as relative links.
+Unix filenames containing a colon are delivered as attachments because the desktop cannot open those links.
+Click a link or right-click a workspace file for actions based on the file's current `open_targets`.
+Copying contents supports text and DOCX files up to 8 MiB.
+Moving or deleting a file can break a link.
+Browser uploads, cloud chats, groups with remote, unknown or isolated members, images, and existing attachments keep the attachment workflow.
+
 Both JSON and multipart `payload` accept an optional `file_references` array:
 
 ```json

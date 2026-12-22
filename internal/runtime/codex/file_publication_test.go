@@ -2,8 +2,10 @@ package codex
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -179,4 +181,67 @@ func TestFilePublicationFailurePreservesPreviouslyAcknowledgedFiles(t *testing.T
 		t.Fatal("previously acknowledged file was lost:", err)
 	}
 	reader.Close()
+}
+
+func TestDesktopPublishesVerifiedPathWithoutSnapshot(t *testing.T) {
+	root := t.TempDir()
+	adapter := &ConversationAdapter{runtime: inputLifecycleBackend{workspace: root}}
+	var output conversationOutput
+	var files []*contract.OutputFile
+	for _, path := range []string{"first.docx", "missing.docx", "../outside.docx", ".csgclaw/engine-inputs/input.docx"} {
+		good := path == "first.docx"
+		if good {
+			if err := os.WriteFile(filepath.Join(root, path), []byte("data"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		pub := &filePublication{ctx: context.Background(), file: activity.RuntimeFile{Path: path}, done: make(chan error, 1)}
+		result := adapter.handleEvent(context.Background(), contract.TurnRequest{DirectFiles: true}, nil, SessionEvent{Kind: SessionEventFileOutput, Payload: pub}, &output, &files)
+		if result != nil {
+			t.Fatal(result)
+		}
+		if err := <-pub.done; (err == nil) != good || pub.local != good {
+			t.Fatalf("path=%s local=%t err=%v", path, pub.local, err)
+		}
+	}
+	if len(files) != 0 || len(output.workspacePaths) != 1 || output.workspacePaths[0] != "first.docx" {
+		t.Fatalf("%v %v", files, output.workspacePaths)
+	}
+}
+
+func TestDesktopPublishesSnapshotForUnlinkableFilename(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("colon is not a valid Windows filename character")
+	}
+	root := t.TempDir()
+	const name = "report-10:30.pdf"
+	const content = "%PDF-1.7\nreport"
+	path := filepath.Join(root, name)
+	if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+	adapter := &ConversationAdapter{runtime: inputLifecycleBackend{workspace: root}}
+	var output conversationOutput
+	var files []*contract.OutputFile
+	defer func() { cleanupOutputFiles(files) }()
+	pub := &filePublication{ctx: context.Background(), file: activity.RuntimeFile{Path: name}, done: make(chan error, 1)}
+	result := adapter.handleEvent(context.Background(), contract.TurnRequest{DirectFiles: true}, nil, SessionEvent{Kind: SessionEventFileOutput, Payload: pub}, &output, &files)
+	if result != nil {
+		t.Fatal(result)
+	}
+	if err := <-pub.done; err != nil || pub.local || len(output.workspacePaths) != 0 || len(files) != 1 {
+		t.Fatalf("error=%v local=%t paths=%v files=%d", err, pub.local, output.workspacePaths, len(files))
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	reader, err := files[0].Open(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	got, err := io.ReadAll(reader)
+	if err != nil || string(got) != content {
+		t.Fatalf("snapshot=%q error=%v", got, err)
+	}
 }

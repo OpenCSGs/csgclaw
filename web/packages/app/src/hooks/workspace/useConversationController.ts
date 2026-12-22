@@ -138,6 +138,14 @@ import {
   type ComposerAttachmentDraft,
   type AttachmentDraft,
 } from "@/models/attachments";
+import { fetchWorkspaceDirectory } from "@/api/chatFiles";
+import {
+  roomFileResolver,
+  isLocalDocument,
+  directMentionSegments,
+  markDirectFiles,
+  prepareDirectFiles,
+} from "@/models/directFiles";
 import {
   builtinSlashCommandNames,
   suggestedSlashCommandNames,
@@ -1050,6 +1058,14 @@ export function useConversationController({
   const draftSegments = useMemo(() => normalizeComposerSegmentsForDisplay(roomDraft.content), [roomDraft.content]);
   const draftText = useMemo(() => segmentsToPlainText(draftSegments), [draftSegments]);
   const attachmentDrafts = roomDraft.attachments;
+  const resolvePath = roomFileResolver(
+    window.csgclawDesktop?.getFilePath,
+    activeConversation,
+    data?.current_user_id,
+    agents,
+    usersById,
+  );
+  const directFiles = Boolean(resolvePath);
   const quoteChips = quoteChipsByConversationId[activeConversationId] ?? emptyQuoteChips;
   const composerSendState = composerSendStatesByConversationId[activeConversationId] ?? idleComposerSendState;
   const removedAttachment = removedAttachmentsByConversationId[activeConversationId];
@@ -1445,6 +1461,29 @@ export function useConversationController({
     }
   }
 
+  async function groupFileSegments(segments: ComposerSegment[], room: IMConversation, sendKey: string) {
+    if (sendLocksRef.current[sendKey]) return;
+    sendLocksRef.current[sendKey] = true;
+    try {
+      const sources = new Set(segments.filter(isLocalDocument).map((segment) => segment.reference.agent_id));
+      let result = segments;
+      for (const id of sources) {
+        if (!activeConversationAgents.some((agent) => agent.id === id)) return null;
+        let root = ".";
+        if (!room.configuration?.workspace_dir) {
+          // Resolve just the directory, never read or stage the selected document.
+          const listing = await fetchWorkspaceDirectory(id, "", undefined, room.id).catch(() => null);
+          if (!listing?.absolute_path) return null;
+          root = listing.absolute_path;
+        }
+        result = directMentionSegments(result, id, root);
+      }
+      return result;
+    } finally {
+      delete sendLocksRef.current[sendKey];
+    }
+  }
+
   async function sendMessage(confirmed = false): Promise<void> {
     if (!managerDirect && isManagementSlashCommand(draftText)) {
       setComposerError(t("slashManagerOnly"));
@@ -1482,8 +1521,25 @@ export function useConversationController({
     const senderID = data.current_user_id;
     const selectedAttachments = attachmentDrafts.filter(hasAttachmentFile);
     if (selectedAttachments.length !== attachmentDrafts.length) return;
-    const attachments = selectedAttachments.map((draft) => draft.file);
-    const serializedDraft = serializeComposerSegments(draftSegments);
+    const files = prepareDirectFiles(
+      selectedAttachments.map((draft) => draft.file),
+      resolvePath,
+    );
+    if (!files) {
+      setComposerError(t("attachmentReselect"), roomID);
+      return;
+    }
+    const { attachments, metadata } = files;
+    const outgoingSegments =
+      directFiles && !activeConversation.is_direct && draftSegments.some(isLocalDocument)
+        ? await groupFileSegments(draftSegments, activeConversation, roomID)
+        : directMentionSegments(draftSegments, directFiles ? activeConversationAgentId : undefined);
+    if (outgoingSegments === undefined) return;
+    if (!outgoingSegments) {
+      setComposerError(t("chatWorkspacePathGone"), roomID);
+      return;
+    }
+    const serializedDraft = serializeComposerSegments(outgoingSegments);
     const matchedSkill =
       !cloudTask && slashShorthandCandidate(serializedDraft)?.name === "use-skill"
         ? await resolveMessageSkill(serializedDraft, roomID, draftSegments)
@@ -1509,10 +1565,10 @@ export function useConversationController({
       setComposerError(t("quoteSlashCommandConflict"), roomID);
       return;
     }
-    const fileReferences = cloudTask ? [] : composerFileReferences(draftSegments);
+    const fileReferences = cloudTask ? [] : composerFileReferences(outgoingSegments);
     // Quotes ride along with the message text: see quoteContextText for why the
     // excerpts are still serialized rather than sent as their own payload field.
-    const outgoingContent = withQuoteContext(content, quoteContextText(quoteChips));
+    const outgoingContent = files.content(withQuoteContext(content, quoteContextText(quoteChips)));
     const outgoingChipIDs = quoteChips.map((chip) => chip.id);
     const fingerprint = messageFingerprint(
       outgoingContent + JSON.stringify(fileReferences),
@@ -1541,6 +1597,7 @@ export function useConversationController({
           room_id: roomID,
           sender_id: senderID,
           content: outgoingContent,
+          metadata,
           resource_refs,
           file_references: fileReferences,
           client_message_id: clientMessage.id,
@@ -1935,8 +1992,20 @@ export function useConversationController({
       setThreadError(t("resourceAgentChanged"));
       return;
     }
-    const serializedDraft = serializeComposerSegments(activeThreadDraftSegments);
     const threadSendKey = `thread:${activeThreadDraftKey}`;
+    const outgoingSegments =
+      directFiles &&
+      activeConversation &&
+      !activeConversation.is_direct &&
+      activeThreadDraftSegments.some(isLocalDocument)
+        ? await groupFileSegments(activeThreadDraftSegments, activeConversation, threadSendKey)
+        : directMentionSegments(activeThreadDraftSegments, directFiles ? activeConversationAgentId : undefined);
+    if (outgoingSegments === undefined) return;
+    if (!outgoingSegments) {
+      setThreadError(t("chatWorkspacePathGone"));
+      return;
+    }
+    const serializedDraft = serializeComposerSegments(outgoingSegments);
     const matchedSkill =
       !cloudTask && slashShorthandCandidate(serializedDraft)?.name === "use-skill"
         ? await resolveMessageSkill(serializedDraft, threadSendKey, activeThreadDraftSegments)
@@ -1946,7 +2015,15 @@ export function useConversationController({
       resourceAgentID || activeThreadDraftSegments.some((segment) => segment.type === "resource")
         ? resourceMessageInput(activeThreadDraftSegments, serializedDraft, matchedSkill)
         : { content: normalizeSlashShorthandForPayload(serializedDraft, matchedSkill), resource_refs: [] };
-    const text = input.content;
+    const files = prepareDirectFiles(
+      activeThreadAttachmentDrafts.map((draft) => draft.file),
+      resolvePath,
+    );
+    if (!files) {
+      setThreadError(t("attachmentReselect"));
+      return;
+    }
+    const text = files.content(input.content);
     const selection = activeThreadSelectionRef.current;
     if (
       !data?.current_user_id ||
@@ -1977,7 +2054,7 @@ export function useConversationController({
     }
     sendLocksRef.current[threadSendKey] = true;
     const fingerprint = messageFingerprint(
-      text + JSON.stringify(composerFileReferences(activeThreadDraftSegments)),
+      text + JSON.stringify(composerFileReferences(outgoingSegments)),
       activeThreadAttachmentDrafts,
       input.resource_refs,
     );
@@ -1991,10 +2068,11 @@ export function useConversationController({
         sender_id: data.current_user_id,
         content: text,
         resource_refs: input.resource_refs,
-        file_references: composerFileReferences(activeThreadDraftSegments),
+        file_references: composerFileReferences(outgoingSegments),
         client_message_id: clientMessage.id,
         locale,
-        attachments: activeThreadAttachmentDrafts.map((draft) => draft.file),
+        attachments: files.attachments,
+        metadata: files.metadata,
         relates_to: {
           rel_type: THREAD_RELATION_TYPE,
           event_id: activeThreadRootID,
@@ -2683,7 +2761,7 @@ export function useConversationController({
         ),
       draftSegments,
       draftText,
-      attachmentDrafts,
+      attachmentDrafts: markDirectFiles(attachmentDrafts, directFiles),
       quoteChips,
       onRemoveQuote: removeComposerQuote,
       onAddQuote: addComposerQuote,
@@ -2732,7 +2810,7 @@ export function useConversationController({
       threadLoading,
       threadError: threadError || threadAttachmentWarning,
       threadDraftSegments: activeThreadDraftSegments,
-      threadAttachmentDrafts: activeThreadAttachmentDrafts,
+      threadAttachmentDrafts: markDirectFiles(activeThreadAttachmentDrafts, directFiles),
       onOpenThread: openThread,
       onRestoreThread: restoreThread,
       onCloseThread: closeThread,

@@ -7,3 +7,4 @@ export * from "./panelWidth";
 export * from "./previewBuffer";
 export * from "./syntaxLanguages";
 export type * from "./types";
+export { copyableFileText } from "./copyableFileText";

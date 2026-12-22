@@ -114,3 +114,13 @@ func TestUnreadNotificationReusesSharedReplyInstructions(t *testing.T) {
 		t.Fatalf("unexpected unread prompt: %q", got)
 	}
 }
+
+func TestLocalFileInstructionsFollowDesktopMode(t *testing.T) {
+	for _, e := range []channel.Event{{ChatType: "direct", DirectFiles: true}, {ChatType: "direct"}, {ChatType: "group", DirectFiles: true}} {
+		got := hiddenContext(channel.Binding{}, e)
+		local := e.DirectFiles
+		if strings.Contains(got, "Local desktop files:") != local || strings.Contains(got, "Room attachments persist") == local {
+			t.Fatalf("unexpected file policy: %s", got)
+		}
+	}
+}

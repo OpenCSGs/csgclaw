@@ -593,6 +593,7 @@ func usesHostRuntime(selected agentengine.Agent) bool {
 
 func botEvent(value channel.Binding, event im.ParticipantEvent) channel.Event {
 	return channel.Event{
+		DirectFiles:       event.DirectFiles,
 		OnStarted:         event.OnStarted,
 		OnDropped:         event.OnDropped,
 		NotificationOnly:  event.NotificationOnly,

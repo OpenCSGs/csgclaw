@@ -1,3 +1,4 @@
+import { directMentionSegments } from "@/models/directFiles";
 import { composerFileReferences, serializeComposerSegments, type ComposerSegment } from "@/models/composer";
 
 import { isComposerFileReference, type ComposerFileReference } from "@/models/fileReferences";
@@ -70,12 +71,19 @@ export function serializeTaskPromptMentions(
   value: string,
   mentions: readonly TaskPromptMention[],
   memberIDs: ReadonlySet<string>,
+  directAgentID?: string,
 ) {
-  return serializeComposerSegments(taskPromptSegments(value, mentions, memberIDs));
+  return serializeComposerSegments(
+    directMentionSegments(taskPromptSegments(value, mentions, memberIDs), directAgentID),
+  );
 }
 
-export function taskPromptFileReferences(value: string, mentions: readonly TaskPromptMention[]) {
-  return composerFileReferences(taskPromptSegments(value, mentions, new Set()));
+export function taskPromptFileReferences(
+  value: string,
+  mentions: readonly TaskPromptMention[],
+  directAgentID?: string,
+) {
+  return composerFileReferences(directMentionSegments(taskPromptSegments(value, mentions, new Set()), directAgentID));
 }
 
 type FileMention = TaskPromptMention & { reference: ComposerFileReference };

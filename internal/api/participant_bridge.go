@@ -460,8 +460,6 @@ func (h *Handler) enqueueParticipantMessageEventForBridgeTargetWithLifecycle(roo
 		}
 		deliveryMessage.Metadata = taskmeta.Set(metadata, taskID, attempt)
 	}
-	deliveryMessage.Attachments = h.materializeAttachmentsForParticipant(deliveryMessage.Attachments, deliveryRoom.ID, deliveryMessage.ID, target.bridgeID)
-	deliveryRoom = h.materializeThreadContextAttachmentsForParticipant(deliveryRoom, deliveryMessage, target.bridgeID)
 	if strings.TrimSpace(text) != "" {
 		return h.participantBridge.EnqueueMessageEventWithText(deliveryRoom, sender, deliveryMessage, target.bridgeID, text)
 	}
@@ -471,33 +469,20 @@ func (h *Handler) enqueueParticipantMessageEventForBridgeTargetWithLifecycle(roo
 	return h.participantBridge.EnqueueMessageEvent(deliveryRoom, sender, deliveryMessage, target.bridgeID)
 }
 
-func (h *Handler) materializeThreadContextAttachmentsForParticipant(room im.Room, message im.Message, bridgeID string) im.Room {
-	if message.RelatesTo == nil || message.RelatesTo.RelType != im.RelationTypeThread {
-		return room
-	}
-	rootID := strings.TrimSpace(message.RelatesTo.EventID)
-	if rootID == "" {
-		return room
-	}
-	out := room
-	out.Threads = append([]im.ThreadState(nil), room.Threads...)
-	for threadIndex := range out.Threads {
-		if strings.TrimSpace(out.Threads[threadIndex].RootMessageID) != rootID {
-			continue
+// External subscribers expect workspace paths. In-process runtimes read
+// the room's stored file directly, so do not stage files during dispatch.
+func (h *Handler) participantStreamEvent(evt im.ParticipantEvent, participantID string) im.ParticipantEvent {
+	evt.Attachments = h.materializeAttachmentsForParticipant(evt.Attachments, evt.RoomID, evt.MessageID, participantID)
+	if evt.ThreadContext != nil {
+		thread := *evt.ThreadContext
+		thread.Context = append([]im.Message(nil), thread.Context...)
+		for i := range thread.Context {
+			m := &thread.Context[i]
+			m.Attachments = h.materializeAttachmentsForParticipant(m.Attachments, evt.RoomID, m.ID, participantID)
 		}
-		out.Threads[threadIndex].Context = append([]im.Message(nil), out.Threads[threadIndex].Context...)
-		for messageIndex := range out.Threads[threadIndex].Context {
-			contextMessage := &out.Threads[threadIndex].Context[messageIndex]
-			contextMessage.Attachments = h.materializeAttachmentsForParticipant(
-				contextMessage.Attachments,
-				room.ID,
-				contextMessage.ID,
-				bridgeID,
-			)
-		}
-		break
+		evt.ThreadContext = &thread
 	}
-	return out
+	return evt
 }
 
 func (h *Handler) materializeAttachmentsForParticipant(attachments []im.MessageAttachment, roomID, messageID, bridgeID string) []im.MessageAttachment {
@@ -783,7 +768,7 @@ func (h *Handler) handleParticipantEventsStream(w http.ResponseWriter, r *http.R
 				events = nil
 				continue
 			}
-			if err := writeParticipantSSEEvent(w, controller, flusher, evt); err != nil {
+			if err := writeParticipantSSEEvent(w, controller, flusher, h.participantStreamEvent(evt, participantID)); err != nil {
 				h.participantBridge.Requeue(participantID, evt)
 				return
 			}

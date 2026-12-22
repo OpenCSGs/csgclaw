@@ -49,7 +49,7 @@ export function roomFilePage(files: RoomFile[], query = "", from = 0, sort: File
   return { items: filtered.slice(from, from + 50), total: filtered.length, from, limit: 50 };
 }
 
-export function attachmentCapability(file: RoomFile): string {
+export function attachmentCapability(file: Pick<RoomFile, "download_url">): string {
   try {
     return new URL(file.download_url ?? "", window.location.href).searchParams.get("token") ?? "";
   } catch {

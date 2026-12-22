@@ -1,13 +1,15 @@
 import styles from "./ConversationMemory.module.css";
+import threadStyles from "./ConversationThreads.module.css";
 import { resourceMessageText } from "@/models/conversationResources";
 import { writeTextToClipboard } from "@/shared/lib/clipboard";
 import { DiagnosticMessageAction } from "@/components/business/TurnDiagnostics";
 import { diagnosticReference } from "@/models/diagnostics";
 import { messageTokenUsage } from "@/models/tokenUsage";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Check } from "lucide-react";
+import { AttachmentFileMenu } from "@/components/business/ChatSidePanel";
+import { Check, Ellipsis } from "lucide-react";
 import { resolveRequestPath } from "@/api/client";
-import type { MessageAttachment } from "@/models/attachments";
+import { isFileCard, type MessageAttachment } from "@/models/attachments";
 import { flattenMentionText } from "@/components/business/MessageContent";
 import type { TranslateFn } from "@/models/conversations";
 import { renderSlashCommandPreviewText } from "@/models/slashCommands";
@@ -22,6 +24,8 @@ export type ConversationMessageActionsProps = {
   leading?: ReactNode;
   content?: string | null;
   image?: MessageAttachment | null;
+  roomID?: string;
+  attachments?: readonly MessageAttachment[] | null;
   onOpenThread?: () => VoidOrPromise;
   onForgetMemory?: () => Promise<void>;
   t: TranslateFn;
@@ -33,6 +37,8 @@ export function ConversationMessageActions({
   className = "",
   content,
   image,
+  roomID,
+  attachments,
   leading,
   onOpenThread,
   onForgetMemory,
@@ -48,6 +54,8 @@ export function ConversationMessageActions({
   const copyText = flattenMentionText(resourceMessageText(renderSlashCommandPreviewText(content), metadata));
   const imageURL = image?.download_url || image?.preview_url || "";
   const canCopy = Boolean(imageURL || copyText.replace(/\u200b/g, ""));
+  const files = attachments?.filter(isFileCard);
+  const fileLabel = files?.length === 1 ? t("chatFileActions", { name: files[0].name }) : t("chatMessageFileActions");
   const usage = showTokenUsage ? messageTokenUsage(metadata) : null;
   const copyLabel = copied
     ? t("copiedToClipboard")
@@ -100,6 +108,7 @@ export function ConversationMessageActions({
 
   if (
     !canCopy &&
+    !(roomID && files?.length) &&
     !onOpenThread &&
     !leading &&
     !onForgetMemory &&
@@ -170,6 +179,19 @@ export function ConversationMessageActions({
         >
           <ReplyMessageIcon />
         </button>
+      ) : null}
+      {roomID && files?.length ? (
+        <AttachmentFileMenu roomID={roomID} files={files} t={t}>
+          <button
+            className={`message-action-button ${threadStyles["file-menu"]}`}
+            type="button"
+            aria-label={fileLabel}
+            data-tooltip={t("chatMessageFileActions")}
+            data-tooltip-side="bottom"
+          >
+            <Ellipsis aria-hidden="true" />
+          </button>
+        </AttachmentFileMenu>
       ) : null}
       {usage ? <MessageTokenUsage usage={usage} t={t} /> : null}
     </div>

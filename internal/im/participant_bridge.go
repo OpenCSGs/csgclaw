@@ -98,6 +98,7 @@ func (b *ParticipantBridge) ResourceInput(ctx context.Context, agentID, content 
 }
 
 type ParticipantEvent struct {
+	DirectFiles       bool                        `json:"-"`
 	OnStarted         func() error                `json:"-"`
 	OnDropped         func()                      `json:"-"`
 	OnOverflow        func()                      `json:"-"`
@@ -639,7 +640,9 @@ func messageEventForParticipant(room Room, sender User, message Message, partici
 	}
 	text := textForParticipantEvent(message, participantID)
 	attempt := taskmeta.Attempt(message.Metadata)
+	directFiles, _ := message.Metadata["local_file_paths"].(bool)
 	event := ParticipantEvent{
+		DirectFiles:       directFiles && room.CloudAgent == nil,
 		MemoryUserID:      message.MemoryUserID,
 		MemoryText:        message.Content,
 		ResourceSelection: apitypes.ResourceSelectionFromMetadata(message.Metadata),

@@ -2,7 +2,7 @@ import type {
   DesktopBrowserRequest,
   DesktopBrowserState,
 } from "../shared/desktopBrowser.types";
-import { contextBridge, ipcRenderer } from "electron";
+import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type {
   DesktopBridge,
   DesktopDriveDownload,
@@ -43,6 +43,7 @@ const DesktopIPC = {
 } as const;
 
 const bridge: DesktopBridge = Object.freeze({
+  getFilePath: (file: File) => webUtils.getPathForFile(file),
   getWindowState: () => ipcRenderer.invoke(DesktopIPC.getWindowState),
   onWindowState: (listener: (state: DesktopWindowState) => void) => {
     const handler = (
