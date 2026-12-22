@@ -6,7 +6,7 @@ import type { RemoteKnowledgeBase } from "@/models/knowledgeBases";
 import { formatMCPServerDocument } from "@/models/mcp";
 import { localizeAPIError } from "@/shared/i18n";
 import { useWorkspaceKnowledgeBasesQuery } from "./workspaceQueries";
-import { isOpenCSGAuthenticationError, type OpenCSGAuthGuard } from "./useOpenCSGAuthGuard";
+import type { OpenCSGAuthGuard } from "./useOpenCSGAuthGuard";
 
 type KnowledgeBaseIDSetter = (value: string | ((current: string) => string)) => void;
 
@@ -61,7 +61,7 @@ export function useWorkspaceKnowledgeBaseSelection({
   useEffect(() => {
     const authError = catalogQuery.error || discoveryQuery.error;
     if (authError) {
-      handleOpenCSGAuthenticationError(authError);
+      void handleOpenCSGAuthenticationError(authError);
     }
   }, [catalogQuery.error, discoveryQuery.error, handleOpenCSGAuthenticationError]);
 
@@ -109,7 +109,7 @@ export function useWorkspaceKnowledgeBaseSelection({
         openCreateMCPDialog(formatMCPServerDocument(result.name, result.config), "knowledge");
         return true;
       } catch (error) {
-        if (handleOpenCSGAuthenticationError(error)) {
+        if (await handleOpenCSGAuthenticationError(error)) {
           return false;
         }
         setCopyError(localizeAPIError(error, t, t("resourcesKnowledgeBaseConfigFailed")));
@@ -179,7 +179,7 @@ export function useWorkspaceKnowledgeBaseSelection({
     }
     const result = await discoveryQuery.refetch();
     if (result.error) {
-      handleOpenCSGAuthenticationError(result.error);
+      void handleOpenCSGAuthenticationError(result.error);
     }
     return result;
   }, [discoveryQuery, handleOpenCSGAuthenticationError, requireOpenCSGAuthentication]);
@@ -190,7 +190,7 @@ export function useWorkspaceKnowledgeBaseSelection({
     }
     const result = await catalogQuery.refetch();
     if (result.error) {
-      handleOpenCSGAuthenticationError(result.error);
+      void handleOpenCSGAuthenticationError(result.error);
     }
     return result;
   }, [catalogQuery, handleOpenCSGAuthenticationError, requireOpenCSGAuthentication]);
@@ -204,9 +204,7 @@ export function useWorkspaceKnowledgeBaseSelection({
     discoveryHasMore: Boolean(discoveryHasNextPage),
     discoveryLoadError:
       loginError ||
-      (discoveryQuery.error && !isOpenCSGAuthenticationError(discoveryQuery.error)
-        ? localizeAPIError(discoveryQuery.error, t, t("resourcesKnowledgeBasesLoadFailed"))
-        : ""),
+      (discoveryQuery.error ? localizeAPIError(discoveryQuery.error, t, t("resourcesKnowledgeBasesLoadFailed")) : ""),
     discoveryLoading: enabled && authenticated && discoveryQuery.isFetching && !discoveryIsFetchingNextPage,
     discoveryLoadingMore: discoveryIsFetchingNextPage,
     discoveryLoadMore: loadMoreDiscovery,
@@ -216,9 +214,7 @@ export function useWorkspaceKnowledgeBaseSelection({
     loading: enabled && authenticated && catalogQuery.isFetching,
     loadError:
       loginError ||
-      (catalogQuery.error && !isOpenCSGAuthenticationError(catalogQuery.error)
-        ? localizeAPIError(catalogQuery.error, t, t("resourcesKnowledgeBasesLoadFailed"))
-        : ""),
+      (catalogQuery.error ? localizeAPIError(catalogQuery.error, t, t("resourcesKnowledgeBasesLoadFailed")) : ""),
     pendingMCPKnowledgeBase,
     refetch: refetchCatalog,
     requestMCPConfig,

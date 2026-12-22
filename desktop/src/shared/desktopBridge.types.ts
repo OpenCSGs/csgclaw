@@ -92,6 +92,7 @@ export type DesktopDriveDownload =
   | { action: "cancel"; url: string };
 
 export type DesktopBridge = {
+  getFilePath(file: File): string;
   getWindowState(): Promise<DesktopWindowState>;
   onWindowState(listener: (state: DesktopWindowState) => void): () => void;
   browserCommand(

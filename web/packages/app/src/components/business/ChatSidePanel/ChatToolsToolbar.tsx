@@ -2,6 +2,8 @@ import chatSidePanelStyles from "./ChatSidePanel.module.css";
 import { createUUID } from "@/shared/lib/uuid";
 import type { RefObject } from "react";
 import { ComputerUseDialog } from "./ComputerUseDialog";
+import { WorkspaceLinkActions } from "./WorkspaceLinkActions";
+import type { ChatFileScope } from "./types";
 import { ScionMenu } from "./ScionMenu";
 import { Activity, FolderGit2, Globe, ListTodo } from "lucide-react";
 import { FolderIcon } from "@/components/business/FileTypeIcon";
@@ -14,6 +16,7 @@ import { isDesktopRuntime } from "@/shared/platform/runtime";
 export function ChatToolsToolbar({
   controller,
   roomID,
+  fileScope,
   onActivity,
   hasRoomTasks,
   scionRepository,
@@ -22,6 +25,7 @@ export function ChatToolsToolbar({
   triggerRef,
   t,
 }: {
+  fileScope?: ChatFileScope;
   controller: ReturnType<typeof useChatSidePanel>;
   roomID?: string;
   onActivity: () => void;
@@ -62,6 +66,9 @@ export function ChatToolsToolbar({
   const activeTab = controller.state.tabs.find((tab) => tab.id === controller.state.activeID);
   return (
     <div className={chatSidePanelStyles["chat-tools-actions"]} data-chat-tools>
+      {fileScope?.defaultAgentID && fileScope.workspaceAccess?.allowed !== false && !suspended ? (
+        <WorkspaceLinkActions key={fileScope.roomID} scope={fileScope} t={t} />
+      ) : null}
       {actions.map(({ id, label, icon: Icon, action }) => {
         const active =
           !suspended && controller.state.open && activeTab?.kind === id && activeTab.id !== SCION_PAGE_TAB_ID;

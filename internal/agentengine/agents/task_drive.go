@@ -17,6 +17,8 @@ type TaskDirectory struct {
 
 func (dir TaskDirectory) DriveID() string { return dir.drive.ID }
 
+func (dir TaskDirectory) MatchesDriveID(id string) bool { return dir.drive.MatchesID(id) }
+
 // ResolveTaskDrive binds a selected directory to its owner without mounting it.
 // A saved directory from before DriveID was recorded follows the same checks.
 func ResolveTaskDrive(cfg taskconfig.Config, allowDrive bool) (TaskDirectory, error) {
@@ -49,7 +51,7 @@ func ResolveTaskDrive(cfg taskconfig.Config, allowDrive bool) (TaskDirectory, er
 	if err != nil {
 		return TaskDirectory{}, err
 	}
-	if cfg.DriveID != "" && cfg.DriveID != drive.ID {
+	if cfg.DriveID != "" && !drive.MatchesID(cfg.DriveID) {
 		return TaskDirectory{}, driveworkspace.ErrAccountChanged
 	}
 	if cfg.WorkspaceDir == "" {

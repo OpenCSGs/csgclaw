@@ -998,11 +998,13 @@ Drive uses the signed-in OpenCSG account. File operations, task directories on D
 
 The routes in the table use `POST /api/v1/local/drive/<route>`. Send one JSON object with `Content-Type: application/json`, except for binary uploads. Opening the local file manager also requires a local desktop session.
 
-Call `personal` with `{}` and use its opaque `drive_id` for every subsequent request. Paths use `/` and are relative to the Drive root, including paths in search and list responses. The empty string identifies the root. File operations that target an entry require a nonempty path. Byte counts are integers and timestamps use RFC3339. In the table, `?` marks an optional field. The request column lists fields in addition to the required `drive_id`.
+Call `personal` with `{}` and use its opaque `drive_id` for every subsequent request. This ID depends only on the user's UUID and username. The optional `legacy_drive_ids` array lets clients recognize tasks saved with earlier IDs.
+
+Paths use `/` and are relative to the Drive root, including paths in search and list responses. The empty string identifies the root. File operations that target an entry require a nonempty path. Byte counts are integers and timestamps use RFC3339. In the table, `?` marks an optional field. The request column lists fields in addition to the required `drive_id`.
 
 | Route | Request fields | Success response |
 | --- | --- | --- |
-| `personal` | Empty object | `200 {drive_id, user_id, mount_point, can_open_locally}` |
+| `personal` | Empty object | `200 {drive_id, legacy_drive_ids?, user_id, mount_point, can_open_locally}` |
 | `usage` | `path?: string = ""`, `refresh?: boolean = false` | `200 {status, quota_bytes?, used_bytes?, directory_bytes, calculated_at?}` |
 | `files/list` | `path?: string = ""`, `require_mount?: boolean = false` | `200 {entries: [{path, is_dir, name, size_bytes?, modified_at, mime_type}]}` |
 | `files/search` | `query: string`, `cursor?: integer = 0` | `200 {status, entries: [{path, is_dir}], next_cursor?}` |
@@ -2095,6 +2097,21 @@ This endpoint uses the existing workspace administration access policy.
 HTML is delivered with a sandbox policy; the Web UI renders it through the existing sanitized preview.
 
 ### Referencing files in `POST /api/v1/messages`
+
+In desktop chats where all other members are local Codex or DSH agents, choosing or dropping a document adds its absolute path to the message.
+Workspace selections retain their source agent and path until send, when the desktop checks the current room membership.
+For local direct chats and shared workspaces, the message uses a quoted relative path such as `"./docs/first draft.docx"`.
+When group members have separate workspaces, the desktop resolves the absolute path from the source agent’s workspace and stops the send if the directory is unavailable.
+Group output links remain available while the author’s workspace is accessible, even if new messages require uploads.
+These paths stay in chat history and may reach the model along with content read by tools.
+The desktop sets `metadata.local_file_paths: true` without attaching those files or adding them to `file_references`.
+The runtime retains its existing filesystem permissions.
+Documents presented by the runtime remain in the workspace and appear as relative links.
+Unix filenames containing a colon are delivered as attachments because the desktop cannot open those links.
+Click a link or right-click a workspace file for actions based on the file's current `open_targets`.
+Copying contents supports text and DOCX files up to 8 MiB.
+Moving or deleting a file can break a link.
+Browser uploads, cloud chats, groups with remote, unknown or isolated members, images, and existing attachments keep the attachment workflow.
 
 Both JSON and multipart `payload` accept an optional `file_references` array:
 

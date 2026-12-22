@@ -15,9 +15,9 @@ import (
 var ErrServiceUnavailable = errors.New("drive_service_unavailable")
 
 type endpoints struct {
-	HubName string
-	IAM     string
-	S3      string
+	HubName  string
+	HubURL   string
+	SiteHost string
 }
 
 // Keep existing workspace paths. New sites use the full hostname so sites
@@ -28,15 +28,17 @@ var legacyMountNames = map[string]string{
 	auth.QACSGHubBaseURL:       "qa",
 }
 
-var driveURLs = func(host string) (iam, s3 string) {
-	return "https://drive-iam." + host, "https://drive." + host
+func validDriveURL(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Hostname() != "" &&
+		u.User == nil && !u.ForceQuery && u.RawQuery == "" && u.Fragment == ""
 }
 
 // Session holds the Drive account and endpoints verified for one operation.
 type Session struct {
-	account   auth.Account
-	accessKey string
-	endpoints endpoints
+	account     auth.Account
+	accessToken string
+	endpoints   endpoints
 }
 
 // CurrentSession loads the signed-in account for a supported Drive environment.
@@ -59,7 +61,7 @@ func CurrentSession() (Session, error) {
 	if err != nil {
 		return session, err
 	}
-	session.accessKey = record.Tokens.AccessToken
+	session.accessToken = record.Tokens.AccessToken
 	return session, nil
 }
 
@@ -82,15 +84,17 @@ func sessionForAccount(account auth.Account) (Session, error) {
 	if err != nil || !strings.Contains(host, ".") || net.ParseIP(host) != nil {
 		return Session{}, ErrServiceUnavailable
 	}
-	// The personal access key belongs to the signed-in Hub. Only a managed
-	// token login can supply a separate internal Hub address.
-	if hub != "" && account.LoginMethod != auth.LoginMethodToken && !strings.EqualFold(hub, auth.EnvironmentForOpenCSGBaseURL(site).CSGHubBaseURL) {
+	// Managed token logins can use a separate internal Hub API.
+	expected := auth.EnvironmentForOpenCSGBaseURL(site).CSGHubBaseURL
+	if hub == "" {
+		hub = expected
+	}
+	if !validDriveURL(hub) || (account.LoginMethod != auth.LoginMethodToken && !strings.EqualFold(hub, expected)) {
 		return Session{}, ErrServiceUnavailable
 	}
 	name := legacyMountNames["https://"+host]
 	if name == "" {
 		name = host
 	}
-	iam, s3 := driveURLs(host)
-	return Session{account: account, endpoints: endpoints{HubName: name, IAM: iam, S3: s3}}, nil
+	return Session{account: account, endpoints: endpoints{HubName: name, HubURL: hub, SiteHost: host}}, nil
 }

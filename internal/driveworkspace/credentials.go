@@ -17,8 +17,9 @@ import (
 // Each rclone process has its own loopback AWS container credentials endpoint.
 // The SDK can sign later parts and range requests with the renewed session.
 type credentialProvider struct {
-	owner, bucket, s3 string
-	token             string
+	owner  string
+	target s3Target
+	token  string
 }
 
 func (a account) configureRclone(cmd *exec.Cmd) (func(), error) {
@@ -26,7 +27,7 @@ func (a account) configureRclone(cmd *exec.Cmd) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &credentialProvider{owner: a.owner, bucket: a.Bucket, s3: a.s3, token: "Bearer " + rand.Text()}
+	p := &credentialProvider{owner: a.owner, target: a.s3Target, token: "Bearer " + rand.Text()}
 	server := &http.Server{Handler: p, ReadHeaderTimeout: 5 * time.Second}
 	go server.Serve(listener)
 
@@ -41,8 +42,8 @@ func (a account) configureRclone(cmd *exec.Cmd) (func(), error) {
 	}
 	cmd.Env = append(env,
 		"RCLONE_CONFIG="+os.DevNull, "RCLONE_CONFIG_DRIVE_TYPE=s3", "RCLONE_CONFIG_DRIVE_PROVIDER=Other",
-		"RCLONE_CONFIG_DRIVE_REGION=us-east-1", "RCLONE_CONFIG_DRIVE_FORCE_PATH_STYLE=true", "RCLONE_CONFIG_DRIVE_NO_CHECK_BUCKET=true",
-		"RCLONE_CONFIG_DRIVE_ENDPOINT="+a.s3, "RCLONE_CONFIG_DRIVE_ENV_AUTH=true",
+		"RCLONE_CONFIG_DRIVE_REGION="+a.Region, "RCLONE_CONFIG_DRIVE_FORCE_PATH_STYLE=true", "RCLONE_CONFIG_DRIVE_NO_CHECK_BUCKET=true",
+		"RCLONE_CONFIG_DRIVE_ENDPOINT="+a.S3Endpoint, "RCLONE_CONFIG_DRIVE_ENV_AUTH=true",
 		"AWS_SHARED_CREDENTIALS_FILE="+os.DevNull, "AWS_CONFIG_FILE="+os.DevNull, "AWS_EC2_METADATA_DISABLED=true",
 		"AWS_CONTAINER_CREDENTIALS_FULL_URI=http://"+listener.Addr().String()+"/credentials",
 		"AWS_CONTAINER_AUTHORIZATION_TOKEN="+p.token,
@@ -56,7 +57,7 @@ func (p *credentialProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
-	c, err := currentDriveCredentials(r.Context(), p.owner, p.bucket, p.s3)
+	c, err := currentDriveCredentials(r.Context(), p.owner, p.target)
 	if err != nil {
 		if errors.Is(err, ErrDriveDenied) || errors.Is(err, ErrLoginRequired) {
 			w.WriteHeader(http.StatusForbidden)
@@ -74,16 +75,16 @@ func (p *credentialProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}{c.Key, c.Secret, c.Token, c.Expiration})
 }
 
-func currentDriveCredentials(ctx context.Context, owner, bucket, s3 string) (temporaryCredentials, error) {
+func currentDriveCredentials(ctx context.Context, owner string, target s3Target) (temporaryCredentials, error) {
 	session, err := CurrentSession()
-	if err != nil || session.accountKey() != owner || session.endpoints.S3 != s3 {
+	if err != nil || session.accountKey() != owner {
 		return temporaryCredentials{}, ErrDriveDenied
 	}
-	home, err := loadIAM(ctx, session)
+	home, err := loadDriveAccount(ctx, session)
 	if err != nil {
 		return temporaryCredentials{}, err
 	}
-	if home.Bucket != bucket {
+	if home.s3Target != target {
 		return temporaryCredentials{}, ErrDriveDenied
 	}
 	return home.Credentials, nil

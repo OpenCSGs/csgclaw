@@ -10,7 +10,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -20,13 +19,30 @@ import (
 )
 
 const (
+	oauthClientID     = "csgclaw"
 	OAuthCallbackPath = "/oauth/callback"
 	SSOCallbackPath   = "/api/v1/auth/callback"
 )
 
-// IsOAuthOrigin identifies the built-in sign-in sites and their authorization servers.
+// IsOAuthOrigin accepts the built-in origins and the issuer of the pending
+// desktop login. Browser Origin headers contain no path, even for tenant sites.
 func IsOAuthOrigin(origin string) bool {
-	return origin == DefaultCSGHubBaseURL || oauthClientID(origin) != ""
+	switch origin {
+	case DefaultOpenCSGBaseURL, StageOpenCSGBaseURL, QACSGHubBaseURL:
+		return true
+	}
+	return Default().pendingOAuthOrigin(origin)
+}
+
+func (s *Service) pendingOAuthOrigin(origin string) bool {
+	browserLogins.Lock()
+	defer browserLogins.Unlock()
+	login := browserLogins.pending[s.Store.path]
+	if login == nil || login.oauth == nil || login.claimed || !s.now().Before(login.expiresAt) {
+		return false
+	}
+	issuer, err := url.Parse(login.oauth.Issuer)
+	return err == nil && origin == issuer.Scheme+"://"+issuer.Host
 }
 
 type oauthMetadata struct {
@@ -38,21 +54,6 @@ type oauthMetadata struct {
 	SupportsIssuer bool     `json:"authorization_response_iss_parameter_supported"`
 }
 
-func oauthClientID(site string) string {
-	var key string
-	switch site {
-	case StageOpenCSGBaseURL:
-		key = "CSGCLAW_OAUTH_CLIENT_ID_STG"
-	case QACSGHubBaseURL:
-		key = "CSGCLAW_OAUTH_CLIENT_ID_QA"
-	case DefaultOpenCSGBaseURL:
-		key = "CSGCLAW_OAUTH_CLIENT_ID_PROD"
-	default:
-		return ""
-	}
-	return firstNonEmpty(os.Getenv(key), "csgclaw")
-}
-
 // ProbeOAuthSite uses the same discovery and trust rules as Login. A false
 // result without an error means the site uses the legacy SSO endpoint.
 func ProbeOAuthSite(ctx context.Context, client *http.Client, baseURL string) (bool, error) {
@@ -61,10 +62,6 @@ func ProbeOAuthSite(ctx context.Context, client *http.Client, baseURL string) (b
 }
 
 func discoverOAuth(ctx context.Context, client *http.Client, env Environment) (*oauthMetadata, error) {
-	if oauthClientID(env.OpenCSGBaseURL) == "" {
-		return nil, nil
-	}
-	// Only the configured Hub may supply the endpoints for a built-in site.
 	site := EnvironmentForOpenCSGBaseURL(env.OpenCSGBaseURL)
 	if env.CSGHubBaseURL != site.CSGHubBaseURL || (env.AIGatewayBaseURL != "" && env.AIGatewayBaseURL != site.AIGatewayBaseURL) {
 		return nil, errors.New("OAuth Hub or AI Gateway does not match the selected site")
@@ -80,7 +77,7 @@ func discoverOAuth(ctx context.Context, client *http.Client, env Environment) (*
 		if meta == nil {
 			continue
 		}
-		if (meta.Issuer != site.CSGHubBaseURL && meta.Issuer != site.OpenCSGBaseURL) ||
+		if meta.Issuer != site.OpenCSGBaseURL ||
 			!validOAuthEndpoint(meta.Issuer, meta.Authorize) ||
 			!validOAuthEndpoint(meta.Issuer, meta.Token) ||
 			!validOAuthEndpoint(meta.Issuer, meta.Revoke) ||
@@ -89,12 +86,7 @@ func discoverOAuth(ctx context.Context, client *http.Client, env Environment) (*
 		}
 		return meta, nil
 	}
-	// Production may still serve the previous Hub version. Never downgrade
-	// an OAuth site on transient failures or malformed metadata.
-	if site.OpenCSGBaseURL == DefaultOpenCSGBaseURL {
-		return nil, nil
-	}
-	return nil, errors.New("OAuth is unavailable on the selected site")
+	return nil, nil
 }
 
 func fetchOAuthMetadata(ctx context.Context, client *http.Client, endpoint string) (*oauthMetadata, error) {
@@ -120,6 +112,44 @@ func fetchOAuthMetadata(ctx context.Context, client *http.Client, endpoint strin
 		return nil, errors.New("invalid OAuth metadata response")
 	}
 	return &meta, nil
+}
+
+type siteDiscovery struct {
+	environment Environment
+	metadata    *oauthMetadata
+	expiresAt   time.Time
+}
+
+// PrepareDesktopLogin discovers the saved account's site without refreshing or
+// replacing its credentials. A new installation starts with the default site.
+func (s *Service) PrepareDesktopLogin(ctx context.Context) error {
+	store, err := s.store()
+	if err != nil {
+		return err
+	}
+	record, _, err := store.Load()
+	if err != nil {
+		return err
+	}
+	env := EnvironmentForHubBaseURL(record.Account.BaseURL)
+	if record.Account.OpenCSGBaseURL != "" {
+		env = EnvironmentForOpenCSGBaseURL(record.Account.OpenCSGBaseURL)
+	}
+	meta, err := discoverOAuth(ctx, s.httpClient(), env)
+	if err == nil && s.startupDiscovery != nil {
+		s.startupDiscovery.Store(&siteDiscovery{env, meta, s.now().Add(time.Minute)})
+	}
+	return err
+}
+
+func (s *Service) loginMetadata(ctx context.Context, env Environment) (*oauthMetadata, error) {
+	if s.startupDiscovery != nil {
+		cached := s.startupDiscovery.Swap(nil)
+		if cached != nil && cached.environment == env && s.now().Before(cached.expiresAt) {
+			return cached.metadata, nil
+		}
+	}
+	return discoverOAuth(ctx, s.httpClient(), env)
 }
 
 type browserLogin struct {
@@ -156,7 +186,7 @@ func (s *Service) beginBrowserLogin(ctx context.Context, env Environment, callba
 	browserLogins.pending[s.Store.path] = login
 	browserLogins.Unlock()
 
-	meta, err := discoverOAuth(ctx, s.httpClient(), env)
+	meta, err := s.loginMetadata(ctx, env)
 	browserLogins.Lock()
 	defer browserLogins.Unlock()
 	if browserLogins.pending[s.Store.path] != login {
@@ -213,7 +243,7 @@ func (login *browserLogin) authorizationURL(meta *oauthMetadata, callbackURL str
 	login.verifier = oauth2.GenerateVerifier()
 	login.environment = EnvironmentForOpenCSGBaseURL(login.environment.OpenCSGBaseURL)
 	login.oauth = &OAuthSession{
-		ID: oauth2.GenerateVerifier(), ClientID: oauthClientID(login.environment.OpenCSGBaseURL),
+		ID: oauth2.GenerateVerifier(), ClientID: oauthClientID,
 		Issuer: meta.Issuer, TokenEndpoint: meta.Token, RevocationEndpoint: meta.Revoke,
 	}
 	cfg := oauthConfig(login.oauth)

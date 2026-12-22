@@ -50,6 +50,7 @@ export type DesktopTurnNotification = { id: string; title: string; body: string;
 export type DesktopWindowState = { focused: boolean; fullscreen: boolean };
 
 export type DesktopBridge = {
+  getFilePath?(file: File): string;
   getWindowState(): Promise<DesktopWindowState>;
   onWindowState(listener: (state: DesktopWindowState) => void): () => void;
   browserCommand(input: DesktopBrowserRequest): Promise<DesktopBrowserState | null>;

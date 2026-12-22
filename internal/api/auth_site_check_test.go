@@ -11,6 +11,10 @@ import (
 
 func TestAuthSiteCheckProbesLocalLoginWithoutFollowingRedirect(t *testing.T) {
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/tenant/.well-known/oauth-authorization-server" || r.URL.Path == "/tenant/api/v1/oauth/metadata" {
+			http.NotFound(w, r)
+			return
+		}
 		query := r.URL.Query()
 		if r.Method != http.MethodGet || r.URL.Path != "/tenant/sso/login" || r.Header.Get("Authorization") != "" {
 			t.Errorf("unexpected probe request: %s", r.URL)

@@ -842,6 +842,7 @@ func cloneTurnEvent(input TurnEvent) TurnEvent {
 
 func cloneTurnResult(input TurnResult) TurnResult {
 	input.Files = cloneOutputFiles(input.Files)
+	input.WorkspacePaths = slices.Clone(input.WorkspacePaths)
 	if input.RuntimeText != nil {
 		input.RuntimeText = cloneTurnEvents(input.RuntimeText)
 	}

@@ -240,3 +240,19 @@ func TestTranscriptRendererOffersTitleOnlyAfterSuccessfulDelivery(t *testing.T) 
 		})
 	}
 }
+
+func TestLocalFileLinksAfterStreaming(t *testing.T) {
+	store := &recordingStore{}
+	renderer := NewTranscriptRenderer(store)
+	turn := channel.TurnContext{RoomID: "room", SourceMessageID: "message"}
+	if err := renderer.Emit(context.Background(), turn, agentengine.TurnEvent{Kind: agentengine.TurnEventTextDelta, Text: "Done"}); err != nil {
+		t.Fatal(err)
+	}
+	path := "docs/合同 (1)#.docx"
+	if err := renderer.Complete(context.Background(), turn, agentengine.TurnResult{Status: agentengine.TurnSucceeded, Output: "Done", WorkspacePaths: []string{path, path}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.messages) != 1 || store.messages[0].text != "Done\n\n[合同 (1)#.docx](./docs/%E5%90%88%E5%90%8C%20%281%29%23.docx)" {
+		t.Fatalf("messages=%+v", store.messages)
+	}
+}

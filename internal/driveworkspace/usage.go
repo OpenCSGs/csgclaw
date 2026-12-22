@@ -129,11 +129,11 @@ func (c *UsageCache) snapshot(f *Files, refresh bool) (*usageSnapshot, string) {
 	defer c.mu.Unlock()
 	a := f.account
 	e := c.entry
-	if e == nil || e.owner != a.owner || e.endpoint != a.s3 || e.bucket != a.Bucket {
+	if e == nil || e.owner != a.owner || e.endpoint != a.S3Endpoint || e.bucket != a.Bucket {
 		if e != nil && e.cancel != nil {
 			e.cancel()
 		}
-		e = &usageEntry{owner: a.owner, endpoint: a.s3, bucket: a.Bucket}
+		e = &usageEntry{owner: a.owner, endpoint: a.S3Endpoint, bucket: a.Bucket}
 		c.entry = e
 	}
 	now := time.Now()

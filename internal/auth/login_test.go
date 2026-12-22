@@ -230,6 +230,7 @@ func TestCallbackEnvironmentDerivesStageBaseURLFromAIGatewayPath(t *testing.T) {
 
 func TestLoginUsesOpenCSGSSOCallbackURL(t *testing.T) {
 	service := &Service{
+		HTTPClient:     loginClient(http.NotFound),
 		OpenCSGBaseURL: "https://opencsg.example.test",
 	}
 
@@ -283,7 +284,7 @@ func TestLoginUsesOpenCSGSSOCallbackURL(t *testing.T) {
 }
 
 func TestLoginUsesAdvertisedCallbackAndReturnURLs(t *testing.T) {
-	service := &Service{}
+	service := &Service{HTTPClient: loginClient(http.NotFound)}
 	advertiseBaseURL := "https://custom.example.test/aigateway/v1/sandboxes/jared-1784118727"
 	returnURL := advertiseBaseURL + "/#/workspace"
 	callbackURL := advertiseBaseURL + "/api/v1/auth/callback"
@@ -368,6 +369,21 @@ func TestPackedAuthStateSurvivesUnescapedOAuthState(t *testing.T) {
 	}
 	if got := values.Get("csghub_base_url"); got != "https://opencsg-stg.com" {
 		t.Fatalf("csghub_base_url = %q", got)
+	}
+}
+
+func TestProductionLoginAndCallbackUseSiteForHub(t *testing.T) {
+	const site = "https://opencsg.com"
+	want := Environment{site, site, DefaultAIGatewayBaseURL}
+	if got := DefaultEnvironment(); got != want {
+		t.Fatalf("default environment = %+v, want %+v", got, want)
+	}
+	s := &Service{}
+	if got, err := s.loginEnvironment(LoginOptions{OpenCSGBaseURL: site + "/"}); err != nil || got != want {
+		t.Fatalf("login environment = %+v, %v, want %+v", got, err, want)
+	}
+	if got, err := s.callbackEnvironment(url.Values{"opencsg_base_url": {site}}); err != nil || got != want {
+		t.Fatalf("callback environment = %+v, %v, want %+v", got, err, want)
 	}
 }
 

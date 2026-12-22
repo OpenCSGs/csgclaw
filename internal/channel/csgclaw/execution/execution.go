@@ -380,6 +380,7 @@ func (a *Adapter) Run(ctx context.Context, binding channel.Binding, event channe
 			MessageID: turn.SourceMessageID, Text: event.MemoryText, ReplyTo: event.ThreadRootID, Locale: event.Locale}
 	}
 	result := conversation.Run(ctx, agentengine.TurnRequest{
+		DirectFiles:            event.DirectFiles,
 		MemorySource:           memorySource,
 		RoomConfiguration:      session,
 		VideoRetry:             event.VideoRetry,

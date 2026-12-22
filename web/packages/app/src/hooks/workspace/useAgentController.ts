@@ -819,7 +819,7 @@ export function useAgentController({
           const status = await fetchAgentMCPServerSourceStatus(agentDetailAgentID, name);
           return { name, status };
         } catch (error) {
-          handleOpenCSGAuthenticationError(error, { openDialog: false });
+          void handleOpenCSGAuthenticationError(error, { openDialog: false });
           return null;
         }
       }),
@@ -854,7 +854,7 @@ export function useAgentController({
         setAgentMCPSourceStatuses((current) => ({ ...current, [name]: result.source }));
         return true;
       } catch (error) {
-        if (!handleOpenCSGAuthenticationError(error)) {
+        if (!(await handleOpenCSGAuthenticationError(error))) {
           setAgentMCPAddError(errorMessage(error, t("resourcesMCPSourceSyncFailed")));
         }
         return false;
@@ -930,7 +930,7 @@ export function useAgentController({
   );
   useEffect(() => {
     if (agentPageModelError && modelProviderConfigUsesOpenCSG(agentPageDraft)) {
-      handleOpenCSGAuthenticationError(agentPageModelError, { openDialog: false });
+      void handleOpenCSGAuthenticationError(agentPageModelError, { openDialog: false });
     }
   }, [agentPageDraft, agentPageModelError, handleOpenCSGAuthenticationError]);
   const agentModelBusy = Boolean(showAgentModal && (agentInitializing || !modelProvidersLoaded));
@@ -1359,7 +1359,7 @@ export function useAgentController({
       await requestManagerRebuild();
       return null;
     } catch (err) {
-      if (modelProviderConfigUsesOpenCSG(managerProfile) && handleOpenCSGAuthenticationError(err)) {
+      if (modelProviderConfigUsesOpenCSG(managerProfile) && (await handleOpenCSGAuthenticationError(err))) {
         return { authenticationRequired: true, billingURL: "", message: "" };
       }
       return {
@@ -1716,6 +1716,9 @@ export function useAgentController({
         refreshWorkspaceBootstrapConfig(),
         refreshWorkspaceModelProviders(),
         fetchAgentProfileDefaults(),
+        // The template selector reads this list, which is otherwise only
+        // fetched after visiting the Hub templates page.
+        refreshHubTemplates(),
       ]);
       if (agentModalRequestRef.current !== requestID) return;
       const effectiveBootstrapConfig = (config.status === "fulfilled" && config.value) || bootstrapConfig;
@@ -2044,7 +2047,7 @@ export function useAgentController({
         !(
           payload.name !== undefined &&
           modelProviderConfigUsesOpenCSG(agentPageDraft) &&
-          handleOpenCSGAuthenticationError(err)
+          (await handleOpenCSGAuthenticationError(err))
         )
       ) {
         setAgentPageSaveError(errorMessage(err, t("agentActionFailed")), apiErrorBillingURL(err));
@@ -2224,7 +2227,7 @@ export function useAgentController({
             exact: true,
           });
         }
-      } else if (!(modelProviderConfigUsesOpenCSG(draftToSave) && handleOpenCSGAuthenticationError(err))) {
+      } else if (!(modelProviderConfigUsesOpenCSG(draftToSave) && (await handleOpenCSGAuthenticationError(err)))) {
         setAgentPageSaveError(errorMessage(err, t("agentActionFailed")), apiErrorBillingURL(err));
       }
     } finally {
@@ -2307,7 +2310,7 @@ export function useAgentController({
       if (localTemplateID) {
         await refreshHubTemplates().catch(() => undefined);
       }
-      if (target !== "local" && handleOpenCSGAuthenticationError(err) && !localTemplateID) {
+      if (target !== "local" && (await handleOpenCSGAuthenticationError(err)) && !localTemplateID) {
         return false;
       }
       const reason =
@@ -2549,7 +2552,7 @@ export function useAgentController({
       setAgentProgress(null);
     } catch (err) {
       setAgentProgress((current) => (current ? { ...current, status: "failed" } : current));
-      if (!(requiresOpenCSGAuthentication && handleOpenCSGAuthenticationError(err))) {
+      if (!(requiresOpenCSGAuthentication && (await handleOpenCSGAuthenticationError(err)))) {
         setAgentError(
           isCreate && !isNotification && isAgentNameConflictError(err)
             ? t("agentCreateNameConflict", { name: String(agentDraft.name || "").trim() })
@@ -2686,7 +2689,7 @@ export function useAgentController({
       if (showRecreateNotice) {
         clearAgentPageNotice(item.id);
       }
-      if (!(actionUsesOpenCSG && handleOpenCSGAuthenticationError(err))) {
+      if (!(actionUsesOpenCSG && (await handleOpenCSGAuthenticationError(err)))) {
         setAgentOperationError(
           item,
           localizeAPIErrorWithDiagnostics(err, t, t("agentActionFailed")),

@@ -36,7 +36,7 @@ func downloadRequestError(ctx context.Context) error {
 
 // An rclone session caches its AWS credentials. Recheck the active account between entries.
 func (d *remoteDownload) checkAccount(ctx context.Context) error {
-	_, err := currentDriveCredentials(ctx, d.account.owner, d.account.Bucket, d.account.s3)
+	_, err := currentDriveCredentials(ctx, d.account.owner, d.account.s3Target)
 	if err != nil {
 		return downloadRequestError(ctx)
 	}

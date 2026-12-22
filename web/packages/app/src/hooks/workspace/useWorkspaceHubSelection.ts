@@ -26,7 +26,6 @@ import {
 import type { HubTemplate } from "@/models/hubWorkspace";
 import type { WorkspacePane } from "@/models/routing";
 import type { UseWorkspaceHubSelectionArgs } from "./types";
-import { isOpenCSGAuthenticationError } from "./useOpenCSGAuthGuard";
 
 type TemplateWorkspaceFilesState = {
   files: Record<string, HubWorkspaceFile>;
@@ -342,14 +341,14 @@ export function useWorkspaceHubSelection({
     }
     const result = await refetchRemoteSkills();
     if (result.error) {
-      handleOpenCSGAuthenticationError(result.error);
+      void handleOpenCSGAuthenticationError(result.error);
     }
     return result;
   }, [handleOpenCSGAuthenticationError, refetchRemoteSkills, requireOpenCSGAuthentication]);
 
   useEffect(() => {
     if (officialSkillsQuery.error) {
-      handleOpenCSGAuthenticationError(officialSkillsQuery.error);
+      void handleOpenCSGAuthenticationError(officialSkillsQuery.error);
     }
   }, [handleOpenCSGAuthenticationError, officialSkillsQuery.error]);
 
@@ -581,7 +580,7 @@ export function useWorkspaceHubSelection({
     : "";
   const skillsError = skillsQuery.error ? errorMessage(skillsQuery.error, t("resourcesSkillsLoadFailed")) : "";
   const remoteSkillsError =
-    remoteSkillsEnabled && officialSkillsQuery.error && !isOpenCSGAuthenticationError(officialSkillsQuery.error)
+    remoteSkillsEnabled && openCSGAuthenticated && officialSkillsQuery.error
       ? errorMessage(officialSkillsQuery.error, t("resourcesSkillRemoteSkillsLoadFailed"))
       : "";
   const skillTreeError = skillTreeQuery.error

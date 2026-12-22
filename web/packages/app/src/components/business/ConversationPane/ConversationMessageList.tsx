@@ -335,6 +335,7 @@ const MessageListContent = memo(function MessageListContent({
               <div
                 className={`message-row ${own ? "own" : ""} ${isAdmin ? "admin" : ""}`.trim()}
                 data-message-id={message.id || undefined}
+                data-file-agent-id={messageAgent?.id || undefined}
                 // Read by the selection menu so a quote chip can say who said it,
                 // and when, exactly as the row shows it.
                 data-message-author={authorName}
@@ -487,6 +488,8 @@ const MessageListContent = memo(function MessageListContent({
                     </div>
                   ) : null}
                   <ConversationMessageActions
+                    roomID={conversation.id}
+                    attachments={isVideoGeneration ? undefined : message.attachments}
                     showTokenUsage={!collaboration}
                     metadata={message.metadata}
                     className="message-hover-actions"

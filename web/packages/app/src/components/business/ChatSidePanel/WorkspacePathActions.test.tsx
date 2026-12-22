@@ -112,3 +112,29 @@ test("resolves an attachment capability and opens the attachment by ID", async (
   expect(api.fetchFileLocation).toHaveBeenCalledWith("room-1", reference, "capability", expect.any(AbortSignal), "");
   expect(api.openFileLocation).toHaveBeenCalledWith("room-1", reference, "system", "capability", "");
 });
+
+test("exposes the default app, editor and other associated applications", async () => {
+  const user = userEvent.setup();
+  api.openFileLocation.mockResolvedValue(undefined);
+  renderActions({
+    absolute_path: "/workspace/test.md",
+    directory: false,
+    open_targets: [
+      { id: "system" },
+      { id: "app:/Preview.app", label: "Preview", default: true },
+      { id: "app:/Visual Studio Code.app", label: "Visual Studio Code" },
+    ],
+  });
+  const button = screen.getByRole("button", { name: "chatOpenPath" });
+  await user.click(button);
+  expect(screen.getByRole("menuitem", { name: "chatSaveAs" })).toBeVisible();
+  expect(screen.getByRole("menuitem", { name: "chatCopyContents" })).toBeVisible();
+  await user.click(screen.getByRole("menuitem", { name: "chatOpenVSCode" }));
+  expect(api.openFileLocation.mock.lastCall?.[2]).toBe("app:/Visual Studio Code.app");
+  await user.click(button);
+  await user.click(screen.getByRole("menuitem", { name: "chatOpenFile" }));
+  expect(api.openFileLocation.mock.lastCall?.[2]).toBe("app:/Preview.app");
+  await user.click(button);
+  await user.click(screen.getByRole("menuitem", { name: "chatOpenWith" }));
+  expect(await screen.findByRole("menuitem", { name: "Preview (chatOpenDefault)" })).toBeVisible();
+});

@@ -962,11 +962,13 @@ DSH Worker 的 `permission_mode` 可选 `workspace-write`、`read-only`、`dange
 
 下表中的接口使用 `POST /api/v1/local/drive/<route>`。除上传文件外，请求体均为一个 JSON 对象，使用 `Content-Type: application/json`。打开本地文件管理器还需要本机桌面会话。
 
-调用 `personal` 时传入 `{}`。后续请求均使用它返回的 `drive_id`，调用方应当原样传递这个标识。所有 `path` 使用 `/` 分隔，均相对云盘根目录，包括列表和搜索结果中的路径。空字符串表示根目录。创建、上传、删除和打开条目需要非空路径。容量和大小使用整数字节，时间使用 RFC3339。表中的 `?` 表示可选字段，请求参数列仅列出公共参数 `drive_id` 以外的字段。
+调用 `personal` 时传入 `{}`。后续请求均使用它返回的 `drive_id`，调用方应当原样传递这个标识。`drive_id` 仅由用户的 UUID 和用户名生成。客户端可以使用可选的 `legacy_drive_ids` 数组识别旧版任务保存的云盘标识。
+
+所有 `path` 使用 `/` 分隔，均相对云盘根目录，包括列表和搜索结果中的路径。空字符串表示根目录。创建、上传、删除和打开条目需要非空路径。容量和大小使用整数字节，时间使用 RFC3339。表中的 `?` 表示可选字段，请求参数列仅列出公共参数 `drive_id` 以外的字段。
 
 | 路由 | 请求参数 | 成功响应 |
 | --- | --- | --- |
-| `personal` | 空对象 | `200 {drive_id, user_id, mount_point, can_open_locally}` |
+| `personal` | 空对象 | `200 {drive_id, legacy_drive_ids?, user_id, mount_point, can_open_locally}` |
 | `usage` | `path?: string = ""`，`refresh?: boolean = false` | `200 {status, quota_bytes?, used_bytes?, directory_bytes, calculated_at?}` |
 | `files/list` | `path?: string = ""`，`require_mount?: boolean = false` | `200 {entries: [{path, is_dir, name, size_bytes?, modified_at, mime_type}]}` |
 | `files/search` | `query: string`，`cursor?: integer = 0` | `200 {status, entries: [{path, is_dir}], next_cursor?}` |
@@ -2026,6 +2028,21 @@ macOS 按文件的系统关联返回已安装应用；Windows 和 Linux 返回�
 HTML 内容带有隔离策略，Web UI 继续使用现有清洗预览。
 
 ### 在 `POST /api/v1/messages` 中引用文件
+
+桌面端单聊或群聊中，其他成员均为本机 Codex 或 DSH 智能体时，选择或拖入普通文件会把绝对路径写入消息正文。
+通过 `@` 或侧栏选择工作区文件时，草稿保留来源智能体和路径，发送时再按当前成员判断能否直读。
+本机单聊或共享工作目录的本机群聊使用带引号的相对路径，例如 `"./docs/报告 初稿.docx"`。
+这些文件不进入 `file_references`，也不会保存为会话附件。
+路径会保留在聊天记录中，模型可能收到路径和工具读取的内容。
+桌面端在消息中设置 `metadata.local_file_paths: true`，由原有运行时权限决定是否能访问文件。
+通过文件工具交付的普通文件保留在工作区，回复中使用工作区相对链接。
+在 macOS 和 Linux 上，路径含冒号的文件改用附件交付，避免生成无法打开的链接。
+点击链接或右键点击工作区文件可打开文件操作菜单，本机应用以该文件的 `open_targets` 为准。
+复制文件内容支持不超过 8 MiB 的文本和 DOCX 文件。
+移动或删除文件会使原路径失效。
+群成员使用不同工作目录时，桌面端按来源智能体的工作目录解析绝对路径，目录不可用时停止发送。
+只要仍能访问来源智能体的工作目录，远程成员加入群聊后，历史文件链接仍可使用。
+浏览器上传、云端会话、含远程或隔离成员及身份未确定成员的群聊、图片及历史附件继续使用原有附件流程。
 
 JSON 和 multipart 的 `payload` 均支持可选的 `file_references` 数组。
 工作区来源格式为 `{"source":"workspace","agent_id":"alice","path":"docs/report.md"}`。

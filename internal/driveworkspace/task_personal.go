@@ -7,7 +7,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+
+	"csgclaw/internal/auth"
 )
 
 var (
@@ -17,9 +20,15 @@ var (
 )
 
 type PersonalDrive struct {
-	ID    string `json:"drive_id"`
-	User  string `json:"user_id"`
-	Point string `json:"mount_point"`
+	ID        string   `json:"drive_id"`
+	LegacyIDs []string `json:"legacy_drive_ids,omitempty"`
+	User      string   `json:"user_id"`
+	Point     string   `json:"mount_point"`
+}
+
+// MatchesID accepts saved task bindings for this account from earlier releases.
+func (d PersonalDrive) MatchesID(id string) bool {
+	return id != "" && (d.ID == id || slices.Contains(d.LegacyIDs, id))
 }
 
 func PersonalMountParent() (string, error) {
@@ -43,15 +52,41 @@ func (s Session) PersonalDrive() (PersonalDrive, error) {
 	if s.endpoints.HubName == "" {
 		return PersonalDrive{}, ErrServiceUnavailable
 	}
-	return PersonalDrive{ID: s.DriveID(), User: user, Point: filepath.Join(parent, s.endpoints.HubName, user)}, nil
+	return PersonalDrive{
+		ID:        s.DriveID(),
+		LegacyIDs: s.legacyDriveIDs(),
+		User:      user,
+		Point:     filepath.Join(parent, s.endpoints.HubName, user),
+	}, nil
 }
 
 const personalIDPrefix = "personal-"
 
-func (s Session) DriveID() string { return personalIDPrefix + s.accountKey() }
+// DriveID identifies the user across endpoint changes.
+func (s Session) DriveID() string {
+	return personalIDPrefix + identityHash(s.account.UserUUID, s.account.UserID)
+}
 
+func (s Session) legacyDriveIDs() []string {
+	// Earlier tasks included the Hub and IAM URLs. Production used both Hub addresses.
+	const previousHub = "https://hub.opencsg.com"
+	legacyIAM := "https://drive-iam." + s.endpoints.SiteHost
+	legacyID := func(hub string) string {
+		return personalIDPrefix + identityHash(hub, s.account.UserUUID, s.account.UserID, legacyIAM)
+	}
+	if s.account.BaseURL == previousHub || s.account.BaseURL == auth.DefaultOpenCSGBaseURL {
+		return []string{legacyID(previousHub), legacyID(auth.DefaultOpenCSGBaseURL)}
+	}
+	return []string{legacyID(s.account.BaseURL)}
+}
+
+// Mounts and temporary credentials are bound to a specific connection.
 func (s Session) accountKey() string {
-	identity, _ := json.Marshal([]string{s.account.BaseURL, s.account.UserUUID, s.account.UserID, s.endpoints.IAM})
+	return identityHash(s.endpoints.HubURL, s.account.UserUUID, s.account.UserID, s.endpoints.SiteHost)
+}
+
+func identityHash(fields ...string) string {
+	identity, _ := json.Marshal(fields)
 	sum := sha256.Sum256(identity)
 	return hex.EncodeToString(sum[:])
 }

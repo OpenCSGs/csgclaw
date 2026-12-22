@@ -66,6 +66,7 @@ vi.mock("@/api/driveWorkspace", async (load) => ({
   getMissingDriveDirectories: vi.fn().mockResolvedValue([]),
   getPersonalDrive: vi.fn().mockResolvedValue({
     drive_id: "personal-alice",
+    legacy_drive_ids: ["legacy-alice"],
     user_id: "alice",
     mount_point: "/Users/alice/CSGDrive/opencsg-stg/alice",
   }),
@@ -1043,6 +1044,34 @@ describe("new task member mentions", () => {
     }
   });
 
+  it("sends a local group workspace mention without a managed attachment", async () => {
+    vi.stubGlobal("csgclawDesktop", { getFilePath: () => "" });
+    vi.mocked(fetchWorkspaceDirectory).mockResolvedValue({
+      absolute_path: "/shared-project",
+      entries: [{ name: "probe.docx", path: "probe.docx", type: "file" }],
+    });
+    try {
+      vi.mocked(sendMessageRequest)
+        .mockClear()
+        .mockResolvedValue({} as never);
+      setup("/new?team=team-1", "test-model", { configuration: { workspace_dir: "/shared-project" } });
+      const user = userEvent.setup();
+      await user.type(screen.getByRole("textbox", { name: "taskEntryPrompt" }), "Read @probe");
+      await screen.findByRole("option", { name: /probe.docx/ });
+      await user.keyboard("{Enter}");
+      expect(sendMessageRequest).not.toHaveBeenCalled();
+      await user.keyboard("{Enter}");
+      await waitFor(() => expect(sendMessageRequest).toHaveBeenCalled());
+      const sent = vi.mocked(sendMessageRequest).mock.lastCall![0];
+      expect(sent.file_references ?? []).toEqual([]);
+      expect(sent.content).toBe('Read "./probe.docx"');
+      expect(sent.metadata?.local_file_paths).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.mocked(fetchWorkspaceDirectory).mockResolvedValue({ entries: [] });
+    }
+  });
+
   it("groups team members and files from the selected shared workspace", async () => {
     vi.mocked(fetchWorkspaceDirectory).mockResolvedValue({
       entries: [{ name: "guide.md", path: "guide.md", type: "file" }],
@@ -1489,6 +1518,32 @@ it("keeps the text but replaces draft files when the working directory changes",
     ),
   );
   vi.mocked(fetchWorkspaceDirectory).mockResolvedValue({ entries: [] });
+});
+
+it("sends a direct workspace path from the new task picker only after the second Enter", async () => {
+  vi.stubGlobal("csgclawDesktop", { getFilePath: () => "" });
+  try {
+    vi.mocked(fetchWorkspaceDirectory).mockResolvedValue({
+      entries: [{ name: "test 合同.docx", path: "test 合同.docx", type: "file" }],
+    });
+    vi.mocked(sendMessageRequest)
+      .mockClear()
+      .mockResolvedValue({} as never);
+    const user = userEvent.setup();
+    setup("/new", "test-model", { configuration: { workspace_dir: "/project" } });
+    const prompt = screen.getByRole("textbox", { name: "taskEntryPrompt" });
+    await user.type(prompt, "Read @test");
+    await screen.findByRole("option", { name: /test 合同.docx/ });
+    await user.keyboard("{Enter}");
+    expect(sendMessageRequest).not.toHaveBeenCalled();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(sendMessageRequest).toHaveBeenCalled());
+    const sent = vi.mocked(sendMessageRequest).mock.lastCall![0];
+    expect(sent.file_references ?? []).toEqual([]);
+    expect(sent.content).toBe('Read "./test 合同.docx"');
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 it("keeps text and source attachments when the working directory changes", async () => {
@@ -2340,6 +2395,24 @@ it.each(["/new?agent=u-worker", "/new?team=team-1"])(
     );
   },
 );
+
+it("keeps a draft folder and uses the current Drive ID after an upgrade", async () => {
+  const folder = "/Users/alice/CSGDrive/opencsg-stg/alice/Reports";
+  const { create } = setup("/new?agent=u-worker", "test-model", {
+    authenticated: true,
+    historyState: { configuration: { drive_id: "legacy-alice", workspace_dir: folder } },
+  });
+  const user = userEvent.setup();
+  await user.type(screen.getByRole("textbox", { name: "taskEntryPrompt" }), "Check files");
+  await user.click(screen.getByRole("button", { name: "taskEntryStart" }));
+  await waitFor(() =>
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        configuration: expect.objectContaining({ drive_id: "personal-alice", workspace_dir: folder }),
+      }),
+    ),
+  );
+});
 
 it("starts a task at the current mount when a saved workspace is outside it", async () => {
   const { create } = setup("/new?agent=u-worker", "test-model", {

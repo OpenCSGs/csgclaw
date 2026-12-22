@@ -15,7 +15,7 @@ export function useTaskPromptMentions({
   value,
   onChange,
   chosen,
-
+  directFiles,
   members,
   editorRef,
   workspaceAgentID,
@@ -26,6 +26,7 @@ export function useTaskPromptMentions({
   value: string;
   onChange: (value: string, mentions: TaskPromptMention[]) => void;
   chosen: TaskPromptMention[];
+  directFiles: boolean;
   members: MentionPickerUser[];
   editorRef: RefObject<HTMLTextAreaElement | null>;
   disabled: boolean;
@@ -45,6 +46,7 @@ export function useTaskPromptMentions({
     directory,
     Boolean(mention && !disabled),
   );
+  const directAgentID = directFiles ? workspaceAgentID : undefined;
   const scopedMentions = chosen.filter(
     (item) =>
       !("reference" in item) || (item.reference.source === "workspace" && item.reference.agent_id === workspaceAgentID),
@@ -259,7 +261,8 @@ export function useTaskPromptMentions({
     referenceFile,
     clearFiles,
     reset,
-    fileReferences: (text: string) => taskPromptFileReferences(text, text === value ? scopedMentions : []),
+    fileReferences: (text: string) =>
+      taskPromptFileReferences(text, text === value ? scopedMentions : [], directAgentID),
     change,
     pasteText,
     sync,
@@ -281,6 +284,7 @@ export function useTaskPromptMentions({
         text,
         text === value ? scopedMentions : [],
         new Set(members.map((member) => member.id)),
+        directAgentID,
       ),
   };
 }

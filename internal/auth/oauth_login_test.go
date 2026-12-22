@@ -5,7 +5,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -53,21 +55,16 @@ func beginLogin(t *testing.T, s *Service, site string) *url.URL {
 }
 
 func TestOAuthBrowserLogin(t *testing.T) {
-	for _, tc := range []struct{ site, key string }{
-		{StageOpenCSGBaseURL, "CSGCLAW_OAUTH_CLIENT_ID_STG"},
-		{QACSGHubBaseURL, "CSGCLAW_OAUTH_CLIENT_ID_QA"},
-		{DefaultOpenCSGBaseURL, "CSGCLAW_OAUTH_CLIENT_ID_PROD"},
-	} {
-		t.Run(tc.site, func(t *testing.T) {
-			t.Setenv(tc.key, "client-for-test")
-			env := EnvironmentForOpenCSGBaseURL(tc.site)
+	for _, site := range []string{StageOpenCSGBaseURL, QACSGHubBaseURL, DefaultOpenCSGBaseURL, "https://custom.example.test"} {
+		t.Run(site, func(t *testing.T) {
+			env := EnvironmentForOpenCSGBaseURL(site)
 			service := Service{Store: newTestStore(t)}
 			var authorize url.Values
 			posted := 0
 			service.HTTPClient = loginClient(func(w http.ResponseWriter, r *http.Request) {
 				origin := r.URL.Scheme + "://" + r.URL.Host
-				if origin != env.CSGHubBaseURL {
-					t.Fatal("contacted a different site")
+				if origin != site {
+					t.Fatalf("request origin = %q, want login site %q", origin, site)
 				}
 				switch r.URL.Path {
 				case "/.well-known/oauth-authorization-server":
@@ -80,7 +77,7 @@ func TestOAuthBrowserLogin(t *testing.T) {
 					form := r.PostForm
 					if r.Method != http.MethodPost || r.Header.Get("Authorization") != "" || form.Has("client_secret") ||
 						form.Get("grant_type") != "authorization_code" || form.Get("code") != "single-use" ||
-						form.Get("client_id") != "client-for-test" || form.Get("redirect_uri") != authorize.Get("redirect_uri") ||
+						form.Get("client_id") != "csgclaw" || form.Get("redirect_uri") != authorize.Get("redirect_uri") ||
 						len(form.Get("code_verifier")) < 43 || oauth2.S256ChallengeFromVerifier(form.Get("code_verifier")) != authorize.Get("code_challenge") {
 						t.Fatal("invalid public PKCE exchange")
 					}
@@ -98,11 +95,14 @@ func TestOAuthBrowserLogin(t *testing.T) {
 					t.Fatalf("unexpected endpoint %s", r.URL.Path)
 				}
 			})
-			u := beginLogin(t, &service, tc.site)
+			u := beginLogin(t, &service, site)
+			if !service.pendingOAuthOrigin(env.CSGHubBaseURL) || service.pendingOAuthOrigin("https://other.example") {
+				t.Fatal("unexpected callback origin policy")
+			}
 			authorize = u.Query()
 			if u.Scheme+"://"+u.Host+u.Path != env.CSGHubBaseURL+"/api/v1/oauth/authorize" ||
 				authorize.Get("redirect_uri") != "http://127.0.0.1:30971/oauth/callback" ||
-				authorize.Get("client_id") != "client-for-test" || authorize.Get("scope") != "*" || authorize.Get("response_type") != "code" ||
+				authorize.Get("client_id") != "csgclaw" || authorize.Get("scope") != "*" || authorize.Get("response_type") != "code" ||
 				authorize.Get("code_challenge_method") != "S256" || len(authorize.Get("state")) < 32 ||
 				authorize.Has("code_verifier") || authorize.Has("return_url") || authorize.Has("auth_state") {
 				t.Fatal("invalid authorization request")
@@ -130,6 +130,63 @@ func TestOAuthBrowserLogin(t *testing.T) {
 			}
 			if _, err = callback.CompleteCallback(t.Context(), url.Values{"jwt_token": {testJWT("other", "u2")}}); !IsCallbackValidationError(err) {
 				t.Fatal("bare SSO callback replaced OAuth login")
+			}
+		})
+	}
+}
+
+func TestDesktopStartupDiscoversLoginWithoutChangingAccount(t *testing.T) {
+	const site = "https://custom.example.test"
+	for _, tc := range []struct {
+		name     string
+		response int
+		path     string
+	}{
+		{"OAuth", http.StatusOK, "/api/v1/oauth/authorize"},
+		{"SSO", http.StatusNotFound, "/sso/login"},
+		{"offline", http.StatusServiceUnavailable, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := newTestStore(t)
+			record := Record{Account: Account{UserID: "alice", BaseURL: site}, Tokens: Tokens{AccessToken: "existing"}}
+			if err := store.Save(record); err != nil {
+				t.Fatal(err)
+			}
+			var paths []string
+			client := loginClient(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Host != "custom.example.test" || r.Header.Get("Authorization") != "" {
+					t.Fatal("unexpected site or credentials in startup request")
+				}
+				paths = append(paths, r.URL.Path)
+				if tc.response == http.StatusOK {
+					writeJSON(t, w, loginMetadata(site))
+				} else {
+					w.WriteHeader(tc.response)
+				}
+			})
+			s := Service{Store: store, HTTPClient: client, startupDiscovery: new(atomic.Pointer[siteDiscovery])}
+			err := s.PrepareDesktopLogin(t.Context())
+			if (err != nil) != (tc.path == "") {
+				t.Fatalf("startup discovery: %v", err)
+			}
+			want := []string{"/.well-known/oauth-authorization-server"}
+			if tc.response == http.StatusNotFound {
+				want = append(want, "/api/v1/oauth/metadata")
+			}
+			if !slices.Equal(paths, want) {
+				t.Fatalf("discovery paths = %v, want %v", paths, want)
+			}
+			if tc.path != "" {
+				u := beginLogin(t, &s, site)
+				if u.Path != tc.path || !slices.Equal(paths, want) {
+					t.Fatalf("login path = %s, discovery requests = %v", u.Path, paths)
+				}
+			} else if s.startupDiscovery.Load() != nil {
+				t.Fatal("cached a failed discovery")
+			}
+			got, found, err := store.Load()
+			if err != nil || !found || got.Tokens != record.Tokens || got.Account.UserID != record.Account.UserID {
+				t.Fatal("startup changed the existing login")
 			}
 		})
 	}
@@ -215,19 +272,37 @@ func TestOAuthMetadataTrust(t *testing.T) {
 				}
 				w.WriteHeader(status)
 			})}
-			if status == 500 {
-				if ok, err := ProbeOAuthSite(t.Context(), s.HTTPClient, DefaultOpenCSGBaseURL); ok || err == nil {
-					t.Fatal("unavailable metadata allowed downgrade")
+			for _, site := range []string{DefaultOpenCSGBaseURL, StageOpenCSGBaseURL, QACSGHubBaseURL, "https://custom.example.test"} {
+				if status == 500 {
+					if ok, err := ProbeOAuthSite(t.Context(), s.HTTPClient, site); ok || err == nil {
+						t.Fatalf("%s accepted unavailable metadata", site)
+					}
+				} else if u := beginLogin(t, s, site); u.Path != "/sso/login" {
+					t.Fatalf("%s did not use SSO", site)
 				}
-			} else {
-				if u := beginLogin(t, s, DefaultOpenCSGBaseURL); u.Path != "/sso/login" {
-					t.Fatal("expected production SSO")
-				}
-			}
-			if ok, err := ProbeOAuthSite(t.Context(), s.HTTPClient, QACSGHubBaseURL); ok || err == nil {
-				t.Fatal("QA allowed downgrade")
 			}
 		})
+	}
+}
+
+func TestOAuthDiscoveryUsesSecondEndpoint(t *testing.T) {
+	const site = "https://partner.example.test"
+	for _, status := range []int{http.StatusOK, http.StatusServiceUnavailable} {
+		client := loginClient(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/.well-known/oauth-authorization-server":
+				http.NotFound(w, r)
+			case "/api/v1/oauth/metadata":
+				w.WriteHeader(status)
+				writeJSON(t, w, loginMetadata(site))
+			default:
+				t.Fatalf("unexpected discovery path %s", r.URL.Path)
+			}
+		})
+		ok, err := ProbeOAuthSite(t.Context(), client, site)
+		if ok != (status == http.StatusOK) || (err != nil) != (status != http.StatusOK) {
+			t.Fatalf("second endpoint returned %d: OAuth = %t, error = %v", status, ok, err)
+		}
 	}
 }
 

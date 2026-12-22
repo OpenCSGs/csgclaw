@@ -55,3 +55,17 @@ export function isComposerFileReference(value: unknown): value is ComposerFileRe
       : ref.source === "workspace" && typeof ref.agent_id === "string" && typeof ref.path === "string")
   );
 }
+
+// Resolve only explicit workspace-relative links. A message must never grant
+// native access to arbitrary absolute paths or a different room's files.
+export function linkedWorkspacePath(href: string) {
+  if (!href.startsWith("./")) return;
+  try {
+    const path = decodeURIComponent(href.slice(2).split(/[?#]/, 1)[0]);
+    if (/[\\:\r\n]/.test(path) || path.includes("\0")) return;
+    if (path.split("/").some((part) => !part || part === "." || part === "..")) return;
+    return path;
+  } catch {
+    return;
+  }
+}

@@ -116,6 +116,25 @@
   pointer-events: auto;
 }
 
+.file-menu[data-state="open"]::after {
+  content: none;
+}
+
+/* Keep the trigger visible when focus moves into the portaled menu. */
+:global(.message-action-controls):has(> .file-menu[data-state="open"]),
+:global(.message-action-controls) > .file-menu[data-state="open"] {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+@media (hover: none) {
+  :global(.message-action-controls):has(> .file-menu),
+  :global(.message-action-controls) > .file-menu {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
 .thread-empty {
   color: var(--muted);
   font-size: 13px;

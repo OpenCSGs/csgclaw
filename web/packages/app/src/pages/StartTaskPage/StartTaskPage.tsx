@@ -25,6 +25,7 @@ import { createUUID } from "@/shared/lib/uuid";
 import { ResourceTag } from "@/components/business/ResourceTag";
 import {
   effectiveConversationProfile,
+  matchesTaskDrive,
   supportsTaskConfiguration,
   type TaskConfiguration,
 } from "@/models/taskConfiguration";
@@ -97,6 +98,7 @@ import {
   mergeComposerAttachments,
   type ComposerAttachmentDraft,
 } from "@/models/attachments";
+import { localFileResolver, markDirectFiles, prepareDirectFiles } from "@/models/directFiles";
 import {
   builtinSlashCommandNames,
   composerActionSuggestions,
@@ -212,10 +214,10 @@ function StartTaskForm({
     const drive = personalDrive.data;
     if (
       drive &&
-      draftConfiguration.drive_id === drive.drive_id &&
+      matchesTaskDrive(drive, draftConfiguration.drive_id) &&
       relativeDriveFolder(drive.mount_point, draftConfiguration.workspace_dir ?? "") !== undefined
     ) {
-      return draftConfiguration;
+      return { ...draftConfiguration, drive_id: drive.drive_id };
     }
     return { ...draftConfiguration, drive_id: drive?.drive_id, workspace_dir: drive?.mount_point };
   }, [draftConfiguration, personalDrive.data]);
@@ -311,7 +313,7 @@ function StartTaskForm({
   const access = workspaceAccess(
     controller.sidebarProps?.authStatus,
     scion ? undefined : (configuration.drive_id ?? draftConfiguration.drive_id),
-    personalDrive.isSuccess ? personalDrive.data.drive_id : undefined,
+    personalDrive.isSuccess ? personalDrive.data : undefined,
   );
   const automaticWorkspace = !cloudTarget && !selectedAgent && !workspaceDir;
   const workspaceAgent = cloudTarget || scion || automaticWorkspace ? undefined : (selectedAgent ?? manager);
@@ -371,6 +373,16 @@ function StartTaskForm({
   );
   const resources = attachmentOnly ? [] : storedResources;
   const selectedAttachments = attachments.filter(hasAttachmentFile);
+  const resolvePath = localFileResolver(
+    window.csgclawDesktop?.getFilePath,
+    cloudTarget,
+    selectedAgent
+      ? [selectedAgent]
+      : isGroup
+        ? [manager, ...groupAgentIDs.map((id) => agents.find((item) => item.id === id))]
+        : [],
+  );
+  const directFiles = Boolean(resolvePath);
   const missingAttachments = attachments.length !== selectedAttachments.length;
 
   function setDraft(text: string, mentions: TaskPromptMention[] = []) {
@@ -444,6 +456,7 @@ function StartTaskForm({
     disabled: busy,
   });
   const promptMentions = useTaskPromptMentions({
+    directFiles,
     value: draft,
     onChange: setDraft,
     chosen: mentions,
@@ -786,6 +799,11 @@ function StartTaskForm({
     setError("");
     const releaseDraft = subscribeToComposerDraft(draftKey, () => {});
     try {
+      const files = prepareDirectFiles(
+        selectedAttachments.map(({ file }) => file),
+        resolvePath,
+      );
+      if (!empty && !files) throw new Error(t("attachmentReselect"));
       const profiles = recipientProfiles(prompt);
       if (profiles.some(missingModel)) throw new Error(t("taskEntryModelMissing"));
       const matchedSkill =
@@ -866,19 +884,21 @@ function StartTaskForm({
           setConfiguration(room.configuration);
         }
       }
-      if (!empty) {
+      if (!empty && files) {
+        const content = files.content(input.content);
         const fingerprint = JSON.stringify([
-          input.content,
+          content,
           input.resource_refs,
           fileReferences,
           selectedAttachments.map(({ file }) => [file.name, file.size, file.lastModified]),
         ]);
         if (sendID.current.fingerprint !== fingerprint) sendID.current = { fingerprint, id: createUUID() };
-        const messageFiles = selectedAttachments.map(({ file }) => file);
+        const messageFiles = files.attachments;
         const payload = {
           room_id: room.id,
           sender_id: readySidebar.currentUserID,
-          content: input.content,
+          content,
+          metadata: files.metadata,
           resource_refs: input.resource_refs,
           ...(fileReferences.length ? { file_references: fileReferences } : {}),
           attachments: messageFiles,
@@ -1033,7 +1053,7 @@ function StartTaskForm({
                 }}
               >
                 <AttachmentDraftStrip
-                  drafts={attachments}
+                  drafts={markDirectFiles(attachments, directFiles)}
                   progress={uploadProgress ?? 0}
                   status={uploadProgress !== null ? "uploading" : uploadFailed ? "failed" : "idle"}
                   t={t}

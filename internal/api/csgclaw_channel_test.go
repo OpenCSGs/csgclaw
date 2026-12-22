@@ -290,12 +290,15 @@ func TestMaterializeAttachmentsForParticipantResolvesAgentByID(t *testing.T) {
 	}}))
 	handler := &Handler{svc: agentSvc, im: imSvc, participant: participantSvc, agentEngine: agentengine.New(agentSvc), workspace: agentSvc.Workspace(), agentModels: agentSvc.Models(), agentRuntime: agentSvc}
 
-	attachments := handler.materializeAttachmentsForParticipant(
-		message.Attachments,
-		room.ID,
-		message.ID,
-		"pt-resume",
-	)
+	event := im.ParticipantEvent{RoomID: room.ID, MessageID: message.ID, Attachments: message.Attachments, ThreadContext: &im.ParticipantThreadContext{Context: []im.Message{message}}}
+	streamed := handler.participantStreamEvent(event, "pt-resume")
+	if event.Attachments[0].WorkspacePath != "" || event.ThreadContext.Context[0].Attachments[0].WorkspacePath != "" {
+		t.Fatal("stream changed a queued event")
+	}
+	if streamed.ThreadContext.Context[0].Attachments[0].WorkspacePath == "" {
+		t.Fatal("missing external thread attachment path")
+	}
+	attachments := streamed.Attachments
 	if len(attachments) != 1 || attachments[0].WorkspacePath == "" {
 		t.Fatalf("materialized attachments = %+v, want one workspace-backed attachment", attachments)
 	}

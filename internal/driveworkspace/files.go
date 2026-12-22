@@ -41,7 +41,7 @@ func (session Session) OpenFiles(ctx context.Context, driveID string) (*Files, e
 	if driveID != session.DriveID() {
 		return nil, ErrAccountChanged
 	}
-	account, err := loadIAM(ctx, session)
+	account, err := loadDriveAccount(ctx, session)
 	if err != nil {
 		return nil, err
 	}
@@ -156,7 +156,7 @@ func (f *Files) write(ctx context.Context, rel string, overwrite bool, action fu
 	if !ValidFilePath(rel) {
 		return ErrFilePath
 	}
-	key := f.account.s3 + "/" + f.account.remote(rel)
+	key := f.account.S3Endpoint + "/" + f.account.remote(rel)
 	if _, busy := pendingCreates.LoadOrStore(key, struct{}{}); busy {
 		return ErrFileExists
 	}

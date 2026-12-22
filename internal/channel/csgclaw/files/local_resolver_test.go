@@ -12,14 +12,6 @@ import (
 	"csgclaw/internal/im"
 )
 
-type staticWorkspaceResolver struct {
-	root string
-}
-
-func (r staticWorkspaceResolver) WorkspaceRootByID(string) (string, error) {
-	return r.root, nil
-}
-
 type staticEngine struct {
 	files agentengine.FileInterface
 }
@@ -85,9 +77,8 @@ func TestLocalResolverStoresManagedAttachmentInAgentEngine(t *testing.T) {
 		t.Fatalf("attachments = %+v, want one attachment", message.Attachments)
 	}
 
-	workspaceRoot := t.TempDir()
 	fileStore := agentengine.NewFileStore().Scope("agent-worker")
-	resolver, err := NewLocalResolver(service, staticWorkspaceResolver{root: workspaceRoot}, staticEngine{files: fileStore})
+	resolver, err := NewLocalResolver(service, staticEngine{files: fileStore})
 	if err != nil {
 		t.Fatalf("NewLocalResolver() error = %v", err)
 	}
@@ -120,29 +111,19 @@ func TestLocalResolverStoresManagedAttachmentInAgentEngine(t *testing.T) {
 	if _, err := fileStore.Get(context.Background(), input.ID); agentengine.ErrorCodeOf(err) != agentengine.ErrorFileNotFound {
 		t.Fatalf("Get() after release error = %v, want file_not_found", err)
 	}
-	managedFiles, err := filepath.Glob(filepath.Join(workspaceRoot, ".csgclaw", "attachments", "*", "*", "*"))
+	other, err := service.CreateRoom(im.CreateRoomRequest{Title: "Other", CreatorID: "user-admin"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range managedFiles {
-		if info, statErr := os.Stat(path); statErr == nil && info.Mode().IsRegular() {
-			t.Fatalf("managed source still exists after release: %s", path)
-		}
-	}
-}
-
-func TestResolveManagedAttachmentSourcePathRejectsOutsideWorkspace(t *testing.T) {
-	workspaceRoot := t.TempDir()
-	managedRoot := filepath.Join(workspaceRoot, ".csgclaw", "attachments")
-	if err := os.MkdirAll(managedRoot, 0o700); err != nil {
+	attachment.WorkspacePath = filepath.Join(t.TempDir(), "outside.png")
+	if err := os.WriteFile(attachment.WorkspacePath, []byte("outside"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	outsidePath := filepath.Join(t.TempDir(), "outside.png")
-	if err := os.WriteFile(outsidePath, []byte("outside"), 0o600); err != nil {
-		t.Fatal(err)
+	if _, _, err := resolver.Resolve(context.Background(), channel.Binding{AgentID: "agent-worker"}, channel.Event{RoomID: other.ID, Attachments: []channel.MessageAttachment{attachment}}, attachment); err == nil {
+		t.Fatal("accepted an attachment from another room")
 	}
-	if _, err := resolveManagedAttachmentSourcePath(workspaceRoot, outsidePath); err == nil {
-		t.Fatal("resolveManagedAttachmentSourcePath() error = nil, want outside path rejected")
+	if got, err := os.ReadFile(attachment.WorkspacePath); err != nil || string(got) != "outside" {
+		t.Fatalf("changed unrelated file: %q %v", got, err)
 	}
 }
 
@@ -166,9 +147,9 @@ func TestInheritedAttachmentConcurrentResolutionsOwnTheirFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	workspace := t.TempDir()
+
 	store := agentengine.NewFileStore().Scope("worker")
-	resolver, err := NewLocalResolver(service, staticWorkspaceResolver{root: workspace}, staticEngine{files: store})
+	resolver, err := NewLocalResolver(service, staticEngine{files: store})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -86,9 +86,13 @@ func TestChangeAccountPreservesLoginWhenWritesCannotDrain(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	id := session.DriveID()
+	id := session.accountKey()
 	m := Manager{mounts: map[string]*mount{id: {rcloneControl: rcloneControl{address: server.URL, done: make(chan struct{})}}}}
-	for _, next := range []auth.Account{{}, {BaseURL: session.account.BaseURL, UserID: "bob", UserUUID: "uuid-bob"}} {
+	changedEndpoint := session.account
+	changedEndpoint.LoginMethod = auth.LoginMethodToken
+	changedEndpoint.OpenCSGBaseURL = auth.StageOpenCSGBaseURL
+	changedEndpoint.BaseURL = "https://api.example.org"
+	for _, next := range []auth.Account{{}, changedEndpoint, {BaseURL: session.account.BaseURL, UserID: "bob", UserUUID: "uuid-bob"}} {
 		err := m.ChangeAccount(t.Context(), next, func() error { t.Fatal("committed login before writes drained"); return nil })
 		if !errors.Is(err, ErrUnmount) || m.mounts[id] == nil {
 			t.Fatalf("change account: %v", err)
@@ -187,20 +191,41 @@ func TestDriveEndpointsBySite(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", tc.site, err)
 		}
-		if got := session.endpoints; got.IAM != "https://drive-iam."+tc.domain || got.S3 != "https://drive."+tc.domain {
+		if got := session.endpoints; got.HubURL != env.CSGHubBaseURL || got.SiteHost != tc.domain {
 			t.Errorf("unexpected Drive endpoints for %s: %+v", tc.site, got)
 		}
 	}
 }
 
-func TestDriveUsesPublicSiteWithInternalHub(t *testing.T) {
+func TestDriveUsesSignedInHubWithPublicSite(t *testing.T) {
 	account := auth.Account{LoginMethod: auth.LoginMethodToken, BaseURL: "http://hub.internal", OpenCSGBaseURL: "https://yan.opencsg.com"}
 	session, err := sessionForAccount(account)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := session.endpoints; got.IAM != "https://drive-iam.yan.opencsg.com" || got.S3 != "https://drive.yan.opencsg.com" {
+	if got := session.endpoints; got.HubURL != account.BaseURL || got.HubName != "yan.opencsg.com" {
 		t.Fatalf("unexpected Drive endpoints: %+v", got)
+	}
+}
+
+func TestDriveIDUsesOnlyUserUUIDAndUserID(t *testing.T) {
+	s := Session{
+		account:   auth.Account{BaseURL: "https://example.org", UserUUID: "uuid-alice", UserID: "alice"},
+		endpoints: endpoints{HubURL: "https://example.org"},
+	}
+	want := s.DriveID()
+	s.account.BaseURL = "https://api.example.org"
+	s.endpoints.HubURL = s.account.BaseURL
+	if s.DriveID() != want {
+		t.Fatal("endpoint changes must preserve the Drive ID")
+	}
+	s.account.UserUUID = "another-uuid"
+	if s.DriveID() == want {
+		t.Fatal("different UUIDs shared a Drive ID")
+	}
+	s.account.UserUUID, s.account.UserID = "uuid-alice", "bob"
+	if s.DriveID() == want {
+		t.Fatal("different usernames shared a Drive ID")
 	}
 }
 
@@ -237,36 +262,89 @@ func TestDriveRejectsMismatchedLoginSite(t *testing.T) {
 	}
 }
 
-func testDriveService(t *testing.T, s3 string, handler http.Handler) {
+func TestDriveRejectsInvalidHub(t *testing.T) {
+	for _, hub := range []string{"file:///hub", "https://user@hub.example.org", "https://hub.example.org?token=x", "https://hub.example.org#fragment"} {
+		account := auth.Account{LoginMethod: auth.LoginMethodToken, BaseURL: hub, OpenCSGBaseURL: auth.StageOpenCSGBaseURL}
+		if _, err := sessionForAccount(account); !errors.Is(err, ErrServiceUnavailable) {
+			t.Fatalf("accepted invalid Hub address %q", hub)
+		}
+	}
+}
+
+func testDriveService(t *testing.T, handler http.HandlerFunc) {
 	t.Helper()
-	iam := httptest.NewServer(handler)
-	t.Cleanup(iam.Close)
-	original := driveURLs
-	driveURLs = func(string) (string, string) { return iam.URL, s3 }
-	t.Cleanup(func() { driveURLs = original })
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.RequestURI() != "/api/v1/drive/iam/get-info" || r.ContentLength != 0 {
+			t.Errorf("unexpected credential request: %s %s", r.Method, r.URL.RequestURI())
+			http.NotFound(w, r)
+			return
+		}
+		handler(w, r)
+	}))
+	t.Cleanup(hub.Close)
+	store, err := auth.DefaultStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	record, found, err := store.Load()
+	if err != nil || !found {
+		t.Fatal("missing test login", err)
+	}
+	record.Account.LoginMethod = auth.LoginMethodToken
+	record.Account.OpenCSGBaseURL = auth.StageOpenCSGBaseURL
+	record.Account.BaseURL = hub.URL
+	if err := store.Save(record); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func testDriveInfo(s3 string, c temporaryCredentials) map[string]any {
+	return map[string]any{
+		"user_uuid": testUserUUID, "bucket": testBucket, "quota_bytes": 256,
+		"s3_endpoint": s3, "region": "us-east-1", "sts_credentials": c,
+	}
+}
+
+func serveDriveInfo(t *testing.T, s3 string) {
+	t.Helper()
+	testDriveService(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer test-session" {
+			t.Error("missing login token")
+		}
+		data := testDriveInfo(s3, temporaryCredentials{Key: "test-key", Secret: "test-secret", Token: "test-token", Expiration: time.Now().Add(time.Hour)})
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": data})
+	})
 }
 
 func TestRefreshPersonalCredentials(t *testing.T) {
 	login(t, "alice")
 	var calls atomic.Int32
-	testDriveService(t, "http://s3", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.RawQuery != "user_uuid="+testUserUUID || r.Header.Get("Authorization") != "Bearer test-session" {
-			t.Error("missing personal identity")
+	testDriveService(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer test-session" {
+			t.Error("missing login token")
 		}
 		call := calls.Add(1)
 		exp := time.Now().Add(time.Hour)
 		if call == 1 {
 			exp = time.Now().Add(time.Minute)
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"user_uuid": testUserUUID, "bucket": testBucket, "credentials": map[string]string{"access_key_id": "long-term"}, "sts_credentials": temporaryCredentials{Key: fmt.Sprintf("temp-%d", call), Secret: "secret", Token: "token", Expiration: exp}})
-	}))
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{
+			"user_uuid": testUserUUID, "bucket": testBucket, "quota_bytes": 0,
+			"s3_endpoint": "https://objects.example.org:9443", "region": "us-west-2",
+			"sts_credentials": temporaryCredentials{Key: fmt.Sprintf("temp-%d", call), Secret: "secret", Token: "token", Expiration: exp},
+		}})
+	})
 	session, err := CurrentSession()
 	if err != nil {
 		t.Fatal(err)
 	}
-	original, err := loadIAM(t.Context(), session)
+	original, err := loadDriveAccount(t.Context(), session)
 	if err != nil {
 		t.Fatal(err)
+	}
+
+	if original.QuotaBytes == nil || *original.QuotaBytes != 0 {
+		t.Fatal("expected explicit unlimited quota")
 	}
 
 	t.Setenv("AWS_ACCESS_KEY_ID", "unrelated")
@@ -284,6 +362,9 @@ func TestRefreshPersonalCredentials(t *testing.T) {
 	}
 	if env["AWS_ACCESS_KEY_ID"] != "" || env["RCLONE_CONFIG_DRIVE_SESSION_TOKEN"] != "" || env["RCLONE_CONFIG_DRIVE_ENV_AUTH"] != "true" {
 		t.Fatal("unexpected child credentials configuration")
+	}
+	if env["RCLONE_CONFIG_DRIVE_ENDPOINT"] != "https://objects.example.org:9443" || env["RCLONE_CONFIG_DRIVE_REGION"] != "us-west-2" {
+		t.Fatal("rclone must use the storage endpoint and region returned by StarHub")
 	}
 	endpoint := env["AWS_CONTAINER_CREDENTIALS_FULL_URI"]
 	token := env["AWS_CONTAINER_AUTHORIZATION_TOKEN"]
@@ -316,9 +397,9 @@ func TestRefreshPersonalCredentials(t *testing.T) {
 	// A provider inside the refresh window must remain idle until asked.
 	time.Sleep(100 * time.Millisecond)
 	if n := calls.Load(); n != 1 {
-		t.Fatalf("idle provider made %d getinfo calls", n)
+		t.Fatalf("idle provider made %d credential requests", n)
 	}
-	// Separate rclone processes use independent local endpoints and one IAM cache.
+	// Separate rclone processes share the same cached session.
 	other := exec.Command("rclone")
 	closeOther, err := original.configureRclone(other)
 	if err != nil {
@@ -340,9 +421,17 @@ func TestRefreshPersonalCredentials(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	cached, err := loadIAM(t.Context(), session)
+	cached, err := loadDriveAccount(t.Context(), session)
 	if err != nil || cached.Credentials.Key != "temp-2" || calls.Load() != 2 {
 		t.Fatal("expected shared refreshed session", err)
+	}
+	for _, target := range []s3Target{
+		{Bucket: testBucket, S3Endpoint: "https://other.example.org", Region: original.Region},
+		{Bucket: testBucket, S3Endpoint: original.S3Endpoint, Region: "different-region"},
+	} {
+		if _, err := currentDriveCredentials(t.Context(), original.owner, target); !errors.Is(err, ErrDriveDenied) {
+			t.Fatalf("renewed credentials for a different S3 target: %v", err)
+		}
 	}
 	store, err := auth.DefaultStore()
 	if err != nil {
@@ -359,73 +448,91 @@ func TestRefreshPersonalCredentials(t *testing.T) {
 	if status, _ := get(endpoint, token); status != 403 {
 		t.Fatal("provider followed another account")
 	}
-
 }
 
 func TestRequiresTemporaryDriveCredentials(t *testing.T) {
 	login(t, "alice")
-	for _, body := range []string{
-		`{"user_uuid":"550e8400-e29b-41d4-a716-446655440001","bucket":"` + testBucket + `","sts_credentials":{"access_key_id":"temp","secret_access_key":"temp","session_token":"token","expiration":"2099-01-01T00:00:00Z"}}`,
-		`{"user_id":"` + testUserUUID + `","bucket":"` + testBucket + `","sts_credentials":{"access_key_id":"temp","secret_access_key":"temp","session_token":"token","expiration":"2099-01-01T00:00:00Z"}}`,
-		`{"user_uuid":"` + testUserUUID + `","bucket":"` + testBucket + `","credentials":{"access_key_id":"long","secret_access_key":"long"}}`,
-		`{"user_uuid":"` + testUserUUID + `","bucket":"` + testBucket + `","sts_credentials":{"access_key_id":"temp","secret_access_key":"temp","expiration":"2099-01-01T00:00:00Z"}}`,
-		`{"user_uuid":"` + testUserUUID + `","bucket":"` + testBucket + `","sts_credentials":{"access_key_id":"temp","secret_access_key":"temp","session_token":"token","expiration":"2000-01-01T00:00:00Z"}}`,
+	for _, tc := range []struct {
+		name  string
+		field string
+		value any
+	}{
+		{"different user", "user_uuid", "other"},
+		{"different bucket", "bucket", "other"},
+		{"missing endpoint", "s3_endpoint", ""},
+		{"invalid endpoint", "s3_endpoint", "file:///tmp"},
+		{"embedded secret", "s3_endpoint", "https://user:pass@example.org"},
+		{"query", "s3_endpoint", "https://example.org?token=x"},
+		{"missing region", "region", ""},
+		{"long-term keys only", "sts_credentials", nil},
+		{"missing session token", "sts_credentials", temporaryCredentials{Key: "temp", Secret: "secret", Expiration: time.Now().Add(time.Hour)}},
+		{"expired", "sts_credentials", temporaryCredentials{Key: "temp", Secret: "secret", Token: "token", Expiration: time.Now().Add(-time.Minute)}},
 	} {
-		testDriveService(t, "http://s3", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, body) }))
-		session, err := CurrentSession()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := loadIAM(t.Context(), session); err == nil {
-			t.Fatal("accepted an incomplete or expired session")
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			testDriveService(t, func(w http.ResponseWriter, _ *http.Request) {
+				data := testDriveInfo("https://s3.example.org", temporaryCredentials{Key: "temp", Secret: "secret", Token: "token", Expiration: time.Now().Add(time.Hour)})
+				data["credentials"] = map[string]string{"access_key_id": "long", "secret_access_key": "long"}
+				data[tc.field] = tc.value
+				_ = json.NewEncoder(w).Encode(map[string]any{"data": data})
+			})
+			session, err := CurrentSession()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := loadDriveAccount(t.Context(), session); err == nil {
+				t.Fatal("accepted invalid Drive credentials")
+			}
+		})
 	}
 }
 
-func TestIAMRenewalFailure(t *testing.T) {
+func TestDriveRenewalFailure(t *testing.T) {
 	login(t, "alice")
 	var status atomic.Int32
-	testDriveService(t, "http://s3", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	testDriveService(t, func(w http.ResponseWriter, r *http.Request) {
 		if code := status.Load(); code != 0 {
 			w.WriteHeader(int(code))
 			return
 		}
-		_ = json.NewEncoder(w).Encode(account{UserUUID: testUserUUID, Bucket: testBucket, Credentials: temporaryCredentials{Key: "temp", Secret: "secret", Token: "token", Expiration: time.Now().Add(2 * time.Minute)}})
-	}))
+		data := testDriveInfo("https://s3.example.org", temporaryCredentials{Key: "temp", Secret: "secret", Token: "token", Expiration: time.Now().Add(2 * time.Minute)})
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": data})
+	})
 	session, err := CurrentSession()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = loadIAM(t.Context(), session); err != nil {
+	if _, err = loadDriveAccount(t.Context(), session); err != nil {
 		t.Fatal(err)
 	}
 	status.Store(503)
-	home, err := loadIAM(t.Context(), session)
+	home, err := loadDriveAccount(t.Context(), session)
 	if err != nil || home.Credentials.Key != "temp" {
 		t.Fatalf("unexpired session: %v", err)
 	}
 	other := session
-	other.accessKey = "replacement"
-	if _, err = loadIAM(t.Context(), other); !errors.Is(err, errIAMUnavailable) {
-		t.Fatalf("reused session with different access key: %v", err)
+	other.accessToken = "replacement"
+	if _, err = loadDriveAccount(t.Context(), other); !errors.Is(err, errCredentialsUnavailable) {
+		t.Fatalf("reused session with different login token: %v", err)
 	}
-	status.Store(403)
-	if _, err = loadIAM(t.Context(), session); !errors.Is(err, ErrDriveDenied) {
-		t.Fatalf("did not propagate denial: %v", err)
-	}
-	status.Store(503)
-	if _, err = loadIAM(t.Context(), session); !errors.Is(err, errIAMUnavailable) {
-		t.Fatalf("reused session after denial: %v", err)
-	}
-	status.Store(0)
-	if _, err = loadIAM(t.Context(), session); err != nil {
-		t.Fatal(err)
+	for _, code := range []int32{http.StatusUnauthorized, http.StatusForbidden} {
+		status.Store(code)
+		if _, err = loadDriveAccount(t.Context(), session); !errors.Is(err, ErrDriveDenied) {
+			t.Fatalf("did not propagate denial %d: %v", code, err)
+		}
+		status.Store(503)
+		if _, err = loadDriveAccount(t.Context(), session); !errors.Is(err, errCredentialsUnavailable) {
+			t.Fatalf("reused session after denial %d: %v", code, err)
+		}
+		status.Store(0)
+		if _, err = loadDriveAccount(t.Context(), session); err != nil {
+			t.Fatal(err)
+		}
 	}
 	currentCredentials.Lock()
 	currentCredentials.account.Credentials.Expiration = time.Now().Add(-time.Second)
 	currentCredentials.Unlock()
 	status.Store(503)
-	if _, err = loadIAM(t.Context(), session); !errors.Is(err, errIAMUnavailable) {
+	if _, err = loadDriveAccount(t.Context(), session); !errors.Is(err, errCredentialsUnavailable) {
 		t.Fatalf("reused expired session: %v", err)
 	}
 }

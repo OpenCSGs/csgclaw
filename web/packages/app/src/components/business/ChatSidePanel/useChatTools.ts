@@ -1,5 +1,6 @@
 import { createElement, useCallback, useEffect, useMemo, useRef } from "react";
 import type { RefObject } from "react";
+import { roomFileResolver } from "@/models/directFiles";
 import type { AgentLike } from "@/models/agents";
 import { isManagerAgent, isNotificationBotAgent } from "@/models/agents";
 import type { IMConversation, TranslateFn, UsersById } from "@/models/conversations";
@@ -32,6 +33,7 @@ type ChatToolsOptions = {
 export function useChatTools({
   conversation,
   currentUserID,
+  usersById,
   agents,
   editorRef,
   t,
@@ -63,14 +65,18 @@ export function useChatTools({
   const account = useOptionalWorkspaceControllerContext()?.sidebarProps?.authStatus;
   const savedDriveID = conversation.configuration?.drive_id;
   const drive = usePersonalDrive(savedDriveID ? account : undefined);
-  const activeID = drive.isSuccess ? drive.data.drive_id : undefined;
+  const activeDrive = drive.isSuccess ? drive.data : undefined;
+  const directFiles = Boolean(
+    roomFileResolver(window.csgclawDesktop?.getFilePath, conversation, currentUserID, agents, usersById),
+  );
   const fileScope = useMemo(
     () => ({
       roomID: conversation.id,
       scionRepository: conversation.scion_repository,
       workspaceDir: conversation.configuration?.workspace_dir,
-      workspaceAccess: workspaceAccess(account, savedDriveID, activeID),
+      workspaceAccess: workspaceAccess(account, savedDriveID, activeDrive),
       direct,
+      directFiles,
       sharedWorkspace: !direct && Boolean(conversation.configuration?.workspace_dir),
       userID: currentUserID,
       agents: fileAgents.map(({ id, name }) => ({ id, name })),
@@ -79,10 +85,11 @@ export function useChatTools({
       messages: conversation.messages,
     }),
     [
+      directFiles,
       conversation.scion_repository,
       account,
       savedDriveID,
-      activeID,
+      activeDrive,
       conversation.configuration?.workspace_dir,
       conversation.id,
       conversation.threads,
@@ -183,6 +190,7 @@ export function useChatTools({
     requestAnimationFrame(() => triggerRef.current?.isConnected && triggerRef.current.focus({ preventScroll: true }));
   }, [patch]);
   const toolbar = createElement(ChatToolsToolbar, {
+    fileScope: conversation.cloud_agent ? undefined : fileScope,
     controller,
     roomID: conversation.id,
     scionRepository: conversation.scion_repository,

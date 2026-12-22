@@ -1634,7 +1634,7 @@ func newCSGClawAdapterSource(
 	if err != nil {
 		return nil, err
 	}
-	attachmentResolver, err := files.NewLocalResolver(imSvc, agentSvc, engine)
+	attachmentResolver, err := files.NewLocalResolver(imSvc, engine)
 	if err != nil {
 		return nil, err
 	}

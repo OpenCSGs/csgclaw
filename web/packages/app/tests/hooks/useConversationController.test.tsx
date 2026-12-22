@@ -28,11 +28,15 @@ import type { AgentLike } from "@/models/agents";
 import type { AgentProfileLike } from "@/models/agents";
 import type { ConversationWorkingParticipant } from "@/components/business/ConversationPane";
 import type { SendMessageRequestOptions } from "@/api/im";
-import type { OpenCSGAuthGuard } from "@/hooks/workspace/useOpenCSGAuthGuard";
+import { type OpenCSGAuthGuard, useOpenCSGAuthGuard } from "@/hooks/workspace/useOpenCSGAuthGuard";
+import { emptyAuthStatus } from "@/models/auth";
+import { fetchAuthStatus } from "@/api/auth";
 
 afterEach(clearTestComposerDrafts);
 
 const subscribeIMEventsMock = vi.fn();
+vi.mock("@/api/auth", () => ({ fetchAuthStatus: vi.fn() }));
+
 const apiMocks = vi.hoisted(() => ({
   deleteRoomRequest: vi.fn(),
   fetchThreadRequest: vi.fn(),
@@ -857,6 +861,200 @@ describe("useConversationController", () => {
     });
     expect(apiMocks.sendMessageRequest.mock.calls[2][0].client_message_id).not.toBe(first.client_message_id);
   });
+
+  it("rechecks the group file policy at send when membership changes mid-draft", async () => {
+    vi.stubGlobal("csgclawDesktop", { getFilePath: () => "" });
+    try {
+      const room = {
+        ...directConversation,
+        is_direct: false,
+        type: RoomTypes.free,
+        members: ["u-admin", "u-dev"],
+        configuration: { workspace_dir: "/shared" },
+      };
+      const data = groupConversationData(room);
+      const { result, rerender } = renderConversationController({
+        data,
+        agents: [{ id: "u-dev", name: "dev", role: "worker", runtime_kind: "codex", status: "running" }],
+      });
+      const editor = document.createElement("div");
+      const file = { source: "workspace" as const, agent_id: "u-dev", path: "docs/report.md" };
+      act(() => {
+        result.current.conversationViewProps.editorRef.current = editor;
+        renderComposerSegments(editor, [
+          { type: "file", text: "@report.md", reference: { ...file, label: "report.md", name: "report.md" } },
+        ]);
+        result.current.conversationViewProps.onSyncComposer();
+      });
+      rerender({ data: groupConversationData({ ...room, members: [...room.members, "u-qa"] }) });
+      apiMocks.sendMessageRequest.mockClear().mockRejectedValue({ message: "retry" });
+      await act(async () => {
+        await result.current.conversationViewProps.onSendMessage();
+      });
+      expect(apiMocks.sendMessageRequest.mock.lastCall![0].file_references).toEqual([file]);
+      rerender({ data });
+      apiMocks.sendMessageRequest.mockResolvedValueOnce(successfulMessage(""));
+      await act(async () => {
+        await result.current.conversationViewProps.onSendMessage();
+      });
+      expect(apiMocks.sendMessageRequest.mock.lastCall![0]).toMatchObject({
+        content: '"./docs/report.md"',
+        file_references: [],
+        metadata: { local_file_paths: true },
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each([true, false])(
+    "resolves an unshared group reference against the source agent (available=%s)",
+    async (available) => {
+      vi.stubGlobal("csgclawDesktop", { getFilePath: () => "" });
+      const fetchDirectory = vi
+        .spyOn(await import("@/api/chatFiles"), "fetchWorkspaceDirectory")
+        .mockResolvedValue(available ? { absolute_path: "D:\\Dev 工作区" } : {});
+      try {
+        const data = groupConversationData({
+          ...directConversation,
+          is_direct: false,
+          type: RoomTypes.free,
+          members: ["u-admin", "u-dev", "u-qa"],
+        });
+        const { result } = renderConversationController({
+          data,
+          agents: [
+            { id: "u-dev", name: "dev", role: "worker", runtime_kind: "codex", status: "running" },
+            { id: "u-qa", name: "qa", role: "worker", runtime_kind: "codex", status: "running" },
+          ],
+        });
+        const editor = document.createElement("div");
+        act(() => {
+          result.current.conversationViewProps.editorRef.current = editor;
+          renderComposerSegments(editor, [
+            {
+              type: "file",
+              text: "@probe.docx",
+              reference: {
+                source: "workspace",
+                agent_id: "u-dev",
+                path: "docs/probe.docx",
+                name: "probe.docx",
+                label: "probe.docx",
+              },
+            },
+          ]);
+          result.current.conversationViewProps.onSyncComposer();
+        });
+        apiMocks.sendMessageRequest.mockClear().mockResolvedValueOnce(successfulMessage(""));
+        await act(async () => {
+          await result.current.conversationViewProps.onSendMessage();
+        });
+        expect(fetchDirectory).toHaveBeenCalledWith("u-dev", "", undefined, "room-1");
+        if (!available) {
+          expect(apiMocks.sendMessageRequest).not.toHaveBeenCalled();
+          expect(result.current.conversationViewProps.composerError).toBe("chatWorkspacePathGone");
+          return;
+        }
+        const sent = apiMocks.sendMessageRequest.mock.lastCall![0];
+        expect(sent.content).toBe('"D:/Dev 工作区/docs/probe.docx"');
+        expect(sent.file_references ?? []).toEqual([]);
+      } finally {
+        fetchDirectory.mockRestore();
+        vi.unstubAllGlobals();
+      }
+    },
+  );
+
+  it.each(["composer", "thread"])("sends a local group document as a path in the %s", async (scope) => {
+    vi.stubGlobal("csgclawDesktop", { getFilePath: () => "D:\\合同 甲\\probe.docx" });
+    try {
+      const root = { id: "root", content: "Review", sender_id: "u-admin" };
+      const data = groupConversationData({
+        ...directConversation,
+        is_direct: false,
+        type: RoomTypes.free,
+        members: ["u-admin", "u-dev", "u-qa"],
+        messages: [root],
+      });
+      const { result } = renderConversationController({
+        data,
+        agents: [
+          { id: "u-dev", name: "dev", role: "worker", runtime_kind: "codex", status: "running" },
+          { id: "u-qa", name: "qa", role: "worker", runtime_kind: "dsh", status: "running" },
+        ],
+      });
+      const file = new File(["test"], "probe.docx");
+      apiMocks.sendMessageRequest.mockResolvedValueOnce(successfulMessage(""));
+      if (scope === "thread") {
+        await act(async () => result.current.conversationViewProps.onOpenThread(root));
+        act(() => result.current.conversationViewProps.onAddThreadAttachments?.([file]));
+        await act(async () => {
+          await result.current.conversationViewProps.onSendThreadReply();
+        });
+      } else {
+        act(() => result.current.conversationViewProps.onAddAttachments?.([file]));
+        await act(async () => {
+          await result.current.conversationViewProps.onSendMessage();
+        });
+      }
+      const sent = apiMocks.sendMessageRequest.mock.lastCall![0];
+      expect(sent.attachments).toEqual([]);
+      expect(sent.content).toBe('"D:/合同 甲/probe.docx"');
+      expect(sent.metadata?.local_file_paths).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each(["composer", "thread"])(
+    "sends the real workspace path without uploading a restored %s mention",
+    async (scope) => {
+      vi.stubGlobal("csgclawDesktop", { getFilePath: () => "" });
+      try {
+        const root = { id: "root", content: "Review", sender_id: "u-admin" };
+        const { result } = renderConversationController({
+          data: dataWithMessages([root]),
+          agents: [{ id: "u-demo", name: "demo", role: "worker", runtime_kind: "codex", status: "running" }],
+        });
+        if (scope === "thread") await act(async () => result.current.conversationViewProps.onOpenThread(root));
+        const segments: ComposerSegment[] = [
+          { type: "text", text: "Read " },
+          {
+            type: "file",
+            text: "@a.docx",
+            reference: {
+              source: "workspace",
+              agent_id: "u-demo",
+              name: "a.docx",
+              path: "合同 甲/a.docx",
+              label: "a.docx",
+            },
+          },
+        ];
+        act(() => {
+          if (scope === "thread") result.current.conversationViewProps.onThreadDraftChange(segments);
+          else {
+            const editor = document.createElement("div");
+            result.current.conversationViewProps.editorRef.current = editor;
+            renderComposerSegments(editor, segments);
+            result.current.conversationViewProps.onSyncComposer();
+          }
+        });
+        apiMocks.sendMessageRequest.mockResolvedValueOnce(successfulMessage(""));
+        await act(async () => {
+          if (scope === "thread") await result.current.conversationViewProps.onSendThreadReply();
+          else await result.current.conversationViewProps.onSendMessage();
+        });
+        const sent = apiMocks.sendMessageRequest.mock.lastCall![0];
+        expect(sent.file_references ?? []).toEqual([]);
+        expect(sent.content).toBe('Read "./合同 甲/a.docx"');
+        expect(sent.metadata?.local_file_paths).toBe(true);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    },
+  );
 
   it.each(["composer", "thread"])("keeps file and resource identities in %s sends and retries", async (scope) => {
     const root = { id: "root", content: "Review", sender_id: "u-admin" };
@@ -1745,6 +1943,70 @@ describe("useConversationController", () => {
 
     expect(openCSGAuthGuard.requireAuthentication).toHaveBeenCalledOnce();
     expect(apiMocks.sendMessageRequest).not.toHaveBeenCalled();
+  });
+
+  it("keeps the draft and allows retry when a model 401 leaves the OpenCSG login valid", async () => {
+    const error = { status: 401, code: "authentication_error", message: "Model service authentication failed." };
+    apiMocks.sendMessageRequest.mockReset().mockRejectedValueOnce(error).mockResolvedValueOnce(successfulMessage());
+    const guard = openCSGAuthGuardStub();
+    guard.handleAuthenticationError = vi.fn(async () => false);
+    const { result } = renderConversationController({
+      agents: [{ id: "u-demo", name: "demo", role: "worker", status: "running", model_provider_id: "opencsg" }],
+      openCSGAuthGuard: guard,
+    });
+    const editor = document.createElement("div");
+    editor.textContent = "hello";
+    act(() => {
+      result.current.conversationViewProps.editorRef.current = editor;
+      result.current.conversationViewProps.onSyncComposer();
+    });
+
+    await act(async () => result.current.conversationViewProps.onSendMessage());
+    expect(guard.handleAuthenticationError).toHaveBeenCalledWith(error, {
+      signal: apiMocks.sendMessageRequest.mock.calls[0][1].signal,
+    });
+    expect(result.current.conversationViewProps.sendError).toBe(error.message);
+    expect(editor.textContent).toBe("hello");
+
+    await act(async () => result.current.conversationViewProps.onSendMessage());
+    expect(apiMocks.sendMessageRequest).toHaveBeenCalledTimes(2);
+    expect(result.current.conversationViewProps.sendError).toBe("");
+  });
+
+  it("stops a send during a 401 status check and retries before the check returns", async () => {
+    const check = deferred<unknown>();
+    vi.mocked(fetchAuthStatus).mockReturnValueOnce(check.promise);
+    apiMocks.sendMessageRequest
+      .mockReset()
+      .mockRejectedValueOnce({ status: 401 })
+      .mockResolvedValueOnce(successfulMessage());
+    const status = { ...emptyAuthStatus(), authenticated: true, logged_in_at: "2026-09-16T08:05:00Z" };
+    const { result: guard } = renderHook(() => useOpenCSGAuthGuard({ login: vi.fn(), status }));
+    const { result } = renderConversationController({
+      agents: [{ id: "u-demo", name: "demo", role: "worker", status: "running", model_provider_id: "opencsg" }],
+      openCSGAuthGuard: guard.current,
+    });
+    const editor = document.createElement("div");
+    editor.textContent = "hello";
+    act(() => {
+      result.current.conversationViewProps.editorRef.current = editor;
+      result.current.conversationViewProps.onSyncComposer();
+    });
+    await act(async () => {
+      void result.current.conversationViewProps.onSendMessage();
+    });
+    expect(fetchAuthStatus).toHaveBeenCalledOnce();
+    expect(result.current.conversationViewProps.sendStatus).toBe("sending");
+    await act(async () => result.current.conversationViewProps.onStopSend?.());
+    expect(result.current.conversationViewProps.sendError).toBe("sendStopped");
+    expect(editor.textContent).toBe("hello");
+
+    await act(async () => result.current.conversationViewProps.onSendMessage());
+    expect(apiMocks.sendMessageRequest).toHaveBeenCalledTimes(2);
+    expect(result.current.conversationViewProps.sendError).toBe("");
+    await act(async () => check.resolve({ authenticated: false }));
+    expect(guard.current.dialogOpen).toBe(false);
+    expect(guard.current.authenticated).toBe(true);
   });
 
   it("handles an unresolved OpenCSG runtime authentication failure already present when the room loads", async () => {

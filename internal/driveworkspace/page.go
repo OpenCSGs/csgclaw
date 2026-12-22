@@ -57,7 +57,7 @@ func (m *Manager) FilesRoot(ctx context.Context, session Session, resource strin
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	p := m.mounts[driveID]
+	p := m.mounts[session.accountKey()]
 	if p != nil && p.root != nil && !p.unavailable && !p.exited() {
 		return p.root, nil
 	}

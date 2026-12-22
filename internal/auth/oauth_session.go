@@ -32,7 +32,7 @@ func (s *OAuthSession) validFor(account Account) bool {
 	}
 	env := EnvironmentForHubBaseURL(account.BaseURL)
 	return env.CSGHubBaseURL == account.BaseURL && (account.OpenCSGBaseURL == "" || env.OpenCSGBaseURL == account.OpenCSGBaseURL) &&
-		(s.Issuer == env.CSGHubBaseURL || s.Issuer == env.OpenCSGBaseURL) &&
+		s.Issuer == env.OpenCSGBaseURL &&
 		validOAuthEndpoint(s.Issuer, s.TokenEndpoint) && validOAuthEndpoint(s.Issuer, s.RevocationEndpoint)
 }
 

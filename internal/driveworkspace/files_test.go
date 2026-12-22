@@ -3,9 +3,7 @@ package driveworkspace
 import (
 	"bytes"
 	"errors"
-	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,12 +21,7 @@ func TestCloudFilesAgainstS3(t *testing.T) {
 		t.Fatal(err)
 	}
 	addr := serveTestS3(t, host)
-	testDriveService(t, "http://"+addr, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer test-session" || r.URL.RawQuery != "user_uuid="+testUserUUID {
-			t.Error("incorrect IAM account")
-		}
-		fmt.Fprintf(w, `{"user_uuid":"%s","bucket":"%s","quota_bytes":256,"sts_credentials":{"access_key_id":"test-key","secret_access_key":"test-secret","session_token":"test-token","expiration":"2099-01-01T00:00:00Z"}}`, testUserUUID, testBucket)
-	}))
+	serveDriveInfo(t, "http://"+addr)
 	ctx := t.Context()
 	session, err := CurrentSession()
 	if err != nil {

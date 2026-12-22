@@ -4,21 +4,21 @@
 
 ## 环境配置
 
-| 环境 | 站点地址 | Hub API 和 OAuth 发现地址的前缀 | AI Gateway | Client ID 覆盖变量 |
-| --- | --- | --- | --- | --- |
-| STG | https://opencsg-stg.com | https://opencsg-stg.com | https://opencsg-stg.com/aigateway/v1 | `CSGCLAW_OAUTH_CLIENT_ID_STG` |
-| QA | https://qa.opencsg.com | https://qa.opencsg.com | https://qa.opencsg.com/aigateway/v1 | `CSGCLAW_OAUTH_CLIENT_ID_QA` |
-| PROD | https://opencsg.com | https://hub.opencsg.com | https://ai.space.opencsg.com/v1 | `CSGCLAW_OAUTH_CLIENT_ID_PROD` |
+| 环境 | 站点地址 | Hub API 和 OAuth 发现地址的前缀 | AI Gateway |
+| --- | --- | --- | --- |
+| STG | https://opencsg-stg.com | https://opencsg-stg.com | https://opencsg-stg.com/aigateway/v1 |
+| QA | https://qa.opencsg.com | https://qa.opencsg.com | https://qa.opencsg.com/aigateway/v1 |
+| PROD | https://opencsg.com | https://opencsg.com | https://ai.space.opencsg.com/v1 |
 
-三个环境分别登记应用，默认 Client ID 均为 `csgclaw`。若已有登记，发布方可以在启动桌面进程时通过对应环境变量提供该 ID。不同站点共用同一套授权与刷新逻辑。切换站点后，模型请求只使用该站点的网关和登录凭据。
+所有支持 OAuth 的站点均使用固定的 Client ID `csgclaw` 登记应用。桌面端每次启动都会在后台检查已保存账号的站点。没有账号时检查主站。检查不会更改当前会话或打开浏览器。不同站点共用同一套授权与刷新逻辑。切换站点后，模型请求只使用该站点的网关和登录凭据。
 
 ## 环境验证记录
 
 | 环境 | 验证结果 | 需要协调的事项 |
 | --- | --- | --- |
 | STG | 已启用 `csgclaw`。桌面端完成浏览器登录、获取模型列表、使用 `deepseek-v4-flash` 聊天、刷新令牌并继续聊天。 | 保持当前登记和网关配置。 |
-| QA | `/api/v1/oauth/metadata` 可用，桌面端授权请求返回 `invalid_client`。当前测试账号无权管理 OAuth 应用。 | 请 [QA 平台管理员](https://qa.opencsg.com/admin_panel/oauth_clients) 按下方配置登记或启用应用，或提供现有 Client ID。仍需验证登录和聊天。 |
-| PROD | Hub 的发现地址分别返回未找到页面和 HTTP 404。 | 确认 OAuth 上线时间、签发方、网关域名、客户端登记和测试账号。上线前使用原有 SSO。 |
+| QA | `/api/v1/oauth/metadata` 可用，桌面端授权请求返回 `invalid_client`。当前测试账号无权管理 OAuth 应用。 | 请 [QA 平台管理员](https://qa.opencsg.com/admin_panel/oauth_clients) 按下方配置登记或启用应用。仍需验证登录和聊天。 |
+| PROD | 需要在 `https://opencsg.com` 验证 OAuth 发现接口。 | 确认 OAuth 上线时间、签发方、网关域名、客户端登记和测试账号。上线前使用原有 SSO。 |
 
 ## 平台管理员登记
 
@@ -40,7 +40,7 @@
 ## 每个环境需要确认的内容
 
 1. 平台同事确认站点、Hub、AI Gateway 域名及证书，提供已启用的 Client ID，核对应用类型、回调和权限范围。应用未启用或不存在时，浏览器会显示 `invalid_client`。回调地址不匹配时显示 `invalid_redirect_uri`。
-2. StarHub 同事确认 API、用户服务和授权页面均已发布。Hub 的 `/.well-known/oauth-authorization-server` 或 `/api/v1/oauth/metadata` 应提供授权、换取令牌和撤销地址，支持 S256 和回调参数 `iss`。签发方须匹配所选 Hub 或站点，三个端点须与签发方同源。PROD 两个发现地址均明确返回未找到时，继续使用原有 SSO。STG 和 QA 要求 OAuth 可用。
+2. StarHub 同事确认 API、用户服务和授权页面均已发布。Hub 的 `/.well-known/oauth-authorization-server` 或 `/api/v1/oauth/metadata` 应提供授权、换取令牌和撤销地址，支持 S256 和回调参数 `iss`。签发方须匹配所选 Hub 或站点，三个端点须与签发方同源。所有站点（包括自定义站点）的两个发现地址均明确返回未找到时，使用原有 SSO。遇到网络错误、无效配置或应用未登记时，登录会提示错误。
 3. 用户服务需接受 OAuth Bearer，支持 `GET /hf/api/whoami-v2` 及 `GET /api/v1/user/{username}`，返回匹配的用户名和非空 UUID。
 4. 网关同事确认 AI Gateway 接受该环境的 OAuth Bearer，提供有可用额度的测试账号和至少一个可聊天的模型。检查 `GET /models` 及所选模型使用的 `POST /chat/completions` 或 `POST /responses`。
 5. 在桌面端登录后，确认设置中的站点、模型列表和聊天回复。切换站点时重新授权。退出登录后检查本地账号状态已清除。

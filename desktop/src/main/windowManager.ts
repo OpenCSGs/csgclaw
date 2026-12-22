@@ -26,6 +26,7 @@ export class WindowManager {
   private allowedOrigin = "";
   private authToken = "";
   private mainWindow: BrowserWindow | null = null;
+  private nativeBrowser: NativeBrowserManager | null = null;
   private readonly windowsTaskbarIcon = new WindowsTaskbarIcon(
     process.platform,
     process.windowsStore,
@@ -57,6 +58,12 @@ export class WindowManager {
     this.allowedOrigin = new URL(baseURL).origin;
     this.authToken = sessionToken;
     installPermissionPolicy(this.desktopSession, this.allowedOrigin);
+  }
+
+  // The control RPC resolves browser views through this manager; it is null
+  // whenever no desktop window (and therefore no view host) exists.
+  get browser(): NativeBrowserManager | null {
+    return this.nativeBrowser;
   }
 
   async open(): Promise<BrowserWindow> {
@@ -98,7 +105,7 @@ export class WindowManager {
     });
     this.mainWindow = window;
     installWindowChrome(window, () => this.allowedOrigin);
-    new NativeBrowserManager(window, () => this.allowedOrigin);
+    this.nativeBrowser = new NativeBrowserManager(window, () => this.allowedOrigin);
     this.windowsTaskbarIcon.apply(window);
     // A hidden window has no live taskbar button. Restore the cached presentation
     // when it is shown, including after closing to the tray.
@@ -119,6 +126,8 @@ export class WindowManager {
     window.on("closed", () => {
       if (this.mainWindow === window) {
         this.mainWindow = null;
+        // NativeBrowserManager disposes itself on window close.
+        this.nativeBrowser = null;
       }
     });
     window.webContents.on("render-process-gone", (_event, details) => {

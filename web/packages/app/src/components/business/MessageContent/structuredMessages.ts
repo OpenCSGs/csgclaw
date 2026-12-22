@@ -195,11 +195,7 @@ const DEFAULT_ACTION_LABELS: Record<string, string> = {
   [ACTION_DENY_COMPUTER_USE]: "Decline",
 };
 
-const SUPPORTED_ACTION_IDS = new Set([
-  ACTION_REBUILD_MANAGER,
-  ACTION_CONFIRM_COMPUTER_USE,
-  ACTION_DENY_COMPUTER_USE,
-]);
+const SUPPORTED_ACTION_IDS = new Set([ACTION_REBUILD_MANAGER, ACTION_CONFIRM_COMPUTER_USE, ACTION_DENY_COMPUTER_USE]);
 
 // A card drives exactly one flow. The desktop request renders its share and
 // decline buttons together; every other card keeps a single action, so a card
