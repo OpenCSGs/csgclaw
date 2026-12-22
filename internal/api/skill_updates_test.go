@@ -782,3 +782,49 @@ func TestSkillRecordRepairAdvice(t *testing.T) {
 		}
 	}
 }
+
+func TestSkillRecordErrorsReachEachUpdate(t *testing.T) {
+	for _, tc := range []struct{ data, code string }{
+		{`{"skills":[]}`, "skill_records_repair_required"},
+		{`{"skills":`, "skill_records_invalid"},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			f := newSkillUpdateFixture(t)
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			conn, err := f.h.skillUpdateConnection(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			plan, err := f.h.checkSkillUpdate(req, conn, "writer", updates.CheckOptions{Preview: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(f.agentRoot, ".skillhub-lock.json")
+			if err := os.WriteFile(path, []byte(tc.data), 0600); err != nil {
+				t.Fatal(err)
+			}
+			scan := f.request(t, "GET", "/api/v1/skills/updates", nil)
+			var result struct {
+				Items []updates.Info `json:"items"`
+			}
+			if err := json.Unmarshal(scan.Body.Bytes(), &result); err != nil || len(result.Items) != 2 {
+				t.Fatalf("scan status=%d error=%v", scan.Code, err)
+			}
+			if item := result.Items[1]; item.Name != "writer" || item.Error != tc.code {
+				t.Errorf("scan %s: %q", item.Name, item.Error)
+			}
+			// The index can also change after the check, during installation of a target.
+			targets, err := updates.Apply(t.Context(), conn, decision(plan, "update"), plan, func(_ updates.Target, apply func() error) error { return apply() })
+			if err != nil || len(targets) != 2 || targets[0].Status != "updated" || targets[1].Error != tc.code {
+				t.Errorf("target results: %+v, %v", targets, err)
+			}
+			applied := f.apply(t, decision(plan, "update"))
+			if len(applied) != 1 || applied[0].Status != "failed" || applied[0].Error != tc.code {
+				t.Errorf("apply: %+v", applied)
+			}
+			if b, err := os.ReadFile(path); err != nil || string(b) != tc.data {
+				t.Fatal("changed original skill index")
+			}
+		})
+	}
+}
