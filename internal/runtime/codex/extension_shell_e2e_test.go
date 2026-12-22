@@ -95,9 +95,11 @@ func testExtensionExecutableBundledCodex(t *testing.T, snapshot bool) {
 	profile.BaseURL = endpoint.URL + "/v1"
 	delete(profile.Env, "CSGCLAW_BASE_URL")
 	agentHome := filepath.Join(home, "agent")
-	rt := New(Dependencies{EventSink: NewEventSink(), BinaryProvider: fakeBinaryProvider{path: binary}, AgentHome: func(string) (string, error) { return agentHome, nil }, ResolveAgent: func(agentruntime.Handle) (AgentRef, error) {
-		return AgentRef{ID: "alice", Name: "alice", Profile: profile, RuntimeOptions: map[string]any{"memory_mode": "disabled"}}, nil
-	}})
+	rt := New(Dependencies{
+		SharedHome: filepath.Join(home, "codex-shared"), DisableNativeMemory: true,
+		EventSink: NewEventSink(), BinaryProvider: fakeBinaryProvider{path: binary}, AgentHome: func(string) (string, error) { return agentHome, nil }, ResolveAgent: func(agentruntime.Handle) (AgentRef, error) {
+			return AgentRef{ID: "alice", Name: "alice", Profile: profile, RuntimeOptions: map[string]any{"memory_mode": "disabled"}}, nil
+		}})
 	defer rt.Close()
 	store, err := extensionStore(filepath.Dir(rt.Layout(agentHome).SkillsRoot))
 	if err != nil {

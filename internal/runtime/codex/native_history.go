@@ -26,6 +26,23 @@ func (r *Runtime) ReadNativeHistory(ctx context.Context, runtimeID string, key c
 	if bound == "" {
 		return contract.NativeHistory{}, nil
 	}
+	if live.shared != nil {
+		live.mu.Lock()
+		owned := false
+		for k, thread := range live.conversationSessions {
+			if thread == bound && contract.LogicalRuntimeSessionKey(k) == contract.LogicalRuntimeSessionKey(string(key)) {
+				owned = true
+				break
+			}
+		}
+		live.mu.Unlock()
+		if !owned {
+			return contract.NativeHistory{}, errors.New("Codex history belongs to another conversation")
+		}
+		if err := live.shared.restore(ctx, live, bound); err != nil {
+			return contract.NativeHistory{}, err
+		}
+	}
 	raw, err := live.appClient.request(ctx, "thread/read", map[string]any{"threadId": bound, "includeTurns": true})
 	if err != nil {
 		return contract.NativeHistory{}, err

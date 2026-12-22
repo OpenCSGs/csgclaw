@@ -53,6 +53,9 @@ var appServerStopTimeout = 3 * time.Second
 var appServerCommandContext = codexcli.AppServerCommandContextWithOverrides
 
 type appServerManager struct {
+	shared *sharedServer
+	// Set only on the physical transport owner of a shared generation.
+	router    *sharedProcess
 	deps      managerDeps
 	hydrateMu sync.Mutex
 	mu        sync.RWMutex
@@ -69,6 +72,9 @@ func newAppServerManager(deps managerDeps) *appServerManager {
 func (m *appServerManager) Close() error {
 	if m == nil {
 		return nil
+	}
+	if m.shared != nil {
+		return m.shared.close()
 	}
 	m.mu.RLock()
 	runtimeIDs := make([]string, 0, len(m.sessions))
@@ -123,6 +129,9 @@ func (m *appServerManager) Start(ctx context.Context, spec SessionSpec) (*Sessio
 		return nil, fmt.Errorf("runtime id is required")
 	}
 	spec.Profile = spec.Profile.Normalized()
+	if m.shared != nil {
+		return m.shared.start(ctx, spec)
+	}
 
 	if session := m.reusableSession(spec.RuntimeID); session != nil {
 		return session, nil
@@ -154,6 +163,9 @@ func (m *appServerManager) Start(ctx context.Context, spec SessionSpec) (*Sessio
 		return nil, fmt.Errorf("prepare Runtime extension environment: %w", err)
 	}
 	overrides := append(appServerOverrides(spec), telemetry.overrides()...)
+	if m.router != nil {
+		overrides = append(overrides, "--disable", "memories", "--config", "agents.enabled=false", "--config", "check_for_update_on_startup=false")
+	}
 	if len(extensionDigests) > 0 && spec.ExecutionMode != ExecutionModeReadOnly {
 		// Keep managed commands independent of login scripts and shell snapshots.
 		overrides = append(overrides, "--config", "allow_login_shell=false")
@@ -213,47 +225,19 @@ func (m *appServerManager) Start(ctx context.Context, spec SessionSpec) (*Sessio
 	appClient := newAppServerClient(stdin, logger)
 	appClient.logInfo("Codex process started", "runtime_id", spec.RuntimeID, "pid", cmd.Process.Pid,
 		"duration_ms", time.Since(startedAt).Milliseconds())
-	conversationSessions := cloneConversationSessions(spec.ConversationSessions)
-	if conversationSessions == nil {
-		conversationSessions = make(map[string]string)
-	}
-	filePublishingThreads := make(map[string]bool)
-	for conversationKey := range cloneFilePublishingConversations(spec.FilePublishingConversations) {
-		if threadID := strings.TrimSpace(conversationSessions[conversationKey]); threadID != "" {
-			filePublishingThreads[threadID] = true
+	live := newLiveSession(spec, appClient)
+	live.diagnosticObserver, live.telemetry = diagnosticObserver, telemetry
+	live.cmd, live.stdin, live.stderr = cmd, stdin, workerLog
+	if m.router != nil {
+		appClient.onNotification = m.router.notify
+		appClient.onServerRequest = m.router.callback
+	} else {
+		appClient.onNotification = func(note appServerNotification) {
+			m.handleAppServerNotification(spec.RuntimeID, live, note)
 		}
-	}
-	live := &liveSession{
-		diagnosticObserver:    diagnosticObserver,
-		telemetry:             telemetry,
-		mcpCatalogRevision:    spec.MCPCatalogRevision,
-		cmd:                   cmd,
-		stdin:                 stdin,
-		stderr:                workerLog,
-		done:                  make(chan struct{}),
-		spec:                  spec,
-		appClient:             appClient,
-		conversationSessions:  conversationSessions,
-		memoryCheckpointLast:  make(map[string]time.Time),
-		memoryCheckpointBusy:  make(map[string]bool),
-		loadedConversations:   make(map[string]bool),
-		unusedThreads:         make(map[string]bool),
-		filePublishingThreads: filePublishingThreads,
-		turnWaiters:           make(map[string]*appServerTurnWaiter),
-		turnContexts:          make(map[string]appServerTurnContext),
-		turnThreads:           make(map[string]appServerTrackedTurn),
-		commandOutputs:        make(map[string]*appServerCommandOutputState),
-		replayedAgentMessages: make(map[string]struct{}),
-		streamedAgentMessages: make(map[string]struct{}),
-		streamedAgentThreads:  make(map[string]struct{}),
-		agentMessagePhases:    make(map[string]string),
-		agentMessageStreams:   make(map[string]*assistantStructuredOutputStream),
-	}
-	appClient.onNotification = func(note appServerNotification) {
-		m.handleAppServerNotification(spec.RuntimeID, live, note)
-	}
-	appClient.onServerRequest = func(req appServerServerRequest) (any, error) {
-		return m.handleAppServerServerRequest(spec.RuntimeID, live, req)
+		appClient.onServerRequest = func(req appServerServerRequest) (any, error) {
+			return m.handleAppServerServerRequest(spec.RuntimeID, live, req)
+		}
 	}
 
 	// The process behind the previous session is still running, but its transport is
@@ -282,8 +266,17 @@ func (m *appServerManager) Start(ctx context.Context, spec SessionSpec) (*Sessio
 	go m.waitAppServerSession(spec.RuntimeID, live, stdout)
 
 	var timing initializeTiming
-	if err := m.initializeHandshake(ctx, live, &timing); err != nil {
-		_ = m.Stop(context.Background(), SessionHandle{RuntimeID: spec.RuntimeID})
+	handshakeCtx, cancelHandshake := context.WithTimeout(ctx, 30*time.Second)
+	defer cancelHandshake()
+	if err := m.initializeHandshake(handshakeCtx, live, &timing); err != nil {
+		// A failed handshake can race detachSession before stderr has been
+		// flushed. Wait for this generation, never for a replacement process.
+		if stopErr := m.Stop(context.Background(), SessionHandle{RuntimeID: spec.RuntimeID}); errors.Is(stopErr, os.ErrNotExist) {
+			select {
+			case <-live.done:
+			case <-time.After(appServerStopTimeout):
+			}
+		}
 		return nil, m.wrapStartupError(spec, "initialize codex app-server", err)
 	}
 	if spec.ExecutionMode == ExecutionModeReadOnly {
@@ -293,8 +286,54 @@ func (m *appServerManager) Start(ctx context.Context, spec SessionSpec) (*Sessio
 		}
 	}
 
+	session := startedSession(spec, saved, extensionDigests, cmd.Process.Pid)
+	live.mu.Lock()
+	live.session = session
+	live.mu.Unlock()
+	appClient.logInfo("Codex app-server ready", "runtime_id", spec.RuntimeID,
+		"total_ms", time.Since(startedAt).Milliseconds())
+
+	telemetry.logInitializeAsync(appClient.logger, timing, live.done)
+	return live.snapshot(), nil
+}
+
+func newLiveSession(spec SessionSpec, appClient *appServerClient) *liveSession {
+	conversationSessions := cloneConversationSessions(spec.ConversationSessions)
+	if conversationSessions == nil {
+		conversationSessions = make(map[string]string)
+	}
+	filePublishingThreads := make(map[string]bool)
+	for conversationKey := range cloneFilePublishingConversations(spec.FilePublishingConversations) {
+		if threadID := strings.TrimSpace(conversationSessions[conversationKey]); threadID != "" {
+			filePublishingThreads[threadID] = true
+		}
+	}
+	return &liveSession{
+		mcpCatalogRevision:    spec.MCPCatalogRevision,
+		done:                  make(chan struct{}),
+		spec:                  spec,
+		appClient:             appClient,
+		conversationSessions:  conversationSessions,
+		memoryCheckpointLast:  make(map[string]time.Time),
+		memoryCheckpointBusy:  make(map[string]bool),
+		loadedConversations:   make(map[string]bool),
+		unusedThreads:         make(map[string]bool),
+		filePublishingThreads: filePublishingThreads,
+		turnWaiters:           make(map[string]*appServerTurnWaiter),
+		turnContexts:          make(map[string]appServerTurnContext),
+		turnThreads:           make(map[string]appServerTrackedTurn),
+		commandOutputs:        make(map[string]*appServerCommandOutputState),
+		replayedAgentMessages: make(map[string]struct{}),
+		streamedAgentMessages: make(map[string]struct{}),
+		streamedAgentThreads:  make(map[string]struct{}),
+		agentMessagePhases:    make(map[string]string),
+		agentMessageStreams:   make(map[string]*assistantStructuredOutputStream),
+	}
+}
+
+func startedSession(spec SessionSpec, saved sessionMetadata, extensionDigests map[string]string, pid int) *Session {
 	now := time.Now().UTC()
-	session := &Session{
+	return &Session{
 		PreserveSkills:                 spec.PreserveSkills,
 		RuntimeID:                      spec.RuntimeID,
 		AgentID:                        spec.AgentID,
@@ -306,7 +345,7 @@ func (m *appServerManager) Start(ctx context.Context, spec SessionSpec) (*Sessio
 		HomeDir:                        spec.HomeDir,
 		CodexHomeDir:                   spec.CodexHomeDir,
 		StderrPath:                     spec.StderrPath,
-		ProcessID:                      cmd.Process.Pid,
+		ProcessID:                      pid,
 		CreatedAt:                      now,
 		StartedAt:                      now,
 		ConversationSessions:           cloneConversationSessions(spec.ConversationSessions),
@@ -314,14 +353,6 @@ func (m *appServerManager) Start(ctx context.Context, spec SessionSpec) (*Sessio
 		FilePublishingConversations:    cloneFilePublishingConversations(spec.FilePublishingConversations),
 		ConversationProfileFingerprint: strings.TrimSpace(spec.ConversationProfileFingerprint),
 	}
-	live.mu.Lock()
-	live.session = session
-	live.mu.Unlock()
-	appClient.logInfo("Codex app-server ready", "runtime_id", spec.RuntimeID,
-		"total_ms", time.Since(startedAt).Milliseconds())
-
-	telemetry.logInitializeAsync(appClient.logger, timing, live.done)
-	return live.snapshot(), nil
 }
 
 func (m *appServerManager) disableSystemSkills(ctx context.Context, live *liveSession) error {
@@ -349,6 +380,9 @@ func (m *appServerManager) disableSystemSkills(ctx context.Context, live *liveSe
 }
 
 func (m *appServerManager) Stop(ctx context.Context, handle SessionHandle) error {
+	if m.shared != nil {
+		return m.shared.stop(ctx, strings.TrimSpace(handle.RuntimeID))
+	}
 	runtimeID := strings.TrimSpace(handle.RuntimeID)
 	m.mu.RLock()
 	live := m.sessions[runtimeID]
@@ -441,6 +475,17 @@ func (m *appServerManager) Prompt(ctx context.Context, handle SessionHandle, req
 	if err != nil {
 		return PromptResponse{}, err
 	}
+	if live.shared != nil {
+		live.calls.RLock()
+		defer live.calls.RUnlock()
+		if live.lifetime.Err() != nil {
+			return PromptResponse{}, os.ErrNotExist
+		}
+		child, cancel := context.WithCancel(ctx)
+		stop := context.AfterFunc(live.lifetime, cancel)
+		defer func() { stop(); cancel() }()
+		ctx = child
+	}
 	if m.deps.BeforePrompt != nil {
 		if err := m.deps.BeforePrompt(ctx, handle); err != nil {
 			return PromptResponse{}, err
@@ -463,6 +508,14 @@ func (m *appServerManager) Prompt(ctx context.Context, handle SessionHandle, req
 		sessionID, err = m.ensureDefaultThread(ctx, live)
 		if err != nil {
 			return PromptResponse{}, err
+		}
+	}
+	if live.shared != nil && !live.shared.owns(sessionID, live) {
+		return PromptResponse{}, fmt.Errorf("Codex thread is not attached to this Agent")
+	}
+	if live.shared != nil {
+		if err := m.refreshThreadCatalog(ctx, live, sessionID); err != nil {
+			return PromptResponse{}, fmt.Errorf("reload Codex tools: %w", err)
 		}
 	}
 	live.diagnosticObserver.Bind(ctx)
@@ -832,6 +885,19 @@ func (m *appServerManager) removeConversationBindings(live *liveSession, logical
 	}
 	live.mu.Unlock()
 	for _, item := range removed {
+		if p := live.shared; p != nil && item.loaded {
+			p.mu.Lock()
+			if p.owners[item.sessionID] == live {
+				delete(p.owners, item.sessionID)
+			}
+			p.mu.Unlock()
+			ctx, cancel := context.WithTimeout(context.Background(), appServerTurnInterruptTimeout)
+			_, err := live.appClient.request(ctx, "thread/unsubscribe", map[string]string{"threadId": item.sessionID})
+			cancel()
+			if err != nil {
+				slog.Warn("failed to release reset Codex thread", "runtime_id", live.spec.RuntimeID, "error", err)
+			}
+		}
 		if m.deps.Permission != nil {
 			m.deps.Permission.CancelSession(live.spec.RuntimeID, item.sessionID)
 		}
@@ -939,6 +1005,13 @@ func (m *appServerManager) liveSession(runtimeID string) *liveSession {
 		// client that cannot carry a request.
 		return nil
 	}
+	if live.shared != nil {
+		select {
+		case <-live.shared.host.done:
+			return nil
+		default:
+		}
+	}
 	live.mu.Lock()
 	defer live.mu.Unlock()
 	if live.session == nil {
@@ -982,6 +1055,13 @@ func (m *appServerManager) initializeHandshake(ctx context.Context, live *liveSe
 }
 
 func (m *appServerManager) startOrResumeThread(ctx context.Context, live *liveSession, threadID string, empty, publishFiles bool) (string, error) {
+	// Platform tools can finish registering after the process becomes ready.
+	// Apply their revision before taking the thread's initial MCP snapshot.
+	if live.shared != nil && m.deps.BeforePrompt != nil {
+		if err := m.deps.BeforePrompt(ctx, SessionHandle{RuntimeID: live.spec.RuntimeID}); err != nil {
+			return "", err
+		}
+	}
 	threadID = strings.TrimSpace(threadID)
 	if threadID != "" && !empty {
 		resumed, err := m.resumeThread(ctx, live, threadID)
@@ -1027,11 +1107,25 @@ func (m *appServerManager) startThread(ctx context.Context, live *liveSession, p
 	if err != nil {
 		return "", err
 	}
-	return appServerThreadIDFromResult(raw)
+	id, err := appServerThreadIDFromResult(raw)
+	if err == nil && live.shared != nil {
+		if err = markSharedThread(live, id); err == nil {
+			live.mu.Lock()
+			live.unusedThreads[id] = true
+			live.mu.Unlock()
+			err = live.shared.bind(id, live)
+		}
+	}
+	return id, err
 }
 
 func (m *appServerManager) resumeThread(ctx context.Context, live *liveSession, threadID string) (string, error) {
 	params := roomThreadParams(ctx, appServerThreadResumeParams(roomThreadSpec(ctx, live.spec), threadID))
+	if live.shared != nil {
+		if err := live.shared.restore(ctx, live, threadID); err != nil {
+			return "", err
+		}
+	}
 	// Resume applies the current profile, so read the persisted selection while
 	// the thread is still unloaded. A thread with no saved turns may be unreadable.
 	previous, havePrevious := live.persistedThreadModel(ctx, threadID)
@@ -1042,6 +1136,11 @@ func (m *appServerManager) resumeThread(ctx context.Context, live *liveSession, 
 	resumed, err := appServerThreadIDFromResult(raw)
 	if err != nil {
 		return "", err
+	}
+	if live.shared != nil && resumed == threadID {
+		if err := live.shared.bind(resumed, live); err != nil {
+			return "", err
+		}
 	}
 	if havePrevious && resumed == threadID {
 		live.mu.Lock()

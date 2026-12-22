@@ -4,7 +4,7 @@ This document describes the repository build, test, and release commands.
 
 ## Bundled Codex version
 
-The bundled Codex CLI is pinned to `0.167.1` in `scripts/codex-cli-version.txt`.
+The bundled Codex CLI is pinned to `0.177.4` in `scripts/codex-cli-version.txt`.
 Shell, PowerShell, Docker, and release builds download the same version from `/codex-cli/v<version>/<filename>` and verify `scripts/codex-cli-checksums.txt` before installing the runtime.
 `CODEX_CLI_DOWNLOAD_BASE_URL` overrides the mirror root (default `https://csgclaw.opencsg.com/codex-cli`), not the version or checksum.
 To upgrade, upload all six official platform packages into the mirror's `v<version>/` directory, verify their SHA-256 digests against the upstream release, then update the version and checksums together in source control.
@@ -12,9 +12,9 @@ Builds install the complete official Codex package, preserving its helper binari
 Linux command execution requires the packaged `bwrap`; copying only the main Codex executable is insufficient.
 A CSGClaw source upgrade therefore determines the bundled Codex upgrade; builds never resolve `latest`.
 
-CSGClaw explicitly selects the same v1 memory pipeline for fresh and existing Codex agents, with dual-write and dedicated memory tools disabled.
-This preserves the current memory document, template, and runtime recreation behavior while using the upgraded Codex runtime.
-Stable upstream defaults such as shell snapshots remain available without adding version-dependent UI or controls.
+The standard server shares one Codex app-server and keeps native long-term memory disabled.
+CSGClaw manages memory separately for each Agent and user.
+Use `make` for a complete bundle because a direct `go build` does not download Codex.
 
 ## Default build
 

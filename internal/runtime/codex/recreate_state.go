@@ -11,6 +11,7 @@ import (
 var recreatePersistentPathPatterns = []string{
 	workspaceDirName,
 	sessionFileName,
+	"shared-threads",
 	filepath.Join(homeDirName, "memories"),
 	filepath.Join(homeDirName, "memories_*.sqlite*"),
 	filepath.Join(homeDirName, "sessions"),

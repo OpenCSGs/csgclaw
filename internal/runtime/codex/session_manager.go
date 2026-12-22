@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"context"
 	"csgclaw/internal/agentengine/contract"
 	"csgclaw/internal/diagnostics"
 	"csgclaw/internal/modelcap"
@@ -19,6 +20,13 @@ import (
 )
 
 type liveSession struct {
+	shared      *sharedProcess
+	lifetime    context.Context
+	retire      context.CancelFunc
+	calls       sync.RWMutex
+	migrationMu sync.Mutex
+	// Immutable projection of the logical Agent's tool environment.
+	shellEnv              map[string]string
 	diagnosticObserver    *diagnostics.RuntimeObserver
 	serverInfo            json.RawMessage
 	stopErr               error
@@ -37,6 +45,7 @@ type liveSession struct {
 	unusedThreads          map[string]bool
 	memoryCheckpointMu     sync.Mutex
 	memoryMaintenanceMu    sync.Mutex
+	staleCatalogs          map[string]uint64
 	mcpReloadMu            sync.Mutex
 	nodeREPLThreadPolicies map[nodeREPLThreadPolicy]struct{}
 	mcpCatalogRevision     uint64

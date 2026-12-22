@@ -126,9 +126,55 @@ func (r *Runtime) refreshSessionMCP(ctx context.Context, handle SessionHandle) e
 	if err := live.checkNodeREPLReload(ctx); err != nil {
 		return err
 	}
-	if _, err := live.appClient.request(ctx, "config/mcpServer/reload", map[string]any{}); err != nil {
+	if live.shared != nil {
+		if live.staleCatalogs == nil {
+			live.staleCatalogs = make(map[string]uint64)
+		}
+		live.shared.mu.RLock()
+		for id, owner := range live.shared.owners {
+			if owner == live {
+				live.staleCatalogs[id] = revision
+			}
+		}
+		live.shared.mu.RUnlock()
+	} else if _, err := live.appClient.request(ctx, "config/mcpServer/reload", map[string]any{}); err != nil {
 		return fmt.Errorf("refresh Agent MCP catalog: %w", err)
 	}
 	live.mcpCatalogRevision = revision
+	return nil
+}
+
+// Thread overrides survive global MCP reloads. In shared mode refresh only
+// this Agent's stale thread at its next turn boundary, never a live peer.
+func (m *appServerManager) refreshThreadCatalog(ctx context.Context, l *liveSession, id string) error {
+	l.mcpReloadMu.Lock()
+	revision, stale := l.staleCatalogs[id]
+	l.mcpReloadMu.Unlock()
+	if !stale {
+		return nil
+	}
+	// Codex creates the rollout only on the first turn. A catalog change
+	// racing thread/start must stay pending until this thread can resume.
+	l.mu.Lock()
+	unused := l.unusedThreads[id]
+	l.mu.Unlock()
+	if unused {
+		return nil
+	}
+	if _, err := l.appClient.request(ctx, "thread/unsubscribe", map[string]string{"threadId": id}); err != nil {
+		return err
+	}
+	resumed, err := m.resumeThread(ctx, l, id)
+	if err != nil {
+		return err
+	}
+	if resumed != id {
+		return fmt.Errorf("MCP refresh changed the Codex thread")
+	}
+	l.mcpReloadMu.Lock()
+	if l.staleCatalogs[id] == revision {
+		delete(l.staleCatalogs, id)
+	}
+	l.mcpReloadMu.Unlock()
 	return nil
 }

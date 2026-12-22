@@ -164,3 +164,17 @@ func (h *Handler) handleServerRestartStatus(w http.ResponseWriter, r *http.Reque
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
+
+func (h *Handler) getCodexStatus(w http.ResponseWriter, r *http.Request) {
+	auth := r.Header.Get("Authorization")
+	if !h.validateServerAccessToken(auth) || strings.HasPrefix(auth, "Bearer agent.") || appRequestAgentID(r) != "" {
+		http.Error(w, "server access required", http.StatusUnauthorized)
+		return
+	}
+	rt := h.connectorCodexRuntime()
+	if rt == nil {
+		http.Error(w, "Codex runtime unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	writeJSON(w, http.StatusOK, rt.AppServerStatus())
+}

@@ -282,6 +282,7 @@ func (h *Handler) registerCoreRoutes(router chi.Router) {
 		r.Post("/config/outdated-data-notice/dismiss", h.handleDismissOutdatedDataNotice)
 		r.Route("/server", func(r chi.Router) {
 			r.Get("/config", h.getServerConfig)
+			r.Get("/codex/status", h.getCodexStatus)
 			r.Put("/config", h.updateServerConfig)
 			r.Post("/restart", h.postServerRestart)
 			r.Get("/restart/status", h.getServerRestartStatus)
