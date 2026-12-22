@@ -1738,6 +1738,7 @@ func (s *Service) HasTaskQuestion(roomID, senderID, taskID string, attempt int, 
 	if room == nil {
 		return false
 	}
+	senderID = s.resolveUserIDLocked(senderID)
 	for i := len(room.Messages) - 1; i >= 0; i-- {
 		m := &room.Messages[i]
 		if m.SenderID != senderID || m.CreatedAt.Before(since) || taskmeta.ID(m.Metadata) != taskID || taskmeta.Attempt(m.Metadata) != attempt {

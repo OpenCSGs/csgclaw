@@ -105,6 +105,7 @@ type SessionHandle struct {
 }
 
 type Session struct {
+	historicalThreads              map[string]string
 	Shared                         bool
 	PreserveSkills                 bool
 	ExtensionDigests               map[string]string
@@ -2398,6 +2399,8 @@ type runtimeMetadata struct {
 const engineDynamicToolsVersion = 8
 
 type sessionMetadata struct {
+	// Old receipts retain read access without becoming current model bindings.
+	HistoricalThreads              map[string]string `json:"historical_threads,omitempty"`
 	DynamicToolsVersion            int               `json:"dynamic_tools_version,omitempty"`
 	RuntimeID                      string            `json:"runtime_id"`
 	SessionID                      string            `json:"session_id"`
@@ -2433,6 +2436,7 @@ func sessionToRuntimeMetadata(session *Session) runtimeMetadata {
 
 func sessionToSessionMetadata(session *Session) sessionMetadata {
 	return normalizeSessionMetadata(sessionMetadata{
+		HistoricalThreads:              maps.Clone(session.historicalThreads),
 		DynamicToolsVersion:            engineDynamicToolsVersion,
 		RuntimeID:                      session.RuntimeID,
 		SessionID:                      session.SessionID,

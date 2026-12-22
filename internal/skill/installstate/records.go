@@ -22,6 +22,13 @@ const lockFileName = ".skillhub-lock.json"
 
 var ErrInvalidRecords = errors.New("invalid local skill installation records")
 
+// CanRecoverRecords limits automatic repair to malformed JSON. A valid file
+// with an unfamiliar schema may belong to a different application version.
+func CanRecoverRecords(err error) bool {
+	var syntax *json.SyntaxError
+	return errors.Is(err, ErrInvalidRecords) && errors.As(err, &syntax)
+}
+
 func IsRecordsFile(name string) bool { return name == lockFileName }
 
 // Serialize callers in this process; the OS file lock also covers other processes.
@@ -100,9 +107,8 @@ func RecoverInvalidRecords(root string) error {
 	if !errors.Is(err, ErrInvalidRecords) {
 		return err
 	}
-	var syntax *json.SyntaxError
-	if !errors.As(err, &syntax) {
-		return err
+	if !CanRecoverRecords(err) {
+		return fmt.Errorf("back up the skills directory and repair or restore %s from a compatible backup: %w", lockFileName, err)
 	}
 	path := lockFilePath(root)
 	info, err := os.Lstat(path)

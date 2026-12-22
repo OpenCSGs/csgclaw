@@ -48,3 +48,21 @@ func TestMessageOutlinePagesPreserveHistory(t *testing.T) {
 		t.Fatal(first, err)
 	}
 }
+
+func TestPreviewHidesInactiveDirectRooms(t *testing.T) {
+	for _, state := range []string{"archived", "deleted"} {
+		s := NewServiceFromBootstrap(Bootstrap{CurrentUserID: AdminUserID, Users: []User{{ID: AdminUserID}, {ID: "user-worker", AgentID: "agent-worker"}}, Rooms: []Room{{ID: "a", Members: []string{AdminUserID, "user-worker"}, IsDirect: true, Pinned: true}}})
+		if len(s.ConversationPreviews(false)) != 1 {
+			t.Fatal("active room missing")
+		}
+		s.SetAgentStateLookup(func(u User) string {
+			if u.ID == "user-worker" {
+				return state
+			}
+			return ""
+		})
+		if len(s.ConversationPreviews(false)) != 0 || len(s.ListRooms()) != 0 {
+			t.Fatalf("visible %s agent", state)
+		}
+	}
+}

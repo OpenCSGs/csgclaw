@@ -20,7 +20,7 @@ func (s *Service) ConversationPreviews(archived bool) []ConversationPreview {
 	defer s.mu.RUnlock()
 	out := make([]ConversationPreview, 0, len(s.rooms))
 	for _, r := range s.rooms {
-		if r.Archived != archived {
+		if r.Archived != archived || s.hiddenAgentRoomLocked(*r) {
 			continue
 		}
 		room := s.roomHeaderLocked(*r)

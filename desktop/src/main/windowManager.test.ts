@@ -102,6 +102,7 @@ test("activation during startup focuses one local loading view until the backend
 
   manager.showStartup("zh-CN");
   manager.showStartup("zh-CN");
+  assert.equal(manager.browser, null);
   manager.showAndFocus();
   manager.showAndFocus();
   await setImmediate();
@@ -116,6 +117,7 @@ test("activation during startup focuses one local loading view until the backend
   await manager.open();
 
   assert.equal(windows.length, 1);
+  assert.ok(manager.browser);
   assert.equal(windows[0]?.url, "http://127.0.0.1:18080/");
   assert.equal(windows[0]?.visible, true);
   assert.deepEqual(failures, []);
@@ -159,4 +161,26 @@ test("window load failures reach the recovery handler after connection", async (
   await setImmediate();
 
   assert.deepEqual(failures, [loadError]);
+});
+
+test("startup renderer failures do not trigger backend recovery", async () => {
+  for (const event of ["render-process-gone", "did-fail-load"]) {
+    const { manager, windows, failures } = createHarness();
+    manager.showStartup("en");
+    const startup = windows[0]!;
+    if (event === "render-process-gone") {
+      startup.webContents.emit(event, {}, { reason: "crashed", exitCode: 1 });
+    } else {
+      startup.webContents.emit(event, {}, -2, "failed", startup.url, true);
+    }
+    assert.deepEqual(failures, []);
+    assert.equal(manager.browser, null);
+    manager.setConnection("http://127.0.0.1:18080", "token");
+    await manager.open();
+    assert.equal(windows.at(-1)?.url, "http://127.0.0.1:18080/");
+    assert.ok(manager.browser);
+    if (event === "render-process-gone") assert.equal(windows.length, 2);
+    windows.at(-1)!.webContents.emit("render-process-gone", {}, { reason: "crashed", exitCode: 2 });
+    assert.equal(failures.length, 1);
+  }
 });

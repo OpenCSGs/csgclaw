@@ -282,7 +282,7 @@ export type IMServerEvent = {
   upgrade?: unknown;
   user?: IMUser | null;
   work?: ParticipantWorkUpdate | null;
-  active_work?: ParticipantWorkUpdate[];
+  active_work?: Array<Omit<ParticipantWorkUpdate, "reason"> & { reason: ParticipantWorkUpdate["reason"] | "" }>;
 };
 
 // Each explicit open gets a new selection, even when it targets the same root.

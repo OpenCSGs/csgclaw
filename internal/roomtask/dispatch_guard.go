@@ -9,6 +9,7 @@ type DispatchGuard struct {
 	room, id, actor, parent string
 	attempt                 int
 	savedTools, savedTokens int64
+	pending                 workerUsage
 }
 
 func (s *Service) WorkerDispatch(t taskcore.Task) *DispatchGuard {
@@ -25,7 +26,7 @@ func (g *DispatchGuard) Current() bool {
 		return false
 	}
 	parent, ok := s.Get(g.room, t.ParentID)
-	if !ok || Terminal(parent.Status) || parent.Status == taskcore.StatusStopping || parent.RecoveryRequired {
+	if !ok || parent.UserPaused || Terminal(parent.Status) || parent.Status == taskcore.StatusStopping || parent.RecoveryRequired {
 		return false
 	}
 	r, err := s.members(g.room)

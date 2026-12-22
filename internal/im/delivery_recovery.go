@@ -48,6 +48,9 @@ func (s *Service) MissingDeliveryReceipts() []DeliverMessageRequest {
 		var order []delivery
 		for i := range r.Messages {
 			m := &r.Messages[i]
+			if m.Pending {
+				continue
+			}
 			diag, _ := m.Metadata["diagnostics"].(map[string]any)
 			if diag["source_id"] == m.ID && diag["room_id"] == r.ID {
 				targets, _ := diag["delivery_targets"].([]any)

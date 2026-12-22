@@ -238,7 +238,7 @@ func (q *gatewayRetryQueue) schedule(req *http.Request, code string, attempt int
 	}
 	// Add jitter after taking the maximum, even when the server dictates
 	// the delay. Never shorten the server's requested wait.
-	delay += min(limit-delay, rand.N(min(delay/4, 2*time.Second)))
+	delay += min(max(0, limit-delay-gatewaySpacing), rand.N(min(delay/4, 2*time.Second)))
 	if code != "user_g_rate_limit_exceeded" && code != "user_rate_limit_exceeded" {
 		return delay, true
 	}

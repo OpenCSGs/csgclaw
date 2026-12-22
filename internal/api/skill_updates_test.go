@@ -752,3 +752,33 @@ func TestSkillUpdatesKeepRecordsIgnoreOnLibraryWhenLibraryIsNewer(t *testing.T) 
 		t.Fatal("ignoring the release was not persisted on the library")
 	}
 }
+
+func TestSkillRecordRepairAdvice(t *testing.T) {
+	for _, tc := range []struct{ data, code string }{
+		{`{"skills":[]}`, "skill_records_repair_required"},
+		{`{"skills":`, "skill_records_invalid"},
+	} {
+		root := t.TempDir()
+		path := filepath.Join(root, ".skillhub-lock.json")
+		if err := os.WriteFile(path, []byte(tc.data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := installstate.Read(root)
+		if err == nil {
+			t.Fatal("invalid lock file accepted")
+		}
+		w := httptest.NewRecorder()
+		writeSkillUpdateError(w, err)
+		if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), tc.code) {
+			t.Fatalf("wrong guidance: %s", w.Body.String())
+		}
+		if tc.code == "skill_records_repair_required" {
+			if err = installstate.RecoverInvalidRecords(root); err == nil || !strings.Contains(err.Error(), ".skillhub-lock.json") {
+				t.Fatal("expected manual repair guidance")
+			}
+			if b, err := os.ReadFile(path); err != nil || string(b) != tc.data {
+				t.Fatal("changed incompatible index")
+			}
+		}
+	}
+}

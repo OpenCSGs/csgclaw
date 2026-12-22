@@ -61,8 +61,7 @@ export class WindowManager {
     installPermissionPolicy(this.desktopSession, this.allowedOrigin);
   }
 
-  // The control RPC resolves browser views through this manager; it is null
-  // whenever no desktop window (and therefore no view host) exists.
+  // The control RPC can use the host only after the authenticated page loads.
   get browser(): NativeBrowserManager | null {
     return this.nativeBrowser;
   }
@@ -96,7 +95,9 @@ export class WindowManager {
     this.starting = false;
     const window = this.window ?? this.createWindow();
     installNavigationPolicy(window, this.allowedOrigin);
+    const browser = new NativeBrowserManager(window, () => this.allowedOrigin);
     await window.loadURL(`${this.allowedOrigin}/`);
+    if (this.window === window) this.nativeBrowser = browser;
     return window;
   }
 
@@ -131,7 +132,6 @@ export class WindowManager {
     });
     this.mainWindow = window;
     installWindowChrome(window, () => this.allowedOrigin);
-    this.nativeBrowser = new NativeBrowserManager(window, () => this.allowedOrigin);
     this.windowsTaskbarIcon.apply(window);
     // A hidden window has no live taskbar button. Restore the cached presentation
     // when it is shown, including after closing to the tray.
@@ -169,15 +169,19 @@ export class WindowManager {
     });
     window.webContents.on("render-process-gone", (_event, details) => {
       logDesktopInfo("renderer-exited", { reason: details.reason, exitCode: details.exitCode });
-      if (!this.options.shouldQuit()) {
-        this.options.onLoadFailure(
-          new Error(`Renderer process exited: ${details.reason}`),
-        );
+      if (this.mainWindow !== window || this.options.shouldQuit()) return;
+      if (this.starting) {
+        window.destroy();
+        return;
       }
+      this.options.onLoadFailure(
+        new Error(`Renderer process exited: ${details.reason}`),
+      );
     });
     window.webContents.on(
       "did-fail-load",
       (_event, errorCode, errorDescription, _url, isMainFrame) => {
+        if (this.mainWindow !== window || this.starting) return;
         if (isMainFrame && errorCode !== -3 && !this.options.shouldQuit()) {
           this.options.onLoadFailure(
             new Error(

@@ -156,7 +156,7 @@ func (c sessionCursor) writeSuffix(path, id string, start int, messages []Messag
 		return sessionCursor{}, fmt.Errorf("write im session: %w", err)
 	}
 	synced := unchanged || appendOnly || syncSessionDir(filepath.Dir(path), len(c.blobs) > 0 || len(addedBlobs) > 0)
-	next.info, err = os.Lstat(path)
+	next.info, err = committedSessionInfo(path)
 	if err != nil {
 		return sessionCursor{}, err
 	}
@@ -192,6 +192,20 @@ func (c sessionCursor) writeSuffix(path, id string, start int, messages []Messag
 		}
 	}
 	return next, nil
+}
+
+// On Windows Lstat resolves the file ID lazily by reopening the path.
+// Pin it before returning the cursor so later replacements cannot inherit it.
+func committedSessionInfo(path string) (os.FileInfo, error) {
+	if runtime.GOOS != "windows" {
+		return os.Lstat(path)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return f.Stat()
 }
 
 func sameSessionFile(a, b os.FileInfo) bool {

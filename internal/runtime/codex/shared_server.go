@@ -23,6 +23,7 @@ type sharedServer struct {
 	status                   AppServerStatus
 	manager                  *appServerManager
 	home                     string
+	callbackURL              string // host-only proxy exclusion, never an Agent environment
 	mu                       sync.Mutex
 	current                  *sharedProcess
 	pending                  map[string]SessionSpec // failed logical restores, protected by mu
@@ -51,6 +52,9 @@ func (s *sharedServer) start(ctx context.Context, spec SessionSpec) (*Session, e
 	defer s.mu.Unlock()
 	if s.closed {
 		return nil, errors.New("Codex runtime closed")
+	}
+	if s.callbackURL == "" {
+		s.callbackURL = spec.Profile.Env["CSGCLAW_BASE_URL"]
 	}
 	if err := s.ensureLocked(ctx, spec.BinaryPath); err != nil {
 		return nil, err
@@ -274,7 +278,9 @@ func (s *sharedServer) exitedLocked(p *sharedProcess) {
 		}
 		live.exitFailure = p.host.exitFailure
 		live.diagnosticObserver.ExitWithDetails(p.host.cmd.ProcessState.ExitCode(), live.exitFailure, p.host.stopErr, live.exitFailure.RuntimeExit)
+		live.closeRoutes()
 		close(live.done)
+		live.retire()
 		s.cancelInteractions(live)
 	}
 	if s.closed {
@@ -362,6 +368,7 @@ func (s *sharedServer) stop(ctx context.Context, id string) error {
 		return os.ErrNotExist
 	}
 	live.retire()
+	live.closeRoutes()
 	s.cancelInteractions(live)
 	p := live.shared
 	select {
@@ -423,6 +430,22 @@ func (s *sharedServer) close() error {
 	default:
 	}
 	return err
+}
+
+// A canceled thread/start or thread/resume can still succeed in Codex.
+// Never unsubscribe a thread that is now owned by another live call.
+func (p *sharedProcess) unsubscribeUnbound(id string) {
+	p.mu.RLock()
+	owner := p.owners[id]
+	p.mu.RUnlock()
+	if owner != nil || id == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), appServerTurnInterruptTimeout)
+	defer cancel()
+	if _, err := p.host.appClient.request(ctx, "thread/unsubscribe", map[string]string{"threadId": id}); err != nil {
+		slog.Warn("failed to release unbound Codex thread", "thread_id", id, "error", err)
+	}
 }
 
 func (p *sharedProcess) bind(id string, l *liveSession) error {

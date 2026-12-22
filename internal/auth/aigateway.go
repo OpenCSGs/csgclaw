@@ -92,12 +92,22 @@ func (s Store) resolveAIGatewayCredentials(ctx context.Context, client *http.Cli
 	}
 	identity, _ := json.Marshal([]string{s.path, s.csgHubProviderAuthPath, record.Account.BaseURL, record.Account.UserID, record.Account.UserUUID, record.Tokens.AccessToken, baseURL, cached.AIGatewayBuiltinAPIKey})
 	key := sha256.Sum256(identity)
+	// Fetch and conditionally persist once. Repeating the write for each
+	// waiter would mistake the first save of an empty gateway URL for a login change.
+	type gatewayResult struct {
+		key   string
+		saved bool
+	}
 	result := gatewayKeys.DoChan(string(key[:]), func() (any, error) {
 		shared, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer cancel()
-		return FetchBuiltinAPIKey(shared, client, record.Account.BaseURL, record.Tokens.AccessToken, record.Account.UserID, record.Account.UserUUID)
+		apiKey, err := FetchBuiltinAPIKey(shared, client, record.Account.BaseURL, record.Tokens.AccessToken, record.Account.UserID, record.Account.UserUUID)
+		if err != nil {
+			return nil, err
+		}
+		saved, err := s.saveGatewayKeyForLogin(record, cached.AIGatewayBaseURL, CSGHubProviderCredentials{AIGatewayBaseURL: baseURL, AIGatewayBuiltinAPIKey: apiKey})
+		return gatewayResult{key: apiKey, saved: saved}, err
 	})
-	var apiKey string
 	select {
 	case <-ctx.Done():
 		return baseURL, "", false, ctx.Err()
@@ -105,16 +115,12 @@ func (s Store) resolveAIGatewayCredentials(ctx context.Context, client *http.Cli
 		if r.Err != nil {
 			return baseURL, "", false, r.Err
 		}
-		apiKey = r.Val.(string)
+		resolved := r.Val.(gatewayResult)
+		if !resolved.saved {
+			return "", "", false, nil
+		}
+		return baseURL, resolved.key, baseURL != "" && resolved.key != "", nil
 	}
-	saved, err := s.saveGatewayKeyForLogin(record, cached.AIGatewayBaseURL, CSGHubProviderCredentials{
-		AIGatewayBaseURL:       baseURL,
-		AIGatewayBuiltinAPIKey: apiKey,
-	})
-	if err != nil || !saved {
-		return "", "", false, err
-	}
-	return baseURL, apiKey, baseURL != "" && apiKey != "", nil
 }
 
 func (s Store) oauthGatewayCredentials(ctx context.Context, client *http.Client, login Record, baseURL string, refresh gatewayRefresh) (string, string, bool, error) {
