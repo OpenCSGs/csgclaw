@@ -38,3 +38,12 @@ func TestCuaDriverDirectRuntime(t *testing.T) {
 		t.Fatal("expected the bundled direct runtime with host permission status")
 	}
 }
+
+func TestWorkspaceFrontmostPID(t *testing.T) {
+	if os.Getenv("CSGCLAW_TEST_CUA_DRIVER") == "" {
+		t.Skip("requires a logged-in macOS desktop")
+	}
+	if workspaceFrontmostPID(t.Context()) == 0 {
+		t.Fatal("no active application reported by NSWorkspace")
+	}
+}

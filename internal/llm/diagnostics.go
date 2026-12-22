@@ -89,6 +89,9 @@ func (s *Service) modelRequestAttempt(client *http.Client, req *http.Request, st
 			client = route.redirectClient(client)
 		}
 	}
+	if observation != nil {
+		observation.started = time.Now()
+	}
 	resp, err := s.doModelRequest(client, req, managed, stream)
 	if observation != nil {
 		// Include route headers and credentials on the transport's final request.

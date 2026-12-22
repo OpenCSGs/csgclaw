@@ -68,6 +68,7 @@ func TestComputerUseManagedDesktopWithCuaDriver(t *testing.T) {
 type computerUseTestDriver struct {
 	commands       []computeruse.Command
 	replacedWindow bool
+	failCapture    bool
 }
 
 const computerUseTestSelection = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -82,6 +83,9 @@ func (d *computerUseTestDriver) Execute(_ context.Context, cmd computeruse.Comma
 		return nil, computeruse.ErrWindowGone
 	}
 	if cmd.Action == "screenshot" {
+		if d.failCapture {
+			return nil, computeruse.ErrScreenPermission
+		}
 		if cmd.WindowID != 0 {
 			return []byte("[10,20,300,200]\ntest screenshot"), nil
 		}
@@ -158,6 +162,23 @@ func TestComputerUseRoomPreview(t *testing.T) {
 		return w
 	}
 	shareID := h.computerUseSession.State(room.ID).ShareID
+	denyTaskTool(t, client, "computer_use", map[string]any{"room_id": room.ID, "action": "record_start"})
+	t.Setenv("CSGCLAW_RECORD_FFMPEG", "")
+	if runtime.GOOS == "darwin" {
+		send(http.MethodPost, "", `{"action":"record_start"}`, shareID, 422)
+		send(http.MethodPost, "", `{"action":"record_status"}`, "stale", 409)
+		send(http.MethodPost, "", `{"action":"record_status"}`, shareID, 200)
+	} else {
+		send(http.MethodPost, "", `{"action":"record_start"}`, shareID, 403)
+	}
+	req := newDesktopOperatorRequest(http.MethodPost, path, `{"action":"record_start"}`)
+	req.Header.Set(desktopShareHeader, shareID)
+	req.Header.Set("X-Forwarded-For", "192.0.2.1")
+	denied := httptest.NewRecorder()
+	router.ServeHTTP(denied, req)
+	if denied.Code != 403 {
+		t.Fatal("forwarded recording request accepted")
+	}
 	view := agentView(shareID, "0")
 	var meta computeruse.AgentPreview
 	if view.Code != 200 || view.Body.String() != "test screenshot" || json.Unmarshal([]byte(view.Header().Get("X-CSGClaw-Agent-Preview")), &meta) != nil || meta.Revision == 0 || len(meta.Actions) != 1 {
@@ -207,6 +228,25 @@ func TestComputerUseRoomPreview(t *testing.T) {
 		t.Fatal("lost scroll amount or coordinates")
 	}
 	denyTaskTool(t, client, "computer_use", scroll)
+	frame, err = client.CallTool(t.Context(), &mcp.CallToolParams{Name: "computer_use", Arguments: map[string]any{"room_id": room.ID, "action": "screenshot"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := screenshotRevision(t, frame, 0)
+	args["capture_after"], args["frame_revision"] = true, old
+	var after map[string]any
+	callTaskTool(t, client, "computer_use", args, &after)
+	if after["screen_changed"] != false || after["verified"] != false || after["effect"] != "dispatched" || after["unchanged"] != true || after["image_bytes"] != float64(0) || after["frame_revision"].(float64) <= float64(old) {
+		t.Fatalf("bad capture_after response: %v", after)
+	}
+	denyTaskTool(t, client, "computer_use", args)
+	args["frame_revision"] = after["frame_revision"]
+	driver.failCapture = true
+	var failed map[string]any
+	callTaskTool(t, client, "computer_use", args, &failed)
+	if failed["effect"] != "dispatched" || failed["capture_failed"] != true || failed["frame_revision"] != nil {
+		t.Fatalf("lost action on capture failure: %v", failed)
+	}
 	send(http.MethodPost, "", `{"action":"stop"}`, "", 409)
 	send(http.MethodPost, "", `{"action":"stop"}`, shareID, 200)
 	denyTaskTool(t, client, "computer_use", args)

@@ -111,3 +111,31 @@ CSGCLAW_TEST_CUA_DRIVER="$PWD/bin/cua-driver" \
 CSGCLAW_TEST_DESKTOP_LAUNCHER="$PWD/scripts/computer-use-desktop.sh" \
 go test ./internal/computeruse -run '^TestComputerUseCuaDriverManagedDesktop$' -count=1 -v
 ```
+
+## 连续操作与耗时诊断
+
+先截图，再在鼠标、键盘或窗口动作中设置 `capture_after: true`。例如，使用刚拿到的版本号和截图坐标发送以下工具参数。
+
+```json
+{"room_id":"room-example","action":"click","x":120,"y":80,"frame_revision":12,"capture_after":true}
+```
+
+动作返回后，服务等待 200 毫秒，重新校验同一共享和 Agent 权限，再按原目标截图。下一步使用返回的新 `frame_revision`。引用了原画面且画面未变时，`unchanged: true` 表示可复用原图，旧版本号仍然失效。缺少可比较的前一帧时会省略 `screen_changed`。画面或窗口标识变化不代表任务成功，`verified` 只反映驱动回执。若返回 `capture_failed: true`，输入已发出，只补拍截图，不要重复发送输入。加载缓慢时可稍后再截图。
+
+macOS 驱动无法报告活动应用时，服务通过系统 NSWorkspace 查询前台进程。进程冲突、焦点或窗口不匹配时仍拒绝输入。
+
+Responses 请求重放达到 12 张可识别的 CSGClaw 桌面截图时，每批省略最早 8 张，保留最近 4 至 11 张、工具文字和版本号。原始会话及用户上传的图片不变。启用模型用量调试日志或诊断记录后，可在 HTTP 请求的 `model.usage` 中对比 `first_delta_ms`、`duration_ms` 和 `input_total`。首个增量统计文本、推理或工具调用等有效流式输出，忽略心跳；没有识别到增量时省略该字段。
+
+## macOS 本机录屏接口
+
+录屏默认关闭。启动服务前，将 `CSGCLAW_RECORD_FFMPEG` 设为可信 FFmpeg 可执行文件的绝对路径，要求支持 AVFoundation 和 libx264。先确认显示器 0 上没有无关的敏感内容，再从本机开启全桌面共享。录屏包含鼠标，无音频，文件保存在 `~/Movies/CSGClaw/`。录制会持续到停止录制或共享结束，关闭面板不会停止录制。
+
+仅本机操作者可使用此 HTTP 接口，目前没有录屏按钮或 Agent 工具。使用同源管理客户端向 `/api/v1/rooms/{id}/computer-use` 发起 GET，从 `state.share_id` 读取当前共享标识，再向同一路径 POST JSON，设置 `Content-Type: application/json` 和 `X-CSGClaw-Desktop-Share` 为该标识。按现有服务要求附带认证信息。
+
+| 请求体 | 用途 |
+| --- | --- |
+| `{"action":"record_start"}` | 启动服务托管的分片 MP4 录制，重复调用返回当前录制 |
+| `{"action":"record_status"}` | 查看进程是否运行、文件路径及异常退出状态 |
+| `{"action":"record_stop"}` | 结束录制并保留共享 |
+
+启动成功仅表示进程已创建。稍后检查 `active`、`failed` 和 `file`，发布前请检查成片。单窗口共享、已失效的共享或经转发的请求不可录屏。

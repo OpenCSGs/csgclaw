@@ -515,3 +515,38 @@ func TestAgentViewRejectsEndedTurnDuringInput(t *testing.T) {
 		t.Fatal("preview blocked behind driver")
 	}
 }
+
+func TestFollowUpCapture(t *testing.T) {
+	ctx := t.Context()
+	d := &frameDriver{png: "first"}
+	s := New(d)
+	defer s.Close()
+	if err := s.Share(ctx, "room", 0); err != nil {
+		t.Fatal(err)
+	}
+	frame, err := s.Execute(ctx, "room", "agent", Command{Action: "screenshot", NativeResolution: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, changed := range []bool{false, true} {
+		input := Command{Action: "click", FrameRevision: frame.FrameRevision, ExpectedShare: s.State("room").ShareID}
+		result, err := s.Execute(ctx, "room", "agent", input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		next := result.FollowUpCapture(input)
+		if !next.NativeResolution || next.ExpectedShare != input.ExpectedShare {
+			t.Fatal("lost capture scope")
+		}
+		if changed {
+			d.png = "second"
+		}
+		frame, err = s.Execute(ctx, "room", "agent", next)
+		if err != nil || frame.ScreenChanged == nil || *frame.ScreenChanged != changed || frame.Unchanged == changed || frame.FrameRevision <= input.FrameRevision {
+			t.Fatalf("bad follow-up: %+v %v", frame, err)
+		}
+		if _, err := s.Execute(ctx, "room", "agent", input); !errors.Is(err, ErrFrame) {
+			t.Fatal("old revision accepted")
+		}
+	}
+}

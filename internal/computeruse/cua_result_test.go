@@ -1,6 +1,7 @@
 package computeruse
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -120,5 +121,27 @@ func TestCuaDeliveryScope(t *testing.T) {
 		if preferForeground(c, w, w.cuaWindowKey) {
 			t.Fatal("auto-fronted restricted window")
 		}
+	}
+}
+
+func TestResolveActivePID(t *testing.T) {
+	for _, tc := range []struct {
+		apps        []cuaApp
+		want        uint32
+		useFallback bool
+	}{
+		{[]cuaApp{{42, true}}, 42, false},
+		{[]cuaApp{{42, false}}, 17, true},
+		{[]cuaApp{{42, true}, {8, true}}, 0, false},
+		{[]cuaApp{{0, true}}, 0, false},
+	} {
+		called := false
+		got := resolveActivePID(t.Context(), tc.apps, func(context.Context) uint32 { called = true; return 17 })
+		if got != tc.want || called != tc.useFallback {
+			t.Fatalf("apps=%v got=%d fallback=%v", tc.apps, got, called)
+		}
+	}
+	if !errors.Is(cuaError("capture_expired"), ErrFrame) {
+		t.Fatal("expired capture should request a fresh frame")
 	}
 }

@@ -21,6 +21,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"go.opentelemetry.io/otel/trace"
 )
@@ -209,6 +210,7 @@ func captureRuntimeResponse(ctx context.Context, response *UpstreamResponse, err
 }
 
 type usageAttempt struct {
+	started  time.Time
 	logger   *slog.Logger
 	ctx      context.Context
 	recorder *diagnostics.Recorder
@@ -218,6 +220,8 @@ type usageAttempt struct {
 
 // Only this allowlist reaches the recorder and log handlers.
 type usageRecord struct {
+	DurationMS     int64               `json:"duration_ms"`
+	FirstDeltaMS   *int64              `json:"first_delta_ms,omitempty"`
 	TurnID         string              `json:"turn_id"`
 	RequestID      string              `json:"request_id"`
 	Attempt        uint64              `json:"attempt"`
@@ -357,6 +361,9 @@ func (a *usageAttempt) observe(event map[string]any, path string) {
 func (a *usageAttempt) finish(status string) {
 	if a.Status == "" {
 		a.Status = status
+	}
+	if !a.started.IsZero() {
+		a.DurationMS = time.Since(a.started).Milliseconds()
 	}
 	a.InputTotal = a.Usage.InputTotal()
 	a.CacheRatio = a.Usage.CacheRatio()

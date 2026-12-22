@@ -43,10 +43,14 @@ func desktopSettingsURL(action string) string {
 	return ""
 }
 
+func (h *Handler) localDesktopOperator(r *http.Request) bool {
+	return runtime.GOOS == "darwin" && localWorkspaceClient(r) && h.localManagementRequestAllowed(r) &&
+		r.Header.Get("Forwarded") == "" && r.Header.Get("X-Forwarded-For") == "" && r.Header.Get("X-Forwarded-Host") == ""
+}
+
 // Settings are a local operator action, never forwarded to the agent or driver.
 func (h *Handler) desktopSettings(w http.ResponseWriter, r *http.Request, action string) {
-	local := runtime.GOOS == "darwin" && localWorkspaceClient(r) && h.localManagementRequestAllowed(r) &&
-		r.Header.Get("Forwarded") == "" && r.Header.Get("X-Forwarded-For") == "" && r.Header.Get("X-Forwarded-Host") == ""
+	local := h.localDesktopOperator(r)
 	if action == "permission_help" {
 		host := ""
 		if local {

@@ -110,3 +110,31 @@ CSGCLAW_TEST_CUA_DRIVER="$PWD/bin/cua-driver" \
 CSGCLAW_TEST_DESKTOP_LAUNCHER="$PWD/scripts/computer-use-desktop.sh" \
 go test ./internal/computeruse -run '^TestComputerUseCuaDriverManagedDesktop$' -count=1 -v
 ```
+
+## Multi-step input and timing
+
+Start with a screenshot. Set `capture_after: true` on a mouse, keyboard or window action to request a fresh observation in the same call. Use the coordinates and revision from the current screenshot.
+
+```json
+{"room_id":"room-example","action":"click","x":120,"y":80,"frame_revision":12,"capture_after":true}
+```
+
+After dispatch the server waits 200 ms, checks the same share and agent access again, and captures the same target. Use the new `frame_revision` even when `unchanged: true` lets you reuse the referenced image. Without a comparable frame the server omits `screen_changed`. A changed image or window identity does not establish success. Only the driver can set `verified`. When `capture_failed: true`, input was already dispatched. Request another screenshot without repeating input. Slow applications may need an additional observation.
+
+On macOS, if the driver reports no active application, the server queries NSWorkspace for the frontmost process. Conflicting PIDs and focus or window mismatches still block input.
+
+When replaying Responses requests, the server omits the oldest eight identified CSGClaw desktop images at a time once there are at least twelve. The most recent four to eleven images, text and revisions remain. Stored conversations and user attachments are unaffected. With usage debug logging or diagnostics enabled, compare `first_delta_ms`, `duration_ms` and `input_total` on HTTP `model.usage` records. The first delta measures observed streamed output such as text, reasoning or tool calls. Heartbeats are ignored and the field is omitted when no delta is recognized.
+
+## Local macOS recording API
+
+Recording is off by default. Before launching the server, set `CSGCLAW_RECORD_FFMPEG` to the absolute path of a trusted FFmpeg executable with AVFoundation and libx264. Check display 0 for sensitive content and start a full desktop share locally. Video includes the cursor with no audio. Files are saved under `~/Movies/CSGClaw/`. Closing the panel leaves recording active until recording or sharing stops.
+
+Only the local operator can use this HTTP API. There is no recording button or Agent tool. From the same-origin management client, GET `/api/v1/rooms/{id}/computer-use` and read `state.share_id`. POST JSON to the same endpoint with `Content-Type: application/json`, the current ID in `X-CSGClaw-Desktop-Share`, and the usual service authentication.
+
+| Request body | Behavior |
+| --- | --- |
+| `{"action":"record_start"}` | Start a server-managed fragmented MP4 or return the active recording |
+| `{"action":"record_status"}` | Check process state, file path and failure status |
+| `{"action":"record_stop"}` | Finish the file and keep sharing |
+
+Start acknowledges process launch. Check `active`, `failed` and `file` afterwards and inspect the video before publishing. Single-window shares, stale shares and forwarded requests cannot start recording.

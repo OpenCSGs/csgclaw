@@ -36,6 +36,7 @@ type State struct {
 }
 
 type Session struct {
+	recording               *recording
 	frameIdentity           string
 	driver                  Driver
 	sharedWindow            uint32
@@ -51,6 +52,7 @@ type Session struct {
 	transition              atomic.Int32
 	epoch                   atomic.Uint64
 	frameObservers          map[string]struct{}
+	frameNative             bool
 	frameDigest             [sha256.Size]byte
 	frameRevision           uint64
 	frameWindow             uint32
@@ -121,6 +123,8 @@ func (s *Session) Close() {
 }
 
 func (s *Session) revoke() {
+	s.recording.stop()
+	s.recording = nil
 	s.turnActive = nil
 	if s.cleanupTimer != nil {
 		s.cleanupTimer.Stop()
@@ -242,13 +246,31 @@ func (s *Session) Stop(room, expectedShare string) error {
 	return nil
 }
 
+type frameReference struct {
+	digest           [sha256.Size]byte
+	identity         string
+	native, reusable bool
+}
+
 type Result struct {
+	before        *frameReference
+	ScreenChanged *bool
 	Width, Height int
 	Unchanged     bool
 	Effect        string
 	Hint          string
 	Data          []byte
 	FrameRevision uint64
+}
+
+// FollowUpCapture preserves the input frame's scale and scope. The caller must
+// reauthorize this new observation against the same share.
+func (r Result) FollowUpCapture(input Command) Command {
+	cmd := Command{Action: "screenshot", WindowID: input.WindowID, ExpectedShare: input.ExpectedShare, previous: r.before}
+	if r.before != nil {
+		cmd.NativeResolution = r.before.native
+	}
+	return cmd
 }
 
 // Execute serializes desktop work. Stopping sharing drains the active operation and
@@ -330,7 +352,11 @@ func (s *Session) ExecuteAuthorized(ctx context.Context, room, agentID string, c
 		s.recordPreview(cmd, Result{}, "paused")
 		return Result{}, errors.New("desktop action failed repeatedly; stop retrying and ask the user to check permissions or the target window")
 	}
+	var before *frameReference
 	if cmd.Action != "screenshot" && cmd.Action != "clipboard_read" && cmd.Action != "list_windows" {
+		if observed && s.frameRevision != 0 && s.frameWindow == cmd.WindowID {
+			before = &frameReference{s.frameDigest, s.frameIdentity, s.frameNative, cmd.FrameRevision == s.frameRevision}
+		}
 		s.frameRevision = 0
 		clear(s.frameObservers)
 		if observed {
@@ -372,7 +398,7 @@ func (s *Session) ExecuteAuthorized(ctx context.Context, room, agentID string, c
 	if s.failures.matches(agentID, cmd) {
 		s.failures = driverFailures{}
 	}
-	result := Result{Data: data, Effect: effect}
+	result := Result{Data: data, Effect: effect, before: before}
 	if cmd.Action == "screenshot" {
 		var bounds [4]int
 		if cmd.WindowID != 0 {
@@ -386,6 +412,7 @@ func (s *Session) ExecuteAuthorized(ctx context.Context, room, agentID string, c
 			result.Width, result.Height = cfg.Width, cfg.Height
 		}
 		s.frameWidth, s.frameHeight = result.Width, result.Height
+		s.frameNative = cmd.NativeResolution
 		digest := sha256.Sum256(data)
 		if s.frameRevision == 0 || s.frameWindow != cmd.WindowID || s.frameDigest != digest || s.frameIdentity != identity {
 			s.frameIdentity = identity
@@ -403,6 +430,11 @@ func (s *Session) ExecuteAuthorized(ctx context.Context, room, agentID string, c
 		result.FrameRevision = s.frameRevision
 		// Only omit an image when this caller explicitly references its own prior observation.
 		result.Unchanged = observed && cmd.FrameRevision != 0 && cmd.FrameRevision == s.frameRevision
+		if prev := cmd.previous; prev != nil {
+			changed := prev.digest != digest || prev.identity != identity
+			result.ScreenChanged = &changed
+			result.Unchanged = prev.reusable && !changed
+		}
 	}
 	if cmd.Action == "screenshot" {
 		s.preview.App = app

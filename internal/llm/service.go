@@ -1642,6 +1642,8 @@ func normalizeScionReplay(payload map[string]any) {
 }
 
 func mergeResponsesPayload(payload map[string]any, profile agent.AgentProfile) {
+	input, _ := payload["input"].([]any)
+	trimDesktopHistory(input)
 	payload["model"] = strings.TrimSpace(profile.ModelID)
 	if isOpenCSGGateway(profile) {
 		normalizeScionReplay(payload)

@@ -29,6 +29,7 @@ var ErrClipboardFormat = errors.New("clipboard contains data that cannot be rest
 var ErrClipboardChanged = errors.New("clipboard changed before temporary paste could start")
 
 type Command struct {
+	previous         *frameReference
 	frameIdentity    *string
 	appName          *string
 	effect           *string

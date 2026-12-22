@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -170,6 +171,8 @@ func cuaError(code string) error {
 	switch code {
 	case "window_id_not_found", "window_owner_pid_mismatch", "window_not_found", "pid_not_found":
 		return ErrWindowGone
+	case "capture_expired":
+		return ErrFrame
 	case "capture_id_stale", "stale_capture", "capture_mismatch", "stale_revision", "screenshot_context_missing", "px_frame_mismatch":
 		return ErrWindowChanged
 	case "security_prompt_protected":
@@ -617,24 +620,53 @@ func (d *CuaDriver) activePID(ctx context.Context) (uint32, error) {
 	if err != nil {
 		return 0, err
 	}
-	var state struct {
-		Apps []struct {
-			PID    uint32
-			Active bool
-		}
-	}
+	var state struct{ Apps []cuaApp }
 	if err := cuaDecode(r, &state); err != nil {
 		return 0, err
 	}
+	return resolveActivePID(ctx, state.Apps, workspaceFrontmostPID), nil
+}
+
+type cuaApp struct {
+	PID    uint32
+	Active bool
+}
+
+func resolveActivePID(ctx context.Context, apps []cuaApp, fallback func(context.Context) uint32) uint32 {
 	var active uint32
-	for _, app := range state.Apps {
+	for _, app := range apps {
 		if !app.Active {
 			continue
 		}
-		if active != 0 && active != app.PID {
-			return 0, nil
+		if app.PID == 0 || (active != 0 && active != app.PID) {
+			return 0
 		}
 		active = app.PID
 	}
-	return active, nil
+	if active == 0 {
+		// list_apps can report no active process in a live GUI session. Never
+		// guess from z-order or override conflicting active PIDs above.
+		active = fallback(ctx)
+	}
+	return active
+}
+
+func workspaceFrontmostPID(ctx context.Context) uint32 {
+	if runtime.GOOS != "darwin" {
+		return 0
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "/usr/bin/osascript", "-l", "JavaScript", "-e",
+		`ObjC.import("AppKit"); $.NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier`)
+	cmd.Env = desktopEnvironment()
+	out, err := cmd.Output()
+	if err != nil {
+		return 0
+	}
+	pid, err := strconv.ParseUint(strings.TrimSpace(string(out)), 10, 31)
+	if err != nil {
+		return 0
+	}
+	return uint32(pid)
 }
