@@ -157,7 +157,7 @@ func createManagerParticipant(ctx context.Context, agentsPath, imStatePath strin
 	if noAuthDetectFromContext(ctx) {
 		opts = append(opts, agent.WithStartupProfileDetectionDisabled())
 	}
-	agentSvc, err := agent.NewControllerWithLLM(effectiveLLMConfig(cfg), cfg.Server, bootstrapDefaults.ManagerImage, agentsPath, opts...)
+	agentSvc, err := agent.NewControllerWithLLM(cfg.EffectiveLLMConfig(), cfg.Server, bootstrapDefaults.ManagerImage, agentsPath, opts...)
 	if err != nil {
 		return participant.Participant{}, err
 	}
@@ -236,16 +236,6 @@ func configPath(path string) (string, error) {
 		return path, nil
 	}
 	return config.DefaultPath()
-}
-
-func effectiveLLMConfig(cfg config.Config) config.LLMConfig {
-	if !cfg.Models.IsZero() {
-		return cfg.Models.Normalized()
-	}
-	if !cfg.LLM.IsZero() {
-		return cfg.LLM.Normalized()
-	}
-	return config.SingleProfileLLM(cfg.Model).Normalized()
 }
 
 func configNeedsCompletion(content string) bool {

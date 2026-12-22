@@ -119,36 +119,8 @@ func (h *Handler) registerCoreRoutes(router chi.Router) {
 					r.Get("/", h.getAgentProfile)
 					r.Put("/", h.updateAgentProfile)
 				})
-				r.Route("/llm", func(r chi.Router) {
-					if h.llm != nil {
-						r.Use(h.llm.TraceModelBridge)
-					}
-					r.Get("/models", h.getAgentLLMModels)
-					r.Get("/v1/models", h.getAgentLLMModels)
-					r.Post("/chat/completions", h.createAgentLLMChatCompletions)
-					r.Post("/v1/chat/completions", h.createAgentLLMChatCompletions)
-					r.Post("/responses", h.createAgentLLMResponses)
-					r.Post("/v1/responses", h.createAgentLLMResponses)
-					r.Post("/messages", h.createAgentLLMMessages)
-					r.Post("/v1/messages", h.createAgentLLMMessages)
-					r.Get("/responses", h.getAgentLLMResponsesWebsocket)
-					r.Get("/v1/responses", h.getAgentLLMResponsesWebsocket)
-				})
-				r.Route("/tasks/{task_id}/llm", func(r chi.Router) {
-					if h.llm != nil {
-						r.Use(h.llm.TraceModelBridge)
-					}
-					r.Get("/models", h.getAgentLLMModels)
-					r.Get("/v1/models", h.getAgentLLMModels)
-					r.Post("/chat/completions", h.createAgentLLMChatCompletions)
-					r.Post("/v1/chat/completions", h.createAgentLLMChatCompletions)
-					r.Post("/responses", h.createAgentLLMResponses)
-					r.Post("/v1/responses", h.createAgentLLMResponses)
-					r.Post("/messages", h.createAgentLLMMessages)
-					r.Post("/v1/messages", h.createAgentLLMMessages)
-					r.Get("/responses", h.getAgentLLMResponsesWebsocket)
-					r.Get("/v1/responses", h.getAgentLLMResponsesWebsocket)
-				})
+				r.Route("/llm", h.agentLLMRoutes)
+				r.Route("/tasks/{task_id}/llm", h.agentLLMRoutes)
 				r.Get("/feishu/app-info", h.getAgentFeishuAppInfo)
 				r.Post("/connectors/{provider}/credential", h.handleAgentConnectorCredential)
 				r.Post("/recreate", h.recreateAgent)
@@ -502,4 +474,20 @@ func (h *Handler) registerChannelRoutes(router chi.Router) {
 			r.Post("/", h.createFeishuMessage)
 		})
 	})
+}
+
+func (h *Handler) agentLLMRoutes(r chi.Router) {
+	if h.llm != nil {
+		r.Use(h.llm.TraceModelBridge)
+	}
+	r.Get("/models", h.getAgentLLMModels)
+	r.Get("/v1/models", h.getAgentLLMModels)
+	r.Post("/chat/completions", h.createAgentLLMChatCompletions)
+	r.Post("/v1/chat/completions", h.createAgentLLMChatCompletions)
+	r.Post("/responses", h.createAgentLLMResponses)
+	r.Post("/v1/responses", h.createAgentLLMResponses)
+	r.Post("/messages", h.createAgentLLMMessages)
+	r.Post("/v1/messages", h.createAgentLLMMessages)
+	r.Get("/responses", h.getAgentLLMResponsesWebsocket)
+	r.Get("/v1/responses", h.getAgentLLMResponsesWebsocket)
 }

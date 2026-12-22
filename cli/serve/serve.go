@@ -880,27 +880,10 @@ func startServerWithConfigPath(ctx context.Context, run *command.Context, cfg co
 	}()
 	go func() {
 		defer initWG.Done()
-		sessionBindingsDir, err := config.DefaultAgentSessionBindingsDir()
-		if err != nil {
-			sessionErr = err
-			return
+		legacyStatePath, sessionErr = config.DefaultStatePath()
+		if sessionErr == nil {
+			sessionBindings, sessionErr = runtimewiring.OpenSessionBindings(legacyStatePath)
 		}
-		store, err := agentsession.NewStore(sessionBindingsDir)
-		if err != nil {
-			sessionErr = err
-			return
-		}
-		statePath, err := config.DefaultStatePath()
-		if err != nil {
-			sessionErr = err
-			return
-		}
-		if err := agentsession.ImportLegacyState(statePath, store); err != nil {
-			sessionErr = err
-			return
-		}
-		sessionBindings = store
-		legacyStatePath = statePath
 	}()
 	initWG.Wait()
 	for _, initErr := range []error{hubErr, teamErr, taskErr, connectorErr, sessionErr} {
@@ -1146,10 +1129,10 @@ func configureFeishuService(feishuSvc *feishu.Service, svc *agent.Controller) {
 }
 
 func preflightDefaultModelProvider(ctx context.Context, cfg config.Config) error {
-	if effectiveLLMConfig(cfg).IsZero() {
+	if cfg.EffectiveLLMConfig().IsZero() {
 		return nil
 	}
-	llmCfg := effectiveLLMConfig(cfg)
+	llmCfg := cfg.EffectiveLLMConfig()
 	providerName := llmCfg.EffectiveDefaultProvider()
 	_, modelCfg, err := llmCfg.Resolve("")
 	if err != nil {
@@ -1386,10 +1369,10 @@ func validateModelConfig(cfg config.Config) error {
 	if err := cfg.Bootstrap.Validate(); err != nil {
 		return err
 	}
-	if effectiveLLMConfig(cfg).IsZero() {
+	if cfg.EffectiveLLMConfig().IsZero() {
 		return nil
 	}
-	if err := effectiveLLMConfig(cfg).Validate(); err != nil {
+	if err := cfg.EffectiveLLMConfig().Validate(); err != nil {
 		var validationErr *config.ModelValidationError
 		if errors.As(err, &validationErr) && len(validationErr.MissingFields) > 0 {
 			_ = validationErr
@@ -1420,10 +1403,6 @@ func missingModelFlags(fields []string) []string {
 }
 
 func newAgentService(cfg config.Config, feishuProvider feishu.AgentCredentialProvider) (*agent.Controller, error) {
-	agentsPath, err := config.DefaultAgentsPath()
-	if err != nil {
-		return nil, err
-	}
 	hubSvc, err := newAgentTemplateHubService(cfg.Hub)
 	if err != nil {
 		return nil, err
@@ -1432,47 +1411,11 @@ func newAgentService(cfg config.Config, feishuProvider feishu.AgentCredentialPro
 	if err != nil {
 		return nil, err
 	}
-	opts := []agent.ControllerOption{
-		runtimewiring.WithCodexRuntime(),
-		runtimewiring.WithDSHRuntime(),
-		agent.WithBootstrapDefaultTemplates(cfg.Bootstrap),
-	}
-
-	workerID, err := provisionedTemplateWorkerID()
-	if err != nil {
-		return nil, err
-	}
-	if workerID != "" {
-		opts = append(opts, agent.WithProvisionedTemplateWorker(workerID))
-	}
-
+	opts := []agent.ControllerOption{agent.WithBootstrapDefaultTemplates(cfg.Bootstrap)}
 	if hubSvc != nil {
 		opts = append(opts, agent.WithHubService(hubSvc))
 	}
-	return agent.NewControllerWithLLM(effectiveLLMConfig(cfg), cfg.Server, bootstrapDefaults.ManagerImage, agentsPath, opts...)
-}
-
-func provisionedTemplateWorkerID() (string, error) {
-	if _, set := os.LookupEnv(config.AutoRoutingProfileEnv); !set || os.Getenv("OPENCSG_SANDBOX_TYPE") != "csgclaw" {
-		return "", nil
-	}
-	derivedID, participantID := participant.TemplateBootstrapIDs(os.Getenv("TEMPLATE_ID"))
-	if derivedID == "" {
-		return "", nil
-	}
-	path, err := defaultParticipantsPath()
-	if err != nil {
-		return "", err
-	}
-	store, err := participant.NewStore(path)
-	if err != nil {
-		return "", err
-	}
-	// Bootstrap reuses an existing binding even when its worker predates the derived ID.
-	if bound, ok := store.Get(participant.ChannelCSGClaw, participantID); ok && bound.Type == participant.TypeAgent && bound.AgentID != "" {
-		return bound.AgentID, nil
-	}
-	return derivedID, nil
+	return runtimewiring.NewLocalController(cfg, bootstrapDefaults.ManagerImage, opts...)
 }
 
 type bootstrapManagerAgentService struct {
@@ -1875,30 +1818,11 @@ func newLLMService(cfg config.Config, svc *agent.Controller) (*llm.Service, erro
 	if svc == nil {
 		return nil, nil
 	}
-	_, modelCfg, err := effectiveLLMConfig(cfg).Resolve("")
+	_, modelCfg, err := svc.Models().DefaultModel()
 	if err != nil {
 		modelCfg = config.ModelConfig{}
 	}
-	if cfg.IsCSGHubDeployment() {
-		return llm.NewCSGHubService(modelCfg, svc, llm.CSGHubGatewayConfig{
-			GatewayURL: os.Getenv("CSGCLAW_LLM_BASE_URL"),
-			HubURL:     os.Getenv("CSGHUB_API_BASE_URL"),
-			UserToken:  os.Getenv("CSGHUB_USER_TOKEN"),
-			UserName:   os.Getenv("CSGHUB_USER_NAME"),
-			UserUUID:   os.Getenv("CSGHUB_USER_UUID"),
-		}), nil
-	}
-	return llm.NewService(modelCfg, svc), nil
-}
-
-func effectiveLLMConfig(cfg config.Config) config.LLMConfig {
-	if !cfg.Models.IsZero() {
-		return cfg.Models.Normalized()
-	}
-	if !cfg.LLM.IsZero() {
-		return cfg.LLM.Normalized()
-	}
-	return config.SingleProfileLLM(cfg.Model)
+	return runtimewiring.NewModelService(cfg, svc, modelCfg), nil
 }
 
 func formatEffectiveProviders(llmCfg config.LLMConfig) string {

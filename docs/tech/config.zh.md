@@ -4,6 +4,12 @@
 
 `csgclaw serve` 会使用本地配置文件中的 server 访问方式、bootstrap 模板和可选通信通道，并在首次运行时自动补齐缺失的本地状态。
 
+## Worker 数据目录
+
+`csgclaw worker` 和 `csgclaw serve` 共用 `~/.csgclaw/state.json`。每条 `agents.items` 记录包含对应的 `runtime` 和 `model_config`。同一时间只允许一个进程管理这个目录。部署配置指定的模型优先于 `agents.model_defaults` 保存的选择。
+
+持久卷需要保存整个目录，包括 `agents/`、`codex-shared/`、`session-bindings/` 和 `worker-history/`。相同的智能体 ID 和外部会话 ID 对应同一个原生会话。Worker 单独保存执行回执。请将注册凭据保存在持久卷以外。`--config` 指定配置文件，数据目录由用户主目录决定。
+
 ## 已退役运行时的升级迁移
 
 启动时会先迁移已有的 OpenClaw、PicoClaw 配置，再解析模板、加载 Agent。

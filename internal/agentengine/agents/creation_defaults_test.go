@@ -1,11 +1,13 @@
 package agents
 
 import (
+	"bytes"
 	"context"
 	"csgclaw/internal/config"
 	"csgclaw/internal/modelprovider"
 	agentruntime "csgclaw/internal/runtime"
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -64,4 +66,48 @@ func TestCreationRemembersAllModelsAndIgnoresEditsAndRefresh(t *testing.T) {
 	}
 	defer reloaded.Close()
 	check(reloaded)
+}
+
+func TestProvisioningKeepsLocalModelSelection(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	state, err := config.DefaultStatePath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	llm := config.LLMConfig{Default: "service.chat", Providers: map[string]config.ProviderConfig{
+		"service": {BaseURL: "http://localhost:9001/v1", APIKey: "test-key", Models: []string{"chat", "deployed"}},
+	}}
+	open := func() *Controller {
+		svc, err := NewControllerWithLLM(llm, config.ServerConfig{}, "", state, WithPreservedModelDefaults(), WithRuntime(fakeAgentRuntime{kind: RuntimeKindCodex}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return svc
+	}
+	svc := open()
+	defer svc.Close()
+	assigned, err := svc.CreateWorker(t.Context(), CreateAgentSpec{
+		ID: "managed_test", Name: "managed_test", RuntimeKind: RuntimeKindCodex, Profile: "service.deployed",
+		AgentProfile: AgentProfile{Provider: ProviderAPI, ModelProviderID: "service", ModelID: "deployed"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if assigned.AgentProfile.ModelID != "deployed" {
+		t.Fatal("missing assigned model")
+	}
+	data, err := os.ReadFile(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(data, []byte("test-key")) {
+		t.Fatal("deployment credential written to the application registry")
+	}
+	reopened := open()
+	defer reopened.Close()
+	if got := reopened.Models().ProfileDefaultsView(); got.ModelProviderID != "service" || got.ModelID != "chat" || got.APIKeySet {
+		t.Fatal("the assigned model replaced the local default or persisted a deployment credential")
+	}
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 
 	"csgclaw/internal/activity"
+	"csgclaw/internal/agentengine/agents"
 	"csgclaw/internal/agentengine/contract"
 )
 
@@ -55,7 +56,11 @@ func (s *executor) interaction(ctx context.Context, f frame) frame {
 		return reply(nil, "interaction_gone")
 	}
 	conversation := s.engine.Conversations(f.Agent)
-	conversationKey := contract.ConversationKey("control-plane:" + f.Session)
+	binding, ok := s.bindings.Lookup(agents.CanonicalID(f.Agent), f.Session)
+	if !ok {
+		return reply(nil, "interaction_unavailable")
+	}
+	conversationKey := contract.ConversationKey(binding.ConversationKey)
 	if f.Type == "interaction.list" {
 		pending, err := conversation.PendingInteractions(ctx, conversationKey)
 		if err != nil {

@@ -15,7 +15,9 @@ import (
 	"sync/atomic"
 	"time"
 
+	"csgclaw/internal/agentengine/agents"
 	"csgclaw/internal/agentengine/contract"
+	"csgclaw/internal/agentsession"
 	"github.com/gorilla/websocket"
 )
 
@@ -50,9 +52,14 @@ type frame struct {
 	Body          json.RawMessage `json:"body,omitempty"`
 }
 
-var safeID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,96}$`)
+var (
+	safeID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,96}$`)
+	// Server Template IDs may include a registry prefix such as builtin.
+	safeAgentID = regexp.MustCompile(`^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,95}$`)
+)
 
 type executor struct {
+	bindings    *agentsession.Store
 	history     func(context.Context, string, string, string) (contract.NativeHistory, error)
 	engine      contract.Interface
 	start       func(context.Context, string) error
@@ -70,40 +77,58 @@ type executor struct {
 	answerOrder []string
 }
 
-type historyItem struct {
-	NativeSession string                `json:"native_session,omitempty"`
-	NativeTurn    string                `json:"native_turn,omitempty"`
-	InputFiles    []string              `json:"attachment_ids,omitempty"`
-	Tools         []contract.NativeTool `json:"tools,omitempty"`
-	Source        string                `json:"source,omitempty"`
-	Created       time.Time             `json:"created_at"`
-	Run           string                `json:"response_id"`
-	Input         string                `json:"input,omitempty"`
-	Output        string                `json:"output,omitempty"`
-	Files         []attachment          `json:"files,omitempty"`
-	Status        string                `json:"status"`
-	Omitted       bool                  `json:"omitted,omitempty"`
+// Run receipts reference the native turn. Only history responses contain message text.
+type receiptFields struct {
+	NativeSession string       `json:"native_session,omitempty"`
+	NativeTurn    string       `json:"native_turn,omitempty"`
+	InputFiles    []string     `json:"attachment_ids,omitempty"`
+	Created       time.Time    `json:"created_at"`
+	Run           string       `json:"response_id"`
+	Files         []attachment `json:"files,omitempty"`
+	Status        string       `json:"status"`
 }
 
 type runReceipt struct {
-	historyItem
+	receiptFields
 	ErrorCode string `json:"error_code,omitempty"`
+}
+
+type historyItem struct {
+	receiptFields
+	Source  string                `json:"source"`
+	Tools   []contract.NativeTool `json:"tools,omitempty"`
+	Input   string                `json:"input,omitempty"`
+	Output  string                `json:"output,omitempty"`
+	Omitted bool                  `json:"omitted,omitempty"`
+}
+
+func (s *executor) receiptDir(agent, session string) string {
+	return filepath.Join(s.state, "worker-history", agents.CanonicalID(agent), session)
 }
 
 var errWorkerAdapterChange = errors.New("Worker cannot change the runtime adapter of an existing Agent")
 
 func (s *executor) apply(ctx context.Context, spec agentSpec) error {
-	if !safeID.MatchString(spec.ID) || (spec.Adapter != "codex" && spec.Adapter != "dsh") {
+	if !safeAgentID.MatchString(spec.ID) || agents.CanonicalID(spec.ID) == agents.ManagerUserID || (spec.Adapter != "codex" && spec.Adapter != "dsh") {
 		return errors.New("invalid assigned Agent")
 	}
 	collection := s.engine.Agents()
 	existing, err := collection.Get(ctx, spec.ID, contract.AgentGetOptions{})
 	if err != nil {
+		var failure *contract.TurnError
+		if !errors.As(err, &failure) || failure.Code != contract.ErrorAgentNotFound {
+			return err
+		}
 		_, err = collection.Create(ctx, contract.AgentCreateRequest{ID: spec.ID, Spec: contract.AgentSpec{
 			Name: spec.ID, DisplayName: spec.Name, Role: contract.AgentRoleWorker, Instructions: spec.Instructions,
 			Runtime: contract.RuntimeSpec{Adapter: spec.Adapter}, MCPServers: s.mcp, Model: s.model,
 		}})
 		return err
+	}
+	// Get also accepts a name. A matching local name must never
+	// authorize a control-plane assignment to a different Agent.
+	if existing.ID != agents.CanonicalID(spec.ID) || existing.Spec.Role != contract.AgentRoleWorker {
+		return errors.New("Worker assignment conflicts with a local Agent")
 	}
 	if existing.Spec.Runtime.Adapter != spec.Adapter {
 		return errWorkerAdapterChange
@@ -364,7 +389,7 @@ func (s *executor) connect(ctx context.Context, conn *websocket.Conn, readTimeou
 func (s *executor) run(ctx context.Context, f frame, send func(frame) error) {
 	out := frame{Type: "completed", Agent: f.Agent, Run: f.Run, Status: "failed"}
 	created := time.Now().UTC()
-	path := filepath.Join(s.state, "worker-history", f.Session)
+	path := s.receiptDir(f.Agent, f.Session)
 	if err := os.MkdirAll(path, 0o700); err != nil {
 		out.ErrorCode = "private_state_unavailable"
 		_ = send(out)
@@ -388,8 +413,8 @@ func (s *executor) run(ctx context.Context, f frame, send func(frame) error) {
 		_ = send(out)
 		return
 	}
-	stored := runReceipt{historyItem: historyItem{
-		Created: created, Run: f.Run, InputFiles: f.Files, Source: "native",
+	stored := runReceipt{receiptFields: receiptFields{
+		Created: created, Run: f.Run, InputFiles: f.Files,
 	}}
 	conversation := s.engine.Conversations(f.Agent)
 	files := conversation.Files()
@@ -418,6 +443,11 @@ func (s *executor) run(ctx context.Context, f frame, send func(frame) error) {
 		}
 		input = append(input, part)
 	}
+	binding, err := s.bindings.GetOrCreate(agents.CanonicalID(f.Agent), f.Session)
+	if err != nil {
+		out.ErrorCode = "private_state_unavailable"
+		return
+	}
 	before, err := s.history(ctx, f.Agent, f.Session, "")
 	if err != nil {
 		out.ErrorCode = "native_history_unavailable"
@@ -425,7 +455,7 @@ func (s *executor) run(ctx context.Context, f frame, send func(frame) error) {
 	}
 	seq := uint64(0)
 	result := conversation.Run(ctx, contract.TurnRequest{
-		ID: contract.TurnID(f.Run), ConversationKey: contract.ConversationKey("control-plane:" + f.Session),
+		ID: contract.TurnID(f.Run), ConversationKey: contract.ConversationKey(binding.ConversationKey),
 		Input:     input,
 		Admission: contract.AdmissionRejectIfBusy, Interaction: contract.InteractionResolve,
 	}, contract.EventSinkFunc(func(_ context.Context, event contract.TurnEvent) error {
@@ -500,8 +530,8 @@ func (s *executor) replayReceipt(ctx context.Context, request frame, dir string,
 	}
 	out.NativeSession, out.NativeTurn = stored.NativeSession, stored.NativeTurn
 	out.Status, out.ErrorCode = stored.Status, stored.ErrorCode
-	output := stored.Output
-	recovered := stored.Source != "native"
+	var output string
+	var recovered bool
 	if stored.NativeSession != "" && stored.NativeTurn != "" {
 		readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		snapshot, err := s.history(readCtx, request.Agent, request.Session, stored.NativeSession)
@@ -576,7 +606,7 @@ func writeHistory(dir, id string, data []byte) error {
 
 func (s *executor) readHistory(ctx context.Context, req frame) json.RawMessage {
 	result := make([]historyItem, 0)
-	dir := filepath.Join(s.state, "worker-history", req.Session)
+	dir := s.receiptDir(req.Agent, req.Session)
 	files, err := os.ReadDir(dir)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return json.RawMessage(`{"error":{"code":"private_state_unavailable"}}`)
@@ -592,11 +622,11 @@ func (s *executor) readHistory(ctx context.Context, req frame) json.RawMessage {
 		if err != nil {
 			continue
 		}
-		var item historyItem
-		err = json.NewDecoder(io.LimitReader(file, 256<<10)).Decode(&item)
+		var receipt receiptFields
+		err = json.NewDecoder(io.LimitReader(file, 256<<10)).Decode(&receipt)
 		file.Close()
 		if err == nil {
-			result = append(result, item)
+			result = append(result, historyItem{receiptFields: receipt, Source: "native"})
 		}
 	}
 	sort.Slice(result, func(i, j int) bool {
@@ -636,9 +666,6 @@ func (s *executor) readHistory(ctx context.Context, req frame) json.RawMessage {
 			return json.RawMessage(`{"error":{"code":"native_history_unavailable"}}`)
 		}
 		item := &page[i]
-		if item.Source == "" {
-			item.Source = "legacy_projection"
-		}
 		if item.NativeSession != "" {
 			snapshot, ok := snapshots[item.NativeSession]
 			if !ok {
@@ -676,7 +703,7 @@ func (s *executor) readHistory(ctx context.Context, req frame) json.RawMessage {
 		}
 		if len(page) == 1 {
 			item := page[0]
-			omission := historyItem{Run: item.Run, Created: item.Created, Status: item.Status, Source: item.Source, Omitted: true}
+			omission := historyItem{receiptFields: receiptFields{Run: item.Run, Created: item.Created, Status: item.Status}, Source: item.Source, Omitted: true}
 			b, _ := json.Marshal(map[string]any{"data": []historyItem{omission}, "next_before": next})
 			return b
 		}

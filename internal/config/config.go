@@ -960,7 +960,8 @@ func SingleProfileLLM(model ModelConfig) LLMConfig {
 	}
 }
 
-func (c Config) effectiveLLMConfig() LLMConfig {
+// EffectiveLLMConfig resolves the configured provider catalog, including single-model configurations.
+func (c Config) EffectiveLLMConfig() LLMConfig {
 	switch {
 	case !c.Models.IsZero():
 		return c.Models.Normalized()
@@ -976,7 +977,7 @@ func (c *Config) syncModelFromLLM() {
 		return
 	}
 
-	llmCfg := c.effectiveLLMConfig()
+	llmCfg := c.EffectiveLLMConfig()
 	c.Models = llmCfg
 	c.LLM = llmCfg
 

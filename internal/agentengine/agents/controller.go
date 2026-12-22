@@ -191,6 +191,7 @@ type Controller struct {
 
 	server                 config.ServerConfig
 	hub                    templateService
+	preserveModelDefaults  bool
 	defaultManagerTemplate string
 	defaultWorkerTemplate  string
 	managerImage           string
@@ -219,6 +220,14 @@ type Controller struct {
 }
 
 type ControllerOption func(*Controller) error
+
+// WithPreservedModelDefaults keeps provisioning from changing the user's selection.
+func WithPreservedModelDefaults() ControllerOption {
+	return func(c *Controller) error {
+		c.preserveModelDefaults = true
+		return nil
+	}
+}
 
 // WithProvisionedTemplateWorker scopes the deployment model to the worker bound at startup.
 func WithProvisionedTemplateWorker(id string) ControllerOption {
@@ -2669,7 +2678,7 @@ func (s *Controller) persistCreatedWorker(ctx context.Context, id, name, descrip
 	s.putAgentLocked(worker.ID, worker)
 	s.syncRuntimeRecordLocked(worker)
 	previousDefaults := cloneProfile(s.profileDefaults)
-	if worker.AgentProfile.ProfileComplete {
+	if worker.AgentProfile.ProfileComplete && !s.preserveModelDefaults {
 		s.profileDefaults = profileDefaultsSnapshot(worker.AgentProfile)
 	}
 	if err := s.saveLocked(); err != nil {

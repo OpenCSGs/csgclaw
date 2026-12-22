@@ -18,7 +18,7 @@ var (
 	openParticipantStore = participant.NewStore
 	openAgentState       = func(cfg config.Config, path, managerImage string) (agentStateReader, error) {
 		return agent.NewControllerWithLLM(
-			effectiveLLMConfig(cfg),
+			cfg.EffectiveLLMConfig(),
 			cfg.Server,
 			managerImage,
 			path,

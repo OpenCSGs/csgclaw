@@ -19,9 +19,9 @@ import (
 	"csgclaw/internal/agentengine/agents"
 	"csgclaw/internal/agentengine/contract"
 	"csgclaw/internal/api"
+	"csgclaw/internal/app"
 	"csgclaw/internal/app/runtimewiring"
 	"csgclaw/internal/config"
-	"csgclaw/internal/llm"
 
 	"github.com/gorilla/websocket"
 )
@@ -39,7 +39,6 @@ func (c workerCommand) Run(ctx context.Context, cli *command.Context, args []str
 	endpoint := flags.String("url", os.Getenv("AGENT_CONTROL_PLANE_URL"), "Worker WebSocket endpoint")
 	computer := flags.String("computer", os.Getenv("AGENT_COMPUTER_ID"), "Assigned Computer ID")
 	tokenFile := flags.String("token-file", os.Getenv("AGENT_WORKER_TOKEN_FILE"), "Mounted Worker credential file")
-	state := flags.String("state-dir", "", "Private Worker state directory")
 	mcpConfig := flags.String("mcp-config", os.Getenv("AGENT_WORKER_MCP_CONFIG"), "Operator-provisioned Agent MCP server configuration")
 	readinessAddress := flags.String("readiness-listen", os.Getenv("AGENT_WORKER_READINESS_LISTEN"), "Optional Worker readiness HTTP address")
 	if err := flags.Parse(args); err != nil {
@@ -54,6 +53,11 @@ func (c workerCommand) Run(ctx context.Context, cli *command.Context, args []str
 	if err != nil {
 		return err
 	}
+	lock, err := app.AcquireInstanceLock()
+	if err != nil {
+		return err
+	}
+	defer lock.Release()
 	var cfg config.Config
 	if globals.Config == "" {
 		cfg, err = config.LoadDefault()
@@ -63,14 +67,12 @@ func (c workerCommand) Run(ctx context.Context, cli *command.Context, args []str
 	if err != nil {
 		return err
 	}
-	if *state == "" {
-		defaultState, err := config.DefaultAgentsPath()
-		if err != nil {
-			return err
-		}
-		*state = filepath.Join(filepath.Dir(defaultState), "worker")
+	statePath, err := config.DefaultStatePath()
+	if err != nil {
+		return err
 	}
-	if err := os.MkdirAll(*state, 0o700); err != nil {
+	bindings, err := runtimewiring.OpenSessionBindings(statePath)
+	if err != nil {
 		return err
 	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -82,8 +84,7 @@ func (c workerCommand) Run(ctx context.Context, cli *command.Context, args []str
 	cfg.Server.AdvertiseBaseURL = "http://" + listener.Addr().String()
 	cfg.Server.AccessToken = ""
 	cfg.Server.NoAuth = false
-	controller, err := agents.NewControllerWithLLM(cfg.LLM, cfg.Server, "", filepath.Join(*state, "state.json"),
-		runtimewiring.WithCodexRuntime(), runtimewiring.WithDSHRuntime())
+	controller, err := runtimewiring.NewLocalController(cfg, "", agents.WithPreservedModelDefaults())
 	if err != nil {
 		return err
 	}
@@ -95,12 +96,12 @@ func (c workerCommand) Run(ctx context.Context, cli *command.Context, args []str
 			return errors.New("Worker MCP configuration must be a JSON object of named servers")
 		}
 	}
-	selector, model, err := cfg.LLM.Resolve("")
-	if err != nil {
+	selector, model, err := controller.Models().DefaultModel()
+	if err != nil || model.ModelID == "" {
 		return errors.New("Worker requires a configured default model")
 	}
 	engine := agentengine.New(controller)
-	modelService := llm.NewService(model, controller)
+	modelService := runtimewiring.NewModelService(cfg, controller, model)
 	bridge := &http.Server{Handler: api.NewWorkerBridge(controller, engine, modelService), ReadHeaderTimeout: 5 * time.Second}
 	defer bridge.Close()
 	go func() { _ = bridge.Serve(listener) }()
@@ -120,7 +121,7 @@ func (c workerCommand) Run(ctx context.Context, cli *command.Context, args []str
 	}
 	instance := rand.Text()
 	service := executor{
-		engine: engine, state: *state, mcp: servers,
+		engine: engine, state: filepath.Dir(statePath), bindings: bindings, mcp: servers,
 		files: newAttachmentTransport(address, readToken, instance),
 		history: func(ctx context.Context, agent, session, bound string) (contract.NativeHistory, error) {
 			target, err := engine.Agents().Get(ctx, agent, contract.AgentGetOptions{})
@@ -135,7 +136,11 @@ func (c workerCommand) Run(ctx context.Context, cli *command.Context, args []str
 			if !ok {
 				return contract.NativeHistory{}, errors.New("native history unavailable")
 			}
-			return reader.ReadNativeHistory(ctx, target.Status.RuntimeID, contract.ConversationKey("control-plane:"+session), bound)
+			binding, ok := bindings.Lookup(target.ID, session)
+			if !ok {
+				return contract.NativeHistory{}, errors.New("session binding unavailable")
+			}
+			return reader.ReadNativeHistory(ctx, target.Status.RuntimeID, contract.ConversationKey(binding.ConversationKey), bound)
 		},
 		start: func(ctx context.Context, id string) error {
 			_, err := controller.Start(ctx, id)

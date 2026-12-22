@@ -24,6 +24,8 @@ func TestWorkerBridgeExposesOnlyScopedHarnessRoutes(t *testing.T) {
 	}{
 		{"POST", "/api/v1/agents/other/mcp", 401},
 		{"POST", "/api/v1/agents/other/llm/v1/responses", 401},
+		{"POST", "/api/v1/agents/other/llm/messages", 401},
+		{"POST", "/api/v1/agents/other/llm/v1/messages", 401},
 		{"POST", "/api/v1/agents/other/sessions/example/responses", 404},
 		{"GET", "/api/v1/rooms", 404},
 		{"GET", "/", 404},

@@ -149,6 +149,17 @@ func (s *ModelConfiguration) AgentProfileView(id string) (AgentProfileView, erro
 	return profileViewWithAgentRuntimeOptions(s.hydrateProfileFromCatalog(got.AgentProfile), got.RuntimeOptions, got.RuntimeKind, got.DetectionResults), nil
 }
 
+// DefaultModel uses the saved selection when the provider catalog has no explicit default.
+func (s *ModelConfiguration) DefaultModel() (string, config.ModelConfig, error) {
+	catalog := s.catalog()
+	var selector string
+	if catalog.Default == "" && catalog.DefaultProfile == "" {
+		saved := s.ProfileDefaultsView()
+		selector = config.ModelSelector(saved.ModelProviderID, saved.ModelID)
+	}
+	return catalog.Resolve(selector)
+}
+
 func (s *ModelConfiguration) ProfileDefaultsView() AgentProfileView {
 	if s == nil {
 		return AgentProfileView{}

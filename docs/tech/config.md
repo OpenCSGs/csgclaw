@@ -4,6 +4,19 @@ English | [中文](config.zh.md)
 
 `csgclaw serve` uses the local config file for server access, bootstrap templates and optional channels, and it auto-creates missing local state on first run. Agent LLM provider profiles are stored in agent state and managed from the Web UI.
 
+## Worker data directory
+
+`csgclaw worker` and `csgclaw serve` share `~/.csgclaw/state.json`. Each entry
+in `agents.items` contains its own `runtime` and `model_config`. Only one
+process can manage the directory at a time. An explicit deployment model
+takes precedence over the saved selection in `agents.model_defaults`.
+
+Persist the whole directory, including `agents/`, `codex-shared/`,
+`session-bindings/` and `worker-history/`. The same Agent ID and external session
+ID resolve to the same native conversation. Worker run receipts are separate
+from message history. Keep enrollment credentials outside this directory.
+`--config` selects the configuration file independently of the application home.
+
 ## Upgrading retired runtimes
 
 Startup migrates stored OpenClaw and PicoClaw configuration before resolving templates or loading Agents.

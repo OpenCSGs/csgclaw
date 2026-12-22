@@ -288,7 +288,7 @@ func TestCreateManagerParticipantDefersRuntimeAndPreservesStoppedManager(t *test
 	if manager.ID != agent.ManagerParticipantID || manager.AgentID != agent.ManagerUserID {
 		t.Fatalf("unexpected Manager participant: id=%s agent=%s", manager.ID, manager.AgentID)
 	}
-	controller, err := agent.NewControllerWithLLM(effectiveLLMConfig(cfg), cfg.Server, "manager:test", agentsPath)
+	controller, err := agent.NewControllerWithLLM(cfg.EffectiveLLMConfig(), cfg.Server, "manager:test", agentsPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -305,7 +305,7 @@ func TestCreateManagerParticipantDefersRuntimeAndPreservesStoppedManager(t *test
 	if _, err := createManagerParticipant(context.Background(), agentsPath, imStatePath, cfg); err != nil {
 		t.Fatal(err)
 	}
-	controller, err = agent.NewControllerWithLLM(effectiveLLMConfig(cfg), cfg.Server, "manager:test", agentsPath)
+	controller, err = agent.NewControllerWithLLM(cfg.EffectiveLLMConfig(), cfg.Server, "manager:test", agentsPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -908,7 +908,7 @@ func stubEnsureStateDeps(t *testing.T) func() {
 
 func TestOnboardKeepsProviderServiceTransport(t *testing.T) {
 	cfg := config.Config{Models: config.LLMConfig{Default: "claude-api.model", Providers: map[string]config.ProviderConfig{"claude-api": {Preset: "claude-api", Region: "global", APIProtocol: "anthropic_messages", BaseURL: "https://api.anthropic.com/v1", APIKey: "test-key", Models: []string{"model"}}}}}
-	resolved := effectiveLLMConfig(cfg)
+	resolved := cfg.EffectiveLLMConfig()
 	if resolved.Providers["claude-api"].APIProtocol != "anthropic_messages" || resolved.Providers["claude-api"].Region != "global" {
 		t.Fatal("onboard discarded service transport")
 	}

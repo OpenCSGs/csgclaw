@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"csgclaw/internal/agentengine/contract"
+	"csgclaw/internal/agentsession"
 	"github.com/gorilla/websocket"
 )
 
@@ -34,7 +35,7 @@ func TestWorkerReplaysTerminalReceiptWithNativeOutput(t *testing.T) {
 	} {
 		t.Run(outcome.name, func(t *testing.T) {
 			state := t.TempDir()
-			dir := filepath.Join(state, "worker-history", "session_1")
+			dir := filepath.Join(state, "worker-history", "agent-agent_1", "session_1")
 			if err := os.MkdirAll(dir, 0o700); err != nil {
 				t.Fatal(err)
 			}
@@ -43,7 +44,7 @@ func TestWorkerReplaysTerminalReceiptWithNativeOutput(t *testing.T) {
 			}
 			body, err := json.Marshal(map[string]any{
 				"response_id": "run_1", "status": outcome.status, "error_code": outcome.errorCode,
-				"native_session": "thread_old", "native_turn": "turn_1", "source": "native",
+				"native_session": "thread_old", "native_turn": "turn_1",
 				"files": []attachment{{ID: "file_1"}},
 			})
 			if err != nil {
@@ -102,14 +103,17 @@ func TestWorkerHistoryPageRespectsSerializedSize(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			exec := executor{state: t.TempDir()}
 			request := frame{Agent: "agent_1", Session: "session_1"}
-			dir := filepath.Join(exec.state, "worker-history", request.Session)
+			dir := exec.receiptDir(request.Agent, request.Session)
 			if err := os.MkdirAll(dir, 0o700); err != nil {
 				t.Fatal(err)
 			}
 			const entries = 20
+			native := contract.NativeHistory{Session: "thread_1"}
+			exec.history = func(context.Context, string, string, string) (contract.NativeHistory, error) { return native, nil }
 			for i := range entries {
 				id := fmt.Sprintf("run_%02d", i)
-				body, err := json.Marshal(historyItem{Run: id, Status: "completed", Input: text, Output: text})
+				native.Turns = append(native.Turns, contract.NativeTurn{ID: id, Input: text, Output: text})
+				body, err := json.Marshal(receiptFields{Run: id, Status: "completed", NativeSession: native.Session, NativeTurn: id})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -156,7 +160,7 @@ func TestWorkerHistoryPageRespectsSerializedSize(t *testing.T) {
 func TestWorkerHistoryContinuesPastOversizedReceipt(t *testing.T) {
 	exec := executor{state: t.TempDir()}
 	req := frame{Agent: "agent_1", Session: "session_1"}
-	dir := filepath.Join(exec.state, "worker-history", req.Session)
+	dir := exec.receiptDir(req.Agent, req.Session)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -164,8 +168,11 @@ func TestWorkerHistoryContinuesPastOversizedReceipt(t *testing.T) {
 	for i := range files {
 		files[i] = fmt.Sprintf("%090d%04d", 0, i)
 	}
-	for _, item := range []historyItem{
-		{Run: "run_1", Status: "completed", Input: "earlier"},
+	exec.history = func(context.Context, string, string, string) (contract.NativeHistory, error) {
+		return contract.NativeHistory{Session: "thread_1", Turns: []contract.NativeTurn{{ID: "turn_1", Input: "earlier"}}}, nil
+	}
+	for _, item := range []receiptFields{
+		{Run: "run_1", Status: "completed", NativeSession: "thread_1", NativeTurn: "turn_1"},
 		{Run: "run_2", Status: "completed", InputFiles: files},
 	} {
 		data, err := json.Marshal(item)
@@ -213,7 +220,7 @@ func TestWorkerHistoryDoesNotDelayCancellation(t *testing.T) {
 			}
 		},
 	}
-	dir := filepath.Join(exec.state, "worker-history", "session_1")
+	dir := exec.receiptDir(exec.assigned, "session_1")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -287,9 +294,14 @@ func (workerTestConversation) Files() contract.FileInterface { return nil }
 
 func TestWorkerPersistsFailureBeforeDispatch(t *testing.T) {
 	request := frame{Agent: "agent_1", Session: "session_1", Run: "run_1"}
+	bindings, err := agentsession.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	exec := executor{
-		state:  t.TempDir(),
-		engine: workerTestEngine{conversation: workerTestConversation{}},
+		bindings: bindings,
+		state:    t.TempDir(),
+		engine:   workerTestEngine{conversation: workerTestConversation{}},
 		history: func(context.Context, string, string, string) (contract.NativeHistory, error) {
 			return contract.NativeHistory{}, errors.New("cannot open native history")
 		},
@@ -299,6 +311,9 @@ func TestWorkerPersistsFailureBeforeDispatch(t *testing.T) {
 		original = f
 		return nil
 	})
+	if binding, ok := bindings.Lookup("agent-agent_1", request.Session); !ok || !strings.HasPrefix(binding.ConversationKey, "conv_") {
+		t.Fatalf("missing server session binding: %+v", binding)
+	}
 	restarted := executor{state: exec.state}
 	var replayed frame
 	restarted.run(t.Context(), request, func(f frame) error {
@@ -317,7 +332,7 @@ type workerTestAgentCollection struct {
 }
 
 func (c workerTestAgentCollection) Get(context.Context, string, contract.AgentGetOptions) (contract.Agent, error) {
-	return contract.Agent{Spec: contract.AgentSpec{Runtime: contract.RuntimeSpec{Adapter: c.adapter}}}, nil
+	return contract.Agent{ID: "agent-agent_1", Spec: contract.AgentSpec{Role: contract.AgentRoleWorker, Runtime: contract.RuntimeSpec{Adapter: c.adapter}}}, nil
 }
 
 func TestWorkerRejectsRuntimeAdapterChangeForExistingAgent(t *testing.T) {
@@ -406,5 +421,28 @@ func TestWorkerHeartbeatsExpireHalfOpenSocketWithoutCancellingRun(t *testing.T) 
 	}
 	if exec.ready.Load() || exec.lastRun() != request.Run || turnCtx.Err() != nil {
 		t.Fatal("expired socket should clear readiness and leave the run available for reconnection")
+	}
+}
+
+func TestReceiptsAreScopedToCanonicalAgentAndSession(t *testing.T) {
+	exec := executor{state: t.TempDir()}
+	dir := exec.receiptDir("one", "sess")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeHistory(dir, "run", []byte(`{"response_id":"run","status":"completed"}`)); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		agent, session string
+		want           int
+	}{{"agent-one", "sess", 1}, {"two", "sess", 0}, {"one", "other", 0}} {
+		var page struct {
+			Data []historyItem `json:"data"`
+		}
+		raw := exec.readHistory(t.Context(), frame{Agent: tc.agent, Session: tc.session})
+		if err := json.Unmarshal(raw, &page); err != nil || len(page.Data) != tc.want {
+			t.Fatalf("history for %s/%s = %s", tc.agent, tc.session, raw)
+		}
 	}
 }

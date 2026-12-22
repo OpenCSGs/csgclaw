@@ -16,6 +16,7 @@ import (
 )
 
 func TestWorkerRetriesUnauthorizedWithRefreshedCredentialFile(t *testing.T) {
+	workerHome(t)
 	dir := t.TempDir()
 	tokenFile := filepath.Join(dir, "token")
 	if err := os.WriteFile(tokenFile, []byte("expired-test-credential"), 0600); err != nil {
@@ -49,7 +50,7 @@ models = ["fixture-model"]
 	defer stop()
 	err := NewCmd().Run(ctx, &command.Context{Stderr: io.Discard}, []string{
 		"--url", "ws" + strings.TrimPrefix(server.URL, "http"), "--computer", "computer_test",
-		"--token-file", tokenFile, "--state-dir", filepath.Join(dir, "state"),
+		"--token-file", tokenFile,
 	}, command.GlobalOptions{Config: configPath})
 	if err == nil || !strings.Contains(err.Error(), "HTTP 403") || !refreshed.Load() {
 		t.Fatalf("worker did not retry with the rotated credential, or retried a permanent rejection: %v", err)

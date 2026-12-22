@@ -2,11 +2,14 @@ package agents
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"os"
 	"testing"
 
 	"csgclaw/internal/apitypes"
 	"csgclaw/internal/config"
+	"csgclaw/internal/localstore"
 	agentruntime "csgclaw/internal/runtime"
 	hub "csgclaw/internal/template"
 )
@@ -194,6 +197,36 @@ func TestProvisionedTemplateAutoProfileOnCreateAndReload(t *testing.T) {
 	restored, err = svc.normalizeLoadedAgent(restored)
 	if err != nil || restored.AgentProfile.ModelID != "physical" || restored.AgentProfile.AutoProfile != "" {
 		t.Fatalf("reset selection = %s/%s, err=%v", restored.AgentProfile.ModelID, restored.AgentProfile.AutoProfile, err)
+	}
+}
+
+func TestReloadRestoresDeploymentModelForBoundTemplateOnly(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", os.Getenv("HOME"))
+	t.Setenv("OPENCSG_SANDBOX_TYPE", "csgclaw")
+	t.Setenv("TEMPLATE_ID", "official.worker")
+	t.Setenv("CSGCLAW_LLM_MODEL", "auto")
+	t.Setenv(config.AutoRoutingProfileEnv, "quality")
+	path, err := config.DefaultStatePath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := localstore.WriteSection(path, "agents", json.RawMessage(`{"items":[
+        {"id":"agent-bootstrap","name":"bootstrap","role":"worker","source_template_ref":"official.worker","runtime":{"kind":"codex"},"model_config":{"model_provider_id":"remote","model_id":"physical"}},
+        {"id":"agent-peer","name":"peer","role":"worker","source_template_ref":"official.worker","runtime":{"kind":"codex"},"model_config":{"model_provider_id":"remote","model_id":"physical"}}
+    ]}`)); err != nil {
+		t.Fatal(err)
+	}
+	svc, err := NewControllerWithLLM(config.LLMConfig{}, config.ServerConfig{}, "", path, WithProvisionedTemplateWorker("agent-bootstrap"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+	if got, ok := svc.Agent("bootstrap"); !ok || got.AgentProfile.ModelID != "auto" || got.AgentProfile.AutoProfile != "quality" {
+		t.Fatalf("bound model: %q/%q", got.AgentProfile.ModelID, got.AgentProfile.AutoProfile)
+	}
+	if got, ok := svc.Agent("peer"); !ok || got.AgentProfile.ModelID != "physical" || got.AgentProfile.AutoProfile != "" {
+		t.Fatalf("unbound model: %q/%q", got.AgentProfile.ModelID, got.AgentProfile.AutoProfile)
 	}
 }
 

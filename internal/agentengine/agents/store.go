@@ -461,7 +461,13 @@ func (w legacyWorker) toAgent() Agent {
 func (s *Repository) Reload() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	candidate := &Repository{creationDefaults: cloneCreationDefaults(s.creationDefaults), state: s.state, profileDefaults: cloneProfile(s.profileDefaults), normalizeProfileReference: s.normalizeProfileReference}
+	candidate := &Repository{
+		state:                     s.state,
+		creationDefaults:          cloneCreationDefaults(s.creationDefaults),
+		profileDefaults:           cloneProfile(s.profileDefaults),
+		normalizeProfileReference: s.normalizeProfileReference,
+		provisionedWorkerID:       s.provisionedWorkerID,
+	}
 	agents, err := candidate.readState()
 	if err != nil {
 		return err
@@ -677,7 +683,7 @@ func (s *Repository) rootAgentsStateLocked() rootAgentsState {
 	}
 	return rootAgentsState{
 		CreationDefaults: cloneCreationDefaults(s.creationDefaults),
-		ProfileDefaults:  compactPersistedProfileDefaults(s.profileDefaults),
+		ProfileDefaults:  compactPersistedProfileDefaults(s.catalogReferenceForLoadedProfile(s.profileDefaults)),
 		DetectionResults: append([]ProfileDetectionResult(nil), s.detectionResults...),
 		Items:            items,
 	}
