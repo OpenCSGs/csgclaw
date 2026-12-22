@@ -61,12 +61,14 @@ const conversation: IMConversation = {
 function Harness({
   room = conversation,
   availableAgents = agents,
+  previousOutput = false,
   initialThread = false,
   hasRoomTasks = false,
   onThreadClose = () => {},
 }: {
   room?: IMConversation;
   availableAgents?: typeof agents;
+  previousOutput?: boolean;
   initialThread?: boolean;
   hasRoomTasks?: boolean;
   onThreadClose?: () => void;
@@ -92,7 +94,15 @@ function Harness({
   return (
     <main className="chat-panel">
       <header className="chat-header">{tools.toolbar}</header>
-      <div className="messages" />
+      <div className="messages">
+        {previousOutput && (
+          <div data-message-id="prior" data-file-agent-id="alice">
+            <div className="message-content">
+              <a href="./previous.md">Earlier output</a>
+            </div>
+          </div>
+        )}
+      </div>
       <footer className="composer">
         <div ref={editorRef} role="textbox" contentEditable suppressContentEditableWarning />
       </footer>
@@ -116,10 +126,10 @@ function Harness({
   );
 }
 
-function MentionHarness() {
+function MentionHarness({ directFiles = false } = {}) {
   const editorRef = useRef<HTMLDivElement>(null);
   const mentions = useFileMentions({
-    scope: { roomID: "directory-mention-test", userID: "admin", agents, defaultAgentID: "alice" },
+    scope: { directFiles, roomID: "directory-mention-test", userID: "admin", agents, defaultAgentID: "alice" },
     editorRef,
     onSync: () => {},
     people: [],
@@ -183,7 +193,7 @@ describe("shared chat sidebar", () => {
     );
     await user.click(screen.getByRole("button", { name: /^README.md/ }));
     await user.click(screen.getByRole("button", { name: "Open file or directory" }));
-    await user.click(await screen.findByRole("menuitem", { name: "Visual Studio Code" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Open in VS Code" }));
     await waitFor(() =>
       expect(openFileLocation).toHaveBeenCalledWith(
         "sidebar-test",
@@ -271,6 +281,30 @@ describe("shared chat sidebar", () => {
         reference: expect.objectContaining({ source: "workspace", agent_id: "alice", path: "docs" }),
       }),
     ]);
+  });
+
+  it("keeps a structured file mention on Enter without looking up room attachments", async () => {
+    const user = userEvent.setup();
+    vi.mocked(fetchWorkspaceDirectory).mockResolvedValue({
+      entries: [{ name: "test 合同.docx", path: "test 合同.docx", type: "file" }],
+    });
+    vi.mocked(fetchRoomFiles).mockClear();
+    vi.mocked(fetchRoomFileMessages).mockClear();
+    render(<MentionHarness directFiles />, { wrapper: createQueryWrapper().wrapper });
+    const editor = screen.getByRole("textbox");
+    await user.click(editor);
+    await user.keyboard("@test");
+    await screen.findByRole("option", { name: /test 合同.docx/ });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(fetchRoomFiles).not.toHaveBeenCalled();
+    expect(fetchRoomFileMessages).not.toHaveBeenCalled();
+    await user.keyboard("{Enter}");
+    expect(parseComposerSegments(editor)).toContainEqual(
+      expect.objectContaining({
+        type: "file",
+        reference: expect.objectContaining({ source: "workspace", agent_id: "alice", path: "test 合同.docx" }),
+      }),
+    );
   });
 
   it("references directories with Enter, browses with Tab, and preserves IME composition", async () => {
@@ -575,6 +609,57 @@ describe("shared chat sidebar", () => {
     expect(screen.getByRole("tab", { name: "Files" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("button", { name: /^README.md/ })).toBeVisible();
   });
+  it("keeps an earlier output menu when a remote member joins the group", async () => {
+    vi.stubGlobal("csgclawDesktop", { getFilePath: () => "" });
+    try {
+      const user = userEvent.setup();
+      const local = { ...conversation, is_direct: false, configuration: { workspace_dir: "/shared" } };
+      const peers = [{ ...agents[0], runtime_kind: "codex" }];
+      const view = render(<Harness previousOutput room={local} availableAgents={peers} />, {
+        wrapper: createQueryWrapper().wrapper,
+      });
+      view.rerender(
+        <Harness previousOutput room={{ ...local, members: [...local.members, "remote"] }} availableAgents={peers} />,
+      );
+      vi.mocked(fetchFileLocation).mockClear();
+      await user.click(screen.getByRole("link", { name: "Earlier output" }));
+      expect(await screen.findByRole("menuitem", { name: "Copy file contents" })).toBeVisible();
+      expect(fetchFileLocation).toHaveBeenCalledWith(
+        local.id,
+        expect.objectContaining({ agent_id: "alice", path: "previous.md" }),
+        "",
+        expect.any(AbortSignal),
+        "/shared",
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("preserves sidebar references in a local shared workspace draft", async () => {
+    vi.stubGlobal("csgclawDesktop", { getFilePath: () => "" });
+    try {
+      const user = userEvent.setup();
+      const room = { ...conversation, is_direct: false, configuration: { workspace_dir: "/shared" } };
+      const peers = [{ ...agents[0], runtime_kind: "codex" }];
+      render(<Harness room={room} availableAgents={peers} />, { wrapper: createQueryWrapper().wrapper });
+      const editor = screen.getByRole("textbox");
+      await user.click(editor);
+      await user.click(screen.getByRole("button", { name: "Files" }));
+      await user.click(await screen.findByRole("button", { name: "Reference file README.md" }));
+      await waitFor(() =>
+        expect(parseComposerSegments(editor)).toContainEqual(
+          expect.objectContaining({
+            type: "file",
+            reference: expect.objectContaining({ agent_id: "alice", path: "README.md" }),
+          }),
+        ),
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("inserts a source-bound file reference at the saved caret without losing surrounding text", async () => {
     const user = userEvent.setup();
     render(<Harness />, { wrapper: createQueryWrapper().wrapper });

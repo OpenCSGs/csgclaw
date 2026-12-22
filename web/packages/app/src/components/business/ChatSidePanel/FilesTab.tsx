@@ -121,21 +121,30 @@ export function FilesTab({
         className={chatSidePanelStyles["chat-files-row"]}
         key={reference.source === "workspace" ? reference.path : reference.attachment_id}
       >
-        <button
-          type="button"
-          className={chatSidePanelStyles["chat-files-open"]}
-          onClick={() =>
-            onPreview(filePreviewItem(scope.roomID, reference, size, mediaType, token, scope.workspaceDir))
-          }
-          title={reference.label}
+        <WorkspacePathActions
+          roomID={scope.roomID}
+          accountKey={scope.workspaceAccess?.accountKey}
+          workspaceDir={scope.workspaceDir}
+          reference={reference}
+          token={token}
+          t={t}
         >
-          <span className={chatSidePanelStyles["chat-file-glyph"]}>
-            <FileTypeIcon name={name} mediaType={mediaType} />
-          </span>
-          <span className={chatSidePanelStyles["chat-file-name"]}>{name}</span>
-          <small>{formatAttachmentSize(size)}</small>
-        </button>
-        {referenceButton(name, reference)}
+          <button
+            type="button"
+            className={chatSidePanelStyles["chat-files-open"]}
+            onClick={() =>
+              onPreview(filePreviewItem(scope.roomID, reference, size, mediaType, token, scope.workspaceDir))
+            }
+            title={reference.label}
+          >
+            <span className={chatSidePanelStyles["chat-file-glyph"]}>
+              <FileTypeIcon name={name} mediaType={mediaType} />
+            </span>
+            <span className={chatSidePanelStyles["chat-file-name"]}>{name}</span>
+            <small>{formatAttachmentSize(size)}</small>
+          </button>
+          {referenceButton(name, reference)}
+        </WorkspacePathActions>
       </div>
     );
   }

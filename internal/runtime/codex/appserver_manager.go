@@ -1461,6 +1461,9 @@ func (m *appServerManager) handleAppServerDynamicToolCall(runtimeID string, live
 		if err != nil {
 			return appServerDynamicToolResponse(false, fmt.Sprintf("File publication failed for %q: %s. Check that the file exists and is a readable regular file inside the Runtime workspace, then retry with its workspace-relative path.", file.Path, err)), nil
 		}
+		if publication.local {
+			return appServerDynamicToolResponse(true, "The desktop will show a link to this workspace file. Leave the file in place. No upload or extra link is needed."), nil
+		}
 		return appServerDynamicToolResponse(true, "File snapshotted for delivery to the current conversation."), nil
 	case <-ctx.Done():
 		return appServerDynamicToolResponse(false, "File publication canceled."), nil

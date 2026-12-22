@@ -59,7 +59,7 @@ export function useFileMentions({
   const listing = useWorkspaceDirectory(scope, agentID, directory, Boolean(roomID && hasQuery && !automaticWorkspace));
   const entries = listing.data?.entries;
   useEffect(() => {
-    if (!roomID || queryText === undefined) return;
+    if (!roomID || queryText === undefined || scope?.directFiles) return;
     const abort = new AbortController();
     setAttachments([]);
     setAttachmentFailed(false);
@@ -76,7 +76,7 @@ export function useFileMentions({
       clearTimeout(timer);
       abort.abort();
     };
-  }, [roomID, queryText, readFiles]);
+  }, [roomID, queryText, readFiles, scope?.directFiles]);
   const candidates = useMemo<Candidate[]>(
     () => [
       ...people.map((user) => ({ kind: "person" as const, user })),
@@ -108,13 +108,13 @@ export function useFileMentions({
                 sourceLabel: scope?.agents.find((agent) => agent.id === agentID)?.name ?? agentID,
               },
         ),
-      ...attachments.slice(0, 20).map((file) => ({
+      ...(scope?.directFiles ? [] : attachments).slice(0, 20).map((file) => ({
         kind: "file" as const,
         reference: { source: "attachment" as const, attachment_id: file.id, name: file.name, label: file.name },
         sourceLabel: t("chatConversationFiles"),
       })),
     ],
-    [people, entries, attachments, filter, agentID, scope?.agents, t],
+    [people, entries, attachments, filter, agentID, scope?.agents, scope?.directFiles, t],
   );
   function sync() {
     if (!scope) return;
@@ -169,6 +169,7 @@ export function useFileMentions({
             { type: "file" as const, reference: candidate.reference, text: `@${candidate.reference.label}` },
             { type: "text" as const, text: " " },
           ];
+    // Membership and the file transfer policy can change while drafting.
     insertComposerSegmentsAtSelection(segments);
     onSync();
     sync();

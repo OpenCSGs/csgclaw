@@ -3,7 +3,9 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"time"
 )
@@ -28,12 +30,21 @@ function run(argv) {
   const label = ObjC.unwrap($.NSFileManager.defaultManager.displayNameAtPath(path)).replace(/\.app$/, '');
   result.push({id: 'app:' + path, label: label, default: path === preferred});
  }
+ const editor = workspace.URLForApplicationWithBundleIdentifier("com.microsoft.VSCode");
+ if (editor && editor.path) {
+  const id = "app:" + ObjC.unwrap(editor.path);
+  if (!result.some(item => item.id === id)) result.push({id, label: "Visual Studio Code"});
+ }
  return JSON.stringify(result);
 }`
 
 func associatedWorkspaceApplications(ctx context.Context, path string) []workspaceOpenTarget {
 	if runtime.GOOS != "darwin" {
-		return platformFileApplications(ctx, path)
+		targets := platformFileApplications(ctx, path)
+		if codeExecutable() != "" {
+			targets = append(targets, workspaceOpenTarget{ID: "vscode", Label: "Visual Studio Code"})
+		}
+		return targets
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
@@ -46,4 +57,26 @@ func associatedWorkspaceApplications(ctx context.Context, path string) []workspa
 		return nil
 	}
 	return apps
+}
+
+// Only advertise a locally installed editor. The client supplies a target ID,
+// never an executable name or command line.
+func codeExecutable() string {
+	switch runtime.GOOS {
+	case "linux":
+		if command, err := exec.LookPath("code"); err == nil {
+			return command
+		}
+	case "windows":
+		for _, base := range []string{filepath.Join(os.Getenv("LOCALAPPDATA"), "Programs"), os.Getenv("ProgramFiles"), os.Getenv("ProgramFiles(x86)")} {
+			if !filepath.IsAbs(base) {
+				continue
+			}
+			file := filepath.Join(base, "Microsoft VS Code", "Code.exe")
+			if info, err := os.Stat(file); err == nil && info.Mode().IsRegular() {
+				return file
+			}
+		}
+	}
+	return ""
 }

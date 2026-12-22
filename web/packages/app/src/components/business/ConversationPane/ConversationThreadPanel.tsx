@@ -433,6 +433,7 @@ export function ConversationThreadPanel({
         {visibleRoot ? (
           <div className={conversationThreadsStyles["thread-root"]}>
             <ThreadMessage
+              roomID={thread?.room_id || fileScope?.roomID}
               message={visibleRoot}
               onQuestionSettled={onQuestionSettled}
               showTurnProgress={!collaboration}
@@ -475,6 +476,7 @@ export function ConversationThreadPanel({
               }
               return (
                 <ThreadMessage
+                  roomID={thread?.room_id || fileScope?.roomID}
                   key={message.id}
                   rateLimited={Boolean(rateLimit?.id && message.id === rateLimit.id)}
                   onDraftRetry={canDraftRetry ? draftRetry : undefined}
@@ -719,6 +721,7 @@ export function ConversationThreadPanel({
 }
 
 type ThreadMessageProps = {
+  roomID?: string;
   rateLimited?: boolean;
   onDraftRetry?: () => void;
   footer?: React.ReactNode;
@@ -742,6 +745,7 @@ type ThreadMessageProps = {
 };
 
 function ThreadMessage({
+  roomID,
   rateLimited,
   onDraftRetry,
   footer,
@@ -781,6 +785,7 @@ function ThreadMessage({
     <div
       className={`thread-message ${own ? "own" : ""} ${compact ? "compact" : ""}`.trim()}
       data-message-id={message.id || undefined}
+      data-file-agent-id={messageAgent?.id || undefined}
     >
       {relay ? (
         <RelayAvatar
@@ -887,6 +892,8 @@ function ThreadMessage({
           />
         )}
         <ConversationMessageActions
+          roomID={roomID}
+          attachments={isVideoGeneration ? undefined : message.attachments}
           leading={footer}
           showTokenUsage={showTurnProgress}
           metadata={message.metadata}

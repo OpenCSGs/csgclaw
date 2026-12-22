@@ -1,6 +1,7 @@
 package im
 
 import (
+	"csgclaw/internal/apitypes"
 	"csgclaw/internal/modelcap"
 	"fmt"
 	"testing"
@@ -575,5 +576,15 @@ func TestCompactionSystemCardsNeverDispatchAgentWork(t *testing.T) {
 			default:
 			}
 		})
+	}
+}
+
+func TestGroupDesktopFilesKeepPathMode(t *testing.T) {
+	msg := Message{ID: "message", Content: "read D:/data/probe.docx", Metadata: map[string]any{"local_file_paths": true}}
+	for _, kind := range []apitypes.RoomType{apitypes.RoomTypeFree, apitypes.RoomTypeOnDemand, apitypes.RoomTypeAutonomous, apitypes.RoomTypeScion} {
+		event := messageEventForParticipant(Room{ID: "group", Type: kind}, User{ID: "user-admin"}, msg, "worker")
+		if !event.DirectFiles || len(event.Attachments) != 0 {
+			t.Fatalf("%s: unexpected file handling %+v", kind, event)
+		}
 	}
 }

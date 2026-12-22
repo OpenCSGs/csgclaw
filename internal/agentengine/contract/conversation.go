@@ -134,6 +134,7 @@ type TurnModel struct {
 
 // TurnRequest contains conversation identity and caller-normalized input.
 type TurnRequest struct {
+	DirectFiles       bool                  `json:"-"`
 	ImageToolGuidance string                `json:"-"`
 	VideoToolGuidance string                `json:"-"`
 	VideoRetry        *VideoGenerationRetry `json:"-"`
@@ -353,6 +354,9 @@ type TurnResult struct {
 
 	// RuntimeFiles transfers immutable snapshots from the Adapter to Engine.
 	RuntimeFiles []*OutputFile `json:"-"`
+
+	// WorkspacePaths are live, workspace-relative outputs for the local desktop.
+	WorkspacePaths []string `json:"-"`
 
 	// RuntimeText preserves authoritative native message identities for
 	// in-process delivery, including text recovered from native history.

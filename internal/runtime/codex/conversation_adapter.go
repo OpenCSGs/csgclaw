@@ -8,6 +8,7 @@ import (
 	"csgclaw/internal/agentengine/contract"
 	"csgclaw/internal/diagnostics"
 	"csgclaw/internal/modelprovider"
+	workerworkspace "csgclaw/internal/runtime/workspace"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -50,12 +51,13 @@ type ConversationAdapter struct {
 	runtime   ConversationBackend
 }
 
-// File tools wait for the Adapter to authorize and snapshot the source before
+// File tools wait for the Adapter to authorize the link or snapshot before
 // acknowledging success. Keep this receipt scoped to the originating turn.
 type filePublication struct {
-	file activity.RuntimeFile
-	ctx  context.Context
-	done chan error
+	local bool // Published before the receipt is sent on done.
+	file  activity.RuntimeFile
+	ctx   context.Context
+	done  chan error
 }
 
 func (a *ConversationAdapter) Run(ctx context.Context, request contract.TurnRequest, sink contract.EventSink) contract.TurnResult {
@@ -134,7 +136,7 @@ func (a *ConversationAdapter) Run(ctx context.Context, request contract.TurnRequ
 				return result
 			}
 			filesOwned = false
-			return contract.TurnResult{Status: contract.TurnSucceeded, Output: output.String(), Dispatched: dispatched, RuntimeFiles: files, RuntimeText: output.messageSnapshots()}
+			return contract.TurnResult{Status: contract.TurnSucceeded, Output: output.String(), Dispatched: dispatched, RuntimeFiles: files, WorkspacePaths: output.workspacePaths, RuntimeText: output.messageSnapshots()}
 		}
 		select {
 		case <-accepted:
@@ -269,6 +271,32 @@ func (a *ConversationAdapter) handleEvent(ctx context.Context, request contract.
 		fileCtx := ctx
 		if publication != nil {
 			fileCtx = publication.ctx
+		}
+		if request.DirectFiles {
+			root, err := a.workspaceDir(fileCtx)
+			var path string
+			if err == nil {
+				path, err = workerworkspace.LocalOutput(root, runtimeFile.Path)
+			}
+			if err == nil {
+				err = fileCtx.Err()
+			}
+			if err != nil {
+				failure := a.runtimeFileUnavailable(fileCtx, runtimeFile.Path, "local_path", err)
+				if publication != nil {
+					publication.done <- failure
+					return nil
+				}
+				return &contract.TurnResult{Status: contract.TurnFailed, Error: failure}
+			}
+			if path != "" {
+				output.workspacePaths = append(output.workspacePaths, path)
+				if publication != nil {
+					publication.local = true
+					publication.done <- nil
+				}
+				return nil
+			}
 		}
 		file, fileErr := a.authorizeOutputFile(fileCtx, runtimeFile)
 		if publication != nil {

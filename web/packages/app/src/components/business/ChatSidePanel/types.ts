@@ -11,6 +11,7 @@ export type ChatFileScope = {
   workspaceAccess?: WorkspaceAccess;
   automaticWorkspace?: boolean;
   direct?: boolean;
+  directFiles?: boolean;
   sharedWorkspace?: boolean;
   userID: string;
   agents: ChatFileAgent[];

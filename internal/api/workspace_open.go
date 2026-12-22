@@ -188,6 +188,11 @@ func (h *Handler) launchWorkspaceTarget(w http.ResponseWriter, r *http.Request, 
 
 // Build argument vectors, never shell command strings, including for terminal paths.
 func workspaceOpenCommand(goos, path, target string, directory bool) (string, []string, error) {
+	if target == "vscode" && !directory && runtime.GOOS == goos {
+		if code := codeExecutable(); code != "" {
+			return code, []string{"--", path}, nil
+		}
+	}
 	parent := path
 	if !directory {
 		parent = filepath.Dir(path)

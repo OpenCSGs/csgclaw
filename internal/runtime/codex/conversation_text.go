@@ -134,6 +134,7 @@ func (b *conversationText) String() string {
 }
 
 type conversationOutput struct {
+	workspacePaths []string
 	conversationText
 	tools          map[string]bool // Native tool ID to whether its result was delivered.
 	reconciledText bool            // The terminal history has been offered to buffering consumers.
