@@ -2,6 +2,7 @@
 package updates
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -71,6 +72,18 @@ type Result struct {
 	TargetName string `json:"targetName"`
 	Status     string `json:"status"`
 	Error      string `json:"error,omitempty"`
+}
+
+// RecordErrorCode keeps the same recovery guidance across scans, previews
+// and individual targets, including errors wrapped by the installer.
+func RecordErrorCode(err error) string {
+	if !errors.Is(err, installstate.ErrInvalidRecords) {
+		return ""
+	}
+	if installstate.CanRecoverRecords(err) {
+		return "skill_records_invalid"
+	}
+	return "skill_records_repair_required"
 }
 
 // SourcePath only resolves origins belonging to the currently selected Hub.
@@ -271,7 +284,7 @@ func Apply(ctx context.Context, conn Connection, decision Decision, info Info, w
 		})
 		if err != nil {
 			result.Status = "failed"
-			result.Error = err.Error()
+			result.Error = cmp.Or(RecordErrorCode(err), err.Error())
 		}
 		results = append(results, result)
 	}

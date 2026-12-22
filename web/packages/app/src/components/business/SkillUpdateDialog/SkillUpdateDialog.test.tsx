@@ -237,3 +237,32 @@ it("explains a stale preview error returned by the API", async () => {
   expect(screen.getByText(t("skillUpdatesChanged"))).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: t("skillUpdatesConfirmUpdate") })).not.toBeInTheDocument();
 });
+
+it.each(["zh", "en"] as const)(
+  "shows manual index repair guidance for preview and apply failures in %s",
+  async (locale) => {
+    const t = createTranslator(locale);
+    const code = "skill_records_repair_required";
+    const hint = t("errors.skill_records_repair_required");
+    const names = ["writer"];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json({ error: { code } }, { status: 409 })),
+    );
+    const first = render(<SkillUpdateDialog names={names} t={t} onClose={vi.fn()} />, createQueryWrapper());
+    expect(await screen.findByRole("alert")).toHaveTextContent(hint);
+    first.unmount();
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_input: string, init?: RequestInit) =>
+        init?.method === "POST"
+          ? Response.json({ results: [{ name: "writer", status: "failed", error: code }] })
+          : Response.json(info("writer")),
+      ),
+    );
+    render(<SkillUpdateDialog names={names} t={t} onClose={vi.fn()} />, createQueryWrapper());
+    await userEvent.click(await screen.findByRole("button", { name: t("skillUpdatesConfirmUpdate") }));
+    expect(await screen.findByText(hint)).toBeInTheDocument();
+  },
+);
