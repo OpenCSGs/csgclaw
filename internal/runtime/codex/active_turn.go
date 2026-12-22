@@ -68,6 +68,15 @@ type routeBinding struct {
 	cancel context.CancelFunc
 }
 
+func (s *liveSession) closeRoutes() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.routesClosed = true
+	for thread := range s.routeBindings {
+		s.releaseRouteLocked(thread)
+	}
+}
+
 func (s *liveSession) releaseRouteLocked(thread string) {
 	if b, ok := s.routeBindings[thread]; ok {
 		b.cancel()

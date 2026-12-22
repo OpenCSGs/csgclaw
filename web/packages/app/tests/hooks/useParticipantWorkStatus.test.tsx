@@ -44,7 +44,7 @@ describe("useParticipantWorkStatus", () => {
     act(() =>
       result.current.handleRealtimeEvent({
         type: "participant.work.snapshot",
-        active_work: [workEvent({ lease_id: "other", room_id: "room-2" }).work!],
+        active_work: [{ ...workEvent({ lease_id: "other", room_id: "room-2" }).work!, reason: "" }],
       }),
     );
     expect(result.current.workingParticipantsForRoom("room-1")).toHaveLength(0);

@@ -304,6 +304,10 @@ func skillUpdateErrorCode(err error) string {
 
 func writeSkillUpdateError(w http.ResponseWriter, err error) {
 	if errors.Is(err, installstate.ErrInvalidRecords) {
+		if !installstate.CanRecoverRecords(err) {
+			writeCodedAPIError(w, http.StatusConflict, "skill_records_repair_required", "Back up the skills directory, then repair .skillhub-lock.json or restore it from a compatible backup. The original file was preserved.")
+			return
+		}
 		writeCodedAPIError(w, http.StatusConflict, "skill_records_invalid", "Local skill installation records are damaged. Restart CSGClaw to recover the index.")
 		return
 	}

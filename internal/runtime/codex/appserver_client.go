@@ -23,8 +23,9 @@ type appServerClient struct {
 	pending map[int64]*appServerPendingRequest
 	closed  error
 
-	onNotification  func(appServerNotification)
-	onServerRequest func(appServerServerRequest) (any, error)
+	onAbandonedThread func(string)
+	onNotification    func(appServerNotification)
+	onServerRequest   func(appServerServerRequest) (any, error)
 }
 
 type appServerPendingRequest struct {
@@ -148,8 +149,29 @@ func (c *appServerClient) call(ctx context.Context, method string, params any, p
 		}
 		return result.result, nil
 	case <-ctx.Done():
-		c.removePending(id)
+		if c.onAbandonedThread != nil && (method == "thread/start" || method == "thread/resume") {
+			go c.discardThreadResponse(id, pending)
+		} else {
+			c.removePending(id)
+		}
 		return nil, ctx.Err()
+	}
+}
+
+// Let Stop cancel a blocked preparation immediately. Only the cleanup needs
+// the server's eventual ID, and it must not keep a dead transport alive.
+func (c *appServerClient) discardThreadResponse(id int64, pending *appServerPendingRequest) {
+	timer := time.NewTimer(appServerTurnInterruptTimeout)
+	defer timer.Stop()
+	select {
+	case result := <-pending.ch:
+		if result.err == nil {
+			if thread, err := appServerThreadIDFromResult(result.result); err == nil {
+				c.onAbandonedThread(thread)
+			}
+		}
+	case <-timer.C:
+		c.removePending(id)
 	}
 }
 

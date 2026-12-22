@@ -285,7 +285,7 @@ func writeSessionEdit(path, id string, messages []Message, edit sessionEdit, sta
 	if err != nil {
 		return sessionCursor{}, err
 	}
-	c.info, err = os.Lstat(path)
+	c.info, err = committedSessionInfo(path)
 	return c, err
 }
 

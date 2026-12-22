@@ -526,3 +526,54 @@ func TestAppendRollbackProtectsCommittedPrefix(t *testing.T) {
 		})
 	}
 }
+
+func TestSessionCursorRejectsReplacementWithSameStamp(t *testing.T) {
+	for _, mode := range []string{"snapshot", "append", "replace"} {
+		t.Run(mode, func(t *testing.T) {
+			s, path := newSessionFixture(t)
+			send := func(id, text string) error {
+				_, err := s.DeliverMessage(DeliverMessageRequest{RoomID: "a", SenderID: AdminUserID, MessageID: id, Content: text})
+				return err
+			}
+			if mode != "snapshot" {
+				if err := send("second", "two"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if mode == "replace" {
+				if err := send("second", "edited"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			file := filepath.Join(filepath.Dir(path), sessionRelativePath("a"))
+			info, err := os.Stat(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			altered := bytes.ReplaceAll(b, []byte("first"), []byte("other"))
+			if bytes.Equal(b, altered) {
+				t.Fatal("missing fixture")
+			}
+			tmp := file + ".external"
+			if err = os.WriteFile(tmp, altered, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err = os.Chtimes(tmp, info.ModTime(), info.ModTime()); err != nil {
+				t.Fatal(err)
+			}
+			if err = os.Rename(tmp, file); err != nil {
+				t.Fatal(err)
+			}
+			if err := send("third", "three"); err == nil {
+				t.Fatal("appended to replaced file")
+			}
+			if got, err := os.ReadFile(file); err != nil || !bytes.Equal(got, altered) {
+				t.Fatal("replacement was modified")
+			}
+		})
+	}
+}

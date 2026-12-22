@@ -107,7 +107,16 @@ export function useParticipantWorkStatus({ agents, users }: UseParticipantWorkSt
           pendingWork.current.clear();
           dispatch({ type: "reset" });
         }
-        for (const work of snapshot ? event.active_work! : [event.work!]) {
+        // Snapshots describe live leases without a transition reason.
+        const updates = snapshot
+          ? event.active_work!.map(
+              (work): ParticipantWorkUpdate => ({
+                ...work,
+                reason: work.reason === "" ? "started" : work.reason,
+              }),
+            )
+          : [event.work!];
+        for (const work of updates) {
           [work.participant_id, work.user_id].forEach((value) => {
             const id = String(value || "").trim();
             if (id) {

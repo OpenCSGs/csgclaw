@@ -55,9 +55,6 @@ func (q *gatewayScheduler) acquire(req *http.Request, budget time.Duration) (fun
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if budget <= 0 {
-		return nil, context.DeadlineExceeded
-	}
 	meta, _ := ctx.Value(modelRequestContextKey{}).(modelRequestContext)
 	ticket := &gatewayTicket{agent: meta.agent, model: meta.model, background: ctx.Value(titleRequestKey{}) == true || ctx.Value(memoryRequestKey{}) == true, queued: time.Now(), ready: make(chan struct{})}
 	key := gatewayAccountKey(req)
@@ -91,6 +88,12 @@ func (q *gatewayScheduler) acquire(req *http.Request, budget time.Duration) (fun
 		}
 		q.dispatch(key, a)
 	})
+	// A retry can consume the entire waiting budget. It can still run now,
+	// but it must never spend additional time waiting for a slot.
+	if queued && budget <= 0 {
+		release()
+		return nil, context.DeadlineExceeded
+	}
 	if queued {
 		finish := diagnostics.Measure(ctx, "model.gateway_queue", "csgclaw")
 		timer := time.NewTimer(budget)

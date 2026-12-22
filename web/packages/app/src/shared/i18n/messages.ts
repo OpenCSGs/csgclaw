@@ -4582,6 +4582,8 @@ export const messages = {
       forbidden: "当前账号没有执行此操作的权限，请联系管理员。",
       context_length_exceeded: "本次内容超过模型容量，请拆分输入、检查模型设置或选择容量更大的模型。已有对话已保留。",
       skills_recovery_required: "此智能体的技能恢复未完成，已暂停使用。请保留原目录，导出诊断。修复后可单独重试启动。",
+      skill_records_repair_required:
+        "技能清单格式不兼容，原文件已保留。请先备份技能目录，再修复 .skillhub-lock.json 或从兼容备份恢复该文件。",
       skill_records_invalid: "本地技能清单损坏。请重启 CSGClaw 以备份并恢复清单。",
       context_compaction_unavailable: "当前无法手动压缩上下文，请刷新后重试。",
       context_compaction_forbidden: "无法压缩此会话或成员的上下文。",
@@ -9440,6 +9442,8 @@ export const messages = {
         "The input exceeds this model's context window. Split the input, check the model settings, or choose a larger model. Your history is preserved.",
       skills_recovery_required:
         "This agent is paused because skill recovery is incomplete. Keep its files, export diagnostics, then retry this agent after repair.",
+      skill_records_repair_required:
+        "The skill index format is incompatible. The original file was preserved. Back up the skills directory, then repair .skillhub-lock.json or restore it from a compatible backup.",
       skill_records_invalid: "Local skill records are damaged. Restart CSGClaw to back up and recover the index.",
       context_compaction_unavailable: "Manual context compaction is unavailable. Refresh and try again.",
       context_compaction_forbidden: "Context compaction is not available for this conversation or member.",

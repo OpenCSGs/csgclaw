@@ -47,6 +47,8 @@ type Service struct {
 	roster       func(string) (Roster, bool)
 	send         func(Projection) error
 	closingRooms map[string]bool
+	// pendingUsage is the parent total already observed but not yet checkpointed.
+	pendingUsage map[string]workerUsage
 	// pendingDelivery marks rooms whose durable events have not been fully
 	// projected yet. A no-op mutation must still retry delivery while this is
 	// set (for example, retrying a report whose first delivery failed), but
@@ -425,7 +427,7 @@ func (s *Service) Dispatch(room, id, assignee string) error {
 			return fmt.Errorf("review the submitted result before dispatching again")
 		}
 		setBudget(&a.Root, len(a.Children))
-		if exhausted(a.Root) {
+		if s.pendingUsage[a.Root.ID].exhausts(&a.Root) {
 			return ErrWorkerBudget
 		}
 		if !dependenciesReady(a, t) {

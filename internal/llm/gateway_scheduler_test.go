@@ -303,3 +303,26 @@ func TestGatewayPartialSSEPausesNewRequestsWithoutReplaying(t *testing.T) {
 		}
 	})
 }
+
+func TestGatewayRetryAtBudget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var scheduler gatewayScheduler
+		var retry gatewayRetryQueue
+		req := schedulerRequest(t.Context(), "agent", "model", "test")
+		const remaining = 30 * time.Second
+		delay, ok := retry.schedule(req, "user_g_rate_limit_exceeded", 1, remaining, remaining)
+		if !ok || delay != remaining {
+			t.Fatalf("lost reset window: %v %v", delay, ok)
+		}
+		scheduler.cooldown(req, "user_g_rate_limit_exceeded", delay)
+		time.Sleep(delay)
+		release, err := scheduler.acquire(req, remaining-delay)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer release()
+		if _, err = scheduler.acquire(req, 0); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("waited after budget exhaustion: %v", err)
+		}
+	})
+}

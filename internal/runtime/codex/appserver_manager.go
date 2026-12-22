@@ -182,7 +182,11 @@ func (m *appServerManager) Start(ctx context.Context, spec SessionSpec) (*Sessio
 		return nil, fmt.Errorf("prepare codex app-server command: %w", err)
 	}
 	cmd.Dir = spec.WorkspaceDir
-	cmd.Env = codexProxyEnvironment(environment, spec.Profile.Env["CSGCLAW_BASE_URL"])
+	callbackURL := spec.Profile.Env["CSGCLAW_BASE_URL"]
+	if m.router != nil {
+		callbackURL = m.router.server.callbackURL
+	}
+	cmd.Env = codexProxyEnvironment(environment, callbackURL)
 	if telemetry != nil {
 		// Keep completed-turn exports timely; this does not block the turn itself.
 		cmd.Env = append(cmd.Env, "OTEL_BSP_SCHEDULE_DELAY=1000")
@@ -229,6 +233,7 @@ func (m *appServerManager) Start(ctx context.Context, spec SessionSpec) (*Sessio
 	live.diagnosticObserver, live.telemetry = diagnosticObserver, telemetry
 	live.cmd, live.stdin, live.stderr = cmd, stdin, workerLog
 	if m.router != nil {
+		appClient.onAbandonedThread = m.router.unsubscribeUnbound
 		appClient.onNotification = m.router.notify
 		appClient.onServerRequest = m.router.callback
 	} else {
@@ -333,7 +338,13 @@ func newLiveSession(spec SessionSpec, appClient *appServerClient) *liveSession {
 
 func startedSession(spec SessionSpec, saved sessionMetadata, extensionDigests map[string]string, pid int) *Session {
 	now := time.Now().UTC()
+	for key, id := range saved.ConversationSessions {
+		if spec.ConversationSessions[key] != id {
+			saved.archiveThread(key, id)
+		}
+	}
 	return &Session{
+		historicalThreads:              maps.Clone(saved.HistoricalThreads),
 		PreserveSkills:                 spec.PreserveSkills,
 		RuntimeID:                      spec.RuntimeID,
 		AgentID:                        spec.AgentID,
@@ -463,6 +474,7 @@ func (live *liveSession) snapshot() *Session {
 	}
 	cloned := *live.session
 	cloned.ExtensionDigests = maps.Clone(cloned.ExtensionDigests)
+	cloned.historicalThreads = maps.Clone(live.session.historicalThreads)
 	return &cloned
 }
 
@@ -475,17 +487,11 @@ func (m *appServerManager) Prompt(ctx context.Context, handle SessionHandle, req
 	if err != nil {
 		return PromptResponse{}, err
 	}
-	if live.shared != nil {
-		live.calls.RLock()
-		defer live.calls.RUnlock()
-		if live.lifetime.Err() != nil {
-			return PromptResponse{}, os.ErrNotExist
-		}
-		child, cancel := context.WithCancel(ctx)
-		stop := context.AfterFunc(live.lifetime, cancel)
-		defer func() { stop(); cancel() }()
-		ctx = child
+	ctx, end, err := live.beginCall(ctx)
+	if err != nil {
+		return PromptResponse{}, err
 	}
+	defer end()
 	if m.deps.BeforePrompt != nil {
 		if err := m.deps.BeforePrompt(ctx, handle); err != nil {
 			return PromptResponse{}, err
@@ -630,6 +636,33 @@ func (m *appServerManager) EnsureEngineSession(ctx context.Context, handle Sessi
 	return m.ensureSession(ctx, handle, conversationKey, true)
 }
 
+// Both Prompt and EnsureSession can prepare the default thread. Hold the
+// read lock at the entry point only, so a pending Stop never blocks a nested read.
+func (live *liveSession) beginCall(ctx context.Context) (context.Context, func(), error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if live.shared == nil {
+		return ctx, func() {}, nil
+	}
+	live.calls.RLock()
+	if live.lifetime.Err() != nil {
+		live.calls.RUnlock()
+		return nil, nil, os.ErrNotExist
+	}
+	child, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(live.lifetime, func() {
+		// A crash closes done and fails the transport before retiring the
+		// logical session. Keep its exit diagnostics ahead of synthetic cancellation.
+		select {
+		case <-live.done:
+		default:
+			cancel()
+		}
+	})
+	return child, func() { stop(); cancel(); live.calls.RUnlock() }, nil
+}
+
 func (m *appServerManager) ensureDefaultThread(ctx context.Context, live *liveSession) (string, error) {
 	live.mu.Lock()
 	id, loaded := live.session.SessionID, live.defaultThreadLoaded
@@ -674,6 +707,11 @@ func (m *appServerManager) ensureSession(ctx context.Context, handle SessionHand
 		return "", err
 	}
 
+	ctx, end, err := live.beginCall(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer end()
 	conversationKey = strings.TrimSpace(conversationKey)
 	if conversationKey == "" {
 		return m.ensureDefaultThread(ctx, live)
@@ -727,6 +765,9 @@ func (m *appServerManager) ensureSession(ctx context.Context, handle SessionHand
 	meta := live.currentMetadata()
 	if meta.ConversationSessions == nil {
 		meta.ConversationSessions = make(map[string]string)
+	}
+	if previous != threadID {
+		meta.archiveThread(conversationKey, previous)
 	}
 	meta.ConversationSessions[conversationKey] = threadID
 	if withFileTools {
@@ -842,6 +883,11 @@ func (m *appServerManager) ResetConversationHistory(ctx context.Context, handle 
 		return err
 	}
 
+	_, end, err := live.beginCall(ctx)
+	if err != nil {
+		return err
+	}
+	defer end()
 	return m.removeConversationBindings(live, conversationKey, "")
 }
 
@@ -869,7 +915,11 @@ func (m *appServerManager) removeConversationBindings(live *liveSession, logical
 		return nil
 	}
 	live.mu.Unlock()
-	if err := m.saveSessionMetadata(live, live.currentMetadata()); err != nil {
+	meta := live.currentMetadata()
+	for _, item := range removed {
+		meta.archiveThread(item.key, item.sessionID)
+	}
+	if err := m.saveSessionMetadata(live, meta); err != nil {
 		live.mu.Lock()
 		for _, item := range removed {
 			live.conversationSessions[item.key] = item.sessionID
@@ -929,10 +979,18 @@ func (live *liveSession) currentMetadata() sessionMetadata {
 }
 
 func (m *appServerManager) saveSessionMetadata(live *liveSession, meta sessionMetadata) error {
-	if m.deps.SaveSessionMetadata == nil {
-		return nil
+	if live.shared != nil && live.lifetime.Err() != nil {
+		return os.ErrNotExist
 	}
-	return m.deps.SaveSessionMetadata(live.spec.RuntimeDir, meta)
+	if m.deps.SaveSessionMetadata != nil {
+		if err := m.deps.SaveSessionMetadata(live.spec.RuntimeDir, meta); err != nil {
+			return err
+		}
+	}
+	live.mu.Lock()
+	live.session.historicalThreads = meta.HistoricalThreads
+	live.mu.Unlock()
+	return nil
 }
 
 func (m *appServerManager) persistSessionMetadata(session *Session, save func(*Session) error) error {
@@ -947,6 +1005,7 @@ func (m *appServerManager) persistSessionMetadata(session *Session, save func(*S
 	}
 	live.mu.Lock()
 	session.SessionID = live.session.SessionID
+	session.historicalThreads = maps.Clone(live.session.historicalThreads)
 	session.ConversationSessions = cloneConversationSessions(live.conversationSessions)
 	session.FilePublishingConversations = filePublishingConversationsForThreads(session.ConversationSessions, live.filePublishingThreads)
 	live.mu.Unlock()
@@ -1103,18 +1162,19 @@ func missingSavedThread(err error, id string) bool {
 
 func (m *appServerManager) startThread(ctx context.Context, live *liveSession, publishFiles bool) (string, error) {
 	params := roomThreadParams(ctx, appServerThreadStartParams(roomThreadSpec(ctx, live.spec), publishFiles))
+	revision := live.catalogRevision()
 	raw, err := live.configuredThreadRequest(ctx, "thread/start", params)
 	if err != nil {
 		return "", err
 	}
 	id, err := appServerThreadIDFromResult(raw)
 	if err == nil && live.shared != nil {
-		if err = markSharedThread(live, id); err == nil {
-			live.mu.Lock()
-			live.unusedThreads[id] = true
-			live.mu.Unlock()
-			err = live.shared.bind(id, live)
+		if err = live.bindThread(id, revision, true); err != nil {
+			return "", err
 		}
+		live.mu.Lock()
+		live.unusedThreads[id] = true
+		live.mu.Unlock()
 	}
 	return id, err
 }
@@ -1129,6 +1189,7 @@ func (m *appServerManager) resumeThread(ctx context.Context, live *liveSession, 
 	// Resume applies the current profile, so read the persisted selection while
 	// the thread is still unloaded. A thread with no saved turns may be unreadable.
 	previous, havePrevious := live.persistedThreadModel(ctx, threadID)
+	revision := live.catalogRevision()
 	raw, err := live.configuredThreadRequest(ctx, "thread/resume", params)
 	if err != nil {
 		return "", err
@@ -1138,7 +1199,7 @@ func (m *appServerManager) resumeThread(ctx context.Context, live *liveSession, 
 		return "", err
 	}
 	if live.shared != nil && resumed == threadID {
-		if err := live.shared.bind(resumed, live); err != nil {
+		if err := live.bindThread(resumed, revision, false); err != nil {
 			return "", err
 		}
 	}
@@ -3005,11 +3066,8 @@ func (m *appServerManager) waitAppServerSession(runtimeID string, live *liveSess
 	if live.stderr != nil {
 		live.stderr.Drain()
 	}
+	live.closeRoutes()
 	live.mu.Lock()
-	live.routesClosed = true
-	for thread := range live.routeBindings {
-		live.releaseRouteLocked(thread)
-	}
 	live.stopErr = cleanupErr
 	version := codexServerVersion(live.serverInfo)
 	live.mu.Unlock()

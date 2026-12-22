@@ -427,3 +427,104 @@ func TestSharedNativePartialRecovery(t *testing.T) {
 	}
 	wait("ready", 13, 0)
 }
+
+func TestSharedNativeHistoryAfterReset(t *testing.T) {
+	f := newSharedFixture(t)
+	rt := f.runtime(true)
+	f.start(rt, "alice", "bob")
+	f.success(rt, "alice", "first-alice")
+	m := rt.sessionManager().(*appServerManager)
+	old := m.liveSession("rt-alice").sessionIDs()[0]
+	verify := func(rt *Runtime) {
+		t.Helper()
+		history, err := rt.ReadNativeHistory(f.ctx, "rt-alice", "room:same", old)
+		if err != nil || history.Session != old || len(history.Turns) == 0 || !strings.Contains(history.Turns[0].Input, "first-alice") {
+			t.Errorf("missing historical receipt: %v", err)
+		}
+		for _, other := range []struct{ runtime, key string }{{"rt-alice", "room:other"}, {"rt-bob", "room:same"}} {
+			if _, err := rt.ReadNativeHistory(f.ctx, other.runtime, contract.ConversationKey(other.key), old); err == nil {
+				t.Error("read a different conversation's thread")
+			}
+		}
+	}
+	verify(rt)
+	if err := m.ResetConversationHistory(f.ctx, SessionHandle{RuntimeID: "rt-alice"}, "room:same"); err != nil {
+		t.Fatal(err)
+	}
+	verify(rt)
+	if strings.Contains(f.success(rt, "alice", "new-message").payload, "first-alice") {
+		t.Fatal("historical binding became active again")
+	}
+	if err := rt.Close(); err != nil {
+		t.Fatal(err)
+	}
+	rt = f.runtime(true)
+	f.start(rt, "alice", "bob")
+	verify(rt)
+}
+func TestSharedNativeClosesRoutingLifetimes(t *testing.T) {
+	f := newSharedFixture(t)
+	rt := f.runtime(true)
+	f.start(rt, "alice", "bob")
+	m := rt.sessionManager().(*appServerManager)
+	for _, name := range []string{"alice", "bob"} {
+		live := m.liveSession("rt-" + name)
+		id, err := m.EnsureEngineSession(f.ctx, SessionHandle{RuntimeID: "rt-" + name}, "room:same")
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := &appServerTurnWaiter{}
+		w.setTurnID("turn")
+		live.setAppServerTurnContext(id, w, t.Context())
+		_, _, route := live.routeContext(id, "turn")
+		if route == nil {
+			t.Fatal("missing route")
+		}
+		if name == "alice" {
+			_, err = rt.Stop(f.ctx, agentruntime.Handle{RuntimeID: "rt-alice"})
+		} else {
+			err = live.cmd.Process.Kill()
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-live.done:
+		case <-f.ctx.Done():
+			t.Fatal("session not retired")
+		}
+		select {
+		case <-route.Done():
+		case <-time.After(2 * time.Second):
+			t.Errorf("route remained active after retiring %s", name)
+		}
+		if _, _, next := live.routeContext(id, "turn"); next != nil {
+			t.Error("retired session admitted a new route")
+		}
+	}
+}
+
+func TestSharedNativeCallbackProxyBypass(t *testing.T) {
+	f := newSharedFixture(t)
+	rt := f.runtime(true)
+	m := rt.sessionManager().(*appServerManager)
+	spec := testAppServerSessionSpec(t.TempDir())
+	spec.BinaryPath = f.binary
+	spec.Profile.Env = map[string]string{"CSGCLAW_BASE_URL": "http://local-service.test:18080", "CSGCLAW_ACCESS_TOKEN": "fixture-secret"}
+	if _, err := m.Start(f.ctx, spec); err != nil {
+		t.Fatal(err)
+	}
+	env := m.liveSession(spec.RuntimeID).cmd.Env
+	found := false
+	for _, entry := range env {
+		if strings.HasPrefix(strings.ToUpper(entry), "NO_PROXY=") && strings.Contains(entry, "local-service.test") {
+			found = true
+		}
+		if strings.Contains(entry, "fixture-secret") {
+			t.Fatal("Agent credential present on shared host")
+		}
+	}
+	if !found {
+		t.Fatal("callback host missing from NO_PROXY")
+	}
+}

@@ -178,3 +178,39 @@ func (m *appServerManager) refreshThreadCatalog(ctx context.Context, l *liveSess
 	l.mcpReloadMu.Unlock()
 	return nil
 }
+
+func (l *liveSession) catalogRevision() uint64 {
+	l.mcpReloadMu.Lock()
+	defer l.mcpReloadMu.Unlock()
+	return l.mcpCatalogRevision
+}
+
+// A refresh can finish while the thread RPC is in flight. Register before
+// checking its revision so a later refresh is guaranteed to see the owner.
+func (l *liveSession) bindThread(id string, revision uint64, created bool) error {
+	p := l.shared
+	if err := p.bind(id, l); err != nil {
+		p.unsubscribeUnbound(id)
+		return err
+	}
+	if created {
+		if err := markSharedThread(l, id); err != nil {
+			p.mu.Lock()
+			if p.owners[id] == l {
+				delete(p.owners, id)
+			}
+			p.mu.Unlock()
+			p.unsubscribeUnbound(id)
+			return err
+		}
+	}
+	l.mcpReloadMu.Lock()
+	defer l.mcpReloadMu.Unlock()
+	if revision != l.mcpCatalogRevision {
+		if l.staleCatalogs == nil {
+			l.staleCatalogs = make(map[string]uint64)
+		}
+		l.staleCatalogs[id] = l.mcpCatalogRevision
+	}
+	return nil
+}
