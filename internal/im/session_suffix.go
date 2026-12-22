@@ -18,6 +18,29 @@ import (
 
 const smallSessionBytes = 128 << 10
 
+// io.CopyN's generic fallback uses 32 KiB transfers. Large non-clonable
+// Windows transcripts otherwise need hundreds of read/write round trips.
+const sessionCopyBytes = 512 << 10
+
+var sessionCopyBuffers = sync.Pool{New: func() any { return new([sessionCopyBytes]byte) }}
+
+func copySessionPrefix(dst io.Writer, src io.Reader, size int64) (int64, error) {
+	if runtime.GOOS != "windows" || size < smallSessionBytes {
+		return io.CopyN(dst, src, size)
+	}
+	buf := sessionCopyBuffers.Get().(*[sessionCopyBytes]byte)
+	defer func() {
+		clear(buf[:min(size, sessionCopyBytes)])
+		sessionCopyBuffers.Put(buf)
+	}()
+	// Hide ReaderFrom so the destination cannot bypass the supplied buffer.
+	n, err := io.CopyBuffer(struct{ io.Writer }{dst}, io.LimitReader(src, size), buf[:])
+	if err == nil && n != size {
+		err = io.ErrUnexpectedEOF
+	}
+	return n, err
+}
+
 // Share scratch buffers only for the Windows small-file path. Never keep
 // transcript bytes in the pool or pin one buffer per inactive room.
 var smallSessionBuffers = sync.Pool{New: func() any { return new([smallSessionBytes]byte) }}
@@ -38,12 +61,16 @@ func (c sessionCursor) writeSuffix(path, id string, start int, messages []Messag
 		offset = replaced[0].offset
 	}
 	count := start + len(messages)
-	next := sessionCursor{count: count, clean: count, blobs: c.blobs}
+	next := sessionCursor{count: count, clean: count, blobs: c.blobs, clients: c.clients}
 	// Keep the old offsets available until publication succeeds.
+	appendOnly := len(replaced) == 0 && len(messages) == 1
 	keep := min(k, max(0, recentSessionRows-len(messages)))
-	next.recent = append(make([]sessionRow, 0, min(count, recentSessionRows)), c.recent[k-keep:k]...)
-	var data bytes.Buffer
+	var delta []byte
 	var addedBlobs []string
+	if !appendOnly {
+		next.recent = append(make([]sessionRow, 0, min(count, recentSessionRows)), c.recent[k-keep:k]...)
+	}
+	var appended sessionRow
 	for i, m := range messages {
 		line, blob, err := encodeSessionMessageLine(filepath.Dir(path), id, m, ops...)
 		if err != nil {
@@ -52,17 +79,22 @@ func (c sessionCursor) writeSuffix(path, id string, start int, messages []Messag
 		if blob != "" {
 			addedBlobs = append(addedBlobs, filepath.Base(blob))
 		}
-		if i >= len(messages)-recentSessionRows {
-			next.recent = append(next.recent, committedRow(offset+int64(data.Len()), blob, line))
+		if appendOnly {
+			appended = committedRow(offset, blob, line)
+			delta = append(line, '\n')
+			break
 		}
-		data.Write(line)
-		data.WriteByte('\n')
+		if i >= len(messages)-recentSessionRows {
+			next.recent = append(next.recent, committedRow(offset+int64(len(delta)), blob, line))
+		}
+		delta = append(delta, line...)
+		delta = append(delta, '\n')
 	}
-	delta := data.Bytes()
-	appendOnly := len(replaced) == 0 && len(messages) == 1
 	flags := os.O_RDONLY
 	if appendOnly {
-		flags = os.O_RDWR | os.O_APPEND
+		// The verified append path never reads history. Requesting read
+		// access as well can be expensive when reopening a large NTFS file.
+		flags = sessionAppendFlags()
 	}
 	file, err := os.OpenFile(path, flags, 0)
 	if err != nil {
@@ -128,6 +160,16 @@ func (c sessionCursor) writeSuffix(path, id string, start int, messages []Messag
 	if err != nil {
 		return sessionCursor{}, err
 	}
+	// The previous window must stay usable until every fallible step
+	// has succeeded. Advance it in place only for a committed append.
+	if appendOnly {
+		next.recent = c.recent
+		if len(next.recent) == recentSessionRows {
+			copy(next.recent, next.recent[1:])
+			next.recent = next.recent[:recentSessionRows-1]
+		}
+		next.recent = append(next.recent, appended)
+	}
 	// Only update shared counts after publication. A rejected edit must
 	// leave the original cursor intact for retries.
 	for _, name := range addedBlobs {
@@ -191,8 +233,10 @@ func replaceSessionSuffix(src *os.File, info os.FileInfo, offset int64, data []b
 		operation.Observe("im.clone", 0, offset, 1)
 	} else if offset > 0 {
 		started := time.Now()
-		n, err := io.CopyN(tmp, src, offset)
-		operation.Observe("im.write", time.Since(started), n, 1)
+		n, err := copySessionPrefix(tmp, src, offset)
+		elapsed := time.Since(started)
+		operation.Observe("im.write", elapsed, n, 1)
+		operation.Observe("im.prefix_copy", elapsed, n, 1)
 		if err != nil {
 			return err
 		}
@@ -207,7 +251,10 @@ func replaceSessionSuffix(src *os.File, info os.FileInfo, offset int64, data []b
 	if err != nil || !sameSessionFile(info, current) {
 		return fmt.Errorf("session changed during replacement")
 	}
-	if err := os.Rename(tmpName, path); err != nil {
+	renameStart := time.Now()
+	err = os.Rename(tmpName, path)
+	operation.Observe("im.rename", time.Since(renameStart), 0, 1)
+	if err != nil {
 		return err
 	}
 	published = true
