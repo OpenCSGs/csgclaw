@@ -57,6 +57,10 @@ func (f *templateFileUpdate) prepare(ctx context.Context, src hub.WorkspaceRef, 
 	if src.Path == "" {
 		return nil, nil
 	}
+	release, _ := ctx.Value(managedReleaseKey{}).(managedRelease)
+	if err := f.stageWithdrawnInstructions(src.Path, layout, release.instructions); err != nil {
+		return nil, err
+	}
 	var instructions *string
 	err := filepath.WalkDir(src.Path, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -113,6 +117,30 @@ func (f *templateFileUpdate) prepare(ctx context.Context, src hub.WorkspaceRef, 
 		}
 	})
 	return instructions, err
+}
+
+// Read the materialized tree so a retained file (including a legacy
+// AGENT.md normalized to AGENTS.md) is never staged twice.
+func (f *templateFileUpdate) stageWithdrawnInstructions(src string, layout agentruntime.Layout, previous []string) error {
+	for _, name := range previous {
+		if !fs.ValidPath(name) || name == "." || !filepath.IsLocal(name) || strings.Contains(name, "\\") {
+			return errors.New("invalid previous instruction path")
+		}
+		if _, err := os.Stat(filepath.Join(src, filepath.FromSlash(name))); !errors.Is(err, fs.ErrNotExist) {
+			if err != nil {
+				return err
+			}
+			continue
+		}
+		target := filepath.Join(layout.WorkspaceRoot, filepath.FromSlash(name))
+		if name == "AGENTS.md" && layout.InstructionsPath != "" {
+			target = layout.InstructionsPath
+		}
+		if err := f.stageRemoval(target); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Inspect and publish both copies while CLI installations are excluded. Release

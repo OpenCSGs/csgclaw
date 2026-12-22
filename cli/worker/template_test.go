@@ -62,16 +62,29 @@ func TestTemplateApply(t *testing.T) {
 		t.Fatal(err)
 	}
 	spec.Instructions = ""
+	x.start = func(ctx context.Context, id string) error { _, err := ctl.Start(ctx, id); return err }
 	for _, name := range []string{"alpha", "beta"} {
 		b := testBundle(name)
+		if name == "alpha" {
+			b.Files["instructions/TOOLS.md"] = []byte("alpha only")
+			b.Files["instructions/notes/reference.md"] = []byte("alpha reference")
+		}
 		if name == "beta" {
 			b.Files["mcps/mcp.json"] = []byte("{}")
 		}
 		body, _ = json.Marshal(b)
 		spec.Generation++
 		spec.TemplateDigest = fmt.Sprintf("%x", sha256.Sum256(body))
-		if err = x.apply(ctx, spec); err != nil {
+		if err = x.applyAssignment(ctx, spec); err != nil {
 			t.Fatal(name, err)
+		}
+		if x.digest != spec.TemplateDigest {
+			t.Fatal("applied digest not cached")
+		}
+		conflicting := spec
+		conflicting.TemplateDigest = strings.Repeat("a", 64)
+		if err := x.applyAssignment(ctx, conflicting); err == nil || x.digest != spec.TemplateDigest {
+			t.Fatal("accepted conflicting digest")
 		}
 		a, ok := ctl.Agent(spec.ID)
 		if strings.Contains(a.Instructions, "previous inline directive") {
@@ -83,6 +96,21 @@ func TestTemplateApply(t *testing.T) {
 		layout, err := ctl.Workspace().AgentLayout(spec.ID)
 		if err != nil {
 			t.Fatal(err)
+		}
+		personal := filepath.Join(layout.WorkspaceRoot, "notes", "personal.md")
+		if name == "alpha" {
+			if err := os.WriteFile(personal, []byte("my notes"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, doc := range []string{"TOOLS.md", "notes/reference.md"} {
+			_, err := os.Stat(filepath.Join(layout.WorkspaceRoot, doc))
+			if name == "alpha" && err != nil || name == "beta" && !os.IsNotExist(err) {
+				t.Errorf("%s: %s: %v", name, doc, err)
+			}
+		}
+		if data, err := os.ReadFile(personal); err != nil || string(data) != "my notes" {
+			t.Fatal("personal document changed", err)
 		}
 		for _, base := range []string{layout.SkillsRoot, filepath.Join(layout.WorkspaceRoot, "skills")} {
 			if data, err := os.ReadFile(filepath.Join(base, name, "SKILL.md")); err != nil || !strings.Contains(string(data), name) {
@@ -141,6 +169,37 @@ func TestWorkerSnapshotStagesFilesWithoutTemplateImage(t *testing.T) {
 	for _, path := range []string{"AGENTS.md", "skills/demo/SKILL.md"} {
 		if _, err := os.Stat(filepath.Join(w.Path, path)); err != nil {
 			t.Fatal(err)
+		}
+	}
+}
+
+func TestTemplateToolPreservesEnabled(t *testing.T) {
+	t.Setenv("AGENT_WORKER_ENROLLMENT_URL", "http://enroll.ns.svc.cluster.local/v1/worker/credential")
+	for _, kind := range []string{"llm_wiki", "agentichub_mcp"} {
+		for _, enabled := range []bool{false, true} {
+			servers := map[string]json.RawMessage{"test": json.RawMessage(fmt.Sprintf(`{"enabled":%t,"_meta":{"com.opencsg/mcp":{"auth_type":"csghub_access_token","type":"%s"}}}`, enabled, kind))}
+			if err := bindTemplateTools(servers); err != nil {
+				t.Fatal(err)
+			}
+			var got struct {
+				Enabled *bool `json:"enabled"`
+			}
+			if err := json.Unmarshal(servers["test"], &got); err != nil || got.Enabled == nil || *got.Enabled != enabled {
+				t.Errorf("%s: expected enabled=%t after binding, got %s", kind, enabled, servers["test"])
+			}
+		}
+	}
+}
+
+func TestTemplateIndexReadsPreviousSkillOnlyFormat(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "template.json")
+	for _, legacy := range []string{`["old/SKILL.md"]`, "null"} {
+		if err := os.WriteFile(path, []byte(legacy), 0600); err != nil {
+			t.Fatal(err)
+		}
+		index, err := readTemplateIndex(path)
+		if err != nil || len(index.Instructions) != 0 || legacy != "null" && (len(index.Skills) != 1 || index.Skills[0] != "old/SKILL.md") {
+			t.Fatalf("legacy index %s: %+v %v", legacy, index, err)
 		}
 	}
 }

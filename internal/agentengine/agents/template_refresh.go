@@ -25,14 +25,15 @@ import (
 
 type managedReleaseKey struct{}
 type managedRelease struct {
-	environment map[string]string
-	skills      []string
+	environment  map[string]string
+	skills       []string
+	instructions []string
 }
 
 // WithManagedRelease selects complete replacement of the cloud-managed settings.
 // Ordinary local template refreshes continue to overlay user customizations.
-func WithManagedRelease(ctx context.Context, environment map[string]string, previousSkills []string) context.Context {
-	return context.WithValue(ctx, managedReleaseKey{}, managedRelease{environment, previousSkills})
+func WithManagedRelease(ctx context.Context, environment map[string]string, previousSkills, previousInstructions []string) context.Context {
+	return context.WithValue(ctx, managedReleaseKey{}, managedRelease{environment: environment, skills: previousSkills, instructions: previousInstructions})
 }
 
 func (s *Controller) refreshWorkerTemplate(ctx context.Context, id, ref string) (_ contract.Agent, retErr error) {

@@ -15,7 +15,7 @@ func TestEmbeddedCodexInstructions(t *testing.T) {
 		t.Run(root, func(t *testing.T) {
 			dst := t.TempDir()
 			path := filepath.Join(dst, "AGENTS.md")
-			if err := EnsureEmbeddedWorkspace(root, dst); err != nil {
+			if err := EnsureEmbeddedWorkspace(t.Context(), root, dst); err != nil {
 				t.Fatal(err)
 			}
 			got, err := os.ReadFile(path)
@@ -43,7 +43,7 @@ func TestEmbeddedCodexInstructions(t *testing.T) {
 			if err := OverlayWorkspaceSubtree(overlay, ".", dst); err != nil {
 				t.Fatal(err)
 			}
-			if err := EnsureEmbeddedWorkspace(root, dst); err != nil {
+			if err := EnsureEmbeddedWorkspace(t.Context(), root, dst); err != nil {
 				t.Fatal(err)
 			}
 			if got, err := os.ReadFile(path); err != nil || string(got) != custom {
@@ -105,5 +105,26 @@ func TestLegacyManagerCopy(t *testing.T) {
 		if warnLegacyManagerCopy(path) != tc.match || warnLegacyManagerCopy(path) {
 			t.Fatal("incorrect legacy duplicate detection")
 		}
+	}
+}
+
+func TestManagedInstructionsStayWithdrawn(t *testing.T) {
+	for _, root := range []string{templateembed.CodexWorkerRoot, templateembed.DSHWorkerRoot} {
+		t.Run(root, func(t *testing.T) {
+			dst := t.TempDir()
+			if err := EnsureEmbeddedWorkspace(t.Context(), root, dst); err != nil {
+				t.Fatal(err)
+			}
+			doc := filepath.Join(dst, "TOOLS.md")
+			if err := os.Remove(doc); err != nil {
+				t.Fatal(err)
+			}
+			if err := EnsureEmbeddedWorkspace(WithManagedInstructions(t.Context()), root, dst); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(doc); !os.IsNotExist(err) {
+				t.Fatalf("withdrawn instructions reseeded: %v", err)
+			}
+		})
 	}
 }

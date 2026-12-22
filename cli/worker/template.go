@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -25,6 +26,31 @@ import (
 type templateBundle struct {
 	Files       map[string][]byte `json:"files"`
 	Environment map[string]string `json:"environment,omitempty"`
+}
+
+// Paths are relative to the corresponding directory in the release.
+// Never infer ownership from the contents of a user's workspace.
+type templateFileIndex struct {
+	Skills       []string `json:"skills"`
+	Instructions []string `json:"instructions"`
+}
+
+func readTemplateIndex(path string) (templateFileIndex, error) {
+	var index templateFileIndex
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return index, nil
+	}
+	if err != nil {
+		return index, err
+	}
+	// Earlier Workers wrote just the array of skill paths.
+	if bytes.HasPrefix(bytes.TrimSpace(data), []byte("[")) {
+		err = json.Unmarshal(data, &index.Skills)
+	} else {
+		err = json.Unmarshal(data, &index)
+	}
+	return index, err
 }
 
 const maxTemplateSize = 96 << 20
@@ -59,7 +85,7 @@ func (s *executor) downloadTemplate(ctx context.Context, spec agentSpec) (templa
 
 // Use an isolated, short-lived local registry. Neither the repository URL nor
 // any platform credential is required by the template loader.
-func (b templateBundle) stage(dir string, spec agentSpec, operator map[string]contract.MCPServerConfig) (*hub.Service, []string, error) {
+func (b templateBundle) stage(dir string, spec agentSpec, operator map[string]contract.MCPServerConfig) (*hub.Service, *templateFileIndex, error) {
 	if len(b.Files) > 10000 || len(b.Files["agent.toml"]) == 0 {
 		return nil, nil, errors.New("invalid worker template")
 	}
@@ -110,13 +136,19 @@ func (b templateBundle) stage(dir string, spec agentSpec, operator map[string]co
 		return nil, nil, err
 	}
 	root := filepath.Join(dir, "templates", "release")
-	var skills []string
+	var index templateFileIndex
 	for path, data := range b.Files {
 		if !fs.ValidPath(path) || strings.Contains(path, "\\") || !filepath.IsLocal(path) || !(path == "agent.toml" || path == "mcps/mcp.json" || strings.HasPrefix(path, "skills/") || strings.HasPrefix(path, "instructions/") || strings.HasPrefix(path, "memories/")) {
 			return nil, nil, errors.New("invalid worker template path")
 		}
 		if name, ok := strings.CutPrefix(path, "skills/"); ok {
-			skills = append(skills, name)
+			index.Skills = append(index.Skills, name)
+		} else if name, ok := strings.CutPrefix(path, "instructions/"); ok {
+			// The loader renames the legacy primary document on materialization.
+			if _, current := b.Files["instructions/AGENTS.md"]; name == "AGENT.md" && !current {
+				name = "AGENTS.md"
+			}
+			index.Instructions = append(index.Instructions, name)
 		}
 		dest := filepath.Join(root, filepath.FromSlash(path))
 		if err := os.MkdirAll(filepath.Dir(dest), 0700); err != nil {
@@ -126,9 +158,10 @@ func (b templateBundle) stage(dir string, spec agentSpec, operator map[string]co
 			return nil, nil, err
 		}
 	}
-	slices.Sort(skills)
+	slices.Sort(index.Skills)
+	slices.Sort(index.Instructions)
 	service, err := hub.NewService(config.HubConfig{DefaultRegistry: "managed", Registries: []config.HubRegistryConfig{{Name: "managed", Kind: "local", Path: dir, Enabled: true}}}, hub.DefaultStoreFactory)
-	return service, skills, err
+	return service, &index, err
 }
 
 func (s *executor) applyTemplate(ctx context.Context, spec agentSpec) error {
@@ -141,18 +174,14 @@ func (s *executor) applyTemplate(ctx context.Context, spec agentSpec) error {
 		return err
 	}
 	defer os.RemoveAll(dir)
-	service, skills, err := bundle.stage(dir, spec, s.mcp)
+	service, index, err := bundle.stage(dir, spec, s.mcp)
 	if err != nil {
 		return err
 	}
 	ctx = agents.WithLocalTemplateService(ctx, service)
 	path := filepath.Join(s.state, "template-"+spec.ID+".json")
-	var previous []string
-	if data, err := os.ReadFile(path); err == nil {
-		if err = json.Unmarshal(data, &previous); err != nil {
-			return err
-		}
-	} else if !os.IsNotExist(err) {
+	previous, err := readTemplateIndex(path)
+	if err != nil {
 		return err
 	}
 	collection := s.engine.Agents()
@@ -168,13 +197,13 @@ func (s *executor) applyTemplate(ctx context.Context, spec agentSpec) error {
 		if existing.Spec.Runtime.Adapter != spec.Adapter {
 			return errWorkerAdapterChange
 		}
-		ctx = agents.WithManagedRelease(ctx, bundle.Environment, previous)
+		ctx = agents.WithManagedRelease(ctx, bundle.Environment, previous.Skills, previous.Instructions)
 		_, err = collection.Update(ctx, spec.ID, contract.AgentUpdateRequest{RefreshTemplate: "managed.release"})
 	}
 	if err != nil {
 		return err
 	}
-	data, err := json.Marshal(skills)
+	data, err := json.Marshal(index)
 	if err != nil {
 		return err
 	}
@@ -213,7 +242,15 @@ func bindTemplateTools(servers map[string]json.RawMessage) error {
 		if !ok || !safeID.MatchString(key) {
 			return errors.New("managed tools require a private enrollment service")
 		}
-		routed := map[string]any{"url": endpoint + "/tools/" + key, "transport": "streamable-http", "enabled": true, "headers": map[string]string{"Authorization": "Bearer substrate-actor"}}
+		enabled := true
+		if raw, present := entry["enabled"]; present {
+			var ok bool
+			enabled, ok = raw.(bool)
+			if !ok {
+				return errors.New("invalid managed tool enabled setting")
+			}
+		}
+		routed := map[string]any{"url": endpoint + "/tools/" + key, "transport": "streamable-http", "enabled": enabled, "headers": map[string]string{"Authorization": "Bearer substrate-actor"}}
 		b, err := json.Marshal(routed)
 		if err != nil {
 			return err

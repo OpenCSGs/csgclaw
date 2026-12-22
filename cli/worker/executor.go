@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"csgclaw/internal/agentengine/contract"
+	runtimeworkspace "csgclaw/internal/runtime/workspace"
 	"github.com/gorilla/websocket"
 )
 
@@ -68,6 +69,7 @@ type executor struct {
 	assigned    string
 	adapter     string
 	generation  int64
+	digest      string
 	answers     map[string][32]byte
 	answerOrder []string
 }
@@ -230,6 +232,33 @@ func (s *executor) acknowledge(f frame) {
 	}
 }
 
+// The same generation can be replayed after reconnect, but a different
+// digest must never be acknowledged against the previously installed files.
+func (s *executor) applyAssignment(ctx context.Context, spec agentSpec) error {
+	if s.assigned != "" && s.assigned == spec.ID && s.generation == spec.Generation {
+		if s.digest != spec.TemplateDigest {
+			return errors.New("template digest changed within the same generation")
+		}
+		if s.adapter == spec.Adapter {
+			return nil
+		}
+	}
+	if spec.TemplateDigest != "" {
+		ctx = runtimeworkspace.WithManagedInstructions(ctx)
+	}
+	if err := s.apply(ctx, spec); err != nil {
+		if errors.Is(err, errWorkerAdapterChange) {
+			return err
+		}
+		return errors.New("Agent configuration could not be applied")
+	}
+	if err := s.start(ctx, spec.ID); err != nil {
+		return errors.New("Assigned Agent runtime could not start")
+	}
+	s.assigned, s.adapter, s.generation, s.digest = spec.ID, spec.Adapter, spec.Generation, spec.TemplateDigest
+	return nil
+}
+
 func (s *executor) connect(ctx context.Context, conn *websocket.Conn, readTimeout time.Duration) error {
 	linkCtx, stop := context.WithCancel(ctx)
 	defer stop()
@@ -306,19 +335,10 @@ func (s *executor) connect(ctx context.Context, conn *websocket.Conn, readTimeou
 				if f.Spec == nil || f.Spec.ID != f.Agent || s.lastRun() != "" {
 					return errors.New("invalid Agent configuration")
 				}
-				if s.generation != f.Spec.Generation || s.assigned != f.Agent || s.adapter != f.Spec.Adapter {
-					if err := s.apply(ctx, *f.Spec); err != nil {
-						if errors.Is(err, errWorkerAdapterChange) {
-							return err
-						}
-						return errors.New("Agent configuration could not be applied")
-					}
-					if err := s.start(ctx, f.Agent); err != nil {
-						return errors.New("Assigned Agent runtime could not start")
-					}
-					s.assigned, s.adapter, s.generation = f.Agent, f.Spec.Adapter, f.Spec.Generation
+				if err := s.applyAssignment(ctx, *f.Spec); err != nil {
+					return err
 				}
-				if err := send(frame{Type: "applied", Agent: s.assigned, Generation: s.generation, TemplateDigest: f.Spec.TemplateDigest}); err != nil {
+				if err := send(frame{Type: "applied", Agent: s.assigned, Generation: s.generation, TemplateDigest: s.digest}); err != nil {
 					return err
 				}
 				s.ready.Store(true)

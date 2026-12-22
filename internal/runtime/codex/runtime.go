@@ -542,7 +542,7 @@ func (r *Runtime) Provision(ctx context.Context, req agentruntime.ProvisionReque
 		return err
 	}
 	templateRoot := codexWorkspaceTemplateRoot(agentID)
-	if err := runtimeworkspace.EnsureEmbeddedWorkspace(templateRoot, layout.WorkspaceRoot); err != nil {
+	if err := runtimeworkspace.EnsureEmbeddedWorkspace(ctx, templateRoot, layout.WorkspaceRoot); err != nil {
 		return fmt.Errorf("seed codex workspace template for agent %q: %w", req.AgentName, err)
 	}
 	if overlayRoot := strings.TrimSpace(req.WorkspaceOverlay); overlayRoot != "" {
