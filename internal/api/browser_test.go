@@ -52,8 +52,9 @@ func TestBrowserMCPWorkflow(t *testing.T) {
 		t.Fatalf("snapshot: %s", snapshot.Content)
 	}
 	callTaskTool(t, client, "browser_act", map[string]any{"room_id": room.ID, "browser_id": state.ID, "action": "fill", "ref": textbox[1], "text": "browser@example.test"}, nil)
-	callTaskTool(t, client, "browser_act", map[string]any{"room_id": room.ID, "browser_id": state.ID, "action": "click", "ref": button[1]}, nil)
-	callTaskTool(t, client, "browser_snapshot", args, &snapshot)
+	var after struct{ Snapshot browser.Snapshot }
+	callTaskTool(t, client, "browser_act", map[string]any{"room_id": room.ID, "browser_id": state.ID, "action": "click", "ref": button[1], "observe_after": true}, &after)
+	snapshot = after.Snapshot
 	if !strings.Contains(snapshot.Content, `heading "browser@example.test"`) {
 		t.Fatalf("form was not applied: %s", snapshot.Content)
 	}
