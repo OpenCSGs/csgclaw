@@ -23,6 +23,18 @@ import (
 	"csgclaw/internal/utils"
 )
 
+type managedReleaseKey struct{}
+type managedRelease struct {
+	environment map[string]string
+	skills      []string
+}
+
+// WithManagedRelease selects complete replacement of the cloud-managed settings.
+// Ordinary local template refreshes continue to overlay user customizations.
+func WithManagedRelease(ctx context.Context, environment map[string]string, previousSkills []string) context.Context {
+	return context.WithValue(ctx, managedReleaseKey{}, managedRelease{environment, previousSkills})
+}
+
 func (s *Controller) refreshWorkerTemplate(ctx context.Context, id, ref string) (_ contract.Agent, retErr error) {
 	ctx, release, err := s.acquireAgentLifecycle(ctx, id)
 	if err != nil {
@@ -140,7 +152,7 @@ func (s *Controller) refreshWorkerTemplate(ctx context.Context, id, ref string) 
 	if err != nil {
 		return contract.Agent{}, err
 	}
-	if len(files.skills) > 0 {
+	if skillsChanged || len(files.skills) > 0 {
 		if err := s.reconcileSkillStates(ctx, current); err != nil {
 			return contract.Agent{}, err
 		}
@@ -187,6 +199,10 @@ func (s *Controller) templateRefreshConfig(ctx context.Context, current Agent, r
 		}
 	}
 	profile := cloneProfile(current.AgentProfile)
+	release, managed := ctx.Value(managedReleaseKey{}).(managedRelease)
+	if managed {
+		profile.Env = maps.Clone(release.environment)
+	}
 	if model, tier, ok := s.provisionedTemplateModel(current.ID, ref); ok && profile.ModelProviderID == "remote" {
 		profile.ModelID, profile.AutoProfile = model, tier
 	} else {
@@ -220,7 +236,7 @@ func (s *Controller) templateRefreshConfig(ctx context.Context, current Agent, r
 	if err != nil {
 		return UpdateRequest{}, err
 	}
-	if len(servers) > 0 {
+	if managed || len(servers) > 0 {
 		stored, err := s.currentMCPServersForManagement(ctx, current)
 		if err != nil {
 			return UpdateRequest{}, err
@@ -230,6 +246,9 @@ func (s *Controller) templateRefreshConfig(ctx context.Context, current Agent, r
 			return UpdateRequest{}, err
 		}
 		merged := mergeTemplateMCPServers(stored, servers)
+		if managed {
+			merged = servers
+		}
 		if !reflect.DeepEqual(stored, merged) || current.AgentProfile.EnvRestartRequired {
 			update.MCPServers, update.MCPServersSet = &merged, true
 			update.FieldMask = append(update.FieldMask, "mcpServers")

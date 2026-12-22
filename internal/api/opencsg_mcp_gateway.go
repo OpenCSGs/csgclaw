@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"strings"
@@ -26,7 +27,7 @@ func (h *Handler) handleOpenCSGMCPGatewayProxy(w http.ResponseWriter, r *http.Re
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	connection, err := loadKnowledgeBaseConnection(r.Context())
+	connection, err := h.mcpGatewayConnection(r.Context())
 	if err != nil {
 		writeKnowledgeBaseError(w, err)
 		return
@@ -56,4 +57,13 @@ func (h *Handler) handleOpenCSGMCPGatewayProxy(w http.ResponseWriter, r *http.Re
 		writer = flushResponseWriter{Writer: w, Flusher: flusher}
 	}
 	_, _ = io.Copy(writer, response.Body)
+}
+
+// The private enrollment listener verifies the Actor identity. The placeholder
+// is replaced in transit, so the Worker never receives a platform user token.
+func (h *Handler) mcpGatewayConnection(ctx context.Context) (knowledgeBaseConnection, error) {
+	if h.workerGateway != "" {
+		return knowledgeBaseConnection{AIGatewayBaseURL: h.workerGateway, CSGHubAccessToken: "substrate-actor"}, nil
+	}
+	return loadKnowledgeBaseConnection(ctx)
 }
