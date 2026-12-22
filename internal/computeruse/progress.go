@@ -27,6 +27,10 @@ func (s *Session) observeProgress(agent string, cmd Command, result *Result) {
 	}
 	switch cmd.Action {
 	case "click", "double_click":
+		if cmd.Ref != 0 {
+			*p = observationProgress{}
+			break
+		}
 		point := [2]int{cmd.X, cmd.Y}
 		if p.click == nil || *p.click.Point != point || p.click.Action != cmd.Action || p.button != cmd.Button {
 			p.clicks = 0

@@ -37,15 +37,18 @@ func screenshotRevision(t *testing.T, result *mcp.CallToolResult, windowID uint3
 	if !ok || image.MIMEType != "image/png" || len(image.Data) == 0 {
 		t.Fatal("missing screenshot")
 	}
-	var frame map[string]uint64
+	var frame struct {
+		Revision uint64  `json:"frame_revision"`
+		Window   *uint32 `json:"window_id"`
+	}
 	text, ok := result.Content[1].(*mcp.TextContent)
-	if !ok || json.Unmarshal([]byte(text.Text), &frame) != nil || frame["frame_revision"] == 0 {
+	if !ok || json.Unmarshal([]byte(text.Text), &frame) != nil || frame.Revision == 0 {
 		t.Fatal("missing frame revision")
 	}
-	if id, present := frame["window_id"]; present != (windowID != 0) || id != uint64(windowID) {
+	if (frame.Window != nil) != (windowID != 0) || (frame.Window != nil && *frame.Window != windowID) {
 		t.Fatal("unexpected screenshot window id")
 	}
-	return frame["frame_revision"]
+	return frame.Revision
 }
 
 func TestComputerUseManagedDesktopWithCuaDriver(t *testing.T) {
@@ -210,7 +213,7 @@ func TestComputerUseRoomPreview(t *testing.T) {
 	args["frame_revision"] = screenshotRevision(t, result, 0)
 	var outcome map[string]any
 	callTaskTool(t, client, "computer_use", args, &outcome)
-	if outcome["effect"] != "dispatched" || outcome["verified"] != false || outcome["ok"] != nil {
+	if outcome["frame_revision"] == nil || outcome["effect"] != "dispatched" || outcome["verified"] != false || outcome["ok"] != nil {
 		t.Fatalf("unverified click reported success: %v", outcome)
 	}
 	denyTaskTool(t, client, "computer_use", args)
@@ -222,6 +225,7 @@ func TestComputerUseRoomPreview(t *testing.T) {
 	scroll := map[string]any{"room_id": room.ID, "action": "scroll", "delta_y": -4, "frame_revision": screenshotRevision(t, frame, 0)}
 	denyTaskTool(t, client, "computer_use", scroll)
 	scroll["x"], scroll["y"] = 10, 150
+	scroll["capture_after"] = false
 	callTaskTool(t, client, "computer_use", scroll, nil)
 	last := driver.commands[len(driver.commands)-1]
 	if last.DeltaY == nil || *last.DeltaY != -4 || last.X != 10 || last.Y != 150 {
@@ -366,22 +370,15 @@ func TestComputerUseShareCardIsIdempotent(t *testing.T) {
 	if len(messages) != 2 {
 		t.Fatalf("desktop approval card count = %d, want 2", len(messages))
 	}
-	// Answering the card frees the room to ask again on the next tool call.
+	// An unidentified retry from this agent must not post another card.
 	if err := h.computerUseApprovals.deny(first.ID, room.ID); err != nil {
 		t.Fatal(err)
 	}
-	third, _, err := h.requestComputerUseShare(room.ID, "agent-dev")
-	if err != nil {
-		t.Fatal(err)
+	if _, _, err := h.requestComputerUseShare(room.ID, "agent-dev"); !errors.Is(err, errDesktopStopped) {
+		t.Fatalf("retry after denial: %v", err)
 	}
-	if third.ID == first.ID {
-		t.Fatal("an answered desktop request must not be reused")
-	}
-	if messages, err = h.im.ListMessages(room.ID); err != nil {
-		t.Fatal(err)
-	}
-	if len(messages) != 3 {
-		t.Fatalf("desktop approval card count after answering = %d, want 3", len(messages))
+	if messages, err = h.im.ListMessages(room.ID); err != nil || len(messages) != 2 {
+		t.Fatalf("unexpected cards: %d, %v", len(messages), err)
 	}
 }
 
@@ -915,7 +912,11 @@ func TestComputerUseApprovalSurvivesOneWaiterCancellation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, created, _, err := store.openRequest(session, "room", "agent-qa", time.Minute)
+	other, created, _, err := store.openRequest(session, "room", "agent-qa", time.Minute)
+	if err != nil || !created || other.ID == first.ID {
+		t.Fatal("different agents joined one approval")
+	}
+	second, created, _, err := store.openRequest(session, "room", "agent-dev", time.Minute)
 	if err != nil || created || second.computerUseApproval != first.computerUseApproval {
 		t.Fatalf("expected a shared approval: %+v, created=%t, err=%v", second, created, err)
 	}
@@ -1408,9 +1409,9 @@ func TestDesktopConcurrentApprovalLifetime(t *testing.T) {
 			session := computeruse.New(&computerUseTestDriver{})
 			defer session.Close()
 			var aDone, bDone atomic.Bool
-			request := func(agent string, done *atomic.Bool) *computerUseWaiter {
-				turn := &desktopLease{desktopTurnKey{"room", agent, "lease"}, func() bool { return !done.Load() }}
-				w, _, _, err := s.openTurnRequest(session, "room", agent, time.Minute, turn)
+			request := func(lease string, done *atomic.Bool) *computerUseWaiter {
+				turn := &desktopLease{desktopTurnKey{"room", "a", lease}, func() bool { return !done.Load() }}
+				w, _, _, err := s.openTurnRequest(session, "room", "a", time.Minute, turn)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -1531,7 +1532,7 @@ func TestDesktopMixedStop(t *testing.T) {
 			var s computerUseApprovalStore
 			session := computeruse.New(&computerUseTestDriver{})
 			defer session.Close()
-			w, _, _, err := s.openRequest(session, "room", "unknown", time.Minute)
+			w, _, _, err := s.openRequest(session, "room", "a", time.Minute)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1557,7 +1558,7 @@ func TestDesktopMixedStop(t *testing.T) {
 			if err := s.stop(session, "room", id); err != nil {
 				t.Fatal(err)
 			}
-			if _, _, _, err := s.openRequest(session, "room", "unknown", time.Minute); !errors.Is(err, errDesktopStopped) {
+			if _, _, _, err := s.openRequest(session, "room", "a", time.Minute); !errors.Is(err, errDesktopStopped) {
 				t.Fatalf("unidentified request after stop: %v", err)
 			}
 			if _, _, _, err := s.openTurnRequest(session, "room", "a", time.Minute, turn); !errors.Is(err, errDesktopStopped) {

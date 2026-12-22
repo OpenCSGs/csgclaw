@@ -62,6 +62,11 @@ func (h *Handler) addAppPlatformTool(agentID, name, description string, properti
 		if err := h.scopeAppPlatformRoomTool(agentID, name, request, args); err != nil {
 			return platformToolFailure(err), nil
 		}
+		if name == computerUseToolName {
+			if err := normalizeDesktopArgs(args); err != nil {
+				return platformToolFailure(err), nil
+			}
+		}
 		if schemaErr != nil || resolved.Validate(args) != nil {
 			return platformToolFailure(fmt.Errorf("invalid tool arguments")), nil
 		}

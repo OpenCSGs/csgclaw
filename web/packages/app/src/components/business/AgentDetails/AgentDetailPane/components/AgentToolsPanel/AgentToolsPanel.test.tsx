@@ -3,9 +3,11 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fetchAgentToolControls, updateAgentToolControls, type AgentToolControls } from "@/api/agents";
+import { desktopPermissions } from "@/api/computerUse";
 import { createTranslator } from "@/shared/i18n";
 import { AgentToolsPanel } from "./AgentToolsPanel";
 
+vi.mock("@/api/computerUse", () => ({ desktopPermissions: vi.fn() }));
 vi.mock("@/api/agents", () => ({
   fetchAgentToolControls: vi.fn(),
   updateAgentToolControls: vi.fn(),
@@ -16,6 +18,22 @@ const t = createTranslator("en");
 afterEach(() => vi.resetAllMocks());
 
 describe("AgentToolsPanel", () => {
+  it("revokes one saved app without enabling a disabled computer tool", async () => {
+    const user = userEvent.setup();
+    vi.mocked(fetchAgentToolControls).mockResolvedValue({
+      resource_version: "v",
+      restart_required: false,
+      tools: [{ id: "computer_use", group: "platform", enabled: false }],
+    });
+    const permission = { room: "r", title: "Work", app: "Notes" };
+    vi.mocked(desktopPermissions).mockResolvedValueOnce([permission]).mockResolvedValueOnce([]);
+    render(<AgentToolsPanel agentID="a" t={t} />);
+    await user.click(await screen.findByRole("button", { name: "Manage approved apps" }));
+    await user.click(await screen.findByRole("button", { name: "Revoke Notes in Work" }));
+    expect(desktopPermissions).toHaveBeenLastCalledWith("a", permission);
+    expect(await screen.findByText(/Ask each time/)).toBeVisible();
+    expect(updateAgentToolControls).not.toHaveBeenCalled();
+  });
   it("lists Browser use separately and includes Shell in standard tools", async () => {
     const user = userEvent.setup();
     const catalog: AgentToolControls = {

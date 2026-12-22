@@ -6,6 +6,9 @@ import (
 )
 
 func (c Command) HasPoint() bool {
+	if c.Ref != 0 {
+		return false
+	}
 	switch c.Action {
 	case "click", "double_click", "move", "drag":
 		return true

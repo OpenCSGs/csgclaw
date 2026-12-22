@@ -58,12 +58,27 @@ var errDesktopStopped = errors.New("the user stopped desktop sharing; do not req
 func (s *computerUseApprovalStore) stop(session *computeruse.Session, room, share string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.stopLocked(session, room, share)
+}
+func (s *computerUseApprovalStore) stopLocked(session *computeruse.Session, room, share string) error {
 	if share == "" {
 		return computeruse.ErrShareChanged
 	}
 	if err := session.Stop(room, share); err != nil {
 		return err
 	}
+	bound := s.boundID == share && len(s.boundTurns) > 0
+	if bound {
+		s.blockTurnsLocked(s.boundTurns, desktopTurnKey{})
+	}
+	if !bound || s.unidentifiedShareID == share {
+		s.blockTurnsLocked(nil, desktopTurnKey{room: room})
+	}
+	s.boundID, s.boundTurns, s.unidentifiedShareID = "", nil, ""
+	return nil
+}
+
+func (s *computerUseApprovalStore) blockTurnsLocked(turns []*desktopLease, unknown desktopTurnKey) {
 	if s.stopped == nil {
 		s.stopped = make(map[desktopTurnKey]func() bool)
 	}
@@ -72,18 +87,13 @@ func (s *computerUseApprovalStore) stop(session *computeruse.Session, room, shar
 			delete(s.stopped, key)
 		}
 	}
-	bound := s.boundID == share && len(s.boundTurns) > 0
-	if bound {
-		for _, turn := range s.boundTurns {
-			s.stopped[turn.key] = turn.active
-		}
+	for _, turn := range turns {
+		s.stopped[turn.key] = turn.active
 	}
-	if !bound || s.unidentifiedShareID == share {
+	if unknown.room != "" {
 		until := time.Now().Add(30 * time.Minute)
-		s.stopped[desktopTurnKey{room: room}] = func() bool { return time.Now().Before(until) }
+		s.stopped[unknown] = func() bool { return time.Now().Before(until) }
 	}
-	s.boundID, s.boundTurns, s.unidentifiedShareID = "", nil, ""
-	return nil
 }
 
 type computerUseWaiter struct {

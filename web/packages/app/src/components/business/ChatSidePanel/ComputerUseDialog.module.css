@@ -127,12 +127,30 @@
   align-items: center;
   gap: 0.25rem;
 }
-.timer,
 .history time {
   font-variant-numeric: tabular-nums;
 }
 .sharing {
-  color: var(--csgclaw-ui-primary);
+  max-width: 12rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sharing::before {
+  content: "";
+  display: inline-block;
+  width: 0.5rem;
+  height: 0.5rem;
+  margin-inline-end: 0.375rem;
+  border-radius: 50%;
+  background: var(--success-500);
+}
+.sharing[data-warning]::before {
+  background: var(--warning-500);
+}
+.warning,
+.sharing[data-warning] {
+  color: var(--warning);
 }
 .history {
   display: grid;
@@ -156,7 +174,7 @@
 }
 @media (max-width: 900px) {
   .sharing {
-    display: none;
+    max-width: 7rem;
   }
 }
 

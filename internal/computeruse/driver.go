@@ -29,7 +29,14 @@ var ErrClipboardFormat = errors.New("clipboard contains data that cannot be rest
 var ErrClipboardChanged = errors.New("clipboard changed before temporary paste could start")
 
 type Command struct {
+	grant            *Grant
+	deferredImage    bool
+	focus            *bool
+	plan             *planGuard
 	previous         *frameReference
+	elements         *[]Element
+	Observe          bool `json:"-"`
+	Ref              int  `json:"ref,omitempty"`
 	frameIdentity    *string
 	appName          *string
 	effect           *string
@@ -77,6 +84,9 @@ func supportsForeground(action string) bool {
 }
 
 func (c Command) Validate() error {
+	if c.Ref != 0 && (c.Ref < 1 || c.Ref > 64 || c.Action != "click" || c.WindowID == 0 || c.Foreground || c.Button != "" || c.X != 0 || c.Y != 0) {
+		return errors.New("ref requires a window click without coordinates, button or foreground")
+	}
 	if err := c.validateCoordinates(); err != nil {
 		return err
 	}

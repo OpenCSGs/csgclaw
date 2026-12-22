@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AppWindow, Square, Monitor, RefreshCw } from "lucide-react";
 import {
   Button,
+  Checkbox,
   Combobox,
   DialogBody,
   DialogFooter,
@@ -55,23 +56,13 @@ function isDesktopTransportFailure(error: unknown) {
 
 type Props = { room: string; t: TranslateFn };
 const shareKey = (room: string) => ["computer-use-available", room];
-function Countdown({ until, t }: { until: number; t: TranslateFn }) {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
-  const left = Math.max(0, Math.ceil((until - now) / 1000));
-  const label = String(Math.floor(left / 60)).padStart(2, "0") + ":" + String(left % 60).padStart(2, "0");
-  return (
-    <time
-      className={styles.timer}
-      title={t("computerUse.remaining")}
-      aria-label={t("computerUse.remaining") + " " + label}
-    >
-      {label}
-    </time>
-  );
+function sharingLabel(state: DesktopState | undefined, t: TranslateFn) {
+  if (!state?.shared || !state.share_id) return t("computerUse.title");
+  if (state.idle_warning) return t("computerUse.idleWarning");
+  if (state.window_id && state.app)
+    return t(state.operating ? "computerUse.operatingApp" : "computerUse.sharingApp", { app: state.app });
+  if (state.operating) return t("computerUse.running");
+  return t(state.window_id ? "computerUse.sharingWindow" : "computerUse.sharing");
 }
 
 export function ComputerUseDialog({ room, t }: Props) {
@@ -84,7 +75,8 @@ export function ComputerUseDialog({ room, t }: Props) {
     queryFn: ({ signal }) => desktopAvailable(room, signal),
     enabled: Boolean(room),
     retry: false,
-    refetchInterval: (query) => (!query.state.data?.enabled ? false : query.state.data.state?.shared ? 4000 : 20000),
+    refetchInterval: (query) =>
+      query.state.data?.enabled ? (query.state.data.state?.operating ? 2000 : 30000) : false,
   });
   if (!available.data?.enabled) return null;
   const state = available.data.state;
@@ -105,7 +97,7 @@ export function ComputerUseDialog({ room, t }: Props) {
       setStopping(false);
     }
   }
-  const label = t(id ? "computerUse.sharing" : "computerUse.title");
+  const label = sharingLabel(state, t);
   return (
     <DialogRoot
       open={open}
@@ -120,10 +112,9 @@ export function ComputerUseDialog({ room, t }: Props) {
           <Button iconOnly={!id} size="lg" variant="secondaryGray" aria-label={label} title={label}>
             <Monitor size={19} aria-hidden="true" />
             {id ? (
-              <>
-                <span className={styles.sharing}>{label}</span>
-                {state?.expires_at ? <Countdown until={state.expires_at} t={t} /> : null}
-              </>
+              <span role="status" className={styles.sharing} data-warning={state?.idle_warning || undefined}>
+                {label}
+              </span>
             ) : null}
           </Button>
         </DialogTrigger>
@@ -202,6 +193,14 @@ function Desktop({
   const scopeName = useId();
   const [scope, setScope] = useState<"desktop" | "window" | null>(requestID ? "window" : null);
   const [windows, setWindows] = useState<DesktopWindow[] | null>(null);
+  const [permission, setPermission] = useState<"once" | "single" | "match">("once");
+  const remember = permission !== "once";
+  const capabilities = useQuery({
+    queryKey: shareKey(room),
+    queryFn: ({ signal }) => desktopAvailable(room, signal),
+    enabled: Boolean(requestID),
+    retry: false,
+  });
   const [selectedWindow, setSelectedWindow] = useState(0);
 
   const [busy, setBusy] = useState(false);
@@ -304,6 +303,7 @@ function Desktop({
         const result = await desktopCommand<DesktopWindow[]>(room, command);
         if (!active.current) return;
         setWindows(result);
+        setPermission("once");
         setSelectedWindow(0);
       } else {
         const result = await desktopCommand(room, requestID ? { ...command, approval_id: requestID } : command);
@@ -371,9 +371,11 @@ function Desktop({
                         aria-label={label}
                         checked={scope === value}
                         onChange={() => {
+                          setPermission("once");
                           setScope(value);
                           setError("");
                           setWindows(null);
+                          setPermission("once");
                           setSelectedWindow(0);
                           if (value === "window") void run({ action: "list_windows" });
                         }}
@@ -404,6 +406,7 @@ function Desktop({
                 <Combobox
                   value={selection ? String(selection.id) : ""}
                   onValueChange={(value) => {
+                    setPermission("once");
                     setSelectedWindow(Number(value));
                     setError("");
                   }}
@@ -429,6 +432,28 @@ function Desktop({
                 />
               </Field>
             ) : null}
+            {requestID && scope === "window" && selection?.app && capabilities.data?.can_remember ? (
+              <>
+                <label className="flex items-start gap-2 text-sm break-words">
+                  <Checkbox
+                    checked={remember}
+                    disabled={busy}
+                    onCheckedChange={(value) => setPermission(value === true ? "single" : "once")}
+                  />
+                  <span className="min-w-0 break-all">{t("computerUse.remember", { app: selection.app })}</span>
+                </label>
+                {remember && (
+                  <label className="flex items-start gap-2 text-sm">
+                    <Checkbox
+                      disabled={busy}
+                      checked={permission === "match"}
+                      onCheckedChange={(value) => setPermission(value === true ? "match" : "single")}
+                    />
+                    <span>{tr("matchWindows")}</span>
+                  </label>
+                )}
+              </>
+            ) : null}
           </>
         ) : (
           <>
@@ -440,15 +465,22 @@ function Desktop({
                     : t("computerUse.sharedWindow", { id: sharedWindow })
                   : tr("entireDesktop")}
               </strong>
-              {state?.expires_at ? (
+              {state?.agent_name ? <span>{t("computerUse.operator", { agent: state.agent_name })}</span> : null}
+              <span>{tr(state?.saved_permission ? "savedAccess" : "onceAccess")}</span>
+              {state?.idle_warning ? (
+                <strong className={styles.warning} role="status">
+                  {tr("idleWarning")}
+                </strong>
+              ) : null}
+              {last?.at ? (
                 <span>
-                  {tr("remaining")} <Countdown until={state.expires_at} t={t} />
+                  {tr("lastAction")} {formatTime(last.at)}
                 </span>
               ) : null}
               {!sharedWindow && preview?.windowID && preview.app ? (
                 <span>{t("computerUse.observedApp", { app: preview.app })}</span>
               ) : null}
-              {preview?.capturedAt ? (
+              {preview?.capturedAt && preview.capturedAt !== last?.at ? (
                 <span>
                   {tr("lastCapture")} {formatTime(preview.capturedAt)}
                 </span>
@@ -538,7 +570,14 @@ function Desktop({
             onClick={() => {
               if (scope === "desktop") void run({ action: "share" });
               else if (scope === "window" && selection?.selection)
-                void run({ action: "share", window_id: selection.id, window_selection: selection.selection });
+                void run({
+                  action: "share",
+                  window_id: selection.id,
+                  window_selection: selection.selection,
+                  ...(remember && requestID && selection.app && capabilities.data?.can_remember
+                    ? { remember: true, ...(permission === "match" ? { match_windows: true } : {}) }
+                    : {}),
+                });
             }}
           >
             {tr(scope === "window" ? "shareWindow" : scope === "desktop" ? "share" : "startSharing")}

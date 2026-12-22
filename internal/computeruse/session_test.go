@@ -50,6 +50,9 @@ func TestComputerUseStopDrainsActiveInput(t *testing.T) {
 		t.Fatal(ctx.Err())
 	}
 
+	if display := s.DisplayState("room"); !display.Operating || display.Agent != "agent" || display.ShareID != state.ShareID {
+		t.Fatalf("missing live status: %+v", display)
+	}
 	if p, err := s.AgentView("room", state.ShareID, 0); err != nil || p.Running == nil || p.Running.Action != "key" || state.ExpiresAt <= time.Now().UnixMilli() {
 		t.Fatalf("missing active action or expiry: %v", err)
 	}
@@ -277,6 +280,7 @@ func TestComputerUseDesktopLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.mu.Lock()
+	s.sharedUntil = time.Now().Add(time.Millisecond)
 	s.cleanupAfter(time.Millisecond)
 	s.mu.Unlock()
 	select {

@@ -4,7 +4,10 @@ export type DesktopState = {
   shared: boolean;
   input_allowed?: boolean;
   app?: string;
-  expires_at?: number;
+  agent_name?: string;
+  saved_permission?: boolean;
+  operating?: boolean;
+  idle_warning?: boolean;
   share_id?: string;
   window_id?: number;
 };
@@ -12,6 +15,8 @@ export type DesktopWindow = { id: number; title: string; app?: string; selection
 export type DesktopCommand = {
   // approval_id ties an in-chat card click to the request the server issued.
   approval_id?: string;
+  remember?: boolean;
+  match_windows?: boolean;
   action: string;
   window_id?: number;
   window_selection?: string;
@@ -24,7 +29,7 @@ function headers(share = "") {
 }
 
 export function desktopAvailable(room: string, signal: AbortSignal) {
-  return request<{ enabled: boolean; state?: DesktopState }>(path(room), { signal });
+  return request<{ enabled: boolean; state?: DesktopState; can_remember?: boolean }>(path(room), { signal });
 }
 
 export function desktopCommand<T = DesktopState>(room: string, command: DesktopCommand, share = "") {
@@ -60,4 +65,12 @@ export async function desktopAgentView(room: string, share: string, since: numbe
   const preview = JSON.parse(metadata) as AgentPreview;
   if (preview.app) preview.app = decodeURIComponent(preview.app);
   return { preview, image: response.status === 204 ? null : await response.blob() };
+}
+
+export type DesktopPermission = { room: string; title: string; app: string; match_windows?: boolean };
+export function desktopPermissions(agent: string, remove?: DesktopPermission) {
+  return request<DesktopPermission[]>(
+    `/api/v1/agents/${encodeURIComponent(agent)}/desktop-permissions`,
+    remove ? { method: "POST", json: { room: remove.room, app: remove.app } } : {},
+  );
 }

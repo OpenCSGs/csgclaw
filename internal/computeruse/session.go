@@ -24,18 +24,34 @@ var (
 	ErrFrame        = errors.New("desktop frame is stale; capture a fresh screenshot")
 )
 
-const shareTTL = 30 * time.Minute
+const shareIdle = 10 * time.Minute
 
 type State struct {
-	Input     *bool  `json:"input_allowed,omitempty"`
-	ShareID   string `json:"share_id,omitempty"`
-	Shared    bool   `json:"shared"`
-	ExpiresAt int64  `json:"expires_at"`
-	WindowID  uint32 `json:"window_id,omitempty"`
-	App       string `json:"app,omitempty"`
+	WindowKey   string `json:"-"`
+	Agent       string `json:"-"`
+	AgentName   string `json:"agent_name,omitempty"`
+	Saved       bool   `json:"saved_permission,omitempty"`
+	Operating   bool   `json:"operating,omitempty"`
+	IdleWarning bool   `json:"idle_warning,omitempty"`
+	Owner       string `json:"-"`
+	Input       *bool  `json:"input_allowed,omitempty"`
+	ShareID     string `json:"share_id,omitempty"`
+	Shared      bool   `json:"shared"`
+	ExpiresAt   int64  `json:"expires_at"`
+	WindowID    uint32 `json:"window_id,omitempty"`
+	App         string `json:"app,omitempty"`
 }
 
 type Session struct {
+	windowKey               string
+	changed                 func(string)
+	notifiedIdle            bool
+	lastAgent               string
+	saved                   bool
+	owner                   string
+	inputEpoch              uint64
+	frameControls           int
+	shareDone               chan struct{}
 	recording               *recording
 	frameIdentity           string
 	driver                  Driver
@@ -66,7 +82,17 @@ type Session struct {
 	sharedApp               string
 }
 
-func New(driver Driver) *Session { return &Session{driver: driver} }
+func New(driver Driver) *Session { return NewWithEvents(driver, nil) }
+
+// The callback must not block or reenter Session. Events carry no desktop data.
+func NewWithEvents(driver Driver, changed func(string)) *Session {
+	return &Session{driver: driver, changed: changed}
+}
+func (s *Session) notify() {
+	if s.changed != nil && s.room != "" {
+		s.changed(s.room)
+	}
+}
 
 func (s *Session) expire() {
 	now := time.Now()
@@ -105,8 +131,19 @@ func (s *Session) cleanupAfter(delay time.Duration) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if s.cleanupTimer == timer {
-			if s.turnActive != nil && time.Now().Before(s.sharedUntil) && s.turnActive() {
-				s.cleanupAfter(min(time.Second, time.Until(s.sharedUntil)))
+			if s.room != "" && time.Now().Before(s.sharedUntil) && (s.turnActive == nil || s.turnActive()) {
+				left := time.Until(s.sharedUntil)
+				delay := left
+				if left > time.Minute {
+					delay = left - time.Minute
+				} else if !s.notifiedIdle {
+					s.notifiedIdle = true
+					s.notify()
+				}
+				if s.turnActive != nil {
+					delay = min(time.Second, delay)
+				}
+				s.cleanupAfter(delay)
 				return
 			}
 			s.revoke()
@@ -123,8 +160,16 @@ func (s *Session) Close() {
 }
 
 func (s *Session) revoke() {
+	s.notify()
+	s.notifiedIdle = false
+	if s.shareDone != nil {
+		close(s.shareDone)
+		s.shareDone = nil
+	}
 	s.recording.stop()
 	s.recording = nil
+	s.owner, s.lastAgent, s.saved = "", "", false
+	s.windowKey = ""
 	s.turnActive = nil
 	if s.cleanupTimer != nil {
 		s.cleanupTimer.Stop()
@@ -152,6 +197,25 @@ func (s *Session) State(room string) State {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.expire()
+	return s.stateLocked(room)
+}
+
+// DisplayState can report an in-flight action without waiting on the driver.
+// Only the operator UI uses this snapshot. Authorization always uses State.
+func (s *Session) DisplayState(room string) State {
+	if a := s.running.Load(); a != nil && room != "" && a.room == room {
+		if !time.Now().Before(a.until) || (a.turnActive != nil && !a.turnActive()) {
+			return State{}
+		}
+		state := a.state
+		state.Operating = true
+		state.IdleWarning = false
+		return state
+	}
+	return s.State(room)
+}
+
+func (s *Session) stateLocked(room string) State {
 	if room == "" || s.room != room {
 		return State{}
 	}
@@ -159,7 +223,10 @@ func (s *Session) State(room string) State {
 	if d, ok := s.driver.(*CuaDriver); ok {
 		input = d.input
 	}
-	return State{Input: input, Shared: true, ExpiresAt: s.sharedUntil.UnixMilli(), WindowID: s.sharedWindow, App: s.sharedApp, ShareID: s.shareID}
+	return State{
+		WindowKey: s.windowKey, Owner: s.owner, Agent: s.lastAgent, Saved: s.saved, IdleWarning: time.Until(s.sharedUntil) <= time.Minute,
+		Input: input, Shared: true, ExpiresAt: s.sharedUntil.UnixMilli(), WindowID: s.sharedWindow, App: s.sharedApp, ShareID: s.shareID,
+	}
 }
 
 func (s *Session) ListWindows(ctx context.Context) ([]byte, error) {
@@ -187,6 +254,13 @@ func (s *Session) Share(ctx context.Context, room string, windowID uint32) error
 // ShareSelected verifies the operator's selection and returns the ID of the
 // share established under the session lock.
 func (s *Session) ShareSelected(ctx context.Context, room string, windowID uint32, selection string) (string, error) {
+	return s.ShareGrant(ctx, room, windowID, selection, &Grant{})
+}
+
+func (s *Session) ShareGrant(ctx context.Context, room string, windowID uint32, selection string, g *Grant) (string, error) {
+	if g == nil || (g.Remember && (windowID == 0 || selection == "" || g.Agent == "")) {
+		return "", ErrScope
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
@@ -194,7 +268,7 @@ func (s *Session) ShareSelected(ctx context.Context, room string, windowID uint3
 	}
 	s.expire()
 	if s.room != "" {
-		if s.room == room && s.sharedWindow == windowID {
+		if s.room == room && s.sharedWindow == windowID && s.owner == g.Agent && !g.Remember {
 			return s.shareID, nil
 		}
 		return "", ErrBusy
@@ -210,7 +284,8 @@ func (s *Session) ShareSelected(ctx context.Context, room string, windowID uint3
 		if _, err := rand.Read(nonce[:]); err != nil {
 			return "", err
 		}
-		cmd = Command{Action: "bind_window", appName: &app, WindowID: windowID, windowBinding: hex.EncodeToString(nonce[:]), windowSelection: selection}
+		g.verified = false
+		cmd = Command{Action: "bind_window", grant: g, appName: &app, WindowID: windowID, windowBinding: hex.EncodeToString(nonce[:]), windowSelection: selection}
 	}
 	data, err := s.driver.Execute(ctx, cmd)
 	if err != nil {
@@ -220,14 +295,22 @@ func (s *Session) ShareSelected(ctx context.Context, room string, windowID uint3
 		return "", err
 	}
 	s.invalidateObservation()
+	if g.Remember && (!g.verified || g.Application == "" || app == "" || len(data) == 0) {
+		s.revoke()
+		return "", ErrScope
+	}
+	s.windowKey = g.WindowKey
+	s.owner, s.lastAgent, s.saved = g.Agent, g.Agent, g.Remember
+	s.shareDone = make(chan struct{})
 	s.room, s.shareID = room, hex.EncodeToString(generation[:])
 	s.sharedWindow, s.windowBinding, s.windowIdentity = windowID, cmd.windowBinding, ""
 	if windowID != 0 {
 		s.sharedApp = app
 		s.windowIdentity = strings.TrimSpace(string(data))
 	}
-	s.sharedUntil = time.Now().Add(shareTTL)
-	s.cleanupAfter(shareTTL)
+	s.sharedUntil = time.Now().Add(shareIdle)
+	s.cleanupAfter(shareIdle - time.Minute)
+	s.notify()
 	return s.shareID, nil
 }
 
@@ -253,6 +336,8 @@ type frameReference struct {
 }
 
 type Result struct {
+	MatchedWindow uint32
+	Elements      []Element
 	before        *frameReference
 	ScreenChanged *bool
 	Width, Height int
@@ -295,11 +380,17 @@ func (s *Session) ExecuteAuthorized(ctx context.Context, room, agentID string, c
 	if s.room != room {
 		return Result{}, ErrInactive
 	}
+	if s.owner != "" && agentID != s.owner {
+		return Result{}, ErrScope
+	}
 	if cmd.ExpectedShare != "" && s.shareID != cmd.ExpectedShare {
 		return Result{}, ErrShareChanged
 	}
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
+	}
+	if cmd.plan != nil && cmd.plan.epoch != s.inputEpoch {
+		return Result{}, ErrFrame
 	}
 	if cmd.Action == "bind_window" {
 		return Result{}, ErrScope
@@ -328,6 +419,9 @@ func (s *Session) ExecuteAuthorized(ctx context.Context, room, agentID string, c
 	}
 	switch {
 	case cmd.RequiresFrameRevision():
+		if cmd.Ref > s.frameControls {
+			return Result{}, ErrFrame
+		}
 		if s.frameRevision == 0 || cmd.FrameRevision != s.frameRevision || cmd.WindowID != s.frameWindow {
 			return Result{}, ErrFrame
 		}
@@ -354,8 +448,12 @@ func (s *Session) ExecuteAuthorized(ctx context.Context, room, agentID string, c
 	}
 	var before *frameReference
 	if cmd.Action != "screenshot" && cmd.Action != "clipboard_read" && cmd.Action != "list_windows" {
+		s.inputEpoch++
+		if cmd.plan != nil {
+			cmd.plan.epoch = s.inputEpoch
+		}
 		if observed && s.frameRevision != 0 && s.frameWindow == cmd.WindowID {
-			before = &frameReference{s.frameDigest, s.frameIdentity, s.frameNative, cmd.FrameRevision == s.frameRevision}
+			before = &frameReference{s.frameDigest, s.frameIdentity, s.frameNative, cmd.FrameRevision == s.frameRevision && s.frameControls == 0}
 		}
 		s.frameRevision = 0
 		clear(s.frameObservers)
@@ -365,18 +463,37 @@ func (s *Session) ExecuteAuthorized(ctx context.Context, room, agentID string, c
 			s.frameObservers[agentID] = struct{}{}
 		}
 	}
+	agentChanged := s.lastAgent != agentID
+	s.lastAgent = agentID
 	s.running.Store(&runningAction{
-		room: room, share: s.shareID, until: s.sharedUntil, turnActive: s.turnActive,
+		state: s.stateLocked(room),
+		room:  room, share: s.shareID, until: s.sharedUntil, turnActive: s.turnActive,
 		preview: s.preview,
 		action:  PreviewAction{Action: cmd.Action, WindowID: cmd.WindowID, At: time.Now().UnixMilli()},
 	})
-	defer s.running.Store(nil)
+	// Brief sampling operations do not need two UI refreshes each.
+	if s.changed != nil {
+		notify := s.changed
+		timer := time.AfterFunc(150*time.Millisecond, func() { notify(room) })
+		defer func() {
+			s.running.Store(nil)
+			if !timer.Stop() || agentChanged {
+				s.notify()
+			}
+		}()
+	} else {
+		defer s.running.Store(nil)
+	}
 	var app string
 	if cmd.WindowID != 0 {
 		cmd.appName = &app
 	}
 	var identity string
+	var controls []Element
 	if cmd.Action == "screenshot" {
+		if cmd.Observe && cmd.WindowID != 0 {
+			cmd.elements = &controls
+		}
 		cmd.frameIdentity = &identity
 	}
 	var effect string
@@ -395,11 +512,20 @@ func (s *Session) ExecuteAuthorized(ctx context.Context, room, agentID string, c
 		}
 		return Result{}, err
 	}
+	if s.notifiedIdle {
+		s.notifiedIdle = false
+		agentChanged = true
+	}
+	s.sharedUntil = time.Now().Add(shareIdle)
+	if s.turnActive == nil {
+		s.cleanupAfter(shareIdle - time.Minute)
+	}
 	if s.failures.matches(agentID, cmd) {
 		s.failures = driverFailures{}
 	}
-	result := Result{Data: data, Effect: effect, before: before}
+	result := Result{Data: data, Effect: effect, before: before, Elements: controls}
 	if cmd.Action == "screenshot" {
+		s.preview.App = app
 		var bounds [4]int
 		if cmd.WindowID != 0 {
 			header, imageData, ok := bytes.Cut(data, []byte{'\n'})
@@ -412,9 +538,13 @@ func (s *Session) ExecuteAuthorized(ctx context.Context, room, agentID string, c
 			result.Width, result.Height = cfg.Width, cfg.Height
 		}
 		s.frameWidth, s.frameHeight = result.Width, result.Height
+		// AX snapshots expire handles even when the visible pixels did not
+		// change. Rotate input revisions independently of visual comparisons.
+		refreshRefs := s.frameControls != 0 || len(controls) != 0
+		s.frameControls = len(controls)
 		s.frameNative = cmd.NativeResolution
 		digest := sha256.Sum256(data)
-		if s.frameRevision == 0 || s.frameWindow != cmd.WindowID || s.frameDigest != digest || s.frameIdentity != identity {
+		if refreshRefs || s.frameRevision == 0 || s.frameWindow != cmd.WindowID || s.frameDigest != digest || s.frameIdentity != identity {
 			s.frameIdentity = identity
 			s.nextRevision++
 			s.frameRevision = s.nextRevision
@@ -436,9 +566,7 @@ func (s *Session) ExecuteAuthorized(ctx context.Context, room, agentID string, c
 			result.Unchanged = prev.reusable && !changed
 		}
 	}
-	if cmd.Action == "screenshot" {
-		s.preview.App = app
-	}
+
 	s.observeProgress(agentID, cmd, &result)
 	s.recordPreview(cmd, result, "")
 	return result, nil

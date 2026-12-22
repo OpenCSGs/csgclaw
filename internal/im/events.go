@@ -7,6 +7,7 @@ import (
 )
 
 const (
+	EventTypeDesktopChanged           = "desktop.changed"
 	EventTypeMessageCreated           = "message.created"
 	EventTypeMessageDeleted           = "message.deleted"
 	EventTypeThreadCreated            = "thread.created"

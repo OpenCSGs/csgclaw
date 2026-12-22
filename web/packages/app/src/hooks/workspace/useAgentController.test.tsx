@@ -548,6 +548,48 @@ describe("useAgentController", () => {
     window.localStorage.removeItem(feishuRegistrationStorageKey);
   });
 
+  it.each([false, true])(
+    "distinguishes OpenCSG login from gateway failure on save (authenticated=%s)",
+    async (authenticated) => {
+      const openProfile = { ...profile, provider: "opencsg", model_provider_id: "opencsg" };
+      const agent = { ...oldAgent, provider: "opencsg", model_provider_id: "opencsg", agent_profile: openProfile };
+      vi.mocked(fetchAgent).mockReset().mockResolvedValue(agent);
+      vi.mocked(fetchAgentProfile).mockResolvedValue(openProfile);
+      vi.mocked(fetchAgentProfileModels).mockResolvedValue({ models: ["gpt-5.4-nano"] });
+      vi.mocked(updateAgentRequest).mockRejectedValue({
+        status: 502,
+        code: "model_unavailable",
+        message: "Model unavailable",
+      } satisfies ApiError);
+      const login = vi.fn(async () => {});
+      const status = { ...emptyAuthStatus(), authenticated, logged_in_at: authenticated ? "2026-10-14T00:00:00Z" : "" };
+      const { result } = renderHook(
+        () => {
+          const guard = useOpenCSGAuthGuard({ login, status });
+          const { controller } = useAgentControllerHarness({ agents: [agent], openCSGAuthGuard: guard });
+          return { view: controller.agentViewProps, guard };
+        },
+        { wrapper: createWrapper() },
+      );
+      await waitFor(() => expect(result.current.view.draft?.model_provider_id).toBe("opencsg"));
+      await waitFor(() => expect(result.current.view.modelDirectory).toContain("gpt-5.4-nano"));
+      vi.mocked(fetchAgentProfileModels)
+        .mockClear()
+        .mockResolvedValue({ models: ["qwen3.8-flash"] });
+      act(() => result.current.view.onDraftChange?.({ ...result.current.view.draft!, model_id: "gpt-5.4-nano" }));
+      await act(async () => {
+        await result.current.view.onSave?.();
+      });
+      expect(result.current.guard.dialogOpen).toBe(!authenticated);
+      expect(result.current.guard.authenticated).toBe(authenticated);
+      expect(updateAgentRequest).toHaveBeenCalledTimes(authenticated ? 1 : 0);
+      expect(result.current.view.modelSaveError).toBe(authenticated ? "Model unavailable" : undefined);
+      expect(result.current.view.draft?.model_id).toBe("gpt-5.4-nano");
+      expect(fetchAgentProfileModels).not.toHaveBeenCalled();
+      expect(result.current.view.modelSaveBlocked).toBe(false);
+    },
+  );
+
   it("keeps background model authentication failures inline until the user retries", async () => {
     const authenticationError = { status: 401, code: "auth_required", message: "Sign in required" };
     const opencsgProfile = { ...profile, provider: "opencsg", model_provider_id: "opencsg" };

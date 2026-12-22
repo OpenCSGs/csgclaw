@@ -258,3 +258,15 @@ describe("useWorkspaceRealtime", () => {
     expect(onAgentTurnNotificationEvent).toHaveBeenCalledWith(event);
   });
 });
+
+it("refreshes only the affected desktop on an activity event", () => {
+  const queryClient = createQueryClient();
+  queryClient.setQueryData(["computer-use-available", "a"], {});
+  queryClient.setQueryData(["computer-use-available", "b"], {});
+  const { unmount } = renderWorkspaceRealtime({ queryClient });
+  const handler = subscribeIMEventsMock.mock.calls.at(-1)?.[0];
+  act(() => handler({ type: "desktop.changed", room_id: "a" }));
+  expect(queryClient.getQueryState(["computer-use-available", "a"])?.isInvalidated).toBe(true);
+  expect(queryClient.getQueryState(["computer-use-available", "b"])?.isInvalidated).toBe(false);
+  unmount();
+});

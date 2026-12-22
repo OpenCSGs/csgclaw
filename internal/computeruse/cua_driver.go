@@ -24,6 +24,9 @@ import (
 )
 
 type cuaCapture struct {
+	handles      []string
+	treeRevision uint64
+
 	width, height int
 	id            string
 	front         cuaWindowKey
@@ -167,9 +170,14 @@ func cuaDecode(result *mcp.CallToolResult, output any) error {
 	return errors.New("Cua Driver returned no structured result")
 }
 
+// Only confirmed absence satisfies window_closed. Identity changes still revoke the grant.
+var errWindowClosed = fmt.Errorf("window no longer present: %w", ErrWindowGone)
+
 func cuaError(code string) error {
 	switch code {
-	case "window_id_not_found", "window_owner_pid_mismatch", "window_not_found", "pid_not_found":
+	case "window_id_not_found", "window_not_found", "pid_not_found":
+		return errWindowClosed
+	case "window_owner_pid_mismatch":
 		return ErrWindowGone
 	case "capture_expired":
 		return ErrFrame
@@ -310,9 +318,31 @@ func (d *CuaDriver) execute(ctx, request context.Context, cmd Command) ([]byte, 
 	}
 	if cmd.WindowID != 0 {
 		window = d.windows[cmd.WindowID]
-		if window.ID == 0 || (cmd.windowIdentity != "" && cmd.windowIdentity != window.selection) ||
+		if window.ID == 0 {
+			return nil, errWindowClosed
+		}
+		if (cmd.windowIdentity != "" && cmd.windowIdentity != window.selection) ||
 			(cmd.windowSelection != "" && cmd.windowSelection != window.selection) {
 			return nil, ErrWindowGone
+		}
+		if g := cmd.grant; g != nil {
+			key := WindowKey(window.Title)
+			if g.WindowKey != "" && g.WindowKey != key {
+				return nil, ErrWindowGone
+			}
+			if g.Remember {
+				if g.Application != "" {
+					for otherID, other := range d.windows {
+						if otherID != cmd.WindowID && other.App == window.App && (g.WindowKey == "" || other.Title == window.Title) {
+							return nil, ErrWindowGone
+						}
+					}
+				}
+				if err := cmd.BindApplication(window.App, applicationID(ctx, window.PID)); err != nil {
+					return nil, err
+				}
+			}
+			g.WindowKey = key
 		}
 		if cmd.appName != nil {
 			*cmd.appName = window.App
@@ -323,12 +353,22 @@ func (d *CuaDriver) execute(ctx, request context.Context, cmd Command) ([]byte, 
 	}
 	switch cmd.Action {
 	case "screenshot", "bind_window":
-		image, err := d.screenshot(ctx, cmd.WindowID, window, cmd.NativeResolution)
+		image, err := d.screenshot(ctx, cmd.WindowID, window, cmd.NativeResolution, cmd.elements)
 		if err != nil {
 			return nil, err
 		}
 		if cmd.Action == "bind_window" {
 			return []byte(window.selection), nil
+		}
+		if cmd.focus != nil && cmd.WindowID != 0 {
+			if runtime.GOOS != "darwin" {
+				return nil, ErrWindowUnsupported
+			}
+			active, err := d.activePID(ctx)
+			if err != nil {
+				return nil, err
+			}
+			*cmd.focus = active == window.PID && d.frontWindow() == window.cuaWindowKey
 		}
 		if cmd.frameIdentity != nil {
 			// A new title or front window must invalidate old agent observations
@@ -347,7 +387,7 @@ func (d *CuaDriver) execute(ctx, request context.Context, cmd Command) ([]byte, 
 	return d.action(ctx, request, cmd, window)
 }
 
-func (d *CuaDriver) screenshot(ctx context.Context, id uint32, window cuaWindow, native bool) ([]byte, error) {
+func (d *CuaDriver) screenshot(ctx context.Context, id uint32, window cuaWindow, native bool, controls *[]Element) ([]byte, error) {
 	name := "get_desktop_state"
 	limit := 0
 	if !native {
@@ -365,6 +405,12 @@ func (d *CuaDriver) screenshot(ctx context.Context, id uint32, window cuaWindow,
 		name = "get_window_state"
 		args["pid"], args["window_id"] = window.PID, window.ID
 		args["include_accessibility_tree"] = false
+		if controls != nil && runtime.GOOS == "darwin" {
+			args["include_accessibility_tree"] = true
+			args["tree_format"] = "elements"
+			args["max_elements"] = 200
+			args["max_depth"] = 12
+		}
 	}
 	result, err := d.call(ctx, name, args)
 	if err != nil {
@@ -409,6 +455,16 @@ func (d *CuaDriver) screenshot(ctx context.Context, id uint32, window cuaWindow,
 			if current := d.windows[id]; current.selection != window.selection || current.bounds() != bounds {
 				return nil, ErrWindowChanged
 			}
+			if controls != nil {
+				var tree windowTree
+				if cuaDecode(result, &tree) == nil && tree.Revision != nil {
+					*controls, capture.handles = tree.controls()
+					if len(capture.handles) > 0 {
+						capture.treeRevision = *tree.Revision
+
+					}
+				}
+			}
 			header, _ := json.Marshal(bounds)
 			d.captures[id] = capture
 			return append(append(header, '\n'), image.Data...), nil
@@ -444,6 +500,13 @@ func (d *CuaDriver) action(ctx, request context.Context, cmd Command, window cua
 	inside := func(x, y int) bool { return x >= 0 && y >= 0 && x < size.width && y < size.height }
 	switch cmd.Action {
 	case "click", "double_click", "move", "drag":
+		if cmd.Ref > 0 {
+			if cmd.Ref > len(size.handles) {
+				return nil, ErrFrame
+			}
+			args = map[string]any{"pid": window.PID, "window_id": window.ID, "element_token": size.handles[cmd.Ref-1], "ui_tree_revision": size.treeRevision}
+			break
+		}
 		if !inside(cmd.X, cmd.Y) || (cmd.Action == "drag" && !inside(cmd.ToX, cmd.ToY)) {
 			return nil, ErrFrame
 		}

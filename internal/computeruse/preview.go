@@ -49,7 +49,7 @@ func (s *Session) recordPreview(cmd Command, result Result, failure string) {
 			if p.Revision == result.FrameRevision {
 				p.Stats.Repeated++
 			}
-			if result.Unchanged {
+			if cmd.deferredImage || result.Unchanged {
 				p.Stats.Omitted++
 			} else {
 				p.Stats.ImageBytes += uint64(len(result.Data))
@@ -59,7 +59,9 @@ func (s *Session) recordPreview(cmd Command, result Result, failure string) {
 			p.WindowID = cmd.WindowID
 			p.Revision = result.FrameRevision
 		case "click", "move", "double_click":
-			action.Point = &[2]int{cmd.X, cmd.Y}
+			if cmd.Ref == 0 {
+				action.Point = &[2]int{cmd.X, cmd.Y}
+			}
 		case "drag":
 			action.Point = &[2]int{cmd.ToX, cmd.ToY}
 		}
@@ -102,6 +104,7 @@ func (s *Session) AgentView(room, share string, since uint64) (AgentPreview, err
 }
 
 type runningAction struct {
+	state       State
 	room, share string
 	until       time.Time
 	turnActive  func() bool
@@ -150,5 +153,20 @@ func previewFailure(err error) string {
 		return "window"
 	default:
 		return "failed"
+	}
+}
+
+// RecordImage counts bytes delivered to MCP after encoding. Polling samples
+// and observations returned as elements alone stay counted as omitted.
+func (e Executor) RecordImage(size int) {
+	if size <= 0 {
+		return
+	}
+	s := e.Session
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if e.Share != "" && e.Share == s.shareID && s.preview.Stats.Omitted > 0 {
+		s.preview.Stats.Omitted--
+		s.preview.Stats.ImageBytes += uint64(size)
 	}
 }

@@ -79,7 +79,7 @@ func (s *Session) Record(room, share, action string) (RecordingStatus, error) {
 		if err != nil {
 			return RecordingStatus{}, ErrRecording
 		}
-		rec, err := startRecording(path, filepath.Join(home, "Movies", "CSGClaw"), s.sharedUntil)
+		rec, err := startRecording(path, filepath.Join(home, "Movies", "CSGClaw"), time.Now().Add(2*time.Hour))
 		if err != nil {
 			return RecordingStatus{}, ErrRecording
 		}

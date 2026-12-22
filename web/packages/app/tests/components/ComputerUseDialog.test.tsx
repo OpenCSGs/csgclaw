@@ -195,7 +195,8 @@ it("shows an active share on the toolbar and stops it without fetching the scree
     const { wrapper } = createQueryWrapper();
     render(<ComputerUseDialog room="room" t={createTranslator("en")} />, { wrapper });
     await screen.findByRole("button", { name: "Sharing screen" });
-    expect(screen.getByTitle("Time left")).toHaveTextContent(/(10:00|09:59)/);
+    expect(screen.queryByTitle("Time left")).not.toBeInTheDocument();
+    expect(screen.queryByText(/^\d{2}:\d{2}$/)).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Stop sharing" }));
     await screen.findByRole("button", { name: "Computer Use" });
     expect(calls).toEqual(["stop"]);
@@ -203,12 +204,18 @@ it("shows an active share on the toolbar and stops it without fetching the scree
     vi.unstubAllGlobals();
   }
 });
-it("binds the requested window to the original approval and never grants the full desktop", async () => {
+it.each([
+  [true, false],
+  [true, true],
+  [false, false],
+])("binds the requested window with remember=%s and match=%s", async (remember, match) => {
   const calls: unknown[] = [];
   vi.stubGlobal("fetch", async (_: RequestInfo | URL, options?: RequestInit) => {
+    if (options?.method !== "POST") return Response.json({ enabled: true, can_remember: true });
     const command = JSON.parse(String(options?.body));
     calls.push(command);
-    if (command.action === "list_windows") return Response.json([{ id: 8, title: "Notes", selection: "selection" }]);
+    if (command.action === "list_windows")
+      return Response.json([{ id: 8, title: "Notes", app: "Notes", selection: "selection" }]);
     return Response.json({ shared: true, share_id: "active", window_id: 8 });
   });
   try {
@@ -219,10 +226,25 @@ it("binds the requested window to the original approval and never grants the ful
     expect(screen.queryByRole("radio")).toBeNull();
     await user.click(await screen.findByRole("combobox"));
     await user.click(await screen.findByRole("option", { name: /Notes/ }));
+    const checkbox = await screen.findByRole("checkbox", { name: /Notes/ });
+    expect(checkbox).not.toBeChecked();
+    if (remember) {
+      await user.click(checkbox);
+      const matchBox = screen.getByRole("checkbox", { name: /多个窗口/ });
+      expect(matchBox).not.toBeChecked();
+      if (match) await user.click(matchBox);
+    }
     await user.click(screen.getByRole("button", { name: "共享指定窗口" }));
     expect(calls).toEqual([
       { action: "list_windows" },
-      { action: "share", window_id: 8, window_selection: "selection", approval_id: "card" },
+      {
+        action: "share",
+        window_id: 8,
+        window_selection: "selection",
+        approval_id: "card",
+        ...(remember ? { remember: true } : {}),
+        ...(match ? { match_windows: true } : {}),
+      },
     ]);
   } finally {
     vi.unstubAllGlobals();
@@ -256,6 +278,28 @@ it("rechecks input access on the active share without granting permission or sta
     await user.click(await screen.findByRole("button", { name: "Check permissions again" }));
     expect(await screen.findByText("Mouse and keyboard access granted")).toBeVisible();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each([
+  [{ operating: true }, "Operating Notes"],
+  [{ idle_warning: true }, "Disconnecting soon"],
+  [{}, "Sharing Notes"],
+])("shows window activity %o without capturing a frame", async (extra, label) => {
+  vi.stubGlobal("fetch", async (url: RequestInfo | URL) => {
+    expect(String(url)).not.toContain("frame=");
+    return Response.json({
+      enabled: true,
+      state: { shared: true, share_id: "restored", window_id: 8, app: "Notes", ...extra },
+    });
+  });
+  try {
+    const { wrapper } = createQueryWrapper();
+    render(<ComputerUseDialog room="room" t={createTranslator("en")} />, { wrapper });
+    expect(await screen.findByRole("button", { name: label })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Stop sharing" })).toBeEnabled();
   } finally {
     vi.unstubAllGlobals();
   }
