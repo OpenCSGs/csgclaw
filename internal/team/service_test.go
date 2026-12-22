@@ -1091,3 +1091,24 @@ func sequenceNow(times ...time.Time) func() time.Time {
 		return value
 	}
 }
+
+func TestTeamCreationRetryAfterRestart(t *testing.T) {
+	store, err := NewStore(filepath.Join(t.TempDir(), "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := CreateTeamWithMembersInput{RequestID: "one-create", Title: "release", LeadAgentID: "u-manager", MemberAgentIDs: []string{"u-worker", "u-worker"}}
+	first, err := NewService(WithStore(store)).CreateTeamWithMembers(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(WithStore(store))
+	again, err := svc.CreateTeamWithMembers(req)
+	if err != nil || !again.Replayed || again.ID != first.ID || len(again.MemberAgentIDs) != 1 || len(svc.ListTeams()) != 1 {
+		t.Fatal(again, err)
+	}
+	req.Title = "different"
+	if _, err := svc.CreateTeamWithMembers(req); err == nil {
+		t.Fatal("reused key overwrote team")
+	}
+}

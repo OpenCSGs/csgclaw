@@ -2,6 +2,7 @@ package team
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log"
@@ -46,6 +47,7 @@ type Service struct {
 }
 
 type CreateTeamInput struct {
+	RequestID          string `json:"request_id,omitempty"`
 	ID                 string
 	Title              string
 	Description        string
@@ -300,6 +302,23 @@ func (s *Service) CreateTeam(input CreateTeamInput) (TeamMeta, error) {
 		return TeamMeta{}, err
 	}
 	memberAgentIDs = withoutAgentID(memberAgentIDs, leadAgentID)
+	var key string
+	if requestID := strings.TrimSpace(input.RequestID); requestID != "" {
+		if len(requestID) > 128 {
+			return TeamMeta{}, errors.New("request_id too long")
+		}
+		key = fmt.Sprintf("%x", sha256.Sum256([]byte(leadAgentID+"\x00"+requestID)))
+		for _, previous := range s.teams {
+			if previous.CreateRequestHash != key {
+				continue
+			}
+			if previous.Title != strings.TrimSpace(input.Title) || previous.Description != strings.TrimSpace(input.Description) || previous.CollaborationGuide != strings.TrimSpace(input.CollaborationGuide) || previous.LeadAgentID != leadAgentID || !slices.Equal(previous.MemberAgentIDs, memberAgentIDs) {
+				return TeamMeta{}, errors.New("team creation request already used with different team data")
+			}
+			previous.Replayed = true
+			return cloneTeamMeta(previous), nil
+		}
+	}
 
 	now := s.now()
 	id := strings.TrimSpace(input.ID)
@@ -315,6 +334,7 @@ func (s *Service) CreateTeam(input CreateTeamInput) (TeamMeta, error) {
 	}
 	eventStart := len(s.events[id])
 	meta := TeamMeta{
+		CreateRequestHash:  key,
 		ID:                 id,
 		Title:              strings.TrimSpace(input.Title),
 		Description:        strings.TrimSpace(input.Description),

@@ -142,17 +142,28 @@ type TurnLimits struct {
 	Duration time.Duration
 }
 
+// WorkerCheckpoint is cumulative for one admitted turn. Never include
+// chain of thought, tool payloads, environment or raw command arguments.
+type WorkerCheckpoint struct {
+	TurnID        TurnID
+	Tools, Tokens int64
+	Note, Step    string
+}
+
 // TurnRequest contains conversation identity and caller-normalized input.
 type TurnRequest struct {
-	DirectFiles       bool                  `json:"-"`
-	Limits            TurnLimits            `json:"-"`
-	ImageToolGuidance string                `json:"-"`
-	VideoToolGuidance string                `json:"-"`
-	VideoRetry        *VideoGenerationRetry `json:"-"`
-	Model             *TurnModel            `json:"-"`
-	MemorySource      *MemorySource         `json:"-"`
-	RuntimeMemory     *RuntimeMemory        `json:"-"`
-	Locale            string                `json:"-"`
+	DirectFiles bool `json:"-"`
+	// Current rechecks dispatch ownership after queueing and startup. Never serialized.
+	Current           func() bool                             `json:"-"`
+	Checkpoint        func(WorkerCheckpoint, bool) *TurnError `json:"-"`
+	Limits            TurnLimits                              `json:"-"`
+	ImageToolGuidance string                                  `json:"-"`
+	VideoToolGuidance string                                  `json:"-"`
+	VideoRetry        *VideoGenerationRetry                   `json:"-"`
+	Model             *TurnModel                              `json:"-"`
+	MemorySource      *MemorySource                           `json:"-"`
+	RuntimeMemory     *RuntimeMemory                          `json:"-"`
+	Locale            string                                  `json:"-"`
 	// RespondingTo identifies the detached answer reserved for this turn.
 	RespondingTo string `json:"-"`
 	// PreservePendingInteractions prevents this turn from superseding a pending form.
@@ -319,6 +330,7 @@ const (
 	ErrorRuntimeInterrupted          ErrorCode = "runtime_interrupted"
 	ErrorToolLimit                   ErrorCode = "tool_limit_exceeded"
 	ErrorTurnTimeout                 ErrorCode = "turn_timeout"
+	ErrorTaskBudget                  ErrorCode = "task_budget_exceeded"
 	ErrorTurnUsageLimit              ErrorCode = "turn_usage_limit"
 	ErrorUnsupportedRuntimeProvision ErrorCode = "unsupported_runtime_provisioning"
 	ErrorRuntimeExtensionNotFound    ErrorCode = "runtime_extension_not_found"

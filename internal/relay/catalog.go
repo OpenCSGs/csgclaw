@@ -2,6 +2,8 @@ package relay
 
 import (
 	"context"
+	"crypto/sha256"
+	"errors"
 	"net/http"
 	"net/url"
 	"slices"
@@ -56,6 +58,48 @@ func (m *Manager) DiscoverAgent(ctx context.Context, id, connectionID string) (C
 	return CatalogEntry{}, ErrChatReference
 }
 
+type catalogFailure struct {
+	key   [32]byte
+	until time.Time
+	err   error
+}
+
+// Coalesce only discovery, never registrations or tool calls. A new login
+// bypasses a previous outage and a canceled caller cannot poison the group.
+func (m *Manager) listCommunity(ctx context.Context, community Community, connection, token string) ([]CommunityInstance, error) {
+	key := sha256.Sum256([]byte(connection + "\x00" + token))
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	result := m.catalogFetch.DoChan(string(key[:]), func() (any, error) {
+		m.catalogMu.Lock()
+		f := m.catalogFailure
+		m.catalogMu.Unlock()
+		if f.key == key && time.Now().Before(f.until) {
+			return nil, f.err
+		}
+		shared, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		defer cancel()
+		items, err := community.List(shared)
+		var upstream *HTTPError
+		if err != nil && !errors.Is(err, ErrSiteLoginRequired) && !errors.Is(err, ErrChatReference) && (!errors.As(err, &upstream) || upstream.Status >= 500 || upstream.Status == 429) {
+			m.catalogMu.Lock()
+			m.catalogFailure = catalogFailure{key, time.Now().Add(10 * time.Second), err}
+			m.catalogMu.Unlock()
+		}
+		return items, err
+	})
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case res := <-result:
+		if res.Err != nil {
+			return nil, res.Err
+		}
+		return slices.Clone(res.Val.([]CommunityInstance)), nil
+	}
+}
+
 func (m *Manager) discover(ctx context.Context, onlyID string, probeIDs []string) ([]CatalogEntry, error) {
 	if m.community == nil {
 		return m.catalog(ctx, onlyID, probeIDs), nil
@@ -66,7 +110,7 @@ func (m *Manager) discover(ctx context.Context, onlyID string, probeIDs []string
 	if err != nil {
 		return nil, err
 	}
-	instances, err := community.List(ctx)
+	instances, err := m.listCommunity(ctx, community, connection, c.token)
 	if err != nil {
 		return nil, err
 	}

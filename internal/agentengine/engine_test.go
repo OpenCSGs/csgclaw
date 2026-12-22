@@ -1546,3 +1546,17 @@ func TestCancelDuringStartupDoesNotDispatch(t *testing.T) {
 		t.Fatalf("unexpected result %+v, prompts=%d", r, calls.Load())
 	}
 }
+
+func TestStartupWaitRechecksDispatch(t *testing.T) {
+	rt := &fakeConversationRuntime{}
+	controller := newTestAgentService(t, []agent.Agent{{ID: "agent-a", Name: "A", Role: agent.RoleWorker, RuntimeKind: agent.RuntimeKindCodex, RuntimeID: "runtime-a", Status: string(runtime.StateRunning)}}, rt)
+	e := New(controller)
+	valid := true
+	e.waitForStartup = func(context.Context, string) error { valid = false; return nil }
+	var calls atomic.Int32
+	rt.prompt = func(context.Context, string, string, string) error { calls.Add(1); return nil }
+	r := e.Conversations("agent-a").Run(t.Context(), TurnRequest{ID: "old", ConversationKey: "room", Current: func() bool { return valid }, Input: textInput("old")}, nil)
+	if r.Status != TurnCanceled || r.Dispatched || calls.Load() != 0 {
+		t.Fatalf("stale dispatch ran %+v", r)
+	}
+}

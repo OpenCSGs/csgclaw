@@ -3,6 +3,7 @@ package team
 import "strings"
 
 type CreateTeamWithMembersInput struct {
+	RequestID          string `json:"request_id,omitempty"`
 	Title              string
 	Description        string
 	CollaborationGuide string
@@ -21,6 +22,7 @@ func (s *Service) CreateTeamWithMembers(input CreateTeamWithMembersInput) (TeamM
 	}
 
 	return s.CreateTeam(CreateTeamInput{
+		RequestID:          input.RequestID,
 		Title:              strings.TrimSpace(input.Title),
 		Description:        strings.TrimSpace(input.Description),
 		CollaborationGuide: strings.TrimSpace(input.CollaborationGuide),

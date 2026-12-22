@@ -410,7 +410,7 @@ func (p *progressState) finish(ctx context.Context, result agentengine.TurnResul
 			p.snapshot.RuntimeExit = result.Error.RuntimeExit
 		}
 		switch result.Error.Code {
-		case contract.ErrorRuntimeExited, contract.ErrorRuntimeInterrupted, contract.ErrorToolLimit, contract.ErrorTurnTimeout, contract.ErrorTurnUsageLimit:
+		case contract.ErrorTaskBudget, contract.ErrorRuntimeExited, contract.ErrorRuntimeInterrupted, contract.ErrorToolLimit, contract.ErrorTurnTimeout, contract.ErrorTurnUsageLimit:
 			// A model attempt can fail before an independent terminal event.
 			// Keep the retry history, but never promote that attempt to the turn's cause.
 			p.snapshot.ModelRequest = nil

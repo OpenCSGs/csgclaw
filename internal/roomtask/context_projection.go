@@ -26,6 +26,7 @@ type TurnContextRequest struct {
 	ParticipantID  string
 	SourceID       string
 	TaskID         string
+	TaskAttempt    int
 	VideoFeedback  bool            // Internal continuation of the source turn.
 	Context        context.Context // Allows turn cancellation during admission.
 }
@@ -48,6 +49,7 @@ type PrivateTurnContext struct {
 	ScopeJSON               string
 	SnapshotJSON            string
 	TurnJSON                string
+	Worker                  *DispatchGuard `json:"-"`
 	// Room-owned user instructions follow the same delta/refresh lifecycle as facts.
 	CollaborationGuide string
 }

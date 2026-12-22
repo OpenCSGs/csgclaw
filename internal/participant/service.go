@@ -102,10 +102,24 @@ func (s *Service) CreateWithStatus(ctx context.Context, req CreateRequest) (apit
 		// An omitted identity asks for the worker's existing local binding.
 		// Explicit aliases and bindings on other channels remain independent.
 		bindings := s.store.List(ListOptions{Channel: ChannelCSGClaw, Type: TypeAgent, AgentID: agent.CanonicalID(normalized.AgentBinding.AgentID)})
-		for _, item := range bindings {
-			if len(bindings) == 1 || item.Name == normalized.Name {
-				return item, false, nil
+		if len(bindings) == 1 {
+			return bindings[0], false, nil
+		}
+		if len(bindings) > 1 {
+			match := -1
+			for i, item := range bindings {
+				if item.Name != normalized.Name {
+					continue
+				}
+				if match >= 0 {
+					return apitypes.Participant{}, false, fmt.Errorf("multiple local identities match agent %s; specify the participant ID", normalized.AgentBinding.AgentID)
+				}
+				match = i
 			}
+			if match >= 0 {
+				return bindings[match], false, nil
+			}
+			return apitypes.Participant{}, false, fmt.Errorf("agent %s already has multiple local identities; specify the participant ID", normalized.AgentBinding.AgentID)
 		}
 	}
 	if existing, ok := s.store.Get(normalized.Channel, normalized.ID); ok {

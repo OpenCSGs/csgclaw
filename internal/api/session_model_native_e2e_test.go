@@ -138,8 +138,27 @@ func TestNativeSessionModelCompactionThroughBridge(t *testing.T) {
 				if _, err := b.controller.Start(b.ctx, b.agentID); err != nil {
 					t.Fatal(err)
 				}
-				if b.pid() == initial {
-					t.Fatal("App Server did not restart")
+				if b.pid() != initial {
+					t.Fatal("restarting one Agent replaced the shared app-server")
+				}
+				// Exercise a real process replacement separately from the logical restart.
+				process, err := os.FindProcess(initial)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := process.Kill(); err != nil {
+					t.Fatal(err)
+				}
+				deadline := time.Now().Add(15 * time.Second)
+				for {
+					status := b.runtime.AppServerStatus()
+					if status.State == "ready" && status.PID != initial && status.Agents > 0 {
+						break
+					}
+					if time.Now().After(deadline) {
+						t.Fatalf("app-server did not recover: %+v", status)
+					}
+					time.Sleep(20 * time.Millisecond)
 				}
 			}
 			pid := b.pid()

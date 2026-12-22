@@ -7,12 +7,12 @@ import (
 	"csgclaw/internal/taskcore"
 	"csgclaw/internal/worklease"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 )
 
 type roomWorkReader interface {
@@ -42,25 +42,47 @@ func (h *Handler) RecoverRoomTaskState() error {
 }
 
 func (h *Handler) ReplayPendingRoomTaskDeliveries() {
+	h.replayPendingRoomTasks()
+}
+
+// Retry only failed rooms, using stable notification IDs. No task or tool
+// execution is replayed by the recovery loop.
+func (h *Handler) RetryStartupDeliveries(ctx context.Context) {
+	for attempt := 0; attempt < 5 && ctx.Err() == nil; attempt++ {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(time.Second << (attempt - 1)):
+			}
+		}
+		if !h.replayPendingRoomTasks() {
+			return
+		}
+	}
+}
+func (h *Handler) replayPendingRoomTasks() bool {
 	if h == nil || h.roomTaskSvc == nil {
-		return
+		return false
 	}
 	h.roomTaskRecoveryMu.Lock()
 	rooms := h.pendingRoomTaskRecoveryRooms
 	h.pendingRoomTaskRecoveryRooms = nil
 	h.roomTaskRecoveryMu.Unlock()
-	if len(rooms) == 0 {
-		return
+	var failed []string
+	for _, room := range rooms {
+		if err := h.roomTaskSvc.RetryDelivery(room); err != nil {
+			slog.Warn("room task recovery notification pending", "room_id", room, "error", err)
+			failed = append(failed, room)
+		}
 	}
-	err := h.roomTaskSvc.ReplayDeliveries(rooms)
-	var pending *roomtask.DeliveryError
-	if errors.As(err, &pending) {
-		slog.Warn("room task recovery notification pending", "error", err)
-		return
+	if len(failed) == 0 {
+		return false
 	}
-	if err != nil {
-		slog.Warn("room task recovery replay failed", "error", err)
-	}
+	h.roomTaskRecoveryMu.Lock()
+	h.pendingRoomTaskRecoveryRooms = append(h.pendingRoomTaskRecoveryRooms, failed...)
+	h.roomTaskRecoveryMu.Unlock()
+	return true
 }
 func (h *Handler) handleRoomTaskEvents(w http.ResponseWriter, r *http.Request) {
 	if h.autonomousRoomTaskRead(w, r, true) {

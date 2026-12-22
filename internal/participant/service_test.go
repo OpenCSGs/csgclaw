@@ -350,6 +350,10 @@ func TestImplicitBindingReusesOnlyLocalWorker(t *testing.T) {
 	if _, created, err := svc.CreateWithStatus(t.Context(), req); err != nil || !created {
 		t.Fatalf("explicit alias: %v", err)
 	}
+	req.ID, req.Name = "", "unmatched"
+	if _, created, err := svc.CreateWithStatus(t.Context(), req); err == nil || created {
+		t.Fatal("ambiguous identity created a new alias")
+	}
 	if got := svc.List(ListOptions{AgentID: id}); len(got) != 3 {
 		t.Fatalf("unexpected bindings: %+v", got)
 	}

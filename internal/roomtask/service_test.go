@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"csgclaw/internal/agentengine/contract"
 	"csgclaw/internal/taskcore"
 )
 
@@ -1148,5 +1149,60 @@ func TestDuplicateReportDoesNotReplayDelivery(t *testing.T) {
 	}
 	if len(*projections) != delivered {
 		t.Fatalf("duplicate report replayed %d deliveries, want 0", len(*projections)-delivered)
+	}
+}
+
+func TestDispatchGuardAndCumulativeCheckpoint(t *testing.T) {
+	s, core, _, _ := fixture(t)
+	root := rootTask(t, s)
+	if err := s.Plan(root.RoomID, root.ID, "build", standardPlan()[:1], true); err != nil {
+		t.Fatal(err)
+	}
+	c := childFor(t, s, "dev")
+	if err := s.Dispatch(c.RoomID, c.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	c = childFor(t, s, "dev")
+	g := s.WorkerDispatch(c)
+	if !g.Current() {
+		t.Fatal("new dispatch blocked")
+	}
+	p := contract.WorkerCheckpoint{TurnID: "turn-a", Tools: 10, Tokens: 50000, Note: "artifact ready"}
+	if err := g.Checkpoint(p, false); err != nil {
+		t.Fatal(err)
+	}
+	p.Tools = 80
+	if err := g.Checkpoint(p, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WorkerFailed(c.RoomID, c.ID, "dev", c.Attempt, "", "failed"); err != nil {
+		t.Fatal(err)
+	}
+	if g.Current() {
+		t.Fatal("admitted stale correction")
+	}
+	if err := s.Dispatch(c.RoomID, c.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if g.Current() {
+		t.Fatal("previous dispatch revived")
+	}
+	c = childFor(t, s, "dev")
+	if c.CheckpointNote != "artifact ready" || c.Result != "" {
+		t.Fatalf("checkpoint lost or published: %+v", c)
+	}
+	p.TurnID = "turn-b"
+	if err := s.WorkerDispatch(c).Checkpoint(p, true); err == nil || err.Code != contract.ErrorTaskBudget {
+		t.Fatal(err)
+	}
+	saved, _ := core.Get(root.ID)
+	if saved.WorkerTools != 160 || saved.WorkerTokens != 100000 {
+		t.Fatal(saved)
+	}
+	if err := s.WorkerFailed(c.RoomID, c.ID, "dev", c.Attempt, "", "failed"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Dispatch(c.RoomID, c.ID, ""); !errors.Is(err, ErrWorkerBudget) {
+		t.Fatal(err)
 	}
 }

@@ -569,6 +569,7 @@ export function useAgentController({
   >(() => loadFeishuPendingRegistrations());
   const feishuAutoFinalizeActiveRef = useRef<Set<string>>(new Set());
   const refreshAgentStateRef = useRef<(agentID: string) => Promise<AgentLike | null>>(async () => null);
+  const teamAttempt = useRef<{ input: string; id: string; pending: boolean } | null>(null);
   const [teamActionBusy, setTeamActionBusy] = useState(false);
   const [teamActionError, setTeamActionError] = useState("");
   const [showCreateTeamModal, setShowCreateTeamModal] = useState(false);
@@ -1769,6 +1770,7 @@ export function useAgentController({
   }
 
   function discardTeamCreationDraft(): boolean {
+    teamAttempt.current = null;
     const session = teamCreationRef.current;
     return !session || discardCreationDraft(session);
   }
@@ -2881,20 +2883,23 @@ export function useAgentController({
   }
 
   async function createAgentTeam(payload: CreateTeamPayload): Promise<WorkspaceTeam | undefined> {
-    if (teamActionBusy) {
-      return;
-    }
+    if (teamActionBusy || teamAttempt.current?.pending) return;
+    const input = JSON.stringify(payload);
+    const id = teamAttempt.current?.input === input ? teamAttempt.current.id : createUUID();
+    const attempt = { input, id, pending: true };
+    teamAttempt.current = attempt;
     setTeamActionBusy(true);
     setTeamActionError("");
     try {
-      const created = await createTeamRequest(payload);
-      await teamsQuery.refetch();
-      await refreshWorkspaceBootstrap();
+      const created = await createTeamRequest({ ...payload, request_id: id });
+      await Promise.allSettled([teamsQuery.refetch(), refreshWorkspaceBootstrap()]);
+      teamAttempt.current = null;
       return created;
     } catch (err) {
       setTeamActionError(errorMessage(err, t("teamActionFailed")));
       throw err;
     } finally {
+      attempt.pending = false;
       setTeamActionBusy(false);
     }
   }

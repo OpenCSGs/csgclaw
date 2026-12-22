@@ -424,6 +424,10 @@ func (s *Service) Dispatch(room, id, assignee string) error {
 		if t.Status == taskcore.StatusCompleted || t.Status == taskcore.StatusReview {
 			return fmt.Errorf("review the submitted result before dispatching again")
 		}
+		setBudget(&a.Root, len(a.Children))
+		if exhausted(a.Root) {
+			return ErrWorkerBudget
+		}
 		if !dependenciesReady(a, t) {
 			return fmt.Errorf("waiting for predecessor acceptance by the manager")
 		}

@@ -44,7 +44,24 @@ type modelRequestContext struct{ id, agent, provider, model, runtimeModel string
 type nativeRequestContextKey struct{}
 type nativeRequestContext struct{ session, turn string }
 
+// Custom API profiles keep their own protocol and credentials. Only the
+// scheduler and diagnostics need to know that these requests share a gateway.
 func isOpenCSGGateway(profile agent.AgentProfile) bool {
+	if usesOpenCSGProtocol(profile) {
+		return true
+	}
+	u, err := url.Parse(profile.BaseURL)
+	if err != nil || u.Scheme != "https" || u.User != nil || (u.Port() != "" && u.Port() != "443") {
+		return false
+	}
+	switch strings.ToLower(u.Hostname()) {
+	case "openeast.opencsg.com", "qa.opencsg.com", "opencsg.com", "www.opencsg.com":
+		return strings.HasPrefix(strings.TrimRight(u.EscapedPath(), "/")+"/", "/aigateway/")
+	}
+	return false
+}
+
+func usesOpenCSGProtocol(profile agent.AgentProfile) bool {
 	if agent.NormalizeModelProviderID(profile.ModelProviderID) == agent.ModelProviderIDOpenCSG || profile.Provider == agent.ProviderCSGHub || profile.Provider == agent.ProviderOpenCSG {
 		return true
 	}

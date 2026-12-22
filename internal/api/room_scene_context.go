@@ -141,14 +141,7 @@ func (h *Handler) addSceneIdentity(scope map[string]any, room im.Room, request r
 func (h *Handler) sceneEvent(room im.Room, request roomtask.TurnContextRequest) map[string]any {
 	target := map[string]any{"room_id": room.ID}
 	turn := map[string]any{"source_message_id": request.SourceID, "related_task_id": request.TaskID, "reply_target": target}
-	messages, err := h.im.ListMessagesWithOptions(room.ID, im.ListMessagesOptions{IncludeThreadReplies: true})
-	if err != nil {
-		return turn
-	}
-	for _, message := range messages {
-		if message.ID != request.SourceID {
-			continue
-		}
+	if message, ok := h.im.MessageBody(room.ID, request.SourceID); ok {
 		sender := map[string]any{"id": message.SenderID, "type": "unknown"}
 		if user, ok := h.im.User(message.SenderID); ok {
 			sender["name"], sender["role"] = user.Name, user.Role
@@ -195,7 +188,6 @@ func (h *Handler) sceneEvent(room im.Room, request roomtask.TurnContextRequest) 
 				turn["reply_target"] = map[string]any{"room_id": room.ID, "tool": "message_send", "mention_id": message.SenderID}
 			}
 		}
-		break
 	}
 	return turn
 }

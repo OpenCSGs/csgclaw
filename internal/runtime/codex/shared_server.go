@@ -25,6 +25,7 @@ type sharedServer struct {
 	home                     string
 	mu                       sync.Mutex
 	current                  *sharedProcess
+	pending                  map[string]SessionSpec // failed logical restores, protected by mu
 	closed                   bool
 	failures                 int
 	nextStart                time.Time
@@ -59,7 +60,11 @@ func (s *sharedServer) start(ctx context.Context, spec SessionSpec) (*Session, e
 		}
 		return current.snapshot(), nil
 	}
-	return s.attachLocked(spec)
+	session, err := s.attachLocked(spec)
+	if err == nil {
+		s.clearPendingLocked(spec.RuntimeID)
+	}
+	return session, err
 }
 
 func (s *sharedServer) attachLocked(spec SessionSpec) (*Session, error) {
@@ -139,7 +144,7 @@ func (s *sharedServer) ensureLocked(ctx context.Context, binary string) error {
 		return errors.New("Codex exited during initialization")
 	}
 	s.current = p
-	s.setState("ready", p)
+	s.setState("recovering", p)
 	if s.timer != nil {
 		s.timer.Stop()
 		s.timer = nil
@@ -152,6 +157,7 @@ func (s *sharedServer) ensureLocked(ctx context.Context, binary string) error {
 		old = append(old, l)
 	}
 	m.mu.RUnlock()
+	recovered := 0
 	for _, l := range old {
 		cfg := l.spec
 		meta := l.currentMetadata()
@@ -159,12 +165,51 @@ func (s *sharedServer) ensureLocked(ctx context.Context, binary string) error {
 		cfg.FilePublishingConversations = meta.FilePublishingConversations
 		if _, err := s.attachLocked(cfg); err != nil {
 			m.detachSession(cfg.RuntimeID, l)
+			if s.pending == nil {
+				s.pending = make(map[string]SessionSpec)
+			}
+			s.pending[cfg.RuntimeID] = cfg
 			slog.Error("Codex Agent recovery failed", "runtime_id", cfg.RuntimeID, "error", err)
+			continue
 		}
+		recovered++
 	}
-	slog.Info("shared Codex app-server ready", "pid", p.host.cmd.Process.Pid, "recovered_agents", len(old), "consecutive_failures", s.failures)
+	s.setState("ready", p)
+	slog.Info("shared Codex app-server recovery finished", "pid", p.host.cmd.Process.Pid, "recovered_agents", recovered, "pending_agents", len(s.pending), "consecutive_failures", s.failures)
 	go p.watch()
 	return nil
+}
+
+// Retry only local session attachment. Never replay model requests or tools.
+// A busy lifecycle operation takes precedence over a background recovery.
+func (s *sharedServer) retryPending(p *sharedProcess) {
+	if !s.mu.TryLock() {
+		return
+	}
+	defer s.mu.Unlock()
+	if s.closed || s.current != p {
+		return
+	}
+	for id, spec := range s.pending {
+		if _, err := s.attachLocked(spec); err == nil {
+			s.clearPendingLocked(id)
+			slog.Info("Codex Agent recovered", "runtime_id", id)
+		}
+	}
+}
+func (s *sharedServer) clearPendingLocked(id string) bool {
+	if _, ok := s.pending[id]; !ok {
+		return false
+	}
+	delete(s.pending, id)
+	s.statusMu.Lock()
+	defer s.statusMu.Unlock()
+	h := &s.status
+	h.PendingAgents = len(s.pending)
+	if h.PendingAgents == 0 && h.State == "degraded" && h.MissedHeartbeats == 0 {
+		h.State = "ready"
+	}
+	return true
 }
 
 func (s *sharedServer) retryLocked(binary string) {
@@ -260,6 +305,7 @@ func (p *sharedProcess) watch() {
 			if err == nil || errors.As(err, &remoteError) {
 				misses = 0
 				p.heartbeat(0)
+				s.retryPending(p)
 				continue
 			}
 			misses++
@@ -293,6 +339,9 @@ func (s *sharedServer) stop(ctx context.Context, id string) error {
 	live := m.sessions[id]
 	m.mu.RUnlock()
 	if live == nil {
+		if s.clearPendingLocked(id) {
+			return nil
+		}
 		return os.ErrNotExist
 	}
 	live.retire()
@@ -338,6 +387,7 @@ func (s *sharedServer) close() error {
 		return nil
 	}
 	s.closed = true
+	clear(s.pending)
 	defer s.setState("stopped", nil)
 	if s.timer != nil {
 		s.timer.Stop()

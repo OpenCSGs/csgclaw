@@ -76,3 +76,28 @@ func messageTurnProgress(message Message) map[string]any {
 	progress, _ := meta["turn_progress"].(map[string]any)
 	return progress
 }
+
+// HasTurnReceipt checks the persisted source/recipient pair. Any prior
+// admission, including an interrupted one, requires explicit continuation.
+func (s *Service) HasTurnReceipt(roomID, source, sender string) bool {
+	if sender == "" || source == "" {
+		return false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	sender = s.resolveUserIDLocked(sender)
+	room := s.rooms[roomID]
+	if room == nil {
+		return false
+	}
+	for i := len(room.Messages) - 1; i >= 0; i-- {
+		m := &room.Messages[i]
+		if m.ID == source {
+			break
+		}
+		if m.SenderID == sender && messageTurnProgress(*m) != nil && activitySourceID(*m) == source {
+			return true
+		}
+	}
+	return false
+}
