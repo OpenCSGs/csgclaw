@@ -52,6 +52,18 @@ describe("collaboration transcript", () => {
     expect(collaborationTranscript([posted])).toEqual({ messages: [], activities: [posted] });
   });
 
+  it.each(["recovered", undefined] as const)("keeps a runtime failure visible after %s request status", (state) => {
+    const failure = turn("runtime", "private draft", "failed");
+    const progress = (failure.metadata!.csgclaw as { turn_progress: TurnProgress }).turn_progress;
+    progress.private_output = true;
+    progress.error = "Agent process exited";
+    if (state) progress.model_request = { state, category: "rate_limit", source: "gateway", request_id: "previous" };
+    const result = collaborationTranscript([failure]);
+    expect(result.messages).toHaveLength(1);
+    expect(result.messages[0].content).toBe("\u200b");
+    expect(result.activities).toEqual([failure]);
+  });
+
   it("keeps public answers after earlier acknowledgments without mutating stored messages", () => {
     const answer = turn("answer", "Final answer");
     const acknowledgment = {
@@ -97,7 +109,10 @@ describe("collaboration transcript", () => {
     };
     const failure = turn("failure", "", "failed");
     const result = collaborationTranscript([answer, failure]);
-    expect(result.messages).toEqual([{ ...answer, content: "" }]);
+    expect(result.messages).toEqual([
+      { ...answer, content: "" },
+      { ...failure, content: "\u200b", attachments: [], created_at: "2026-11-11T12:11:00Z" },
+    ]);
     expect(result.activities).toEqual([answer, failure]);
   });
 

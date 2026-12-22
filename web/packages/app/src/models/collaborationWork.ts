@@ -27,7 +27,6 @@ export function collaborationWork(
   participants: readonly ConversationWorkingParticipant[],
 ): CollaborationWork[] {
   const represented = new Set<ConversationWorkingParticipant>();
-  const latest = new Map<string, CollaborationWork>();
   const active: CollaborationWork[] = [];
   for (const message of messages) {
     const progress = parseTurnProgress(message);
@@ -36,23 +35,12 @@ export function collaborationWork(
     if (participant) represented.add(participant);
     const work = { id: progress.id, senderID: message.sender_id || "", message, progress, participant };
     if (progressActive(progress)) active.push(work);
-    const previous = latest.get(work.senderID);
-    if (!previous || Date.parse(progress.started_at) >= Date.parse(previous.progress!.started_at)) {
-      latest.set(work.senderID, work);
-    }
   }
   for (const participant of participants) {
     if (!represented.has(participant)) {
       active.push({ id: participant.leaseID || participant.id, senderID: participant.id, participant });
     }
   }
-  // Keep the latest failure visible unless the transcript has a model failure card.
-  const problems = [...latest.values()].filter(
-    (work) =>
-      work.progress?.model_request?.state !== "failed" &&
-      (work.progress?.error || ["failed", "interrupted"].includes(work.progress?.status || "")) &&
-      !active.some((item) => localIdentitiesMatch(item.senderID, work.senderID)),
-  );
   const notes = [...messages]
     .reverse()
     .filter(
@@ -63,18 +51,15 @@ export function collaborationWork(
         !isAutonomousCoordinationNotice(message) &&
         message.content.trim(),
     );
-  return [
-    ...active.map((work) => ({
-      ...work,
-      note: notes.find(
-        (note) =>
-          localIdentitiesMatch(note.sender_id, work.senderID) &&
-          Date.parse(note.created_at || "") >=
-            Date.parse(work.progress?.started_at || work.participant?.activityAfter || ""),
-      )?.content,
-    })),
-    ...problems,
-  ];
+  return active.map((work) => ({
+    ...work,
+    note: notes.find(
+      (note) =>
+        localIdentitiesMatch(note.sender_id, work.senderID) &&
+        Date.parse(note.created_at || "") >=
+          Date.parse(work.progress?.started_at || work.participant?.activityAfter || ""),
+    )?.content,
+  }));
 }
 
 export function collaborationWorkSummary(work: CollaborationWork, t?: TranslateFn): { label: string; detail: string } {

@@ -66,6 +66,57 @@ func feedbackCount(core *taskcore.Service, id string) int {
 	return n
 }
 
+func TestWorkerReturnRequiresClaimAndNeverOverwritesAnExplicitReport(t *testing.T) {
+	for _, mode := range []string{"unclaimed", "silent", "reported", "stale", "returned"} {
+		t.Run(mode, func(t *testing.T) {
+			s, core, _, _ := fixture(t)
+			root := rootTask(t, s)
+			if err := s.Plan("room-a", root.ID, "", standardPlan(), true); err != nil {
+				t.Fatal(err)
+			}
+			dev := childFor(t, s, "dev")
+			if err := s.Dispatch("room-a", dev.ID, ""); err != nil {
+				t.Fatal(err)
+			}
+			if mode != "unclaimed" {
+				mustUpdate(t, s, dev.ID, "dev", taskcore.StatusInProgress, "", "")
+			}
+			if mode == "reported" {
+				mustUpdate(t, s, dev.ID, "dev", taskcore.StatusCompleted, "explicit", "")
+			}
+			if mode == "stale" {
+				if err := s.WorkerSucceeded("room-a", dev.ID, "dev", 2, "stale"); err == nil {
+					t.Fatal("accepted stale attempt")
+				}
+				if got := childFor(t, s, "dev"); got.Status != taskcore.StatusInProgress {
+					t.Fatal(got)
+				}
+				return
+			}
+			text := "deliverable"
+			if mode == "silent" {
+				text = AutonomousSilence
+			}
+			for range 2 {
+				if err := s.WorkerSucceeded("room-a", dev.ID, "dev", 1, text); err != nil {
+					t.Fatal(err)
+				}
+			}
+			wantStatus, wantResult := taskcore.StatusReview, "deliverable"
+			if mode == "reported" {
+				wantResult = "explicit"
+			}
+			if mode == "unclaimed" || mode == "silent" {
+				wantStatus, wantResult = taskcore.StatusFailed, ""
+			}
+			got := childFor(t, s, "dev")
+			if got.Status != wantStatus || got.Result != wantResult || feedbackCount(core, root.ID) != 1 {
+				t.Fatal(got)
+			}
+		})
+	}
+}
+
 func TestManagerReviewsEveryChildBeforeExplicitDispatch(t *testing.T) {
 	s, core, _, _ := fixture(t)
 	root := rootTask(t, s)

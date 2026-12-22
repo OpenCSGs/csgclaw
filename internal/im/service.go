@@ -6,6 +6,7 @@ import (
 	"csgclaw/internal/migrations/retiredclaws"
 	"csgclaw/internal/modelcap"
 	"csgclaw/internal/taskconfig"
+	"csgclaw/internal/taskmeta"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -429,26 +430,48 @@ func DefaultBootstrap() Bootstrap {
 }
 
 func LoadBootstrap(path string) (Bootstrap, error) {
-	data, err := os.ReadFile(path)
+	persisted, err := readBootstrapIndex(path)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			if err := checkMissingBootstrap(path); err != nil {
-				return Bootstrap{}, err
-			}
-			return DefaultBootstrap(), nil
-		}
-		return Bootstrap{}, fmt.Errorf("read im bootstrap: %w", err)
-	}
-
-	var persisted persistedBootstrap
-	if err := json.Unmarshal(data, &persisted); err != nil {
-		return Bootstrap{}, fmt.Errorf("decode im bootstrap %q: %w; %s", path, err, bootstrapRecoveryGuidance)
+		return Bootstrap{}, err
 	}
 	state, err := loadPersistedBootstrap(path, persisted)
 	if err != nil {
 		return Bootstrap{}, err
 	}
 	return normalizeBootstrap(state), nil
+}
+
+// LoadBootstrapRoster reads only data needed to decide whether onboarding is
+// complete. Opening the IM service still validates every referenced session.
+func LoadBootstrapRoster(path string) (Bootstrap, error) {
+	index, err := readBootstrapIndex(path)
+	if err != nil {
+		return Bootstrap{}, err
+	}
+	state := Bootstrap{CurrentUserID: index.CurrentUserID, Users: index.Users, InviteDraftUserIDs: index.InviteDraftUserIDs}
+	for _, room := range index.Rooms {
+		state.Rooms = append(state.Rooms, Room{ID: room.ID, IsDirect: room.IsDirect, Members: room.Members})
+	}
+	return state, nil
+}
+
+func readBootstrapIndex(path string) (persistedBootstrap, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			if err := checkMissingBootstrap(path); err != nil {
+				return persistedBootstrap{}, err
+			}
+			return persistedBootstrap{CurrentUserID: adminUserID}, nil
+		}
+		return persistedBootstrap{}, fmt.Errorf("read im bootstrap: %w", err)
+	}
+
+	var persisted persistedBootstrap
+	if err := json.Unmarshal(data, &persisted); err != nil {
+		return persistedBootstrap{}, fmt.Errorf("decode im bootstrap %q: %w; %s", path, err, bootstrapRecoveryGuidance)
+	}
+	return persisted, nil
 }
 
 func (s *Service) Reload() error {
@@ -655,7 +678,7 @@ func loadPersistedBootstrap(path string, persisted persistedBootstrap) (Bootstra
 	if err != nil {
 		return Bootstrap{}, err
 	}
-	state.Rooms = cloneRooms(rooms)
+	state.Rooms = rooms
 	return state, nil
 }
 
@@ -1731,6 +1754,26 @@ func (s *Service) RoomIDsForMember(userID string) []string {
 	}
 	slices.Sort(ids)
 	return ids
+}
+
+func (s *Service) HasTaskQuestion(roomID, senderID, taskID string, attempt int, since time.Time) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	room := s.rooms[roomID]
+	if room == nil {
+		return false
+	}
+	for i := len(room.Messages) - 1; i >= 0; i-- {
+		m := &room.Messages[i]
+		if m.SenderID != senderID || m.CreatedAt.Before(since) || taskmeta.ID(m.Metadata) != taskID || taskmeta.Attempt(m.Metadata) != attempt {
+			continue
+		}
+		meta, _ := m.Metadata["csgclaw"].(map[string]any)
+		if meta["delivery_kind"] == "task_question" {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Service) ListMessages(roomID string) ([]Message, error) {

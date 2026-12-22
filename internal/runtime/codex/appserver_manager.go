@@ -364,6 +364,7 @@ func (m *appServerManager) Stop(ctx context.Context, handle SessionHandle) error
 // reach a session another Start registered in the meantime and stop that one
 // instead.
 func (m *appServerManager) stopSession(ctx context.Context, runtimeID string, live *liveSession) error {
+	live.markStopping("stop_requested")
 	if m.deps.Permission != nil {
 		m.deps.Permission.CancelSession(runtimeID, "")
 	}
@@ -970,7 +971,9 @@ func (m *appServerManager) initializeHandshake(ctx context.Context, live *liveSe
 	if err != nil {
 		return fmt.Errorf("codex app-server initialize handshake: %w", err)
 	}
+	live.mu.Lock()
 	live.serverInfo = append(json.RawMessage(nil), serverInfo...)
+	live.mu.Unlock()
 	if err := live.appClient.notify("initialized"); err != nil {
 		return err
 	}
@@ -2640,7 +2643,12 @@ func (m *appServerManager) waitAppServerTurn(ctx context.Context, live *liveSess
 			if err := ctx.Err(); err != nil {
 				return PromptResponse{StopReason: StopReasonInterrupted}, err
 			}
-			return PromptResponse{}, fmt.Errorf("codex app-server exited during turn: runtime_id=%s thread_id=%s", live.spec.RuntimeID, waiter.threadID)
+			failure := contract.TurnError{Code: contract.ErrorRuntimeExited}
+			if live.exitFailure != nil {
+				failure = *live.exitFailure
+			}
+			failure.Message = fmt.Sprintf("codex app-server exited during turn: runtime_id=%s thread_id=%s %s", live.spec.RuntimeID, waiter.threadID, failure.Message)
+			return PromptResponse{}, &failure
 		}
 	}
 }
@@ -2829,6 +2837,7 @@ func (m *appServerManager) readAppServerStdout(runtimeID string, live *liveSessi
 			case <-time.After(appServerStdoutExitGracePeriod):
 			}
 		}
+		live.markStopping("protocol_closed")
 		live.appClient.closeAllPending(fmt.Errorf("codex app-server stdout closed: %w", err))
 		if !errors.Is(err, io.EOF) {
 			live.diagnosticObserver.Observe("stdout_decode_failed", err, nil)
@@ -2853,6 +2862,10 @@ func (m *appServerManager) waitAppServerSession(runtimeID string, live *liveSess
 		m.readAppServerStdout(runtimeID, live, reader, exited)
 	}()
 	err := live.cmd.Wait()
+	exitedAt := time.Now().UTC()
+	live.mu.Lock()
+	stopReason := live.stopReason
+	live.mu.Unlock()
 	close(exited)
 	reader.drain()
 	cleanupErr := stopProcessTree(live.cmd.Process.Pid)
@@ -2866,6 +2879,7 @@ func (m *appServerManager) waitAppServerSession(runtimeID string, live *liveSess
 		live.releaseRouteLocked(thread)
 	}
 	live.stopErr = cleanupErr
+	version := codexServerVersion(live.serverInfo)
 	live.mu.Unlock()
 	live.telemetry.close()
 	exitCode := 0
@@ -2876,15 +2890,17 @@ func (m *appServerManager) waitAppServerSession(runtimeID string, live *liveSess
 			exitCode = exitErr.ExitCode()
 		}
 	}
+	live.exitFailure = workerExitFailure(live.cmd.ProcessState, stopReason, live.stderr.RecentFatalMarker(), version, exitedAt)
 	if live.appClient != nil {
 		live.appClient.logInfo("codex app-server process exited",
 			"runtime_id", runtimeID,
 			"pid", live.cmd.Process.Pid,
 			"exit_code", exitCode,
+			"reason", live.exitFailure.RuntimeExit.Reason,
 		)
-		live.appClient.closeAllPending(fmt.Errorf("codex app-server exited with code %d", exitCode))
+		live.appClient.closeAllPending(live.exitFailure)
 	}
-	live.diagnosticObserver.Exit(exitCode, err, cleanupErr)
+	live.diagnosticObserver.ExitWithDetails(exitCode, err, cleanupErr, live.exitFailure.RuntimeExit)
 	isCurrent := false
 	if cleanupErr == nil {
 		isCurrent = m.detachSession(runtimeID, live)

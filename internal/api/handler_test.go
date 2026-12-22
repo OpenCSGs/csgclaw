@@ -27,6 +27,7 @@ import (
 	"csgclaw/internal/skill/installstate"
 	skillsystem "csgclaw/internal/skill/system"
 	hub "csgclaw/internal/template"
+	"csgclaw/internal/testhome"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8870,12 +8871,7 @@ func mustNewSeededServiceWithPath(t *testing.T, agents []agent.Agent) (*agent.Co
 
 func mustNewSeededServiceWithPathAndOptions(t *testing.T, agents []agent.Agent, opts ...agent.ControllerOption) (*agent.Controller, string) {
 	t.Helper()
-	home := t.TempDir()
-	// os.UserHomeDir follows USERPROFILE on Windows and HOME elsewhere; both must
-	// point at the sandbox so a test can never seed or mutate the operator's real
-	// ~/.csgclaw state (agent directories, skills transactions, hub state).
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
+	testhome.Set(t, t.TempDir())
 	t.Cleanup(agent.TestOnlySetSandboxProvider(sandboxtest.NewProvider()))
 
 	if agents == nil {

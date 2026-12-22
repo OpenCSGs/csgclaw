@@ -9,6 +9,7 @@ import (
 
 	"csgclaw/internal/activity"
 	"csgclaw/internal/agentengine"
+	"csgclaw/internal/agentengine/contract"
 	"csgclaw/internal/channel"
 	"csgclaw/internal/diagnostics"
 	"csgclaw/internal/modelusage"
@@ -23,6 +24,7 @@ type turnProgressStore interface {
 type progressState struct {
 	diagnostic      *diagnostics.Record
 	lastFlush       time.Time
+	lastPersist     time.Time
 	pendingPersist  bool
 	mu              sync.Mutex
 	snapshot        activity.TurnProgress
@@ -242,7 +244,12 @@ func (p *progressState) observe(ctx context.Context, event agentengine.TurnEvent
 	default:
 		return nil
 	}
-	persist := immediate
+	// Keep the live UI current, but checkpoint high-frequency tool, text
+	// and usage updates together. Interactive waits and terminal states are
+	// durable immediately so restart cannot lose an outstanding question.
+	persist := event.Kind == agentengine.TurnEventInteractionRequest ||
+		event.Activity != nil && (event.Activity.Kind == string(activity.RuntimeEventActionDecision) || event.Activity.Kind == string(activity.RuntimeEventUserInputResolved)) ||
+		time.Since(p.lastPersist) >= 5*time.Second
 	if event.Kind == agentengine.TurnEventToolCallStart || event.Kind == agentengine.TurnEventToolCallUpdate {
 		immediate = immediate && time.Since(p.lastFlush) >= 50*time.Millisecond
 	}
@@ -398,6 +405,16 @@ func (p *progressState) finish(ctx context.Context, result agentengine.TurnResul
 	if result.Status == agentengine.TurnFailed && result.Error != nil {
 		p.snapshot.Error = result.Error.Message
 		p.snapshot.ErrorCode = string(result.Error.Code)
+		p.snapshot.ExitCode, p.snapshot.Limit = result.Error.ExitCode, result.Error.Limit
+		if result.Error.Code == contract.ErrorRuntimeExited {
+			p.snapshot.RuntimeExit = result.Error.RuntimeExit
+		}
+		switch result.Error.Code {
+		case contract.ErrorRuntimeExited, contract.ErrorRuntimeInterrupted, contract.ErrorToolLimit, contract.ErrorTurnTimeout, contract.ErrorTurnUsageLimit:
+			// A model attempt can fail before an independent terminal event.
+			// Keep the retry history, but never promote that attempt to the turn's cause.
+			p.snapshot.ModelRequest = nil
+		}
 	}
 	if result.Status == agentengine.TurnFailed &&
 		(p.snapshot.ErrorCode == "" || p.snapshot.ErrorCode == string(agentengine.ErrorRuntimeFailed)) &&
@@ -454,6 +471,9 @@ func (p *progressState) flush(ctx context.Context, persist bool, files []agenten
 		p.timer = nil
 	}
 	p.lastFlush = time.Now()
+	if persist {
+		p.lastPersist = p.lastFlush
+	}
 	p.pendingPersist = false
 	p.snapshot.Revision++
 	p.snapshot.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)

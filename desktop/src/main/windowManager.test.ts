@@ -97,15 +97,20 @@ function createHarness(loadError?: Error) {
   return { manager, windows, failures };
 }
 
-test("activation during backend startup waits for the configured connection", async () => {
+test("activation during startup focuses one local loading view until the backend connects", async () => {
   const { manager, windows, failures } = createHarness();
 
+  manager.showStartup("zh-CN");
+  manager.showStartup("zh-CN");
   manager.showAndFocus();
   manager.showAndFocus();
   await setImmediate();
 
   assert.deepEqual(failures, []);
-  assert.equal(windows.length, 0);
+  assert.equal(windows.length, 1);
+  assert.equal(windows[0]?.focused, true);
+  assert.match(decodeURIComponent(windows[0]!.url), /正在启动 CSGClaw/);
+  assert.doesNotMatch(windows[0]!.url, /test-session-token/);
 
   manager.setConnection("http://127.0.0.1:18080", "test-session-token");
   await manager.open();

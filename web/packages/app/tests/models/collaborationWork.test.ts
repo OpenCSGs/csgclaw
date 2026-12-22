@@ -88,7 +88,8 @@ describe("collaboration work status", () => {
   });
   it("keeps waiting and errors visible, and retires an old failure after a newer run", () => {
     const failure = message("failed");
-    expect(collaborationWorkSummary(collaborationWork("room", [failure], [])[0]).label).toBe("progressStatus_failed");
+    expect(collaborationTranscript([failure]).messages).toHaveLength(1);
+    expect(collaborationWork("room", [failure], [])).toEqual([]);
     const next = message("succeeded");
     (next.metadata!.csgclaw as { turn_progress: TurnProgress }).turn_progress.started_at = "2026-11-11T12:02:00Z";
     expect(collaborationWork("room", [failure, next], [])).toEqual([]);
@@ -103,11 +104,8 @@ describe("collaboration work status", () => {
     progress.error = "Tool execution failed";
     progress.model_request = { state, category: "rate_limit", source: "gateway", request_id: "model-request" };
 
-    expect(collaborationTranscript([failure]).messages).toHaveLength(state === "failed" ? 1 : 0);
-    const work = collaborationWork("room", [failure], []);
-    expect(work.map((item) => collaborationWorkSummary(item))).toEqual(
-      state === "recovered" ? [{ label: "progressStatus_failed", detail: "Tool execution failed" }] : [],
-    );
+    expect(collaborationTranscript([failure]).messages).toHaveLength(1);
+    expect(collaborationWork("room", [failure], [])).toEqual([]);
   });
 });
 

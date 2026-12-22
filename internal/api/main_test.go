@@ -2,8 +2,9 @@ package api
 
 import (
 	"os"
-	"runtime"
 	"testing"
+
+	"csgclaw/internal/testhome"
 )
 
 // TestMain isolates every test in this package from the live user data
@@ -13,15 +14,5 @@ import (
 // desktop app's state. Point every platform home variable at a throwaway
 // directory for the whole package.
 func TestMain(m *testing.M) {
-	home, err := os.MkdirTemp("", "csgclaw-api-home-")
-	if err != nil {
-		panic(err)
-	}
-	os.Setenv("HOME", home)
-	if runtime.GOOS == "windows" {
-		os.Setenv("USERPROFILE", home)
-	}
-	code := m.Run()
-	_ = os.RemoveAll(home)
-	os.Exit(code)
+	os.Exit(testhome.Run(m))
 }

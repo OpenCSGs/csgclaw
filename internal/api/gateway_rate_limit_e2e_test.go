@@ -121,7 +121,7 @@ func TestMockAIGateway429E2E(t *testing.T) {
 		{
 			name: "user_global_rpm_exceeded_parses_message_retry_after",
 			responses: []mockGatewayResponse{
-				{status: 429, body: `{"error":{"code":"user_g_rate_limit_exceeded","message":"user RPM rate limit exceeded on gateway global scope: please retry after 37 seconds","param":"","type":"rate_limit_error"}}`},
+				{status: 429, body: `{"error":{"code":"user_g_rate_limit_exceeded","message":"user RPM rate limit exceeded on gateway global scope: please retry after 67 seconds","param":"","type":"rate_limit_error"}}`},
 			},
 			wantAttempts:      1,
 			wantTurnStatus:    "failed",
@@ -129,13 +129,13 @@ func TestMockAIGateway429E2E(t *testing.T) {
 			wantCode:          "user_g_rate_limit_exceeded",
 			wantErrorCode:     "user_g_rate_limit_exceeded",
 			wantErrorContains: "全局请求速率超限",
-			wantRetryAfter:    37,
-			wantRetryLimit:    30,
+			wantRetryAfter:    67,
+			wantRetryLimit:    60,
 		},
 		{
 			name: "user_model_tpm_exceeded_parses_message_retry_after",
 			responses: []mockGatewayResponse{
-				{status: 429, body: `{"error":{"code":"user_rate_limit_exceeded","message":"user TPM rate limit exceeded on model scope: please retry after 37 seconds","param":"","type":"rate_limit_error"}}`},
+				{status: 429, body: `{"error":{"code":"user_rate_limit_exceeded","message":"user TPM rate limit exceeded on model scope: please retry after 67 seconds","param":"","type":"rate_limit_error"}}`},
 			},
 			wantAttempts:      1,
 			wantTurnStatus:    "failed",
@@ -143,8 +143,8 @@ func TestMockAIGateway429E2E(t *testing.T) {
 			wantCode:          "user_rate_limit_exceeded",
 			wantErrorCode:     "user_rate_limit_exceeded",
 			wantErrorContains: "当前模型请求速率超限",
-			wantRetryAfter:    37,
-			wantRetryLimit:    30,
+			wantRetryAfter:    67,
+			wantRetryLimit:    60,
 		},
 		{
 			name: "token_plan_tokens_exhausted_no_retry",

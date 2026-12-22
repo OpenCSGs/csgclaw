@@ -27,6 +27,13 @@ func TestWorkerCatalogAcceptance(t *testing.T) {
 	item.SkillStates = map[string]skillstate.State{"unique-catalog-probe": {Enabled: false}}
 	controller := mustNewSeededServiceWithOptions(t, []agent.Agent{item}, runtimewiring.WithDSHRuntime())
 	t.Cleanup(func() { _ = controller.Close() })
+	if os.Getenv("USERPROFILE") != os.Getenv("HOME") {
+		t.Fatal("Windows and Unix must resolve the same temporary test home before writing fixtures")
+	}
+	authPath, err := auth.Default().Store.Path()
+	if err != nil || authPath != filepath.Join(os.Getenv("HOME"), ".csgclaw", "state.json") {
+		t.Fatalf("worker catalog test must use the isolated auth store: %v", err)
+	}
 	h := &Handler{svc: controller, workspace: controller.Workspace(), agentEngine: agentengine.New(controller), agentRuntime: controller}
 	if err := h.EnableConnectors(filepath.Join(t.TempDir(), "apps.json")); err != nil {
 		t.Fatal(err)

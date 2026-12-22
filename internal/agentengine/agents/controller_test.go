@@ -2,6 +2,7 @@ package agents
 
 import (
 	"context"
+	"csgclaw/internal/testhome"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -54,24 +55,7 @@ func init() {
 }
 
 func TestMain(m *testing.M) {
-	testHome, err := os.MkdirTemp("", "csgclaw-agent-test-home-")
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "create test home: %v\n", err)
-		os.Exit(1)
-	}
-	oldHome, hadHome := os.LookupEnv("HOME")
-	if err := os.Setenv("HOME", testHome); err != nil {
-		fmt.Fprintf(os.Stderr, "set test HOME: %v\n", err)
-		os.Exit(1)
-	}
-	code := m.Run()
-	if hadHome {
-		_ = os.Setenv("HOME", oldHome)
-	} else {
-		_ = os.Unsetenv("HOME")
-	}
-	_ = os.RemoveAll(testHome)
-	os.Exit(code)
+	os.Exit(testhome.Run(m))
 }
 
 type fakeRuntime struct {

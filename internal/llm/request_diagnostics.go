@@ -109,6 +109,9 @@ func modelRequestLogAttrs(req *http.Request) []any {
 	metadata, _ := req.Context().Value(modelRequestContextKey{}).(modelRequestContext)
 	native, _ := req.Context().Value(nativeRequestContextKey{}).(nativeRequestContext)
 	attrs := []any{"request_id", metadata.id, "agent_id", metadata.agent, "model_provider", metadata.provider, "model", metadata.model, "runtime_model", metadata.runtimeModel, "operation", req.URL.Path, "upstream_host", req.URL.Host, "request_bytes", req.ContentLength, "app_version", version.Version, "app_commit", version.Commit}
+	if req.Context().Value(titleRequestKey{}) == true {
+		attrs = append(attrs, "purpose", "task_title")
+	}
 	if exchange, _ := req.Context().Value(modelExchangeKey{}).(*modelExchange); exchange != nil {
 		attrs = append(attrs, "attempt", exchange.attempt.Load())
 		if traceID := modelTraceID(req.Context()); exchange.openCSG && traceID != "" {

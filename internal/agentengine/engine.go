@@ -337,7 +337,7 @@ func (c *conversations) Run(ctx context.Context, request TurnRequest, sink Event
 	diagnostics.From(turn.ctx).Capture("runtime.input", runtimeRequest)
 	captureTurnInputFiles(turn.ctx, runtimeRequest)
 	memoryTicket := c.prepareMemory(&runtimeRequest)
-	result := runtimeAdapter.Run(turn.ctx, runtimeRequest, orderedSink)
+	result := runWithLimits(turn.ctx, runtimeAdapter, runtimeRequest, orderedSink)
 	for _, file := range result.RuntimeFiles {
 		captureTurnOutputFile(turn.ctx, file)
 	}

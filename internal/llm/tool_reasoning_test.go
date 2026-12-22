@@ -39,7 +39,7 @@ func TestResponsesPreservesExplicitReasoningAndTools(t *testing.T) {
 		embeddedCLIProxyProviderBaseURL, embeddedCLIProxyAuthStatus = oldBase, oldAuth
 	})
 	embeddedCLIProxyAuthStatus = func(context.Context, string) (cliproxy.AuthStatus, error) {
-		return cliproxy.AuthStatus{Authenticated: true}, nil
+		return cliproxy.AuthStatus{Provider: "codex", Authenticated: true}, nil
 	}
 	embeddedCLIProxyProviderBaseURL = func(context.Context, string) (string, error) { return upstream.URL, nil }
 	service := NewService(config.ModelConfig{}, nil)

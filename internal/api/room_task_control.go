@@ -101,6 +101,9 @@ func (h *Handler) handleRoomTaskRecover(w http.ResponseWriter, r *http.Request) 
 				return
 			}
 		}
+	} else if task.Status == taskcore.StatusInProgress {
+		writeCodedAPIError(w, http.StatusConflict, "room_task_stop_unconfirmed", "Cannot verify the active execution while the execution controller is unavailable.")
+		return
 	}
 	if err := h.roomTaskSvc.ResolveRecovery(room, id, req.Attempt, req.Assessment); err != nil {
 		http.Error(w, err.Error(), http.StatusConflict)
@@ -153,6 +156,10 @@ func (h *Handler) handleRoomTaskStop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	room, id := pathValue(r, "id"), pathValue(r, "task_id")
+	if task, ok := h.roomTaskSvc.Get(room, id); ok && task.ParentID != "" {
+		writeCodedAPIError(w, http.StatusConflict, "room_task_parent_required", "Stop the parent task or stop the individual worker in the conversation.")
+		return
+	}
 	if err := h.roomTaskSvc.RequestStop(room, id); err != nil {
 		http.Error(w, err.Error(), http.StatusConflict)
 		return
@@ -182,11 +189,11 @@ func (h *Handler) handleRoomTaskStop(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if !found {
-			problems = append(problems, t.ID+": awaiting execution confirmation; inspect the current turn before retrying")
+			problems = append(problems, fmt.Sprintf("%s: awaiting execution confirmation; verify the current turn and saved work before using task recover for attempt %d", t.ID, t.Attempt))
 		}
 	}
 	if len(problems) > 0 {
-		http.Error(w, "stop saved; "+strings.Join(problems, "; "), http.StatusConflict)
+		writeCodedAPIError(w, http.StatusConflict, "room_task_stop_unconfirmed", "stop saved; "+strings.Join(problems, "; "))
 		return
 	}
 	t, _ := h.roomTaskSvc.Get(room, id)

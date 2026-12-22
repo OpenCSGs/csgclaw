@@ -49,7 +49,9 @@ func modelRequestFailure(ctx context.Context, response *http.Response, body []by
 	}
 	if err != nil {
 		var timeout net.Error
-		if errors.Is(err, context.DeadlineExceeded) || errors.As(err, &timeout) && timeout.Timeout() {
+		if strings.Contains(strings.ToLower(err.Error()), "tls handshake timeout") {
+			status.Category = "tls_timeout"
+		} else if errors.Is(err, context.DeadlineExceeded) || errors.As(err, &timeout) && timeout.Timeout() {
 			status.Category = "timeout"
 		}
 	}

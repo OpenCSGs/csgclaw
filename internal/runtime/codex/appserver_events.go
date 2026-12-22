@@ -9,6 +9,7 @@ import (
 	"time"
 
 	activitypkg "csgclaw/internal/activity"
+	"csgclaw/internal/agentengine/contract"
 	agentruntime "csgclaw/internal/runtime"
 )
 
@@ -238,7 +239,7 @@ func (m *appServerManager) handleRawTurnCompleted(runtimeID string, live *liveSe
 		if waiter != nil && waiter.hasStructuredOutputBoundary() {
 			result.success, result.stopReason, result.activity = true, StopReasonEndTurn, "turn:structured-output"
 		} else {
-			result.err = fmt.Errorf("codex turn %s", status)
+			result.err = &contract.TurnError{Code: contract.ErrorRuntimeInterrupted, Message: "codex turn " + status}
 			cancelInput = true
 		}
 	default:

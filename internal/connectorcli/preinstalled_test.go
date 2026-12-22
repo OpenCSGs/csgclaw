@@ -1,6 +1,7 @@
 package connectorcli
 
 import (
+	"archive/tar"
 	"context"
 	"encoding/json"
 	"errors"
@@ -36,7 +37,7 @@ func preinstalledFixture(t *testing.T) (Installer, Package, *offlineTransport) {
 	if err := os.WriteFile(pkg.Executable, []byte("#!/bin/sh\nprintf 'lark-cli "+testVersion+"\\n'\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := installSkills(pkg.SkillsDir, skillArchive(t, "repo/skills/lark-test/SKILL.md", 0), spec.Skills.Prefix); err != nil {
+	if err := installSkills(pkg.SkillsDir, skillArchive(t, "repo/skills/lark-test/SKILL.md", tar.TypeReg), spec.Skills.Prefix); err != nil {
 		t.Fatal(err)
 	}
 	if err := writePackageManifest(pkg); err != nil {

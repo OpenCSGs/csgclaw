@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"csgclaw/internal/testhome"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -35,8 +36,7 @@ func (environmentProbeRuntime) ReconcileConfig(context.Context, agentruntime.Han
 }
 
 func TestAuthEnvironmentSwitchTemplateCreation(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("USERPROFILE", t.TempDir())
+	testhome.Set(t, t.TempDir())
 	t.Cleanup(codexruntime.TestOnlySetResponsesAPIProbe(modelprovider.CheckResponsesOrChatCompletionsAPI))
 	model := "production-model"
 	var probed []string

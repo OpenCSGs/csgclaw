@@ -97,6 +97,17 @@ func (s *Service) CreateWithStatus(ctx context.Context, req CreateRequest) (apit
 		return apitypes.Participant{}, false, err
 	}
 	defer release()
+	if normalized.Channel == ChannelCSGClaw && normalized.Type == TypeAgent && normalized.AgentBinding.Mode == BindingModeReuse &&
+		strings.TrimSpace(req.ID) == "" && strings.TrimSpace(req.ChannelUser.Ref) == "" && strings.TrimSpace(req.AgentBinding.AgentID) != "" {
+		// An omitted identity asks for the worker's existing local binding.
+		// Explicit aliases and bindings on other channels remain independent.
+		bindings := s.store.List(ListOptions{Channel: ChannelCSGClaw, Type: TypeAgent, AgentID: agent.CanonicalID(normalized.AgentBinding.AgentID)})
+		for _, item := range bindings {
+			if len(bindings) == 1 || item.Name == normalized.Name {
+				return item, false, nil
+			}
+		}
+	}
 	if existing, ok := s.store.Get(normalized.Channel, normalized.ID); ok {
 		if !normalized.reconcile || existing.Type != TypeAgent ||
 			(req.ChannelUser.Ref != "" && normalized.ChannelUser.Ref != canonicalUserID(existing.ChannelUserRef)) ||

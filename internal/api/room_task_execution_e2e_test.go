@@ -43,8 +43,10 @@ func TestRoomTaskDispatchClaimAndDeliveryEndToEnd(t *testing.T) {
 	for _, tc := range []struct {
 		name                                           string
 		failOldProjection, failWorkerStart, stopWorker bool
+		omitReport                                     bool
 	}{
 		{name: "worker submits"},
+		{name: "worker returns deliverable without reporting", omitReport: true},
 		{name: "claim with projection unavailable", failOldProjection: true},
 		{name: "runtime fails before claim", failWorkerStart: true},
 		{name: "user stops one of two parallel sessions of the same worker", stopWorker: true},
@@ -151,7 +153,7 @@ func TestRoomTaskDispatchClaimAndDeliveryEndToEnd(t *testing.T) {
 						err = fmt.Errorf("claim not committed: %+v", claimed)
 					}
 				}
-				if err == nil {
+				if err == nil && !tc.omitReport {
 					_, err = workerClient.UpdateRoomTask(ctx, room.ID, taskID, apitypes.UpdateRoomTaskRequest{Attempt: task.Attempt, Status: taskcore.StatusCompleted, Result: "fixture deliverable verified"})
 				}
 				finished <- err
@@ -328,7 +330,18 @@ func TestRoomTaskDispatchClaimAndDeliveryEndToEnd(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if task.Status != taskcore.StatusReview || task.ClaimedBy != "pt-dev" || task.Result != "fixture deliverable verified" {
+			want := "fixture deliverable verified"
+			if tc.omitReport {
+				want = "Worker delivered the verified fixture."
+				for task.Status == taskcore.StatusInProgress && time.Now().Before(deadline) {
+					time.Sleep(10 * time.Millisecond)
+					task, err = managerClient.GetRoomTask(context.Background(), room.ID, child.ID)
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if task.Status != taskcore.StatusReview || task.ClaimedBy != "pt-dev" || task.Result != want {
 				t.Fatalf("incorrect submitted task %+v", task)
 			}
 			if _, err := managerClient.ReviewRoomTask(context.Background(), room.ID, child.ID, apitypes.ReviewRoomTaskRequest{Attempt: task.Attempt, Accept: true, Summary: "Verified"}); err != nil {

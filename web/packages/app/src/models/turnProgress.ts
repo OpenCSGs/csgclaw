@@ -32,6 +32,7 @@ export type TurnProgress = {
   ended_at?: string;
   items: ProgressItem[];
   error?: string;
+  runtime_exit?: { reason: string; status?: string; pid?: number; version?: string; at: string };
   model_request?: ModelRequestStatus;
   model_retries?: ModelRetry[];
 };
@@ -82,6 +83,7 @@ export type ModelRequestStatus = {
   retry_at?: string;
   retry_after_seconds?: number;
   retry_wait_limit_seconds?: number;
+  retry_budget_seconds?: number;
 };
 function record(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -126,7 +128,7 @@ export function progressActive(progress: TurnProgress): boolean {
 }
 
 export function turnProgressFailed(progress: TurnProgress): boolean {
-  return progress.status === "failed" || (progress.status === "interrupted" && Boolean(progress.error));
+  return progress.status === "failed" || progress.status === "interrupted";
 }
 export function progressDuration(progress: TurnProgress, now: number): string {
   const start = Date.parse(progress.started_at);

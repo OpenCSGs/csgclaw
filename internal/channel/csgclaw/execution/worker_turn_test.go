@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"csgclaw/internal/agentengine"
 	"csgclaw/internal/agentengine/contract"
@@ -32,7 +33,7 @@ func TestReportWorkerTurnEndSubmitsSuccessfulOutput(t *testing.T) {
 		RoomID: "room-a", TaskID: "task-a", ParticipantID: "pt-dev", TaskAttempt: 1,
 	}
 
-	a.reportWorkerTurnEnd(turn, agentengine.TurnResult{Status: agentengine.TurnSucceeded, Output: "page.html"}, false)
+	a.reportWorkerTurnEnd(turn, agentengine.TurnResult{Status: agentengine.TurnSucceeded, Output: "page.html"}, false, time.Time{})
 
 	if len(got) != 1 {
 		t.Fatalf("successful worker turn reported %d outcomes, want 1", len(got))
@@ -60,7 +61,7 @@ func TestReportWorkerTurnEndKeepsFileOnlyDeliverable(t *testing.T) {
 		Files: []agentengine.OutputFile{{OutputFileMetadata: contract.OutputFileMetadata{
 			ID: "file-report", Name: "report.pdf", MediaType: "application/pdf",
 		}}},
-	}, false)
+	}, false, time.Time{})
 
 	if len(got) != 1 || !got[0].Succeeded {
 		t.Fatalf("outcome = %+v, want one successful file delivery", got)
@@ -103,7 +104,7 @@ func TestReportWorkerTurnEndKeepsDeliverableOnFailedTurn(t *testing.T) {
 		Status: agentengine.TurnFailed,
 		Output: "page.html",
 		Error:  &agentengine.TurnError{Code: "runtime_failed", Message: "deliver turn result: boom"},
-	}, false)
+	}, false, time.Time{})
 
 	if len(got) != 1 || got[0].Succeeded {
 		t.Fatalf("outcome = %+v, want one failed turn", got)
@@ -168,7 +169,7 @@ func TestReportWorkerTurnEndKeepsFailureAndStopSemantics(t *testing.T) {
 				got = append(got, end)
 				return nil
 			}}
-			a.reportWorkerTurnEnd(channel.TurnContext{RoomID: "room-a", TaskID: "task-a", ParticipantID: "pt-dev", TaskAttempt: 1}, test.result, test.stopped)
+			a.reportWorkerTurnEnd(channel.TurnContext{RoomID: "room-a", TaskID: "task-a", ParticipantID: "pt-dev", TaskAttempt: 1}, test.result, test.stopped, time.Time{})
 			if len(got) != 1 {
 				t.Fatalf("reported %d outcomes, want 1", len(got))
 			}

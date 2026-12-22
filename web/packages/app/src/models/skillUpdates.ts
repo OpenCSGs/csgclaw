@@ -43,6 +43,7 @@ export type SkillUpdateResult = {
 };
 
 export function skillUpdateErrorKey(code: string | undefined): string {
+  if (code === "skill_records_invalid") return "errors.skill_records_invalid";
   if (code === "skill_installation_changed" || code === "skill_release_changed") return "skillUpdatesChanged";
   if (code === "skill_update_source_unavailable") return "skillUpdatesSourceUnavailable";
   return "skillUpdatesFailed";

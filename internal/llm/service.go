@@ -40,6 +40,7 @@ type Service struct {
 	gatewayTracer                 *sdktrace.TracerProvider
 	modelHeaderTimeout            time.Duration
 	modelIdleTimeout              time.Duration
+	retries                       gatewayRetryQueue
 	openCSGCredentialRefreshMu    sync.Mutex
 	responsesCapabilityMu         sync.Mutex
 	responsesUnsupported          map[string]time.Time

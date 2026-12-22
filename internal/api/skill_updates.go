@@ -303,6 +303,10 @@ func skillUpdateErrorCode(err error) string {
 }
 
 func writeSkillUpdateError(w http.ResponseWriter, err error) {
+	if errors.Is(err, installstate.ErrInvalidRecords) {
+		writeCodedAPIError(w, http.StatusConflict, "skill_records_invalid", "Local skill installation records are damaged. Restart CSGClaw to recover the index.")
+		return
+	}
 	status := http.StatusBadGateway
 	if errors.Is(err, os.ErrNotExist) {
 		status = http.StatusNotFound

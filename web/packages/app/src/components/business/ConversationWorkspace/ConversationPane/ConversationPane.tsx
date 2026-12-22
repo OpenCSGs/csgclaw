@@ -17,6 +17,7 @@ import { workingParticipantForProgress, workingParticipantForTurnMessage } from 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { errorMessage } from "@/api/client";
 import { useOptionalWorkspaceControllerContext } from "@/hooks/workspace";
+import { stopRoomTask } from "@/api/tasks";
 import {
   Conversation,
   type ConversationWorkingParticipant,
@@ -152,6 +153,14 @@ function RoomTaskConversation(props: ConversationPaneProps) {
           scionRoom={conversation.scion_repository ? conversation : undefined}
           roomID={conversation.id}
           roomTitle={conversation.title ?? conversation.id}
+          messages={conversation.messages}
+          onStop={async (parentID) => {
+            try {
+              await stopRoomTask(conversation.id, parentID);
+            } finally {
+              await query.refetch();
+            }
+          }}
           taskID={selected}
           tasks={tasks}
           loading={query.isLoading}

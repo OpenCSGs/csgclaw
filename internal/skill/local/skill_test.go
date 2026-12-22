@@ -298,6 +298,21 @@ func TestInstallArchiveRejectsSystemSkillName(t *testing.T) {
 	}
 }
 
+func TestInstallArchiveRejectsEmptySkillBeforeReplacing(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "alpha", "SKILL.md")
+	mustWriteFile(t, target, "# Existing work\n")
+	_, err := InstallArchiveWithOptions(root, "alpha.zip", mustZip(t, map[string]string{
+		"alpha/SKILL.md": "",
+	}), InstallArchiveOptions{Replace: true})
+	if !errors.Is(err, ErrSkillArchiveInvalid) {
+		t.Fatalf("expected invalid archive, got %v", err)
+	}
+	if data, err := os.ReadFile(target); err != nil || string(data) != "# Existing work\n" {
+		t.Fatalf("lost existing skill: %q, %v", data, err)
+	}
+}
+
 func TestInstallArchiveRejectsInvalidShape(t *testing.T) {
 	root := t.TempDir()
 

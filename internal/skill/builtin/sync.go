@@ -46,6 +46,9 @@ func SyncLocalContext(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if err := installstate.RecoverInvalidRecords(root); err != nil {
+		return fmt.Errorf("recover local skill installation records: %w", err)
+	}
 	return SyncContext(ctx, root)
 }
 

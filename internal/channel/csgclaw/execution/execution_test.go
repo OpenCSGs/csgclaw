@@ -22,6 +22,21 @@ import (
 	"csgclaw/internal/worklease"
 )
 
+func TestWorkerShutdownAndRequestedStopAreDistinct(t *testing.T) {
+	var ends []roomtask.WorkerTurnEnd
+	a := &Adapter{workerTurnEnd: func(e roomtask.WorkerTurnEnd) error {
+		ends = append(ends, e)
+		return nil
+	}}
+	turn := channel.TurnContext{TaskID: "task", TaskAttempt: 2}
+	result := agentengine.TurnResult{Status: agentengine.TurnCanceled}
+	a.reportWorkerTurnEnd(turn, result, false, time.Now())
+	a.reportWorkerTurnEnd(turn, result, true, time.Now())
+	if len(ends) != 1 || !ends[0].Stopped || ends[0].Failure != "" || ends[0].Attempt != 2 {
+		t.Fatalf("incorrect worker outcomes: %+v", ends)
+	}
+}
+
 type fakeEngine struct {
 	agentID     string
 	request     agentengine.TurnRequest
