@@ -39,7 +39,7 @@ func TestListSummariesMetadataIsolation(t *testing.T) {
 	if items[0].Name != "a" || items[0].Description != "first line second line" {
 		t.Fatalf("description=%+v", items[0])
 	}
-	if items[1].Error != "invalid_metadata" || items[2].Error != "" || items[2].Description != "" || items[3].Error != "invalid_metadata" || items[4].Error != "metadata_unavailable" {
+	if items[1].Error != "invalid_metadata" || items[2].Error != "missing_metadata" || items[2].Description != "" || items[3].Error != "invalid_metadata" || items[4].Error != "metadata_unavailable" {
 		t.Fatalf("partial failure handling=%+v", items)
 	}
 	if strings.Contains(fmt.Sprint(items), "outside-secret") {

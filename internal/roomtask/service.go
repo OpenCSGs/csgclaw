@@ -33,6 +33,7 @@ type Projection struct {
 }
 type WorkerTurnEnd struct {
 	RoomID, TaskID, ParticipantID string
+	StartedAt                     time.Time
 	Attempt                       int
 	Stopped                       bool
 	Succeeded                     bool
@@ -46,6 +47,8 @@ type Service struct {
 	roster       func(string) (Roster, bool)
 	send         func(Projection) error
 	closingRooms map[string]bool
+	// pendingUsage is the parent total already observed but not yet checkpointed.
+	pendingUsage map[string]workerUsage
 	// pendingDelivery marks rooms whose durable events have not been fully
 	// projected yet. A no-op mutation must still retry delivery while this is
 	// set (for example, retrying a report whose first delivery failed), but
@@ -423,6 +426,10 @@ func (s *Service) Dispatch(room, id, assignee string) error {
 		if t.Status == taskcore.StatusCompleted || t.Status == taskcore.StatusReview {
 			return fmt.Errorf("review the submitted result before dispatching again")
 		}
+		setBudget(&a.Root, len(a.Children))
+		if s.pendingUsage[a.Root.ID].exhausts(&a.Root) {
+			return ErrWorkerBudget
+		}
 		if !dependenciesReady(a, t) {
 			return fmt.Errorf("waiting for predecessor acceptance by the manager")
 		}
@@ -764,7 +771,7 @@ func (s *Service) workerTurnEnded(room, id, actor string, attempt int, status, r
 		if t == nil || t.AssignedTo != actor || t.Attempt != attempt || attempt < 1 {
 			return fmt.Errorf("stale worker turn outcome")
 		}
-		if !running(*t) {
+		if !running(*t) || t.RecoveryRequired || Terminal(a.Root.Status) {
 			return nil
 		}
 		if status == taskcore.StatusReview {
@@ -773,9 +780,12 @@ func (s *Service) workerTurnEnded(room, id, actor string, attempt int, status, r
 			if t.WaitingOnManager || len(t.WaitingOnMessageIDs) > 0 {
 				return nil
 			}
+			if !worker(r, actor) {
+				return fmt.Errorf("worker is no longer a room member")
+			}
 			if t.Status != taskcore.StatusInProgress || t.ClaimedBy != actor {
 				status, reason, result = taskcore.StatusFailed, "worker ended the turn before claiming the task", ""
-			} else if strings.TrimSpace(result) == "" {
+			} else if strings.TrimSpace(result) == "" || strings.TrimSpace(result) == AutonomousSilence {
 				status, reason, result = taskcore.StatusFailed, "worker ended the turn without a result", ""
 			}
 		}

@@ -188,6 +188,7 @@ func (s *Service) DeleteRoomAttachment(roomID, attachmentID string) error {
 		return errors.Join(err, persist(*room))
 	}
 	*room = next
+	s.recordSessionStampLocked(roomID)
 	cleanupErr := cleanupAssetFilesForState(s.statePath, s.bootstrapLocked().Rooms)
 	if s.bus != nil {
 		s.bus.Publish(Event{Type: EventTypeRoomAttachmentDeleted, RoomID: roomID, AttachmentID: attachmentID})

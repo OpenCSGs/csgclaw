@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { fetchMessageOutline, fetchTranscriptPage } from "@/api/im";
 import {
   summarizeConversation,
+  prepareTimelinePage,
   mergeConversationMessageSnapshot,
   newerConversationMessage,
   type IMMessage,
@@ -58,6 +59,27 @@ export function useConversationMessageSync(
     let validateAll = false;
     let lastHistoryCheck = 0;
     let outlineLoaded = false;
+    let outlineGeneration = 0;
+
+    // Older labels are independent of the transcript request. Do not hold
+    // message reconciliation or scrolling behind a multi-megabyte directory.
+    async function extendOutline(recent: MessageOutlineEntry[], token: number) {
+      const pages = [recent];
+      const seen = new Set<string>();
+      let before = recent[0]?.id;
+      while (before && !seen.has(before)) {
+        seen.add(before);
+        await new Promise<void>((resolve) => setTimeout(resolve, 32));
+        if (signal.aborted || token !== outlineGeneration) return;
+        const entries = await fetchMessageOutline(roomID, signal, before);
+        if (signal.aborted || token !== outlineGeneration) return;
+        if (!entries.length || entries[0].id === before) break;
+        pages.push(prepareTimelinePage(entries));
+        if (entries.length !== 1000) break;
+        before = entries[0].id;
+      }
+      if (pages.length > 1) setOutline({ roomID, entries: pages.reverse().flat() });
+    }
     let preserveOtherPane: (() => void) | undefined;
     let failedOlder = false;
     let loadingOlder: Promise<boolean> | undefined;
@@ -129,14 +151,24 @@ export function useConversationMessageSync(
         lastHistoryCheck = Date.now();
       }
       if (!next.hasOlder) {
+        outlineGeneration++;
         outlineLoaded = false;
         setOutline(undefined);
       } else if (!older && (!outlineLoaded || recover)) {
+        const token = ++outlineGeneration;
         outlineLoaded = false;
         const entries = await fetchMessageOutline(roomID, signal);
         if (signal.aborted || version !== generation) return;
         outlineLoaded = true;
-        setOutline({ roomID, entries });
+        const recent = prepareTimelinePage(entries);
+        setOutline({ roomID, entries: recent });
+        if (recent.length === 200)
+          void extendOutline(recent, token).catch(() => {
+            if (!signal.aborted && token === outlineGeneration) {
+              outlineLoaded = false;
+              setFailed(true);
+            }
+          });
       }
       failedOlder = false;
       setFailed(false);
@@ -189,6 +221,7 @@ export function useConversationMessageSync(
         generation++;
         if (cleared) {
           transcript = emptyTranscriptWindow();
+          outlineGeneration++;
           outlineLoaded = false;
           setOutline(undefined);
           setHasOlder(false);

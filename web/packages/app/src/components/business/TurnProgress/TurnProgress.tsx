@@ -207,7 +207,10 @@ export const TurnProgress = memo(function TurnProgress({
   );
   const toolCount = toolStatuses.length;
   const failedCount = toolStatuses.filter(failedProgressTool).length;
-  const currentRetry = active && progress.model_request?.state === "retrying" ? progress.model_request : undefined;
+  const currentRetry =
+    active && (progress.model_request?.state === "retrying" || progress.model_request?.state === "queued")
+      ? progress.model_request
+      : undefined;
   const hasRetryHistory = Boolean(progress.model_retries?.length || currentRetry);
   const hasProcess =
     groups.length > 0 || hasRetryHistory || active || videoTiming !== null || progress.status !== "succeeded";

@@ -329,10 +329,6 @@ func (h *Handler) lockGitLabConnectorSettings(appID string, config apps.Config, 
 	return h.gitLabConnectorMu.Unlock
 }
 
-func (h *Handler) saveGitLabConnectorSettings(ctx context.Context, agentID, appID string, config apps.Config, credentials *apps.Credentials) (func(), error) {
-	return h.saveGitLabConnectorSettingsWithProbe(ctx, agentID, appID, config, credentials, nil)
-}
-
 func (h *Handler) saveGitLabConnectorSettingsWithProbe(ctx context.Context, agentID, appID string, config apps.Config, credentials *apps.Credentials, probe *apps.ProbeResult) (func(), error) {
 	noop := func() {}
 	if appID != "gitlab" || (config.AuthMode != "connector" && config.AuthMode != "oauth2") || credentials == nil || strings.TrimSpace(credentials.Token) == "" {

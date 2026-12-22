@@ -146,3 +146,27 @@ func TestRuntimeConfigurationCredentialsAndNumbersSurviveRestart(t *testing.T) {
 		}
 	}
 }
+
+func TestProtectConcurrentNestedKeys(t *testing.T) {
+	input := map[string]any{"HTTP_Headers": map[string]string{"Content-Type": "text/plain", "Other": "private"}, "items": []any{map[string]string{"api.Key": "private", "client-secret": "private", "description": "public"}}}
+	const want = `{"HTTP_Headers":{"Content-Type":"text/plain","Other":"[redacted]"},"items":[{"api.Key":"[redacted]","client-secret":"[redacted]","description":"public"}]}`
+	for range 13 {
+		t.Run("request", func(t *testing.T) {
+			t.Parallel()
+			if string(Protect(input)) != want {
+				t.Fatal("unexpected field redaction")
+			}
+		})
+	}
+}
+
+func BenchmarkProtectToolSchema(b *testing.B) {
+	tools := make([]any, 100)
+	for i := range tools {
+		tools[i] = map[string]any{"name": "example", "description": "Read a file in the workspace.", "parameters": map[string]any{"type": "object", "properties": map[string]any{"file_path": map[string]any{"type": "string", "description": "Path to read"}, "api_key": "private"}}}
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		Protect(tools)
+	}
+}

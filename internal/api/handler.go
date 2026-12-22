@@ -1,7 +1,6 @@
 package api
 
 import (
-	"bytes"
 	"context"
 	"csgclaw/internal/agentengine"
 	agent "csgclaw/internal/agentengine/agents"
@@ -26,6 +25,7 @@ import (
 	"csgclaw/internal/dshcli"
 	"csgclaw/internal/identity"
 	"csgclaw/internal/im"
+	"csgclaw/internal/liveevent"
 	"csgclaw/internal/llm"
 	"csgclaw/internal/localstore"
 	"csgclaw/internal/mcp"
@@ -208,13 +208,6 @@ var locateCodexCLI = func() (string, error) {
 	return codexcli.BundledPath()
 }
 
-func detachedCreateContext(ctx context.Context) (context.Context, context.CancelFunc) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	return context.WithTimeout(context.WithoutCancel(ctx), createOperationTimeout)
-}
-
 type imBootstrapResponse struct {
 	CurrentUserID      string    `json:"current_user_id"`
 	Users              []im.User `json:"users"`
@@ -223,6 +216,8 @@ type imBootstrapResponse struct {
 }
 
 type imEventResponse struct {
+	TextSequence     uint64                          `json:"text_sequence,omitempty"`
+	TextBase         uint64                          `json:"text_base,omitempty"`
 	MessageOperation im.MessageOperation             `json:"message_operation,omitempty"`
 	AttachmentID     string                          `json:"attachment_id,omitempty"`
 	Type             string                          `json:"type"`
@@ -1927,6 +1922,10 @@ func writeAgentGetError(w http.ResponseWriter, err error) {
 }
 
 func writeAgentOperationErrorWithBillingURL(w http.ResponseWriter, err error, defaultStatus int, billingURL string) {
+	if errors.Is(err, agent.ErrSkillsRecovery) {
+		writeCodedAPIError(w, http.StatusConflict, "skills_recovery_required", agent.ErrSkillsRecovery.Error())
+		return
+	}
 	for _, rule := range []struct {
 		err    error
 		status int
@@ -2507,7 +2506,16 @@ func (h *Handler) handleMessages(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if r.URL.Query().Get("view") == "outline" {
-			outline, err := channel.MessageOutline(roomID)
+			limit := 0
+			if raw := r.URL.Query().Get("outline_limit"); raw != "" {
+				n, parseErr := strconv.Atoi(raw)
+				if parseErr != nil || n < 1 || n > 1000 {
+					writeCodedAPIError(w, http.StatusBadRequest, "invalid_pagination", "Invalid outline limit.")
+					return
+				}
+				limit = n
+			}
+			outline, err := channel.MessageOutlineBefore(roomID, r.URL.Query().Get("before"), limit)
 			if err != nil {
 				writeIMError(w, err)
 				return
@@ -2532,7 +2540,7 @@ func (h *Handler) handleMessages(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if appRequestAgentID(r) != "" && h.im != nil {
-			if room, ok := h.im.Room(roomID); ok && room.UsesUnreadNotifications() {
+			if room, ok := h.im.RoomHeader(roomID); ok && room.UsesUnreadNotifications() {
 				public := messages[:0]
 				for _, message := range messages {
 					if !im.IsAgentActivityMessage(message) {
@@ -2763,7 +2771,7 @@ func (h *Handler) handleLocalRoomByID(w http.ResponseWriter, r *http.Request, id
 		return
 	}
 
-	if room, found := h.im.Room(id); found && room.CloudAgent != nil {
+	if room, found := h.im.RoomHeader(id); found && room.CloudAgent != nil {
 		h.cloudTaskMu.Lock()
 		defer h.cloudTaskMu.Unlock()
 	}
@@ -2882,7 +2890,7 @@ func (h *Handler) handleClearRoomMessages(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	if room, found := h.im.Room(roomID); found && room.CloudAgent != nil {
+	if room, found := h.im.RoomHeader(roomID); found && room.CloudAgent != nil {
 		h.cloudTaskMu.Lock()
 		defer h.cloudTaskMu.Unlock()
 		if !h.allowRoomManagement(w, roomID) {
@@ -2971,7 +2979,7 @@ func (h *Handler) handleRoomMemberDeletePath(w http.ResponseWriter, r *http.Requ
 		Locale:    req.Locale,
 	}
 
-	if room, found := h.im.Room(roomID); found && room.CloudAgent != nil {
+	if room, found := h.im.RoomHeader(roomID); found && room.CloudAgent != nil {
 		writeAgentSessionError(w, 409, "relay_task_text_only", "cloud task members cannot be changed", nil)
 		return
 	}
@@ -2980,7 +2988,7 @@ func (h *Handler) handleRoomMemberDeletePath(w http.ResponseWriter, r *http.Requ
 	}
 
 	if h.im != nil && h.roomTaskSvc != nil {
-		if current, found := h.im.Room(roomID); found && current.IsOnDemand() {
+		if current, found := h.im.RoomHeader(roomID); found && current.IsOnDemand() {
 			for _, member := range serviceReq.UserIDs {
 				if h.participantBridgeTargetForRoomMember(member).matches(current.ManagerID) {
 					http.Error(w, "cannot remove the collaboration manager", http.StatusConflict)
@@ -2998,7 +3006,7 @@ func (h *Handler) handleRoomMemberDeletePath(w http.ResponseWriter, r *http.Requ
 	var room im.Room
 	autonomous := false
 	if h.autonomousTasks != nil && h.im != nil {
-		current, ok := h.im.Room(roomID)
+		current, ok := h.im.RoomHeader(roomID)
 		autonomous = ok && current.UsesUnreadNotifications()
 	}
 	removeMembers := func() error {
@@ -3030,15 +3038,6 @@ func (h *Handler) handleRoomMemberDeletePath(w http.ResponseWriter, r *http.Requ
 		}
 	}
 	writeJSON(w, http.StatusOK, relayViewerFor(r).room(room))
-}
-
-func (h *Handler) handleUserByID(w http.ResponseWriter, r *http.Request) {
-	id := pathValue(r, "id")
-	if id == "" {
-		http.NotFound(w, r)
-		return
-	}
-	h.handleLocalUserByID(w, r, id)
 }
 
 func (h *Handler) handleLocalUserByID(w http.ResponseWriter, r *http.Request, id string) {
@@ -3366,16 +3365,6 @@ func roomHasMemberAlias(svc *im.Service, members []string, id string) bool {
 	return false
 }
 
-func roomHasMember(members []string, id string) bool {
-	id = strings.TrimSpace(id)
-	for _, member := range members {
-		if strings.TrimSpace(member) == id {
-			return true
-		}
-	}
-	return false
-}
-
 // discardUnqueuedPendingMessage removes an outbox row that can no longer be
 // delivered. Callers use it only when they have already established that the
 // message is not visible history, not when one participant merely drops a
@@ -3452,7 +3441,7 @@ func (h *Handler) handleCreateMessage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if h.im != nil {
-		if room, found := h.im.Room(serviceReq.RoomID); found && room.CloudAgent != nil {
+		if room, found := h.im.RoomHeader(serviceReq.RoomID); found && room.CloudAgent != nil {
 			serviceReq.SenderID = h.im.ResolveUserID(serviceReq.SenderID)
 			if len(req.FileReferences) > 0 || serviceReq.RelatesTo != nil || serviceReq.SenderID != room.CreatedBy {
 				writeAgentSessionError(w, 400, "relay_task_text_only", "only the task creator can send messages, and file references and threads are unsupported", nil)
@@ -3493,7 +3482,7 @@ func (h *Handler) handleCreateMessage(w http.ResponseWriter, r *http.Request) {
 			}
 			h.cloudTaskMu.Lock()
 			defer h.cloudTaskMu.Unlock()
-			current, found := h.im.Room(serviceReq.RoomID)
+			current, found := h.im.RoomHeader(serviceReq.RoomID)
 			if !found || current.CloudAgent == nil || current.CreatedBy != room.CreatedBy ||
 				*current.CloudAgent != *room.CloudAgent {
 				writeAgentSessionError(w, http.StatusConflict, "relay_chat_reference_unavailable", "cloud task changed during attachment preflight", nil)
@@ -3708,22 +3697,6 @@ func (h *Handler) handleCreateRoom(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, relayViewerFor(r).room(room))
 }
 
-func (h *Handler) handleIMMessages(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	h.handleCreateMessage(w, r)
-}
-
-func (h *Handler) handleIMRooms(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	h.handleCreateRoom(w, r)
-}
-
 func (h *Handler) handleIMRoomMembers(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -3760,7 +3733,7 @@ func (h *Handler) handleAddRoomMembers(w http.ResponseWriter, r *http.Request, p
 	serviceReq.InviterID = h.resolveCSGClawParticipantUserID(serviceReq.InviterID)
 	serviceReq.UserIDs = h.resolveCSGClawParticipantUserIDs(serviceReq.UserIDs)
 
-	if room, found := h.im.Room(serviceReq.RoomID); found && room.CloudAgent != nil {
+	if room, found := h.im.RoomHeader(serviceReq.RoomID); found && room.CloudAgent != nil {
 		writeAgentSessionError(w, 409, "relay_task_text_only", "cloud task members cannot be changed", nil)
 		return
 	}
@@ -3805,21 +3778,46 @@ func (h *Handler) handleIMEvents(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
-	var imEvents <-chan im.Event
-	var cancelIM func()
+	var messages *liveevent.Subscription[im.Event]
+	var work *liveevent.Subscription[worklease.Event]
 	if h.imBus != nil {
-		imEvents, cancelIM = h.imBus.Subscribe()
-		defer cancelIM()
+		messages = h.imBus.SubscribeStream()
+		defer messages.Close()
 	}
-	var workEvents <-chan worklease.Event
-	var cancelWork func()
 	if h.workBus != nil {
-		workEvents, cancelWork = h.workBus.Subscribe()
-		defer cancelWork()
+		work = h.workBus.SubscribeStream()
+		defer work.Close()
 	}
-
+	var encoder *streamEncoder
+	if r.URL.Query().Get("text_delta") == "1" {
+		encoder = &streamEncoder{}
+	}
+	workReader, _ := h.participantWork.(interface {
+		ActiveWorkSnapshot() []apitypes.ParticipantWorkUpdate
+	})
+	sendWorkSnapshot := func() bool {
+		return writeSSEEvent(w, flusher, struct {
+			Type   string                           `json:"type"`
+			Active []apitypes.ParticipantWorkUpdate `json:"active_work"`
+		}{"participant.work.snapshot", workReader.ActiveWorkSnapshot()})
+	}
+	var batch []im.Event
+	var updates []worklease.Event
+	reconcile := func() bool {
+		if encoder != nil {
+			clear(encoder.frames)
+		}
+		return writeSSEEvent(w, flusher, imEventResponse{Type: "connection.open"})
+	}
+	// A stalled client must not pin snapshots or prevent a graceful shutdown.
+	control := http.NewResponseController(w)
+	_ = control.SetWriteDeadline(time.Now().Add(30 * time.Second))
+	defer control.SetWriteDeadline(time.Time{})
 	_, _ = io.WriteString(w, ": connected\n\n")
 	flusher.Flush()
+	if encoder != nil && work != nil && workReader != nil && !sendWorkSnapshot() {
+		return
+	}
 
 	ticker := time.NewTicker(sseHeartbeatInterval)
 	defer ticker.Stop()
@@ -3831,27 +3829,43 @@ func (h *Handler) handleIMEvents(w http.ResponseWriter, r *http.Request) {
 		case <-h.eventStreamShutdown:
 			return
 		case <-ticker.C:
+			_ = control.SetWriteDeadline(time.Now().Add(30 * time.Second))
 			if _, err := io.WriteString(w, ": ping\n\n"); err != nil {
 				return
 			}
 			flusher.Flush()
-		case evt, ok := <-imEvents:
-			if !ok {
-				imEvents = nil
-				continue
-			}
-			if !writeSSEEvent(w, flusher, relayViewerFor(r).event(presentEvent(evt))) {
+		case <-messages.Ready():
+			var gap bool
+			batch, gap = messages.Drain(batch)
+			if gap && !reconcile() {
 				return
 			}
-		case evt, ok := <-workEvents:
-			if !ok {
-				workEvents = nil
+			for _, evt := range batch {
+				if !writeSSEEvent(w, flusher, relayViewerFor(r).event(encoder.encode(evt))) {
+					return
+				}
+			}
+			clear(batch)
+		case <-work.Ready():
+			var gap bool
+			updates, gap = work.Drain(updates)
+			if gap && encoder != nil && workReader != nil {
+				clear(updates)
+				if !sendWorkSnapshot() {
+					return
+				}
 				continue
 			}
-			work := evt.Work
-			if !writeSSEEvent(w, flusher, imEventResponse{Type: evt.Type, RoomID: evt.RoomID, Work: &work}) {
+			if gap && !reconcile() {
 				return
 			}
+			for i := range updates {
+				evt := &updates[i]
+				if !writeSSEEvent(w, flusher, imEventResponse{Type: evt.Type, RoomID: evt.RoomID, Work: &evt.Work}) {
+					return
+				}
+			}
+			clear(updates)
 		}
 	}
 }
@@ -3861,10 +3875,11 @@ func writeSSEEvent(w http.ResponseWriter, flusher http.Flusher, event any) bool 
 	if err != nil {
 		return false
 	}
-	if _, err := io.Copy(w, bytes.NewReader([]byte("data: "))); err != nil {
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(30 * time.Second))
+	if _, err := io.WriteString(w, "data: "); err != nil {
 		return false
 	}
-	if _, err := io.Copy(w, bytes.NewReader(data)); err != nil {
+	if _, err := w.Write(data); err != nil {
 		return false
 	}
 	if _, err := io.WriteString(w, "\n\n"); err != nil {
@@ -3878,17 +3893,6 @@ func writeJSON(w http.ResponseWriter, status int, data any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(data)
-}
-
-func displayRole(role string) string {
-	switch strings.ToLower(strings.TrimSpace(role)) {
-	case agent.RoleManager:
-		return "manager"
-	case agent.RoleWorker:
-		return "Worker"
-	default:
-		return "Agent"
-	}
 }
 
 func roomIDFromQuery(r *http.Request) (string, error) {
@@ -3974,14 +3978,6 @@ func localUserIDFromAny(id string) string {
 		return ""
 	}
 	return "user-" + suffix
-}
-
-func presentAgents(items []agent.Agent) []agentResponse {
-	out := make([]agentResponse, 0, len(items))
-	for _, item := range items {
-		out = append(out, presentAgent(item))
-	}
-	return out
 }
 
 func (h *Handler) presentAgentsForRequest(r *http.Request, items []agent.Agent) []agentResponse {
@@ -4545,7 +4541,7 @@ func (h *Handler) handleTeamRoomCommand(ctx context.Context, roomID string, send
 		return
 	}
 	if h.im != nil {
-		if room, ok := h.im.Room(roomID); ok && room.IsOnDemand() {
+		if room, ok := h.im.RoomHeader(roomID); ok && room.IsOnDemand() {
 			return
 		}
 	}

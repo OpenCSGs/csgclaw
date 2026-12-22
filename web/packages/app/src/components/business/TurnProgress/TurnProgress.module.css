@@ -423,6 +423,27 @@
   margin-block-start: 0;
 }
 
+.exitDetails {
+  margin-top: var(--space-1);
+  color: var(--muted);
+  font: var(--text-xs-normal);
+  overflow-wrap: anywhere;
+}
+
+.exitDetails summary {
+  cursor: pointer;
+  width: fit-content;
+  max-width: 100%;
+}
+
+.exitDetails div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  margin-block: var(--space-1);
+  font-variant-numeric: tabular-nums;
+}
+
 .modelRetryHistory {
   margin-block: var(--space-2);
   color: var(--muted);

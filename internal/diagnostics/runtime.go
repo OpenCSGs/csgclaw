@@ -133,6 +133,10 @@ func (o *RuntimeObserver) Observe(kind string, err error, fields map[string]any)
 	}
 }
 func (o *RuntimeObserver) Exit(code int, err, cleanupErr error) {
+	o.ExitWithDetails(code, err, cleanupErr, nil)
+}
+
+func (o *RuntimeObserver) ExitWithDetails(code int, err, cleanupErr error, exit *ProcessExit) {
 	if o == nil {
 		return
 	}
@@ -153,6 +157,9 @@ func (o *RuntimeObserver) Exit(code int, err, cleanupErr error) {
 		record.store.schedule(record)
 	}
 	fields := map[string]any{"exit_code": code}
+	if exit != nil {
+		fields["runtime_exit"] = *exit
+	}
 	if cleanupErr != nil {
 		fields["cleanup_error"] = cleanupErr.Error()
 	}

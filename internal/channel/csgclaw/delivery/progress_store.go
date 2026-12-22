@@ -50,6 +50,7 @@ func (s *IMTranscriptStore) DeliverTurnProgress(ctx context.Context, turn channe
 		renderer := channelrender.NewTurnRenderer()
 		renderer.SetLocale(turn.Locale)
 		renderer.SetPromptErrorWithCode(progress.ErrorCode, progress.Error)
+		renderer.SetFailureDetails(progress.ExitCode, progress.Limit, progress.RuntimeExit)
 		publicError = renderer.PromptError()
 		progress.Error = strings.Join(renderer.FinalMessages(), "\n\n")
 	}

@@ -244,48 +244,6 @@ func (a *App) printVersion(output string) error {
 	return nil
 }
 
-func (a *App) usageCommandGroup(command string, summary string, usageLine string, subcommands []string) {
-	fmt.Fprintf(a.stderr, "%s\n\n", summary)
-	fmt.Fprintln(a.stderr, "Usage:")
-	fmt.Fprintf(a.stderr, "  %s\n\n", usageLine)
-	fmt.Fprintln(a.stderr, "Available Subcommands:")
-	for _, line := range subcommands {
-		fmt.Fprintf(a.stderr, "  %s\n", line)
-	}
-	fmt.Fprintln(a.stderr)
-	fmt.Fprintf(a.stderr, "Run `csgclaw-cli %s <subcommand> -h` for subcommand details.\n", command)
-}
-
-func (a *App) newCommandFlagSet(name string, usageLine string, summary string) *flag.FlagSet {
-	fs := flag.NewFlagSet(name, flag.ContinueOnError)
-	fs.SetOutput(a.stderr)
-	fs.Usage = func() {
-		if summary != "" {
-			fmt.Fprintf(a.stderr, "%s\n\n", summary)
-		}
-		fmt.Fprintln(a.stderr, "Usage:")
-		fmt.Fprintf(a.stderr, "  %s\n", usageLine)
-		if hasFlags(fs) {
-			fmt.Fprintln(a.stderr)
-			fmt.Fprintln(a.stderr, "Flags:")
-			fs.PrintDefaults()
-		}
-	}
-	return fs
-}
-
-func hasFlags(fs *flag.FlagSet) bool {
-	hasAny := false
-	fs.VisitAll(func(*flag.Flag) {
-		hasAny = true
-	})
-	return hasAny
-}
-
-func isHelpArg(arg string) bool {
-	return arg == "-h" || arg == "--help" || arg == "help"
-}
-
 func (g GlobalOptions) commandOptions() command.GlobalOptions {
 	return command.GlobalOptions{
 		Endpoint: g.Endpoint,

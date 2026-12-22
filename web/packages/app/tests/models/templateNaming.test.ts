@@ -1,16 +1,22 @@
 import { defaultTemplateName, isValidTemplateName } from "@/models/templateNaming";
 
 describe("template naming", () => {
-  it("appends a compact millisecond timestamp to the agent ID", () => {
-    expect(defaultTemplateName("u-worker", 1760000000000)).toBe(`u-worker-${(1760000000000).toString(36)}`);
-    expect(defaultTemplateName("u-worker", 1760000000001)).not.toBe(defaultTemplateName("u-worker", 1760000000000));
+  it("generates independent names even when the clock is fixed", () => {
+    vi.useFakeTimers();
+    try {
+      const names = Array.from({ length: 100 }, () => defaultTemplateName("u-worker"));
+      expect(new Set(names).size).toBe(names.length);
+      expect(names.every((name) => name.startsWith("u-worker-"))).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it.each(["a".repeat(80), "123-worker", "中文助手", "", "worker / test"])("generates a valid name from %s", (id) => {
-    const name = defaultTemplateName(id, 1760000000000);
+    const name = defaultTemplateName(id);
     expect(name.length).toBeLessThanOrEqual(32);
     expect(isValidTemplateName(name)).toBe(true);
-    expect(name.endsWith(`-${(1760000000000).toString(36)}`)).toBe(true);
+    expect(name).toMatch(/-[a-f0-9]{12}$/);
   });
 
   it("accepts 32 characters and rejects 33 characters", () => {

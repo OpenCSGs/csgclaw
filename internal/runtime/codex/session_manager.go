@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"context"
 	"csgclaw/internal/agentengine/contract"
 	"csgclaw/internal/diagnostics"
 	"csgclaw/internal/modelcap"
@@ -19,9 +20,18 @@ import (
 )
 
 type liveSession struct {
+	shared      *sharedProcess
+	lifetime    context.Context
+	retire      context.CancelFunc
+	calls       sync.RWMutex
+	migrationMu sync.Mutex
+	// Immutable projection of the logical Agent's tool environment.
+	shellEnv              map[string]string
 	diagnosticObserver    *diagnostics.RuntimeObserver
 	serverInfo            json.RawMessage
 	stopErr               error
+	stopReason            string
+	exitFailure           *contract.TurnError // Published by closing done.
 	telemetry             *nativeTelemetry
 	compactingThreads     map[string]bool
 	compactionUsageReady  map[string]bool
@@ -35,6 +45,7 @@ type liveSession struct {
 	unusedThreads          map[string]bool
 	memoryCheckpointMu     sync.Mutex
 	memoryMaintenanceMu    sync.Mutex
+	staleCatalogs          map[string]uint64
 	mcpReloadMu            sync.Mutex
 	nodeREPLThreadPolicies map[nodeREPLThreadPolicy]struct{}
 	mcpCatalogRevision     uint64
@@ -175,26 +186,6 @@ func isReservedSessionEnvKey(key string) bool {
 	default:
 		return false
 	}
-}
-
-func uniqueStrings(values []string) []string {
-	if len(values) == 0 {
-		return nil
-	}
-	seen := make(map[string]struct{}, len(values))
-	out := make([]string, 0, len(values))
-	for _, value := range values {
-		value = strings.TrimSpace(value)
-		if value == "" {
-			continue
-		}
-		if _, ok := seen[value]; ok {
-			continue
-		}
-		seen[value] = struct{}{}
-		out = append(out, value)
-	}
-	return out
 }
 
 func buildSessionEnvironment(spec SessionSpec) ([]string, map[string]string, error) {

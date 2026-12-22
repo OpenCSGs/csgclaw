@@ -9,6 +9,19 @@ import (
 	"csgclaw/internal/agentengine/contract"
 )
 
+// Archive only displaced bindings. The shared owner index independently
+// enforces the Agent boundary when the thread is restored.
+func (meta *sessionMetadata) archiveThread(key, id string) {
+	logical := contract.LogicalRuntimeSessionKey(key)
+	if logical == "" || id == "" {
+		return
+	}
+	if meta.HistoricalThreads == nil {
+		meta.HistoricalThreads = make(map[string]string)
+	}
+	meta.HistoricalThreads[id] = logical
+}
+
 func (r *Runtime) ReadNativeHistory(ctx context.Context, runtimeID string, key contract.ConversationKey, bound string) (contract.NativeHistory, error) {
 	manager, ok := r.SessionManager().(*appServerManager)
 	if !ok {
@@ -18,6 +31,11 @@ func (r *Runtime) ReadNativeHistory(ctx context.Context, runtimeID string, key c
 	if err != nil {
 		return contract.NativeHistory{}, err
 	}
+	ctx, end, err := live.beginCall(ctx)
+	if err != nil {
+		return contract.NativeHistory{}, err
+	}
+	defer end()
 	if bound == "" {
 		live.mu.Lock()
 		bound = live.conversationSessions[string(key)]
@@ -25,6 +43,24 @@ func (r *Runtime) ReadNativeHistory(ctx context.Context, runtimeID string, key c
 	}
 	if bound == "" {
 		return contract.NativeHistory{}, nil
+	}
+	if live.shared != nil {
+		live.mu.Lock()
+		logical := contract.LogicalRuntimeSessionKey(string(key))
+		owned := logical != "" && live.session.historicalThreads[bound] == logical
+		for k, thread := range live.conversationSessions {
+			if thread == bound {
+				owned = logical != "" && contract.LogicalRuntimeSessionKey(k) == logical
+				break
+			}
+		}
+		live.mu.Unlock()
+		if !owned {
+			return contract.NativeHistory{}, errors.New("Codex history belongs to another conversation")
+		}
+		if err := live.shared.restore(ctx, live, bound); err != nil {
+			return contract.NativeHistory{}, err
+		}
 	}
 	raw, err := live.appClient.request(ctx, "thread/read", map[string]any{"threadId": bound, "includeTurns": true})
 	if err != nil {

@@ -150,7 +150,7 @@ func retiredManagerDigest(path string) (string, error) {
 	}
 	text := string(raw)
 	digest := managerDigest(text)
-	if !managerTemplateDigests[digest] || !(strings.Contains(text, "agent-creator") || strings.Contains(text, "agent-management")) {
+	if !managerTemplateDigests[managerDigest(managerTemplateLF(text))] || !(strings.Contains(text, "agent-creator") || strings.Contains(text, "agent-management")) {
 		return "", nil
 	}
 	return digest, nil

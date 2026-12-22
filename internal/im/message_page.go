@@ -54,13 +54,6 @@ func (s *Service) ListMessagePage(roomID string, opts MessagePageOptions) (Messa
 		}
 		return opts.IncludeThreadReplies || !isThreadReply(message)
 	}
-	present := func(message Message) Message {
-		message = s.presentMessageLocked(*room, message, "")
-		if publicOnly {
-			message = PublicMessageView(message)
-		}
-		return message
-	}
 	readExtra := func(wanted map[string]struct{}) []Message {
 		var extra []Message
 		for i := len(room.Messages) - 1; i >= 0 && len(wanted) > 0; i-- {
@@ -68,7 +61,7 @@ func (s *Service) ListMessagePage(roomID string, opts MessagePageOptions) (Messa
 			if _, ok := wanted[message.ID]; ok {
 				delete(wanted, message.ID)
 				if inScope(message) {
-					extra = append(extra, present(message))
+					extra = append(extra, message)
 				}
 			}
 		}
@@ -94,7 +87,7 @@ func (s *Service) ListMessagePage(roomID string, opts MessagePageOptions) (Messa
 			page.HasMore = true
 			break
 		}
-		page.Messages = append(page.Messages, present(message))
+		page.Messages = append(page.Messages, message)
 	}
 	slices.Reverse(page.Messages)
 	if len(opts.RefreshIDs) > 0 {
@@ -107,6 +100,7 @@ func (s *Service) ListMessagePage(roomID string, opts MessagePageOptions) (Messa
 		}
 		page.Refreshed = readExtra(wanted)
 	}
+	s.presentPageLocked(*room, publicOnly, page.Messages, page.Refreshed)
 	if opts.IncludeSources {
 		wanted := make(map[string]struct{})
 		for _, messages := range [][]Message{page.Messages, page.Refreshed} {
@@ -122,8 +116,46 @@ func (s *Service) ListMessagePage(roomID string, opts MessagePageOptions) (Messa
 			}
 		}
 		page.Sources = readExtra(wanted)
+		s.presentPageLocked(*room, publicOnly, page.Sources)
 	}
 	return page, nil
+}
+
+// Select the page before indexing. A page without roots needs no reply scan,
+// even when the rest of the transcript contains thousands of threads.
+func (s *Service) presentPageLocked(room Room, publicOnly bool, batches ...[]Message) {
+	var threads roomThreads
+	if !publicOnly && len(room.Threads) > 0 {
+		threads = make(roomThreads)
+		for _, batch := range batches {
+			for i := range batch {
+				if !isThreadReply(batch[i]) {
+					threads[batch[i].ID] = nil
+				}
+			}
+		}
+		needed := false
+		for i := range room.Threads {
+			state := &room.Threads[i]
+			id := strings.TrimSpace(state.RootMessageID)
+			if t, ok := threads[id]; ok && t == nil && id != "" {
+				threads[id] = &roomThread{state: state}
+				needed = true
+			}
+		}
+		if needed {
+			threads.collect(room.Messages, false)
+		}
+	}
+	for _, batch := range batches {
+		for i := range batch {
+			m := s.presentIndexedMessageLocked(room, batch[i], "", threads)
+			if publicOnly {
+				m = PublicMessageView(m)
+			}
+			batch[i] = m
+		}
+	}
 }
 
 // Activity records have used both the CSGClaw and Codex metadata namespaces.

@@ -1,6 +1,7 @@
 package upgrade
 
 import (
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -9,7 +10,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 )
 
 var (
@@ -19,7 +19,6 @@ var (
 	mkdirAll     = os.MkdirAll
 	readDir      = os.ReadDir
 	openFile     = os.OpenFile
-	nowUTC       = func() time.Time { return time.Now().UTC() }
 )
 
 const originalExecutableEnvVar = "CSGCLAW_ORIGINAL_EXECUTABLE"
@@ -328,7 +327,7 @@ func installBundle(bundleDir, installRoot string) error {
 		return err
 	}
 
-	backupRoot := filepath.Join(parentDir, baseName+".backup."+nowUTC().Format("20060102150405"))
+	backupRoot := filepath.Join(parentDir, baseName+".backup."+rand.Text())
 	if err := renamePath(installRoot, backupRoot); err != nil {
 		return fmt.Errorf("backup current bundle: %w", err)
 	}

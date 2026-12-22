@@ -222,29 +222,59 @@ API 创建 Agent 时接受相同的运行时名称。
 - `CSGCLAW_CLIPROXY_NO_BROWSER=1` 会打印 OAuth URL，而不是自动打开浏览器。
 - `CSGCLAW_CLIPROXY_DISABLE_KEYCHAIN=1` 可关闭 Claude Keychain 探测。
 
-当 worker 使用 Codex runtime 时，它的本地状态会统一放在 `~/.csgclaw/agents/<agent-name>/.codex/` 下。workspace 路径是 `~/.csgclaw/agents/<agent-name>/.codex/workspace`，shell home 路径是 `~/.csgclaw/agents/<agent-name>/.codex/home`，而 `auth.json`、`config.toml`、`stderr.log` 以及 runtime metadata 等由 Codex 管理的文件会放在 `~/.csgclaw/agents/<agent-name>/.codex/home` 下。本地运行时目录不依赖沙盒提供者。
+### 启动期间的消息与网关调度
 
-CSGClaw 会为每个 Codex runtime 启用 [Codex 本地 memory](https://learn.chatgpt.com/docs/customization/memories)，包括生成 memory 和在后续会话中复用 memory。
-Memory 按 Agent 隔离存放在 `~/.csgclaw/agents/<agent-name>/.codex/home/memories/`，不会与宿主机 Codex 或其他 Agent 共享。
-可以在 Agent Profile 页面的 Memory Tab 中同时启用或停用 memory 生成与复用；默认启用。
-Memory 文件属于自动生成的 runtime state，必须始终生效的 Agent 规则仍应写在 `AGENTS.md` 或纳入版本管理的文档中。
-重建 Codex Runtime 时会保留持久 Codex 状态，包括 workspace、原生会话历史和 thread 映射、memory 文件及索引、goals、可选认证、plugins、rules、hooks 和 installation ID。
-重建时会替换自动生成的配置和模型目录、进程 metadata、queues、logs、临时文件、locks 和 shell snapshots。
-删除 Agent 时仍会删除完整 Agent home，包括 memory。
+服务开始接收消息后，需要恢复的 Agent 可能还在启动。
+消息沿用当前会话的排队和取消规则，等待目标 Agent 的启动尝试结束后再检查可用性。
+各 Agent 独立放行，用户主动停止的 Worker 不会因收到消息而被自动启动。
+用户取消等待或服务退出时不会继续派发该轮请求。
+等待队列存在于当前服务进程中。
+
+同一 CSGClaw 服务按 AI Gateway 的主机、端口和凭据共享模型请求队列。
+同组最多有 4 个在途请求，放行间隔至少 100 毫秒，流式响应持续占用名额直到结束、关闭或取消。
+交互请求优先，调度器优先选择当前占用名额较少的 Agent。
+标题生成和记忆提取共用一个后台名额，等待满 10 秒的后台请求恢复普通优先级。
+账号全局 429 暂停该组所有模型，模型级 429 只影响对应模型。
+HTTP 请求的排队和重试等待共用 90 秒预算，并受调用方超时限制。
+WebSocket 按每次 response.create 调度，空闲连接不占名额。
+不同实例不共享内存中的队列。
+诊断耗时中的 `engine.startup_wait` 和 `model.gateway_queue` 分别记录启动和网关排队时间。
+
+诊断上下文和日志在最多 120 毫秒内合批，运行摘要在 400 毫秒窗口内合并。
+达到批量阈值、导出诊断和正常关闭会提前触发写入。
+异常断电或强制结束服务时，最后一批尚未落盘的诊断可能缺失。
+此策略不改变消息、交互和任务最终结果的保存规则。
+
+### 共享 Codex 进程
+
+每个 CSGClaw 服务实例按需启动一个 Codex app-server。
+各 Agent 和会话使用各自的线程，单独停止 Agent 不会结束共享进程。
+Shell、浏览器和 MCP 等工具仍可能启动子进程。
+共享模式适用于同一信任范围内的 Agent，不提供操作系统级的文件或故障隔离。
+
+Agent 的工作目录、配置、技能和会话映射继续保存在 `~/.csgclaw/agents/<agent-id>/.codex/`。
+CSGClaw 继续按 Agent 和用户管理符合条件的私聊记忆，原生 Codex 记忆读取和生成均关闭。
+可在 Agent 详情的记忆页管理或停用长期记忆。
+
+共享运行数据保存在 `~/.csgclaw/codex-shared/`。
+首次访问旧线程时才复制对应的历史文件，保留原文件，成功后在 Agent 的 `.codex/shared-threads/` 中记录线程归属。
+备份或迁移实例时需要同时保留 Agent 目录和共享运行目录。
+回退旧版前请备份整个数据目录，旧版不会自动读取升级后写入共享目录的新历史。
+
+使用服务管理凭据请求 `GET /api/v1/server/codex/status`，可查看 PID、版本、Agent 数量、心跳、上次退出原因和重启次数。
+进程诊断日志位于 `~/.csgclaw/codex-shared/stderr.log`。
+每 15 秒进行一次 RPC 探测，每次超时 5 秒，连续三次失败时结束失去响应的子进程。
+异常退出后按 1、2、4、8、16、32 秒退避重启，运行稳定满一分钟后重置退避。
+已中断任务不会自动重发，请检查已完成的工具操作后再决定是否继续。
 
 对于完整的 Codex worker profile，CSGClaw 会写入 `~/.csgclaw/agents/<agent-name>/.codex/home/config.toml`，其中 OpenAI 兼容代理 provider 始终使用 `wire_api = "responses"`，因为 Codex CLI 的 app-server 路径走的是 Responses API。
 当 profile 同时提供模型名称和 base URL 时，CSGClaw 会先清理 Agent 生成配置中继承的 `model_providers`，再写入自身管理的代理 provider。
 已有 Agent 重新生成配置时也会执行清理，避免未使用的宿主 provider 导致只读模式的严格配置检查失败，宿主 Codex 配置保持不变。
-启用 Codex 记忆时，CSGClaw 会设置 `memories.min_rollout_idle_hours = 1`，使用 Codex 支持的最短空闲窗口，让已结束的房间线程更早具备后台提取资格。
-由于 Codex 会跳过当前活跃线程，CSGClaw 会在房间对话轮次成功结束后创建不可见 checkpoint，每个会话每小时最多一次，同时保持原线程继续服务当前房间。
-Checkpoint 空闲满一小时后，CSGClaw 会在 Runtime 私有的 maintenance thread 上发送不可见维护轮次，因此即使用户始终不进入其他房间，也能启动记忆提取。
-Checkpoint 和维护输出不会发送到房间，但后台提取与合并请求会消耗模型额度，并且仍可能被 Codex 的额度保护延后。
-维护触发成功后，CSGClaw 会保留 checkpoint 30 分钟供异步记忆流水线完成，然后将其删除，避免 Codex thread store 持续增长。
 生成的 provider 使用 HTTP Responses，而不是 Responses WebSocket。
 如果上游明确表示不支持 Responses 端点，或内置 CLIProxy 的 Codex/ClaudeCode Responses 后端在纯文本请求上返回 5xx，CSGClaw 会保持 Codex 侧的 Responses 配置不变，并在代理后面回退到上游 chat completions。
 当 Responses 不受支持时，runtime 校验会继续探测 chat completions 回退，因此错误的 base URL 不会仅因为 `/responses` 返回 `404` 就通过启动校验。
 当正在使用的模型 provider 修改 base URL、API key 或 headers 时，CSGClaw 会在保存前检查新连接，并在检查失败时保留之前可用的配置。
-原始上游 API key 不会写入这个文件，而是通过 `env_key = "OPENAI_API_KEY"` 注入到 runtime 环境变量。
+CSGClaw 在建立和恢复线程时传入对应 Agent 的本地代理凭据，主进程不以任一 Agent 的身份启动。
 
 当 worker 使用 Codex runtime 时，CSGClaw 会通过与 CSGClaw 可执行文件同目录打包的 Codex CLI 执行 `codex app-server --listen stdio://`。不会使用 `PATH`、`CSGCLAW_CODEX_PATH` 或 `CSGCLAW_CODEX_ACP_PATH`；如该内置文件缺失，请重新安装 CSGClaw。
 

@@ -11,6 +11,26 @@ import (
 	"testing"
 )
 
+func TestRosterProbeSkipsHistoryButServiceValidatesIt(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	state := DefaultBootstrap()
+	state.Rooms = []Room{{ID: "room-history", IsDirect: true, Members: []string{AdminUserID, ManagerUserID}}}
+	if err := SaveBootstrap(path, state); err != nil {
+		t.Fatal(err)
+	}
+	session := filepath.Join(filepath.Dir(path), "sessions", "room-history.jsonl")
+	if err := os.WriteFile(session, []byte("invalid message\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	roster, err := LoadBootstrapRoster(path)
+	if err != nil || len(roster.Rooms) == 0 || !roster.Rooms[0].IsDirect {
+		t.Fatalf("roster: %+v %v", roster, err)
+	}
+	if _, err := NewServiceFromPath(path); err == nil {
+		t.Fatal("skipped history validation on service startup")
+	}
+}
+
 func TestBootstrapSaveReplacesWithoutTruncatingPreviousFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.json")
 	state := DefaultBootstrap()

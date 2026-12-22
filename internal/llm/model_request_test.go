@@ -7,9 +7,11 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	agent "csgclaw/internal/agentengine/agents"
@@ -74,6 +76,7 @@ func TestGatewayRequestFeedback(t *testing.T) {
 		{"rate-limit", "rate_limit", "gateway", 5},
 		{"rate-limit-wait-limit", "rate_limit", "gateway", 1},
 		{"connection", "connection", "client", 5},
+		{"tls-handshake", "tls_timeout", "client", 5},
 		{"timeout", "timeout", "client", 1},
 		{"stream-idle", "timeout", "gateway", 1},
 		{"truncated", "stream_interrupted", "gateway", 1},
@@ -99,7 +102,7 @@ func TestGatewayRequestFeedback(t *testing.T) {
 					w.WriteHeader(http.StatusTooManyRequests)
 					_, _ = io.WriteString(w, `{"error":{"code":"user_rate_limit_exceeded","message":"too many requests"}}`)
 				case "rate-limit-wait-limit":
-					w.Header().Set("Retry-After", "32")
+					w.Header().Set("Retry-After", "62")
 					w.WriteHeader(http.StatusTooManyRequests)
 					_, _ = io.WriteString(w, `{"error":{"code":"user_rate_limit_exceeded","message":"too many requests"}}`)
 				case "timeout":
@@ -133,9 +136,12 @@ func TestGatewayRequestFeedback(t *testing.T) {
 			svc := NewService(config.ModelConfig{}, nil)
 			svc.modelHeaderTimeout = 100 * time.Millisecond
 			svc.modelIdleTimeout = 100 * time.Millisecond
-			if scenario.name == "connection" {
+			if scenario.name == "connection" || scenario.name == "tls-handshake" {
 				svc.gatewayClient.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
 					calls.Add(1)
+					if scenario.name == "tls-handshake" {
+						return nil, errors.New("net/http: TLS handshake timeout")
+					}
 					return nil, &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")}
 				})
 			}
@@ -163,7 +169,7 @@ func TestGatewayRequestFeedback(t *testing.T) {
 				t.Fatalf("unexpected failure %+v", failure)
 			}
 			if scenario.name == "rate-limit-wait-limit" {
-				if failure.RetryAfterSeconds != 32 || failure.RetryWaitLimitSeconds != 30 {
+				if failure.RetryAfterSeconds != 62 || failure.RetryWaitLimitSeconds != 60 {
 					t.Fatalf("missing exact retry wait and limit: %+v", failure)
 				}
 			} else if failure.RetryAfterSeconds != 0 || failure.RetryWaitLimitSeconds != 0 {
@@ -171,6 +177,96 @@ func TestGatewayRequestFeedback(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestGatewayWindowRecoveryAndBoundedWait(t *testing.T) {
+	for _, seconds := range []int{31, 32, 33, 60, 61} {
+		t.Run(strconv.Itoa(seconds), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				service := NewService(config.ModelConfig{}, nil)
+				start := time.Now()
+				calls := 0
+				service.gatewayClient.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+					calls++
+					code, body := http.StatusTooManyRequests, `{"error":{"code":"user_g_rate_limit_exceeded"}}`
+					if calls == 2 {
+						if time.Since(start) < time.Duration(seconds)*time.Second {
+							t.Fatal("retried before reset")
+						}
+						code, body = 200, `{"id":"ok"}`
+					}
+					return &http.Response{StatusCode: code, Header: http.Header{"Retry-After": {strconv.Itoa(seconds)}}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+				})
+				ctx := service.withModelRequestContext(t.Context(), "agent", openCSGTestProfile("https://gateway.test"), nil)
+				req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://gateway.test/responses", strings.NewReader("{}"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				resp, err := service.modelRequest(req, false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				resp.Body.Close()
+				if seconds > 60 {
+					if calls != 1 || resp.StatusCode != 429 || time.Since(start) != 0 {
+						t.Fatal("oversized wait was retried")
+					}
+				} else if calls != 2 || resp.StatusCode != 200 {
+					t.Fatalf("wait %ds: attempts=%d status=%d", seconds, calls, resp.StatusCode)
+				}
+			})
+		})
+	}
+}
+
+func TestRepeatedResetDoesNotMisreportTheServerWait(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		service := NewService(config.ModelConfig{}, nil)
+		start := time.Now()
+		calls := 0
+		service.gatewayClient.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			calls++
+			return &http.Response{StatusCode: 429, Header: http.Header{"Retry-After": {"32"}},
+				Body: io.NopCloser(strings.NewReader(`{"error":{"code":"user_g_rate_limit_exceeded"}}`)), Request: r}, nil
+		})
+		ctx := service.withModelRequestContext(t.Context(), "agent", openCSGTestProfile("https://gateway.test"), nil)
+		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "https://gateway.test/responses", strings.NewReader("{}"))
+		resp, err := service.modelRequest(req, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		final := ctx.Value(modelExchangeKey{}).(*modelExchange).failure.Load()
+		if final == nil || final.RetryBudgetSeconds != 90 || final.RetryWaitLimitSeconds != 0 || final.Attempt != 3 ||
+			calls != 3 || time.Since(start) < 64*time.Second || time.Since(start) > gatewayRetryBudget {
+			t.Fatalf("attempts=%d elapsed=%v failure=%+v", calls, time.Since(start), final)
+		}
+	})
+}
+
+func TestConcurrentAccountRetriesAreStaggered(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var queue gatewayRetryQueue
+		req, _ := http.NewRequest(http.MethodPost, "https://gateway.test/responses", nil)
+		var last time.Duration
+		for range 6 {
+			delay, ok := queue.schedule(req, "user_g_rate_limit_exceeded", 0, time.Minute, gatewayRetryBudget)
+			if !ok || delay < time.Minute || delay < last+250*time.Millisecond {
+				t.Fatalf("unspaced retries: %v then %v", last, delay)
+			}
+			last = delay
+		}
+		if _, ok := queue.schedule(req, "user_g_rate_limit_exceeded", 0, time.Second, last); ok {
+			t.Fatal("bypassed an existing reservation at the end of the budget")
+		}
+		req.Header.Set("Authorization", "other fixture")
+		if delay, ok := queue.schedule(req, "user_g_rate_limit_exceeded", 0, time.Second, time.Minute); !ok || delay > 2*time.Second {
+			t.Fatal("shared a different account's retry queue")
+		}
+		if _, ok := queue.schedule(req, "user_g_rate_limit_exceeded", 1, 31*time.Second, 30*time.Second); ok {
+			t.Fatal("exceeded remaining wait budget")
+		}
+	})
 }
 
 func TestGatewayStreamRecoveryWaitsForTerminalEvent(t *testing.T) {

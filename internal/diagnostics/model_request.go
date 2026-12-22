@@ -12,6 +12,7 @@ const modelRequestEvent = "llm.model_request_status"
 // transcript. Details is user-facing guidance, never raw provider or transport
 // text. The upstream response is captured separately in diagnostics.
 type ModelRequestStatus struct {
+	sequence              uint64
 	State                 string     `json:"state"`
 	Category              string     `json:"category"`
 	Source                string     `json:"source"`
@@ -25,7 +26,14 @@ type ModelRequestStatus struct {
 	RetryAt               *time.Time `json:"retry_at,omitempty"`
 	RetryAfterSeconds     int64      `json:"retry_after_seconds,omitempty"`
 	RetryWaitLimitSeconds int64      `json:"retry_wait_limit_seconds,omitempty"`
+	RetryBudgetSeconds    int64      `json:"retry_budget_seconds,omitempty"`
 	At                    time.Time  `json:"-"`
+}
+
+// Before preserves the event time of late native notifications and uses
+// the record's capture sequence to order events within one coarse clock tick.
+func (s ModelRequestStatus) Before(next ModelRequestStatus) bool {
+	return s.At.Before(next.At) || s.At.Equal(next.At) && s.sequence < next.sequence
 }
 
 func ReportModelRequest(ctx context.Context, status ModelRequestStatus) {
@@ -52,9 +60,9 @@ func (r *Record) updateModelRequest(entry ContextEntry) {
 	if json.Unmarshal(entry.Data, &status) != nil {
 		return
 	}
-	status.At = entry.At
+	status.At, status.sequence = entry.At, entry.Sequence
 	r.mu.Lock()
-	if r.modelRequestStatus != nil && !r.modelRequestStatus.At.Before(status.At) {
+	if r.modelRequestStatus != nil && !r.modelRequestStatus.Before(status) {
 		r.mu.Unlock()
 		return
 	}

@@ -1,3 +1,4 @@
+import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
   app,
@@ -25,7 +26,7 @@ import {
   type DesktopLocale,
   type DesktopMessageKey,
 } from "./desktopMessages";
-import { logDesktopError, logDesktopInfo } from "./desktopLogger";
+import { desktopTimeline, logDesktopError, logDesktopInfo } from "./desktopLogger";
 import {
   readDesktopThemeSourcePreference,
   writeDesktopThemeSourcePreference,
@@ -136,7 +137,9 @@ export class AppLifecycle {
     // must be published before the first supervisor start.
     await this.startBrowserControl();
     try {
+      this.windowManager.showStartup(this.locale ?? app.getLocale());
       const connection = await this.supervisor.startWithRetry();
+      if (this.quitting) return;
       logDesktopInfo("sidecar-ready", {
         distribution: connection.ready.distribution,
         sidecarPid: connection.ready.pid,
@@ -357,6 +360,33 @@ export class AppLifecycle {
     this.refreshTrayMenu();
   }
 
+  private async exportDesktopDiagnostics(zh: boolean): Promise<void> {
+    try {
+      const { canceled, filePath } = await dialog.showSaveDialog({
+        defaultPath: "csgclaw-desktop.json",
+        filters: [{ name: "JSON", extensions: ["json"] }],
+      });
+      if (canceled || !filePath) return;
+      const report = {
+        collectedAt: new Date().toISOString(),
+        version: app.getVersion(),
+        platform: process.platform,
+        arch: process.arch,
+        events: desktopTimeline(),
+        electronProcesses: app.getAppMetrics().map(({ type, cpu, memory }) => ({
+          type,
+          cpuPercent: cpu.percentCPUUsage,
+          workingSetKiB: memory.workingSetSize,
+        })),
+      };
+      await writeFile(filePath, JSON.stringify(report, null, 2), { mode: 0o600 });
+      shell.showItemInFolder(filePath);
+    } catch (error) {
+      logDesktopError("diagnostic-export-failed", error);
+      dialog.showErrorBox("CSGClaw", zh ? "导出失败，请检查保存位置。" : "Export failed. Check the save location.");
+    }
+  }
+
   private createTray(): void {
     this.tray = new Tray(this.loadTrayIcon());
     this.tray.setToolTip("CSGClaw");
@@ -368,9 +398,18 @@ export class AppLifecycle {
     if (!this.tray) {
       return;
     }
+    const zh = this.resolveLocale() === "zh";
     this.tray.setContextMenu(
       Menu.buildFromTemplate([
         { label: this.message("trayOpen"), click: () => this.show() },
+        {
+          label: zh ? "诊断" : "Diagnostics",
+          submenu: [
+            { label: zh ? "导出本次启动和窗口诊断…" : "Export startup and window diagnostics…", click: () => void this.exportDesktopDiagnostics(zh) },
+            { label: zh ? "打开桌面日志" : "Open desktop logs", click: () => void shell.openPath(app.getPath("logs")) },
+            { label: zh ? "打开运行数据目录" : "Open runtime data folder", click: () => void shell.openPath(path.join(app.getPath("home"), ".csgclaw")) },
+          ],
+        },
         { type: "separator" },
         { label: this.message("trayQuit"), click: () => void this.requestQuit(true) },
       ]),

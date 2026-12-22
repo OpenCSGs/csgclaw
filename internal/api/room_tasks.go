@@ -45,12 +45,35 @@ func (h *Handler) endRoomWorkerTurn(end roomtask.WorkerTurnEnd) error {
 		return h.roomTaskSvc.WorkerStopped(end.RoomID, end.TaskID, actor, end.Attempt)
 	}
 	if end.Succeeded {
+		// A worker can explicitly ask its Manager a question and then end
+		// this turn while waiting for the reply on the same dispatch.
+		if !end.StartedAt.IsZero() && h.im != nil && h.im.HasTaskQuestion(end.RoomID, h.resolveCSGClawParticipantUserID(actor), end.TaskID, end.Attempt, end.StartedAt) {
+			return nil
+		}
 		return h.roomTaskSvc.WorkerSucceeded(end.RoomID, end.TaskID, actor, end.Attempt, end.Result)
 	}
 	return h.roomTaskSvc.WorkerFailed(end.RoomID, end.TaskID, actor, end.Attempt, end.Result, end.Failure)
 }
 
 func (h *Handler) deliverRoomTaskProjection(p roomtask.Projection) error {
+	// A durable message acknowledges the IM projection, not necessarily the
+	// participant handoff. A turn receipt proves the latter even after restart.
+	if prior, found := h.im.MessageBody(p.RoomID, p.ID); found {
+		// Legacy notices may predate task metadata. Never replace them or
+		// reinterpret a different sender's message as a task notification.
+		sender := h.im.ResolveUserID(h.resolveCSGClawParticipantUserID(p.SenderID))
+		id, attempt := taskmeta.ID(prior.Metadata), taskmeta.Attempt(prior.Metadata)
+		if prior.SenderID != sender || id != "" && id != p.TaskID || attempt > 0 && attempt != p.Attempt {
+			return fmt.Errorf("task notification conflicts with saved message %s", p.ID)
+		}
+		if p.TargetID == "" {
+			return nil
+		}
+		if h.im.HasTurnReceipt(p.RoomID, p.ID, h.resolveCSGClawParticipantUserID(p.TargetID)) {
+			return nil
+		}
+		return h.enqueueTaskNotification(p, prior)
+	}
 	if p.Kind == "task_reported" || p.Kind == "task_planned" || p.Kind == "task_plan_updated" {
 		_, err := h.im.DeliverMessage(im.DeliverMessageRequest{RoomID: p.RoomID, SenderID: h.resolveCSGClawParticipantUserID(p.SenderID), MessageID: p.ID, Content: p.Content, Metadata: taskmeta.Set(map[string]any{"csgclaw": map[string]any{"delivery_kind": p.Kind}}, p.TaskID, p.Attempt)})
 		return err
@@ -59,10 +82,14 @@ func (h *Handler) deliverRoomTaskProjection(p roomtask.Projection) error {
 	if err != nil {
 		return err
 	}
+	return h.enqueueTaskNotification(p, message)
+}
+
+func (h *Handler) enqueueTaskNotification(p roomtask.Projection, message im.Message) error {
 	// Task delivery must not depend on the best-effort IM broadcast bus.
 	// Its UI notification can race this handoff; the bridge deduplicates the
 	// stable message ID before and after consumption.
-	room, ok := h.im.Room(p.RoomID)
+	room, ok := h.im.RoomHeader(p.RoomID)
 	if !ok {
 		return fmt.Errorf("task notification persisted but room is unavailable")
 	}
@@ -158,7 +185,11 @@ func (h *Handler) handleRoomTaskMessage(w http.ResponseWriter, r *http.Request) 
 		}
 		clearWaiting = marked
 	}
-	message, err := h.im.DeliverMessage(im.DeliverMessageRequest{RoomID: roomID, SenderID: h.resolveCSGClawParticipantUserID(actor.bridgeID), MentionID: h.resolveCSGClawParticipantUserID(effectiveTarget.bridgeID), Content: req.Content, MessageID: req.MessageID, Metadata: taskmeta.Set(nil, id, task.Attempt)})
+	metadata := taskmeta.Set(nil, id, task.Attempt)
+	if !actor.matches(roster.ManagerID) {
+		metadata["csgclaw"] = map[string]any{"delivery_kind": "task_question"}
+	}
+	message, err := h.im.DeliverMessage(im.DeliverMessageRequest{RoomID: roomID, SenderID: h.resolveCSGClawParticipantUserID(actor.bridgeID), MentionID: h.resolveCSGClawParticipantUserID(effectiveTarget.bridgeID), Content: req.Content, MessageID: req.MessageID, Metadata: metadata})
 	if err != nil {
 		if clearWaiting {
 			if clearErr := h.roomTaskSvc.ClearWorkerQuestion(roomID, id, actor.bridgeID, task.Attempt, req.MessageID); clearErr != nil {
@@ -175,7 +206,7 @@ func (h *Handler) roomSchedulingContext(roomID string) (roomtask.Roster, bool) {
 	if h.im == nil {
 		return roomtask.Roster{}, false
 	}
-	room, ok := h.im.Room(roomID)
+	room, ok := h.im.RoomHeader(roomID)
 	if !ok || room.IsDirect || !room.IsOnDemand() {
 		return roomtask.Roster{}, false
 	}

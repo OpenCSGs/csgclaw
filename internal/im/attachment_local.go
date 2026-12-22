@@ -78,10 +78,19 @@ func (s *Service) LocalRoomAttachmentFile(roomID, attachmentID string) (Attachme
 
 func cleanupLocalAttachmentFiles(statePath string, live map[string]struct{}) error {
 	root := filepath.Join(filepath.Dir(statePath), assetsDirName, "open")
-	entries, err := os.ReadDir(root)
+	// Windows may report an ordinary file at this path as "not found"
+	// when enumerating it. Only a genuinely absent cache is safe to ignore.
+	info, err := os.Lstat(root)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return &os.PathError{Op: "read attachment cache directory", Path: root, Err: os.ErrInvalid}
+	}
+	entries, err := os.ReadDir(root)
 	if err != nil {
 		return err
 	}

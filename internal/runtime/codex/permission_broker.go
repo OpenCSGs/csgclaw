@@ -3,12 +3,12 @@ package codex
 import (
 	"context"
 	"fmt"
-	"os"
 	"strings"
 	"sync"
 	"time"
 
 	"csgclaw/internal/activity"
+	"csgclaw/internal/identity"
 )
 
 const (
@@ -92,7 +92,7 @@ type permissionState struct {
 
 func NewPermissionBroker(eventSink SessionEventSink) *MemoryPermissionBroker {
 	return &MemoryPermissionBroker{
-		idPrefix:  fmt.Sprintf("perm-%d-%d", os.Getpid(), time.Now().UTC().UnixNano()),
+		idPrefix:  identity.NewID("perm-"),
 		timeout:   defaultPermissionTimeout,
 		cacheTTL:  defaultPermissionCacheTTL,
 		eventSink: eventSink,

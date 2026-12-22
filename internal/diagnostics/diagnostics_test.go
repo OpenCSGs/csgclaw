@@ -2,6 +2,7 @@ package diagnostics
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -152,4 +153,23 @@ func TestPersistenceFailureDoesNotFailTurn(t *testing.T) {
 	if v.Status != "succeeded" || !v.Incomplete {
 		t.Fatalf("write failure changed result: %+v", v)
 	}
+}
+
+func TestNativeFloodLeavesRoomForFinalDelivery(t *testing.T) {
+	s := New("")
+	r := s.Begin("room", "source", "", "agent", "turn")
+	now := time.Now()
+	for i := 0; i < maxSpans; i++ {
+		r.NativeSpan(fmt.Sprint("native-", i), "rpc", "native", "trace", "parent", now, now)
+	}
+	id := r.Start("message.deliver", "csgclaw", "")
+	if id == "" {
+		t.Fatal("no room for delivery")
+	}
+	r.End(id, "succeeded")
+	snap := r.Snapshot()
+	if !snap.Incomplete || len(snap.Spans) > maxSpans/4+4 || snap.Performance["runtime.native.skipped"].Count != maxSpans*3/4 {
+		t.Fatal("unbounded native telemetry")
+	}
+	r.Finish("succeeded")
 }

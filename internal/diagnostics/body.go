@@ -7,6 +7,7 @@ import (
 	"io"
 	"strings"
 	"sync"
+	"time"
 )
 
 const maxBodyCaptureBytes = 128 << 20
@@ -56,7 +57,9 @@ func (r *Recorder) Capture(kind string, value any) {
 			var quoted string
 			encoded, _ := json.Marshal(secret)
 			quoted = string(encoded[1 : len(encoded)-1])
-			raw = bytes.ReplaceAll(raw, []byte(quoted), []byte("[redacted]"))
+			if bytes.Contains(raw, []byte(quoted)) {
+				raw = bytes.ReplaceAll(raw, []byte(quoted), []byte("[redacted]"))
+			}
 		}
 	}
 	r.pending = append(r.pending, struct {
@@ -66,7 +69,9 @@ func (r *Recorder) Capture(kind string, value any) {
 	r.bytes += len(raw)
 	for len(r.pending) > 0 {
 		item := r.pending[0]
-		if !Capture(r.ctx, item.kind, item.value) {
+		if record := ResolveRecord(r.ctx); record != nil {
+			record.captureProtectedAt(item.kind, item.value, time.Now().UTC())
+		} else if !deferrableFailureKind(item.kind) || !Capture(r.ctx, item.kind, item.value) {
 			break
 		}
 		r.pending[0] = struct {

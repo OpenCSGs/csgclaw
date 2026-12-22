@@ -51,6 +51,8 @@ const (
 
 // TeamMeta is a reusable pool of agents that can execute tasks in any supported channel.
 type TeamMeta struct {
+	CreateRequestHash  string    `json:"create_request_hash,omitempty"`
+	Replayed           bool      `json:"-"`
 	ID                 string    `json:"id"`
 	Title              string    `json:"title"`
 	Description        string    `json:"description,omitempty"`

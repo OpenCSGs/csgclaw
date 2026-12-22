@@ -168,7 +168,7 @@ func (h *Handler) runRoomCompaction(ctx context.Context, roomID string, keys map
 		if target.Status != "pending" {
 			continue
 		}
-		room, ok := h.im.Room(roomID)
+		room, ok := h.im.RoomHeader(roomID)
 		if !ok || room.ContextUsageEpoch != op.Epoch {
 			return op
 		}
@@ -230,7 +230,7 @@ func (h *Handler) runRoomCompaction(ctx context.Context, roomID string, keys map
 			}
 		}
 		// Recheck epoch after the asynchronous boundary before saving any counters.
-		if current, exists := h.im.Room(roomID); !exists || current.ContextUsageEpoch != op.Epoch {
+		if current, exists := h.im.RoomHeader(roomID); !exists || current.ContextUsageEpoch != op.Epoch {
 			return op
 		}
 		if op.StartedAt == "" {

@@ -19,10 +19,13 @@ type TurnProgress struct {
 	EndedAt       string                          `json:"ended_at,omitempty"`
 	Items         []ProgressItem                  `json:"items"`
 	Error         string                          `json:"error,omitempty"`
+	RuntimeExit   *diagnostics.ProcessExit        `json:"runtime_exit,omitempty"`
 	ModelRequest  *diagnostics.ModelRequestStatus `json:"model_request,omitempty"`
 	ModelRetries  []ModelRetry                    `json:"model_retries,omitempty"`
 	// ErrorCode is passed to the presentation store; its public form lives in message metadata.
 	ErrorCode string `json:"-"`
+	ExitCode  *int   `json:"-"`
+	Limit     int64  `json:"-"`
 }
 
 // ModelRetry records a scheduled retry and its eventual outcome for the turn disclosure.

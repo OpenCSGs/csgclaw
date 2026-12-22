@@ -41,8 +41,14 @@ export function OutdatedDataNotice({ closeLabel, t }: OutdatedDataNoticeProps) {
             <AlertTriangle size={18} strokeWidth={2.2} />
           </span>
           <span className={styles.text}>
-            <strong className={styles.title}>{t("outdatedDataNoticeTitle")}</strong>
-            <span className={styles.message}>{t("outdatedDataNoticeMessage", { path: backupPath })}</span>
+            <strong className={styles.title}>
+              {t(notice?.models_only ? "outdatedModelsNoticeTitle" : "outdatedDataNoticeTitle")}
+            </strong>
+            <span className={styles.message}>
+              {t(notice?.models_only ? "outdatedModelsNoticeMessage" : "outdatedDataNoticeMessage", {
+                path: backupPath,
+              })}
+            </span>
           </span>
         </div>
         <button

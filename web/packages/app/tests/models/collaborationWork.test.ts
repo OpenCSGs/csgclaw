@@ -28,6 +28,27 @@ describe("collaboration work status", () => {
     expect(running[0].participant).toBe(lease);
     expect(collaborationWork("room", [message("succeeded")], [lease])).toEqual([]);
   });
+  it("uses the latest eligible note per sender and start time in transcript order", () => {
+    const at = (time: string, content: string, sender_id = "user-dev") => ({
+      sender_id,
+      created_at: "2026-11-11T" + time + "Z",
+      content,
+    });
+    const later = { ...lease, requestID: "later", activityAfter: "2026-11-11T12:00:05Z" };
+    const work = collaborationWork(
+      "room",
+      [
+        message(),
+        at("12:00:06", "later note"),
+        at("12:00:02", "earlier note"),
+        at("11:59:59", "stale"),
+        at("12:00:08", "other", "peer"),
+        { ...at("12:00:09", "notice"), kind: "event" },
+      ],
+      [lease, later],
+    );
+    expect(work.map(({ note }) => note)).toEqual(["earlier note", "later note"]);
+  });
   it("never lends a later request's stop control to an earlier run", () => {
     const nextLease = { ...lease, requestID: "next" };
     const work = collaborationWork("room", [message()], [nextLease]);
@@ -88,7 +109,8 @@ describe("collaboration work status", () => {
   });
   it("keeps waiting and errors visible, and retires an old failure after a newer run", () => {
     const failure = message("failed");
-    expect(collaborationWorkSummary(collaborationWork("room", [failure], [])[0]).label).toBe("progressStatus_failed");
+    expect(collaborationTranscript([failure]).messages).toHaveLength(1);
+    expect(collaborationWork("room", [failure], [])).toEqual([]);
     const next = message("succeeded");
     (next.metadata!.csgclaw as { turn_progress: TurnProgress }).turn_progress.started_at = "2026-11-11T12:02:00Z";
     expect(collaborationWork("room", [failure, next], [])).toEqual([]);
@@ -103,11 +125,8 @@ describe("collaboration work status", () => {
     progress.error = "Tool execution failed";
     progress.model_request = { state, category: "rate_limit", source: "gateway", request_id: "model-request" };
 
-    expect(collaborationTranscript([failure]).messages).toHaveLength(state === "failed" ? 1 : 0);
-    const work = collaborationWork("room", [failure], []);
-    expect(work.map((item) => collaborationWorkSummary(item))).toEqual(
-      state === "recovered" ? [{ label: "progressStatus_failed", detail: "Tool execution failed" }] : [],
-    );
+    expect(collaborationTranscript([failure]).messages).toHaveLength(1);
+    expect(collaborationWork("room", [failure], [])).toEqual([]);
   });
 });
 

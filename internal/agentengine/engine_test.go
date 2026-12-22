@@ -20,6 +20,7 @@ import (
 	agent "csgclaw/internal/agentengine/agents"
 	"csgclaw/internal/agentengine/contract"
 	"csgclaw/internal/config"
+	"csgclaw/internal/modelusage"
 	"csgclaw/internal/runtime"
 	"csgclaw/internal/runtime/codex"
 )
@@ -225,7 +226,7 @@ func TestConversationRunWaitsForPromptAfterEventSubscriptionCloses(t *testing.T)
 	case <-time.After(20 * time.Millisecond):
 	}
 	close(release)
-	if result := <-done; result.Status != TurnFailed || result.Error == nil || result.Error.Code != ErrorRuntimeFailed || !result.Dispatched {
+	if result := <-done; result.Status != TurnFailed || result.Error == nil || result.Error.Code != contract.ErrorRuntimeInterrupted || !result.Dispatched {
 		t.Fatalf("Run() = %+v", result)
 	}
 }
@@ -650,6 +651,53 @@ func TestConversationRunStreamsCodexTextAndTools(t *testing.T) {
 	}
 	if len(events) != 2 || events[0].Kind != TurnEventToolCallStart || events[1].Kind != TurnEventTextDelta {
 		t.Fatalf("events = %#v", events)
+	}
+}
+
+func TestTurnLimitsStopOnlyTheirOwnDispatchAndReplayOnce(t *testing.T) {
+	for _, tc := range []struct {
+		limits contract.TurnLimits
+		want   ErrorCode
+	}{
+		{contract.TurnLimits{Tools: 2}, contract.ErrorToolLimit},
+		{contract.TurnLimits{Tokens: 100}, contract.ErrorTurnUsageLimit},
+		{contract.TurnLimits{Duration: 100 * time.Millisecond}, contract.ErrorTurnTimeout},
+	} {
+		t.Run(string(tc.want), func(t *testing.T) {
+			rt := &fakeConversationRuntime{}
+			engine := New(newTestAgentService(t, []agent.Agent{{
+				ID: "agent-a", Name: "A", Role: agent.RoleWorker, RuntimeKind: agent.RuntimeKindCodex,
+				RuntimeID: "runtime-a", Status: string(runtime.StateRunning),
+			}}, rt))
+			var calls atomic.Int32
+			rt.prompt = func(ctx context.Context, runtimeID, sessionID, _ string) error {
+				calls.Add(1)
+				for _, id := range []string{"one", "one", "two"} {
+					rt.publish(activity.RuntimeEvent{RuntimeID: runtimeID, SessionID: sessionID, Kind: activity.RuntimeEventToolCallStart, ToolCallID: id, ToolKind: "exec_command"})
+				}
+				for _, total := range []int64{60, 60, 100} {
+					rt.publish(activity.RuntimeEvent{RuntimeID: runtimeID, SessionID: sessionID, Kind: activity.RuntimeEventTokenUsage, Payload: modelusage.Usage{Known: true, ModelID: "test", Input: total, Total: total}})
+				}
+				<-ctx.Done()
+				return ctx.Err()
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			request := TurnRequest{ID: "bounded", ConversationKey: "room", Input: textInput("run"), Limits: tc.limits}
+			for range 2 {
+				var events []TurnEvent
+				got := engine.Conversations("agent-a").Run(ctx, request, EventSinkFunc(func(_ context.Context, e TurnEvent) error {
+					events = append(events, e)
+					return nil
+				}))
+				if got.Status != TurnFailed || got.Error == nil || got.Error.Code != tc.want || !got.Dispatched || calls.Load() != 1 || ctx.Err() != nil {
+					t.Fatalf("unexpected result: %+v, calls=%d", got, calls.Load())
+				}
+				if tc.limits.Tools != 0 && len(events) != 3 || tc.limits.Tokens != 0 && len(events) != 6 {
+					t.Fatalf("lost or double-counted events: %d", len(events))
+				}
+			}
+		})
 	}
 }
 
@@ -1464,5 +1512,51 @@ func TestArchiveInterruptsActiveTurnAndRejectsNewExecution(t *testing.T) {
 		if result.Dispatched || result.Error == nil || result.Error.Code != ErrorAgentUnavailable {
 			t.Fatalf("archived execution=%+v", result)
 		}
+	}
+}
+
+func TestCancelDuringStartupDoesNotDispatch(t *testing.T) {
+	rt := &fakeConversationRuntime{}
+	controller := newTestAgentService(t, []agent.Agent{{ID: "agent-a", Name: "A", Role: agent.RoleWorker, RuntimeKind: agent.RuntimeKindCodex, RuntimeID: "runtime-a", Status: string(runtime.StateRunning)}}, rt)
+	e := New(controller)
+	waiting := make(chan struct{})
+	e.waitForStartup = func(ctx context.Context, id string) error {
+		close(waiting)
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	var calls atomic.Int32
+	rt.prompt = func(context.Context, string, string, string) error { calls.Add(1); return nil }
+	conv := e.Conversations("agent-a")
+	done := make(chan TurnResult, 1)
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	go func() {
+		done <- conv.Run(ctx, TurnRequest{ID: "boot", ConversationKey: "room", Input: textInput("question")}, nil)
+	}()
+	select {
+	case <-waiting:
+	case <-ctx.Done():
+		t.Fatal("did not enter startup wait")
+	}
+	if err := conv.Cancel(ctx, "room", "boot"); err != nil {
+		t.Fatal(err)
+	}
+	if r := <-done; r.Status != TurnCanceled || r.Dispatched || calls.Load() != 0 {
+		t.Fatalf("unexpected result %+v, prompts=%d", r, calls.Load())
+	}
+}
+
+func TestStartupWaitRechecksDispatch(t *testing.T) {
+	rt := &fakeConversationRuntime{}
+	controller := newTestAgentService(t, []agent.Agent{{ID: "agent-a", Name: "A", Role: agent.RoleWorker, RuntimeKind: agent.RuntimeKindCodex, RuntimeID: "runtime-a", Status: string(runtime.StateRunning)}}, rt)
+	e := New(controller)
+	valid := true
+	e.waitForStartup = func(context.Context, string) error { valid = false; return nil }
+	var calls atomic.Int32
+	rt.prompt = func(context.Context, string, string, string) error { calls.Add(1); return nil }
+	r := e.Conversations("agent-a").Run(t.Context(), TurnRequest{ID: "old", ConversationKey: "room", Current: func() bool { return valid }, Input: textInput("old")}, nil)
+	if r.Status != TurnCanceled || r.Dispatched || calls.Load() != 0 {
+		t.Fatalf("stale dispatch ran %+v", r)
 	}
 }

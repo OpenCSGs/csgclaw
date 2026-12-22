@@ -270,21 +270,24 @@ func turnPlatformTools(raw json.RawMessage, catalog map[string]*mcp.Tool) []stri
 			if strings.Contains(text, "云盘") {
 				hints["drive"] = true
 			}
-			if strings.Contains(text, "浏览器") {
+			if strings.Contains(text, "浏览器") || strings.Contains(text, "网页截图") || strings.Contains(text, "打开网页") {
 				hints["browser"] = true
 			}
 			if strings.Contains(text, "桌面") || strings.Contains(text, "电脑") {
 				hints["desktop"] = true
+			}
+			if strings.Contains(text, "群聊") || strings.Contains(text, "群成员") || strings.Contains(text, "未读") {
+				hints["room"] = true
+			}
+			if strings.Contains(text, "智能体") {
+				hints["agents"] = true
 			}
 			if strings.Contains(text, "任务") {
 				hints["task"] = true
 			}
 		}
 		for name := range catalog {
-			if hints[name] || hints["scion"] && strings.HasPrefix(name, "room_scion_") ||
-				hints["drive"] && isDriveTool(name) || hints["browser"] && platformGroup(name) == "browser" ||
-				hints["desktop"] && platformGroup(name) == "desktop" ||
-				(hints["task"] || hints["tasks"]) && strings.HasPrefix(name, "room_task") {
+			if preloadPlatformTool(name, hints) {
 				loaded = append(loaded, name)
 			}
 		}
@@ -302,4 +305,30 @@ func turnPlatformTools(raw json.RawMessage, catalog map[string]*mcp.Tool) []stri
 		}
 	}
 	return loaded
+}
+
+// Only names from the current, permission-filtered catalog reach this helper.
+// Keep discovery available for ambiguous requests and subsequent tool calls.
+func preloadPlatformTool(name string, hints map[string]bool) bool {
+	if hints[name] || hints["mcp__csgclaw__"+name] {
+		return true
+	}
+	switch {
+	case strings.HasPrefix(name, "room_scion_"):
+		return hints["scion"]
+	case isDriveTool(name):
+		return hints["drive"]
+	case platformGroup(name) == "browser":
+		return hints["browser"]
+	case platformGroup(name) == "desktop":
+		return hints["desktop"]
+	case strings.HasPrefix(name, "room_task"):
+		return hints["task"] || hints["tasks"]
+	case name == "rooms_list" || name == "room_get" || name == "participants_list" || strings.HasPrefix(name, "messages_"):
+		return hints["room"] || hints["rooms"] || hints["unread"]
+	case name == "agents_get" || name == "agents_list":
+		return hints["agent"] || hints["agents"]
+	default:
+		return false
+	}
 }

@@ -3301,6 +3301,22 @@ describe("useAgentController", () => {
     }
   });
 
+  it("reuses the creation key after losing the server response", async () => {
+    const { result } = renderHook(() => useAgentControllerHarness(), { wrapper: createWrapper() });
+    act(() => result.current.controller.openCreateTeamModal());
+    vi.mocked(createTeamRequest).mockRejectedValueOnce(new Error("offline"));
+    await act(async () => {
+      await result.current.controller.createTeamModalProps?.onCreate();
+    });
+    await act(async () => {
+      await result.current.controller.createTeamModalProps?.onCreate();
+    });
+    const calls = vi.mocked(createTeamRequest).mock.calls;
+    expect(calls).toHaveLength(2);
+    expect(calls[0][0].request_id).toBeTruthy();
+    expect(calls[1][0].request_id).toBe(calls[0][0].request_id);
+  });
+
   it("creates teams with agent id fields from the agent list", async () => {
     const { result } = renderHook(() => useAgentControllerHarness(), { wrapper: createWrapper() });
 
@@ -3315,6 +3331,7 @@ describe("useAgentController", () => {
     });
 
     expect(createTeamRequest).toHaveBeenCalledWith({
+      request_id: expect.any(String),
       lead_agent_id: "u-manager",
       member_agent_ids: ["u-manager"],
       title: "teamNewFallbackTitle",

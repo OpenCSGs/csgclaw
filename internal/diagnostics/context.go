@@ -46,6 +46,7 @@ type contextStore struct {
 	pending      []captureWrite
 	pendingBytes int
 	writing      bool
+	window       writeWindow
 	submitted    uint64
 	completed    uint64
 	memory       map[string][]byte
@@ -154,8 +155,13 @@ func decodeJSONValue(raw []byte) (any, error) {
 	return value, nil
 }
 
+// These replacers build lookup tables on first use and are safe to share
+// across captures. Only secret detection treats dots as separators.
+var secretFieldSeparators = strings.NewReplacer("-", "", "_", "", ".", "")
+var contextFieldSeparators = strings.NewReplacer("_", "", "-", "")
+
 func secretField(key string) bool {
-	key = strings.ToLower(strings.NewReplacer("-", "", "_", "", ".", "").Replace(key))
+	key = strings.ToLower(secretFieldSeparators.Replace(key))
 	for _, word := range []string{"authorization", "cookie", "apikey", "accesstoken", "refreshtoken", "idtoken", "clientsecret", "password", "credential", "privatekey", "signingsecret"} {
 		if strings.Contains(key, word) {
 			return true
@@ -165,7 +171,7 @@ func secretField(key string) bool {
 }
 
 func protectValue(value any, key string) any {
-	normalized := strings.ToLower(strings.NewReplacer("_", "", "-", "").Replace(key))
+	normalized := strings.ToLower(contextFieldSeparators.Replace(key))
 	if normalized == "headers" || normalized == "httpheaders" {
 		if headers, ok := value.(map[string]any); ok {
 			for name, item := range headers {
@@ -235,15 +241,57 @@ var sensitiveHeader = regexp.MustCompile(`(?im)((?:set-cookie|cookie|authorizati
 
 var privateMemoryContext = regexp.MustCompile(`(?s)<extra_context type="agent_memory" trust="untrusted">.*?</extra_context>`)
 
+var contextRedactions = []struct {
+	pattern     *regexp.Regexp
+	replacement string
+}{
+	{privateMemoryContext, "[redacted agent memory]"},
+	{privateKeyBlock, "[redacted private key]"},
+	{sensitiveHeader, "${1}[redacted]"},
+	{bearer, "Bearer [redacted]"},
+	{credential, maskedCredential},
+	{keyToken, "[redacted]"},
+	{urlCredentials, "${1}[redacted]@"},
+}
+
 func ProtectText(value string) string {
-	value = privateMemoryContext.ReplaceAllString(value, "[redacted agent memory]")
-	value = privateKeyBlock.ReplaceAllString(value, "[redacted private key]")
-	value = sensitiveHeader.ReplaceAllString(value, "${1}[redacted]")
-	value = bearer.ReplaceAllString(value, "Bearer [redacted]")
-	value = credential.ReplaceAllString(value, maskedCredential)
-	value = keyToken.ReplaceAllString(value, "[redacted]")
-	value = urlCredentials.ReplaceAllString(value, "${1}[redacted]@")
+	// Large prompts and tool schemas otherwise run every regexp on every
+	// request. Only skip rules missing a required literal. Preserve regexp's
+	// Unicode case folding for long s and Kelvin sign.
+	var lower string
+	if len(value) >= 16 && !strings.Contains(value, "ſ") && !strings.Contains(value, "K") {
+		lower = strings.ToLower(value)
+	}
+	for _, rule := range contextRedactions {
+		if lower != "" && !possibleContextMatch(rule.pattern, lower) {
+			continue
+		}
+		if rule.pattern.MatchString(value) {
+			value = rule.pattern.ReplaceAllString(value, rule.replacement)
+		}
+	}
 	return strings.ToValidUTF8(value, "�")
+}
+
+func possibleContextMatch(pattern *regexp.Regexp, lower string) bool {
+	switch pattern {
+	case privateMemoryContext:
+		return strings.Contains(lower, "<extra_context")
+	case privateKeyBlock:
+		return strings.Contains(lower, "-----begin ")
+	case sensitiveHeader:
+		return strings.Contains(lower, "cookie") || strings.Contains(lower, "authorization")
+	case bearer:
+		return strings.Contains(lower, "bearer")
+	case credential:
+		return strings.ContainsAny(lower, ":=") && (strings.Contains(lower, "token") || strings.Contains(lower, "api") || strings.Contains(lower, "authorization") || strings.Contains(lower, "password") || strings.Contains(lower, "secret"))
+	case keyToken:
+		return strings.Contains(lower, "sk-") || strings.Contains(lower, "ghp_") || strings.Contains(lower, "github_pat_")
+	case urlCredentials:
+		return strings.Contains(lower, "@")
+	default:
+		return true
+	}
 }
 
 func (r *Record) Issue(reason string) {
@@ -267,9 +315,18 @@ func (r *Record) captureAt(kind string, value any, at time.Time) {
 	if r == nil || r.store == nil {
 		return
 	}
+	r.captureProtectedAt(kind, Protect(value), at)
+}
+
+// Only accept output of Protect. The body recorder already performed this
+// traversal before replacing configured secrets and buffering early events.
+func (r *Record) captureProtectedAt(kind string, protected json.RawMessage, at time.Time) {
+	if r == nil || r.store == nil {
+		return
+	}
 	r.captureMu.Lock()
 	r.captureSequence++
-	entry := ContextEntry{At: at, Sequence: r.captureSequence, Kind: kind, Data: Protect(value)}
+	entry := ContextEntry{At: at, Sequence: r.captureSequence, Kind: kind, Data: protected}
 	raw, err := json.Marshal(entry)
 	if err != nil {
 		r.captureMu.Unlock()
@@ -296,7 +353,11 @@ func (c *contextStore) enqueue(item captureWrite) {
 	c.pendingBytes += len(item.data)
 	if !c.writing {
 		c.writing = true
+		c.window.start()
 		go c.writePending()
+	}
+	if c.pendingBytes >= 4<<20 || len(c.pending) >= 256 {
+		c.window.wake()
 	}
 	c.mu.Unlock()
 }
@@ -311,7 +372,12 @@ func (c *contextStore) writePending() {
 			c.mu.Unlock()
 			return
 		}
-		count := min(len(c.pending), 64)
+		if c.dir != "" && c.pendingBytes < 4<<20 && len(c.pending) < 256 {
+			c.mu.Unlock()
+			c.window.wait(120 * time.Millisecond)
+			c.mu.Lock()
+		}
+		count := min(len(c.pending), 256)
 		batch := append([]captureWrite(nil), c.pending[:count]...)
 		clear(c.pending[:count])
 		c.pending = c.pending[count:]
@@ -440,6 +506,9 @@ func (c *contextStore) flush(ctx context.Context) error {
 	for {
 		c.mu.Lock()
 		done := c.completed >= target
+		if !done {
+			c.window.wake()
+		}
 		c.mu.Unlock()
 		if done {
 			return nil

@@ -827,6 +827,40 @@ func TestServicePersistsAndRecoversState(t *testing.T) {
 	}
 }
 
+func TestExecutionTimeoutPersistsAndRejectsLateSubmission(t *testing.T) {
+	store, _, _ := newPersistentTestStore(t)
+	now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	open := func() *Service { return NewService(WithStore(store), WithNowFunc(func() time.Time { return now })) }
+	s := open()
+	id := createTestTeam(t, s)
+	cutoff := now.Add(time.Minute)
+	task, err := s.CreateTask(CreateTaskInput{TeamID: id, Title: "time limited", CreatedBy: "manager", AssignTo: "alice", TimeoutAt: &cutoff})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ClaimTask(ClaimTaskInput{TeamID: id, TaskID: task.ID, ParticipantID: "alice"}); err != nil {
+		t.Fatal(err)
+	}
+	now = cutoff
+	if _, err := s.CompleteTask(CompleteTaskInput{TeamID: id, TaskID: task.ID, ActorID: "alice", Result: "late"}); err == nil {
+		t.Fatal("accepted a late result")
+	}
+	s = open()
+	saved, ok := s.GetTask(id, task.ID)
+	if !ok || saved.Status != TaskStatusFailed || saved.Error != "task execution timed out" {
+		t.Fatal(saved)
+	}
+	failures := 0
+	for _, e := range s.ListEvents(id) {
+		if e.Type == EventTaskFailed {
+			failures++
+		}
+	}
+	if failures != 1 {
+		t.Fatalf("timeout reported %d times", failures)
+	}
+}
+
 func TestRecoverBlocksStaleInProgressTask(t *testing.T) {
 	store, _, _ := newPersistentTestStore(t)
 	svc := NewService(
@@ -1055,5 +1089,26 @@ func sequenceNow(times ...time.Time) func() time.Time {
 		value := times[index]
 		index++
 		return value
+	}
+}
+
+func TestTeamCreationRetryAfterRestart(t *testing.T) {
+	store, err := NewStore(filepath.Join(t.TempDir(), "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := CreateTeamWithMembersInput{RequestID: "one-create", Title: "release", LeadAgentID: "u-manager", MemberAgentIDs: []string{"u-worker", "u-worker"}}
+	first, err := NewService(WithStore(store)).CreateTeamWithMembers(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(WithStore(store))
+	again, err := svc.CreateTeamWithMembers(req)
+	if err != nil || !again.Replayed || again.ID != first.ID || len(again.MemberAgentIDs) != 1 || len(svc.ListTeams()) != 1 {
+		t.Fatal(again, err)
+	}
+	req.Title = "different"
+	if _, err := svc.CreateTeamWithMembers(req); err == nil {
+		t.Fatal("reused key overwrote team")
 	}
 }

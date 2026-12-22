@@ -282,6 +282,7 @@ export type IMServerEvent = {
   upgrade?: unknown;
   user?: IMUser | null;
   work?: ParticipantWorkUpdate | null;
+  active_work?: Array<Omit<ParticipantWorkUpdate, "reason"> & { reason: ParticipantWorkUpdate["reason"] | "" }>;
 };
 
 // Each explicit open gets a new selection, even when it targets the same root.
@@ -506,6 +507,25 @@ export function formatConversationPreview(
     return formatMessagePreviewText(resourceMessageText(message.content, message.metadata));
   }
   return conversation ? getConversationSubtitle(conversation, currentUserID, usersById, locale, t) : "";
+}
+
+export function timelineExcerpt(content: string): string {
+  return formatMessagePreviewText(
+    content
+      .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+      .replace(/(^|\n)\s{0,3}(?:#{1,6}\s+|>\s?|[-*+]\s+)/g, "$1")
+      .replace(/\*\*|__|`/g, ""),
+  );
+}
+
+// Normalize each cursor page once. Roster, locale and streaming updates may
+// change the projection, but never require re-parsing historical Markdown.
+export function prepareTimelinePage(entries: readonly MessageOutlineEntry[]): MessageOutlineEntry[] {
+  return entries.map((entry) => ({
+    ...entry,
+    label: timelineExcerpt(entry.label).slice(0, 160),
+    ...(entry.preview ? { preview: timelineExcerpt(entry.preview).slice(0, 320) } : {}),
+  }));
 }
 
 export function formatMessagePreviewText(content: unknown, options: { preserveLineBreaks?: boolean } = {}): string {
@@ -1314,7 +1334,8 @@ export function mergeConversationMessageSnapshot(
   const room = current.rooms.find((item) => item.id === roomID);
   if (!room) return current;
   const existing = new Map(room.messages.map((message) => [message.id, message]));
-  const beforeRequest = new Map(baseline?.map((message) => [message.id, message]));
+  const beforeRequest =
+    baseline === room.messages ? existing : new Map(baseline?.map((message) => [message.id, message]));
   const seen = new Set<string | undefined>();
   const messages: IMMessage[] = [];
   for (const message of snapshot) {
@@ -1376,6 +1397,7 @@ function mergeMessageIntoTimeline(
 
   const existing = messages[existingIndex];
   const merged = newerConversationMessage(existing, message);
+  if (merged === existing && operation !== "move") return messages;
   const previousTime = Date.parse(existing.created_at || "");
   const nextTime = Date.parse(merged.created_at || "");
   if (
@@ -1384,7 +1406,9 @@ function mergeMessageIntoTimeline(
   ) {
     return [...messages.filter((_, index) => index !== existingIndex), merged];
   }
-  return messages.map((item, index) => (index === existingIndex ? merged : item));
+  const updated = messages.slice();
+  updated[existingIndex] = merged;
+  return updated;
 }
 
 // Workspace navigation needs the latest public preview, thread roots and unanswered questions.

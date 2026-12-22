@@ -1,3 +1,4 @@
+import { createUUID } from "@/shared/lib/uuid";
 type MermaidAPI = {
   initialize: (options: Record<string, unknown>) => void;
   run: (options: { nodes: HTMLElement[] }) => Promise<void>;
@@ -38,7 +39,7 @@ function loadMermaid(): Promise<MermaidAPI> {
 
 export function prepareMermaidBlocks(container: HTMLElement): HTMLElement[] {
   const mermaidBlocks = container.querySelectorAll("pre > code.language-mermaid");
-  mermaidBlocks.forEach((code, index) => {
+  mermaidBlocks.forEach((code) => {
     const pre = code.parentElement;
     if (!pre || pre.dataset.enhanced === "true") {
       return;
@@ -46,7 +47,7 @@ export function prepareMermaidBlocks(container: HTMLElement): HTMLElement[] {
     const wrapper = document.createElement("div");
     wrapper.className = "mermaid";
     wrapper.textContent = code.textContent ?? "";
-    wrapper.dataset.blockId = `${Date.now()}-${index}`;
+    wrapper.dataset.blockId = createUUID();
     pre.replaceWith(wrapper);
   });
   return Array.from(container.querySelectorAll<HTMLElement>(".mermaid"));

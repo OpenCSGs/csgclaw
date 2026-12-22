@@ -172,7 +172,19 @@ func TestManagerTemplateUpgrade(t *testing.T) {
 	if !ok {
 		t.Fatal("fresh template not managed")
 	}
-	priors := []string{initial, mergeAgentsInstructionsBlock(old, policy)}
+	legacyCRLF := strings.ReplaceAll(old, "\n", "\r\n")
+	windowsMarked := managerBaseStart + managerDigest(legacyCRLF) + " -->\n" + legacyCRLF + managerBaseEnd
+	for _, prior := range []string{legacyCRLF, windowsMarked} {
+		got, ok := mergeManagerInstructions(prior, strings.ReplaceAll(next, "\n", "\r\n"), updated)
+		if !ok || !strings.HasPrefix(got, managerBaseStart+managerDigest(next)+" -->\n"+next+managerBaseEnd) {
+			t.Fatal("failed to upgrade Windows template")
+		}
+		if again, ok := mergeManagerInstructions(got, next, updated); !ok || again != got {
+			t.Fatal("Windows upgrade changed on restart")
+		}
+	}
+	legacyPolicy := mergeAgentsInstructionsBlock(old, policy)
+	priors := []string{initial, legacyPolicy, strings.ReplaceAll(legacyPolicy, "\n", "\r\n"), legacyCRLF + "\n" + policy}
 	for _, prior := range priors {
 		got, verified := mergeManagerInstructions(prior+addition, next, updated)
 		if !verified || strings.Contains(got, old) || strings.Count(got, next) != 1 || !strings.Contains(got, "New restriction") || !strings.HasSuffix(got, addition) {
@@ -203,7 +215,7 @@ func TestManagerTemplateUpgrade(t *testing.T) {
 		start + " example" + addition + end + "\n",
 		start + addition + end + " example\n",
 		strings.Replace(initial, old, "Local edits.\n", 1),
-		strings.ReplaceAll(old, "\n", "\r\n"),
+		legacyCRLF + addition,
 		old + addition,
 		"# CSGClaw Codex Manager\nLocal rules.\n",
 	} {

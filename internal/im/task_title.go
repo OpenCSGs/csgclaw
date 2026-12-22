@@ -9,6 +9,7 @@ import (
 const (
 	titleSourcePlaceholder = "placeholder"
 	titleSourceGenerated   = "generated"
+	titleSourceFallback    = "fallback"
 	titleSourceManual      = "manual"
 )
 
@@ -71,6 +72,16 @@ func (s *Service) ApplyTaskTitle(roomID, messageID, title string) error {
 	if title == "" {
 		return ErrTitleRequired
 	}
+	return s.finishTaskTitle(roomID, messageID, title)
+}
+
+// KeepTaskTitle retains the initial text after generation exhausts its
+// attempts. A later answer or restart must not start the same work again.
+func (s *Service) KeepTaskTitle(roomID, messageID string) error {
+	return s.finishTaskTitle(roomID, messageID, "")
+}
+
+func (s *Service) finishTaskTitle(roomID, messageID, title string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -79,31 +90,16 @@ func (s *Service) ApplyTaskTitle(roomID, messageID, title string) error {
 	}
 	room := s.rooms[roomID]
 	previous := *room
-	room.Title = title
-	room.TitleSource = titleSourceGenerated
-	if err := s.saveTitleMetadataLocked(); err != nil {
+	room.TitleSource = titleSourceFallback
+	if title != "" {
+		room.Title = title
+		room.TitleSource = titleSourceGenerated
+	}
+	if err := s.commitRoomIndexLocked(""); err != nil {
 		*room = previous
 		return err
 	}
 	delete(s.taskTitleClaims, roomID)
 	s.publishRoomEventLocked(EventTypeRoomUpdated, s.presentRoomLocked(*room, ""))
 	return nil
-}
-
-func (s *Service) saveTitleMetadataLocked() error {
-	if s.statePath == "" {
-		return nil
-	}
-	state := persistedBootstrap{
-		CurrentUserID: s.currentUserID,
-		Users:         make([]User, 0, len(s.users)),
-		Rooms:         make([]persistedRoom, 0, len(s.rooms)),
-	}
-	for _, user := range s.users {
-		state.Users = append(state.Users, user)
-	}
-	for _, room := range s.rooms {
-		state.Rooms = append(state.Rooms, persistedRoomFromRoom(*room))
-	}
-	return writePersistedBootstrap(s.statePath, state)
 }

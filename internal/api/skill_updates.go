@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -197,7 +198,7 @@ func (h *Handler) handleSkillUpdates(w http.ResponseWriter, r *http.Request) {
 			for i := range jobs {
 				info, err := h.checkSkillUpdate(sharedReq, conn, names[i], updates.CheckOptions{})
 				if err != nil {
-					info = updates.Info{Name: names[i], Error: "skill_update_check_failed", Targets: []updates.Target{}}
+					info = updates.Info{Name: names[i], Error: cmp.Or(updates.RecordErrorCode(err), "skill_update_check_failed"), Targets: []updates.Target{}}
 				}
 				items[i] = info
 			}
@@ -291,6 +292,9 @@ func (h *Handler) handleSkillUpdatesApply(w http.ResponseWriter, r *http.Request
 }
 
 func skillUpdateErrorCode(err error) string {
+	if code := updates.RecordErrorCode(err); code != "" {
+		return code
+	}
 	if errors.Is(err, installstate.ErrInstallationChanged) {
 		return "skill_installation_changed"
 	}
@@ -303,11 +307,19 @@ func skillUpdateErrorCode(err error) string {
 }
 
 func writeSkillUpdateError(w http.ResponseWriter, err error) {
+	code := skillUpdateErrorCode(err)
+	switch code {
+	case "skill_records_repair_required":
+		writeCodedAPIError(w, http.StatusConflict, code, "Back up the skills directory, then repair .skillhub-lock.json or restore it from a compatible backup. The original file was preserved.")
+		return
+	case "skill_records_invalid":
+		writeCodedAPIError(w, http.StatusConflict, code, "Local skill installation records are damaged. Restart CSGClaw to recover the index.")
+		return
+	}
 	status := http.StatusBadGateway
 	if errors.Is(err, os.ErrNotExist) {
 		status = http.StatusNotFound
 	}
-	code := skillUpdateErrorCode(err)
 	if code == "skill_installation_changed" || code == "skill_release_changed" {
 		status = http.StatusConflict
 	}

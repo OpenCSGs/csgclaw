@@ -26,6 +26,9 @@ type StderrLog struct {
 	prefix    string
 	secrets   *strings.Replacer
 	fileError sync.Once
+	// Only copyStderr writes these fields. Read after the pipe has drained.
+	fatalMarker string
+	fatalAt     time.Time
 }
 
 // StartWithStderr starts a worker and takes ownership of file on success.
@@ -75,6 +78,7 @@ func (l *StderrLog) copyStderr() {
 	for {
 		line, size, err := readRuntimeLogLine(reader)
 		if size != 0 {
+			l.observeFatalMarker(bytes.TrimSpace(line))
 			l.emit(line, &inPrivateKey)
 		}
 		if err != nil {

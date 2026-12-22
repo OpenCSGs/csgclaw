@@ -205,6 +205,7 @@ type Controller struct {
 	// runtime readiness: callers use it only to keep a roster fresh while the
 	// configured-worker restore pass is still running.
 	configuredAgentStartupPending bool
+	startingAtBoot                map[string]chan struct{}
 	agentLifecycleMu              sync.Mutex
 	lifecycle                     *lifecycle.Coordinator
 	startupProfileDetectOff       bool
@@ -1964,6 +1965,13 @@ func (s *Controller) removeAgentRuntime(ctx context.Context, existing Agent, pre
 	if err != nil {
 		return err
 	}
+	if cleaner, ok := rt.(interface {
+		DeleteAgentHistory(context.Context, string) error
+	}); ok {
+		if err := cleaner.DeleteAgentHistory(ctx, existing.ID); err != nil {
+			return fmt.Errorf("remove Agent native history: %w", err)
+		}
+	}
 	if err := removeAgentRuntimeHome(agentHome, preserveMemory); err != nil {
 		return fmt.Errorf("%w: %v", ErrHomeCleanup, err)
 	}
@@ -2099,6 +2107,13 @@ func (s *Controller) PrepareConfiguredAgentsStartup() {
 		return
 	}
 	s.mu.Lock()
+	if !s.configuredAgentStartupPending {
+		for _, a := range s.agents {
+			if isConfiguredAgentStartupCandidate(a) && (!isHostRuntimeKind(a.RuntimeKind) || shouldRestoreConfiguredHostRuntime(a)) {
+				s.markStartingLocked(CanonicalID(a.ID))
+			}
+		}
+	}
 	s.configuredAgentStartupPending = true
 	s.mu.Unlock()
 }
@@ -2109,6 +2124,13 @@ func (s *Controller) finishConfiguredAgentsStartup() {
 	}
 	s.mu.Lock()
 	s.configuredAgentStartupPending = false
+	// Release candidates skipped by cancellation or a concurrent roster change.
+	for id, done := range s.startingAtBoot {
+		if id != ManagerUserID {
+			close(done)
+			delete(s.startingAtBoot, id)
+		}
+	}
 	s.mu.Unlock()
 }
 
@@ -2145,6 +2167,7 @@ func (s *Controller) StartConfiguredAgents(ctx context.Context) (startErr error)
 			}
 			hostStarts.Go(func() {
 				defer func() { <-hostSlots }()
+				defer s.finishBootAgent(CanonicalID(a.ID))
 				live := s.hydrateAgentStatus(ctx, a)
 				if shouldRestoreConfiguredHostRuntime(live) {
 					startAgent(index, live)
@@ -2155,9 +2178,10 @@ func (s *Controller) StartConfiguredAgents(ctx context.Context) (startErr error)
 		live := s.hydrateAgentStatus(ctx, a)
 		if isRuntimeRunning(live) {
 			runningGateways = append(runningGateways, live)
-			continue
+		} else {
+			startAgent(index, live)
 		}
-		startAgent(index, live)
+		s.finishBootAgent(CanonicalID(a.ID))
 	}
 	hostStarts.Wait()
 	if err := ctx.Err(); err != nil {
@@ -3009,6 +3033,9 @@ func followGatewayLogFile(ctx context.Context, file *os.File, offset int64, w io
 
 func (s *Controller) hydrateAgentStatus(ctx context.Context, a Agent) (out Agent) {
 	a = *cloneAgent(&a)
+	if s.checkSkillRecovery(a.ID) != nil {
+		return s.withRuntimeAvailability(a)
+	}
 	defer func() {
 		out = s.withRuntimeAvailability(out)
 	}()

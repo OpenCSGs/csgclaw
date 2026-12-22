@@ -2,6 +2,7 @@ package agents
 
 import (
 	"context"
+	"csgclaw/internal/testhome"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -54,24 +55,7 @@ func init() {
 }
 
 func TestMain(m *testing.M) {
-	testHome, err := os.MkdirTemp("", "csgclaw-agent-test-home-")
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "create test home: %v\n", err)
-		os.Exit(1)
-	}
-	oldHome, hadHome := os.LookupEnv("HOME")
-	if err := os.Setenv("HOME", testHome); err != nil {
-		fmt.Fprintf(os.Stderr, "set test HOME: %v\n", err)
-		os.Exit(1)
-	}
-	code := m.Run()
-	if hadHome {
-		_ = os.Setenv("HOME", oldHome)
-	} else {
-		_ = os.Unsetenv("HOME")
-	}
-	_ = os.RemoveAll(testHome)
-	os.Exit(code)
+	os.Exit(testhome.Run(m))
 }
 
 type fakeRuntime struct {
@@ -9375,5 +9359,56 @@ func TestWorkerTemplateSourceSurvivesPersistence(t *testing.T) {
 	}
 	if got := record.toAgent().SourceTemplateRef; got != ref {
 		t.Fatalf("persisted worker source = %q, want %q", got, ref)
+	}
+}
+
+func TestBrokenSkillsTransactionOnlyBlocksItsOwner(t *testing.T) {
+	home := t.TempDir()
+	testhome.Set(t, home)
+	root, err := config.DefaultAgentsDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := workspaceSkillsTransactionRoot(filepath.Join(root, "agent-qa"))
+	if err := os.MkdirAll(filepath.Join(dir, "preserved"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	svc, err := NewController(testModelConfig(), config.ServerConfig{ListenAddr: ":18080", AccessToken: "fixture"}, "manager-image:test", "", WithRuntime(fakeAgentRuntime{kind: RuntimeKindCodex}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+	for _, id := range []string{"qa", "agent-qa"} {
+		if !errors.Is(svc.WaitForStartup(t.Context(), id), ErrSkillsRecovery) {
+			t.Fatalf("accepted %s", id)
+		}
+		if _, err := svc.Start(t.Context(), id); !errors.Is(err, ErrSkillsRecovery) {
+			t.Fatal(err)
+		}
+		// Startup needs read-only path resolution for memory and connector migration.
+		if _, err := svc.RuntimeHost().AgentHome(id); err != nil {
+			t.Fatalf("blocked shared services: %v", err)
+		}
+		if _, err := svc.agentSkillsRoot(id, RuntimeKindCodex); !errors.Is(err, ErrSkillsRecovery) {
+			t.Fatal(err)
+		}
+	}
+	if err := svc.WaitForStartup(t.Context(), ManagerUserID); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.retrySkillRecoveryLocked("qa"); !errors.Is(err, ErrSkillsRecovery) {
+		t.Fatal("cleared an invalid journal")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "preserved")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(dir, dir+".saved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.retrySkillRecoveryLocked("qa"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.WaitForStartup(t.Context(), "agent-qa"); err != nil {
+		t.Fatal(err)
 	}
 }

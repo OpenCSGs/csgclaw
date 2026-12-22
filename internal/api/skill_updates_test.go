@@ -752,3 +752,79 @@ func TestSkillUpdatesKeepRecordsIgnoreOnLibraryWhenLibraryIsNewer(t *testing.T) 
 		t.Fatal("ignoring the release was not persisted on the library")
 	}
 }
+
+func TestSkillRecordRepairAdvice(t *testing.T) {
+	for _, tc := range []struct{ data, code string }{
+		{`{"skills":[]}`, "skill_records_repair_required"},
+		{`{"skills":`, "skill_records_invalid"},
+	} {
+		root := t.TempDir()
+		path := filepath.Join(root, ".skillhub-lock.json")
+		if err := os.WriteFile(path, []byte(tc.data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := installstate.Read(root)
+		if err == nil {
+			t.Fatal("invalid lock file accepted")
+		}
+		w := httptest.NewRecorder()
+		writeSkillUpdateError(w, err)
+		if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), tc.code) {
+			t.Fatalf("wrong guidance: %s", w.Body.String())
+		}
+		if tc.code == "skill_records_repair_required" {
+			if err = installstate.RecoverInvalidRecords(root); err == nil || !strings.Contains(err.Error(), ".skillhub-lock.json") {
+				t.Fatal("expected manual repair guidance")
+			}
+			if b, err := os.ReadFile(path); err != nil || string(b) != tc.data {
+				t.Fatal("changed incompatible index")
+			}
+		}
+	}
+}
+
+func TestSkillRecordErrorsReachEachUpdate(t *testing.T) {
+	for _, tc := range []struct{ data, code string }{
+		{`{"skills":[]}`, "skill_records_repair_required"},
+		{`{"skills":`, "skill_records_invalid"},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			f := newSkillUpdateFixture(t)
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			conn, err := f.h.skillUpdateConnection(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			plan, err := f.h.checkSkillUpdate(req, conn, "writer", updates.CheckOptions{Preview: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(f.agentRoot, ".skillhub-lock.json")
+			if err := os.WriteFile(path, []byte(tc.data), 0600); err != nil {
+				t.Fatal(err)
+			}
+			scan := f.request(t, "GET", "/api/v1/skills/updates", nil)
+			var result struct {
+				Items []updates.Info `json:"items"`
+			}
+			if err := json.Unmarshal(scan.Body.Bytes(), &result); err != nil || len(result.Items) != 2 {
+				t.Fatalf("scan status=%d error=%v", scan.Code, err)
+			}
+			if item := result.Items[1]; item.Name != "writer" || item.Error != tc.code {
+				t.Errorf("scan %s: %q", item.Name, item.Error)
+			}
+			// The index can also change after the check, during installation of a target.
+			targets, err := updates.Apply(t.Context(), conn, decision(plan, "update"), plan, func(_ updates.Target, apply func() error) error { return apply() })
+			if err != nil || len(targets) != 2 || targets[0].Status != "updated" || targets[1].Error != tc.code {
+				t.Errorf("target results: %+v, %v", targets, err)
+			}
+			applied := f.apply(t, decision(plan, "update"))
+			if len(applied) != 1 || applied[0].Status != "failed" || applied[0].Error != tc.code {
+				t.Errorf("apply: %+v", applied)
+			}
+			if b, err := os.ReadFile(path); err != nil || string(b) != tc.data {
+				t.Fatal("changed original skill index")
+			}
+		})
+	}
+}

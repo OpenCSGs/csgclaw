@@ -202,4 +202,21 @@ func TestMessageOutlineIncludesHumanTurnsOutsideLatestPage(t *testing.T) {
 	if rec.Code != 200 || len(entries) != 2 || entries[0].ID != "first" || len([]rune(entries[0].Label)) != 320 || entries[0].Preview != "public reply" || entries[1].Attachment != "report.md" || strings.Contains(rec.Body.String(), "private tool output") {
 		t.Fatalf("unexpected outline: %+v", entries)
 	}
+	for _, tc := range []struct{ query, want string }{{"&outline_limit=1", "last"}, {"&outline_limit=1&before=last", "first"}, {"&outline_limit=1001", ""}, {"&outline_limit=-1", ""}} {
+		rec := httptest.NewRecorder()
+		routes.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/messages?room_id=r&view=outline"+tc.query, nil))
+		if tc.want == "" {
+			if rec.Code != http.StatusBadRequest {
+				t.Fatal(tc.query, rec.Code)
+			}
+			continue
+		}
+		var page []im.MessageOutlineEntry
+		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &page) != nil || len(page) != 1 || page[0].ID != tc.want {
+			t.Fatal(tc.query, rec.Code, page)
+		}
+		if tc.want == "first" && page[0].Preview != "public reply" {
+			t.Fatal("reply missing at cursor")
+		}
+	}
 }

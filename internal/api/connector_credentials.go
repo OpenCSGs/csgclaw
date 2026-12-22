@@ -417,13 +417,3 @@ func connectorLocalCallbackURL(r *http.Request, _ string) string {
 	}
 	return u.String()
 }
-
-func connectorErrorStatus(err error) int {
-	if err == nil {
-		return http.StatusOK
-	}
-	if errors.Is(err, http.ErrNoCookie) {
-		return http.StatusBadRequest
-	}
-	return http.StatusInternalServerError
-}

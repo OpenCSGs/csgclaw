@@ -9,6 +9,8 @@ import (
 	"sync"
 	"time"
 
+	"csgclaw/internal/identity"
+
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -254,19 +256,7 @@ func (s *Store) native(agent, session, turn string, activeOnly bool) *Record {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var found *Record
-	for _, r := range s.records {
-		r.mu.Lock()
-		matches := (!activeOnly || r.data.Status == "running") && r.data.AgentID == agent && r.data.RuntimeSessionID == session && r.data.RuntimeTurnID == turn
-		r.mu.Unlock()
-		if matches {
-			if found != nil {
-				return nil
-			}
-			found = r
-		}
-	}
-	return found
+	return s.nativeLocked(nativeIdentity{agent, session, turn}, activeOnly)
 }
 
 // ObserveRequest can bind after the native start response, avoiding an HTTP /
@@ -308,7 +298,7 @@ func ObserveRequest(ctx context.Context, operation string) (func(int, *float64),
 			record.mu.Lock()
 			if len(record.data.Spans) < maxSpans {
 				end := ms(time.Since(record.origin))
-				id = "llm-" + started.Format("150405.000000000")
+				id = identity.NewID("llm-")
 				record.data.Spans = append(record.data.Spans, Span{ID: id, Name: "llm.request", Owner: "llm", StartMS: ms(started.Sub(record.origin)), EndMS: &end, Status: status})
 			} else {
 				record.data.Incomplete = true

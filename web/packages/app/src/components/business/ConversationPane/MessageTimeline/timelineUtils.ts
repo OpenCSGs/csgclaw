@@ -2,7 +2,7 @@ import type { AgentLike } from "@/models/agents";
 import { emptyCompletedProgress, parseTurnProgress } from "@/models/turnProgress";
 import { parseAgentActivity } from "@/models/agentActivity";
 import {
-  formatMessagePreviewText,
+  timelineExcerpt,
   isEventMessage,
   resolveAgentForUser,
   resolveUserByLocalIdentity,
@@ -69,39 +69,42 @@ export function buildMessageTimelineItems(
 
 // Mounted rows retain their exact formatting and visibility. Older turns only need the
 // directory excerpt until navigation requests their transcript page.
-export function mergeTimelineOutline(
-  local: MessageTimelineItem[],
+export function projectTimelineOutline(
   outline: readonly MessageOutlineEntry[] | undefined,
-  mounted: readonly IMMessage[],
   agents: readonly AgentLike[],
   usersById: UsersById,
   attachmentLabel: string,
 ): MessageTimelineItem[] {
-  if (!outline?.length) return local;
-  const mountedIDs = new Set(mounted.map((m) => m.id));
+  if (!outline?.length) return [];
+  const senders = new Map<string, string | null>();
   const history: MessageTimelineItem[] = [];
   for (const entry of outline) {
-    if (mountedIDs.has(entry.id)) continue;
-    const user = resolveUserByLocalIdentity(entry.sender_id, usersById);
-    if (!user || isTimelineAgent(agents, user, entry.sender_id)) continue;
+    let author = senders.get(entry.sender_id);
+    if (author === undefined) {
+      const user = resolveUserByLocalIdentity(entry.sender_id, usersById);
+      author = user && !isTimelineAgent(agents, user, entry.sender_id) ? user.name || user.id : null;
+      senders.set(entry.sender_id, author);
+    }
+    if (author === null) continue;
     history.push({
       id: entry.id,
-      label: timelineExcerpt(entry.label).slice(0, 160) || entry.attachment || attachmentLabel,
-      author: user.name || user.id,
+      label: entry.label || entry.attachment || attachmentLabel,
+      author,
       createdAt: entry.created_at,
-      preview: timelineExcerpt(entry.preview ?? "").slice(0, 320),
+      preview: entry.preview ?? "",
     });
   }
-  return [...history, ...local];
+  return history;
 }
 
-function timelineExcerpt(content: string): string {
-  return formatMessagePreviewText(
-    content
-      .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
-      .replace(/(^|\n)\s{0,3}(?:#{1,6}\s+|>\s?|[-*+]\s+)/g, "$1")
-      .replace(/\*\*|__|`/g, ""),
-  );
+export function mergeTimelineOutline(
+  local: MessageTimelineItem[],
+  history: readonly MessageTimelineItem[],
+  mounted: readonly IMMessage[],
+) {
+  if (!history.length) return local;
+  const mountedIDs = new Set(mounted.map((m) => m.id));
+  return [...history.filter((entry) => !mountedIDs.has(entry.id)), ...local];
 }
 
 export function nearestMessageIndex(positions: readonly number[], position: number): number {

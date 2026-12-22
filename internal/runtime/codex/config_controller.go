@@ -113,6 +113,9 @@ func (r *Runtime) resetPersistedConversationMappings(runtimeID string) error {
 	if len(meta.ConversationSessions) == 0 && len(meta.FilePublishingConversations) == 0 {
 		return nil
 	}
+	for key, id := range meta.ConversationSessions {
+		meta.archiveThread(key, id)
+	}
 	meta.ConversationSessions = nil
 	meta.FilePublishingConversations = nil
 	path, err := r.sessionMetadataPath(runtimeID)

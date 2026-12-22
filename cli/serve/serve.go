@@ -665,7 +665,12 @@ func startServer(ctx context.Context, run *command.Context, cfg config.Config, s
 	return startServerWithConfigPath(ctx, run, cfg, svc, imSvc, imBus, feishuSvc, "", output)
 }
 
-func startServerWithConfigPath(ctx context.Context, run *command.Context, cfg config.Config, svc *agent.Controller, imSvc *im.Service, imBus *im.Bus, feishuSvc *feishu.Service, configPath, output string, opts ...serveOptions) error {
+func startServerWithConfigPath(ctx context.Context, run *command.Context, cfg config.Config, svc *agent.Controller, imSvc *im.Service, imBus *im.Bus, feishuSvc *feishu.Service, configPath, output string, opts ...serveOptions) (resultErr error) {
+	// The channel workers and bindings use the runtime registry while draining.
+	// Close its owner after startServerWithConfigPath has unwound their defers.
+	if svc != nil {
+		defer func() { resultErr = errors.Join(resultErr, svc.Close()) }()
+	}
 	if imSvc != nil {
 		defer func() {
 			flushCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -720,6 +725,12 @@ func startServerWithConfigPath(ctx context.Context, run *command.Context, cfg co
 		return err
 	}
 	timer.begin("channel_services")
+	// Install the per-Agent gates before either the IM source or HTTP can
+	// deliver work. Manager and Workers finish independently.
+	if svc != nil {
+		svc.PrepareConfiguredAgentsStartup()
+		svc.PrepareManagerStartup()
+	}
 	// One Engine instance owns Agent administration, admission for HTTP
 	// sessions, and direct channel execution.
 	conversationEngine := agentengine.New(svc)
@@ -912,10 +923,6 @@ func startServerWithConfigPath(ctx context.Context, run *command.Context, cfg co
 	}
 	if svc != nil {
 		svc.Workspace().StartDrivePage(ctx)
-		// RunServer begins accepting requests before OnReady schedules the
-		// background restore pass. Mark that short interval so the roster UI
-		// does not stop its startup refresh after only the manager is running.
-		svc.PrepareConfiguredAgentsStartup()
 	}
 	timer.begin("http_server")
 	return RunServer(server.Options{
@@ -981,6 +988,9 @@ func startServerWithConfigPath(ctx context.Context, run *command.Context, cfg co
 				}()
 			}
 			go func() {
+				if svc != nil {
+					defer svc.FinishManagerStartup()
+				}
 				if serveOpts.RendererReady != nil && !waitForDesktopRenderer(ctx, serveOpts.RendererReady) {
 					return
 				}
@@ -996,7 +1006,7 @@ func startServerWithConfigPath(ctx context.Context, run *command.Context, cfg co
 					slog.Info("desktop background manager setup finished")
 				}
 				if ctx.Err() == nil {
-					handler.ReplayPendingRoomTaskDeliveries()
+					handler.RetryStartupDeliveries(ctx)
 				}
 			}()
 			go func() {
@@ -1004,7 +1014,7 @@ func startServerWithConfigPath(ctx context.Context, run *command.Context, cfg co
 					slog.Warn("some configured agents failed to start", "error", err)
 				}
 			}()
-		}, RuntimeCloser: svc,
+		},
 	})
 }
 
@@ -1013,7 +1023,12 @@ func reconcileInterruptedUserInputMessages(imSvc *im.Service) error {
 		return nil
 	}
 	now := time.Now().UTC()
-	for _, room := range imSvc.ListRoomsWithOptions(im.ListMessagesOptions{IncludeThreadReplies: true}) {
+	for _, req := range imSvc.MissingDeliveryReceipts() {
+		if _, err := imSvc.DeliverMessage(req); err != nil {
+			slog.Warn("unable to mark unconfirmed delivery", "room_id", req.RoomID, "error", err)
+		}
+	}
+	for _, room := range imSvc.ActivityCandidates() {
 		for _, message := range room.Messages {
 			content, metadata, changed := channelrender.InterruptPendingQuestionActivity(message.Content, message.Metadata, now)
 			if !changed {

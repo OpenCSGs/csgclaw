@@ -156,7 +156,8 @@ func (h *Handler) listTaskConversations(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	rooms := make([]im.Room, 0)
-	h.visitTaskConversations(archived, func(room im.Room) {
+	activity := make(map[string]time.Time)
+	h.visitTaskConversations(archived, len(terms) > 0, func(room im.Room, latest time.Time) {
 		if owner != "" || directory != "" {
 			key := taskConversationDimensions(room, currentUserID)
 			if owner != "" && owner != key.owner() {
@@ -167,6 +168,7 @@ func (h *Handler) listTaskConversations(w http.ResponseWriter, r *http.Request) 
 			}
 		}
 		if conversationMatches(room, terms) {
+			activity[room.ID] = latest
 			rooms = append(rooms, room)
 		}
 	})
@@ -174,7 +176,7 @@ func (h *Handler) listTaskConversations(w http.ResponseWriter, r *http.Request) 
 		if rooms[i].Pinned != rooms[j].Pinned {
 			return rooms[i].Pinned
 		}
-		a, b := conversationActivity(rooms[i]), conversationActivity(rooms[j])
+		a, b := activity[rooms[i].ID], activity[rooms[j].ID]
 		if !a.Equal(b) {
 			return a.After(b)
 		}
@@ -190,8 +192,13 @@ func (h *Handler) listTaskConversations(w http.ResponseWriter, r *http.Request) 
 	for _, storedRoom := range rooms[offset:end] {
 		room := storedRoom
 		match := conversationSearchMatch(room, terms)
-		if len(room.Messages) > 1 {
-			room.Messages = room.Messages[len(room.Messages)-1:]
+		if len(terms) > 0 && len(room.Messages) > 0 {
+			room.Messages = []im.Message{im.ConversationSummary(room.Messages[len(room.Messages)-1])}
+		}
+		if match != nil {
+			summary := im.ConversationSummary(*match)
+			summary.Content = match.Content
+			match = &summary
 		}
 		room.Threads = nil
 		page = append(page, taskConversationRoom{Room: viewer.room(room), SearchMatch: viewer.messagePtr(match)})
@@ -221,7 +228,7 @@ func (h *Handler) listTaskConversationFilters(w http.ResponseWriter, r *http.Req
 	query := r.URL.Query()
 	terms := strings.Fields(strings.ToLower(query.Get("q")))
 	counts := make(map[taskConversationFilterKey]int)
-	h.visitTaskConversations(query.Get("archived") == "true", func(room im.Room) {
+	h.visitTaskConversations(query.Get("archived") == "true", len(terms) > 0, func(room im.Room, _ time.Time) {
 		if conversationMatches(room, terms) {
 			counts[taskConversationDimensions(room, currentUserID)]++
 		}
@@ -302,7 +309,13 @@ func taskConversationLocalUser(id string) string {
 	return "user-" + id
 }
 
-func (h *Handler) visitTaskConversations(archived bool, visit func(im.Room)) {
+func (h *Handler) visitTaskConversations(archived, search bool, visit func(im.Room, time.Time)) {
+	if !search {
+		for _, preview := range h.im.ConversationPreviews(archived) {
+			visit(preview.Room, preview.Activity)
+		}
+		return
+	}
 	currentUserID := h.im.CurrentUserID()
 	for _, room := range h.im.ListUnsortedRooms(im.ListMessagesOptions{IncludeThreadReplies: true}) {
 		if room.Archived != archived || !slices.Contains(room.Members, currentUserID) {
@@ -318,21 +331,9 @@ func (h *Handler) visitTaskConversations(archived bool, visit func(im.Room)) {
 			room.Messages = messages
 		}
 		// Automatically provisioned agent DMs are preparation, not task history.
-		if room.IsDirect && !room.TaskSession && !room.CustomTitle && !room.Pinned && !room.Archived && !hasConversationHistory(room) {
+		if room.IsDirect && !room.TaskSession && !room.CustomTitle && !room.Pinned && !room.Archived && !im.HasConversationHistory(room) {
 			continue
 		}
-		visit(room)
+		visit(room, conversationActivity(room))
 	}
-}
-
-func hasConversationHistory(room im.Room) bool {
-	for _, message := range room.Messages {
-		if message.Event != nil && message.Event.Key == "task_assigned" {
-			return true
-		}
-		if message.Kind != "event" && message.Kind != "system" && message.Event == nil && !strings.HasPrefix(message.Content, "Bootstrap room created for admin and ") {
-			return true
-		}
-	}
-	return false
 }

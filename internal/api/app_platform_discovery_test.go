@@ -329,3 +329,22 @@ func TestDisabledBrowserAndNativeToolsAreHidden(t *testing.T) {
 		t.Fatal("re-enabled tools must be discoverable again")
 	}
 }
+
+func TestPlatformDiscoveryLocalizedHintsAndQualifiedNames(t *testing.T) {
+	catalog := map[string]*mcp.Tool{"messages_read": {}, "room_get": {}, "agents_list": {}, "browser_list": {}, "room_task_create": {}}
+	for _, tc := range []struct {
+		user string
+		want []string
+	}{
+		{"查看群聊里的未读消息", []string{"messages_read", "room_get"}},
+		{"列出所有智能体", []string{"agents_list"}},
+		{"打开网页截图", []string{"browser_list"}},
+		{"call mcp__csgclaw__room_get", []string{"room_get"}},
+		{"mcp__csgclaw__agent_delete", nil},
+	} {
+		raw, _ := json.Marshal([]map[string]string{{"role": "user", "content": "browser task"}, {"role": "user", "content": tc.user}})
+		if got := turnPlatformTools(raw, catalog); !slices.Equal(got, tc.want) {
+			t.Fatalf("%s: %v", tc.user, got)
+		}
+	}
+}

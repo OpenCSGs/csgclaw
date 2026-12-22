@@ -23,7 +23,7 @@ func (h *Handler) handleRoomTaskContext(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *Handler) roomContextFacts(meta roomtask.Roster) map[string]any {
-	room, _ := h.im.Room(meta.RoomID)
+	room, _ := h.im.RoomHeader(meta.RoomID)
 	type member struct {
 		ID          string `json:"participant_id"`
 		Name        string `json:"name"`
@@ -56,7 +56,7 @@ func (h *Handler) roomExecutionContext(request roomtask.TurnContextRequest) (roo
 	sourceID, taskID := request.SourceID, request.TaskID
 	room, ok := h.roomForExecution(request)
 	if !ok {
-		return roomtask.PrivateTurnContext{Skip: request.VideoFeedback}, nil
+		return roomtask.PrivateTurnContext{Skip: request.VideoFeedback || taskID != ""}, nil
 	}
 	if !room.IsOnDemand() {
 		return h.roomSceneContext(room, request)
@@ -67,6 +67,8 @@ func (h *Handler) roomExecutionContext(request roomtask.TurnContextRequest) (roo
 	}
 	actor := h.participantBridgeTargetForRoomMember(participantID)
 	manager := actor.matches(roster.ManagerID)
+	var guard *roomtask.DispatchGuard
+	var skip bool
 	role := roomtask.TurnRoleWorker
 	scope := map[string]any{"room_id": roomID, "room_type": apitypes.RoomTypeOnDemand, "manager_id": roster.ManagerID,
 		"participant_id": actor.bridgeID, "role": "worker"}
@@ -122,6 +124,9 @@ func (h *Handler) roomExecutionContext(request roomtask.TurnContextRequest) (roo
 			}
 			// No shell transcripts or full implementation details in routine wakes.
 			if task.ID == taskID || task.Status == taskcore.StatusReview {
+				item["worker_tokens"], item["worker_tools"] = task.WorkerTokens, task.WorkerTools
+				item["worker_token_limit"], item["worker_tool_limit"] = task.WorkerTokenLimit, task.WorkerToolLimit
+				item["checkpoint_turn"], item["checkpoint_attempt"] = task.CheckpointTurn, task.CheckpointAttempt
 				item["result_excerpt"] = contextExcerpt(task.Result, 2000)
 				item["error_excerpt"] = contextExcerpt(task.Error, 1000)
 				item["review_excerpt"] = contextExcerpt(task.Review, 1000)
@@ -145,12 +150,18 @@ func (h *Handler) roomExecutionContext(request roomtask.TurnContextRequest) (roo
 		if !member {
 			return roomtask.PrivateTurnContext{}, fmt.Errorf("worker is no longer a room member")
 		}
-		if attempt := h.roomTaskAttemptForSource(roomID, sourceID); attempt > 0 && attempt != task.Attempt {
-			return roomtask.PrivateTurnContext{}, fmt.Errorf("task execution attempt is stale")
+		guard = h.roomTaskSvc.WorkerDispatch(task)
+		attempt := h.roomTaskAttemptForSource(roomID, sourceID)
+		if (attempt > 0 && attempt != task.Attempt) || (request.TaskAttempt > 0 && request.TaskAttempt != task.Attempt) {
+			return roomtask.PrivateTurnContext{Skip: true}, nil
 		}
+		// Preserve the verified Scion inputs for inspection after completion.
+		// Skip still prevents the execution adapter from starting a new turn.
+		skip = !guard.Current()
 		snapshot["task"] = task
 		if parent, found := h.roomTaskSvc.Get(roomID, task.ParentID); found {
 			turn["request_source_message_id"] = parent.SourceMessageID
+			snapshot["parent_worker_budget"] = map[string]int64{"tools": parent.WorkerTools, "tokens": parent.WorkerTokens, "tool_limit": parent.WorkerToolLimit, "token_limit": parent.WorkerTokenLimit}
 		}
 		predecessors := []map[string]any{}
 		for _, id := range task.DependsOn {
@@ -195,7 +206,7 @@ func (h *Handler) roomExecutionContext(request roomtask.TurnContextRequest) (roo
 		return roomtask.PrivateTurnContext{}, err
 	}
 	return roomtask.PrivateTurnContext{
-		ScionWorkspace: room.ScionRepository != "", Role: role, PolicyID: policyID,
+		ScionWorkspace: room.ScionRepository != "", Role: role, PolicyID: policyID, Worker: guard, Skip: skip,
 		ScopeJSON: string(scopeJSON), SnapshotJSON: string(snapshotJSON), TurnJSON: string(turnJSON),
 		CollaborationGuide: room.CollaborationGuide,
 	}, nil
@@ -203,7 +214,7 @@ func (h *Handler) roomExecutionContext(request roomtask.TurnContextRequest) (roo
 
 func (h *Handler) roomForExecution(request roomtask.TurnContextRequest) (im.Room, bool) {
 	if !request.VideoFeedback {
-		return h.im.Room(request.RoomID)
+		return h.im.RoomHeader(request.RoomID)
 	}
 	ctx := request.Context
 	if ctx == nil {
@@ -213,7 +224,7 @@ func (h *Handler) roomForExecution(request roomtask.TurnContextRequest) (im.Room
 		h.autonomousStopsMu.Lock()
 		stop := h.autonomousStops[request.RoomID]
 		if stop == nil {
-			room, ok := h.im.Room(request.RoomID)
+			room, ok := h.im.RoomHeader(request.RoomID)
 			h.autonomousStopsMu.Unlock()
 			return room, ok
 		}

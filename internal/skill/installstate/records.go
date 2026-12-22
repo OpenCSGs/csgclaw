@@ -14,10 +14,20 @@ import (
 	"sync"
 	"time"
 
+	"csgclaw/internal/jsonfile"
 	"csgclaw/internal/utils/filebrowse"
 )
 
 const lockFileName = ".skillhub-lock.json"
+
+var ErrInvalidRecords = errors.New("invalid local skill installation records")
+
+// CanRecoverRecords limits automatic repair to malformed JSON. A valid file
+// with an unfamiliar schema may belong to a different application version.
+func CanRecoverRecords(err error) bool {
+	var syntax *json.SyntaxError
+	return errors.Is(err, ErrInvalidRecords) && errors.As(err, &syntax)
+}
 
 func IsRecordsFile(name string) bool { return name == lockFileName }
 
@@ -74,13 +84,60 @@ func readLockFile(skillsRoot string) (lockFile, error) {
 		return lockFile{}, fmt.Errorf("read skill lock file: %w", err)
 	}
 	var payload lockFile
-	if err := json.Unmarshal(data, &payload); err != nil {
-		return lockFile{}, fmt.Errorf("decode skill lock file: %w", err)
+	if err := json.Unmarshal(jsonfile.TrimUTF8BOM(data), &payload); err != nil {
+		return lockFile{}, fmt.Errorf("%w: decode skill lock file: %w", ErrInvalidRecords, err)
 	}
 	if payload.Skills == nil {
 		payload.Skills = map[string]Record{}
 	}
 	return payload, nil
+}
+
+// RecoverInvalidRecords preserves the original bytes before rebuilding a
+// damaged global index. An unknown origin cannot authorize an overwrite.
+func RecoverInvalidRecords(root string) error {
+	installRecordsMu.Lock()
+	defer installRecordsMu.Unlock()
+	lock, err := acquireRecordsLock(root, false)
+	if err != nil || lock == nil {
+		return err
+	}
+	defer lock.Close()
+	_, err = readLockFile(root)
+	if !errors.Is(err, ErrInvalidRecords) {
+		return err
+	}
+	if !CanRecoverRecords(err) {
+		return fmt.Errorf("back up the skills directory and repair or restore %s from a compatible backup: %w", lockFileName, err)
+	}
+	path := lockFilePath(root)
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return ErrInvalidRecords
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	if json.Valid(jsonfile.TrimUTF8BOM(data)) {
+		return ErrInstallationChanged
+	}
+	backup, err := os.CreateTemp(root, ".skillhub-lock.json.invalid-*")
+	if err != nil {
+		return err
+	}
+	_, err = backup.Write(data)
+	if err = errors.Join(err, backup.Sync(), backup.Close()); err != nil {
+		return err
+	}
+	if err := writeLockFile(root, lockFile{Skills: map[string]Record{}}); err != nil {
+		return err
+	}
+	slog.Warn("preserved damaged skill installation records; existing skills have unknown origin", "backup", filepath.Base(backup.Name()))
+	return nil
 }
 
 func Read(skillsRoot string) (map[string]Record, error) {
@@ -103,8 +160,12 @@ func Lookup(root, name string) (Record, error) {
 		return Record{}, err
 	}
 	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, 16<<20))
+	if err != nil {
+		return Record{}, err
+	}
 	var records lockFile
-	if err := json.NewDecoder(io.LimitReader(f, 16<<20)).Decode(&records); err != nil {
+	if err := json.Unmarshal(jsonfile.TrimUTF8BOM(data), &records); err != nil {
 		return Record{}, err
 	}
 	return records.Skills[name], nil

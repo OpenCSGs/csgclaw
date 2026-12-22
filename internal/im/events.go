@@ -4,6 +4,7 @@ import (
 	"sync"
 
 	"csgclaw/internal/apitypes"
+	"csgclaw/internal/liveevent"
 )
 
 const (
@@ -64,6 +65,7 @@ type Event struct {
 }
 
 type Bus struct {
+	streams     liveevent.Topic[Event]
 	mu          sync.Mutex
 	nextID      int
 	subscribers map[int]chan Event
@@ -96,11 +98,21 @@ func (b *Bus) Subscribe() (<-chan Event, func()) {
 	return ch, cancel
 }
 
+func (b *Bus) SubscribeStream() *liveevent.Subscription[Event] {
+	return b.streams.Subscribe()
+}
+
 func (b *Bus) Publish(evt Event) {
 	if b == nil {
 		return
 	}
 	b.mu.Lock()
+	b.streams.Publish(evt, func(next, previous Event) bool {
+		return next.Type == EventTypeMessageCreated && previous.Type == next.Type &&
+			next.MessageOperation == MessageUpdate && previous.MessageOperation == MessageUpdate &&
+			next.RoomID == previous.RoomID && next.Message != nil && previous.Message != nil &&
+			next.Message.ID != "" && next.Message.ID == previous.Message.ID
+	})
 	defer b.mu.Unlock()
 
 	// Cancellation closes channels under the same lock. Sends never block.

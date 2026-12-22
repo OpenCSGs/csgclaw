@@ -2,6 +2,7 @@ package roomtask
 
 import (
 	"csgclaw/internal/taskcore"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -100,12 +101,13 @@ func (s *Service) RecoverState() ([]string, error) {
 
 // ReplayDeliveries replays pending room task projections for the given rooms.
 func (s *Service) ReplayDeliveries(rooms []string) error {
+	var failures []error
 	for _, room := range rooms {
 		if err := s.RetryDelivery(room); err != nil {
-			return err
+			failures = append(failures, err)
 		}
 	}
-	return nil
+	return errors.Join(failures...)
 }
 
 func (s *Service) recoverUnfinished() (map[string]bool, error) {
@@ -124,6 +126,9 @@ func (s *Service) recoverUnfinished() (map[string]bool, error) {
 		s.deliveryGeneration[root.RoomID]++
 		s.pendingDelivery[root.RoomID] = true
 		if Terminal(root.Status) {
+			if root.ReportStatus == "pending" {
+				rooms[root.RoomID] = true
+			}
 			continue
 		}
 		r, err := s.members(root.RoomID)
@@ -169,7 +174,10 @@ func (s *Service) ResolveRecovery(room, id string, attempt int, assessment strin
 		if c == nil || c.Attempt != attempt || attempt < 1 || strings.TrimSpace(assessment) == "" {
 			return fmt.Errorf("current attempt and recovery assessment are required")
 		}
-		if !c.RecoveryRequired {
+		// A missing lease during stop needs the same explicit assessment as
+		// a service restart. The API verifies that this attempt has no live work.
+		unconfirmedStop := a.Root.Status == taskcore.StatusStopping && c.Status == taskcore.StatusInProgress
+		if !c.RecoveryRequired && !unconfirmedStop {
 			return fmt.Errorf("task is not awaiting recovery")
 		}
 		c.RecoveryRequired = false
@@ -177,6 +185,7 @@ func (s *Service) ResolveRecovery(room, id string, attempt int, assessment strin
 		if a.Root.Status == taskcore.StatusStopping {
 			c.Status = taskcore.StatusCancelled
 			clearWaiting(c)
+			feedback(a, r, c, c.ID+": stop verified. Summarize the parent once all workers have stopped.")
 		}
 		appendEvent(a, "task.recovered", c, r.ManagerID, assessment)
 		return nil
@@ -198,17 +207,8 @@ func (s *Service) Events(room, id string) []taskcore.TaskEvent {
 }
 
 func (s *Service) SourceAttempt(room, source string) int {
-	for _, t := range s.List(room) {
-		if t.ParentID != "" {
-			continue
-		}
-		for _, e := range s.core.Events(t.ID) {
-			if eventID(t.ID, e.Seq) == source {
-				return e.Attempt
-			}
-		}
-	}
-	return 0
+	_, e, _ := s.sourceEvent(room, source)
+	return e.Attempt
 }
 
 // CancelAgentTasks runs after the Agent Engine has drained the archived agent.

@@ -156,7 +156,7 @@ export function useWorkspaceRealtime({
       }
       if (payload.type === "connection.open") {
         void current.queryClient.invalidateQueries({ queryKey: ["computer-use-available"] });
-        scheduleRefresh({ bootstrap: true, scheduledTasks: true });
+        scheduleRefresh({ bootstrap: true, scheduledTasks: true, agents: true, teams: true });
       }
       if (payload.type === "scheduled_task.changed") {
         scheduleRefresh({ scheduledTasks: true });

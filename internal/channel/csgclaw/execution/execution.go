@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 
 	"csgclaw/internal/agentengine"
 	"csgclaw/internal/agentengine/contract"
@@ -288,7 +289,7 @@ func (a *Adapter) Run(ctx context.Context, binding channel.Binding, event channe
 	if a.roomContext != nil {
 		request := roomtask.TurnContextRequest{
 			ConversationID: string(turn.ConversationKey), RoomID: event.RoomID,
-			ParticipantID: binding.ParticipantID, SourceID: event.MessageID, TaskID: event.TaskID,
+			ParticipantID: binding.ParticipantID, SourceID: event.MessageID, TaskID: event.TaskID, TaskAttempt: event.TaskAttempt,
 		}
 		if event.VideoRetry != nil && event.ContinuationOf != "" {
 			request.SourceID = event.ContinuationOf
@@ -307,6 +308,9 @@ func (a *Adapter) Run(ctx context.Context, binding channel.Binding, event channe
 		if current.Skip {
 			return channel.Outcome{Turn: turn, Result: agentengine.TurnResult{Status: agentengine.TurnSucceeded}}, nil
 		}
+		if current.Worker != nil {
+			turn.TaskAttempt = current.Worker.Attempt()
+		}
 		turn.Autonomous = current.Role == roomtask.TurnRoleAutonomous || current.Role == roomtask.TurnRoleScion
 	}
 	turn.AgentTurn = true
@@ -314,11 +318,17 @@ func (a *Adapter) Run(ctx context.Context, binding channel.Binding, event channe
 		ctx = channel.WithTurnContext(ctx, turn)
 	}
 	record.Capture("channel.turn", turn)
+	parentCtx := ctx
 	ctx, finishWork, observeWork := a.startWork(ctx, turn)
+	startedAt := time.Now()
 	defer func() {
 		stopped := finishWork(outcome.Result)
+		// Leave shutdown cancellations for startup recovery. A canceled worker on a live channel still reports failure.
+		if !stopped && outcome.Result.Status == agentengine.TurnCanceled && parentCtx.Err() != nil {
+			return
+		}
 		if current.Role == roomtask.TurnRoleWorker && turn.TaskID != "" && turn.TaskAttempt > 0 {
-			a.reportWorkerTurnEnd(turn, outcome.Result, stopped)
+			a.reportWorkerTurnEnd(turn, outcome.Result, stopped, startedAt)
 		}
 	}()
 	if starter, ok := a.renderer.(interface {
@@ -379,8 +389,20 @@ func (a *Adapter) Run(ctx context.Context, binding channel.Binding, event channe
 		memorySource = &contract.MemorySource{UserID: event.MemoryUserID, RoomID: turn.RoomID,
 			MessageID: turn.SourceMessageID, Text: event.MemoryText, ReplyTo: event.ThreadRootID, Locale: event.Locale}
 	}
+	var limits contract.TurnLimits
+	if current.Role == roomtask.TurnRoleWorker && turn.TaskID != "" {
+		limits = contract.TurnLimits{Tools: roomtask.WorkerToolsPerTurn, Tokens: roomtask.WorkerTokensPerTurn, Duration: 30 * time.Minute}
+	}
+	var checkpoint func(contract.WorkerCheckpoint, bool) *contract.TurnError
+	var currentDispatch func() bool
+	if current.Worker != nil {
+		currentDispatch = current.Worker.Current
+		checkpoint = current.Worker.Checkpoint
+	}
 	result := conversation.Run(ctx, agentengine.TurnRequest{
-		DirectFiles:            event.DirectFiles,
+		DirectFiles: event.DirectFiles,
+		Current:     currentDispatch, Checkpoint: checkpoint,
+		Limits:                 limits,
 		MemorySource:           memorySource,
 		RoomConfiguration:      session,
 		VideoRetry:             event.VideoRetry,
@@ -401,13 +423,16 @@ func (a *Adapter) Run(ctx context.Context, binding channel.Binding, event channe
 	return a.complete(ctx, turn, result)
 }
 
-func (a *Adapter) reportWorkerTurnEnd(turn channel.TurnContext, result agentengine.TurnResult, stopped bool) {
-	if a.workerTurnEnd == nil {
+func (a *Adapter) reportWorkerTurnEnd(turn channel.TurnContext, result agentengine.TurnResult, stopped bool, startedAt time.Time) {
+	if a.workerTurnEnd == nil || (!stopped && result.Status == agentengine.TurnCanceled && result.Error == nil) {
+		return
+	}
+	if !stopped && result.Status == agentengine.TurnSucceeded && len(result.Interactions) != 0 {
 		return
 	}
 	end := roomtask.WorkerTurnEnd{
 		RoomID: turn.RoomID, TaskID: turn.TaskID, ParticipantID: turn.ParticipantID,
-		Attempt: turn.TaskAttempt,
+		Attempt: turn.TaskAttempt, StartedAt: startedAt,
 	}
 	switch {
 	case stopped:
@@ -424,7 +449,7 @@ func (a *Adapter) reportWorkerTurnEnd(turn channel.TurnContext, result agentengi
 				end.Failure = string(result.Error.Code) + ": " + end.Failure
 			}
 		}
-	case result.Status == agentengine.TurnFailed:
+	case result.Status == agentengine.TurnFailed || result.Error != nil:
 		end.Failure = "Worker execution failed before reporting a result"
 		if result.Error != nil {
 			if detail := strings.TrimSpace(diagnostics.Redact(result.Error.Message)); detail != "" {

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	activitypkg "csgclaw/internal/activity"
+	"csgclaw/internal/agentengine/contract"
 	agentruntime "csgclaw/internal/runtime"
 )
 
@@ -238,15 +239,16 @@ func (m *appServerManager) handleRawTurnCompleted(runtimeID string, live *liveSe
 		if waiter != nil && waiter.hasStructuredOutputBoundary() {
 			result.success, result.stopReason, result.activity = true, StopReasonEndTurn, "turn:structured-output"
 		} else {
-			result.err = fmt.Errorf("codex turn %s", status)
+			result.err = &contract.TurnError{Code: contract.ErrorRuntimeInterrupted, Message: "codex turn " + status}
 			cancelInput = true
 		}
 	default:
 		errMsg := appServerNestedString(params, "turn", "error", "message")
 		if errMsg == "" {
-			errMsg = "codex turn failed"
+			result.err = errMissingCodexTurnDetail
+		} else {
+			result.err = fmt.Errorf("%s", errMsg)
 		}
-		result.err = fmt.Errorf("%s", errMsg)
 		if wasCompacting {
 			result.err = errContextCompaction
 		} else if turn, _ := params["turn"].(map[string]any); turn != nil {
@@ -319,6 +321,9 @@ func (m *appServerManager) handleRawErrorNotification(runtimeID string, live *li
 			errMsg = "codex app-server error"
 		}
 		result.err = fmt.Errorf("%s", errMsg)
+		if live.deferNativeError(threadID, result) {
+			return
+		}
 	}
 	if !live.notifyAppServerTurn(threadID, result) && result.err != nil {
 		m.publishAppServerEvent(SessionEvent{

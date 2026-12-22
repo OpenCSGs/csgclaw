@@ -187,8 +187,10 @@ type MessagePage = {
   cursor_missing?: boolean;
 };
 
-export function fetchMessageOutline(roomID: string, signal: AbortSignal): Promise<MessageOutlineEntry[]> {
-  return get(`api/v1/messages?${new URLSearchParams({ room_id: roomID, view: "outline" })}`, { signal });
+export function fetchMessageOutline(roomID: string, signal: AbortSignal, before = ""): Promise<MessageOutlineEntry[]> {
+  const params = new URLSearchParams({ room_id: roomID, view: "outline", outline_limit: before ? "1000" : "200" });
+  if (before) params.set("before", before);
+  return get(`api/v1/messages?${params}`, { signal });
 }
 
 export async function fetchTranscriptPage(roomID: string, before: string, etag: string, signal: AbortSignal) {

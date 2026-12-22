@@ -37,6 +37,7 @@ type conversationRuntimeAdapter interface {
 // identity, pending interactions, replay-safe event delivery, and terminal
 // result idempotency.
 type Engine struct {
+	waitForStartup       func(context.Context, string) error
 	lifecycle            *lifecycle.Coordinator
 	memory               atomic.Pointer[agentmemory.Store]
 	generateImage        imageGenerator
@@ -71,18 +72,6 @@ type conversationControl struct {
 	done   chan struct{}
 }
 
-type interactionState uint8
-
-const (
-	interactionPending interactionState = iota
-	interactionResolving
-)
-
-type pendingInteraction struct {
-	request InteractionRequest
-	state   interactionState
-}
-
 type activeTurn struct {
 	emitMu              sync.Mutex
 	agentID             string
@@ -92,7 +81,6 @@ type activeTurn struct {
 	cancel              context.CancelFunc
 	done                chan struct{}
 	runtime             conversationRuntimeAdapter
-	interactions        map[string]*pendingInteraction
 	sequence            uint64
 	events              []TurnEvent
 	result              TurnResult
@@ -200,6 +188,25 @@ func (c *conversations) Run(ctx context.Context, request TurnRequest, sink Event
 	turn.ctx = diagnostics.WithRecord(turn.ctx, diagnostics.From(ctx))
 
 	turn.agentID = c.agentID
+	// Admit first to preserve ordering, deduplication and cancellation. Do
+	// not hold an execution lease while startup needs its mutation lease.
+	if c.engine.waitForStartup != nil {
+		end := diagnostics.Measure(turn.ctx, "engine.startup_wait", "csgclaw")
+		err := c.engine.waitForStartup(turn.ctx, c.agentID)
+		end()
+		if err != nil {
+			result := resultFromContext(turn.ctx, err)
+			turn.cancel()
+			c.engine.complete(identity, turn, result)
+			return result
+		}
+	}
+	if request.Current != nil && !request.Current() {
+		result := TurnResult{Status: TurnCanceled}
+		turn.cancel()
+		c.engine.complete(identity, turn, result)
+		return result
+	}
 	diagnostics.From(turn.ctx).Capture("performance.load", map[string]any{"activity": diagnostics.ActivityFor(turn.ctx), "goroutines": goruntime.NumGoroutine()})
 	diagnostics.From(turn.ctx).Capture("execution.request", request)
 	diagnostics.From(turn.ctx).Capture("execution.room_configuration", request.RoomConfiguration)
@@ -337,7 +344,7 @@ func (c *conversations) Run(ctx context.Context, request TurnRequest, sink Event
 	diagnostics.From(turn.ctx).Capture("runtime.input", runtimeRequest)
 	captureTurnInputFiles(turn.ctx, runtimeRequest)
 	memoryTicket := c.prepareMemory(&runtimeRequest)
-	result := runtimeAdapter.Run(turn.ctx, runtimeRequest, orderedSink)
+	result := runWithLimits(turn.ctx, runtimeAdapter, runtimeRequest, orderedSink)
 	for _, file := range result.RuntimeFiles {
 		captureTurnOutputFile(turn.ctx, file)
 	}
@@ -608,11 +615,10 @@ func (e *Engine) admit(ctx context.Context, identity conversationIdentity, reque
 func newActiveTurn(ctx context.Context, request TurnRequest) *activeTurn {
 	runCtx, cancel := context.WithCancel(ctx)
 	return &activeTurn{
-		request:      cloneTurnRequest(request),
-		ctx:          runCtx,
-		cancel:       cancel,
-		done:         make(chan struct{}),
-		interactions: make(map[string]*pendingInteraction),
+		request: cloneTurnRequest(request),
+		ctx:     runCtx,
+		cancel:  cancel,
+		done:    make(chan struct{}),
 	}
 }
 

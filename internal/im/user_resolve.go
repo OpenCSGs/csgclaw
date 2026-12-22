@@ -105,24 +105,8 @@ func trimLocalIdentityPrefixes(id string) string {
 	return strings.TrimSpace(id)
 }
 
-func participantIDForUserID(userID string) string {
-	return canonicalIMParticipantID(canonicalIMUserID(userID))
-}
-
 func userIDForParticipantID(participantID string) string {
 	return canonicalIMUserID(canonicalIMParticipantID(participantID))
-}
-
-func (s *Service) resolveParticipantIDLocked(id string) string {
-	if s == nil {
-		return canonicalIMParticipantID(id)
-	}
-	if userID := s.resolveUserIDLocked(id); userID != "" {
-		if _, ok := s.users[userID]; ok {
-			return participantIDForUserID(userID)
-		}
-	}
-	return canonicalIMParticipantID(id)
 }
 
 func (s *Service) userForParticipantLocked(participantID string) (User, bool) {

@@ -10,6 +10,7 @@ import (
 	"csgclaw/internal/cliproxy"
 	"csgclaw/internal/codexmodel"
 	"csgclaw/internal/config"
+	"csgclaw/internal/identity"
 	"csgclaw/internal/modelcap"
 	"csgclaw/internal/modelpreset"
 	"csgclaw/internal/modelprovider"
@@ -40,6 +41,8 @@ type Service struct {
 	gatewayTracer                 *sdktrace.TracerProvider
 	modelHeaderTimeout            time.Duration
 	modelIdleTimeout              time.Duration
+	retries                       gatewayRetryQueue
+	scheduler                     gatewayScheduler
 	openCSGCredentialRefreshMu    sync.Mutex
 	responsesCapabilityMu         sync.Mutex
 	responsesUnsupported          map[string]time.Time
@@ -337,7 +340,16 @@ func (s *Service) ResponsesWebsocket(w http.ResponseWriter, r *http.Request, bot
 		}
 		return rewriteResponsesWebsocketClientPayload(data, profile)
 	}
-	return proxyResponsesWebsocket(r.Context(), downstream, upstream, rewrite, newWebsocketDiagnostics(r.Context(), profile))
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	var gate *gatewaySocket
+	if isOpenCSGGateway(profile) {
+		target, _ := url.Parse(upstreamURL)
+		meta := modelRequestContext{agent: botID, model: profile.ModelID, provider: profile.ModelProviderID}
+		req := (&http.Request{URL: target, Header: headers}).WithContext(context.WithValue(ctx, modelRequestContextKey{}, meta))
+		gate = &gatewaySocket{scheduler: &s.scheduler, request: req, active: make(map[string]func())}
+	}
+	return proxyResponsesWebsocket(ctx, downstream, upstream, rewrite, gate, newWebsocketDiagnostics(ctx, profile))
 }
 
 type taskProfileKey struct{}
@@ -434,7 +446,7 @@ func (s *Service) forwardRemoteResponses(ctx context.Context, profile agent.Agen
 	}
 	mergeResponsesPayload(payload, profile)
 	applySessionReasoningEffort(ctx, payload, true)
-	openCSG := isOpenCSGGateway(profile)
+	openCSG := usesOpenCSGProtocol(profile)
 	if !openCSG && profile.APIProtocol != "" && profile.APIProtocol != modelpreset.Responses {
 		return s.forwardProtocol(ctx, profile, payload, "openai-response")
 	}
@@ -478,7 +490,7 @@ func (s *Service) forwardRemoteResponses(ctx context.Context, profile agent.Agen
 type responsesRequestSender func([]byte) (*http.Response, error)
 
 func (s *Service) handleRemoteResponsesResult(ctx context.Context, profile agent.AgentProfile, payload map[string]any, baseURL, apiKey string, resp *http.Response, allowReasoningRetry bool, sendResponses responsesRequestSender) (*UpstreamResponse, error) {
-	openCSG := isOpenCSGGateway(profile)
+	openCSG := usesOpenCSGProtocol(profile)
 	if resp.StatusCode == http.StatusOK && modelprovider.IsZhipuResponsesURL(baseURL) &&
 		strings.Contains(resp.Header.Get("Content-Type"), "application/json") {
 		body, err := peekModelError(resp)
@@ -1543,7 +1555,7 @@ func writeSSE(w io.Writer, event string, payload map[string]any) error {
 func responseID(id string) string {
 	id = strings.TrimSpace(id)
 	if id == "" {
-		return fmt.Sprintf("resp_csgclaw_%d", time.Now().UnixNano())
+		return identity.NewID("resp_csgclaw_")
 	}
 	if strings.HasPrefix(id, "resp_") {
 		return id
@@ -1833,6 +1845,9 @@ func csghubAIGatewayTarget(ctx context.Context, client *http.Client) (string, st
 		return "", "", &HTTPError{Status: http.StatusBadGateway, Message: fmt.Sprintf("csghub auth unavailable: %v", err)}
 	}
 	baseURL, apiKey, ok, err := store.EnsureAIGatewayCredentials(ctx, client)
+	if errors.Is(err, auth.ErrGatewayLoginRequired) {
+		return "", "", &HTTPError{Status: http.StatusUnauthorized, Message: auth.ErrGatewayLoginRequired.Error()}
+	}
 	if err != nil {
 		return "", "", &HTTPError{Status: http.StatusBadGateway, Message: fmt.Sprintf("csghub auth unavailable: %v", err)}
 	}
@@ -1949,7 +1964,7 @@ func rewriteResponsesWebsocketClientPayload(payload []byte, profile agent.AgentP
 	return rewritten
 }
 
-func proxyResponsesWebsocket(ctx context.Context, downstream, upstream *websocket.Conn, rewriteClientPayload responsesWebsocketPayloadRewriter, diagnosticObservers ...*websocketDiagnostics) error {
+func proxyResponsesWebsocket(ctx context.Context, downstream, upstream *websocket.Conn, rewriteClientPayload responsesWebsocketPayloadRewriter, gate *gatewaySocket, diagnosticObservers ...*websocketDiagnostics) error {
 	errCh := make(chan error, 2)
 	pump := func(dst, src *websocket.Conn, rewrite responsesWebsocketPayloadRewriter, upstreamDirection bool) {
 		for {
@@ -1962,6 +1977,10 @@ func proxyResponsesWebsocket(ctx context.Context, downstream, upstream *websocke
 			original := payload
 			if rewrite != nil {
 				payload = rewrite(messageType, payload)
+			}
+			if err := gate.frame(messageType, payload, upstreamDirection); err != nil {
+				errCh <- err
+				return
 			}
 			for _, observer := range diagnosticObservers {
 				if upstreamDirection {

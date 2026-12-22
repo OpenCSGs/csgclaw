@@ -2,12 +2,17 @@ package codex
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
+
+	"csgclaw/internal/agentengine/contract"
 )
 
 func TestAppServerManagerWaitsForTurnCompletionBeforeNextPrompt(t *testing.T) {
@@ -148,6 +153,15 @@ func TestAppServerLifecycleHelperProcess(t *testing.T) {
 			complete("turn-1", "completed")
 			return rpcResult(msg["id"], map[string]any{}), true
 		case "turn/start":
+			if mode == "exit-panic" || mode == "exit-before-accept" {
+				if mode == "exit-panic" {
+					response, _ := json.Marshal(rpcResult(msg["id"], map[string]any{"turnId": "turn-exit"}))
+					fmt.Println(string(response))
+				}
+				fmt.Fprintln(os.Stderr, "thread 'main' panicked at /private/fixture.rs:10:5:")
+				fmt.Fprintln(os.Stderr, "private fixture data")
+				os.Exit(101)
+			}
 			if mode == "exit-active" {
 				writeRPCNotification(t, "turn/started", map[string]any{"threadId": "main-thread", "turnId": "turn-exit"})
 				return rpcResult(msg["id"], map[string]any{"turnId": "turn-exit"}), true
@@ -203,6 +217,24 @@ func TestAppServerLifecycleHelperProcess(t *testing.T) {
 	})
 }
 
+func TestWorkerPanicIsReportedWithoutRawStderr(t *testing.T) {
+	for _, mode := range []string{"exit-panic", "exit-before-accept"} {
+		t.Run(mode, func(t *testing.T) {
+			manager, spec := startLifecycleAppServer(t, mode)
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			_, err := manager.Prompt(ctx, SessionHandle{RuntimeID: spec.RuntimeID}, PromptRequest{
+				SessionID: "main-thread", Prompt: []PromptContentBlock{TextBlock("wait for worker")},
+			})
+			var failure *contract.TurnError
+			if !errors.As(err, &failure) || failure.Code != contract.ErrorRuntimeExited ||
+				!strings.Contains(err.Error(), "rust_panic") || strings.Contains(err.Error(), "private") {
+				t.Fatalf("missing sanitized exit reason: %v", err)
+			}
+		})
+	}
+}
+
 func TestAppServerPromptEndsAfterWorkerProcessExit(t *testing.T) {
 	manager, spec := startLifecycleAppServer(t, "exit-active")
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -231,6 +263,13 @@ func TestAppServerPromptEndsAfterWorkerProcessExit(t *testing.T) {
 	case err := <-finished:
 		if err == nil || !strings.Contains(err.Error(), "app-server exited during turn") {
 			t.Fatalf("worker exit did not reach caller: %v", err)
+		}
+		var failure *contract.TurnError
+		if !errors.As(err, &failure) || failure.RuntimeExit == nil || failure.RuntimeExit.PID != live.cmd.Process.Pid || failure.RuntimeExit.At.IsZero() {
+			t.Fatalf("missing process details: %v", err)
+		}
+		if runtime.GOOS != "windows" && (failure.RuntimeExit.Status != "SIGKILL" || failure.RuntimeExit.Reason != "killed" || failure.ExitCode != nil) {
+			t.Fatalf("unexpected kill classification: %+v", failure.RuntimeExit)
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("prompt kept waiting after the worker exited")

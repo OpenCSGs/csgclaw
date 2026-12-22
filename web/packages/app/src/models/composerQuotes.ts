@@ -6,6 +6,7 @@
  * The list itself is composer state, not part of the persisted draft (#1064).
  */
 
+import { createUUID } from "@/shared/lib/uuid";
 import { messageQuoteLimit, normalizeSelectionText, quotePreviewText, truncateSelectionText } from "./messageSelection";
 
 export type QuoteChip = {
@@ -28,17 +29,10 @@ export type QuoteSource = {
   time?: string;
 };
 
-let sequence = 0;
-
 /** How many excerpts one composer can hold before it stops accepting more. */
 export const composerQuoteMaxChips = 10;
 /** Total quoted characters one composer can hold, across all chips. */
 export const composerQuoteTotalLimit = 20000;
-
-function nextQuoteChipID(): string {
-  sequence += 1;
-  return `quote-${Date.now().toString(36)}-${sequence}`;
-}
 
 export function quoteTextLength(chips: readonly QuoteChip[]): number {
   return chips.reduce((total, chip) => total + chip.text.length, 0);
@@ -53,7 +47,7 @@ export function createQuoteChip(source: QuoteSource, limit = messageQuoteLimit):
   const text = truncateSelectionText(normalizeSelectionText(source.text), limit).text;
   if (!text) return null;
   return {
-    id: nextQuoteChipID(),
+    id: "quote-" + createUUID(),
     messageID: source.messageID,
     author: (source.author ?? "").trim(),
     time: (source.time ?? "").trim(),

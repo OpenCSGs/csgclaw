@@ -23,6 +23,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 	"unicode"
@@ -741,9 +742,13 @@ func writeAndSyncAttachmentTemp(tmp *os.File, source io.Reader, perm os.FileMode
 		_ = tmp.Close()
 		return fmt.Errorf("write temp file: %w", err)
 	}
-	if err := tmp.Chmod(perm); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("chmod temp file: %w", err)
+	// Windows only implements the read-only bit. Newly created writable
+	// temps already have the requested attribute, including session updates.
+	if runtime.GOOS != "windows" || perm&0200 == 0 {
+		if err := tmp.Chmod(perm); err != nil {
+			_ = tmp.Close()
+			return fmt.Errorf("chmod temp file: %w", err)
+		}
 	}
 	syncStart := time.Now()
 	syncErr := tmp.Sync()
