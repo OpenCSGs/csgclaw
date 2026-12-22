@@ -4,6 +4,8 @@ These rules apply to the Vite web app in `web/packages/app`.
 
 Chinese companion: `development.zh.md`. This English document is the agent-facing source of truth.
 
+Start with the [design guide](../../../web/DESIGN.md) for task-specific component and token choices.
+
 ## When To Use This Guide
 
 - Read this guide before changing the Vite app's source, tests, package/config files, public assets, or generated web asset pipeline.

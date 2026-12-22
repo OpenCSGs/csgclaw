@@ -4,6 +4,8 @@ This directory documents the CSGClaw frontend under `web/packages/app`.
 
 ## Documents
 
+- [Design coverage](design-coverage.md) lists page owners, manual checks and inventory commands.
+- [Design guide](../../../web/DESIGN.md) · [中文设计指南](../../../web/DESIGN.zh.md) — start here for component and token choices, exceptions and verification.
 - `development.md`: The main frontend development guide. Use this as the source of truth for tooling, source layout, component boundaries, imports, styling, state/data flow, accessibility, tests, and generated output rules.
 - `development.zh.md`: Chinese companion to `development.md`. It mirrors the development guide for Chinese readers.
 - `ui-components.md`: UI component library rules for `src/components/ui`, including Radix wrappers, package shape, styling, overlay layering, and Select conventions.
