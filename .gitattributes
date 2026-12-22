@@ -1,0 +1,3 @@
+# Keep Manager template digests stable across Git checkouts.
+/internal/template/embed/manager/codex/instructions/AGENTS.md text eol=lf
+/internal/runtime/codex/testdata/manager-v0.12.0.md text eol=lf

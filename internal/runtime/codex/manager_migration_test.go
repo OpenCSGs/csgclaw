@@ -136,6 +136,12 @@ func TestBackupRetiredManagerRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(project, custom)
+	windows := strings.ReplaceAll(string(raw), "\n", "\r\n")
+	write(project, windows)
+	if err := backupRetiredManagerRules(project, root); err != nil {
+		t.Fatal(err)
+	}
+	check(filepath.Join(root, "manager-workspace-"+managerDigest(windows)+".md.bak"), windows)
 	write(project, string(raw))
 	if err := backupRetiredManagerRules(project, root); err != nil {
 		t.Fatal(err)

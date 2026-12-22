@@ -39,6 +39,10 @@ var managerTemplateDigests = map[string]bool{
 	"4e56809df6b9bfd9199bf9c1ea28518e08a027b1e55b228fbe9a587de8fc2ca9": true,
 }
 
+func managerTemplateLF(text string) string {
+	return strings.ReplaceAll(text, "\r\n", "\n")
+}
+
 func managerDigest(text string) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(text)))
 }
@@ -86,11 +90,19 @@ func refreshMarkedBase(text, base, managed string) (string, bool) {
 	if end < 0 {
 		return text, false
 	}
-	old := strings.ReplaceAll(text[body:end], "\r\n", "\n")
-	if managerDigest(old) != digest || (old != base && !managerTemplateDigests[digest]) {
+	raw := text[body:end]
+	old := managerTemplateLF(raw)
+	canonical := managerDigest(old)
+	// Older Windows builds hashed the embedded CRLF bytes. Accept that
+	// header only when the normalized body is itself a known template.
+	if canonical != digest && managerDigest(raw) != digest {
 		return text, false
 	}
-	if old == base {
+	base = managerTemplateLF(base)
+	if old != base && !managerTemplateDigests[canonical] {
+		return text, false
+	}
+	if old == base && canonical == digest {
 		return text, true
 	}
 	if strings.HasSuffix(text[start:body], "\r\n") {
@@ -102,14 +114,15 @@ func refreshMarkedBase(text, base, managed string) (string, bool) {
 func mergeManagerInstructions(current, base, policy string) (string, bool) {
 	before, after, found := splitManagerPolicy(current)
 	policy = strings.TrimRight(policy, "\n")
+	base = managerTemplateLF(base)
 	managed := managerBaseStart + managerDigest(base) + " -->\n" + base + managerBaseEnd
 	verified := false
 	if strings.Contains(before, managerBaseStart) {
 		before, verified = refreshMarkedBase(before, base, managed)
 	} else {
-		legacy := before
+		legacy := managerTemplateLF(before)
 		if found {
-			legacy = strings.TrimSuffix(before, "\n")
+			legacy = strings.TrimSuffix(legacy, "\n")
 		}
 		if current == "" || legacy == base || managerTemplateDigests[managerDigest(legacy)] {
 			before = managed + "\n\n"
