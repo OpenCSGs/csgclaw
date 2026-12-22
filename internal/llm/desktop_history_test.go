@@ -50,3 +50,31 @@ func TestDesktopHistoryByteBudget(t *testing.T) {
 		}
 	}
 }
+
+func TestChatDesktopHistory(t *testing.T) {
+	image := func() []any {
+		return []any{map[string]any{"type": "image_url", "image_url": map[string]any{"url": strings.Repeat("x", 2<<20)}}}
+	}
+	user := image()
+	messages := []any{map[string]any{"role": "user", "content": user}}
+	var images [][]any
+	for i := 0; i < 6; i++ {
+		id := strconv.Itoa(i)
+		name := "mcp__csgclaw__computer_use"
+		if i == 0 {
+			name = "mcp__other__computer_use"
+		}
+		output := image()
+		images = append(images, output)
+		messages = append(messages, map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{"id": id, "function": map[string]any{"name": name}}}}, map[string]any{"role": "tool", "tool_call_id": id, "content": output})
+	}
+	trimChatDesktopHistory(messages)
+	if user[0].(map[string]any)["type"] != "image_url" {
+		t.Fatal("modified user attachment")
+	}
+	for i, parts := range images {
+		if (parts[0].(map[string]any)["type"] == "text") != (i == 1 || i == 2) {
+			t.Fatalf("wrong retention %d", i)
+		}
+	}
+}

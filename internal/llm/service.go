@@ -393,6 +393,8 @@ func (s *Service) forwardRemoteChat(ctx context.Context, profile agent.AgentProf
 	if err := json.Unmarshal(body, &payload); err != nil {
 		return nil, &HTTPError{Status: http.StatusBadRequest, Message: fmt.Sprintf("decode request: %v", err)}
 	}
+	messages, _ := payload["messages"].([]any)
+	trimChatDesktopHistory(messages)
 	mergeProfilePayload(payload, profile)
 	applySessionReasoningEffort(ctx, payload, false)
 	if profile.APIProtocol != "" && profile.APIProtocol != modelpreset.ChatCompletions {
