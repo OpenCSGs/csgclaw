@@ -9,6 +9,8 @@ import (
 	"sync"
 	"time"
 
+	"csgclaw/internal/identity"
+
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -308,7 +310,7 @@ func ObserveRequest(ctx context.Context, operation string) (func(int, *float64),
 			record.mu.Lock()
 			if len(record.data.Spans) < maxSpans {
 				end := ms(time.Since(record.origin))
-				id = "llm-" + started.Format("150405.000000000")
+				id = identity.NewID("llm-")
 				record.data.Spans = append(record.data.Spans, Span{ID: id, Name: "llm.request", Owner: "llm", StartMS: ms(started.Sub(record.origin)), EndMS: &end, Status: status})
 			} else {
 				record.data.Incomplete = true

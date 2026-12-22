@@ -361,3 +361,19 @@ func TestInterruptPendingQuestionActivity(t *testing.T) {
 		t.Fatal("terminal question was reconciled twice")
 	}
 }
+
+func TestActivityIDsSeparateAnonymousEventsButKeepUpdatesTogether(t *testing.T) {
+	e := activity.RuntimeEvent{MessageID: "legacy-123", ReceivedAt: time.Unix(123, 0)}
+	if activityEventID(e) == activityEventID(e) {
+		t.Fatal("two events with identical timestamps were merged")
+	}
+	e.UserInputID = "old-question-123"
+	if got := activityEventID(e); got != "question-old-question-123" {
+		t.Fatalf("question identity changed: %q", got)
+	}
+	e.UserInputID = ""
+	e.ToolCallID = "call-17"
+	if activityEventID(e) != activityEventID(e) {
+		t.Fatal("updates of the same tool lost their stable identity")
+	}
+}

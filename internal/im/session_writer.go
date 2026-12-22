@@ -202,7 +202,7 @@ func writeSessionEdit(path, id string, messages []Message, edit sessionEdit, sta
 		return sessionCursor{}, err
 	case !info.Mode().IsRegular():
 		return sessionCursor{}, fmt.Errorf("IM session %q is not a regular file", id)
-	case stampFromInfo(info) != stamp || (c.info != nil && !os.SameFile(info, c.info)):
+	case stampFromInfo(info) != stamp:
 		// A metadata-only touch is harmless, but an external edit must not
 		// be overwritten with a stale snapshot.
 		if !sessionMatchesMessages(path, id, messages) {
@@ -221,6 +221,12 @@ func writeSessionEdit(path, id string, messages []Message, edit sessionEdit, sta
 			suffix = slices.Clone(suffix)
 		}
 		return c.writeSuffix(path, id, start, edit.apply(suffix), ops...)
+	}
+	// writeSuffix checks identity on the open file. Only the snapshot
+	// path also needs a path-based identity check, which on Windows opens
+	// another handle to obtain the file ID.
+	if c.info != nil && !os.SameFile(info, c.info) && !sessionMatchesMessages(path, id, messages) {
+		return sessionCursor{}, fmt.Errorf("IM session %q replaced externally, reload before writing", id)
 	}
 	// First checkpoint after load, older edits and migrations use the original
 	// validated snapshot path. No startup scan or on-disk cursor is required.

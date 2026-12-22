@@ -3,12 +3,12 @@ package codex
 import (
 	"context"
 	"fmt"
-	"os"
 	"strings"
 	"sync"
 	"time"
 
 	"csgclaw/internal/activity"
+	"csgclaw/internal/identity"
 )
 
 const (
@@ -79,7 +79,7 @@ type userInputState struct {
 
 func NewUserInputBroker(eventSink SessionEventSink) *MemoryUserInputBroker {
 	return &MemoryUserInputBroker{
-		idPrefix:  fmt.Sprintf("question-%d-%d", os.Getpid(), time.Now().UTC().UnixNano()),
+		idPrefix:  identity.NewID("question-"),
 		cacheTTL:  defaultUserInputCacheTTL,
 		eventSink: eventSink,
 		pending:   make(map[string]*pendingUserInput),

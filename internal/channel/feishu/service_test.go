@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"csgclaw/internal/im"
@@ -1242,4 +1243,21 @@ func TestFeishuListRoomMembersLetsFeishuValidateExternalRoomID(t *testing.T) {
 	if len(members) != 2 || members[0].ID != "u-alice" || members[1].ID != "ou_external" {
 		t.Fatalf("members = %+v, want u-alice and preserved ou_external", members)
 	}
+}
+
+func TestLocalFeishuUserIDsDoNotDependOnClock(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		svc := NewService()
+		seen := map[string]bool{}
+		for i := range 32 {
+			user, err := svc.CreateUser(CreateUserRequest{Name: fmt.Sprint("local-", i)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if seen[user.ID] || !strings.HasPrefix(user.ID, "fsu-") {
+				t.Fatalf("invalid id %q", user.ID)
+			}
+			seen[user.ID] = true
+		}
+	})
 }

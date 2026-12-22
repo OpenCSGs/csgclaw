@@ -2,8 +2,6 @@ package api
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,6 +20,7 @@ import (
 	"csgclaw/internal/apitypes"
 	"csgclaw/internal/channel/csgclaw/delivery"
 	"csgclaw/internal/conversationresource"
+	"csgclaw/internal/identity"
 	"csgclaw/internal/im"
 	agentruntime "csgclaw/internal/runtime"
 )
@@ -1462,11 +1461,7 @@ func writeAgentSessionError(w http.ResponseWriter, status int, code, message str
 }
 
 func newAgentSessionAPIID(prefix string) string {
-	var random [12]byte
-	if _, err := io.ReadFull(rand.Reader, random[:]); err == nil {
-		return prefix + "_" + hex.EncodeToString(random[:])
-	}
-	return fmt.Sprintf("%s_%d", prefix, time.Now().UTC().UnixNano())
+	return identity.NewID(prefix + "_")
 }
 
 var _ agentengine.Interface = (*agentengine.Engine)(nil)

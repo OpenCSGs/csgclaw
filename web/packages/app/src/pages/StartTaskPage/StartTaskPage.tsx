@@ -739,7 +739,7 @@ function StartTaskForm({
     const selection = selectComposerAttachmentFiles(files, attachments);
     setAttachmentWarning(attachmentSelectionError(selection, t));
     if (!selection.files.length) return;
-    setAttachments(mergeComposerAttachments(attachments, createAttachmentDrafts(selection.files, attachments.length)));
+    setAttachments(mergeComposerAttachments(attachments, createAttachmentDrafts(selection.files)));
     setRemoved(null);
     setUploadFailed(false);
   }
