@@ -2,7 +2,6 @@ import { useMemo, useSyncExternalStore } from "react";
 import { CircleAlert, Square } from "lucide-react";
 import { Button, IconButton, Tooltip } from "@/components/ui";
 import { AgentAvatarContent } from "@/components/business/AgentAvatar";
-import { DiagnosticMessageAction } from "@/components/business/TurnDiagnostics";
 import { imEventsConnected, subscribeIMConnection } from "@/shared/realtime/imEvents";
 import { avatarFallbackText } from "@/shared/avatar";
 import { resolveAgentAvatarFallback, type AgentLike } from "@/models/agents";
@@ -14,9 +13,7 @@ import {
   type UsersById,
 } from "@/models/conversations";
 import { collaborationWork, collaborationWorkSummary, type CollaborationWork } from "@/models/collaborationWork";
-import { collaborationTranscript } from "@/models/collaborationTranscript";
-import { diagnosticReference } from "@/models/diagnostics";
-import { progressActive, turnProgressFailed } from "@/models/turnProgress";
+import { progressActive } from "@/models/turnProgress";
 import { resolveMessageAgent } from "../MessageTimeline";
 import { ContextUsageRing } from "../ContextUsageRing";
 import { OutputTokenRate } from "../OutputTokenRate";
@@ -144,17 +141,11 @@ function Member({
       (item) => item.tool && ["completed", "complete", "success", "succeeded"].includes(item.tool.status),
     ).length || 0;
   const detail =
-    summary.label === "modelRequestWorkWaiting"
+    summary.label === "modelRequestWorkWaiting" || summary.label === "modelRequestQueued"
       ? ""
       : summary.detail.replace(/\s+/g, " ").trim() ||
         (completedTools ? t("collaborationWorkSteps", { count: completedTools }) : t("collaborationWorkStarting"));
   const problem = !active || Boolean(participant?.stopError);
-  const showFailureGuide =
-    progress &&
-    turnProgressFailed(progress) &&
-    work.message &&
-    diagnosticReference(work.message.metadata) &&
-    collaborationTranscript([work.message]).messages.length === 0;
   const content = (
     <>
       <span className={styles.avatar} aria-hidden="true">
@@ -187,7 +178,6 @@ function Member({
     <div
       className={styles.member}
       data-problem={problem || undefined}
-      data-failure-guide={showFailureGuide || undefined}
       data-work-turn-id={progress?.id}
       data-work-lease-id={progress ? undefined : participant?.leaseID || participant?.id}
     >
@@ -222,11 +212,6 @@ function Member({
             onClick={() => void onStop(participant)}
           />
         </Tooltip>
-      ) : null}
-      {showFailureGuide ? (
-        <div className={styles.failureGuide}>
-          <DiagnosticMessageAction metadata={work.message?.metadata} t={t} />
-        </div>
       ) : null}
     </div>
   );

@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"syscall"
 )
 
 func modelRequestFailure(ctx context.Context, response *http.Response, body []byte, err error) diagnostics.ModelRequestStatus {
@@ -49,7 +50,20 @@ func modelRequestFailure(ctx context.Context, response *http.Response, body []by
 	}
 	if err != nil {
 		var timeout net.Error
-		if errors.Is(err, context.DeadlineExceeded) || errors.As(err, &timeout) && timeout.Timeout() {
+		var dns *net.DNSError
+		var op *net.OpError
+		if errors.As(err, &dns) && dns.IsNotFound {
+			status.Category = "dns"
+		} else if errors.Is(err, syscall.ECONNREFUSED) {
+			status.Category = "refused"
+			if errors.As(err, &op) {
+				if addr, ok := op.Addr.(*net.TCPAddr); ok && addr != nil && addr.IP.IsLoopback() {
+					status.Category = "local_refused"
+				}
+			}
+		} else if strings.Contains(strings.ToLower(err.Error()), "tls handshake timeout") {
+			status.Category = "tls_timeout"
+		} else if errors.Is(err, context.DeadlineExceeded) || errors.As(err, &timeout) && timeout.Timeout() {
 			status.Category = "timeout"
 		}
 	}

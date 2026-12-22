@@ -1,6 +1,7 @@
 import { ScionPlan } from "../RoomTaskPanel/ScionPlan";
 import type { IMConversation } from "@/models/conversations";
 import { ListTodo, CheckCircle2, Circle, Eye } from "lucide-react";
+import { useState } from "react";
 import {
   Button,
   DialogRoot,
@@ -10,9 +11,12 @@ import {
   DialogCloseButton,
   Tooltip,
 } from "@/components/ui";
-import type { TranslateFn } from "@/models/conversations";
+import { localIdentitiesMatch, type IMMessage, type TranslateFn } from "@/models/conversations";
 import type { WorkspaceTask } from "@/models/tasks";
-import { roomTaskGroups, roomTaskParent, roomTaskState } from "@/models/roomTasks";
+import { roomTaskExecutionEnded, roomTaskGroups, roomTaskParent, roomTaskState } from "@/models/roomTasks";
+import { parseTurnProgress, turnProgressFailed } from "@/models/turnProgress";
+import { TurnFailure } from "@/components/business/TurnProgress";
+import { localizeAPIError } from "@/shared/i18n";
 import styles from "./RoomTaskDialog.module.css";
 
 type Shared = { tasks: readonly WorkspaceTask[]; t: TranslateFn };
@@ -77,6 +81,8 @@ export function RoomTaskReference({
 }
 type Props = Shared & {
   scionRoom?: IMConversation;
+  messages?: readonly IMMessage[];
+  onStop?: (parentID: string) => Promise<void>;
   roomID: string;
   roomTitle: string;
   taskID: string;
@@ -85,8 +91,58 @@ type Props = Shared & {
   onClose: () => void;
   onRestoreFocus: () => void;
 };
+
+function StopTask({ task, onStop, t }: Pick<Props, "onStop" | "t"> & { task: WorkspaceTask }) {
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState("");
+  if (!onStop || roomTaskExecutionEnded(task)) return null;
+  const stop = async () => {
+    setSending(true);
+    setError("");
+    try {
+      await onStop(task.id);
+    } catch (cause) {
+      setError(localizeAPIError(cause, t, t("roomTaskStopFailed")));
+    } finally {
+      setSending(false);
+    }
+  };
+  return (
+    <>
+      <Button size="sm" variant="secondaryGray" disabled={sending} onClick={() => void stop()}>
+        {t(sending ? "conversationWorkingStopping" : task.status === "stopping" ? "roomTaskStopRetry" : "roomTaskStop")}
+      </Button>
+      {error ? <p role="alert">{error}</p> : null}
+    </>
+  );
+}
+
+function WorkerFailure({ task, messages, t }: { task: WorkspaceTask; messages: readonly IMMessage[]; t: TranslateFn }) {
+  if (task.status !== "failed" || !task.attempt) return null;
+  let progress;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const item = messages[i];
+    if (
+      item.metadata?.task_id !== task.id ||
+      item.metadata?.task_attempt !== task.attempt ||
+      !localIdentitiesMatch(item.sender_id, task.assigned_to)
+    )
+      continue;
+    progress = parseTurnProgress(item);
+    if (progress) break;
+  }
+  if (!progress || !turnProgressFailed(progress)) return null;
+  return (
+    <div className={styles.workerFailure}>
+      <TurnFailure progress={progress} t={t} />
+    </div>
+  );
+}
+
 export function RoomTaskDialog({
   scionRoom,
+  messages = [],
+  onStop,
   roomID,
   roomTitle,
   taskID,
@@ -147,6 +203,15 @@ export function RoomTaskDialog({
           ) : (
             visibleGroups.map((group) => (
               <section key={group.task.id} className={styles.group} aria-label={group.task.title}>
+                {group.task.status === "stopping" ? (
+                  <p role="status">
+                    {t(
+                      group.children.some((task) => task.status === "in_progress" || task.recovery_required)
+                        ? "roomTaskWaitingForStop"
+                        : "roomTaskWaitingForReport",
+                    )}
+                  </p>
+                ) : null}
                 {taskID === "list" ? (
                   <div className={styles.headingRow}>
                     <span className={styles.taskNumber} title={group.task.id}>
@@ -173,12 +238,16 @@ export function RoomTaskDialog({
                           {child.assigned_to_agent_name || child.assigned_to || t("taskAssigneeUnassigned")}
                         </span>
                         <Status task={child} tasks={scoped} t={t} />
+                        <WorkerFailure task={child} messages={messages} t={t} />
                       </li>
                     ))}
                   </ol>
                 ) : (
                   <p>{t("roomPlanWaiting")}</p>
                 )}
+                {group.task.status !== "stopping" || group.children.some((child) => child.status === "in_progress") ? (
+                  <StopTask task={group.task} onStop={onStop} t={t} />
+                ) : null}
               </section>
             ))
           )}

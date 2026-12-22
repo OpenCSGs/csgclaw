@@ -101,24 +101,39 @@ export function useParticipantWorkStatus({ agents, users }: UseParticipantWorkSt
 
   const handleRealtimeEvent = useCallback(
     (event: IMServerEvent) => {
-      if (event?.type === "participant.work.updated" && event.work) {
-        [event.work.participant_id, event.work.user_id].forEach((value) => {
-          const id = String(value || "").trim();
-          if (id) {
-            observedLeaseIdentitiesRef.current.add(id);
+      const snapshot = event?.type === "participant.work.snapshot" && Array.isArray(event.active_work);
+      if (snapshot || (event?.type === "participant.work.updated" && event.work)) {
+        if (snapshot) {
+          pendingWork.current.clear();
+          dispatch({ type: "reset" });
+        }
+        // Snapshots describe live leases without a transition reason.
+        const updates = snapshot
+          ? event.active_work!.map(
+              (work): ParticipantWorkUpdate => ({
+                ...work,
+                reason: work.reason === "" ? "started" : work.reason,
+              }),
+            )
+          : [event.work!];
+        for (const work of updates) {
+          [work.participant_id, work.user_id].forEach((value) => {
+            const id = String(value || "").trim();
+            if (id) {
+              observedLeaseIdentitiesRef.current.add(id);
+            }
+          });
+          const pending = pendingWork.current;
+          const key = JSON.stringify([work.registry_epoch, work.participant_id, work.lease_id]);
+          const previous = pending.get(key);
+          if (awaitingInitialClock.current && (work.server_time_ms || previous)) {
+            if (!previous || work.revision > previous.revision) {
+              pending.delete(key);
+              pending.set(key, work);
+            }
+          } else {
+            applyWork(work);
           }
-        });
-        const work = event.work;
-        const pending = pendingWork.current;
-        const key = JSON.stringify([work.registry_epoch, work.lease_id]);
-        const previous = pending.get(key);
-        if (awaitingInitialClock.current && (work.server_time_ms || previous)) {
-          if (!previous || work.revision > previous.revision) {
-            pending.delete(key);
-            pending.set(key, work);
-          }
-        } else {
-          applyWork(work);
         }
         return;
       }
@@ -254,8 +269,7 @@ export function useParticipantWorkStatus({ agents, users }: UseParticipantWorkSt
             stopSending: stopRequest?.state === "sending" && !stopRequest.error,
             stopping: Boolean(
               lease.stop_state === "stop_requested" ||
-              (!lease.stop_state && lease.stop_requested_at) ||
-              stopRequest?.state === "accepted",
+              (!lease.stop_state && (lease.stop_requested_at || stopRequest?.state === "accepted")),
             ),
             thinkingText: thinking,
             thinkingTruncated: lease.status?.thinking?.truncated === true,

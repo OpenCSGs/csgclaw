@@ -3,6 +3,7 @@ package llm
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	agent "csgclaw/internal/agentengine/agents"
 	"csgclaw/internal/diagnostics"
 	"encoding/json"
@@ -15,6 +16,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -60,10 +62,16 @@ func (s *Service) modelRequest(req *http.Request, stream bool) (*http.Response, 
 }
 
 func (s *Service) modelRequestWithRecovery(client *http.Client, req *http.Request, stream bool) (*http.Response, error) {
-	const attempts = 5
+	attempts := 5
+	if req.Context().Value(titleRequestKey{}) == true {
+		// Title generation owns its two attempts and must not compete with
+		// interactive turns by multiplying them at the transport layer.
+		attempts = 1
+	}
 	original := req
 	exchange, _ := req.Context().Value(modelExchangeKey{}).(*modelExchange)
 	managed := exchange != nil && exchange.openCSG
+	scheduled := managed || s.managedGateway.matches(req)
 	if managed {
 		// Preserve client policies, including the CSGHub gateway redirect guard.
 		tracedClient := *client
@@ -71,13 +79,39 @@ func (s *Service) modelRequestWithRecovery(client *http.Client, req *http.Reques
 		client = &tracedClient
 	}
 	connectionFailed := false
+	var waited time.Duration
 	var recovery diagnostics.ModelRequestStatus
 	for attempt := 0; ; attempt++ {
+		var release func()
+		if scheduled {
+			start := time.Now()
+			var err error
+			release, err = s.scheduler.acquire(req, gatewayRetryBudget-waited)
+			if err != nil {
+				if req.Body != nil {
+					_ = req.Body.Close()
+				}
+				if exchange != nil && original.Context().Err() == nil {
+					failure := modelRequestFailure(original.Context(), nil, nil, err)
+					failure.Attempt, failure.MaxAttempts = attempt, attempts
+					failure.RetryBudgetSeconds = int64(gatewayRetryBudget / time.Second)
+					exchange.failure.Store(&failure)
+				}
+				return nil, err
+			}
+			waited += time.Since(start)
+		}
 		response, err := s.modelRequestAttempt(client, req, stream)
 		if original.Context().Err() != nil {
+			if release != nil {
+				release()
+			}
 			return response, err
 		}
 		if err == nil && response.StatusCode < 400 {
+			if release != nil {
+				s.scheduler.trackResponse(req, response, release)
+			}
 			if recovery.State != "" {
 				recovery.State, recovery.RetryAt = "recovered", nil
 				recovery.GatewayRequestID = upstreamRequestID(response.Header)
@@ -91,6 +125,7 @@ func (s *Service) modelRequestWithRecovery(client *http.Client, req *http.Reques
 		}
 		delay := 250 * time.Millisecond << attempt
 		retry := false
+		var retryAfter time.Duration
 		waitLimitExceeded := false
 		canReplay := attempt < attempts-1 && (original.Body == nil || original.GetBody != nil)
 		var body []byte
@@ -101,6 +136,9 @@ func (s *Service) modelRequestWithRecovery(client *http.Client, req *http.Reques
 			var readErr error
 			body, readErr = peekModelError(response)
 			if readErr != nil {
+				if release != nil {
+					release()
+				}
 				if exchange != nil {
 					failure := modelRequestFailure(original.Context(), response, nil, readErr)
 					exchange.failure.Store(&failure)
@@ -117,12 +155,15 @@ func (s *Service) modelRequestWithRecovery(client *http.Client, req *http.Reques
 				} `json:"error"`
 			}
 			decodeErr := json.Unmarshal(body, &failure)
-			if canReplay && response.StatusCode == http.StatusTooManyRequests {
-				retryAfter := modelRetryAfter(response.Header.Get("Retry-After"), failure.Error.ResetSeconds, failure.Error.Message, time.Now())
-				if managed && !permanentRateLimit(failure.Error.Code) {
-					delay, retry = gatewayRateLimitBackoff(attempt, retryAfter)
+			if response.StatusCode == http.StatusTooManyRequests {
+				retryAfter = modelRetryAfter(response.Header.Get("Retry-After"), failure.Error.ResetSeconds, failure.Error.Message, time.Now())
+				if scheduled {
+					s.scheduler.cooldown(req, failure.Error.Code, max(time.Second<<attempt, retryAfter))
+				}
+				if canReplay && managed && !permanentRateLimit(failure.Error.Code) {
+					delay, retry = s.retries.schedule(req, failure.Error.Code, attempt, retryAfter, gatewayRetryBudget-waited)
 					waitLimitExceeded = !retry
-				} else if decodeErr == nil && failure.Error.Code == "model_cooldown" && (connectionFailed || transientTLSFailure(failure.Error.LastUpstreamError)) {
+				} else if canReplay && decodeErr == nil && failure.Error.Code == "model_cooldown" && (connectionFailed || transientTLSFailure(failure.Error.LastUpstreamError)) {
 					delay = max(delay, retryAfter)
 					retry = delay <= 30*time.Second
 				}
@@ -130,12 +171,20 @@ func (s *Service) modelRequestWithRecovery(client *http.Client, req *http.Reques
 				retry = transientTLSFailure(failure.Error.Message)
 			}
 		}
+		if release != nil {
+			release()
+		}
 		status := modelRequestFailure(original.Context(), response, body, err)
 		if !retry {
+			status.Attempt, status.MaxAttempts = attempt+1, attempts
 			if exchange != nil {
 				if waitLimitExceeded {
-					status.RetryAfterSeconds = int64(math.Ceil(delay.Seconds()))
-					status.RetryWaitLimitSeconds = int64(maxGatewayRetryWait / time.Second)
+					if retryAfter > maxGatewayRetryWait {
+						status.RetryAfterSeconds = int64(math.Ceil(retryAfter.Seconds()))
+						status.RetryWaitLimitSeconds = int64(maxGatewayRetryWait / time.Second)
+					} else {
+						status.RetryBudgetSeconds = int64(gatewayRetryBudget / time.Second)
+					}
 				}
 				exchange.failure.Store(&status)
 			}
@@ -155,6 +204,7 @@ func (s *Service) modelRequestWithRecovery(client *http.Client, req *http.Reques
 		if err := waitForModelRetry(original.Context(), delay); err != nil {
 			return nil, err
 		}
+		waited += delay
 		req = original.Clone(original.Context())
 		if original.GetBody != nil {
 			req.Body, err = original.GetBody()
@@ -165,14 +215,56 @@ func (s *Service) modelRequestWithRecovery(client *http.Client, req *http.Reques
 	}
 }
 
-const maxGatewayRetryWait = 30 * time.Second
+const (
+	maxGatewayRetryWait = time.Minute
+	gatewayRetryBudget  = 90 * time.Second
+)
 
-func gatewayRateLimitBackoff(attempt int, retryAfter time.Duration) (time.Duration, bool) {
-	// Spread retries from clients throttled at the same time. Each successive
-	// retry doubles its base wait, and never precedes Retry-After.
+// Concurrent agents can receive different Retry-After values pointing at the
+// same reset instant. Space retries for a shared account without serializing
+// unrelated models or retaining credentials.
+type gatewayRetryQueue struct {
+	mu   sync.Mutex
+	next map[[32]byte]time.Time
+}
+
+func (q *gatewayRetryQueue) schedule(req *http.Request, code string, attempt int, retryAfter, limit time.Duration) (time.Duration, bool) {
 	base := time.Second << attempt
-	delay := max(retryAfter, min(maxGatewayRetryWait, base+rand.N(base/4)))
-	return delay, delay <= maxGatewayRetryWait
+	delay := max(retryAfter, base)
+	// The server's reset window and our total sleep budget are independent.
+	// Allow spacing even at the very end of an accepted reset window.
+	if retryAfter > maxGatewayRetryWait || delay > limit {
+		return delay, false
+	}
+	// Add jitter after taking the maximum, even when the server dictates
+	// the delay. Never shorten the server's requested wait.
+	delay += min(max(0, limit-delay-gatewaySpacing), rand.N(min(delay/4, 2*time.Second)))
+	if code != "user_g_rate_limit_exceeded" && code != "user_rate_limit_exceeded" {
+		return delay, true
+	}
+	model := ""
+	if code == "user_rate_limit_exceeded" {
+		metadata, _ := req.Context().Value(modelRequestContextKey{}).(modelRequestContext)
+		model = metadata.model
+	}
+	key := sha256.Sum256([]byte(req.URL.Host + "\x00" + req.Header.Get("Authorization") + "\x00" + code + "\x00" + model))
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	now := time.Now()
+	if q.next == nil {
+		q.next = make(map[[32]byte]time.Time)
+	}
+	for k, at := range q.next {
+		if !at.After(now) {
+			delete(q.next, k)
+		}
+	}
+	delay = max(delay, q.next[key].Sub(now))
+	if delay > limit {
+		return delay, false
+	}
+	q.next[key] = now.Add(delay + 250*time.Millisecond)
+	return delay, true
 }
 
 func modelRetryAfter(header string, resetSeconds int, message string, now time.Time) time.Duration {

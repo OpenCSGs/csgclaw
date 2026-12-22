@@ -100,6 +100,7 @@ type TeamEvent struct {
 }
 
 type CreateTeamRequest struct {
+	RequestID            string   `json:"request_id,omitempty"`
 	Title                string   `json:"title,omitempty"`
 	Description          string   `json:"description,omitempty"`
 	CollaborationGuide   string   `json:"collaboration_guide,omitempty"`

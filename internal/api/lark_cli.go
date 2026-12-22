@@ -182,10 +182,6 @@ func larkCLISourceHelperPath() (string, error) {
 	return path, nil
 }
 
-func (h *Handler) sourceAccessToken(agentID string) (string, error) {
-	return h.larkCLISourceAccessToken(agentID)
-}
-
 func (h *Handler) larkCLISourceAccessToken(agentID string) (string, error) {
 	info, err := h.feishuBotAppInfoForAgent(agentID)
 	if err != nil {
@@ -208,11 +204,6 @@ func (h *Handler) larkCLIRevisionAccessToken(agentID, participantID, revision st
 	}
 	encoded := base64.RawURLEncoding.EncodeToString(data)
 	return larkCLISourceTokenPrefix + "." + encoded + "." + signLarkCLISourceToken(encoded, secrets[0]), nil
-}
-
-func (h *Handler) validateLarkCLISourceAccessToken(header, agentID string) bool {
-	_, ok := h.authorizeLarkCLISource(header, agentID)
-	return ok
 }
 
 func (h *Handler) authorizeLarkCLISource(header, agentID string) (feishuBotAppInfo, bool) {

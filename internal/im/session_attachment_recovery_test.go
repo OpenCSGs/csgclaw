@@ -7,7 +7,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -45,8 +47,20 @@ func TestSessionAttachmentRecoveryAfterProcessExit(t *testing.T) {
 		s.mu.Lock() // Stop before committing the indexes.
 		close(gate.release)
 		target := waitForSessionWorkspaceCopy(t, workspace, "two.txt")
-		if err := os.WriteFile(target, []byte("modified"), 0600); err != nil {
-			t.Fatal(err)
+		// On Windows the name may become visible before the rename
+		// handle closes. Wait only for that transient sharing violation
+		// when staging the user's edit, not during recovery itself.
+		const sharingViolation = syscall.Errno(32) // Windows ERROR_SHARING_VIOLATION
+		deadline := time.Now().Add(time.Second)
+		for {
+			err := os.WriteFile(target, []byte("modified"), 0600)
+			if err == nil {
+				break
+			}
+			if runtime.GOOS != "windows" || !errors.Is(err, sharingViolation) || time.Now().After(deadline) {
+				t.Fatal(err)
+			}
+			time.Sleep(10 * time.Millisecond)
 		}
 		os.Exit(73)
 	}

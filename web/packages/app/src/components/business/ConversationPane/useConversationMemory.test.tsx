@@ -30,6 +30,9 @@ it("keeps identical marks stable, applies changed sources, and ignores older rev
 
   marks = { ...marks, revision: 2, sources: [{ room_id: "room", message_id: "second" }] };
   await poll();
+  expect(fetch).toHaveBeenCalledTimes(fetches + 1);
+  await poll(); // Unchanged revisions back off to four seconds.
+  expect(fetch).toHaveBeenCalledTimes(fetches + 2);
   const updated = result.current;
   expect(updated.sourceFor({ id: "first", content: "" })).toBe("");
   expect(updated.sourceFor({ id: "second", content: "" })).toBe("second");

@@ -10,8 +10,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -270,6 +272,10 @@ func loadSessionMessageBlob(sessionsRoot, relativeRef string) (sessionMessageBlo
 }
 
 func saveMessagesJSONL(path, roomID string, messages []Message, operations ...*diagnostics.Operation) error {
+	return saveSessionSnapshot(path, roomID, messages, nil, operations...)
+}
+
+func saveSessionSnapshot(path, roomID string, messages []Message, cursor *sessionCursor, operations ...*diagnostics.Operation) error {
 	if err := validateSessionPathSegment(roomID); err != nil {
 		return err
 	}
@@ -291,28 +297,41 @@ func saveMessagesJSONL(path, roomID string, messages []Message, operations ...*d
 	}
 
 	var data bytes.Buffer
-	keepBlobs := make(map[string]struct{}, len(messages))
-	for _, message := range messages {
+	keepBlobs := make(map[string]int)
+	if cursor != nil {
+		*cursor = sessionCursor{count: len(messages), clean: len(messages), blobs: keepBlobs, recent: make([]sessionRow, 0, min(len(messages), recentSessionRows))}
+		cursor.clients.extend(messages[:max(0, len(messages)-recentSessionRows)])
+	}
+	for i, message := range messages {
 		line, blobRef, err := encodeSessionMessageLine(sessionsRoot, roomID, message, operations...)
 		if err != nil {
 			return err
 		}
 		if blobRef != "" {
-			keepBlobs[filepath.Base(blobRef)] = struct{}{}
+			keepBlobs[filepath.Base(blobRef)]++
+		}
+		if cursor != nil && i >= len(messages)-recentSessionRows {
+			cursor.recent = append(cursor.recent, committedRow(int64(data.Len()), blobRef, line))
 		}
 		data.Write(line)
 		data.WriteByte('\n')
 	}
 
 	appended, err := appendSessionJSONL(path, data.Bytes(), operations...)
+	var replaced bool
 	if err == nil && !appended {
-		err = writeFileIfChanged(path, data.Bytes(), 0o600, operations...)
+		replaced, err = replaceIfChanged(path, data.Bytes(), 0o600, operations...)
 	}
 	if err != nil {
 		return fmt.Errorf("write im session: %w", err)
 	}
+	// Once the transcript is committed, a cleanup error cannot roll it
+	// back. Do not reject an acknowledged message or let retries duplicate it.
+	if replaced && !syncSessionDir(sessionsRoot, true) {
+		return nil
+	}
 	if err := cleanupRoomSessionBlobs(blobDir, keepBlobs); err != nil {
-		return err
+		slog.Warn("defer IM session blob cleanup", "error", err)
 	}
 	return nil
 }
@@ -325,7 +344,9 @@ func appendSessionJSONL(path string, data []byte, operations ...*diagnostics.Ope
 		return false, nil
 	}
 	size := int(info.Size())
-	if size > 0 && data[size-1] != '\n' {
+	// A partial batch append can make only some of a checkpoint visible.
+	// Publish multiple rows via the atomic snapshot path instead.
+	if (size > 0 && data[size-1] != '\n') || bytes.IndexByte(data[size:len(data)-1], '\n') >= 0 {
 		return false, nil
 	}
 	file, err := os.OpenFile(path, os.O_RDWR|os.O_APPEND, 0)
@@ -359,8 +380,11 @@ func appendSessionJSONL(path string, data []byte, operations ...*diagnostics.Ope
 	if !matched || err != nil || current.Size() != info.Size() || !current.ModTime().Equal(info.ModTime()) {
 		return false, nil
 	}
-	delta := data[size:]
-	started = time.Now()
+	return true, appendAndSync(file, info, data[size:], operation)
+}
+
+func appendAndSync(file *os.File, info os.FileInfo, delta []byte, operation *diagnostics.Operation) error {
+	started := time.Now()
 	written, writeErr := file.Write(delta)
 	operation.Observe("im.write", time.Since(started), int64(written), 1)
 	if writeErr == nil && written != len(delta) {
@@ -373,10 +397,53 @@ func appendSessionJSONL(path string, data []byte, operations ...*diagnostics.Ope
 	}
 	if writeErr != nil {
 		// A retry must start from the last committed prefix after a short write.
-		return true, errors.Join(writeErr, file.Truncate(info.Size()), file.Sync())
+		return errors.Join(writeErr, rollbackSessionAppend(file, info, delta[:written]))
 	}
 	operation.Observe("im.append", 0, int64(written), 1)
-	return true, file.Close()
+	return file.Close()
+}
+
+func sessionAppendFlags() int {
+	if runtime.GOOS == "windows" {
+		return os.O_WRONLY | os.O_APPEND
+	}
+	return os.O_RDWR | os.O_APPEND
+}
+
+// Windows append handles lack FILE_WRITE_DATA, which is required to
+// truncate. Keep the original handle open and acquire the extra rights only
+// on failure. Never truncate a replacement file or a different writer's tail.
+func rollbackSessionAppend(file *os.File, before os.FileInfo, written []byte) error {
+	if len(written) == 0 {
+		return nil
+	}
+	repair := file
+	if runtime.GOOS == "windows" {
+		var err error
+		repair, err = os.OpenFile(file.Name(), os.O_RDWR, 0)
+		if err != nil {
+			return fmt.Errorf("open session for rollback: %w", err)
+		}
+		defer repair.Close()
+	}
+	current, err := repair.Stat()
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(before, current) || current.Size() != before.Size()+int64(len(written)) {
+		return fmt.Errorf("session changed before rollback")
+	}
+	tail := make([]byte, len(written))
+	if _, err := repair.ReadAt(tail, before.Size()); err != nil {
+		return err
+	}
+	if !bytes.Equal(tail, written) {
+		return fmt.Errorf("session tail changed before rollback")
+	}
+	if err := repair.Truncate(before.Size()); err != nil {
+		return err
+	}
+	return repair.Sync()
 }
 
 func truncateSessionJSONL(path string, operations ...*diagnostics.Operation) error {
@@ -437,13 +504,18 @@ func encodeSessionMessageLine(sessionsRoot, roomID string, message Message, oper
 		return nil, "", fmt.Errorf("encode im session message: metadata exceeds %d bytes for message %s", maxSessionJSONLLineBytes, message.ID)
 	}
 	blobPath := filepath.Join(sessionsRoot, filepath.FromSlash(relativeRef))
-	if err := writeFileIfChanged(blobPath, blobData, 0o600, operations...); err != nil {
+	changed, err := replaceIfChanged(blobPath, blobData, 0o600, operations...)
+	if err != nil {
 		return nil, "", fmt.Errorf("write im session blob: %w", err)
+	}
+	// Make a new blob durable before publishing its reference.
+	if changed && !syncSessionDir(filepath.Dir(blobPath), true) {
+		return nil, "", fmt.Errorf("sync im session blob directory")
 	}
 	return data, relativeRef, nil
 }
 
-func cleanupRoomSessionBlobs(blobDir string, keep map[string]struct{}) error {
+func cleanupRoomSessionBlobs(blobDir string, keep map[string]int) error {
 	entries, err := os.ReadDir(blobDir)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {

@@ -138,10 +138,10 @@ it("localizes recorded stop notices when the language changes and preserves ordi
   const content = "Conversation interrupted";
   const message = { metadata: { csgclaw: { delivery_kind: "turn_stopped" } } };
   const { rerender } = render(<MessageContent content={content} message={message} t={createTranslator("en")} />);
-  expect(screen.getByText(content)).toBeVisible();
+  expect(screen.getByText("This turn stopped as requested.")).toBeVisible();
 
   rerender(<MessageContent content={content} message={message} t={createTranslator("zh")} />);
-  expect(screen.getByText("会话已中断")).toBeVisible();
+  expect(screen.getByText("已按停止请求结束本轮执行。")).toBeVisible();
 
   rerender(<MessageContent content={content} t={createTranslator("zh")} />);
   expect(screen.getByText(content)).toBeVisible();

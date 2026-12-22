@@ -463,6 +463,47 @@ func TestProgressStreamsCodexReasoningInOrder(t *testing.T) {
 	}
 }
 
+type checkpointStore struct {
+	writes    []uint64
+	revisions int
+}
+
+func (s *checkpointStore) DeliverTurnProgress(_ context.Context, _ channel.TurnContext, p activity.TurnProgress, _ string, persist bool, _ []agentengine.OutputFile) error {
+	s.revisions++
+	if persist {
+		s.writes = append(s.writes, p.Revision)
+	}
+	return nil
+}
+
+func TestProgressCoalescesDiskWritesAcrossToolAndUsageUpdates(t *testing.T) {
+	store := &checkpointStore{}
+	p := newProgressState(store, channel.TurnContext{TurnID: "turn"})
+	if err := p.flush(t.Context(), true, nil); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 20 {
+		usage := modelusage.Usage{Known: true, ModelID: "demo", Input: int64(i + 1), Total: int64(i + 1)}
+		if err := p.observe(t.Context(), agentengine.TurnEvent{Kind: agentengine.TurnEventActivityUpdate, Activity: &agentengine.ActivityUpdate{Kind: modelusage.Kind, Payload: usage}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(store.writes) != 1 || store.revisions < 2 {
+		t.Fatalf("writes=%v, revisions=%d", store.writes, store.revisions)
+	}
+	p.lastPersist = time.Now().Add(-6 * time.Second)
+	p.lastFlush = p.lastPersist
+	if err := p.observe(t.Context(), agentengine.TurnEvent{Kind: agentengine.TurnEventToolCallStart, Tool: &agentengine.ToolActivity{ID: "read", Kind: "exec_command"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.finish(t.Context(), agentengine.TurnResult{Status: agentengine.TurnFailed}, "", false); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(store.writes, []uint64{1, 22, 23}) {
+		t.Fatalf("missing checkpoint or final write: %v", store.writes)
+	}
+}
+
 func TestProgressKeepsAllToolsWithoutPublishingEveryUpdate(t *testing.T) {
 	renderer, service, turn := progressFixture(t)
 	ctx := context.Background()
@@ -586,6 +627,55 @@ func TestOutputLimitKeepsPartialTextOutOfFinalReplies(t *testing.T) {
 	msg, progress := progressMessage(t, service)
 	if progress.Status != "failed" || !strings.Contains(progress.Error, "回答未完成") || !im.IsAgentActivityMessage(msg) || msg.Content != partial {
 		t.Fatalf("expected partial text in a failed activity, got %q with progress %+v", msg.Content, progress)
+	}
+}
+
+func TestTerminalReasonTakesPrecedenceOverAnEarlierModelFailure(t *testing.T) {
+	renderer, service, turn := progressFixture(t)
+	turn.Locale = "zh"
+	record := diagnostics.New("").Begin(turn.RoomID, "source", "", turn.AgentID, string(turn.TurnID))
+	record.Running()
+	ctx := diagnostics.WithRecord(t.Context(), record)
+	if err := renderer.Start(ctx, turn); err != nil {
+		t.Fatal(err)
+	}
+	diagnostics.ReportModelRequest(ctx, diagnostics.ModelRequestStatus{
+		State: "failed", RequestID: "previous", Category: "rate_limit", Source: "upstream", HTTPStatus: 429,
+	})
+	if err := renderer.Complete(ctx, turn, agentengine.TurnResult{
+		Status: agentengine.TurnFailed, Error: &agentengine.TurnError{Code: "runtime_exited", Message: "process exited private-path", ExitCode: new(137)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	msg, progress := progressMessage(t, service)
+	if progress.ModelRequest != nil || !strings.Contains(progress.Error, "退出码 137") || strings.Contains(progress.Error, "private-path") || msg.Metadata["csgclaw"].(map[string]any)["error_code"] != "runtime_exited" {
+		t.Fatalf("unexpected terminal failure: %+v", progress)
+	}
+}
+
+func TestProgressIncludesTheActualWorkerLimit(t *testing.T) {
+	for _, tc := range []struct {
+		code  agentengine.ErrorCode
+		limit int64
+		want  string
+	}{
+		{"turn_usage_limit", 8000000, "8000000 token 上限（含缓存输入）"},
+		{"tool_limit_exceeded", 80, "80 次"},
+		{"turn_timeout", 1800, "1800 秒"},
+	} {
+		renderer, service, turn := progressFixture(t)
+		turn.Locale = "zh"
+		if err := renderer.Start(t.Context(), turn); err != nil {
+			t.Fatal(err)
+		}
+		if err := renderer.Complete(t.Context(), turn, agentengine.TurnResult{Status: agentengine.TurnFailed,
+			Error: &agentengine.TurnError{Code: tc.code, Limit: tc.limit, Message: "internal"}}); err != nil {
+			t.Fatal(err)
+		}
+		_, p := progressMessage(t, service)
+		if !strings.Contains(p.Error, tc.want) || strings.Contains(p.Error, "internal") {
+			t.Fatal(p.Error)
+		}
 	}
 }
 
@@ -1195,5 +1285,67 @@ func TestScionTurnProgressNotifiesFinalAddressee(t *testing.T) {
 				t.Fatalf("notify qa = %t, want %t", notify, tc.wantNotify)
 			}
 		})
+	}
+}
+
+func TestProgressDescribesWorkerExitAndKeepsDiagnosticFields(t *testing.T) {
+	for _, tc := range []struct{ reason, status, zh, en string }{
+		{"access_violation", "0xC0000005", "非法内存访问", "invalid memory access"},
+		{"missing_dll", "0xC0000135", "动态链接库", "Windows DLL"},
+		{"rust_panic", "101", "内部异常", "Rust panic"},
+		{"allocation_failed", "SIGABRT", "内存分配失败", "memory allocation failed"},
+		{"killed", "SIGKILL", "强制终止", "forcibly terminated"},
+		{"stop_requested", "SIGTERM", "请求关闭", "requested a Codex shutdown"},
+		{"protocol_closed", "SIGKILL", "通信中断", "Communication with Codex"},
+		{"unknown", "137", "原因尚未确定", "unknown reason"},
+	} {
+		for _, locale := range []string{"zh", "en"} {
+			t.Run(tc.reason+"/"+locale, func(t *testing.T) {
+				renderer, service, turn := progressFixture(t)
+				turn.Locale = locale
+				if err := renderer.Start(t.Context(), turn); err != nil {
+					t.Fatal(err)
+				}
+				details := &diagnostics.ProcessExit{Reason: tc.reason, Status: tc.status, PID: 2345, Version: "0.167.1", At: time.Now().UTC()}
+				err := renderer.Complete(t.Context(), turn, agentengine.TurnResult{Status: agentengine.TurnFailed, Error: &agentengine.TurnError{Code: "runtime_exited", Message: "internal failure", RuntimeExit: details}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, p := progressMessage(t, service)
+				want := tc.zh
+				if locale == "en" {
+					want = tc.en
+				}
+				if p.RuntimeExit == nil || *p.RuntimeExit != *details || !strings.Contains(p.Error, want) || !strings.Contains(p.Error, tc.status) || strings.Contains(p.Error, "internal failure") {
+					t.Fatalf("lost failure details: %+v", p)
+				}
+			})
+		}
+	}
+}
+
+func TestGatewayQueueDoesNotOverrideRetryOrLatestFailure(t *testing.T) {
+	renderer, service, turn := progressFixture(t)
+	record := diagnostics.New("").Begin(turn.RoomID, "source", "", turn.AgentID, string(turn.TurnID))
+	ctx := diagnostics.WithRecord(t.Context(), record)
+	if err := renderer.Start(ctx, turn); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct{ id, state, want string }{
+		{"request", "queued", "queued"}, {"other", "dispatched", "queued"}, {"request", "dispatched", ""},
+		{"request", "retrying", "retrying"}, {"other", "queued", "retrying"}, {"other", "failed", "failed"}, {"request", "dispatched", "failed"},
+	} {
+		diagnostics.ReportModelRequest(ctx, diagnostics.ModelRequestStatus{RequestID: step.id, State: step.state, Category: "gateway_queue", Source: "client"})
+		_, progress := progressMessage(t, service)
+		got := ""
+		if progress.ModelRequest != nil {
+			got = progress.ModelRequest.State
+		}
+		if got != step.want {
+			t.Fatalf("after %s %s got %s want %s", step.id, step.state, got, step.want)
+		}
+	}
+	if err := renderer.Complete(ctx, turn, agentengine.TurnResult{Status: agentengine.TurnFailed}); err != nil {
+		t.Fatal(err)
 	}
 }

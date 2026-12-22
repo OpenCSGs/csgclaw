@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"strconv"
 	"strings"
 )
 
@@ -165,14 +164,6 @@ func taskBatchProjectionSize(events []TeamEvent) int {
 	return size
 }
 
-func renderTaskBatchCreated(events []TeamEvent, renderer projectionRenderer) string {
-	items := make([]string, 0, len(events))
-	for _, event := range events {
-		items = append(items, fmt.Sprintf("%s%s%s", renderTaskLabel(event.TaskID), renderTitleSuffix(compactProjectionSummary(event.Summary)), renderPlainTargetSuffix(event.TargetID, renderer)))
-	}
-	return fmt.Sprintf("%s created %d tasks: %s", renderer.actor(events[0].ActorID), len(events), strings.Join(items, "; "))
-}
-
 func isExecutionRoom(meta TeamMeta, roomID string) bool {
 	roomID = strings.TrimSpace(roomID)
 	return roomID != ""
@@ -305,22 +296,6 @@ func renderActor(actorID string) string {
 	return actorID
 }
 
-func renderTargetSuffix(targetID string, renderer projectionRenderer) string {
-	targetID = strings.TrimSpace(targetID)
-	if targetID == "" {
-		return ""
-	}
-	return " -> " + renderer.actor(targetID)
-}
-
-func renderPlainTargetSuffix(targetID string, renderer projectionRenderer) string {
-	targetID = strings.TrimSpace(targetID)
-	if targetID == "" {
-		return ""
-	}
-	return ", assignee: " + renderer.actor(targetID)
-}
-
 func renderTaskDispatched(event TeamEvent, renderer projectionRenderer, meta TeamMeta) string {
 	taskLabel := renderTaskLabel(event.TaskID)
 	claim := fmt.Sprintf("csgclaw-cli task claim --task %s --actor-id %s", event.TaskID, event.TargetID)
@@ -354,14 +329,6 @@ func renderTaskAssignmentEventTitle(taskID, title string) string {
 
 func compactTaskAssignmentTitle(title string) string {
 	return strings.Join(strings.Fields(strings.TrimSpace(title)), " ")
-}
-
-func renderTitleSuffix(title string) string {
-	title = strings.TrimSpace(title)
-	if title == "" {
-		return ""
-	}
-	return " " + strconv.Quote(title)
 }
 
 func renderApprovalLabel(approvalID string) string {

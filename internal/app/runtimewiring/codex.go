@@ -5,9 +5,11 @@ import (
 	agent "csgclaw/internal/agentengine/agents"
 	"csgclaw/internal/codexcli"
 	"csgclaw/internal/codexmodel"
+	"csgclaw/internal/identity"
 	agentruntime "csgclaw/internal/runtime"
 	runtimecodex "csgclaw/internal/runtime/codex"
 	"fmt"
+	"path/filepath"
 	"strings"
 )
 
@@ -22,6 +24,10 @@ func WithCodexRuntime() agent.ControllerOption {
 		}
 
 		host := s.RuntimeHost()
+		managerHome, err := host.AgentHome(identity.ManagerAgentID)
+		if err != nil {
+			return fmt.Errorf("locate Codex runtime home: %w", err)
+		}
 		events := runtimecodex.NewEventSink()
 		permissions := runtimecodex.NewPermissionBroker(events)
 		userInputs := runtimecodex.NewUserInputBroker(events)
@@ -39,6 +45,7 @@ func WithCodexRuntime() agent.ControllerOption {
 			},
 			ResolveRoomProfile:  s.TaskRuntimeProfile,
 			DisableNativeMemory: true,
+			SharedHome:          filepath.Join(filepath.Dir(filepath.Dir(managerHome)), "codex-shared"),
 			BinaryProvider:      codexcli.Provider{},
 			MaterializeMCPServers: func(ctx context.Context, agentID string, servers map[string]any) (map[string]any, error) {
 				return s.MaterializeRuntimeMCPServers(ctx, agent.RuntimeKindCodex, agentID, servers)

@@ -138,7 +138,6 @@ func (h *Handler) createIMRoomMembersInvite(w http.ResponseWriter, r *http.Reque
 }
 func (h *Handler) listUsers(w http.ResponseWriter, r *http.Request)     { h.handleUsers(w, r) }
 func (h *Handler) createUser(w http.ResponseWriter, r *http.Request)    { h.handleCreateUser(w, r) }
-func (h *Handler) deleteUser(w http.ResponseWriter, r *http.Request)    { h.handleUserByID(w, r) }
 func (h *Handler) listMessages(w http.ResponseWriter, r *http.Request)  { h.handleMessages(w, r) }
 func (h *Handler) createMessage(w http.ResponseWriter, r *http.Request) { h.handleCreateMessage(w, r) }
 func (h *Handler) listTeams(w http.ResponseWriter, r *http.Request)     { h.handleListTeams(w, r) }
@@ -220,15 +219,6 @@ func (h *Handler) listScheduledTaskRuns(w http.ResponseWriter, r *http.Request) 
 func (h *Handler) runScheduledTaskNow(w http.ResponseWriter, r *http.Request) {
 	h.handleRunScheduledTaskNow(w, r)
 }
-func (h *Handler) listIMMessages(w http.ResponseWriter, r *http.Request)       { h.handleIMMessages(w, r) }
-func (h *Handler) createIMMessage(w http.ResponseWriter, r *http.Request)      { h.handleIMMessages(w, r) }
-func (h *Handler) listIMConversations(w http.ResponseWriter, r *http.Request)  { h.handleIMRooms(w, r) }
-func (h *Handler) createIMConversation(w http.ResponseWriter, r *http.Request) { h.handleIMRooms(w, r) }
-func (h *Handler) createIMConversationMembers(w http.ResponseWriter, r *http.Request) {
-	h.handleIMRoomMembers(w, r)
-}
-func (h *Handler) listIMRooms(w http.ResponseWriter, r *http.Request)  { h.handleIMRooms(w, r) }
-func (h *Handler) createIMRoom(w http.ResponseWriter, r *http.Request) { h.handleIMRooms(w, r) }
 func (h *Handler) deleteCsgclawUser(w http.ResponseWriter, r *http.Request) {
 	h.handleCsgclawUserByID(w, r)
 }

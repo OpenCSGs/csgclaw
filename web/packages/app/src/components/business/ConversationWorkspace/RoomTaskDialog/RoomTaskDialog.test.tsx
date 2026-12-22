@@ -71,6 +71,59 @@ function Fixture({ initial = "", error = "" }: { initial?: string; error?: strin
   );
 }
 describe("RoomTaskDialog", () => {
+  it("targets the parent, explains a pending stop, and shows only this attempt's failure", async () => {
+    const user = userEvent.setup();
+    const requested: string[] = [];
+    const props = {
+      roomID: "r",
+      roomTitle: "Development",
+      taskID: "dev",
+      loading: false,
+      error: "",
+      onClose: () => {},
+      onRestoreFocus: () => {},
+      t: createTranslator("zh"),
+      onStop: async (id: string) => {
+        requested.push(id);
+        throw new Error("offline");
+      },
+      tasks: tasks.map((x) => (x.id === "dev" ? { ...x, status: "failed", attempt: 2 } : x)),
+      messages: [1, 2].map((attempt) => ({
+        id: "message" + attempt,
+        sender_id: "developer",
+        content: "",
+        metadata: {
+          task_id: "dev",
+          task_attempt: attempt,
+          csgclaw: {
+            turn_progress: {
+              id: "t" + attempt,
+              revision: 1,
+              started_at: "2026-12-11T00:00:00Z",
+              items: [],
+              status: "failed",
+              error: "failed attempt " + attempt,
+            },
+          },
+        },
+      })),
+    };
+    const { rerender } = render(<RoomTaskDialog {...props} />);
+    expect(screen.getByText("failed attempt 2")).toBeVisible();
+    expect(screen.queryByText("failed attempt 1")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "停止任务" }));
+    expect(requested).toEqual(["old"]);
+    expect(await screen.findByRole("alert")).toBeVisible();
+    rerender(
+      <RoomTaskDialog
+        {...props}
+        tasks={props.tasks.map((task) => (task.id === "old" ? { ...task, status: "stopping" } : task))}
+      />,
+    );
+    expect(screen.getByText(/正在等待管理智能体汇总/)).toBeVisible();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("opens from a small reference, keeps the draft, closes with Escape and restores focus", async () => {
     const user = userEvent.setup();
     render(<Fixture />);

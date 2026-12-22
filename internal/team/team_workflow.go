@@ -3,6 +3,7 @@ package team
 import "strings"
 
 type CreateTeamWithMembersInput struct {
+	RequestID          string `json:"request_id,omitempty"`
 	Title              string
 	Description        string
 	CollaborationGuide string
@@ -21,6 +22,7 @@ func (s *Service) CreateTeamWithMembers(input CreateTeamWithMembersInput) (TeamM
 	}
 
 	return s.CreateTeam(CreateTeamInput{
+		RequestID:          input.RequestID,
 		Title:              strings.TrimSpace(input.Title),
 		Description:        strings.TrimSpace(input.Description),
 		CollaborationGuide: strings.TrimSpace(input.CollaborationGuide),
@@ -44,26 +46,6 @@ func uniqueTrimmedStrings(values []string) []string {
 		out = append(out, value)
 	}
 	return out
-}
-
-func uniqueParticipantIDs(values []string) ([]string, error) {
-	seen := make(map[string]struct{}, len(values))
-	out := make([]string, 0, len(values))
-	for _, value := range values {
-		value, err := requireCanonicalParticipantID("participant_id", value)
-		if err != nil {
-			return nil, err
-		}
-		if value == "" {
-			continue
-		}
-		if _, ok := seen[value]; ok {
-			continue
-		}
-		seen[value] = struct{}{}
-		out = append(out, value)
-	}
-	return out, nil
 }
 
 func uniqueAgentIDs(values []string) ([]string, error) {

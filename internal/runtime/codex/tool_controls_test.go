@@ -108,6 +108,8 @@ func testNativeCodexToolControlsAcrossResume(t *testing.T, trustedProject, mode 
 			options[agentruntime.ToolStatesOption] = map[string]any{"shell_tool": false, "view_image": false}
 		}
 		rt := New(Dependencies{
+			SharedHome: filepath.Join(root, "codex-shared"), DisableNativeMemory: true,
+
 			BinaryProvider: fakeBinaryProvider{path: binary},
 			EventSink:      NewEventSink(),
 			AgentHome:      func(string) (string, error) { return filepath.Join(root, "agent"), nil },

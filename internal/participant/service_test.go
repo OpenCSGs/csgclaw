@@ -330,6 +330,35 @@ func TestParticipantRetryDuringAgentDeletion(t *testing.T) {
 	})
 }
 
+func TestImplicitBindingReusesOnlyLocalWorker(t *testing.T) {
+	controller := mustNewAgentService(t)
+	const id = "agent-review"
+	if _, err := controller.CreateRecord(t.Context(), agent.CreateRequest{Spec: agent.CreateAgentSpec{
+		ID: id, Name: "review", Role: agent.RoleWorker, RuntimeKind: agent.RuntimeKindCodex, Image: "agent-image:test",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(NewMemoryStore([]Participant{{ID: "pt-review", Channel: ChannelFeishu, Type: TypeAgent, AgentID: id}}), WithAgentEngine(agentengine.New(controller)))
+	req := CreateRequest{Channel: ChannelCSGClaw, Type: TypeAgent, Name: "review", AgentBinding: AgentBindingSpec{Mode: BindingModeReuse, AgentID: id}}
+	for i := range 3 {
+		p, created, err := svc.CreateWithStatus(t.Context(), req)
+		if err != nil || created != (i == 0) || p.ID != "pt-review" || p.Channel != ChannelCSGClaw {
+			t.Fatalf("bind %d: %+v %t %v", i, p, created, err)
+		}
+	}
+	req.ID, req.Name = "pt-review-alias", "Review alias"
+	if _, created, err := svc.CreateWithStatus(t.Context(), req); err != nil || !created {
+		t.Fatalf("explicit alias: %v", err)
+	}
+	req.ID, req.Name = "", "unmatched"
+	if _, created, err := svc.CreateWithStatus(t.Context(), req); err == nil || created {
+		t.Fatal("ambiguous identity created a new alias")
+	}
+	if got := svc.List(ListOptions{AgentID: id}); len(got) != 3 {
+		t.Fatalf("unexpected bindings: %+v", got)
+	}
+}
+
 func TestBindExistingWorkerDuringExecution(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		controller := mustNewAgentService(t)

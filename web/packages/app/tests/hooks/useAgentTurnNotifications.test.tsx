@@ -156,6 +156,27 @@ describe("useAgentTurnNotifications", () => {
     vi.unstubAllGlobals();
   });
 
+  it("separates legacy replies sent together while deduplicating a replay", () => {
+    const { result } = renderNotifications(TurnNotificationModes.always);
+    const reply = (content: string): IMServerEvent => ({
+      type: "message.created",
+      room_id: "room-1",
+      message: {
+        sender_id: "user-worker",
+        created_at: "2026-12-13T01:00:00Z",
+        metadata: { csgclaw: { delivery_kind: "final" } },
+        content,
+      },
+    });
+    act(() => {
+      result.current.handleRealtimeEvent(reply("one"));
+      result.current.handleRealtimeEvent(reply("two"));
+      result.current.handleRealtimeEvent(reply("two"));
+    });
+    expect(notificationRecords).toHaveLength(2);
+    expect(notificationRecords[0]?.tag).not.toBe(notificationRecords[1]?.tag);
+  });
+
   it("notifies once when an observed agent turn is released", () => {
     const { result, onSelectConversation } = renderNotifications();
 

@@ -207,3 +207,71 @@ func TestResetOutdatedStoreResumePreservesConflictingBackupEntries(t *testing.T)
 		t.Fatalf("root state.json should be moved out, err=%v", err)
 	}
 }
+
+func TestStrayModelFileCannotResetProfilesOrServerSettings(t *testing.T) {
+	root := filepath.Join(t.TempDir(), ".csgclaw")
+	files := map[string]string{"models.json": "legacy", "config.toml": "[server]\nlisten_addr = \"127.0.0.1:12345\"\n", RootStateFileName: `{"version":1,"agents":{"items":[{"id":"agent-qa","runtime":{"kind":"codex"}}]}}`, "im/sessions/room.jsonl": "keep", "agents/agent-qa/skills/a/SKILL.md": "keep"}
+	for name, content := range files {
+		path := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	n, err := ResetOutdatedStore(root, nil)
+	if err != nil || n == nil || !n.ModelsOnly {
+		t.Fatal(n, err)
+	}
+	for name, want := range files {
+		dir := root
+		if name == "models.json" {
+			dir = n.BackupPath
+		}
+		if data, err := os.ReadFile(filepath.Join(dir, name)); err != nil || string(data) != want {
+			t.Fatal(name, err)
+		}
+	}
+	if n, err := ResetOutdatedStore(root, nil); n != nil || err != nil {
+		t.Fatal(n, err)
+	}
+}
+
+func TestResumeCatalogMigrationPreservesExistingStore(t *testing.T) {
+	root := filepath.Join(t.TempDir(), ".csgclaw")
+	backup := root + "_outdated"
+	// The process stopped after moving the catalog but before writing the notice.
+	writeFile(t, filepath.Join(backup, "models.json"), "legacy")
+	files := map[string]string{
+		RootStateFileName:                          `{"version":1,"agents":{"items":[{"id":"agent-qa"}]}}`,
+		"im/sessions/room.jsonl":                   "{\"id\":\"msg-123\",\"content\":\"saved\"}\n",
+		"agents/agent-qa/memory/u-admin/MEMORY.md": "existing memory",
+	}
+	for name, content := range files {
+		writeFile(t, filepath.Join(root, name), content)
+	}
+	if err := writeOutdatedResetJournal(root, outdatedResetJournal{
+		BackupPath: backup,
+		DetectedAt: "2026-12-04T12:00:00Z",
+		Reason:     legacyModelsReason,
+		ModelsOnly: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	notice, err := ResetOutdatedStore(root, nil)
+	if err != nil || notice == nil || !notice.ModelsOnly || notice.BackupPath != backup {
+		t.Fatalf("resumed catalog migration: notice=%+v err=%v", notice, err)
+	}
+	if next, err := ResetOutdatedStore(root, nil); next != nil || err != nil {
+		t.Fatalf("repeated migration: notice=%+v err=%v", next, err)
+	}
+	for name, want := range files {
+		if got, err := os.ReadFile(filepath.Join(root, name)); err != nil || string(got) != want {
+			t.Fatalf("changed %s after restart: %v", name, err)
+		}
+	}
+	if got, err := os.ReadFile(filepath.Join(backup, "models.json")); err != nil || string(got) != "legacy" {
+		t.Fatalf("lost the original catalog: %v", err)
+	}
+}

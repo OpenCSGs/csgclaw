@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
@@ -210,6 +211,17 @@ func workspaceSkillsTransactionRoot(agentHome string) string {
 	return filepath.Join(filepath.Dir(agentHome), "."+filepath.Base(agentHome)+workspaceSkillsTransactionSuffix)
 }
 
+var ErrSkillsRecovery = errors.New("skill recovery incomplete; preserve the affected agent directory and retry recovery after repair")
+
+func (s *WorkspaceService) checkSkillRecovery(id string) error {
+	if s != nil {
+		if _, blocked := s.blockedSkillRecovery.Load(canonicalAgentID(id)); blocked {
+			return ErrSkillsRecovery
+		}
+	}
+	return nil
+}
+
 func (s *Controller) recoverWorkspaceSkillsTransactions() error {
 	root := strings.TrimSpace(s.agentsRoot)
 	if root == "" {
@@ -231,13 +243,45 @@ func (s *Controller) recoverWorkspaceSkillsTransactions() error {
 			continue
 		}
 		if err := s.recoverWorkspaceSkillsTransactionAt(filepath.Join(root, entry.Name())); err != nil {
-			return err
+			// Derive ownership from the actual directory, never from a corrupt
+			// journal. Keep every file for recovery and hold only this Agent.
+			id := canonicalAgentID(strings.TrimSuffix(strings.TrimPrefix(entry.Name(), "."), workspaceSkillsTransactionSuffix))
+			s.blockedSkillRecovery.Store(id, filepath.Join(root, entry.Name()))
+			slog.Error("agent skills recovery blocked", "agent_id", id, "transaction", entry.Name(), "error", err)
 		}
 	}
 	return nil
 }
 
+// retrySkillRecoveryLocked only runs for an explicit Start. Never infer a
+// replacement state file or discard unrecognized contents.
+func (s *Controller) retrySkillRecoveryLocked(id string) error {
+	id = canonicalAgentID(id)
+	value, blocked := s.blockedSkillRecovery.Load(id)
+	if !blocked {
+		return nil
+	}
+	path := value.(string)
+	info, err := os.Lstat(path)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		// An operator has moved the damaged journal aside.
+	case err != nil || !info.IsDir():
+		return ErrSkillsRecovery
+	default:
+		if err := s.recoverWorkspaceSkillsTransactionAt(path); err != nil {
+			slog.Warn("agent skills recovery still blocked", "agent_id", id, "error", err)
+			return ErrSkillsRecovery
+		}
+	}
+	s.blockedSkillRecovery.Delete(id)
+	return nil
+}
+
 func (s *Controller) recoverWorkspaceSkillsTransaction(agentID string) error {
+	if err := s.checkSkillRecovery(agentID); err != nil {
+		return err
+	}
 	agentHome, err := s.agentHomeDir(agentID)
 	if err != nil {
 		return err

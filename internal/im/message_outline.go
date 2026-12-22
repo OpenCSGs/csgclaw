@@ -1,6 +1,7 @@
 package im
 
 import (
+	"slices"
 	"strings"
 	"time"
 )
@@ -16,6 +17,12 @@ type MessageOutlineEntry struct {
 }
 
 func (s *Service) MessageOutline(roomID string) ([]MessageOutlineEntry, error) {
+	return s.MessageOutlineBefore(roomID, "", 0)
+}
+
+// MessageOutlineBefore scans backwards to avoid materializing older labels on
+// the first paint. A reply belongs to the preceding visible human message.
+func (s *Service) MessageOutlineBefore(roomID, before string, limit int) ([]MessageOutlineEntry, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	room, ok := s.rooms[strings.TrimSpace(roomID)]
@@ -23,7 +30,15 @@ func (s *Service) MessageOutline(roomID string) ([]MessageOutlineEntry, error) {
 		return nil, ErrRoomNotFound
 	}
 	entries := make([]MessageOutlineEntry, 0)
-	for i := range room.Messages {
+	end := len(room.Messages)
+	if before != "" {
+		end = messageIndexByID(room.Messages, before)
+		if end < 0 {
+			return nil, ErrMessageNotFound
+		}
+	}
+	var preview string
+	for i := end - 1; i >= 0; i-- {
 		m := &room.Messages[i]
 		if m.Pending || m.ID == "" || isThreadReply(*m) || m.Kind == MessageKindEvent || m.Event != nil || IsAutonomousCoordinationNotice(*m) {
 			continue
@@ -38,8 +53,8 @@ func (s *Service) MessageOutline(roomID string) ([]MessageOutlineEntry, error) {
 			continue
 		}
 		if user.Role == "agent" || user.Role == "worker" || user.Role == "manager" || user.AgentID != "" || user.LegacyNotifier {
-			if len(entries) > 0 && entries[len(entries)-1].Preview == "" && !IsAgentActivityMessage(*m) {
-				entries[len(entries)-1].Preview = outlineExcerpt(m.Content, 480)
+			if !IsAgentActivityMessage(*m) && strings.TrimSpace(m.Content) != "" {
+				preview = m.Content
 			}
 			continue
 		}
@@ -50,8 +65,14 @@ func (s *Service) MessageOutline(roomID string) ([]MessageOutlineEntry, error) {
 		if len(m.Attachments) > 0 {
 			entry.Attachment = outlineExcerpt(m.Attachments[0].Name, 160)
 		}
+		entry.Preview = outlineExcerpt(preview, 480)
+		preview = ""
 		entries = append(entries, entry)
+		if limit > 0 && len(entries) >= limit {
+			break
+		}
 	}
+	slices.Reverse(entries)
 	return entries, nil
 }
 

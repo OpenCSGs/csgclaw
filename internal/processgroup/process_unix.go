@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -28,32 +29,41 @@ func Stop(pid int, force bool) error {
 	if force {
 		signal = syscall.SIGKILL
 	}
-	if err := syscall.Kill(-pid, signal); err != nil {
-		if errors.Is(err, syscall.ESRCH) {
-			return nil
+	signalErr := syscall.Kill(-pid, signal)
+	if errors.Is(signalErr, syscall.ESRCH) {
+		return nil
+	}
+	if signalErr != nil && !errors.Is(signalErr, syscall.EPERM) {
+		return signalErr
+	}
+	if signalErr != nil {
+		// Darwin can return EPERM during reaping. Confirm exit without
+		// resending the signal or masking a persistent permission failure.
+		deadline := time.Now()
+		if runtime.GOOS == "darwin" && force {
+			deadline = deadline.Add(200 * time.Millisecond)
 		}
-		// Darwin can return EPERM while the last members are being reaped.
-		// Only accept that race after confirming no executing members remain.
-		if errors.Is(err, syscall.EPERM) {
-			if alive, checkErr := Alive(pid); checkErr == nil && !alive {
-				return nil
-			}
-		}
-		return err
+		return waitForExit(pid, signalErr, deadline, Alive)
 	}
 	if !force {
 		return nil
 	}
-	deadline := time.Now().Add(5 * time.Second)
+	return waitForExit(pid, nil, time.Now().Add(5*time.Second), Alive)
+}
+
+func waitForExit(pid int, signalErr error, deadline time.Time, aliveGroup func(int) (bool, error)) error {
 	for {
-		alive, err := Alive(pid)
+		alive, err := aliveGroup(pid)
 		if err != nil {
 			return err
 		}
 		if !alive {
 			return nil
 		}
-		if time.Now().After(deadline) {
+		if !time.Now().Before(deadline) {
+			if signalErr != nil {
+				return signalErr
+			}
 			return fmt.Errorf("process group %d has not exited", pid)
 		}
 		time.Sleep(20 * time.Millisecond)

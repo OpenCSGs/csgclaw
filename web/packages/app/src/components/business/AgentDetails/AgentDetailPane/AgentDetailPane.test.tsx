@@ -287,21 +287,23 @@ describe("AgentDetailPane metadata editing", () => {
     expect(screen.getByRole("button", { name: t("agentProfileTab") })).toHaveAttribute("aria-current", "location");
   });
 
-  it("shows the unreadable reason on the affected skill card", async () => {
+  it("distinguishes missing metadata from an unreadable skill", async () => {
     const user = userEvent.setup();
     render(
       <Harness
         workspaceSupported
         skills={[
           { name: "alpha", error: "invalid_metadata" },
+          { name: "legacy", error: "missing_metadata" },
           { name: "beta", description: "Beta skill" },
         ]}
       />,
     );
     await user.click(screen.getByRole("button", { name: /agentProfileSkillsTab/ }));
     expect(screen.getByText("alpha")).toBeVisible();
-    expect(screen.getByText("agentSkillInvalidMetadataDetail")).toBeVisible();
+    expect(screen.getByText("agentSkillInvalidMetadataDetail agentSkillMetadataInvalid")).toBeVisible();
     expect(screen.queryByText("-")).not.toBeInTheDocument();
+    expect(screen.getByText("agentSkillMetadataMissing")).toBeVisible();
     expect(screen.getByText("Beta skill")).toBeVisible();
     // Any per-skill failure also raises the list-level banner.
     expect(screen.getByRole("alert")).toHaveTextContent("agentSkillMetadataUnavailable");

@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"csgclaw/internal/agentengine/contract"
 	"csgclaw/internal/taskcore"
 )
 
@@ -64,6 +65,57 @@ func feedbackCount(core *taskcore.Service, id string) int {
 		}
 	}
 	return n
+}
+
+func TestWorkerReturnRequiresClaimAndNeverOverwritesAnExplicitReport(t *testing.T) {
+	for _, mode := range []string{"unclaimed", "silent", "reported", "stale", "returned"} {
+		t.Run(mode, func(t *testing.T) {
+			s, core, _, _ := fixture(t)
+			root := rootTask(t, s)
+			if err := s.Plan("room-a", root.ID, "", standardPlan(), true); err != nil {
+				t.Fatal(err)
+			}
+			dev := childFor(t, s, "dev")
+			if err := s.Dispatch("room-a", dev.ID, ""); err != nil {
+				t.Fatal(err)
+			}
+			if mode != "unclaimed" {
+				mustUpdate(t, s, dev.ID, "dev", taskcore.StatusInProgress, "", "")
+			}
+			if mode == "reported" {
+				mustUpdate(t, s, dev.ID, "dev", taskcore.StatusCompleted, "explicit", "")
+			}
+			if mode == "stale" {
+				if err := s.WorkerSucceeded("room-a", dev.ID, "dev", 2, "stale"); err == nil {
+					t.Fatal("accepted stale attempt")
+				}
+				if got := childFor(t, s, "dev"); got.Status != taskcore.StatusInProgress {
+					t.Fatal(got)
+				}
+				return
+			}
+			text := "deliverable"
+			if mode == "silent" {
+				text = AutonomousSilence
+			}
+			for range 2 {
+				if err := s.WorkerSucceeded("room-a", dev.ID, "dev", 1, text); err != nil {
+					t.Fatal(err)
+				}
+			}
+			wantStatus, wantResult := taskcore.StatusReview, "deliverable"
+			if mode == "reported" {
+				wantResult = "explicit"
+			}
+			if mode == "unclaimed" || mode == "silent" {
+				wantStatus, wantResult = taskcore.StatusFailed, ""
+			}
+			got := childFor(t, s, "dev")
+			if got.Status != wantStatus || got.Result != wantResult || feedbackCount(core, root.ID) != 1 {
+				t.Fatal(got)
+			}
+		})
+	}
 }
 
 func TestManagerReviewsEveryChildBeforeExplicitDispatch(t *testing.T) {
@@ -1097,5 +1149,147 @@ func TestDuplicateReportDoesNotReplayDelivery(t *testing.T) {
 	}
 	if len(*projections) != delivered {
 		t.Fatalf("duplicate report replayed %d deliveries, want 0", len(*projections)-delivered)
+	}
+}
+
+func TestDispatchGuardAndCumulativeCheckpoint(t *testing.T) {
+	s, core, _, _ := fixture(t)
+	root := rootTask(t, s)
+	if err := s.Plan(root.RoomID, root.ID, "build", standardPlan()[:1], true); err != nil {
+		t.Fatal(err)
+	}
+	c := childFor(t, s, "dev")
+	if err := s.Dispatch(c.RoomID, c.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	c = childFor(t, s, "dev")
+	g := s.WorkerDispatch(c)
+	if !g.Current() {
+		t.Fatal("new dispatch blocked")
+	}
+	p := contract.WorkerCheckpoint{TurnID: "turn-a", Tools: 10, Tokens: 50000, Note: "artifact ready"}
+	if err := g.Checkpoint(p, false); err != nil {
+		t.Fatal(err)
+	}
+	p.Tools = 80
+	if err := g.Checkpoint(p, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WorkerFailed(c.RoomID, c.ID, "dev", c.Attempt, "", "failed"); err != nil {
+		t.Fatal(err)
+	}
+	if g.Current() {
+		t.Fatal("admitted stale correction")
+	}
+	if err := s.Dispatch(c.RoomID, c.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if g.Current() {
+		t.Fatal("previous dispatch revived")
+	}
+	c = childFor(t, s, "dev")
+	if c.CheckpointNote != "artifact ready" || c.Result != "" {
+		t.Fatalf("checkpoint lost or published: %+v", c)
+	}
+	p.TurnID = "turn-b"
+	p.Note = ""
+	if err := s.WorkerDispatch(c).Checkpoint(p, true); err == nil || err.Code != contract.ErrorTaskBudget {
+		t.Fatal(err)
+	}
+	if got := childFor(t, s, "dev"); got.CheckpointTurn != "turn-b" || got.CheckpointNote != "" || got.CheckpointAttempt != c.Attempt {
+		t.Fatalf("stale checkpoint: %q for %q", got.CheckpointNote, got.CheckpointTurn)
+	}
+	saved, _ := core.Get(root.ID)
+	if saved.WorkerTools != 160 || saved.WorkerTokens != 100000 {
+		t.Fatal(saved)
+	}
+	if err := s.WorkerFailed(c.RoomID, c.ID, "dev", c.Attempt, "", "failed"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Dispatch(c.RoomID, c.ID, ""); !errors.Is(err, ErrWorkerBudget) {
+		t.Fatal(err)
+	}
+}
+
+func TestConcurrentWorkerBudget(t *testing.T) {
+	for _, limit := range []string{"tools", "tokens"} {
+		t.Run(limit, func(t *testing.T) {
+			s, core, _, _ := fixture(t)
+			root := rootTask(t, s)
+			plan := standardPlan()
+			plan[1].DependsOnRefs = nil
+			if err := s.Plan(root.RoomID, root.ID, "build", plan, true); err != nil {
+				t.Fatal(err)
+			}
+			guards := []*DispatchGuard{}
+			for _, actor := range []string{"dev", "qa"} {
+				c := childFor(t, s, actor)
+				if err := s.Dispatch(c.RoomID, c.ID, ""); err != nil {
+					t.Fatal(err)
+				}
+				guards = append(guards, s.WorkerDispatch(childFor(t, s, actor)))
+			}
+			if err := core.Mutate(root.ID, func(a *taskcore.Snapshot, _ func() (string, error)) error {
+				if limit == "tools" {
+					a.Root.WorkerTools = a.Root.WorkerToolLimit - 10
+				} else {
+					a.Root.WorkerTokens = a.Root.WorkerTokenLimit - 10
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			before, _ := core.Get(root.ID)
+			var wg sync.WaitGroup
+			results := make(chan *contract.TurnError, 2)
+			for _, g := range guards {
+				wg.Go(func() { results <- g.Checkpoint(contract.WorkerCheckpoint{TurnID: "one", Tools: 9, Tokens: 9}, false) })
+			}
+			wg.Wait()
+			close(results)
+			blocked := 0
+			for e := range results {
+				if e != nil {
+					if e.Code != contract.ErrorTaskBudget {
+						t.Fatal(e)
+					}
+					blocked++
+				}
+			}
+			if blocked != 1 {
+				t.Fatalf("budget blocked %d workers, want one", blocked)
+			}
+			for _, g := range guards {
+				if e := g.Checkpoint(contract.WorkerCheckpoint{TurnID: "one", Tools: 9, Tokens: 9}, true); e == nil || e.Code != contract.ErrorTaskBudget {
+					t.Fatalf("missing shared budget: %v", e)
+				}
+			}
+			after, _ := core.Get(root.ID)
+			if after.WorkerTools != before.WorkerTools+18 || after.WorkerTokens != before.WorkerTokens+18 {
+				t.Fatal("checkpoint lost or double charged")
+			}
+		})
+	}
+}
+func TestDispatchGuardHonorsPauseOfClaimedTask(t *testing.T) {
+	s, _, _, _ := fixture(t)
+	root := rootTask(t, s)
+	if err := s.Plan(root.RoomID, root.ID, "build", standardPlan()[:1], true); err != nil {
+		t.Fatal(err)
+	}
+	c := childFor(t, s, "dev")
+	if err := s.Dispatch(c.RoomID, c.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	mustUpdate(t, s, c.ID, "dev", taskcore.StatusInProgress, "", "")
+	g := s.WorkerDispatch(childFor(t, s, "dev"))
+	if !g.Current() {
+		t.Fatal("inactive before pause")
+	}
+	if err := s.PauseByUser(root.RoomID, root.ID, "manager", 0); err != nil {
+		t.Fatal(err)
+	}
+	if g.Current() {
+		t.Fatal("claimed worker admitted after pause")
 	}
 }

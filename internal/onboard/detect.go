@@ -14,7 +14,7 @@ import (
 )
 
 var (
-	loadIMBootstrap      = im.LoadBootstrap
+	loadIMBootstrap      = im.LoadBootstrapRoster
 	openParticipantStore = participant.NewStore
 	openAgentState       = func(cfg config.Config, path, managerImage string) (agentStateReader, error) {
 		return agent.NewControllerWithLLM(

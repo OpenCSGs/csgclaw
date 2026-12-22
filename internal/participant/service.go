@@ -97,6 +97,31 @@ func (s *Service) CreateWithStatus(ctx context.Context, req CreateRequest) (apit
 		return apitypes.Participant{}, false, err
 	}
 	defer release()
+	if normalized.Channel == ChannelCSGClaw && normalized.Type == TypeAgent && normalized.AgentBinding.Mode == BindingModeReuse &&
+		strings.TrimSpace(req.ID) == "" && strings.TrimSpace(req.ChannelUser.Ref) == "" && strings.TrimSpace(req.AgentBinding.AgentID) != "" {
+		// An omitted identity asks for the worker's existing local binding.
+		// Explicit aliases and bindings on other channels remain independent.
+		bindings := s.store.List(ListOptions{Channel: ChannelCSGClaw, Type: TypeAgent, AgentID: agent.CanonicalID(normalized.AgentBinding.AgentID)})
+		if len(bindings) == 1 {
+			return bindings[0], false, nil
+		}
+		if len(bindings) > 1 {
+			match := -1
+			for i, item := range bindings {
+				if item.Name != normalized.Name {
+					continue
+				}
+				if match >= 0 {
+					return apitypes.Participant{}, false, fmt.Errorf("multiple local identities match agent %s; specify the participant ID", normalized.AgentBinding.AgentID)
+				}
+				match = i
+			}
+			if match >= 0 {
+				return bindings[match], false, nil
+			}
+			return apitypes.Participant{}, false, fmt.Errorf("agent %s already has multiple local identities; specify the participant ID", normalized.AgentBinding.AgentID)
+		}
+	}
 	if existing, ok := s.store.Get(normalized.Channel, normalized.ID); ok {
 		if !normalized.reconcile || existing.Type != TypeAgent ||
 			(req.ChannelUser.Ref != "" && normalized.ChannelUser.Ref != canonicalUserID(existing.ChannelUserRef)) ||
@@ -1342,29 +1367,6 @@ func (s *Service) ensureChannelIdentity(_ context.Context, req normalizedCreateR
 	return err
 }
 
-func csgclawHandleForParticipant(req normalizedCreateRequest) string {
-	for _, value := range []string{req.ChannelUser.Ref, req.ID} {
-		value = strings.TrimSpace(value)
-		for {
-			next := value
-			for _, prefix := range []string{"user-", "pt-", "agent-", "u-"} {
-				if strings.HasPrefix(next, prefix) {
-					next = strings.TrimPrefix(next, prefix)
-					break
-				}
-			}
-			if next == value {
-				break
-			}
-			value = next
-		}
-		if value != "" {
-			return value
-		}
-	}
-	return strings.TrimSpace(req.Name)
-}
-
 func normalizeChannel(channel string) string {
 	switch strings.ToLower(strings.TrimSpace(channel)) {
 	case "", ChannelCSGClaw:
@@ -1450,9 +1452,7 @@ func slugify(raw string) string {
 
 func randomSuffix() string {
 	var raw [5]byte
-	if _, err := rand.Read(raw[:]); err != nil {
-		return fmt.Sprintf("%d", time.Now().UnixNano())
-	}
+	rand.Read(raw[:])
 	return strings.ToLower(strings.TrimRight(base32.StdEncoding.EncodeToString(raw[:]), "="))[:6]
 }
 

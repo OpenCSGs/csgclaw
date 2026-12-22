@@ -2,18 +2,31 @@ package apps
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
+
+// A catalog revision is a numeric cache key. Use a random initial
+// generation across launches and keep updates ordered within the process.
+var catalogRevision atomic.Uint64
+
+func init() {
+	var seed [8]byte
+	rand.Read(seed[:])
+	catalogRevision.Store(binary.LittleEndian.Uint64(seed[:]) >> 1)
+}
 
 type platformTool struct {
 	tool    *mcp.Tool
@@ -43,7 +56,7 @@ func (s *Service) gatewayLocked(agentID string) *gateway {
 			return next(ctx, method, req)
 		}
 	})
-	g := &gateway{server: server, revision: uint64(time.Now().UnixNano()), readOnly: s.isReadOnly(agentID), platformTools: map[string]platformTool{}}
+	g := &gateway{server: server, revision: catalogRevision.Add(1), readOnly: s.isReadOnly(agentID), platformTools: map[string]platformTool{}}
 	transport := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{JSONResponse: true, SessionTimeout: 30 * time.Minute, Logger: quietLogger})
 	g.handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { s.refreshReadOnly(agentID); transport.ServeHTTP(w, r) })
 	s.gateways[agentID] = g
@@ -68,7 +81,7 @@ func (s *Service) RegisterTool(agentID string, tool *mcp.Tool, handler mcp.ToolH
 	s.mu.Lock()
 	g := s.gatewayLocked(agentID)
 	s.registerToolLocked(g, agentID, tool, handler)
-	g.revision++
+	g.revision = catalogRevision.Add(1)
 	s.mu.Unlock()
 }
 
@@ -119,7 +132,7 @@ func (s *Service) refreshAppsLocked(agentID string, g *gateway) {
 			}
 		}
 	}
-	g.revision++
+	g.revision = catalogRevision.Add(1)
 }
 
 func (s *Service) notify(agentID string, revision uint64) {
@@ -159,7 +172,7 @@ func (s *Service) detachConnectionLocked(e *entry) uint64 {
 	}
 	g := s.gatewayLocked(e.record.AgentID)
 	g.server.RemoveTools(conn.toolNames...)
-	g.revision++
+	g.revision = catalogRevision.Add(1)
 	return g.revision
 }
 
@@ -170,7 +183,7 @@ func (s *Service) attachLocked(e *entry) uint64 {
 	}
 	g := s.gatewayLocked(e.record.AgentID)
 	s.attachToolsLocked(e, g)
-	g.revision++
+	g.revision = catalogRevision.Add(1)
 	return g.revision
 }
 
@@ -389,7 +402,7 @@ func (s *Service) ReplacePlatformTools(agentID string, registrations []PlatformR
 		g.readOnly = readOnly
 		s.refreshAppsLocked(agentID, g)
 	} else {
-		g.revision++
+		g.revision = catalogRevision.Add(1)
 	}
 	previous := g.platformTools
 	g.platformTools = make(map[string]platformTool, len(registrations))

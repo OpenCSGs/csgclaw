@@ -55,6 +55,7 @@ func (h *Handler) handleCreateTeam(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	created, err := svc.CreateTeamWithMembers(team.CreateTeamWithMembersInput{
+		RequestID:          req.RequestID,
 		Title:              strings.TrimSpace(req.Title),
 		Description:        strings.TrimSpace(req.Description),
 		CollaborationGuide: req.CollaborationGuide,
@@ -66,7 +67,9 @@ func (h *Handler) handleCreateTeam(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp := apiTeamWithPresenter(created, h.newTeamIdentityPresenter())
-	h.publishTeamEvent(im.EventTypeTeamCreated, resp)
+	if !created.Replayed {
+		h.publishTeamEvent(im.EventTypeTeamCreated, resp)
+	}
 	writeJSON(w, http.StatusCreated, resp)
 }
 

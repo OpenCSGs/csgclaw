@@ -56,8 +56,15 @@ type Manager struct {
 	unsubscribe func()
 
 	reconcileMu sync.Mutex
+	failures    map[string]bindingFailure // guarded by reconcileMu
 	mu          sync.Mutex
 	active      map[string]*activeWorker
+}
+
+type bindingFailure struct {
+	fingerprint string
+	count       int
+	retry       time.Time
 }
 
 type activeWorker struct {
@@ -234,9 +241,33 @@ func (m *Manager) Reconcile(ctx context.Context) error {
 			continue
 		}
 	}
+	for id := range m.failures {
+		if _, want := desired[id]; !want {
+			delete(m.failures, id)
+		}
+	}
 	for id, resolved := range desired {
+		fingerprint := resolved.Fingerprint()
+		failure := m.failures[id]
+		if failure.fingerprint != fingerprint {
+			failure = bindingFailure{fingerprint: fingerprint}
+		}
+		if time.Now().Before(failure.retry) {
+			continue
+		}
 		if err := m.start(ctx, id, resolved); err != nil {
 			outErr = errors.Join(outErr, err)
+			if ctx.Err() == nil {
+				if m.failures == nil {
+					m.failures = make(map[string]bindingFailure)
+				}
+				failure.count++
+				failure.retry = time.Now().Add(min(5*time.Minute, m.interval<<min(failure.count, 4)))
+				m.failures[id] = failure
+				slog.Warn("Feishu binding start deferred", "binding_id", id, "failures", failure.count, "next_retry", failure.retry)
+			}
+		} else {
+			delete(m.failures, id)
 		}
 	}
 	return errors.Join(snapshotErr, outErr)

@@ -1,3 +1,4 @@
+import { createUUID } from "@/shared/lib/uuid";
 export const AGENT_SESSION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._~-]{0,127}$/;
 
 export type AgentSessionRole = "user" | "assistant";
@@ -39,10 +40,7 @@ export function isValidAgentSessionID(value: unknown): value is string {
 }
 
 export function createAgentSessionID(): string {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return crypto.randomUUID();
-  }
-  return `session-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+  return createUUID();
 }
 
 export function agentSessionConversationLabel(sessionId: string, agentName: string, agentId: string): string {

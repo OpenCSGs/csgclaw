@@ -166,11 +166,29 @@ func (s *Service) RecordAgentLifecycle(id, key, transition string) error {
 }
 
 func (s *Service) appendAgentLifecycleEventLocked(room *Room, user User, key, transition string) (Message, bool) {
-	digest := sha256.Sum256([]byte(room.ID + "\x00" + user.ID + "\x00" + key + "\x00" + transition))
+	// Preserve the legacy idempotency key for existing notices. A later
+	// opposite transition starts a new cycle even when the clock repeats.
+	keyData := room.ID + "\x00" + user.ID + "\x00" + key + "\x00" + transition
+	digest := sha256.Sum256([]byte(keyData))
 	id := fmt.Sprintf("msg-agent-%x", digest[:16])
-	for _, message := range room.Messages {
-		if message.ID == id {
+	for i := len(room.Messages) - 1; i >= 0; i-- {
+		prev := &room.Messages[i]
+		if prev.ID == id {
 			return Message{}, false
+		}
+		if prev.Event == nil || !slices.Contains(prev.Event.TargetIDs, user.ID) {
+			continue
+		}
+		if (key == AgentArchivedEventKey && prev.Event.Key == AgentRestoredEventKey) ||
+			(key == AgentRestoredEventKey && prev.Event.Key == AgentArchivedEventKey) {
+			digest = sha256.Sum256([]byte(keyData + "\x00" + prev.ID))
+			id = fmt.Sprintf("msg-agent-%x", digest[:16])
+			for _, later := range room.Messages[i+1:] {
+				if later.ID == id {
+					return Message{}, false
+				}
+			}
+			break
 		}
 	}
 	message := s.newMessage(id, s.currentUserID, MessageKindEvent, "")

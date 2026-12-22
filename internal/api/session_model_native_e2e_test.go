@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"csgclaw/internal/testhome"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -137,8 +139,27 @@ func TestNativeSessionModelCompactionThroughBridge(t *testing.T) {
 				if _, err := b.controller.Start(b.ctx, b.agentID); err != nil {
 					t.Fatal(err)
 				}
-				if b.pid() == initial {
-					t.Fatal("App Server did not restart")
+				if b.pid() != initial {
+					t.Fatal("restarting one Agent replaced the shared app-server")
+				}
+				// Exercise a real process replacement separately from the logical restart.
+				process, err := os.FindProcess(initial)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := process.Kill(); err != nil {
+					t.Fatal(err)
+				}
+				deadline := time.Now().Add(15 * time.Second)
+				for {
+					status := b.runtime.AppServerStatus()
+					if status.State == "ready" && status.PID != initial && status.Agents > 0 {
+						break
+					}
+					if time.Now().After(deadline) {
+						t.Fatalf("app-server did not recover: %+v", status)
+					}
+					time.Sleep(20 * time.Millisecond)
 				}
 			}
 			pid := b.pid()
@@ -252,10 +273,22 @@ func newNativeSessionModelBridge(t *testing.T, defaultEffort string, officialGat
 	}
 	// Production wiring resolves the bundled CLI beside the Go test executable.
 	bundled := filepath.Join(filepath.Dir(executable), "codex")
-	if err := os.Symlink(binary, bundled); err != nil {
-		t.Fatal(err)
+	link := os.Symlink
+	if runtime.GOOS == "windows" {
+		// A same-volume hard link works without Developer Mode or the
+		// symlink privilege and matches the shipped Windows filename.
+		bundled += ".exe"
+		link = os.Link
 	}
-	t.Cleanup(func() { _ = os.Remove(bundled) })
+	if err := link(binary, bundled); err != nil {
+		src, srcErr := os.Stat(binary)
+		dst, dstErr := os.Stat(bundled)
+		if srcErr != nil || dstErr != nil || !os.SameFile(src, dst) {
+			t.Fatal(err)
+		}
+	} else {
+		t.Cleanup(func() { _ = os.Remove(bundled) })
+	}
 
 	b := &nativeSessionModelBridge{t: t, threads: make(map[string]string)}
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -320,8 +353,7 @@ func newNativeSessionModelBridge(t *testing.T, defaultEffort string, officialGat
 	item.DesiredState = agent.DesiredStateRunning
 	item.AgentProfile = agent.AgentProfile{Provider: agent.ProviderAPI, ModelProviderID: "fixture", ModelID: "model-a", ReasoningEffort: defaultEffort, ProfileComplete: true}
 	if len(officialGateway) > 0 && officialGateway[0] {
-		t.Setenv("HOME", t.TempDir())
-		t.Setenv("USERPROFILE", t.TempDir())
+		testhome.Set(t, t.TempDir())
 		store, err := auth.DefaultStore()
 		if err != nil {
 			t.Fatal(err)

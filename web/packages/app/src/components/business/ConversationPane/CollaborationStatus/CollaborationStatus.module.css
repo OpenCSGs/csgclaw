@@ -149,13 +149,6 @@
 .member[data-problem] .detail {
   color: var(--danger);
 }
-.member[data-failure-guide] {
-  flex-wrap: wrap;
-}
-.failureGuide {
-  flex-basis: 100%;
-  padding: 0 6px 6px;
-}
 .pulse {
   display: flex;
   align-items: center;

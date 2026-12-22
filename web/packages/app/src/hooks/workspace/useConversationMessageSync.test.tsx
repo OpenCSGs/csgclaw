@@ -444,3 +444,28 @@ it("recovers to the next visible ID when the oldest cursor was deleted", async (
   });
   expect(h.ids()[0]).toBe("81");
 });
+
+it("formats each directory page before merging it, keeping the latest entries interactive", async () => {
+  const entry = (id: string) => ({
+    id,
+    sender_id: "human",
+    created_at: "2026-01-01",
+    label: "**Prompt**",
+    preview: "[Link](https://example.org)",
+  });
+  const api = vi.mocked(fetchMessageOutline);
+  api
+    .mockReset()
+    .mockResolvedValueOnce(Array.from({ length: 200 }, (_, i) => entry(String(i))))
+    .mockResolvedValueOnce([entry("past")]);
+  vi.mocked(fetchTranscriptPage).mockResolvedValueOnce({ messages: [message("tail")], has_more: true, etag: '"tail"' });
+  const { result } = setup();
+  await act(async () => {});
+  expect(result.current.outline).toHaveLength(200);
+  expect(result.current.outline?.[0]).toMatchObject({ id: "0", label: "Prompt", preview: "Link" });
+  await act(() => vi.advanceTimersByTimeAsync(40));
+  expect(api.mock.calls[1]?.[2]).toBe("0");
+  expect(result.current.outline).toHaveLength(201);
+  expect(result.current.outline?.[0]).toMatchObject({ id: "past", label: "Prompt", preview: "Link" });
+  api.mockReset().mockResolvedValue([]);
+});

@@ -300,6 +300,9 @@ func summarizeSkillDir(skillDir, skillName string, requireMetadata bool) (SkillS
 	if info.IsDir() {
 		return SkillSummary{}, ErrSKILLMDMissing
 	}
+	if info.Size() == 0 {
+		return SkillSummary{}, fmt.Errorf("%w: empty SKILL.md", ErrSkillArchiveInvalid)
+	}
 	metadata, err := readSkillMetadata(skillFile)
 	if err != nil {
 		if errors.Is(err, errSkillMetadataInvalid) {

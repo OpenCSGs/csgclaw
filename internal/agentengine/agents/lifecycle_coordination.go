@@ -18,11 +18,17 @@ func (s *Controller) acquireAgentLifecycle(ctx context.Context, id string) (cont
 	if s == nil {
 		return ctx, nil, fmt.Errorf("agent controller is required")
 	}
+	if err := s.checkSkillRecovery(id); err != nil {
+		return ctx, nil, err
+	}
 	return s.LifecycleCoordinator().Mutation(ctx, canonicalAgentID(id))
 }
 func (s *Controller) WithAgentLifecycle(ctx context.Context, id string, operation func(context.Context) error) error {
 	if s == nil {
 		return fmt.Errorf("agent controller is required")
+	}
+	if err := s.checkSkillRecovery(id); err != nil {
+		return err
 	}
 	return s.LifecycleCoordinator().Mutate(ctx, canonicalAgentID(id), operation)
 }

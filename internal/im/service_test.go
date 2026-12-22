@@ -1951,7 +1951,16 @@ func TestEnsureBootstrapStateMigratesLegacyAdminReferences(t *testing.T) {
 	if containsUserID(loaded.Users, "u-admin") {
 		t.Fatal("legacy admin user u-admin still exists")
 	}
-	room := loaded.Rooms[0]
+	// Bootstrap may also create the Manager DM. Equal timestamps on Windows
+	// do not establish an order between it and the migrated group.
+	index := slices.IndexFunc(loaded.Rooms, func(room Room) bool { return room.ID == "room-1" })
+	if index < 0 {
+		t.Fatal("missing migrated room-1")
+	}
+	room := loaded.Rooms[index]
+	if len(room.Messages) != 1 || room.Messages[0].ID != "msg-1" {
+		t.Fatal("missing original message in migrated room")
+	}
 	if !containsUserIDInRoom(room, "user-admin") || slices.Contains(room.Members, "u-admin") {
 		t.Fatalf("room.Members = %+v, want admin only", room.Members)
 	}

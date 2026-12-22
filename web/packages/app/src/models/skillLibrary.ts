@@ -40,6 +40,7 @@ export function skillMetadataLabel(skill: SkillSummary, t: TranslateFn): string 
 // the affected card instead of only in the list-level banner.
 export function skillReadErrorMessage(error: string | undefined, t: TranslateFn): string {
   if (!error) return "";
+  if (error === "missing_metadata") return t("agentSkillMetadataMissing");
   if (error === "metadata_unavailable") return t("agentSkillMetadataUnavailableDetail");
   if (error === "invalid_metadata") return t("agentSkillInvalidMetadataDetail");
   return t("skillCheckErrorDetail", { error });

@@ -138,7 +138,10 @@ export function ChatSidePanel({
       : withTasks;
   const [browserError, setBrowserError] = useState(false);
   const [closingBrowser, setClosingBrowser] = useState(false);
-  const browsers = useRoomBrowsers(roomID);
+  const browsers = useRoomBrowsers(
+    roomID,
+    state.open && !suspended && state.tabs.some((tab) => tab.kind === "browser" && tab.id === state.activeID),
+  );
   const knownBrowsers = useRef({ roomID, ids: new Set<string>() });
   useEffect(() => {
     if (knownBrowsers.current.roomID !== roomID) knownBrowsers.current = { roomID, ids: new Set() };

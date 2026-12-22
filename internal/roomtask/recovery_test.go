@@ -171,6 +171,37 @@ func TestUserStopOnlyAffectsCurrentWorkerAttempt(t *testing.T) {
 	}
 }
 
+func TestVerifyUnconfirmedStopRequiresStoppingParentAndExactAttempt(t *testing.T) {
+	s, _, _, _ := fixture(t)
+	root := rootTask(t, s)
+	if err := s.Plan("room-a", root.ID, "", standardPlan(), true); err != nil {
+		t.Fatal(err)
+	}
+	dev := childFor(t, s, "dev")
+	if err := s.Dispatch("room-a", dev.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	mustUpdate(t, s, dev.ID, "dev", taskcore.StatusInProgress, "", "")
+	if err := s.ResolveRecovery("room-a", dev.ID, 1, "assessment"); err == nil {
+		t.Fatal("recovery stopped active work without a stop request")
+	}
+	if err := s.RequestStop("room-a", root.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ResolveRecovery("room-a", dev.ID, 2, "assessment"); err == nil {
+		t.Fatal("accepted stale attempt")
+	}
+	if err := s.ResolveRecovery("room-a", dev.ID, 1, "checked saved files and confirmed the execution ended"); err != nil {
+		t.Fatal(err)
+	}
+	if got := childFor(t, s, "dev"); got.Status != taskcore.StatusCancelled || got.RecoveryRequired {
+		t.Fatal(got)
+	}
+	if _, err := s.Report("room-a", root.ID, "stopped", "Saved work retained."); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestRoomStopWaitsForExactAttemptAndPreservesResults(t *testing.T) {
 	s, _, _, _ := fixture(t)
 	root := rootTask(t, s)

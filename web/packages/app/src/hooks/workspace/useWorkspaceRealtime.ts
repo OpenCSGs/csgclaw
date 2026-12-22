@@ -150,7 +150,7 @@ export function useWorkspaceRealtime({
     function handleEvent(payload: IMServerEvent) {
       const current = refs.current;
       if (payload.type === "connection.open") {
-        scheduleRefresh({ bootstrap: true, scheduledTasks: true });
+        scheduleRefresh({ bootstrap: true, scheduledTasks: true, agents: true, teams: true });
       }
       if (payload.type === "scheduled_task.changed") {
         scheduleRefresh({ scheduledTasks: true });

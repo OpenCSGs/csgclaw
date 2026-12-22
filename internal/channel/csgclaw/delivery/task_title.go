@@ -44,13 +44,14 @@ func NewTaskTitleCallback(ctx context.Context, rooms *im.Service, models TaskTit
 				slog.Debug("task title model unavailable", "room_id", turn.RoomID)
 				return
 			}
-			for range 2 {
+			for attempt := 1; attempt <= 2; attempt++ {
 				if ctx.Err() != nil || !rooms.TaskTitlePending(turn.RoomID, turn.SourceMessageID) {
 					return
 				}
 				titleCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 				title, err := model.GenerateTaskTitle(titleCtx, turn.AgentID, profile, question, answer)
-				completed := err == nil && titleCtx.Err() == nil
+				completed := err == nil && titleCtx.Err() == nil && strings.TrimSpace(title) != ""
+				slog.Debug("task title attempt", "room_id", turn.RoomID, "source_id", turn.SourceMessageID, "attempt", attempt, "completed", completed)
 				cancel()
 				if !completed {
 					continue
@@ -60,7 +61,12 @@ func NewTaskTitleCallback(ctx context.Context, rooms *im.Service, models TaskTit
 				}
 				return
 			}
-			slog.Debug("task title generation failed", "room_id", turn.RoomID)
+			if ctx.Err() == nil {
+				if err := rooms.KeepTaskTitle(turn.RoomID, turn.SourceMessageID); err != nil {
+					slog.Warn("save fallback task title failed", "room_id", turn.RoomID)
+				}
+				slog.Debug("task title generation failed", "room_id", turn.RoomID)
+			}
 		}()
 	}
 }

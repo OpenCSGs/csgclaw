@@ -11,12 +11,8 @@ func (h *Handler) roomTaskIDForSource(roomID string, value any) string {
 	if id := h.roomTaskSvc.SourceTaskID(roomID, source); id != "" {
 		return id
 	}
-	if room, ok := h.im.Room(roomID); ok {
-		for _, m := range room.Messages {
-			if m.ID == source {
-				return taskmeta.ID(m.Metadata)
-			}
-		}
+	if m, ok := h.im.MessageBody(roomID, source); ok {
+		return taskmeta.ID(m.Metadata)
 	}
 	return ""
 }
@@ -29,12 +25,8 @@ func (h *Handler) roomTaskAttemptForSource(roomID string, value any) int {
 	if attempt := h.roomTaskSvc.SourceAttempt(roomID, source); attempt > 0 {
 		return attempt
 	}
-	if room, ok := h.im.Room(roomID); ok {
-		for _, m := range room.Messages {
-			if m.ID == source {
-				return taskmeta.Attempt(m.Metadata)
-			}
-		}
+	if m, ok := h.im.MessageBody(roomID, source); ok {
+		return taskmeta.Attempt(m.Metadata)
 	}
 	return 0
 }

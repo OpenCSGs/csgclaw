@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"csgclaw/internal/activity"
@@ -202,4 +203,17 @@ func TestPermissionBrokerCancelSessionCancelsPendingRequests(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("broker request did not return")
 	}
+}
+
+func TestBrokersDoNotReuseRequestIDs(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a, b := NewPermissionBroker(nil), NewPermissionBroker(nil)
+		if a.nextRequestID() == b.nextRequestID() {
+			t.Fatal("permission ID repeated across brokers")
+		}
+		x, y := NewUserInputBroker(nil), NewUserInputBroker(nil)
+		if x.nextRequestID() == y.nextRequestID() {
+			t.Fatal("question ID repeated across brokers")
+		}
+	})
 }

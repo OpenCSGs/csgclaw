@@ -31,6 +31,7 @@ describe("tasks API", () => {
     const fetchMock = mockFetch();
 
     await createTeamRequest({
+      request_id: "same-create",
       lead_agent_id: "u-manager",
       member_agent_ids: ["u-worker"],
       title: "release",
@@ -46,6 +47,7 @@ describe("tasks API", () => {
     const init = fetchMock.mock.calls[0]?.[1];
     const body = JSON.parse(String(init?.body));
     expect(body).toMatchObject({
+      request_id: "same-create",
       lead_agent_id: "u-manager",
       member_agent_ids: ["u-worker"],
       title: "release",

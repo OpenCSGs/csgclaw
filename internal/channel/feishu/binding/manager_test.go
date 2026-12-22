@@ -504,3 +504,37 @@ func waitForWorkers(t *testing.T, factory *testWorkerFactory, want int) {
 	factory.mu.Unlock()
 	t.Fatalf("workers = %d, want at least %d", got, want)
 }
+
+type unavailableWorkerFactory struct{ calls int }
+
+func (f *unavailableWorkerFactory) NewWorker(Resolved) (Worker, error) {
+	f.calls++
+	return nil, errors.New("offline")
+}
+
+func TestBindingBackoffResetsForNewCredentials(t *testing.T) {
+	agents := &testAgents{items: []agentengine.Agent{hostedAgent("agent-1")}}
+	provider := &testProvider{entries: map[string]struct {
+		participant string
+		app         feishu.AppConfig
+	}{"agent-1": {participant: "bot-1", app: feishu.AppConfig{AppID: "app", AppSecret: "first"}}}}
+	factory := &unavailableWorkerFactory{}
+	m, err := NewManager(ManagerOptions{Agents: agents, Provider: provider, Workers: factory})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = m.Reconcile(t.Context()); err == nil || factory.calls != 1 {
+		t.Fatal(err, factory.calls)
+	}
+	_ = m.Reconcile(t.Context())
+	if factory.calls != 1 {
+		t.Fatal("retried without backoff")
+	}
+	next := provider.entries["agent-1"]
+	next.app.AppSecret = "second"
+	provider.entries["agent-1"] = next
+	_ = m.Reconcile(t.Context())
+	if factory.calls != 2 {
+		t.Fatal("changed credentials still blocked")
+	}
+}

@@ -3,6 +3,8 @@ package roomtask
 import (
 	"fmt"
 	"log/slog"
+	"strconv"
+	"strings"
 	"time"
 
 	"csgclaw/internal/diagnostics"
@@ -24,16 +26,31 @@ func (e *DeliveryError) Unwrap() error { return e.Err }
 
 func eventID(root string, seq int64) string { return fmt.Sprintf("task:%s:event:%d", root, seq) }
 
+// Resolve only a committed event belonging to the requested room. Normal
+// chat sources do not require enumerating the room's entire task history.
+func (s *Service) sourceEvent(room, source string) (taskcore.Task, taskcore.TaskEvent, bool) {
+	var zero taskcore.Task
+	var empty taskcore.TaskEvent
+	id, ok := strings.CutPrefix(source, "task:")
+	if !ok {
+		return zero, empty, false
+	}
+	rootID, n, ok := strings.Cut(id, ":event:")
+	seq, err := strconv.ParseInt(n, 10, 64)
+	if !ok || err != nil || seq <= 0 || eventID(rootID, seq) != source {
+		return zero, empty, false
+	}
+	root, ok := s.Get(room, rootID)
+	if !ok || root.ParentID != "" {
+		return zero, empty, false
+	}
+	e, found := s.core.Event(rootID, seq)
+	return root, e, found
+}
 func (s *Service) SourceTaskID(room, source string) string {
-	for _, root := range s.List(room) {
-		if root.ParentID != "" {
-			continue
-		}
-		for _, e := range s.core.Events(root.ID) {
-			if (e.Type == EventDispatched || e.Type == EventFeedback) && eventID(root.ID, e.Seq) == source {
-				return e.TaskID
-			}
-		}
+	_, e, ok := s.sourceEvent(room, source)
+	if ok && (e.Type == EventDispatched || e.Type == EventFeedback) {
+		return e.TaskID
 	}
 	return ""
 }
@@ -46,7 +63,7 @@ func (s *Service) projection(root taskcore.Task, e taskcore.TaskEvent, r Roster)
 	p := Projection{ID: eventID(root.ID, e.Seq), RoomID: r.RoomID, TaskID: e.TaskID, SenderID: r.ManagerID, TargetID: e.TargetID, Title: e.Summary, Content: e.Summary, Attempt: e.Attempt}
 	switch e.Type {
 	case EventDispatched:
-		if root.UserPaused || t.Status != taskcore.StatusAssigned || t.DispatchedAt == nil || e.Attempt != t.Attempt || !worker(r, t.AssignedTo) {
+		if root.UserPaused || Terminal(root.Status) || root.Status == taskcore.StatusStopping || t.RecoveryRequired || t.Status != taskcore.StatusAssigned || t.DispatchedAt == nil || e.Attempt != t.Attempt || !worker(r, t.AssignedTo) {
 			return p, false
 		}
 		p.Kind = "task_assigned"
@@ -131,6 +148,9 @@ func (s *Service) RetryDelivery(room string) (deliveryErr error) {
 		if root.ParentID != "" {
 			continue
 		}
+		if root.ReportStatus == "delivered" {
+			continue
+		}
 		for _, e := range s.core.Events(root.ID) {
 			p, ok := s.projection(root, e, r)
 			if !ok {
@@ -183,19 +203,12 @@ func (s *Service) ResolveProjection(room, messageID, kind, target string) (strin
 	if err != nil {
 		return "", false
 	}
-	for _, root := range s.List(room) {
-		if root.ParentID != "" {
-			continue
-		}
-		for _, e := range s.core.Events(root.ID) {
-			if eventID(root.ID, e.Seq) != messageID {
-				continue
-			}
-			p, ok := s.projection(root, e, r)
-			return p.TaskID, ok && p.Kind == kind && p.TargetID == target
-		}
+	root, e, found := s.sourceEvent(room, messageID)
+	if !found {
+		return "", false
 	}
-	return "", false
+	p, ok := s.projection(root, e, r)
+	return p.TaskID, ok && p.Kind == kind && p.TargetID == target
 }
 
 // ResolveMention validates an explicitly selected task. A room message with no

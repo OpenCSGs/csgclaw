@@ -71,6 +71,8 @@ func TestNativeRoomProfileCompactionAfterModelChange(t *testing.T) {
 	defer endpoint.Close()
 	profile := agentruntime.Profile{Provider: "api", ModelID: "fixture-a", BaseURL: endpoint.URL + "/v1", APIKey: "fixture", ReasoningEffort: "low", ModelMetadata: modelcap.Resolved{ContextWindow: 32000, ContextSource: "provider"}}
 	rt := New(Dependencies{
+		SharedHome: filepath.Join(home, "codex-shared"), DisableNativeMemory: true,
+
 		EventSink: NewEventSink(), BinaryProvider: fakeBinaryProvider{path: binary},
 		AgentHome: func(string) (string, error) { return filepath.Join(home, "agent"), nil },
 		ResolveAgent: func(agentruntime.Handle) (AgentRef, error) {
@@ -122,8 +124,8 @@ func TestNativeRoomProfileCompactionAfterModelChange(t *testing.T) {
 			t.Fatalf("context window = %d, want %d", usage.ContextWindow, step.window)
 		}
 		pid := live.cmd.Process.Pid
-		if previousPID == pid {
-			t.Fatal("room Profile change did not refresh the runtime")
+		if previousPID != 0 && previousPID != pid {
+			t.Fatal("room Profile change replaced the shared process")
 		}
 		previousPID, previousThread = pid, thread
 	}
@@ -182,6 +184,8 @@ func TestNativeCodexRoomTurnsOverlapWithSeparateRoutes(t *testing.T) {
 
 	base := agentruntime.Profile{Provider: "api", ModelID: "fixture-a", BaseURL: endpoint.URL + "/llm", APIKey: "fixture", ModelMetadata: modelcap.Resolved{ContextWindow: 32000, ContextSource: "provider"}}
 	rt := New(Dependencies{
+		SharedHome: filepath.Join(home, "codex-shared"), DisableNativeMemory: true,
+
 		BinaryProvider: fakeBinaryProvider{path: binary}, EventSink: NewEventSink(),
 		AgentHome: func(string) (string, error) { return filepath.Join(home, "agent"), nil },
 		ResolveAgent: func(agentruntime.Handle) (AgentRef, error) {

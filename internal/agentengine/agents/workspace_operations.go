@@ -159,6 +159,9 @@ func (s *WorkspaceService) agentWorkspaceRoot(agentID, runtimeKind string) (stri
 }
 
 func (s *WorkspaceService) agentSkillsRoot(agentID, runtimeKind string) (string, error) {
+	if err := s.checkSkillRecovery(agentID); err != nil {
+		return "", err
+	}
 	layout, err := s.agentLayout(agentID, runtimeKind)
 	if err != nil {
 		return "", err

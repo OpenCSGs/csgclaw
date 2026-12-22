@@ -256,3 +256,71 @@ func TestLogCollectionFailureRemainsVisibleAfterRestart(t *testing.T) {
 		t.Fatal("storage loss was silently forgotten on restart")
 	}
 }
+
+func BenchmarkModelBodyCapture(b *testing.B) {
+	s := New("")
+	record := s.Begin("room", "src", "", "agent", "turn")
+	ctx := WithRecord(context.Background(), record)
+	recorder := NewRecorder(ctx, "configured-fixture")
+	body := map[string]any{"input": strings.Repeat("Follow the user's instructions. Confirm the room and the active task.\n", 850)}
+	var tools []any
+	for i := 0; i < 180; i++ {
+		tools = append(tools, map[string]any{"name": "room_task", "description": "List active room tasks for the current user. Only return visible rooms.", "parameters": map[string]any{"type": "object", "properties": map[string]any{"name": map[string]any{"type": "string"}}}})
+	}
+	body["tools"] = tools
+	data, _ := json.Marshal(body)
+	fields := map[string]any{"body": json.RawMessage(data)}
+	b.SetBytes(int64(len(data)))
+	b.ReportAllocs()
+	for b.Loop() {
+		recorder.Capture("model.runtime_request", fields)
+	}
+}
+
+func TestContextRedactionMatchesFullRules(t *testing.T) {
+	for _, text := range []string{
+		"ordinary tool docs and 代码", "Authorization: Bearer fixture", "SET-COOKIE: session=test", "Paſſword=abcdef", "sEcReT=xyz", "tOKen: abc", "api_KEY=demo", "aCcEsS_Token: example", "refreshToken=value",
+		"bearer DEMO", "sk-example ghp_example github_pat_example", "https://user:pass@localhost", "-----BEGIN PRIVATE KEY-----\nbody\n-----END PRIVATE KEY-----",
+		`<extra_context type="agent_memory" trust="untrusted">private</extra_context>`,
+	} {
+		value := strings.Repeat("Prompt ", 38) + text + "\nnext line"
+		want := value
+		for _, rule := range contextRedactions {
+			want = rule.pattern.ReplaceAllString(want, rule.replacement)
+		}
+		if got := ProtectText(value); got != want {
+			t.Fatalf("inconsistent redaction of fixture %q", text)
+		}
+	}
+}
+
+func TestNativeIdentityCollisionRebindDeleteAndRestart(t *testing.T) {
+	dir := t.TempDir()
+	s := New(dir)
+	a := s.Begin("first", "msg", "", "worker", "turn")
+	a.Running()
+	b := s.Begin("second", "msg", "", "worker", "turn")
+	b.Running()
+	a.RuntimeRef("s", "t", "")
+	b.RuntimeRef("s", "t", "")
+	if s.Native("worker", "s", "t") != nil {
+		t.Fatal("ambiguous turn")
+	}
+	b.RuntimeRef("s", "t2", "")
+	if s.Native("worker", "s", "t") != a || s.Native("worker", "s", "t2") != b || s.Native("other", "s", "t") != nil {
+		t.Fatal("lost or crossed native binding")
+	}
+	s.DeleteRoom("first")
+	a.RuntimeRef("s", "orphan", "")
+	if s.Native("worker", "s", "t") != nil || s.Native("worker", "s", "orphan") != nil {
+		t.Fatal("deleted record retained")
+	}
+	b.Finish("succeeded")
+	if err := s.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	restored := New(dir)
+	if restored.Native("worker", "s", "t2") != nil || restored.native("worker", "s", "t2", false) == nil {
+		t.Fatal("restored binding did not respect active state")
+	}
+}

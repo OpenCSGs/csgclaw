@@ -2,7 +2,6 @@ package team
 
 import (
 	"context"
-	agent "csgclaw/internal/agentengine/agents"
 	"fmt"
 	"strings"
 )
@@ -139,17 +138,4 @@ func adapterChannel(adapter TeamChannelAdapter) string {
 		return ""
 	}
 	return strings.TrimSpace(adapter.Channel())
-}
-
-func isExecutionRoomAgentMember(member MemberProfile, leadParticipantID string) bool {
-	participantID := strings.TrimSpace(member.ID)
-	if participantID == "" || ParticipantIDsMatch(participantID, leadParticipantID) {
-		return false
-	}
-	role := strings.ToLower(strings.TrimSpace(member.Role))
-	switch role {
-	case agent.RoleWorker, agent.RoleAgent:
-		return true
-	}
-	return false
 }

@@ -24,10 +24,6 @@ func (h *Handler) requireTeamService(w http.ResponseWriter) (*team.Service, bool
 	return h.teamSvc, true
 }
 
-func (h *Handler) requireTeamComponents(w http.ResponseWriter) (*team.Service, team.TeamChannelAdapter, bool) {
-	return h.requireTeamComponentsForChannel(w, team.DefaultExecutionChannel)
-}
-
 func (h *Handler) requireTeamComponentsForChannel(w http.ResponseWriter, channel string) (*team.Service, team.TeamChannelAdapter, bool) {
 	svc, ok := h.requireTeamService(w)
 	if !ok {
@@ -151,14 +147,6 @@ func apiTeamWithPresenter(item team.TeamMeta, presenter teamIdentityPresenter) a
 	if presenter.agentState(resp.LeadAgentID) != "" {
 		resp.LeadAgentID = ""
 		resp.LeadAgentName = ""
-	}
-	return resp
-}
-
-func apiTeams(items []team.TeamMeta) []apitypes.Team {
-	resp := make([]apitypes.Team, 0, len(items))
-	for _, item := range items {
-		resp = append(resp, apiTeam(item))
 	}
 	return resp
 }

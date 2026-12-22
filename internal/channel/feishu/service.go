@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"csgclaw/internal/identity"
 	"csgclaw/internal/im"
 	"csgclaw/internal/slashcommand"
 	"csgclaw/internal/utils"
@@ -314,7 +315,7 @@ func (s *Service) CreateUser(req CreateUserRequest) (im.User, error) {
 	}
 	id := strings.TrimSpace(req.ID)
 	if id == "" {
-		id = fmt.Sprintf("fsu-%d", time.Now().UnixNano())
+		id = identity.NewID("fsu-")
 	}
 	role := strings.ToLower(strings.TrimSpace(req.Role))
 	if role == "" {
@@ -1330,7 +1331,7 @@ func (s *Service) SendMessage(req im.CreateMessageRequest) (im.Message, error) {
 		return im.Message{}, err
 	}
 
-	fallbackID := fmt.Sprintf("msg-%d", time.Now().UTC().UnixNano())
+	fallbackID := identity.NewID("msg-")
 	sent, err := s.sendMessage(context.Background(), app, SendMessageRequest{
 		ChatID:           roomID,
 		Content:          content,
@@ -2117,9 +2118,7 @@ func normalizeMembers(creatorID string, memberIDs []string) []string {
 
 func feishuRequestUUID() string {
 	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return fmt.Sprintf("csgclaw-%d", time.Now().UnixNano())
-	}
+	rand.Read(b[:])
 	return "csgclaw-" + hex.EncodeToString(b[:])
 }
 

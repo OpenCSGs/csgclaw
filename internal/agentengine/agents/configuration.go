@@ -112,7 +112,7 @@ func (s *Controller) UpdateAgentProfile(id string, profile AgentProfile) (AgentP
 
 	s.RefreshCatalogFromState(s.state)
 	s.mu.Lock()
-	current, key, ok := s.agentByIDLocked(id)
+	current, _, ok := s.agentByIDLocked(id)
 	if !ok {
 		s.mu.Unlock()
 		return AgentProfileView{}, fmt.Errorf("agent %q not found", id)
@@ -141,7 +141,7 @@ func (s *Controller) UpdateAgentProfile(id string, profile AgentProfile) (AgentP
 	}
 
 	s.mu.Lock()
-	current, key, ok = s.agentByIDLocked(id)
+	current, key, ok := s.agentByIDLocked(id)
 	if !ok {
 		s.mu.Unlock()
 		return AgentProfileView{}, fmt.Errorf("agent %q not found", id)

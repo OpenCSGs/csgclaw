@@ -14,6 +14,21 @@ import (
 	"csgclaw/internal/apitypes"
 )
 
+func TestCodexTerminalErrorsSurviveBothCompletionPaths(t *testing.T) {
+	for _, code := range []contract.ErrorCode{contract.ErrorRuntimeExited, contract.ErrorRuntimeInterrupted} {
+		err := &contract.TurnError{Code: code, Message: "native diagnostic"}
+		prompt := resultFromContext(t.Context(), err)
+		adapter := &ConversationAdapter{}
+		event := adapter.handleEvent(t.Context(), contract.TurnRequest{}, nil,
+			promptFailedEvent("runtime", "thread", err), &conversationOutput{}, nil)
+		for _, result := range []*contract.TurnResult{&prompt, event} {
+			if result == nil || result.Status != contract.TurnFailed || result.Error == nil || result.Error.Code != code {
+				t.Fatalf("lost %s: %+v", code, result)
+			}
+		}
+	}
+}
+
 func TestStructuredQuestionPreservesReadableOutput(t *testing.T) {
 	adapter := &ConversationAdapter{}
 	var events []contract.TurnEvent

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"golang.org/x/sync/singleflight"
 	"net/http"
 	"net/url"
 	"os"
@@ -21,6 +22,9 @@ import (
 // Manager owns the server's published agents. Credentials stay on the server.
 // The private manifest stores desired publications; executor files store results.
 type Manager struct {
+	catalogFetch         singleflight.Group
+	catalogMu            sync.Mutex
+	catalogFailure       catalogFailure
 	cloudConnection      func(context.Context) (knowledgebase.Connection, error)
 	identityMu           sync.Mutex
 	boundSite, boundUser string

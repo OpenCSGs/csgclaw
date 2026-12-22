@@ -393,3 +393,49 @@ func TestIdentifiedSuccessorRecoversOnlyItsOwnItems(t *testing.T) {
 		})
 	}
 }
+
+func TestNativeErrorAndCompletionHaveOneOwner(t *testing.T) {
+	for _, onlyError := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			events := &recordingSink{}
+			manager := newAppServerManager(testAppServerManagerDepsWithSink(events))
+			live := &liveSession{}
+			prev, err := live.registerAppServerTurnWaiter("thread")
+			if err != nil {
+				t.Fatal(err)
+			}
+			prev.setTurnID("old")
+			manager.handleRawErrorNotification("rt", live, "thread", map[string]any{"turnId": "old", "willRetry": false, "error": map[string]any{"message": "rate limited"}})
+			if _, done := prev.terminalResult(); done {
+				t.Fatal("released the thread before turn/completed")
+			}
+			complete := func() bool {
+				return manager.handleRawTurnCompleted("rt", live, "thread", map[string]any{"turn": map[string]any{"id": "old", "status": "failed", "error": map[string]any{"message": "rate limited"}}}, nil)
+			}
+			if onlyError {
+				time.Sleep(2 * time.Second)
+			} else if !complete() {
+				t.Fatal("lost completion")
+			}
+			if result, ok := prev.terminalResult(); !ok || result.err == nil || result.err.Error() != "rate limited" {
+				t.Fatal("missing native failure")
+			}
+			live.removeAppServerTurnWaiter("thread", prev)
+			if complete() || len(events.snapshot()) != 0 {
+				t.Fatal("failure published a second time before retry registered")
+			}
+			next, err := live.registerAppServerTurnWaiter("thread")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if complete() {
+				t.Fatal("late failure reached the next unbound turn")
+			}
+			next.setTurnID("next")
+			time.Sleep(2 * time.Second)
+			if _, done := next.terminalResult(); done {
+				t.Fatal("failed a new turn on a late notification")
+			}
+		})
+	}
+}

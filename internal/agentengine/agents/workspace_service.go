@@ -12,6 +12,7 @@ import (
 	skill "csgclaw/internal/skill/state"
 	"errors"
 	"os"
+	"sync"
 )
 
 func (s *WorkspaceService) SkillSummaries(ctx context.Context, agentID string) ([]contract.SkillSummary, error) {
@@ -82,7 +83,10 @@ func (s *WorkspaceService) SkillSummariesPage(ctx context.Context, agentID strin
 // WorkspaceService owns layout lookup, read-only browsing/export and logs.
 // It does not expose Agent lifecycle or conversation execution operations.
 type WorkspaceService struct {
-	driveMounts driveworkspace.Manager
+	// Agent ID to the journal directory discovered at boot. Cleared only after
+	// successful recovery under the Agent lifecycle lock.
+	blockedSkillRecovery sync.Map
+	driveMounts          driveworkspace.Manager
 	*Repository
 	models     *ModelConfiguration
 	registry   *registry.Registry

@@ -119,7 +119,7 @@ func (h *Handler) handleRoomBrowsers(w http.ResponseWriter, r *http.Request) {
 		writeCodedAPIError(w, 404, "room_not_found", "Room not found")
 		return
 	}
-	if _, ok := h.im.Room(room); !ok {
+	if _, ok := h.im.RoomHeader(room); !ok {
 		writeCodedAPIError(w, 404, "room_not_found", "Room not found")
 		return
 	}

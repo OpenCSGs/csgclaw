@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"csgclaw/internal/testhome"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -136,8 +137,7 @@ func TestHandleAgentSkillsBatchReplaceInstallsAndEnables(t *testing.T) {
 }
 
 func TestHandleAgentSkillsBatchReplaceAddsMissingSkill(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("USERPROFILE", t.TempDir())
+	testhome.Set(t, t.TempDir())
 	h, controller, item := newAgentSkillManagementTestServer(t)
 	t.Cleanup(func() { _ = controller.Close() })
 	globalRoot, err := skilllocal.SkillsRoot()

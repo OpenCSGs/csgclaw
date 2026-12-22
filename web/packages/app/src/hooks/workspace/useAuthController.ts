@@ -1,3 +1,4 @@
+import { createUUID } from "@/shared/lib/uuid";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { beginAuthLogin, fetchAuthStatus, logoutAuth } from "@/api/auth";
@@ -189,7 +190,7 @@ export function useAuthController(t: TranslateFn): AuthController {
       await resetEnvironmentQueries();
       clearPendingAuthLogin();
       setAuthNotice({
-        id: `auth-logout-complete-${Date.now()}`,
+        id: `auth-logout-complete-${createUUID()}`,
         avatar,
         avatarFallback,
         title: t("csghubSignedOut"),
@@ -325,7 +326,7 @@ export function useAuthController(t: TranslateFn): AuthController {
     setLoginPending(false);
     setAuthError("");
     setAuthNotice({
-      id: `auth-login-complete-${Date.now()}`,
+      id: `auth-login-complete-${createUUID()}`,
       avatar: status.avatar,
       avatarFallback: avatarFallbackText(status.user_id, status.user_uuid, t("csghubSignedIn")),
       title: t("csghubSignedIn"),

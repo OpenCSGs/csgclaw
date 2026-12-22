@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -660,6 +661,44 @@ func TestGatewayKeyRefreshDiscardsAReplacedLogin(t *testing.T) {
 			cached, found, err := store.LoadCSGHubProviderCredentials()
 			if err != nil || found != tc.switchTo || cached != expected {
 				t.Errorf("gateway credentials changed after the original login ended: found=%v, err=%v", found, err)
+			}
+		})
+	}
+}
+
+func TestGatewayFirstKeyShared(t *testing.T) {
+	for _, root := range []bool{false, true} {
+		store := newTestStore(t)
+		if root {
+			store = NewStore(filepath.Join(t.TempDir(), "state.json"))
+		}
+		if err := store.Save(Record{Tokens: Tokens{AccessToken: "test-session"}, Account: Account{UserID: "alice", UserUUID: "account-a", BaseURL: "https://hub.example.test"}}); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Test(t, func(t *testing.T) {
+			wait := make(chan struct{})
+			calls := 0
+			client := loginClient(func(w http.ResponseWriter, r *http.Request) {
+				calls++
+				<-wait
+				_, _ = w.Write([]byte(`{"data":{"token":"gk_fixture"}}`))
+			})
+			done := make(chan bool, 6)
+			for range cap(done) {
+				go func() {
+					_, key, ok, err := store.EnsureAIGatewayCredentials(t.Context(), client)
+					done <- err == nil && ok && key == "gk_fixture"
+				}()
+			}
+			synctest.Wait()
+			close(wait)
+			for range cap(done) {
+				if !<-done {
+					t.Error("coalesced caller lost credentials")
+				}
+			}
+			if calls != 1 {
+				t.Fatalf("got %d requests", calls)
 			}
 		})
 	}

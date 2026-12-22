@@ -47,6 +47,7 @@ func New(controller *agent.Controller) *Engine {
 		return extensions.RuntimeReady(id)
 	}
 	engine.runtimes = backend
+	engine.waitForStartup = controller.WaitForStartup
 	engine.extensions = extensions
 	controller.AttachEngine(files, &engine.interactions, extensions, engine.interruptAgent)
 	engine.lifecycle = controller.LifecycleCoordinator()

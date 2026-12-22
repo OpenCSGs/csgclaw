@@ -2,8 +2,6 @@ package api
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,6 +20,7 @@ import (
 	"csgclaw/internal/apitypes"
 	"csgclaw/internal/channel/csgclaw/delivery"
 	"csgclaw/internal/conversationresource"
+	"csgclaw/internal/identity"
 	"csgclaw/internal/im"
 	agentruntime "csgclaw/internal/runtime"
 )
@@ -524,6 +523,14 @@ func (h *Handler) resolveSessionAgent(selector string) (agentengine.Agent, error
 		return agentengine.Agent{}, fmt.Errorf("%w: %v", errSessionAgentUnavailable, err)
 	}
 	if selected.Status.State != agentengine.AgentStateRunning || strings.TrimSpace(selected.Status.RuntimeID) == "" {
+		if availability := selected.Status.Availability; availability != nil {
+			switch availability.Reason {
+			case "skills_recovery_required":
+				return agentengine.Agent{}, fmt.Errorf("%w: skill recovery incomplete for %q, keep the original files and restart after repair", errSessionAgentUnavailable, selected.ID)
+			case "codex_incompatible":
+				return agentengine.Agent{}, fmt.Errorf("%w: incompatible shared Codex, reinstall the bundled runtime and restart CSGClaw", errSessionAgentUnavailable)
+			}
+		}
 		return agentengine.Agent{}, fmt.Errorf("%w: agent %q is not running", errSessionAgentUnavailable, selected.ID)
 	}
 	return selected, nil
@@ -1462,11 +1469,7 @@ func writeAgentSessionError(w http.ResponseWriter, status int, code, message str
 }
 
 func newAgentSessionAPIID(prefix string) string {
-	var random [12]byte
-	if _, err := io.ReadFull(rand.Reader, random[:]); err == nil {
-		return prefix + "_" + hex.EncodeToString(random[:])
-	}
-	return fmt.Sprintf("%s_%d", prefix, time.Now().UTC().UnixNano())
+	return identity.NewID(prefix + "_")
 }
 
 var _ agentengine.Interface = (*agentengine.Engine)(nil)

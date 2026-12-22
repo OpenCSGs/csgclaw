@@ -360,3 +360,20 @@ func TestValidateAgentReplacementRejectsDeletedBindingsAndRuntime(t *testing.T) 
 		}
 	}
 }
+
+func TestLifecycleRepeatedTransitionTime(t *testing.T) {
+	s := NewService()
+	r := Room{ID: "room-1"}
+	user := User{ID: "user-worker"}
+	seen := map[string]bool{}
+	for _, key := range []string{AgentArchivedEventKey, AgentRestoredEventKey, AgentArchivedEventKey, AgentRestoredEventKey} {
+		m, added := s.appendAgentLifecycleEventLocked(&r, user, key, "2026-12-13T10:00:00Z")
+		if !added || seen[m.ID] {
+			t.Fatalf("missing transition: %q", key)
+		}
+		seen[m.ID] = true
+		if _, added := s.appendAgentLifecycleEventLocked(&r, user, key, "2026-12-13T10:00:00Z"); added {
+			t.Fatal("duplicate on retry")
+		}
+	}
+}

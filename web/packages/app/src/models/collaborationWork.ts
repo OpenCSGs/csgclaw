@@ -2,13 +2,13 @@ import type { ConversationWorkingParticipant } from "@/components/business/Conve
 import {
   isEventMessage,
   isToolCallMessage,
-  localIdentitiesMatch,
+  userIDForLocalIdentity,
   type IMMessage,
   type TranslateFn,
 } from "./conversations";
 import { isAutonomousCoordinationNotice, isAutonomousCoordinationTool } from "./agentActivity";
 import { batchQuerySummary, parseTurnProgress, progressActive, terminalTool, type TurnProgress } from "./turnProgress";
-import { workingParticipantForTurnMessage } from "./turnWorkingParticipant";
+import { turnParticipantBinding } from "./turnWorkingParticipant";
 
 export type CollaborationWork = {
   id: string;
@@ -27,54 +27,50 @@ export function collaborationWork(
   participants: readonly ConversationWorkingParticipant[],
 ): CollaborationWork[] {
   const represented = new Set<ConversationWorkingParticipant>();
-  const latest = new Map<string, CollaborationWork>();
   const active: CollaborationWork[] = [];
   for (const message of messages) {
     const progress = parseTurnProgress(message);
     if (!progress) continue;
-    const participant = workingParticipantForTurnMessage(message, roomID, participants);
+    const participant = turnParticipantBinding(message, roomID, participants, progress)?.participant;
     if (participant) represented.add(participant);
-    const work = { id: progress.id, senderID: message.sender_id || "", message, progress, participant };
-    if (progressActive(progress)) active.push(work);
-    const previous = latest.get(work.senderID);
-    if (!previous || Date.parse(progress.started_at) >= Date.parse(previous.progress!.started_at)) {
-      latest.set(work.senderID, work);
-    }
+    if (progressActive(progress))
+      active.push({ id: progress.id, senderID: message.sender_id || "", message, progress, participant });
   }
   for (const participant of participants) {
     if (!represented.has(participant)) {
       active.push({ id: participant.leaseID || participant.id, senderID: participant.id, participant });
     }
   }
-  // Keep the latest failure visible unless the transcript has a model failure card.
-  const problems = [...latest.values()].filter(
-    (work) =>
-      work.progress?.model_request?.state !== "failed" &&
-      (work.progress?.error || ["failed", "interrupted"].includes(work.progress?.status || "")) &&
-      !active.some((item) => localIdentitiesMatch(item.senderID, work.senderID)),
-  );
-  const notes = [...messages]
-    .reverse()
-    .filter(
-      (message) =>
-        !parseTurnProgress(message) &&
-        !isToolCallMessage(message) &&
-        !isEventMessage(message) &&
-        !isAutonomousCoordinationNotice(message) &&
-        message.content.trim(),
-    );
-  return [
-    ...active.map((work) => ({
-      ...work,
-      note: notes.find(
-        (note) =>
-          localIdentitiesMatch(note.sender_id, work.senderID) &&
-          Date.parse(note.created_at || "") >=
-            Date.parse(work.progress?.started_at || work.participant?.activityAfter || ""),
-      )?.content,
-    })),
-    ...problems,
-  ];
+  if (!active.length) return active;
+  // Different turns from one sender can have different start times. Walk the
+  // transcript backwards only until every active turn has a usable note.
+  const pending = active.map((work) => ({
+    work,
+    sender: userIDForLocalIdentity(work.senderID),
+    since: Date.parse(work.progress?.started_at || work.participant?.activityAfter || ""),
+  }));
+  for (let i = messages.length - 1; i >= 0 && pending.length; i--) {
+    const note = messages[i];
+    if (
+      !note.content?.trim() ||
+      parseTurnProgress(note) ||
+      isToolCallMessage(note) ||
+      isEventMessage(note) ||
+      isAutonomousCoordinationNotice(note)
+    )
+      continue;
+    const sender = userIDForLocalIdentity(note.sender_id);
+    if (!sender) continue;
+    const timestamp = Date.parse(note.created_at || "");
+    for (let j = pending.length - 1; j >= 0; j--) {
+      const entry = pending[j];
+      if (sender === entry.sender && timestamp >= entry.since) {
+        entry.work.note = note.content;
+        pending.splice(j, 1);
+      }
+    }
+  }
+  return active;
 }
 
 export function collaborationWorkSummary(work: CollaborationWork, t?: TranslateFn): { label: string; detail: string } {
@@ -84,6 +80,7 @@ export function collaborationWorkSummary(work: CollaborationWork, t?: TranslateF
   if (participant?.contextUsage?.compacting) return { label: "contextCompacting", detail: "" };
   if (progress && !progressActive(progress))
     return { label: `progressStatus_${progress.status}`, detail: progress.error || "" };
+  if (progress?.model_request?.state === "queued") return { label: "modelRequestQueued", detail: "" };
   if (progress?.model_request?.state === "retrying") return { label: "modelRequestWorkWaiting", detail: "" };
   if (progress?.status === "waiting") return { label: "progressStatus_waiting", detail: "" };
 
