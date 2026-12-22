@@ -76,7 +76,8 @@ var responsesWebsocketUpgrader = websocket.Upgrader{
 }
 
 var responsesWebsocketDialer = websocket.Dialer{
-	Proxy: http.ProxyFromEnvironment,
+	HandshakeTimeout: 10 * time.Second,
+	Proxy:            http.ProxyFromEnvironment,
 }
 
 func (e *HTTPError) Error() string {
@@ -268,7 +269,7 @@ func RequestTooLargeError(ctx context.Context) *HTTPError {
 	}
 }
 
-func (s *Service) ResponsesWebsocket(w http.ResponseWriter, r *http.Request, botID string) error {
+func (s *Service) ResponsesWebsocket(w http.ResponseWriter, r *http.Request, botID string, project func([]byte) []byte) error {
 	if w == nil || r == nil {
 		return &HTTPError{Status: http.StatusBadRequest, Message: "websocket request is required"}
 	}
@@ -291,12 +292,6 @@ func (s *Service) ResponsesWebsocket(w http.ResponseWriter, r *http.Request, bot
 	if err != nil {
 		return &HTTPError{Status: http.StatusBadRequest, Message: err.Error()}
 	}
-	downstream, err := responsesWebsocketUpgrader.Upgrade(w, r, nil)
-	if err != nil {
-		return &HTTPError{Status: http.StatusBadRequest, Message: fmt.Sprintf("upgrade responses websocket: %v", err)}
-	}
-	defer downstream.Close()
-
 	headers := websocketUpstreamHeaders(r.Header, apiKey, profile.Headers)
 	dialCtx := r.Context()
 	if isOpenCSGGateway(profile) {
@@ -311,16 +306,38 @@ func (s *Service) ResponsesWebsocket(w http.ResponseWriter, r *http.Request, bot
 		_ = handshake.Body.Close()
 		if replacement, _ := s.retryOpenCSGKey(dialCtx, baseURL, apiKey); replacement != "" {
 			headers.Set("Authorization", "Bearer "+replacement)
-			upstream, _, err = responsesWebsocketDialer.DialContext(dialCtx, upstreamURL, headers)
+			upstream, handshake, err = responsesWebsocketDialer.DialContext(dialCtx, upstreamURL, headers)
 		}
 	}
 	if err != nil {
-		writeResponsesWebsocketClose(downstream, websocket.CloseTryAgainLater, fmt.Sprintf("dial upstream responses websocket: %v", err))
-		return nil
+		// Negotiate upstream before acknowledging the local upgrade. Let
+		// Codex fall back to HTTP on unsupported routes before sending a turn.
+		if handshake != nil {
+			_ = handshake.Body.Close()
+			switch handshake.StatusCode {
+			case 400, 404, 405, 426, 501:
+				return &HTTPError{Status: http.StatusUpgradeRequired, Message: "use HTTP Responses for this model"}
+			}
+		}
+		return &HTTPError{Status: http.StatusBadGateway, Message: "upstream Responses WebSocket unavailable"}
 	}
 	defer upstream.Close()
+	downstream, err := responsesWebsocketUpgrader.Upgrade(w, r, nil)
+	if err != nil {
+		return &HTTPError{Status: http.StatusBadRequest, Message: fmt.Sprintf("upgrade responses websocket: %v", err)}
+	}
+	defer downstream.Close()
 
-	return proxyResponsesWebsocket(r.Context(), downstream, upstream, responsesWebsocketClientPayloadRewriter(profile), newWebsocketDiagnostics(r.Context(), profile))
+	rewrite := func(kind int, data []byte) []byte {
+		if kind != websocket.TextMessage {
+			return data
+		}
+		if project != nil {
+			data = project(data)
+		}
+		return rewriteResponsesWebsocketClientPayload(data, profile)
+	}
+	return proxyResponsesWebsocket(r.Context(), downstream, upstream, rewrite, newWebsocketDiagnostics(r.Context(), profile))
 }
 
 type taskProfileKey struct{}
@@ -1908,15 +1925,6 @@ func skipWebsocketForwardHeader(key string) bool {
 }
 
 type responsesWebsocketPayloadRewriter func(int, []byte) []byte
-
-func responsesWebsocketClientPayloadRewriter(profile agent.AgentProfile) responsesWebsocketPayloadRewriter {
-	return func(messageType int, payload []byte) []byte {
-		if messageType != websocket.TextMessage {
-			return payload
-		}
-		return rewriteResponsesWebsocketClientPayload(payload, profile)
-	}
-}
 
 func rewriteResponsesWebsocketClientPayload(payload []byte, profile agent.AgentProfile) []byte {
 	var message map[string]any

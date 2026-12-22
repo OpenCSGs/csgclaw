@@ -344,7 +344,9 @@ func (h *Handler) handleBotLLMResponsesWebsocket(w http.ResponseWriter, r *http.
 		http.Error(w, "llm bridge is not configured", http.StatusServiceUnavailable)
 		return
 	}
-	if err := h.llm.ResponsesWebsocket(w, r, botID); err != nil {
+	if err := h.llm.ResponsesWebsocket(w, r, botID, func(data []byte) []byte {
+		return h.projectPlatformTools(botID, h.filterDisabledResponseTools(botID, data))
+	}); err != nil {
 		writeLLMError(w, err)
 	}
 }

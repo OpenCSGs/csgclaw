@@ -5,7 +5,7 @@ package llm
 // Retire frames in groups so the prompt prefix stays cacheable between groups.
 func trimDesktopHistory(input []any) {
 	const recent, batch = 4, 8
-	var frames [][]any
+	var frames []*any
 	var calls map[string]bool
 	for _, raw := range input {
 		item, _ := raw.(map[string]any)
@@ -30,15 +30,33 @@ func trimDesktopHistory(input []any) {
 			for i, raw := range output {
 				part, _ := raw.(map[string]any)
 				if part["type"] == "input_image" {
-					frames = append(frames, output[i:i+1])
+					frames = append(frames, &output[i])
 				}
 			}
 		}
 	}
-	if len(frames) < recent+batch {
+	// Keep at least the latest observation even for a very large native frame.
+	// Evict in groups when possible to avoid rewriting history on every turn.
+	const budget = 6 << 20
+	if len(frames) < 2 {
 		return
 	}
-	for _, frame := range frames[:(len(frames)-recent)/batch*batch] {
-		frame[0] = map[string]any{"type": "input_text", "text": "[Older desktop screenshot omitted. Use the latest frame for input.]"}
+	cut := max(0, (len(frames)-recent)/batch*batch)
+	bytes := 0
+	for i := len(frames) - 1; i >= cut; i-- {
+		part := (*frames[i]).(map[string]any)
+		url, _ := part["image_url"].(string)
+		bytes += len(url)
+		if bytes > budget {
+			// Evict pairs, retaining two recent images when they fit.
+			cut = min(i+1, len(frames)-1)
+			if cut%2 == 1 && len(frames)-cut > 2 {
+				cut++
+			}
+			break
+		}
+	}
+	for _, frame := range frames[:cut] {
+		*frame = map[string]any{"type": "input_text", "text": "[Older desktop screenshot omitted. Use the latest frame for input.]"}
 	}
 }

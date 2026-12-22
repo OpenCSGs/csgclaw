@@ -105,7 +105,10 @@ func buildProviderConfigBlock(profile agentruntime.Profile) string {
 	fmt.Fprintf(&b, "name = %s\n", strconv.Quote("OpenAI using LLM proxy"))
 	fmt.Fprintf(&b, "base_url = %s\n", strconv.Quote(profile.BaseURL))
 	fmt.Fprintf(&b, "wire_api = %s\n", strconv.Quote("responses"))
-	fmt.Fprintf(&b, "supports_websockets = false\n")
+	// Only explicitly selected native Responses profiles can attempt a
+	// persistent connection. Translation gateways need full HTTP requests.
+	ws := profile.Provider == "api" && !profile.OpenCSGGateway && profile.APIProtocol == "responses" && os.Getenv("CSGCLAW_CODEX_WEBSOCKET_MODEL") == profile.ModelID
+	fmt.Fprintf(&b, "supports_websockets = %t\n", ws)
 	if profile.Provider == "csghub" || profile.Provider == "opencsg" {
 		// The CSGClaw bridge owns Gateway retries and publishes their progress.
 		// Replaying here would hide extra attempts and could repeat a partial stream.
