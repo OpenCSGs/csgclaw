@@ -1,6 +1,7 @@
 import chatSidePanelStyles from "./ChatSidePanel.module.css";
 import { createUUID } from "@/shared/lib/uuid";
 import type { RefObject } from "react";
+import { ComputerUseDialog } from "./ComputerUseDialog";
 import { WorkspaceLinkActions } from "./WorkspaceLinkActions";
 import type { ChatFileScope } from "./types";
 import { ScionMenu } from "./ScionMenu";
@@ -14,6 +15,7 @@ import { isDesktopRuntime } from "@/shared/platform/runtime";
 
 export function ChatToolsToolbar({
   controller,
+  roomID,
   fileScope,
   onActivity,
   hasRoomTasks,
@@ -25,6 +27,7 @@ export function ChatToolsToolbar({
 }: {
   fileScope?: ChatFileScope;
   controller: ReturnType<typeof useChatSidePanel>;
+  roomID?: string;
   onActivity: () => void;
   hasRoomTasks?: boolean;
   scionRepository?: string;
@@ -89,6 +92,7 @@ export function ChatToolsToolbar({
           </Tooltip>
         );
       })}
+      {roomID && !suspended ? <ComputerUseDialog key={roomID} room={roomID} t={t} /> : null}
       {scionRepository && (
         <ScionMenu
           repo={scionRepository}

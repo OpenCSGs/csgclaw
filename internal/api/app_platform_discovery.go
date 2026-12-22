@@ -36,6 +36,8 @@ func platformGroup(name string) string {
 	switch {
 	case isDriveTool(name):
 		return "drive"
+	case name == "computer_use":
+		return "desktop"
 	case strings.HasPrefix(name, "browser_"):
 		return "browser"
 	case name == discoverPlatform || name == "self_get" || strings.HasPrefix(name, "skill_") || strings.HasPrefix(name, "csgclaw_") || name == "apps_list" || name == "app_setup":
@@ -67,7 +69,7 @@ func selectPlatformTools(tools map[string]*mcp.Tool, query string) []string {
 		return []string{query}
 	}
 	var names []string
-	group := query == "base" || query == "browser" || query == "drive" || query == "collaboration" || query == "scion"
+	group := query == "base" || query == "browser" || query == "desktop" || query == "drive" || query == "collaboration" || query == "scion"
 	for name, tool := range tools {
 		if query == platformGroup(name) ||
 			query == "scion" && strings.HasPrefix(name, "room_scion_") ||
@@ -271,6 +273,9 @@ func turnPlatformTools(raw json.RawMessage, catalog map[string]*mcp.Tool) []stri
 			if strings.Contains(text, "浏览器") || strings.Contains(text, "网页截图") || strings.Contains(text, "打开网页") {
 				hints["browser"] = true
 			}
+			if strings.Contains(text, "桌面") || strings.Contains(text, "电脑") {
+				hints["desktop"] = true
+			}
 			if strings.Contains(text, "群聊") || strings.Contains(text, "群成员") || strings.Contains(text, "未读") {
 				hints["room"] = true
 			}
@@ -315,6 +320,8 @@ func preloadPlatformTool(name string, hints map[string]bool) bool {
 		return hints["drive"]
 	case platformGroup(name) == "browser":
 		return hints["browser"]
+	case platformGroup(name) == "desktop":
+		return hints["desktop"]
 	case strings.HasPrefix(name, "room_task"):
 		return hints["task"] || hints["tasks"]
 	case name == "rooms_list" || name == "room_get" || name == "participants_list" || strings.HasPrefix(name, "messages_"):

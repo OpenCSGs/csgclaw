@@ -2,6 +2,7 @@ package codex
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 
 	agentruntime "csgclaw/internal/runtime"
@@ -184,4 +185,25 @@ func assertManagedProviderTestConfig(t *testing.T, config string, profile agentr
 		t.Errorf("model selection = %#v/%#v, want proxy/%s", parsed["model_provider"], parsed["model"], profile.ModelID)
 	}
 	return parsed
+}
+
+func TestCodexResponsesWebsocketOptIn(t *testing.T) {
+	p := agentruntime.Profile{Provider: "api", APIProtocol: "responses", BaseURL: "http://localhost", ModelID: "vision"}
+	t.Setenv("CSGCLAW_CODEX_WEBSOCKET_MODEL", "vision")
+	for _, tc := range []struct {
+		protocol      string
+		gateway, want bool
+	}{
+		{"responses", false, true}, {"chat-completions", false, false}, {"responses", true, false},
+	} {
+		p.APIProtocol, p.OpenCSGGateway = tc.protocol, tc.gateway
+		if strings.Contains(buildProviderConfigBlock(p), "supports_websockets = true") != tc.want {
+			t.Fatal(tc)
+		}
+	}
+	p.OpenCSGGateway = false
+	p.ModelID = "other"
+	if strings.Contains(buildProviderConfigBlock(p), "supports_websockets = true") {
+		t.Fatal("unlisted model opted in")
+	}
 }

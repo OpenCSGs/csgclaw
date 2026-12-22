@@ -1,6 +1,7 @@
 import { ChevronDown, LockKeyhole, ShieldAlert } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fetchAgentToolControls, updateAgentToolControls, type AgentToolControls } from "@/api/agents";
+import { desktopPermissions, type DesktopPermission } from "@/api/computerUse";
 import { Button, InlineError, Switch } from "@/components/ui";
 import { localizeAPIError } from "@/shared/i18n";
 import type { TranslateFn } from "@/models/conversations";
@@ -21,6 +22,7 @@ const labels: Record<string, Parameters<TranslateFn>[0]> = {
   csgclaw_upload_file: "agentToolUpload",
   csgclaw_generate_image: "agentToolGenerateImage",
   csgclaw_generate_video: "agentToolGenerateVideo",
+  computer_use: "agentToolComputerUse",
 };
 
 function needsGrant(tool: AgentToolControls["tools"][number]) {
@@ -310,6 +312,7 @@ export function AgentToolsPanel({
                             }}
                           />
                         </div>
+                        {id === "computer_use" && <SavedApps key={agentID} agent={agentID} t={t} />}
                         {confirming && (
                           <div className="grid gap-2 rounded-md border border-[var(--line)] p-3">
                             <p role="alert" className="break-words text-sm">
@@ -350,5 +353,68 @@ export function AgentToolsPanel({
         </div>
       )}
     </section>
+  );
+}
+
+function SavedApps({ agent, t }: { agent: string; t: TranslateFn }) {
+  const [apps, setApps] = useState<DesktopPermission[]>();
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  async function load(remove?: DesktopPermission) {
+    if (pending) return;
+    setPending(true);
+    setError("");
+    try {
+      setApps(await desktopPermissions(agent, remove));
+    } catch (cause) {
+      setError(localizeAPIError(cause, t, t("computerUse.permissionsFailed")));
+    } finally {
+      setPending(false);
+    }
+  }
+  return (
+    <div className="grid min-w-0 gap-2 text-xs">
+      <div>
+        <Button
+          size="sm"
+          variant="tertiaryGray"
+          aria-expanded={!!apps}
+          disabled={pending}
+          onClick={() => {
+            if (apps) {
+              setApps(undefined);
+              setError("");
+            } else void load();
+          }}
+        >
+          {t("computerUse.manageApps")}
+        </Button>
+      </div>
+      {pending && <span role="status">{t("computerUse.updating")}</span>}
+      {error && <span role="alert">{error}</span>}
+      {apps && (
+        <span className="text-[var(--muted)]">{t(apps.length ? "computerUse.savedHelp" : "computerUse.noApps")}</span>
+      )}
+      {apps?.map((p) => (
+        <div
+          key={JSON.stringify([p.room, p.app])}
+          className="flex min-w-0 flex-wrap items-center justify-between gap-2"
+        >
+          <span className="min-w-0 break-all">
+            {p.app} · {p.title}
+            {p.match_windows ? " · " + t("computerUse.matchesTitle") : ""}
+          </span>
+          <Button
+            variant="outlineDanger"
+            size="sm"
+            disabled={pending}
+            aria-label={t("computerUse.revokeLabel", { app: p.app, room: p.title })}
+            onClick={() => void load(p)}
+          >
+            {t("computerUse.revoke")}
+          </Button>
+        </div>
+      ))}
+    </div>
   );
 }

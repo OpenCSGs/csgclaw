@@ -21,6 +21,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"go.opentelemetry.io/otel/trace"
 )
@@ -229,6 +230,7 @@ func captureRuntimeResponse(ctx context.Context, response *UpstreamResponse, err
 }
 
 type usageAttempt struct {
+	started  time.Time
 	logger   *slog.Logger
 	ctx      context.Context
 	recorder *diagnostics.Recorder
@@ -238,21 +240,28 @@ type usageAttempt struct {
 
 // Only this allowlist reaches the recorder and log handlers.
 type usageRecord struct {
-	TurnID         string              `json:"turn_id"`
-	RequestID      string              `json:"request_id"`
-	Attempt        uint64              `json:"attempt"`
-	RetryCount     int                 `json:"retry_count"`
-	Role           string              `json:"role"`
-	Requested      string              `json:"request_model"`
-	Tier           string              `json:"tier"`
-	Reported       string              `json:"reported_model,omitempty"`
-	ReportedSource string              `json:"reported_source,omitempty"`
-	Routed         string              `json:"routed_model"`
-	RoutedSource   string              `json:"routed_source,omitempty"`
-	Status         string              `json:"status"`
-	Usage          modelusage.Reported `json:"usage"`
-	InputTotal     *int64              `json:"input_total,omitempty"`
-	CacheRatio     *float64            `json:"cache_ratio,omitempty"`
+	RequestBytes     int64               `json:"request_bytes,omitempty"`
+	UploadMS         *int64              `json:"upload_ms,omitempty"`
+	ResponseHeaderMS *int64              `json:"response_header_ms,omitempty"`
+	AfterUploadMS    *int64              `json:"after_upload_ms,omitempty"`
+	OutputMS         *int64              `json:"output_ms,omitempty"`
+	DurationMS       int64               `json:"duration_ms"`
+	FirstDeltaMS     *int64              `json:"first_delta_ms,omitempty"`
+	TurnID           string              `json:"turn_id"`
+	RequestID        string              `json:"request_id"`
+	Attempt          uint64              `json:"attempt"`
+	RetryCount       int                 `json:"retry_count"`
+	Role             string              `json:"role"`
+	Requested        string              `json:"request_model"`
+	Tier             string              `json:"tier"`
+	Reported         string              `json:"reported_model,omitempty"`
+	ReportedSource   string              `json:"reported_source,omitempty"`
+	Routed           string              `json:"routed_model"`
+	RoutedSource     string              `json:"routed_source,omitempty"`
+	Status           string              `json:"status"`
+	Usage            modelusage.Reported `json:"usage"`
+	InputTotal       *int64              `json:"input_total,omitempty"`
+	CacheRatio       *float64            `json:"cache_ratio,omitempty"`
 }
 
 // Text handlers otherwise print pointer addresses for optional counters.
@@ -377,6 +386,13 @@ func (a *usageAttempt) observe(event map[string]any, path string) {
 func (a *usageAttempt) finish(status string) {
 	if a.Status == "" {
 		a.Status = status
+	}
+	if !a.started.IsZero() {
+		a.DurationMS = time.Since(a.started).Milliseconds()
+	}
+	if a.FirstDeltaMS != nil {
+		ms := a.DurationMS - *a.FirstDeltaMS
+		a.OutputMS = &ms
 	}
 	a.InputTotal = a.Usage.InputTotal()
 	a.CacheRatio = a.Usage.CacheRatio()

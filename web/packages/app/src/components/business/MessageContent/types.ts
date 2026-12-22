@@ -27,6 +27,7 @@ export type MessageAction = {
 };
 
 export type MessageActionFeedback = {
+  desktopPermission?: { room: string; code: "desktop_screen_permission" | "desktop_input_permission" };
   key?: string;
   message?: string;
   tone?: "error" | "info" | "success";

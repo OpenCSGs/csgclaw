@@ -192,6 +192,7 @@ export function useChatTools({
   const toolbar = createElement(ChatToolsToolbar, {
     fileScope: conversation.cloud_agent ? undefined : fileScope,
     controller,
+    roomID: conversation.id,
     scionRepository: conversation.scion_repository,
     onActivity: openActivity,
     hasRoomTasks,

@@ -201,6 +201,7 @@ function MessageBody({
     if ("kind" in structured && structured.kind === "action_card") {
       return (
         <ActionCard
+          t={t}
           data={structured as ActionCardPayload}
           message={message}
           busyKey={actionBusy}

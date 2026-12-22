@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"testing/iotest"
+	"time"
 
 	"csgclaw/internal/diagnostics"
 	"csgclaw/internal/modelprovider"
@@ -518,5 +519,29 @@ func TestUsageAttemptGatewayWithoutRecorder(t *testing.T) {
 	// Without diagnostics only the existing request log summary needs a copy.
 	if reads != 1 || exchange.attempt.Load() != 1 {
 		t.Fatalf("gateway request capture reads=%d attempts=%d", reads, exchange.attempt.Load())
+	}
+}
+
+func TestUsageFirstDelta(t *testing.T) {
+	a := &usageAttempt{started: time.Now().Add(-time.Second)}
+	b := usageObservedBody{attempt: a, stream: true, limit: maxUsageEventBytes}
+	for _, data := range []string{`{"type":"response.created"}`, `{"choices":[{"delta":{"role":"assistant"}}]}`} {
+		b.inspect([]byte("data: " + data + "\n\n"))
+		if a.FirstDeltaMS != nil {
+			t.Fatal("metadata counted as model output")
+		}
+	}
+	for _, data := range []string{`{"type":"response.output_text.delta","delta":"hello"}`, `{"choices":[{"delta":{"tool_calls":[{}]}}]}`, `{"type":"content_block_delta","delta":{"thinking":"hello"}}`} {
+		a.FirstDeltaMS = nil
+		b.inspect([]byte("data: " + data + "\n\n"))
+		first := a.FirstDeltaMS
+		b.inspect([]byte("data: " + data + "\n\n"))
+		if first == nil || *first < 1000 || a.FirstDeltaMS != first {
+			t.Fatal("missing or overwritten first delta")
+		}
+	}
+	a.finish("completed")
+	if a.DurationMS < *a.FirstDeltaMS {
+		t.Fatal("duration excludes streaming")
 	}
 }

@@ -5,6 +5,7 @@ import type { ConversationPaneProps } from "@/components/business/ConversationPa
 import { FloatingChat } from "@/pages/WorkspacePage/components/FloatingChat";
 import type { IMConversation, IMUser, TranslateFn } from "@/models/conversations";
 import { AgentActivityMsgTypes, CSGCLAW_AGENT_ACTIVITY_TYPE } from "@/shared/constants/messages";
+import { createQueryWrapper } from "../helpers/queryClient";
 
 const GUIDE_STORAGE_KEY = "csgclaw:floating-chat:manager-guide:v1";
 
@@ -86,6 +87,7 @@ function renderFloatingChat(props: { open?: boolean; onOpenChange?: (open: boole
       title="Manager"
       onOpenChange={onOpenChange}
     />,
+    { wrapper: createQueryWrapper().wrapper },
   );
   return { onOpenChange };
 }
@@ -176,6 +178,7 @@ function renderOpenManagerFloatingChat(conversation: IMConversation, overrides: 
       title="Manager"
       onOpenChange={vi.fn()}
     />,
+    { wrapper: createQueryWrapper().wrapper },
   );
 }
 
@@ -276,6 +279,7 @@ describe("FloatingChat manager prompts", () => {
         title="Manager"
         onOpenChange={vi.fn()}
       />,
+      { wrapper: createQueryWrapper().wrapper },
     );
 
     await user.click(screen.getByRole("button", { name: "Add content" }));

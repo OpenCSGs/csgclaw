@@ -111,6 +111,9 @@ csgclaw/
     csgclaw[.exe]
     csgclaw-cli[.exe]            # companion CLI for the release host platform
     codex[.exe]                  # bundled Codex CLI for the release host platform
+    cua-driver[.exe]             # Cua Driver (MCP)
+    cua-cursor-theme[.exe]
+    cua-driver-uia.exe           # Windows
     codex-code-mode-host[.exe]
     codex-exec-server[.exe]
   codex-package.json

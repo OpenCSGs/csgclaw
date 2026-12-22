@@ -26,6 +26,12 @@ import (
 type appPlatformToolHandler func(context.Context, *mcp.CallToolRequest, map[string]any) (any, error)
 
 func (h *Handler) addAppPlatformTool(agentID, name, description string, properties map[string]any, required []string, readOnly bool, handler appPlatformToolHandler) {
+	h.addScopedPlatformTool(h.scopeAppPlatformRoomTool, agentID, name, description, properties, required, readOnly, handler)
+}
+
+type platformRoomScope func(string, string, *mcp.CallToolRequest, map[string]any) error
+
+func (h *Handler) addScopedPlatformTool(scope platformRoomScope, agentID, name, description string, properties map[string]any, required []string, readOnly bool, handler appPlatformToolHandler) {
 	if h.platformDiscovery && managerOperation(name) && !h.agentPlatformManager(agentID) {
 		return
 	}
@@ -59,8 +65,13 @@ func (h *Handler) addAppPlatformTool(agentID, name, description string, properti
 		if len(request.Params.Arguments) > 0 && (json.Unmarshal(request.Params.Arguments, &args) != nil || args == nil) {
 			return platformToolFailure(fmt.Errorf("invalid tool arguments")), nil
 		}
-		if err := h.scopeAppPlatformRoomTool(agentID, name, request, args); err != nil {
+		if err := scope(agentID, name, request, args); err != nil {
 			return platformToolFailure(err), nil
+		}
+		if name == computerUseToolName {
+			if err := normalizeDesktopArgs(args); err != nil {
+				return platformToolFailure(err), nil
+			}
 		}
 		if schemaErr != nil || resolved.Validate(args) != nil {
 			return platformToolFailure(fmt.Errorf("invalid tool arguments")), nil
@@ -95,15 +106,19 @@ func (h *Handler) scopeAppPlatformRoomTool(agentID, name string, request *mcp.Ca
 	autonomousTask := strings.HasPrefix(name, "autonomous_task")
 	autonomousMessage := name == "message_send" || name == "messages_read" || name == "messages_ack"
 	scion := strings.HasPrefix(name, "room_scion_")
-	if !scion && !autonomousTask && !autonomousMessage && name != "agent_task_create" && name != "messages_list" && !strings.HasPrefix(name, "room_task") && !strings.HasPrefix(name, "browser_") {
+	desktop := name == "computer_use"
+	if !desktop && !scion && !autonomousTask && !autonomousMessage && name != "agent_task_create" && name != "messages_list" && !strings.HasPrefix(name, "room_task") && !strings.HasPrefix(name, "browser_") {
 		return nil
 	}
-	if (scion || autonomousTask || autonomousMessage || name == "messages_list") && request.Extra != nil {
+	if (desktop || scion || autonomousTask || autonomousMessage || name == "messages_list") && request.Extra != nil {
 		if token := request.Extra.Header.Get(runtimedsh.AppMCPSessionHeader); token != "" {
 			return h.scopeDSHAppPlatformRoomTool(agentID, name, token, args)
 		}
 	}
 	if request.Params.Meta["x-codex-turn-metadata"] == nil {
+		if desktop {
+			return fmt.Errorf("active desktop room turn required")
+		}
 		if scion {
 			return fmt.Errorf("active Scion conversation required")
 		}
@@ -157,7 +172,7 @@ func (h *Handler) scopeDSHAppPlatformRoomTool(agentID, name, token string, args 
 		return fmt.Errorf("DSH MCP session has no active turn for this Agent")
 	}
 	source, _ := channel.TurnContextFrom(turn.Context)
-	if !source.Autonomous && !strings.HasPrefix(name, "autonomous_task") && !strings.HasPrefix(name, "room_scion_") {
+	if name != "computer_use" && !source.Autonomous && !strings.HasPrefix(name, "autonomous_task") && !strings.HasPrefix(name, "room_scion_") {
 		return nil
 	}
 	return h.scopeAppPlatformRoomConversation(agentID, name, conversation, source.SourceMessageID, args)
@@ -165,17 +180,12 @@ func (h *Handler) scopeDSHAppPlatformRoomTool(agentID, name, token string, args 
 
 func (h *Handler) scopeAppPlatformRoomConversation(agentID, name, conversation, sourceID string, args map[string]any) error {
 	autonomousTask := strings.HasPrefix(name, "autonomous_task")
-	if !strings.HasPrefix(conversation, "csgclaw-im:") {
-		if strings.HasPrefix(name, "room_scion_") {
-			return fmt.Errorf("active Scion conversation required")
+	prefix, scope, ok := strings.Cut(conversation, ":room:")
+	if !strings.HasPrefix(prefix, "csgclaw-im:") || !ok {
+		if name == computerUseToolName {
+			return fmt.Errorf("active desktop room turn required")
 		}
-		if autonomousTask {
-			return fmt.Errorf("this tool requires an active autonomous room turn")
-		}
-		return nil
-	}
-	_, scope, ok := strings.Cut(conversation, ":room:")
-	if !ok {
+
 		if strings.HasPrefix(name, "room_scion_") {
 			return fmt.Errorf("active Scion conversation required")
 		}
@@ -199,7 +209,10 @@ func (h *Handler) scopeAppPlatformRoomConversation(agentID, name, conversation, 
 		}
 		return nil
 	}
-	if strings.HasPrefix(name, "browser_") {
+	if name == computerUseToolName && (prefix == "csgclaw-im:" || strings.TrimSpace(roomID) == "") {
+		return fmt.Errorf("invalid desktop room binding")
+	}
+	if name == computerUseToolName || strings.HasPrefix(name, "browser_") {
 		args["room_id"] = roomID
 		if name == "browser_screenshot" {
 			args["thread_root_id"] = ""
@@ -458,6 +471,9 @@ func (h *Handler) rebuildPlatformLocked(agentID string) func() {
 	for _, tool := range drive {
 		driveNames = append(driveNames, tool.name)
 	}
+	// Desktop computer use registers automatically once the server session exists;
+	// a stored per-agent tool state records an explicit user opt-out.
+	computerUse := !readOnly && h.computerUse() != nil && agentruntime.ToolEnabled(a.RuntimeOptions, computerUseToolName)
 	browserUse := agentruntime.ToolEnabled(a.RuntimeOptions, browserToolControl)
 	fileTools := make([]string, 0, 2)
 	for _, name := range []string{"csgclaw_publish_file", "csgclaw_upload_file"} {
@@ -465,7 +481,7 @@ func (h *Handler) rebuildPlatformLocked(agentID string) func() {
 			fileTools = append(fileTools, name)
 		}
 	}
-	scope := fmt.Sprintf("%s/%s/%t/%t/%t/%s/%s", a.Role, a.RuntimeKind, h.platformDiscovery, readOnly, browserUse, strings.Join(driveNames, ","), strings.Join(fileTools, ","))
+	scope := fmt.Sprintf("%s/%s/%t/%t/%t/%t/%s/%s", a.Role, a.RuntimeKind, h.platformDiscovery, readOnly, browserUse, computerUse, strings.Join(driveNames, ","), strings.Join(fileTools, ","))
 	if previous == scope {
 		return nil
 	}
@@ -478,6 +494,9 @@ func (h *Handler) rebuildPlatformLocked(agentID string) func() {
 	h.registerAppRoomTools(agentID)
 	if browserUse {
 		h.registerBrowserTools(agentID)
+	}
+	if computerUse {
+		h.registerComputerUseTools(agentID)
 	}
 	h.registerAppPlatformTaskTools(agentID)
 	h.registerSkillSearch(agentID)

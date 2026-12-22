@@ -149,7 +149,13 @@ export function useWorkspaceRealtime({
 
     function handleEvent(payload: IMServerEvent) {
       const current = refs.current;
+      if (payload.type === "desktop.changed") {
+        if (payload.room_id)
+          void current.queryClient.invalidateQueries({ queryKey: ["computer-use-available", payload.room_id] });
+        return;
+      }
       if (payload.type === "connection.open") {
+        void current.queryClient.invalidateQueries({ queryKey: ["computer-use-available"] });
         scheduleRefresh({ bootstrap: true, scheduledTasks: true, agents: true, teams: true });
       }
       if (payload.type === "scheduled_task.changed") {

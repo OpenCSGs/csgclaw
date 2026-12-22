@@ -11,8 +11,10 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptrace"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"go.opentelemetry.io/otel/trace"
@@ -89,8 +91,33 @@ func (s *Service) modelRequestAttempt(client *http.Client, req *http.Request, st
 			client = route.redirectClient(client)
 		}
 	}
+	var connected, written atomic.Int64
+	if observation != nil {
+		observation.RequestBytes = req.ContentLength
+		observation.started = time.Now()
+		// HTTP callbacks can run after Do returns. Only snapshot completed
+		// writes, and keep the existing trace (including OpenTelemetry).
+		started := observation.started
+		req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
+			GotConn: func(httptrace.GotConnInfo) { connected.Store(time.Since(started).Nanoseconds()); written.Store(0) },
+			WroteRequest: func(info httptrace.WroteRequestInfo) {
+				if info.Err == nil {
+					written.Store(time.Since(started).Nanoseconds())
+				}
+			},
+		}))
+	}
 	resp, err := s.doModelRequest(client, req, managed, stream)
 	if observation != nil {
+		if resp != nil {
+			elapsed := time.Since(observation.started)
+			headers := elapsed.Milliseconds()
+			observation.ResponseHeaderMS = &headers
+			if begin, end := time.Duration(connected.Load()), time.Duration(written.Load()); begin > 0 && end >= begin && end <= elapsed {
+				upload, wait := (end - begin).Milliseconds(), (elapsed - end).Milliseconds()
+				observation.UploadMS, observation.AfterUploadMS = &upload, &wait
+			}
+		}
 		// Include route headers and credentials on the transport's final request.
 		observation.collectSecrets(req)
 		if resp != nil && resp.Request != nil && resp.Request != req {

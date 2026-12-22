@@ -56,6 +56,7 @@ fi
 test -f "$BACKEND_ROOT/csgclaw/.csgclaw-bundle.json"
 if [ "$GOOS_TARGET" = "windows" ]; then
   test -f "$BACKEND_ROOT/csgclaw/bin/codex.exe"
+  test -f "$BACKEND_ROOT/csgclaw/bin/cua-driver.exe"
   test -f "$BACKEND_ROOT/csgclaw/bin/rclone.exe"
   test -f "$BACKEND_ROOT/csgclaw/bin/winfsp-2.1.25156.msi"
   (
@@ -73,5 +74,6 @@ if [ "$GOOS_TARGET" = "windows" ]; then
   test -f "$OUTPUT_ROOT/csgclaw-update-helper.exe"
 else
   test -f "$BACKEND_ROOT/csgclaw/bin/codex"
+  test -f "$BACKEND_ROOT/csgclaw/bin/cua-driver"
 fi
 printf 'Desktop backend ready: %s\n' "$BACKEND_ROOT/csgclaw"

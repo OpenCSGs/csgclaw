@@ -68,7 +68,7 @@ RUN set -eux; \
       ./scripts/fetch-codex-cli.sh "${TARGETOS}" "${TARGETARCH}" /out/bin; \
     test -x /out/bin/codex
 
-FROM ${RUNTIME_IMAGE}
+FROM ${RUNTIME_IMAGE} AS runtime
 
 USER root
 
@@ -90,3 +90,39 @@ WORKDIR /opt/csgclaw
 
 ENTRYPOINT ["/opt/csgclaw/bin/csgclaw"]
 CMD ["--help"]
+
+# The upstream Linux driver links against glibc. The regular server image
+# continues to use the Alpine runtime above.
+FROM build AS cua-bundle
+ARG TARGETARCH
+RUN go run ./scripts/fetch-cua-driver linux "$TARGETARCH" /cua
+
+FROM debian:trixie-slim AS computer-use
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates tzdata curl xvfb xauth x11-utils dbus at-spi2-core \
+      xfwm4 xterm fonts-dejavu-core chromium tini libxkbcommon0 libxi6 libxtst6 && \
+    useradd --create-home --shell /bin/sh csgclaw && \
+    rm -rf /var/lib/apt/lists/*
+
+COPY --from=build /out/ /opt/csgclaw/
+COPY --from=cua-bundle /cua/ /opt/csgclaw/bin/
+COPY scripts/computer-use-desktop.sh /opt/csgclaw/bin/computer-use-desktop
+RUN /opt/csgclaw/bin/cua-driver --version && /opt/csgclaw/bin/codex --version && \
+    chmod 755 /opt/csgclaw/bin/computer-use-desktop && \
+    mkdir -p /tmp/.X11-unix && chmod 1777 /tmp/.X11-unix && \
+    printf '%s\n' '{"app":"csgclaw","layout":"official-bundle"}' > /opt/csgclaw/.csgclaw-bundle.json && \
+    ln -s /opt/csgclaw/bin/csgclaw /usr/local/bin/csgclaw && \
+    ln -s /opt/csgclaw/bin/csgclaw-cli /usr/local/bin/csgclaw-cli && \
+    ln -s /opt/csgclaw/bin/codex /usr/local/bin/codex
+
+WORKDIR /opt/csgclaw
+ENV DISPLAY=:99 \
+    HOME=/home/csgclaw \
+    CSGCLAW_COMPUTER_USE_LAUNCHER=/opt/csgclaw/bin/computer-use-desktop
+USER csgclaw
+
+ENTRYPOINT ["/usr/bin/tini", "-g", "--", "/opt/csgclaw/bin/csgclaw"]
+CMD ["serve", "--no-browser"]
+
+FROM runtime AS default

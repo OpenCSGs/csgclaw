@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 )
 
 const (
@@ -198,6 +199,37 @@ func (b *usageObservedBody) consumeLine() {
 	b.lineStart, b.droppedLine = len(b.data), false
 }
 
+// Count model output, not SSE keepalives, metadata or role-only chunks.
+func hasModelDelta(event map[string]any) bool {
+	kind, _ := event["type"].(string)
+	if strings.HasPrefix(kind, "response.") && strings.HasSuffix(kind, ".delta") {
+		text, _ := event["delta"].(string)
+		return text != ""
+	}
+	if kind == "content_block_delta" {
+		delta, _ := event["delta"].(map[string]any)
+		for _, key := range []string{"text", "thinking", "partial_json"} {
+			if v, _ := delta[key].(string); v != "" {
+				return true
+			}
+		}
+	}
+	choices, _ := event["choices"].([]any)
+	for _, item := range choices {
+		choice, _ := item.(map[string]any)
+		delta, _ := choice["delta"].(map[string]any)
+		for _, key := range []string{"content", "reasoning_content", "reasoning"} {
+			if v, _ := delta[key].(string); v != "" {
+				return true
+			}
+		}
+		if calls, _ := delta["tool_calls"].([]any); len(calls) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 func (b *usageObservedBody) consumeEvent() {
 	defer func() { b.data = b.data[:0]; b.skipping = false }()
 	if b.settled || b.skipping {
@@ -210,6 +242,10 @@ func (b *usageObservedBody) consumeEvent() {
 	var event map[string]any
 	if json.Unmarshal(b.data, &event) != nil {
 		return
+	}
+	if a := b.attempt; a != nil && !a.started.IsZero() && a.FirstDeltaMS == nil && hasModelDelta(event) {
+		ms := time.Since(a.started).Milliseconds()
+		a.FirstDeltaMS = &ms
 	}
 	b.observe(event)
 	if choices, ok := event["choices"].([]any); ok {

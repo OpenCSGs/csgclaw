@@ -1557,7 +1557,7 @@ describe("ConversationPane", () => {
       );
     }
 
-    render(<Harness />);
+    render(<Harness />, { wrapper: createQueryWrapper().wrapper });
     const editor = screen.getByLabelText("Message");
     const existingText = editor.firstChild;
     expect(existingText?.nodeType).toBe(Node.TEXT_NODE);
@@ -1652,7 +1652,7 @@ describe("ConversationPane", () => {
       );
     }
 
-    const view = render(<Harness />);
+    const view = render(<Harness />, { wrapper: createQueryWrapper().wrapper });
 
     const pendingRows = screen.getAllByRole("status").map((status) => status.closest(".message-row"));
     expect(pendingRows[0]).toHaveTextContent("AtlasPreparing a reply");
@@ -1664,7 +1664,7 @@ describe("ConversationPane", () => {
     expect(document.querySelector(".conversation-activity-panel")).toBeInTheDocument();
 
     view.unmount();
-    render(<Harness />);
+    render(<Harness />, { wrapper: createQueryWrapper().wrapper });
     expect(screen.queryByRole("button", { name: "View activity" })).not.toBeInTheDocument();
   });
 

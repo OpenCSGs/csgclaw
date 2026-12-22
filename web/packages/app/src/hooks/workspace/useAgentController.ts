@@ -1,3 +1,4 @@
+import { desktopApproval } from "@/models/agentActivity";
 import { createUUID } from "@/shared/lib/uuid";
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -67,7 +68,12 @@ import {
   MANAGER_AGENT_ROLE,
   WORKER_AGENT_ROLE,
 } from "@/shared/constants/agents";
-import { ACTION_REBUILD_MANAGER } from "@/shared/constants/messages";
+import {
+  ACTION_CONFIRM_COMPUTER_USE,
+  ACTION_DENY_COMPUTER_USE,
+  ACTION_REBUILD_MANAGER,
+} from "@/shared/constants/messages";
+import { desktopCommand } from "@/api/computerUse";
 import { selectUnusedAgentAvatar } from "@/shared/avatarOptions";
 import { AGENT_CREATION_WARNINGS_STORAGE_KEY, FEISHU_REGISTRATIONS_STORAGE_KEY } from "@/shared/storage/keys";
 import { localizeAPIError, localizeAPIErrorWithDiagnostics } from "@/shared/i18n";
@@ -1368,7 +1374,14 @@ export function useAgentController({
   }
 
   async function handleMessageAction(action: MessageAction | null | undefined, message?: MessageLike | null) {
-    if (!action || action.id !== ACTION_REBUILD_MANAGER) {
+    if (!action) {
+      return;
+    }
+    if (action.id === ACTION_CONFIRM_COMPUTER_USE || action.id === ACTION_DENY_COMPUTER_USE) {
+      await respondToComputerUseCard(action.id, message);
+      return;
+    }
+    if (action.id !== ACTION_REBUILD_MANAGER) {
       return;
     }
     if (modelProviderConfigUsesOpenCSG(managerProfile) && !requireOpenCSGAuthentication()) {
@@ -1396,6 +1409,62 @@ export function useAgentController({
       }
     } finally {
       releaseAgentAction(managerActionAgentID, busyKey);
+      setMessageActionBusy("");
+    }
+  }
+
+  async function respondToComputerUseCard(actionID: string, message?: MessageLike | null) {
+    const declining = actionID === ACTION_DENY_COMPUTER_USE;
+    const key = `${message?.id || "message"}:${actionID}`;
+    const { requestID, roomID } = desktopApproval(message?.metadata);
+    if (!roomID) {
+      setMessageActionFeedback({ key, message: t("computerUse.shareCardMissingRoom"), tone: "error" });
+      return;
+    }
+    if (!requestID) {
+      setMessageActionFeedback({ key, message: t("computerUse.shareCardMissingRequest"), tone: "error" });
+      return;
+    }
+    if (messageActionBusy) {
+      return;
+    }
+    setMessageActionBusy(key);
+    setMessageActionFeedback({
+      key,
+      message: t(declining ? "computerUse.shareCardDeclining" : "computerUse.shareCardInProgress"),
+      tone: "info",
+    });
+    try {
+      await desktopCommand(roomID, {
+        action: declining ? "deny" : "share",
+        approval_id: requestID,
+      });
+      if (!declining) void queryClient.invalidateQueries({ queryKey: ["computer-use-available", roomID] });
+      setMessageActionFeedback({
+        key,
+        message: t(declining ? "computerUse.shareCardDeclined" : "computerUse.shareCardApproved"),
+        tone: "success",
+      });
+    } catch (err) {
+      const code = apiErrorCode(err);
+      const message = [
+        "desktop_screen_permission",
+        "desktop_input_permission",
+        "desktop_display_unavailable",
+        "desktop_dependency_missing",
+      ].includes(code)
+        ? t(`computerUse.${code}`)
+        : errorMessage(err, t("computerUse.shareCardFailed"));
+      setMessageActionFeedback({
+        key,
+        message,
+        tone: "error",
+        desktopPermission:
+          code === "desktop_screen_permission" || code === "desktop_input_permission"
+            ? { room: roomID, code }
+            : undefined,
+      });
+    } finally {
       setMessageActionBusy("");
     }
   }
@@ -2155,10 +2224,14 @@ export function useAgentController({
           modelID: draftToSave.model_id,
           message: errorMessage(err, t("agentActionFailed")),
         });
-        void queryClient.invalidateQueries({
-          queryKey: workspaceQueryKeys.agentProfileModels(requestKey),
-          exact: true,
-        });
+        // A failed gateway probe does not mean the selected model was removed.
+        const notFound = typeof err === "object" && err !== null && "status" in err && err.status === 404;
+        if (notFound || code === "model_not_found" || code === "cluster_not_found") {
+          void queryClient.invalidateQueries({
+            queryKey: workspaceQueryKeys.agentProfileModels(requestKey),
+            exact: true,
+          });
+        }
       } else if (!(modelProviderConfigUsesOpenCSG(draftToSave) && (await handleOpenCSGAuthenticationError(err)))) {
         setAgentPageSaveError(errorMessage(err, t("agentActionFailed")), apiErrorBillingURL(err));
       }

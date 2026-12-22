@@ -457,6 +457,7 @@ function Invoke-TargetBuildServerBin {
     }
     Fetch-CodexCli -Goos $script:TargetOs -Goarch $script:TargetArch -OutputDir $script:BinDir
     Invoke-Checked -FilePath "go" -Arguments @("run", "./scripts/fetch-rclone/main.go", $script:TargetOs, $script:TargetArch, $script:BinDir)
+    Invoke-Checked -FilePath "go" -Arguments @("run", "./scripts/fetch-cua-driver/main.go", $script:TargetOs, $script:TargetArch, $script:BinDir)
 }
 
 function Invoke-DesktopBackendBundle {
@@ -484,6 +485,7 @@ function Invoke-DesktopBackendBundle {
     Invoke-GoBuild -OutputPath (Join-Path $binDir (Get-BinaryName -BaseName "csgclaw-cli" -Goos $Goos)) -PackagePath $script:HostCliCmdPath -Ldflags $script:CliLdflags -Env $targetEnv -Quiet
     Fetch-CodexCli -Goos $Goos -Goarch $Goarch -OutputDir $binDir
     Invoke-Checked -FilePath "go" -Arguments @("run", "./scripts/fetch-rclone/main.go", $Goos, $Goarch, $binDir)
+    Invoke-Checked -FilePath "go" -Arguments @("run", "./scripts/fetch-cua-driver/main.go", $Goos, $Goarch, $binDir)
 
     if ($Goos -eq "windows") {
         Invoke-GoBuild `
@@ -721,6 +723,7 @@ function Invoke-PackageRelease {
         if ($AppName -eq "csgclaw") {
             Fetch-CodexCli -Goos $Goos -Goarch $Goarch -OutputDir (Split-Path -Parent $binaryOutput)
             Invoke-Checked -FilePath "go" -Arguments @("run", "./scripts/fetch-rclone/main.go", $Goos, $Goarch, (Split-Path -Parent $binaryOutput))
+            Invoke-Checked -FilePath "go" -Arguments @("run", "./scripts/fetch-cua-driver/main.go", $Goos, $Goarch, (Split-Path -Parent $binaryOutput))
         }
 
         $archiveBase = "${AppName}_$($script:Version)_${Goos}_${Goarch}"
