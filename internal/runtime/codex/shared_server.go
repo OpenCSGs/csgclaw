@@ -27,6 +27,7 @@ type sharedServer struct {
 	current                  *sharedProcess
 	pending                  map[string]SessionSpec // failed logical restores, protected by mu
 	closed                   bool
+	incompatible             error
 	failures                 int
 	nextStart                time.Time
 	timer                    *time.Timer
@@ -99,6 +100,9 @@ func (s *sharedServer) attachLocked(spec SessionSpec) (*Session, error) {
 // No Agent profile, credentials or workspace belongs to the child process.
 // All per-Agent state is projected on thread/start and cold thread/resume.
 func (s *sharedServer) ensureLocked(ctx context.Context, binary string) error {
+	if s.incompatible != nil {
+		return s.incompatible
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -142,6 +146,19 @@ func (s *sharedServer) ensureLocked(ctx context.Context, binary string) error {
 	if p.host == nil {
 		s.retryLocked(binary)
 		return errors.New("Codex exited during initialization")
+	}
+	// The previous desktop bundle accepts thread/start with per-thread
+	// providers but rejects turn/start against the process default. Detect
+	// that incompatible bundle before publishing ready or consuming a turn.
+	if version := codexServerVersion(p.host.serverInfo); version == "0.167.1" {
+		s.incompatible = fmt.Errorf("Codex %s cannot use per-agent providers on a shared server; reinstall the bundled Codex runtime and restart CSGClaw", version)
+		s.statusMu.Lock()
+		s.status.State = "incompatible"
+		s.status.Version = version
+		s.status.PID = 0
+		s.status.NextRestart = nil
+		s.statusMu.Unlock()
+		return errors.Join(s.incompatible, p.transport.Close())
 	}
 	s.current = p
 	s.setState("recovering", p)

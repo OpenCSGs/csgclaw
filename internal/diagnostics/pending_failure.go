@@ -31,7 +31,7 @@ func (s *Store) deferNativeFailure(agent, session, turn, kind string, value any)
 	now := time.Now().UTC()
 	key := nativeFailureKey(agent, session, turn)
 	s.mu.Lock()
-	if record := s.nativeFailureRecordLocked(agent, session, turn); record != nil {
+	if record := s.nativeLocked(nativeIdentity{agent, session, turn}, false); record != nil {
 		s.mu.Unlock()
 		record.Capture(kind, raw)
 		return true
@@ -74,28 +74,13 @@ func (s *Store) deferNativeFailure(agent, session, turn, kind string, value any)
 	s.mu.Unlock()
 	return true
 }
-func (s *Store) nativeFailureRecordLocked(agent, session, turn string) *Record {
-	var found *Record
-	for _, record := range s.records {
-		record.mu.Lock()
-		matches := record.data.AgentID == agent && record.data.RuntimeSessionID == session && record.data.RuntimeTurnID == turn
-		record.mu.Unlock()
-		if matches {
-			if found != nil {
-				return nil
-			}
-			found = record
-		}
-	}
-	return found
-}
 func (s *Store) flushNativeFailures(record *Record, agent, session, turn string) {
 	if session == "" || turn == "" {
 		return
 	}
 	key := nativeFailureKey(agent, session, turn)
 	s.mu.Lock()
-	if s.nativeFailureRecordLocked(agent, session, turn) != record {
+	if s.nativeLocked(nativeIdentity{agent, session, turn}, false) != record {
 		s.mu.Unlock()
 		return
 	}

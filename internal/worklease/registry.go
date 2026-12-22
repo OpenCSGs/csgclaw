@@ -579,11 +579,21 @@ func (r *Registry) ActiveCount(roomID, participantID string) int {
 
 // ActiveWork returns exact, unexpired leases for task-scoped stop control.
 func (r *Registry) ActiveWork(roomID string) []apitypes.ParticipantWorkUpdate {
+	return r.activeWork(&roomID)
+}
+
+// ActiveWorkSnapshot restores stop controls after a reconnect or an event gap.
+// Use the same view as the room-specific API, without changing empty room IDs.
+func (r *Registry) ActiveWorkSnapshot() []apitypes.ParticipantWorkUpdate {
+	return r.activeWork(nil)
+}
+
+func (r *Registry) activeWork(roomID *string) []apitypes.ParticipantWorkUpdate {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	out := []apitypes.ParticipantWorkUpdate{}
 	for _, lease := range r.activeByKey {
-		if lease.roomID == roomID && lease.expiresAt.After(r.now()) {
+		if (roomID == nil || lease.roomID == *roomID) && lease.expiresAt.After(r.now()) {
 			out = append(out, r.updateFor(lease, apitypes.ParticipantWorkStateWorking, ""))
 		}
 	}

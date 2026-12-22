@@ -116,6 +116,7 @@ import {
 import { WorkspacePaneTypes } from "@/models/routing";
 import {
   agentOfflineReasonLabel,
+  agentRecoveryMessage,
   isAgentRestartNeeded,
   agentSandboxEnabled,
   isAgentProfileDraftComplete,
@@ -959,6 +960,8 @@ export function useConversationController({
   function recipientConfigurationError(segments: readonly ComposerSegment[]): string {
     for (const agent of recipientAgentsForSegments(segments)) {
       const isManager = recipientIsManager(agent);
+      const recovery = agentRecoveryMessage(agent, t);
+      if (recovery) return recovery;
       if (isManager && managerRuntimeUnavailable) return managerRuntimeWarning || t("managerCodexMissingWarning");
       const profile = recipientProfile(agent);
       const hasOverride =

@@ -183,6 +183,14 @@ describe("TurnProgress", () => {
     expect(screen.getByRole("button", { name: /第 1 步/ })).toBeTruthy();
     expect(screen.queryByText("cat README.md")).not.toBeInTheDocument();
   });
+  it("labels historical 429s without guessing the limiting service", () => {
+    const error = "exceeded retry limit, last status: 429 Too Many Requests";
+    render(<TurnProgress progress={{ ...progress, status: "failed", error }} t={t} renderText={renderText} />);
+    expect(screen.getByRole("status")).toHaveTextContent("429");
+    expect(screen.getByRole("status")).toHaveTextContent("限流来源未确认");
+    expect(screen.getByRole("status")).toHaveAttribute("title", error);
+  });
+
   it("keeps a failure visible outside the collapsed process", () => {
     render(
       <TurnProgress progress={{ ...progress, status: "failed", error: "连接失败" }} t={t} renderText={renderText} />,

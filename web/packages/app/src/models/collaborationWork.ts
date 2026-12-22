@@ -80,6 +80,7 @@ export function collaborationWorkSummary(work: CollaborationWork, t?: TranslateF
   if (participant?.contextUsage?.compacting) return { label: "contextCompacting", detail: "" };
   if (progress && !progressActive(progress))
     return { label: `progressStatus_${progress.status}`, detail: progress.error || "" };
+  if (progress?.model_request?.state === "queued") return { label: "modelRequestQueued", detail: "" };
   if (progress?.model_request?.state === "retrying") return { label: "modelRequestWorkWaiting", detail: "" };
   if (progress?.status === "waiting") return { label: "progressStatus_waiting", detail: "" };
 

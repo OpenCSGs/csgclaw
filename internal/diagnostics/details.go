@@ -256,19 +256,7 @@ func (s *Store) native(agent, session, turn string, activeOnly bool) *Record {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var found *Record
-	for _, r := range s.records {
-		r.mu.Lock()
-		matches := (!activeOnly || r.data.Status == "running") && r.data.AgentID == agent && r.data.RuntimeSessionID == session && r.data.RuntimeTurnID == turn
-		r.mu.Unlock()
-		if matches {
-			if found != nil {
-				return nil
-			}
-			found = r
-		}
-	}
-	return found
+	return s.nativeLocked(nativeIdentity{agent, session, turn}, activeOnly)
 }
 
 // ObserveRequest can bind after the native start response, avoiding an HTTP /

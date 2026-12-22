@@ -85,6 +85,7 @@ type Record struct {
 	active               map[string]int
 	detailBytes          int
 	eventSpans           int
+	nativeIDs            map[string]struct{}
 	modelRequestStatus   *ModelRequestStatus
 	modelRequestObserver func(ModelRequestStatus)
 }
@@ -94,6 +95,7 @@ type source struct {
 	dispatch string
 }
 type Store struct {
+	byNative            map[nativeIdentity][]*Record
 	pendingFailures     map[string]*pendingFailure
 	pendingFailureBytes int
 	environment         json.RawMessage
@@ -150,7 +152,9 @@ func New(dir string) *Store {
 		}
 		s.sizes[data.ID] = info.Size()
 		s.bytes += info.Size()
-		s.records[data.ID] = &Record{store: s, origin: data.StartedAt, data: data, active: map[string]int{}}
+		r := &Record{store: s, origin: data.StartedAt, data: data, active: map[string]int{}}
+		s.records[data.ID] = r
+		s.indexNativeLocked(r, nativeIdentity{})
 	}
 	s.prune()
 	return s
@@ -349,12 +353,12 @@ func (r *Record) RuntimeRef(session, turn, request string) {
 	if r == nil {
 		return
 	}
+	// As in pruning, acquire the store before the record. Never publish a
+	// partly updated identity, even if a request arrives during a rebind.
+	s := r.store
+	s.mu.Lock()
 	r.mu.Lock()
-	defer func() {
-		agent, session, turn := r.data.AgentID, r.data.RuntimeSessionID, r.data.RuntimeTurnID
-		r.mu.Unlock()
-		r.store.flushNativeFailures(r, agent, session, turn)
-	}()
+	previous := r.nativeKey()
 	if session != "" {
 		r.data.RuntimeSessionID = session
 	}
@@ -364,6 +368,13 @@ func (r *Record) RuntimeRef(session, turn, request string) {
 	if request != "" {
 		r.data.RuntimeRequestID = request
 	}
+	key := r.nativeKey()
+	if previous != key && s.records[r.data.ID] == r {
+		s.indexNativeLocked(r, previous)
+	}
+	r.mu.Unlock()
+	s.mu.Unlock()
+	s.flushNativeFailures(r, key.agent, key.session, key.turn)
 }
 
 func (r *Record) RuntimeInfo(kind, model string) {
@@ -570,6 +581,7 @@ func (s *Store) DeleteRoom(room string) {
 		if r.summary().RoomID == room {
 			s.bytes -= s.sizes[id]
 			delete(s.sizes, id)
+			s.removeNativeLocked(r, r.nativeKey())
 			delete(s.records, id)
 			removed = append(removed, id)
 			delete(s.dirty, id)
@@ -693,6 +705,8 @@ func (s *Store) prune() {
 		if time.Since(v.at) <= Retention && total <= MaxBytes && len(s.records) <= maxRecords {
 			break
 		}
+		r := s.records[v.id]
+		s.removeNativeLocked(r, r.nativeKey())
 		delete(s.records, v.id)
 		delete(s.dirty, v.id)
 		total -= v.size

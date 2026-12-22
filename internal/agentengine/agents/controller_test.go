@@ -9361,3 +9361,54 @@ func TestWorkerTemplateSourceSurvivesPersistence(t *testing.T) {
 		t.Fatalf("persisted worker source = %q, want %q", got, ref)
 	}
 }
+
+func TestBrokenSkillsTransactionOnlyBlocksItsOwner(t *testing.T) {
+	home := t.TempDir()
+	testhome.Set(t, home)
+	root, err := config.DefaultAgentsDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := workspaceSkillsTransactionRoot(filepath.Join(root, "agent-qa"))
+	if err := os.MkdirAll(filepath.Join(dir, "preserved"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	svc, err := NewController(testModelConfig(), config.ServerConfig{ListenAddr: ":18080", AccessToken: "fixture"}, "manager-image:test", "", WithRuntime(fakeAgentRuntime{kind: RuntimeKindCodex}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+	for _, id := range []string{"qa", "agent-qa"} {
+		if !errors.Is(svc.WaitForStartup(t.Context(), id), ErrSkillsRecovery) {
+			t.Fatalf("accepted %s", id)
+		}
+		if _, err := svc.Start(t.Context(), id); !errors.Is(err, ErrSkillsRecovery) {
+			t.Fatal(err)
+		}
+		// Startup needs read-only path resolution for memory and connector migration.
+		if _, err := svc.RuntimeHost().AgentHome(id); err != nil {
+			t.Fatalf("blocked shared services: %v", err)
+		}
+		if _, err := svc.agentSkillsRoot(id, RuntimeKindCodex); !errors.Is(err, ErrSkillsRecovery) {
+			t.Fatal(err)
+		}
+	}
+	if err := svc.WaitForStartup(t.Context(), ManagerUserID); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.retrySkillRecoveryLocked("qa"); !errors.Is(err, ErrSkillsRecovery) {
+		t.Fatal("cleared an invalid journal")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "preserved")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(dir, dir+".saved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.retrySkillRecoveryLocked("qa"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.WaitForStartup(t.Context(), "agent-qa"); err != nil {
+		t.Fatal(err)
+	}
+}

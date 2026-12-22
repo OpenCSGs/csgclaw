@@ -305,6 +305,8 @@ export function PendingMessageQueue({
   };
 
   const visibleItems = items.filter((item) => item.room_id === roomID && (item.thread_root_id ?? "") === threadRootID);
+  const firstQueued = Date.parse(visibleItems[0]?.created_at ?? "");
+  const elapsed = Math.max(0, Math.floor((Date.now() - firstQueued) / 1000));
   if (!participantID || (!visibleItems.length && !error)) return null;
 
   const panelClassName = inThread ? `${styles.panel} ${styles.threadPanel}` : `${styles.panel} ${styles.mainPanel}`;
@@ -315,6 +317,9 @@ export function PendingMessageQueue({
         <div className={styles.heading}>
           <span className={styles.title}>
             {t("pendingMessages")} <span className={styles.count}>{visibleItems.length}</span>
+            {elapsed >= 1 ? (
+              <span className={styles.hint}>{t("pendingMessagesElapsed", { seconds: elapsed })}</span>
+            ) : null}
           </span>
           <span className={styles.hint}>{t("pendingMessagesHint")}</span>
         </div>

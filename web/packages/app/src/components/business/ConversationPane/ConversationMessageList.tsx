@@ -66,6 +66,7 @@ import {
   MessageTimeline,
   buildMessageTimelineItems,
   mergeTimelineOutline,
+  projectTimelineOutline,
   resolveMessageAgent,
 } from "./MessageTimeline";
 import timelineStyles from "./MessageTimeline/MessageTimeline.module.css";
@@ -196,6 +197,10 @@ const MessageListContent = memo(function MessageListContent({
   );
   const videosByTurn = useMemo(() => indexVideoMessagesByTurn(displayMessages), [displayMessages]);
 
+  const historyItems = useMemo(
+    () => projectTimelineOutline(messageOutline, agents, usersById, t("attachment")),
+    [messageOutline, agents, usersById, t],
+  );
   const timelineItems = useMemo(() => {
     const attachment = t("attachment");
     const local = buildMessageTimelineItems(
@@ -204,8 +209,8 @@ const MessageListContent = memo(function MessageListContent({
       usersById,
       attachment,
     );
-    return mergeTimelineOutline(local, messageOutline, conversation.messages, agents, usersById, attachment);
-  }, [displayMessages, hiddenTranscripts, agents, usersById, messageOutline, conversation.messages, t]);
+    return mergeTimelineOutline(local, historyItems, conversation.messages);
+  }, [displayMessages, hiddenTranscripts, agents, usersById, historyItems, conversation.messages, t]);
 
   return (
     <div

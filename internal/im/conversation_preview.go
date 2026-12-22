@@ -32,7 +32,7 @@ func (s *Service) ConversationPreviews(archived bool) []ConversationPreview {
 		latest := room.CreatedAt
 		for i := range r.Messages {
 			m := &r.Messages[i]
-			if room.UsesUnreadNotifications() && IsAutonomousCoordinationNotice(*m) {
+			if m.Pending || room.UsesUnreadNotifications() && IsAutonomousCoordinationNotice(*m) {
 				continue
 			}
 			if !visible {
@@ -47,7 +47,11 @@ func (s *Service) ConversationPreviews(archived bool) []ConversationPreview {
 			continue
 		}
 		if last >= 0 {
-			room.Messages = []Message{s.presentMessageLocked(*r, r.Messages[last], "")}
+			m := r.Messages[last]
+			if m.Kind == MessageKindEvent && m.Event != nil {
+				m = s.presentMessageBodyLocked(m, "")
+			}
+			room.Messages = []Message{ConversationSummary(m)}
 		}
 		out = append(out, ConversationPreview{room, latest})
 	}
@@ -55,6 +59,9 @@ func (s *Service) ConversationPreviews(archived bool) []ConversationPreview {
 }
 
 func conversationHistory(m Message) bool {
+	if m.Pending {
+		return false
+	}
 	return m.Event != nil && m.Event.Key == "task_assigned" || m.Kind != "event" && m.Kind != "system" && m.Event == nil && !strings.HasPrefix(m.Content, "Bootstrap room created for admin and ")
 }
 
@@ -96,6 +103,28 @@ func (s *Service) ActivityCandidates() []Room {
 		if len(room.Messages) > 0 {
 			out = append(out, room)
 		}
+	}
+	return out
+}
+
+// ConversationSummary is a sidebar row, never a replacement for the transcript.
+// Keep enough progress identity for a newer live revision to supersede it.
+func ConversationSummary(m Message) Message {
+	out := navigationPreview(m, outlineExcerpt(m.Content, 256))
+	out.RoomSequence = m.RoomSequence
+	if m.RelatesTo != nil {
+		rel := *m.RelatesTo
+		out.RelatesTo = &rel
+	}
+	if p := messageTurnProgress(m); p != nil {
+		status := map[string]any{"items": []any{}}
+		for _, k := range []string{"id", "revision", "status", "started_at", "ended_at", "updated_at"} {
+			switch x := p[k].(type) {
+			case string, float64, int, int64, uint64, time.Time:
+				status[k] = x
+			}
+		}
+		out.Metadata = map[string]any{"csgclaw": map[string]any{"turn_progress": status}}
 	}
 	return out
 }

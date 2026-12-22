@@ -19,6 +19,17 @@ type AppServerStatus struct {
 	NextRestart      *time.Time `json:"next_restart,omitempty"`
 }
 
+// SharedRuntimeIncompatible is a local status read, never a synchronous probe.
+func (r *Runtime) SharedRuntimeIncompatible() bool {
+	m, ok := r.currentSessionManager().(*appServerManager)
+	if !ok || m.shared == nil {
+		return false
+	}
+	m.shared.statusMu.Lock()
+	defer m.shared.statusMu.Unlock()
+	return m.shared.status.State == "incompatible"
+}
+
 func (r *Runtime) AppServerStatus() AppServerStatus {
 	m, ok := r.currentSessionManager().(*appServerManager)
 	if !ok || m.shared == nil {

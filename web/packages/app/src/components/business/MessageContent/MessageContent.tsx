@@ -55,7 +55,10 @@ export const MessageContent = memo(function MessageContent(props: MessageContent
   const resources = messageResources(props.message?.metadata);
   return (
     <>
-      {progress && t && progressActive(progress) && progress.model_request?.state === "retrying" ? (
+      {progress &&
+      t &&
+      progressActive(progress) &&
+      (progress.model_request?.state === "retrying" || progress.model_request?.state === "queued") ? (
         <ModelRetryStatus status={progress.model_request} controls={props.progressControls?.header} t={t} />
       ) : null}
       {progress && t ? <TurnFailure progress={progress} t={t} /> : null}

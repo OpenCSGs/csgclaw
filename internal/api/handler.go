@@ -1,7 +1,6 @@
 package api
 
 import (
-	"bytes"
 	"context"
 	"csgclaw/internal/agentengine"
 	agent "csgclaw/internal/agentengine/agents"
@@ -25,6 +24,7 @@ import (
 	"csgclaw/internal/dshcli"
 	"csgclaw/internal/identity"
 	"csgclaw/internal/im"
+	"csgclaw/internal/liveevent"
 	"csgclaw/internal/llm"
 	"csgclaw/internal/localstore"
 	"csgclaw/internal/mcp"
@@ -212,6 +212,8 @@ type imBootstrapResponse struct {
 }
 
 type imEventResponse struct {
+	TextSequence     uint64                          `json:"text_sequence,omitempty"`
+	TextBase         uint64                          `json:"text_base,omitempty"`
 	MessageOperation im.MessageOperation             `json:"message_operation,omitempty"`
 	AttachmentID     string                          `json:"attachment_id,omitempty"`
 	Type             string                          `json:"type"`
@@ -1916,6 +1918,10 @@ func writeAgentGetError(w http.ResponseWriter, err error) {
 }
 
 func writeAgentOperationErrorWithBillingURL(w http.ResponseWriter, err error, defaultStatus int, billingURL string) {
+	if errors.Is(err, agent.ErrSkillsRecovery) {
+		writeCodedAPIError(w, http.StatusConflict, "skills_recovery_required", agent.ErrSkillsRecovery.Error())
+		return
+	}
 	for _, rule := range []struct {
 		err    error
 		status int
@@ -2496,7 +2502,16 @@ func (h *Handler) handleMessages(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if r.URL.Query().Get("view") == "outline" {
-			outline, err := channel.MessageOutline(roomID)
+			limit := 0
+			if raw := r.URL.Query().Get("outline_limit"); raw != "" {
+				n, parseErr := strconv.Atoi(raw)
+				if parseErr != nil || n < 1 || n > 1000 {
+					writeCodedAPIError(w, http.StatusBadRequest, "invalid_pagination", "Invalid outline limit.")
+					return
+				}
+				limit = n
+			}
+			outline, err := channel.MessageOutlineBefore(roomID, r.URL.Query().Get("before"), limit)
 			if err != nil {
 				writeIMError(w, err)
 				return
@@ -3757,21 +3772,46 @@ func (h *Handler) handleIMEvents(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
-	var imEvents <-chan im.Event
-	var cancelIM func()
+	var messages *liveevent.Subscription[im.Event]
+	var work *liveevent.Subscription[worklease.Event]
 	if h.imBus != nil {
-		imEvents, cancelIM = h.imBus.Subscribe()
-		defer cancelIM()
+		messages = h.imBus.SubscribeStream()
+		defer messages.Close()
 	}
-	var workEvents <-chan worklease.Event
-	var cancelWork func()
 	if h.workBus != nil {
-		workEvents, cancelWork = h.workBus.Subscribe()
-		defer cancelWork()
+		work = h.workBus.SubscribeStream()
+		defer work.Close()
 	}
-
+	var encoder *streamEncoder
+	if r.URL.Query().Get("text_delta") == "1" {
+		encoder = &streamEncoder{}
+	}
+	workReader, _ := h.participantWork.(interface {
+		ActiveWorkSnapshot() []apitypes.ParticipantWorkUpdate
+	})
+	sendWorkSnapshot := func() bool {
+		return writeSSEEvent(w, flusher, struct {
+			Type   string                           `json:"type"`
+			Active []apitypes.ParticipantWorkUpdate `json:"active_work"`
+		}{"participant.work.snapshot", workReader.ActiveWorkSnapshot()})
+	}
+	var batch []im.Event
+	var updates []worklease.Event
+	reconcile := func() bool {
+		if encoder != nil {
+			clear(encoder.frames)
+		}
+		return writeSSEEvent(w, flusher, imEventResponse{Type: "connection.open"})
+	}
+	// A stalled client must not pin snapshots or prevent a graceful shutdown.
+	control := http.NewResponseController(w)
+	_ = control.SetWriteDeadline(time.Now().Add(30 * time.Second))
+	defer control.SetWriteDeadline(time.Time{})
 	_, _ = io.WriteString(w, ": connected\n\n")
 	flusher.Flush()
+	if encoder != nil && work != nil && workReader != nil && !sendWorkSnapshot() {
+		return
+	}
 
 	ticker := time.NewTicker(sseHeartbeatInterval)
 	defer ticker.Stop()
@@ -3783,27 +3823,43 @@ func (h *Handler) handleIMEvents(w http.ResponseWriter, r *http.Request) {
 		case <-h.eventStreamShutdown:
 			return
 		case <-ticker.C:
+			_ = control.SetWriteDeadline(time.Now().Add(30 * time.Second))
 			if _, err := io.WriteString(w, ": ping\n\n"); err != nil {
 				return
 			}
 			flusher.Flush()
-		case evt, ok := <-imEvents:
-			if !ok {
-				imEvents = nil
-				continue
-			}
-			if !writeSSEEvent(w, flusher, relayViewerFor(r).event(presentEvent(evt))) {
+		case <-messages.Ready():
+			var gap bool
+			batch, gap = messages.Drain(batch)
+			if gap && !reconcile() {
 				return
 			}
-		case evt, ok := <-workEvents:
-			if !ok {
-				workEvents = nil
+			for _, evt := range batch {
+				if !writeSSEEvent(w, flusher, relayViewerFor(r).event(encoder.encode(evt))) {
+					return
+				}
+			}
+			clear(batch)
+		case <-work.Ready():
+			var gap bool
+			updates, gap = work.Drain(updates)
+			if gap && encoder != nil && workReader != nil {
+				clear(updates)
+				if !sendWorkSnapshot() {
+					return
+				}
 				continue
 			}
-			work := evt.Work
-			if !writeSSEEvent(w, flusher, imEventResponse{Type: evt.Type, RoomID: evt.RoomID, Work: &work}) {
+			if gap && !reconcile() {
 				return
 			}
+			for i := range updates {
+				evt := &updates[i]
+				if !writeSSEEvent(w, flusher, imEventResponse{Type: evt.Type, RoomID: evt.RoomID, Work: &evt.Work}) {
+					return
+				}
+			}
+			clear(updates)
 		}
 	}
 }
@@ -3813,10 +3869,11 @@ func writeSSEEvent(w http.ResponseWriter, flusher http.Flusher, event any) bool 
 	if err != nil {
 		return false
 	}
-	if _, err := io.Copy(w, bytes.NewReader([]byte("data: "))); err != nil {
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(30 * time.Second))
+	if _, err := io.WriteString(w, "data: "); err != nil {
 		return false
 	}
-	if _, err := io.Copy(w, bytes.NewReader(data)); err != nil {
+	if _, err := w.Write(data); err != nil {
 		return false
 	}
 	if _, err := io.WriteString(w, "\n\n"); err != nil {

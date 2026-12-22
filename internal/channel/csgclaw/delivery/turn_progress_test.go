@@ -1323,3 +1323,29 @@ func TestProgressDescribesWorkerExitAndKeepsDiagnosticFields(t *testing.T) {
 		}
 	}
 }
+
+func TestGatewayQueueDoesNotOverrideRetryOrLatestFailure(t *testing.T) {
+	renderer, service, turn := progressFixture(t)
+	record := diagnostics.New("").Begin(turn.RoomID, "source", "", turn.AgentID, string(turn.TurnID))
+	ctx := diagnostics.WithRecord(t.Context(), record)
+	if err := renderer.Start(ctx, turn); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct{ id, state, want string }{
+		{"request", "queued", "queued"}, {"other", "dispatched", "queued"}, {"request", "dispatched", ""},
+		{"request", "retrying", "retrying"}, {"other", "queued", "retrying"}, {"other", "failed", "failed"}, {"request", "dispatched", "failed"},
+	} {
+		diagnostics.ReportModelRequest(ctx, diagnostics.ModelRequestStatus{RequestID: step.id, State: step.state, Category: "gateway_queue", Source: "client"})
+		_, progress := progressMessage(t, service)
+		got := ""
+		if progress.ModelRequest != nil {
+			got = progress.ModelRequest.State
+		}
+		if got != step.want {
+			t.Fatalf("after %s %s got %s want %s", step.id, step.state, got, step.want)
+		}
+	}
+	if err := renderer.Complete(ctx, turn, agentengine.TurnResult{Status: agentengine.TurnFailed}); err != nil {
+		t.Fatal(err)
+	}
+}

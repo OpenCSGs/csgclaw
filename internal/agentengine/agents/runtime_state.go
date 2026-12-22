@@ -319,7 +319,34 @@ func (s *Controller) RuntimeView(ctx context.Context, id string) (RuntimeView, e
 	return view, nil
 }
 
+// Known startup failures must be visible even on snapshot-only reads.
+// Never issue a runtime probe from the request admission path.
+func (s *Controller) withStartupBlock(a Agent) (Agent, bool) {
+	if a.ArchivedAt != nil {
+		return a, false
+	}
+	reason := ""
+	if s.checkSkillRecovery(a.ID) != nil {
+		reason = "skills_recovery_required"
+	} else if a.RuntimeKind == RuntimeKindCodex && s.runtimeRegistry != nil {
+		if rt, err := s.runtimeForKind(a.RuntimeKind); err == nil {
+			if h, ok := rt.(interface{ SharedRuntimeIncompatible() bool }); ok && h.SharedRuntimeIncompatible() {
+				reason = "codex_incompatible"
+			}
+		}
+	}
+	if reason == "" {
+		return a, false
+	}
+	a.Status = StatusRuntimeUnavailable
+	a.Availability = &RuntimeAvailability{State: RuntimeAvailabilityDegraded, Reason: reason}
+	return a, true
+}
+
 func (s *Controller) withRuntimeAvailability(a Agent) Agent {
+	if blocked, ok := s.withStartupBlock(a); ok {
+		return blocked
+	}
 	if !isGatewayRuntimeKind(strings.TrimSpace(a.RuntimeKind)) ||
 		!strings.EqualFold(strings.TrimSpace(a.Status), string(agentruntime.StateRunning)) {
 		a.Availability = &RuntimeAvailability{State: RuntimeAvailabilityNotApplicable}

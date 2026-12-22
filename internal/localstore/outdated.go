@@ -21,12 +21,14 @@ const (
 )
 
 type OutdatedDataNotice struct {
+	ModelsOnly bool   `json:"models_only,omitempty"`
 	BackupPath string `json:"backup_path"`
 	DetectedAt string `json:"detected_at"`
 	Reason     string `json:"reason,omitempty"`
 }
 
 type outdatedResetJournal struct {
+	ModelsOnly bool   `json:"models_only,omitempty"`
 	BackupPath string `json:"backup_path"`
 	DetectedAt string `json:"detected_at"`
 	Reason     string `json:"reason,omitempty"`
@@ -40,7 +42,6 @@ func DetectOutdatedStore(root string) (string, bool) {
 		return "", false
 	}
 	for _, rel := range []string{
-		"models.json",
 		filepath.Join("agents", "state.json"),
 		filepath.Join("im", "participants.json"),
 		"auth.json",
@@ -54,7 +55,7 @@ func DetectOutdatedStore(root string) (string, bool) {
 		return "legacy auth directory", true
 	}
 	state, err := readRootJSONMapIfExists(filepath.Join(root, RootStateFileName))
-	if err != nil || len(state) == 0 {
+	if err != nil {
 		return "", false
 	}
 	if authSection, ok := state["auth"].(map[string]any); ok {
@@ -87,10 +88,17 @@ func DetectOutdatedStore(root string) (string, bool) {
 			}
 		}
 	}
+	// An orphaned model catalog is not evidence that the agent or message
+	// schemas are obsolete. Consider it only after checking every strong marker.
+	if _, err := os.Lstat(filepath.Join(root, "models.json")); err == nil {
+		return legacyModelsReason, true
+	}
 	return "", false
 }
 
-// ResetOutdatedStore moves all top-level entries of an outdated store directory
+const legacyModelsReason = "legacy file models.json"
+
+// ResetOutdatedStore isolates a lone legacy catalog or moves the obsolete store
 // (except store locks) to a sibling "<root>_outdated" directory and writes a
 // dismissible notice record in root. Keeping root and runtime.lock in place
 // preserves instance-lock mutual exclusion across both legacy and new binaries.
@@ -136,6 +144,7 @@ func resetOutdatedStoreLocked(root string, now func() time.Time) (*OutdatedDataN
 			clock = now
 		}
 		journal = outdatedResetJournal{
+			ModelsOnly: reason == legacyModelsReason,
 			BackupPath: backupPath,
 			DetectedAt: clock().UTC().Format(time.RFC3339),
 			Reason:     reason,
@@ -167,6 +176,17 @@ func resetOutdatedStoreLocked(root string, now func() time.Time) (*OutdatedDataN
 		if resuming && name == OutdatedDataNoticeFileName {
 			continue
 		}
+		if journal.ModelsOnly && name != "models.json" {
+			// Windows and default macOS volumes may return different casing.
+			if !strings.EqualFold(name, "models.json") {
+				continue
+			}
+			expected, statErr := os.Lstat(filepath.Join(root, "models.json"))
+			actual, infoErr := entry.Info()
+			if statErr != nil || infoErr != nil || !os.SameFile(expected, actual) {
+				continue
+			}
+		}
 		src := filepath.Join(root, name)
 		dst, err := nextOutdatedEntryPath(journal.BackupPath, name)
 		if err != nil {
@@ -191,6 +211,7 @@ func resetOutdatedStoreLocked(root string, now func() time.Time) (*OutdatedDataN
 	}
 
 	notice := OutdatedDataNotice{
+		ModelsOnly: journal.ModelsOnly,
 		BackupPath: journal.BackupPath,
 		DetectedAt: journal.DetectedAt,
 		Reason:     journal.Reason,
@@ -202,7 +223,7 @@ func resetOutdatedStoreLocked(root string, now func() time.Time) (*OutdatedDataN
 		return nil, err
 	}
 	slog.Warn(
-		"local data directory is outdated; backed up to outdated path and initialized a fresh directory",
+		"legacy data moved to backup",
 		"source_dir", root,
 		"backup_dir", journal.BackupPath,
 		"reason", journal.Reason,

@@ -447,6 +447,7 @@ func preserveWriteOnlyFields(current, desired contract.AgentSpec) contract.Agent
 }
 
 type agentUpdateOptions struct {
+	retrySkills           bool
 	updateToolStates      bool
 	saveInstructions      bool
 	loadSkills            bool
@@ -461,6 +462,7 @@ type agentUpdateOptions struct {
 func updateOptionsFor(request contract.AgentUpdateRequest) agentUpdateOptions {
 	loadSkills := len(request.FieldMask) == 0 || fieldMaskContains(request.FieldMask, "skills") || fieldMaskContains(request.FieldMask, "skill_states") || len(request.ReplaceSkills) > 0
 	return agentUpdateOptions{
+		retrySkills:           len(request.FieldMask) == 1 && fieldMaskContains(request.FieldMask, "desired_state") && request.Spec.DesiredState == contract.AgentDesiredStateRunning && !loadSkills,
 		updateToolStates:      fieldMaskContains(request.FieldMask, "runtime.tool_states"),
 		saveInstructions:      len(request.FieldMask) == 0 || fieldMaskContains(request.FieldMask, "instructions"),
 		loadSkills:            loadSkills,
@@ -489,6 +491,11 @@ func (f *Controller) updateDesired(ctx context.Context, agentID, resourceVersion
 		}
 		if resourceVersion != "" && resourceVersion != resourceVersionForAgent(previous) {
 			return ErrAgentResourceVersionConflict
+		}
+		if options.retrySkills {
+			if err := f.retrySkillRecoveryLocked(previous.ID); err != nil {
+				return err
+			}
 		}
 		if options.loadSkills {
 			previousSkills, err = f.Skills(agentID)
@@ -560,7 +567,11 @@ func (f *Controller) updateDesired(ctx context.Context, agentID, resourceVersion
 	} else {
 		// Ordinary configuration changes still read their complete resource
 		// snapshot after active work has finished modifying workspace files.
-		lifecycleCtx, release, err = f.acquireAgentLifecycle(ctx, agentID)
+		if options.retrySkills {
+			lifecycleCtx, release, err = f.LifecycleCoordinator().Mutation(ctx, canonicalAgentID(agentID))
+		} else {
+			lifecycleCtx, release, err = f.acquireAgentLifecycle(ctx, agentID)
+		}
 		if err == nil {
 			if err = prepare(lifecycleCtx); err != nil {
 				release()
@@ -1226,6 +1237,7 @@ func (f *Controller) specFromService(selected Agent, skills []string, includeSec
 }
 
 func (f *Controller) convert(selected Agent) (contract.Agent, error) {
+	selected, _ = f.withStartupBlock(selected)
 	// Agent resource reads must remain available even when the configured
 	// Runtime is temporarily missing. Skills are a Runtime-workspace projection,
 	// so an unavailable projection is represented as empty instead of hiding the

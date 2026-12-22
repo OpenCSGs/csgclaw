@@ -141,7 +141,7 @@ function Member({
       (item) => item.tool && ["completed", "complete", "success", "succeeded"].includes(item.tool.status),
     ).length || 0;
   const detail =
-    summary.label === "modelRequestWorkWaiting"
+    summary.label === "modelRequestWorkWaiting" || summary.label === "modelRequestQueued"
       ? ""
       : summary.detail.replace(/\s+/g, " ").trim() ||
         (completedTools ? t("collaborationWorkSteps", { count: completedTools }) : t("collaborationWorkStarting"));

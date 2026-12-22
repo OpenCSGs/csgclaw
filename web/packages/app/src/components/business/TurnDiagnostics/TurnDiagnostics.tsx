@@ -1,3 +1,4 @@
+import { saveDiagnosticArchive } from "@/shared/diagnostics/saveDiagnosticArchive";
 import { ExecutionDiagnosticIcon } from "../ConversationPane/MessageActionIcons";
 import { useTurnDiagnostics } from "./useTurnDiagnostics";
 import { localizeAgentLogTimestamps } from "@/models/agentLogs";
@@ -123,15 +124,6 @@ export function DiagnosticMessageAction({
       ) : null}
     </>
   );
-}
-
-function saveDiagnosticArchive({ blob, filename }: { blob: Blob; filename: string }) {
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 function DiagnosticExportLink({

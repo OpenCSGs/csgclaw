@@ -192,8 +192,13 @@ func (h *Handler) listTaskConversations(w http.ResponseWriter, r *http.Request) 
 	for _, storedRoom := range rooms[offset:end] {
 		room := storedRoom
 		match := conversationSearchMatch(room, terms)
-		if len(room.Messages) > 1 {
-			room.Messages = room.Messages[len(room.Messages)-1:]
+		if len(terms) > 0 && len(room.Messages) > 0 {
+			room.Messages = []im.Message{im.ConversationSummary(room.Messages[len(room.Messages)-1])}
+		}
+		if match != nil {
+			summary := im.ConversationSummary(*match)
+			summary.Content = match.Content
+			match = &summary
 		}
 		room.Threads = nil
 		page = append(page, taskConversationRoom{Room: viewer.room(room), SearchMatch: viewer.messagePtr(match)})

@@ -3033,6 +3033,9 @@ func followGatewayLogFile(ctx context.Context, file *os.File, offset int64, w io
 
 func (s *Controller) hydrateAgentStatus(ctx context.Context, a Agent) (out Agent) {
 	a = *cloneAgent(&a)
+	if s.checkSkillRecovery(a.ID) != nil {
+		return s.withRuntimeAvailability(a)
+	}
 	defer func() {
 		out = s.withRuntimeAvailability(out)
 	}()

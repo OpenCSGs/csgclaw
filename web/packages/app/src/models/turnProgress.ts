@@ -70,7 +70,7 @@ export function latestModelRetries(retries: readonly ModelRetry[]): ModelRetry[]
   return groups;
 }
 export type ModelRequestStatus = {
-  state: "retrying" | "failed" | "recovered" | "stopped";
+  state: "queued" | "retrying" | "failed" | "recovered" | "stopped";
   category: string;
   source: string;
   request_id: string;
