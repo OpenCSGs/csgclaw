@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -272,10 +273,22 @@ func newNativeSessionModelBridge(t *testing.T, defaultEffort string, officialGat
 	}
 	// Production wiring resolves the bundled CLI beside the Go test executable.
 	bundled := filepath.Join(filepath.Dir(executable), "codex")
-	if err := os.Symlink(binary, bundled); err != nil {
-		t.Fatal(err)
+	link := os.Symlink
+	if runtime.GOOS == "windows" {
+		// A same-volume hard link works without Developer Mode or the
+		// symlink privilege and matches the shipped Windows filename.
+		bundled += ".exe"
+		link = os.Link
 	}
-	t.Cleanup(func() { _ = os.Remove(bundled) })
+	if err := link(binary, bundled); err != nil {
+		src, srcErr := os.Stat(binary)
+		dst, dstErr := os.Stat(bundled)
+		if srcErr != nil || dstErr != nil || !os.SameFile(src, dst) {
+			t.Fatal(err)
+		}
+	} else {
+		t.Cleanup(func() { _ = os.Remove(bundled) })
+	}
 
 	b := &nativeSessionModelBridge{t: t, threads: make(map[string]string)}
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

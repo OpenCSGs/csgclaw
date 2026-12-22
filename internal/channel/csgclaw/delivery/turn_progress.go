@@ -115,10 +115,10 @@ func (p *progressState) observeModelRequest(status diagnostics.ModelRequestStatu
 	if status.State == "dispatched" && (current == nil || current.State != "queued" || current.RequestID != status.RequestID) {
 		return
 	}
-	if current != nil && current.RequestID == status.RequestID && !current.At.Before(status.At) {
+	if current != nil && current.RequestID == status.RequestID && !current.Before(status) {
 		return
 	}
-	updateCurrent := (current == nil || current.At.Before(status.At)) &&
+	updateCurrent := (current == nil || current.Before(status)) &&
 		(status.State != "recovered" || current != nil && current.RequestID == status.RequestID)
 	updatedHistory := false
 	switch status.State {
