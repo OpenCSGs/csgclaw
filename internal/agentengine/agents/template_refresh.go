@@ -102,6 +102,11 @@ func (s *Controller) refreshWorkerTemplate(ctx context.Context, id, ref string) 
 			if value != current.Instructions || files.instructionsChanged {
 				update.Instructions = &value
 			}
+		} else if _, managed := ctx.Value(managedReleaseKey{}).(managedRelease); managed && (current.Instructions != "" || files.instructionsChanged) {
+			// A managed release with a complete unmarked document replaces
+			// the previous inline instructions, including pre-template Agents.
+			empty := ""
+			update.Instructions = &empty
 		} else if files.instructionsChanged {
 			update.Instructions = &current.Instructions
 		}

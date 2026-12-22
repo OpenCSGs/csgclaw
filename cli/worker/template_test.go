@@ -57,6 +57,11 @@ func TestTemplateApply(t *testing.T) {
 	x := &executor{state: root, engine: agentengine.New(ctl), model: contract.ModelSpec{Selector: "remote.test-model", ModelID: "test-model", Provider: "remote", BaseURL: model.URL + "/v1", APIProtocol: "responses"}, files: newAttachmentTransport("ws"+strings.TrimPrefix(srv.URL, "http")+"/v1/worker/connect", func() (string, error) { return "ephemeral", nil }, "test")}
 	spec := agentSpec{ID: "managed_abc", Adapter: "codex", Name: "Example"}
 	ctx := context.Background()
+	spec.Instructions = "previous inline directive"
+	if err = x.apply(ctx, spec); err != nil {
+		t.Fatal(err)
+	}
+	spec.Instructions = ""
 	for _, name := range []string{"alpha", "beta"} {
 		b := testBundle(name)
 		if name == "beta" {
@@ -69,6 +74,9 @@ func TestTemplateApply(t *testing.T) {
 			t.Fatal(name, err)
 		}
 		a, ok := ctl.Agent(spec.ID)
+		if strings.Contains(a.Instructions, "previous inline directive") {
+			t.Fatal("stale inline instructions")
+		}
 		if !ok || a.AgentProfile.Env["DEMO_REGION"] != name {
 			t.Fatalf("missing applied environment for %s", name)
 		}
