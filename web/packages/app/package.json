@@ -13,7 +13,10 @@
     "check": "eslint . && prettier . --check && tsc --noEmit && vitest run",
     "ui:lab": "vite --open ui-lab.html",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "design:check": "node scripts/design/check.mjs",
+    "design:registry": "node scripts/design/registry.mjs",
+    "design:test": "node --test scripts/design/checks.mjs scripts/design/registry.checks.mjs"
   },
   "engines": {
     "node": ">=22.13.0 <25",
@@ -69,6 +72,8 @@
     "eslint-plugin-react-refresh": "~0.5.2",
     "globals": "~17.6.0",
     "jsdom": "~29.1.1",
+    "parse5": "8.0.1",
+    "postcss": "8.5.14",
     "prettier": "~3.8.3",
     "tailwindcss": "~4.3.0",
     "typescript": "~6.0.3",

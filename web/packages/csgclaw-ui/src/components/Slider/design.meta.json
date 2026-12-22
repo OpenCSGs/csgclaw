@@ -1,0 +1,9 @@
+{
+  "Slider": {
+    "usage": "Adjust one numeric setting over a bounded range.",
+    "exception": "Review vertical timelines with message previews separately.",
+    "strategy": "Review native range inputs and custom slider roles.",
+    "example": "<Slider label=\"Volume\" value={40} min={0} max={100} onValueChange={() => {}} />",
+    "tokens": ["--csgclaw-ui-primary", "--csgclaw-ui-line"]
+  }
+}

@@ -1,0 +1,200 @@
+import { parse } from "parse5";
+import postcss from "postcss";
+import ts from "typescript";
+
+const controls = {
+  button: [
+    "Button for commands, IconButton for labeled icon actions. Preserve tab and navigation semantics.",
+    "<Button onClick={save}>{label}</Button>",
+  ],
+  select: ["Select for fixed choices, Combobox for search.", "<Select options={options} />"],
+  textarea: ["TextArea with a persistent field label.", "<Field label={label}><TextArea /></Field>"],
+  input: [
+    "TextInput for ordinary text fields. Keep special native input behavior.",
+    "<Field label={label}><TextInput /></Field>",
+  ],
+  checkbox: ["Checkbox for independent selections.", "<Checkbox aria-label={label} />"],
+  switch: [
+    "Switch for boolean settings with an accessible name.",
+    "<Switch aria-label={label} checked={enabled} onCheckedChange={toggle} />",
+  ],
+  navigation: [
+    "Preserve section navigation, focus and aria-current. Use LinkButton only for URL destinations.",
+    "<LinkButton href={url}>{label}</LinkButton>",
+  ],
+};
+const publicImport = 'import { Button } from "@/components/ui"';
+const colorValue = /#(?:[\da-f]{8}|[\da-f]{6}|[\da-f]{4}|[\da-f]{3})\b|\b(?:rgba?|hsla?|oklch)\(\s*[-+.\d%][^()]*\)/i;
+const colorProperty =
+  /(?:^|-)(?:color|background|border|outline|fill|stroke|shadow|decoration|caret|accent|column-rule)(?:$|-)/i;
+
+export function scan(file, source) {
+  const library = file.startsWith("web/packages/csgclaw-ui/");
+  const html = file.endsWith(".html");
+  const findings = [];
+  const localRoles = new Set();
+  function add(rule, line, value, suggestion, example, end = line, property) {
+    const guide =
+      rule !== "color"
+        ? "docs/tech/web/ui-components.md"
+        : html
+          ? file
+          : library
+            ? "web/packages/csgclaw-ui/src/theme.css"
+            : "web/packages/app/src/shared/styles/tokens.css";
+    findings.push({ file, line, end, rule, value, property, suggestion, example, guide });
+  }
+  function color(prop, value, line, end) {
+    const name = prop.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase());
+    if (!colorProperty.test(name) && !prop.startsWith("--")) return;
+    // A declaration is one review item even when a gradient contains several literals.
+    const match = value.replace(/url\([^)]*\)|"[^"]*"|'[^']*'|\/\*[\s\S]*?\*\//gi, "").match(colorValue);
+    if (!match) return;
+    const role = /background/.test(name)
+      ? "panel"
+      : /border|outline/.test(name)
+        ? "line"
+        : /shadow/.test(name)
+          ? "shadow-sm"
+          : "text";
+    const token = library ? "--csgclaw-ui-" + role : "--" + role;
+    const muted = library ? "--csgclaw-ui-muted" : "--muted";
+    const advice = html
+      ? "Check local theme roles in this document."
+      : role === "text"
+        ? "Use a text role for body copy or var(" + muted + ") for secondary information. Verify both themes."
+        : "Choose a semantic role by intent and verify both themes.";
+    const local = { panel: "--paper", line: "--line", text: "--ink", "shadow-sm": "--shadow" }[role];
+    const example = html
+      ? localRoles.has(local)
+        ? "var(" + local + ")"
+        : "Define a local " + role + " role in :root and consume it with var()."
+      : "var(" + token + ")";
+    add("color", line, match[0], advice, example, end, prop);
+  }
+  function css(text, offset = 0) {
+    const sheet = postcss.parse(text, { from: file });
+    if (!library)
+      sheet.walkAtRules("import", (rule) => {
+        const spec = rule.params.match(/^(?:url\(\s*)?["']?([^"'\s)]+)/i)?.[1];
+        if (spec) dependency(spec, offset + rule.source.start.line);
+      });
+    if (html)
+      sheet.walkDecls(/^--/, (decl) => {
+        if (decl.parent.selector === ":root") localRoles.add(decl.prop);
+      });
+    sheet.walkDecls((decl) => {
+      if (html && decl.prop.startsWith("--") && decl.parent.selector === ":root") return;
+      color(decl.prop, decl.value, offset + decl.source.start.line, offset + decl.source.end.line);
+    });
+  }
+  function dependency(spec, line) {
+    if (/(?:^|\/)csgclaw-ui\/(?!styles\.css$)/.test(spec) || /^@\/components\/ui\/(?!index(?:\.ts)?$)/.test(spec))
+      add("private", line, spec, "Use the public entrypoint and layout wrappers.", publicImport);
+    if (/^(?:radix-ui(?:\/|$)|@radix-ui\/)/.test(spec))
+      add(
+        "radix",
+        line,
+        spec,
+        "Check for a shared wrapper before adding a primitive.",
+        'import { DialogRoot } from "@/components/ui"',
+      );
+  }
+  if (file.endsWith(".css")) css(source);
+  else if (html) {
+    function walk(node) {
+      const loc = node.sourceCodeLocation;
+      if (loc && node.tagName) {
+        if (node.tagName === "style")
+          css(source.slice(loc.startTag.endOffset, loc.endTag?.startOffset ?? loc.endOffset), loc.startTag.endLine - 1);
+        const style = node.attrs.find((a) => a.name === "style");
+        if (style) css("x{" + style.value + "}", loc.attrs.style.startLine - 1);
+      }
+      node.childNodes?.forEach(walk);
+    }
+    walk(parse(source, { sourceCodeLocationInfo: true }));
+  } else {
+    const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+    if (tree.parseDiagnostics.length) throw new Error("Unable to parse " + file);
+    const line = (node) => tree.getLineAndCharacterOfPosition(node.getStart(tree)).line + 1;
+    function control(node) {
+      const tag = node.tagName.getText(tree);
+      if (!/^[a-z]/.test(tag)) return;
+      const attr = (name) =>
+        node.attributes.properties.find((a) => ts.isJsxAttribute(a) && a.name.getText(tree) === name);
+      function literal(name) {
+        const init = attr(name)?.initializer;
+        const val = init && ts.isJsxExpression(init) ? init.expression : init;
+        return val && ts.isStringLiteralLike(val) ? val.text : undefined;
+      }
+      if (literal("role") === "switch") {
+        add("switch", line(attr("role")), 'role="switch"', ...controls.switch);
+        return;
+      }
+      if (!["button", "select", "input", "textarea"].includes(tag)) return;
+      const type = literal("type")?.toLowerCase();
+      if (
+        tag === "input" &&
+        attr("type") &&
+        ![
+          "text",
+          "email",
+          "password",
+          "tel",
+          "url",
+          "search",
+          "number",
+          "checkbox",
+          "button",
+          "submit",
+          "reset",
+        ].includes(type)
+      )
+        return;
+      let choice = tag;
+      if (tag === "input" && type === "checkbox") choice = "checkbox";
+      if (tag === "input" && ["button", "submit", "reset"].includes(type)) choice = "button";
+      if (tag === "button" && (attr("aria-current") || literal("role") === "tab")) choice = "navigation";
+      add(
+        "native",
+        line(node),
+        tag === "input" && type ? '<input type="' + type + '">' : "<" + tag + ">",
+        ...controls[choice],
+      );
+    }
+    function visit(node) {
+      if (!library) {
+        const imported =
+          ts.isImportDeclaration(node) || ts.isExportDeclaration(node)
+            ? node.moduleSpecifier
+            : ts.isCallExpression(node) &&
+                (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+                  (ts.isIdentifier(node.expression) && node.expression.text === "require"))
+              ? node.arguments[0]
+              : null;
+        if (imported && ts.isStringLiteralLike(imported)) dependency(imported.text, line(imported));
+        if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) control(node);
+      }
+      if (
+        ts.isJsxAttribute(node) &&
+        node.name.getText(tree) === "style" &&
+        node.initializer &&
+        ts.isJsxExpression(node.initializer)
+      ) {
+        const style = node.initializer.expression;
+        if (style && ts.isObjectLiteralExpression(style))
+          for (const entry of style.properties) {
+            if (
+              ts.isPropertyAssignment(entry) &&
+              !ts.isComputedPropertyName(entry.name) &&
+              ts.isStringLiteralLike(entry.initializer)
+            )
+              color(entry.name.text, entry.initializer.text, line(entry), line(entry.initializer));
+          }
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(tree);
+  }
+  return findings;
+}
