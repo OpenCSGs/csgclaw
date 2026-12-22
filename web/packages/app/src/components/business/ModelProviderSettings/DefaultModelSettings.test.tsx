@@ -144,3 +144,30 @@ test("keeps a saved Auto tier visible when the catalog no longer offers it", asy
   await user.click(screen.getByRole("option", { name: /chat/ }));
   expect(save).toHaveBeenCalledWith({ kind: "agent", provider_id: "opencsg", model_id: "chat" });
 });
+
+test("explains a small declared window without blocking undeclared or media defaults", async () => {
+  const user = userEvent.setup();
+  const providers = catalog.providers.map((p) => ({
+    ...p,
+    model_defaults: {
+      chat: { context_source: "provider", context_window: 99999 },
+      "image-first": { context_source: "provider", context_window: 8192 },
+    },
+  }));
+  const save = vi.mocked(updateAgentProfileDefaults);
+  save.mockClear();
+  render(<DefaultModelSettings catalog={{ ...catalog, providers }} t={t} />);
+  const agent = screen.getByRole("combobox", { name: "智能体模型" });
+  await waitFor(() => expect(agent).toBeEnabled());
+  await user.click(agent);
+  const row = screen.getByRole("option", { name: /chat/ });
+  expect(row).toHaveAttribute("aria-disabled", "true");
+  await user.hover(row);
+  expect(await screen.findByRole("tooltip")).toHaveTextContent(/99,999.*100K/);
+  await user.click(row);
+  expect(save).not.toHaveBeenCalled();
+  expect(screen.getByRole("option", { name: /Auto/ })).not.toHaveAttribute("aria-disabled", "true");
+  await user.keyboard("{Escape}");
+  await user.click(screen.getByRole("combobox", { name: "图片生成" }));
+  expect(screen.getByRole("option", { name: /image-first/ })).not.toHaveAttribute("aria-disabled", "true");
+});

@@ -38,15 +38,19 @@ type participantActivityTurn struct {
 }
 
 func (h *Handler) PublishParticipantEvent(evt im.Event) {
-	if h.participantBridge == nil || h.im == nil {
+	if h.participantBridge == nil || h.im == nil || evt.SkipParticipantRouting {
 		return
 	}
 	if evt.Type != im.EventTypeMessageCreated || evt.Message == nil || evt.Sender == nil {
 		return
 	}
+	room, ok := h.im.Room(evt.RoomID)
+	if !ok || isRelaySessionTranscript(room, *evt.Message) {
+		return
+	}
 	defer func() {
 		state := h.diagnosticDeliveryState(evt.RoomID, evt.Message.ID)
-		if _, reset, _ := newConversationCommandReason(evt.Message.Content); reset {
+		if _, reset, _ := participantMessageReset(*evt.Message); reset {
 			state = "no_execution"
 		}
 		h.im.Diagnostics().SourceDispatched(evt.RoomID, evt.Message.ID, state)
@@ -71,12 +75,8 @@ func (h *Handler) PublishParticipantEvent(evt im.Event) {
 		return
 	}
 
-	room, ok := h.im.Room(evt.RoomID)
-	if !ok {
-		return
-	}
 	room = h.participantDeliveryRoom(room, *evt.Message)
-	if reason, ok, err := newConversationCommandReason(evt.Message.Content); err != nil {
+	if reason, ok, err := participantMessageReset(*evt.Message); err != nil {
 		slog.Warn("parse new conversation command failed", "room_id", evt.RoomID, "message_id", evt.Message.ID, "error", err)
 	} else if ok {
 		missed := h.publishNewConversationParticipantEvent(context.Background(), room, *evt.Sender, *evt.Message, reason)
@@ -87,8 +87,15 @@ func (h *Handler) PublishParticipantEvent(evt im.Event) {
 	h.reconnectMissedParticipantAgents(evt.Sender.ID, missed)
 }
 
+func participantMessageReset(message im.Message) (string, bool, error) {
+	if im.IsScionCommentNotice(message) {
+		return "", false, nil
+	}
+	return newConversationCommandReason(message.Content)
+}
+
 func (h *Handler) participantDeliveryRoom(room im.Room, message im.Message) im.Room {
-	if !room.IsAutonomous() && room.NotifyAllAgents && h.isAgentSender(message.SenderID) {
+	if !room.UsesUnreadNotifications() && room.NotifyAllAgents && h.isAgentSender(message.SenderID) {
 		room.NotifyAllAgents = false
 	}
 	return room
@@ -157,15 +164,257 @@ func (h *Handler) publishMessageParticipantEvent(room im.Room, sender im.User, m
 	return missed
 }
 
+// shouldDeferParticipantMessage turns human input into an outbox row when the
+// room has a binding worker. The later WouldNotify check falls back to normal
+// delivery for group messages that address no agent.
+func (h *Handler) shouldDeferParticipantMessage(req im.CreateMessageRequest) bool {
+	if h == nil || h.participantBridge == nil || h.im == nil {
+		return false
+	}
+	if h.isAgentSender(req.SenderID) {
+		return false
+	}
+	// Slash commands change the conversation structure and must stay on the
+	// normal path; they are not queueable chat turns.
+	if strings.HasPrefix(strings.TrimSpace(req.Content), "/") {
+		return false
+	}
+	room, ok := h.im.Room(req.RoomID)
+	if !ok {
+		return false
+	}
+	// An archived room is history nobody reads live. Holding a row invisible
+	// there has no turn to wait for, so the message goes straight to history.
+	if room.Archived {
+		return false
+	}
+	// Unread-coalescing rooms (Scion, autonomous) route by inbox rather than by
+	// one turn per message; a pending row is invisible to that model and would
+	// never reach an agent. A room with several agents shares one outbox row
+	// across them, and one participant dropping it would remove it for all.
+	// Both stay on the queue path that predates the outbox.
+	if room.UsesUnreadNotifications() || h.participant == nil {
+		return false
+	}
+	var sole participantBridgeTarget
+	agents := 0
+	for _, target := range h.participantBridgeTargetsForRoom(room) {
+		// Human members resolve to a placeholder target; only an agent can
+		// receive the turn.
+		if item, ok := h.participant.Get(participant.ChannelCSGClaw, target.bridgeID); !ok || !isCSGClawAgentParticipant(item) {
+			continue
+		}
+		agents++
+		sole = target
+	}
+	if agents != 1 {
+		return false
+	}
+	threadRootID := ""
+	if req.RelatesTo != nil {
+		threadRootID = strings.TrimSpace(req.RelatesTo.EventID)
+	}
+	return h.participantTargetHasActiveWork(sole, req.RoomID, threadRootID) ||
+		h.participantTargetHasQueuedWork(sole, req.RoomID, threadRootID)
+}
+
+// participantTargetHasActiveWork is the switch between a normal send and an
+// outbox row. If the worker is idle in this conversation the message must go
+// straight into room history; only a turn that is already running here should
+// defer it. A lease the registry already dropped is not a running turn, so the
+// message takes the normal path instead of waiting for a turn that may be gone.
+func (h *Handler) participantTargetHasActiveWork(target participantBridgeTarget, roomID, threadRootID string) bool {
+	reporter, ok := h.participantWork.(interface {
+		ActiveWorkForParticipant(string) []apitypes.ParticipantWorkUpdate
+	})
+	if !ok || reporter == nil {
+		return false
+	}
+	for _, id := range append([]string{target.bridgeID}, target.aliases...) {
+		if strings.TrimSpace(id) == "" {
+			continue
+		}
+		// Conversations run concurrently: a lease in another room or thread
+		// says nothing about this one, and deferring on it would park a message
+		// the worker is already free to start.
+		if _, active := activeLeaseFor(reporter.ActiveWorkForParticipant(id), roomID, threadRootID); active {
+			return true
+		}
+	}
+	return false
+}
+
+// participantTargetHasQueuedWork covers the gap between two turns: an earlier
+// outbox row may still be waiting even though no lease is active. New input must
+// join that backlog rather than overtake it. Both checks are scoped to the room
+// and thread: conversations run concurrently, and a backlog elsewhere says
+// nothing about whether this message can go straight into history.
+func (h *Handler) participantTargetHasQueuedWork(target participantBridgeTarget, roomID, threadRootID string) bool {
+	if h == nil {
+		return false
+	}
+	if h.participantBridge != nil {
+		for _, id := range append([]string{target.bridgeID}, target.aliases...) {
+			if h.participantBridge.HasBacklogFor(id, roomID, threadRootID) {
+				return true
+			}
+		}
+	}
+	if h.channelQueue == nil {
+		return false
+	}
+	for _, id := range append([]string{target.bridgeID}, target.aliases...) {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		items, err := h.channelQueue.SnapshotQueue(ctx, id, roomID, threadRootID)
+		cancel()
+		if err == nil && len(items) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// enqueuePendingParticipantMessage queues an undelivered outbox message and
+// installs the one transition that makes it visible: the run loop starting the
+// turn. addressed reports whether an agent should receive it; enqueued reports
+// whether a subscriber took the event right away. A false enqueued is accepted
+// backpressure, not a rejection: the bridge buffers the event until a worker
+// subscribes, so both callers answer 202 and keep the row.
+func (h *Handler) enqueuePendingParticipantMessage(room im.Room, sender im.User, message im.Message) (bool, bool) {
+	if h == nil || h.participantBridge == nil {
+		return false, false
+	}
+	addressed := false
+	enqueued := false
+	for _, target := range h.participantBridgeTargetsForRoom(room) {
+		if !h.participantBridge.WouldNotify(room, sender, message, target.bridgeID) {
+			continue
+		}
+		addressed = true
+		messageID := message.ID
+		roomID := room.ID
+		if h.enqueueParticipantMessageEventForBridgeTargetWithLifecycle(room, sender, message, target, "", func() error {
+			return h.deliverPendingMessage(roomID, messageID)
+		}, func() {
+			// A dropped event whose message is being withdrawn, reset, or
+			// deleted must not leave an invisible pending row behind.
+			h.discardUnqueuedPendingMessage(roomID, messageID)
+		}, func() {
+			// Bridge overflow is backpressure, not invalidation. The shared
+			// outbox row must stay usable for other participants, so make the
+			// source message visible instead of deleting it. Keep this
+			// synchronous: another participant may consume the same event
+			// immediately, and its turn must not start against an invisible
+			// source. Overflow is exceptional, so one disk write is cheaper
+			// than an ordering race.
+			_ = h.deliverPendingMessage(roomID, messageID)
+		}) {
+			enqueued = true
+		}
+	}
+	return addressed, enqueued
+}
+
+// deliverPendingMessage is idempotent. Only the first participant that starts
+// the turn flips the outbox row into room history and publishes it. It returns
+// an error so the ingress worker can refuse to start the turn: starting it
+// while the row is still pending would run an agent reply with no visible
+// source message.
+func (h *Handler) deliverPendingMessage(roomID, messageID string) error {
+	if h == nil || h.im == nil {
+		return nil
+	}
+	message, changed, err := h.im.MarkMessageDelivered(roomID, messageID)
+	if err != nil {
+		slog.Warn("deliver pending participant message failed", "room_id", roomID, "message_id", messageID, "error", err)
+		return err
+	}
+	if !changed {
+		return nil
+	}
+	h.publishMessageCreatedEvent(roomID, message.SenderID, message, true)
+	h.publishThreadUpdated(roomID, message)
+	return nil
+}
+
+// RestorePendingParticipantMessages rebuilds the process-local queue from
+// persisted outbox rows after a restart. The queue itself is intentionally not
+// persisted: only the message intent is durable, while the worker lease and
+// active turn are not. Startup calls this once before the HTTP server accepts
+// traffic, so every restored row is visible in the pending panel again.
+func (h *Handler) RestorePendingParticipantMessages() {
+	if h == nil || h.im == nil || h.participantBridge == nil {
+		return
+	}
+	// Do not burn the once-only guard before the channel queue exists. Startup
+	// normally wires the queue first, but a different embedding order must still
+	// be able to restore the durable outbox later.
+	if h.channelQueue == nil {
+		slog.Warn("pending outbox rows were not restored because the channel queue is not configured")
+		return
+	}
+	h.pendingRestoreOnce.Do(func() {
+		pending := h.im.PendingOutboxMessages()
+		if len(pending) == 0 {
+			return
+		}
+		restored := 0
+		delivered := 0
+		for _, item := range pending {
+			room, ok := h.im.Room(item.RoomID)
+			if !ok {
+				slog.Warn("pending outbox row belongs to a missing room",
+					"room_id", item.RoomID, "message_id", item.Message.ID)
+				continue
+			}
+			sender, ok := h.im.User(item.Message.SenderID)
+			if !ok {
+				// A removed sender must not leave an invisible row behind. Make it
+				// visible; the normal participant routing below is skipped because
+				// there is no sender identity to render.
+				slog.Warn("pending outbox row has a missing sender; delivering it as history",
+					"room_id", item.RoomID, "message_id", item.Message.ID, "sender_id", item.Message.SenderID)
+				h.deliverPendingMessage(item.RoomID, item.Message.ID)
+				delivered++
+				continue
+			}
+			// addressed covers every agent that should receive the row; whether the
+			// bridge buffered it (enqueued=false) or handed it to a subscriber only
+			// changes how soon the turn starts, not whether the row is restored.
+			addressed, _ := h.enqueuePendingParticipantMessage(room, sender, item.Message)
+			if !addressed {
+				h.deliverPendingMessage(item.RoomID, item.Message.ID)
+				delivered++
+				continue
+			}
+			restored++
+		}
+		slog.Info("restored pending outbox messages",
+			"restored", restored, "delivered", delivered, "scanned", len(pending))
+	})
+}
+
 func (h *Handler) enqueueParticipantMessageEventForBridgeID(room im.Room, sender im.User, message im.Message, bridgeID string, text string) bool {
 	return h.enqueueParticipantMessageEventForBridgeTarget(room, sender, message, h.participantBridgeTargetForBridgeID(bridgeID), text)
 }
 
 func (h *Handler) enqueueParticipantMessageEventForBridgeTarget(room im.Room, sender im.User, message im.Message, target participantBridgeTarget, text string) bool {
+	return h.enqueueParticipantMessageEventForBridgeTargetWithStart(room, sender, message, target, text, nil)
+}
+
+func (h *Handler) enqueueParticipantMessageEventForBridgeTargetWithStart(room im.Room, sender im.User, message im.Message, target participantBridgeTarget, text string, onStarted func() error) bool {
+	return h.enqueueParticipantMessageEventForBridgeTargetWithLifecycle(room, sender, message, target, text, onStarted, nil, nil)
+}
+
+func (h *Handler) enqueueParticipantMessageEventForBridgeTargetWithLifecycle(room im.Room, sender im.User, message im.Message, target participantBridgeTarget, text string, onStarted func() error, onDropped func(), onOverflow func()) bool {
 	if h == nil || h.participantBridge == nil || strings.TrimSpace(target.bridgeID) == "" {
 		return true
 	}
-	if im.IsAgentActivityMessage(message) || isParticipantControlRecord(message) {
+	if im.IsAgentActivityMessage(message) || isParticipantControlRecord(message) || isRelaySessionTranscript(room, message) {
 		return true
 	}
 	feedback := room.IsOnDemand() && message.Event != nil && message.Event.Key == "task_feedback"
@@ -215,6 +464,9 @@ func (h *Handler) enqueueParticipantMessageEventForBridgeTarget(room im.Room, se
 	deliveryRoom = h.materializeThreadContextAttachmentsForParticipant(deliveryRoom, deliveryMessage, target.bridgeID)
 	if strings.TrimSpace(text) != "" {
 		return h.participantBridge.EnqueueMessageEventWithText(deliveryRoom, sender, deliveryMessage, target.bridgeID, text)
+	}
+	if onStarted != nil || onDropped != nil || onOverflow != nil {
+		return h.participantBridge.EnqueueMessageEventWithLifecycle(deliveryRoom, sender, deliveryMessage, target.bridgeID, onStarted, onDropped, onOverflow)
 	}
 	return h.participantBridge.EnqueueMessageEvent(deliveryRoom, sender, deliveryMessage, target.bridgeID)
 }
@@ -429,6 +681,9 @@ func roomForParticipantBridgeTarget(room im.Room, target participantBridgeTarget
 	if target.matches(out.ManagerID) {
 		out.ManagerID = target.bridgeID
 	}
+	if target.matches(out.CoordinatorID) {
+		out.CoordinatorID = target.bridgeID
+	}
 	out.Members = make([]string, 0, len(room.Members))
 	seen := make(map[string]struct{}, len(room.Members))
 	for _, memberID := range room.Members {
@@ -621,6 +876,7 @@ func (h *Handler) replayRecentParticipantMessages(participantID, lastEventID str
 	cutoff := time.Now().UTC().Add(-participantReplayWindow)
 	replayAfter, hasReplayCursor := replayCursor(rooms, lastEventID)
 	for _, room := range rooms {
+		scion := room.IsScion()
 		for idx, message := range room.Messages {
 			if !message.CreatedAt.IsZero() && message.CreatedAt.Before(cutoff) {
 				continue
@@ -628,17 +884,17 @@ func (h *Handler) replayRecentParticipantMessages(participantID, lastEventID str
 			if hasReplayCursor && isAtOrBeforeReplayCursor(message, lastEventID, replayAfter) {
 				continue
 			}
-			if h.isAgentSender(message.SenderID) {
+			if isRelaySessionTranscript(room, message) || (!scion && h.isAgentSender(message.SenderID)) {
 				continue
 			}
-			if h.hasLaterMessageFromBridgeTarget(room.Messages[idx+1:], participantID) {
+			if !scion && h.hasLaterMessageFromBridgeTarget(room, room.Messages[idx+1:], participantID) {
 				continue
 			}
 			sender, ok := h.im.User(message.SenderID)
 			if !ok {
 				continue
 			}
-			if reason, ok, err := newConversationCommandReason(message.Content); err != nil {
+			if reason, ok, err := participantMessageReset(message); err != nil {
 				slog.Warn("parse new conversation command failed", "participant_id", participantID, "message_id", message.ID, "error", err)
 				h.enqueueParticipantMessageEventForBridgeID(room, sender, message, participantID, "")
 				continue
@@ -654,10 +910,10 @@ func (h *Handler) replayRecentParticipantMessages(participantID, lastEventID str
 	}
 }
 
-func (h *Handler) hasLaterMessageFromBridgeTarget(messages []im.Message, bridgeID string) bool {
+func (h *Handler) hasLaterMessageFromBridgeTarget(room im.Room, messages []im.Message, bridgeID string) bool {
 	target := h.participantBridgeTargetForBridgeID(bridgeID)
 	for _, message := range messages {
-		if target.matches(message.SenderID) {
+		if !isRelaySessionTranscript(room, message) && target.matches(message.SenderID) {
 			return true
 		}
 	}

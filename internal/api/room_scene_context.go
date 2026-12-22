@@ -8,6 +8,7 @@ import (
 	"csgclaw/internal/roomtask"
 	"encoding/json"
 	"fmt"
+	"time"
 )
 
 func (h *Handler) roomSceneContext(room im.Room, request roomtask.TurnContextRequest) (roomtask.PrivateTurnContext, error) {
@@ -17,13 +18,13 @@ func (h *Handler) roomSceneContext(room im.Room, request roomtask.TurnContextReq
 		member = member || actor.matches(id)
 	}
 	if !member {
-		return roomtask.PrivateTurnContext{Skip: room.IsAutonomous()}, nil
+		return roomtask.PrivateTurnContext{Skip: room.UsesUnreadNotifications()}, nil
 	}
-	if request.VideoFeedback && room.IsAutonomous() && room.AutonomousState != nil && room.AutonomousState.Paused {
+	if request.VideoFeedback && room.UsesUnreadNotifications() && room.AutonomousState != nil && room.AutonomousState.Paused {
 		return roomtask.PrivateTurnContext{Skip: true}, nil
 	}
 	var notification *apitypes.UnreadNotification
-	if room.IsAutonomous() && !request.VideoFeedback {
+	if room.UsesUnreadNotifications() && !request.VideoFeedback {
 		notice, admitted, err := h.im.AdmitAutonomousNotification(room.ID, request.SourceID, request.ParticipantID)
 		if err != nil {
 			return roomtask.PrivateTurnContext{}, err
@@ -36,13 +37,46 @@ func (h *Handler) roomSceneContext(room im.Room, request roomtask.TurnContextReq
 	role := roomtask.TurnRoleMember
 	if room.IsDirect {
 		role = roomtask.TurnRoleDirect
+	} else if room.IsScion() {
+		role = roomtask.TurnRoleScion
 	} else if room.IsAutonomous() {
 		role = roomtask.TurnRoleAutonomous
 	}
 	scope := h.roomContextFacts(roomtask.Roster{RoomID: room.ID})
 	h.addSceneIdentity(scope, room, request)
+	scionWorkspace := room.ScionRepository != ""
+	if scionWorkspace && room.IsDirect && h.scionRooms.connect == nil {
+		// Check the local account just as the connector does. Never send credentials to the model.
+		_, account, err := h.activeScionAccount(context.Background())
+		scionWorkspace = err == nil && (account.ExpiresAt.IsZero() || account.ExpiresAt.After(time.Now()))
+	}
+	if scionWorkspace {
+		scope["scion_repository"] = room.ScionRepository
+		scope["room_creator_id"] = room.CreatedBy
+		if room.CoordinatorID != "" {
+			scope["coordinator_id"] = h.participantBridgeTargetForRoomMember(room.CoordinatorID).bridgeID
+		}
+	}
+	isScionCoordinator := room.IsScion() && room.CoordinatorID != "" && actor.matches(room.CoordinatorID)
+	coordinatorInstructions := ""
+	if isScionCoordinator {
+		coordinatorInstructions = room.CoordinatorInstructions
+		if coordinatorInstructions == "" {
+			coordinatorInstructions = room.CoordinatorDefaultInstructions
+		}
+	}
 	turn := h.sceneEvent(room, request)
+	if notification != nil && len(notification.ScionMentions) > 0 {
+		mentions := make([]map[string]any, 0, len(notification.ScionMentions))
+		for _, message := range notification.ScionMentions {
+			mentions = append(mentions, scionIssueMentionContext(room, message))
+		}
+		turn["scion_issue_mentions"] = mentions
+	}
 	snapshot := map[string]any{}
+	if stages := h.flowSnapshot(room); stages != nil {
+		snapshot["flow"] = stages
+	}
 	if notification != nil {
 		snapshot["unread"] = notification
 	}
@@ -59,7 +93,13 @@ func (h *Handler) roomSceneContext(room im.Room, request roomtask.TurnContextReq
 	if err != nil {
 		return roomtask.PrivateTurnContext{}, err
 	}
-	return roomtask.PrivateTurnContext{Notification: notification, Role: role, PolicyID: roomtask.TurnPolicyID(role), ScopeJSON: string(scopeJSON), SnapshotJSON: string(snapshotJSON), TurnJSON: string(turnJSON), CollaborationGuide: room.CollaborationGuide}, nil
+	return roomtask.PrivateTurnContext{
+		ScionWorkspace: scionWorkspace, ScionFlow: room.Flow != nil,
+		ScionCoordinator: isScionCoordinator, CoordinatorInstructions: coordinatorInstructions,
+		Notification: notification, Role: role, PolicyID: roomtask.TurnPolicyID(role),
+		ScopeJSON: string(scopeJSON), SnapshotJSON: string(snapshotJSON), TurnJSON: string(turnJSON),
+		CollaborationGuide: room.CollaborationGuide,
+	}, nil
 }
 
 func (h *Handler) addSceneIdentity(scope map[string]any, room im.Room, request roomtask.TurnContextRequest) {
@@ -87,6 +127,14 @@ func (h *Handler) addSceneIdentity(scope map[string]any, room im.Room, request r
 		scope["room_type"] = "direct"
 	}
 	scope["reply_target"] = map[string]any{"room_id": room.ID}
+	delete(scope, "scion_account")
+	if room.ScionRepository != "" {
+		if _, account, err := h.activeScionAccount(context.Background()); err == nil && account.Subject != "" && (account.ExpiresAt.IsZero() || account.ExpiresAt.After(time.Now())) {
+			// This mapping belongs only to the local signed-in human, not
+			// every human sender or the Agent's delegated Scion identity.
+			scope["scion_account"] = map[string]any{"participant_id": h.im.CurrentUserID(), "subject": account.Subject}
+		}
+	}
 	delete(scope, "collaboration_guide")
 }
 
@@ -111,13 +159,24 @@ func (h *Handler) sceneEvent(room im.Room, request roomtask.TurnContextRequest) 
 			}
 		}
 		if message.Event != nil {
-			sender["type"] = "system"
+			if message.Event.Key != im.ScionIssueMentionEventKey {
+				sender["type"] = "system"
+			}
 			turn["event_key"] = message.Event.Key
 		}
+		if topic := h.im.ScionReplyTopic(room.ID, request.SourceID); topic != "" {
+			target["thread_root_id"] = topic
+		}
 		turn["sender"], turn["created_at"] = sender, message.CreatedAt
+		if number := im.ScionIssueNoticeNumber(message); number > 0 && room.ScionRepository != "" {
+			turn["scion_issue_number"] = number
+			if room.IsDirect {
+				turn["scion_issue_mentions"] = []map[string]any{scionIssueMentionContext(room, message)}
+			}
+		}
 		actor := h.participantBridgeTargetForRoomMember(request.ParticipantID)
 		mentions := make([]string, 0, len(message.Mentions))
-		addressed := false
+		addressed := message.ScionRecipientID != "" && actor.matches(message.ScionRecipientID)
 		for _, mention := range message.Mentions {
 			mentions = append(mentions, mention.ID)
 			addressed = addressed || actor.matches(mention.ID)
@@ -129,7 +188,29 @@ func (h *Handler) sceneEvent(room im.Room, request roomtask.TurnContextRequest) 
 				target["thread_root_id"] = message.RelatesTo.EventID
 			}
 		}
+		if room.IsScion() {
+			if number := im.ScionIssueNoticeNumber(message); number > 0 {
+				turn["reply_target"] = map[string]any{"room_id": room.ID, "tool": "room_scion_work", "operation": "comment", "number": number}
+			} else if sender["type"] == "human" {
+				turn["reply_target"] = map[string]any{"room_id": room.ID, "tool": "message_send", "mention_id": message.SenderID}
+			}
+		}
 		break
 	}
 	return turn
+}
+
+func scionIssueMentionContext(room im.Room, message im.Message) map[string]any {
+	number := im.ScionIssueNoticeNumber(message)
+	result := map[string]any{
+		"issue_number":      number,
+		"source_message_id": message.ID,
+		"sender_id":         message.SenderID,
+		"url":               fmt.Sprintf("%s/%s/issues/%d", scionOrigin, room.ScionRepository, number),
+		"comment_excerpt":   scionCommentExcerpt(message.Content, 1200),
+	}
+	if id, ok := message.Metadata["scion_reply_to_comment_id"].(string); ok {
+		result["reply_to_comment_id"] = id
+	}
+	return result
 }

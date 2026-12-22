@@ -1,5 +1,6 @@
+import { fetchRelayBinding } from "@/api/relay";
 import { checkAuthSite, fetchAuthLoginSites } from "@/api/auth";
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { TooltipProvider } from "@/components/ui";
 import {
@@ -9,7 +10,7 @@ import {
 } from "@/models/authEnvironment";
 import type { TranslateFn } from "@/models/conversations";
 import { AUTH_CUSTOM_SITES_STORAGE_KEY } from "@/shared/storage/keys";
-import { OpenCSGConnectionDialog } from "./OpenCSGConnectionDialog";
+import { OpenCSGConnectionDialog, OpenCSGSwitchDialog } from "./OpenCSGConnectionDialog";
 
 const t: TranslateFn = (key) => key;
 
@@ -157,7 +158,7 @@ describe("OpenCSGConnectionDialog", () => {
       expect(onConnect).toHaveBeenCalledTimes(1);
       expect(authEnvironmentLoginPayload(onConnect.mock.calls[0][0])).toEqual({
         opencsg_base_url: "https://opencsg.com",
-        csghub_base_url: "https://hub.opencsg.com",
+        csghub_base_url: "https://opencsg.com",
         ai_gateway_base_url: "https://ai.space.opencsg.com/v1",
       });
     };
@@ -340,4 +341,28 @@ describe("OpenCSGConnectionDialog", () => {
     expect(await screen.findByText("OpenCSG Main Site")).toBeVisible();
     expect(screen.queryByRole("textbox", { name: "csghubOpenCSGBaseURL" })).not.toBeInTheDocument();
   });
+});
+
+vi.mock("@/api/relay", () => ({ fetchRelayBinding: vi.fn() }));
+
+it.each([true, false])("shows the AgenticHub switch warning for bound=%s", async (bound) => {
+  vi.mocked(fetchRelayBinding).mockResolvedValue({ bound });
+  const confirm = vi.fn();
+
+  await act(async () => {
+    render(
+      <OpenCSGSwitchDialog
+        accountName="Alice"
+        busy={false}
+        environmentLabel="Site A"
+        targetLabel="Site B"
+        open
+        t={t}
+        onConfirm={confirm}
+        onOpenChange={vi.fn()}
+      />,
+    );
+  });
+  expect(Boolean(screen.queryByText("agenticHubSwitchWarning"))).toBe(bound);
+  expect(confirm).not.toHaveBeenCalled();
 });

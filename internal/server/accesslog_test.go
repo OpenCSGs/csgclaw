@@ -122,6 +122,20 @@ func TestAccessLogRedactsSensitiveQueryValues(t *testing.T) {
 	}
 }
 
+func TestAccessLogOmitsOAuthCallbackQuery(t *testing.T) {
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&buf, nil))
+	handler := accessLog(logger, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "invalid callback", http.StatusBadRequest)
+	}))
+	req := httptest.NewRequest(http.MethodGet, "/oauth/callback?code=secret-code&state=secret-state&error_description=secret-description", nil)
+	req.Header.Set("Referer", "https://app.example/tenant/oauth/callback?error_description=secret-referer")
+	handler.ServeHTTP(httptest.NewRecorder(), req)
+	if line := buf.String(); !strings.Contains(line, "uri=/oauth/callback") || strings.Contains(line, "secret-") {
+		t.Fatalf("unexpected callback log: %s", line)
+	}
+}
+
 func TestAccessLogRedactsResponseErrorSecrets(t *testing.T) {
 	var buf bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&buf, nil))

@@ -74,6 +74,13 @@ csgclaw serve
 CSGClaw prints the IM workspace URL without opening a browser by default.
 Use `csgclaw serve --browser` to open it automatically after startup.
 
+### Finding logs
+
+After starting the desktop app or `csgclaw serve`, open `~/.csgclaw/logs.json` (`%USERPROFILE%\.csgclaw\logs.json` on Windows) to find your logs.
+The index keeps the most recent desktop and CLI entries separately, even after exit.
+For foreground servers, check the launching terminal or service manager.
+For daemons, the `server.log` field shows the actual file path, including any `--log` override.
+
 ## Configuration
 
 `csgclaw serve` uses a local config with server, bootstrap and channel settings, and auto-creates any missing bootstrap state on first run. Agent model/provider profiles are stored in agent state and managed from the Web UI. See [docs/tech/config.md](docs/tech/config.md) for runtime deployment, migration and Agent profile details.

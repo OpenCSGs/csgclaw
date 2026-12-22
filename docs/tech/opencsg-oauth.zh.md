@@ -1,0 +1,52 @@
+# CSGClaw 桌面端 OpenCSG OAuth 登录
+
+在「设置 → 账号与登录 → 登录 OpenCSG」中选择主站，或选择「自定义分站点」并填写对应站点地址。浏览器授权完成后，桌面端自动读取当前账号和模型列表。用户无需填写 Client ID、Client Secret 或模型 API Key。
+
+## 环境配置
+
+| 环境 | 站点地址 | Hub API 和 OAuth 发现地址的前缀 | AI Gateway |
+| --- | --- | --- | --- |
+| STG | https://opencsg-stg.com | https://opencsg-stg.com | https://opencsg-stg.com/aigateway/v1 |
+| QA | https://qa.opencsg.com | https://qa.opencsg.com | https://qa.opencsg.com/aigateway/v1 |
+| PROD | https://opencsg.com | https://opencsg.com | https://ai.space.opencsg.com/v1 |
+
+所有支持 OAuth 的站点均使用固定的 Client ID `csgclaw` 登记应用。桌面端每次启动都会在后台检查已保存账号的站点。没有账号时检查主站。检查不会更改当前会话或打开浏览器。不同站点共用同一套授权与刷新逻辑。切换站点后，模型请求只使用该站点的网关和登录凭据。
+
+## 环境验证记录
+
+| 环境 | 验证结果 | 需要协调的事项 |
+| --- | --- | --- |
+| STG | 已启用 `csgclaw`。桌面端完成浏览器登录、获取模型列表、使用 `deepseek-v4-flash` 聊天、刷新令牌并继续聊天。 | 保持当前登记和网关配置。 |
+| QA | `/api/v1/oauth/metadata` 可用，桌面端授权请求返回 `invalid_client`。当前测试账号无权管理 OAuth 应用。 | 请 [QA 平台管理员](https://qa.opencsg.com/admin_panel/oauth_clients) 按下方配置登记或启用应用。仍需验证登录和聊天。 |
+| PROD | 需要在 `https://opencsg.com` 验证 OAuth 发现接口。 | 确认 OAuth 上线时间、签发方、网关域名、客户端登记和测试账号。上线前使用原有 SSO。 |
+
+## 平台管理员登记
+
+使用对应站点的「管理后台 → OAuth 应用」，或在部署流程中调用 Hub 的 `POST /api/v1/admin/oauth/clients`。管理接口要求平台管理员权限 `AdminPermissionAll`。部署脚本可通过 `GET /api/v1/admin/oauth/clients` 核对已有登记，仅在缺少应用时创建。桌面端不持有管理员凭据。
+
+```json
+{
+  "client_id": "csgclaw",
+  "name": "CSGClaw",
+  "client_type": "public",
+  "redirect_uris": ["http://127.0.0.1/oauth/callback"],
+  "allowed_scopes": ["*"],
+  "is_active": true
+}
+```
+
+三个环境均登记 `http://127.0.0.1/oauth/callback`，省略端口。客户端授权和交换授权码时使用相同的完整回调地址，包含本地服务实际监听的端口，例如 `http://127.0.0.1:30301/oauth/callback`。原有 SSO 和 Scion 继续使用 `/api/v1/auth/callback`。应用通过 PKCE S256 交换授权码。授权范围 `*` 允许访问和操作账号的业务资源，并支持刷新登录状态。平台管理权限由服务端单独限制。
+
+## 每个环境需要确认的内容
+
+1. 平台同事确认站点、Hub、AI Gateway 域名及证书，提供已启用的 Client ID，核对应用类型、回调和权限范围。应用未启用或不存在时，浏览器会显示 `invalid_client`。回调地址不匹配时显示 `invalid_redirect_uri`。
+2. StarHub 同事确认 API、用户服务和授权页面均已发布。Hub 的 `/.well-known/oauth-authorization-server` 或 `/api/v1/oauth/metadata` 应提供授权、换取令牌和撤销地址，支持 S256 和回调参数 `iss`。签发方须匹配所选 Hub 或站点，三个端点须与签发方同源。所有站点（包括自定义站点）的两个发现地址均明确返回未找到时，使用原有 SSO。遇到网络错误、无效配置或应用未登记时，登录会提示错误。
+3. 用户服务需接受 OAuth Bearer，支持 `GET /hf/api/whoami-v2` 及 `GET /api/v1/user/{username}`，返回匹配的用户名和非空 UUID。
+4. 网关同事确认 AI Gateway 接受该环境的 OAuth Bearer，提供有可用额度的测试账号和至少一个可聊天的模型。检查 `GET /models` 及所选模型使用的 `POST /chat/completions` 或 `POST /responses`。
+5. 在桌面端登录后，确认设置中的站点、模型列表和聊天回复。切换站点时重新授权。退出登录后检查本地账号状态已清除。
+
+## 代码职责
+
+- `internal/auth` 管理站点映射、发现、PKCE、回调校验、账号核验、令牌刷新与撤销。默认凭据保存在 `~/.csgclaw/state.json` 的 `auth.opencsg`，刷新时通过文件锁协调多个进程。请勿分享该文件。
+- `internal/api` 负责桌面登录入口、回调页面和账号变更通知。登录状态接口不返回令牌。
+- `internal/llm` 和模型服务通过 `internal/auth` 获取网关凭据。内置模型请求收到 HTTP 401 后，最多使用更新的凭据重试一次。已经开始返回的聊天内容不会重新发送。

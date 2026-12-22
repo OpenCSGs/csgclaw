@@ -1,0 +1,99 @@
+.group {
+  align-self: center;
+  justify-self: center;
+  flex: none;
+  width: min(100%, 1120px);
+  min-width: 0;
+}
+
+.ruled {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.ruled::before,
+.ruled::after {
+  content: "";
+  flex: 1 0 var(--space-3);
+  height: 1px;
+  background: var(--line);
+}
+
+.group .toggle {
+  width: 100%;
+  min-height: var(--space-8);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-weight: var(--font-weight-normal);
+}
+
+.group .toggle:hover,
+.group .toggle:focus-visible {
+  color: var(--text);
+}
+
+.group .toggle:focus-visible {
+  box-shadow: var(--focus-ring);
+}
+
+.summary {
+  min-width: 0;
+  text-wrap: balance;
+}
+
+.summary > span {
+  display: inline-block;
+  max-width: 100%;
+  white-space: pre-wrap;
+}
+
+.toggle svg {
+  flex: none;
+}
+
+.toggle[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+
+.details:not([hidden]) {
+  display: grid;
+  gap: var(--space-1);
+  margin-top: var(--space-1);
+}
+
+.text {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  max-width: min(100%, var(--space-140));
+  padding: var(--space-0-5) calc(var(--space-3) + var(--space-0-5));
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.55;
+  text-align: center;
+}
+
+.eventSummary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ruled .text {
+  min-width: 0;
+  max-width: 880px;
+  padding-inline: 0;
+}
+
+.text time,
+.link {
+  white-space: nowrap;
+}
+
+.link {
+  flex: none;
+}

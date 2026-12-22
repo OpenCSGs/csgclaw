@@ -1,8 +1,11 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { workspaceQueryKeys } from "@/hooks/workspace/workspaceQueries";
 import { createRef } from "react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { AgentActivityMsgTypes, CSGCLAW_AGENT_ACTIVITY_TYPE } from "@/shared/constants/messages";
+import { createTranslator } from "@/shared/i18n";
 import * as memoryAPI from "@/api/agents";
 import * as activitiesAPI from "@/api/agentActivities";
 import { ConversationMessageList, type ConversationMessageListProps } from "./ConversationMessageList";
@@ -29,6 +32,62 @@ function messageListProps(): ConversationMessageListProps {
     onPreviewUser: vi.fn(),
   };
 }
+
+it("labels Relay messages with the remote account or computer while keeping local author names", async () => {
+  const props = messageListProps();
+  const local = { ...props.visibleMessages[0], id: "local", content: "Local" };
+  const remote = {
+    ...local,
+    id: "remote",
+    content: "Remote",
+    metadata: { relay_origin: true, relay_device: "Work PC" },
+  };
+  const unknown = { ...remote, id: "unknown", metadata: { relay_origin: true } };
+  const account = {
+    ...remote,
+    id: "account",
+    metadata: {
+      relay_origin: true,
+      relay_account: "user-uuid",
+      relay_account_name: "alice",
+      relay_device: "Home PC",
+    },
+  };
+  const messages = [local, remote, unknown, account];
+  const client = new QueryClient();
+  const key = workspaceQueryKeys.authStatus();
+  client.setQueryData(key, { authenticated: true, user_uuid: "user-uuid" });
+  render(
+    <QueryClientProvider client={client}>
+      <ConversationMessageList
+        {...props}
+        conversation={{ ...props.conversation, messages }}
+        visibleMessages={messages}
+        currentUserID="manager"
+        t={createTranslator("zh")}
+      />
+    </QueryClientProvider>,
+  );
+  expect(screen.getByText("来自 Work PC")).toBeVisible();
+  expect(screen.getByText("远端设备")).toBeVisible();
+  expect(screen.getByText("alice")).toBeVisible();
+  expect(screen.getByText("Manager")).toBeVisible();
+  const avatar = screen.getByRole("button", { name: "详情预览 alice" });
+  expect(avatar).toHaveTextContent("A");
+  expect(screen.getByText("Home PC")).toBeVisible();
+  await userEvent.click(avatar);
+  const card = await screen.findByRole("dialog", { name: "详情预览 alice" });
+  expect(card).toHaveTextContent("user-uuid");
+  expect(card).toHaveTextContent("来自 Home PC");
+  client.setQueryData(key, { authenticated: false, user_uuid: "user-uuid" });
+  await waitFor(() => expect(document.body).not.toHaveTextContent("Home PC"));
+  client.setQueryData(key, { authenticated: true, user_uuid: "user-uuid" });
+  await waitFor(() => expect(card).toHaveTextContent("来自 Home PC"));
+  client.setQueryData(key, { authenticated: true, user_uuid: "other" });
+  await waitFor(() => expect(document.body).not.toHaveTextContent("Home PC"));
+  expect(card).toHaveTextContent("alice");
+  expect(props.onPreviewUser).not.toHaveBeenCalled();
+});
 
 describe("ConversationMessageList render isolation", () => {
   it("offers a back-to-bottom action while reading older messages and prioritizes the new message notice", () => {

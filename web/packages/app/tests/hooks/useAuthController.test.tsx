@@ -148,7 +148,7 @@ describe("useAuthController", () => {
       user_id: "alice",
       user_uuid: "user-1",
       opencsg_base_url: "https://opencsg.com",
-      base_url: "https://hub.opencsg.com",
+      base_url: "https://opencsg.com",
       ai_gateway_base_url: "https://ai.space.opencsg.com/v1",
     });
 
@@ -188,7 +188,7 @@ describe("useAuthController", () => {
     expect(openSpy).not.toHaveBeenCalled();
     expect(beginAuthLogin).toHaveBeenCalledWith(returnURL, {
       opencsg_base_url: "https://opencsg.com",
-      csghub_base_url: "https://hub.opencsg.com",
+      csghub_base_url: "https://opencsg.com",
       ai_gateway_base_url: "https://ai.space.opencsg.com/v1",
     });
     expect(window.location.hash).toBe("#/opencsg-login?redirect_url=callback");

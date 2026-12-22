@@ -75,6 +75,7 @@ export type ModelProvider = {
   imageModels?: string[];
   imageMetadata?: Record<string, ImageModelCapabilities>;
   videoModels?: string[];
+  speechModels?: string[];
   reasoning_effort?: string;
   status: ModelProviderStatus;
   message?: string;
@@ -99,7 +100,10 @@ export type ModelProviderOption = {
 
 type ImageModelCapabilities = { textToImage: boolean; imageToImage: boolean };
 
-export type ModelProviderSelectOption = {
+type ModelCapacity = Pick<ModelProvider, "model_defaults" | "model_metadata">;
+
+export type ModelProviderSelectOption = ModelCapacity & {
+  apiProtocol?: string;
   balance?: ModelProviderBalance;
   modelQuotas?: ReadonlyMap<string, ModelProviderBalance>;
   base_url?: string;
@@ -116,6 +120,7 @@ export type ModelProviderSelectOption = {
   imageModels?: string[];
   imageMetadata?: Record<string, ImageModelCapabilities>;
   videoModels?: string[];
+  speechModels?: string[];
   value: string;
 };
 
@@ -137,9 +142,10 @@ export function mergeModelProviderModelIDs(
   models: readonly string[],
   imageModels: readonly string[] = [],
   videoModels: readonly string[] = [],
+  speechModels: readonly string[] = [],
 ): string[] {
-  const generativeModels = new Set([...imageModels, ...videoModels]);
-  return Array.from(new Set([...models, ...imageModels, ...videoModels])).sort(
+  const generativeModels = new Set([...imageModels, ...videoModels, ...speechModels]);
+  return Array.from(new Set([...models, ...imageModels, ...videoModels, ...speechModels])).sort(
     (a, b) => Number(generativeModels.has(a)) - Number(generativeModels.has(b)),
   );
 }
@@ -162,6 +168,33 @@ export function modelPickerLabel(t: TranslateFn, providerID: string, modelID: st
 export function modelPickerHint(t: TranslateFn, providerID: string, modelID: string, openCSGGateway?: boolean) {
   const tier = openCSGAutoTier(providerID, modelID, openCSGGateway);
   return tier ? t(`modelProviderAutoHint${tier}`) : undefined;
+}
+
+const minimumChatContext = 100_000;
+
+// Only the provider can declare the deployment limit. A local override changes
+// the context budget, while the unmodified metadata retains the original limit.
+export function insufficientModelContext(provider: ModelCapacity | undefined, model: string) {
+  const metadata = provider?.model_defaults?.[model] ?? provider?.model_metadata?.[model];
+  return metadata?.context_source === "provider" &&
+    metadata.context_window > 0 &&
+    metadata.context_window < minimumChatContext
+    ? metadata.context_window
+    : undefined;
+}
+
+export function modelContextHint(t: TranslateFn, provider: ModelCapacity | undefined, model: string) {
+  const capacity = insufficientModelContext(provider, model);
+  return capacity ? t("modelContextTooSmall", { count: capacity.toLocaleString("en-US") }) : undefined;
+}
+
+export function chatModelOption(t: TranslateFn, provider: ModelPickerProvider & ModelCapacity, model: string) {
+  const reason = modelContextHint(t, provider, model);
+  return {
+    disabled: Boolean(reason),
+    tooltip: reason ?? modelPickerHint(t, provider.id, model, provider.openCSGGateway),
+    qualifier: !reason && isRecommendedOpenCSGModel(provider, model) ? t("modelRecommended") : undefined,
+  };
 }
 
 const openCSGRecommendedModels = ["qwen3.8-flash", "deepseek-v4.1-flash-1017", "glm-5.3-flash"];
@@ -224,9 +257,17 @@ export function modelIDsForProviderSelection(
 export function defaultModelIDForProvider(
   providerID: string,
   modelIDs: readonly string[],
-  openCSGGateway = false,
+  provider?: ModelCapacity & Pick<ModelProvider, "openCSGGateway" | "imageModels" | "videoModels" | "speechModels">,
 ): string {
-  const defaultModel = modelIDsForProviderSelection(providerID, modelIDs, openCSGGateway)[0] || "";
+  const openCSGGateway = provider?.openCSGGateway;
+  const defaultModel =
+    modelIDsForProviderSelection(providerID, modelIDs, openCSGGateway).find(
+      (model) =>
+        !provider?.imageModels?.includes(model) &&
+        !provider?.videoModels?.includes(model) &&
+        !provider?.speechModels?.includes(model) &&
+        !insufficientModelContext(provider, model),
+    ) || "";
   return modelPickerValue({ id: providerID, models: modelIDs, openCSGGateway }, defaultModel);
 }
 
@@ -306,6 +347,7 @@ export function normalizeModelProvider(raw: unknown): ModelProvider {
     imageModels: normalizeModelIDs(record.image_models),
     imageMetadata: normalizeImageMetadata(record.image_metadata),
     videoModels: normalizeModelIDs(record.video_models),
+    speechModels: normalizeModelIDs(record.speech_models),
     model_metadata: normalizeModelMetadataMap(record.model_metadata),
     reasoning_efforts: normalizeReasoningEfforts(record.reasoning_efforts),
     model_defaults: normalizeModelMetadataMap(record.model_defaults),
@@ -426,7 +468,12 @@ export function modelProviderOptionsFromCatalog(
     if (provider.status !== "connected") continue;
     const providerAvatar = modelProviderAvatarPath(provider);
     for (const modelID of provider.models) {
-      if (provider.imageModels?.includes(modelID) || provider.videoModels?.includes(modelID)) continue;
+      if (
+        provider.imageModels?.includes(modelID) ||
+        provider.videoModels?.includes(modelID) ||
+        provider.speechModels?.includes(modelID)
+      )
+        continue;
       const value = selectorForProviderModel(provider.id, modelID);
       if (!value || seen.has(value)) {
         continue;
@@ -518,8 +565,11 @@ export function modelProviderSelectOptionsFromCatalog(
     if (provider.status !== "connected") continue;
     providers.set(provider.id, {
       avatar: modelProviderAvatarPath(provider),
+      ...(provider.api_protocol ? { apiProtocol: provider.api_protocol } : {}),
       ...(provider.base_url ? { base_url: provider.base_url } : {}),
       brandName: provider.brand_name,
+      model_defaults: provider.model_defaults,
+      model_metadata: provider.model_metadata,
       ...(provider.balance ? { balance: provider.balance } : {}),
       ...(provider.modelQuotas ? { modelQuotas: provider.modelQuotas } : {}),
       builtin: provider.builtin || undefined,
@@ -532,6 +582,7 @@ export function modelProviderSelectOptionsFromCatalog(
       imageModels: provider.imageModels ?? [],
       ...(provider.imageMetadata ? { imageMetadata: provider.imageMetadata } : {}),
       videoModels: provider.videoModels ?? [],
+      speechModels: provider.speechModels ?? [],
       value: provider.id,
     });
   }

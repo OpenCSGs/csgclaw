@@ -9,15 +9,16 @@ import {
   useComposerResourcePicker,
   type ComposerResourceProps,
 } from "@/components/business/ConversationResourcePicker";
+import { ComposerSpeech } from "./ComposerSpeech";
 import { ComposerAddMenu } from "./ComposerAddMenu";
 import { canSendComposer, selectedResources } from "@/models/conversationResources";
 import type { ChatFileScope } from "@/components/business/ChatSidePanel/types";
 import { useFileMentions } from "./FileMentionPicker";
 import type { SkillContinuation } from "@/models/slashCommands";
 import { WorkingTurnStatus } from "./WorkingTurnStatus";
-import { memo, useId, useMemo, useRef } from "react";
+import { memo, useId, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, RefObject, ReactNode } from "react";
-import { ArrowUp, Eraser, RotateCcw, Square, Undo2 } from "lucide-react";
+import { ArrowUp, Eraser, Navigation, RotateCcw, Square, Undo2 } from "lucide-react";
 import { CLIProxyAuthControl } from "@/components/business/ProfileControls";
 import { ComposerDraftSaveNotice } from "@/components/business/ComposerDraftSaveNotice";
 import type { DocumentPreviewRequest } from "@/components/business/DocumentPreviewPanel";
@@ -25,10 +26,12 @@ import { DismissibleInlineError, Button, Tooltip } from "@/components/ui";
 import type { CLIProxyAuthStatusMap } from "@/hooks/workspace/useCLIProxyAuthStatuses";
 import type { AgentProfileLike } from "@/models/agents";
 import type { ComposerAttachmentDraft } from "@/models/attachments";
+import type { QuoteChip } from "@/models/composerQuotes";
 import { providerNeedsAuth } from "@/models/agents";
 import {
   insertComposerSegmentsAtSelection,
   insertPlainTextAtSelection,
+  placeCaretAtEnd,
   normalizeTextMentions,
   removeComposerResourceToken,
   type ComposerMentionUser,
@@ -44,6 +47,7 @@ import {
 import { MentionPicker } from "./MentionPicker";
 import { SlashPicker } from "./SlashPicker";
 import { AttachmentDraftStrip } from "./ConversationAttachments";
+import { ComposerQuoteChips } from "./ComposerQuoteChips";
 import { dataTransferHasFiles, filesFromDataTransfer } from "./attachmentFiles";
 import {
   type ComposerSendStatus,
@@ -54,6 +58,7 @@ import {
 
 export type ConversationComposerProps = ComposerResourceProps & {
   textOnly?: boolean;
+  speechRoomID?: string;
   fileScope?: ChatFileScope;
   authBusyProvider: string;
   authStatuses: CLIProxyAuthStatusMap;
@@ -64,6 +69,8 @@ export type ConversationComposerProps = ComposerResourceProps & {
   draftSegments: ComposerSegment[];
   draftText: string;
   attachmentDrafts?: ComposerAttachmentDraft[];
+  quoteChips?: readonly QuoteChip[];
+  onRemoveQuote?: (id: string) => void;
   removedAttachmentCount?: number;
   removedAttachmentName?: string;
   sendError?: string;
@@ -80,13 +87,15 @@ export type ConversationComposerProps = ComposerResourceProps & {
   onAddAttachments?: (files: File[]) => void;
   onComposerCompositionEnd: () => void;
   onComposerCompositionStart: () => void;
-  onComposerKeyDown: (event: ReactKeyboardEvent<HTMLElement>) => void;
+  onComposerKeyDown: (event: ReactKeyboardEvent<HTMLElement>, blockSend?: boolean) => void;
   onProviderLogin: (provider: string) => VoidOrPromise;
   onPreviewAttachment?: (request: DocumentPreviewRequest) => void;
   onRetrySend?: () => VoidOrPromise;
   onRetrySaveDraft?: () => void;
   onDismissDraftSaveError?: () => void;
   onSendMessage: () => VoidOrPromise;
+  onSteerMessage?: () => VoidOrPromise;
+  steerNotice?: string;
   onStopSend?: () => void;
   onUndoRemoveAttachment?: () => void;
   onStopWorkingTurn?: (participant: ConversationWorkingParticipant) => VoidOrPromise;
@@ -101,6 +110,7 @@ export type ConversationComposerProps = ComposerResourceProps & {
   slashPickerOpen: boolean;
   t: TranslateFn;
   workingParticipants?: ConversationWorkingParticipant[];
+  steerTarget?: ConversationWorkingParticipant;
   stoppableParticipant?: ConversationWorkingParticipant;
   toolbar?: ReactNode;
   statusSlot?: ReactNode;
@@ -109,6 +119,7 @@ export type ConversationComposerProps = ComposerResourceProps & {
 
 export const ConversationComposer = memo(function ConversationComposer({
   textOnly = false,
+  speechRoomID,
   resourceAgentID,
   onPickResources,
   fileScope,
@@ -123,6 +134,8 @@ export const ConversationComposer = memo(function ConversationComposer({
   draftSegments,
   draftText,
   attachmentDrafts = [],
+  quoteChips,
+  onRemoveQuote,
   removedAttachmentCount = 0,
   removedAttachmentName = "",
   sendError = "",
@@ -141,6 +154,7 @@ export const ConversationComposer = memo(function ConversationComposer({
   slashPickerOpen,
   t,
   workingParticipants = [],
+  steerTarget,
   stoppableParticipant,
   toolbar,
   statusSlot,
@@ -157,6 +171,8 @@ export const ConversationComposer = memo(function ConversationComposer({
   onRemoveAttachment = () => {},
   onClearDraft,
   onSendMessage,
+  onSteerMessage,
+  steerNotice = "",
   onStopSend,
   onStopWorkingTurn,
   onSyncComposer,
@@ -183,6 +199,7 @@ export const ConversationComposer = memo(function ConversationComposer({
   const composerHelpId = useId();
   const isSending = sendStatus === "sending";
   const interactionDisabled = composerDisabled || isSending;
+  const [speechActive, setSpeechActive] = useState(false);
   const resourcePicker = useComposerResourcePicker({
     resourceAgentID,
     onPickResources,
@@ -191,8 +208,19 @@ export const ConversationComposer = memo(function ConversationComposer({
     disabled: interactionDisabled,
   });
   const canSend = canSendComposer(draftSegments, attachmentDrafts.length);
+  const canSteer =
+    Boolean(onSteerMessage) &&
+    !composerDisabled &&
+    !isSending &&
+    draftText.trim().length > 0 &&
+    attachmentDrafts.length === 0 &&
+    // A file chip carries a reference the steer payload cannot carry, so it
+    // counts as non-text alongside a resource chip.
+    !draftSegments.some((segment) => segment.type === "resource" || segment.type === "file") &&
+    Boolean(steerTarget);
   const needsAttachmentReselection = attachmentDrafts.some((draft) => !draft.file);
-  const sendDisabled = interactionDisabled || resourcePicker.active || !canSend || needsAttachmentReselection;
+  const sendDisabled =
+    speechActive || interactionDisabled || resourcePicker.active || !canSend || needsAttachmentReselection;
   const stopTarget =
     !isSending && !resourcePicker.active && !draftText.trim() && !canSend && onStopWorkingTurn
       ? stoppableParticipant
@@ -301,6 +329,7 @@ export const ConversationComposer = memo(function ConversationComposer({
           onPreviewAttachment={onPreviewAttachment}
           onRemove={onRemoveAttachment}
         />
+        {quoteChips && onRemoveQuote ? <ComposerQuoteChips chips={quoteChips} onRemove={onRemoveQuote} t={t} /> : null}
         {resourcePicker.pickerProps ? (
           <ConversationResourcePicker
             key={`${resourceAgentID}:${resourcePicker.pickerProps.kind}`}
@@ -332,7 +361,7 @@ export const ConversationComposer = memo(function ConversationComposer({
             }}
             onKeyDown={(event) => {
               if (event.target instanceof Element && event.target.closest("[data-composer-resource-remove]")) return;
-              if (!fileMentions.handleKeyDown(event)) onComposerKeyDown(event);
+              if (!fileMentions.handleKeyDown(event)) onComposerKeyDown(event, speechActive);
             }}
             onCompositionStart={onComposerCompositionStart}
             onCompositionEnd={onComposerCompositionEnd}
@@ -389,6 +418,7 @@ export const ConversationComposer = memo(function ConversationComposer({
           {!textOnly || onAddAttachments ? (
             <>
               <ComposerAddMenu
+                resourcesDisabled={speechActive}
                 onOpenResourcePicker={resourcePicker.open}
                 disabled={interactionDisabled || !onAddAttachments}
                 t={t}
@@ -413,6 +443,11 @@ export const ConversationComposer = memo(function ConversationComposer({
             {t("composerTip")}
           </span>
           <div className={conversationComposerStyles["composer-toolbar-actions"]}>
+            {steerNotice ? (
+              <span className={conversationComposerStyles["composer-send-state"]} role="status" aria-live="polite">
+                {steerNotice}
+              </span>
+            ) : null}
             {isSending ? (
               <span className={conversationComposerStyles["composer-send-state"]} role="status" aria-live="polite">
                 {attachmentDrafts.length > 0
@@ -434,6 +469,20 @@ export const ConversationComposer = memo(function ConversationComposer({
                 </Button>
               </Tooltip>
             ) : null}
+            {canSteer ? (
+              <Tooltip content={t("steerCurrentTurn")}>
+                <Button
+                  aria-label={t("steerCurrentTurn")}
+                  className="composer-steer-button"
+                  iconOnly
+                  size="sm"
+                  variant="tertiaryGray"
+                  onClick={() => onSteerMessage?.()}
+                >
+                  <Navigation aria-hidden="true" size={15} />
+                </Button>
+              </Tooltip>
+            ) : null}
             {onClearDraft && (draftSegments.length > 0 || attachmentDrafts.length > 0 || removedAttachmentCount > 0) ? (
               <Tooltip content={t("clearDraft")}>
                 <Button
@@ -447,6 +496,22 @@ export const ConversationComposer = memo(function ConversationComposer({
                   <Eraser aria-hidden="true" size={16} />
                 </Button>
               </Tooltip>
+            ) : null}
+            {!textOnly && speechRoomID && resourceAgentID ? (
+              <ComposerSpeech
+                key={JSON.stringify([speechRoomID, resourceAgentID])}
+                onActiveChange={setSpeechActive}
+                agentID={resourceAgentID}
+                disabled={interactionDisabled || resourcePicker.active}
+                onInsert={(text) => {
+                  const editor = editorRef.current;
+                  if (!editor) return;
+                  placeCaretAtEnd(editor);
+                  insertPlainTextAtSelection(`${editor.textContent?.trim() ? "\n" : ""}${text}`);
+                  sync();
+                }}
+                t={t}
+              />
             ) : null}
             <Tooltip content={actionTooltip} contentProps={{ side: "top" }}>
               <span>

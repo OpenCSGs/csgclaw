@@ -2,6 +2,7 @@ package llm
 
 import (
 	"csgclaw/internal/modelusage"
+	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
@@ -141,6 +142,47 @@ func TestUsageObserverStreamHintOnlyAppliesWithoutContentType(t *testing.T) {
 			_ = resp.Body.Close()
 			if count != 1 || got == nil || got.Total != 110 || string(body) != tc.body {
 				t.Fatalf("reports=%d usage=%+v bytes preserved=%v", count, got, string(body) == tc.body)
+			}
+		})
+	}
+}
+
+func TestCacheRatioFromChatUsage(t *testing.T) {
+	for _, tc := range []struct {
+		name, details string
+		want          float64
+	}{
+		{"hit", `"cached_tokens":80`, 0.8},
+		{"miss", `"cached_tokens":0`, 0},
+		{"unknown", "", -1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := `{"usage":{"prompt_tokens":100,"completion_tokens":10,"prompt_tokens_details":{` + tc.details + `}}}`
+			resp := &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}
+			attempt := &usageAttempt{}
+			observeAttemptUsage(resp, false, nil, attempt)
+			defer resp.Body.Close()
+			if _, err := io.ReadAll(resp.Body); err != nil {
+				t.Fatal(err)
+			}
+			var chat struct{ Usage map[string]any }
+			if err := json.Unmarshal([]byte(body), &chat); err != nil {
+				t.Fatal(err)
+			}
+			var converted modelusage.Reported
+			converted.Observe(modelusage.Responses(chat.Usage), "usage.")
+			for source, report := range map[string]modelusage.Reported{"wire": attempt.Usage, "converted": converted} {
+				if report.Input == nil || report.Input.Value != 100 {
+					t.Fatalf("%s: missing input", source)
+				}
+				ratio := report.CacheRatio()
+				if tc.want < 0 {
+					if ratio != nil || report.Cached != nil {
+						t.Errorf("%s: missing counter became measured", source)
+					}
+				} else if ratio == nil || *ratio != tc.want {
+					t.Errorf("%s: expected cache ratio %v", source, tc.want)
+				}
 			}
 		})
 	}

@@ -26,7 +26,7 @@ make
 The default build:
 
 1. Builds the Web UI into `web/static-dist/`.
-2. Builds `bin/csgclaw`, the host-platform `bin/csgclaw-cli`, and the bundled `bin/codex`.
+2. Builds `bin/csgclaw`, the host-platform `bin/csgclaw-cli`, and the bundled `bin/codex` and `bin/rclone`. Windows bundles also include the WinFsp MSI. For offline Drive dependency packaging, set `CSGCLAW_DRIVE_DOWNLOAD_DIR` to a directory containing the upstream rclone ZIP and Windows MSI with their original names. The build verifies installed files by SHA-256 and skips downloading and extracting them when they match. Verified downloads are cached in the OS user cache under `csgclaw/drive-downloads` for reuse across output directories.
 
 `make build-all` is retained as an alias of `make build`. Codex is bundled with the application; DeepSeek Harness is installed on demand.
 
@@ -63,6 +63,8 @@ chmod -R a+rX /opt/csgclaw/connector-packages
 已匹配但内容损坏的预装包返回错误，保留现有资源文件。
 独立升级 CSGClaw 后，需要镜像提供新的匹配包才能继续离线安装。
 该目录应由部署管理员提供，包含可信的可执行文件；复制流程拒绝符号链接和特殊文件。
+
+CSGClaw uses the hostname from the signed-in account’s `OpenCSGBaseURL` to build the Drive IAM URL `https://drive-iam.<hostname>` and S3 URL `https://drive.<hostname>`. Both services use HTTPS on the default port, regardless of the site’s path or port. For example, signing in at `https://qa.opencsg.com` selects `https://drive-iam.qa.opencsg.com` and `https://drive.qa.opencsg.com`. CSGClaw calls `getinfo?user_uuid=<uuid>` with the signed-in user's personal Access Key, verifies the returned UUID, and uses the bucket from Drive. Mounts and file operations use the same renewable S3 credentials. Each rclone process reads them from an authenticated loopback AWS credentials endpoint. When an S3 request needs signing within five minutes of expiration, rclone requests credentials again. All transfers and mounts share the result. Idle mounts do not refresh credentials.
 
 ## Windows without make
 
@@ -148,6 +150,8 @@ Source artifacts are retained for one day, so start recovery before they expire.
 Windows checksum regression checks run under Windows PowerShell and PowerShell 7; CI invokes the packaging script directly in its PowerShell 7 host.
 
 Desktop installers use names such as `csgclaw-desktop_v0.4.3_darwin_arm64.dmg`. The ordinary `desktop-package` target keeps the macOS ad-hoc and Windows unsigned defaults when credentials are absent. The strict local macOS target requires a Developer ID identity plus complete notarization credentials and fails instead of emitting a partial signature. It reuses the same Forge package target and asset collector as CI while leaving the established GitHub workflow unchanged; it writes only under `desktop/out/local/` and never uploads to OSS. GitHub Release CI configures channel-isolated Electron feeds under `channels/<channel>/updates/`; the desktop checks in the background and only prompts after the native package has downloaded.
+
+Building the Windows website installer requires NSIS 3 (`makensis`).
 
 Local desktop outputs are kept under `desktop/out/`: backend inputs in `input/`, raw Forge artifacts in `make/`, and OSS release files and manifests in `oss/`. The repository-root `dist/` remains the Go release and CI runner staging directory.
 

@@ -4,6 +4,8 @@ import (
 	"context"
 	agent "csgclaw/internal/agentengine/agents"
 	"csgclaw/internal/auth"
+	"csgclaw/internal/driveworkspace"
+	"csgclaw/internal/relay"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,11 +16,13 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 )
 
-const authCallbackPath = "/api/v1/auth/callback"
+const authCallbackPath = auth.SSOCallbackPath
 
 type authLoginRequest struct {
+	discoveryClient  *http.Client
 	ReturnURL        string `json:"return_url,omitempty"`
 	OpenCSGBaseURL   string `json:"opencsg_base_url,omitempty"`
 	CSGHubBaseURL    string `json:"csghub_base_url,omitempty"`
@@ -33,7 +37,11 @@ var appAuthStatus = func(r *http.Request) (auth.Status, error) {
 }
 
 var appAuthLogin = func(r *http.Request, req authLoginRequest) (auth.LoginResponse, error) {
-	return auth.Default().Login(r.Context(), auth.LoginOptions{
+	svc := *auth.Default()
+	if req.discoveryClient != nil {
+		svc.HTTPClient = req.discoveryClient
+	}
+	return svc.Login(r.Context(), auth.LoginOptions{
 		ReturnURL:        req.ReturnURL,
 		ScionState:       req.ScionState,
 		CallbackURL:      req.CallbackURL,
@@ -44,20 +52,60 @@ var appAuthLogin = func(r *http.Request, req authLoginRequest) (auth.LoginRespon
 	})
 }
 
-var appAuthLogout = func(r *http.Request) (auth.Status, error) {
-	return auth.Default().Logout(r.Context())
+func (h *Handler) accountService() *auth.Service {
+	svc := *auth.Default()
+	if h.workspace != nil || h.relayManager != nil {
+		svc.ChangeAccount = func(ctx context.Context, next auth.Account, commit func() error) error {
+			change := commit
+			if h.relayManager != nil {
+				change = func() error {
+					ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+					defer cancel()
+					return h.relayManager.ChangeAccount(ctx, next.BaseURL, next.UserUUID, commit)
+				}
+			}
+			if h.workspace != nil {
+				return h.workspace.ChangeAccount(ctx, next, change)
+			}
+			return change()
+		}
+	}
+	return &svc
 }
 
-var appAuthCallback = func(r *http.Request, advertiseBaseURL string) (string, error) {
+var appAuthLogout = func(svc *auth.Service, r *http.Request) (auth.Status, error) {
+	return svc.Logout(r.Context())
+}
+
+var appAuthCallback = func(svc *auth.Service, r *http.Request, advertiseBaseURL string) (string, error) {
 	values := r.URL.Query()
-	if values.Get("jwt_token") == "" {
+	if !auth.IsOAuthCallback(values) && values.Get("jwt_token") == "" {
 		if token := bearerToken(r.Header.Get("Authorization")); token != "" {
 			values = cloneURLValues(values)
 			values.Set("jwt_token", token)
 		}
 	}
-	return auth.Default().CompleteCallback(r.Context(), values, auth.CallbackOptions{
+	return svc.CompleteCallback(r.Context(), values, auth.CallbackOptions{
 		AdvertiseBaseURL: advertiseBaseURL,
+	})
+}
+
+func (h *Handler) withSessionExpiry(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := auth.WithSessionExpiry(r.Context(), func(ctx context.Context, account auth.Account, commit func() error) error {
+			change := h.accountService().ChangeAccount
+			var err error
+			if change != nil {
+				err = change(ctx, account, commit)
+			} else {
+				err = commit()
+			}
+			if err == nil {
+				h.afterSignOut(r.WithContext(ctx))
+			}
+			return err
+		})
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 
@@ -80,12 +128,19 @@ func (h *Handler) handleAuthCallback(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if state := auth.CallbackScionState(r.URL.Query()); state != "" {
+	setNoStoreHeaders(w)
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	values := r.URL.Query()
+	if (r.URL.Path == auth.OAuthCallbackPath) != auth.IsOAuthCallback(values) {
+		http.Error(w, "Invalid callback", http.StatusBadRequest)
+		return
+	}
+	if state := auth.CallbackScionState(values); state != "" && !auth.IsOAuthCallback(values) {
 		h.handleScionLoginCallback(w, r, state)
 		return
 	}
 	advertiseBaseURL := h.authAdvertiseBaseURL()
-	redirectURL, err := appAuthCallback(r, advertiseBaseURL)
+	redirectURL, err := appAuthCallback(h.accountService(), r, advertiseBaseURL)
 	if err != nil {
 		status := http.StatusBadRequest
 		reason := "invalid_callback"
@@ -93,9 +148,26 @@ func (h *Handler) handleAuthCallback(w http.ResponseWriter, r *http.Request) {
 			status = http.StatusBadGateway
 			reason = "account_sync_failed"
 		}
-		if returnURL := auth.CallbackReturnURL(r.URL.Query(), advertiseBaseURL); returnURL != "" {
-			setNoStoreHeaders(w)
-			http.Redirect(w, r, authCallbackResultRedirectURL(returnURL, "failed", reason), http.StatusFound)
+		if errors.Is(err, driveworkspace.ErrUnmount) {
+			status, reason = http.StatusConflict, "drive_unmount_failed"
+		}
+		if errors.Is(err, relay.ErrDisconnectForAccountChange) {
+			status, reason = http.StatusBadGateway, "relay_disconnect_before_account_change_failed"
+			slog.Warn("disconnect AgenticHub before OpenCSG login change failed", "error", err)
+		}
+		if redirectURL == "" && !auth.IsOAuthCallback(values) {
+			redirectURL = auth.CallbackReturnURL(values, advertiseBaseURL)
+		}
+		if redirectURL != "" {
+			http.Redirect(w, r, authCallbackResultRedirectURL(redirectURL, "failed", reason), http.StatusFound)
+			return
+		}
+		if errors.Is(err, driveworkspace.ErrUnmount) {
+			writeAgentOperationError(w, err, status)
+			return
+		}
+		if errors.Is(err, relay.ErrDisconnectForAccountChange) {
+			writeCodedAPIError(w, status, reason, "Could not disconnect AgenticHub channels. Please retry.")
 			return
 		}
 		http.Error(w, "OpenCSG sign-in failed", status)
@@ -107,7 +179,6 @@ func (h *Handler) handleAuthCallback(w http.ResponseWriter, r *http.Request) {
 	h.syncAgentHubService(r)
 	h.resetEnvironmentSensitiveRuntimes()
 	h.refreshConnectorPlatformAuthentication()
-	setNoStoreHeaders(w)
 	if h.runtimeDistribution == "electron" {
 		writeOAuthCompletePage(w, "Login complete", "Authentication completed. You can close this tab and return to CSGClaw.")
 		return
@@ -175,6 +246,12 @@ func (h *Handler) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 			req.CallbackURL = authAdvertisedCallbackURL(req.AdvertiseBaseURL)
 		}
 	}
+	setNoStoreHeaders(w)
+	// Apply the same network policy to custom site discovery and connection tests.
+	if site := strings.TrimRight(strings.TrimSpace(req.OpenCSGBaseURL), "/"); site != "" && site != auth.DefaultOpenCSGBaseURL && site != auth.StageOpenCSGBaseURL && site != auth.QACSGHubBaseURL {
+		req.discoveryClient = h.authSiteClient(r)
+		defer req.discoveryClient.CloseIdleConnections()
+	}
 	resp, err := appAuthLogin(r, req)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
@@ -231,18 +308,32 @@ func (h *Handler) handleAuthLogout(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	status, err := appAuthLogout(r)
+	status, err := appAuthLogout(h.accountService(), r)
 	if err != nil {
+		if errors.Is(err, driveworkspace.ErrUnmount) {
+			writeAgentOperationError(w, err, http.StatusConflict)
+			return
+		}
+		if errors.Is(err, relay.ErrDisconnectForAccountChange) {
+			slog.Warn("disconnect AgenticHub before OpenCSG logout failed", "error", err)
+			writeCodedAPIError(w, http.StatusBadGateway, "relay_disconnect_before_account_change_failed",
+				"Could not disconnect AgenticHub channels. Please retry signing out.")
+			return
+		}
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	h.afterSignOut(r)
+	writeJSON(w, http.StatusOK, status)
+}
+
+func (h *Handler) afterSignOut(r *http.Request) {
 	h.resetEnvironmentSensitiveRuntimes()
 	h.refreshConnectorPlatformAuthentication()
 	if err := h.clearOpenCSGModelProviderCache(r.Context()); err != nil {
 		slog.Warn("clear OpenCSG models after logout failed", "error", err)
 	}
 	h.syncAgentHubService(r)
-	writeJSON(w, http.StatusOK, status)
 }
 
 func (h *Handler) syncAgentHubService(r *http.Request) {

@@ -24,6 +24,7 @@ type BootstrapMessage struct {
 	InstanceID      string `json:"instance_id"`
 	SessionToken    string `json:"session_token"`
 	WaitForRenderer bool   `json:"wait_for_renderer,omitempty"`
+	LogDirectory    string `json:"log_directory,omitempty"`
 }
 
 func (m BootstrapMessage) Validate() error {

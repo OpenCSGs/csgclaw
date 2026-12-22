@@ -105,6 +105,10 @@ function renderWorkspace() {
   );
 }
 
+async function selectMemberManagement(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole("button", { name: t("collaborationRoomSettings") }));
+}
+
 describe("conversation panel navigation", () => {
   beforeEach(() => {
     localStorage.clear();
@@ -122,23 +126,21 @@ describe("conversation panel navigation", () => {
       renderWorkspace();
       await user.click(screen.getByRole("button", { name: t("roomTasksOpen") }));
       expect(screen.getByRole("tabpanel", { name: t("roomTasksOpen") })).toBeVisible();
-      await user.click(screen.getByRole("button", { name: t("memberManagement") }));
-      expect(screen.getByRole("complementary", { name: t("memberManagementTitle") })).toBeVisible();
+      await selectMemberManagement(user);
+      expect(screen.getByRole("complementary", { name: t("collaborationRoomSettings") })).toBeVisible();
       expect(screen.queryByRole("complementary", { name: t("chatSidePanel") })).not.toBeInTheDocument();
       await user.click(screen.getByRole("button", { name: destination }));
       await user.click(screen.getByRole("button", { name: "Return to room" }));
-      expect(screen.getByRole("complementary", { name: t("memberManagementTitle") })).toBeVisible();
+      expect(screen.getByRole("complementary", { name: t("collaborationRoomSettings") })).toBeVisible();
       expect(screen.queryByRole("complementary", { name: t("chatSidePanel") })).not.toBeInTheDocument();
-      expect(screen.getByRole("button", { name: t("memberManagement") })).toHaveAttribute("aria-pressed", "true");
       expect(screen.getByRole("button", { name: t("roomTasksOpen") })).toHaveAttribute("aria-pressed", "false");
       await user.click(screen.getByRole("button", { name: t("roomTasksOpen") }));
-      expect(screen.queryByRole("complementary", { name: t("memberManagementTitle") })).not.toBeInTheDocument();
+      expect(screen.queryByRole("complementary", { name: t("collaborationRoomSettings") })).not.toBeInTheDocument();
       expect(screen.getByRole("tabpanel", { name: t("roomTasksOpen") })).toBeVisible();
       expect(screen.getAllByRole("tab", { name: t("roomTasksOpen") })).toHaveLength(1);
       await user.click(screen.getByRole("button", { name: destination }));
       await user.click(screen.getByRole("button", { name: "Return to room" }));
       expect(screen.getByRole("tabpanel", { name: t("roomTasksOpen") })).toBeVisible();
-      expect(screen.getByRole("button", { name: t("memberManagement") })).toHaveAttribute("aria-pressed", "false");
     },
   );
 
@@ -148,21 +150,34 @@ describe("conversation panel navigation", () => {
       const user = userEvent.setup();
       const view = renderWorkspace();
       if (priorTasks) await user.click(screen.getByRole("button", { name: t("roomTasksOpen") }));
-      await user.click(screen.getByRole("button", { name: t("memberManagement") }));
+      await selectMemberManagement(user);
       view.unmount();
       const restored = renderWorkspace();
-      expect(screen.getByRole("complementary", { name: t("memberManagementTitle") })).toBeVisible();
+      expect(screen.getByRole("complementary", { name: t("collaborationRoomSettings") })).toBeVisible();
       expect(screen.queryByRole("complementary", { name: t("chatSidePanel") })).not.toBeInTheDocument();
       await user.click(
-        within(screen.getByRole("complementary", { name: t("memberManagementTitle") })).getByRole("button", {
+        within(screen.getByRole("complementary", { name: t("collaborationRoomSettings") })).getByRole("button", {
           name: t("close"),
         }),
       );
       restored.unmount();
       renderWorkspace();
-      expect(screen.queryByRole("complementary", { name: t("memberManagementTitle") })).not.toBeInTheDocument();
+      expect(screen.queryByRole("complementary", { name: t("collaborationRoomSettings") })).not.toBeInTheDocument();
       if (priorTasks) expect(screen.getByRole("tabpanel", { name: t("roomTasksOpen") })).toBeVisible();
       else expect(screen.queryByRole("complementary", { name: t("chatSidePanel") })).not.toBeInTheDocument();
     },
   );
+
+  it("shows the room guide in the same settings panel as member management", async () => {
+    const user = userEvent.setup();
+    renderWorkspace();
+    const settings = screen.getByRole("button", { name: t("collaborationRoomSettings") });
+    expect(settings.closest("header")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: t("teamGuideTab") })).not.toBeInTheDocument();
+    await user.click(settings);
+    const panel = within(screen.getByRole("complementary", { name: t("collaborationRoomSettings") }));
+    await user.click(panel.getByRole("radio", { name: t("teamGuideTab") }));
+    expect(panel.getByRole("textbox", { name: t("teamGuideTab") })).toBeVisible();
+    expect(panel.queryByRole("region", { name: t("currentMembers") })).not.toBeInTheDocument();
+  });
 });

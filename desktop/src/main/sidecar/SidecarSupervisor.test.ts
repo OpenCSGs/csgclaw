@@ -143,6 +143,7 @@ test("the startup handshake opts in and sends renderer readiness after backend r
   h.supervisor.notifyRendererReady();
   assert.equal(h.sentMessages().length, 1);
   assert.equal(h.sentMessages()[0].wait_for_renderer, true);
+  assert.equal(h.sentMessages()[0].log_directory, path.dirname(h.supervisor.logPath));
 
   h.ready();
   await connected;

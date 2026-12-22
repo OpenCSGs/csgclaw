@@ -77,6 +77,14 @@ func FullSpec() CommandSpec {
 				Flags:   []FlagSpec{{Name: "pid", TakesValue: true}},
 			},
 			{
+				Name:    "manager-rules",
+				Summary: "Migrate or restore a stopped Manager's verified workspace copy",
+				Children: []CommandSpec{
+					{Name: "confirm-platform-copy", Summary: "Back up and remove the verified workspace copy"},
+					{Name: "restore", Summary: "Restore the workspace copy from backup"},
+				},
+			},
+			{
 				Name:    "upgrade",
 				Summary: "Check for a newer CSGClaw release.",
 				Flags: []FlagSpec{
@@ -298,10 +306,17 @@ func agentResourceSpec(group string) CommandSpec {
 }
 
 func agentSpec() CommandSpec {
+	conversationFlags := managementFlags("agent", "session-id", "model", "reasoning-effort", "timeout")
+	execFlags := append(managementFlags("prompt", "output-last-message"), conversationFlags...)
+	execFlags = append(execFlags, FlagSpec{Name: "stdin"}, FlagSpec{Name: "json"}, FlagSpec{Name: "stream"},
+		FlagSpec{Name: "format", TakesValue: true, Values: []string{"text", "json", "jsonl"}})
 	return CommandSpec{
 		Name:    "agent",
 		Summary: "Manage agents.",
 		Children: []CommandSpec{
+			{Name: "chat", Summary: "Chat with an agent", Flags: conversationFlags},
+			{Name: "exec", Summary: "Execute one turn", Flags: execFlags, Children: []CommandSpec{{Name: "resume", Flags: execFlags}}},
+			{Name: "run", Summary: "Execute one turn", Flags: execFlags, Children: []CommandSpec{{Name: "resume", Flags: execFlags}}},
 			{
 				Name:    "list",
 				Summary: "List agents",
@@ -628,83 +643,6 @@ func teamSpec() CommandSpec {
 					{Name: "lead-participant-id", TakesValue: true},
 					{Name: "member-agent-ids", TakesValue: true},
 					{Name: "member-participant-ids", TakesValue: true},
-				},
-			},
-			{
-				Name:    "task",
-				Summary: "Manage team tasks",
-				Children: []CommandSpec{
-					{
-						Name:    "list",
-						Summary: "List tasks for a team",
-						Flags:   []FlagSpec{{Name: "team", TakesValue: true}},
-					},
-					{
-						Name:    "create-batch",
-						Summary: "Create tasks from a JSON file",
-						Flags: []FlagSpec{
-							{Name: "team", TakesValue: true},
-							{Name: "created-by", TakesValue: true},
-							{Name: "file", TakesValue: true},
-						},
-					},
-					{
-						Name:    "plan",
-						Summary: "Plan child tasks for a parent task",
-						Flags: []FlagSpec{
-							{Name: "team", TakesValue: true},
-							{Name: "task", TakesValue: true},
-							{Name: "start"},
-						},
-					},
-					{
-						Name:    "start",
-						Summary: "Start a parent task and dispatch ready subtasks",
-						Flags: []FlagSpec{
-							{Name: "team", TakesValue: true},
-							{Name: "task", TakesValue: true},
-						},
-					},
-					{
-						Name:    "assign",
-						Summary: "Reassign a task to a worker",
-						Flags: []FlagSpec{
-							{Name: "team", TakesValue: true},
-							{Name: "task", TakesValue: true},
-							{Name: "participant-id", TakesValue: true},
-							{Name: "actor-id", TakesValue: true},
-						},
-					},
-					{
-						Name:    "claim-next",
-						Summary: "Claim the next available task",
-						Flags: []FlagSpec{
-							{Name: "team", TakesValue: true},
-							{Name: "participant-id", TakesValue: true},
-						},
-					},
-					{
-						Name:    "claim",
-						Summary: "Claim a specific task",
-						Flags: []FlagSpec{
-							{Name: "team", TakesValue: true},
-							{Name: "task", TakesValue: true},
-							{Name: "participant-id", TakesValue: true},
-						},
-					},
-					{
-						Name:    "update",
-						Summary: "Update a task status",
-						Flags: []FlagSpec{
-							{Name: "team", TakesValue: true},
-							{Name: "task", TakesValue: true},
-							{Name: "actor-id", TakesValue: true},
-							{Name: "status", TakesValue: true, Values: []string{"blocked", "completed", "failed"}},
-							{Name: "result", TakesValue: true},
-							{Name: "error", TakesValue: true},
-							{Name: "reason", TakesValue: true},
-						},
-					},
 				},
 			},
 			{

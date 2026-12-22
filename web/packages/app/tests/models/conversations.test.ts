@@ -91,6 +91,24 @@ describe("conversation model helpers", () => {
     expect(candidates.map((user) => user.id)).toEqual([worker.id, "user-manager", "user-bound"]);
   });
 
+  it("shows the actor, assignee and issue status on passive room events", () => {
+    const users = new Map([
+      ["a", { id: "a", name: "Alice" }],
+      ["b", { id: "b", name: "Bob" }],
+    ]);
+    const event = { key: "scion_issue_changed", actor_id: "a", title: "#12" };
+    expect(
+      formatEventMessage(
+        { content: "", event, metadata: { scion_action: "created", issue_title: "Draft", issue_assignee: "b" } },
+        users,
+        "en",
+      ),
+    ).toBe("Alice created #12 Draft and assigned it to Bob");
+    expect(formatEventMessage({ content: "", event, metadata: { scion_action: "test" } }, users, "zh")).toBe(
+      "Alice 将 #12 更新为「测试」",
+    );
+  });
+
   it("formats structured event messages in English and Chinese", () => {
     const usersById = new Map([
       ["u-1", { id: "u-1", name: "Alice" }],

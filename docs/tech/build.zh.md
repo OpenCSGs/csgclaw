@@ -26,7 +26,7 @@ make
 默认构建会：
 
 1. 将 Web UI 构建到 `web/static-dist/`。
-2. 构建 `bin/csgclaw`、宿主平台的 `bin/csgclaw-cli` 和 bundled `bin/codex`。
+2. 构建 `bin/csgclaw`、宿主平台的 `bin/csgclaw-cli`，并打包 `bin/codex` 和 `bin/rclone`。Windows 安装包还包含 WinFsp MSI。离线打包云盘组件时，可将 `CSGCLAW_DRIVE_DOWNLOAD_DIR` 指向包含官方 rclone ZIP 和 Windows MSI 的目录，保留原文件名。构建时按 SHA-256 校验已安装的文件，匹配时跳过下载和解压。经过校验的安装包保存在系统用户缓存目录的 `csgclaw/drive-downloads` 下，供其他构建目录复用。
 
 `make build-all` 保留为 `make build` 的别名。应用内置 Codex，DeepSeek Harness 按需安装。
 
@@ -39,6 +39,8 @@ make
 | `make fmt` | 格式化 Go 源码 |
 | `make test` | 运行 `go test ./...` |
 
+
+CSGClaw 从当前登录账号的 `OpenCSGBaseURL` 提取域名，生成 Drive IAM 地址 `https://drive-iam.<域名>` 和 S3 地址 `https://drive.<域名>`。两个服务都使用 HTTPS 默认端口，站点的路径和端口不影响生成的地址。例如，登录 `https://qa.opencsg.com` 时，两个地址分别为 `https://drive-iam.qa.opencsg.com` 和 `https://drive.qa.opencsg.com`。CSGClaw 使用当前登录账号的个人 Access Key 调用 `getinfo?user_uuid=<uuid>`，校验响应中的 UUID，并使用 Drive 返回的桶名。挂载和文件操作共用 STS 凭据续期逻辑。每个 rclone 进程通过本机的 AWS 凭据接口读取临时凭据。进入到期前五分钟后，rclone 在下一次 S3 请求签名时领取凭据。所有传输和挂载共用续期结果，空闲挂载不触发续期。
 
 ## Windows 无 make 时
 
@@ -117,6 +119,8 @@ GitLab 的 macOS 和 Windows 桌面 job 需要提供并打上 `csgclaw-macos-arm
 恢复流程核对 tag 提交、成功 job 和尚未过期的 artifact ID，从原始提交重建该桌面目标，再合并已成功的包发布 GitHub Release 和 OSS channel。
 原始产物保留一天，应在过期前执行恢复。
 Windows 校验回归检查分别在 Windows PowerShell 和 PowerShell 7 中执行，CI 直接在其 PowerShell 7 宿主中调用打包脚本。
+
+构建 Windows 官网安装程序需要 NSIS 3（`makensis`）。
 
 桌面安装包采用如 `csgclaw-desktop_v0.4.3_darwin_arm64.dmg` 的命名。普通 `desktop-package` 在凭据缺失时仍保持 macOS ad-hoc、Windows 未签名的默认行为；严格本地 macOS target 在 Developer ID 或公证凭据不完整时会直接失败，不会产出半签名包。它复用 CI 已使用的 Forge 打包 target 和产物收集器，但不修改现有 GitHub workflow；只写入 `desktop/out/local/`，绝不上传 OSS。GitHub Release CI 会把桌面更新源配置到相互隔离的 `channels/<channel>/updates/`；桌面端后台检查并下载，只有下载完成后才提示用户安装。
 

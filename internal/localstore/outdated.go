@@ -1,6 +1,7 @@
 package localstore
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"csgclaw/internal/jsonfile"
 )
 
 const (
@@ -88,7 +91,7 @@ func DetectOutdatedStore(root string) (string, bool) {
 }
 
 // ResetOutdatedStore moves all top-level entries of an outdated store directory
-// (except runtime.lock) to a sibling "<root>_outdated" directory and writes a
+// (except store locks) to a sibling "<root>_outdated" directory and writes a
 // dismissible notice record in root. Keeping root and runtime.lock in place
 // preserves instance-lock mutual exclusion across both legacy and new binaries.
 // Reset intent is journaled before the first move so an interrupted reset is
@@ -98,6 +101,16 @@ func ResetOutdatedStore(root string, now func() time.Time) (*OutdatedDataNotice,
 	if root == "" {
 		return nil, fmt.Errorf("root is required")
 	}
+	var notice *OutdatedDataNotice
+	err := WithRootStateLock(context.Background(), root, func() error {
+		var err error
+		notice, err = resetOutdatedStoreLocked(root, now)
+		return err
+	})
+	return notice, err
+}
+
+func resetOutdatedStoreLocked(root string, now func() time.Time) (*OutdatedDataNotice, error) {
 	journal, resuming, err := readOutdatedResetJournal(root)
 	if err != nil {
 		return nil, err
@@ -144,7 +157,7 @@ func ResetOutdatedStore(root string, now func() time.Time) (*OutdatedDataNotice,
 	moved := make([]movedEntry, 0, len(entries))
 	for _, entry := range entries {
 		name := entry.Name()
-		if strings.EqualFold(name, runtimeLockFileName) || name == outdatedResetJournalFileName {
+		if isStoreLock(name) || name == outdatedResetJournalFileName {
 			continue
 		}
 		if name == outdatedResetJournalTmpName {
@@ -343,7 +356,7 @@ func readRootJSONMapIfExists(path string) (map[string]any, error) {
 		return nil, err
 	}
 	var out map[string]any
-	if err := json.Unmarshal(data, &out); err != nil {
+	if err := json.Unmarshal(jsonfile.TrimUTF8BOM(data), &out); err != nil {
 		return nil, err
 	}
 	return out, nil

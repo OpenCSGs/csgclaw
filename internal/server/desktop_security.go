@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strings"
 
+	"csgclaw/internal/auth"
 	"csgclaw/internal/mcp"
 	"csgclaw/internal/opencsgmcp"
 )
@@ -62,12 +63,21 @@ func desktopRendererSecurityHandler(next http.Handler, listenerAddr net.Addr, op
 			http.Error(w, "invalid host", http.StatusBadRequest)
 			return
 		}
-		if origin != "" && origin != expectedOrigin {
+		oauthCallback := r.Method == http.MethodGet && r.URL.EscapedPath() == auth.OAuthCallbackPath && auth.IsOAuthOrigin(origin)
+		if origin != "" && origin != expectedOrigin && !oauthCallback {
 			http.Error(w, "invalid origin", http.StatusForbidden)
 			return
 		}
 		next.ServeHTTP(w, r)
 	}), nil
+}
+
+// isAgentMessagesPath limits Anthropic-style x-api-key authentication to the
+// Messages endpoints bridged for DSH 0.2.x. Every other route must keep using
+// the existing Bearer, administrator, or file-bridge credentials.
+func isAgentMessagesPath(path string) bool {
+	path = strings.TrimSuffix(path, "/")
+	return strings.HasSuffix(path, "/llm/messages") || strings.HasSuffix(path, "/llm/v1/messages")
 }
 
 func desktopSandboxSecurityHandler(next http.Handler, listenerAddr net.Addr, opts DesktopOptions) (http.Handler, error) {
@@ -107,6 +117,15 @@ func desktopSandboxSecurityHandler(next http.Handler, listenerAddr net.Addr, opt
 		agentAuthorized := false
 		if !serverAuthorized && opts.ValidateAgentAccessToken != nil && strings.HasPrefix(got, "Bearer ") {
 			agentAuthorized = opts.ValidateAgentAccessToken(strings.TrimPrefix(got, "Bearer "))
+		}
+		// Anthropic-compatible model clients (DSH 0.2.2+) authenticate with
+		// x-api-key instead of an Authorization header. Accept that form when
+		// the credential is a valid scoped Agent token, without weakening the
+		// existing Bearer paths.
+		if !serverAuthorized && !bridgeAuthorized && !agentAuthorized && opts.ValidateAgentAccessToken != nil && isAgentMessagesPath(r.URL.Path) {
+			if token := strings.TrimSpace(r.Header.Get("x-api-key")); token != "" {
+				agentAuthorized = opts.ValidateAgentAccessToken(token)
+			}
 		}
 		if !serverAuthorized && !bridgeAuthorized && !agentAuthorized && !desktopMarketplaceAuthorized(r, got) {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="csgclaw-desktop"`)
@@ -184,7 +203,7 @@ func setDesktopSecurityHeaders(header http.Header) {
 		"form-action 'self' https:",
 	}, "; "))
 	header.Set("Cross-Origin-Opener-Policy", "same-origin")
-	header.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), display-capture=(), usb=(), serial=(), hid=()")
+	header.Set("Permissions-Policy", "camera=(), microphone=(self), geolocation=(), display-capture=(), usb=(), serial=(), hid=()")
 	header.Set("Referrer-Policy", "no-referrer")
 	header.Set("X-Content-Type-Options", "nosniff")
 	header.Set("X-Frame-Options", "DENY")

@@ -81,9 +81,12 @@ func (h *Handler) handleAgentRelay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Endpoint    string `json:"endpoint"`
-		Token       string `json:"token"`
-		AutoPublish bool   `json:"auto_publish"`
+		Endpoint      string `json:"endpoint"`
+		Token         string `json:"token"`
+		AutoPublish   bool   `json:"auto_publish"`
+		Audience      string `json:"audience"`
+		ExecutionMode string `json:"execution_mode"`
+		KeepAwake     *bool  `json:"keep_awake"`
 	}
 	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
 	d.DisallowUnknownFields()
@@ -93,6 +96,18 @@ func (h *Handler) handleAgentRelay(w http.ResponseWriter, r *http.Request) {
 	}
 	if d.Decode(new(any)) != io.EOF {
 		writeAgentSessionError(w, 400, "invalid_request", "expected one JSON value", nil)
+		return
+	}
+	if body.Audience != "" && (body.Audience != "self" || body.AutoPublish || body.Endpoint != "" || body.Token != "") {
+		writeAgentSessionError(w, 400, "invalid_request", "personal AgenticHub connections require the current account", nil)
+		return
+	}
+	if body.Audience == "" && (body.ExecutionMode != "" || body.KeepAwake != nil) {
+		writeAgentSessionError(w, 400, "invalid_request", "execution settings require a personal connection", nil)
+		return
+	}
+	if r.Method == http.MethodPatch && (body.Audience != "self" || (body.ExecutionMode == "" && body.KeepAwake == nil)) {
+		writeAgentSessionError(w, 400, "invalid_request", "expected personal connection settings", nil)
 		return
 	}
 	if body.AutoPublish {
@@ -122,6 +137,10 @@ func (h *Handler) handleAgentRelay(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err = h.relayManager.Configure(body.Endpoint, body.Token); err != nil {
+		if errors.Is(err, relay.ErrSiteLoginRequired) {
+			writeAgentSessionError(w, 401, "relay_login_required", err.Error(), nil)
+			return
+		}
 		writeAgentSessionError(w, 400, "relay_configuration_failed", err.Error(), nil)
 		return
 	}
@@ -130,8 +149,42 @@ func (h *Handler) handleAgentRelay(w http.ResponseWriter, r *http.Request) {
 		writeAgentSessionError(w, 404, "agent_not_found", "agent not found", nil)
 		return
 	}
-	_, err = h.relayManager.Publish(ctx, relay.PublishRequest{Name: a.Name, Description: a.Description, Visibility: "public", Executor: "csgclaw", SourceAgentID: string(selected.ID)}, a.Avatar)
+	publication := relay.PublishRequest{Name: a.Name, Description: a.Description, Visibility: "public", Executor: "csgclaw", SourceAgentID: string(selected.ID)}
+	if body.Audience == "self" {
+		owner, loginErr := relay.CurrentSiteCredentials()
+		if loginErr != nil {
+			writeAgentSessionError(w, 401, "relay_login_required", relay.ErrSiteLoginRequired.Error(), nil)
+			return
+		}
+		mode := body.ExecutionMode
+		if mode == "" {
+			mode = relay.ExecutionStandard
+		}
+		if mode != relay.ExecutionStandard && (mode != relay.ExecutionReadOnly || selected.Spec.Runtime.Adapter != "codex") {
+			writeAgentSessionError(w, 400, "relay_execution_mode_unsupported", "this runtime does not support the selected remote execution mode", nil)
+			return
+		}
+		if r.Method == http.MethodPatch {
+			updated, updateErr := h.relayManager.UpdatePersonalSettings(string(selected.ID), owner, body.ExecutionMode, body.KeepAwake)
+			if errors.Is(updateErr, relay.ErrKeepAwakeUnavailable) {
+				writeAgentSessionError(w, 409, "relay_keep_awake_unavailable", updateErr.Error(), nil)
+			} else if updateErr != nil {
+				writeAgentSessionError(w, 409, "relay_settings_failed", "could not update personal connection settings", nil)
+			} else {
+				writeJSON(w, 200, updated)
+			}
+			return
+		}
+		publication.Personal = &relay.PersonalSettings{ExecutionMode: mode, KeepAwake: body.KeepAwake != nil && *body.KeepAwake}
+		_, err = h.relayManager.PublishPersonal(ctx, publication, a.Avatar)
+	} else {
+		_, err = h.relayManager.Publish(ctx, publication, a.Avatar)
+	}
 	if err != nil {
+		if errors.Is(err, relay.ErrKeepAwakeUnavailable) {
+			writeAgentSessionError(w, 409, "relay_keep_awake_unavailable", err.Error(), nil)
+			return
+		}
 		if errors.Is(err, relay.ErrLocalAgentDeleted) {
 			writeAgentSessionError(w, http.StatusConflict, "agent_identity_deleted", err.Error(), nil)
 			return
@@ -263,4 +316,9 @@ func (h *Handler) queueAgentPublication(id string, startup bool) error {
 		return h.relayManager.QueueStartupPublication(request, target)
 	}
 	return h.relayManager.QueuePublication(request, target)
+}
+
+func (h *Handler) handleRelayBinding(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, map[string]bool{"bound": h.relayManager != nil && h.relayManager.HasSiteBinding()})
 }

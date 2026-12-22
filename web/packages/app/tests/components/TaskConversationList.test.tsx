@@ -48,6 +48,25 @@ it("distinguishes the two collaboration modes in the compact task list", async (
   expect(screen.getByRole("button", { name: "Discussion" })).toBeVisible();
 });
 
+it.each(["zh", "en"] as const)("shows CSGScion in the sidebar and archive (%s)", async (locale) => {
+  vi.mocked(fetchTaskConversations).mockResolvedValue({
+    rooms: [{ ...room, scion_repository: "acme/demo" }],
+    total: 1,
+    has_more: false,
+  });
+  const props = {
+    entry: { isWorking: () => false, busyID: "" } as unknown as TaskEntryController,
+    currentUserID: "user-admin",
+    usersById: new Map(),
+    t: createTranslator(locale),
+    onSelect: vi.fn(),
+  };
+  const { rerender } = render(<TaskConversationList {...props} compact />, { wrapper: createQueryWrapper().wrapper });
+  expect(await screen.findByText("CSGScion")).toBeVisible();
+  rerender(<TaskConversationList {...props} archived />);
+  expect(await screen.findByText("CSGScion")).toBeVisible();
+});
+
 describe("TaskConversationList cloud avatars", () => {
   beforeEach(() => {
     localStorage.clear();

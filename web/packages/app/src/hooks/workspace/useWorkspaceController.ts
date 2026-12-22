@@ -50,7 +50,6 @@ import { useTaskController } from "./useTaskController";
 import { useWorkspaceRealtime } from "./useWorkspaceRealtime";
 import { useParticipantWorkStatus } from "./useParticipantWorkStatus";
 import { useAgentTurnNotifications } from "./useAgentTurnNotifications";
-import type { CreateTeamPayload } from "@/api/tasks";
 import type { AgentLike } from "@/models/agents";
 import type { HubTemplate } from "@/models/hubWorkspace";
 import type { MCPServer, MCPServerPayload } from "@/models/mcp";
@@ -277,6 +276,7 @@ export function useWorkspaceController(): WorkspaceController {
   });
   const participantWork = useParticipantWorkStatus({ agents, users: displayData?.users ?? [] });
   const agent = useAgentController({
+    onOpenCSGLogout: auth.logout,
     workingParticipantsForRoom: participantWork.workingParticipantsForRoom,
     redirectToIncompleteManagerProfile: false,
     activePathname: location.pathname,
@@ -564,7 +564,7 @@ export function useWorkspaceController(): WorkspaceController {
   });
   const selectedTeamID = activePane.type === WorkspacePaneTypes.team ? String(activePane.id || "") : "";
   const selectedTeam = agent.teams.find((item) => item.id === selectedTeamID) ?? null;
-  const selectedTeamTasks = selectedTeam ? task.tasks.filter((item) => item.team_id === selectedTeam.id) : [];
+  const teamTab = new URLSearchParams(location.search).get("team_tab");
   const selectedHumanID =
     new URLSearchParams(location.search).get("dialog") === "profile"
       ? new URLSearchParams(location.search).get("human") || ""
@@ -1021,9 +1021,7 @@ export function useWorkspaceController(): WorkspaceController {
       onCreateCustomAgent: agent.openCreateCustomAgentModal,
       onCreateModelProvider: modelProviderCreation.open,
       onCreateNotificationParticipant: agent.openCreateNotificationParticipantModal,
-      onCreateTeam: async (payload: CreateTeamPayload) => {
-        await agent.agentViewProps.onCreateTeam?.(payload);
-      },
+      onCreateTeam: agent.agentViewProps.onCreateTeam,
       teamActionBusy: agent.agentViewProps.teamActionBusy,
       teamActionError: agent.agentViewProps.teamActionError,
       onOpenCreateTeam: agent.openCreateTeamModal,
@@ -1156,10 +1154,16 @@ export function useWorkspaceController(): WorkspaceController {
     teamViewProps: {
       t,
       team: selectedTeam,
+      activeTab: teamTab === "guide" ? teamTab : "members",
+      onSelectTab: (tab) => {
+        const search = new URLSearchParams(location.search);
+        if (tab === "members") search.delete("team_tab");
+        else search.set("team_tab", tab);
+        navigate({ search: search.toString() }, { replace: true, state: location.state });
+      },
       teamsLoading: agent.teamsLoading,
       agents,
       usersById: conversation.usersById,
-      tasks: selectedTeamTasks,
       teamActionBusy: agent.agentViewProps.teamActionBusy,
       teamActionError: agent.agentViewProps.teamActionError,
       onStartCollaboration: (team) => navigate(pathForNewTeamTask(team.id)),
@@ -1169,7 +1173,6 @@ export function useWorkspaceController(): WorkspaceController {
       onDeleteTeam: agent.deleteTeam,
       agentDetailPanelProps: agentViews.detailPanelProps,
       onOpenAgentDetail: openConversationAgentDetailFromAvatar,
-      onSelectTask: selectTasks,
     },
     profilePreviewProps: profilePreview.profilePreviewProps,
     createTeamModalProps: agent.createTeamModalProps,

@@ -16,6 +16,8 @@ import (
 	"time"
 )
 
+const modelProbeTimeout = 30 * time.Second
+
 type ServiceConnection struct {
 	BaseURL, APIKey, Protocol, Preset string
 	Headers                           map[string]string
@@ -277,6 +279,16 @@ func CheckService(ctx context.Context, c ServiceConnection, verify bool) (Servic
 					protocolSupport[model.ID] = supported
 				}
 			}
+		} else if c.Preset == "custom" || c.Preset == "" {
+			for _, model := range complete.Data {
+				if supported, known := modelSupportsProtocol(model.SupportedAPIs, c.Protocol); known {
+					protocolSupport[strings.TrimSpace(model.ID)] = supported
+				}
+			}
+			directory.VisionModels = slices.DeleteFunc(directory.VisionModels, func(id string) bool {
+				supported, known := protocolSupport[id]
+				return known && !supported
+			})
 		}
 		out.ModelDiscoveryResult = directory
 		discovered = true
@@ -292,6 +304,7 @@ func CheckService(ctx context.Context, c ServiceConnection, verify bool) (Servic
 	documented := documentedResponsesModels(c)
 	chatModels := out.Models[:0]
 	mismatched := false
+	protocolMismatch := false
 	for _, m := range out.Models {
 		lower := strings.ToLower(m)
 		if IsImageGenerationModel(m) || strings.Contains(lower, "embedding") || strings.Contains(lower, "tts") || strings.Contains(lower, "whisper") || strings.Contains(lower, "-asr") || strings.Contains(lower, "_asr") || strings.Contains(lower, "audio") || strings.Contains(lower, "transcrib") || strings.Contains(lower, "moderation") || strings.HasPrefix(lower, "sora") {
@@ -306,6 +319,7 @@ func CheckService(ctx context.Context, c ServiceConnection, verify bool) (Servic
 			continue
 		}
 		if supported, known := protocolSupport[m]; known && !supported {
+			protocolMismatch = true
 			continue
 		}
 		chatModels = append(chatModels, m)
@@ -315,7 +329,7 @@ func CheckService(ctx context.Context, c ServiceConnection, verify bool) (Servic
 	// An authenticated directory can describe a valid generation-only service.
 	// Do not replace its media catalog with chat presets or issue a paid image/
 	// video generation request merely to verify the connection.
-	if len(out.Models) == 0 && (!isArk || len(c.Models) == 0) && (len(out.ImageModels) > 0 || len(out.VideoModels) > 0) {
+	if len(out.Models) == 0 && (!isArk || len(c.Models) == 0) && (len(out.ImageModels) > 0 || len(out.VideoModels) > 0 || len(out.SpeechModels) > 0) {
 		return out, nil
 	}
 	// A read-only discovery check should reflect an authoritative empty catalog.
@@ -323,6 +337,10 @@ func CheckService(ctx context.Context, c ServiceConnection, verify bool) (Servic
 		return out, nil
 	}
 	if len(out.Models) == 0 {
+		if protocolMismatch && !isArk {
+			// A cached catalog must not reintroduce incompatible models on recheck.
+			return out, &ConnectionError{400, "unsupported_protocol", "No listed conversation model supports the selected protocol."}
+		}
 		if mismatched && len(c.Models) == 0 {
 			return out, &ConnectionError{400, "model_not_found", "No documented Responses models are available in this service's model list."}
 		}
@@ -356,11 +374,9 @@ func CheckService(ctx context.Context, c ServiceConnection, verify bool) (Servic
 	if p, ok := modelpreset.Find(c.Preset); ok {
 		preferred = append(preferred, p.Models...)
 	}
-	if isArk {
-		for _, model := range out.Models {
-			if protocolSupport[model] {
-				preferred = append(preferred, model)
-			}
+	for _, model := range out.Models {
+		if protocolSupport[model] {
+			preferred = append(preferred, model)
 		}
 	}
 	for _, model := range out.Models {
@@ -387,6 +403,10 @@ func CheckService(ctx context.Context, c ServiceConnection, verify bool) (Servic
 	attempts := 1
 	if isArk {
 		attempts = min(3, len(candidates))
+	} else if i := slices.IndexFunc(candidates, func(id string) bool { return protocolSupport[id] }); i > 0 {
+		// Use the single probe on the first confirmed match, even if a cached
+		// model with unknown support appears earlier in the preference order.
+		candidates[0], candidates[i] = candidates[i], candidates[0]
 	}
 	for _, model := range candidates[:attempts] {
 		if err := probeServiceModel(ctx, client, c, model, isArk); err != nil {
@@ -431,6 +451,40 @@ func verifyArkConversationEndpoints(ctx context.Context, client *http.Client, c 
 	return nil
 }
 
+// A gateway's default api_protocol may be only one of several supported APIs.
+// Ignore missing or unfamiliar declarations so ordinary OpenAI lists still work.
+func modelSupportsProtocol(raw json.RawMessage, protocol string) (bool, bool) {
+	var apis []string
+	if len(raw) == 0 || json.Unmarshal(raw, &apis) != nil {
+		return false, false
+	}
+	if protocol == "" {
+		protocol = modelpreset.ChatCompletions
+	}
+	known := false
+	for _, api := range apis {
+		var candidate string
+		switch strings.ToLower(strings.TrimSpace(api)) {
+		case "openai-responses":
+			candidate = modelpreset.Responses
+		case "openai-completions":
+			candidate = modelpreset.ChatCompletions
+		case "anthropic-messages":
+			candidate = modelpreset.AnthropicMessages
+		case "google-generative-ai":
+			known = true
+			continue
+		default:
+			continue
+		}
+		if candidate == protocol {
+			return true, true
+		}
+		known = true
+	}
+	return false, known
+}
+
 // Ark returns the supported route names; an absent route in a populated
 // capability map is unavailable. Older entries may omit the map altogether.
 func arkModelSupportsProtocol(raw json.RawMessage, protocol string) (bool, bool) {
@@ -462,7 +516,7 @@ func CheckAnthropicMessagesAPI(ctx context.Context, baseURL, apiKey, modelID str
 		return &ConnectionError{401, "invalid_api_key", "API Key is required."}
 	}
 	connection := ServiceConnection{BaseURL: baseURL, APIKey: apiKey, Protocol: modelpreset.AnthropicMessages, Headers: headers}
-	return probeServiceModel(ctx, &http.Client{Timeout: 10 * time.Second}, connection, modelID, false)
+	return probeServiceModel(ctx, &http.Client{Timeout: modelProbeTimeout}, connection, modelID, false)
 }
 
 func probeServiceModel(ctx context.Context, client *http.Client, c ServiceConnection, probeModel string, ark bool) error {

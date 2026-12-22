@@ -1,7 +1,7 @@
 import { conversationMemoryAgent } from "@/components/business/ConversationPane/useConversationMemory";
 import messageLayoutStyles from "@/components/business/ConversationPane/MessageLayout.module.css";
 import chatPanelStyles from "@/components/business/ConversationPane/ChatPanel.module.css";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { errorMessage } from "@/api/client";
 import {
@@ -33,7 +33,7 @@ export type FloatingChatPanelProps = {
 
 export function FloatingChatPanel({ agentName, chatProps, headerAccessory, onPickPrompt }: FloatingChatPanelProps) {
   const {
-    activeThreadRootID,
+    activeThreadSelection,
     activeThreadView,
     agents = [],
     authBusyProvider,
@@ -143,7 +143,7 @@ export function FloatingChatPanel({ agentName, chatProps, headerAccessory, onPic
   const [deleteRoomError, setDeleteRoomError] = useState("");
   const tools = useChatTools({ conversation, currentUserID, agents, usersById, editorRef, t });
   const { openPreview, openActivity, openSources } = tools;
-  const { openTab, closeTab, state: sideState } = tools.controller;
+  const { closeTab } = tools.controller;
   const composerDisabled = Boolean(composerDisabledReason);
   const floatingConversationMessages = useMemo(
     () => conversation.messages.filter((message) => !isManagerBootstrapNotice(message)),
@@ -180,13 +180,6 @@ export function FloatingChatPanel({ agentName, chatProps, headerAccessory, onPic
     },
     [openPreview],
   );
-  const previousThreadRoot = useRef<string | undefined>(undefined);
-  useEffect(() => {
-    if (previousThreadRoot.current === activeThreadRootID) return;
-    previousThreadRoot.current = activeThreadRootID;
-    if (activeThreadRootID && !sideState.tabs.some((tab) => tab.kind === "thread" && tab.rootID === activeThreadRootID))
-      openTab({ id: "thread", kind: "thread", rootID: activeThreadRootID });
-  }, [activeThreadRootID, sideState.tabs, openTab]);
   const handleCloseThread = () => {
     closeTab("thread");
     onCloseThread();
@@ -216,8 +209,9 @@ export function FloatingChatPanel({ agentName, chatProps, headerAccessory, onPic
     }
   }, [conversation.id, onDeleteRoom, t]);
 
-  const threadPanel = activeThreadRootID ? (
+  const threadPanel = activeThreadSelection ? (
     <Conversation.ThreadPanel
+      scionRoom={conversation}
       memoryAgentID={conversationMemoryAgent(conversation, agents, currentUserID, usersById)}
       currentUserID={currentUserID}
       resourceAgentID={resourceAgentID}
@@ -316,6 +310,7 @@ export function FloatingChatPanel({ agentName, chatProps, headerAccessory, onPic
         onCitationSelect={openSources}
       />
       <Conversation.Composer
+        speechRoomID={conversation.id}
         resourceAgentID={resourceAgentID}
         onPickResources={onPickResources}
         fileScope={tools.fileScope}
@@ -379,7 +374,7 @@ export function FloatingChatPanel({ agentName, chatProps, headerAccessory, onPic
         onPreview={(item) => handlePreviewAttachment({ items: [item], index: 0 }, "files")}
         onSources={openSources}
         onCollapse={tools.collapse}
-        activeThreadRootID={activeThreadRootID}
+        activeThreadSelection={activeThreadSelection}
         threadPanel={threadPanel}
         onThreadSelect={(rootID) => {
           if (onRestoreThread) {

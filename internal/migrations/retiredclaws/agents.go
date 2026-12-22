@@ -2,8 +2,6 @@ package retiredclaws
 
 import (
 	"context"
-	"csgclaw/internal/localstore"
-	"csgclaw/internal/sandbox"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +9,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"csgclaw/internal/jsonfile"
+	"csgclaw/internal/localstore"
+	"csgclaw/internal/sandbox"
 )
 
 // isRetiredRuntimeKind identifies persisted runtime names for one-time upgrades.
@@ -28,7 +30,9 @@ func isRetiredRuntimeKind(kind string) bool {
 // model settings, resources, conversations and workspace files remain intact.
 // Migrated Agents request running so the normal startup pass starts Codex.
 func MigrateAgents(ctx context.Context, root string, openSandbox func(context.Context, string) (sandbox.Runtime, error)) error {
-	return localstore.WithRootStateLock(func() error { return migrateAgents(ctx, root, openSandbox) })
+	return localstore.WithRootStateLock(ctx, root, func() error {
+		return migrateAgents(ctx, root, openSandbox)
+	})
 }
 
 func migrateAgents(ctx context.Context, root string, openSandbox func(context.Context, string) (sandbox.Runtime, error)) error {
@@ -41,7 +45,7 @@ func migrateAgents(ctx context.Context, root string, openSandbox func(context.Co
 		return err
 	}
 	var state map[string]json.RawMessage
-	if err := json.Unmarshal(data, &state); err != nil {
+	if err := json.Unmarshal(jsonfile.TrimUTF8BOM(data), &state); err != nil {
 		return fmt.Errorf("decode runtime migration state: %w", err)
 	}
 	var section map[string]json.RawMessage

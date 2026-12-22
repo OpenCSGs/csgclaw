@@ -2,7 +2,11 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { ShortcutDetails } from "electron";
-import { DesktopPlatform } from "../shared/desktopEnvironment";
+import {
+  squirrelInstallRoot,
+  squirrelVersion,
+  type Installation,
+} from "./squirrelInstall";
 import { windowsAppUserModelID } from "./windowsTaskbar";
 
 type ShortcutShell = {
@@ -14,11 +18,7 @@ type ShortcutShell = {
   ): boolean;
 };
 
-export type WindowsShortcutIconOptions = {
-  platform: NodeJS.Platform;
-  windowsStore: boolean | undefined;
-  packaged: boolean;
-  executablePath: string;
+export type WindowsShortcutIconOptions = Installation & {
   appData: string;
   userData: string;
   desktop: string;
@@ -47,22 +47,8 @@ export function syncWindowsShortcutIcon(
   options: WindowsShortcutIconOptions,
 ): string {
   const { iconPath } = options;
-  if (
-    options.platform !== DesktopPlatform.Windows ||
-    options.windowsStore ||
-    !options.packaged
-  ) {
-    return iconPath;
-  }
-  const versionDirectory = path.dirname(options.executablePath);
-  const installRoot = path.dirname(versionDirectory);
-  if (
-    !/^app-\d/i.test(path.basename(versionDirectory)) ||
-    path.basename(options.executablePath).toLowerCase() !== "csgclaw.exe" ||
-    !fs.existsSync(path.join(installRoot, "Update.exe"))
-  ) {
-    return iconPath;
-  }
+  const installRoot = squirrelInstallRoot(options);
+  if (!installRoot) return iconPath;
 
   try {
     // Pins can outlive app-<version>. Keep immutable icon resources outside it,
@@ -82,9 +68,11 @@ export function syncWindowsShortcutIcon(
       "Start Menu",
       "Programs",
     );
+    const publisher = path.join(programs, "OpenCSG");
+    const menuLinks: string[] = [];
     const directories = [
       programs,
-      path.join(programs, "OpenCSG"),
+      publisher,
       options.desktop,
       path.join(
         options.appData,
@@ -113,31 +101,59 @@ export function syncWindowsShortcutIcon(
         const shortcutPath = path.join(directory, entry.name);
         try {
           const shortcut = options.shell.readShortcutLink(shortcutPath);
+          if (!isInstalledSquirrelShortcut(shortcut, installRoot)) continue;
+          // Only migrate Squirrel's own working directories. A stable launcher
+          // may also be used by custom shortcuts with a different working path.
+          const cwd = path.win32.normalize(shortcut.cwd || "").toLowerCase();
+          const root = path.win32.normalize(installRoot).toLowerCase();
+          const versioned =
+            path.win32.dirname(cwd) === root &&
+            squirrelVersion(path.win32.basename(cwd));
+          const standard =
+            /^CSGClaw(?: \(\d+\))?\.lnk$/i.test(entry.name) &&
+            (path.win32.basename(shortcut.target).toLowerCase() ===
+              "update.exe" ||
+              !shortcut.args);
+          // Electron's update operation preserves omitted fields, including the
+          // target and AUMID, even though its types require a target.
+          const fields = {} as ShortcutDetails;
+          if (standard && versioned) fields.cwd = installRoot;
+          if (shortcut.icon !== persistentIcon || shortcut.iconIndex !== 0) {
+            fields.icon = persistentIcon;
+            fields.iconIndex = 0;
+          }
           if (
-            !isInstalledSquirrelShortcut(shortcut, installRoot) ||
-            (shortcut.icon === persistentIcon && shortcut.iconIndex === 0)
-          )
-            continue;
-          // Update only presentation. Chromium preserves the other properties
-          // and calls SHChangeNotify(SHCNE_UPDATEITEM) after saving the link.
-          // Never create, repin, change the AUMID, or rewrite the launch target.
-          // Electron's types require target even though the native "update"
-          // operation explicitly allows omitted fields and preserves them.
-          const iconDetails = {
-            icon: persistentIcon,
-            iconIndex: 0,
-          } as ShortcutDetails;
-          if (
-            !options.shell.writeShortcutLink(
-              shortcutPath,
-              "update",
-              iconDetails,
-            )
+            Object.keys(fields).length &&
+            !options.shell.writeShortcutLink(shortcutPath, "update", fields)
           ) {
             throw new Error(
-              `Could not update CSGClaw shortcut icon: ${shortcutPath}`,
+              "Could not update CSGClaw shortcut: " + shortcutPath,
             );
           }
+          if (
+            standard &&
+            (versioned || cwd === root) &&
+            (directory === programs || directory === publisher)
+          ) {
+            menuLinks.push(shortcutPath);
+          }
+        } catch (error) {
+          options.onError(error);
+        }
+      }
+    }
+    // Never remove the only entry or a user-created pin. Require a successfully
+    // synchronized publisher shortcut before removing historical menu copies.
+    const canonical = menuLinks.find(
+      (file) =>
+        path.dirname(file) === publisher &&
+        path.basename(file).toLowerCase() === "csgclaw.lnk",
+    );
+    if (canonical) {
+      for (const file of menuLinks) {
+        if (file === canonical) continue;
+        try {
+          fs.unlinkSync(file);
         } catch (error) {
           options.onError(error);
         }

@@ -262,7 +262,7 @@ func conversationRuntimeOptions(raw map[string]any) (RuntimeOptions, error) {
 }
 
 func (r *Runtime) conversationSkillStates(home, mode string, states map[string]skill.State) (map[string]skill.State, error) {
-	if r.deps.ResolveRoomProfile == nil || mode != ExecutionModeReadOnly {
+	if mode != ExecutionModeReadOnly {
 		return states, nil
 	}
 	states = maps.Clone(states)

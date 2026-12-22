@@ -42,12 +42,15 @@ type managedExecutor struct {
 	cancel    context.CancelFunc
 	done      chan struct{}
 	connected bool
+	wake      *wakeLock
+	personal  *PersonalSettings
 }
 
 // Deleted IDs are permanent: local agent IDs cannot be reused after deletion.
 var ErrLocalAgentDeleted = errors.New("local agent has been deleted; create a new agent")
 
 type relayManifest struct {
+	DeferredCleanup             []accountCleanup           `json:"deferred_cleanup,omitempty"`
 	StartupPublicationCancelled map[string]bool            `json:"startup_publication_cancelled,omitempty"`
 	Deleted                     map[string]bool            `json:"deleted,omitempty"`
 	Targets                     map[string]CommunityTarget `json:"targets,omitempty"`
@@ -65,15 +68,21 @@ type relayManifest struct {
 	Agents                      map[string]PublishRequest  `json:"agents"`
 }
 type PublicationStatus struct {
-	Pending      bool   `json:"pending,omitempty"`
-	Removing     bool   `json:"removing,omitempty"`
-	CanUnpublish bool   `json:"can_unpublish,omitempty"`
-	Publishing   bool   `json:"publishing,omitempty"`
-	Configured   bool   `json:"configured"`
-	Endpoint     string `json:"endpoint"`
-	Published    bool   `json:"published"`
-	Agent        *Agent `json:"agent,omitempty"`
-	Error        string `json:"error,omitempty"`
+	BindingMismatch    bool              `json:"binding_mismatch,omitempty"`
+	Personal           *PersonalSettings `json:"personal,omitempty"`
+	KeepAwakeActive    bool              `json:"keep_awake_active,omitempty"`
+	KeepAwakeSupported bool              `json:"keep_awake_supported,omitempty"`
+	Site               string            `json:"site,omitempty"`
+	Pending            bool              `json:"pending,omitempty"`
+	Removing           bool              `json:"removing,omitempty"`
+	CanUnpublish       bool              `json:"can_unpublish,omitempty"`
+	Publishing         bool              `json:"publishing,omitempty"`
+	Configured         bool              `json:"configured"`
+	Endpoint           string            `json:"endpoint"`
+	Published          bool              `json:"published"`
+	Agent              *Agent            `json:"agent,omitempty"`
+	Error              string            `json:"error,omitempty"`
+	ReconnectRequired  bool              `json:"reconnect_required,omitempty"`
 }
 
 type ManagerOption func(*Manager)
@@ -157,6 +166,9 @@ func (m *Manager) consumerConnection() (*Client, Community, string, error) {
 func (m *Manager) connectionReferenceFor(cred SiteCredentials) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(m.manifest.ConnectionID+"\x00"+cred.Site+"\x00"+cred.User)))
 }
+
+var errBindingMismatch = errors.New("sign in to the original publication account and site")
+
 func (m *Manager) boundCredentials() (SiteCredentials, error) {
 	cred, err := m.credentials()
 	if err != nil {
@@ -165,7 +177,7 @@ func (m *Manager) boundCredentials() (SiteCredentials, error) {
 	m.identityMu.Lock()
 	defer m.identityMu.Unlock()
 	if m.boundSite != "" && (cred.Site != m.boundSite || cred.User != m.boundUser) {
-		return SiteCredentials{}, fmt.Errorf("sign in to the original publication account and site")
+		return SiteCredentials{}, errBindingMismatch
 	}
 	return cred, nil
 }
@@ -344,6 +356,25 @@ func (m *Manager) Publish(ctx context.Context, req PublishRequest, avatar ...str
 	return m.publishLocked(ctx, req, avatar...)
 }
 
+// PublishPersonal registers an external agent restricted to the owning account.
+func (m *Manager) PublishPersonal(ctx context.Context, req PublishRequest, avatar string) (Publication, error) {
+	m.opMu.Lock()
+	defer m.opMu.Unlock()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.community == nil || m.credentials == nil {
+		return Publication{}, ErrSiteLoginRequired
+	}
+	if req.Personal == nil {
+		return Publication{}, fmt.Errorf("personal execution settings are required")
+	}
+	if _, queued := m.manifest.AutoPublish[req.SourceAgentID]; queued || m.publicationTargetLocked(req.SourceAgentID) != nil {
+		return Publication{}, fmt.Errorf("agent is already assigned to another publication")
+	}
+	req.Visibility = "private"
+	return m.publishLocked(ctx, req, avatar)
+}
+
 // publishLocked serializes remote publication with queue cancellation/unpublish.
 func (m *Manager) publishLocked(ctx context.Context, req PublishRequest, avatar ...string) (Publication, error) {
 	if m.ctx.Err() != nil {
@@ -363,8 +394,34 @@ func (m *Manager) publishLocked(ctx context.Context, req PublishRequest, avatar 
 			return Publication{}, err
 		}
 	}
+	if err := m.retryCleanupLocked(ctx, identity, req.SourceAgentID); err != nil {
+		return Publication{}, fmt.Errorf("finish previous registration cleanup: %w", err)
+	}
 	if m.manifest.Removing[req.SourceAgentID] {
 		return Publication{}, fmt.Errorf("finish unpublishing this agent before publishing again")
+	}
+	for _, existing := range m.manifest.Agents {
+		if existing.SourceAgentID != req.SourceAgentID {
+			continue
+		}
+		if (existing.Personal == nil) != (req.Personal == nil) ||
+			existing.Personal != nil && *existing.Personal != *req.Personal {
+			return Publication{}, fmt.Errorf("disconnect the existing registration before changing its settings")
+		}
+		break
+	}
+
+	var wake *wakeLock
+	if req.Personal != nil && req.Personal.KeepAwake {
+		wake, err = acquireWakeLock(m.ctx)
+		if err != nil {
+			return Publication{}, err
+		}
+		defer func() {
+			if wake != nil {
+				wake.release()
+			}
+		}()
 	}
 	target := m.publicationTargetLocked(req.SourceAgentID)
 	// Keep a platform worker private until its community row confirms visibility.
@@ -388,6 +445,7 @@ func (m *Manager) publishLocked(ctx context.Context, req PublishRequest, avatar 
 	}
 	old, exists := m.manifest.Agents[p.Agent.ID]
 	oldEntry, hadEntry := m.manifest.Catalog[p.Agent.ID]
+	wasPending, hadPending := m.manifest.Pending[p.Agent.ID]
 	entry := CatalogEntry{RelayURL: m.manifest.Endpoint, ConnectionID: m.manifest.ConnectionID, Agent: p.Agent, Avatar: oldEntry.Avatar}
 	if len(avatar) > 0 {
 		entry.Avatar = avatar[0]
@@ -398,6 +456,11 @@ func (m *Manager) publishLocked(ctx context.Context, req PublishRequest, avatar 
 		m.manifest.Pending[p.Agent.ID] = true
 	}
 	if err = m.saveLocked(); err != nil {
+		if hadPending {
+			m.manifest.Pending[p.Agent.ID] = wasPending
+		} else {
+			delete(m.manifest.Pending, p.Agent.ID)
+		}
 		if hadEntry {
 			m.manifest.Catalog[p.Agent.ID] = oldEntry
 		} else {
@@ -409,6 +472,16 @@ func (m *Manager) publishLocked(ctx context.Context, req PublishRequest, avatar 
 			delete(m.manifest.Agents, p.Agent.ID)
 		}
 		return p, err
+	}
+	if req.Personal != nil {
+		// Recovery can start once the pending publication is durable, even
+		// if community sync or the final manifest save fails.
+		defer func() {
+			if m.running[p.Agent.ID] == nil {
+				m.startWithWakeLock(p.Agent.ID, req, wake)
+				wake = nil
+			}
+		}()
 	}
 	if m.community != nil {
 		updated, instance, syncErr := m.syncCommunity(ctx, c, p.Agent.ID, req, target)
@@ -431,21 +504,45 @@ func (m *Manager) publishLocked(ctx context.Context, req PublishRequest, avatar 
 	}
 	delete(m.failures, p.Agent.ID)
 	if _, ok := m.running[p.Agent.ID]; !ok {
-		m.startLocked(p.Agent.ID, req)
+		m.startWithWakeLock(p.Agent.ID, req, wake)
+		wake = nil
 	}
 	return p, nil
 }
 func (m *Manager) startLocked(id string, req PublishRequest) {
+	m.startWithWakeLock(id, req, nil)
+}
+
+const executorStoppedMessage = "relay executor stopped; unpublish and publish again"
+
+func (m *Manager) startWithWakeLock(id string, req PublishRequest, wake *wakeLock) {
 	ctx, cancel := context.WithCancel(m.ctx)
-	run := &managedExecutor{cancel: cancel, done: make(chan struct{})}
+	run := &managedExecutor{cancel: cancel, done: make(chan struct{}), wake: wake, personal: req.Personal}
 	m.running[id] = run
 	endpoint, token := m.manifest.Endpoint, m.manifest.Token
 	m.wg.Add(1)
 	go func() {
 		defer m.wg.Done()
-		defer close(run.done)
+		defer func() {
+			m.mu.Lock()
+			if m.running[id] == run {
+				delete(m.running, id)
+			}
+			if run.wake != nil {
+				run.wake.release()
+				run.wake = nil
+			}
+			close(run.done)
+			m.mu.Unlock()
+		}()
+		defer cancel()
 		var c *Client
 		var err error
+		m.mu.Lock()
+		if run.wake == nil && run.personal != nil && run.personal.KeepAwake {
+			run.wake, _ = acquireWakeLock(ctx)
+		}
+		m.mu.Unlock()
 		backoff := time.Second
 		for ctx.Err() == nil {
 			m.mu.Lock()
@@ -471,7 +568,7 @@ func (m *Manager) startLocked(id string, req PublishRequest) {
 			err = nil
 		}
 		if c != nil && err == nil && ctx.Err() == nil {
-			register := func() {
+			register := func(pendingOnly bool) {
 				registerCtx, stop := context.WithTimeout(ctx, 10*time.Second)
 				defer stop()
 				// Serialize retries with manual publication and re-check cancellation
@@ -479,7 +576,9 @@ func (m *Manager) startLocked(id string, req PublishRequest) {
 				m.mu.Lock()
 				defer m.mu.Unlock()
 				current, desired := m.manifest.Agents[id]
-				if !desired || ctx.Err() != nil || m.manifest.Removing[current.SourceAgentID] {
+				if !desired || ctx.Err() != nil || m.running[id] != run ||
+					m.manifest.Removing[current.SourceAgentID] || m.manifest.Deleted[current.SourceAgentID] ||
+					(pendingOnly && !m.manifest.Pending[id]) {
 					return
 				}
 				target := m.publicationTargetLocked(current.SourceAgentID)
@@ -510,8 +609,13 @@ func (m *Manager) startLocked(id string, req PublishRequest) {
 					m.manifest.Pending[id] = true
 				}
 			}
-			register()
+			register(false)
 			retryDone := make(chan struct{})
+			registrationChecked := make(chan struct{}, 1)
+			defer func() {
+				cancel()
+				<-retryDone
+			}()
 			go func() {
 				defer close(retryDone)
 				backoff := time.Second
@@ -525,10 +629,15 @@ func (m *Manager) startLocked(id string, req PublishRequest) {
 					case <-timer.C:
 					}
 					m.mu.Lock()
+					current, desired := m.manifest.Agents[id]
 					pending := m.manifest.Pending[id]
+					stopping := !desired || m.manifest.Removing[current.SourceAgentID] || m.manifest.Deleted[current.SourceAgentID]
 					m.mu.Unlock()
+					if stopping {
+						return
+					}
 					if pending {
-						register()
+						register(true)
 						backoff = min(backoff*2, 15*time.Second)
 					} else {
 						backoff = time.Second
@@ -537,60 +646,110 @@ func (m *Manager) startLocked(id string, req PublishRequest) {
 							nextVisibilityCheck = time.Now().Add(15 * time.Second)
 						}
 					}
+					select {
+					case registrationChecked <- struct{}{}:
+					default:
+					}
 				}
 			}()
 			state := filepath.Join(m.root, fmt.Sprintf("%x.json", sha256.Sum256([]byte(endpoint+"\x00"+id))))
-			e := &Executor{
-				Client: c, AgentID: id, StatePath: state,
-				Handler:     &LocalExecutor{Client: m.local, AgentID: req.SourceAgentID, Scope: endpoint + "\x00" + id},
-				OnReconnect: register,
-				OnConnection: func(connected bool) {
+			handler := &LocalExecutor{Client: m.local, AgentID: req.SourceAgentID, Scope: endpoint + "\x00" + id, Personal: req.Personal}
+			if req.Personal != nil {
+				handler.currentPolicy = func() *PersonalSettings {
 					m.mu.Lock()
-					run.connected = connected
+					defer m.mu.Unlock()
+					return run.personal
+				}
+				handler.registrationReady = func() bool {
+					m.mu.Lock()
+					defer m.mu.Unlock()
+					return !m.manifest.Pending[id] && !m.manifest.Removing[req.SourceAgentID]
+				}
+			}
+			for ctx.Err() == nil {
+				m.mu.Lock()
+				startedPending := m.manifest.Pending[id]
+				_, desired := m.manifest.Agents[id]
+				stopping := !desired || m.manifest.Removing[req.SourceAgentID] || m.manifest.Deleted[req.SourceAgentID]
+				m.mu.Unlock()
+				if stopping {
+					return
+				}
+				e := &Executor{
+					Client: c, AgentID: id, StatePath: state,
+					Handler:     handler,
+					OnReconnect: func() { register(false) },
+					OnConnection: func(connected bool) {
+						m.mu.Lock()
+						run.connected = connected
+						m.mu.Unlock()
+					},
+				}
+				err = e.Run(ctx)
+				m.mu.Lock()
+				run.connected = false
+				pending := m.manifest.Pending[id]
+				ownershipUnknown := errors.Is(err, errExecutorOwnershipUnknown)
+				canRecover := err != nil && !ownershipUnknown && (pending || startedPending)
+				if err != nil && !canRecover && ctx.Err() == nil {
+					m.failures[id] = executorStoppedMessage
+					if ownershipUnknown {
+						m.failures[id] = errExecutorOwnershipUnknown.Error()
+					}
+				}
+				m.mu.Unlock()
+				if !canRecover {
+					return
+				}
+				// Keep this worker registered while waiting for storage and pending
+				// registration to recover. Disconnect can still cancel and join it.
+				for pending {
+					select {
+					case <-ctx.Done():
+						return
+					case <-retryDone:
+						return
+					case <-registrationChecked:
+					}
+					m.mu.Lock()
+					pending = m.manifest.Pending[id]
 					m.mu.Unlock()
-				},
-			}
-			err = e.Run(ctx)
-			cancel()
-			<-retryDone
-		}
-		m.mu.Lock()
-		defer m.mu.Unlock()
-		if err != nil {
-			m.failures[id] = "relay executor stopped; unpublish and publish again"
-			if errors.Is(err, errExecutorOwnershipUnknown) {
-				m.failures[id] = errExecutorOwnershipUnknown.Error()
+				}
 			}
 		}
-		delete(m.running, id)
 	}()
 }
 func (m *Manager) Status(ctx context.Context, localID string) PublicationStatus {
 	m.mu.Lock()
 	_, publishing := m.manifest.AutoPublish[localID]
-	s := PublicationStatus{Publishing: publishing, Configured: m.manifest.Token != "", Endpoint: m.manifest.Endpoint}
+	s := PublicationStatus{Publishing: publishing, Configured: m.manifest.Token != "", Endpoint: m.manifest.Endpoint, KeepAwakeSupported: wakeLockSupported(), Site: m.manifest.Site}
 	if m.credentials != nil {
 		cred, err := m.boundCredentials()
+		s.BindingMismatch = errors.Is(err, errBindingMismatch)
 		s.Configured = err == nil
 		if err == nil {
 			s.Endpoint = ResolveRelayProxy(cred.Site)
+			s.Site = cred.Site
 		}
 	}
 	var id string
 	for remote, req := range m.manifest.Agents {
 		if req.SourceAgentID == localID {
 			id = remote
+			s.Personal = req.Personal
 			break
 		}
 	}
 	token := m.manifest.Token
 	connected := m.running[id] != nil && m.running[id].connected
+	s.KeepAwakeActive = m.running[id].awake()
 	s.Error = m.failures[id]
 	if m.manifest.Removing[localID] {
 		s.Error = "unpublish cleanup pending; retry unpublishing"
 	}
 	pending := m.manifest.Pending[id]
 	s.Pending, s.Removing = pending, m.manifest.Removing[localID]
+	s.ReconnectRequired = s.Error == executorStoppedMessage && !pending && !s.Removing
 	_, hasInstance := m.manifest.Instances[localID]
 	s.CanUnpublish = publishing || id != "" || hasInstance || s.Removing
 	c, clientErr := m.client(s.Endpoint, token)
@@ -621,6 +780,11 @@ func (m *Manager) Status(ctx context.Context, localID string) PublicationStatus 
 func (m *Manager) Unpublish(ctx context.Context, localID string) error {
 	m.opMu.Lock()
 	defer m.opMu.Unlock()
+	return m.unpublish(ctx, localID)
+}
+
+// The caller holds opMu across unpublishing and any credential change.
+func (m *Manager) unpublish(ctx context.Context, localID string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	// Record an explicit unpublish before cleaning up any remote state.
@@ -655,8 +819,12 @@ func (m *Manager) Unpublish(ctx context.Context, localID string) error {
 		if _, err := m.boundCredentials(); err != nil {
 			return err
 		}
+		wasRemoving := m.manifest.Removing[localID]
 		m.manifest.Removing[localID] = true
 		if err := m.saveLocked(); err != nil {
+			if !wasRemoving {
+				delete(m.manifest.Removing, localID)
+			}
 			return err
 		}
 	}
@@ -666,40 +834,17 @@ func (m *Manager) Unpublish(ctx context.Context, localID string) error {
 		if req.SourceAgentID != localID {
 			continue
 		}
-		if run := m.running[id]; run != nil {
-			run.cancel()
-			m.mu.Unlock()
-			<-run.done
-			m.mu.Lock()
+		if err := m.stopPublicationLocked(ctx, id); err != nil {
+			return err
 		}
 	}
-	if m.community != nil && m.publicationTargetLocked(localID) == nil {
-		if instance, exists := m.manifest.Instances[localID]; exists {
-			if err := m.community.Delete(ctx, instance); err != nil {
-				return err
-			}
-		} else {
-			// A remote commit may have succeeded even if its response was lost.
-			for id, req := range m.manifest.Agents {
-				if req.SourceAgentID == localID {
-					if err := m.community.DeleteExternalRegistration(ctx, id); err != nil {
-						return err
-					}
-				}
-			}
-		}
+	cleanup := m.registrationLocked(localID)
+	if err := m.deleteCommunityLocked(ctx, cleanup); err != nil {
+		return err
 	}
-
-	for id, req := range m.manifest.Agents {
-		if req.SourceAgentID != localID {
-			continue
-		}
-		c, err := m.client(m.manifest.Endpoint, m.manifest.Token)
-		if err == nil {
-			err = c.Request(ctx, http.MethodDelete, "/v1/agents/"+url.PathEscape(id), "", nil, nil)
-		}
-		var httpErr *HTTPError
-		if err != nil && !(errors.As(err, &httpErr) && httpErr.Status == 404) {
+	for _, id := range cleanup.RelayIDs {
+		req := m.manifest.Agents[id]
+		if err := m.deleteRelayLocked(ctx, id); err != nil {
 			if m.community == nil {
 				m.startLocked(id, req)
 			}
@@ -709,7 +854,7 @@ func (m *Manager) Unpublish(ctx context.Context, localID string) error {
 		delete(m.manifest.Catalog, id)
 		delete(m.manifest.Agents, id)
 		delete(m.manifest.Pending, id)
-		if err = m.saveLocked(); err != nil {
+		if err := m.saveLocked(); err != nil {
 			m.manifest.Agents[id] = req
 			if hadEntry {
 				m.manifest.Catalog[id] = entry
@@ -784,6 +929,9 @@ func (m *Manager) syncCommunity(ctx context.Context, c *Client, id string, req P
 	if err != nil {
 		return req, 0, err
 	}
+	if req.Personal != nil && instance.Public {
+		return req, 0, fmt.Errorf("community did not confirm a private registration")
+	}
 	updated, err := syncRelayVisibility(ctx, c, id, req, instance.Public)
 	return updated, instance.ID, err
 }
@@ -837,4 +985,11 @@ func syncRelayVisibility(ctx context.Context, c *Client, id string, req PublishR
 		}
 	}
 	return req, nil
+}
+
+// HasSiteBinding checks the local registration without contacting either site.
+func (m *Manager) HasSiteBinding() bool {
+	m.identityMu.Lock()
+	defer m.identityMu.Unlock()
+	return m.boundSite != ""
 }

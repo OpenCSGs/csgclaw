@@ -31,7 +31,7 @@ type Props = {
   usersById: UsersById;
   t: TranslateFn;
   onOpenActivity?: (senderID?: string, turnID?: string, requestID?: string, messageID?: string) => void;
-  onStop?: (participant: ConversationWorkingParticipant) => VoidOrPromise;
+  onStop?: (participant: ConversationWorkingParticipant, scope?: "all") => VoidOrPromise;
 };
 const noParticipants: readonly ConversationWorkingParticipant[] = [];
 const noAgents: AgentLike[] = [];
@@ -48,9 +48,16 @@ export function CollaborationStatus({
 }: Props) {
   const work = useMemo(() => collaborationWork(roomID, messages, participants), [roomID, messages, participants]);
   if (!work.length) return null;
-  const activeCount = new Set(
-    work.filter((item) => !item.progress || progressActive(item.progress)).map((item) => item.senderID),
-  ).size;
+  const active = work.filter((item) => !item.progress || progressActive(item.progress));
+  const activeCount = new Set(active.map((item) => item.senderID)).size;
+  // A lease can appear in several progress snapshots. Stop each live request once.
+  const stoppable = new Map<string, ConversationWorkingParticipant>();
+  for (const { participant } of active) {
+    if (participant?.canStop) stoppable.set(participant.leaseID || participant.id, participant);
+  }
+  const members = [...stoppable.values()];
+  const showStopAll = onStop && new Set(members.map((member) => member.participantID || member.id)).size > 1;
+  const pending = members.filter((member) => !member.stopping && !member.stopSending);
   return (
     <section className={styles.status} aria-label={t("collaborationActivity")}>
       {activeCount > 0 ? (
@@ -63,18 +70,34 @@ export function CollaborationStatus({
           {t("collaborationWorkActive", { count: activeCount })}
         </div>
       ) : null}
-      <div className={styles.members}>
-        {work.map((item) => (
-          <WorkMember
-            key={item.id}
-            work={item}
-            agents={agents}
-            usersById={usersById}
-            t={t}
-            onOpenActivity={onOpenActivity}
-            onStop={onStop}
-          />
-        ))}
+      <div className={styles.memberRow}>
+        <div className={styles.members}>
+          {work.map((item) => (
+            <WorkMember
+              key={item.id}
+              work={item}
+              agents={agents}
+              usersById={usersById}
+              t={t}
+              onOpenActivity={onOpenActivity}
+              onStop={onStop}
+            />
+          ))}
+        </div>
+        {showStopAll ? (
+          <Button
+            className={styles.stopAll}
+            variant="ghost"
+            size="sm"
+            disabled={!pending.length}
+            onClick={() => {
+              for (const member of pending) void onStop(member, "all");
+            }}
+          >
+            <Square aria-hidden="true" size={9} fill="currentColor" />
+            {t(pending.length ? "collaborationStopAll" : "conversationWorkingStopping")}
+          </Button>
+        ) : null}
       </div>
     </section>
   );

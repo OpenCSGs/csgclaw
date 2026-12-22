@@ -1,3 +1,4 @@
+import type { CollaborationFlow } from "@/models/scionFlow";
 import type { TaskConfiguration } from "@/models/taskConfiguration";
 import type { FileReference } from "@/models/fileReferences";
 import { trackDiagnosticSubmission } from "@/shared/diagnostics/renderTiming";
@@ -42,6 +43,9 @@ export type StartThreadPayload = {
 
 export type CreateRoomPayload = {
   cloud_agent?: { agent_id: string; connection_id: string };
+  scion_repository?: string;
+  scion_branch?: string;
+  flow?: CollaborationFlow;
   source_team_id?: string;
   configuration?: TaskConfiguration;
   is_direct?: boolean;
@@ -259,8 +263,10 @@ export function createUserRequest(payload: CreateUserPayload): Promise<IMUser> {
 export function stopParticipantWorkRequest(
   participantID: ParticipantWorkUpdate["participant_id"],
   payload: StopParticipantWorkPayload,
+  scope?: "all",
 ): Promise<StopParticipantWorkResponse> {
-  return post(`api/v1/channels/csgclaw/participants/${encodeURIComponent(participantID)}/work:stop`, payload);
+  const query = scope === "all" ? "?stop_all=true" : "";
+  return post(`api/v1/channels/csgclaw/participants/${encodeURIComponent(participantID)}/work:stop${query}`, payload);
 }
 
 export function retryImageGenerationRequest(
@@ -268,6 +274,26 @@ export function retryImageGenerationRequest(
   roomID: string,
 ): Promise<{ status: string; error?: { code?: string; message?: string } }> {
   return post(`api/v1/messages/${encodeURIComponent(messageID)}/image-generation/retry`, { room_id: roomID });
+}
+
+export type SteerMessagePayload = {
+  room_id: string;
+  participant_id: string;
+  content: string;
+  thread_root_id?: string;
+  // The work lease the composer was rendering. The server refuses to steer any
+  // other turn, so guidance cannot land in a turn the user never saw.
+  lease_id: string;
+};
+
+export type SteerMessageResponse = {
+  room_id: string;
+  participant_id: string;
+  thread_root_id?: string;
+};
+
+export function steerMessageRequest(payload: SteerMessagePayload): Promise<SteerMessageResponse> {
+  return post("api/v1/messages/steer", payload);
 }
 
 export async function sendMessageRequest(

@@ -8,15 +8,21 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
+
+	"csgclaw/internal/config"
+
+	"golang.org/x/oauth2"
 )
 
 const (
-	DefaultOpenCSGBaseURL   = "https://opencsg.com"
-	DefaultCSGHubBaseURL    = "https://hub.opencsg.com"
+	DefaultOpenCSGBaseURL   = config.DefaultOpenCSGBaseURL
+	DefaultCSGHubBaseURL    = DefaultOpenCSGBaseURL
 	StageOpenCSGBaseURL     = "https://opencsg-stg.com"
-	StageCSGHubBaseURL      = "https://opencsg-stg.com"
+	StageCSGHubBaseURL      = StageOpenCSGBaseURL
 	StageAIGatewayBaseURL   = "https://opencsg-stg.com/aigateway/v1"
+	QACSGHubBaseURL         = "https://qa.opencsg.com"
 	callbackAuthStateParam  = "auth_state"
 	scionLoginStateParam    = "scion_state"
 	customAIGatewayPathName = "/aigateway"
@@ -40,18 +46,18 @@ type CallbackOptions struct {
 	AdvertiseBaseURL string
 }
 
-type Service struct {
-	Store          Store
-	HTTPClient     *http.Client
-	OpenCSGBaseURL string
-	CSGHubBaseURL  string
-	Now            func() time.Time
-}
+// AccountChange serializes a credential update with consumers of the previous login.
+type AccountChange func(ctx context.Context, next Account, commit func() error) error
 
-type authEnvironment struct {
+type Service struct {
+	ChangeAccount    AccountChange
+	Store            Store
+	HTTPClient       *http.Client
 	OpenCSGBaseURL   string
 	CSGHubBaseURL    string
-	AIGatewayBaseURL string
+	Now              func() time.Time
+	callback         *browserLogin
+	startupDiscovery *atomic.Pointer[siteDiscovery]
 }
 
 type Environment struct {
@@ -75,34 +81,22 @@ func EnvironmentForOpenCSGBaseURL(openCSGBaseURL string) Environment {
 	}
 	return Environment{
 		OpenCSGBaseURL:   openCSGBaseURL,
-		CSGHubBaseURL:    authCSGHubBaseURLForOpenCSGBaseURL(openCSGBaseURL),
+		CSGHubBaseURL:    openCSGBaseURL,
 		AIGatewayBaseURL: authAIGatewayBaseURLForOpenCSGBaseURL(openCSGBaseURL),
 	}
 }
 
 // EnvironmentForHubBaseURL resolves the public site and gateway for a known Hub.
 func EnvironmentForHubBaseURL(hubURL string) Environment {
-	hubURL = strings.TrimRight(strings.TrimSpace(hubURL), "/")
-	if hubURL == DefaultCSGHubBaseURL {
-		return DefaultEnvironment()
-	}
 	return EnvironmentForOpenCSGBaseURL(hubURL)
 }
 
 // EnvironmentFromStatus resolves the login environment, including legacy login records.
 func EnvironmentFromStatus(status Status) Environment {
-	env := DefaultEnvironment()
 	if !status.Authenticated {
-		return env
+		return DefaultEnvironment()
 	}
-	if openCSGBaseURL := strings.TrimRight(strings.TrimSpace(status.OpenCSGBaseURL), "/"); openCSGBaseURL != "" {
-		env = EnvironmentForOpenCSGBaseURL(openCSGBaseURL)
-	} else if csgHubBaseURL := strings.TrimRight(strings.TrimSpace(status.BaseURL), "/"); csgHubBaseURL != "" {
-		// Login records created before OpenCSGBaseURL was persisted only contain
-		// the Hub API URL. Recover the matching public site for known environments.
-		env = EnvironmentForHubBaseURL(csgHubBaseURL)
-		env.CSGHubBaseURL = csgHubBaseURL
-	}
+	env := EnvironmentForOpenCSGBaseURL(firstNonEmpty(status.OpenCSGBaseURL, status.BaseURL))
 	if status.LoginMethod == LoginMethodToken && status.BaseURL != "" {
 		env.CSGHubBaseURL = status.BaseURL
 	}
@@ -112,62 +106,120 @@ func EnvironmentFromStatus(status Status) Environment {
 	return env
 }
 
-var defaultService = &Service{}
+var defaultService = &Service{startupDiscovery: new(atomic.Pointer[siteDiscovery])}
 
 func Default() *Service {
 	return defaultService
 }
 
-func (s *Service) Status(context.Context) (Status, error) {
+func (s *Service) Status(ctx context.Context) (Status, error) {
 	store, err := s.store()
 	if err != nil {
 		return Status{}, err
 	}
-	return store.Status()
+	if s.ChangeAccount != nil {
+		ctx = WithSessionExpiry(ctx, s.ChangeAccount)
+	}
+	return store.status(ctx, s.HTTPClient)
 }
 
-func (s *Service) Login(_ context.Context, opts ...LoginOptions) (LoginResponse, error) {
-	returnURL := ""
-	callbackURL := ""
-	scionState := ""
-	env := authEnvironment{
-		OpenCSGBaseURL: s.opencsgBaseURL(),
-		CSGHubBaseURL:  s.csghubBaseURL(),
-	}
+func (s *Service) Login(ctx context.Context, opts ...LoginOptions) (LoginResponse, error) {
+	var opt LoginOptions
 	if len(opts) > 0 {
-		scionState = opts[0].ScionState
-		returnURL = sanitizeReturnURL(opts[0].ReturnURL, opts[0].AdvertiseBaseURL)
-		callbackURL = sanitizeCallbackURL(opts[0].CallbackURL, opts[0].AdvertiseBaseURL)
-		var err error
-		env, err = s.loginEnvironment(opts[0])
-		if err != nil {
-			return LoginResponse{}, err
-		}
+		opt = opts[0]
 	}
+	callbackURL := sanitizeCallbackURL(opt.CallbackURL, opt.AdvertiseBaseURL)
 	if callbackURL == "" {
 		return LoginResponse{}, fmt.Errorf("auth callback url is required")
 	}
-	callbackURL = callbackURLWithAuthState(callbackURL, env, returnURL, scionState)
+	env, err := s.loginEnvironment(opt)
+	if err != nil {
+		return LoginResponse{}, err
+	}
+	returnURL := sanitizeReturnURL(opt.ReturnURL, opt.AdvertiseBaseURL)
+	if opt.ScionState == "" {
+		return s.beginBrowserLogin(ctx, env, callbackURL, returnURL)
+	}
+	callbackURL = callbackURLWithAuthState(callbackURL, env, returnURL, opt.ScionState)
 	return LoginResponse{LoginURL: s.buildLoginURL(callbackURL, env.OpenCSGBaseURL)}, nil
 }
 
-func (s *Service) Logout(context.Context) (Status, error) {
+func (s *Service) commitAccount(ctx context.Context, next Account, commit func() error) error {
+	if s.ChangeAccount != nil {
+		return s.ChangeAccount(ctx, next, commit)
+	}
+	return commit()
+}
+
+func (s *Service) saveAccount(ctx context.Context, store Store, record Record, gateway *CSGHubProviderCredentials) error {
+	return s.changeLogin(ctx, store, &record, gateway)
+}
+
+func (s *Service) changeLogin(ctx context.Context, store Store, next *Record, gateway *CSGHubProviderCredentials) error {
+	var account Account
+	if next != nil {
+		account = next.Account
+	}
+	var previous Record
+	err := s.commitAccount(ctx, account, func() error {
+		// A logout or another browser login may have won while this callback
+		// was verifying the account. Only the current attempt may commit.
+		browserLogins.Lock()
+		defer browserLogins.Unlock()
+		if s.callback != nil && browserLogins.pending[s.Store.path] != s.callback {
+			return callbackValidationError("login was superseded")
+		}
+		var err error
+		previous, err = store.replaceLogin(ctx, nil, next, gateway)
+		if err == nil {
+			delete(browserLogins.pending, s.Store.path)
+		}
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	if next == nil || !previous.SameLogin(*next) {
+		retireOAuthSession(ctx, s.HTTPClient, previous)
+	}
+	return nil
+}
+
+func (s *Service) Logout(ctx context.Context) (Status, error) {
 	store, err := s.store()
 	if err != nil {
 		return Status{}, err
 	}
-	if err := store.Delete(); err != nil {
+	if err := s.changeLogin(ctx, store, nil, nil); err != nil {
 		return Status{}, err
 	}
 	return Status{}, nil
 }
 
-func (s *Service) CompleteCallback(ctx context.Context, values url.Values, opts ...CallbackOptions) (string, error) {
+func (s Service) CompleteCallback(ctx context.Context, values url.Values, opts ...CallbackOptions) (string, error) {
 	advertiseBaseURL := ""
 	if len(opts) > 0 {
 		advertiseBaseURL = opts[0].AdvertiseBaseURL
 	}
-	return s.completeCallbackWithAdvertiseBaseURL(ctx, values, advertiseBaseURL)
+	login, err := s.takeBrowserLogin(values)
+	if err != nil {
+		return "", err
+	}
+	s.callback = login
+	defer s.finishBrowserLogin()
+	if login.oauth != nil {
+		if err := s.completeOAuth(ctx, login, values); err != nil {
+			return login.returnURL, err
+		}
+		return firstNonEmpty(login.returnURL, login.environment.OpenCSGBaseURL), nil
+	}
+	// The browser may supply credentials, but never override the selected
+	// site, gateway or return URL bound to this login.
+	return s.completeCallbackWithAdvertiseBaseURL(ctx, url.Values{
+		callbackAuthStateParam: {login.state},
+		"jwt_token":            {firstNonEmpty(values.Get("jwt_token"), values.Get("jwt"))},
+		"portal_url":           {values.Get("portal_url")},
+	}, advertiseBaseURL)
 }
 
 func (s *Service) completeCallback(ctx context.Context, values url.Values) (string, error) {
@@ -242,7 +294,7 @@ func (s *Service) completeCallbackWithAdvertiseBaseURL(ctx context.Context, valu
 			AIGatewayBuiltinAPIKey: builtinAPIKey,
 		}
 	}
-	if err := store.save(record, gateway); err != nil {
+	if err := s.saveAccount(ctx, store, record, gateway); err != nil {
 		return "", err
 	}
 
@@ -304,7 +356,7 @@ func (s *Service) fetchUserAccessToken(ctx context.Context, baseURL, jwtToken, u
 		return "", fmt.Errorf("get csghub user access token: %w", err)
 	}
 	for _, item := range resp.Data {
-		if token := strings.TrimSpace(item.Token); token != "" {
+		if token := strings.TrimSpace(item.Token); token != "" && !strings.Contains(token, "*") {
 			return token, nil
 		}
 	}
@@ -382,7 +434,7 @@ func (s *Service) httpClient() *http.Client {
 	if s.HTTPClient != nil {
 		return s.HTTPClient
 	}
-	return &http.Client{Timeout: 10 * time.Second}
+	return &http.Client{Timeout: 30 * time.Second}
 }
 
 func (s *Service) csghubBaseURL() string {
@@ -401,8 +453,8 @@ func (s *Service) opencsgBaseURL() string {
 	return baseURL
 }
 
-func (s *Service) loginEnvironment(opts LoginOptions) (authEnvironment, error) {
-	env := authEnvironment{
+func (s *Service) loginEnvironment(opts LoginOptions) (Environment, error) {
+	env := Environment{
 		OpenCSGBaseURL: s.opencsgBaseURL(),
 		CSGHubBaseURL:  s.csghubBaseURL(),
 	}
@@ -412,7 +464,7 @@ func (s *Service) loginEnvironment(opts LoginOptions) (authEnvironment, error) {
 	if raw := strings.TrimSpace(opts.OpenCSGBaseURL); raw != "" {
 		baseURL, err := normalizeAuthBaseURL(raw, "opencsg base url")
 		if err != nil {
-			return authEnvironment{}, err
+			return Environment{}, err
 		}
 		env.OpenCSGBaseURL = baseURL
 		hasOpenCSGBaseURL = true
@@ -420,7 +472,7 @@ func (s *Service) loginEnvironment(opts LoginOptions) (authEnvironment, error) {
 	if raw := strings.TrimSpace(opts.CSGHubBaseURL); raw != "" {
 		baseURL, err := normalizeAuthBaseURL(raw, "csghub base url")
 		if err != nil {
-			return authEnvironment{}, err
+			return Environment{}, err
 		}
 		env.CSGHubBaseURL = baseURL
 		hasCSGHubBaseURL = true
@@ -428,14 +480,14 @@ func (s *Service) loginEnvironment(opts LoginOptions) (authEnvironment, error) {
 	if raw := strings.TrimSpace(opts.AIGatewayBaseURL); raw != "" {
 		baseURL, err := normalizeAuthAIGatewayBaseURL(raw)
 		if err != nil {
-			return authEnvironment{}, err
+			return Environment{}, err
 		}
 		env.AIGatewayBaseURL = baseURL
 		hasAIGatewayBaseURL = true
 	}
 	if hasOpenCSGBaseURL {
 		if !hasCSGHubBaseURL {
-			env.CSGHubBaseURL = authCSGHubBaseURLForOpenCSGBaseURL(env.OpenCSGBaseURL)
+			env.CSGHubBaseURL = env.OpenCSGBaseURL
 		}
 		if !hasAIGatewayBaseURL {
 			env.AIGatewayBaseURL = authAIGatewayBaseURLForOpenCSGBaseURL(env.OpenCSGBaseURL)
@@ -444,8 +496,8 @@ func (s *Service) loginEnvironment(opts LoginOptions) (authEnvironment, error) {
 	return env, nil
 }
 
-func (s *Service) callbackEnvironment(values url.Values) (authEnvironment, error) {
-	env := authEnvironment{
+func (s *Service) callbackEnvironment(values url.Values) (Environment, error) {
+	env := Environment{
 		OpenCSGBaseURL: s.opencsgBaseURL(),
 		CSGHubBaseURL:  s.csghubBaseURL(),
 	}
@@ -454,7 +506,7 @@ func (s *Service) callbackEnvironment(values url.Values) (authEnvironment, error
 	if raw := strings.TrimSpace(values.Get("opencsg_base_url")); raw != "" {
 		baseURL, err := normalizeAuthBaseURL(raw, "opencsg base url")
 		if err != nil {
-			return authEnvironment{}, err
+			return Environment{}, err
 		}
 		env.OpenCSGBaseURL = baseURL
 		hasOpenCSGBaseURL = true
@@ -462,7 +514,7 @@ func (s *Service) callbackEnvironment(values url.Values) (authEnvironment, error
 	if raw := strings.TrimSpace(values.Get("csghub_base_url")); raw != "" {
 		baseURL, err := normalizeAuthBaseURL(raw, "csghub base url")
 		if err != nil {
-			return authEnvironment{}, err
+			return Environment{}, err
 		}
 		env.CSGHubBaseURL = baseURL
 		hasCSGHubBaseURL = true
@@ -474,12 +526,12 @@ func (s *Service) callbackEnvironment(values url.Values) (authEnvironment, error
 	if raw := rawAIGatewayBaseURL; raw != "" {
 		baseURL, err := normalizeAuthAIGatewayBaseURL(raw)
 		if err != nil {
-			return authEnvironment{}, err
+			return Environment{}, err
 		}
 		env.AIGatewayBaseURL = baseURL
 		if derivedBaseURL := authBaseURLFromAIGatewayBaseURL(baseURL); derivedBaseURL != "" {
 			if !hasCSGHubBaseURL {
-				env.CSGHubBaseURL = authCSGHubBaseURLForOpenCSGBaseURL(derivedBaseURL)
+				env.CSGHubBaseURL = derivedBaseURL
 			}
 			if !hasOpenCSGBaseURL {
 				env.OpenCSGBaseURL = derivedBaseURL
@@ -488,7 +540,7 @@ func (s *Service) callbackEnvironment(values url.Values) (authEnvironment, error
 	}
 	if hasOpenCSGBaseURL {
 		if !hasCSGHubBaseURL {
-			env.CSGHubBaseURL = authCSGHubBaseURLForOpenCSGBaseURL(env.OpenCSGBaseURL)
+			env.CSGHubBaseURL = env.OpenCSGBaseURL
 		}
 		if env.AIGatewayBaseURL == "" {
 			env.AIGatewayBaseURL = authAIGatewayBaseURLForOpenCSGBaseURL(env.OpenCSGBaseURL)
@@ -636,7 +688,7 @@ func urlWithinBase(candidate *url.URL, rawBaseURL string) bool {
 	return basePath == "" || candidatePath == basePath || strings.HasPrefix(candidatePath, basePath+"/")
 }
 
-func callbackURLWithAuthState(callbackURL string, env authEnvironment, returnURL, scionState string) string {
+func callbackURLWithAuthState(callbackURL string, env Environment, returnURL, scionState string) string {
 	u, err := url.Parse(callbackURL)
 	if err != nil || u.Scheme == "" || u.Host == "" {
 		return ""
@@ -644,6 +696,8 @@ func callbackURLWithAuthState(callbackURL string, env authEnvironment, returnURL
 	state := url.Values{}
 	if scionState != "" {
 		state.Set(scionLoginStateParam, scionState)
+	} else {
+		state.Set("login_nonce", oauth2.GenerateVerifier())
 	}
 	if returnURL != "" {
 		state.Set("return_url", returnURL)
@@ -710,6 +764,9 @@ func callbackReturnURL(values url.Values, advertiseBaseURL string) string {
 // CallbackReturnURL extracts and validates the UI return target packed into an
 // authentication callback so failures can return users to the app safely.
 func CallbackReturnURL(values url.Values, advertiseBaseURL string) string {
+	if IsOAuthCallback(values) {
+		return ""
+	}
 	return callbackReturnURL(callbackValuesWithAuthState(values), advertiseBaseURL)
 }
 
@@ -719,8 +776,8 @@ func normalizeAuthBaseURL(raw, name string) (string, error) {
 		return "", fmt.Errorf("%s is required", name)
 	}
 	u, err := url.Parse(raw)
-	if err != nil || u.Scheme == "" || u.Host == "" {
-		return "", fmt.Errorf("%s must be an absolute http(s) URL", name)
+	if err != nil || u.Scheme == "" || u.Host == "" || u.User != nil {
+		return "", fmt.Errorf("%s must be an absolute http(s) URL without embedded credentials", name)
 	}
 	scheme := strings.ToLower(u.Scheme)
 	if scheme != "http" && scheme != "https" {
@@ -767,17 +824,6 @@ func authBaseURLFromAIGatewayBaseURL(raw string) string {
 	u.RawQuery = ""
 	u.Fragment = ""
 	return strings.TrimRight(u.String(), "/")
-}
-
-func authCSGHubBaseURLForOpenCSGBaseURL(openCSGBaseURL string) string {
-	switch normalizeKnownAuthBaseURL(openCSGBaseURL) {
-	case DefaultOpenCSGBaseURL:
-		return DefaultCSGHubBaseURL
-	case StageOpenCSGBaseURL:
-		return StageCSGHubBaseURL
-	default:
-		return strings.TrimRight(strings.TrimSpace(openCSGBaseURL), "/")
-	}
 }
 
 func authAIGatewayBaseURLForOpenCSGBaseURL(openCSGBaseURL string) string {

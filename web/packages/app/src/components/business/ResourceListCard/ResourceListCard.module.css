@@ -21,6 +21,20 @@
   background: var(--gray-50);
   border-color: var(--brand-600);
 }
+.error {
+  border-color: var(--error-300);
+  background: var(--error-25);
+}
+.error .description {
+  color: var(--error-700);
+}
+:global(:root[data-theme="dark"]) .error {
+  border-color: color-mix(in srgb, var(--error-500) 55%, transparent);
+  background: color-mix(in srgb, var(--error-600) 14%, transparent);
+}
+:global(:root[data-theme="dark"]) .error .description {
+  color: var(--error-300);
+}
 :global(:root[data-theme="dark"]) .card:hover {
   background: var(--gray-800);
 }

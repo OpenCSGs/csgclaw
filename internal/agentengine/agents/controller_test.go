@@ -981,6 +981,9 @@ func TestCreateWorkerUsesCodexRuntimeWhenRequested(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateWorker() error = %v", err)
 	}
+	if !agentruntime.ToolEnabled(got.RuntimeOptions, "shell_tool") {
+		t.Fatal("new worker must have Shell enabled by default")
+	}
 	if got.RuntimeKind != RuntimeKindCodex {
 		t.Fatalf("CreateWorker().RuntimeKind = %q, want %q", got.RuntimeKind, RuntimeKindCodex)
 	}
@@ -1074,6 +1077,9 @@ func TestCreateWorkerUsesDSHRuntimeAndPersistsBeforeNew(t *testing.T) {
 				}
 				if persisted.RuntimeKind != RuntimeKindDSH || persisted.RuntimeName != RuntimeNameDSH || persisted.SandboxEnabled {
 					t.Fatalf("persisted DSH selection = %q/%q/%t", persisted.RuntimeKind, persisted.RuntimeName, persisted.SandboxEnabled)
+				}
+				if !agentruntime.ToolEnabled(persisted.RuntimeOptions, "shell_tool") {
+					t.Fatal("new DSH runtime must start with Shell enabled")
 				}
 				if got, want := spec.Profile.BaseURL, "http://127.0.0.1:18080/api/v1/agents/agent-dsh/llm"; got != want {
 					t.Fatalf("DSH profile base URL = %q, want %q", got, want)
@@ -1665,6 +1671,84 @@ func TestUpdateAgentProfileCodexRuntimeInfersCatalogProviderIDFromStoredSelector
 	}
 	if got.Profile != "opencsg-aigateway.MiniMax-M2.5" {
 		t.Fatalf("stored profile selector = %q, want updated provider selector", got.Profile)
+	}
+}
+
+// UpdateAgentProfile holds s.mu while storing the profile and used to call the
+// catalog protocol resolver in that section; the resolver took the same
+// RWMutex again. sync.RWMutex is not reentrant, so any profile whose protocol
+// had to be resolved from a provider without a stored api_protocol deadlocked
+// the controller and every later request. Guard: the update must finish quickly.
+func TestUpdateAgentProfileDoesNotDeadlockWhenCatalogResolvesProtocol(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
+	svc, err := NewControllerWithLLM(
+		config.LLMConfig{
+			Providers: map[string]config.ProviderConfig{
+				"legacy-provider": {
+					BaseURL: "https://legacy.example/v1",
+					APIKey:  "legacy-key",
+					Models:  []string{"legacy-model"},
+				},
+			},
+		},
+		config.ServerConfig{
+			ListenAddr:       "0.0.0.0:18080",
+			AdvertiseBaseURL: "http://127.0.0.1:18080",
+			AccessToken:      "shared-token",
+		},
+		"manager-image:test",
+		"",
+		WithRuntime(fakeAgentRuntime{kind: RuntimeKindCodex}),
+	)
+	if err != nil {
+		t.Fatalf("NewService() error = %v", err)
+	}
+	svc.agents["u-legacy"] = Agent{
+		ID:          "u-legacy",
+		Name:        "legacy",
+		RuntimeID:   "rt-u-legacy",
+		RuntimeKind: RuntimeKindCodex,
+		Role:        RoleWorker,
+		Status:      string(agentruntime.StateStopped),
+		Profile:     "legacy-provider.legacy-model",
+		AgentProfile: AgentProfile{
+			Name:            "legacy",
+			Provider:        ProviderAPI,
+			ModelProviderID: "legacy-provider",
+			ModelID:         "legacy-model",
+			ProfileComplete: true,
+		},
+		ProfileComplete: true,
+		CreatedAt:       time.Date(2026, 7, 4, 9, 0, 0, 0, time.UTC),
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := svc.UpdateAgentProfile("u-legacy", AgentProfile{
+			ModelID:         "legacy-model",
+			ReasoningEffort: "high",
+		})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("UpdateAgentProfile() error = %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("UpdateAgentProfile deadlocked while resolving the provider protocol")
+	}
+
+	got, ok := svc.Agent("u-legacy")
+	if !ok {
+		t.Fatal("Agent(u-legacy) = missing")
+	}
+	if got.AgentProfile.APIProtocol != "" {
+		t.Fatalf("stored api protocol = %q, want empty when the provider has none", got.AgentProfile.APIProtocol)
+	}
+	if got.AgentProfile.ReasoningEffort != "high" {
+		t.Fatalf("stored reasoning effort = %q, want high", got.AgentProfile.ReasoningEffort)
 	}
 }
 
@@ -2487,14 +2571,15 @@ func TestUpdateRejectsMCPRuntimeOptions(t *testing.T) {
 	}
 }
 
-func TestValidateRuntimeOptionsWithoutMCPRejectsBothReservedKeys(t *testing.T) {
+func TestValidateWorkerRuntimeOptionsRejectsReservedKeys(t *testing.T) {
 	for name, runtimeOptions := range map[string]map[string]any{
-		"mcp":        {"mcp": map[string]any{}},
-		"mcpServers": {"mcpServers": map[string]any{}},
+		"drive_workspace": {"drive_workspace": map[string]any{}},
+		"mcp":             {"mcp": map[string]any{}},
+		"mcpServers":      {"mcpServers": map[string]any{}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if err := validateRuntimeOptionsWithoutMCP(runtimeOptions); err == nil {
-				t.Fatalf("validateRuntimeOptionsWithoutMCP(%#v) error = nil", runtimeOptions)
+			if err := validateWorkerRuntimeOptions(runtimeOptions); err == nil {
+				t.Fatalf("validateWorkerRuntimeOptions(%#v) error = nil", runtimeOptions)
 			}
 		})
 	}
@@ -2681,6 +2766,95 @@ func TestMergeReplaceSpecRuntimeFieldMaskPreservesMCPServers(t *testing.T) {
 	}
 	if !reflect.DeepEqual(merged.MCPServers, existing.MCPServers) {
 		t.Fatalf("merged MCPServers = %#v, want preserved %#v", merged.MCPServers, existing.MCPServers)
+	}
+}
+
+func TestReplaceWorkerPreservesTemplateWorkspace(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	ctx := t.Context()
+	var provision agentruntime.ProvisionRequest
+	service, err := NewController(testModelConfig(), config.ServerConfig{}, "", "",
+		WithRuntime(fakeAgentRuntime{kind: RuntimeKindCodex, provision: func(_ context.Context, req agentruntime.ProvisionRequest) error {
+			provision = req
+			return nil
+		}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	initialDir := t.TempDir()
+	const id = "agent-replace"
+	worker := Agent{
+		ID: id, Name: "review", Role: RoleWorker, RuntimeKind: RuntimeKindCodex, RuntimeName: RuntimeNameCodex,
+		SourceTemplateRef: "local.worker", RuntimeOptions: map[string]any{hub.LocalWorkspaceDirOption: initialDir},
+		workspaceSource: workspaceFromTemplate, templateWorkspaceDir: initialDir,
+	}
+	worker.SetRuntimeProvision(map[string]string{"token": "test"}, "initialize")
+	service.putAgentLocked(id, worker)
+
+	replaced, err := service.CreateRecord(ctx, CreateRequest{
+		Replace: true, FieldMask: []string{"description"},
+		Spec: CreateAgentSpec{ID: id, Description: "updated"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if replaced.SourceTemplateRef != worker.SourceTemplateRef || replaced.workspaceSource != workspaceFromTemplate || replaced.templateWorkspaceDir != initialDir {
+		t.Fatal("description-only replacement lost the inherited workspace")
+	}
+	if !provision.PrivateCredentials || provision.InitShell != "initialize" || provision.Credentials["token"] != "test" {
+		t.Fatal("description-only replacement lost private provisioning")
+	}
+	nextDir := t.TempDir()
+	update, err := service.templateRefreshConfig(ctx, replaced, "local.worker", hub.WorkerOverlay{RuntimeOptions: map[string]any{hub.LocalWorkspaceDirOption: nextDir}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	refreshed, err := service.UpdateRecord(ctx, id, update)
+	if err != nil || refreshed.RuntimeOptions[hub.LocalWorkspaceDirOption] != nextDir {
+		t.Fatalf("workspace after template refresh = %v, %v", refreshed.RuntimeOptions, err)
+	}
+	custom := t.TempDir()
+	for _, test := range []struct {
+		override, want string
+		source         templateWorkspaceSource
+	}{
+		{custom, custom, workspaceFromWorker},
+		{"", nextDir, workspaceFromTemplate},
+	} {
+		item, err := service.CreateRecord(ctx, CreateRequest{
+			Replace: true, FieldMask: []string{"runtime_options"},
+			Spec: CreateAgentSpec{ID: id, RuntimeOptions: map[string]any{hub.LocalWorkspaceDirOption: test.override}},
+		})
+		if err != nil || item.RuntimeOptions[hub.LocalWorkspaceDirOption] != test.want || item.workspaceSource != test.source || !provision.PrivateCredentials {
+			t.Fatalf("replace with workspace %q: got %v, source %q, error %v", test.override, item.RuntimeOptions, item.workspaceSource, err)
+		}
+	}
+}
+
+func TestRecreateWithNewAdapterKeepsTemplateWorkspace(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	service, err := NewController(testModelConfig(), config.ServerConfig{}, "", "",
+		WithRuntime(fakeAgentRuntime{kind: RuntimeKindDSH}), WithRuntime(fakeAgentRuntime{kind: RuntimeKindCodex}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	const id = "agent-switch"
+	service.putAgentLocked(id, Agent{
+		ID: id, Name: "review", Role: RoleWorker, RuntimeKind: RuntimeKindDSH, RuntimeName: RuntimeNameDSH,
+		RuntimeOptions: map[string]any{hub.LocalWorkspaceDirOption: dir}, workspaceSource: workspaceFromTemplate, templateWorkspaceDir: dir,
+	})
+	_, err = service.Recreate(t.Context(), id, contract.AgentRecreateOptions{Update: &contract.AgentUpdateRequest{
+		FieldMask: []string{"runtime.adapter"},
+		Spec:      contract.AgentSpec{Runtime: contract.RuntimeSpec{Adapter: RuntimeNameCodex}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	switched, ok := service.Agent(id)
+	if !ok || switched.RuntimeKind != RuntimeKindCodex || switched.workspaceSource != workspaceFromTemplate ||
+		switched.RuntimeOptions[hub.LocalWorkspaceDirOption] != dir || switched.templateWorkspaceDir != dir {
+		t.Fatal("switching the runtime lost the inherited workspace")
 	}
 }
 
@@ -4851,7 +5025,7 @@ func TestUpdateInstructionsPersistsToState(t *testing.T) {
 	}
 	svc.mu.Unlock()
 
-	nextInstructions := "keep responses short"
+	nextInstructions := "## Task Hypotheses\n\nkeep responses short"
 	updated, err := svc.UpdateRecord(context.Background(), "u-alice", UpdateRequest{Instructions: &nextInstructions})
 	if err != nil {
 		t.Fatalf("Update() error = %v", err)
@@ -4917,6 +5091,16 @@ func TestUpdateManagerNamePersistsToRootState(t *testing.T) {
 	svc.mu.Unlock()
 
 	nextName := "管理员"
+	data, err := os.ReadFile(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(statePath, append([]byte("\ufeff"), data...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Reload(); err != nil {
+		t.Fatalf("reload root state with a BOM: %v", err)
+	}
 	updated, err := svc.UpdateRecord(context.Background(), ManagerUserID, UpdateRequest{Name: &nextName})
 	if err != nil {
 		t.Fatalf("Update() error = %v", err)
@@ -6468,6 +6652,22 @@ func TestCreateWorkerFromTemplateAppliesDefaultsAndOverlaysWorkspace(t *testing.
 		Image:       "worker-image:1",
 	})
 
+	// A Hub deployment can set a default on the published manifest.
+	item, err := hubSvc.Get(t.Context(), "local.frontend-worker")
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifestPath := filepath.Join(item.WorkspaceRef.Path, "agent.toml")
+	manifest, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	workspaceDir := t.TempDir()
+	manifest = fmt.Appendf(manifest, "\n[runtime_options]\nlocal_workspace_dir = %q\n", workspaceDir)
+	if err := os.WriteFile(manifestPath, manifest, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
 	svc, err := NewController(
 		testModelConfig(),
 		config.ServerConfig{},
@@ -6490,6 +6690,9 @@ func TestCreateWorkerFromTemplateAppliesDefaultsAndOverlaysWorkspace(t *testing.
 	}
 	if got.SourceTemplateRef != "local.frontend-worker" {
 		t.Fatalf("worker template source = %q", got.SourceTemplateRef)
+	}
+	if got.RuntimeOptions["local_workspace_dir"] != workspaceDir || got.workspaceSource != workspaceFromTemplate {
+		t.Fatalf("created worker workspace = %v, source %q", got.RuntimeOptions, got.workspaceSource)
 	}
 	if got.Description != "frontend worker" {
 		t.Fatalf("Description = %q, want %q", got.Description, "frontend worker")
@@ -6664,20 +6867,54 @@ func TestResolveCodexTemplateCreateSpecSeparatesBaseFromProfileInstructions(t *t
 }
 
 func TestApplyTemplateDefaultsMergesExplicitRuntimeOptions(t *testing.T) {
-	item := hub.Template{RuntimeOptions: map[string]any{"execution_mode": "read_only"}}
+	dir := t.TempDir()
+	item := hub.Template{RuntimeOptions: map[string]any{"execution_mode": "read_only", "local_workspace_dir": dir}}
 	repo := Repository{}
-	got := repo.applyTemplateDefaults(CreateAgentSpec{
+	inherited, err := repo.applyTemplateDefaults(CreateAgentSpec{}, item)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inherited.RuntimeOptions["local_workspace_dir"] != dir || inherited.workspaceSource != workspaceFromTemplate {
+		t.Fatalf("inherited workspace: %v, source %q", inherited.RuntimeOptions, inherited.workspaceSource)
+	}
+	got, err := repo.applyTemplateDefaults(CreateAgentSpec{
 		RuntimeOptions: map[string]any{"local_workspace_dir": "/tmp/project"},
 	}, item)
-	if got.RuntimeOptions["execution_mode"] != "read_only" || got.RuntimeOptions["local_workspace_dir"] != "/tmp/project" {
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.RuntimeOptions["execution_mode"] != "read_only" || got.RuntimeOptions["local_workspace_dir"] != "/tmp/project" || got.workspaceSource != workspaceFromWorker {
 		t.Fatalf("merged RuntimeOptions = %#v", got.RuntimeOptions)
 	}
 
-	overridden := repo.applyTemplateDefaults(CreateAgentSpec{
+	// Replacing a worker may also apply the system's creation defaults.
+	// Its workspace continues to follow the template already bound to it.
+	replacement, err := repo.applyTemplateDefaults(inherited, hub.Template{RuntimeOptions: map[string]any{"local_workspace_dir": t.TempDir()}})
+	if err != nil || replacement.RuntimeOptions["local_workspace_dir"] != dir || replacement.workspaceSource != workspaceFromTemplate || replacement.templateWorkspaceDir != dir {
+		t.Fatalf("replacement lost its inherited default: %q, %v", replacement.templateWorkspaceDir, err)
+	}
+
+	same, err := repo.applyTemplateDefaults(CreateAgentSpec{RuntimeOptions: map[string]any{"local_workspace_dir": dir}}, item)
+	if err != nil || same.workspaceSource != workspaceFromWorker || same.templateWorkspaceDir != dir {
+		t.Fatalf("explicit directory equal to default lost its source: %q, %v", same.workspaceSource, err)
+	}
+
+	overridden, err := repo.applyTemplateDefaults(CreateAgentSpec{
 		RuntimeOptions: map[string]any{"execution_mode": "standard"},
 	}, item)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if overridden.RuntimeOptions["execution_mode"] != "standard" {
 		t.Fatalf("explicit execution_mode = %v, want standard", overridden.RuntimeOptions["execution_mode"])
+	}
+
+	item.RuntimeOptions["local_workspace_dir"] = "relative"
+	if _, err := repo.applyTemplateDefaults(CreateAgentSpec{}, item); err == nil {
+		t.Fatal("accepted a relative default workspace on the worker host")
+	}
+	if _, err := repo.applyTemplateDefaults(CreateAgentSpec{RuntimeOptions: map[string]any{"local_workspace_dir": dir}}, item); err != nil {
+		t.Fatalf("explicit worker workspace should take precedence: %v", err)
 	}
 }
 
@@ -7151,12 +7388,12 @@ func TestRecreateRefreshesBuiltInSkillsAndPreservesUserSkills(t *testing.T) {
 	if err != nil {
 		t.Fatalf("agentWorkspaceRoot() error = %v", err)
 	}
-	builtInSkillPath := filepath.Join(workspaceRoot, "skills", "agent-creator", "SKILL.md")
+	builtInSkillPath := filepath.Join(workspaceRoot, "skills", "feishu", "SKILL.md")
 	if err := os.MkdirAll(filepath.Dir(builtInSkillPath), 0o755); err != nil {
-		t.Fatalf("MkdirAll(agent-creator) error = %v", err)
+		t.Fatalf("MkdirAll(feishu) error = %v", err)
 	}
-	if err := os.WriteFile(builtInSkillPath, []byte("# Locally Edited Agent Creator\n"), 0o644); err != nil {
-		t.Fatalf("WriteFile(agent-creator) error = %v", err)
+	if err := os.WriteFile(builtInSkillPath, []byte("# Locally Edited Feishu\n"), 0o644); err != nil {
+		t.Fatalf("WriteFile(feishu) error = %v", err)
 	}
 	userSkillPath := filepath.Join(workspaceRoot, "skills", "impeccable", "SKILL.md")
 	if err := os.MkdirAll(filepath.Dir(userSkillPath), 0o755); err != nil {
@@ -7174,23 +7411,23 @@ func TestRecreateRefreshesBuiltInSkillsAndPreservesUserSkills(t *testing.T) {
 		t.Fatal("Recreate().AgentProfile.EnvRestartRequired = true, want false")
 	}
 
-	wantBuiltIn, err := templateembed.FS().Open(templateembed.CodexManagerRoot + "/skills/agent-creator/SKILL.md")
+	wantBuiltIn, err := templateembed.FS().Open(templateembed.CodexManagerRoot + "/skills/feishu/SKILL.md")
 	if err != nil {
-		t.Fatalf("open embedded agent-creator skill: %v", err)
+		t.Fatalf("open embedded feishu skill: %v", err)
 	}
 	defer func() {
 		_ = wantBuiltIn.Close()
 	}()
 	wantBuiltInData, err := io.ReadAll(wantBuiltIn)
 	if err != nil {
-		t.Fatalf("read embedded agent-creator skill: %v", err)
+		t.Fatalf("read embedded feishu skill: %v", err)
 	}
 	gotBuiltInData, err := os.ReadFile(builtInSkillPath)
 	if err != nil {
-		t.Fatalf("ReadFile(agent-creator) error = %v", err)
+		t.Fatalf("ReadFile(feishu) error = %v", err)
 	}
 	if string(gotBuiltInData) != string(wantBuiltInData) {
-		t.Fatalf("agent-creator after recreate = %q, want embedded template content", string(gotBuiltInData))
+		t.Fatalf("feishu after recreate = %q, want embedded template content", string(gotBuiltInData))
 	}
 	userData, err := os.ReadFile(userSkillPath)
 	if err != nil || string(userData) != "# Impeccable\n" {
@@ -9125,13 +9362,16 @@ func TestCreateHostWorkerFromInstructionsOnlyTemplate(t *testing.T) {
 
 func TestWorkerTemplateSourceSurvivesPersistence(t *testing.T) {
 	const ref = "registry/worker"
-	data, err := json.Marshal(newPersistedAgent(Agent{ID: "agent-worker", Role: RoleWorker, SourceTemplateRef: ref}))
+	data, err := json.Marshal(newPersistedAgent(Agent{ID: "agent-worker", Role: RoleWorker, SourceTemplateRef: ref, workspaceSource: workspaceFromTemplate}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	var record persistedAgent
 	if err := json.Unmarshal(data, &record); err != nil {
 		t.Fatal(err)
+	}
+	if record.toAgent().workspaceSource != workspaceFromTemplate {
+		t.Fatal("worker lost the source of its workspace after reload")
 	}
 	if got := record.toAgent().SourceTemplateRef; got != ref {
 		t.Fatalf("persisted worker source = %q, want %q", got, ref)

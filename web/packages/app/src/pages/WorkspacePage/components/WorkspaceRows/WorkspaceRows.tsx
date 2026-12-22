@@ -20,7 +20,9 @@ import {
   isOnDemandConversation,
   resolveAgentForUser,
   resolveConversationUser,
+  roomType,
   RoomTypes,
+  usesUnreadNotifications,
 } from "@/models/conversations";
 import { MessagePreviewText } from "@/components/business/MessageContent";
 import { ChevronIcon, ComputerIcon, RoomPlusIcon, RoomsIcon } from "@/components/business/Icons";
@@ -30,6 +32,8 @@ import { avatarFallbackText } from "@/shared/avatar";
 import { localizeRole } from "@/shared/i18n";
 import { RoomAvatar, resolveRoomAvatarMembers } from "@/components/business/RoomAvatar";
 import { classNames } from "@/shared/lib/classNames";
+import { skillReadErrorMessage } from "@/models/skillLibrary";
+import { useAgentSkillHealth } from "@/hooks/workspace/useAgentSkillHealth";
 import {
   conversationPendingQuestionCount,
   isAutonomousCoordinationNotice,
@@ -247,6 +251,10 @@ export type WorkspaceAgentRowProps = {
 };
 
 export function WorkspaceAgentRow({ item, active, t, onSelect, notification = false }: WorkspaceAgentRowProps) {
+  // Rows are the only place the batch skill-health snapshot is shown, so the
+  // request starts when a badge can appear. The hook's module cache keeps one
+  // in-flight request no matter how many rows mount together.
+  const skillErrors = useAgentSkillHealth().get(item.id || "") ?? [];
   const incomplete = isAgentIncomplete(item);
   const restartNeeded = isAgentRestartNeeded(item);
   const upgradeNeeded = isAgentUpgradeNeeded(item);
@@ -292,6 +300,15 @@ export function WorkspaceAgentRow({ item, active, t, onSelect, notification = fa
         {restartNeeded ? (
           <span className={classNames(styles.miniBadge, styles.miniBadgeWarn)}>{t("profileRestartRequired")}</span>
         ) : null}
+        {skillErrors.length ? (
+          <Tooltip
+            content={skillErrors.map((skill) => `${skill.name} · ${skillReadErrorMessage(skill.error, t)}`).join("\n")}
+          >
+            <span className={classNames(styles.miniBadge, styles.miniBadgeWarn)}>
+              {t("agentSkillErrorsBadge")} {skillErrors.length}
+            </span>
+          </Tooltip>
+        ) : null}
       </span>
     </button>
   );
@@ -318,10 +335,9 @@ export function WorkspaceConversationRow({
 }) {
   const isDirect = isDirectConversation(conversation);
   const onDemand = !isDirect && isOnDemandConversation(conversation);
-  const messages =
-    !isDirect && conversation.type === RoomTypes.autonomous
-      ? conversation.messages.filter((message) => !isAutonomousCoordinationNotice(message))
-      : conversation.messages;
+  const messages = usesUnreadNotifications(conversation)
+    ? conversation.messages.filter((message) => !isAutonomousCoordinationNotice(message))
+    : conversation.messages;
   const lastMessage = messages.at(-1);
   const displayUser = isDirect ? resolveConversationUser(conversation, currentUserID, usersById) : null;
   const directAgent = isDirect && displayUser ? resolveAgentForUser(agents, displayUser) : null;
@@ -378,14 +394,16 @@ export function WorkspaceConversationRow({
         )}
       </span>
       <span className={styles.conversationTail}>
-        {isDirect ? null : (
+        {isDirect && !conversation.scion_repository ? null : (
           <span className={classNames(styles.roomModeBadge, onDemand && styles.roomModeBadgeOnDemand)}>
             {t(
-              conversation.type === "autonomous"
-                ? "autonomousCollaboration"
-                : onDemand
-                  ? "onDemandCollaborationTag"
-                  : "freeCollaborationTag",
+              conversation.scion_repository || roomType(conversation) === RoomTypes.scion
+                ? "scionMode"
+                : roomType(conversation) === RoomTypes.autonomous
+                  ? "autonomousCollaboration"
+                  : onDemand
+                    ? "onDemandCollaborationTag"
+                    : "freeCollaborationTag",
             )}
           </span>
         )}

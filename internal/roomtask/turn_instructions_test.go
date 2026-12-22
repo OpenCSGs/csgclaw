@@ -19,7 +19,7 @@ func TestOnDemandPolicyInstructionsAreRoleSpecific(t *testing.T) {
 			t.Fatalf("manager instructions contain Worker-only rule %q", unwanted)
 		}
 	}
-	for _, want := range []string{"named independent reviewers", "explicit Worker children with dependencies", "Manager acceptance does not replace a guide-required independent review", "not just the children already created", "Do not invent additional mandatory reviews"} {
+	for _, want := range []string{"named independent reviewers", "explicit Worker children with dependencies", "Manager acceptance does not replace a guide-required independent review", "not just the children already created", "Do not invent additional mandatory reviews", "Never write task IDs, current task facts, task-specific hypotheses"} {
 		if !strings.Contains(manager, want) {
 			t.Fatalf("manager guide handling missing %q", want)
 		}
@@ -30,7 +30,7 @@ func TestOnDemandPolicyInstructionsAreRoleSpecific(t *testing.T) {
 		}
 	}
 
-	for _, want := range []string{`room_type="on_demand", role="worker", and policy_id="on-demand-worker/v1"`, "task claim --task", "task update --task", "task message --task", "pending Manager review", "independent review required by the guide is separate Worker work", "csgclaw-cli"} {
+	for _, want := range []string{`room_type="on_demand", role="worker", and policy_id="on-demand-worker/v1"`, "task claim --task", "task update --task", "task message --task", "only for a necessary question that ends this turn", "keeps the claimed attempt active", "pending Manager review", "independent review required by the guide is separate Worker work", "Keep task-specific hypotheses and current task facts in this task", "csgclaw-cli"} {
 		if !strings.Contains(worker, want) {
 			t.Fatalf("worker instructions missing %q", want)
 		}
@@ -73,7 +73,7 @@ func TestOnDemandPolicyInstructionsDoNotEnableOtherCoordinationScopes(t *testing
 func TestConversationInstructionsScopeTeamTasksToWorkerDispatch(t *testing.T) {
 	manager := ConversationInstructions(TurnRoleManager, "csgclaw-cli")
 	worker := ConversationInstructions(TurnRoleWorker, "csgclaw-cli")
-	for _, want := range []string{"addressed server task_assigned event", `source_message_id starts with "team:"`, "team task claim --team", "team task update --team"} {
+	for _, want := range []string{"addressed server task_assigned event", `source_message_id starts with "team:"`, "Claim the supplied task with", "Record the outcome for the same team and task"} {
 		if !strings.Contains(worker, want) || strings.Contains(manager, want) {
 			t.Errorf("Team workflow scope for %q is incorrect", want)
 		}
@@ -95,8 +95,8 @@ func TestAutonomousPolicyCoordinatesWorkThroughPublicMessages(t *testing.T) {
 		}
 		for _, rule := range []string{
 			"use message_send to post one short public message",
-			"end this turn immediately with exactly <csgclaw-silent/>",
-			"Do not send a waiting update",
+			"follow the shared reply and silence rules",
+			"Do not send unsolicited waiting updates",
 			"Batch new unread notices and read them at a natural break",
 			"defer to the first clear commitment in room message order",
 			"yield the overlapping part at the next safe step",
@@ -109,6 +109,26 @@ func TestAutonomousPolicyCoordinatesWorkThroughPublicMessages(t *testing.T) {
 			if strings.Contains(scene, tool) {
 				t.Errorf("%s autonomous policy directs the agent to use %q", role, tool)
 			}
+		}
+	}
+}
+
+func TestConversationInstructionsShareReplyRulesAcrossModes(t *testing.T) {
+	for _, role := range []TurnRole{TurnRoleManager, TurnRoleWorker} {
+		policy := ConversationInstructions(role, "csgclaw-cli")
+		shared, _, _ := strings.Cut(policy, "### Direct conversation")
+		for _, rule := range []string{
+			"Answer a greeting or question addressed to you",
+			"even when it requires no task or tool",
+			"only when no public response is needed or when you have already published the reply successfully",
+			"Never append the silence marker to a reply.",
+		} {
+			if !strings.Contains(shared, rule) {
+				t.Errorf("%s shared reply policy is missing %q", role, rule)
+			}
+		}
+		if strings.Count(policy, AutonomousSilence) != 1 {
+			t.Errorf("%s policy repeats or omits the shared silence instructions", role)
 		}
 	}
 }

@@ -38,7 +38,7 @@ export function RelayPublication({
   const error = publish.error || unpublish.error || status.error;
   async function submit() {
     try {
-      await publish.mutateAsync();
+      await publish.mutateAsync(undefined);
       setOpen(false);
     } catch {
       setOpen(true);
@@ -57,9 +57,9 @@ export function RelayPublication({
             }}
           >
             {canUnpublish ? (
-              <DownloadCloud aria-hidden="true" size={15} strokeWidth={2} />
+              <DownloadCloud aria-hidden="true" size="var(--space-4)" />
             ) : (
-              <UploadCloud aria-hidden="true" size={15} strokeWidth={2} />
+              <UploadCloud aria-hidden="true" size="var(--space-4)" />
             )}
             <span>{busy ? t(unpublish.isPending ? "relayUnpublishing" : "agentPublishing") : t(actionLabel)}</span>
           </DropdownMenuItem>

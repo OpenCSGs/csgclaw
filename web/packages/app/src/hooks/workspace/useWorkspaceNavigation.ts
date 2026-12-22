@@ -27,7 +27,7 @@ export function useWorkspaceNavigation({
       ) {
         return;
       }
-      navigate({ pathname: nextPath, search: nextSearch }, { replace: Boolean(options.replace) });
+      navigate({ pathname: nextPath, search: nextSearch }, { replace: Boolean(options.replace), state: options.state });
     },
     [location.pathname, location.search, navigate, rooms],
   );

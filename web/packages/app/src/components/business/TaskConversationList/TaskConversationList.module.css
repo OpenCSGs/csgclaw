@@ -248,16 +248,24 @@
 }
 .compact .row:is(:hover, :has([data-state="open"]), :has(.more:focus-visible)) .actions {
   opacity: 1;
+}
+.compact .row:is(:hover, :has([data-state="open"]), :has(.more:focus-visible)) .more {
   pointer-events: auto;
 }
-.compact .row:is(:hover, :has([data-state="open"]), :has(.more:focus-visible)) .timestamp {
-  display: none;
-}
-.compact .row:is(:hover, :has([data-state="open"]), :has(.more:focus-visible)) .text {
-  padding-right: 78px;
-}
-.compact .row:is(:hover, :has([data-state="open"]), :has(.more:focus-visible)) .pinnedIndicator {
-  visibility: hidden;
+@media (hover: hover) {
+  /* Cover both lines of search results without resizing the title or its badge. */
+  .compact .actions {
+    --action-background: var(--sidebar);
+    inset-block: 0;
+    padding-left: 8px;
+    background: linear-gradient(to right, transparent, var(--action-background) 8px);
+  }
+  .compact .row:is(:hover, .active) .actions {
+    --action-background: var(--panel-soft);
+  }
+  .compact .workingDot {
+    order: 1;
+  }
 }
 @media (hover: none) {
   .compact .actions {
@@ -602,9 +610,6 @@
 }
 .compact .noAvatar:has(.workingDot) .actions {
   right: 20px;
-}
-.compact .row:has(.workingDot):is(:hover, :has([data-state="open"]), :has(.more:focus-visible)) .text {
-  padding-right: 92px;
 }
 @media (hover: none) {
   .compact .row:has(.workingDot) .text {

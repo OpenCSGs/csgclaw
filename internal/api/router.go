@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strings"
 
+	"csgclaw/internal/auth"
 	"csgclaw/internal/mcp"
 
 	"github.com/go-chi/chi/v5"
@@ -13,6 +14,7 @@ func (h *Handler) Routes() chi.Router {
 	h.EnableConversationResources()
 	router := chi.NewRouter()
 	router.Use(h.authorizeAppPlatformRequests)
+	router.Use(h.withSessionExpiry)
 	h.registerCoreRoutes(router)
 	h.registerChannelRoutes(router)
 	return router
@@ -20,12 +22,14 @@ func (h *Handler) Routes() chi.Router {
 
 func (h *Handler) registerCoreRoutes(router chi.Router) {
 	router.Get("/healthz", h.handleHealthz)
+	router.Get(auth.OAuthCallbackPath, h.handleAuthCallback)
 	router.Route("/api/v1", func(r chi.Router) {
 		r.Get("/version", h.getVersion)
 		r.Post("/description-access", h.getDescriptionAccess)
 		r.Options("/description-access", descriptionPreflight)
 		r.Get("/relay/favorites", h.handleCloudFavorites)
 		r.Put("/relay/favorites", h.handleCloudFavorites)
+		r.Get("/relay/binding", h.handleRelayBinding)
 		r.Get("/relay/agents", h.handleRelayCatalog)
 		r.Get("/relay/agents/{id}/template", h.handleRelayAgentTemplate)
 		r.Get("/relay/agents/{id}/profile", h.handleCloudProfile)
@@ -47,6 +51,7 @@ func (h *Handler) registerCoreRoutes(router chi.Router) {
 		r.Route("/agents", func(r chi.Router) {
 			r.Get("/", h.listAgents)
 			r.Post("/", h.createAgent)
+			r.Get("/skill-health", h.handleAgentSkillHealth)
 			r.With(requireDescriptionJSON, h.guardArchivedAgent).Post("/{id}/description:generate", h.generateAgentDescription)
 			r.Options("/{id}/description:generate", descriptionPreflight)
 			r.Route("/{id}", func(r chi.Router) {
@@ -57,6 +62,7 @@ func (h *Handler) registerCoreRoutes(router chi.Router) {
 				r.Post("/connectors/gitlab/disconnect", h.handleAgentGitLabConnector)
 				r.Get("/connectors", h.handleAgentConnectors)
 				r.Post("/connectors", h.handleAgentConnectors)
+				r.Get("/connectors/scion/repositories", h.handleAgentScionRepositories)
 				r.Post("/connectors/scion/repository", h.handleScionRepositoryBinding)
 				r.Post("/connectors:probe", h.handleAgentConnectorsProbe)
 				r.Get("/connectors/{installation_id}", h.handleAgentConnectorBinding)
@@ -73,6 +79,7 @@ func (h *Handler) registerCoreRoutes(router chi.Router) {
 				r.Get("/archive-impact", h.handleAgentArchiveImpact)
 				r.Get("/relay", h.handleAgentRelay)
 				r.Post("/relay", h.handleAgentRelay)
+				r.Patch("/relay", h.handleAgentRelay)
 				r.Delete("/relay", h.handleAgentRelay)
 				r.Post("/start", h.startAgent)
 				r.Post("/stop", h.stopAgent)
@@ -85,31 +92,29 @@ func (h *Handler) registerCoreRoutes(router chi.Router) {
 				r.Get("/memory", h.getAgentMemory)
 				r.Put("/memory", h.putAgentMemory)
 				r.Delete("/memory/sources/{room}/{message}", h.deleteAgentMemorySource)
-				r.Group(func(r chi.Router) {
-					r.Use(h.requireWorkspaceAccess)
-					r.Get("/workspace", h.handleAgentWorkspace)
-					r.Get("/workspace/file", h.handleAgentWorkspaceFile)
-					r.Get("/workspace/content", h.handleAgentWorkspaceContent)
-					r.Get("/workspace/location", h.handleAgentWorkspaceLocation)
-					r.Post("/workspace/open", h.handleAgentWorkspaceOpen)
-					r.Get("/draft-workspace", h.handleAgentWorkspace)
-					r.Get("/draft-workspace/content", h.handleAgentWorkspaceContent)
-					r.Get("/draft-workspace/location", h.handleAgentWorkspaceLocation)
-					r.Post("/draft-workspace/open", h.handleAgentWorkspaceOpen)
-					r.Get("/skills", h.handleAgentSkills)
-					r.Get("/skills/file", h.handleAgentSkillsFile)
-				})
+				for _, path := range []string{"/workspace", "/draft-workspace"} {
+					r.Get(path, h.workspaceHandler(h.requestWorkspaceRoot, h.handleAgentWorkspaceListing))
+					r.Get(path+"/content", h.workspaceHandler(h.requestWorkspaceRoot, h.handleAgentWorkspaceContent))
+					r.Get(path+"/location", h.workspaceHandler(h.requestWorkspaceRoot, h.handleAgentWorkspaceLocation))
+					r.Post(path+"/open", h.workspaceHandler(h.requestWorkspaceRoot, h.handleAgentWorkspaceOpen))
+				}
+				r.Get("/workspace/file", h.workspaceHandler(h.requestWorkspaceRoot, h.handleAgentWorkspaceFileRead))
+				r.Get("/skills", h.workspaceHandler(h.agentSkillsRoot, h.handleAgentWorkspaceListing))
+				r.Get("/skills/file", h.workspaceHandler(h.agentSkillsRoot, h.handleAgentWorkspaceFileRead))
 				r.Get("/skill-summaries", h.handleAgentSkillSummaries)
 				r.Get("/resources", h.handleAgentResources)
 				r.Post("/skills:batchAdd", h.handleAgentSkillsBatchAdd)
 				r.Delete("/skills/{name}", h.handleAgentSkillDelete)
 				r.Put("/skills/{name}/enabled", h.handleAgentSkillEnabled)
+				r.Get("/tools", h.handleAgentTools)
+				r.Put("/tools", h.handleAgentTools)
 				r.Put("/mcp-servers/{name}/enabled", h.handleAgentMCPServerEnabled)
 				r.Get("/mcp-servers", h.handleAgentMCPServersByID)
 				r.Post("/mcp-servers:batchAdd", h.handleBatchAddAgentMCPServers)
 				r.Post("/mcp-servers:batchDelete", h.handleBatchDeleteAgentMCPServers)
 				r.Get("/mcp-servers/{name}/source", h.handleAgentMCPServerSource)
 				r.Post("/mcp-servers/{name}/source:sync", h.handleAgentMCPServerSource)
+				r.Post("/audio/transcriptions", h.transcribeAgentAudio)
 				r.Route("/profile", func(r chi.Router) {
 					r.Get("/", h.getAgentProfile)
 					r.Put("/", h.updateAgentProfile)
@@ -124,6 +129,8 @@ func (h *Handler) registerCoreRoutes(router chi.Router) {
 					r.Post("/v1/chat/completions", h.createAgentLLMChatCompletions)
 					r.Post("/responses", h.createAgentLLMResponses)
 					r.Post("/v1/responses", h.createAgentLLMResponses)
+					r.Post("/messages", h.createAgentLLMMessages)
+					r.Post("/v1/messages", h.createAgentLLMMessages)
 					r.Get("/responses", h.getAgentLLMResponsesWebsocket)
 					r.Get("/v1/responses", h.getAgentLLMResponsesWebsocket)
 				})
@@ -137,6 +144,8 @@ func (h *Handler) registerCoreRoutes(router chi.Router) {
 					r.Post("/v1/chat/completions", h.createAgentLLMChatCompletions)
 					r.Post("/responses", h.createAgentLLMResponses)
 					r.Post("/v1/responses", h.createAgentLLMResponses)
+					r.Post("/messages", h.createAgentLLMMessages)
+					r.Post("/v1/messages", h.createAgentLLMMessages)
 					r.Get("/responses", h.getAgentLLMResponsesWebsocket)
 					r.Get("/v1/responses", h.getAgentLLMResponsesWebsocket)
 				})
@@ -218,6 +227,7 @@ func (h *Handler) registerCoreRoutes(router chi.Router) {
 		r.Route("/connectors", func(r chi.Router) {
 			r.Get("/catalog", h.handleConnectorCatalog)
 			r.Get("/catalog/{app_id}", h.handleConnectorCatalog)
+			r.Get("/scion/repositories", h.handleScionRepositories)
 			r.Get("/resources", h.handleConnectorResources)
 			r.Post("/resources", h.handleConnectorResources)
 			r.Post("/resources:probe", h.handleConnectorResourceProbe)
@@ -250,6 +260,20 @@ func (h *Handler) registerCoreRoutes(router chi.Router) {
 		r.Get("/agent-profile-defaults", h.handleAgentProfileDefaults)
 		r.Patch("/agent-profile-defaults", h.handleAgentProfileDefaults)
 		r.Post("/local/directory-picker", h.handleLocalDirectoryPicker)
+		r.Get("/local/directories", h.handleServerDirectories)
+		r.Post("/local/drive/files/open", h.handleDriveFileOpen)
+		r.Post("/local/drive/files/search", h.handleDriveSearch)
+		r.Post("/local/drive/files/list", h.handleDriveFileList)
+		r.Post("/local/drive/files/folder-counts", h.handleDriveChildFolderCounts)
+		r.Post("/local/drive/files/mkdir", h.handleDriveFileMkdir)
+		r.Post("/local/drive/files/delete", h.handleDriveFileDelete)
+		r.Post("/local/drive/files/upload", h.handleDriveFileUpload)
+		r.Post("/local/drive/files/download", h.handleDriveFileDownload)
+		r.Get("/local/drive/files/content", h.handleDriveFileContent)
+		r.Head("/local/drive/files/content", h.handleDriveFileContent)
+		r.Post("/local/drive/usage", h.handleDriveUsage)
+		r.Post("/local/drive/personal", h.handlePersonalDrive)
+		r.Post("/local/drive/missing-directories", h.handleDriveMissingDirectories)
 		r.Get("/agents/image-candidates", h.listAgentImageCandidates)
 		r.Route("/config/bootstrap", func(r chi.Router) {
 			r.Get("/", h.getBootstrapConfig)
@@ -290,6 +314,15 @@ func (h *Handler) registerCoreRoutes(router chi.Router) {
 				r.Get("/attachments/{attachment_id}/location", h.handleRoomAttachmentLocation)
 				r.Post("/attachments/{attachment_id}/open", h.handleRoomAttachmentOpen)
 				r.Delete("/attachments/{attachment_id}", h.handleRoomAttachmentDelete)
+				r.Get("/scion", h.handleScionBoard)
+				r.Patch("/scion/issues/{number}", h.handleScionIssueUpdate)
+				r.Post("/scion/issues/{number}/comments", h.handleScionIssueComment)
+				r.Get("/scion/files", h.handleScionFiles)
+				r.Get("/flow", h.handleRoomFlow)
+				r.Post("/flow/stages/{stage_id}/approve", h.handleRoomFlowApprove)
+				r.Post("/tasks/{task_id}/scion/review", h.handleScionOpenReview)
+				r.Get("/tasks/{task_id}/artifact", h.handleScionArtifact)
+				r.Post("/tasks/{task_id}/scion", h.handleScionApprove)
 				r.Get("/tasks", h.handleListRoomTasks)
 				r.Get("/tasks/{task_id}", h.handleGetRoomTask)
 				r.Get("/task-context", h.handleRoomTaskContext)
@@ -323,6 +356,7 @@ func (h *Handler) registerCoreRoutes(router chi.Router) {
 			r.Post("/unread/ack", h.acknowledgeUnreadMessages)
 			r.Get("/", h.listMessages)
 			r.Post("/{message_id}/image-generation/retry", h.retryImageGeneration)
+			r.Post("/steer", h.handleSteerMessage)
 			r.Post("/", h.createMessage)
 		})
 		r.Route("/teams", func(r chi.Router) {
@@ -399,6 +433,10 @@ func (h *Handler) registerChannelRoutes(router chi.Router) {
 			r.Patch("/work-leases/{lease_id}", h.patchParticipantWorkLease)
 			r.Delete("/work-leases/{lease_id}", h.deleteParticipantWorkLease)
 			r.Post("/work:stop", h.stopParticipantWork)
+			r.Get("/queue", h.getParticipantQueue)
+			r.Post("/queue/{message_id}/withdraw", h.withdrawParticipantQueueItem)
+			r.Post("/queue/{message_id}/send", h.sendParticipantQueueItemNow)
+			r.Delete("/queue/{message_id}", h.deleteParticipantQueueItem)
 		})
 		r.Post("/{channel}/activities/{activity_action}", h.handleChannelActivityAction)
 
@@ -432,6 +470,7 @@ func (h *Handler) registerChannelRoutes(router chi.Router) {
 			r.Post("/unread/ack", h.acknowledgeUnreadMessages)
 			r.Get("/", h.listMessages)
 			r.Post("/{message_id}/image-generation/retry", h.retryImageGeneration)
+			r.Post("/steer", h.handleSteerMessage)
 			r.Post("/", h.createMessage)
 		})
 

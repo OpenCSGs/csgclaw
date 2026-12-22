@@ -1,3 +1,4 @@
+import type { PersonalDrive } from "@/api/driveWorkspace";
 import { agentProfileConfig, agentRuntimeKind, type AgentLike, type AgentProfileLike } from "@/models/agents";
 import type { ModelProviderCatalog } from "@/models/modelProviders";
 
@@ -6,8 +7,14 @@ export type TaskConfiguration = {
   model_id?: string;
   reasoning_effort?: string;
   workspace_dir?: string;
+  drive_id?: string;
+  scion_repository?: string;
   execution_mode?: string;
 };
+
+export function matchesTaskDrive(drive: PersonalDrive, id: string): boolean {
+  return id === drive.drive_id || drive.legacy_drive_ids?.includes(id) === true;
+}
 
 export function supportsTaskConfiguration(agent?: AgentLike): boolean {
   return Boolean(agent && ["codex", "dsh"].includes(agentRuntimeKind(agent)));

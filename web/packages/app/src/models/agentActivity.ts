@@ -271,8 +271,17 @@ export function isToolDeliveryMessage(message: IMMessage | null | undefined): bo
   return activityDeliveryKind(message) === "tool";
 }
 
+export function isScionIssueReply(message: IMMessage): boolean {
+  const channel = recordValue(recordValue(message.metadata)?.csgclaw);
+  return channel?.delivery_kind === "activity" && typeof channel.scion_issue_reply === "string";
+}
+
 export function isAutonomousCoordinationNotice(message: IMMessage | null | undefined): boolean {
-  return activityDeliveryKind(message) === "autonomous_task_update";
+  const kind = activityDeliveryKind(message);
+  return (
+    kind === "autonomous_task_update" ||
+    (kind === "scion_issue_notification" && message?.event?.key === "scion_issue_mentioned")
+  );
 }
 
 export function isAutonomousCoordinationTool(name: string): boolean {

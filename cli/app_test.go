@@ -1773,6 +1773,7 @@ func TestUsageIncludesTopLevelCommandIndex(t *testing.T) {
 	got := stderr.String()
 	for _, want := range []string{
 		"Available Commands:",
+		"manager-rules   Migrate or restore",
 		"agent           Manage agents",
 		"model           Manage model providers.",
 		"participant     Manage channel participants.",
@@ -2310,5 +2311,15 @@ func jsonResponse(status int, body string) *http.Response {
 		Status:     http.StatusText(status),
 		Header:     make(http.Header),
 		Body:       io.NopCloser(strings.NewReader(body)),
+	}
+}
+
+func TestManagerRulesRequiresExplicitAction(t *testing.T) {
+	app := New()
+	app.stderr = &bytes.Buffer{}
+	for _, args := range [][]string{{"manager-rules"}, {"manager-rules", "migrate", t.TempDir()}, {"manager-rules", "restore", "relative"}} {
+		if err := app.Execute(t.Context(), args); err == nil {
+			t.Fatalf("accepted %v", args)
+		}
 	}
 }

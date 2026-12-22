@@ -96,7 +96,7 @@ Field 向 TextInput、TextArea、SelectTrigger 和 Combobox 传递 label/control
 
 TextInput、TextArea 管理自己的样式，Field 管理标签、提示和字段错误。整张表单或面板的错误用 `InlineError`。紧凑输入使用 `size="sm"`，组合搜索容器负责边框和背景时使用 `variant="plain"`。
 
-PanelHeader 提供内容与 actions 布局，EmptyState 提供标题、描述和操作，SegmentedControl 提供命名单选组及键盘导航。业务文案和持久化留给调用方。菜单表面、hover/selected、Tooltip 和 Dialog 背景颜色通过 shared/styles/tokens.css 的语义 token 管理。
+PanelHeader 提供内容与 actions 布局，EmptyState 提供标题、描述和操作，SegmentedControl 提供命名单选组及键盘导航。使用 `variant="pill"` 可展示独立描边且在窄屏换行的筛选项。业务文案和持久化留给调用方。菜单表面、hover/selected、Tooltip 和 Dialog 背景颜色通过 shared/styles/tokens.css 的语义 token 管理。
 
 在 web/packages/app 运行 `corepack pnpm ui:lab`，打开独立 ui-lab.html 展示生产组件和真实工作区 CSS 的组合场景；无需应用数据，也不进入生产构建。
 

@@ -38,6 +38,7 @@ type RoomTaskMessageRequest struct {
 }
 
 type RoomTaskPlanItem struct {
+	ScionPath     string   `json:"scion_path,omitempty"`
 	IDRef         string   `json:"id_ref"`
 	Title         string   `json:"title"`
 	Body          string   `json:"body,omitempty"`

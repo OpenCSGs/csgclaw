@@ -85,7 +85,7 @@ func (s *ModelConfiguration) sessionModelProviderLocked(agentID string) (AgentPr
 	}
 	profile := normalizeProfileForAgentRuntime(got.AgentProfile, got.RuntimeOptions, got.Name, got.Description, got.RuntimeKind, nil)
 	providerID := profile.ModelProviderID
-	provider, found := ModelProviderConfigForProfile(s.llm, profile)
+	provider, found := ModelProviderConfigForProfile(s.catalog(), profile)
 	if found {
 		profile = hydrateProfileFromProvider(profile, provider)
 	} else {
@@ -95,8 +95,8 @@ func (s *ModelConfiguration) sessionModelProviderLocked(agentID string) (AgentPr
 		return AgentProfile{}, "", config.ProviderConfig{}, fmt.Errorf("agent %q profile is incomplete", strings.TrimSpace(agentID))
 	}
 	if providerID == "" {
-		providerID, _ = catalogProviderIDForProfile(s.llm, profile)
-		provider, _ = ModelProviderConfigForProfile(s.llm, AgentProfile{ModelProviderID: providerID})
+		providerID, _ = catalogProviderIDForProfile(s.catalog(), profile)
+		provider, _ = ModelProviderConfigForProfile(s.catalog(), AgentProfile{ModelProviderID: providerID})
 	}
 	return profile, providerID, provider, nil
 }

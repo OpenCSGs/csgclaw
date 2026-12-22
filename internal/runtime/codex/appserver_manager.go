@@ -8,6 +8,7 @@ import (
 	"csgclaw/internal/modelcap"
 	"csgclaw/internal/modelprovider"
 	"csgclaw/internal/modelusage"
+	"csgclaw/internal/runtime/workspace"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -41,14 +42,11 @@ const (
 	appServerPublishFileToolName          = "csgclaw_publish_file"
 	appServerUploadFileToolName           = "csgclaw_upload_file"
 	appServerMaxPublishedFileNameBytes    = 255
-	appServerMaxUploadBytes               = 50 << 20
 	mediaGenerationConfirmationQuestionID = "confirm_generation"
 )
 
-const appServerDeveloperInstructions = `- Base each new turn on the current message or event. Use earlier requests and attachments only when relevant to it.
-- Do not resume unfinished work from earlier turns unless the current message or event asks to continue or clearly depends on that work. An unanswered or failed request does not authorize a retry.
-- For a casual greeting, thanks, or acknowledgment, follow the current conversation policy and keep any reply short. Do not inspect earlier attachments or run unrelated tools.` +
-	"\n" + runtimeinstructions.ImageGenerationPromptPolicy + "\n" + runtimeinstructions.VideoGenerationPromptPolicy
+const appServerDeveloperInstructions = `- Follow the current message or event. Use only relevant history and attachments. Do not resume unfinished work from earlier turns unless requested or clearly required now. Failure or silence never authorizes retry.
+- For greetings, thanks or acknowledgments, follow conversation policy, keep replies short and avoid earlier attachments and unrelated tools.`
 
 var appServerStopTimeout = 3 * time.Second
 
@@ -97,6 +95,28 @@ func (m *appServerManager) hasSession(runtimeID string) bool {
 	return m.sessions[strings.TrimSpace(runtimeID)] != nil
 }
 
+// reusableSession returns the running session for runtimeID only while it can
+// still serve a turn. A failed stdin write closes the client but leaves the
+// process to exit on its own, and reusing that session would fail every request
+// until it does.
+func (m *appServerManager) reusableSession(runtimeID string) *Session {
+	runtimeID = strings.TrimSpace(runtimeID)
+	m.mu.RLock()
+	current := m.sessions[runtimeID]
+	m.mu.RUnlock()
+	if current == nil {
+		return nil
+	}
+	session := current.snapshot()
+	if session == nil || !processAlive(session.ProcessID) {
+		return nil
+	}
+	if !current.appClient.openForTurns() {
+		return nil
+	}
+	return session
+}
+
 func (m *appServerManager) Start(ctx context.Context, spec SessionSpec) (*Session, error) {
 	spec.RuntimeID = strings.TrimSpace(spec.RuntimeID)
 	if spec.RuntimeID == "" {
@@ -104,13 +124,8 @@ func (m *appServerManager) Start(ctx context.Context, spec SessionSpec) (*Sessio
 	}
 	spec.Profile = spec.Profile.Normalized()
 
-	m.mu.RLock()
-	current := m.sessions[spec.RuntimeID]
-	m.mu.RUnlock()
-	if current != nil {
-		if session := current.snapshot(); session != nil && processAlive(session.ProcessID) {
-			return session, nil
-		}
+	if session := m.reusableSession(spec.RuntimeID); session != nil {
+		return session, nil
 	}
 
 	startedAt := time.Now()
@@ -241,6 +256,24 @@ func (m *appServerManager) Start(ctx context.Context, spec SessionSpec) (*Sessio
 		return m.handleAppServerServerRequest(spec.RuntimeID, live, req)
 	}
 
+	// The process behind the previous session is still running, but its transport is
+	// closed and it can never serve this runtime again. Retire it before the new
+	// session takes its slot, and retire that exact session: resolving the runtime
+	// id again (as Stop does) could reach a healthy session another Start registered
+	// in the meantime and stop that one instead.
+	m.mu.RLock()
+	previous := m.sessions[spec.RuntimeID]
+	m.mu.RUnlock()
+	if previous != nil && previous.appClient != nil && !previous.appClient.openForTurns() &&
+		previous.cmd != nil && previous.cmd.Process != nil {
+		m.mu.RLock()
+		stillCurrent := m.sessions[spec.RuntimeID] == previous
+		m.mu.RUnlock()
+		if stillCurrent {
+			_ = m.stopSession(context.Background(), spec.RuntimeID, previous)
+		}
+	}
+
 	m.mu.Lock()
 	m.sessions[spec.RuntimeID] = live
 	m.mu.Unlock()
@@ -323,6 +356,14 @@ func (m *appServerManager) Stop(ctx context.Context, handle SessionHandle) error
 	if live == nil {
 		return os.ErrNotExist
 	}
+	return m.stopSession(ctx, runtimeID, live)
+}
+
+// stopSession stops one known session. Stop resolves the runtime first; Start
+// already holds the session it is replacing, and resolving the id again could
+// reach a session another Start registered in the meantime and stop that one
+// instead.
+func (m *appServerManager) stopSession(ctx context.Context, runtimeID string, live *liveSession) error {
 	if m.deps.Permission != nil {
 		m.deps.Permission.CancelSession(runtimeID, "")
 	}
@@ -649,6 +690,7 @@ func (m *appServerManager) ensureSession(ctx context.Context, handle SessionHand
 	live.loadedConversations[conversationKey] = true
 	live.filePublishingThreads[threadID] = withFileTools
 	if previous != threadID {
+		live.releaseRouteLocked(previous)
 		delete(live.unusedThreads, previous)
 		live.unusedThreads[threadID] = true
 	}
@@ -763,6 +805,7 @@ func (m *appServerManager) removeConversationBindings(live *liveSession, logical
 			continue
 		}
 		removed = append(removed, binding{key, sessionID, live.loadedConversations[key], live.filePublishingThreads[sessionID]})
+		live.releaseRouteLocked(sessionID)
 		delete(live.conversationSessions, key)
 		delete(live.loadedConversations, key)
 		delete(live.filePublishingThreads, sessionID)
@@ -884,9 +927,15 @@ func (m *appServerManager) ensureLiveSession(ctx context.Context, handle Session
 func (m *appServerManager) liveSession(runtimeID string) *liveSession {
 	runtimeID = strings.TrimSpace(runtimeID)
 	m.mu.RLock()
-	defer m.mu.RUnlock()
 	live := m.sessions[runtimeID]
+	m.mu.RUnlock()
 	if live == nil || live.appClient == nil {
+		return nil
+	}
+	if !live.appClient.openForTurns() {
+		// The transport is closed but the process may still be exiting. Treat it as
+		// absent so the next turn hydrates a fresh session instead of failing on a
+		// client that cannot carry a request.
 		return nil
 	}
 	live.mu.Lock()
@@ -971,7 +1020,7 @@ func missingSavedThread(err error, id string) bool {
 
 func (m *appServerManager) startThread(ctx context.Context, live *liveSession, publishFiles bool) (string, error) {
 	params := roomThreadParams(ctx, appServerThreadStartParams(roomThreadSpec(ctx, live.spec), publishFiles))
-	raw, err := live.appClient.startupRequest(ctx, "thread/start", params)
+	raw, err := live.configuredThreadRequest(ctx, "thread/start", params)
 	if err != nil {
 		return "", err
 	}
@@ -983,7 +1032,7 @@ func (m *appServerManager) resumeThread(ctx context.Context, live *liveSession, 
 	// Resume applies the current profile, so read the persisted selection while
 	// the thread is still unloaded. A thread with no saved turns may be unreadable.
 	previous, havePrevious := live.persistedThreadModel(ctx, threadID)
-	raw, err := live.appClient.startupRequest(ctx, "thread/resume", params)
+	raw, err := live.configuredThreadRequest(ctx, "thread/resume", params)
 	if err != nil {
 		return "", err
 	}
@@ -1010,7 +1059,8 @@ func appServerThreadStartParams(spec SessionSpec, publishFiles bool) map[string]
 		"developerInstructions":  threadDeveloperInstructions(spec),
 	}
 	if publishFiles {
-		// Native tools are immutable on resume; enforce the current mode in the call handler.
+		// Keep persisted thread registrations stable across settings changes.
+		// The model bridge filters disabled definitions and dispatch checks the current options.
 		params["dynamicTools"] = []map[string]any{appServerPublishFileToolSpec(), appServerGenerateImageToolSpec(), appServerGenerateVideoToolSpec(), appServerUploadFileToolSpec()}
 	}
 	if spec.Profile.ModelID != "" {
@@ -1090,7 +1140,20 @@ func appServerThreadResumeParams(spec SessionSpec, threadID string) map[string]a
 }
 
 func threadDeveloperInstructions(spec SessionSpec) string {
-	return runtimeinstructions.StandingInstructions(spec.AgentID, spec.AgentName, spec.Profile.Env["CSGCLAW_CLI"]) + "\n\n" + appServerDeveloperInstructions
+	memory := "Long-term memory is disabled. Do not retrieve or save it."
+	if spec.MemoryEnabled {
+		memory = "Use supplied memory only for relevant preferences and recall."
+	}
+	instructions := runtimeinstructions.StandingInstructions(spec.AgentID, spec.AgentName, spec.Profile.Env["CSGCLAW_CLI"]) + "\n\n" + appServerDeveloperInstructions
+	if spec.ExecutionMode != ExecutionModeReadOnly {
+		if agentruntime.ToolEnabled(spec.ToolOptions, "csgclaw_generate_image") {
+			instructions += "\n" + runtimeinstructions.ImageGenerationPromptPolicy
+		}
+		if agentruntime.ToolEnabled(spec.ToolOptions, "csgclaw_generate_video") {
+			instructions += "\n" + runtimeinstructions.VideoGenerationPromptPolicy
+		}
+	}
+	return instructions + "\n" + memory
 }
 
 func appServerTurnStartParams(spec SessionSpec, threadID string, prompt string) map[string]any {
@@ -1150,7 +1213,7 @@ func appServerOverrides(spec SessionSpec) []string {
 		"--config", `project_doc_max_bytes=0`,
 		"--config", `shell_environment_policy.inherit="none"`,
 	}
-	if workspaceDir := strings.TrimSpace(spec.WorkspaceDir); workspaceDir != "" {
+	if workspaceDir := spec.WorkspaceDir; workspaceDir != "" {
 		overrides = append(overrides,
 			"--config", fmt.Sprintf(`projects={%s={trust_level="untrusted"}}`, tomlQuotedKey(workspaceDir)),
 		)
@@ -1256,6 +1319,9 @@ func (m *appServerManager) handleAppServerDynamicToolCall(runtimeID string, live
 	}
 	if live == nil || !live.appServerPublishesFilesForThread(params.ThreadID) {
 		return nil, fmt.Errorf("dynamic file tool references unknown or unsupported thread %q", params.ThreadID)
+	}
+	if !agentruntime.ToolEnabled(live.spec.ToolOptions, params.Tool) {
+		return appServerDynamicToolResponse(false, "tool is disabled for this agent"), nil
 	}
 	if params.Tool == "csgclaw_generate_image" {
 		if live.spec.ExecutionMode == ExecutionModeReadOnly {
@@ -1548,7 +1614,7 @@ func uploadAppServerWorkspaceFile(ctx context.Context, spec SessionSpec, args ap
 	if err != nil || target.Scheme != base.Scheme || !strings.EqualFold(target.Host, base.Host) || target.User != nil {
 		return fmt.Errorf("upload URI must be same-origin with MCP server %q", strings.TrimSpace(args.Server))
 	}
-	return withAppServerUploadFile(spec, cleaned, func(file *os.File, size int64) error {
+	return workspace.WithUploadFile(spec.WorkspaceDir, cleaned, func(file *os.File, size int64) error {
 		request, err := newAppServerUploadRequest(ctx, target.String(), file, size)
 		if err != nil {
 			return fmt.Errorf("create upload request: %w", err)
@@ -2000,6 +2066,10 @@ func (s *liveSession) appServerTurnContext(threadID, turnID string) (context.Con
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.turnContextLocked(threadID, turnID)
+}
+
+func (s *liveSession) turnContextLocked(threadID, turnID string) (context.Context, bool) {
 	active, ok := s.turnContexts[strings.TrimSpace(threadID)]
 	if !ok || active.waiter == nil || active.ctx == nil || active.waiter.currentTurnID() != strings.TrimSpace(turnID) {
 		return nil, false
@@ -2788,6 +2858,10 @@ func (m *appServerManager) waitAppServerSession(runtimeID string, live *liveSess
 		live.stderr.Drain()
 	}
 	live.mu.Lock()
+	live.routesClosed = true
+	for thread := range live.routeBindings {
+		live.releaseRouteLocked(thread)
+	}
 	live.stopErr = cleanupErr
 	live.mu.Unlock()
 	live.telemetry.close()
@@ -2937,6 +3011,10 @@ func appServerThreadConfig(spec SessionSpec) map[string]any {
 		values["model_context_window"] = spec.Profile.ModelMetadata.Normalized().ContextWindow
 		values["model_auto_compact_token_limit"] = spec.Profile.ModelMetadata.CompactThreshold()
 	}
+	values["features.view_image"] = spec.ExecutionMode != ExecutionModeReadOnly && agentruntime.ToolEnabled(spec.ToolOptions, "view_image")
+	shellEnabled := spec.ExecutionMode != ExecutionModeReadOnly && agentruntime.ToolEnabled(spec.ToolOptions, "shell_tool")
+	values["features.shell_tool"] = shellEnabled
+	values["features.unified_exec"] = shellEnabled
 	values["web_search"] = "cached"
 	if spec.ExecutionMode == ExecutionModeReadOnly || openCSGAuto(spec.Profile, spec.Profile.ModelID) {
 		values["web_search"] = "disabled"

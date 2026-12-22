@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -116,9 +117,57 @@ func TestProviderResolveMissingIncludesDomesticInstallCommand(t *testing.T) {
 	}
 }
 
+func TestGenerationClassifiesWireAndPermissionGenerations(t *testing.T) {
+	for _, test := range []struct {
+		version string
+		want    string
+	}{
+		{version: "0.1.5-rc.2", want: GenerationLegacy},
+		{version: "0.1.5-rc.3", want: GenerationLegacy},
+		{version: "0.1.6-alpha.2", want: GenerationLegacy},
+		{version: "0.1.7-rc.2", want: GenerationModern},
+		{version: "0.2.0-rc.1", want: GenerationModern},
+		{version: "0.2.2-rc.5", want: GenerationModern},
+		{version: "0.2.3-alpha.4", want: GenerationModern},
+		{version: "1.0.0", want: GenerationModern},
+		{version: "dsh 0.1.6", want: GenerationLegacy},
+		{version: "", want: ""},
+		{version: "unknown", want: ""},
+	} {
+		if got := Generation(test.version); got != test.want {
+			t.Fatalf("Generation(%q) = %q, want %q", test.version, got, test.want)
+		}
+	}
+}
+
+func TestIsSupportedRejectsUnvalidatedLegacyVersions(t *testing.T) {
+	for _, test := range []struct {
+		version string
+		want    bool
+	}{
+		{version: "0.0.9", want: false},
+		{version: "0.1.4-rc.1", want: false},
+		{version: "0.1.5-rc.3", want: true},
+		{version: "0.1.6", want: true},
+		{version: "0.2.2-rc.5", want: true},
+		{version: "", want: true},
+	} {
+		if got := IsSupported(test.version); got != test.want {
+			t.Fatalf("IsSupported(%q) = %v, want %v", test.version, got, test.want)
+		}
+	}
+}
+
+func testBinaryName() string {
+	if runtime.GOOS == "windows" {
+		return "dsh.cmd"
+	}
+	return BinaryName
+}
+
 func TestProviderResolveFindsManagedUserInstallOutsidePATH(t *testing.T) {
 	home := t.TempDir()
-	path := filepath.Join(home, ".local", "share", "deepseek-harness", "bin", "dsh")
+	path := filepath.Join(home, ".local", "share", "deepseek-harness", "bin", testBinaryName())
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -143,8 +192,8 @@ func TestProviderResolveFindsManagedUserInstallOutsidePATH(t *testing.T) {
 
 func TestProviderResolvePrefersCommonUserBinBeforeManagedInstall(t *testing.T) {
 	home := t.TempDir()
-	common := filepath.Join(home, "bin", "dsh")
-	managed := filepath.Join(home, ".local", "share", "deepseek-harness", "bin", "dsh")
+	common := filepath.Join(home, "bin", testBinaryName())
+	managed := filepath.Join(home, ".local", "share", "deepseek-harness", "bin", testBinaryName())
 	for _, path := range []string{common, managed} {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)

@@ -1,0 +1,278 @@
+.panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  padding: 0;
+  gap: 0;
+  color: var(--text);
+  font: var(--text-sm-normal);
+  overflow-wrap: anywhere;
+}
+.bar,
+.branch,
+.entry {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.bar {
+  padding: 0 var(--space-4) var(--space-3);
+  border-bottom: 1px solid var(--line);
+}
+.revision {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+.bar [role="combobox"] {
+  flex: 1;
+  min-width: 0;
+}
+.branch span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.panel svg {
+  flex-shrink: 0;
+}
+.content {
+  overflow: auto;
+  min-height: 0;
+  padding: 0 var(--space-2) var(--space-3);
+}
+.entry {
+  width: 100%;
+  text-align: left;
+  padding: var(--space-2);
+  color: var(--text);
+  border-radius: var(--radius-md);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  font: inherit;
+}
+.entry:hover {
+  background: var(--panel-soft);
+}
+.entry svg {
+  color: var(--muted);
+}
+.panel > p,
+.content > p {
+  color: var(--muted);
+  margin: var(--space-4);
+}
+.panel [role="alert"] {
+  color: var(--danger-text);
+}
+.content > pre {
+  margin: 0 var(--space-2);
+  background: var(--panel-soft);
+  padding: var(--space-3);
+  border-radius: var(--radius-lg);
+  font-family: var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  font-size: var(--text-xs-size);
+  line-height: var(--text-xs-line-height);
+}
+.header,
+.repository,
+.crumbs,
+.path {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: var(--space-2);
+}
+.header {
+  flex-shrink: 0;
+  padding: var(--space-3) var(--space-4);
+  color: var(--text);
+}
+.repository {
+  flex: 1;
+  font: var(--text-sm-semibold);
+  color: var(--text);
+  text-decoration: none;
+}
+.path button:hover {
+  color: var(--accent-text-strong);
+}
+.repository span,
+.entry span,
+.path strong,
+.path button {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.header svg,
+.crumbs svg {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+.crumbs {
+  flex-wrap: wrap;
+  flex-shrink: 0;
+  font: var(--text-xs-normal);
+  color: var(--muted);
+  padding: var(--space-3) var(--space-4) var(--space-2);
+  min-height: var(--space-12);
+}
+.path {
+  flex: 1 1 var(--space-40);
+  gap: var(--space-1);
+}
+.mode {
+  flex: none;
+  margin-inline-start: auto;
+}
+.path strong {
+  font: var(--text-xs-semibold);
+  color: var(--text);
+  flex: 1;
+}
+.path button {
+  font: inherit;
+  max-width: 26%;
+  background: none;
+  border: none;
+  color: inherit;
+  padding: 0;
+  cursor: pointer;
+}
+.crumbs small,
+.entry small {
+  flex-shrink: 0;
+  color: var(--muted);
+  font: var(--text-xs-normal);
+  font-variant-numeric: tabular-nums;
+}
+.entry span {
+  flex: 1;
+}
+.entry[data-directory="true"] svg:first-child {
+  color: var(--accent-text-strong);
+  fill: color-mix(in srgb, currentColor 15%, transparent);
+}
+.entry:focus-visible,
+.path button:focus-visible {
+  outline: var(--space-0-5) solid var(--accent-text-strong);
+  outline-offset: calc(-1 * var(--space-0-5));
+}
+
+.markdown {
+  max-width: 54rem;
+  margin-inline: auto;
+  padding: var(--space-3) var(--space-3) var(--space-6);
+  line-height: 1.75;
+  user-select: text;
+}
+.markdown :where(h1, h2, h3, h4, h5, h6) {
+  margin: 1.6em 0 0.65em;
+  font-size: 1em;
+  font-weight: var(--font-weight-semibold);
+  line-height: 1.4;
+  text-wrap: pretty;
+}
+.markdown h1 {
+  font-size: var(--text-xl-size);
+  margin-bottom: 0.9em;
+}
+.markdown h2 {
+  font-size: var(--text-lg-size);
+  padding-bottom: 0.4em;
+  border-bottom: 1px solid var(--line);
+}
+.markdown h3 {
+  font-size: var(--text-md-size);
+}
+.markdown :where(p, ol, ul, blockquote, div, pre, details) {
+  margin: 0 0 1em;
+}
+.markdown > :first-child {
+  margin-top: 0;
+}
+.markdown :where(li, blockquote) > :last-child {
+  margin-bottom: 0;
+}
+.markdown :where(ol, ul) {
+  padding-inline-start: 1.6em;
+}
+.markdown li + li {
+  margin-top: 0.45em;
+}
+.markdown li::marker {
+  color: var(--accent-text);
+}
+.markdown a {
+  color: var(--accent-text);
+  text-underline-offset: 0.2em;
+}
+.markdown blockquote {
+  padding: var(--space-3) var(--space-4);
+  border-inline-start: 3px solid var(--accent-text);
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+  background: color-mix(in srgb, var(--accent-text) 6%, transparent);
+}
+.markdown :where(code, kbd) {
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+}
+.markdown :not(pre) > :where(code, kbd) {
+  padding: 0.12em 0.32em;
+  border-radius: var(--radius-sm);
+  color: var(--accent-text-strong);
+  background: color-mix(in srgb, var(--accent-text) 10%, transparent);
+  box-decoration-break: clone;
+}
+.markdown div,
+.markdown pre {
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  line-height: 1.6;
+}
+.markdown div::-webkit-scrollbar:horizontal,
+.markdown pre::-webkit-scrollbar:horizontal {
+  display: block;
+}
+.markdown pre {
+  padding: var(--space-3);
+  font-family: var(--font-mono);
+  font-size: inherit;
+  background: var(--panel-soft);
+  tab-size: 2;
+}
+.markdown table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.markdown :where(th, td) {
+  min-width: 6em;
+  padding: var(--space-2) var(--space-3);
+  vertical-align: top;
+}
+.markdown table:has(th:nth-child(3)) :where(th, td) {
+  min-width: 9em;
+}
+.markdown th {
+  background: var(--panel-soft);
+  font-weight: var(--font-weight-semibold);
+}
+.markdown th:not([align]) {
+  text-align: start;
+}
+.markdown :where(th, td) + :where(th, td) {
+  border-inline-start: 1px solid var(--line);
+}
+.markdown td {
+  border-top: 1px solid var(--line);
+}

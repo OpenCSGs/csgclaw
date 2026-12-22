@@ -31,6 +31,14 @@ func TestManagerInstallsBundledSkillsWithoutRuntime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	for _, name := range []string{"agent-creator", "agent-management"} {
+		if _, err := os.Stat(filepath.Join(managerRoot, name)); !os.IsNotExist(err) {
+			t.Fatalf("retired Manager skill %s: %v", name, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(managerRoot, "csgclaw", "SKILL.md")); err != nil {
+		t.Fatal(err)
+	}
 	localRoot, _ := local.SkillsRoot()
 	for _, name := range builtin.Names() {
 		for _, root := range []string{managerRoot, localRoot} {

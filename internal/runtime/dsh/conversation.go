@@ -15,6 +15,7 @@ import (
 
 	"csgclaw/internal/agentengine/contract"
 	"csgclaw/internal/config"
+	"csgclaw/internal/identity"
 	agentruntime "csgclaw/internal/runtime"
 )
 
@@ -30,6 +31,25 @@ type conversation struct {
 type sessionResult struct {
 	SessionID     string            `json:"sessionId"`
 	ConfigOptions []json.RawMessage `json:"configOptions"`
+}
+
+// ActiveTurnID matches the session header on a DSH model request to the
+// prompt that owns it. A single Agent may run several sessions concurrently.
+func (r *Runtime) ActiveTurnID(agentID, sessionID string) contract.TurnID {
+	agentID = identity.CanonicalAgentID(agentID)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, proc := range r.processes {
+		proc.mu.Lock()
+		turn := proc.active[sessionID]
+		if turn != nil && proc.meta.AgentID == agentID && turn.ctx.Err() == nil {
+			id := turn.request.ID
+			proc.mu.Unlock()
+			return id
+		}
+		proc.mu.Unlock()
+	}
+	return ""
 }
 
 func (c *conversation) Run(ctx context.Context, request contract.TurnRequest, sink contract.EventSink) contract.TurnResult {
@@ -174,15 +194,15 @@ func (c *conversation) Run(ctx context.Context, request contract.TurnRequest, si
 		if fileErr != nil {
 			return contract.TurnResult{Status: contract.TurnFailed, Output: output, Dispatched: dispatched, Error: fileErr}
 		}
-		// ACP can report end_turn even when DSH failed to produce a reply.
-		// Thoughts and tool activity alone are not a deliverable.
-		if strings.TrimSpace(output) != "" || len(files) > 0 {
+		// Text accumulates across steps and may only be a preamble to a
+		// truncated tool call. Keep files already presented to the user.
+		if len(files) > 0 || (stopReason == "end_turn" && strings.TrimSpace(output) != "") {
 			return contract.TurnResult{Status: contract.TurnSucceeded, Output: output, Dispatched: dispatched, RuntimeFiles: files}
 		}
 		turnErr := contextErr
 		if turnErr == nil {
 			if stopReason == "max_tokens" {
-				turnErr = &contract.TurnError{Code: "output_token_limit", Message: "DSH reached the output token limit before returning an answer."}
+				turnErr = &contract.TurnError{Code: "output_token_limit", Message: "DSH reached the output token limit before completing the answer."}
 			} else {
 				turnErr = &contract.TurnError{Code: "empty_agent_response", Message: "DSH ended the turn without returning an answer."}
 			}

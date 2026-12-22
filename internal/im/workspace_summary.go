@@ -21,8 +21,11 @@ func (s *Service) workspaceRoomLocked(room Room) Room {
 	if len(states) > 0 {
 		for i := range room.Messages {
 			m := &room.Messages[i]
+			if m.Pending {
+				continue
+			}
 			root := threadRootID(*m)
-			if _, ok := states[root]; !ok || (room.IsAutonomous() && (!publicAutonomousMessage(*m) || IsAutonomousCoordinationNotice(*m))) {
+			if _, ok := states[root]; !ok || (room.UsesUnreadNotifications() && (!publicAutonomousMessage(*m) || IsAutonomousCoordinationNotice(*m))) {
 				continue
 			}
 			replies[root] = append(replies[root], *m)
@@ -31,11 +34,11 @@ func (s *Service) workspaceRoomLocked(room Room) Room {
 	var last, lastPublic *Message
 	for i := range room.Messages {
 		m := &room.Messages[i]
-		if isThreadReply(*m) {
+		if m.Pending || isThreadReply(*m) {
 			continue
 		}
 		last = m
-		if !room.IsAutonomous() || !IsAutonomousCoordinationNotice(*m) {
+		if !room.UsesUnreadNotifications() || !IsAutonomousCoordinationNotice(*m) {
 			lastPublic = m
 		}
 		state, isRoot := states[m.ID]

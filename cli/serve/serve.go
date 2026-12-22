@@ -40,11 +40,13 @@ import (
 	"csgclaw/internal/app/channelwiring"
 	"csgclaw/internal/app/runtimewiring"
 	"csgclaw/internal/auth"
+	"csgclaw/internal/channel"
 	csgclawchannel "csgclaw/internal/channel/csgclaw"
 	"csgclaw/internal/channel/csgclaw/binding"
 	"csgclaw/internal/channel/csgclaw/delivery"
 	"csgclaw/internal/channel/csgclaw/execution"
 	"csgclaw/internal/channel/csgclaw/files"
+	"csgclaw/internal/channel/csgclaw/ingress"
 	csgclawinteraction "csgclaw/internal/channel/csgclaw/interaction"
 	channelrender "csgclaw/internal/channel/csgclaw/render"
 	csgclawsource "csgclaw/internal/channel/csgclaw/source"
@@ -203,6 +205,13 @@ func (c serveCmd) Run(ctx context.Context, run *command.Context, args []string, 
 	if err := resetOutdatedLocalStore(nil); err != nil {
 		return err
 	}
+	if *daemon {
+		if err := prepareDaemonPaths(*logPath, *pidPath); err != nil {
+			return err
+		}
+	} else {
+		recordLogLocations(logLocations{foreground: true})
+	}
 	if err := migrateLocalStore(ctx, globals.Config, nil); err != nil {
 		return err
 	}
@@ -303,6 +312,7 @@ func (internalServeCmd) Hidden() bool {
 func (c internalServeCmd) Run(ctx context.Context, run *command.Context, args []string, globals command.GlobalOptions) error {
 	fs := run.NewFlagSet("_serve", run.Program+" _serve [flags]", c.Summary())
 	pidPath := fs.String("pid", "", "pid file path")
+	logPath := fs.String("log", "", "inherited daemon log file path")
 	configPathFlag := fs.String("config", globals.Config, "config file path")
 	logLevel := fs.String("log-level", "info", "log level: debug, info, warn, error")
 	browser := fs.Bool("browser", false, "open the browser after startup")
@@ -337,6 +347,10 @@ func (c internalServeCmd) Run(ctx context.Context, run *command.Context, args []
 	if err := resetOutdatedLocalStore(timer); err != nil {
 		return err
 	}
+	if err := prepareDaemonPaths(*logPath, *pidPath); err != nil {
+		return err
+	}
+	recordLogLocations(logLocations{daemonLog: *logPath})
 
 	if *pidPath != "" {
 		if err := writePIDFile(*pidPath, os.Getpid()); err != nil {
@@ -518,16 +532,13 @@ func serveBackground(run *command.Context, cfg config.Config, globals command.Gl
 	if err != nil {
 		return fmt.Errorf("resolve executable: %w", err)
 	}
-	if err := os.MkdirAll(filepath.Dir(logPath), 0o755); err != nil {
-		return fmt.Errorf("create log dir: %w", err)
-	}
 	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
 		return fmt.Errorf("open log file: %w", err)
 	}
 	defer logFile.Close()
 
-	childArgs := backgroundServeArgs(globals.Config, pidPath, logLevel, opts)
+	childArgs := backgroundServeArgs(globals.Config, pidPath, logPath, logLevel, opts)
 	cmd := exec.Command(exe, childArgs...)
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
@@ -565,8 +576,8 @@ func serveBackground(run *command.Context, cfg config.Config, globals command.Gl
 	return nil
 }
 
-func backgroundServeArgs(configPath, pidPath, logLevel string, opts serveOptions) []string {
-	args := []string{"_serve", "--pid", pidPath}
+func backgroundServeArgs(configPath, pidPath, logPath, logLevel string, opts serveOptions) []string {
+	args := []string{"_serve", "--pid", pidPath, "--log", logPath}
 	if configPath != "" {
 		args = append(args, "--config", configPath)
 	}
@@ -621,7 +632,7 @@ func configureServeLogger(w io.Writer, level string) (func(), error) {
 	}
 
 	prev := slog.Default()
-	logDir, _ := config.DefaultDomainDir("diagnostic-logs")
+	logDir, _ := config.DefaultDomainDir(diagnosticLogsDir)
 	journal := diagnostics.NewLogJournal(logDir)
 	restoreJournal := diagnostics.SetCurrentLogs(journal)
 	logger := slog.New(diagnostics.NewServerLogHandler(w, parsedLevel, journal))
@@ -695,7 +706,7 @@ func startServerWithConfigPath(ctx context.Context, run *command.Context, cfg co
 	}
 	timer.begin("model_provider_refresh")
 	refreshConfigPath := configPath
-	if serveOpts.Distribution == "electron" || (serveOpts.NoAuthDetect && cfg.IsCSGHubDeployment()) {
+	if serveOpts.Distribution == "electron" || (serveOpts.NoAuthDetect && cfg.IsCSGHubDeployment() && !auth.UsesSandboxEgress()) {
 		refreshConfigPath = ""
 	}
 	if refreshed, results, err := refreshStartupModelProviders(ctx, cfg, refreshConfigPath, svc); err != nil {
@@ -746,6 +757,10 @@ func startServerWithConfigPath(ctx context.Context, run *command.Context, cfg co
 		return err
 	}
 	channelBindings := newChannelBindingCoordinator(imAdapterSource, feishuBindingMgr)
+	var channelSteers api.ChannelSteerer
+	if steerer, ok := imAdapterSource.(api.ChannelSteerer); ok {
+		channelSteers = steerer
+	}
 	timer.begin("im_adapter_start")
 	if imAdapterSource != nil {
 		defer imAdapterSource.Close()
@@ -896,6 +911,7 @@ func startServerWithConfigPath(ctx context.Context, run *command.Context, cfg co
 		}
 	}
 	if svc != nil {
+		svc.Workspace().StartDrivePage(ctx)
 		// RunServer begins accepting requests before OnReady schedules the
 		// background restore pass. Mark that short interval so the roster UI
 		// does not stop its startup refresh after only the manager is running.
@@ -929,6 +945,7 @@ func startServerWithConfigPath(ctx context.Context, run *command.Context, cfg co
 		UserInputResponder: interactionCoordinator,
 		AgentEngine:        conversationEngine,
 		ChannelBindings:    channelBindings,
+		ChannelSteers:      channelSteers,
 		SessionBindings:    sessionBindings,
 		ConfigPath:         configPath,
 		AppsStatePath:      legacyStatePath,
@@ -1167,9 +1184,6 @@ func defaultServerPIDPath() (string, error) {
 }
 
 func writePIDFile(path string, pid int) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return fmt.Errorf("create pid dir: %w", err)
-	}
 	if err := os.WriteFile(path, []byte(strconv.Itoa(pid)+"\n"), 0o644); err != nil {
 		return fmt.Errorf("write pid file: %w", err)
 	}
@@ -1495,15 +1509,61 @@ type channelBindingReconciler interface {
 // channel manager. Both built-in IM and Feishu bindings are deliberately
 // independent from Agent runtime lifecycle.
 type channelBindingCoordinator struct {
-	csgclaw channelBindingReconciler
-	feishu  channelBindingReconciler
+	csgclaw      channelBindingReconciler
+	csgclawQueue api.ChannelQueue
+	feishu       channelBindingReconciler
 }
+
+// Keep the queue surface checked at build time; a missing method silently
+// disables every queue endpoint through newChannelBindingCoordinator.
+var _ api.ChannelQueue = (*csgclawsource.Source)(nil)
+var _ api.ChannelQueue = (*channelBindingCoordinator)(nil)
+var _ api.ChannelBindingReconciler = (*channelBindingCoordinator)(nil)
 
 func newChannelBindingCoordinator(csgclaw, feishu channelBindingReconciler) api.ChannelBindingReconciler {
 	if csgclaw == nil && feishu == nil {
 		return nil
 	}
-	return &channelBindingCoordinator{csgclaw: csgclaw, feishu: feishu}
+	coordinator := &channelBindingCoordinator{csgclaw: csgclaw, feishu: feishu}
+	if queue, ok := csgclaw.(api.ChannelQueue); ok {
+		coordinator.csgclawQueue = queue
+	}
+	return coordinator
+}
+
+func (a *channelBindingCoordinator) SnapshotQueue(ctx context.Context, participantID, roomID, threadRootID string) ([]channel.QueueItem, error) {
+	if a == nil || a.csgclawQueue == nil {
+		return nil, fmt.Errorf("%w: built-in IM queue controls are not configured", channel.ErrQueueUnavailable)
+	}
+	return a.csgclawQueue.SnapshotQueue(ctx, participantID, roomID, threadRootID)
+}
+
+func (a *channelBindingCoordinator) ReserveQueueItem(ctx context.Context, participantID, roomID, threadRootID, messageID string) (channel.QueueItem, error) {
+	if a == nil || a.csgclawQueue == nil {
+		return channel.QueueItem{}, fmt.Errorf("%w: built-in IM queue controls are not configured", channel.ErrQueueUnavailable)
+	}
+	return a.csgclawQueue.ReserveQueueItem(ctx, participantID, roomID, threadRootID, messageID)
+}
+
+func (a *channelBindingCoordinator) CommitQueueWithdraw(ctx context.Context, participantID, messageID, outcome string) error {
+	if a == nil || a.csgclawQueue == nil {
+		return fmt.Errorf("%w: built-in IM queue controls are not configured", channel.ErrQueueUnavailable)
+	}
+	return a.csgclawQueue.CommitQueueWithdraw(ctx, participantID, messageID, outcome)
+}
+
+func (a *channelBindingCoordinator) CancelQueueWithdraw(ctx context.Context, participantID, messageID string) error {
+	if a == nil || a.csgclawQueue == nil {
+		return fmt.Errorf("%w: built-in IM queue controls are not configured", channel.ErrQueueUnavailable)
+	}
+	return a.csgclawQueue.CancelQueueWithdraw(ctx, participantID, messageID)
+}
+
+func (a *channelBindingCoordinator) PromoteQueueItem(ctx context.Context, participantID, messageID string) error {
+	if a == nil || a.csgclawQueue == nil {
+		return fmt.Errorf("%w: built-in IM queue controls are not configured", channel.ErrQueueUnavailable)
+	}
+	return a.csgclawQueue.PromoteQueueItem(ctx, participantID, messageID)
 }
 
 func (a *channelBindingCoordinator) RefreshAgentChannel(ctx context.Context, _ agent.Agent, channel string) error {
@@ -1599,7 +1659,8 @@ func newCSGClawAdapterSource(
 	if err != nil {
 		return nil, err
 	}
-	manager, err := binding.NewManager(adapter)
+	participantBridge.SetRoomContextResetter(adapter.ResetRoomContext)
+	manager, err := binding.NewManager(adapter, ingress.WithMessageExists(imSvc.MessageExists))
 	if err != nil {
 		return nil, err
 	}
@@ -1772,6 +1833,11 @@ func defaultParticipantsPath() (string, error) {
 
 // prepareCSGHubStartupAccount runs only for CSGHub deployments.
 func prepareCSGHubStartupAccount(ctx context.Context, cached config.ProviderConfig) (bool, error) {
+	if auth.UsesSandboxEgress() {
+		// The gateway catalog belongs to this sandbox even when home was reused.
+		status, err := auth.Default().Status(ctx)
+		return status.Authenticated, err
+	}
 	gateway := strings.TrimSpace(os.Getenv("CSGCLAW_LLM_BASE_URL"))
 	if gateway == "" {
 		gateway = os.Getenv("CSGHUB_AIGATEWAY_URL")

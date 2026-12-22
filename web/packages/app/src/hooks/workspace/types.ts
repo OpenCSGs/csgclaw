@@ -28,6 +28,7 @@ export type NavigatePaneOptions = {
   replace?: boolean;
   rooms?: IMConversation[];
   search?: string;
+  state?: unknown;
 };
 
 export type UseWorkspaceNavigationArgs = {
@@ -108,7 +109,7 @@ export type UseWorkspaceHubControllerArgs = {
 
 export type UpgradeModalControllerProps = {
   appVersion: string;
-  onApply: () => Promise<void>;
+  onApply: (keepPrevious?: boolean) => Promise<void>;
   onClose: () => void;
   t: TranslateFn;
   upgradeBusy: boolean;
@@ -259,6 +260,7 @@ export type UseConversationControllerArgs = {
 };
 
 export type UseAgentControllerArgs = {
+  onOpenCSGLogout?: () => Promise<boolean>;
   activePathname: string;
   workingParticipantsForRoom?: ParticipantWorkStatus["workingParticipantsForRoom"];
   activeConversationId: string;

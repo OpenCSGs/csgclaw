@@ -24,6 +24,7 @@ export type ConversationHeaderProps = {
   conversationMembers: IMUser[];
   currentUserID: string;
   description?: string;
+  roomSettings?: ReactNode;
   headerAccessory?: ReactNode;
   inviteActionLabel: string;
   memberMenuRef?: RefObject<HTMLDivElement | null>;
@@ -53,6 +54,7 @@ export const ConversationHeader = memo(function ConversationHeader({
   conversationMembers,
   currentUserID,
   description,
+  roomSettings,
   headerAccessory,
   inviteActionLabel,
   memberMenuRef,
@@ -182,6 +184,7 @@ export const ConversationHeader = memo(function ConversationHeader({
             </div>
           </div>
           <div className={`chat-title-actions ${conversationHeaderStyles["chat-title-actions"]}`}>
+            {roomSettings}
             {showInviteAction ? (
               <Tooltip content={inviteActionLabel} contentProps={{ side: "bottom" }}>
                 <IconButton

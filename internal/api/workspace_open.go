@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -31,8 +30,38 @@ func localWorkspaceClient(r *http.Request) bool {
 	return host == "localhost" || net.ParseIP(strings.Trim(host, "[]")).IsLoopback()
 }
 
+func workspaceAgentRequest(r *http.Request) bool {
+	return appRequestAgentID(r) != "" || r.Header.Get("X-CSGClaw-Caller-Agent") != "" || strings.HasPrefix(r.Header.Get("Authorization"), "Bearer agent.")
+}
+
+// Local management accepts a server credential or a same-origin loopback client.
+func (h *Handler) localManagementRequestAllowed(r *http.Request) bool {
+	if workspaceAgentRequest(r) {
+		return false
+	}
+	if header := r.Header.Get("Authorization"); header != "" {
+		return h.validServerCredential(header)
+	}
+	if !localWorkspaceClient(r) {
+		return false
+	}
+	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" {
+		return false
+	}
+	raw := r.Header.Get("Origin")
+	// Same-origin browsers can omit Origin on a directory preview GET.
+	if raw == "" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+		return true
+	}
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
+	}
+	return raw == scheme+"://"+r.Host
+}
+
 func (h *Handler) workspaceOpenTargets(r *http.Request, path string, directory bool) []workspaceOpenTarget {
-	if !localWorkspaceClient(r) || appRequestAgentID(r) != "" || r.Header.Get("X-CSGClaw-Caller-Agent") != "" || strings.HasPrefix(r.Header.Get("Authorization"), "Bearer agent.") {
+	if !localWorkspaceClient(r) || workspaceAgentRequest(r) {
 		return []workspaceOpenTarget{}
 	}
 	if header := r.Header.Get("Authorization"); header != "" && !h.validServerCredential(header) {
@@ -66,14 +95,7 @@ type workspaceLocation struct {
 	OpenTargets  []workspaceOpenTarget `json:"open_targets"`
 }
 
-func (h *Handler) resolveWorkspaceLocation(r *http.Request, relative string) (workspaceLocation, error) {
-	if h.svc == nil || h.workspace == nil {
-		return workspaceLocation{}, errors.New("workspace unavailable")
-	}
-	root, err := h.requestWorkspaceRoot(r, strings.TrimSpace(pathValue(r, "id")))
-	if err != nil {
-		return workspaceLocation{}, err
-	}
+func (h *Handler) resolveWorkspaceLocation(r *http.Request, root, relative string) (workspaceLocation, error) {
 	file, err := filebrowse.OpenEntry(root, relative)
 	if err != nil {
 		return workspaceLocation{}, err
@@ -90,8 +112,8 @@ func (h *Handler) resolveWorkspaceLocation(r *http.Request, relative string) (wo
 	return workspaceLocation{absolute, info.IsDir(), h.workspaceOpenTargets(r, absolute, info.IsDir())}, nil
 }
 
-func (h *Handler) handleAgentWorkspaceLocation(w http.ResponseWriter, r *http.Request) {
-	location, err := h.resolveWorkspaceLocation(r, r.URL.Query().Get("path"))
+func (h *Handler) handleAgentWorkspaceLocation(w http.ResponseWriter, r *http.Request, root string) {
+	location, err := h.resolveWorkspaceLocation(r, root, r.URL.Query().Get("path"))
 	if err != nil {
 		writeCodedAPIError(w, http.StatusBadRequest, "workspace_file_unavailable", "Workspace path is unavailable")
 		return
@@ -99,8 +121,8 @@ func (h *Handler) handleAgentWorkspaceLocation(w http.ResponseWriter, r *http.Re
 	writeJSON(w, http.StatusOK, location)
 }
 
-func (h *Handler) handleAgentWorkspaceOpen(w http.ResponseWriter, r *http.Request) {
-	h.handleWorkspaceOpen(w, r, func(path string) (workspaceLocation, error) { return h.resolveWorkspaceLocation(r, path) })
+func (h *Handler) handleAgentWorkspaceOpen(w http.ResponseWriter, r *http.Request, root string) {
+	h.handleWorkspaceOpen(w, r, func(path string) (workspaceLocation, error) { return h.resolveWorkspaceLocation(r, root, path) })
 }
 
 // Application launches require a local peer, an allowed host, and either a
@@ -109,11 +131,7 @@ func (h *Handler) workspaceOpenRequestAllowed(r *http.Request) bool {
 	if len(h.workspaceOpenTargets(r, "", true)) == 0 {
 		return false
 	}
-	if h.validServerCredential(r.Header.Get("Authorization")) {
-		return true
-	}
-	origin, err := url.Parse(r.Header.Get("Origin"))
-	return err == nil && (origin.Scheme == "http" || origin.Scheme == "https") && origin.Host == r.Host
+	return h.localManagementRequestAllowed(r)
 }
 
 func (h *Handler) handleWorkspaceOpen(w http.ResponseWriter, r *http.Request, resolve func(string) (workspaceLocation, error)) {
@@ -151,13 +169,17 @@ func (h *Handler) handleWorkspaceOpen(w http.ResponseWriter, r *http.Request, re
 		writeCodedAPIError(w, http.StatusForbidden, "workspace_open_denied", "Application is unavailable")
 		return
 	}
+	h.launchWorkspaceTarget(w, r, location, input.Target)
+}
+
+func (h *Handler) launchWorkspaceTarget(w http.ResponseWriter, r *http.Request, location workspaceLocation, target string) {
 	opener := h.workspaceOpener
 	if opener == nil {
 		opener = openWorkspacePath
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
-	if err = opener(ctx, location.AbsolutePath, input.Target, location.Directory); err != nil {
+	if err := opener(ctx, location.AbsolutePath, target, location.Directory); err != nil {
 		writeCodedAPIError(w, http.StatusBadRequest, "workspace_open_failed", "Could not open workspace path")
 		return
 	}

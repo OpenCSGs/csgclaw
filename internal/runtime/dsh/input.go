@@ -39,7 +39,6 @@ func preparePromptInput(ctx context.Context, turnID contract.TurnID, workspace s
 	var turnDir string
 	var workspaceRoot *os.Root
 	if needsFiles {
-		workspace = strings.TrimSpace(workspace)
 		if workspace == "" {
 			return nil, cleanup, inputFileUnavailable("resolve_workspace", fmt.Errorf("DSH workspace is unavailable"))
 		}

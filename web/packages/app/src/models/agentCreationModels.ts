@@ -1,5 +1,6 @@
 import type { AgentDraft } from "@/models/agents";
 import {
+  insufficientModelContext,
   modelIDsForProviderSelection,
   providerNameForProviderID,
   type ModelProviderCatalog,
@@ -37,11 +38,15 @@ export function agentDraftWithAvailableModels(
     modelIDsForProviderSelection(
       provider.id,
       provider.models.filter(
-        (model) => !provider.imageModels?.includes(model) && !provider.videoModels?.includes(model),
+        (model) =>
+          !provider.imageModels?.includes(model) &&
+          !provider.videoModels?.includes(model) &&
+          !provider.speechModels?.includes(model) &&
+          !insufficientModelContext(provider, model),
       ),
     ).map((model) => ({ provider_id: provider.id, model_id: model })),
   );
-  const mediaChoices = (kind: "imageModels" | "videoModels") =>
+  const mediaChoices = (kind: "imageModels" | "videoModels" | "speechModels") =>
     providers.flatMap((provider) =>
       (provider[kind] ?? []).map((model) => ({ provider_id: provider.id, model_id: model })),
     );
@@ -64,5 +69,6 @@ export function agentDraftWithAvailableModels(
       : { model_id: "", model_provider_id: "" }),
     image_generation: selectAvailable(draft.image_generation, mediaChoices("imageModels"), autoSelectMissing),
     video_generation: selectAvailable(draft.video_generation, mediaChoices("videoModels"), autoSelectMissing),
+    speech_recognition: selectAvailable(draft.speech_recognition, mediaChoices("speechModels"), autoSelectMissing),
   };
 }

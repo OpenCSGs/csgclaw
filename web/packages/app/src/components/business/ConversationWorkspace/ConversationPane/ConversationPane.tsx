@@ -1,3 +1,5 @@
+import { parseComposerSegments, placeCaretAtEnd, renderComposerSegments } from "@/models/composer";
+import { ScionProgress } from "../ScionProgress";
 import { parseTurnProgress } from "@/models/turnProgress";
 import { conversationCompacting } from "@/models/contextCompaction";
 import { conversationMemoryAgent } from "@/components/business/ConversationPane/useConversationMemory";
@@ -5,13 +7,16 @@ import { CloudPrivacyDialog } from "@/components/business/CloudPrivacyDialog";
 import { CollaborationStatus } from "@/components/business/ConversationPane/CollaborationStatus";
 import { usesCollaborationTranscript } from "@/models/collaborationTranscript";
 import { localIdentitiesMatch } from "@/models/conversations";
+import { resolveSteerTarget } from "@/models/steerTarget";
 import { OutputTokenRate } from "@/components/business/ConversationPane/OutputTokenRate";
 import { PendingTurnReplies } from "./PendingTurnReplies";
+import { PendingMessageQueue } from "./PendingMessageQueue/PendingMessageQueue";
 import { TaskConversationControls } from "../TaskConversationControls/TaskConversationControls";
 import { WorkingTurnControls } from "@/components/business/ConversationPane/WorkingTurnControls";
 import { workingParticipantForProgress, workingParticipantForTurnMessage } from "@/models/turnWorkingParticipant";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { errorMessage } from "@/api/client";
+import { useOptionalWorkspaceControllerContext } from "@/hooks/workspace";
 import {
   Conversation,
   type ConversationWorkingParticipant,
@@ -28,11 +33,15 @@ import {
   getConversationDescription,
   isDirectConversation,
   isOnDemandConversation,
+  roomType,
   RoomTypes,
+  usesUnreadNotifications,
   userDisplayName,
 } from "@/models/conversations";
 import { RoomTaskDialog, RoomTaskReference } from "../RoomTaskDialog";
 import { RoomTaskPanel } from "../RoomTaskPanel";
+import { Settings } from "lucide-react";
+import { IconButton, Tooltip } from "@/components/ui";
 import { RoomMembersPanel } from "@/components/business/RoomMembersPanel";
 import type { ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -51,6 +60,27 @@ export function ConversationPane(props: ConversationPaneProps) {
   if (!props.conversation.is_direct && isOnDemandConversation(props.conversation)) {
     return <RoomTaskConversation key={props.conversation.id} {...props} />;
   }
+  if (props.conversation.scion_repository)
+    return (
+      <ConversationPaneContent
+        {...props}
+        taskPanel={
+          <RoomTaskPanel
+            key={props.conversation.id}
+            roomID={props.conversation.id}
+            scionRoom={props.conversation}
+            usersById={props.usersById}
+            currentUserID={props.currentUserID}
+            tasks={[]}
+            loading={false}
+            error=""
+            t={props.t}
+            onRefresh={() => {}}
+            onSelectTask={() => {}}
+          />
+        }
+      />
+    );
   return <ConversationPaneContent {...props} />;
 }
 function RoomTaskConversation(props: ConversationPaneProps) {
@@ -100,7 +130,9 @@ function RoomTaskConversation(props: ConversationPaneProps) {
       taskFooter={footer}
       taskPanel={
         <RoomTaskPanel
+          scionRoom={conversation.scion_repository ? conversation : undefined}
           roomID={conversation.id}
+          currentUserID={props.currentUserID}
           tasks={tasks}
           loading={query.isLoading}
           refreshing={query.isFetching}
@@ -117,6 +149,7 @@ function RoomTaskConversation(props: ConversationPaneProps) {
       }
       taskDialog={
         <RoomTaskDialog
+          scionRoom={conversation.scion_repository ? conversation : undefined}
           roomID={conversation.id}
           roomTitle={conversation.title ?? conversation.id}
           taskID={selected}
@@ -194,6 +227,9 @@ function ConversationPaneContent({
   draftSegments,
   draftText,
   attachmentDrafts,
+  quoteChips,
+  onAddQuote,
+  onRemoveQuote,
   removedAttachmentCount,
   removedAttachmentName,
   sendError,
@@ -205,6 +241,8 @@ function ConversationPaneContent({
   onComposerCompositionStart,
   onComposerCompositionEnd,
   onSendMessage,
+  onSteerMessage,
+  steerNotice,
   cloudSendConfirmation,
   onRetrySend,
   onStopSend,
@@ -214,6 +252,9 @@ function ConversationPaneContent({
   onClearDraft,
   composerError,
   managerDirect,
+  queueParticipantIDs = [],
+  onRestoreQueuedMessage,
+  onBeforeRestoreQueuedMessage,
   onRetrySaveDraft,
   onDismissDraftSaveError,
   messageActionBusy,
@@ -221,7 +262,7 @@ function ConversationPaneContent({
   onMessageAction,
   onPreserveMessageAnchor = () => {},
   onOpenAgentDetail,
-  activeThreadRootID,
+  activeThreadSelection,
   activeThreadView,
   threadLoading,
   threadError,
@@ -242,6 +283,7 @@ function ConversationPaneContent({
   taskDialog,
   taskFooter,
 }: ConversationPaneProps & RoomTaskSlots) {
+  const taskEntry = useOptionalWorkspaceControllerContext()?.taskEntry;
   const description = getConversationDescription(conversation, currentUserID, usersById, locale, t);
   const managerProvider = normalizeAuthProviderName(managerProfile?.provider);
   const tools = useChatTools({
@@ -256,7 +298,8 @@ function ConversationPaneContent({
     suspended: Boolean(memberPanelProps),
   });
   const { openPreview, openActivity, openSources } = tools;
-  const { openTab, closeTab, state: sideState } = tools.controller;
+  const { closeTab } = tools.controller;
+  const activeThreadRootID = activeThreadSelection?.rootID;
   const [clearMessagesDialogOpen, setClearMessagesDialogOpen] = useState(false);
   const [deleteRoomDialogOpen, setDeleteRoomDialogOpen] = useState(false);
   const [deleteRoomBusy, setDeleteRoomBusy] = useState(false);
@@ -265,7 +308,8 @@ function ConversationPaneContent({
   const compacting = conversationCompacting(conversation) || compactionSubmission === conversation.id;
   const composerDisabled = Boolean(composerDisabledReason) || compacting;
   const collaboration = usesCollaborationTranscript(conversation);
-  const autonomous = collaboration && conversation.type === RoomTypes.autonomous;
+  const autonomous = collaboration && usesUnreadNotifications(conversation);
+  const hasRoomSettings = collaboration && (autonomous || isOnDemandConversation(conversation));
   const mainMessages = useMemo(
     () => conversation.messages.filter((message) => !message.relates_to),
     [conversation.messages],
@@ -342,6 +386,13 @@ function ConversationPaneContent({
     workingParticipantsWithActivity,
   ]);
   const roomTurns = workingParticipantsWithActivity.filter((participant) => !participant.threadRootID);
+  // Steering targets the room manager's active turn. models/steerTarget owns
+  // the rule so the composer, this pane and the controller cannot drift: in a
+  // multi-agent room a worker turn is never silently steered.
+  const steerTarget =
+    conversation.cloud_agent || collaboration
+      ? undefined
+      : resolveSteerTarget(workingParticipantsWithActivity, conversation.manager_id, conversation.id);
   const stoppableParticipant =
     !conversation.cloud_agent &&
     onStopWorkingTurn &&
@@ -424,14 +475,6 @@ function ConversationPaneContent({
     [agentDetailPanelProps, onPreserveMessageAnchor, onToggleChannelTools, openPreview, memberPanelProps],
   );
 
-  const previousThreadRoot = useRef<string | undefined>(undefined);
-  useEffect(() => {
-    if (previousThreadRoot.current === activeThreadRootID) return;
-    previousThreadRoot.current = activeThreadRootID;
-    if (activeThreadRootID && !sideState.tabs.some((tab) => tab.kind === "thread" && tab.rootID === activeThreadRootID))
-      openTab({ id: "thread", kind: "thread", rootID: activeThreadRootID });
-  }, [activeThreadRootID, sideState.tabs, openTab]);
-
   const handleCloseThread = useCallback(() => {
     closeTab("thread");
     onCloseThread();
@@ -475,6 +518,7 @@ function ConversationPaneContent({
   const threadPanel =
     !conversation.cloud_agent && activeThreadRootID ? (
       <Conversation.ThreadPanel
+        scionRoom={conversation}
         collaboration={collaboration}
         workingParticipants={workingParticipantsWithActivity.filter(
           (participant) => participant.threadRootID === activeThreadRootID,
@@ -518,6 +562,18 @@ function ConversationPaneContent({
         onPreviewAttachment={handlePreviewAttachment}
         onCitationSelect={handleOpenCitation}
         onSend={onSendThreadReply}
+        pendingQueue={queueParticipantIDs.map((participantID) => (
+          <PendingMessageQueue
+            key={`thread-${participantID}`}
+            participantID={participantID}
+            roomID={conversation.id}
+            threadRootID={activeThreadRootID}
+            inThread
+            t={t}
+            onRestore={onRestoreQueuedMessage}
+            onBeforeRestore={onBeforeRestoreQueuedMessage}
+          />
+        ))}
       />
     ) : null;
   const collaborationStatus = collaboration ? (
@@ -551,12 +607,30 @@ function ConversationPaneContent({
         currentUserID={currentUserID}
         usersById={usersById}
         description={description}
+        roomSettings={
+          hasRoomSettings ? (
+            <Tooltip content={t("collaborationRoomSettings")} contentProps={{ side: "bottom" }}>
+              <IconButton
+                icon={<Settings />}
+                iconSize={18}
+                markClassName="icon-button-mark"
+                className="icon-button"
+                size="lg"
+                variant="secondaryGray"
+                active={Boolean(memberPanelProps)}
+                aria-expanded={Boolean(memberPanelProps)}
+                label={t("collaborationRoomSettings")}
+                onClick={memberPanelProps?.onClose ?? onInviteAction}
+              />
+            </Tooltip>
+          ) : undefined
+        }
         headerAccessory={conversation.cloud_agent ? undefined : tools.toolbar}
         inviteActionLabel={inviteActionLabel}
         selectedMessageCount={selectedMessageCount}
         selectedVisibleMessageCount={visibleMessages.length}
         showChannelTools={!conversation.cloud_agent && showChannelTools}
-        showInviteAction={!isDirectConversation(conversation)}
+        showInviteAction={!hasRoomSettings && !isDirectConversation(conversation)}
         showChannelToolsAction={false}
         memberManagementOpen={Boolean(memberPanelProps)}
         showMemberListAction={false}
@@ -571,6 +645,42 @@ function ConversationPaneContent({
       />
 
       <Conversation.MessageList
+        progressSlot={
+          roomType(conversation) === RoomTypes.scion &&
+          conversation.scion_repository &&
+          !conversation.is_direct &&
+          !conversation.flow && (
+            <ScionProgress
+              key={`scion-progress-${conversation.id}`}
+              room={conversation}
+              users={usersById}
+              currentUserID={currentUserID}
+              t={t}
+              activity={openCollaborationActivity}
+              prepareRetry={
+                conversation.archived || composerDisabled || draftSegments.length || !usersById
+                  ? undefined
+                  : (sender) => {
+                      const editor = editorRef.current;
+                      const user = usersById.get(sender);
+                      if (
+                        !editor ||
+                        !user ||
+                        !conversation.members.includes(sender) ||
+                        parseComposerSegments(editor).length
+                      )
+                        return;
+                      renderComposerSegments(editor, [
+                        { type: "mention", userId: sender, userName: user.name || sender },
+                        { type: "text", text: " " + t("scionResumeStep") },
+                      ]);
+                      placeCaretAtEnd(editor);
+                      onSyncComposer();
+                    }
+              }
+            />
+          )
+        }
         footerSlot={
           !collaboration && (pendingCloudReply || messageControls.pendingReplies.length) ? (
             <PendingTurnReplies
@@ -615,9 +725,25 @@ function ConversationPaneContent({
         onPreviewUser={onPreviewUser}
         onPreviewAttachment={handlePreviewAttachment}
         onCitationSelect={handleOpenCitation}
+        // No composer to send with means no quote action; the menu keeps copy
+        // rather than showing a button whose result can never leave the page.
+        onQuoteSelection={composerDisabled ? undefined : onAddQuote}
       />
 
+      {queueParticipantIDs.map((participantID) => (
+        <PendingMessageQueue
+          key={participantID}
+          participantID={participantID}
+          roomID={conversation.id}
+          threadRootID=""
+          t={t}
+          onRestore={onRestoreQueuedMessage}
+          onBeforeRestore={onBeforeRestoreQueuedMessage}
+        />
+      ))}
+
       <Conversation.Composer
+        speechRoomID={conversation.id}
         statusSlot={collaborationStatus}
         textOnly={Boolean(conversation.cloud_agent)}
         resourceAgentID={resourceAgentID}
@@ -634,6 +760,8 @@ function ConversationPaneContent({
         draftSegments={draftSegments}
         draftText={draftText}
         attachmentDrafts={attachmentDrafts}
+        quoteChips={quoteChips}
+        onRemoveQuote={onRemoveQuote}
         removedAttachmentCount={removedAttachmentCount}
         removedAttachmentName={removedAttachmentName}
         sendError={sendError}
@@ -666,6 +794,7 @@ function ConversationPaneContent({
         hideWorkingContextUsage
         stoppableParticipant={stoppableParticipant}
         workingParticipants={conversation.cloud_agent || collaboration ? [] : messageControls.composerParticipants}
+        steerTarget={steerTarget}
         onApplyMention={onApplyMention}
         onApplySlashCandidate={onApplySlashCandidate}
         onAddAttachments={onAddAttachments}
@@ -676,6 +805,8 @@ function ConversationPaneContent({
         onPreviewAttachment={handlePreviewAttachment}
         onRetrySend={onRetrySend}
         onSendMessage={onSendMessage}
+        onSteerMessage={onSteerMessage}
+        steerNotice={steerNotice}
         onStopSend={onStopSend}
         onUndoRemoveAttachment={onUndoRemoveAttachment}
         onStopWorkingTurn={onStopWorkingTurn}
@@ -685,7 +816,44 @@ function ConversationPaneContent({
         onWorkingAction={handleOpenActivityPanel}
       />
       {agentDetailPanel}
-      {memberPanelProps ? <RoomMembersPanel {...memberPanelProps} /> : null}
+      {memberPanelProps ? (
+        <RoomMembersPanel
+          key={`members:${conversation.id}`}
+          {...memberPanelProps}
+          collaborationGuide={
+            hasRoomSettings
+              ? {
+                  value: conversation.collaboration_guide ?? "",
+                  onSave:
+                    taskEntry && !conversation.archived
+                      ? (guide) => taskEntry.patch(conversation.id, { collaboration_guide: guide })
+                      : undefined,
+                }
+              : undefined
+          }
+          coordinator={
+            roomType(conversation) === RoomTypes.scion
+              ? {
+                  id: conversation.coordinator_id ?? conversation.flow?.stages[0]?.owner ?? "",
+                  onChange:
+                    taskEntry && !conversation.archived
+                      ? (id) => taskEntry.patch(conversation.id, { coordinator_id: id })
+                      : undefined,
+                  instructions: conversation.coordinator_default_instructions
+                    ? {
+                        value: conversation.coordinator_instructions ?? "",
+                        defaultValue: conversation.coordinator_default_instructions,
+                        onSave:
+                          taskEntry && !conversation.archived
+                            ? (value) => taskEntry.patch(conversation.id, { coordinator_instructions: value })
+                            : undefined,
+                      }
+                    : undefined,
+                }
+              : undefined
+          }
+        />
+      ) : null}
       <ChatSidePanel
         key={conversation.id}
         controller={tools.controller}
@@ -699,7 +867,7 @@ function ConversationPaneContent({
         onPreview={(item) => handlePreviewAttachment({ items: [item], index: 0 }, "files")}
         onSources={handleOpenCitation}
         onCollapse={tools.collapse}
-        activeThreadRootID={activeThreadRootID}
+        activeThreadSelection={activeThreadSelection}
         threadPanel={threadPanel}
         roomTasksPanel={taskPanel}
         activityActive={activityActive}

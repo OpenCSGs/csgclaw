@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"csgclaw/internal/config"
+	runtimeworkspace "csgclaw/internal/runtime/workspace"
 	skillinstall "csgclaw/internal/skill/installstate"
 )
 
@@ -112,6 +113,12 @@ func (s *Controller) prepareWorkspaceSkillsPreservation(agentID, sourceRuntimeKi
 	templateNames, err := managedWorkspaceSkillNames(targetRuntimeKind, role)
 	if err != nil {
 		return nil, err
+	}
+	// Do not restore retired platform copies over the new Manager home.
+	if role == RoleManager && targetRuntimeKind == RuntimeKindCodex {
+		for _, name := range runtimeworkspace.RetiredManagerSkillNames(sourceSkills) {
+			templateNames[name] = struct{}{}
+		}
 	}
 	agentHome, err := s.agentHomeDir(agentID)
 	if err != nil {

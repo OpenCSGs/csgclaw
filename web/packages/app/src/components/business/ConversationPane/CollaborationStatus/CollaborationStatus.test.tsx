@@ -21,16 +21,16 @@ const participant = {
   leaseID: "lease",
   canStop: true,
 };
-function message(status = "running"): IMMessage {
+function message(status = "running", id = "turn"): IMMessage {
   return {
-    id: "turn",
+    id,
     sender_id: "dev",
     content: status === "succeeded" ? "Delivered result" : "\u200b",
     metadata: {
       csgclaw: {
         request_id: "request",
         turn_progress: {
-          id: "turn",
+          id,
           revision: 1,
           status,
           started_at: "2026-11-11T12:04:00Z",
@@ -78,10 +78,35 @@ describe("collaboration status dock", () => {
     expect(activity).toHaveAccessibleDescription("AI news");
     await user.click(activity);
     expect(onOpenActivity).toHaveBeenCalledWith("dev", "turn", "request", "turn");
+    expect(screen.queryByRole("button", { name: "Stop all" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /Stop Developer/ }));
     expect(onStop).toHaveBeenCalledWith(participant);
     rerender(<CollaborationStatus {...props} messages={[message("succeeded")]} />);
     expect(screen.queryByRole("region", { name: "Collaboration activity" })).not.toBeInTheDocument();
+  });
+
+  it("stops each eligible lease once and skips work already stopping", async () => {
+    const user = userEvent.setup();
+    const onStop = vi.fn();
+    const qa = { ...participant, id: "qa", name: "QA", leaseID: "qa", requestID: "request-qa" };
+    const viewer = { ...participant, id: "viewer", name: "Viewer", leaseID: "viewer", canStop: false };
+    const props = { roomID: "room", messages: [message(), message("running", "same-lease")], usersById, t, onStop };
+    const { rerender } = render(<CollaborationStatus {...props} participants={[participant, viewer]} />);
+    expect(screen.queryByRole("button", { name: "Stop all" })).not.toBeInTheDocument();
+    rerender(<CollaborationStatus {...props} participants={[participant, qa, viewer]} />);
+    await user.click(screen.getByRole("button", { name: "Stop all" }));
+    expect(onStop.mock.calls).toEqual([
+      [participant, "all"],
+      [qa, "all"],
+    ]);
+    onStop.mockClear();
+    const stopping = { ...participant, stopping: true };
+    rerender(<CollaborationStatus {...props} participants={[stopping, { ...qa, stopSending: true }]} />);
+    expect(screen.getByRole("button", { name: "Stopping…" })).toBeDisabled();
+    const failed = { ...qa, stopError: "Retry" };
+    rerender(<CollaborationStatus {...props} participants={[stopping, failed]} />);
+    await user.click(screen.getByRole("button", { name: "Stop all" }));
+    expect(onStop.mock.calls).toEqual([[failed, "all"]]);
   });
 
   it("exposes pending members and failures without expanding anything", () => {

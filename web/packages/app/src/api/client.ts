@@ -6,6 +6,7 @@ export type ApiError = {
   publishedTemplateId?: string;
   filePath?: string;
   fileName?: string;
+  skillName?: string;
   maxFileBytes?: number;
 };
 
@@ -186,6 +187,7 @@ export function apiErrorFromText(status: number, raw: string): ApiError {
         published_template_id?: unknown;
         file_path?: unknown;
         file_name?: unknown;
+        skill_name?: unknown;
         max_file_bytes?: unknown;
       };
     };
@@ -210,6 +212,9 @@ export function apiErrorFromText(status: number, raw: string): ApiError {
       }
       if (typeof payload.error?.file_name === "string") {
         error.fileName = payload.error.file_name;
+      }
+      if (typeof payload.error?.skill_name === "string") {
+        error.skillName = payload.error.skill_name;
       }
       if (typeof payload.error?.max_file_bytes === "number") {
         error.maxFileBytes = payload.error.max_file_bytes;

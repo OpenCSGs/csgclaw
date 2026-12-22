@@ -65,6 +65,14 @@ describe("room tasks", () => {
     ]);
   });
 
+  it("shows the user pause without closing the original goal", () => {
+    const [task] = normalizeTaskList([
+      { id: "goal", assignment_type: "room", assignment_id: "r", status: "in_progress", user_paused: true },
+    ]);
+    expect(roomTaskState(task, [])).toBe("user_paused");
+    expect(roomTaskState({ ...task, user_paused: false }, [])).toBe("in_progress");
+  });
+
   it("does not confuse execution ending with a successful goal", () => {
     const [task] = normalizeTaskList([
       { id: "root", assignment_type: "room", assignment_id: "r", status: "completed", goal_outcome: "issues" },

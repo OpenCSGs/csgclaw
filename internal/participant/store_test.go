@@ -228,8 +228,7 @@ func TestNewStoreRepairsLegacyAdminParticipant(t *testing.T) {
 }
 
 func TestNewStoreReadsAndWritesRootParticipantsSection(t *testing.T) {
-	root := filepath.Join(t.TempDir(), ".csgclaw")
-	statePath := filepath.Join(root, "state.json")
+	statePath := filepath.Join(t.TempDir(), "state.json")
 	writeJSONFile(t, statePath, map[string]any{
 		"version":         1,
 		"model_providers": map[string]any{"items": map[string]any{"openai": map[string]any{}}},
@@ -248,6 +247,13 @@ func TestNewStoreReadsAndWritesRootParticipantsSection(t *testing.T) {
 		},
 	})
 
+	initial, err := os.ReadFile(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(statePath, append([]byte("\ufeff"), initial...), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	store, err := NewStore(statePath)
 	if err != nil {
 		t.Fatalf("NewStore() error = %v", err)

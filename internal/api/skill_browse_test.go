@@ -20,7 +20,7 @@ func TestSkillBrowseRoutesUseRemoteRepositoryAndLogin(t *testing.T) {
 	})
 	defer restore()
 	previous := remoteSkillsHubAccessToken
-	remoteSkillsHubAccessToken = func() (string, error) { return "preview-token", nil }
+	remoteSkillsHubAccessToken = func(*http.Request, string) (string, error) { return "preview-token", nil }
 	t.Cleanup(func() { remoteSkillsHubAccessToken = previous })
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		wantToken := ""

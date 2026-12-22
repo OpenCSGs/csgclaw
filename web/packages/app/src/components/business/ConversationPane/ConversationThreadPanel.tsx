@@ -1,3 +1,6 @@
+import relayStyles from "./RelayIdentity.module.css";
+import { relayIdentity } from "./relayAuthor";
+import { RelayAvatar, RelaySource } from "./RelayIdentity";
 import composerTokenStyles from "./ComposerTokens.module.css";
 import avatarLayoutStyles from "@/components/business/AgentAvatar/AvatarLayout.module.css";
 import messageLayoutStyles from "@/components/business/ConversationPane/MessageLayout.module.css";
@@ -15,6 +18,7 @@ import { canSendComposer, selectedResources } from "@/models/conversationResourc
 import type { ChatFileScope } from "@/components/business/ChatSidePanel/types";
 import { useFileMentions } from "./FileMentionPicker";
 import type { SkillContinuation } from "@/models/slashCommands";
+import { scionFailure } from "@/models/scionProgress";
 import { emptyCompletedProgress } from "@/models/turnProgress";
 import { collaborationTranscript } from "@/models/collaborationTranscript";
 import { CollaborationStatus } from "./CollaborationStatus";
@@ -60,8 +64,10 @@ import {
   formatMessageTimestampParts,
   indexVideoMessagesByTurn,
   isToolCallMessage,
+  localIdentitiesMatch,
   resolveAgentForUser,
   resolveUserByLocalIdentity,
+  type IMConversation,
   type IMMessage,
   type IMUser,
   type LocaleCode,
@@ -83,6 +89,8 @@ import type { MentionPickerUser, VoidOrPromise } from "./types";
 import { InlineAgentQuestion } from "./InlineAgentQuestion";
 import { useQuestionTranscriptVisibility } from "./useQuestionTranscriptVisibility";
 import { VideoGenerationCard } from "./VideoGenerationCard";
+import { buildConversationRows, ConversationEvents } from "./ConversationEvents";
+import { ContextCompactionCard } from "@/components/business/ContextCompactionCard";
 
 type ThreadMentionState = {
   endOffset: number;
@@ -95,6 +103,7 @@ type ThreadMentionState = {
 
 export type ConversationThreadPanelProps = ComposerResourceProps & {
   collaboration?: boolean;
+  scionRoom?: IMConversation;
   workingParticipants?: ConversationWorkingParticipant[];
   onOpenCollaborationActivity?: (senderID?: string, turnID?: string, requestID?: string, messageID?: string) => void;
   onStopWorkingTurn?: (participant: ConversationWorkingParticipant) => VoidOrPromise;
@@ -123,6 +132,7 @@ export type ConversationThreadPanelProps = ComposerResourceProps & {
   onCitationSelect?: CitationSelectHandler;
   onRemoveAttachment?: (id: string) => void;
   onSend: () => VoidOrPromise;
+  pendingQueue?: React.ReactNode;
   onSetThreadSlashIndex?: (index: number) => void;
   showToolCalls: boolean;
   t: TranslateFn;
@@ -138,6 +148,7 @@ export type ConversationThreadPanelProps = ComposerResourceProps & {
 
 export function ConversationThreadPanel({
   collaboration = false,
+  scionRoom,
   workingParticipants,
   onOpenCollaborationActivity,
   onStopWorkingTurn,
@@ -179,6 +190,7 @@ export function ConversationThreadPanel({
   onRemoveAttachment = () => {},
   mentionableUsers = [],
   onSend,
+  pendingQueue,
 }: ConversationThreadPanelProps) {
   const threadBodyRef = useRef<HTMLDivElement | null>(null);
   const threadEditorRef = useRef<HTMLDivElement | null>(null);
@@ -210,14 +222,41 @@ export function ConversationThreadPanel({
     !rootTranscriptHidden && !emptyCompletedProgress(publicRoot) && (showToolCalls || !isToolCallMessage(publicRoot))
       ? publicRoot
       : null;
-  const visibleReplies = (
-    transcript ? transcript.messages.filter((message) => message.id !== root?.id) : replies
-  ).filter(
-    (message) =>
-      !emptyCompletedProgress(message) &&
-      (showToolCalls || !isToolCallMessage(message)) &&
-      !hideQuestionTranscript(message),
+  const visibleReplies = useMemo(
+    () =>
+      (transcript ? transcript.messages.filter((message) => message.id !== root?.id) : replies).filter(
+        (message) =>
+          !emptyCompletedProgress(message) &&
+          (showToolCalls || !isToolCallMessage(message)) &&
+          !hideQuestionTranscript(message),
+      ),
+    [transcript, root?.id, replies, showToolCalls, hideQuestionTranscript],
   );
+  const failure = scionRoom?.scion_repository ? scionFailure(visibleReplies) : undefined;
+  const rateLimit = failure?.key === "scionRatePause" ? failure : undefined;
+  const retryUser = rateLimit && resolveUserByLocalIdentity(rateLimit.sender, usersById);
+  const canDraftRetry =
+    retryUser &&
+    !disabled &&
+    !scionRoom?.archived &&
+    !draftSegments.length &&
+    !attachmentDrafts.length &&
+    !retryUser.agent_state &&
+    scionRoom?.members.some((id) => localIdentitiesMatch(id, retryUser.id));
+
+  function draftRetry() {
+    const editor = threadEditorRef.current;
+    if (!editor || !canDraftRetry || !retryUser || parseComposerSegments(editor).length) return;
+    renderComposerSegments(editor, [
+      { type: "mention", userId: retryUser.id, userName: retryUser.name || retryUser.id },
+      { type: "text", text: " " + t("scionResumeStep") },
+    ]);
+    editor.focus();
+    placeCaretAtEnd(editor);
+    syncThreadDraft(editor);
+  }
+
+  const replyRows = useMemo(() => buildConversationRows(visibleReplies), [visibleReplies]);
   const mentionableUsersByName = useMemo(() => indexComposerMentionNames(mentionableUsers), [mentionableUsers]);
   const displayDraftSegments = useMemo(() => normalizeComposerSegmentsForDisplay(draftSegments || []), [draftSegments]);
   const threadMentionCandidates = useMemo(() => {
@@ -417,29 +456,50 @@ export function ConversationThreadPanel({
           </div>
         ) : null}
         <div className={conversationThreadsStyles["thread-replies"]}>
-          {visibleReplies.length > 0 ? (
-            visibleReplies.map((message) => (
-              <ThreadMessage
-                key={message.id}
-                message={message}
-                onQuestionSettled={onQuestionSettled}
-                showTurnProgress={!collaboration}
-                onForgetMemory={memory.sourceFor(message) ? () => memory.forget(memory.sourceFor(message)) : undefined}
-                currentUserID={currentUserID}
-                progressControls={renderTurnControls?.(message)}
-                footer={renderMessageFooter?.(message)}
-                agents={agents}
-                usersById={usersById}
-                locale={locale}
-                theme={theme}
-                t={t}
-                onOpenAgentDetail={onOpenAgentDetail}
-                onPreviewUser={onPreviewUser}
-                onPreviewAttachment={onPreviewAttachment}
-                onCitationSelect={onCitationSelect}
-                turnVideos={message.id ? videosByTurn.get(message.id) : undefined}
-              />
-            ))
+          {replyRows.length > 0 ? (
+            replyRows.map(({ message, index, events, compaction }) => {
+              if (compaction) return <ContextCompactionCard key={message.id} operation={compaction} t={t} />;
+              if (events) {
+                return (
+                  <ConversationEvents
+                    key={`${root?.id}:event:${message.id || index}`}
+                    events={events}
+                    locale={locale}
+                    usersById={usersById}
+                    t={t}
+                    scionRoom={scionRoom}
+                    currentUserID={currentUserID}
+                    inThread
+                  />
+                );
+              }
+              return (
+                <ThreadMessage
+                  key={message.id}
+                  rateLimited={Boolean(rateLimit?.id && message.id === rateLimit.id)}
+                  onDraftRetry={canDraftRetry ? draftRetry : undefined}
+                  message={message}
+                  onQuestionSettled={onQuestionSettled}
+                  showTurnProgress={!collaboration}
+                  onForgetMemory={
+                    memory.sourceFor(message) ? () => memory.forget(memory.sourceFor(message)) : undefined
+                  }
+                  currentUserID={currentUserID}
+                  progressControls={renderTurnControls?.(message)}
+                  footer={renderMessageFooter?.(message)}
+                  agents={agents}
+                  usersById={usersById}
+                  locale={locale}
+                  theme={theme}
+                  t={t}
+                  onOpenAgentDetail={onOpenAgentDetail}
+                  onPreviewUser={onPreviewUser}
+                  onPreviewAttachment={onPreviewAttachment}
+                  onCitationSelect={onCitationSelect}
+                  turnVideos={message.id ? videosByTurn.get(message.id) : undefined}
+                />
+              );
+            })
           ) : !transcript?.activities.length ? (
             <div className={conversationThreadsStyles["thread-empty"]}>{t("threadNoReplies")}</div>
           ) : null}
@@ -486,6 +546,7 @@ export function ConversationThreadPanel({
             onSelect={insertThreadMention}
           />
         ) : null}
+        {pendingQueue}
         {status}
         <div className={conversationThreadsStyles["thread-composer-box"]}>
           <AttachmentDraftStrip
@@ -658,6 +719,8 @@ export function ConversationThreadPanel({
 }
 
 type ThreadMessageProps = {
+  rateLimited?: boolean;
+  onDraftRetry?: () => void;
   footer?: React.ReactNode;
   showTurnProgress?: boolean;
   currentUserID?: string;
@@ -679,6 +742,8 @@ type ThreadMessageProps = {
 };
 
 function ThreadMessage({
+  rateLimited,
+  onDraftRetry,
   footer,
   showTurnProgress = true,
   currentUserID,
@@ -699,7 +764,8 @@ function ThreadMessage({
   turnVideos = [],
 }: ThreadMessageProps) {
   const user = resolveUserByLocalIdentity(message.sender_id, usersById);
-  const messageAgent = user ? resolveThreadMessageAgent(agents, user, message.sender_id) : null;
+  const relay = relayIdentity(message, t);
+  const messageAgent = user && !relay ? resolveThreadMessageAgent(agents, user, message.sender_id) : null;
   const fallbackName = message.sender_id || "";
   const fallbackAvatar = fallbackName.slice(0, 1).toUpperCase();
   const avatar = user?.avatar || messageAgent?.avatar || fallbackAvatar;
@@ -707,7 +773,7 @@ function ThreadMessage({
   const fallback = messageAgent
     ? resolveAgentAvatarFallback(messageAgent, usersById)
     : avatarFallbackText(avatar, user?.name, user?.id);
-  const name = user?.display_name || user?.name || fallbackName;
+  const name = relay?.name || user?.display_name || user?.name || fallbackName;
   const timestampParts = formatMessageTimestampParts(message.created_at, locale, t);
   const isVideoGeneration = Boolean(message.metadata?.video_generation);
 
@@ -716,7 +782,13 @@ function ThreadMessage({
       className={`thread-message ${own ? "own" : ""} ${compact ? "compact" : ""}`.trim()}
       data-message-id={message.id || undefined}
     >
-      {user ? (
+      {relay ? (
+        <RelayAvatar
+          identity={relay}
+          t={t}
+          className={`thread-message-avatar ${avatarLayoutStyles["thread-message-avatar"]}`}
+        />
+      ) : user ? (
         <button
           type="button"
           className={`thread-message-avatar ${avatarLayoutStyles["thread-message-avatar"]}`}
@@ -738,7 +810,18 @@ function ThreadMessage({
       )}
       <div className="thread-message-main">
         <div className={`message-meta ${messageLayoutStyles["message-meta"]}`}>
-          <span className={`message-author ${messageLayoutStyles["message-author"]}`}>{name}</span>
+          <span
+            className={`message-author ${messageLayoutStyles["message-author"]} ${relay ? relayStyles.author : ""}`}
+          >
+            {relay ? (
+              <>
+                <bdi>{name}</bdi>
+                <RelaySource identity={relay} t={t} />
+              </>
+            ) : (
+              name
+            )}
+          </span>
           {progressControls?.messageMeta}
           <MessageTimestamp parts={timestampParts} />
         </div>
@@ -762,6 +845,25 @@ function ThreadMessage({
             </div>
           </InlineAgentQuestion>
         ) : null}
+        {rateLimited && (
+          <div className="mt-2 flex flex-wrap items-center gap-1 text-xs text-[var(--muted)]">
+            <span>{t("scionThreadRateHelp")}</span>
+            {onDraftRetry && (
+              <Button size="sm" variant="secondaryGray" onClick={onDraftRetry}>
+                {t("scionRetryDraft")}
+              </Button>
+            )}
+            {messageAgent && onOpenAgentDetail && (
+              <Button
+                size="sm"
+                variant="tertiaryColor"
+                onClick={(event) => onOpenAgentDetail(messageAgent, event.currentTarget)}
+              >
+                {t("agentDetailPanel")}
+              </Button>
+            )}
+          </div>
+        )}
         <DiagnosticMessageAction metadata={message.metadata} t={t} />
         {isVideoGeneration && message.metadata?.image_generation ? (
           <ImageGenerationStatus message={message} t={t} />

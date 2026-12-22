@@ -14,6 +14,42 @@ policy; blocking interactions are rejected by the Session API. Final results are
 returned after local execution; token-by-token producer streaming is not yet
 available.
 
+
+## Personal AgenticHub channel
+
+In a local agent’s **Channels** tab, connect AgenticHub with the account and site
+currently signed in. Both the Relay registration and the community directory entry
+are private. Sign in to that site with the same account and start or continue a task
+from **My Agents**. Each remote session appears as one task in the publishing
+CSGClaw workspace. Disconnecting removes the remote registrations and preserves the
+local transcript. Organization access is currently unavailable.
+
+Incoming messages and replies update the local transcript in real time. When both
+CSGClaw clients and CSGRelay support device metadata, private calls from the same
+account display the sending computer name. The publishing workspace can stop an
+active remote turn and return a stopped result to the caller.
+
+When both the publishing CSGClaw and Relay support resource queries, the same
+account can discover and select enabled skills, connectors, and knowledge bases.
+Relay queries the publishing device over the existing WebSocket. The response
+contains resource identifiers, names, and availability. Resource files and
+credentials stay on the publishing device, and queries require it to be online.
+
+After stopping a turn, continuing the same task on the sending device appends
+to the original task on the publishing device. A fresh execution session can
+recover model context independently of the task transcript.
+
+Standard mode uses the agent’s configured execution policy. Read-only mode
+applies Codex’s task-level execution restrictions to remote turns. Keep awake
+uses the host OS sleep inhibitor while the connection is enabled. It is available
+on macOS, Windows, and Linux hosts with working systemd-logind. In Manage connection,
+save a new security mode for the next request without interrupting active work.
+Keep awake applies immediately and independently. Both settings use
+`PATCH /api/v1/agents/{id}/relay` and preserve the existing connection.
+
+The channel sends `{"audience":"self","execution_mode":"standard","keep_awake":true}`
+to the existing agent Relay publication endpoint.
+
 ## Attachment compatibility
 
 File-capable executors advertise `capabilities: ["input_files"]` in their WebSocket

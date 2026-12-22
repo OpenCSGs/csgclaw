@@ -1,6 +1,6 @@
 .message-list-new-messages {
   position: absolute;
-  bottom: 16px;
+  bottom: calc(16px + var(--chat-composer-overlap, 0px));
   left: 50%;
   z-index: var(--z-page-popover);
   transform: translateX(-50%);
@@ -21,17 +21,6 @@
   border-color: var(--primary);
   background: var(--primary);
   color: var(--on-primary);
-}
-
-.message-event-text {
-  max-width: min(100%, 560px);
-  padding: 2px 14px;
-  color: var(--muted);
-  font-size: 13px;
-  line-height: 1.55;
-  text-align: center;
-  overflow-wrap: anywhere;
-  white-space: normal;
 }
 
 .message-timestamp {

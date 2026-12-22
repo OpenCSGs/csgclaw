@@ -1,6 +1,10 @@
+import relayStyles from "./RelayIdentity.module.css";
+import { relayIdentity } from "./relayAuthor";
+import { RelayAvatar, RelaySource } from "./RelayIdentity";
+import { scionSummaryText } from "@/models/scionProgress";
 import type { MessageOutlineEntry } from "@/models/conversations";
 import { ArrowDown } from "lucide-react";
-import { messageCompaction } from "@/models/contextCompaction";
+import { buildConversationRows, ConversationEvents } from "./ConversationEvents";
 import { ContextCompactionCard } from "@/components/business/ContextCompactionCard";
 import { Button } from "@/components/ui";
 import { useConversationMemory, conversationMemoryAgent } from "./useConversationMemory";
@@ -34,11 +38,9 @@ import type {
 import { IconImage } from "@/components/business/Icons";
 import { isAgentAvailable, resolveAgentAvatarFallback, type AgentLike } from "@/models/agents";
 import {
-  formatEventMessage,
   formatMessageTimestampParts,
   formatThreadReplyCount,
   indexVideoMessagesByTurn,
-  isEventMessage,
   localIdentitiesMatch,
   resolveUserByLocalIdentity,
   threadHasReplies,
@@ -55,6 +57,8 @@ import type { ThemeMode } from "@/shared/theme/theme";
 import { MessageTimestamp, MessageTimeDivider } from "./MessageTime";
 import { MessageAttachments } from "./ConversationAttachments";
 import { ConversationMessageActions } from "./ConversationMessageActions";
+import { MessageSelectionMenu, useMessageSelectionMenu } from "./MessageSelectionMenu";
+import type { MessageSelection } from "./MessageSelectionMenu";
 import { shouldShowMessageDateDivider } from "./messageTimeUtils";
 import type { VoidOrPromise } from "./types";
 import { VideoGenerationCard } from "./VideoGenerationCard";
@@ -72,6 +76,7 @@ export type ConversationMessageListProps = {
   conversation: IMConversation;
   currentUserID?: string;
   emptyStateSlot?: ReactNode;
+  progressSlot?: ReactNode;
   headerSlot?: ReactNode;
   footerSlot?: ReactNode;
   hasNewMessages?: boolean;
@@ -94,6 +99,7 @@ export type ConversationMessageListProps = {
   onPreviewUser: (user: IMUser, anchor: HTMLElement) => void;
   onPreviewAttachment?: (request: DocumentPreviewRequest) => void;
   onCitationSelect?: CitationSelectHandler;
+  onQuoteSelection?: (selection: MessageSelection) => void;
   t: TranslateFn;
   theme: ThemeMode;
   usersById: UsersById;
@@ -107,6 +113,7 @@ export function ConversationMessageList(props: ConversationMessageListProps) {
   const onOpenAgentDetail = useEventCallback(props.onOpenAgentDetail);
   const onPreviewAttachment = useEventCallback(props.onPreviewAttachment);
   const onCitationSelect = useEventCallback(props.onCitationSelect);
+  const onQuoteSelection = useEventCallback(props.onQuoteSelection);
   return (
     <MessageListContent
       {...props}
@@ -116,6 +123,7 @@ export function ConversationMessageList(props: ConversationMessageListProps) {
       onOpenAgentDetail={props.onOpenAgentDetail ? onOpenAgentDetail : undefined}
       onPreviewAttachment={props.onPreviewAttachment ? onPreviewAttachment : undefined}
       onCitationSelect={props.onCitationSelect ? onCitationSelect : undefined}
+      onQuoteSelection={props.onQuoteSelection ? onQuoteSelection : undefined}
     />
   );
 }
@@ -125,6 +133,7 @@ const MessageListContent = memo(function MessageListContent({
   conversation,
   currentUserID = "",
   emptyStateSlot,
+  progressSlot,
   headerSlot,
   footerSlot,
   hasNewMessages,
@@ -151,8 +160,11 @@ const MessageListContent = memo(function MessageListContent({
   onPreviewUser,
   onPreviewAttachment,
   onCitationSelect,
+  onQuoteSelection,
 }: ConversationMessageListProps) {
   const lastScrollTop = useRef(0);
+  const selectionMenuRef = useRef<HTMLDivElement | null>(null);
+  const selectionMenu = useMessageSelectionMenu(messageListRef, selectionMenuRef);
   const memory = useConversationMemory(
     conversationMemoryAgent(conversation, agents, currentUserID, usersById),
     conversation.id,
@@ -172,9 +184,15 @@ const MessageListContent = memo(function MessageListContent({
   const displayMessages = useMemo(
     () =>
       transcript.messages.filter(
-        (message) => !hiddenTranscripts.has(message) || (!conversation.cloud_agent && threadHasReplies(message.thread)),
+        (message) =>
+          !emptyCompletedProgress(message) &&
+          (!hiddenTranscripts.has(message) || (!conversation.cloud_agent && threadHasReplies(message.thread))),
       ),
     [transcript.messages, hiddenTranscripts, conversation.cloud_agent],
+  );
+  const rows = useMemo(
+    () => buildConversationRows(displayMessages, hiddenTranscripts),
+    [displayMessages, hiddenTranscripts],
   );
   const videosByTurn = useMemo(() => indexVideoMessagesByTurn(displayMessages), [displayMessages]);
 
@@ -190,7 +208,11 @@ const MessageListContent = memo(function MessageListContent({
   }, [displayMessages, hiddenTranscripts, agents, usersById, messageOutline, conversation.messages, t]);
 
   return (
-    <div className={`conversation-message-area ${timelineStyles.area}`}>
+    <div
+      className={`conversation-message-area ${timelineStyles.area}`}
+      style={progressSlot ? { gridTemplateRows: "auto minmax(0, 1fr)" } : undefined}
+    >
+      {progressSlot}
       <section
         ref={messageListRef}
         className={`messages ${messageLayoutStyles["messages"]}`}
@@ -247,8 +269,7 @@ const MessageListContent = memo(function MessageListContent({
             className={conversationMessageListStyles["emptyCard"]}
           />
         ) : null}
-        {displayMessages.map((message, index) => {
-          if (emptyCompletedProgress(message)) return null;
+        {rows.map(({ message, index, events, compaction }) => {
           const timestampParts = formatMessageTimestampParts(message.created_at, locale, t);
           const previousMessage = displayMessages[index - 1];
           const showDivider = shouldShowMessageDateDivider(previousMessage, message);
@@ -266,17 +287,19 @@ const MessageListContent = memo(function MessageListContent({
             );
           }
 
-          const compaction = messageCompaction(message);
           if (compaction) return <ContextCompactionCard key={message.id} operation={compaction} t={t} />;
-          if (isEventMessage(message)) {
+          if (events) {
             return (
-              <Fragment key={message.id || `event-${index}`}>
+              <Fragment key={`${conversation.id}:event:${message.id || index}`}>
                 {showDivider ? <MessageTimeDivider parts={timestampParts} /> : null}
-                <div className="message-event-row">
-                  <div className={conversationMessageListStyles["message-event-text"]}>
-                    {formatEventMessage(message, usersById, locale)}
-                  </div>
-                </div>
+                <ConversationEvents
+                  events={events}
+                  locale={locale}
+                  usersById={usersById}
+                  t={t}
+                  scionRoom={conversation}
+                  currentUserID={currentUserID}
+                />
               </Fragment>
             );
           }
@@ -284,12 +307,15 @@ const MessageListContent = memo(function MessageListContent({
           if (!user) {
             return null;
           }
+          const relay = relayIdentity(message, t);
           const authorName =
-            user.display_name || (user.role === "cloud" ? userDisplayName(message.sender_id, usersById) : user.name);
+            relay?.name ||
+            user.display_name ||
+            (user.role === "cloud" ? userDisplayName(message.sender_id, usersById) : user.name);
           const own = localIdentitiesMatch(message.sender_id, currentUserID);
           const collapsible = own || collaboration;
-          const isAdmin = user?.role === "admin";
-          const messageAgent = resolveMessageAgent(agents, user, message.sender_id);
+          const isAdmin = !relay && user?.role === "admin";
+          const messageAgent = relay ? undefined : resolveMessageAgent(agents, user, message.sender_id);
           const messageAgentRunning = isAgentAvailable(messageAgent);
           const messageAvatar = user.avatar || messageAgent?.avatar;
           const messageAvatarFallback = messageAgent
@@ -309,32 +335,53 @@ const MessageListContent = memo(function MessageListContent({
               <div
                 className={`message-row ${own ? "own" : ""} ${isAdmin ? "admin" : ""}`.trim()}
                 data-message-id={message.id || undefined}
+                // Read by the selection menu so a quote chip can say who said it,
+                // and when, exactly as the row shows it.
+                data-message-author={authorName}
+                data-message-time={timestampParts.shortLabel || undefined}
               >
-                <button
-                  type="button"
-                  className={`avatar ${avatarLayoutStyles["avatar"]} avatar-button ${avatarLayoutStyles["avatar-button"]}`}
-                  aria-label={`${t(messageAgent ? "agentDetailPanel" : "profilePreview")} ${authorName}`}
-                  onClick={(event) => {
-                    if (messageAgent && onOpenAgentDetail) {
-                      onOpenAgentDetail(messageAgent, event.currentTarget);
-                      return;
-                    }
-                    onPreviewUser(user, event.currentTarget);
-                  }}
-                >
-                  <AgentAvatarContent avatar={messageAvatar} fallback={messageAvatarFallback} />
-                  {messageAgent ? (
-                    <span
-                      className={`message-avatar-status ${messageAgentRunning ? "online" : ""}`}
-                      aria-hidden="true"
-                    />
-                  ) : null}
-                </button>
+                {relay ? (
+                  <RelayAvatar
+                    identity={relay}
+                    t={t}
+                    className={`avatar ${avatarLayoutStyles["avatar"]} avatar-button ${avatarLayoutStyles["avatar-button"]}`}
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    className={`avatar ${avatarLayoutStyles["avatar"]} avatar-button ${avatarLayoutStyles["avatar-button"]}`}
+                    aria-label={`${t(messageAgent ? "agentDetailPanel" : "profilePreview")} ${authorName}`}
+                    onClick={(event) => {
+                      if (messageAgent && onOpenAgentDetail) {
+                        onOpenAgentDetail(messageAgent, event.currentTarget);
+                        return;
+                      }
+                      onPreviewUser(user, event.currentTarget);
+                    }}
+                  >
+                    <AgentAvatarContent avatar={messageAvatar} fallback={messageAvatarFallback} />
+                    {messageAgent ? (
+                      <span
+                        className={`message-avatar-status ${messageAgentRunning ? "online" : ""}`}
+                        aria-hidden="true"
+                      />
+                    ) : null}
+                  </button>
+                )}
                 <div className={`message-card ${messageLayoutStyles["message-card"]}`}>
                   <div className={`message-meta ${messageLayoutStyles["message-meta"]}`}>
-                    <span className={`message-author ${messageLayoutStyles["message-author"]}`}>
-                      {authorName}
-                      {user.agent_state && (
+                    <span
+                      className={`message-author ${messageLayoutStyles["message-author"]} ${relay ? relayStyles.author : ""}`}
+                    >
+                      {relay ? (
+                        <>
+                          <bdi>{authorName}</bdi>
+                          <RelaySource identity={relay} t={t} />
+                        </>
+                      ) : (
+                        authorName
+                      )}
+                      {!relay && user.agent_state && (
                         <small>
                           {" "}
                           · {t(user.agent_state === "archived" ? "agentStateArchived" : "agentStateDeleted")}
@@ -356,7 +403,11 @@ const MessageListContent = memo(function MessageListContent({
                       <div className={`message-bubble ${messageLayoutStyles["message-bubble"]}`}>
                         <MessageContent
                           key={`${message.id}:${theme}`}
-                          content={message.content}
+                          content={
+                            conversation.scion_repository && messageAgent
+                              ? scionSummaryText(message.content)
+                              : message.content
+                          }
                           message={message}
                           allowLegacyToolFormat={Boolean(messageAgent)}
                           showTurnProgress={!collaboration}
@@ -454,6 +505,13 @@ const MessageListContent = memo(function MessageListContent({
           );
         })}
         {footerSlot}
+        <MessageSelectionMenu
+          menu={selectionMenu.menu}
+          menuRef={selectionMenuRef}
+          onQuote={onQuoteSelection}
+          onDismiss={selectionMenu.close}
+          t={t}
+        />
       </section>
       {onFollowLatest && (hasNewMessages || isAwayFromBottom) ? (
         <button

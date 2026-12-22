@@ -30,6 +30,20 @@ function streamingFrame(reasoning: string, content = "\u200b", status = "running
   );
 }
 
+describe("chat Markdown", () => {
+  it.each([false, true])("preserves heading levels and rich content with enableLongMessageCollapse=%s", (collapse) => {
+    const title = "CSGClaw Skill 修复意见：Team Task → Team Room Task，补齐 GUI 可见性与过程进展";
+    const content = [`# ${title}`, "---", "## 适用对象", "- 使用 `csgclaw` 的智能体", "> 保留任务进展"].join("\n\n");
+    render(<MessageContent t={translate} content={content} enableLongMessageCollapse={collapse} />);
+
+    expect(screen.getByRole("heading", { level: 1, name: title })).toBeVisible();
+    expect(screen.getByRole("heading", { level: 2, name: "适用对象" })).toBeVisible();
+    expect(screen.getByRole("separator")).toBeVisible();
+    expect(screen.getByRole("listitem")).toHaveTextContent("使用 csgclaw 的智能体");
+    expect(screen.getByText("保留任务进展")).toBeVisible();
+  });
+});
+
 describe("streaming agent messages", () => {
   it("reveals appended reasoning and answer text with just one active cursor, then renders the final Markdown", () => {
     vi.useFakeTimers();

@@ -148,6 +148,11 @@
   white-space: nowrap;
 }
 
+.model-list-name[aria-disabled="true"] {
+  color: var(--csgclaw-ui-muted);
+  cursor: not-allowed;
+}
+
 .model-list-name:focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 2px;

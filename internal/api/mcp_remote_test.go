@@ -57,7 +57,7 @@ func TestHandleRemoteMCPServersUsesConfiguredOfficialHub(t *testing.T) {
 	t.Setenv("CSGHUB_API_BASE_URL", remote.URL)
 	t.Setenv("CSGHUB_USER_TOKEN", "hub-token")
 	previousToken := remoteMCPHubAccessToken
-	remoteMCPHubAccessToken = func() (string, error) { return "hub-token", nil }
+	remoteMCPHubAccessToken = func(*http.Request, string) (string, error) { return "hub-token", nil }
 	t.Cleanup(func() { remoteMCPHubAccessToken = previousToken })
 	t.Cleanup(stubAuthStatus(func(*http.Request) (auth.Status, error) { return auth.Status{}, nil }))
 
@@ -114,7 +114,7 @@ func TestHandleRemoteMCPServersKeepsPagingAfterFilteringMalformedSummaries(t *te
 	t.Setenv("CSGHUB_API_BASE_URL", remote.URL)
 	t.Setenv("CSGHUB_USER_TOKEN", "hub-token")
 	previousToken := remoteMCPHubAccessToken
-	remoteMCPHubAccessToken = func() (string, error) { return "hub-token", nil }
+	remoteMCPHubAccessToken = func(*http.Request, string) (string, error) { return "hub-token", nil }
 	t.Cleanup(func() { remoteMCPHubAccessToken = previousToken })
 	t.Cleanup(stubAuthStatus(func(*http.Request) (auth.Status, error) { return auth.Status{}, nil }))
 
@@ -160,7 +160,7 @@ func TestHandleRemoteMCPServersMapsUpstreamUnauthorizedToLoginRequired(t *testin
 	t.Cleanup(remote.Close)
 	t.Setenv("CSGHUB_API_BASE_URL", remote.URL)
 	previousToken := remoteMCPHubAccessToken
-	remoteMCPHubAccessToken = func() (string, error) { return "expired-token", nil }
+	remoteMCPHubAccessToken = func(*http.Request, string) (string, error) { return "expired-token", nil }
 	t.Cleanup(func() { remoteMCPHubAccessToken = previousToken })
 	t.Cleanup(stubAuthStatus(func(*http.Request) (auth.Status, error) { return auth.Status{}, nil }))
 
@@ -179,6 +179,7 @@ func TestHandleRemoteMCPServersMapsUpstreamUnauthorizedToLoginRequired(t *testin
 
 func TestHandleInstallRemoteMCPServerResolvesDetailsServerSide(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", t.TempDir())
 	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if got, want := r.URL.Path, "/api/v1/agent/mcp-servers/builtin:calendar"; got != want {
 			t.Fatalf("path = %q, want %q", got, want)
@@ -192,7 +193,7 @@ func TestHandleInstallRemoteMCPServerResolvesDetailsServerSide(t *testing.T) {
 	t.Setenv("CSGHUB_API_BASE_URL", remote.URL)
 	t.Setenv("CSGHUB_USER_TOKEN", "hub-token")
 	previousToken := remoteMCPHubAccessToken
-	remoteMCPHubAccessToken = func() (string, error) { return "hub-token", nil }
+	remoteMCPHubAccessToken = func(*http.Request, string) (string, error) { return "hub-token", nil }
 	t.Cleanup(func() { remoteMCPHubAccessToken = previousToken })
 	t.Cleanup(stubAuthStatus(func(*http.Request) (auth.Status, error) { return auth.Status{}, nil }))
 
@@ -251,7 +252,7 @@ func TestHandleInstallRemoteMCPServerTimesOutEntireInstallation(t *testing.T) {
 	t.Cleanup(remote.Close)
 	t.Setenv("CSGHUB_API_BASE_URL", remote.URL)
 	previousToken := remoteMCPHubAccessToken
-	remoteMCPHubAccessToken = func() (string, error) { return "hub-token", nil }
+	remoteMCPHubAccessToken = func(*http.Request, string) (string, error) { return "hub-token", nil }
 	t.Cleanup(func() { remoteMCPHubAccessToken = previousToken })
 	previousTimeout := remoteMCPInstallTimeout
 	remoteMCPInstallTimeout = 50 * time.Millisecond
@@ -277,13 +278,14 @@ func TestHandleInstallRemoteMCPServerTimesOutEntireInstallation(t *testing.T) {
 
 func TestHandleInstallRemoteMCPServerHardDeadlineRejectsLateProbe(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", t.TempDir())
 	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = fmt.Fprint(w, `{"data":{"id":"slow","name":"slow-mcp","protocol":"streamable-http","url":"https://mcp.example.test/slow"}}`)
 	}))
 	t.Cleanup(remote.Close)
 	t.Setenv("CSGHUB_API_BASE_URL", remote.URL)
 	previousToken := remoteMCPHubAccessToken
-	remoteMCPHubAccessToken = func() (string, error) { return "hub-token", nil }
+	remoteMCPHubAccessToken = func(*http.Request, string) (string, error) { return "hub-token", nil }
 	t.Cleanup(func() { remoteMCPHubAccessToken = previousToken })
 	previousTimeout := remoteMCPInstallTimeout
 	remoteMCPInstallTimeout = 50 * time.Millisecond
@@ -315,6 +317,7 @@ func TestHandleInstallRemoteMCPServerHardDeadlineRejectsLateProbe(t *testing.T) 
 
 func TestInstallRemoteMCPGatewayUsesCurrentLoginWithoutPersistingToken(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", t.TempDir())
 	t.Setenv("CSGHUB_USER_TOKEN", "runner-token")
 	t.Setenv("CSGHUB_ACCESS_TOKEN", "")
 	const loginToken = "test-current-login-token"
@@ -342,6 +345,9 @@ func TestInstallRemoteMCPGatewayUsesCurrentLoginWithoutPersistingToken(t *testin
 	}))
 	defer remote.Close()
 
+	previousStore := auth.Default().Store
+	auth.Default().Store = auth.NewStore(filepath.Join(t.TempDir(), "state.json"))
+	t.Cleanup(func() { auth.Default().Store = previousStore })
 	store := auth.Default().Store
 	if err := store.Save(auth.Record{Account: auth.Account{BaseURL: remote.URL}, Tokens: auth.Tokens{AccessToken: loginToken}}); err != nil {
 		t.Fatal(err)

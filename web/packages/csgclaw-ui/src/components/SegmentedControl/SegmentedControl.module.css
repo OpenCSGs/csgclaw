@@ -60,6 +60,41 @@
 .csg-segmented-control[data-variant="text"] .csg-segmented-control-item:active:not(:disabled) {
   color: var(--csgclaw-ui-accent-text);
 }
+.csg-segmented-control[data-variant="pill"] {
+  flex-wrap: wrap;
+  gap: calc(var(--csgclaw-ui-space-1) + var(--csgclaw-ui-space-0-5));
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.csg-segmented-control[data-variant="pill"] .csg-segmented-control-item {
+  gap: calc(var(--csgclaw-ui-space-1) + var(--csgclaw-ui-space-0-5));
+  padding-inline: var(--csgclaw-ui-space-3);
+  border-color: var(--csgclaw-ui-line);
+  border-radius: var(--csgclaw-ui-radius-full);
+  background: var(--csgclaw-ui-panel);
+}
+
+.csg-segmented-control[data-variant="pill"][data-size="sm"] .csg-segmented-control-item {
+  min-height: 30px;
+  font-weight: var(--csgclaw-ui-font-weight-normal);
+}
+
+.csg-segmented-control[data-variant="pill"] .csg-segmented-control-item:hover:not(:disabled, [aria-checked="true"]) {
+  border-color: color-mix(in srgb, var(--csgclaw-ui-primary) 40%, var(--csgclaw-ui-line));
+}
+
+.csg-segmented-control[data-variant="pill"] .csg-segmented-control-item[aria-checked="true"] {
+  border-color: color-mix(in srgb, var(--csgclaw-ui-primary) 45%, var(--csgclaw-ui-line));
+  background: var(--csgclaw-ui-control-selected-background);
+  color: var(--csgclaw-ui-accent-text);
+}
+
+.csg-segmented-control[data-variant="pill"] .csg-segmented-control-item[aria-checked="true"]:not(:focus-visible) {
+  box-shadow: none;
+}
+
 .csg-segmented-control-item:focus-visible {
   outline: none;
   box-shadow: var(--csgclaw-ui-focus-ring);

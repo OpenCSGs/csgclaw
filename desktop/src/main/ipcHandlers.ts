@@ -14,6 +14,7 @@ import {
   type DesktopUpdateChannel,
 } from "../shared/desktopBridge.types";
 import { parseDesktopThemeSource } from "../shared/desktopTheme";
+import { translateDesktopMessage, type DesktopLocale } from "./desktopMessages";
 import {
   isSafeHTTPSURL,
   isSafeWebURL,
@@ -23,6 +24,7 @@ import type { SidecarSupervisor } from "./sidecar/SidecarSupervisor";
 import type { DesktopUpdater } from "./updater";
 import { TurnNotifications } from "./turnNotifications";
 import { restoreWindowFocusAfterDialog } from "./focusRecovery";
+import { DriveDownloads } from "./driveDownloads";
 
 const confirmedCustomOAuthHosts = new Set<string>();
 
@@ -35,8 +37,10 @@ export function registerIPCHandlers(
   showWindow: () => void,
   setThemeSource: (theme: DesktopThemeSource) => void,
   setLocale: (locale: "zh" | "en") => void,
+  getLocale: () => DesktopLocale,
   notifyRendererReady: () => void,
 ): () => void {
+  const driveDownloads = new DriveDownloads();
   const notifications = new TurnNotifications((roomID) => {
     showWindow();
     getWindow()?.webContents.send(DesktopIPC.turnNotificationClick, roomID);
@@ -54,6 +58,10 @@ export function registerIPCHandlers(
     }
   };
 
+  ipcMain.handle(DesktopIPC.driveDownload, (event, request) => {
+    assertSender(event);
+    return driveDownloads.handle(event.sender, getAllowedOrigin(), app.getPath("downloads"), request);
+  });
   ipcMain.handle(DesktopIPC.getRuntimeInfo, (event) => {
     assertSender(event);
     return {
@@ -70,7 +78,7 @@ export function registerIPCHandlers(
     if (!window) {
       throw new Error("Desktop window is unavailable.");
     }
-    if (!(await authorizeOAuthHost(window, parsed.purpose, parsed.url))) {
+    if (!(await authorizeOAuthHost(window, parsed.purpose, parsed.url, getLocale()))) {
       return { opened: false };
     }
     await shell.openExternal(parsed.url, { activate: true });
@@ -88,9 +96,20 @@ export function registerIPCHandlers(
     await updater.checkForUpdates();
     return updater.currentStatus();
   });
-  ipcMain.handle(DesktopIPC.installDownloadedUpdate, async (event) => {
+  ipcMain.handle(DesktopIPC.getUpdateStorage, (event) => {
     assertSender(event);
-    await updater.installDownloadedUpdate();
+    return updater.getUpdateStorage();
+  });
+  ipcMain.handle(DesktopIPC.cleanUpdateStorage, async (event, kind: unknown) => {
+    assertSender(event);
+    if (kind !== "versions" && kind !== "cache") {
+      throw new Error("Unknown desktop cleanup category.");
+    }
+    await updater.cleanUpdateStorage(kind);
+  });
+  ipcMain.handle(DesktopIPC.installDownloadedUpdate, async (event, keepPrevious: unknown) => {
+    assertSender(event);
+    await updater.installDownloadedUpdate(keepPrevious !== false);
   });
   ipcMain.handle(DesktopIPC.restartSidecar, async (event) => {
     assertSender(event);
@@ -126,12 +145,16 @@ export function registerIPCHandlers(
   });
 
   return () => {
+    driveDownloads.dispose();
+    ipcMain.removeHandler(DesktopIPC.driveDownload);
     notifications.dispose();
     ipcMain.removeHandler(DesktopIPC.showTurnNotification);
     ipcMain.removeHandler(DesktopIPC.getRuntimeInfo);
     ipcMain.removeHandler(DesktopIPC.openOAuth);
     ipcMain.removeHandler(DesktopIPC.restoreFocusAfterDialog);
     ipcMain.removeHandler(DesktopIPC.checkForUpdates);
+    ipcMain.removeHandler(DesktopIPC.getUpdateStorage);
+    ipcMain.removeHandler(DesktopIPC.cleanUpdateStorage);
     ipcMain.removeHandler(DesktopIPC.installDownloadedUpdate);
     ipcMain.removeHandler(DesktopIPC.restartSidecar);
     ipcMain.removeHandler(DesktopIPC.notifyRendererReady);
@@ -175,6 +198,7 @@ async function authorizeOAuthHost(
   window: BrowserWindow,
   purpose: OAuthPurpose,
   rawURL: string,
+  locale: DesktopLocale,
 ): Promise<boolean> {
   const hostname = new URL(rawURL).hostname.toLowerCase();
   if (purpose === "github-connector") {
@@ -189,13 +213,16 @@ async function authorizeOAuthHost(
     }
     const result = await dialog.showMessageBox(window, {
       type: "question",
-      buttons: ["Open in Browser", "Cancel"],
+      buttons: [
+        translateDesktopMessage(locale, "oauthOpenButton"),
+        translateDesktopMessage(locale, "oauthCancelButton"),
+      ],
       defaultId: 1,
       cancelId: 1,
       noLink: true,
-      title: "Open GitLab authentication site?",
-      message: `CSGClaw wants to open ${hostname} in your browser.`,
-      detail: "Only continue if this is the GitLab instance you configured.",
+      title: translateDesktopMessage(locale, "oauthGitLabTitle"),
+      message: translateDesktopMessage(locale, "oauthMessage", { hostname }),
+      detail: translateDesktopMessage(locale, "oauthGitLabDetail"),
     });
     if (result.response !== 0) return false;
     confirmedCustomOAuthHosts.add(hostname);
@@ -206,13 +233,16 @@ async function authorizeOAuthHost(
   }
   const result = await dialog.showMessageBox(window, {
     type: "question",
-    buttons: ["Open in Browser", "Cancel"],
+    buttons: [
+      translateDesktopMessage(locale, "oauthOpenButton"),
+      translateDesktopMessage(locale, "oauthCancelButton"),
+    ],
     defaultId: 1,
     cancelId: 1,
     noLink: true,
-    title: "Open authentication site?",
-    message: `CSGClaw wants to open ${hostname} in your browser.`,
-    detail: "Only continue if this is the OpenCSG environment you selected.",
+    title: translateDesktopMessage(locale, "oauthGenericTitle"),
+    message: translateDesktopMessage(locale, "oauthMessage", { hostname }),
+    detail: translateDesktopMessage(locale, "oauthGenericDetail"),
   });
   if (result.response !== 0) {
     return false;

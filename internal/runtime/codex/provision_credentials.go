@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -14,6 +15,8 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+
+	agentruntime "csgclaw/internal/runtime"
 )
 
 type credentialFileSnapshot struct {
@@ -22,11 +25,10 @@ type credentialFileSnapshot struct {
 	mode   os.FileMode
 }
 
-func (r *Runtime) provisionWorkspaceCredentials(ctx context.Context, workspace string, environment []string, credentials map[string]string, previous []string, initShell string) error {
+func (r *Runtime) provisionWorkspaceCredentials(ctx context.Context, workspace string, environment []string, req agentruntime.ProvisionRequest) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	workspace = strings.TrimSpace(workspace)
 	if workspace == "" {
 		return fmt.Errorf("Codex workspace is required for Runtime credentials")
 	}
@@ -39,11 +41,11 @@ func (r *Runtime) provisionWorkspaceCredentials(ctx context.Context, workspace s
 	}
 	defer root.Close()
 
-	normalized, err := normalizeCredentialFiles(credentials)
+	normalized, err := normalizeCredentialFiles(req.Credentials)
 	if err != nil {
 		return err
 	}
-	previousPaths, err := normalizeCredentialPaths(previous)
+	previousPaths, err := normalizeCredentialPaths(req.PreviousCredentials)
 	if err != nil {
 		return err
 	}
@@ -97,12 +99,21 @@ func (r *Runtime) provisionWorkspaceCredentials(ctx context.Context, workspace s
 		if err := atomicWriteCredential(root, name, []byte(content), 0o600); err != nil {
 			return rollback(fmt.Errorf("write Runtime credential %q: %w", name, err))
 		}
+		if req.VerifyCredentialWrites {
+			written, err := root.ReadFile(name)
+			if err != nil {
+				return rollback(err)
+			}
+			if !bytes.Equal(written, []byte(content)) {
+				return rollback(fmt.Errorf("verify migrated credential %q: content differs", name))
+			}
+		}
 	}
 
-	if strings.TrimSpace(initShell) == "" {
+	if strings.TrimSpace(req.InitShell) == "" {
 		return nil
 	}
-	if err := r.runInitShell(ctx, workspace, initShell, environment); err != nil {
+	if err := r.runInitShell(ctx, workspace, req.InitShell, environment); err != nil {
 		return rollback(err)
 	}
 	return nil

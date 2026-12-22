@@ -31,6 +31,7 @@ import (
 )
 
 type Service struct {
+	autoRoutes                    autoRoutes
 	defaults                      config.ModelConfig
 	agents                        AgentProfileReader
 	client                        *http.Client
@@ -208,6 +209,35 @@ func (s *Service) ChatCompletionsStream(ctx context.Context, botID string, body 
 	return captureRuntimeResponse(ctx, response, callErr)
 }
 
+// Messages bridges Anthropic Messages requests from DSH 0.1.7+ to the model
+// provider's configured wire protocol.
+func (s *Service) Messages(ctx context.Context, botID string, body []byte) (*UpstreamResponse, error) {
+	profile, err := s.resolveProfile(ctx, botID)
+	if err != nil {
+		return nil, err
+	}
+	profile = upstreamModelProfile(profile)
+	if profile.APIProtocol == modelpreset.Responses {
+		return nil, &HTTPError{
+			Status: http.StatusBadGateway,
+			Message: fmt.Sprintf(
+				"model %q uses the %q protocol, which cannot be translated into the Anthropic Messages requests sent by DSH 0.1.7+; switch the model API protocol to %q or %q",
+				profile.ModelID,
+				modelpreset.Responses,
+				modelpreset.ChatCompletions,
+				modelpreset.AnthropicMessages,
+			),
+		}
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return nil, &HTTPError{Status: http.StatusBadRequest, Message: "invalid Anthropic Messages request body"}
+	}
+	ctx = s.withModelRequestContext(ctx, botID, profile, body)
+	response, callErr := s.forwardProtocol(ctx, profile, payload, "claude")
+	return captureRuntimeResponse(ctx, response, callErr)
+}
+
 func (s *Service) Responses(ctx context.Context, botID string, body []byte) (*UpstreamResponse, error) {
 	profile, err := s.resolveProfile(ctx, botID)
 	if err != nil {
@@ -276,7 +306,14 @@ func (s *Service) ResponsesWebsocket(w http.ResponseWriter, r *http.Request, bot
 		dialCtx = ctx
 		defer span.End()
 	}
-	upstream, _, err := responsesWebsocketDialer.DialContext(dialCtx, upstreamURL, headers)
+	upstream, handshake, err := responsesWebsocketDialer.DialContext(dialCtx, upstreamURL, headers)
+	if err != nil && handshake != nil && handshake.StatusCode == http.StatusUnauthorized && profile.Provider == agent.ProviderCSGHub {
+		_ = handshake.Body.Close()
+		if replacement, _ := s.retryOpenCSGKey(dialCtx, baseURL, apiKey); replacement != "" {
+			headers.Set("Authorization", "Bearer "+replacement)
+			upstream, _, err = responsesWebsocketDialer.DialContext(dialCtx, upstreamURL, headers)
+		}
+	}
 	if err != nil {
 		writeResponsesWebsocketClose(downstream, websocket.CloseTryAgainLater, fmt.Sprintf("dial upstream responses websocket: %v", err))
 		return nil
@@ -323,10 +360,6 @@ func (s *Service) resolveProfile(ctx context.Context, botID string) (agent.Agent
 }
 
 func (s *Service) forwardRemoteChat(ctx context.Context, profile agent.AgentProfile, body []byte) (*UpstreamResponse, error) {
-	return s.forwardRemoteChatWithAuthRefresh(ctx, profile, body, true)
-}
-
-func (s *Service) forwardRemoteChatWithAuthRefresh(ctx context.Context, profile agent.AgentProfile, body []byte, allowAuthRefresh bool) (*UpstreamResponse, error) {
 	var payload map[string]any
 	if err := json.Unmarshal(body, &payload); err != nil {
 		return nil, &HTTPError{Status: http.StatusBadRequest, Message: fmt.Sprintf("decode request: %v", err)}
@@ -354,15 +387,9 @@ func (s *Service) forwardRemoteChatWithAuthRefresh(ctx context.Context, profile 
 		return nil, &HTTPError{Status: http.StatusInternalServerError, Message: fmt.Sprintf("build upstream request: %v", err)}
 	}
 
-	resp, err := s.modelRequest(req, payloadBool(payload["stream"]))
+	resp, err := s.profileModelRequest(req, payloadBool(payload["stream"]), profile.Provider, baseURL)
 	if err != nil {
 		return nil, &HTTPError{Status: http.StatusBadGateway, Message: fmt.Sprintf("send upstream request: %v", err)}
-	}
-	if allowAuthRefresh && resp.StatusCode == http.StatusUnauthorized && profile.Provider == agent.ProviderCSGHub {
-		if _, _, refreshed := s.refreshOpenCSGAIGatewayCredentials(ctx, apiKey); refreshed {
-			_ = resp.Body.Close()
-			return s.forwardRemoteChatWithAuthRefresh(ctx, profile, body, false)
-		}
 	}
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		return compactUpstreamErrorStream(resp, OpenCSGBillingURL(profile))
@@ -384,10 +411,6 @@ func (s *Service) forwardRemoteChatWithAuthRefresh(ctx context.Context, profile 
 }
 
 func (s *Service) forwardRemoteResponses(ctx context.Context, profile agent.AgentProfile, body []byte) (*UpstreamResponse, error) {
-	return s.forwardRemoteResponsesWithAuthRefresh(ctx, profile, body, true)
-}
-
-func (s *Service) forwardRemoteResponsesWithAuthRefresh(ctx context.Context, profile agent.AgentProfile, body []byte, allowAuthRefresh bool) (*UpstreamResponse, error) {
 	var payload map[string]any
 	if err := json.Unmarshal(body, &payload); err != nil {
 		return nil, &HTTPError{Status: http.StatusBadRequest, Message: fmt.Sprintf("decode request: %v", err)}
@@ -414,7 +437,7 @@ func (s *Service) forwardRemoteResponsesWithAuthRefresh(ctx context.Context, pro
 		return nil, &HTTPError{Status: http.StatusBadRequest, Message: fmt.Sprintf("encode request: %v", err)}
 	}
 	if !openCSG && profile.Provider != agent.ProviderCodex && s.responsesAPIUnsupportedCached(profile, baseURL) {
-		return s.forwardResponsesViaChat(ctx, profile, payload, baseURL, apiKey, allowAuthRefresh)
+		return s.forwardResponsesViaChat(ctx, profile, payload, baseURL, apiKey)
 	}
 	upstreamURL := strings.TrimRight(baseURL, "/") + "/responses"
 	sendResponses := func(encoded []byte) (*http.Response, error) {
@@ -422,7 +445,7 @@ func (s *Service) forwardRemoteResponsesWithAuthRefresh(ctx context.Context, pro
 		if err != nil {
 			return nil, &HTTPError{Status: http.StatusInternalServerError, Message: fmt.Sprintf("build upstream request: %v", err)}
 		}
-		resp, err := s.modelRequest(req, payloadBool(payload["stream"]))
+		resp, err := s.profileModelRequest(req, payloadBool(payload["stream"]), profile.Provider, baseURL)
 		if err != nil {
 			return nil, &HTTPError{Status: http.StatusBadGateway, Message: fmt.Sprintf("send upstream request: %v", err)}
 		}
@@ -431,12 +454,6 @@ func (s *Service) forwardRemoteResponsesWithAuthRefresh(ctx context.Context, pro
 	resp, err := sendResponses(encoded)
 	if err != nil {
 		return nil, err
-	}
-	if allowAuthRefresh && resp.StatusCode == http.StatusUnauthorized && profile.Provider == agent.ProviderCSGHub {
-		if _, _, refreshed := s.refreshOpenCSGAIGatewayCredentials(ctx, apiKey); refreshed {
-			_ = resp.Body.Close()
-			return s.forwardRemoteResponsesWithAuthRefresh(ctx, profile, body, false)
-		}
 	}
 	return s.handleRemoteResponsesResult(ctx, profile, payload, baseURL, apiKey, resp, true, sendResponses)
 }
@@ -456,7 +473,7 @@ func (s *Service) handleRemoteResponsesResult(ctx context.Context, profile agent
 	}
 	if !openCSG && responsesAPITransientFallbackStatus(profile, resp.StatusCode) && !responsesPayloadHasToolSemantics(payload) {
 		_ = resp.Body.Close()
-		return s.forwardResponsesViaChat(ctx, profile, payload, baseURL, apiKey, true)
+		return s.forwardResponsesViaChat(ctx, profile, payload, baseURL, apiKey)
 	}
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		body, err := readAndCloseUpstreamBody(resp)
@@ -465,7 +482,7 @@ func (s *Service) handleRemoteResponsesResult(ctx context.Context, profile agent
 		}
 		if !openCSG && profile.Provider != agent.ProviderCodex && responsesAPIUnsupported(resp.StatusCode, body) {
 			s.markResponsesAPIUnsupported(profile, baseURL)
-			return s.forwardResponsesViaChat(ctx, profile, payload, baseURL, apiKey, true)
+			return s.forwardResponsesViaChat(ctx, profile, payload, baseURL, apiKey)
 		}
 		if !openCSG && allowReasoningRetry && responsesReasoningInputUnsupportedError(resp.StatusCode, body) {
 			removed := stripResponsesInputReasoning(payload)
@@ -683,7 +700,7 @@ func readResponsesSSELine(reader *bufio.Reader, maxBytes int) (string, error) {
 	}
 }
 
-func (s *Service) forwardResponsesViaChat(ctx context.Context, profile agent.AgentProfile, responsesPayload map[string]any, baseURL, apiKey string, allowAuthRefresh bool) (*UpstreamResponse, error) {
+func (s *Service) forwardResponsesViaChat(ctx context.Context, profile agent.AgentProfile, responsesPayload map[string]any, baseURL, apiKey string) (*UpstreamResponse, error) {
 	chatPayload, err := responsesPayloadToChatPayload(responsesPayload)
 	if err != nil {
 		return nil, &HTTPError{Status: http.StatusBadRequest, Message: err.Error()}
@@ -700,15 +717,9 @@ func (s *Service) forwardResponsesViaChat(ctx context.Context, profile agent.Age
 	if err != nil {
 		return nil, &HTTPError{Status: http.StatusInternalServerError, Message: fmt.Sprintf("build chat fallback request: %v", err)}
 	}
-	resp, err := s.modelRequest(req, payloadBool(chatPayload["stream"]))
+	resp, err := s.profileModelRequest(req, payloadBool(chatPayload["stream"]), profile.Provider, baseURL)
 	if err != nil {
 		return nil, &HTTPError{Status: http.StatusBadGateway, Message: fmt.Sprintf("send chat fallback request: %v", err)}
-	}
-	if allowAuthRefresh && resp.StatusCode == http.StatusUnauthorized && profile.Provider == agent.ProviderCSGHub {
-		if refreshedBaseURL, refreshedAPIKey, refreshed := s.refreshOpenCSGAIGatewayCredentials(ctx, apiKey); refreshed {
-			_ = resp.Body.Close()
-			return s.forwardResponsesViaChat(ctx, profile, responsesPayload, refreshedBaseURL, refreshedAPIKey, false)
-		}
 	}
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		return compactUpstreamErrorStream(resp, OpenCSGBillingURL(profile))
@@ -1606,8 +1617,35 @@ func mergeProfilePayload(payload map[string]any, profile agent.AgentProfile) {
 	}
 }
 
+// Codex can replay an already executed Scion call with two room_id fields.
+// The gateway rejects the entire turn. Keep the last value as the tool did,
+// without changing live calls, tool results or unrelated histories.
+func normalizeScionReplay(payload map[string]any) {
+	input, _ := payload["input"].([]any)
+	for _, raw := range input {
+		item, _ := raw.(map[string]any)
+		name, _ := item["name"].(string)
+		if item["type"] != "function_call" || !strings.HasPrefix(strings.TrimPrefix(name, "mcp__csgclaw__"), "room_scion_") {
+			continue
+		}
+		args, _ := item["arguments"].(string)
+		if strings.Count(args, `"room_id"`) < 2 {
+			continue
+		}
+		var fields map[string]json.RawMessage
+		if json.Unmarshal([]byte(args), &fields) == nil && fields["room_id"] != nil {
+			if fixed, err := json.Marshal(fields); err == nil {
+				item["arguments"] = string(fixed)
+			}
+		}
+	}
+}
+
 func mergeResponsesPayload(payload map[string]any, profile agent.AgentProfile) {
 	payload["model"] = strings.TrimSpace(profile.ModelID)
+	if isOpenCSGGateway(profile) {
+		normalizeScionReplay(payload)
+	}
 	for key, value := range profile.RequestOptions {
 		key = strings.TrimSpace(key)
 		if key == "" || strings.EqualFold(key, "model") || strings.EqualFold(key, "reasoning_effort") {
@@ -1785,29 +1823,14 @@ func csghubAIGatewayTarget(ctx context.Context, client *http.Client) (string, st
 	return baseURL, apiKey, nil
 }
 
-func (s *Service) refreshOpenCSGAIGatewayCredentials(ctx context.Context, rejectedAPIKey string) (string, string, bool) {
+func (s *Service) retryOpenCSGKey(ctx context.Context, baseURL, rejected string) (string, error) {
 	s.openCSGCredentialRefreshMu.Lock()
 	defer s.openCSGCredentialRefreshMu.Unlock()
-
 	store, err := auth.DefaultStore()
 	if err != nil {
-		slog.Warn("resolve OpenCSG auth store after unauthorized response", "error", err)
-		return "", "", false
+		return "", err
 	}
-	baseURL, apiKey, ok, err := store.AIGatewayCredentials()
-	if err != nil {
-		slog.Warn("read OpenCSG AI Gateway credentials after unauthorized response", "error", err)
-		return "", "", false
-	}
-	if ok && apiKey != "" && apiKey != rejectedAPIKey {
-		return baseURL, apiKey, true
-	}
-	baseURL, apiKey, ok, err = store.RefreshAIGatewayCredentials(ctx, s.client)
-	if err != nil {
-		slog.Warn("refresh OpenCSG AI Gateway credentials after unauthorized response", "error", err)
-		return "", "", false
-	}
-	return baseURL, apiKey, ok && apiKey != rejectedAPIKey
+	return store.RetryAIGatewayKey(ctx, s.client, baseURL, rejected)
 }
 
 func ensureCLIProxyAuthenticated(ctx context.Context, provider string) error {

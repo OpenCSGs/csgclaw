@@ -170,6 +170,36 @@ func (f *Controller) Get(ctx context.Context, agentID string, options contract.A
 	return item, err
 }
 
+// SkillAnomalies reports the skills whose metadata cannot be read, for every
+// listed Agent in one request. It reuses the lean metadata reader and skips
+// source and version resolution, so overview lists pay for anomalies only.
+func (f *Controller) SkillAnomalies(ctx context.Context) (map[string][]contract.SkillAnomaly, error) {
+	if f == nil {
+		return nil, &contract.TurnError{Code: contract.ErrorAgentUnavailable, Message: "agent service is unavailable"}
+	}
+	items, err := f.List(ctx, contract.AgentListOptions{})
+	if err != nil {
+		return nil, err
+	}
+	health := make(map[string][]contract.SkillAnomaly)
+	for _, item := range items {
+		if len(item.Spec.Skills) == 0 {
+			continue
+		}
+		anomalies, err := f.Workspace().SkillAnomalies(ctx, item.ID)
+		if err != nil {
+			if ctx != nil && ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			continue
+		}
+		if len(anomalies) > 0 {
+			health[item.ID] = anomalies
+		}
+	}
+	return health, nil
+}
+
 func (f *Controller) get(ctx context.Context, agentID string, options contract.AgentGetOptions) (contract.Agent, error) {
 	if f == nil {
 		return contract.Agent{}, &contract.TurnError{Code: contract.ErrorAgentUnavailable, Message: "agent service is unavailable"}
@@ -316,6 +346,8 @@ func mergeAgentUpdate(current contract.AgentSpec, request contract.AgentUpdateRe
 			next.Runtime.Image = request.Spec.Runtime.Image
 		case "runtime.options":
 			next.Runtime.Options = utils.CloneAnyMap(request.Spec.Runtime.Options)
+		case "runtime.tool_states":
+			next.Runtime.Options = preserveToolStates(request.Spec.Runtime.Options, next.Runtime.Options)
 		case "runtime.credentials":
 			next.Runtime.Credentials = maps.Clone(request.Spec.Runtime.Credentials)
 		case "runtime.init_shell":
@@ -415,6 +447,7 @@ func preserveWriteOnlyFields(current, desired contract.AgentSpec) contract.Agent
 }
 
 type agentUpdateOptions struct {
+	updateToolStates      bool
 	saveInstructions      bool
 	loadSkills            bool
 	loadMemory            bool
@@ -428,6 +461,7 @@ type agentUpdateOptions struct {
 func updateOptionsFor(request contract.AgentUpdateRequest) agentUpdateOptions {
 	loadSkills := len(request.FieldMask) == 0 || fieldMaskContains(request.FieldMask, "skills") || fieldMaskContains(request.FieldMask, "skill_states") || len(request.ReplaceSkills) > 0
 	return agentUpdateOptions{
+		updateToolStates:      fieldMaskContains(request.FieldMask, "runtime.tool_states"),
 		saveInstructions:      len(request.FieldMask) == 0 || fieldMaskContains(request.FieldMask, "instructions"),
 		loadSkills:            loadSkills,
 		loadMemory:            fieldMaskContains(request.FieldMask, "memory") || request.Spec.Memory != nil,
@@ -545,6 +579,11 @@ func (f *Controller) updateDesired(ctx context.Context, agentID, resourceVersion
 		}
 		if !change.any() && !resourceUpdate && !options.reconcileDesiredState && !options.forceRecreate {
 			updated = previous
+			if options.updateToolStates && previous.AgentProfile.EnvRestartRequired &&
+				desired.DesiredState == contract.AgentDesiredStateRunning && isHostRuntimeKind(previous.RuntimeKind) {
+				updated, err = f.restartRuntime(lifecycleCtx, agentID)
+				return err
+			}
 			return nil
 		}
 		currentRuntime := previous.RuntimeConfig()
@@ -574,7 +613,9 @@ func (f *Controller) updateDesired(ctx context.Context, agentID, resourceVersion
 			replacement.ID = previous.ID
 			updated, err = f.CreateRecord(lifecycleCtx, CreateRequest{Spec: replacement, Replace: true})
 		} else if change.serviceUpdate() {
-			updated, err = f.UpdateRecord(lifecycleCtx, agentID, updateAgentRequestForChanges(desired, change, current.Role))
+			request := updateAgentRequestForChanges(desired, change, current.Role)
+			request.updateToolStates = options.updateToolStates
+			updated, err = f.UpdateRecord(lifecycleCtx, agentID, request)
 		} else {
 			updated = previous
 		}
@@ -767,6 +808,11 @@ func validateAgentSpec(spec contract.AgentSpec) error {
 	if ref := spec.Model.VideoGeneration; ref != nil {
 		if strings.TrimSpace(ref.ProviderID) == "" || strings.TrimSpace(ref.ModelID) == "" || ref.ProviderID == ModelProviderIDClaude || ref.ProviderID == ModelProviderIDCodex {
 			return fmt.Errorf("video_model_unavailable")
+		}
+	}
+	if ref := spec.Model.SpeechRecognition; ref != nil {
+		if strings.TrimSpace(ref.ProviderID) == "" || strings.TrimSpace(ref.ModelID) == "" || ref.ProviderID == ModelProviderIDClaude || ref.ProviderID == ModelProviderIDCodex {
+			return fmt.Errorf("speech_model_unavailable")
 		}
 	}
 	if strings.TrimSpace(spec.Name) == "" || strings.TrimSpace(spec.Runtime.Adapter) == "" {
@@ -974,44 +1020,46 @@ func updateAgentRequestForChanges(spec contract.AgentSpec, change agentSpecChang
 
 func modelToService(spec contract.ModelSpec) AgentProfile {
 	return AgentProfile{
-		Name:            strings.TrimSpace(spec.Name),
-		ImageGeneration: spec.ImageGeneration,
-		VideoGeneration: spec.VideoGeneration,
-		Description:     strings.TrimSpace(spec.Description),
-		Provider:        strings.TrimSpace(spec.Provider),
-		ModelProviderID: strings.TrimSpace(spec.ProviderID),
-		APIProtocol:     spec.APIProtocol,
-		BaseURL:         strings.TrimSpace(spec.BaseURL),
-		APIKey:          spec.APIKey,
-		Headers:         maps.Clone(spec.Headers),
-		ModelID:         strings.TrimSpace(spec.ModelID),
-		AutoProfile:     spec.AutoProfile,
-		ReasoningEffort: strings.TrimSpace(spec.ReasoningEffort),
-		EnableFastMode:  spec.FastMode,
-		RequestOptions:  utils.CloneAnyMap(spec.Options),
-		Env:             maps.Clone(spec.Env),
-		ProfileComplete: strings.TrimSpace(spec.ProviderID) != "" && strings.TrimSpace(spec.ModelID) != "",
+		Name:              strings.TrimSpace(spec.Name),
+		ImageGeneration:   spec.ImageGeneration,
+		VideoGeneration:   spec.VideoGeneration,
+		SpeechRecognition: spec.SpeechRecognition,
+		Description:       strings.TrimSpace(spec.Description),
+		Provider:          strings.TrimSpace(spec.Provider),
+		ModelProviderID:   strings.TrimSpace(spec.ProviderID),
+		APIProtocol:       spec.APIProtocol,
+		BaseURL:           strings.TrimSpace(spec.BaseURL),
+		APIKey:            spec.APIKey,
+		Headers:           maps.Clone(spec.Headers),
+		ModelID:           strings.TrimSpace(spec.ModelID),
+		AutoProfile:       spec.AutoProfile,
+		ReasoningEffort:   strings.TrimSpace(spec.ReasoningEffort),
+		EnableFastMode:    spec.FastMode,
+		RequestOptions:    utils.CloneAnyMap(spec.Options),
+		Env:               maps.Clone(spec.Env),
+		ProfileComplete:   strings.TrimSpace(spec.ProviderID) != "" && strings.TrimSpace(spec.ModelID) != "",
 	}
 }
 
 func modelFromService(profile AgentProfile) contract.ModelSpec {
 	return contract.ModelSpec{
-		Name:            profile.Name,
-		ImageGeneration: profile.ImageGeneration,
-		VideoGeneration: profile.VideoGeneration,
-		Description:     profile.Description,
-		Provider:        profile.Provider,
-		ProviderID:      profile.ModelProviderID,
-		APIProtocol:     profile.APIProtocol,
-		BaseURL:         profile.BaseURL,
-		APIKey:          profile.APIKey,
-		Headers:         maps.Clone(profile.Headers),
-		ModelID:         profile.ModelID,
-		AutoProfile:     profile.AutoProfile,
-		ReasoningEffort: profile.ReasoningEffort,
-		FastMode:        profile.EnableFastMode,
-		Options:         utils.CloneAnyMap(profile.RequestOptions),
-		Env:             maps.Clone(profile.Env),
+		Name:              profile.Name,
+		ImageGeneration:   profile.ImageGeneration,
+		VideoGeneration:   profile.VideoGeneration,
+		SpeechRecognition: profile.SpeechRecognition,
+		Description:       profile.Description,
+		Provider:          profile.Provider,
+		ProviderID:        profile.ModelProviderID,
+		APIProtocol:       profile.APIProtocol,
+		BaseURL:           profile.BaseURL,
+		APIKey:            profile.APIKey,
+		Headers:           maps.Clone(profile.Headers),
+		ModelID:           profile.ModelID,
+		AutoProfile:       profile.AutoProfile,
+		ReasoningEffort:   profile.ReasoningEffort,
+		FastMode:          profile.EnableFastMode,
+		Options:           utils.CloneAnyMap(profile.RequestOptions),
+		Env:               maps.Clone(profile.Env),
 	}
 }
 
@@ -1027,20 +1075,22 @@ func modelViewFromService(view AgentProfileView) contract.ModelView {
 	}
 	return contract.ModelView{
 		ModelSpec: contract.ModelSpec{
-			Name:            view.Name,
-			ImageGeneration: view.ImageGeneration,
-			VideoGeneration: view.VideoGeneration,
-			Description:     view.Description,
-			Provider:        view.Provider,
-			ProviderID:      view.ModelProviderID,
-			BaseURL:         view.BaseURL,
-			Headers:         maps.Clone(view.Headers),
-			ModelID:         view.ModelID,
-			AutoProfile:     view.AutoProfile,
-			ReasoningEffort: view.ReasoningEffort,
-			FastMode:        view.EnableFastMode,
-			Env:             maps.Clone(view.Env),
-			Options:         utils.CloneAnyMap(view.RequestOptions),
+			Name:              view.Name,
+			ImageGeneration:   view.ImageGeneration,
+			VideoGeneration:   view.VideoGeneration,
+			SpeechRecognition: view.SpeechRecognition,
+			Description:       view.Description,
+			Provider:          view.Provider,
+			ProviderID:        view.ModelProviderID,
+			APIProtocol:       view.APIProtocol,
+			BaseURL:           view.BaseURL,
+			Headers:           maps.Clone(view.Headers),
+			ModelID:           view.ModelID,
+			AutoProfile:       view.AutoProfile,
+			ReasoningEffort:   view.ReasoningEffort,
+			FastMode:          view.EnableFastMode,
+			Env:               maps.Clone(view.Env),
+			Options:           utils.CloneAnyMap(view.RequestOptions),
 		},
 		APIKeySet:            view.APIKeySet,
 		APIKeyPreview:        view.APIKeyPreview,
@@ -1085,6 +1135,7 @@ func cloneAgentSpec(input contract.AgentSpec) contract.AgentSpec {
 		ref := *input.Model.ImageGeneration
 		input.Model.ImageGeneration = &ref
 	}
+	input.Model.SpeechRecognition = modelprovider.CloneSpeechRecognition(input.Model.SpeechRecognition)
 	if input.Model.VideoGeneration != nil {
 		ref := *input.Model.VideoGeneration
 		input.Model.VideoGeneration = &ref
@@ -1132,21 +1183,22 @@ func (f *Controller) specFromService(selected Agent, skills []string, includeSec
 			InitShell: runtimeInitShell,
 		},
 		Model: contract.ModelSpec{
-			Selector:        selected.Profile,
-			Name:            selected.AgentProfile.Name,
-			ImageGeneration: modelprovider.CloneImageGeneration(selected.AgentProfile.ImageGeneration),
-			VideoGeneration: modelprovider.CloneVideoGeneration(selected.AgentProfile.VideoGeneration),
-			Description:     selected.AgentProfile.Description,
-			Provider:        selected.AgentProfile.Provider,
-			ProviderID:      selected.AgentProfile.ModelProviderID,
-			BaseURL:         selected.AgentProfile.BaseURL,
-			Headers:         maps.Clone(selected.AgentProfile.Headers),
-			ModelID:         selected.AgentProfile.ModelID,
-			AutoProfile:     selected.AgentProfile.AutoProfile,
-			ReasoningEffort: selected.AgentProfile.ReasoningEffort,
-			FastMode:        selected.AgentProfile.EnableFastMode,
-			Env:             maps.Clone(selected.AgentProfile.Env),
-			Options:         utils.CloneAnyMap(selected.AgentProfile.RequestOptions),
+			Selector:          selected.Profile,
+			Name:              selected.AgentProfile.Name,
+			ImageGeneration:   modelprovider.CloneImageGeneration(selected.AgentProfile.ImageGeneration),
+			VideoGeneration:   modelprovider.CloneVideoGeneration(selected.AgentProfile.VideoGeneration),
+			SpeechRecognition: modelprovider.CloneSpeechRecognition(selected.AgentProfile.SpeechRecognition),
+			Description:       selected.AgentProfile.Description,
+			Provider:          selected.AgentProfile.Provider,
+			ProviderID:        selected.AgentProfile.ModelProviderID,
+			BaseURL:           selected.AgentProfile.BaseURL,
+			Headers:           maps.Clone(selected.AgentProfile.Headers),
+			ModelID:           selected.AgentProfile.ModelID,
+			AutoProfile:       selected.AgentProfile.AutoProfile,
+			ReasoningEffort:   selected.AgentProfile.ReasoningEffort,
+			FastMode:          selected.AgentProfile.EnableFastMode,
+			Env:               maps.Clone(selected.AgentProfile.Env),
+			Options:           utils.CloneAnyMap(selected.AgentProfile.RequestOptions),
 		},
 		SkillStates: maps.Clone(selected.SkillStates),
 		Skills:      append([]string(nil), skills...),

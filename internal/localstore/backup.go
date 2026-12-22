@@ -13,6 +13,15 @@ import (
 
 const runtimeLockFileName = "runtime.lock"
 
+// Lock files must stay at their original paths across backups and resets.
+func isStoreLock(name string) bool {
+	switch strings.ToLower(name) {
+	case runtimeLockFileName, RootStateFileName + ".lock", RootStateFileName + ".auth.lock", RootStateFileName + ".refresh.lock":
+		return true
+	}
+	return false
+}
+
 func nextBackupPath(root string, now time.Time) (string, error) {
 	date := now.Format("20060102")
 	parent := filepath.Dir(root)
@@ -70,7 +79,7 @@ func copyDir(src, dst string, ignoreErrors ...func(string) bool) error {
 		if relErr != nil {
 			return relErr
 		}
-		if strings.EqualFold(rel, runtimeLockFileName) || isDSHProfileDependencies(rel) {
+		if isStoreLock(rel) || isDSHProfileDependencies(rel) {
 			if d != nil && d.IsDir() {
 				return filepath.SkipDir
 			}

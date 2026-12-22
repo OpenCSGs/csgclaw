@@ -17,7 +17,7 @@ import { resolveHubListSelection } from "@/models/hubSelection";
 import { mcpManagedKnowledgeBaseSource, mcpServersFromCatalogResponse } from "@/models/mcp";
 import type { MCPProbeResult, MCPServer, MCPServerPayload, MCPServerSourceStatus, RemoteMCPServer } from "@/models/mcp";
 import { workspaceQueryKeys, useWorkspaceMCPServersQuery, useWorkspaceRemoteMCPServersQuery } from "./workspaceQueries";
-import { isOpenCSGAuthenticationError, type OpenCSGAuthGuard } from "./useOpenCSGAuthGuard";
+import type { OpenCSGAuthGuard } from "./useOpenCSGAuthGuard";
 
 type HubResourceType = "knowledge" | "template" | "skill" | "mcp";
 
@@ -133,11 +133,8 @@ export function useWorkspaceMCPSelection({
       } catch (error) {
         if (mcpSourceRequestID.current === requestID) {
           setMCPSourceStatus(null);
-          if (
-            !handleOpenCSGAuthenticationError(error, {
-              openDialog: options.prompt !== false,
-            })
-          ) {
+          const handled = await handleOpenCSGAuthenticationError(error, { openDialog: options.prompt !== false });
+          if (!handled && mcpSourceRequestID.current === requestID) {
             setMCPSourceError(errorMessage(error, t("resourcesMCPSourceCheckFailed")));
           }
         }
@@ -320,7 +317,7 @@ export function useWorkspaceMCPSelection({
         });
         return true;
       } catch (error) {
-        const message = handleOpenCSGAuthenticationError(error)
+        const message = (await handleOpenCSGAuthenticationError(error))
           ? t("resourcesMCPRemoteInstallSignInRequired")
           : localizeAPIError(error, t, t("resourcesMCPRemoteInstallFailed"));
         setRemoteMCPInstallFailure({ id, message });
@@ -392,7 +389,7 @@ export function useWorkspaceMCPSelection({
       await queryClient.invalidateQueries({ queryKey: workspaceQueryKeys.knowledgeBasesScope() });
       return true;
     } catch (error) {
-      if (!handleOpenCSGAuthenticationError(error)) {
+      if (!(await handleOpenCSGAuthenticationError(error))) {
         setMCPSourceError(errorMessage(error, t("resourcesMCPSourceSyncFailed")));
       }
       return false;
@@ -434,7 +431,7 @@ export function useWorkspaceMCPSelection({
         }
         return result;
       } catch (error) {
-        const intercepted = Boolean(knowledgeBaseSource && handleOpenCSGAuthenticationError(error));
+        const intercepted = Boolean(knowledgeBaseSource && (await handleOpenCSGAuthenticationError(error)));
         if (mcpProbeRequestID.current === requestID) {
           if (!intercepted) {
             setMCPProbeError(localizeAPIError(error, t, t("resourcesMCPTestFailed")));
@@ -458,7 +455,7 @@ export function useWorkspaceMCPSelection({
     : "";
   const mcpStateError = enabled ? rawMCPServersError : "";
   const remoteMCPServersError =
-    remoteMCPServersEnabled && remoteMCPServersQuery.error && !isOpenCSGAuthenticationError(remoteMCPServersQuery.error)
+    remoteMCPServersEnabled && openCSGAuthenticated && remoteMCPServersQuery.error
       ? errorMessage(remoteMCPServersQuery.error, t("resourcesMCPRemoteServersLoadFailed"))
       : "";
   const loadMoreRemoteMCPServers = useCallback(async () => {
@@ -490,14 +487,14 @@ export function useWorkspaceMCPSelection({
     setMCPMutationError("");
     const result = await remoteMCPServersQuery.refetch();
     if (result.error) {
-      handleOpenCSGAuthenticationError(result.error);
+      void handleOpenCSGAuthenticationError(result.error);
     }
     return result;
   }, [handleOpenCSGAuthenticationError, remoteMCPServersQuery, requireOpenCSGAuthentication]);
 
   useEffect(() => {
     if (remoteMCPServersQuery.error) {
-      handleOpenCSGAuthenticationError(remoteMCPServersQuery.error);
+      void handleOpenCSGAuthenticationError(remoteMCPServersQuery.error);
     }
   }, [handleOpenCSGAuthenticationError, remoteMCPServersQuery.error]);
 

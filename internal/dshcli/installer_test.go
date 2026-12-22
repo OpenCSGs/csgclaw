@@ -3,6 +3,7 @@ package dshcli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -12,11 +13,15 @@ import (
 )
 
 func TestInstallerUsesUserPrefixDomesticRegistryAndVerifies(t *testing.T) {
-	if DefaultPackage != "@deepseek-ai/dsh@0.1.5-rc.3" {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink launchers are unavailable without Windows developer mode; the .cmd launcher path is covered by TestInstallerSucceedsWhenLauncherIsResolvedFromPath")
+	}
+	if DefaultPackage != "@deepseek-ai/dsh@"+DefaultVersion {
 		t.Fatalf("DefaultPackage = %q, want pinned DSH release candidate", DefaultPackage)
 	}
 	home := t.TempDir()
 	installRoot := filepath.Join(home, ".local", "share", "deepseek-harness")
+	launcher := filepath.Join(home, ".local", "bin", "dsh")
 	t.Setenv(InstallRootEnv, installRoot)
 	t.Setenv(InstallPackageEnv, "")
 	t.Setenv("NPM_CONFIG_REGISTRY", "")
@@ -25,7 +30,12 @@ func TestInstallerUsesUserPrefixDomesticRegistryAndVerifies(t *testing.T) {
 	var stages []string
 
 	info, err := (Installer{
-		LookPath:    func(name string) (string, error) { return "/test/bin/" + name, nil },
+		LookPath: func(name string) (string, error) {
+			if name == "dsh" {
+				return launcher, nil
+			}
+			return "/test/bin/" + name, nil
+		},
 		UserHomeDir: func() (string, error) { return home, nil },
 		GOOS:        "linux",
 		Run: func(_ context.Context, path string, args ...string) ([]byte, error) {
@@ -33,6 +43,9 @@ func TestInstallerUsesUserPrefixDomesticRegistryAndVerifies(t *testing.T) {
 				return []byte("v24.21.0"), nil
 			}
 			if path == "/test/bin/npm" {
+				if len(args) > 0 && args[0] == "view" {
+					return []byte(`{"node":">=24.9.0"}`), nil
+				}
 				npmArgs = append([]string(nil), args...)
 				actual := filepath.Join(installRoot, "bin", "dsh")
 				if err := os.MkdirAll(filepath.Dir(actual), 0o755); err != nil {
@@ -43,7 +56,7 @@ func TestInstallerUsesUserPrefixDomesticRegistryAndVerifies(t *testing.T) {
 				}
 				return []byte("installed"), nil
 			}
-			return []byte("dsh 0.1.5-rc.3"), nil
+			return []byte("dsh " + DefaultVersion), nil
 		},
 	}).InstallWithProgress(context.Background(), func(progress InstallProgress) {
 		stages = append(stages, progress.Stage)
@@ -67,13 +80,12 @@ func TestInstallerUsesUserPrefixDomesticRegistryAndVerifies(t *testing.T) {
 	if !slices.Equal(npmArgs, wantArgs) {
 		t.Fatalf("npm args = %q, want %q", npmArgs, wantArgs)
 	}
-	launcher := filepath.Join(home, ".local", "bin", "dsh")
-	if info.Path != launcher || info.Version != "0.1.5-rc.3" {
+	if info.Path != launcher || info.Version != DefaultVersion {
 		t.Fatalf("Install() info = %+v", info)
 	}
-	target, err := os.Readlink(launcher)
-	if err != nil || target != filepath.Join(installRoot, "bin", "dsh") {
-		t.Fatalf("launcher target = %q, error = %v", target, err)
+	launcherTarget, err := os.Readlink(launcher)
+	if err != nil || launcherTarget != filepath.Join(installRoot, "bin", "dsh") {
+		t.Fatalf("launcher target = %q, error = %v", launcherTarget, err)
 	}
 	profile, err := os.ReadFile(filepath.Join(home, ".zprofile"))
 	if err != nil || !strings.Contains(string(profile), `export PATH="$HOME/.local/bin:$PATH"`) {
@@ -132,9 +144,14 @@ func TestInstallerFallsBackToManagedNode(t *testing.T) {
 			nodeOut: "v24.21.0",
 		},
 		{
-			name:     "Node incompatible",
-			lookPath: func(name string) (string, error) { return "/system/" + name, nil },
-			nodeOut:  "v22.18.0",
+			name: "Node incompatible",
+			lookPath: func(name string) (string, error) {
+				if name == "dsh" {
+					return "", os.ErrNotExist
+				}
+				return "/system/" + name, nil
+			},
+			nodeOut: "v22.18.0",
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -168,6 +185,9 @@ func TestInstallerFallsBackToManagedNode(t *testing.T) {
 					if path == "/system/node" {
 						return []byte(test.nodeOut), nil
 					}
+					if path == "/system/npm" && len(args) > 0 && args[0] == "view" {
+						return []byte(`{"node":">=24.9.0"}`), nil
+					}
 					if path == nodePath && len(args) == 1 && args[0] == "--version" {
 						return []byte("v24.21.0"), nil
 					}
@@ -182,7 +202,7 @@ func TestInstallerFallsBackToManagedNode(t *testing.T) {
 						}
 						return []byte("installed"), nil
 					}
-					return []byte("dsh 0.1.5-rc.3"), nil
+					return []byte("dsh " + DefaultVersion), nil
 				},
 			}).InstallWithProgress(context.Background(), func(progress InstallProgress) {
 				stages = append(stages, progress.Stage)
@@ -226,7 +246,7 @@ func TestManagedNodeIsAvailableToNPMInstallScripts(t *testing.T) {
 	if err := os.WriteFile(nodePath, []byte(nodeScript), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	npmScript := "#!/bin/sh\n[ \"$(command -v node)\" = " + shellQuote(nodePath) + " ] || exit 42\nmkdir -p " + shellQuote(filepath.Dir(actualDSH)) + "\nprintf '#!/bin/sh\\necho dsh 0.1.5-rc.3\\n' > " + shellQuote(actualDSH) + "\nchmod +x " + shellQuote(actualDSH) + "\n"
+	npmScript := "#!/bin/sh\n[ \"$(command -v node)\" = " + shellQuote(nodePath) + " ] || exit 42\nmkdir -p " + shellQuote(filepath.Dir(actualDSH)) + "\nprintf '#!/bin/sh\\necho dsh " + DefaultVersion + "\\n' > " + shellQuote(actualDSH) + "\nchmod +x " + shellQuote(actualDSH) + "\n"
 	if err := os.WriteFile(npmCLI, []byte(npmScript), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -263,46 +283,227 @@ func TestInstallerReportsManagedNodeFailure(t *testing.T) {
 	}
 }
 
-func TestSupportedNodeVersion(t *testing.T) {
+func TestDefaultNodeEnginesRangeMatchesDSHRequirement(t *testing.T) {
+	requirement, err := parseNodeRange(DefaultNodeEnginesRange)
+	if err != nil {
+		t.Fatalf("parseNodeRange(%q) error = %v", DefaultNodeEnginesRange, err)
+	}
 	for _, test := range []struct {
 		version string
 		want    bool
 	}{
-		{version: "v22.18.0", want: false},
-		{version: "v22.19.0", want: true},
-		{version: "v23.11.1", want: false},
-		{version: "v24.0.0", want: true},
+		{version: "v22.19.0", want: false},
+		{version: "v24.0.0", want: false},
+		{version: "v24.8.9", want: false},
+		{version: "v24.9.0", want: true},
+		{version: "v24.9.1", want: true},
+		{version: "v24.10.0", want: true},
+		{version: "v24.16.0", want: true},
 		{version: "v25.1.0", want: true},
 		{version: "unknown", want: false},
 	} {
-		if got := supportedNodeVersion(test.version); got != test.want {
-			t.Fatalf("supportedNodeVersion(%q) = %v, want %v", test.version, got, test.want)
+		if got := requirement.allowsVersion(test.version); got != test.want {
+			t.Fatalf("%q allows %q = %v, want %v", DefaultNodeEnginesRange, test.version, got, test.want)
 		}
 	}
 }
 
-func TestSelectNodeReleaseUsesStableNode24Asset(t *testing.T) {
-	checksum := strings.Repeat("a", 64)
-	manifest := checksum + "  node-v24.21.0-darwin-arm64.tar.gz\n" +
-		checksum + "  node-v24.21.0-linux-x64.tar.gz\n" +
-		checksum + "  node-v24.21.0-win-x64.zip\n"
+func TestNodeRangeSyntax(t *testing.T) {
 	for _, test := range []struct {
-		goos     string
-		goarch   string
-		filename string
+		spec    string
+		version string
+		want    bool
 	}{
-		{goos: "darwin", goarch: "arm64", filename: "node-v24.21.0-darwin-arm64.tar.gz"},
-		{goos: "linux", goarch: "amd64", filename: "node-v24.21.0-linux-x64.tar.gz"},
-		{goos: "windows", goarch: "amd64", filename: "node-v24.21.0-win-x64.zip"},
+		{spec: "^24.9.0", version: "24.9.0", want: true},
+		{spec: "^24.9.0", version: "24.99.0", want: true},
+		{spec: "^24.9.0", version: "25.0.0", want: false},
+		{spec: "~24.9.0", version: "24.9.5", want: true},
+		{spec: "~24.9.0", version: "24.10.0", want: false},
+		{spec: "24.x", version: "24.0.1", want: true},
+		{spec: "24.x", version: "25.0.0", want: false},
+		{spec: ">=24.9.0 <25.0.0", version: "24.12.0", want: true},
+		{spec: ">=24.9.0 <25.0.0", version: "25.0.0", want: false},
+		{spec: "18.x || >=22.19.0", version: "20.0.0", want: false},
+		{spec: "18.x || >=22.19.0", version: "22.19.0", want: true},
+		{spec: ">= 24.9.0", version: "24.9.0", want: true},
+		{spec: "=24.9.0", version: "24.9.1", want: false},
+		{spec: "^0.2.3", version: "0.2.9", want: true},
+		{spec: "^0.2.3", version: "0.3.0", want: false},
+		{spec: "24.9.0", version: "24.9.0", want: true},
+		{spec: "24.9.0", version: "24.9.1", want: false},
 	} {
-		release, err := selectNodeRelease(manifest, test.goos, test.goarch)
-		if err != nil || release.Version != "24.21.0" || release.Filename != test.filename {
-			t.Fatalf("selectNodeRelease(%s/%s) = %+v, %v", test.goos, test.goarch, release, err)
+		requirement, err := parseNodeRange(test.spec)
+		if err != nil {
+			t.Fatalf("parseNodeRange(%q) error = %v", test.spec, err)
 		}
+		if got := requirement.allowsVersion(test.version); got != test.want {
+			t.Fatalf("%q allows %q = %v, want %v", test.spec, test.version, got, test.want)
+		}
+	}
+	for _, spec := range []string{"", "latest", ">=24.9.0 <", "foo || bar"} {
+		if _, err := parseNodeRange(spec); err == nil {
+			t.Fatalf("parseNodeRange(%q) error = nil, want parse failure", spec)
+		}
+	}
+}
+
+func TestInstallerReadsNodeEnginesFromRegistry(t *testing.T) {
+	var viewArgs []string
+	installer := Installer{
+		LookPath: func(name string) (string, error) { return "/test/bin/" + name, nil },
+		Run: func(_ context.Context, path string, args ...string) ([]byte, error) {
+			viewArgs = append([]string(nil), args...)
+			return []byte(`{"node":">=24.9.0"}`), nil
+		},
+	}
+	requirement, err := installer.resolveNodeEnginesRange(context.Background(), "pkg@1.2.3", "https://registry.example")
+	if err != nil {
+		t.Fatalf("resolveNodeEnginesRange() error = %v", err)
+	}
+	if requirement.String() != ">=24.9.0" || !requirement.allowsVersion("v24.9.0") || requirement.allowsVersion("v24.8.0") {
+		t.Fatalf("requirement = %+v, want the registry engines range", requirement)
+	}
+	wantArgs := []string{"view", "pkg@1.2.3", "engines", "--json", "--registry=https://registry.example"}
+	if !slices.Equal(viewArgs, wantArgs) {
+		t.Fatalf("npm view args = %q, want %q", viewArgs, wantArgs)
+	}
+}
+
+func TestInstallerReportsPathConflictWhenOlderDSHShadowsLauncher(t *testing.T) {
+	home := t.TempDir()
+	installRoot := filepath.Join(home, "share")
+	t.Setenv(InstallRootEnv, installRoot)
+	launcher := filepath.Join(home, ".local", "bin", "dsh.cmd")
+	older := filepath.Join(home, "npm-global", "dsh.cmd")
+	info, err := (Installer{
+		LookPath: func(name string) (string, error) {
+			if name == "dsh" {
+				return older, nil
+			}
+			return "/test/bin/" + name, nil
+		},
+		UserHomeDir: func() (string, error) { return home, nil },
+		GOOS:        "windows",
+		Run: func(_ context.Context, path string, args ...string) ([]byte, error) {
+			switch {
+			case path == "/test/bin/node":
+				return []byte("v24.21.0"), nil
+			case path == "/test/bin/npm" && len(args) > 0 && args[0] == "view":
+				return []byte("{\"node\":\">=24.9.0\"}"), nil
+			case path == "/test/bin/npm":
+				actual := filepath.Join(installRoot, "dsh.cmd")
+				if err := os.MkdirAll(installRoot, 0o755); err != nil {
+					return nil, err
+				}
+				if err := os.WriteFile(actual, []byte("test"), 0o755); err != nil {
+					return nil, err
+				}
+				return []byte("installed"), nil
+			case path == launcher:
+				return []byte("dsh " + DefaultVersion), nil
+			case path == older:
+				return []byte("dsh 0.1.4"), nil
+			default:
+				return nil, fmt.Errorf("unexpected command %q", path)
+			}
+		},
+	}).Install(context.Background())
+	if !errors.Is(err, ErrPathConflict) {
+		t.Fatalf("Install() error = %v, want ErrPathConflict", err)
+	}
+	if info.Path != "" || info.Version != "" {
+		t.Fatalf("Install() info = %+v, want no installed info on conflict", info)
+	}
+	for _, want := range []string{older, "0.1.4", DefaultVersion, launcher} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("conflict error %q does not mention %q", err.Error(), want)
+		}
+	}
+	// The UI adds its own localized "installation did not take effect" prefix;
+	// the backend message must carry the reason only so the two do not repeat.
+	if strings.Contains(err.Error(), "did not take effect") {
+		t.Fatalf("conflict error %q repeats the UI prefix", err.Error())
+	}
+}
+
+func TestInstallerSucceedsWhenLauncherIsResolvedFromPath(t *testing.T) {
+	home := t.TempDir()
+	installRoot := filepath.Join(home, "share")
+	t.Setenv(InstallRootEnv, installRoot)
+	launcher := filepath.Join(home, ".local", "bin", "dsh.cmd")
+	info, err := (Installer{
+		LookPath: func(name string) (string, error) {
+			if name == "dsh" {
+				return launcher, nil
+			}
+			return "/test/bin/" + name, nil
+		},
+		UserHomeDir: func() (string, error) { return home, nil },
+		GOOS:        "windows",
+		Run: func(_ context.Context, path string, args ...string) ([]byte, error) {
+			if path == "/test/bin/node" {
+				return []byte("v24.21.0"), nil
+			}
+			if path == "/test/bin/npm" {
+				if len(args) > 0 && args[0] == "view" {
+					return []byte("{\"node\":\">=24.9.0\"}"), nil
+				}
+				actual := filepath.Join(installRoot, "dsh.cmd")
+				if err := os.MkdirAll(installRoot, 0o755); err != nil {
+					return nil, err
+				}
+				if err := os.WriteFile(actual, []byte("test"), 0o755); err != nil {
+					return nil, err
+				}
+				return []byte("installed"), nil
+			}
+			return []byte("dsh " + DefaultVersion), nil
+		},
+	}).Install(context.Background())
+	if err != nil {
+		t.Fatalf("Install() error = %v", err)
+	}
+	if info.Path != launcher || info.Version != DefaultVersion {
+		t.Fatalf("Install() info = %+v", info)
+	}
+	launcherBody, readErr := os.ReadFile(launcher)
+	if readErr != nil || !strings.Contains(string(launcherBody), filepath.Join(installRoot, "dsh.cmd")) {
+		t.Fatalf("launcher = %q, error = %v; want wrapper for the installed CLI", launcherBody, readErr)
+	}
+}
+
+func TestCreateLauncherOverwritesNonManagedLauncherWithBackup(t *testing.T) {
+	root := t.TempDir()
+	actual := filepath.Join(root, "share", "dsh.cmd")
+	launcher := filepath.Join(root, "bin", "dsh.cmd")
+	for _, path := range []string{actual, launcher} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(actual, []byte("test"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(launcher, []byte("custom launcher"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := createLauncher(actual, launcher, "", "windows"); err != nil {
+		t.Fatalf("createLauncher() error = %v", err)
+	}
+	replaced, err := os.ReadFile(launcher)
+	if err != nil || !strings.Contains(string(replaced), actual) {
+		t.Fatalf("launcher = %q, error = %v; want managed launcher for %s", replaced, err, actual)
+	}
+	backup, err := os.ReadFile(launcher + ".csgclaw-backup")
+	if err != nil || string(backup) != "custom launcher" {
+		t.Fatalf("backup = %q, error = %v; want original launcher preserved", backup, err)
 	}
 }
 
 func TestCreateLauncherCanReturnFromManagedNodeToSystemNode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink launchers are unavailable without Windows developer mode")
+	}
 	root := t.TempDir()
 	actual := filepath.Join(root, "share", "dsh")
 	launcher := filepath.Join(root, "bin", "dsh")

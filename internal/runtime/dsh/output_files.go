@@ -19,7 +19,7 @@ func authorizePresentedFiles(ctx context.Context, runtimeID, workspace string, r
 	if len(requests) == 0 {
 		return nil, nil
 	}
-	root, err := os.OpenRoot(strings.TrimSpace(workspace))
+	root, err := os.OpenRoot(workspace)
 	if err != nil {
 		return nil, dshOutputFileUnavailable(runtimeID, "open_workspace", err)
 	}
@@ -62,7 +62,6 @@ func authorizePresentedFiles(ctx context.Context, runtimeID, workspace string, r
 }
 
 func presentedFileRelativePath(workspace, path string) (string, error) {
-	workspace = strings.TrimSpace(workspace)
 	path = strings.TrimSpace(path)
 	if path == "" {
 		return "", fmt.Errorf("DSH presented file path is empty")

@@ -145,3 +145,13 @@
   font-size: var(--field-label-font-size);
   line-height: var(--field-label-line-height);
 }
+
+.storageRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}

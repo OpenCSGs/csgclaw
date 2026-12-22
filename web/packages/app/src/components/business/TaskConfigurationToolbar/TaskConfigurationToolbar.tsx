@@ -6,6 +6,7 @@ import { reasoningEffortLabel } from "@/components/business/ProfileControls";
 import { useOptionalWorkspaceControllerContext } from "@/hooks/workspace";
 import {
   agentProfileConfig,
+  agentSandboxEnabled,
   agentRuntimeOptions,
   agentRuntimeKind,
   runtimeOptionSchemasForAgent,
@@ -23,13 +24,19 @@ import { TaskDirectoryPicker } from "./TaskDirectoryPicker";
 import { supportsTaskConfiguration, type TaskConfiguration } from "@/models/taskConfiguration";
 import styles from "./TaskConfigurationToolbar.module.css";
 
+import type { usePersonalDrive } from "@/hooks/workspace/usePersonalDrive";
+
 type Menu = "" | "reasoning" | "mode";
 export function TaskConfigurationToolbar({
   agent,
   showModel = true,
   showDirectory = true,
+  showScion = false,
+  personalDrive,
   disabled = false,
   configuration = {},
+  repository,
+  onRepositoryChange,
   directoryLocked = false,
   directoryMode = "agent",
   onChange,
@@ -38,8 +45,12 @@ export function TaskConfigurationToolbar({
   agent?: AgentLike;
   showModel?: boolean;
   showDirectory?: boolean;
+  showScion?: boolean;
+  personalDrive?: ReturnType<typeof usePersonalDrive>;
   disabled?: boolean;
   configuration?: TaskConfiguration;
+  repository?: string;
+  onRepositoryChange?: (repo: string) => void;
   directoryLocked?: boolean;
   directoryMode?: "agent" | "collaboration";
   onChange?: (value: TaskConfiguration) => void | Promise<void>;
@@ -141,13 +152,43 @@ export function TaskConfigurationToolbar({
       <div className={styles.root} title={!editable ? t("taskConfigurationUnsupported") : undefined}>
         {showDirectory ? (
           <TaskDirectoryPicker
+            showTeamRepository={directoryMode === "collaboration"}
+            repository={repository}
+            onRepositoryChange={onRepositoryChange}
             value={configuration.workspace_dir || ""}
+            scion={
+              showScion && !repository && agent?.id && editable && !agentSandboxEnabled(agent)
+                ? {
+                    agentID: agent.id,
+                    agentName: agent.display_name || agent.name || undefined,
+                    repository: configuration.scion_repository,
+                    onSelect: (repository) => change({ scion_repository: repository }, false, true),
+                  }
+                : undefined
+            }
+            cloudDrive={
+              personalDrive && editable
+                ? {
+                    personal: personalDrive,
+                    id: configuration.drive_id,
+                    account: controller?.sidebarProps?.authStatus,
+                    onSelect: (drive) =>
+                      change(
+                        { drive_id: drive.id, workspace_dir: drive.directory, scion_repository: undefined },
+                        false,
+                        true,
+                      ),
+                  }
+                : undefined
+            }
             defaultDirectory={directoryMode === "collaboration" ? "" : String(options.local_workspace_dir || "")}
             defaultLabel={directoryMode === "collaboration" ? t("collaborationWorkdirAutomatic") : undefined}
             defaultHint={directoryMode === "collaboration" ? t("collaborationWorkdirAutomaticHint") : undefined}
             locked={directoryLocked}
             disabled={blocked || !editable}
-            onChoose={(path) => change({ workspace_dir: path }, false, true)}
+            onChoose={(path) =>
+              change({ workspace_dir: path, drive_id: undefined, scion_repository: undefined }, false, true)
+            }
             t={t}
           />
         ) : null}

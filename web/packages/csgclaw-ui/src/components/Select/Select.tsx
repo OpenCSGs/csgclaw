@@ -163,7 +163,11 @@ export const SelectItem = forwardRef<ComponentRef<typeof RadixSelect.Item>, Sele
   );
   return tooltip ? (
     <>
-      <Tooltip content={tooltip} disableHoverableContent contentProps={{ onEscapeKeyDown: onTooltipEscape }}>
+      <Tooltip
+        content={tooltip}
+        disableHoverableContent
+        contentProps={{ side: props.disabled ? "top" : "right", onEscapeKeyDown: onTooltipEscape }}
+      >
         {item}
       </Tooltip>
       <span id={hintId} hidden>

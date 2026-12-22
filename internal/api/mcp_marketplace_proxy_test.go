@@ -34,6 +34,7 @@ func (r marketplaceAgentRecords) Agent(id string) (agents.Agent, bool) {
 
 func TestAnonymousMarketplaceSSEBindingRunsThroughAgentProxy(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", t.TempDir())
 	upstream := mcpsdk.NewServer(&mcpsdk.Implementation{Name: "weather", Version: "1"}, nil)
 	upstream.AddTool(&mcpsdk.Tool{Name: "weather", InputSchema: map[string]any{"type": "object"}},
 		func(context.Context, *mcpsdk.CallToolRequest) (*mcpsdk.CallToolResult, error) {
@@ -138,6 +139,7 @@ func TestMarketplaceMCPRefreshesAfterInitialNotificationFailure(t *testing.T) {
 
 func testInstalledMarketplaceMCP(t *testing.T, protocol string, blockNotifications, stateless, failInitialNotification bool) {
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", t.TempDir())
 	const agentID = "agent-weather"
 	const otherAgentID = "agent-other"
 	const endpoint = "https://tools.public.opencsg.com/sse"
@@ -278,6 +280,9 @@ func testInstalledMarketplaceMCP(t *testing.T, protocol string, blockNotificatio
 		Account: auth.Account{BaseURL: auth.DefaultCSGHubBaseURL},
 		Tokens:  auth.Tokens{AccessToken: originalToken},
 	}
+	previousStore := auth.Default().Store
+	auth.Default().Store = auth.NewStore(filepath.Join(t.TempDir(), "state.json"))
+	t.Cleanup(func() { auth.Default().Store = previousStore })
 	store := auth.Default().Store
 	if err := store.Save(record); err != nil {
 		t.Fatal(err)

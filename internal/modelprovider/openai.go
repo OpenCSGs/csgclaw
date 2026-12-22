@@ -25,6 +25,7 @@ type openAIModelsResponse struct {
 		Tasks           any             `json:"tasks"`
 		Domain          string          `json:"domain"`
 		APISupported    json.RawMessage `json:"api_supported"`
+		SupportedAPIs   json.RawMessage `json:"supported_apis"`
 		Modalities      struct {
 			Input  []string `json:"input_modalities"`
 			Output []string `json:"output_modalities"`
@@ -159,6 +160,7 @@ func openAIModelDirectoryFromResponse(payload openAIModelsResponse, baseURL stri
 	imageModels := []string{}
 	imageMetadata := make(map[string]modelcap.ImageGeneration)
 	videoModels := []string{}
+	speechModels := []string{}
 	videoMetadata := make(map[string]modelcap.VideoGeneration)
 	visionModels := []string{}
 	seen := make(map[string]struct{}, len(payload.Data))
@@ -229,6 +231,10 @@ func openAIModelDirectoryFromResponse(payload openAIModelsResponse, baseURL stri
 		if taskSupportsVisionInput(declaredTasks) || hasModality(item.Modalities.Input, "image") && hasModality(item.Modalities.Output, "text") {
 			visionModels = append(visionModels, id)
 		}
+		if isSpeechRecognitionModel(id, imageTasks) || hasModality(item.Modalities.Input, "audio") && !hasModality(item.Modalities.Input, "text") && hasModality(item.Modalities.Output, "text") {
+			speechModels = append(speechModels, id)
+			continue
+		}
 		chatTasks := declaredTasks
 		if isImage {
 			chatTasks = imageTasks
@@ -245,7 +251,7 @@ func openAIModelDirectoryFromResponse(payload openAIModelsResponse, baseURL stri
 	if payload.Data == nil || (len(payload.Data) > 0 && !hasModelID) {
 		return ModelDiscoveryResult{}, &UpstreamRequestError{Operation: "decode models response", BaseURL: baseURL, Err: errors.New("no models returned")}
 	}
-	return ModelDiscoveryResult{ResolvedBaseURL: baseURL, Models: autoRouting.addModels(models, metadata), ImageModels: imageModels, ImageMetadata: imageMetadata, VideoModels: videoModels, VisionModels: visionModels, ModelMetadata: metadata, VideoMetadata: videoMetadata}, nil
+	return ModelDiscoveryResult{ResolvedBaseURL: baseURL, Models: autoRouting.addModels(models, metadata), ImageModels: imageModels, ImageMetadata: imageMetadata, VideoModels: videoModels, SpeechModels: speechModels, VisionModels: visionModels, ModelMetadata: metadata, VideoMetadata: videoMetadata}, nil
 }
 
 func hasModality(modalities []string, want string) bool {
@@ -336,15 +342,15 @@ func requestOpenAIModels(ctx context.Context, client *http.Client, modelsURL, ap
 }
 
 func CheckResponsesAPI(ctx context.Context, baseURL, apiKey, modelID string, headers map[string]string) error {
-	return CheckResponsesAPIWithClient(ctx, &http.Client{Timeout: 10 * time.Second}, baseURL, apiKey, modelID, headers)
+	return CheckResponsesAPIWithClient(ctx, &http.Client{Timeout: modelProbeTimeout}, baseURL, apiKey, modelID, headers)
 }
 
 func CheckChatCompletionsAPI(ctx context.Context, baseURL, apiKey, modelID string, headers map[string]string) error {
-	return CheckChatCompletionsAPIWithClient(ctx, &http.Client{Timeout: 10 * time.Second}, baseURL, apiKey, modelID, headers)
+	return CheckChatCompletionsAPIWithClient(ctx, &http.Client{Timeout: modelProbeTimeout}, baseURL, apiKey, modelID, headers)
 }
 
 func CheckResponsesOrChatCompletionsAPI(ctx context.Context, baseURL, apiKey, modelID string, headers map[string]string) error {
-	return CheckResponsesOrChatCompletionsAPIWithClient(ctx, &http.Client{Timeout: 10 * time.Second}, baseURL, apiKey, modelID, headers)
+	return CheckResponsesOrChatCompletionsAPIWithClient(ctx, &http.Client{Timeout: modelProbeTimeout}, baseURL, apiKey, modelID, headers)
 }
 
 func CheckResponsesOrChatCompletionsAPIWithClient(ctx context.Context, client *http.Client, baseURL, apiKey, modelID string, headers map[string]string) error {
@@ -371,7 +377,7 @@ func CheckResponsesAPIWithClient(ctx context.Context, client *http.Client, baseU
 		return fmt.Errorf("model ID is required")
 	}
 	if client == nil {
-		client = &http.Client{Timeout: 10 * time.Second}
+		client = &http.Client{Timeout: modelProbeTimeout}
 	}
 
 	payload := map[string]any{
@@ -502,7 +508,7 @@ func CheckChatCompletionsAPIWithClient(ctx context.Context, client *http.Client,
 		return fmt.Errorf("model ID is required")
 	}
 	if client == nil {
-		client = &http.Client{Timeout: 10 * time.Second}
+		client = &http.Client{Timeout: modelProbeTimeout}
 	}
 
 	payload := map[string]any{

@@ -41,6 +41,7 @@ func taskToolPayload(args, fields map[string]any) map[string]any {
 
 func (h *Handler) registerAppPlatformTaskTools(agentID string) {
 	h.registerAppRoomTaskTools(agentID)
+	h.registerScionWorkspaceTools(agentID)
 	h.registerAutonomousRoomTaskTools(agentID)
 	h.registerAppDirectTaskTools(agentID)
 	h.registerAppTeamTaskTools(agentID)
@@ -57,7 +58,7 @@ func (h *Handler) registerAppRoomTaskTools(agentID string) {
 	plan := taskToolFields("summary", "request_id")
 	plan["append"] = map[string]any{"type": "boolean"}
 	plan["auto_start"] = map[string]any{"type": "boolean"}
-	planItem := taskToolFields("id_ref", "title", "body", "assigned_to")
+	planItem := taskToolFields("id_ref", "title", "body", "assigned_to", "scion_path")
 	planItem["depends_on_refs"] = map[string]any{"type": "array", "items": map[string]any{"type": "string"}}
 	plan["tasks"] = map[string]any{"type": "array", "items": map[string]any{"type": "object", "properties": planItem, "required": []string{"id_ref", "title", "assigned_to"}, "additionalProperties": false}}
 	claim := map[string]any{"attempt": map[string]any{"type": "integer", "minimum": 1}}
@@ -71,12 +72,17 @@ func (h *Handler) registerAppRoomTaskTools(agentID string) {
 	recoverFields["attempt"] = claim["attempt"]
 	report := taskToolFields("outcome", "summary")
 	report["outcome"] = map[string]any{"type": "string", "enum": []string{"succeeded", "issues", "failed", "stopped"}}
+	browse := taskToolFields("path")
+	browse["attempt"] = claim["attempt"]
+	browse["operation"] = map[string]any{"type": "string", "enum": []string{"list", "read"}}
+	addScionReadFields(browse)
 	ops := []operation{
+		{"room_scion_browse", "Read the pinned Scion repository baseline for your active, approved room task. Use operation list (path optional) or read (relative file path). While has_more is true, repeat with next_start_line as start_line and next_start_column as start_column if present.", http.MethodPost, browse, []string{"task_id", "attempt", "operation"}, false, true, h.handleScionWorkerBrowse},
 		{"room_tasks_list", "List tasks in a collaboration room you belong to.", http.MethodGet, nil, nil, false, true, h.handleListRoomTasks},
 		{"room_task_get", "Read a task in a collaboration room you belong to.", http.MethodGet, nil, []string{"task_id"}, false, true, h.handleGetRoomTask},
 		{"room_task_create", "Create a parent task from a user message or stable Manager request; room Manager only.", http.MethodPost, taskToolFields("source_message_id", "title", "body"), []string{"source_message_id", "title"}, true, false, h.handleCreateRoomTask},
 		{"room_task_plan", "Plan or append assigned subtasks and dependencies, including mandatory work, independent reviews, and handoffs required by the room guide; room Manager only.", http.MethodPost, plan, []string{"task_id", "tasks"}, true, false, h.handlePlanRoomTask},
-		{"room_task_start", "Activate a planned parent task; dispatch ready child tasks explicitly using room_task_dispatch. Room Manager only.", http.MethodPost, nil, []string{"task_id"}, true, false, h.handleStartRoomTask},
+		{"room_task_start", "Activate a planned parent. To resume user_paused work, provide source_message_id of the latest explicit human resume request. Dispatch ready children separately. Room Manager only.", http.MethodPost, taskToolFields("source_message_id"), []string{"task_id"}, true, false, h.handleStartRoomTask},
 		{"room_task_claim", "Claim your assigned task for its current execution attempt.", http.MethodPost, claim, []string{"task_id", "attempt"}, false, false, h.handleClaimRoomTask},
 		{"room_task_update", "Report progress or outcome for your assigned task and execution attempt.", http.MethodPatch, update, []string{"task_id", "attempt", "status"}, false, false, h.handleUpdateRoomTask},
 		{"room_task_dispatch", "Dispatch a task to its assigned worker or select an eligible room worker; room Manager only.", http.MethodPost, taskToolFields("assigned_to"), []string{"task_id"}, true, false, h.handleDispatchRoomTask},

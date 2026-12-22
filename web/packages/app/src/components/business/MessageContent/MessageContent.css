@@ -686,18 +686,10 @@
   background: var(--panel-strong);
 }
 
-.message-row:not(.own) .message-bubble .message-content p {
-  color: var(--gray-900);
-  font-size: 16px;
-  font-weight: 300;
-  line-height: 24px;
-}
-
-.message-row.own .message-bubble .message-content p {
-  color: var(--gray-900);
-  font-size: 16px;
-  font-weight: 300;
-  line-height: 24px;
+.message-row .message-bubble .message-content p {
+  font-size: var(--text-md-size);
+  font-weight: var(--font-weight-light);
+  line-height: var(--text-md-line-height);
 }
 
 .message-row.own .message-bubble .message-content .message-mention,
@@ -708,11 +700,6 @@
   color: var(--brand-700);
 }
 
-:root[data-theme="dark"] .message-row:not(.own) .message-bubble .message-content p {
-  color: var(--admin-text);
-}
-
-:root[data-theme="dark"] .message-row.own .message-bubble .message-content p,
 :root[data-theme="dark"] .message-row.own .message-bubble .message-content .message-mention,
 :root[data-theme="dark"] .message-row.own .message-bubble .message-content .message-slash-token,
 :root[data-theme="dark"] .message-row.own .message-bubble .message-content p > .message-mention,

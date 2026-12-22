@@ -63,7 +63,7 @@ func (h *Handler) hubServiceForRequest(r *http.Request) (*hub.Service, error) {
 		return nil, statusErr
 	}
 	if status.Authenticated {
-		token, tokenErr := currentOpenCSGAccessToken()
+		token, tokenErr := currentOpenCSGAccessToken(r, auth.EnvironmentFromStatus(status).CSGHubBaseURL)
 		if tokenErr != nil {
 			return nil, tokenErr
 		}

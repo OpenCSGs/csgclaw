@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
@@ -73,6 +74,7 @@ func (h *Handler) EnableConnectors(statePath string) error {
 	if err != nil {
 		return err
 	}
+	h.platformDiscovery = os.Getenv("CSGCLAW_TOOL_DISCOVERY") == "1"
 	h.apps = service
 	if registrar, ok := h.agentEngine.(interface {
 		RegisterRuntimeExtensionSource(string, agentengine.RuntimeExtensionSource) error
@@ -87,7 +89,7 @@ func (h *Handler) EnableConnectors(statePath string) error {
 	}
 	h.appPlatformAgents = make(map[string]string)
 	for _, rt := range h.connectorAgentMCPRuntimes() {
-		rt.SetAgentMCPRevisionSource(service.Revision)
+		rt.SetAgentMCPRevisionSource(h.platformCatalogRevision)
 	}
 	if owner, ok := h.svc.(interface {
 		SetAgentResourceCleanup(func(context.Context, string) error)
@@ -103,6 +105,12 @@ func (h *Handler) EnableConnectors(statePath string) error {
 		})
 	}
 	return nil
+}
+
+// Refresh account- and role-scoped tools before either runtime checks for a reload.
+func (h *Handler) platformCatalogRevision(id string) uint64 {
+	h.registerAppPlatformTools(id)
+	return h.apps.Revision(id)
 }
 
 func (h *Handler) connectorReadOnlyAgent(agentID string) bool {

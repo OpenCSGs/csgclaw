@@ -25,6 +25,8 @@ import (
 	"csgclaw/internal/agentengine/contract"
 	"csgclaw/internal/dshcli"
 	"csgclaw/internal/identity"
+	"csgclaw/internal/modelpreset"
+	"csgclaw/internal/modelprovider"
 	agentruntime "csgclaw/internal/runtime"
 	runtimeinstructions "csgclaw/internal/runtime/instructions"
 	runtimeworkspace "csgclaw/internal/runtime/workspace"
@@ -89,6 +91,7 @@ type Runtime struct {
 }
 
 type process struct {
+	presentUnavailable   bool
 	diagnosticObserver   *diagnostics.RuntimeObserver
 	cleanupErr           error
 	contextUsage         map[string]modelcap.ContextUsage
@@ -157,6 +160,7 @@ type runtimeMetadata struct {
 	Executable     string             `json:"executable"`
 	Version        string             `json:"version"`
 	PermissionMode string             `json:"permission_mode,omitempty"`
+	Generation     string             `json:"generation,omitempty"`
 	WorkspaceDir   string             `json:"workspace_dir,omitempty"`
 	PID            int                `json:"pid,omitempty"`
 	State          agentruntime.State `json:"state"`
@@ -237,15 +241,16 @@ func (r *Runtime) Provision(ctx context.Context, req agentruntime.ProvisionReque
 	if err := runtimeworkspace.EnsureEmbeddedWorkspace(templateembed.DSHWorkerRoot, layout.WorkspaceRoot); err != nil {
 		return fmt.Errorf("seed DSH worker workspace: %w", err)
 	}
-	if overlay := strings.TrimSpace(req.WorkspaceOverlay); overlay != "" {
+	overlay := strings.TrimSpace(req.WorkspaceOverlay)
+	if overlay != "" {
 		if err := runtimeworkspace.OverlayWorkspaceTree(overlay, layout.WorkspaceRoot); err != nil {
 			return fmt.Errorf("overlay DSH worker workspace: %w", err)
 		}
 	}
-	if !agentruntime.KeepInstalledSkills(ctx) {
-		workspaceSkills := filepath.Join(layout.WorkspaceRoot, "skills")
-		if info, statErr := os.Stat(workspaceSkills); statErr == nil && info.IsDir() {
-			if err := runtimeworkspace.OverlayWorkspaceTree(workspaceSkills, layout.SkillsRoot); err != nil {
+	if overlay != "" && !agentruntime.KeepInstalledSkills(ctx) {
+		templateSkills := filepath.Join(overlay, "skills")
+		if info, statErr := os.Stat(templateSkills); statErr == nil && info.IsDir() {
+			if err := runtimeworkspace.OverlayWorkspaceTree(templateSkills, layout.SkillsRoot); err != nil {
 				return fmt.Errorf("install DSH template skills: %w", err)
 			}
 		} else if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
@@ -287,7 +292,8 @@ func (r *Runtime) Provision(ctx context.Context, req agentruntime.ProvisionReque
 	if err := writeSettings(filepath.Join(root, homeDirName, settingsFileName), req.Profile); err != nil {
 		return err
 	}
-	if err := writeRuntimePatch(filepath.Join(root, patchFileName), req.Profile); err != nil {
+	options, _ := DecodeRuntimeOptions(req.RuntimeOptions)
+	if err := writeRuntimePatch(filepath.Join(root, patchFileName), req.Profile, req.RuntimeOptions, "", options.PermissionMode, layout.WorkspaceRoot); err != nil {
 		return err
 	}
 	if !r.deps.DisableNativeMemory {
@@ -329,7 +335,7 @@ func writeSettings(path string, profile agentruntime.Profile) error {
 	return nil
 }
 
-func writeRuntimePatch(path string, profile agentruntime.Profile) error {
+func writeRuntimePatch(path string, profile agentruntime.Profile, options map[string]any, generation, permissionMode, workspaceRoot string) error {
 	enabled := profile.AutoCompact == nil || *profile.AutoCompact
 	bridgePath := filepath.Join(filepath.Dir(path), "context-bridge.mjs")
 	if err := os.WriteFile(bridgePath, []byte(contextBridgeModule), 0o600); err != nil {
@@ -341,7 +347,8 @@ func writeRuntimePatch(path string, profile agentruntime.Profile) error {
 	}
 	patch := fmt.Sprintf("- id: llm-deepseek\n  config: %s\n- id: acp\n  config:\n    provider: deepseek-official\n    model: %q\n- id: compaction-basic\n  config:\n    thresholdRatio: 0.75\n    maxOverflowRetries: 1\n    auto: %t\n- insert:\n    - id: csgclaw-context\n      name: %q\n", providerConfig, profile.ModelID, enabled, moduleFileURL(bridgePath))
 	patch += fmt.Sprintf("\n- id: skill-filesystem\n  config:\n    dshHome: %q\n    includeDefaultRoots: true\n", filepath.Join(filepath.Dir(path), "skill-view"))
-	if err := os.WriteFile(filepath.Join(filepath.Dir(path), contextPatchFileName), []byte(patch), 0o600); err != nil {
+	patch += permissionPatch(generation, permissionMode, workspaceRoot)
+	if err := os.WriteFile(filepath.Join(filepath.Dir(path), contextPatchFileName), []byte(patch+disabledBuiltinToolPatch(options)), 0o600); err != nil {
 		return err
 	}
 
@@ -349,6 +356,25 @@ func writeRuntimePatch(path string, profile agentruntime.Profile) error {
 		return fmt.Errorf("write CSGClaw DSH patch: %w", err)
 	}
 	return nil
+}
+
+// permissionPatch pins the sandbox and approval policy for DSH generations
+// that resolve permissions through the permission-presets plugin. Legacy
+// releases keep reading DSH_PERMISSION_MODE from the environment.
+func permissionPatch(generation, permissionMode, workspaceRoot string) string {
+	if generation != dshcli.GenerationModern {
+		return ""
+	}
+	sandbox, approval := PermissionModeWorkspaceWrite, "ask"
+	switch strings.TrimSpace(permissionMode) {
+	case PermissionModeReadOnly:
+		sandbox = PermissionModeReadOnly
+	case PermissionModeWorkspaceWrite:
+		sandbox = PermissionModeWorkspaceWrite
+	case PermissionModeDangerFullAccess:
+		sandbox, approval = PermissionModeDangerFullAccess, "never"
+	}
+	return fmt.Sprintf("- id: sandbox-policy\n  config:\n    mode: %q\n    workspaceRoot: %q\n- id: approval\n  config:\n    policy: %q\n- id: permission\n  config:\n    presets:\n      read-only: { sandbox: read-only, approval: ask }\n      workspace-write: { sandbox: workspace-write, approval: ask }\n      danger-full-access: { sandbox: danger-full-access, approval: never }\n", sandbox, workspaceRoot, approval)
 }
 
 func (r *Runtime) New(ctx context.Context, spec agentruntime.Spec) (agentruntime.Handle, error) {
@@ -396,6 +422,13 @@ func (r *Runtime) start(ctx context.Context, h agentruntime.Handle, spec *agentr
 	if err != nil {
 		return agentruntime.StateUnknown, err
 	}
+	// The effective profile may come from a room or task override applied while
+	// the previous process was running, so the public start path has to re-check
+	// the protocol against the binary it is about to launch.
+	if err := ensureAgentProfileProtocolSupported(ref.Profile, binary.Version); err != nil {
+		return agentruntime.StateUnknown, err
+	}
+	generation := dshcli.Generation(binary.Version)
 	agentHome, err := r.deps.AgentHome(identity.CanonicalAgentID(ref.ID))
 	if err != nil {
 		return agentruntime.StateUnknown, err
@@ -428,17 +461,17 @@ func (r *Runtime) start(ctx context.Context, h agentruntime.Handle, spec *agentr
 		}
 	}
 
-	meta := runtimeMetadata{RuntimeID: runtimeID, AgentID: ref.ID, Executable: binary.Path, Version: binary.Version, PermissionMode: opts.PermissionMode, WorkspaceDir: workspace, State: agentruntime.StateCreated, CreatedAt: time.Now().UTC(), Sessions: map[string]string{}}
+	meta := runtimeMetadata{RuntimeID: runtimeID, AgentID: ref.ID, Executable: binary.Path, Version: binary.Version, PermissionMode: opts.PermissionMode, Generation: generation, WorkspaceDir: workspace, State: agentruntime.StateCreated, CreatedAt: time.Now().UTC(), Sessions: map[string]string{}}
 	if persisted, readErr := readMetadata(root); readErr == nil {
 		meta.CreatedAt = persisted.CreatedAt
 		var configChanged bool
-		meta.Sessions, configChanged = sessionsForRuntimeConfig(persisted, opts.PermissionMode, workspace, layout.WorkspaceRoot)
-		if r.deps.ResolveRoomProfile != nil {
+		meta.Sessions, configChanged = sessionsForRuntimeConfig(persisted, generation, opts.PermissionMode, workspace, layout.WorkspaceRoot)
+		if r.deps.ResolveRoomProfile != nil && persistedGeneration(persisted) == generation {
 			meta.Sessions = persisted.Sessions
 			configChanged = false
 		}
 		if configChanged && len(persisted.Sessions) > 0 {
-			slog.Info("DSH workspace or permission mode changed; starting fresh sessions", "runtime_id", runtimeID, "previous_mode", persistedPermissionMode(persisted), "permission_mode", opts.PermissionMode, "previous_workspace", persistedWorkspaceDir(persisted, layout.WorkspaceRoot), "workspace", workspace, "session_count", len(persisted.Sessions))
+			slog.Info("DSH workspace, permission mode, or runtime generation changed; starting fresh sessions", "runtime_id", runtimeID, "previous_mode", persistedPermissionMode(persisted), "permission_mode", opts.PermissionMode, "previous_workspace", persistedWorkspaceDir(persisted, layout.WorkspaceRoot), "workspace", workspace, "previous_generation", persistedGeneration(persisted), "generation", generation, "session_count", len(persisted.Sessions))
 		}
 	} else if !errors.Is(readErr, os.ErrNotExist) {
 		return agentruntime.StateUnknown, readErr
@@ -449,10 +482,21 @@ func (r *Runtime) start(ctx context.Context, h agentruntime.Handle, spec *agentr
 	if err := writeStandingInstructions(root, ref.ID, ref.Name, ref.Profile.Env["CSGCLAW_CLI"]); err != nil {
 		return agentruntime.StateUnknown, err
 	}
-	if err := writeSettings(filepath.Join(root, homeDirName, settingsFileName), ref.Profile); err != nil {
+	settingsPath := filepath.Join(root, homeDirName, settingsFileName)
+	if generation == dshcli.GenerationModern {
+		// 0.1.7+ imports a legacy settings.yaml into the active profile and
+		// renames it; a stale copy from an older runtime would shadow the
+		// runtime patch. Drop both the file and its import marker so a
+		// downgrade/upgrade never resurrects the legacy protocol config.
+		for _, stale := range []string{settingsPath, settingsPath + ".imported"} {
+			if err := os.Remove(stale); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return agentruntime.StateUnknown, fmt.Errorf("remove legacy DSH settings: %w", err)
+			}
+		}
+	} else if err := writeSettings(settingsPath, ref.Profile); err != nil {
 		return agentruntime.StateUnknown, err
 	}
-	if err := writeRuntimePatch(filepath.Join(root, patchFileName), ref.Profile); err != nil {
+	if err := writeRuntimePatch(filepath.Join(root, patchFileName), ref.Profile, ref.RuntimeOptions, generation, opts.PermissionMode, workspace); err != nil {
 		return agentruntime.StateUnknown, err
 	}
 	if !r.deps.DisableNativeMemory {
@@ -470,20 +514,25 @@ func (r *Runtime) start(ctx context.Context, h agentruntime.Handle, spec *agentr
 	if err := r.renderExtensionInstructions(ctx, layout.InstructionsPath, ref.ID, &ref.Instructions, projections); err != nil {
 		return agentruntime.StateUnknown, err
 	}
-	environment, extensionDigests, err := buildEnvironmentWithExtensions(ref.Profile, filepath.Join(root, homeDirName), opts.PermissionMode, projections)
+	environment, extensionDigests, err := buildEnvironmentWithExtensions(ref.Profile, filepath.Join(root, homeDirName), opts.PermissionMode, generation, projections)
 	if err != nil {
 		return agentruntime.StateUnknown, err
 	}
 	environment = agentruntime.WithLocalProxyBypass(environment, ref.Profile.Env["CSGCLAW_BASE_URL"])
 	extensionExecutables := managedExtensionExecutables(projections)
-	proc, err := r.launch(ctx, root, workspace, binary.Path, ref.Profile, mcpServers, meta, environment, extensionDigests, extensionExecutables, true)
-	if err != nil {
+	enablePresent := agentruntime.ToolEnabled(ref.RuntimeOptions, presentToolControl)
+	proc, err := r.launch(ctx, root, workspace, binary.Path, ref.Profile, mcpServers, meta, environment, extensionDigests, extensionExecutables, enablePresent)
+	if err != nil && enablePresent {
 		patchErr := err
 		slog.Warn("DSH present tool overlay unavailable; retrying base ACP profile", "runtime_id", runtimeID, "version", binary.Version, "error", patchErr)
 		proc, err = r.launch(ctx, root, workspace, binary.Path, ref.Profile, mcpServers, meta, environment, extensionDigests, extensionExecutables, false)
 		if err != nil {
 			return agentruntime.StateUnknown, errors.Join(patchErr, err)
 		}
+		proc.presentUnavailable = true
+	}
+	if err != nil {
+		return agentruntime.StateUnknown, err
 	}
 	proc.mcpCatalogRevision = mcpRevision
 	r.mu.Lock()
@@ -497,6 +546,10 @@ func (r *Runtime) launch(ctx context.Context, root, workspace, binary string, pr
 	stderr, err := os.OpenFile(filepath.Join(root, stderrFileName), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("open DSH stderr log: %w", err)
+	}
+	stderrOffset := int64(0)
+	if info, statErr := stderr.Stat(); statErr == nil {
+		stderrOffset = info.Size()
 	}
 	args := dshLaunchArgs(root, enablePresent)
 	if r.deps.DisableNativeMemory {
@@ -561,6 +614,18 @@ func (r *Runtime) launch(ctx context.Context, root, workspace, binary string, pr
 		_ = workerLog.Close()
 		return nil, fmt.Errorf("DSH ACP does not advertise HTTP MCP support required by this Agent")
 	}
+	// DSH only warns on stderr when an entry fails to activate, then serves the
+	// ACP handshake anyway. Treat a failed LLM provider entry as a launch error
+	// so the UI reports the runtime as broken instead of showing it online while
+	// every message fails.
+	if activationErr := dshActivationError(stderr.Name(), stderrOffset); activationErr != nil {
+		_ = terminateProcessTree(cmd.Process.Pid, true)
+		_ = cmd.Wait()
+		_ = workerLog.Close()
+		slog.Error("DSH runtime failed to activate a required entry", "runtime_id", meta.RuntimeID, "version", meta.Version, "error", activationErr)
+		diagnostics.ReportFailure(ctx, "runtime.activation", activationErr, map[string]any{"runtime_id": meta.RuntimeID, "version": meta.Version, "stderr_path": stderr.Name()})
+		return nil, activationErr
+	}
 	proc.imagePrompts = initialized.AgentCapabilities.PromptCapabilities.Image
 	if err := proc.updateMetadata(func(meta *runtimeMetadata) {
 		meta.PID = cmd.Process.Pid
@@ -585,6 +650,45 @@ func dshLaunchArgs(root string, enablePresent bool) []string {
 	return args
 }
 
+// dshActivationError reports a DeepSeek LLM provider that DSH could not
+// activate. Other failed entries stay non-fatal because the ACP session still
+// works without them.
+func dshActivationError(path string, offset int64) error {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || info.Size() <= offset {
+		return nil
+	}
+	const limit = 1 << 20
+	data, err := io.ReadAll(io.NewSectionReader(file, offset, min(info.Size()-offset, limit)))
+	if err != nil || len(data) == 0 {
+		return nil
+	}
+	text := string(data)
+	lower := strings.ToLower(text)
+	if !strings.Contains(lower, "protocol is not configurable") &&
+		!(strings.Contains(lower, "llm-deepseek") && strings.Contains(lower, "did not activate")) {
+		return nil
+	}
+	detail := ""
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(line)
+		lowerLine := strings.ToLower(line)
+		if strings.Contains(lowerLine, "protocol is not configurable") || (strings.Contains(lowerLine, "llm-deepseek") && strings.Contains(lowerLine, "did not activate")) {
+			detail = line
+			break
+		}
+	}
+	if detail == "" {
+		detail = "llm-deepseek entry did not activate"
+	}
+	return fmt.Errorf("DSH LLM provider failed to activate: %s", detail)
+}
+
 func requiresHTTPMCP(servers []acpMCPServer) bool {
 	for _, server := range servers {
 		if server.Type == "http" {
@@ -594,7 +698,7 @@ func requiresHTTPMCP(servers []acpMCPServer) bool {
 	return false
 }
 
-func buildEnvironment(profile agentruntime.Profile, home, permissionMode string) []string {
+func buildEnvironment(profile agentruntime.Profile, home, permissionMode, generation string) []string {
 	blocked := map[string]bool{
 		"DSH_HOME": true, "DSH_AGENTS_HOME": true, llmAPIKeyEnvName: true, permissionModeEnvName: true,
 		"LARKSUITE_CLI_CONFIG_DIR": true, "LARK_CHANNEL": true, "LARK_CHANNEL_HOME": true,
@@ -620,7 +724,12 @@ func buildEnvironment(profile agentruntime.Profile, home, permissionMode string)
 	values["DSH_HOME"] = home
 	values["DSH_AGENTS_HOME"] = filepath.Join(home, "agents")
 	values[llmAPIKeyEnvName] = profile.APIKey
-	values[permissionModeEnvName] = permissionMode
+	// 0.1.7+ reads the sandbox/approval pair from the patched permission
+	// presets instead; exporting the legacy variable would be ignored there and
+	// could mislead diagnostics that still inspect the environment.
+	if generation != dshcli.GenerationModern {
+		values[permissionModeEnvName] = permissionMode
+	}
 	keys := make([]string, 0, len(values))
 	for key := range values {
 		keys = append(keys, key)
@@ -633,8 +742,8 @@ func buildEnvironment(profile agentruntime.Profile, home, permissionMode string)
 	return env
 }
 
-func buildEnvironmentWithExtensions(profile agentruntime.Profile, home, permissionMode string, projections []agentruntime.ExtensionProjection) ([]string, map[string]string, error) {
-	return agentruntime.MergeExtensionEnvironment(buildEnvironment(profile, home, permissionMode), profile.Env, projections)
+func buildEnvironmentWithExtensions(profile agentruntime.Profile, home, permissionMode, generation string, projections []agentruntime.ExtensionProjection) ([]string, map[string]string, error) {
+	return agentruntime.MergeExtensionEnvironment(buildEnvironment(profile, home, permissionMode, generation), profile.Env, projections)
 }
 
 func (r *Runtime) waitProcess(proc *process) {
@@ -902,14 +1011,23 @@ func persistedPermissionMode(meta runtimeMetadata) string {
 }
 
 func persistedWorkspaceDir(meta runtimeMetadata, defaultWorkspace string) string {
-	if workspace := strings.TrimSpace(meta.WorkspaceDir); workspace != "" {
+	if workspace := meta.WorkspaceDir; workspace != "" {
 		return filepath.Clean(workspace)
 	}
 	return defaultWorkspace
 }
 
-func sessionsForRuntimeConfig(meta runtimeMetadata, permissionMode, workspace, defaultWorkspace string) (map[string]string, bool) {
-	changed := persistedPermissionMode(meta) != strings.TrimSpace(permissionMode) || persistedWorkspaceDir(meta, defaultWorkspace) != workspace
+func persistedGeneration(meta runtimeMetadata) string {
+	if generation := strings.TrimSpace(meta.Generation); generation != "" {
+		return generation
+	}
+	// Metadata written before generation tracking can still be classified from
+	// the executable version it recorded at launch time.
+	return dshcli.Generation(meta.Version)
+}
+
+func sessionsForRuntimeConfig(meta runtimeMetadata, generation, permissionMode, workspace, defaultWorkspace string) (map[string]string, bool) {
+	changed := persistedGeneration(meta) != generation || persistedPermissionMode(meta) != strings.TrimSpace(permissionMode) || persistedWorkspaceDir(meta, defaultWorkspace) != workspace
 	sessions := make(map[string]string, len(meta.Sessions))
 	if changed {
 		return sessions, true
@@ -942,8 +1060,56 @@ func (r *Runtime) ValidateConfig(ctx context.Context, current agentruntime.Runti
 	if _, err := DecodeRuntimeOptions(current.Options); err != nil {
 		return err
 	}
-	_, err := r.deps.ResolveBinary(ctx)
-	return err
+	info, err := r.deps.ResolveBinary(ctx)
+	if err != nil {
+		return err
+	}
+	if err := ensureModelProtocolSupported(profile, info.Version); err != nil {
+		return err
+	}
+	return nil
+}
+
+// ensureModelProtocolSupported rejects model profiles whose wire protocol the
+// resolved DSH release cannot consume. DSH 0.1.7 and later send Anthropic
+// Messages requests; the Responses protocol has no Claude translator in
+// CLIProxyAPI, so such an agent would be created successfully and then fail on
+// its first message with an opaque 502.
+func ensureModelProtocolSupported(profile agentruntime.RuntimeProfileConfig, version string) error {
+	return ensureProtocolSupported(profile.APIProtocol, profile.ModelID, version)
+}
+
+// ensureAgentProfileProtocolSupported is the runtime.Profile variant used on the
+// start path, where the effective profile can be overridden per room.
+func ensureAgentProfileProtocolSupported(profile agentruntime.Profile, version string) error {
+	return ensureProtocolSupported(profile.APIProtocol, profile.ModelID, version)
+}
+
+func ensureProtocolSupported(apiProtocol, modelID, version string) error {
+	protocol := strings.ToLower(strings.TrimSpace(apiProtocol))
+	if protocol != modelpreset.Responses {
+		return nil
+	}
+	switch dshcli.Generation(version) {
+	case dshcli.GenerationModern:
+		return fmt.Errorf(
+			"DSH %s sends Anthropic Messages requests, so model %q cannot use the %q protocol (no request translator is available); choose a model that uses %q or %q",
+			strings.TrimSpace(version),
+			modelID,
+			modelpreset.Responses,
+			modelpreset.ChatCompletions,
+			modelpreset.AnthropicMessages,
+		)
+	case dshcli.GenerationLegacy:
+		return nil
+	default:
+		return fmt.Errorf(
+			"cannot determine the installed DeepSeek Harness version (%q), so model %q cannot be checked against the %q protocol; reinstall or upgrade DeepSeek Harness and retry",
+			strings.TrimSpace(version),
+			modelID,
+			modelpreset.Responses,
+		)
+	}
 }
 
 func (r *Runtime) RestartRequired(change agentruntime.RuntimeConfigChange) (bool, error) {
@@ -961,6 +1127,7 @@ func (r *Runtime) ReconcileConfig(ctx context.Context, h agentruntime.Handle, ch
 	}
 	profile := agentruntime.Profile{
 		Provider:        change.Current.Profile.Provider,
+		OpenCSGGateway:  change.Current.Profile.OpenCSGGateway,
 		BaseURL:         change.Current.Profile.BaseURL,
 		APIKey:          change.Current.Profile.APIKey,
 		ModelID:         change.Current.Profile.ModelID,
@@ -979,7 +1146,16 @@ func (r *Runtime) ReconcileConfig(ctx context.Context, h agentruntime.Handle, ch
 	if err := validateExecutionProfile(profile); err != nil {
 		return err
 	}
-	if err := writeSettings(filepath.Join(root, homeDirName, settingsFileName), profile); err != nil {
+	generation := ""
+	if meta, metaErr := readMetadata(root); metaErr == nil {
+		generation = persistedGeneration(meta)
+	}
+	settingsPath := filepath.Join(root, homeDirName, settingsFileName)
+	if generation == dshcli.GenerationModern {
+		if err := os.Remove(settingsPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("remove legacy DSH settings: %w", err)
+		}
+	} else if err := writeSettings(settingsPath, profile); err != nil {
 		return err
 	}
 	if r.deps.ResolveAgent == nil {
@@ -1078,10 +1254,14 @@ func dshProviderSettings(profile agentruntime.Profile) map[string]any {
 	outputBudget := metadata.MaxOutputTokens
 	if outputBudget <= 0 {
 		outputBudget = defaultOutputBudget
+		// Auto selects the upstream after DSH has budgeted the request.
+		// Use the DSH ceiling, subject to the context limit below.
+		if profile.OpenCSGGateway && (profile.ModelID == modelprovider.OpenCSGAutoModel || modelprovider.OpenCSGAutoProfileForModel(profile.ModelID) != "") {
+			outputBudget = maxOutputBudget
+		}
 	}
 	outputBudget = max(1, min(outputBudget, maxOutputBudget, metadata.ContextWindow/4))
 	return map[string]any{
-		"protocol":  "chat-completions",
 		"baseURL":   profile.BaseURL,
 		"apiKeyEnv": llmAPIKeyEnvName,
 		"models": []map[string]any{{

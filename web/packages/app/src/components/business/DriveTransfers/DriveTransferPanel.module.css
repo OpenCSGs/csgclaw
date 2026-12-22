@@ -1,0 +1,156 @@
+.panel,
+.reopen {
+  --transfer-inset: var(--space-5);
+  position: fixed;
+  right: var(--transfer-inset);
+  bottom: var(--transfer-inset);
+  bottom: clamp(var(--transfer-inset), anchor(--workspace-composer top, 0px), 30dvh);
+  z-index: var(--z-page-overlay);
+  box-shadow: var(--shadow);
+}
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  width: min(440px, calc(100vw - 2 * var(--transfer-inset)));
+  max-height: min(524px, 62dvh);
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xl);
+  background: var(--popover-background);
+  color: var(--text);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.header,
+.summary,
+.details {
+  display: flex;
+  align-items: center;
+}
+
+.header {
+  flex: none;
+  border-bottom: 1px solid var(--line);
+  padding: 0 6px 0 16px;
+}
+
+.header > :first-child {
+  margin: 12px auto 0 0;
+}
+
+.list {
+  margin: 0;
+  padding: 4px 20px 10px;
+  list-style: none;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.row {
+  padding: 4px 0;
+}
+
+.summary {
+  gap: 8px;
+  margin-right: -8px;
+}
+
+.summary > * {
+  flex: none;
+}
+
+.name {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.status,
+.details,
+.empty {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.details {
+  justify-content: space-between;
+  margin-top: 5px;
+}
+
+.track {
+  height: 4px;
+  background: var(--line);
+  border-radius: var(--radius-full);
+  overflow: hidden;
+}
+
+.fill {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--success-600);
+}
+
+.track:not([aria-valuenow]) .fill {
+  width: 35%;
+  animation: processing 1.35s ease-in-out infinite alternate;
+}
+
+@keyframes processing {
+  to {
+    transform: translateX(186%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .track:not([aria-valuenow]) .fill {
+    animation: none;
+  }
+}
+
+.row[data-status="canceled"] .fill,
+.row[data-status="skipped"] .fill {
+  background: var(--muted);
+}
+
+.row[data-status="failed"] .fill {
+  background: var(--danger);
+}
+
+.conflict,
+.failure {
+  overflow-wrap: anywhere;
+  line-height: 20px;
+}
+
+.failure {
+  color: var(--danger);
+}
+
+.conflict {
+  display: grid;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.empty {
+  padding: 22px 0;
+  text-align: center;
+}
+
+@media (max-width: 480px) {
+  .panel,
+  .reopen {
+    --transfer-inset: var(--space-3);
+  }
+  .list {
+    padding-inline: 12px;
+  }
+  .summary {
+    gap: 5px;
+  }
+}

@@ -81,7 +81,7 @@ func (s *Controller) EffectiveAgentProfileForUpdate(id string, req UpdateRequest
 		if req.Profile != nil {
 			selector = strings.TrimSpace(*req.Profile)
 		}
-		if selected, found := CatalogProviderModelConfig(s.llm, selector); found {
+		if selected, found := CatalogProviderModelConfig(s.catalog(), selector); found {
 			selected.Name = current.AgentProfile.Name
 			selected.Description = current.AgentProfile.Description
 			selected.AutoProfile = current.AgentProfile.AutoProfile
@@ -91,6 +91,7 @@ func (s *Controller) EffectiveAgentProfileForUpdate(id string, req UpdateRequest
 			selected.Env = current.AgentProfile.Env
 			selected.ImageGeneration = current.AgentProfile.ImageGeneration
 			selected.VideoGeneration = current.AgentProfile.VideoGeneration
+			selected.SpeechRecognition = current.AgentProfile.SpeechRecognition
 			return selected, nil
 		}
 	}
@@ -109,6 +110,7 @@ func (s *Controller) UpdateAgentProfile(id string, profile AgentProfile) (AgentP
 		return AgentProfileView{}, fmt.Errorf("agent service is required")
 	}
 
+	s.RefreshCatalogFromState(s.state)
 	s.mu.Lock()
 	current, key, ok := s.agentByIDLocked(id)
 	if !ok {
@@ -145,7 +147,7 @@ func (s *Controller) UpdateAgentProfile(id string, profile AgentProfile) (AgentP
 		return AgentProfileView{}, fmt.Errorf("agent %q not found", id)
 	}
 	normalized.EnvRestartRequired = restartRequired
-	current.AgentProfile = normalized
+	current.AgentProfile = s.resolveAPIProtocolForProfileLocked(normalized)
 	current.ProfileComplete = normalized.ProfileComplete
 	current.Profile = profileSelector(normalized)
 	current.DetectionResults = nil
@@ -225,7 +227,11 @@ func (s *Controller) applyUpdate(ctx context.Context, id string, req UpdateReque
 		s.mu.Unlock()
 		return Agent{}, fmt.Errorf("agent %q not found", id)
 	}
-	if isManagerAgent(current) && !allowManagerRuntimeOptions {
+	// Tool switches are consumed at runtime startup and can be saved even
+	// before the agent is provisioned.
+	toolOptionsOnly := req.updateToolStates && req.RuntimeOptions != nil &&
+		onlyToolStatesChanged(current.RuntimeOptions, *req.RuntimeOptions)
+	if isManagerAgent(current) && !allowManagerRuntimeOptions && !(toolOptionsOnly && !req.RuntimeSelectionRequested) {
 		if err := validateManagerUpdateRuntimeConfig(req); err != nil {
 			s.mu.Unlock()
 			return Agent{}, err
@@ -264,7 +270,7 @@ func (s *Controller) applyUpdate(ctx context.Context, id string, req UpdateReque
 			s.mu.Unlock()
 			return Agent{}, fmt.Errorf("name is required")
 		}
-		if err := identity.ValidateMentionName(name); err != nil {
+		if err := identity.ValidateAgentName(name); err != nil {
 			s.mu.Unlock()
 			return Agent{}, err
 		}
@@ -290,7 +296,7 @@ func (s *Controller) applyUpdate(ctx context.Context, id string, req UpdateReque
 		}
 		name := strings.TrimSpace(*req.DisplayName)
 		if name != "" {
-			if err := identity.ValidateMentionName(name); err != nil {
+			if err := identity.ValidateAgentName(name); err != nil {
 				s.mu.Unlock()
 				return Agent{}, err
 			}
@@ -309,7 +315,8 @@ func (s *Controller) applyUpdate(ctx context.Context, id string, req UpdateReque
 			s.mu.Unlock()
 			return Agent{}, fmt.Errorf("field_mask includes instructions but request is missing instructions")
 		}
-		current.Instructions = strings.TrimSpace(*req.Instructions)
+		instructions := strings.TrimSpace(*req.Instructions)
+		current.Instructions = instructions
 	}
 	if updateRequested("image", req.Image != nil) {
 		if req.Image == nil {
@@ -350,7 +357,7 @@ func (s *Controller) applyUpdate(ctx context.Context, id string, req UpdateReque
 	}
 	agentProfileUpdated := updateRequested("agent_profile", req.AgentProfile != nil)
 	if !hasFieldMask && !agentProfileUpdated && strings.TrimSpace(current.Profile) != "" {
-		if selected, ok := CatalogProviderModelConfig(s.llm, current.Profile); ok {
+		if selected, ok := CatalogProviderModelConfig(s.catalog(), current.Profile); ok {
 			selected.Name = current.AgentProfile.Name
 			selected.Description = current.AgentProfile.Description
 			selected.AutoProfile = current.AgentProfile.AutoProfile
@@ -360,9 +367,14 @@ func (s *Controller) applyUpdate(ctx context.Context, id string, req UpdateReque
 			selected.Env = current.AgentProfile.Env
 			selected.ImageGeneration = current.AgentProfile.ImageGeneration
 			selected.VideoGeneration = current.AgentProfile.VideoGeneration
+			selected.SpeechRecognition = current.AgentProfile.SpeechRecognition
 			req.AgentProfile = &selected
 			agentProfileUpdated = true
 		}
+	}
+	if req.workspaceSource != "" {
+		current.workspaceSource = req.workspaceSource
+		current.templateWorkspaceDir = req.templateWorkspaceDir
 	}
 	if agentProfileUpdated || runtimeOptionsUpdated || mcpServersUpdated {
 		profile := current.AgentProfile
@@ -384,7 +396,7 @@ func (s *Controller) applyUpdate(ctx context.Context, id string, req UpdateReque
 				req.RuntimeOptions = &empty
 			}
 			patch = *req.RuntimeOptions
-			if err := validateRuntimeOptionsWithoutMCP(patch); err != nil {
+			if err := validateWorkerRuntimeOptions(patch); err != nil {
 				s.mu.Unlock()
 				return Agent{}, err
 			}
@@ -392,6 +404,17 @@ func (s *Controller) applyUpdate(ctx context.Context, id string, req UpdateReque
 		mergedFlat := runtimeOptionsAfterPatch(current.RuntimeKind, current.RuntimeOptions, nil)
 		if runtimeOptionsUpdated {
 			mergedFlat = utils.CloneAnyMap(patch)
+			if !req.updateToolStates {
+				mergedFlat = preserveToolStates(current.RuntimeOptions, mergedFlat)
+			}
+			if req.workspaceSource == "" {
+				var err error
+				mergedFlat, current.workspaceSource, err = current.updatedWorkspaceOptions(mergedFlat)
+				if err != nil {
+					s.mu.Unlock()
+					return Agent{}, err
+				}
+			}
 			current.RuntimeOptions = utils.CloneAnyMap(mergedFlat)
 		} else {
 			current.RuntimeOptions = nextAgentRuntimeOptions(current.RuntimeKind, current.RuntimeOptions, mergedFlat)
@@ -414,6 +437,7 @@ func (s *Controller) applyUpdate(ctx context.Context, id string, req UpdateReque
 		change := runtimeConfigChangeForAgent(runtimePrevious, runtimeNormalized, previous.RuntimeOptions, current.RuntimeOptions)
 		mcpChange := mcpServersChangeForAgent(previous.MCPServers, current.MCPServers)
 		runtimeConfigUpdated := agentProfileUpdated || runtimeOptionsUpdated
+		validateRuntimeConfig := agentProfileUpdated || runtimeOptionsUpdated && !toolOptionsOnly
 		restartRequired = profileRestartRequired(previous, normalized)
 		if runtimeConfigUpdated {
 			controllerRestartRequired, err := s.runtimeConfigRestartRequired(runtimeKind, change)
@@ -439,9 +463,10 @@ func (s *Controller) applyUpdate(ctx context.Context, id string, req UpdateReque
 		if current.ProfileComplete && strings.EqualFold(strings.TrimSpace(current.Status), "profile_incomplete") {
 			current.Status = string(sandbox.StateStopped)
 		}
-		if (runtimeConfigUpdated && runtimeNormalized.ProfileComplete) || mcpServersUpdated {
+		validateProfile := validateRuntimeConfig && runtimeNormalized.ProfileComplete
+		if validateProfile || mcpServersUpdated {
 			s.mu.Unlock()
-			if runtimeConfigUpdated && runtimeNormalized.ProfileComplete {
+			if validateProfile {
 				if err := s.validateTemplateRuntimeConfig(ctx, templateRef, runtimeKind, change.Current); err != nil {
 					return Agent{}, err
 				}
@@ -458,7 +483,16 @@ func (s *Controller) applyUpdate(ctx context.Context, id string, req UpdateReque
 			}
 		}
 	}
-	if runtimeProvisionUpdated {
+	enterPrivateProvisioning := runtimeKind == RuntimeKindCodex && previous.workspaceSource == "" && current.workspaceSource != ""
+	if enterPrivateProvisioning && len(previous.runtimeCredentials) > 0 {
+		migration, err := newCredentialMigration(previous)
+		if err != nil {
+			s.mu.Unlock()
+			return Agent{}, err
+		}
+		current.credentialMigration = migration
+	}
+	if runtimeProvisionUpdated || enterPrivateProvisioning && (current.credentialMigration != nil || strings.TrimSpace(current.runtimeInitShell) != "") {
 		previousCredentials, _ := previous.RuntimeProvision()
 		runtimeImpl, err := s.runtimeForKind(runtimeKind)
 		if err != nil {
@@ -483,11 +517,17 @@ func (s *Controller) applyUpdate(ctx context.Context, id string, req UpdateReque
 	s.putAgentLocked(key, current)
 	s.syncRuntimeRecordLocked(current)
 	if err := s.saveLocked(); err != nil {
+		s.putAgentLocked(key, previous)
+		s.syncRuntimeRecordLocked(previous)
 		s.mu.Unlock()
 		return Agent{}, err
 	}
 	s.mu.Unlock()
-	if instructionsUpdated || agentProfileUpdated || runtimeOptionsUpdated {
+	if err := s.finishCredentialMigration(ctx, current); err != nil {
+		return Agent{}, err
+	}
+	current.credentialMigration = nil
+	if instructionsUpdated || agentProfileUpdated || runtimeOptionsUpdated && !toolOptionsOnly {
 		if err := s.reconcileRuntimeConfig(ctx, previous, current); err != nil {
 			return Agent{}, err
 		}
@@ -689,6 +729,28 @@ func runtimeMCPServerConfigFromCatalog(name string, raw any) (map[string]any, er
 	}
 	delete(serverConfig, "description")
 	return serverConfig, nil
+}
+
+func preserveToolStates(source, options map[string]any) map[string]any {
+	if states, ok := source[agentruntime.ToolStatesOption]; ok {
+		if options == nil {
+			options = make(map[string]any)
+		}
+		options[agentruntime.ToolStatesOption] = states
+	} else {
+		delete(options, agentruntime.ToolStatesOption)
+	}
+	return options
+}
+
+func onlyToolStatesChanged(previous, current map[string]any) bool {
+	if reflect.DeepEqual(previous[agentruntime.ToolStatesOption], current[agentruntime.ToolStatesOption]) {
+		return false
+	}
+	before, after := maps.Clone(previous), maps.Clone(current)
+	delete(before, agentruntime.ToolStatesOption)
+	delete(after, agentruntime.ToolStatesOption)
+	return maps.EqualFunc(before, after, reflect.DeepEqual)
 }
 
 func validateManagerUpdateRuntimeConfig(req UpdateRequest) error {
@@ -1028,6 +1090,9 @@ func (s *Controller) recreate(ctx context.Context, id string, imageFor func(cont
 		Image:     image,
 		Profile:   runtimeProfile,
 	}
+	if err := s.finishCredentialMigration(ctx, got); err != nil {
+		return Agent{}, err
+	}
 	runtimeCredentials, runtimeInitShell := got.RuntimeProvision()
 	provision := func() error {
 		return s.provisionRuntime(ctx, runtimeImpl, runtimeKind, agentruntime.ProvisionRequest{
@@ -1043,6 +1108,7 @@ func (s *Controller) recreate(ctx context.Context, id string, imageFor func(cont
 			Credentials:          runtimeCredentials,
 			PreviousCredentials:  sortedStringKeys(runtimeCredentials),
 			InitShell:            runtimeInitShell,
+			PrivateCredentials:   got.workspaceSource != "",
 		})
 	}
 	deleteHandle := runtimeHandleForAgent(got)
@@ -1211,7 +1277,7 @@ func (s *Controller) profileForCreateRequest(ctx context.Context, spec *CreateAg
 
 	profile := spec.AgentProfile
 	if strings.TrimSpace(spec.Profile) != "" {
-		if selected, ok := CatalogProviderModelConfig(s.llm, spec.Profile); ok {
+		if selected, ok := CatalogProviderModelConfig(s.catalog(), spec.Profile); ok {
 			selected.Name = profile.Name
 			selected.Description = profile.Description
 			if strings.TrimSpace(selected.Name) == "" {
@@ -1226,6 +1292,7 @@ func (s *Controller) profileForCreateRequest(ctx context.Context, spec *CreateAg
 			}
 			selected.ImageGeneration = profile.ImageGeneration
 			selected.VideoGeneration = profile.VideoGeneration
+			selected.SpeechRecognition = profile.SpeechRecognition
 			selected.EnableFastMode = profile.EnableFastMode
 			selected.RequestOptions = profile.RequestOptions
 			selected.Env = profile.Env
@@ -1272,7 +1339,7 @@ func (s *Controller) profileForCreateRequest(ctx context.Context, spec *CreateAg
 	}
 	profile = s.withDefaultAPIKeyForMatchingProfile(profile)
 	runtimeOptionsAfterPatch := runtimeOptionsAfterPatch(rk, nil, spec.RuntimeOptions)
-	if err := validateRuntimeOptionsWithoutMCP(runtimeOptionsAfterPatch); err != nil {
+	if err := validateWorkerRuntimeOptions(runtimeOptionsAfterPatch); err != nil {
 		return AgentProfile{}, err
 	}
 	profile = normalizeProfileForAgentRuntime(profile, nil, spec.Name, spec.Description, spec.RuntimeKind, runtimeOptionsAfterPatch)
@@ -1296,6 +1363,9 @@ func (s *Controller) profileForCreateRequest(ctx context.Context, spec *CreateAg
 		spec.RuntimeOptions = utils.CloneAnyMap(runtimeOptionsAfterPatch)
 	}
 	profile = s.applyTemplateModelDefaults(profile, *spec)
+	if err := validateCreationModelContext(s.catalog(), profile); err != nil {
+		return AgentProfile{}, err
+	}
 	if spec.AgentProfile.AutoProfile != "" {
 		profile.AutoProfile = spec.AgentProfile.AutoProfile
 	}
@@ -1311,7 +1381,7 @@ func (s *Controller) applyTemplateModelDefaults(profile AgentProfile, spec Creat
 		return profile
 	}
 	s.mu.RLock()
-	if referenced, ok := CatalogReferenceProfile(s.llm, profile); ok {
+	if referenced, ok := CatalogReferenceProfile(s.catalog(), profile); ok {
 		profile = referenced
 	}
 	s.mu.RUnlock()
@@ -1343,7 +1413,10 @@ func runtimeOptionsAfterPatch(runtimeKind string, currentRuntimeOptions, patchRu
 	return utils.OverlayAnyMap(utils.CloneAnyMap(currentRuntimeOptions), patchRuntimeOptions)
 }
 
-func validateRuntimeOptionsWithoutMCP(runtimeOptions map[string]any) error {
+func validateWorkerRuntimeOptions(runtimeOptions map[string]any) error {
+	if _, ok := runtimeOptions["drive_workspace"]; ok {
+		return errors.New("select a Drive directory in the task workspace")
+	}
 	for _, key := range []string{"mcp", "mcpServers"} {
 		if _, exists := runtimeOptions[key]; exists {
 			return fmt.Errorf("runtime_options.%s is not supported; use mcpServers", key)

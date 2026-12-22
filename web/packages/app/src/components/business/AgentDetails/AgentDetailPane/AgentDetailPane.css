@@ -1147,8 +1147,8 @@
 .agent-publish-dialog {
   display: flex;
   flex-direction: column;
-  width: min(640px, calc(100vw - 32px));
-  max-height: calc(100dvh - var(--app-overlay-top-inset, 0px) - 48px);
+  width: min(var(--space-160), calc(100vw - var(--space-8)));
+  max-height: calc(100dvh - var(--app-overlay-top-inset, var(--space-0)) - var(--space-12));
   overflow: hidden;
 }
 

@@ -44,6 +44,7 @@ type ProviderConfig struct {
 	ImageModels     []string                            `json:"image_models,omitempty"`
 	ImageMetadata   map[string]modelcap.ImageGeneration `json:"image_metadata,omitempty"`
 	VideoModels     []string                            `json:"video_models,omitempty"`
+	SpeechModels    []string                            `json:"speech_models,omitempty"`
 	VideoMetadata   map[string]modelcap.VideoGeneration `json:"video_metadata,omitempty"`
 	VisionModels    []string                            `json:"vision_models,omitempty"`
 	ReasoningEffort string                              `json:"reasoning_effort,omitempty"`
@@ -159,6 +160,7 @@ func (c ProviderConfig) Resolved() ProviderConfig {
 	out.Models = normalizeModelIDs(out.Models)
 	out.ImageModels = normalizeModelIDs(out.ImageModels)
 	out.VideoModels = normalizeModelIDs(out.VideoModels)
+	out.SpeechModels = normalizeModelIDs(out.SpeechModels)
 	out.ImageMetadata = maps.Clone(c.ImageMetadata)
 	out.VideoMetadata = modelcap.CloneVideoGeneration(c.VideoMetadata)
 	out.VisionModels = normalizeModelIDs(out.VisionModels)
@@ -177,7 +179,7 @@ func (c ProviderConfig) MissingFields() []string {
 	if cfg.APIKey == "" {
 		missing = append(missing, "api_key")
 	}
-	if len(cfg.Models) == 0 && len(cfg.ImageModels) == 0 && len(cfg.VideoModels) == 0 {
+	if len(cfg.Models) == 0 && len(cfg.ImageModels) == 0 && len(cfg.VideoModels) == 0 && len(cfg.SpeechModels) == 0 {
 		missing = append(missing, "model_id")
 	}
 	return missing

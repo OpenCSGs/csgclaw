@@ -62,6 +62,32 @@ type activeWorkTurn struct {
 	mu sync.Mutex
 }
 
+// steerCapable reports whether the agent's runtime consumes the turn input
+// updates that WithTurnInputs attaches to the turn context. Only the Codex
+// app-server reads them today; a lease on any other runtime must not advertise
+// guidance, because nothing would drain it and the caller would wait out the
+// receipt timeout. The check is by runtime kind, so a runtime that starts
+// reading turn inputs has to be added here. It fails closed: an engine that
+// cannot answer, or an agent lookup that errors, leaves the turn without
+// guidance instead of advertising a capability nothing may drain.
+func (a *Adapter) steerCapable(ctx context.Context, agentID string) bool {
+	if a == nil || a.engine == nil {
+		return false
+	}
+	agents, ok := a.engine.(interface {
+		Agents() agentengine.AgentInterface
+	})
+	if !ok {
+		return false
+	}
+	reader := agents.Agents()
+	if reader == nil {
+		return false
+	}
+	agent, err := reader.Get(ctx, agentID, agentengine.AgentGetOptions{})
+	return err == nil && agent.Status.RuntimeKind == agentruntime.KindCodex
+}
+
 func (a *Adapter) startWork(ctx context.Context, turn channel.TurnContext) (
 	context.Context,
 	func(agentengine.TurnResult) bool,
@@ -112,6 +138,9 @@ func (a *Adapter) startWork(ctx context.Context, turn channel.TurnContext) (
 		}
 		if advertiseStop {
 			active.capabilities = append(active.capabilities, apitypes.ParticipantWorkCapabilityTurnStopV1)
+		}
+		if a.steerCapable(ctx, turn.AgentID) {
+			active.capabilities = append(active.capabilities, apitypes.ParticipantWorkCapabilitySteerV1)
 		}
 		active.statusSequence = 1
 		active.statusStage = apitypes.ParticipantWorkStagePreparingReply

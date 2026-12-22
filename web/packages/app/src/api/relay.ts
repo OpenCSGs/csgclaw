@@ -1,9 +1,20 @@
 import type { CloudChatResponse, CloudChatTurn } from "@/models/cloudChat";
 import { cloudAgentAvatar, type CloudAgent } from "@/models/cloudAgents";
-import { del, get, post } from "@/api/client";
+import { del, get, patch, post } from "@/api/client";
+
+export type AgenticHubConnectionSettings = {
+  execution_mode: "standard" | "read_only";
+  keep_awake: boolean;
+};
 
 export type RelayPublicationStatus = {
   configured: boolean;
+  binding_mismatch?: boolean;
+  reconnect_required?: boolean;
+  personal?: AgenticHubConnectionSettings;
+  keep_awake_supported?: boolean;
+  keep_awake_active?: boolean;
+  site?: string;
   endpoint: string;
   published: boolean;
   publishing?: boolean;
@@ -13,13 +24,24 @@ export type RelayPublicationStatus = {
   agent?: { id: string; status: string; busy: boolean };
   error?: string;
 };
+export const fetchRelayBinding = (signal: AbortSignal): Promise<{ bound: boolean }> =>
+  get("api/v1/relay/binding", { signal });
+
 const path = (id: string) => `api/v1/agents/${encodeURIComponent(id)}/relay`;
 export const fetchRelayPublication = (id: string): Promise<RelayPublicationStatus> => get(path(id));
-export const publishRelayAgent = (id: string): Promise<RelayPublicationStatus> => post(path(id), {});
+export const publishRelayAgent = (
+  id: string,
+  settings?: AgenticHubConnectionSettings,
+): Promise<RelayPublicationStatus> => post(path(id), { audience: "self", ...settings });
+export const updateRelaySettings = (
+  id: string,
+  settings: Partial<AgenticHubConnectionSettings>,
+): Promise<AgenticHubConnectionSettings> => patch(path(id), { audience: "self", ...settings });
 export const unpublishRelayAgent = (id: string): Promise<RelayPublicationStatus> => del(path(id));
 
 export type RelayCatalogEntry = {
   cloud_read_available?: boolean;
+  relay_resource_query?: boolean;
   recommended?: boolean;
   type?: string;
   source?: "platform" | "external";
@@ -63,6 +85,7 @@ export async function fetchRelayCatalog(
   return result.data.map((entry) => ({
     id: entry.agent.id,
     cloudReadAvailable: entry.cloud_read_available === true,
+    relayResourceQuery: entry.relay_resource_query || undefined,
     relayURL: entry.relay_url,
     connectionID: entry.connection_id,
     name: entry.agent.name,

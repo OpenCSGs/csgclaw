@@ -3439,13 +3439,18 @@ func TestAppServerManagerHelperProcess(t *testing.T) {
 	}
 	mode := args[len(args)-1]
 	switch mode {
-	case "room-configuration", "resume-during-turn", "missing-rollout", "engine-tool-upgrade":
+	case "memory-toggle", "room-configuration", "resume-during-turn", "missing-rollout", "engine-tool-upgrade":
 		var pendingResume any
 		threads := 0
 		runAppServerHelper(t, func(index int, msg map[string]any) (map[string]any, bool) {
 			params, _ := msg["params"].(map[string]any)
 			switch msg["method"] {
+			case "config/read":
+				return rpcResult(msg["id"], map[string]any{"config": map[string]any{}}), true
 			case "thread/start":
+				if mode == "memory-toggle" && !strings.Contains(fmt.Sprint(params["developerInstructions"]), "Use supplied memory") {
+					return rpcError(msg["id"], -32602, "missing initial memory policy"), true
+				}
 				if mode == "engine-tool-upgrade" {
 					tools := string(mustJSONRaw(t, params["dynamicTools"]))
 					if !strings.Contains(tools, `"retry_of":`) {
@@ -3457,6 +3462,12 @@ func TestAppServerManagerHelperProcess(t *testing.T) {
 			case "thread/read":
 				return rpcResult(msg["id"], map[string]any{"thread": map[string]any{"id": params["threadId"]}}), true
 			case "thread/resume":
+				if mode == "memory-toggle" {
+					policy := fmt.Sprint(params["developerInstructions"])
+					if !strings.Contains(policy, "memory is disabled") || strings.Contains(policy, "Use supplied memory") {
+						return rpcError(msg["id"], -32602, "stale memory policy"), true
+					}
+				}
 				if mode == "engine-tool-upgrade" && params["dynamicTools"] != nil {
 					return rpcError(msg["id"], -32602, "cannot replace tools on a saved thread"), true
 				}
@@ -4438,7 +4449,7 @@ func TestDeveloperInstructionsApplyToStartedAndResumedThreads(t *testing.T) {
 			"Any member can take the lead",
 			"end this turn immediately with exactly <csgclaw-silent/>",
 			"on-demand-worker/v1",
-			"team task claim --team",
+			"task claim --task <task_id> --actor-id",
 			"use a self-contained image description unchanged",
 			"Expand creative details only when the user explicitly asks",
 			"Preserve the requested subjects",
@@ -4683,5 +4694,50 @@ func TestThreadSearchModeMatchesReasoningAndResetsOnResume(t *testing.T) {
 				t.Fatalf("thread config: %v", config)
 			}
 		}
+	}
+}
+
+func TestReusableSessionSkipsAClosedTransport(t *testing.T) {
+	manager := newAppServerManager(managerDeps{})
+	client := newAppServerClient(io.Discard, nil)
+	manager.sessions["rt"] = &liveSession{appClient: client, session: &Session{ProcessID: os.Getpid()}}
+
+	if session := manager.reusableSession("rt"); session == nil {
+		t.Fatal("a running session with an open transport must be reusable")
+	}
+
+	client.closeAllPending(errors.New("codex app-server stdin write failed: broken pipe"))
+	if session := manager.reusableSession("rt"); session != nil {
+		t.Fatalf("reused a session whose transport is already closed: %+v", session)
+	}
+	if live := manager.liveSession("rt"); live != nil {
+		t.Fatalf("treated a session whose transport is already closed as live: %+v", live)
+	}
+}
+
+// Start retires the session it replaced by handle, not by looking the runtime up
+// again: another Start can register a healthy session in between, and a lookup
+// would stop that one instead.
+func TestStopSessionStopsTheGivenSession(t *testing.T) {
+	manager := newAppServerManager(managerDeps{})
+	previousClient := newAppServerClient(io.Discard, nil)
+	replacementClient := newAppServerClient(io.Discard, nil)
+	done := make(chan struct{})
+	close(done)
+	previous := &liveSession{appClient: previousClient, done: done}
+	replacement := &liveSession{appClient: replacementClient, session: &Session{ProcessID: os.Getpid()}}
+	manager.sessions["rt"] = replacement
+
+	if err := manager.stopSession(context.Background(), "rt", previous); err != nil {
+		t.Fatalf("stop replaced session: %v", err)
+	}
+	if previousClient.openForTurns() {
+		t.Fatal("the replaced session kept its transport")
+	}
+	if !replacementClient.openForTurns() {
+		t.Fatal("the session now registered for the runtime was stopped instead")
+	}
+	if manager.sessions["rt"] != replacement {
+		t.Fatal("the registered session was replaced")
 	}
 }

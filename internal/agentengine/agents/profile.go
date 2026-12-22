@@ -61,51 +61,53 @@ var (
 )
 
 type AgentProfile struct {
-	APIProtocol          string                               `json:"api_protocol,omitempty"`
-	ModelMetadata        modelcap.Resolved                    `json:"-"`
-	ImageGeneration      *modelprovider.ImageGenerationConfig `json:"image_generation,omitempty"`
-	VideoGeneration      *modelprovider.VideoGenerationConfig `json:"video_generation,omitempty"`
-	Name                 string                               `json:"name,omitempty"`
-	Description          string                               `json:"description,omitempty"`
-	Provider             string                               `json:"provider,omitempty"`
-	ModelProviderID      string                               `json:"model_provider_id,omitempty"`
-	BaseURL              string                               `json:"base_url,omitempty"`
-	APIKey               string                               `json:"api_key,omitempty"`
-	Headers              map[string]string                    `json:"headers,omitempty"`
-	ModelID              string                               `json:"model_id,omitempty"`
-	InputModalities      []string                             `json:"-"`
-	AutoProfile          string                               `json:"auto_profile,omitempty"`
-	ReasoningEffort      string                               `json:"reasoning_effort,omitempty"`
-	EnableFastMode       bool                                 `json:"enable_fast_mode,omitempty"`
-	RequestOptions       map[string]any                       `json:"request_options,omitempty"`
-	Env                  map[string]string                    `json:"env,omitempty"`
-	ProfileComplete      bool                                 `json:"profile_complete,omitempty"`
-	EnvRestartRequired   bool                                 `json:"env_restart_required,omitempty"`
-	ImageUpgradeRequired bool                                 `json:"image_upgrade_required,omitempty"`
+	APIProtocol          string                                 `json:"api_protocol,omitempty"`
+	ModelMetadata        modelcap.Resolved                      `json:"-"`
+	ImageGeneration      *modelprovider.ImageGenerationConfig   `json:"image_generation,omitempty"`
+	VideoGeneration      *modelprovider.VideoGenerationConfig   `json:"video_generation,omitempty"`
+	SpeechRecognition    *modelprovider.SpeechRecognitionConfig `json:"speech_recognition,omitempty"`
+	Name                 string                                 `json:"name,omitempty"`
+	Description          string                                 `json:"description,omitempty"`
+	Provider             string                                 `json:"provider,omitempty"`
+	ModelProviderID      string                                 `json:"model_provider_id,omitempty"`
+	BaseURL              string                                 `json:"base_url,omitempty"`
+	APIKey               string                                 `json:"api_key,omitempty"`
+	Headers              map[string]string                      `json:"headers,omitempty"`
+	ModelID              string                                 `json:"model_id,omitempty"`
+	InputModalities      []string                               `json:"-"`
+	AutoProfile          string                                 `json:"auto_profile,omitempty"`
+	ReasoningEffort      string                                 `json:"reasoning_effort,omitempty"`
+	EnableFastMode       bool                                   `json:"enable_fast_mode,omitempty"`
+	RequestOptions       map[string]any                         `json:"request_options,omitempty"`
+	Env                  map[string]string                      `json:"env,omitempty"`
+	ProfileComplete      bool                                   `json:"profile_complete,omitempty"`
+	EnvRestartRequired   bool                                   `json:"env_restart_required,omitempty"`
+	ImageUpgradeRequired bool                                   `json:"image_upgrade_required,omitempty"`
 }
 
 type AgentProfileView struct {
-	APIProtocol          string                               `json:"api_protocol,omitempty"`
-	ImageGeneration      *modelprovider.ImageGenerationConfig `json:"image_generation,omitempty"`
-	VideoGeneration      *modelprovider.VideoGenerationConfig `json:"video_generation,omitempty"`
-	Name                 string                               `json:"name,omitempty"`
-	Description          string                               `json:"description,omitempty"`
-	Provider             string                               `json:"provider,omitempty"`
-	ModelProviderID      string                               `json:"model_provider_id,omitempty"`
-	BaseURL              string                               `json:"base_url,omitempty"`
-	APIKeySet            bool                                 `json:"api_key_set,omitempty"`
-	APIKeyPreview        string                               `json:"api_key_preview,omitempty"`
-	Headers              map[string]string                    `json:"headers,omitempty"`
-	ModelID              string                               `json:"model_id,omitempty"`
-	AutoProfile          string                               `json:"auto_profile,omitempty"`
-	ReasoningEffort      string                               `json:"reasoning_effort,omitempty"`
-	EnableFastMode       bool                                 `json:"enable_fast_mode"`
-	RequestOptions       map[string]any                       `json:"request_options,omitempty"`
-	Env                  map[string]string                    `json:"env,omitempty"`
-	ProfileComplete      bool                                 `json:"profile_complete"`
-	EnvRestartRequired   bool                                 `json:"env_restart_required,omitempty"`
-	ImageUpgradeRequired bool                                 `json:"image_upgrade_required,omitempty"`
-	DetectionResults     []ProfileDetectionResult             `json:"detection_results,omitempty"`
+	APIProtocol          string                                 `json:"api_protocol,omitempty"`
+	ImageGeneration      *modelprovider.ImageGenerationConfig   `json:"image_generation,omitempty"`
+	VideoGeneration      *modelprovider.VideoGenerationConfig   `json:"video_generation,omitempty"`
+	SpeechRecognition    *modelprovider.SpeechRecognitionConfig `json:"speech_recognition,omitempty"`
+	Name                 string                                 `json:"name,omitempty"`
+	Description          string                                 `json:"description,omitempty"`
+	Provider             string                                 `json:"provider,omitempty"`
+	ModelProviderID      string                                 `json:"model_provider_id,omitempty"`
+	BaseURL              string                                 `json:"base_url,omitempty"`
+	APIKeySet            bool                                   `json:"api_key_set,omitempty"`
+	APIKeyPreview        string                                 `json:"api_key_preview,omitempty"`
+	Headers              map[string]string                      `json:"headers,omitempty"`
+	ModelID              string                                 `json:"model_id,omitempty"`
+	AutoProfile          string                                 `json:"auto_profile,omitempty"`
+	ReasoningEffort      string                                 `json:"reasoning_effort,omitempty"`
+	EnableFastMode       bool                                   `json:"enable_fast_mode"`
+	RequestOptions       map[string]any                         `json:"request_options,omitempty"`
+	Env                  map[string]string                      `json:"env,omitempty"`
+	ProfileComplete      bool                                   `json:"profile_complete"`
+	EnvRestartRequired   bool                                   `json:"env_restart_required,omitempty"`
+	ImageUpgradeRequired bool                                   `json:"image_upgrade_required,omitempty"`
+	DetectionResults     []ProfileDetectionResult               `json:"detection_results,omitempty"`
 }
 
 type ProfileDetectionResult struct {
@@ -260,6 +262,7 @@ func cloneProfile(profile AgentProfile) AgentProfile {
 	out.InputModalities = append([]string(nil), profile.InputModalities...)
 	out.ImageGeneration = modelprovider.CloneImageGeneration(profile.ImageGeneration)
 	out.VideoGeneration = modelprovider.CloneVideoGeneration(profile.VideoGeneration)
+	out.SpeechRecognition = modelprovider.CloneSpeechRecognition(profile.SpeechRecognition)
 	if len(profile.Headers) > 0 {
 		out.Headers = make(map[string]string, len(profile.Headers))
 		for key, value := range profile.Headers {
@@ -303,6 +306,7 @@ func profileViewWithAgentRuntimeOptions(profile AgentProfile, _ map[string]any, 
 		Name:                 profile.Name,
 		ImageGeneration:      modelprovider.CloneImageGeneration(profile.ImageGeneration),
 		VideoGeneration:      modelprovider.CloneVideoGeneration(profile.VideoGeneration),
+		SpeechRecognition:    modelprovider.CloneSpeechRecognition(profile.SpeechRecognition),
 		Description:          profile.Description,
 		Provider:             profile.Provider,
 		ModelProviderID:      profile.ModelProviderID,
@@ -461,18 +465,24 @@ func (profile AgentProfile) UsesOpenCSGAIGateway() bool {
 	if profile.Provider != ProviderAPI {
 		return false
 	}
-	baseURL := profileBaseURL(profile)
-	if isOpenCSGAIGatewayURL(baseURL) {
-		return true
+	return isOpenCSGAIGatewayURL(profileBaseURL(profile)) || profile.usesManagedGateway()
+}
+
+// Managed instances register their gateway as an API provider named remote.
+func (profile AgentProfile) usesManagedGateway() bool {
+	if profile.ModelProviderID != "remote" || os.Getenv("OPENCSG_SANDBOX_TYPE") != "csgclaw" {
+		return false
 	}
-	// Managed instances register their gateway as an API provider named remote.
 	managed := normalizedGatewayEndpoint(os.Getenv("CSGCLAW_LLM_BASE_URL"))
-	return profile.ModelProviderID == "remote" && os.Getenv("OPENCSG_SANDBOX_TYPE") == "csgclaw" && managed != "" && normalizedGatewayEndpoint(baseURL) == managed
+	return managed != "" && normalizedGatewayEndpoint(profileBaseURL(profile)) == managed
 }
 
 func profileAPIKey(profile AgentProfile) string {
 	switch normalizeProfileProvider(profile.Provider) {
 	case ProviderAPI:
+		if auth.UsesSandboxEgress() && profile.usesManagedGateway() {
+			return strings.TrimSpace(os.Getenv("CSGCLAW_LLM_API_KEY"))
+		}
 		return strings.TrimSpace(profile.APIKey)
 	case ProviderCSGHubLite:
 		if NormalizeModelProviderID(profile.ModelProviderID) == ModelProviderIDCSGHubLite {
@@ -577,7 +587,7 @@ func ListModelsForProfile(ctx context.Context, profile AgentProfile) ([]string, 
 		if !ok {
 			return nil, fmt.Errorf("csghub login is required")
 		}
-		return listOpenCSGProfileModels(ctx, client, ModelProviderIDOpenCSG, baseURL, apiKey, profile.Headers)
+		return listOpenCSGProfileModels(ctx, auth.AIGatewayClient(client, baseURL), ModelProviderIDOpenCSG, baseURL, apiKey, profile.Headers)
 	}
 	baseURL := profileBaseURL(profile)
 	if strings.TrimSpace(baseURL) == "" {

@@ -38,7 +38,7 @@ func (s *Service) AppendPlan(room, id, requestID, summary string, items []PlanIt
 				return nil
 			}
 		}
-		if Terminal(a.Root.Status) || a.Root.Status == taskcore.StatusStopping || len(a.Children) == 0 {
+		if a.Root.UserPaused || Terminal(a.Root.Status) || a.Root.Status == taskcore.StatusStopping || len(a.Children) == 0 {
 			return fmt.Errorf("append requires an unfinished, already planned parent")
 		}
 		if err := validatePlan(items, r, a.Children...); err != nil {
@@ -59,7 +59,7 @@ func (s *Service) AppendPlan(room, id, requestID, summary string, items []PlanIt
 		for i, item := range items {
 			task := taskcore.Task{ID: ids[item.IDRef], ParentID: id, AssignmentType: a.Root.AssignmentType,
 				AssignmentID: a.Root.AssignmentID, RoomID: room, ExecutionChannel: "csgclaw",
-				Title: strings.TrimSpace(item.Title), Body: item.Body, AssignedTo: item.AssignedTo,
+				Title: strings.TrimSpace(item.Title), Body: item.Body, ScionPath: item.ScionPath, AssignedTo: item.AssignedTo,
 				CreatedBy: r.ManagerID, Status: taskcore.StatusPending, Priority: len(items) - i, CreatedAt: now, UpdatedAt: now}
 			for _, dep := range item.DependsOnRefs {
 				task.DependsOn = append(task.DependsOn, ids[dep])

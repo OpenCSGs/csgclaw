@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"encoding/hex"
 	"errors"
+	"html/template"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -25,10 +26,11 @@ import (
 
 const scionOrigin = "https://scion.opencsg.com"
 
-var scionRepoPath = regexp.MustCompile(`^(?:user/)?[A-Za-z0-9_][A-Za-z0-9_.-]*/[A-Za-z0-9_][A-Za-z0-9_.-]*$`)
+var scionRepoPath = regexp.MustCompile(`^(?:[A-Za-z0-9_][A-Za-z0-9_.-]*/)+[A-Za-z0-9_][A-Za-z0-9_.-]*$`)
 
 type scionLoginAttempt struct {
 	resourceID, returnURL string
+	completeInNewTab      bool
 	expires               time.Time
 }
 
@@ -44,7 +46,9 @@ func (h *Handler) withScionAccountStatus(item apps.Installation) apps.Installati
 	if item.AppID == "scion" && item.Kind == apps.KindCLI && item.AgentID == "" {
 		// The global row may still carry state from the old shared CLI
 		// installation. Only the independent account session owns this view.
-		item.Authorized = h.scionAccountFor(item.InstallationID).Token != ""
+		account := h.scionAccountFor(item.InstallationID)
+		item.Authorized = account.Token != ""
+		item.ScionAccountAuthorizedAt = nil
 		item.Disconnected = !item.Authorized
 		item.Operation = nil
 		item.AuthStatus = nil
@@ -53,6 +57,9 @@ func (h *Handler) withScionAccountStatus(item apps.Installation) apps.Installati
 		item.Status = "needs_configuration"
 		if item.Authorized {
 			item.Status = "connected"
+			if !account.AuthorizedAt.IsZero() {
+				item.ScionAccountAuthorizedAt = &account.AuthorizedAt
+			}
 		}
 	}
 	return item
@@ -63,13 +70,28 @@ func newScionClient() (*grpc.ClientConn, error) {
 }
 
 func scionRepository(raw string) string {
+	repo := scionTaskRepository(raw)
+	if !scionRepoPath.MatchString(repo) {
+		return ""
+	}
+	return repo
+}
+
+var scionTaskRepoPath = regexp.MustCompile(`^[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+$`)
+
+func scionTaskRepository(raw string) string {
 	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || u.Scheme != "https" || u.Host != "scion.opencsg.com" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+	if err != nil || u.Scheme != "https" || u.Host != "scion.opencsg.com" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
 		return ""
 	}
 	repo := strings.Trim(u.Path, "/")
-	if !scionRepoPath.MatchString(repo) {
+	if len(repo) > 256 || !scionTaskRepoPath.MatchString(repo) {
 		return ""
+	}
+	for _, segment := range strings.Split(repo, "/") {
+		if segment == "." || segment == ".." || segment == "-" {
+			return ""
+		}
 	}
 	return repo
 }
@@ -81,7 +103,8 @@ func (h *Handler) handleScionLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input struct {
-		ReturnURL string `json:"return_url"`
+		ReturnURL        string `json:"return_url"`
+		CompleteInNewTab bool   `json:"complete_in_new_tab"`
 	}
 	if !decodeConnectorRequest(w, r, &input) {
 		return
@@ -130,7 +153,12 @@ func (h *Handler) handleScionLogin(w http.ResponseWriter, r *http.Request) {
 			delete(h.scionLogins, key)
 		}
 	}
-	h.scionLogins[state] = scionLoginAttempt{resourceID: resource.InstallationID, returnURL: auth.CallbackReturnURL(url.Values{"return_url": {input.ReturnURL}}, base), expires: now.Add(5 * time.Minute)}
+	h.scionLogins[state] = scionLoginAttempt{
+		resourceID:       resource.InstallationID,
+		returnURL:        auth.CallbackReturnURL(url.Values{"return_url": {input.ReturnURL}}, base),
+		completeInNewTab: input.CompleteInNewTab,
+		expires:          now.Add(5 * time.Minute),
+	}
 	h.scionLoginMu.Unlock()
 	writeJSON(w, http.StatusOK, result)
 }
@@ -183,14 +211,9 @@ func (h *Handler) handleScionLoginCallback(w http.ResponseWriter, r *http.Reques
 	}
 	credential.Subject = subject
 	previous := h.scionAccountFor(pending.resourceID)
-	if err := h.disconnectScionCredentials(ctx, conn, pending.resourceID, previous); err != nil {
+	if err := h.retireScionAuthorization(ctx, conn, pending.resourceID, previous, subject, access); err != nil {
 		_ = revokeScionAccount(ctx, conn, credential)
 		failure("CSGClaw could not revoke the previous Scion authorization. Try again.")
-		return
-	}
-	if err := h.revokeScionBindings(ctx, conn, pending.resourceID, subject, access); err != nil {
-		_ = revokeScionAccount(ctx, conn, credential)
-		failure("CSGClaw could not revoke the previous Scion repository authorization. Try again.")
 		return
 	}
 	if err := h.apps.SaveScionAccountCredential(pending.resourceID, &credential); err != nil {
@@ -202,9 +225,31 @@ func (h *Handler) handleScionLoginCallback(w http.ResponseWriter, r *http.Reques
 		writeOAuthCompletePage(w, "Scion account connected", "Some enabled agents could not be refreshed automatically. Return to CSGClaw to check their connector status.")
 		return
 	}
-	if pending.returnURL != "" && h.runtimeDistribution != "electron" {
-		http.Redirect(w, r, pending.returnURL, http.StatusFound)
-		return
+	h.finishScionLogin(w, r, pending)
+}
+
+// The original tab keeps the task draft and refreshes the picker on focus.
+// If the browser blocks window.close(), return to the validated start URL.
+var scionLoginTab = template.Must(template.New("scion-login-tab").Parse(`<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Scion authorization complete</title>
+<script>window.close()</script>
+{{if .}}<meta http-equiv="refresh" content="1;url={{.}}">{{end}}
+</head><body><main><h1>Scion authorization complete</h1>
+{{if .}}<a href="{{.}}">Return to CSGClaw</a>{{else}}Return to CSGClaw to check the connection status.{{end}}
+</main></body></html>`))
+
+func (h *Handler) finishScionLogin(w http.ResponseWriter, r *http.Request, pending scionLoginAttempt) {
+	if h.runtimeDistribution != "electron" {
+		if pending.completeInNewTab {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_ = scionLoginTab.Execute(w, pending.returnURL)
+			return
+		}
+		if pending.returnURL != "" {
+			http.Redirect(w, r, pending.returnURL, http.StatusFound)
+			return
+		}
 	}
 	writeOAuthCompletePage(w, "Scion authorization complete", "Return to CSGClaw to check the connection status.")
 }
@@ -283,6 +328,23 @@ func issueScionCredential(ctx context.Context, conn grpc.ClientConnInterface, ac
 		credential.ExpiresAt = requestedAt.Add(apps.ScionRepositoryCredentialTTL)
 	}
 	return credential, nil
+}
+
+func (h *Handler) retireScionAuthorization(ctx context.Context, conn grpc.ClientConnInterface, resourceID string, previous apps.ScionAccountCredential, subject, access string) error {
+	if previous.Token != "" && previous.Subject == subject {
+		// The new session can revoke the old account token even if it no longer exchanges.
+		// Repository-scoped credentials are independent and remain associated with this subject.
+		if previous.ID != "" {
+			if err := revokeScionToken(ctx, conn, access, previous.ID); err != nil {
+				return err
+			}
+		}
+		return h.apps.InvalidateScionAccountBindings()
+	}
+	if err := h.disconnectScionCredentials(ctx, conn, resourceID, previous); err != nil {
+		return err
+	}
+	return h.revokeScionBindings(ctx, conn, resourceID, subject, access)
 }
 
 func (h *Handler) disconnectScionCredentials(ctx context.Context, conn grpc.ClientConnInterface, resourceID string, credential apps.ScionAccountCredential) error {
@@ -416,6 +478,12 @@ func (h *Handler) bindScionAccount(w http.ResponseWriter, r *http.Request, agent
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
+	if repository == "" {
+		if err := checkScionAccount(ctx, session.Token); err != nil {
+			writeScionRepositoryError(w, err)
+			return
+		}
+	}
 	token := session.Token
 	var scoped apps.ScionAccountCredential
 	var keepScoped bool

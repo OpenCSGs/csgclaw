@@ -627,6 +627,14 @@ func TestDecodeRuntimeOptionsNormalizesLocalWorkspaceDir(t *testing.T) {
 	}
 }
 
+func TestDecodeRuntimeOptionsPreservesAbsoluteWorkspaceDir(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "project ")
+	got, err := DecodeRuntimeOptions(map[string]any{"local_workspace_dir": path})
+	if err != nil || got.LocalWorkspaceDir != path {
+		t.Fatalf("LocalWorkspaceDir = %q, err = %v, want %q", got.LocalWorkspaceDir, err, path)
+	}
+}
+
 func TestDecodeRuntimeOptionsRejectsNonStringLocalWorkspaceDir(t *testing.T) {
 	_, err := DecodeRuntimeOptions(map[string]any{
 		"local_workspace_dir": 42,
@@ -1398,6 +1406,9 @@ func TestDeletePreservesDurableStateForRuntimeRecreate(t *testing.T) {
 	codexHomeDir := filepath.Join(runtimeDir, homeDirName)
 	projection := seedManagedLarkProjection(t, codexHomeDir, "agent-manager")
 	preservedFiles := map[string]string{
+		filepath.Join(codexHomeDir, "AGENTS.md"):                                                       "custom Manager rules\n",
+		filepath.Join(runtimeDir, "manager-v0.12.0.md.bak"):                                            "manual backup\n",
+		filepath.Join(runtimeDir, "manager-workspace-"+managerDigest("old")+".md.bak"):                 "automatic backup\n",
 		filepath.Join(runtimeDir, workspaceDirName, "project.txt"):                                     "workspace state\n",
 		filepath.Join(runtimeDir, sessionFileName):                                                     `{"conversation_sessions":{"room":"thread"}}`,
 		filepath.Join(runtimeDir, homeDirName, "memories", readableMemoryFileName):                     "# Durable memory\n",
@@ -2347,7 +2358,7 @@ func TestRuntimeCreateInstallsManagerTemplate(t *testing.T) {
 	}
 
 	skillsRoot := filepath.Join(root, agent.ManagerUserID, ".codex", "home", "skills")
-	for _, name := range []string{"agent-creator", "csgclaw-interactive-output-demo", "feishu", "scheduled-tasks"} {
+	for _, name := range []string{"csgclaw-interactive-output-demo", "feishu", "scheduled-tasks"} {
 		if _, err := os.Stat(filepath.Join(skillsRoot, name, "SKILL.md")); err != nil {
 			t.Fatalf("manager template skill %q missing: %v", name, err)
 		}
@@ -2498,7 +2509,7 @@ func TestRuntimeCreateDoesNotInstallManagerTemplateForWorker(t *testing.T) {
 	}
 
 	skillsRoot := filepath.Join(root, "agent-alice", ".codex", "home", "skills")
-	for _, name := range []string{"agent-creator", "agent-teams", "feishu"} {
+	for _, name := range []string{"agent-creator", "agent-management", "agent-teams", "feishu"} {
 		if _, err := os.Stat(filepath.Join(skillsRoot, name, "SKILL.md")); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("worker manager-only skill %q stat error = %v, want not installed", name, err)
 		}
@@ -2741,10 +2752,10 @@ func TestRuntimeCreateOverlaysManagerTemplateAfterHostSkills(t *testing.T) {
 	hostCodexHome := filepath.Join(t.TempDir(), "shared-codex-home")
 	t.Setenv("CODEX_HOME", hostCodexHome)
 	hostSkillsRoot := filepath.Join(hostCodexHome, "skills")
-	if err := os.MkdirAll(filepath.Join(hostSkillsRoot, "agent-creator"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(hostSkillsRoot, "feishu"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(hostSkillsRoot, "agent-creator", "SKILL.md"), []byte("# Host Agent Creator\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(hostSkillsRoot, "feishu", "SKILL.md"), []byte("# Host Feishu\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -2764,16 +2775,16 @@ func TestRuntimeCreateOverlaysManagerTemplateAfterHostSkills(t *testing.T) {
 		t.Fatalf("Create() error = %v", err)
 	}
 
-	raw, err := os.ReadFile(filepath.Join(root, agent.ManagerUserID, ".codex", "home", "skills", "agent-creator", "SKILL.md"))
+	raw, err := os.ReadFile(filepath.Join(root, agent.ManagerUserID, ".codex", "home", "skills", "feishu", "SKILL.md"))
 	if err != nil {
-		t.Fatalf("read agent-creator manager skill: %v", err)
+		t.Fatalf("read feishu manager skill: %v", err)
 	}
 	text := string(raw)
-	if strings.Contains(text, "# Host Agent Creator") {
-		t.Fatalf("host agent-creator skill was not overwritten:\n%s", text)
+	if strings.Contains(text, "# Host Feishu") {
+		t.Fatalf("host feishu skill was not overwritten:\n%s", text)
 	}
-	if !strings.Contains(text, "only when the user explicitly asks") || !strings.Contains(text, "Never infer provisioning from an ordinary work request") {
-		t.Fatalf("agent-creator manager skill missing template content:\n%s", text)
+	if !strings.Contains(text, "name: feishu") || !strings.Contains(text, "Use `csgclaw` first") {
+		t.Fatalf("feishu manager skill missing template content:\n%s", text)
 	}
 }
 
@@ -4373,7 +4384,9 @@ func TestRuntimeMetadataKeepsNewerProcessState(t *testing.T) {
 	started := time.Now().UTC()
 	old := runtimeMetadata{StartedAt: started, State: agentruntime.StateExited}
 	current := runtimeMetadata{StartedAt: started.Add(time.Second), State: agentruntime.StateRunning, ProcessID: 42}
-	if err := rt.storeRuntimeMetadata(path, current); err != nil {
+	if err := writeJSONFile(func(path string, data []byte, mode os.FileMode) error {
+		return os.WriteFile(path, append([]byte("\ufeff"), data...), mode)
+	}, path, current); err != nil {
 		t.Fatal(err)
 	}
 	if err := rt.storeRuntimeMetadata(path, old); err != nil {
@@ -4501,4 +4514,48 @@ func TestSessionEnvironmentReplacesInheritedCallbackURL(t *testing.T) {
 	if !reflect.DeepEqual(callbacks, []string{"CSGCLAW_BASE_URL=http://127.0.0.1:19091"}) {
 		t.Fatalf("effective callback environment = %v", callbacks)
 	}
+}
+
+func TestManagerHostSkillCollisions(t *testing.T) {
+	host, home := t.TempDir(), t.TempDir()
+	t.Setenv("CODEX_HOME", host)
+	write := func(root, name, text string) {
+		t.Helper()
+		dir := filepath.Join(root, "skills", name)
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(text), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(host, "csgclaw", "host")
+	write(host, "agent-creator", "retired")
+	write(host, "ordinary", "normal")
+	write(home, "csgclaw", "custom")
+	write(home, "agent-management", "custom old")
+	if err := writeJSONFile(os.WriteFile, filepath.Join(home, hostSkillsManifestName), hostSkillsManifest{Names: []string{"csgclaw", "agent-management"}}); err != nil {
+		t.Fatal(err)
+	}
+	rt := New(Dependencies{})
+	defer rt.Close()
+	for range 2 {
+		if err := rt.seedCodexHomeSkillsForExecutionMode(agent.ManagerUserID, home, ExecutionModeStandard); err != nil {
+			t.Fatal(err)
+		}
+		for name, want := range map[string]string{"csgclaw": "custom", "agent-management": "custom old", "ordinary": "normal"} {
+			assertRuntimeSkillFile(t, filepath.Join(home, "skills", name, "SKILL.md"), want, 0644)
+		}
+		if _, err := os.Stat(filepath.Join(home, "skills", "agent-creator")); !os.IsNotExist(err) {
+			t.Fatal("retired host skill imported")
+		}
+		if names, err := rt.readHostSkillsManifest(home); err != nil || !slices.Equal(names, []string{"ordinary"}) {
+			t.Fatalf("host manifest %v: %v", names, err)
+		}
+	}
+	worker := t.TempDir()
+	if err := rt.seedCodexHomeSkillsForExecutionMode("agent-alice", worker, ExecutionModeStandard); err != nil {
+		t.Fatal(err)
+	}
+	assertRuntimeSkillFile(t, filepath.Join(worker, "skills", "csgclaw", "SKILL.md"), "host", 0644)
 }

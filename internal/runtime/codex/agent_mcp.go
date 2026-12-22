@@ -123,6 +123,9 @@ func (r *Runtime) refreshSessionMCP(ctx context.Context, handle SessionHandle) e
 	if err := r.seedCodexHomeConfig(live.spec.CodexHomeDir, live.spec.WorkspaceDir, ref.Profile.Normalized(), ref.RuntimeOptions, servers, live.spec.ModelCatalog...); err != nil {
 		return err
 	}
+	if err := live.checkNodeREPLReload(ctx); err != nil {
+		return err
+	}
 	if _, err := live.appClient.request(ctx, "config/mcpServer/reload", map[string]any{}); err != nil {
 		return fmt.Errorf("refresh Agent MCP catalog: %w", err)
 	}

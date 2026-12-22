@@ -113,6 +113,13 @@ func roomAttachmentReferences(room *Room) []apitypes.RoomAttachment {
 	items := make([]apitypes.RoomAttachment, 0)
 	collect := func(messages []Message) {
 		for _, message := range messages {
+			// A pending outbox row is not part of the transcript yet, so its
+			// attachments must not show up in a surface the transcript hides.
+			// roomReferencesAttachment still counts them, so the blob survives
+			// until the row is delivered.
+			if message.Pending {
+				continue
+			}
 			for _, a := range message.Attachments {
 				if a.ID == "" || seen[a.ID] {
 					continue

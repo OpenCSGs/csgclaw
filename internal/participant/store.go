@@ -5,6 +5,7 @@ import (
 	"csgclaw/internal/apitypes"
 	"csgclaw/internal/config"
 	"csgclaw/internal/im"
+	"csgclaw/internal/jsonfile"
 	"csgclaw/internal/localstore"
 	"encoding/json"
 	"fmt"
@@ -218,7 +219,7 @@ func (s *Store) readState() (map[string]apitypes.Participant, error) {
 		return nil, fmt.Errorf("read participant state: %w", err)
 	}
 	var state persistedState
-	if err := json.Unmarshal(data, &state); err != nil {
+	if err := json.Unmarshal(jsonfile.TrimUTF8BOM(data), &state); err != nil {
 		return nil, fmt.Errorf("decode participant state: %w", err)
 	}
 	for _, item := range state.Participants {
@@ -306,7 +307,7 @@ func participantRootSectionExists(path string) bool {
 		return false
 	}
 	var raw map[string]json.RawMessage
-	if err := json.Unmarshal(data, &raw); err != nil {
+	if err := json.Unmarshal(jsonfile.TrimUTF8BOM(data), &raw); err != nil {
 		return false
 	}
 	value, ok := raw["participants"]

@@ -431,7 +431,6 @@ func (s *Service) MaterializeAttachment(id, workspaceRoot, relativeDir string) (
 	if err != nil {
 		return MessageAttachment{}, err
 	}
-	workspaceRoot = strings.TrimSpace(workspaceRoot)
 	if workspaceRoot == "" {
 		return MessageAttachment{}, fmt.Errorf("workspace root is required")
 	}

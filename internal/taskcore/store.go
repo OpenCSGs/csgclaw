@@ -12,6 +12,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	"csgclaw/internal/jsonfile"
 )
 
 const (
@@ -533,6 +535,7 @@ func readJSONFile(path string, target any) error {
 	if err != nil {
 		return err
 	}
+	data = jsonfile.TrimUTF8BOM(data)
 	if len(bytes.TrimSpace(data)) == 0 {
 		return nil
 	}

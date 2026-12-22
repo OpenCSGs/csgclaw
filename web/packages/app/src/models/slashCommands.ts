@@ -10,6 +10,7 @@ export type SlashSkillOption = {
   id?: string;
   enabled?: boolean;
   description?: string;
+  error?: string;
   name: string;
   source?: string;
   version?: string;
@@ -256,9 +257,20 @@ function slashSkillCommandTextWithBody(skillName: string, body = ""): string {
   return `${base} ${normalizedBody}`;
 }
 
-export function normalizeSlashShorthandForPayload(text: string): string {
+/**
+ * True when this composer text would be sent as a slash command.
+ *
+ * The parsers read the command from the first character, so anything prepended
+ * to the text (such as quoted excerpts) silently demotes it to prose; callers
+ * use this to refuse that combination instead of dropping the command.
+ */
+export function startsWithSlashCommand(text: string): boolean {
+  return Boolean(parseSlashCommand(text) ?? parseSlashShorthandToPayload(text) ?? matchComposerCommand(text));
+}
+
+export function normalizeSlashShorthandForPayload(text: string, matchedSkillID = ""): string {
   text = canonicalizeComposerCommand(text);
-  const shorthand = parseSlashShorthandToPayload(text);
+  const shorthand = parseSlashShorthandToPayload(text, matchedSkillID);
   if (!shorthand) {
     return text;
   }
@@ -277,9 +289,7 @@ function slashNewConversationCommandTextWithBody(body = ""): string {
   return `${base} ${normalizedBody}`;
 }
 
-export function parseSlashShorthandToPayload(
-  text: string,
-): { arg: string; body: string; name: "new" | "use-skill" } | null {
+export function slashShorthandCandidate(text: string): { arg: string; body: string; name: "new" | "use-skill" } | null {
   const trimmed = text.trimStart();
   if (!trimmed.startsWith("/") || trimmed.startsWith("//")) {
     return null;
@@ -308,7 +318,7 @@ export function parseSlashShorthandToPayload(
       name: "new",
     };
   }
-  if (!isValidSkillSlug(arg)) {
+  if (arg.length > 256 || !isValidSkillSlug(arg)) {
     return null;
   }
   return {
@@ -316,6 +326,11 @@ export function parseSlashShorthandToPayload(
     body: body.trim(),
     name: "use-skill",
   };
+}
+
+export function parseSlashShorthandToPayload(text: string, matchedSkillID = "") {
+  const candidate = slashShorthandCandidate(text);
+  return candidate?.name === "use-skill" && candidate.arg !== matchedSkillID ? null : candidate;
 }
 
 function isValidSkillSlug(value: string): boolean {

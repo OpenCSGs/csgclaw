@@ -63,6 +63,21 @@
   font-weight: 500;
   white-space: nowrap;
 }
+.errorBadge {
+  flex-shrink: 0;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--error-50);
+  color: var(--error-700);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 18px;
+  white-space: nowrap;
+}
+:global(:root[data-theme="dark"]) .errorBadge {
+  background: color-mix(in srgb, var(--error-600) 18%, transparent);
+  color: var(--error-300);
+}
 @media (max-width: 480px) {
   .sourceFilter {
     width: 160px;

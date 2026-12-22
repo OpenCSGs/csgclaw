@@ -3,6 +3,7 @@ package llm
 import (
 	"bytes"
 	"context"
+	agent "csgclaw/internal/agentengine/agents"
 	"csgclaw/internal/diagnostics"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,37 @@ import (
 	"strings"
 	"time"
 )
+
+// Across recovery loops in one exchange, credential refresh and replay
+// retry the same endpoint. First use of a fallback protocol is a new
+// attempt but not a retry. Never expose the path in usage diagnostics.
+func (x *modelExchange) nextAttempt(path string) (uint64, int) {
+	x.attemptMu.Lock()
+	defer x.attemptMu.Unlock()
+	if x.paths == nil {
+		x.paths = make(map[string]struct{})
+	}
+	x.paths[path] = struct{}{}
+	n := x.attempt.Add(1)
+	return n, int(n) - len(x.paths)
+}
+
+func (s *Service) profileModelRequest(req *http.Request, stream bool, provider, baseURL string) (*http.Response, error) {
+	if provider != agent.ProviderCSGHub {
+		return s.modelRequest(req, stream)
+	}
+	// Anthropic-compatible requests normally carry an X-API-Key. The
+	// built-in gateway authenticates the same account across protocols.
+	if key := req.Header.Get("X-API-Key"); key != "" && req.Header.Get("Authorization") == "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
+	req.Header.Del("X-API-Key")
+	client := *s.client
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return s.sendGatewayRequest(&client, req, stream, func(rejected string) (string, error) {
+		return s.retryOpenCSGKey(req.Context(), baseURL, rejected)
+	})
+}
 
 // Chat and background generation share connection recovery here. Only failures
 // known to precede model execution may be replayed. Once a response stream has
@@ -218,6 +250,13 @@ func peekModelError(response *http.Response) ([]byte, error) {
 	const limit = 16 << 10
 	body := response.Body
 	prefix, err := io.ReadAll(io.LimitReader(body, limit+1))
+	// A truncated diagnostic must not turn a definitive 413 into a retryable
+	// gateway error. Discard partial data and let the protocol handler map the status.
+	if err != nil && response.StatusCode == http.StatusRequestEntityTooLarge {
+		_ = body.Close()
+		response.Body = http.NoBody
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}

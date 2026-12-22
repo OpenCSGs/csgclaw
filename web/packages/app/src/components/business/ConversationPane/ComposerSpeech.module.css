@@ -1,0 +1,15 @@
+.root {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  color: var(--muted);
+  font: var(--text-xs-normal);
+}
+
+.error {
+  min-width: 0;
+  max-width: min(28vw, 12rem);
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}

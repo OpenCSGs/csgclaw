@@ -59,6 +59,12 @@ func TestWorkerCatalogAcceptance(t *testing.T) {
 		callTaskTool(t, client, "skill_status", map[string]any{"name": name}, &out)
 		return out
 	}
+	// Isolate the auth store before the signed-out search: with a package-level
+	// store pointing at the real login, the site lookup would hit the network
+	// and report "unavailable" instead of "login_required".
+	previousStore := auth.Default().Store
+	auth.Default().Store = auth.NewStore(filepath.Join(t.TempDir(), "state.json"))
+	t.Cleanup(func() { auth.Default().Store = previousStore })
 	const repo = "private/unique-catalog-probe"
 	loggedOut := search("unique-catalog-probe")
 	if loggedOut.Sources["site"] != "login_required" || loggedOut.Sources["skills_sh"] != "" {

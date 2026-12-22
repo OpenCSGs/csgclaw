@@ -85,6 +85,111 @@ func TestModelProviderConnectIsAtomicAndPersistsProtocol(t *testing.T) {
 	}
 }
 
+func TestCustomProviderConnectUsesSupportedAPIs(t *testing.T) {
+	for _, tc := range []struct {
+		protocol, route, models, response string
+	}{
+		{modelpreset.Responses, "/v1/responses", "deepseek-flash", `{"output":[]}`},
+		{modelpreset.ChatCompletions, "/v1/chat/completions", "claude-haiku-5-5,deepseek-flash", `{"choices":[]}`},
+		{modelpreset.AnthropicMessages, "/v1/messages", "glm-5.3-flashx,claude-haiku-5-5", `{"content":[]}`},
+	} {
+		t.Run(tc.protocol, func(t *testing.T) {
+			probes := 0
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodGet && r.URL.Path == "/v1/models" {
+					fmt.Fprint(w, `{"data":[
+						{"id":"glm-5.3-flashx","supported_apis":["anthropic-messages"]},
+						{"id":"claude-haiku-5-5","api_protocol":"anthropic-messages","supported_apis":["anthropic-messages","openai-completions"]},
+						{"id":"deepseek-flash","supported_apis":["openai-responses","openai-completions"]},
+						{"id":"gemini-3.8-flash","supported_apis":["google-generative-ai"]}
+					]}`)
+					return
+				}
+				probes++
+				var probe struct{ Model string }
+				if r.Method != http.MethodPost || r.URL.Path != tc.route || json.NewDecoder(r.Body).Decode(&probe) != nil ||
+					probe.Model != strings.Split(tc.models, ",")[0] {
+					t.Errorf("unexpected probe %s %s for %q", r.Method, r.URL.Path, probe.Model)
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				fmt.Fprint(w, tc.response)
+			}))
+			defer upstream.Close()
+			path := filepath.Join(t.TempDir(), "config.toml")
+			writeMinimalAPIConfig(t, path)
+			h := newModelProviderTestHandler(t, path, nil)
+			create := fmt.Sprintf(`{"id":"mixed","preset":"custom","api_protocol":%q,"base_url":%q,"api_key":"fixture-key","connect":true}`, tc.protocol, upstream.URL+"/v1")
+			for _, step := range []struct {
+				path, body     string
+				status, probes int
+			}{
+				{"", create, http.StatusCreated, 1},
+				{"/mixed/check", `{"connect":false}`, http.StatusOK, 1},
+				{"/mixed/check", `{"connect":true}`, http.StatusOK, 2},
+			} {
+				rec := httptest.NewRecorder()
+				h.Routes().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/model-providers"+step.path, strings.NewReader(step.body)))
+				var result agents.ModelProviderCheckResult
+				if rec.Code != step.status || json.Unmarshal(rec.Body.Bytes(), &result) != nil || result.Status != "connected" ||
+					strings.Join(result.Models, ",") != tc.models || probes != step.probes {
+					t.Fatalf("response = %d %s, probes = %d", rec.Code, rec.Body, probes)
+				}
+			}
+		})
+	}
+}
+
+func TestCustomProviderRecheckPersistsProtocolMismatch(t *testing.T) {
+	const compatible = `{"data":[{"id":"saved","supported_apis":["openai-responses"]}]}`
+	catalog := compatible
+	probeStatus := http.StatusOK
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/models" {
+			fmt.Fprint(w, catalog)
+			return
+		}
+		w.WriteHeader(probeStatus)
+		fmt.Fprint(w, `{"output":[]}`)
+	}))
+	defer upstream.Close()
+	path := filepath.Join(t.TempDir(), "config.toml")
+	writeMinimalAPIConfig(t, path)
+	h := newModelProviderTestHandler(t, path, nil)
+	create := fmt.Sprintf(`{"id":"mixed","preset":"custom","api_protocol":"responses","base_url":%q,"api_key":"fixture-key","connect":true}`, upstream.URL+"/v1")
+	rec := httptest.NewRecorder()
+	h.Routes().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/model-providers", strings.NewReader(create)))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create = %d %s", rec.Code, rec.Body)
+	}
+	for _, step := range []struct {
+		catalog             string
+		probeStatus         int
+		status, code, saved string
+	}{
+		// A missing inference route reports the same error but does not invalidate the saved catalog.
+		{`{"data":[{"id":"new","supported_apis":["openai-responses"]}]}`, http.StatusNotFound, "failed", "unsupported_protocol", "saved"},
+		{`{"data":[{"id":"saved","supported_apis":["openai-completions"]}]}`, http.StatusOK, "failed", "unsupported_protocol", ""},
+		{compatible, http.StatusOK, "connected", "", "saved"},
+	} {
+		catalog, probeStatus = step.catalog, step.probeStatus
+		rec = httptest.NewRecorder()
+		h.Routes().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/model-providers/mixed/check", strings.NewReader(`{"connect":true}`)))
+		var result modelProviderCheckResponse
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &result) != nil || result.Status != step.status ||
+			result.ErrorCode != step.code || result.Provider == nil || strings.Join(result.Provider.Models, ",") != step.saved {
+			t.Fatalf("check = %d %s, want saved models %q", rec.Code, rec.Body, step.saved)
+		}
+		cfg, err := config.Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if saved := cfg.Models.Normalized().Providers["mixed"]; saved.Status != step.status || strings.Join(saved.Models, ",") != step.saved {
+			t.Fatalf("saved status = %q, models = %v", saved.Status, saved.Models)
+		}
+	}
+}
+
 func TestArkImageEndpointConnectsAndPersistsForGeneration(t *testing.T) {
 	const endpoint = "ep-private-image"
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -28,6 +28,9 @@ const labels: Record<string, string> = {
   computerRuntimeInstalling: "Installing...",
   computerRuntimeInstallingHint: "Downloading in the background.",
   computerRuntimeInstall: "Install",
+  computerRuntimeReinstall: "Reinstall",
+  computerRuntimeIncompatibleHint: "This DSH version is incompatible with CSGClaw. Reinstall or upgrade it.",
+  "errors.dsh_version_unknown": "Unable to determine the DeepSeek Harness version. Reinstall or upgrade it.",
   computerRuntimeInstallHint: "Install with one click.",
   computerRuntimeManagedInstallDescription: "Installs DeepSeek Harness 0.1.5-rc.3 for you.",
   computerRuntimeInstallProgressLabel: "DeepSeek Harness installation progress",
@@ -165,7 +168,34 @@ describe("AgentRuntimeSection", () => {
       "https://github.com/deepseek-ai/deepseek-harness",
     );
     await user.click(screen.getByRole("button", { name: "Install" }));
-    expect(onInstallRuntime).toHaveBeenCalledWith("dsh");
+    expect(onInstallRuntime).toHaveBeenCalledWith("dsh", false);
+  });
+
+  it("marks an incompatible installed DSH as reinstallable without changing Installed", async () => {
+    const user = userEvent.setup();
+    const onInstallRuntime = vi.fn();
+    render(
+      <AgentRuntimeSection
+        onInstallRuntime={onInstallRuntime}
+        runtimes={[
+          {
+            ...dsh,
+            version: "0.2.2-rc.5",
+            generation: "modern",
+            compatible: false,
+            messageCode: "dsh_version_unknown",
+          },
+        ]}
+        t={t}
+      />,
+    );
+
+    expect(screen.getByText("Installed")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Unable to determine the DeepSeek Harness version. Reinstall or upgrade it.",
+    );
+    await user.click(screen.getByRole("button", { name: "Reinstall" }));
+    expect(onInstallRuntime).toHaveBeenCalledWith("dsh", true);
   });
 
   it("shows truthful staged progress and live npm activity while DSH installs", () => {

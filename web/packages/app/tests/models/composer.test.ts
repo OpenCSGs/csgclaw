@@ -1,5 +1,6 @@
 import {
   type ComposerSegment,
+  composerSegmentsFromMessageContent,
   getComposerMentionState,
   getComposerSlashQueryAtSelection,
   getComposerSlashState,
@@ -30,6 +31,18 @@ function createComposerRoot() {
   document.body.append(root);
   return root;
 }
+
+it("restores serialized mention markup as composer segments", () => {
+  const content = 'look <at user_id="user-1">Alice</at> now';
+  const segments = composerSegmentsFromMessageContent(content, new Map());
+
+  expect(segments).toEqual([
+    { type: "text", text: "look " },
+    { type: "mention", userId: "user-1", userName: "Alice" },
+    { type: "text", text: " now" },
+  ]);
+  expect(serializeComposerSegments(segments)).toBe(content);
+});
 
 it.each([
   { type: "slash", text: "/Create Agent" },
@@ -189,6 +202,17 @@ describe("composer model helpers", () => {
       { type: "text", text: " " },
       { type: "mention", userId: "designer", userName: "Team Lead" },
     ]);
+  });
+
+  it("mentions an agent with spaces, punctuation and emoji without selecting its shorter prefix", () => {
+    const users = indexComposerMentionNames([
+      { id: "user-qa", name: "QA" },
+      { id: "user-team", name: "QA 团队 (v2) 🚀" },
+    ]);
+
+    expect(serializeComposerSegments(splitTextSegmentByMentions("问 @qa 团队 (v2) 🚀，再问 @QA", users))).toBe(
+      '问 <at user_id="user-team">QA 团队 (v2) 🚀</at>，再问 <at user_id="user-qa">QA</at>',
+    );
   });
 
   it("keeps all room mention candidates visible for an empty mention query", () => {

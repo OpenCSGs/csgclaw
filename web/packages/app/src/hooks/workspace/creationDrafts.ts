@@ -63,6 +63,7 @@ function safeAgentFields(value: unknown) {
   const remoteURL = input.notifier_remote_url;
   const imageModel = mediaModel(input.image_generation);
   const videoModel = mediaModel(input.video_generation);
+  const speechModel = mediaModel(input.speech_recognition);
   return {
     ...textFields(input, agentTextFields),
     // Relay URLs can carry embedded credentials as well as the dedicated token fields.
@@ -70,6 +71,7 @@ function safeAgentFields(value: unknown) {
     ...(typeof input.enable_fast_mode === "boolean" ? { enable_fast_mode: input.enable_fast_mode } : {}),
     ...(imageModel !== undefined ? { image_generation: imageModel } : {}),
     ...(videoModel !== undefined ? { video_generation: videoModel } : {}),
+    ...(speechModel !== undefined ? { speech_recognition: speechModel } : {}),
     runtime_options: textFields(input.runtime_options, runtimeFields),
     envRows: Array.isArray(input.envRows)
       ? input.envRows.flatMap((row) => {
@@ -106,6 +108,7 @@ export function agentCreationDraft(
     "enable_fast_mode",
     "image_generation",
     "video_generation",
+    "speech_recognition",
     "envRows",
   ] as const) {
     if (key === "name" || key === "description" || key === "instructions") {

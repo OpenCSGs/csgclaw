@@ -201,3 +201,11 @@ func coordinatorTestOptions(t *testing.T) coordinatorOptions {
 		logFilePath:        filepath.Join(directory, "coordinator.log"),
 	}
 }
+
+func TestCheckUnusedRejectsMissingOrRelativeDirectories(t *testing.T) {
+	for _, args := range [][]string{{"--check-unused"}, {"--check-unused", "../other"}, {"--check-unused", t.TempDir(), ""}} {
+		if code := realMain(args); code != exitInvalidArguments {
+			t.Fatalf("unexpected exit code %d", code)
+		}
+	}
+}

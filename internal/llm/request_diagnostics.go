@@ -2,10 +2,13 @@ package llm
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	agent "csgclaw/internal/agentengine/agents"
 	"csgclaw/internal/diagnostics"
+	"csgclaw/internal/modelprovider"
+	"csgclaw/internal/modelusage"
 	"csgclaw/internal/version"
 	"encoding/hex"
 	"encoding/json"
@@ -14,7 +17,9 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"go.opentelemetry.io/otel/trace"
@@ -22,12 +27,17 @@ import (
 
 type modelExchangeKey struct{}
 type modelExchange struct {
-	recorder *diagnostics.Recorder
-	attempt  atomic.Uint64
-	id       string
-	openCSG  bool
-	failure  atomic.Pointer[diagnostics.ModelRequestStatus]
-	rootSpan trace.Span
+	usageLogger *slog.Logger
+	auto        bool
+	route       *autoRoute
+	recorder    *diagnostics.Recorder
+	attempt     atomic.Uint64
+	attemptMu   sync.Mutex
+	paths       map[string]struct{}
+	id          string
+	openCSG     bool
+	failure     atomic.Pointer[diagnostics.ModelRequestStatus]
+	rootSpan    trace.Span
 }
 type modelRequestContextKey struct{}
 type modelRequestContext struct{ id, agent, provider, model, runtimeModel string }
@@ -78,7 +88,9 @@ func (s *Service) withModelRequestContext(ctx context.Context, agentID string, p
 		ctx, rootSpan = s.gatewayTracer.Tracer("csgclaw/llm").Start(ctx, "OpenCSG model request")
 	}
 	exchange := &modelExchange{
-		recorder: diagnostics.NewRecorder(ctx, secrets...), id: metadata.id,
+		usageLogger: slog.Default(),
+		auto:        profile.ModelID == modelprovider.OpenCSGAutoModel && profile.UsesOpenCSGAIGateway(),
+		recorder:    diagnostics.NewRecorder(ctx, secrets...), id: metadata.id,
 		openCSG:  openCSG,
 		rootSpan: rootSpan,
 	}
@@ -135,7 +147,17 @@ func modelRequestLogAttrs(req *http.Request) []any {
 				if len(input.Tools) > 0 {
 					encoded, _ := json.Marshal(input.Tools)
 					digest := sha256.Sum256(encoded)
-					attrs = append(attrs, "tools_sha256", hex.EncodeToString(digest[:]))
+					attrs = append(attrs, "tools_sha256", hex.EncodeToString(digest[:]), "tools_bytes", len(encoded))
+					for _, raw := range input.Tools {
+						var ns struct {
+							Type, Name string
+							Tools      []json.RawMessage
+						}
+						if json.Unmarshal(raw, &ns) == nil && ns.Type == "namespace" && ns.Name == "mcp__csgclaw" {
+							attrs = append(attrs, "platform_tool_count", len(ns.Tools), "platform_namespace_bytes", len(raw))
+							break
+						}
+					}
 				}
 			}
 		}
@@ -184,4 +206,162 @@ func captureRuntimeResponse(ctx context.Context, response *UpstreamResponse, err
 		}
 	}
 	return response, err
+}
+
+type usageAttempt struct {
+	logger   *slog.Logger
+	ctx      context.Context
+	recorder *diagnostics.Recorder
+	secrets  []string
+	usageRecord
+}
+
+// Only this allowlist reaches the recorder and log handlers.
+type usageRecord struct {
+	TurnID         string              `json:"turn_id"`
+	RequestID      string              `json:"request_id"`
+	Attempt        uint64              `json:"attempt"`
+	RetryCount     int                 `json:"retry_count"`
+	Role           string              `json:"role"`
+	Requested      string              `json:"request_model"`
+	Tier           string              `json:"tier"`
+	Reported       string              `json:"reported_model,omitempty"`
+	ReportedSource string              `json:"reported_source,omitempty"`
+	Routed         string              `json:"routed_model"`
+	RoutedSource   string              `json:"routed_source,omitempty"`
+	Status         string              `json:"status"`
+	Usage          modelusage.Reported `json:"usage"`
+	InputTotal     *int64              `json:"input_total,omitempty"`
+	CacheRatio     *float64            `json:"cache_ratio,omitempty"`
+}
+
+// Text handlers otherwise print pointer addresses for optional counters.
+func (r usageRecord) String() string {
+	raw, _ := json.Marshal(r)
+	return string(raw)
+}
+
+// Correlation is intentionally limited to one process lifetime.
+var usageTurnKey = []byte(rand.Text())
+
+var routeAlias = regexp.MustCompile(`(?i)^(auto($|[-_./:])|economy$|balanced$|quality$|unknown$)`)
+var modelLabel = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}$`)
+
+func (a *usageAttempt) safeModel(name string) string {
+	if strings.HasPrefix(strings.ToLower(name), "auto:") || !modelLabel.MatchString(name) || strings.Contains(name, "://") || strings.Contains(name, "ses_") || strings.Contains(name, "turn_") || strings.HasPrefix(name, "sk-") || diagnostics.ProtectText(name) != name {
+		return "unknown"
+	}
+	for _, secret := range a.secrets {
+		if name == secret || (len(secret) >= 8 && strings.Contains(name, secret)) {
+			return "unknown"
+		}
+	}
+	return name
+}
+
+func newUsageAttempt(req *http.Request, x *modelExchange, attempt uint64, retries int) *usageAttempt {
+	ctx := req.Context()
+	meta, _ := ctx.Value(modelRequestContextKey{}).(modelRequestContext)
+	native, _ := ctx.Value(nativeRequestContextKey{}).(nativeRequestContext)
+	a := &usageAttempt{
+		ctx: ctx, recorder: x.recorder, logger: x.usageLogger,
+		usageRecord: usageRecord{
+			RequestID: x.id, TurnID: x.id, Attempt: attempt, RetryCount: retries,
+			Role: "unknown", Tier: "unknown", Requested: "unknown", Routed: "unknown",
+		},
+	}
+	if native.turn == "" {
+		if record := diagnostics.Resolve(ctx); record != nil {
+			snapshot := record.Snapshot()
+			native.session, native.turn = snapshot.RoomID, snapshot.TurnID
+		}
+	}
+	if native.turn != "" {
+		mac := hmac.New(sha256.New, usageTurnKey)
+		_ = json.NewEncoder(mac).Encode([3]string{meta.agent, native.session, native.turn})
+		digest := mac.Sum(nil)
+		a.TurnID = hex.EncodeToString(digest[:16])
+	}
+	if agent.CanonicalID(meta.agent) == agent.ManagerUserID {
+		a.Role = "manager"
+	} else if meta.agent != "" {
+		a.Role = "worker"
+	}
+	if tier := req.Header.Get(modelprovider.OpenCSGAutoProfileHeader); tier == "balanced" || tier == "quality" || tier == "economy" {
+		a.Tier = tier
+	}
+	a.collectSecrets(req)
+	return a
+}
+
+func sensitiveModelQuery(key string) bool {
+	k := strings.ToLower(key)
+	for _, part := range []string{"key", "token", "secret", "auth", "signature", "password", "credential", "session_id", "turn_id", "route_id", "router-session-id", "router-turn-id"} {
+		if strings.Contains(k, part) {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *usageAttempt) collectSecrets(req *http.Request) {
+	if req.URL != nil {
+		for key, values := range req.URL.Query() {
+			if sensitiveModelQuery(key) {
+				a.secrets = append(a.secrets, values...)
+			}
+		}
+		if pass, ok := req.URL.User.Password(); ok {
+			a.secrets = append(a.secrets, pass)
+		}
+	}
+	for _, cookie := range req.Cookies() {
+		a.secrets = append(a.secrets, cookie.Value)
+	}
+	for k, values := range req.Header {
+		key := strings.ToLower(k)
+		switch key {
+		case "authorization", "proxy-authorization", "cookie", "api-key", "x-api-key", "x-auth-token", "x-access-token", "x-api-token", strings.ToLower(routerSessionHeader), strings.ToLower(routerTurnHeader):
+			for _, v := range values {
+				a.secrets = append(a.secrets, v)
+				if _, credential, ok := strings.Cut(v, " "); ok && strings.HasSuffix(key, "authorization") {
+					a.secrets = append(a.secrets, strings.TrimSpace(credential))
+				}
+			}
+		}
+	}
+}
+
+func (a *usageAttempt) observe(event map[string]any, path string) {
+	if model, ok := event["model"].(string); ok {
+		a.Reported, a.ReportedSource = a.safeModel(model), path+"model"
+	}
+	// A model echo and routing session identifiers are not route evidence.
+	if model, ok := event["routed_model"].(string); ok {
+		a.Routed, a.RoutedSource = "unknown", ""
+		name := a.safeModel(model)
+		if !routeAlias.MatchString(name) {
+			a.Routed, a.RoutedSource = name, path+"routed_model"
+		}
+	}
+	if usage, ok := event["usage"].(map[string]any); ok {
+		a.Usage.Observe(usage, path+"usage.")
+	}
+	if event["error"] != nil || event["status"] == "failed" {
+		a.Status = "failed"
+	} else if event["status"] == "incomplete" && a.Status == "" {
+		a.Status = "incomplete"
+	}
+}
+
+func (a *usageAttempt) finish(status string) {
+	if a.Status == "" {
+		a.Status = status
+	}
+	a.InputTotal = a.Usage.InputTotal()
+	a.CacheRatio = a.Usage.CacheRatio()
+	a.recorder.Capture("model.usage", a.usageRecord)
+	if a.logger != nil {
+		a.logger.DebugContext(a.ctx, "model.usage", "observation", a.usageRecord)
+	}
 }

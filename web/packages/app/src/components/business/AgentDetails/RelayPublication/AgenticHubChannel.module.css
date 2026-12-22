@@ -1,0 +1,170 @@
+.dialog {
+  width: min(var(--space-140), calc(100vw - var(--space-8)));
+  max-height: calc(100dvh - var(--app-overlay-top-inset, var(--space-0)) - var(--space-8));
+  border-radius: var(--radius-xl);
+}
+.dialog .header,
+.dialog .footer {
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-4) var(--space-5);
+}
+.dialog .title,
+.subject,
+.audience,
+.keepAwakeRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.dialog .title {
+  font: var(--text-lg-semibold);
+  overflow-wrap: anywhere;
+}
+.logo {
+  flex: none;
+}
+.title .logo {
+  width: var(--space-8);
+  height: var(--space-8);
+}
+:global(:root[data-theme="dark"]) .logo {
+  filter: brightness(1.65);
+}
+.dialog .body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  padding: var(--space-5);
+  overflow-wrap: anywhere;
+}
+.body > p {
+  margin: 0;
+  color: var(--muted);
+  font: var(--text-sm-normal);
+}
+.summary {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  background: var(--panel-soft);
+  border-radius: var(--radius-lg);
+}
+.summary .subject {
+  margin: 0;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  color: var(--text);
+}
+.subject strong,
+.options legend,
+.optionCopy strong {
+  font: var(--text-sm-semibold);
+}
+.details {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-1) var(--space-4);
+  margin: 0;
+  font: var(--text-xs-normal);
+}
+.details dt,
+.optionCopy span {
+  color: var(--muted);
+}
+.details dd {
+  margin: 0;
+  color: var(--text);
+  font: var(--text-xs-medium);
+}
+.audience {
+  gap: var(--space-1);
+}
+.options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--space-56)), 1fr));
+  min-inline-size: 0;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.options legend {
+  margin-bottom: var(--space-2);
+  padding: 0;
+  color: var(--text);
+}
+.option {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  cursor: pointer;
+}
+.option:has(:enabled):hover {
+  border-color: var(--primary);
+  background: var(--control-hover-background);
+}
+.option:has(:checked) {
+  border-color: var(--primary);
+  background: var(--control-selected-background);
+}
+.option:has(:disabled) {
+  cursor: default;
+}
+.option:has(:disabled:not(:checked)) strong {
+  color: var(--muted);
+}
+.option input {
+  flex: none;
+  width: var(--space-4);
+  height: var(--space-4);
+  margin: var(--space-0-5) 0 0;
+  accent-color: var(--primary);
+  cursor: inherit;
+}
+.option:has(:focus-visible) {
+  box-shadow: var(--focus-ring);
+}
+.optionCopy {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  gap: var(--space-1);
+  color: var(--text);
+  font: var(--text-xs-normal);
+}
+.keepAwakeRow {
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--line);
+  gap: var(--space-4);
+}
+.keepAwakeRow > button {
+  flex: none;
+}
+
+.signedIn {
+  color: var(--success-700);
+  font: var(--text-sm-medium);
+}
+.dot {
+  width: var(--space-2);
+  height: var(--space-2);
+  border-radius: var(--radius-full);
+  background: currentColor;
+}
+
+.account {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+}
+.dialog .footer {
+  flex-wrap: wrap;
+}

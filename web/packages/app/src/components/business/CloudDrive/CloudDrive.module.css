@@ -1,0 +1,40 @@
+.path {
+  --breadcrumb-font: 400 12px / 17px var(--font-family-text);
+  --breadcrumb-current: var(--text);
+  --breadcrumb-segment-gap: 6px;
+  --breadcrumb-list-gap: 6px;
+}
+.path [aria-current="page"] {
+  font-weight: 400;
+}
+.path li > img {
+  transform: rotate(-90deg);
+  opacity: 0.65;
+}
+:global([data-theme="dark"]) .path li > img {
+  filter: invert(1);
+}
+.overlay {
+  background: color-mix(in srgb, var(--gray-900) 50%, transparent);
+  backdrop-filter: blur(2px);
+}
+.dialog {
+  border-radius: 10px;
+}
+.dialog :global(.csg-dialog-footer) button {
+  font-weight: 400;
+}
+.createField[data-csg-field] {
+  --csgclaw-ui-field-label-color: var(--text);
+  --csgclaw-ui-field-label-font-size: 13px;
+  --csgclaw-ui-field-label-line-height: 18px;
+  --csgclaw-ui-field-label-font-weight: 500;
+  gap: 6px;
+  margin: 0;
+}
+.createField :global(.field-hint) {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 17px;
+  overflow-wrap: anywhere;
+}

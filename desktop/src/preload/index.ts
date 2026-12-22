@@ -5,6 +5,7 @@ import type {
 import { contextBridge, ipcRenderer } from "electron";
 import type {
   DesktopBridge,
+  DesktopDriveDownload,
   DesktopTurnNotification,
   DesktopWindowState,
   DesktopOAuthInput,
@@ -21,8 +22,11 @@ const DesktopIPC = {
   windowState: "csgclaw:desktop:window-state",
   browserCommand: "csgclaw:desktop:browser-command",
   browserState: "csgclaw:desktop:browser-state",
+  driveDownload: "csgclaw:desktop:drive-download",
   checkForUpdates: "csgclaw:desktop:check-for-updates",
   getRuntimeInfo: "csgclaw:desktop:get-runtime-info",
+  getUpdateStorage: "csgclaw:desktop:get-update-storage",
+  cleanUpdateStorage: "csgclaw:desktop:clean-update-storage",
   installDownloadedUpdate: "csgclaw:desktop:install-downloaded-update",
   openOAuth: "csgclaw:desktop:open-oauth",
   restoreFocusAfterDialog: "csgclaw:desktop:restore-focus-after-dialog",
@@ -50,6 +54,8 @@ const bridge: DesktopBridge = Object.freeze({
   },
   browserCommand: (input: DesktopBrowserRequest) =>
     ipcRenderer.invoke(DesktopIPC.browserCommand, input),
+  driveDownload: (request: DesktopDriveDownload) =>
+    ipcRenderer.invoke(DesktopIPC.driveDownload, request),
   onBrowserState: (listener: (state: DesktopBrowserState) => void) => {
     const handler = (
       _event: Electron.IpcRendererEvent,
@@ -64,8 +70,11 @@ const bridge: DesktopBridge = Object.freeze({
   restoreFocusAfterDialog: () =>
     ipcRenderer.invoke(DesktopIPC.restoreFocusAfterDialog),
   checkForUpdates: () => ipcRenderer.invoke(DesktopIPC.checkForUpdates),
-  installDownloadedUpdate: () =>
-    ipcRenderer.invoke(DesktopIPC.installDownloadedUpdate),
+  getUpdateStorage: () => ipcRenderer.invoke(DesktopIPC.getUpdateStorage),
+  cleanUpdateStorage: (kind: "versions" | "cache") =>
+    ipcRenderer.invoke(DesktopIPC.cleanUpdateStorage, kind),
+  installDownloadedUpdate: (keepPrevious = true) =>
+    ipcRenderer.invoke(DesktopIPC.installDownloadedUpdate, keepPrevious),
   restartSidecar: () => ipcRenderer.invoke(DesktopIPC.restartSidecar),
   notifyRendererReady: () => ipcRenderer.invoke(DesktopIPC.notifyRendererReady),
   showWindow: () => ipcRenderer.invoke(DesktopIPC.showWindow),

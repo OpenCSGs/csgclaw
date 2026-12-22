@@ -156,6 +156,7 @@ export const workspaceQueryKeys = {
   agentWorkspaceFile: (agentID: string | null | undefined, workspacePath: string | null | undefined) =>
     [WORKSPACE_QUERY_SCOPE, "agent-workspace-file", agentID || "", workspacePath || ""] as const,
   agentSkills: (agentID: string | null | undefined) => [WORKSPACE_QUERY_SCOPE, "agent-skills", agentID || ""] as const,
+  agentSkillHealth: () => [WORKSPACE_QUERY_SCOPE, "agent-skill-health"] as const,
   agentMCPServers: (agentID: string | null | undefined) =>
     [WORKSPACE_QUERY_SCOPE, "agent-mcp-servers", agentID || ""] as const,
   agentMCPServerSource: (agentID: string | null | undefined, name: string | null | undefined) =>
@@ -374,6 +375,11 @@ export function useWorkspaceRuntimeImagesQuery(): UseQueryResult<string[]> {
   });
 }
 
+// The template list is a slowly-changing catalog. Keep it fresh for five
+// minutes so re-entering the tab renders from cache without a visible refresh;
+// stale lists still refresh on window focus / visibility, or via the manual button.
+const HUB_TEMPLATES_STALE_MS = 300_000;
+
 export function useWorkspaceHubTemplatesQuery(
   options: { enabled?: boolean; refreshWhenVisible?: boolean; officialAndOwned?: boolean } = {},
 ): UseQueryResult<HubTemplate[]> {
@@ -394,7 +400,7 @@ export function useWorkspaceHubTemplatesQuery(
       const payload = await fetchHubTemplates("local");
       return Array.isArray(payload) ? payload : [];
     },
-    staleTime: 30_000,
+    staleTime: HUB_TEMPLATES_STALE_MS,
     refetchOnWindowFocus: false,
     retry: false,
     enabled,
@@ -405,7 +411,7 @@ export function useWorkspaceHubTemplatesQuery(
       const payload = await fetchHubTemplates("remote", officialAndOwned);
       return Array.isArray(payload) ? payload : [];
     },
-    staleTime: 30_000,
+    staleTime: HUB_TEMPLATES_STALE_MS,
     refetchOnWindowFocus: false,
     retry: false,
     enabled,
@@ -438,7 +444,9 @@ export function useWorkspaceHubTemplatesQuery(
       if (!state || state.fetchStatus === "fetching") return false;
       // The initial mount fetch is still warming up; do not duplicate it.
       if (state.status === "pending" && state.dataUpdatedAt === 0) return false;
-      return state.isInvalidated || state.dataUpdatedAt === 0 || Date.now() - state.dataUpdatedAt >= 30_000;
+      return (
+        state.isInvalidated || state.dataUpdatedAt === 0 || Date.now() - state.dataUpdatedAt >= HUB_TEMPLATES_STALE_MS
+      );
     };
     const refreshWhenStale = () => {
       if (document.visibilityState === "hidden") return;
@@ -456,6 +464,7 @@ export function useWorkspaceHubTemplatesQuery(
     };
     // React Query's own focus manager only listens to visibilitychange; Electron
     // can regain focus without it, so keep one stale-only window focus path.
+    // The mount call is also stale-only: a fresh list renders without a request.
     window.addEventListener("focus", refreshWhenStale);
     document.addEventListener("visibilitychange", refreshWhenStale);
     refreshWhenStale();
@@ -528,13 +537,18 @@ export function useWorkspaceRemoteMCPServersQuery(search = "", options: { enable
   });
 }
 
-export function useWorkspaceHubTemplateQuery(templateID: string): UseQueryResult<HubTemplate> {
+export function useWorkspaceHubTemplateQuery(
+  templateID: string,
+  options: { enabled?: boolean } = {},
+): UseQueryResult<HubTemplate> {
   return useQuery<HubTemplate>({
     queryKey: workspaceQueryKeys.hubTemplate(templateID),
     queryFn: () => fetchHubTemplate(templateID),
-    enabled: Boolean(templateID),
+    enabled: Boolean(templateID) && options.enabled !== false,
   });
 }
+
+export const HUB_WORKSPACE_STALE_MS = 30_000;
 
 export function useWorkspaceHubWorkspaceQuery(
   templateID: string,
@@ -546,6 +560,7 @@ export function useWorkspaceHubWorkspaceQuery(
       ? [...workspaceQueryKeys.hubWorkspace(templateID, workspacePath), version]
       : workspaceQueryKeys.hubWorkspace(templateID, workspacePath),
     queryFn: () => fetchHubWorkspace(templateID, workspacePath),
+    staleTime: HUB_WORKSPACE_STALE_MS,
     enabled: Boolean(templateID),
   });
 }
@@ -560,6 +575,7 @@ export function useWorkspaceHubWorkspaceFileQuery(
       ? [...workspaceQueryKeys.hubWorkspaceFile(templateID, workspacePath), version]
       : workspaceQueryKeys.hubWorkspaceFile(templateID, workspacePath),
     queryFn: () => fetchHubWorkspaceFile(templateID, workspacePath),
+    staleTime: HUB_WORKSPACE_STALE_MS,
     enabled: Boolean(templateID && workspacePath),
   });
 }

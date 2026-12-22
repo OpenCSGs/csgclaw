@@ -36,6 +36,7 @@ export type SkillSummary = {
   directory?: string;
   discovery?: DiscoveredSkill;
   description?: string;
+  error?: string;
   name: string;
   readonly?: boolean;
   remoteRef?: string;

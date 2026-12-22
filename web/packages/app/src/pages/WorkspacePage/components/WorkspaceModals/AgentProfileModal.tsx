@@ -229,6 +229,18 @@ export function AgentProfileModal({
     (runtimeMessageKey && localizedRuntimeMessage !== `errors.${runtimeMessageKey}` ? localizedRuntimeMessage : "") ||
     selectedRuntimeChoice?.message ||
     t("runtimeSandboxUnavailableReason");
+  const selectedModelProtocol = String(selectedProvider?.apiProtocol || "")
+    .trim()
+    .toLowerCase();
+  const selectedRuntimeGeneration = String(selectedRuntimeChoice?.generation || "")
+    .trim()
+    .toLowerCase();
+  const modelProtocolIncompatible = selectedRuntimeGeneration === "modern" && selectedModelProtocol === "responses";
+  const modelProtocolNotice = modelProtocolIncompatible ? (
+    <div className="agent-runtime-install-notice is-error" role="alert" data-model-protocol-incompatible="true">
+      <small className="field-warning">{t("agentModelProtocolIncompatible")}</small>
+    </div>
+  ) : null;
   const selectedRuntimeUnavailableMessage =
     selectedRuntimeMissing && !selectedRuntimeInstallable
       ? sandboxEnabled
@@ -275,6 +287,7 @@ export function AgentProfileModal({
     agentBusy ||
     agentInitializing ||
     mcpServersInvalid ||
+    modelProtocolIncompatible ||
     isBlank(agentDraft.name) ||
     (isNotificationContext
       ? !notifierFormIsComplete(agentDraft, editingAgent)
@@ -485,6 +498,7 @@ export function AgentProfileModal({
                 onRequireOpenCSGAuth={onRequireOpenCSGAuth}
                 t={t}
               />
+              {modelProtocolNotice}
             </div>
           </div>
         </section>

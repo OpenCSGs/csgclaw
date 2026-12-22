@@ -1,3 +1,7 @@
+.panel > :global(.composer) {
+  anchor-name: --workspace-composer;
+}
+
 .panel > :global(.entity-pane) {
   grid-row: 1 / -1;
 }

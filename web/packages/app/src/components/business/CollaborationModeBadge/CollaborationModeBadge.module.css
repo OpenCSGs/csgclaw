@@ -2,9 +2,9 @@
   display: inline-flex;
   flex: 0 0 auto;
   align-items: center;
-  gap: 5px;
-  max-width: calc(100% - 6px);
-  padding: 2px 7px;
+  gap: var(--space-1);
+  max-width: calc(100% - var(--space-1) - var(--space-0-5));
+  padding: var(--space-0-5) var(--space-2);
   border: 1px solid color-mix(in oklab, currentColor 22%, transparent);
   border-radius: var(--radius-full);
   background: color-mix(in oklab, currentColor 10%, transparent);
@@ -32,8 +32,7 @@
 }
 
 .badge[data-compact] {
-  padding: 1px 5px;
+  padding: 0 var(--space-1);
   border: none;
-  font-size: 11px;
-  line-height: 15px;
+  font: var(--text-xs-medium);
 }

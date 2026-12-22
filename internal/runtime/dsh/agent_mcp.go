@@ -12,6 +12,7 @@ import (
 
 	"csgclaw/internal/identity"
 	agentruntime "csgclaw/internal/runtime"
+	"csgclaw/internal/runtime/workspace"
 )
 
 const agentMCPServerName = "csgclaw"
@@ -35,9 +36,9 @@ func (p *process) sessionMCPServers() ([]acpMCPServer, string) {
 
 // AgentAppMCPTurnContext resolves only the currently running turn of the
 // bound ACP session. Pending work leases never take part in this lookup.
-func (r *Runtime) AgentAppMCPTurnContext(agentID, token string) (context.Context, string, bool) {
+func (r *Runtime) AgentAppMCPTurnContext(agentID, token string) (workspace.Turn, string, bool) {
 	if token == "" {
-		return nil, "", false
+		return workspace.Turn{}, "", false
 	}
 	agentID = identity.CanonicalAgentID(agentID)
 	r.mu.Lock()
@@ -47,14 +48,16 @@ func (r *Runtime) AgentAppMCPTurnContext(agentID, token string) (context.Context
 		if proc.meta.AgentID == agentID {
 			for sessionID, turn := range proc.active {
 				if proc.appMCPSessionTokens[sessionID] == token && turn.ctx.Err() == nil {
+					bound := workspace.Turn{Context: turn.ctx, Directory: proc.workspace}
+					conversation := string(turn.request.ConversationKey)
 					proc.mu.Unlock()
-					return turn.ctx, string(turn.request.ConversationKey), true
+					return bound, conversation, true
 				}
 			}
 		}
 		proc.mu.Unlock()
 	}
-	return nil, "", false
+	return workspace.Turn{}, "", false
 }
 
 func (r *Runtime) SetAgentMCPRevisionSource(source func(string) uint64) {

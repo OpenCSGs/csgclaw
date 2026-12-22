@@ -331,7 +331,8 @@ const (
 	DefaultHubRegistry              = "builtin"
 	DefaultHubPublishRegistry       = "local"
 	DefaultOfficialHubRegistryName  = "official"
-	DefaultOfficialHubRegistryURL   = "https://hub.opencsg.com"
+	DefaultOpenCSGBaseURL           = "https://opencsg.com"
+	DefaultOfficialHubRegistryURL   = DefaultOpenCSGBaseURL
 	DefaultBootstrapManagerTemplate = "builtin.manager-codex"
 	DefaultBootstrapWorkerTemplate  = "builtin.codex-worker"
 	HubRegistryKindBuiltin          = "builtin"

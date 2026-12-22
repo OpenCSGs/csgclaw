@@ -12,6 +12,7 @@ import type { RoomMembersPanelProps } from "@/components/business/RoomMembersPan
 import type { AgentLike, AgentProfileLike } from "@/models/agents";
 import type { AttachmentDraft, ComposerAttachmentDraft } from "@/models/attachments";
 import type { ComposerMentionUser, ComposerSegment } from "@/models/composer";
+import type { QuoteChip, QuoteSource } from "@/models/composerQuotes";
 import type { ComposerFileReference } from "@/models/fileReferences";
 import type {
   IMConversation,
@@ -19,6 +20,7 @@ import type {
   IMUser,
   LocaleCode,
   ParticipantWorkStage,
+  ThreadSelection,
   ThreadView,
   TranslateFn,
   UsersById,
@@ -26,6 +28,7 @@ import type {
 import type { SlashPickerCandidate } from "@/models/slashCommands";
 import type { ThemeMode } from "@/shared/theme/theme";
 import type { MessageAction, MessageActionFeedback, MessageLike } from "@/components/business/MessageContent/types";
+import type { ParticipantQueueItem } from "@/api/participantQueue";
 
 export type BooleanStateSetter = Dispatch<SetStateAction<boolean>>;
 export type MentionPickerUser = ComposerMentionUser &
@@ -64,6 +67,7 @@ export type ConversationWorkingParticipant = {
   };
   activityAfter?: string;
   canStop?: boolean;
+  canSteer?: boolean;
   id: string;
   leaseID?: string;
   name: string;
@@ -79,11 +83,32 @@ export type ConversationWorkingParticipant = {
   workStage?: ParticipantWorkStage;
 };
 
+/** The composer draft as it stood when one withdrawal was confirmed. */
+export type QueuedRestoreDraft = {
+  content: readonly unknown[];
+  attachments: readonly unknown[];
+};
+
+/**
+ * What one withdrawal needs from the composer: whether the panel has to ask
+ * before the withdrawn message replaces a non-empty draft, and the draft that
+ * decision was made against.
+ *
+ * The panel carries `capturedDraft` through the attachment download and the
+ * withdraw request and hands it back to `onRestoreQueuedMessage`. Passing it
+ * along the call keeps two overlapping withdrawals from reading each other's
+ * snapshot, and survives the panel remounting in between.
+ */
+export type QueuedRestorePlan = {
+  needsConfirmation: boolean;
+  capturedDraft: QueuedRestoreDraft | null;
+};
+
 export type ConversationPaneProps = {
   activityActive?: boolean;
   cloudSendConfirmation?: CloudSendConfirmation | null;
   memberPanelProps?: RoomMembersPanelProps | null;
-  activeThreadRootID?: string;
+  activeThreadSelection?: ThreadSelection | null;
   activeThreadView?: ThreadView | null;
   agents?: AgentLike[];
   authBusyProvider: string;
@@ -91,6 +116,13 @@ export type ConversationPaneProps = {
   channelToolsRef: RefObject<HTMLDivElement | null>;
   composerError: string;
   managerDirect?: boolean;
+  queueParticipantIDs?: string[];
+  onRestoreQueuedMessage?: (
+    item: ParticipantQueueItem,
+    restoredFiles: File[] | undefined,
+    capturedDraft: QueuedRestoreDraft | null,
+  ) => void;
+  onBeforeRestoreQueuedMessage?: (item: ParticipantQueueItem) => QueuedRestorePlan;
   conversation: IMConversation;
   conversationMembers: IMUser[];
   currentUserID?: string;
@@ -100,11 +132,16 @@ export type ConversationPaneProps = {
   draftSegments: ComposerSegment[];
   draftText: string;
   attachmentDrafts?: ComposerAttachmentDraft[];
+  quoteChips?: readonly QuoteChip[];
+  /** Attach an excerpt quoted from the transcript to the composer. */
+  onAddQuote?: (source: QuoteSource) => void;
+  onRemoveQuote?: (id: string) => void;
   removedAttachmentCount?: number;
   removedAttachmentName?: string;
   sendError?: string;
   sendProgress?: number;
   sendStatus?: ComposerSendStatus;
+  steerNotice?: string;
   editorRef: RefObject<HTMLDivElement | null>;
   inviteActionLabel: string;
   locale: LocaleCode;
@@ -133,7 +170,7 @@ export type ConversationPaneProps = {
   onCloseThread: () => void;
   onComposerCompositionEnd: () => void;
   onComposerCompositionStart: () => void;
-  onComposerKeyDown: (event: ReactKeyboardEvent<HTMLElement>) => void;
+  onComposerKeyDown: (event: ReactKeyboardEvent<HTMLElement>, blockSend?: boolean) => void;
   onDeleteRoom: (id: string) => VoidOrPromise;
   onDismissThreadSlashPicker?: () => void;
   onInviteAction: () => void;
@@ -160,6 +197,7 @@ export type ConversationPaneProps = {
   onRetrySaveDraft?: () => void;
   onDismissDraftSaveError?: () => void;
   onSendMessage: () => VoidOrPromise;
+  onSteerMessage?: () => VoidOrPromise;
   onStopSend?: () => void;
   onUndoRemoveAttachment?: () => void;
   onStopWorkingTurn?: (participant: ConversationWorkingParticipant) => VoidOrPromise;

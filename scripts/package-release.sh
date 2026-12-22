@@ -107,6 +107,7 @@ if [ "$APP" = "csgclaw" ]; then
 fi
 
 if [ "$APP" = "csgclaw" ]; then
+  go run "$(dirname "$0")/fetch-rclone/main.go" "$GOOS_TARGET" "$GOARCH_TARGET" "$stage_dir"
   "$(dirname "$0")/fetch-codex-cli.sh" "$GOOS_TARGET" "$GOARCH_TARGET" "$stage_dir"
 fi
 

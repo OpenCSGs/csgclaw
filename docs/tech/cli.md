@@ -267,11 +267,34 @@ csgclaw agent <subcommand> [flags]
 Subcommands:
 
 - `list`
+- `tool`
 - `create`
 - `start`
 - `stop`
 - `delete`
 - `logs`
+- `chat`
+- `exec` / `run`
+
+#### Chat with an agent or execute one turn
+
+Both `csgclaw` and `csgclaw-cli` accept the following commands against a running CSGClaw server. Use an Agent ID or unique name with `--agent`.
+
+```bash
+csgclaw agent chat --agent reviewer
+csgclaw agent chat --agent reviewer --session-id review-42
+csgclaw agent exec --agent reviewer "Summarize the changes"
+csgclaw agent exec resume --agent reviewer review-42 "Expand the second point"
+cat prompt.txt | csgclaw-cli agent exec --agent reviewer --json -
+csgclaw-cli agent run --agent reviewer --prompt "Summarize the changes"
+```
+
+`chat` streams replies and keeps the same session for each line of input. Use `/exit` or EOF to leave. `exec` (also available as `run`) processes one turn. It creates a fresh session unless you pass `--session-id` or use `exec resume`. The Session API creates a new session if the supplied ID has no binding for that Agent. Save the session ID from stderr or the JSONL `thread.started` event to continue later.
+
+- Default stdout contains the final answer. Progress and diagnostics go to stderr. Use `--stream` for live text, `--format json` for one final JSON result, or `--json` (equivalent to `--format jsonl`) for JSONL events.
+- JSONL emits `thread.started`, `turn.started`, and either `item.completed` followed by `turn.completed`, or `turn.failed`. Add `--stream` to also receive CSGClaw `item.delta` events with `item_id` and text `delta`. A failed, interrupted, or incomplete turn exits nonzero.
+- Pass `-` or `--stdin` to read the full prompt from stdin. Piped text alongside a positional prompt is passed as additional context. `--prompt` provides a direct flag for process launchers such as Scion workers.
+- `-o` or `--output-last-message` writes the final answer to a file after a successful turn. `--timeout` accepts a duration such as `5m`. `--model` and `--reasoning-effort` apply to Codex agents. Tool execution uses the selected Agent's server-side permissions.
 
 #### `csgclaw agent list`
 
@@ -284,6 +307,19 @@ csgclaw agent list [flags]
 Flags:
 
 - `--filter string`: filter by agent state after listing.
+
+#### `csgclaw agent tool`
+
+Both `csgclaw` and `csgclaw-cli` accept the control IDs returned by `list`. Linked tools change together. For example, `shell_tool` controls both `exec_command` and `write_stdin` in Codex. Entries in `fixed_tools` can only be queried.
+
+New agents start with Shell and other runtime tools enabled by default. Personal Drive tools are enabled by default for the signed-in account. Saved settings still apply. Re-enabling personal Drive deletion requires a user credential and `--authorize`. Agents cannot grant themselves this capability. When `restart_required` is true, check the saved settings again after restart.
+
+```bash
+csgclaw agent tool list --id agent-alice
+csgclaw agent tool show --id agent-alice --name shell_tool
+csgclaw agent tool disable --id agent-alice --name view_image
+csgclaw agent tool enable --id agent-alice --name view_image
+```
 
 #### `csgclaw agent create`
 

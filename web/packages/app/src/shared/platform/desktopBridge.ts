@@ -30,6 +30,13 @@ export type DesktopRuntimeInfo = {
   backendVersion: string;
 };
 
+export type DesktopUpdateStorage = {
+  currentBytes: number;
+  versions: { version: string; bytes: number }[];
+  cacheBytes: number;
+  reservedBytes: number;
+};
+
 export type DesktopUpdateStatus = {
   state: "idle" | "checking" | "available" | "downloading" | "not-available" | "downloaded" | "error" | "unsupported";
   channel: DesktopUpdateChannel;
@@ -47,12 +54,17 @@ export type DesktopBridge = {
   onWindowState(listener: (state: DesktopWindowState) => void): () => void;
   browserCommand(input: DesktopBrowserRequest): Promise<DesktopBrowserState | null>;
   onBrowserState(listener: (state: DesktopBrowserState) => void): () => void;
+  driveDownload?(
+    request: { action: "save"; url: string; filename: string } | { action: "cancel"; url: string },
+  ): Promise<void>;
   getRuntimeInfo(): Promise<DesktopRuntimeInfo>;
   openOAuth(input: { purpose: DesktopOAuthPurpose; url: string }): Promise<{ opened: boolean }>;
   // Optional so newer Web UIs remain compatible with older desktop shells.
   restoreFocusAfterDialog?(): Promise<void>;
   checkForUpdates(): Promise<DesktopUpdateStatus>;
-  installDownloadedUpdate(): Promise<void>;
+  getUpdateStorage?(): Promise<DesktopUpdateStorage | null>;
+  cleanUpdateStorage?(kind: "versions" | "cache"): Promise<void>;
+  installDownloadedUpdate(keepPrevious?: boolean): Promise<void>;
   restartSidecar(): Promise<void>;
   notifyRendererReady?(): Promise<void>;
   showWindow(): Promise<void>;

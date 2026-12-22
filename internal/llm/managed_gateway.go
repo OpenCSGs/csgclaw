@@ -5,7 +5,6 @@ import (
 	"csgclaw/internal/auth"
 	"csgclaw/internal/config"
 	"errors"
-	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -115,6 +114,10 @@ func (s *Service) managedGatewayRequest(req *http.Request, stream bool) (*http.R
 	client := *s.client
 	// Both credentials are scoped to the platform endpoints above.
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	if auth.UsesSandboxEgress() {
+		// The remote profile already carries the proxy's bearer value.
+		return s.modelRequestWithRecovery(&client, req, stream)
+	}
 	key := s.managedGateway.cachedKey()
 	if key == "" {
 		if configured, ok := strings.CutPrefix(req.Header.Get("Authorization"), "Bearer "); ok {
@@ -131,37 +134,18 @@ func (s *Service) managedGatewayRequest(req *http.Request, stream bool) (*http.R
 			return nil, err
 		}
 	}
-	exchange, _ := ctx.Value(modelExchangeKey{}).(*modelExchange)
-	if exchange != nil {
-		exchange.recorder.AddSecret(key)
-	}
 	req.Header.Set("Authorization", "Bearer "+key)
-	response, err := s.modelRequestWithRecovery(&client, req, stream)
-	if err != nil || response.StatusCode != http.StatusUnauthorized || ctx.Err() != nil ||
-		(req.Body != nil && req.GetBody == nil) {
-		return response, err
-	}
+	return s.sendGatewayRequest(&client, req, stream, func(rejected string) (string, error) {
+		return s.managedGateway.key(ctx, &client, rejected)
+	})
+}
 
-	refreshed, refreshErr := s.managedGateway.key(ctx, &client, key)
-	if refreshErr != nil {
-		slog.WarnContext(ctx, "refresh managed AI Gateway key after unauthorized response", "error", refreshErr)
-		return response, nil
-	}
-	if refreshed == key {
-		return response, nil
-	}
-	retry := req.Clone(ctx)
-	if req.GetBody != nil {
-		retry.Body, err = req.GetBody()
-		if err != nil {
-			_ = response.Body.Close()
-			return nil, err
+func (s *Service) sendGatewayRequest(client *http.Client, req *http.Request, stream bool, refresh func(string) (string, error)) (*http.Response, error) {
+	exchange, _ := req.Context().Value(modelExchangeKey{}).(*modelExchange)
+	return auth.DoAIGatewayRequest(req, func(attempt *http.Request) (*http.Response, error) {
+		if exchange != nil {
+			exchange.recorder.AddSecret(strings.TrimPrefix(attempt.Header.Get("Authorization"), "Bearer "))
 		}
-	}
-	_ = response.Body.Close()
-	if exchange != nil {
-		exchange.recorder.AddSecret(refreshed)
-	}
-	retry.Header.Set("Authorization", "Bearer "+refreshed)
-	return s.modelRequestWithRecovery(&client, retry, stream)
+		return s.modelRequestWithRecovery(client, attempt, stream)
+	}, refresh)
 }

@@ -1,0 +1,257 @@
+.panel {
+  container-type: inline-size;
+  min-width: 0;
+  background: var(--panel-soft);
+  border: 0;
+  border-radius: var(--radius-lg);
+  box-sizing: border-box;
+  isolation: isolate;
+  justify-self: stretch;
+  margin: 0 0 var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  position: relative;
+  width: 100%;
+  z-index: 1;
+}
+
+/* The main chat pane centers a 1120px transcript and insets the composer by
+   18px per side. Match that box so the queue lines up with the input instead
+   of spanning the whole pane. */
+.mainPanel {
+  justify-self: center;
+  margin-inline: auto;
+  width: min(calc(100% - 36px), var(--chat-content-max-width, 1120px));
+}
+
+/* The thread composer already provides an 8px grid gap. Drop the panel's own
+   bottom margin there so both surfaces keep the same 8px queue-to-input gap. */
+.threadPanel {
+  margin-bottom: 0;
+}
+
+.header {
+  align-items: center;
+  display: flex;
+  justify-content: space-between;
+  padding: 0 var(--space-0-5) var(--space-2);
+}
+
+.heading {
+  align-items: baseline;
+  display: flex;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.title {
+  color: var(--text);
+  flex-shrink: 0;
+  font: var(--text-xs-semibold);
+}
+
+.count {
+  color: var(--muted);
+  font-weight: var(--font-weight-medium);
+  margin-left: var(--space-0-5);
+}
+
+.hint {
+  color: var(--muted);
+  font: var(--text-xs-normal);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.list {
+  max-height: 35dvh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.item {
+  align-items: center;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  display: flex;
+  gap: var(--space-2);
+  justify-content: space-between;
+  padding: var(--space-2) var(--space-3);
+}
+
+.index {
+  color: var(--muted);
+  flex-shrink: 0;
+  font: var(--text-xs-normal);
+  min-width: var(--space-3);
+  text-align: right;
+}
+
+.itemBody {
+  flex: 1;
+  min-width: 0;
+}
+
+.actions {
+  align-items: center;
+  display: flex;
+  flex-shrink: 0;
+  gap: var(--space-0-5);
+}
+
+.text {
+  display: block;
+  min-width: 0;
+  color: var(--text);
+  font: var(--text-sm-normal);
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.meta {
+  color: var(--muted);
+  display: block;
+  font: var(--text-xs-normal);
+  margin-top: var(--space-0-5);
+}
+
+.withdraw,
+.send,
+.delete {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-base);
+  color: var(--muted);
+  cursor: pointer;
+  display: inline-flex;
+  flex-shrink: 0;
+  font: var(--text-xs-normal);
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-2);
+}
+
+.withdraw:hover:not(:disabled),
+.send:hover:not(:disabled) {
+  background: var(--control-hover-background);
+  color: var(--text);
+}
+
+.delete:hover:not(:disabled) {
+  background: var(--danger-hover-background);
+  color: var(--danger-text);
+}
+
+.withdraw:disabled,
+.send:disabled,
+.delete:disabled {
+  cursor: default;
+  color: var(--button-disabled-text);
+}
+
+.error {
+  color: var(--danger-text);
+  font: var(--text-xs-normal);
+  margin: 0 var(--space-0-5) var(--space-2);
+}
+
+.confirm {
+  background: var(--button-danger-outline-background);
+  border: 1px solid var(--button-danger-outline-border);
+  border-radius: var(--radius-md);
+  margin-bottom: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+}
+
+.confirmText {
+  color: var(--text);
+  font: var(--text-xs-normal);
+  margin: 0 0 var(--space-2);
+}
+
+.confirmActions {
+  display: flex;
+  gap: var(--space-2);
+  justify-content: flex-end;
+}
+
+.confirmCancel,
+.confirmPrimary {
+  border: 0;
+  border-radius: var(--radius-base);
+  cursor: pointer;
+  font: var(--text-xs-normal);
+  padding: var(--space-1) var(--space-2);
+}
+
+.confirmCancel {
+  background: transparent;
+  color: var(--muted);
+}
+
+.confirmCancel:hover {
+  background: var(--panel-soft);
+  color: var(--text);
+}
+
+.confirmPrimary {
+  background: var(--button-danger-background);
+  color: var(--white);
+}
+
+.preview summary {
+  border-radius: var(--radius-sm);
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  gap: var(--space-1);
+  list-style: none;
+}
+.preview summary:focus-visible,
+.actions button:focus-visible,
+.confirmActions button:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.preview summary::-webkit-details-marker {
+  display: none;
+}
+.preview svg {
+  flex: none;
+  color: var(--muted);
+}
+.preview[open] svg {
+  transform: rotate(90deg);
+}
+.preview[open] .text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@container (max-width: 30rem) {
+  .item {
+    flex-wrap: wrap;
+    gap: var(--space-1);
+  }
+  .actions {
+    flex-basis: 100%;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+  }
+  .heading {
+    flex-wrap: wrap;
+    gap: var(--space-1);
+  }
+  .hint {
+    white-space: normal;
+  }
+}

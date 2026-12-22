@@ -44,7 +44,10 @@ func (h *Handler) endRoomWorkerTurn(end roomtask.WorkerTurnEnd) error {
 	if end.Stopped {
 		return h.roomTaskSvc.WorkerStopped(end.RoomID, end.TaskID, actor, end.Attempt)
 	}
-	return h.roomTaskSvc.WorkerFailed(end.RoomID, end.TaskID, actor, end.Attempt, end.Failure)
+	if end.Succeeded {
+		return h.roomTaskSvc.WorkerSucceeded(end.RoomID, end.TaskID, actor, end.Attempt, end.Result)
+	}
+	return h.roomTaskSvc.WorkerFailed(end.RoomID, end.TaskID, actor, end.Attempt, end.Result, end.Failure)
 }
 
 func (h *Handler) deliverRoomTaskProjection(p roomtask.Projection) error {
@@ -122,7 +125,8 @@ func (h *Handler) handleRoomTaskMessage(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	effectiveTarget := h.participantBridgeTargetForRoomMember(roster.ManagerID)
-	if actor.matches(roster.ManagerID) {
+	manager := actor.matches(roster.ManagerID)
+	if manager {
 		effectiveTarget = h.participantBridgeTargetForRoomMember(task.AssignedTo)
 	}
 	targetMember := false
@@ -141,8 +145,27 @@ func (h *Handler) handleRoomTaskMessage(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "content and stable message_id are required", http.StatusBadRequest)
 		return
 	}
+	// Mark the worker's question before delivering the room message so a fast
+	// counterpart cannot answer between delivery and the task-state update.
+	// Manager replies do not clear the markers; the resumed worker clears them
+	// when it re-claims the attempt.
+	clearWaiting := false
+	if !manager && actor.matches(task.AssignedTo) {
+		marked, err := h.roomTaskSvc.MarkWorkerQuestion(roomID, id, actor.bridgeID, task.Attempt, req.MessageID)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
+		clearWaiting = marked
+	}
 	message, err := h.im.DeliverMessage(im.DeliverMessageRequest{RoomID: roomID, SenderID: h.resolveCSGClawParticipantUserID(actor.bridgeID), MentionID: h.resolveCSGClawParticipantUserID(effectiveTarget.bridgeID), Content: req.Content, MessageID: req.MessageID, Metadata: taskmeta.Set(nil, id, task.Attempt)})
 	if err != nil {
+		if clearWaiting {
+			if clearErr := h.roomTaskSvc.ClearWorkerQuestion(roomID, id, actor.bridgeID, task.Attempt, req.MessageID); clearErr != nil {
+				slog.Warn("clear worker question after delivery failure", "room_id", roomID, "task_id", id,
+					"attempt", task.Attempt, "error", diagnostics.Redact(clearErr.Error()))
+			}
+		}
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
@@ -264,10 +287,21 @@ func (h *Handler) handlePlanRoomTask(w http.ResponseWriter, r *http.Request) {
 	}
 	items := make([]roomtask.PlanItem, 0, len(req.Tasks))
 	for _, t := range req.Tasks {
-		items = append(items, roomtask.PlanItem{IDRef: t.IDRef, Title: t.Title, Body: t.Body, AssignedTo: h.participantBridgeTargetForRoomMember(t.AssignedTo).bridgeID, DependsOnRefs: t.DependsOnRefs})
+		items = append(items, roomtask.PlanItem{ScionPath: t.ScionPath, IDRef: t.IDRef, Title: t.Title, Body: t.Body, AssignedTo: h.participantBridgeTargetForRoomMember(t.AssignedTo).bridgeID, DependsOnRefs: t.DependsOnRefs})
 	}
 	room, id := pathValue(r, "id"), pathValue(r, "task_id")
 	var err error
+	if target, ok := h.im.Room(room); ok && target.ScionRepository != "" {
+		req.AutoStart = false
+		if err := checkScionPlan(items, id); err != nil {
+			roomTaskError(w, err)
+			return
+		}
+	} else {
+		for i := range items {
+			items[i].ScionPath = ""
+		}
+	}
 	if req.Append {
 		err = h.roomTaskSvc.AppendPlan(room, id, req.RequestID, req.Summary, items)
 	} else {
@@ -294,7 +328,25 @@ func (h *Handler) handleStartRoomTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	room, id := pathValue(r, "id"), pathValue(r, "task_id")
-	if err := h.roomTaskSvc.Start(room, id); err != nil {
+	var req struct {
+		SourceMessageID string `json:"source_message_id"`
+	}
+	if r.ContentLength != 0 {
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
+	var sourceAt time.Time
+	if req.SourceMessageID != "" {
+		latest, at := h.im.LatestOnDemandHuman(room)
+		if latest != req.SourceMessageID {
+			http.Error(w, "resume requires the latest user message in this room", http.StatusConflict)
+			return
+		}
+		sourceAt = at
+	}
+	if err := h.roomTaskSvc.StartFromMessage(room, id, sourceAt); err != nil {
 		roomTaskError(w, err)
 		return
 	}
@@ -334,6 +386,10 @@ func (h *Handler) updateRoomTask(w http.ResponseWriter, r *http.Request, status,
 	}
 	start := time.Now()
 	roomID, taskID := pathValue(r, "id"), pathValue(r, "task_id")
+	if target, ok := h.im.Room(roomID); ok && target.ScionRepository != "" {
+		h.updateScionWorker(w, r, target, taskID, actor.bridgeID, status, result, reason, attempt)
+		return
+	}
 	t, err := h.roomTaskSvc.UpdateExecution(roomID, taskID, actor.bridgeID, status, result, reason, attempt)
 	operation := "update"
 	if status == taskcore.StatusInProgress {
@@ -430,6 +486,10 @@ func (h *Handler) handleDispatchRoomTask(w http.ResponseWriter, r *http.Request)
 	}
 	start := time.Now()
 	roomID, taskID := pathValue(r, "id"), pathValue(r, "task_id")
+	if target, ok := h.im.Room(roomID); ok && target.ScionRepository != "" {
+		h.dispatchScionRetry(w, r, target, taskID, assignee)
+		return
+	}
 	err := h.roomTaskSvc.Dispatch(roomID, taskID, assignee)
 	t, _ := h.roomTaskSvc.Get(roomID, taskID)
 	attrs := []any{"phase", "task_dispatch", "operation", "dispatch", "room_id", roomID, "task_id", taskID, "participant_id", t.AssignedTo, "attempt", t.Attempt, "task_status", t.Status, "waiting_on_task_id", t.WaitingOnTaskID, "duration", time.Since(start)}
@@ -448,6 +508,10 @@ func (h *Handler) handleReviewRoomTask(w http.ResponseWriter, r *http.Request) {
 	var req apitypes.ReviewRoomTaskRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if target, ok := h.im.Room(pathValue(r, "id")); ok && target.ScionRepository != "" {
+		h.reviewScionTask(w, r, target, pathValue(r, "task_id"), req)
 		return
 	}
 	if err := h.roomTaskSvc.Review(pathValue(r, "id"), pathValue(r, "task_id"), req.Attempt, req.Accept, req.Summary); err != nil {

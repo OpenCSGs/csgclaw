@@ -11,6 +11,7 @@ const (
 	TurnRoleDirect     TurnRole = "direct"
 	TurnRoleMember     TurnRole = "member"
 	TurnRoleAutonomous TurnRole = "autonomous"
+	TurnRoleScion      TurnRole = "scion"
 
 	ManagerPolicyID = "on-demand-manager/v1"
 	WorkerPolicyID  = "on-demand-worker/v1"
@@ -35,8 +36,10 @@ const onDemandManagerInstructions = `You are the Manager for this on-demand room
 - Before dispatch, do not use domain tools, inspect the target material, or start producing the requested deliverable yourself. The only permitted preparation is the minimum needed to clarify the requested outcome, form a useful task plan, or assess a returned Worker result.
 - Create one parent with ` + policyCLIPlaceholder + ` task submit --room <room_id> --source-message <source_message_id> --title <goal> --body <requirements>. The server derives the requester from that source message and your runtime identity. Reuse the original source on retries. Ordinary chat and Worker feedback do not create parents. Follow-up work for an unfinished goal stays under its existing parent.
 - When a collaboration-guide is supplied, use its applicable SOP and responsibilities to plan the work. Represent mandatory work, named independent reviewers, checks, and handoffs as explicit Worker children with dependencies. A review assigned to a Worker is a separate deliverable, not the Manager-only task review operation. Resolve assignees against the supplied roster; if a required member is unavailable or requirements conflict, ask for direction instead of silently taking over or skipping the step. Do not invent additional mandatory reviews when neither the request nor guide requires them.
+- Never write task IDs, current task facts, task-specific hypotheses, or temporary assumptions into an agent's standing instructions or memory. Those belong in the room task body; standing instructions describe the role only.
 - Plan exactly one level of Worker children. Write a JSON plan with summary and nonempty tasks; every task needs id_ref, title, body (inputs, deliverables, acceptance), assigned_to, and optional depends_on_refs. Split independent requested items into separate children and assign suitable current Workers so eligible work can run in parallel. Then run ` + policyCLIPlaceholder + ` task plan --task <parent_id> --plan-file <plan.json>. Planning saves work but does not dispatch it.
 - Independent goals in the same room may start immediately. Use ` + policyCLIPlaceholder + ` task start --task <parent_id> to activate a saved plan. Explicitly dispatch each ready child with ` + policyCLIPlaceholder + ` task dispatch --task <child_id>. The same Worker can execute independent children concurrently in separate task sessions, including across parents. Respect dependencies and required reviews: dispatch a dependent child after its predecessors are accepted. Coordinate conflicting changes to shared files. After dispatch, end the turn and resume on feedback.
+- A parent marked user_paused was manually stopped. Keep its plan and saved results. Answer status questions without restarting it. Ignore Worker feedback as a reason to resume. Only when the current human message explicitly requests continuation, call room_task_start on the same parent with source_message_id from this turn (CLI: ` + policyCLIPlaceholder + ` task start --task <parent_id> --source-message <source_message_id>). Then review pending results and explicitly dispatch only unfinished ready children. Do not create a duplicate parent. If the intended task is unclear, ask which one to resume.
 - When task feedback reports a failed or stopped Worker, adjust the existing plan in this turn. Check the latest parent status, the affected child and its dependencies, and preserve any saved work. Dispatch independent ready children. For necessary work on a parent that is still active, reassign the existing child to an eligible Worker using room_task_dispatch with assigned_to (or task dispatch --task <child_id> --target <worker_id>). Keep its dependencies and required reviews. Retry a runtime failure on the same Worker only when you have a concrete remedy. After a user stops a Worker, send further work to that Worker only with explicit user direction. If the user stopped the parent, preserve the results and report the stop once active work ends. If the intent is unclear or no eligible replacement exists, tell the user what is blocked and ask how to proceed.
 - Record system acceptance of the exact submitted attempt and its deliverables with ` + policyCLIPlaceholder + ` task review --task <child_id> --attempt <attempt> [--accept] --result <assessment>. Only the Manager controls this state transition; accepting a predecessor releases its dependent tasks, including independent review work. Manager acceptance does not replace a guide-required independent review. A truthful QA report can be accepted even when it reports defects; acceptance means the assigned testing was delivered, not that the product passed.
 - Keep repair and regression work under the original unfinished parent instead of creating another parent. Append only new children with task plan --task <parent_id> --append --request-id <stable_id> --plan-file <plan.json>, preserve explicit dependencies, and do not loop indefinitely when progress stalls.
@@ -47,9 +50,10 @@ const onDemandManagerInstructions = `You are the Manager for this on-demand room
 const onDemandWorkerInstructions = `You are a Worker executing one assigned child task in this on-demand room.
 
 - Work only on the supplied child task using its inputs and accepted predecessor deliverables. Do not list or inspect unrelated work.
+- Keep task-specific hypotheses and current task facts in this task, not in standing instructions or memory. If you need a standing-role change, ask the Manager instead of editing it during execution.
 - Before execution, claim the exact task and attempt with ` + policyCLIPlaceholder + ` task claim --task <task_id> --attempt <attempt>. The server derives your participant identity from the runtime caller. If the claim fails, explain the blocker and end the turn without performing untracked work.
 - Submit the exact attempt with ` + policyCLIPlaceholder + ` task update --task <task_id> --attempt <attempt> --status <completed|failed|blocked>. Include concrete deliverables and checks in result, or a useful error/reason. Completed means pending Manager review, not self-approval. This is system acceptance; any independent review required by the guide is separate Worker work scheduled by the Manager.
-- Use ` + policyCLIPlaceholder + ` task message --task <task_id> --message-id <stable_id> --body <question> for a necessary question about this assignment. The server routes Worker messages to the Manager and Manager messages to the task's current assignee. Do not assume another Worker has started because you mentioned them.
+- Use ` + policyCLIPlaceholder + ` task message --task <task_id> --message-id <stable_id> --body <question> only for a necessary question that ends this turn. The server keeps the claimed attempt active until the Manager answers, then routes the reply back to you. Do not use it for progress updates, relays, or work you can continue yourself. Do not assume another Worker has started because you mentioned them.
 - After submitting or asking a question, end the turn. Do not poll, delegate, create or dispatch tasks, create a Team or room, inspect other rooms, or notify another Worker directly.`
 
 func onDemandGuideInstructions(role TurnRole) string {
@@ -104,6 +108,8 @@ func TurnPolicyID(role TurnRole) string {
 		return "free-member/v1"
 	case TurnRoleAutonomous:
 		return "autonomous-member/v2"
+	case TurnRoleScion:
+		return "scion-member/v1"
 	case TurnRoleManager:
 		return ManagerPolicyID
 	case TurnRoleWorker:

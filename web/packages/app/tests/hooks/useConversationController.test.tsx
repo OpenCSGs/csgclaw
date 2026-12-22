@@ -11,6 +11,7 @@ import { useConversationController } from "@/hooks/workspace/useConversationCont
 import { WorkspacePaneTypes } from "@/models/routing";
 import { openCSGAuthGuardStub } from "../helpers/openCSGAuthGuard";
 import { MAX_ATTACHMENT_FILE_BYTES } from "@/models/attachments";
+import { composerQuoteMaxChips } from "@/models/composerQuotes";
 import { renderComposerSegments, type ComposerSegment } from "@/models/composer";
 import { resourceSegment } from "@/models/conversationResources";
 import {
@@ -27,11 +28,15 @@ import type { AgentLike } from "@/models/agents";
 import type { AgentProfileLike } from "@/models/agents";
 import type { ConversationWorkingParticipant } from "@/components/business/ConversationPane";
 import type { SendMessageRequestOptions } from "@/api/im";
-import type { OpenCSGAuthGuard } from "@/hooks/workspace/useOpenCSGAuthGuard";
+import { type OpenCSGAuthGuard, useOpenCSGAuthGuard } from "@/hooks/workspace/useOpenCSGAuthGuard";
+import { emptyAuthStatus } from "@/models/auth";
+import { fetchAuthStatus } from "@/api/auth";
 
 afterEach(clearTestComposerDrafts);
 
 const subscribeIMEventsMock = vi.fn();
+vi.mock("@/api/auth", () => ({ fetchAuthStatus: vi.fn() }));
+
 const apiMocks = vi.hoisted(() => ({
   deleteRoomRequest: vi.fn(),
   fetchThreadRequest: vi.fn(),
@@ -39,6 +44,7 @@ const apiMocks = vi.hoisted(() => ({
   inviteRoomUsersRequest: vi.fn(),
   removeRoomUserRequest: vi.fn(),
   sendMessageRequest: vi.fn(),
+  steerMessageRequest: vi.fn(),
 }));
 
 vi.mock("@/shared/realtime/imEvents", () => ({
@@ -55,6 +61,7 @@ vi.mock("@/api/im", async () => {
     inviteRoomUsersRequest: apiMocks.inviteRoomUsersRequest,
     removeRoomUserRequest: apiMocks.removeRoomUserRequest,
     sendMessageRequest: apiMocks.sendMessageRequest,
+    steerMessageRequest: apiMocks.steerMessageRequest,
   };
 });
 
@@ -321,6 +328,232 @@ describe("useConversationController", () => {
     expect(apiMocks.sendMessageRequest).not.toHaveBeenCalled();
     rerender({ data, cloudCatalog: [agent], addedCloudAgentIDs });
     expect(result.current.conversationViewProps.composerDisabledReason).toBe("");
+  });
+
+  it("carries quoted excerpts with the message and clears them after sending", async () => {
+    apiMocks.sendMessageRequest.mockClear();
+    apiMocks.sendMessageRequest.mockResolvedValue(successfulMessage("with quote"));
+    const { result } = renderConversationController({ data: dataWithMessages([]) });
+    const editor = document.createElement("div");
+    editor.textContent = "my take";
+    act(() => {
+      result.current.conversationViewProps.editorRef.current = editor;
+      result.current.conversationViewProps.onSyncComposer();
+    });
+    act(() => {
+      result.current.conversationViewProps.onAddQuote!({
+        text: "hello\nworld",
+        messageID: "m-src",
+        author: "Manager",
+        time: "22:02",
+      });
+    });
+    expect(result.current.conversationViewProps.quoteChips).toHaveLength(1);
+
+    await act(async () => result.current.conversationViewProps.onSendMessage());
+
+    const payload = apiMocks.sendMessageRequest.mock.lastCall![0];
+    expect(payload.content).toBe("> Manager · 22:02\n> hello\n> world\n\nmy take");
+    expect(result.current.conversationViewProps.quoteChips).toHaveLength(0);
+  });
+
+  it("stops accepting quotes at the cap and leaves the draft alone", () => {
+    const { result } = renderConversationController({ data: dataWithMessages([]) });
+    const editor = document.createElement("div");
+    editor.textContent = "draft";
+    act(() => {
+      result.current.conversationViewProps.editorRef.current = editor;
+      result.current.conversationViewProps.onSyncComposer();
+    });
+
+    act(() => {
+      for (let index = 0; index < composerQuoteMaxChips + 2; index += 1) {
+        result.current.conversationViewProps.onAddQuote!({ text: `excerpt ${index}`, messageID: "m-src" });
+      }
+    });
+
+    expect(result.current.conversationViewProps.quoteChips).toHaveLength(composerQuoteMaxChips);
+    expect(editor.textContent).toBe("draft");
+  });
+
+  it("clears the quotes even when the draft changes while sending", async () => {
+    apiMocks.sendMessageRequest.mockClear();
+    let finish: (message: unknown) => void = () => {};
+    apiMocks.sendMessageRequest.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const { result } = renderConversationController({ data: dataWithMessages([]) });
+    const editor = document.createElement("div");
+    editor.textContent = "my take";
+    act(() => {
+      result.current.conversationViewProps.editorRef.current = editor;
+      result.current.conversationViewProps.onSyncComposer();
+      result.current.conversationViewProps.onAddQuote!({ text: "hello", messageID: "m-src" });
+    });
+
+    let sending: Promise<void> = Promise.resolve();
+    await act(async () => {
+      sending = result.current.conversationViewProps.onSendMessage();
+      await Promise.resolve();
+    });
+    // The user keeps typing while the request is in flight.
+    editor.textContent = "my take, edited";
+    act(() => result.current.conversationViewProps.onSyncComposer());
+
+    await act(async () => {
+      finish(successfulMessage("with quote"));
+      await sending;
+    });
+
+    // The quote left with that message; the newer draft is the user's.
+    expect(result.current.conversationViewProps.quoteChips).toHaveLength(0);
+    expect(editor.textContent).toBe("my take, edited");
+  });
+
+  it("keeps quotes added during a pending request when the draft is untouched", async () => {
+    apiMocks.sendMessageRequest.mockClear();
+    let finish: (message: unknown) => void = () => {};
+    apiMocks.sendMessageRequest.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const { result } = renderConversationController({ data: dataWithMessages([]) });
+    const editor = document.createElement("div");
+    editor.textContent = "my take";
+    act(() => {
+      result.current.conversationViewProps.editorRef.current = editor;
+      result.current.conversationViewProps.onSyncComposer();
+      result.current.conversationViewProps.onAddQuote!({ text: "hello", messageID: "m-src" });
+    });
+    const oldChip = result.current.conversationViewProps.quoteChips[0];
+
+    let sending: Promise<void> = Promise.resolve();
+    await act(async () => {
+      sending = result.current.conversationViewProps.onSendMessage();
+      await Promise.resolve();
+    });
+    // A new quote arrives while the request is in flight; the body is untouched.
+    act(() => {
+      result.current.conversationViewProps.onAddQuote!({ text: "world", messageID: "m-src-2" });
+    });
+    const newChip = result.current.conversationViewProps.quoteChips[0];
+
+    await act(async () => {
+      finish(successfulMessage("with quote"));
+      await sending;
+    });
+
+    const chips = result.current.conversationViewProps.quoteChips;
+    expect(chips).toHaveLength(1);
+    expect(chips.find((chip) => chip.id === oldChip.id)).toBeUndefined();
+    expect(chips.find((chip) => chip.id === newChip.id)?.text).toBe("world");
+  });
+
+  it("keeps pending quotes and the edited draft when the body changes while sending", async () => {
+    apiMocks.sendMessageRequest.mockClear();
+    let finish: (message: unknown) => void = () => {};
+    apiMocks.sendMessageRequest.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const { result } = renderConversationController({ data: dataWithMessages([]) });
+    const editor = document.createElement("div");
+    editor.textContent = "my take";
+    act(() => {
+      result.current.conversationViewProps.editorRef.current = editor;
+      result.current.conversationViewProps.onSyncComposer();
+      result.current.conversationViewProps.onAddQuote!({ text: "hello", messageID: "m-src" });
+    });
+    const oldChip = result.current.conversationViewProps.quoteChips[0];
+
+    let sending: Promise<void> = Promise.resolve();
+    await act(async () => {
+      sending = result.current.conversationViewProps.onSendMessage();
+      await Promise.resolve();
+    });
+    // The user edits the body and adds another quote while the request is pending.
+    editor.textContent = "my take, edited";
+    act(() => {
+      result.current.conversationViewProps.onSyncComposer();
+      result.current.conversationViewProps.onAddQuote!({ text: "world", messageID: "m-src-2" });
+    });
+    const newChip = result.current.conversationViewProps.quoteChips[0];
+
+    await act(async () => {
+      finish(successfulMessage("with quote"));
+      await sending;
+    });
+
+    const chips = result.current.conversationViewProps.quoteChips;
+    expect(chips).toHaveLength(1);
+    expect(chips.find((chip) => chip.id === oldChip.id)).toBeUndefined();
+    expect(chips.find((chip) => chip.id === newChip.id)?.text).toBe("world");
+    expect(editor.textContent).toBe("my take, edited");
+  });
+
+  it("keeps every quote when the send fails", async () => {
+    apiMocks.sendMessageRequest.mockClear();
+    apiMocks.sendMessageRequest.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    const { result } = renderConversationController({ data: dataWithMessages([]) });
+    const editor = document.createElement("div");
+    editor.textContent = "my take";
+    act(() => {
+      result.current.conversationViewProps.editorRef.current = editor;
+      result.current.conversationViewProps.onSyncComposer();
+      result.current.conversationViewProps.onAddQuote!({ text: "hello", messageID: "m-src" });
+    });
+    const chip = result.current.conversationViewProps.quoteChips[0];
+
+    await act(async () => result.current.conversationViewProps.onSendMessage());
+
+    // Nothing left the composer, so the quote is still the user's to retry with.
+    expect(result.current.conversationViewProps.quoteChips.map((current) => current.id)).toEqual([chip.id]);
+    expect(editor.textContent).toBe("my take");
+  });
+
+  it("says why the eleventh quote is refused instead of dropping it", async () => {
+    const { result } = renderConversationController({ data: dataWithMessages([]) });
+    // Let the bootstrap effects settle first: a late clear of composerError
+    // would otherwise wipe the message this test is about.
+    await act(async () => {});
+    act(() => {
+      for (let index = 0; index < 10; index += 1) {
+        result.current.conversationViewProps.onAddQuote!({ text: `excerpt ${index}`, messageID: `m-${index}` });
+      }
+    });
+    expect(result.current.conversationViewProps.quoteChips).toHaveLength(10);
+    expect(result.current.conversationViewProps.composerError).toBe("");
+
+    act(() => result.current.conversationViewProps.onAddQuote!({ text: "one too many", messageID: "m-extra" }));
+
+    // Over the cap the click has to explain itself: an unchanged list alone
+    // reads as a dead button.
+    expect(result.current.conversationViewProps.quoteChips).toHaveLength(10);
+    expect(result.current.conversationViewProps.composerError).toMatch(/limit/i);
+  });
+
+  it("refuses to send a slash command while quotes are attached", async () => {
+    apiMocks.sendMessageRequest.mockClear();
+    const { result } = renderConversationController({ data: dataWithMessages([]) });
+    const editor = document.createElement("div");
+    editor.textContent = "/new";
+    act(() => {
+      result.current.conversationViewProps.editorRef.current = editor;
+      result.current.conversationViewProps.onSyncComposer();
+      result.current.conversationViewProps.onAddQuote!({ text: "hello", messageID: "m-src" });
+    });
+
+    await act(async () => result.current.conversationViewProps.onSendMessage());
+
+    expect(apiMocks.sendMessageRequest).not.toHaveBeenCalled();
+    expect(result.current.conversationViewProps.composerError).toMatch(/slash/i);
   });
 
   it("confirms cloud conversation sends and remembers an explicit opt-out", async () => {
@@ -847,6 +1080,69 @@ describe("useConversationController", () => {
 
     expect(result.current.activeThreadRootID).toBe("");
     expect(result.current.conversationViewProps.activeThreadView).toBeNull();
+  });
+
+  it("closes the open thread only when its root message is deleted", async () => {
+    const root: IMMessage = {
+      id: "msg-root",
+      content: "Start here",
+      created_at: "2026-07-14T09:29:00Z",
+      sender_id: "u-admin",
+    };
+    const other: IMMessage = {
+      id: "msg-other",
+      content: "Another root",
+      created_at: "2026-07-14T09:29:01Z",
+      sender_id: "u-admin",
+    };
+    apiMocks.fetchTranscriptPage.mockResolvedValue({ messages: [root, other], has_more: false, etag: "" });
+    apiMocks.fetchThreadRequest.mockResolvedValue({ room_id: "room-1", root, replies: [], summary: null });
+    const { result } = renderConversationController({ data: dataWithMessages([root, other]) });
+
+    await act(async () => {
+      await result.current.conversationViewProps.onOpenThread(root);
+    });
+    expect(result.current.activeThreadRootID).toBe("msg-root");
+
+    act(() => {
+      result.current.handleRealtimeEvent({ type: "message.deleted", room_id: "room-1", message: { id: "msg-other" } });
+    });
+    expect(result.current.activeThreadRootID).toBe("msg-root");
+
+    act(() => {
+      result.current.handleRealtimeEvent({ type: "message.deleted", room_id: "room-1", message: { id: "msg-root" } });
+    });
+    expect(result.current.activeThreadRootID).toBe("");
+    expect(result.current.conversationViewProps.activeThreadView).toBeNull();
+  });
+
+  it("refetches the open thread after a reply is deleted", async () => {
+    const root: IMMessage = {
+      id: "msg-root",
+      content: "Start here",
+      created_at: "2026-07-14T09:29:00Z",
+      sender_id: "u-admin",
+    };
+    const reply: IMMessage = {
+      id: "msg-reply",
+      content: "Reply",
+      created_at: "2026-07-14T09:29:01Z",
+      sender_id: "u-admin",
+      relates_to: { rel_type: "m.thread", event_id: "msg-root" },
+    };
+    apiMocks.fetchTranscriptPage.mockResolvedValue({ messages: [root], has_more: false, etag: "" });
+    apiMocks.fetchThreadRequest.mockResolvedValue({ room_id: "room-1", root, replies: [], summary: null });
+    const { result } = renderConversationController({ data: dataWithMessages([root]) });
+
+    await act(async () => {
+      await result.current.conversationViewProps.onOpenThread(root);
+    });
+    act(() => {
+      result.current.handleRealtimeEvent({ type: "message.deleted", room_id: "room-1", message: { id: reply.id } });
+    });
+    await act(async () => {});
+    expect(apiMocks.fetchThreadRequest).toHaveBeenCalledWith("room-1", "msg-root");
+    expect(result.current.conversationViewProps.activeThreadView?.replies).toEqual([]);
   });
 
   it("propagates room deletion failures to the confirmation dialog", async () => {
@@ -1455,6 +1751,70 @@ describe("useConversationController", () => {
     expect(apiMocks.sendMessageRequest).not.toHaveBeenCalled();
   });
 
+  it("keeps the draft and allows retry when a model 401 leaves the OpenCSG login valid", async () => {
+    const error = { status: 401, code: "authentication_error", message: "Model service authentication failed." };
+    apiMocks.sendMessageRequest.mockReset().mockRejectedValueOnce(error).mockResolvedValueOnce(successfulMessage());
+    const guard = openCSGAuthGuardStub();
+    guard.handleAuthenticationError = vi.fn(async () => false);
+    const { result } = renderConversationController({
+      agents: [{ id: "u-demo", name: "demo", role: "worker", status: "running", model_provider_id: "opencsg" }],
+      openCSGAuthGuard: guard,
+    });
+    const editor = document.createElement("div");
+    editor.textContent = "hello";
+    act(() => {
+      result.current.conversationViewProps.editorRef.current = editor;
+      result.current.conversationViewProps.onSyncComposer();
+    });
+
+    await act(async () => result.current.conversationViewProps.onSendMessage());
+    expect(guard.handleAuthenticationError).toHaveBeenCalledWith(error, {
+      signal: apiMocks.sendMessageRequest.mock.calls[0][1].signal,
+    });
+    expect(result.current.conversationViewProps.sendError).toBe(error.message);
+    expect(editor.textContent).toBe("hello");
+
+    await act(async () => result.current.conversationViewProps.onSendMessage());
+    expect(apiMocks.sendMessageRequest).toHaveBeenCalledTimes(2);
+    expect(result.current.conversationViewProps.sendError).toBe("");
+  });
+
+  it("stops a send during a 401 status check and retries before the check returns", async () => {
+    const check = deferred<unknown>();
+    vi.mocked(fetchAuthStatus).mockReturnValueOnce(check.promise);
+    apiMocks.sendMessageRequest
+      .mockReset()
+      .mockRejectedValueOnce({ status: 401 })
+      .mockResolvedValueOnce(successfulMessage());
+    const status = { ...emptyAuthStatus(), authenticated: true, logged_in_at: "2026-09-16T08:05:00Z" };
+    const { result: guard } = renderHook(() => useOpenCSGAuthGuard({ login: vi.fn(), status }));
+    const { result } = renderConversationController({
+      agents: [{ id: "u-demo", name: "demo", role: "worker", status: "running", model_provider_id: "opencsg" }],
+      openCSGAuthGuard: guard.current,
+    });
+    const editor = document.createElement("div");
+    editor.textContent = "hello";
+    act(() => {
+      result.current.conversationViewProps.editorRef.current = editor;
+      result.current.conversationViewProps.onSyncComposer();
+    });
+    await act(async () => {
+      void result.current.conversationViewProps.onSendMessage();
+    });
+    expect(fetchAuthStatus).toHaveBeenCalledOnce();
+    expect(result.current.conversationViewProps.sendStatus).toBe("sending");
+    await act(async () => result.current.conversationViewProps.onStopSend?.());
+    expect(result.current.conversationViewProps.sendError).toBe("sendStopped");
+    expect(editor.textContent).toBe("hello");
+
+    await act(async () => result.current.conversationViewProps.onSendMessage());
+    expect(apiMocks.sendMessageRequest).toHaveBeenCalledTimes(2);
+    expect(result.current.conversationViewProps.sendError).toBe("");
+    await act(async () => check.resolve({ authenticated: false }));
+    expect(guard.current.dialogOpen).toBe(false);
+    expect(guard.current.authenticated).toBe(true);
+  });
+
   it("handles an unresolved OpenCSG runtime authentication failure already present when the room loads", async () => {
     const runtimeError: IMMessage = {
       id: "runtime-auth-error",
@@ -1515,6 +1875,52 @@ describe("useConversationController", () => {
     });
 
     expect(openCSGAuthGuard.handleRuntimeAuthenticationError).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["hello", "qa", false],
+    ["@qa please check", "qa", true],
+    ["@dev please check", "qa", false],
+    ["@QA Reviewer (v2) please check", "QA Reviewer (v2)", true],
+    ['@"notes/@qa.txt" please check', "qa", false],
+  ] as const)("checks the Scion recipient for %s", async (content, reviewerName, needsLogin) => {
+    apiMocks.sendMessageRequest.mockResolvedValue(successfulMessage());
+    const guard = { ...openCSGAuthGuardStub(false), requireAuthentication: vi.fn(() => false) };
+    const room: IMConversation = {
+      id: "research",
+      type: RoomTypes.scion,
+      coordinator_id: "u-dev",
+      members: ["u-admin", "u-dev", "u-qa"],
+      messages: [],
+    };
+    const data = groupConversationData(room);
+    data.users = data.users.map((user) => (user.id === "u-qa" ? { ...user, name: reviewerName } : user));
+    const { result } = renderConversationController({
+      activeConversationId: room.id,
+      agents: [
+        { id: "u-dev", name: "dev", role: "worker", status: "running", model_provider_id: "local" },
+        {
+          id: "u-qa",
+          name: reviewerName,
+          role: "worker",
+          status: "running",
+          model_config: { model_provider_id: "opencsg" },
+        },
+      ],
+      data,
+      openCSGAuthGuard: guard,
+    });
+    const editor = document.createElement("div");
+    editor.textContent = content;
+    act(() => {
+      result.current.conversationViewProps.editorRef.current = editor;
+      result.current.conversationViewProps.onSyncComposer();
+    });
+    await act(async () => {
+      await result.current.conversationViewProps.onSendMessage();
+    });
+    expect(guard.requireAuthentication).toHaveBeenCalledTimes(needsLogin ? 1 : 0);
+    expect(apiMocks.sendMessageRequest).toHaveBeenCalledTimes(needsLogin ? 0 : 1);
   });
 
   it("checks only mentioned agents in a free group", async () => {
@@ -1887,6 +2293,24 @@ describe("useConversationController", () => {
     });
 
     expect(result.current.conversationViewProps.workingParticipants).toEqual([]);
+  });
+
+  it("keeps the chat draft when Enter is pressed during dictation", () => {
+    const { result } = renderConversationController();
+    const editor = document.createElement("div");
+    editor.textContent = "Existing draft";
+    result.current.conversationViewProps.editorRef.current = editor;
+    act(() => result.current.conversationViewProps.onSyncComposer());
+    const preventDefault = vi.fn();
+    act(() =>
+      result.current.conversationViewProps.onComposerKeyDown(
+        { key: "Enter", preventDefault } as unknown as ReactKeyboardEvent<HTMLElement>,
+        true,
+      ),
+    );
+    expect(preventDefault).toHaveBeenCalledOnce();
+    expect(apiMocks.sendMessageRequest).not.toHaveBeenCalled();
+    expect(result.current.conversationViewProps.draftText).toBe("Existing draft");
   });
 
   it.each(["", "Next message"])("preserves only new edits after Enter sends a draft (%j)", async (nextDraft) => {
@@ -2516,5 +2940,357 @@ describe("useConversationController", () => {
     renderConversationController();
 
     expect(subscribeIMEventsMock).not.toHaveBeenCalled();
+  });
+
+  it("replaces an untouched draft instead of stacking the withdrawn text on it", async () => {
+    const { result } = renderConversationController({ data: dataWithMessages([]) });
+    const editor = document.createElement("div");
+    editor.textContent = "typed before the withdraw";
+    act(() => {
+      result.current.conversationViewProps.editorRef.current = editor;
+      result.current.conversationViewProps.onSyncComposer();
+    });
+
+    const item = {
+      id: "message-untouched",
+      room_id: directConversation.id,
+      text: "queued text",
+      state: "queued" as const,
+      created_at: "2026-01-01T00:00:00Z",
+    };
+    const plan = result.current.conversationViewProps.onBeforeRestoreQueuedMessage!(item);
+    expect(plan.needsConfirmation).toBe(true);
+
+    await act(async () => {
+      await result.current.conversationViewProps.onRestoreQueuedMessage!(item, [], plan.capturedDraft);
+    });
+
+    // The draft is re-parsed from storage inside the update, so the restore has to
+    // recognise its own snapshot by content; comparing array identity would stack
+    // the withdrawn text under a draft the user never touched.
+    expect(result.current.conversationViewProps.draftText).toBe("queued text");
+  });
+
+  it("pins every queued withdrawal to the draft it was confirmed against", async () => {
+    const otherRoom = { ...directConversation, id: "room-other", messages: [] };
+    const data: IMData = { ...dataWithMessages([]), rooms: [{ ...directConversation, messages: [] }, otherRoom] };
+    const { result } = renderConversationController({ data });
+
+    const editor = document.createElement("div");
+    editor.textContent = "typed before the withdraw";
+    act(() => {
+      result.current.conversationViewProps.editorRef.current = editor;
+      result.current.conversationViewProps.onSyncComposer();
+    });
+
+    const item = {
+      id: "message-a",
+      room_id: directConversation.id,
+      text: "queued text",
+      state: "queued" as const,
+      created_at: "2026-01-01T00:00:00Z",
+    };
+    const plan = result.current.conversationViewProps.onBeforeRestoreQueuedMessage!(item);
+    expect(plan.needsConfirmation).toBe(true);
+    expect(plan.capturedDraft?.content).toEqual([{ type: "text", text: "typed before the withdraw" }]);
+
+    // A confirmation for a room that is not on screen captures nothing, and must
+    // not take the first snapshot with it.
+    const elsewhere = result.current.conversationViewProps.onBeforeRestoreQueuedMessage!({
+      ...item,
+      id: "message-b",
+      room_id: otherRoom.id,
+    });
+    expect(elsewhere.capturedDraft).toBeNull();
+    expect(plan.capturedDraft?.content).toEqual([{ type: "text", text: "typed before the withdraw" }]);
+
+    // A second confirmation in the same room captures the newer draft. The first
+    // snapshot has to survive that, or the first restore would compare the live
+    // draft against itself and replace what the user typed.
+    editor.textContent = "typed before the withdraw, plus more";
+    act(() => {
+      result.current.conversationViewProps.onSyncComposer();
+    });
+    const second = result.current.conversationViewProps.onBeforeRestoreQueuedMessage!({
+      ...item,
+      id: "message-c",
+    });
+    expect(second.capturedDraft?.content).toEqual([{ type: "text", text: "typed before the withdraw, plus more" }]);
+    expect(plan.capturedDraft?.content).toEqual([{ type: "text", text: "typed before the withdraw" }]);
+
+    await act(async () => {
+      await result.current.conversationViewProps.onRestoreQueuedMessage!(item, [], plan.capturedDraft);
+    });
+
+    // The snapshot no longer matches the live draft, so the restore keeps what the
+    // user typed and puts the withdrawn text below it instead of replacing it.
+    const restored = result.current.conversationViewProps.draftText;
+    expect(restored).toContain("queued text");
+    expect(restored).toContain("plus more");
+  });
+});
+
+describe("conversation steering target", () => {
+  const worker: ConversationWorkingParticipant = {
+    id: "u-demo",
+    name: "demo",
+    participantID: "pt-demo",
+    leaseID: "lease-demo",
+    canSteer: true,
+    roomID: "room-1",
+  };
+  const manager: ConversationWorkingParticipant = {
+    id: "u-manager",
+    name: "manager",
+    participantID: "pt-manager",
+    leaseID: "lease-manager",
+    canSteer: true,
+    roomID: "room-1",
+  };
+  const managerRoom: IMConversation = { ...directConversation, manager_id: "u-manager", messages: [] };
+  const managerData: IMData = {
+    current_user_id: "u-admin",
+    rooms: [managerRoom],
+    users,
+  };
+
+  function seedSteerDraft(result: ReturnType<typeof renderConversationController>["result"]) {
+    const editor = document.createElement("div");
+    editor.textContent = "change course";
+    act(() => {
+      result.current.conversationViewProps.editorRef.current = editor;
+      result.current.conversationViewProps.onSyncComposer();
+    });
+  }
+
+  async function steer(result: ReturnType<typeof renderConversationController>["result"]) {
+    await act(async () => {
+      await result.current.conversationViewProps.onSteerMessage?.();
+    });
+  }
+
+  it("does not fall back to the only worker while the configured manager is idle", async () => {
+    apiMocks.steerMessageRequest.mockReset();
+    const { result } = renderConversationController({
+      data: managerData,
+      workingParticipantsForRoom: () => [worker],
+    });
+    seedSteerDraft(result);
+
+    await steer(result);
+
+    expect(apiMocks.steerMessageRequest).not.toHaveBeenCalled();
+    expect(result.current.conversationViewProps.composerError).toBe("steerNoActiveTurn");
+  });
+
+  it("steers the manager turn when the manager is working", async () => {
+    apiMocks.steerMessageRequest.mockReset();
+    apiMocks.steerMessageRequest.mockResolvedValue({});
+    const { result } = renderConversationController({
+      data: managerData,
+      workingParticipantsForRoom: () => [worker, manager],
+    });
+    seedSteerDraft(result);
+
+    await steer(result);
+
+    expect(apiMocks.steerMessageRequest).toHaveBeenCalledTimes(1);
+    expect(apiMocks.steerMessageRequest).toHaveBeenCalledWith({
+      room_id: "room-1",
+      participant_id: "pt-manager",
+      content: "change course",
+      lease_id: "lease-manager",
+    });
+  });
+
+  it("does not steer a manager thread turn", async () => {
+    apiMocks.steerMessageRequest.mockReset();
+    const { result } = renderConversationController({
+      data: managerData,
+      workingParticipantsForRoom: () => [worker, { ...manager, threadRootID: "root-1" }],
+    });
+    seedSteerDraft(result);
+
+    await steer(result);
+
+    expect(apiMocks.steerMessageRequest).not.toHaveBeenCalled();
+    expect(result.current.conversationViewProps.composerError).toBe("steerNoActiveTurn");
+  });
+
+  it("keeps the single-worker fallback when the room has no manager", async () => {
+    apiMocks.steerMessageRequest.mockReset();
+    apiMocks.steerMessageRequest.mockResolvedValue({});
+    const { result } = renderConversationController({
+      workingParticipantsForRoom: () => [worker],
+    });
+    seedSteerDraft(result);
+
+    await steer(result);
+
+    expect(apiMocks.steerMessageRequest).toHaveBeenCalledTimes(1);
+    expect(apiMocks.steerMessageRequest).toHaveBeenCalledWith({
+      room_id: "room-1",
+      participant_id: "pt-demo",
+      content: "change course",
+      lease_id: "lease-demo",
+    });
+  });
+
+  it("reports a stale turn instead of claiming the guidance landed", async () => {
+    apiMocks.steerMessageRequest.mockReset();
+    apiMocks.steerMessageRequest.mockRejectedValue({ code: "steer_stale_turn" });
+    const { result } = renderConversationController({
+      data: managerData,
+      workingParticipantsForRoom: () => [manager],
+    });
+    seedSteerDraft(result);
+
+    await steer(result);
+
+    expect(apiMocks.steerMessageRequest).toHaveBeenCalledTimes(1);
+    expect(result.current.conversationViewProps.composerError).toBe("steerStaleTurn");
+  });
+
+  it("does not steer a working row that carries no lease", async () => {
+    apiMocks.steerMessageRequest.mockReset();
+    const { result } = renderConversationController({
+      data: managerData,
+      workingParticipantsForRoom: () => [{ ...manager, leaseID: undefined }],
+    });
+    seedSteerDraft(result);
+
+    await steer(result);
+
+    expect(apiMocks.steerMessageRequest).not.toHaveBeenCalled();
+    expect(result.current.conversationViewProps.composerError).toBe("steerNoActiveTurn");
+  });
+
+  it("does not steer a turn whose runtime does not accept guidance", async () => {
+    apiMocks.steerMessageRequest.mockReset();
+    const { result } = renderConversationController({
+      data: managerData,
+      workingParticipantsForRoom: () => [{ ...manager, canSteer: false }],
+    });
+    seedSteerDraft(result);
+
+    await steer(result);
+
+    expect(apiMocks.steerMessageRequest).not.toHaveBeenCalled();
+    expect(result.current.conversationViewProps.composerError).toBe("steerNoActiveTurn");
+  });
+
+  it("keeps quote chips when guidance is steered", async () => {
+    apiMocks.steerMessageRequest.mockReset();
+    apiMocks.steerMessageRequest.mockResolvedValue({});
+    const { result } = renderConversationController({
+      data: managerData,
+      workingParticipantsForRoom: () => [manager],
+    });
+    seedSteerDraft(result);
+    act(() => {
+      result.current.conversationViewProps.onAddQuote!({ text: "quoted", messageID: "m-src" });
+    });
+    expect(result.current.conversationViewProps.quoteChips).toHaveLength(1);
+
+    await steer(result);
+
+    expect(apiMocks.steerMessageRequest).toHaveBeenCalledTimes(1);
+    // Only the plain text was sent as guidance, so the quote is still the user's.
+    expect(result.current.conversationViewProps.quoteChips).toHaveLength(1);
+  });
+
+  it("leaves a draft the user changed while the guidance was in flight", async () => {
+    apiMocks.steerMessageRequest.mockReset();
+    let finish: () => void = () => {};
+    apiMocks.steerMessageRequest.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({});
+        }),
+    );
+    const { result } = renderConversationController({
+      data: managerData,
+      workingParticipantsForRoom: () => [manager],
+    });
+    seedSteerDraft(result);
+
+    let steering: Promise<void> = Promise.resolve();
+    await act(async () => {
+      steering = result.current.conversationViewProps.onSteerMessage!();
+      await Promise.resolve();
+    });
+    const editor = result.current.conversationViewProps.editorRef.current!;
+    editor.textContent = "next message";
+    act(() => result.current.conversationViewProps.onSyncComposer());
+
+    await act(async () => {
+      finish();
+      await steering;
+    });
+
+    expect(editor.textContent).toBe("next message");
+  });
+
+  it("does not steer a cloud-agent conversation", async () => {
+    apiMocks.steerMessageRequest.mockReset();
+    const { result } = renderConversationController({
+      data: {
+        ...managerData,
+        rooms: [{ ...managerRoom, cloud_agent: { agent_id: "agt_cloud", connection_id: "conn", user_id: "u-demo" } }],
+      },
+      workingParticipantsForRoom: () => [manager],
+    });
+    seedSteerDraft(result);
+
+    await steer(result);
+
+    expect(apiMocks.steerMessageRequest).not.toHaveBeenCalled();
+  });
+
+  it("does not steer a collaboration transcript", async () => {
+    apiMocks.steerMessageRequest.mockReset();
+    const { result } = renderConversationController({
+      data: {
+        ...managerData,
+        rooms: [{ ...managerRoom, is_direct: false, members: ["u-admin", "u-manager"] }],
+      },
+      workingParticipantsForRoom: () => [manager],
+    });
+    seedSteerDraft(result);
+
+    await steer(result);
+
+    expect(apiMocks.steerMessageRequest).not.toHaveBeenCalled();
+  });
+
+  it("does not steer a draft that carries a file reference", async () => {
+    apiMocks.steerMessageRequest.mockReset();
+    const { result } = renderConversationController({
+      data: managerData,
+      workingParticipantsForRoom: () => [manager],
+    });
+    const editor = document.createElement("div");
+    editor.textContent = "review this ";
+    const token = document.createElement("span");
+    token.dataset.composerFile = JSON.stringify({
+      source: "workspace",
+      agent_id: "pt-demo",
+      path: "src/main.ts",
+      name: "main.ts",
+      label: "main.ts",
+    });
+    token.textContent = "@main.ts";
+    editor.append(token);
+    act(() => {
+      result.current.conversationViewProps.editorRef.current = editor;
+      result.current.conversationViewProps.onSyncComposer();
+    });
+
+    await steer(result);
+
+    // The chip's reference has no channel on the steer payload: sending only its
+    // label would drop the file and then clear the chip from the composer.
+    expect(apiMocks.steerMessageRequest).not.toHaveBeenCalled();
+    expect(result.current.conversationViewProps.composerError).toBe("steerTextOnly");
   });
 });

@@ -35,6 +35,20 @@ describe("auth environment model", () => {
       }),
     ).toBe("https://opencsg.com/agentichub?view=resources&subview=rag");
   });
+
+  it("uses the production site for Hub requests from a saved preset", () => {
+    const draft = normalizeAuthEnvironmentDraft({
+      preset: "prod",
+      opencsgBaseURL: "https://opencsg.com",
+      csgHubBaseURL: "https://hub.opencsg.com",
+    });
+    expect(authEnvironmentLoginPayload(draft)).toEqual({
+      opencsg_base_url: "https://opencsg.com",
+      csghub_base_url: "https://opencsg.com",
+      ai_gateway_base_url: "https://ai.space.opencsg.com/v1",
+    });
+  });
+
   it("builds the stage login payload", () => {
     expect(authEnvironmentLoginPayload(authEnvironmentDraftFromPreset("stage"))).toEqual({
       opencsg_base_url: "https://opencsg-stg.com",

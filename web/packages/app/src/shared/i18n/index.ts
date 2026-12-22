@@ -91,6 +91,19 @@ export function localizeAPIError(error: unknown, t: TranslateFn, fallback = ""):
   if (error && typeof error === "object" && "code" in error) {
     const code = String((error as { code?: unknown }).code || "").trim();
     if (code) {
+      if ("filePath" in error && typeof error.filePath === "string" && error.filePath && code.startsWith("drive_")) {
+        const detailKey = `errors.${code}_detail`;
+        const detail = t(detailKey, { path: error.filePath });
+        if (detail !== detailKey) return detail;
+      }
+      if (
+        code === "skill_already_exists" &&
+        "skillName" in error &&
+        typeof error.skillName === "string" &&
+        error.skillName
+      ) {
+        return t("errors.skill_already_exists_detail", { name: error.skillName });
+      }
       if (code === "template_publish_file_too_large") {
         const { filePath, maxFileBytes } = error as { filePath?: unknown; maxFileBytes?: unknown };
         if (typeof filePath === "string" && filePath && typeof maxFileBytes === "number" && maxFileBytes > 0) {
@@ -103,6 +116,31 @@ export function localizeAPIError(error: unknown, t: TranslateFn, fallback = ""):
       const key = `errors.${code}`;
       const localized = t(key);
       const codeFallback = localized !== key ? localized : defaultFallback;
+      if (code === "dsh_path_conflict" && "message" in error) {
+        const detail = String((error as { message?: unknown }).message ?? "")
+          .trim()
+          .replace(/^dsh_path_conflict:\s*/, "");
+        if (detail) {
+          const conflict = detail.match(
+            /^PATH resolves a different DSH installation: agents would start "([^"]+)" \((.+?)\) instead of the newly installed launcher "([^"]+)" \((.+?)\); remove the other DSH from PATH or put "([^"]+)" first in PATH$/,
+          );
+          if (conflict) {
+            const [, activePath, activeVersion, launcherPath, launcherVersion, binDir] = conflict;
+            const structured = t("errors.dsh_path_conflict_paths", {
+              activePath,
+              activeVersion,
+              launcherPath,
+              launcherVersion,
+              binDir,
+            });
+            if (structured !== "errors.dsh_path_conflict_paths") {
+              return structured;
+            }
+          }
+          const template = t("errors.dsh_path_conflict_detail", { detail });
+          return template !== "errors.dsh_path_conflict_detail" ? template : detail;
+        }
+      }
       if (code === "template_publish_failed" && "message" in error) {
         const message = localizeUnknownError((error as { message?: unknown }).message, t, codeFallback);
         if (message) {

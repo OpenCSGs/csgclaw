@@ -29,6 +29,7 @@ import (
 
 func TestStartupTemplatePublication(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", t.TempDir())
 	t.Setenv("TEMPLATE_ID", "builtin.codex-worker")
 	t.Setenv("CSGCLAW_NAME", "")
 	t.Setenv("OPENCSG_SANDBOX_TYPE", "")
@@ -91,6 +92,7 @@ func TestStartupTemplatePublication(t *testing.T) {
 
 func TestStartupTemplateParticipantBindingQueuesPublication(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", t.TempDir())
 	t.Setenv("TEMPLATE_ID", "local.Ipek")
 	t.Setenv("CSGCLAW_AGENT_AUTO_PUBLISH", "false")
 	t.Setenv("CSGCLAW_NAME", "")
@@ -144,6 +146,7 @@ func TestStartupTemplateParticipantBindingQueuesPublication(t *testing.T) {
 
 func TestEnableRelayValidatesSavedStartupBindingTemplate(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", t.TempDir())
 	t.Setenv("TEMPLATE_ID", "local.Ipek")
 	t.Setenv("CSGCLAW_AGENT_AUTO_PUBLISH", "true")
 	t.Setenv("CSGCLAW_NAME", "")
@@ -512,5 +515,14 @@ func TestRelayPublicationEndToEnd(t *testing.T) {
 	defer mu.Unlock()
 	if calls["agent-relay-alpha"] != 6 || calls["agent-relay-beta"] != 1 {
 		t.Fatalf("unexpected execution counts: %v", calls)
+	}
+}
+
+func TestRelayBindingWithoutManager(t *testing.T) {
+	h := &Handler{}
+	w := httptest.NewRecorder()
+	h.handleRelayBinding(w, httptest.NewRequest(http.MethodGet, "/api/v1/relay/binding", nil))
+	if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" || strings.TrimSpace(w.Body.String()) != `{"bound":false}` {
+		t.Errorf("unexpected binding response: %d", w.Code)
 	}
 }

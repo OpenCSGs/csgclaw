@@ -27,7 +27,7 @@ import { formatAttachmentSize } from "@/models/attachments";
 import { DOCUMENT_PREVIEW_PANEL_WIDTH_STORAGE_KEY } from "@/shared/storage/keys";
 import { DocumentPreviewContent } from "./DocumentPreviewContent";
 import { clampDocumentPreviewPanelWidth } from "./panelWidth";
-import { documentPreviewKind } from "./previewTypes";
+import { loadDocumentPreview } from "./previewSource";
 import type { DocumentPreviewPanelProps } from "./types";
 
 const DEFAULT_PANEL_WIDTH = 640;
@@ -56,6 +56,7 @@ export function DocumentPreviewPanel({
   items,
   mode = "panel",
   onClose,
+  onDownload,
   onReference,
   active = true,
   toolbarAccessory,
@@ -105,55 +106,25 @@ export function DocumentPreviewPanel({
       return undefined;
     }
     const controller = new AbortController();
-    let cancelled = false;
     let nextObjectURL = "";
     setData(null);
     setObjectURL("");
     setLoadState("loading");
-    const initialKind = documentPreviewKind(item);
-    if (initialKind === "video" || initialKind === "audio") {
-      nextObjectURL = item.file ? URL.createObjectURL(item.file) : "";
-      setObjectURL(nextObjectURL || item.previewURL || item.downloadURL || "");
-      setData(new ArrayBuffer(0));
-      setContentType(item.mediaType);
-      setLoadState("ready");
-      return () => {
-        if (nextObjectURL) URL.revokeObjectURL(nextObjectURL);
-      };
-    }
-    const load = item.file
-      ? Promise.resolve(item.file)
-      : fetch(item.previewURL || item.downloadURL || "", {
-          credentials: "same-origin",
-          signal: controller.signal,
-        }).then((response) => {
-          if (!response.ok) {
-            throw new Error(`Attachment preview failed with status ${response.status}`);
-          }
-          return response.blob();
-        });
-    void load
-      .then(async (blob) => {
-        const buffer = initialKind === "image" ? new ArrayBuffer(0) : await blob.arrayBuffer();
-        return { blob, buffer };
-      })
-      .then(({ blob, buffer }) => {
-        if (cancelled) {
-          return;
-        }
-        nextObjectURL = URL.createObjectURL(blob);
-        setObjectURL(nextObjectURL);
-        setData(buffer);
-        setContentType(blob.type);
+    void loadDocumentPreview(item, controller.signal)
+      .then(({ blob, url, data, contentType }) => {
+        if (controller.signal.aborted) return;
+        nextObjectURL = blob ? URL.createObjectURL(blob) : "";
+        setObjectURL(nextObjectURL || url);
+        setData(data);
+        setContentType(contentType);
         setLoadState("ready");
       })
       .catch((error: unknown) => {
-        if (!cancelled && !(error instanceof DOMException && error.name === "AbortError")) {
+        if (!controller.signal.aborted && !(error instanceof DOMException && error.name === "AbortError")) {
           setLoadState("error");
         }
       });
     return () => {
-      cancelled = true;
       controller.abort();
       if (nextObjectURL) {
         URL.revokeObjectURL(nextObjectURL);
@@ -408,6 +379,13 @@ export function DocumentPreviewPanel({
                 className={documentPreviewPanelStyles["document-preview-icon-link"]}
                 href={downloadURL}
                 download={item.name}
+                onClick={
+                  onDownload &&
+                  ((event) => {
+                    event.preventDefault();
+                    onDownload();
+                  })
+                }
                 aria-label={t("downloadAttachment")}
                 size="sm"
                 variant="tertiaryGray"

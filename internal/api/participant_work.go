@@ -203,6 +203,12 @@ func (h *Handler) stopParticipantWork(w http.ResponseWriter, r *http.Request) {
 		finishStop := h.beginAutonomousStop(request.RoomID)
 		defer finishStop()
 	}
+	if !autonomous && h.roomTaskSvc != nil {
+		if err := h.pauseParticipantGoals(participantID, request, r.URL.Query().Get("stop_all") == "true"); err != nil {
+			roomTaskError(w, err)
+			return
+		}
+	}
 	stopCtx, cancel := context.WithTimeout(r.Context(), participantTurnStopTimeout)
 	defer cancel()
 	response, err := controller.RequestStop(stopCtx, participantID, request)

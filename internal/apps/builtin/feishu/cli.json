@@ -37,7 +37,7 @@
     },
     "skills": {
       "version": "9067ec079bfa0b1ae2266cd91d1c1ee4a1ce824d",
-      "url": "https://ghfast.top/https://github.com/larksuite/cli/archive/9067ec079bfa0b1ae2266cd91d1c1ee4a1ce824d.tar.gz",
+      "url": "https://codeload.github.com/larksuite/cli/tar.gz/9067ec079bfa0b1ae2266cd91d1c1ee4a1ce824d",
       "sha256": "cdec7200b1ae9cc3c0ebc8a27428f359bf7236ef0b709e7c1c0206aab0185faa",
       "prefix": "lark-"
     }

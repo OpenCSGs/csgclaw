@@ -2,9 +2,12 @@ package agents
 
 import (
 	"context"
+	"errors"
 	"testing"
 
+	"csgclaw/internal/apitypes"
 	"csgclaw/internal/config"
+	"csgclaw/internal/modelcap"
 )
 
 func TestCreateModelOnlyUsesConnectedProvider(t *testing.T) {
@@ -80,5 +83,113 @@ func TestCreateWithoutModelUsesConnectedDefault(t *testing.T) {
 	}
 	if got.ModelProviderID != "opencsg" || got.ModelID != "auto" {
 		t.Fatalf("wrong default provider=%q model=%q", got.ModelProviderID, got.ModelID)
+	}
+}
+
+func TestCreateWithoutModelChecksDetectedDefaultContext(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	const model = "qwen3-0.6b"
+	for _, tc := range []struct {
+		name    string
+		window  int64
+		blocked bool
+	}{
+		{"undersized", 8192, true},
+		{"boundary", 100000, false},
+		{"undeclared", 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			service, err := NewControllerWithLLM(config.LLMConfig{
+				Default: config.ModelSelector("remote", model),
+				Providers: map[string]config.ProviderConfig{
+					"remote": {
+						Status: "connected", BaseURL: "https://remote.example/v1", APIKey: "fixture",
+						Models:         []string{model},
+						ModelMetadata:  map[string]modelcap.Metadata{model: {ContextWindow: tc.window}},
+						ModelOverrides: map[string]modelcap.Metadata{model: {ContextWindow: 200000}},
+					},
+				},
+			}, config.ServerConfig{}, "", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer service.Close()
+			if !tc.blocked {
+				// Force eligible models through detection too, instead of the catalog recommendation.
+				service.creationDefaults = &CreationModelDefaults{Agent: &ModelDefaultRef{}}
+			}
+			if service.CreationDefaultsView().ModelID != "" {
+				t.Fatal("expected no creation default before detection")
+			}
+			got, err := service.profileForCreateRequest(t.Context(), &CreateAgentSpec{Name: "worker", RuntimeKind: RuntimeKindCodex})
+			if tc.blocked {
+				var validation *config.ModelValidationError
+				if !errors.As(err, &validation) || got.ModelID != "" {
+					t.Fatalf("expected a validation error, got model %q and error %v", got.ModelID, err)
+				}
+				return
+			}
+			if err != nil || got.ModelID != model {
+				t.Fatalf("model = %q, err = %v", got.ModelID, err)
+			}
+		})
+	}
+}
+
+func TestCreateChecksFinalModelContext(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	service, err := NewControllerWithLLM(config.LLMConfig{
+		Default: "remote.large",
+		Providers: map[string]config.ProviderConfig{
+			"remote": {
+				Status: "connected", BaseURL: "https://remote.example/v1", APIKey: "fixture",
+				Models: []string{"large", "small", "unknown"},
+				ModelMetadata: map[string]modelcap.Metadata{
+					"large": {ContextWindow: 128000},
+					"small": {ContextWindow: 8192},
+				},
+				ModelOverrides: map[string]modelcap.Metadata{"small": {ContextWindow: 200000}},
+			},
+		},
+	}, config.ServerConfig{}, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer service.Close()
+	if got := service.CreationDefaultsView().ModelID; got != "large" {
+		t.Fatalf("creation default = %q, want large", got)
+	}
+
+	for _, tc := range []struct {
+		name, template, selector, requested, want string
+	}{
+		{name: "template overrides eligible default", template: "small"},
+		{name: "explicit provider and model", requested: "small"},
+		{name: "profile selector", selector: "remote.small"},
+		{name: "eligible selection overrides template", template: "small", requested: "large", want: "large"},
+		{name: "undeclared template capacity", template: "unknown", want: "unknown"},
+	} {
+		for _, kind := range []string{RuntimeKindCodex, RuntimeKindDSH} {
+			t.Run(kind+"/"+tc.name, func(t *testing.T) {
+				spec := CreateAgentSpec{Name: "worker", RuntimeKind: kind, Profile: tc.selector}
+				if tc.template != "" {
+					spec.TemplateModelConfig = &apitypes.TemplateModelConfig{ModelID: tc.template}
+				}
+				if tc.requested != "" {
+					spec.AgentProfile = AgentProfile{ModelProviderID: "remote", ModelID: tc.requested}
+				}
+				got, err := service.profileForCreateRequest(t.Context(), &spec)
+				if tc.want == "" {
+					var validation *config.ModelValidationError
+					if !errors.As(err, &validation) || got.ModelID != "" {
+						t.Fatalf("expected context validation error, got model %q and error %v", got.ModelID, err)
+					}
+					return
+				}
+				if err != nil || got.ModelProviderID != "remote" || got.ModelID != tc.want {
+					t.Fatalf("model = %q/%q, want remote/%s, err = %v", got.ModelProviderID, got.ModelID, tc.want, err)
+				}
+			})
+		}
 	}
 }

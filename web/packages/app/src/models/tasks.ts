@@ -3,8 +3,16 @@ import { localIdentitiesMatch } from "@/models/conversations";
 import { normalizeAvatarPath } from "@/shared/avatar";
 
 export type WorkspaceTask = {
+  scion_branch?: string;
+  scion_review?: number;
+  scion_review_target?: string;
+  scion_issue?: number;
+  scion_path?: string;
+  scion_commit?: string;
+  scion_approved?: boolean;
   waiting_on_task_id?: string;
   recovery_required?: boolean;
+  user_paused?: boolean;
   attempt?: number;
   review?: string;
   reviewed_by?: string;
@@ -174,12 +182,24 @@ export function normalizeTask(input: unknown): WorkspaceTask | null {
     id,
     ...(assignmentType === "room"
       ? {
+          ...(item.scion_path
+            ? {
+                scion_path: text(item.scion_path),
+                scion_issue: numberValue(item.scion_issue),
+                scion_branch: text(item.scion_branch),
+                scion_review: numberValue(item.scion_review),
+                scion_review_target: text(item.scion_review_target),
+                scion_commit: text(item.scion_commit),
+                scion_approved: item.scion_approved === true,
+              }
+            : {}),
           goal_outcome: text(item.goal_outcome),
           report: text(item.report),
           report_status: text(item.report_status),
           attempt: numberValue(item.attempt),
           waiting_on_task_id: text(item.waiting_on_task_id),
           recovery_required: item.recovery_required === true,
+          user_paused: item.user_paused === true,
           review: text(item.review),
           reviewed_by: text(item.reviewed_by),
           source_message_id: text(item.source_message_id),

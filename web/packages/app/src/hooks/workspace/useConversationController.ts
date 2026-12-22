@@ -1,3 +1,6 @@
+import { matchAgentSkillShorthand } from "@/api/agentResources";
+import type { QueuedRestoreDraft, QueuedRestorePlan } from "@/components/business/ConversationPane/types";
+import { scionRecipientIDs } from "@/models/scion";
 import { CANONICAL_MANAGER_AGENT_ID } from "@/shared/constants/agents";
 import { usePersistedComposerDraft } from "@/hooks/usePersistedComposerDraft";
 import {
@@ -7,15 +10,17 @@ import {
   subscribeToComposerDraft,
 } from "@/shared/storage/composerDrafts";
 import { cloudResourceScope } from "@/models/cloudResourceScope";
+import { usesCollaborationTranscript } from "@/models/collaborationTranscript";
+import { resolveSteerTarget } from "@/models/steerTarget";
 import { useCloudSendConsent } from "./useCloudSendConsent";
-import { withCloudAgentAvatars } from "@/models/cloudAgents";
+import { isCSGClawPublishedAgent, withCloudAgentAvatars } from "@/models/cloudAgents";
 import { useConversationMessageSync } from "./useConversationMessageSync";
 import { useQueryClient } from "@tanstack/react-query";
 import { workspaceQueryKeys } from "./workspaceQueries";
 import {
-  canonicalizeComposerCommand,
   isManagementSlashCommand,
   normalizeSlashShorthandForPayload,
+  slashShorthandCandidate,
 } from "@/models/slashCommands";
 export { normalizeSlashShorthandForPayload, slashSkillCommandText } from "@/models/slashCommands";
 import {
@@ -29,6 +34,7 @@ import {
   type ResourceSnapshot,
 } from "@/models/conversationResources";
 import { effectiveConversationProfile } from "@/models/taskConfiguration";
+import { isResourceSnapshot } from "@/models/agentResources";
 import { composerFileReferences } from "@/models/composer";
 import { useSlashSelection } from "./useSlashSelection";
 import { useSearchMessageNavigation } from "./useSearchMessageNavigation";
@@ -42,7 +48,10 @@ import {
   inviteRoomUsersRequest,
   removeRoomUserRequest,
   sendMessageRequest,
+  steerMessageRequest,
 } from "@/api/im";
+import { type ParticipantQueueItem } from "@/api/participantQueue";
+import { announcePendingQueueItem } from "@/shared/pendingQueueEvents";
 import { useInfiniteAgentSkills } from "./useInfiniteAgentSkills";
 import {
   agentMatchesUser,
@@ -76,6 +85,7 @@ import {
   getMentionCandidates,
   getComposerMentionState,
   getComposerSlashQueryAtSelection,
+  composerSegmentsFromMessageContent,
   insertComposerLineBreak,
   indexComposerMentionNames,
   isComposerKeyboardEventComposing,
@@ -92,6 +102,16 @@ import {
   serializeComposerSegments,
   updateDrafts,
 } from "@/models/composer";
+import {
+  appendQuoteChip,
+  canQuoteMore,
+  createQuoteChip,
+  quoteContextText,
+  removeQuoteChip,
+  withQuoteContext,
+  type QuoteChip,
+  type QuoteSource,
+} from "@/models/composerQuotes";
 import { WorkspacePaneTypes } from "@/models/routing";
 import {
   agentOfflineReasonLabel,
@@ -123,10 +143,18 @@ import {
   suggestedSlashCommandNames,
   slashCommandLabel,
   parseSlashCommand,
+  startsWithSlashCommand,
   type SlashSkillOption,
 } from "@/models/slashCommands";
 import { localizeAPIError } from "@/shared/i18n";
-import type { IMConversation, IMMessage, IMServerEvent, IMUser, ThreadView } from "@/models/conversations";
+import type {
+  IMConversation,
+  IMMessage,
+  IMServerEvent,
+  IMUser,
+  ThreadSelection,
+  ThreadView,
+} from "@/models/conversations";
 import type { SlashPickerCandidate } from "@/models/slashCommands";
 import { useAttachmentWarning } from "./useAttachmentWarning";
 import type { UseConversationControllerArgs } from "./types";
@@ -153,6 +181,10 @@ function serializeConversationDraft(segments: ComposerSegment[]) {
 }
 type DraftsByThreadKey = Record<string, ComposerSegment[]>;
 type AttachmentDraftsByKey = Record<string, AttachmentDraft[]>;
+type QuoteChipsByConversationId = Record<string, QuoteChip[]>;
+
+/** Stable empty list so a conversation without quotes keeps the same identity. */
+const emptyQuoteChips: QuoteChip[] = [];
 type ComposerErrorsByKey = Record<string, string>;
 type ComposerSendState = {
   error: string;
@@ -173,7 +205,6 @@ type RemovedAttachmentBatch = {
   removedAt: number;
 };
 type RemovedAttachmentsByKey = Record<string, RemovedAttachmentBatch>;
-type ThreadSelection = { roomID: string; rootID: string };
 
 const idleComposerSendState: ComposerSendState = {
   error: "",
@@ -198,6 +229,33 @@ function messageFingerprint(
     refs,
     attachments.map(({ file }) => [file.name, file.size, file.lastModified, file.type]),
   ]);
+}
+
+function clearQuotesForConversation(
+  current: QuoteChipsByConversationId,
+  conversationID: string,
+): QuoteChipsByConversationId {
+  if (!current[conversationID]) return current;
+  const { [conversationID]: _quotes, ...rest } = current;
+  return rest;
+}
+
+/**
+ * Remove only the chips whose ids left with one message. Chips added while the
+ * request was in flight are kept; an unchanged list falls back to the original
+ * state so React skips the re-render.
+ */
+function removeQuoteChipIDs(
+  current: QuoteChipsByConversationId,
+  conversationID: string,
+  ids: readonly string[],
+): QuoteChipsByConversationId {
+  const chips = current[conversationID];
+  if (!chips || ids.length === 0) return current;
+  const spent = new Set(ids);
+  const next = chips.filter((chip) => !spent.has(chip.id));
+  if (next.length === chips.length) return current;
+  return { ...current, [conversationID]: next };
 }
 
 function clearThreadDraftsForConversation(current: DraftsByThreadKey, conversationID: string): DraftsByThreadKey {
@@ -229,6 +287,59 @@ function clearAttachmentDraftsForConversation(
     next[key] = value;
   }
   return changed ? next : current;
+}
+
+// mergeRestoredDraft decides between replacing the composer draft and keeping
+// both. `captured` is the draft the withdraw was confirmed against. The live
+// draft is re-parsed from storage on its way here, so the two arrays never share
+// an identity even when nothing was touched: compare what they hold instead.
+// Equal content means the user has not touched the draft, and the withdrawn
+// payload replaces it. Anything else means they kept typing while the attachment
+// download and the withdraw request were in flight, so their text has to survive
+// above the restored one instead of being overwritten.
+function sameDraftContent(live: readonly ComposerSegment[], captured: readonly unknown[] | undefined): boolean {
+  if (!captured) {
+    return false;
+  }
+  return areComposerSegmentsEqual(
+    normalizeComposerSegments(live),
+    normalizeComposerSegments(captured as readonly ComposerSegment[]),
+  );
+}
+
+export function mergeRestoredDraft(
+  live: ComposerSegment[],
+  captured: readonly unknown[] | undefined,
+  restored: ComposerSegment[],
+): ComposerSegment[] {
+  if (live.length === 0 || sameDraftContent(live, captured)) {
+    return restored;
+  }
+  return [...live, { type: "text", text: "\n\n" }, ...restored];
+}
+
+function attachmentDraftID(value: unknown): string | undefined {
+  if (!value || typeof value !== "object") {
+    return undefined;
+  }
+  const id = (value as { id?: unknown }).id;
+  return typeof id === "string" ? id : undefined;
+}
+
+// Attachments follow the same rule as the text. They are also re-read from
+// storage, so compare the ids the user is holding rather than array identity.
+function sameDraftAttachments(live: readonly unknown[], captured: readonly unknown[] | undefined): boolean {
+  if (!captured || live.length !== captured.length) {
+    return false;
+  }
+  return live.every((item, index) => attachmentDraftID(item) === attachmentDraftID(captured[index]));
+}
+
+export function mergeRestoredList<T>(live: T[], captured: readonly unknown[] | undefined, restored: T[]): T[] {
+  if (live.length === 0 || sameDraftAttachments(live, captured)) {
+    return restored;
+  }
+  return [...live, ...restored];
 }
 
 function updateAttachmentDrafts(
@@ -383,6 +494,21 @@ function outgoingMessageRecipientAgents({
     return conversation.notify_all_agents && !senderAgent ? peers : mentionedAgents;
   }
 
+  if (conversation.type === RoomTypes.scion) {
+    const members = conversation.members.map((id) => resolveUserByLocalIdentity(id, usersById) ?? { id });
+    const coordinator =
+      conversation.coordinator_id ||
+      conversation.flow?.stages[0]?.owner ||
+      conversation.manager_id ||
+      conversationAgentForMember(CANONICAL_MANAGER_AGENT_ID, peers, usersById)?.id;
+    const addressed = scionRecipientIDs(
+      serializeComposerSegments(segments),
+      members,
+      senderAgent ? undefined : coordinator,
+    );
+    return uniqueAgents(addressed.map((id) => conversationAgentForMember(id, peers, usersById)));
+  }
+
   if (conversation.type === RoomTypes.onDemand) {
     const manager = conversationManagerAgent(conversation, peers, agents, usersById);
     if (!manager) {
@@ -429,6 +555,29 @@ function runtimeAuthenticationErrorUsesOpenCSG(
     return null;
   }
   return modelProviderConfigUsesOpenCSG(profile);
+}
+
+function pendingQueueItemFromMessage(
+  message: IMMessage,
+  roomID: string,
+  fallbackThreadRootID = "",
+): ParticipantQueueItem | null {
+  const id = String(message.id ?? "").trim();
+  if (!id) return null;
+  return {
+    id,
+    room_id: roomID,
+    thread_root_id: String(message.relates_to?.event_id ?? fallbackThreadRootID).trim(),
+    sender_id: String(message.sender_id ?? "").trim() || undefined,
+    text: message.content,
+    state: "queued",
+    attachments: message.attachments ?? undefined,
+    mentions: (message.mentions ?? []).flatMap((mention) => {
+      const id = typeof mention === "string" ? mention : mention.id;
+      return id ? [id] : [];
+    }),
+    created_at: message.created_at ?? new Date().toISOString(),
+  };
 }
 
 export function useConversationController({
@@ -495,13 +644,17 @@ export function useConversationController({
   );
   const [threadDraftsByKey, setThreadDraftsByKey] = useState<DraftsByThreadKey>({});
   const [threadAttachmentDraftsByKey, setThreadAttachmentDraftsByKey] = useState<AttachmentDraftsByKey>({});
+  // Quote chips are composer state, not draft state: they stay in memory and are
+  // never folded into the persisted draft bag owned by #1064.
+  const [quoteChipsByConversationId, setQuoteChipsByConversationId] = useState<QuoteChipsByConversationId>({});
   const [composerSendStatesByConversationId, setComposerSendStatesByConversationId] = useState<ComposerSendStatesByKey>(
     {},
   );
   const [removedAttachmentsByConversationId, setRemovedAttachmentsByConversationId] = useState<RemovedAttachmentsByKey>(
     {},
   );
-  const [activeThreadRootID, setActiveThreadRootID] = useState("");
+  const [activeThreadSelection, setActiveThreadSelection] = useState<ThreadSelection | null>(null);
+  const activeThreadRootID = activeThreadSelection?.rootID ?? "";
   const [activeThreadView, setActiveThreadView] = useState<ThreadView | null>(null);
   const [threadLoading, setThreadLoading] = useState(false);
   const [threadError, setThreadError] = useState("");
@@ -530,6 +683,9 @@ export function useConversationController({
   const [memberActionBusyID, setMemberActionBusyID] = useState("");
   const [memberActionError, setMemberActionError] = useState("");
   const [composerErrorsByConversationId, setComposerErrorsByConversationId] = useState<ComposerErrorsByKey>({});
+  const [steerNoticesByConversationId, setSteerNoticesByConversationId] = useState<Record<string, string>>({});
+  const steerNoticeTimersRef = useRef<Record<string, number>>({});
+  const steerLocksRef = useRef<Record<string, boolean>>({});
   const [attachmentWarning, setAttachmentWarning] = useAttachmentWarning(activeConversationId);
   const editorRef = useRef<HTMLDivElement | null>(null);
   const sendAbortControllersRef = useRef<Record<string, AbortController>>({});
@@ -548,7 +704,7 @@ export function useConversationController({
 
   const resetThread = useCallback(() => {
     activeThreadSelectionRef.current = null;
-    setActiveThreadRootID("");
+    setActiveThreadSelection(null);
     setActiveThreadView(null);
     setThreadLoading(false);
     setThreadError("");
@@ -573,6 +729,14 @@ export function useConversationController({
     [activeConversationId],
   );
   const composerError = composerErrorsByConversationId[activeConversationId] ?? attachmentWarning;
+  useEffect(() => {
+    const timers = steerNoticeTimersRef.current;
+    return () => {
+      for (const timer of Object.values(timers)) {
+        window.clearTimeout(timer);
+      }
+    };
+  }, []);
 
   const managerDisplayName = agents.find((agent) => agent.id === CANONICAL_MANAGER_AGENT_ID)?.display_name;
   const displayUsers = useMemo(() => {
@@ -689,6 +853,27 @@ export function useConversationController({
     [selectedConversationID, workingParticipantsForRoom],
   );
   const workingParticipants = authoritativeWorkingParticipants;
+  // Pending rows are keyed by participant, not by the room. Include the room's
+  // known agent participants so a just-queued row can paint before the active
+  // work snapshot catches up; empty queues render nothing.
+  const queueParticipantIDs = useMemo(() => {
+    const ids = new Set(
+      workingParticipants.map((participant) => String(participant.participantID || "").trim()).filter(Boolean),
+    );
+    const allowed = new Set(
+      (selectedConversation?.members || []).map((member) => participantIDForLocalIdentity(member)).filter(Boolean),
+    );
+    for (const user of data?.users || []) {
+      const localID = participantIDForLocalIdentity(user.id);
+      if (user.agent_id && allowed.has(localID)) ids.add(localID);
+      for (const participant of user.participants || []) {
+        const participantID = participantIDForLocalIdentity(participant.id);
+        if (!participantID || !allowed.has(participantID)) continue;
+        if (participant.agent_id || participant.type === "agent") ids.add(participantID);
+      }
+    }
+    return Array.from(ids);
+  }, [data?.users, selectedConversation, workingParticipants]);
   const logAgent = useMemo(() => {
     if (!selectedConversation || !data?.current_user_id) {
       return null;
@@ -865,6 +1050,7 @@ export function useConversationController({
   const draftSegments = useMemo(() => normalizeComposerSegmentsForDisplay(roomDraft.content), [roomDraft.content]);
   const draftText = useMemo(() => segmentsToPlainText(draftSegments), [draftSegments]);
   const attachmentDrafts = roomDraft.attachments;
+  const quoteChips = quoteChipsByConversationId[activeConversationId] ?? emptyQuoteChips;
   const composerSendState = composerSendStatesByConversationId[activeConversationId] ?? idleComposerSendState;
   const removedAttachment = removedAttachmentsByConversationId[activeConversationId];
   const cloudResourceAgent =
@@ -873,8 +1059,9 @@ export function useConversationController({
       (agent) =>
         agent.id === cloudTask.agent_id &&
         agent.connectionID === cloudTask.connection_id &&
-        agent.cloudReadAvailable === true &&
-        ["csgclaw", "csgclaw-workspace"].includes(agent.type ?? ""),
+        (isCSGClawPublishedAgent(agent)
+          ? agent.relayResourceQuery === true
+          : agent.cloudReadAvailable === true && ["csgclaw", "csgclaw-workspace"].includes(agent.type ?? "")),
     );
   const resourceAgentID =
     cloudTask && cloudResourceAgent
@@ -989,6 +1176,7 @@ export function useConversationController({
       if (payload.type === "user.deleted") invalidateOwnedHistory();
       if (
         payload.type === "room.messages_cleared" ||
+        payload.type === "message.deleted" ||
         payload.type === "room.attachment_deleted" ||
         payload.type === "thread.created" ||
         payload.type === "thread.updated"
@@ -1004,7 +1192,20 @@ export function useConversationController({
         const attachmentID = payload.attachment_id;
         setActiveThreadView((current) => removeAttachmentFromThreadView(current, attachmentID));
       }
-      if (payload.type === "connection.open") {
+      if (
+        payload.type === "connection.open" ||
+        (payload.type === "message.deleted" && payload.room_id === selection.roomID)
+      ) {
+        const deletedMessageID = payload.type === "message.deleted" ? payload.message?.id : "";
+        if (
+          deletedMessageID &&
+          deletedMessageID === selection.rootID &&
+          activeThreadSelectionRef.current?.rootID === selection.rootID &&
+          activeThreadSelectionRef.current?.roomID === selection.roomID
+        ) {
+          resetThread();
+          return;
+        }
         void fetchThreadRequest(selection.roomID, selection.rootID)
           .then((view) => {
             if (
@@ -1012,6 +1213,7 @@ export function useConversationController({
               activeThreadSelectionRef.current?.roomID === selection.roomID
             )
               setActiveThreadView((current) => {
+                if (payload.type === "message.deleted") return view;
                 let merged = view;
                 for (const message of current?.replies || [])
                   merged = appendReplyToThreadView(merged, message) || merged;
@@ -1032,7 +1234,7 @@ export function useConversationController({
         }
       }
     },
-    [invalidateOwnedHistory, refreshOwnedHistory, recordDelivery],
+    [invalidateOwnedHistory, refreshOwnedHistory, recordDelivery, resetThread],
   );
 
   useEffect(() => {
@@ -1223,6 +1425,26 @@ export function useConversationController({
     });
   }, [activeConversationId, showInvite]);
 
+  async function resolveMessageSkill(
+    content: string,
+    sendKey: string,
+    segments: readonly ComposerSegment[],
+  ): Promise<string | null> {
+    const recipients = recipientAgentsForSegments(segments);
+    if (recipients.length !== 1) return "";
+    const agentID = recipients[0].id;
+    if (!agentID) return "";
+    if (sendLocksRef.current[sendKey]) return null;
+    sendLocksRef.current[sendKey] = true;
+    try {
+      return await matchAgentSkillShorthand(content, agentID, Boolean(resourceAgentID));
+    } catch {
+      return "";
+    } finally {
+      delete sendLocksRef.current[sendKey];
+    }
+  }
+
   async function sendMessage(confirmed = false): Promise<void> {
     if (!managerDirect && isManagementSlashCommand(draftText)) {
       setComposerError(t("slashManagerOnly"));
@@ -1262,19 +1484,38 @@ export function useConversationController({
     if (selectedAttachments.length !== attachmentDrafts.length) return;
     const attachments = selectedAttachments.map((draft) => draft.file);
     const serializedDraft = serializeComposerSegments(draftSegments);
+    const matchedSkill =
+      !cloudTask && slashShorthandCandidate(serializedDraft)?.name === "use-skill"
+        ? await resolveMessageSkill(serializedDraft, roomID, draftSegments)
+        : "";
+    if (matchedSkill === null) return;
     const { content, resource_refs } =
       cloudTask && !draftSegments.some((segment) => segment.type === "resource")
         ? { content: draftText.trim(), resource_refs: [] }
         : resourceAgentID || draftSegments.some((segment) => segment.type === "resource")
-          ? resourceMessageInput(draftSegments, canonicalizeComposerCommand(serializedDraft))
-          : { content: normalizeSlashShorthandForPayload(serializedDraft), resource_refs: [] };
+          ? resourceMessageInput(draftSegments, serializedDraft, matchedSkill)
+          : { content: normalizeSlashShorthandForPayload(serializedDraft, matchedSkill), resource_refs: [] };
+    if (matchedSkill && !canSendResources(content, resource_refs, attachments.length)) {
+      setComposerError(t("composerResourceMessageInvalid"), roomID);
+      return;
+    }
     if (cloudTask) {
       if (!content && !attachments.length && !canSendResources(content, resource_refs, attachments.length)) return;
       if (!confirmed && cloudConsent.request(() => void sendMessage(true), attachments.length > 0)) return;
     }
+    // A slash command is parsed from the first character, so prepending quotes
+    // would turn `/new` into prose. Refuse loudly instead of losing the command.
+    if ((quoteChipsByConversationId[roomID]?.length ?? 0) > 0 && startsWithSlashCommand(content)) {
+      setComposerError(t("quoteSlashCommandConflict"), roomID);
+      return;
+    }
     const fileReferences = cloudTask ? [] : composerFileReferences(draftSegments);
+    // Quotes ride along with the message text: see quoteContextText for why the
+    // excerpts are still serialized rather than sent as their own payload field.
+    const outgoingContent = withQuoteContext(content, quoteContextText(quoteChips));
+    const outgoingChipIDs = quoteChips.map((chip) => chip.id);
     const fingerprint = messageFingerprint(
-      content + JSON.stringify(fileReferences),
+      outgoingContent + JSON.stringify(fileReferences),
       selectedAttachments,
       resource_refs,
     );
@@ -1299,7 +1540,7 @@ export function useConversationController({
         {
           room_id: roomID,
           sender_id: senderID,
-          content,
+          content: outgoingContent,
           resource_refs,
           file_references: fileReferences,
           client_message_id: clientMessage.id,
@@ -1319,15 +1560,31 @@ export function useConversationController({
               : undefined,
         },
       );
-      setBootstrapData((current) => appendMessageToData(current, roomID, created));
-      if (getComposerDraft(roomDraftKey) === roomDraftSnapshot) clearComposer(roomID);
+      if (created.pending) {
+        // The backend persisted this as an outbox row, not a delivered room
+        // message. Paint the queue row now; the transcript gets the message
+        // only when a worker starts its turn.
+        const queueParticipantID = queueParticipantIDs.find(Boolean);
+        // A main-timeline send is never a thread reply, even while a thread panel
+        // is open; tagging it with that thread would paint it in the wrong queue.
+        const queuedItem = pendingQueueItemFromMessage(created, roomID, "");
+        if (queueParticipantID && queuedItem) announcePendingQueueItem(queueParticipantID, queuedItem);
+      } else {
+        setBootstrapData((current) => appendMessageToData(current, roomID, created));
+      }
+      // Only the chips that left with this message are spent; quotes added
+      // while the request was in flight stay on the composer. The draft text
+      // stays conditional, since the user may have typed on top of it.
+      setQuoteChipsByConversationId((current) => removeQuoteChipIDs(current, roomID, outgoingChipIDs));
+      if (getComposerDraft(roomDraftKey) === roomDraftSnapshot) clearComposer(roomID, false);
       delete pendingClientMessagesRef.current[roomID];
       setComposerSendStatesByConversationId((current) => ({
         ...current,
         [roomID]: idleComposerSendState,
       }));
     } catch (err) {
-      if (messageUsesOpenCSG && handleOpenCSGAuthenticationError(err)) {
+      const { signal } = abortController;
+      if (messageUsesOpenCSG && (await handleOpenCSGAuthenticationError(err, { signal }))) {
         setComposerError("", roomID);
         setComposerSendStatesByConversationId((current) => ({
           ...current,
@@ -1335,7 +1592,7 @@ export function useConversationController({
         }));
         return;
       }
-      const message = isAbortError(err) ? t("sendStopped") : messageSendFailure(err);
+      const message = signal.aborted || isAbortError(err) ? t("sendStopped") : messageSendFailure(err);
       setComposerError(message, roomID);
       setComposerSendStatesByConversationId((current) => ({
         ...current,
@@ -1347,6 +1604,90 @@ export function useConversationController({
       if (sendAbortControllersRef.current[roomID] === abortController) {
         delete sendAbortControllersRef.current[roomID];
       }
+    }
+  }
+
+  async function steerMessage(): Promise<void> {
+    const roomID = activeConversationId;
+    if (
+      !roomID ||
+      !activeConversation ||
+      cloudTask ||
+      usesCollaborationTranscript(activeConversation) ||
+      draftSegments.length === 0
+    ) {
+      return;
+    }
+    // Guidance is plain text. A file chip carries a `FileReference` that the
+    // normal send path resolves into message attachments, and steering has no
+    // attachment channel, so the chip would arrive as bare display text and
+    // then be cleared from the composer.
+    if (
+      attachmentDrafts.length > 0 ||
+      draftSegments.some((segment) => segment.type === "resource" || segment.type === "file")
+    ) {
+      setComposerError(t("steerTextOnly"), roomID);
+      return;
+    }
+    const content = draftText.trim();
+    if (!content) {
+      return;
+    }
+    // A room can have several working turns. The shared selector steers the
+    // manager's turn and never falls back to a worker once a manager identity
+    // is configured; see models/steerTarget.
+    const target = resolveSteerTarget(workingParticipants, activeConversation.manager_id, roomID);
+    // A working row without a lease cannot name its turn, and the server now
+    // refuses guidance that does not name one.
+    if (!target?.participantID || !target.leaseID) {
+      setComposerError(t("steerNoActiveTurn"), roomID);
+      return;
+    }
+    if (steerLocksRef.current[roomID]) {
+      return;
+    }
+    steerLocksRef.current[roomID] = true;
+    setComposerError("", roomID);
+    try {
+      await steerMessageRequest({
+        room_id: roomID,
+        participant_id: target.participantID,
+        content,
+        lease_id: target.leaseID,
+      });
+      // Only the text was sent as guidance. Quote chips stay for the next
+      // message, and the side effects below only run for the draft that was
+      // actually steered.
+      clearComposer(roomID, false, content);
+      const previous = steerNoticeTimersRef.current[roomID];
+      if (previous) window.clearTimeout(previous);
+      setSteerNoticesByConversationId((current) => ({ ...current, [roomID]: t("steerSent") }));
+      steerNoticeTimersRef.current[roomID] = window.setTimeout(() => {
+        delete steerNoticeTimersRef.current[roomID];
+        setSteerNoticesByConversationId((current) => {
+          if (current[roomID] !== t("steerSent")) return current;
+          const { [roomID]: _cleared, ...rest } = current;
+          return rest;
+        });
+      }, 4000);
+    } catch (err) {
+      const code = apiErrorCode(err);
+      setComposerError(
+        code === "no_active_turn"
+          ? t("steerNoActiveTurn")
+          : code === "steer_stale_turn"
+            ? t("steerStaleTurn")
+            : code === "turn_not_steerable"
+              ? t("steerNotSteerable")
+              : code === "steer_unsupported"
+                ? t("steerUnsupported")
+                : code === "steer_timeout"
+                  ? t("steerTimeout")
+                  : errorMessage(err, t("steerFailed")),
+        roomID,
+      );
+    } finally {
+      delete steerLocksRef.current[roomID];
     }
   }
 
@@ -1398,7 +1739,7 @@ export function useConversationController({
     const selection = { roomID: conversationID, rootID };
     activeThreadSelectionRef.current = selection;
     setThreadError("");
-    setActiveThreadRootID(rootID);
+    setActiveThreadSelection(selection);
     setActiveThreadView({
       room_id: conversationID,
       root,
@@ -1430,6 +1771,93 @@ export function useConversationController({
     await openThreadInConversation(activeConversation.id, message);
   }
 
+  // A withdraw runs after an attachment download and a withdraw request, and the
+  // user keeps typing during both, so the restore cannot decide on its own that
+  // the draft is still the one the confirmation was about. The snapshot travels
+  // with that one withdrawal instead of sitting in a shared slot: a second
+  // confirmation — or the panel remounting — must not change what the first one
+  // compares against.
+  function queuedRestoreHasDraft(item: ParticipantQueueItem): boolean {
+    if (item.thread_root_id) {
+      const key = threadKey(item.room_id, item.thread_root_id);
+      return (threadDraftsByKey[key]?.length ?? 0) > 0 || (threadAttachmentDraftsByKey[key]?.length ?? 0) > 0;
+    }
+    if (item.room_id !== activeConversationId) return false;
+    return roomDraft.content.length > 0 || roomDraft.attachments.length > 0;
+  }
+
+  function planQueuedRestore(item: ParticipantQueueItem): QueuedRestorePlan {
+    // Returning needsConfirmation asks the queue panel to show its inline replace
+    // confirmation. The panel only calls the withdraw API after the user
+    // explicitly accepts, so a cancel leaves the queued row untouched.
+    let capturedDraft: QueuedRestoreDraft | null = null;
+    if (item.thread_root_id) {
+      const key = threadKey(item.room_id, item.thread_root_id);
+      capturedDraft = {
+        content: threadDraftsByKey[key] ?? [],
+        attachments: threadAttachmentDraftsByKey[key] ?? [],
+      };
+    } else if (item.room_id === activeConversationId) {
+      capturedDraft = {
+        content: roomDraft.content,
+        attachments: roomDraft.attachments,
+      };
+    }
+    return { needsConfirmation: queuedRestoreHasDraft(item), capturedDraft };
+  }
+
+  async function restoreQueuedMessage(
+    item: ParticipantQueueItem,
+    restoredFiles: File[] | undefined,
+    capturedDraft: QueuedRestoreDraft | null,
+  ) {
+    if (!item.room_id) {
+      setComposerError(t("pendingMessageRestoreFailed"));
+      return;
+    }
+    const attachmentCount = item.attachments?.length ?? 0;
+    // The queue panel downloads the files before it withdraws the row: the row's
+    // attachment reference is what keeps the blob reachable, so a download that
+    // runs after the delete answers 404 and the draft comes back empty.
+    const restoredDrafts = createAttachmentDrafts(restoredFiles ?? []);
+    const selection = item.resource_selection;
+    const restoredResources =
+      selection?.version === 1 && Array.isArray(selection.refs)
+        ? selection.refs.filter(isResourceSnapshot).map((resource) => resourceSegment(resource, selection.agent_id))
+        : [];
+    const restoredContent = [
+      ...restoredResources,
+      ...composerSegmentsFromMessageContent(item.text, mentionableUsersByName),
+    ];
+    // The caller confirmed that an existing draft may be replaced, but that
+    // confirmation happened before the attachment download and the withdraw
+    // request. If the user kept writing in the meantime, replacing would delete
+    // what they typed, so the captured snapshot decides: unchanged, replace;
+    // changed, keep both.
+    if (item.thread_root_id) {
+      const key = threadKey(item.room_id, item.thread_root_id);
+      setThreadDraftsByKey((current) =>
+        updateDrafts(current, key, mergeRestoredDraft(current[key] ?? [], capturedDraft?.content, restoredContent)),
+      );
+      setThreadAttachmentDraftsByKey((current) =>
+        updateAttachmentDrafts(
+          current,
+          key,
+          mergeRestoredList(current[key] ?? [], capturedDraft?.attachments, restoredDrafts),
+        ),
+      );
+    } else {
+      updateRoomDraft(composerDraftKey(userID, item.room_id), (current) => ({
+        ...current,
+        content: mergeRestoredDraft(current.content, capturedDraft?.content, restoredContent),
+        attachments: mergeRestoredList(current.attachments, capturedDraft?.attachments, restoredDrafts),
+      }));
+    }
+    if (restoredDrafts.length < attachmentCount) {
+      setComposerError(t("pendingMessageAttachmentsNotRestored", { count: attachmentCount - restoredDrafts.length }));
+    }
+  }
+
   async function restoreThread(rootID: string) {
     if (!activeConversation || !rootID) return;
     const root = activeConversation.messages.find((message) => message.id === rootID);
@@ -1439,7 +1867,7 @@ export function useConversationController({
     }
     const selection = { roomID: activeConversation.id, rootID };
     activeThreadSelectionRef.current = selection;
-    setActiveThreadRootID(rootID);
+    setActiveThreadSelection(selection);
     setActiveThreadView(null);
     setThreadError("");
     setThreadLoading(true);
@@ -1508,10 +1936,16 @@ export function useConversationController({
       return;
     }
     const serializedDraft = serializeComposerSegments(activeThreadDraftSegments);
+    const threadSendKey = `thread:${activeThreadDraftKey}`;
+    const matchedSkill =
+      !cloudTask && slashShorthandCandidate(serializedDraft)?.name === "use-skill"
+        ? await resolveMessageSkill(serializedDraft, threadSendKey, activeThreadDraftSegments)
+        : "";
+    if (matchedSkill === null) return;
     const input =
       resourceAgentID || activeThreadDraftSegments.some((segment) => segment.type === "resource")
-        ? resourceMessageInput(activeThreadDraftSegments, serializedDraft)
-        : { content: normalizeSlashShorthandForPayload(serializedDraft), resource_refs: [] };
+        ? resourceMessageInput(activeThreadDraftSegments, serializedDraft, matchedSkill)
+        : { content: normalizeSlashShorthandForPayload(serializedDraft, matchedSkill), resource_refs: [] };
     const text = input.content;
     const selection = activeThreadSelectionRef.current;
     if (
@@ -1520,9 +1954,12 @@ export function useConversationController({
       !activeThreadRootID ||
       !selection ||
       selection.roomID !== activeConversation.id ||
-      selection.rootID !== activeThreadRootID ||
-      !canSendResources(text, input.resource_refs, activeThreadAttachmentDrafts.length)
+      selection.rootID !== activeThreadRootID
     ) {
+      return;
+    }
+    if (!canSendResources(text, input.resource_refs, activeThreadAttachmentDrafts.length)) {
+      setThreadError(t("composerResourceMessageInvalid"));
       return;
     }
     const messageUsesOpenCSG = outgoingSegmentsUseOpenCSG(activeThreadDraftSegments);
@@ -1535,7 +1972,6 @@ export function useConversationController({
       return;
     }
 
-    const threadSendKey = `thread:${activeThreadDraftKey}`;
     if (sendLocksRef.current[threadSendKey]) {
       return;
     }
@@ -1567,13 +2003,19 @@ export function useConversationController({
       setThreadDraftsByKey((current) => updateDrafts(current, activeThreadDraftKey, []));
       setThreadAttachmentDraftsByKey((current) => updateAttachmentDrafts(current, activeThreadDraftKey, []));
       delete pendingClientMessagesRef.current[threadSendKey];
-      if (activeThreadSelectionRef.current === selection) {
-        setActiveThreadView((current) => appendReplyToThreadView(current, created) ?? null);
+      if (created.pending) {
+        const queueParticipantID = queueParticipantIDs.find(Boolean);
+        const queuedItem = pendingQueueItemFromMessage(created, activeConversation.id, activeThreadRootID);
+        if (queueParticipantID && queuedItem) announcePendingQueueItem(queueParticipantID, queuedItem);
+      } else {
+        if (activeThreadSelectionRef.current === selection) {
+          setActiveThreadView((current) => appendReplyToThreadView(current, created) ?? null);
+        }
+        setBootstrapData((current) => appendMessageToData(current, activeConversation.id, created));
+        await refreshThreadView(selection);
       }
-      setBootstrapData((current) => appendMessageToData(current, activeConversation.id, created));
-      await refreshThreadView(selection);
     } catch (err) {
-      if (messageUsesOpenCSG && handleOpenCSGAuthenticationError(err)) {
+      if (messageUsesOpenCSG && (await handleOpenCSGAuthenticationError(err))) {
         if (activeThreadSelectionRef.current === selection) {
           setThreadError("");
         }
@@ -1727,6 +2169,7 @@ export function useConversationController({
     setBootstrapData((current) => upsertConversationInData(current, clearedRoom));
     setThreadDraftsByKey((current) => clearThreadDraftsForConversation(current, roomID));
     setThreadAttachmentDraftsByKey((current) => clearAttachmentDraftsForConversation(current, roomID));
+    setQuoteChipsByConversationId((current) => clearQuotesForConversation(current, roomID));
     setComposerError("", roomID);
     setSubmitError("");
     if (activeConversationId === roomID) {
@@ -1806,7 +2249,7 @@ export function useConversationController({
     onCommit(parseComposerSegments(editor));
   }
 
-  function onComposerKeyDown(event: ReactKeyboardEvent<HTMLElement>) {
+  function onComposerKeyDown(event: ReactKeyboardEvent<HTMLElement>, blockSend = false) {
     if (
       isComposerKeyboardEventComposing(event) ||
       composerIsComposingRef.current ||
@@ -1867,7 +2310,7 @@ export function useConversationController({
 
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
-      sendMessage();
+      if (!blockSend) sendMessage();
       return;
     }
 
@@ -1905,26 +2348,99 @@ export function useConversationController({
     setComposerSlashQuery(getComposerSlashQueryAtSelection(editor));
   }
 
-  function clearComposer(conversationID = activeConversationId) {
+  function clearComposer(conversationID = activeConversationId, clearQuotes = true, expectedContent?: string) {
     const editor = editorRef.current;
-    if (editor && conversationID === activeRoomIDRef.current) {
+    const draftKey = conversationID ? composerDraftKey(userID, conversationID) : "";
+    const draft = draftKey ? getComposerDraft(draftKey) : null;
+    const expectedDraftMatches =
+      expectedContent === undefined ||
+      (draft !== null &&
+        draft.attachments.length === 0 &&
+        segmentsToPlainText(readConversationDraft(draft.content)).trim() === expectedContent);
+    const editorMatches =
+      expectedContent === undefined || (expectedDraftMatches && (editor?.textContent ?? "").trim() === expectedContent);
+    if (editor && conversationID === activeRoomIDRef.current && editorMatches) {
       editor.innerHTML = "";
       editor.focus();
     }
     if (conversationID) {
-      updateRoomDraft(composerDraftKey(userID, conversationID), () => ({ content: [], attachments: [] }));
-      setRemovedAttachmentsByConversationId((current) => {
-        if (!current[conversationID]) {
+      updateRoomDraft(draftKey, (current) => {
+        // A steer response can land after the user started typing the next
+        // message or attached a file. Only clear the exact text-only draft
+        // that was actually steered; never discard work done while the
+        // request was in flight.
+        if (
+          expectedContent !== undefined &&
+          (current.attachments.length > 0 || segmentsToPlainText(current.content).trim() !== expectedContent)
+        ) {
           return current;
         }
-        const { [conversationID]: _removed, ...rest } = current;
-        return rest;
+        return { content: [], attachments: [] };
       });
+      // Removed-attachment bookkeeping belongs to the draft being cleared.
+      // A draft the user changed while the request was in flight keeps its own.
+      if (expectedDraftMatches) {
+        setRemovedAttachmentsByConversationId((current) => {
+          if (!current[conversationID]) {
+            return current;
+          }
+          const { [conversationID]: _removed, ...rest } = current;
+          return rest;
+        });
+      }
     }
-    if (conversationID === activeRoomIDRef.current) {
+    // An open mention or slash picker belongs to what the user is typing now,
+    // not to the text that was just sent.
+    if (conversationID === activeRoomIDRef.current && expectedDraftMatches) {
       setComposerMentionState(null);
       setComposerSlashQuery(null);
     }
+    if (conversationID && clearQuotes) {
+      clearComposerQuotes(conversationID);
+    }
+  }
+
+  /**
+   * Drop every quote attached to one composer, leaving the draft alone. This is
+   * the whole-composer clear (room left, explicit clear draft); a send instead
+   * removes only the chips that left with that message, so quotes added while the
+   * request was in flight are not wiped.
+   */
+  function clearComposerQuotes(conversationID: string) {
+    setQuoteChipsByConversationId((current) => clearQuotesForConversation(current, conversationID));
+  }
+
+  /**
+   * Attach a quoted excerpt to the composer. The snapshot is taken here: the
+   * source message may keep streaming afterwards, and the chip must not follow.
+   */
+  function addComposerQuote(source: QuoteSource): void {
+    const conversationID = activeConversationId;
+    const chip = createQuoteChip(source);
+    if (!conversationID || !chip) return;
+    // Over the caps the append is a no-op, which reads as a dead button; say
+    // why instead of dropping the quote on the floor.
+    const chips = quoteChipsByConversationId[conversationID] ?? emptyQuoteChips;
+    if (!canQuoteMore(chips, chip.text)) {
+      setComposerError(t("quoteLimitReached"), conversationID);
+      return;
+    }
+    setQuoteChipsByConversationId((current) => ({
+      ...current,
+      [conversationID]: appendQuoteChip(current[conversationID] ?? emptyQuoteChips, chip),
+    }));
+  }
+
+  function removeComposerQuote(id: string): void {
+    const conversationID = activeConversationId;
+    if (!conversationID) return;
+    setQuoteChipsByConversationId((current) => {
+      const chips = current[conversationID];
+      if (!chips) return current;
+      const next = removeQuoteChip(chips, id);
+      if (next.length === chips.length) return current;
+      return { ...current, [conversationID]: next };
+    });
   }
 
   function addComposerAttachments(files: File[]): void {
@@ -2168,6 +2684,9 @@ export function useConversationController({
       draftSegments,
       draftText,
       attachmentDrafts,
+      quoteChips,
+      onRemoveQuote: removeComposerQuote,
+      onAddQuote: addComposerQuote,
       removedAttachmentCount: removedAttachment?.attachments.length ?? 0,
       removedAttachmentName:
         removedAttachment?.attachments.length === 1 ? (removedAttachment.attachments[0]?.draft.name ?? "") : "",
@@ -2193,17 +2712,22 @@ export function useConversationController({
       onComposerCompositionEnd,
       cloudSendConfirmation: cloudConsent.dialog,
       onSendMessage: () => sendMessage(),
+      onSteerMessage: () => steerMessage(),
+      steerNotice: steerNoticesByConversationId[activeConversationId] ?? "",
       onRetrySend: () => sendMessage(),
       onStopSend: stopSending,
       composerError: (draftSegments.length ? cloudDisabledReason : "") || composerError,
       managerDirect,
+      queueParticipantIDs,
+      onRestoreQueuedMessage: restoreQueuedMessage,
+      onBeforeRestoreQueuedMessage: planQueuedRestore,
       onRetrySaveDraft: retrySaveRoomDraft,
       onDismissDraftSaveError: dismissRoomDraftSaveError,
       messageActionBusy,
       messageActionFeedback,
       onMessageAction,
       onPreserveMessageAnchor: messageListAutoScroll.preserveAnchor,
-      activeThreadRootID,
+      activeThreadSelection: activeThreadSelection?.roomID === activeConversationId ? activeThreadSelection : null,
       activeThreadView,
       threadLoading,
       threadError: threadError || threadAttachmentWarning,

@@ -12,6 +12,7 @@ import (
 	"csgclaw/internal/apps"
 	"csgclaw/internal/auth"
 	"csgclaw/internal/browser"
+	"csgclaw/internal/channel"
 	csgclawchannel "csgclaw/internal/channel/csgclaw"
 	"csgclaw/internal/channel/csgclaw/notification"
 	"csgclaw/internal/channel/feishu"
@@ -20,6 +21,7 @@ import (
 	"csgclaw/internal/config"
 	"csgclaw/internal/connectors"
 	"csgclaw/internal/conversationresource"
+	"csgclaw/internal/driveworkspace"
 	"csgclaw/internal/dshcli"
 	"csgclaw/internal/identity"
 	"csgclaw/internal/im"
@@ -40,11 +42,13 @@ import (
 	"csgclaw/internal/upgrade"
 	"csgclaw/internal/utils"
 	"csgclaw/internal/version"
+	"csgclaw/internal/winfsp"
 	"csgclaw/internal/worklease"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"net/http"
 	"os"
@@ -58,6 +62,7 @@ import (
 )
 
 type Handler struct {
+	driveUsage                   driveworkspace.UsageCache
 	modelProviderUsage           modelprovider.AccountUsageCache
 	desktopOpenCSGCatalogOnce    sync.Once
 	compactionMu                 sync.Mutex
@@ -99,9 +104,12 @@ type Handler struct {
 	connectors                   *connectors.Service
 	apps                         *apps.Service
 	appPlatformMu                sync.Mutex
+	platformDiscovery            bool
+	platformBatch                []apps.PlatformRegistration // built under appPlatformMu
 	scionLoginMu                 sync.Mutex
 	scionLogins                  map[string]scionLoginAttempt
 	scionCredentialMu            sync.Mutex
+	scionRooms                   scionRooms
 	gitLabConnectorMu            sync.Mutex
 	appPlatformAgents            map[string]string
 	agentRuntimes                *runtimecatalog.Service
@@ -134,6 +142,9 @@ type Handler struct {
 	userInputResponder           UserInputResponder
 	agentEngine                  agentengine.Interface
 	channelBindings              ChannelBindingReconciler
+	channelQueue                 ChannelQueue
+	pendingRestoreOnce           sync.Once
+	channelSteers                ChannelSteerer
 	sessionBindings              *agentsession.Store
 	localDirectoryPicker         func(context.Context) (string, error)
 	workspaceOpener              func(context.Context, string, string, bool) error
@@ -157,6 +168,30 @@ type Handler struct {
 
 type ChannelBindingReconciler interface {
 	RefreshAgentChannel(context.Context, agent.Agent, string) error
+}
+
+// ChannelQueue is the channel-owned backlog for one participant. It is kept
+// separate from Agent Runtime because the worker waits before a turn exists.
+type ChannelQueue interface {
+	SnapshotQueue(ctx context.Context, participantID, roomID, threadRootID string) ([]channel.QueueItem, error)
+	ReserveQueueItem(ctx context.Context, participantID, roomID, threadRootID, messageID string) (channel.QueueItem, error)
+	CommitQueueWithdraw(ctx context.Context, participantID, messageID, outcome string) error
+	CancelQueueWithdraw(ctx context.Context, participantID, messageID string) error
+	PromoteQueueItem(ctx context.Context, participantID, messageID string) error
+}
+
+// ChannelSteerer routes mid-turn guidance to the channel worker that owns the
+// participant. The returned channel carries the runtime's acceptance result.
+type ChannelSteerer interface {
+	SteerParticipant(participantID string, event channel.Event) (<-chan error, error)
+}
+
+// participantWorkReader is the read side of the work registry a Handler is
+// given: it publishes the turns a participant currently owns. Only the lease
+// registry implements it, so callers assert it rather than widen
+// worklease.ParticipantWorkReporter.
+type participantWorkReader interface {
+	ActiveWorkForParticipant(participantID string) []apitypes.ParticipantWorkUpdate
 }
 
 const (
@@ -225,6 +260,9 @@ type workerRuntimeChoiceResponse struct {
 	Installable    bool   `json:"installable,omitempty"`
 	Message        string `json:"message,omitempty"`
 	MessageCode    string `json:"message_code,omitempty"`
+	Version        string `json:"version,omitempty"`
+	Generation     string `json:"generation,omitempty"`
+	Compatible     *bool  `json:"compatible,omitempty"`
 }
 
 type managerRuntimeResponse struct {
@@ -385,6 +423,7 @@ func (r *agentResponse) UnmarshalJSON(data []byte) error {
 
 func agentProfileViewFromAPI(profile apitypes.AgentProfile) agent.AgentProfileView {
 	return agent.AgentProfileView{
+		SpeechRecognition:    modelprovider.CloneSpeechRecognition(profile.SpeechRecognition),
 		ModelProviderID:      profile.ModelProviderID,
 		BaseURL:              profile.BaseURL,
 		APIKeySet:            profile.APIKeySet,
@@ -403,7 +442,8 @@ func agentProfileViewFromAPI(profile apitypes.AgentProfile) agent.AgentProfileVi
 }
 
 func agentProfileViewEmpty(profile agent.AgentProfileView) bool {
-	return strings.TrimSpace(profile.ModelProviderID) == "" &&
+	return profile.SpeechRecognition == nil &&
+		strings.TrimSpace(profile.ModelProviderID) == "" &&
 		strings.TrimSpace(profile.BaseURL) == "" &&
 		!profile.APIKeySet &&
 		strings.TrimSpace(profile.APIKeyPreview) == "" &&
@@ -518,6 +558,10 @@ func (h *Handler) listAgentImageCandidates(w http.ResponseWriter, r *http.Reques
 func (h *Handler) handleLocalDirectoryPicker(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if r.URL.Query().Get("local_client") == "1" && !localWorkspaceClient(r) {
+		w.WriteHeader(http.StatusNotImplemented)
 		return
 	}
 	picker := h.localDirectoryPicker
@@ -664,12 +708,16 @@ func workerRuntimeChoices(ctx context.Context) []workerRuntimeChoiceResponse {
 		choices[0].Message = "Bundled Codex CLI is unavailable"
 		choices[0].MessageCode = "bundled_codex_unavailable"
 	}
-	if _, err := (dshcli.Provider{}).Ensure(ctx); err != nil {
+	if info, err := (dshcli.Provider{}).Resolve(ctx); err != nil {
 		choices[1].Installed = false
 		choices[1].Message = "DeepSeek Harness is not installed"
 		choices[1].MessageCode = "dsh_not_installed"
 	} else {
 		choices[1].Installed = true
+		choices[1].Version = info.Version
+		choices[1].Generation = dshcli.Generation(info.Version)
+		compatible := dshcli.IsSupported(info.Version)
+		choices[1].Compatible = &compatible
 	}
 
 	return choices
@@ -777,6 +825,9 @@ func NewHandlerWithAuth(svc AgentServices, engine agentengine.Interface, imSvc *
 		serverNoAuth:      serverNoAuth,
 		upgradeApply:      upgrade.StartApplyHelper, workspace: svc.Workspace, agentModels: svc.Models, agentRuntime: svc.Runtime,
 	}
+	if imSvc != nil {
+		imSvc.SetScionIssueReplyWriter(h.postScionFinal)
+	}
 	h.configureAgentLifecycle()
 	return h
 }
@@ -841,6 +892,18 @@ func (h *Handler) SetAgentEngine(engine agentengine.Interface, bindings *agentse
 func (h *Handler) SetChannelBindingReconciler(reconciler ChannelBindingReconciler) {
 	if h != nil {
 		h.channelBindings = reconciler
+		if queue, ok := reconciler.(ChannelQueue); ok {
+			h.channelQueue = queue
+		} else {
+			slog.Warn("channel binding reconciler does not expose queue controls", "type", fmt.Sprintf("%T", reconciler))
+			h.channelQueue = nil
+		}
+	}
+}
+
+func (h *Handler) SetChannelSteerer(steerer ChannelSteerer) {
+	if h != nil {
+		h.channelSteers = steerer
 	}
 }
 
@@ -1860,6 +1923,32 @@ func writeAgentGetError(w http.ResponseWriter, err error) {
 }
 
 func writeAgentOperationErrorWithBillingURL(w http.ResponseWriter, err error, defaultStatus int, billingURL string) {
+	for _, rule := range []struct {
+		err    error
+		status int
+	}{
+		{winfsp.ErrCanceled, http.StatusConflict},
+		{winfsp.ErrRestart, http.StatusConflict},
+		{winfsp.ErrUnavailable, http.StatusServiceUnavailable},
+		{driveworkspace.ErrUnmount, http.StatusConflict},
+		{driveworkspace.ErrLoginRequired, http.StatusUnauthorized},
+		{driveworkspace.ErrServiceUnavailable, http.StatusForbidden},
+		{driveworkspace.ErrAccountChanged, http.StatusForbidden},
+		{driveworkspace.ErrDriveDenied, http.StatusForbidden},
+	} {
+		if errors.Is(err, rule.err) {
+			writeCodedAPIError(w, rule.status, rule.err.Error(), rule.err.Error())
+			return
+		}
+	}
+	if errors.Is(err, driveworkspace.ErrMountParent) {
+		writeCodedAPIError(w, http.StatusBadRequest, "drive_mount_parent_unavailable", err.Error())
+		return
+	}
+	if errors.Is(err, driveworkspace.ErrMountUnavailable) {
+		writeCodedAPIError(w, http.StatusServiceUnavailable, driveworkspace.ErrMountUnavailable.Error(), err.Error())
+		return
+	}
 	if errors.Is(err, im.ErrAgentIdentityDeleted) {
 		writeCodedAPIError(w, http.StatusConflict, "agent_identity_deleted", err.Error())
 		return
@@ -2318,18 +2407,19 @@ func agentProfileFromAPI(req *apitypes.CreateAgentProfile) agent.AgentProfile {
 		return agent.AgentProfile{}
 	}
 	return agent.AgentProfile{
-		ImageGeneration: modelprovider.CloneImageGeneration(req.ImageGeneration),
-		VideoGeneration: modelprovider.CloneVideoGeneration(req.VideoGeneration),
-		ModelProviderID: req.ModelProviderID,
-		BaseURL:         req.BaseURL,
-		APIKey:          req.APIKey,
-		Headers:         req.Headers,
-		ModelID:         req.ModelID,
-		AutoProfile:     req.AutoProfile,
-		ReasoningEffort: req.ReasoningEffort,
-		EnableFastMode:  req.EnableFastMode,
-		RequestOptions:  req.RequestOptions,
-		Env:             req.Env,
+		ImageGeneration:   modelprovider.CloneImageGeneration(req.ImageGeneration),
+		VideoGeneration:   modelprovider.CloneVideoGeneration(req.VideoGeneration),
+		SpeechRecognition: modelprovider.CloneSpeechRecognition(req.SpeechRecognition),
+		ModelProviderID:   req.ModelProviderID,
+		BaseURL:           req.BaseURL,
+		APIKey:            req.APIKey,
+		Headers:           req.Headers,
+		ModelID:           req.ModelID,
+		AutoProfile:       req.AutoProfile,
+		ReasoningEffort:   req.ReasoningEffort,
+		EnableFastMode:    req.EnableFastMode,
+		RequestOptions:    req.RequestOptions,
+		Env:               req.Env,
 	}
 }
 
@@ -2353,10 +2443,10 @@ func (h *Handler) handleIMBootstrap(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.URL.Query().Get("view") == "summary" {
-		writeJSON(w, http.StatusOK, h.presentBootstrap(h.im.WorkspaceBootstrap()))
+		writeJSON(w, http.StatusOK, h.presentBootstrap(r, h.im.WorkspaceBootstrap()))
 		return
 	}
-	writeJSON(w, http.StatusOK, h.presentBootstrap(h.im.Bootstrap()))
+	writeJSON(w, http.StatusOK, h.presentBootstrap(r, h.im.Bootstrap()))
 }
 
 func (h *Handler) handleRooms(w http.ResponseWriter, r *http.Request) {
@@ -2370,7 +2460,7 @@ func (h *Handler) handleRooms(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		writeJSON(w, http.StatusOK, channel.ListRooms())
+		writeJSON(w, http.StatusOK, relayViewerFor(r).rooms(channel.ListRooms()))
 	case http.MethodPost:
 		h.handleCreateRoom(w, r)
 	default:
@@ -2438,7 +2528,7 @@ func (h *Handler) handleMessages(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if appRequestAgentID(r) != "" && h.im != nil {
-			if room, ok := h.im.Room(roomID); ok && room.IsAutonomous() {
+			if room, ok := h.im.Room(roomID); ok && room.UsesUnreadNotifications() {
 				public := messages[:0]
 				for _, message := range messages {
 					if !im.IsAgentActivityMessage(message) {
@@ -2458,7 +2548,7 @@ func (h *Handler) handleMessages(w http.ResponseWriter, r *http.Request) {
 			messages = filtered
 		}
 
-		writeJSON(w, http.StatusOK, messages)
+		writeJSON(w, http.StatusOK, relayViewerFor(r).messages(messages))
 	case http.MethodPost:
 		h.handleCreateMessage(w, r)
 	default:
@@ -2493,6 +2583,10 @@ func (h *Handler) handleThreadsByRoomID(w http.ResponseWriter, r *http.Request) 
 			writeIMError(w, err)
 			return
 		}
+		viewer := relayViewerFor(r)
+		for i := range threads.Threads {
+			threads.Threads[i] = viewer.thread(threads.Threads[i])
+		}
 		writeJSON(w, http.StatusOK, threads)
 	case http.MethodPost:
 		var req im.StartThreadRequest
@@ -2508,10 +2602,10 @@ func (h *Handler) handleThreadsByRoomID(w http.ResponseWriter, r *http.Request) 
 		}
 		if created {
 			h.publishThreadEvent(im.EventTypeThreadCreated, thread)
-			writeJSON(w, http.StatusCreated, thread)
+			writeJSON(w, http.StatusCreated, relayViewerFor(r).thread(thread))
 			return
 		}
-		writeJSON(w, http.StatusOK, thread)
+		writeJSON(w, http.StatusOK, relayViewerFor(r).thread(thread))
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
@@ -2541,7 +2635,7 @@ func (h *Handler) handleThreadByID(w http.ResponseWriter, r *http.Request) {
 		writeIMError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, thread)
+	writeJSON(w, http.StatusOK, relayViewerFor(r).thread(thread))
 }
 
 func (h *Handler) handleThreadRelationsByID(w http.ResponseWriter, r *http.Request) {
@@ -2568,6 +2662,7 @@ func (h *Handler) handleThreadRelationsByID(w http.ResponseWriter, r *http.Reque
 		writeIMError(w, err)
 		return
 	}
+	relations.Chunk = relayViewerFor(r).messages(relations.Chunk)
 	writeJSON(w, http.StatusOK, relations)
 }
 
@@ -2614,6 +2709,8 @@ func writeAPIError(w http.ResponseWriter, err error, fallbackStatus int) {
 
 func knownAPIError(err error, fallbackStatus int) (string, int) {
 	switch {
+	case errors.Is(err, agent.ErrDriveSelectionDenied):
+		return "forbidden", http.StatusForbidden
 	case errors.Is(err, errFileReference):
 		return "file_reference_unavailable", fallbackStatus
 	case errors.Is(err, im.ErrTitleRequired):
@@ -2676,6 +2773,21 @@ func (h *Handler) handleLocalRoomByID(w http.ResponseWriter, r *http.Request, id
 			http.Error(w, fmt.Sprintf("decode request: %v", err), http.StatusBadRequest)
 			return
 		}
+		if req.CollaborationGuide != nil || req.CoordinatorID != nil || req.CoordinatorInstructions != nil {
+			room, found := h.im.Room(id)
+			if !found {
+				writeCodedAPIError(w, http.StatusNotFound, "room_not_found", im.ErrRoomNotFound.Error())
+				return
+			}
+			if appRequestAgentID(r) != "" || r.Header.Get("X-CSGClaw-Caller-Agent") != "" || room.Archived || !slices.Contains(room.Members, h.im.CurrentUserID()) {
+				http.Error(w, "active room membership required", http.StatusForbidden)
+				return
+			}
+			if req.CoordinatorID != nil {
+				resolved := h.resolveCSGClawParticipantUserID(*req.CoordinatorID)
+				req.CoordinatorID = &resolved
+			}
+		}
 		if req.Archived != nil && *req.Archived && !h.allowRoomManagement(w, id) {
 			return
 		}
@@ -2692,7 +2804,7 @@ func (h *Handler) handleLocalRoomByID(w http.ResponseWriter, r *http.Request, id
 				writeAgentSessionError(w, 400, "relay_task_text_only", "cloud task configuration is managed by its publisher", nil)
 				return
 			}
-			cfg, err := h.validateTaskConfiguration(room, req.Configuration)
+			cfg, err := h.validateTaskConfiguration(r, room, req.Configuration)
 			if err != nil {
 				writeAPIError(w, err, http.StatusBadRequest)
 				return
@@ -2708,7 +2820,7 @@ func (h *Handler) handleLocalRoomByID(w http.ResponseWriter, r *http.Request, id
 			writeAPIError(w, err, http.StatusBadRequest)
 			return
 		}
-		writeJSON(w, http.StatusOK, room)
+		writeJSON(w, http.StatusOK, relayViewerFor(r).room(room))
 	case http.MethodDelete:
 		if !h.allowRoomManagement(w, id) {
 			return
@@ -2786,7 +2898,7 @@ func (h *Handler) handleClearRoomMessages(w http.ResponseWriter, r *http.Request
 		writeAPIError(w, err, http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, http.StatusOK, room)
+	writeJSON(w, http.StatusOK, relayViewerFor(r).room(room))
 }
 
 func (h *Handler) handleRoomMembersByIDPath(w http.ResponseWriter, r *http.Request) {
@@ -2857,6 +2969,9 @@ func (h *Handler) handleRoomMemberDeletePath(w http.ResponseWriter, r *http.Requ
 		writeAgentSessionError(w, 409, "relay_task_text_only", "cloud task members cannot be changed", nil)
 		return
 	}
+	if room, found := h.im.Room(roomID); found && room.Flow != nil {
+		defer h.scionRooms.lock(roomID)()
+	}
 
 	if h.im != nil && h.roomTaskSvc != nil {
 		if current, found := h.im.Room(roomID); found && current.IsOnDemand() {
@@ -2878,7 +2993,7 @@ func (h *Handler) handleRoomMemberDeletePath(w http.ResponseWriter, r *http.Requ
 	autonomous := false
 	if h.autonomousTasks != nil && h.im != nil {
 		current, ok := h.im.Room(roomID)
-		autonomous = ok && current.IsAutonomous()
+		autonomous = ok && current.UsesUnreadNotifications()
 	}
 	removeMembers := func() error {
 		if autonomous {
@@ -2894,6 +3009,10 @@ func (h *Handler) handleRoomMemberDeletePath(w http.ResponseWriter, r *http.Requ
 		return err
 	}
 	err := h.withAutonomousRoomMutation(roomID, removeMembers)
+	if errors.Is(err, im.ErrUnfinishedFlowStageOwner) {
+		writeCodedAPIError(w, http.StatusConflict, "scion_flow_stage_owner_required", err.Error())
+		return
+	}
 	if err != nil {
 		writeAPIError(w, err, http.StatusBadRequest)
 		return
@@ -2904,7 +3023,7 @@ func (h *Handler) handleRoomMemberDeletePath(w http.ResponseWriter, r *http.Requ
 			return
 		}
 	}
-	writeJSON(w, http.StatusOK, room)
+	writeJSON(w, http.StatusOK, relayViewerFor(r).room(room))
 }
 
 func (h *Handler) handleUserByID(w http.ResponseWriter, r *http.Request) {
@@ -3251,6 +3370,19 @@ func roomHasMember(members []string, id string) bool {
 	return false
 }
 
+// discardUnqueuedPendingMessage removes an outbox row that can no longer be
+// delivered. Callers use it only when they have already established that the
+// message is not visible history, not when one participant merely drops a
+// shared delivery event.
+func (h *Handler) discardUnqueuedPendingMessage(roomID, messageID string) {
+	if h == nil || h.im == nil {
+		return
+	}
+	if _, err := h.im.DeletePendingMessage(roomID, messageID); err != nil && !errors.Is(err, im.ErrMessageNotFound) && !errors.Is(err, im.ErrMessageNotPending) {
+		slog.Warn("discard unqueued pending message failed", "room_id", roomID, "message_id", messageID, "error", err)
+	}
+}
+
 func (h *Handler) handleCreateMessage(w http.ResponseWriter, r *http.Request) {
 	receivedAt := time.Now()
 	channel, ok := h.requireLocalChannel(w)
@@ -3264,12 +3396,15 @@ func (h *Handler) handleCreateMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	for _, ref := range req.FileReferences {
+	for i := range req.FileReferences {
+		ref := &req.FileReferences[i]
 		if ref.Source == "workspace" {
-			if !h.authorizeWorkspaceAccess(w, r) {
+			dir, err := h.workspaceDirectory(r, ref.AgentID, strings.TrimSpace(req.RoomID), "")
+			if err != nil {
+				writeAgentWorkspaceError(w, err)
 				return
 			}
-			break
+			ref.workspace = &dir
 		}
 	}
 	serviceReq, err := req.toServiceRequest()
@@ -3279,6 +3414,7 @@ func (h *Handler) handleCreateMessage(w http.ResponseWriter, r *http.Request) {
 	}
 	serviceReq.DiagnosticStart = receivedAt
 	serviceReq = h.resolveCSGClawParticipantMessageRequest(serviceReq)
+	delete(serviceReq.Metadata, im.ScionIssueNoticeKey)
 	if managementSlash(serviceReq.Content) {
 		if h.im == nil {
 			writeCodedAPIError(w, http.StatusServiceUnavailable, "manager_direct_required", "This command is available only in a direct chat with Manager")
@@ -3371,13 +3507,38 @@ func (h *Handler) handleCreateMessage(w http.ResponseWriter, r *http.Request) {
 				h.publishMessageCreated(room.ID, message.SenderID, message)
 			}
 			h.startCloudTaskLocked(room.ID)
-			writeJSON(w, http.StatusCreated, message)
+			writeJSON(w, http.StatusCreated, relayViewerFor(r).message(message))
 			return
 		}
 	}
 
 	if h.im != nil {
 		if existing, found := h.im.MessageByClientID(serviceReq.RoomID, serviceReq.SenderID, serviceReq.ClientMessageID); found {
+			if existing.Pending {
+				room, roomFound := h.im.Room(serviceReq.RoomID)
+				sender, senderFound := h.im.User(existing.SenderID)
+				if roomFound && senderFound {
+					addressed, enqueued := h.enqueuePendingParticipantMessage(room, sender, existing)
+					if addressed || enqueued {
+						// enqueue reports false when the bridge buffered the event for a
+						// worker that has not subscribed yet. That is accepted backpressure,
+						// not a rejection: the row must stay for the worker to pick up.
+						writeJSON(w, http.StatusAccepted, existing)
+						return
+					}
+				}
+				delivered, changed, deliverErr := h.im.MarkMessageDelivered(serviceReq.RoomID, existing.ID)
+				if deliverErr != nil {
+					writeAPIError(w, deliverErr, http.StatusInternalServerError)
+					return
+				}
+				if changed {
+					h.publishMessageCreatedEvent(serviceReq.RoomID, delivered.SenderID, delivered, true)
+					h.publishThreadUpdated(serviceReq.RoomID, delivered)
+				}
+				writeJSON(w, http.StatusCreated, delivered)
+				return
+			}
 			writeJSON(w, http.StatusCreated, existing)
 			return
 		}
@@ -3397,9 +3558,37 @@ func (h *Handler) handleCreateMessage(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	serviceReq.DeferDelivery = h.shouldDeferParticipantMessage(serviceReq)
 	message, created, err := channel.SendMessageOnce(serviceReq)
 	if err != nil {
 		writeAPIError(w, err, http.StatusBadRequest)
+		return
+	}
+	if message.Pending {
+		room, roomFound := h.im.Room(serviceReq.RoomID)
+		sender, senderFound := h.im.User(message.SenderID)
+		if roomFound && senderFound {
+			addressed, enqueued := h.enqueuePendingParticipantMessage(room, sender, message)
+			if addressed || enqueued {
+				// False from enqueue means the bridge buffered the event until a
+				// worker subscribes; the message is accepted and will be delivered.
+				writeJSON(w, http.StatusAccepted, relayViewerFor(r).message(message))
+				return
+			}
+		}
+		// No agent is addressed: this was a human-only send. Remove the
+		// outbox state immediately instead of leaving a hidden message.
+		delivered, changed, deliverErr := h.im.MarkMessageDelivered(serviceReq.RoomID, message.ID)
+		if deliverErr != nil {
+			writeAPIError(w, deliverErr, http.StatusInternalServerError)
+			return
+		}
+		message = delivered
+		if changed {
+			h.publishMessageCreatedEvent(serviceReq.RoomID, message.SenderID, message, true)
+			h.publishThreadUpdated(serviceReq.RoomID, message)
+		}
+		writeJSON(w, http.StatusCreated, relayViewerFor(r).message(message))
 		return
 	}
 	if created {
@@ -3407,7 +3596,7 @@ func (h *Handler) handleCreateMessage(w http.ResponseWriter, r *http.Request) {
 		h.publishThreadUpdated(serviceReq.RoomID, message)
 		h.handleTeamRoomCommand(r.Context(), serviceReq.RoomID, message.SenderID, message.Content)
 	}
-	writeJSON(w, http.StatusCreated, message)
+	writeJSON(w, http.StatusCreated, relayViewerFor(r).message(message))
 }
 
 func (h *Handler) handleCreateRoom(w http.ResponseWriter, r *http.Request) {
@@ -3420,7 +3609,21 @@ func (h *Handler) handleCreateRoom(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("decode request: %v", err), http.StatusBadRequest)
 		return
 	}
+	if (req.ScionRepository != "" || req.ScionBranch != "") && appRequestAgentID(r) != "" {
+		http.Error(w, "only a user may bind a repository", 403)
+		return
+	}
+	if err := validateScionRoom(&req); err != nil {
+		writeCodedAPIError(w, http.StatusBadRequest, "scion_room_invalid", err.Error())
+		return
+	}
 	if req.CloudAgent != nil {
+		if req.Configuration != nil {
+			if _, err := agent.ResolveTaskDrive(*req.Configuration, false); err != nil {
+				writeAPIError(w, err, http.StatusBadRequest)
+				return
+			}
+		}
 		if err := h.prepareCloudTask(r.Context(), &req); err != nil {
 			writeAgentSessionError(w, 409, "relay_chat_reference_unavailable", err.Error(), nil)
 			return
@@ -3432,6 +3635,13 @@ func (h *Handler) handleCreateRoom(w http.ResponseWriter, r *http.Request) {
 	}
 	req.CreatorID = h.resolveCSGClawParticipantUserID(req.CreatorID)
 	req.MemberIDs = h.resolveCSGClawParticipantUserIDs(req.MemberIDs)
+	if req.Flow != nil {
+		flow := apitypes.CloneFlow(req.Flow)
+		for i := range flow.Stages {
+			flow.Stages[i].Owner = h.resolveCSGClawParticipantUserID(flow.Stages[i].Owner)
+		}
+		req.Flow = flow
+	}
 	if apitypes.NormalizeRoomType(req.Type) == apitypes.RoomTypeOnDemand {
 		if req.ManagerID == "" {
 			req.ManagerID = agent.ManagerParticipantID
@@ -3452,20 +3662,44 @@ func (h *Handler) handleCreateRoom(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err, http.StatusBadRequest)
 		return
 	}
-	if req.Configuration != nil {
-		cfg, err := h.validateTaskConfiguration(apitypes.Room{IsDirect: req.IsDirect, Type: req.Type, Members: req.MemberIDs}, req.Configuration)
+	if req.CloudAgent == nil || req.Configuration != nil {
+		cfg, err := h.validateTaskConfiguration(r, apitypes.Room{IsDirect: req.IsDirect, Type: req.Type, Members: req.MemberIDs, ScionRepository: req.ScionRepository}, req.Configuration)
 		if err != nil {
 			writeAPIError(w, err, http.StatusBadRequest)
 			return
 		}
 		req.Configuration = cfg
 	}
+	if usesScionAgentIdentity(apitypes.Room{Type: req.Type, IsDirect: req.IsDirect, ScionRepository: req.ScionRepository}) {
+		if appRequestAgentID(r) != "" || r.Header.Get("X-CSGClaw-Caller-Agent") != "" ||
+			h.im.ResolveUserID(req.CreatorID) != h.im.ResolveUserID(h.im.CurrentUserID()) {
+			http.Error(w, "a user must authorize Scion room membership", http.StatusForbidden)
+			return
+		}
+		members := req.MemberIDs
+		if req.IsDirect {
+			recipient, err := h.im.ScionDirectAgent(req.CreatorID, members)
+			if err != nil {
+				writeAPIError(w, err, http.StatusBadRequest)
+				return
+			}
+			members = []string{recipient}
+		} else {
+			members = append(slices.Clone(members), req.ManagerID)
+		}
+		h.scionCredentialMu.Lock()
+		defer h.scionCredentialMu.Unlock()
+		if err := h.prepareScionRoomMembers(r.Context(), req.ScionRepository, members); err != nil {
+			scionRoomIdentityError(w, err)
+			return
+		}
+	}
 	room, err := channel.CreateRoom(req)
 	if err != nil {
 		writeAPIError(w, err, http.StatusBadRequest)
 		return
 	}
-	writeJSON(w, http.StatusCreated, room)
+	writeJSON(w, http.StatusCreated, relayViewerFor(r).room(room))
 }
 
 func (h *Handler) handleIMMessages(w http.ResponseWriter, r *http.Request) {
@@ -3524,12 +3758,26 @@ func (h *Handler) handleAddRoomMembers(w http.ResponseWriter, r *http.Request, p
 		writeAgentSessionError(w, 409, "relay_task_text_only", "cloud task members cannot be changed", nil)
 		return
 	}
+	if room, found := h.im.Room(serviceReq.RoomID); found && !room.IsDirect && usesScionAgentIdentity(room) {
+		inviter := h.im.ResolveUserID(serviceReq.InviterID)
+		if appRequestAgentID(r) != "" || r.Header.Get("X-CSGClaw-Caller-Agent") != "" ||
+			inviter != h.im.ResolveUserID(h.im.CurrentUserID()) || !slices.Contains(room.Members, inviter) || room.Archived {
+			http.Error(w, "a room user must authorize Scion room membership", http.StatusForbidden)
+			return
+		}
+		h.scionCredentialMu.Lock()
+		defer h.scionCredentialMu.Unlock()
+		if err := h.prepareScionRoomMembers(r.Context(), room.ScionRepository, serviceReq.UserIDs); err != nil {
+			scionRoomIdentityError(w, err)
+			return
+		}
+	}
 	room, err := channel.AddRoomMembers(serviceReq)
 	if err != nil {
 		writeAPIError(w, err, http.StatusBadRequest)
 		return
 	}
-	writeJSON(w, http.StatusOK, room)
+	writeJSON(w, http.StatusOK, relayViewerFor(r).room(room))
 }
 
 func (h *Handler) handleIMEvents(w http.ResponseWriter, r *http.Request) {
@@ -3586,7 +3834,7 @@ func (h *Handler) handleIMEvents(w http.ResponseWriter, r *http.Request) {
 				imEvents = nil
 				continue
 			}
-			if !writeSSEEvent(w, flusher, presentEvent(evt)) {
+			if !writeSSEEvent(w, flusher, relayViewerFor(r).event(presentEvent(evt))) {
 				return
 			}
 		case evt, ok := <-workEvents:
@@ -3645,11 +3893,11 @@ func roomIDFromQuery(r *http.Request) (string, error) {
 	return roomID, nil
 }
 
-func (h *Handler) presentBootstrap(state im.Bootstrap) imBootstrapResponse {
+func (h *Handler) presentBootstrap(r *http.Request, state im.Bootstrap) imBootstrapResponse {
 	return imBootstrapResponse{
 		CurrentUserID:      state.CurrentUserID,
 		Users:              h.presentUsers(state.Users),
-		Rooms:              state.Rooms,
+		Rooms:              relayViewerFor(r).rooms(state.Rooms),
 		InviteDraftUserIDs: state.InviteDraftUserIDs,
 	}
 }
@@ -4170,7 +4418,9 @@ func profileResponseFromAgentView(view agent.AgentProfileView) apitypes.AgentPro
 	return apitypes.AgentProfile{
 		ImageGeneration:      modelprovider.CloneImageGeneration(view.ImageGeneration),
 		VideoGeneration:      modelprovider.CloneVideoGeneration(view.VideoGeneration),
+		SpeechRecognition:    modelprovider.CloneSpeechRecognition(view.SpeechRecognition),
 		ModelProviderID:      view.ModelProviderID,
+		APIProtocol:          view.APIProtocol,
 		BaseURL:              view.BaseURL,
 		APIKeySet:            view.APIKeySet,
 		APIKeyPreview:        view.APIKeyPreview,
@@ -4262,6 +4512,10 @@ func (h *Handler) reloadIM() error {
 }
 
 func (h *Handler) publishMessageCreated(conversationID, senderID string, message im.Message) {
+	h.publishMessageCreatedEvent(conversationID, senderID, message, false)
+}
+
+func (h *Handler) publishMessageCreatedEvent(conversationID, senderID string, message im.Message, skipParticipantRouting bool) {
 	if h.imBus == nil {
 		return
 	}
@@ -4272,10 +4526,11 @@ func (h *Handler) publishMessageCreated(conversationID, senderID string, message
 	messageCopy := message
 	senderCopy := sender
 	h.imBus.Publish(im.Event{
-		Type:    im.EventTypeMessageCreated,
-		RoomID:  conversationID,
-		Message: &messageCopy,
-		Sender:  &senderCopy,
+		Type:                   im.EventTypeMessageCreated,
+		RoomID:                 conversationID,
+		Message:                &messageCopy,
+		Sender:                 &senderCopy,
+		SkipParticipantRouting: skipParticipantRouting,
 	})
 }
 

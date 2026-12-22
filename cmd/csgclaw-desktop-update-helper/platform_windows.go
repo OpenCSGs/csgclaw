@@ -212,6 +212,39 @@ func windowProcess(window windows.HWND) (uint32, string, bool) {
 	if _, err := windows.GetWindowThreadProcessId(window, &processID); err != nil {
 		return 0, "", false
 	}
+	return processImage(processID)
+}
+
+// Check the entire version tree before the caller removes any files. A
+// background sidecar or runtime may still be running without a window.
+func checkUnusedDirectories(directories []string) error {
+	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
+	if err != nil {
+		return err
+	}
+	defer windows.CloseHandle(snapshot)
+	var entry windows.ProcessEntry32
+	entry.Size = uint32(unsafe.Sizeof(entry))
+	for err = windows.Process32First(snapshot, &entry); err == nil; err = windows.Process32Next(snapshot, &entry) {
+		// Exited processes and protected system processes have no visible image.
+		_, image, ok := processImage(entry.ProcessID)
+		if !ok {
+			continue
+		}
+		for _, directory := range directories {
+			relative, e := filepath.Rel(directory, image)
+			if e == nil && filepath.IsLocal(relative) {
+				return errors.New("previous application version is still running")
+			}
+		}
+	}
+	if errors.Is(err, windows.ERROR_NO_MORE_FILES) {
+		return nil
+	}
+	return err
+}
+
+func processImage(processID uint32) (uint32, string, bool) {
 	handle, err := windows.OpenProcess(
 		windows.PROCESS_QUERY_LIMITED_INFORMATION,
 		false,

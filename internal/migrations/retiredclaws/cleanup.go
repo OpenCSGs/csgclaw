@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"csgclaw/internal/jsonfile"
 	"csgclaw/internal/localstore"
 	"csgclaw/internal/mcpschema"
 	toml "github.com/pelletier/go-toml/v2"
@@ -44,7 +45,9 @@ type cleanupReference struct {
 func CleanupAgentSandboxHomes(ctx context.Context, root string, checkStopped func(context.Context, string) error, configPaths ...string) error {
 	ctx, cancel := context.WithTimeout(ctx, cleanupTimeout)
 	defer cancel()
-	return localstore.WithRootStateLock(func() error { return cleanupAgentSandboxHomes(ctx, root, checkStopped, configPaths) })
+	return localstore.WithRootStateLock(ctx, root, func() error {
+		return cleanupAgentSandboxHomes(ctx, root, checkStopped, configPaths)
+	})
 }
 
 func cleanupAgentSandboxHomes(ctx context.Context, root string, checkStopped func(context.Context, string) error, configPaths []string) error {
@@ -81,7 +84,7 @@ func cleanupAgentSandboxHomes(ctx context.Context, root string, checkStopped fun
 		return err
 	}
 	var state map[string]any
-	if err := json.Unmarshal(data, &state); err != nil {
+	if err := json.Unmarshal(jsonfile.TrimUTF8BOM(data), &state); err != nil {
 		return fmt.Errorf("read retired home cleanup state: %w", err)
 	}
 	agents, _ := state["agents"].(map[string]any)

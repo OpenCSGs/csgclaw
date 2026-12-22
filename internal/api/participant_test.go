@@ -385,14 +385,14 @@ func testWorkerRename(t *testing.T, entry string) {
 		return rec.Body.Bytes()
 	}
 	const collection = "/api/v1/channels/csgclaw/participants"
-	const primary = `{"id":"pt-worker","type":"agent","name":"Original","agent_binding":{"mode":"create","agent_id":"agent-worker","agent":{"from_template":"local.request-worker"}}}`
-	alias := strings.NewReplacer("pt-worker", "pt-alias", "Original", "Alias").Replace(primary)
+	const primary = `{"id":"pt-worker","type":"agent","name":"QA 团队 (v1)","agent_binding":{"mode":"create","agent_id":"agent-worker","agent":{"from_template":"local.request-worker"}}}`
+	alias := strings.NewReplacer("pt-worker", "pt-alias", "QA 团队 (v1)", "Alias").Replace(primary)
 	request(http.MethodPost, collection, primary, http.StatusCreated)
 	request(http.MethodPost, collection, alias, http.StatusCreated)
 	rename := func(name string) *httptest.ResponseRecorder {
 		method, path, body := http.MethodPatch, "/api/v1/agents/agent-worker", `{"name":"`+name+`","description":"Profile update"}`
 		if entry == "participant-post" {
-			method, path, body = http.MethodPost, collection, strings.Replace(primary, "Original", name, 1)
+			method, path, body = http.MethodPost, collection, strings.Replace(primary, "QA 团队 (v1)", name, 1)
 		}
 		rec := httptest.NewRecorder()
 		routes.ServeHTTP(rec, httptest.NewRequest(method, path, strings.NewReader(body)))
@@ -401,12 +401,12 @@ func testWorkerRename(t *testing.T, entry string) {
 	checkOriginal := func() {
 		t.Helper()
 		worker, _ := controller.Agent("agent-worker")
-		if worker.Name != "Original" || worker.Description == "Profile update" {
+		if worker.Name != "QA 团队 (v1)" || worker.Description == "Profile update" {
 			t.Fatalf("worker changed after rejected rename: %q, %q", worker.Name, worker.Description)
 		}
-		for id, display := range map[string]string{"pt-worker": "Original", "pt-alias": "Alias"} {
+		for id, display := range map[string]string{"pt-worker": "QA 团队 (v1)", "pt-alias": "Alias"} {
 			p, _ := h.participant.Get(participant.ChannelCSGClaw, id)
-			if p.AgentName != "Original" || p.Name != display || users.ResolveUserID(display) != p.ChannelUserRef {
+			if p.AgentName != "QA 团队 (v1)" || p.Name != display || users.ResolveUserID(display) != p.ChannelUserRef {
 				t.Fatalf("binding changed after rejected rename: %+v", p)
 			}
 		}
@@ -451,7 +451,7 @@ func testWorkerRename(t *testing.T, entry string) {
 	if rec := rename("Partial"); rec.Code != http.StatusOK {
 		t.Fatalf("retry partial update: HTTP %d %s", rec.Code, rec.Body)
 	}
-	if rec := rename("Renamed"); rec.Code != http.StatusOK {
+	if rec := rename("QA 团队 (v2) 🚀"); rec.Code != http.StatusOK {
 		t.Fatalf("rename: HTTP %d %s", rec.Code, rec.Body)
 	}
 	if entry == "agent-patch" {
@@ -461,7 +461,7 @@ func testWorkerRename(t *testing.T, entry string) {
 	}
 	for _, tc := range []struct{ body, name string }{
 		{alias, "Alias"},
-		{strings.NewReplacer("Original", "Renamed", "agent-worker", "agent-expected").Replace(primary), "Renamed"},
+		{strings.NewReplacer("QA 团队 (v1)", "QA 团队 (v2) 🚀", "agent-worker", "agent-expected").Replace(primary), "QA 团队 (v2) 🚀"},
 	} {
 		if _, err := engine.Agents().SetArchived(t.Context(), "agent-worker", true); err != nil {
 			t.Fatal(err)
@@ -472,12 +472,12 @@ func testWorkerRename(t *testing.T, entry string) {
 		openStore()
 		var item apitypes.Participant
 		body := request(http.MethodPost, collection, tc.body, http.StatusOK)
-		if err := json.Unmarshal(body, &item); err != nil || item.AgentID != "agent-worker" || item.AgentName != "Renamed" ||
+		if err := json.Unmarshal(body, &item); err != nil || item.AgentID != "agent-worker" || item.AgentName != "QA 团队 (v2) 🚀" ||
 			item.Name != tc.name || item.UserName != tc.name {
 			t.Fatalf("recovered binding for %q: %s", tc.name, body)
 		}
 	}
-	if worker, ok := controller.AgentByName("Renamed"); !ok || worker.ID != "agent-worker" {
+	if worker, ok := controller.AgentByName("QA 团队 (v2) 🚀"); !ok || worker.ID != "agent-worker" {
 		t.Fatal("renamed worker is not selectable by name")
 	}
 	if _, ok := controller.Agent("agent-expected"); ok {

@@ -1,0 +1,192 @@
+package im
+
+import (
+	"crypto/sha256"
+	"fmt"
+	"maps"
+	"strings"
+
+	"csgclaw/internal/apitypes"
+)
+
+// Resolve topics created by older versions without rewriting room history.
+func scionTopicID(source string) string {
+	return fmt.Sprintf("scion-topic-%x", sha256.Sum256([]byte(source)))
+}
+
+func scionTopicForSource(room *Room, source string) string {
+	if !room.IsScion() || source == "" {
+		return ""
+	}
+	i := messageIndexByID(room.Messages, source)
+	if i < 0 {
+		return ""
+	}
+	if thread := threadRootID(room.Messages[i]); thread != "" {
+		return thread
+	}
+	if root := scionTopicID(source); messageIndexByID(room.Messages, root) >= 0 {
+		return root
+	}
+	if IsScionCommentNotice(room.Messages[i]) {
+		return scionLinkedTopic(room, ScionIssueNoticeNumber(room.Messages[i]))
+	}
+	if threadIndexByRoot(room.Threads, source) >= 0 {
+		return source
+	}
+	for _, work := range room.ScionWork {
+		if work.ThreadRootID == source {
+			return source
+		}
+	}
+	return ""
+}
+
+// Older rooms could link work created from a comment to the private inbox
+// event itself. Follow those links to the visible request, even across retries.
+func scionLinkedTopic(room *Room, number int) string {
+	for remaining := len(room.ScionIssueLinks); remaining > 0; remaining-- {
+		root := room.ScionIssueLinks[number].ThreadRootID
+		if root == "" {
+			return ""
+		}
+		i := messageIndexByID(room.Messages, root)
+		if i < 0 {
+			return ""
+		}
+		m := room.Messages[i]
+		if !IsScionCommentNotice(m) {
+			return root
+		}
+		number = ScionIssueNoticeNumber(m)
+	}
+	return ""
+}
+
+func (s *Service) ScionIssueTopic(roomID string, number int) string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if room := s.rooms[roomID]; room != nil {
+		return scionLinkedTopic(room, number)
+	}
+	return ""
+}
+
+func (s *Service) ScionReplyTopic(roomID, source string) string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if room := s.rooms[roomID]; room != nil {
+		return scionTopicForSource(room, source)
+	}
+	return ""
+}
+
+// Link new work to an existing conversation message. The coordinator's reply
+// is authored by the coordinator; recording work never sends a chat message.
+func (s *Service) ScionWorkTopic(roomID, source string) (string, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	room := s.rooms[roomID]
+	if room == nil {
+		return "", ErrRoomNotFound
+	}
+	if !room.IsScion() || source == "" {
+		return "", nil
+	}
+	topic := scionWorkTopic(room, source)
+	if topic == "" {
+		return "", fmt.Errorf("the task's source message is unavailable")
+	}
+	return topic, nil
+}
+
+func scionWorkTopic(room *Room, source string) string {
+	if root := scionTopicForSource(room, source); root != "" {
+		return root
+	}
+	if i := messageIndexByID(room.Messages, source); source != "" && i >= 0 && !IsScionCommentNotice(room.Messages[i]) {
+		return source
+	}
+	return ""
+}
+
+// Record only the first task topic and the last verified review number.
+// Subsequent issue notifications and handoffs must not move work to a new topic.
+func (s *Service) LinkScionIssue(roomID string, number int, source string, review int) error {
+	return s.updateScionLink(roomID, number, source, review, nil, nil)
+}
+
+// RecordScionReceipt replaces the reference for one delivery. A new attempt
+// clears both references without forgetting the original task topic.
+func (s *Service) RecordScionReceipt(roomID string, number int, review int, receipt string) error {
+	return s.updateScionLink(roomID, number, "", review, &apitypes.ScionIssueLink{Receipt: receipt}, nil)
+}
+
+func (s *Service) RecordScionLandedHead(roomID string, number int, previous apitypes.ScionIssueLink, receipt, head string) error {
+	return s.updateScionLink(roomID, number, "", previous.Review, &apitypes.ScionIssueLink{Receipt: receipt, LandedHead: head}, &previous)
+}
+
+func (s *Service) updateScionLink(roomID string, number int, source string, review int, receipt, expected *apitypes.ScionIssueLink) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	room := s.rooms[roomID]
+	if room == nil || !room.IsScion() || room.Flow != nil || number <= 0 {
+		return fmt.Errorf("invalid Scion repository issue")
+	}
+	previous := room.ScionIssueLinks
+	link := previous[number]
+	if expected != nil && *expected != link {
+		return fmt.Errorf("Scion delivery changed while verifying the landed review")
+	}
+	if link.ThreadRootID == "" && source != "" {
+		link.ThreadRootID = scionWorkTopic(room, source)
+	}
+	if receipt != nil {
+		link.Receipt, link.Review, link.LandedHead = receipt.Receipt, review, receipt.LandedHead
+	} else if review > 0 {
+		if review != link.Review {
+			link.LandedHead = ""
+		}
+		link.Review = review
+	}
+	if link == previous[number] {
+		return nil
+	}
+	room.ScionIssueLinks = make(map[int]apitypes.ScionIssueLink, len(previous)+1)
+	maps.Copy(room.ScionIssueLinks, previous)
+	room.ScionIssueLinks[number] = link
+	if err := s.saveRoomLocked(*room); err != nil {
+		room.ScionIssueLinks = previous
+		return err
+	}
+	return nil
+}
+
+// Only the current coordinator sends the wrap-up to main chat. Resolve the
+// human from the stored task topic; older room work falls back to its creator.
+func (s *Service) ReportScionResult(roomID, actor, topic, source string, pending bool, body string) (Message, error) {
+	s.mu.RLock()
+	room := s.rooms[roomID]
+	if room == nil || !room.IsScion() || strings.TrimSpace(body) == "" || room.Archived ||
+		s.defaultScionCoordinatorLocked(*room, ScionRoomCoordinator(*room)) != s.resolveRoomUserIDLocked(actor) {
+		s.mu.RUnlock()
+		return Message{}, fmt.Errorf("a Scion coordinator and report body are required")
+	}
+	if topic == "" {
+		topic = scionWorkTopic(room, source)
+	}
+	user := room.CreatedBy
+	for _, message := range room.Messages {
+		if humanRole(s.users[message.SenderID].Role) && (message.ID == topic || scionTopicID(message.ID) == topic) {
+			user = message.SenderID
+			break
+		}
+	}
+	valid := containsUserIDInRoom(*room, user) && humanRole(s.users[user].Role)
+	s.mu.RUnlock()
+	if !valid || topic == "" {
+		return Message{}, fmt.Errorf("no active human requester or task topic for this report")
+	}
+	reportID := fmt.Sprintf("scion-report-%x", sha256.Sum256([]byte(fmt.Sprintf("%s/%s/%t", topic, actor, pending))))
+	return s.DeliverMessage(DeliverMessageRequest{RoomID: roomID, SenderID: actor, MentionID: user, MessageID: reportID, Content: body})
+}

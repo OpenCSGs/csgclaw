@@ -321,6 +321,7 @@ func newNativeSessionModelBridge(t *testing.T, defaultEffort string, officialGat
 	item.AgentProfile = agent.AgentProfile{Provider: agent.ProviderAPI, ModelProviderID: "fixture", ModelID: "model-a", ReasoningEffort: defaultEffort, ProfileComplete: true}
 	if len(officialGateway) > 0 && officialGateway[0] {
 		t.Setenv("HOME", t.TempDir())
+		t.Setenv("USERPROFILE", t.TempDir())
 		store, err := auth.DefaultStore()
 		if err != nil {
 			t.Fatal(err)

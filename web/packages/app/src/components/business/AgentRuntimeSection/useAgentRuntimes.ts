@@ -16,7 +16,7 @@ export type AgentRuntimesController = {
   installError: string;
   installProgress: AgentRuntimeInstallation | null;
   installingRuntime: string;
-  install: (name: string) => Promise<void>;
+  install: (name: string, force?: boolean) => Promise<void>;
   refresh: () => Promise<void>;
   refreshing: boolean;
   runtimes: AgentRuntime[];
@@ -63,7 +63,7 @@ export function useAgentRuntimes(t: TranslateFn): AgentRuntimesController {
   }, [queryClient]);
 
   const install = useCallback(
-    async (name: string) => {
+    async (name: string, force?: boolean) => {
       const runtimeName = String(name || "").trim();
       if (!runtimeName || installingRuntime) {
         return;
@@ -72,7 +72,11 @@ export function useAgentRuntimes(t: TranslateFn): AgentRuntimesController {
       setInstallError("");
       setInstallProgress(null);
       try {
-        const installed = await installAgentRuntime(runtimeName, setInstallProgress);
+        // The card decides whether the action is an install or a forced
+        // reinstall; falling back to the cached flag keeps programmatic
+        // callers working without stale list data blocking a reinstall.
+        const shouldForce = force ?? Boolean(agentRuntimeByName(runtimes, runtimeName)?.installed);
+        const installed = await installAgentRuntime(runtimeName, setInstallProgress, { force: shouldForce });
         queryClient.setQueryData<AgentRuntime[]>(workspaceQueryKeys.agentRuntimes(), (current) =>
           upsertAgentRuntime(current ?? [], installed),
         );
@@ -90,7 +94,7 @@ export function useAgentRuntimes(t: TranslateFn): AgentRuntimesController {
         setInstallingRuntime("");
       }
     },
-    [installingRuntime, queryClient, showNotice, t],
+    [installingRuntime, queryClient, runtimes, showNotice, t],
   );
 
   return {

@@ -107,6 +107,13 @@ describe("useWorkspaceHubController skill deletion", () => {
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
+    queryClient.setQueryData(["workspace", "skill-updates", "", "", ""], {
+      items: [
+        { name: "weather-assistant", error: "skill_update_check_failed" },
+        { name: "alpha", error: "" },
+      ],
+      checkedAt: "2026-12-10T00:00:00Z",
+    });
     const wrapper = ({ children }: { children: ReactNode }) =>
       createElement(QueryClientProvider, { client: queryClient }, children);
 
@@ -130,6 +137,8 @@ describe("useWorkspaceHubController skill deletion", () => {
     });
 
     expect(setSelectedHubSkillName).toHaveBeenCalledWith("alpha");
+    const updates = queryClient.getQueryData<{ items: { name: string }[] }>(["workspace", "skill-updates", "", "", ""]);
+    expect(updates?.items.map((item) => item.name)).toEqual(["alpha"]);
     expect(setSelectedHubSkillPath).toHaveBeenCalledWith("alpha/SKILL.md");
     expect(onSkillDeleted).toHaveBeenCalledWith(skills[0]);
   });

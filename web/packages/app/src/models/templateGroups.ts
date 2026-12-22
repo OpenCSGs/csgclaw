@@ -28,6 +28,29 @@ export function templateAvatar(template: HubTemplate): string {
     : template.avatar?.trim() || "";
 }
 
+export type TemplateCategory = "local" | "cloudOfficial" | "cloudMine" | "cloudThird";
+
+export function templateCategory(template: HubTemplate, username = ""): TemplateCategory {
+  const kind = String(template.source?.kind ?? "")
+    .trim()
+    .toLowerCase();
+  if (kind === "remote") {
+    if (isOfficialTemplate(template)) return "cloudOfficial";
+    const mine = username.trim().toLowerCase();
+    if (mine && templateNamespace(template) === mine) return "cloudMine";
+    return "cloudThird";
+  }
+  return "local";
+}
+
+export function isCloudTemplate(template: HubTemplate): boolean {
+  return (
+    String(template.source?.kind ?? "")
+      .trim()
+      .toLowerCase() === "remote"
+  );
+}
+
 export function templateInGroup(template: HubTemplate, group: TemplateGroup, username = ""): boolean {
   const official = isOfficialTemplate(template);
   const own = Boolean(username.trim()) && templateNamespace(template) === username.trim().toLowerCase();

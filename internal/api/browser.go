@@ -14,6 +14,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+const browserToolControl = "browser_use"
+
 func (h *Handler) browserService() *browser.Service {
 	h.browserMu.Lock()
 	defer h.browserMu.Unlock()

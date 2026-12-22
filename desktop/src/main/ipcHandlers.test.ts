@@ -1,20 +1,29 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { DesktopIPC } from "../shared/desktopBridge.types";
 import type { registerIPCHandlers } from "./ipcHandlers";
 
-function createHarness(response = 0) {
+function createHarness(response = 0, downloads = "") {
   const handlers = new Map<string, (...args: unknown[]) => unknown>();
   const opened: string[] = [];
+  const cleanup: string[] = [];
+  const retention: boolean[] = [];
   const locales: string[] = [];
   let rendererReadyCalls = 0;
   const confirmations: unknown[] = [];
   const origin = "http://127.0.0.1:18080";
   const frame = { url: origin + "/" };
-  const contents = { mainFrame: frame, isDestroyed: () => false };
+  const contents = {
+    mainFrame: frame,
+    isDestroyed: () => false,
+    session: new EventEmitter(),
+    downloadURL: (_url: string) => {},
+  };
   const window = {
     webContents: contents,
     isDestroyed: () => false,
@@ -22,6 +31,7 @@ function createHarness(response = 0) {
     focus: () => {},
   };
   const electron = {
+    app: { getPath: (key: string) => { assert.equal(key, "downloads"); return downloads; } },
     ipcMain: {
       handle: (channel: string, handler: (...args: unknown[]) => unknown) =>
         handlers.set(channel, handler),
@@ -58,11 +68,15 @@ function createHarness(response = 0) {
     () => window as never,
     () => origin,
     {} as never,
-    {} as never,
+    {
+      cleanUpdateStorage: async (kind: string) => { cleanup.push(kind); },
+      installDownloadedUpdate: async (keep: boolean) => { retention.push(keep); },
+    } as never,
     async () => {},
     () => {},
     () => {},
     (locale) => locales.push(locale),
+    () => "en",
     () => { rendererReadyCalls++; },
   );
   const event = { sender: contents, senderFrame: frame };
@@ -73,8 +87,50 @@ function createHarness(response = 0) {
   ) => handlers.get(channel)!(sender, input);
   const invoke = async (input: unknown, sender: unknown = event) =>
     invokeChannel(DesktopIPC.openOAuth, input, sender);
-  return { invoke, invokeChannel, opened, confirmations, locales, rendererReadyCalls: () => rendererReadyCalls };
+  return { invoke, invokeChannel, cleanup, retention, opened, confirmations, locales, contents, rendererReadyCalls: () => rendererReadyCalls };
 }
+
+test("Drive saves are restricted to the trusted window's blobs and plain filenames", async () => {
+  const { invokeChannel } = createHarness();
+  const url = "blob:http://127.0.0.1:18080/01234567-1234-1234-1234-012345678901";
+  const input = { action: "save", url, filename: "notes.md" };
+  const channel = DesktopIPC.driveDownload;
+  await assert.rejects(invokeChannel(channel, input, {}), /sender was rejected/);
+  await assert.rejects(invokeChannel(channel, { ...input, url: url.replace("18080", "80") }), /URL/);
+  for (const filename of ["../notes.md", "..\\notes.md", "C:notes", ".", ""]) {
+    await assert.rejects(invokeChannel(channel, { ...input, filename }), /filename/);
+  }
+});
+
+test("Drive saves wait for completion, preserve existing files and discard canceled data", async (t) => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "drive-download-"));
+  t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+  const { invokeChannel, contents } = createHarness(0, folder);
+  const url = "blob:http://127.0.0.1:18080/01234567-1234-1234-1234-012345678901";
+  const filename = "notes.md";
+  const save = () => invokeChannel(DesktopIPC.driveDownload, { action: "save", url, filename });
+  const item = Object.assign(new EventEmitter(), {
+    getURL: () => url,
+    setSavePath: (target: string) => fs.writeFileSync(target, "new"),
+    cancel: () => item.emit("done", {}, "cancelled"),
+  });
+  contents.downloadURL = (requested) => {
+    assert.equal(requested, url);
+    contents.session.emit("will-download", {}, item, contents);
+  };
+  fs.writeFileSync(path.join(folder, filename), "original");
+  const first = save();
+  assert.equal(fs.existsSync(path.join(folder, "notes (1).md")), false);
+  item.emit("done", {}, "completed");
+  await first;
+  assert.equal(fs.readFileSync(path.join(folder, filename), "utf8"), "original");
+  assert.equal(fs.readFileSync(path.join(folder, "notes (1).md"), "utf8"), "new");
+  const second = save();
+  await invokeChannel(DesktopIPC.driveDownload, { action: "cancel", url });
+  await assert.rejects(second, /cancelled/);
+  assert.equal(contents.session.listenerCount("will-download"), 0);
+  assert.deepEqual(fs.readdirSync(folder).sort(), ["notes (1).md", filename]);
+});
 
 test("locale IPC accepts supported locales only from the trusted main frame", async () => {
   const { invokeChannel, locales } = createHarness();
@@ -185,4 +241,16 @@ test("renderer readiness is accepted only from the trusted main frame", async ()
   assert.equal(rendererReadyCalls(), 0);
   await invokeChannel(DesktopIPC.notifyRendererReady);
   assert.equal(rendererReadyCalls(), 1);
+});
+
+test("only trusted update commands can opt out or clean fixed categories", async () => {
+  const { invokeChannel, cleanup, retention } = createHarness();
+  await assert.rejects(invokeChannel(DesktopIPC.cleanUpdateStorage, "versions", {}), /sender was rejected/);
+  await assert.rejects(invokeChannel(DesktopIPC.cleanUpdateStorage, "../app-0.11.0"), /category/);
+  await invokeChannel(DesktopIPC.cleanUpdateStorage, "cache");
+  assert.deepEqual(cleanup, ["cache"]);
+  for (const choice of [undefined, "false", true, false]) {
+    await invokeChannel(DesktopIPC.installDownloadedUpdate, choice);
+  }
+  assert.deepEqual(retention, [true, true, true, false]);
 });

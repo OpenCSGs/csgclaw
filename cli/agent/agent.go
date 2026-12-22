@@ -42,6 +42,10 @@ func (c cmd) Run(ctx context.Context, run *command.Context, args []string, globa
 	}
 
 	switch args[0] {
+	case "chat", "exec", "run":
+		return c.runConversation(ctx, run, args[0], args[1:], globals)
+	case "tool":
+		return c.runTool(ctx, run, args[1:], globals)
 	case "list":
 		return c.runList(ctx, run, args[1:], globals)
 	case "create":
@@ -66,12 +70,15 @@ func (c cmd) Run(ctx context.Context, run *command.Context, args []string, globa
 
 func (c cmd) usage(run *command.Context) {
 	run.UsageCommandGroup(c, run.Program+" agent <subcommand> [flags]", []string{
+		"chat --agent ID    Chat with an agent",
+		"exec --agent ID    Execute one turn (alias: run)",
 		"list               List agents",
 		"create             Create an agent",
 		"get --id ID        Show an agent",
 		"update --id ID     Edit metadata, runtime, model, environment or instructions",
 		"archive-impact --id ID  Show the effects of archiving",
 		"instructions       Read or update effective instructions",
+		"tool               List, show, enable or disable runtime tool controls",
 		"skill              List, add, enable or remove Agent skills",
 		"mcp                List, add, enable or remove tool connectors",
 		"knowledge          List, add, enable or remove knowledge bases",

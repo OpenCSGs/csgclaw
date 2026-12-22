@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -68,13 +69,32 @@ func TestCompleteCallbackStoresCredentials(t *testing.T) {
 	}
 
 	returnURL := "http://127.0.0.1:18080/#/dms/room-1"
-	redirectURL, err := service.CompleteCallback(context.Background(), url.Values{
+	values := url.Values{
 		"jwt_token":           []string{testJWT("alice", "user-1")},
 		"return_url":          []string{returnURL},
 		"opencsg_base_url":    []string{"https://opencsg-stg.com"},
 		"csghub_base_url":     []string{api.URL + "/"},
 		"ai_gateway_base_url": []string{"https://aigateway.opencsg-stg.com"},
-	})
+	}
+	if err := store.Save(Record{Tokens: Tokens{AccessToken: "old"}, Account: Account{UserID: "previous", UserUUID: "previous-uuid", BaseURL: api.URL}}); err != nil {
+		t.Fatal(err)
+	}
+	blocked := errors.New("cannot release previous workspace")
+	service.ChangeAccount = func(_ context.Context, next Account, _ func() error) error {
+		if next.UserID != "alice" || next.UserUUID != "user-1" {
+			t.Fatalf("new account identity: %q", next.UserID)
+		}
+		return blocked
+	}
+	if _, err := service.completeCallback(t.Context(), values); !errors.Is(err, blocked) {
+		t.Fatalf("callback before unmount: %v", err)
+	}
+	previous, found, err := store.Load()
+	if err != nil || !found || previous.Account.UserID != "previous" || previous.Tokens.AccessToken != "old" {
+		t.Fatal("previous credentials changed", err)
+	}
+	service.ChangeAccount = nil
+	redirectURL, err := service.completeCallback(t.Context(), values)
 	if err != nil {
 		t.Fatalf("CompleteCallback() error = %v", err)
 	}
@@ -153,7 +173,7 @@ func TestCompleteCallbackDerivesEnvironmentFromSiteAIGatewayBaseURL(t *testing.T
 
 	store := newTestStore(t)
 	service := &Service{Store: store, HTTPClient: api.Client()}
-	redirectURL, err := service.CompleteCallback(context.Background(), url.Values{
+	redirectURL, err := service.completeCallback(context.Background(), url.Values{
 		"jwt_token":           []string{testJWT("alice", "user-1")},
 		"ai_gateway_base_url": []string{api.URL + "/aigateway/v1"},
 	})
@@ -210,6 +230,7 @@ func TestCallbackEnvironmentDerivesStageBaseURLFromAIGatewayPath(t *testing.T) {
 
 func TestLoginUsesOpenCSGSSOCallbackURL(t *testing.T) {
 	service := &Service{
+		HTTPClient:     loginClient(http.NotFound),
 		OpenCSGBaseURL: "https://opencsg.example.test",
 	}
 
@@ -218,9 +239,9 @@ func TestLoginUsesOpenCSGSSOCallbackURL(t *testing.T) {
 	login, err := service.Login(context.Background(), LoginOptions{
 		ReturnURL:        returnURL,
 		CallbackURL:      callbackURL,
-		OpenCSGBaseURL:   "https://opencsg-stg.com",
-		CSGHubBaseURL:    "https://opencsg-stg.com/",
-		AIGatewayBaseURL: "https://opencsg-stg.com/aigateway",
+		OpenCSGBaseURL:   "https://custom.example.test",
+		CSGHubBaseURL:    "https://custom.example.test/",
+		AIGatewayBaseURL: "https://custom.example.test/aigateway",
 	})
 	if err != nil {
 		t.Fatalf("Login() error = %v", err)
@@ -230,7 +251,7 @@ func TestLoginUsesOpenCSGSSOCallbackURL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse LoginURL: %v", err)
 	}
-	if got := parsedLogin.Scheme + "://" + parsedLogin.Host + parsedLogin.Path; got != "https://opencsg-stg.com/sso/login" {
+	if got := parsedLogin.Scheme + "://" + parsedLogin.Host + parsedLogin.Path; got != "https://custom.example.test/sso/login" {
 		t.Fatalf("login URL base = %q", got)
 	}
 	redirectURL := parsedLogin.Query().Get("redirect_url")
@@ -251,20 +272,20 @@ func TestLoginUsesOpenCSGSSOCallbackURL(t *testing.T) {
 	if got := values.Get("return_url"); got != returnURL {
 		t.Fatalf("return_url = %q, want %q", got, returnURL)
 	}
-	if got := values.Get("opencsg_base_url"); got != "https://opencsg-stg.com" {
+	if got := values.Get("opencsg_base_url"); got != "https://custom.example.test" {
 		t.Fatalf("opencsg_base_url = %q", got)
 	}
-	if got := values.Get("csghub_base_url"); got != "https://opencsg-stg.com" {
+	if got := values.Get("csghub_base_url"); got != "https://custom.example.test" {
 		t.Fatalf("csghub_base_url = %q", got)
 	}
-	if got := values.Get("ai_gateway_base_url"); got != "https://opencsg-stg.com/aigateway/v1" {
+	if got := values.Get("ai_gateway_base_url"); got != "https://custom.example.test/aigateway/v1" {
 		t.Fatalf("ai_gateway_base_url = %q", got)
 	}
 }
 
 func TestLoginUsesAdvertisedCallbackAndReturnURLs(t *testing.T) {
-	service := &Service{}
-	advertiseBaseURL := "https://opencsg-stg.com/aigateway/v1/sandboxes/jared-1784118727"
+	service := &Service{HTTPClient: loginClient(http.NotFound)}
+	advertiseBaseURL := "https://custom.example.test/aigateway/v1/sandboxes/jared-1784118727"
 	returnURL := advertiseBaseURL + "/#/workspace"
 	callbackURL := advertiseBaseURL + "/api/v1/auth/callback"
 
@@ -272,7 +293,7 @@ func TestLoginUsesAdvertisedCallbackAndReturnURLs(t *testing.T) {
 		ReturnURL:        returnURL,
 		CallbackURL:      callbackURL,
 		AdvertiseBaseURL: advertiseBaseURL,
-		OpenCSGBaseURL:   "https://opencsg-stg.com",
+		OpenCSGBaseURL:   "https://custom.example.test",
 	})
 	if err != nil {
 		t.Fatalf("Login() error = %v", err)
@@ -295,7 +316,7 @@ func TestLoginUsesAdvertisedCallbackAndReturnURLs(t *testing.T) {
 
 func TestCallbackReadsPackedAuthState(t *testing.T) {
 	returnURL := "http://127.0.0.1:18080/#/dms/room-1783408363036922000"
-	callbackURL := callbackURLWithAuthState("http://127.0.0.1:18080/api/v1/auth/callback", authEnvironment{
+	callbackURL := callbackURLWithAuthState("http://127.0.0.1:18080/api/v1/auth/callback", Environment{
 		OpenCSGBaseURL:   "https://opencsg-stg.com",
 		CSGHubBaseURL:    "https://opencsg-stg.com",
 		AIGatewayBaseURL: "https://opencsg-stg.com/aigateway/v1",
@@ -325,7 +346,7 @@ func TestCallbackReadsPackedAuthState(t *testing.T) {
 
 func TestPackedAuthStateSurvivesUnescapedOAuthState(t *testing.T) {
 	returnURL := "http://127.0.0.1:18080/#/tasks"
-	callbackURL := callbackURLWithAuthState("http://127.0.0.1:18080/api/v1/auth/callback", authEnvironment{
+	callbackURL := callbackURLWithAuthState("http://127.0.0.1:18080/api/v1/auth/callback", Environment{
 		OpenCSGBaseURL:   "https://opencsg-stg.com",
 		CSGHubBaseURL:    "https://opencsg-stg.com",
 		AIGatewayBaseURL: "https://opencsg-stg.com/aigateway/v1",
@@ -351,25 +372,18 @@ func TestPackedAuthStateSurvivesUnescapedOAuthState(t *testing.T) {
 	}
 }
 
-func TestLoginDerivesStageEnvironmentFromOpenCSGBaseURL(t *testing.T) {
-	service := &Service{}
-
-	login, err := service.Login(context.Background(), LoginOptions{
-		CallbackURL:    "http://127.0.0.1:18080/api/v1/auth/callback",
-		OpenCSGBaseURL: "https://opencsg-stg.com",
-	})
-	if err != nil {
-		t.Fatalf("Login() error = %v", err)
+func TestProductionLoginAndCallbackUseSiteForHub(t *testing.T) {
+	const site = "https://opencsg.com"
+	want := Environment{site, site, DefaultAIGatewayBaseURL}
+	if got := DefaultEnvironment(); got != want {
+		t.Fatalf("default environment = %+v, want %+v", got, want)
 	}
-	values := loginCallbackQuery(t, login.LoginURL)
-	if got := values.Get("opencsg_base_url"); got != "https://opencsg-stg.com" {
-		t.Fatalf("opencsg_base_url = %q", got)
+	s := &Service{}
+	if got, err := s.loginEnvironment(LoginOptions{OpenCSGBaseURL: site + "/"}); err != nil || got != want {
+		t.Fatalf("login environment = %+v, %v, want %+v", got, err, want)
 	}
-	if got := values.Get("csghub_base_url"); got != "https://opencsg-stg.com" {
-		t.Fatalf("csghub_base_url = %q", got)
-	}
-	if got := values.Get("ai_gateway_base_url"); got != "https://opencsg-stg.com/aigateway/v1" {
-		t.Fatalf("ai_gateway_base_url = %q", got)
+	if got, err := s.callbackEnvironment(url.Values{"opencsg_base_url": {site}}); err != nil || got != want {
+		t.Fatalf("callback environment = %+v, %v, want %+v", got, err, want)
 	}
 }
 
@@ -603,6 +617,15 @@ func TestLogoutDeletesAuth(t *testing.T) {
 	}
 	service := &Service{Store: store}
 
+	unavailable := errors.New("mount busy")
+	service.ChangeAccount = func(context.Context, Account, func() error) error { return unavailable }
+	if _, err := service.Logout(t.Context()); !errors.Is(err, unavailable) {
+		t.Fatal(err)
+	}
+	if _, found, err := store.Load(); err != nil || !found {
+		t.Fatal("login was removed before unmount", err)
+	}
+	service.ChangeAccount = nil
 	status, err := service.Logout(context.Background())
 	if err != nil {
 		t.Fatalf("Logout() error = %v", err)

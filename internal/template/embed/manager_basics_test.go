@@ -140,7 +140,15 @@ func TestManagerScheduledTaskSkillIsEmbedded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(instructions), "skills/scheduled-tasks/SKILL.md") {
+	if !strings.Contains(string(instructions), "use the `scheduled-tasks` skill") {
 		t.Fatal("missing scheduling route")
+	}
+}
+
+func TestManagerRetiredSkillsAreNotEmbedded(t *testing.T) {
+	for _, name := range []string{"agent-creator", "agent-management"} {
+		if _, err := fs.Stat(FS(), path.Join(CodexManagerRoot, SkillsDirName, name)); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("retired Manager skill %q: %v", name, err)
+		}
 	}
 }

@@ -68,13 +68,9 @@ describe("TeamDetailPane", () => {
     expect(screen.queryByRole("button", { name: "teamGuideFillTemplate" })).not.toBeInTheDocument();
   });
 
-  it("places the collaboration guide between members and parent tasks", () => {
+  it("shows only members and the collaboration guide", () => {
     render(<TeamDetailPane team={team} t={t} />);
-    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
-      "teamMembersTab",
-      "teamGuideTab",
-      "teamRecordsTab",
-    ]);
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["teamMembersTab", "teamGuideTab"]);
   });
 
   it("grows the guide editor with content and shrinks it after clearing", async () => {

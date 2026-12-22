@@ -45,6 +45,7 @@ import {
   updateAgentRequest,
 } from "@/api/agents";
 import { createUserRequest } from "@/api/im";
+import { fetchAuthStatus } from "@/api/auth";
 import { publishAgentTemplateRequest, publishHubTemplateToCommunityRequest } from "@/api/hub";
 import { fetchAgentMCPServerSourceStatus } from "@/api/mcp";
 import { patchCsgclawUserRequest } from "@/api/participants";
@@ -83,6 +84,8 @@ vi.mock("react-router-dom", async () => {
     useBlocker: () => ({ ...navigationBlockerMock.current }),
   };
 });
+
+vi.mock("@/api/auth", () => ({ fetchAuthStatus: vi.fn() }));
 
 vi.mock("@/api/tasks", async () => {
   const actual = await vi.importActual<typeof import("@/api/tasks")>("@/api/tasks");
@@ -385,6 +388,7 @@ describe("useAgentController", () => {
     vi.mocked(fetchAgent).mockReset();
     vi.mocked(fetchAgentProfile).mockReset();
     vi.mocked(fetchAgentProfileDefaults).mockReset();
+    vi.mocked(fetchAuthStatus).mockReset();
     vi.mocked(fetchAgentProfileModels).mockReset();
     vi.mocked(batchAddAgentSkillsRequest).mockReset();
     vi.mocked(createBotRequest).mockReset();
@@ -541,32 +545,42 @@ describe("useAgentController", () => {
     window.localStorage.removeItem(feishuRegistrationStorageKey);
   });
 
-  it("keeps background model authentication failures inline until the user retries", async () => {
-    const authenticationError = { status: 401, code: "auth_required", message: "Sign in required" };
-    const opencsgProfile = { ...profile, provider: "opencsg", model_provider_id: "opencsg" };
-    const agent = { ...oldAgent, provider: "opencsg", model_provider_id: "opencsg", agent_profile: opencsgProfile };
-    vi.mocked(fetchAgent).mockReset().mockResolvedValue(agent);
-    vi.mocked(fetchAgentProfile).mockResolvedValue(opencsgProfile);
-    vi.mocked(fetchAgentProfileModels).mockRejectedValue(authenticationError);
-    const login = vi.fn(async () => {});
-    const status = { ...emptyAuthStatus(), authenticated: true, logged_in_at: "2026-10-14T00:00:00Z" };
-    const { result } = renderHook(
-      () => {
-        const guard = useOpenCSGAuthGuard({ login, status });
-        const { controller } = useAgentControllerHarness({ agents: [agent], openCSGAuthGuard: guard });
-        return { controller, guard };
-      },
-      { wrapper: createWrapper() },
-    );
-    await waitFor(() => expect(result.current.controller.agentViewProps.modelError).toEqual(authenticationError));
-    expect(result.current.guard.dialogOpen).toBe(false);
-    expect(result.current.controller.agentViewProps.item?.id).toBe(agent.id);
-    act(() => {
-      result.current.controller.agentViewProps.onRetryModels();
-    });
-    expect(result.current.guard.dialogOpen).toBe(true);
-    expect(login).not.toHaveBeenCalled();
-  });
+  it.each([true, false])(
+    "checks the OpenCSG login after a model probe returns 401 (authenticated=%s)",
+    async (authenticated) => {
+      vi.mocked(fetchAuthStatus).mockResolvedValueOnce({ authenticated });
+      const authenticationError = { status: 401, code: "auth_required", message: "Sign in required" };
+      const opencsgProfile = { ...profile, provider: "opencsg", model_provider_id: "opencsg" };
+      const agent = { ...oldAgent, provider: "opencsg", model_provider_id: "opencsg", agent_profile: opencsgProfile };
+      vi.mocked(fetchAgent).mockReset().mockResolvedValue(agent);
+      vi.mocked(fetchAgentProfile).mockResolvedValue(opencsgProfile);
+      vi.mocked(fetchAgentProfileModels).mockRejectedValue(authenticationError);
+      const login = vi.fn(async () => {});
+      const status = { ...emptyAuthStatus(), authenticated: true, logged_in_at: "2026-10-14T00:00:00Z" };
+      const { result } = renderHook(
+        () => {
+          const guard = useOpenCSGAuthGuard({ login, status });
+          const { controller } = useAgentControllerHarness({ agents: [agent], openCSGAuthGuard: guard });
+          return { controller, guard };
+        },
+        { wrapper: createWrapper() },
+      );
+      await waitFor(() => expect(result.current.controller.agentViewProps.modelError).toEqual(authenticationError));
+      await waitFor(() => expect(fetchAuthStatus).toHaveBeenCalledOnce());
+      expect(result.current.guard.authenticated).toBe(authenticated);
+      expect(result.current.guard.dialogOpen).toBe(false);
+      expect(result.current.controller.agentViewProps.item?.id).toBe(agent.id);
+      vi.mocked(fetchAgentProfileModels)
+        .mockClear()
+        .mockResolvedValue({ models: ["valid-model"] });
+      await act(async () => {
+        await result.current.controller.agentViewProps.onRetryModels();
+      });
+      expect(fetchAgentProfileModels).toHaveBeenCalledTimes(authenticated ? 1 : 0);
+      expect(result.current.guard.dialogOpen).toBe(!authenticated);
+      expect(login).not.toHaveBeenCalled();
+    },
+  );
 
   it("prefills the selected agent page draft before full agent/profile requests finish", async () => {
     vi.mocked(fetchAgent).mockReset();
@@ -1514,7 +1528,7 @@ describe("useAgentController", () => {
     const authGuard = {
       ...openCSGAuthGuardStub(false),
       requireAuthentication: vi.fn(() => false),
-      handleAuthenticationError: vi.fn(() => true),
+      handleAuthenticationError: vi.fn(async () => true),
     };
     const { result } = renderHook(
       () => useAgentControllerHarness({ agents: [agent], openCSGAuthGuard: authGuard }).controller,
@@ -1706,7 +1720,7 @@ describe("useAgentController", () => {
     expect(publishHubTemplateToCommunityRequest).toHaveBeenCalledWith(local.id, true);
     expect(result.current.setSelectedHubTemplateId).toHaveBeenCalledWith(remote.id);
     expect(result.current.navigatePane).toHaveBeenCalledWith({ type: WorkspacePaneTypes.agent, id: "" }, [], {
-      search: "?tab=templates&filter=personal&template=alice%2FReviewer",
+      search: "?tab=templates&filter=mine&template=alice%2FReviewer",
     });
   });
 
@@ -1757,7 +1771,7 @@ describe("useAgentController", () => {
       expect(result.current.refreshHubTemplates).toHaveBeenCalledOnce();
       expect(result.current.setSelectedHubTemplateId).toHaveBeenCalledWith("local.Reviewer");
       expect(result.current.navigatePane).toHaveBeenCalledWith({ type: WorkspacePaneTypes.agent, id: "" }, [], {
-        search: "?tab=templates&filter=personal&template=local.Reviewer",
+        search: "?tab=templates&filter=local&template=local.Reviewer",
       });
       workspaceInstructions = "corrected AGENTS.md instructions";
       await act(async () => {
@@ -1826,7 +1840,7 @@ describe("useAgentController", () => {
     expect(publishHubTemplateToCommunityRequest).not.toHaveBeenCalled();
     expect(result.current.setSelectedHubTemplateId).toHaveBeenCalledWith("local.Reviewer");
     expect(result.current.navigatePane).toHaveBeenCalledWith({ type: WorkspacePaneTypes.agent, id: "" }, [], {
-      search: "?tab=templates&filter=personal&template=local.Reviewer",
+      search: "?tab=templates&filter=local&template=local.Reviewer",
     });
   });
 

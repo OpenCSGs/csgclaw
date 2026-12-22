@@ -8,6 +8,7 @@ import {
 } from "@/models/agents";
 import { resourceMessageText } from "./conversationResources";
 import type { TaskConfiguration } from "@/models/taskConfiguration";
+import type { CollaborationFlow } from "@/models/scionFlow";
 import { newerProgressMessage } from "@/models/turnProgress";
 import { normalizeContextUsage, latestContextUsage, type ContextUsage } from "@/models/modelMetadata";
 import { flattenMentionText } from "@/components/business/MessageContent/mentions";
@@ -128,6 +129,7 @@ export type IMMessage = {
   kind?: string | null;
   metadata?: Record<string, unknown> | null;
   mentions?: MessageMention[] | null;
+  pending?: boolean;
   relates_to?: MessageRelation | null;
   sender_id?: string | null;
   thread?: ThreadSummary | null;
@@ -173,8 +175,14 @@ export type IMConversation = {
   created_by?: string;
   cloud_agent?: { agent_id: string; connection_id: string; user_id: string };
   configuration?: TaskConfiguration;
+  scion_repository?: string;
+  scion_branch?: string;
+  flow?: CollaborationFlow;
   source_team_id?: string;
   collaboration_guide?: string;
+  coordinator_id?: string;
+  coordinator_instructions?: string;
+  coordinator_default_instructions?: string;
   archived?: boolean;
   pinned?: boolean;
   custom_title?: boolean;
@@ -203,6 +211,7 @@ export const RoomTypes = {
   free: "free",
   onDemand: "on_demand",
   autonomous: "autonomous",
+  scion: "scion",
 } as const;
 
 export type RoomType = (typeof RoomTypes)[keyof typeof RoomTypes];
@@ -217,7 +226,7 @@ export type ParticipantWorkStage = "preparing_reply" | "thinking" | "running_too
 
 export type ParticipantWorkUpdate = {
   server_time_ms?: number;
-  capabilities?: Array<"thinking_status_v1" | "turn_stop_v1" | "work_stage_v1"> | null;
+  capabilities?: Array<"thinking_status_v1" | "turn_stop_v1" | "work_stage_v1" | "turn_steer_v1"> | null;
   expires_at: string;
   kind: "agent_turn";
   lease_id: string;
@@ -274,6 +283,9 @@ export type IMServerEvent = {
   user?: IMUser | null;
   work?: ParticipantWorkUpdate | null;
 };
+
+// Each explicit open gets a new selection, even when it targets the same root.
+export type ThreadSelection = { roomID: string; rootID: string };
 
 export type ThreadView = {
   context?: IMMessage[] | null;
@@ -625,6 +637,46 @@ export function formatEventMessage(
     return "";
   }
   const event = message.event;
+  if (event?.key === "scion_issue_changed") {
+    const t = createTranslator(isChineseLocale(locale) ? "zh" : "en");
+    const data = message.metadata;
+    const actor = userDisplayName(event.actor_id || message.sender_id, usersById);
+    const issue = [event.title, typeof data?.issue_title === "string" && data.issue_title].filter(Boolean).join(" ");
+    const owner = typeof data?.issue_assignee === "string" ? userDisplayName(data.issue_assignee, usersById) : "";
+    const action = String(data?.scion_action || "");
+    const actions = {
+      creation_unconfirmed: "scionCreationUnconfirmed",
+      created: owner ? "scionEventAssigned" : "scionEventCreated",
+      claimed: "scionEventClaimed",
+      released: "scionEventReleased",
+      delivered: "scionEventDelivered",
+      closed: "scionEventClosed",
+      not_planned: "scionEventNotPlanned",
+      reopened: "scionEventReopened",
+    } as const;
+    const stages = {
+      ready: "scionReady",
+      plan: "scionPlanStage",
+      impl: "scionImplStage",
+      test: "scionTestStage",
+      review: "scionReviewStage",
+      done: "flowStatus_done",
+      blocked: "scionBlocked",
+      auto: "scionEventAuto",
+    } as const;
+    if (Object.hasOwn(actions, action)) return t(actions[action as keyof typeof actions], { actor, issue, owner });
+    if (Object.hasOwn(stages, action))
+      return t("scionEventStage", { actor, issue, stage: t(stages[action as keyof typeof stages]) });
+    return message.content || "";
+  }
+  if (event?.key === "scion_issue_mentioned") {
+    const chinese = isChineseLocale(locale);
+    return createTranslator(chinese ? "zh" : "en")("scionIssueMentionEvent", {
+      actor: userDisplayName(event.actor_id || message.sender_id, usersById),
+      issue: event.title || "",
+      targets: (event.target_ids || []).map((id) => userDisplayName(id, usersById)).join(chinese ? "、" : ", "),
+    });
+  }
   if (event?.key && localizedRoomEventKeys.has(event.key)) {
     const actor = userDisplayName(event.actor_id || message.sender_id, usersById);
     const targets = (event.target_ids || [])
@@ -873,12 +925,18 @@ export function isDirectConversation(conversation: { is_direct?: boolean | null 
   return Boolean(conversation?.is_direct);
 }
 
-export function roomType(conversation: { type?: RoomType | null } | null | undefined): RoomType {
-  return conversation?.type === RoomTypes.autonomous
-    ? RoomTypes.autonomous
-    : conversation?.type === RoomTypes.onDemand
-      ? RoomTypes.onDemand
-      : RoomTypes.free;
+type RoomMode = Pick<IMConversation, "type" | "is_direct">;
+
+export function roomType(conversation: RoomMode | null | undefined): RoomType {
+  const type = conversation?.type;
+  return type === RoomTypes.autonomous || type === RoomTypes.onDemand || type === RoomTypes.scion
+    ? type
+    : RoomTypes.free;
+}
+
+export function usesUnreadNotifications(conversation: RoomMode | null | undefined): boolean {
+  const type = roomType(conversation);
+  return !conversation?.is_direct && (type === RoomTypes.autonomous || type === RoomTypes.scion);
 }
 
 export function isOnDemandConversation(conversation: { type?: RoomType | null } | null | undefined): boolean {
@@ -1382,8 +1440,7 @@ export function summarizeConversation(room: IMConversation): IMConversation {
     !old?.created_at || !m.created_at || Date.parse(m.created_at) >= Date.parse(old.created_at);
   for (const m of room.messages) {
     if (newer(m, last)) last = m;
-    if ((room.type !== RoomTypes.autonomous || !isAutonomousCoordinationNotice(m)) && newer(m, lastPublic))
-      lastPublic = m;
+    if ((!usesUnreadNotifications(room) || !isAutonomousCoordinationNotice(m)) && newer(m, lastPublic)) lastPublic = m;
   }
   const messages = lastPublic && lastPublic !== last ? [workspacePreview(lastPublic)] : [];
   if (last) messages.push(workspacePreview(last));
@@ -1548,6 +1605,12 @@ export function mergeRoomMetadataUpdateInData<T extends IMData | null | undefine
           custom_title: Boolean(conversation.custom_title),
           archived: Boolean(conversation.archived),
           pinned: Boolean(conversation.pinned),
+          flow: conversation.flow ?? item.flow,
+          coordinator_id: conversation.coordinator_id ?? item.coordinator_id,
+          coordinator_instructions: conversation.coordinator_instructions,
+          coordinator_default_instructions:
+            conversation.coordinator_default_instructions ?? item.coordinator_default_instructions,
+          collaboration_guide: conversation.collaboration_guide,
           configuration: conversation.configuration,
           notify_all_agents: conversation.notify_all_agents ?? item.notify_all_agents,
           autonomous_state: conversation.autonomous_state,

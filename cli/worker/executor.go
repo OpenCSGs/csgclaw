@@ -1,0 +1,698 @@
+package worker
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"csgclaw/internal/agentengine/contract"
+	"github.com/gorilla/websocket"
+)
+
+type agentSpec struct {
+	ID           string `json:"agent_id"`
+	Name         string `json:"name"`
+	Adapter      string `json:"adapter"`
+	Instructions string `json:"instructions"`
+	Generation   int64  `json:"generation"`
+}
+
+type frame struct {
+	NativeSession string          `json:"native_session,omitempty"`
+	NativeTurn    string          `json:"native_turn,omitempty"`
+	View          string          `json:"view,omitempty"`
+	Before        string          `json:"before,omitempty"`
+	Limit         int             `json:"limit,omitempty"`
+	Type          string          `json:"type"`
+	Agent         string          `json:"agent_id,omitempty"`
+	Session       string          `json:"session_id,omitempty"`
+	Run           string          `json:"response_id,omitempty"`
+	Interaction   string          `json:"interaction_id,omitempty"`
+	Request       string          `json:"request_id,omitempty"`
+	Generation    int64           `json:"generation,omitempty"`
+	Sequence      uint64          `json:"sequence,omitempty"`
+	Status        string          `json:"status,omitempty"`
+	ErrorCode     string          `json:"error_code,omitempty"`
+	Deadline      *time.Time      `json:"deadline,omitempty"`
+	Files         []string        `json:"attachment_ids,omitempty"`
+	Input         string          `json:"input,omitempty"`
+	Spec          *agentSpec      `json:"spec,omitempty"`
+	Body          json.RawMessage `json:"body,omitempty"`
+}
+
+var safeID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,96}$`)
+
+type executor struct {
+	history     func(context.Context, string, string, string) (contract.NativeHistory, error)
+	engine      contract.Interface
+	start       func(context.Context, string) error
+	state       string
+	files       *attachmentTransport
+	mcp         map[string]contract.MCPServerConfig
+	model       contract.ModelSpec
+	ready       atomic.Bool
+	mu          sync.Mutex
+	active      *runningTurn
+	assigned    string
+	adapter     string
+	generation  int64
+	answers     map[string][32]byte
+	answerOrder []string
+}
+
+type historyItem struct {
+	NativeSession string                `json:"native_session,omitempty"`
+	NativeTurn    string                `json:"native_turn,omitempty"`
+	InputFiles    []string              `json:"attachment_ids,omitempty"`
+	Tools         []contract.NativeTool `json:"tools,omitempty"`
+	Source        string                `json:"source,omitempty"`
+	Created       time.Time             `json:"created_at"`
+	Run           string                `json:"response_id"`
+	Input         string                `json:"input,omitempty"`
+	Output        string                `json:"output,omitempty"`
+	Files         []attachment          `json:"files,omitempty"`
+	Status        string                `json:"status"`
+	Omitted       bool                  `json:"omitted,omitempty"`
+}
+
+type runReceipt struct {
+	historyItem
+	ErrorCode string `json:"error_code,omitempty"`
+}
+
+var errWorkerAdapterChange = errors.New("Worker cannot change the runtime adapter of an existing Agent")
+
+func (s *executor) apply(ctx context.Context, spec agentSpec) error {
+	if !safeID.MatchString(spec.ID) || (spec.Adapter != "codex" && spec.Adapter != "dsh") {
+		return errors.New("invalid assigned Agent")
+	}
+	collection := s.engine.Agents()
+	existing, err := collection.Get(ctx, spec.ID, contract.AgentGetOptions{})
+	if err != nil {
+		_, err = collection.Create(ctx, contract.AgentCreateRequest{ID: spec.ID, Spec: contract.AgentSpec{
+			Name: spec.ID, DisplayName: spec.Name, Role: contract.AgentRoleWorker, Instructions: spec.Instructions,
+			Runtime: contract.RuntimeSpec{Adapter: spec.Adapter}, MCPServers: s.mcp, Model: s.model,
+		}})
+		return err
+	}
+	if existing.Spec.Runtime.Adapter != spec.Adapter {
+		return errWorkerAdapterChange
+	}
+	update := contract.AgentUpdateRequest{}
+	if existing.Spec.Instructions != spec.Instructions {
+		update.Spec.Instructions = spec.Instructions
+		update.FieldMask = append(update.FieldMask, "instructions")
+	}
+	if s.mcp != nil && !reflect.DeepEqual(existing.Spec.MCPServers, s.mcp) {
+		update.Spec.MCPServers = s.mcp
+		update.FieldMask = append(update.FieldMask, "mcp_servers")
+	}
+	if len(update.FieldMask) == 0 {
+		return nil
+	}
+	_, err = collection.Update(ctx, spec.ID, update)
+	return err
+}
+
+// A running turn belongs to the Worker process, not to a socket. Frames
+// remain pending until the control plane acknowledges them.
+type runningTurn struct {
+	request      frame
+	ctx          context.Context
+	cancel       context.CancelFunc
+	pending      []frame
+	sent         uint64
+	terminalSent bool
+}
+
+func (s *executor) lastRun() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.active == nil {
+		return ""
+	}
+	return s.active.request.Run
+}
+
+func (s *executor) startTurn(ctx context.Context, request frame) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.active != nil {
+		if s.active.request.Run != request.Run || s.active.request.Session != request.Session {
+			return errors.New("different task is still active")
+		}
+		s.active.sent = 0
+		s.active.terminalSent = false
+		return nil
+	}
+	runCtx, cancel := context.WithDeadline(ctx, *request.Deadline)
+	turn := &runningTurn{request: request, ctx: runCtx, cancel: cancel}
+	s.active = turn
+	go func() {
+		defer cancel()
+		s.run(runCtx, request, func(out frame) error {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if s.active != turn {
+				return context.Canceled
+			}
+			if len(turn.pending) >= 4096 && out.Type != "completed" {
+				return errors.New("unacknowledged Worker event limit")
+			}
+			turn.pending = append(turn.pending, out)
+			return nil
+		})
+	}()
+	return nil
+}
+
+func (s *executor) sendPending(send func(frame) error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t := s.active
+	if t == nil || t.terminalSent {
+		return nil
+	}
+	for _, f := range t.pending {
+		if f.Type == "completed" {
+			// ACKing progress before terminal commit lets the next replica
+			// replay an unacknowledged suffix instead of skipping events.
+			if len(t.pending) > 1 {
+				return nil
+			}
+			if err := send(f); err != nil {
+				return err
+			}
+			t.terminalSent = true
+		} else if f.Sequence > t.sent {
+			if err := send(f); err != nil {
+				return err
+			}
+			t.sent = f.Sequence
+		}
+	}
+	return nil
+}
+
+func (s *executor) acknowledge(f frame) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t := s.active
+	if t == nil || t.request.Run != f.Run {
+		return
+	}
+	switch f.Type {
+	case "run.cancel":
+		t.cancel()
+	case "run.ack":
+		t.cancel()
+		s.active = nil
+	case "event.ack":
+		for len(t.pending) > 0 && t.pending[0].Type == "event" && t.pending[0].Sequence <= f.Sequence {
+			t.pending[0] = frame{}
+			t.pending = t.pending[1:]
+		}
+	}
+}
+
+func (s *executor) connect(ctx context.Context, conn *websocket.Conn, readTimeout time.Duration) error {
+	linkCtx, stop := context.WithCancel(ctx)
+	defer stop()
+	defer conn.Close()
+	defer s.ready.Store(false)
+	conn.SetReadLimit(256 << 10)
+	refreshReadDeadline := func() error { return conn.SetReadDeadline(time.Now().Add(readTimeout)) }
+	if err := refreshReadDeadline(); err != nil {
+		return err
+	}
+	replyToPing := conn.PingHandler()
+	conn.SetPingHandler(func(payload string) error {
+		if err := refreshReadDeadline(); err != nil {
+			return err
+		}
+		return replyToPing(payload)
+	})
+	incoming := make(chan frame, 32)
+	receiveErr := make(chan error, 1)
+	const maxHistoryReads = 2
+	historyReplies := make(chan frame, maxHistoryReads)
+	historyInFlight := 0
+	go func() {
+		defer stop()
+		for {
+			var f frame
+			if err := conn.ReadJSON(&f); err != nil {
+				receiveErr <- err
+				return
+			}
+			if err := refreshReadDeadline(); err != nil {
+				receiveErr <- err
+				return
+			}
+			select {
+			case incoming <- f:
+			case <-linkCtx.Done():
+				return
+			}
+		}
+	}()
+	send := func(message frame) error {
+		if err := conn.SetWriteDeadline(time.Now().Add(5 * time.Second)); err != nil {
+			return err
+		}
+		return conn.WriteJSON(message)
+	}
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+	var resumed bool
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case err := <-receiveErr:
+			return err
+		case reply := <-historyReplies:
+			historyInFlight--
+			if err := send(reply); err != nil {
+				return err
+			}
+		case <-ticker.C:
+			if resumed {
+				if err := s.sendPending(send); err != nil {
+					return err
+				}
+			}
+		case f := <-incoming:
+			if s.assigned != "" && f.Agent != s.assigned {
+				return errors.New("operation does not match the assigned Agent")
+			}
+			switch f.Type {
+			case "agent.apply":
+				if f.Spec == nil || f.Spec.ID != f.Agent || s.lastRun() != "" {
+					return errors.New("invalid Agent configuration")
+				}
+				if s.generation != f.Spec.Generation || s.assigned != f.Agent || s.adapter != f.Spec.Adapter {
+					if err := s.apply(ctx, *f.Spec); err != nil {
+						if errors.Is(err, errWorkerAdapterChange) {
+							return err
+						}
+						return errors.New("Agent configuration could not be applied")
+					}
+					if err := s.start(ctx, f.Agent); err != nil {
+						return errors.New("Assigned Agent runtime could not start")
+					}
+					s.assigned, s.adapter, s.generation = f.Agent, f.Spec.Adapter, f.Spec.Generation
+				}
+				if err := send(frame{Type: "applied", Agent: s.assigned, Generation: s.generation}); err != nil {
+					return err
+				}
+				s.ready.Store(true)
+			case "run.start":
+				if s.assigned == "" || f.Deadline == nil || !safeID.MatchString(f.Session) || !safeID.MatchString(f.Run) {
+					return errors.New("invalid Worker operation")
+				}
+				if err := s.startTurn(ctx, f); err != nil {
+					return err
+				}
+				resumed = true
+				s.ready.Store(true)
+			case "run.cancel", "run.ack", "event.ack":
+				s.acknowledge(f)
+			case "interaction.list", "interaction.resolve":
+				if err := send(s.interaction(linkCtx, f)); err != nil {
+					return err
+				}
+			case "history.read":
+				if !safeID.MatchString(f.Session) || s.assigned == "" {
+					return errors.New("invalid history operation")
+				}
+				reply := frame{Type: "history.result", Agent: s.assigned, Request: f.Request}
+				if historyInFlight == maxHistoryReads {
+					reply.Body = json.RawMessage(`{"error":{"code":"history_busy"}}`)
+					if err := send(reply); err != nil {
+						return err
+					}
+					continue
+				}
+				historyInFlight++
+				go func(request, reply frame) {
+					ctx, cancel := context.WithTimeout(linkCtx, 5*time.Second)
+					defer cancel()
+					reply.Body = s.readHistory(ctx, request)
+					select {
+					case historyReplies <- reply:
+					case <-linkCtx.Done():
+					}
+				}(f, reply)
+			default:
+				return errors.New("unknown Worker operation")
+			}
+		}
+	}
+}
+
+func (s *executor) run(ctx context.Context, f frame, send func(frame) error) {
+	out := frame{Type: "completed", Agent: f.Agent, Run: f.Run, Status: "failed"}
+	created := time.Now().UTC()
+	path := filepath.Join(s.state, "worker-history", f.Session)
+	if err := os.MkdirAll(path, 0o700); err != nil {
+		out.ErrorCode = "private_state_unavailable"
+		_ = send(out)
+		return
+	}
+	// A repeated Run ID may have already performed external actions. Never
+	// execute it again when a previous process left the receipt unfinished.
+	receipt := filepath.Join(path, f.Run+".started")
+	fd, err := os.OpenFile(receipt, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		if errors.Is(err, os.ErrExist) {
+			s.replayReceipt(ctx, f, path, &out)
+		} else {
+			out.ErrorCode = "private_state_unavailable"
+		}
+		_ = send(out)
+		return
+	}
+	if err := errors.Join(fd.Sync(), fd.Close()); err != nil {
+		out.ErrorCode = "private_state_unavailable"
+		_ = send(out)
+		return
+	}
+	stored := runReceipt{historyItem: historyItem{
+		Created: created, Run: f.Run, InputFiles: f.Files, Source: "native",
+	}}
+	conversation := s.engine.Conversations(f.Agent)
+	files := conversation.Files()
+	input := make([]contract.InputPart, 0, len(f.Files)+1)
+	defer func() {
+		stored.Status, stored.ErrorCode = out.Status, out.ErrorCode
+		body, _ := json.Marshal(stored)
+		if err := writeHistory(path, f.Run, body); err != nil {
+			out.Status, out.ErrorCode, out.Body = "failed", "history_write_failed", nil
+		}
+		_ = send(out)
+		for _, part := range input {
+			if part.File != nil {
+				_ = files.Delete(context.Background(), part.File.ID)
+			}
+		}
+	}()
+	if strings.TrimSpace(f.Input) != "" {
+		input = append(input, contract.InputPart{Kind: contract.InputPartText, Text: f.Input})
+	}
+	for _, id := range f.Files {
+		part, err := s.files.input(ctx, f.Run, id, files)
+		if err != nil {
+			out.ErrorCode = "attachment_unavailable"
+			return
+		}
+		input = append(input, part)
+	}
+	before, err := s.history(ctx, f.Agent, f.Session, "")
+	if err != nil {
+		out.ErrorCode = "native_history_unavailable"
+		return
+	}
+	seq := uint64(0)
+	result := conversation.Run(ctx, contract.TurnRequest{
+		ID: contract.TurnID(f.Run), ConversationKey: contract.ConversationKey("control-plane:" + f.Session),
+		Input:     input,
+		Admission: contract.AdmissionRejectIfBusy, Interaction: contract.InteractionResolve,
+	}, contract.EventSinkFunc(func(_ context.Context, event contract.TurnEvent) error {
+		// Forward display-safe fields only. Runtime payloads can contain private
+		// values and must not be serialized on the control-plane connection.
+		if event.Kind == contract.TurnEventThoughtDelta || event.Phase == "commentary" {
+			return nil
+		}
+		public := map[string]any{"kind": event.Kind, "text": event.Text, "item_id": event.ItemID}
+		if event.Interaction != nil && !event.Interaction.Detached {
+			public["interaction"] = publicInteraction(*event.Interaction)
+		}
+		if event.Tool != nil {
+			public["tool"] = map[string]string{"id": event.Tool.ID, "kind": event.Tool.Kind, "title": event.Tool.Title, "status": event.Tool.Status}
+		}
+		body, _ := json.Marshal(public)
+		seq++
+		return send(frame{Type: "event", Agent: f.Agent, Run: f.Run, Sequence: seq, Body: body})
+	}))
+	switch {
+	case ctx.Err() != nil:
+		out.Status = "cancelled"
+	case result.Status == contract.TurnSucceeded:
+		out.Status = "completed"
+	default:
+		out.ErrorCode = "engine_turn_failed"
+		if result.Error != nil && safeID.MatchString(string(result.Error.Code)) {
+			out.ErrorCode = string(result.Error.Code)
+		}
+	}
+	var outputs []attachment
+	if ctx.Err() == nil {
+		for _, file := range result.Files {
+			content, err := files.Get(ctx, file.ID)
+			if err == nil {
+				var delivered attachment
+				delivered, err = s.files.output(ctx, f.Run, content)
+				if err == nil {
+					outputs = append(outputs, delivered)
+				}
+			}
+			if err != nil {
+				out.Status, out.ErrorCode = "failed", "attachment_delivery_failed"
+				break
+			}
+		}
+	}
+	stored.Files = outputs
+	// Record only identifiers and attachment references. A later read
+	// obtains the message text from the original harness thread or log.
+	if result.Dispatched || result.Status == contract.TurnSucceeded {
+		stored.NativeSession, stored.NativeTurn = s.waitForNativeTurn(context.WithoutCancel(ctx), f, before)
+	}
+	out.NativeSession, out.NativeTurn = stored.NativeSession, stored.NativeTurn
+	out.Body = terminalResult(result.Output, outputs)
+}
+
+func (s *executor) replayReceipt(ctx context.Context, request frame, dir string, out *frame) {
+	out.Status, out.ErrorCode = "interrupted", "worker_receipt_unavailable"
+	raw, err := os.ReadFile(filepath.Join(dir, request.Run+".json"))
+	if err != nil {
+		return
+	}
+	var stored runReceipt
+	if json.Unmarshal(raw, &stored) != nil || stored.Run != request.Run {
+		return
+	}
+	switch stored.Status {
+	case "completed", "failed", "interrupted", "cancelled":
+	default:
+		return
+	}
+	out.NativeSession, out.NativeTurn = stored.NativeSession, stored.NativeTurn
+	out.Status, out.ErrorCode = stored.Status, stored.ErrorCode
+	output := stored.Output
+	recovered := stored.Source != "native"
+	if stored.NativeSession != "" && stored.NativeTurn != "" {
+		readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		snapshot, err := s.history(readCtx, request.Agent, request.Session, stored.NativeSession)
+		cancel()
+		if err == nil && snapshot.Session == stored.NativeSession {
+			if turn, ok := nativeTurn(snapshot, stored.NativeTurn); ok {
+				output, recovered = turn.Output, true
+			}
+		}
+	}
+	if !recovered {
+		// The receipt is authoritative for the outcome. Native history can
+		// become readable again after the control plane accepts the receipt.
+		out.Body, _ = json.Marshal(map[string]any{"output_unavailable": true, "files": stored.Files})
+		return
+	}
+	out.Body = terminalResult(output, stored.Files)
+}
+
+func terminalResult(output string, files []attachment) json.RawMessage {
+	body, _ := json.Marshal(map[string]any{"output_text": output, "files": files})
+	return body
+}
+
+func nativeTurn(snapshot contract.NativeHistory, id string) (contract.NativeTurn, bool) {
+	for _, turn := range snapshot.Turns {
+		if turn.ID == id {
+			return turn, true
+		}
+	}
+	return contract.NativeTurn{}, false
+}
+
+func (s *executor) waitForNativeTurn(ctx context.Context, f frame, before contract.NativeHistory) (string, string) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	previous := ""
+	if len(before.Turns) > 0 {
+		previous = before.Turns[len(before.Turns)-1].ID
+	}
+	// DSH can report the response before flushing the last native log frame.
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		after, err := s.history(ctx, f.Agent, f.Session, "")
+		if err == nil && len(after.Turns) > 0 {
+			latest := after.Turns[len(after.Turns)-1].ID
+			if before.Session != after.Session || previous != latest {
+				return after.Session, latest
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return "", ""
+		case <-ticker.C:
+		}
+	}
+}
+
+func writeHistory(dir, id string, data []byte) error {
+	file, err := os.CreateTemp(dir, ".item-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	_, err = file.Write(data)
+	if err := errors.Join(err, file.Sync(), file.Close()); err != nil {
+		return err
+	}
+	return os.Rename(file.Name(), filepath.Join(dir, id+".json"))
+}
+
+func (s *executor) readHistory(ctx context.Context, req frame) json.RawMessage {
+	result := make([]historyItem, 0)
+	dir := filepath.Join(s.state, "worker-history", req.Session)
+	files, err := os.ReadDir(dir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return json.RawMessage(`{"error":{"code":"private_state_unavailable"}}`)
+	}
+	for _, f := range files {
+		if ctx.Err() != nil {
+			return json.RawMessage(`{"error":{"code":"native_history_unavailable"}}`)
+		}
+		if !strings.HasSuffix(f.Name(), ".json") || f.Type() != 0 {
+			continue
+		}
+		file, err := os.Open(filepath.Join(dir, f.Name()))
+		if err != nil {
+			continue
+		}
+		var item historyItem
+		err = json.NewDecoder(io.LimitReader(file, 256<<10)).Decode(&item)
+		file.Close()
+		if err == nil {
+			result = append(result, item)
+		}
+	}
+	sort.Slice(result, func(i, j int) bool {
+		if result[i].Created.Equal(result[j].Created) {
+			return result[i].Run < result[j].Run
+		}
+		return result[i].Created.Before(result[j].Created)
+	})
+	end := len(result)
+	if req.Before != "" {
+		index := len(result)
+		for i, x := range result {
+			if x.Run == req.Before {
+				index = i
+				break
+			}
+		}
+		if index == len(result) {
+			return json.RawMessage(`{"error":{"code":"history_cursor_not_found"}}`)
+		}
+		end = index
+	}
+	limit := req.Limit
+	if limit <= 0 || limit > 20 {
+		limit = 20
+	}
+	start := max(0, end-limit)
+	var page []historyItem
+	if start < end {
+		page = result[start:end]
+	} else {
+		page = make([]historyItem, 0)
+	}
+	snapshots := make(map[string]contract.NativeHistory)
+	for i := range page {
+		if ctx.Err() != nil {
+			return json.RawMessage(`{"error":{"code":"native_history_unavailable"}}`)
+		}
+		item := &page[i]
+		if item.Source == "" {
+			item.Source = "legacy_projection"
+		}
+		if item.NativeSession != "" {
+			snapshot, ok := snapshots[item.NativeSession]
+			if !ok {
+				var err error
+				snapshot, err = s.history(ctx, req.Agent, req.Session, item.NativeSession)
+				if err != nil {
+					return json.RawMessage(`{"error":{"code":"native_history_unavailable"}}`)
+				}
+				snapshots[item.NativeSession] = snapshot
+			}
+			if turn, ok := nativeTurn(snapshot, item.NativeTurn); ok {
+				item.Input, item.Output, item.Tools = turn.Input, turn.Output, turn.Tools
+			}
+		}
+		if req.View == "final" {
+			item.Input = ""
+			item.Tools = nil
+			item.InputFiles = nil
+		}
+		// Keep the reply under the WebSocket and NATS frame limits.
+		item.Input = boundedText(item.Input, 6144)
+		item.Output = boundedText(item.Output, 6144)
+		if len(item.Tools) > 16 {
+			item.Tools = item.Tools[:16]
+		}
+	}
+	for {
+		next := ""
+		if start > 0 {
+			next = page[0].Run
+		}
+		b, _ := json.Marshal(map[string]any{"data": page, "next_before": next})
+		if len(b) <= 224<<10 {
+			return b
+		}
+		if len(page) == 1 {
+			item := page[0]
+			omission := historyItem{Run: item.Run, Created: item.Created, Status: item.Status, Source: item.Source, Omitted: true}
+			b, _ := json.Marshal(map[string]any{"data": []historyItem{omission}, "next_before": next})
+			return b
+		}
+		// Keep the most recent items. The cursor points at the first item
+		// returned so the next request starts with the items trimmed here.
+		page = page[1:]
+		start++
+	}
+}
+
+func boundedText(text string, budget int) string {
+	if len(text) <= budget {
+		return text
+	}
+	for budget > 0 && (text[budget]&0xc0) == 0x80 {
+		budget--
+	}
+	return text[:budget]
+}

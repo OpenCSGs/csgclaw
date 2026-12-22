@@ -9,6 +9,7 @@ import {
   upgradeErrorMessage,
 } from "@/models/upgradeStatus";
 import { SwitchVersionDialog } from "../components/SwitchVersionDialog";
+import { UpdateStorage } from "./UpdateStorage";
 import { SettingsRow } from "./SettingsRow";
 import styles from "../SettingsPage.module.css";
 import versionSectionStyles from "./VersionSection.module.css";
@@ -146,6 +147,7 @@ export function VersionSection({ highlighted = false }: { highlighted?: boolean 
             </div>
           ) : null}
         </div>
+        <UpdateStorage t={t} disabled={upgradeChannelDisabled} />
       </SettingsRow>
 
       <SwitchVersionDialog

@@ -13,6 +13,7 @@ import agentInstructionsStyles from "./AgentInstructions.module.css";
 import agentChannelsStyles from "./AgentChannels.module.css";
 import { AgentProfileHeader } from "./AgentProfileHeader";
 import type { HubTemplate } from "@/models/hubWorkspace";
+import { AgentToolsPanel } from "./components/AgentToolsPanel";
 import { AgentModelPanel } from "./components/AgentModelPanel";
 import { defaultTemplateName, isValidTemplateName, TEMPLATE_NAME_MAX_LENGTH } from "@/models/templateNaming";
 import { SidebarMcpIcon } from "@/components/business/Icons";
@@ -116,13 +117,14 @@ import type { IMConversation, TranslateFn } from "@/models/conversations";
 import type { LocaleCode } from "@/models/conversations";
 import { mcpServerDisplayName } from "@/models/mcp";
 import type { MCPServer } from "@/models/mcp";
-import { skillMetadataLabel } from "@/models/skillLibrary";
+import { skillMetadataLabel, skillReadErrorMessage } from "@/models/skillLibrary";
 import { AgentAvatarContent, AgentAvatarPicker } from "@/components/business/AgentAvatar";
 import { renderMarkdown } from "@/components/business/MessageContent/markdown";
 import "@/components/business/MessageContent/MessageContent.css";
 import { avatarFallbackText } from "@/shared/avatar";
 import type { RelayPublicationController } from "@/hooks/workspace/useRelayPublication";
 import { RelayPublication } from "../RelayPublication";
+import { AgenticHubChannel } from "../RelayPublication/AgenticHubChannel";
 import type { AgentTemplatePublishTarget } from "@/api/hub";
 import {
   StatusBadge,
@@ -1005,7 +1007,9 @@ export const AgentDetailPane = forwardRef<AgentDetailPaneHandle, AgentDetailPane
                 onRequestPermanentDelete={onRequestPermanentDelete}
                 saving={saving}
                 relayPublication={
-                  !agentSandboxEnabled(item) && (runtimeKind === "codex" || runtimeKind === "dsh")
+                  !relayPublication?.status.data?.personal &&
+                  !agentSandboxEnabled(item) &&
+                  (runtimeKind === "codex" || runtimeKind === "dsh")
                     ? relayPublication
                     : undefined
                 }
@@ -1266,6 +1270,15 @@ export const AgentDetailPane = forwardRef<AgentDetailPaneHandle, AgentDetailPane
                     />
                   )}
                 </IntroductionCard>
+                {!isNotifierDraft && item.id ? (
+                  <AgentToolsPanel
+                    agentName={item.name ?? undefined}
+                    key={`${item.id}:${agentRuntimeKind(item)}`}
+                    agentID={String(item.id)}
+                    agentRevision={`${item.updated_at ?? ""}:${item.runtime?.state ?? item.status ?? ""}`}
+                    t={t}
+                  />
+                ) : null}
                 <AgentRuntimePanel
                   draft={draft}
                   directoryPickerAvailable={directoryPickerAvailable}
@@ -1307,12 +1320,19 @@ export const AgentDetailPane = forwardRef<AgentDetailPaneHandle, AgentDetailPane
             ) : null}
             {visibleActiveProfileTab === "channels" && !isNotificationBotAgent(item) ? (
               <AgentChannelsSection
+                onLogin={onRequireOpenCSGAuth}
                 item={item}
                 t={t}
                 busyKey={feishuConnectBusy.startsWith(`${item.id}:`) ? feishuConnectBusy : ""}
                 pendingRegistration={feishuPendingRegistration}
                 onStartFeishuConnect={onStartFeishuConnect}
                 onDisconnectFeishu={onDisconnectFeishu}
+                relayPublication={
+                  !agentSandboxEnabled(item) && (runtimeKind === "codex" || runtimeKind === "dsh")
+                    ? relayPublication
+                    : undefined
+                }
+                readOnlyRelaySupported={runtimeKind === "codex"}
               />
             ) : null}
 
@@ -1330,10 +1350,15 @@ export const AgentDetailPane = forwardRef<AgentDetailPaneHandle, AgentDetailPane
             ) : null}
 
             {["skills", "mcp", "apps", "knowledge"].includes(visibleActiveProfileTab) && resourceError ? (
-              <InlineError role="alert">
-                {resourceError}
+              <InlineError role="alert" className={agentDetailPaneStyles.resourceError}>
+                <span className={agentDetailPaneStyles.resourceErrorText}>{resourceError}</span>
                 {onRetryResource ? (
-                  <Button size="sm" disabled={resourceMutationBusy} onClick={() => void onRetryResource()}>
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    disabled={resourceMutationBusy}
+                    onClick={() => void onRetryResource()}
+                  >
                     {t("retry")}
                   </Button>
                 ) : null}
@@ -2625,6 +2650,11 @@ function AgentSkillsPanel({
   skillsLoading,
   t,
 }: AgentSkillsPanelProps) {
+  // Any enabled per-skill read failure should also raise the list-level banner.
+  // Disabled skills are no longer offered to the agent, so they stay quiet.
+  const skillsBanner =
+    skillsError ||
+    (skills.some((skill) => Boolean(skill.error) && skill.enabled !== false) ? t("agentSkillMetadataUnavailable") : "");
   return (
     <section
       id="agent-profile-skills"
@@ -2657,15 +2687,16 @@ function AgentSkillsPanel({
           </Tooltip>
         </div>
       </div>
-      {skillsError ? (
+      {skillsBanner ? (
         <DismissibleInlineError
           className={`${agentSkillsStyles["agent-skills-error"]}`}
-          messageKey={skillsError}
+          messageKey={skillsBanner}
           closeLabel={t("close")}
+          key={skillsBanner}
         >
-          <span role="alert">{skillsError}</span>
+          <span role="alert">{skillsBanner}</span>
           {continuation ? (
-            <Button size="sm" onClick={continuation.retry}>
+            <Button variant="danger" size="sm" loading={continuation.loading} onClick={continuation.retry}>
               {t("retry")}
             </Button>
           ) : null}
@@ -2700,31 +2731,42 @@ function AgentSkillsPanel({
       ) : null}
       {!skillsLoading && skills.length ? (
         <div className={`hub-skill-card-grid ${agentDetailPaneStyles["agent-profile-skill-card-grid"]}`}>
-          {skills.map((skill) => (
-            <ResourceListCard
-              key={skill.id ?? skill.name}
-              title={skill.id ?? skill.name}
-              description={skill.error ? "-" : skill.description}
-              titleMetadata={skillMetadataLabel(skill, t)}
-              icon={<AgentSkillFeaturedIcon />}
-              onOpen={() => onOpenDetail(skill)}
-              actions={
-                <>
-                  <ResourceStatus status={skill.enabled === false ? "disabled" : "enabled"}>
-                    {skill.enabled === false ? t("appStatusDisabled") : t("resourcesSkillEnabled")}
-                  </ResourceStatus>
-                  <Switch
-                    aria-busy={toggleBusyName === (skill.id ?? skill.name)}
-                    className={agentSkillsStyles["agent-skill-card-switch-sm"]}
-                    aria-label={skill.id ?? skill.name}
-                    checked={skill.enabled !== false}
-                    disabled={mutationBusy || !onToggle}
-                    onCheckedChange={() => void onToggle?.(skill)}
-                  />
-                </>
-              }
-            />
-          ))}
+          {skills.map((skill) => {
+            const skillError = skillReadErrorMessage(skill.error, t);
+            return (
+              <ResourceListCard
+                key={skill.id ?? skill.name}
+                title={skill.id ?? skill.name}
+                description={skillError || skill.description}
+                titleMetadata={skillError ? undefined : skillMetadataLabel(skill, t)}
+                titleBadge={
+                  skillError ? (
+                    <span className={agentSkillsStyles["agent-skill-card-error"]}>
+                      {t("agentSkillLoadFailedBadge")}
+                    </span>
+                  ) : undefined
+                }
+                error={Boolean(skillError)}
+                icon={<AgentSkillFeaturedIcon />}
+                onOpen={() => onOpenDetail(skill)}
+                actions={
+                  <>
+                    <ResourceStatus status={skill.enabled === false ? "disabled" : "enabled"}>
+                      {skill.enabled === false ? t("appStatusDisabled") : t("resourcesSkillEnabled")}
+                    </ResourceStatus>
+                    <Switch
+                      aria-busy={toggleBusyName === (skill.id ?? skill.name)}
+                      className={agentSkillsStyles["agent-skill-card-switch-sm"]}
+                      aria-label={skill.id ?? skill.name}
+                      checked={skill.enabled !== false}
+                      disabled={mutationBusy || !onToggle}
+                      onCheckedChange={() => void onToggle?.(skill)}
+                    />
+                  </>
+                }
+              />
+            );
+          })}
         </div>
       ) : null}
       <ResourceLoadMore continuation={continuation} showSummary={false} t={t} />
@@ -2785,21 +2827,27 @@ function AgentAdvancedPanel({ draft, item, t, updateDraft }: AgentAdvancedPanelP
 }
 
 type AgentChannelsSectionProps = {
+  onLogin: () => boolean;
   busyKey: string;
+  readOnlyRelaySupported: boolean;
   item: AgentLike;
   onDisconnectFeishu?: AgentActionHandler;
   onStartFeishuConnect?: AgentActionHandler;
   pendingRegistration?: FeishuPendingRegistrationView;
+  relayPublication?: RelayPublicationController;
   t: TranslateFn;
 };
 
 function AgentChannelsSection({
+  onLogin,
   item,
   t,
   busyKey,
   pendingRegistration = null,
   onDisconnectFeishu,
   onStartFeishuConnect,
+  relayPublication,
+  readOnlyRelaySupported,
 }: AgentChannelsSectionProps) {
   const connected = hasConnectedAgentChannel(item, "feishu");
   const pending = Boolean(pendingRegistration?.registration_id);
@@ -2808,11 +2856,11 @@ function AgentChannelsSection({
   const disconnectBusy = busyKey.endsWith(":feishu:disconnect");
   const statusLabel = connected ? t("feishuConnected") : pending ? t("feishuPending") : t("feishuDisconnected");
   const statusIcon = connected ? (
-    <CheckCircle2 aria-hidden="true" size={16} strokeWidth={2.2} />
+    <CheckCircle2 aria-hidden="true" size="var(--space-4)" />
   ) : pending ? (
-    <CircleDashed aria-hidden="true" size={16} strokeWidth={2.2} />
+    <CircleDashed aria-hidden="true" size="var(--space-4)" />
   ) : (
-    <Link2 aria-hidden="true" size={16} strokeWidth={2.2} />
+    <Link2 aria-hidden="true" size="var(--space-4)" />
   );
   const connectLabel = connected ? t("feishuReconnect") : t("feishuConnect");
   const canStart = Boolean(onStartFeishuConnect);
@@ -2841,12 +2889,13 @@ function AgentChannelsSection({
         </span>
         <span className={agentChannelsStyles["agent-channel-main"]}>
           <span className={agentChannelsStyles["agent-channel-name"]}>{t("feishuChannelName")}</span>
-          <span
+          <StatusBadge
             className={`${agentChannelsStyles["agent-channel-status"]} ${connected ? "connected" : pending ? "pending" : ""}`.trim()}
+            tone={connected ? "positive" : pending ? "warning" : "neutral"}
           >
             {statusIcon}
             {statusLabel}
-          </span>
+          </StatusBadge>
           {pending ? (
             <span className={agentChannelsStyles["agent-channel-detail"]}>{t("feishuPendingDetail")}</span>
           ) : null}
@@ -2860,7 +2909,7 @@ function AgentChannelsSection({
               disabled={actionBusy}
               onClick={() => window.open(connectURL, "_blank", "noopener,noreferrer")}
             >
-              <ExternalLink aria-hidden="true" size={15} strokeWidth={2} />
+              <ExternalLink aria-hidden="true" size="var(--space-4)" />
               {t("feishuOpenConnection")}
             </Button>
           ) : null}
@@ -2874,9 +2923,9 @@ function AgentChannelsSection({
             onClick={() => onStartFeishuConnect?.(item)}
           >
             {connected ? (
-              <RefreshCw aria-hidden="true" size={15} strokeWidth={2} />
+              <RefreshCw aria-hidden="true" size="var(--space-4)" />
             ) : (
-              <Link2 aria-hidden="true" size={15} strokeWidth={2} />
+              <Link2 aria-hidden="true" size="var(--space-4)" />
             )}
             {connectLabel}
           </Button>
@@ -2890,12 +2939,22 @@ function AgentChannelsSection({
               disabled={!canDisconnect || actionBusy}
               onClick={() => onDisconnectFeishu?.(item)}
             >
-              <Unlink2 aria-hidden="true" size={15} strokeWidth={2} />
+              <Unlink2 aria-hidden="true" size="var(--space-4)" />
               {disconnectLabel}
             </Button>
           ) : null}
         </span>
       </div>
+      {relayPublication ? (
+        <AgenticHubChannel
+          onLogin={onLogin}
+          key={String(item.id)}
+          agentName={String(item.name || "")}
+          controller={relayPublication}
+          readOnlySupported={readOnlyRelaySupported}
+          t={t}
+        />
+      ) : null}
     </section>
   );
 }

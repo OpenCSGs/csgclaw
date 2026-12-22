@@ -1,3 +1,4 @@
+import { fetchRelayBinding } from "@/api/relay";
 import { CircleCheck, CircleX } from "lucide-react";
 import { checkAuthSite, fetchAuthLoginSites } from "@/api/auth";
 import type { AuthLoginSite } from "@/api/auth";
@@ -248,7 +249,7 @@ export function OpenCSGConnectionDialog({
 
   return (
     <DialogRoot open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className={styles.dialog} onCloseAutoFocus={onCloseAutoFocus}>
+      <DialogContent scrollBody className={styles.dialog} onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader className={styles.header}>
           <div className={styles.copy}>
             <DialogTitle>{t(editingURL ? "csghubSiteEdit" : loginTitle)}</DialogTitle>
@@ -447,13 +448,13 @@ export function OpenCSGConnectionDialog({
           {sameSite ? <p className={styles.returnHint}>{t("csghubSiteAlreadyConnected")}</p> : null}
           {typeof probe === "number" ? (
             <p role="status" className={`${styles.probeResult} ${styles.probeSuccess}`}>
-              <CircleCheck size={16} aria-hidden="true" />
+              <CircleCheck size="var(--space-4)" aria-hidden="true" />
               <span>{t("csghubSiteTestPassed", { latency: String(probe) })}</span>
             </p>
           ) : null}
           {probe === "failed" ? (
             <p role="alert" className={`${styles.probeResult} ${styles.probeFailure}`}>
-              <CircleX size={16} aria-hidden="true" />
+              <CircleX size="var(--space-4)" aria-hidden="true" />
               <span>{t("csghubSiteTestFailed")}</span>
             </p>
           ) : null}
@@ -558,6 +559,22 @@ export function OpenCSGSwitchDialog({
   onConfirm,
   onOpenChange,
 }: OpenCSGSwitchDialogProps) {
+  // Keep the conditional warning visible if the local binding cannot be read.
+  const [showWarning, setShowWarning] = useState(true);
+  useEffect(() => {
+    if (!open) return;
+    const request = new AbortController();
+    void fetchRelayBinding(request.signal)
+      .then(({ bound }) => {
+        if (!request.signal.aborted) setShowWarning(bound !== false);
+      })
+      .catch(() => {});
+    return () => {
+      request.abort();
+      setShowWarning(true);
+    };
+  }, [open]);
+
   return (
     <DialogRoot
       open={open}
@@ -565,7 +582,7 @@ export function OpenCSGSwitchDialog({
         if (!busy) onOpenChange(next);
       }}
     >
-      <DialogContent className={styles.dialog}>
+      <DialogContent scrollBody className={styles.dialog}>
         <DialogHeader className={styles.header}>
           <div className={styles.copy}>
             <DialogTitle>{t("csghubSwitchConfirmTitle")}</DialogTitle>
@@ -581,6 +598,11 @@ export function OpenCSGSwitchDialog({
         </DialogHeader>
         <DialogBody>
           <p className={styles.switchNote}>{t("csghubSwitchConfirmNote")}</p>
+          {showWarning && (
+            <p role="status" className={styles.bindingWarning}>
+              {t("agenticHubSwitchWarning")}
+            </p>
+          )}
           {error ? <InlineError>{error}</InlineError> : null}
         </DialogBody>
         <DialogFooter className={styles.actions}>
@@ -589,6 +611,47 @@ export function OpenCSGSwitchDialog({
           </Button>
           <Button variant="primary" size="md" loading={busy} onClick={onConfirm}>
             {t("csghubSwitchConfirmAction")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </DialogRoot>
+  );
+}
+
+export function OpenCSGLogoutDialog({
+  open,
+  busy,
+  error,
+  t,
+  onConfirm,
+  onOpenChange,
+}: Pick<OpenCSGSwitchDialogProps, "open" | "busy" | "error" | "t" | "onConfirm" | "onOpenChange">) {
+  return (
+    <DialogRoot
+      open={open}
+      onOpenChange={(next) => {
+        if (!busy) onOpenChange(next);
+      }}
+    >
+      <DialogContent className={styles.dialog}>
+        <DialogHeader className={styles.header}>
+          <div className={styles.copy}>
+            <DialogTitle>{t("csghubSignOut")}</DialogTitle>
+            <DialogDescription>{t("agenticHubLogoutHint")}</DialogDescription>
+          </div>
+          <DialogCloseButton label={t("close")} size="sm" variant="tertiaryGray" iconOnly disabled={busy} />
+        </DialogHeader>
+        {error ? (
+          <DialogBody>
+            <InlineError role="alert">{error}</InlineError>
+          </DialogBody>
+        ) : null}
+        <DialogFooter className={styles.actions}>
+          <Button variant="secondaryGray" size="md" disabled={busy} onClick={() => onOpenChange(false)}>
+            {t("cancel")}
+          </Button>
+          <Button variant="primary" size="md" loading={busy} loadingLabel={t("csghubSigningOut")} onClick={onConfirm}>
+            {t("csghubSignOut")}
           </Button>
         </DialogFooter>
       </DialogContent>

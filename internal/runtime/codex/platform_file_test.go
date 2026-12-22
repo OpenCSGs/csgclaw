@@ -7,7 +7,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	agentruntime "csgclaw/internal/runtime"
+	"csgclaw/internal/runtime/workspace"
 )
 
 func platformFileFixture(t *testing.T) (*Runtime, *liveSession, context.CancelFunc) {
@@ -78,7 +82,7 @@ func TestPlatformFileRejectsInvalidScopeAndUnsafeFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = large.Truncate(appServerMaxUploadBytes + 1); err != nil {
+	if err = large.Truncate(workspace.MaxUploadBytes + 1); err != nil {
 		t.Fatal(err)
 	}
 	_ = large.Close()
@@ -139,5 +143,41 @@ func TestPlatformFileReaderEndsWithRequestAndTurn(t *testing.T) {
 				t.Fatalf("upload cancellation error=%v", err)
 			}
 		})
+	}
+}
+
+func TestPlatformFileRejectsDisabledUpload(t *testing.T) {
+	rt, live, _ := platformFileFixture(t)
+	live.spec.ToolOptions = map[string]any{agentruntime.ToolStatesOption: map[string]any{
+		appServerUploadFileToolName: false,
+	}}
+	if err := os.WriteFile(filepath.Join(live.spec.WorkspaceDir, "report.txt"), []byte("report"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := rt.WithPlatformFile(t.Context(), "agent-alice", "thread-a", "turn-a", "report.txt", func(context.Context, string, int64, io.Reader) (json.RawMessage, error) {
+		t.Fatal("disabled upload reached the App upload callback")
+		return nil, nil
+	})
+	if err == nil || !strings.Contains(err.Error(), "file upload is disabled") {
+		t.Fatalf("upload error = %v", err)
+	}
+}
+
+func TestDriveUploadTurnUsesRoomWorkspaceAndIndependentToolControl(t *testing.T) {
+	rt, live, _ := platformFileFixture(t)
+	live.spec.ToolOptions = map[string]any{agentruntime.ToolStatesOption: map[string]any{appServerUploadFileToolName: false}}
+	dir := t.TempDir()
+	waiter, err := live.registerAppServerTurnWaiter("thread-room")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waiter.setTurnID("turn-room")
+	ctx := context.WithValue(t.Context(), roomThreadSettingsKey{}, roomThreadSettings{WorkspaceDir: dir})
+	live.setAppServerTurnContext("thread-room", waiter, ctx)
+	live.filePublishingThreads["thread-room"] = true
+	live.conversationSessions["room-drive"] = "thread-room"
+	turn, err := rt.UploadTurn("agent-alice", "thread-room", "turn-room")
+	if err != nil || turn.Directory != dir {
+		t.Fatalf("turn = %+v, %v", turn, err)
 	}
 }

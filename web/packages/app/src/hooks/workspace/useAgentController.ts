@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRelayPublication } from "./useRelayPublication";
+import { invalidateAgentSkillHealth } from "./useAgentSkillHealth";
 import { useAgentResourceLists } from "./useAgentResourceLists";
 import { useAgentResourceEnablement } from "./useAgentResourceEnablement";
 import { useBlocker } from "react-router-dom";
@@ -431,6 +432,7 @@ export function useAgentController({
   modelProviders = null,
   modelProvidersLoaded = false,
   openCSGAuthGuard,
+  onOpenCSGLogout,
   onAgentDeleted,
   onBrowseTemplates,
   onTemplatePublished,
@@ -734,7 +736,7 @@ export function useAgentController({
     }
     return agentItems.find((item) => item.id === selectedAgentID) ?? null;
   }, [agentItems, activePane.id, activePane.type, profileDetailAgentID]);
-  const relayPublication = useRelayPublication(String(selectedAgentForPage?.id || ""));
+  const relayPublication = useRelayPublication(String(selectedAgentForPage?.id || ""), onOpenCSGLogout);
   const selectedAgentForPageDraftSignature = useMemo(() => {
     if (!selectedAgentForPage) {
       return "";
@@ -811,7 +813,7 @@ export function useAgentController({
           const status = await fetchAgentMCPServerSourceStatus(agentDetailAgentID, name);
           return { name, status };
         } catch (error) {
-          handleOpenCSGAuthenticationError(error, { openDialog: false });
+          void handleOpenCSGAuthenticationError(error, { openDialog: false });
           return null;
         }
       }),
@@ -846,7 +848,7 @@ export function useAgentController({
         setAgentMCPSourceStatuses((current) => ({ ...current, [name]: result.source }));
         return true;
       } catch (error) {
-        if (!handleOpenCSGAuthenticationError(error)) {
+        if (!(await handleOpenCSGAuthenticationError(error))) {
           setAgentMCPAddError(errorMessage(error, t("resourcesMCPSourceSyncFailed")));
         }
         return false;
@@ -886,6 +888,7 @@ export function useAgentController({
     modelError: agentPageModelError,
     retryModels: retryAgentPageModels,
   } = useProfileModelOptions({
+    catalog: agentModelProviders,
     draft: agentPageDraft,
     enabled: Boolean(selectedAgentForPage),
     onDraftChange: setAgentPageDraft,
@@ -921,7 +924,7 @@ export function useAgentController({
   );
   useEffect(() => {
     if (agentPageModelError && modelProviderConfigUsesOpenCSG(agentPageDraft)) {
-      handleOpenCSGAuthenticationError(agentPageModelError, { openDialog: false });
+      void handleOpenCSGAuthenticationError(agentPageModelError, { openDialog: false });
     }
   }, [agentPageDraft, agentPageModelError, handleOpenCSGAuthenticationError]);
   const agentModelBusy = Boolean(showAgentModal && (agentInitializing || !modelProvidersLoaded));
@@ -1350,7 +1353,7 @@ export function useAgentController({
       await requestManagerRebuild();
       return null;
     } catch (err) {
-      if (modelProviderConfigUsesOpenCSG(managerProfile) && handleOpenCSGAuthenticationError(err)) {
+      if (modelProviderConfigUsesOpenCSG(managerProfile) && (await handleOpenCSGAuthenticationError(err))) {
         return { authenticationRequired: true, billingURL: "", message: "" };
       }
       return {
@@ -1513,7 +1516,10 @@ export function useAgentController({
     if (!id) {
       return;
     }
-    await queryClient.invalidateQueries({ queryKey: workspaceQueryKeys.agentSkills(id) });
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: workspaceQueryKeys.agentSkills(id) }),
+      invalidateAgentSkillHealth(),
+    ]);
   }
 
   function agentCreationDraftContent() {
@@ -1969,7 +1975,7 @@ export function useAgentController({
         !(
           payload.name !== undefined &&
           modelProviderConfigUsesOpenCSG(agentPageDraft) &&
-          handleOpenCSGAuthenticationError(err)
+          (await handleOpenCSGAuthenticationError(err))
         )
       ) {
         setAgentPageSaveError(errorMessage(err, t("agentActionFailed")), apiErrorBillingURL(err));
@@ -2145,7 +2151,7 @@ export function useAgentController({
           queryKey: workspaceQueryKeys.agentProfileModels(requestKey),
           exact: true,
         });
-      } else if (!(modelProviderConfigUsesOpenCSG(draftToSave) && handleOpenCSGAuthenticationError(err))) {
+      } else if (!(modelProviderConfigUsesOpenCSG(draftToSave) && (await handleOpenCSGAuthenticationError(err)))) {
         setAgentPageSaveError(errorMessage(err, t("agentActionFailed")), apiErrorBillingURL(err));
       }
     } finally {
@@ -2218,7 +2224,7 @@ export function useAgentController({
       if (published?.id) {
         setSelectedHubTemplateId(published.id);
         navigatePane({ type: WorkspacePaneTypes.agent, id: "" }, rooms, {
-          search: agentTemplatesSearch(published.id),
+          search: agentTemplatesSearch(published.id, target === "local" ? "local" : "mine"),
         });
       } else {
         selectHub();
@@ -2228,7 +2234,7 @@ export function useAgentController({
       if (localTemplateID) {
         await refreshHubTemplates().catch(() => undefined);
       }
-      if (target !== "local" && handleOpenCSGAuthenticationError(err) && !localTemplateID) {
+      if (target !== "local" && (await handleOpenCSGAuthenticationError(err)) && !localTemplateID) {
         return false;
       }
       const reason =
@@ -2249,7 +2255,7 @@ export function useAgentController({
       if (localTemplateID) {
         setSelectedHubTemplateId(localTemplateID);
         navigatePane({ type: WorkspacePaneTypes.agent, id: "" }, rooms, {
-          search: agentTemplatesSearch(localTemplateID),
+          search: agentTemplatesSearch(localTemplateID, "local"),
         });
         showNotice({ message, closeLabel: t("close"), tone: "warning" });
       }
@@ -2470,7 +2476,7 @@ export function useAgentController({
       setAgentProgress(null);
     } catch (err) {
       setAgentProgress((current) => (current ? { ...current, status: "failed" } : current));
-      if (!(requiresOpenCSGAuthentication && handleOpenCSGAuthenticationError(err))) {
+      if (!(requiresOpenCSGAuthentication && (await handleOpenCSGAuthenticationError(err)))) {
         setAgentError(
           isCreate && !isNotification && isAgentNameConflictError(err)
             ? t("agentCreateNameConflict", { name: String(agentDraft.name || "").trim() })
@@ -2607,7 +2613,7 @@ export function useAgentController({
       if (showRecreateNotice) {
         clearAgentPageNotice(item.id);
       }
-      if (!(actionUsesOpenCSG && handleOpenCSGAuthenticationError(err))) {
+      if (!(actionUsesOpenCSG && (await handleOpenCSGAuthenticationError(err)))) {
         setAgentOperationError(
           item,
           localizeAPIErrorWithDiagnostics(err, t, t("agentActionFailed")),
@@ -3016,6 +3022,7 @@ export function useAgentController({
       } finally {
         await Promise.all([
           queryClient.invalidateQueries({ queryKey: workspaceQueryKeys.agentSkills(agentDetailAgentID) }),
+          invalidateAgentSkillHealth(),
           ...(options.replace
             ? [
                 queryClient.invalidateQueries({ queryKey: ["agent-skill-tree", agentDetailAgentID] }),
@@ -3044,6 +3051,7 @@ export function useAgentController({
       try {
         await deleteAgentSkillRequest(agentDetailAgentID, name);
         await queryClient.invalidateQueries({ queryKey: workspaceQueryKeys.agentSkills(agentDetailAgentID) });
+        invalidateAgentSkillHealth();
         return true;
       } catch (err) {
         setAgentSkillDeleteError(errorMessage(err, t("agentSkillDeleteFailed")));

@@ -6,6 +6,8 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -57,6 +59,46 @@ func TestEnsureWorkerUserCreatesUserAndBootstrapRoom(t *testing.T) {
 	}
 	if len(room.Members) != 2 || !containsUserIDInRoom(*room, "admin") || !containsUserIDInRoom(*room, "u-alice") {
 		t.Fatalf("EnsureWorkerUser() room members = %+v, want admin and worker", room.Members)
+	}
+}
+
+func TestAgentNameMentionUsesLongestMatchingName(t *testing.T) {
+	svc, err := NewServiceFromPath(filepath.Join(t.TempDir(), "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	short, _, err := svc.EnsureAgentUser(EnsureAgentUserRequest{ID: "agent-short", Name: "QA"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	long, _, err := svc.EnsureAgentUser(EnsureAgentUserRequest{ID: "agent-long", Name: "QA 团队 (v2) 🚀"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	room, err := svc.CreateRoom(CreateRoomRequest{Title: "QA", CreatorID: AdminUserID, MemberIDs: []string{short.ID, long.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := `@"tests/@QA/notes.txt" @qa 团队 (v2) 🚀，然后 @QA`
+	msg, err := svc.CreateMessage(CreateMessageRequest{RoomID: room.ID, SenderID: AdminUserID, Content: content})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Mention{{ID: long.ID, Name: long.Name}, {ID: short.ID, Name: short.Name}}
+	if !slices.Equal(msg.Mentions, want) {
+		t.Fatalf("mentions = %+v, want %+v", msg.Mentions, want)
+	}
+	for _, user := range []User{short, long} {
+		tagged := textForParticipantEvent(msg, canonicalIMParticipantID(user.ID))
+		plain := "@" + user.Name
+		if user.ID == long.ID {
+			plain = "@qa 团队 (v2) 🚀"
+		}
+		start := strings.LastIndex(content, plain)
+		want := content[:start] + fmt.Sprintf(`<at user_id="%s">%s</at>`, user.ID, user.Name) + content[start+len(plain):]
+		if tagged != want {
+			t.Errorf("event for %s = %q, want %q", user.ID, tagged, want)
+		}
 	}
 }
 
@@ -2180,5 +2222,80 @@ func TestDeliverEventWriteFailureRestoresStateAndAllowsRetry(t *testing.T) {
 	gotRoom2, ok := reopenedAfterUpdate.Room(room.ID)
 	if !ok || len(gotRoom2.Messages) == 0 || gotRoom2.Messages[len(gotRoom2.Messages)-1].Content != "updated event" {
 		t.Fatalf("reopened room missing retried update content: %+v", gotRoom2.Messages)
+	}
+}
+
+func TestDeleteMessageRemovesOwnMessageAndPublishesEvent(t *testing.T) {
+	bus := NewBus()
+	events, cancel := bus.Subscribe()
+	defer cancel()
+	svc := NewServiceFromBootstrapWithBus(Bootstrap{
+		CurrentUserID: "u-admin",
+		Users:         []User{{ID: "u-admin", Name: "Admin", Role: "admin"}},
+		Rooms: []Room{{ID: "room-del", Title: "Ops", Members: []string{"u-admin"}, Messages: []Message{
+			{ID: "m1", SenderID: "user-admin", Content: "排队中"},
+			{ID: "m2", SenderID: "user-admin", Content: "留下"},
+		}}},
+	}, bus)
+
+	if _, err := svc.DeleteMessage("room-del", "m1", "u-admin"); err != nil {
+		t.Fatalf("DeleteMessage() error = %v", err)
+	}
+	messages, err := svc.ListMessages("room-del")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(messages) != 1 || messages[0].ID != "m2" {
+		t.Fatalf("remaining messages = %+v", messages)
+	}
+	removed := false
+	for len(events) > 0 {
+		event := <-events
+		if event.Type == EventTypeRoomMessagesCleared {
+			t.Fatal("deleting one message must not publish room.messages_cleared")
+		}
+		if event.Type == EventTypeMessageDeleted && event.RoomID == "room-del" && event.Message != nil && event.Message.ID == "m1" {
+			removed = true
+		}
+	}
+	if !removed {
+		t.Fatal("message.deleted event was not published")
+	}
+	if _, err := svc.DeleteMessage("room-del", "m1", "u-admin"); !errors.Is(err, ErrMessageNotFound) {
+		t.Fatalf("second delete error = %v, want ErrMessageNotFound", err)
+	}
+}
+
+func TestDeleteMessageRefusesAnotherSender(t *testing.T) {
+	svc := NewServiceFromBootstrap(Bootstrap{
+		CurrentUserID: "u-admin",
+		Users: []User{
+			{ID: "u-admin", Name: "Admin", Role: "admin"},
+			{ID: "u-alice", Name: "Alice", Role: "worker"},
+		},
+		Rooms: []Room{{ID: "room-del", Title: "Ops", Members: []string{"u-admin", "u-alice"}, Messages: []Message{
+			{ID: "m1", SenderID: "user-alice", Content: "别人的"},
+		}}},
+	})
+	if _, err := svc.DeleteMessage("room-del", "m1", "u-admin"); !errors.Is(err, ErrMessageNotSender) {
+		t.Fatalf("error = %v, want ErrMessageNotSender", err)
+	}
+}
+
+func TestDeleteMessageRefusesThreadRootWithReplies(t *testing.T) {
+	svc := NewServiceFromBootstrap(Bootstrap{
+		CurrentUserID: "u-admin",
+		Users:         []User{{ID: "u-admin", Name: "Admin", Role: "admin"}},
+		Rooms: []Room{{ID: "room-del", Title: "Ops", Members: []string{"u-admin"}, Messages: []Message{
+			{ID: "root", SenderID: "user-admin", Content: "线程根"},
+			{ID: "reply", SenderID: "user-admin", Content: "回复", RelatesTo: &MessageRelation{RelType: RelationTypeThread, EventID: "root"}},
+		}}},
+	})
+	if _, err := svc.DeleteMessage("room-del", "root", "u-admin"); !errors.Is(err, ErrMessageHasThreadReplies) {
+		t.Fatalf("error = %v, want ErrMessageHasThreadReplies", err)
+	}
+	messages, _ := svc.ListMessagesWithOptions("room-del", ListMessagesOptions{IncludeThreadReplies: true})
+	if len(messages) != 2 {
+		t.Fatalf("refused delete changed messages: %+v", messages)
 	}
 }

@@ -85,6 +85,13 @@ func TestBundledCodexProtocolSwitchE2E(t *testing.T) {
 	reader := &switchingProtocolProfile{p: agent.AgentProfile{Provider: agent.ProviderAPI, ModelID: "fixture-model", BaseURL: upstream.URL + "/v1", APIKey: "fixture-key", ProfileComplete: true}}
 	svc := NewService(config.ModelConfig{}, reader)
 	diagnosticStore := diagnostics.New(filepath.Join(home, "diagnostics"))
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := diagnosticStore.Flush(ctx); err != nil {
+			t.Errorf("flush diagnostics: %v", err)
+		}
+	})
 	var rt *codex.Runtime
 	bridge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)

@@ -1,15 +1,18 @@
 package auth
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
+	"testing"
 	"time"
 
 	"csgclaw/internal/config"
@@ -31,14 +34,20 @@ var gatewayLoginMu sync.Mutex
 var errGatewayLoginChanged = errors.New("OpenCSG login changed during gateway credential refresh")
 
 type Record struct {
-	Tokens      Tokens    `json:"tokens"`
-	Account     Account   `json:"account"`
-	LastRefresh time.Time `json:"last_refresh"`
+	OAuth       *OAuthSession `json:"oauth,omitempty"`
+	Tokens      Tokens        `json:"tokens"`
+	Account     Account       `json:"account"`
+	LastRefresh time.Time     `json:"last_refresh"`
 }
 
 // SameLogin reports whether two snapshots belong to the same OpenCSG login.
 func (r Record) SameLogin(other Record) bool {
-	return r.Tokens == other.Tokens &&
+	sameGrant := r.Tokens == other.Tokens
+	if r.OAuth != nil || other.OAuth != nil {
+		sameGrant = r.OAuth != nil && other.OAuth != nil && r.OAuth.ID != "" &&
+			r.OAuth.ID == other.OAuth.ID && r.OAuth.Issuer == other.OAuth.Issuer && r.OAuth.ClientID == other.OAuth.ClientID
+	}
+	return sameGrant &&
 		r.Account.LoginMethod == other.Account.LoginMethod &&
 		r.Account.UserID == other.Account.UserID &&
 		r.Account.UserUUID == other.Account.UserUUID &&
@@ -88,11 +97,9 @@ type Store struct {
 }
 
 type openCSGAuthRecord struct {
-	Tokens                 Tokens    `json:"tokens,omitempty"`
-	Account                Account   `json:"account,omitempty"`
-	LastRefresh            time.Time `json:"last_refresh,omitempty"`
-	AIGatewayBaseURL       string    `json:"ai_gateway_base_url,omitempty"`
-	AIGatewayBuiltinAPIKey string    `json:"ai_gateway_builtin_api_key,omitempty"`
+	Record
+	AIGatewayBaseURL       string `json:"ai_gateway_base_url,omitempty"`
+	AIGatewayBuiltinAPIKey string `json:"ai_gateway_builtin_api_key,omitempty"`
 }
 
 func NewStore(path string) Store {
@@ -150,6 +157,9 @@ func (s Store) CSGHubProviderPath() (string, error) {
 }
 
 func (s Store) Load() (Record, bool, error) {
+	if s.usesSandboxEgress() {
+		return sandboxAccount()
+	}
 	path, err := s.Path()
 	if err != nil {
 		return Record{}, false, err
@@ -162,7 +172,7 @@ func (s Store) Load() (Record, bool, error) {
 		if !hasOpenCSGAccountAuth(state) {
 			return Record{}, false, nil
 		}
-		return normalizeRecord(state.Record()), true, nil
+		return normalizeRecord(state.Record), true, nil
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -182,14 +192,44 @@ func (s Store) Save(record Record) error {
 	return s.save(record, nil)
 }
 
-// A login replaces account and gateway credentials together so a new identity
-// can never inherit the previous account's built-in API key in state.json.
 func (s Store) save(record Record, gateway *CSGHubProviderCredentials) error {
+	_, err := s.replaceLogin(context.Background(), nil, &record, gateway)
+	return err
+}
+
+var errLoginChanged = errors.New("OpenCSG login changed during token refresh")
+
+// Serialize short writes independently of network calls. A refresh may commit
+// only if the grant it started from is still current.
+func (s Store) replaceLogin(ctx context.Context, expected, next *Record, gateway *CSGHubProviderCredentials) (Record, error) {
+	lock, err := s.lockAuth(ctx, ".auth.lock")
+	if err != nil {
+		return Record{}, err
+	}
+	defer lock.Close()
 	gatewayLoginMu.Lock()
 	defer gatewayLoginMu.Unlock()
+	previous, found, err := s.Load()
+	if err != nil {
+		return Record{}, err
+	}
+	if expected != nil && (!found || !expected.SameLogin(previous) || expected.Tokens != previous.Tokens) {
+		return Record{}, errLoginChanged
+	}
+	if next == nil {
+		return previous, s.deleteLocked()
+	}
+	return previous, s.saveLocked(*next, gateway)
+}
 
+// A login replaces account and gateway credentials together so a new identity
+// can never inherit the previous account's built-in API key in state.json.
+func (s Store) saveLocked(record Record, gateway *CSGHubProviderCredentials) error {
 	path, err := s.Path()
 	if err != nil {
+		return err
+	}
+	if err := guardLiveStateWrite(path); err != nil {
 		return err
 	}
 	record = normalizeRecord(record)
@@ -201,9 +241,7 @@ func (s Store) save(record Record, gateway *CSGHubProviderCredentials) error {
 	}
 	if localstore.IsRootStatePath(path) {
 		if err := updateRootOpenCSGAuth(path, func(openCSG *openCSGAuthRecord) error {
-			openCSG.Tokens = record.Tokens
-			openCSG.Account = record.Account
-			openCSG.LastRefresh = record.LastRefresh
+			openCSG.Record = record
 			if gateway != nil {
 				credentials := normalizeCSGHubProviderCredentials(*gateway)
 				openCSG.AIGatewayBaseURL = credentials.AIGatewayBaseURL
@@ -225,11 +263,16 @@ func (s Store) save(record Record, gateway *CSGHubProviderCredentials) error {
 }
 
 func (s Store) Delete() error {
-	gatewayLoginMu.Lock()
-	defer gatewayLoginMu.Unlock()
+	_, err := s.replaceLogin(context.Background(), nil, nil, nil)
+	return err
+}
 
+func (s Store) deleteLocked() error {
 	path, err := s.Path()
 	if err != nil {
+		return err
+	}
+	if err := guardLiveStateWrite(path); err != nil {
 		return err
 	}
 	if localstore.IsRootStatePath(path) {
@@ -255,7 +298,11 @@ func (s Store) Delete() error {
 }
 
 func (s Store) Status() (Status, error) {
-	record, ok, err := s.Load()
+	return s.status(context.Background(), nil)
+}
+
+func (s Store) status(ctx context.Context, client *http.Client) (Status, error) {
+	record, ok, err := s.ValidRecord(ctx, client, "")
 	if err != nil {
 		return Status{}, err
 	}
@@ -263,20 +310,22 @@ func (s Store) Status() (Status, error) {
 		return Status{}, nil
 	}
 	status := record.Status()
+	if s.usesSandboxEgress() {
+		status.AIGatewayBaseURL, _, err = sandboxGateway()
+		return status, err
+	}
 	credentials, found, err := s.LoadCSGHubProviderCredentials()
 	if err != nil {
 		return Status{}, err
 	}
-	if found && credentials.AIGatewayBaseURL != "" {
-		status.AIGatewayBaseURL = credentials.AIGatewayBaseURL
-	} else if status.Authenticated {
-		status.AIGatewayBaseURL = AIGatewayBaseURL("")
+	if status.Authenticated || (found && credentials.AIGatewayBaseURL != "") {
+		status.AIGatewayBaseURL = gatewayBaseURL(record, credentials)
 	}
 	return status, nil
 }
 
 func (s Store) Credentials() (baseURL, token string, ok bool, err error) {
-	record, found, err := s.Load()
+	record, found, err := s.ValidRecord(context.Background(), nil, "")
 	if err != nil || !found {
 		return "", "", false, err
 	}
@@ -323,6 +372,9 @@ func (s Store) saveCSGHubProviderCredentials(credentials CSGHubProviderCredentia
 	if err != nil {
 		return err
 	}
+	if err := guardLiveStateWrite(path); err != nil {
+		return err
+	}
 	credentials = normalizeCSGHubProviderCredentials(credentials)
 	if credentials.AIGatewayBuiltinAPIKey == "" {
 		if credentials.AIGatewayBaseURL == "" {
@@ -358,7 +410,7 @@ func (s Store) gatewayLogin() (Record, CSGHubProviderCredentials, error) {
 	}
 	if path == providerPath && localstore.IsRootStatePath(path) {
 		state, _, err := s.loadRootOpenCSGAuth(path)
-		return normalizeRecord(state.Record()), state.gatewayCredentials(), err
+		return normalizeRecord(state.Record), state.gatewayCredentials(), err
 	}
 	gatewayLoginMu.Lock()
 	defer gatewayLoginMu.Unlock()
@@ -382,7 +434,7 @@ func (s Store) saveGatewayKeyForLogin(login Record, previousURL string, credenti
 	if path == providerPath && localstore.IsRootStatePath(path) {
 		credentials = normalizeCSGHubProviderCredentials(credentials)
 		err := updateRootOpenCSGAuth(path, func(state *openCSGAuthRecord) error {
-			if !login.SameLogin(normalizeRecord(state.Record())) || state.gatewayCredentials().AIGatewayBaseURL != previousURL {
+			if !login.SameLogin(normalizeRecord(state.Record)) || state.gatewayCredentials().AIGatewayBaseURL != previousURL {
 				return errGatewayLoginChanged
 			}
 			state.AIGatewayBaseURL = credentials.AIGatewayBaseURL
@@ -410,16 +462,20 @@ func (s Store) saveGatewayKeyForLogin(login Record, previousURL string, credenti
 }
 
 func (s Store) AIGatewayCredentials() (baseURL, apiKey string, ok bool, err error) {
-	baseURL = AIGatewayBaseURL("")
-	credentials, found, err := s.LoadCSGHubProviderCredentials()
+	if s.usesSandboxEgress() {
+		baseURL, apiKey, err = sandboxGateway()
+		return baseURL, apiKey, err == nil, err
+	}
+	record, credentials, err := s.gatewayLogin()
 	if err != nil {
 		return "", "", false, err
 	}
-	if !found {
-		return baseURL, "", false, nil
-	}
-	if credentials.AIGatewayBaseURL != "" {
-		baseURL = credentials.AIGatewayBaseURL
+	baseURL = gatewayBaseURL(record, credentials)
+	if record.Account.LoginMethod == LoginMethodOAuth {
+		if record.OAuth == nil || !time.Now().Before(record.OAuth.ExpiresAt) {
+			return baseURL, "", false, nil
+		}
+		return baseURL, record.Tokens.AccessToken, baseURL != "" && record.Tokens.AccessToken != "", nil
 	}
 	apiKey = strings.TrimSpace(credentials.AIGatewayBuiltinAPIKey)
 	if !isBuiltinAIGatewayAPIKey(apiKey) {
@@ -430,7 +486,8 @@ func (s Store) AIGatewayCredentials() (baseURL, apiKey string, ok bool, err erro
 
 func (r Record) Status() Status {
 	r = normalizeRecord(r)
-	if r.Tokens.AccessToken == "" || accessTokenExpiredAt(r.Tokens.AccessToken, time.Now()) {
+	if r.Tokens.AccessToken == "" || accessTokenExpiredAt(r.Tokens.AccessToken, time.Now()) ||
+		(r.Account.LoginMethod == LoginMethodOAuth && (r.OAuth == nil || !r.OAuth.ExpiresAt.After(time.Now()))) {
 		return Status{}
 	}
 	status := Status{
@@ -490,6 +547,12 @@ func normalizeRecord(record Record) Record {
 	record.Account.Avatar = strings.TrimSpace(record.Account.Avatar)
 	record.Account.OpenCSGBaseURL = strings.TrimRight(strings.TrimSpace(record.Account.OpenCSGBaseURL), "/")
 	record.Account.BaseURL = strings.TrimRight(strings.TrimSpace(record.Account.BaseURL), "/")
+	// Older production sign-ins saved a separate Hub URL. Managed token logins
+	// keep the API endpoint supplied by the server.
+	if record.Account.LoginMethod != LoginMethodToken && record.Account.BaseURL == "https://hub.opencsg.com" &&
+		(record.Account.OpenCSGBaseURL == "" || record.Account.OpenCSGBaseURL == DefaultOpenCSGBaseURL) {
+		record.Account.BaseURL = DefaultCSGHubBaseURL
+	}
 	record.Account.PortalURL = strings.TrimSpace(record.Account.PortalURL)
 	if record.LastRefresh.IsZero() {
 		record.LastRefresh = record.Account.LoggedInAt
@@ -554,14 +617,6 @@ func updateRootOpenCSGAuth(path string, update func(*openCSGAuthRecord) error) e
 	})
 }
 
-func (r openCSGAuthRecord) Record() Record {
-	return Record{
-		Tokens:      r.Tokens,
-		Account:     r.Account,
-		LastRefresh: r.LastRefresh,
-	}
-}
-
 func (r openCSGAuthRecord) gatewayCredentials() CSGHubProviderCredentials {
 	return normalizeCSGHubProviderCredentials(CSGHubProviderCredentials{
 		AIGatewayBaseURL:       r.AIGatewayBaseURL,
@@ -593,13 +648,21 @@ func writeJSONFile(path string, value any) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return fmt.Errorf("create parent dir: %w", err)
 	}
-	if err := os.WriteFile(path, append(data, '\n'), 0o600); err != nil {
+	file, err := os.CreateTemp(filepath.Dir(path), ".auth-*")
+	if err != nil {
 		return err
 	}
-	if err := os.Chmod(path, 0o600); err != nil {
-		return fmt.Errorf("secure file: %w", err)
+	defer os.Remove(file.Name())
+	if _, err = file.Write(append(data, '\n')); err == nil {
+		err = file.Sync()
 	}
-	return nil
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(file.Name(), path)
 }
 
 func removeFile(path string) error {
@@ -607,6 +670,41 @@ func removeFile(path string) error {
 		return err
 	}
 	return nil
+}
+
+// startupHome is the home directory the process started with. Tests often
+// redirect HOME or USERPROFILE to a temporary directory; comparing against the
+// redirected value would mistake that throwaway directory for the live one.
+var startupHome, _ = os.UserHomeDir()
+
+// guardLiveStateWrite stops a test binary from overwriting the real user's
+// auth data. A test that resolves the live directory is a test-isolation bug:
+// the state file or the provider credentials it writes would replace a real
+// login with fixtures and break the desktop app for the person running the
+// suite.
+func guardLiveStateWrite(path string) error {
+	if !runningUnderTestBinary() || startupHome == "" {
+		return nil
+	}
+	liveDir, err := filepath.Abs(filepath.Join(startupHome, config.AppDirName))
+	if err != nil {
+		return nil
+	}
+	target, err := filepath.Abs(path)
+	if err != nil {
+		return nil
+	}
+	rel, err := filepath.Rel(filepath.Clean(liveDir), filepath.Clean(target))
+	if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+		return fmt.Errorf("refusing to write live auth data from a test binary: %s", target)
+	}
+	return nil
+}
+
+func runningUnderTestBinary() bool {
+	// testing.Testing reports the runtime state, not the executable name. A
+	// `go test -c -o custom-name` binary must still be treated as a test binary.
+	return testing.Testing()
 }
 
 func AIGatewayBaseURL(_ string) string {

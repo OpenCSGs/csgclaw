@@ -2,10 +2,10 @@ import chatSidePanelStyles from "./ChatSidePanel.module.css";
 import { WorkspacePathActions } from "./WorkspacePathActions";
 import { useRoomFileReader } from "./useRoomFileReader";
 import { useEffect, useRef, useState } from "react";
-import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { AtSign, RefreshCw } from "lucide-react";
-import { attachmentCapability, fetchWorkspaceDirectory, filePreviewItem } from "@/api/chatFiles";
-import { apiErrorCode } from "@/api/client";
+import { attachmentCapability, filePreviewItem } from "@/api/chatFiles";
+import { useWorkspaceDirectory } from "@/hooks/workspace/useWorkspaceDirectory";
 import { Breadcrumb, Button, Select, TextInput, Tooltip } from "@/components/ui";
 import { FileTypeIcon } from "@/components/business/FileTypeIcon";
 import { formatAttachmentSize, type AttachmentPreviewItem } from "@/models/attachments";
@@ -56,16 +56,8 @@ export function FilesTab({
     : scope.defaultAgentID;
   const directory = controller.state.directory;
   const directorySegments = directory.split("/").filter(Boolean);
-  const rootWorkspace = useQuery({
-    queryKey: ["chat-workspace", scope.roomID, agentID, "", scope.workspaceDir],
-    queryFn: ({ signal }) => fetchWorkspaceDirectory(agentID, "", signal, scope.roomID, scope.workspaceDir),
-    enabled: Boolean(agentID) && !scope.automaticWorkspace,
-  });
-  const workspace = useQuery({
-    queryKey: ["chat-workspace", scope.roomID, agentID, directory, scope.workspaceDir],
-    queryFn: ({ signal }) => fetchWorkspaceDirectory(agentID, directory, signal, scope.roomID, scope.workspaceDir),
-    enabled: Boolean(agentID) && !scope.automaticWorkspace,
-  });
+  const rootWorkspace = useWorkspaceDirectory(scope, agentID, "", !scope.automaticWorkspace);
+  const workspace = useWorkspaceDirectory(scope, agentID, directory, !scope.automaticWorkspace);
   const workspaceRootName =
     rootWorkspace.data?.absolute_path?.split(/[\\/]/).filter(Boolean).at(-1) || t("chatWorkspaceFiles");
   const attachments = useInfiniteQuery({
@@ -89,13 +81,12 @@ export function FilesTab({
         ),
     );
   const files = attachments.data?.pages.flatMap((page) => page.items) ?? [];
-  const loading = isWorkspace ? workspace.isLoading : attachments.isLoading;
-  const error = isWorkspace ? workspace.error : attachments.error;
+  const loading = isWorkspace ? workspace.loading && !workspace.data : attachments.isLoading;
   const errorLabel = isWorkspace
-    ? apiErrorCode(error) === "unauthorized"
-      ? "chatWorkspaceFilesAuthenticationRequired"
-      : "chatWorkspaceFilesLoadFailed"
-    : "chatConversationFilesLoadFailed";
+    ? workspace.errorLabel
+    : attachments.error
+      ? "chatConversationFilesLoadFailed"
+      : undefined;
   function changeDirectory(path: string) {
     controller.patch({ directory: path });
     setQuery("");
@@ -197,7 +188,7 @@ export function FilesTab({
           </Button>
         </Tooltip>
       </div>
-      {isWorkspace && !scope.automaticWorkspace ? (
+      {isWorkspace && !scope.automaticWorkspace && !rootWorkspace.errorLabel && rootWorkspace.data ? (
         <div className={chatSidePanelStyles["chat-files-location"]}>
           {scope.sharedWorkspace ? <span>{t("chatSharedWorkspace")}</span> : null}
           {!scope.direct && !scope.sharedWorkspace ? (
@@ -229,6 +220,7 @@ export function FilesTab({
           />
           <WorkspacePathActions
             roomID={scope.roomID}
+            accountKey={scope.workspaceAccess?.accountKey}
             workspaceDir={scope.workspaceDir}
             reference={{ source: "workspace", agent_id: agentID, path: directory, name: directory, label: directory }}
             location={
@@ -276,15 +268,17 @@ export function FilesTab({
           <div className={chatSidePanelStyles["chat-side-status"]} role="status">
             {t("loading")}
           </div>
-        ) : error ? (
+        ) : errorLabel ? (
           <div className={chatSidePanelStyles["chat-side-status"]} role="alert">
             {t(errorLabel)}
-            <Button onClick={refresh} size="sm" variant="secondaryGray">
-              {t("retry")}
-            </Button>
+            {(!isWorkspace || workspace.retry) && (
+              <Button onClick={refresh} size="sm" variant="secondaryGray">
+                {t("retry")}
+              </Button>
+            )}
           </div>
         ) : null}
-        {!loading && !error && (isWorkspace ? entries.length === 0 : files.length === 0) ? (
+        {!loading && !errorLabel && (isWorkspace ? entries.length === 0 : files.length === 0) ? (
           <div className={chatSidePanelStyles["chat-side-status"]}>
             {t(scope.automaticWorkspace ? "collaborationWorkdirAutomaticHint" : "chatFilesEmpty")}
           </div>

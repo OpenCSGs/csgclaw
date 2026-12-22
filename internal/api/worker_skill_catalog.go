@@ -21,8 +21,8 @@ import (
 // supplied URL a credential, including when the user switched sites mid-turn.
 type skillSite struct{ api, web, token string }
 
-func loggedInSkillSite() (skillSite, error) {
-	record, ok, err := auth.Default().Store.Load()
+func loggedInSkillSite(ctx context.Context) (skillSite, error) {
+	record, ok, err := auth.Default().Store.ValidRecord(ctx, nil, "")
 	if err != nil {
 		return skillSite{}, err
 	}
@@ -50,7 +50,7 @@ func globalSkillCandidates(ctx context.Context, query, source string) ([]catalog
 	out := make([]catalog.Candidate, 0, len(items))
 	var current skillSite
 	if source == catalog.Site {
-		current, err = loggedInSkillSite()
+		current, err = loggedInSkillSite(ctx)
 		if err != nil {
 			return nil, nil
 		} // the site lookup reports login_required
@@ -126,7 +126,7 @@ func matchesLibraryOrigin(source, web string, rec *installstate.Record) bool {
 }
 
 func siteSkillCandidates(ctx context.Context, query string) ([]catalog.Candidate, error) {
-	site, err := loggedInSkillSite()
+	site, err := loggedInSkillSite(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -175,7 +175,7 @@ func (h *Handler) registerSkillSearch(id string) {
 				}
 				var site skillSite
 				if source == catalog.Site {
-					site, err = loggedInSkillSite()
+					site, err = loggedInSkillSite(ctx)
 					if err != nil {
 						return nil, nil
 					}
@@ -239,7 +239,7 @@ func (h *Handler) registerWorkerCatalogTools(id string) {
 
 func siteSkillBundle(ctx context.Context, expectedSite, key, requested string) (contract.CatalogInstall, error) {
 	var out contract.CatalogInstall
-	site, err := loggedInSkillSite()
+	site, err := loggedInSkillSite(ctx)
 	if err != nil {
 		return out, err
 	}

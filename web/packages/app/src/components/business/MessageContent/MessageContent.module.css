@@ -189,3 +189,109 @@
     transform: translateY(-2px);
   }
 }
+
+.markdown {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.markdown :is(h1, h2, h3, h4, h5, h6) {
+  margin: var(--space-4) 0 var(--space-2);
+  font: var(--text-md-semibold);
+  color: inherit;
+}
+
+.markdown h1 {
+  font: var(--text-xl-semibold);
+}
+
+.markdown h2 {
+  font: var(--text-lg-semibold);
+}
+
+.markdown :is(h4, h5, h6) {
+  margin-top: var(--space-3);
+  font: var(--text-md-medium);
+}
+
+.markdown :is(h5, h6) {
+  font: var(--text-sm-semibold);
+}
+
+.markdown h6 {
+  font-weight: var(--font-weight-medium);
+}
+
+.markdown :is(h1, h2, h3, h4, h5, h6) strong {
+  font-weight: inherit;
+}
+
+.markdown hr {
+  margin: var(--space-4) 0;
+  border: 0;
+  border-top: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+}
+
+.markdown:global(.message-content) :is(p, ul, ol, pre, blockquote, table) {
+  margin: var(--space-2) 0;
+}
+
+.markdown:global(.message-content) :is(ul, ol) {
+  padding-left: var(--space-6);
+}
+
+.markdown:global(.message-content) li > :is(ul, ol),
+.markdown:global(.message-content) li + li {
+  margin-top: var(--space-1);
+}
+
+.markdown:global(.message-content) blockquote {
+  padding-left: var(--space-3);
+  border-left-width: var(--space-0-5);
+  border-left-color: currentColor;
+  color: inherit;
+}
+
+.markdown:global(.message-content) :not(pre) > code {
+  padding: var(--space-0-5) var(--space-1);
+  border-radius: var(--radius-sm);
+  box-decoration-break: clone;
+}
+
+.markdown:global(.message-content) pre {
+  box-sizing: border-box;
+  padding: var(--space-3);
+}
+
+.markdown img {
+  max-width: 100%;
+  height: auto;
+}
+
+.markdown:global(.message-content) table {
+  display: block;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  font: var(--text-sm-normal);
+}
+
+.markdown:global(.message-content) :is(th, td) {
+  min-width: 6em;
+  vertical-align: top;
+  padding: var(--space-2) var(--space-3);
+}
+
+.markdown:global(.message-content) th {
+  font-weight: var(--font-weight-semibold);
+  background: color-mix(in srgb, currentColor 6%, transparent);
+}
+
+.markdown:global(.message-content) > :first-child,
+.markdown :is(li, blockquote) > :first-child {
+  margin-top: 0;
+}
+
+.markdown:global(.message-content) > :last-child,
+.markdown :is(li, blockquote) > :last-child {
+  margin-bottom: 0;
+}

@@ -569,6 +569,26 @@ func TestProgressFailureRetainsDiagnosticMetadata(t *testing.T) {
 	}
 }
 
+func TestOutputLimitKeepsPartialTextOutOfFinalReplies(t *testing.T) {
+	renderer, service, turn := progressFixture(t)
+	turn.Locale = "zh-CN"
+	const partial = "下面我来写一个学生信息管理系统。"
+	if err := renderer.Emit(t.Context(), turn, agentengine.TurnEvent{Kind: agentengine.TurnEventTextDelta, Text: partial}); err != nil {
+		t.Fatal(err)
+	}
+	if err := renderer.Complete(t.Context(), turn, agentengine.TurnResult{
+		Status: agentengine.TurnFailed,
+		Output: partial,
+		Error:  &agentengine.TurnError{Code: "output_token_limit", Message: "output truncated"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	msg, progress := progressMessage(t, service)
+	if progress.Status != "failed" || !strings.Contains(progress.Error, "回答未完成") || !im.IsAgentActivityMessage(msg) || msg.Content != partial {
+		t.Fatalf("expected partial text in a failed activity, got %q with progress %+v", msg.Content, progress)
+	}
+}
+
 func TestProgressPreservesStructuredFailures(t *testing.T) {
 	for _, tc := range []struct {
 		code   agentengine.ErrorCode
@@ -577,7 +597,7 @@ func TestProgressPreservesStructuredFailures(t *testing.T) {
 		{"context_length_exceeded", "本次内容超过模型容量，请拆分输入、检查模型容量设置或选择容量更大的模型。已有对话已保留。", "This request exceeds the model context capacity."},
 		{"context_compaction_failed", "暂时无法整理对话，已有记录已保留。请重试或选择容量更大的模型。", "The conversation could not be compacted."},
 		{"empty_agent_response", "智能体没有返回回答。", "The agent did not return an answer."},
-		{"output_token_limit", "模型达到输出上限，未能生成回答。", "The model reached its output limit before generating an answer."},
+		{"output_token_limit", "模型达到输出上限，回答未完成。", "The model reached its output limit before completing the answer."},
 	} {
 		for _, locale := range []string{"zh-CN", "en"} {
 			for _, raw := range []string{"unexpected status 400: provider diagnostic", ""} {
@@ -1115,5 +1135,65 @@ func TestCollaborationDetailProtectsEmbeddedCredentialsWithoutLosingLongResults(
 	detail := progressDetailJSON(map[string]any{"content": []any{map[string]any{"type": "text", "text": text}}})
 	if strings.Contains(detail, "fixture-ack-secret") || !strings.Contains(detail, "[redacted]") || !strings.Contains(detail, "9007199254740993") || !strings.Contains(detail, strings.Repeat("A", 2048)) {
 		t.Fatal("credential protection or full detail preservation failed")
+	}
+}
+
+func TestScionTurnProgressNotifiesFinalAddressee(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		progress   bool
+		persist    bool
+		answer     string
+		wantNotify bool
+	}{
+		{"direct reply", false, false, "@qa please review", true},
+		{"transient progress", true, false, "@qa please review", true},
+		{"persisted progress", true, true, "@qa please review", true},
+		{"incidental mention", true, true, "Later @qa will check", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := im.NewService()
+			for _, id := range []string{"dev", "qa"} {
+				if _, _, err := s.EnsureAgentUser(im.EnsureAgentUserRequest{ID: id, Name: id, Role: "worker"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			room, err := s.CreateRoom(im.CreateRoomRequest{
+				Title: "Scion", CreatorID: s.CurrentUserID(), Type: apitypes.RoomTypeScion,
+				MemberIDs: []string{"dev", "qa"}, ScionRepository: "acme/demo", CoordinatorID: "dev",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			root, err := s.CreateMessage(im.CreateMessageRequest{RoomID: room.ID, SenderID: s.CurrentUserID(), Content: "Review"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			store, err := NewIMTranscriptStore(s, fixedParticipantResolver{item: apitypes.Participant{ID: "participant", ChannelUserRef: "dev"}}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			turn := channel.TurnContext{
+				AgentID: "dev", RoomID: room.ID, ParticipantID: "participant", TurnID: "turn-scion-review",
+				ConversationKey: "room", SourceMessageID: root.ID, ThreadRootID: root.ID, Autonomous: true,
+			}
+			progress := activity.TurnProgress{ID: string(turn.TurnID), Status: "running", Items: []activity.ProgressItem{}}
+			if tc.progress {
+				if err := store.DeliverTurnProgress(t.Context(), turn, progress, "", tc.persist, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			progress.Status = "succeeded"
+			if err := store.DeliverTurnProgress(t.Context(), turn, progress, tc.answer, true, nil); err != nil {
+				t.Fatal(err)
+			}
+			_, notify, err := s.AdmitAutonomousNotification(room.ID, finalMessageID(turn), "qa")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if notify != tc.wantNotify {
+				t.Fatalf("notify qa = %t, want %t", notify, tc.wantNotify)
+			}
+		})
 	}
 }

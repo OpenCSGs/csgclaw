@@ -32,8 +32,13 @@ func cloneAutonomousState(state *apitypes.AutonomousState) *apitypes.AutonomousS
 }
 func humanRole(role string) bool { return role == "admin" || role == "human" || role == "user" }
 func publicAutonomousMessage(message Message) bool {
-	return message.Event == nil && (message.Kind == MessageKindMessage || message.Kind == "") && !IsAgentActivityMessage(message) &&
+	return !message.Pending && message.Event == nil && (message.Kind == MessageKindMessage || message.Kind == "") && !IsAgentActivityMessage(message) &&
 		(strings.TrimSpace(strings.ReplaceAll(message.Content, "\u200b", "")) != "" || len(message.Attachments) > 0)
+}
+
+func autonomousInboxEntry(message Message) bool {
+	return publicAutonomousMessage(message) ||
+		(message.Event != nil && message.Event.Key == ScionIssueMentionEventKey && IsScionCommentNotice(message))
 }
 
 // AutonomousTaskSource resolves a human request in the bound conversation.
@@ -43,7 +48,7 @@ func (s *Service) AutonomousTaskSource(roomID, thread, sourceID string) (Message
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	room, ok := s.rooms[roomID]
-	if !ok || !room.IsAutonomous() {
+	if !ok || !room.UsesUnreadNotifications() {
 		return Message{}, User{}, ErrRoomNotFound
 	}
 	for _, message := range room.Messages {
@@ -80,7 +85,7 @@ func autonomousCursorKey(actor, thread string) string {
 // Sequences survive edits, member deletion and restart. Only public messages
 // consume a sequence; private progress never becomes unread work.
 func sequenceAutonomousMessages(room *Room) {
-	if !room.IsAutonomous() {
+	if !room.UsesUnreadNotifications() {
 		return
 	}
 	if room.AutonomousState == nil {
@@ -92,18 +97,22 @@ func sequenceAutonomousMessages(room *Room) {
 		}
 	}
 	for i := range room.Messages {
-		if publicAutonomousMessage(room.Messages[i]) && room.Messages[i].RoomSequence == 0 {
+		if autonomousInboxEntry(room.Messages[i]) && room.Messages[i].RoomSequence == 0 {
 			room.AutonomousState.Sequence++
 			room.Messages[i].RoomSequence = room.AutonomousState.Sequence
 		}
 	}
 }
-func assignAutonomousSequence(room *Room, message *Message) {
-	if !room.IsAutonomous() {
+func (s *Service) assignAutonomousSequence(room *Room, message *Message) {
+	if !room.UsesUnreadNotifications() {
 		return
 	}
 	sequenceAutonomousMessages(room)
-	if publicAutonomousMessage(*message) && message.RoomSequence == 0 {
+	if autonomousInboxEntry(*message) && message.RoomSequence == 0 {
+		if room.IsScion() && len(message.Mentions) == 0 &&
+			humanRole(strings.ToLower(strings.TrimSpace(s.users[message.SenderID].Role))) {
+			message.ScionRecipientID = s.defaultScionCoordinatorLocked(*room, ScionRoomCoordinator(*room))
+		}
 		room.AutonomousState.Sequence++
 		message.RoomSequence = room.AutonomousState.Sequence
 	}
@@ -117,10 +126,15 @@ func (s *Service) latestAutonomousHuman(room *Room) string {
 	}
 	return latest
 }
-func autonomousUnread(room *Room, actor, thread string, after uint64) []Message {
+func (s *Service) autonomousUnread(room *Room, actor, thread string, after uint64) []Message {
 	messages := []Message{}
 	for _, message := range room.Messages {
-		if message.RoomSequence > after && publicAutonomousMessage(message) && threadRootID(message) == thread && canonicalIMUserID(message.SenderID) != canonicalIMUserID(actor) {
+		if message.Pending {
+			continue
+		}
+		if message.RoomSequence > after && autonomousInboxEntry(message) && threadRootID(message) == thread &&
+			canonicalIMUserID(message.SenderID) != canonicalIMUserID(actor) &&
+			(!room.IsScion() || shouldNotifyParticipant(*room, s.users[message.SenderID], message, actor)) {
 			messages = append(messages, message)
 		}
 	}
@@ -137,7 +151,7 @@ func (s *Service) AdmitAutonomousNotification(roomID, sourceID, participantID st
 	if !ok {
 		return apitypes.UnreadNotification{}, false, ErrRoomNotFound
 	}
-	if !room.IsAutonomous() {
+	if !room.UsesUnreadNotifications() {
 		return apitypes.UnreadNotification{}, true, nil
 	}
 	if !containsUserIDInRoom(*room, participantID) {
@@ -152,7 +166,10 @@ func (s *Service) AdmitAutonomousNotification(roomID, sourceID, participantID st
 			break
 		}
 	}
-	if source == nil || !publicAutonomousMessage(*source) || canonicalIMUserID(source.SenderID) == canonicalIMUserID(participantID) {
+	if source == nil || !autonomousInboxEntry(*source) || canonicalIMUserID(source.SenderID) == canonicalIMUserID(participantID) {
+		return apitypes.UnreadNotification{}, false, nil
+	}
+	if room.IsScion() && !shouldNotifyParticipant(*room, s.users[source.SenderID], *source, participantID) {
 		return apitypes.UnreadNotification{}, false, nil
 	}
 	state := room.AutonomousState
@@ -185,7 +202,7 @@ func (s *Service) AdmitAutonomousNotification(roomID, sourceID, participantID st
 			}
 		}
 	}
-	unread := autonomousUnread(room, participantID, thread, cursor.ReadThrough)
+	unread := s.autonomousUnread(room, participantID, thread, cursor.ReadThrough)
 	if len(unread) == 0 || unread[len(unread)-1].RoomSequence <= cursor.NotifiedThrough {
 		if resumed {
 			if err := s.saveRoomLocked(*room); err != nil {
@@ -196,6 +213,14 @@ func (s *Service) AdmitAutonomousNotification(roomID, sourceID, participantID st
 		}
 		return apitypes.UnreadNotification{}, false, nil
 	}
+	var scionMentions []Message
+	if room.IsScion() {
+		for _, message := range unread {
+			if message.RoomSequence > cursor.NotifiedThrough && IsScionCommentNotice(message) && len(scionMentions) < 8 {
+				scionMentions = append(scionMentions, PublicMessageView(message))
+			}
+		}
+	}
 	cursor.NotifiedThrough = unread[len(unread)-1].RoomSequence
 	state.Cursors[key] = cursor
 	if err := s.saveRoomLocked(*room); err != nil {
@@ -205,7 +230,7 @@ func (s *Service) AdmitAutonomousNotification(roomID, sourceID, participantID st
 	if resumed {
 		s.publishRoomEventLocked(EventTypeRoomUpdated, s.presentRoomLocked(*room, room.Locale))
 	}
-	return apitypes.UnreadNotification{RoomID: roomID, ParticipantID: canonicalIMParticipantID(participantID), ThreadRootID: thread, Count: len(unread), Through: cursor.NotifiedThrough}, true, nil
+	return apitypes.UnreadNotification{RoomID: roomID, ParticipantID: canonicalIMParticipantID(participantID), ThreadRootID: thread, Count: len(unread), Through: cursor.NotifiedThrough, ScionMentions: scionMentions}, true, nil
 }
 
 func (s *Service) SetAutonomousTaskThreadResolver(resolve func(roomID, sourceID string) string) {
@@ -223,7 +248,12 @@ func (s *Service) AutonomousTaskThread(roomID, sourceID string) string {
 	s.mu.RLock()
 	resolve := s.autonomousTaskThread
 	room := s.rooms[roomID]
-	autonomous := room != nil && room.IsAutonomous()
+	if room != nil && room.IsScion() {
+		topic := scionTopicForSource(room, sourceID)
+		s.mu.RUnlock()
+		return topic
+	}
+	autonomous := room != nil && room.UsesUnreadNotifications()
 	s.mu.RUnlock()
 	if !autonomous || resolve == nil {
 		return ""
@@ -260,7 +290,7 @@ func (s *Service) unreadRoomLocked(roomID, participantID, thread string) (*Room,
 	if !ok {
 		return nil, ErrRoomNotFound
 	}
-	if !room.IsAutonomous() {
+	if !room.UsesUnreadNotifications() {
 		return nil, fmt.Errorf("unread consumption requires an autonomous room")
 	}
 	if !containsUserIDInRoom(*room, participantID) {
@@ -292,7 +322,7 @@ func (s *Service) PendingAutonomousNotification(roomID, participantID, thread st
 	}
 	// A related task topic can receive messages before its first turn is admitted.
 	cursor := room.AutonomousState.Cursors[autonomousCursorKey(participantID, thread)]
-	unread := autonomousUnread(room, participantID, thread, cursor.ReadThrough)
+	unread := s.autonomousUnread(room, participantID, thread, cursor.ReadThrough)
 	if len(unread) == 0 {
 		return apitypes.UnreadNotification{}, false
 	}
@@ -326,7 +356,7 @@ func (s *Service) PrepareUnread(roomID, participantID, thread string, limit int,
 	state := room.AutonomousState
 	key := autonomousCursorKey(participantID, thread)
 	cursor := state.Cursors[key]
-	unread := autonomousUnread(room, participantID, thread, cursor.ReadThrough)
+	unread := s.autonomousUnread(room, participantID, thread, cursor.ReadThrough)
 	page := apitypes.UnreadPage{UnreadNotification: apitypes.UnreadNotification{RoomID: roomID, ParticipantID: canonicalIMParticipantID(participantID), ThreadRootID: thread, Count: len(unread), Through: cursor.ReadThrough}, Messages: []apitypes.UnreadMessage{}}
 	present := func(message Message) apitypes.UnreadMessage {
 		user := s.users[message.SenderID]
@@ -420,7 +450,7 @@ func (s *Service) AutonomousPauseWatermark(roomID string) (string, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	room := s.rooms[roomID]
-	if room == nil || !room.IsAutonomous() {
+	if room == nil || !room.UsesUnreadNotifications() {
 		return "", false
 	}
 	return s.latestAutonomousHuman(room), true
@@ -435,7 +465,7 @@ func (s *Service) PauseAutonomousRoom(roomID, sourceID string) error {
 	if !ok {
 		return ErrRoomNotFound
 	}
-	if !room.IsAutonomous() || s.latestAutonomousHuman(room) != sourceID {
+	if !room.UsesUnreadNotifications() || s.latestAutonomousHuman(room) != sourceID {
 		return nil
 	}
 	previous := cloneAutonomousState(room.AutonomousState)

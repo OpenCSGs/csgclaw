@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Bot, Image, Video } from "lucide-react";
+import { Bot, Image, Mic, Video } from "lucide-react";
 import { fetchAgentProfileDefaults, updateAgentProfileDefaults } from "@/api/agents";
 import { localizeAPIError } from "@/shared/i18n";
 import { Button, Field, Select } from "@/components/ui";
@@ -9,19 +9,28 @@ import { modelQuotaRemainingLabel } from "@/models/modelProviderBalance";
 import type { TranslateFn } from "@/models/conversations";
 import {
   modelProviderAvatarPath,
-  isRecommendedOpenCSGModel,
+  chatModelOption,
   modelIDsForPicker,
-  modelPickerHint,
   modelPickerLabel,
   modelPickerValue,
   type ModelProviderCatalog,
 } from "@/models/modelProviders";
 import styles from "./DefaultModelSettings.module.css";
 
-type Defaults = Pick<AgentProfileLike, "model_provider_id" | "model_id" | "image_generation" | "video_generation">;
-const kinds = ["agent", "image", "video"] as const;
-const icons = { agent: Bot, image: Image, video: Video };
-const labels = { agent: "modelDefaultAgent", image: "modelDefaultImage", video: "modelDefaultVideo" } as const;
+type Defaults = Pick<
+  AgentProfileLike,
+  "model_provider_id" | "model_id" | "image_generation" | "video_generation" | "speech_recognition"
+>;
+const kinds = ["agent", "image", "video", "speech"] as const;
+const icons = { agent: Bot, image: Image, video: Video, speech: Mic };
+const labels = {
+  agent: "modelDefaultAgent",
+  image: "modelDefaultImage",
+  video: "modelDefaultVideo",
+  speech: "modelDefaultSpeech",
+} as const;
+const mediaFields = { image: "image_generation", video: "video_generation", speech: "speech_recognition" } as const;
+const mediaModels = { image: "imageModels", video: "videoModels", speech: "speechModels" } as const;
 const encode = (provider: string, model: string) => JSON.stringify([provider, model]);
 
 export function DefaultModelSettings({ catalog, t }: { catalog: ModelProviderCatalog | null; t: TranslateFn }) {
@@ -80,7 +89,7 @@ export function DefaultModelSettings({ catalog, t }: { catalog: ModelProviderCat
         const ref =
           kind === "agent"
             ? { provider_id: defaults?.model_provider_id, model_id: defaults?.model_id }
-            : defaults?.[kind === "image" ? "image_generation" : "video_generation"];
+            : defaults?.[mediaFields[kind]];
         const selectedProvider = catalog?.providers.find((provider) => provider.id === ref?.provider_id);
         const value =
           ref?.provider_id && ref.model_id
@@ -97,15 +106,21 @@ export function DefaultModelSettings({ catalog, t }: { catalog: ModelProviderCat
                 ? modelIDsForPicker(
                     provider,
                     provider.models.filter(
-                      (model) => !provider.imageModels?.includes(model) && !provider.videoModels?.includes(model),
+                      (model) =>
+                        !provider.imageModels?.includes(model) &&
+                        !provider.videoModels?.includes(model) &&
+                        !provider.speechModels?.includes(model),
                     ),
                   )
-                : (provider[kind === "image" ? "imageModels" : "videoModels"] ?? []);
+                : (provider[mediaModels[kind]] ?? []);
             return models.map((model) => {
               const isAgent = kind === "agent";
               const label = isAgent ? modelPickerLabel(t, provider.id, model, provider.openCSGGateway) : model;
-              const tooltip = isAgent ? modelPickerHint(t, provider.id, model, provider.openCSGGateway) : undefined;
+              const { disabled, tooltip, qualifier } = isAgent
+                ? chatModelOption(t, provider, model)
+                : { disabled: false, tooltip: undefined, qualifier: undefined };
               return {
+                disabled,
                 value: encode(provider.id, model),
                 label: (
                   <ModelOptionLabel
@@ -113,9 +128,7 @@ export function DefaultModelSettings({ catalog, t }: { catalog: ModelProviderCat
                     model={label}
                     title={tooltip ? "" : undefined}
                     badge={modelQuotaRemainingLabel(provider.modelQuotas?.get(model), t)}
-                    qualifier={
-                      isAgent && isRecommendedOpenCSGModel(provider, model) ? t("modelRecommended") : undefined
-                    }
+                    qualifier={qualifier}
                     provider={provider.display_name}
                   />
                 ),

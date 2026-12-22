@@ -240,6 +240,7 @@ func TestMockAIGateway429E2E(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			flushDiagnosticsOnCleanup(t, imService.Diagnostics())
 			store, err := delivery.NewIMTranscriptStore(imService, participants, engine)
 			if err != nil {
 				t.Fatal(err)

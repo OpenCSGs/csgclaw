@@ -1,14 +1,19 @@
 package workspace
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	pathpkg "path"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 
+	"csgclaw/internal/skill/installstate"
 	templateembed "csgclaw/internal/template/embed"
 )
 
@@ -38,7 +43,7 @@ func OverlayWorkspaceTree(srcRoot, dstRoot string) error {
 
 // OverlayWorkspaceSubtree copies a selected directory from a caller-provided filesystem.
 func OverlayWorkspaceSubtree(source fs.FS, dir, dstRoot string) error {
-	return copyWorkspaceFS(source, dir, dstRoot, "workspace", true)
+	return copyWorkspaceFS(source, dir, dstRoot, "workspace", overlayFiles)
 }
 
 func EnsureEmbeddedWorkspace(templateRoot, dstRoot string) error {
@@ -49,7 +54,11 @@ func EnsureEmbeddedWorkspace(templateRoot, dstRoot string) error {
 	if _, err := fs.Stat(templateembed.FS(), templateembed.ManifestPath(templateRoot)); err != nil {
 		return fmt.Errorf("stat embedded runtime template manifest %q: %w", templateRoot, err)
 	}
-	if err := copyWorkspaceFS(templateembed.FS(), pathpkg.Join(templateRoot, templateembed.InstructionsDirName), dstRoot, "embedded instructions", false); err != nil {
+	mode := seedFiles
+	if templateRoot == templateembed.CodexManagerRoot {
+		mode = seedManagerInstructions
+	}
+	if err := copyWorkspaceFS(templateembed.FS(), pathpkg.Join(templateRoot, templateembed.InstructionsDirName), dstRoot, "embedded instructions", mode); err != nil {
 		return err
 	}
 	for _, part := range []struct{ source, target string }{
@@ -66,15 +75,69 @@ func EnsureEmbeddedWorkspace(templateRoot, dstRoot string) error {
 		if part.target != "" {
 			target = filepath.Join(dstRoot, part.target)
 		}
-		if err := copyWorkspaceFS(templateembed.FS(), source, target, "embedded "+part.source, false); err != nil {
+		if err := copyWorkspaceFS(templateembed.FS(), source, target, "embedded "+part.source, seedFiles); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
+// RetiredManagerSkillNames identifies unchanged shipped copies in the old
+// workspace or Codex home. Preserve custom skills even if their names match.
+func RetiredManagerSkillNames(root string) []string {
+	info, err := os.Lstat(root)
+	if err != nil || !info.IsDir() {
+		return nil
+	}
+	var names []string
+	for name, digests := range map[string][]string{
+		"agent-creator": {
+			"19c80a8aa7dd680da33eb4b34906d21c159946382787da0feb4088c54591c26c", // 70836bae
+			"767a3cc084991f142e6f5b1bde3691fb977c646d65928316cd52c435dc039066", // 120a4231
+			"33d65e8963e22d5111df5c2f6041d136aff41bf75110548da00c422cfb33736c", // 65cf4941
+			"78f35a30e67af4ae2b91029ee4241d5f47cf3d9d729a6f2b9133097bdcd6fb78", // 5a70c1c5
+		},
+		"agent-management": {
+			"f3301361493456c769bee4fed722ef4687889791e01f9e01bfb7701dcc081efe", // ad85a5b3
+			"e7bb9d6d44ffb97500dea98d64dc0322f5095f17b56841b14c26e61da2eb88eb", // 4a1eeeab
+			"be0385c0fbef16d26e24e0b69036ae218b262bd354dbcc73c05e2453bb44b7e5", // d46d2731
+			"ed864a9fa063a5f54a0ec3087762bf6577f2b962d27ca30a9371952c020b3460", // 9c2a57e5
+		},
+	} {
+		dir := filepath.Join(root, name)
+		// Don't read links or special files in a user-owned directory.
+		err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if entry.IsDir() && path != dir && !(name == "agent-creator" && path == filepath.Join(dir, "agents")) {
+				return fs.ErrInvalid
+			}
+			if !entry.IsDir() && !entry.Type().IsRegular() {
+				return fs.ErrInvalid
+			}
+			return nil
+		})
+		if err != nil {
+			continue
+		}
+		if hash, err := installstate.BundleSHA256(dir); err == nil && slices.Contains(digests, hash) {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+func RemoveRetiredManagerSkills(root string) error {
+	for _, name := range RetiredManagerSkillNames(root) {
+		if err := os.RemoveAll(filepath.Join(root, name)); err != nil {
+			return fmt.Errorf("remove retired manager skill %q: %w", name, err)
+		}
+	}
+	return nil
+}
+
 func EnsureWorkspaceProjectsMountpoint(workspaceRoot string) error {
-	workspaceRoot = strings.TrimSpace(workspaceRoot)
 	if workspaceRoot == "" {
 		return fmt.Errorf("workspace root is required")
 	}
@@ -85,8 +148,50 @@ func EnsureWorkspaceProjectsMountpoint(workspaceRoot string) error {
 	return nil
 }
 
-func copyWorkspaceFS(srcFS fs.FS, root, dstRoot, label string, overwrite bool) error {
-	dstRoot = strings.TrimSpace(dstRoot)
+type copyMode uint8
+
+const (
+	seedFiles copyMode = iota
+	seedManagerInstructions
+	overlayFiles
+)
+
+// Bound duplicate suppression in long-running processes with many workspaces.
+var legacyManagerWarnings = struct {
+	sync.Mutex
+	paths map[string]bool
+}{paths: make(map[string]bool)}
+
+func warnLegacyManagerCopy(path string) bool {
+	match := IsLegacyManagerCopy(path)
+	legacyManagerWarnings.Lock()
+	defer legacyManagerWarnings.Unlock()
+	paths := legacyManagerWarnings.paths
+	if !match {
+		delete(paths, path)
+		return false
+	}
+	if paths[path] {
+		return false
+	}
+	if len(paths) >= 1024 {
+		clear(paths)
+	}
+	paths[path] = true
+	return true
+}
+
+// IsLegacyManagerCopy checks the exact shipped bytes, not ownership.
+func IsLegacyManagerCopy(path string) bool {
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() != templateembed.LegacyManagerSize {
+		return false
+	}
+	raw, err := os.ReadFile(path)
+	return err == nil && fmt.Sprintf("%x", sha256.Sum256(raw)) == templateembed.LegacyManagerDigest
+}
+
+func copyWorkspaceFS(srcFS fs.FS, root, dstRoot, label string, operation copyMode) error {
 	if dstRoot == "" {
 		return fmt.Errorf("workspace destination is required")
 	}
@@ -123,6 +228,15 @@ func copyWorkspaceFS(srcFS fs.FS, root, dstRoot, label string, overwrite bool) e
 			}
 			return nil
 		}
+		// Codex loads the Manager template from its home before project rules.
+		// Only omit the embedded source. Overlays and existing files are user-owned.
+		if operation == seedManagerInstructions && rel == "AGENTS.md" {
+			if warnLegacyManagerCopy(dst) {
+				slog.Warn("possible legacy Manager duplicate preserved; verify ownership before offline migration (docs/releases/manager-instructions.zh.md)", "path", dst)
+			}
+			fileCount++
+			return nil
+		}
 		info, err := d.Info()
 		if err != nil {
 			return fmt.Errorf("read workspace file info %q: %w", path, err)
@@ -139,7 +253,7 @@ func copyWorkspaceFS(srcFS fs.FS, root, dstRoot, label string, overwrite bool) e
 			mode = 0o644
 		}
 		mode |= 0o200
-		if !overwrite {
+		if operation != overlayFiles {
 			if _, err := os.Stat(dst); err == nil {
 				fileCount++
 				return nil

@@ -13,6 +13,7 @@ export type DesktopBootstrapMessage = {
   instance_id: string;
   session_token: string;
   wait_for_renderer: boolean;
+  log_directory: string;
 };
 
 export type DesktopReadyMessage = {

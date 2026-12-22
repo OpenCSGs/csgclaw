@@ -75,6 +75,9 @@ func (h *Handler) roomExecutionContext(request roomtask.TurnContextRequest) (roo
 	if manager {
 		role = roomtask.TurnRoleManager
 		scope = h.roomContextFacts(roster)
+		if room.ScionRepository != "" {
+			scope["room_creator_id"] = room.CreatedBy
+		}
 		scope["role"], scope["participant_id"] = "manager", actor.bridgeID
 		scope["room_type"] = apitypes.RoomTypeOnDemand
 		all := h.roomTaskSvc.List(roomID)
@@ -88,6 +91,16 @@ func (h *Handler) roomExecutionContext(request roomtask.TurnContextRequest) (roo
 		for _, task := range all {
 			byID[task.ID] = task
 		}
+		// A feedback event or Worker mention may already have been queued at
+		// pause time. Only human input can wake the Manager for a paused goal.
+		sender, _ := turn["sender"].(map[string]any)
+		if sender["type"] != "human" {
+			for _, root := range all {
+				if root.UserPaused && (taskID == "" || root.ID == taskID || root.ID == byID[taskID].ParentID) {
+					return roomtask.PrivateTurnContext{Skip: true}, nil
+				}
+			}
+		}
 		for id := taskID; id != ""; id = byID[id].ParentID {
 			selected[id] = true
 		}
@@ -98,8 +111,15 @@ func (h *Handler) roomExecutionContext(request roomtask.TurnContextRequest) (roo
 			}
 			item := map[string]any{"id": task.ID, "parent_id": task.ParentID, "title": task.Title,
 				"status": task.Status, "assigned_to": task.AssignedTo, "attempt": task.Attempt, "depends_on": task.DependsOn,
-				"waiting_on_task_id": task.WaitingOnTaskID, "recovery_required": task.RecoveryRequired,
+				"waiting_on_task_id": task.WaitingOnTaskID, "waiting_on_manager": task.WaitingOnManager, "recovery_required": task.RecoveryRequired,
 				"report_status": task.ReportStatus, "goal_outcome": task.GoalOutcome, "updated_at": task.UpdatedAt, "created_at": task.CreatedAt, "source_message_id": task.SourceMessageID}
+			if task.UserPaused {
+				item["user_paused"] = true
+			}
+			if room.ScionRepository != "" {
+				item["scion_branch"], item["scion_review"] = task.ScionBranch, task.ScionReview
+				item["scion_issue"], item["scion_path"], item["scion_commit"], item["scion_approved"] = task.ScionIssue, task.ScionPath, task.ScionCommit, task.ScionApproved
+			}
 			// No shell transcripts or full implementation details in routine wakes.
 			if task.ID == taskID || task.Status == taskcore.StatusReview {
 				item["result_excerpt"] = contextExcerpt(task.Result, 2000)
@@ -114,6 +134,9 @@ func (h *Handler) roomExecutionContext(request roomtask.TurnContextRequest) (roo
 		task, found := h.roomTaskSvc.Get(roomID, taskID)
 		if !found || task.ParentID == "" || !actor.matches(task.AssignedTo) {
 			return roomtask.PrivateTurnContext{}, fmt.Errorf("worker task context does not match the assignment")
+		}
+		if parent, found := h.roomTaskSvc.Get(roomID, task.ParentID); found && parent.UserPaused {
+			return roomtask.PrivateTurnContext{Skip: true}, nil
 		}
 		member := false
 		for _, id := range roster.WorkerIDs {
@@ -132,13 +155,24 @@ func (h *Handler) roomExecutionContext(request roomtask.TurnContextRequest) (roo
 		predecessors := []map[string]any{}
 		for _, id := range task.DependsOn {
 			if dependency, found := h.roomTaskSvc.Get(roomID, id); found {
-				predecessors = append(predecessors, map[string]any{"id": id, "title": dependency.Title, "status": dependency.Status, "result": dependency.Result})
+				input := map[string]any{"id": id, "title": dependency.Title, "status": dependency.Status, "result": dependency.Result}
+				if room.ScionRepository != "" {
+					input["scion_branch"] = dependency.ScionBranch
+					input["scion_commit"], input["scion_path"], input["scion_issue"] = dependency.ScionCommit, dependency.ScionPath, dependency.ScionIssue
+				}
+				predecessors = append(predecessors, input)
 			}
 		}
 		snapshot["predecessors"] = predecessors
 	}
 	if attempt := h.roomTaskAttemptForSource(roomID, sourceID); attempt > 0 {
 		turn["task_attempt"] = attempt
+	}
+	if room.ScionRepository != "" {
+		scope["scion_repository"] = room.ScionRepository
+		if room.ScionBranch != "" {
+			scope["scion_branch"] = room.ScionBranch
+		}
 	}
 	scope["workspace_dir"], scope["source_team_id"] = roomWorkspaceDir(room), room.SourceTeamID
 	// Repeat the saved guide on every turn, independently of compacted history.
@@ -161,7 +195,7 @@ func (h *Handler) roomExecutionContext(request roomtask.TurnContextRequest) (roo
 		return roomtask.PrivateTurnContext{}, err
 	}
 	return roomtask.PrivateTurnContext{
-		Role: role, PolicyID: policyID,
+		ScionWorkspace: room.ScionRepository != "", Role: role, PolicyID: policyID,
 		ScopeJSON: string(scopeJSON), SnapshotJSON: string(snapshotJSON), TurnJSON: string(turnJSON),
 		CollaborationGuide: room.CollaborationGuide,
 	}, nil

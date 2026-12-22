@@ -26,7 +26,7 @@ import (
 
 func TestAgentInterfaceRemainsResourceShaped(t *testing.T) {
 	typeOf := reflect.TypeOf((*AgentInterface)(nil)).Elem()
-	want := []string{"Create", "Delete", "Get", "List", "Recreate", "SetArchived", "Update"}
+	want := []string{"Create", "Delete", "Get", "List", "Recreate", "SetArchived", "SkillAnomalies", "Update"}
 	if typeOf.NumMethod() != len(want) {
 		t.Fatalf("AgentInterface methods = %d, want %d", typeOf.NumMethod(), len(want))
 	}

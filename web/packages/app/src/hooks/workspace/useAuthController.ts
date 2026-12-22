@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { beginAuthLogin, fetchAuthStatus, logoutAuth } from "@/api/auth";
-import { errorMessage } from "@/api/client";
+import { apiErrorCode, errorMessage } from "@/api/client";
 import { emptyAuthStatus, isAuthenticated, normalizeAuthStatus, normalizeLoginResponse } from "@/models/auth";
 import type { AuthStatus } from "@/models/auth";
 import {
@@ -13,7 +13,9 @@ import {
 } from "@/models/authEnvironment";
 import type { AuthEnvironmentDraft } from "@/models/authEnvironment";
 import type { TranslateFn } from "@/models/conversations";
+import { RELAY_PUBLICATIONS_CHANGED_EVENT } from "@/shared/constants/relay";
 import { avatarFallbackText } from "@/shared/avatar";
+import { relayLoginKey, saveRelayLogin, takeRelayLogin, type RelayLoginDraft } from "@/shared/storage/relayLogin";
 import { prepareOAuthNavigation } from "@/shared/platform/externalNavigation";
 import { readStoredAuthEnvironmentDraft, writeStoredAuthEnvironmentDraft } from "@/shared/storage/authEnvironment";
 import { workspaceQueryKeys } from "./workspaceQueries";
@@ -148,6 +150,7 @@ export function useAuthController(t: TranslateFn): AuthController {
         if (!loginResp.login_url) {
           throw new Error(t("csghubLoginURLMissing"));
         }
+        saveRelayLogin(queryClient.getQueryData<RelayLoginDraft | null>(relayLoginKey));
         markPendingAuthLogin();
         setLoginPending(true);
         if (!(await navigation.open(loginResp.login_url))) {
@@ -155,6 +158,7 @@ export function useAuthController(t: TranslateFn): AuthController {
         }
       } catch (err) {
         navigation.close();
+        saveRelayLogin(null);
         clearPendingAuthLogin();
         setLoginPending(false);
         setAuthError(authErrorMessage(err, t("csghubLoginFailed")));
@@ -162,8 +166,13 @@ export function useAuthController(t: TranslateFn): AuthController {
         setBusyAction("");
       }
     },
-    [busyAction, environment, status.logged_in_at, t],
+    [busyAction, environment, queryClient, status.logged_in_at, t],
   );
+
+  const refreshRelayPublications = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: ["relay-publication"] });
+    window.dispatchEvent(new Event(RELAY_PUBLICATIONS_CHANGED_EVENT));
+  }, [queryClient]);
 
   const logout = useCallback(async () => {
     if (busyAction) {
@@ -191,12 +200,28 @@ export function useAuthController(t: TranslateFn): AuthController {
       setLoginPending(false);
       return true;
     } catch (err) {
-      setAuthError(errorMessage(err, t("csghubLogoutFailed")));
+      setAuthError(
+        apiErrorCode(err) === "drive_unmount_failed"
+          ? t("errors.drive_unmount_failed")
+          : apiErrorCode(err) === "relay_disconnect_before_account_change_failed"
+            ? t("errors.relay_disconnect_before_account_change_failed")
+            : errorMessage(err, t("csghubLogoutFailed")),
+      );
+      refreshRelayPublications();
       return false;
     } finally {
       setBusyAction("");
     }
-  }, [busyAction, resetEnvironmentQueries, setStatus, status.user_id, status.user_uuid, status.avatar, t]);
+  }, [
+    busyAction,
+    refreshRelayPublications,
+    resetEnvironmentQueries,
+    setStatus,
+    status.user_id,
+    status.user_uuid,
+    status.avatar,
+    t,
+  ]);
 
   useEffect(() => {
     writeStoredAuthEnvironmentDraft(environment);
@@ -210,6 +235,8 @@ export function useAuthController(t: TranslateFn): AuthController {
 
     const callbackResult = consumeAuthCallbackResult();
     if (callbackResult.result === "success") {
+      const draft = takeRelayLogin();
+      if (draft) queryClient.setQueryData(relayLoginKey, draft);
       markPendingAuthLogin();
       setLoginPending(false);
       return;
@@ -217,12 +244,19 @@ export function useAuthController(t: TranslateFn): AuthController {
     if (callbackResult.result !== "failed") {
       return;
     }
+    saveRelayLogin(null);
     clearPendingAuthLogin();
     setLoginPending(false);
     setAuthError(
-      callbackResult.reason === "invalid_callback" ? t("csghubCallbackInvalid") : t("csghubCallbackUnavailable"),
+      callbackResult.reason === "drive_unmount_failed"
+        ? t("errors.drive_unmount_failed")
+        : callbackResult.reason === "relay_disconnect_before_account_change_failed"
+          ? t("errors.relay_disconnect_before_account_change_failed")
+          : callbackResult.reason === "invalid_callback"
+            ? t("csghubCallbackInvalid")
+            : t("csghubCallbackUnavailable"),
     );
-  }, [t]);
+  }, [queryClient, t]);
 
   useEffect(() => {
     if (!statusQuery.isFetched) {
@@ -239,9 +273,10 @@ export function useAuthController(t: TranslateFn): AuthController {
     if (environmentFingerprintRef.current === fingerprint) {
       return;
     }
+    if (environmentFingerprintRef.current) refreshRelayPublications();
     environmentFingerprintRef.current = fingerprint;
     void resetEnvironmentQueries();
-  }, [resetEnvironmentQueries, status, statusQuery.isFetched]);
+  }, [refreshRelayPublications, resetEnvironmentQueries, status, statusQuery.isFetched]);
 
   useEffect(() => {
     if (!loginPending) {
