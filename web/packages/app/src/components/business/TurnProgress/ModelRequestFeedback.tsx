@@ -55,6 +55,7 @@ function requestReason(
   status: Pick<ModelRequestStatus, "category" | "source" | "code" | "http_status">,
   t: TranslateFn,
 ) {
+  if (status.code === "model_idle_timeout") return t("modelRequestIdleTimeout");
   const gatewayRateLimit =
     status.category === "rate_limit" && status.source === "gateway" && status.code
       ? gatewayRateLimitCodes[status.code]

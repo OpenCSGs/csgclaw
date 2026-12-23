@@ -73,3 +73,63 @@ func (r *Record) updateModelRequest(entry ContextEntry) {
 		observe(status)
 	}
 }
+
+// StreamRetry records an actual runtime reconnect. A new HTTP request ID is
+// allocated on each reconnect, so retain the failed ID for the UI history.
+func (r *Record) StreamRetry(attempt, limit int) {
+	if r == nil || attempt < 1 || attempt > limit {
+		return
+	}
+	r.mu.Lock()
+	last := r.modelRequestStatus
+	if last == nil || last.State != "failed" {
+		r.mu.Unlock()
+		return
+	}
+	status := *last
+	now := time.Now().UTC()
+	if attempt == 1 || r.streamRetryStart.IsZero() {
+		r.streamRetryStart = now
+	}
+	status.State, status.Attempt, status.MaxAttempts, status.RetryAt = "retrying", attempt, limit, &now
+	r.streamRetry = &status
+	r.mu.Unlock()
+	r.Capture(modelRequestEvent, status)
+}
+
+func (r *Record) StreamRetryStart() time.Time {
+	if r == nil {
+		return time.Time{}
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.streamRetry == nil {
+		return time.Time{}
+	}
+	return r.streamRetryStart
+}
+
+// FinishStreamRetry links a replacement response to the reconnect that
+// scheduled it. Headers alone do not establish that the stream recovered.
+func (r *Record) FinishStreamRetry(failure *ModelRequestStatus) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	pending := r.streamRetry
+	r.streamRetry = nil
+	if failure == nil {
+		r.streamRetryStart = time.Time{}
+	}
+	r.mu.Unlock()
+	if pending == nil {
+		return
+	}
+	status := *pending
+	status.State, status.RetryAt = "recovered", nil
+	if failure != nil {
+		status = *failure
+		status.RequestID = pending.RequestID
+	}
+	r.Capture(modelRequestEvent, status)
+}

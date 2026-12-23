@@ -87,6 +87,8 @@ type Record struct {
 	eventSpans           int
 	nativeIDs            map[string]struct{}
 	modelRequestStatus   *ModelRequestStatus
+	streamRetry          *ModelRequestStatus
+	streamRetryStart     time.Time
 	modelRequestObserver func(ModelRequestStatus)
 }
 type source struct {

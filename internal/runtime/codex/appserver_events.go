@@ -310,6 +310,9 @@ func (m *appServerManager) handleRawErrorNotification(runtimeID string, live *li
 	if errMsg == "" {
 		errMsg = appServerString(params, "message")
 	}
+	if willRetry {
+		m.handleStreamReconnect(runtimeID, live, threadID, appServerNotificationTurnID(params), errMsg)
+	}
 	if !willRetry && isCodexRequestTooLarge(errMsg) {
 		// The terminal notification can precede turn/completed. Wait for the
 		// completed turn so its failure cannot spill into a following turn.
@@ -333,6 +336,29 @@ func (m *appServerManager) handleRawErrorNotification(runtimeID string, live *li
 			Error:     errMsg,
 			Payload:   params,
 		})
+	}
+}
+
+func (m *appServerManager) handleStreamReconnect(runtimeID string, live *liveSession, threadID, turnID, message string) {
+	w := live.appServerTurnWaiter(threadID)
+	if w == nil || !w.matchesTurn(turnID) {
+		return
+	}
+	w.mu.Lock()
+	record, itemID := w.diagnostic, w.partialMessageID
+	w.partialMessageID = ""
+	w.mu.Unlock()
+	// Codex starts a new message on replay. Clear only the unfinished item
+	// in this turn. Completed items already left the stream tracking map.
+	if itemID != "" && live.hasStreamedAgentMessage(itemID) {
+		live.clearAgentMessageState(itemID)
+		m.publishAppServerEvent(SessionEvent{RuntimeID: runtimeID, SessionID: threadID, TurnID: turnID, MessageID: itemID, Kind: SessionEventTextDelta, Payload: map[string]any{"text_snapshot": true}})
+	}
+	// Only the reconnect message contains the ordinal. Never expose raw
+	// additionalDetails, which can contain an upstream response body.
+	var attempt, limit int
+	if n, err := fmt.Sscanf(message, "Reconnecting... %d/%d", &attempt, &limit); n == 2 && err == nil {
+		record.StreamRetry(attempt, limit)
 	}
 }
 
@@ -383,9 +409,10 @@ func (m *appServerManager) handleRawItemNotification(runtimeID string, live *liv
 			}
 		}
 		live.notifyAppServerTurn(threadID, appServerTurnResult{
-			turnID:   appServerNotificationTurnID(params),
-			activity: "agentMessage:delta:" + itemID,
-			progress: true,
+			turnID:           appServerNotificationTurnID(params),
+			activity:         "agentMessage:delta:" + itemID,
+			partialMessageID: itemID,
+			progress:         true,
 		})
 		return
 	}

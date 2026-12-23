@@ -2087,6 +2087,7 @@ type appServerTurnWaiter struct {
 	ch                       chan appServerTurnResult
 	terminalResults          map[string]appServerTurnResult
 	lastActivity             string
+	partialMessageID         string
 	progressSequence         uint64
 	streamReasoningSummary   bool
 	reasoningSummaries       map[string]*appServerReasoningSummary
@@ -2097,14 +2098,15 @@ type appServerTurnWaiter struct {
 var errMissingCodexTurnDetail = errors.New("codex turn failed")
 
 type appServerTurnResult struct {
-	storedTurn map[string]any
-	success    bool
-	stopReason string
-	err        error
-	turnID     string
-	activity   string
-	started    bool
-	progress   bool
+	storedTurn       map[string]any
+	success          bool
+	stopReason       string
+	err              error
+	turnID           string
+	activity         string
+	partialMessageID string
+	started          bool
+	progress         bool
 }
 
 func (s *liveSession) registerAppServerTurnWaiter(threadID string) (*appServerTurnWaiter, error) {
@@ -2643,6 +2645,9 @@ func (w *appServerTurnWaiter) applyLocked(result *appServerTurnResult) bool {
 	}
 	if result.progress || result.started {
 		w.progressSequence++
+	}
+	if result.partialMessageID != "" {
+		w.partialMessageID = result.partialMessageID
 	}
 	if result.activity != "" {
 		w.lastActivity = strings.TrimSpace(result.activity)

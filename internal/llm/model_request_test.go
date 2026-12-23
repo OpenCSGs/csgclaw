@@ -78,7 +78,7 @@ func TestGatewayRequestFeedback(t *testing.T) {
 		{"connection", "connection", "client", 5},
 		{"tls-handshake", "tls_timeout", "client", 5},
 		{"timeout", "timeout", "client", 1},
-		{"stream-idle", "timeout", "gateway", 1},
+		{"stream-idle", "timeout", "client", 1},
 		{"truncated", "stream_interrupted", "gateway", 1},
 		{"model-rejected", "rejected", "model", 1},
 		{"upstream-error", "server", "upstream", 1},
@@ -662,6 +662,59 @@ func TestTruncatedModelErrorPreservesOversizeStatus(t *testing.T) {
 			body, err := io.ReadAll(resp.Body)
 			if err != nil || resp.StatusCode != status || resp.Header.Get("Content-Length") != "" || !strings.Contains(string(body), modelprovider.RequestTooLarge) || strings.Contains(string(body), "partial provider detail") {
 				t.Errorf("expected sanitized 413, got status %d, read error %v", resp.StatusCode, err)
+			}
+		})
+	}
+}
+
+func TestModelStreamIdleTimeout(t *testing.T) {
+	for raw, want := range map[string]time.Duration{"": time.Minute, "invalid": time.Minute, "0s": time.Minute, "-1s": time.Minute, " 45s ": 45 * time.Second} {
+		t.Setenv("CSGCLAW_MODEL_IDLE_TIMEOUT", raw)
+		svc := NewService(config.ModelConfig{}, nil)
+		if svc.modelIdleTimeout != want || svc.modelHeaderTimeout != 90*time.Second {
+			t.Fatalf("%q: idle=%s header=%s", raw, svc.modelIdleTimeout, svc.modelHeaderTimeout)
+		}
+	}
+}
+
+func TestNativeStreamRecoveryBudget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		record := diagnostics.New("").Begin("room", "source", "", "agent", "turn")
+		ctx := WithNativeRequestMetadata(diagnostics.WithRecord(t.Context(), record), "thread", "turn")
+		profile := agent.AgentProfile{Provider: agent.ProviderAPI, ModelProviderID: agent.ModelProviderIDOpenCSG, APIProtocol: "responses", BaseURL: "https://example.invalid/v1", ModelID: "model", ProfileComplete: true}
+		ctx = WithTaskProfile(ctx, profile)
+		diagnostics.ReportModelRequest(ctx, diagnostics.ModelRequestStatus{State: "failed", Category: "stream_interrupted", RequestID: "one"})
+		record.StreamRetry(1, 5)
+		time.Sleep(streamRecoveryBudget)
+		svc := NewService(config.ModelConfig{}, nil)
+		_, err := svc.Responses(ctx, "agent", []byte(`{"stream":true,"input":"hello"}`))
+		var httpErr *HTTPError
+		if !errors.As(err, &httpErr) || httpErr.Code != "stream_retry_budget" || httpErr.Status != 400 {
+			t.Fatalf("budget error: %v", err)
+		}
+	})
+}
+
+func TestNativeGatewayPermanentFailuresDoNotReconnect(t *testing.T) {
+	for _, code := range []int{401, 402, 403, 422} {
+		t.Run(strconv.Itoa(code), func(t *testing.T) {
+			gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(code)
+				io.WriteString(w, `{"error":{"message":"denied"}}`)
+			}))
+			defer gateway.Close()
+			record := diagnostics.New("").Begin("room", "source", "", "agent", "turn")
+			var status diagnostics.ModelRequestStatus
+			record.ObserveModelRequest(func(s diagnostics.ModelRequestStatus) { status = s })
+			ctx := WithNativeRequestMetadata(diagnostics.WithRecord(t.Context(), record), "thread", "turn")
+			ctx = WithTaskProfile(ctx, openCSGTestProfile(gateway.URL))
+			response, err := NewService(config.ModelConfig{}, nil).Responses(ctx, "agent", []byte(`{"input":"hello","stream":true}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer response.Body.Close()
+			if response.StatusCode != 400 || status.HTTPStatus != code {
+				t.Fatalf("runtime=%d diagnostics=%+v", response.StatusCode, status)
 			}
 		})
 	}

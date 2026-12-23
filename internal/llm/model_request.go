@@ -71,6 +71,10 @@ func (s *Service) modelRequestWithRecovery(client *http.Client, req *http.Reques
 	original := req
 	exchange, _ := req.Context().Value(modelExchangeKey{}).(*modelExchange)
 	managed := exchange != nil && exchange.openCSG
+	if managed && stream && exchange.streamRetry != nil {
+		// The runtime is already retrying this step. Do not multiply attempts.
+		attempts = 1
+	}
 	scheduled := managed || s.managedGateway.matches(req)
 	if managed {
 		// Preserve client policies, including the CSGHub gateway redirect guard.
@@ -216,8 +220,9 @@ func (s *Service) modelRequestWithRecovery(client *http.Client, req *http.Reques
 }
 
 const (
-	maxGatewayRetryWait = time.Minute
-	gatewayRetryBudget  = 90 * time.Second
+	maxGatewayRetryWait  = time.Minute
+	gatewayRetryBudget   = 90 * time.Second
+	streamRecoveryBudget = 5 * time.Minute
 )
 
 // Concurrent agents can receive different Retry-After values pointing at the

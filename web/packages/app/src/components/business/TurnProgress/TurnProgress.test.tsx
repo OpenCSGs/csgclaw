@@ -295,6 +295,31 @@ describe("TurnProgress", () => {
     expect(screen.getByRole("status")).not.toHaveTextContent("网关要求等待");
   });
 
+  it("reports a client idle timeout while the runtime reconnects after HTTP 200", () => {
+    render(
+      <TurnProgress
+        progress={{
+          ...progress,
+          status: "running",
+          model_request: {
+            state: "retrying",
+            category: "timeout",
+            source: "client",
+            code: "model_idle_timeout",
+            http_status: 200,
+            request_id: "idle",
+            attempt: 1,
+            max_attempts: 5,
+          },
+        }}
+        t={t}
+        renderText={renderText}
+      />,
+    );
+    expect(screen.getByText(/客户端等待模型继续输出超时/)).toHaveTextContent("正在重试（第 1/5 次）");
+    expect(screen.queryByText(/AI Gateway/)).toBeNull();
+  });
+
   it("omits non-error HTTP status codes like 200 in user-facing failure feedback", () => {
     render(
       <TurnProgress

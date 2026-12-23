@@ -63,6 +63,8 @@ func modelRequestFailure(ctx context.Context, response *http.Response, body []by
 			}
 		} else if strings.Contains(strings.ToLower(err.Error()), "tls handshake timeout") {
 			status.Category = "tls_timeout"
+		} else if errors.Is(err, errModelIdleTimeout) {
+			status.Source, status.Category, status.Code = "client", "timeout", "model_idle_timeout"
 		} else if errors.Is(err, context.DeadlineExceeded) || errors.As(err, &timeout) && timeout.Timeout() {
 			status.Category = "timeout"
 		}
@@ -91,6 +93,9 @@ func openCSGRateLimitSource(code string) string {
 func reportModelRequestFailure(ctx context.Context, status diagnostics.ModelRequestStatus) {
 	if status.RequestID == "" || ctx.Err() != nil {
 		return
+	}
+	if exchange, _ := ctx.Value(modelExchangeKey{}).(*modelExchange); exchange != nil {
+		exchange.streamRetry.FinishStreamRetry(&status)
 	}
 	diagnostics.ReportModelRequest(ctx, status)
 	slog.WarnContext(ctx, "model request failed", "request_id", status.RequestID, "gateway_request_id", status.GatewayRequestID,

@@ -10,6 +10,7 @@ import (
 	"csgclaw/internal/cliproxy"
 	"csgclaw/internal/codexmodel"
 	"csgclaw/internal/config"
+	"csgclaw/internal/diagnostics"
 	"csgclaw/internal/identity"
 	"csgclaw/internal/modelcap"
 	"csgclaw/internal/modelpreset"
@@ -22,6 +23,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
 	"strings"
 	"sync"
@@ -95,13 +97,20 @@ type AgentProfileReader interface {
 	ResolvedAgentProfile(string) (agent.AgentProfile, error)
 }
 
+func modelStreamIdleTimeout() time.Duration {
+	if d, err := time.ParseDuration(strings.TrimSpace(os.Getenv("CSGCLAW_MODEL_IDLE_TIMEOUT"))); err == nil && d > 0 {
+		return d
+	}
+	return time.Minute
+}
+
 func NewService(defaults config.ModelConfig, agents AgentProfileReader) *Service {
 	service := &Service{
 		defaults:                      defaults.Resolved(),
 		agents:                        agents,
 		client:                        &http.Client{},
 		modelHeaderTimeout:            90 * time.Second,
-		modelIdleTimeout:              90 * time.Second,
+		modelIdleTimeout:              modelStreamIdleTimeout(),
 		responsesUnsupported:          make(map[string]time.Time),
 		responsesReasoningUnsupported: make(map[string]struct{}),
 	}
@@ -252,9 +261,34 @@ func (s *Service) Responses(ctx context.Context, botID string, body []byte) (*Up
 		profile.APIProtocol = modelpreset.Responses
 	}
 	ctx = s.withModelRequestContext(ctx, botID, profile, body)
+	// Bound admission of reconnects without cutting off a healthy long stream.
+	_, native := ctx.Value(nativeRequestContextKey{}).(nativeRequestContext)
+	exchange := ctx.Value(modelExchangeKey{}).(*modelExchange)
+	managedNative := native && exchange.openCSG
+	if managedNative {
+		record := diagnostics.ResolveRecord(ctx)
+		start := record.StreamRetryStart()
+		if !start.IsZero() {
+			exchange.streamRetry = record
+		}
+		if !start.IsZero() && time.Since(start) >= streamRecoveryBudget {
+			failure := modelRequestFailure(ctx, nil, nil, context.DeadlineExceeded)
+			failure.RetryBudgetSeconds = int64(streamRecoveryBudget / time.Second)
+			reportModelRequestFailure(ctx, failure)
+			return captureRuntimeResponse(ctx, nil, &HTTPError{Status: http.StatusBadRequest, Code: "stream_retry_budget", Message: "Model stream recovery deadline exceeded"})
+		}
+	}
 	response, callErr := s.forwardRemoteResponses(ctx, profile, body)
 	if response != nil && response.StatusCode == http.StatusRequestEntityTooLarge {
 		response.StatusCode = RequestTooLargeError(ctx).Status
+	} else if managedNative && response != nil {
+		// Codex also reconnects on 401/402/403. After credential refresh and
+		// gateway recovery, expose permanent 4xx as terminal invalid requests.
+		// The exchange failure retains the original HTTP status for diagnostics.
+		code := response.StatusCode
+		if code >= 400 && code < 500 && code != http.StatusTooManyRequests && code != http.StatusRequestTimeout {
+			response.StatusCode = http.StatusBadRequest
+		}
 	}
 	return captureRuntimeResponse(ctx, response, callErr)
 }

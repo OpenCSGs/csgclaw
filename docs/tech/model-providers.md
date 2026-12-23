@@ -98,3 +98,9 @@ Contract tests cover service presets, authentication, discovery, unavailable dis
 Protocol tests include tool definitions, tool IDs, tool-result continuation, streaming completion, and cancellation.
 Headless UI verification covers onboarding, connection errors, regions, keyboard navigation, conversation persistence, themes, narrow screens, and deployment under a URL prefix.
 Real-provider availability requires the corresponding account's authorized test Key; contract fixtures do not establish a live vendor connection.
+
+## Managed model stream recovery
+
+The managed gateway proxy waits up to 90 seconds for headers. During streaming it allows 60 seconds without model data. SSE comment heartbeats do not reset this timer. Set `CSGCLAW_MODEL_IDLE_TIMEOUT` to a positive Go duration (for example `90s` or `2m`) before starting CSGClaw to override the idle interval. Invalid or nonpositive values use the default.
+
+For OpenCSG and CSGHub, Codex can reconnect up to five times after the initial stream fails. Codex controls backoff and resumes the model step. The proxy never concatenates a replay with partial output. For retries linked to a native turn, CSGClaw stops admitting new reconnects after five minutes from the first retry. This does not limit an active response that continues producing data. Each replacement request may incur model charges.

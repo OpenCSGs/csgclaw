@@ -67,9 +67,9 @@ func (l *liveSession) projectThread(ctx context.Context, params map[string]any) 
 		if spec.Profile.APIKey != "" {
 			provider["experimental_bearer_token"] = spec.Profile.APIKey
 		}
-		if spec.Profile.Provider == "opencsg" || spec.Profile.Provider == "csghub" {
+		if usesGatewayRetries(spec.Profile) {
 			provider["request_max_retries"] = 0
-			provider["stream_max_retries"] = 0
+			provider["stream_max_retries"] = gatewayStreamRetries
 		}
 		cfg["model_providers."+codexProxyProviderName] = provider
 		if path := filepath.Join(home, modelCatalogFileName); isRegular(path) {

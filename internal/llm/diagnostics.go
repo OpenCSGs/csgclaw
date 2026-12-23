@@ -8,6 +8,7 @@ import (
 	"csgclaw/internal/modelusage"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -184,6 +185,8 @@ func (s *Service) doModelRequest(client *http.Client, req *http.Request, managed
 	return response, nil
 }
 
+var errModelIdleTimeout = fmt.Errorf("model response idle: %w", context.DeadlineExceeded)
+
 type modelIdleBody struct {
 	io.ReadCloser
 	ctx          context.Context
@@ -197,10 +200,10 @@ type modelIdleBody struct {
 func (b *modelIdleBody) Read(p []byte) (int, error) {
 	remaining := time.Until(b.lastProgress.Add(b.timeout))
 	if remaining <= 0 {
-		b.cancel(context.DeadlineExceeded)
-		return 0, context.DeadlineExceeded
+		b.cancel(errModelIdleTimeout)
+		return 0, errModelIdleTimeout
 	}
-	timer := time.AfterFunc(remaining, func() { b.cancel(context.DeadlineExceeded) })
+	timer := time.AfterFunc(remaining, func() { b.cancel(errModelIdleTimeout) })
 	n, err := b.ReadCloser.Read(p)
 	timer.Stop()
 	if n > 0 && (!b.sse || b.hasStreamData(p[:n])) {
@@ -323,6 +326,11 @@ func (b *observedModelBody) complete(outcome string, err error) {
 	}
 	if b.finish != nil {
 		b.finish(outcome)
+	}
+	if outcome == "completed" && b.strict && b.stream && b.status < 400 && b.ctx != nil && b.ctx.Err() == nil {
+		if exchange, _ := b.ctx.Value(modelExchangeKey{}).(*modelExchange); exchange != nil {
+			exchange.streamRetry.FinishStreamRetry(nil)
+		}
 	}
 	if outcome == "completed" && b.recovery != nil && b.ctx.Err() == nil {
 		diagnostics.ReportModelRequest(b.ctx, *b.recovery)

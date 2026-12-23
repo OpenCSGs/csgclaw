@@ -35,6 +35,7 @@ type modelExchange struct {
 	auto        bool
 	route       *autoRoute
 	recorder    *diagnostics.Recorder
+	streamRetry *diagnostics.Record
 	attempt     atomic.Uint64
 	attemptMu   sync.Mutex
 	paths       map[string]struct{}
