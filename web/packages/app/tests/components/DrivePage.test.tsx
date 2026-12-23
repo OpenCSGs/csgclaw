@@ -392,14 +392,14 @@ test("uploads a selected file to the current directory", async () => {
   expect(input).toHaveValue("");
 });
 
-test.each(["Overwrite", "Auto-rename", "Skip"])("resolves a single upload conflict with %s", async (choice) => {
+test.each(["Overwrite", "Keep both", "Skip"])("resolves a single upload conflict with %s", async (choice) => {
   const user = userEvent.setup();
   vi.mocked(listDriveFiles).mockResolvedValue([documentFile]);
   const upload = vi
     .mocked(uploadDriveFile)
     .mockReset()
     .mockRejectedValueOnce({ code: "drive_file_exists" })
-    .mockResolvedValue(choice === "Auto-rename" ? "notes (2).md" : undefined);
+    .mockResolvedValue(choice === "Keep both" ? "notes (2).md" : undefined);
   const { container } = renderDrive();
   await screen.findByText(documentFile.name);
   const file = new File(["new"], documentFile.name);
@@ -429,7 +429,7 @@ test("offers only auto-rename and skip when a folder has the same name", async (
   await user.upload(input, new File(["new"], "reports"));
   expect(await screen.findByRole("alert")).toHaveTextContent("“reports” is a folder");
   expect(screen.queryByRole("button", { name: "Overwrite" })).toBeNull();
-  expect(screen.getByRole("button", { name: "Auto-rename" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Keep both" })).toBeVisible();
   expect(screen.getByRole("button", { name: "Skip" })).toBeVisible();
 });
 
@@ -455,7 +455,7 @@ test("resolves concurrent conflicts in one folder individually without resending
   await user.click(screen.getByRole("link", { name: "Agents" }));
   await user.click(screen.getByRole("button", { name: "Overwrite" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("folder/sub/second.txt");
-  await user.click(screen.getByRole("button", { name: "Auto-rename" }));
+  await user.click(screen.getByRole("button", { name: "Keep both" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("folder/sub/third.txt");
   await user.click(screen.getByRole("button", { name: "Skip" }));
   expect(await screen.findByText("Skipped 1")).toBeVisible();
@@ -671,6 +671,7 @@ test("closing downloads outside Drive cancels active and queued downloads and ke
   await user.click(screen.getByRole("button", { name: "Download" }));
   await user.click(screen.getByRole("link", { name: "Agents" }));
   await user.click(screen.getByRole("button", { name: "Collapse transfers" }));
+  vi.spyOn(window, "confirm").mockReturnValue(true);
   await user.click(screen.getByRole("button", { name: "Cancel all downloads and clear download history" }));
   expect(download.mock.calls[0][3].aborted).toBe(true);
   expect(upload.mock.calls[0][3].aborted).toBe(false);
@@ -893,6 +894,7 @@ test("closing downloads stops a desktop save, clears failed items and allows an 
   await user.click(await screen.findByRole("checkbox", { name: "Select all" }));
   await user.click(screen.getByRole("button", { name: "Download" }));
   expect(await screen.findByRole("alert")).toBeVisible();
+  vi.spyOn(window, "confirm").mockReturnValue(true);
   await user.click(screen.getByRole("button", { name: "Cancel all downloads and clear download history" }));
   expect(driveDownload).toHaveBeenLastCalledWith({ action: "cancel", url: driveDownload.mock.calls[0][0].url });
   expect(screen.queryByRole("button", { name: /^Transfers/ })).toBeNull();
@@ -974,4 +976,71 @@ test("preserves the checked type across a directory refresh and requires reselec
     expect.any(AbortSignal),
     expect.any(Function),
   );
+});
+
+test("keeps an active upload when hidden and offers a copy for a later version", async () => {
+  const user = userEvent.setup();
+  vi.mocked(listDriveFiles).mockResolvedValue([]);
+  const upload = vi
+    .mocked(uploadDriveFile)
+    .mockReset()
+    .mockImplementation(() => new Promise(() => {}));
+  const { container } = renderDrive(false);
+  await screen.findByText("This directory is empty");
+  const input = container.querySelector<HTMLInputElement>('input[type="file"]:not([webkitdirectory])')!;
+  await user.upload(input, new File(["old"], "proposal.pdf"));
+  await user.click(screen.getByRole("button", { name: "Hide transfers" }));
+  expect(upload.mock.calls[0][3].aborted).toBe(false);
+  await user.upload(input, new File(["new version"], "proposal.pdf"));
+  expect(await screen.findByRole("alert")).toHaveTextContent("proposal.pdf");
+  expect(upload).toHaveBeenCalledTimes(1);
+  await user.click(screen.getByRole("button", { name: "Upload a copy" }));
+  expect(upload.mock.calls[1][1]).toBe("proposal (1).pdf");
+  expect(upload.mock.calls[1][2].size).toBe(11);
+});
+test("groups file conflicts without overwriting folders or blocking later files", async () => {
+  const user = userEvent.setup();
+  vi.mocked(listDriveFiles).mockResolvedValue([]);
+  const upload = vi
+    .mocked(uploadDriveFile)
+    .mockReset()
+    .mockImplementation(async (_, path, _f, _s, _p, action) => {
+      if (path.endsWith("/2")) throw { code: "drive_upload_folder_exists" };
+      if (!action && ["d/0", "d/1"].includes(path)) throw { code: "drive_file_exists" };
+    });
+  const { container } = renderDrive(false);
+  await screen.findByText("This directory is empty");
+  const files = Array.from({ length: 12 }, (_, i) =>
+    Object.defineProperty(new File(["x"], String(i)), "webkitRelativePath", { value: "d/" + i }),
+  );
+  fireEvent.change(container.querySelector("input[webkitdirectory]")!, { target: { files } });
+  await user.click(await screen.findByRole("checkbox", { name: /Apply to 2/ }));
+  expect(upload).toHaveBeenCalledTimes(12);
+  const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValue(true);
+  await user.click(screen.getByRole("button", { name: "Overwrite" }));
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(upload).toHaveBeenCalledTimes(12);
+  await user.click(screen.getByRole("button", { name: "Overwrite" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("d/2");
+  expect(upload.mock.calls.slice(12).map((c) => c[1])).toEqual(["d/0", "d/1"]);
+  expect(screen.queryByRole("button", { name: "Overwrite" })).toBeNull();
+});
+test("retries only failed uploads and leaves conflicts pending", async () => {
+  const user = userEvent.setup();
+  vi.mocked(listDriveFiles).mockResolvedValue([]);
+  const upload = vi
+    .mocked(uploadDriveFile)
+    .mockReset()
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockRejectedValueOnce({ code: "drive_file_exists" })
+    .mockResolvedValue(undefined);
+  const { container } = renderDrive(false);
+  await screen.findByText("This directory is empty");
+  await user.upload(
+    container.querySelector<HTMLInputElement>('input[type="file"]:not([webkitdirectory])')!,
+    ["a", "b", "c"].map((n) => new File(["x"], n)),
+  );
+  await user.click(await screen.findByRole("button", { name: "Retry failed (1)" }));
+  expect(upload.mock.calls.map((c) => c[1])).toEqual(["a", "b", "c", "a"]);
+  expect(screen.getByText("Action needed")).toBeVisible();
 });

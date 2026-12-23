@@ -13,7 +13,7 @@ export function DriveTransfersProvider({ children }: { children: ReactNode }) {
   return (
     <DriveTransfersContext.Provider value={transfers}>
       {children}
-      {transfers.rows.length > 0 &&
+      {(transfers.rows.length > 0 || transfers.duplicates.length > 0) &&
         createPortal(<DriveTransferPanel transfers={transfers} t={t} />, transfers.preview ?? document.body)}
     </DriveTransfersContext.Provider>
   );

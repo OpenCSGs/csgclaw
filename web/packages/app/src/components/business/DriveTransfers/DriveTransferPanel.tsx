@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { ArrowDownUp, ChevronDown, ChevronUp, CircleX, File, Folder, X } from "lucide-react";
 import { Button, IconButton, SegmentedControl } from "@/components/ui";
 import type { TranslateFn } from "@/models/conversations";
@@ -45,6 +46,25 @@ function TransferRow({ row, transfers, t }: Props & { row: DriveTransfer }) {
   const unknown = status === "running" && total === undefined;
   const action = t(isActive(row) ? "driveTransferCancel" : "driveTransferRemove", { name });
   const conflict = direction === "upload" && uploadConflict(failure?.error);
+  const [bulk, setBulk] = useState(false);
+  const group = conflict
+    ? transfers.rows.filter((r) => r.batch === row.batch && uploadConflict(r.failure?.error) === conflict)
+    : [];
+  const count = group.reduce((n, r) => n + (r.conflicts?.length ?? 1), 0);
+  const multiple = bulk && count > 1;
+  function decide(choice: "skip" | "overwrite" | "rename") {
+    if (
+      multiple &&
+      choice === "overwrite" &&
+      !window.confirm(t("driveUXConfirm", { dir: row.directory || "/", count }))
+    )
+      return;
+    setBulk(false);
+    for (const item of multiple ? group : [row]) transfers.retry(item.id, choice, multiple);
+  }
+  const fileName = failure?.path?.split("/").pop() || name;
+  const ext = fileName.lastIndexOf(".");
+  const split = ext > 0 ? ext : fileName.length;
   const statusText = conflict ? t("driveAwaitingChoice") : transferStatus(row, percent, t);
   const Icon = row.is_dir ? Folder : File;
   return (
@@ -89,16 +109,33 @@ function TransferRow({ row, transfers, t }: Props & { row: DriveTransfer }) {
           {t(conflict === "folder" ? "driveUploadFolderConflict" : "driveUploadConflict", {
             name: [row.directory, failure.path || name].filter(Boolean).join("/"),
           })}
-          <div className="flex flex-wrap gap-x-4 gap-y-1">
+          <span className={styles.details}>
+            {t("driveUXCopyName", { name: fileName.slice(0, split) + " (1)" + fileName.slice(split) })}
+          </span>
+          {count > 1 && (
+            <label className={styles.choice}>
+              <input type="checkbox" checked={multiple} onChange={(e) => setBulk(e.target.checked)} />
+              {t("driveUXBatch", { count })}
+            </label>
+          )}
+          {row.conflicts && row.conflicts.length > 1 && (
+            <details>
+              <summary>{t("driveUXPending", { count: row.conflicts.length })}</summary>
+              {row.conflicts.map((path, i) => (
+                <div key={i}>{path}</div>
+              ))}
+            </details>
+          )}
+          <div className={styles.actions}>
             {conflict === "file" && (
-              <Button size="sm" variant="linkDanger" onClick={() => transfers.retry(id, "overwrite")}>
+              <Button size="sm" variant="outlineDanger" onClick={() => decide("overwrite")}>
                 {t("driveOverwriteFile")}
               </Button>
             )}
-            <Button size="sm" variant="linkColor" onClick={() => transfers.retry(id, "rename")}>
+            <Button size="sm" variant="secondaryColor" onClick={() => decide("rename")}>
               {t("driveAutoRename")}
             </Button>
-            <Button size="sm" variant="linkGray" onClick={() => transfers.retry(id, "skip")}>
+            <Button size="sm" variant="secondaryGray" onClick={() => decide("skip")}>
               {t("driveSkipFile")}
             </Button>
           </div>
@@ -129,13 +166,15 @@ function TransferRow({ row, transfers, t }: Props & { row: DriveTransfer }) {
 export function DriveTransferPanel(props: Props) {
   const { t, transfers } = props;
   const { rows, panel, setPanel, close } = transfers;
-  if (!rows.length) return null;
+  if (!rows.length && !transfers.duplicates.length) return null;
   if (!panel) {
     return (
       <Button
         className={styles.reopen}
         size="sm"
-        onClick={() => setPanel({ direction: rows[0].direction, collapsed: false })}
+        onClick={() =>
+          setPanel({ direction: transfers.duplicates.length ? "upload" : rows[0].direction, collapsed: false })
+        }
       >
         <ArrowDownUp size={16} aria-hidden="true" />
         <span>
@@ -153,10 +192,25 @@ export function DriveTransferPanel(props: Props) {
     return { value, label: label + " " + completed + "/" + group.length };
   });
   const visible = rows.filter((row) => row.direction === direction);
-  const closeLabel =
-    direction === "download" && visible.length
-      ? t(visible.some(isActive) ? "driveCancelAllDownloads" : "driveClearDownloadHistory")
-      : t("close");
+  const closeLabel = t("driveUXHide");
+  const duplicate = transfers.duplicates[0];
+  const uploads = direction === "upload";
+  const errors = visible.filter((r) => r.failure?.retryable && !uploadConflict(r.failure.error));
+  const active = visible.some(isActive);
+  const sum = (get: (r: DriveTransfer) => number) => visible.reduce((n, r) => n + get(r), 0);
+  const total = sum((r) => r.total ?? 0),
+    loaded = sum((r) => r.loaded);
+  const files = sum((r) => r.fileCount ?? 1);
+  const done = sum((r) => (r.status === "canceled" ? (r.fileCount ?? 1) : (r.finished ?? 0) + (r.skipped ?? 0)));
+  const counts = [
+    ["driveUXSuccess", sum((r) => r.finished ?? 0)],
+    ["driveUXRunning", visible.filter((r) => r.status === "running").length],
+    ["driveUXQueue", visible.filter((r) => r.status === "queued").length],
+    ["driveUXPending", sum((r) => r.conflicts?.length ?? 0)],
+    ["driveUXErrors", errors.length],
+    ["driveUXSkipped", sum((r) => r.skipped ?? 0)],
+    ["driveUXStopped", visible.filter((r) => r.status === "canceled").length],
+  ] as const;
   return (
     <section className={styles.panel} aria-label={t("driveTransfers")}>
       <div className={styles.header}>
@@ -185,6 +239,68 @@ export function DriveTransferPanel(props: Props) {
           onClick={close}
         />
       </div>
+      {(visible.length > 0 || (uploads && duplicate)) && (
+        <div className={styles.overview}>
+          {uploads && (
+            <>
+              <div className={styles.line}>
+                <strong>{t("driveUXSummary", { done, count: files })}</strong>
+                <span>
+                  {formatFileSize(loaded, "binary")} / {formatFileSize(total, "binary")}
+                </span>
+              </div>
+              <div className={styles.meter}>
+                <div
+                  className={styles.fill}
+                  style={{ width: (total ? Math.min(100, (loaded * 100) / total) : done === files ? 100 : 0) + "%" }}
+                />
+              </div>
+              <div className={styles.line}>
+                {counts.map(([key, count]) => (count > 0 ? <span key={key}>{t(key, { count })}</span> : null))}
+              </div>
+              {!collapsed && active && <div>{t("driveUXWarning")}</div>}
+            </>
+          )}
+          {!collapsed && (
+            <div className={styles.actions}>
+              {errors.length > 0 && (
+                <Button size="sm" variant="linkColor" onClick={() => errors.forEach((r) => transfers.retry(r.id))}>
+                  {t("driveUXRetryAll", { count: errors.length })}
+                </Button>
+              )}
+              {uploads && visible.some((r) => !isActive(r) && !r.failure) && (
+                <Button variant="linkGray" size="sm" onClick={transfers.clearFinished}>
+                  {t("driveUXClear")}
+                </Button>
+              )}
+            </div>
+          )}
+          {uploads && duplicate && !collapsed && (
+            <div role="alert" className={styles.notice}>
+              {t("driveUXDuplicate")} {duplicate.tasks.map((task) => task.name).join("、")}
+              <div className={styles.actions}>
+                <Button size="sm" variant="secondaryColor" onClick={() => transfers.resolveDuplicate(true)}>
+                  {t("driveUXCopy")}
+                </Button>
+                <Button size="sm" variant="secondaryGray" onClick={() => transfers.resolveDuplicate(false)}>
+                  {t("driveUXIgnore")}
+                </Button>
+              </div>
+            </div>
+          )}
+          {!uploads && (
+            <Button
+              variant={active ? "linkDanger" : "linkGray"}
+              size="sm"
+              onClick={() => {
+                if (!active || window.confirm(t("driveUXCancelCheck"))) transfers.clearDownloads();
+              }}
+            >
+              {t(active ? "driveCancelAllDownloads" : "driveClearDownloadHistory")}
+            </Button>
+          )}
+        </div>
+      )}
       {!collapsed && (
         <ul key={direction} className={styles.list}>
           {visible.length ? (

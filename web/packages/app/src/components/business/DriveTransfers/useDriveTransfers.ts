@@ -1,4 +1,4 @@
-import { createContext, useContext, useLayoutEffect, useRef, useState } from "react";
+import { createContext, useEffect, useContext, useLayoutEffect, useRef, useState } from "react";
 import { apiErrorCode } from "@/api/client";
 import {
   downloadDriveEntries,
@@ -20,7 +20,8 @@ type Upload = {
   direction: "upload";
   files: File[];
   failures: { file: File; error: unknown }[];
-  skipped: boolean;
+  skipped: number;
+  actions?: Map<File, UploadConflictAction>;
   uploaded: number;
   bytes: number;
   total: number;
@@ -38,6 +39,9 @@ export type DriveTransfer = DriveSelectionEntry & {
   status: "queued" | "running" | "completed" | "canceled" | "skipped" | "failed";
   loaded: number;
   total?: number;
+  batch?: number;
+  skipped?: number;
+  conflicts?: string[];
   fileCount?: number;
   finished?: number;
   failure?: { error: unknown; path?: string; uploaded?: number; retryable: boolean };
@@ -57,7 +61,7 @@ export function uploadTasks(directory: string, files: File[]) {
         is_dir: !!folder,
         files: [],
         failures: [],
-        skipped: false,
+        skipped: 0,
         uploaded: 0,
         bytes: 0,
         total: 0,
@@ -72,7 +76,7 @@ export function uploadTasks(directory: string, files: File[]) {
   return tasks;
 }
 
-function createUploadQueue() {
+function createUploadQueue(send: typeof uploadDriveFile) {
   let available = maxConcurrentUploads;
   const waiting: (() => void)[] = [];
 
@@ -88,27 +92,23 @@ function createUploadQueue() {
     }
   }
 
-  return async (
-    task: QueuedTask & Upload,
-    signal: AbortSignal,
-    report: (changes: Partial<DriveTransfer>) => void,
-    conflict?: UploadConflictAction,
-  ) => {
+  return async (task: QueuedTask & Upload, signal: AbortSignal, report: (changes: Partial<DriveTransfer>) => void) => {
     let next = 0;
     let inFlight = 0;
-    const pending = task.failures.length;
+    let paused = false;
     const retryTogether: File[] = [];
 
     async function worker() {
-      while (!signal.aborted && task.failures.length === pending && next < task.files.length) {
+      while (!signal.aborted && !paused && next < task.files.length) {
         if (next === 0) report({ status: "running" });
-        const action = next === 0 ? conflict : undefined;
         const file = task.files[next++];
+        const action = task.actions?.get(file);
+        task.actions?.delete(file);
         const relative = file.webkitRelativePath || file.name;
         const path = task.directory ? task.directory + "/" + relative : relative;
         let sent = 0;
         try {
-          const savedName = await uploadDriveFile(
+          const savedName = await send(
             task.driveID,
             path,
             file,
@@ -127,8 +127,9 @@ function createUploadQueue() {
           task.uploaded++;
         } catch (error) {
           // Keep each name conflict for a separate choice. Other failures can retry together.
-          if (task.failures.length === pending || uploadConflict(error)) task.failures.push({ file, error });
+          if (!paused || uploadConflict(error)) task.failures.push({ file, error });
           else retryTogether.push(file);
+          if (!uploadConflict(error)) paused = true;
         }
         inFlight -= sent;
         if (!signal.aborted) report({ loaded: task.bytes + inFlight, finished: task.uploaded });
@@ -171,31 +172,45 @@ type DriveView = {
   onStaleEntry: (directory: string, name: string) => void;
 };
 
-export function useDriveTransferQueue(accountKey: string) {
+export function useDriveTransferQueue(accountKey: string, send = uploadDriveFile) {
+  const [duplicates, setDuplicates] = useState<{ source: Source; tasks: Task[] }[]>([]);
   const [rows, setRows] = useState<DriveTransfer[]>([]);
   const [panel, setPanel] = useState<{ direction: Direction; collapsed: boolean } | null>(null);
   const [preview, setPreview] = useState<HTMLDivElement | null>(null);
   const view = useRef<DriveView | null>(null);
   const nextID = useRef(0);
   const tasks = useRef(new Map<number, { task: QueuedTask; controller?: AbortController }>());
-  const queues = useRef({ upload: createUploadQueue(), download: Promise.resolve() });
+  const queues = useRef({ upload: createUploadQueue(send), download: Promise.resolve() });
 
   useLayoutEffect(() => {
     const pending = tasks.current;
     return () => {
       for (const { controller } of pending.values()) controller?.abort();
       pending.clear();
-      queues.current = { upload: createUploadQueue(), download: Promise.resolve() };
+      queues.current = { upload: createUploadQueue(send), download: Promise.resolve() };
       setRows([]);
+      setDuplicates([]);
       setPanel(null);
     };
-  }, [accountKey]);
+  }, [accountKey, send]);
 
+  const busy =
+    rows.some((r) => r.direction === "upload" && ["running", "queued", "failed"].includes(r.status)) ||
+    duplicates.length > 0;
+  useEffect(() => {
+    if (!busy) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [busy]);
   function update(id: number, changes: Partial<DriveTransfer>) {
     setRows((previous) => previous.map((row) => (row.id === id ? { ...row, ...changes } : row)));
   }
 
-  function schedule(id: number, task: QueuedTask, conflict?: UploadConflictAction) {
+  function schedule(id: number, task: QueuedTask) {
     const controller = new AbortController();
     const { signal } = controller;
     const { direction, directory, name, driveID } = task;
@@ -204,7 +219,7 @@ export function useDriveTransferQueue(accountKey: string) {
       if (signal.aborted) return;
       try {
         if (task.direction === "upload") {
-          await queues.current.upload(task, signal, (changes) => update(id, changes), conflict);
+          await queues.current.upload(task, signal, (changes) => update(id, changes));
           if (signal.aborted) return;
         } else {
           update(id, { status: "running" });
@@ -241,6 +256,12 @@ export function useDriveTransferQueue(accountKey: string) {
         const file = task.direction === "upload" ? task.failures[0]?.file : undefined;
         update(id, {
           status: "failed",
+          conflicts:
+            task.direction === "upload"
+              ? task.failures
+                  .filter((f) => uploadConflict(f.error) === uploadConflict(error) && uploadConflict(error))
+                  .map((f) => f.file.webkitRelativePath || f.file.name)
+              : undefined,
           failure: {
             error,
             retryable: !stale,
@@ -265,23 +286,34 @@ export function useDriveTransferQueue(accountKey: string) {
     if (!batch.length) return;
     const { direction, directory } = batch[0];
     setPanel({ direction, collapsed: false });
-    const pending = new Set(
-      rows
-        .filter(
-          (row) =>
-            row.direction === direction &&
-            row.directory === directory &&
-            (row.status === "queued" || row.status === "running"),
-        )
-        .map((row) => row.name),
-    );
+    // Two selections can arrive before React has rendered the first queue update.
+    const pending = new Set<string>();
+    for (const { task, controller } of tasks.current.values()) {
+      if (
+        task.driveID === source.driveID &&
+        task.direction === direction &&
+        task.directory === directory &&
+        (controller || direction === "upload")
+      )
+        pending.add(task.name);
+    }
+    const batchID = nextID.current;
+    const rejected: Task[] = [];
     const newRows = batch
-      .filter((task) => !pending.has(task.name))
+      .filter((task) => {
+        if (pending.has(task.name)) {
+          if (direction === "upload") rejected.push(task);
+          return false;
+        }
+        pending.add(task.name);
+        return true;
+      })
       .map((task): DriveTransfer => {
         const id = ++nextID.current;
         schedule(id, { ...task, ...source });
         return {
           id,
+          batch: batchID,
           direction: task.direction,
           directory: task.directory,
           name: task.name,
@@ -291,31 +323,78 @@ export function useDriveTransferQueue(accountKey: string) {
           ...(task.direction === "upload" && { total: task.total, fileCount: task.files.length, finished: 0 }),
         };
       });
+    if (rejected.length) setDuplicates((old) => [...old, { source, tasks: rejected }]);
     setRows((previous) => [...newRows, ...previous]);
   }
 
-  function retry(id: number, action?: UploadConflictAction | "skip") {
+  function resolveDuplicate(copy: boolean) {
+    const group = duplicates[0];
+    if (!group) return;
+    setDuplicates((old) => old.slice(1));
+    if (!copy) return;
+    const files = group.tasks.flatMap((task) =>
+      task.direction === "upload"
+        ? task.files.map((file) => {
+            const i = file.name.lastIndexOf(".");
+            const pos = i > 0 ? i : file.name.length;
+            let suffix = 1;
+            let root: string;
+            do {
+              root = task.is_dir
+                ? task.name + " (" + suffix + ")"
+                : file.name.slice(0, pos) + " (" + suffix + ")" + file.name.slice(pos);
+              suffix++;
+            } while (
+              Array.from(tasks.current.values()).some(
+                ({ task: t }) => t.directory === task.directory && t.name === root,
+              )
+            );
+            const replacement = new File([file], task.is_dir ? file.name : root, {
+              type: file.type,
+              lastModified: file.lastModified,
+            });
+            if (task.is_dir)
+              Object.defineProperty(replacement, "webkitRelativePath", {
+                value: root + file.webkitRelativePath.slice(task.name.length),
+              });
+            return replacement;
+          })
+        : [],
+    );
+    start(group.source, uploadTasks(group.tasks[0].directory, files));
+  }
+  function retry(id: number, action?: UploadConflictAction | "skip", all = false) {
     const item = tasks.current.get(id);
     if (!item || item.controller) return;
     const { task } = item;
     if (task.direction === "upload") {
-      const failed = task.failures.shift();
-      if (!failed) return;
+      const first = task.failures[0];
+      if (!first) return;
+      const kind = uploadConflict(first.error);
+      if (Boolean(action) !== Boolean(kind) || (kind === "folder" && action === "overwrite")) return;
+      const chosen = all && kind ? task.failures.filter((f) => uploadConflict(f.error) === kind) : [first];
+      const selected = new Set(chosen);
+      task.failures = task.failures.filter((f) => !selected.has(f));
       if (action === "skip") {
-        task.total -= failed.file.size;
-        task.skipped = true;
+        for (const f of chosen) {
+          task.total -= f.file.size;
+          task.skipped++;
+        }
       } else {
-        task.files.unshift(failed.file);
+        task.files.unshift(...chosen.map((f) => f.file));
+        if (action) task.actions = new Map(chosen.map((f) => [f.file, action]));
       }
     }
     update(id, {
       status: "queued",
       failure: undefined,
+      conflicts: undefined,
+      skipped: task.direction === "upload" ? task.skipped : 0,
       loaded: task.direction === "upload" ? task.bytes : 0,
       total: task.direction === "upload" ? task.total : undefined,
       finished: task.direction === "upload" ? task.uploaded : undefined,
     });
-    schedule(id, task, action === "skip" ? undefined : action);
+    schedule(id, task);
   }
 
   function cancel(row: DriveTransfer) {
@@ -332,21 +411,25 @@ export function useDriveTransferQueue(accountKey: string) {
 
   function close() {
     setPanel(null);
-    if (panel?.direction === "download") {
-      for (const [id, { task, controller }] of tasks.current) {
-        if (task.direction !== "download") continue;
-        controller?.abort();
-        tasks.current.delete(id);
-      }
-      queues.current.download = Promise.resolve();
-      setRows((previous) => previous.filter((row) => row.direction !== "download"));
-      return;
-    }
-    setRows((previous) =>
-      previous.filter((row) => row.status === "running" || row.status === "queued" || row.status === "failed"),
+  }
+  function clearFinished() {
+    setRows((old) =>
+      old.filter(
+        (row) => row.direction !== panel?.direction || !["completed", "skipped", "canceled"].includes(row.status),
+      ),
     );
   }
-
+  function clearDownloads() {
+    if (panel?.direction !== "download") return;
+    setPanel(null);
+    for (const [id, { task, controller }] of tasks.current) {
+      if (task.direction !== "download") continue;
+      controller?.abort();
+      tasks.current.delete(id);
+    }
+    queues.current.download = Promise.resolve();
+    setRows((previous) => previous.filter((row) => row.direction !== "download"));
+  }
   return {
     view,
     preview,
@@ -356,6 +439,10 @@ export function useDriveTransferQueue(accountKey: string) {
     panel,
     setPanel,
     close,
+    clearDownloads,
+    clearFinished,
+    duplicates,
+    resolveDuplicate,
     cancel,
     retry,
   };
