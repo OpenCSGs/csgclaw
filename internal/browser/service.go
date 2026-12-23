@@ -121,7 +121,7 @@ func (s *Service) start(ctx context.Context) (*rod.Browser, error) {
 		// stale inventory and allow the next browser_open to recover.
 		s.stopBrowser()
 		s.egress.Close()
-		s.browser, s.stopBrowser = nil, nil
+		s.browser, s.stopBrowser, s.egress = nil, nil, nil
 		s.mu.Lock()
 		clear(s.sessions)
 		s.mu.Unlock()
@@ -135,24 +135,51 @@ func (s *Service) start(ctx context.Context) (*rod.Browser, error) {
 	}
 	// Keep navigation from freezing a controlled document in Chromium's
 	// back/forward cache while its DevTools session still owns input events.
-	proxy, err := newEgressProxy(s.ctx, s.policy)
-	if err != nil {
-		return nil, fmt.Errorf("start browser egress proxy: %w", err)
+	proxy := s.egress
+	createdProxy := false
+	if proxy == nil {
+		var err error
+		proxy, err = newEgressProxy(s.ctx, s.policy)
+		if err != nil {
+			return nil, fmt.Errorf("start browser egress proxy: %w", err)
+		}
+		createdProxy = true
 	}
 	l := launcher.New().Bin(bin).Headless(true).Proxy(proxy.URL()).Set("disable-back-forward-cache").Set("proxy-bypass-list", "<-loopback>").Set("disable-quic").Set("force-webrtc-ip-handling-policy", "disable_non_proxied_udp")
 	control, stopBrowser, err := launchChromium(ctx, l)
 	if err != nil {
-		proxy.Close()
+		if createdProxy {
+			proxy.Close()
+		}
 		return nil, fmt.Errorf("start Chromium: %w", err)
 	}
 	b := rod.New().ControlURL(control).Context(s.ctx).NoDefaultDevice()
 	if err = b.Connect(); err != nil {
 		stopBrowser()
-		proxy.Close()
+		if createdProxy {
+			proxy.Close()
+		}
 		return nil, fmt.Errorf("connect Chromium: %w", err)
 	}
 	s.stopBrowser, s.browser, s.egress = stopBrowser, b, proxy
 	return b, nil
+}
+
+func (s *Service) ensureEgressProxy() (*egressProxy, error) {
+	s.launchMu.Lock()
+	defer s.launchMu.Unlock()
+	if s.ctx.Err() != nil {
+		return nil, errors.New("browser service is closed")
+	}
+	if s.egress != nil {
+		return s.egress, nil
+	}
+	proxy, err := newEgressProxy(s.ctx, s.policy)
+	if err != nil {
+		return nil, fmt.Errorf("start browser egress proxy: %w", err)
+	}
+	s.egress = proxy
+	return proxy, nil
 }
 
 func validURL(raw string) (string, error) {
@@ -171,10 +198,8 @@ func (s *Service) Open(ctx context.Context, roomID, rawURL string) (State, error
 	if err != nil {
 		return State{}, err
 	}
-	if s.desktop == nil {
-		if err = s.policy.checkURL(ctx, u); err != nil {
-			return State{}, err
-		}
+	if err = s.policy.checkURL(ctx, u); err != nil {
+		return State{}, err
 	}
 	if s.desktop != nil {
 		return s.openDesktop(ctx, roomID, u)
@@ -241,8 +266,13 @@ func (s *Service) Open(ctx context.Context, roomID, rawURL string) (State, error
 // openDesktop creates a session whose page lives in the desktop app. It never
 // launches Chromium here: the app owns the view and answers CDP calls.
 func (s *Service) openDesktop(ctx context.Context, roomID, u string) (State, error) {
+	s.reapOnce.Do(func() { go s.reap() })
 	if err := s.desktop.health(ctx); err != nil {
 		return State{}, fmt.Errorf("open the browser inside the desktop app: %w", err)
+	}
+	proxy, err := s.ensureEgressProxy()
+	if err != nil {
+		return State{}, err
 	}
 	s.mu.Lock()
 	if s.closed || s.closedRooms[roomID] {
@@ -259,8 +289,9 @@ func (s *Service) openDesktop(ctx context.Context, roomID, u string) (State, err
 		return State{}, err
 	}
 	e.state.Host = "desktop"
-	e.host = newDesktopHost(s.desktop, id, u)
+	e.host = newDesktopHost(s.desktop, id, proxy.URL())
 	s.mu.Unlock()
+	s.syncHostLock(ctx, e)
 	err = e.host.Navigate(ctx, u)
 	if err == nil {
 		err = s.update(ctx, e)
@@ -380,7 +411,8 @@ func (s *Service) update(ctx context.Context, e *session) error {
 		e.controlRevision++
 		e.controlFrameReady = false
 	}
-	back, forward := history.CurrentIndex > 0, history.CurrentIndex+1 < len(history.Entries)
+	back := history.CurrentIndex > 0 && !(e.state.Host == "desktop" && history.CurrentIndex == 1 && len(history.Entries) > 0 && history.Entries[0].URL == "about:blank")
+	forward := history.CurrentIndex+1 < len(history.Entries)
 	if e.state.URL != info.URL || e.state.Title != info.Title || e.state.CanGoBack != back || e.state.CanGoForward != forward || e.state.Revision == 0 {
 		e.state.URL, e.state.Title = info.URL, info.Title
 		e.state.CanGoBack, e.state.CanGoForward = back, forward
@@ -482,6 +514,9 @@ func (s *Service) run(ctx context.Context, room, id string, c Command, token str
 	}
 	defer release()
 	if err = s.checkControl(e, token, user && c.Action != "resize"); err != nil {
+		if user {
+			s.syncHostLock(ctx, e)
+		}
 		return State{}, err
 	}
 
@@ -493,7 +528,7 @@ func (s *Service) run(ctx context.Context, room, id string, c Command, token str
 			return State{}, err
 		}
 	}
-	if user && c.Action != "resize" {
+	if user && c.Action != "resize" && s.requiresControlFrame(e, c) {
 		s.mu.Lock()
 		ready := e.controlFrameReady && c.FrameRevision == e.controlRevision
 		s.mu.Unlock()
@@ -514,9 +549,7 @@ func (s *Service) run(ctx context.Context, room, id string, c Command, token str
 		var u string
 		u, err = validURL(c.URL)
 		if err == nil {
-			if s.desktop == nil {
-				err = s.policy.checkURL(ctx, u)
-			}
+			err = s.policy.checkURL(ctx, u)
 			if err == nil {
 				err = e.host.Navigate(ctx, u)
 			}
