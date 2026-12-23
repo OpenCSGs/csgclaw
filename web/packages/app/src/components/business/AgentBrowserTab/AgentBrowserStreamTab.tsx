@@ -43,6 +43,7 @@ export function AgentBrowserStreamTab({
   t,
   desktopUnavailable = false,
   initialToken = "",
+  onInitialTokenConsumed,
 }: {
   roomID: string;
   session: BrowserSession;
@@ -51,6 +52,7 @@ export function AgentBrowserStreamTab({
   /** 后端希望使用桌面原生视图，但当前没有桌面桥。 */
   desktopUnavailable?: boolean;
   initialToken?: string;
+  onInitialTokenConsumed?: () => void;
 }) {
   const [address, setAddress] = useState(session.url);
   const [frame, setFrame] = useState("");
@@ -73,6 +75,7 @@ export function AgentBrowserStreamTab({
   const viewport = useRef<HTMLDivElement>(null);
   const queue = useRef(Promise.resolve());
   const mounted = useRef(true);
+  const initialTokenConsumed = useRef(false);
   const controlEpoch = useRef(0);
   useLayoutEffect(() => {
     const epoch = ++controlEpoch.current;
@@ -87,6 +90,11 @@ export function AgentBrowserStreamTab({
       mounted.current = false;
     };
   }, []);
+  useEffect(() => {
+    if (initialTokenConsumed.current) return;
+    initialTokenConsumed.current = true;
+    onInitialTokenConsumed?.();
+  }, [onInitialTokenConsumed]);
   useEffect(() => {
     setAddress(session.url);
   }, [session.url]);
@@ -203,18 +211,20 @@ export function AgentBrowserStreamTab({
 
   useEffect(() => {
     if (!controlToken || !active) return;
-    const release = () => {
+    return () => {
       void releaseBrowserControl(roomID, session.id, controlToken).catch(() => {});
     };
+  }, [roomID, session.id, active, controlToken]);
+  useEffect(() => {
+    if (!controlToken || !active || session.host !== "server") return;
     const leave = () => {
       void releaseBrowserControl(roomID, session.id, controlToken, true).catch(() => {});
       setControlToken("");
       setInputReady(false);
     };
-    if (session.host === "server") window.addEventListener("pagehide", leave);
+    window.addEventListener("pagehide", leave);
     return () => {
       window.removeEventListener("pagehide", leave);
-      release();
     };
   }, [roomID, session.id, session.host, active, controlToken]);
   useEffect(() => {

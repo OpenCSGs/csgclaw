@@ -79,6 +79,25 @@ export class BrowserInputGate {
     });
   }
 
+  // Re-asserts the active lock after a document navigation without racing an
+  // in-flight Agent input dispatch.
+  reapplyLocked(
+    deps: BrowserInputGateDependencies,
+    onFallbackReapply?: () => void,
+  ): Promise<void> {
+    return this.enqueue(async () => {
+      if (!this.lockedValue) return;
+      if (this.fallbackValue) {
+        onFallbackReapply?.();
+        await deps.notifyFallback(true);
+        return;
+      }
+      if (!(await this.applyIgnore(true, deps))) {
+        await this.degrade(deps);
+      }
+    });
+  }
+
   dispose(): void {
     this.lockedValue = false;
     this.queue = Promise.resolve();

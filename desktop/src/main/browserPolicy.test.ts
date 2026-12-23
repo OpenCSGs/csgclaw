@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  agentBrowserPartition,
   browserURL,
   clipBrowserBounds,
+  loopbackProxyURL,
   parseBrowserRequest,
   htmlPreviewPartition,
 } from "./browserPolicy";
@@ -33,6 +35,7 @@ test("browser requests and bounds are validated at the IPC boundary", () => {
     bounds: { x: 10, y: 20, width: 500, height: 400 },
   };
   assert.deepEqual(parseBrowserRequest(request), request);
+  assert.deepEqual(parseBrowserRequest({ ...request, adoptOnly: true }), { ...request, adoptOnly: true });
   const preview = { id: "html", action: "previewHTML", html: "<script>game()</script>", sourceKey: "file-a" };
   assert.deepEqual(parseBrowserRequest(preview), preview);
   assert.deepEqual(parseBrowserRequest({ id: "html", action: "releaseHTML" }), { id: "html", action: "releaseHTML" });
@@ -46,6 +49,7 @@ test("browser requests and bounds are validated at the IPC boundary", () => {
     { ...request, action: "executeJavaScript" },
     { ...request, id: "" },
     { ...request, visible: 1 },
+    { ...request, adoptOnly: "yes" },
     { ...request, bounds: { ...request.bounds, x: NaN } },
     { ...request, bounds: { ...request.bounds, width: -1 } },
   ])
@@ -80,5 +84,32 @@ test("ordinary browser tabs allow IPv4 and IPv6 loopback services by default", (
     "http://[::1]:3000/",
   ]) {
     assert.equal(browserURL(address, origin), address);
+  }
+});
+
+test("Agent browser partitions are ephemeral in-memory and distinct per session instance", () => {
+  const first = agentBrowserPartition("session-a", 1);
+  const second = agentBrowserPartition("session-b", 2);
+  const reopened = agentBrowserPartition("session-a", 3);
+  assert.equal(first.startsWith("persist:"), false);
+  assert.equal(second.startsWith("persist:"), false);
+  assert.notEqual(first, "persist:csgclaw-browser");
+  assert.notEqual(first, second);
+  assert.notEqual(first, reopened);
+});
+
+test("loopback proxy URLs accept only local sidecar HTTP proxies", () => {
+  assert.equal(loopbackProxyURL("http://127.0.0.1:43210"), "http://127.0.0.1:43210");
+  assert.equal(loopbackProxyURL("http://127.0.0.1:43210/"), "http://127.0.0.1:43210");
+  for (const bad of [
+    "",
+    "https://127.0.0.1:43210",
+    "http://localhost:43210",
+    "http://10.0.0.1:43210",
+    "http://127.0.0.1:43210/path",
+    "http://user:pass@127.0.0.1:43210",
+    "http://127.0.0.1",
+  ]) {
+    assert.throws(() => loopbackProxyURL(bad));
   }
 });

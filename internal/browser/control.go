@@ -57,6 +57,25 @@ func (s *Service) checkControl(e *session, token string, required bool) error {
 	return nil
 }
 
+// requiresControlFrame guards coordinate-based streaming inputs against stale
+// screenshots. Native desktop viewers display the live WebContentsView and do
+// not poll frames, so their lease-authenticated toolbar navigation commands do
+// not require a screenshot frame unless the caller explicitly sent one.
+func (s *Service) requiresControlFrame(e *session, c Command) bool {
+	s.mu.Lock()
+	host := e.state.Host
+	s.mu.Unlock()
+	if host != "desktop" {
+		return true
+	}
+	switch c.Action {
+	case "navigate", "back", "forward", "reload":
+		return c.FrameRevision != 0
+	default:
+		return true
+	}
+}
+
 // syncHostLock mirrors the control gate into the page itself. The desktop view
 // accepts input from the person at the keyboard, so it must ignore that input
 // unless they hold control; otherwise a stray click would race the Agent's
@@ -100,7 +119,7 @@ func (s *Service) TakeControl(ctx context.Context, room, id string) (UserControl
 	}
 	state := s.stateLocked(e)
 	s.mu.Unlock()
-	_ = e.endDrag()
+	_ = e.endDrag(ctx)
 	s.syncHostLock(ctx, e)
 	return UserControl{Session: state, Token: token}, nil
 }
@@ -121,7 +140,7 @@ func (s *Service) ReleaseControl(ctx context.Context, room, id, token string) (S
 	state := s.stateLocked(e)
 	s.mu.Unlock()
 	s.syncHostLock(ctx, e)
-	return state, e.endDrag()
+	return state, e.endDrag(ctx)
 }
 
 func (s *Service) RunUser(ctx context.Context, room, id string, command Command, token string) (State, error) {

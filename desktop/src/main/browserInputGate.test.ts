@@ -156,6 +156,37 @@ test("the gate state survives a dispatch error and re-locks the page", async () 
   assert.deepEqual(harnessed.calls.at(-1), { kind: "ignore", ignore: true });
 });
 
+test("reapplyLocked queues behind in-flight Agent input instead of locking mid-gesture", async () => {
+  const harnessed = harness();
+  await harnessed.gate.setLocked(true, harnessed.deps);
+  harnessed.calls.length = 0;
+
+  let releaseDispatch!: () => void;
+  const inputPromise = harnessed.gate.runAgentInput(harnessed.deps, async () => {
+    await new Promise<void>((resolve) => {
+      releaseDispatch = resolve;
+    });
+    return "clicked";
+  });
+  // Allow runAgentInput to enter dispatch (ignore=false).
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual(harnessed.calls, [{ kind: "ignore", ignore: false }]);
+
+  // Document finish-load tries to re-apply lock while dispatch is active: must wait.
+  const reapplyPromise = harnessed.gate.reapplyLocked(harnessed.deps);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual(harnessed.calls, [{ kind: "ignore", ignore: false }]);
+
+  releaseDispatch();
+  assert.equal(await inputPromise, "clicked");
+  await reapplyPromise;
+  assert.deepEqual(harnessed.calls, [
+    { kind: "ignore", ignore: false },
+    { kind: "ignore", ignore: true },
+    { kind: "ignore", ignore: true },
+  ]);
+});
+
 test("dispose forgets the lock without emitting further commands", async () => {
   const harnessed = harness();
   await harnessed.gate.setLocked(true, harnessed.deps);

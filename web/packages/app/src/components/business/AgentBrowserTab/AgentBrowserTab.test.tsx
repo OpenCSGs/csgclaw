@@ -48,7 +48,7 @@ it("shares click coordinates and ordered text entry with the Agent browser sessi
   await user.click(screen.getByRole("button", { name: "Take control" }));
   const image = await screen.findByRole("img", { name: "Interactive browser view" });
   fireEvent.load(image);
-  await waitFor(() => expect(screen.getByRole("button", { name: "Type" })).toBeEnabled());
+  await waitFor(() => expect(image).toHaveAttribute("aria-disabled", "false"));
   Object.defineProperties(image, { naturalWidth: { value: 1280 }, naturalHeight: { value: 800 } });
   image.getBoundingClientRect = () => ({
     left: 10,
@@ -71,9 +71,7 @@ it("shares click coordinates and ordered text entry with the Agent browser sessi
       "1",
     ),
   );
-  const input = screen.getByRole("textbox", { name: "Type into the selected field on the page" });
-  await user.type(input, "用户输入");
-  await user.click(screen.getByRole("button", { name: "Type" }));
+  fireEvent.paste(image, { clipboardData: { getData: () => "用户输入" } });
   await waitFor(() =>
     expect(browserCommand).toHaveBeenCalledWith(
       "room",
@@ -83,7 +81,6 @@ it("shares click coordinates and ordered text entry with the Agent browser sessi
       "1",
     ),
   );
-  await waitFor(() => expect(input).toHaveValue(""));
   expect(screen.getByRole("link", { name: "Save page screenshot" })).toHaveAttribute(
     "href",
     "api/v1/rooms/room/browsers/shared?full_page=true",
@@ -93,18 +90,17 @@ it("shares click coordinates and ordered text entry with the Agent browser sessi
   expect(releaseBrowserControl).toHaveBeenCalledWith("room", "shared", "test-control");
 });
 
-it("retains entered text and offers recovery when the browser command fails", async () => {
+it("offers recovery when keyboard input fails", async () => {
   vi.mocked(browserCommand).mockRejectedValue(new Error("Disconnected"));
   const user = userEvent.setup();
   render(<AgentBrowserTab roomID="room" session={session} active t={createTranslator("zh")} />);
   await user.click(screen.getByRole("button", { name: "接管" }));
   fireEvent.load(await screen.findByRole("img", { name: "可操作的网页画面" }));
-  await waitFor(() => expect(screen.getByRole("button", { name: "输入" })).toBeEnabled());
-  const input = screen.getByRole("textbox", { name: "向网页当前选中的输入框填写文字" });
-  await user.type(input, "保留输入");
-  await user.click(screen.getByRole("button", { name: "输入" }));
+  await waitFor(() =>
+    expect(screen.getByRole("img", { name: "可操作的网页画面" })).toHaveAttribute("aria-disabled", "false"),
+  );
+  fireEvent.keyDown(screen.getByRole("img", { name: "可操作的网页画面" }), { key: "a" });
   expect(await screen.findByRole("alert")).toHaveTextContent("浏览器操作失败");
-  expect(input).toHaveValue("保留输入");
   expect(screen.getByRole("button", { name: createTranslator("zh")("chatBrowserRetry") })).toBeEnabled();
 });
 
@@ -127,17 +123,17 @@ it("requires takeover and a fresh frame before allowing user input", async () =>
   const old = await screen.findByRole("img");
   fireEvent.click(old);
   expect(browserCommand).not.toHaveBeenCalled();
-  expect(screen.getByRole("button", { name: "Type" })).toBeDisabled();
+  expect(old).toHaveAttribute("aria-disabled", "true");
   await user.click(screen.getByRole("button", { name: "Take control" }));
   await waitFor(() => expect(deliver).toBeDefined());
-  expect(screen.getByRole("button", { name: "Type" })).toBeDisabled();
+  expect(screen.queryByRole("img")).toBeNull();
   deliver?.({ blob: new Blob(["fresh"]), revision: "2" });
   const image = await screen.findByRole("img");
   fireEvent.load(image);
-  await waitFor(() => expect(screen.getByRole("button", { name: "Type" })).toBeEnabled());
+  await waitFor(() => expect(image).toHaveAttribute("aria-disabled", "false"));
   await user.click(screen.getByRole("button", { name: "Return control" }));
   await waitFor(() => expect(releaseBrowserControl).toHaveBeenCalled());
-  expect(screen.getByRole("button", { name: "Type" })).toBeDisabled();
+  expect(screen.getByRole("img", { name: "Interactive browser view" })).toHaveAttribute("aria-disabled", "true");
 });
 
 it.each(["hidden", "hidden then shown", "unmounted"])(
@@ -174,7 +170,7 @@ it("forwards Space as a key so focused form controls can be activated", async ()
   await user.click(screen.getByRole("button", { name: "Take control" }));
   const image = await screen.findByRole("img", { name: "Interactive browser view" });
   fireEvent.load(image);
-  await waitFor(() => expect(screen.getByRole("button", { name: "Type" })).toBeEnabled());
+  await waitFor(() => expect(image).toHaveAttribute("aria-disabled", "false"));
   fireEvent.keyDown(image, { key: " " });
   await waitFor(() =>
     expect(browserCommand).toHaveBeenCalledWith("room", "shared", { action: "key", key: "Space" }, "test-control", "1"),
@@ -206,14 +202,13 @@ it("waits for a frame captured after viewport resizing before accepting input", 
   await user.click(screen.getByRole("button", { name: "Take control" }));
   const image = await screen.findByRole("img", { name: "Interactive browser view" });
   fireEvent.load(image);
-  const type = screen.getByRole("button", { name: "Type" });
-  await waitFor(() => expect(type).toBeEnabled());
+  await waitFor(() => expect(image).toHaveAttribute("aria-disabled", "false"));
   act(() => resize());
   await waitFor(() => expect(finishResize).toBeDefined());
-  expect(type).toBeDisabled();
+  expect(image).toHaveAttribute("aria-disabled", "true");
   // A load event from the previously displayed image must not re-enable input.
   fireEvent.load(image);
-  expect(type).toBeDisabled();
+  expect(image).toHaveAttribute("aria-disabled", "true");
   fireEvent.click(image);
   expect(vi.mocked(browserCommand).mock.calls.some((call) => call[2].action === "pointer")).toBe(false);
   let fresh!: (value: { blob: Blob; revision: string }) => void;
@@ -226,13 +221,44 @@ it("waits for a frame captured after viewport resizing before accepting input", 
   await act(async () => {
     finishResize(session);
   });
-  expect(type).toBeDisabled();
+  expect(image).toHaveAttribute("aria-disabled", "true");
   await waitFor(() => expect(fresh).toBeDefined(), { timeout: 2000 });
   await act(async () => {
     fresh({ blob: new Blob(["resized"]), revision: "2" });
   });
   fireEvent.load(image);
-  await waitFor(() => expect(type).toBeEnabled());
+  await waitFor(() => expect(image).toHaveAttribute("aria-disabled", "false"));
+});
+
+it("does not release control when the manual session host arrives", async () => {
+  const props = {
+    roomID: "room",
+    session: { ...session, host: undefined },
+    active: true,
+    t: createTranslator("en"),
+    initialToken: "manual-control",
+  };
+  const view = render(<AgentBrowserTab {...props} />);
+  await screen.findByRole("img", { name: "Interactive browser view" });
+  view.rerender(<AgentBrowserTab {...props} session={{ ...session, host: "server" }} />);
+  await waitFor(() => expect(fetchBrowserFrame).toHaveBeenCalled());
+  expect(releaseBrowserControl).not.toHaveBeenCalled();
+});
+
+it("reports the initial manual token consumed after mount", async () => {
+  const onInitialTokenConsumed = vi.fn();
+  render(
+    <AgentBrowserTab
+      roomID="room"
+      session={session}
+      active
+      t={createTranslator("en")}
+      initialToken="manual-control"
+      onInitialTokenConsumed={onInitialTokenConsumed}
+    />,
+  );
+  await waitFor(() => expect(onInitialTokenConsumed).toHaveBeenCalledTimes(1));
+  expect(fetchBrowserFrame).toHaveBeenCalledWith("room", "shared", expect.anything(), "manual-control");
 });
 
 it("renders server JPEGs, resyncs changed revisions and closes on tab switches", async () => {

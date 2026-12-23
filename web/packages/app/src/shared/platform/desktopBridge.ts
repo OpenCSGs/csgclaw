@@ -1,6 +1,6 @@
 export type BrowserBounds = { x: number; y: number; width: number; height: number };
 export type DesktopBrowserRequest = { id: string } & (
-  | { action: "sync"; url: string; visible: boolean; bounds: BrowserBounds }
+  | { action: "sync"; url: string; visible: boolean; bounds: BrowserBounds; adoptOnly?: boolean }
   | { action: "navigate"; url: string }
   | { action: "previewHTML"; html: string; sourceKey: string }
   | { action: "releaseHTML" }

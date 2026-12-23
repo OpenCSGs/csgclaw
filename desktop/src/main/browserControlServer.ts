@@ -5,11 +5,18 @@ import {
   type Server,
   type ServerResponse,
 } from "node:http";
+import { BrowserControlMethod } from "../shared/browserControl";
+import { loopbackProxyURL } from "./browserPolicy";
+
+export type EnsureViewOptions = {
+  url?: string;
+  proxyURL?: string;
+};
 
 // The desktop browser control plane. The Go sidecar drives a browser view by
 // talking to this loopback HTTP server instead of exposing CDP to a renderer.
 export type BrowserControlHost = {
-  ensureView(id: string, url?: string): Promise<void>;
+  ensureView(id: string, options?: EnsureViewOptions): Promise<void>;
   execCDP(id: string, method: string, params?: unknown): Promise<unknown>;
   setInputLock(id: string, locked: boolean): Promise<void>;
   destroyView(id: string): Promise<void>;
@@ -34,7 +41,27 @@ const DEFAULT_COMMAND_TIMEOUT_MS = 15_000;
 const MAX_VIEW_ID_LENGTH = 128;
 const MAX_URL_LENGTH = 8192;
 const VIEW_ID_PATTERN = /^[A-Za-z0-9._-]+$/;
-const CDP_METHOD_PATTERN = /^[A-Z][A-Za-z0-9]*\.[A-Za-z][A-Za-z0-9_]*$/;
+const ALLOWED_CDP_METHODS = new Set<string>([
+  "Page.navigate",
+  "Page.reload",
+  "Page.getNavigationHistory",
+  "Page.navigateToHistoryEntry",
+  "Page.getFrameTree",
+  "Page.getLayoutMetrics",
+  "Page.captureScreenshot",
+  "DOM.resolveNode",
+  "DOM.scrollIntoViewIfNeeded",
+  "DOM.getBoxModel",
+  "DOM.focus",
+  "Accessibility.getFullAXTree",
+  "Runtime.evaluate",
+  "Runtime.callFunctionOn",
+  "Input.dispatchMouseEvent",
+  "Input.dispatchKeyEvent",
+  "Input.insertText",
+  BrowserControlMethod.click,
+  BrowserControlMethod.key,
+]);
 const BEARER_PATTERN = /^Bearer ([0-9a-f]{64})$/;
 const POST_ROUTES = new Set(["/v1/exec", "/v1/lock", "/v1/close"]);
 
@@ -225,15 +252,23 @@ export class BrowserControlServer {
     const method = requireCDPMethod(payload.method);
     const params = optionalParams(payload.params);
     const url = optionalURL(payload.url);
+    const proxyURL = optionalProxyURL(payload.proxy);
     const timeout = this.options.commandTimeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS;
     const started = Date.now();
     const run = async (): Promise<unknown> => {
-      // Page.navigate carries its own destination; creating the view with it
-      // first would load the page twice.
+      // Page.navigate carries its own destination; still ensure the view and
+      // its isolated session + egress proxy exist before dispatching CDP,
+      // without pre-loading `url` twice.
       const navigatesItself =
         method === "Page.navigate" &&
         typeof (params as Record<string, unknown> | undefined)?.url === "string";
-      if (!navigatesItself) await host.ensureView(id, url);
+      const ensureOptions: EnsureViewOptions = {};
+      if (!navigatesItself && url !== undefined) ensureOptions.url = url;
+      if (proxyURL !== undefined) ensureOptions.proxyURL = proxyURL;
+      await host.ensureView(
+        id,
+        Object.keys(ensureOptions).length > 0 ? ensureOptions : undefined,
+      );
       return { result: await host.execCDP(id, method, params) };
     };
     try {
@@ -355,9 +390,18 @@ function requireViewID(value: unknown): string {
 }
 
 function requireCDPMethod(value: unknown): string {
-  if (typeof value !== "string" || !CDP_METHOD_PATTERN.test(value))
-    throw new ControlRequestError(400, "method must be a CDP method name.");
+  if (typeof value !== "string" || !ALLOWED_CDP_METHODS.has(value))
+    throw new ControlRequestError(400, "method is not an allowed CDP method.");
   return value;
+}
+
+function optionalProxyURL(value: unknown): string | undefined {
+  if (value === undefined) return undefined;
+  try {
+    return loopbackProxyURL(value);
+  } catch (error) {
+    throw new ControlRequestError(400, describeError(error));
+  }
 }
 
 function optionalParams(value: unknown): Record<string, unknown> | undefined {

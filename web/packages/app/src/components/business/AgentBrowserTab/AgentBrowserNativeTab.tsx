@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import { ArrowLeft, ArrowRight, Camera, ExternalLink, RefreshCw } from "lucide-react";
 import { Button, TextInput, Tooltip } from "@/components/ui";
 import {
+  browserCommand,
   browserScreenshotURL,
   releaseBrowserControl,
   renewBrowserControl,
@@ -14,21 +15,20 @@ import { useNativeBrowser } from "../ChatSidePanel/useNativeBrowser";
 import styles from "./AgentBrowserTab.module.css";
 
 /**
- * 桌面原生分支：页面由 Electron WebContentsView 承载，地址栏与导航按钮直接驱动原生
- * 视图（bridge），只有接管/交还控制权仍经过 Go API。不轮询截图，不渲染辅助输入条。
+ * 桌面原生分支：页面由 Electron WebContentsView 承载，仅同步布局与可见性给桌面桥；
+ * 接管/交还以及持权后的地址栏、前进/后退/刷新均经 Go API 校验有效租约后驱动视图。
+ * 不轮询截图，不渲染辅助输入条。
  */
 export function AgentBrowserNativeTab({
   roomID,
   session,
   active,
   t,
-  onPopup,
 }: {
   roomID: string;
   session: BrowserSession;
   active: boolean;
   t: TranslateFn;
-  onPopup?: (url: string) => void;
 }) {
   const [address, setAddress] = useState(session.url);
   const [viewURL, setViewURL] = useState(session.url);
@@ -37,7 +37,13 @@ export function AgentBrowserNativeTab({
   const [settling, setSettling] = useState(false);
   const [changing, setChanging] = useState(false);
   const changingRef = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
   const [error, setError] = useState(false);
+  const [failedNav, setFailedNav] = useState<{
+    action: "navigate" | "back" | "forward" | "reload";
+    url?: string;
+  } | null>(null);
   const [invalid, setInvalid] = useState(false);
   const mounted = useRef(true);
   const controlEpoch = useRef(0);
@@ -51,10 +57,11 @@ export function AgentBrowserNativeTab({
     onNavigate: (url) => {
       setViewURL(url);
       setAddress(url);
+      setInvalid(false);
     },
-    onPopup: (url) => {
-      if (onPopup) onPopup(url);
-      else window.open(url, "_blank", "noopener,noreferrer");
+    onPopup: () => {
+      // Agent views stay within their isolated partition and egress proxy;
+      // never spawn a plain Mode-1 tab or system-browser popup from page events.
     },
   });
   useLayoutEffect(() => {
@@ -87,6 +94,7 @@ export function AgentBrowserNativeTab({
         setControlToken("");
         setExpired(true);
         setError(false);
+        setFailedNav(null);
       });
     }, 10000);
     return () => {
@@ -99,16 +107,18 @@ export function AgentBrowserNativeTab({
       setControlToken("");
       setExpired(false);
       setSettling(false);
+      setFailedNav(null);
       confirmed.current = false;
     }
   }, [active]);
-  // 会话初始 url 为空时，等后端（Go 轮询）补上地址后再交给原生视图。
+  // 视图未接管或初始 url 为空时，跟随后端（Go 轮询）最新地址同步展示。
   useEffect(() => {
-    if (!viewURL && session.url) {
+    if (!session.url) return;
+    if (!viewURL || !controlToken) {
       setViewURL(session.url);
-      setAddress(session.url);
+      if (!controlToken) setAddress(session.url);
     }
-  }, [session.url, viewURL]);
+  }, [session.url, viewURL, controlToken]);
   // 原生模式下用户操作不经过 Go，控制租约没有请求来续期。父级每 2s 轮询会话，
   // 用 user_controlled 的 true → false 变化识别租约到期或已被收回。
   useEffect(() => {
@@ -126,11 +136,16 @@ export function AgentBrowserNativeTab({
       setControlToken("");
       setExpired(true);
       setError(false);
+      setFailedNav(null);
     }
   }, [controlToken, session.user_controlled, active]);
   useEffect(() => {
     if (settling && !session.user_controlled) setSettling(false);
   }, [settling, session.user_controlled]);
+  // 地址校验提示只属于当前接管期间的输入；交还、到期或被收回后不再保留。
+  useEffect(() => {
+    if (!controlToken) setInvalid(false);
+  }, [controlToken]);
   async function toggleControl() {
     if (changingRef.current) return;
     const epoch = controlEpoch.current;
@@ -138,6 +153,7 @@ export function AgentBrowserNativeTab({
     changingRef.current = true;
     setChanging(true);
     setError(false);
+    setFailedNav(null);
     try {
       if (releasing) {
         await releaseBrowserControl(roomID, session.id, controlToken);
@@ -174,6 +190,40 @@ export function AgentBrowserNativeTab({
     }
   }
   const otherControlled = Boolean(session.user_controlled) && !controlToken && !settling && !expired;
+  const controlled = Boolean(controlToken) && !changing;
+  async function runNavigationCommand(cmd: { action: "navigate" | "back" | "forward" | "reload"; url?: string }) {
+    if (!controlToken || changingRef.current || busyRef.current || !native.available) return;
+    const epoch = controlEpoch.current;
+    busyRef.current = true;
+    setBusy(true);
+    setError(false);
+    setFailedNav(null);
+    setInvalid(false);
+    try {
+      const updated = await browserCommand(roomID, session.id, cmd, controlToken);
+      if (!mounted.current || epoch !== controlEpoch.current) return;
+      if (updated?.url) {
+        setViewURL(updated.url);
+        setAddress(updated.url);
+      }
+    } catch (cause) {
+      if (!mounted.current) return;
+      const api = cause as { status?: number; code?: string } | null;
+      if (api?.status === 409 || api?.code === "browser_control_required") {
+        confirmed.current = false;
+        setControlToken("");
+        setExpired(true);
+        setError(false);
+        setFailedNav(null);
+      } else {
+        setFailedNav(cmd);
+        setError(true);
+      }
+    } finally {
+      busyRef.current = false;
+      if (mounted.current) setBusy(false);
+    }
+  }
   const hint = expired
     ? t("chatAgentBrowserControlExpired")
     : controlToken
@@ -184,12 +234,7 @@ export function AgentBrowserNativeTab({
   const canGoBack = native.state?.canGoBack ?? session.can_go_back;
   const canGoForward = native.state?.canGoForward ?? session.can_go_forward;
   const pageURL = native.state?.url || viewURL || session.url;
-  const toolbarButton = (
-    label: string,
-    icon: ReactNode,
-    action: "reload" | "back" | "forward",
-    disabled = false,
-  ) => (
+  const toolbarButton = (label: string, icon: ReactNode, action: "reload" | "back" | "forward", disabled = false) => (
     <Tooltip content={label}>
       <span className="inline-flex">
         <Button
@@ -197,8 +242,8 @@ export function AgentBrowserNativeTab({
           size="sm"
           variant="tertiaryGray"
           aria-label={label}
-          disabled={disabled || !native.available}
-          onClick={() => void native.command(action)}
+          disabled={disabled || !controlled || !native.available || busy}
+          onClick={() => void runNavigationCommand({ action })}
         >
           {icon}
         </Button>
@@ -206,18 +251,18 @@ export function AgentBrowserNativeTab({
     </Tooltip>
   );
   return (
-    <section className={styles.root} aria-label={t("chatAgentBrowser")} aria-busy={changing}>
+    <section className={styles.root} aria-label={t("chatAgentBrowser")} aria-busy={changing || busy}>
       <form
         className={styles.toolbar}
         onSubmit={(event) => {
           event.preventDefault();
-          if (!native.available) return;
+          if (!controlled || !native.available || busy) return;
           const url = normalizeBrowserURL(address);
           setInvalid(!url);
           if (!url) return;
           setAddress(url);
-          if (url === viewURL) void native.command("reload");
-          else setViewURL(url);
+          if (url === pageURL) void runNavigationCommand({ action: "reload" });
+          else void runNavigationCommand({ action: "navigate", url });
         }}
       >
         {toolbarButton(t("chatBrowserBack"), <ArrowLeft size={16} />, "back", !canGoBack)}
@@ -228,7 +273,7 @@ export function AgentBrowserNativeTab({
           size="sm"
           aria-label={t("chatBrowserAddress")}
           value={address}
-          disabled={!native.available}
+          disabled={!controlled || !native.available || busy}
           aria-invalid={invalid}
           onChange={(event) => {
             setAddress(event.target.value);
@@ -270,7 +315,7 @@ export function AgentBrowserNativeTab({
         <Button
           size="sm"
           variant="secondaryGray"
-          disabled={changing || otherControlled}
+          disabled={changing || busy || otherControlled}
           onClick={() => void toggleControl()}
         >
           {t(
@@ -290,7 +335,15 @@ export function AgentBrowserNativeTab({
       {error ? (
         <div className={styles.status} role="alert">
           <span>{t("chatAgentBrowserFailed")}</span>
-          <Button size="sm" variant="secondaryGray" onClick={() => void toggleControl()}>
+          <Button
+            size="sm"
+            variant="secondaryGray"
+            disabled={changing || busy}
+            onClick={() => {
+              if (failedNav && controlled) void runNavigationCommand(failedNav);
+              else void toggleControl();
+            }}
+          >
             {t("chatBrowserRetry")}
           </Button>
         </div>
@@ -298,7 +351,12 @@ export function AgentBrowserNativeTab({
       {native.failed ? (
         <div className={styles.status} role="alert">
           <span>{t("chatBrowserLoadFailed")}</span>
-          <Button size="sm" variant="secondaryGray" onClick={() => void native.command("reload")}>
+          <Button
+            size="sm"
+            variant="secondaryGray"
+            disabled={!controlled || !native.available || busy}
+            onClick={() => void runNavigationCommand({ action: "reload" })}
+          >
             {t("chatBrowserRetry")}
           </Button>
         </div>

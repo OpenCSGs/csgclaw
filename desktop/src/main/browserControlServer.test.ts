@@ -12,8 +12,8 @@ function stubHost(): BrowserControlHost & { calls: string[] } {
   const calls: string[] = [];
   return {
     calls,
-    async ensureView() {
-      calls.push("ensureView");
+    async ensureView(id, options) {
+      calls.push(`ensureView:${id}:${JSON.stringify(options ?? null)}`);
     },
     async execCDP(id, method, params) {
       calls.push(`exec:${id}:${method}:${JSON.stringify(params ?? null)}`);
@@ -99,6 +99,18 @@ test("rejects unknown routes, methods and CDP methods", async (t) => {
     400,
   );
   assert.equal(
+    (await post(server, "/v1/exec", { id: "s1", method: "Target.createTarget" })).status,
+    400,
+  );
+  assert.equal(
+    (await post(server, "/v1/exec", { id: "s1", method: "Browser.close" })).status,
+    400,
+  );
+  assert.equal(
+    (await post(server, "/v1/exec", { id: "s1", method: "Page.reload", proxy: "http://evil.example:8080" })).status,
+    400,
+  );
+  assert.equal(
     (await post(server, "/v1/exec", { id: "../escape", method: "Page.reload" })).status,
     400,
   );
@@ -120,15 +132,26 @@ test("forwards exec, lock and close to the host", async (t) => {
     method: "CsgClaw.click",
     params: { x: 4, y: 5 },
     url: "https://example.com/",
+    proxy: "http://127.0.0.1:43210",
   });
   assert.equal(exec.status, 200);
+  const nav = await post(server, "/v1/exec", {
+    id: "s1",
+    method: "Page.navigate",
+    params: { url: "https://example.com/next" },
+    url: "https://example.com/",
+    proxy: "http://127.0.0.1:43210",
+  });
+  assert.equal(nav.status, 200);
   const lock = await post(server, "/v1/lock", { id: "s1", locked: true });
   assert.equal(lock.status, 200);
   const close = await post(server, "/v1/close", { id: "s1" });
   assert.equal(close.status, 200);
   assert.deepEqual(host.calls, [
-    "ensureView",
-    "exec:s1:CsgClaw.click:{\"x\":4,\"y\":5}",
+    'ensureView:s1:{"url":"https://example.com/","proxyURL":"http://127.0.0.1:43210"}',
+    'exec:s1:CsgClaw.click:{"x":4,"y":5}',
+    'ensureView:s1:{"proxyURL":"http://127.0.0.1:43210"}',
+    'exec:s1:Page.navigate:{"url":"https://example.com/next"}',
     "lock:s1:true",
     "close:s1",
   ]);

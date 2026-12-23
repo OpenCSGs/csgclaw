@@ -34,6 +34,7 @@ export function parseBrowserRequest(value: unknown): DesktopBrowserRequest {
     if (
       typeof request.url !== "string" ||
       typeof request.visible !== "boolean" ||
+      (request.adoptOnly !== undefined && typeof request.adoptOnly !== "boolean") ||
       !request.bounds ||
       ![
         request.bounds.x,
@@ -75,4 +76,41 @@ export function clipBrowserBounds(
 // views without exposing it to other files or the ordinary browser session.
 export function htmlPreviewPartition(appOrigin: string, sourceKey: string): string {
   return `csgclaw-html-preview:${createHash("sha256").update(JSON.stringify([appOrigin, sourceKey])).digest("hex")}`;
+}
+
+// Ephemeral in-memory partition for one Agent browser session. Omitting the
+// `persist:` prefix keeps cookies and storage off disk, and combining the
+// session id with a monotonic instance number guarantees isolation across
+// rooms and across close/reopen cycles.
+export function agentBrowserPartition(id: string, instance: number): string {
+  return `csgclaw-agent-browser:${id}:${instance}`;
+}
+
+// Only loopback HTTP proxies started by the local Go sidecar are accepted for
+// Agent browser sessions.
+export function loopbackProxyURL(value: unknown): string {
+  if (typeof value !== "string" || value.length === 0 || value.length > 256)
+    throw new Error("Browser proxy URL must be a loopback http://127.0.0.1:<port> URL.");
+  let parsed: URL;
+  try {
+    parsed = new URL(value);
+  } catch {
+    throw new Error("Browser proxy URL must be a loopback http://127.0.0.1:<port> URL.");
+  }
+  const port = Number(parsed.port);
+  if (
+    parsed.protocol !== "http:" ||
+    parsed.hostname !== "127.0.0.1" ||
+    !Number.isInteger(port) ||
+    port < 1 ||
+    port > 65535 ||
+    parsed.username ||
+    parsed.password ||
+    (parsed.pathname !== "/" && parsed.pathname !== "") ||
+    parsed.search ||
+    parsed.hash
+  ) {
+    throw new Error("Browser proxy URL must be a loopback http://127.0.0.1:<port> URL.");
+  }
+  return `http://127.0.0.1:${port}`;
 }

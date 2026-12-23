@@ -148,7 +148,11 @@ export function ChatSidePanel({
   const preferenceKey = chatSidePanelKey(fileScope.userID, roomID);
   const manualTokens = useRef(new Map<string, string>());
   const openingManual = useRef(new Set<string>());
-  async function openManual(tab: Extract<ChatSideTab, { kind: "browser" }>, url: string) {
+  const attemptedManual = useRef(new Set<string>());
+  async function openManual(tab: Extract<ChatSideTab, { kind: "browser" }>, url: string, explicit = false) {
+    const attemptKey = `${roomID}\0${tab.id}\0${url}`;
+    if (!explicit && attemptedManual.current.has(attemptKey)) return;
+    attemptedManual.current.add(attemptKey);
     if (openingManual.current.has(tab.id)) return;
     openingManual.current.add(tab.id);
     try {
@@ -641,6 +645,7 @@ export function ChatSidePanel({
                 <AgentBrowserTab
                   roomID={roomID}
                   initialToken={manualTokens.current.get(tab.browserID)}
+                  onInitialTokenConsumed={() => manualTokens.current.delete(tab.browserID!)}
                   session={
                     browsers.data?.find((session) => session.id === tab.browserID) ?? {
                       id: tab.browserID,
@@ -652,11 +657,11 @@ export function ChatSidePanel({
                       height: 800,
                       can_go_back: false,
                       can_go_forward: false,
+                      host: "server",
                     }
                   }
                   active={tab.id === state.activeID && visible}
                   t={t}
-                  onPopup={(url) => openTab({ id: createUUID(), kind: "browser", url })}
                 />
               ) : (
                 <BrowserTab
@@ -664,7 +669,7 @@ export function ChatSidePanel({
                   scionPage={tab.id === SCION_PAGE_TAB_ID}
                   active={tab.id === state.activeID && visible}
                   onNavigate={(url) => {
-                    if (!getDesktopBridge() && tab.id !== SCION_PAGE_TAB_ID) void openManual(tab, url);
+                    if (!getDesktopBridge() && tab.id !== SCION_PAGE_TAB_ID) void openManual(tab, url, true);
                     else replaceTab({ ...tab, url });
                   }}
                   onPopup={(url) => openTab({ id: createUUID(), kind: "browser", url })}

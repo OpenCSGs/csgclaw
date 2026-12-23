@@ -82,12 +82,13 @@ func (c *desktopClient) call(ctx context.Context, path string, body any, out any
 type desktopExecRequest struct {
 	ID     string `json:"id"`
 	URL    string `json:"url,omitempty"`
+	Proxy  string `json:"proxy,omitempty"`
 	Method string `json:"method"`
 	Params any    `json:"params,omitempty"`
 }
 
-func (c *desktopClient) exec(ctx context.Context, id, pageURL, method string, params any, out any) error {
-	request := desktopExecRequest{ID: id, URL: pageURL, Method: method, Params: params}
+func (c *desktopClient) exec(ctx context.Context, id, pageURL, proxyURL, method string, params any, out any) error {
+	request := desktopExecRequest{ID: id, URL: pageURL, Proxy: proxyURL, Method: method, Params: params}
 	var response struct {
 		Result json.RawMessage `json:"result"`
 	}
@@ -121,21 +122,21 @@ func (c *desktopClient) health(ctx context.Context) error {
 // the desktop app on the first command, so a session can be opened by the Agent
 // before the user's panel exists.
 type desktopHost struct {
-	client *desktopClient
-	id     string
-	url    string
-	closed bool
+	client   *desktopClient
+	id       string
+	proxyURL string
+	closed   bool
 }
 
-func newDesktopHost(client *desktopClient, id, pageURL string) *desktopHost {
-	return &desktopHost{client: client, id: id, url: pageURL}
+func newDesktopHost(client *desktopClient, id, proxyURL string) *desktopHost {
+	return &desktopHost{client: client, id: id, proxyURL: proxyURL}
 }
 
 func (h *desktopHost) cdp(ctx context.Context, method string, params any, out any) error {
 	if h.closed {
 		return errors.New("browser session is closed")
 	}
-	return h.client.exec(ctx, h.id, h.url, method, params, out)
+	return h.client.exec(ctx, h.id, "", h.proxyURL, method, params, out)
 }
 
 type desktopEvalResult struct {
@@ -218,15 +219,9 @@ func (h *desktopHost) Viewport(ctx context.Context) (int, int, error) {
 }
 
 func (h *desktopHost) Navigate(ctx context.Context, rawURL string) error {
-	info, err := h.Info(ctx)
+	before, err := h.frameLoaderID(ctx)
 	if err != nil {
 		return err
-	}
-	if sameURL(info.URL, rawURL) {
-		// The desktop view already shows this document (its panel may have been
-		// created by the first command). Never reload it just to repeat a URL.
-		h.url = rawURL
-		return h.waitReady(ctx)
 	}
 	var out struct {
 		LoaderID  string `json:"loaderId"`
@@ -238,16 +233,12 @@ func (h *desktopHost) Navigate(ctx context.Context, rawURL string) error {
 	if out.ErrorText != "" {
 		return fmt.Errorf("browser navigation failed: %s", out.ErrorText)
 	}
-	h.url = rawURL
+	// Page.navigate returns the target loaderId for cross-document navigations
+	// (including HTTP 3xx redirect chains) and omits it for same-document jumps.
 	if out.LoaderID != "" {
-		return h.waitChanged(ctx, proto.NetworkLoaderID(out.LoaderID))
+		return h.waitForNavigation(ctx, proto.NetworkLoaderID(out.LoaderID), before)
 	}
 	return h.waitReady(ctx)
-}
-
-func sameURL(first, second string) bool {
-	trim := func(value string) string { return strings.TrimSuffix(strings.TrimSpace(value), "/") }
-	return trim(first) == trim(second)
 }
 
 func (h *desktopHost) Reload(ctx context.Context) error {
@@ -270,11 +261,19 @@ func (h *desktopHost) HistoryNavigate(ctx context.Context, delta int) error {
 	if index < 0 || index >= len(history.Entries) {
 		return nil
 	}
-	if err = h.cdp(ctx, "Page.navigateToHistoryEntry", map[string]any{"entryId": history.Entries[index].ID}, nil); err != nil {
+	// Never step back onto a synthetic bootstrap about:blank entry.
+	if delta < 0 && index == 0 && history.Entries[0].URL == "about:blank" {
+		return nil
+	}
+	targetEntry := history.Entries[index]
+	beforeLoader, err := h.frameLoaderID(ctx)
+	if err != nil {
+		return err
+	}
+	if err = h.cdp(ctx, "Page.navigateToHistoryEntry", map[string]any{"entryId": targetEntry.ID}, nil); err != nil {
 		return fmt.Errorf("navigate browser history: %w", err)
 	}
-	h.url = history.Entries[index].URL
-	return h.waitReady(ctx)
+	return h.waitHistoryNavigation(ctx, beforeLoader, targetEntry.ID, targetEntry.URL)
 }
 
 func (h *desktopHost) Wait(context.Context) error {
@@ -294,14 +293,58 @@ func (h *desktopHost) frameLoaderID(ctx context.Context) (proto.NetworkLoaderID,
 	return frame.FrameTree.Frame.LoaderID, nil
 }
 
+func (h *desktopHost) waitForNavigation(ctx context.Context, target, before proto.NetworkLoaderID) error {
+	for {
+		current, err := h.frameLoaderID(ctx)
+		if err != nil {
+			if !isTransientNavigationError(err) {
+				return err
+			}
+		} else if current != "" && (current == target || (before != "" && current != before)) {
+			return h.waitReady(ctx)
+		}
+		if err = sleepContext(ctx, 40*time.Millisecond); err != nil {
+			return err
+		}
+	}
+}
+
 func (h *desktopHost) waitChanged(ctx context.Context, before proto.NetworkLoaderID) error {
 	for {
 		current, err := h.frameLoaderID(ctx)
 		if err != nil {
+			if !isTransientNavigationError(err) {
+				return err
+			}
+		} else if current != before && current != "" {
+			return h.waitReady(ctx)
+		}
+		if err = sleepContext(ctx, 40*time.Millisecond); err != nil {
 			return err
 		}
-		if current != before && current != "" {
+	}
+}
+
+// waitHistoryNavigation handles both cross-document history traversals (where
+// loaderId changes) and same-document traversals such as SPA history.pushState
+// or hash jumps (where loaderId stays constant while the committed entry and
+// location.href update).
+func (h *desktopHost) waitHistoryNavigation(ctx context.Context, beforeLoader proto.NetworkLoaderID, targetEntryID int, targetURL string) error {
+	for {
+		current, err := h.frameLoaderID(ctx)
+		if err != nil {
+			if !isTransientNavigationError(err) {
+				return err
+			}
+		} else if current != beforeLoader && current != "" {
 			return h.waitReady(ctx)
+		} else if history, histErr := h.History(ctx); histErr == nil &&
+			history.CurrentIndex >= 0 &&
+			history.CurrentIndex < len(history.Entries) &&
+			history.Entries[history.CurrentIndex].ID == targetEntryID {
+			if info, infoErr := h.Info(ctx); infoErr == nil && info.URL == targetURL {
+				return h.waitReady(ctx)
+			}
 		}
 		if err = sleepContext(ctx, 40*time.Millisecond); err != nil {
 			return err
@@ -313,16 +356,30 @@ func (h *desktopHost) waitReady(ctx context.Context) error {
 	for {
 		value, err := h.evaluate(ctx, "document.readyState")
 		if err != nil {
-			return err
-		}
-		var state string
-		if json.Unmarshal(value, &state) == nil && (state == "interactive" || state == "complete") {
-			return nil
+			if !isTransientNavigationError(err) {
+				return err
+			}
+		} else {
+			var state string
+			if json.Unmarshal(value, &state) == nil && (state == "interactive" || state == "complete") {
+				return nil
+			}
 		}
 		if err = sleepContext(ctx, 40*time.Millisecond); err != nil {
 			return err
 		}
 	}
+}
+
+func isTransientNavigationError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "Execution context was destroyed") ||
+		strings.Contains(msg, "Cannot find context with specified id") ||
+		strings.Contains(msg, "Inspected target navigated or closed") ||
+		strings.Contains(msg, "Debugger is not attached")
 }
 
 func sleepContext(ctx context.Context, delay time.Duration) error {
@@ -359,7 +416,10 @@ func (h *desktopHost) callOnNode(ctx context.Context, backendNodeID int64, funct
 			Value json.RawMessage `json:"value"`
 		} `json:"result"`
 		ExceptionDetails *struct {
-			Text string `json:"text"`
+			Text      string `json:"text"`
+			Exception *struct {
+				Description string `json:"description"`
+			} `json:"exception"`
 		} `json:"exceptionDetails"`
 	}
 	request := map[string]any{
@@ -374,28 +434,22 @@ func (h *desktopHost) callOnNode(ctx context.Context, backendNodeID int64, funct
 	}
 	if call.ExceptionDetails != nil {
 		message := call.ExceptionDetails.Text
-		var thrown struct {
-			Exception struct {
-				Description string `json:"description"`
-			} `json:"exception"`
-		}
-		if json.Unmarshal(mustMarshal(call), &thrown) == nil && thrown.Exception.Description != "" {
-			message = strings.Split(thrown.Exception.Description, "\n")[0]
+		if call.ExceptionDetails.Exception != nil && call.ExceptionDetails.Exception.Description != "" {
+			message = strings.Split(call.ExceptionDetails.Exception.Description, "\n")[0]
 		}
 		return nil, false, errors.New(strings.TrimSpace(message))
 	}
 	return call.Result.Value, true, nil
 }
 
-func mustMarshal(value any) []byte {
-	data, err := json.Marshal(value)
-	if err != nil {
-		return []byte("{}")
-	}
-	return data
-}
-
 func (h *desktopHost) boxCenter(ctx context.Context, backendNodeID int64) (float64, float64, error) {
+	width, height, err := h.Viewport(ctx)
+	if err != nil {
+		return 0, 0, err
+	}
+	if width <= 0 || height <= 0 {
+		return 0, 0, errors.New("browser viewport is not ready for clicking")
+	}
 	if err := h.cdp(ctx, "DOM.scrollIntoViewIfNeeded", map[string]any{"backendNodeId": backendNodeID}, nil); err != nil {
 		return 0, 0, errStaleElement
 	}
@@ -427,7 +481,14 @@ func (h *desktopHost) boxCenter(ctx context.Context, backendNodeID int64) (float
 			maxY = points[index+1]
 		}
 	}
-	return (minX + maxX) / 2, (minY + maxY) / 2, nil
+	if maxX-minX <= 0 || maxY-minY <= 0 {
+		return 0, 0, errors.New("browser element has no clickable area")
+	}
+	x, y := (minX+maxX)/2, (minY+maxY)/2
+	if x < 0 || y < 0 || x >= float64(width) || y >= float64(height) {
+		return 0, 0, fmt.Errorf("browser element at (%.1f, %.1f) is outside the clickable viewport (%dx%d)", x, y, width, height)
+	}
+	return x, y, nil
 }
 
 func (h *desktopHost) mouse(ctx context.Context, eventType string, x, y float64, extra map[string]any) error {

@@ -1,6 +1,10 @@
 import { createUUID } from "@/shared/lib/uuid";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { getDesktopBridge, type DesktopBrowserRequest, type DesktopBrowserState } from "@/shared/platform/desktopBridge";
+import {
+  getDesktopBridge,
+  type DesktopBrowserRequest,
+  type DesktopBrowserState,
+} from "@/shared/platform/desktopBridge";
 
 export function useNativeBrowser({
   url,
@@ -33,9 +37,8 @@ export function useNativeBrowser({
   const currentPageURL = useRef("");
   const [failure, setFailure] = useState(false);
   const lastSync = useRef<Extract<DesktopBrowserRequest, { action: "sync" }> | null>(null);
-  // Whether the view id was already handed to the desktop bridge by a previous
-  // mount or by the Go side; the first navigate is then skipped on purpose.
-  const adopted = useRef(false);
+  // Whether the view is managed externally (Go control RPC / CDP) so this hook
+  // only syncs layout/visibility and never issues renderer-initiated navigations.
   const callbacks = useRef({ url, onNavigate, onPopup });
   useLayoutEffect(() => {
     callbacks.current = { url, onNavigate, onPopup };
@@ -67,21 +70,24 @@ export function useNativeBrowser({
         void bridge
           .browserCommand(
             last
-              ? { ...last, id, visible: false }
-              : { id, action: "sync", url: "", visible: false, bounds: { x: 0, y: 0, width: 0, height: 0 } },
+              ? { ...last, id, visible: false, ...(adoptExisting ? { adoptOnly: true } : {}) }
+              : {
+                  id,
+                  action: "sync",
+                  url: "",
+                  visible: false,
+                  bounds: { x: 0, y: 0, width: 0, height: 0 },
+                  ...(adoptExisting ? { adoptOnly: true } : {}),
+                },
           )
           .catch(() => {});
       } else {
         void bridge.browserCommand({ id, action: "close" }).catch(() => {});
       }
     };
-  }, [bridge, id, keepAlive]);
+  }, [bridge, id, keepAlive, adoptExisting]);
   useEffect(() => {
-    if (!bridge || !url || url === currentPageURL.current) return;
-    if (!adopted.current) {
-      adopted.current = true;
-      if (adoptExisting) return;
-    }
+    if (!bridge || !url || url === currentPageURL.current || adoptExisting) return;
     currentPageURL.current = url;
     setFailure(false);
     void bridge.browserCommand({ id, action: "navigate", url }).catch(() => setFailure(true));
@@ -128,6 +134,7 @@ export function useNativeBrowser({
         url,
         visible: active && !failed && !covered && document.visibilityState !== "hidden",
         bounds: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+        ...(adoptExisting ? { adoptOnly: true } : {}),
       };
       const signature = JSON.stringify(request);
       if (signature === lastLayout) return;
@@ -136,7 +143,7 @@ export function useNativeBrowser({
       void bridge
         .browserCommand(request)
         .then((next) => {
-          if (alive && next?.error) setState(next);
+          if (alive && next) setState(next);
         })
         .catch(() => {
           if (alive) setFailure(true);
@@ -168,7 +175,7 @@ export function useNativeBrowser({
       dialog?.removeEventListener("animationend", schedule);
       document.removeEventListener("visibilitychange", schedule);
     };
-  }, [bridge, id, url, active, failed]);
+  }, [bridge, id, url, active, failed, adoptExisting]);
   async function command(action: "reload" | "back" | "forward") {
     if (!bridge) return;
     setFailure(false);

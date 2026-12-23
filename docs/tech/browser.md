@@ -13,8 +13,9 @@ For a nonstandard installation, set `CSGCLAW_BROWSER_BIN` to the browser executa
 CSGClaw starts a separate headless process on first use and does not attach to your personal browser.
 It does not download or bundle a browser engine.
 
-The desktop app needs no extra browser: sessions use the Electron runtime the app already ships, with a separate persistent partition that holds no personal cookies.
+The desktop app needs no extra browser: sessions use the Electron runtime the app already ships, with an ephemeral per-session in-memory partition that holds no personal cookies and is cleared when the session closes.
 The Go backend reaches those views through a loopback control channel whose address and token the desktop app passes to its own backend process, so no browser port is exposed beyond it.
+Agent sessions also route through the same local egress proxy and network policy as server deployments, covering initial navigations, redirects and subresources.
 
 For CSGHub Linux, the server wrapper image must install Chromium and its system dependencies.
 Installing it only in an Agent container does not provide the server's browser engine.
@@ -79,9 +80,9 @@ In thread replies, provide the current `thread_root_id`; Codex native turn metad
 
 ## Lifecycle and limits
 
-Each session has an independent incognito context and starts without the user's personal cookies or credentials.
+Each session has an independent ephemeral context and starts without the user's personal cookies or credentials.
 Sessions survive individual tool requests and interrupted operations, but not a server restart.
-In the desktop app sessions run in the app's own browser partition; closing the app ends them and reopening the chat creates a fresh view.
+In the desktop app each Agent session runs in its own in-memory partition separate from other chats and user-opened browser tabs; closing the session or the app clears its state and reopening creates a fresh view.
 Closing a tab, deleting its chat or stopping the server cleans up its browser resources.
 Idle sessions expire after 30 minutes, and a server allows at most 32 sessions.
 An actively viewed page remains in use; collapsing or hiding the panel stops frame capture, and the desktop view keeps rendering without being captured.
