@@ -2,6 +2,7 @@ package llm
 
 import (
 	"context"
+	"slices"
 	"strings"
 )
 
@@ -89,7 +90,7 @@ func trimChatDesktopHistory(messages []any) imageHistoryStats {
 				id, _ := tool["id"].(string)
 				fn, _ := tool["function"].(map[string]any)
 				ns := tool["namespace"]
-				if ns == nil {
+				if ns == nil || ns == "" {
 					ns = fn["namespace"]
 				}
 				history.call(id, fn["name"], ns)
@@ -114,45 +115,50 @@ type imageHistoryStats struct {
 func (h *toolImageHistory) trim(textType string) imageHistoryStats {
 	const maxImages, batch, budget = 8, 4, 6 << 20
 	stats := imageHistoryStats{Before: len(h.frames)}
-	// Walk backwards so identical inline images keep their latest occurrence.
-	// Remote URLs can change contents and are not safe to deduplicate.
-	seen := make(map[string]bool)
-	kept := 0
-	for i := len(h.frames) - 1; i >= 0; i-- {
-		frame := h.frames[i]
+	// Replay in order. Reopening an evicted image must not change earlier
+	// placeholders or shift the batch boundary of the cached prompt prefix.
+	type image struct {
+		part *any
+		url  string
+	}
+	active := make([]image, 0, maxImages+1)
+	for _, frame := range h.frames {
 		url := toolImageURL((*frame).(map[string]any))
 		stats.BytesBefore += len(url)
+		// Only inline URLs identify immutable content. Remove a previous
+		// occurrence before charging the newest one against either budget.
 		if strings.HasPrefix(url, "data:image/") {
-			if seen[url] {
-				*frame = map[string]any{"type": textType, "text": "[Duplicate tool image omitted.]"}
+			for i, old := range active {
+				if old.url != url {
+					continue
+				}
+				*old.part = map[string]any{"type": textType, "text": "[Duplicate tool image omitted.]"}
+				active = slices.Delete(active, i, i+1)
+				stats.BytesAfter -= len(url)
 				stats.Duplicates++
-				continue
+				break
 			}
-			seen[url] = true
 		}
-		// Compact the pointer list in place, keeping chronological order.
-		kept++
-		h.frames[len(h.frames)-kept] = frame
-	}
-	frames := h.frames[len(h.frames)-kept:]
-	// Retire old images in batches to keep the prompt prefix cacheable.
-	cut := 0
-	if kept > maxImages {
-		cut = (kept - maxImages + batch - 1) / batch * batch
-	}
-	for i := kept - 1; i >= cut; i-- {
-		size := len(toolImageURL((*frames[i]).(map[string]any)))
-		// Always keep the newest image, even if it alone exceeds the budget.
-		if i < kept-1 && stats.BytesAfter+size > budget {
-			cut = i + 1
-			break
+		active = append(active, image{frame, url})
+		stats.BytesAfter += len(url)
+		minimum := 0
+		if len(active) > maxImages {
+			minimum = batch
 		}
-		stats.BytesAfter += size
+		// Keep the latest image even when it alone exceeds the byte budget.
+		cut := 0
+		for cut < len(active)-1 && (cut < minimum || stats.BytesAfter > budget) {
+			old := active[cut]
+			*old.part = map[string]any{"type": textType, "text": "[Older tool image omitted. Reopen the original if needed.]"}
+			stats.BytesAfter -= len(old.url)
+			stats.Evicted++
+			cut++
+		}
+		if cut > 0 {
+			active = slices.Delete(active, 0, cut)
+		}
 	}
-	for _, frame := range frames[:cut] {
-		*frame = map[string]any{"type": textType, "text": "[Older tool image omitted. Reopen the original if needed.]"}
-	}
-	stats.After, stats.Evicted = kept-cut, cut
+	stats.After = len(active)
 	return stats
 }
 

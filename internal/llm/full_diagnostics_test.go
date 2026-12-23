@@ -143,12 +143,23 @@ func TestToolImageHistoryDiagnostics(t *testing.T) {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	var fields struct {
-		History imageHistoryStats `json:"tool_image_history"`
-		Before  int               `json:"runtime_request_bytes"`
-		After   int64             `json:"upstream_request_bytes"`
+	fields := readImageHistoryFields(t, store, record)
+	want := imageHistoryStats{Before: 2, After: 1, BytesBefore: 2 * len(url), BytesAfter: len(url), Duplicates: 1}
+	if fields.History != want || fields.Before != len(body) || fields.After != wireBytes || wireBytes <= 0 {
+		t.Fatalf("unexpected diagnostics %+v", fields)
 	}
-	err = store.ReadContext(t.Context(), record.Snapshot().ID, func(entry diagnostics.ContextEntry) error {
+}
+
+type imageHistoryFields struct {
+	History imageHistoryStats `json:"tool_image_history"`
+	Before  int               `json:"runtime_request_bytes"`
+	After   int64             `json:"upstream_request_bytes"`
+}
+
+func readImageHistoryFields(t *testing.T, store *diagnostics.Store, record *diagnostics.Record) imageHistoryFields {
+	t.Helper()
+	var fields imageHistoryFields
+	err := store.ReadContext(t.Context(), record.Snapshot().ID, func(entry diagnostics.ContextEntry) error {
 		if entry.Kind == "model.upstream_request" {
 			return json.Unmarshal(entry.Data, &fields)
 		}
@@ -157,8 +168,27 @@ func TestToolImageHistoryDiagnostics(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := imageHistoryStats{Before: 2, After: 1, BytesBefore: 2 * len(url), BytesAfter: len(url), Duplicates: 1}
-	if fields.History != want || fields.Before != len(body) || fields.After != wireBytes || wireBytes <= 0 {
-		t.Fatalf("unexpected diagnostics %+v", fields)
+	return fields
+}
+
+func TestWebsocketImageHistoryDiagnostics(t *testing.T) {
+	store := diagnostics.New("")
+	record := store.Begin("r", "source", "", "agent", "turn")
+	record.Running()
+	record.RuntimeRef("session", "native", "")
+	ctx := diagnostics.WithNativeLookup(t.Context(), store, "agent", "", "")
+	profile := agent.AgentProfile{ModelID: "model"}
+	const url = "data:image/png;base64,AAAA"
+	input := append(viewImagePair("old", url), viewImagePair("new", url)...)
+	original, err := json.Marshal(map[string]any{"type": "response.create", "input": input, "turn_metadata": map[string]string{"thread_id": "session", "turn_id": "native"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rewritten, stats := rewriteResponsesWebsocketClientPayload(original, profile)
+	observer := newWebsocketDiagnostics(ctx, profile)
+	observer.request(websocket.TextMessage, original, rewritten, stats)
+	fields := readImageHistoryFields(t, store, record)
+	if stats.Duplicates != 1 || fields.History != stats || fields.Before != len(original) || fields.After != int64(len(rewritten)) || len(original) == len(rewritten) {
+		t.Fatalf("unexpected WebSocket diagnostics %+v", fields)
 	}
 }

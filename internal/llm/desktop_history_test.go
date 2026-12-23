@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -212,5 +213,44 @@ func TestViewImageWireBudget(t *testing.T) {
 			}
 			t.Logf("replay %d images: %d -> %d bytes", tc.count, len(body), sent)
 		})
+	}
+}
+
+func TestReopeningEvictedImageKeepsReplayPrefix(t *testing.T) {
+	replay := func(count int) ([]any, imageHistoryStats) {
+		var input []any
+		for i := 0; i < count; i++ {
+			index := i
+			if i == 9 {
+				index = 0
+			}
+			input = append(input, viewImagePair(strconv.Itoa(i), "data:image/png;base64,AAA"+string(rune('A'+index)))...)
+		}
+		return input, trimDesktopHistory(input)
+	}
+	prefix, _ := replay(9)
+	for n := 10; n <= 12; n++ {
+		input, stats := replay(n)
+		if !reflect.DeepEqual(prefix, input[:len(prefix)]) || stats.Evicted != 4 || stats.Duplicates != 0 || stats.After != n-4 {
+			t.Fatalf("prefix changed after reopening frame 0 at count %d: %+v", n, stats)
+		}
+	}
+	if _, stats := replay(13); stats.Evicted != 8 || stats.After != 5 {
+		t.Fatalf("batch boundary: %+v", stats)
+	}
+}
+
+func TestChatImageHistoryEmptyOuterNamespace(t *testing.T) {
+	var messages []any
+	for i, ns := range []string{"other", "mcp__csgclaw", "mcp__csgclaw"} {
+		id := strconv.Itoa(i)
+		fn := map[string]any{"name": "browser_screenshot", "namespace": ns}
+		call := map[string]any{"id": id, "namespace": "", "function": fn}
+		image := map[string]any{"type": "image_url", "image_url": map[string]any{"url": "data:image/png;base64,AAAA"}}
+		messages = append(messages, map[string]any{"role": "assistant", "tool_calls": []any{call}}, map[string]any{"role": "tool", "tool_call_id": id, "content": []any{image}})
+	}
+	stats := trimChatDesktopHistory(messages)
+	if stats.Before != 2 || stats.After != 1 || stats.Duplicates != 1 {
+		t.Fatalf("namespace fallback: %+v", stats)
 	}
 }
