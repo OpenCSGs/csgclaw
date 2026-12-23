@@ -626,13 +626,15 @@ func (s *Service) executeCLI(id string) {
 	if err != nil {
 		latest, _ := s.cliSnapshot(id)
 		cancelled := errors.Is(ctx.Err(), context.Canceled)
-		settled := false
+		// A rejected preflight has no suspended workers or credentials to restore.
+		var conflict *ConnectionError
+		settled := errors.As(err, &conflict) && conflict.Code == "cli_environment_conflict"
 		migration := s.migrationSnapshot()
 		migrationReady := migration == nil || migration.ResourceID != id || migration.Status == "completed"
 		if migration != nil && migration.Status == "disconnecting" && latest.CLI != nil && latest.CLI.Operation.Action == "disconnect" && latest.CLI.Operation.Committed {
 			migrationReady = true
 		}
-		if migrationReady && latest.CLI != nil && latest.CLI.Recovery == nil && (!latest.CLI.Operation.Committed || cancelled) {
+		if !settled && migrationReady && latest.CLI != nil && latest.CLI.Recovery == nil && (!latest.CLI.Operation.Committed || cancelled) {
 			recovery, stop := context.WithTimeout(s.ctx, 30*time.Second)
 			var restoreErr error
 			if !latest.CLI.Operation.Committed {
@@ -651,6 +653,9 @@ func (s *Service) executeCLI(id string) {
 			op.Status = "failed"
 			op.FailureStage = op.Stage
 			op.ErrorCode = "cli_operation_failed"
+			if conflict != nil && conflict.Code == "cli_environment_conflict" {
+				op.ErrorCode = conflict.Code
+			}
 			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 				op.ErrorCode = "cli_operation_timeout"
 			}
@@ -731,6 +736,23 @@ func (s *Service) performCLI(ctx context.Context, id, token string) error {
 		}
 		if err = s.prepareMigrationDisconnect(ctx, id); err != nil {
 			return err
+		}
+	}
+	// Validate the entire group before stopping the first worker. Recovery
+	// must still finish a previous suspension even if a profile now conflicts.
+	if !op.Committed && len(op.Workers) == 0 && r.CLI.Recovery == nil && (op.Action == "connect" || op.Action == "login" || op.Action == "check") && s.options.Runtime != nil {
+		s.mu.Lock()
+		var agents []string
+		for _, b := range s.entries {
+			if b.record.ResourceID == id && b.record.Enabled {
+				agents = append(agents, b.record.AgentID)
+			}
+		}
+		s.mu.Unlock()
+		for _, agentID := range agents {
+			if err := s.validateCLIEnvironment(agentID, r); err != nil && s.hasCLIBinding(id, agentID) {
+				return err
+			}
 		}
 	}
 	if err = s.suspendCLIWorkers(ctx, id); err != nil {

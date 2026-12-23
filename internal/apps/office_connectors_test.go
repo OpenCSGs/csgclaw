@@ -134,7 +134,8 @@ func TestOfficeConnectorLifecycle(t *testing.T) {
 				}
 				return nil, ErrInvalid
 			}}
-			s = newTestService(t, Options{Runtime: newPackageRuntime(t), CLI: &options})
+			rt := &profileRuntime{newPackageRuntime(t), map[string]string{}}
+			s = newTestService(t, Options{Runtime: rt, CLI: &options})
 			def, err := s.Definition(tc.id)
 			if err != nil || def.Kind != KindCLI || !def.OAuthSupported {
 				t.Fatalf("definition: %+v %v", def, err)
@@ -178,6 +179,44 @@ func TestOfficeConnectorLifecycle(t *testing.T) {
 			}
 			if p, _, _ := s.CLIProjection("worker", r.InstallationID); p != nil {
 				t.Fatal("disconnected CLI still projected")
+			}
+			if tc.id == "github" {
+				assertRunning := func() {
+					t.Helper()
+					if err := s.CheckCLIReady("worker"); err != nil {
+						t.Fatal(err)
+					}
+					if running, err := rt.State(ctx, "worker", KindCLI); err != nil || !running {
+						t.Fatalf("worker running=%v err=%v", running, err)
+					}
+				}
+				reconnect := func(operation string) CLIOperation {
+					return waitCLIOperation(t, s, resourceID, startCLITest(t, s, resourceID, "connect", operation))
+				}
+				assertRunning()
+				rt.profile["GH_TOKEN"] = "fixture"
+				events := len(rt.events)
+				if got := reconnect("conflict"); got.Status != "failed" || got.ErrorCode != "cli_environment_conflict" || len(rt.events) != events {
+					t.Fatalf("preflight: %s %s events=%v", got.Status, got.ErrorCode, rt.events)
+				}
+				assertRunning()
+				delete(rt.profile, "GH_TOKEN")
+				if got := reconnect("retry"); got.Status != "completed" || rt.resources[resourceID] == nil {
+					t.Fatalf("compatible retry: %s %s", got.Status, got.ErrorCode)
+				}
+				assertRunning()
+				// Inject a conflict after suspension, while the previous projection exists.
+				rt.mu.Lock()
+				rt.beforeApply = func(context.Context) error { rt.profile["GH_TOKEN"] = "fixture"; return nil }
+				rt.mu.Unlock()
+				if got := reconnect("late"); got.Status != "completed" || got.ErrorCode != "" {
+					t.Fatalf("late conflict: %s %s", got.Status, got.ErrorCode)
+				}
+				assertRunning()
+				item, err := s.Get(ctx, "worker", b.InstallationID)
+				if err != nil || item.Enabled || item.LastErrorCode != "cli_environment_conflict" || len(item.Skills) != 0 || rt.resources[resourceID] != nil {
+					t.Fatalf("cleanup: enabled=%v code=%s err=%v", item.Enabled, item.LastErrorCode, err)
+				}
 			}
 		})
 	}
