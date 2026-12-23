@@ -28,6 +28,9 @@ import (
 
 type modelExchangeKey struct{}
 type modelExchange struct {
+	imageHistory imageHistoryStats
+	runtimeBytes int
+
 	usageLogger *slog.Logger
 	auto        bool
 	route       *autoRoute

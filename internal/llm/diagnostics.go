@@ -48,6 +48,7 @@ func (s *Service) modelRequestAttempt(client *http.Client, req *http.Request, st
 		}
 		endpoint.RawQuery = query.Encode()
 		fields := map[string]any{"request_id": exchange.id, "attempt": attempt, "method": req.Method, "url": endpoint.String()}
+		exchange.imageHistory.addFields(fields, exchange.runtimeBytes, req.ContentLength)
 		if exchange.openCSG {
 			fields["trace_id"] = modelTraceID(req.Context())
 		}

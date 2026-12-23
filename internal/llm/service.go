@@ -331,9 +331,9 @@ func (s *Service) ResponsesWebsocket(w http.ResponseWriter, r *http.Request, bot
 	}
 	defer downstream.Close()
 
-	rewrite := func(kind int, data []byte) []byte {
+	rewrite := func(kind int, data []byte) ([]byte, imageHistoryStats) {
 		if kind != websocket.TextMessage {
-			return data
+			return data, imageHistoryStats{}
 		}
 		if project != nil {
 			data = project(data)
@@ -394,7 +394,8 @@ func (s *Service) forwardRemoteChat(ctx context.Context, profile agent.AgentProf
 		return nil, &HTTPError{Status: http.StatusBadRequest, Message: fmt.Sprintf("decode request: %v", err)}
 	}
 	messages, _ := payload["messages"].([]any)
-	trimChatDesktopHistory(messages)
+	history := trimChatDesktopHistory(messages)
+	recordImageHistory(ctx, history, len(body))
 	mergeProfilePayload(payload, profile)
 	applySessionReasoningEffort(ctx, payload, false)
 	if profile.APIProtocol != "" && profile.APIProtocol != modelpreset.ChatCompletions {
@@ -446,7 +447,8 @@ func (s *Service) forwardRemoteResponses(ctx context.Context, profile agent.Agen
 	if err := json.Unmarshal(body, &payload); err != nil {
 		return nil, &HTTPError{Status: http.StatusBadRequest, Message: fmt.Sprintf("decode request: %v", err)}
 	}
-	mergeResponsesPayload(payload, profile)
+	history := mergeResponsesPayload(payload, profile)
+	recordImageHistory(ctx, history, len(body))
 	applySessionReasoningEffort(ctx, payload, true)
 	openCSG := usesOpenCSGProtocol(profile)
 	if !openCSG && profile.APIProtocol != "" && profile.APIProtocol != modelpreset.Responses {
@@ -1672,9 +1674,9 @@ func normalizeScionReplay(payload map[string]any) {
 	}
 }
 
-func mergeResponsesPayload(payload map[string]any, profile agent.AgentProfile) {
+func mergeResponsesPayload(payload map[string]any, profile agent.AgentProfile) imageHistoryStats {
 	input, _ := payload["input"].([]any)
-	trimDesktopHistory(input)
+	history := trimDesktopHistory(input)
 	payload["model"] = strings.TrimSpace(profile.ModelID)
 	if isOpenCSGGateway(profile) {
 		normalizeScionReplay(payload)
@@ -1690,12 +1692,10 @@ func mergeResponsesPayload(payload map[string]any, profile agent.AgentProfile) {
 		payload[key] = value
 	}
 	applyResponsesProviderPayloadConstraints(payload, profile)
-	if !profile.EnableFastMode {
-		return
-	}
-	if _, exists := payload["service_tier"]; !exists {
+	if _, exists := payload["service_tier"]; profile.EnableFastMode && !exists {
 		payload["service_tier"] = "priority"
 	}
+	return history
 }
 
 func applyProviderPayloadConstraints(payload map[string]any, profile agent.AgentProfile) {
@@ -1941,29 +1941,29 @@ func skipWebsocketForwardHeader(key string) bool {
 	}
 }
 
-type responsesWebsocketPayloadRewriter func(int, []byte) []byte
+type responsesWebsocketPayloadRewriter func(int, []byte) ([]byte, imageHistoryStats)
 
-func rewriteResponsesWebsocketClientPayload(payload []byte, profile agent.AgentProfile) []byte {
+func rewriteResponsesWebsocketClientPayload(payload []byte, profile agent.AgentProfile) ([]byte, imageHistoryStats) {
 	var message map[string]any
 	if err := json.Unmarshal(payload, &message); err != nil {
-		return payload
+		return payload, imageHistoryStats{}
 	}
 	messageType := strings.TrimSpace(stringValue(message["type"]))
 	if messageType != "" && !strings.EqualFold(messageType, "response.create") {
-		return payload
+		return payload, imageHistoryStats{}
 	}
 
 	target := message
 	if response, ok := message["response"].(map[string]any); ok {
 		target = response
 	}
-	mergeResponsesPayload(target, profile)
+	history := mergeResponsesPayload(target, profile)
 
 	rewritten, err := json.Marshal(message)
 	if err != nil {
-		return payload
+		return payload, imageHistoryStats{}
 	}
-	return rewritten
+	return rewritten, history
 }
 
 func proxyResponsesWebsocket(ctx context.Context, downstream, upstream *websocket.Conn, rewriteClientPayload responsesWebsocketPayloadRewriter, gate *gatewaySocket, diagnosticObservers ...*websocketDiagnostics) error {
@@ -1977,8 +1977,9 @@ func proxyResponsesWebsocket(ctx context.Context, downstream, upstream *websocke
 			}
 
 			original := payload
+			var history imageHistoryStats
 			if rewrite != nil {
-				payload = rewrite(messageType, payload)
+				payload, history = rewrite(messageType, payload)
 			}
 			if err := gate.frame(messageType, payload, upstreamDirection); err != nil {
 				errCh <- err
@@ -1986,7 +1987,7 @@ func proxyResponsesWebsocket(ctx context.Context, downstream, upstream *websocke
 			}
 			for _, observer := range diagnosticObservers {
 				if upstreamDirection {
-					observer.request(messageType, original, payload)
+					observer.request(messageType, original, payload, history)
 				} else {
 					observer.response(messageType, payload)
 				}

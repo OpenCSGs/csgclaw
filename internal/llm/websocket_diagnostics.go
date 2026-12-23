@@ -69,7 +69,7 @@ func websocketNativeIdentity(payload []byte) (string, string) {
 	}
 	return "", ""
 }
-func (d *websocketDiagnostics) request(messageType int, original, rewritten []byte) {
+func (d *websocketDiagnostics) request(messageType int, original, rewritten []byte, history imageHistoryStats) {
 	if messageType != websocket.TextMessage {
 		return
 	}
@@ -85,7 +85,9 @@ func (d *websocketDiagnostics) request(messageType int, original, rewritten []by
 		ctx := diagnostics.WithNativeIdentity(d.ctx, session, turn)
 		exchange.recorder = diagnostics.NewRecorder(ctx, d.profile.APIKey)
 		exchange.recorder.Capture("model.runtime_request", map[string]any{"transport": "websocket", "request_id": exchange.id, "body": json.RawMessage(original)})
-		exchange.recorder.Capture("model.upstream_request", map[string]any{"transport": "websocket", "request_id": exchange.id, "model": d.profile.ModelID, "body": json.RawMessage(rewritten)})
+		fields := map[string]any{"transport": "websocket", "request_id": exchange.id, "model": d.profile.ModelID, "body": json.RawMessage(rewritten)}
+		history.addFields(fields, len(original), int64(len(rewritten)))
+		exchange.recorder.Capture("model.upstream_request", fields)
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()

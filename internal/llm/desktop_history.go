@@ -1,47 +1,84 @@
 package llm
 
-// Trim only our own desktop observations in the outgoing replay. Keep text,
-// revision metadata, user attachments and the stored conversation intact.
-// Retire frames in groups so the prompt prefix stays cacheable between groups.
-func trimDesktopHistory(input []any) {
-	var frames []*any
-	var calls map[string]bool
+import (
+	"context"
+	"strings"
+)
+
+// Tool images compete for one budget on the outgoing replay only. Never infer
+// ownership from an image's position relative to a user message.
+func imageHistoryTool(name, namespace any) bool {
+	switch namespace {
+	case nil, "":
+		switch name {
+		case "view_image", "mcp__csgclaw__computer_use", "mcp__csgclaw__browser_screenshot":
+			return true
+		}
+	case "mcp__csgclaw":
+		return name == "computer_use" || name == "browser_screenshot"
+	}
+	return false
+}
+
+type toolImageHistory struct {
+	calls  map[string]bool
+	frames []*any
+}
+
+func (h *toolImageHistory) call(id string, name, namespace any) {
+	if id == "" {
+		return
+	}
+	if !imageHistoryTool(name, namespace) {
+		delete(h.calls, id)
+		return
+	}
+	if h.calls == nil {
+		h.calls = make(map[string]bool)
+	}
+	h.calls[id] = true
+}
+
+func (h *toolImageHistory) output(id string, content any, kind string) {
+	if !h.calls[id] {
+		return
+	}
+	delete(h.calls, id)
+	parts, _ := content.([]any)
+	for i, raw := range parts {
+		part, _ := raw.(map[string]any)
+		if part["type"] == kind && toolImageURL(part) != "" {
+			h.frames = append(h.frames, &parts[i])
+		}
+	}
+}
+
+func toolImageURL(part map[string]any) string {
+	value := part["image_url"]
+	if nested, ok := value.(map[string]any); ok {
+		value = nested["url"]
+	}
+	url, _ := value.(string)
+	return url
+}
+
+func trimDesktopHistory(input []any) imageHistoryStats {
+	var history toolImageHistory
 	for _, raw := range input {
 		item, _ := raw.(map[string]any)
 		id, _ := item["call_id"].(string)
-		if id == "" {
-			continue
-		}
 		switch item["type"] {
 		case "function_call":
-			if item["name"] == "mcp__csgclaw__computer_use" || (item["namespace"] == "mcp__csgclaw" && item["name"] == "computer_use") {
-				if calls == nil {
-					calls = make(map[string]bool)
-				}
-				calls[id] = true
-			}
+			history.call(id, item["name"], item["namespace"])
 		case "function_call_output":
-			if !calls[id] {
-				continue
-			}
-			delete(calls, id)
-			output, _ := item["output"].([]any)
-			for i, raw := range output {
-				part, _ := raw.(map[string]any)
-				if part["type"] == "input_image" {
-					frames = append(frames, &output[i])
-				}
-			}
+			history.output(id, item["output"], "input_image")
 		}
 	}
-	trimDesktopFrames(frames, "input_text")
+	return history.trim("input_text")
 }
 
-// Chat Completions identifies tool outputs by tool_call_id. Never trim
-// images in user messages, even when adjacent to a desktop tool result.
-func trimChatDesktopHistory(messages []any) {
-	calls := make(map[string]bool)
-	var frames []*any
+func trimChatDesktopHistory(messages []any) imageHistoryStats {
+	var history toolImageHistory
 	for _, raw := range messages {
 		msg, _ := raw.(map[string]any)
 		switch msg["role"] {
@@ -51,55 +88,85 @@ func trimChatDesktopHistory(messages []any) {
 				tool, _ := value.(map[string]any)
 				id, _ := tool["id"].(string)
 				fn, _ := tool["function"].(map[string]any)
-				if id != "" {
-					calls[id] = fn["name"] == "mcp__csgclaw__computer_use"
+				ns := tool["namespace"]
+				if ns == nil {
+					ns = fn["namespace"]
 				}
+				history.call(id, fn["name"], ns)
 			}
 		case "tool":
 			id, _ := msg["tool_call_id"].(string)
-			if !calls[id] {
-				continue
-			}
-			delete(calls, id)
-			parts, _ := msg["content"].([]any)
-			for i, val := range parts {
-				part, _ := val.(map[string]any)
-				if part["type"] == "image_url" {
-					frames = append(frames, &parts[i])
-				}
-			}
+			history.output(id, msg["content"], "image_url")
 		}
 	}
-	trimDesktopFrames(frames, "text")
+	return history.trim("text")
 }
 
-func trimDesktopFrames(frames []*any, textType string) {
-	const recent, batch = 4, 8
-	// Keep at least the latest observation even for a very large native frame.
-	// Evict in groups when possible to avoid rewriting history on every turn.
-	const budget = 6 << 20
-	if len(frames) < 2 {
-		return
-	}
-	cut := max(0, (len(frames)-recent)/batch*batch)
-	bytes := 0
-	for i := len(frames) - 1; i >= cut; i-- {
-		part := (*frames[i]).(map[string]any)
-		url, _ := part["image_url"].(string)
-		if image, ok := part["image_url"].(map[string]any); ok {
-			url, _ = image["url"].(string)
-		}
-		bytes += len(url)
-		if bytes > budget {
-			// Evict pairs, retaining two recent images when they fit.
-			cut = min(i+1, len(frames)-1)
-			if cut%2 == 1 && len(frames)-cut > 2 {
-				cut++
+type imageHistoryStats struct {
+	Before      int `json:"images_before"`
+	After       int `json:"images_after"`
+	BytesBefore int `json:"image_url_bytes_before"`
+	BytesAfter  int `json:"image_url_bytes_after"`
+	Duplicates  int `json:"duplicates_removed"`
+	Evicted     int `json:"budget_evictions"`
+}
+
+func (h *toolImageHistory) trim(textType string) imageHistoryStats {
+	const maxImages, batch, budget = 8, 4, 6 << 20
+	stats := imageHistoryStats{Before: len(h.frames)}
+	// Walk backwards so identical inline images keep their latest occurrence.
+	// Remote URLs can change contents and are not safe to deduplicate.
+	seen := make(map[string]bool)
+	kept := 0
+	for i := len(h.frames) - 1; i >= 0; i-- {
+		frame := h.frames[i]
+		url := toolImageURL((*frame).(map[string]any))
+		stats.BytesBefore += len(url)
+		if strings.HasPrefix(url, "data:image/") {
+			if seen[url] {
+				*frame = map[string]any{"type": textType, "text": "[Duplicate tool image omitted.]"}
+				stats.Duplicates++
+				continue
 			}
+			seen[url] = true
+		}
+		// Compact the pointer list in place, keeping chronological order.
+		kept++
+		h.frames[len(h.frames)-kept] = frame
+	}
+	frames := h.frames[len(h.frames)-kept:]
+	// Retire old images in batches to keep the prompt prefix cacheable.
+	cut := 0
+	if kept > maxImages {
+		cut = (kept - maxImages + batch - 1) / batch * batch
+	}
+	for i := kept - 1; i >= cut; i-- {
+		size := len(toolImageURL((*frames[i]).(map[string]any)))
+		// Always keep the newest image, even if it alone exceeds the budget.
+		if i < kept-1 && stats.BytesAfter+size > budget {
+			cut = i + 1
 			break
 		}
+		stats.BytesAfter += size
 	}
 	for _, frame := range frames[:cut] {
-		*frame = map[string]any{"type": textType, "text": "[Older desktop screenshot omitted. Use the latest frame for input.]"}
+		*frame = map[string]any{"type": textType, "text": "[Older tool image omitted. Reopen the original if needed.]"}
 	}
+	stats.After, stats.Evicted = kept-cut, cut
+	return stats
+}
+
+func recordImageHistory(ctx context.Context, history imageHistoryStats, size int) {
+	if exchange, _ := ctx.Value(modelExchangeKey{}).(*modelExchange); exchange != nil {
+		exchange.imageHistory, exchange.runtimeBytes = history, size
+	}
+}
+
+func (s imageHistoryStats) addFields(fields map[string]any, before int, after int64) {
+	if s.Before == 0 {
+		return
+	}
+	fields["tool_image_history"] = s
+	fields["runtime_request_bytes"] = before
+	fields["upstream_request_bytes"] = after
 }

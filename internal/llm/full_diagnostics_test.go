@@ -102,7 +102,7 @@ func TestWebsocketDiagnosticsUsesPerMessageIdentityAcrossTurns(t *testing.T) {
 	for _, test := range []struct{ native, id, content string }{{"native-a", "response-a", "context-a"}, {"native-b", "response-b", "context-b"}} {
 		metadata, _ := json.Marshal(map[string]string{"thread_id": "session", "turn_id": test.native})
 		request, _ := json.Marshal(map[string]any{"type": "response.create", "input": test.content, "client_metadata": map[string]string{"x-codex-turn-metadata": string(metadata)}})
-		observer.request(websocket.TextMessage, request, request)
+		observer.request(websocket.TextMessage, request, request, imageHistoryStats{})
 		observer.response(websocket.TextMessage, []byte(`{"type":"response.created","response":{"id":"`+test.id+`"}}`))
 		observer.response(websocket.TextMessage, []byte(`{"type":"response.output_text.delta","response_id":"`+test.id+`","delta":"`+test.content+`"}`))
 		observer.response(websocket.TextMessage, []byte(`{"type":"response.completed","response":{"id":"`+test.id+`"}}`))
@@ -118,5 +118,47 @@ func TestWebsocketDiagnosticsUsesPerMessageIdentityAcrossTurns(t *testing.T) {
 		if !strings.Contains(content.String(), test.want) || strings.Contains(content.String(), test.forbidden) {
 			t.Fatalf("websocket identity mixed: %s", content.String())
 		}
+	}
+}
+
+func TestToolImageHistoryDiagnostics(t *testing.T) {
+	const url = "data:image/png;base64,AAAA"
+	input := append(viewImagePair("old", url), viewImagePair("latest", url)...)
+	body, err := json.Marshal(map[string]any{"input": input})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := diagnostics.New("")
+	record := store.Begin("room", "source", "", "agent", "turn")
+	ctx := WithTaskProfile(diagnostics.WithRecord(t.Context(), record), openCSGTestProfile("https://example.invalid"))
+	svc := NewService(config.ModelConfig{}, nil)
+	var wireBytes int64
+	svc.gatewayClient.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		defer req.Body.Close()
+		wireBytes = req.ContentLength
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(`{}`))}, nil
+	})
+	resp, err := svc.Responses(ctx, "agent", body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	var fields struct {
+		History imageHistoryStats `json:"tool_image_history"`
+		Before  int               `json:"runtime_request_bytes"`
+		After   int64             `json:"upstream_request_bytes"`
+	}
+	err = store.ReadContext(t.Context(), record.Snapshot().ID, func(entry diagnostics.ContextEntry) error {
+		if entry.Kind == "model.upstream_request" {
+			return json.Unmarshal(entry.Data, &fields)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := imageHistoryStats{Before: 2, After: 1, BytesBefore: 2 * len(url), BytesAfter: len(url), Duplicates: 1}
+	if fields.History != want || fields.Before != len(body) || fields.After != wireBytes || wireBytes <= 0 {
+		t.Fatalf("unexpected diagnostics %+v", fields)
 	}
 }

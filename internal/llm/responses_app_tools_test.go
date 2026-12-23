@@ -42,7 +42,7 @@ func TestScionReplayDuplicateRoomID(t *testing.T) {
 		t.Fatal("unexpected change to replay history")
 	}
 	quoted, _ := json.Marshal(clean)
-	if !strings.Contains(string(rewriteResponsesWebsocketClientPayload(frame, profile)), string(quoted)) {
+	if rewritten, _ := rewriteResponsesWebsocketClientPayload(frame, profile); !strings.Contains(string(rewritten), string(quoted)) {
 		t.Fatal("websocket replay was not normalized")
 	}
 }
