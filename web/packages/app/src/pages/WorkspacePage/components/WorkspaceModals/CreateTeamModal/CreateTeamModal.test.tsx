@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { CreateTeamModal } from "./CreateTeamModal";
+import styles from "./CreateTeamModal.module.css";
 import type { TranslateFn } from "@/models/conversations";
 
 const t: TranslateFn = (key) => key;
@@ -87,6 +88,64 @@ describe("CreateTeamModal", () => {
     expect(screen.getByRole("textbox", { name: "teamNameLabel" })).toHaveFocus();
     await user.keyboard("{Escape}");
     expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("uses the shared scrollable dialog shell for the team form", () => {
+    render(
+      <CreateTeamModal
+        candidates={[{ id: "worker", name: "Worker", role: "worker" }]}
+        teamDescription=""
+        onTeamDescriptionChange={vi.fn()}
+        teamTitle="Team"
+        onTeamTitleChange={vi.fn()}
+        teamMemberIDs={["worker"]}
+        onTeamMemberIDsChange={vi.fn()}
+        submitError=""
+        teamActionBusy={false}
+        onClose={vi.fn()}
+        onCreate={vi.fn()}
+        t={t}
+      />,
+    );
+
+    const dialog = screen.getByRole("dialog", { name: "teamCreate" });
+    const body = dialog.querySelector(".csg-dialog-body");
+    expect(dialog).toHaveAttribute("data-scroll-body");
+    expect(body).toHaveClass(styles.body, styles.compact);
+    expect(body).not.toHaveClass(styles.withError);
+  });
+
+  it("renders submit errors inside the shared scroll body", () => {
+    const props = {
+      candidates: [{ id: "worker", name: "Worker", role: "worker" }],
+      teamDescription: "",
+      onTeamDescriptionChange: vi.fn(),
+      teamTitle: "Team",
+      onTeamTitleChange: vi.fn(),
+      teamMemberIDs: ["worker"],
+      onTeamMemberIDsChange: vi.fn(),
+      submitError: "",
+      teamActionBusy: false,
+      onClose: vi.fn(),
+      onCreate: vi.fn(),
+      t,
+    };
+    const { rerender } = render(<CreateTeamModal {...props} />);
+
+    const dialog = screen.getByRole("dialog", { name: "teamCreate" });
+    const body = dialog.querySelector(".csg-dialog-body");
+    expect(dialog).toHaveAttribute("data-scroll-body");
+    expect(body).not.toHaveClass(styles.withError);
+
+    const scrollIntoView = vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => undefined);
+    rerender(<CreateTeamModal {...props} submitError="Could not save team" />);
+
+    const alert = within(dialog).getByRole("alert");
+    expect(body).toHaveClass(styles.body, styles.withError);
+    expect(alert).toHaveTextContent("Could not save team");
+    expect(alert.closest(".csg-dialog-body")).toBe(body);
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+    scrollIntoView.mockRestore();
   });
 
   it("keeps a pending team save open and prevents changes", async () => {
