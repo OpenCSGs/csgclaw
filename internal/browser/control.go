@@ -21,6 +21,14 @@ type UserControl struct {
 	Token   string `json:"token"`
 }
 
+// Caller holds Service.mu. A queued screencast frame from before this
+// transition must not be labelled with the new input revision.
+func (e *session) invalidateFrame() {
+	e.controlFrameReady = false
+	e.controlRevision++
+	e.controlChanged = time.Now()
+}
+
 func (s *Service) userControlledLocked(e *session) bool {
 	return e.controlToken != "" && time.Now().Before(e.controlUntil)
 }
@@ -85,18 +93,14 @@ func (s *Service) TakeControl(ctx context.Context, room, id string) (UserControl
 		s.mu.Unlock()
 		return UserControl{}, ErrUserControl
 	}
-	raw := make([]byte, 32)
-	if _, err = rand.Read(raw); err != nil {
+	token, err := e.grantControlLocked()
+	if err != nil {
 		s.mu.Unlock()
 		return UserControl{}, err
 	}
-	e.controlToken = hex.EncodeToString(raw)
-	e.controlUntil = time.Now().Add(controlLifetime)
-	e.controlFrameReady = false
-	e.controlRevision++
-	token := e.controlToken
 	state := s.stateLocked(e)
 	s.mu.Unlock()
+	_ = e.endDrag()
 	s.syncHostLock(ctx, e)
 	return UserControl{Session: state, Token: token}, nil
 }
@@ -117,7 +121,7 @@ func (s *Service) ReleaseControl(ctx context.Context, room, id, token string) (S
 	state := s.stateLocked(e)
 	s.mu.Unlock()
 	s.syncHostLock(ctx, e)
-	return state, nil
+	return state, e.endDrag()
 }
 
 func (s *Service) RunUser(ctx context.Context, room, id string, command Command, token string) (State, error) {
@@ -147,4 +151,15 @@ func (s *Service) CloseAgentSession(ctx context.Context, room, id string) error 
 }
 func (s *Service) UserScreenshot(ctx context.Context, room, id string, full bool, token string) (Frame, error) {
 	return s.capture(ctx, room, id, full, token)
+}
+
+func (e *session) grantControlLocked() (string, error) {
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return "", err
+	}
+	e.controlToken = hex.EncodeToString(raw)
+	e.controlUntil = time.Now().Add(controlLifetime)
+	e.invalidateFrame()
+	return e.controlToken, nil
 }

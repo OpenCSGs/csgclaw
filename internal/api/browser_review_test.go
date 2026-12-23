@@ -52,8 +52,8 @@ func TestReadOnlyBrowserScreenshotCannotPublish(t *testing.T) {
 	}
 	h.registerBrowserTools(worker.ID)
 	client := taskMCPClient(t, h, worker.ID)
-	denyTaskTool(t, client, "browser_screenshot", map[string]any{"room_id": room.ID, "browser_id": state.ID})
-	result, err := client.CallTool(ctx, &mcp.CallToolParams{Name: "browser_screenshot", Arguments: map[string]any{"room_id": room.ID, "browser_id": state.ID, "send_to_chat": false}})
+	denyTaskTool(t, client, "browser_screenshot", map[string]any{"room_id": room.ID, "browser_id": state.ID, "send_to_chat": true})
+	result, err := client.CallTool(ctx, &mcp.CallToolParams{Name: "browser_screenshot", Arguments: map[string]any{"room_id": room.ID, "browser_id": state.ID}})
 	if err != nil || result.IsError {
 		t.Fatalf("read-only capture failed: %v %+v", err, result)
 	}

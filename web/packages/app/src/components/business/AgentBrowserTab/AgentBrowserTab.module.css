@@ -88,3 +88,8 @@
   flex: 1 1 160px;
   min-width: 0;
 }
+
+.frame[aria-disabled="false"] {
+  touch-action: none;
+  user-select: none;
+}

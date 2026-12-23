@@ -14,17 +14,17 @@ export function AgentBrowserTab({
   active,
   t,
   onPopup,
+  initialToken,
 }: {
   roomID: string;
   session: BrowserSession;
   active: boolean;
   t: TranslateFn;
+  initialToken?: string;
   onPopup?: (url: string) => void;
 }) {
   if (session.host === "desktop" && getDesktopBridge()) {
-    return (
-      <AgentBrowserNativeTab roomID={roomID} session={session} active={active} t={t} onPopup={onPopup} />
-    );
+    return <AgentBrowserNativeTab roomID={roomID} session={session} active={active} t={t} onPopup={onPopup} />;
   }
   return (
     <AgentBrowserStreamTab
@@ -32,6 +32,7 @@ export function AgentBrowserTab({
       session={session}
       active={active}
       t={t}
+      initialToken={initialToken}
       desktopUnavailable={session.host === "desktop"}
     />
   );

@@ -8,11 +8,13 @@ import {
   BrowserControlExpired,
   browserScreenshotURL,
   fetchBrowserFrame,
+  watchBrowserFrames,
   type BrowserCommand,
   type BrowserSession,
 } from "@/api/browser";
 import { normalizeBrowserURL } from "@/models/fileReferences";
 import type { TranslateFn } from "@/models/conversations";
+import { useBrowserPointer } from "./useBrowserPointer";
 import styles from "./AgentBrowserTab.module.css";
 
 const viewActions = new Set(["resize", "scroll", "navigate", "back", "forward", "reload"]);
@@ -40,6 +42,7 @@ export function AgentBrowserStreamTab({
   active,
   t,
   desktopUnavailable = false,
+  initialToken = "",
 }: {
   roomID: string;
   session: BrowserSession;
@@ -47,10 +50,11 @@ export function AgentBrowserStreamTab({
   t: TranslateFn;
   /** 后端希望使用桌面原生视图，但当前没有桌面桥。 */
   desktopUnavailable?: boolean;
+  initialToken?: string;
 }) {
   const [address, setAddress] = useState(session.url);
   const [frame, setFrame] = useState("");
-  const [controlToken, setControlToken] = useState("");
+  const [controlToken, setControlToken] = useState(initialToken);
   const [frameControl, setFrameControl] = useState("");
   const [frameRevision, setFrameRevision] = useState("");
   const [inputReady, setInputReady] = useState(false);
@@ -86,52 +90,133 @@ export function AgentBrowserStreamTab({
   useEffect(() => {
     setAddress(session.url);
   }, [session.url]);
+  const streamListener = useRef<{ frame: (revision: string, blob?: Blob) => void; offline: () => void } | null>(null);
+  const refreshFrame = useRef<() => void>(() => {});
   useEffect(() => {
     if (!active) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     let objectURL = "";
+    let streaming = false;
+    let fetching = false;
+    let baseline = "";
+    let pending = false;
+    let paint = 0;
+    let latest: Blob | undefined;
+    function display(blob: Blob, revision: string, epoch: number) {
+      const next = URL.createObjectURL(blob);
+      const previous = objectURL;
+      objectURL = next;
+      if (controlToken && revision !== displayedRevision.current) setInputReady(false);
+      setFrame(next);
+      setFrameControl(controlToken);
+      setFrameRevision(revision);
+      setCapturedView(epoch);
+      if (previous) URL.revokeObjectURL(previous);
+    }
+    // A token-authenticated PNG anchors input after takeover, scroll or navigation.
+    // Streaming JPEGs can update pixels but never authorize a different viewport.
     async function poll() {
+      if (controller.signal.aborted) return;
+      clearTimeout(timer);
+      if (fetching) {
+        pending = true;
+        return;
+      }
+      fetching = true;
       try {
         const epoch = viewEpoch.current;
         const captured = await fetchBrowserFrame(roomID, session.id, controller.signal, controlToken);
-        const blob = captured.blob;
         if (controller.signal.aborted || epoch !== viewEpoch.current || pendingViewChanges.current > 0) return;
-        const next = URL.createObjectURL(blob);
-        const previous = objectURL;
-        objectURL = next;
-        if (controlToken && captured.revision !== displayedRevision.current) setInputReady(false);
-        setFrame(next);
-        setFrameControl(controlToken);
-        setFrameRevision(captured.revision);
-        setCapturedView(epoch);
-        if (previous) URL.revokeObjectURL(previous);
+        baseline = captured.revision;
+        display(captured.blob, baseline, epoch);
       } catch (cause) {
         if (!controller.signal.aborted) {
+          baseline = "";
           setError(true);
-          if (cause instanceof BrowserControlExpired) {
-            setControlToken("");
-            setInputReady(false);
-          }
+          setInputReady(false);
+          if (cause instanceof BrowserControlExpired) setControlToken("");
         }
       } finally {
-        if (!controller.signal.aborted) timer = setTimeout(() => void poll(), 800);
+        fetching = false;
+        if (!controller.signal.aborted && (pending || !streaming || !baseline || controlToken))
+          timer = setTimeout(() => void poll(), pending ? 0 : streaming && baseline ? 10000 : 800);
+        pending = false;
       }
     }
+    refreshFrame.current = () => {
+      baseline = "";
+      void poll();
+    };
     void poll();
+    streamListener.current = {
+      frame(revision, blob) {
+        streaming = true;
+        if (!controlToken && baseline) clearTimeout(timer);
+        if (fetching || pendingViewChanges.current > 0) return;
+        if (revision !== baseline) {
+          setInputReady(false);
+          baseline = "";
+          void poll();
+          return;
+        }
+        if (!blob) return;
+        latest = blob;
+        if (paint) return;
+        const epoch = viewEpoch.current;
+        paint = requestAnimationFrame(() => {
+          paint = 0;
+          if (
+            latest &&
+            revision === baseline &&
+            epoch === viewEpoch.current &&
+            !fetching &&
+            !pendingViewChanges.current
+          )
+            display(latest, revision, epoch);
+        });
+      },
+      offline() {
+        streaming = false;
+        void poll();
+      },
+    };
     return () => {
       controller.abort();
+      streamListener.current = null;
+      refreshFrame.current = () => {};
+      if (paint) cancelAnimationFrame(paint);
       clearTimeout(timer);
       if (objectURL) URL.revokeObjectURL(objectURL);
     };
-  }, [roomID, session.id, active, retry, controlToken]);
+  }, [roomID, session.id, session.host, active, retry, controlToken]);
+
+  useEffect(() => {
+    if (!active || session.host !== "server") return;
+    return watchBrowserFrames(
+      roomID,
+      session.id,
+      (revision, blob) => streamListener.current?.frame(revision, blob),
+      () => streamListener.current?.offline(),
+    );
+  }, [roomID, session.id, session.host, active, retry]);
 
   useEffect(() => {
     if (!controlToken || !active) return;
-    return () => {
+    const release = () => {
       void releaseBrowserControl(roomID, session.id, controlToken).catch(() => {});
     };
-  }, [roomID, session.id, active, controlToken]);
+    const leave = () => {
+      void releaseBrowserControl(roomID, session.id, controlToken, true).catch(() => {});
+      setControlToken("");
+      setInputReady(false);
+    };
+    if (session.host === "server") window.addEventListener("pagehide", leave);
+    return () => {
+      window.removeEventListener("pagehide", leave);
+      release();
+    };
+  }, [roomID, session.id, session.host, active, controlToken]);
   useEffect(() => {
     if (!active) {
       setControlToken("");
@@ -196,6 +281,7 @@ export function AgentBrowserStreamTab({
           pendingViewChanges.current--;
           viewEpoch.current++;
           if (mounted.current) setInputReady(false);
+          if (!pendingViewChanges.current && session.host === "server") refreshFrame.current();
         }
         if (mounted.current && current === revision.current) setBusy(false);
       }
@@ -203,6 +289,9 @@ export function AgentBrowserStreamTab({
     queue.current = pending.then(() => {});
     return pending;
   }
+  const { gesture, handlers: pointer } = useBrowserPointer(controlled && active, session.host === "server", command);
+  const wheelReady = useRef(controlled);
+  wheelReady.current = controlled;
   const send = useRef(command);
   send.current = command;
   useEffect(() => {
@@ -217,42 +306,61 @@ export function AgentBrowserStreamTab({
       if (size === previous) return;
       previous = size;
       clearTimeout(timer);
-      timer = setTimeout(() => send.current({ action: "resize", width, height }), 180);
+      // Resizing changes the input revision and would release a held button.
+      function resize() {
+        if (gesture.current) {
+          timer = setTimeout(resize, 100);
+          return;
+        }
+        void send.current({ action: "resize", width, height });
+      }
+      timer = setTimeout(resize, 180);
     });
     observer.observe(host);
     return () => {
       observer.disconnect();
       clearTimeout(timer);
     };
-  }, [active, session.id]);
+  }, [active, session.id, gesture]);
   useEffect(() => {
     const host = viewport.current;
-    if (!host || !active || !controlled) return;
+    if (!host || !active || !controlToken) return;
+    let lastWheel = 0;
     let dx = 0,
       dy = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    function flush() {
+      timer = undefined;
+      if (performance.now() - lastWheel > 400) {
+        dx = dy = 0;
+        return;
+      }
+      if (!wheelReady.current || pendingViewChanges.current) {
+        timer = setTimeout(flush, 40);
+        return;
+      }
+      void send.current({
+        action: "scroll",
+        x: Math.max(-10000, Math.min(10000, dx)),
+        y: Math.max(-10000, Math.min(10000, dy)),
+      });
+      dx = dy = 0;
+    }
     const wheel = (event: WheelEvent) => {
+      if (!wheelReady.current && !pendingViewChanges.current && !timer) return;
       event.preventDefault();
+      lastWheel = performance.now();
       const scale = event.deltaMode === 1 ? 20 : event.deltaMode === 2 ? host.clientHeight : 1;
       dx += event.deltaX * scale;
       dy += event.deltaY * scale;
-      timer ??= setTimeout(() => {
-        void send.current({
-          action: "scroll",
-          x: Math.max(-10000, Math.min(10000, dx)),
-          y: Math.max(-10000, Math.min(10000, dy)),
-        });
-        dx = 0;
-        dy = 0;
-        timer = undefined;
-      }, 100);
+      timer ??= setTimeout(flush, 40);
     };
     host.addEventListener("wheel", wheel, { passive: false });
     return () => {
       host.removeEventListener("wheel", wheel);
       clearTimeout(timer);
     };
-  }, [active, controlled]);
+  }, [active, controlToken, roomID, session.id]);
   const toolbarButton = (label: string, icon: ReactNode, action: BrowserCommand["action"], disabled = false) => (
     <Tooltip content={label}>
       <span className="inline-flex">
@@ -394,28 +502,7 @@ export function AgentBrowserStreamTab({
               }
             }}
             draggable={false}
-            onClick={(event) => {
-              if (!controlled) return;
-              const bounds = event.currentTarget.getBoundingClientRect();
-              event.currentTarget.focus();
-              command({
-                action: "pointer",
-                x: Math.max(
-                  0,
-                  Math.min(
-                    event.currentTarget.naturalWidth - 1,
-                    ((event.clientX - bounds.left) * event.currentTarget.naturalWidth) / bounds.width,
-                  ),
-                ),
-                y: Math.max(
-                  0,
-                  Math.min(
-                    event.currentTarget.naturalHeight - 1,
-                    ((event.clientY - bounds.top) * event.currentTarget.naturalHeight) / bounds.height,
-                  ),
-                ),
-              });
-            }}
+            {...pointer}
             onKeyDown={(event) => {
               if (event.nativeEvent.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
               if (event.key === "Tab" || event.key === "Escape") return;
@@ -439,47 +526,6 @@ export function AgentBrowserStreamTab({
           </div>
         )}
       </div>
-      <form
-        className={styles.input}
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (busy || !controlled) return;
-          const form = event.currentTarget;
-          const text = String(new FormData(form).get("text") ?? "");
-          if (text) {
-            void command({ action: "type", text }).then((success) => {
-              if (success && mounted.current) form.reset();
-            });
-          }
-        }}
-      >
-        <TextInput
-          name="text"
-          size="sm"
-          aria-label={t("chatAgentBrowserText")}
-          placeholder={t("chatAgentBrowserText")}
-          disabled={!controlled || busy}
-        />
-        <Button type="submit" size="sm" variant="secondaryGray" disabled={busy || !controlled}>
-          {t("chatAgentBrowserType")}
-        </Button>
-        <Button
-          size="sm"
-          variant="tertiaryGray"
-          disabled={busy || !controlled}
-          onClick={() => command({ action: "key", key: "Tab" })}
-        >
-          {t("chatAgentBrowserNext")}
-        </Button>
-        <Button
-          size="sm"
-          variant="tertiaryGray"
-          disabled={busy || !controlled}
-          onClick={() => command({ action: "key", key: "Enter" })}
-        >
-          {t("chatAgentBrowserEnter")}
-        </Button>
-      </form>
     </section>
   );
 }

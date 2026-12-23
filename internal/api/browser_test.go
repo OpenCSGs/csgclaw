@@ -166,7 +166,7 @@ func TestBrowserScreenshotDeliveredAndSurvivesBrowserClose(t *testing.T) {
 	client := taskMCPClient(t, h, "agent-dev")
 	var state browser.State
 	callTaskTool(t, client, "browser_open", map[string]any{"room_id": room.ID, "url": page.URL}, &state)
-	inspection, err := client.CallTool(context.Background(), &mcp.CallToolParams{Name: "browser_screenshot", Arguments: map[string]any{"room_id": room.ID, "browser_id": state.ID, "send_to_chat": false}})
+	inspection, err := client.CallTool(context.Background(), &mcp.CallToolParams{Name: "browser_screenshot", Arguments: map[string]any{"room_id": room.ID, "browser_id": state.ID}})
 	if err != nil || inspection.IsError || len(inspection.Content) != 1 {
 		t.Fatalf("inspection screenshot: %v %+v", err, inspection)
 	}
@@ -178,7 +178,7 @@ func TestBrowserScreenshotDeliveredAndSurvivesBrowserClose(t *testing.T) {
 	}
 	events, unsubscribe := bus.Subscribe()
 	defer unsubscribe()
-	result, err := client.CallTool(context.Background(), &mcp.CallToolParams{Name: "browser_screenshot", Arguments: map[string]any{"room_id": room.ID, "browser_id": state.ID}})
+	result, err := client.CallTool(context.Background(), &mcp.CallToolParams{Name: "browser_screenshot", Arguments: map[string]any{"room_id": room.ID, "browser_id": state.ID, "send_to_chat": true}})
 	if err != nil || result.IsError {
 		t.Fatalf("screenshot failed: %v %+v", err, result)
 	}
@@ -213,7 +213,7 @@ func TestBrowserScreenshotDeliveredAndSurvivesBrowserClose(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	callTaskTool(t, client, "browser_screenshot", map[string]any{"room_id": room.ID, "browser_id": state.ID, "thread_root_id": root.ID}, nil)
+	callTaskTool(t, client, "browser_screenshot", map[string]any{"room_id": room.ID, "browser_id": state.ID, "thread_root_id": root.ID, "send_to_chat": true}, nil)
 	thread, err := h.im.GetThread(room.ID, root.ID)
 	if err != nil || len(thread.Replies) != 1 || len(thread.Replies[0].Attachments) != 1 {
 		t.Fatalf("screenshot was not delivered to its thread: %+v %v", thread, err)
@@ -248,5 +248,55 @@ func TestBrowserScreenshotNativeThreadScope(t *testing.T) {
 	}
 	if args["room_id"] != "room/two" || args["thread_root_id"] != "" {
 		t.Fatalf("room turn retained another thread: %v", args)
+	}
+}
+
+func TestManualBrowserStartsUnderUserControl(t *testing.T) {
+	if _, ok := launcher.LookPath(); !ok && os.Getenv("CSGCLAW_BROWSER_BIN") == "" {
+		t.Skip("Chromium unavailable")
+	}
+	t.Setenv(browser.PrivateNetworkEnv, "true")
+	h := newAppTaskTestHandler(t)
+	defer h.CloseBrowser()
+	room, err := h.im.CreateRoom(im.CreateRoomRequest{Title: "Manual browser", CreatorID: "admin", MemberIDs: []string{"dev"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Frame-Options", "DENY")
+		io.WriteString(w, "<title>Search</title><form><input name=q><button>Search</button></form>")
+	}))
+	defer site.Close()
+	path := "/api/v1/rooms/" + room.ID + "/browsers"
+	router := h.Routes()
+	post := func(body string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodPost, path, strings.NewReader(body)))
+		return w
+	}
+	response := post(`{"url":"` + site.URL + `","user_control":true}`)
+	var control browser.UserControl
+	if response.Code != 201 || json.Unmarshal(response.Body.Bytes(), &control) != nil || !control.Session.UserControlled || control.Token == "" || control.Session.Host != "server" {
+		t.Fatalf("expected controlled server browser, status %d", response.Code)
+	}
+	id := control.Session.ID
+	s := h.browserService()
+	ctx := context.Background()
+	if _, err = s.Run(ctx, room.ID, id, browser.Command{Action: "reload"}); err != browser.ErrUserControl {
+		t.Fatalf("agent can mutate manual page: %v", err)
+	}
+	if _, err = s.UserScreenshot(ctx, room.ID, id, false, control.Token); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.ReleaseControl(ctx, room.ID, id, control.Token); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.Run(ctx, room.ID, id, browser.Command{Action: "reload"}); err != nil {
+		t.Fatal(err)
+	}
+	response = post(`{"url":"` + site.URL + `"}`)
+	var state browser.State
+	if response.Code != 201 || json.Unmarshal(response.Body.Bytes(), &state) != nil || state.UserControlled || state.ID == "" {
+		t.Fatal("legacy open changed")
 	}
 }

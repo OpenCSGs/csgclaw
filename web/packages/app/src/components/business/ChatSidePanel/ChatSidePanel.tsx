@@ -49,7 +49,10 @@ import { ScionFiles } from "./ScionFiles";
 import { FilesTab } from "./FilesTab";
 import { BrowserTab } from "./BrowserTab";
 import { AgentBrowserTab } from "@/components/business/AgentBrowserTab";
-import { closeBrowserSession } from "@/api/browser";
+import { chatSidePanelKey } from "./useChatSidePanel";
+import { activeBrowser } from "@/shared/storage/activeBrowser";
+import { getDesktopBridge } from "@/shared/platform/desktopBridge";
+import { openUserBrowser, closeBrowserSession } from "@/api/browser";
 import { useRoomBrowsers } from "./useRoomBrowsers";
 import type { ChatFileScope, ReferenceFile } from "./types";
 import type { ChatSidePanelController } from "./useChatSidePanel";
@@ -142,11 +145,47 @@ export function ChatSidePanel({
     roomID,
     state.open && !suspended && state.tabs.some((tab) => tab.kind === "browser" && tab.id === state.activeID),
   );
+  const preferenceKey = chatSidePanelKey(fileScope.userID, roomID);
+  const manualTokens = useRef(new Map<string, string>());
+  const openingManual = useRef(new Set<string>());
+  async function openManual(tab: Extract<ChatSideTab, { kind: "browser" }>, url: string) {
+    if (openingManual.current.has(tab.id)) return;
+    openingManual.current.add(tab.id);
+    try {
+      const control = await openUserBrowser(roomID, url);
+      manualTokens.current.set(control.session.id, control.token);
+      replaceTab(
+        {
+          id: "agent-browser:" + control.session.id,
+          kind: "browser",
+          url: control.session.url,
+          browserID: control.session.id,
+        },
+        tab.id,
+      );
+      void browsers.refetch();
+    } catch {
+      setBrowserError(true);
+    } finally {
+      openingManual.current.delete(tab.id);
+    }
+  }
+  useEffect(() => {
+    if (getDesktopBridge()) return;
+    for (const tab of state.tabs) {
+      if (tab.kind === "browser" && tab.id !== SCION_PAGE_TAB_ID && !tab.browserID && tab.url)
+        void openManual(tab, tab.url);
+    }
+  }, [state.tabs, roomID]);
   const knownBrowsers = useRef({ roomID, ids: new Set<string>() });
   useEffect(() => {
     if (knownBrowsers.current.roomID !== roomID) knownBrowsers.current = { roomID, ids: new Set() };
     if (!browsers.data) return;
     const sessions = browsers.data;
+    const preferred =
+      knownBrowsers.current.ids.size === 0 && sessions.every((session) => session.host === "server")
+        ? activeBrowser(preferenceKey)
+        : null;
     const added = sessions.filter((session) => !knownBrowsers.current.ids.has(session.id));
     sessions.forEach((session) => knownBrowsers.current.ids.add(session.id));
     patch((current) => {
@@ -173,9 +212,17 @@ export function ChatSidePanel({
           open: true,
         };
       }
+      if (preferred && added.some((session) => session.id === preferred))
+        next = { ...next, activeID: "agent-browser:" + preferred };
       return next;
     });
-  }, [browsers.data, roomID, patch]);
+  }, [browsers.data, roomID, patch, preferenceKey]);
+  useEffect(() => {
+    const selected = browsers.data?.find(
+      (session) => session.host === "server" && state.activeID === "agent-browser:" + session.id,
+    );
+    if (selected) activeBrowser(preferenceKey, selected.id);
+  }, [browsers.data, preferenceKey, state.activeID]);
   const visible = state.open && !suspended;
   const overlay = containerWidth > 0 && containerWidth < CHAT_OVERLAY_CONTAINER_WIDTH;
   useEffect(() => {
@@ -593,6 +640,7 @@ export function ChatSidePanel({
               tab.browserID ? (
                 <AgentBrowserTab
                   roomID={roomID}
+                  initialToken={manualTokens.current.get(tab.browserID)}
                   session={
                     browsers.data?.find((session) => session.id === tab.browserID) ?? {
                       id: tab.browserID,
@@ -615,7 +663,10 @@ export function ChatSidePanel({
                   url={tab.url}
                   scionPage={tab.id === SCION_PAGE_TAB_ID}
                   active={tab.id === state.activeID && visible}
-                  onNavigate={(url) => replaceTab({ ...tab, url })}
+                  onNavigate={(url) => {
+                    if (!getDesktopBridge() && tab.id !== SCION_PAGE_TAB_ID) void openManual(tab, url);
+                    else replaceTab({ ...tab, url });
+                  }}
                   onPopup={(url) => openTab({ id: createUUID(), kind: "browser", url })}
                   t={t}
                 />

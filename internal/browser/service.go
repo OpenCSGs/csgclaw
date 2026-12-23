@@ -75,7 +75,10 @@ type session struct {
 	controlUntil      time.Time
 	controlFrameReady bool
 	controlRevision   uint64
+	controlChanged    time.Time
 	hostLocked        bool
+	dragTimer         *time.Timer // guarded by gate
+	casting           bool        // guarded by Service.mu
 }
 
 type Service struct {
@@ -123,7 +126,11 @@ func (s *Service) start(ctx context.Context) (*rod.Browser, error) {
 		s.egress.Close()
 		s.browser, s.stopBrowser = nil, nil
 		s.mu.Lock()
-		clear(s.sessions)
+		for id, session := range s.sessions {
+			if session.state.Host == "server" {
+				delete(s.sessions, id)
+			}
+		}
 		s.mu.Unlock()
 	}
 	bin := os.Getenv("CSGCLAW_BROWSER_BIN")
@@ -164,6 +171,22 @@ func validURL(raw string) (string, error) {
 }
 
 func (s *Service) Open(ctx context.Context, roomID, rawURL string) (State, error) {
+	return s.open(ctx, roomID, rawURL, nil)
+}
+
+// OpenForUser reserves control before releasing the new session's gate.
+// A Web client always needs a server-rendered page, even on a desktop backend.
+func (s *Service) OpenForUser(ctx context.Context, roomID, rawURL string) (UserControl, error) {
+	var control UserControl
+	state, err := s.open(ctx, roomID, rawURL, &control)
+	if err != nil {
+		return UserControl{}, err
+	}
+	control.Session = state
+	return control, nil
+}
+
+func (s *Service) open(ctx context.Context, roomID, rawURL string, manual *UserControl) (State, error) {
 	if strings.TrimSpace(roomID) == "" {
 		return State{}, errors.New("room_id is required")
 	}
@@ -171,13 +194,11 @@ func (s *Service) Open(ctx context.Context, roomID, rawURL string) (State, error
 	if err != nil {
 		return State{}, err
 	}
-	if s.desktop == nil {
-		if err = s.policy.checkURL(ctx, u); err != nil {
-			return State{}, err
-		}
-	}
-	if s.desktop != nil {
+	if manual == nil && s.desktop != nil {
 		return s.openDesktop(ctx, roomID, u)
+	}
+	if err = s.policy.checkURL(ctx, u); err != nil {
+		return State{}, err
 	}
 	b, err := s.start(ctx)
 	if err != nil {
@@ -216,6 +237,11 @@ func (s *Service) Open(ctx context.Context, roomID, rawURL string) (State, error
 	}
 	if err == nil {
 		err = e.host.Navigate(ctx, u)
+	}
+	if err == nil && manual != nil {
+		s.mu.Lock()
+		manual.Token, err = e.grantControlLocked()
+		s.mu.Unlock()
 	}
 	if err == nil {
 		err = s.update(ctx, e)
@@ -372,13 +398,11 @@ func (s *Service) update(ctx context.Context, e *session) error {
 	// Bind input to that document as well as its viewport and scroll position.
 	if e.loaderID != loaderID || e.state.URL != info.URL {
 		e.loaderID = loaderID
-		e.controlRevision++
-		e.controlFrameReady = false
+		e.invalidateFrame()
 	}
 	if width > 0 && height > 0 && (e.state.Width != width || e.state.Height != height) {
 		e.state.Width, e.state.Height = width, height
-		e.controlRevision++
-		e.controlFrameReady = false
+		e.invalidateFrame()
 	}
 	back, forward := history.CurrentIndex > 0, history.CurrentIndex+1 < len(history.Entries)
 	if e.state.URL != info.URL || e.state.Title != info.Title || e.state.CanGoBack != back || e.state.CanGoForward != forward || e.state.Revision == 0 {
@@ -485,6 +509,22 @@ func (s *Service) run(ctx context.Context, room, id string, c Command, token str
 		return State{}, err
 	}
 
+	drag := c.Action == "pointer_down" || c.Action == "pointer_move" || c.Action == "pointer_up"
+	if drag && !user {
+		return State{}, ErrControlRequired
+	}
+	if !drag && e.dragTimer != nil {
+		if err = e.endDrag(); err != nil {
+			return State{}, err
+		}
+	}
+	if drag {
+		defer func() {
+			if err != nil {
+				_ = e.endDrag()
+			}
+		}()
+	}
 	if err = e.host.Wait(ctx); err != nil {
 		return State{}, err
 	}
@@ -498,6 +538,7 @@ func (s *Service) run(ctx context.Context, room, id string, c Command, token str
 		ready := e.controlFrameReady && c.FrameRevision == e.controlRevision
 		s.mu.Unlock()
 		if !ready {
+			_ = e.endDrag()
 			return State{}, ErrControlRequired
 		}
 	}
@@ -514,7 +555,7 @@ func (s *Service) run(ctx context.Context, room, id string, c Command, token str
 		var u string
 		u, err = validURL(c.URL)
 		if err == nil {
-			if s.desktop == nil {
+			if e.state.Host == "server" {
 				err = s.policy.checkURL(ctx, u)
 			}
 			if err == nil {
@@ -533,14 +574,19 @@ func (s *Service) run(ctx context.Context, room, id string, c Command, token str
 		err = e.host.Fill(ctx, int64(node), c.Text)
 	case "select":
 		err = e.host.Select(ctx, int64(node), c.Text)
-	case "pointer":
+	case "pointer", "pointer_down", "pointer_move", "pointer_up":
 		s.mu.Lock()
 		width, height := e.state.Width, e.state.Height
 		s.mu.Unlock()
 		if c.X < 0 || c.Y < 0 || c.X >= float64(width) || c.Y >= float64(height) {
+			_ = e.endDrag()
 			return State{}, errors.New("pointer outside viewport")
 		}
-		err = e.host.Pointer(ctx, c.X, c.Y)
+		if drag {
+			err = s.drag(ctx, e, c)
+		} else {
+			err = e.host.Pointer(ctx, c.X, c.Y)
+		}
 	case "type":
 		err = e.host.InsertText(ctx, c.Text)
 	case "key":
@@ -552,8 +598,7 @@ func (s *Service) run(ctx context.Context, room, id string, c Command, token str
 		err = e.host.Scroll(ctx, c.X, c.Y)
 		if err == nil && user {
 			s.mu.Lock()
-			e.controlRevision++
-			e.controlFrameReady = false
+			e.invalidateFrame()
 			s.mu.Unlock()
 		}
 	case "resize":
@@ -564,8 +609,7 @@ func (s *Service) run(ctx context.Context, room, id string, c Command, token str
 		if err == nil {
 			s.mu.Lock()
 			e.state.Width, e.state.Height = c.Width, c.Height
-			e.controlFrameReady = false
-			e.controlRevision++
+			e.invalidateFrame()
 			s.mu.Unlock()
 		}
 	default:
@@ -645,6 +689,9 @@ func (s *Service) closeSessionWithControl(ctx context.Context, room, id string, 
 	}
 	delete(s.sessions, id)
 	s.mu.Unlock()
+	if e.dragTimer != nil {
+		e.dragTimer.Stop()
+	}
 	cleanupCtx, cancel := context.WithTimeout(s.ctx, 5*time.Second)
 	defer cancel()
 	if e.host != nil {

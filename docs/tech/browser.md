@@ -53,7 +53,7 @@ The desktop panel follows the window size instead and has no input bar, because 
 | `browser_list` | List sessions in a chat. |
 | `browser_snapshot` | Read page accessibility content, current values, element refs and scroll position. |
 | `browser_act` | Navigate, click, replace field text, select an option, send a key, scroll, go back/forward or reload. |
-| `browser_screenshot` | Capture a viewport or full-page PNG and send it as a visible chat attachment by default. |
+| `browser_screenshot` | Capture a viewport or full-page PNG for Agent inspection. Set `send_to_chat: true` to publish it. |
 | `browser_close` | Close a browser and discard its state. |
 
 Every tool requires `room_id` and checks the calling Agent's room membership.
@@ -70,10 +70,10 @@ An empty fill clears a date input, and invalid date formats return an error with
 Snapshots include `scroll_x`, `scroll_y` and `content_height` so an Agent can verify scrolling.
 Reuse a session with `navigate` when a task needs its existing login state.
 
-`browser_screenshot` returns both the image for the Agent and a delivery confirmation with the chat message and attachment metadata.
+`browser_screenshot` returns the image for the Agent. Explicit publication also returns delivery confirmation and attachment metadata.
 The PNG uses the existing persistent attachment store, so users can view or download it after the browser closes or the server restarts.
 No workspace path or separate file-publication call is required.
-Use `send_to_chat: false` only for screenshots needed for the Agent's own inspection.
+Web users can also open Chromium sessions directly from the address bar, with control granted to the user initially.
 Read-only Agents must use this option; publishing an attachment is rejected by the write-permission guard.
 In thread replies, provide the current `thread_root_id`; Codex native turn metadata binds this automatically.
 

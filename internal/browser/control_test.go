@@ -195,3 +195,55 @@ func TestBrowserReloadInvalidatesDisplayedFrame(t *testing.T) {
 		}
 	}
 }
+
+func TestBrowserLiveDrag(t *testing.T) {
+	if _, ok := launcher.LookPath(); !ok && os.Getenv("CSGCLAW_BROWSER_BIN") == "" {
+		t.Skip("Chromium unavailable")
+	}
+	t.Setenv(PrivateNetworkEnv, "true")
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte(`<input type="range" min="0" max="100" value="0" style="position:absolute;left:0;top:0;width:300px;height:40px;margin:0" oninput="document.title=this.value"><script>document.onmouseup=()=>document.title='up:'+document.title</script>`))
+	}))
+	defer site.Close()
+	s := New()
+	defer s.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	page, err := s.Open(ctx, "room", site.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	control, err := s.TakeControl(ctx, "room", page.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame, err := s.UserScreenshot(ctx, "room", page.ID, false, control.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := func(action string, x float64) State {
+		t.Helper()
+		st, err := s.RunUser(ctx, "room", page.ID, Command{Action: action, X: x, Y: 20, FrameRevision: frame.Revision}, control.Token)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st
+	}
+	input("pointer_down", 8)
+	if st := input("pointer_move", 150); st.Title != "50" {
+		t.Fatalf("during drag: %q", st.Title)
+	}
+	if st := input("pointer_up", 292); st.Title != "up:100" {
+		t.Fatalf("after drag: %q", st.Title)
+	}
+	input("pointer_down", 292)
+	input("pointer_move", 150)
+	if _, err = s.ReleaseControl(ctx, "room", page.ID, control.Token); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := s.Snapshot(ctx, "room", page.ID)
+	if err != nil || snap.Title != "up:50" {
+		t.Fatalf("release: %q, %v", snap.Title, err)
+	}
+}

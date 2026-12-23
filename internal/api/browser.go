@@ -81,9 +81,9 @@ func (h *Handler) registerBrowserTools(agentID string) {
 		}
 		return map[string]any{"state": state, "snapshot": snapshot}, nil
 	})
-	add("browser_screenshot", "Capture the current browser page as a PNG image. By default, also send the actual PNG attachment to the user in this chat; delivery is confirmed by delivered=true and message_id in the result. No workspace file or separate publish_file call is needed. Set send_to_chat=false only for your own visual inspection. Set full_page for the entire page. When replying in a thread, pass its thread_root_id; native Codex turns bind this automatically.", map[string]any{"full_page": map[string]any{"type": "boolean"}, "send_to_chat": map[string]any{"type": "boolean", "default": true}, "thread_root_id": map[string]any{"type": "string"}}, []string{"browser_id"}, true, func(ctx context.Context, room, id string, args map[string]any) (any, error) {
-		send, specified := args["send_to_chat"].(bool)
-		if (!specified || send) && h.connectorReadOnlyAgent(agentID) {
+	add("browser_screenshot", "Capture the current browser page as a PNG image. By default the image is only for your own inspection. Set send_to_chat=true only when the user requests a screenshot in chat. Delivery is confirmed by delivered=true and message_id. Set full_page for the entire page. When replying in a thread, pass its thread_root_id; native Codex turns bind this automatically.", map[string]any{"full_page": map[string]any{"type": "boolean"}, "send_to_chat": map[string]any{"type": "boolean", "default": false}, "thread_root_id": map[string]any{"type": "string"}}, []string{"browser_id"}, true, func(ctx context.Context, room, id string, args map[string]any) (any, error) {
+		send, _ := args["send_to_chat"].(bool)
+		if send && h.connectorReadOnlyAgent(agentID) {
 			return nil, fmt.Errorf("read-only Agent cannot send screenshot attachments; use send_to_chat=false for capture only")
 		}
 		full, _ := args["full_page"].(bool)
@@ -92,12 +92,9 @@ func (h *Handler) registerBrowserTools(agentID string) {
 			return nil, err
 		}
 		result := &mcp.CallToolResult{Content: []mcp.Content{&mcp.ImageContent{Data: data, MIMEType: "image/png"}}}
-		if send, ok := args["send_to_chat"].(bool); ok && !send {
+		if !send {
 			result.StructuredContent = map[string]any{"delivered": false}
 			return result, nil
-		}
-		if h.connectorReadOnlyAgent(agentID) {
-			return nil, fmt.Errorf("read-only Agent cannot send screenshot attachments")
 		}
 		if h.im == nil {
 			return nil, fmt.Errorf("screenshot delivery is unavailable")
@@ -144,10 +141,20 @@ func (h *Handler) handleRoomBrowsers(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var cmd struct {
-			URL string `json:"url"`
+			URL         string `json:"url"`
+			UserControl bool   `json:"user_control"`
 		}
 		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&cmd) != nil {
 			writeCodedAPIError(w, 400, "invalid_request", "Invalid browser URL")
+			return
+		}
+		if cmd.UserControl {
+			control, err := s.OpenForUser(ctx, room, cmd.URL)
+			if err != nil {
+				browserAPIError(w, err)
+				return
+			}
+			writeJSON(w, 201, control)
 			return
 		}
 		state, err := s.Open(ctx, room, cmd.URL)
@@ -167,6 +174,10 @@ func (h *Handler) handleRoomBrowsers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodGet {
+		if r.URL.Query().Get("stream") == "1" {
+			streamBrowser(w, r, s, room, id)
+			return
+		}
 		data, err := s.UserScreenshot(ctx, room, id, r.URL.Query().Get("full_page") == "true", r.Header.Get(browser.ControlHeader))
 		if err != nil {
 			browserAPIError(w, err)

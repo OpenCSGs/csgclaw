@@ -234,3 +234,72 @@ it("waits for a frame captured after viewport resizing before accepting input", 
   fireEvent.load(image);
   await waitFor(() => expect(type).toBeEnabled());
 });
+
+it("renders server JPEGs, resyncs changed revisions and closes on tab switches", async () => {
+  const sockets: Socket[] = [];
+  class Socket {
+    constructor(public url: URL) {
+      sockets.push(this);
+    }
+    onmessage?: (event: { data: ArrayBuffer }) => void;
+    onclose?: () => void;
+    close = vi.fn();
+    frame(revision: number) {
+      const data = new ArrayBuffer(10);
+      new DataView(data).setUint32(4, revision);
+      this.onmessage?.({ data });
+    }
+  }
+  vi.stubGlobal("WebSocket", Socket);
+  const props = { roomID: "room", session: { ...session, host: "server" as const }, t: createTranslator("en") };
+  const view = render(<AgentBrowserTab {...props} active />);
+  await screen.findByRole("img");
+  expect(sockets[0].url.href).toMatch(/\/rooms\/room\/browsers\/shared\?stream=1$/);
+  act(() => sockets[0].frame(1));
+  await waitFor(() =>
+    expect(URL.createObjectURL).toHaveBeenCalledWith(expect.objectContaining({ type: "image/jpeg" })),
+  );
+  const before = vi.mocked(fetchBrowserFrame).mock.calls.length;
+  await act(async () => sockets[0].frame(2));
+  expect(fetchBrowserFrame).toHaveBeenCalledTimes(before + 1);
+  view.rerender(<AgentBrowserTab {...props} active={false} />);
+  expect(sockets[0].close).toHaveBeenCalled();
+  view.rerender(<AgentBrowserTab {...props} active />);
+  await screen.findByRole("img");
+  expect(sockets[1].url.href).toBe(sockets[0].url.href);
+  await act(async () => sockets[1].onclose?.());
+  expect(fetchBrowserFrame).toHaveBeenCalledTimes(before + 3);
+});
+
+it("forwards scaled live pointer movement and releases once outside the frame", async () => {
+  vi.stubGlobal(
+    "WebSocket",
+    class {
+      close() {}
+    },
+  );
+  vi.stubGlobal("PointerEvent", MouseEvent);
+  const user = userEvent.setup();
+  render(<AgentBrowserTab roomID="room" session={{ ...session, host: "server" }} active t={createTranslator("en")} />);
+  await user.click(screen.getByRole("button", { name: "Take control" }));
+  const image = await screen.findByRole("img");
+  fireEvent.load(image);
+  Object.defineProperties(image, {
+    naturalWidth: { value: 1280 },
+    naturalHeight: { value: 800 },
+    setPointerCapture: { value: vi.fn() },
+  });
+  image.getBoundingClientRect = () => new DOMRect(10, 20, 640, 400);
+  fireEvent.pointerDown(image, { button: 0, clientX: 20, clientY: 40 });
+  fireEvent.pointerMove(image, { clientX: 170, clientY: 120 });
+  fireEvent.pointerUp(image, { clientX: 900, clientY: 120 });
+  fireEvent.lostPointerCapture(image);
+  fireEvent.click(image, { detail: 1 });
+  await waitFor(() =>
+    expect(vi.mocked(browserCommand).mock.calls.map((call) => call[2])).toEqual([
+      { action: "pointer_down", x: 20, y: 40 },
+      { action: "pointer_move", x: 320, y: 200 },
+      { action: "pointer_up", x: 1279, y: 200 },
+    ]),
+  );
+});
