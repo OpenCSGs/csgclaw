@@ -80,6 +80,9 @@ export function renderMarkdownWithCitations(
   }
   template.innerHTML = DOMPurify.sanitize(template.innerHTML, {
     ADD_ATTR: ["target", "rel", "class", "data-user-id", "data-citation-id", "aria-label"],
+    // Messages and reasoning share the application document, including while streaming.
+    FORBID_TAGS: ["style", "link"],
+    FORBID_ATTR: ["style"],
     USE_PROFILES: { html: true },
   });
   if (mentions?.length) decorateResolvedMentionText(template.content, mentions);

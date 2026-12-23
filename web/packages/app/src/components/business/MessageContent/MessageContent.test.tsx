@@ -296,3 +296,14 @@ describe("MessageContent question transcripts", () => {
     expect(screen.getByText(/demo_kind：Bug fix/)).toBeInTheDocument();
   });
 });
+
+it("isolates application styles from reasoning and answers while preserving fenced CSS examples", () => {
+  const css = "<style>body{display:flex}svg{width:min(96vw,900px)}</style>";
+  const html = 'Example\n\n<div style="position:fixed">' + css + "visible</div>";
+  const { container, rerender } = render(streamingFrame(html));
+  expect(screen.getByText("visible")).toBeInTheDocument();
+  expect(container.querySelector(".message-content style, .message-content [style]")).toBeNull();
+  rerender(<MessageContent content={html + "\n\n```html\n" + css + "\n```"} t={translate} />);
+  expect(container.querySelector(".message-content style, .message-content [style]")).toBeNull();
+  expect(container.querySelector("code")).toHaveTextContent(css);
+});
