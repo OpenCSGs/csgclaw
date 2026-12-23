@@ -616,6 +616,22 @@ export function getMentionCandidates(
     .slice(0, limit);
 }
 
+// "@" opens a mention query unless it directly follows an ASCII word character, another "@" or a
+// path separator, so punctuation and CJK text can be typed right before it while "a@b", "@@Dev" and
+// a URL or path segment such as "https://x.com/@handle" stay plain text.
+const mentionTriggerPattern = /(?:^|[^A-Za-z0-9_@/\\])@([^\s@]*)$/;
+
+export function mentionQueryBeforeCursor(textBeforeCursor: string): string | null {
+  const match = mentionTriggerPattern.exec(textBeforeCursor);
+  return match ? (match[1] ?? "") : null;
+}
+
+// Plain-text mention parsing needs a non-word character right before "@", so an inserted mention
+// keeps a separating space whenever the text before it would otherwise block the parser.
+export function mentionTokenSeparator(textBefore: string): string {
+  return /[\p{L}\p{M}\p{N}._-]$/u.test(textBefore) ? " " : "";
+}
+
 export function getComposerMentionState(root: HTMLElement | null | undefined): ComposerMentionState | null {
   if (!root) {
     return null;
@@ -632,11 +648,10 @@ export function getComposerMentionState(root: HTMLElement | null | undefined): C
   if (!context) {
     return null;
   }
-  const match = context.textBeforeCursor.match(/(^|\s)@([^\s@]*)$/);
-  if (!match) {
+  const query = mentionQueryBeforeCursor(context.textBeforeCursor);
+  if (query === null) {
     return null;
   }
-  const query = match[2] ?? "";
   return {
     query,
     textNode: context.textNode,

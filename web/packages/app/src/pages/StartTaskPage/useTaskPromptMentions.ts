@@ -2,7 +2,12 @@ import { useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject }
 import type { MentionPickerUser } from "@/components/business/ConversationPane";
 import { useWorkspaceDirectory, type WorkspaceAccess } from "@/hooks/workspace/useWorkspaceDirectory";
 import { fileReferenceKey, type ComposerFileReference } from "@/models/fileReferences";
-import { getMentionCandidates, indexComposerMentionNames, splitTextSegmentByMentions } from "@/models/composer";
+import {
+  getMentionCandidates,
+  indexComposerMentionNames,
+  mentionQueryBeforeCursor,
+  splitTextSegmentByMentions,
+} from "@/models/composer";
 import {
   serializeTaskPromptMentions,
   taskPromptFileReferences,
@@ -85,13 +90,12 @@ export function useTaskPromptMentions({
   }, [value, editorRef]);
 
   function sync(editor: HTMLTextAreaElement) {
-    const match =
+    const query =
       !disabled && !composing.current && editor.selectionStart === editor.selectionEnd
-        ? /(?:^|\s)@([^\s@]*)$/u.exec(editor.value.slice(0, editor.selectionStart))
+        ? mentionQueryBeforeCursor(editor.value.slice(0, editor.selectionStart))
         : null;
-    const next = match
-      ? { start: editor.selectionStart - match[1].length - 1, end: editor.selectionStart, query: match[1] }
-      : null;
+    const next =
+      query === null ? null : { start: editor.selectionStart - query.length - 1, end: editor.selectionStart, query };
     if (next?.start === mention?.start && next?.end === mention?.end && next?.query === mention?.query) return;
     if (!next || next.start !== mention?.start) setDirectory("");
     setMention(next);

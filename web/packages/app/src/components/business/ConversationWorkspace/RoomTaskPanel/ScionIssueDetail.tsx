@@ -36,7 +36,13 @@ import {
   TextInput,
 } from "@/components/ui";
 import { MessageContent } from "@/components/business/MessageContent";
-import { getMentionCandidates, indexComposerMentionNames, splitTextSegmentByMentions } from "@/models/composer";
+import {
+  getMentionCandidates,
+  indexComposerMentionNames,
+  mentionQueryBeforeCursor,
+  mentionTokenSeparator,
+  splitTextSegmentByMentions,
+} from "@/models/composer";
 import type { IMUser, TranslateFn } from "@/models/conversations";
 import { scionActorName, scionCloseReasonLabel } from "@/models/scion";
 import type { CollaborationFlow } from "@/models/scionFlow";
@@ -181,9 +187,9 @@ export function ScionIssueDetail({
 
   function syncMention(input: HTMLTextAreaElement) {
     const end = input.selectionStart;
-    const match = /(?:^|\s)@([^@\s]*)$/u.exec(input.value.slice(0, end));
+    const query = mentionQueryBeforeCursor(input.value.slice(0, end));
     setMention(
-      match && end === input.selectionEnd ? { start: end - 1 - match[1].length, end, query: match[1] } : undefined,
+      query !== null && end === input.selectionEnd ? { start: end - 1 - query.length, end, query } : undefined,
     );
     setActive(0);
   }
@@ -192,7 +198,7 @@ export function ScionIssueDetail({
     if (!mention || send.isPending) return;
     const name = agent.display_name || agent.name || agent.id;
     const label = names.get(name.toLowerCase())?.id === agent.id ? name : agent.id;
-    const token = "@" + label + " ";
+    const token = mentionTokenSeparator(draft.slice(0, mention.start)) + "@" + label + " ";
     const caret = mention.start + token.length;
     pendingCaret.current = caret;
     setDraft(draft.slice(0, mention.start) + token + draft.slice(mention.end));

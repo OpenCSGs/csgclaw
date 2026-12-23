@@ -11,6 +11,8 @@ import {
   insertComposerLineBreak,
   insertPlainTextAtSelection,
   isComposerKeyboardEventComposing,
+  mentionQueryBeforeCursor,
+  mentionTokenSeparator,
   normalizeComposerSegments,
   normalizeComposerSegmentsForDisplay,
   normalizeTextMentions,
@@ -338,6 +340,87 @@ describe("composer model helpers", () => {
 
     expect(replaced).toBe(true);
     expect(parseComposerSegments(root)).toEqual([{ type: "text", text: "/basis " }]);
+  });
+
+  it.each([
+    ["@", ""],
+    [" @", ""],
+    ["你好，@张", "张"],
+    ["你好。@张", "张"],
+    ["Hello,@a", "a"],
+    ["（@张三", "张三"],
+    ["你好@张三", "张三"],
+    ["😀@Dev", "Dev"],
+    ["a.@Dev", "Dev"],
+    ["a-@Dev", "Dev"],
+    ["@src/models/composer.ts", "src/models/composer.ts"],
+  ])("opens a mention query for %s without a leading space", (textBeforeCursor, query) => {
+    const root = createComposerRoot();
+    const text = document.createTextNode(textBeforeCursor);
+    root.append(text);
+    placeCaret(text);
+
+    expect(getComposerMentionState(root)).toMatchObject({
+      query,
+      startOffset: textBeforeCursor.length - query.length - 1,
+      endOffset: textBeforeCursor.length,
+    });
+    root.remove();
+  });
+
+  it.each([
+    "a@b",
+    "foo@bar",
+    "mail@example.com",
+    "@@Dev",
+    "@@@Dev",
+    " @@Dev",
+    "v1@x",
+    "a_@Dev",
+    "foo_bar@x",
+    "＠Dev",
+    "/@Dev",
+    "https://x.com/@handle",
+    "docs/@team",
+    "docs\\@team",
+  ])("keeps %s out of the mention picker", (textBeforeCursor) => {
+    const root = createComposerRoot();
+    const text = document.createTextNode(textBeforeCursor);
+    root.append(text);
+    placeCaret(text);
+
+    expect(getComposerMentionState(root)).toBeNull();
+    root.remove();
+  });
+
+  it.each([
+    ["@", ""],
+    ["你好，@张", "张"],
+    ["你好@张三", "张三"],
+    ["Hello,@a", "a"],
+    ["@src/models/composer.ts", "src/models/composer.ts"],
+    ["a@b", null],
+    ["mail@example.com", null],
+    ["@@Dev", null],
+    ["/@Dev", null],
+    ["https://x.com/@handle", null],
+  ])("reads the mention query before the caret in %s", (textBeforeCursor, query) => {
+    expect(mentionQueryBeforeCursor(textBeforeCursor as string)).toBe(query);
+  });
+
+  it("keeps an inserted plain-text mention parseable after word characters", () => {
+    const names = indexComposerMentionNames([{ id: "u-1", name: "张三" }]);
+    expect(mentionTokenSeparator("你好")).toBe(" ");
+    expect(mentionTokenSeparator("a.")).toBe(" ");
+    expect(mentionTokenSeparator("你好，")).toBe("");
+    expect(mentionTokenSeparator("")).toBe("");
+
+    for (const before of ["你好", "a.", "你好，"]) {
+      const draft = `${before}${mentionTokenSeparator(before)}@张三 `;
+      expect(splitTextSegmentByMentions(draft, names)).toEqual(
+        expect.arrayContaining([{ type: "mention", userId: "u-1", userName: "张三" }]),
+      );
+    }
   });
 
   it("reads the collapsed caret offset across slash tokens", () => {
