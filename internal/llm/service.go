@@ -34,6 +34,7 @@ import (
 )
 
 type Service struct {
+	workerGateway                 *WorkerGateway
 	autoRoutes                    autoRoutes
 	defaults                      config.ModelConfig
 	agents                        AgentProfileReader
@@ -406,6 +407,10 @@ func WithTaskProfile(ctx context.Context, profile agent.AgentProfile) context.Co
 }
 
 func (s *Service) resolveProfile(ctx context.Context, botID string) (agent.AgentProfile, error) {
+	// A harness or a session override cannot replace the published model.
+	if s.workerGateway != nil {
+		return s.workerGateway.profile(botID)
+	}
 	if profile, ok := ctx.Value(taskProfileKey{}).(agent.AgentProfile); ok {
 		return routedAutoProfile(botID, profile, "")
 	}

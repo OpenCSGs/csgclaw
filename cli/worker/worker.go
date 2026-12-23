@@ -22,6 +22,7 @@ import (
 	"csgclaw/internal/app"
 	"csgclaw/internal/app/runtimewiring"
 	"csgclaw/internal/config"
+	"csgclaw/internal/llm"
 
 	"github.com/gorilla/websocket"
 )
@@ -101,7 +102,17 @@ func (c workerCommand) Run(ctx context.Context, cli *command.Context, args []str
 		return errors.New("Worker requires a configured default model")
 	}
 	engine := agentengine.New(controller)
-	modelService := runtimewiring.NewModelService(cfg, controller, model)
+	var gateway *llm.WorkerGateway
+	var modelService *llm.Service
+	if base := os.Getenv("CSGCLAW_LLM_BASE_URL"); base != "" && os.Getenv("AGENT_WORKER_ENROLLMENT_URL") != "" {
+		gateway, err = llm.NewWorkerGateway(base)
+		if err != nil {
+			return err
+		}
+		modelService = gateway.Service(model)
+	} else {
+		modelService = runtimewiring.NewModelService(cfg, controller, model)
+	}
 	bridge := &http.Server{Handler: api.NewWorkerBridge(controller, engine, modelService, api.WorkerGateway{Token: cfg.Server.AccessToken, EnrollmentURL: os.Getenv("AGENT_WORKER_ENROLLMENT_URL")}), ReadHeaderTimeout: 5 * time.Second}
 	defer bridge.Close()
 	go func() { _ = bridge.Serve(listener) }()
@@ -121,7 +132,8 @@ func (c workerCommand) Run(ctx context.Context, cli *command.Context, args []str
 	}
 	instance := rand.Text()
 	service := executor{
-		engine: engine, state: filepath.Dir(statePath), bindings: bindings, mcp: servers,
+		gateway: gateway,
+		engine:  engine, state: filepath.Dir(statePath), bindings: bindings, mcp: servers,
 		files: newAttachmentTransport(address, readToken, instance),
 		history: func(ctx context.Context, agent, session, bound string) (contract.NativeHistory, error) {
 			target, err := engine.Agents().Get(ctx, agent, contract.AgentGetOptions{})

@@ -18,11 +18,14 @@ import (
 	"csgclaw/internal/agentengine/agents"
 	"csgclaw/internal/agentengine/contract"
 	"csgclaw/internal/agentsession"
+	"csgclaw/internal/llm"
 	runtimeworkspace "csgclaw/internal/runtime/workspace"
 	"github.com/gorilla/websocket"
 )
 
 type agentSpec struct {
+	ModelID        string `json:"model_id,omitempty"`
+	AutoProfile    string `json:"auto_profile,omitempty"`
 	TemplateDigest string `json:"template_sha256,omitempty"`
 	ID             string `json:"agent_id"`
 	Name           string `json:"name"`
@@ -62,6 +65,7 @@ var (
 )
 
 type executor struct {
+	gateway     *llm.WorkerGateway
 	bindings    *agentsession.Store
 	history     func(context.Context, string, string, string) (contract.NativeHistory, error)
 	engine      contract.Interface
@@ -293,6 +297,11 @@ func (s *executor) applyAssignment(ctx context.Context, spec agentSpec) error {
 			return err
 		}
 		return errors.New("Agent configuration could not be applied")
+	}
+	if s.gateway != nil {
+		if err := s.gateway.Assign(spec.ID, spec.ModelID, spec.AutoProfile); err != nil {
+			return err
+		}
 	}
 	if err := s.start(ctx, spec.ID); err != nil {
 		return errors.New("Assigned Agent runtime could not start")
