@@ -1349,3 +1349,31 @@ func TestGatewayQueueDoesNotOverrideRetryOrLatestFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestClearedCommentaryDoesNotLeaveEmptyProgress(t *testing.T) {
+	renderer, service, turn := progressFixture(t)
+	ctx := t.Context()
+	for _, event := range []agentengine.TurnEvent{
+		{Kind: agentengine.TurnEventTextDelta, ItemID: "partial", Phase: "commentary", Text: "Checking"},
+		{Kind: agentengine.TurnEventToolCallStart, Tool: &agentengine.ToolActivity{ID: "tool", Status: "started"}},
+		{Kind: agentengine.TurnEventTextDelta, ItemID: "partial", TextSnapshot: true},
+	} {
+		if err := renderer.Emit(ctx, turn, event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, progress := progressMessage(t, service)
+	if len(progress.Items) != 1 || progress.Items[0].Tool == nil {
+		t.Fatalf("live items: %+v", progress.Items)
+	}
+	if err := renderer.Emit(ctx, turn, agentengine.TurnEvent{Kind: agentengine.TurnEventToolCallUpdate, Tool: &agentengine.ToolActivity{ID: "tool", Status: "completed"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := renderer.Complete(ctx, turn, agentengine.TurnResult{Status: agentengine.TurnSucceeded, Output: "Done"}); err != nil {
+		t.Fatal(err)
+	}
+	_, progress = progressMessage(t, service)
+	if len(progress.Items) != 1 || progress.Items[0].Tool == nil || progress.Items[0].Tool.Status != "completed" {
+		t.Fatalf("final items: %+v", progress.Items)
+	}
+}

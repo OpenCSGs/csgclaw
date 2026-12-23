@@ -71,9 +71,11 @@ func (s *Service) modelRequestWithRecovery(client *http.Client, req *http.Reques
 	original := req
 	exchange, _ := req.Context().Value(modelExchangeKey{}).(*modelExchange)
 	managed := exchange != nil && exchange.openCSG
-	if managed && stream && exchange.streamRetry != nil {
-		// The runtime is already retrying this step. Do not multiply attempts.
-		attempts = 1
+	// A reconnect can itself hit a transient pre-stream error. The proxy
+	// still owns recovery, subject to both the queue and reconnect budgets.
+	var reconnectDeadline time.Time
+	if managed && exchange.streamRetry != nil {
+		reconnectDeadline = exchange.streamRetry.StreamRetryStart().Add(streamRecoveryBudget)
 	}
 	scheduled := managed || s.managedGateway.matches(req)
 	if managed {
@@ -84,13 +86,27 @@ func (s *Service) modelRequestWithRecovery(client *http.Client, req *http.Reques
 	}
 	connectionFailed := false
 	var waited time.Duration
+	remaining := func() (time.Duration, int64) {
+		left, budget := gatewayRetryBudget-waited, gatewayRetryBudget
+		if !reconnectDeadline.IsZero() {
+			if until := time.Until(reconnectDeadline); until < left {
+				left, budget = until, streamRecoveryBudget
+			}
+		}
+		return left, int64(budget / time.Second)
+	}
 	var recovery diagnostics.ModelRequestStatus
 	for attempt := 0; ; attempt++ {
 		var release func()
 		if scheduled {
 			start := time.Now()
 			var err error
-			release, err = s.scheduler.acquire(req, gatewayRetryBudget-waited)
+			limit, budgetSeconds := remaining()
+			if !reconnectDeadline.IsZero() && time.Until(reconnectDeadline) <= 0 {
+				err = context.DeadlineExceeded
+			} else {
+				release, err = s.scheduler.acquire(req, limit)
+			}
 			if err != nil {
 				if req.Body != nil {
 					_ = req.Body.Close()
@@ -98,7 +114,7 @@ func (s *Service) modelRequestWithRecovery(client *http.Client, req *http.Reques
 				if exchange != nil && original.Context().Err() == nil {
 					failure := modelRequestFailure(original.Context(), nil, nil, err)
 					failure.Attempt, failure.MaxAttempts = attempt, attempts
-					failure.RetryBudgetSeconds = int64(gatewayRetryBudget / time.Second)
+					failure.RetryBudgetSeconds = budgetSeconds
 					exchange.failure.Store(&failure)
 				}
 				return nil, err
@@ -131,6 +147,7 @@ func (s *Service) modelRequestWithRecovery(client *http.Client, req *http.Reques
 		retry := false
 		var retryAfter time.Duration
 		waitLimitExceeded := false
+		limit, budgetSeconds := remaining()
 		canReplay := attempt < attempts-1 && (original.Body == nil || original.GetBody != nil)
 		var body []byte
 		if err != nil {
@@ -165,7 +182,7 @@ func (s *Service) modelRequestWithRecovery(client *http.Client, req *http.Reques
 					s.scheduler.cooldown(req, failure.Error.Code, max(time.Second<<attempt, retryAfter))
 				}
 				if canReplay && managed && !permanentRateLimit(failure.Error.Code) {
-					delay, retry = s.retries.schedule(req, failure.Error.Code, attempt, retryAfter, gatewayRetryBudget-waited)
+					delay, retry = s.retries.schedule(req, failure.Error.Code, attempt, retryAfter, limit)
 					waitLimitExceeded = !retry
 				} else if canReplay && decodeErr == nil && failure.Error.Code == "model_cooldown" && (connectionFailed || transientTLSFailure(failure.Error.LastUpstreamError)) {
 					delay = max(delay, retryAfter)
@@ -178,6 +195,10 @@ func (s *Service) modelRequestWithRecovery(client *http.Client, req *http.Reques
 		if release != nil {
 			release()
 		}
+		if retry && delay > limit {
+			retry = false
+			waitLimitExceeded = true
+		}
 		status := modelRequestFailure(original.Context(), response, body, err)
 		if !retry {
 			status.Attempt, status.MaxAttempts = attempt+1, attempts
@@ -187,7 +208,7 @@ func (s *Service) modelRequestWithRecovery(client *http.Client, req *http.Reques
 						status.RetryAfterSeconds = int64(math.Ceil(retryAfter.Seconds()))
 						status.RetryWaitLimitSeconds = int64(maxGatewayRetryWait / time.Second)
 					} else {
-						status.RetryBudgetSeconds = int64(gatewayRetryBudget / time.Second)
+						status.RetryBudgetSeconds = budgetSeconds
 					}
 				}
 				exchange.failure.Store(&status)

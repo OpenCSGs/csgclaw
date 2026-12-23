@@ -3,6 +3,7 @@ package delivery
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -489,7 +490,14 @@ func (p *progressState) flush(ctx context.Context, persist bool, files []agenten
 	p.pendingPersist = false
 	p.snapshot.Revision++
 	p.snapshot.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-	return p.store.DeliverTurnProgress(ctx, p.turn, p.snapshot, p.answer, persist, files)
+	// A reconnect can retract partial commentary. Keep live indexes intact
+	// for later tool and text updates, filtering only the delivered copy.
+	snapshot := p.snapshot
+	empty := func(item activity.ProgressItem) bool { return item.Kind == "commentary" && item.Text == "" }
+	if slices.ContainsFunc(snapshot.Items, empty) {
+		snapshot.Items = slices.DeleteFunc(slices.Clone(snapshot.Items), empty)
+	}
+	return p.store.DeliverTurnProgress(ctx, p.turn, snapshot, p.answer, persist, files)
 }
 
 func terminalTool(status string) bool {

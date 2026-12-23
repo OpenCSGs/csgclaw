@@ -52,6 +52,16 @@ func TestNativeGatewayStreamRecovery(t *testing.T) {
 	var interruptAll atomic.Bool
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		n := calls.Add(1)
+		if n == 4 {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusTooManyRequests)
+			fmt.Fprint(w, `{"error":{"code":"capacity_exceeded"}}`)
+			return
+		}
+		if n >= 12 {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		emit := func(event map[string]any) {
 			raw, _ := json.Marshal(event)
@@ -124,7 +134,7 @@ func TestNativeGatewayStreamRecovery(t *testing.T) {
 		return nil
 	})
 	result := conversation.Run(diagnostics.WithRecord(ctx, record), request, sink)
-	if calls.Load() != 4 || result.Status != agentengine.TurnSucceeded || retries.Load() != 2 || recovered.Load() != 1 {
+	if calls.Load() != 5 || result.Status != agentengine.TurnSucceeded || retries.Load() != 3 || recovered.Load() != 2 {
 		t.Fatalf("calls=%d retries=%d recovered=%d status=%s error=%+v", calls.Load(), retries.Load(), recovered.Load(), result.Status, result.Error)
 	}
 
@@ -137,7 +147,13 @@ func TestNativeGatewayStreamRecovery(t *testing.T) {
 	interruptAll.Store(true)
 	request.ID = "exhaust"
 	result = conversation.Run(diagnostics.WithRecord(ctx, record), request, sink)
-	if result.Status != agentengine.TurnFailed || calls.Load() != 10 || retries.Load() != 7 || tools.Load() != 1 {
+	if result.Status != agentengine.TurnFailed || calls.Load() != 11 || retries.Load() != 8 || tools.Load() != 1 {
 		t.Fatalf("persistent failure: calls=%d retries=%d tools=%d status=%s", calls.Load(), retries.Load(), tools.Load(), result.Status)
+	}
+
+	request.ID = "pre-stream"
+	result = conversation.Run(diagnostics.WithRecord(ctx, record), request, sink)
+	if result.Status != agentengine.TurnFailed || calls.Load() != 12 || retries.Load() != 8 {
+		t.Fatalf("pre-stream 502: calls=%d retries=%d status=%s", calls.Load(), retries.Load(), result.Status)
 	}
 }

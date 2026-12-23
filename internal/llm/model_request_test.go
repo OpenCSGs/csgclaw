@@ -696,7 +696,7 @@ func TestNativeStreamRecoveryBudget(t *testing.T) {
 }
 
 func TestNativeGatewayPermanentFailuresDoNotReconnect(t *testing.T) {
-	for _, code := range []int{401, 402, 403, 422} {
+	for _, code := range []int{401, 402, 403, 408, 422, 500, 502, 503, 504} {
 		t.Run(strconv.Itoa(code), func(t *testing.T) {
 			gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.WriteHeader(code)
@@ -716,6 +716,59 @@ func TestNativeGatewayPermanentFailuresDoNotReconnect(t *testing.T) {
 			if response.StatusCode != 400 || status.HTTPStatus != code {
 				t.Fatalf("runtime=%d diagnostics=%+v", response.StatusCode, status)
 			}
+		})
+	}
+}
+
+func TestNativeGatewayTransportErrorStopsCodex(t *testing.T) {
+	svc := NewService(config.ModelConfig{}, nil)
+	svc.gatewayClient.Transport = roundTripFunc(func(*http.Request) (*http.Response, error) { return nil, context.DeadlineExceeded })
+	record := diagnostics.New("").Begin("room", "source", "", "agent", "turn")
+	var status diagnostics.ModelRequestStatus
+	record.ObserveModelRequest(func(s diagnostics.ModelRequestStatus) { status = s })
+	ctx := WithNativeRequestMetadata(diagnostics.WithRecord(t.Context(), record), "thread", "turn")
+	ctx = WithTaskProfile(ctx, openCSGTestProfile("https://gateway.test"))
+	_, err := svc.Responses(ctx, "agent", []byte(`{"input":"test","stream":true}`))
+	var terminal *HTTPError
+	if !errors.As(err, &terminal) || terminal.Status != 400 || status.Category != "timeout" || status.Source != "client" || status.Attempt != 1 {
+		t.Fatalf("err=%+v status=%+v", err, status)
+	}
+}
+
+func TestNativeReconnectRateLimitBudget(t *testing.T) {
+	for _, remaining := range []time.Duration{time.Second, 10 * time.Second} {
+		t.Run(remaining.String(), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				svc := NewService(config.ModelConfig{}, nil)
+				calls := 0
+				svc.gatewayClient.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+					calls++
+					code, body := 429, `{"error":{"code":"capacity_exceeded"}}`
+					if calls == 2 {
+						code, body = 200, "data: {\"type\":\"response.completed\"}\n\n"
+					}
+					return &http.Response{StatusCode: code, Header: http.Header{"Retry-After": {"2"}, "Content-Type": {"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+				})
+				record := diagnostics.New("").Begin("room", "source", "", "agent", "turn")
+				ctx := WithNativeRequestMetadata(diagnostics.WithRecord(t.Context(), record), "thread", "turn")
+				ctx = WithTaskProfile(ctx, openCSGTestProfile("https://gateway.test"))
+				diagnostics.ReportModelRequest(ctx, diagnostics.ModelRequestStatus{State: "failed", Category: "stream_interrupted", RequestID: "one"})
+				record.StreamRetry(1, 5)
+				time.Sleep(streamRecoveryBudget - remaining)
+				start := time.Now()
+				resp, err := svc.Responses(ctx, "agent", []byte(`{"input":"test","stream":true}`))
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer resp.Body.Close()
+				if remaining == time.Second {
+					if calls != 1 || resp.StatusCode != 429 || time.Since(start) != 0 {
+						t.Fatalf("retry exceeded budget: calls=%d status=%d", calls, resp.StatusCode)
+					}
+				} else if calls != 2 || resp.StatusCode != 200 || time.Since(start) < 2*time.Second {
+					t.Fatalf("retry lost: calls=%d status=%d", calls, resp.StatusCode)
+				}
+			})
 		})
 	}
 }

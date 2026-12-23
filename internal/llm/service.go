@@ -281,16 +281,29 @@ func (s *Service) Responses(ctx context.Context, botID string, body []byte) (*Up
 	response, callErr := s.forwardRemoteResponses(ctx, profile, body)
 	if response != nil && response.StatusCode == http.StatusRequestEntityTooLarge {
 		response.StatusCode = RequestTooLargeError(ctx).Status
-	} else if managedNative && response != nil {
-		// Codex also reconnects on 401/402/403. After credential refresh and
-		// gateway recovery, expose permanent 4xx as terminal invalid requests.
-		// The exchange failure retains the original HTTP status for diagnostics.
-		code := response.StatusCode
-		if code >= 400 && code < 500 && code != http.StatusTooManyRequests && code != http.StatusRequestTimeout {
+	}
+	// Capture the original status before mapping terminal pre-stream failures.
+	// Codex reconnects on almost every HTTP error except 400 and 429, even
+	// with request_max_retries=0. Only interrupted streams should reconnect.
+	response, callErr = captureRuntimeResponse(ctx, response, callErr)
+	if managedNative {
+		if response != nil && response.StatusCode >= 400 && response.StatusCode != http.StatusTooManyRequests {
 			response.StatusCode = http.StatusBadRequest
 		}
+		if callErr != nil {
+			var httpErr *HTTPError
+			if errors.As(callErr, &httpErr) {
+				terminal := *httpErr
+				if terminal.Status != http.StatusTooManyRequests {
+					terminal.Status = http.StatusBadRequest
+				}
+				callErr = &terminal
+			} else {
+				callErr = &HTTPError{Status: http.StatusBadRequest, Message: callErr.Error()}
+			}
+		}
 	}
-	return captureRuntimeResponse(ctx, response, callErr)
+	return response, callErr
 }
 
 func RequestTooLargeError(ctx context.Context) *HTTPError {
