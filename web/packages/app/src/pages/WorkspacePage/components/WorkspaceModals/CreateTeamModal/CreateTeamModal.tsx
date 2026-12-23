@@ -14,7 +14,7 @@ import {
   TextInput,
   TextArea,
 } from "@/components/ui";
-import { useId, useRef } from "react";
+import { useEffect, useId, useRef } from "react";
 import { CreationExitDialog } from "../CreationExitDialog";
 import { useCreationExit, type CreationDraftExit } from "../useCreationExit";
 import styles from "./CreateTeamModal.module.css";
@@ -60,8 +60,15 @@ export function CreateTeamModal({
 }: CreateTeamModalProps) {
   const membersLabelId = useId();
   const nameInputRef = useRef<HTMLInputElement>(null);
+  const submitErrorRef = useRef<HTMLDivElement>(null);
   const editing = mode === "edit";
   const creationExit = useCreationExit(teamActionBusy, draftExit);
+
+  useEffect(() => {
+    if (submitError) {
+      submitErrorRef.current?.scrollIntoView?.({ block: "nearest" });
+    }
+  }, [submitError]);
   const close = () => creationExit.requestExit(onClose);
   const candidateIDs = candidates.map((item) => item.id).filter((id): id is string => Boolean(id));
   const selectableCandidateIDs = candidateIDs.filter((id) => !lockedTeamMemberIDs.includes(id));
@@ -77,8 +84,8 @@ export function CreateTeamModal({
       }}
     >
       <DialogContent
+        scrollBody
         aria-modal="true"
-        className={styles.dialog}
         onCloseAutoFocus={creationExit.restoreOpener}
         onFocusCapture={creationExit.rememberEditingFocus}
         onOpenAutoFocus={(event) => {
@@ -86,14 +93,18 @@ export function CreateTeamModal({
           nameInputRef.current?.focus();
         }}
       >
-        <DialogHeader className={styles.header}>
+        <DialogHeader>
           <div>
             <DialogTitle>{editing ? t("teamEdit") : t("teamCreate")}</DialogTitle>
             <DialogDescription>{editing ? t("teamEditSubtitle") : t("teamMembersSubtitle")}</DialogDescription>
           </div>
           <DialogCloseButton label={t("close")} variant="tertiaryGray" size="sm" disabled={teamActionBusy} />
         </DialogHeader>
-        <DialogBody className={styles.body}>
+        <DialogBody
+          className={[styles.body, candidates.length <= 1 ? styles.compact : "", submitError ? styles.withError : ""]
+            .filter(Boolean)
+            .join(" ")}
+        >
           <Field label={t("teamNameLabel")} required>
             <TextInput
               ref={nameInputRef}
@@ -173,10 +184,14 @@ export function CreateTeamModal({
             </div>
           </div>
 
-          {submitError ? <InlineError role="alert">{submitError}</InlineError> : null}
+          {submitError ? (
+            <div ref={submitErrorRef} className={styles.submitError}>
+              <InlineError role="alert">{submitError}</InlineError>
+            </div>
+          ) : null}
         </DialogBody>
 
-        <DialogFooter className={styles.footer}>
+        <DialogFooter>
           <Button variant="secondaryGray" size="md" onClick={close} disabled={teamActionBusy}>
             {t("cancel")}
           </Button>

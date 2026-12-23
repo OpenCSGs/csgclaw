@@ -190,6 +190,49 @@ describe("legacy UI contract", () => {
     expect(styles).not.toContain("top: -24px;");
   });
 
+  it("keeps the team dialog on the shared scroll shell and bounds the member list", () => {
+    const dialog = readFileSync(
+      resolve("src/pages/WorkspacePage/components/WorkspaceModals/CreateTeamModal/CreateTeamModal.tsx"),
+      "utf8",
+    );
+    const dialogStyles = readFileSync(
+      resolve("src/pages/WorkspacePage/components/WorkspaceModals/CreateTeamModal/CreateTeamModal.module.css"),
+      "utf8",
+    );
+
+    expect(dialog).toMatch(/<DialogContent\s+scrollBody\b[\s\S]*<DialogHeader>[\s\S]*<DialogBody[\s\S]*<DialogFooter>/);
+    expect(dialog).toMatch(/<DialogBody[^>]*styles\.body[\s\S]*styles\.memberField/);
+    expect(dialog).toContain("styles.compact");
+    expect(dialog).toContain("styles.withError");
+    expect(dialog).not.toContain("styles.dialog");
+    expect(dialog).not.toContain("styles.header");
+    expect(dialog).not.toContain("styles.footer");
+    expect(dialogStyles).not.toMatch(/\.dialog\s*\{/);
+    expect(dialogStyles).toMatch(/\.selection-list\s*\{[^}]*max-height:\s*min\(412px,\s*50dvh\);/);
+    expect(dialogStyles).toMatch(/\.selection-list\s*\{[^}]*overflow-y:\s*auto;/);
+    expect(dialogStyles).not.toMatch(/\.selection-list\s*\{[^}]*overscroll-behavior(?:-[xy])?:\s*contain;/);
+    expect(dialogStyles).toMatch(/\.selection-list\s*\{[^}]*scrollbar-gutter:\s*stable;/);
+    expect(dialogStyles).toMatch(/\.selection-list\s*\{[^}]*user-select:\s*none;/);
+    expect(dialogStyles).toMatch(/\.selection-list\s*\{[^}]*-webkit-user-select:\s*none;/);
+    expect(dialogStyles).toMatch(/\.body\s*\{[^}]*grid-template-rows:\s*auto auto minmax\(150px, 1fr\);/);
+    expect(dialogStyles).toMatch(/\.body\.compact\s*\{[^}]*grid-template-rows:\s*auto auto auto;/);
+    expect(dialogStyles).toMatch(
+      /\.body\.withError\s*\{[^}]*grid-template-rows:\s*auto auto minmax\(150px, 1fr\) auto;/,
+    );
+    expect(dialogStyles).toMatch(/\.body\.compact\.withError\s*\{[^}]*grid-template-rows:\s*auto auto auto auto;/);
+    expect(dialogStyles).toMatch(/\.submitError\s*\{[^}]*--csgclaw-ui-inline-error-margin-top:\s*0px;/);
+    expect(dialogStyles).toMatch(/\.selection-item\s*\{[^}]*box-shadow:\s*var\(--shadow-xs\);/);
+    expect(dialogStyles).toContain("rgba(77, 106, 214, 0.62)");
+    expect(dialogStyles).toContain("rgba(77, 106, 214, 0.18)");
+    expect(dialogStyles).toContain("#d0d5dd");
+    expect(dialogStyles).not.toMatch(/\.body\s*\{[^}]*overscroll-behavior(?:-[xy])?:\s*contain;/);
+    expect(dialogStyles).not.toMatch(/\.body\s*\{[^}]*overflow(?:-[xy])?:\s*auto;/);
+    expect(dialogStyles).toMatch(/\.body > \[data-csg-field\]\s*\{[^}]*margin-top:\s*0;/);
+    expect(dialogStyles).toMatch(/\.memberField\s*\{[^}]*grid-template-rows:\s*auto minmax\(0, 1fr\);/);
+    expect(dialogStyles).toMatch(/\.memberField\s*\{[^}]*min-height:\s*0;/);
+    expect(dialogStyles).not.toMatch(/\.memberField\s*\{[^}]*margin-top:/);
+  });
+
   it("keeps the model provider page scrollable inside the fixed workspace panel", () => {
     const panelRule = styleRule(".chat-panel:has(> .model-provider-page)");
     const pageRule = styleRule(".model-provider-page");
