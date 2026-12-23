@@ -3,11 +3,14 @@ package agents
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	agentruntime "csgclaw/internal/runtime"
@@ -56,6 +59,10 @@ func (f *templateFileUpdate) close() {
 func (f *templateFileUpdate) prepare(ctx context.Context, src hub.WorkspaceRef, layout agentruntime.Layout, managedMemory bool) (*string, error) {
 	if src.Path == "" {
 		return nil, nil
+	}
+	release, _ := ctx.Value(managedReleaseKey{}).(managedRelease)
+	if err := f.stageWithdrawnInstructions(src.Path, layout, release); err != nil {
+		return nil, err
 	}
 	var instructions *string
 	err := filepath.WalkDir(src.Path, func(path string, d fs.DirEntry, err error) error {
@@ -115,10 +122,35 @@ func (f *templateFileUpdate) prepare(ctx context.Context, src hub.WorkspaceRef, 
 	return instructions, err
 }
 
+// Read the materialized tree so a retained file (including a legacy
+// AGENT.md normalized to AGENTS.md) is never staged twice.
+func (f *templateFileUpdate) stageWithdrawnInstructions(src string, layout agentruntime.Layout, release managedRelease) error {
+	for _, name := range release.instructions {
+		if !fs.ValidPath(name) || name == "." || !filepath.IsLocal(name) || strings.Contains(name, "\\") {
+			return errors.New("invalid previous instruction path")
+		}
+		if _, err := os.Stat(filepath.Join(src, filepath.FromSlash(name))); !errors.Is(err, fs.ErrNotExist) {
+			if err != nil {
+				return err
+			}
+			continue
+		}
+		target := filepath.Join(layout.WorkspaceRoot, filepath.FromSlash(name))
+		if name == "AGENTS.md" && layout.InstructionsPath != "" {
+			target = layout.InstructionsPath
+		}
+		if err := f.stageRemoval(target, release.pending["instructions/"+name]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Inspect and publish both copies while CLI installations are excluded. Release
 // the lock before projecting skills or restarting the runtime: both may read skills.
 func (f *templateFileUpdate) applySkills(ctx context.Context, layout agentruntime.Layout) (bool, error) {
-	if len(f.skills) == 0 {
+	release, _ := ctx.Value(managedReleaseKey{}).(managedRelease)
+	if len(f.skills) == 0 && len(release.skills) == 0 {
 		return false, nil
 	}
 	lock, err := f.destination(filepath.Join(layout.SkillsRoot, installstate.RecordsLockName))
@@ -137,6 +169,28 @@ func (f *templateFileUpdate) applySkills(ctx context.Context, layout agentruntim
 	}
 	defer files.close()
 	err = installstate.WithFilesLocked(layout.SkillsRoot, func() error {
+		incoming := map[string]bool{}
+		for _, skill := range f.skills {
+			incoming[filepath.ToSlash(skill.relative)] = true
+		}
+		for _, name := range release.skills {
+			if incoming[name] || strings.EqualFold(name, installstate.RecordsLockName) {
+				continue
+			}
+			if !fs.ValidPath(name) || !filepath.IsLocal(name) || name == "." || strings.Contains(name, "\\") {
+				return errors.New("invalid previous skill path")
+			}
+			workspace := filepath.Join(layout.WorkspaceRoot, "skills", name)
+			if err := files.stageRemoval(workspace, release.pending["skills/"+name]); err != nil {
+				return err
+			}
+			target := filepath.Join(layout.SkillsRoot, name)
+			if workspace != target {
+				if err := files.stageRemoval(target, release.pending["skills/"+name]); err != nil {
+					return err
+				}
+			}
+		}
 		for _, skill := range f.skills {
 			if err := ctx.Err(); err != nil {
 				return err
@@ -222,12 +276,57 @@ func (f *templateFileUpdate) stageFile(path string, data []byte, mode fs.FileMod
 	return nil
 }
 
+func (f *templateFileUpdate) stageRemoval(path string, pending []string) error {
+	name, err := f.destination(path)
+	if err != nil {
+		return err
+	}
+	info, err := f.root.Lstat(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return errors.New("invalid removed template file")
+	}
+	// A pending path may still be the user's original file. Remove only
+	// bytes that could have been installed by an interrupted release.
+	if pending != nil {
+		current, err := f.root.Open(name)
+		if err != nil {
+			return err
+		}
+		digest := sha256.New()
+		_, err = io.Copy(digest, current)
+		if err = errors.Join(err, current.Close()); err != nil {
+			return err
+		}
+		if !slices.Contains(pending, fmt.Sprintf("%x", digest.Sum(nil))) {
+			return nil
+		}
+	}
+	backup := filepath.Join(f.stage, fmt.Sprintf("old-%d", len(f.entries)))
+	if err = f.root.Link(name, backup); err != nil {
+		return err
+	}
+	f.entries = append(f.entries, templateFileChange{name: name, backup: backup})
+	return nil
+}
+
 func (f *templateFileUpdate) apply() error {
 	for _, entry := range f.entries {
 		if err := f.root.MkdirAll(filepath.Dir(entry.name), 0755); err != nil {
 			return errors.Join(err, f.rollback())
 		}
-		if err := f.root.Rename(entry.staged, entry.name); err != nil {
+		var err error
+		if entry.staged == "" {
+			err = f.root.Remove(entry.name)
+		} else {
+			err = f.root.Rename(entry.staged, entry.name)
+		}
+		if err != nil {
 			return errors.Join(err, f.rollback())
 		}
 		f.applied++

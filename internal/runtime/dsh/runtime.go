@@ -238,7 +238,7 @@ func (r *Runtime) Provision(ctx context.Context, req agentruntime.ProvisionReque
 		return err
 	}
 	root := filepath.Dir(layout.WorkspaceRoot)
-	if err := runtimeworkspace.EnsureEmbeddedWorkspace(templateembed.DSHWorkerRoot, layout.WorkspaceRoot); err != nil {
+	if err := runtimeworkspace.EnsureEmbeddedWorkspace(ctx, templateembed.DSHWorkerRoot, layout.WorkspaceRoot); err != nil {
 		return fmt.Errorf("seed DSH worker workspace: %w", err)
 	}
 	overlay := strings.TrimSpace(req.WorkspaceOverlay)

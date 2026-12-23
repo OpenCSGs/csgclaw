@@ -424,6 +424,59 @@ func TestWorkerHeartbeatsExpireHalfOpenSocketWithoutCancellingRun(t *testing.T) 
 	}
 }
 
+func TestWorkerRejectsDigestChangeWithinGeneration(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	peers := make(chan *websocket.Conn, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upgrade := websocket.Upgrader{}
+		if peer, err := upgrade.Upgrade(w, r, nil); err == nil {
+			peers <- peer
+		}
+	}))
+	defer srv.Close()
+	conn, _, err := websocket.DefaultDialer.DialContext(ctx, "ws"+strings.TrimPrefix(srv.URL, "http"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer := <-peers
+	defer peer.Close()
+	if err := peer.SetReadDeadline(time.Now().Add(4 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	exec := executor{engine: workerTestEngine{agents: workerTestAgentCollection{adapter: "codex"}}, start: func(context.Context, string) error { return nil }}
+	done := make(chan error, 1)
+	go func() { done <- exec.connect(ctx, conn, 5*time.Second) }()
+	spec := agentSpec{ID: "agent_1", Adapter: "codex", Generation: 1}
+	send := func() {
+		t.Helper()
+		if err := peer.WriteJSON(frame{Type: "agent.apply", Agent: spec.ID, Spec: &spec}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 2 {
+		send()
+		var reply frame
+		if err := peer.ReadJSON(&reply); err != nil || reply.Type != "applied" || reply.Generation != spec.Generation || reply.TemplateDigest != "" {
+			t.Fatalf("replay: %+v %v", reply, err)
+		}
+	}
+	spec.TemplateDigest = strings.Repeat("a", 64)
+	send()
+	var reply frame
+	if err := peer.ReadJSON(&reply); err == nil {
+		t.Fatalf("acknowledged unapplied digest: %+v", reply)
+	}
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "digest") {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+}
+
 func TestReceiptsAreScopedToCanonicalAgentAndSession(t *testing.T) {
 	exec := executor{state: t.TempDir()}
 	dir := exec.receiptDir("one", "sess")
@@ -444,5 +497,27 @@ func TestReceiptsAreScopedToCanonicalAgentAndSession(t *testing.T) {
 		if err := json.Unmarshal(raw, &page); err != nil || len(page.Data) != tc.want {
 			t.Fatalf("history for %s/%s = %s", tc.agent, tc.session, raw)
 		}
+	}
+}
+
+func TestWorkerRetriesAssignmentAfterStartupFailure(t *testing.T) {
+	spec := agentSpec{ID: "agent_1", Adapter: "codex", Generation: 1}
+	var starts int
+	s := executor{state: t.TempDir(), engine: workerTestEngine{agents: workerTestAgentCollection{adapter: spec.Adapter}}, start: func(context.Context, string) error {
+		starts++
+		if starts == 2 {
+			return errors.New("runtime unavailable")
+		}
+		return nil
+	}}
+	for i, g := range []int64{1, 2, 1, 1} {
+		spec.Generation = g
+		err := s.applyAssignment(t.Context(), spec)
+		if (err != nil) != (i == 1) {
+			t.Fatalf("assignment %d: %v", i, err)
+		}
+	}
+	if starts != 3 {
+		t.Fatalf("expected initial start, failed refresh and one recovery, got %d starts", starts)
 	}
 }

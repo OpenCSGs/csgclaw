@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -46,7 +47,15 @@ func OverlayWorkspaceSubtree(source fs.FS, dir, dstRoot string) error {
 	return copyWorkspaceFS(source, dir, dstRoot, "workspace", overlayFiles)
 }
 
-func EnsureEmbeddedWorkspace(templateRoot, dstRoot string) error {
+type managedInstructionsKey struct{}
+
+// WithManagedInstructions makes a published template authoritative for
+// instruction files, including files intentionally absent from the release.
+func WithManagedInstructions(ctx context.Context) context.Context {
+	return context.WithValue(ctx, managedInstructionsKey{}, true)
+}
+
+func EnsureEmbeddedWorkspace(ctx context.Context, templateRoot, dstRoot string) error {
 	templateRoot = strings.Trim(strings.TrimSpace(templateRoot), "/")
 	if templateRoot == "" {
 		return os.MkdirAll(dstRoot, 0o755)
@@ -54,12 +63,14 @@ func EnsureEmbeddedWorkspace(templateRoot, dstRoot string) error {
 	if _, err := fs.Stat(templateembed.FS(), templateembed.ManifestPath(templateRoot)); err != nil {
 		return fmt.Errorf("stat embedded runtime template manifest %q: %w", templateRoot, err)
 	}
-	mode := seedFiles
-	if templateRoot == templateembed.CodexManagerRoot {
-		mode = seedManagerInstructions
-	}
-	if err := copyWorkspaceFS(templateembed.FS(), pathpkg.Join(templateRoot, templateembed.InstructionsDirName), dstRoot, "embedded instructions", mode); err != nil {
-		return err
+	if managed, _ := ctx.Value(managedInstructionsKey{}).(bool); !managed {
+		mode := seedFiles
+		if templateRoot == templateembed.CodexManagerRoot {
+			mode = seedManagerInstructions
+		}
+		if err := copyWorkspaceFS(templateembed.FS(), pathpkg.Join(templateRoot, templateembed.InstructionsDirName), dstRoot, "embedded instructions", mode); err != nil {
+			return err
+		}
 	}
 	for _, part := range []struct{ source, target string }{
 		{templateembed.SkillsDirName, "skills"},

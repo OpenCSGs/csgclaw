@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"strings"
 
 	"csgclaw/internal/agentengine"
 	"csgclaw/internal/agentengine/agents"
@@ -11,12 +12,23 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+type WorkerGateway struct{ Token, EnrollmentURL string }
+
 // NewWorkerBridge exposes only the loopback routes used by the native
 // harnesses. It uses the same Agent-scoped authorization and model handlers as
 // serve. The Worker listener never exposes Web, IM, or public session routes.
-func NewWorkerBridge(controller *agents.Controller, engine agentengine.Interface, model *llm.Service) http.Handler {
-	h := &Handler{svc: controller, agentEngine: engine, llm: model}
+func NewWorkerBridge(controller *agents.Controller, engine agentengine.Interface, model *llm.Service, gateway ...WorkerGateway) http.Handler {
+	h := &Handler{svc: controller, workspace: controller.Workspace(), agentEngine: engine, llm: model}
 	mux := chi.NewRouter()
+	if len(gateway) == 1 && gateway[0].Token != "" {
+		if base, ok := strings.CutSuffix(gateway[0].EnrollmentURL, "/credential"); ok && base != "" {
+			h.serverAccessToken = gateway[0].Token
+			h.workerGateway = base + "/tools"
+			mux.HandleFunc("/api/v1/opencsg-mcp-gateway/mcp", h.handleOpenCSGMCPGatewayProxy)
+			const path = "/api/v1/agents/{id}/mcp-file-bridge/{server}"
+			mux.HandleFunc(path, h.handleMCPFileBridge)
+		}
+	}
 	// Hosted platform tools that require an IM or application service cannot
 	// be registered here. Operator-provisioned MCP servers are configured
 	// directly in the harness and have their own transport.

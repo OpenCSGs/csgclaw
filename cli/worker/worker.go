@@ -82,7 +82,7 @@ func (c workerCommand) Run(ctx context.Context, cli *command.Context, args []str
 	defer listener.Close()
 	cfg.Server.ListenAddr = listener.Addr().String()
 	cfg.Server.AdvertiseBaseURL = "http://" + listener.Addr().String()
-	cfg.Server.AccessToken = ""
+	cfg.Server.AccessToken = rand.Text()
 	cfg.Server.NoAuth = false
 	controller, err := runtimewiring.NewLocalController(cfg, "", agents.WithPreservedModelDefaults())
 	if err != nil {
@@ -102,7 +102,7 @@ func (c workerCommand) Run(ctx context.Context, cli *command.Context, args []str
 	}
 	engine := agentengine.New(controller)
 	modelService := runtimewiring.NewModelService(cfg, controller, model)
-	bridge := &http.Server{Handler: api.NewWorkerBridge(controller, engine, modelService), ReadHeaderTimeout: 5 * time.Second}
+	bridge := &http.Server{Handler: api.NewWorkerBridge(controller, engine, modelService, api.WorkerGateway{Token: cfg.Server.AccessToken, EnrollmentURL: os.Getenv("AGENT_WORKER_ENROLLMENT_URL")}), ReadHeaderTimeout: 5 * time.Second}
 	defer bridge.Close()
 	go func() { _ = bridge.Serve(listener) }()
 	readToken := func() (string, error) {

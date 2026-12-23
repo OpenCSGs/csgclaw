@@ -105,3 +105,39 @@ func TestTemplateSkillUpdateWaitsForInstallation(t *testing.T) {
 		}
 	}
 }
+
+func TestManagedInstructionRemovalRollback(t *testing.T) {
+	home := t.TempDir()
+	layout := agentruntime.Layout{WorkspaceRoot: filepath.Join(home, "work")}
+	if err := os.MkdirAll(layout.WorkspaceRoot, 0700); err != nil {
+		t.Fatal(err)
+	}
+	old := filepath.Join(layout.WorkspaceRoot, "TOOLS.md")
+	if err := os.WriteFile(old, []byte("previous"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	files, err := newTemplateFileUpdate(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer files.close()
+	src := hub.WorkspaceRef{Path: t.TempDir()}
+	if _, err = files.prepare(WithManagedRelease(t.Context(), nil, nil, []string{"../outside"}, nil), src, layout, false); err == nil {
+		t.Fatal("accepted unsafe previous path")
+	}
+	if _, err = files.prepare(WithManagedRelease(t.Context(), nil, nil, []string{"TOOLS.md"}, nil), src, layout, false); err != nil {
+		t.Fatal(err)
+	}
+	if err = files.apply(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = os.Stat(old); !os.IsNotExist(err) {
+		t.Fatal("withdrawn document still present")
+	}
+	if err = files.rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(old); err != nil || string(data) != "previous" {
+		t.Fatal("lost old document", err)
+	}
+}

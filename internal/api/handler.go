@@ -130,6 +130,7 @@ type Handler struct {
 	advertiseBaseURL             string
 	internalBaseURL              string
 	runtimeDistribution          string
+	workerGateway                string
 	serverAccessToken            string
 	desktopSessionToken          string
 	serverNoAuth                 bool

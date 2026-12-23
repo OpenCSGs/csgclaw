@@ -89,7 +89,7 @@ func (h *Handler) handleMCPFileBridge(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) handleMCPFileBridgeList(w http.ResponseWriter, ctx context.Context, id json.RawMessage, serverName string, serverConfig, bindings map[string]any) {
-	connection, err := loadKnowledgeBaseConnection(ctx)
+	connection, err := h.mcpGatewayConnection(ctx)
 	if err != nil {
 		h.writeMCPFileBridgeError(w, id, -32603, err.Error())
 		return
@@ -141,7 +141,7 @@ func (h *Handler) handleMCPFileBridgeCall(w http.ResponseWriter, ctx context.Con
 		h.writeMCPFileBridgeError(w, id, -32602, "invalid tool arguments")
 		return
 	}
-	connection, err := loadKnowledgeBaseConnection(ctx)
+	connection, err := h.mcpGatewayConnection(ctx)
 	if err != nil {
 		h.writeMCPFileBridgeToolFailure(w, id, err.Error())
 		return
