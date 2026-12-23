@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -41,6 +42,9 @@ func (s *Service) ensureCLI(_ context.Context, appID string) (Installation, erro
 	}
 	now := time.Now().UTC()
 	r := record{Installation: Installation{Kind: KindCLI, InstallationID: id, AppID: appID, Name: pkg.Manifest.Interface.DisplayName, Enabled: true, ResourceEnabled: true, Revision: 1, Status: "needs_configuration", CreatedAt: now, UpdatedAt: now}, Package: pkg, CLI: &cliRecord{ConfigDir: filepath.Join(s.dataRoot, id, "config"), Completed: map[string]CLIOperation{}}}
+	if pkg.Manifest.ManualMCP != "" {
+		r.Name += " (OAuth)"
+	}
 	if err = s.persistLocked(id, &r); err != nil {
 		return Installation{}, err
 	}
@@ -583,6 +587,9 @@ func (s *Service) executeCLI(id string) {
 		cancel()
 		s.mu.Lock()
 		delete(s.cliCancel, session)
+		if e := s.entries[id]; e != nil {
+			e.githubUserCode = ""
+		}
 		removed := s.entries[id] == nil
 		s.mu.Unlock()
 		if removed && r.ScionAgent != "" {
@@ -640,6 +647,10 @@ func (s *Service) executeCLI(id string) {
 			}
 			if !settled {
 				op.ErrorCode = "cleanup_pending"
+			}
+			if op.ErrorCode != "" {
+				// Never log command output, browser links or provider responses.
+				slog.Warn("CLI connector operation failed", "app_id", r.AppID, "installation_id", id, "action", op.Action, "stage", op.FailureStage, "code", op.ErrorCode)
 			}
 			op.URL = ""
 			op.Device = nil

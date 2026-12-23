@@ -42,6 +42,7 @@ type Client struct {
 	OperationID          string
 	Process              func(ProcessRef) error
 	URL                  func(string)
+	GitHubUserCode       func(string)
 	Env                  map[string]string
 	ExcludeEnv           func(string) bool
 	AuthorizationDomains []string
@@ -78,12 +79,15 @@ func AllowedAuthorizationURL(raw string, domains []string) bool {
 	return false
 }
 
+var githubCodePattern = regexp.MustCompile(`(?m)^! First copy your one-time code: ([A-Z0-9]{4}-[A-Z0-9]{4})\r?$`)
+
 type commandOutput struct {
-	mu      sync.Mutex
-	data    bytes.Buffer
-	domains []string
-	notify  func(string)
-	seen    map[string]bool
+	githubUserCode func(string)
+	mu             sync.Mutex
+	data           bytes.Buffer
+	domains        []string
+	notify         func(string)
+	seen           map[string]bool
 }
 
 func (w *commandOutput) Write(data []byte) (int, error) {
@@ -93,6 +97,12 @@ func (w *commandOutput) Write(data []byte) (int, error) {
 		return 0, errors.New("CLI output exceeded limit")
 	}
 	_, _ = w.data.Write(data)
+	if w.githubUserCode != nil {
+		if match := githubCodePattern.FindSubmatch(w.data.Bytes()); match != nil {
+			w.githubUserCode(string(match[1]))
+			w.githubUserCode = nil
+		}
+	}
 	if w.notify != nil {
 		for _, raw := range urlPattern.FindAllString(w.data.String(), -1) {
 			raw = strings.TrimRight(raw, ".,);]")
@@ -119,7 +129,7 @@ func (c Client) Run(ctx context.Context, input io.Reader, args ...string) ([]byt
 	cmd.Dir = c.ConfigDir
 	cmd.Stdin = input
 	configureCommand(cmd)
-	output := &commandOutput{notify: c.URL, domains: c.AuthorizationDomains}
+	output := &commandOutput{githubUserCode: c.GitHubUserCode, notify: c.URL, domains: c.AuthorizationDomains}
 	cmd.Stdout = output
 	cmd.Stderr = output
 	cmd.WaitDelay = 2 * time.Second

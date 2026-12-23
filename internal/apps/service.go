@@ -35,6 +35,7 @@ type record struct {
 }
 
 type entry struct {
+	githubUserCode string // In-memory only, never part of the persisted operation.
 	resourceHealth *resourceHealth
 	record         record
 	generation     uint64
@@ -320,7 +321,7 @@ func clearConnectorOwnedCredentials(config Config, credentials *Credentials) {
 // Create is a convenience for creating a resource and optionally binding it.
 // Public Agent management uses Bind so it cannot implicitly change shared resources.
 func (s *Service) Create(ctx context.Context, agentID string, in CreateRequest) (Installation, error) {
-	if pkg, ok := s.packages[in.AppID]; ok && in.Kind != "" && in.Kind != pkg.Manifest.Kind && !(in.AppID == "feishu" && in.Kind == KindMCP) {
+	if pkg, ok := s.packages[in.AppID]; ok && in.Kind != "" && in.Kind != pkg.Manifest.Kind && !(in.Kind == KindMCP && (in.AppID == "feishu" || pkg.Manifest.ManualMCP != "")) {
 		return Installation{}, ErrInvalid
 	}
 
@@ -355,10 +356,15 @@ func (s *Service) Create(ctx context.Context, agentID string, in CreateRequest) 
 		pkg = copyJSON(pkg)
 		pkg.Manifest.Kind = KindMCP
 		pkg.Manifest.CLI = ""
-		pkg.Manifest.Apps = "./apps.json"
+		if pkg.Manifest.ManualMCP != "" {
+			pkg.Manifest.MCP, pkg.Manifest.ManualMCP = pkg.Manifest.ManualMCP, ""
+			pkg.SkillFiles = nil
+		} else {
+			pkg.Manifest.Apps = "./apps.json"
+			pkg.Apps = map[string]AppReference{in.AppID: {ID: in.AppID, Required: true}}
+		}
 		pkg.Manifest.Skills = ""
 		pkg.CLI = nil
-		pkg.Apps = map[string]AppReference{in.AppID: {ID: in.AppID, Required: true}}
 	}
 	in.Name = strings.TrimSpace(in.Name)
 	in.Config = s.packageConfig(in.AppID, in.Config, in.Credentials)

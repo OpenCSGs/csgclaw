@@ -117,8 +117,9 @@ export function GlobalAppsPanel({
     next.delete("app_resource");
     void navigate({ search: next.toString() }, { replace: true });
   }, [items, loaded, location.search, navigate, requestedResourceID]);
-  const editing =
-    items.find((item) => item.installation_id === (requestedResourceID ?? resourceId ?? localEditingID)) || null;
+  const editing = adding
+    ? null
+    : items.find((item) => item.installation_id === (requestedResourceID ?? resourceId ?? localEditingID)) || null;
   const editingError = editing ? appConnectionError(editing, t) : "";
   const availableDefinitions = definitions.filter(
     (definition) =>
@@ -169,6 +170,15 @@ export function GlobalAppsPanel({
       ? appStatus(item, t)
       : appConnectionError(item, t) || appAuthorizationSummary(item, t) || describe(item);
   };
+  const matchesFeishu =
+    availableDefinitions.some((item) => item.kind === "cli" && item.app_id === "feishu") &&
+    matches(appName("feishu", t), t("feishuCLIIntro"));
+  const suggestions = availableDefinitions.filter(
+    (item) =>
+      item.app_id !== "feishu" &&
+      (item.kind === "cli" || (query && !items.some((app) => app.app_id === item.app_id))) &&
+      matches(item.name, appName(item.app_id, t) + " " + appDescription(item, t)),
+  );
   const filteredItems = items.filter((item) =>
     matches(
       connectorDisplayName(item),
@@ -200,13 +210,11 @@ export function GlobalAppsPanel({
           {t("connectorsLoading")}
         </p>
       ) : null}
-      {loaded && !filteredItems.length && !definitions.some((d) => d.kind === "cli") ? (
+      {loaded && !filteredItems.length && !matchesFeishu && !suggestions.length ? (
         <p className={styles.hint}>{t(query ? "workspaceSearchNoResults" : "appEmptyTitle")}</p>
       ) : null}
       <div className={styles.applicationGrid}>
-        {loaded &&
-        !items.some((item) => item.kind === "cli" && item.app_id === "feishu") &&
-        matches(appName("feishu", t), t("feishuCLIIntro")) ? (
+        {loaded && matchesFeishu ? (
           <button
             type="button"
             className={`${styles.connectorCard} ${styles.connectorOpen}`}
@@ -223,26 +231,23 @@ export function GlobalAppsPanel({
           </button>
         ) : null}
         {loaded &&
-          availableDefinitions
-            .filter((item) => item.kind === "cli" && item.app_id !== "feishu")
-            .filter((item) => matches(connectorDisplayName(item), appDescription(item, t)))
-            .map((item) => (
-              <button
-                key={item.app_id}
-                type="button"
-                className={`${styles.connectorCard} ${styles.connectorOpen}`}
-                onClick={() => setAdding(item)}
-              >
-                <span className={styles.connectorIcon}>
-                  <AppIcon appID={item.app_id} />
-                </span>
-                <span className={styles.connectorCopy}>
-                  <span className={styles.connectorTitle}>{connectorDisplayName(item)}</span>
-                  <span className={styles.connectorDescription}>{appDescription(item, t)}</span>
-                </span>
-                <span className={styles.status}>{t("appStatusNeedsConfiguration")}</span>
-              </button>
-            ))}
+          suggestions.map((item) => (
+            <button
+              key={item.app_id}
+              type="button"
+              className={`${styles.connectorCard} ${styles.connectorOpen}`}
+              onClick={() => setAdding(item)}
+            >
+              <span className={styles.connectorIcon}>
+                <AppIcon appID={item.app_id} />
+              </span>
+              <span className={styles.connectorCopy}>
+                <span className={styles.connectorTitle}>{appName(item.app_id, t, item.name)}</span>
+                <span className={styles.connectorDescription}>{appDescription(item, t)}</span>
+              </span>
+              <span className={styles.status}>{t("appStatusNeedsConfiguration")}</span>
+            </button>
+          ))}
         {filteredItems.map((app) => {
           const cardDescription = description(app);
           return (
@@ -308,7 +313,7 @@ export function GlobalAppsPanel({
                   <AppIcon appID={definition.app_id} />
                 </span>
                 <span className={styles.catalogCopy}>
-                  <strong>{appName(definition.app_id, t)}</strong>
+                  <strong>{appName(definition.app_id, t, definition.name)}</strong>
                   <span className={styles.catalogDescription}>{appDescription(definition, t)}</span>
                 </span>
               </Button>
@@ -324,6 +329,19 @@ export function GlobalAppsPanel({
           t={t}
           onClose={close}
           onChanged={reload}
+          onManualSetup={
+            definition.app_id === "github"
+              ? () =>
+                  setAdding({
+                    ...definition,
+                    kind: "mcp",
+                    name: "GitHub (PAT)",
+                    interface: { ...definition.interface, displayName: "GitHub (PAT)" },
+                    auth_methods: ["bearer"],
+                    oauth_supported: false,
+                  })
+              : undefined
+          }
         />
       ) : definition ? (
         <AppSettingsDialog

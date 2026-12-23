@@ -4,9 +4,35 @@ English | [中文](apps.zh.md)
 
 The UI calls these resources **Connectors**; Plugin packaging, CLI commands, and existing API paths remain unchanged.
 
-Configure GitLab, Feishu, and llm-wiki connections once in **Resources > Connectors**.
+Manage DingTalk, WeCom, Tencent Meeting, GitHub, GitLab, Feishu and CSGScion in **Resources > Connectors**. Configure llm-wiki through the knowledge picker.
 Each resource has a unique name, service address, and protected credentials or credential references.
-Multiple instances of one App type can represent different accounts or deployments.
+MCP resources support multiple instances. Each office CLI below uses one global account.
+
+## Office and development connectors
+
+Choose **Add connector**. The first connection downloads the platform archive and verifies its SHA-256 and CLI version before authorization. Only definitions and instructions ship with the application. GitHub also supports remote MCP through advanced setup.
+
+| Upstream | Sign-in | First read |
+| --- | --- | --- |
+| [DingTalk](https://github.com/DingTalk-Real-AI/dingtalk-workspace-cli) | dws 1.0.73 device flow, subject to organization policy | Today's events |
+| [WeCom](https://github.com/WecomTeam/wecom-cli) | wecom-cli 1.3.6 bot QR pairing | Accessible bot conversations |
+| [Tencent Meeting](https://github.com/TencentCloud/tencentmeeting-cli) | tmeet 1.1.5 browser authorization | Upcoming meetings |
+| [GitHub](https://github.com/cli/cli) | gh 2.92.0 OAuth device flow | Recent pull requests |
+
+Bind the resource to each intended agent. All bindings share upstream permissions, so restrict access at the provider. WeCom bot access is independent of chat channels. Disconnecting clears local bot credentials. Revoke remote access separately in WeCom. Tencent Meeting uses the official CLI credential store, which may share keychain entries with standalone tmeet under the same OS account.
+
+Select **Sign in with GitHub**, copy the one-time code and choose **Authorize on GitHub**. Enter the code on GitHub and return to the dialog for automatic status checks. The code is available only during authorization. GitHub CLI requests `repo`, `read:org` and `gist`. It uses a dedicated config directory but may share the system credential store with local gh. If the store is unavailable, gh can write the token to hosts.yml in the private resource directory. Disconnecting removes that file. Revoking GitHub CLI in GitHub application settings can affect other gh sessions.
+
+Existing PAT resources continue to use remote MCP. For repository-specific permissions, choose **Advanced setup (personal access token)** with `https://api.githubcopilot.com/mcp/`. OAuth and PAT resources have separate agent bindings. CLI manifests can reference the fallback MCP configuration through `manual_mcp`.
+
+All four CLIs support macOS and Linux on amd64 and arm64, and Windows amd64. DingTalk and GitHub also support Windows arm64. If installation fails, look for `CLI connector operation failed` by `installation_id`, `stage` and `code`. Do not copy login links or command output into reports.
+
+## Publishing another preset
+
+1. Screen marketplace candidates for ownership, license, auth, actions and platform coverage. Prefer official MCP servers or CLIs. Treat workflow nodes as action references.
+2. Declare metadata and `interface.websiteURL` in `internal/apps/builtin/<id>/plugin.json`. Reference a single-server `mcp.json` or a `cli.json` with pinned HTTPS URLs and SHA-256 per platform. Set a release's optional `binary` basename when the archived executable has a different name.
+3. Use `${CONFIG_DIR}` for CLI state, restrict authorization domains and verify signed-in and signed-out responses. Prefer `un_auth`. A CLI without logout may instead specify `logout_file`, a single filename within its resource configuration directory.
+4. Localize the catalog and test discovery, installation, sign-in, agent binding, read-only invocation, failure recovery and disconnect. Review checksums and command compatibility on upgrades. Saved resources retain version snapshots.
 
 ## Add and bind
 
@@ -29,7 +55,7 @@ Concurrent changes invalidate the checked draft and require a retry.
 The connector form ends with a tool list that is collapsed by default.
 Testing refreshes it for the current draft; changing the draft hides the previous list until retested.
 App resources connect to existing HTTP or stdio MCP services; CSGClaw does not deploy them.
-Browser OAuth2 remains unsupported.
+The generic MCP form does not support browser OAuth2. CLI connectors can use provider-managed browser or QR authorization.
 Existing local installations are converted once to global resources and bindings, preserving binding IDs, connection intent, and tool names.
 
 ## Access

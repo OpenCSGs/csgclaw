@@ -1,0 +1,26 @@
+{
+  "name": "tencent-meeting",
+  "version": "1.0.0",
+  "description": "List meetings, schedule calls and retrieve meeting minutes.",
+  "author": {
+    "name": "OpenCSG"
+  },
+  "keywords": [
+    "tencent-meeting"
+  ],
+  "kind": "cli",
+  "interface": {
+    "displayName": "Tencent Meeting",
+    "shortDescription": "List meetings, schedule calls and retrieve meeting minutes.",
+    "developerName": "OpenCSG",
+    "category": "Productivity",
+    "brandColor": "#2468F2",
+    "capabilities": [
+      "Read",
+      "Write"
+    ],
+    "websiteURL": "https://github.com/TencentCloud/tencentmeeting-cli"
+  },
+  "cli": "./cli.json",
+  "skills": "./skills"
+}

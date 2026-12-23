@@ -10,6 +10,7 @@ import (
 )
 
 type Archive struct {
+	Binary string `json:"binary,omitempty"`
 	URL    string `json:"url"`
 	SHA256 string `json:"sha256"`
 }
@@ -38,6 +39,7 @@ type Spec struct {
 	ExcludeEnvironment    []string          `json:"exclude_environment,omitempty"`
 	StatusFields          []string          `json:"status_fields,omitempty"`
 	RequestedScopes       string            `json:"requested_scopes,omitempty"`
+	LogoutFile            string            `json:"logout_file,omitempty"`
 	UnAuth                Commands          `json:"un_auth,omitempty"`
 	Disconnect            Commands          `json:"disconnect,omitempty"`
 }
@@ -46,7 +48,11 @@ func (s Spec) Validate() error {
 	if err := s.Install.Validate(); err != nil {
 		return err
 	}
-	if len(s.Auth) > 0 && len(s.UnAuth) == 0 {
+	if s.LogoutFile != "" {
+		if len(s.UnAuth) != 0 || !validBinaryName.MatchString(s.LogoutFile) {
+			return errors.New("invalid local logout file")
+		}
+	} else if len(s.Auth) > 0 && len(s.UnAuth) == 0 {
 		return errors.New("authorized CLI requires a logout command")
 	}
 	if len(s.Status) == 0 || (s.StatusMatch == "" && len(s.StatusMatchJSON) == 0) {
@@ -90,17 +96,23 @@ func (s Spec) Validate() error {
 	}
 	return nil
 }
+
+var validBinaryName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+
 func (s InstallSpec) Validate() error {
 	if s.Version == "" || path.Base(s.Version) != s.Version || strings.ContainsAny(s.Version, "\\") || s.Version == "." || s.Version == ".." {
 		return errors.New("invalid CLI version")
 	}
-	if !regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`).MatchString(s.Executable) {
+	if !validBinaryName.MatchString(s.Executable) {
 		return errors.New("invalid CLI executable")
 	}
 	if len(s.VersionArgs) == 0 || len(s.Releases) == 0 {
 		return errors.New("CLI installation requires releases and version arguments")
 	}
 	for _, archive := range s.Releases {
+		if archive.Binary != "" && !validBinaryName.MatchString(archive.Binary) {
+			return errors.New("invalid archive binary name")
+		}
 		if err := archive.validate(); err != nil {
 			return err
 		}

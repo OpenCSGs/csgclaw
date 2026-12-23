@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -34,6 +36,20 @@ func (s *Service) cliClient(id string, r record) connectorcli.Client {
 	return client
 }
 func (s *Service) checkCLIStatus(ctx context.Context, id string, r record) (bool, json.RawMessage, error) {
+	// gh may fall back to the host keychain even with a separate GH_CONFIG_DIR.
+	// Never treat a machine-wide login as consent for this resource.
+	if r.AppID == "github" {
+		info, err := os.Lstat(filepath.Join(r.CLI.ConfigDir, "hosts.yml"))
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil, nil
+		}
+		if err != nil {
+			return false, nil, err
+		}
+		if !info.Mode().IsRegular() || info.Size() == 0 {
+			return false, nil, nil
+		}
+	}
 	client := s.cliClient(id, r)
 	client.URL = nil
 	data, err := client.Run(ctx, nil, r.Package.CLI.Status...)
@@ -89,7 +105,18 @@ func (s *Service) authorizeCLI(ctx context.Context, id string, r record, token s
 		if err := stage("revoking_authorization"); err != nil {
 			return false, nil, err
 		}
-		if err := workflow.Run(ctx, spec.UnAuth); err != nil {
+		// Some CLIs only support forgetting a local credential. Never accept
+		// a path from saved state that differs from the trusted built-in spec.
+		if spec.LogoutFile != "" {
+			current := s.packages[r.AppID].CLI
+			dir := filepath.Join(s.dataRoot, id, "config")
+			if current == nil || current.LogoutFile != spec.LogoutFile || r.CLI.ConfigDir != dir {
+				return false, nil, ErrInvalid
+			}
+			if err := os.Remove(filepath.Join(dir, spec.LogoutFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return false, nil, err
+			}
+		} else if err := workflow.Run(ctx, spec.UnAuth); err != nil {
 			return false, nil, err
 		}
 		if r.CLI.Operation.Action == "disconnect" {
@@ -117,6 +144,15 @@ func (s *Service) authorizeCLI(ctx context.Context, id string, r record, token s
 		}
 		if err := workflow.Run(ctx, spec.Init); err != nil {
 			return false, nil, err
+		}
+		if r.AppID == "github" {
+			workflow.Client.GitHubUserCode = func(code string) {
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				if e := s.entries[id]; e != nil && e.record.CLI.Operation.SessionID == r.CLI.Operation.SessionID {
+					e.githubUserCode = code
+				}
+			}
 		}
 		if err := workflow.Run(ctx, spec.Auth); err != nil {
 			return false, nil, err

@@ -554,3 +554,75 @@ it("starts OpenCSG authorization without choosing a repository", async () => {
   expect(startCLIOperation).not.toHaveBeenCalled();
   expect(createAppResource).toHaveBeenCalledWith(expect.objectContaining({ credentials: {} }));
 });
+
+it("shows the GitHub device code and browser link only while authorization is pending", async () => {
+  const pending = {
+    ...resource,
+    app_id: "github",
+    name: "GitHub",
+    operation: {
+      ...resource.operation!,
+      stage: "authorization",
+      user_code: "ABCD-1234",
+      authorization_url: "https://github.com/login/device",
+    },
+  };
+  vi.mocked(fetchAppResource).mockResolvedValue({
+    ...pending,
+    authorized: true,
+    status: "connected",
+    operation: undefined,
+  });
+  render(
+    <CLIDialog
+      definition={{ ...definition, app_id: "github", name: "GitHub" }}
+      existing={pending}
+      t={t}
+      onClose={vi.fn()}
+      onChanged={vi.fn()}
+    />,
+  );
+  expect(screen.getByText("ABCD-1234")).toBeVisible();
+  expect(screen.getByRole("link", { name: "Authorize on GitHub" })).toHaveAttribute(
+    "href",
+    "https://github.com/login/device",
+  );
+  expect(await screen.findByRole("button", { name: "Disconnect" })).toBeEnabled();
+  expect(screen.queryByText("ABCD-1234")).not.toBeInTheDocument();
+});
+
+it("copies just the GitHub device code, reports errors and supports retry", async () => {
+  const user = userEvent.setup();
+  const pending = {
+    ...resource,
+    app_id: "github",
+    operation: {
+      ...resource.operation!,
+      stage: "authorization",
+      user_code: "ABCD-1234",
+      authorization_url: "https://github.com/login/device",
+    },
+  };
+  vi.mocked(fetchAppResource).mockResolvedValue(pending);
+  render(
+    <CLIDialog
+      definition={{ ...definition, app_id: "github", name: "GitHub" }}
+      existing={pending}
+      t={t}
+      onClose={vi.fn()}
+      onChanged={vi.fn()}
+    />,
+  );
+  const write = vi.spyOn(navigator.clipboard, "writeText").mockRejectedValueOnce(new Error("denied"));
+  try {
+    const button = screen.getByRole("button", { name: "Copy" });
+    await user.click(button);
+    expect(await screen.findByText(t("copyTextFailed"))).toBeVisible();
+    await user.click(button);
+    expect(write).toHaveBeenLastCalledWith("ABCD-1234");
+    expect(await screen.findByRole("button", { name: "Copied" })).toBeVisible();
+    expect(screen.queryByText(t("copyTextFailed"))).not.toBeInTheDocument();
+  } finally {
+    write.mockRestore();
+  }
+});

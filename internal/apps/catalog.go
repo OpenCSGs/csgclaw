@@ -24,6 +24,10 @@ func (s *Service) Definition(appID string) (Definition, error) {
 		return Definition{}, ErrNotFound
 	}
 	if pkg.Manifest.Kind == KindCLI {
+		schema := map[string]any{"type": "object", "properties": map[string]any{}}
+		if pkg.MCP != nil {
+			schema = configSchema(appID, pkg.MCP.config())
+		}
 		methods := []string{"none"}
 		if appID == scionAppID {
 			methods = []string{"opencsg_login"}
@@ -31,11 +35,14 @@ func (s *Service) Definition(appID string) (Definition, error) {
 			methods = []string{"command"}
 		}
 
+		if pkg.MCP != nil {
+			methods = append(methods, pkg.MCP.AuthMethods...)
+		}
 		return Definition{
 			AppID: appID, Kind: KindCLI, Name: pkg.Manifest.Interface.DisplayName,
 			Description: pkg.Manifest.Description, Interface: pkg.Manifest.Interface,
 			Version: pkg.Manifest.Version, AuthMethods: methods, OAuthSupported: appID == scionAppID || len(pkg.CLI.AuthorizationDomains) > 0 && len(pkg.CLI.Auth) > 0,
-			ConfigSchema: map[string]any{"type": "object", "properties": map[string]any{}},
+			ConfigSchema: schema,
 		}, nil
 	}
 	authMethods := pkg.MCP.AuthMethods

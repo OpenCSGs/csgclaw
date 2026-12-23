@@ -2,7 +2,7 @@ import profileFormLayoutStyles from "@/components/business/ProfileControls/Profi
 import { ResourceList, ResourceListCard, ResourceStatus } from "@/components/business/ResourceListCard";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { ArrowUpRight, BookOpen, Plus, RefreshCw } from "lucide-react";
+import { ArrowUpRight, BookOpen, Plus, RefreshCw, Video, MessagesSquare, Send } from "lucide-react";
 import {
   InlineError,
   Button,
@@ -335,7 +335,7 @@ export function AgentAppsPanel({
                   </>
                 ) : null}
               </div>
-              {selected.kind !== "cli" || selected.app_id === "scion" ? (
+              {selected.kind !== "cli" || selected.app_id !== "feishu" ? (
                 <Button
                   size="md"
                   variant="danger"
@@ -585,6 +585,9 @@ export function AppIcon({ appID }: { appID: string }) {
   if (appID === "gitlab") return <ConnectorGitLabIcon size={30} className={styles.gitlabIcon} aria-hidden="true" />;
   if (appID === "feishu") return <img className="rounded-sm" src="icons/feishu.png" width={28} height={28} alt="" />;
   if (appID === "scion") return <img src="icons/csgscion.svg" width={28} height={26} alt="" />;
+  if (appID === "wecom") return <MessagesSquare size={22} aria-hidden="true" />;
+  if (appID === "dingtalk") return <Send size={22} aria-hidden="true" />;
+  if (appID === "tencent-meeting") return <Video size={22} aria-hidden="true" />;
   if (appID === "github") return <img src="icons/github.svg" width={28} height={28} alt="" />;
   if (appID === "llm-wiki") return <BookOpen size={22} aria-hidden="true" />;
   return <ConnectorBoxesIcon size={22} aria-hidden="true" />;

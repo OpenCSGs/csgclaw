@@ -1,0 +1,26 @@
+{
+  "name": "dingtalk",
+  "version": "1.0.0",
+  "description": "Search documents and manage calendars, messages and approvals.",
+  "author": {
+    "name": "OpenCSG"
+  },
+  "keywords": [
+    "dingtalk"
+  ],
+  "kind": "cli",
+  "interface": {
+    "displayName": "DingTalk",
+    "shortDescription": "Search documents and manage calendars, messages and approvals.",
+    "developerName": "OpenCSG",
+    "category": "Productivity",
+    "brandColor": "#0089FF",
+    "capabilities": [
+      "Read",
+      "Write"
+    ],
+    "websiteURL": "https://github.com/DingTalk-Real-AI/dingtalk-workspace-cli"
+  },
+  "cli": "./cli.json",
+  "skills": "./skills"
+}

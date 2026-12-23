@@ -21,15 +21,25 @@ export function appName(appID: string, t: TranslateFn, fallback?: string): strin
   if (appID === "feishu") return t("appFeishuName");
   if (appID === "llm-wiki") return t("appWikiName");
   if (appID === "scion") return scionName;
+  if (appID === "github") return "GitHub";
+  if (appID === "dingtalk") return t("appDingTalkName");
+  if (appID === "wecom") return t("appWeComName");
+  if (appID === "tencent-meeting") return t("appTencentMeetingName");
   if (appID === "gitlab") return "GitLab";
   return fallback || appID;
 }
 
 export function appDescription(app: AppDefinition, t: TranslateFn): string {
   if (app.app_id === "scion") return t("scionCLIDescription");
-  const key = { gitlab: "appGitLabDescription", feishu: "appFeishuDescription", "llm-wiki": "appWikiDescription" }[
-    app.app_id
-  ];
+  const key = {
+    github: "appGitHubDescription",
+    dingtalk: "appDingTalkDescription",
+    wecom: "appWeComDescription",
+    "tencent-meeting": "appTencentMeetingDescription",
+    gitlab: "appGitLabDescription",
+    feishu: "appFeishuDescription",
+    "llm-wiki": "appWikiDescription",
+  }[app.app_id];
   return key ? t(key) : app.interface?.shortDescription || app.description;
 }
 

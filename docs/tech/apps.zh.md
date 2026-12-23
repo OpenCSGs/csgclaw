@@ -4,8 +4,34 @@
 
 界面统一使用“连接器（Connector）”；内部 Plugin 包结构、CLI 命令和现有 API 路径保持不变。
 
-在 **资源 > 连接器** 中统一配置 GitLab、飞书和 llm-wiki 连接。
-每个全局实例有独立名称、服务地址和受保护的凭据或凭据引用，同一种 App 可以配置多个账户或服务实例。
+在 **资源 > 连接器** 中管理钉钉、企业微信、腾讯会议、GitHub、GitLab、飞书和 CSGScion。llm-wiki 通过知识库入口配置。
+每个全局实例有独立名称、服务地址和受保护的凭据或凭据引用，MCP 连接器可以创建多个服务实例。下列 CLI 连接器每种共用一个全局账号。
+
+## 办公与研发连接器
+
+在「添加连接器」中选择服务。首次连接时，CSGClaw 按操作系统、架构下载固定版本的 CLI，验证 SHA-256 和版本后再启动授权。安装包只包含连接器声明和使用说明。GitHub 的高级配置仍可直接使用远程 MCP。
+
+| 连接器与上游 | 授权 | 建议的首次验证 |
+| --- | --- | --- |
+| [钉钉](https://github.com/DingTalk-Real-AI/dingtalk-workspace-cli) | dws 1.0.73 设备授权，组织需开放 CLI | 查询今天的日程 |
+| [企业微信](https://github.com/WecomTeam/wecom-cli) | wecom-cli 1.3.6 扫码绑定智能机器人 | 列出机器人可访问的会话 |
+| [腾讯会议](https://github.com/TencentCloud/tencentmeeting-cli) | tmeet 1.1.5 浏览器授权 | 查询即将开始的会议 |
+| [GitHub](https://github.com/cli/cli) | gh 2.92.0 OAuth 设备授权 | 列出指定仓库最近的拉取请求 |
+
+授权后，在目标智能体的「连接器」中选择「从资源添加」。同一资源的智能体共享上游账号权限，启停绑定控制整个连接器。若只需读取，请在上游限制权限。企业微信连接器与接收聊天消息的渠道独立。断开企业微信会清除本地机器人凭据，如需撤销远端授权请在企业微信中操作。腾讯会议使用官方 CLI 的凭据存储，同一系统账号下的独立 tmeet 安装可能共享钥匙串记录。
+
+选择「使用 GitHub 登录」，复制一次性设备码，点击「前往 GitHub 授权」并在 GitHub 输入设备码。返回后连接器自动检查状态。设备码仅在当前授权期间显示。GitHub CLI 请求 `repo`、`read:org`、`gist`，使用独立配置目录，但可能与本机 gh 共享系统钥匙串。系统凭据存储不可用时，gh 可能将令牌写入资源私有目录的 hosts.yml。断开会删除此文件，若要撤销 GitHub CLI 的授权，请前往 GitHub 应用设置，并注意对其他 gh 会话的影响。
+
+已有 PAT 资源继续使用远程 MCP。若要限制到指定仓库，可选择「高级配置（个人访问令牌）」并使用 `https://api.githubcopilot.com/mcp/`。OAuth 和 PAT 为独立资源，切换时需重新选择智能体绑定。CLI 包可通过 `manual_mcp` 声明备用 MCP 配置。
+
+四个 CLI 均提供 macOS 和 Linux 的 amd64、arm64 包及 Windows amd64 包，钉钉和 GitHub 另支持 Windows arm64。校验失败会停止安装。排查时按 `installation_id`、`stage` 和 `code` 查询 `CLI connector operation failed` 日志，无需复制授权链接或命令输出。
+
+## 新连接器上架流程
+
+1. 从市场收集候选，记录维护者、来源、许可证、鉴权、动作和平台范围。优先选官方 MCP 或 CLI。WorkBuddy 的技能说明可映射到 Skills，n8n 节点和 Composio 动作用作能力参考，不能直接作为本地可执行包。
+2. 在 `internal/apps/builtin/<id>/plugin.json` 中填写名称、版本、分类、能力和 `interface.websiteURL`。选择 `mcp.json` 或 `cli.json`。MCP 声明单一服务、默认地址与鉴权。CLI 声明每个平台的 HTTPS 下载地址和摘要。压缩包内程序名与安装名不同的，可在对应 release 指定 `binary` 文件名。
+3. 将 CLI 配置定向至 `${CONFIG_DIR}`，限制授权域名，检查已登录与未登录两种状态。优先使用 `un_auth` 命令。没有退出命令的工具可声明互斥的 `logout_file`，只允许配置目录内的单个文件名。凭据不得进入声明、Skills 或日志。
+4. 补充中英文描述和测试，验证目录发现、首次安装、授权、绑定、只读调用、失败恢复和断开。升级时复核上游发布包、摘要、授权输出与命令兼容性。已保存的资源保留原版本快照。
 
 ## 配置资源与添加到 Agent
 
@@ -27,7 +53,7 @@ GitLab 测试会先通过实例的 `/api/v4/user` 验证填写的 PAT，再检�
 验证失败时保留原配置与现有连接；上游不可用时仍可停用或移除连接器。
 验证期间配置被其他操作修改时，本次保存会被拒绝，需要重新验证。
 App 连接已有的 HTTP 或 stdio MCP 服务，CSGClaw 不负责部署该服务。
-浏览器 OAuth2 仍未实现。
+通用 MCP 表单暂不支持浏览器 OAuth2。CLI 可调用上游工具的扫码或浏览器授权流程。
 已有本地安装记录会一次性转换为全局资源与绑定，保留绑定 ID、连接意图和工具名称。
 
 ## 访问方式

@@ -1,6 +1,7 @@
 import { createUUID } from "@/shared/lib/uuid";
 import { useEffect, useRef, useState } from "react";
-import { CircleAlert, Info, LoaderCircle } from "lucide-react";
+import { writeTextToClipboard } from "@/shared/lib/clipboard";
+import { Check, Copy, CircleAlert, Info, LoaderCircle } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import {
   createAppResource,
@@ -30,12 +31,32 @@ import type { TranslateFn } from "@/models/conversations";
 import { localizeAPIError } from "@/shared/i18n";
 import { prepareOAuthNavigation } from "@/shared/platform/externalNavigation";
 import { errorMessage } from "@/api/client";
-import { appDescription, connectorDisplayName } from "../appForm";
+import { appDescription, appName, connectorDisplayName } from "../appForm";
 import { appStatus, appConnectionError, appAuthorizationSummary, cliIdentityAuthorized } from "../appStatus";
 import styles from "../AgentAppsPanel.module.css";
 import stepPending from "./assets/step-pending.svg";
 import stepCurrent from "./assets/step-current.svg";
 import stepCompleted from "./assets/step-completed.svg";
+
+function GitHubDeviceCode({ code, t }: { code: string; t: TranslateFn }) {
+  const [copied, setCopied] = useState<boolean>();
+  useEffect(() => {
+    if (copied === undefined) return;
+    const timer = window.setTimeout(() => setCopied(undefined), 2500);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+
+  return (
+    <div className="flex flex-wrap items-center gap-3">
+      <code className="select-all text-xl font-semibold tracking-widest">{code}</code>
+      <Button size="sm" variant="secondaryGray" onClick={async () => setCopied(await writeTextToClipboard(code))}>
+        {copied ? <Check size={16} aria-hidden="true" /> : <Copy size={16} aria-hidden="true" />}
+        {t(copied ? "copiedToClipboard" : "copyToClipboard")}
+      </Button>
+      {copied === false ? <span role="alert">{t("copyTextFailed")}</span> : null}
+    </div>
+  );
+}
 
 type Props = {
   definition: AppDefinition;
@@ -43,10 +64,12 @@ type Props = {
   t: TranslateFn;
   onClose: () => void;
   onChanged: () => Promise<unknown>;
+  onManualSetup?: () => void;
   onScionConnected?: () => Promise<unknown>;
 };
 
-export function CLIDialog({ definition, existing, t, onClose, onChanged, onScionConnected }: Props) {
+export function CLIDialog({ definition, existing, t, onClose, onChanged, onScionConnected, onManualSetup }: Props) {
+  const github = definition.app_id === "github";
   const feishu = definition.app_id === "feishu";
   const scion = definition.app_id === "scion";
   const [resource, setResource] = useState(existing);
@@ -218,10 +241,8 @@ export function CLIDialog({ definition, existing, t, onClose, onChanged, onScion
       <DialogContent className={scion ? styles.scionDialog : styles.settingsDialog} scrollBody={scion}>
         <DialogHeader>
           <div>
-            <DialogTitle>{connectorDisplayName(definition)}</DialogTitle>
-            <DialogDescription>
-              {feishu ? t("feishuCLIIntro") : scion ? appDescription(definition, t) : definition.description}
-            </DialogDescription>
+            <DialogTitle>{appName(definition.app_id, t, definition.name)}</DialogTitle>
+            <DialogDescription>{feishu ? t("feishuCLIIntro") : appDescription(definition, t)}</DialogDescription>
           </div>
           <DialogCloseButton label={t("close")} variant="tertiaryGray" size="sm" iconOnly />
         </DialogHeader>
@@ -258,6 +279,16 @@ export function CLIDialog({ definition, existing, t, onClose, onChanged, onScion
           </div>
           {cleanupPending && !active && operation?.failure_stage && stages[operation.failure_stage] ? (
             <p className={styles.hint}>{t("cliCleanupFailedStage", { stage: t(stages[operation.failure_stage]) })}</p>
+          ) : null}
+          {github && !active && !cleanupPending ? (
+            <div className="flex flex-col items-start gap-3">
+              <p className={styles.hint}>{t(ready ? "appGitHubDisconnectHint" : "appGitHubLoginHint")}</p>
+              {onManualSetup ? (
+                <Button variant="linkGray" size="sm" disabled={actionPending} onClick={onManualSetup}>
+                  {t("appGitHubManual")}
+                </Button>
+              ) : null}
+            </div>
           ) : null}
           {scion && !active ? <p className={styles.hint}>{t("scionCLILoginHint")}</p> : null}
           {feishu && !cleanupPending ? (
@@ -324,7 +355,13 @@ export function CLIDialog({ definition, existing, t, onClose, onChanged, onScion
               })}
             </section>
           ) : null}
-          {operation?.authorization_url && active ? (
+          {github && active && !cancellingSession && operation?.user_code ? (
+            <section className={styles.authorizationSteps} role="status">
+              <p>{t("appGitHubDeviceHint")}</p>
+              <GitHubDeviceCode key={operation.session_id} code={operation.user_code} t={t} />
+            </section>
+          ) : null}
+          {!github && operation?.authorization_url && active ? (
             <div className="flex flex-col items-start gap-3">
               {(!feishu || showQRCode) && (
                 <QRCodeSVG
@@ -399,16 +436,16 @@ export function CLIDialog({ definition, existing, t, onClose, onChanged, onScion
               <Button disabled={actionPending} onClick={() => void cancel()}>
                 {t("cancel")}
               </Button>
-              {!feishu && operation?.authorization_url ? (
+              {!feishu && operation?.authorization_url && (!github || (operation.user_code && !cancellingSession)) ? (
                 <div className={styles.cliFooterActions}>
-                  <a
+                  <LinkButton
+                    variant="primary"
                     href={operation.authorization_url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="btn btn-primary btn-md"
                   >
-                    {t("cliAuthorize")}
-                  </a>
+                    {t(github ? "appGitHubAuthorize" : "cliAuthorize")}
+                  </LinkButton>
                 </div>
               ) : null}
             </>
@@ -436,7 +473,9 @@ export function CLIDialog({ definition, existing, t, onClose, onChanged, onScion
                   disabled={actionPending}
                   onClick={() => void run("connect")}
                 >
-                  {t(feishu ? "feishuCLIConnect" : scion ? "scionCLIConnect" : "appConnect")}
+                  {t(
+                    feishu ? "feishuCLIConnect" : scion ? "scionCLIConnect" : github ? "appGitHubLogin" : "appConnect",
+                  )}
                 </Button>
               ) : null}
             </>

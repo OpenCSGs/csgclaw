@@ -1,0 +1,27 @@
+{
+  "name": "github",
+  "version": "1.1.0",
+  "description": "Sign in with GitHub to access repositories, issues, pull requests and Actions.",
+  "author": {
+    "name": "OpenCSG"
+  },
+  "keywords": [
+    "github"
+  ],
+  "kind": "cli",
+  "interface": {
+    "displayName": "GitHub",
+    "shortDescription": "Sign in with GitHub to access repositories, issues, pull requests and Actions.",
+    "developerName": "OpenCSG",
+    "category": "Developer Tools",
+    "brandColor": "#24292F",
+    "capabilities": [
+      "Read",
+      "Write"
+    ],
+    "websiteURL": "https://github.com/cli/cli"
+  },
+  "cli": "./cli.json",
+  "manual_mcp": "./mcp.json",
+  "skills": "./skills"
+}

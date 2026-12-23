@@ -185,7 +185,7 @@ func TestInstallerUsesDeclaredDistribution(t *testing.T) {
 	gz := gzip.NewWriter(&archive)
 	writer := tar.NewWriter(gz)
 	binary := []byte("#!/bin/sh\nprintf 'fixture 2.0.0\\n'\n")
-	if err := writer.WriteHeader(&tar.Header{Name: "release/fixture", Mode: 0700, Typeflag: tar.TypeReg, Size: int64(len(binary))}); err != nil {
+	if err := writer.WriteHeader(&tar.Header{Name: "release/fixture-macOS-Intel", Mode: 0700, Typeflag: tar.TypeReg, Size: int64(len(binary))}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := writer.Write(binary); err != nil {
@@ -201,7 +201,7 @@ func TestInstallerUsesDeclaredDistribution(t *testing.T) {
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { downloads.Add(1); _, _ = w.Write(archive.Bytes()) }))
 	defer server.Close()
 	digest := sha256.Sum256(archive.Bytes())
-	spec := InstallSpec{Version: "2.0.0", Executable: "fixture", VersionArgs: []string{"--version"}, Releases: map[string]Archive{runtime.GOOS + "-" + runtime.GOARCH: {URL: server.URL + "/fixture.tar.gz", SHA256: hex.EncodeToString(digest[:])}}}
+	spec := InstallSpec{Version: "2.0.0", Executable: "fixture", VersionArgs: []string{"--version"}, Releases: map[string]Archive{runtime.GOOS + "-" + runtime.GOARCH: {Binary: "fixture-macOS-Intel", URL: server.URL + "/fixture.tar.gz", SHA256: hex.EncodeToString(digest[:])}}}
 	installer := Installer{Root: t.TempDir(), Client: server.Client(), Spec: spec}
 	installed, err := installer.Install(context.Background(), nil)
 	if err != nil {
@@ -224,5 +224,25 @@ func TestInstallerUsesDeclaredDistribution(t *testing.T) {
 	}
 	if downloads.Load() != 2 {
 		t.Fatal("modified executable was not repaired")
+	}
+}
+
+func TestArchiveBinaryAndLocalLogoutValidation(t *testing.T) {
+	spec := Spec{Install: InstallSpec{Executable: "tool", Version: "1.0", VersionArgs: []string{"--version"}, Releases: map[string]Archive{"test": {URL: "https://example.test/tool.tgz", SHA256: fmt.Sprintf("%064d", 0), Binary: "tool-linux"}}}, Auth: Commands{{Args: []string{"login"}}}, Status: []string{"status"}, StatusMatch: "^ok$", LogoutFile: "credentials.enc"}
+	if err := spec.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"..", "../outside", "a/b", `a\b`, "/tmp/token", "."} {
+		spec.LogoutFile = name
+		if err := spec.Validate(); err == nil {
+			t.Errorf("accepted logout path %q", name)
+		}
+	}
+	spec.LogoutFile = "credentials.enc"
+	archive := spec.Install.Releases["test"]
+	archive.Binary = "../tool"
+	spec.Install.Releases["test"] = archive
+	if err := spec.Validate(); err == nil {
+		t.Error("accepted binary path")
 	}
 }

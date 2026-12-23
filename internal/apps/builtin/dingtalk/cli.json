@@ -1,0 +1,74 @@
+{
+  "install": {
+    "executable": "dws",
+    "version": "1.0.73",
+    "version_args": [
+      "version"
+    ],
+    "releases": {
+      "linux-amd64": {
+        "url": "https://github.com/DingTalk-Real-AI/dingtalk-workspace-cli/releases/download/v1.0.73/dws-linux-amd64.tar.gz",
+        "sha256": "6234addaf2f46f077b3e7b1f25ec488cc0de6efa440164c72d4133b9353ec325"
+      },
+      "linux-arm64": {
+        "url": "https://github.com/DingTalk-Real-AI/dingtalk-workspace-cli/releases/download/v1.0.73/dws-linux-arm64.tar.gz",
+        "sha256": "246735f0301f440e7f0539ec37f5a36da8d552a96a51bf340abf779b035b4874"
+      },
+      "windows-amd64": {
+        "url": "https://github.com/DingTalk-Real-AI/dingtalk-workspace-cli/releases/download/v1.0.73/dws-windows-amd64.zip",
+        "sha256": "a90d6322215adcadd8e3e340300731b6f706683741e1556b2c8ecf9fe330e0b4"
+      },
+      "windows-arm64": {
+        "url": "https://github.com/DingTalk-Real-AI/dingtalk-workspace-cli/releases/download/v1.0.73/dws-windows-arm64.zip",
+        "sha256": "d6c784ab7d3b924b3674955bcd7db403b33744c6e326cfc6f62d1819cfacf191"
+      },
+      "darwin-amd64": {
+        "url": "https://github.com/DingTalk-Real-AI/dingtalk-workspace-cli/releases/download/v1.0.73/dws-darwin-amd64.tar.gz",
+        "sha256": "fdc3c7bbe7739f5fc33975fef030daf8b558797e3c05c098331e7840ccd0f884"
+      },
+      "darwin-arm64": {
+        "url": "https://github.com/DingTalk-Real-AI/dingtalk-workspace-cli/releases/download/v1.0.73/dws-darwin-arm64.tar.gz",
+        "sha256": "82f826bef292f54b34f216a60e880234a5d794142e90d9c239b208a912d40a6d"
+      }
+    }
+  },
+  "environment": {
+    "DWS_CONFIG_DIR": "${CONFIG_DIR}",
+    "DWS_DISABLE_KEYCHAIN": "1"
+  },
+  "exclude_environment": [
+    "DWS_*"
+  ],
+  "authorization_domains": [
+    "dingtalk.com"
+  ],
+  "auth": [
+    {
+      "args": [
+        "auth",
+        "login",
+        "--device",
+        "--no-browser",
+        "--yes"
+      ],
+      "authorization_url_pattern": "(?i)user_?code(=|%3d)"
+    }
+  ],
+  "status": [
+    "auth",
+    "status",
+    "--readonly",
+    "--format",
+    "json"
+  ],
+  "status_match_json": [
+    {
+      "/authenticated": true
+    }
+  ],
+  "un_auth": [
+    "auth",
+    "logout",
+    "--yes"
+  ]
+}

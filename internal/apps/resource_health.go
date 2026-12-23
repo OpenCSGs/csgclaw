@@ -29,6 +29,10 @@ func (s *Service) CheckResource(ctx context.Context, id string, force bool) (Ins
 	}
 	if e.record.Kind == KindCLI || !e.record.Enabled {
 		out := s.viewLocked(e)
+		// Only the global resource detail request receives a pending device code.
+		if e.githubUserCode != "" && activeCLI(e.record.CLI.Operation) && !e.record.CLI.Operation.Cancelled && out.Operation != nil && out.Operation.Stage == "authorization" && out.Operation.URL != "" {
+			out.Operation.UserCode = e.githubUserCode
+		}
 		s.mu.Unlock()
 		return out, nil
 	}

@@ -41,6 +41,7 @@ type Interface struct {
 }
 
 type Manifest struct {
+	ManualMCP   string            `json:"manual_mcp,omitempty"`
 	Kind        string            `json:"kind,omitempty"`
 	MCP         string            `json:"mcp,omitempty"`
 	CLI         string            `json:"cli,omitempty"`

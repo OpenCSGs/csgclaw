@@ -1,0 +1,13 @@
+{
+  "auth_methods": [
+    "bearer"
+  ],
+  "mcpServers": {
+    "github": {
+      "transport": "http",
+      "url": "https://api.githubcopilot.com/mcp/",
+      "auth_mode": "bearer",
+      "token_prefix": "Bearer "
+    }
+  }
+}

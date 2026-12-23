@@ -1,0 +1,59 @@
+{
+  "install": {
+    "executable": "tmeet",
+    "version": "1.1.5",
+    "version_args": [
+      "--version"
+    ],
+    "releases": {
+      "darwin-arm64": {
+        "url": "https://registry.npmjs.org/@tencentcloud/tmeet/-/tmeet-1.1.5.tgz",
+        "sha256": "a3ef5707424d51965877980706ea6d6780cb154eab418fb072ab94d39587a66f",
+        "binary": "tmeet-macOS-AppleSilicon"
+      },
+      "darwin-amd64": {
+        "url": "https://registry.npmjs.org/@tencentcloud/tmeet/-/tmeet-1.1.5.tgz",
+        "sha256": "a3ef5707424d51965877980706ea6d6780cb154eab418fb072ab94d39587a66f",
+        "binary": "tmeet-macOS-Intel"
+      },
+      "linux-arm64": {
+        "url": "https://registry.npmjs.org/@tencentcloud/tmeet/-/tmeet-1.1.5.tgz",
+        "sha256": "a3ef5707424d51965877980706ea6d6780cb154eab418fb072ab94d39587a66f",
+        "binary": "tmeet-Linux-ARM64"
+      },
+      "linux-amd64": {
+        "url": "https://registry.npmjs.org/@tencentcloud/tmeet/-/tmeet-1.1.5.tgz",
+        "sha256": "a3ef5707424d51965877980706ea6d6780cb154eab418fb072ab94d39587a66f",
+        "binary": "tmeet-Linux-x86_64"
+      },
+      "windows-amd64": {
+        "url": "https://registry.npmjs.org/@tencentcloud/tmeet/-/tmeet-1.1.5.tgz",
+        "sha256": "a3ef5707424d51965877980706ea6d6780cb154eab418fb072ab94d39587a66f",
+        "binary": "tmeet-Windows-x86_64.exe"
+      }
+    }
+  },
+  "environment": {
+    "TMEET_CLI_CONFIG_DIR": "${CONFIG_DIR}"
+  },
+  "exclude_environment": [
+    "TMEET_CLI_*"
+  ],
+  "authorization_domains": [
+    "meeting.tencent.com"
+  ],
+  "auth": [
+    "auth",
+    "login",
+    "--no-browser"
+  ],
+  "status": [
+    "auth",
+    "status"
+  ],
+  "status_match": "(?m)^Logged in\\s*$",
+  "un_auth": [
+    "auth",
+    "logout"
+  ]
+}

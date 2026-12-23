@@ -108,21 +108,8 @@ func readPackage(source fs.FS) (pluginPackage, error) {
 		}
 		switch pkg.Manifest.Kind {
 		case KindMCP:
-			if pkg.Manifest.CLI != "" || pkg.Manifest.MCP == "" {
+			if pkg.Manifest.CLI != "" || pkg.Manifest.MCP == "" || pkg.Manifest.ManualMCP != "" {
 				return pkg, fmt.Errorf("MCP package requires only an MCP configuration")
-			}
-			if err := read(pkg.Manifest.MCP, &pkg.MCP); err != nil {
-				return pkg, err
-			}
-			if pkg.MCP == nil || len(pkg.MCP.Servers) != 1 {
-				return pkg, fmt.Errorf("MCP package must define one server")
-			}
-			config := normalizeConfig(pkg.MCP.config(), pkg.Manifest.Name)
-			if err := validateConfig(config, pkg.Manifest.Name); err != nil {
-				return pkg, err
-			}
-			if len(pkg.MCP.AuthMethods) == 0 {
-				pkg.MCP.AuthMethods = []string{"none", "bearer", "header", "env"}
 			}
 		case KindCLI:
 			if pkg.Manifest.MCP != "" || pkg.Manifest.CLI == "" {
@@ -140,6 +127,25 @@ func readPackage(source fs.FS) (pluginPackage, error) {
 			}
 		default:
 			return pkg, fmt.Errorf("unsupported connector kind")
+		}
+		mcpRef := pkg.Manifest.MCP
+		if pkg.Manifest.Kind == KindCLI {
+			mcpRef = pkg.Manifest.ManualMCP
+		}
+		if mcpRef != "" {
+			if err := read(mcpRef, &pkg.MCP); err != nil {
+				return pkg, err
+			}
+			if pkg.MCP == nil || len(pkg.MCP.Servers) != 1 {
+				return pkg, fmt.Errorf("MCP package must define one server")
+			}
+			config := normalizeConfig(pkg.MCP.config(), pkg.Manifest.Name)
+			if err := validateConfig(config, pkg.Manifest.Name); err != nil {
+				return pkg, err
+			}
+			if len(pkg.MCP.AuthMethods) == 0 {
+				pkg.MCP.AuthMethods = []string{"none", "bearer", "header", "env"}
+			}
 		}
 	}
 	if len(pkg.Manifest.Skills) > 0 {

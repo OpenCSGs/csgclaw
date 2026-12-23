@@ -663,3 +663,51 @@ describe.each(["en", "zh"] as const)("CLI connector status in %s", (locale) => {
     },
   );
 });
+
+it.each([
+  ["wecom", "企业微信", "WeCom"],
+  ["dingtalk", "钉钉", "DingTalk"],
+  ["tencent-meeting", "腾讯会议", "Tencent Meeting"],
+])("opens %s from localized search before installation", async (app_id, title, name) => {
+  const fetch = vi.fn(async (url: string) =>
+    Response.json({ items: String(url).endsWith("catalog") ? [{ ...definition, app_id, name, kind: "cli" }] : [] }),
+  );
+  vi.stubGlobal("fetch", fetch);
+  const user = userEvent.setup();
+  render(
+    <MemoryRouter>
+      <GlobalAppsPanel embedded search={title} t={createTranslator("zh")} />
+    </MemoryRouter>,
+  );
+  await user.click(await screen.findByRole("button", { name: new RegExp(title) }));
+  expect(within(screen.getByRole("dialog")).getByRole("heading", { name: title })).toBeVisible();
+  expect(fetch.mock.calls.every(([url]) => !String(url).includes("operations"))).toBe(true);
+});
+
+it("offers GitHub sign-in by default and keeps the MCP preset under advanced setup", async () => {
+  const url = "https://api.githubcopilot.com/mcp/";
+  const github = {
+    ...definition,
+    app_id: "github",
+    kind: "cli",
+    name: "GitHub",
+    auth_methods: ["command"],
+    oauth_supported: true,
+    config_schema: { properties: { url: { default: url } } },
+  };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string) => Response.json({ items: String(path).endsWith("catalog") ? [github] : [] })),
+  );
+  const user = userEvent.setup();
+  render(
+    <MemoryRouter>
+      <GlobalAppsPanel embedded search="github" t={t} />
+    </MemoryRouter>,
+  );
+  await user.click(await screen.findByRole("button", { name: /GitHub/ }));
+  expect(screen.getByRole("button", { name: "Sign in with GitHub" })).toBeEnabled();
+  expect(screen.queryByDisplayValue(url)).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: /Advanced setup/ }));
+  expect(screen.getByDisplayValue(url)).toBeVisible();
+});

@@ -237,6 +237,7 @@ export type CLIOperation = {
   stage: string;
   status: string;
   authorization_url?: string;
+  user_code?: string;
   expires_at?: string;
   error_code?: string;
   failure_stage?: string;

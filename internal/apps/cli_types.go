@@ -35,6 +35,7 @@ type CLIRequest struct {
 }
 
 type CLIOperation struct {
+	UserCode     string    `json:"user_code,omitempty"`
 	ID           string    `json:"operation_id"`
 	SessionID    string    `json:"session_id"`
 	ResourceID   string    `json:"resource_id"`

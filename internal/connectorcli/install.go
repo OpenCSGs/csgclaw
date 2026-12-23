@@ -62,7 +62,7 @@ func (i Installer) Install(ctx context.Context, progress func(string)) (Package,
 	platform := runtime.GOOS + "-" + runtime.GOARCH
 	release, ok := i.Spec.Releases[platform]
 	if !ok {
-		return Package{}, errors.New("CLI is unsupported on this platform")
+		return Package{}, &OperationError{Code: "cli_unsupported_platform"}
 	}
 	if err := os.MkdirAll(i.Root, 0700); err != nil {
 		return Package{}, err
@@ -114,7 +114,11 @@ func (i Installer) downloadPackage(ctx context.Context, staged Package, release 
 	if err != nil {
 		return err
 	}
-	binary, err := extractBinary(data, filepath.Base(staged.Executable))
+	name := release.Binary
+	if name == "" {
+		name = filepath.Base(staged.Executable)
+	}
+	binary, err := extractBinary(data, name)
 	if err != nil {
 		return err
 	}
@@ -210,7 +214,7 @@ func (i Installer) download(ctx context.Context, url, want string, limit int64) 
 	}
 	sum := sha256.Sum256(data)
 	if hex.EncodeToString(sum[:]) != strings.ToLower(want) {
-		return nil, errors.New("CLI package checksum mismatch")
+		return nil, &OperationError{Code: "cli_checksum_mismatch"}
 	}
 	return data, nil
 }

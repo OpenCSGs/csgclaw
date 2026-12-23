@@ -1,0 +1,53 @@
+{
+  "install": {
+    "executable": "wecom-cli",
+    "version": "1.3.6",
+    "version_args": [
+      "--version"
+    ],
+    "releases": {
+      "darwin-arm64": {
+        "url": "https://registry.npmjs.org/@wecom/cli-darwin-arm64/-/cli-darwin-arm64-1.3.6.tgz",
+        "sha256": "2c35b1e143c8e42d40d081ab095aa8d0e3ea23a8c6edc618eccfad05e405b99a"
+      },
+      "darwin-amd64": {
+        "url": "https://registry.npmjs.org/@wecom/cli-darwin-x64/-/cli-darwin-x64-1.3.6.tgz",
+        "sha256": "cce9c54038940ef478dcb06c1b40b235aa7767d566da135c59953e60068e1046"
+      },
+      "linux-arm64": {
+        "url": "https://registry.npmjs.org/@wecom/cli-linux-arm64/-/cli-linux-arm64-1.3.6.tgz",
+        "sha256": "e77cc2f7a3f923aaef890a07cc5077e7438e29bfb9d7decfe5cc17a6e53667e8"
+      },
+      "linux-amd64": {
+        "url": "https://registry.npmjs.org/@wecom/cli-linux-x64/-/cli-linux-x64-1.3.6.tgz",
+        "sha256": "4c895275b054ae876b38424956b288325d2f5c5e375c7329afc07bde358ddbb8"
+      },
+      "windows-amd64": {
+        "url": "https://registry.npmjs.org/@wecom/cli-win32-x64/-/cli-win32-x64-1.3.6.tgz",
+        "sha256": "39df6bd2f3dc19764d58f28fa6b3419988a5027afd546c420e3b86994888fa67"
+      }
+    }
+  },
+  "environment": {
+    "WECOM_CLI_CONFIG_DIR": "${CONFIG_DIR}"
+  },
+  "exclude_environment": [
+    "WECOM_CLI_*"
+  ],
+  "authorization_domains": [
+    "work.weixin.qq.com"
+  ],
+  "auth": [
+    "auth",
+    "init",
+    "--noninteractive",
+    "--no-browser"
+  ],
+  "status": [
+    "auth",
+    "show",
+    "--status"
+  ],
+  "status_match": "^authorized\\s*$",
+  "logout_file": "credentials.enc"
+}

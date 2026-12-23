@@ -1,0 +1,26 @@
+{
+  "name": "wecom",
+  "version": "1.0.0",
+  "description": "Search documents and manage tasks, schedules and messages as a WeCom bot.",
+  "author": {
+    "name": "OpenCSG"
+  },
+  "keywords": [
+    "wecom"
+  ],
+  "kind": "cli",
+  "interface": {
+    "displayName": "WeCom",
+    "shortDescription": "Search documents and manage tasks, schedules and messages as a WeCom bot.",
+    "developerName": "OpenCSG",
+    "category": "Productivity",
+    "brandColor": "#07C160",
+    "capabilities": [
+      "Read",
+      "Write"
+    ],
+    "websiteURL": "https://github.com/WecomTeam/wecom-cli"
+  },
+  "cli": "./cli.json",
+  "skills": "./skills"
+}

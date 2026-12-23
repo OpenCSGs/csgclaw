@@ -33,3 +33,16 @@ func TestCommandOutputPublishesEachURLOnce(t *testing.T) {
 		t.Fatalf("repeated or changed URLs: %v", urls)
 	}
 }
+
+func TestGitHubDeviceCodeOutput(t *testing.T) {
+	var codes []string
+	w := commandOutput{githubUserCode: func(code string) { codes = append(codes, code) }}
+	for _, chunk := range []string{"unrelated: ABCD-1234\n! First copy your one-time code: WXYZ-", "3456\r\nOpen this URL to continue in your web browser: https://github.com/login/device\n", "other output"} {
+		if _, err := w.Write([]byte(chunk)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(codes) != 1 || codes[0] != "WXYZ-3456" {
+		t.Fatal("device code was not parsed once")
+	}
+}
