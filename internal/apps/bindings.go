@@ -100,7 +100,7 @@ func (s *Service) applyBinding(ctx context.Context, id string) (result error) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if e := s.entries[id]; e != nil {
-			if r.Kind == KindMCP && e.record.CLIApply != attempt {
+			if (blockedBeforeUpdate || r.Kind == KindMCP) && e.record.CLIApply != attempt {
 				return
 			}
 			if blockedBeforeUpdate && e.record.CLIApply != nil && !e.record.CLIApply.Remove {
@@ -110,6 +110,12 @@ func (s *Service) applyBinding(ctx context.Context, id string) (result error) {
 			}
 			e.record.LastErrorCode = "configuration_failed"
 			e.record.LastError = "Connector configuration is incomplete; disconnect and reconnect."
+			var conflict *ConnectionError
+			if errors.As(result, &conflict) && conflict.Code == "cli_environment_conflict" {
+				e.record.LastErrorCode = conflict.Code
+				e.record.LastError = conflict.Message
+				e.record.Enabled = false
+			}
 			e.record.Status = "error"
 			_ = s.persistLocked(id, &e.record)
 		}
@@ -144,6 +150,13 @@ func (s *Service) applyBinding(ctx context.Context, id string) (result error) {
 		}
 	}
 	configured := r.Enabled && !resource.Disconnected && cliReady(resource)
+	// Profiles can change between binding and asynchronous activation or re-enable.
+	if configured && r.Kind == KindCLI {
+		if err := s.validateCLIEnvironment(r.AgentID, resource); err != nil {
+			blockedBeforeUpdate = true
+			return err
+		}
+	}
 	bundle := ""
 	if resource.CLI != nil {
 		bundle = resource.CLI.SkillsDir

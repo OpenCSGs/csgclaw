@@ -198,6 +198,7 @@ type ConnectorHTTPConfig struct {
 }
 
 type ConnectorRuntime interface {
+	ProfileEnvironment(string) (map[string]string, error)
 	State(context.Context, string, string) (bool, error)
 	Update(context.Context, string, bool, func(context.Context) error) error
 	Configure(context.Context, string, string, *CLIProjection) error

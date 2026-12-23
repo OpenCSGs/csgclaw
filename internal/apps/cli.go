@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"csgclaw/internal/connectorcli"
+	agentruntime "csgclaw/internal/runtime"
 )
 
 func (s *Service) isCLI(agentID, id string) bool {
@@ -53,6 +54,21 @@ func (s *Service) ensureCLI(_ context.Context, appID string) (Installation, erro
 	return s.viewLocked(e), nil
 }
 
+// Use the same conflict rules as Codex and DSH before installing a blocking
+// extension. Dropping conflicting overrides could make gh use another account.
+func (s *Service) validateCLIEnvironment(agentID string, resource record) error {
+	profile, err := s.options.Runtime.ProfileEnvironment(agentID)
+	if err != nil {
+		return err
+	}
+	env := cliPayload(agentID, resource).Environment
+	_, _, err = agentruntime.MergeExtensionEnvironment(nil, profile, []agentruntime.ExtensionProjection{{Environment: env}})
+	if err != nil {
+		return connectionError("cli_environment_conflict", "Cannot enable this connector: "+err.Error(), 0, false)
+	}
+	return nil
+}
+
 func (s *Service) bindCLI(ctx context.Context, agentID, id string) (Installation, error) {
 	if strings.TrimSpace(agentID) == "" {
 		return Installation{}, ErrInvalid
@@ -61,6 +77,13 @@ func (s *Service) bindCLI(ctx context.Context, agentID, id string) (Installation
 		return Installation{}, ErrInvalid
 	}
 	if _, err := s.options.Runtime.State(ctx, agentID, KindCLI); err != nil {
+		return Installation{}, err
+	}
+	snapshot, err := s.cliSnapshot(id)
+	if err != nil {
+		return Installation{}, err
+	}
+	if err := s.validateCLIEnvironment(agentID, snapshot); err != nil {
 		return Installation{}, err
 	}
 	s.mu.Lock()

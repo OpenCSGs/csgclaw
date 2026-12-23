@@ -13,6 +13,68 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+type profileRuntime struct {
+	*packageRuntime
+	profile map[string]string
+}
+
+func (r *profileRuntime) ProfileEnvironment(string) (map[string]string, error) { return r.profile, nil }
+
+func TestGitHubBindingPreflightsRuntimeEnvironment(t *testing.T) {
+	ctx := context.Background()
+	for _, key := range []string{"GH_TOKEN", "GITHUB_TOKEN", "NO_COLOR", "GH_CONFIG_DIR"} {
+		t.Run(key, func(t *testing.T) {
+			rt := &profileRuntime{newPackageRuntime(t), map[string]string{key: "fixture"}}
+			s := newTestService(t, Options{Runtime: rt})
+			resource, err := s.Create(ctx, "", CreateRequest{AppID: "github", Kind: KindCLI})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = s.Bind(ctx, "worker", BindRequest{ResourceID: resource.InstallationID})
+			if err == nil || !strings.Contains(err.Error(), key) || strings.Contains(err.Error(), "fixture") {
+				t.Fatalf("expected key-only conflict, got %v", err)
+			}
+			if bindings, err := s.List(ctx, "worker"); err != nil || len(bindings) != 0 {
+				t.Fatalf("rejected binding persisted: %v %v", bindings, err)
+			}
+			if rt.profile[key] != "fixture" {
+				t.Fatal("profile changed")
+			}
+		})
+	}
+}
+
+func TestGitHubProfileConflictBeforeApplyDoesNotBlockStartup(t *testing.T) {
+	ctx := context.Background()
+	rt := &profileRuntime{newPackageRuntime(t), map[string]string{"NO_COLOR": "1"}}
+	s := newTestService(t, Options{Runtime: rt})
+	resource, err := s.Create(ctx, "", CreateRequest{AppID: "github", Kind: KindCLI})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.editCLI(resource.InstallationID, func(r *record) error { r.CLI.Ready = true; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	// Change the profile after the initial preflight, before the worker can apply it.
+	s.cliWorkMu.Lock()
+	binding, err := s.Bind(ctx, "worker", BindRequest{ResourceID: resource.InstallationID})
+	rt.profile["GH_TOKEN"] = "fixture"
+	s.cliWorkMu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := waitPackageBinding(t, s, "worker", binding.InstallationID)
+	if got.Enabled || got.LastErrorCode != "cli_environment_conflict" {
+		t.Fatalf("binding enabled=%v code=%q", got.Enabled, got.LastErrorCode)
+	}
+	if err := s.CheckCLIReady("worker"); err != nil {
+		t.Fatal(err)
+	}
+	if p, _, err := s.CLIProjection("worker", resource.InstallationID); err != nil || p != nil {
+		t.Fatal("conflicting projection exposed")
+	}
+}
+
 func TestOfficeConnectorLifecycle(t *testing.T) {
 	for _, tc := range []struct{ id, exe, env, ready, missing, url string }{
 		{"github", "gh", "GH_CONFIG_DIR", `{"ready":true}`, `{"ready":false}`, "https://github.com/login/device"},

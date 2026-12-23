@@ -53,6 +53,8 @@ type cliRuntimeStub struct {
 	beforeApply func(context.Context) error
 }
 
+func (*cliRuntimeStub) ProfileEnvironment(string) (map[string]string, error) { return nil, nil }
+
 func (r *cliRuntimeStub) State(_ context.Context, id, kind string) (bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

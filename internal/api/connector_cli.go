@@ -26,6 +26,14 @@ func supportsCLIConnectors(a agent.Agent) bool {
 	return !a.SandboxEnabled && (a.RuntimeKind == agent.RuntimeKindCodex || a.RuntimeKind == agent.RuntimeKindDSH)
 }
 
+func (b connectorRuntime) ProfileEnvironment(id string) (map[string]string, error) {
+	a, ok := b.h.svc.Agent(id)
+	if !ok {
+		return nil, apps.ErrNotFound
+	}
+	return a.AgentProfile.Env, nil
+}
+
 func (b connectorRuntime) State(_ context.Context, id, kind string) (bool, error) {
 	if b.h.svc == nil {
 		return false, fmt.Errorf("Agent service is unavailable")

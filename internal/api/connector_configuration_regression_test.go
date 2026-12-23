@@ -19,6 +19,10 @@ import (
 
 type connectorConfigurationBridge struct{ engine *agentengine.Engine }
 
+func (connectorConfigurationBridge) ProfileEnvironment(string) (map[string]string, error) {
+	return nil, nil
+}
+
 func (b connectorConfigurationBridge) State(context.Context, string, string) (bool, error) {
 	return false, nil
 }
