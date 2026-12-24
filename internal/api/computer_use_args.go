@@ -3,13 +3,14 @@ package api
 import "errors"
 
 // Normalize only unambiguous aliases before the strict tool schema runs.
-// A desktop observation never publishes an attachment to the chat.
 func normalizeDesktopArgs(args map[string]any) error {
 	if v, ok := args["send_to_chat"]; ok {
-		if (args["action"] != "screenshot" && args["action"] != "observe") || (v != false && v != "false") {
-			return errors.New("computer_use cannot send images to chat; omit send_to_chat for private observation")
+		if args["action"] != "screenshot" && args["action"] != "observe" {
+			return errors.New("send_to_chat is only supported for screenshot or observe")
 		}
-		delete(args, "send_to_chat")
+		if _, ok := v.(bool); !ok {
+			return errors.New("send_to_chat must be a boolean")
+		}
 	}
 	if err := normalizeDesktopStep(args); err != nil {
 		return err

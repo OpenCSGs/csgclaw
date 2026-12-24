@@ -75,11 +75,13 @@ func TestDesktopPlanMCP(t *testing.T) {
 	if result["matched"] != true {
 		t.Fatal(result)
 	}
-	args = map[string]any{"room_id": room.ID, "action": "screenshot", "send_to_chat": "false", "window_id": 42}
+	args = map[string]any{"room_id": room.ID, "action": "screenshot", "send_to_chat": false, "window_id": 42}
 	var observed, after map[string]any
 	callTaskTool(t, client, "computer_use", args, &observed)
 	args["send_to_chat"] = true
-	denyTaskTool(t, client, "computer_use", args)
+	if err := normalizeDesktopArgs(args); err != nil {
+		t.Fatalf("explicit screenshot delivery was rejected: %v", err)
+	}
 	args = map[string]any{"room_id": room.ID, "action": "key", "key": "down", "window_id": 42, "frame_revision": observed["frame_revision"]}
 	callTaskTool(t, client, "computer_use", args, &after)
 	if after["frame_revision"] == nil || after["frame_revision"] == observed["frame_revision"] {
