@@ -44,7 +44,7 @@ func (h *Handler) driveRequestAllowed(r *http.Request) bool {
 	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" {
 		return false
 	}
-	// The gateway controls access to the personal workspace. CurrentSession
+	// The gateway controls access to the personal workspace. SessionForRequest
 	// checks its owner against the signed-in OpenCSG account.
 	if strings.TrimSpace(os.Getenv("CSGCLAW_NAME")) != "" && strings.TrimSpace(os.Getenv("CSGHUB_USER_UUID")) != "" {
 		return !localWorkspaceClient(r)
@@ -63,9 +63,9 @@ func (h *Handler) driveSession(w http.ResponseWriter, r *http.Request) *drivewor
 		writeCodedAPIError(w, http.StatusUnauthorized, "unauthorized", "Workspace access requires authentication")
 		return nil
 	}
-	session, err := driveworkspace.CurrentSession()
+	session, err := driveworkspace.SessionForRequest(r.Context())
 	if err != nil {
-		writeAgentOperationError(w, err, http.StatusUnauthorized)
+		driveFileError(w, err)
 		return nil
 	}
 	return &session
