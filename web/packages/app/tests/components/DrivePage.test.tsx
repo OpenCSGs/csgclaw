@@ -64,6 +64,14 @@ function renderDrive(canOpen = true, route = "/drive") {
   return render(workspace(route), { wrapper: createQueryWrapper().wrapper });
 }
 
+function pauseRefresh() {
+  let resume!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  return { pending, resume };
+}
+
 test("lists project folders in the sidebar and returns to the root through the breadcrumb", async () => {
   const user = userEvent.setup();
   const project = { name: "Design", path: "Design", is_dir: true, modified_at: "", mime_type: "inode/directory" };
@@ -176,24 +184,29 @@ test("refreshes both visible directories and usage every three seconds and immed
   usage.mockResolvedValue({ status: "calculating", directory_bytes: null });
   const view = renderDrive(true, "/drive?dir=Project");
   try {
-    await screen.findByText(documentFile.name);
+    const file = await screen.findByText(documentFile.name);
     expect(screen.queryByRole("button", { name: "Sync" })).toBeNull();
     expect(list.mock.calls.map(([, path]) => path)).toEqual(["", "Project"]);
     expect(usage).toHaveBeenCalledTimes(1);
 
-    list.mockImplementation(async (_, path) =>
-      path
+    const { pending, resume } = pauseRefresh();
+    list.mockImplementation(async (_, path) => {
+      await pending;
+      return path
         ? [{ ...documentFile, name: "updated.md" }]
-        : [projectFolder, { ...projectFolder, name: "New project folder" }],
-    );
+        : [projectFolder, { ...projectFolder, name: "New project folder" }];
+    });
     usage.mockResolvedValue({ status: "ready", used_bytes: 24, quota_bytes: 0, directory_bytes: {} });
     await act(() => vi.advanceTimersByTimeAsync(2_999));
     expect(list).toHaveBeenCalledTimes(2);
     expect(usage).toHaveBeenCalledTimes(1);
     await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(await screen.findByText("Used 24 B / Unlimited")).toBeVisible();
+    expect(screen.getByText(documentFile.name)).toBe(file);
+    expect(screen.queryByText("Loading directory…")).toBeNull();
+    resume();
     expect(await screen.findByText("updated.md")).toBeVisible();
     expect(screen.getByRole("button", { name: "New project folder" })).toBeVisible();
-    expect(screen.getByText("Used 24 B / Unlimited")).toBeVisible();
 
     list.mockClear();
     usage.mockClear();
@@ -216,6 +229,61 @@ test("refreshes both visible directories and usage every three seconds and immed
     visibility.mockRestore();
     vi.useRealTimers();
   }
+});
+
+test("keeps the error and unavailable capacity in place while polling, then shows the recovered directory", async () => {
+  vi.useFakeTimers();
+  const list = vi.mocked(listDriveFiles).mockRejectedValue({ code: "drive_access_denied" });
+  const usage = vi.mocked(getDriveUsage).mockRejectedValue(new Error("offline"));
+  const view = renderDrive();
+  try {
+    await act(() => vi.advanceTimersByTimeAsync(50));
+    const alert = screen.getByRole("alert");
+    const retry = screen.getByRole("button", { name: "Retry" });
+    expect(alert).toHaveTextContent("Drive denied access");
+    expect(screen.getByText("Used Unavailable / Unavailable")).toBeVisible();
+
+    const { pending, resume } = pauseRefresh();
+    list.mockReturnValueOnce(pending.then(() => [documentFile]));
+    usage.mockReturnValueOnce(
+      pending.then(() => ({ status: "ready", used_bytes: 24, quota_bytes: 0, directory_bytes: {} })),
+    );
+    await act(() => vi.advanceTimersByTimeAsync(3_000));
+    expect(screen.getByRole("alert")).toBe(alert);
+    expect(alert).toHaveTextContent("Drive denied access");
+    expect(retry).toBeVisible();
+    expect(screen.getByText("Used Unavailable / Unavailable")).toBeVisible();
+    expect(screen.queryByText("Loading directory…")).toBeNull();
+    expect(screen.queryByText("This directory is empty")).toBeNull();
+
+    resume();
+    await act(() => vi.advanceTimersByTimeAsync(50));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText(documentFile.name)).toBeVisible();
+    expect(screen.getByText("Used 24 B / Unlimited")).toBeVisible();
+  } finally {
+    view.unmount();
+    vi.useRealTimers();
+  }
+});
+
+test("keeps search errors visible until a focus refresh finishes", async () => {
+  vi.mocked(listDriveFiles).mockResolvedValue([]);
+  const search = vi.mocked(searchDriveFiles).mockRejectedValue(new Error("offline"));
+  renderDrive();
+  fireEvent.change(await screen.findByRole("searchbox"), { target: { value: "note" } });
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Could not refresh search results");
+  const { pending, resume } = pauseRefresh();
+  search.mockReturnValueOnce(pending.then(() => ({ status: "ready", entries: [documentFile] })));
+  vi.mocked(getDriveUsage).mockResolvedValue({ status: "ready", used_bytes: 24, quota_bytes: 0, directory_bytes: {} });
+  fireEvent(window, new Event("focus"));
+  await screen.findByText("Used 24 B / Unlimited");
+  expect(screen.getByRole("alert")).toBe(alert);
+  expect(screen.queryByText("Searching…")).toBeNull();
+  resume();
+  expect(await screen.findByRole("button", { name: documentFile.name })).toBeVisible();
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 test("refreshes the current search results page when usage updates", async () => {
