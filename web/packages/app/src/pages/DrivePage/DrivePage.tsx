@@ -188,6 +188,9 @@ function DriveBrowser({
   const folderInput = useRef<HTMLInputElement>(null);
   const query = search.trim();
   const searching = query.length > 0;
+  const mountFailed = Boolean(mountError) && drive.mount_status !== "mounted";
+  const directoryErrorMessage = current.error || root.error ? localizeAPIError(current.error ?? root.error, t) : "";
+  const showMountError = mountFailed && (searching || (error || directoryErrorMessage) !== mountError);
   const revealPath = useRef("");
   const directorySizes = usage.data?.directory_bytes;
   const quota = usage.data?.quota_bytes;
@@ -291,7 +294,7 @@ function DriveBrowser({
             <div className={styles.mountControls}>
               <span
                 className={styles.mountState}
-                data-state={mounting ? "pending" : drive.mount_status}
+                data-state={mounting ? "pending" : mountFailed ? "error" : drive.mount_status}
                 role="status"
                 title={drive.mount_status === "mounted" ? drive.mount_point : undefined}
               >
@@ -299,11 +302,13 @@ function DriveBrowser({
                 {t(
                   mounting
                     ? "driveMountChecking"
-                    : drive.mount_status === "mounted"
-                      ? "driveMountReady"
-                      : drive.mount_status === "not_mounted"
-                        ? "driveMountNotMounted"
-                        : "driveMountUnavailable",
+                    : mountFailed
+                      ? "driveMountFailed"
+                      : drive.mount_status === "mounted"
+                        ? "driveMountReady"
+                        : drive.mount_status === "not_mounted"
+                          ? "driveMountNotMounted"
+                          : "driveMountUnavailable",
                 )}
               </span>
               {drive.mount_status !== "mounted" && (
@@ -339,7 +344,7 @@ function DriveBrowser({
           />
         </label>
       </header>
-      {mountError && (
+      {showMountError && (
         <div className={styles.mountFailure} role="alert">
           {mountError}
         </div>

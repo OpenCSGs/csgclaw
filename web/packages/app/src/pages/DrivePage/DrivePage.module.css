@@ -65,6 +65,10 @@
   color: var(--success-text);
 }
 
+.mountState[data-state="error"] {
+  color: var(--danger);
+}
+
 .mountFailure {
   flex: none;
   padding: var(--space-2) var(--space-5);

@@ -75,6 +75,7 @@ test("shows real mount status and supports retry without losing the drive page",
   await screen.findByText("Not mounted");
   await user.click(screen.getByRole("button", { name: "Mount drive" }));
   await screen.findByRole("button", { name: "Retry mount" });
+  expect(await screen.findByText("Mount failed")).toBeVisible();
   expect(listDriveFiles).toHaveBeenCalledWith(drive.drive_id, "", undefined, true);
   vi.mocked(listDriveFiles).mockResolvedValue([]);
   vi.mocked(getPersonalDrive).mockResolvedValue({ ...drive, mount_status: "mounted" });
