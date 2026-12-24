@@ -7,6 +7,7 @@ import {
   beginScionLogin,
   createAppResource,
   disconnectScionAccount,
+  disconnectAgentApp,
   fetchAppResource,
   cancelCLIOperation,
   startCLIOperation,
@@ -18,6 +19,7 @@ vi.mock("@/api/apps", () => ({
   beginScionLogin: vi.fn(),
   createAppResource: vi.fn(),
   disconnectScionAccount: vi.fn(),
+  disconnectAgentApp: vi.fn(),
   startCLIOperation: vi.fn(),
   cancelCLIOperation: vi.fn(),
 }));
@@ -426,17 +428,26 @@ describe("Feishu CLI authorization", () => {
     await userEvent.setup().click(screen.getByRole("button", { name: "Retry cleanup" }));
     expect(startCLIOperation).toHaveBeenCalledWith(failed, "disconnect", expect.any(String));
   });
-  it("retries cleanup on the Scion Agent binding instead of logging out the shared account", async () => {
+  it("retries failed Scion Agent bindings through the Agent disconnect API", async () => {
     const scionDefinition = { ...definition, app_id: "scion", name: "Scion" } as AppDefinition;
     const failed: AppInstallation = {
       ...resource,
-      installation_id: "scion-agent-binding",
+      installation_id: "scion-global-resource",
       app_id: "scion",
-      agent_id: "worker",
+      agent_id: "",
       name: "Scion",
       authorized: true,
       status: "error",
       last_error_code: "cleanup_pending",
+      bindings: [
+        {
+          installation_id: "scion-agent-binding",
+          agent_id: "worker",
+          enabled: true,
+          status: "error",
+          tool_count: 0,
+        },
+      ],
       operation: {
         ...resource.operation!,
         action: "login",
@@ -445,13 +456,18 @@ describe("Feishu CLI authorization", () => {
       },
     };
     vi.mocked(fetchAppResource).mockResolvedValue(failed);
-    vi.mocked(startCLIOperation).mockResolvedValue({ ...failed.operation!, action: "disconnect" });
+    vi.mocked(disconnectAgentApp).mockResolvedValue({
+      ...failed,
+      installation_id: "scion-agent-binding",
+      agent_id: "worker",
+    });
     render(<CLIDialog definition={scionDefinition} existing={failed} t={t} onClose={vi.fn()} onChanged={vi.fn()} />);
 
     await userEvent.setup().click(await screen.findByRole("button", { name: "Retry cleanup" }));
 
-    expect(startCLIOperation).toHaveBeenCalledWith(failed, "disconnect", expect.any(String));
+    expect(disconnectAgentApp).toHaveBeenCalledWith("worker", "scion-agent-binding");
     expect(disconnectScionAccount).not.toHaveBeenCalled();
+    expect(startCLIOperation).not.toHaveBeenCalled();
   });
   it("hides an expired authorization error after a new authorization starts", async () => {
     const expired: AppInstallation = {

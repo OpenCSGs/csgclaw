@@ -7,6 +7,7 @@ import {
   createAppResource,
   beginScionLogin,
   disconnectScionAccount,
+  disconnectAgentApp,
   type AppDefinition,
   fetchAppResource,
   startCLIOperation,
@@ -162,10 +163,20 @@ export function CLIDialog({ definition, existing, t, onClose, onChanged, onScion
         await onChanged();
         return;
       }
-      // A cleanup retry must operate on this Agent's CLI binding. Logging the
-      // shared Scion account out only revokes the account credential and can
-      // leave cli_apply.pending set on the failed binding.
-      if (scion && action === "disconnect" && !cleanupPending) {
+      if (scion && action === "disconnect" && cleanupPending) {
+        // The global Scion resource can show a failed Agent binding, but its
+        // CLI operation endpoint cannot act on that binding. Retry cleanup
+        // through the Agent-scoped disconnect endpoint instead.
+        const failedBindings = current.bindings?.filter((binding) => binding.status === "error") ?? [];
+        if (failedBindings.length === 0) {
+          throw new Error(t("cliCleanupRequired"));
+        }
+        await Promise.all(failedBindings.map((binding) => disconnectAgentApp(binding.agent_id, binding.installation_id)));
+        setResource(await fetchAppResource(current.installation_id));
+        await onChanged();
+        return;
+      }
+      if (scion && action === "disconnect") {
         await disconnectScionAccount(current.installation_id);
         setResource(await fetchAppResource(current.installation_id));
         await onChanged();
