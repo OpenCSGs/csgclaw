@@ -230,6 +230,10 @@ func TestWorkspaceMountReadWrite(t *testing.T) {
 	next := old
 	next.Account.UserID = "bob"
 	next.Account.UserUUID = "uuid-bob"
+	previous := m.mounts[session.accountKey()]
+	if err := previous.hostReady(); err != nil {
+		t.Fatalf("active host mount: %v", err)
+	}
 	if err = m.ChangeAccount(t.Context(), next.Account, func() error {
 		if _, err := os.Stat(filepath.Join(point, "from-drive")); !os.IsNotExist(err) {
 			t.Fatal("previous drive still available during account change")
@@ -240,6 +244,9 @@ func TestWorkspaceMountReadWrite(t *testing.T) {
 	}
 	if _, err = os.Stat(filepath.Join(point, "from-drive")); !os.IsNotExist(err) {
 		t.Fatalf("still mounted: %v", err)
+	}
+	if runtime.GOOS == "darwin" && !errors.Is(previous.hostReady(), errDetached) {
+		t.Fatal("macOS still reports the previous mount as attached")
 	}
 	if err = m.Ensure(t.Context(), drive.ID); !errors.Is(err, ErrAccountChanged) {
 		t.Fatalf("old room after account change: %v", err)

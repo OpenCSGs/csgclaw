@@ -81,6 +81,7 @@ type mount struct {
 	PersonalDrive
 	rcloneControl
 	root        *os.Root
+	verifyHost  func() error
 	checkedAt   time.Time
 	unavailable bool // set when the most recent readiness check failed
 }
@@ -369,7 +370,10 @@ func start(ctx context.Context, s PersonalDrive, a account) (*mount, error) {
 			return nil, fmt.Errorf("mount Drive with the macOS NFS client: %w", err)
 		}
 	}
-	p.root, err = os.OpenRoot(s.Point)
+	p.verifyHost, err = hostMountGuard(s.Point)
+	if err == nil {
+		p.root, err = os.OpenRoot(s.Point)
+	}
 	if err != nil {
 		cleanup, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()

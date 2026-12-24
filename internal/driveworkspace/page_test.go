@@ -103,12 +103,19 @@ func TestFilesRootUsesLatestMountWithoutRepeatingReadinessChecks(t *testing.T) {
 			if n := checks.Load(); n != 4 {
 				t.Fatalf("got %d total checks", n)
 			}
+			// The kernel can lose a mount while rclone still lists it.
+			p := m.mounts[session.accountKey()]
+			p.verifyHost = func() error { return errDetached }
+			p.checkedAt = time.Time{}
+			checkPage(false)
+			checkPage(false)
+			p.verifyHost = nil
 			detached.Store(true)
 			m.mounts[session.accountKey()].checkedAt = time.Time{}
 			checkPage(false)
 			checkPage(false)
-			if n := checks.Load(); n != 5 {
-				t.Fatalf("expected one check after external unmount, got %d total", n)
+			if n := checks.Load(); n != 6 {
+				t.Fatalf("expected one check per external unmount, got %d total", n)
 			}
 			login(t, "bob")
 			next, err := PersonalTaskDrive()
@@ -119,6 +126,35 @@ func TestFilesRootUsesLatestMountWithoutRepeatingReadinessChecks(t *testing.T) {
 				t.Fatalf("account changed during request: %v", err)
 			}
 		})
+	}
+}
+
+func TestDetachedMountDrainsWritesWithoutUnmountingAnotherVolume(t *testing.T) {
+	done := make(chan struct{})
+	var drained atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/mount/listmounts":
+			io.WriteString(w, `{"mountPoints":[{"mountPoint":"/drive"}]}`)
+		case "/vfs/stats":
+			drained.Store(true)
+			io.WriteString(w, `{"diskCache":{}}`)
+		case "/core/quit":
+			close(done)
+			io.WriteString(w, `{}`)
+		default:
+			t.Errorf("unexpected request %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	p := mount{
+		PersonalDrive: PersonalDrive{Point: "/drive"},
+		rcloneControl: rcloneControl{address: server.URL, done: done},
+		verifyHost:    func() error { return errDetached },
+	}
+	if err := p.stop(t.Context()); err != nil || !drained.Load() {
+		t.Fatalf("stop: %v, drained: %t", err, drained.Load())
 	}
 }
 

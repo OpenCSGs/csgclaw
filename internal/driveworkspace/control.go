@@ -162,15 +162,22 @@ func (p *mount) ready(ctx context.Context) error {
 	}
 	for _, v := range result.MountPoints {
 		if samePath(v.MountPoint, p.Point) {
-			return nil
+			return p.hostReady()
 		}
 	}
 	return errDetached
 }
+
+func (p *mount) hostReady() error {
+	if p.verifyHost == nil {
+		return nil
+	}
+	return p.verifyHost()
+}
+
 func (p *mount) stop(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 35*time.Second)
 	defer cancel()
-	// An externally detached filesystem is already absent from mount/listmounts.
 	var mounts struct{ MountPoints []struct{ MountPoint string } }
 	if err := p.call(ctx, "mount/listmounts", nil, &mounts); err != nil {
 		return err
@@ -199,12 +206,18 @@ func (p *mount) stop(ctx context.Context) error {
 			case <-time.After(100 * time.Millisecond):
 			}
 		}
-		hadRoot := p.root != nil
-		p.closeRoot()
-		if err := p.call(ctx, "mount/unmount", map[string]any{"mountPoint": p.Point}, nil); err != nil {
-			if hadRoot && p.ready(ctx) == nil {
-				p.root, _ = os.OpenRoot(p.Point)
+		// A different volume can now occupy the same path. Drain writes above
+		// even when the original volume is no longer attached.
+		if err := p.hostReady(); err == nil {
+			hadRoot := p.root != nil
+			p.closeRoot()
+			if err := p.call(ctx, "mount/unmount", map[string]any{"mountPoint": p.Point}, nil); err != nil {
+				if hadRoot && p.ready(ctx) == nil {
+					p.root, _ = os.OpenRoot(p.Point)
+				}
+				return err
 			}
+		} else if !errors.Is(err, errDetached) {
 			return err
 		}
 	}
