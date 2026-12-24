@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
-import { queryOptions, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
+import { hashKey, queryOptions, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
+import { apiErrorCode } from "@/api/client";
 import { listDriveFiles, searchDriveFiles } from "@/api/driveFiles";
-import { getDriveUsage, type PersonalDrive } from "@/api/driveWorkspace";
-import { personalDriveFilesKey, personalDriveKey } from "@/hooks/workspace/usePersonalDrive";
+import { getDriveUsage, type DriveUsage, type PersonalDrive } from "@/api/driveWorkspace";
+import { personalDriveFilesKey, personalDriveKey, personalDriveOptions } from "@/hooks/workspace/usePersonalDrive";
+import type { AuthStatus } from "@/models/auth";
 
 const drivePageQueryOptions = {
   refetchInterval: 3_000,
@@ -28,6 +30,55 @@ function useDrivePollResult<T>(scope: string | number, query: UseQueryResult<T>)
   };
 }
 
+function isTemporaryFailure(error: unknown) {
+  const status = error && typeof error === "object" && "status" in error ? error.status : undefined;
+  return (
+    error instanceof TypeError ||
+    status === 408 ||
+    status === 429 ||
+    (typeof status === "number" && status >= 500 && status < 600)
+  );
+}
+
+export function useDrivePageAccount(account?: AuthStatus | null) {
+  const options = personalDriveOptions(account);
+  const query = useQuery({
+    ...options,
+    refetchInterval: ({ state }) => (isTemporaryFailure(state.error) ? drivePageQueryOptions.refetchInterval : false),
+  });
+  const scope = hashKey(options.queryKey);
+  const { error } = useDrivePollResult(scope, query);
+  // React Query retains data even after access is denied. A later network
+  // error must not restore that view before the account succeeds again.
+  const [verified, setVerified] = useState<string>();
+  const active = query.isSuccess || (verified === scope && isTemporaryFailure(error));
+  const next = active ? scope : undefined;
+  if (verified !== next) setVerified(next);
+  return {
+    data: active ? query.data : undefined,
+    error,
+    unavailable: apiErrorCode(error) === "drive_service_unavailable",
+    refetch: query.refetch,
+  };
+}
+
+// A retry can return "calculating" with the same snapshot as the failed scan.
+// Keep the failure visible until a newer snapshot arrives or the scan finishes.
+function useDriveScan<T extends Pick<DriveUsage, "status" | "calculated_at">>(
+  scope: string | number,
+  query: UseQueryResult<T>,
+) {
+  const result = useDrivePollResult(scope, query);
+  const [failed, setFailed] = useState<{ scope: string | number; at?: string } | null>(null);
+  const at = result.data?.calculated_at;
+  const sameScan = failed?.scope === scope && failed.at === at;
+  const unavailable =
+    result.isError || result.data?.status === "unavailable" || (sameScan && result.data?.status === "calculating");
+  if (unavailable && !sameScan) setFailed({ scope, at });
+  if (!unavailable && failed) setFailed(null);
+  return { ...result, unavailable };
+}
+
 function useDriveDirectory(drive: PersonalDrive, path: string, enabled = true) {
   const directory = useQuery({
     ...drivePageQueryOptions,
@@ -45,7 +96,7 @@ export function useDriveSearch(driveID: string, query: string, cursor: number, e
     queryFn: ({ signal }) => searchDriveFiles(driveID, query, cursor, signal),
     enabled,
   });
-  return useDrivePollResult(cursor, search);
+  return useDriveScan(cursor, search);
 }
 
 export function useDriveBrowserData(drive: PersonalDrive, directory: string) {
@@ -60,7 +111,7 @@ export function useDriveBrowserData(drive: PersonalDrive, directory: string) {
       queryFn: ({ signal }) => getDriveUsage(driveID, directory, signal, refresh),
     });
   }
-  const usage = useDrivePollResult(directory, useQuery(usageOptions()));
+  const usage = useDriveScan(directory, useQuery(usageOptions()));
 
   // Desktop windows can regain focus without a visibility change.
   useEffect(() => {

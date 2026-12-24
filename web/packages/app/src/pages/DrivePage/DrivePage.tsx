@@ -33,7 +33,6 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui";
 import { useWorkspaceControllerContext, useWorkspaceDialogs } from "@/hooks/workspace";
-import { usePersonalDrive } from "@/hooks/workspace/usePersonalDrive";
 import type { PersonalDrive } from "@/api/driveWorkspace";
 import { openDriveEntry, type DriveFile, type DriveSelectionEntry } from "@/api/driveFiles";
 import { useDriveTransfers } from "@/components/business/DriveTransfers";
@@ -46,7 +45,7 @@ import { isAuthenticated } from "@/models/auth";
 import { localizeAPIError } from "@/shared/i18n";
 import DriveSearchResults from "./DriveSearchResults";
 import { DriveFilePreviewDrawer } from "./components/DriveFilePreviewDrawer";
-import { useDriveBrowserData } from "./useDriveBrowserData";
+import { useDriveBrowserData, useDrivePageAccount } from "./useDriveBrowserData";
 import DeleteDriveEntriesDialog from "./DeleteDriveEntriesDialog";
 import styles from "./DrivePage.module.css";
 
@@ -81,7 +80,7 @@ export default function DrivePage() {
   const { sidebarProps: sidebar } = useWorkspaceControllerContext();
   const { openSettings } = useWorkspaceDialogs();
   const [params, setParams] = useSearchParams();
-  const personal = usePersonalDrive(sidebar?.authStatus);
+  const personal = useDrivePageAccount(sidebar?.authStatus);
   if (!sidebar) return null;
   const { t, authStatus } = sidebar;
   if (!isAuthenticated(authStatus))
@@ -94,7 +93,7 @@ export default function DrivePage() {
         </Button>
       </section>
     );
-  if (!personal.data || personal.isError)
+  if (!personal.data)
     return (
       <section className={styles.login}>
         {personal.error ? (
@@ -118,6 +117,8 @@ export default function DrivePage() {
     <DriveBrowser
       key={personal.data.drive_id}
       drive={personal.data}
+      accountError={personal.error}
+      retryAccount={personal.refetch}
       dir={!params.has("drive") || params.get("drive") === personal.data.drive_id ? params.get("dir") || "" : ""}
       navigate={navigate}
     />
@@ -126,10 +127,14 @@ export default function DrivePage() {
 
 function DriveBrowser({
   drive,
+  accountError,
+  retryAccount,
   dir: currentDir,
   navigate,
 }: {
   drive: PersonalDrive;
+  accountError: Error | null;
+  retryAccount: () => void;
   dir: string;
   navigate: (dir: string) => void;
 }) {
@@ -190,9 +195,22 @@ function DriveBrowser({
   const usageLabel =
     used != null
       ? formatFileSize(used, "binary")
-      : !usage.isError && (usage.isPending || usage.data?.status === "calculating")
+      : !usage.unavailable && (usage.isPending || usage.data?.status === "calculating")
         ? t("driveUsageCalculating")
         : t("driveUsageUnavailable");
+  const capacity = t("driveCapacity", {
+    used: usageLabel,
+    quota:
+      quota == null
+        ? t("driveUsageUnavailable")
+        : quota === 0
+          ? t("driveQuotaUnlimited")
+          : formatFileSize(quota, "binary"),
+  });
+  const capacityLabel =
+    usage.unavailable && usage.data?.calculated_at
+      ? capacity + " · " + t("driveUsageAsOf", { time: modifiedTime.format(new Date(usage.data.calculated_at)) })
+      : capacity;
   const projects = (root.data ?? []).filter((f) => f.is_dir);
   const entries = useMemo(() => {
     if (searching) return [];
@@ -255,18 +273,7 @@ function DriveBrowser({
           <h1>{t("driveCloudDrive")}</h1>
           <span className={styles.capacity} role="status">
             <HardDrive size={16} strokeWidth={1.75} aria-hidden="true" />
-            {t("driveCapacity", {
-              used: usageLabel,
-              quota:
-                quota == null
-                  ? t("driveUsageUnavailable")
-                  : quota === 0
-                    ? t("driveQuotaUnlimited")
-                    : formatFileSize(quota, "binary"),
-            })}
-            {(usage.isError || usage.data?.status === "unavailable") &&
-              usage.data?.calculated_at &&
-              " · " + t("driveUsageAsOf", { time: modifiedTime.format(new Date(usage.data.calculated_at)) })}
+            <span title={capacityLabel}>{capacityLabel}</span>
           </span>
         </div>
         <label className={styles.search}>
@@ -441,20 +448,6 @@ function DriveBrowser({
               {pending}
             </p>
           )}
-          {(current.error || root.error || (!dialog && error)) && (
-            <p role="alert" className={styles.notice}>
-              {error || localizeAPIError(current.error ?? root.error, t)}{" "}
-              <Button
-                size="sm"
-                onClick={() => {
-                  setError("");
-                  void refreshDirectories();
-                }}
-              >
-                {t("driveRetry")}
-              </Button>
-            </p>
-          )}
           <div className={styles.scroll}>
             <table className={styles.table}>
               <colgroup>
@@ -624,6 +617,21 @@ function DriveBrowser({
               </p>
             )}
           </div>
+          {(current.error || root.error || accountError || (!dialog && error)) && (
+            <p role="alert" className={styles.notice}>
+              {error || localizeAPIError(current.error ?? root.error ?? accountError, t)}{" "}
+              <Button
+                size="sm"
+                onClick={() => {
+                  setError("");
+                  if (accountError) retryAccount();
+                  void refreshDirectories();
+                }}
+              >
+                {t("driveRetry")}
+              </Button>
+            </p>
+          )}
         </div>
       </div>
       {preview && preview.dir === currentDir && (

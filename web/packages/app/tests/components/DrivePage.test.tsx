@@ -231,6 +231,127 @@ test("refreshes both visible directories and usage every three seconds and immed
   }
 });
 
+function reconnect() {
+  fireEvent(window, new Event("offline"));
+  fireEvent(window, new Event("online"));
+}
+
+test("keeps files selected after a transient reconnect failure and retries only until recovery", async () => {
+  vi.useFakeTimers();
+  const personal = vi.mocked(getPersonalDrive).mockClear();
+  const list = vi.mocked(listDriveFiles).mockClear().mockResolvedValue([documentFile]);
+  const view = renderDrive();
+  try {
+    await act(() => vi.advanceTimersByTimeAsync(50));
+    const checkbox = screen.getByRole("checkbox", { name: "Select notes.md" });
+    fireEvent.click(checkbox);
+    personal.mockRejectedValueOnce({ status: 502 });
+    reconnect();
+    await act(() => vi.advanceTimersByTimeAsync(50));
+    expect(screen.getByRole("alert")).toBeVisible();
+    expect(checkbox).toBeVisible();
+    expect(checkbox).toBeChecked();
+
+    const calls = list.mock.calls.length;
+    await act(() => vi.advanceTimersByTimeAsync(3_000));
+    expect(personal).toHaveBeenCalledTimes(3);
+    expect(list.mock.calls.length).toBeGreaterThan(calls);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(checkbox).toBeChecked();
+    await act(() => vi.advanceTimersByTimeAsync(3_000));
+    expect(personal).toHaveBeenCalledTimes(3);
+  } finally {
+    view.unmount();
+    vi.useRealTimers();
+  }
+});
+
+test("keeps a failed initial Drive request visible during the next attempt", async () => {
+  const { pending, resume } = pauseRefresh();
+  const personal = vi
+    .mocked(getPersonalDrive)
+    .mockClear()
+    .mockRejectedValueOnce(new TypeError("offline"))
+    .mockReturnValueOnce(pending.then(() => drive));
+  vi.mocked(listDriveFiles).mockResolvedValue([documentFile]);
+  renderDrive();
+  const alert = await screen.findByRole("alert");
+  reconnect();
+  await waitFor(() => expect(personal).toHaveBeenCalledTimes(2));
+  expect(screen.getByRole("alert")).toBe(alert);
+  expect(screen.queryByText("Loading Drive directories…")).toBeNull();
+  resume();
+  expect(await screen.findByText(documentFile.name)).toBeVisible();
+});
+
+test.each([401, 403])("hides cached files after a %i response from the personal Drive endpoint", async (status) => {
+  const personal = vi.mocked(getPersonalDrive).mockClear();
+  vi.mocked(listDriveFiles).mockResolvedValue([documentFile]);
+  renderDrive();
+  await screen.findByText(documentFile.name);
+  personal.mockRejectedValueOnce({ status, code: "drive_access_denied" }).mockRejectedValueOnce({ status: 502 });
+  reconnect();
+  expect(await screen.findByRole("alert")).toBeVisible();
+  expect(screen.queryByRole("table")).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(screen.getByRole("alert")).not.toHaveTextContent("Drive denied access"));
+  expect(screen.queryByRole("table")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(await screen.findByText(documentFile.name)).toBeVisible();
+});
+
+test("shows intermittent directory errors below the table and preserves the same rows", async () => {
+  const list = vi.mocked(listDriveFiles).mockResolvedValue([documentFile]);
+  renderDrive();
+  const file = await screen.findByText(documentFile.name);
+  const table = screen.getByRole("table");
+  for (let i = 0; i < 2; i++) {
+    list.mockRejectedValueOnce({ status: 502 });
+    fireEvent(window, new Event("focus"));
+    const alert = await screen.findByRole("alert");
+    expect(table.compareDocumentPosition(alert)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(file).toBeVisible();
+    fireEvent(window, new Event("focus"));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(screen.getByText(documentFile.name)).toBe(file);
+  }
+});
+
+test("keeps the last scan failure visible until capacity and search results recover", async () => {
+  vi.useFakeTimers();
+  vi.mocked(listDriveFiles).mockResolvedValue([]);
+  const usage = vi.mocked(getDriveUsage).mockResolvedValue({ status: "unavailable", directory_bytes: null });
+  const search = vi.mocked(searchDriveFiles).mockResolvedValue({ status: "unavailable", entries: [] });
+  const view = renderDrive();
+  try {
+    await act(() => vi.advanceTimersByTimeAsync(50));
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "note" } });
+    await act(() => vi.advanceTimersByTimeAsync(200));
+    await act(() => vi.advanceTimersByTimeAsync(50));
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent("Could not refresh search results");
+
+    usage.mockResolvedValue({ status: "calculating", directory_bytes: null });
+    search.mockResolvedValue({ status: "calculating", entries: [] });
+    await act(() => vi.advanceTimersByTimeAsync(3_000));
+    expect(screen.getByText("Used Unavailable / Unavailable")).toBeVisible();
+    expect(screen.getByRole("alert")).toBe(alert);
+    expect(screen.queryByText("Searching…")).toBeNull();
+
+    const calculated_at = "2026-12-14T01:00:00Z";
+    usage.mockResolvedValue({ status: "calculating", calculated_at, used_bytes: 24, directory_bytes: {} });
+    search.mockResolvedValue({ status: "calculating", calculated_at, entries: [documentFile] });
+    await act(() => vi.advanceTimersByTimeAsync(3_000));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText("Used 24 B / Unavailable")).toBeVisible();
+    expect(screen.getByRole("button", { name: documentFile.name })).toBeVisible();
+  } finally {
+    view.unmount();
+    vi.useRealTimers();
+  }
+});
+
 test("keeps the error and unavailable capacity in place while polling, then shows the recovered directory", async () => {
   vi.useFakeTimers();
   const list = vi.mocked(listDriveFiles).mockRejectedValue({ code: "drive_access_denied" });

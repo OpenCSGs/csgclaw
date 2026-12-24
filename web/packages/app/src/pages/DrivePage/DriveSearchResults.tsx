@@ -26,7 +26,7 @@ export default function DriveSearchResults({
   const cursor = cursors[cursors.length - 1];
   const search = useDriveSearch(driveID, query, cursor, enabled);
   const entries = search.data?.entries ?? [];
-  const unavailable = search.isError || search.data?.status === "unavailable";
+  const { unavailable } = search;
   const pending = search.isPending || (search.data?.status === "calculating" && !search.data.calculated_at);
   return (
     <section aria-label={t("driveSearchResults")} className={styles.searchResults}>
