@@ -1,27 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
-import { DRIVE_SHOW_HIDDEN_PREFIX } from "@/shared/storage/keys";
-import { writeWorkspacePreference } from "@/shared/storage/workspacePreferences";
+import { useEffect } from "react";
+import { useDriveVisibility } from "@/hooks/workspace/useDriveVisibility";
 
-export function isHiddenPath(path: string) {
-  return path.startsWith(".") || path.includes("/.");
-}
-
-export function useDriveVisibility(accountKey: string) {
-  const key = DRIVE_SHOW_HIDDEN_PREFIX + accountKey;
-  const [showHidden, setHidden] = useState(() => {
-    try {
-      return localStorage.getItem(key) === "true";
-    } catch {
-      return false;
-    }
-  });
-  const setShowHidden = useCallback(
-    (value: boolean) => {
-      setHidden(value);
-      writeWorkspacePreference(key, String(value));
-    },
-    [key],
-  );
+export function useDrivePageVisibility(accountKey: string) {
+  const { showHidden, setShowHidden } = useDriveVisibility(accountKey);
   useEffect(() => {
     function toggle(event: KeyboardEvent) {
       if (

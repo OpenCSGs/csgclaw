@@ -30,6 +30,7 @@ import {
   CLOUD_AGENTS_STORAGE_KEY,
   CLOUD_ATTACHMENT_CONSENT_STORAGE_KEY,
   CLOUD_SEND_CONSENT_STORAGE_KEY,
+  DRIVE_SHOW_HIDDEN_PREFIX,
   PINNED_ENTITIES_STORAGE_KEY,
   TASK_DIRECTORIES_STORAGE_KEY,
   TASK_EXAMPLES_HIDDEN_STORAGE_KEY,
@@ -2202,7 +2203,8 @@ it("searches beyond the first five recent directories and keeps the default and 
 it("checks full paths on each menu opening and forgets only missing folders in the current drive", async ({
   onTestFinished,
 }) => {
-  const key = "csgclaw.taskEntry.driveFolders.personal-alice";
+  const key =
+    "csgclaw.taskEntry.driveFolders." + JSON.stringify(["personal-alice", "/Users/alice/CSGDrive/opencsg-stg/alice"]);
   const otherKey = "csgclaw.taskEntry.driveFolders.other";
   onTestFinished(() => {
     localStorage.removeItem(key);
@@ -2330,6 +2332,40 @@ it("checks the mount again when reopening the drive picker and allows retry", as
   expect(screen.getByRole("button", { name: "driveNewProject" })).toBeEnabled();
 });
 
+it("uses Drive visibility for recent folders, folder search and subfolder counts", async ({ onTestFinished }) => {
+  const key =
+    "csgclaw.taskEntry.driveFolders." + JSON.stringify(["personal-alice", "/Users/alice/CSGDrive/opencsg-stg/alice"]);
+  localStorage.setItem(key, JSON.stringify([".config/old"]));
+  onTestFinished(() => {
+    localStorage.removeItem(key);
+    for (const name of Object.keys(localStorage))
+      if (name.startsWith(DRIVE_SHOW_HIDDEN_PREFIX)) localStorage.removeItem(name);
+  });
+  const user = userEvent.setup();
+  vi.mocked(listDriveFiles).mockResolvedValue([
+    { name: ".config", path: ".config", is_dir: true, mime_type: "", modified_at: "" },
+  ]);
+  vi.mocked(getDriveChildFolderCounts).mockClear();
+  setup("/new?agent=u-worker", "test-model", { authenticated: true });
+  await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
+  expect(screen.queryByRole("option", { name: "old" })).toBeNull();
+  await user.click(screen.getByRole("option", { name: "driveBrowseDirectories" }));
+  await screen.findByRole("button", { name: "driveShowHidden" });
+  expect(screen.queryByRole("button", { name: ".config" })).toBeNull();
+  const input = screen.getByPlaceholderText("driveSearchFolders");
+  await user.type(input, "config");
+  expect(screen.queryByRole("button", { name: ".config" })).toBeNull();
+  await user.clear(input);
+  await user.click(screen.getByRole("button", { name: "driveShowHidden" }));
+  expect(await screen.findByRole("button", { name: ".config" })).toBeVisible();
+  await waitFor(() =>
+    expect(getDriveChildFolderCounts).toHaveBeenCalledWith("personal-alice", "", expect.any(AbortSignal), false),
+  );
+  expect(JSON.parse(localStorage.getItem(key)!)).toEqual([".config/old"]);
+  await user.keyboard("{Escape}");
+  await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
+  expect(await screen.findByText("old")).toBeVisible();
+});
 it("keeps folder creation, browsing and selection available when counts fail", async () => {
   setup("/new?agent=u-worker", "test-model", { authenticated: true });
   const user = userEvent.setup();
@@ -2340,14 +2376,14 @@ it("keeps folder creation, browsing and selection available when counts fail", a
   counts.mockRejectedValueOnce(new Error("counts unavailable")).mockRejectedValueOnce(new Error("counts unavailable"));
   await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
   await user.click(screen.getByRole("option", { name: "driveBrowseDirectories" }));
-  await waitFor(() => expect(counts).toHaveBeenCalledWith("personal-alice", "", expect.any(AbortSignal)));
+  await waitFor(() => expect(counts).toHaveBeenCalledWith("personal-alice", "", expect.any(AbortSignal), true));
   const child = await screen.findByRole("button", { name: "Child" });
   expect(child).not.toHaveAttribute("aria-description");
   await user.click(screen.getByRole("button", { name: "driveNewProject" }));
   expect(await screen.findByRole("textbox", { name: "driveProjectName" })).toBeVisible();
   await user.keyboard("{Escape}");
   await user.click(child);
-  await waitFor(() => expect(counts).toHaveBeenCalledWith("personal-alice", "Child", expect.any(AbortSignal)));
+  await waitFor(() => expect(counts).toHaveBeenCalledWith("personal-alice", "Child", expect.any(AbortSignal), true));
   await user.click(screen.getByRole("button", { name: "driveNewFolder" }));
   expect(await screen.findByRole("textbox", { name: "driveFolderName" })).toBeVisible();
   await user.keyboard("{Escape}");

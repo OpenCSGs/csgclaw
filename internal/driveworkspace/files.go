@@ -112,13 +112,16 @@ func (f *Files) List(ctx context.Context, dir string) ([]FileEntry, error) {
 }
 
 // ChildFolderCounts returns the counts of immediate subfolders, keyed by the parent folder name.
-func (f *Files) ChildFolderCounts(ctx context.Context, dir string) (map[string]int, error) {
+func (f *Files) ChildFolderCounts(ctx context.Context, dir string, hideHidden bool) (map[string]int, error) {
 	entries, err := f.list(ctx, dir, true, "--dirs-only", "--max-depth", "2", "--no-mimetype", "--disable", "ListR")
 	if err != nil {
 		return nil, err
 	}
 	counts := map[string]int{}
 	for _, entry := range entries {
+		if hideHidden && hiddenPath(path.Join(dir, entry.Path)) {
+			continue
+		}
 		parent, child, nested := strings.Cut(entry.Path, "/")
 		if entry.IsDir && nested && !strings.Contains(child, "/") {
 			counts[parent]++

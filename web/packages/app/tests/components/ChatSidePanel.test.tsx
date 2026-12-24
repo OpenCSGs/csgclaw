@@ -8,6 +8,7 @@ import { ChatSidePanel, useChatTools } from "@/components/business/ChatSidePanel
 import { fetchMessagePageRequest } from "@/api/im";
 import { chatSidePanelKey } from "@/components/business/ChatSidePanel/useChatSidePanel";
 import { initialChatSideState, openChatSideTab, serializeChatSideState } from "@/models/chatSidePanel";
+import * as platform from "@/shared/platform/desktopBridge";
 import { createTranslator } from "@/shared/i18n";
 import { parseComposerSegments } from "@/models/composer";
 import {
@@ -431,6 +432,104 @@ describe("shared chat sidebar", () => {
       limit: 50,
       total: 1,
     });
+  });
+  it("loads only the selected file source when reopening attachments and searching the workspace", async ({
+    onTestFinished,
+  }) => {
+    const user = userEvent.setup();
+    const bridge = vi.spyOn(platform, "getDesktopBridge");
+    vi.mocked(bridge, { partial: true }).mockReturnValue({});
+    onTestFinished(() => bridge.mockRestore());
+    const tab = openChatSideTab(initialChatSideState(), { id: "files", kind: "files" });
+    localStorage.setItem(
+      chatSidePanelKey("admin", conversation.id),
+      serializeChatSideState({ ...tab, fileSource: "attachments" }),
+    );
+    vi.mocked(fetchWorkspaceDirectory).mockClear();
+    render(<Harness />, { wrapper: createQueryWrapper().wrapper });
+    expect(await screen.findByText("report.pdf")).toBeVisible();
+    expect(fetchWorkspaceDirectory).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("tab", { name: "Workspace files" }));
+    await screen.findByRole("button", { name: /^README.md/ });
+    vi.mocked(fetchRoomFiles).mockClear();
+    await user.type(screen.getByRole("searchbox", { name: "Search files" }), "docs");
+    expect(screen.queryByRole("button", { name: /^README.md/ })).toBeNull();
+    expect(fetchRoomFiles).not.toHaveBeenCalled();
+  });
+  it.each([true, false])("only hides dot entries on a mounted Drive (mounted=%s)", async (mounted) => {
+    const user = userEvent.setup();
+    const controller = {
+      sidebarProps: { authStatus: { ...emptyAuthStatus(), authenticated: true, user_id: "alice" } },
+    } as WorkspaceController;
+    const view = (id: string) => (
+      <WorkspaceControllerProvider controller={controller}>
+        <Harness room={{ ...conversation, id }} />
+      </WorkspaceControllerProvider>
+    );
+    vi.mocked(fetchWorkspaceDirectory).mockResolvedValue({
+      ...(mounted ? { drive_root: "/drive/alice" } : {}),
+      absolute_path: mounted ? "/drive/alice/Reports" : "/Users/alice/Reports",
+      entries: [
+        { type: "dir", name: ".config", path: ".config" },
+        { type: "file", name: "._sample.txt", path: "._sample.txt" },
+      ],
+    });
+    const first = render(view("drive-visibility"), { wrapper: createQueryWrapper().wrapper });
+    await user.click(screen.getByRole("button", { name: "Files" }));
+    if (mounted) {
+      const reveal = await screen.findByRole("button", { name: "Show hidden files and folders" });
+      expect(screen.queryByTitle("._sample.txt")).toBeNull();
+      expect(screen.queryByRole("button", { name: ".config" })).toBeNull();
+      await user.click(reveal);
+    }
+    expect(await screen.findByTitle("._sample.txt")).toBeVisible();
+    expect(screen.getByRole("button", { name: ".config" })).toBeVisible();
+    first.unmount();
+    render(view("another-drive-room"), { wrapper: createQueryWrapper().wrapper });
+    await user.click(screen.getByRole("button", { name: "Files" }));
+    expect(await screen.findByTitle("._sample.txt")).toBeVisible();
+  });
+  it("applies hidden folder visibility to children of a mounted workspace, leaving attachments visible", async () => {
+    const user = userEvent.setup();
+    const controller = {
+      sidebarProps: { authStatus: { ...emptyAuthStatus(), authenticated: true, user_id: "alice" } },
+    } as WorkspaceController;
+    vi.mocked(fetchWorkspaceDirectory).mockResolvedValue({
+      drive_root: "/mount/alice",
+      absolute_path: "/mount/alice/.private/projects",
+      entries: [{ name: "public.md", path: "public.md", type: "file" }],
+    });
+    vi.mocked(fetchRoomFileMessages).mockResolvedValue([
+      {
+        id: "msg",
+        sender_id: "admin",
+        content: "",
+        created_at: "2026-12-12T00:00:00Z",
+        attachments: [
+          {
+            id: "id",
+            name: ".report.pdf",
+            kind: "file",
+            media_type: "application/pdf",
+            size_bytes: 2,
+            created_at: "2026-12-12T00:00:00Z",
+            sha256: "test",
+            download_url: "/api/v1/attachments/id",
+          },
+        ],
+      },
+    ]);
+    render(
+      <WorkspaceControllerProvider controller={controller}>
+        <Harness />
+      </WorkspaceControllerProvider>,
+      { wrapper: createQueryWrapper().wrapper },
+    );
+    await user.click(screen.getByRole("button", { name: "Files" }));
+    expect(await screen.findByRole("button", { name: "Show hidden files and folders" })).toBeVisible();
+    expect(screen.queryByTitle("public.md")).toBeNull();
+    await user.click(screen.getByRole("tab", { name: "Conversation attachments" }));
+    expect(await screen.findByText(".report.pdf")).toBeVisible();
   });
   it("opens HTML workspace files in the right browser and reloads their source", async () => {
     const user = userEvent.setup();

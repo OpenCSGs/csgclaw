@@ -16,6 +16,7 @@ import {
   HardDrive,
   Plus,
   Search,
+  Settings2,
   Trash2,
   Upload,
 } from "lucide-react";
@@ -50,7 +51,8 @@ import { DriveFilePreviewDrawer } from "./components/DriveFilePreviewDrawer";
 import { useDriveBrowserData, useDrivePageAccount } from "./useDriveBrowserData";
 import DeleteDriveEntriesDialog from "./DeleteDriveEntriesDialog";
 import { workspaceAccess } from "@/hooks/workspace/useWorkspaceDirectory";
-import { isHiddenPath, useDriveVisibility } from "./useDriveVisibility";
+import { isHiddenPath } from "@/models/drive";
+import { useDrivePageVisibility } from "./useDriveVisibility";
 import styles from "./DrivePage.module.css";
 
 const join = (dir: string, name: string) => (dir ? dir + "/" + name : name);
@@ -147,7 +149,7 @@ function DriveBrowser({
 }) {
   const { sidebarProps, floatingChatProps } = useWorkspaceControllerContext();
   const { t, locale } = sidebarProps!;
-  const { showHidden, setShowHidden } = useDriveVisibility(workspaceAccess(sidebarProps?.authStatus).accountKey);
+  const { showHidden, setShowHidden } = useDrivePageVisibility(workspaceAccess(sidebarProps?.authStatus).accountKey);
   const scroll = useRef<HTMLDivElement>(null);
   const atBottom = useRef(false);
   const driveID = drive.drive_id;
@@ -254,14 +256,18 @@ function DriveBrowser({
       return (sort.desc ? -by : by) || a.name.localeCompare(b.name, locale);
     });
   }, [current.data, currentDir, showHidden, sort, locale, directorySizes]);
-  // Never keep a selection for a vanished path or a replacement of another type.
+  const entryTypes = useMemo(() => new Map(entries.map((entry) => [entry.name, entry.is_dir])), [entries]);
+  // A search can select a path before its parent directory has loaded.
   useLayoutEffect(() => {
-    if (!current.data || checked.dir !== currentDir || !checked.entries.length) return;
-    const types = new Map(entries.map((entry) => [entry.name, entry.is_dir]));
-    const valid = checked.entries.filter((entry) => types.get(entry.name) === entry.is_dir);
+    if (checked.dir !== currentDir || !checked.entries.length) return;
+    const valid = checked.entries.filter((entry) =>
+      current.data
+        ? entryTypes.get(entry.name) === entry.is_dir
+        : showHidden || !isHiddenPath(join(currentDir, entry.name)),
+    );
     if (valid.length !== checked.entries.length) setChecked({ dir: currentDir, entries: valid });
-  }, [entries, checked, currentDir, current.data]);
-  const selectedEntries = checked.dir === currentDir ? checked.entries : [];
+  }, [entryTypes, checked, currentDir, current.data, showHidden]);
+  const selectedEntries = checked.dir === currentDir && current.data ? checked.entries : [];
   const checkedNames = new Set(selectedEntries.map((entry) => entry.name));
   const busy = !!pending;
   const parts = currentDir ? currentDir.split("/") : [];
@@ -286,15 +292,18 @@ function DriveBrowser({
     input.value = "";
   }
   async function uploadFolder() {
+    const signal = transfers.selectionSignal();
+    if (!signal) return;
     try {
-      const items = await pickUploadFolder();
+      const items = await pickUploadFolder(signal);
+      if (signal.aborted) return;
       if (items) transfers.upload(currentDir, items);
       else {
         setError(t("driveFolderFilesOnly"));
         folderInput.current?.click();
       }
     } catch (err) {
-      if (err instanceof DOMException && err.name === "AbortError") return;
+      if (signal.aborted || (err instanceof DOMException && err.name === "AbortError")) return;
       setError(t("driveFolderReadError"));
     }
   }
@@ -324,36 +333,36 @@ function DriveBrowser({
       setPending("");
     }
   }
+  const menuLabel = t(searching ? "driveDisplayOptions" : "driveSortDisplay");
   const sortMenu = (
     <DropdownMenuRoot>
       <DropdownMenuTrigger asChild>
-        <button
-          type="button"
-          className={styles.sortButton}
-          aria-label={t("driveSortDisplay")}
-          title={t("driveSortDisplay")}
-        >
-          <ArrowDownWideNarrow size={16} />
+        <button type="button" className={styles.sortButton} aria-label={menuLabel} title={menuLabel}>
+          {searching ? <Settings2 size={16} /> : <ArrowDownWideNarrow size={16} />}
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className={styles.sortMenu}>
-        <DropdownMenuLabel>{t("driveSort")}</DropdownMenuLabel>
-        {(["name", "size", "modTime"] as const).map((key) => (
-          <DropdownMenuCheckboxItem key={key} checked={sort.key === key} onSelect={() => setSort({ ...sort, key })}>
-            {t("driveColumn_" + key)}
-          </DropdownMenuCheckboxItem>
-        ))}
-        <DropdownMenuSeparator />
-        {[true, false].map((desc) => (
-          <DropdownMenuCheckboxItem
-            key={String(desc)}
-            checked={sort.desc === desc}
-            onSelect={() => setSort({ ...sort, desc })}
-          >
-            {t(desc ? "driveSortDescending" : "driveSortAscending")}
-          </DropdownMenuCheckboxItem>
-        ))}
-        <DropdownMenuSeparator />
+        {!searching && (
+          <>
+            <DropdownMenuLabel>{t("driveSort")}</DropdownMenuLabel>
+            {(["name", "size", "modTime"] as const).map((key) => (
+              <DropdownMenuCheckboxItem key={key} checked={sort.key === key} onSelect={() => setSort({ ...sort, key })}>
+                {t("driveColumn_" + key)}
+              </DropdownMenuCheckboxItem>
+            ))}
+            <DropdownMenuSeparator />
+            {[true, false].map((desc) => (
+              <DropdownMenuCheckboxItem
+                key={String(desc)}
+                checked={sort.desc === desc}
+                onSelect={() => setSort({ ...sort, desc })}
+              >
+                {t(desc ? "driveSortDescending" : "driveSortAscending")}
+              </DropdownMenuCheckboxItem>
+            ))}
+            <DropdownMenuSeparator />
+          </>
+        )}
         <DropdownMenuLabel>{t("driveDisplayOptions")}</DropdownMenuLabel>
         <DropdownMenuCheckboxItem checked={showHidden} onCheckedChange={setShowHidden}>
           {t("driveShowHidden")}
@@ -472,7 +481,7 @@ function DriveBrowser({
             key={JSON.stringify([query, showHidden])}
             showHidden={showHidden}
             options={sortMenu}
-            driveID={driveID}
+            drive={drive}
             query={query}
             t={t}
             onOpen={({ path, is_dir }) => {
@@ -787,6 +796,7 @@ function DriveBrowser({
         <DeleteDriveEntriesDialog
           driveID={driveID}
           entries={deletion.entries}
+          entryTypes={deletion.directory === currentDir ? entryTypes : null}
           t={t}
           onDeleted={(deleted) => {
             const removed = new Set(deleted);

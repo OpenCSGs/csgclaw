@@ -30,6 +30,9 @@ import {
   rememberCloudTaskDirectory,
   type CloudTaskDirectory,
 } from "@/shared/storage/taskDirectories";
+import { useDriveVisibility } from "@/hooks/workspace/useDriveVisibility";
+import { workspaceAccess } from "@/hooks/workspace/useWorkspaceDirectory";
+import { driveConnectionKey, isHiddenPath } from "@/models/drive";
 import { matchesTaskDrive } from "@/models/taskConfiguration";
 import type { TranslateFn } from "@/models/conversations";
 import { TaskCloudDrivePicker, type TaskCloudDriveChoice } from "./TaskCloudDrivePicker";
@@ -95,9 +98,11 @@ export function TaskDirectoryPicker({
 }) {
   const [browseRepos, setBrowseRepos] = useState(false);
   const drive = cloudDrive?.account?.authenticated ? cloudDrive.personal.data : undefined;
-  const storedHistory = drive ? readCloudTaskDirectories(drive) : [];
+  const connection = drive && driveConnectionKey(drive);
+  const { showHidden } = useDriveVisibility(workspaceAccess(cloudDrive?.account).accountKey);
+  const storedHistory = drive ? readCloudTaskDirectories(drive, showHidden) : [];
   async function chooseCloud(choice: CloudTaskDirectory) {
-    if (!cloudDrive?.account?.authenticated || drive?.drive_id !== choice.id) return;
+    if (!cloudDrive?.account?.authenticated || connection !== choice.connection) return;
     await cloudDrive.onSelect(choice);
     rememberCloudTaskDirectory(choice);
     setOpen(false);
@@ -115,7 +120,7 @@ export function TaskDirectoryPicker({
   const useNativePicker = nativeDirectoryPickerAvailable();
   const [draft, setDraft] = useState("");
   const [applying, setApplying] = useState(false);
-  const [recent, setRecent] = useState<{ id: string; choices: CloudTaskDirectory[]; error?: unknown }>();
+  const [recent, setRecent] = useState<{ connection: string; choices: CloudTaskDirectory[]; error?: unknown }>();
   const [attempt, setAttempt] = useState(0);
   const canChooseWorkspaceRepo = Boolean(onRepositoryChange && !locked);
   useScionRepositories({ subscribed: canChooseWorkspaceRepo, enabled: open && !disabled });
@@ -126,11 +131,11 @@ export function TaskDirectoryPicker({
     }
   });
   useEffect(() => {
-    if (!open || !drive || locked) return;
-    const history = readCloudTaskDirectories(drive);
+    if (!open || !drive || !connection || locked) return;
+    const history = readCloudTaskDirectories(drive, showHidden);
     if (!history.length) return;
     const controller = new AbortController();
-    async function checkDirectories(id: string) {
+    async function checkDirectories(id: string, connection: string) {
       try {
         const missing = await getMissingDriveDirectories(
           id,
@@ -138,18 +143,18 @@ export function TaskDirectoryPicker({
           controller.signal,
         );
         if (controller.signal.aborted) return;
-        forgetCloudTaskDirectories(id, missing);
-        setRecent({ id, choices: history.filter((item) => !missing.includes(item.path)) });
+        forgetCloudTaskDirectories(connection, missing);
+        setRecent({ connection, choices: history.filter((item) => !missing.includes(item.path)) });
         await clearMissingSelection(history.filter((item) => missing.includes(item.path)));
       } catch (error) {
-        if (!controller.signal.aborted) setRecent({ id, choices: [], error });
+        if (!controller.signal.aborted) setRecent({ connection, choices: [], error });
       }
     }
-    void checkDirectories(drive.drive_id);
+    void checkDirectories(drive.drive_id, connection);
     return () => controller.abort();
-  }, [open, drive, locked, attempt]);
-  const checked = recent?.id === drive?.drive_id ? recent : undefined;
-  const cloudHistory = checked?.choices ?? [];
+  }, [open, drive, connection, locked, attempt, showHidden]);
+  const checked = recent?.connection === connection ? recent : undefined;
+  const cloudHistory = checked?.choices.filter((item) => showHidden || !isHiddenPath(item.path)) ?? [];
   const checking = storedHistory.length > 0 && !checked;
   const effective = value || defaultDirectory;
   const automaticLabel = defaultLabel ?? t("iaWorkdirDefault");

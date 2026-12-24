@@ -83,6 +83,27 @@ func TestTaskDriveChecksTheCurrentAccountBeforeMounting(t *testing.T) {
 		}
 	}
 	service := new(WorkspaceService)
+	selected, err := ResolveTaskDrive(taskconfig.Config{WorkspaceDir: drive.Point}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A user can have the same ID on two sites, or use another managed Hub
+	// for the same public site and mount point.
+	for _, account := range []auth.Account{
+		{BaseURL: auth.QACSGHubBaseURL, UserID: "alice", UserUUID: "uuid-alice"},
+		{LoginMethod: auth.LoginMethodToken, OpenCSGBaseURL: auth.StageOpenCSGBaseURL, BaseURL: "https://hub.internal.example.org", UserID: "alice", UserUUID: "uuid-alice"},
+	} {
+		if err := store.Save(auth.Record{Account: account, Tokens: auth.Tokens{AccessToken: "test-token"}}); err != nil {
+			t.Fatal(err)
+		}
+		next, err := driveworkspace.PersonalTaskDrive()
+		if err != nil || next.ID != drive.ID {
+			t.Fatalf("expected same Drive ID across sites: %v", err)
+		}
+		if got, err := service.OpenTaskDirectory(t.Context(), selected); !errors.Is(err, driveworkspace.ErrAccountChanged) || got != "" {
+			t.Fatalf("opened an old connection after switching site: %q, %v", got, err)
+		}
+	}
 	login(auth.StageCSGHubBaseURL, "bob")
 	if _, err := service.TaskDriveRoot(t.Context(), taskconfig.Config{DriveID: drive.ID}); !errors.Is(err, driveworkspace.ErrAccountChanged) {
 		t.Fatalf("another account used the saved Drive ID: %v", err)

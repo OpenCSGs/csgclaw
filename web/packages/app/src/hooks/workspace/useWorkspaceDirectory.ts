@@ -10,8 +10,9 @@ import { matchesTaskDrive } from "@/models/taskConfiguration";
 export function workspaceAccess(account?: AuthStatus | null, savedDriveID?: string, drive?: PersonalDrive) {
   return {
     accountKey: isAuthenticated(account)
-      ? JSON.stringify([account?.base_url, account?.user_uuid, account?.user_id])
+      ? JSON.stringify([account?.base_url, account?.user_uuid, account?.user_id, account?.opencsg_base_url])
       : "",
+    driveRoot: savedDriveID ? drive?.mount_point : undefined,
     allowed: !savedDriveID || (isAuthenticated(account) && !!drive && matchesTaskDrive(drive, savedDriveID)),
   };
 }

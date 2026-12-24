@@ -136,7 +136,7 @@ func (f MountedFiles) MissingDirectories(ctx context.Context, paths []string) ([
 	return missing, nil
 }
 
-func (f MountedFiles) ChildFolderCounts(ctx context.Context, rel string) (map[string]int, error) {
+func (f MountedFiles) ChildFolderCounts(ctx context.Context, rel string, hideHidden bool) (map[string]int, error) {
 	entries, err := f.readDir(rel)
 	if err != nil {
 		return nil, err
@@ -149,7 +149,11 @@ func (f MountedFiles) ChildFolderCounts(ctx context.Context, rel string) (map[st
 		if !entry.IsDir() || !ValidFilePath(entry.Name()) {
 			continue
 		}
-		children, err := f.readDir(path.Join(rel, entry.Name()))
+		parent := path.Join(rel, entry.Name())
+		if hideHidden && hiddenPath(parent) {
+			continue
+		}
+		children, err := f.readDir(parent)
 		if errors.Is(err, ErrFileMissing) {
 			continue
 		}
@@ -157,7 +161,7 @@ func (f MountedFiles) ChildFolderCounts(ctx context.Context, rel string) (map[st
 			return nil, err
 		}
 		for _, child := range children {
-			if child.IsDir() && ValidFilePath(child.Name()) {
+			if child.IsDir() && ValidFilePath(child.Name()) && (!hideHidden || !hiddenPath(child.Name())) {
 				counts[entry.Name()]++
 			}
 		}
@@ -194,8 +198,21 @@ func (f MountedFiles) EnsureDirectory(ctx context.Context, rel string) error {
 	if err != nil {
 		return err
 	}
-	if err = f.Root.MkdirAll(name, 0700); err != nil {
+	info, err := f.Root.Lstat(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		// Use the same NFS refresh as ordinary folder creation at every level.
+		err = f.Mkdir(ctx, rel)
+		if !errors.Is(err, ErrFileExists) {
+			return err
+		}
+		// Another upload may have created the folder since the lookup.
+		info, err = f.Root.Lstat(name)
+	}
+	if err != nil {
 		return f.directoryError(rel, err)
+	}
+	if !info.IsDir() {
+		return &EntryError{Path: rel, Err: ErrUploadParentFile}
 	}
 	return nil
 }
@@ -207,6 +224,9 @@ func (f MountedFiles) Mkdir(ctx context.Context, rel string) error {
 	}
 	parent := filepath.Dir(name)
 	if err = f.EnsureDirectory(ctx, path.Dir(rel)); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if err = f.Root.Mkdir(name, 0700); !errors.Is(err, fs.ErrExist) {
@@ -227,7 +247,10 @@ func (f MountedFiles) Mkdir(ctx context.Context, rel string) error {
 	return fileError(f.Root.Mkdir(name, 0700))
 }
 
-func (f MountedFiles) Delete(_ context.Context, rel string, directory bool) error {
+func (f MountedFiles) Delete(ctx context.Context, rel string, directory bool) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	name, err := mountedName(rel)
 	if err != nil {
 		return err
@@ -239,6 +262,9 @@ func (f MountedFiles) Delete(_ context.Context, rel string, directory bool) erro
 	if info.IsDir() != directory {
 		return ErrFilePath
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if directory {
 		return fileError(f.Root.RemoveAll(name))
 	}
@@ -246,9 +272,28 @@ func (f MountedFiles) Delete(_ context.Context, rel string, directory bool) erro
 }
 
 func (f MountedFiles) Upload(ctx context.Context, rel, localFile string) error {
+	return f.upload(ctx, rel, localFile, false)
+}
+
+func (f MountedFiles) Overwrite(ctx context.Context, rel, localFile string) error {
+	return f.upload(ctx, rel, localFile, true)
+}
+
+func (f MountedFiles) upload(ctx context.Context, rel, localFile string, overwrite bool) error {
 	name, err := mountedName(rel)
 	if err != nil {
 		return err
+	}
+	if overwrite {
+		info, err := f.Root.Lstat(name)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			overwrite = false
+		case err != nil:
+			return f.directoryError(path.Dir(rel), err)
+		case !info.Mode().IsRegular():
+			return ErrFileExists
+		}
 	}
 	src, err := os.Open(localFile)
 	if err != nil {
@@ -258,47 +303,37 @@ func (f MountedFiles) Upload(ctx context.Context, rel, localFile string) error {
 	if err := f.EnsureDirectory(ctx, path.Dir(rel)); err != nil {
 		return err
 	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	dst, err := f.Root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if err != nil {
-		return fileError(err)
-	}
-	_, copyErr := io.Copy(dst, src)
-	if err := errors.Join(copyErr, dst.Close()); err != nil {
-		_ = f.Root.Remove(name)
-		return fileError(err)
-	}
-	return nil
+	return f.writeUpload(ctx, name, src, overwrite)
 }
 
-func (f MountedFiles) Overwrite(ctx context.Context, rel, localFile string) error {
-	name, err := mountedName(rel)
-	if err != nil {
-		return err
-	}
-	info, err := f.Root.Lstat(name)
-	if errors.Is(err, fs.ErrNotExist) {
-		return f.Upload(ctx, rel, localFile)
-	}
-	if err != nil {
-		return f.directoryError(path.Dir(rel), err)
-	}
-	if !info.Mode().IsRegular() {
-		return ErrFileExists
-	}
-	// Keep the original intact until the replacement has been written and closed.
-	tmp := path.Join(path.Dir(rel), ".csgclaw-upload-"+rand.Text())
-	if err := f.Upload(ctx, tmp, localFile); err != nil {
-		return err
-	}
-	tmpName := filepath.FromSlash(tmp)
-	defer f.Root.Remove(tmpName)
+func (f MountedFiles) writeUpload(ctx context.Context, name string, src io.Reader, overwrite bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return fileError(f.Root.Rename(tmpName, name))
+	// Keep the original intact until the replacement has been written and closed.
+	target := name
+	if overwrite {
+		target = filepath.Join(filepath.Dir(name), ".csgclaw-upload-"+rand.Text())
+	}
+	dst, err := f.Root.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return fileError(err)
+	}
+	created, _ := dst.Stat()
+	_, copyErr := io.Copy(dst, uploadReader{ctx, src})
+	err = fileError(errors.Join(copyErr, dst.Close()))
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		err = ctxErr
+	} else if err == nil && overwrite {
+		err = fileError(f.Root.Rename(target, name))
+	}
+	if err != nil && created != nil {
+		// A concurrent writer may have replaced the path while the copy ran.
+		if current, statErr := f.Root.Lstat(target); statErr == nil && os.SameFile(created, current) {
+			_ = f.Root.Remove(target)
+		}
+	}
+	return err
 }
 
 func (f MountedFiles) stat(_ context.Context, rel string) (FileEntry, error) {
@@ -313,7 +348,7 @@ func (f MountedFiles) stat(_ context.Context, rel string) (FileEntry, error) {
 	if !info.IsDir() && !info.Mode().IsRegular() {
 		return FileEntry{}, ErrDownloadUnsupported
 	}
-	return FileEntry{Name: filepath.Base(name), IsDir: info.IsDir(), ModTime: info.ModTime()}, nil
+	return FileEntry{Name: filepath.Base(name), IsDir: info.IsDir(), Size: info.Size(), ModTime: info.ModTime()}, nil
 }
 
 // Check the type on the open handle so a replaced path cannot change the transfer.
@@ -362,7 +397,7 @@ func (f MountedFiles) downloadChildren(ctx context.Context, rel string) ([]FileE
 		}
 		if !entry.IsDir && mayBeAppleDouble(name) {
 			if file, err := f.openDownloadEntry(ctx, child, false); err == nil {
-				metadata, _ := isAppleDouble(file)
+				metadata, _ := isAppleDouble(file, entry.Size)
 				file.Close()
 				if metadata {
 					continue

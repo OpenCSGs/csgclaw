@@ -99,14 +99,15 @@ func readUsage(ctx context.Context, client s3.ListObjectsV2APIClient, bucket str
 			if !ValidFilePath(name) || obj.Size == nil || *obj.Size < 0 || (marker && *obj.Size != 0) {
 				return nil, ErrFileTransfer
 			}
-			dir := name
+			dir, size, modified := name, *obj.Size, aws.ToTime(obj.LastModified)
 			if !marker {
 				s.files = append(s.files, name)
-				// Keep hidden entries searchable on request, but count only user content.
+				// A sidecar may be the only object keeping an S3 prefix visible.
+				// Retain its ancestors without changing their usage or timestamps.
 				if s.sidecars[name].metadata {
-					continue
+					size, modified = 0, time.Time{}
 				}
-				s.total += *obj.Size
+				s.total += size
 				dir = path.Dir(name)
 			}
 			for dir != "." {
@@ -114,8 +115,8 @@ func readUsage(ctx context.Context, client s3.ListObjectsV2APIClient, bucket str
 				if s.children[parent] == nil {
 					s.children[parent] = make(map[string]int64)
 				}
-				s.children[parent][path.Base(dir)] += *obj.Size
-				if modified := aws.ToTime(obj.LastModified); modified.After(s.modified[dir]) {
+				s.children[parent][path.Base(dir)] += size
+				if modified.After(s.modified[dir]) {
 					s.modified[dir] = modified
 				}
 				dir = parent

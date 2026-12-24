@@ -101,12 +101,15 @@ func (d *remoteDownload) downloadChildren(ctx context.Context, rel string) ([]Fi
 			return nil, &EntryError{Path: child.Path, Err: ErrFilePath}
 		}
 		if !child.IsDir && mayBeAppleDouble(child.Name) {
-			if res, err := d.openFile(ctx, child.Path, http.MethodGet, "bytes=0-25"); err == nil {
-				metadata, _ := isAppleDouble(res.Body)
-				res.Body.Close()
-				if metadata {
-					continue
+			read := sidecarRange(func(byteRange string) (io.ReadCloser, error) {
+				res, err := d.openFile(ctx, child.Path, http.MethodGet, byteRange)
+				if err != nil {
+					return nil, err
 				}
+				return res.Body, nil
+			})
+			if metadata, _ := isAppleDouble(read, child.Size); metadata {
+				continue
 			}
 		}
 		children = append(children, child)

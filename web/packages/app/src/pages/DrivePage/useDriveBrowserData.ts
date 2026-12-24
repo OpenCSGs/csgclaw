@@ -95,11 +95,17 @@ function useDriveDirectory(drive: PersonalDrive, path: string, enabled = true) {
   return useDrivePollResult(path, directory);
 }
 
-export function useDriveSearch(driveID: string, query: string, cursor: number, enabled: boolean, showHidden: boolean) {
+export function useDriveSearch(
+  drive: PersonalDrive,
+  query: string,
+  cursor: number,
+  enabled: boolean,
+  showHidden: boolean,
+) {
   const search = useQuery({
     ...drivePageQueryOptions,
-    queryKey: [...personalDriveKey(driveID), "search", query, cursor, showHidden],
-    queryFn: ({ signal }) => searchDriveFiles(driveID, query, cursor, signal, !showHidden),
+    queryKey: [...personalDriveKey(drive), "search", query, cursor, showHidden],
+    queryFn: ({ signal }) => searchDriveFiles(drive.drive_id, query, cursor, signal, !showHidden),
     enabled,
   });
   return useDriveScan(cursor, search);
@@ -113,7 +119,7 @@ export function useDriveBrowserData(drive: PersonalDrive, directory: string) {
   function usageOptions(refresh = false) {
     return queryOptions({
       ...drivePageQueryOptions,
-      queryKey: [...personalDriveKey(driveID), "usage", directory],
+      queryKey: [...personalDriveKey(drive), "usage", directory],
       queryFn: ({ signal }) => getDriveUsage(driveID, directory, signal, refresh),
     });
   }
@@ -123,12 +129,12 @@ export function useDriveBrowserData(drive: PersonalDrive, directory: string) {
   useEffect(() => {
     function onFocus() {
       if (document.visibilityState === "visible") {
-        void client.refetchQueries({ queryKey: personalDriveKey(driveID), type: "active" }, { cancelRefetch: false });
+        void client.refetchQueries({ queryKey: personalDriveKey(drive), type: "active" }, { cancelRefetch: false });
       }
     }
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
-  }, [client, driveID]);
+  }, [client, drive]);
 
   function refreshDirectories() {
     return client.invalidateQueries({ queryKey: personalDriveFilesKey(drive) });

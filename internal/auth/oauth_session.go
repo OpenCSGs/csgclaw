@@ -29,6 +29,11 @@ type OAuthSession struct {
 	ExpiresAt          time.Time `json:"expires_at"`
 }
 
+// CanRefreshOAuth checks the stored grant without starting a token exchange.
+func (r Record) CanRefreshOAuth() bool {
+	return r.Account.LoginMethod == LoginMethodOAuth && r.OAuth.validFor(r.Account)
+}
+
 func (s *OAuthSession) validFor(account Account) bool {
 	if s == nil || s.ID == "" || s.ClientID == "" || !validOAuthToken(s.RefreshToken) {
 		return false

@@ -36,7 +36,12 @@ function isActive({ status }: DriveTransfer) {
 }
 
 function processed(row: DriveTransfer) {
+  if (row.status === "canceled") return row.fileCount ?? 1;
   return (row.finished ?? 0) + (row.skipped ?? 0);
+}
+
+function canceledCount(row: DriveTransfer) {
+  return row.status === "canceled" ? processed(row) - (row.finished ?? 0) - (row.skipped ?? 0) : 0;
 }
 
 function TransferRow({ row, transfers, t }: Props & { row: DriveTransfer }) {
@@ -111,6 +116,9 @@ function TransferRow({ row, transfers, t }: Props & { row: DriveTransfer }) {
                 count: row.fileCount ?? 0,
               })}
             </span>
+          )}
+          {row.is_dir && direction === "upload" && canceledCount(row) > 0 && (
+            <span>{t("driveUXCanceled", { count: canceledCount(row) })}</span>
           )}
           {status === "running" && !unknown && <span>{statusText}</span>}
         </div>
@@ -197,6 +205,7 @@ export function DriveTransferPanel(props: Props) {
   const processedCount = visible.reduce((total, row) => total + processed(row), 0);
   const itemCount = visible.reduce((total, row) => total + (row.fileCount ?? 1), 0);
   const skipped = visible.reduce((total, row) => total + (row.skipped ?? 0), 0);
+  const canceled = visible.reduce((total, row) => total + canceledCount(row), 0);
   return (
     <PopoverRoot open={open} onOpenChange={(next) => setPanel({ direction, open: next })}>
       <PopoverTrigger asChild>
@@ -254,6 +263,7 @@ export function DriveTransferPanel(props: Props) {
                   count: itemCount,
                 })}
                 {skipped > 0 && <span>{t("driveUXSkipped", { count: skipped })}</span>}
+                {canceled > 0 && <span>{t("driveUXCanceled", { count: canceled })}</span>}
               </div>
             )}
             {uploads && duplicate && (

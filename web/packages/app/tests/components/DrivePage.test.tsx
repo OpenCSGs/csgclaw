@@ -34,7 +34,7 @@ beforeEach(async () => {
   vi.mocked(getDriveUsage).mockResolvedValue({ status: "ready", used_bytes: 0, directory_bytes: {} });
 });
 
-function workspace(route: string, userID = drive.user_id, onOpenChange?: (open: boolean) => void) {
+function workspace(route: string, userID = drive.user_id, onOpenChange?: (open: boolean) => void, site = "") {
   const t = createTranslator("en");
   const controller = {
     t,
@@ -42,7 +42,13 @@ function workspace(route: string, userID = drive.user_id, onOpenChange?: (open: 
     sidebarProps: {
       t,
       locale: "en",
-      authStatus: { ...emptyAuthStatus(), authenticated: true, user_id: userID },
+      authStatus: {
+        ...emptyAuthStatus(),
+        authenticated: true,
+        user_id: userID,
+        base_url: site,
+        user_uuid: userID + "-uuid",
+      },
     },
   } as WorkspaceController;
   return (
@@ -834,6 +840,9 @@ test("cancels the current folder including its remaining files and continues oth
   ]);
   expect(await screen.findByText("Upload 3")).toBeVisible();
   expect(screen.getAllByText("Canceled")).toHaveLength(2);
+  expect(screen.getByText("Processed 14/14 files")).toBeVisible();
+  expect(screen.getByText("Canceled · 13")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Transfers" })).not.toHaveAttribute("data-indicator");
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
@@ -994,6 +1003,43 @@ test("keeps a preview download accessible inside the drawer and after navigation
   await user.click(screen.getByRole("button", { name: "Cancel transfer of notes.md" }));
   expect(download.mock.calls[0][3].aborted).toBe(true);
   expect(screen.getByText("Canceled")).toBeVisible();
+});
+
+test("reconciles the delete dialog with refreshed names and types before confirmation and between requests", async () => {
+  const user = userEvent.setup();
+  const other = { ...documentFile, name: "other.txt", path: "other.txt" };
+  const list = vi.mocked(listDriveFiles).mockResolvedValue([projectFolder, documentFile, other]);
+  const first = pauseRefresh();
+  const remove = vi.mocked(deleteDriveEntry).mockReset().mockReturnValueOnce(first.pending);
+  renderDrive(false);
+  await user.click(await screen.findByRole("checkbox", { name: "Select all" }));
+  await user.click(screen.getByRole("button", { name: "Delete" }));
+  const dialog = within(screen.getByRole("dialog"));
+  list.mockResolvedValue([{ ...projectFolder, is_dir: false }, documentFile, other]);
+  fireEvent(window, new Event("focus"));
+  await waitFor(() => expect(dialog.queryByText("Project")).toBeNull());
+  await user.click(dialog.getByRole("button", { name: "Delete" }));
+  expect(remove.mock.calls).toEqual([[drive.drive_id, documentFile.path, false]]);
+  list.mockResolvedValue([documentFile]);
+  fireEvent(window, new Event("focus"));
+  await waitFor(() => expect(dialog.queryByText("other.txt")).toBeNull());
+  await act(async () => first.resume());
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(remove).toHaveBeenCalledTimes(1);
+});
+
+test("closes delete confirmation when all targets disappear", async () => {
+  const user = userEvent.setup();
+  const list = vi.mocked(listDriveFiles).mockResolvedValue([documentFile]);
+  const remove = vi.mocked(deleteDriveEntry).mockReset();
+  renderDrive(false);
+  await user.click(await screen.findByRole("checkbox", { name: "Select notes.md" }));
+  await user.click(screen.getByRole("button", { name: "Delete" }));
+  expect(screen.getByRole("dialog")).toBeVisible();
+  list.mockResolvedValue([]);
+  fireEvent(window, new Event("focus"));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(remove).not.toHaveBeenCalled();
 });
 
 test("confirms a mixed selection and retries only the entries still to delete", async () => {
@@ -1322,10 +1368,62 @@ describe("Drive display options", () => {
   const hiddenFile = { ...documentFile, name: "._sample.txt", path: "._sample.txt" };
   const label = "Show hidden files and folders";
   const toggle = async (user: ReturnType<typeof userEvent.setup>) => {
-    await user.click(screen.getByRole("button", { name: "Sort and display" }));
+    await user.click(screen.getByRole("button", { name: /^(Sort and display|Display options)$/ }));
     await user.click(await screen.findByRole("menuitemcheckbox", { name: label }));
   };
   afterEach(() => localStorage.clear());
+
+  test("offers only display options during search and keeps the directory sort", async () => {
+    const user = userEvent.setup();
+    vi.mocked(listDriveFiles).mockResolvedValue([documentFile]);
+    vi.mocked(searchDriveFiles).mockResolvedValue({ status: "ready", entries: [] });
+    renderDrive(false);
+    await user.click(await screen.findByRole("button", { name: "Name" }));
+    const input = screen.getByRole("searchbox");
+    await user.type(input, "notes");
+    await user.click(await screen.findByRole("button", { name: "Display options" }));
+    const items = await screen.findAllByRole("menuitemcheckbox");
+    expect(items).toHaveLength(1);
+    expect(items[0]).toHaveAccessibleName(label);
+    await user.click(items[0]);
+    await user.clear(input);
+    await user.click(screen.getByRole("button", { name: "Sort and display" }));
+    for (const name of ["Name", "Ascending", label]) {
+      expect(await screen.findByRole("menuitemcheckbox", { name })).toBeChecked();
+    }
+  });
+
+  test.each(["pending", "failed"])("clears hidden search selections while the parent listing is %s", async (state) => {
+    const user = userEvent.setup();
+    const listing = pauseRefresh();
+    const file = { ...hiddenFile, path: "Target/" + hiddenFile.name };
+    const list = vi.mocked(listDriveFiles).mockImplementation(async (_, dir) => {
+      if (!dir) return [];
+      if (state === "failed") throw new Error("offline");
+      await listing.pending;
+      return [file];
+    });
+    vi.mocked(searchDriveFiles).mockResolvedValue({ status: "ready", entries: [{ path: file.path, is_dir: false }] });
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("sample"));
+    renderDrive(false);
+    const input = await screen.findByRole("searchbox");
+    await toggle(user);
+    await user.type(input, "sample");
+    await user.click(await screen.findByRole("button", { name: file.path }));
+    await screen.findByRole("dialog", { name: file.name });
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await toggle(user);
+    expect(screen.queryByText("1 selected")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Download" })).toBeNull();
+    await toggle(user);
+    if (state === "failed") {
+      list.mockResolvedValue([file]);
+      fireEvent(window, new Event("focus"));
+    } else await act(async () => listing.resume());
+    expect(await screen.findByRole("checkbox", { name: "Select " + file.name })).not.toBeChecked();
+  });
 
   test("applies visibility to projects, select all and search including hidden ancestors", async () => {
     const user = userEvent.setup();
@@ -1533,6 +1631,37 @@ describe("folder picker uploads", () => {
     expect(ensure).not.toHaveBeenCalled();
     expect(screen.queryByRole("region", { name: "Transfers" })).toBeNull();
   });
+  test.each(["switch back", "unmount", "navigate"])(
+    "scopes folder enumeration to the transfer session on %s",
+    async (action) => {
+      const user = userEvent.setup();
+      const ensure = vi.mocked(ensureDriveDirectory).mockReset().mockResolvedValue(undefined);
+      const upload = vi.mocked(uploadDriveFile).mockReset().mockResolvedValue(undefined);
+      vi.mocked(listDriveFiles).mockResolvedValue([]);
+      const pause = pauseRefresh();
+      const getFile = vi.fn(async () => new File(["text"], "notes.md"));
+      vi.stubGlobal("showDirectoryPicker", async () => ({
+        ...folder("project"),
+        async *values() {
+          await pause.pending;
+          yield folder("empty");
+          yield { kind: "file", name: "notes.md", getFile };
+        },
+      }));
+      const view = renderDrive(false);
+      await selectFolder(user);
+      if (action === "unmount") view.unmount();
+      else if (action === "switch back") {
+        view.rerender(workspace("/drive", "bob"));
+        view.rerender(workspace("/drive"));
+      } else await user.click(screen.getByRole("link", { name: "Agents" }));
+      await act(async () => pause.resume());
+      const count = action === "navigate" ? 1 : 0;
+      expect(getFile).toHaveBeenCalledTimes(count);
+      expect(ensure).toHaveBeenCalledTimes(count);
+      expect(upload).toHaveBeenCalledTimes(count);
+    },
+  );
   test("reports the blocking parent and offers no leaf conflict actions", async () => {
     const user = userEvent.setup();
     vi.mocked(listDriveFiles).mockResolvedValue([]);
@@ -1576,4 +1705,29 @@ describe("folder picker uploads", () => {
     await user.click(screen.getByRole("button", { name: "Clear finished" }));
     expect(screen.getByText("No uploads yet")).toBeVisible();
   });
+});
+
+test("never enables deletion of a cached file from another site while its directory is unavailable", async () => {
+  const user = userEvent.setup();
+  vi.mocked(getPersonalDrive).mockResolvedValue(drive);
+  vi.mocked(listDriveFiles).mockResolvedValue([documentFile]);
+  const site = (url: string) => workspace("/drive", drive.user_id, undefined, url);
+  const view = render(site("https://first.example"), { wrapper: createQueryWrapper().wrapper });
+  await user.click(await screen.findByRole("checkbox", { name: "Select notes.md" }));
+  expect(screen.getByRole("button", { name: "Delete" })).toBeEnabled();
+  const gate = pauseRefresh();
+  vi.mocked(listDriveFiles)
+    .mockClear()
+    .mockImplementation(async () => {
+      await gate.pending;
+      throw new Error("Offline");
+    });
+  view.rerender(site("https://second.example"));
+  await waitFor(() => expect(listDriveFiles).toHaveBeenCalled());
+  expect(screen.queryByText("notes.md")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
+  gate.resume();
+  await screen.findByRole("alert");
+  expect(screen.queryByText("notes.md")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
 });

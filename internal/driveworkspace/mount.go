@@ -81,18 +81,31 @@ type mount struct {
 	PersonalDrive
 	rcloneControl
 	root        *os.Root
+	checkedAt   time.Time
 	unavailable bool // set when the most recent readiness check failed
 }
 
 // Ensure mounts the signed-in account's Drive at its assigned local directory.
 func (m *Manager) Ensure(ctx context.Context, driveID string) error {
+	drive, err := TaskDriveForRequest(ctx)
+	if err != nil {
+		return err
+	}
+	if drive.ID != driveID {
+		return ErrAccountChanged
+	}
+	return m.EnsureDrive(ctx, drive)
+}
+
+// EnsureDrive rechecks the exact connection selected before the mount lock.
+func (m *Manager) EnsureDrive(ctx context.Context, selected PersonalDrive) error {
 	if runtime.GOOS == "windows" {
-		drive, err := PersonalTaskDrive()
+		current, err := CurrentSession()
 		if err != nil {
 			return err
 		}
-		if drive.ID != driveID {
-			return ErrAccountChanged
+		if _, err := current.checkSelectedDrive(selected); err != nil {
+			return err
 		}
 		if _, err := executable(); err != nil {
 			return err
@@ -103,10 +116,24 @@ func (m *Manager) Ensure(ctx context.Context, driveID string) error {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.ensureLocked(ctx, driveID)
+	return m.ensureLocked(ctx, selected)
 }
 
-func (m *Manager) ensureLocked(ctx context.Context, driveID string) error {
+func (s Session) checkSelectedDrive(selected PersonalDrive) (PersonalDrive, error) {
+	drive, err := s.PersonalDrive()
+	if err != nil {
+		return PersonalDrive{}, err
+	}
+	if drive.ID != selected.ID || drive.owner != selected.owner || !samePath(drive.Point, selected.Point) {
+		return PersonalDrive{}, ErrAccountChanged
+	}
+	return drive, nil
+}
+
+func (m *Manager) ensureLocked(ctx context.Context, selected PersonalDrive) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	// Driver installation may have outlived the login that started the mount.
@@ -114,23 +141,22 @@ func (m *Manager) ensureLocked(ctx context.Context, driveID string) error {
 	if err != nil {
 		return err
 	}
-	drive, err := session.PersonalDrive()
+	drive, err := session.checkSelectedDrive(selected)
 	if err != nil {
 		return err
-	}
-	if drive.ID != driveID {
-		return ErrAccountChanged
 	}
 	drive.Point, err = m.prepareMountParent(drive.Point)
 	if err != nil {
 		return err
 	}
-	owner := session.accountKey()
+	owner := drive.owner
 	if p := m.mounts[owner]; p != nil && p.exited() {
 		p.closeRoot()
 	} else if p != nil {
-		err := p.ready(ctx)
-		p.unavailable = err != nil
+		if !samePath(p.Point, drive.Point) {
+			return ErrAccountChanged
+		}
+		err := p.checkReady(ctx)
 		if !errors.Is(err, errDetached) {
 			if err == nil && p.root == nil {
 				p.root, err = os.OpenRoot(p.Point)
@@ -152,6 +178,7 @@ func (m *Manager) ensureLocked(ctx context.Context, driveID string) error {
 	if m.mounts == nil {
 		m.mounts = make(map[string]*mount)
 	}
+	p.checkedAt = time.Now()
 	m.mounts[owner] = p
 	return nil
 }
@@ -181,12 +208,13 @@ func (m *Manager) release(ctx context.Context, id string) error {
 
 // ChangeAccount holds the same lock as Ensure until the new login is visible.
 func (m *Manager) ChangeAccount(ctx context.Context, next auth.Account, commit func() error) error {
-	pageMounted, err := m.pageUsesMount(ctx)
-	if err != nil {
-		return err
-	}
+	// Startup may itself be waiting on an OAuth refresh that expires this account.
+	// Its mount decision is protected by mu, so account changes need not wait for it.
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	var keep string
 	session, err := sessionForAccount(next)
 	if err == nil && next.UserUUID != "" {
@@ -194,7 +222,7 @@ func (m *Manager) ChangeAccount(ctx context.Context, next auth.Account, commit f
 	}
 	// A different login needs its own mount when startup selected mounted files.
 	mountNext := false
-	if pageMounted && keep != "" {
+	if startup := m.page.Load(); startup != nil && startup.mounted && keep != "" {
 		current, err := CurrentSession()
 		mountNext = err != nil || current.accountKey() != keep
 	}
@@ -209,7 +237,11 @@ func (m *Manager) ChangeAccount(ctx context.Context, next auth.Account, commit f
 		return err
 	}
 	if mountNext {
-		if err := m.ensureLocked(ctx, session.DriveID()); err != nil {
+		drive, err := session.PersonalDrive()
+		if err == nil {
+			err = m.ensureLocked(ctx, drive)
+		}
+		if err != nil {
 			slog.Warn("Could not mount Drive for the new account", "error", err)
 		}
 	}

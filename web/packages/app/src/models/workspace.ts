@@ -29,6 +29,7 @@ export type WorkspaceEntry = {
 export type FileOpenTarget = { id: string; label?: string; default?: boolean };
 
 export type WorkspaceListing = {
+  drive_root?: string;
   entries?: WorkspaceEntry[];
   absolute_path?: string;
   open_targets?: FileOpenTarget[];

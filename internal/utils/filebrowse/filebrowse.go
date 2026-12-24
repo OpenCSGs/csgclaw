@@ -15,8 +15,7 @@ import (
 )
 
 func List(root, relativePath string) (apitypes.WorkspaceListing, error) {
-	root = strings.TrimSpace(root)
-	if root == "" {
+	if strings.TrimSpace(root) == "" {
 		return apitypes.WorkspaceListing{}, fmt.Errorf("workspace root is required")
 	}
 	cleanPath, err := cleanRelativePath(relativePath)
@@ -86,8 +85,7 @@ func List(root, relativePath string) (apitypes.WorkspaceListing, error) {
 }
 
 func ListDirectory(root, relativePath string) (apitypes.WorkspaceListing, error) {
-	root = strings.TrimSpace(root)
-	if root == "" {
+	if strings.TrimSpace(root) == "" {
 		return apitypes.WorkspaceListing{}, fmt.Errorf("workspace root is required")
 	}
 	cleanPath, err := cleanRelativePath(relativePath)
@@ -142,8 +140,7 @@ func ListDirectory(root, relativePath string) (apitypes.WorkspaceListing, error)
 }
 
 func ReadFile(root, relativePath string) (apitypes.WorkspaceFile, error) {
-	root = strings.TrimSpace(root)
-	if root == "" {
+	if strings.TrimSpace(root) == "" {
 		return apitypes.WorkspaceFile{}, fmt.Errorf("workspace root is required")
 	}
 	cleanPath, err := cleanFilePath(relativePath)
@@ -280,8 +277,8 @@ func ReadFileFS(sourceFS fs.FS, root, relativePath string) (apitypes.WorkspaceFi
 	return file, nil
 }
 
+// A path returned by a listing must select the same entry when opened.
 func cleanRelativePath(value string) (string, error) {
-	value = strings.TrimSpace(value)
 	if value == "" {
 		return "", nil
 	}
@@ -296,10 +293,6 @@ func cleanRelativePath(value string) (string, error) {
 }
 
 func cleanFilePath(value string) (string, error) {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return "", fmt.Errorf("workspace path is required")
-	}
 	clean, err := cleanRelativePath(value)
 	if err != nil {
 		return "", err

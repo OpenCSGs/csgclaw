@@ -972,7 +972,7 @@ DSH Worker 的 `permission_mode` 可选 `workspace-write`、`read-only`、`dange
 | `usage` | `path?: string = ""`，`refresh?: boolean = false` | `200 {status, quota_bytes?, used_bytes?, directory_bytes, calculated_at?}` |
 | `files/list` | `path?: string = ""`，`require_mount?: boolean = false` | `200 {entries: [{path, is_dir, name, size_bytes?, modified_at?, mime_type}]}` |
 | `files/search` | `query: string`，`cursor?: integer = 0`，`hide_hidden?: boolean = false` | `200 {status, entries: [{path, is_dir}], next_cursor?}` |
-| `files/folder-counts` | `path?: string = ""`，`require_mount?: boolean = false` | `200 {folder_counts: {<子目录名称>: integer}}` |
+| `files/folder-counts` | `path?: string = ""`，`require_mount?: boolean = false`，`hide_hidden?: boolean = false` | `200 {folder_counts: {<子目录名称>: integer}}` |
 | `missing-directories` | `paths: string[]`，最多 20 个 | `200 {missing_paths: string[]}` |
 | `files/download` | `path: string`，`entries: {name: string, is_dir: boolean}[]` | 单个文件返回原文件，目录或多选返回 ZIP。类型变化返回 `409`。条目错误通过 `error.file_path` 给出云盘相对路径，下载失败时返回错误响应。 |
 | `files/mkdir` | `path: string`，`require_mount?: boolean = false`，`exist_ok?: boolean = false` | `201`，响应体为空 |
@@ -1996,6 +1996,8 @@ SSE 事件 `request_user_input` 的顶层字段为 `type`、`interaction_id`、`
 ## 聊天侧栏文件
 
 ### `GET /api/v1/agents/{id}/workspace?path=...&depth=1`
+
+已挂载云盘的工作区通过 `drive_root` 返回挂载点绝对路径，供界面识别隐藏目录。本地目录省略该字段。
 
 启用服务认证时，浏览工作目录、读取文件和引用工作目录中的文件均需提供有效凭证。Agent 使用配置的 `local_workspace_dir` 或默认工作目录，单独配置了工作目录的房间使用该房间的目录。
 

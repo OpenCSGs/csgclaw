@@ -187,14 +187,18 @@ export function useDriveTransferQueue(accountKey: string, send = uploadDriveFile
   const [preview, setPreview] = useState<HTMLDivElement | null>(null);
   const view = useRef<DriveView | null>(null);
   const nextID = useRef(0);
-  const activeAccount = useRef(accountKey);
+  const activeAccount = useRef<{ key: string; signal: AbortSignal } | null>(null);
   const tasks = useRef(new Map<number, { task: QueuedTask; controller?: AbortController }>());
   const queues = useRef({ upload: createUploadQueue(send), download: Promise.resolve() });
 
   useLayoutEffect(() => {
-    activeAccount.current = accountKey;
+    // The picker can outlive this session, including a sign-out and return to the same account.
+    const selection = new AbortController();
+    activeAccount.current = { key: accountKey, signal: selection.signal };
     const pending = tasks.current;
     return () => {
+      activeAccount.current = null;
+      selection.abort();
       for (const { controller } of pending.values()) controller?.abort();
       pending.clear();
       queues.current = { upload: createUploadQueue(send), download: Promise.resolve() };
@@ -293,8 +297,7 @@ export function useDriveTransferQueue(accountKey: string, send = uploadDriveFile
   }
 
   function start(source: Source, batch: Task[]) {
-    // A native picker may finish enumerating after an account switch.
-    if (!batch.length || activeAccount.current !== accountKey) return;
+    if (!batch.length || activeAccount.current?.key !== accountKey) return;
     const { direction, directory } = batch[0];
     setPanel({ direction, open: true });
     // Two selections can arrive before React has rendered the first queue update.
@@ -448,6 +451,7 @@ export function useDriveTransferQueue(accountKey: string, send = uploadDriveFile
   }
   return {
     view,
+    selectionSignal: () => activeAccount.current?.signal,
     preview,
     anchor,
     setAnchor,
@@ -482,6 +486,7 @@ export function useDriveTransfers(source: Source, view: DriveView) {
 
   return {
     setPreview,
+    selectionSignal: queue.selectionSignal,
     setAnchor: queue.setAnchor,
     upload: (directory: string, files: UploadItem[]) => start(source, uploadTasks(directory, files)),
     download: (directory: string, entries: DriveSelectionEntry[]) =>

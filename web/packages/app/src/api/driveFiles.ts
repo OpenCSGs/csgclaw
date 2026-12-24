@@ -38,10 +38,15 @@ export async function listDriveFiles(driveID: string, path: string, signal?: Abo
   );
   return entries;
 }
-export async function getDriveChildFolderCounts(driveID: string, path: string, signal?: AbortSignal) {
+export async function getDriveChildFolderCounts(
+  driveID: string,
+  path: string,
+  signal?: AbortSignal,
+  hideHidden = false,
+) {
   const { folder_counts } = await post<{ folder_counts: Record<string, number> }>(
     base + "folder-counts",
-    { drive_id: driveID, path, require_mount: true },
+    { drive_id: driveID, path, require_mount: true, hide_hidden: hideHidden },
     { signal },
   );
   return folder_counts;

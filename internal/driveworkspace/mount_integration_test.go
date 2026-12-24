@@ -1,7 +1,9 @@
 package driveworkspace
 
 import (
+	"context"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -32,12 +34,14 @@ func TestWorkspaceMountReadWrite(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(host, testBucket, "project", "existing.txt"), []byte("existing"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	prefix := filepath.Join(host, testBucket, "implicit")
-	if err := os.Mkdir(prefix, 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(prefix, "last.txt"), []byte("last"), 0600); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"implicit", "folder-upload"} {
+		prefix := filepath.Join(host, testBucket, name)
+		if err := os.Mkdir(prefix, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(prefix, "last.txt"), []byte("last"), 0600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	addr := serveTestS3(t, host)
 	upstream := httputil.NewSingleHostReverseProxy(&url.URL{Scheme: "http", Host: addr})
@@ -91,22 +95,27 @@ func TestWorkspaceMountReadWrite(t *testing.T) {
 		t.Fatalf("reported path and mounted root differ: %v", err)
 	}
 	files := MountedFiles{Root: root}
-	t.Run("recreate after the last object is deleted", func(t *testing.T) {
+	removeLastObject := func(t *testing.T, name string) {
+		t.Helper()
 		ctx := t.Context()
-		if _, err := root.Lstat("implicit"); err != nil {
+		if _, err := root.Lstat(name); err != nil {
 			t.Fatal(err)
 		}
-		if err := files.Delete(ctx, "implicit/last.txt", false); err != nil {
+		if err := files.Delete(ctx, name+"/last.txt", false); err != nil {
 			t.Fatal(err)
 		}
 		for deadline := time.Now().Add(12 * time.Second); ; {
-			if _, err := root.Lstat("implicit"); errors.Is(err, os.ErrNotExist) {
+			if _, err := root.Lstat(name); errors.Is(err, os.ErrNotExist) {
 				break
 			} else if err != nil || time.Now().After(deadline) {
 				t.Fatalf("expected the empty prefix to disappear: %v", err)
 			}
 			time.Sleep(100 * time.Millisecond)
 		}
+	}
+	t.Run("recreate after the last object is deleted", func(t *testing.T) {
+		ctx := t.Context()
+		removeLastObject(t, "implicit")
 		if err := files.Mkdir(ctx, "implicit"); err != nil {
 			t.Fatalf("recreate vanished prefix: %v", err)
 		}
@@ -115,6 +124,23 @@ func TestWorkspaceMountReadWrite(t *testing.T) {
 		}
 		if err := files.Mkdir(ctx, "project/existing.txt"); !errors.Is(err, ErrFileExists) {
 			t.Fatalf("mkdir against an existing file: %v", err)
+		}
+	})
+	t.Run("upload an empty folder under a vanished prefix", func(t *testing.T) {
+		removeLastObject(t, "folder-upload")
+		if err := files.EnsureDirectory(t.Context(), "folder-upload/empty"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("cancel after writing the first chunk", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		src := io.MultiReader(strings.NewReader("partial"), uploadStep(cancel))
+		if err := files.writeUpload(ctx, "canceled.txt", src, false); !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
+		if _, err := root.Stat("canceled.txt"); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("canceled upload left a file: %v", err)
 		}
 	})
 	created := time.Now().Truncate(time.Second)
@@ -239,6 +265,12 @@ func TestWorkspaceMountReadWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	remounted := MountedFiles{Root: root, DirectoryTimes: DirectoryTimes{snapshot.modified}}
+	if info, err := root.Stat("folder-upload/empty"); err != nil || !info.IsDir() {
+		t.Fatalf("empty uploaded folder after remount: %v, %v", info, err)
+	}
+	if _, err := root.Stat("canceled.txt"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("canceled upload reappeared after remount: %v", err)
+	}
 	entries, err := remounted.List(t.Context(), "project")
 	if err != nil {
 		t.Fatal(err)

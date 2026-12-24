@@ -74,11 +74,7 @@ func isDriveTool(name string) bool {
 }
 
 func currentPersonalDriveID() string {
-	s, err := driveworkspace.CurrentSession()
-	if err != nil {
-		return ""
-	}
-	return s.DriveID()
+	return driveworkspace.ConfiguredDriveID()
 }
 
 func enabledDriveTools(a agent.Agent, readOnly bool) []driveTool {
@@ -105,7 +101,7 @@ func (h *Handler) agentDriveFiles(ctx context.Context, agentID, tool string) (dr
 	if !ok || !agentruntime.ToolEnabled(a.RuntimeOptions, tool) {
 		return nil, driveworkspace.ErrDriveDenied
 	}
-	session, err := driveworkspace.CurrentSession()
+	session, err := driveworkspace.SessionForRequest(ctx)
 	if err != nil {
 		return nil, err
 	}

@@ -32,7 +32,7 @@ func (t Turn) WithUpload(ctx context.Context, path string, consume func(context.
 			return err
 		}
 		body := io.LimitReader(ContextReader{Context: operationCtx, Reader: file}, size)
-		return consume(operationCtx, filepath.Base(filepath.Clean(strings.TrimSpace(path))), size, body)
+		return consume(operationCtx, filepath.Base(path), size, body)
 	})
 }
 
@@ -51,7 +51,6 @@ func (r ContextReader) Read(p []byte) (int, error) {
 // Native and App-backed uploads share the same filesystem boundary, including
 // nonblocking opens so a FIFO cannot stall a request before regular-file checks.
 func WithUploadFile(directory, path string, consume func(*os.File, int64) error) error {
-	path = strings.TrimSpace(path)
 	cleaned := filepath.Clean(path)
 	if path == "" || cleaned == "." || filepath.IsAbs(cleaned) || filepath.VolumeName(cleaned) != "" || cleaned == ".." || strings.HasPrefix(cleaned, ".."+string(filepath.Separator)) {
 		return fmt.Errorf("path must stay within the Runtime workspace")

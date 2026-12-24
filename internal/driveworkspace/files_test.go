@@ -97,11 +97,21 @@ func TestCloudFilesAgainstS3(t *testing.T) {
 	if err := f.Delete(ctx, "Project/docs/a.txt", true); !errors.Is(err, ErrFilePath) {
 		t.Fatalf("delete file as directory: %v", err)
 	}
-	counts, err := f.ChildFolderCounts(ctx, "")
+	if err := f.Mkdir(ctx, "Project/.private"); err != nil {
+		t.Fatal(err)
+	}
+	counts, err := f.ChildFolderCounts(ctx, "", false)
+	if err != nil || counts["Project"] != 2 {
+		t.Fatalf("all project folders: %v, %v", counts, err)
+	}
+	counts, err = f.ChildFolderCounts(ctx, "", true)
 	if err != nil || len(counts) != 2 || counts["Project"] != 1 || counts["folder-upload"] != 1 {
 		t.Fatalf("root subfolder counts: %v, %v", counts, err)
 	}
-	counts, err = f.ChildFolderCounts(ctx, "Project")
+	if err := f.Delete(ctx, "Project/.private", true); err != nil {
+		t.Fatal(err)
+	}
+	counts, err = f.ChildFolderCounts(ctx, "Project", false)
 	if err != nil || len(counts) != 0 {
 		t.Fatalf("project subfolder counts: %v, %v", counts, err)
 	}
@@ -193,7 +203,7 @@ func TestCloudFilesAgainstS3(t *testing.T) {
 	if err := f.EnsureDirectory(ctx, "docs"); err != nil {
 		t.Fatal(err)
 	}
-	for name, body := range map[string][]byte{"readme": []byte("readme"), ".config": []byte("ok"), "._readme": appleDoubleFixture(), "._ordinary": bytes.Repeat([]byte("data"), 16)} {
+	for name, body := range sidecarFiles() {
 		if err := os.WriteFile(source, body, 0600); err != nil {
 			t.Fatal(err)
 		}

@@ -30,8 +30,14 @@ func (h *Handler) workspaceAccessAllowed(r *http.Request) bool {
 	return appRequestAgentID(r) != "" || h.validateServerAccessToken(r.Header.Get("Authorization"))
 }
 
+// Preserve the mount identity for the listing, including older tasks saved without a drive ID.
+type workspaceRoot struct {
+	path      string
+	driveRoot string
+}
+
 // Resolve an authorized root once for each listing, preview or local open.
-func (h *Handler) workspaceHandler(resolve func(*http.Request, string) (string, error), serve func(http.ResponseWriter, *http.Request, string)) http.HandlerFunc {
+func (h *Handler) workspaceHandler(resolve func(*http.Request, string) (workspaceRoot, error), serve func(http.ResponseWriter, *http.Request, workspaceRoot)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "private, no-store")
 		if h.svc == nil || h.workspace == nil {
@@ -52,12 +58,12 @@ func (h *Handler) workspaceHandler(resolve func(*http.Request, string) (string, 
 	}
 }
 
-func (h *Handler) handleAgentWorkspaceListing(w http.ResponseWriter, r *http.Request, root string) {
+func (h *Handler) handleAgentWorkspaceListing(w http.ResponseWriter, r *http.Request, root workspaceRoot) {
 	list := agentworkspace.List
 	if r.URL.Query().Get("depth") == "1" {
 		list = agentworkspace.ListDirectory
 	}
-	listing, err := list(root, r.URL.Query().Get("path"))
+	listing, err := list(root.path, r.URL.Query().Get("path"))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			http.Error(w, err.Error(), http.StatusNotFound)
@@ -66,7 +72,7 @@ func (h *Handler) handleAgentWorkspaceListing(w http.ResponseWriter, r *http.Req
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	absolutePath, err := filepath.Abs(filepath.Join(root, filepath.FromSlash(listing.Path)))
+	absolutePath, err := filepath.Abs(filepath.Join(root.path, filepath.FromSlash(listing.Path)))
 	if err != nil {
 		writeAgentWorkspaceError(w, err)
 		return
@@ -75,11 +81,12 @@ func (h *Handler) handleAgentWorkspaceListing(w http.ResponseWriter, r *http.Req
 		apitypes.WorkspaceListing
 		AbsolutePath string                `json:"absolute_path"`
 		OpenTargets  []workspaceOpenTarget `json:"open_targets"`
-	}{listing, absolutePath, h.workspaceOpenTargets(r, absolutePath, true)})
+		DriveRoot    string                `json:"drive_root,omitempty"`
+	}{listing, absolutePath, h.workspaceOpenTargets(r, absolutePath, true), root.driveRoot})
 }
 
-func (h *Handler) handleAgentWorkspaceFileRead(w http.ResponseWriter, r *http.Request, root string) {
-	file, err := agentworkspace.ReadFile(root, r.URL.Query().Get("path"))
+func (h *Handler) handleAgentWorkspaceFileRead(w http.ResponseWriter, r *http.Request, root workspaceRoot) {
+	file, err := agentworkspace.ReadFile(root.path, r.URL.Query().Get("path"))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			http.Error(w, err.Error(), http.StatusNotFound)
@@ -157,7 +164,7 @@ func (h *Handler) workspaceDirectory(r *http.Request, agentID, roomID, draft str
 		}
 		cfg.WorkspaceDir = filepath.Clean(draft)
 	}
-	dir, err := agent.ResolveTaskDrive(cfg, h.driveRequestAllowed(r))
+	dir, err := agent.ResolveTaskDriveContext(r.Context(), cfg, h.driveRequestAllowed(r))
 	if err != nil || dir.DriveID() != "" {
 		return dir, err
 	}
@@ -170,24 +177,26 @@ func (h *Handler) workspaceDirectory(r *http.Request, agentID, roomID, draft str
 	return dir, nil
 }
 
-func (h *Handler) requestWorkspaceRoot(r *http.Request, agentID string) (string, error) {
+func (h *Handler) requestWorkspaceRoot(r *http.Request, agentID string) (workspaceRoot, error) {
 	query := r.URL.Query()
-	dir, err := h.workspaceDirectory(r, agentID, strings.TrimSpace(query.Get("room_id")), strings.TrimSpace(query.Get("dir")))
+	dir, err := h.workspaceDirectory(r, agentID, strings.TrimSpace(query.Get("room_id")), taskconfig.NormalizeWorkspaceDir(query.Get("dir")))
 	if err != nil {
-		return "", err
+		return workspaceRoot{}, err
 	}
-	return h.workspace.OpenTaskDirectory(r.Context(), dir)
+	path, err := h.workspace.OpenTaskDirectory(r.Context(), dir)
+	return workspaceRoot{path: path, driveRoot: dir.DriveRoot()}, err
 }
 
-func (h *Handler) agentSkillsRoot(r *http.Request, id string) (string, error) {
+func (h *Handler) agentSkillsRoot(r *http.Request, id string) (workspaceRoot, error) {
 	if !h.workspaceAccessAllowed(r) {
-		return "", errWorkspaceUnauthorized
+		return workspaceRoot{}, errWorkspaceUnauthorized
 	}
 	item, ok := h.svc.Agent(id)
 	if !ok {
-		return "", errAgentWorkspaceNotFound
+		return workspaceRoot{}, errAgentWorkspaceNotFound
 	}
-	return h.workspace.SkillsRoot(item.Name)
+	path, err := h.workspace.SkillsRoot(item.Name)
+	return workspaceRoot{path: path}, err
 }
 
 func writeAgentWorkspaceError(w http.ResponseWriter, err error) {
@@ -203,8 +212,8 @@ func writeAgentWorkspaceError(w http.ResponseWriter, err error) {
 }
 
 // handleAgentWorkspaceContent streams bytes without converting media into JSON.
-func (h *Handler) handleAgentWorkspaceContent(w http.ResponseWriter, r *http.Request, root string) {
-	file, err := filebrowse.OpenFile(root, r.URL.Query().Get("path"))
+func (h *Handler) handleAgentWorkspaceContent(w http.ResponseWriter, r *http.Request, root workspaceRoot) {
+	file, err := filebrowse.OpenFile(root.path, r.URL.Query().Get("path"))
 	if err != nil {
 		writeCodedAPIError(w, http.StatusBadRequest, "workspace_file_unavailable", "Workspace file is unavailable")
 		return

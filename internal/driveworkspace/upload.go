@@ -21,6 +21,20 @@ type UploadTarget interface {
 	stat(context.Context, string) (FileEntry, error)
 }
 
+// Check cancellation between chunks both while staging the request and
+// while copying the staged file to the mount.
+type uploadReader struct {
+	ctx context.Context
+	src io.Reader
+}
+
+func (r uploadReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.src.Read(p)
+}
+
 // UploadReader stages a complete source before publishing it on either backend.
 // A negative size means the source length is unknown (for example chunked HTTP).
 func UploadReader(ctx context.Context, files UploadTarget, rel string, src io.Reader, size int64) error {
@@ -38,7 +52,7 @@ func UploadWithConflict(ctx context.Context, files UploadTarget, rel string, src
 		return "", err
 	}
 	defer os.Remove(tmp.Name())
-	n, copyErr := io.Copy(tmp, src)
+	n, copyErr := io.Copy(tmp, uploadReader{ctx, src})
 	closeErr := tmp.Close()
 	if copyErr != nil {
 		return "", copyErr

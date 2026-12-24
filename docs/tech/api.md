@@ -1008,7 +1008,7 @@ Paths use `/` and are relative to the Drive root, including paths in search and 
 | `usage` | `path?: string = ""`, `refresh?: boolean = false` | `200 {status, quota_bytes?, used_bytes?, directory_bytes, calculated_at?}` |
 | `files/list` | `path?: string = ""`, `require_mount?: boolean = false` | `200 {entries: [{path, is_dir, name, size_bytes?, modified_at?, mime_type}]}` |
 | `files/search` | `query: string`, `cursor?: integer = 0`, `hide_hidden?: boolean = false` | `200 {status, entries: [{path, is_dir}], next_cursor?}` |
-| `files/folder-counts` | `path?: string = ""`, `require_mount?: boolean = false` | `200 {folder_counts: {<child name>: integer}}` |
+| `files/folder-counts` | `path?: string = ""`, `require_mount?: boolean = false`, `hide_hidden?: boolean = false` | `200 {folder_counts: {<child name>: integer}}` |
 | `missing-directories` | `paths: string[]` (at most 20) | `200 {missing_paths: string[]}` |
 | `files/download` | `path: string`, `entries: {name: string, is_dir: boolean}[]` | Single file or ZIP attachment. A changed type returns `409`. Entry errors include the Drive-relative `error.file_path`; failed requests return no attachment. |
 | `files/mkdir` | `path: string`, `require_mount?: boolean = false`, `exist_ok?: boolean = false` | `201`, empty body |
@@ -2065,6 +2065,8 @@ The following paths often seen in older docs are no longer registered in the cur
 ## Chat side panel files
 
 ### `GET /api/v1/agents/{id}/workspace?path=...&depth=1`
+
+Listings for mounted Drive workspaces include `drive_root`, the absolute mount point used to resolve hidden paths. Local folders omit this field.
 
 With service authentication enabled, workspace browsing, file reads and workspace file references require credentials. Agent workspace requests use the configured `local_workspace_dir` or the agent's default workspace. A room with an explicit workspace uses its own configured directory.
 

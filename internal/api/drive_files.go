@@ -16,13 +16,14 @@ type driveFileRequest struct {
 	ExistOK bool `json:"exist_ok,omitempty"`
 	drivePathRequest
 	RequireMount bool `json:"require_mount,omitempty"`
+	HideHidden   bool `json:"hide_hidden,omitempty"`
 }
 
 type driveFileOperations interface {
 	driveworkspace.DownloadSource
 	Search(context.Context, *driveworkspace.UsageCache, string, int) (driveworkspace.SearchResults, error)
 	List(context.Context, string) ([]driveworkspace.FileEntry, error)
-	ChildFolderCounts(context.Context, string) (map[string]int, error)
+	ChildFolderCounts(context.Context, string, bool) (map[string]int, error)
 	Mkdir(context.Context, string) error
 	EnsureDirectory(context.Context, string) error
 	Delete(context.Context, string, bool) error
@@ -156,7 +157,7 @@ func (h *Handler) handleDriveChildFolderCounts(w http.ResponseWriter, r *http.Re
 	if files == nil {
 		return
 	}
-	counts, err := files.ChildFolderCounts(r.Context(), req.Path)
+	counts, err := files.ChildFolderCounts(r.Context(), req.Path, req.HideHidden)
 	if err != nil {
 		driveFileError(w, err)
 		return

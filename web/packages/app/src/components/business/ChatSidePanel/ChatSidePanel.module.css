@@ -371,6 +371,12 @@
   gap: 4px;
   border-radius: var(--radius-md);
 }
+.chat-files-row[data-hidden-item="true"] .chat-files-open {
+  color: var(--muted);
+}
+.chat-files-row[data-hidden-item="true"] .chat-file-glyph {
+  opacity: 0.65;
+}
 .chat-files-row:hover,
 .chat-files-row:focus-within {
   background: var(--panel);

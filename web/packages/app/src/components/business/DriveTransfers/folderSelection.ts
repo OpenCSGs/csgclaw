@@ -12,19 +12,26 @@ export function relativeFile(file: File, relative: string) {
   return Object.defineProperty(item, "webkitRelativePath", { value: relative });
 }
 
-export async function pickUploadFolder(): Promise<UploadItem[] | undefined> {
+export async function pickUploadFolder(signal: AbortSignal): Promise<UploadItem[] | undefined> {
   const picker = window as Picker;
   if (!picker.showDirectoryPicker) return undefined;
   const root = await picker.showDirectoryPicker();
   const items: UploadItem[] = [];
   async function visit(dir: Directory, path: string) {
+    signal.throwIfAborted();
     let empty = true;
     for await (const child of dir.values()) {
+      signal.throwIfAborted();
       empty = false;
       const relative = path + "/" + child.name;
       if (child.kind === "directory") await visit(child, relative);
-      else items.push(relativeFile(await child.getFile(), relative));
+      else {
+        const file = await child.getFile();
+        signal.throwIfAborted();
+        items.push(relativeFile(file, relative));
+      }
     }
+    signal.throwIfAborted();
     if (empty) items.push({ directory: true, name: dir.name, webkitRelativePath: path, size: 0 });
   }
   await visit(root, root.name);

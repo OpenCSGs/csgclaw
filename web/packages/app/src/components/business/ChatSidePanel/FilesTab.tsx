@@ -5,6 +5,9 @@ import { useEffect, useRef, useState } from "react";
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { AtSign, RefreshCw } from "lucide-react";
 import { attachmentCapability, filePreviewItem } from "@/api/chatFiles";
+import { useDriveVisibility } from "@/hooks/workspace/useDriveVisibility";
+import { isHiddenPath } from "@/models/drive";
+import { relativeDriveFolder } from "@/shared/storage/taskDirectories";
 import { useWorkspaceDirectory } from "@/hooks/workspace/useWorkspaceDirectory";
 import { Breadcrumb, Button, Select, TextInput, Tooltip } from "@/components/ui";
 import { FileTypeIcon } from "@/components/business/FileTypeIcon";
@@ -56,20 +59,29 @@ export function FilesTab({
     : scope.defaultAgentID;
   const directory = controller.state.directory;
   const directorySegments = directory.split("/").filter(Boolean);
-  const rootWorkspace = useWorkspaceDirectory(scope, agentID, "", !scope.automaticWorkspace);
-  const workspace = useWorkspaceDirectory(scope, agentID, directory, !scope.automaticWorkspace);
+  const isWorkspace = source === "workspace" && (draftWorkspace || Boolean(agentID));
+  const browseWorkspace = isWorkspace && !scope.automaticWorkspace;
+  const rootWorkspace = useWorkspaceDirectory(scope, agentID, "", browseWorkspace);
+  const workspace = useWorkspaceDirectory(scope, agentID, directory, browseWorkspace);
   const workspaceRootName =
     rootWorkspace.data?.absolute_path?.split(/[\\/]/).filter(Boolean).at(-1) || t("chatWorkspaceFiles");
   const attachments = useInfiniteQuery({
     queryKey: ["chat-room-files", scope.roomID, query, sort],
-    enabled: Boolean(scope.roomID),
+    enabled: !isWorkspace && Boolean(scope.roomID),
     queryFn: ({ pageParam, signal }) => reader.read(query, pageParam, signal, sort),
     initialPageParam: 0,
     getNextPageParam: (last) =>
       last.from + last.items.length < last.total ? last.from + last.items.length : undefined,
   });
-  const isWorkspace = source === "workspace" && (draftWorkspace || Boolean(agentID));
-  const entries = (workspace.data?.entries ?? [])
+  const driveRoot = workspace.data?.drive_root ?? scope.workspaceAccess?.driveRoot;
+  const { showHidden, setShowHidden } = useDriveVisibility(driveRoot ? scope.workspaceAccess?.accountKey : undefined);
+  const drivePath =
+    driveRoot && relativeDriveFolder(driveRoot, workspace.data?.absolute_path ?? scope.workspaceDir ?? driveRoot);
+  const hiddenDirectory = !!driveRoot && (isHiddenPath(drivePath ?? "") || isHiddenPath(directory));
+  const hidden = (path: string) => !!driveRoot && (hiddenDirectory || isHiddenPath(path));
+  const rawEntries = workspace.data?.entries ?? [];
+  const visibleEntries = showHidden || !driveRoot ? rawEntries : rawEntries.filter((entry) => !hidden(entry.path));
+  const entries = visibleEntries
     .filter((entry) => (entry.name ?? entry.path).toLowerCase().includes(query.toLowerCase()))
     .sort(
       (a, b) =>
@@ -93,7 +105,7 @@ export function FilesTab({
     setVisibleCount(100);
   }
   function refresh() {
-    void reader.refresh();
+    if (!isWorkspace) void reader.refresh();
     void queryClient.invalidateQueries({
       queryKey: isWorkspace ? ["chat-workspace", scope.roomID, agentID] : ["chat-room-files", scope.roomID],
     });
@@ -119,6 +131,7 @@ export function FilesTab({
     return (
       <div
         className={chatSidePanelStyles["chat-files-row"]}
+        data-hidden-item={reference.source === "workspace" && hidden(reference.path)}
         key={reference.source === "workspace" ? reference.path : reference.attachment_id}
       >
         <WorkspacePathActions
@@ -289,13 +302,23 @@ export function FilesTab({
         ) : null}
         {!loading && !errorLabel && (isWorkspace ? entries.length === 0 : files.length === 0) ? (
           <div className={chatSidePanelStyles["chat-side-status"]}>
-            {t(scope.automaticWorkspace ? "collaborationWorkdirAutomaticHint" : "chatFilesEmpty")}
+            {isWorkspace && !visibleEntries.length && rawEntries.length > 0 ? (
+              <Button size="sm" variant="linkColor" onClick={() => setShowHidden(true)}>
+                {t("driveShowHidden")}
+              </Button>
+            ) : (
+              t(scope.automaticWorkspace ? "collaborationWorkdirAutomaticHint" : "chatFilesEmpty")
+            )}
           </div>
         ) : null}
         {isWorkspace
           ? entries.slice(0, visibleCount).map((entry) =>
               entry.type === "dir" ? (
-                <div className={chatSidePanelStyles["chat-files-row"]} key={entry.path}>
+                <div
+                  className={chatSidePanelStyles["chat-files-row"]}
+                  data-hidden-item={hidden(entry.path)}
+                  key={entry.path}
+                >
                   <button
                     className={chatSidePanelStyles["chat-files-open"]}
                     type="button"

@@ -1,12 +1,20 @@
 import { useAppQueryClient } from "@/shared/lib/queryClient";
 import { queryOptions, useQuery } from "@tanstack/react-query";
-import { getPersonalDrive, type PersonalDrive } from "@/api/driveWorkspace";
+import { getPersonalDrive } from "@/api/driveWorkspace";
+import { driveConnectionKey, type DriveConnection } from "@/models/drive";
 import { isAuthenticated, type AuthStatus } from "@/models/auth";
 
 export function personalDriveOptions(account?: AuthStatus | null) {
   return queryOptions({
-    queryKey: ["personal-drive", account?.base_url, account?.user_uuid, account?.user_id],
-    queryFn: ({ signal }) => getPersonalDrive(signal),
+    queryKey: ["personal-drive", account?.base_url, account?.opencsg_base_url, account?.user_uuid, account?.user_id],
+    queryFn: async ({ signal }): Promise<DriveConnection> => {
+      const drive = await getPersonalDrive(signal);
+      const site =
+        account?.base_url || account?.opencsg_base_url
+          ? ([account.base_url, account.opencsg_base_url] as const)
+          : undefined;
+      return { ...drive, site };
+    },
     enabled: isAuthenticated(account),
     retry: false,
   });
@@ -18,10 +26,10 @@ export function usePersonalDrive(account?: AuthStatus | null) {
   return { ...query, unavailable };
 }
 
-export function personalDriveKey(driveID: string) {
-  return ["drive", driveID] as const;
+export function personalDriveKey(drive: DriveConnection) {
+  return ["drive", driveConnectionKey(drive)] as const;
 }
 
-export function personalDriveFilesKey(drive: PersonalDrive) {
-  return [...personalDriveKey(drive.drive_id), "files"] as const;
+export function personalDriveFilesKey(drive: DriveConnection) {
+  return [...personalDriveKey(drive), "files"] as const;
 }

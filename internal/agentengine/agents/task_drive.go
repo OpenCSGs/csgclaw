@@ -17,11 +17,17 @@ type TaskDirectory struct {
 
 func (dir TaskDirectory) DriveID() string { return dir.drive.ID }
 
+func (dir TaskDirectory) DriveRoot() string { return dir.drive.Point }
+
 func (dir TaskDirectory) MatchesDriveID(id string) bool { return dir.drive.MatchesID(id) }
 
 // ResolveTaskDrive binds a selected directory to its owner without mounting it.
 // A saved directory from before DriveID was recorded follows the same checks.
 func ResolveTaskDrive(cfg taskconfig.Config, allowDrive bool) (TaskDirectory, error) {
+	return ResolveTaskDriveContext(context.Background(), cfg, allowDrive)
+}
+
+func ResolveTaskDriveContext(ctx context.Context, cfg taskconfig.Config, allowDrive bool) (TaskDirectory, error) {
 	cfg.WorkspaceDir = taskconfig.NormalizeWorkspaceDir(cfg.WorkspaceDir)
 	if cfg.WorkspaceDir == "" && cfg.DriveID == "" {
 		return TaskDirectory{}, nil
@@ -47,7 +53,7 @@ func ResolveTaskDrive(cfg taskconfig.Config, allowDrive bool) (TaskDirectory, er
 	if !allowDrive {
 		return TaskDirectory{}, ErrDriveSelectionDenied
 	}
-	drive, err := driveworkspace.PersonalTaskDrive()
+	drive, err := driveworkspace.TaskDriveForRequest(ctx)
 	if err != nil {
 		return TaskDirectory{}, err
 	}
@@ -66,7 +72,7 @@ func ResolveTaskDrive(cfg taskconfig.Config, allowDrive bool) (TaskDirectory, er
 var ErrDriveSelectionDenied = errors.New("cloud drive selection requires Drive access")
 
 func (s *WorkspaceService) TaskDriveRoot(ctx context.Context, cfg taskconfig.Config) (string, error) {
-	dir, err := ResolveTaskDrive(cfg, true)
+	dir, err := ResolveTaskDriveContext(ctx, cfg, true)
 	if err != nil {
 		return "", err
 	}
@@ -77,7 +83,7 @@ func (s *WorkspaceService) OpenTaskDirectory(ctx context.Context, dir TaskDirect
 	if dir.drive.ID == "" {
 		return dir.Path, nil
 	}
-	if err := s.driveMounts.Ensure(ctx, dir.drive.ID); err != nil {
+	if err := s.driveMounts.EnsureDrive(ctx, dir.drive); err != nil {
 		return "", errors.Join(driveworkspace.ErrMountUnavailable, err)
 	}
 	return mountedTaskDirectory(dir.drive.Point, dir.Path)

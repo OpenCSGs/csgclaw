@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { deleteDriveEntry, type DriveFile } from "@/api/driveFiles";
 import { DriveDialogContent } from "@/components/business/CloudDrive";
 import { Button, DialogBody, DialogFooter, DialogHeader, DialogRoot, DialogTitle, InlineError } from "@/components/ui";
@@ -8,12 +8,14 @@ import { localizeAPIError } from "@/shared/i18n";
 export default function DeleteDriveEntriesDialog({
   driveID,
   entries,
+  entryTypes,
   t,
   onDeleted,
   onClose,
 }: {
   driveID: string;
   entries: Pick<DriveFile, "name" | "path" | "is_dir">[];
+  entryTypes: ReadonlyMap<string, boolean> | null;
   t: TranslateFn;
   onDeleted: (names: string[]) => void;
   onClose: () => void;
@@ -21,23 +23,40 @@ export default function DeleteDriveEntriesDialog({
   const [remaining, setRemaining] = useState(entries);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const pending = useRef(new Set<(typeof entries)[number]>());
+  useLayoutEffect(() => {
+    const valid = remaining.filter((entry) => entryTypes?.get(entry.name) === entry.is_dir);
+    pending.current = new Set(valid);
+    if (!valid.length) onClose();
+    else if (valid.length !== remaining.length) {
+      setRemaining(valid);
+      setError("");
+    }
+    return () => pending.current.clear();
+  }, [entryTypes, remaining, onClose]);
+
   async function confirm() {
     if (busy) return;
     setBusy(true);
     setError("");
-    const deleted: string[] = [];
+    const deleted = new Set<string>();
     try {
       for (const entry of remaining) {
-        await deleteDriveEntry(driveID, entry.path, entry.is_dir);
-        deleted.push(entry.name);
+        // A refresh may remove an item while the preceding request is in flight.
+        if (!pending.current.has(entry)) continue;
+        try {
+          await deleteDriveEntry(driveID, entry.path, entry.is_dir);
+          deleted.add(entry.name);
+        } catch (err) {
+          if (!pending.current.has(entry)) continue;
+          setRemaining((items) => items.filter((item) => !deleted.has(item.name)));
+          setError(t("driveDeleteError", { name: entry.name, error: localizeAPIError(err, t) }));
+          return;
+        }
       }
-      onClose();
-    } catch (err) {
-      const unfinished = remaining.slice(deleted.length);
-      setRemaining(unfinished);
-      setError(t("driveDeleteError", { name: unfinished[0].name, error: localizeAPIError(err, t) }));
+      if (pending.current.size) onClose();
     } finally {
-      onDeleted(deleted);
+      onDeleted([...deleted]);
       setBusy(false);
     }
   }

@@ -112,8 +112,8 @@ func (h *Handler) resolveWorkspaceLocation(r *http.Request, root, relative strin
 	return workspaceLocation{absolute, info.IsDir(), h.workspaceOpenTargets(r, absolute, info.IsDir())}, nil
 }
 
-func (h *Handler) handleAgentWorkspaceLocation(w http.ResponseWriter, r *http.Request, root string) {
-	location, err := h.resolveWorkspaceLocation(r, root, r.URL.Query().Get("path"))
+func (h *Handler) handleAgentWorkspaceLocation(w http.ResponseWriter, r *http.Request, root workspaceRoot) {
+	location, err := h.resolveWorkspaceLocation(r, root.path, r.URL.Query().Get("path"))
 	if err != nil {
 		writeCodedAPIError(w, http.StatusBadRequest, "workspace_file_unavailable", "Workspace path is unavailable")
 		return
@@ -121,8 +121,8 @@ func (h *Handler) handleAgentWorkspaceLocation(w http.ResponseWriter, r *http.Re
 	writeJSON(w, http.StatusOK, location)
 }
 
-func (h *Handler) handleAgentWorkspaceOpen(w http.ResponseWriter, r *http.Request, root string) {
-	h.handleWorkspaceOpen(w, r, func(path string) (workspaceLocation, error) { return h.resolveWorkspaceLocation(r, root, path) })
+func (h *Handler) handleAgentWorkspaceOpen(w http.ResponseWriter, r *http.Request, root workspaceRoot) {
+	h.handleWorkspaceOpen(w, r, func(path string) (workspaceLocation, error) { return h.resolveWorkspaceLocation(r, root.path, path) })
 }
 
 // Application launches require a local peer, an allowed host, and either a

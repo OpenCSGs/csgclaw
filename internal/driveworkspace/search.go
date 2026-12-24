@@ -46,6 +46,10 @@ func (s *usageSnapshot) buildSearchIndex() {
 	slices.SortFunc(s.index, func(a, b indexedEntry) int { return strings.Compare(a.Path, b.Path) })
 }
 
+func hiddenPath(name string) bool {
+	return strings.HasPrefix(name, ".") || strings.Contains(name, "/.")
+}
+
 const searchPageSize = 100
 
 func (c *UsageCache) Search(ctx context.Context, f *Files, query string, cursor int, hideHidden bool) (SearchResults, error) {
@@ -62,7 +66,7 @@ func (c *UsageCache) Search(ctx context.Context, f *Files, query string, cursor 
 			return SearchResults{}, ctx.Err()
 		}
 		entry := &s.index[i]
-		if hideHidden && (strings.HasPrefix(entry.Path, ".") || strings.Contains(entry.Path, "/.")) {
+		if hideHidden && hiddenPath(entry.Path) {
 			continue
 		}
 		if result.match(entry.EntryRef, entry.name, query, i) {

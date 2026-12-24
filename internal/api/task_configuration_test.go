@@ -142,9 +142,9 @@ func TestWorkspaceUserDriveDraftDirectory(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "http://localhost/?dir="+url.QueryEscape(dir), nil)
 		req.RemoteAddr = "127.0.0.1:1234"
 		req.Header.Set("Sec-Fetch-Site", "same-origin")
-		path, err := h.requestWorkspaceRoot(req, "agent-manager")
-		if dir == drive.Point && (err != nil || path != dir) {
-			t.Fatalf("draft Drive directory: %q, %v", path, err)
+		root, err := h.requestWorkspaceRoot(req, "agent-manager")
+		if dir == drive.Point && (err != nil || root.path != dir || root.driveRoot != drive.Point) {
+			t.Fatalf("draft Drive directory: %+v, %v", root, err)
 		}
 		if dir != drive.Point && err == nil {
 			t.Fatal("draft accepted an unrelated directory")

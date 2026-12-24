@@ -58,18 +58,39 @@ func sessionFromRecord(record auth.Record, found bool, err error) (Session, erro
 	if err != nil {
 		return Session{}, err
 	}
-	if !found || !record.Status().Authenticated || record.Account.UserUUID == "" {
+	if !found || !record.Status().Authenticated {
 		return Session{}, ErrLoginRequired
 	}
-	if owner := strings.TrimSpace(os.Getenv("CSGHUB_USER_UUID")); owner != "" && owner != record.Account.UserUUID {
-		return Session{}, ErrDriveDenied
-	}
-	session, err := sessionForAccount(record.Account)
+	session, err := sessionForOwner(record.Account)
 	if err != nil {
 		return session, err
 	}
 	session.accessToken = record.Tokens.AccessToken
 	return session, nil
+}
+
+// ConfiguredDriveID is for tool discovery under the platform registry lock.
+// Only an actual request may refresh credentials or trigger sign-out hooks.
+func ConfiguredDriveID() string {
+	record, found, err := auth.Default().Store.Load()
+	if err != nil || !found || (!record.Status().Authenticated && !record.CanRefreshOAuth()) {
+		return ""
+	}
+	session, err := sessionForOwner(record.Account)
+	if err != nil {
+		return ""
+	}
+	return session.DriveID()
+}
+
+func sessionForOwner(account auth.Account) (Session, error) {
+	if account.UserUUID == "" {
+		return Session{}, ErrLoginRequired
+	}
+	if owner := strings.TrimSpace(os.Getenv("CSGHUB_USER_UUID")); owner != "" && owner != account.UserUUID {
+		return Session{}, ErrDriveDenied
+	}
+	return sessionForAccount(account)
 }
 
 func sessionForAccount(account auth.Account) (Session, error) {

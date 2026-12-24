@@ -1,21 +1,22 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui";
 import { FileTypeIcon } from "@/components/business/FileTypeIcon";
+import type { PersonalDrive } from "@/api/driveWorkspace";
 import type { DriveEntryRef } from "@/api/driveFiles";
 import type { TranslateFn } from "@/models/conversations";
 import { useDriveSearch } from "./useDriveBrowserData";
-import { isHiddenPath } from "./useDriveVisibility";
+import { isHiddenPath } from "@/models/drive";
 import styles from "./DrivePage.module.css";
 
 export default function DriveSearchResults({
-  driveID,
+  drive,
   showHidden,
   options,
   query,
   t,
   onOpen,
 }: {
-  driveID: string;
+  drive: PersonalDrive;
   showHidden: boolean;
   options: ReactNode;
   query: string;
@@ -29,7 +30,7 @@ export default function DriveSearchResults({
   }, []);
   const [cursors, setCursors] = useState([0]);
   const cursor = cursors[cursors.length - 1];
-  const search = useDriveSearch(driveID, query, cursor, enabled, showHidden);
+  const search = useDriveSearch(drive, query, cursor, enabled, showHidden);
   const entries = (search.data?.entries ?? []).filter((e) => showHidden || !isHiddenPath(e.path));
   const { unavailable } = search;
   const pending = search.isPending || (search.data?.status === "calculating" && !search.data.calculated_at);

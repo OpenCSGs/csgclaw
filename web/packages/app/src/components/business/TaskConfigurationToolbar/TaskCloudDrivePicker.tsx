@@ -18,6 +18,9 @@ import type { TranslateFn } from "@/models/conversations";
 import type { PersonalDrive } from "@/api/driveWorkspace";
 import { personalDriveFilesKey, type usePersonalDrive } from "@/hooks/workspace/usePersonalDrive";
 import { useWorkspaceDialogs } from "@/hooks/workspace";
+import { useDriveVisibility } from "@/hooks/workspace/useDriveVisibility";
+import { workspaceAccess } from "@/hooks/workspace/useWorkspaceDirectory";
+import { driveConnectionKey, isHiddenPath } from "@/models/drive";
 import { isAuthenticated, type AuthStatus } from "@/models/auth";
 import { cloudTaskDirectory, relativeDriveFolder, type CloudTaskDirectory } from "@/shared/storage/taskDirectories";
 import { localizeAPIError } from "@/shared/i18n";
@@ -44,8 +47,9 @@ export function TaskCloudDrivePicker(props: PickerProps) {
   const signedIn = isAuthenticated(account);
   const openingSettings = useRef(false);
   const savingSelection = useRef(false);
-  const [createDriveID, setCreateDriveID] = useState("");
-  const creating = signedIn && drive?.drive_id === createDriveID;
+  const connection = drive && driveConnectionKey(drive);
+  const [creatingIn, setCreatingIn] = useState("");
+  const creating = signedIn && connection === creatingIn;
   return (
     <DialogRoot
       open
@@ -62,12 +66,12 @@ export function TaskCloudDrivePicker(props: PickerProps) {
         </DialogHeader>
         {signedIn && drive ? (
           <DriveFolders
-            key={drive.drive_id}
+            key={connection}
             {...props}
             drive={drive}
             creating={creating}
             savingSelection={savingSelection}
-            setCreating={(open) => setCreateDriveID(open ? drive.drive_id : "")}
+            setCreating={(open) => setCreatingIn(open && connection ? connection : "")}
           />
         ) : (
           <>
@@ -112,6 +116,7 @@ export function TaskCloudDrivePicker(props: PickerProps) {
 }
 
 function DriveFolders({
+  account,
   id,
   value,
   personal,
@@ -129,12 +134,15 @@ function DriveFolders({
   savingSelection: { current: boolean };
 }) {
   const queries = useQueryClient();
+  const { showHidden, setShowHidden } = useDriveVisibility(workspaceAccess(account).accountKey);
   const createButton = useRef<HTMLButtonElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
-  const [path, setPath] = useState(
+  const [current, setPath] = useState(
     () => (id === drive.drive_id && relativeDriveFolder(drive.mount_point, value)) || "",
   );
-  const [candidate, setCandidate] = useState(path);
+  const [selection, setCandidate] = useState(current);
+  const path = showHidden || !isHiddenPath(current) ? current : "";
+  const candidate = showHidden || !isHiddenPath(selection) ? selection : "";
   const [scope, setScope] = useState<"all" | "directory">(() =>
     id === drive.drive_id && value === drive.mount_point ? "all" : "directory",
   );
@@ -157,8 +165,8 @@ function DriveFolders({
     if (mountCheckedAt) void refreshPersonal();
   }, [mountCheckedAt, refreshPersonal]);
   const counts = useQuery({
-    queryKey: [...key, "folder-counts"],
-    queryFn: ({ signal }) => getDriveChildFolderCounts(drive.drive_id, queryPath, signal),
+    queryKey: [...key, "folder-counts", showHidden],
+    queryFn: ({ signal }) => getDriveChildFolderCounts(drive.drive_id, queryPath, signal, !showHidden),
     enabled: !all && query.isSuccess && !query.isFetching && Boolean(query.data?.some((entry) => entry.is_dir)),
     retry: false,
     staleTime: 30_000,
@@ -175,8 +183,12 @@ function DriveFolders({
   const selectedPath = all ? "" : candidate;
   const selectionLabel = [t("driveAllProjects"), ...selectedPath.split("/").filter(Boolean)].join(" / ");
   const ready = query.isSuccess && !query.isFetching;
-  const folders = (query.data ?? [])
-    .filter((f) => f.is_dir && f.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()))
+  const folderEntries = (query.data ?? []).filter((entry) => entry.is_dir);
+  const folders = folderEntries
+    .filter(
+      (f) =>
+        (showHidden || !isHiddenPath(f.path)) && f.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()),
+    )
     .sort((a, b) => a.name.localeCompare(b.name));
   function navigate(next: string) {
     if (saving) return;
@@ -282,7 +294,12 @@ function DriveFolders({
                       ? t(count === 1 ? "driveOneSubfolder" : "driveSubfolderCount", { count })
                       : undefined;
                   return (
-                    <div key={folder.name} className={styles.folderItem} data-selected={candidate === folder.path}>
+                    <div
+                      key={folder.name}
+                      className={styles.folderItem}
+                      data-selected={candidate === folder.path}
+                      data-hidden-item={isHiddenPath(folder.path)}
+                    >
                       <button
                         data-csg-control="button"
                         className={styles.folderRow}
@@ -316,6 +333,10 @@ function DriveFolders({
                     </div>
                   );
                 })
+              ) : !searching && !showHidden && folderEntries.length ? (
+                <Button size="sm" variant="linkColor" onClick={() => setShowHidden(true)}>
+                  {t("driveShowHidden")}
+                </Button>
               ) : (
                 <p className={styles.folderMessage}>
                   {t(searching ? "driveNoMatchingFolders" : path ? "driveNoSubfolders" : "driveNoProjects")}
@@ -381,6 +402,7 @@ function DriveFolders({
           }}
           onCreated={(directory) => {
             setCreating(false);
+            if (isHiddenPath(directory)) setShowHidden(true);
             navigate(directory);
             void queries.invalidateQueries({ queryKey: personalDriveFilesKey(drive) });
           }}

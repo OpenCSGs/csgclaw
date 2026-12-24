@@ -1,6 +1,7 @@
 package driveworkspace
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -24,6 +25,7 @@ type PersonalDrive struct {
 	LegacyIDs []string `json:"legacy_drive_ids,omitempty"`
 	User      string   `json:"user_id"`
 	Point     string   `json:"mount_point"`
+	owner     string   // identifies the connection even when multiple sites share a Drive ID
 }
 
 // MatchesID accepts saved task bindings for this account from earlier releases.
@@ -54,6 +56,7 @@ func (s Session) PersonalDrive() (PersonalDrive, error) {
 	}
 	return PersonalDrive{
 		ID:        s.DriveID(),
+		owner:     s.accountKey(),
 		LegacyIDs: s.legacyDriveIDs(),
 		User:      user,
 		Point:     filepath.Join(parent, s.endpoints.HubName, user),
@@ -92,7 +95,11 @@ func identityHash(fields ...string) string {
 }
 
 func PersonalTaskDrive() (PersonalDrive, error) {
-	session, err := CurrentSession()
+	return TaskDriveForRequest(context.Background())
+}
+
+func TaskDriveForRequest(ctx context.Context) (PersonalDrive, error) {
+	session, err := SessionForRequest(ctx)
 	if err != nil {
 		return PersonalDrive{}, err
 	}

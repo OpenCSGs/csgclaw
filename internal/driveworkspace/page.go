@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"os"
+	"time"
 )
 
 var ErrMountUnavailable = errors.New("drive_mount_unavailable")
@@ -12,7 +13,7 @@ var ErrMountUnavailable = errors.New("drive_mount_unavailable")
 type pageStartup struct {
 	ready   chan struct{}
 	cancel  context.CancelFunc
-	mounted bool // immutable after ready is closed
+	mounted bool // guarded by Manager.mu
 }
 
 // StartPage attempts the initial mount without delaying server startup.
@@ -24,20 +25,18 @@ func (m *Manager) StartPage(ctx context.Context) {
 		return
 	}
 	go func() {
-		m.mu.Lock()
-		defer m.mu.Unlock()
 		defer close(startup.ready)
-		drive, err := PersonalTaskDrive()
+		// Expired grants may invoke ChangeAccount during refresh.
+		drive, err := TaskDriveForRequest(ctx)
 		if err == nil {
-			err = m.ensureLocked(ctx, drive.ID)
+			m.mu.Lock()
+			err = m.ensureLocked(ctx, drive)
+			startup.mounted = err == nil
+			m.mu.Unlock()
 		}
-		if err != nil {
-			if ctx.Err() == nil && !errors.Is(err, ErrLoginRequired) && !errors.Is(err, ErrServiceUnavailable) {
-				slog.Warn("Drive page is using remote file operations", "error", err)
-			}
-			return
+		if err != nil && ctx.Err() == nil && !errors.Is(err, ErrLoginRequired) && !errors.Is(err, ErrServiceUnavailable) {
+			slog.Warn("Drive page is using remote file operations", "error", err)
 		}
-		startup.mounted = true
 	}()
 }
 
@@ -49,17 +48,33 @@ func (m *Manager) FilesRoot(ctx context.Context, session Session, resource strin
 		return nil, ErrAccountChanged
 	}
 	if requireMount {
-		if err := m.Ensure(ctx, driveID); err != nil {
+		drive, err := session.PersonalDrive()
+		if err == nil {
+			err = m.EnsureDrive(ctx, drive)
+		}
+		if err != nil {
 			return nil, errors.Join(ErrMountUnavailable, err)
 		}
-	} else if _, err := m.pageUsesMount(ctx); err != nil {
+	} else if err := m.waitForPage(ctx); err != nil {
 		return nil, err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	p := m.mounts[session.accountKey()]
-	if p != nil && p.root != nil && !p.unavailable && !p.exited() {
-		return p.root, nil
+	if p != nil && p.root != nil && !p.exited() {
+		// External unmounts can leave rclone running. Share one bounded readiness
+		// check across page requests, including parallel uploads.
+		if !requireMount && time.Since(p.checkedAt) >= pageCheckInterval {
+			check, cancel := context.WithTimeout(ctx, 2*time.Second)
+			_ = p.checkReady(check)
+			cancel()
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+		}
+		if !p.unavailable {
+			return p.root, nil
+		}
 	}
 	if requireMount {
 		return nil, ErrMountUnavailable
@@ -67,15 +82,29 @@ func (m *Manager) FilesRoot(ctx context.Context, session Session, resource strin
 	return nil, nil
 }
 
-func (m *Manager) pageUsesMount(ctx context.Context) (bool, error) {
+const pageCheckInterval = 3 * time.Second
+
+func (p *mount) checkReady(ctx context.Context) error {
+	err := p.ready(ctx)
+	// A canceled page request says nothing about the mount. Cache control
+	// timeouts so a delayed rclone cannot stall each upload in a batch.
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return ctx.Err()
+	}
+	p.checkedAt = time.Now()
+	p.unavailable = err != nil
+	return err
+}
+
+func (m *Manager) waitForPage(ctx context.Context) error {
 	startup := m.page.Load()
 	if startup == nil {
-		return false, nil
+		return nil
 	}
 	select {
 	case <-startup.ready:
-		return startup.mounted, nil
+		return nil
 	case <-ctx.Done():
-		return false, ctx.Err()
+		return ctx.Err()
 	}
 }

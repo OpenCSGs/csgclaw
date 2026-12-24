@@ -596,6 +596,12 @@
   flex: none;
   color: var(--muted);
 }
+.folderItem[data-hidden-item="true"] .folderName {
+  color: var(--muted);
+}
+.folderItem[data-hidden-item="true"] .folderRow > svg {
+  opacity: 0.65;
+}
 .folderItem:hover,
 .folderItem:focus-within,
 .createFolderRow:hover:not(:disabled) {

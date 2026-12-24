@@ -9,14 +9,17 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"csgclaw/internal/agentengine"
 	agent "csgclaw/internal/agentengine/agents"
+	"csgclaw/internal/agentworkspace"
 	"csgclaw/internal/driveworkspace"
 	"csgclaw/internal/im"
 	agentruntime "csgclaw/internal/runtime"
+	"csgclaw/internal/runtime/workspace"
 	"csgclaw/internal/taskconfig"
 )
 
@@ -205,6 +208,13 @@ func TestDriveWorkspaceRoutesIndependentOfNoAuth(t *testing.T) {
 				return w.Body.String()
 			}
 			base := "agents/" + agentID
+			var listing struct {
+				DriveRoot string `json:"drive_root"`
+			}
+			body := send(base+"/workspace?depth=1&room_id="+room.ID, "", true, 200)
+			if err := json.Unmarshal([]byte(body), &listing); err != nil || listing.DriveRoot != drive.Point {
+				t.Fatalf("Drive root = %q, %v", listing.DriveRoot, err)
+			}
 			for _, route := range []string{
 				base + "/workspace/content?path=file.md&room_id=" + room.ID,
 				base + "/draft-workspace/content?path=file.md&dir=" + url.QueryEscape(drive.Point),
@@ -223,5 +233,60 @@ func TestDriveWorkspaceRoutesIndependentOfNoAuth(t *testing.T) {
 			}
 			send(base+"/workspace/content?path=file.md&room_id="+localRoom+"&drive_id="+drive.ID, "", true, localStatus)
 		})
+	}
+}
+
+func TestDriveWorkspacePreservesSelectedPaths(t *testing.T) {
+	signInDriveTestAccount(t)
+	drive, err := driveworkspace.PersonalTaskDrive()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(drive.Point, "Draft")
+	if runtime.GOOS != "windows" {
+		// The two directories differ only by the last space.
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		dir += " "
+	}
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	const selected = " report.txt"
+	for name, content := range map[string]string{selected: "selected", "report.txt": "other"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := &Handler{svc: taskRecordsFixture{}, workspace: taskDriveWorkspace{}}
+	req := httptest.NewRequest(http.MethodGet, "http://localhost/?dir="+url.QueryEscape(dir)+"&path="+url.QueryEscape(selected)+"&depth=1", nil)
+	req.RemoteAddr = "127.0.0.1:1234"
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	got, err := h.requestWorkspaceRoot(req, "agent-manager")
+	if err != nil || got.path != dir {
+		t.Fatalf("draft directory = %q, %v, want %q", got.path, err, dir)
+	}
+	listing, err := agentworkspace.ListDirectory(got.path, "")
+	if err != nil || len(listing.Entries) != 2 || listing.Entries[0].Path != selected {
+		t.Fatalf("listing = %+v, %v", listing, err)
+	}
+	w := httptest.NewRecorder()
+	h.handleAgentWorkspaceContent(w, req, got)
+	if w.Code != http.StatusOK || w.Body.String() != "selected" {
+		t.Fatalf("preview: %d %q", w.Code, w.Body.String())
+	}
+	dst, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dst.Close()
+	turn := workspace.Turn{Context: t.Context(), Directory: got.path}
+	target, err := uploadDriveFile(t.Context(), turn, driveworkspace.MountedFiles{Root: dst}, selected, "")
+	if err != nil || target.Path != selected {
+		t.Fatalf("upload = %+v, %v", target, err)
+	}
+	if body, err := dst.ReadFile(target.Path); err != nil || string(body) != "selected" {
+		t.Fatalf("uploaded contents: %q, %v", body, err)
 	}
 }

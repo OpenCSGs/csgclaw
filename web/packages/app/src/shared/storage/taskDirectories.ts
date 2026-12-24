@@ -1,4 +1,4 @@
-import type { PersonalDrive } from "@/api/driveWorkspace";
+import { driveConnectionKey, isHiddenPath, type DriveConnection } from "@/models/drive";
 import { TASK_DIRECTORIES_STORAGE_KEY } from "./keys";
 import { writeWorkspacePreference } from "./workspacePreferences";
 
@@ -22,7 +22,7 @@ export function rememberTaskDirectory(path: string): string[] {
   return paths;
 }
 
-export type CloudTaskDirectory = { id: string; directory: string; path: string };
+export type CloudTaskDirectory = { id: string; connection: string; directory: string; path: string };
 
 function separator(mount: string) {
   return mount.startsWith("/") ? "/" : "\\";
@@ -43,14 +43,14 @@ export function relativeDriveFolder(mount: string, directory: string): string | 
   return validDriveFolder(path) ? path : undefined;
 }
 
-export function cloudTaskDirectory(drive: PersonalDrive, path: string): CloudTaskDirectory {
+export function cloudTaskDirectory(drive: DriveConnection, path: string): CloudTaskDirectory {
   const directory = [drive.mount_point, ...path.split("/").filter(Boolean)].join(separator(drive.mount_point));
-  return { id: drive.drive_id, path, directory };
+  return { id: drive.drive_id, connection: driveConnectionKey(drive), path, directory };
 }
 
-function readCloudFolders(id: string): string[] {
+function readCloudFolders(connection: string): string[] {
   try {
-    const stored: unknown = JSON.parse(localStorage.getItem("csgclaw.taskEntry.driveFolders." + id) || "[]");
+    const stored: unknown = JSON.parse(localStorage.getItem("csgclaw.taskEntry.driveFolders." + connection) || "[]");
     return Array.isArray(stored)
       ? stored.filter((path) => typeof path === "string" && validDriveFolder(path)).slice(0, 20)
       : [];
@@ -59,17 +59,19 @@ function readCloudFolders(id: string): string[] {
   }
 }
 
-export function readCloudTaskDirectories(drive: PersonalDrive): CloudTaskDirectory[] {
-  return readCloudFolders(drive.drive_id).map((path) => cloudTaskDirectory(drive, path));
+export function readCloudTaskDirectories(drive: DriveConnection, showHidden = true): CloudTaskDirectory[] {
+  return readCloudFolders(driveConnectionKey(drive))
+    .filter((path) => showHidden || !isHiddenPath(path))
+    .map((path) => cloudTaskDirectory(drive, path));
 }
 
-export function forgetCloudTaskDirectories(id: string, missing: string[]) {
+export function forgetCloudTaskDirectories(connection: string, missing: string[]) {
   if (!missing.length) return;
-  const paths = readCloudFolders(id).filter((path) => !missing.includes(path));
-  writeWorkspacePreference("csgclaw.taskEntry.driveFolders." + id, JSON.stringify(paths));
+  const paths = readCloudFolders(connection).filter((path) => !missing.includes(path));
+  writeWorkspacePreference("csgclaw.taskEntry.driveFolders." + connection, JSON.stringify(paths));
 }
 
-export function rememberCloudTaskDirectory({ id, path }: CloudTaskDirectory) {
-  const paths = [path, ...readCloudFolders(id).filter((item) => item !== path)].slice(0, 20);
-  writeWorkspacePreference("csgclaw.taskEntry.driveFolders." + id, JSON.stringify(paths));
+export function rememberCloudTaskDirectory({ connection, path }: CloudTaskDirectory) {
+  const paths = [path, ...readCloudFolders(connection).filter((item) => item !== path)].slice(0, 20);
+  writeWorkspacePreference("csgclaw.taskEntry.driveFolders." + connection, JSON.stringify(paths));
 }

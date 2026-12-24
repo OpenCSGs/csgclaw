@@ -3,16 +3,20 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	agent "csgclaw/internal/agentengine/agents"
 	"csgclaw/internal/auth"
 	"csgclaw/internal/driveworkspace"
 	agentruntime "csgclaw/internal/runtime"
 	"csgclaw/internal/runtime/workspace"
+	"csgclaw/internal/taskconfig"
 )
 
 func TestAgentDriveToolsFollowCurrentAccount(t *testing.T) {
@@ -157,5 +161,64 @@ func TestAgentPersonalDriveTools(t *testing.T) {
 	tools := h.apps.PlatformTools(worker.ID)
 	if tools[driveList] == nil || tools[driveSearch] == nil || tools[driveDelete] != nil || tools[driveUpload] != nil {
 		t.Fatal("wrong read-only Drive catalog")
+	}
+}
+
+func TestDriveTaskAndAgentRefreshExpiredOAuth(t *testing.T) {
+	for _, caller := range []string{"task", "agent"} {
+		t.Run(caller, func(t *testing.T) {
+			signInDriveTestAccount(t)
+			svc := auth.Default()
+			previous := svc.HTTPClient
+			t.Cleanup(func() { svc.HTTPClient = previous })
+			driveID := currentPersonalDriveID()
+			record, _, err := svc.Store.Load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			site := record.Account.BaseURL
+			record.Account.LoginMethod = auth.LoginMethodOAuth
+			record.OAuth = &auth.OAuthSession{
+				ID: "grant", Issuer: site, ClientID: "drive",
+				TokenEndpoint: site + "/token", RevocationEndpoint: site + "/revoke",
+				RefreshToken: "test-refresh", ExpiresAt: time.Now().Add(-time.Minute),
+			}
+			if err := svc.Store.Save(record); err != nil {
+				t.Fatal(err)
+			}
+			var calls atomic.Int32
+			svc.HTTPClient = &http.Client{Transport: oauthAPITransport(func(r *http.Request) string {
+				if r.URL.Path != "/token" {
+					t.Errorf("unexpected request %s", r.URL.Path)
+				}
+				calls.Add(1)
+				return `{"token_type":"Bearer","access_token":"new-access","refresh_token":"new-refresh","expires_in":1800}`
+			})}
+			worker := agent.Agent{ID: "agent-dev", RuntimeKind: agent.RuntimeKindCodex}
+			if got := enabledDriveTools(worker, false); len(got) != len(driveTools) || calls.Load() != 0 {
+				t.Fatalf("tool discovery returned %d tools with %d refreshes", len(got), calls.Load())
+			}
+			root, err := os.OpenRoot(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer root.Close()
+			h := newAppTaskTestHandler(t)
+			h.svc.(appTaskTestRecords).records[worker.ID] = worker
+			h.workspace = openDriveWorkspace{root: root, mounted: true, resource: driveID}
+			for range 2 {
+				if caller == "task" {
+					dir, err := agent.ResolveTaskDriveContext(t.Context(), taskconfig.Config{DriveID: driveID}, true)
+					if err != nil || dir.DriveID() != driveID {
+						t.Fatalf("resolve task directory: %v", err)
+					}
+				} else if _, err := h.agentDriveFiles(t.Context(), worker.ID, driveList); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if calls.Load() != 1 {
+				t.Fatalf("got %d token rotations", calls.Load())
+			}
+		})
 	}
 }
