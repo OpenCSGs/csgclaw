@@ -23,6 +23,7 @@ var (
 )
 
 type Files struct {
+	DirectoryTimes
 	account account
 	binary  string
 }
@@ -64,8 +65,6 @@ func (f *Files) run(ctx context.Context, dst io.Writer, args ...string) error {
 		return err
 	}
 	defer stop()
-	// Standalone mkdir must make an empty folder visible to the next command.
-	cmd.Env = append(cmd.Env, "RCLONE_CONFIG_DRIVE_DIRECTORY_MARKERS=true")
 	cmd.Stdout = dst
 	return cmd.Run()
 }
@@ -107,7 +106,9 @@ func (f *Files) list(ctx context.Context, rel string, recursive bool, flags ...s
 }
 
 func (f *Files) List(ctx context.Context, dir string) ([]FileEntry, error) {
-	return f.list(ctx, dir, false)
+	entries, err := f.list(ctx, dir, false)
+	f.DirectoryTimes.apply(dir, entries)
+	return entries, err
 }
 
 // ChildFolderCounts returns the counts of immediate subfolders, keyed by the parent folder name.

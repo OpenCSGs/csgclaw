@@ -37,6 +37,7 @@ func TestCloudFilesAgainstS3(t *testing.T) {
 	if err = f.Mkdir(ctx, "Project"); err != nil {
 		t.Fatal(err)
 	}
+	created := time.Now().Truncate(time.Second)
 	if err = f.Mkdir(ctx, "Project/docs"); err != nil {
 		t.Fatal(err)
 	}
@@ -120,6 +121,11 @@ func TestCloudFilesAgainstS3(t *testing.T) {
 	if usage.Status != "ready" || usage.UsedBytes == nil || *usage.UsedBytes != 12 || usage.DirectoryBytes["docs"] != 6 {
 		t.Fatalf("remote directory usage: %+v", usage)
 	}
+	f.DirectoryTimes = cache.DirectoryTimes(session)
+	entries, err = f.List(ctx, "Project")
+	if err != nil || len(entries) != 1 || entries[0].Name != "docs" || !entries[0].IsDir || entries[0].ModTime.Before(created) {
+		t.Fatalf("remote directory timestamp: %+v, %v", entries, err)
+	}
 	rootUsage, err := cache.Read(f, "", false)
 	if err != nil || usage.CalculatedAt == nil || rootUsage.CalculatedAt != usage.CalculatedAt || rootUsage.DirectoryBytes["folder-upload"] != 6 {
 		t.Fatalf("cached root usage: %+v, %v", rootUsage, err)
@@ -137,7 +143,7 @@ func TestCloudFilesAgainstS3(t *testing.T) {
 		t.Fatalf("updated root usage: %+v", usage)
 	}
 	offline := *f
-	offline.binary = filepath.Join(t.TempDir(), "missing-rclone")
+	offline.account.Region = "changed-region" // No longer eligible for the stored credentials.
 	refresh, err := cache.Read(&offline, "", true)
 	if err != nil || refresh.Status != "calculating" || refresh.CalculatedAt != usage.CalculatedAt {
 		t.Fatal(refresh, err)

@@ -3,7 +3,7 @@ import { apiErrorFromText, post, resolveRequestPath } from "./client";
 import type { DriveUsage } from "./driveWorkspace";
 
 export type DriveEntryRef = { path: string; is_dir: boolean };
-export type DriveFile = DriveEntryRef & { name: string; size_bytes?: number; modified_at: string; mime_type: string };
+export type DriveFile = DriveEntryRef & { name: string; size_bytes?: number; modified_at?: string; mime_type: string };
 export type DriveSelectionEntry = Pick<DriveFile, "name" | "is_dir">;
 const base = "api/v1/local/drive/files/";
 

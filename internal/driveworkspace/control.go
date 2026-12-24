@@ -13,7 +13,6 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -30,13 +29,13 @@ type rcloneControl struct {
 	stopProcess       func()
 }
 
-func startRcloneControl(ctx context.Context, cmd *exec.Cmd, a account, directoryMarkers bool) (*rcloneControl, error) {
+func startRcloneControl(ctx context.Context, cmd *exec.Cmd, a account) (*rcloneControl, error) {
 	stopCredentials, err := a.configureRclone(cmd)
 	if err != nil {
 		return nil, err
 	}
 	p := &rcloneControl{password: rand.Text(), done: make(chan struct{})}
-	cmd.Env = append(cmd.Env, "RCLONE_CONFIG_DRIVE_DIRECTORY_MARKERS="+strconv.FormatBool(directoryMarkers), "RCLONE_RC_USER=csgclaw", "RCLONE_RC_PASS="+p.password)
+	cmd.Env = append(cmd.Env, "RCLONE_RC_USER=csgclaw", "RCLONE_RC_PASS="+p.password)
 	// Discover the port actually bound by the child. Never forward its diagnostics or credentials.
 	read, write, err := os.Pipe()
 	if err != nil {

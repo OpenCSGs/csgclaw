@@ -313,7 +313,7 @@ func start(ctx context.Context, s PersonalDrive, a account) (*mount, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	control, err := startRcloneControl(ctx, cmd, a, false)
+	control, err := startRcloneControl(ctx, cmd, a)
 	if err != nil {
 		return nil, err
 	}

@@ -88,6 +88,30 @@ test("lists project folders in the sidebar and returns to the root through the b
   expect(within(screen.getByRole("table")).getByRole("button", { name: project.name })).toBeVisible();
 });
 
+test("keeps folders without a modification time last in either sort direction", async () => {
+  const user = userEvent.setup();
+  const folder = { is_dir: true, mime_type: "inode/directory" };
+  vi.mocked(listDriveFiles).mockResolvedValue([
+    { ...folder, name: "Awaiting scan", path: "Awaiting scan" },
+    { ...folder, name: "October", path: "October", modified_at: "2026-10-01T08:00:00Z" },
+    { ...folder, name: "November", path: "November", modified_at: "2026-11-01T08:00:00Z" },
+  ]);
+  renderDrive();
+  const table = within(await screen.findByRole("table"));
+  await table.findByRole("button", { name: "October" });
+  const times = () =>
+    table
+      .getAllByRole("row")
+      .slice(1)
+      .map((row) => {
+        const cell = within(row).getAllByRole("cell")[4];
+        return cell.querySelector("time")?.dateTime ?? cell.textContent;
+      });
+  expect(times()).toEqual(["2026-11-01T08:00:00Z", "2026-10-01T08:00:00Z", "—"]);
+  await user.click(table.getByRole("button", { name: "Modified" }));
+  expect(times()).toEqual(["2026-10-01T08:00:00Z", "2026-11-01T08:00:00Z", "—"]);
+});
+
 test("displays and sorts remote directory sizes without a mount", async () => {
   const user = userEvent.setup();
   vi.mocked(listDriveFiles).mockResolvedValue(

@@ -970,7 +970,7 @@ DSH Worker 的 `permission_mode` 可选 `workspace-write`、`read-only`、`dange
 | --- | --- | --- |
 | `personal` | 空对象 | `200 {drive_id, legacy_drive_ids?, user_id, mount_point, can_open_locally}` |
 | `usage` | `path?: string = ""`，`refresh?: boolean = false` | `200 {status, quota_bytes?, used_bytes?, directory_bytes, calculated_at?}` |
-| `files/list` | `path?: string = ""`，`require_mount?: boolean = false` | `200 {entries: [{path, is_dir, name, size_bytes?, modified_at, mime_type}]}` |
+| `files/list` | `path?: string = ""`，`require_mount?: boolean = false` | `200 {entries: [{path, is_dir, name, size_bytes?, modified_at?, mime_type}]}` |
 | `files/search` | `query: string`，`cursor?: integer = 0` | `200 {status, entries: [{path, is_dir}], next_cursor?}` |
 | `files/folder-counts` | `path?: string = ""`，`require_mount?: boolean = false` | `200 {folder_counts: {<子目录名称>: integer}}` |
 | `missing-directories` | `paths: string[]`，最多 20 个 | `200 {missing_paths: string[]}` |
@@ -985,6 +985,8 @@ DSH Worker 的 `permission_mode` 可选 `workspace-write`、`read-only`、`dange
 在个人云盘响应中，`user_id` 为当前登录账号的名称，`mount_point` 为云盘在这台设备上的绝对路径，格式为 `~/CSGDrive/<站点目录>/<用户 ID>`。生产环境、STG 和 QA 分别沿用 `hub`、`opencsg-stg` 和 `qa` 作为目录名。其他站点使用完整域名，例如 `~/CSGDrive/yan.opencsg.com/alice`。
 
 例如，向 `files/list` 发送 `{"drive_id":"personal-example","path":"Reports"}` 会返回该目录下的直接子项。后续操作直接使用每个条目的 `path`。目录的递归大小按目录名称从 `usage.directory_bytes` 读取。零字节文件的 `size_bytes` 为 `0`。
+
+云盘使用 S3 目录标记保留空文件夹。文件夹的 `modified_at` 取挂载目录、目录标记及该目录下所有对象的最新修改时间。容量统计和搜索共用的扫描会读取存储中的修改时间。尚未取得有效时间时，响应会省略这个字段。
 
 ```json
 {

@@ -2,12 +2,13 @@ package driveworkspace
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
-	"io"
 	"path"
+	"strings"
 	"sync"
 	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
 )
 
 type Usage struct {
@@ -20,6 +21,7 @@ type Usage struct {
 
 type usageSnapshot struct {
 	files      []string
+	modified   map[string]time.Time
 	searchOnce sync.Once
 	index      []indexedEntry
 	total      int64
@@ -27,60 +29,101 @@ type usageSnapshot struct {
 	at         time.Time
 }
 
-func readUsage(r io.Reader) (*usageSnapshot, error) {
-	dec := json.NewDecoder(r)
-	if token, err := dec.Token(); err != nil || token != json.Delim('[') {
-		return nil, ErrFileTransfer
+// DirectoryTimes is an immutable view of the last successful scan for one login.
+type DirectoryTimes struct {
+	modified map[string]time.Time
+}
+
+func (c *UsageCache) DirectoryTimes(session Session) DirectoryTimes {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if e := c.entry; e != nil && e.owner == session.accountKey() && e.snapshot != nil {
+		return DirectoryTimes{e.snapshot.modified}
 	}
-	s := &usageSnapshot{children: make(map[string]map[string]int64)}
-	for dec.More() {
-		var entry struct {
-			Path  string
-			IsDir bool
-			Size  int64
+	return DirectoryTimes{}
+}
+
+// S3 prefixes have no timestamp. rclone supplies 2000-01-01 UTC for them.
+// Keep a real mount time while a newly created folder is still being indexed.
+func (t DirectoryTimes) apply(parent string, entries []FileEntry) {
+	for i := range entries {
+		e := &entries[i]
+		if !e.IsDir {
+			continue
 		}
-		if err := dec.Decode(&entry); err != nil || !ValidFilePath(entry.Path) {
-			return nil, ErrFileTransfer
+		if e.ModTime.Equal(time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)) {
+			e.ModTime = time.Time{}
 		}
-		dir, size := entry.Path, int64(0)
-		if !entry.IsDir {
-			if entry.Size < 0 {
+		if modified := t.modified[path.Join(parent, e.Name)]; modified.After(e.ModTime) {
+			e.ModTime = modified
+		}
+	}
+}
+
+// Read marker timestamps and sizes from the same object listing. rclone's
+// directory listing discards LastModified even for explicit folder markers.
+func (f *Files) scanUsage(ctx context.Context) (*usageSnapshot, error) {
+	a := f.account
+	client := s3.New(s3.Options{
+		Region: a.Region, BaseEndpoint: aws.String(a.S3Endpoint), UsePathStyle: true,
+		HTTPClient: driveHTTPClient, Retryer: aws.NopRetryer{},
+		Credentials: aws.CredentialsProviderFunc(func(ctx context.Context) (aws.Credentials, error) {
+			c, err := currentDriveCredentials(ctx, a.owner, a.s3Target)
+			if err != nil {
+				return aws.Credentials{}, err
+			}
+			return aws.Credentials{
+				AccessKeyID: c.Key, SecretAccessKey: c.Secret, SessionToken: c.Token,
+				CanExpire: true, Expires: c.Expiration,
+			}, nil
+		}),
+	})
+	return readUsage(ctx, client, a.Bucket)
+}
+
+func readUsage(ctx context.Context, client s3.ListObjectsV2APIClient, bucket string) (*usageSnapshot, error) {
+	s := &usageSnapshot{children: make(map[string]map[string]int64), modified: make(map[string]time.Time)}
+	req := &s3.ListObjectsV2Input{Bucket: &bucket}
+	for {
+		page, err := client.ListObjectsV2(ctx, req)
+		if err != nil {
+			return nil, err
+		}
+		for _, obj := range page.Contents {
+			key := aws.ToString(obj.Key)
+			name, marker := strings.CutSuffix(key, "/")
+			if !ValidFilePath(name) || obj.Size == nil || *obj.Size < 0 || (marker && *obj.Size != 0) {
 				return nil, ErrFileTransfer
 			}
-			s.files = append(s.files, entry.Path)
-			size = entry.Size
-			s.total += size
-			dir = path.Dir(dir)
-		}
-		for dir != "." {
-			parent := path.Dir(dir)
-			if s.children[parent] == nil {
-				s.children[parent] = make(map[string]int64)
+			dir := name
+			if !marker {
+				s.files = append(s.files, name)
+				s.total += *obj.Size
+				dir = path.Dir(name)
 			}
-			name := path.Base(dir)
-			s.children[parent][name] += size
-			dir = parent
+			for dir != "." {
+				parent := path.Dir(dir)
+				if s.children[parent] == nil {
+					s.children[parent] = make(map[string]int64)
+				}
+				s.children[parent][path.Base(dir)] += *obj.Size
+				if modified := aws.ToTime(obj.LastModified); modified.After(s.modified[dir]) {
+					s.modified[dir] = modified
+				}
+				dir = parent
+			}
 		}
-	}
-	if _, err := dec.Token(); err != nil {
-		return nil, err
-	}
-	// Wait for rclone to exit successfully before publishing even a complete JSON array.
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return nil, ErrFileTransfer
+		if !aws.ToBool(page.IsTruncated) {
+			break
+		}
+		next := aws.ToString(page.NextContinuationToken)
+		if next == "" || next == aws.ToString(req.ContinuationToken) {
+			return nil, ErrFileTransfer
+		}
+		req.ContinuationToken = &next
 	}
 	s.at = time.Now().UTC()
 	return s, nil
-}
-
-func (f *Files) scanUsage(ctx context.Context) (*usageSnapshot, error) {
-	reader, writer := io.Pipe()
-	defer reader.Close()
-	go func() {
-		err := f.run(ctx, writer, "lsjson", "--recursive", "--no-mimetype", "--no-modtime", "--retries", "1", f.account.remote(""))
-		writer.CloseWithError(err)
-	}()
-	return readUsage(reader)
 }
 
 type usageEntry struct {

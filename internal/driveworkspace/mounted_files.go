@@ -19,7 +19,10 @@ import (
 
 // MountedFiles uses the directory handle acquired when rclone mounted the
 // drive. If it is detached, operations cannot write to the directory beneath it.
-type MountedFiles struct{ Root *os.Root }
+type MountedFiles struct {
+	Root *os.Root
+	DirectoryTimes
+}
 
 func mountedName(rel string) (string, error) {
 	if !ValidFilePath(rel) {
@@ -101,6 +104,7 @@ func (f MountedFiles) List(ctx context.Context, rel string) ([]FileEntry, error)
 		}
 		entries = append(entries, entry)
 	}
+	f.DirectoryTimes.apply(rel, entries)
 	return entries, nil
 }
 

@@ -20,7 +20,7 @@ type remoteDownload struct {
 
 func (f *Files) openDownload(ctx context.Context) (downloadReader, func(), error) {
 	cmd := exec.Command(f.binary, "rcd", "--rc-addr", "127.0.0.1:0", "--rc-serve", "--rc-server-write-timeout", "0s", "--retries", "1")
-	control, err := startRcloneControl(ctx, cmd, f.account, true)
+	control, err := startRcloneControl(ctx, cmd, f.account)
 	if err != nil {
 		return nil, nil, downloadRequestError(ctx)
 	}

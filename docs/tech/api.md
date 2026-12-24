@@ -1006,7 +1006,7 @@ Paths use `/` and are relative to the Drive root, including paths in search and 
 | --- | --- | --- |
 | `personal` | Empty object | `200 {drive_id, legacy_drive_ids?, user_id, mount_point, can_open_locally}` |
 | `usage` | `path?: string = ""`, `refresh?: boolean = false` | `200 {status, quota_bytes?, used_bytes?, directory_bytes, calculated_at?}` |
-| `files/list` | `path?: string = ""`, `require_mount?: boolean = false` | `200 {entries: [{path, is_dir, name, size_bytes?, modified_at, mime_type}]}` |
+| `files/list` | `path?: string = ""`, `require_mount?: boolean = false` | `200 {entries: [{path, is_dir, name, size_bytes?, modified_at?, mime_type}]}` |
 | `files/search` | `query: string`, `cursor?: integer = 0` | `200 {status, entries: [{path, is_dir}], next_cursor?}` |
 | `files/folder-counts` | `path?: string = ""`, `require_mount?: boolean = false` | `200 {folder_counts: {<child name>: integer}}` |
 | `missing-directories` | `paths: string[]` (at most 20) | `200 {missing_paths: string[]}` |
@@ -1021,6 +1021,8 @@ Uploads return `409` by default if the name is taken. Retry that file with `conf
 In the personal Drive response, `user_id` is the signed-in account name and `mount_point` is the absolute path to `~/CSGDrive/<site>/<user_id>`. Production, STG, and QA retain the directory names `hub`, `opencsg-stg`, and `qa`, respectively. Other sites use the full hostname, such as `~/CSGDrive/yan.opencsg.com/alice`.
 
 A list request for `{"drive_id":"personal-example","path":"Reports"}` returns only immediate children. Pass each returned path directly to the next operation. A directory gets its recursive size from `usage.directory_bytes`, keyed by its name. A zero-byte file has `size_bytes: 0`.
+
+Drive persists empty folders with S3 directory markers. A folder's `modified_at` is the latest known time from the mount, its marker, or objects under that folder. The usage and search scan supplies the storage timestamps. When no valid time is available yet, the response omits the field.
 
 ```json
 {

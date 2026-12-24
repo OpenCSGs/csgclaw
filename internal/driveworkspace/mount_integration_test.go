@@ -43,11 +43,7 @@ func TestWorkspaceMountReadWrite(t *testing.T) {
 	upstream := httputil.NewSingleHostReverseProxy(&url.URL{Scheme: "http", Host: addr})
 	var uploadedParts atomic.Int32
 	var existingFileHeads atomic.Int32
-	var directoryMarkerPuts atomic.Int32
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPut && r.URL.Path == "/"+testBucket+"/project/recreate/" {
-			directoryMarkerPuts.Add(1)
-		}
 		if r.Method == http.MethodHead && r.URL.Path == "/"+testBucket+"/project/existing.txt" {
 			existingFileHeads.Add(1)
 		}
@@ -121,6 +117,10 @@ func TestWorkspaceMountReadWrite(t *testing.T) {
 			t.Fatalf("mkdir against an existing file: %v", err)
 		}
 	})
+	created := time.Now().Truncate(time.Second)
+	if err := files.Mkdir(t.Context(), "project/empty"); err != nil {
+		t.Fatal(err)
+	}
 	point := filepath.Join(drive.Point, "project")
 	for range 2 {
 		if err = m.Ensure(t.Context(), drive.ID); err != nil {
@@ -225,8 +225,37 @@ func TestWorkspaceMountReadWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitTestFile(t, filepath.Join(point, "from-agent"), content)
-	if count := directoryMarkerPuts.Load(); count != 0 {
-		t.Fatalf("mounted directory was persisted with %d marker PUTs", count)
+	// Rebuild the listing from a fresh mount and the remote object timestamps.
+	root, err = m.FilesRoot(t.Context(), session, drive.ID, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	remote, err := session.OpenFiles(t.Context(), drive.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := remote.scanUsage(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	remounted := MountedFiles{Root: root, DirectoryTimes: DirectoryTimes{snapshot.modified}}
+	entries, err := remounted.List(t.Context(), "project")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"empty", "recreate"} {
+		var modified time.Time
+		for _, entry := range entries {
+			if entry.Name == name && entry.IsDir {
+				modified = entry.ModTime
+			}
+		}
+		if modified.IsZero() {
+			t.Fatalf("directory %q missing or undated after remount", name)
+		}
+		if modified.Before(created) || modified.After(time.Now()) {
+			t.Fatalf("directory %q modified at %v, created at %v", name, modified, created)
+		}
 	}
 }
 

@@ -216,16 +216,19 @@ function DriveBrowser({
     if (searching) return [];
     const rows = (current.data ?? []).map((entry) => {
       const size = entry.is_dir ? directorySizes?.[entry.name] : entry.size_bytes;
-      return { ...entry, size: typeof size === "number" ? size : -1 };
+      const time = Date.parse(entry.modified_at ?? "");
+      return { ...entry, size: typeof size === "number" ? size : -1, modified: Number.isFinite(time) ? time : null };
     });
     return rows.sort((a, b) => {
       if (a.is_dir !== b.is_dir) return a.is_dir ? -1 : 1;
       if (sort.key === "size" && a.size < 0 !== b.size < 0) return a.size < 0 ? 1 : -1;
+      if (sort.key === "modTime" && (a.modified === null) !== (b.modified === null))
+        return a.modified === null ? 1 : -1;
       const by =
         sort.key === "size"
           ? a.size - b.size
           : sort.key === "modTime"
-            ? Date.parse(a.modified_at) - Date.parse(b.modified_at)
+            ? (a.modified ?? 0) - (b.modified ?? 0)
             : a.name.localeCompare(b.name, locale, { numeric: true });
       return (sort.desc ? -by : by) || a.name.localeCompare(b.name, locale);
     });
@@ -553,11 +556,11 @@ function DriveBrowser({
                     <td>{fileTypeLabel(f, t)}</td>
                     <td>{f.size < 0 ? "—" : formatFileSize(f.size, "binary")}</td>
                     <td>
-                      <time dateTime={f.modified_at}>
-                        {Number.isFinite(Date.parse(f.modified_at))
-                          ? modifiedTime.format(new Date(f.modified_at))
-                          : "—"}
-                      </time>
+                      {f.modified === null ? (
+                        "—"
+                      ) : (
+                        <time dateTime={f.modified_at}>{modifiedTime.format(f.modified)}</time>
+                      )}
                     </td>
                     <td>
                       <div className={styles.rowActions} data-open={menuEntry === f.path}>

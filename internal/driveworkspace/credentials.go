@@ -43,6 +43,8 @@ func (a account) configureRclone(cmd *exec.Cmd) (func(), error) {
 	cmd.Env = append(env,
 		"RCLONE_CONFIG="+os.DevNull, "RCLONE_CONFIG_DRIVE_TYPE=s3", "RCLONE_CONFIG_DRIVE_PROVIDER=Other",
 		"RCLONE_CONFIG_DRIVE_REGION="+a.Region, "RCLONE_CONFIG_DRIVE_FORCE_PATH_STYLE=true", "RCLONE_CONFIG_DRIVE_NO_CHECK_BUCKET=true",
+		// Persist empty folders as S3 markers across mounts and standalone commands.
+		"RCLONE_CONFIG_DRIVE_DIRECTORY_MARKERS=true",
 		"RCLONE_CONFIG_DRIVE_ENDPOINT="+a.S3Endpoint, "RCLONE_CONFIG_DRIVE_ENV_AUTH=true",
 		"AWS_SHARED_CREDENTIALS_FILE="+os.DevNull, "AWS_CONFIG_FILE="+os.DevNull, "AWS_EC2_METADATA_DISABLED=true",
 		"AWS_CONTAINER_CREDENTIALS_FULL_URI=http://"+listener.Addr().String()+"/credentials",

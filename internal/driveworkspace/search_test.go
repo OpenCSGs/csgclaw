@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 )
@@ -14,7 +13,11 @@ func cachedSearch(s *usageSnapshot) *UsageCache {
 }
 
 func TestDriveSearchAllProjects(t *testing.T) {
-	s, err := readUsage(strings.NewReader(`[{"Path":"Alpha/设计/Readme.md","Size":8},{"Path":"Beta/docs/README.md","Size":0},{"Path":"Beta/设计稿","IsDir":true},{"Path":"根文件.md","Size":8}]`))
+	now := time.Now()
+	s, err := readUsage(t.Context(), objectPage(
+		driveObject("Alpha/设计/Readme.md", 8, now), driveObject("Beta/docs/README.md", 0, now),
+		driveObject("Beta/设计稿/", 0, now), driveObject("根文件.md", 8, now),
+	), testBucket)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -34,7 +34,7 @@ func (h *Handler) openDriveFiles(ctx context.Context, session *driveworkspace.Se
 			return nil, err
 		}
 		if root != nil && err == nil {
-			return driveworkspace.MountedFiles{Root: root}, nil
+			return driveworkspace.MountedFiles{Root: root, DirectoryTimes: h.driveUsage.DirectoryTimes(*session)}, nil
 		}
 	}
 	if requireMount {
@@ -44,6 +44,7 @@ func (h *Handler) openDriveFiles(ctx context.Context, session *driveworkspace.Se
 	if err != nil {
 		return nil, err
 	}
+	files.DirectoryTimes = h.driveUsage.DirectoryTimes(*session)
 	return files, nil
 }
 
@@ -89,7 +90,7 @@ type driveListEntry struct {
 	driveworkspace.EntryRef
 	Name       string    `json:"name"`
 	SizeBytes  *int64    `json:"size_bytes,omitempty"`
-	ModifiedAt time.Time `json:"modified_at"`
+	ModifiedAt time.Time `json:"modified_at,omitzero"`
 	MimeType   string    `json:"mime_type"`
 }
 
