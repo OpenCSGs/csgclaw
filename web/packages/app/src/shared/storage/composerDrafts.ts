@@ -36,6 +36,15 @@ function record(value: unknown): value is Record<string, unknown> {
 
 export function isStoredComposerSegment(value: unknown): value is ComposerSegment {
   if (!record(value)) return false;
+  if (
+    value.type === "scion-reference" &&
+    typeof value.repository === "string" &&
+    (value.objectType === "issue" || value.objectType === "review" || value.objectType === "pipeline") &&
+    typeof value.objectID === "string" &&
+    typeof value.label === "string" &&
+    typeof value.url === "string" &&
+    (value.revision === undefined || typeof value.revision === "string")
+  ) return true;
   if (value.type === "mention") return typeof value.userId === "string" && typeof value.userName === "string";
   if (typeof value.text !== "string") return false;
   switch (value.type) {

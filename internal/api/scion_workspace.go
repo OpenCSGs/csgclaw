@@ -502,6 +502,20 @@ func (h *Handler) handleScionBoard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer c.Close()
+	if r.URL.Query().Get("scope") == "references" {
+		query := strings.TrimSpace(r.URL.Query().Get("query"))
+		if len(query) > 200 {
+			http.Error(w, "query is too long", http.StatusBadRequest)
+			return
+		}
+		items, err := h.searchScionReferences(r.Context(), c, room, query, "")
+		if err != nil {
+			roomTaskError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"references": items})
+		return
+	}
 	// Repository graphs omit Epic nodes. Fetch their labels in bulk only
 	// when the issue browser needs them, without adding rows to the graph.
 	if r.URL.Query().Get("scope") == "epics" {

@@ -202,6 +202,7 @@ func (h *Handler) registerCoreRoutes(router chi.Router) {
 			r.Get("/catalog", h.handleConnectorCatalog)
 			r.Get("/catalog/{app_id}", h.handleConnectorCatalog)
 			r.Get("/scion/repositories", h.handleScionRepositories)
+			r.Get("/scion/references", h.handleScionReferenceSearch)
 			r.Get("/resources", h.handleConnectorResources)
 			r.Post("/resources", h.handleConnectorResources)
 			r.Post("/resources:probe", h.handleConnectorResourceProbe)

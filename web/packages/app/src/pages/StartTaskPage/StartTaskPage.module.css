@@ -116,6 +116,63 @@
   box-shadow: var(--shadow-xs);
   overflow-wrap: anywhere;
 }
+.scionReferenceList {
+  position: relative;
+  max-height: min(320px, calc(100dvh - 220px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xl);
+  background: var(--popover-background);
+  color: var(--text);
+  box-shadow: var(--shadow-md);
+  opacity: 1;
+  backdrop-filter: none;
+}
+.scionReferenceOption {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  flex: 0 0 auto;
+  gap: 2px;
+  width: 100%;
+  min-height: 42px;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.scionReferenceTitle {
+  display: block;
+  width: 100%;
+  color: var(--text);
+  font-size: 14px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+.scionReferenceRepository {
+  display: block;
+  width: 100%;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 16px;
+  overflow-wrap: anywhere;
+}
+.scionReferenceOption:hover,
+.scionReferenceOptionActive {
+  background: var(--primary-soft);
+}
+.scionReferenceOption:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
 .mentionPopover .mentions {
   position: static;
   width: 100%;

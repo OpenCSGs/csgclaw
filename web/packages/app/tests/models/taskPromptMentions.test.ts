@@ -36,6 +36,26 @@ it("preserves the selected IDs for members with the same display name", () => {
   );
 });
 
+it("serializes Scion references in a start-task prompt with their selected version", () => {
+  const reference = {
+    repository: "demo/project",
+    object_type: "review" as const,
+    object_id: "32",
+    revision: "2",
+    label: "review · #32 · v2 → release",
+    url: "https://scion.opencsg.com/demo/project/reviews/32?revision=2",
+  };
+  const prompt = "Please inspect #review · #32 · v2 → release";
+  const start = prompt.indexOf("#review");
+  const serialized = serializeTaskPromptMentions(
+    prompt,
+    [{ start, end: prompt.length, scionReference: reference }],
+    new Set(),
+  );
+  expect(serialized).toContain('"revision":"2"');
+  expect(serialized).toContain('"id":"32"');
+});
+
 it("removes a workspace file mention while keeping the surrounding text", () => {
   const file: TaskPromptMention = {
     start: 7,

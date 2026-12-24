@@ -465,6 +465,7 @@ function StartTaskForm({
     editorRef,
     workspaceAgentID,
     workspaceDir,
+    scionRepository: scion ? scionRepo : undefined,
     disabled: busy || resourcePicker.active,
   });
   const slashAgentID = cloudTarget ? "" : (selectedAgent || manager)?.id || "";
@@ -1187,7 +1188,7 @@ function StartTaskForm({
                     }}
                   />
                 </div>
-                {promptMentions.candidates.length || promptMentions.directoryStatus || slashState.active ? (
+                {promptMentions.scionOpen || promptMentions.candidates.length || promptMentions.directoryStatus || slashState.active ? (
                   <PopoverRoot
                     open
                     onOpenChange={(open) => {
@@ -1205,7 +1206,7 @@ function StartTaskForm({
                       align="start"
                       role="presentation"
                       className={`${styles.mentionPopover} ${
-                        promptMentions.candidates.length || promptMentions.directoryStatus ? "" : styles.slashPopover
+                        promptMentions.scionOpen || promptMentions.candidates.length || promptMentions.directoryStatus ? "" : styles.slashPopover
                       }`}
                       onOpenAutoFocus={(event) => event.preventDefault()}
                       onCloseAutoFocus={(event) => event.preventDefault()}
@@ -1213,7 +1214,29 @@ function StartTaskForm({
                         if (event.target === editorRef.current) event.preventDefault();
                       }}
                     >
-                      {promptMentions.candidates.length || promptMentions.directoryStatus ? (
+                      {promptMentions.scionOpen ? (
+                        <div className={`${styles.mentions} ${styles.scionReferenceList}`} role="listbox" aria-label={t("scionReferencePickerLabel")}>
+                          {promptMentions.scionLoading ? <div className={styles.mentionStatus} role="status">{t("loading")}</div> : null}
+                          {promptMentions.scionError ? <div className={styles.mentionStatus} role="alert">{t("scionReferenceUnavailable")}</div> : null}
+                          {!promptMentions.scionLoading && !promptMentions.scionError && !promptMentions.scionCandidates.length ? (
+                            <div className={styles.mentionStatus} role="status">{t("scionReferenceEmpty")}</div>
+                          ) : null}
+                          {promptMentions.scionCandidates.map((reference, index) => (
+                            <button
+                              key={`${reference.repository}:${reference.object_type}:${reference.object_id}:${reference.revision ?? ""}`}
+                              type="button"
+                              role="option"
+                              aria-selected={index === promptMentions.scionIndex}
+                              className={`${styles.scionReferenceOption} ${index === promptMentions.scionIndex ? styles.scionReferenceOptionActive : ""}`}
+                              onMouseDown={(event) => event.preventDefault()}
+                              onClick={() => promptMentions.chooseScion(reference)}
+                            >
+                              <span className={styles.scionReferenceTitle}>{reference.label}</span>
+                              <span className={styles.scionReferenceRepository}>{reference.repository}</span>
+                            </button>
+                          ))}
+                        </div>
+                      ) : promptMentions.candidates.length || promptMentions.directoryStatus ? (
                         <>
                           {promptMentions.candidates.length ? (
                             <MentionPicker

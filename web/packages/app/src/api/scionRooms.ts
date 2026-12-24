@@ -72,6 +72,16 @@ export type ScionIssue = {
   relations?: { kind: string; number: number; state: string; title?: string; close_reason?: ScionCloseReason }[];
 };
 
+export type ScionReference = {
+  repository: string;
+  object_type: "issue" | "review" | "pipeline";
+  object_id: string;
+  revision?: string;
+  label: string;
+  state?: string;
+  url: string;
+};
+
 export type ScionCloseReason = "completed" | "not_planned";
 export type ScionTestStatus = "" | "ready" | "plan" | "impl" | "test" | "review" | "done" | "blocked";
 export type ScionIssueUpdate =
@@ -159,6 +169,17 @@ export function scionEpics(room: string, signal: AbortSignal) {
 export function searchScionIssues(room: string, query: string, signal: AbortSignal) {
   return get<{ issues: { number: number }[] | null; truncated: boolean }>(
     endpoint(room) + "/scion?" + new URLSearchParams({ scope: "search", query }),
+    { signal, cache: "no-store" },
+  );
+}
+
+export function searchScionReferences(repository: string, query: string, signal: AbortSignal) {
+  const branchMatch = query.match(/(?:^|\s)branch:([^\s]+)/i);
+  const search = query.replace(/(?:^|\s)branch:[^\s]+/gi, " ").trim();
+  const params = new URLSearchParams({ repository, query: search });
+  if (branchMatch?.[1]) params.set("branch", branchMatch[1]);
+  return get<{ references: ScionReference[] }>(
+    "/api/v1/connectors/scion/references?" + params,
     { signal, cache: "no-store" },
   );
 }

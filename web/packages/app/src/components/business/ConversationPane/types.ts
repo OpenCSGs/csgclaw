@@ -105,6 +105,19 @@ export type QueuedRestorePlan = {
 };
 
 export type ConversationPaneProps = {
+  scionReferencePicker?: Pick<
+    import("./ConversationComposer").ConversationComposerProps,
+    | "scionReferences"
+    | "scionReferenceRepositories"
+    | "scionReferenceRepository"
+    | "onSelectScionReferenceRepository"
+    | "onSwitchScionReferenceRepository"
+    | "scionReferenceOpen"
+    | "scionReferenceIndex"
+    | "scionReferenceLoading"
+    | "scionReferenceError"
+    | "onApplyScionReference"
+  >;
   activityActive?: boolean;
   cloudSendConfirmation?: CloudSendConfirmation | null;
   memberPanelProps?: RoomMembersPanelProps | null;

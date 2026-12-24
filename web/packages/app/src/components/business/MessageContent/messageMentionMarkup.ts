@@ -11,7 +11,24 @@ export function renderMessageMention(userID: string, name: string): string {
 }
 
 export function decorateMentionMarkup(content: unknown): string {
-  return String(content ?? "").replace(mentionMarkupPattern, (_, userID, name) => renderMessageMention(userID, name));
+  return String(content ?? "")
+    .replace(mentionMarkupPattern, (_, userID, name) => renderMessageMention(userID, name))
+    .replace(/<scion_ref>([^<]*)<\/scion_ref>/g, (_, encoded) => {
+      try {
+        const reference = JSON.parse(String(encoded)) as Record<string, unknown>;
+        const repository = String(reference.repository ?? "");
+        const kind = String(reference.type ?? "");
+        const objectID = String(reference.id ?? "");
+        const revision = String(reference.revision ?? "");
+        const label = String(reference.label ?? "");
+        const url = new URL(String(reference.url ?? ""));
+        if (url.origin !== "https://scion.opencsg.com" || !repository || !kind || !objectID || !label) return escapeHTML(`#${objectID || "?"}`);
+        const detail = [repository, kind, objectID, revision].filter(Boolean).join(" · ");
+        return `<a class="message-scion-reference" href="${escapeHTML(url.toString())}" target="_blank" rel="noopener noreferrer" title="${escapeHTML(detail)}">${escapeHTML(`#${label}`)}</a>`;
+      } catch {
+        return escapeHTML("Scion reference");
+      }
+    });
 }
 
 export function decorateResolvedMentionText(root: DocumentFragment, mentions: readonly MessageMention[]) {

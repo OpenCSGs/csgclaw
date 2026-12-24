@@ -207,6 +207,7 @@ function ConversationPaneContent({
   inviteActionLabel,
   onInviteAction,
   onNewTask,
+  scionReferencePicker,
   mentionCandidates,
   mentionIndex,
   onApplyMention,
@@ -783,6 +784,7 @@ function ConversationPaneContent({
         editorRef={editorRef}
         managerProfile={managerProfile}
         managerProvider={managerProvider}
+        {...scionReferencePicker}
         mentionCandidates={mentionCandidates}
         mentionIndex={mentionIndex}
         mentionableUsersByName={mentionableUsersByName}

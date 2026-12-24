@@ -536,7 +536,15 @@ export function formatMessagePreviewText(content: unknown, options: { preserveLi
     activity?.content.question?.questions[0]?.question ||
     activity?.content.body ||
     content;
-  const text = stripPreviewCodeFence(flattenMentionText(renderSlashCommandPreviewText(preview)));
+  const withScionReferences = String(preview ?? "").replace(/<scion_ref>([^<]*)<\/scion_ref>/g, (_, encoded) => {
+    try {
+      const reference = JSON.parse(String(encoded)) as Record<string, unknown>;
+      return `#${String(reference.label || reference.id || "Scion reference")}`;
+    } catch {
+      return "#Scion reference";
+    }
+  });
+  const text = stripPreviewCodeFence(flattenMentionText(renderSlashCommandPreviewText(withScionReferences)));
   return options.preserveLineBreaks ? text.trim() : collapsePreviewWhitespace(text);
 }
 

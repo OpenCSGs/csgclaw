@@ -64,6 +64,7 @@ export function FloatingChatPanel({ agentName, chatProps, headerAccessory, onPic
     composerDisabledReason = "",
     threadComposerDisabledReason = "",
     memberMenuRef,
+    scionReferencePicker,
     mentionCandidates,
     mentionIndex,
     mentionableUsersByName,
@@ -333,6 +334,7 @@ export function FloatingChatPanel({ agentName, chatProps, headerAccessory, onPic
         editorRef={editorRef}
         managerProfile={managerProfile}
         managerProvider={managerProvider}
+        {...scionReferencePicker}
         mentionCandidates={mentionCandidates}
         mentionIndex={mentionIndex}
         mentionableUsersByName={mentionableUsersByName}

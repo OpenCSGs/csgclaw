@@ -8,8 +8,12 @@ import (
 	"csgclaw/internal/roomtask"
 	"encoding/json"
 	"fmt"
+	"net/url"
+	"regexp"
 	"time"
 )
+
+var scionReferenceMarkup = regexp.MustCompile(`<scion_ref>([^<]*)</scion_ref>`)
 
 func (h *Handler) roomSceneContext(room im.Room, request roomtask.TurnContextRequest) (roomtask.PrivateTurnContext, error) {
 	actor := h.participantBridgeTargetForRoomMember(request.ParticipantID)
@@ -161,6 +165,9 @@ func (h *Handler) sceneEvent(room im.Room, request roomtask.TurnContextRequest) 
 			target["thread_root_id"] = topic
 		}
 		turn["sender"], turn["created_at"] = sender, message.CreatedAt
+		if references := scionReferencesForTurn(message.Content); len(references) > 0 {
+			turn["scion_references"] = references
+		}
 		if number := im.ScionIssueNoticeNumber(message); number > 0 && room.ScionRepository != "" {
 			turn["scion_issue_number"] = number
 			if room.IsDirect {
@@ -190,6 +197,42 @@ func (h *Handler) sceneEvent(room im.Room, request roomtask.TurnContextRequest) 
 		}
 	}
 	return turn
+}
+
+func scionReferencesForTurn(content string) []map[string]string {
+	var references []map[string]string
+	for _, match := range scionReferenceMarkup.FindAllStringSubmatch(content, -1) {
+		var payload struct {
+			Repository string `json:"repository"`
+			Type       string `json:"type"`
+			ID         string `json:"id"`
+			Revision   string `json:"revision"`
+			Label      string `json:"label"`
+			URL        string `json:"url"`
+		}
+		if err := json.Unmarshal([]byte(match[1]), &payload); err != nil || payload.Repository == "" || payload.ID == "" || payload.Label == "" {
+			continue
+		}
+		if payload.Type != "issue" && payload.Type != "review" && payload.Type != "pipeline" {
+			continue
+		}
+		parsedURL, err := url.Parse(payload.URL)
+		if err != nil || parsedURL.Scheme != "https" || parsedURL.Host != "scion.opencsg.com" {
+			continue
+		}
+		reference := map[string]string{
+			"repository": payload.Repository,
+			"type":       payload.Type,
+			"id":         payload.ID,
+			"label":      payload.Label,
+			"url":        payload.URL,
+		}
+		if payload.Revision != "" {
+			reference["revision"] = payload.Revision
+		}
+		references = append(references, reference)
+	}
+	return references
 }
 
 func scionIssueMentionContext(room im.Room, message im.Message) map[string]any {

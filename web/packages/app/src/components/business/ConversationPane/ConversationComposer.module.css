@@ -155,3 +155,17 @@
   color: var(--muted);
   cursor: not-allowed;
 }
+
+.scionOption[role="option"] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  overflow-wrap: anywhere;
+  color: var(--text);
+}
+
+.scionSearchHint {
+  padding: 7px 10px;
+  color: var(--muted);
+  font-size: 12px;
+}

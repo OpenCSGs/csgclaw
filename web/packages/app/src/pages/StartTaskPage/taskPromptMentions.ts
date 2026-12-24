@@ -1,11 +1,13 @@
 import { directMentionSegments } from "@/models/directFiles";
 import { composerFileReferences, serializeComposerSegments, type ComposerSegment } from "@/models/composer";
+import type { ScionReference } from "@/api/scionRooms";
 
 import { isComposerFileReference, type ComposerFileReference } from "@/models/fileReferences";
 
 export type TaskPromptMention = { start: number; end: number } & (
   | { userId: string; userName: string }
   | { reference: ComposerFileReference }
+  | { scionReference: ScionReference }
 );
 
 export function isStoredTaskPromptMention(value: unknown): value is TaskPromptMention {
@@ -22,7 +24,22 @@ export function isStoredTaskPromptMention(value: unknown): value is TaskPromptMe
     value.end <= value.start
   )
     return false;
-  return "reference" in value
+  return "scionReference" in value
+    ? Boolean(
+        value.scionReference &&
+          typeof value.scionReference === "object" &&
+          "repository" in value.scionReference &&
+          typeof value.scionReference.repository === "string" &&
+          "object_id" in value.scionReference &&
+          typeof value.scionReference.object_id === "string" &&
+          "object_type" in value.scionReference &&
+          (value.scionReference.object_type === "issue" || value.scionReference.object_type === "review" || value.scionReference.object_type === "pipeline") &&
+          "label" in value.scionReference &&
+          typeof value.scionReference.label === "string" &&
+          "url" in value.scionReference &&
+          typeof value.scionReference.url === "string",
+      )
+    : "reference" in value
     ? isComposerFileReference(value.reference)
     : "userId" in value &&
         typeof value.userId === "string" &&
@@ -51,13 +68,24 @@ function taskPromptSegments(value: string, mentions: readonly TaskPromptMention[
   const segments: ComposerSegment[] = [];
   let offset = 0;
   for (const mention of [...mentions].sort((a, b) => a.start - b.start)) {
-    const name = "reference" in mention ? mention.reference.label : mention.userName;
-    const text = `@${name}`;
+    const isScionReference = "scionReference" in mention;
+    const name = isScionReference ? mention.scionReference.label : "reference" in mention ? mention.reference.label : mention.userName;
+    const text = `${isScionReference ? "#" : "@"}${name}`;
     if (mention.start < offset || value.slice(mention.start, mention.end) !== text) continue;
-    if (!("reference" in mention) && !memberIDs.has(mention.userId)) continue;
+    if (!("reference" in mention) && !("scionReference" in mention) && !memberIDs.has(mention.userId)) continue;
     segments.push({ type: "text", text: value.slice(offset, mention.start) });
     segments.push(
-      "reference" in mention
+      "scionReference" in mention
+        ? {
+            type: "scion-reference",
+            repository: mention.scionReference.repository,
+            objectType: mention.scionReference.object_type,
+            objectID: mention.scionReference.object_id,
+            ...(mention.scionReference.revision ? { revision: mention.scionReference.revision } : {}),
+            label: mention.scionReference.label,
+            url: mention.scionReference.url,
+          }
+      : "reference" in mention
         ? { type: "file", text, reference: mention.reference }
         : { type: "mention", userId: mention.userId, userName: mention.userName },
     );
