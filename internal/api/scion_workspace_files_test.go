@@ -155,6 +155,118 @@ func TestScionWorkspaceFilesStayInScope(t *testing.T) {
 	}
 }
 
+func TestScionWorkspaceFilesUseSelectedTarget(t *testing.T) {
+	h, _, remote := repositoryTestRoom(t)
+	root := t.TempDir()
+	room, err := h.im.CreateRoom(im.CreateRoomRequest{
+		Title: "Maintenance", Type: apitypes.RoomTypeScion, CreatorID: "admin",
+		CoordinatorID: "manager", MemberIDs: []string{"manager", "dev"}, ScionRepository: "acme/demo",
+		Configuration: &taskconfig.Config{WorkspaceDir: root},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	remote.files = map[string]string{}
+	remote.issues[516] = scionIssue{Number: 516, State: "open", Lane: "ready"}
+	if err := os.MkdirAll(filepath.Join(root, "draft"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "draft", "change.txt"), []byte("maintenance fix"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := h.scionConversation(t.Context(), room.ID, "dev", scionWorkInput{Operation: "claim", Number: 516, Target: "work"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim := claimed.(scionIssue)
+	if claim.Repository != "acme/demo" || claim.TargetBranch != "work" || claim.TargetRevision != remote.branches["work"] || claim.TargetSource != "explicit" {
+		t.Fatalf("claim did not expose its pinned target context: %+v", claim)
+	}
+	remote.branches["trunk"] = strings.Repeat("c", 66)
+	_, err = h.scionConversation(t.Context(), room.ID, "dev", scionWorkInput{
+		Operation: "deliver", Number: 516, Revision: remote.branches["work"],
+		WorkspaceSubdir: "draft", WorkspaceFiles: []string{"change.txt"},
+	}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, _ := h.im.Room(room.ID)
+	if remote.review.Target != "work" || remote.reviews != 1 || saved.ScionIssueLinks[516].TargetBranch != "work" {
+		t.Fatalf("target was not preserved: review=%+v link=%+v", remote.review, saved.ScionIssueLinks[516])
+	}
+	if remote.branches["trunk"] != strings.Repeat("c", 66) {
+		t.Fatal("delivery changed the advanced default branch")
+	}
+}
+
+func TestScionWorkspaceFilesRejectTargetAdvanceBeforeCommit(t *testing.T) {
+	h, _, remote := repositoryTestRoom(t)
+	root := t.TempDir()
+	room, err := h.im.CreateRoom(im.CreateRoomRequest{
+		Title: "Release", Type: apitypes.RoomTypeScion, CreatorID: "admin",
+		CoordinatorID: "manager", MemberIDs: []string{"manager", "dev"}, ScionRepository: "acme/demo",
+		Configuration: &taskconfig.Config{WorkspaceDir: root},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	remote.files = map[string]string{}
+	remote.issues[517] = scionIssue{Number: 517, State: "open", Lane: "ready"}
+	if err := os.WriteFile(filepath.Join(root, "change.txt"), []byte("release fix"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	base := remote.branches["work"]
+	if _, err := h.scionConversation(t.Context(), room.ID, "dev", scionWorkInput{Operation: "claim", Number: 517, Target: "work"}, false); err != nil {
+		t.Fatal(err)
+	}
+	remote.branches["work"] = strings.Repeat("d", 66)
+	_, err = h.scionConversation(t.Context(), room.ID, "dev", scionWorkInput{
+		Operation: "deliver", Number: 517, Revision: base, WorkspaceFiles: []string{"change.txt"},
+	}, false)
+	if err == nil || remote.commits != 0 || remote.reviews != 0 {
+		t.Fatalf("accepted advanced target or published before rejecting it: err=%v commits=%d reviews=%d", err, remote.commits, remote.reviews)
+	}
+}
+
+func TestScionWorkspaceFilesKeepExplicitTargetWhenRefsMatch(t *testing.T) {
+	h, _, remote := repositoryTestRoom(t)
+	root := t.TempDir()
+	room, err := h.im.CreateRoom(im.CreateRoomRequest{
+		Title: "Same base", Type: apitypes.RoomTypeScion, CreatorID: "admin",
+		CoordinatorID: "manager", MemberIDs: []string{"manager", "dev"}, ScionRepository: "acme/demo",
+		Configuration: &taskconfig.Config{WorkspaceDir: root},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	remote.files = map[string]string{}
+	remote.branches["work"] = remote.branches["trunk"]
+	remote.issues[518] = scionIssue{Number: 518, State: "open", Lane: "ready"}
+	if err := os.WriteFile(filepath.Join(root, "same.txt"), []byte("same base delivery"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	base := remote.branches["trunk"]
+	if _, err := h.scionConversation(t.Context(), room.ID, "dev", scionWorkInput{Operation: "claim", Number: 518, Target: "work"}, false); err != nil {
+		t.Fatal(err)
+	}
+	got, err := h.scionConversation(t.Context(), room.ID, "dev", scionWorkInput{
+		Operation: "deliver", Number: 518, Revision: base, WorkspaceFiles: []string{"same.txt"},
+	}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issue := got.(scionIssue)
+	if remote.reviews != 1 || remote.review.Target != "work" || issue.WorkspaceReview != remote.review.Number {
+		t.Fatalf("same revision caused target inference or duplicate review: issue=%+v review=%+v count=%d", issue, remote.review, remote.reviews)
+	}
+	status, err := h.scionConversation(t.Context(), room.ID, "manager", scionWorkInput{
+		Operation: "review_status", Number: 518, ReviewNumber: remote.review.Number,
+	}, false)
+	if err != nil || status.(scionDeliveryReview).Target != "work" {
+		t.Fatalf("review result did not retain the explicit target: %v %v", status, err)
+	}
+}
+
 func TestScionWorkspaceTransport(t *testing.T) {
 	root := t.TempDir()
 	room := apitypes.Room{Configuration: &taskconfig.Config{WorkspaceDir: root}}

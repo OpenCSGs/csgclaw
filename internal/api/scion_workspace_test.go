@@ -112,6 +112,22 @@ func (s *testScion) Call(_ context.Context, name string, args map[string]any, de
 			return nil
 		}
 	case "merge_base":
+		isBranchTip := func(revision any) bool {
+			for _, tip := range s.branches {
+				if tip == revision {
+					return true
+				}
+			}
+			return false
+		}
+		if isBranchTip(args["a"]) && isBranchTip(args["b"]) {
+			base := args["a"].(string)
+			if s.mergeBase != "" {
+				base = s.mergeBase
+			}
+			reply = map[string]any{"bases": []string{base}}
+			break
+		}
 		if args["b"] != s.review.Head || len(s.review.Revisions) == 0 || args["a"] != s.review.Revisions[0].Head {
 			return errors.New("unexpected ancestry query")
 		}
@@ -138,13 +154,13 @@ func (s *testScion) Call(_ context.Context, name string, args map[string]any, de
 		reply = map[string]any{"default_branch": "trunk", "branches": branches}
 	case "branch_create":
 		b := args["name"].(string)
-		if s.branches[b] != "" || args["revision"] != s.branches["trunk"] {
+		if s.branches[b] != "" || args["revision"] != s.branches["trunk"] && args["revision"] != s.branches["work"] {
 			return errors.New("invalid branch creation")
 		}
 		s.branches[b] = args["revision"].(string)
 		reply = map[string]string{"name": b, "changeset": s.branches[b]}
 	case "review_create":
-		if args["head"] != s.branches[args["source_branch"].(string)] || args["target"] != "trunk" {
+		if args["head"] != s.branches[args["source_branch"].(string)] || s.branches[args["target"].(string)] == "" {
 			return errors.New("wrong review source or target")
 		}
 		key, _ := args["request_id"].(string)
@@ -154,7 +170,7 @@ func (s *testScion) Call(_ context.Context, name string, args map[string]any, de
 		}
 		s.reviewKey = key
 		s.reviews++
-		s.review = scionDeliveryReview{Number: s.reviews, Head: args["head"].(string), Target: args["target"].(string), State: "open"}
+		s.review = scionDeliveryReview{Number: s.reviews, Head: args["head"].(string), SourceBranch: args["source_branch"].(string), Target: args["target"].(string), State: "open"}
 		reply = s.review
 	case "review_get":
 		if s.failReviewRead {

@@ -323,8 +323,11 @@ type CloudAgentReference struct {
 
 // ScionIssueLink retains references only. Never persist private claim handles.
 type ScionIssueLink struct {
-	ThreadRootID string `json:"thread_root_id,omitempty"`
-	Review       int    `json:"review,omitempty"`
+	ThreadRootID   string `json:"thread_root_id,omitempty"`
+	Review         int    `json:"review,omitempty"`
+	TargetBranch   string `json:"target_branch,omitempty"`
+	TargetRevision string `json:"target_revision,omitempty"`
+	TargetSource   string `json:"target_source,omitempty"`
 	// Receipt identifies the exact checkpoint acknowledged by Scion. A released
 	// claim and a completed claim can both return to the ready queue.
 	Receipt string `json:"receipt,omitempty"`

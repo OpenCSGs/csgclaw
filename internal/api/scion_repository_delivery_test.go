@@ -6,6 +6,7 @@ import (
 	"sync"
 	"testing"
 
+	"csgclaw/internal/apitypes"
 	"csgclaw/internal/im"
 )
 
@@ -160,6 +161,53 @@ func TestScionRecoverUnconfirmedBlogBranch(t *testing.T) {
 	}
 }
 
+func TestScionClaimKeepsExistingReviewTargetAndRequiresConfirmation(t *testing.T) {
+	_, room, remote := repositoryTestRoom(t)
+	issue := scionIssue{Number: 73, State: "open", Lane: "ready", Submission: &scionSubmission{Review: 9}}
+	remote.review = scionDeliveryReview{Number: 9, Head: remote.branches["work"], Target: "work", State: "open"}
+	if room.ScionIssueLinks == nil {
+		room.ScionIssueLinks = map[int]apitypes.ScionIssueLink{}
+	}
+	room.ScionIssueLinks[73] = apitypes.ScionIssueLink{Review: 9}
+	if _, _, _, err := resolveScionClaimTarget(t.Context(), remote, room, issue, scionWorkInput{Target: "trunk"}); err == nil || !strings.Contains(err.Error(), "existing review") {
+		t.Fatalf("accepted a conflicting target without confirmation: %v", err)
+	}
+	target, revision, source, err := resolveScionClaimTarget(t.Context(), remote, room, issue, scionWorkInput{Target: "trunk", ConfirmTarget: true})
+	if err != nil || target != "work" || revision != remote.branches["work"] || source != "existing_review" {
+		t.Fatalf("did not preserve existing review target: %q %q %q %v", target, revision, source, err)
+	}
+}
+
+func TestScionClaimPreservesExplicitTargetWhenRefsShareRevision(t *testing.T) {
+	_, room, remote := repositoryTestRoom(t)
+	remote.branches["work"] = remote.branches["trunk"]
+	target, revision, source, err := resolveScionClaimTarget(t.Context(), remote, room, scionIssue{Number: 75}, scionWorkInput{Target: "work"})
+	if err != nil || target != "work" || revision != remote.branches["trunk"] || source != "explicit" {
+		t.Fatalf("inferred target from an identical revision: %q %q %q %v", target, revision, source, err)
+	}
+}
+
+func TestScionClaimRejectsUnavailableTarget(t *testing.T) {
+	_, room, remote := repositoryTestRoom(t)
+	if _, _, _, err := resolveScionClaimTarget(t.Context(), remote, room, scionIssue{Number: 76}, scionWorkInput{Target: "gone"}); err == nil || !strings.Contains(err.Error(), "does not exist or cannot be read") {
+		t.Fatalf("accepted an unavailable target branch: %v", err)
+	}
+}
+
+func TestScionDeliveryRejectsBranchMissingTargetBase(t *testing.T) {
+	h, room, remote := repositoryTestRoom(t)
+	remote.issues[74] = scionIssue{Number: 74, State: "open", Lane: "ready"}
+	remote.branches["feature"] = strings.Repeat("c", 66)
+	remote.mergeBase = remote.branches["trunk"]
+	if _, err := h.scionConversation(t.Context(), room.ID, "dev", scionWorkInput{Operation: "claim", Number: 74, Target: "work"}, false); err != nil {
+		t.Fatal(err)
+	}
+	_, err := h.scionConversation(t.Context(), room.ID, "dev", scionWorkInput{Operation: "deliver", Number: 74, Branch: "feature", Revision: remote.branches["feature"]}, false)
+	if err == nil || remote.reviews != 0 || len(remote.issues[74].Progress) != 0 {
+		t.Fatalf("accepted delivery that omitted its target base: err=%v reviews=%d progress=%+v", err, remote.reviews, remote.issues[74].Progress)
+	}
+}
+
 func TestScionRepositoryResumeAndCommentIdentity(t *testing.T) {
 	h, room, remote := repositoryTestRoom(t)
 	remote.issues[18] = scionIssue{Number: 18, State: "open", Lane: "ready", Title: "Blog"}
@@ -175,9 +223,10 @@ func TestScionRepositoryResumeAndCommentIdentity(t *testing.T) {
 		}
 		return x
 	}
-	must("dev", "claim", scionWorkInput{})
 	rev := remote.branches["work"]
-	delivery := must("dev", "deliver", scionWorkInput{Branch: "work", Revision: rev})
+	remote.branches["feature"] = rev
+	must("dev", "claim", scionWorkInput{Target: "work"})
+	delivery := must("dev", "deliver", scionWorkInput{Branch: "feature", Revision: rev})
 	if b, _ := json.Marshal(delivery); strings.Contains(string(b), "private-submission") || strings.Contains(string(b), "fencing_token") {
 		t.Fatal("private handle exposed")
 	}
@@ -207,8 +256,13 @@ func TestScionRepositoryResumeAndCommentIdentity(t *testing.T) {
 	}
 	must("dev", "resume", scionWorkInput{})
 	revised := strings.Repeat("c", 66)
-	remote.branches["fix"] = revised
-	must("dev", "deliver", scionWorkInput{Branch: "fix", Revision: revised})
+	remote.branches["feature"] = revised
+	remote.review.Head = revised
+	remote.review.Revisions = []scionReviewRevision{{Revision: 1, Head: rev}, {Revision: 2, Head: revised}}
+	must("dev", "deliver", scionWorkInput{Branch: "feature", Revision: revised})
+	if remote.reviews != 1 || remote.review.Target != "work" {
+		t.Fatal("resubmission did not reuse the single review on its selected target")
+	}
 	if _, err := do("manager", "comment", scionWorkInput{Body: "Accepted", CommentKind: "accepted", Revision: rev}); err == nil {
 		t.Fatal("accepted stale revision")
 	}
@@ -273,6 +327,7 @@ func TestScionReviewFollowupCommit(t *testing.T) {
 				return got
 			}
 			old, head := remote.branches["work"], strings.Repeat("c", 66)
+			remote.branches["feature"] = old
 			inspect := func() scionIssue {
 				t.Helper()
 				got, err := h.scionConversation(t.Context(), room.ID, "dev", scionWorkInput{Number: 3, Operation: "issue"}, true)
@@ -291,10 +346,10 @@ func TestScionReviewFollowupCommit(t *testing.T) {
 					t.Fatal(err, args)
 				}
 			}
-			work("dev", "claim", scionWorkInput{})
-			work("dev", "deliver", scionWorkInput{Branch: "work", Revision: old})
-			remote.branches["work"], remote.mergeBase = head, old
-			remote.review.Head, remote.review.SourceBranch = head, "work"
+			work("dev", "claim", scionWorkInput{Target: "work"})
+			work("dev", "deliver", scionWorkInput{Branch: "feature", Revision: old})
+			remote.branches["feature"], remote.mergeBase = head, old
+			remote.review.Head, remote.review.SourceBranch = head, "feature"
 			remote.review.Revisions = []scionReviewRevision{{Revision: 1, Head: old}, {Revision: 2, Head: head}}
 			if mode == "room merge" {
 				remote.failReviewRead = true
@@ -311,7 +366,7 @@ func TestScionReviewFollowupCommit(t *testing.T) {
 				}
 				v2 := head
 				head = strings.Repeat("d", 66)
-				remote.branches["work"], remote.review.Head = head, head
+				remote.branches["feature"], remote.review.Head = head, head
 				remote.review.Revisions = append(remote.review.Revisions, scionReviewRevision{Revision: 3, Head: head})
 				handoff("manager", 0)
 				if _, err := h.scionConversation(t.Context(), room.ID, "dev", scionWorkInput{Operation: "comment", Number: 3, CommentKind: "delivery", Body: "Stale", Revision: old}, false); err == nil {
@@ -328,7 +383,7 @@ func TestScionReviewFollowupCommit(t *testing.T) {
 				issue := remote.issues[3]
 				issue.Lane, issue.Submission = "ready", nil
 				if mode == "landed then native heartbeat" {
-					issue.Progress = append(issue.Progress, scionProgress{Created: 2, Commit: head, Branch: "work", Agent: "manager"})
+					issue.Progress = append(issue.Progress, scionProgress{Created: 2, Commit: head, Branch: "feature", Agent: "manager"})
 				}
 				remote.issues[3] = issue
 				remote.branches["trunk"], remote.review.State, remote.review.Landed = head, "landed", head

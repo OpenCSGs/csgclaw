@@ -194,8 +194,8 @@ func (h *Handler) publishScionWorkspaceFiles(ctx context.Context, c scionClient,
 		if held.path != "" || lease.commit != "" || held.branch != "" {
 			return errors.New("retry this delivery with its original inputs")
 		}
-		if refs.Default == "" || refs.tip(refs.Default) != in.Revision {
-			return errors.New("inspect the latest default branch, reconcile changes and retest before delivering workspace_files with its full revision")
+		if held.target == "" || held.targetRevision == "" || refs.tip(held.target) != held.targetRevision || in.Revision != held.targetRevision {
+			return fmt.Errorf("target branch %q changed since claim. Inspect its latest full revision, reconcile changes and retest before delivering workspace_files", held.target)
 		}
 	} else if held.workspaceDigest != digest || held.base != in.Revision {
 		return errors.New("retry this publication with the original workspace_files contents and base revision")
@@ -218,6 +218,13 @@ func (h *Handler) publishScionWorkspaceFiles(ctx context.Context, c scionClient,
 	}
 	held.workspaceDigest, held.base, held.branch = digest, in.Revision, branch
 	if lease.commit == "" {
+		latest, err := scionBranches(ctx, c)
+		if err != nil {
+			return err
+		}
+		if latest.tip(held.target) != held.targetRevision {
+			return fmt.Errorf("target branch %q advanced before publication. Reconcile its latest revision and retest", held.target)
+		}
 		message := fmt.Sprintf("Deliver Scion #%d\n\nRefs #%d\n\n%s\n%s", issue.Number, issue.Number, scionPublicationTrailer(key), scionWorkspaceTrailer(digest))
 		lease.commit, err = h.commitScionWorkspace(ctx, c, room.ScionRepository, held, key, message, files)
 		if err != nil {

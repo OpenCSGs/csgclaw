@@ -52,11 +52,11 @@ func repositoryDeliveryRevision(ctx context.Context, c scionClient, room apitype
 // A push after issue_claim_submit can advance the same review without moving
 // the issue's progress. A later native heartbeat can also obscure the original
 // receipt. Neither a branch tip nor a heartbeat alone proves a delivery.
-func verifyScionReviewUpdate(ctx context.Context, c scionClient, room apitypes.Room, issue scionIssue, review scionDeliveryReview, refs scionRefs) error {
+func verifyScionReviewUpdate(ctx context.Context, c scionClient, room apitypes.Room, issue scionIssue, review scionDeliveryReview, refs scionRefs, target string) error {
 	link := room.ScionIssueLinks[issue.Number]
 	mismatch := errors.New("the review does not match this issue's delivery and target")
 	if link.Review != review.Number || link.Receipt == "" || link.LandedHead != "" ||
-		review.SourceBranch == "" || review.SourceBranch == refs.Default {
+		review.SourceBranch == "" || review.SourceBranch == target {
 		return mismatch
 	}
 	var original scionProgress
@@ -110,13 +110,30 @@ func verifyScionReviewUpdate(ctx context.Context, c scionClient, room apitypes.R
 	return nil
 }
 
-func createRepositoryReview(ctx context.Context, c scionClient, repo string, issue scionIssue, refs scionRefs, p scionProgress, lease *scionLease) (scionDeliveryReview, error) {
+func verifyScionTargetBase(ctx context.Context, c scionClient, targetRevision, deliveryRevision string) error {
+	if !scionRevision.MatchString(targetRevision) || !scionRevision.MatchString(deliveryRevision) {
+		return errors.New("verify the full target and delivery revisions before opening a review")
+	}
+	var ancestry struct{ Bases []string }
+	if err := c.Call(ctx, "merge_base", map[string]any{"a": targetRevision, "b": deliveryRevision}, &ancestry); err != nil {
+		return err
+	}
+	if len(ancestry.Bases) != 1 || ancestry.Bases[0] != targetRevision {
+		return fmt.Errorf("delivery revision %s does not include the latest target revision %s. Reconcile and retest before review", deliveryRevision, targetRevision)
+	}
+	return nil
+}
+
+func createRepositoryReview(ctx context.Context, c scionClient, repo string, issue scionIssue, refs scionRefs, target string, p scionProgress, lease *scionLease) (scionDeliveryReview, error) {
 	var review scionDeliveryReview
-	if refs.Default == "" || refs.Default == p.Branch || refs.tip(p.Branch) != p.Commit {
+	if target == "" || target == p.Branch || refs.tip(target) == "" || refs.tip(p.Branch) != p.Commit {
 		return review, errors.New("verify the delivery branch and target before opening a review")
 	}
+	if err := verifyScionTargetBase(ctx, c, refs.tip(target), p.Commit); err != nil {
+		return review, err
+	}
 	args := map[string]any{
-		"head": p.Commit, "source_branch": p.Branch, "target": refs.Default,
+		"head": p.Commit, "source_branch": p.Branch, "target": target,
 		"title": issue.Title, "description": fmt.Sprintf("Refs #%d", issue.Number),
 		"request_id": scionKey(repo, p.Commit, issue.Number),
 	}
@@ -124,7 +141,7 @@ func createRepositoryReview(ctx context.Context, c scionClient, repo string, iss
 		args["issue_guard"] = map[string]any{"issue_number": issue.Number, "run_id": lease.Run, "fencing_token": lease.Fence}
 	}
 	err := c.Call(ctx, "review_create", args, &review)
-	if err == nil && (review.Number <= 0 || review.Head != p.Commit || review.Target != refs.Default) {
+	if err == nil && (review.Number <= 0 || review.Head != p.Commit || review.Target != target) {
 		return review, errors.New("the review does not match this issue's delivery and target")
 	}
 	return review, err
@@ -136,6 +153,8 @@ type scionReviewHandle struct {
 	scionLease
 	Review int    `json:"review"`
 	Head   string `json:"head"`
+	Branch string `json:"branch"`
+	Target string `json:"target"`
 	owner  string
 }
 
@@ -152,10 +171,10 @@ func submitRepositoryReview(ctx context.Context, c scionClient, repo string, iss
 	commit := held.lease.commit
 	var review scionDeliveryReview
 	if held.review == 0 {
-		review, err = createRepositoryReview(ctx, c, repo, issue, refs, scionProgress{Branch: held.branch, Commit: commit}, &held.lease)
+		review, err = createRepositoryReview(ctx, c, repo, issue, refs, held.target, scionProgress{Branch: held.branch, Commit: commit}, &held.lease)
 	} else {
 		err = c.Call(ctx, "review_get", map[string]any{"number": held.review}, &review)
-		if err == nil && (review.Number != held.review || review.Head != commit || review.Target != refs.Default || refs.tip(held.branch) != commit) {
+		if err == nil && (review.Number != held.review || review.Head != commit || review.Target != held.target || review.SourceBranch != "" && review.SourceBranch != held.branch || refs.tip(held.branch) != commit) {
 			return response.Submission, errors.New("the pending review or branch changed. Inspect it before retrying")
 		}
 	}
@@ -175,6 +194,10 @@ func submitRepositoryReview(ctx context.Context, c scionClient, repo string, iss
 			return scionReviewHandle{}, fmt.Errorf("inspect issue #%d and review #%d before retrying this delivery: %w", issue.Number, held.review, err)
 		}
 	}
+	response.Submission.Review = review.Number
+	response.Submission.Head = commit
+	response.Submission.Branch = held.branch
+	response.Submission.Target = held.target
 	return response.Submission, nil
 }
 
@@ -217,12 +240,23 @@ func (h *Handler) finishRepositoryDelivery(ctx context.Context, c scionClient, r
 	} else if current.Submission != nil || !(current.State == "open" && current.Lane == "ready" || scionDeliveryConfirmed(current)) {
 		return current, errors.New("branch completion was not confirmed by Scion")
 	}
-	return h.confirmRepositoryDelivery(ctx, c, room, actor, current, p)
+	return h.confirmRepositoryDelivery(ctx, c, room, actor, current, p, held.target)
 }
 
 // Also used when a retry finds that submission succeeded but the first
 // readback failed. Only publish the event after verifying this exact review.
-func (h *Handler) confirmRepositoryDelivery(ctx context.Context, c scionClient, room apitypes.Room, actor string, issue scionIssue, p scionProgress) (scionIssue, error) {
+
+func (h *Handler) confirmRepositoryDelivery(ctx context.Context, c scionClient, room apitypes.Room, actor string, issue scionIssue, p scionProgress, target string) (scionIssue, error) {
+	reviewNumber := 0
+	if issue.Submission != nil {
+		reviewNumber = issue.Submission.Review
+	}
+	link := room.ScionIssueLinks[issue.Number]
+	link.Receipt, link.Review, link.TargetBranch = scionReceipt(p), reviewNumber, target
+	if room.ScionIssueLinks == nil {
+		room.ScionIssueLinks = make(map[int]apitypes.ScionIssueLink)
+	}
+	room.ScionIssueLinks[issue.Number] = link
 	if issue.Submission != nil {
 		review, err := h.repositoryScionReview(ctx, c, room, actor, issue, p, scionWorkInput{Operation: "review_status", ReviewNumber: issue.Submission.Review})
 		if err != nil {
@@ -231,8 +265,11 @@ func (h *Handler) confirmRepositoryDelivery(ctx context.Context, c scionClient, 
 		if review.State != "open" && review.State != "landed" {
 			return issue, errors.New("the submitted review is closed. Inspect it before retrying")
 		}
+		if err := h.im.RecordScionDelivery(room.ID, issue.Number, review.Number, scionReceipt(p), target); err != nil {
+			return issue, err
+		}
 		issue.WorkspaceReview = review.Number
-	} else if err := h.im.RecordScionReceipt(room.ID, issue.Number, 0, scionReceipt(p)); err != nil {
+	} else if err := h.im.RecordScionDelivery(room.ID, issue.Number, 0, scionReceipt(p), target); err != nil {
 		return issue, err
 	}
 	issue.WorkspaceCommit = p.Commit

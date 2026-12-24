@@ -96,7 +96,7 @@ func TestScionCoordinatorReassignsIssueToRenewedAgentIdentity(t *testing.T) {
 			}
 		}}}, nil
 	}
-	repo := &testScion{nativeClaims: true, deps: map[int][]int{}, issues: map[int]scionIssue{
+	repo := &testScion{nativeClaims: true, branches: map[string]string{"trunk": strings.Repeat("a", 66)}, deps: map[int][]int{}, issues: map[int]scionIssue{
 		14: {Number: 14, State: "open", Lane: "ready", Assignees: []string{"agent:old-subject"}},
 	}}
 	reader := &scionAssigneeReader{err: fmt.Errorf("Hub unavailable")}

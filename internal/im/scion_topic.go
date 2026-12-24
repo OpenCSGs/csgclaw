@@ -122,6 +122,43 @@ func (s *Service) RecordScionReceipt(roomID string, number int, review int, rece
 	return s.updateScionLink(roomID, number, "", review, &apitypes.ScionIssueLink{Receipt: receipt}, nil)
 }
 
+// RecordScionDelivery persists the verified review target with its receipt.
+func (s *Service) RecordScionDelivery(roomID string, number int, review int, receipt, target string) error {
+	return s.RecordScionTarget(roomID, number, target, "", "", review, receipt)
+}
+
+func (s *Service) RecordScionTarget(roomID string, number int, target, revision, source string, review int, receipt string) error {
+	if receipt == "" {
+		return s.updateScionTarget(roomID, number, target, revision, source)
+	}
+	return s.updateScionLink(roomID, number, "", review, &apitypes.ScionIssueLink{
+		Receipt: receipt, TargetBranch: target, TargetRevision: revision, TargetSource: source,
+	}, nil)
+}
+
+func (s *Service) updateScionTarget(roomID string, number int, target, revision, source string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	room := s.rooms[roomID]
+	if room == nil || !room.IsScion() || room.Flow != nil || number <= 0 {
+		return fmt.Errorf("invalid Scion repository issue")
+	}
+	previous := room.ScionIssueLinks
+	link := previous[number]
+	link.TargetBranch, link.TargetRevision, link.TargetSource = target, revision, source
+	if link == previous[number] {
+		return nil
+	}
+	room.ScionIssueLinks = make(map[int]apitypes.ScionIssueLink, len(previous)+1)
+	maps.Copy(room.ScionIssueLinks, previous)
+	room.ScionIssueLinks[number] = link
+	if err := s.saveRoomLocked(*room); err != nil {
+		room.ScionIssueLinks = previous
+		return err
+	}
+	return nil
+}
+
 func (s *Service) RecordScionLandedHead(roomID string, number int, previous apitypes.ScionIssueLink, receipt, head string) error {
 	return s.updateScionLink(roomID, number, "", previous.Review, &apitypes.ScionIssueLink{Receipt: receipt, LandedHead: head}, &previous)
 }
@@ -143,6 +180,15 @@ func (s *Service) updateScionLink(roomID string, number int, source string, revi
 	}
 	if receipt != nil {
 		link.Receipt, link.Review, link.LandedHead = receipt.Receipt, review, receipt.LandedHead
+		if receipt.TargetBranch != "" {
+			link.TargetBranch = receipt.TargetBranch
+		}
+		if receipt.TargetRevision != "" {
+			link.TargetRevision = receipt.TargetRevision
+		}
+		if receipt.TargetSource != "" {
+			link.TargetSource = receipt.TargetSource
+		}
 	} else if review > 0 {
 		if review != link.Review {
 			link.LandedHead = ""
